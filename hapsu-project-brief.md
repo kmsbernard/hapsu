@@ -1,7 +1,17 @@
-# Hapsu 프로젝트 브리프
+# Hapsu 프로젝트 브리프 — Cloudflare 서버리스 변형안 (Lean Basin)
 
-> 상태: 초안 v4 (2026-11-28, Fable 5.2 최종 리뷰 P0/P1/P2 및 제품 결정 반영)
-> 표기: **[확정]** 은 논의에서 정해진 내용, **[제안]** 은 아직 확정되지 않은 권장안입니다.
+> 상태: **초안 v4.5** (2026-11-29, **Day 0 스모크 9항목 실측 통과 `GO_POC1`** 반영 — `__ingest_ts` 파티션 프루닝, ~2분 가시성 지연, `result.metrics` 실측 스캔량, 스냅샷 최소 `1d`, `MIN_BY` 미지원 등 실측 확정)
+> 표기: **[확정]** 은 확정된 제품·범위 결정, **[CF 변경]** 은 극강의 단순함과 제로-옵스 서버리스 전환을 위해 조정된 설계·목표, **[제안]** 은 PoC 후 최종 동결할 권장안입니다.
+
+> **한눈에 보는 Lean Basin 아키텍처 (v3 대비 압축 결과)**
+>
+> - **배포 부품**: 상시 서버리스 **4종**(`hapsu-ingest` Worker · `Basin Pipelines 2세트 / Iceberg 2테이블` · `hapsu-mcp` Worker · `Basin SQL`) + 비정기 **주간 정리 잡 1종**(`hapsu-cleanup`, 주 1회 Workers Cron Trigger → **Cloudflare Workflows + Cloudflare Containers** scale-to-zero로 100% CF 내 완결: 초경량 TTL 드롭 + 요청 누적 시 주간 GDPR 배치).
+> - **부품 간 규약**: **0개** (2-테이블 분리 없음, 워터마크 없음, `UNION ALL` 없음, CTE 자동 주입 없음, Metadata DO·5분 메타데이터 Cron·KV 없음, 상태를 가진 자체 코드 0).
+> - **유지하는 핵심**: 이름 `Hapsu` + MIT, **원격 MCP [확정]**, **v0 어댑터 2종: Segment + PostHog (React Native + Python 서버 SDK 공용) [확정]**, 표준 이벤트 스키마, 식별자 병합(`identity_edges`), 365일 TTL + 주간 GDPR 유저 삭제, 표준 Apache Iceberg + R2(zero-egress).
+> - **단순함을 위해 완화한 목표**: ① 중복은 **`at-least-once`**(고유 유저 기반 퍼널·리텐션은 정확, 건수·합계만 필요 시 `event_id` distinct 보정), ② 미정렬 타임라인 수용(수 초~수십 초, **기본 범위 7일**), ③ 메타데이터는 요청 시점 Basin SQL + Workers Cache API(커스텀 도메인 기준 5~15분 캐시, 회당 1센트 미만), ④ 조회 엔진은 **Basin SQL 단일 확정**(탈락 시에만 Container DuckDB 폴백).
+> - **막다른 길이 아닌 확장 경로**: 향후 실측 임계값(타임라인 p95 > 30초, 중복률 > 1%, 월 스캔 비용 > $20, 억 단위 JSON `400` 거부)을 넘으면 현재 `events` 테이블을 그대로 `events_landing`으로 두고 옆에 `curated` + 일간 정렬/중복 정리 모듈만 추가합니다(수집 경로 변경 0).
+
+---
 
 ## 1. 프로젝트 이름 및 라이선스
 
@@ -13,367 +23,463 @@
   - `github.com/hapsu`는 사용 중이며 `github.com/hapsu-dev`는 비어 있습니다. 개인 계정 레포 또는 `hapsu-dev` 조직을 사용합니다.
 - 확인하지 않은 것: 도메인, 상표 (필요 시 추후 확인).
 
+---
+
 ## 2. 한 줄 정의
 
-에이전트가 MCP로 분석하는 오픈소스 셀프호스팅 이벤트 수집기. 다양한 클라이언트·서버 SDK를 어댑터 레이어로 받아 하나의 표준 이벤트 스키마로 **DuckLake(DuckDB + Parquet)**에 저장합니다. (MCP는 읽기 중심이며 쓰기는 선택 사항입니다.)
+에이전트가 **원격 MCP**로 분석하는 오픈소스 **서버리스 셀프호스팅** 이벤트 수집기. 다양한 클라이언트·서버 SDK를 Cloudflare Workers 어댑터 레이어로 받아 하나의 표준 이벤트 스키마로 **Cloudflare Basin(R2 위 Apache Iceberg)**에 저장하고 **Basin SQL**로 조회합니다. (MCP는 읽기 중심이며 쓰기는 선택 사항입니다.) [CF 변경]
+
+---
 
 ## 3. 배경
 
 - PostHog를 대체할 셀프호스팅 이벤트 수집기가 필요합니다.
 - 사람이 보는 웹 대시보드는 필요하지 않습니다. 데이터의 주 소비자는 에이전트입니다.
-- 기존 대안은 요구 조건에 비해 무겁거나 맞지 않습니다 (7절 참고).
-  - PostHog 셀프호스팅은 공식적으로 취미용 배포이며 지원 보증이 없습니다.
-  - Jitsu, RudderStack, OpenPanel은 Kafka, Redis, Postgres 등 부속 구성요소가 많습니다.
-- **공개 범위** [확정]: 외부 셀프호스터를 대상으로 하는 오픈소스 프로젝트(MIT)로 공개합니다. 순수 OSI 승인 라이선스 스택과 단순한 초기 배포 경험이 중요합니다.
+- 기존 대안(PostHog 셀프호스팅, Jitsu, RudderStack, OpenPanel, Pug 등)은 Kafka·NATS·Redis·ClickHouse·Postgres 등 운영 구성요소가 무겁거나 대시보드 중심입니다.
+- **VPS 단일 컨테이너안의 부담과 중복성**: VPS + Rust + DuckLake 단일 컨테이너안은 벤더 중립적이지만, 운영자가 VPS·디스크·OOM·SQLite 백업·WAL 크래시 복구·HTTPS 인증서를 직접 관리해야 하며 Go + DuckLake 기반 `olup/porcupine`(MIT, v0.25)과 제품 범위가 크게 겹칩니다.
+- **Lean Basin의 포지셔닝** [CF 변경]: 외부 셀프호스터에게 *"상태를 가진 서버·DB·백업·크론 없이 본인 Cloudflare 계정에 CLI 마법사로 5분 만에 띄우는 극단적으로 단순한 AI 에이전트용 PostHog/Segment 대체제"*를 제공합니다. 기존 Cloudflare 선행 사례(`cliftonc/icelight`는 BI/대시보드 예제, `sidequery/hogflare`는 LICENSE 없음·PostHog 전용·MCP 없음)가 채우지 못한 **"다중 SDK 어댑터(Segment + PostHog, 모바일·Python 서버) + 표준 스키마 + 식별자 병합 + 원격 MCP + 주간 TTL/GDPR"** 빈자리를 겨냥합니다.
+
+---
 
 ## 4. 목표
 
-1. **에이전트 퍼스트** [확정]: 사람을 위한 UI는 최소화하고 MCP를 주요 인터페이스로 제공합니다. 에이전트는 **특정 유저 타임라인 추적·디버깅**과 **수개월치 임의 JSON 속성 기반 퍼널·리텐션·세그먼트 집계**를 모두 수행할 수 있어야 합니다.
+1. **에이전트 퍼스트 & 원격 MCP** [확정]: 사람용 UI는 최소화하고 **원격 MCP(Streamable HTTP)**를 주요 인터페이스로 제공합니다. 에이전트는 **특정 유저 타임라인 추적·디버깅(기본 7일)**과 **수개월치 임의 JSON 속성 기반 퍼널·리텐션·세그먼트 집계(식별자 병합 포함)**를 모두 수행할 수 있어야 합니다.
 2. **표준 이벤트 스키마** [확정]: 모든 이벤트를 하나의 표준 스키마로 저장합니다.
-3. **다양한 클라이언트 SDK 지원** [확정]: 어댑터 레이어를 통해 SDK를 갈아 끼울 수 있게 합니다.
-4. **단일 DB 백엔드** [확정]: 저장소는 하나의 DB만 지원합니다. **현재 조건부 기준안은 DuckLake(DuckDB 2.0 LTS + DuckLake 1.1 + Parquet)**이며, 실제 4GB VPS에서 Day 0 스모크와 핵심 PoC 1~3을 통과하면 최종 확정하고, 실패 시 **ClickHouse**로 선회합니다.
-5. **오픈소스 셀프호스팅** [확정]: 외부 사용자가 자체 인프라에서 쉽게 운영할 수 있어야 합니다.
-6. **비용 효율** [확정]: **Rust**로 구현해 컴퓨팅 자원·구성요소 수·운영 부담을 최소로 유지합니다.
-7. **최소 자원, 최대 스케일** [확정]: 최소 구성은 **4GB RAM ($20/월 VPS)**에서 단일 컨테이너로 시작하고, 목표 규모(**월 수백만~수천만 이벤트**, 그 이상 확장 가능)에서는 스키마와 SQL 방언을 바꾸지 않고 확장할 수 있어야 합니다.
+3. **다양한 클라이언트·서버 SDK 지원 (어댑터 레이어)** [확정]: 어댑터 레이어를 통해 **v0에서 Segment와 PostHog 프로토콜을 모두 지원**해 React Native 모바일 앱과 **Python 백엔드 서버**를 drop-in으로 수용하고, 향후 타 SDK도 갈아 끼우거나 추가할 수 있게 합니다.
+4. **단일 조회 엔진 & 개방형 포맷** [CF 변경]: 조회 엔진은 **Basin SQL** 하나로 고정해 에이전트에게 노출되는 SQL 방언을 통일합니다. 저장 포맷은 표준 **Apache Iceberg(Parquet) on R2**(zero-egress)를 사용해 데이터 락인을 없앱니다. *(PoC 1에서 Basin SQL이 기준 미달일 때만 `Container DuckDB`로 폴백합니다.)*
+5. **극강의 단순함 & 제로-옵스 셀프호스팅** [CF 변경]: 상태를 가진 자체 코드·상시 컨테이너·DO·Cron·KV 없이 4종의 Cloudflare 매니지드 부품으로 동작하며, 기존 Workers Paid 계정에서 `npx hapsu cf init`(토큰 입력 후 ~5분) 또는 Terraform으로 배포할 수 있어야 합니다.
+6. **저비용 서버리스 운영** [CF 변경]: **TypeScript on Cloudflare Workers**로 구현해 유휴 고정비를 최소화합니다(월 1,000만 건 ~$6, 월 1억 건 ~$15~44 목표).
+7. **점진적 스케일 확장** [CF 변경]: v0(Lean Basin)로 **월 수백만~수천만 이벤트**를 서버 증설 없이 편안하게 커버하며, 억 단위 이상에서 스캔 비용·지연 임계값을 넘을 때 수집 경로를 건드리지 않고 별도 정리 모듈을 얹어 확장할 수 있어야 합니다.
+
+---
 
 ## 5. 비목표
 
 - 웹 대시보드, 차트, 퍼널 UI 같은 사람용 분석 화면.
 - 피처 플래그, 세션 리플레이(`$snapshot` 포함), 설문 등 PostHog의 이벤트 수집 외 기능.
 - 여러 목적지로 이벤트를 라우팅하는 CDP 기능. Segment의 `integrations` 필드는 무시합니다.
-- 다중 DB 백엔드 지원. [확정] 에이전트에게 노출되는 SQL 방언과 스키마를 하나로 유지합니다. DuckLake는 Parquet을 기본 저장 포맷으로 쓰므로 다른 DB·분석 도구와의 상호운용이 별도 내보내기 없이 해결됩니다.
+- 다중 DB 백엔드·멀티 클라우드·이중 조회 엔진 동시 지원 [확정/CF 변경].
+- 100% 벤더 중립 온프레미스 배포 [CF 변경] *(데이터 포맷은 표준 Iceberg + R2 zero-egress로 개방성 유지)*.
+- **초단위 실시간(<10초) 조회, 물리 중복 0 보장, 일간 `SORTED BY` 정렬 재작성** [CF 변경]: v0에서는 **약 2분(roll 60초 + 커밋 전파 ~60초) 수집 지연**, `at-least-once` 중복 모델, 미정렬 스캔(기본 7일 타임라인)을 정식 수용해 부품 간 규약을 0으로 유지합니다. *(필요 시 v1+ 스케일 모듈로 추가)*
 - 다중 테넌트 보안 격리(프로젝트 간 행 수준 보안). [확정] 멀티 프로젝트는 편의상 구분으로 다루며 보안 경계로 삼지 않습니다.
-- **과거 데이터 대량 백필** (예: 기존 PostHog 이력 수천만~수억 행 일괄 가져오기). [확정] `day(received_at)` 파티션·일간 중복 제거·TTL 전제와 충돌하므로 v0 비목표로 둡니다.
-- **유저별 최신 속성 뷰** (`traits`, `$set` 최신 상태 머티리얼라이징) 및 **그룹 분석** (`$groups`, `group`). [확정] v0에서는 이벤트 `properties`에 원본을 보존하며, 최신 속성 모델은 v0 이후 과제로 둡니다.
-- `alias` / `$create_alias` 기반 유저 간 전이적 병합. [제안] v0에서는 이벤트만 저장하고 병합하지 않습니다.
-- 자체 클라이언트 SDK 개발. 기존 오픈소스 SDK를 그대로 사용합니다. [제안]
-- Kafka 같은 메시지 큐에 대한 필수 의존. [확정]
+- **과거 데이터 대량 백필** (예: 기존 PostHog 이력 일괄 가져오기). [확정]
+- **유저별 최신 속성 뷰** (`traits`, `$set` 최신 상태 머티리얼라이징) 및 **그룹 분석** (`$groups`, `group`). [확정]
+- `alias` / `$create_alias` 기반 유저 간 전이적 병합. [제안]
+- 자체 클라이언트 SDK 개발. [제안]
+- Kafka 같은 메시지 큐의 직접 운영. [확정]
+
+---
 
 ## 6. 요구사항
 
 ### 6.1 구조
 
-**최소 구성 (단일 컨테이너, 외부 DB 서버 없음)**
+**v0 기준 구성 — "Lean Basin + 주간 TTL/GDPR 정리 잡" (상시 부품 4종 · 부품 간 규약 0개)** [CF 변경]
 
 ```text
-클라이언트 SDK (HTTPS via 내장 ACME 또는 Caddy)
-  -> Hapsu 단일 컨테이너 (Rust)
-       ├─ 공개 포트: HTTP 어댑터 레이어 -> 로컬 NDJSON WAL 세그먼트 (그룹 fsync)
-       ├─ Writer -> 내장 DuckDB/DuckLake (SQLite 카탈로그 + 로컬/R2 Parquet)
-       ├─ Maintain -> 인라인 Flush / 계층형 컴팩션 / 일간 중복정리·TTL / VACUUM INTO 백업
-       └─ 비공개 포트: MCP 서버 (읽기 전용 조회 인스턴스) -> 에이전트
+[클라이언트 SDK / 서버]
+        │ (HTTPS, Cloudflare Edge 자동 TLS)
+        ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 1) 공개 수집 Worker: hapsu-ingest (상태 없음 · DO/KV 없음 · R2 토큰 미보유)  │
+│    ├─ Workers Rate Limiting + gzip 해제 후 크기 상한·배치·속성 상한          │
+│    ├─ 어댑터 레이어 (Segment + PostHog · RN/Python) + 클라이언트만 cf Geo   │
+│    ├─ 고정 승격 컬럼 추출 + send() 전 스트림 스키마 사전 검증                │
+│    ├─ Pipelines 바인딩 #1 (events_stream) ─────────▶ Basin Pipelines #1    │
+│    └─ Pipelines 바인딩 #2 (identity_edges, identify 한정) ─▶ Pipelines #2  │
+└────────────────────────────────────────────────────────────────────────────┘
+                                        │ (roll 60초 · 실측 가시성 ~2분)
+                                        ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│ 2) R2 + Basin Catalog (Apache Iceberg v2, 자동 binpacking · 스냅샷 1일 확정) │
+│    ├─ events         (Pipelines #1 쓰기 · day(__ingest_ts) 일 단위 파티션)  │
+│    └─ identity_edges (Pipelines #2 쓰기 · identify 한정 소형 엣지 테이블)   │
+└────────────────────────────────────────────────────────────────────────────┘
+         ▲                                                      ▲
+         │ (읽기 전용 조회)                                      │ (주 1회 Cron → CF Workflows + Containers)
+┌────────┴──────────────────────────────────┐    ┌──────────────┴───────────────────────────────┐
+│ 3) 비공개 원격 MCP Worker: hapsu-mcp      │    │ 5) 정리 잡: hapsu-cleanup (CF Containers)    │
+│    (별도 호스트 + Cloudflare Access/OAuth) │    │    (scale-to-zero · PyIceberg · CF Secrets)  │
+│    ├─ Remote MCP (Streamable HTTP)        │    │    ├─ [초경량] 주 1회: 365일 초과 파티션   │
+│    ├─ 4) Basin SQL REST API (Read-Only)   │    │    │  메타데이터 드롭 (재작성 0, ~10초)    │
+│    ├─ EXPLAIN 사전 차단 + metrics 실측    │    │    └─ [주간 배치] GDPR 유저 삭제 (R2 큐):   │
+│    └─ Workers Cache API (커스텀 도메인)   │    │       Workflows 파티션 스텝 재개 + 컴팩션   │
+└───────────────────────────────────────────┘    │       일시 OFF → 2단계 커밋(CoW) → ON      │
+                                                 └──────────────────────────────────────────────┘
 ```
 
-**확장 구성 (동일 바이너리 역할 분리, 스키마·SQL 방언 동일)**
+- **왜 이 구조가 극단적으로 단순하고 단단한가**:
+  1. **상태를 가진 자체 코드 0 & 100% Cloudflare 완결**: DO·5분 메타데이터 Cron·KV·워터마크·로컬 WAL·외부 CI(GitHub Actions)가 전혀 없어 배포 재시작, `waitUntil` 취소, 메타데이터 드리프트, 일간 작업 실패로 인한 워터마크 정체 같은 장애 모드가 구조적으로 사라집니다.
+  2. **에이전트가 보는 테이블이 가상 CTE가 아닌 실제 테이블 2개**: `events`와 `identity_edges`를 그대로 조회하므로 `UNION ALL` 경계 누락이나 이중 집계 버그가 원천 차단됩니다.
+  3. **수집/MCP Worker 완전 분리**: 같은 코드베이스의 배포 2개일 뿐 비용은 거의 없고, Basin SQL에 필요한 R2 Admin 토큰을 공개 수집 엔드포인트(`hapsu-ingest`)에서 완전히 격리합니다.
+  4. **TTL과 GDPR만 외부 주간 잡으로 분리**: 정렬(`SORTED BY`)과 물리 중복 제거(`W=7일`)를 욕심내지 않기 때문에 자동 컴팩션을 평소 켜 둘 수 있습니다. TTL은 10초짜리 메타데이터 드롭이고, 드문 GDPR 삭제는 요청을 R2 객체에 모아 주 1회 2단계 커밋 + 컴팩션 일시 정지로 안전하게 일괄 처리합니다. *(Day 0 실측 완료: 테이블 단위 컴팩션 OFF/ON·스냅샷 1일·2단계 커밋 검증 통과, PyIceberg는 CoW 폴백 확인; 준비 구간 >150초 동시 스냅샷 변경 충돌은 PoC 3에서 추가 검증합니다.)*
 
-```text
-클라이언트 SDK -> hapsu ingest (수평 확장, 로컬 WAL) ──┐
-에이전트 (MCP) <- hapsu mcp (읽기 전용 분리)       ──┼─> DuckLake (PostgreSQL 카탈로그 + S3/R2 Parquet)
-                  hapsu maintain (어드바이저리 락 1대) ┘
-```
+---
 
 ### 6.2 어댑터 레이어
 
+**Cloudflare Workers (TypeScript + Hono 등 경량 라우터)** 위에 프로토콜 독립적 어댑터 인터페이스를 두고, **v0에서 Segment와 PostHog 2종 어댑터를 모두 지원**해 React Native 앱과 Python 백엔드 서버를 drop-in으로 수용합니다.
+
 **필수 조건**
+- React Native 앱과 **Python 백엔드 서버**에서 쓸 수 있는 SDK가 지원되어야 합니다. [확정]
+- 초기 이벤트 출처는 **React Native 모바일 앱 + Python 백엔드 서버**입니다. [확정]
+- **v0 포함 어댑터** [확정]: **Segment + PostHog** 2종을 모두 v0에 포함합니다(각 프로토콜로 RN 모바일 + Python 서버 SDK 공용 지원). 자체 네이티브 JSON 엔드포인트는 필요 시 v1+ 확장 후보로 둡니다.
+- 어댑터 레이어 인터페이스를 유지해 v1+에서 타 SDK 어댑터를 쉽게 갈아 끼우거나 추가할 수 있게 합니다. [확정]
 
-- React Native 앱에서 쓸 수 있는 SDK가 지원되어야 합니다. [확정]
-- 초기 이벤트 출처는 **React Native 모바일 앱 주력 + 백엔드 서버 이벤트 보조**입니다. [확정]
-- SDK 종류에 따라 어댑터를 교체하거나 추가할 수 있어야 합니다. [확정]
-- **v0 포함 어댑터** [확정]: **PostHog + Segment + 네이티브 어댑터** 3종을 모두 v0에 포함합니다.
+**v0 어댑터 명세 (Segment + PostHog · RN 및 Python 서버 공용)**
 
-**v0 어댑터 명세**
-
-| 어댑터 | 대상 SDK / 출처 | 주 프로토콜·인증·부가 호출 | 비고 및 확인/검증 항목 |
+| 어댑터 | 대상 SDK (라이선스) | 엔드포인트 · 인증 · 부가 호출 | 비고 및 검증 항목 |
 |---|---|---|---|
-| PostHog | `posthog-react-native` **4.x 최신 고정** (배포 주류) | **`POST /batch/` (주)**, 본문 `api_key`, gzip 압축·쿼리 파라미터 지원. 부가 호출(`/flags`, `/decide`, 원격 설정, 설문)에 고정 응답. 세션 리플레이(`$snapshot`) 수신 즉시 폐기 | **Capture v1은 RN 5.0 메이저(진행 중) 정식 릴리스 후 추가.** `$identify`(`$anon_distinct_id`)에서만 `identity_map` 엣지 생성. `$lib`/`$lib_version`만 추출하고 나머지 `$` 속성은 `properties`에 그대로 보존. `$screen`/`$pageview` 등은 `event`에 원본 보존 후 `type` 파생 |
-| Segment | `@segment/analytics-react-native` (MIT, 2.20.x 고정) | `POST /v1/b` (`useSegmentEndpoints` 동작 대응), `writeKey`는 **Basic Auth와 본문 모두 허용**. `GET /v1/projects/:writeKey/settings`에 유효한 최소 설정 응답 | 배치 본문 `{ batch: [...], sentAt }`. 클라이언트의 `timestamp`를 `original_timestamp`로 매핑. **주의:** 설정 응답에 `integrations["Segment.io"]`가 없으면 전송 플러그인이 꺼질 수 있으므로 계약 테스트 1순위로 검증. Expo Go 미지원(Custom Dev Client / EAS) |
-| 네이티브 | 백엔드 서버, 에이전트, 자체 클라이언트 | 자체 JSON 형식, Bearer 토큰 | 백엔드 서버 이벤트 보조 수집 및 에이전트 직접 쓰기(옵션). `posthog-node`/Segment 서버 SDK로 보낼 수도 있음 |
+| **Segment** | **RN**: `@segment/analytics-react-native` (MIT, 2.20.x 고정)<br>**Python**: `segment-analytics-python` (MIT) | `POST /v1/b`(RN), `POST /v1/batch`(Python, `host` 지정, `gzip=True`). `writeKey`는 **Basic Auth와 본문 모두 허용**. `GET /v1/projects/:writeKey/settings`에 최소 설정 응답 | RN `proxy`의 `/b` 접미사는 `useSegmentEndpoints`에 의존(README 고정 + `defaultSettings` 권장). 설정 응답의 `integrations["Segment.io"]` 필수 검증. `identify` 이후 RN 반복 `context.traits`는 **기본 폐기**. Python 성공 판정 `200`, 숫자 `user_id` 문자열 변환. Expo Go 미지원 |
+| **PostHog** | **RN**: `posthog-react-native` **4.x 최신 고정**<br>**Python**: `posthog` **7.x (V0 모드, 예: 7.91.4)** 고정 *(8.x는 Capture v1만 전송하므로 RN 5.0과 함께 후속 지원)* | **`POST /batch/` (주)** 및 `/capture/`, 본문 `api_key`, `gzip` 압축·쿼리 파라미터 지원. 부가 호출(`/flags`, `/decide`, 원격 설정, 설문)에 고정 응답. 세션 리플레이(`$snapshot`) 수신 즉시 폐기 | **Capture v1(RN 5.0 / Python 8.x)은 후속 추가.** legacy batch의 `distinct_id`는 최상위 우선, 없으면 `properties.distinct_id`(둘 다 있고 다르면 격리). `$identify`(`$anon_distinct_id → distinct_id`)에서만 `identity_edges` 전송. allowlist 기기·OS·앱 `$` 키는 `properties`에서 빼내 `context`의 Segment 경로로 정규화(복제 금지). 레거시 `offset` 및 `$ignore_sent_at` 처리. Expo Go 포함 RN 연동 간편(`host` 1개) |
 
 **공통 어댑터 규칙** [제안]
+1. **책임 및 세부 매핑**:
+   - 경로·응답 정합, 인증 추출(Basic Auth·본문 `writeKey`/`api_key` — 본문 키는 로그에서 제거).
+   - **gzip 해제 & 압축 폭탄 방어**: `Content-Encoding: gzip` 요청을 Worker가 스트리밍 해제하며, 크기 상한(5MB)은 **압축 해제 후 바이트** 기준으로 적용해 초과 시 즉시 중단합니다.
+   - **필드·문자열 위생**: Segment `screen`/`page` 이름은 `name` → `view_name`, 숫자형 ID는 손실 없는 문자열 변환(JS 안전 정수 초과·객체/배열·공백만 있는 ID는 격리, 대소문자·앞자리 0 유지), 빈 문자열은 `NULL`, 잘못된 UTF-8·짝 없는 서로게이트·NUL 문자는 치환, 열거형(`platform`/`os_name`/`event_kind`/`source_protocol`)은 소문자 정규화, `properties`/`context`/`traits`는 JSON 객체만 허용(배열·스칼라는 `{"value": ...}` 래핑). Segment `_metadata`·이벤트별 `integrations`·반복 `context.traits`(기본)와 PostHog `$snapshot`은 폐기합니다.
+   - **클라이언트 한정 `request.cf` Geo 보강**: `request.cf` 기반 무료 Geo(`country_code` ISO alpha-2 대문자, `T1`/`XX`는 NULL; 도시·리전은 `context.geo.*`)는 **클라이언트 SDK 요청(Segment `context.library` / PostHog `$lib`로 판별)에만 적용**합니다. Python 백엔드 서버 요청에 적용하면 모든 서버 이벤트의 `country_code`가 데이터센터 국가로 오염됩니다.
+2. **오류 응답 정책 (계약 테스트 1순위 고정)**:
+   - 인증 키 오류: `401` *(주의: 폐기된 쓰기 키에 `401` 반환 시 RN SDK가 무한 재시도할 수 있으므로 `401`/`400`/`413`/`429`/`503` 각각에 대한 Segment·PostHog RN/Python 실제 재시도 동작을 계약 테스트로 녹화해 정책을 고정합니다.)*
+   - 남용·장애(Workers Rate Limiting 초과, Pipelines 일시 장애): `429` 또는 `503`
+   - 개별 이벤트 검증 실패: **이벤트 단위 격리 후 배치 응답은 `200`** (4xx는 정상 이벤트까지 배치 전체 유실, 5xx는 불량 배치 무한 재시도 유발).
+3. **스키마 사전 검증 (CF 필수)** [CF 변경]: Basin Pipelines는 스트림 스키마 위반 이벤트를 `send()` 성공 후 dead-letter 없이 **조용히 드롭**합니다. 따라서 `hapsu-ingest`가 `send()` 직전에 스트림 스키마와 동일한 타입·`required`·크기 검증 및 5MB 청크 분할을 강제합니다.
+4. **식별자 누락·길이 초과 규칙**: `distinct_id`를 결정할 수 없거나 길이가 상한(예: 200자)을 초과하는 이벤트는 **자르지 말고 이벤트 단위 격리**합니다(자르면 서로 다른 유저가 합쳐짐).
+5. **입력 상한 & 남용 상한**: 압축 해제 후 본문 크기(5MB 이하), 배치당 이벤트 수, JSON 속성 깊이·크기 상한과 **Workers Rate Limiting 바인딩**을 강제합니다. *(키당 최대 일일 바이트 상한 = `초당 요청 상한 × 요청 크기 상한 × 86,400`으로 문서화합니다.)*
+6. **계약 테스트 (2단 구조)**:
+   - 매 커밋 CI: Miniflare(`vitest-pool-workers`)에서 Segment·PostHog RN/Python 실제 SDK 녹화 픽스처 재생
+   - SDK 버전 업데이트 시: Python(`segment-analytics-python`, `posthog` 7.x)은 로컬 Worker 대상 라이브 테스트, **RN(`@segment/analytics-react-native`, `posthog-react-native`)은 Node 목 환경에서 네이티브 `context`가 가짜가 되므로 SDK 버전당 1회는 실기기 또는 에뮬레이터에서 실제 페이로드와 오류 코드별 재시도 동작을 녹화**해 픽스처로 고정합니다.
 
-1. **책임**: 경로·응답 형식 정합, 인증 추출, 표준 이벤트 변환, 부가 요청 고정 응답.
-2. **오류 응답 정책**:
-   - 인증 키 오류: `401`
-   - 백프레셔(WAL·디스크 상한, 속도 제한): `429` 또는 `503` (SDK 재시도 유도)
-   - 개별 이벤트 검증 실패: **이벤트 단위 격리 후 배치 응답은 `200`** (4xx는 정상 이벤트까지 배치 전체 유실, 5xx는 불량 배치 무한 재시도 유발). 각 SDK의 실제 반응은 계약 테스트로 고정합니다.
-3. **식별자 누락 규칙**: `distinct_id`를 결정할 수 없는 이벤트(식별자 전부 누락)는 네이티브에서는 거부, SDK 어댑터에서는 이벤트 단위 격리합니다.
-4. **입력 상한**: 요청 본문 크기, 배치당 이벤트 수, JSON 속성 깊이·크기, `distinct_id` 길이(예: 200자 초과 처리) 상한을 강제합니다.
-5. **계약 테스트 (2단 구조)**:
-   - 매 커밋 CI: 실제 SDK에서 녹화한 요청 픽스처 재생
-   - 야간 / SDK 버전 업데이트 시: Node 환경에서 실제 SDK를 구동하는 라이브 계약 테스트 (모바일 에뮬레이터 미사용)
+---
 
-### 6.3 표준 이벤트 스키마
+### 6.3 표준 이벤트 스키마 (Fable 5.2 + Codex Astra 6.2 교차 리뷰 동결안)
 
-**기준선** [제안]: Segment 공통 필드와 PostHog `distinct_id` 모델을 모두 수용하는 합집합 스키마를 사용합니다.
+> **불변 스트림 스키마 원칙**: Basin Pipelines 스트림 스키마는 생성 후 수정 불가이므로, 모든 컬럼의 `NOT NULL / NULL` 계약과 Segment↔PostHog 행 단위 매핑 규칙을 스트림 생성 전에 고정합니다. SQL 예약어(`timestamp`, `type`) 충돌과 에이전트 혼동을 막기 위해 `occurred_at`·`event_kind`·`event_name`·`view_name` 네이밍을 채택합니다.
 
 **핵심 모델 세 가지**
 
 | 모델 | 요구사항 |
 |---|---|
-| 식별 (`distinct_id` 중심) | `distinct_id`를 **어댑터가 결정하는 주 식별자**로 정의합니다(PostHog는 원본 `distinct_id` 그대로, Segment·네이티브는 `COALESCE(user_id, anonymous_id)`). `user_id`와 `anonymous_id`는 프로토콜상 알 수 있을 때만 채웁니다. 병합은 저장 시점이 아니라 조회 시점에 해석합니다. |
-| 시간 (결정표 + UTC) | `original_timestamp`, `sent_at`, `received_at`을 모두 저장하고 아래 결정표로 `timestamp`를 계산합니다. 파티션과 워터마크의 날짜 경계는 **UTC** 기준입니다. |
-| 멱등성 | `(project_id, event_id)`를 중복 제거 키로 삼습니다(재전송 시 보정 `timestamp`가 달라질 수 있으므로 날짜 제외). SDK 어댑터에서 ID가 누락되면 **결정적 해시**(프로젝트, 식별자, 이벤트, 시각, 본문)로 생성해 재전송 중복 제거를 유지합니다. 네이티브는 `event_id` 필수(UUIDv7 권장)로 하거나 미지정 시 무작위 생성하고 "재전송 중복 제거 없음"을 문서화합니다. |
+| 식별 (`distinct_id` + `distinct_id_kind`) | `distinct_id`를 **유저 필터·집계·조인에 쓰는 유일한 주 식별자**로 정의하고(Segment `COALESCE(user_id, anonymous_id)`, PostHog 원본 `distinct_id`), 역할 구분용 **`distinct_id_kind`(`user` / `anonymous` / `unknown`)**를 함께 기록합니다. `user_id`/`anonymous_id`는 페이로드가 명시한 값만 채우며 **단독 필터 사용을 금지**합니다(`run_sql`에서 정적 경고). |
+| 시간 (상·하한 불변식 + UTC) | `original_at`, `sent_at`, `received_at`을 모두 저장하고 아래 결정표로 `occurred_at`과 `time_basis`를 계산합니다. **불변식 `received_at - 30일 <= occurred_at <= received_at + 5분`**을 강제해 1970년·미래 시계 오염을 막습니다. **Day 0 실측 확정**: Pipelines가 자동 추가하는 **`__ingest_ts`** (`day(__ingest_ts)` 파티션 키)만이 매니페스트·파티션 레벨 프루닝을 발동하므로(`received_at` 단독은 데이터 파일 통계 프루닝만 수행), 에이전트 쿼리의 안전한 파티션 프루닝 범위는 **`occurred_at ∈ [a, b)` → `__ingest_ts >= a - 5분 AND __ingest_ts < b + 30일 + 10분`**으로 고정합니다. |
+| 멱등성 (`at-least-once` + 매출 보정 규칙) [CF 변경] | `(project_id, event_id)`를 중복 제거의 유일한 키로 삼습니다(중복 행은 `occurred_at`/`received_at`이 다를 수 있으므로 `(event_id, occurred_at)` 조합 금지). 클라이언트 ID(`messageId`/`uuid`)가 없으면 **원천 시각이 있을 때만** 결정적 해시(`h1:`), **원천 시각이 없으면 무작위 UUID(`r1:`)**를 발급해 정당한 연속 클릭의 과소 집계를 막습니다. 저장소는 **`at-least-once`**를 정식 보장으로 채택하며, 고유 유저 지표(퍼널·리텐션)는 그대로 정확하고, **건수는 `COUNT(DISTINCT event_id)` / `APPROX_DISTINCT(event_id)`**, **금액·합계(매출 등)는 반드시 `event_id`당 1행으로 축소(`QUALIFY ROW_NUMBER() ... = 1` 또는 `GROUP BY event_id` 서브쿼리) 후 합산**합니다. |
 
-**시간 계산 결정표** [제안]
+**시간 계산 결정표 (`occurred_at` · `time_basis`)** [확정 제안]
 
-| `original_timestamp` | `sent_at` | `timestamp` (분석 기준 시각) |
+| `original_at` | `sent_at` (이벤트 우선, 없으면 배치) | `occurred_at` (UTC 분석 기준) | `time_basis` |
+|---|---|---|---|
+| 있음 | 있음 (PostHog `$ignore_sent_at` 거짓) | `received_at - (sent_at - original_at)` *(단, `> received_at`이면 `received_at`으로 재설정 → `reset_future`; `< received_at - 30일`이면 `received_at` 재설정 → `reset_past`)* | `corrected` / `reset_future` / `reset_past` |
+| 있음 | 없음 (또는 `$ignore_sent_at=true`) | `original_at` *(단, `> received_at + 5분`이면 `reset_future`; `< received_at - 30일`이면 `reset_past` — 모두 경계 절단 대신 `received_at` 재설정)* | `client` / `reset_future` / `reset_past` |
+| 없음 / 파싱 실패 / 범위 밖 | 무관 | `received_at` *(파싱 실패·연도 범위 밖은 `original_at = NULL` 저장, 격리하지 않음)* | `received` / `invalid` |
+
+- 타임존 오프셋 없는 ISO 문자열은 UTC로 해석합니다. PostHog 레거시 `offset`(ms)이 있고 `timestamp`가 없으면 `original_at = sent_at - offset`으로 계산합니다.
+- **결정적 해시 `event_id` (`h1:`) 입력**: `project_id`, `source_protocol`, `distinct_id`, `event_kind`, 원본 이벤트 이름, `original_at` 원문 문자열, 키 정렬 정규 JSON(`properties` + `traits`). (`received_at`, `sent_at`, `occurred_at`, `context`, Geo 제외. `original_at` 없으면 무조건 무작위 `r1:` 발급.)
+
+**최종 추천 스키마 — `events` 테이블 (사용자 스트림 27개 컬럼 + Pipelines 자동 컬럼 `__ingest_ts` = 물리 28컬럼, Pipelines #1 / Apache Iceberg v2)** [CF 변경]
+
+*(`raw` 컬럼 제거 — PII 중복·파이프라인 과금 2배 방지. 어댑터 디버깅용 원본은 필요 시 별도 7일 보존 `events_raw` 테이블로 분리. Day 0 1·2·9번 실측 완료: Pipelines가 1번 시스템 컬럼 `__ingest_ts`(`timestamp`, 파티션 `day(__ingest_ts)`)를 자동 주입하며, 시각 4컬럼은 Iceberg `timestamp`(UTC 마이크로초), `json` 3컬럼은 이중 인코딩 없는 Iceberg `string`, 전체 컬럼명 unquoted 사용 가능.)*
+
+| 컬럼 | 타입 (Iceberg 물리) | Null | 설명 |
+|---|---|---|---|
+| *(`__ingest_ts`)* | *`timestamp` (자동 주입)* | *`NOT NULL`* | *Basin Pipelines 자동 시스템 컬럼. 물리 파티션(`day(__ingest_ts)`)·매니페스트 프루닝·TTL 드롭 기준. 모든 `events` 쿼리에 범위 술어 필수* |
+| `project_id` | `string` | `NOT NULL` | 인증 쓰기 키에서 결정되는 프로젝트 (편의상 구분, 보안 경계 아님) [확정] |
+| `event_id` | `string` | `NOT NULL` | 중복 제거의 유일한 키. 클라이언트 발급(`messageId`/`uuid`, 128자 초과 시 해시) 또는 `h1:`/`r1:` 생성 |
+| `received_at` | `timestamp` (UTC) | `NOT NULL` | Worker 수신 시각(UTC). 시계 보정 불변식·`identity_edges` 최초 연결 기준 *(파티션 프루닝은 `__ingest_ts` 사용)* |
+| `occurred_at` | `timestamp` (UTC) | `NOT NULL` | 보정·검증된 발생 시각(UTC, 분석 기준). `received_at - 30일 <= occurred_at <= received_at + 5분` 보장 |
+| `original_at` | `timestamp` (UTC) | `NULL` | 클라이언트가 보낸 원천 발생 시각 원본 |
+| `sent_at` | `timestamp` (UTC) | `NULL` | 클라이언트 전송 시각 (이벤트 수준 우선, 없으면 배치 수준 `sentAt`/`sent_at`) |
+| `time_basis` | `string` | `NOT NULL` | `corrected` / `client` / `received` / `reset_future` / `reset_past` / `invalid` |
+| `event_kind` | `string` | `NOT NULL` | `track` / `screen` / `page` / `identify` / `group` / `alias` (소문자) |
+| `event_name` | `string` | `NOT NULL` | `track`은 원본 이름, 비-track은 고정 상수(`$screen`, `$pageview`, `$identify`, `$groupidentify`, `$create_alias`) — NULL 3값 논리 함정 차단 |
+| `view_name` | `string` | `NULL` | 명시적 화면·페이지 이름 (Segment `screen`/`page`의 `name`, PostHog `$screen`의 `$screen_name`; 일반 `track`의 현재 화면은 `context.current_view_name`과 구분) |
+| `distinct_id` | `string` | `NOT NULL` | 행위자 주 식별자 (유저 필터·집계·조인에 쓰는 유일한 컬럼) |
+| `distinct_id_kind` | `string` | `NOT NULL` | `user` / `anonymous` / `unknown` (PostHog 일반 행은 `$is_identified` 미확인 시 `unknown`) |
+| `user_id` | `string` | `NULL` | 페이로드가 명시한 계정 ID (단독 필터 금지; PostHog `$identify`에서 `distinct_id`, 일반 행은 `$is_identified=true`일 때만 채움) |
+| `anonymous_id` | `string` | `NULL` | 페이로드가 명시한 익명 ID (단독 필터 금지; PostHog `$identify`에서 `$anon_distinct_id`, 일반 행은 `$is_identified=false`일 때만 채움) |
+| `session_id` | `string` | `NULL` | 세션 ID (PostHog `$session_id`; Segment는 명시 등록 경로만, 기본 NULL) |
+| `platform` | `string` | `NOT NULL` | `ios` / `android` / `web` / `server` / `unknown` (소문자; 서버 트래픽을 NULL로 뭉개지 않음) |
+| `os_name` | `string` | `NULL` | 단말 소문자 OS 이름 (`ios`, `android` 등; Python 서버 호스트 OS 제외) |
+| `os_version` | `string` | `NULL` | 단말 OS 버전 (서버 NULL) |
+| `app_version` | `string` | `NULL` | 단말 앱 버전 (서버 NULL) |
+| `country_code` | `string` | `NULL` | ISO 3166-1 alpha-2 대문자 (클라이언트 요청 `request.cf.country`만; `T1`/`XX`는 NULL) |
+| `properties` | `json` (`string` 확정) | `NOT NULL` | 이벤트 업무 속성. 없으면 `{}`. PostHog context allowlist `$` 키와 `$set`은 제거해 이동(복제 금지 → 스캔 비용 절감). `$set_once`/`$unset`은 의미가 달라 원본 유지. *(Day 0 확인: 숫자 키에 `json_get_str`은 `NULL` 반환 → 타입별 `json_get_int`/`float`/`bool` 사용 필수)* |
+| `traits` | `json` (`string` 확정) | `NULL` | 유저·그룹 속성 변경(덮어쓰기 의미: Segment `identify`/`group`의 `traits`, PostHog `$set`). Segment RN 반복 `context.traits`는 **기본 폐기** |
+| `context` | `json` (`string` 확정) | `NOT NULL` | **Segment 경로 단일 방언**으로 정규화한 기기·앱·OS·로케일·라이브러리·geo + `groupId`/`previousId`/`category` + 확장 예약 `context.hapsu.*`. 없으면 `{}`. 중첩 경로 `json_get_str(context, 'os', 'name')` 정상 동작 확인 |
+| `source_protocol` | `string` | `NOT NULL` | `segment` / `posthog` |
+| `sdk_name`, `sdk_version` | `string` | `NULL` 각 | 보낸 라이브러리 (직접 HTTP 호출은 NULL) |
+| `normalization_version` | `int32` (`int` 확정) | `NOT NULL` | 어댑터 정규화 매핑 규약 버전 (동일 물리 스키마에서 매핑 변경 시점 추적) |
+
+> **고정 승격 컬럼 최종 동결**: `session_id`, `view_name`, `platform`, `os_name`, `os_version`, `app_version`, `country_code`의 실제 채움률과 스캔 절감 효과는 PoC 5(4개 SDK 실트래픽)에서 확인한 뒤 운영 스트림을 동결합니다.
+
+**Segment ↔ PostHog 핵심 매핑표 (행 단위 계약)**
+
+| 표준 컬럼 | Segment (RN 2.20.x / Python) | PostHog (RN 4.x / Python 7.x V0) |
 |---|---|---|
-| 있음 | 있음 | `received_at - (sent_at - original_timestamp)`, 상한 클램프 (`<= received_at + 허용 오차`) |
-| 있음 | 없음 (서버 이벤트 등) | `original_timestamp`, 상한 클램프 (서버 시계 신뢰) |
-| 없음 | 무관 | `received_at` |
+| `event_id` | `messageId` | `uuid` |
+| `event_kind` / `event_name` | `track` → `track` / 원본 `event`<br>`screen` → `screen` / `$screen`<br>`page` → `page` / `$pageview`<br>`identify` → `identify` / `$identify`<br>`group` → `group` / `$groupidentify`<br>`alias` → `alias` / `$create_alias` | 일반 이벤트 → `track` / 원본 `event` *(기타 `$` 제어 이벤트도 `track`/원본 유지)*<br>`$screen` → `screen` / `$screen`<br>`$pageview` → `page` / `$pageview`<br>`$identify` → `identify` / `$identify`<br>`$groupidentify` → `group` / `$groupidentify`<br>`$create_alias` → `alias` / `$create_alias` |
+| `view_name` | `screen`·`page`의 `name` *(무명 page는 NULL)* | `$screen`의 `properties.$screen_name` *(일반 `track`에 붙으면 `context.current_view_name`)* |
+| `distinct_id` / `distinct_id_kind` | `userId` 있으면 `user`, 없으면 `anonymousId`(`anonymous`) | 최상위 `distinct_id`(없으면 `properties.distinct_id`, 충돌 시 격리). `$identify`는 `user`, 일반 행은 `$is_identified` 확인 시 `user`/`anonymous`, 미확인 시 `unknown` |
+| `user_id` / `anonymous_id` | `userId` / `anonymousId` | `$identify`: `distinct_id` / `$anon_distinct_id`. 일반 행: `$is_identified` 확인 시만 채움, 없으면 둘 다 `NULL` |
+| `original_at` / `sent_at` | `originalTimestamp` 우선 없으면 `timestamp` / `sentAt`(이벤트→배치) | `timestamp`(없으면 `sent_at - offset`) / `sent_at`(배치 최상위) |
+| `session_id` | 명시 등록 경로만 (기본 NULL) | `properties.$session_id` |
+| `platform` / `os_name` / `os_version` / `app_version` | `context.library.name` + `context.os.*` + `context.app.version` (서버는 `platform='server'`, 단말 컬럼 NULL) | `$lib` + `$os` + `$os_version` + `$app_version` (Python 서버는 `platform='server'`, 단말 컬럼 NULL) |
+| `country_code` | 클라이언트 요청 `request.cf.country`만 (`T1`/`XX` → NULL) | 동일 |
+| `properties` / `traits` | `properties` / `identify`·`group`의 `traits` | `properties`(context allowlist 키·`$set` 제외) / `$set` |
+| `context` | `context`(반복 `traits` 제거) + `groupId`·`previousId`·`category` + `geo` | allowlist `$` 키(`$os*`·`$app_*`·`$device_*`·`$locale`·`$timezone`·`$screen_*`·`$lib*`) → Segment 경로 변환 + `geo` |
+| 폐기 대상 | `_metadata`, 이벤트별 `integrations`, 반복 `context.traits`(기본), 본문 `writeKey` | `$snapshot`, 본문 `api_key` |
 
-**권장 컬럼** [제안]
+**최종 추천 스키마 — `identity_edges` 테이블 (9개 컬럼, Pipelines #2 / Apache Iceberg)** [CF 변경]
 
-| 컬럼 | 타입 (DuckDB) | 설명 |
-|---|---|---|
-| `project_id` | `VARCHAR` | 프로젝트 구분자 (편의상 구분, 보안 경계 아님) [확정] |
-| `event_id` | `VARCHAR` | 메시지 ID. `(project_id, event_id)` 중복 제거 키 |
-| `type` | `VARCHAR` | identify, group, track, page, screen, alias |
-| `event` | `VARCHAR` | 원본 이벤트 이름 (screen/page 이름 포함 원본 보존) |
-| `distinct_id` | `VARCHAR` | 어댑터가 결정하는 주 식별자 (Parquet 정렬·프루닝용 물리 컬럼) |
-| `user_id`, `anonymous_id` | `VARCHAR` | 프로토콜상 구분 가능할 때만 기록 (PostHog 일반 이벤트는 NULL 가능) |
-| `original_timestamp`, `sent_at`, `received_at` | `TIMESTAMPTZ` | 원본 시각 세 가지 (`received_at`은 UTC 파티션·TTL 기준) |
-| `timestamp` | `TIMESTAMPTZ` | 시간 결정표로 보정·클램프된 발생 시각 (분석 기준) |
-| `properties` | `VARIANT` | 이벤트 속성 (`traits`, `$set`, `$set_once`, `$groups`, PostHog `$` 속성 포함. 최상위 `VARIANT` 유지) |
-| `context` | `VARIANT` | 앱, 기기, OS, 로케일 등 (최상위 `VARIANT`. 프로토콜마다 채워지는 정도가 다름을 `get_schema`에 명시) |
-| `source_protocol` | `VARCHAR` | 어느 어댑터로 들어왔는지 |
-| `sdk_name`, `sdk_version` | `VARCHAR` | 보낸 SDK 정보 (PostHog는 `$lib`/`$lib_version`에서 추출) |
-| `schema_version` | `SMALLINT` | 표준 스키마 버전 |
-| `raw` | `VARCHAR` | 원본 페이로드 (**기본 꺼짐**, 선택 활성화) |
+| 컬럼 | 타입 | Null | 설명 |
+|---|---|---|---|
+| `project_id` | `string` | `NOT NULL` | 프로젝트 구분자 |
+| `from_id` | `string` | `NOT NULL` | 익명 ID |
+| `to_id` | `string` | `NOT NULL` | 계정 ID (`from_id <> to_id` 강제) |
+| `received_at` | `timestamp` (UTC) | `NOT NULL` | 서버 수신 시각 ("최초 연결" 판정 기준 — 조작 불가) |
+| `occurred_at` | `timestamp` (UTC) | `NOT NULL` | 원인 이벤트의 보정 발생 시각 |
+| `event_id` | `string` | `NOT NULL` | 원인 이벤트 `event_id` (역추적·엣지 중복 제거·삭제 감사) |
+| `edge_type` | `string` | `NOT NULL` | `identify` / `observed` / `alias` (표준 CTE는 `identify`·`observed`만 사용) |
+| `source_protocol` | `string` | `NOT NULL` | `segment` / `posthog` |
+| `normalization_version` | `int32` | `NOT NULL` | 부모와 동일한 정규화 규칙 버전 |
 
-**식별자 병합 모델 (`identity_map`)** [제안]
-
-- 원본 이벤트 테이블은 수정하지 않고, 이벤트 적재와 같은 트랜잭션에서 연결이 관측될 때 삽입 전용 엣지 테이블 `identity_map(project_id, from_id, to_id, first_seen_at)`에 기록합니다(원본 이벤트에서 언제든 재구축 가능).
-  - Segment: `user_id`와 `anonymous_id`가 함께 온 이벤트에서 `(anonymous_id → user_id)` 엣지 생성.
-  - PostHog: `$identify` 이벤트의 `($anon_distinct_id → distinct_id)`에서만 엣지 생성.
-- **통일된 조회 해석 & 1:N 팬아웃 방지**:
-  - `from_id`당 최초 연결 1건(`arg_min(to_id, first_seen_at)`)만 채택해 1:N 조인 팬아웃(퍼널 부풀림)을 방지합니다.
-  - 다중 Writer 경합으로 중복 엣지가 들어가도 `GROUP BY` + `min(first_seen_at)` 집계로 무해합니다.
-  - 공개 뷰 `events_resolved`는 `person_id = COALESCE(map[distinct_id], distinct_id)`를 제공합니다.
-- **타임라인 조회 2단계 패턴**: `events_resolved`에 `person_id = 'u1'`을 직접 걸면 조인 후 필터로 풀스캔이 되므로, "맵에서 연결된 `distinct_id` 집합 조회 → `distinct_id IN (...)`" 2단계(테이블 매크로·도구)로 유도합니다.
+- **전송 조건 & 폐기 필터**:
+  - **폐기**: `from_id = to_id` 자기 참조 및 무의미 ID 목록(`anonymous`, `guest`, `distinct_id`, `undefined`, `null`, `true`, `false`, `0`, `[object Object]`, `NaN`, `None`, 빈 문자열 등)은 전송하지 않습니다.
+  - **전송 대상**: ① **Segment** `event_kind = 'identify'`에서 `user_id`+`anonymous_id` 동시 존재(`edge_type='identify'`), ② **Segment 서버 SDK**의 비-identify 이벤트에서 두 ID 동시 존재(`edge_type='observed'`, `identify` 없는 백엔드 복구용; Worker isolate 로컬 LRU로 반복 전송 억제), ③ **PostHog** `$identify`에서 `$anon_distinct_id` 존재(`edge_type='identify'`), ④ `alias` 계열은 `edge_type='alias'`로 기록만 두고 v0 표준 병합에서는 제외.
+  - **재구축 가능성**: PostHog `$identify` 행에도 `user_id`/`anonymous_id`를 채우므로, 엣지 스트림 `send()`만 실패해도 양 프로토콜 모두 `events`에서 `identity_edges`를 100% 재구축할 수 있습니다.
+- **표준 조회 해석 (1:N 팬아웃 + 유저→유저 순환 방어)**:
+  - `ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1`(동시각 동률은 `to_id` 사전순)으로 `from_id`당 최초 연결 1건만 채택하고, **`from_id NOT IN (SELECT to_id FROM identity_edges WHERE project_id = ...)`** 조건으로 리셋 없는 유저→유저 재식별(`A→B`, `B→A`) 순환을 차단합니다. *(Day 0 6번 실측 확정: `ROW_NUMBER()`, `QUALIFY`, `NOT IN`, `NOT EXISTS`, `LEFT JOIN` 모두 정상 지원, **`MIN_BY`는 미지원(`HTTP 400`)**이므로 표준 CTE는 `ROW_NUMBER()`/`QUALIFY`로 고정.)*
+  - **특정 유저 타임라인 (2단계 패턴)**: `resolve_identity`가 `identity_edges`에서 연결된 `distinct_id` 집합을 먼저 조회한 뒤 `WHERE project_id = ... AND distinct_id IN (...) AND __ingest_ts >= ...`를 실행합니다(기본 범위 **최근 7일**, 파티션 프루닝).
+  - **엣지 TTL**: 엣지보다 오래된 익명 이벤트는 이미 만료되므로 `identity_edges`도 `events`와 동일하게 **365일 TTL 드롭**을 적용합니다.
 - **알려진 한계**: 공용 기기에서 로그아웃 시 SDK 리셋을 호출하지 않으면 다음 유저 로그인 전 익명 이벤트가 첫 유저에게 귀속됩니다.
 
-### 6.4 저장소 (DuckLake — 조건부 기준안)
+---
 
-> 현재 조건부 기준안인 **DuckLake (DuckDB 2.0.1+ LTS + DuckLake 1.1)**를 전제로 쓴 절입니다. 6.8절의 Day 0 스모크 또는 PoC 1~3 중 하나라도 통과하지 못하면 기준안을 **ClickHouse**로 전환합니다(PoC 1의 ClickHouse 기준선 DDL과 설정을 폴백 자산으로 보존).
+### 6.4 저장소 · 주간 TTL/GDPR 정리 잡 · 조회 가드레일
 
-- **카탈로그와 스토리지**
-  - 최소 구성: 로컬 `SQLite` 카탈로그(네트워크 볼륨 금지; 저널 모드 제어 가능 여부는 Day 0/PoC에서 확인) + 로컬 디스크 `Parquet`. S3/R2는 선택 사항. 데이터 디렉터리 잠금 파일로 단일 인스턴스 실행을 보장합니다.
-  - 확장 구성: `PostgreSQL` 카탈로그 + `S3` 또는 `Cloudflare R2`. `hapsu catalog migrate`(Writer 정지 → 인라인 데이터 전부 flush → 메타데이터 복사 → 스냅샷·행 수 검증)로 무손실 이전 경로를 제공합니다.
-- **카탈로그 백업·정리 순서·복원 (v0 필수)** [제안]
-  - 단일 프로세스 원칙을 유지하기 위해 별도 데몬(Litestream) 대신 **프로세스 내 주기적 `VACUUM INTO` + 외부 스토리지(R2/S3) 업로드**를 사용합니다.
-  - **RPO 목표**: 5~15분 (일간 백업은 최대 24시간 메타데이터·인라인 데이터 유실 위험).
-  - **정합성 규칙**: **"백업 후 정리"** 및 **"파일 정리 지연(`cleanup_old_files`) > 백업 주기 + 여유"**를 강제해 복원된 카탈로그가 이미 삭제된 Parquet 파일을 가리키지 않게 합니다.
-  - Parquet까지 로컬 디스크에 두는 순수 로컬 구성은 호스트 디스크 장애 시 내구성 한계가 있음을 문서화하고, `hapsu restore` 복원 절차와 훈련(PoC 5)을 제공합니다.
-- **파티션과 정렬** [제안]
-  - 파티션: **`PARTITIONED BY (day(received_at))`** (UTC 기준). 지난 날짜 파티션이 불변으로 유지되어 지연 도착·시계 오류로부터 컴팩션 전제를 보호합니다. 분석 시 `timestamp >= X` 조건에는 상한 클램프 덕분에 `received_at >= X` 프루닝 힌트를 안전하게 추가할 수 있습니다.
-  - 정렬: **`SORTED BY (project_id, distinct_id, timestamp)`**. 특정 유저 타임라인의 RowGroup 프루닝을 확보하고 다개월 집계는 컬럼 스캔으로 처리합니다.
-- **가변 JSON 저장 (`VARIANT`)**
-  - `properties`, `context`는 최상위 **`VARIANT`** 컬럼으로 저장합니다(중첩 `STRUCT(VARIANT)`, `VARIANT[]` 금지).
-  - `read_json` 호출 시 `columns={...}`와 `format='newline_delimited'`를 명시하고 `properties`/`context`를 `JSON`으로 읽은 뒤 `::JSON::VARIANT`로 변환합니다.
-- **`event_id` 중복 제거 (워터마크 기반 2단계)** [확정]
-  1. **수집 전/배치 내 최적화**: Rust 인메모리 LRU(최선 노력) + 배치 `INSERT` 시 배치 내 `QUALIFY` 중복 제거.
-  2. **일간 정리**: 닫힌 UTC 파티션에 대해 파티션 내부 중복과 **직전 7일(`W = 7일`, 설정 가능)** `event_id` 중복을 `DELETE`(**`received_at`이 가장 이른 행 유지**) 후 재작성하고, 같은 트랜잭션에서 워터마크를 **리터럴 상수**로 박아 공개 뷰를 재생성합니다.
-  3. **조회 뷰**: `received_at < 워터마크`는 그대로, `>= 워터마크`는 `QUALIFY row_number() OVER (PARTITION BY project_id, event_id ORDER BY received_at ASC) = 1`을 적용해 `UNION ALL`합니다.
-  4. **보장 범위**: 일반 재전송은 즉시 제거되며, 며칠 오프라인이었다가 늦게 도착한 재전송은 최대 약 하루 동안 중복으로 보이다가 일간 정리에서 합쳐집니다(7일 초과 지연 재전송 제외). [확정]
-- **데이터 보존 기간 (TTL)** [확정]
-  - 기본 TTL은 **`received_at` 기준 365일(1년)**이며 설정으로 변경·비활성화할 수 있습니다. 일간 유지보수에서 일 파티션 단위로 삭제합니다.
-- **추가 전용 메타데이터 카탈로그 (`event_catalog`, `property_catalog`)** [제안]
-  - DuckLake에서 잦은 `UPDATE`는 삭제 파일을 누적시키므로, 이벤트 건수·시각과 JSON 키 경로·관측 타입·샘플은 **추가 전용 델타 행(시간 단위 집계)**으로 기록하고 뷰에서 합산합니다.
-  - 동적 키 폭증을 막기 위해 이벤트당 키 수 상한을 두고, 샘플 값에는 개인정보 노출 방지를 위해 **길이 제한·비활성화 옵션·만료**를 둡니다.
-- **SQL 샌드박스 (읽기 전용 조회 보호)**
-  - 읽기 전용 ATTACH, `SELECT` 문장 허용 목록, `allowed_directories`, `lock_configuration`, 확장 자동 설치/로드 비활성화, `read_text`/`ATTACH`/`COPY TO`/`INSTALL`/`SET`/httpfs SSRF 차단, 쿼리 타임아웃·동시성 세마포어(1~2개)·결과 행/바이트 상한.
+- **저장소: R2 + Basin Catalog (Apache Iceberg v2 · 2테이블)** [CF 변경]
+  - **`events`** (Basin Pipelines #1 쓰기): roll 60초(실측 가시성 ~2분), Pipelines 자동 컬럼 `__ingest_ts` 기준 **`day(__ingest_ts)` 일 단위 UTC 파티션**(`sort_order=[]`, Day 0 1번 확정), Basin Catalog **자동 binpacking 컴팩션 ON + 스냅샷 만료 ON(`1d` 최소 보관일 확정 — Day 0 7번; 48시간 지연 + 1일 만료로 GDPR 물리 삭제 약 3일 내 완료)**.
+  - **`identity_edges`** (Basin Pipelines #2 쓰기): `identify` 한정 소형 테이블, 자동 binpacking 컴팩션 ON + 스냅샷 만료 ON(`1d`).
+- **정리 잡 (`hapsu-cleanup` — 100% Cloudflare: 주 1회 Workers Cron → Cloudflare Workflows + Cloudflare Containers)** [CF 변경]
+  - *정렬(`SORTED BY`)과 물리 중복 제거(`W=7일`)는 수행하지 않습니다.* 따라서 평소 자동 컴팩션을 켜 둘 수 있고 2-테이블 분리·워터마크가 필요 없습니다.
+  - **100% Cloudflare 완결 실행 & 토큰 격리**: 외부 스케줄러(GitHub Actions 등) 없이 주 1회 **Workers Cron Trigger**가 **Cloudflare Workflows**를 깨워 **Cloudflare Containers**(PyIceberg 이미지, scale-to-zero)를 실행합니다. 대규모 GDPR 삭제 시에도 Workflows가 파티션/배치 단위 스텝으로 쪼개 실행해 컨테이너 중도 종료에도 안전하게 재개(durable resume)됩니다. R2 Admin 토큰은 `hapsu-cleanup` 전용 **Workers Secrets**에만 보관합니다.
+  - **[초경량] 주간 TTL (365일 보존 [확정])**: 주 1회 ~30줄 PyIceberg 잡이 `events`와 `identity_edges`에서 365일 초과 **닫힌 과거 파티션(`__ingest_ts` 기준)만 메타데이터 드롭**합니다(데이터 재작성 0, ~10초 실행 후 scale-to-zero, 비용 사실상 `$0`).
+  - **[주간 일괄 배치] GDPR 유저 삭제**: *"초경량"은 TTL에만 해당합니다.* 테이블이 미정렬이라 365일 활동 유저 1명 삭제 시 최악 월 1억 건에서 90~280GB 재작성이 발생할 수 있으므로 아래 규칙으로 안전·효율화합니다:
+    - **주간 일괄 처리**: 삭제 요청을 R2 객체 1개(큐 파일)에 모아 **주 1회 한 번의 재작성**으로 여러 유저를 일괄 삭제합니다(대규모에서는 수 시간 걸릴 수 있음을 문서화; Workflows 스텝 재개 지원).
+    - **2단계 커밋 (파이프라인 커밋 창 충돌 방지)**: Pipelines가 ~2분(roll 60초 + 커밋 전파) 주기로 커밋하므로, ① 새 Parquet 파일을 먼저 작성 완료 → ② 테이블 스냅샷 새로고침 → ③ 기존 파일 삭제 + 새 파일 추가를 짧은 원자 커밋(Day 0 7번 실측: 65,536행 `events` 6.67초 / `identity_edges` 4.26초)으로 완료합니다. 커밋 실패 시 잡이 직접 생성한 미참조 고아 파일을 삭제합니다.
+    - **컴팩션 일시 정지 & `identity_edges` 동일 보호**: 자동 컴팩션과의 경합(행 부활·중복)을 막기 위해 잡 실행 동안 `events`와 `identity_edges`(파티션 보호 없음)의 자동 컴팩션을 일시 OFF하고 종료 시 다시 ON합니다(Day 0 7번 테이블 단위 토글 성공 확인).
+    - **삭제 술어 & 공용 기기 보호 (PostHog 일반 행 포함)**: 삭제 대상을 **`distinct_id = 대상 OR user_id = 대상 OR (distinct_id IN (대상이 유일·최초 연결자인 익명 ID) AND user_id IS NULL)`**로 정의해 PostHog 식별 후 일반 행(`user_id IS NULL`) 누락을 막고 공용 기기의 타 유저 데이터를 보호합니다. *(공용 기기에서 A·B 다중 유저에 연결된 익명 ID는 A 엣지 제거 후 B가 유일 소유자로 재해석되지 않도록 충돌 익명 ID 목록을 별도 기록/미귀속 처리합니다.)*
+    - **삭제 후 재수집 방지**: 상태가 없으므로 삭제 후 수집 중단은 앱 책임임을 문서화합니다. 48시간 이전 닫힌 파티션 대상 + 스냅샷 만료(`1d` 확정) 후 **약 3일 내 물리 삭제**가 완료됩니다(GDPR 30일 기한 여유 충족).
+    - **CoW 기본 채택 (Day 0 8번 실측 반영)**: PyIceberg가 merge-on-read 미지원으로 CoW로 폴백됨을 확인했습니다(`added-position-deletes=False`). v0는 **CoW 2단계 커밋 전략**을 유지하고, 향후 Rust/Spark 기반 Iceberg writer 도입 시에만 merge-on-read를 재검토합니다.
+    - *(검증 보완 및 폴백 규칙)* Day 0 7번에서 65초 준비 구간 동안 파이프라인 스냅샷 변경이 일어나지 않아(`snap_changed=False`, 실제 주기 ~120초), **PoC 3에서 준비 구간 >150초로 실제 동시 커밋 충돌 내성을 최종 검증**합니다. 여기서 플랫폼 제약으로 막힐 때만 v3의 `landing`/`curated` 2-테이블 모듈을 도입합니다.
+- **조회 엔진 & 메타데이터 캐시** [CF 변경]
+  - **Basin SQL 단일 확정**: Read-Only 분산 엔진(최소 10MB 과금 = `$0.000025/회`, `$0.0025/GB`).
+  - **메타데이터 도구 (`list_events`, `list_property_keys`, `resolve_identity`, `get_status`)**: 별도 DO·Workers Cron 없이 요청 시점 Basin SQL로 조회하고 **Workers Cache API에 5~15분 캐시**합니다. *(주의: Workers Cache API는 `workers.dev`에서 동작하지 않고 콜로별 캐시이므로 **커스텀 도메인 전제**입니다. 캐시 미사용 시에도 메타데이터 비용은 회당 1센트 미만으로 무시할 수준입니다.)*
+  - **SQL 비용·정확성 가드레일**:
+    - `hapsu-mcp`는 `hapsu-ingest`와 별도 Worker·별도 호스트·별도 토큰으로 격리하고 **Cloudflare Access / OAuth**를 기본 보호선으로 둡니다.
+    - **정적 사전 검사 2종**: ① `events` 쿼리에 **`__ingest_ts` 범위 술어**가 없으면 실행 전 거부(파티션·매니페스트 프루닝 불변식 안내 — Day 0 1번 실측상 `received_at` 단독은 매니페스트 전체 스캔 유발), ② `user_id`/`anonymous_id`를 `distinct_id` 없이 WHERE/JOIN에 사용하면 응답에 **"PostHog 행 누락 가능"** 경고 부착.
+    - `run_sql` 실행 전 **과금 없는 `EXPLAIN FORMAT JSON`의 추정 스캔 바이트**를 검사해 임계값 초과 시 사전 차단하고, 실행 후에는 REST 응답의 **`result.metrics` (`bytes_scanned`, `files_scanned`, `r2_requests_count`, `cache_hits`)** 실측값을 그대로 로깅·반환합니다(Day 0 3번 확정).
+    - 기본 `LIMIT 500`(최대 `10,000`, `OFFSET` 페이지네이션), 타임아웃 **30초 이하**, 타임라인 기본 조회 범위 **7일**.
 
-### 6.5 에이전트 인터페이스 (MCP)
+---
 
-- MCP가 주요 인터페이스입니다. [확정]
-- **구현 방식** [확정]: Hapsu Rust 바이너리 안에 **전용 MCP 서버**를 내장합니다. **단순하게 시작하되 향후 편의 도구를 쉽게 추가할 수 있는 확장 구조**로 설계합니다.
+### 6.5 에이전트 인터페이스 (원격 MCP)
+
+- **원격 MCP가 주요 인터페이스입니다.** [확정]
+- **구현 방식** [CF 변경]: `hapsu-mcp` Worker 안에 **Stateless Remote MCP Server**를 내장합니다 (`agents/mcp/server`의 `createMcpHandler` + `@modelcontextprotocol/server`, **Streamable HTTP** 표준, `nodejs_compat` 플래그). 로컬 stdio 클라이언트는 `mcp-remote`로 연결합니다.
+- **인증**: Bearer 토큰(Claude Code/Cursor 등 헤더 지원 클라이언트) + **OAuth(`OAuthResourceServer`) / Cloudflare Access** (웹 커넥터·팀 공유 대응).
 - **계층 구조** [제안]
-  - `MCP ServerHandler` (비공개 포트 Streamable HTTP + 베어러 토큰, 로컬 클라이언트용 stdio)
-  - `ToolRegistry` (`Tool` 트레이트: 도구 추가 = 구현체 1개 + 레지스트리 등록 1줄. `hapsu tool call` CLI로도 노출해 골든 테스트 가능)
-  - `QueryEngine` (읽기 전용 DuckDB 조회 인스턴스 + 타임아웃/행·바이트 상한/취소 가드레일)
+  - `McpHandler` (Streamable HTTP + OAuth/Access/Bearer 인증)
+  - `ToolRegistry` (도구 정의 + Zod 스키마; `hapsu tool call` CLI·골든 테스트에서도 재사용)
+  - `BasinSqlClient` (Basin SQL REST API + `EXPLAIN` 바이트 가드레일 + 30초 타임아웃 + Workers Cache API)
 - **설계 원칙**
-  - 시맨틱 레이어는 공개 뷰와 테이블 매크로(`events`, `events_resolved`, `user_timeline(...)`)로 두고, 원본 테이블은 `_raw` 접두사로 숨깁니다.
-  - 편의 도구는 매개변수화한 SQL 템플릿을 실행하는 얇은 래퍼로 두고, **응답에 실제 실행한 SQL을 함께 반환**합니다.
+  - 에이전트는 가상 뷰가 아닌 실제 테이블 2개(`events`, `identity_edges`)를 직접 봅니다. `get_schema`가 스키마(자동 파티션 컬럼 `__ingest_ts` 포함), `at-least-once` 중복 보정 규칙(건수 vs 매출 합계 `event_id` 1행 축소 `QUALIFY` 예시), `identity_edges` 순환 차단 `LEFT JOIN` 복사-실행 CTE 패턴(`MIN_BY` 미지원 명시), `occurred_at` ↔ `__ingest_ts` 파티션 프루닝 불변식(`a - 5분 ~ b + 30일 + 10분`), `distinct_id` 필수 사용 규칙, `context` 단일 Segment 경로, Basin SQL 타입별 JSON 함수(`json_get_str`은 숫자 키에 `NULL` 반환하므로 `json_get_int`/`float`/`bool` 사용)를 명확히 안내합니다.
+  - 편의 도구는 매개변수화한 SQL 템플릿을 실행하는 얇은 래퍼로 두고, **응답에 실제 실행한 SQL·소요 시간·실측 `result.metrics` 스캔량(MB, 파일 수)**을 함께 반환합니다.
   - 응답은 토큰 절약형(컬럼/행 배열 또는 TSV + `truncated` 플래그)으로 반환합니다.
-- **v0 최소 도구 5개** [제안]
+- **v0 최소 도구 6개** [제안]
 
-| 도구 | 역할 |
-|---|---|
-| `get_schema` | 공개 뷰/컬럼 설명 및 사용 규칙(중복 제거 워터마크, 식별자 해석, `timestamp` vs `received_at`, `context` 프로토콜 차이, `VARIANT` 문법) |
-| `get_status` | 데이터 신선도, 현재 중복 제거 워터마크, 보존 범위, 마지막 유지보수 시각 |
-| `list_events` | `event_catalog` 델타 뷰 기반 이벤트 이름, 건수, 최초/최근 시각 (365일 풀스캔 회피) |
-| `list_property_keys` | `property_catalog` 델타 뷰 기반 이벤트별 `properties`/`context` 키 경로, 관측 타입, 채움률, 샘플 값 |
-| `run_sql` | 읽기 전용 SQL 실행(매개변수, 기본 행 상한, 경과 시간 반환) |
+| 도구 | 방식 (캐시) | 역할 |
+|---|---|---|
+| `get_schema` | Workers 정적 | `events`(사용자 27컬럼 + 시스템 `__ingest_ts`)·`identity_edges`(9컬럼) 스키마, `__ingest_ts` 파티션 프루닝 불변식, `distinct_id` 단일 키 규칙, 매출 합계/식별자 병합 검증된 표준 SQL 패턴(`ROW_NUMBER`/`QUALIFY`, `MIN_BY` 미지원), `context` 단일 Segment 경로, 타입별 Basin SQL JSON 문법 |
+| `get_status` | Basin SQL (5분 캐시) | 데이터 신선도(최근 `__ingest_ts` / `received_at`), 보존 범위(365일 TTL 기준), 총 이벤트 근사 건수 |
+| `list_events` | Basin SQL (10분 캐시) | 최근 N일(기본 30일) `event_kind`·`event_name`별 근사 건수, 최초/최근 시각 (회당 ~10MB 스캔, 1센트 미만) |
+| `list_property_keys` | Basin SQL 샘플 (15분 캐시) | 지정 이벤트 최근 N행 샘플을 Worker에서 파싱해 키 경로, 관측 타입 + **권장 타입별 JSON 추출 함수(`json_get_str`/`int`/`float`/`bool`)**, 근사 채움률, 샘플 값 반환 (PII 보호 적용) |
+| `resolve_identity` | Basin SQL (5분 캐시) | `identity_edges`에서 `user_id`/`anonymous_id`에 연결된 모든 `distinct_id` 집합 조회 |
+| `run_sql` | Basin SQL | 읽기 전용 SQL 실행(`__ingest_ts` 범위 필수 검사, `user_id` 단독 필터 경고, `EXPLAIN` 스캔 바이트 사전 차단, 기본 500행 상한, 30초 타임아웃, 소요 시간·`result.metrics` 실측 스캔량 반환) |
 
-- **향후 확장 도구 후보**: `get_user_timeline`, `funnel`, `retention`, `segment_count`, `explain_sql`, `write_event`(네이티브 어댑터 경유, 기본 꺼짐).
+- **향후 확장 도구 후보**: `get_user_timeline`(기본 7일, 2단계 자동 실행), `funnel`, `retention`, `segment_count`, `explain_sql`, `write_event`(Segment HTTP API 경유, 기본 꺼짐).
 
-### 6.6 사람용 UI
+---
 
-- 최소화합니다. [확정]
-- 프로젝트·키 관리, 카탈로그 이전(`hapsu catalog migrate`), 복원(`hapsu restore`), 격리 세그먼트 재적재 같은 운영 작업은 설정 파일과 CLI로 처리합니다. [제안]
+### 6.6 사람용 UI 및 배포·업그레이드 DX
+
+- 사람용 분석 UI는 만들지 않습니다. [확정]
+- **단순한 셀프호스팅 DX** [CF 변경]:
+  - **사전 조건**: Cloudflare Workers Paid 계정($5/월) + R2 활성화(결제 수단 등록) + 대시보드에서 **R2 Admin Read & Write API 토큰 수동 발급**. *(Cloudflare `Deploy to Cloudflare` 버튼은 Pipelines·Basin Catalog를 자동 생성하지 못하므로 CLI 마법사를 표준으로 둡니다.)*
+  - **5분 프로비저닝 (`npx hapsu cf init`)**: 토큰 입력 후 R2 버킷 생성, Basin Catalog 활성화(스냅샷 만료 `1d` 확정), Pipelines 2세트(`events`, `identity_edges`, 싱크 `--type r2-data-catalog`, Wrangler v4.169+ / Node 22+) 생성, `hapsu-ingest` / `hapsu-mcp` 배포 및 Secrets 주입을 일괄 자동화합니다(`cliftonc/icelight` MIT의 launch/teardown 패턴 참고).
+  - **IaC & 정리 잡 배포**: 프로덕션 팀용 **Terraform (Cloudflare Provider v5.19+)** 템플릿, `npx hapsu cf teardown`, GDPR 삭제 요청 등록 CLI(`npx hapsu queue-delete-user <id>` → R2 큐 객체 기록)를 제공하며, `hapsu-cleanup`(**Cloudflare Workflows + Containers** + 주 1회 Cron Trigger)도 `wrangler deploy` 한 번으로 동일 Cloudflare 계정에 일괄 배포됩니다(외부 CI 불필요).
+  - **로컬 개발 & CI**: Miniflare(`vitest-pool-workers`)로 어댑터 단위/계약 테스트를 로컬·외부 PR CI에서 수행하고(RN은 SDK 버전당 1회 실기기/에뮬레이터 녹화 픽스처), Basin 쿼리·`hapsu-cleanup` E2E는 스테이징 Cloudflare 계정에서 야간/릴리스 CI로 실행합니다.
+
+---
 
 ### 6.7 비기능·보안·운영 요구사항
 
 | 항목 | 요구사항 |
 |---|---|
-| 구현 언어·라이선스 | **Rust**, **MIT 라이선스** [확정] (`axum`, `duckdb-rs` + DuckDB 2.0.1+ LTS, `rmcp` 등) |
-| 공개 범위 | **외부 셀프호스터 대상 오픈소스** (순수 OSI 라이선스 스택) [확정] |
-| 최소 사양·배포 | **4GB RAM ($20/월 VPS)**에서 단일 Docker 컨테이너(확장 사전 포함)로 기동. [확정] 모바일 SDK는 HTTPS가 필수이므로 **내장 ACME 또는 리버스 프록시(Caddy)** 구성을 기본 배포 가이드에 포함 |
-| 목표 규모·스토리지 | **월 수백만~수천만 이벤트** 기본 커버. [확정] 365일 TTL 기준 **로컬 80GB SSD는 월 1~2천만 건(40GB는 월 500만~1천만 건)**이 현실적 상한이며(가용 공간 50~60%), 그 이상은 R2/S3 또는 추가 볼륨을 권장 (아래 스토리지 가이드 참고) |
-| 디스크 보호 | **디스크 워터마크** 강제: 80% 경고, 90% 컴팩션 축소, 95% 수집 `503` 반환 |
-| 네트워크·키 관리 | **수집(공개)과 MCP(비공개) 포트 분리**. 쓰기 키-프로젝트 매핑은 설정 파일로 관리하며 키 회전·폐기, MCP 토큰 범위(읽기/쓰기)·회전, 키·IP별 속도 제한, 본문·배치·속성 크기 상한 적용 |
-| 보안·멀티 프로젝트 | 페이로드 검증, MCP 기본 읽기 전용 + SQL 샌드박스. 멀티 프로젝트는 편의상 구분(보안 경계 아님). [확정] |
-| 개인정보·유저 삭제 | 유저 삭제 절차(`events` + `identity_map` + 카탈로그 샘플 + WAL/`dead/` + 백업) 및 물리 삭제 완료까지의 시간, IP 저장 정책을 문서화 |
-| 관측성 | `/healthz`, `/readyz`, Prometheus 지표(WAL 크기, 미적재 최장 대기, 격리 세그먼트 수, 파일·스냅샷 수, 카탈로그 크기, 워터마크 지연, 마지막 유지보수 시각, 디스크 여유, RSS, 거부 이벤트 사유별 건수) |
-| 업그레이드 | 기동 시 자동 마이그레이션, 버전 테이블, 마이그레이션 전 백업, **DuckDB 2.0.1+ 버전 고정 및 다운그레이드 불가** 명시 |
+| 구현 언어·라이선스 | **TypeScript (Cloudflare Workers)**, **MIT 라이선스** [확정/CF 변경] (`Hono`, `agents/mcp/server`, `@modelcontextprotocol/server`, `zod`, `wrangler`). 정리 잡(`hapsu-cleanup`)은 **Cloudflare Workflows + Cloudflare Containers**(Python `PyIceberg`, scale-to-zero)로 100% CF 내 배포. |
+| 공개 범위 | **외부 셀프호스터 대상 오픈소스** (MIT) [확정] |
+| 최소 사양·비용 | **Cloudflare Workers Paid ($5/월)** 계정. **월 1,000만 건 약 $6, 월 1억 건 약 $15~$44** (SDK 페이로드 크기에 따라 변동, 종량제·플랫폼 지출 상한 미보장). [CF 변경] |
+| 목표 규모 & 스케일 경로 | v0(Lean Basin)로 **월 수백만~수천만 이벤트** 편안 커버. 억 단위에서 실측 임계값 초과 시 수집 경로 변경 없이 v1+ 스케일 모듈(curated + 일간 정렬/중복 정리) 추가 가능. [확정/CF 변경] |
+| 수집 지연·중복 | **약 2분(110~135초) 수집 지연**(roll 60초 + 커밋 전파, Day 0 실측), **`at-least-once`**, TTL **365일**(주간 초경량 드롭), GDPR 주간 배치 삭제(스냅샷 `1d` 확정 시 **~3일 내 물리 삭제**; 수집 중단은 앱 책임). [확정/CF 변경] |
+| 네트워크·키·남용 방어 | **수집(`hapsu-ingest`, 공개)과 MCP(`hapsu-mcp`, 비공개) Worker·호스트·토큰 완전 분리.** `hapsu-ingest`는 R2 Admin 토큰 미보유 + Rate Limiting + 압축 해제 후 크기 상한 강제. `hapsu-mcp`는 Cloudflare Access / OAuth + `EXPLAIN` 사전 차단 + `result.metrics` 실측 로깅. `hapsu-cleanup`의 R2 Admin 토큰은 전용 **Cloudflare Workers Secrets**에 격리 보관. [CF 변경] |
+| 보안·개인정보·멀티 프로젝트 | 페이로드 검증, 스트림 스키마 사전 검증, MCP 기본 읽기 전용, **IP 저장 정책(기본 미저장, 클라이언트 한정 `request.cf` 국가/도시만 선택 저장) 및 RN `context.traits` PII 제거 정책** 문서화. 멀티 프로젝트는 편의상 구분(보안 경계 아님). [확정] |
+| 관측성 | `/healthz`, Workers 로그(사전 검증 격리 카운터 1차 지표), `get_status` 신선도·보존 범위 확인, Pipelines GraphQL 드롭 지표 *(Day 0 4번에서 데이터셋명/Analytics Read 권한 별도 확인 필요)*. |
+| 데이터 이식성 | 표준 **Apache Iceberg + R2 (egress 무료)** 덕분에 언제든 DuckDB·ClickHouse·Spark 등으로 데이터 락인 없이 이관/직접 조회 가능. [확정/CF 변경] |
 
-**스토리지 가이드 (365일 TTL, `raw` 꺼짐, Parquet zstd 60~150B/이벤트 추정 — PoC 1에서 실측 확정)**
+---
 
-| 월 이벤트 | 365일 행 수 | Parquet 추정 용량 | 권장 스토리지 |
+### 6.8 비용 구조 · 스케일 업그레이드 조건 · 필수 검증 게이트 (Day 0 + PoC 1~5)
+
+**알려진 리스크 (Lean Basin 채택 시 감수할 트레이드오프)**
+
+1. **플랫폼 성숙도 & 버전 고정 불가**: Cloudflare Basin은 2026-10-01 GA된 최신 관리형 서비스(과금 2026-08 시작)로, 일부 한도 문서가 미비하고 사용자가 엔진 버전을 고정할 수 없습니다.
+2. **플랫폼 지출 상한 부재 가능성 (Denial-of-Wallet)**: 모바일 앱의 공개 쓰기 키 유출 시 과금이 증가할 수 있습니다(Rate Limiting으로 키당 일일 상한 = `초당 상한 × 요청 크기 상한 × 86,400`까지 억제 + 입력 크기 상한).
+3. **Basin SQL 비공개 예산 한도**: 수개월 대규모 `properties` 필터나 다중 조인이 `400`으로 거부될 수 있습니다(PoC 1에서 실측 검증, 탈락 시 `Container DuckDB` 폴백).
+4. **R2 Admin 토큰 권한 범위**: Pipelines 싱크와 Basin SQL REST가 R2 Storage Admin read/write 토큰을 요구합니다(`hapsu-ingest` 완전 격리 + `hapsu-mcp` Cloudflare Access로 노출면 최소화).
+5. **파티션 키 규율 (Day 0 해소·보완)**: Pipelines가 `day(__ingest_ts)` 일 단위 파티션을 자동 생성함을 확인했습니다. 단, `received_at`만 조건에 쓰면 데이터 파일은 통계로 걸러지나 매니페스트 전체를 스캔하므로, 모든 `events` 쿼리에 `__ingest_ts` 범위 조건을 정적 가드레일로 강제합니다.
+
+**현실적 월간 비용 시뮬레이션 (종량제, 상한 없음 — PoC 5에서 실제 SDK 트래픽으로 실측 확정)**
+
+*가정: 이벤트당 비압축 0.8~3KB(Segment ~1KB, PostHog RN `$` 속성 포함 시 2~3KB), 평균 배치 3~20건/요청, Parquet 압축률 ~7배, 365일 보관(6개월 시점 기준). DO·Workers Cron·KV·상시 Container 비용 $0.*
+
+| 항목 | 월 1,000만 건 | 월 5,000만 건 | 월 1억 건 | 단가 및 민감도 요인 |
+|---|---|---|---|---|
+| Workers Paid 기본료 | $5.00 | $5.00 | $5.00 | 1,000만 요청 포함 |
+| Workers 추가 요청 | $0 | $0 ~ $2 | $0 ~ $7 | 배치 10건+이면 $0, 소배치 + PostHog `/flags`·`/decide` 또는 Segment `/settings` 호출 반영 |
+| Basin Pipelines (2세트) | **$0** | $0 ~ $6 | **$5 ~ $25** | 스트림 무료. 50GB 무료 초과 시 **비압축** 기준 싱크 `$0.06/GB` (+ SQL 변환 시 `$0.04/GB`). **최대 민감도 항목** |
+| R2 스토리지 (1~7일 스냅샷 포함) | ~$0.20 | ~$0.80 | ~$1.50 ~ $2.00 | `$0.015/GB`, 10GB 무료, egress 무료 |
+| Basin Catalog | ~$0 | ~$0.30+ | 불명(실측) | 100만 오퍼레이션 무료 초과 시 `$9/100만` |
+| Basin SQL 쿼리 (메타데이터 캐시 포함) | ~$0.50 | $1 ~ $4 | **$2.50 ~ $10+** | `$0.0025/GB`(10GB 무료, 최소 10MB). 6개월 `properties` 필터 1회 30~60GB → 에이전트 사용량 비례 |
+| 주간 TTL 잡 (`hapsu-cleanup`) | **~$0** | **~$0** | **~$0** | 주 1회 10초 메타데이터 드롭 (초경량) |
+| 주간 GDPR 삭제 배치 (`hapsu-cleanup`) | **~$0** | 소액 | 요청 빈도 비례 | Cloudflare Containers 기본 무료 할당(25 GiB-hr · 375 vCPU-min/월) 활용. 월 1억 건·365일 활동 유저는 90~280GB 재작성(수 시간, Workflows 스텝 + Container 시간 과금 발생) |
+| **합계 (현실 추정)** | **~$6 / 월** | **~$7 ~ $18 / 월** | **~$15 ~ $44 / 월** | *헤드라인: 월 1천만 ~$6, 월 1억 ~$15~44 (SDK별 페이로드 크기 비례, GDPR 대규모 재작성 별도), 지출 상한 없음* |
+
+**v1+ 스케일·고도화 모듈 활성화 조건 (실측 임계값)**
+- 아래 중 하나라도 실측으로 넘으면, 현재 `events` 테이블을 그대로 `events_landing`으로 두고 옆에 `events`(curated) + 일간 Maintenance Container 모듈(정렬·물리 중복 제거·워터마크)만 추가합니다(**수집 경로 변경 0**):
+  - 7일 유저 타임라인 p95 > **30초**
+  - 실측 SDK 재전송 중복률 > **1%** (건수 지표 정확도 요구 발생 시)
+  - 월 Basin SQL 스캔 비용 > **$20** (정렬/사후 승격으로 절감 실익 발생 시)
+  - 억 단위 다개월 JSON 퍼널에서 Basin SQL `400` 예산 거부 발생 시
+
+---
+
+**확정 게이트: Day 0 스모크 (완료: `GO_POC1`) + 필수 PoC 5건** [CF 변경]
+
+#### Day 0 스모크 실측 결과 (2026-11-28 완료 — 판정 **`GO_POC1`**, PASS 7 / WARN 2 / FAIL 0)
+
+상세 리포트: [day0-smoke/smoke-report.md](./day0-smoke/smoke-report.md) · 재현 스크립트: [day0-smoke/run_day0.sh](./day0-smoke/run_day0.sh)
+
+| # | 항목 | 결과 | 실측 결과 및 v4.5 설계 반영 |
 |---|---|---|---|
-| 300만 | 3,600만 | 2~5GB | 로컬 SSD (40GB+) |
-| 1,000만 | 1.2억 | 7~18GB | 로컬 SSD (80GB+) |
-| 3,000만 | 3.6억 | 22~54GB | Cloudflare R2 / S3 또는 추가 볼륨 |
-| 5,000만 | 6억 | 36~90GB | Cloudflare R2 / S3 (월 ~$1.4 수준) |
+| 1 | 파티션·프루닝 | **PASS** | Iceberg `format_version=2`, 1번 시스템 컬럼 **`__ingest_ts`** 자동 주입, 파티션 **`day(__ingest_ts)`**, `sort_order=[]`. 미래 조건 비교: 전체 `5파일 / 8,056B` vs `received_at` `EmptyExec`이지만 메타 `5파일 / 8,056B` vs **`__ingest_ts` `3파일 / 1,687B`(매니페스트 프루닝 발동)** → 정적 가드레일 키를 `__ingest_ts`로 전환 |
+| 2 | JSON·시각 물리 타입 왕복 | **PASS** | 시각 4컬럼=`timestamp`(UTC 마이크로초·`+09:00` 정규화 왕복 정상), `properties`/`traits`/`context`=`string`(이중 인코딩 없음), `normalization_version`=`int`. 중첩 경로(`context.os.name`), `$` 키, 한글 UTF-8 정상. 숫자 키는 `json_get_int=19` / `json_get_str=null` → `list_property_keys`에 타입별 getter 안내 필수 확정 |
+| 3 | REST 스캔 바이트 필드 | **PASS** | 응답 `result.metrics`에 **`bytes_scanned`, `files_scanned`, `r2_requests_count`, `cache_hits`** 기본 포함 확인 |
+| 4 | 스키마 위반 드롭 | **PASS** | `required`/타입 위반 전송이 HTTP `200 committed:1` 후 **적재 0건(조용한 드롭)** 확인, 정상 건은 1건 적재. `roll-interval=60` 기준 실제 가시성 지연 **~119초(약 2분)** 확인. *(GraphQL 파이프라인 데이터셋은 빈 배열 반환 — Analytics Read 권한/스키마 별도 확인 필요)* |
+| 5 | 계정 지출 상한 API | **WARN** | Alerting API `HTTP 403`(Notifications Read 스코프 부재). 기존 전제대로 앱 레이어 Rate Limiting을 1차 방어선으로 유지 |
+| 6 | 엣지 JOIN·윈도우·매출 축소 | **PASS** | `ROW_NUMBER()`, `QUALIFY`, `NOT IN`, `NOT EXISTS`, `LEFT JOIN` 모두 `200`. 병합 CTE(`user_a1`, 4건) 및 동일 금액($19×2+재시도) `QUALIFY` 중복 제거(`purchases=2, gross=38`) 정확 일치. **`MIN_BY` 미지원(`HTTP 400`) 확정** |
+| 7 | TTL/GDPR 2단계 커밋·컴팩션·스냅샷 | **PASS** | **`snapshot-expiration` 최소 `1d` 확정**(카탈로그·테이블 단위 모두 성공), 테이블 단위 컴팩션 OFF/ON 성공. 65,536행 대상 `events` 6.67초 / `identity_edges` 4.26초 커밋, GDPR 잔존 0건, 유지 64,880/64,880건 보존. *(단, 65초 준비 구간 중 파이프라인 스냅샷 미변경(`snap_changed=False`, 실제 주기 ~120초) → PoC 3에서 준비 구간 >150초로 동시 충돌 재검증)* |
+| 8 | Iceberg merge-on-read | **WARN** | PyIceberg가 `CoW`로 폴백(`added-position-deletes=False`). v0 기본 **CoW 2단계 커밋 전략** 확정 |
+| 9 | 예약어·식별자 확인 | **PASS** | v4.4 전체 컬럼명 unquoted `SELECT`/`WHERE`/`GROUP BY`/`ORDER BY` 모두 `200` |
 
-### 6.8 자원 효율, 스케일 및 알려진 리스크
-
-**알려진 리스크 (DuckLake 조건부 채택 시 감수할 트레이드오프)**
-
-1. **신생 버전 리스크**: DuckDB 2.0.0 LTS와 DuckLake 1.1(`VARIANT` SQLite/Postgres 인라이닝)은 2026년 10월 말 출시된 최신 경로입니다. 2.0.1 이상에서 출발하고 바이너리에 버전을 고정하며 업그레이드 테스트를 CI에 넣습니다.
-2. **프로세스 운명 공동체**: DuckDB `memory_limit`은 버퍼 매니저 우회 연산으로 초과될 수 있어 나쁜 에이전트 쿼리가 수집 프로세스를 OOM-kill할 위험이 있습니다(WAL 선기록 + 읽기/쓰기 예산 분리 + 자동 재시작으로 완화).
-3. **단일 정렬 순서**: 타임라인 우선 정렬을 택했으므로 이벤트 이름 기준 프루닝은 희생하고 컬럼 스캔에 의존합니다.
-4. **`VARIANT` 슈레딩 불확실성**: 파일 첫 로우 그룹 구조로 자동 슈레딩되어 이벤트 종류가 섞일 때 편차가 생길 수 있습니다(PoC 1 핵심 검증 대상).
-
-**수집 경로 (로컬 NDJSON WAL + 일괄 적재)** [제안]
-
-- HTTP 배치를 표준 이벤트로 변환해 로컬 append-only **NDJSON WAL 세그먼트**에 기록합니다.
-  - **내구성**: 50~100ms 그룹 커밋 `fsync` 후 `200 OK` 반환. 레코드에 `wal_version` 포함.
-  - **복구 및 격리**: 기동 시 활성 세그먼트의 마지막 불완전 줄을 절단하고 봉인 세그먼트만 적재. N회 실패 시 `dead/`로 격리(경보 + CLI 재적재 명령).
-  - **상태 주의**: 로컬 WAL 때문에 수집 노드는 수초 동안 상태를 가지므로 영속 볼륨과 종료 시 드레인이 필수입니다.
-- **일괄 적재 및 멱등성**: 2~5초 또는 N건마다 로테이션 → Writer가 `read_json()`(명시적 스키마)으로 읽어 `::JSON::VARIANT` 일괄 `INSERT` + 같은 트랜잭션에 `_ingest_log(node_id, segment_id, committed_at)` 기록 → 커밋 성공 후 세그먼트 삭제.
-
-**4GB VPS 메모리 예산** [제안]
-
-| 항목 | 예산 |
-|---|---|
-| OS + 페이지 캐시 | 0.8~1GB |
-| Rust 힙 (HTTP 버퍼, LRU, MCP) | 0.2~0.3GB |
-| DuckDB 쓰기 / 유지보수 인스턴스 | 0.5~0.75GB |
-| DuckDB 조회 인스턴스 (MCP) | 1~1.25GB |
-| 한도 밖 할당 여유 | 0.5GB 이상 |
-
-- 쓰기/조회 인스턴스 분리(한 프로세스 내 공존은 Day 0/PoC 3 검증), `threads = vCPU`, `preserve_insertion_order=false`, `temp_directory` 스필(`max_temp_directory_size`), 스왑 1~2GB, 자동 재시작.
-
-**유지보수 루프 (Writer 큐와 분리된 별도 커넥션)** [제안]
-
-- 확장 구성에서는 어드바이저리 락으로 `hapsu maintain` 단일성을 보장합니다.
-- **주기**: 2~5초 WAL 적재(Data Inlining 활용) → 5~15분 `VACUUM INTO` 외부 백업 및 `ducklake_flush_inlined_data()` → 매 시간 스냅샷 만료·계층형 컴팩션(목표 파일 128~256MB, `max_compacted_files` 제한) → 일간 중복 제거 + 워터마크 뷰 갱신 + TTL 삭제 → 백업 이후 안전한 지연 뒤에 `ducklake_cleanup_old_files()`.
-
-**DuckLake 확정 게이트: Day 0 스모크 + 필수 PoC 5건** [확정]
-
-모두 **실제 4GB RAM / 2 vCPU / 160GB+ 디스크 VPS**에서 수행합니다.
-
-- **Day 0 스모크 (1~2일, 대형 PoC 착수 전 필수)**: `duckdb-rs` + DuckDB 2.0.1+ + `ducklake` + `sqlite`로 ① 한 프로세스 내 인스턴스 2개 동시 ATTACH 및 SQLite 저널 모드 확인, ② 최상위 `VARIANT` 인라이닝 INSERT, ③ `ducklake_flush_inlined_data()`, ④ 정렬 테이블 `ducklake_merge_adjacent_files()`, ⑤ 리터럴 워터마크 뷰 재생성, ⑥ 중복 행 `DELETE`를 단건 실행해 API·동작 가용성을 먼저 확인합니다.
+#### 필수 PoC 1~5
 
 | # | PoC | 검증 내용 | 통과 기준 |
 |---|---|---|---|
-| 1 | **쿼리 성능 + ClickHouse 기준선** | 합성 3억 행(6개월×5천만, 160GB+ 디스크), 이벤트 200종(종류별 키 30~50개), 유저 100만. 동일 데이터를 4GB 튜닝 ClickHouse에도 적재(DDL·설정 폴백 자산 보존) | 유저 타임라인 30일(`distinct_id` 2단계 식별자 해석) p95 < 1초(로컬) / < 3초(R2). `properties` 필터 6개월 3단계 퍼널 < 60초, OOM 없음, 피크 RSS < 3.2GB, `EXPLAIN ANALYZE` 프루닝 확인, 이벤트당 저장 바이트 실측, ClickHouse 대비 3배 이내 |
-| 2 | **수집 소크 + 크래시·디스크 풀** | 72시간 50건/초 + 1,000건/초 버스트. 임의 `kill -9`, **디스크 풀(워터마크/커밋 중 공간 부족)**, **며칠 지연된 재전송** 시나리오 포함 | 응답한 이벤트 유실 0, 보장 범위 기준 중복 0, 신선도 p99 < 10초, RSS·카탈로그 크기 평탄, 디스크 풀 복구 후 무손상 |
-| 3 | **메모리 압박 하 유지보수** | 수집 + 에이전트 쿼리 1~2개와 동시에 컴팩션·중복 제거·TTL(7일 백로그 + 비정상 대형 일 파티션 포함). 로컬 및 R2 | **단일 프로세스 내 인스턴스 2개 + SQLite 공존 확인**, OOM-kill 없음, 컴팩션 중 적재 지연 < 30초, 일 파티션(160만 행) 컴팩션 < 10분, 만료 후 스냅샷 수 안정 |
-| 4 | **패키징** | DuckDB 2.0.x + `ducklake`/`sqlite`/`httpfs`/`postgres` 확장 포함 재현 가능 빌드(x86_64, aarch64) | 오프라인 환경에서 `docker run` 한 줄로 기동, 콜드 스타트 < 2초, 패치 업그레이드 시 카탈로그 정상 |
-| 5 | **이전·분리·복원·샌드박스** | SQLite → PostgreSQL 및 로컬 → R2 이전, **`hapsu restore` 백업 복원 훈련**, 역할 분리 동시 구동, 악성 SQL 목록 실행 | 이전·복원 전후 행 수·스냅샷 일치, 커밋 재시도 폭주 없음, 악성 SQL 전부 차단 또는 타임아웃, 수집 영향 없음 |
+| 1 | **Basin SQL 단독 성능·비용·정확성** | 합성 1~3억 행(6개월, 이벤트 200종, 키 30~50개, 유저 100만, **중복 1% 주입**)을 `events`에, **`identify` 전용 실제 비율 볼륨**을 `identity_edges`에 적재. ① 미정렬 7일/30일 유저 타임라인(`__ingest_ts` 프루닝) 지연·스캔량, ② `identity_edges` 순환 차단 `LEFT JOIN` + 6개월 `properties` 필터 3단계 퍼널(고유 유저 지표 정확성), ③ **동일 금액 재전송 포함 매출 합계(`QUALIFY` 1행 축소)**, ④ PostHog 기기 키 `context` 이동 전/후 `properties` 스캔 바이트 비교, ⑤ 동시 쿼리 3~5개 | 6개월 퍼널 **< 30초**(`400`/리소스 에러 없음), 7일 타임라인 p95 < 10초(30일 < 30초), 6개월 퍼널 1회 과금 **목표 규모(6억 행) 환산 기준 ≤ $0.15**, 중복 1% 주입 시 고유 유저 퍼널·매출 합계 오차 0%, `EXPLAIN` 추정 vs `result.metrics.bytes_scanned` 실측 오차 확인 |
+| 2 | **Pipelines 2세트 적재·신선도·사전 검증 소크** | **24시간 이상** 50건/초 + 1,000건/초 버스트(`events_stream` + `identity_edges_stream`). 스키마 위반·gzip 압축 폭탄·5MB 초과·`send()` 실패 주입, **Worker 배포 중** 트래픽 유지 | 사전 검증 통과 후 응답한 이벤트 유실 0, 조회 반영 지연 p95 **< 150초**(Day 0 실측 ~120초 기준), 스키마 위반 드롭 0(Worker 사전 격리), 요청당 CPU ms 안정 |
+| 3 | **주간 TTL/GDPR 잡 검증 (`hapsu-cleanup`)** | Pipelines가 오늘 파티션에 커밋 중인 상태에서, ① 365일 초과 파티션 메타데이터 드롭(`events` + `identity_edges` TTL), ② **준비 구간 150초 이상(실제 파이프라인 스냅샷 변경 발생 보장, `snap_changed=True`) 상태에서 2단계 커밋 충돌 없이 성공 (Day 0 7번 보완)** + **365일 활동 유저 1명 삭제(PostHog 식별 후 `user_id IS NULL` 행 포함)** + **공용 기기(익명 ID 1개에 2명 연결) 케이스** + **커밋 실패 주입(고아 파일 자가 정리)**을 컴팩션 일시 OFF → 2단계 커밋 → ON으로 실행 | TTL < 30초, `snap_changed=True` 동시 커밋 성공, GDPR 1명 삭제 총 재작성 GB·소요 시간·피크 메모리 측정 완료, **며칠 뒤 재조회해도 PostHog 포함 대상 행 0·전체 정상 행 수 불변(부활·중복 없음)**, 공용 기기 타 유저 데이터 무손상, **스냅샷 만료(`1d`) 후 R2에서 옛 파일 객체 실제 소멸 확인**, 실패 시 고아 파일 0 |
+| 4 | **5분 프로비저닝 · 원격 MCP · 캐시/가드레일** | 기존 Paid 계정 + R2 Admin 토큰 입력 후 `hapsu cf init` → `teardown`. Claude Code/Cursor(Bearer) 및 OAuth 요구 MCP 클라이언트 연결, **`__ingest_ts` 필수 검사**·`user_id` 경고·`EXPLAIN` 바이트 사전 차단·`result.metrics` 실측 반환 및 **커스텀 도메인** 기준 Workers Cache API 메타데이터 캐시 검증 | 토큰 입력 후 초기 배포 **< 5분**(사전 단계 수 별도 기록), OAuth/Access 인증 및 정적·`EXPLAIN` 가드레일 정상 동작, 커스텀 도메인 캐시 히트 `<50ms` |
+| 5 | **실제 SDK 계약·비용 실측 & 유출 키 남용 방어** | 실기기/에뮬레이터 녹화 RN SDK(`@segment/analytics-react-native` 2.20.x, `posthog-react-native` 4.x) + 실제 Python SDK(`segment-analytics-python`, `posthog` 7.x V0) 트래픽으로 ① **`401`/`400`/`413`/`429`/`503`별 SDK 재시도 동작**, ② **PostHog RN `$is_identified`·`$screen_name` 지속·재식별 `$anon_distinct_id`·Python `sent_at` 키 이름 확인**, ③ **승격 컬럼 7종 SDK별 적격 행 채움률**, ④ **Python 서버 이벤트 Geo 미적용**, ⑤ 이벤트당 비압축 바이트·배치 크기·부가 호출·1주일 청구 대조 + 유출 키 Rate Limiting 공격 시뮬레이션 | 6.8절 비용표 실측 확정, 오류 응답 정책·운영 스트림 스키마 동결, Rate Limiting(`429`)이 과금 폭주를 `초당 상한 × 요청 크기 상한 × 86,400` 이내로 억제 |
 
 - **결정 규칙**:
-  - Day 0 + PoC 1~3 통과 → **DuckLake 최종 확정** (이후 PoC 4~5 통과 후 구현 착수).
-  - PoC 1에서 `VARIANT` 집계만 기준 미달 → 자주 쓰는 키를 타입 컬럼으로 승격해 재측정, 그래도 미달이면 **ClickHouse**로 전환.
-  - Day 0, PoC 2, PoC 3 실패(API 부재, 유실, OOM, 컴팩션 정체) → **ClickHouse**로 전환.
+  - **Day 0(1~9) 통과 (`GO_POC1`, 완료)** → CoW 2단계 커밋 기반 Lean Basin으로 PoC 1~3 착수.
+  - PoC 1~3 통과 → **Lean Basin + 주간 TTL/GDPR 잡 최종 확정** (PoC 4~5 통과 후 운영 스트림 동결 및 구현 착수).
+  - PoC 3에서 `snap_changed=True`(>150초 준비 구간) 동시 커밋만 플랫폼 제약으로 실패 → GDPR이 필수이면 v3의 2-테이블(`landing`/`curated`) 구조 도입, 그렇지 않으면 GDPR을 v1으로 미루고 순수 Lean Basin 진행.
+  - PoC 1에서 **Basin SQL**이 탈락(`400` 거부·지연·비용 과다) → 그때 **Container DuckDB** 조회 엔진을 대체 후보로 측정(CF 수집 배관은 유지; 읽기 전용 카탈로그 토큰으로 R2 Admin 리스크도 감소).
+  - PoC 2에서 Cloudflare 수집 자체가 실패 → VPS + DuckLake 대안(착수 전 **`olup/porcupine` 평가 선행**)으로 회귀 검토.
+
+---
 
 ## 7. 검토한 대안 및 포지셔닝
 
 | 대안 | 판단 및 이유 |
 |---|---|
-| **ClickHouse** | **조건부 2순위(폴백).** 성숙도·중복 제거/TTL 내장·프로젝션·쿼리 거버넌스·장애 격리·스케일 상한에서 최강. Day 0 또는 PoC 1~3에서 DuckLake가 탈락하면 PoC 1 기준선 자산을 바탕으로 채택합니다. |
-| PostHog 셀프호스팅 | 취미용 배포로 규정되어 있고 상용 지원이 없습니다. |
-| Jitsu | Segment RN SDK 호환이 문서화된 유일한 ClickHouse 기반 구현체이나 Kafka 필수·프로덕션 K8s 요구. |
-| RudderStack | HTTP API가 Segment 호환이지만 데이터 플레인 운영이 무겁습니다. |
-| Trench | 수신 경로가 `POST /events`와 `events` 배열이라 Segment SDK를 바로 붙일 수 없고 Kafka 필수. |
-| OpenPanel | 전용 RN SDK가 있지만 최소 4GB RAM에 서비스가 여러 개 필요하며 대시보드 중심 제품. |
-| Aptabase | 가장 가볍지만 사용자 식별과 셀프호스팅용 `host` 옵션이 README에 문서화되어 있지 않음. |
-| Porcupine | 컨셉이 가장 유사(에이전트 전용, MCP, PostHog/Segment 호환). 1인 메인테이너 v0.x로 설계 참고용. |
-| PostgreSQL + TimescaleDB | 컬럼스토어 압축·보존정책이 Apache 2.0이 아닌 Timescale License(TSL)라 MIT/OSI 오픈소스 목표와 충돌하며, JSONB 저장/스캔 효율이 낮습니다. (`pg_mooncake`는 인수 후 업스트림 정체) |
-| 순수 Parquet + DuckDB (레이크 없음) | 실시간 조회와 컴팩션 관리 문제가 있었으나, DuckLake의 Data Inlining과 계층형 컴팩션으로 해소되어 DuckLake를 채택 후보로 올렸습니다. |
-| 순수 단일 파일 DuckDB | 최소 구성에서는 단순하나 S3 분리와 다중 노드 확장이 안 되어 목표 7과 충돌. (DuckLake 유지보수 PoC 실패 시 2순위 참고) |
-| QuestDB | 네이티브 JSON 컬럼이 없어(`VARCHAR` 런타임 파싱) 다개월 임의 `properties` 분석에 부적합. |
-| GreptimeDB / Apache Doris | 관측성(메트릭/로그/트레이스) 중심이거나 4GB 최소 사양·제품 분석 워크로드에 맞지 않음. |
-| chDB | 장기 실행 수집 서버용이 아니고 Rust 바인딩 성숙도가 낮음. |
-| 다중 DB 백엔드 | SQL 방언이 에이전트에게 그대로 노출되고 엔진별 최적화·검증 비용이 폭증합니다. |
+| **v3 (2-테이블 + 일간 Maintenance + DO/Cron/KV)** | 배포 부품 ~11종·규약 9개로 v0 기준 과함. v0는 Lean Basin으로 단순화하고, v3의 정렬·물리 중복 제거 부분은 **실측 임계값 초과 시 켜는 v1+ 스케일 모듈**로 격하. |
+| **로컬 DuckDB stdio MCP (클라우드 수집만)** | 가장 단순하고 쿼리비 `$0`이나, **원격 MCP 미지원**(요구사항 불충족) 및 로컬 회선 다운로드 한계(월 1,000만~3,000만 건 상한)로 탈락. |
+| **Container DuckDB 조회 (CF 수집 + DuckDB)** | **PoC 1 폴백 후보.** Basin SQL이 `400` 거부·성능 미달 시 채택(읽기 전용 카탈로그 토큰 사용 가능, 뷰·매크로 지원). |
+| **VPS + Rust + DuckLake 단일 컨테이너안** | 벤더 중립(`docker run`)이 최우선이라면 1순위. 단, 4GB OOM·WAL·SQLite 백업·HTTPS 운영 부담이 크며 `olup/porcupine`과 제품 범위가 크게 겹침. |
+| **`cliftonc/icelight`** (MIT, 별 16) | Workers + Basin 3종 + Drizzle Cube + 대시보드·MCP를 갖춘 자칭 "예제 프로젝트". PostHog 프로토콜·식별자 병합·TTL/GDPR이 없어 포크 대상은 아니며, **launch/teardown 스크립트와 Basin 배관만 참고/차용**. |
+| **`sidequery/hogflare`** (Rust Worker, 별 33) | PostHog 호환 수집 + Persons DO + R2 Iceberg + 대시보드·리플레이·플래그. **LICENSE 파일이 없어 법적으로 포크·재사용 불가**하며, Segment·MCP 미지원. |
+| **`olup/porcupine`** (Go, MIT, v0.25) | 임베디드 DuckDB + DuckLake, PostHog·Segment 호환, MCP, UI 없음 — **원본 VPS안과 거의 동일한 제품**(단, 크래시 시 응답한 이벤트 유실 가능 명시). 원본 VPS안으로 회귀 시 최우선 평가 대상. |
+| **`pug-sh/pug`** (Go, AGPL-3.0 + CLA) | ClickHouse + NATS + Postgres + 자체 SDK + 대시보드 + 내장 MCP. 무거운 부속 DB 3개 운영이 필요해 방향이 다름. |
+| **`benvinegar/counterscale`** | CF Workers + Workers Analytics Engine 기반 웹 애널리틱스(90일 보존·샘플링). 제품 이벤트·타임라인·임의 JSON 퍼널에 부적합. |
+| **GCP (Cloud Run + BigQuery)** | 기능 완성도(네이티브 JSON·자동 클러스터링·파티션 TTL·행 삭제·뷰)는 높으나, 온디맨드 과금이 **비압축 논리 바이트 기준**이라 6개월 JSON 스캔 1회에 무료 1TiB를 넘길 수 있고 GCP/IAM 진입장벽이 높아 후순위. |
+| **AWS (Lambda + Firehose + S3 Tables + Athena)** | 서비스 조각·IAM·과금 축이 과도하게 복잡해 인디·오픈소스 셀프호스팅 DX 최하. |
+| **MotherDuck / ClickHouse Cloud** | MotherDuck Business $250/월 고정, ClickHouse Cloud 상시 수집 ~$70~160+/월로 비용 목표 초과. |
+| **원본안 + Railway / Fly.io PaaS** | OS 관리·원클릭 배포는 해결되나 앱 내부 WAL/OOM/백업/컴팩션 개발·운영 부담은 그대로 남음. |
+| PostHog / Jitsu / RudderStack / Trench / OpenPanel / Aptabase | ClickHouse·Kafka·Postgres 등 무거운 인프라 또는 대시보드 중심 설계로 목표와 방향이 다름. |
+
+---
 
 ## 8. 미결 사항 및 검증 게이트
 
 **기술 검증 게이트 (구현 전 필수)**
 
-1. **Day 0 스모크 + DuckLake 확정 게이트 PoC (1~5) 실행**: 실제 4GB / 2 vCPU / 160GB+ 디스크 VPS에서 6.8절 Day 0과 PoC 1~3을 먼저 검증해 DuckLake 최종 확정 여부(또는 ClickHouse 전환)를 결정합니다.
-2. **계약 테스트용 SDK 타겟 버전 고정 및 세부 동작 확인**:
-   - PostHog: `posthog-react-native` 4.x 최신 버전 고정 및 `/batch/` 압축·부가 호출·오류 재시도 동작 확인(5.0 Capture v1 출시 시 후속 추가).
-   - Segment: `@segment/analytics-react-native` 2.20.x 실제 배포 버전 확인, `integrations["Segment.io"]` 포함 최소 설정 응답 형태 및 `writeKey` 전송 위치 확인.
-3. **도그푸딩 우선순위 확인**: 현재 내부 앱에서 사용 중인 SDK 종류를 확인해 3종 어댑터(PostHog, Segment, 네이티브) 중 도그푸딩 착수 순서를 정합니다.
-4. **세부 설계 `[제안]` 항목 최종 확정**: PoC 결과를 반영해 파티션/정렬, `identity_map`, 델타 카탈로그, MCP v0 도구 5개, 어댑터 오류 응답·입력 상한을 구현 스펙으로 동결합니다.
+1. ~~**Day 0 스모크 (9항목)**~~ **완료 (`GO_POC1`, 2026-11-28)**: `day(__ingest_ts)` 파티션·매니페스트 프루닝, `timestamp`/`string` 물리 타입, `result.metrics` 실측 바이트, 스키마 위반 조용한 드롭(~2분 가시성), `ROW_NUMBER`/`QUALIFY`/`NOT IN` 지원(`MIN_BY` 미지원), 스냅샷 최소 `1d`, 테이블 컴팩션 토글, CoW 폴백, unquoted 예약어 전부 확인 완료.
+2. **PoC 1~3 실행 (다음 게이트)**: Basin SQL 단독 성능·비용·중복 1% 매출/퍼널 정확성(PoC 1), Pipelines 2세트 24시간 소크(PoC 2), 주간 TTL/GDPR **준비 구간 >150초(`snap_changed=True`) 동시 커밋** + 365일 활동 유저(PostHog 포함)·공용 기기·며칠 뒤 재검증·`1d` 스냅샷 만료 후 R2 객체 소멸(PoC 3)을 검증합니다.
+3. **PoC 4~5 실행**: 5분 프로비저닝·원격 MCP OAuth/Access·`__ingest_ts` 정적/EXPLAIN 가드레일·커스텀 도메인 캐시(PoC 4), 실기기/에뮬레이터 녹화 RN + Python SDK 오류 코드별 재시도·승격 컬럼 채움률·비용 실측·Rate Limiting 남용 방어(PoC 5)를 검증합니다.
+4. **고정 승격 컬럼 & 운영 스트림 동결**: PoC 5 실트래픽 채움률 확인 후 `events`(사용자 27컬럼 + 시스템 `__ingest_ts`)·`identity_edges`(9컬럼) 운영 스트림 스키마를 동결합니다.
+5. **계약 테스트용 SDK 버전 고정**: Segment(`@segment/analytics-react-native` 2.20.x, `segment-analytics-python`) 및 PostHog(`posthog-react-native` 4.x, **`posthog` Python 7.x V0 모드**) 타겟 버전 고정, RN 실기기/에뮬레이터 녹화 및 오류 코드별 재시도 동작 확인.
+6. **OAuth MCP v0 포함 여부**: Claude Code/Cursor(Bearer) 외에 웹 커넥터 계열(OAuth 필수)을 v0부터 기본 포함할지 결정.
+7. **Pipelines GraphQL 드롭 지표 확인**: `Analytics Read` 권한 토큰으로 Pipelines 드롭 지표 GraphQL 데이터셋명 확인(미지원 시 Worker 사전 검증 격리 카운터로 대체).
 
-*(확정된 제품·아키텍처 결정: 이름 `Hapsu` + MIT 라이선스, 외부 셀프호스터 오픈소스, Rust 단일 컨테이너, v0 어댑터 3종(PostHog `/batch/` 주 + Segment + 네이티브), RN 모바일 주력 + 백엔드 서버 보조, 최소 4GB RAM / 월 수백만~수천만 건+, 기본 TTL 365일(`received_at`) + 중복 정리 `W=7일`, 지연 재전송 일간 정리 허용, 멀티 프로젝트 편의상 구분, 과거 데이터 백필 및 유저별 최신 속성 뷰 v0 제외, Rust 내장 확장형 MCP.)*
+*(확정된 제품·아키텍처 결정: 이름 `Hapsu` + MIT 라이선스, 외부 셀프호스터 오픈소스, **100% Cloudflare 완결 Lean Basin + 주간 TTL/GDPR 정리 잡(Workflows+Containers, CoW 2단계 커밋)**, **원격 MCP 필수**, **v0 어댑터 2종: Segment + PostHog (RN + Python 7.x 서버 SDK 공용)**, RN 모바일 + Python 백엔드 서버 출처, `events`(27컬럼+`__ingest_ts`, `day(__ingest_ts)` 파티션)·`identity_edges`(9컬럼) 표준 스키마, `at-least-once` 중복 모델, 기본 TTL 365일(`events`+`identity_edges`) + 스냅샷 `1d` + 주간 GDPR 배치 삭제(~3일 내 물리 삭제), 멀티 프로젝트 편의상 구분, 과거 데이터 백필·유저별 최신 속성 뷰·그룹 분석 v0 제외.)*
+
+---
 
 ## 9. 참고 자료
 
-**PostHog**
-- 셀프호스팅 면책 고지: https://posthog.com/docs/self-host/open-source/disclaimer
-- Capture와 batch API: https://posthog.com/docs/api/capture
-- React Native SDK: https://posthog.com/docs/libraries/react-native
-- React Native 4.65.0 릴리스: https://newreleases.io/project/github/PostHog/posthog-js/release/posthog-react-native@4.65.0
-- React Native 5.0 메이저 이슈 (#5534): https://github.com/PostHog/posthog-js/issues/5534
-- React Native Capture v1 전환 PR (#5702): https://github.com/PostHog/posthog-js/pull/5702
-- capture v1 이전 안내 (Go/iOS/Rust SDK): https://posthog.com/docs/libraries/go/migration.md
+**Segment & PostHog SDK (v0 대상)**
+- Segment 공통 필드 스펙: https://www.twilio.com/docs/segment/connections/spec/common
+- Segment HTTP Tracking API (`/v1/batch`): https://www.twilio.com/docs/segment/connections/sources/catalog/libraries/server/http-api
+- Analytics for React Native (MIT): https://github.com/segmentio/analytics-react-native
+- Analytics for Python (`segment-analytics-python`, MIT): https://github.com/segmentio/analytics-python
+- PostHog Capture & Batch API: https://posthog.com/docs/api/capture
+- PostHog React Native SDK: https://posthog.com/docs/libraries/react-native
+- PostHog Python SDK (`posthog-python`, MIT): https://github.com/PostHog/posthog-python
 
-**Segment**
-- 공통 필드 스펙: https://www.twilio.com/docs/segment/connections/spec/common
-- Analytics for React Native 문서: https://www.twilio.com/docs/segment/connections/sources/catalog/libraries/mobile/react-native
-- Analytics for React Native GitHub: https://github.com/segmentio/analytics-react-native
+**Cloudflare Basin (구 Pipelines / R2 Data Catalog / R2 SQL)**
+- Basin 가격 정책: https://developers.cloudflare.com/basin/platform/pricing/
+- Basin Pipelines 한도: https://developers.cloudflare.com/pipelines/platform/limits/
+- Basin Pipelines 스트림 관리 (스키마 불변, 위반 이벤트 드롭): https://developers.cloudflare.com/basin-pipelines/streams/manage-streams/
+- Basin Pipelines 파이프라인 관리 (SQL 불변): https://developers.cloudflare.com/basin-pipelines/pipelines/manage-pipelines/
+- Basin Catalog 싱크 (최소 60초 roll, R2 Admin 토큰): https://developers.cloudflare.com/pipelines/sinks/available-sinks/r2-data-catalog/
+- Basin Catalog 테이블 유지보수 (자동 컴팩션, 스냅샷 보존): https://developers.cloudflare.com/basin-catalog/table-maintenance/
+- Basin Catalog DuckDB 설정 (파티션 테이블 `DELETE` 미지원): https://developers.cloudflare.com/basin-catalog/config-examples/duckdb/
+- Basin Catalog 변경 이력 (2026-07 읽기 전용 카탈로그 토큰): https://developers.cloudflare.com/changelog/product/basin-catalog/
+- Basin SQL 레퍼런스: https://developers.cloudflare.com/basin-sql/sql-reference/
+- Basin SQL 제한 및 모범 사례 (사전 예산 심사 `400` 거부): https://developers.cloudflare.com/basin-sql/reference/limitations-best-practices/
+- Basin SQL REST 조회 및 토큰 권한: https://developers.cloudflare.com/basin-sql/query-data/
+- Basin SQL 변경 이력: https://developers.cloudflare.com/changelog/product/basin-sql/
 
-**DuckDB & DuckLake**
-- DuckDB 2.0.0 LTS 발표: https://duckdb.org/2026/10/21/announcing-duckdb-200
-- DuckDB `VARIANT` 타입 (2.0): https://duckdb.org/docs/2.0/sql/data_types/variant.html
-- Parquet Variant Shredding 스펙: https://parquet.apache.org/docs/file-format/types/variantshredding/
-- DuckDB OOM 가이드 (2.0): https://duckdb.org/docs/2.0/guides/troubleshooting/oom_errors
-- DuckDB 확장 링크 (2.0): https://duckdb.org/docs/2.0/dev/building/linking_extensions
-- DuckDB Rust 클라이언트 트러블슈팅 (2.0): https://duckdb.org/docs/2.0/clients/rust/troubleshoot
-- DuckDB 동시성 처리: https://duckdb.org/docs/current/connect/concurrency.html
-- DuckLake v1.0 발표: https://ducklake.select/2026/04/13/ducklake-10/
-- DuckLake 데이터 인라이닝: https://ducklake.select/docs/stable/duckdb/advanced_features/data_inlining
-- DuckLake 카탈로그 DB 선택: https://www.ducklake.select/docs/stable/duckdb/usage/choosing_a_catalog_database
-- DuckLake `merge_adjacent_files`: https://ducklake.select/docs/stable/duckdb/maintenance/merge_adjacent_files
-- DuckLake 컴팩션 지연 이슈 (#687): https://github.com/duckdb/ducklake/issues/687
+**Cloudflare Workers · MCP · Terraform**
+- Remote MCP Server (`agents/mcp/server`, `createMcpHandler`, Streamable HTTP): https://developers.cloudflare.com/agents/model-context-protocol/transport/
+- Workers 가격 및 Cache API: https://developers.cloudflare.com/workers/platform/pricing/ , https://developers.cloudflare.com/workers/runtime-apis/cache/
+- Deploy to Cloudflare 버튼 지원 범위: https://developers.cloudflare.com/workers/platform/deploy-buttons/
+- Cloudflare Terraform Provider (v5.19+): https://registry.terraform.io/providers/cloudflare/cloudflare/latest/docs
 
-**ClickHouse (조건부 폴백)**
-- 비동기 인서트: https://clickhouse.com/docs/concepts/features/operations/insert/asyncinserts
-- 오픈소스 운영 권장 사항: https://clickhouse.com/docs/guides/oss/best-practices/tips
-- 사이징과 하드웨어 권장 사항: https://clickhouse.com/docs/guides/oss/best-practices/sizing-and-hardware-recommendations.md
-- 인서트 전략 선택: https://clickhouse.com/docs/best-practices/selecting-an-insert-strategy
-- JSON 데이터 타입: https://clickhouse.com/docs/reference/data-types/newjson
-- 공식 MCP 서버: https://github.com/ClickHouse/mcp-clickhouse
-
-**DB 선정 검토**
-- PostHog의 Postgres 분석 지원 폐기 계획: https://github.com/PostHog/posthog/issues/6662
-- PostHog가 웨어하우스 제품을 DuckDB에서 옮기는 이유: https://posthog.com/blog/moving-off-duckdb
-- DuckDB vs ClickHouse (PostHog): https://posthog.com/blog/duckdb-vs-clickhouse
-- Cloudflare의 TimescaleDB 채택 사례: https://blog.cloudflare.com/timescaledb-art/
-- Apache Doris 하드웨어 요구 사항: https://doris.apache.org/docs/4.x/install/preparation/env-checking/
-
-**검토한 대안**
-- Jitsu React Native 연동: https://jitsu.com/docs/sending-data/react-native
-- Jitsu 셀프호스팅 Quick Start: https://jitsu.com/docs/self-hosting/quick-start
-- RudderStack HTTP API: https://www.rudderstack.com/docs/api/http-api/
-- Trench: https://github.com/FrigadeHQ/trench
-- OpenPanel Docker Compose 배포: https://openpanel.dev/docs/self-hosting/deploy-docker-compose
-- Aptabase React Native SDK: https://github.com/aptabase/aptabase-react-native
-- Porcupine Segment 호환 수신 PR: https://github.com/olup/porcupine/pull/4
-- Vector ClickHouse 싱크: https://vector.dev/docs/reference/configuration/sinks/clickhouse/
+**선행 오픈소스 사례 & 대안**
+- `cliftonc/icelight` (MIT, Cloudflare Basin + Drizzle Cube + MCP): https://github.com/cliftonc/icelight
+- `sidequery/hogflare` (PostHog 호환 CF Worker, LICENSE 없음): https://github.com/sidequery/hogflare
+- `olup/porcupine` (MIT, Go + DuckLake + PostHog/Segment + MCP): https://github.com/olup/porcupine
+- `pug-sh/pug` (AGPL-3.0, Go + ClickHouse + NATS + Postgres + MCP): https://github.com/pug-sh/pug
+- GCP BigQuery 가격 (온디맨드 비압축 논리 바이트 과금): https://cloud.google.com/bigquery/pricing
