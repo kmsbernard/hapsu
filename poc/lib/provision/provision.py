@@ -1,0 +1,435 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#   "httpx>=0.27.0",
+#   "pyiceberg[pyarrow,s3fs,pyiceberg-core]>=0.9.0",
+# ]
+# ///
+"""Disposable Hapsu staging stack: R2 bucket + Basin Catalog + two Pipelines.
+
+Every resource name is derived from one prefix, `hapsu-<task>-<random>`, and teardown
+only ever touches names derived from a prefix of that shape. Generalized from the
+Day 0 smoke runner (day0-smoke/run_smoke.py).
+
+  provision.py preflight                      # check token permissions, create nothing
+  provision.py up --task p2                   # create a stack, print its prefix
+  provision.py down --prefix hapsu-p2-a1b2c3  # delete that stack, including the bucket
+  provision.py list                           # show hapsu-* resources left in the account
+  provision.py run --task p2 -- <command...>  # up, run command, always down
+
+The token is read from CF_API_TOKEN or CLOUDFLARE_API_TOKEN and is never written to
+disk or to output. `run` passes the stack to the command as HAPSU_STACK_* variables.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SCHEMA_DIR = REPO_ROOT / "packages" / "schema" / "streams"
+STATE_DIR = REPO_ROOT / "poc" / ".state"
+WRANGLER = REPO_ROOT / "node_modules" / ".bin" / "wrangler"
+
+# hapsu-<task>-<random>. Teardown refuses anything else, so it can never reach
+# production names or resources that belong to something other than a PoC run.
+PREFIX_RE = re.compile(r"^hapsu-[a-z0-9]{1,12}-[a-z0-9]{6}$")
+TASK_RE = re.compile(r"^[a-z0-9]{1,12}$")
+
+NAMESPACE = "hapsu"
+TABLES = ("events", "identity_edges")
+
+
+@dataclass(frozen=True)
+class Stack:
+    """Names of every resource in one stack, all derived from the prefix."""
+
+    prefix: str
+    account_id: str
+
+    def __post_init__(self) -> None:
+        if not PREFIX_RE.match(self.prefix):
+            raise SystemExit(f"refusing prefix {self.prefix!r}: expected hapsu-<task>-<6 chars>")
+
+    @property
+    def bucket(self) -> str:
+        return self.prefix
+
+    @property
+    def ident(self) -> str:
+        # Pipelines names allow underscores, not hyphens.
+        return self.prefix.replace("-", "_")
+
+    def stream(self, table: str) -> str:
+        return f"{self.ident}_{table}_stream"
+
+    def sink(self, table: str) -> str:
+        return f"{self.ident}_{table}_sink"
+
+    def pipeline(self, table: str) -> str:
+        return f"{self.ident}_{table}_pipeline"
+
+    @property
+    def catalog_uri(self) -> str:
+        return f"https://catalog.cloudflarestorage.com/{self.account_id}/{self.bucket}"
+
+    @property
+    def warehouse(self) -> str:
+        return f"{self.account_id}_{self.bucket}"
+
+    @property
+    def sql_url(self) -> str:
+        return (
+            "https://api.sql.cloudflarestorage.com/api/v1/accounts/"
+            f"{self.account_id}/basin-sql/query/{self.bucket}"
+        )
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            "prefix": self.prefix,
+            "account_id": self.account_id,
+            "bucket": self.bucket,
+            "namespace": NAMESPACE,
+            "tables": {t: f"{NAMESPACE}.{t}" for t in TABLES},
+            "streams": {t: self.stream(t) for t in TABLES},
+            "sinks": {t: self.sink(t) for t in TABLES},
+            "pipelines": {t: self.pipeline(t) for t in TABLES},
+            "catalog_uri": self.catalog_uri,
+            "warehouse": self.warehouse,
+            "sql_url": self.sql_url,
+        }
+
+
+class Cloudflare:
+    def __init__(self) -> None:
+        self.token = (os.getenv("CF_API_TOKEN") or os.getenv("CLOUDFLARE_API_TOKEN") or "").strip()
+        if not self.token:
+            raise SystemExit("CF_API_TOKEN (or CLOUDFLARE_API_TOKEN) is not set")
+        self.http = httpx.Client(timeout=60.0)
+        self.account_id = (
+            os.getenv("CF_ACCOUNT_ID") or os.getenv("CLOUDFLARE_ACCOUNT_ID") or ""
+        ).strip() or self._detect_account()
+        self.api = f"https://api.cloudflare.com/client/v4/accounts/{self.account_id}"
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
+
+    def _detect_account(self) -> str:
+        resp = self.http.get("https://api.cloudflare.com/client/v4/accounts", headers=self.headers)
+        accounts = (resp.json().get("result") or []) if resp.status_code == 200 else []
+        if len(accounts) != 1:
+            raise SystemExit(
+                f"cannot pick an account (HTTP {resp.status_code}, {len(accounts)} visible): set CF_ACCOUNT_ID"
+            )
+        return accounts[0]["id"]
+
+    def redact(self, text: str) -> str:
+        return text.replace(self.token, "<token>")
+
+    def wrangler(self, args: list[str], timeout: int = 180) -> tuple[int, str]:
+        if not WRANGLER.exists():
+            raise SystemExit(f"{WRANGLER} not found: run `pnpm install` at the repo root")
+        env = os.environ.copy()
+        env.update(
+            {
+                "CI": "true",
+                "NO_COLOR": "1",
+                "WRANGLER_SEND_METRICS": "false",
+                "CLOUDFLARE_ACCOUNT_ID": self.account_id,
+                "CLOUDFLARE_API_TOKEN": self.token,
+            }
+        )
+        proc = subprocess.run(
+            [str(WRANGLER), *args],
+            cwd=str(REPO_ROOT),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        return proc.returncode, self.redact((proc.stdout + "\n" + proc.stderr).strip())
+
+    def list_pipeline_resources(self, kind: str) -> list[dict[str, Any]]:
+        resp = self.http.get(f"{self.api}/pipelines/v1/{kind}", headers=self.headers)
+        return (resp.json().get("result") or []) if resp.status_code == 200 else []
+
+    def list_buckets(self) -> list[str]:
+        resp = self.http.get(f"{self.api}/r2/buckets", headers=self.headers)
+        if resp.status_code != 200:
+            return []
+        result = resp.json().get("result") or {}
+        buckets = result.get("buckets", []) if isinstance(result, dict) else result
+        return [b["name"] for b in buckets if b.get("name")]
+
+
+def preflight(cf: Cloudflare) -> dict[str, Any]:
+    """Read-only permission probe. Creates nothing."""
+    probes = {
+        "r2_buckets": (f"{cf.api}/r2/buckets", "Workers R2 Storage (Admin Read & Write)"),
+        "pipelines_streams": (f"{cf.api}/pipelines/v1/streams", "Basin Pipelines (Edit)"),
+    }
+    checks: dict[str, Any] = {}
+    missing: list[str] = []
+    for name, (url, permission) in probes.items():
+        status = cf.http.get(url, headers=cf.headers).status_code
+        checks[name] = status
+        if status != 200:
+            missing.append(permission)
+    return {"ok": not missing, "account_id": cf.account_id, "checks": checks, "missing_permissions": missing}
+
+
+def up(cf: Cloudflare, stack: Stack, http_ingest: bool) -> dict[str, Any]:
+    steps: list[dict[str, Any]] = []
+
+    def step(name: str, args: list[str]) -> None:
+        rc, out = cf.wrangler(args)
+        steps.append({"step": name, "rc": rc, "out": out[-300:]})
+        if rc != 0:
+            raise ProvisionError(name, steps)
+
+    step("bucket_create", ["r2", "bucket", "create", stack.bucket])
+    step("catalog_enable", ["basin", "catalog", "enable", stack.bucket])
+    step(
+        "compaction_enable",
+        ["basin", "catalog", "compaction", "enable", stack.bucket, "--target-size", "128", "--token", cf.token],
+    )
+    step(
+        "snapshot_expiration_enable",
+        [
+            "basin", "catalog", "snapshot-expiration", "enable", stack.bucket,
+            "--older-than-days", "1", "--retain-last", "5", "--token", cf.token,
+        ],
+    )  # fmt: skip
+    for table in TABLES:
+        step(
+            f"{table}_stream_create",
+            [
+                "basin", "pipelines", "streams", "create", stack.stream(table),
+                "--schema-file", str(SCHEMA_DIR / f"{table}.schema.json"),
+                # Workers reach streams through bindings. The public HTTP endpoint is only
+                # for harnesses that write without a Worker, and it is unauthenticated.
+                "--http-enabled", "true" if http_ingest else "false",
+                "--http-auth", "false",
+            ],
+        )  # fmt: skip
+        step(
+            f"{table}_sink_create",
+            [
+                "basin", "pipelines", "sinks", "create", stack.sink(table),
+                "--type", "r2-data-catalog", "--bucket", stack.bucket,
+                "--namespace", NAMESPACE, "--table", table,
+                "--catalog-token", cf.token, "--roll-interval", "60",
+            ],
+        )  # fmt: skip
+        step(
+            f"{table}_pipeline_create",
+            [
+                "basin", "pipelines", "create", stack.pipeline(table),
+                "--sql", f"INSERT INTO {stack.sink(table)} SELECT * FROM {stack.stream(table)}",
+            ],
+        )  # fmt: skip
+
+    info = stack.describe()
+    info["http_ingest"] = http_ingest
+    if http_ingest:
+        endpoints = {
+            item.get("name"): item.get("endpoint") or (item.get("http") or {}).get("endpoint")
+            for item in cf.list_pipeline_resources("streams")
+        }
+        info["stream_http_urls"] = {t: endpoints.get(stack.stream(t)) for t in TABLES}
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    (STATE_DIR / f"{stack.prefix}.json").write_text(json.dumps(info, indent=2) + "\n")
+    return {"ok": True, "stack": info, "steps": steps}
+
+
+class ProvisionError(Exception):
+    def __init__(self, failed_step: str, steps: list[dict[str, Any]]) -> None:
+        super().__init__(failed_step)
+        self.failed_step = failed_step
+        self.steps = steps
+
+
+def _delete_pipeline_resource(cf: Cloudflare, kind: str, name: str) -> dict[str, Any]:
+    args = ["basin", "pipelines", "delete", name] if kind == "pipelines" else ["basin", "pipelines", kind, "delete", name]
+    rc, out = cf.wrangler([*args, "--force"])
+    if rc == 0:
+        return {"deleted": True, "via": "wrangler"}
+    for item in cf.list_pipeline_resources(kind):
+        if item.get("name") == name and item.get("id"):
+            status = cf.http.delete(f"{cf.api}/pipelines/v1/{kind}/{item['id']}", headers=cf.headers).status_code
+            return {"deleted": status < 300, "via": "rest", "status": status}
+    if not any(item.get("name") == name for item in cf.list_pipeline_resources(kind)):
+        return {"deleted": True, "via": "absent"}
+    return {"deleted": False, "out": out[-200:]}
+
+
+def _empty_bucket(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
+    from pyiceberg.catalog.rest import RestCatalog
+
+    dropped: list[str] = []
+    warnings: list[str] = []
+    try:
+        catalog = RestCatalog(name="hapsu_poc", uri=stack.catalog_uri, warehouse=stack.warehouse, token=cf.token)
+        for table_id in catalog.list_tables(NAMESPACE):
+            catalog.drop_table(table_id)
+            dropped.append(".".join(table_id))
+    except Exception as exc:  # the catalog may already be gone or never have had tables
+        warnings.append(cf.redact(str(exc))[:200])
+
+    deleted = 0
+    cursor: str | None = None
+    while True:
+        params: dict[str, Any] = {"per_page": 1000}
+        if cursor:
+            params["cursor"] = cursor
+        resp = cf.http.get(f"{cf.api}/r2/buckets/{stack.bucket}/objects", headers=cf.headers, params=params)
+        if resp.status_code != 200:
+            warnings.append(f"object list HTTP {resp.status_code}")
+            break
+        payload = resp.json()
+        objects = payload.get("result") or []
+        for obj in objects:
+            key = obj.get("key")
+            if key and cf.http.delete(f"{cf.api}/r2/buckets/{stack.bucket}/objects/{key}", headers=cf.headers).status_code < 300:
+                deleted += 1
+        cursor = (payload.get("result_info") or {}).get("cursor")
+        if not objects or not cursor:
+            break
+    return {"dropped_tables": dropped, "deleted_objects": deleted, "warnings": warnings}
+
+
+def down(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
+    log: dict[str, Any] = {}
+    # Pipelines first so nothing writes while sinks, streams, and the bucket go away.
+    for kind, name_of in (("pipelines", stack.pipeline), ("sinks", stack.sink), ("streams", stack.stream)):
+        for table in TABLES:
+            log[name_of(table)] = _delete_pipeline_resource(cf, kind, name_of(table))
+
+    if stack.bucket in cf.list_buckets():
+        log["bucket_empty"] = _empty_bucket(cf, stack)
+        rc, out = cf.wrangler(["basin", "catalog", "disable", stack.bucket])
+        log["catalog_disable"] = {"rc": rc, "out": out[-200:]}
+        rc, out = cf.wrangler(["r2", "bucket", "delete", stack.bucket])
+        log["bucket_delete"] = {"rc": rc, "out": out[-200:]}
+    else:
+        log["bucket_delete"] = {"rc": 0, "out": "absent"}
+
+    left = leftovers(cf, stack.prefix)
+    clean = not any(left.values())
+    if clean:
+        (STATE_DIR / f"{stack.prefix}.json").unlink(missing_ok=True)
+    return {"ok": clean, "prefix": stack.prefix, "leftovers": left, "log": log}
+
+
+def leftovers(cf: Cloudflare, prefix: str = "hapsu-") -> dict[str, list[str]]:
+    ident = prefix.replace("-", "_")
+    found = {"buckets": [b for b in cf.list_buckets() if b.startswith(prefix)]}
+    for kind in ("pipelines", "sinks", "streams"):
+        found[kind] = [
+            item["name"] for item in cf.list_pipeline_resources(kind) if str(item.get("name", "")).startswith(ident)
+        ]
+    return found
+
+
+def new_prefix(task: str) -> str:
+    if not TASK_RE.match(task):
+        raise SystemExit(f"--task {task!r}: use 1-12 lowercase letters or digits, for example p2")
+    alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+    return f"hapsu-{task}-{''.join(secrets.choice(alphabet) for _ in range(6))}"
+
+
+def emit(result: dict[str, Any]) -> int:
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 0 if result.get("ok", True) else 1
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("preflight")
+    sub.add_parser("list")
+    for name in ("up", "run"):
+        p = sub.add_parser(name)
+        p.add_argument("--task", required=True, help="work plan task ID in lowercase, for example p2")
+        p.add_argument("--http-ingest", action="store_true", help="enable the unauthenticated stream HTTP endpoint")
+        if name == "run":
+            p.add_argument("--keep", action="store_true", help="skip teardown, for debugging")
+            p.add_argument("cmd", nargs=argparse.REMAINDER, help="command to run, after --")
+    p_down = sub.add_parser("down")
+    p_down.add_argument("--prefix", required=True)
+    args = parser.parse_args()
+
+    cf = Cloudflare()
+
+    if args.command == "preflight":
+        result = preflight(cf)
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 2
+    if args.command == "list":
+        return emit({"leftovers": leftovers(cf)})
+    if args.command == "down":
+        return emit(down(cf, Stack(args.prefix, cf.account_id)))
+
+    pre = preflight(cf)
+    if not pre["ok"]:
+        print(json.dumps(pre, indent=2))
+        return 2
+    stack = Stack(new_prefix(args.task), cf.account_id)
+    try:
+        created = up(cf, stack, args.http_ingest)
+    except ProvisionError as err:
+        # A half-built stack is useless and costs money: remove what was created.
+        cleanup = down(cf, stack)
+        emit({"ok": False, "failed_step": err.failed_step, "steps": err.steps, "teardown": cleanup})
+        return 1
+
+    if args.command == "up":
+        return emit(created)
+
+    cmd = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
+    if not cmd:
+        down(cf, stack)
+        raise SystemExit("run: no command given after --")
+    env = os.environ.copy()
+    env.update(
+        {
+            "HAPSU_STACK_PREFIX": stack.prefix,
+            "HAPSU_STACK_BUCKET": stack.bucket,
+            "HAPSU_STACK_NAMESPACE": NAMESPACE,
+            "HAPSU_STACK_CATALOG_URI": stack.catalog_uri,
+            "HAPSU_STACK_WAREHOUSE": stack.warehouse,
+            "HAPSU_STACK_SQL_URL": stack.sql_url,
+            "HAPSU_STACK_STATE_FILE": str(STATE_DIR / f"{stack.prefix}.json"),
+            "CF_ACCOUNT_ID": cf.account_id,
+        }
+    )
+    rc = 1
+    try:
+        rc = subprocess.run(cmd, env=env, check=False).returncode
+    finally:
+        if args.keep:
+            print(f"[provision] --keep: stack {stack.prefix} left in place", file=sys.stderr)
+        else:
+            cleanup = down(cf, stack)
+            if not cleanup["ok"]:
+                print(json.dumps(cleanup, indent=2), file=sys.stderr)
+                rc = rc or 1
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

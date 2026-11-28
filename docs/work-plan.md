@@ -19,7 +19,7 @@
 | 단계 | 상태 | 내용 | 종료 조건 | 승인 |
 |---|---|---|---|---|
 | **Day 0 스모크** | 완료 | Basin 플랫폼 가정 9항목 실측 | `GO_POC1` (2026-11-28, PASS 7 / WARN 2 / FAIL 0) | — |
-| **M0 기반** | 대기 | 모노레포·스키마 단일 원천·CI·스테이징 프로비저닝 스크립트 | F1~F5 완료, 빈 Worker 3개가 스테이징에 배포됨 | 리드 |
+| **M0 기반** | 완료 | 모노레포·스키마 단일 원천·CI·스테이징 프로비저닝 스크립트 | F1~F5 완료, 빈 Worker 3개가 스테이징에 배포됨 | 리드 |
 | **M1 병렬 구현 + PoC 1~3** | 대기 | 수집·MCP·정리 잡 코어 구현, PoC 1·2·3 실행 | PoC 1~3 리포트(`poc/N/report.json`) 판정 | **G1: 사람** — 아키텍처 최종 확정 또는 폴백 분기 |
 | **M2 통합 + PoC 4~5** | 대기 | CLI 프로비저닝, 원격 MCP 인증·캐시, 실제 SDK 계약·비용 실측 | PoC 4~5 리포트 판정 | **G2: 사람** — 운영 스트림 스키마·오류 응답 정책 동결 |
 | **M3 v0 릴리스** | 대기 | Terraform, 문서, 야간 E2E, npm 배포 준비 | 새 계정에서 `cf init` → SDK 4종 수집 → MCP 조회 → `teardown` 통과 | 사람 |
@@ -60,11 +60,11 @@ day0-smoke/          기존 유지 (스키마 JSON은 packages/schema로 승격)
 
 | ID | 상태 | 작업 | 산출물 | 선행 |
 |---|---|---|---|---|
-| F1 | 대기 | pnpm 워크스페이스·TypeScript·lint·vitest(`vitest-pool-workers`) 골격, 빈 Worker 3개 | 위 레포 구조, `pnpm test` 통과 | — |
-| F2 | 대기 | 스키마 단일 원천: `day0-smoke/schemas/*.json`을 승격하고 TS 타입·Zod 검증기·컬럼 문서를 생성 | `packages/schema`, 스키마↔검증기 일치 테스트 | F1 |
-| F3 | 대기 | `AGENTS.md`: 작업 규약(6절), 디렉터리 소유권, 완료 정의, 브리프 절 참조 방법 | `AGENTS.md` | F1 |
-| F4 | 대기 | PR CI: 타입 검사·lint·단위·계약 테스트 | GitHub Actions 워크플로 | F1 |
-| F5 | 대기 | 스테이징 프로비저닝 스크립트: `day0-smoke/setup.sh`·`teardown.sh`를 일반화. 리소스 접두사 인자, 종료 시 정리 보장 | `poc/lib/provision` | F2 |
+| F1 | 완료 | pnpm 워크스페이스·TypeScript·lint·vitest(`@cloudflare/vitest-plugin`, 구 `vitest-pool-workers`) 골격, 빈 Worker 3개 | 위 레포 구조, `pnpm test` 통과 | — |
+| F2 | 완료 | 스키마 단일 원천: `day0-smoke/schemas/*.json`을 승격하고 TS 타입·Zod 검증기·컬럼 문서를 생성 | `packages/schema`, 스키마↔검증기 일치 테스트 | F1 |
+| F3 | 완료 | `AGENTS.md`: 작업 규약(6절), 디렉터리 소유권, 완료 정의, 브리프 절 참조 방법 | `AGENTS.md` | F1 |
+| F4 | 완료 | PR CI: 타입 검사·lint·단위·계약 테스트 | GitHub Actions 워크플로 | F1 |
+| F5 | 완료 | 스테이징 프로비저닝 스크립트: `day0-smoke/setup.sh`·`teardown.sh`를 일반화. 리소스 접두사 인자, 종료 시 정리 보장 | `poc/lib/provision` | F2 |
 
 ### M1 — 수집 트랙 (I)
 

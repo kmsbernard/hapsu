@@ -2,3 +2,12 @@
 .env
 .env.*
 !.env.example
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+*.tsbuildinfo
+poc/.state/
+__pycache__/
+.venv/
+*.parquet

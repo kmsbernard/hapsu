@@ -1,0 +1,61 @@
+{
+  "table": "identity_edges",
+  "stream": "identity_edges_stream",
+  "description": "Links from an anonymous ID to an account ID, written at identify time. Resolve with the first edge per from_id by received_at.",
+  "systemColumns": [
+    {
+      "name": "__ingest_ts",
+      "type": "timestamp",
+      "required": true,
+      "description": "Added by Basin Pipelines at write time. Partition key and TTL basis."
+    }
+  ],
+  "fields": [
+    { "name": "project_id", "type": "string", "required": true, "description": "Project label." },
+    { "name": "from_id", "type": "string", "required": true, "description": "Anonymous ID." },
+    {
+      "name": "to_id",
+      "type": "string",
+      "required": true,
+      "description": "Account ID. Never equal to from_id."
+    },
+    {
+      "name": "received_at",
+      "type": "timestamp",
+      "required": true,
+      "description": "Server receive time. Decides which link came first."
+    },
+    {
+      "name": "occurred_at",
+      "type": "timestamp",
+      "required": true,
+      "description": "Corrected event time of the source event."
+    },
+    {
+      "name": "event_id",
+      "type": "string",
+      "required": true,
+      "description": "event_id of the source event."
+    },
+    {
+      "name": "edge_type",
+      "type": "string",
+      "required": true,
+      "enum": ["identify", "observed", "alias"],
+      "description": "How the link was seen. Standard merging uses identify and observed only."
+    },
+    {
+      "name": "source_protocol",
+      "type": "string",
+      "required": true,
+      "enum": ["segment", "posthog"],
+      "description": "Protocol the source event arrived on."
+    },
+    {
+      "name": "normalization_version",
+      "type": "int32",
+      "required": true,
+      "description": "Version of the adapter normalization rules."
+    }
+  ]
+}
