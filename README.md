@@ -64,17 +64,6 @@ v0 accepts these constraints to stay simple.
 - **It is tied to Cloudflare.** Vendor-neutral on-premises deployment is not a goal.
 - **Billing is pay-as-you-go with no spending cap.** The estimate is about $6 a month for 10 million events and about $15 to $44 for 100 million. These figures are estimates.
 
-## Running the Day 0 smoke test
-
-[`day0-smoke/`](./day0-smoke/) creates temporary resources in a Cloudflare account, checks the nine items, and removes everything afterward. It needs a Workers Paid account and an API token with R2 Admin and Basin permissions.
-
-```bash
-export CF_API_TOKEN="<token with R2 Storage Admin Read & Write + Basin Pipelines/Catalog/SQL permissions>"
-./day0-smoke/run_day0.sh
-```
-
-Exit codes, the verdict contract, and partial-run options are in [day0-smoke/README.md](./day0-smoke/README.md) (Korean).
-
 ## Planned deployment
 
 These commands are not implemented yet.
