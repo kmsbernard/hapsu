@@ -1,0 +1,13 @@
+{
+  "fields": [
+    { "name": "project_id", "type": "string", "required": true },
+    { "name": "from_id", "type": "string", "required": true },
+    { "name": "to_id", "type": "string", "required": true },
+    { "name": "received_at", "type": "timestamp", "required": true },
+    { "name": "occurred_at", "type": "timestamp", "required": true },
+    { "name": "event_id", "type": "string", "required": true },
+    { "name": "edge_type", "type": "string", "required": true },
+    { "name": "source_protocol", "type": "string", "required": true },
+    { "name": "normalization_version", "type": "int32", "required": true }
+  ]
+}

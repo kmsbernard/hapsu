@@ -1,0 +1,31 @@
+{
+  "fields": [
+    { "name": "project_id", "type": "string", "required": true },
+    { "name": "event_id", "type": "string", "required": true },
+    { "name": "received_at", "type": "timestamp", "required": true },
+    { "name": "occurred_at", "type": "timestamp", "required": true },
+    { "name": "original_at", "type": "timestamp", "required": false },
+    { "name": "sent_at", "type": "timestamp", "required": false },
+    { "name": "time_basis", "type": "string", "required": true },
+    { "name": "event_kind", "type": "string", "required": true },
+    { "name": "event_name", "type": "string", "required": true },
+    { "name": "view_name", "type": "string", "required": false },
+    { "name": "distinct_id", "type": "string", "required": true },
+    { "name": "distinct_id_kind", "type": "string", "required": true },
+    { "name": "user_id", "type": "string", "required": false },
+    { "name": "anonymous_id", "type": "string", "required": false },
+    { "name": "session_id", "type": "string", "required": false },
+    { "name": "platform", "type": "string", "required": true },
+    { "name": "os_name", "type": "string", "required": false },
+    { "name": "os_version", "type": "string", "required": false },
+    { "name": "app_version", "type": "string", "required": false },
+    { "name": "country_code", "type": "string", "required": false },
+    { "name": "properties", "type": "json", "required": true },
+    { "name": "traits", "type": "json", "required": false },
+    { "name": "context", "type": "json", "required": true },
+    { "name": "source_protocol", "type": "string", "required": true },
+    { "name": "sdk_name", "type": "string", "required": false },
+    { "name": "sdk_version", "type": "string", "required": false },
+    { "name": "normalization_version", "type": "int32", "required": true }
+  ]
+}
