@@ -1,0 +1,60 @@
+{
+  "body": {
+    "batch": [
+      {
+        "anonymousId": null,
+        "context": {
+          "library": {
+            "name": "analytics-python",
+            "version": "2.4.0"
+          }
+        },
+        "event": "Report Exported",
+        "integrations": {},
+        "messageId": "caf2becd-32c3-4a69-82d0-05745afcb759",
+        "properties": {
+          "rows": 10
+        },
+        "timestamp": "2026-11-28T18:36:02.689+00:00",
+        "type": "track",
+        "userId": "1234567"
+      },
+      {
+        "anonymousId": "987",
+        "context": {
+          "library": {
+            "name": "analytics-python",
+            "version": "2.4.0"
+          }
+        },
+        "integrations": {},
+        "messageId": "9f2456de-c5a6-4f3c-a08f-7548d8be58a3",
+        "timestamp": "2026-11-28T18:36:02.689+00:00",
+        "traits": {
+          "name": "N"
+        },
+        "type": "identify",
+        "userId": "1234567"
+      }
+    ],
+    "sentAt": "2026-11-28T18:37:02.694839+00:00",
+    "writeKey": "FAKE_WRITE_KEY_python"
+  },
+  "headers": {
+    "accept": "*/*",
+    "accept-encoding": "gzip, deflate",
+    "authorization": "Basic RkFLRV9XUklURV9LRVlfcHl0aG9uOg==",
+    "connection": "keep-alive",
+    "content-length": "687",
+    "content-type": "application/json",
+    "user-agent": "analytics-python/2.4.0"
+  },
+  "method": "POST",
+  "path": "/v1/batch",
+  "receivedAt": "2026-11-28T18:37:02.697+00:00",
+  "sdk": {
+    "gzip": false,
+    "name": "segment-analytics-python",
+    "version": "2.4.0"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "scenario": "capture_personless",
+  "method": "POST",
+  "path": "/batch/",
+  "query": "",
+  "headers": {
+    "user-agent": "posthog-python/7.91.4",
+    "content-type": "application/json"
+  },
+  "body": "{\"batch\": [{\"properties\": {\"job\": \"ttl\", \"$python_runtime\": \"CPython\", \"$python_version\": \"3.12.13\", \"$os\": \"Mac OS X\", \"$os_version\": \"27.2.1\", \"$process_person_profile\": false, \"$lib\": \"posthog-python\", \"$lib_version\": \"7.91.4\", \"$geoip_disable\": true, \"$is_server\": true}, \"timestamp\": \"2026-11-28T18:32:57.232086+00:00\", \"distinct_id\": \"e2634f6c-bc5a-4d2b-bbc1-8f05ba6b8412\", \"event\": \"cron_ran\", \"uuid\": \"75a7ac0e-250a-48a5-af44-aa31c041c843\"}], \"historical_migration\": false, \"sent_at\": \"2026-11-28T18:32:57.232100+00:00\", \"api_key\": \"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\"}"
+}

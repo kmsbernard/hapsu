@@ -1,0 +1,11 @@
+{
+  "scenario": "local_evaluation",
+  "method": "GET",
+  "path": "/flags/definitions",
+  "query": "token=phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00&send_cohorts",
+  "headers": {
+    "user-agent": "posthog-python/7.91.4",
+    "authorization": "Bearer phx_FAKEPERSONALKEYFAKEPERSONALKEYFAKE000000"
+  },
+  "body": null
+}

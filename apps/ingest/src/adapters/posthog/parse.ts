@@ -1,0 +1,142 @@
+import type { BodyEncoding, ParsedRequest, RequestInfo } from "../types.ts";
+
+/** A decoded PostHog capture request: the raw events and the batch-level `sent_at`. */
+export interface PostHogPayload {
+  /** Raw events in request order. Not validated yet: normalize quarantines them one by one. */
+  readonly events: readonly unknown[];
+  /** Batch-level `sent_at` as sent (posthog-python and posthog-react-native both use this key). */
+  readonly sentAt: unknown;
+}
+
+// `compression` query values that mean a gzip body. posthog-js sends `gzip-js`; the pinned
+// SDKs (posthog-react-native 4.x, posthog-python 7.x) use the Content-Encoding header instead.
+const GZIP_QUERY_VALUES = new Set(["gzip", "gzip-js"]);
+
+// Property keys that may carry the project key on legacy clients (posthog-js puts it in
+// `properties.token`). They are removed when they equal the request's key so it never
+// reaches a row.
+const KEY_PROPERTY_NAMES = ["token", "api_key", "$token"];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function contentEncoding(request: RequestInfo): string | null {
+  const value = request.headers.get("content-encoding");
+  return value === null ? null : value.trim().toLowerCase();
+}
+
+/**
+ * Body compression of a capture request: `Content-Encoding: gzip`, or a `compression=gzip` /
+ * `compression=gzip-js` query parameter. Anything else is read as identity; `parse` then
+ * rejects encodings it cannot read.
+ */
+export function bodyEncoding(request: RequestInfo): BodyEncoding {
+  const header = contentEncoding(request);
+  if (header === "gzip" || header === "x-gzip") return "gzip";
+  const query = request.query.get("compression")?.trim().toLowerCase();
+  if (query !== undefined && GZIP_QUERY_VALUES.has(query)) return "gzip";
+  return "identity";
+}
+
+// An encoding the shell will not have undone. Reported as `unsupported` instead of letting
+// JSON parsing fail with a misleading `malformed_body`.
+function unsupportedEncoding(request: RequestInfo): string | null {
+  const header = contentEncoding(request);
+  if (
+    header !== null &&
+    header !== "" &&
+    header !== "identity" &&
+    bodyEncoding(request) !== "gzip"
+  ) {
+    return `content-encoding ${header}`;
+  }
+  const query = request.query.get("compression")?.trim().toLowerCase();
+  if (query !== undefined && query !== "" && !GZIP_QUERY_VALUES.has(query)) {
+    return `compression ${query}`;
+  }
+  return null;
+}
+
+function stripKeyFromEvent(event: unknown, writeKey: string): unknown {
+  if (!isRecord(event) || !isRecord(event.properties)) return event;
+  const properties = event.properties;
+  if (!KEY_PROPERTY_NAMES.some((name) => properties[name] === writeKey)) return event;
+  const cleaned: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(properties)) {
+    if (KEY_PROPERTY_NAMES.includes(name) && value === writeKey) continue;
+    Object.defineProperty(cleaned, name, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return { ...event, properties: cleaned };
+}
+
+type Shape = "batch" | "capture";
+
+/**
+ * Decodes a capture request body (already decompressed by the shell).
+ *
+ * - `batch`: `{"api_key": ..., "batch": [...], "sent_at": ...}` (what both pinned SDKs send).
+ * - `capture`: the same batch object, or one event object carrying `api_key` (and optionally
+ *   `sent_at`) at its top level, as in the PostHog capture API.
+ *
+ * The write key is the body's `api_key`. It is never put in an error detail, and any
+ * `properties.token` / `api_key` / `$token` equal to it is removed from the events.
+ */
+export function parseCaptureBody(
+  shape: Shape,
+  request: RequestInfo,
+  body: Uint8Array,
+): ParsedRequest<PostHogPayload> {
+  const unsupported = unsupportedEncoding(request);
+  if (unsupported !== null) {
+    return {
+      ok: false,
+      error: { kind: "unsupported", detail: `unsupported body encoding: ${unsupported}` },
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    // Non-fatal decoding: invalid UTF-8 becomes U+FFFD, as the brief's string hygiene asks.
+    parsed = JSON.parse(new TextDecoder().decode(body));
+  } catch {
+    return { ok: false, error: { kind: "malformed_body", detail: "body is not valid JSON" } };
+  }
+  if (!isRecord(parsed)) {
+    return { ok: false, error: { kind: "malformed_body", detail: "body is not a JSON object" } };
+  }
+
+  const { api_key: apiKey, ...rest } = parsed;
+  if (typeof apiKey !== "string" || apiKey.trim() === "") {
+    return {
+      ok: false,
+      error: { kind: "missing_write_key", detail: "body has no api_key string" },
+    };
+  }
+
+  let events: readonly unknown[];
+  if (Array.isArray(rest.batch)) {
+    events = rest.batch;
+  } else if (shape === "capture" && "event" in rest) {
+    const { sent_at: _sentAt, ...event } = rest;
+    events = [event];
+  } else {
+    const detail =
+      shape === "batch" ? "body has no batch array" : "body has neither a batch array nor an event";
+    return { ok: false, error: { kind: "malformed_body", detail } };
+  }
+
+  return {
+    ok: true,
+    writeKey: apiKey,
+    payload: {
+      events: events.map((event) => stripKeyFromEvent(event, apiKey)),
+      sentAt: rest.sent_at,
+    },
+  };
+}

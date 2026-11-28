@@ -1,0 +1,258 @@
+import { introspectWorkflowInstance } from "cloudflare:test";
+import { env, type WorkflowStep } from "cloudflare:workers";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
+import { CLI_PATH, IDLE_ENTRYPOINT, INACTIVITY_TIMEOUT_MS } from "../src/container.ts";
+import { type TtlParams, TtlWorkflow } from "../src/ttl-workflow.ts";
+import { ACCOUNT, attachFake, FakeContainer, report, TOKEN } from "./helpers.ts";
+
+const DROPPED = {
+  ok: true,
+  dry_run: false,
+  tables: [{ table: "events", status: "dropped" }],
+};
+const STRADDLES = {
+  ok: false,
+  tables: [
+    { table: "events", status: "error", error: "TtlError: s3://b/f.parquet crosses the cutoff" },
+  ],
+};
+
+let logs: MockInstance<typeof console.log>;
+beforeEach(() => {
+  logs = vi.spyOn(console, "log");
+});
+afterEach(() => {
+  logs.mockRestore();
+});
+// The local engine reports a generic message for an instance ended by NonRetryableError, so
+// the tests read the reason from the structured logs.
+const logged = () => logs.mock.calls.map((call) => call.join(" ")).join("\n");
+
+async function start(id: string, fake: FakeContainer, params: Record<string, unknown>) {
+  await attachFake(id, fake);
+  const instance = await introspectWorkflowInstance(env.TTL_WORKFLOW, id);
+  await instance.modify(async (m) => {
+    await m.disableRetryDelays();
+  });
+  await env.TTL_WORKFLOW.create({ id, params });
+  return instance;
+}
+
+describe("TtlWorkflow", () => {
+  it("starts the container, runs the job, returns its report, then stops the container", async () => {
+    const fake = new FakeContainer([{ exitCode: 0, stdout: report(DROPPED) }]);
+    await using instance = await start("wf-ok", fake, { dryRun: false, asOf: "2026-11-29" });
+    await instance.waitForStatus("complete");
+
+    expect(fake.events).toEqual(["start", "exec ttl --as-of 2026-11-29", "destroy"]);
+    expect(fake.running).toBe(false);
+    expect(fake.starts[0]).toEqual({ entrypoint: IDLE_ENTRYPOINT, enableInternet: true });
+    expect(fake.inactivity).toEqual([INACTIVITY_TIMEOUT_MS]);
+    expect(fake.jobs[0]?.cmd[0]).toBe(CLI_PATH);
+
+    const ttl = await instance.waitForStepResult({ name: "ttl" });
+    expect(await instance.waitForStepResult({ name: "stop container" })).toEqual({
+      wasRunning: true,
+    });
+    const output = await instance.getOutput();
+    expect(output).toEqual(ttl);
+    expect(output).toMatchObject({
+      job: "ttl",
+      args: ["--as-of", "2026-11-29"],
+      exitCode: 0,
+      report: { job: "ttl", ...DROPPED },
+      reportTruncated: false,
+      attempt: 1,
+      reusedContainer: false,
+    });
+  });
+
+  it("runs the real TTL when started without params, as a schedule does", async () => {
+    const fake = new FakeContainer();
+    await using instance = await start("wf-no-params", fake, {});
+    await instance.waitForStatus("complete");
+    const today = new Date().toISOString().slice(0, 10);
+    expect(fake.jobs[0]?.cmd.slice(1)).toEqual(["ttl", "--as-of", today]);
+  });
+
+  it("runs a dry run only when asked for one", async () => {
+    const fake = new FakeContainer();
+    await using instance = await start("wf-dry-run", fake, { dryRun: true, asOf: "2026-11-29" });
+    await instance.waitForStatus("complete");
+    expect(fake.jobs[0]?.cmd.slice(1)).toEqual(["ttl", "--dry-run", "--as-of", "2026-11-29"]);
+  });
+
+  it("runs a scheduled instance as of its trigger date and stops the container", async () => {
+    // The local engine parses `schedules` but never fires them, and create() cannot set
+    // `event.schedule`, so this drives run() directly with the event a schedule delivers.
+    const fake = new FakeContainer([{ exitCode: 0, stdout: report(DROPPED) }]);
+    const id = "wf-scheduled";
+    await attachFake(id, fake);
+    const steps: string[] = [];
+    const step = {
+      do: async (name: string, _config: unknown, callback: (ctx: unknown) => Promise<unknown>) => {
+        steps.push(name);
+        return callback({ step: { name, count: 1 }, attempt: 1, config: {} });
+      },
+    } as unknown as WorkflowStep;
+    // The runtime only lets the engine construct a WorkflowEntrypoint; run() reads just `env`.
+    const result = await TtlWorkflow.prototype.run.call(
+      { env } as unknown as TtlWorkflow,
+      {
+        payload: undefined as unknown as TtlParams,
+        timestamp: new Date("2026-11-30T00:05:00Z"), // created just after midnight
+        instanceId: id,
+        workflowName: "hapsu-cleanup-ttl",
+        schedule: { cron: "37 18 * * SUN", scheduledTime: Date.UTC(2026, 10, 29, 18, 37) },
+      },
+      step,
+    );
+
+    expect(steps).toEqual(["ttl", "stop container"]);
+    expect(fake.events).toEqual(["start", "exec ttl --as-of 2026-11-29", "destroy"]);
+    expect(result).toMatchObject({ args: ["--as-of", "2026-11-29"], report: DROPPED });
+    expect(logged()).toContain('"trigger":"schedule","cron":"37 18 * * SUN"');
+  });
+
+  it("passes retention and table overrides as CLI flags", async () => {
+    const fake = new FakeContainer();
+    await using instance = await start("wf-flags", fake, {
+      dryRun: true,
+      asOf: "2026-11-29",
+      retentionDays: 30,
+      tables: ["events", "identity_edges"],
+    });
+    await instance.waitForStatus("complete");
+    expect(fake.jobs[0]?.cmd.slice(1)).toEqual([
+      "ttl",
+      "--dry-run",
+      "--as-of",
+      "2026-11-29",
+      "--retention-days",
+      "30",
+      "--table",
+      "events",
+      "--table",
+      "identity_edges",
+    ]);
+  });
+
+  it("rejects invalid params without starting a container", async () => {
+    const fake = new FakeContainer();
+    await using instance = await start("wf-bad-params", fake, { tables: ["--catalog=x"] });
+    await instance.waitForStatus("errored");
+    expect(fake.events).toEqual([]);
+    expect(logged()).toContain("invalid table name");
+  });
+
+  it("retries a run with no report in a fresh container", async () => {
+    const fake = new FakeContainer([
+      { exitCode: 137, stderr: "Killed" },
+      { exitCode: 0, stdout: report(DROPPED) },
+    ]);
+    await using instance = await start("wf-retry-kill", fake, {
+      dryRun: false,
+      asOf: "2026-11-29",
+    });
+    await instance.waitForStatus("complete");
+
+    expect(fake.jobs).toHaveLength(2);
+    expect(fake.events).toEqual([
+      "start",
+      "exec ttl --as-of 2026-11-29",
+      "destroy", // attempt 2 replaces the container
+      "start",
+      "exec ttl --as-of 2026-11-29",
+      "destroy", // stop step
+    ]);
+    expect(await instance.getOutput()).toMatchObject({ attempt: 2, exitCode: 0 });
+  });
+
+  it("retries when the container cannot run the command", async () => {
+    const fake = new FakeContainer([
+      new Error("container unavailable"),
+      { exitCode: 0, stdout: report(DROPPED) },
+    ]);
+    await using instance = await start("wf-retry-exec", fake, {
+      dryRun: false,
+      asOf: "2026-11-29",
+    });
+    await instance.waitForStatus("complete");
+    expect(fake.jobs).toHaveLength(2);
+    expect(fake.running).toBe(false);
+  });
+
+  it("gives up after the retry limit and still stops the container", async () => {
+    const fake = new FakeContainer([
+      { exitCode: 137 },
+      { exitCode: 137 },
+      { exitCode: 137 },
+      { exitCode: 137 },
+    ]);
+    await using instance = await start("wf-retry-exhausted", fake, { asOf: "2026-11-29" });
+    await instance.waitForStatus("errored");
+    expect(fake.jobs).toHaveLength(3); // 1 attempt + 2 retries
+    expect(fake.running).toBe(false);
+    expect(fake.events.at(-1)).toBe("destroy");
+  });
+
+  it("does not retry the job's own failure and stops the container", async () => {
+    const fake = new FakeContainer([{ exitCode: 1, stdout: report(STRADDLES) }]);
+    await using instance = await start("wf-terminal", fake, { dryRun: false, asOf: "2026-11-29" });
+    await instance.waitForStatus("errored");
+
+    expect(fake.jobs).toHaveLength(1);
+    expect(fake.events).toEqual(["start", "exec ttl --as-of 2026-11-29", "destroy"]);
+    expect(await instance.waitForStepResult({ name: "stop container" })).toEqual({
+      wasRunning: true,
+    });
+    expect(logged()).toContain('"event":"cleanup.step.failed"');
+    expect(logged()).toContain("crosses the cutoff");
+  });
+
+  it("does not retry a configuration error", async () => {
+    const config = { ok: false, error: "config: HAPSU_CATALOG_URI is not set" };
+    const fake = new FakeContainer([{ exitCode: 2, stdout: report(config) }]);
+    await using instance = await start("wf-config", fake, { asOf: "2026-11-29" });
+    await instance.waitForStatus("errored");
+    expect(fake.jobs).toHaveLength(1);
+    expect(fake.running).toBe(false);
+    expect(logged()).toContain("HAPSU_CATALOG_URI is not set");
+  });
+
+  it("passes the secrets only to the job process and keeps them out of logs and step output", async () => {
+    // The job would never print these; a leak here checks the Worker's own redaction.
+    const leaky = {
+      ok: true,
+      note: `token ${TOKEN} at https://catalog.cloudflarestorage.com/${ACCOUNT}/hapsu-test`,
+    };
+    const fake = new FakeContainer([
+      { exitCode: 137, stderr: `Traceback: Authorization: Bearer ${TOKEN} account ${ACCOUNT}` },
+      { exitCode: 0, stdout: report(leaky) },
+    ]);
+    await using instance = await start("wf-secrets", fake, { dryRun: false, asOf: "2026-11-29" });
+    await instance.waitForStatus("complete");
+
+    expect(fake.jobs[0]?.options?.env).toMatchObject({
+      HAPSU_CATALOG_TOKEN: TOKEN,
+      HAPSU_CATALOG_WAREHOUSE: `${ACCOUNT}_hapsu-test`,
+      HAPSU_NAMESPACE: "hapsu",
+    });
+    expect(fake.jobs[0]?.options?.env).not.toHaveProperty("HAPSU_CATALOG_TYPE");
+    for (const options of fake.starts) expect(options).not.toHaveProperty("env");
+
+    const persisted = JSON.stringify([
+      await instance.waitForStepResult({ name: "ttl" }),
+      await instance.waitForStepResult({ name: "stop container" }),
+      await instance.getOutput(),
+    ]);
+    expect(persisted).toContain("<catalog-uri>");
+    const text = logged();
+    expect(text).toContain("cleanup.step.retryable");
+    expect(text).toContain("cleanup.step.ok");
+    for (const text of [persisted, logged()]) {
+      expect(text).not.toContain(TOKEN);
+      expect(text).not.toContain(ACCOUNT);
+    }
+  });
+});

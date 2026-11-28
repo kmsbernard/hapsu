@@ -106,6 +106,38 @@ def rows(arrow_schema: pa.Schema, timestamps: list[datetime], tag: str) -> pa.Ta
     return pa.table(cols, schema=arrow_schema)
 
 
+def records(table: Table, values: list[dict[str, Any]]) -> pa.Table:
+    """Rows with the given column values. `__ingest_ts` is required in every dict; other
+    required columns get filler, optional columns not given are NULL."""
+    arrow_schema = table.schema().as_arrow()
+    cols: dict[str, list[Any]] = {f.name: [] for f in arrow_schema}
+    for i, row in enumerate(values):
+        for f in arrow_schema:
+            if f.name in row:
+                value = row[f.name]
+            elif f.nullable:
+                value = None
+            elif pa.types.is_timestamp(f.type):
+                value = row["__ingest_ts"]
+            elif pa.types.is_integer(f.type):
+                value = 1
+            else:
+                value = f"filler-{f.name}-{i}"
+            if isinstance(value, datetime) and f.type.tz is None:
+                value = value.replace(tzinfo=None)
+            cols[f.name].append(value)
+    return pa.table({f.name: pa.array(cols[f.name], type=f.type) for f in arrow_schema}, schema=arrow_schema)
+
+
+def all_rows(table: Table, columns: tuple[str, ...]) -> list[tuple[Any, ...]]:
+    table.refresh()
+    if table.current_snapshot() is None:
+        return []
+    arrow = table.scan(selected_fields=columns).to_arrow()
+    rows_ = [tuple(r[c] for c in columns) for r in arrow.to_pylist()]
+    return sorted(rows_, key=lambda t: tuple("\x00" if v is None else str(v) for v in t))
+
+
 def append_days(table: Table, days: dict[date, int], tag: str) -> None:
     """Append `days[d]` rows into each partition `d`, one append (and file) per day."""
     for day, n in days.items():

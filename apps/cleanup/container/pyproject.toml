@@ -1,13 +1,16 @@
 [project]
 name = "hapsu-cleanup"
 version = "0.0.0"
-description = "hapsu-cleanup container jobs: weekly TTL drop (GDPR batch delete to follow)"
+description = "hapsu-cleanup container jobs: weekly TTL drop and GDPR batch delete"
 license = "MIT"
 requires-python = ">=3.12,<3.13"
 dependencies = [
   # Public API only. Capped below the next minor because PyIceberg is pre-1.0 and changes
   # write-path behaviour between minors; uv.lock pins the exact build used by the image.
   "pyiceberg[pyarrow]>=0.12.0,<0.13",
+  # R2 (S3 API) and the Basin Catalog maintenance API for the GDPR job. Already a PyIceberg
+  # dependency; declared because the job calls it directly.
+  "requests>=2.32,<3",
 ]
 
 [project.scripts]

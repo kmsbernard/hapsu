@@ -1,0 +1,11 @@
+{
+  "scenario": "feature_enabled",
+  "method": "POST",
+  "path": "/flags/",
+  "query": "v=4",
+  "headers": {
+    "user-agent": "posthog-python/7.91.4",
+    "content-type": "application/json"
+  },
+  "body": "{\"distinct_id\": \"user-42\", \"groups\": {}, \"person_properties\": {}, \"group_properties\": {}, \"geoip_disable\": true, \"device_id\": null, \"flag_keys_to_evaluate\": [\"new-checkout\"], \"sent_at\": \"2026-11-28T18:32:57.235984+00:00\", \"api_key\": \"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\"}"
+}

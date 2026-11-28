@@ -1,0 +1,148 @@
+/**
+ * resolve_identity: every distinct_id linked to one ID through identity_edges, using the
+ * standard reading of brief 6.3 (first edge per from_id by received_at then to_id; identify and
+ * observed edges only; from_ids that also appear as a to_id are dropped to block cycles).
+ * Step one of the two-step user timeline; 5-minute cache.
+ */
+
+import { z } from "zod";
+import {
+  EDGES_TABLE,
+  EVENTS_TABLE,
+  effectiveProject,
+  INGEST_TS,
+  projectFilter,
+  projectIdField,
+} from "./common.ts";
+import { columnNames, executedQuery, runToolQuery, success } from "./respond.ts";
+import { isSqlSafe, qualifiedTable, sqlInteger, sqlString, sqlValue } from "./sql-text.ts";
+import { defineTool, type ToolContext } from "./types.ts";
+
+export const MAX_LINKED_IDS = 1000;
+/** Most IDs put into the suggested timeline query's IN list. */
+export const MAX_TIMELINE_IDS = 200;
+
+export const resolveIdentityInput = z.strictObject({
+  id: sqlValue(256).describe(
+    "The ID you have: an account ID (user_id), an anonymous ID (anonymous_id) or any distinct_id.",
+  ),
+  project_id: projectIdField,
+});
+
+export type ResolveIdentityInput = z.output<typeof resolveIdentityInput>;
+
+export function resolveIdentitySql(ctx: ToolContext, input: ResolveIdentityInput): string {
+  const ed = qualifiedTable(ctx.namespace, EDGES_TABLE);
+  const id = sqlString(input.id);
+  return `WITH first_edge AS (
+  SELECT project_id, from_id, to_id, received_at
+  FROM (
+    SELECT e1.project_id, e1.from_id, e1.to_id, e1.received_at,
+           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, e1.to_id) AS rn
+    FROM ${ed} e1
+    WHERE e1.edge_type IN ('identify', 'observed')${projectFilter(effectiveProject(input, ctx), "e1.").replaceAll("\n", "\n    ")}
+      AND NOT EXISTS (
+        SELECT 1 FROM ${ed} e2
+        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+      )
+  ) ranked
+  WHERE rn = 1
+),
+person AS (
+  SELECT project_id, to_id AS person_id FROM first_edge WHERE from_id = ${id}
+  UNION
+  SELECT project_id, to_id AS person_id FROM first_edge WHERE to_id = ${id}
+)
+SELECT p.project_id, p.person_id, p.person_id AS distinct_id, 'account' AS role,
+       CAST(NULL AS TIMESTAMP) AS linked_at
+FROM person p
+UNION ALL
+SELECT p.project_id, p.person_id, fe.from_id AS distinct_id, 'anonymous' AS role,
+       fe.received_at AS linked_at
+FROM person p
+JOIN first_edge fe ON fe.project_id = p.project_id AND fe.to_id = p.person_id
+ORDER BY 1, 2, 4, 5, 3
+LIMIT ${sqlInteger(MAX_LINKED_IDS + 1)}`;
+}
+
+/** Step two of the timeline pattern, ready to pass to run_sql (default range: 7 days). */
+export function timelineSql(ctx: ToolContext, ids: readonly string[], project?: string): string {
+  return `SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties
+FROM ${qualifiedTable(ctx.namespace, EVENTS_TABLE)}
+WHERE ${INGEST_TS} >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
+  AND occurred_at >= now() - INTERVAL '7 days'${projectFilter(project)}
+  AND distinct_id IN (${ids.map(sqlString).join(", ")})
+ORDER BY occurred_at
+LIMIT 500`;
+}
+
+export const resolveIdentityTool = defineTool({
+  name: "resolve_identity",
+  description:
+    "Finds every distinct_id that belongs to the same person as the given ID, through identity_edges: the " +
+    "account ID (role account) and the anonymous IDs first linked to it (role anonymous, with linked_at). " +
+    "Works whether you pass the account ID or one of the anonymous IDs. Use it before looking at one person's " +
+    "events: data.timeline_sql is a ready run_sql query over the last 7 days for all linked IDs. An ID with no " +
+    "links comes back alone.",
+  input: resolveIdentityInput,
+  cacheTtlSeconds: 300,
+  async handler(input, ctx) {
+    const run = await runToolQuery("resolve_identity", ctx, resolveIdentitySql(ctx, input));
+    if (!run.ok) return run.failure;
+    const { result } = run;
+    const columns = columnNames(result);
+    const more = result.rows.length > MAX_LINKED_IDS;
+    const rows = more ? result.rows.slice(0, MAX_LINKED_IDS) : result.rows;
+
+    const idAt = columns.indexOf("distinct_id");
+    const personAt = columns.indexOf("person_id");
+    const projectAt = columns.indexOf("project_id");
+    const distinctIds = [...new Set(rows.map((r) => String(r[idAt])))];
+    const personIds = [...new Set(rows.map((r) => String(r[personAt])))];
+    const projects = [...new Set(rows.map((r) => String(r[projectAt])))];
+    if (distinctIds.length === 0) distinctIds.push(input.id);
+
+    const notes: string[] = [];
+    if (rows.length === 0) {
+      notes.push(
+        "No identify or observed edge links this ID (or its links were dropped by cycle protection). Use it " +
+          "directly as distinct_id.",
+      );
+    }
+    if (projects.length > 1) {
+      notes.push(
+        `The ID is linked in ${projects.length} projects; pass project_id to resolve within one project.`,
+      );
+    }
+
+    const project =
+      effectiveProject(input, ctx) ?? (projects.length === 1 ? projects[0] : undefined);
+    const timelineIds = distinctIds.slice(0, MAX_TIMELINE_IDS);
+    const safe = timelineIds.every(isSqlSafe) && (project === undefined || isSqlSafe(project));
+    if (distinctIds.length > MAX_TIMELINE_IDS) {
+      notes.push(
+        `timeline_sql covers the first ${MAX_TIMELINE_IDS} of ${distinctIds.length} IDs; run it in batches for the rest.`,
+      );
+    }
+    if (!safe) {
+      notes.push(
+        "Some IDs contain characters that cannot be written as SQL literals here; timeline_sql is omitted.",
+      );
+    }
+
+    return success("resolve_identity", {
+      columns,
+      rows,
+      moreRows: more,
+      data: {
+        input_id: input.id,
+        person_ids: personIds,
+        distinct_ids: distinctIds,
+        ...(safe ? { timeline_sql: timelineSql(ctx, timelineIds, project) } : {}),
+      },
+      warnings: result.warnings,
+      notes,
+      query: executedQuery(result),
+    });
+  },
+});

@@ -1,0 +1,12 @@
+{
+  "scenario": "flags",
+  "constructed": true,
+  "method": "POST",
+  "path": "/flags/",
+  "query": "v=2&config=true",
+  "headers": {
+    "user-agent": "posthog-react-native/4.87.3",
+    "content-type": "application/json"
+  },
+  "body": "{\"token\": \"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\", \"distinct_id\": \"019ac9e1-ffff-7000-8000-0000000000aa\", \"groups\": {}, \"person_properties\": {\"$app_version\": \"1.4.0\", \"$app_build\": \"17\", \"$app_namespace\": \"dev.hapsu.demo\", \"$os_name\": \"iOS\", \"$os_version\": \"18.1\", \"$device_type\": \"Mobile\", \"$lib\": \"posthog-react-native\", \"$lib_version\": \"4.87.3\"}, \"group_properties\": {}, \"$anon_distinct_id\": \"019ac9e1-ffff-7000-8000-0000000000aa\"}"
+}

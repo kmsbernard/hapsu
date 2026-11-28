@@ -14,3 +14,4 @@ __pycache__/
 .claude/worktrees/
 .pytest_cache/
 .ruff_cache/
+poc/**/live-result.json

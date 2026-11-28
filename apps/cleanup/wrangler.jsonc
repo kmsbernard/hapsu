@@ -4,6 +4,82 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "observability": { "enabled": true },
+  // Private Worker (brief 6.7): no workers.dev or preview URL, no route. /healthz is kept for
+  // `wrangler dev` and tests. Operators start a run with `wrangler workflows trigger`, which
+  // authenticates with their own Cloudflare login, so no HTTP trigger exists.
+  "workers_dev": false,
+  "preview_urls": false,
+  // Weekly TTL via the Workflow's own `schedules` (Cloudflare's recommended form; no
+  // `triggers.crons` or `scheduled` handler). Sunday 18:37 UTC (Monday 03:37 KST, Sunday
+  // 10:37 PT): weekend, Asia overnight, and off the hour. Cron syntax as for Cron Triggers
+  // (UTC); the day name avoids the 1 = Sunday numbering. Scheduled instances carry no params,
+  // so they run with the defaults: the real run (src/ttl-workflow.ts).
+  "workflows": [
+    {
+      "binding": "TTL_WORKFLOW",
+      "name": "hapsu-cleanup-ttl",
+      "class_name": "TtlWorkflow",
+      "schedules": ["37 18 * * SUN"]
+    }
+  ],
+  // One Durable Object per Workflow instance owns that run's container (src/container.ts).
+  "durable_objects": {
+    "bindings": [{ "name": "CLEANUP_CONTAINER", "class_name": "CleanupContainer" }]
+  },
+  "exports": { "CleanupContainer": { "type": "durable-object", "storage": "sqlite" } },
+  // basic = 1/4 vCPU, 1 GiB, 4 GB disk: the smallest type that fits. lite (256 MiB) is below
+  // what PyIceberg + PyArrow need once loaded; the ~527 MB image needs well under the 4 GB disk;
+  // the TTL job is metadata-only and peaks well under 1 GiB. The GDPR rewrite (C2) reads and
+  // writes Parquet and will likely need standard-1 (4 GiB) or more: give it its own container
+  // entry rather than growing this one.
+  // max_instances 2: one run at a time, plus headroom while a replaced container shuts down.
+  "containers": [
+    {
+      "class_name": "CleanupContainer",
+      "image": "./container/Dockerfile",
+      "instance_type": "basic",
+      "max_instances": 2
+    }
+  ],
+  // Tests and `wrangler dev` do not build the image (it needs Docker and ~527 MB); the tests fake
+  // the container. Set to true locally to run the real image under `wrangler dev`.
+  "dev": { "enable_containers": false },
+  // Set with `wrangler secret put <NAME> [--env staging]`; never in this file. The token is the
+  // R2 Admin Read & Write token; URI and warehouse contain the account ID.
+  "secrets": {
+    "required": ["HAPSU_CATALOG_TOKEN", "HAPSU_CATALOG_URI", "HAPSU_CATALOG_WAREHOUSE"]
+  },
+  "vars": { "HAPSU_NAMESPACE": "hapsu" },
   // Deployed as hapsu-<app>-staging with `wrangler deploy --env staging`.
-  "env": { "staging": {} }
+  // Bindings are not inherited, so each environment lists its own.
+  "env": {
+    "staging": {
+      "workers_dev": false,
+      "preview_urls": false,
+      "workflows": [
+        {
+          "binding": "TTL_WORKFLOW",
+          "name": "hapsu-cleanup-ttl-staging",
+          "class_name": "TtlWorkflow",
+          "schedules": ["37 18 * * SUN"]
+        }
+      ],
+      "durable_objects": {
+        "bindings": [{ "name": "CLEANUP_CONTAINER", "class_name": "CleanupContainer" }]
+      },
+      "exports": { "CleanupContainer": { "type": "durable-object", "storage": "sqlite" } },
+      "containers": [
+        {
+          "class_name": "CleanupContainer",
+          "image": "./container/Dockerfile",
+          "instance_type": "basic",
+          "max_instances": 2
+        }
+      ],
+      "secrets": {
+        "required": ["HAPSU_CATALOG_TOKEN", "HAPSU_CATALOG_URI", "HAPSU_CATALOG_WAREHOUSE"]
+      },
+      "vars": { "HAPSU_NAMESPACE": "hapsu" }
+    }
+  }
 }

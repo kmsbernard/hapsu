@@ -72,8 +72,8 @@ docs/                브리프, 작업 계획, Day 0 스모크 결과 (검증 �
 |---|---|---|---|---|---|
 | I1 | 완료 | 시간 결정표(`occurred_at`·`time_basis`, 불변식), `event_id`(`h1:`/`r1:`, 128자 초과 해시) | 6.3 | F2 | 병렬. 결정표 전 행을 표 기반 테스트로 고정 |
 | I2 | 완료 | 필드·문자열 위생: ID 문자열화·격리 규칙, UTF-8 치환, 열거형 정규화, JSON 객체 래핑, 무의미 ID 목록 | 6.2 공통 1·4 | F2 | 병렬 |
-| I3 | 대기 | Segment 어댑터: `/v1/b`, `/v1/batch`, 설정 응답, Basic/본문 `writeKey`, 매핑표 행 단위 구현 | 6.2, 6.3 매핑표 | I1, I2 | 병렬(I4와) |
-| I4 | 대기 | PostHog 어댑터: `/batch/`, `/capture/`, 부가 호출 고정 응답, `$snapshot` 폐기, allowlist `$` 키 → `context` 이동, `offset`·`$ignore_sent_at` | 6.2, 6.3 매핑표 | I1, I2 | 병렬(I3와) |
+| I3 | 완료 | Segment 어댑터: `/v1/b`, `/v1/batch`, 설정 응답, Basic/본문 `writeKey`, 매핑표 행 단위 구현 | 6.2, 6.3 매핑표 | I1, I2 | 병렬(I4와) |
+| I4 | 완료 | PostHog 어댑터: `/batch/`, `/capture/`, 부가 호출 고정 응답, `$snapshot` 폐기, allowlist `$` 키 → `context` 이동, `offset`·`$ignore_sent_at` | 6.2, 6.3 매핑표 | I1, I2 | 병렬(I3와) |
 | I5 | 완료 | 전송 계층: 스트림 스키마 사전 검증, 5MB 청크 분할, 이벤트 단위 격리 카운터, `identity_edges` 전송 조건·폐기 필터·isolate LRU | 6.2 공통 3, 6.3 엣지 | F2 | 병렬 |
 | I6 | 대기 | HTTP 셸: 라우팅, gzip 스트리밍 해제와 해제 후 5MB 상한, Rate Limiting, 오류 응답 정책, `/healthz`, 클라이언트 한정 Geo, 본문 키 로그 제거 | 6.2 공통 1·2·5 | I3, I4, I5 | 쓰기 키 → `project_id` 매핑 저장 방식은 8절 미결 |
 | I7 | 대기 | Python SDK 라이브 계약 테스트(`segment-analytics-python`, `posthog` 7.x)와 픽스처 녹화 | 6.2 공통 6 | I6 | 병렬. 로컬 Worker 대상, 에이전트 단독 가능 |
@@ -85,7 +85,7 @@ docs/                브리프, 작업 계획, Day 0 스모크 결과 (검증 �
 |---|---|---|---|---|---|
 | M1 | 완료 | `BasinSqlClient`: REST 호출, `EXPLAIN FORMAT JSON` 바이트 추출, `result.metrics` 반환, 30초 타임아웃 | 6.4, 6.5 | F1 | 병렬. 엔진 교체가 가능하도록 인터페이스 뒤에 둠(G1 폴백 대비) |
 | M2 | 완료 | SQL 정적 가드: `events` 쿼리의 `__ingest_ts` 범위 술어 필수, `user_id`/`anonymous_id` 단독 사용 경고, 읽기 전용 강제, `LIMIT` 기본 500·최대 10,000 | 6.4 | F1 | 병렬. 우회 사례(서브쿼리·CTE·별칭·주석) 적대적 테스트 포함 |
-| M3 | 대기 | `ToolRegistry` + 도구 6종, `get_schema` 본문(프루닝 불변식·중복 보정·병합 CTE·JSON getter 안내) | 6.5 | M1, M2, F2 | `get_schema`의 SQL 예시는 스테이징에서 실제 실행해 검증 |
+| M3 | 완료 | `ToolRegistry` + 도구 6종, `get_schema` 본문(프루닝 불변식·중복 보정·병합 CTE·JSON getter 안내) | 6.5 | M1, M2, F2 | `get_schema`의 SQL 예시는 스테이징에서 실제 실행해 검증 |
 | M4 | 대기 | `McpHandler`: Streamable HTTP, Bearer 인증. OAuth/Access는 8절 미결 결정 후 | 6.5 | M3 | |
 | M5 | 대기 | Workers Cache API 메타데이터 캐시(도구별 5~15분) | 6.4 | M3 | 커스텀 도메인 필요(**사람**: 도메인 제공) |
 | M6 | 대기 | 골든 테스트: P1 합성 데이터에 대한 도구 6종 기대 출력 고정 | 6.5 | M3, P1 | |
@@ -95,8 +95,8 @@ docs/                브리프, 작업 계획, Day 0 스모크 결과 (검증 �
 | ID | 상태 | 작업 | 브리프 | 선행 | 비고 |
 |---|---|---|---|---|---|
 | C1 | 완료 | PyIceberg 컨테이너 이미지 + TTL: 365일 초과 닫힌 파티션 메타데이터 드롭(`events`, `identity_edges`) | 6.4 | F5 | 병렬. Day 0 Check 7 코드 참고(커밋 `591908d`의 `day0-smoke/run_smoke.py`) |
-| C2 | 대기 | GDPR 배치: 삭제 술어(PostHog `user_id IS NULL` 행 포함), 공용 기기 충돌 익명 ID 처리, CoW 2단계 커밋, 고아 파일 정리, 컴팩션 OFF/ON | 6.4 | C1 | 실패 시에도 컴팩션이 다시 켜지는지가 핵심 검증 항목 |
-| C3 | 대기 | Cron → Workflows → Containers 오케스트레이션, 파티션 단위 스텝 재개 | 6.4 | C1 | 병렬(C2와) |
+| C2 | 완료 | GDPR 배치: 삭제 술어(PostHog `user_id IS NULL` 행 포함), 공용 기기 충돌 익명 ID 처리, CoW 2단계 커밋, 고아 파일 정리, 컴팩션 OFF/ON | 6.4 | C1 | 실패 시에도 컴팩션이 다시 켜지는지가 핵심 검증 항목 |
+| C3 | 완료 | Cron → Workflows → Containers 오케스트레이션, 파티션 단위 스텝 재개 | 6.4 | C1 | 병렬(C2와) |
 | C4 | 대기 | R2 삭제 큐 파일 형식 + `queue-delete-user` | 6.6 | C2 | |
 
 ### PoC 트랙 (P) — 구현물을 검증 대상으로 사용

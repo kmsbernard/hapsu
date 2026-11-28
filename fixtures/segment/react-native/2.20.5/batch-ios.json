@@ -1,0 +1,343 @@
+{
+  "constructed": true,
+  "method": "POST",
+  "path": "/v1/b",
+  "headers": {
+    "content-type": "application/json; charset=utf-8"
+  },
+  "receivedAt": "2026-11-28T18:40:30.400Z",
+  "body": {
+    "batch": [
+      {
+        "type": "track",
+        "event": "App Opened",
+        "properties": {
+          "from_background": false
+        },
+        "messageId": "0b6c8f1e-6d4a-4f53-8a57-6a2a3c1d9e01",
+        "timestamp": "2026-11-28T18:40:00.120Z",
+        "anonymousId": "rn-anon-1",
+        "context": {
+          "app": {
+            "build": "42",
+            "name": "Hapsu Demo",
+            "namespace": "dev.hapsu.demo",
+            "version": "1.4.0"
+          },
+          "device": {
+            "id": "B1D0E8A4-6C1F-4E7A-9C55-0D6E3F2A1B9C",
+            "manufacturer": "Apple",
+            "model": "iPhone15,2",
+            "name": "iPhone",
+            "type": "ios"
+          },
+          "library": {
+            "name": "analytics-react-native",
+            "version": "2.20.5"
+          },
+          "locale": "ko-KR",
+          "network": {
+            "cellular": false,
+            "wifi": true
+          },
+          "os": {
+            "name": "iOS",
+            "version": "18.1"
+          },
+          "screen": {
+            "width": 393,
+            "height": 852,
+            "density": 3
+          },
+          "timezone": "Asia/Seoul",
+          "traits": {},
+          "instanceId": "5f0c7a52-3b0e-4b8f-9a39-1f9a2b7c6d10"
+        },
+        "integrations": {},
+        "_metadata": {
+          "bundled": [],
+          "unbundled": [],
+          "bundledIds": []
+        }
+      },
+      {
+        "type": "screen",
+        "name": "Home",
+        "properties": {},
+        "messageId": "0b6c8f1e-6d4a-4f53-8a57-6a2a3c1d9e02",
+        "timestamp": "2026-11-28T18:40:01.250Z",
+        "anonymousId": "rn-anon-1",
+        "context": {
+          "app": {
+            "build": "42",
+            "name": "Hapsu Demo",
+            "namespace": "dev.hapsu.demo",
+            "version": "1.4.0"
+          },
+          "device": {
+            "id": "B1D0E8A4-6C1F-4E7A-9C55-0D6E3F2A1B9C",
+            "manufacturer": "Apple",
+            "model": "iPhone15,2",
+            "name": "iPhone",
+            "type": "ios"
+          },
+          "library": {
+            "name": "analytics-react-native",
+            "version": "2.20.5"
+          },
+          "locale": "ko-KR",
+          "network": {
+            "cellular": false,
+            "wifi": true
+          },
+          "os": {
+            "name": "iOS",
+            "version": "18.1"
+          },
+          "screen": {
+            "width": 393,
+            "height": 852,
+            "density": 3
+          },
+          "timezone": "Asia/Seoul",
+          "traits": {},
+          "instanceId": "5f0c7a52-3b0e-4b8f-9a39-1f9a2b7c6d10"
+        },
+        "integrations": {},
+        "_metadata": {
+          "bundled": [],
+          "unbundled": [],
+          "bundledIds": []
+        }
+      },
+      {
+        "type": "identify",
+        "userId": "user-42",
+        "traits": {
+          "email": "a@example.com",
+          "plan": "pro"
+        },
+        "messageId": "0b6c8f1e-6d4a-4f53-8a57-6a2a3c1d9e03",
+        "timestamp": "2026-11-28T18:40:05.000Z",
+        "anonymousId": "rn-anon-1",
+        "context": {
+          "app": {
+            "build": "42",
+            "name": "Hapsu Demo",
+            "namespace": "dev.hapsu.demo",
+            "version": "1.4.0"
+          },
+          "device": {
+            "id": "B1D0E8A4-6C1F-4E7A-9C55-0D6E3F2A1B9C",
+            "manufacturer": "Apple",
+            "model": "iPhone15,2",
+            "name": "iPhone",
+            "type": "ios"
+          },
+          "library": {
+            "name": "analytics-react-native",
+            "version": "2.20.5"
+          },
+          "locale": "ko-KR",
+          "network": {
+            "cellular": false,
+            "wifi": true
+          },
+          "os": {
+            "name": "iOS",
+            "version": "18.1"
+          },
+          "screen": {
+            "width": 393,
+            "height": 852,
+            "density": 3
+          },
+          "timezone": "Asia/Seoul",
+          "traits": {
+            "email": "a@example.com",
+            "plan": "pro"
+          },
+          "instanceId": "5f0c7a52-3b0e-4b8f-9a39-1f9a2b7c6d10"
+        },
+        "integrations": {},
+        "_metadata": {
+          "bundled": [],
+          "unbundled": [],
+          "bundledIds": []
+        }
+      },
+      {
+        "type": "track",
+        "event": "Order Completed",
+        "properties": {
+          "order_id": "o-1",
+          "revenue": 19.99
+        },
+        "messageId": "0b6c8f1e-6d4a-4f53-8a57-6a2a3c1d9e04",
+        "timestamp": "2026-11-28T18:40:09.500Z",
+        "anonymousId": "rn-anon-1",
+        "userId": "user-42",
+        "context": {
+          "app": {
+            "build": "42",
+            "name": "Hapsu Demo",
+            "namespace": "dev.hapsu.demo",
+            "version": "1.4.0"
+          },
+          "device": {
+            "id": "B1D0E8A4-6C1F-4E7A-9C55-0D6E3F2A1B9C",
+            "manufacturer": "Apple",
+            "model": "iPhone15,2",
+            "name": "iPhone",
+            "type": "ios"
+          },
+          "library": {
+            "name": "analytics-react-native",
+            "version": "2.20.5"
+          },
+          "locale": "ko-KR",
+          "network": {
+            "cellular": false,
+            "wifi": true
+          },
+          "os": {
+            "name": "iOS",
+            "version": "18.1"
+          },
+          "screen": {
+            "width": 393,
+            "height": 852,
+            "density": 3
+          },
+          "timezone": "Asia/Seoul",
+          "traits": {
+            "email": "a@example.com",
+            "plan": "pro"
+          },
+          "instanceId": "5f0c7a52-3b0e-4b8f-9a39-1f9a2b7c6d10"
+        },
+        "integrations": {},
+        "_metadata": {
+          "bundled": [],
+          "unbundled": [],
+          "bundledIds": []
+        }
+      },
+      {
+        "type": "group",
+        "groupId": "org-9",
+        "traits": {
+          "name": "Acme"
+        },
+        "messageId": "0b6c8f1e-6d4a-4f53-8a57-6a2a3c1d9e05",
+        "timestamp": "2026-11-28T18:40:10.000Z",
+        "anonymousId": "rn-anon-1",
+        "userId": "user-42",
+        "context": {
+          "app": {
+            "build": "42",
+            "name": "Hapsu Demo",
+            "namespace": "dev.hapsu.demo",
+            "version": "1.4.0"
+          },
+          "device": {
+            "id": "B1D0E8A4-6C1F-4E7A-9C55-0D6E3F2A1B9C",
+            "manufacturer": "Apple",
+            "model": "iPhone15,2",
+            "name": "iPhone",
+            "type": "ios"
+          },
+          "library": {
+            "name": "analytics-react-native",
+            "version": "2.20.5"
+          },
+          "locale": "ko-KR",
+          "network": {
+            "cellular": false,
+            "wifi": true
+          },
+          "os": {
+            "name": "iOS",
+            "version": "18.1"
+          },
+          "screen": {
+            "width": 393,
+            "height": 852,
+            "density": 3
+          },
+          "timezone": "Asia/Seoul",
+          "traits": {
+            "email": "a@example.com",
+            "plan": "pro"
+          },
+          "instanceId": "5f0c7a52-3b0e-4b8f-9a39-1f9a2b7c6d10"
+        },
+        "integrations": {},
+        "_metadata": {
+          "bundled": [],
+          "unbundled": [],
+          "bundledIds": []
+        }
+      },
+      {
+        "type": "alias",
+        "userId": "user-43",
+        "previousId": "user-42",
+        "messageId": "0b6c8f1e-6d4a-4f53-8a57-6a2a3c1d9e06",
+        "timestamp": "2026-11-28T18:40:11.000Z",
+        "anonymousId": "rn-anon-1",
+        "context": {
+          "app": {
+            "build": "42",
+            "name": "Hapsu Demo",
+            "namespace": "dev.hapsu.demo",
+            "version": "1.4.0"
+          },
+          "device": {
+            "id": "B1D0E8A4-6C1F-4E7A-9C55-0D6E3F2A1B9C",
+            "manufacturer": "Apple",
+            "model": "iPhone15,2",
+            "name": "iPhone",
+            "type": "ios"
+          },
+          "library": {
+            "name": "analytics-react-native",
+            "version": "2.20.5"
+          },
+          "locale": "ko-KR",
+          "network": {
+            "cellular": false,
+            "wifi": true
+          },
+          "os": {
+            "name": "iOS",
+            "version": "18.1"
+          },
+          "screen": {
+            "width": 393,
+            "height": 852,
+            "density": 3
+          },
+          "timezone": "Asia/Seoul",
+          "traits": {
+            "email": "a@example.com",
+            "plan": "pro"
+          },
+          "instanceId": "5f0c7a52-3b0e-4b8f-9a39-1f9a2b7c6d10"
+        },
+        "integrations": {},
+        "_metadata": {
+          "bundled": [],
+          "unbundled": [],
+          "bundledIds": []
+        }
+      }
+    ],
+    "sentAt": "2026-11-28T18:40:30.000Z",
+    "writeKey": "FAKE_WRITE_KEY_rn"
+  },
+  "sdk": {
+    "name": "@segment/analytics-react-native",
+    "version": "2.20.5"
+  }
+}

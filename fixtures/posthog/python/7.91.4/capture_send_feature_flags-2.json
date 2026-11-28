@@ -1,0 +1,11 @@
+{
+  "scenario": "capture_send_feature_flags",
+  "method": "POST",
+  "path": "/batch/",
+  "query": "",
+  "headers": {
+    "user-agent": "posthog-python/7.91.4",
+    "content-type": "application/json"
+  },
+  "body": "{\"batch\": [{\"properties\": {\"$python_runtime\": \"CPython\", \"$python_version\": \"3.12.13\", \"$os\": \"Mac OS X\", \"$os_version\": \"27.2.1\", \"$lib\": \"posthog-python\", \"$lib_version\": \"7.91.4\", \"$geoip_disable\": true, \"$is_server\": true}, \"timestamp\": \"2026-11-28T18:32:57.237436+00:00\", \"distinct_id\": \"user-42\", \"event\": \"checkout_viewed\", \"uuid\": \"77b586a2-7db2-4079-adb2-5a0134128018\"}], \"historical_migration\": false, \"sent_at\": \"2026-11-28T18:32:57.237451+00:00\", \"api_key\": \"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\"}"
+}

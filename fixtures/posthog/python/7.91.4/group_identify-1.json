@@ -1,0 +1,11 @@
+{
+  "scenario": "group_identify",
+  "method": "POST",
+  "path": "/batch/",
+  "query": "",
+  "headers": {
+    "user-agent": "posthog-python/7.91.4",
+    "content-type": "application/json"
+  },
+  "body": "{\"batch\": [{\"event\": \"$groupidentify\", \"properties\": {\"$group_type\": \"company\", \"$group_key\": \"acme\", \"$group_set\": {\"name\": \"Acme\", \"employees\": 11}, \"$lib\": \"posthog-python\", \"$lib_version\": \"7.91.4\", \"$geoip_disable\": true, \"$is_server\": true}, \"distinct_id\": \"4f222b6d-5a99-478c-b536-7b50889f5aec\", \"timestamp\": \"2026-11-28T18:32:57.233583+00:00\", \"uuid\": \"9e375cb4-eeb5-459a-b73d-c16ab902ec22\"}], \"historical_migration\": false, \"sent_at\": \"2026-11-28T18:32:57.233600+00:00\", \"api_key\": \"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\"}"
+}
