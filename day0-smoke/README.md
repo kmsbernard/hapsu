@@ -1,6 +1,6 @@
 # Hapsu Cloudflare Lean Basin — Day 0 스모크 검증 (무인 에이전트 실행용)
 
-[hapsu-project-brief.md](../hapsu-project-brief.md) (초안 v4.5) 6.8절의 **Day 0 스모크 9항목**을 **사람 개입 없이** 에이전트가 1회 명령으로 Preflight → 프로비저닝 → 9항목 검증 → R2 버킷 비우기·완전 정리 → 기계 판독 판정(`smoke-report.json`)까지 수행하도록 구성한 스위트입니다.
+[hapsu-project-brief.md](../docs/hapsu-project-brief.md) (초안 v4.5) 6.8절의 **Day 0 스모크 9항목**을 **사람 개입 없이** 에이전트가 1회 명령으로 Preflight → 프로비저닝 → 9항목 검증 → R2 버킷 비우기·완전 정리 → 기계 판독 판정(`smoke-report.json`)까지 수행하도록 구성한 스위트입니다.
 
 ---
 

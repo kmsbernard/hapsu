@@ -6,7 +6,7 @@ Cloudflare Workers adapters receive events from Segment and PostHog SDKs, store 
 Hapsu (합수, 合水) is Korean for the point where several streams merge into one. The name comes from the design: several SDK protocols flow into one canonical event schema.
 
 > **Status: design and validation.** The collector and the MCP server are not implemented yet.
-> This repository holds the project brief and the Day 0 smoke test suite. The CLI commands and tools described below are the planned design.
+> The CLI commands and tools described below are the planned design. The validation gates and task breakdown are in the [work plan](./docs/work-plan.md).
 
 ## Why
 
@@ -58,26 +58,11 @@ hapsu-mcp (private Worker)     hapsu-cleanup
 
 v0 accepts these constraints to stay simple.
 
-- **Ingestion lag is about 2 minutes (110–135 seconds measured).** Sub-second real-time queries are not supported.
+- **Ingestion lag is about 2 minutes.** Sub-second real-time queries are not supported.
 - **Delivery is `at-least-once`.** Funnels and retention based on unique users stay accurate. For event counts, use `COUNT(DISTINCT event_id)`. For sums such as revenue, reduce to one row per `event_id` before adding.
 - **Filter users by `distinct_id`.** Filtering by `user_id` or `anonymous_id` alone can miss PostHog rows.
 - **It is tied to Cloudflare.** Vendor-neutral on-premises deployment is not a goal.
-- **Billing is pay-as-you-go with no spending cap.** The estimate is about $6 a month for 10 million events and about $15 to $44 for 100 million. It has not been measured against real SDK traffic yet.
-
-## Progress
-
-These validation gates must pass on a real Cloudflare account before implementation starts.
-
-| Gate | What it checks | Status |
-|---|---|---|
-| Day 0 smoke | Nine Basin platform assumptions, measured | Passed (`GO_POC1`, 2026-11-28, 2 warnings) |
-| PoC 1 | Basin SQL performance, cost, and accuracy | Planned |
-| PoC 2 | 24-hour Pipelines ingestion soak | Planned |
-| PoC 3 | Weekly TTL/GDPR job | Planned |
-| PoC 4 | 5-minute provisioning and remote MCP | Planned |
-| PoC 5 | Real SDK contracts and measured cost | Planned |
-
-The two Day 0 warnings: the token had no permission to read the spending alert API (403), and Iceberg merge-on-read was not confirmed (the delete ran as copy-on-write).
+- **Billing is pay-as-you-go with no spending cap.** The estimate is about $6 a month for 10 million events and about $15 to $44 for 100 million. These figures are estimates.
 
 ## Running the Day 0 smoke test
 
@@ -102,11 +87,12 @@ npx hapsu queue-delete-user <id>     # queue a GDPR deletion request
 
 Prerequisites: a Cloudflare Workers Paid account ($5/month), R2 enabled, and an R2 Admin Read & Write API token.
 
-## Document
+## Documents
 
-The project brief is written in Korean.
+Both documents are written in Korean.
 
-- [hapsu-project-brief.md](./hapsu-project-brief.md): the current plan (Lean Basin, draft v4.5, updated with Day 0 smoke measurements). It has the full schema, adapter specs, cost simulation, and validation gates.
+- [docs/hapsu-project-brief.md](./docs/hapsu-project-brief.md): the project brief. It has the full schema, adapter specs, cost simulation, and validation gates.
+- [docs/work-plan.md](./docs/work-plan.md): the work plan. It has the task breakdown, dependencies, and gates.
 
 ## License
 

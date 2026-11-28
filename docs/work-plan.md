@@ -1,6 +1,6 @@
 # Hapsu v0 작업 계획 — 에이전트 팀용
 
-> 기준 문서: [hapsu-project-brief.md](../hapsu-project-brief.md) 초안 v4.5 (Day 0 `GO_POC1` 반영)
+> 기준 문서: [hapsu-project-brief.md](./hapsu-project-brief.md) 초안 v4.5 (Day 0 `GO_POC1` 반영)
 > 상태: 초안 (2026-11-29). 요구사항의 원천은 항상 브리프이며, 이 문서는 **누가 무엇을 어떤 순서로 하는가**만 다룹니다. 둘이 어긋나면 브리프가 우선합니다.
 
 ---
