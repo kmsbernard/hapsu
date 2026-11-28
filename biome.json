@@ -10,7 +10,6 @@
       "**",
       "!**/src/generated",
       "!packages/schema/streams",
-      "!day0-smoke",
       "!**/worker-configuration.d.ts",
       "!**/*.md"
     ]

@@ -1,7 +1,0 @@
-.env
-.env.generated
-smoke-report.json
-smoke-report.md
-*.parquet
-__pycache__/
-.venv/

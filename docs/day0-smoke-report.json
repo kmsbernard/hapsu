@@ -1,0 +1,539 @@
+{
+  "generated_at": "2026-11-28T16:38:03.634661+00:00",
+  "account_id": "<redacted>",
+  "bucket": "hapsu-day0-smoke",
+  "namespace": "hapsu_smoke",
+  "project_id": "smoke_20261128_163035",
+  "verdict": {
+    "code": "GO_POC1",
+    "failed_checks": [],
+    "next_action": "Day 0 통과: 운영 스트림 스키마 확정 및 PoC 1 착수 가능"
+  },
+  "preflight": {
+    "ok": true,
+    "checks": {
+      "token_verify": {
+        "status": 401,
+        "ok": false
+      },
+      "account_token_verify": {
+        "status": 200,
+        "ok": true
+      },
+      "r2_buckets_list": {
+        "status": 200,
+        "ok": true
+      },
+      "pipelines_streams_list": {
+        "status": 200,
+        "ok": true
+      }
+    },
+    "missing_permissions": []
+  },
+  "setup": {
+    "r2_bucket_create": {
+      "rc": 0,
+      "out": "⛅️ wrangler 4.169.0\n────────────────────\nCreating bucket 'hapsu-day0-smoke'...\n✅ Created bucket 'hapsu-day0-smoke' with default storage class of Standard.\nTo access your new R2 Bucket in your Worker, add the following snippet to your configuration file:\n{\n  \"r2_buckets\": [\n    {\n      \"bucket_name\":"
+    },
+    "catalog_enable": {
+      "rc": 0,
+      "out": "⛅️ wrangler 4.169.0\n────────────────────\n✨ Successfully enabled Basin Catalog on bucket 'hapsu-day0-smoke'.\n\nCatalog URI: 'https://catalog.cloudflarestorage.com/<redacted>/hapsu-day0-smoke'\nWarehouse: '<redacted>_hapsu-day0-smoke'\n\nUse this Catalog URI wit"
+    },
+    "catalog_compaction_enable": {
+      "rc": 0,
+      "out": "⛅️ wrangler 4.169.0\n────────────────────\n✨ Successfully enabled file compaction for Basin Catalog on bucket 'hapsu-day0-smoke'.\n\nCompaction will automatically combine small files into larger ones to improve query performance.\nFor more details, refer to: https://developers.cloudflare.com/r2/data-cata"
+    },
+    "events_stream_create": {
+      "rc": 0,
+      "out": "⛅️ wrangler 4.169.0\n────────────────────\n🌀 Creating stream 'hapsu_smoke_events_stream'...\n✨ Successfully created stream 'hapsu_smoke_events_stream' with id '<redacted>'.\n\nCreation Summary:\nGeneral:\n  Name:  hapsu_smoke_events_stream\n\nHTTP Ingest:\n  Enabled:         Yes\n  Authentication:  No\n  Endpoint:        https://<redacted>.ingest.cloudflare.com\n  CO"
+    },
+    "edges_stream_create": {
+      "rc": 0,
+      "out": "⛅️ wrangler 4.169.0\n────────────────────\n🌀 Creating stream 'hapsu_smoke_edges_stream'...\n✨ Successfully created stream 'hapsu_smoke_edges_stream' with id '<redacted>'.\n\nCreation Summary:\nGeneral:\n  Name:  hapsu_smoke_edges_stream\n\nHTTP Ingest:\n  Enabled:         Yes\n  Authentication:  No\n  Endpoint:        https://<redacted>.ingest.cloudflare.com\n  CORS "
+    },
+    "events_sink_create": {
+      "rc": 0,
+      "out": "⛅️ wrangler 4.169.0\n────────────────────\n🌀 Creating sink 'hapsu_smoke_events_sink'...\n✨ Successfully created sink 'hapsu_smoke_events_sink' with id '<redacted>'.\n\nCreation Summary:\nGeneral:\n  Type:  Basin Catalog\n\nDestination:\n  Bucket:  hapsu-day0-smoke\n  Table:   hapsu_smoke.events\n\nBatching:\n  File Size:      none\n  Time Interval:  60s\n\nFormat:\n  Type:                   pa"
+    },
+    "edges_sink_create": {
+      "rc": 0,
+      "out": "⛅️ wrangler 4.169.0\n────────────────────\n🌀 Creating sink 'hapsu_smoke_edges_sink'...\n✨ Successfully created sink 'hapsu_smoke_edges_sink' with id '<redacted>'.\n\nCreation Summary:\nGeneral:\n  Type:  Basin Catalog\n\nDestination:\n  Bucket:  hapsu-day0-smoke\n  Table:   hapsu_smoke.identity_edges\n\nBatching:\n  File Size:      none\n  Time Interval:  60s\n\nFormat:\n  Type:               "
+    },
+    "events_pipeline_create": {
+      "rc": 0,
+      "out": "⛅️ wrangler 4.169.0\n────────────────────\n🌀 Validating SQL...\n✅ SQL validated successfully. References tables: hapsu_smoke_events_sink, hapsu_smoke_events_stream\n🌀 Creating pipeline 'hapsu_smoke_events_pipeline'...\n✨ Successfully created pipeline 'hapsu_smoke_events_pipeline' with id '<redacted>'.\nTo access your new Pipeline in your Worker, add the following snippet to your co"
+    },
+    "edges_pipeline_create": {
+      "rc": 0,
+      "out": "⛅️ wrangler 4.169.0\n────────────────────\n🌀 Validating SQL...\n✅ SQL validated successfully. References tables: hapsu_smoke_edges_sink, hapsu_smoke_edges_stream\n🌀 Creating pipeline 'hapsu_smoke_edges_pipeline'...\n✨ Successfully created pipeline 'hapsu_smoke_edges_pipeline' with id '<redacted>'.\nTo access your new Pipeline in your Worker, add the following snippet to your config"
+    },
+    "events_http_url": "https://<redacted>.ingest.cloudflare.com",
+    "edges_http_url": "https://<redacted>.ingest.cloudflare.com"
+  },
+  "bootstrap": {
+    "latency_sec": 119.0,
+    "events_seen": 5,
+    "edges_seen": 3
+  },
+  "results": [
+    {
+      "id": 1,
+      "name": "파티션·프루닝",
+      "status": "PASS",
+      "summary": "format_v=2, spec=['__ingest_ts_day'], bytes_scanned full=8056 | future received_at=8056(pruned=False) | future __ingest_ts=1687(pruned=True)",
+      "details": {
+        "format_version": 2,
+        "partition_spec": "[\n  1000: __ingest_ts_day: day(1)\n]",
+        "sort_order": "[]",
+        "columns": [
+          "__ingest_ts",
+          "project_id",
+          "event_id",
+          "received_at",
+          "occurred_at",
+          "original_at",
+          "sent_at",
+          "time_basis",
+          "event_kind",
+          "event_name",
+          "view_name",
+          "distinct_id",
+          "distinct_id_kind",
+          "user_id",
+          "anonymous_id",
+          "session_id",
+          "platform",
+          "os_name",
+          "os_version",
+          "app_version",
+          "country_code",
+          "properties",
+          "traits",
+          "context",
+          "source_protocol",
+          "sdk_name",
+          "sdk_version",
+          "normalization_version"
+        ],
+        "has___ingest_ts": true,
+        "partition_field_names": ["__ingest_ts_day"],
+        "explain_full_sample": {
+          "result": {
+            "request_id": "dqe-prod-01M8HG1HJGPRNP682FPEV4MWRX",
+            "schema": [
+              {
+                "name": "plan",
+                "descriptor": "Utf8"
+              }
+            ],
+            "rows": [
+              {
+                "plan": "{\n  \"name\": \"DataSourceExec\",\n  \"output_partitions\": 1,\n  \"rows\": 5,\n  \"size_approx\": \"12.4KB\",\n  \"table\": \"hapsu_smoke.events\",\n  \"files\": 1,\n  \"bytes\": 12352,\n  \"projection\": [\n    \"event_id\"\n  ]\n}"
+              }
+            ],
+            "metrics": {
+              "r2_requests_count": 0,
+              "files_scanned": 0,
+              "bytes_scanned": 0,
+              "cache_hits": 0
+            }
+          },
+          "success": true,
+          "errors": [],
+          "messages": []
+        },
+        "explain_received_at_future_sample": {
+          "result": {
+            "request_id": "dqe-prod-01M8HG1J60WP22ZCSW5H6YBBDB",
+            "schema": [
+              {
+                "name": "plan",
+                "descriptor": "Utf8"
+              }
+            ],
+            "rows": [
+              {
+                "plan": "{\n  \"name\": \"ProjectionExec\",\n  \"output_partitions\": 1,\n  \"rows\": 0,\n  \"size_approx\": \"0B\",\n  \"expressions\": [\n    \"event_id@0 as event_id\"\n  ],\n  \"children\": [\n    {\n      \"name\": \"EmptyExec\",\n      \"output_partitions\": 1,\n      \"rows\": 0,\n      \"size\": \"0B\",\n      \"description\": \"EmptyExec\"\n    }\n  ]\n}"
+              }
+            ],
+            "metrics": {
+              "r2_requests_count": 0,
+              "files_scanned": 0,
+              "bytes_scanned": 0,
+              "cache_hits": 0
+            }
+          },
+          "success": true,
+          "errors": [],
+          "messages": []
+        },
+        "plan_bytes_full": 12352,
+        "plan_bytes_received_at_future": 0,
+        "actual_metrics_full": {
+          "r2_requests_count": 3,
+          "files_scanned": 5,
+          "bytes_scanned": 8056,
+          "cache_hits": 0
+        },
+        "actual_metrics_received_at_future": {
+          "r2_requests_count": 3,
+          "files_scanned": 5,
+          "bytes_scanned": 8056,
+          "cache_hits": 2
+        },
+        "plan_bytes_ingest_ts_future": 0,
+        "actual_metrics_ingest_ts_future": {
+          "r2_requests_count": 2,
+          "files_scanned": 3,
+          "bytes_scanned": 1687,
+          "cache_hits": 1
+        },
+        "pruned_by_received_at": false,
+        "pruned_by___ingest_ts": true
+      }
+    },
+    {
+      "id": 2,
+      "name": "JSON·시각 물리 타입 왕복",
+      "status": "PASS",
+      "summary": "iceberg_types={'received_at': 'timestamp', 'occurred_at': 'timestamp', 'original_at': 'timestamp', 'sent_at': 'timestamp', 'properties': 'string', 'traits': 'string', 'context': 'string', 'normalization_version': 'int'}, nested/$/numeric 쿼리 모두 200",
+      "details": {
+        "iceberg_types_subset": {
+          "received_at": "timestamp",
+          "occurred_at": "timestamp",
+          "original_at": "timestamp",
+          "sent_at": "timestamp",
+          "properties": "string",
+          "traits": "string",
+          "context": "string",
+          "normalization_version": "int"
+        },
+        "nested_context": {
+          "status": 200,
+          "rows": [
+            {
+              "os_nested": "ios"
+            }
+          ],
+          "error": null
+        },
+        "dollar_key": {
+          "status": 200,
+          "rows": [
+            {
+              "flag_val": "paywall_a"
+            }
+          ],
+          "error": null
+        },
+        "numeric_int_vs_str": {
+          "status": 200,
+          "rows": [
+            {
+              "amt_int": 19,
+              "amt_str": null,
+              "kr_note": "한글테스트"
+            }
+          ],
+          "error": null
+        },
+        "timestamp_roundtrip": {
+          "status": 200,
+          "rows": [
+            {
+              "original_at": "2026-11-28T16:30:45.932000Z",
+              "occurred_at": "2026-11-28T16:30:45.932000Z",
+              "received_at": "2026-11-28T16:30:47.932000Z"
+            },
+            {
+              "original_at": "2026-11-28T16:30:45.932000Z",
+              "occurred_at": "2026-11-28T16:30:45.932000Z",
+              "received_at": "2026-11-28T16:30:52.932000Z"
+            },
+            {
+              "original_at": "2026-11-28T16:30:56.932000Z",
+              "occurred_at": "2026-11-28T16:30:56.932000Z",
+              "received_at": "2026-11-28T16:30:57.932000Z"
+            }
+          ],
+          "error": null
+        },
+        "edge_timestamp_ingest": {
+          "status": 200,
+          "body": "{\"success\":true,\"result\":{\"committed\":1}}"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "name": "REST 스캔 바이트 필드",
+      "status": "PASS",
+      "summary": "HTTP 200, top_keys=['result', 'success', 'errors', 'messages'], result_keys=['request_id', 'schema', 'rows', 'metrics'], 실제 스캔 바이트 필드 확인됨",
+      "details": {
+        "http_status": 200,
+        "top_keys": ["result", "success", "errors", "messages"],
+        "result_keys": ["request_id", "schema", "rows", "metrics"],
+        "full_response_sample": {
+          "result": {
+            "request_id": "dqe-prod-01M8HG1WPSAHXKP3CMH25DG5SR",
+            "schema": [
+              {
+                "name": "cnt",
+                "descriptor": {
+                  "type": {
+                    "name": "int64"
+                  },
+                  "nullable": false
+                }
+              }
+            ],
+            "rows": [
+              {
+                "cnt": 5
+              }
+            ],
+            "metrics": {
+              "r2_requests_count": 4,
+              "files_scanned": 6,
+              "bytes_scanned": 20408,
+              "cache_hits": 3
+            }
+          },
+          "success": true,
+          "errors": [],
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": 4,
+      "name": "스키마 위반 드롭",
+      "status": "PASS",
+      "summary": "위반 send()->HTTP 200, 적재=0건(조용한 드롭 확인), 정상 적재=1건, GraphQL datasets=[]",
+      "details": {
+        "invalid_http_status": 200,
+        "invalid_http_body": "{\"success\":true,\"result\":{\"committed\":1}}",
+        "valid_http_status": 200,
+        "invalid_rows_landed": 0,
+        "valid_rows_landed": 1,
+        "graphql_status": 200,
+        "graphql_pipeline_datasets": []
+      }
+    },
+    {
+      "id": 5,
+      "name": "계정 지출 상한 (API 조회)",
+      "status": "WARN",
+      "summary": "Alerting API HTTP 403 (토큰에 Notifications Read 권한 부재 가능; 앱 레이어 Rate Limiting 기본 전제 유지)",
+      "details": {
+        "available_alerts_status": 403,
+        "policies_status": 403,
+        "billing_usage_related_alert_types": [],
+        "has_detected_basin_or_r2_hard_cap": false
+      }
+    },
+    {
+      "id": 6,
+      "name": "엣지 JOIN & 윈도우·매출 축소",
+      "status": "PASS",
+      "summary": "NOT_IN=200, NOT_EXISTS=200, QUALIFY_rev=200(exact_38=True), MIN_BY=400",
+      "details": {
+        "merged_user_cte_not_in": {
+          "status": 200,
+          "rows": [
+            {
+              "person_id": "edge_u1",
+              "distinct_events": 1
+            },
+            {
+              "person_id": "user_a1",
+              "distinct_events": 4
+            },
+            {
+              "person_id": "valid_u1",
+              "distinct_events": 1
+            }
+          ],
+          "error": null
+        },
+        "merged_user_cte_not_exists": {
+          "status": 200,
+          "rows": [
+            {
+              "person_id": "valid_u1",
+              "distinct_events": 1
+            },
+            {
+              "person_id": "user_a1",
+              "distinct_events": 4
+            },
+            {
+              "person_id": "edge_u1",
+              "distinct_events": 1
+            }
+          ],
+          "error": null
+        },
+        "revenue_dedup_qualify": {
+          "status": 200,
+          "rows": [
+            {
+              "purchases": 2,
+              "gross": 38
+            }
+          ],
+          "error": null
+        },
+        "min_by_support": {
+          "status": 400,
+          "rows": [],
+          "error": {
+            "result": null,
+            "success": false,
+            "errors": [
+              {
+                "code": 40004,
+                "message": "invalid query: Invalid function 'min_by'.\nDid you mean 'min'?"
+              }
+            ],
+            "messages": ["[40004] invalid query: Invalid function 'min_by'.\nDid you mean 'min'?"]
+          }
+        },
+        "revenue_exact_38": true
+      }
+    },
+    {
+      "id": 7,
+      "name": "TTL/GDPR 2단계 커밋·컴팩션·스냅샷",
+      "status": "PASS",
+      "summary": "rows=65536, prep=65.0s(snap_changed=False), events_commit=6670.4ms, edges_commit=4256.6ms, del_rem=0, keep=64880/64880, min_snap_days=1",
+      "details": {
+        "min_snapshot_days_confirmed": 1,
+        "snapshot_expiration_probe": {
+          "1d": {
+            "catalog_rc": 0,
+            "catalog_out": "⛅️ wrangler 4.169.0\n────────────────────\n✨ Successfully enabled snapshot expiration for Basin Catalog on bucket 'hapsu-day0-smoke'.\n\nSnapshot expiration will automatically delete old table snapshots t",
+            "table_rc": 0,
+            "table_out": "⛅️ wrangler 4.169.0\n────────────────────\n✨ Successfully enabled snapshot expiration for table 'hapsu_smoke.events' in bucket 'hapsu-day0-smoke'."
+          }
+        },
+        "compaction_disable": {
+          "events": {
+            "rc": 0,
+            "out": "⛅️ wrangler 4.169.0\n────────────────────\n? Are you sure you want to disable file compaction for table 'hapsu_smoke.events' in bucket 'hapsu-day0-smoke'?\n🤖 Using fallback value in non-interactive conte"
+          },
+          "edges": {
+            "rc": 0,
+            "out": "⛅️ wrangler 4.169.0\n────────────────────\n? Are you sure you want to disable file compaction for table 'hapsu_smoke.identity_edges' in bucket 'hapsu-day0-smoke'?\n🤖 Using fallback value in non-interacti"
+          }
+        },
+        "c1_bulk_rows": 65536,
+        "c1_prep_seconds": 65.0,
+        "snapshot_changed_during_prep": false,
+        "events_2phase_commit_ms": 6670.4,
+        "edges_delete_commit_ms": 4256.6,
+        "gdpr_target_remaining": 0,
+        "keep_rows_remaining": 64880,
+        "keep_rows_expected": 64880,
+        "heartbeats_sent": {
+          "events": 5,
+          "edges": 5
+        },
+        "compaction_reenable": {
+          "events": {
+            "rc": 0,
+            "out": "⛅️ wrangler 4.169.0\n────────────────────\n✨ Successfully enabled file compaction for table 'hapsu_smoke.events' in bucket 'hapsu-day0-smoke'."
+          },
+          "edges": {
+            "rc": 0,
+            "out": "⛅️ wrangler 4.169.0\n────────────────────\n✨ Successfully enabled file compaction for table 'hapsu_smoke.identity_edges' in bucket 'hapsu-day0-smoke'."
+          }
+        }
+      }
+    },
+    {
+      "id": 8,
+      "name": "Iceberg merge-on-read 지원",
+      "status": "WARN",
+      "summary": "CoW로 실행됨(added-position-deletes=False). 기본 CoW 2단계 커밋 전략 유지.",
+      "details": {
+        "table": "hapsu_smoke.smoke_mor_695ca2",
+        "snapshot_summary": {
+          "added-files-size": "925",
+          "removed-files-size": "937",
+          "total-delete-files": "0",
+          "total-records": "2",
+          "total-files-size": "925",
+          "total-position-deletes": "0",
+          "total-equality-deletes": "0",
+          "total-data-files": "1",
+          "added-records": "2",
+          "deleted-data-files": "1",
+          "deleted-records": "3",
+          "added-data-files": "1"
+        },
+        "basin_sql_status": 200,
+        "basin_sql_rows": [
+          {
+            "id": 1,
+            "label": "keep1"
+          },
+          {
+            "id": 3,
+            "label": "keep3"
+          }
+        ],
+        "used_position_delete_files": false
+      }
+    },
+    {
+      "id": 9,
+      "name": "예약어·식별자 확인",
+      "status": "PASS",
+      "summary": "unquoted SELECT=200, GROUP/ORDER BY=200",
+      "details": {
+        "select_err": null,
+        "group_err": null
+      }
+    }
+  ],
+  "teardown": {
+    "events_pipeline": {
+      "method": "wrangler",
+      "rc": 0
+    },
+    "edges_pipeline": {
+      "method": "wrangler",
+      "rc": 0
+    },
+    "events_sink": {
+      "method": "wrangler",
+      "rc": 0
+    },
+    "edges_sink": {
+      "method": "wrangler",
+      "rc": 0
+    },
+    "events_stream": {
+      "method": "wrangler",
+      "rc": 0
+    },
+    "edges_stream": {
+      "method": "wrangler",
+      "rc": 0
+    },
+    "bucket_empty": {
+      "dropped_tables": ["hapsu_smoke.identity_edges", "hapsu_smoke.events"],
+      "deleted_objects": 47
+    },
+    "catalog_disable": {
+      "rc": 0,
+      "out": "⛅️ wrangler 4.169.0\n────────────────────\n? Are you sure you want to disable Basin Catalog for bucket 'hapsu-day0-smoke'?\n🤖 Using fallback value in non-interactive context: yes\nSuccessfully disabled Ba"
+    },
+    "bucket_delete": {
+      "rc": 1,
+      "out": "⛅️ wrangler 4.169.0\n────────────────────\nDeleting bucket hapsu-day0-smoke.\n\n\n\u001b[31m✘ \u001b[41;31m[\u001b[41;97mERROR\u001b[41;31m]\u001b[0m \u001b[1mA request to the Cloudflare API (/accounts/<redacted>/"
+    }
+  }
+}

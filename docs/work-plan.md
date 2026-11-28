@@ -45,7 +45,7 @@ packages/cli         npx hapsu (cf init / teardown / queue-delete-user / tool ca
 infra/terraform      Cloudflare Provider 템플릿
 fixtures/            SDK 녹화 픽스처 (sdk/버전/시나리오 단위)
 poc/                 PoC 1~5 하네스·합성 데이터 생성기·리포트
-day0-smoke/          기존 유지 (스키마 JSON은 packages/schema로 승격)
+docs/                브리프, 작업 계획, Day 0 스모크 결과 (검증 스크립트는 게이트 통과 후 제거, 커밋 591908d에 보존)
 ```
 
 `packages/schema`와 `packages/core`의 공개 인터페이스가 트랙 간 유일한 계약입니다. 이 둘의 변경은 리드만 병합합니다.
@@ -94,7 +94,7 @@ day0-smoke/          기존 유지 (스키마 JSON은 packages/schema로 승격)
 
 | ID | 상태 | 작업 | 브리프 | 선행 | 비고 |
 |---|---|---|---|---|---|
-| C1 | 대기 | PyIceberg 컨테이너 이미지 + TTL: 365일 초과 닫힌 파티션 메타데이터 드롭(`events`, `identity_edges`) | 6.4 | F5 | 병렬. Day 0 Check 7 코드 재사용 |
+| C1 | 대기 | PyIceberg 컨테이너 이미지 + TTL: 365일 초과 닫힌 파티션 메타데이터 드롭(`events`, `identity_edges`) | 6.4 | F5 | 병렬. Day 0 Check 7 코드 참고(커밋 `591908d`의 `day0-smoke/run_smoke.py`) |
 | C2 | 대기 | GDPR 배치: 삭제 술어(PostHog `user_id IS NULL` 행 포함), 공용 기기 충돌 익명 ID 처리, CoW 2단계 커밋, 고아 파일 정리, 컴팩션 OFF/ON | 6.4 | C1 | 실패 시에도 컴팩션이 다시 켜지는지가 핵심 검증 항목 |
 | C3 | 대기 | Cron → Workflows → Containers 오케스트레이션, 파티션 단위 스텝 재개 | 6.4 | C1 | 병렬(C2와) |
 | C4 | 대기 | R2 삭제 큐 파일 형식 + `queue-delete-user` | 6.6 | C2 | |

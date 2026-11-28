@@ -2,6 +2,7 @@
 # /// script
 # requires-python = ">=3.11"
 # dependencies = [
+#   "boto3>=1.34.0",
 #   "httpx>=0.27.0",
 #   "pyiceberg[pyarrow,s3fs,pyiceberg-core]>=0.9.0",
 # ]
@@ -10,7 +11,7 @@
 
 Every resource name is derived from one prefix, `hapsu-<task>-<random>`, and teardown
 only ever touches names derived from a prefix of that shape. Generalized from the
-Day 0 smoke runner (day0-smoke/run_smoke.py).
+Day 0 smoke runner (day0-smoke/run_smoke.py, removed after the gate; see commit 591908d).
 
   provision.py preflight                      # check token permissions, create nothing
   provision.py up --task p2                   # create a stack, print its prefix
@@ -25,6 +26,7 @@ disk or to output. `run` passes the stack to the command as HAPSU_STACK_* variab
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -312,6 +314,36 @@ def _empty_bucket(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
     return {"dropped_tables": dropped, "deleted_objects": deleted, "warnings": warnings}
 
 
+def _abort_multipart_uploads(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
+    """Abort incomplete multipart uploads, which no object listing shows.
+
+    The catalog can leave one behind, and R2 then refuses to delete the bucket as "not empty".
+    Only the S3 API can list them. R2 derives S3 credentials from an API token: the access
+    key is the token ID and the secret is the SHA-256 of the token value.
+    """
+    import boto3
+
+    try:
+        verify = cf.http.get("https://api.cloudflare.com/client/v4/user/tokens/verify", headers=cf.headers)
+        if verify.status_code != 200:
+            verify = cf.http.get(f"{cf.api}/tokens/verify", headers=cf.headers)
+        s3 = boto3.client(
+            "s3",
+            endpoint_url=f"https://{cf.account_id}.r2.cloudflarestorage.com",
+            aws_access_key_id=verify.json()["result"]["id"],
+            aws_secret_access_key=hashlib.sha256(cf.token.encode()).hexdigest(),
+            region_name="auto",
+        )
+        aborted = 0
+        while uploads := s3.list_multipart_uploads(Bucket=stack.bucket).get("Uploads", []):
+            for upload in uploads:
+                s3.abort_multipart_upload(Bucket=stack.bucket, Key=upload["Key"], UploadId=upload["UploadId"])
+                aborted += 1
+        return {"aborted": aborted}
+    except Exception as exc:
+        return {"aborted": 0, "warning": cf.redact(str(exc))[:200]}
+
+
 def down(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
     log: dict[str, Any] = {}
     # Pipelines first so nothing writes while sinks, streams, and the bucket go away.
@@ -323,6 +355,7 @@ def down(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
         log["bucket_empty"] = _empty_bucket(cf, stack)
         rc, out = cf.wrangler(["basin", "catalog", "disable", stack.bucket])
         log["catalog_disable"] = {"rc": rc, "out": out[-200:]}
+        log["multipart_abort"] = _abort_multipart_uploads(cf, stack)
         rc, out = cf.wrangler(["r2", "bucket", "delete", stack.bucket])
         log["bucket_delete"] = {"rc": rc, "out": out[-200:]}
     else:

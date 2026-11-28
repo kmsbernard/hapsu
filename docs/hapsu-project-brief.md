@@ -376,7 +376,7 @@
 
 #### Day 0 스모크 실측 결과 (2026-11-28 완료 — 판정 **`GO_POC1`**, PASS 7 / WARN 2 / FAIL 0)
 
-상세 리포트: [day0-smoke/smoke-report.md](../day0-smoke/smoke-report.md) · 재현 스크립트: [day0-smoke/run_day0.sh](../day0-smoke/run_day0.sh)
+상세 리포트: [day0-smoke-report.md](./day0-smoke-report.md) · 원시 측정값: [day0-smoke-report.json](./day0-smoke-report.json) *(검증 스크립트 `day0-smoke/`는 게이트 통과 후 레포에서 제거, 커밋 `591908d`에 보존)*
 
 | # | 항목 | 결과 | 실측 결과 및 v4.5 설계 반영 |
 |---|---|---|---|
