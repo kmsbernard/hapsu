@@ -1,5 +1,10 @@
 # Hapsu (합수)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/brand/hapsu-logo-dark.svg">
+  <img src="./assets/brand/hapsu-logo.svg" alt="" width="320">
+</picture>
+
 Hapsu is an open-source, serverless, self-hosted event collector that agents analyze over **remote MCP**.
 Cloudflare Workers adapters receive events from Segment and PostHog SDKs, store them in one canonical schema on Cloudflare Basin (Apache Iceberg on R2), and query them with Basin SQL.
 
