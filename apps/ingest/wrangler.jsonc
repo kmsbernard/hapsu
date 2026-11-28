@@ -4,6 +4,24 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "observability": { "enabled": true },
+  // `stream` takes a stream ID. These are placeholders: no stream exists yet, and production
+  // streams are created only after G2 with human approval. Locally (wrangler dev, vitest)
+  // Miniflare binds a stub whose send() resolves and discards the records.
+  "pipelines": [
+    { "binding": "EVENTS_STREAM", "stream": "PLACEHOLDER-local-events-stream" },
+    { "binding": "IDENTITY_EDGES_STREAM", "stream": "PLACEHOLDER-local-identity-edges-stream" }
+  ],
   // Deployed as hapsu-<app>-staging with `wrangler deploy --env staging`.
-  "env": { "staging": {} }
+  // Bindings are not inherited, so each environment lists its own.
+  "env": {
+    "staging": {
+      "pipelines": [
+        { "binding": "EVENTS_STREAM", "stream": "PLACEHOLDER-staging-events-stream-id" },
+        {
+          "binding": "IDENTITY_EDGES_STREAM",
+          "stream": "PLACEHOLDER-staging-identity-edges-stream-id"
+        }
+      ]
+    }
+  }
 }

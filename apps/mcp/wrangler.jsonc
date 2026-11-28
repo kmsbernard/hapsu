@@ -5,6 +5,10 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
+  // EXPLAIN scan-byte ceiling for agent queries (10 GiB). See src/env.ts.
+  "vars": { "MAX_SCAN_BYTES": "10737418240" },
+  // Secrets, set with `wrangler secret put <NAME>` (never written here):
+  //   BASIN_ACCOUNT_ID, BASIN_BUCKET, BASIN_SQL_TOKEN
   // Deployed as hapsu-<app>-staging with `wrangler deploy --env staging`.
-  "env": { "staging": {} }
+  "env": { "staging": { "vars": { "MAX_SCAN_BYTES": "10737418240" } } }
 }

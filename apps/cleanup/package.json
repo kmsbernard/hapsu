@@ -7,7 +7,8 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:container": "uv run --project container --frozen pytest container/tests"
   },
   "dependencies": {
     "@hapsu/core": "workspace:*",

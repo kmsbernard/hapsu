@@ -11,3 +11,6 @@ poc/.state/
 __pycache__/
 .venv/
 *.parquet
+.claude/worktrees/
+.pytest_cache/
+.ruff_cache/

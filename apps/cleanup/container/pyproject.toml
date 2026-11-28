@@ -1,0 +1,31 @@
+[project]
+name = "hapsu-cleanup"
+version = "0.0.0"
+description = "hapsu-cleanup container jobs: weekly TTL drop (GDPR batch delete to follow)"
+license = "MIT"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  # Public API only. Capped below the next minor because PyIceberg is pre-1.0 and changes
+  # write-path behaviour between minors; uv.lock pins the exact build used by the image.
+  "pyiceberg[pyarrow]>=0.12.0,<0.13",
+]
+
+[project.scripts]
+hapsu-cleanup = "hapsu_cleanup.cli:main"
+
+[dependency-groups]
+dev = [
+  "pytest==9.2.0",
+  # Local SqlCatalog for tests, and pyiceberg-core for partitioned writes in tests
+  # and in the live verification script. The job itself only removes files.
+  "pyiceberg[sql-sqlite,pyiceberg-core]>=0.12.0,<0.13",
+  "httpx==0.29.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.0,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -p no:cacheprovider"
