@@ -61,34 +61,67 @@ export async function runStatus(
   const yes = (b: boolean) => (b ? "yes" : "MISSING");
   const rows: string[][] = [["RESOURCE", "NAME", "STATE"]];
   rows.push(["bucket", n.bucket, yes(s.bucket)]);
-  rows.push([
-    "catalog",
-    n.bucket,
-    s.catalog
-      ? `${s.catalog.status}, compaction ${s.catalog.compaction ?? "?"}, snapshot expiration ${s.catalog.snapshotExpiration ?? "?"} (${s.catalog.maxSnapshotAge ?? "?"})`
-      : "MISSING",
-  ]);
+  const catalogState = (() => {
+    if (!s.catalog) return "MISSING";
+    const targetNote =
+      s.catalog.compactionTargetSizeMb === undefined
+        ? ""
+        : s.catalog.compactionTargetSizeMb === "128"
+          ? " (128MB)"
+          : ` (${s.catalog.compactionTargetSizeMb}MB, expected 128MB)`;
+    const ageNote =
+      s.catalog.maxSnapshotAge === undefined
+        ? "?"
+        : s.catalog.maxSnapshotAge === "1d"
+          ? "1d"
+          : `${s.catalog.maxSnapshotAge}, expected 1d`;
+    const retainNote =
+      s.catalog.minSnapshotsToKeep === undefined
+        ? ""
+        : s.catalog.minSnapshotsToKeep === 5
+          ? ", retain 5"
+          : `, retain ${s.catalog.minSnapshotsToKeep}, expected 5`;
+    return `${s.catalog.status}, compaction ${s.catalog.compaction ?? "?"}${targetNote}, snapshot expiration ${s.catalog.snapshotExpiration ?? "?"} (${ageNote}${retainNote})`;
+  })();
+  rows.push(["catalog", n.bucket, catalogState]);
   for (const t of TABLES) {
     rows.push(["stream", n.stream[t], yes(s.streams[t] !== undefined)]);
     rows.push(["sink", n.sink[t], yes(s.sinks[t] !== undefined)]);
     rows.push(["pipeline", n.pipeline[t], yes(s.pipelines[t] !== undefined)]);
   }
+  const workerSubdomains: Partial<Record<(typeof APPS)[number], boolean | null>> = {};
+  await Promise.all(
+    APPS.map(async (app) => {
+      if (!s.workers[app]) return;
+      workerSubdomains[app] = await api.workerSubdomainEnabled(n.worker[app]).catch(() => null);
+    }),
+  );
   const workers: Record<string, unknown> = {};
   for (const app of APPS) {
     const w = s.workers[app];
     const missing = missingSecrets(s, app);
-    // cleanup has no public URL (workers_dev false).
-    const url = app === "cleanup" ? null : workerUrl(s.subdomain, n.worker[app]);
+    const workersDev = w ? (workerSubdomains[app] ?? null) : null;
+    // cleanup is always private; ingest/mcp may also have workers.dev disabled behind a Custom Domain.
+    const url =
+      app === "cleanup" || workersDev === false ? null : workerUrl(s.subdomain, n.worker[app]);
     const h = w && url ? await health(rawIo, url, retry) : "-";
     const state = !w
       ? "MISSING"
       : missing.length
         ? `secrets missing: ${missing.join(", ")}`
         : "secrets set";
-    rows.push(["worker", n.worker[app], `${state}${url && w ? `, /healthz ${h}` : ""}`]);
+    const ingress = !w
+      ? ""
+      : url
+        ? `, /healthz ${h}`
+        : app !== "cleanup" && workersDev === false
+          ? ", workers.dev off"
+          : "";
+    rows.push(["worker", n.worker[app], `${state}${ingress}`]);
     workers[app] = {
       name: n.worker[app],
       exists: w !== undefined,
+      workers_dev: workersDev,
       url: w ? url : null,
       missing_secrets: missing,
       healthz: h,
@@ -111,9 +144,15 @@ export async function runStatus(
   ]);
   const drops = await dropsPromise;
   const complete = isComplete(s);
+  const ingestUrl =
+    s.workers.ingest && workerSubdomains.ingest !== false
+      ? workerUrl(s.subdomain, n.worker.ingest)
+      : null;
+  const mcpBaseUrl =
+    s.workers.mcp && workerSubdomains.mcp !== false ? workerUrl(s.subdomain, n.worker.mcp) : null;
   const urls = {
-    ingest: s.workers.ingest ? workerUrl(s.subdomain, n.worker.ingest) : null,
-    mcp: s.workers.mcp ? `${workerUrl(s.subdomain, n.worker.mcp)}/mcp` : null,
+    ingest: ingestUrl,
+    mcp: mcpBaseUrl ? `${mcpBaseUrl}/mcp` : null,
   };
   if (o.json) {
     io.stdout(

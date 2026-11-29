@@ -22,8 +22,10 @@ export const S3 = "https://s3.fake.test";
 interface Catalog {
   status: string;
   compaction?: string;
+  targetSizeMb?: string;
   snapshot?: string;
   age?: string;
+  minSnapshotsToKeep?: number;
   credential?: boolean;
   tables: Set<string>;
 }
@@ -31,6 +33,7 @@ interface Catalog {
 interface Worker {
   secrets: Record<string, string>;
   config: Record<string, unknown>;
+  workersDev: boolean;
 }
 
 export interface WranglerCall {
@@ -92,7 +95,11 @@ export class FakeCloudflare {
     this.streams.set("events_stream", id());
     this.pipelines.set("hapsu_p2_wejnc9_events_pipeline", id());
     for (const w of ["hapsu-ingest-staging", "hapsu-mcp-staging", "hapsu-cleanup-staging"]) {
-      this.workers.set(w, { secrets: { X: "y" }, config: {} });
+      this.workers.set(w, {
+        secrets: { X: "y" },
+        config: {},
+        workersDev: !w.includes("cleanup"),
+      });
     }
     const ns = {
       id: id(),
@@ -173,10 +180,16 @@ export class FakeCloudflare {
       const cat = this.catalogs.get(bucket);
       if (!cat) return { code: 1, output: "catalog not enabled" };
       if (flag("--token")) cat.credential = true;
-      if (c === "compaction") cat.compaction = "enabled";
+      if (c === "compaction") {
+        cat.compaction = "enabled";
+        const targetSize = flag("--target-size");
+        if (targetSize) cat.targetSizeMb = targetSize;
+      }
       if (c === "snapshot-expiration") {
         cat.snapshot = "enabled";
         cat.age = `${flag("--older-than-days")}d`;
+        const retainLast = flag("--retain-last");
+        if (retainLast) cat.minSnapshotsToKeep = Number(retainLast);
       }
       return ok();
     }
@@ -193,6 +206,11 @@ export class FakeCloudflare {
     if (a === "deploy" && record.config) {
       const name = record.config.name as string;
       const prev = this.workers.get(name);
+      const routes = Array.isArray(record.config.routes) ? record.config.routes : [];
+      const workersDev =
+        record.config.workers_dev !== undefined
+          ? Boolean(record.config.workers_dev)
+          : routes.length === 0;
       this.workers.set(name, {
         secrets: { ...(prev?.secrets ?? {}), ...(record.secrets ?? {}) },
         config: args.includes("--keep-vars")
@@ -201,6 +219,7 @@ export class FakeCloudflare {
               vars: { ...(prev?.config.vars as object), ...(record.config.vars as object) },
             }
           : record.config,
+        workersDev,
       });
       for (const w of (record.config.workflows ?? []) as { name: string }[])
         this.workflows.set(w.name, name);
@@ -332,8 +351,17 @@ export class FakeCloudflare {
         catalog_uri: `https://catalog.fake.test/${CF_ACCOUNT}/${seg[1]}`,
         credential_status: cat.credential ? "present" : "absent",
         maintenance_config: {
-          compaction: { state: cat.compaction ?? "disabled" },
-          snapshot_expiration: { state: cat.snapshot ?? "disabled", max_snapshot_age: cat.age },
+          compaction: {
+            state: cat.compaction ?? "disabled",
+            ...(cat.targetSizeMb !== undefined ? { target_size_mb: cat.targetSizeMb } : {}),
+          },
+          snapshot_expiration: {
+            state: cat.snapshot ?? "disabled",
+            max_snapshot_age: cat.age,
+            ...(cat.minSnapshotsToKeep !== undefined
+              ? { min_snapshots_to_keep: cat.minSnapshotsToKeep }
+              : {}),
+          },
         },
       });
     }
@@ -358,6 +386,10 @@ export class FakeCloudflare {
       if (seg[3] === "deployments" && m === "GET")
         return w
           ? this.json({ deployments: [{ versions: [{ version_id: "v1", percentage: 100 }] }] })
+          : this.json(null, 404);
+      if (seg[3] === "subdomain" && m === "GET")
+        return w
+          ? this.json({ enabled: w.workersDev, previews_enabled: w.config.preview_urls === true })
           : this.json(null, 404);
       if (seg[3] === "secrets")
         return w
@@ -400,7 +432,7 @@ export class FakeCloudflare {
     this.workerRequests.push(request);
     const name = url.hostname.split(".")[0] as string;
     const w = this.workers.get(name);
-    if (!w || w.config.workers_dev === false) return new Response("not found", { status: 404 });
+    if (!w?.workersDev) return new Response("not found", { status: 404 });
     if (url.pathname === "/healthz") return Response.json({ ok: true });
     if (name.endsWith("-ingest") && url.pathname === "/v1/track") {
       const keys = JSON.parse(w.secrets.INGEST_WRITE_KEYS ?? "{}") as Record<string, string>;

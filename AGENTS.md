@@ -45,6 +45,7 @@ node packages/cli/dist/hapsu.js cf teardown --name <인스턴스>
 | `apps/mcp` | `hapsu-mcp` Worker | 조회(M) |
 | `apps/cleanup` | `hapsu-cleanup` Worker와 PyIceberg 컨테이너 | 정리(C) |
 | `poc/` | PoC 하네스, 합성 데이터 생성기, 프로비저닝 스크립트 | PoC(P) |
+| `examples/` | 프로덕션 경계 하드닝 예시 (`terraform-edge/` 등) | 배포 DX(D) / 리드 |
 | `docs/` | 브리프, 작업 계획, Day 0 스모크 결과 | 리드 |
 
 자기 트랙 밖의 경로는 읽기 전용입니다. 다른 트랙의 코드가 필요하면 고치지 말고 리드에게 요청합니다.

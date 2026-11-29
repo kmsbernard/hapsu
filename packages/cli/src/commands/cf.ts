@@ -60,11 +60,12 @@ init:
 
 upgrade:
   Redeploys all three existing Workers, or just --only <app>. Requires the deploy token.
-  Preserves existing secrets and all plain variables, including quotas and namespace.
+  Preserves existing secrets, plain variables (including quotas, namespace and Access config),
+  and each Worker's remote workers.dev setting (fails closed if unreadable).
   New release defaults for variables must be applied explicitly in the dashboard.
-  Checks the active deployment and probes /healthz for public Workers after each deploy.
+  Checks the active deployment and probes /healthz for Workers with workers.dev enabled.
   --verify-timeout <s>     Seconds to wait per check (default 120).
-  --skip-verify            Skip post-deploy checks (e.g. custom domains or Cloudflare Access).
+  --skip-verify            Skip post-deploy checks (e.g. Cloudflare Access or private ingress).
   --dry-run                Inspect the instance and print the plan.
   --json, --repo, --source and --account-id work as for init.
 

@@ -1,6 +1,6 @@
 # Hapsu 프로젝트 브리프 — Cloudflare 서버리스 변형안 (Lean Basin)
 
-> 상태: **초안 v4.5** (2026-11-29, **Day 0 스모크 9항목 실측 통과 `GO_POC1`** 반영 — `__ingest_ts` 파티션 프루닝, ~2분 가시성 지연, `result.metrics` 실측 스캔량, 스냅샷 최소 `1d`, `MIN_BY` 미지원 등 실측 확정)
+> 상태: **초안 v4.6** (2026-11-29, **Day 0 스모크 9항목 실측 통과 `GO_POC1`** 및 **v0 배포 경로 `hapsu cf` 단일화·경계 Terraform 예시 분리** 반영 — `__ingest_ts` 파티션 프루닝, ~2분 가시성 지연, `result.metrics` 실측 스캔량, 스냅샷 최소 `1d`, `MIN_BY` 미지원 등 실측 확정)
 > 표기: **[확정]** 은 확정된 제품·범위 결정, **[CF 변경]** 은 극강의 단순함과 제로-옵스 서버리스 전환을 위해 조정된 설계·목표, **[제안]** 은 PoC 후 최종 동결할 권장안입니다.
 
 > **한눈에 보는 Lean Basin 아키텍처 (v3 대비 압축 결과)**
@@ -47,7 +47,7 @@
 2. **표준 이벤트 스키마** [확정]: 모든 이벤트를 하나의 표준 스키마로 저장합니다.
 3. **다양한 클라이언트·서버 SDK 지원 (어댑터 레이어)** [확정]: 어댑터 레이어를 통해 **v0에서 Segment와 PostHog 프로토콜을 모두 지원**해 React Native 모바일 앱과 **Python 백엔드 서버**를 drop-in으로 수용하고, 향후 타 SDK도 갈아 끼우거나 추가할 수 있게 합니다.
 4. **단일 조회 엔진 & 개방형 포맷** [CF 변경]: 조회 엔진은 **Basin SQL** 하나로 고정해 에이전트에게 노출되는 SQL 방언을 통일합니다. 저장 포맷은 표준 **Apache Iceberg(Parquet) on R2**(zero-egress)를 사용해 데이터 락인을 없앱니다. *(PoC 1에서 Basin SQL이 기준 미달일 때만 `Container DuckDB`로 폴백합니다.)*
-5. **극강의 단순함 & 제로-옵스 셀프호스팅** [CF 변경]: 수집 키별 바이트 할당량 DO를 제외하면 상태를 가진 자체 코드·상시 컨테이너·Cron·KV 없이 4종의 Cloudflare 매니지드 부품으로 동작하며, 기존 Workers Paid 계정에서 `npx hapsu cf init`(토큰 입력 후 ~5분) 또는 Terraform으로 배포할 수 있어야 합니다.
+5. **극강의 단순함 & 제로-옵스 셀프호스팅** [CF 변경]: 수집 키별 바이트 할당량 DO를 제외하면 상태를 가진 자체 코드·상시 컨테이너·Cron·KV 없이 4종의 Cloudflare 매니지드 부품으로 동작하며, 기존 Workers Paid 계정에서 `npx hapsu cf`(토큰 입력 후 초기 배포 ~5분) 단일 경로로 배포·업그레이드·제거할 수 있어야 합니다(커스텀 도메인·Cloudflare Access 같은 외부 경계 하드닝은 경량 Terraform 예시로 연동).
 6. **저비용 서버리스 운영** [CF 변경]: **TypeScript on Cloudflare Workers**로 구현해 유휴 고정비를 최소화합니다(월 1,000만 건 ~$6, 월 1억 건 ~$15~44 목표).
 7. **점진적 스케일 확장** [CF 변경]: v0(Lean Basin)로 **월 수백만~수천만 이벤트**를 서버 증설 없이 편안하게 커버하며, 억 단위 이상에서 스캔 비용·지연 임계값을 넘을 때 수집 경로를 건드리지 않고 별도 정리 모듈을 얹어 확장할 수 있어야 합니다.
 
@@ -60,6 +60,7 @@
 - 여러 목적지로 이벤트를 라우팅하는 CDP 기능. Segment의 `integrations` 필드는 무시합니다.
 - 다중 DB 백엔드·멀티 클라우드·이중 조회 엔진 동시 지원 [확정/CF 변경].
 - 100% 벤더 중립 온프레미스 배포 [CF 변경] *(데이터 포맷은 표준 Iceberg + R2 zero-egress로 개방성 유지)*.
+- **v0 풀 스택 Terraform 템플릿** [CF 변경]: Cloudflare Terraform Provider `v5.29.0` 기준 Containers Application 리소스 부재와 `cloudflare_r2_data_catalog.maintenance_config` 읽기 전용 제약으로 v0에서는 `hapsu cf`를 유일한 배포 경로로 두고, 커스텀 도메인·Access 경계 하드닝 예시만 제공합니다 *(v1 재검토)*.
 - **초단위 실시간(<10초) 조회, 물리 중복 0 보장, 일간 `SORTED BY` 정렬 재작성** [CF 변경]: v0에서는 **약 2분(roll 60초 + 커밋 전파 ~60초) 수집 지연**, `at-least-once` 중복 모델, 미정렬 스캔(기본 7일 타임라인)을 정식 수용해 부품 간 규약을 0으로 유지합니다. *(필요 시 v1+ 스케일 모듈로 추가)*
 - 다중 테넌트 보안 격리(프로젝트 간 행 수준 보안). [확정] 멀티 프로젝트는 편의상 구분으로 다루며 보안 경계로 삼지 않습니다.
 - **과거 데이터 대량 백필** (예: 기존 PostHog 이력 일괄 가져오기). [확정]
@@ -317,7 +318,7 @@
 - **단순한 셀프호스팅 DX** [CF 변경]:
   - **사전 조건**: Cloudflare Workers Paid 계정($5/월) + R2 활성화(결제 수단 등록) + 대시보드에서 **R2 Admin Read & Write API 토큰 수동 발급**. *(Cloudflare `Deploy to Cloudflare` 버튼은 Pipelines·Basin Catalog를 자동 생성하지 못하므로 CLI 마법사를 표준으로 둡니다.)*
   - **5분 프로비저닝 (`npx hapsu cf init`)**: 토큰 입력 후 R2 버킷 생성, Basin Catalog 활성화(스냅샷 만료 `1d` 확정), Pipelines 2세트(`events`, `identity_edges`, 싱크 `--type r2-data-catalog`, Wrangler v4.169+ / Node 22+) 생성, `hapsu-ingest` / `hapsu-mcp` 배포 및 Secrets 주입을 일괄 자동화합니다(`cliftonc/icelight` MIT의 launch/teardown 패턴 참고).
-  - **IaC & 정리 잡 배포**: 프로덕션 팀용 **Terraform (Cloudflare Provider v5.19+)** 템플릿, `npx hapsu cf teardown`, GDPR 삭제 요청 등록 CLI(`npx hapsu queue-delete-user <id>` → R2 큐 객체 기록)를 제공하며, `hapsu-cleanup`(**Cloudflare Workflows + Containers** + 주 1회 Cron Trigger)도 `wrangler deploy` 한 번으로 동일 Cloudflare 계정에 일괄 배포됩니다(외부 CI 불필요).
+  - **배포 경로 단일화 · 프로덕션 경계 IaC & 정리 잡 배포**: `npx hapsu cf init` / `upgrade` / `status` / `teardown`을 v0 유일한 배포 경로로 두고(`hapsu-cleanup`의 **Cloudflare Workflows + Containers** + 주간 스케줄도 함께 일괄 배포, 외부 CI 불필요), 프로덕션 팀의 외부 경계 하드닝(커스텀 도메인·Cloudflare Access)은 **경계 전용 Terraform 예시**(`examples/terraform-edge/`, PR CI `terraform validate` 검증)로 분리 제공합니다. 풀 스택 Terraform은 Provider `v5.29.0` 기준 Containers 리소스 부재 및 `cloudflare_r2_data_catalog.maintenance_config` 읽기 전용 제약으로 v1 재검토 대상으로 둡니다. GDPR 삭제 요청은 `npx hapsu queue-delete-user <id>`(R2 큐 객체 기록)으로 등록합니다.
   - **로컬 개발 & CI**: Miniflare(`vitest-pool-workers`)로 어댑터 단위/계약 테스트를 로컬·외부 PR CI에서 수행하고(RN은 SDK 버전당 1회 실기기/에뮬레이터 녹화 픽스처), Basin 쿼리·`hapsu-cleanup` E2E는 스테이징 Cloudflare 계정에서 야간/릴리스 CI로 실행합니다.
 
 ---
@@ -476,7 +477,7 @@
 - Remote MCP Server (`agents/mcp/server`, `createMcpHandler`, Streamable HTTP): https://developers.cloudflare.com/agents/model-context-protocol/transport/
 - Workers 가격 및 Cache API: https://developers.cloudflare.com/workers/platform/pricing/ , https://developers.cloudflare.com/workers/runtime-apis/cache/
 - Deploy to Cloudflare 버튼 지원 범위: https://developers.cloudflare.com/workers/platform/deploy-buttons/
-- Cloudflare Terraform Provider (v5.19+): https://registry.terraform.io/providers/cloudflare/cloudflare/latest/docs
+- Cloudflare Terraform Provider (`v5.29.0` 확인 — Containers 리소스 부재 및 `cloudflare_r2_data_catalog.maintenance_config` 읽기 전용으로 v0는 경계 하드닝 예시만 제공): https://registry.terraform.io/providers/cloudflare/cloudflare/latest/docs
 
 **선행 오픈소스 사례 & 대안**
 - `cliftonc/icelight` (MIT, Cloudflare Basin + Drizzle Cube + MCP): https://github.com/cliftonc/icelight

@@ -52,31 +52,49 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
   const apps = o.only ? [o.only] : APPS;
   const deployed: App[] = [];
   const verified: App[] = [];
+  const healthSkipped: App[] = [];
+  const workersDevByApp: Partial<Record<App, boolean>> = {};
   const report = {
     instance: o.names.instance,
     source: o.source.kind,
     dry_run: o.dryRun,
     workers: apps,
+    workers_dev: workersDevByApp,
     deployed,
     verified,
+    health_skipped: healthSkipped,
   };
   let current: App | undefined;
   try {
     const snapshot = await discover(api, o.names);
     requireExisting(snapshot, o.names, apps);
-    if (!o.skipVerify && !snapshot.subdomain && apps.some((app) => app !== "cleanup")) {
+    const streamIds = existingStreamIds(snapshot, o.names);
+    // Preserve ingest/mcp's remote workers.dev setting (fail-closed if unreadable): Wrangler
+    // POSTs /subdomain on every deploy with `config.workers_dev ?? (routes.length === 0)`, which
+    // would otherwise re-enable workers.dev on a Worker locked behind a Custom Domain / Access.
+    // cleanup is always private (brief 6.7), so workers_dev stays unconditionally false.
+    const plan = await Promise.all(
+      apps.map(async (app) => {
+        const config = workerConfig(app, o.source, o.names, { streamIds });
+        // --keep-vars retains unspecified remote vars. Sending template defaults here would
+        // still overwrite an operator's budgets, namespace, or Access configuration.
+        delete config.vars;
+        const workersDev =
+          app === "cleanup" ? false : await api.workerSubdomainEnabled(o.names.worker[app]);
+        config.workers_dev = workersDev;
+        workersDevByApp[app] = workersDev;
+        return { app, config, workersDev };
+      }),
+    );
+    if (
+      !o.skipVerify &&
+      !snapshot.subdomain &&
+      plan.some((p) => p.app !== "cleanup" && p.workersDev)
+    ) {
       throw new Error(
         "Health verification needs a workers.dev subdomain. For private ingress use --skip-verify.",
       );
     }
-    const streamIds = existingStreamIds(snapshot, o.names);
-    const plan = apps.map((app) => {
-      const config = workerConfig(app, o.source, o.names, { streamIds });
-      // --keep-vars retains unspecified remote vars. Sending template defaults here would
-      // still overwrite an operator's budgets, namespace, or Access configuration.
-      delete config.vars;
-      return { app, config };
-    });
     if (!o.dryRun) {
       const d = deps(io);
       if (apps.includes("cleanup") && o.source.needsDocker && !(await d.dockerAvailable()))
@@ -87,7 +105,7 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
         token: o.tokens.deploy,
         accountId: o.accountId,
       });
-      for (const { app, config } of plan) {
+      for (const { app, config, workersDev } of plan) {
         current = app;
         io.stderr(`Deploying ${o.names.worker[app]}\n`);
         await deployWorker(wrangler, o.source, app, config, io);
@@ -100,15 +118,28 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
             : { ok: false, why: `${app}: no active Worker deployment` };
         });
         const url = workerUrl(snapshot.subdomain, o.names.worker[app]);
-        if (app !== "cleanup" && url) await verifyHealth(io, app, url, o.verifyTimeoutSeconds);
+        if (app !== "cleanup" && workersDev && url) {
+          await verifyHealth(io, app, url, o.verifyTimeoutSeconds);
+        } else {
+          healthSkipped.push(app);
+        }
         verified.push(app);
       }
     }
+    const verifiedLine = verified.length
+      ? `Verified: ${verified
+          .map((app) => {
+            if (!healthSkipped.includes(app)) return app;
+            return app === "cleanup"
+              ? `${app} (private)`
+              : `${app} (workers.dev off: /healthz skipped)`;
+          })
+          .join(", ")}\n`
+      : "";
     io.stdout(
       o.json
         ? `${JSON.stringify({ ...report, ok: true })}\n`
-        : `${o.dryRun ? "Would deploy" : "Deployed"} ${apps.map((app) => o.names.worker[app]).join(", ")} from ${o.source.description}. Existing secrets and vars are preserved.\n` +
-            (verified.length ? `Verified: ${verified.join(", ")}\n` : ""),
+        : `${o.dryRun ? "Would deploy" : "Deployed"} ${apps.map((app) => o.names.worker[app]).join(", ")} from ${o.source.description}. Existing secrets, vars and workers.dev settings are preserved.\n${verifiedLine}`,
     );
     return EXIT_OK;
   } catch (err) {
