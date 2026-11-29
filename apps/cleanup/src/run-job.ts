@@ -110,6 +110,7 @@ export async function runJobAttempt(
     log("cleanup.step.retryable", {
       ...fields,
       reason: outcome.reason,
+      errorCode: outcome.errorCode,
       stderrTail: run.stderrTail,
     });
     return { kind: "retryable", run, reason: outcome.reason };
@@ -144,9 +145,9 @@ export async function runJobAttempt(
 /**
  * Runs one job command in the run's container as one durable step and returns its report.
  *
- * - A finished job is final: exit 0 with `ok` returns; exit 1 (the job's own failure, such
- *   as a file straddling the TTL cutoff) and exit 2 (configuration) throw NonRetryableError,
- *   unless `options.acceptFailure` takes the report, which is then returned.
+ * - Exit 0 with `ok` returns. Structured transient/unknown-commit failures throw a retryable
+ *   error; other exit 1 failures and exit 2 throw NonRetryableError, unless
+ *   `options.acceptFailure` takes the report, which is then returned.
  * - A missing report (timeout, kill, lost container, start failure) throws a plain error,
  *   which Workflows retries per `policy.retries`. Retries start from a fresh container so a
  *   stray earlier attempt cannot keep running beside the new one.

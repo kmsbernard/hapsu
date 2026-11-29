@@ -24,6 +24,17 @@ const CONFIG = report({ ok: false, error: "config: HAPSU_CATALOG_TOKEN is not se
 
 describe("classify", () => {
   it.each([
+    ["transient", "retryable"],
+    ["commit_unknown", "retryable"],
+    ["lease_busy", "terminal"],
+    ["lease_lost", "terminal"],
+    ["stale_prepare", "terminal"],
+    ["terminal", "terminal"],
+  ])("classifies structured %s errors as %s", (errorCode, kind) => {
+    const value = run({ exitCode: 1, stdout: report({ ok: false, error_code: errorCode }) });
+    expect(classify(value).kind).toBe(kind);
+  });
+  it.each([
     ["exit 0 with an ok report", run({ exitCode: 0, stdout: OK }), "ok"],
     [
       "exit 1 with a report (job failed, e.g. a file straddles the cutoff)",

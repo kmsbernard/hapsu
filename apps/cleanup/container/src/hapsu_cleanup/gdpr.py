@@ -53,7 +53,11 @@ import pyarrow.parquet as pq
 from pyiceberg.catalog import Catalog
 from pyiceberg.exceptions import (
     CommitFailedException,
+    CommitStateUnknownException,
     NoSuchTableError,
+    ServerError,
+    ServiceUnavailableError,
+    TooManyRequestsError,
     ValidationException,
 )
 from pyiceberg.expressions import (
@@ -86,12 +90,14 @@ from pyiceberg.manifest import DataFile, ManifestContent, ManifestEntry, Manifes
 from pyiceberg.table import FileScanTask, Table
 from pyiceberg.table.snapshots import Snapshot, ancestors_of
 from pyiceberg.transforms import DayTransform
+from requests import RequestException
 
 from hapsu_cleanup.config import Settings
 from hapsu_cleanup.gdpr_lease import (
     DEFAULT_LEASE_SECONDS,
     Lease,
     LeaseError,
+    LeaseHeld,
     LeaseInfo,
     LeaseLost,
     read_lease,
@@ -117,11 +123,12 @@ from hapsu_cleanup.gdpr_queue import (
 from hapsu_cleanup.maintenance import (
     CompactionState,
     MaintenanceClient,
+    MaintenanceError,
     wait_not_running,
 )
 from hapsu_cleanup.report import error_text, utc_now_iso
 from hapsu_cleanup.retry import CommitRetriesExhausted, with_commit_retries
-from hapsu_cleanup.store import ObjectStore, PreconditionFailed, R2Store, S3ObjectDeleter, is_s3_uri
+from hapsu_cleanup.store import ObjectStore, PreconditionFailed, R2Store, S3ObjectDeleter, StoreError, is_s3_uri
 
 STATE_FORMAT = "hapsu-gdpr-batch"
 STATE_VERSION = 1
@@ -148,6 +155,21 @@ class StalePrepare(GdprError):
     def __init__(self, units: list[str]) -> None:
         super().__init__(f"partitions changed since they were rewritten, run rewrite again: {units}")
         self.units = units
+
+
+def error_fields(exc: BaseException) -> dict[str, Any]:
+    """Stable machine-readable failures for unit commands and the standalone runner."""
+    if isinstance(exc, StalePrepare):
+        return {"error_code": "stale_prepare", "status": "stale", "stale_units": list(exc.units)}
+    if isinstance(exc, CommitStateUnknownException):
+        return {"error_code": "commit_unknown"}
+    if isinstance(exc, LeaseError):
+        return {"error_code": "lease_busy" if isinstance(exc, LeaseHeld) else "lease_lost",
+                "status": exc.status, **({"lease": exc.lease} if exc.lease else {})}
+    if isinstance(exc, (StoreError, MaintenanceError, RequestException, OSError,
+                        ServerError, ServiceUnavailableError, TooManyRequestsError)):
+        return {"error_code": "transient"}
+    return {"error_code": "terminal"}
 
 
 class Terminated(BaseException):
@@ -253,13 +275,35 @@ class _FencedCatalog:
     retries a lost race inside `commit_transaction` (commit.retry.num-retries), so the fence
     sits here, in front of each request, and not only before the first."""
 
-    def __init__(self, inner: Catalog, fence: Callable[[], None]) -> None:
+    def __init__(self, inner: Catalog, fence: Callable[[], None], before: Callable[..., None],
+                 record: dict[str, Any], persist: Callable[[], None]) -> None:
         self._inner = inner
         self._fence = fence
+        self._before = before
+        self._record = record
+        self._persist = persist
 
     def commit_table(self, *args: Any, **kwargs: Any) -> Any:
         self._fence()
-        return self._inner.commit_table(*args, **kwargs)
+        self._before(*args, **kwargs)
+        self._fence()  # persisting the intent may have waited on R2
+        started = time.monotonic()
+        try:
+            result = self._inner.commit_table(*args, **kwargs)
+        except (CommitFailedException, ValidationException):
+            self._record["status"] = "rejected"
+            self._record["internal_conflicts"] += 1
+            raise
+        except Exception as exc:
+            # Transport failures can also hide a server-side success. Never let PyIceberg
+            # treat one as a definite rejection or let rollback reclaim its files.
+            raise CommitStateUnknownException(str(exc)) from exc
+        else:
+            self._record["status"] = "applied"
+            return result
+        finally:
+            self._record["catalog_commit_ms"].append(round((time.monotonic() - started) * 1000, 1))
+            self._persist()
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
@@ -489,11 +533,11 @@ def _read_edges(ctx: GdprContext, projects: set[str]) -> list[Edge]:
     table = ctx.load(EDGES)
     if table is None or table.current_snapshot() is None:
         return []
-    arrow = table.scan(selected_fields=("project_id", "from_id", "to_id", "edge_type")).to_arrow()
+    arrow = table.scan(selected_fields=("project_id", "from_id", "to_id", "edge_type", "received_at")).to_arrow()
     keep = pc.is_in(arrow["project_id"], value_set=pa.array(sorted(projects), type=pa.string()))
     arrow = arrow.filter(pc.fill_null(keep, False))
     return [
-        Edge(r["project_id"], r["from_id"], r["to_id"], r["edge_type"])
+        Edge(r["project_id"], r["from_id"], r["to_id"], r["edge_type"], r["received_at"])
         for r in arrow.to_pylist()
         if r["from_id"] is not None and r["to_id"] is not None
     ]
@@ -587,7 +631,8 @@ def _incoming(ctx: GdprContext, queue_file: bytes | None) -> list[DeleteRequest]
     return parse_queue(obj.data) if obj is not None else []
 
 
-def _plan_inputs(ctx: GdprContext, index: Index, queue_file: bytes | None, now: datetime | None) -> _PlanInputs:
+def _plan_inputs(ctx: GdprContext, index: Index, queue_file: bytes | None, now: datetime | None,
+                 *, resolve: bool = True) -> _PlanInputs:
     claimed = index.claimed_request_ids()
     pending = [r for r in _incoming(ctx, queue_file) if r.request_id not in claimed]
     now = now or datetime.now(UTC)
@@ -605,8 +650,13 @@ def _plan_inputs(ctx: GdprContext, index: Index, queue_file: bytes | None, now: 
         else:
             waiting_carry += 1
     inputs = _PlanInputs(claimed, pending, now, through, carry_entries, carried, waiting_carry)
-    if inputs.empty:
-        return inputs
+    if resolve and not inputs.empty:
+        _resolve_plan_inputs(ctx, inputs)
+    return inputs
+
+
+def _resolve_plan_inputs(ctx: GdprContext, inputs: _PlanInputs) -> None:
+    pending, carried, through = inputs.pending, inputs.carried, inputs.through
     inputs.targets = resolve_targets(
         [(r.request_id, r.project_id, r.user_id) for r in pending],
         _read_edges(ctx, {r.project_id for r in pending} | {t.project_id for t in carried}),
@@ -622,7 +672,6 @@ def _plan_inputs(ctx: GdprContext, index: Index, queue_file: bytes | None, now: 
         for day in sorted(d for d in live_files_by_day(table) if d <= through):
             key = f"{table_name}/{day.isoformat()}"
             inputs.units[key] = {"table": table_name, "day": day.isoformat(), "status": "pending", "intended_paths": []}
-    return inputs
 
 
 def plan(ctx: GdprContext, *, queue_file: bytes | None = None, now: datetime | None = None) -> dict[str, Any]:
@@ -656,12 +705,17 @@ def _plan_leased(ctx: GdprContext, lease: Lease, *, queue_file: bytes | None, no
     if index.open_batch:
         batch = load_batch(ctx, index.open_batch)
         lease.bind(batch.batch_id)
+        _scrub_carried_batches(ctx, batch)
+        if batch.state["phase"] in ("cleanup_pending", "finalized"):
+            _complete_cleanup(ctx, batch)
+            return _plan_leased(ctx, lease, queue_file=queue_file, now=now)
+        _reconcile_commits(ctx, batch)
         healed = _heal_compaction(ctx, batch)
         if queue_file is None:
             _remove_claimed_from_queue(ctx, index.claimed_request_ids())
         return {**_plan_summary(batch, "resumed"), "compaction_healed": healed}
 
-    inputs = _plan_inputs(ctx, index, queue_file, now)
+    inputs = _plan_inputs(ctx, index, queue_file, now, resolve=False)
     if inputs.empty:
         removed = _remove_claimed_from_queue(ctx, inputs.claimed) if queue_file is None else 0
         return {"job": "gdpr", "action": "plan", "ok": True, "status": "empty",
@@ -669,6 +723,29 @@ def _plan_leased(ctx: GdprContext, lease: Lease, *, queue_file: bytes | None, no
 
     now, pending, carry_entries, carried = inputs.now, inputs.pending, inputs.carry_entries, inputs.carried
     batch_id = f"{now:%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}"
+    # Dekker handshake with cancel: publish I before re-reading Q. Cancellation that
+    # returned success before our claim cannot enter the resolution or file scans.
+    claim = BatchEntry(batch_id=batch_id, status="claiming",
+                       request_ids=[r.request_id for r in pending], created_at=utc_now_iso())
+    index.batches.append(claim)
+    index.open_batch = batch_id
+    lease.bind(batch_id)
+    index_etag = save_index(ctx, index, index_etag)
+    if queue_file is None:
+        current_ids = {r.request_id for r in _incoming(ctx, None)}
+        pending = inputs.pending = [r for r in pending if r.request_id in current_ids]
+    if inputs.empty:
+        index.batches.remove(claim)
+        index.open_batch = None
+        save_index(ctx, index, index_etag)
+        return {"job": "gdpr", "action": "plan", "ok": True, "status": "empty"}
+    claim.status = "open"
+    claim.request_ids = [r.request_id for r in pending]
+    for entry in carry_entries:
+        entry.carry_over = False
+        entry.carried_by = batch_id
+    index_etag = save_index(ctx, index, index_etag)
+    _resolve_plan_inputs(ctx, inputs)
     requests = [r.as_dict() for r in pending]
     for entry in carry_entries:
         for t in carried:
@@ -696,27 +773,25 @@ def _plan_leased(ctx: GdprContext, lease: Lease, *, queue_file: bytes | None, no
     # exists without index.json pointing at it; a crash in between leaves an index entry
     # without state, which the next plan removes (_heal_unplanned_batch). The queue is
     # cleaned only after the state exists, so the requests are still queued in that case.
-    index.batches.append(
-        BatchEntry(batch_id=batch_id, status="open", request_ids=[r.request_id for r in pending], created_at=utc_now_iso())
-    )
-    index.open_batch = batch_id
-    for entry in carry_entries:
-        entry.carry_over = False
-        entry.carried_by = batch_id
-    lease.bind(batch_id)  # also the fence for the index write
-    save_index(ctx, index, index_etag)
     batch = Batch(state, "")
     ctx.remember_targets(batch_id, inputs.targets)
     _fence(ctx)
     batch.etag = ctx.store.put(_state_key(batch_id), _dump(state), if_none_match=True)
-    for entry in carry_entries:  # their identifiers now live in the new batch only
-        _fence(ctx)
-        _scrub_state(ctx, load_batch(ctx, entry.batch_id))
+    _scrub_carried_batches(ctx, batch)
     if queue_file is None:
         _remove_claimed_from_queue(ctx, index.claimed_request_ids())
     state["history"].append(_note_unit(batch, "plan", started))
     save_batch(ctx, batch)
     return _plan_summary(batch, "planned")
+
+
+def _scrub_carried_batches(ctx: GdprContext, batch: Batch) -> None:
+    # The durable carried_from list is also a cleanup journal after a crash in plan.
+    for batch_id in batch.state.get("carried_from", []):
+        old = load_batch(ctx, batch_id)
+        if not old.state.get("scrubbed"):
+            _fence(ctx)
+            _scrub_state(ctx, old)
 
 
 # ---------------------------------------------------------------- compaction
@@ -741,7 +816,8 @@ def pause(ctx: GdprContext, batch_id: str) -> dict[str, Any]:
 def _pause_leased(ctx: GdprContext, batch_id: str) -> dict[str, Any]:
     started = time.monotonic()
     batch = load_batch(ctx, batch_id)
-    if batch.state["phase"] == "finalized":
+    _reconcile_commits(ctx, batch)
+    if batch.state["phase"] in ("cleanup_pending", "finalized"):
         return {"job": "gdpr", "action": "pause", "ok": True, "status": "noop", "batch_id": batch_id}
     client = _require_maintenance(ctx)
     ns = ctx.settings.namespace
@@ -749,8 +825,9 @@ def _pause_leased(ctx: GdprContext, batch_id: str) -> dict[str, Any]:
         record = batch.state["compaction"].setdefault(table_name, {})
         if "before" not in record:
             record["before"] = client.get_compaction(ns, table_name).as_dict()
-            record["restored"] = False
-            save_batch(ctx, batch)
+        record["restored"] = False
+        record.pop("after", None)
+        save_batch(ctx, batch)
         if client.get_compaction(ns, table_name).state != "disabled":
             _fence(ctx)
             client.set_compaction(ns, table_name, "disabled")
@@ -777,6 +854,7 @@ def restore_compaction(ctx: GdprContext, batch: Batch) -> dict[str, Any]:
     The saved setting is the one found before the job first disabled compaction, so a table
     an operator had disabled stays disabled. The caller holds the lease.
     """
+    _reconcile_commits(ctx, batch)
     if not batch.state["compaction"]:
         return {}
     client = _require_maintenance(ctx)
@@ -803,7 +881,7 @@ def restore_compaction(ctx: GdprContext, batch: Batch) -> dict[str, Any]:
             problems.append(f"{table_name}: compaction is {after.state}, expected {want.state}")
     save_batch(ctx, batch)
     if problems:
-        raise GdprError("compaction was not restored: " + "; ".join(problems))
+        raise MaintenanceError("compaction was not restored: " + "; ".join(problems))
     return batch.state["compaction"]
 
 
@@ -922,9 +1000,36 @@ def _committed_elsewhere(
         return False
     for unit in batch.units_of(table_name):
         unit["status"] = "committed"
-    batch.state["commits"].setdefault(table_name, {"snapshot_id": snapshot_id, "recovered": True})
+    batch.state["commits"].setdefault(table_name, {}).update(
+        snapshot_id=snapshot_id, recovered=True, status="committed")
     save_batch(ctx, batch)
     return True
+
+
+def _reconcile_commit(ctx: GdprContext, batch: Batch, table_name: str, table: Table | None) -> None:
+    record = batch.state["commits"].get(table_name, {})
+    if record.get("status") not in ("commit_unknown", "applied"):
+        return
+    if table is not None:
+        if _committed_elsewhere(ctx, batch, table, table_name):
+            return
+        expected = record.get("expected_head_snapshot_id")
+        head = table.current_snapshot()
+        # A descendant head invalidates the in-flight AssertRefSnapshotId forever. If
+        # history has expired (or the table disappeared), retain the quarantine.
+        if head is not None and head.snapshot_id != expected and (
+            expected is None or any(s.snapshot_id == expected for s in ancestors_of(head, table.metadata))
+        ):
+            record["status"] = "rejected"
+            save_batch(ctx, batch)
+            return
+    raise CommitStateUnknownException(f"{table_name} commit unresolved; replacement files and compaction quarantined")
+
+
+def _reconcile_commits(ctx: GdprContext, batch: Batch) -> None:
+    for table_name, record in batch.state["commits"].items():
+        if record.get("status") in ("commit_unknown", "applied"):
+            _reconcile_commit(ctx, batch, table_name, ctx.load(table_name))
 
 
 def rewrite(ctx: GdprContext, batch_id: str, unit_key: str) -> dict[str, Any]:
@@ -948,6 +1053,7 @@ def _rewrite_leased(ctx: GdprContext, batch_id: str, unit_key: str) -> dict[str,
     table = ctx.load(table_name)
     if table is None:
         raise GdprError(f"table {table_name} disappeared")
+    _reconcile_commit(ctx, batch, table_name, table)
     if committed_snapshot(table, batch.batch_id) is not None:
         _committed_elsewhere(ctx, batch, table, table_name)
         return {**result, "status": "noop"}
@@ -1107,6 +1213,7 @@ def _discard_uncommitted(ctx: GdprContext, batch: Batch, table_name: str) -> lis
     """Delete every replacement file this batch may have written for the table, after
     confirming its commit did not land. Units go back to pending."""
     table = ctx.load(table_name)
+    _reconcile_commit(ctx, batch, table_name, table)
     if table is not None and _committed_elsewhere(ctx, batch, table, table_name):
         return []
     uncommitted = [u for u in batch.units_of(table_name) if u["status"] != "committed"]
@@ -1144,8 +1251,11 @@ def _commit_leased(ctx: GdprContext, batch_id: str, table_name: str) -> dict[str
     units = batch.units_of(table_name)
     if table_name not in batch.state["tables"]:
         raise GdprError(f"batch {batch_id} has no table {table_name!r}")
-    if units and all(u["status"] == "committed" for u in units) or table_name in batch.state["commits"]:
-        return {**result, "status": "noop"}
+    if batch.state["commits"].get(table_name, {}).get("status") in ("commit_unknown", "applied"):
+        _reconcile_commit(ctx, batch, table_name, ctx.load(table_name))
+    commit_record = batch.state["commits"].get(table_name, {})
+    if (units and all(u["status"] == "committed" for u in units)) or commit_record.get("status") in ("committed", "nothing_to_delete"):
+        return {**result, **commit_record, "status": "noop"}
     if batch.state["phase"] != "paused":
         raise GdprError(f"batch {batch_id} is {batch.state['phase']}: run pause before commit")
     if table_name == EDGES and any(u["status"] != "committed" for u in batch.units_of(EVENTS) if u["status"] != "skipped"):
@@ -1158,7 +1268,7 @@ def _commit_leased(ctx: GdprContext, batch_id: str, table_name: str) -> dict[str
         raise GdprError(f"table {table_name} disappeared")
     if committed_snapshot(table, batch.batch_id) is not None:
         _committed_elsewhere(ctx, batch, table, table_name)
-        return {**result, "status": "noop"}
+        return {**result, **batch.state["commits"][table_name], "status": "noop"}
 
     prepared = [u for u in units if u["status"] == "prepared"]
     ours = [p for u in units for p in u.get("intended_paths", [])]
@@ -1168,7 +1278,7 @@ def _commit_leased(ctx: GdprContext, batch_id: str, table_name: str) -> dict[str
     if ours and _committed_elsewhere(
         ctx, batch, table, table_name, live_paths=_paths_from(initial_live or {})
     ):
-        return {**result, "status": "noop"}
+        return {**result, **batch.state["commits"][table_name], "status": "noop"}
 
     if not prepared:
         for u in units:
@@ -1177,6 +1287,12 @@ def _commit_leased(ctx: GdprContext, batch_id: str, table_name: str) -> dict[str
         save_batch(ctx, batch)
         _delete_paths(ctx, table, ours)
         return {**result, "status": "nothing_to_delete"}
+
+    record = batch.state["commits"].setdefault(table_name, {})
+    record.setdefault("catalog_commit_attempts", 0)
+    record.setdefault("internal_conflicts", 0)
+    record.setdefault("catalog_commit_ms", [])
+    record.setdefault("internal_retries", 0)
 
     def attempt(n: int) -> tuple[Snapshot, int, float]:
         _check(ctx)
@@ -1187,8 +1303,23 @@ def _commit_leased(ctx: GdprContext, batch_id: str, table_name: str) -> dict[str
             tbl = ctx.catalog.load_table(ctx.identifier(table_name))  # phase 2 starts from a fresh head
             live = live_files_by_day(tbl)
         orig_catalog = tbl.catalog
+        rpc_count = 0
+
+        def intent(table: Table, requirements: Any, updates: Any) -> None:
+            nonlocal rpc_count
+            ref = next((r for r in requirements if r.type == "assert-ref-snapshot-id" and r.ref == "main"), None)
+            if ref is None:
+                raise GdprError("GDPR commit requires an AssertRefSnapshotId for main")
+            record.update(status="commit_unknown", expected_head_snapshot_id=ref.snapshot_id,
+                          snapshot_id=producer.snapshot_id)
+            record["catalog_commit_attempts"] += 1
+            record["internal_retries"] += int(rpc_count > 0)
+            rpc_count += 1
+            save_batch(ctx, batch)  # write-ahead, including every internally rebased retry
+
         # Every commit request of this attempt, PyIceberg's own retries included, is fenced.
-        tbl.catalog = _FencedCatalog(orig_catalog, lambda: _fence(ctx))  # type: ignore[assignment]
+        tbl.catalog = _FencedCatalog(orig_catalog, lambda: _fence(ctx), intent, record,
+                                     lambda: save_batch(ctx, batch))  # type: ignore[assignment]
         try:
             stale = [
                 f"{table_name}/{u['day']}"
@@ -1261,6 +1392,8 @@ def _commit_leased(ctx: GdprContext, batch_id: str, table_name: str) -> dict[str
         u["status"] = "committed"
     read_ids = {u["read_snapshot_id"] for u in prepared}
     batch.state["commits"][table_name] = {
+        **record,
+        "status": "committed",
         "snapshot_id": snap.snapshot_id,
         "parent_snapshot_id": snap.parent_snapshot_id,
         "summary": summary,
@@ -1334,7 +1467,7 @@ def build_report(batch: Batch) -> dict[str, Any]:
             "bytes_read": sum(u.get("bytes_read", 0) for u in units),
             "bytes_rewritten": sum(p["bytes_written"] for p in partitions),
             "partitions": partitions,
-            "commit": {k: commit_info.get(k) for k in ("snapshot_id", "commit_ms", "attempts", "conflicts", "snap_changed", "head_moved_during_commit") if k in commit_info},
+            "commit": {k: commit_info.get(k) for k in ("snapshot_id", "commit_ms", "attempts", "conflicts", "snap_changed", "head_moved_during_commit", "catalog_commit_attempts", "internal_retries", "internal_conflicts", "catalog_commit_ms") if k in commit_info},
         }
     requests = []
     by_request = {rid: t for t in s["targets"] for rid in t["request_ids"]}
@@ -1382,12 +1515,9 @@ def _finalize_leased(ctx: GdprContext, batch_id: str) -> dict[str, Any]:
     started = time.monotonic()
     batch = load_batch(ctx, batch_id)
     result: dict[str, Any] = {"job": "gdpr", "action": "finalize", "batch_id": batch_id}
-    if batch.state["phase"] == "finalized":
+    if batch.state["phase"] in ("cleanup_pending", "finalized"):
         report_obj = ctx.store.get(_report_key(batch_id))
-        index, etag = load_index(ctx)
-        if index.open_batch == batch_id:  # died between report and index: close it now
-            _close_in_index(ctx, index, etag, batch)
-        _finish_cleanup(ctx, batch)
+        _complete_cleanup(ctx, batch)
         return {**result, "ok": True, "status": "noop", "report": json.loads(report_obj.data) if report_obj else None}
     restore_compaction(ctx, batch)
     open_units = [k for k, u in batch.state["units"].items() if u["status"] != "committed"]
@@ -1407,26 +1537,33 @@ def _finalize_leased(ctx: GdprContext, batch_id: str) -> dict[str, Any]:
     for t in batch.state["targets"]:
         t["carry_over"] = _target_key(Target.from_dict(t)) in need_carry
     batch.state["carry_over_targets"] = len(need_carry)
-    batch.state["phase"] = "finalized"
+    batch.state["phase"] = "cleanup_pending"
     batch.state["finished_at"] = utc_now_iso()
     batch.state["history"].append(_note_unit(batch, "finalize", started))
     report = build_report(batch)
     report["duration_ms"] = round(sum(h.get("duration_ms", 0) for h in batch.state["history"]), 1)
     ctx.store.put(_report_key(batch_id), _dump(report))
     save_batch(ctx, batch)
-    index, etag = load_index(ctx)
-    _close_in_index(ctx, index, etag, batch)
-    _finish_cleanup(ctx, batch)
+    _complete_cleanup(ctx, batch)
     return {**result, "ok": True, "status": "finalized", "report": report}
 
 
+def _complete_cleanup(ctx: GdprContext, batch: Batch) -> None:
+    _scrub_carried_batches(ctx, batch)
+    _finish_cleanup(ctx, batch)
+    batch.state["phase"] = "finalized"
+    save_batch(ctx, batch)
+    index, etag = load_index(ctx)
+    _close_in_index(ctx, index, etag, batch)
+
+
 def _finish_cleanup(ctx: GdprContext, batch: Batch) -> None:
-    """After the batch is closed: no claimed request left in queue.json, and state.json keeps
+    """Before the batch closes: no claimed request left in queue.json, and state.json keeps
     identifiers only for the targets carry-over needs (idempotent)."""
     index, _ = load_index(ctx)
     _remove_claimed_from_queue(ctx, index.claimed_request_ids())
     entry = index.entry(batch.batch_id)
-    carrying = entry is not None and entry.carry_over
+    carrying = bool(batch.state.get("carry_over_targets")) and entry is not None and not entry.carried_by
     keep = {_target_key(Target.from_dict(t)) for t in batch.state["targets"] if carrying and t.get("carry_over")}
     kept = {_target_key(Target.from_dict(t)) for t in batch.state["targets"]}
     if kept != keep or any("user_id" in r or "project_id" in r for r in batch.state["requests"]):
@@ -1468,10 +1605,19 @@ def abort(ctx: GdprContext, batch_id: str, *, rollback: bool = False) -> dict[st
 
 def _abort_leased(ctx: GdprContext, batch_id: str, result: dict[str, Any]) -> dict[str, Any]:
     batch = load_batch(ctx, batch_id)
+    if batch.state["phase"] == "cleanup_pending":
+        _complete_cleanup(ctx, batch)
+        return {**result, "ok": True, "status": "finalized"}
     if batch.state["phase"] == "finalized":
         return {**result, "ok": True, "status": "noop"}
+    try:
+        _reconcile_commits(ctx, batch)
+    except CommitStateUnknownException:
+        return {**result, "ok": True, "status": "quarantined", "error_code": "commit_unknown",
+                "compaction": batch.state["compaction"]}
     removed: dict[str, int] = {}
     errors: list[str] = []
+    failure_fields: dict[str, Any] = {}
     for table_name in batch.state["tables"]:
         try:
             removed[table_name] = len(_discard_uncommitted(ctx, batch, table_name))
@@ -1479,16 +1625,18 @@ def _abort_leased(ctx: GdprContext, batch_id: str, result: dict[str, Any]) -> di
             raise
         except Exception as exc:
             errors.append(f"cleanup {table_name}: {error_text(exc)}")
+            failure_fields = error_fields(exc)
     try:
         restore_compaction(ctx, batch)
     except LeaseError:
         raise
     except Exception as exc:
         errors.append(error_text(exc))
+        failure_fields = error_fields(exc)
     batch.state["phase"] = "aborted"
     save_batch(ctx, batch)
     return {**result, "ok": not errors, "status": "aborted", "orphans_removed": removed,
-            "compaction": batch.state["compaction"], **({"error": "; ".join(errors)} if errors else {})}  # fmt: skip
+            "compaction": batch.state["compaction"], **({"error": "; ".join(errors), **failure_fields} if errors else {})}  # fmt: skip
 
 
 def release(ctx: GdprContext) -> dict[str, Any]:
@@ -1578,7 +1726,10 @@ def _compaction_view(ctx: GdprContext, batch: Batch | None, lease_live: bool) ->
         saved = record.get("before")
         view["saved_before_pause"] = saved["state"] if saved else None
         view["restored"] = record.get("restored") if saved else None
-        if table_name not in unrestored:
+        commit_status = batch.state["commits"].get(table_name, {}).get("status") if batch else None
+        if commit_status in ("commit_unknown", "applied"):
+            view["assessment"] = "commit_quarantined"
+        elif table_name not in unrestored:
             if saved is not None:
                 view["assessment"] = "restored"
             else:
@@ -1666,7 +1817,10 @@ def status(ctx: GdprContext, *, now: datetime | None = None) -> dict[str, Any]:
                 tables=s["tables"],
                 units=len(s["units"]),
                 units_by_status=by_status,
-                committed_tables=sorted(s["commits"]),
+                committed_tables=sorted(t for t, c in s["commits"].items()
+                                        if c.get("status") not in ("commit_unknown", "applied", "rejected")),
+                quarantined_tables=sorted(t for t, c in s["commits"].items()
+                                          if c.get("status") in ("commit_unknown", "applied")),
                 requests=len(s["requests"]),
                 carried_from=len(s.get("carried_from", [])),
                 last_unit=(s["history"][-1].get("action") if s["history"] else None),
@@ -1745,7 +1899,7 @@ def _run_leased(ctx: GdprContext, *, queue_file: bytes | None, now: datetime | N
         return {**out, "action": "run", "plan_status": planned["status"]}
     except LeaseError as exc:
         return {"job": "gdpr", "action": "run", "ok": False, "batch_id": batch_id, "error": error_text(exc),
-                "status": exc.status, **({"lease": exc.lease} if exc.lease else {})}  # fmt: skip
+                **error_fields(exc)}  # fmt: skip
     except BaseException as exc:
         aborted = abort(ctx, batch_id, rollback=True)
         interrupted = isinstance(exc, (KeyboardInterrupt, Terminated))
@@ -1755,6 +1909,7 @@ def _run_leased(ctx: GdprContext, *, queue_file: bytes | None, now: datetime | N
             "ok": False,
             "batch_id": batch_id,
             "error": "interrupted by signal" if interrupted else error_text(exc),
+            **error_fields(exc),
             "abort": aborted,
         }
     finally:

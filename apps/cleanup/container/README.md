@@ -199,17 +199,19 @@ its slot; an operator can trigger a second instance), so the job has its own:
   takes it at once); `plan` releases when it finds nothing to do or fails; `release` is for
   runs that end after plan otherwise. A run that dies keeps it until it expires.
 
-**What remains possible.** A holder that stops for longer than the lease (about 14 minutes)
-*after* a successful fence and *before* its commit request reaches the catalog, or whose
-request is delayed that long in flight (PyIceberg's REST client sets no request timeout),
-can still commit after another run took over. If that other run has deleted the replacement
-files by then (its `abort`, or a re-`rewrite` of the same unit), the late commit references
-missing files. The window is microseconds of CPU between the fence and the send, so it takes
-a process freeze or a network stall of 14+ minutes at that exact point. The late commit's
-`assert-ref-snapshot-id` requirement also fails if anything else committed to the table
-meanwhile (Pipelines commits about every 2 minutes); PyIceberg's own retry then goes through
-the fence again and stops. Closing it fully needs the catalog to check the lease (a
-conditional commit on an external token), which Iceberg REST does not offer.
+**Unknown commits.** Before every catalog RPC (including PyIceberg's internal retries),
+the batch durably records `status: "commit_unknown"`, the intended snapshot ID, and that
+RPC's `expected_head_snapshot_id`. A timeout, unknown response, or process death leaves
+replacement files and compaction quarantined. `abort --rollback` returns `quarantined`;
+it neither deletes/reuses the files nor restores compaction. `plan`, `commit`, and the
+lease-aware `restore-compaction` reconcile the catalog first. A visible batch snapshot
+marks the units committed. Otherwise only a descendant head that invalidates the old
+`AssertRefSnapshotId` allows cleanup or rewriting; unavailable/expired history stays
+quarantined. This can delay recovery until catalog evidence is available.
+
+CLI failures include `error_code`: `transient`, `commit_unknown`, `lease_busy`,
+`lease_lost`, `stale_prepare`, or `terminal`. Workflows retries the first two; stale
+preparations use the bounded rewrite rounds, while lease failures stop that instance.
 
 ### Self-healing compaction
 
@@ -247,7 +249,8 @@ sole(P, U) = SELECT from_id FROM identity_edges
                AND NOT EXISTS (SELECT 1 FROM identity_edges e2                          -- no other owner,
                                WHERE e2.project_id = P AND e2.from_id = from_id        -- any edge type
                                  AND e2.to_id <> U)
-conflicts(P, U) = same candidates, but linked to someone else as well
+conflicts(P, U) = shared candidates whose first attributing owner is U,
+                  or a conflict tombstone carried from an earlier batch
 
 DELETE FROM events WHERE project_id = P AND (
      distinct_id = U OR user_id = U
@@ -259,14 +262,15 @@ UPDATE identity_edges SET to_id = <tombstone>, event_id = <tombstone>
   WHERE project_id = P AND to_id = U AND from_id IN conflicts(P, U) AND from_id NOT IN <targets of P>
 ```
 
-**Shared devices.** An anonymous ID linked to the target and to anyone else (by any edge,
-including `alias`) is a conflict: its `user_id IS NULL` rows stay, and it is listed in the
-report. Its edges to the target are not deleted but rewritten to a tombstone
-`hapsu:erased:<16 hex>` (one per anonymous ID, random). The target's identifier is gone,
-and the anonymous ID stays linked to a non-person placeholder, so the standard first-edge
-interpretation (`ROW_NUMBER() ... ORDER BY received_at, to_id`) cannot hand it to the other
-user ("미귀속 처리"). A later deletion of the other user sees the tombstone as another
-owner and keeps the rows too.
+**Shared devices.** An anonymous ID linked to multiple owners (any edge type, including
+`alias`) keeps its `user_id IS NULL` rows. Only erasing its first identify/observed owner
+rewrites that owner's edge to `hapsu:erased:<16 hex>`; later owners' edges are deleted.
+The shared MCP/cleanup ordering is `(received_at, tombstone-first, to_id)`, where the middle
+key is 0 for `hapsu:erased:` and 1 otherwise. MCP removes tombstone winners only after
+ranking, leaving that anonymous ID unattributed. Thus equal timestamps neither transfer
+the erased first owner's events nor let erasing a later owner steal the first owner's
+events. When all owners are erased together, the first owner's tombstone still protects
+shared-device NULL events; they are not treated as sole-owner events.
 
 **Closed partitions only.** A partition is rewritten when its `day(__ingest_ts)` ended at
 least 48 hours before `plan` (plan at 2026-11-29 10:00 UTC: up to 2026-11-26). Matching
@@ -313,7 +317,8 @@ Without a maintenance API (`HAPSU_CATALOG_TYPE=sql`) `pause` refuses.
 
 `finalize` prints and stores: per table `rows_deleted`, `rows_tombstoned`, `files_rewritten`,
 `files_removed`, `bytes_read`, `bytes_rewritten`, per-partition rows and bytes, and the
-commit (`snapshot_id`, `commit_ms`, `attempts`, `snap_changed` = the table head moved
+commit (`snapshot_id`, `commit_ms`, `attempts`, `catalog_commit_attempts`, `internal_retries`,
+`internal_conflicts`, `catalog_commit_ms` per RPC, `snap_changed` = the table head moved
 between phase 1 and phase 2); per request the counts of anonymous IDs deleted, the
 conflict tombstones, and linked user IDs skipped by the cycle defence; `deferred`,
 `carry_over`, `reingested_after_deletion`, `compaction` before/after, `duration_ms` (sum of unit times), and
@@ -343,6 +348,12 @@ tombstones (this assumes the bucket keeps no earlier copies of an overwritten ob
 did not re-check R2 versioning or lock rules for this). The job does not
 touch the Iceberg tables' own old files and snapshots, which keep the deleted rows until
 snapshot expiration (`1d`, brief 6.4).
+
+Finalization persists `phase: "cleanup_pending"` and keeps `index.open_batch` until queue
+removal and identifier scrubbing succeed. A later plan finishes interrupted cleanup before
+closing the batch. Carry-over's durable `carried_from` list similarly makes prior-batch
+scrubbing resumable. Live queue claims publish a provisional `claiming` index entry before
+re-reading the queue; requests cancelled before that publication never enter resolution.
 
 ## Environment
 

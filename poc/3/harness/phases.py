@@ -76,18 +76,42 @@ def traffic(st: State) -> LiveTraffic:
     return LiveTraffic(st.data["urls"]["ingest"], s["write_key"], interval=float(st.data.get("traffic_interval", 10)))
 
 
-def safe_state(st: State) -> None:
-    """Whatever happened: compaction back on for both tables (the job's own restore is the
-    first line; this is the harness's backstop)."""
+def safe_state(st: State, phase: dict[str, Any] | None = None) -> None:
+    """Lease-aware recovery only: never toggle compaction under a remote run.
+
+    Even a terminal instance can have a commit in flight. The job's recovery checks
+    both the lease and commit quarantine; a direct maintenance API write cannot.
+    """
+    record = phase if phase is not None else st.data
+    record.setdefault("compaction_backstop_used", False)
     if not st.data.get("instance"):
         return
-    for t in TABLES:
-        try:
-            if cloud.compaction(bucket(st), t)["state"] != "enabled":
-                cloud.set_compaction_enabled(bucket(st), t)
-                log(f"backstop: compaction re-enabled on {t}")
-        except Exception as exc:  # table may not exist yet
-            log(f"backstop: compaction check on {t}: {type(exc).__name__}")
+    try:
+        for ph in st.data.get("phases", {}).values():
+            for kind in ("ttl", "gdpr"):
+                iid = (ph.get(kind) or {}).get("instance_id")
+                if iid:
+                    remote = cloud.get_instance(st.data["workflows"][kind], iid)
+                    if remote.get("status") not in cloud.TERMINAL:
+                        record["compaction_backstop_status"] = "remote_active"
+                        return
+        if all(cloud.compaction(bucket(st), t)["state"] == "enabled" for t in TABLES):
+            record["compaction_backstop_status"] = "not_needed"
+            return
+        previously_used = record["compaction_backstop_used"]
+        record["compaction_backstop_used"] = True  # a failed recovery may already have restored one table
+        st.save()
+        code, out, _ = job(st, "restore-compaction", owner=f"poc3-backstop-{secrets.token_hex(4)}")
+        record["compaction_backstop_status"] = out.get("error_code") or out.get("status") or "failed"
+        if out.get("error_code") in ("lease_busy", "lease_lost", "commit_unknown") or out.get("status") == "noop":
+            record["compaction_backstop_used"] = previously_used
+        if code == 0 and out.get("status") == "restored":
+            log("backstop: restored compaction through the GDPR lease")
+    except Exception as exc:
+        record["compaction_backstop_status"] = "unknown"
+        log(f"backstop: recovery deferred: {type(exc).__name__}")
+    finally:
+        st.save()
 
 
 # ---------------------------------------------------------------- local job runner
@@ -258,7 +282,7 @@ def setup(st: State, profile_name: str, label: str) -> None:
             f"(Follow-up B / closed day S available from {nxt.isoformat()})")  # fmt: skip
     finally:
         live.stop()
-        safe_state(st)
+        safe_state(st, ph)
 
 
 def _both_tables(cat) -> dict[str, Any] | None:
@@ -549,7 +573,7 @@ def run(st: State, *, early: bool) -> None:
             f"Follow-up B `poc3 followup-b` (from {earliest_followup_b(d0).isoformat()}); see `poc3 status`")  # fmt: skip
     finally:
         live.stop()
-        safe_state(st)
+        safe_state(st, ph)
 
 
 def _batch_from_steps(inst: dict[str, Any]) -> str | None:
@@ -647,7 +671,7 @@ def recheck(st: State) -> None:
         st.save()
     finally:
         live.stop()
-        safe_state(st)
+        safe_state(st, ph)
 
 
 # ---------------------------------------------------------------- followup-b (S+3 Pipelines rewrite)
@@ -751,7 +775,7 @@ def followup_b(st: State) -> None:
         log("Follow-up B complete. Run `poc3 report` and, once Follow-up A is also PASS, `poc3 teardown`.")
     finally:
         live.stop()
-        safe_state(st)
+        safe_state(st, ph)
 
 
 # ---------------------------------------------------------------- teardown

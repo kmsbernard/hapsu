@@ -9,10 +9,14 @@ from pathlib import Path
 import pytest
 from gdpr_support import NOW, OLD, OTHER, SHARED, SOLE, TARGET, TARGET_QUEUE, FakeMaintenance, seed
 from support import at, records
+from pyiceberg.exceptions import CommitStateUnknownException, ServiceUnavailableError
 
+from hapsu_cleanup import cli, gdpr
+from hapsu_cleanup.gdpr_lease import LeaseHeld, LeaseLost
+from hapsu_cleanup.maintenance import MaintenanceError
 from hapsu_cleanup.cli import build_parser, main, run_gdpr
 from hapsu_cleanup.gdpr_queue import QUEUE_KEY
-from hapsu_cleanup.store import LocalStore
+from hapsu_cleanup.store import LocalStore, StoreError
 
 OWNER = ["--owner", "wf-cli-test"]
 
@@ -28,6 +32,27 @@ def invoke(argv: list[str], env: dict[str, str], fake: FakeMaintenance | None) -
     text = out.getvalue()
     assert text.count("\n") == 1, "exactly one JSON line on stdout"
     return code, json.loads(text), text
+
+
+@pytest.mark.parametrize("exception,expected", [
+    (StoreError("R2 unavailable"), "transient"),
+    (MaintenanceError("maintenance unavailable"), "transient"),
+    (OSError("Arrow S3 read timed out"), "transient"),
+    (ServiceUnavailableError("catalog unavailable"), "transient"),
+    (CommitStateUnknownException("catalog timeout"), "commit_unknown"),
+    (LeaseHeld("busy"), "lease_busy"),
+    (LeaseLost("lost"), "lease_lost"),
+    (gdpr.StalePrepare(["events/2026-01-01"]), "stale_prepare"),
+    (gdpr.GdprError("bad batch"), "terminal"),
+])
+def test_cli_failure_codes_are_structured(catalog, env, monkeypatch, exception, expected):
+    def fail(*args):
+        raise exception
+
+    monkeypatch.setattr(cli, "_gdpr_action", fail)
+    code, payload, _ = invoke(["gdpr", "plan", *OWNER], env, None)
+    assert code == 1
+    assert payload["error_code"] == expected
 
 
 def test_unit_commands_end_to_end(catalog, env, tmp_path):

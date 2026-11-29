@@ -23,6 +23,7 @@ import tempfile
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pyarrow as pa
 
@@ -369,6 +370,34 @@ def main() -> int:
 
     tmp = Path(tempfile.mkdtemp(prefix="poc3-selftest-"))
     try:
+        for remote_status in ("running", "waiting", "paused", "queued", "unknown"):
+            st = _synthetic_state(tmp, f"backstop-{remote_status}", {
+                "instance": "hapsu-p4-selfts", "workflows": {"gdpr": "test-gdpr"},
+                "phases": {"run": {"gdpr": {"instance_id": "test-run"}}},
+            })
+            ph = st.data["phases"]["run"]
+            with patch.object(phases.cloud, "get_instance", return_value={"status": remote_status}), \
+                 patch.object(phases, "job") as recovery, \
+                 patch.object(phases.cloud, "set_compaction_enabled") as unsafe:
+                phases.safe_state(st, ph)
+                check(f"backstop: {remote_status} workflow keeps compaction untouched",
+                      not recovery.called and not unsafe.called and not ph["compaction_backstop_used"])
+        for code, result, used in ((0, {"status": "restored"}, True),
+                                   (1, {"error_code": "lease_busy"}, False),
+                                   (1, {"error_code": "commit_unknown"}, False),
+                                   (1, {"error_code": "transient"}, True)):
+            st = _synthetic_state(tmp, f"backstop-{result}", {
+                "instance": "hapsu-p4-selfts", "workflows": {"gdpr": "test-gdpr"},
+                "phases": {"run": {"gdpr": {"instance_id": "test-run"}}},
+            })
+            ph = st.data["phases"]["run"]
+            with patch.object(phases.cloud, "get_instance", return_value={"status": "errored"}), \
+                 patch.object(phases.cloud, "compaction", return_value={"state": "disabled"}), \
+                 patch.object(phases, "job", return_value=(code, result, 0)) as recovery, \
+                 patch.object(phases.cloud, "set_compaction_enabled") as unsafe:
+                phases.safe_state(st, ph)
+                check(f"backstop: lease-aware recovery {result}", recovery.call_args.args[1] == "restore-compaction"
+                      and not unsafe.called and ph["compaction_backstop_used"] == used)
         # expiration: synthetic before/after
         check("expiry: all old files gone -> PASS", _expiry_case(tmp, 0, 30) == "PASS")
         check("expiry: files still there after 30 h -> PENDING", _expiry_case(tmp, 4, 30) == "PENDING")
@@ -540,7 +569,7 @@ def main() -> int:
                 rows += ev
                 edges += ed
         targets = resolve_targets([("r1", data.PROJECT, data.T)],
-                                  [Edge(e["project_id"], e["from_id"], e["to_id"], e["edge_type"]) for e in edges])  # fmt: skip
+                                  [Edge(e["project_id"], e["from_id"], e["to_id"], e["edge_type"], e["received_at"]) for e in edges])  # fmt: skip
         arrow = pa.Table.from_pylist([{k: r[k] for k in ("project_id", "distinct_id", "user_id")} for r in rows])
         mask = events_match(arrow, project_sets(targets)).to_pylist()
         truth = [data.classify(r) == "target" for r in rows]

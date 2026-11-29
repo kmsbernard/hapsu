@@ -130,13 +130,14 @@ TARGET_QUEUE = queue_doc(("req-1", "p1", TARGET))
 
 def first_edge_owner(edges: list[dict[str, Any]], project: str, from_id: str) -> str | None:
     """The standard interpretation (brief 6.3): first identify/observed edge by
-    (received_at, to_id), unless from_id is itself a user ID."""
+    (received_at, tombstone-first, to_id), unless from_id is itself a user ID.
+    Returns the winning tombstone too, so tests can check its blocking effect."""
     project_edges = [e for e in edges if e["project_id"] == project]
     if from_id in {e["to_id"] for e in project_edges}:
         return None
     links = sorted(
         (e for e in project_edges if e["from_id"] == from_id and e["edge_type"] in ("identify", "observed")),
-        key=lambda e: (e["received_at"], e["to_id"]),
+        key=lambda e: (e["received_at"], 0 if e["to_id"].startswith("hapsu:erased:") else 1, e["to_id"]),
     )
     return links[0]["to_id"] if links else None
 

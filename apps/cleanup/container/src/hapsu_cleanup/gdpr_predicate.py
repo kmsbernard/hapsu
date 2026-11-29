@@ -11,12 +11,14 @@ Brief 6.4 ("삭제 술어 & 공용 기기 보호"), per request (project P, user
 an anonymous ID (identity_edges.from_id) whose identify/observed edges point to U, that
 is not itself a user ID in P (`from_id NOT IN (SELECT to_id ...)`, the user→user cycle
 defence), and that has no edge of any type to anyone other than U. An anonymous ID that is
-also linked to another account is a *conflict*: its `user_id IS NULL` rows are kept
-(shared-device protection), it is listed in the report, and its edges to U are not removed
-but rewritten to a per-ID tombstone (`to_id = event_id = "hapsu:erased:<random>"`). The
+also linked to another account keeps its `user_id IS NULL` rows (shared-device protection).
+Only when U is the first attributing owner are its edges rewritten to a per-ID tombstone
+(`to_id = event_id = "hapsu:erased:<random>"`); later owners' edges are deleted. The
 tombstone keeps U's identifier out of the table while the anonymous ID stays linked to a
 non-person placeholder, so the standard first-edge interpretation cannot re-attribute it
-to the remaining user (brief: "B가 유일 소유자로 재해석되지 않도록 ... 미귀속 처리").
+to the remaining user (brief: "B가 유일 소유자로 재해석되지 않도록 ... 미귀속 처리"). The
+shared ordering is (received_at, tombstone-first, to_id), with tombstone winners filtered
+only after ranking. Shared NULL events stay protected even if all owners are batch targets.
 
     identity_edges:  project_id = P AND (from_id = U OR to_id = U)  -> delete, except
                      to_id = U AND from_id IN conflicts(P, U) AND from_id is not a target -> tombstone
@@ -28,6 +30,7 @@ import secrets
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 import pyarrow as pa
@@ -47,6 +50,7 @@ class Edge:
     from_id: str
     to_id: str
     edge_type: str
+    received_at: datetime = datetime.min.replace(tzinfo=UTC)
 
 
 @dataclass
@@ -111,6 +115,11 @@ def resolve_targets(
     owners: dict[tuple[str, str], set[str]] = defaultdict(set)  # (P, from_id) -> every to_id, any type
     attributed: dict[tuple[str, str], set[str]] = defaultdict(set)  # (P, to_id) -> from_ids via identify/observed
     user_ids: dict[str, set[str]] = defaultdict(set)  # P -> every to_id
+    first: dict[tuple[str, str], Edge] = {}
+
+    def order(e: Edge) -> tuple[datetime, int, str]:
+        return (e.received_at, 0 if e.to_id.startswith(TOMBSTONE_PREFIX) else 1, e.to_id)
+
     for e in edges:
         if e.project_id not in projects:
             continue
@@ -118,6 +127,9 @@ def resolve_targets(
         user_ids[e.project_id].add(e.to_id)
         if e.edge_type in ATTRIBUTING_EDGE_TYPES:
             attributed[(e.project_id, e.to_id)].add(e.from_id)
+            key = (e.project_id, e.from_id)
+            if key not in first or order(e) < order(first[key]):
+                first[key] = e
 
     for (project_id, user_id), target in sorted(by_key.items()):
         old = carried_by_key.get((project_id, user_id))
@@ -132,7 +144,13 @@ def resolve_targets(
                 continue
             others = owners.get((project_id, anon), set()) - {user_id}
             if others or anon in conflicts:
-                conflicts.setdefault(anon, tombstone())
+                winner = first.get((project_id, anon))
+                # Shared-device NULL rows stay protected even when all owners are in
+                # this batch. Only the first owner leaves a blocking tombstone; later
+                # owners' edges are deleted, never promoted ahead of the first owner.
+                if anon in conflicts or (winner is not None and winner.to_id == user_id):
+                    if anon not in conflicts:
+                        conflicts[anon] = tombstone()
             else:
                 sole.add(anon)
         target.anonymous_ids = sorted(sole)

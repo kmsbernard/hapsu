@@ -68,7 +68,9 @@ export const MAX_STALE_ROUNDS = 3;
  * a dozen (plan, pause, commits, finalize, stop) and up to MAX_STALE_ROUNDS re-rewrites of
  * the units a commit lists as stale. A year of daily partitions over both tables is ~732.
  */
-export const MAX_UNITS = 8_000;
+// Retries of the same step do not consume new steps; stale rewrites do. Reserve
+// all four rewrite rounds, two tables' four commit rounds, and fixed/cleanup steps.
+export const MAX_UNITS = Math.floor((10_000 - 16) / (1 + MAX_STALE_ROUNDS));
 
 // Timeouts per attempt. None are measured on real data yet.
 /** Reads all of identity_edges and lists the files of both tables. */
@@ -195,7 +197,7 @@ function pick(value: JsonObject, keys: string[]): JsonObject {
   return out;
 }
 
-const REPORT_KEYS = ["job", "action", "ok", "status", "batch_id", "error"];
+const REPORT_KEYS = ["job", "action", "ok", "status", "batch_id", "error", "error_code"];
 
 /** Compaction per table: the state before, after, and whether it was put back. */
 function compactionSummary(value: Json | undefined): JsonObject | undefined {
@@ -288,6 +290,10 @@ export function summarizeFinalize(report: JobReport): JobReport {
           "commit_ms",
           "attempts",
           "snap_changed",
+          "catalog_commit_attempts",
+          "internal_retries",
+          "internal_conflicts",
+          "catalog_commit_ms",
         ]);
       }
     }
@@ -410,6 +416,10 @@ export async function abortInRollback(
     if (result.report.status === "not_owner") {
       log("cleanup.gdpr.abort_skipped_not_owner", { batch: batchId, report: result.report });
       return;
+    }
+    if (result.report.status === "quarantined") {
+      log("cleanup.gdpr.commit_quarantined", { batch: batchId, report: result.report });
+      return; // plan reconciles the catalog before any file GC or compaction restoration
     }
     log("cleanup.gdpr.aborted", { batch: batchId, report: result.report });
   } finally {
@@ -647,8 +657,8 @@ function rewriteStep(
 /**
  * One table's phase 2. A lost race is retried inside the job; when it reports StalePrepare
  * (`status: "stale"`, the partitions changed since they were rewritten, listed in
- * `stale_units`), rewrite those units and commit again, at most MAX_STALE_ROUNDS times. Any
- * other failure is terminal.
+ * `stale_units`), rewrite those units and commit again, at most MAX_STALE_ROUNDS times.
+ * Transient and unknown-commit failures retry the same durable step; other failures stop.
  */
 async function commitSteps(
   step: WorkflowStep,

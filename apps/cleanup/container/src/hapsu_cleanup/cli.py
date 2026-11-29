@@ -25,7 +25,7 @@ from hapsu_cleanup.config import (
     settings_from_env,
     ttl_retention_days_from_env,
 )
-from hapsu_cleanup.gdpr_lease import LeaseError, validate_owner
+from hapsu_cleanup.gdpr_lease import validate_owner
 from hapsu_cleanup.maintenance import CloudflareMaintenance, MaintenanceClient
 from hapsu_cleanup.report import EXIT_CONFIG, Redactor, emit, error_text, utc_now_iso
 from hapsu_cleanup.store import LocalStore, ObjectStore, R2Store, r2_credentials_from_token
@@ -227,11 +227,7 @@ def _gdpr_action(ctx: gdpr.GdprContext, args: argparse.Namespace) -> dict[str, A
 
 def _error_fields(exc: Exception) -> dict[str, Any]:
     """Machine-readable fields of a failure, beside the human-readable `error`."""
-    if isinstance(exc, gdpr.StalePrepare):
-        return {"status": "stale", "stale_units": list(exc.units)}
-    if isinstance(exc, LeaseError):
-        return {"status": exc.status, **({"lease": exc.lease} if exc.lease else {})}
-    return {}
+    return gdpr.error_fields(exc)
 
 
 def run_gdpr(
@@ -250,7 +246,7 @@ def run_gdpr(
         cfg = gdpr_config_from_env(env, settings.catalog)
         redactor = Redactor({**settings.catalog.redactions(), **cfg.redactions()})
     except ConfigError as exc:
-        emit({**base, "ok": False, "started_at": started_at, "error": f"config: {exc}"}, redactor, stdout)
+        emit({**base, "ok": False, "started_at": started_at, "error": f"config: {exc}", "error_code": "terminal"}, redactor, stdout)
         return EXIT_CONFIG
 
     ctx: gdpr.GdprContext | None = None
@@ -301,14 +297,14 @@ def main(
         retention_days = args.retention_days if args.retention_days is not None else ttl_retention_days_from_env(env)
         ttl.cutoff_day(date.today(), retention_days)  # validates retention_days
     except ConfigError as exc:
-        emit({"job": args.job, "ok": False, "started_at": started_at, "error": f"config: {exc}"}, redactor, stdout)
+        emit({"job": args.job, "ok": False, "started_at": started_at, "error": f"config: {exc}", "error_code": "terminal"}, redactor, stdout)
         return EXIT_CONFIG
 
     try:
         catalog = connect(settings.catalog)
         payload = ttl.run(catalog, settings, as_of=args.as_of, retention_days=retention_days, dry_run=args.dry_run)
     except Exception as exc:
-        payload = {"job": args.job, "ok": False, "error": error_text(exc)}
+        payload = {"job": args.job, "ok": False, "error": error_text(exc), **_error_fields(exc)}
     payload = {**payload, "started_at": started_at, "finished_at": utc_now_iso()}
     return emit(payload, redactor, stdout)
 

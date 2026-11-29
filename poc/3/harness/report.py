@@ -805,6 +805,11 @@ def build(st: State, out_dir: Path) -> dict[str, Any]:
         "profile": c.profile.name, "profile_description": c.profile.description,
         "rehearsal": is_rehearsal,
         "same_day_early": bool(c.run.get("early")),
+        "compaction_backstop_used": bool(st.data.get("compaction_backstop_used")) or any(
+            bool(p.get("compaction_backstop_used")) for p in st.data.get("phases", {}).values()),
+        "compaction_backstops": {name: {"compaction_backstop_used": bool(p.get("compaction_backstop_used")),
+                                        "status": p.get("compaction_backstop_status")}
+                                 for name, p in st.data.get("phases", {}).items()},
         "deferred_for_followup_b": c.deferred_days_for_followup_b(),
         "instance": st.data.get("instance"), "setup_day": st.data.get("setup_day"),
         "criteria": entries,
@@ -858,6 +863,8 @@ def render_md(doc: dict[str, Any]) -> str:
     L.append("")
     L.append(f"- **판정**: **`{doc['verdict']}`** — {doc['verdict_meaning']}")
     L.append(f"- **G1 게이트 판정**: **`{doc['g1_verdict']}`** — {doc['g1_meaning']}")
+    L.append(f"- **컴팩션 하네스 복구 개입**: {bool(doc.get('compaction_backstop_used'))} "
+             f"(단계별: {_short(doc.get('compaction_backstops', {}), 1000)})")
     fs = doc["followup_status"]
     L.append(f"- **후속 확인 상태**: 후속 A(스냅샷 만료·재조회) {_V[fs['a_expiry_and_recheck']]} / 후속 B(Pipelines 파일 재작성) {_V[fs['b_pipelines_rewrite']]}")
     L.append("- **판정 규칙**: 당일 기준 8항목(1~7, 10)이 모두 통과이면 후속 A·B 대기 중에도 **`PASS_PENDING_FOLLOWUP`**으로 G1 판정 가능. 후속 A·B 중 하나라도 실패하면 전체 판정이 **`NO_GO_POC3`**로 전환됨.")

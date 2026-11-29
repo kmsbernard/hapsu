@@ -94,6 +94,13 @@ Harness issues fixed during the earlier rehearsal: Basin SQL needs `hapsu.events
 
 **How to read the `events` commit step in the scaled run:** Unlike `rewrite` (one Workflow step per partition), the commit step applies all old-file removals and new-file additions for a table in a single transaction, so it cannot be split and grows with the number of replaced files. It does not need to finish between two Pipelines commits: Pipelines writes only to today's partition while the cleanup job touches only partitions closed for >48 h and scopes conflict checks to its modified partitions, retrying on top of the latest state when the head moves. In the rehearsal rerun, the `events` commit replaced 292 files across 73 partitions in **130.6 s** inside the job (**139 s** for the step) with `head_moved_during_commit: true` (Pipelines committed 26 times in 1,790 s, ~69 s on average) and still succeeded in one job attempt (`attempts: 1`, 0 conflicts). That overlap is a likely reason it was slower than the earlier **68.6 s** run (the 2026-11-29 fixes did not change the code inside `commit_ms`), but the cause is **not confirmed** (the earlier report did not record `head_moved_during_commit` and there is only one measurement of each). The 30-minute limit is the Workflow step timeout set by this project in `apps/cleanup/src/gdpr-workflow.ts` (`COMMIT_POLICY`), not a platform limit; exceeding it restarts the step without corrupting data. From the scaled run, read three things: (1) whether the commit finishes within its retry limit (exhausting retries pushes that week's deletion to the next week; if one retry takes longer than the Pipelines commit interval it could be preempted repeatedly, and how per-retry cost scales with file count is not confirmed because PyIceberg's retry internals have not been checked in code), (2) whether commit duration grows roughly linearly with file count from the rehearsal's 292 files in ~2 minutes (landing close to the 30-minute limit, e.g. 25 minutes, is a warning even if it passes), and (3) total job time while automatic compaction is paused (~3 hours estimated for a year, not measured). Measurement gap: the report records commit duration and `head_moved_during_commit`, not how many times the commit was retried internally (whether job logs record it is not confirmed), so without that count a retry-free 10-minute commit cannot be distinguished from one delayed by three retries. Structural changes (such as grouping partitions per step) remain deferred unless the scaled run approaches the limit or runs too long overall.
 
+The checkpoint fixes now instrument every `Catalog.commit_table` call. New batch reports
+include `catalog_commit_attempts`, `internal_retries`, `internal_conflicts`, and
+`catalog_commit_ms` (one duration per RPC), separately from outer `attempts`/`conflicts`.
+The pinned PyIceberg 0.12.0 transaction retries `CommitFailedException` internally and
+rebuilds against the refreshed head; an injected internal 409 is covered by offline tests.
+The historical rehearsal numbers above cannot recover these missing measurements.
+
 ## Design
 
 ### 1. Data and stack: a fresh `hapsu cf init` instance with a history loaded for this PoC
@@ -219,8 +226,12 @@ Each phase is a separate command that reads and extends
 `poc/.state/poc3/<instance>/state.json`. No secrets are in it: the write key and MCP token
 that `cf init` prints once are in `secrets.json` (0600) next to it. Raw measurements are in
 `results/`. Every sub-step records its completion, so a re-run resumes. When a phase stops on
-an error it stops traffic, re-enables compaction on both tables if needed (a backstop; the
-job restores it itself) and shuts the proxy down. It keeps the instance, because the next
+an error it stops traffic and shuts the proxy down. Its compaction backstop checks remote
+Workflow status and defers while a run is active or its status is unknown. Recovery uses
+the lease-aware `restore-compaction` job, which also refuses unresolved catalog commits;
+it never directly enables compaction under a running job. Phase state and JSON/Markdown
+reports record `compaction_backstop_used` so job recovery and harness intervention are
+distinguishable. It keeps the instance, because the next
 phases need it; `teardown` removes everything. `setup` tears down a half-built instance
 unless `--keep-on-failure` is given. `all` always tears down.
 

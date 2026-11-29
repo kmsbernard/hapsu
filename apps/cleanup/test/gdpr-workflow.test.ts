@@ -6,6 +6,7 @@ import {
   gdprParams,
   isStalePrepare,
   leaseOwner,
+  MAX_STALE_ROUNDS,
   MAX_UNITS,
   readPlan,
   staleUnits,
@@ -450,6 +451,42 @@ describe("GdprWorkflow", () => {
     await instance.waitForStatus("errored");
     expect(trace(fake)).toEqual(["start", "plan", "destroy"]);
     expect(logged()).toContain("HAPSU_CATALOG_URI is not set");
+  });
+
+  it.each(["transient", "commit_unknown"])(
+    "retries %s commit errors without rollback",
+    async (errorCode) => {
+      const fake = gdprJob({
+        overrides: {
+          "commit events": [out("commit", { error_code: errorCode, error: "retry later" }, 1)],
+        },
+      });
+      await using instance = await start(`gdpr-structured-${errorCode.replaceAll("_", "-")}`, fake);
+      await instance.waitForStatus("complete");
+      expect(trace(fake).filter((s) => s === "commit events")).toHaveLength(2);
+      expect(trace(fake)).not.toContain("abort");
+    },
+  );
+
+  it("exhausted unknown commits accept the quarantined rollback without reporting aborted", async () => {
+    const unknown = out("commit", { error_code: "commit_unknown", error: "catalog pending" }, 1);
+    const fake = gdprJob({
+      overrides: {
+        "commit events": [unknown, unknown, unknown],
+        abort: [out("abort", { status: "quarantined", error_code: "commit_unknown" })],
+      },
+    });
+    await using instance = await start("gdpr-unknown-quarantined", fake);
+    await instance.waitForStatus("errored");
+    expect(trace(fake).filter((s) => s === "commit events")).toHaveLength(3);
+    expect(trace(fake).filter((s) => s === "abort")).toHaveLength(1);
+    expect(logged()).toContain("cleanup.gdpr.commit_quarantined");
+    expect(logged()).not.toContain("cleanup.gdpr.aborted");
+  });
+
+  it("reserves the full stale-rewrite step budget", () => {
+    expect(MAX_UNITS * (1 + MAX_STALE_ROUNDS) + 16).toBeLessThanOrEqual(10_000);
+    expect(MAX_UNITS).toBeGreaterThan(732);
   });
 
   it("retries a unit with no report in a fresh container and goes on", async () => {

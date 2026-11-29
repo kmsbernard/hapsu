@@ -58,16 +58,16 @@ export const EXIT_CONFIG = 2;
 /**
  * How a finished process is treated.
  * - `ok`: exit 0 with a report whose `ok` is true.
- * - `terminal`: the job itself decided (exit 1 with a report, e.g. a file straddling the TTL
- *   cutoff or commit retries exhausted) or could not start (exit 2). Rerunning the same command
- *   gives the same answer, so the Workflow must not retry.
- * - `retryable`: no usable report (killed, timed out, out of memory, container lost). The
- *   jobs are idempotent (TTL replans and reports `noop` after a commit), so a rerun is safe.
+ * - `terminal`: a permanent job failure, lease refusal/loss, or configuration failure.
+ *   Stale preparations are handled explicitly by the GDPR workflow.
+ * - `retryable`: a structured transient/unknown-commit error, or no usable report
+ *   (killed, timed out, out of memory, container lost). GDPR reconciles unknown commits
+ *   before retrying; replacement files remain quarantined until the outcome is known.
  */
 export type Outcome =
   | { kind: "ok"; report: JobReport }
   | { kind: "terminal"; report: JobReport | undefined; reason: string }
-  | { kind: "retryable"; reason: string };
+  | { kind: "retryable"; reason: string; errorCode?: string };
 
 export function classify(run: JobRun): Outcome {
   const report = parseReport(run.stdout);
@@ -76,6 +76,13 @@ export function classify(run: JobRun): Outcome {
     return { kind: "terminal", report, reason: reportError(report) ?? "configuration error" };
   }
   if (run.exitCode === EXIT_FAILED && report) {
+    if (report.error_code === "transient" || report.error_code === "commit_unknown") {
+      return {
+        kind: "retryable",
+        reason: reportError(report) ?? "job temporarily unavailable",
+        errorCode: report.error_code,
+      };
+    }
     return { kind: "terminal", report, reason: reportError(report) ?? "job failed" };
   }
   if (run.exitCode === EXIT_OK && report?.ok === true) return { kind: "ok", report };
@@ -130,7 +137,10 @@ export function fitReport(
   const bytes = new TextEncoder().encode(JSON.stringify(report)).byteLength;
   if (bytes <= maxBytes) return { report, truncated: false };
   const summary: JobReport = { ok: report.ok, report_bytes: bytes };
-  Object.assign(summary, pick(report, ["job", "dry_run", "error", "started_at", "finished_at"]));
+  Object.assign(
+    summary,
+    pick(report, ["job", "dry_run", "error", "error_code", "started_at", "finished_at"]),
+  );
   if (Array.isArray(report.tables)) {
     summary.tables = report.tables.map((t) =>
       isObject(t) ? pick(t, ["table", "status", "error"]) : t,
