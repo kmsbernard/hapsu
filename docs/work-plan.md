@@ -152,7 +152,7 @@ docs/                브리프, 작업 계획, 러너북, Day 0 스모크 결과
 | D2 | 완료 | `hapsu tool call` (ToolRegistry 재사용) | 6.5 | M3 | |
 | D3 | 대기 | Terraform 템플릿 (`infra/terraform/`, Cloudflare Provider v5.19+) | 6.6 | G2 | |
 | D4 | 완료 | 야간 스테이징 E2E (`e2e/`, `.github/workflows/nightly-e2e.yml`) | 6.6 | D1, C3 | 최신 `main` 실계정 PASS(14분, 잔여 0). GitHub 시크릿 등록 완료, 다음 19:17 UTC 자동 실행 확인 예정 |
-| D5 | 대기 | 공식 문서: SDK 4종 연동, 설치·업그레이드·GDPR·토큰 권한(`Account Analytics Read`), IP·PII 정책, 비용·지출 상한 공식, 에이전트용 SQL 가이드 | 6.7 | G2 | |
+| D5 | 진행 중 (초안 작성 완료, G2 후 확정) | 공식 문서: SDK 4종 연동, 설치·업그레이드·GDPR·토큰 권한(`Account Analytics Read`), IP·PII 정책, 비용·지출 상한 공식, 에이전트용 SQL 가이드 | 6.7 | G2 | `docs/guides/` 5종 + `README.md` 사전 릴리스 초안 작성. G1/G2 미확정 항목은 `TODO(G1)`/`TODO(G2)` 표기 |
 | D6 | 완료 | 관측성: 격리 표본 로그(`ingest.quarantine_sample`, 0.1), `cf status` Pipelines GraphQL 드롭 지표 | 6.7, 8-7 | I5 | 현재 토큰으로 실제 조회 확인 |
 
 ---

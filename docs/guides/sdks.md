@@ -1,0 +1,215 @@
+# Connecting SDKs (Segment & PostHog)
+
+> **Pre-v0 Draft.** This guide documents the current implementation ahead of the v0 release gates (G1/G2). Items marked **`TODO(G2)`** will be finalized after the remaining iOS retry recordings (I8) and PoC 5 complete.
+
+Hapsu exposes protocol-compatible adapters on `hapsu-ingest` so existing **Segment** and **PostHog** SDKs (both React Native mobile apps and Python backend servers) can send events into one canonical Apache Iceberg schema without rewriting application tracking calls.
+
+**Related guides:** [Getting started](./getting-started.md) · [Agent SQL guide](./sql-guide.md) · [Costs & spend bounds](./costs-and-quotas.md) · [Privacy, security & GDPR](./privacy-security-gdpr.md)
+
+---
+
+## 1. Supported & Pinned SDK Versions (v0)
+
+Pin your SDKs to the tested major/minor ranges below. Protocol and retry behavior were contract-tested against these exact lines.
+
+| Protocol | Platform | Package | Supported v0 version | Notes |
+|---|---|---|---|---|
+| **Segment** | React Native | `@segment/analytics-react-native` (MIT) | **`2.24.x`** (tested `2.24.2`) | Native modules required (**Expo Go not supported**). **Do not use `<= 2.22.x`**: older versions retry `401` indefinitely on revoked write keys. |
+| **Segment** | Python server | `segment-analytics-python` (MIT) | **`2.4.x`** (tested `2.4.0`) | Supports `gzip=True`. Numeric `user_id` values are converted to strings losslessly. |
+| **PostHog** | React Native | `posthog-react-native` (MIT) | **`4.x`** (tested `4.87.3`) | Works in **Expo Go** and bare/dev builds (`host` only). Capture v1 (`5.x`) is planned post-v0. |
+| **PostHog** | Python server | `posthog` (MIT) | **`7.x` (V0 mode, tested `7.91.4`)** | **Do not upgrade to `posthog` `8.x` yet**: `8.x` sends Capture v1 only (planned post-v0). |
+
+---
+
+## 2. Quick Setup Snippets
+
+Replace `<INGEST_URL>` with your `hapsu-ingest` origin (no trailing slash, e.g. `https://events.example.com` or `https://hapsu-demo-abc123-ingest.<subdomain>.workers.dev`) and `<WRITE_KEY>` with a key configured in `INGEST_WRITE_KEYS`.
+
+### Segment — React Native (`@segment/analytics-react-native` 2.24.x)
+
+```ts
+import { createClient } from "@segment/analytics-react-native";
+
+export const analytics = createClient({
+  writeKey: "<WRITE_KEY>",
+  proxy: "<INGEST_URL>/v1",
+  cdnProxy: "<INGEST_URL>/v1",
+  useSegmentEndpoints: true,
+  // Optional: avoids a startup GET /v1/projects/:writeKey/settings round-trip.
+  defaultSettings: {
+    integrations: {
+      "Segment.io": {},
+    },
+  },
+});
+```
+
+- `proxy` + `useSegmentEndpoints: true` causes the SDK to post batches to `<INGEST_URL>/v1/b` and fetch settings from `<INGEST_URL>/v1/projects/<WRITE_KEY>/settings`.
+- By default, `@segment/analytics-react-native` only allows `https://` proxies. For local HTTP development against `wrangler dev`, add `allowInsecureProxy: true` (never enable in production).
+- Providing `defaultSettings` lets the SDK flush immediately on cold start while `GET /v1/projects/:writeKey/settings` still returns `{"integrations":{"Segment.io":{}}}` if fetched.
+
+### Segment — Python (`segment-analytics-python` 2.4.x)
+
+```python
+import segment.analytics as analytics
+
+analytics.write_key = "<WRITE_KEY>"
+analytics.host = "<INGEST_URL>"   # posts to <INGEST_URL>/v1/batch
+analytics.gzip = True             # recommended; reduces bandwidth and egress
+
+analytics.identify("user-42", {"plan": "pro"})
+analytics.track("user-42", "Order Completed", {"amount": 49.99, "currency": "USD"})
+analytics.flush()
+```
+
+### PostHog — React Native (`posthog-react-native` 4.x)
+
+```ts
+import PostHog from "posthog-react-native";
+
+export const posthog = new PostHog("<WRITE_KEY>", {
+  host: "<INGEST_URL>",           // posts to <INGEST_URL>/batch/
+  enableSessionReplay: false,     // Hapsu discards $snapshot payloads
+});
+```
+
+- Hapsu answers startup remote config (`GET /array/:token/config`) with `hasFeatureFlags: false`, `sessionRecording: false`, `surveys: false`, and `supportedCompression: ["gzip", "gzip-js"]` so the SDK uses gzip compression and skips unnecessary feature-flag / replay polling.
+
+### PostHog — Python (`posthog` 7.x V0)
+
+```python
+from posthog import Posthog
+
+posthog = Posthog(
+    "<WRITE_KEY>",
+    host="<INGEST_URL>",          # posts to <INGEST_URL>/batch/
+    gzip=True,
+    feature_flags_request_timeout_seconds=1,
+)
+
+posthog.identify("user-42", properties={"plan": "pro"})
+posthog.capture("user-42", "order_completed", properties={"amount": 49.99, "currency": "USD"})
+posthog.flush()
+```
+
+### Quick verification with `curl`
+
+```bash
+# Segment single-event endpoint (HTTP Basic Auth: write key as username, empty password)
+curl -i -u "<WRITE_KEY>:" \
+  -H "content-type: application/json" \
+  "<INGEST_URL>/v1/track" \
+  -d '{"event":"Smoke Check","userId":"user-1","properties":{"source":"curl"}}'
+
+# PostHog capture endpoint (api_key in body)
+curl -i -H "content-type: application/json" \
+  "<INGEST_URL>/capture/" \
+  -d '{"api_key":"<WRITE_KEY>","event":"smoke_check","distinct_id":"user-1","properties":{"source":"curl"}}'
+```
+
+Events become queryable in Basin SQL / MCP after about **2 minutes** (60-second Pipelines roll interval + commit propagation).
+
+---
+
+## 3. Write Keys & Multi-Project Routing
+
+`hapsu-ingest` authenticates ingestion requests using the `INGEST_WRITE_KEYS` Worker secret, a JSON object mapping each write key to a `project_id`:
+
+```json
+{
+  "wk_live_mobile_...": "app-prod",
+  "wk_live_backend_...": "app-prod",
+  "wk_staging_...": "app-staging"
+}
+```
+
+- **Segment** accepts the write key via HTTP Basic Auth (`Authorization: Basic base64("<key>:")`) or in the JSON body (`writeKey`).
+- **PostHog** accepts the write key in the JSON body (`api_key`).
+- Multiple keys can map to the same `project_id` (for example, separate keys for mobile vs backend, or during zero-downtime key rotation).
+- **Rotate or add write keys:**
+
+  ```bash
+  wrangler secret put INGEST_WRITE_KEYS --name <instance>-ingest
+  # Paste the full updated JSON map (old + new keys during migration)
+  ```
+
+- Write keys in request bodies are stripped before normalization and are never logged. Request logs record only a non-secret 32-hex SHA-256 prefix (`key_id`).
+- **Reminder:** `project_id` is an organizational label, **not** a multi-tenant security boundary. See [Privacy, security & GDPR](./privacy-security-gdpr.md).
+
+---
+
+## 4. Supported HTTP Routes
+
+### Ingestion routes (authenticated, rate-limited, quota-enforced)
+
+| Protocol | Routes | Success response |
+|---|---|---|
+| Segment | `POST /v1/b`, `POST /v1/batch`, `POST /v1/track`, `POST /v1/identify`, `POST /v1/screen`, `POST /v1/page`, `POST /v1/group`, `POST /v1/alias` | `200 {"success": true}` |
+| PostHog | `POST /batch/`, `POST /batch`, `POST /i/v0/ai/batch/`, `POST /i/v0/ai/batch`, `POST /capture/`, `POST /capture` | `200 {"status": 1}` |
+
+### Auxiliary routes (fixed responses, no body read, no quota consumed)
+
+| Protocol | Routes | Fixed response |
+|---|---|---|
+| Segment | `GET /v1/projects/:writeKey/settings` | `200 {"integrations":{"Segment.io":{}}}` |
+| PostHog | `GET /array/:token/config` | `200` (`supportedCompression: ["gzip","gzip-js"]`, flags/replay/surveys disabled) |
+| PostHog | `POST /flags/`, `POST /flags`, `POST /decide/`, `POST /decide` | `200` (empty flags, replay/surveys disabled) |
+| PostHog | `GET /flags/definitions`, `GET /api/feature_flag/local_evaluation`, `GET /api/surveys/`, `GET /api/projects/:projectId/feature_flags/:key/remote_config` | `200` (empty definitions / empty surveys / `null`) |
+| Health | `GET /healthz` | `200 {"ok":true,"service":"hapsu-ingest"}` |
+
+Unknown paths and methods return `404 {"error":"not_found"}` without reading the request body.
+
+---
+
+## 5. Normalization & Mapping Highlights
+
+Both protocols land in the exact same `events` and `identity_edges` tables. Key rules to keep in mind when instrumenting your apps:
+
+| Behavior | Segment | PostHog |
+|---|---|---|
+| **Event categories (`event_kind` / `event_name`)** | `track` keeps original `event`; `screen` → `$screen`, `page` → `$pageview`, `identify` → `$identify`, `group` → `$groupidentify`, `alias` → `$create_alias`. | General events → `track`; `$screen`, `$pageview`, `$identify`, `$groupidentify`, `$create_alias` map to matching `event_kind`. |
+| **Screen / page name (`view_name`)** | `screen` / `page` `name` field. | `$screen` `properties.$screen_name`. On non-`$screen` events, `$screen_name` moves to `context.current_view_name`. |
+| **Actor identity (`distinct_id`)** | `userId` if present (`distinct_id_kind='user'`), else `anonymousId` (`'anonymous'`). | Top-level `distinct_id` (fallback `properties.distinct_id`; mismatch quarantines the event). `$identify` sets `user_id=distinct_id`, `anonymous_id=$anon_distinct_id`. |
+| **Identity edges (`identity_edges`)** | Written on `identify` (`edge_type='identify'`) and on server SDK non-identify events carrying both `userId` & `anonymousId` (`edge_type='observed'`, isolate LRU-deduplicated). | Written on `$identify` when `$anon_distinct_id` is present (`edge_type='identify'`). |
+| **User traits (`traits`)** | `identify` / `group` `traits`. Repeated `context.traits` attached by RN SDKs are **dropped by default**. | `properties.$set` is moved into `traits` (not duplicated in `properties`). `$set_once` and `$unset` remain in `properties`. |
+| **Device/OS/App metadata (`context`)** | Kept in Segment's native `context` structure + `geo` (client SDKs only). | Allowlisted `$` keys (`$os*`, `$app_*`, `$device_*`, `$locale`, `$timezone`, `$screen_*`, `$lib*`) are **moved** out of `properties` into `context` under Segment paths (e.g. `$os_name` → `context.os.name`, `$device_model` → `context.device.model`). |
+| **Dropped payloads** | `_metadata`, per-event `integrations`, repeated `context.traits`, body `writeKey`. | `$snapshot` (session replay), body `api_key`. |
+| **Server vs client Geo** | `request.cf` (`country_code`, `context.geo.*`) is enriched **only for client SDKs**, never Python/server SDKs (prevents datacenter country pollution). | Same. |
+| **Clock invariant (`occurred_at`)** | Always UTC and bounded to `[received_at - 30 days, received_at + 5 minutes]`. Out-of-bounds timestamps reset to `received_at` (`time_basis` records `reset_future` / `reset_past` / `invalid`). | Same. Legacy `offset` (ms) is converted as `sent_at - offset` when `timestamp` is absent; `$ignore_sent_at=true` skips drift correction. |
+| **IDs & string hygiene** | Numeric IDs are stringified losslessly; non-safe integers, objects/arrays, blank IDs, or `distinct_id` > 200 chars are **quarantined** (never truncated). Invalid UTF-8 / lone surrogates / NUL bytes become `U+FFFD`. | Same. |
+
+---
+
+## 6. Payload Limits & Error Response Policy
+
+### Input & serialization limits
+
+| Limit | Default | Configurable var | Exceeded behavior |
+|---|---|---|---|
+| Wire body size (before decompression) | `5,000,000` B (5 MB) | `MAX_WIRE_BYTES` | `413 wire_too_large` |
+| Decompressed body size (streaming gzip guard) | `5,000,000` B (5 MB, hard ceiling) | `MAX_BODY_BYTES` | `413 body_too_large` |
+| Events per batch | `1,000` | `MAX_BATCH_EVENTS` | `413 too_many_events` |
+| Total serialized output bytes per request | `10,485,760` B (10 MiB) | `MAX_OUTPUT_BYTES` | `413 output_too_large` |
+| Single serialized Iceberg row | `1,000,000` B (1 MB) | fixed | Event quarantined (`200` batch response) |
+| Single JSON column (`properties` / `traits` / `context`) | `262,144` B (256 KiB), depth `32` | fixed | Event quarantined (`200` batch response) |
+
+> **Per-event quarantine:** If one event in a batch fails validation (missing/overlong `distinct_id`, invalid JSON depth/size, schema mismatch), Hapsu quarantines **only that event**, emits a sampled `ingest.quarantine_sample` log, and still returns **HTTP `200`** so valid events in the same batch are delivered and bad events do not trigger infinite retry loops.
+
+### HTTP error responses & measured SDK retry behavior
+
+All error responses return a stable JSON code `{"error":"<code>"}` with no echoed request content.
+
+| HTTP | Error code(s) | Cause | Segment RN `2.24.2` (Android) | Segment Python `2.4.0` | PostHog RN `4.87.3` (Android) | PostHog Python `7.91.4` |
+|---|---|---|---|---|---|---|
+| `400` | `malformed_body`, `bad_gzip`, `read_failed` | Invalid JSON, missing batch array, corrupt gzip | Dropped on 1st attempt | Dropped | Dropped on 1st attempt | Dropped |
+| `401` | `missing_write_key`, `unknown_write_key` | Missing or revoked/unknown key | Dropped on 1st attempt (0 retries over 608 s) | Dropped | Dropped on 1st attempt | Dropped |
+| `413` | `body_too_large`, `wire_too_large`, `output_too_large`, `too_many_events` | Request exceeds size or batch count limit | Dropped on 1st attempt | Dropped | Halves batch (`8→4→2→1`), drops single oversize event | Dropped |
+| `415` | `unsupported_encoding` | Unsupported `Content-Encoding` / `compression` | Dropped (SDK source) | Dropped | Dropped (SDK source) | Dropped |
+| `429` | `rate_limited`, `byte_limited` | Per-IP or per-key rate limit (`Retry-After: 10`) | Retried across restarts (~30 s / ~60 s); 0 duplicates | Re-queued up to 30 min (`Retry-After` capped 300 s) | 3 retries ~3 s apart (ignores `Retry-After`), then dropped | 3 retries w/ backoff (`Retry-After` as min), then dropped |
+| `429` | `quota_exceeded` | Write key exceeded UTC daily or hourly byte budget (`Retry-After` ≤ 60 s) | Retried up to SDK default cap (100 retries / 12 h) | Re-queued up to 30 min | 3 retries ~3 s apart, then dropped | 3 retries w/ backoff, then dropped |
+| `503` | `send_failed`, `quota_unavailable`, `config_error` | Pipelines transient failure, DO outage past fail-open allowance, missing secret | Retried across restarts; 0 duplicates | Retried (exp. backoff, 10 retries / 12 h) | 3 retries ~3 s apart, then dropped | 3 retries w/ backoff, then dropped |
+| `500` | `internal_error` | Unexpected Worker exception | Retried per SDK policy | Retried per SDK policy | Retried per SDK policy | Retried per SDK policy |
+
+<!-- TODO(G2): confirm iOS error retry scenarios (7 remaining recordings in I8: err-400..err-503) and finalize the 401 and persistent 429 Retry-After policy at gate G2 -->
+
+> **Draft note (`TODO(G2)`):** Android (13/13 scenarios) and both Python SDKs are contract-verified above. The remaining 7 iOS error-retry scenarios (`err-400`–`err-503`) will be recorded before gate G2 to freeze the `401` and `429 quota_exceeded` (`Retry-After` ≤ 60 s) policies.

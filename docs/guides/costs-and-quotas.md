@@ -1,0 +1,138 @@
+# Costs, Spend Bounds & Scaling
+
+> **Pre-v0 Draft.** The monthly cost simulation below will be reconciled against a 1-week live Cloudflare billing run in PoC 5 (`TODO(G2)`). Spend-bound formulas and defaults reflect the current implementation.
+
+Hapsu runs on Cloudflare's pay-as-you-go serverless primitives with minimal idle cost, **but Cloudflare does not provide an account-wide hard spending cap**. This guide explains what drives your monthly bill, the exact spend-bound formulas built into Hapsu to prevent denial-of-wallet attacks, and when to scale beyond v0.
+
+**Related guides:** [Getting started](./getting-started.md) · [SDK integration](./sdks.md) · [Agent SQL guide](./sql-guide.md) · [Privacy, security & GDPR](./privacy-security-gdpr.md)
+
+---
+
+## 1. Monthly Cost Estimate (Pay-as-You-Go)
+
+*Simulation assumptions: 0.8–3 KB uncompressed JSON per event (Segment ~1 KB; PostHog RN with `$` keys 2–3 KB), average 3–20 events/request, ~7× Parquet compression, 365-day retention (steady state at 6 months). `WriteKeyQuota` DO (8 MB chunk reservations) and weekly TTL add ~$0.*
+
+| Component | 10M events / mo | 50M events / mo | 100M events / mo | Unit pricing & sensitivity |
+|---|---|---|---|---|
+| Workers Paid plan | `$5.00` | `$5.00` | `$5.00` | Includes 10M requests/mo |
+| Workers extra requests | `$0` | `$0 – $2` | `$0 – $7` | `$0` if batch size ≥ 10; sensitive to small batches and SDK side calls (`/flags`, `/settings`) |
+| Basin Pipelines (2 sets) | **`$0`** | `$0 – $6` | **`$5 – $25`** | Streams free; **50 GB/mo free**, then **`$0.06 / uncompressed GB`** for Iceberg sink. **Largest cost driver.** |
+| R2 storage (incl. `1d` snapshots) | `~$0.20` | `~$0.80` | `$1.50 – $2.00` | `$0.015 / GB-mo`, 10 GB free, **$0 egress** |
+| Basin Catalog operations | `~$0` | `~$0.30+` | TBD (PoC 5) | 1M ops/mo free, then `$9 / 1M ops` |
+| Basin SQL queries (w/ metadata cache) | `~$0.50` | `$1 – $4` | `$2.50 – $10+` | `$0.0025 / GB scanned` (10 GB free, 10 MB min). Proportional to agent query volume. |
+| Weekly TTL (`hapsu-cleanup`) | `~$0` | `~$0` | `~$0` | ~10 s metadata-only drop (`basic` container) |
+| Weekly GDPR delete (`hapsu-cleanup`) | `~$0` | Low | Request-dependent | Uses CF Containers free allowance (25 GiB-hr & 375 vCPU-min/mo). Deleting a 365-day user at 100M/mo can rewrite 90–280 GB (`standard-1` container). |
+| **Estimated total** | **`~$6 / mo`** | **`~$7 – $18 / mo`** | **`~$15 – $44 / mo`** | *No platform spending cap; large GDPR rewrites billed separately.* |
+
+<!-- TODO(G2): replace simulated ranges with PoC 5 measured bytes/event, batch sizes, auxiliary call rates, and 1-week live Cloudflare invoice reconciliation -->
+<!-- TODO(G1): add PoC 3 365-day GDPR rewrite volume, duration, and container cost measurement -->
+
+---
+
+## 2. Ingest Spend Bound: Per-Write-Key Byte Quota (`WriteKeyQuota` DO)
+
+Because mobile apps embed public write keys, a leaked key can flood `hapsu-ingest`. Basin Pipelines bills per **uncompressed GB** written to sinks (`$0.06/GB`), so bounding spend requires counting **output bytes**, not just request counts.
+
+### Why Workers Rate Limiting alone is not a spend bound
+
+`hapsu-ingest` includes three Cloudflare Workers Rate Limiting bindings (`IP_RATE_LIMITER`: 500 req/10 s, `KEY_RATE_LIMITER`: 3,000 req/10 s, `KEY_BYTES_LIMITER`: 50,000 KB/10 s = 5 MB/s). Cloudflare's Rate Limiting API is **per-colo and eventually consistent**:
+
+- A key hit from `N` Cloudflare locations gets `N×` each allowance.
+- Even from a single client in one location, live testing measured **10–14× overshoot** under sustained load (letting ~61 MB/s ≈ $315/day through a 5 MB/s limit).
+
+Workers Rate Limiting therefore acts only as a **front-line flood damper** to protect the Worker. The actual spending cap is the **SQLite-backed Durable Object (`WriteKeyQuota`)** — one object per hashed write key.
+
+### Exact spend-bound formulas
+
+`WriteKeyQuota` counts **UTF-8 JSON output bytes** of validated `events` and `identity_edges` rows delivered to Pipelines across two fixed UTC windows:
+
+```text
+Worst-case daily Pipelines sink spend per key (USD):
+  daily_spend_usd  = (QUOTA_DAILY_BYTES / 1,000,000,000) × $0.06
+
+Worst-case monthly Pipelines sink spend per key (30 days):
+  monthly_spend_usd = daily_spend_usd × 30
+
+Minimum hours of sustained abuse to exhaust the daily budget:
+  min_hours_to_cap = QUOTA_DAILY_BYTES / QUOTA_HOURLY_BYTES
+
+Maximum burst across a UTC hour boundary (fixed windows):
+  boundary_burst   = 2 × QUOTA_HOURLY_BYTES
+```
+
+#### Default budgets (per write key)
+
+| Parameter | Default | Var name | Worst-case impact |
+|---|---|---|---|
+| Daily budget (UTC day) | **`100 GB`** (`100,000,000,000` B) | `QUOTA_DAILY_BYTES` | **`$6.00 / day`** (~`$180 / month`) per key at `$0.06/GB` |
+| Hourly budget (UTC hour) | **`12 GB`** (`12,000,000,000` B) | `QUOTA_HOURLY_BYTES` | Takes ≥ **8.3 hours** of sustained abuse to hit daily cap; ≤ 24 GB across an hour boundary |
+| Isolate reservation chunk | **`8 MB`** (`8,000,000` B) | `QUOTA_CHUNK_BYTES` | Worker isolates reserve 8 MB at a time and deduct locally (~1,600 5 KB requests per DO RPC; ~3,750 DO calls/day at 30 GB/day) |
+
+#### Over-budget & DO outage behavior
+
+- **Over budget:** `hapsu-ingest` rejects requests with **HTTP `429`** (`{"error":"quota_exceeded"}`) and `Retry-After` set to seconds until the exhausted UTC hour/day resets, capped at **60 seconds**. <!-- TODO(G2): confirm 60 s Retry-After cap after iOS I8 recordings -->
+- **DO unreachable (bounded fail-open):** If `WriteKeyQuota` is temporarily unreachable, an isolate allows at most **`1 × QUOTA_CHUNK_BYTES` (8 MB) per UTC hour** **only for keys that previously completed a normal reservation in that isolate**, then returns **`503 quota_unavailable`** so SDKs retry.
+  ```text
+  Fail-open worst-case allowance during a DO outage:
+    fail_open_bytes ≤ active_isolates_with_key × QUOTA_CHUNK_BYTES  (per UTC hour)
+  ```
+- **Missing DO binding (fail closed):** If `WRITE_KEY_QUOTA` is missing from deployment bindings, `hapsu-ingest` refuses all ingestion with **`503 config_error`** rather than serving unbounded.
+
+### How to tune write-key budgets
+
+**At provisioning time:**
+
+```bash
+# Example: cap each key at 20 GB/day (~$1.20/day worst case) and 3 GB/hour
+hapsu cf init --label prod --quota-daily 20GB --quota-hourly 3GB
+```
+
+**Deployment-wide after init:** Update `QUOTA_DAILY_BYTES`, `QUOTA_HOURLY_BYTES`, or `QUOTA_CHUNK_BYTES` (integer bytes) on `<instance>-ingest` in the Cloudflare Dashboard or via Wrangler (`cf upgrade` preserves your custom values).
+
+**Per-key override (without redeploying):** Each key's `WriteKeyQuota` Durable Object has a SQLite `budget` table editable in Cloudflare Dashboard's Durable Object Data Studio to set a tighter or higher cap for an individual write key.
+
+<!-- TODO(G2): add PoC 5 leaked-key attack simulation verification results -->
+
+---
+
+## 3. Query Spend Bound (`MAX_SCAN_BYTES` & Metadata Cache)
+
+Basin SQL bills `$0.0025` per GB actually read from R2 Parquet files (10 MB minimum per query).
+
+### Per-query `EXPLAIN` ceiling
+
+Before executing any `run_sql` query, `hapsu-mcp` runs free `EXPLAIN FORMAT JSON` and sums the file sizes remaining after `__ingest_ts` partition pruning across **every table scan** (remembering that each reference to a CTE is its own scan):
+
+```text
+Worst-case cost of one accepted query (USD):
+  max_query_usd = (MAX_SCAN_BYTES / 1,000,000,000) × $0.0025
+```
+
+- **Default `MAX_SCAN_BYTES`:** `200,000,000,000` (200 GB → **`$0.50` worst case** per query).
+- **Why 200 GB:** Calibrated from PoC 1 at 600M rows over 6 months (~90 GB of Parquet files per full-range `events` scan). `EXPLAIN` reports the full post-pruning file sizes regardless of column selection, so it is an upper bound (2.3× to 1,228× larger than real `bytes_scanned`). At 200 GB:
+  - **Passes:** 6-month single-scan revenue query (90 GB est / 39 GB read / `$0.10`), 30-day timelines (17.7 GB est), and the recommended two-scan 6-month funnel (181 GB est / 47.5 GB read / `$0.12`).
+  - **Refuses:** 3+ full-range scans (e.g. a 3-reference CTE funnel at 271+ GB est).
+- **Fail closed:** If `EXPLAIN` omits scan sizes or accounts for fewer scans than the static SQL guard counted, `hapsu-mcp` refuses the query (`scan_estimate_unavailable`).
+- **Important caveat:** `MAX_SCAN_BYTES` caps **one query at a time** — v0 has no cumulative daily per-agent query budget. Every response logs and returns `query.estimated_bytes` and actual `query.bytes_scanned` so you can monitor spend.
+- **Metadata cache:** Attach a custom domain to `<instance>-mcp` so `get_status`, `list_events`, `list_property_keys`, and `resolve_identity` hit the Workers Cache API (5–15 min TTL) instead of re-querying Basin SQL on every agent turn.
+
+---
+
+## 4. When to Scale Beyond v0 (Zero Ingest Changes)
+
+Lean Basin (v0) comfortably serves **millions to tens of millions of events per month** with zero stateful servers or daily maintenance jobs. Because data lives in standard Iceberg on R2, you have two clean escape hatches whenever you outgrow v0:
+
+### Scale-up triggers for a v1+ curated/sorted module
+
+If live measurements cross any of these thresholds:
+
+1. **7-day user timeline p95 > 30 seconds** (unsorted files become too slow to scan).
+2. **Measured SDK duplicate rate > 1%** and exact event counts without `COUNT(DISTINCT)` become mandatory.
+3. **Monthly Basin SQL scan bill > $20** (sorting or promoting additional hot columns pays for itself).
+4. **Basin SQL `HTTP 422` (`40015`) budget rejections** on required multi-month JSON funnels.
+
+When triggered, you can treat the existing `events` table as `events_landing` and add a separate daily sorting/deduplication job writing to a curated table — **with zero changes to `hapsu-ingest` or mobile/server SDKs**.
+
+### Data portability (no vendor lock-in)
+
+Your events are stored as standard **Apache Iceberg v2 (Parquet)** in R2 with **$0 egress fees**. You can query the same tables directly from DuckDB, ClickHouse, Trino, or Spark at any time, or migrate the Parquet files out of Cloudflare with no egress charges.

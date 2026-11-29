@@ -1,0 +1,157 @@
+# Privacy, Security, Retention (TTL) & GDPR Deletion
+
+> **Pre-v0 Draft.** This guide documents the current privacy, security, TTL, and GDPR deletion behavior ahead of gates G1 and G2. Items marked **`TODO(G1)`** or **`TODO(G2)`** will be updated once PoC 3 (365-day scale + snapshot-expiration follow-up) completes.
+
+**Related guides:** [Getting started](./getting-started.md) · [SDK integration](./sdks.md) · [Agent SQL guide](./sql-guide.md) · [Costs & spend bounds](./costs-and-quotas.md)
+
+---
+
+## 1. IP Address & Geolocation Policy
+
+- **Client IP addresses are never stored.** `hapsu-ingest` reads `CF-Connecting-IP` solely in memory as the transient key for `IP_RATE_LIMITER`. IP addresses are never written to `events`, `identity_edges`, the `WriteKeyQuota` Durable Object, or Workers logs.
+- **Client-only Cloudflare geolocation (`request.cf`):** Hapsu extracts only `country` (stored in `country_code`, uppercase ISO 3166-1 alpha-2) and `region`/`city` (stored in `context.geo.*`). Coordinates (`latitude`/`longitude`) are never read.
+  - Special Cloudflare country codes `T1` (Tor) and `XX` (unknown) are normalized to `NULL`.
+  - Geo enrichment is applied **only to client SDK traffic** (determined from Segment `context.library` / PostHog `$lib`). Python and other server SDK requests always leave `country_code` as `NULL` so server events are not misattributed to a cloud datacenter's country.
+
+---
+
+## 2. PII & Payload Hygiene Policy
+
+Hapsu minimizes incidental PII collection and exposure across ingestion, logging, and MCP schema inspection:
+
+| Layer | Built-in hygiene |
+|---|---|
+| **No raw payload storage** | There is no `raw` JSON column in `events`, preventing unparsed PII duplication and avoiding 2× Pipelines sink costs. |
+| **Segment RN `context.traits` dropped by default** | Segment React Native SDKs attach cached user `traits` onto every subsequent `track`/`screen` event under `context.traits`. Hapsu drops `context.traits` by default so profile PII (email, name, phone) is stored only on explicit `identify`/`group` calls in the `traits` column. |
+| **PostHog `$snapshot` discarded** | Session replay events (`$snapshot`) are dropped immediately at ingestion and never written to R2. |
+| **Credential stripping** | Body `writeKey` / `api_key` fields are stripped before normalization. Logs record only a non-secret 32-hex SHA-256 prefix (`key_id`). |
+| **Quarantine logs contain no user data** | `ingest.quarantine_sample` logs record only `(stage, stream, reason)`, schema column/issue codes, counts, `project_id`, and `key_id` — never event payloads, event names, user IDs, write keys, or IPs. |
+| **MCP `list_property_keys` PII redaction** | When sampling rows to infer JSON schemas for agents, `list_property_keys` reports types, getters, and fill rates while over-redacting example values: (1) sensitive key names (`email`, `phone`, `address`, `ip`, `password`, `token`, `id`, `user`, `device`, `name`, etc. — excluding non-personal context paths like `device.model`, `os.name`, `app.name`, `library.name`) emit no examples (`examples_redacted: "key"`); (2) all string examples in `traits` become `"<redacted:traits>"`; (3) values matching email, JWT, UUID, IPv4/IPv6, phone/card/account numbers (9+ digits), or 24+ char opaque tokens become `"<redacted:<kind>>"`; URLs strip query strings and fragments. |
+
+> **Application responsibility:** Do not place secrets, passwords, or regulated identifiers you cannot retain into `properties`, `traits`, or `distinct_id`.
+
+---
+
+## 3. Security Architecture & Isolation Boundaries
+
+Hapsu isolates its three Workers by role, hostname, and credential scope:
+
+| Worker | Network exposure | Credentials held | Access control |
+|---|---|---|---|
+| `<instance>-ingest` | Public HTTPS | `INGEST_WRITE_KEYS` only (**zero Cloudflare API tokens**) | Per-key authentication (`401`), `WriteKeyQuota` DO spend bound, Rate Limiting, streaming gzip & size caps |
+| `<instance>-mcp` | Private / restricted HTTPS (separate host) | `BASIN_SQL_TOKEN` (read-only Basin SQL + Catalog), `MCP_AUTH_TOKENS` | Bearer tokens (≥ 32 chars, fail-closed) and/or Cloudflare Access (`ACCESS_AUD` via runtime `ctx.access.aud`); read-only SQL static guard + `EXPLAIN` ceiling |
+| `<instance>-cleanup` | **No public URL** (`workers_dev: false`, `preview_urls: false`) | `HAPSU_CATALOG_TOKEN` (R2 Admin Read & Write Secret) | Triggered only by the weekly Workflow schedule (`37 18 * * SUN`) or authenticated `wrangler workflows trigger` |
+
+### Multi-project is NOT a security boundary
+
+`project_id` separates apps (e.g. `app-prod`, `app-staging`) for querying convenience and scopes GDPR deletions, **not** for multi-tenant security isolation:
+
+- Any client authenticated to `hapsu-mcp` can query every `project_id` stored in that instance's Iceberg tables (`DEFAULT_PROJECT_ID` only sets a default for convenience tools).
+- If you require hard tenant isolation (different customers or teams that must not see each other's events), deploy **separate Hapsu instances** with separate buckets, tokens, and Workers.
+
+---
+
+## 4. Data Retention (365-Day TTL)
+
+- **Default retention:** **365 days** (`HAPSU_TTL_RETENTION_DAYS`), applied to both `events` and `identity_edges` based on `day(__ingest_ts)`.
+- **Schedule:** `TtlWorkflow` runs every **Sunday at 18:37 UTC** (`37 18 * * SUN`) inside a `basic` Cloudflare Container (1/4 vCPU, 1 GiB RAM).
+- **Metadata-only drop:** Partitions strictly older than `as_of - 365 days` (always closed partitions) are removed via Iceberg metadata-only deletes — zero Parquet files are rewritten (~10 s runtime, ~$0 cost). The job refuses to commit if PyIceberg indicates a file rewrite would be required.
+- **Chained GDPR execution:** Once `TtlWorkflow` completes, it triggers `GdprWorkflow` as its final step so TTL and GDPR never compete to commit against the same tables.
+
+---
+
+## 5. GDPR User Deletion Runbook
+
+Because Iceberg tables in Lean Basin are unsorted, deleting one active user across 365 days can touch many partitions. Hapsu therefore batches GDPR deletion requests in an R2 queue and executes them **once per week** in a single copy-on-write (CoW) pass.
+
+### Step 1: Stop ingesting events for the user in your app
+
+Hapsu's collector is stateless and maintains no per-user blocklist. **Your application must stop sending events for the deleted `user_id` before or at the same time you queue deletion.** Events sent after deletion are ingested normally.
+
+### Step 2: Queue the deletion request
+
+```bash
+export CLOUDFLARE_API_TOKEN="<token-with-r2-read-write>"
+# Or use R2 S3 keys directly:
+# export HAPSU_R2_ACCESS_KEY_ID="..."
+# export HAPSU_R2_SECRET_ACCESS_KEY="..."
+
+export CLOUDFLARE_ACCOUNT_ID="<account-id>"
+export HAPSU_BUCKET="<instance>"
+
+# Preview without writing
+hapsu queue-delete-user "user-42" --project app-prod --dry-run
+
+# Queue interactively (asks you to re-type the user ID)
+hapsu queue-delete-user "user-42" --project app-prod
+
+# Non-interactive (scripts / automation)
+hapsu queue-delete-user "user-42" --project app-prod --yes
+
+# If a user ID starts with "-", put "--" before it
+hapsu queue-delete-user -- "-legacy-id-9" --project app-prod --yes
+```
+
+> **Exact ID matching:** Pass `<user-id>` **exactly** as stored in `events.user_id` / `distinct_id` and `identity_edges.to_id` (case, leading zeros, and punctuation matter; max 200 chars, no surrounding whitespace).
+
+### Inspecting and cancelling queued requests
+
+```bash
+# List pending requests and any currently running batch
+hapsu queue-delete-user --list
+hapsu queue-delete-user --list --project app-prod --json
+
+# Cancel a pending request (only possible before the weekly job claims it)
+hapsu queue-delete-user --cancel req_01J...
+```
+
+Requests are stored in `r2://<bucket>/hapsu-cleanup/gdpr/queue.json` using strongly consistent R2 conditional PUTs (`If-None-Match: *` / strong `If-Match` ETag) so concurrent CLI invocations and the cleanup job never overwrite each other.
+
+### Step 3: How the weekly GDPR batch runs
+
+`GdprWorkflow` runs inside a `standard-1` Cloudflare Container (1/2 vCPU, 4 GiB RAM) with `concurrency: { limit: 1 }` and an R2 compare-and-swap lease (`hapsu-cleanup/gdpr/lease.json`, 900 s TTL, renewed every 300 s) so no two runs can overlap:
+
+1. **`plan`:** Claims pending requests from `queue.json` into `index.json` and `batches/<batch_id>/state.json`, resolving all linked anonymous IDs from every partition of `identity_edges`.
+2. **`pause`:** Saves each table's current compaction config, temporarily disables Basin Catalog auto-compaction on `events` and `identity_edges`, and waits for any in-flight compaction to finish (prevents compaction races or row resurrection).
+3. **`rewrite` (durable step per closed partition):** Reads each closed partition and writes filtered replacement Parquet files under `<table location>/data/hapsu-gdpr-<batch>/<day>/g<gen>-NNNNN.parquet`. If a container is evicted mid-run, Workflows resumes from the unfinished partition step.
+4. **`commit` (two-phase atomic overwrite):** Refreshes the table snapshot, verifies every rewritten partition still holds the exact files that were read, and commits one atomic Iceberg `overwrite` snapshot — **`events` first, then `identity_edges`** (so identity links justifying deletion outlive the `events` rewrite). Because concurrency checks are scoped to closed partitions, ongoing Basin Pipelines appends to today's partition do not conflict. On failure, unreferenced replacement files are deleted immediately.
+5. **`finalize`:** Removes claimed requests from `queue.json`, scrubs user and anonymous IDs from `state.json`, restores each table's saved compaction setting (also self-healed on the next `plan` if a run crashed), and writes an identifier-free `batches/<batch_id>/report.json`.
+
+### Which rows are deleted (and shared-device protection)
+
+For each queued `(project_id = P, user_id = U)`:
+
+- **`events`:** Deletes rows where:
+  ```sql
+  project_id = P AND (
+    distinct_id = U
+    OR user_id = U
+    OR (distinct_id IN sole(P, U) AND user_id IS NULL)
+  )
+  ```
+  Including `user_id IS NULL` for solely owned anonymous IDs ensures PostHog events captured after identification (which frequently omit `user_id`) are completely removed.
+- **Shared devices (conflict tombstones):** If an anonymous ID is linked to multiple accounts (e.g. two people shared a device without logging out), its `user_id IS NULL` events are **not** deleted so the other user's data stays intact.
+  - When erasing the **first** attributing owner of a shared anonymous ID, Hapsu rewrites that owner's `identity_edges` row (`to_id` and `event_id`) to a random tombstone `hapsu:erased:<16 hex>` instead of deleting it.
+  - Standard MCP queries (`first_edge` CTE) rank tombstones first on equal `received_at` and filter them out only **after** `rn = 1`, leaving the shared anonymous ID unattributed rather than transferring it to a later user.
+  - Later owners' edges are deleted normally.
+
+### Physical erasure timeline & carry-over
+
+| Stage | Timing | Details |
+|---|---|---|
+| **Closed-partition cutoff** | Partitions ended **≥ 48 hours** before `plan` | Only closed partitions are rewritten to avoid racing live Pipelines writes. |
+| **Physical R2 file removal** | **~1 day** after commit (~3 days from cutoff) | Basin Catalog snapshot expiration is configured to **`1d`** (platform minimum), which expires old snapshots and removes unreferenced Parquet files from R2. |
+| **Recent (< 48 h) rows (`carry_over`)** | Next weekly run (~7 days later) | Matching rows in open partitions are automatically recorded as `deferred` / `carry_over` and rewritten once those partitions close, well inside the 30-day GDPR window. A user is carried over at most once; rows arriving later are logged as `reingested_after_deletion`. |
+| **Queue / state identifier scrubbing** | At `finalize` (≤ 2 weekly runs if carried over) | `state.json` is overwritten to scrub user and anonymous IDs while retaining `request_id`, counts, and tombstones. `index.json` and `report.json` never store user IDs. |
+
+<!-- TODO(G1): add PoC 3 365-day scale GDPR duration, rewrite GB, and peak memory benchmark -->
+<!-- TODO(G2): confirm PoC 3 follow-up check A (physical R2 file disappearance after 1d snapshot expiry & zero resurrection) and check B (rewriting Pipelines-authored partitions) -->
+
+### Manual trigger (advanced)
+
+Operators can run TTL or GDPR outside the Sunday 18:37 UTC schedule via Wrangler (authenticated with your Cloudflare login):
+
+```bash
+wrangler workflows trigger <instance>-cleanup-ttl '{}'
+wrangler workflows trigger <instance>-cleanup-gdpr '{}'
+```
