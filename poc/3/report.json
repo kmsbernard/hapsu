@@ -1,6 +1,6 @@
 {
   "poc": 3,
-  "generated_at": "2026-11-29T15:51:46+00:00",
+  "generated_at": "2026-11-29T19:05:33+00:00",
   "verdict": "PENDING",
   "verdict_meaning": "당일 본 실행(setup·run)의 남은 단계를 실행하면 G1 판정 가능",
   "execution_notes": [
@@ -154,6 +154,68 @@
       "at": "2026-11-29T15:51:46+00:00",
       "kind": "controlled_stop_backstop",
       "detail": "At 2026-11-29 15:48:02 UTC the harness invoked the product lease-aware restore-compaction after the controlled rewrite interruption; it returned restored in 7.51 s. Therefore compaction_backstop_used=true. Subsequent normal abort returned aborted in 14.44 s, removed events=0/identity_edges=0 orphan files, and confirmed both compactions enabled and lease released. This is recorded as harness-assisted recovery, not autonomous job-only recovery."
+    },
+    {
+      "at": "2026-11-29T19:05:33+00:00",
+      "kind": "check_at_0400_product_blocker",
+      "execution_status": "BLOCKED_PRODUCT_DEFECT",
+      "product_commit": "c9f269a",
+      "harness_commit": "addb4d0",
+      "detail": "2026-11-30 04:00 KST 점검: 정상 대기가 아닌 중단. 로컬 watcher date_start의 UTC Z 누락으로 03:50 KST HTTP 400 종료; Z 추가만 수정했고 실제 GET은 성공했다. 별도로 예약 TTL은 자식 GDPR 시작 실패로 03:53:07 KST errored. 제품 결함 중단 규칙에 따라 인스턴스와 기존 STOPPED/exit/PID/log를 보존하며 재개하지 않았다.",
+      "remote_error": "(instance.invalid_id) Instance has invalid id",
+      "ttl_instance_id": "37 18 * * SUN-1795977420000",
+      "failed_step": "start gdpr-1",
+      "attempts_failed": 6,
+      "ttl_step_seconds": 16.928,
+      "ttl_job_success": true,
+      "gdpr_instances": 0,
+      "root_cause": "제품 startGdprStep의 gdpr-${ttlInstanceId}.slice(0,100)가 Cron ID의 공백과 별표를 유지한다. 실제 invalid_id 오류 및 공식 사용자 생성 ID 규칙과 일치한다. 동일 형식의 Cron에서는 주간 GDPR 시작이 반복 실패할 가능성이 있다(한 번의 실측에서 추론).",
+      "product_source": "apps/cleanup/src/gdpr-workflow.ts:706",
+      "official_references": [
+        "https://developers.cloudflare.com/workers/wrangler/commands/workflows/",
+        "https://developers.cloudflare.com/workflows/examples/trigger-from-webhook/",
+        "https://developers.cloudflare.com/api/typescript/resources/workflows/subresources/instances/subresources/events/methods/create/"
+      ],
+      "batch": {
+        "phase": "aborted",
+        "open": true,
+        "pending_units": 122,
+        "committed_tables": [],
+        "quarantined_tables": [],
+        "finalized": false
+      },
+      "lease": "released",
+      "compaction": {
+        "events": "enabled",
+        "identity_edges": "enabled"
+      },
+      "queue_requests": 0,
+      "inventory": {
+        "missing_days_per_table": 35,
+        "missing_range": [
+          "2025-10-25",
+          "2025-11-28"
+        ],
+        "retained_loaded_days_per_table": 24,
+        "retained_metadata_row_count_drift_days": 0,
+        "loaded_days_checkpoint_unchanged": true
+      },
+      "evidence_limits": "행 수는 현재 스냅샷 파일 메타데이터 합계이며 전수 SQL 행 검증이 아니다. TTL step output은 API에서 truncated되어 전체 drop report는 확보되지 않았다. fixture 복원 승인 조건을 충족했다고 주장하지 않으며 체크포인트를 해제하거나 재적재하지 않았다. 큐 0은 r3 완료를 뜻하지 않는다. 새 비용 실측 없음; 추가 부하 없이 조회와 로컬 테스트만 수행했다.",
+      "validation": {
+        "pnpm_check": "PASS",
+        "poc3_selftest": "PASS",
+        "local_cron_resume_checks": "PASS",
+        "live_date_probe": "missing Z -> HTTP 400; Z -> success",
+        "independent_review": "Claude sonnet: critical issues none, fix and preserve decision supported"
+      },
+      "review_actions": "독립 리뷰 제안 반영: TTL 원격 응답 로컬 보존, 실제 35일 삭제와 stale checkpoint 구분, queue 0과 미완료 batch 구분, 기준 PENDING과 실행 BLOCKED 구분. 향후 제품 수정 시 child ID 매칭 및 truncated TTL output 처리도 재검토해야 한다.",
+      "restarted": false,
+      "r4_injection_pass_verified": false,
+      "remote_mutations": false,
+      "product_modified": false,
+      "teardown": false,
+      "g1_decision": false,
+      "next": "리드가 예약 GDPR ID 제품 결함을 처리하고 버전 고정 제약 아래 후속 방침을 정해야 한다. 이후 r3 정상 reconciliation/finalization, 완전한 TTL drop 증거와 두 테이블 audit, r4 injection PASS, 35일 복원/나머지 적재, run, A/B 순서가 남아 있다."
     }
   ],
   "prior_injection_attempts": [
@@ -1781,5 +1843,6 @@
     "traffic": null
   },
   "followup_b": null,
-  "teardown": null
+  "teardown": null,
+  "execution_status": "BLOCKED_PRODUCT_DEFECT"
 }
