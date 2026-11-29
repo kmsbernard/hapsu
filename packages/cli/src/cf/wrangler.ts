@@ -52,6 +52,8 @@ export function spawnWrangler(
       const env: Record<string, string> = {};
       for (const [k, v] of Object.entries(baseEnv)) if (v !== undefined) env[k] = v;
       // Never let a different credential in the caller's environment win.
+      // Workers Builds can otherwise redirect a deploy away from its explicit instance name.
+      delete env.WRANGLER_CI_OVERRIDE_NAME;
       delete env.CF_API_TOKEN;
       delete env.CLOUDFLARE_API_KEY;
       delete env.CLOUDFLARE_EMAIL;

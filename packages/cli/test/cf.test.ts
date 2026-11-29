@@ -4,7 +4,13 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { formatBytes, quotaObjectName } from "../src/cf/init.ts";
 import { parseJsonc } from "../src/cf/jsonc.ts";
-import { belongsTo, checkInstanceName, instanceNames, newInstanceName } from "../src/cf/naming.ts";
+import {
+  APPS,
+  belongsTo,
+  checkInstanceName,
+  instanceNames,
+  newInstanceName,
+} from "../src/cf/naming.ts";
 import { quotaBudgets, repoSource, workerConfig } from "../src/cf/source.ts";
 import { tail } from "../src/cf/wrangler.ts";
 import { parseSize } from "../src/commands/cf.ts";
@@ -155,6 +161,11 @@ describe("instance naming", () => {
     [["teardown", "--name", "events_stream", "--yes"]],
     [["teardown", "--name", "hapsu-staging", "--yes"]],
     [["init", "--name", "hapsu-ingest"]],
+    [["upgrade"]],
+    [["upgrade", "--name", "hapsu-ingest"]],
+    [["upgrade", "--name", NAME, "--only", "all"]],
+    [["upgrade", "--name", NAME, "--source", "npm"]],
+    [["upgrade", "--name", NAME, "--single-token"]],
     [["teardown", "--yes"]],
   ])("refuses %j before any request", async (argv) => {
     const fake = new FakeCloudflare();
@@ -984,5 +995,161 @@ describe("cf status", () => {
 describe("wrangler output", () => {
   it("tail keeps the explanatory last lines", () => {
     expect(tail("a\n\n🪵 Logs were written\nb\n─────\nc", 2)).toBe("b\nc");
+  });
+});
+
+describe("cf upgrade", () => {
+  async function installed() {
+    const fake = new FakeCloudflare();
+    fake.seedForeign();
+    expect((await cf(fake, ["init", "--name", NAME, "--quota-daily", "10MB"])).code).toBe(0);
+    fake.calls.length = fake.api.length = fake.workerRequests.length = 0;
+    return fake;
+  }
+  const args = ["upgrade", "--name", NAME, "--json", "--verify-timeout", "0"];
+
+  it("redeploys all three in place with the existing data path, variables and secret values", async () => {
+    const fake = await installed();
+    for (const worker of fake.workers.values()) {
+      worker.secrets.EXTRA = "operator-set-value";
+      worker.config.vars = { ...(worker.config.vars as object), CUSTOM: "operator-set" };
+    }
+    const before = [...fake.workers].map(([name, w]) => [
+      name,
+      structuredClone(w.secrets),
+      structuredClone(w.config.vars),
+    ]);
+    const inventory = fake.inventory();
+    const events = fake.ingestEvents.length;
+    const result = await cf(fake, args, { env: { CF_API_TOKEN: DEPLOY_TOKEN } });
+    expect(result.code, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, deployed: APPS, verified: APPS });
+    expect(verbs(fake)).toEqual(APPS.map((app) => `deploy ${N.worker[app]}`));
+    expect(
+      fake.calls.every(
+        (c) =>
+          c.args.includes("--keep-vars") &&
+          !c.args.includes("--secrets-file") &&
+          !c.config?.vars &&
+          !existsSync(c.configPath as string),
+      ),
+    ).toBe(true);
+    expect(fake.calls[0]?.config?.pipelines).toEqual([
+      { binding: "EVENTS_STREAM", stream: fake.streams.get(N.stream.events) },
+      { binding: "IDENTITY_EDGES_STREAM", stream: fake.streams.get(N.stream.identity_edges) },
+    ]);
+    expect([...fake.workers].map(([name, w]) => [name, w.secrets, w.config.vars])).toEqual(before);
+    expect(fake.inventory()).toEqual(inventory);
+    expect(fake.api.every((c) => c.method === "GET")).toBe(true);
+    expect(
+      fake.workerRequests.map((r) => [r.url, r.method, r.headers.get("authorization")]),
+    ).toEqual(
+      ["ingest", "mcp"].map((app) => [
+        `https://${NAME}-${app}.${SUBDOMAIN}.workers.dev/healthz`,
+        "GET",
+        null,
+      ]),
+    );
+    expect(fake.api.filter((c) => c.path.endsWith("/deployments"))).toHaveLength(3);
+    expect(fake.ingestEvents.length).toBe(events);
+  });
+
+  it.each(APPS)("upgrades only %s", async (app) => {
+    const fake = await installed();
+    const result = await cf(fake, [...args, "--only", app, "--account-id", CF_ACCOUNT], {
+      deps: { dockerAvailable: async () => app === "cleanup" },
+    });
+    expect(result.code, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ deployed: [app], verified: [app] });
+    expect(verbs(fake)).toEqual([`deploy ${N.worker[app]}`]);
+    expect(fake.workerRequests).toHaveLength(app === "cleanup" ? 0 : 1);
+  });
+
+  it("dry-run validates the entire plan without any deployment or health traffic", async () => {
+    const fake = await installed();
+    const result = await cf(fake, [...args, "--dry-run"], {
+      deps: { dockerAvailable: async () => false },
+    });
+    expect(result.code, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      dry_run: true,
+      workers: APPS,
+      deployed: [],
+      verified: [],
+    });
+    expect(fake.calls).toEqual([]);
+    expect(fake.workerRequests).toEqual([]);
+    expect(fake.api.every((c) => c.method === "GET")).toBe(true);
+  });
+
+  it.each(["instance", "bucket", "catalog", "stream", "pipeline", "sink", "worker", "secret"])(
+    "refuses a missing %s before deploying any Worker",
+    async (missing) => {
+      const fake = missing === "instance" ? new FakeCloudflare() : await installed();
+      if (missing === "bucket") fake.buckets.delete(NAME);
+      if (missing === "catalog") fake.catalogs.delete(NAME);
+      if (missing === "stream") fake.streams.delete(N.stream.identity_edges);
+      if (missing === "sink") fake.sinks.delete(N.sink.events);
+      if (missing === "pipeline") fake.pipelines.delete(N.pipeline.events);
+      if (missing === "worker") fake.workers.delete(N.worker.cleanup);
+      if (missing === "secret") delete fake.workers.get(N.worker.mcp)?.secrets.MCP_AUTH_TOKENS;
+      const result = await cf(fake, args);
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        ok: false,
+        deployed: [],
+        error: expect.stringContaining("cf status"),
+      });
+      expect(fake.calls).toEqual([]);
+    },
+  );
+
+  it("reports a failed health check after an applied deploy and stops before the next Worker", async () => {
+    const fake = await installed();
+    const result = await cf(fake, args, {
+      fetch: (input, init) =>
+        String(input).endsWith("/healthz")
+          ? Promise.resolve(new Response(null, { status: 503 }))
+          : fake.fetch(input, init),
+    });
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: false,
+      deployed: ["ingest"],
+      verified: [],
+      error: expect.stringContaining("/healthz: HTTP 503"),
+    });
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it("checks the private cleanup deployment and supports explicitly skipping verification", async () => {
+    const fake = await installed();
+    fake.deny.add(`/workers/scripts/${N.worker.cleanup}/deployments`);
+    const result = await cf(fake, [...args, "--only", "cleanup"]);
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: false,
+      deployed: ["cleanup"],
+      verified: [],
+    });
+    const skip = await cf(fake, [...args, "--skip-verify", "--only", "cleanup"]);
+    expect(skip.code).toBe(0);
+    expect(JSON.parse(skip.stdout)).toMatchObject({
+      ok: true,
+      deployed: ["cleanup"],
+      verified: [],
+    });
+  });
+
+  it("retries a transient deploy and redacts credentials from a terminal failure", async () => {
+    const fake = await installed();
+    fake.failWrangler = () =>
+      fake.calls.length === 1 ? "HTTP 503" : `Forbidden ${DEPLOY_TOKEN} ${CF_ACCOUNT}`;
+    const result = await cf(fake, args);
+    expect(result.code).toBe(1);
+    expect(fake.calls).toHaveLength(2);
+    expect(result.stdout).toContain("Forbidden");
+    for (const value of [DEPLOY_TOKEN, CF_ACCOUNT])
+      expect(result.stderr + result.stdout).not.toContain(value);
   });
 });

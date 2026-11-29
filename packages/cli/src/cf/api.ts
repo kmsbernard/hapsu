@@ -342,6 +342,14 @@ export class CloudflareApi {
     return (scripts ?? []).map((s) => s.id).filter((n): n is string => typeof n === "string");
   }
 
+  async hasActiveDeployment(script: string): Promise<boolean> {
+    const result = await this.request<{ deployments: { versions: { percentage: number }[] }[] }>(
+      "GET",
+      `/workers/scripts/${script}/deployments`,
+    );
+    return result.deployments[0]?.versions.some((version) => version.percentage > 0) ?? false;
+  }
+
   async workerSecretNames(script: string): Promise<string[]> {
     const secrets = await this.getOptional<{ name?: string }[]>(
       `/workers/scripts/${script}/secrets`,

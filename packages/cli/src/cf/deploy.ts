@@ -1,0 +1,86 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Io } from "../io.ts";
+import type { Snapshot } from "./instance.ts";
+import { type App, type InstanceNames, TABLES, type Table } from "./naming.ts";
+import type { DeploySource } from "./source.ts";
+import { runWranglerWithRetry, tail, type WranglerRunner } from "./wrangler.ts";
+
+export function existingStreamIds(snapshot: Snapshot, names: InstanceNames): Record<Table, string> {
+  const streamIds = {} as Record<Table, string>;
+  for (const t of TABLES) {
+    const id = snapshot.streams[t]?.id;
+    if (!id) throw new Error(`stream ${names.stream[t]} does not exist`);
+    streamIds[t] = id;
+  }
+  return streamIds;
+}
+
+export async function deployWorker(
+  wrangler: WranglerRunner,
+  source: DeploySource,
+  app: App,
+  config: Record<string, unknown>,
+  io: Io,
+  secrets?: Record<string, string>,
+): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), "hapsu-deploy-"));
+  try {
+    const configPath = join(dir, `${app}.wrangler.json`);
+    const secretsPath = join(dir, `${app}.secrets.json`);
+    writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+    if (secrets) writeFileSync(secretsPath, JSON.stringify(secrets), { mode: 0o600 });
+    const res = await runWranglerWithRetry(
+      wrangler,
+      [
+        "deploy",
+        "-c",
+        configPath,
+        ...(secrets ? ["--secrets-file", secretsPath] : ["--keep-vars"]),
+        ...(app === "cleanup" ? ["--containers-rollout", "immediate"] : []),
+      ],
+      { cwd: source.appDir(app), timeoutMs: 900_000, sleep: io.sleep },
+    );
+    if (res.code !== 0) {
+      const attempts = res.attempts > 1 ? ` (after ${res.attempts} attempts)` : "";
+      throw new Error(`wrangler deploy exited ${res.code}${attempts}:\n${tail(res.output, 20)}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export async function poll<T>(
+  io: Io,
+  timeoutSeconds: number,
+  attempt: () => Promise<{ ok: true; value: T } | { ok: false; why: string }>,
+): Promise<T> {
+  const start = io.now().getTime();
+  let why = "";
+  for (let i = 0; ; i++) {
+    const r = await attempt().catch((err: unknown) => ({
+      ok: false as const,
+      why: err instanceof Error ? err.message : String(err),
+    }));
+    if (r.ok) return r.value;
+    why = r.why;
+    if (io.now().getTime() - start >= timeoutSeconds * 1000 || i >= Math.max(3, timeoutSeconds / 3))
+      break;
+    await io.sleep(3000);
+  }
+  throw new Error(why);
+}
+
+export async function verifyHealth(io: Io, app: App, base: string, timeout: number): Promise<void> {
+  await poll(io, timeout, async () => {
+    const res = await io.fetch(`${base}/healthz`, {
+      signal: AbortSignal.timeout(Math.max(1, Math.min(timeout, 10)) * 1000),
+      redirect: "manual",
+    });
+    await res.body?.cancel();
+    return res.status === 200
+      ? { ok: true, value: null }
+      : { ok: false, why: `${app} /healthz: HTTP ${res.status}` };
+  });
+}

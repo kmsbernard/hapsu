@@ -1,0 +1,174 @@
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import pkg from "../package.json" with { type: "json" };
+import { APPS, instanceNames, TABLES } from "../src/cf/naming.ts";
+import { packageSource, resolveSource, workerConfig } from "../src/cf/source.ts";
+import { CF_ACCOUNT, DEPLOY_TOKEN } from "./fake-cloudflare.ts";
+
+const cliDir = resolve(import.meta.dirname, "..");
+const repo = resolve(cliDir, "../..");
+const temp = mkdtempSync(join(tmpdir(), "hapsu-package-test-"));
+const dist = join(temp, "dist");
+const names = instanceNames("hapsu-pack-abc123");
+const streamIds = { events: "e".repeat(32), identity_edges: "f".repeat(32) };
+// An unreachable proxy and an environment without credentials exercise the offline release path.
+const env = {
+  PATH: process.env.PATH,
+  CI: "true",
+  WRANGLER_SEND_METRICS: "false",
+  HTTPS_PROXY: "http://127.0.0.1:1",
+  HTTP_PROXY: "http://127.0.0.1:1",
+};
+
+beforeAll(() => {
+  execFileSync(process.execPath, ["build.mjs", "--with-workers"], {
+    cwd: cliDir,
+    env,
+    stdio: "pipe",
+  });
+  cpSync(join(cliDir, "dist"), dist, { recursive: true });
+}, 60000);
+afterAll(() => rmSync(temp, { recursive: true, force: true }));
+
+describe("packaged Workers", () => {
+  it("selects the installed assets outside a checkout, and prefers discoverable or explicit checkouts", () => {
+    const source = resolveSource(undefined, {}, temp, undefined, dist);
+    const { version } = JSON.parse(
+      readFileSync(join(repo, "node_modules/wrangler/package.json"), "utf8"),
+    );
+    expect(source).toMatchObject({
+      kind: "package",
+      needsDocker: false,
+      wranglerCommand: ["npx", "--yes", `wrangler@${version}`],
+    });
+    expect(resolveSource(undefined, {}, cliDir, undefined, dist).kind).toBe("repo");
+    expect(resolveSource(repo, {}, temp, undefined, dist).kind).toBe("repo");
+    expect(resolveSource(undefined, { HAPSU_REPO: repo }, temp, undefined, dist).kind).toBe("repo");
+    expect(resolveSource(undefined, {}, cliDir, "package", dist).kind).toBe("package");
+    expect(() => resolveSource(temp, {}, temp, undefined, dist)).toThrow(/not a Hapsu checkout/);
+    expect(() => resolveSource(undefined, {}, temp, "repo", dist)).toThrow(/--repo/);
+    for (const t of TABLES)
+      expect(readFileSync(source.schemaFile(t), "utf8")).toBe(
+        readFileSync(join(repo, "packages/schema/streams", `${t}.schema.json`), "utf8"),
+      );
+  });
+
+  it.each(APPS)(
+    "the pinned Wrangler accepts the generated %s config from an external directory",
+    (app) => {
+      const source = packageSource(dist);
+      const config = workerConfig(app, source, names, { streamIds });
+      expect(config).toMatchObject({ name: names.worker[app], no_bundle: true });
+      expect(existsSync(String(config.main))).toBe(true);
+      expect(config.env).toBeUndefined();
+      if (app === "ingest") {
+        expect(config.pipelines).toEqual([
+          { binding: "EVENTS_STREAM", stream: streamIds.events },
+          { binding: "IDENTITY_EDGES_STREAM", stream: streamIds.identity_edges },
+        ]);
+        expect(config.exports).toHaveProperty("WriteKeyQuota");
+      }
+      if (app === "mcp") expect(config.exports).toHaveProperty("ToolResultCache");
+      if (app === "cleanup") {
+        expect(config.workflows).toMatchObject([
+          { name: names.ttlWorkflow },
+          { name: names.gdprWorkflow },
+        ]);
+        expect(config.exports).toHaveProperty("CleanupContainer");
+        expect(config.containers).toMatchObject(
+          ["CleanupContainer", "GdprContainer"].map((class_name) => ({
+            class_name,
+            image: `docker.io/hapsu/hapsu-cleanup:${pkg.version}`,
+          })),
+        );
+        expect(JSON.stringify(config)).not.toContain("Dockerfile");
+      }
+      const configPath = join(temp, `${app}.json`);
+      writeFileSync(configPath, JSON.stringify(config));
+      const out = join(temp, `output-${app}`);
+      const log = execFileSync(
+        join(repo, "node_modules/.bin/wrangler"),
+        ["deploy", "--dry-run", "--config", configPath, "--outdir", out],
+        { cwd: source.appDir(app), env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+      expect(log).toContain("--dry-run: exiting now.");
+      expect(readFileSync(join(out, "index.js"), "utf8")).toBe(
+        readFileSync(String(config.main), "utf8"),
+      );
+    },
+    30000,
+  );
+
+  it("uses an operator-selected registry image for both cleanup classes", () => {
+    const image = "registry.cloudflare.com/acme/cleanup:tag";
+    const source = resolveSource(undefined, { HAPSU_CLEANUP_IMAGE: image }, temp, "package", dist);
+    expect(workerConfig("cleanup", source, names, { streamIds }).containers).toMatchObject([
+      { image },
+      { image },
+    ]);
+    expect(() => packageSource(dist, "./container/Dockerfile")).toThrow(/registry image/);
+  });
+
+  it.each([
+    ["package-manifest.json", null],
+    ["package-manifest.json", '{"wranglerVersion":"latest"}'],
+    ["streams/events.schema.json", "not JSON"],
+    ["streams/identity_edges.schema.json", '{"fields":[]}'],
+    ["workers/ingest/wrangler.jsonc", "{}"],
+    ["workers/mcp/bundle/index.js", null],
+    ["workers/cleanup/bundle/index.js", ""],
+  ] as const)("identifies an unusable release asset %s before any deployment", (file, contents) => {
+    const broken = mkdtempSync(join(temp, "broken-"));
+    cpSync(dist, broken, { recursive: true });
+    if (contents === null) rmSync(join(broken, file));
+    else writeFileSync(join(broken, file), contents);
+    expect(() => packageSource(broken)).toThrow(/Cannot use packaged Workers.*--repo/);
+  });
+
+  it("auto-detects the assets next to the executable on a credential-free simulated init", () => {
+    const preload = join(temp, "fake-api.mjs");
+    writeFileSync(
+      preload,
+      `import { FakeCloudflare } from ${JSON.stringify(new URL("./fake-cloudflare.ts", import.meta.url).href)}; globalThis.fetch = new FakeCloudflare().fetch;`,
+    );
+    const output = execFileSync(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        "--import",
+        preload,
+        join(cliDir, "dist/hapsu.js"),
+        "cf",
+        "init",
+        "--dry-run",
+        "--json",
+        "--single-token",
+        "--name",
+        names.instance,
+      ],
+      {
+        cwd: temp,
+        env: { ...env, CF_API_TOKEN: DEPLOY_TOKEN, CF_ACCOUNT_ID: CF_ACCOUNT },
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    expect(JSON.parse(output)).toMatchObject({ instance: names.instance });
+  });
+
+  it.each([
+    [["--help"], "Create, upgrade"],
+    [["cf", "--help"], "cf upgrade --name"],
+  ] as const)("runs the built CLI %j", (args, expected) => {
+    expect(
+      execFileSync(process.execPath, [join(cliDir, "dist/hapsu.js"), ...args], {
+        cwd: temp,
+        env,
+        encoding: "utf8",
+      }),
+    ).toContain(expected);
+  });
+});

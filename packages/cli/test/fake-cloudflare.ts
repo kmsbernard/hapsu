@@ -83,6 +83,7 @@ export class FakeCloudflare {
   failWrangler?: ((args: readonly string[]) => string | undefined) | undefined;
   /** Every text any request or Wrangler call carried, to look for leaked secrets. */
   readonly ingestEvents: unknown[] = [];
+  readonly workerRequests: Request[] = [];
 
   seedForeign(): void {
     this.buckets.set("hapsu-p2-wejnc9", new Set(["data/1.parquet"]));
@@ -194,7 +195,12 @@ export class FakeCloudflare {
       const prev = this.workers.get(name);
       this.workers.set(name, {
         secrets: { ...(prev?.secrets ?? {}), ...(record.secrets ?? {}) },
-        config: record.config,
+        config: args.includes("--keep-vars")
+          ? {
+              ...record.config,
+              vars: { ...(prev?.config.vars as object), ...(record.config.vars as object) },
+            }
+          : record.config,
       });
       for (const w of (record.config.workflows ?? []) as { name: string }[])
         this.workflows.set(w.name, name);
@@ -349,6 +355,10 @@ export class FakeCloudflare {
       return this.json([...this.workers.keys()].map((n) => ({ id: n })));
     if (seg[0] === "workers" && seg[1] === "scripts" && seg[2]) {
       const w = this.workers.get(seg[2]);
+      if (seg[3] === "deployments" && m === "GET")
+        return w
+          ? this.json({ deployments: [{ versions: [{ version_id: "v1", percentage: 100 }] }] })
+          : this.json(null, 404);
       if (seg[3] === "secrets")
         return w
           ? this.json(Object.keys(w.secrets).map((name) => ({ name, type: "secret_text" })))
@@ -387,6 +397,7 @@ export class FakeCloudflare {
   }
 
   private async workerHttp(request: Request, url: URL, auth: string): Promise<Response> {
+    this.workerRequests.push(request);
     const name = url.hostname.split(".")[0] as string;
     const w = this.workers.get(name);
     if (!w || w.config.workers_dev === false) return new Response("not found", { status: 404 });

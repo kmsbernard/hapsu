@@ -9,13 +9,11 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
 import { fetchWithRetry, type RetryDeps } from "../net.ts";
 import { CloudflareApi } from "./api.ts";
 import { deps, formatChecks, preflight, type Tokens } from "./context.ts";
+import { deployWorker, existingStreamIds, poll, verifyHealth } from "./deploy.ts";
 import {
   discover,
   existing,
@@ -332,12 +330,7 @@ function secretsFor(ctx: Ctx, app: App): Record<string, string> {
 
 async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
   const { o } = ctx;
-  const streamIds = {} as Record<Table, string>;
-  for (const t of TABLES) {
-    const id = ctx.snapshot.streams[t]?.id;
-    if (!id) throw new StepError(`stream ${o.names.stream[t]} does not exist`);
-    streamIds[t] = id;
-  }
+  const streamIds = existingStreamIds(ctx.snapshot, o.names);
   const config = workerConfig(app, o.source, o.names, {
     streamIds,
     ...(o.quota ? { quota: o.quota } : {}),
@@ -348,33 +341,7 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
   if (names.join() !== [...REQUIRED_SECRETS[app]].sort().join()) {
     throw new StepError(`internal: secrets for ${app} do not match its required list`);
   }
-  const dir = mkdtempSync(join(tmpdir(), "hapsu-deploy-"));
-  try {
-    const configPath = join(dir, `${app}.wrangler.json`);
-    const secretsPath = join(dir, `${app}.secrets.json`);
-    writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-    writeFileSync(secretsPath, JSON.stringify(secrets), { mode: 0o600 });
-    const res = await runWranglerWithRetry(
-      ctx.wrangler,
-      [
-        "deploy",
-        "-c",
-        configPath,
-        "--secrets-file",
-        secretsPath,
-        ...(app === "cleanup" ? ["--containers-rollout", "immediate"] : []),
-      ],
-      { cwd: o.source.appDir(app), timeoutMs: 900_000, sleep: ctx.io.sleep },
-    );
-    if (res.code !== 0) {
-      const attempts = res.attempts > 1 ? ` (after ${res.attempts} attempts)` : "";
-      throw new StepError(
-        `wrangler deploy exited ${res.code}${attempts}:\n${tail(res.output, 20)}`,
-      );
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  await deployWorker(ctx.wrangler, o.source, app, config, ctx.io, secrets);
   // cleanup is private (workers_dev false): it has no URL to show.
   return app === "cleanup"
     ? undefined
@@ -382,27 +349,6 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
 }
 
 // --- Verification ----------------------------------------------------------------------------
-
-async function poll<T>(
-  io: Io,
-  timeoutSeconds: number,
-  attempt: () => Promise<{ ok: true; value: T } | { ok: false; why: string }>,
-): Promise<T> {
-  const start = io.now().getTime();
-  let why = "";
-  for (let i = 0; ; i++) {
-    const r = await attempt().catch((err: unknown) => ({
-      ok: false as const,
-      why: err instanceof Error ? err.message : String(err),
-    }));
-    if (r.ok) return r.value;
-    why = r.why;
-    if (io.now().getTime() - start >= timeoutSeconds * 1000 || i >= Math.max(3, timeoutSeconds / 3))
-      break;
-    await io.sleep(3000);
-  }
-  throw new StepError(why);
-}
 
 async function rpc(io: Io, url: string, token: string | undefined, body: unknown) {
   const res = await io.fetch(url, {
@@ -443,13 +389,7 @@ async function verify(ctx: Ctx): Promise<string> {
     ["ingest", ingest],
     ["mcp", mcp],
   ] as const) {
-    await poll(io, timeout, async () => {
-      const res = await io.fetch(`${base}/healthz`);
-      await res.body?.cancel();
-      return res.status === 200
-        ? { ok: true, value: null }
-        : { ok: false, why: `${app} /healthz: HTTP ${res.status}` };
-    });
+    await verifyHealth(io, app, base, timeout);
     results.push(`${app} /healthz 200`);
   }
 

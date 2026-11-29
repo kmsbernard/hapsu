@@ -6,14 +6,16 @@ import { checkInstanceName, instanceNames, NAMING_RULE, newInstanceName } from "
 import { type DeploySource, resolveSource } from "../cf/source.ts";
 import { runStatus } from "../cf/status.ts";
 import { runTeardown } from "../cf/teardown.ts";
+import { runUpgrade } from "../cf/upgrade.ts";
 import { EXIT_OK, type Io, UsageError } from "../io.ts";
 
 export const CF_HELP = `Usage:
   hapsu cf init [--name <instance> | --label <label>] [options]
+  hapsu cf upgrade --name <instance> [--only ingest|mcp|cleanup] [options]
   hapsu cf status --name <instance> [--hours <n>] [--json]
   hapsu cf teardown --name <instance> [--yes] [--dry-run] [--json]
 
-Stands up, inspects or removes one complete Hapsu deployment in your Cloudflare account:
+Creates, upgrades, inspects or removes one complete Hapsu deployment in your Cloudflare account:
 an R2 bucket with the Basin Catalog (compaction on, snapshot expiration 1 day), two streams,
 sinks and pipelines (events, identity_edges), and the Workers <instance>-ingest (with its
 per-write-key byte quota Durable Object, the spend bound), <instance>-mcp and
@@ -49,10 +51,22 @@ init:
                            answers 429 quota_exceeded.
   --dry-run               Print the plan (what exists, what would be created); change nothing.
   --json                   Print one JSON object on stdout (progress stays on stderr).
-  --repo <path>            Hapsu checkout to deploy from (or HAPSU_REPO; default: the
-                           current directory or a parent).
+  --repo <path>            Hapsu checkout to deploy from (or HAPSU_REPO).
+  --source package|repo    Select deployment assets. Default: checkout when found, else
+                           Worker bundles shipped in the npm package. HAPSU_CLEANUP_IMAGE
+                           overrides the packaged cleanup image (registry URL with tag/digest).
   --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID;
                            default: the only account the token sees).
+
+upgrade:
+  Redeploys all three existing Workers, or just --only <app>. Requires the deploy token.
+  Preserves existing secrets and all plain variables, including quotas and namespace.
+  New release defaults for variables must be applied explicitly in the dashboard.
+  Checks the active deployment and probes /healthz for public Workers after each deploy.
+  --verify-timeout <s>     Seconds to wait per check (default 120).
+  --skip-verify            Skip post-deploy checks (e.g. custom domains or Cloudflare Access).
+  --dry-run                Inspect the instance and print the plan.
+  --json, --repo, --source and --account-id work as for init.
 
 teardown:
   Lists everything of the instance, asks you to type its name, then deletes container
@@ -97,6 +111,9 @@ const OPTIONS = {
   "dry-run": { type: "boolean" },
   json: { type: "boolean" },
   repo: { type: "string" },
+  source: { type: "string" },
+  only: { type: "string" },
+  "skip-verify": { type: "boolean" },
   "account-id": { type: "string" },
   hours: { type: "string" },
   yes: { type: "boolean", short: "y" },
@@ -115,6 +132,18 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
     "quota-hourly",
     "dry-run",
     "json",
+    "repo",
+    "source",
+    "account-id",
+  ],
+  upgrade: [
+    "name",
+    "only",
+    "skip-verify",
+    "verify-timeout",
+    "dry-run",
+    "json",
+    "source",
     "repo",
     "account-id",
   ],
@@ -137,12 +166,20 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
     (sub === undefined && !flags.help ? io.stderr : io.stdout)(CF_HELP);
     return sub === undefined && !flags.help ? 2 : EXIT_OK;
   }
-  const allowed = ALLOWED[sub];
-  if (!allowed) throw new UsageError(`unknown cf command "${sub}": use init, status or teardown`);
+  const allowed = Object.hasOwn(ALLOWED, sub) && ALLOWED[sub];
+  if (!allowed)
+    throw new UsageError(`unknown cf command "${sub}": use init, upgrade, status or teardown`);
   if (positionals.length > 1) throw new UsageError(`unexpected argument "${positionals[1]}"`);
   for (const key of Object.keys(flags)) {
     if (!allowed.includes(key)) throw new UsageError(`--${key} does not apply to cf ${sub}`);
   }
+
+  const sourceKind = flags.source;
+  if (sourceKind !== undefined && sourceKind !== "package" && sourceKind !== "repo")
+    throw new UsageError("--source must be package or repo");
+  const only = flags.only;
+  if (only !== undefined && only !== "ingest" && only !== "mcp" && only !== "cleanup")
+    throw new UsageError("--only must be ingest, mcp or cleanup");
 
   let name: string;
   if (flags.name !== undefined) {
@@ -222,12 +259,28 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
       dryRun: flags["dry-run"] === true,
     });
   }
+  const source = resolveSource(flags.repo, io.env, cwd, sourceKind);
+  if (sub === "upgrade")
+    return runUpgrade(
+      {
+        names,
+        tokens,
+        accountId,
+        source,
+        verifyTimeoutSeconds,
+        ...(only !== undefined ? { only } : {}),
+        skipVerify: flags["skip-verify"] === true,
+        dryRun: flags["dry-run"] === true,
+        json: flags.json === true,
+      },
+      io,
+    );
   return runInit(
     {
       names,
       tokens,
       accountId,
-      source: resolveSource(flags.repo, io.env, cwd),
+      source,
       project,
       dryRun: flags["dry-run"] === true,
       json: flags.json === true,
