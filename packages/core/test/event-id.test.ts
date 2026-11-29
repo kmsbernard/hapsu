@@ -96,6 +96,33 @@ const vectors: { name: string; input: EventIdInput; canonical: string; hash: str
   },
 ];
 
+describe("h1: what the event is about", () => {
+  const base = vectors[0]?.input as Parameters<typeof deterministicIdInput>[0];
+
+  it("is hashed under its own key, apart from properties", () => {
+    const input = deterministicIdInput({ ...base, about: { "page.url": "https://a.example/x" } });
+    expect(JSON.parse(input).about).toEqual({ "page.url": "https://a.example/x" });
+    expect(JSON.parse(input).properties).toEqual(JSON.parse(deterministicIdInput(base)).properties);
+  });
+
+  it("absent, null and empty are the same: an event with none hashes as it always did", () => {
+    const plain = deterministicIdInput(base);
+    expect(deterministicIdInput({ ...base, about: null })).toBe(plain);
+    expect(deterministicIdInput({ ...base, about: {} })).toBe(plain);
+    expect(plain).not.toContain('"about"');
+  });
+
+  it("a property of the same name is not the same thing", () => {
+    const about = deterministicIdInput({ ...base, about: { k: 1 } });
+    const property = deterministicIdInput({
+      ...base,
+      properties: { ...base.properties, about: { k: 1 } },
+    });
+    expect(about).not.toBe(property);
+    expect(deterministicIdInput({ ...base, about: { k: 2 } })).not.toBe(about);
+  });
+});
+
 describe("h1: deterministic event ID", () => {
   it.each(vectors)("$name: canonical input", ({ input, canonical }) => {
     expect(deterministicIdInput(input)).toBe(canonical);

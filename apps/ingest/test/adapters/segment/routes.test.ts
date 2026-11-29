@@ -32,6 +32,13 @@ describe("routes", () => {
       "POST /v1/screen",
       "POST /v1/group",
       "POST /v1/alias",
+      // analytics.js one-letter paths.
+      "POST /v1/t",
+      "POST /v1/i",
+      "POST /v1/p",
+      "POST /v1/s",
+      "POST /v1/g",
+      "POST /v1/a",
     ]);
   });
 

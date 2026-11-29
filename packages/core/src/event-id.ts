@@ -26,10 +26,17 @@ export interface EventIdInput {
   readonly rawEventName: string | null;
   /** `TimeResult.hashTimestamp`. Null forces an `r1:` ID. */
   readonly hashTimestamp: string | null;
-  /** The row's final `properties`. */
+  /** The row's `properties`, before any privacy setting is applied to them. */
   readonly properties: Record<string, unknown>;
-  /** The row's final `traits` (null when absent). */
+  /** The row's `traits` (null when absent), before any privacy setting is applied. */
   readonly traits: Record<string, unknown> | null;
+  /**
+   * What the event is about that the row stores outside `properties` and `traits`: the page,
+   * the campaign, the group, the other ID of an identify or alias. Kept apart from
+   * `properties` so no property name can collide with it. Device, library and location
+   * context does not belong here: it does not tell two events apart. Empty or absent: none.
+   */
+  readonly about?: Readonly<Record<string, unknown>> | null;
 }
 
 /** Where the event ID came from. */
@@ -44,10 +51,14 @@ export interface EventIdResult {
 /**
  * The exact string hashed for an `h1:` ID: canonical JSON of an object with these keys, sorted.
  * Changing this input set or encoding after release breaks deduplication of retried events.
- * Excluded by the brief: received_at, sent_at, occurred_at, context, geo.
+ * Excluded by the brief: received_at, sent_at, occurred_at, geo, and context other than the
+ * event-defining values an adapter passes as `about`.
  */
 export function deterministicIdInput(input: Omit<EventIdInput, "clientId">): string {
+  const about = input.about && Object.keys(input.about).length > 0 ? input.about : null;
   return canonicalJson({
+    // Its own key beside `properties`: an event without any hashes as it always did.
+    ...(about !== null && { about }),
     distinct_id: input.distinctId,
     event_kind: input.eventKind,
     event_name: input.rawEventName,

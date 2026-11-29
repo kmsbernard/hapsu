@@ -79,7 +79,7 @@ const contextPaths: Record<string, string> = {
   $os_version: "os.version",
   $device_name: "device.name",
   $device_manufacturer: "device.manufacturer",
-  $device_type: "device.type",
+  $device_type: "hapsu.device_class",
   $app_name: "app.name",
   $app_namespace: "app.namespace",
   $app_version: "app.version",
@@ -117,18 +117,28 @@ function expectPostHogRow(row: EventsRow, event: PostHogEvent) {
     p.$is_identified === false ? event.distinct_id : p.$anon_distinct_id,
   );
   expect(row.view_name).toBe(event.event === "$screen" ? p.$screen_name : undefined);
-  expect(row.context.current_view_name).toBe(
-    event.event === "$screen" ? undefined : p.$screen_name,
-  );
-  expect(row.traits).toEqual(p.$set);
+  const hapsu = (row.context.hapsu ?? {}) as Record<string, unknown>;
+  expect(hapsu.current_view_name).toBe(event.event === "$screen" ? undefined : p.$screen_name);
+  // A group event's traits are the group's; everywhere else the user's.
+  const isGroup = event.event === "$groupidentify";
+  expect(row.traits).toEqual(isGroup ? p.$group_set : p.$set);
+  expect(hapsu.groups).toEqual(p.$groups);
+  expect(row.context.groupId).toBe(isGroup ? p.$group_key : undefined);
+  expect(hapsu.group_type).toBe(isGroup ? p.$group_type : undefined);
   const retained = { ...p };
+  delete retained.$groups;
+  if (isGroup) {
+    delete retained.$group_set;
+    delete retained.$group_key;
+    delete retained.$group_type;
+  }
   for (const [key, path] of Object.entries(contextPaths)) {
     if (!Object.hasOwn(p, key)) continue;
     expect(row.context).toHaveProperty(path, p[key]);
     delete retained[key];
   }
   delete retained.$screen_name;
-  delete retained.$set;
+  if (!isGroup) delete retained.$set;
   expect(row.properties).toEqual(retained);
 }
 

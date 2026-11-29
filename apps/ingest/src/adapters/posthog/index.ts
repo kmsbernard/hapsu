@@ -28,11 +28,12 @@ function ingestRoute(path: string, shape: "batch" | "capture"): IngestRoute<Post
 }
 
 /**
- * PostHog legacy capture (posthog-react-native 4.x, posthog-python 7.x in V0 mode).
+ * PostHog legacy capture (posthog-react-native 4.x, posthog-python 7.x in V0 mode, posthog-js).
  *
- * - `/batch/` is what both SDKs send. `/i/v0/ai/batch/` is posthog-python's `capture_ai()`
- *   lane, same body. `/capture/` takes a batch or a single event. Each path is registered
- *   with and without the trailing slash.
+ * - `/batch/` is what the React Native and Python SDKs send. `/i/v0/ai/batch/` is
+ *   posthog-python's `capture_ai()` lane, same body. `/capture/` takes a batch or a single
+ *   event. `/e/` is posthog-js's default (recorded with 1.455.4): the same batch object.
+ *   Each path is registered with and without the trailing slash.
  */
 export const posthogAdapter: ProtocolAdapter = {
   protocol: "posthog",
@@ -43,6 +44,8 @@ export const posthogAdapter: ProtocolAdapter = {
     ingestRoute("/i/v0/ai/batch", "batch"),
     ingestRoute("/capture/", "capture"),
     ingestRoute("/capture", "capture"),
+    ingestRoute("/e/", "capture"),
+    ingestRoute("/e", "capture"),
   ],
   auxRoutes: posthogAuxRoutes,
 };
