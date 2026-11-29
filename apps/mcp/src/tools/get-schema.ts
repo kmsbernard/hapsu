@@ -4,7 +4,7 @@
  * example must pass guardSql (enforced by test/tools/get-schema.test.ts).
  */
 
-import { TABLES } from "@hapsu/schema";
+import { type ColumnDef, PII_CLASSES, TABLES } from "@hapsu/schema";
 import { z } from "zod";
 import { DEFAULT_LIMIT, MAX_LIMIT } from "../sql/guard.ts";
 import {
@@ -25,25 +25,79 @@ export interface GuideTopic {
   readonly sql?: readonly string[];
 }
 
-export const SCHEMA_COLUMNS = ["table", "column", "type", "required", "description", "enum"];
+export const SCHEMA_COLUMNS = [
+  "table",
+  "column",
+  "type",
+  "required",
+  "description",
+  "enum",
+  "max_length",
+  "pii",
+  "example",
+];
+export const ENUM_VALUE_COLUMNS = ["table", "column", "value", "description"];
+export const CONTEXT_PATH_COLUMNS = ["path", "type", "segment", "posthog", "pii", "description"];
+
+function tableColumns(def: (typeof TABLES)[keyof typeof TABLES]): readonly ColumnDef[] {
+  return [...def.systemColumns, ...def.fields];
+}
 
 /** One row per column of both tables, system columns first, straight from TABLES. */
 export function schemaRows(namespace: string): unknown[][] {
   const rows: unknown[][] = [];
   for (const def of [TABLES.events, TABLES.identity_edges]) {
     const table = qualifiedTable(namespace, def.table);
-    for (const col of [...def.systemColumns, ...def.fields]) {
+    for (const col of tableColumns(def)) {
       rows.push([
         table,
         col.name,
         col.type,
         col.required,
         col.description,
-        "enum" in col ? col.enum.join("|") : null,
+        col.enum ? col.enum.join("|") : null,
+        col.maxLength ?? null,
+        col.pii,
+        // JSON examples as text, the way the column is stored.
+        col.type === "json" ? JSON.stringify(col.example) : col.example,
       ]);
     }
   }
   return rows;
+}
+
+/** One row per value of every enum column: what the value means and when it is written. */
+export function enumValueRows(namespace: string): unknown[][] {
+  const rows: unknown[][] = [];
+  for (const def of [TABLES.events, TABLES.identity_edges]) {
+    const table = qualifiedTable(namespace, def.table);
+    for (const col of tableColumns(def)) {
+      for (const value of col.enum ?? []) {
+        rows.push([table, col.name, value, col.enumDescriptions?.[value] ?? null]);
+      }
+    }
+  }
+  return rows;
+}
+
+const CONTEXT_COLUMN: ColumnDef | undefined = tableColumns(TABLES.events).find(
+  (col) => col.name === "context",
+);
+
+/** One row per documented path of events.context. */
+export function contextPathRows(): unknown[][] {
+  return (CONTEXT_COLUMN?.paths ?? []).map((p) => [
+    p.path,
+    p.type,
+    p.segment,
+    p.posthog,
+    p.pii ?? CONTEXT_COLUMN?.pii ?? null,
+    p.description,
+  ]);
+}
+
+function contextPathList(): string {
+  return (CONTEXT_COLUMN?.paths ?? []).map((p) => p.path).join(", ");
 }
 
 export function schemaGuide(namespace: string): GuideTopic[] {
@@ -130,7 +184,7 @@ GROUP BY project_id`,
         "received_at, occurred_at and " +
         `${INGEST_TS}. event_id (per project_id) is the only deduplication key; never deduplicate on ` +
         "(event_id, occurred_at). Unique-user metrics (COUNT(DISTINCT distinct_id), funnels, retention) need no " +
-        "correction. Event counts: COUNT(DISTINCT event_id), or approx_distinct(event_id) when approximate is " +
+        "deduplication (they do need topic identity_merge to follow a person across login). Event counts: COUNT(DISTINCT event_id), or approx_distinct(event_id) when approximate is " +
         "fine; never COUNT(*). Sums and amounts (revenue): first reduce to one row per event_id, with QUALIFY " +
         "ROW_NUMBER() ... = 1 or a GROUP BY project_id, event_id subquery, then sum. Keep project_id in " +
         "distinct-count groups too, as the examples do. Read the amount with the getter " +
@@ -323,13 +377,20 @@ LIMIT 20`,
       topic: "context",
       text:
         "context uses one dialect, Segment's paths, for both Segment and PostHog events (PostHog $os, $app_*, " +
-        "$device_*, $lib, $screen_* and similar keys are moved there): os.name, os.version, app.version, " +
-        "app.build, device.manufacturer, device.model, locale, timezone, library.name, library.version, " +
-        "screen.width, screen.height, plus geo, groupId, previousId, category, current_view_name (the screen a " +
-        "track event happened on) and the reserved hapsu.* namespace. Never look for PostHog $-keys in " +
-        "properties; they are not there. The promoted columns platform, os_name, os_version, app_version and " +
-        "country_code are cheaper than reading context. Call list_property_keys with column = 'context' for the " +
-        "keys actually present.",
+        "$device_*, $lib, $screen_* and similar keys are moved there, so never look for them in properties). " +
+        `data.context_paths lists every documented path with its type and source: ${contextPathList()}. Read a ` +
+        "path with one getter argument per key: os.name is json_get_str(context, 'os', 'name'). Values are as " +
+        "the SDK sent them. A path whose segment or posthog source is null is not filled by that protocol's " +
+        "SDKs (a Segment client can still put anything in its context): " +
+        "device.type is Segment's platform word ('ios'), hapsu.device_class PostHog's device class ('Mobile'), " +
+        "so compare platforms with the platform column. Paths under hapsu.* are defined or added by Hapsu " +
+        "itself (network location, PostHog's typed groups) and cannot be set by a client. Segment rows keep " +
+        "the client's whole context object, so they may hold more keys than the documented ones. Three " +
+        "deployment settings change what is present: context.ip exists only where the deployment collects IP " +
+        "addresses (off by default), context.userAgent is absent where it turned User-Agent collection off, and " +
+        "page.url and page.referrer have no query string where it strips them. The promoted columns platform, os_name, page_host, page_path, referrer_host, " +
+        "os_version, app_version and country_code are cheaper than reading context. Call list_property_keys " +
+        "with column = 'context' for the keys actually present.",
       sql: [
         `SELECT project_id, json_get_str(context, 'device', 'model') AS device_model,
        COUNT(DISTINCT distinct_id) AS users
@@ -337,6 +398,128 @@ FROM ${ev}
 WHERE ${last7}
 GROUP BY 1, 2
 ORDER BY users DESC`,
+      ],
+    },
+    {
+      topic: "web",
+      text:
+        "Web events carry the page they happened on in three columns, set on every event with a page and not " +
+        "only on page views: page_host (lowercase, no port), page_path (no query string or fragment) and " +
+        "referrer_host. They are NULL on events that carry no page, as app events do; a server that sends " +
+        "page calls fills them too, so add platform = 'web' when you mean browsers only. Group pages by page_host and page_path " +
+        "together. referrer_host is the referrer as the SDK reports it, and the protocols differ: Segment " +
+        "reports the document the browser came from, so inside a visit it is the site itself; PostHog reports " +
+        "the referrer the visit arrived with and repeats it on every event of the visit. For traffic sources " +
+        "keep rows where it differs from page_host and count visitors, not events. NULL referrer_host means a direct " +
+        "visit or a browser that sent no referrer. The full URL, referrer, title and UTM values are in " +
+        "context (page.url, page.referrer, page.title, campaign.source, campaign.medium, campaign.name). " +
+        "platform = 'web' means a browser SDK on any device. PostHog's web SDK reports the device OS in os_name; " +
+        "Segment's does not by default, so its web rows have os_name NULL unless the app sets context.os.",
+      sql: [
+        `SELECT project_id, page_host, page_path,
+       approx_distinct(event_id) AS views, approx_distinct(distinct_id) AS visitors
+FROM ${ev}
+WHERE ${last7}
+  AND event_kind = 'page'
+GROUP BY 1, 2, 3
+ORDER BY views DESC`,
+        `SELECT project_id, referrer_host, json_get_str(context, 'campaign', 'source') AS utm_source,
+       approx_distinct(distinct_id) AS visitors
+FROM ${ev}
+WHERE ${last7}
+  AND event_kind = 'page'
+  AND referrer_host IS NOT NULL
+  AND referrer_host <> page_host
+GROUP BY 1, 2, 3
+ORDER BY visitors DESC`,
+      ],
+    },
+    {
+      topic: "sessions",
+      text:
+        "session_id is the session the client states: PostHog's client SDKs normally send one, its server SDKs " +
+        "only when the caller passes it, and Segment's send none unless the app sets context.sessionId. Use it " +
+        "wherever it is filled, and check how far that is first (first example, counted per event). The other " +
+        "two examples infer sessions ONLY for events that have no session_id; they are a fallback, never a " +
+        "replacement for a stated ID, and their result must be reported as inferred. The rule: reduce to one " +
+        "row per event_id first, across every copy of the event: keep a copy that states a session_id when " +
+        "the copies disagree, otherwise a copy that is not from a server. Only then leave out the events that " +
+        "have a session_id and the ones that came from a server. Within one device order by " +
+        "occurred_at then event_id and start a new session when the gap to the previous event exceeds 30 " +
+        "minutes (a gap of exactly 30 minutes continues the session). The device is COALESCE(anonymous_id, " +
+        "distinct_id): Segment keeps sending the device's anonymous_id after login, so two devices of one " +
+        "account stay apart; where a row has no anonymous_id the account ID is all there is, and two devices " +
+        "of one account active in the same half hour merge into one inferred session. Server events are " +
+        "left out, since they would bridge gaps. The second example counts inferred sessions per " +
+        "device and the third numbers each event's session (session_seq, from 1 per device); the LAG and " +
+        "running-SUM shape ran on Basin SQL and matched a hand-checked case, on a small table. A session " +
+        "that began before the window is cut at its edge: to avoid that, widen both time bounds by 30 " +
+        "minutes and discard sessions that start in the added margin. Window functions over long ranges can " +
+        "be refused by the scan budget (topic unique_counts): keep the range to days, not months.",
+      sql: [
+        `SELECT project_id, source_protocol, platform,
+       approx_distinct(event_id) AS events,
+       approx_distinct(CASE WHEN session_id IS NOT NULL THEN event_id END) AS events_with_session_id
+FROM ${ev}
+WHERE ${last7}
+GROUP BY 1, 2, 3`,
+        `WITH marked AS (
+  SELECT project_id, device_id,
+         CASE WHEN LAG(occurred_at) OVER (PARTITION BY project_id, device_id ORDER BY occurred_at, event_id) IS NULL
+                OR occurred_at - LAG(occurred_at) OVER (PARTITION BY project_id, device_id ORDER BY occurred_at, event_id) > INTERVAL '30 minutes'
+              THEN 1 ELSE 0 END AS is_start
+  FROM (
+    SELECT project_id, COALESCE(anonymous_id, distinct_id) AS device_id, event_id, occurred_at, session_id, platform
+    FROM ${ev}
+    WHERE ${last7.replaceAll("\n", "\n    ")}
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id ORDER BY CASE WHEN session_id IS NOT NULL THEN 0 ELSE 1 END, CASE WHEN platform = 'server' THEN 1 ELSE 0 END, received_at) = 1
+  ) deduped
+  WHERE session_id IS NULL
+    AND platform <> 'server'
+)
+SELECT project_id, device_id, SUM(is_start) AS inferred_sessions
+FROM marked
+GROUP BY project_id, device_id
+ORDER BY inferred_sessions DESC`,
+        `WITH marked AS (
+  SELECT project_id, device_id, event_id, occurred_at,
+         CASE WHEN LAG(occurred_at) OVER (PARTITION BY project_id, device_id ORDER BY occurred_at, event_id) IS NULL
+                OR occurred_at - LAG(occurred_at) OVER (PARTITION BY project_id, device_id ORDER BY occurred_at, event_id) > INTERVAL '30 minutes'
+              THEN 1 ELSE 0 END AS is_start
+  FROM (
+    SELECT project_id, COALESCE(anonymous_id, distinct_id) AS device_id, event_id, occurred_at, session_id, platform
+    FROM ${ev}
+    WHERE ${last7.replaceAll("\n", "\n    ")}
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id ORDER BY CASE WHEN session_id IS NOT NULL THEN 0 ELSE 1 END, CASE WHEN platform = 'server' THEN 1 ELSE 0 END, received_at) = 1
+  ) deduped
+  WHERE session_id IS NULL
+    AND platform <> 'server'
+)
+SELECT project_id, device_id, event_id, occurred_at,
+       SUM(is_start) OVER (PARTITION BY project_id, device_id ORDER BY occurred_at, event_id
+                           ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS session_seq
+FROM marked
+ORDER BY project_id, device_id, occurred_at, event_id`,
+      ],
+    },
+    {
+      topic: "active_users",
+      text:
+        "An active user is a person who did something the project counts as use, so the list of qualifying " +
+        "events belongs to the project: ask for it or propose one from list_events. Counting every row " +
+        "overstates activity, because SDKs send events of their own (PostHog names its own with a leading " +
+        "'$', for example '$feature_flag_called'; lifecycle events such as 'Application Opened' have no " +
+        "prefix), and identify, group and alias rows are bookkeeping. The '$' prefix is a hint, not a rule: " +
+        "an app may use it too. Count merged people (topic identity_merge), per project, over the whole range " +
+        "at once (topic unique_counts).",
+      sql: [
+        `WITH ${firstEdge}
+SELECT e.project_id, approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS active_persons
+${merged("")}
+WHERE ${e30("")}
+  AND e.event_kind IN ('track', 'screen', 'page')
+  AND e.event_name IN ('Order Completed', 'Product Viewed', '$screen', '$pageview')
+GROUP BY e.project_id`,
       ],
     },
     {
@@ -356,10 +539,12 @@ export const getSchemaTool = defineTool({
   name: "get_schema",
   description:
     "Start here. Returns both tables' columns (events with its __ingest_ts partition column, and " +
-    "identity_edges) and the rules for querying them correctly, each with copy-paste SQL: the required " +
+    "identity_edges) with length limits, personal-data class and an example each, the meaning of every enum " +
+    "value, the documented context paths, and the rules for querying them correctly, each with copy-paste SQL: the required " +
     "__ingest_ts range, distinct_id as the only user key, at-least-once deduplication (counts vs sums), the " +
     "identity merge CTE, query cost (CTEs are rescanned per reference), the two-scan funnel, exact vs " +
-    "approximate unique counts, the context dialect and the typed JSON getters. Static and free; no input.",
+    "approximate unique counts, the context dialect, the typed JSON getters, web pages and traffic sources, " +
+    "sessions and active users. Static and free; no input.",
   input: z.strictObject({}),
   cacheTtlSeconds: null,
   async handler(_input, ctx) {
@@ -371,6 +556,9 @@ export const getSchemaTool = defineTool({
           [EVENTS_TABLE]: qualifiedTable(ctx.namespace, EVENTS_TABLE),
           [EDGES_TABLE]: qualifiedTable(ctx.namespace, EDGES_TABLE),
         },
+        enum_values: { columns: ENUM_VALUE_COLUMNS, rows: enumValueRows(ctx.namespace) },
+        context_paths: { columns: CONTEXT_PATH_COLUMNS, rows: contextPathRows() },
+        pii_classes: PII_CLASSES,
         guide: schemaGuide(ctx.namespace),
       },
       query: null,

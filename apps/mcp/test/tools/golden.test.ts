@@ -29,7 +29,7 @@ import type {
 } from "../../src/sql/engine.ts";
 import { createToolRegistry } from "../../src/tools/index.ts";
 import type { ToolContext } from "../../src/tools/types.ts";
-import schemaGuide from "../fixtures/schema-guide.json";
+import getSchemaResponse from "../fixtures/get-schema-response.json";
 
 interface RecordedCall {
   readonly kind: "explain" | "query";
@@ -93,7 +93,10 @@ function expectedResponse(file: GoldenFile, c: GoldenCase): unknown {
     }
     if (file.tool === "resolve_identity") expected.query.sql = revisedSql(expected.query.sql);
   }
-  if (file.tool === "get_schema" && expected.data) expected.data.guide = schemaGuide;
+  // get_schema is static (no engine calls), so its documentation can change without a new
+  // recording: the expected envelope is a local snapshot, regenerated with
+  //   node --experimental-transform-types --no-warnings apps/mcp/test/fixtures/snapshot-get-schema.ts
+  if (file.tool === "get_schema") return getSchemaResponse;
   // Newly explicit safe paths retain product/platform names. Other recorded redactions stay.
   if (file.tool === "list_property_keys" && c.input.column === "context") {
     const examples: Record<string, string[]> = {
