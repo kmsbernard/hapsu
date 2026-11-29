@@ -13,35 +13,55 @@ export interface IdentityEdgeOptions {
 // The alias source ID: Segment `previousId` (moved to context.previousId by the adapter) or
 // PostHog `$create_alias` properties.alias. Only lossless string IDs count.
 function aliasFromId(row: EventsRow): string | null {
-  const raw = row.source_protocol === "segment" ? row.context.previousId : row.properties.alias;
+  let raw: unknown;
+  switch (row.source_protocol) {
+    case "segment":
+      raw = row.context.previousId;
+      break;
+    case "posthog":
+      raw = row.properties.alias;
+      break;
+    default:
+      return unreachable(row.source_protocol);
+  }
   const id = normalizeId(raw);
   return id.status === "ok" ? id.value : null;
+}
+
+function unreachable(protocol: never): never {
+  throw new Error(`Unsupported source protocol: ${protocol}`);
 }
 
 function edgeEnds(
   row: EventsRow,
   isServerSdk: boolean,
 ): { from: string | null | undefined; to: string | null | undefined; type: EdgeType } | null {
-  if (row.event_kind === "alias") {
-    // ④ alias: recorded only, excluded from v0 standard merging.
-    const to =
-      row.source_protocol === "segment" ? (row.user_id ?? row.distinct_id) : row.distinct_id;
-    return { from: aliasFromId(row), to, type: "alias" };
-  }
-  if (row.source_protocol === "segment") {
-    // ① Segment identify with both IDs.
-    if (row.event_kind === "identify") {
-      return { from: row.anonymous_id, to: row.user_id, type: "identify" };
+  switch (row.source_protocol) {
+    case "segment": {
+      if (row.event_kind === "alias") {
+        return { from: aliasFromId(row), to: row.user_id ?? row.distinct_id, type: "alias" };
+      }
+      // ① Segment identify with both IDs.
+      if (row.event_kind === "identify") {
+        return { from: row.anonymous_id, to: row.user_id, type: "identify" };
+      }
+      // ② Segment server SDK, non-identify event with both IDs.
+      if (isServerSdk) return { from: row.anonymous_id, to: row.user_id, type: "observed" };
+      return null;
     }
-    // ② Segment server SDK, non-identify event with both IDs.
-    if (isServerSdk) return { from: row.anonymous_id, to: row.user_id, type: "observed" };
-    return null;
+    case "posthog": {
+      if (row.event_kind === "alias") {
+        return { from: aliasFromId(row), to: row.distinct_id, type: "alias" };
+      }
+      // ③ PostHog $identify with $anon_distinct_id (stored as anonymous_id) → distinct_id.
+      if (row.event_kind === "identify") {
+        return { from: row.anonymous_id, to: row.distinct_id, type: "identify" };
+      }
+      return null;
+    }
+    default:
+      return unreachable(row.source_protocol);
   }
-  // ③ PostHog $identify with $anon_distinct_id (stored as anonymous_id) → distinct_id.
-  if (row.event_kind === "identify") {
-    return { from: row.anonymous_id, to: row.distinct_id, type: "identify" };
-  }
-  return null;
 }
 
 /**

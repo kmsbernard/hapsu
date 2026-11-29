@@ -156,7 +156,13 @@ describe("malformed bodies", () => {
     );
     if (!parsed.ok) throw new Error(parsed.error.detail);
     const result = await route("/v1/batch").normalize(parsed.payload, context());
-    expect(result).toEqual({ events: [], identityEdges: [], rejected: [], discarded: {} });
+    expect(result).toEqual({
+      events: [],
+      identityEdges: [],
+      identityEdgeEventIndices: [],
+      rejected: [],
+      discarded: {},
+    });
   });
 
   it("invalid UTF-8 in the body is replaced, not rejected", async () => {

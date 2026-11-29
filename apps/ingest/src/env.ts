@@ -30,6 +30,7 @@ export interface Env {
   /** Limits from `vars` (src/shell/config.ts). Absent means the default. */
   MAX_BODY_BYTES?: string | number | undefined;
   MAX_WIRE_BYTES?: string | number | undefined;
+  MAX_OUTPUT_BYTES?: string | number | undefined;
   MAX_BATCH_EVENTS?: string | number | undefined;
   /** Quarantine sample log rate in [0, 1] (src/shell/quarantine.ts). Absent means 0.1. */
   QUARANTINE_SAMPLE_RATE?: string | number | undefined;

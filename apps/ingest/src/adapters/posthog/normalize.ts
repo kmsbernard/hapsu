@@ -12,7 +12,8 @@ import {
   resolveTime,
 } from "@hapsu/core";
 import type { EventsRow, IdentityEdgesRow } from "@hapsu/schema";
-import type { Geo, NormalizeContext, NormalizeResult, RejectedEvent } from "../types.ts";
+import { compact, countryCode, geoContext } from "../hygiene.ts";
+import type { NormalizeContext, NormalizeResult, RejectedEvent } from "../types.ts";
 import { CONTEXT_KEY_PATHS, CURRENT_VIEW_NAME_PATH } from "./context-keys.ts";
 import type { PostHogPayload } from "./parse.ts";
 
@@ -25,6 +26,7 @@ export const SNAPSHOT_DISCARD_REASON = "posthog.snapshot";
  */
 export const POSTHOG_REJECT_REASONS = [
   "posthog.event_not_object",
+  "posthog.identity_id_invalid",
   "posthog.event_name_missing",
   "posthog.event_name_invalid",
   "posthog.distinct_id_missing",
@@ -91,9 +93,6 @@ const OS_PLATFORMS: Readonly<Record<string, Platform>> = {
   ipados: "ios",
   android: "android",
 };
-
-/** Country codes Cloudflare uses for Tor (T1) and unknown (XX). Stored as NULL. */
-const NON_COUNTRY_CODES = new Set(["T1", "XX"]);
 
 type Row = EventsRow;
 
@@ -188,31 +187,14 @@ function resolveDistinctId(event: Record<string, unknown>): DistinctId {
 
 function platformOf(isServer: boolean, lib: string | null, osName: string | null): Platform {
   if (isServer) return "server";
-  const fromOs = osName === null ? undefined : OS_PLATFORMS[osName];
+  const fromOs =
+    osName === null
+      ? undefined
+      : Object.hasOwn(OS_PLATFORMS, osName)
+        ? OS_PLATFORMS[osName]
+        : undefined;
   if (fromOs !== undefined) return fromOs;
   return normalizePlatform(lib === "web" ? "web" : null);
-}
-
-function countryCode(geo: Geo): string | null {
-  const code = geo.country?.trim().toUpperCase();
-  if (code === undefined || !/^[A-Z]{2}$/.test(code) || NON_COUNTRY_CODES.has(code)) return null;
-  return code;
-}
-
-function geoContext(geo: Geo): Record<string, string> | null {
-  const out: Record<string, string> = {};
-  const region = cleanString(geo.region);
-  const city = cleanString(geo.city);
-  if (region !== null) out.region = region;
-  if (city !== null) out.city = city;
-  return Object.keys(out).length > 0 ? out : null;
-}
-
-// Optional columns that are null are left out of the row: Pipelines stores a missing key as
-// NULL, and explicit nulls are billed bytes (see pipeline/validate.ts).
-function withoutNulls(row: Record<string, unknown>): Row {
-  for (const [key, value] of Object.entries(row)) if (value === null) delete row[key];
-  return row as unknown as Row;
 }
 
 type EventOutcome =
@@ -239,14 +221,26 @@ async function normalizeEvent(
   const distinctId = resolveDistinctId(event);
   if (!distinctId.ok) return { kind: "rejected", reason: distinctId.reason };
 
+  const eventKind = Object.hasOwn(EVENT_KINDS, eventName)
+    ? (EVENT_KINDS[eventName] as EventKind)
+    : "track";
+  // Identity must be lossless before general JSON hygiene replaces invalid characters.
+  const raw = isRecord(event.properties) ? event.properties : {};
+  const anon = normalizeId(raw.$anon_distinct_id);
+  const alias = normalizeId(raw.alias);
+  if (
+    (eventKind === "identify" && anon.status === "quarantine") ||
+    (eventKind === "alias" && alias.status === "quarantine")
+  ) {
+    return { kind: "rejected", reason: "posthog.identity_id_invalid" };
+  }
+
   const coerced = coerceJsonObject(rawProperties(event));
   if (coerced.status === "quarantine") {
     return { kind: "rejected", reason: `posthog.properties_${coerced.reason}` };
   }
   // A fresh sanitized copy, so keys can be moved out of it.
   const properties: Record<string, unknown> = coerced.status === "ok" ? coerced.value : {};
-
-  const eventKind = EVENT_KINDS[eventName] ?? "track";
 
   // Column inputs, read before the context keys are moved out of properties.
   const lib = stringValue(properties.$lib);
@@ -295,7 +289,7 @@ async function normalizeEvent(
   // Geo for client SDK events only, and never when the event opted out of GeoIP.
   let country: string | null = null;
   if (isClient && !geoipDisabled && context.geo !== null) {
-    country = countryCode(context.geo);
+    country = countryCode(context.geo.country);
     const geo = geoContext(context.geo);
     if (geo !== null) setOwn(rawContext, "geo", geo);
   }
@@ -313,7 +307,6 @@ async function normalizeEvent(
   if (eventKind === "identify") {
     distinctIdKind = "user";
     userId = distinctId.value;
-    const anon = normalizeId(properties.$anon_distinct_id);
     anonymousId = anon.status === "ok" ? anon.value : null;
   } else if (isIdentified === true) {
     distinctIdKind = "user";
@@ -337,13 +330,13 @@ async function normalizeEvent(
     sourceProtocol: "posthog",
     distinctId: distinctId.value,
     eventKind,
-    rawEventName: eventName,
+    rawEventName: eventKind === "screen" ? viewName : eventName,
     hashTimestamp: time.hashTimestamp,
     properties,
     traits,
   });
 
-  const row = withoutNulls({
+  const row = compact<Row>({
     project_id: context.projectId,
     event_id: eventId,
     ...time.columns,
@@ -379,18 +372,23 @@ export async function normalizePostHog(
 ): Promise<NormalizeResult> {
   const events: Row[] = [];
   const identityEdges: IdentityEdgesRow[] = [];
+  const identityEdgeEventIndices: number[] = [];
   const rejected: RejectedEvent[] = [];
   const discarded: Record<string, number> = {};
   for (const [index, event] of payload.events.entries()) {
     const outcome = await normalizeEvent(event, payload.sentAt, context);
     if (outcome.kind === "row") {
+      context.onRow?.(outcome.row, outcome.edge, events.length, identityEdges.length);
       events.push(outcome.row);
-      if (outcome.edge !== null) identityEdges.push(outcome.edge);
+      if (outcome.edge !== null) {
+        identityEdges.push(outcome.edge);
+        identityEdgeEventIndices.push(events.length - 1);
+      }
     } else if (outcome.kind === "rejected") {
       rejected.push({ index, reason: outcome.reason });
     } else {
       discarded[outcome.reason] = (discarded[outcome.reason] ?? 0) + 1;
     }
   }
-  return { events, identityEdges, rejected, discarded };
+  return { events, identityEdges, identityEdgeEventIndices, rejected, discarded };
 }

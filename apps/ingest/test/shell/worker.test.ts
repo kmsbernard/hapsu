@@ -3,6 +3,7 @@
 import { runInDurableObject, SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { normalizePostHog } from "../../src/adapters/posthog/normalize.ts";
 import { SEGMENT_SETTINGS_RESPONSE } from "../../src/adapters/segment/index.ts";
 import app from "../../src/index.ts";
 import { DEFAULT_SHELL_LIMITS } from "../../src/shell/config.ts";
@@ -53,6 +54,7 @@ describe("error response policy (brief 6.2 rule 2)", () => {
       bad_gzip: 400,
       read_failed: 400,
       body_too_large: 413,
+      output_too_large: 413,
       wire_too_large: 413,
       too_many_events: 413,
       unsupported_encoding: 415,
@@ -492,6 +494,137 @@ describe("byte limit per key", () => {
 });
 
 describe("byte quota per key (src/quota/)", () => {
+  const allow = { limit: async () => ({ success: true }) } as RateLimit;
+  function outputEnv(reserve: ReturnType<typeof vi.fn>) {
+    return {
+      ...env,
+      INGEST_WRITE_KEYS: JSON.stringify({ output_key: "output_project" }),
+      IP_RATE_LIMITER: allow,
+      KEY_RATE_LIMITER: allow,
+      KEY_BYTES_LIMITER: allow,
+      QUOTA_CHUNK_BYTES: 1,
+      WRITE_KEY_QUOTA: { getByName: () => ({ reserve }) } as never,
+    };
+  }
+  function outputRequest(batch: unknown[], context?: unknown) {
+    return new Request(`${ORIGIN}/v1/batch`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: json({ writeKey: "output_key", batch, context }),
+    });
+  }
+
+  it("bills expanded Segment context and both streams using exact UTF-8 output bytes", async () => {
+    const streams = fakeStreams();
+    const logs = captureLogs();
+    const reserve = vi.fn(async (req: { want: number }) => ({
+      granted: req.want,
+      expiresAt: Date.now() + 3_600_000,
+    }));
+    const batch = Array.from({ length: 10 }, (_, i) => ({
+      type: "identify",
+      userId: `u${i}`,
+      anonymousId: `a${i}`,
+    }));
+    const request = outputRequest(batch, { shared: "한".repeat(80_000) });
+    const inputBytes = new TextEncoder().encode(await request.clone().text()).byteLength;
+    const response = await app.fetch(request, outputEnv(reserve));
+    expect(response.status).toBe(200);
+    const outputBytes = [...streams.eventRows, ...streams.edgeRows].reduce(
+      (sum, row) => sum + new TextEncoder().encode(JSON.stringify(row)).byteLength,
+      0,
+    );
+    expect(outputBytes).toBeGreaterThan(inputBytes * 9);
+    expect(reserve).toHaveBeenCalledExactlyOnceWith({
+      min: outputBytes,
+      want: outputBytes,
+      debt: 0,
+    });
+    expect(logs.requestLines()[0]?.output_bytes).toBe(outputBytes);
+    expect(Object.keys(logs.requestLines()[0]?.timings_ms ?? {}).sort()).toEqual([
+      "body",
+      "edges_send",
+      "events_send",
+      "key",
+      "limit",
+      "normalize",
+      "parse",
+      "quota",
+      "validate",
+    ]);
+    for (const duration of Object.values(logs.requestLines()[0]?.timings_ms ?? {}))
+      expect(duration).toBeGreaterThanOrEqual(0);
+  });
+
+  it.each([undefined, 1_000_000])(
+    "rejects amplified output at cap %s before quota or send",
+    async (cap) => {
+      const streams = fakeStreams();
+      const logs = captureLogs();
+      const reserve = vi.fn();
+      const batch = Array.from({ length: 1000 }, () => ({
+        type: "track",
+        event: "tap",
+        userId: "u",
+      }));
+      const response = await app.fetch(outputRequest(batch, { shared: "x".repeat(250_000) }), {
+        ...outputEnv(reserve),
+        MAX_OUTPUT_BYTES: cap,
+      });
+      await expectError(response, "output_too_large");
+      expect(reserve).not.toHaveBeenCalled();
+      expect(streams.eventRows).toEqual([]);
+      expect(streams.edgeRows).toEqual([]);
+      expect(logs.requestLines()[0]?.quota_source).toBeUndefined();
+    },
+  );
+
+  it("records each stream wait separately in the request timings", async () => {
+    fakeStreams();
+    const logs = captureLogs();
+    vi.spyOn(env.EVENTS_STREAM, "send").mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
+    vi.spyOn(env.IDENTITY_EDGES_STREAM, "send").mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    const reserve = vi.fn(async (req: { want: number }) => ({
+      granted: req.want,
+      expiresAt: Date.now() + 3_600_000,
+    }));
+    const response = await app.fetch(
+      outputRequest([{ type: "identify", userId: "u", anonymousId: "a" }]),
+      outputEnv(reserve),
+    );
+    expect(response.status).toBe(200);
+    const timing = logs.requestLines()[0]?.timings_ms;
+    expect(timing?.events_send).toBeGreaterThanOrEqual(10);
+    expect(timing?.edges_send).toBeGreaterThanOrEqual(20);
+  });
+
+  it("does not send or charge edges of a Segment identify row over 1 MB", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const reserve = vi.fn();
+    const response = await app.fetch(
+      outputRequest([
+        {
+          type: "identify",
+          userId: "user",
+          anonymousId: "anonymous",
+          properties: { pad: "x".repeat(250_000) },
+          traits: { pad: "x".repeat(250_000) },
+          context: { library: { name: "x".repeat(250_000) } },
+        },
+      ]),
+      outputEnv(reserve),
+    );
+    expect(response.status).toBe(200);
+    expect(streams.eventRows).toEqual([]);
+    expect(streams.edgeRows).toEqual([]);
+    expect(reserve).not.toHaveBeenCalled();
+  });
+
   /** The quota object name for a key: what keys.ts derives, and what the log line shows. */
   async function keyId(writeKey: string): Promise<string> {
     const digest = new Uint8Array(
@@ -516,7 +649,18 @@ describe("byte quota per key (src/quota/)", () => {
     // Pinned: `hapsu cf init` prints the same name for a key (packages/cli quotaObjectName).
     expect(id).toBe("4204c8154c7e9b1cded7e36a786452bc");
     const body = json(phBatch(key));
-    const size = new TextEncoder().encode(body).byteLength;
+    const normalized = await normalizePostHog(
+      { events: phBatch(key).batch, sentAt: undefined },
+      {
+        projectId: key.endsWith("over") ? "proj_quota_over" : "proj_quota_fault",
+        receivedAt: new Date(),
+        geo: null,
+      },
+    );
+    const size = normalized.events.reduce(
+      (sum, row) => sum + new TextEncoder().encode(JSON.stringify(row)).byteLength,
+      0,
+    );
     // The operator's per-key override (Data Studio): room for exactly three bodies today.
     await runInDurableObject(quotaNamespace().getByName(id), (_, state) => {
       state.storage.sql.exec("INSERT OR REPLACE INTO budget VALUES ('day', ?)", 3 * size);
@@ -562,8 +706,8 @@ describe("byte quota per key (src/quota/)", () => {
     expect(other.status).toBe(200);
   });
 
-  it("counts decompressed body bytes of bodies that are sent, not wire bytes or refused batches", async () => {
-    fakeStreams();
+  it("counts valid output bytes rather than decompressed padding or refused batches", async () => {
+    const streams = fakeStreams();
     const logs = captureLogs();
     const head = json(posthogBatch(1));
     const body = `${head.slice(0, -1)},"pad":"${"x".repeat(1_234_567 - head.length - 9)}"}`;
@@ -572,6 +716,12 @@ describe("byte quota per key (src/quota/)", () => {
     });
     expect(res.status).toBe(200);
     expect(logs.requestLines()[0]?.body_bytes).toBe(1_234_567);
+    expect(logs.requestLines()[0]?.output_bytes).toBe(
+      streams.eventRows.reduce(
+        (sum, row) => sum + new TextEncoder().encode(JSON.stringify(row)).byteLength,
+        0,
+      ),
+    );
     const id = await keyId(POSTHOG_KEY);
     const before = await quotaUsage(id);
     // Over the batch cap: answered 413 before the quota, so nothing is counted.
@@ -621,7 +771,14 @@ describe("byte quota per key (src/quota/)", () => {
     const error = vi.spyOn(console, "error");
     const key = "FAKE_QUOTA_KEY_fault";
     const body = json(phBatch(key));
-    const size = new TextEncoder().encode(body).byteLength;
+    const normalized = await normalizePostHog(
+      { events: phBatch(key).batch, sentAt: undefined },
+      { projectId: "proj_quota_fault", receivedAt: new Date(), geo: null },
+    );
+    const size = normalized.events.reduce(
+      (sum, row) => sum + new TextEncoder().encode(JSON.stringify(row)).byteLength,
+      0,
+    );
     // A tiny override so the isolate's chunk is spent by the first request.
     await runInDurableObject(quotaNamespace().getByName(await keyId(key)), (_, state) => {
       state.storage.sql.exec("INSERT OR REPLACE INTO budget VALUES ('day', ?)", size);

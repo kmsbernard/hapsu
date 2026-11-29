@@ -22,6 +22,13 @@ export interface NormalizeContext {
   /** When the Worker received the request. */
   readonly receivedAt: Date;
   readonly geo: Geo | null;
+  /** Shell pre-validation hook, called once per normalized row before retaining it. */
+  readonly onRow?: (
+    row: EventsRow,
+    edge: IdentityEdgesRow | null,
+    eventIndex: number,
+    edgeIndex: number,
+  ) => void;
 }
 
 /** One input event that produced no row. `reason` is a stable, protocol-prefixed code. */
@@ -34,6 +41,8 @@ export interface RejectedEvent {
 export interface NormalizeResult {
   readonly events: EventsRow[];
   readonly identityEdges: IdentityEdgesRow[];
+  /** Parent index in events for each edge, independent of duplicate event IDs. */
+  readonly identityEdgeEventIndices: number[];
   /** Events quarantined one at a time; the rest of the batch continues. */
   readonly rejected: RejectedEvent[];
   /** Events dropped on purpose (for example PostHog `$snapshot`), counted by reason. */

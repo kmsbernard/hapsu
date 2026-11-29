@@ -3,7 +3,7 @@ import { ConfigError, positiveInteger } from "../shell/config.ts";
 
 /**
  * Per-write-key byte quota: the spend bound of the ingest Worker (brief 6.8 risk 2, work plan
- * 8-11). Budgets count decompressed body bytes, the unit the Pipelines sink bills (about
+ * 8-11). Budgets count UTF-8 JSON bytes of valid events and edges delivered to streams (about
  * $0.06 per uncompressed GB).
  *
  * Two budgets per key, both fixed UTC windows:

@@ -5,7 +5,7 @@
  *   hapsu cf init --label quota --quota-daily 100MB --quota-hourly 1GB ...
  *   HAPSU_WRITE_KEY=<key> HAPSU_WRITE_KEY_2=<second key> node --experimental-strip-types \
  *     apps/ingest/scripts/quota-check.ts --url https://<instance>-ingest.<sub>.workers.dev \
- *     --daily-budget 100000000
+ *     --daily-budget 100000000 --tail-file <wrangler-tail.jsonl>
  *
  * The keys come from the environment only and are never printed. Every byte accepted is a
  * real event written to the instance's stream (at most the budget plus the measured
@@ -18,14 +18,14 @@
  *    isolate and every 8 MB call the quota object.
  * 2. `flood`: key 1, gzip bodies that inflate to ~4.99 MB of 999 events (under the batch cap,
  *    so they are sent), `--concurrency` in parallel, until `--seconds` pass or 5 s after the
- *    first 429 `quota_exceeded`. Accepted bytes = 200 answers x decompressed body size,
+ *    first 429 `quota_exceeded`. Accepted output bytes come from complete request logs,
  *    compared with `--daily-budget`. `byte_limited` 429s (the flood limiter) are counted apart.
  * 3. `refusal`: after 21 s (limiter windows clear), one more flood body with key 1: expected
  *    429 `quota_exceeded` with Retry-After. (A small body may still fit in what is left of
  *    the budget, which is correct.)
  * 4. `other_key`: `--latency-requests` small requests with key 2: expected all 200.
  *
- * With `--tail-file <path>` (the output of `wrangler tail <worker> --format json` captured
+ * With required `--tail-file <path>` (the output of `wrangler tail <worker> --format json` captured
  * during the run; scripts/quota-live.sh does this), it also reads the Worker's own
  * `ingest.request` lines: object calls by result (each is one billed Durable Object request),
  * outcomes, the object call time, and server-side duration p50/p99 of requests that called the
@@ -34,6 +34,7 @@
  * Exit code: 0 accepted <= budget + allowed overshoot and the refusal and other key behave,
  * 1 otherwise, 2 usage error.
  */
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
@@ -47,7 +48,7 @@ function usage(message: string): never {
   console.error(`quota-check: ${message}`);
   console.error(
     "usage: HAPSU_WRITE_KEY=<key> HAPSU_WRITE_KEY_2=<key> node --experimental-strip-types " +
-      "apps/ingest/scripts/quota-check.ts --url <ingest URL> --daily-budget <bytes> " +
+      "apps/ingest/scripts/quota-check.ts --url <ingest URL> --daily-budget <bytes> --tail-file <wrangler-tail.jsonl> " +
       "[--seconds 120] [--concurrency 8] [--latency-requests 300] [--json]",
   );
   process.exit(2);
@@ -71,6 +72,7 @@ const positiveInt = (name: string, raw: string | undefined): number => {
   return n;
 };
 if (!values.url) usage("--url is required");
+if (!values["tail-file"]) usage("--tail-file is required to verify actual output-byte accounting");
 const base = values.url.replace(/\/+$/, "");
 const key1 = process.env.HAPSU_WRITE_KEY ?? "";
 const key2 = process.env.HAPSU_WRITE_KEY_2 ?? "";
@@ -145,7 +147,7 @@ async function sequential(key: string, n: number) {
   return { requests: n, statuses, p50_ms: percentile(ms, 50), p99_ms: percentile(ms, 99) };
 }
 
-/** The flood body: ~4.99 MB of 999 events, gzipped; `bodyBytes` is what the quota counts. */
+/** The flood body: ~4.99 MB of input. Output bytes are measured by the Worker logs. */
 function floodBody(): { wire: Uint8Array; bodyBytes: number } {
   const skeleton = JSON.stringify({
     api_key: key1,
@@ -198,10 +200,8 @@ async function flood() {
     sent,
     seconds: (Date.now() - started) / 1000,
     statuses,
-    accepted_bytes: accepted,
+    accepted_input_bytes: accepted,
     budget_bytes: budget,
-    overshoot_bytes: accepted - budget,
-    accepted_over_budget: Math.round((accepted / budget) * 1000) / 1000,
     ...(firstRefusal && { first_refusal: firstRefusal }),
   };
 }
@@ -236,6 +236,10 @@ interface RequestLine {
   outcome: string;
   status: number;
   duration_ms: number;
+  key_id?: string;
+  output_bytes?: number;
+  quota_source?: "local" | "waited" | "rpc";
+  timings_ms?: Record<string, number>;
   quota_call?: string;
   quota_call_ms?: number;
   quota_failed_open?: boolean;
@@ -271,15 +275,33 @@ function summarizeTail(path: string) {
     .map((l) => l.quota_call_ms)
     .filter((m): m is number => typeof m === "number")
     .sort((a, b) => a - b);
+  const keyId = createHash("sha256").update(key1).digest("hex").slice(0, 32);
+  const accepted = lines.filter(
+    (line) => line.key_id === keyId && line.status === 200 && typeof line.output_bytes === "number",
+  );
+  const stages = [...new Set(lines.flatMap((line) => Object.keys(line.timings_ms ?? {})))];
   return {
+    accepted_output_requests: accepted.length,
+    accepted_output_bytes: accepted.reduce((sum, line) => sum + (line.output_bytes ?? 0), 0),
+    timings_ms: Object.fromEntries(
+      stages.map((stage) => {
+        const ms = lines
+          .filter((line) => line.outcome === "ok")
+          .map((line) => line.timings_ms?.[stage])
+          .filter((n): n is number => typeof n === "number")
+          .sort((a, b) => a - b);
+        return [stage, { n: ms.length, p50: percentile(ms, 50), p99: percentile(ms, 99) }];
+      }),
+    ),
     request_lines: lines.length,
     outcomes: count((l) => l.outcome),
     // Each is one RPC call, so one billed Durable Object request.
     object_calls: count((l) => l.quota_call),
     failed_open: lines.filter((l) => l.quota_failed_open).length,
     object_call_ms: { p50: percentile(callMs, 50), p99: percentile(callMs, 99) },
-    ok_duration_spent_locally: durations((l) => l.quota_call === undefined),
-    ok_duration_with_object_call: durations((l) => l.quota_call !== undefined),
+    ok_duration_spent_locally: durations((l) => l.quota_source === "local"),
+    ok_duration_waited: durations((l) => l.quota_source === "waited"),
+    ok_duration_with_object_call: durations((l) => l.quota_source === "rpc"),
   };
 }
 
@@ -310,7 +332,12 @@ if (values["tail-file"]) {
 }
 
 const ok =
-  floodResult.accepted_bytes <= budget + ALLOWED_OVERSHOOT_BYTES &&
+  server !== undefined &&
+  server.accepted_output_requests ===
+    (latency.statuses["200"] ?? 0) +
+      (floodResult.statuses["200"] ?? 0) +
+      (refusal.status === 200 ? 1 : 0) &&
+  server.accepted_output_bytes <= budget + ALLOWED_OVERSHOOT_BYTES &&
   floodResult.first_refusal !== undefined &&
   refusal.status === 429 &&
   refusal.code === "quota_exceeded" &&

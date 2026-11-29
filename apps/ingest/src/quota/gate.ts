@@ -57,7 +57,7 @@ export interface QuotaCall {
   readonly error?: string;
 }
 
-export type QuotaDecision =
+export type QuotaDecision = { readonly source: "local" | "waited" | "rpc" } & (
   | {
       readonly allowed: true;
       readonly call?: QuotaCall;
@@ -76,7 +76,8 @@ export type QuotaDecision =
       readonly reason: "unavailable";
       readonly error: string;
       readonly call?: QuotaCall;
-    };
+    }
+);
 
 interface KeyState {
   /** Granted bytes not yet spent, valid until `expiresAt`. */
@@ -95,6 +96,9 @@ interface KeyState {
   /** Emergency bytes not yet reported to the object. */
   debt: number;
   inflight: Promise<QuotaCall> | null;
+  reservationSequence: number;
+  /** Newest valid reply applied; a newer transport failure does not supersede a refusal. */
+  replySequence: number;
 }
 
 const HOUR_MS = 3_600_000;
@@ -112,16 +116,18 @@ export class QuotaGate {
   async admit(keyId: string, bytes: number, reserve: Reserver): Promise<QuotaDecision> {
     const s = this.state(keyId);
     let call: QuotaCall | undefined;
+    let source: QuotaDecision["source"] = "local";
     for (;;) {
       const now = this.now();
       if (s.expiresAt <= now) s.bytes = 0;
       if (s.bytes >= bytes) {
         s.bytes -= bytes;
-        return { allowed: true, ...(call && { call }) };
+        return { allowed: true, source, ...(call && { call }) };
       }
       if (s.refusal !== null && s.refusedUntil > now) {
         return {
           allowed: false,
+          source,
           reason: "exceeded",
           period: s.refusal.period,
           retryAfterSeconds: Math.min(
@@ -131,19 +137,15 @@ export class QuotaGate {
           ...(call && { call }),
         };
       }
-      if (s.unavailableUntil > now) return this.emergency(s, bytes, now, call);
+      if (s.unavailableUntil > now) return { ...this.emergency(s, bytes, now, call), source };
       if (s.inflight !== null) {
         // Another request of this isolate is asking; its answer may cover this one too.
+        if (source === "local") source = "waited";
         await s.inflight;
         continue;
       }
+      source = "rpc";
       call = await this.reserve(keyId, s, bytes - s.bytes, reserve);
-      if (call.result === "granted" && s.bytes >= bytes) {
-        // Spend at once: a grant whose hour this isolate's clock already sees as over is
-        // still counted in that hour by the object.
-        s.bytes -= bytes;
-        return { allowed: true, call };
-      }
     }
   }
 
@@ -163,6 +165,8 @@ export class QuotaGate {
         emergencyHourEnd: 0,
         debt: 0,
         inflight: null,
+        reservationSequence: 0,
+        replySequence: 0,
       };
       this.keys.set(keyId, s);
     }
@@ -185,15 +189,25 @@ export class QuotaGate {
     if (eligible && s.emergencyBytes >= bytes) {
       s.emergencyBytes -= bytes;
       s.debt += bytes;
-      return { allowed: true, failedOpen: s.lastError, ...(call && { call }) };
+      return { allowed: true, source: "local", failedOpen: s.lastError, ...(call && { call }) };
     }
-    return { allowed: false, reason: "unavailable", error: s.lastError, ...(call && { call }) };
+    return {
+      allowed: false,
+      source: "local",
+      reason: "unavailable",
+      error: s.lastError,
+      ...(call && { call }),
+    };
   }
 
   /** One object call, shared by the isolate's waiting requests and bounded in time. */
   private reserve(keyId: string, s: KeyState, need: number, reserve: Reserver): Promise<QuotaCall> {
     const started = this.now();
+    // Transfer ownership to this RPC. A caller timeout never requeues its debt:
+    // another RPC can only report emergency spend accrued after this transfer.
     const debt = s.debt;
+    s.debt = 0;
+    const sequence = ++s.reservationSequence;
     const request: ReserveRequest = {
       min: need,
       want: Math.max(this.config.chunkBytes, need),
@@ -211,37 +225,49 @@ export class QuotaGate {
         ) {
           throw new TypeError("bad reserve reply");
         }
-        s.debt -= debt;
-        s.unavailableUntil = 0;
+        if (sequence === s.reservationSequence) s.unavailableUntil = 0;
         const now = this.now();
+        const newestReply = sequence >= s.replySequence;
+        if (newestReply) s.replySequence = sequence;
         if (reply.refused !== undefined) {
-          s.last = "refused";
-          s.refusal = { period: reply.refused.period, resetAt: reply.refused.resetAt };
-          s.refusedUntil = Math.min(now + RECHECK_MS, reply.refused.resetAt);
+          if (newestReply) {
+            s.last = "refused";
+            s.refusal = { period: reply.refused.period, resetAt: reply.refused.resetAt };
+            s.refusedUntil = Math.min(now + RECHECK_MS, reply.refused.resetAt);
+          }
           return { result: "refused", ms: now - started, grantedBytes: 0 };
         }
-        if (s.expiresAt !== reply.expiresAt) {
-          s.bytes = s.expiresAt > now ? s.bytes : 0;
+        // Expired late grants must not resurrect an earlier hour or replace newer credit.
+        if (reply.expiresAt > now && reply.expiresAt >= s.expiresAt) {
+          if (s.expiresAt !== reply.expiresAt) s.bytes = 0;
           s.expiresAt = reply.expiresAt;
+          s.bytes += reply.granted;
         }
-        s.bytes += reply.granted;
-        s.last = "granted";
-        s.lastGrantExpiresAt = reply.expiresAt;
-        s.refusal = null;
-        s.refusedUntil = 0;
+        if (newestReply) {
+          s.last = "granted";
+          s.lastGrantExpiresAt = reply.expiresAt;
+          s.refusal = null;
+          s.refusedUntil = 0;
+        }
         return { result: "granted", ms: now - started, grantedBytes: reply.granted };
       } catch (error) {
+        // The underlying RPC, not its caller timeout, returns unacknowledged debt once.
+        s.debt += debt;
         const name = error instanceof Error ? error.name : typeof error;
-        s.lastError = name;
-        s.unavailableUntil = this.now() + UNAVAILABLE_BACKOFF_MS;
+        if (sequence === s.reservationSequence) {
+          s.lastError = name;
+          s.unavailableUntil = this.now() + UNAVAILABLE_BACKOFF_MS;
+        }
         return { result: "failed", ms: this.now() - started, grantedBytes: 0, error: name };
       }
     })();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<QuotaCall>((resolve) => {
       timer = setTimeout(() => {
-        s.lastError = "QuotaTimeout";
-        s.unavailableUntil = this.now() + UNAVAILABLE_BACKOFF_MS;
+        if (sequence === s.reservationSequence) {
+          s.lastError = "QuotaTimeout";
+          s.unavailableUntil = this.now() + UNAVAILABLE_BACKOFF_MS;
+        }
         resolve({
           result: "failed",
           ms: this.now() - started,

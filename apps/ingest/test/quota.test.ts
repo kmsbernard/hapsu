@@ -165,6 +165,7 @@ describe("quota object accounting", () => {
       { min: 1.5, want: 2, debt: 0 },
       { min: 5, want: 1, debt: 0 },
       { min: 1, want: 1, debt: Number.NaN },
+      { min: 1, want: 1, debt: -10 },
     ]) {
       let thrown: unknown;
       try {
@@ -391,6 +392,151 @@ describe("isolate gate", () => {
 
 describe("isolate gate failure modes", () => {
   const failing: Reserver = () => Promise.reject(new TypeError("object down for key hk_secret"));
+
+  it.each(["late", "early", "rollover"] as const)(
+    "settles overlapping RPC debt once (%s A response)",
+    async (order) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let now = T0 + 60_000;
+      const gate = new QuotaGate(config({ chunkBytes: 100 }), () => now);
+      const id = keyId();
+      const grant: Reserver = async (_key, request) => ({
+        granted: request.want,
+        expiresAt: periods(now).hourEnd,
+      });
+      await gate.admit(id, 100, grant);
+      await gate.admit(id, 10, failing); // debt = 10
+      now += UNAVAILABLE_BACKOFF_MS;
+      const calls: ReserveRequest[] = [];
+      const releases: ((reply: ReserveReply) => void)[] = [];
+      const pending: Reserver = (_key, request) => {
+        calls.push(request);
+        return new Promise((resolve) => releases.push(resolve));
+      };
+      const oldHourEnd = periods(now).hourEnd;
+      const a = gate.admit(id, 1, pending);
+      now += 2_000;
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await a).toMatchObject({ allowed: true, failedOpen: "QuotaTimeout" });
+      await gate.admit(id, 2, pending); // new emergency debt while A remains unresolved
+      expect(calls.map((call) => call.debt)).toEqual([10]);
+      now += UNAVAILABLE_BACKOFF_MS;
+      if (order === "rollover") now = oldHourEnd + 1;
+      const b = gate.admit(id, 100, pending);
+      expect(calls.map((call) => call.debt)).toEqual([10, 3]);
+      if (order === "early") releases[0]?.({ granted: 100, expiresAt: oldHourEnd });
+      releases[1]?.({ granted: 100, expiresAt: periods(now).hourEnd });
+      expect(await b).toMatchObject({ allowed: true, source: "rpc" });
+      if (order !== "early") releases[0]?.({ granted: 100, expiresAt: oldHourEnd });
+      await vi.advanceTimersByTimeAsync(0);
+      // Consume valid late credit, or verify that an expired grant was discarded at rollover.
+      let c: ReserveRequest | undefined;
+      expect(
+        await gate.admit(id, 101, async (_key, request) => {
+          c = request;
+          return { granted: request.want, expiresAt: periods(now).hourEnd };
+        }),
+      ).toMatchObject({ allowed: true });
+      expect(c?.debt).toBe(0);
+      expect(c?.min).toBe(order === "rollover" ? 101 : 1);
+      expect(calls.every((call) => call.debt >= 0)).toBe(true);
+    },
+  );
+
+  it("reports local hits separately from requests waiting for another RPC", async () => {
+    const gate = new QuotaGate(config({ chunkBytes: 100 }));
+    const id = keyId();
+    let release: (reply: ReserveReply) => void = () => {};
+    const reserve: Reserver = () =>
+      new Promise((resolve) => {
+        release = resolve;
+      });
+    const a = gate.admit(id, 10, reserve);
+    const b = gate.admit(id, 10, reserve);
+    release({ granted: 100, expiresAt: periods(Date.now()).hourEnd });
+    expect(await a).toMatchObject({ source: "rpc", call: { result: "granted" } });
+    const waiter = await b;
+    expect(waiter).toMatchObject({ allowed: true, source: "waited" });
+    expect(waiter.call).toBeUndefined();
+    expect(await gate.admit(id, 10, reserve)).toEqual({ allowed: true, source: "local" });
+  });
+
+  it.each(["refused", "failed"] as const)(
+    "a late %s response cannot overwrite a newer grant",
+    async (result) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let now = T0;
+      const gate = new QuotaGate(config({ chunkBytes: 100 }), () => now);
+      const id = keyId();
+      const grant: Reserver = async (_key, request) => ({
+        granted: request.want,
+        expiresAt: periods(now).hourEnd,
+      });
+      await gate.admit(id, 100, grant);
+      await gate.admit(id, 10, failing);
+      now += UNAVAILABLE_BACKOFF_MS;
+      let resolve: (reply: ReserveReply) => void = () => {};
+      let reject: (error: Error) => void = () => {};
+      const a = gate.admit(
+        id,
+        1,
+        () =>
+          new Promise((yes, no) => {
+            resolve = yes;
+            reject = no;
+          }),
+      );
+      now += 2_000;
+      await vi.advanceTimersByTimeAsync(2_000);
+      await a;
+      now += UNAVAILABLE_BACKOFF_MS;
+      await gate.admit(id, 100, grant);
+      if (result === "refused") {
+        resolve({
+          granted: 0,
+          expiresAt: periods(now).hourEnd,
+          refused: { period: "day", resetAt: periods(now).dayEnd },
+        });
+      } else reject(new TypeError("late fault"));
+      await vi.advanceTimersByTimeAsync(0);
+      const reserve = vi.fn(grant);
+      expect(await gate.admit(id, 100, reserve)).toMatchObject({ allowed: true, source: "rpc" });
+      expect(reserve.mock.calls[0]?.[1].debt).toBe(result === "failed" ? 10 : 0);
+      // The old RPC's debt was restored on failure once, and is no longer pending.
+      const next = vi.fn(grant);
+      await gate.admit(id, 100, next);
+      expect(next.mock.calls[0]?.[1].debt).toBe(0);
+    },
+  );
+
+  it("applies a late refusal when the newer RPC only failed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let now = T0;
+    const gate = new QuotaGate(config({ chunkBytes: 100 }), () => now);
+    const id = keyId();
+    await gate.admit(id, 100, async () => ({ granted: 100, expiresAt: periods(now).hourEnd }));
+    let release: (reply: ReserveReply) => void = () => {};
+    const a = gate.admit(
+      id,
+      1,
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    now += 2_000;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await a;
+    now += UNAVAILABLE_BACKOFF_MS;
+    await gate.admit(id, 1, failing);
+    release({
+      granted: 0,
+      expiresAt: periods(now).hourEnd,
+      refused: { period: "day", resetAt: periods(now).dayEnd },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await gate.admit(id, 1, failing)).toMatchObject({ allowed: false, reason: "exceeded" });
+  });
 
   it("object fault after a grant: one emergency chunk per hour, then 503, then debt is counted", async () => {
     let now = T0 + 60_000;

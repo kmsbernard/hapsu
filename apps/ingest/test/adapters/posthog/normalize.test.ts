@@ -15,6 +15,54 @@ const SEOUL: Geo = { country: "KR", region: "Seoul", city: "Seoul" };
 const RN_LIB = { $lib: "posthog-react-native", $lib_version: "4.87.3" };
 const PY_LIB = { $lib: "posthog-python", $lib_version: "7.91.4" };
 
+describe("identity and hash regressions", () => {
+  it.each(["$identify", "$create_alias"])(
+    "validates raw IDs for %s before sanitizing",
+    async (event) => {
+      const field = event === "$identify" ? "$anon_distinct_id" : "alias";
+      const result = await run(
+        ["anon\u0000", "anon\ud800", "anon\ufffd"].map((id) => ({
+          event,
+          distinct_id: "user",
+          properties: { [field]: id },
+        })),
+      );
+      expect(result.rejected).toEqual([
+        { index: 0, reason: "posthog.identity_id_invalid" },
+        { index: 1, reason: "posthog.identity_id_invalid" },
+      ]);
+      expect(result.events).toHaveLength(1);
+      expect(result.identityEdges.map((edge) => edge.from_id)).toEqual(["anon\ufffd"]);
+      expect(result.identityEdgeEventIndices).toEqual([0]);
+    },
+  );
+
+  it.each(["constructor", "toString", "__proto__"])(
+    "treats prototype name %s as data",
+    async (name) => {
+      const row = await one({ event: name, properties: { $os: name } });
+      expect(row.event_kind).toBe("track");
+      expect(row.event_name).toBe(name);
+      expect(row.platform).toBe("unknown");
+    },
+  );
+
+  it("keeps screen names in UUID-less deterministic hashes", async () => {
+    const rows = await run(
+      ["Home", "Checkout", "Home"].map((name) => ({
+        event: "$screen",
+        distinct_id: "user",
+        timestamp: RECEIVED,
+        properties: { $screen_name: name },
+      })),
+    );
+    const ids = rows.events.map((row) => row.event_id);
+    expect(ids.every((id) => id.startsWith("h1:"))).toBe(true);
+    expect(ids[0]).not.toBe(ids[1]);
+    expect(ids[0]).toBe(ids[2]);
+  });
+});
+
 interface RunOptions {
   sentAt?: unknown;
   geo?: Geo | null;
@@ -547,6 +595,10 @@ function nested(depth: number): unknown {
 
 describe("per-event quarantine reasons", () => {
   const cases: [string, unknown][] = [
+    [
+      "posthog.identity_id_invalid",
+      { event: "$identify", distinct_id: "d", properties: { $anon_distinct_id: "a\u0000" } },
+    ],
     ["posthog.event_not_object", null],
     ["posthog.event_not_object", ["e"]],
     ["posthog.event_name_missing", { distinct_id: "d" }],

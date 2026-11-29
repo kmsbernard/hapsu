@@ -1,4 +1,5 @@
 import type { Env } from "../env.ts";
+import { DEFAULT_MAX_OUTPUT_BYTES } from "../pipeline/limits.ts";
 
 /** Input limits the HTTP shell enforces before an adapter sees a request. */
 export interface ShellLimits {
@@ -8,6 +9,7 @@ export interface ShellLimits {
   maxWireBytes: number;
   /** Events in one request, counted by the route's `eventCount` before normalization. */
   maxBatchEvents: number;
+  maxOutputBytes: number;
 }
 
 /** The brief's ceiling for a decompressed body. Decimal, so below 5 MiB as well. */
@@ -23,6 +25,7 @@ export const DEFAULT_SHELL_LIMITS: Readonly<ShellLimits> = Object.freeze({
   // posthog-python `flush_at`). 1,000 leaves room for apps that raise it; at 5 MB it still
   // allows 5 KB per event.
   maxBatchEvents: 1_000,
+  maxOutputBytes: DEFAULT_MAX_OUTPUT_BYTES,
 });
 
 /** A deployment problem (missing secret, bad var). Answered 503 so SDKs keep the batch. */
@@ -54,9 +57,14 @@ let cached: { key: string; limits: ShellLimits } | null = null;
 
 /** Limits from `vars`, parsed once per isolate (re-parsed only if the values change). */
 export function shellLimits(env: Env): ShellLimits {
-  const key = `${env.MAX_BODY_BYTES}|${env.MAX_WIRE_BYTES}|${env.MAX_BATCH_EVENTS}`;
+  const key = `${env.MAX_BODY_BYTES}|${env.MAX_WIRE_BYTES}|${env.MAX_BATCH_EVENTS}|${env.MAX_OUTPUT_BYTES}`;
   if (cached?.key === key) return cached.limits;
   const limits: ShellLimits = {
+    maxOutputBytes: positiveInteger(
+      "MAX_OUTPUT_BYTES",
+      env.MAX_OUTPUT_BYTES,
+      DEFAULT_SHELL_LIMITS.maxOutputBytes,
+    ),
     maxBodyBytes: positiveInteger(
       "MAX_BODY_BYTES",
       env.MAX_BODY_BYTES,

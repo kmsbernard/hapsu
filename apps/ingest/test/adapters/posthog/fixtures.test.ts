@@ -102,6 +102,7 @@ describe("posthog-python 7.91.4 fixture replay", () => {
         }),
       ],
       identityEdges: [],
+      identityEdgeEventIndices: [],
       rejected: [],
       discarded: {},
     });

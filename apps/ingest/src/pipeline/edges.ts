@@ -4,6 +4,7 @@ import { LruSet } from "./lru.ts";
 
 /** Why a valid edge was not sent. Stable: these strings are log keys. */
 export const EDGE_DROP_REASONS = [
+  "parent_quarantined",
   /** `from_id` equals `to_id` (brief 6.3, identity_edges discard filter). */
   "self_reference",
   /** `from_id` or `to_id` is a meaningless placeholder such as "undefined" or "guest". */

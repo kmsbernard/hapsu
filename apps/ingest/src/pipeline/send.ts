@@ -9,7 +9,7 @@ import {
   observedEdgeCache,
   observedEdgeKey,
 } from "./edges.ts";
-import { resolveLimits, type SendLimits } from "./limits.ts";
+import { DEFAULT_MAX_OUTPUT_BYTES, resolveLimits, type SendLimits } from "./limits.ts";
 import type { LruSet } from "./lru.ts";
 import { checkRow, QUARANTINE_REASONS, type QuarantineReason } from "./validate.ts";
 
@@ -27,10 +27,14 @@ export interface SendRowsInput {
   events: readonly EventsRow[];
   /** Normalized edges in request order. */
   identityEdges: readonly IdentityEdgesRow[];
+  /** Parent index in events for each edge; never inferred from possibly duplicated event IDs. */
+  identityEdgeEventIndices: readonly number[];
 }
 
 export interface SendRowsOptions {
   limits?: Partial<SendLimits>;
+  /** Total serialized valid output rows per request. */
+  maxOutputBytes?: number;
   /** Cache for `observed` edge suppression; defaults to the per-isolate cache, `null` disables. */
   observedEdgeCache?: LruSet | null;
   /** Extra fields for the log line. Never pass write keys here. */
@@ -86,6 +90,7 @@ export interface SendRowsResult {
   droppedEdges: DroppedEdge[];
   /** The record that was logged. */
   log: SendLogRecord;
+  timings_ms: { events_send: number; edges_send: number };
 }
 
 export type SendOutcome = "ok" | "events_failed" | "edges_failed";
@@ -196,39 +201,51 @@ function streamLog(
   };
 }
 
-/**
- * Validates and sends one request's rows to the two Pipelines streams.
- *
- * - Every row is checked against the stream schema and size limits; a failing row is
- *   quarantined alone and the rest of its batch continues.
- * - Edges also pass the discard filter and the `observed` suppression cache.
- * - Rows go out in input order, in `send()` calls of at most `maxSendBytes`.
- * - Events are sent first. If an events `send()` fails, the result is not ok and edges are
- *   skipped, since the client will retry the whole batch. An edges failure is logged but
- *   leaves the result ok: edges can be rebuilt from `events` (brief 6.3).
- * - Exactly one log line is written per call.
- */
-export async function sendRows(
-  streams: Streams,
-  input: SendRowsInput,
-  options: SendRowsOptions = {},
-): Promise<SendRowsResult> {
+/** Validates and measures a batch without sending or charging quota. */
+export function prepareRows(input: SendRowsInput, options: SendRowsOptions = {}): PreparedRows {
+  const preparer = createRowPreparer(options);
+  input.events.forEach(preparer.addEvent);
+  input.identityEdges.forEach((row, index) => {
+    preparer.addEdge(row, index, input.identityEdgeEventIndices[index]);
+  });
+  return preparer.finish(input);
+}
+
+/** Incremental preparation bounds shared-context expansion while adapters build rows. */
+export function createRowPreparer(options: SendRowsOptions = {}) {
   const limits = resolveLimits(options.limits);
+  const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+  if (!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes <= 0) {
+    throw new RangeError("maxOutputBytes must be a positive integer");
+  }
   const cache =
     options.observedEdgeCache === undefined ? observedEdgeCache : options.observedEdgeCache;
   const quarantined: QuarantinedRow[] = [];
   const droppedEdges: DroppedEdge[] = [];
 
+  let outputBytes = 0;
+  const measure = (bytes: number) => {
+    outputBytes += bytes;
+    if (outputBytes > maxOutputBytes) throw new OutputTooLargeError();
+  };
   const events: Prepared<EventsRow>[] = [];
-  input.events.forEach((row, index) => {
+  const validParents = new Set<number>();
+  const addEvent = (row: EventsRow, index: number) => {
     const check = checkRow("events", row, limits);
-    if (check.ok) events.push({ index, row, bytes: check.bytes });
-    else quarantined.push({ stream: "events", index, reason: check.reason, detail: check.detail });
-  });
-
+    if (check.ok) {
+      measure(check.bytes);
+      events.push({ index, row, bytes: check.bytes });
+      validParents.add(index);
+    } else
+      quarantined.push({ stream: "events", index, reason: check.reason, detail: check.detail });
+  };
   const edges: Prepared<IdentityEdgesRow>[] = [];
   const observedInRequest = new Set<string>();
-  input.identityEdges.forEach((row, index) => {
+  const addEdge = (row: IdentityEdgesRow, index: number, parent: number | undefined) => {
+    if (parent === undefined || !validParents.has(parent)) {
+      droppedEdges.push({ index, reason: "parent_quarantined" });
+      return;
+    }
     const check = checkRow("identity_edges", row, limits);
     if (!check.ok) {
       quarantined.push({
@@ -252,11 +269,74 @@ export async function sendRows(
       }
       observedInRequest.add(key);
     }
+    measure(check.bytes);
     edges.push({ index, row, bytes: check.bytes });
-  });
+  };
 
+  return {
+    addEvent,
+    addEdge,
+    finish: (input: SendRowsInput): PreparedRows => ({
+      input,
+      options,
+      limits,
+      cache,
+      quarantined,
+      droppedEdges,
+      events,
+      edges,
+      outputBytes,
+    }),
+  };
+}
+
+export class OutputTooLargeError extends Error {
+  override name = "OutputTooLargeError";
+}
+
+/** Validated rows and their measured bytes, reused verbatim after quota admission. */
+export interface PreparedRows {
+  input: SendRowsInput;
+  options: SendRowsOptions;
+  limits: SendLimits;
+  cache: LruSet | null;
+  quarantined: QuarantinedRow[];
+  droppedEdges: DroppedEdge[];
+  events: Prepared<EventsRow>[];
+  edges: Prepared<IdentityEdgesRow>[];
+  outputBytes: number;
+}
+
+/**
+ * Validates and sends one request's rows to the two Pipelines streams.
+ *
+ * - Every row is checked against the stream schema and size limits; a failing row is
+ *   quarantined alone and the rest of its batch continues.
+ * - Edges also pass the discard filter and the `observed` suppression cache.
+ * - Rows go out in input order, in `send()` calls of at most `maxSendBytes`.
+ * - Events are sent first. If an events `send()` fails, the result is not ok and edges are
+ *   skipped, since the client will retry the whole batch. An edges failure is logged but
+ *   leaves the result ok: edges can be rebuilt from `events` (brief 6.3).
+ * - Exactly one log line is written per call.
+ */
+export async function sendRows(
+  streams: Streams,
+  input: SendRowsInput,
+  options: SendRowsOptions = {},
+): Promise<SendRowsResult> {
+  return sendPreparedRows(streams, prepareRows(input, options));
+}
+
+export async function sendPreparedRows(
+  streams: Streams,
+  prepared: PreparedRows,
+): Promise<SendRowsResult> {
+  const { input, options, limits, cache, quarantined, droppedEdges, events, edges } = prepared;
+  const eventsStarted = performance.now();
   const eventsReport = await sendChunks(streams.events, events, limits.maxSendBytes);
 
+  const events_send = performance.now() - eventsStarted;
+  const edgesStarted = performance.now();
   let edgesReport: StreamReport;
   if (eventsReport.failure) {
     edgesReport = { ...emptyReport(), unsent: edges.map((p) => p.index), skipped: true };
@@ -268,6 +348,7 @@ export async function sendRows(
     });
   }
 
+  const edges_send = performance.now() - edgesStarted;
   const outcome: SendOutcome = eventsReport.failure
     ? "events_failed"
     : edgesReport.failure
@@ -312,5 +393,6 @@ export async function sendRows(
     quarantined,
     droppedEdges,
     log,
+    timings_ms: { events_send, edges_send },
   };
 }

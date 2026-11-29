@@ -6,10 +6,14 @@ export {
   OBSERVED_EDGE_CACHE_SIZE,
   observedEdgeCache,
 } from "./edges.ts";
-export { DEFAULT_LIMITS, type SendLimits } from "./limits.ts";
+export { DEFAULT_LIMITS, DEFAULT_MAX_OUTPUT_BYTES, type SendLimits } from "./limits.ts";
 export { LruSet } from "./lru.ts";
 export {
+  createRowPreparer,
   type DroppedEdge,
+  OutputTooLargeError,
+  type PreparedRows,
+  prepareRows,
   type QuarantinedRow,
   type SendFailure,
   type SendLogRecord,
@@ -19,6 +23,7 @@ export {
   type SendRowsResult,
   type StreamReport,
   type Streams,
+  sendPreparedRows,
   sendRows,
   streamsFromEnv,
 } from "./send.ts";

@@ -63,6 +63,7 @@ export const ERROR_STATUS = {
   bad_gzip: 400,
   read_failed: 400,
   body_too_large: 413,
+  output_too_large: 413,
   wire_too_large: 413,
   too_many_events: 413,
   unsupported_encoding: 415,

@@ -8,7 +8,12 @@ import type {
   RequestInfo,
 } from "../adapters/types.ts";
 import type { Env } from "../env.ts";
-import { sendRows, streamsFromEnv } from "../pipeline/send.ts";
+import {
+  createRowPreparer,
+  OutputTooLargeError,
+  sendPreparedRows,
+  streamsFromEnv,
+} from "../pipeline/send.ts";
 import { quotaConfig } from "../quota/config.ts";
 import { isolateQuotaGate, type QuotaDecision } from "../quota/gate.ts";
 import { readBody } from "./body.ts";
@@ -70,6 +75,20 @@ export interface RequestLogRecord {
   quota_error?: string;
   /** Why the request failed, in words that never contain request content. */
   detail?: string;
+  output_bytes?: number;
+  quota_source?: QuotaDecision["source"];
+  timings_ms: Record<
+    | "body"
+    | "parse"
+    | "limit"
+    | "key"
+    | "normalize"
+    | "validate"
+    | "quota"
+    | "events_send"
+    | "edges_send",
+    number
+  >;
   duration_ms: number;
 }
 
@@ -130,9 +149,8 @@ function writeLog(record: RequestLogRecord): void {
  * 5. adapter `parse` (JSON, write key extraction);
  * 6. write key → project (one SHA-256), then the per-key request and byte limits;
  * 7. per-batch event cap;
- * 8. per-key byte quota (src/quota/), on decompressed bytes of bodies that will be sent: the
- *    spend bound; the three limiters above only shed floods in front of it;
- * 9. `normalize`, then `sendRows`, then the route's success answer.
+ * 8. normalize and validate once, enforcing the total output cap;
+ * 9. admit valid output bytes against quota, then send the prepared rows.
  *
  * The per-key limit needs the key, which PostHog and Segment RN carry only in the body, so it
  * cannot come before the body read; the per-IP limit covers that gap.
@@ -158,6 +176,29 @@ export async function handleIngest(
     rejected: {},
     discarded: {},
     duration_ms: 0,
+    timings_ms: {
+      body: 0,
+      parse: 0,
+      limit: 0,
+      key: 0,
+      normalize: 0,
+      validate: 0,
+      quota: 0,
+      events_send: 0,
+      edges_send: 0,
+    },
+  };
+  const timed = async <T>(
+    stage: keyof RequestLogRecord["timings_ms"],
+    run: () => T | Promise<T>,
+  ): Promise<T> => {
+    const start = performance.now();
+    try {
+      return await run();
+    } finally {
+      log.timings_ms[stage] +=
+        performance.now() - start - (stage === "normalize" ? log.timings_ms.validate : 0);
+    }
   };
   const finish = (response: Response): Response => {
     log.status = response.status;
@@ -179,6 +220,7 @@ export async function handleIngest(
   };
 
   const quotaLog = (decision: QuotaDecision) => {
+    log.quota_source = decision.source;
     if (decision.call) {
       log.quota_call = decision.call.result;
       log.quota_call_ms = decision.call.ms;
@@ -214,36 +256,42 @@ export async function handleIngest(
     }
 
     // 3. Per-IP limit.
-    const ip = await checkLimit(env.IP_RATE_LIMITER, ipLimiterKey(request.headers));
+    const ip = await timed("limit", () =>
+      checkLimit(env.IP_RATE_LIMITER, ipLimiterKey(request.headers)),
+    );
     failedOpen("ip", ip);
     if (!ip.allowed) {
       return fail("rate_limited", "ip", { "retry-after": String(RATE_LIMIT_RETRY_AFTER_SECONDS) });
     }
 
     // 4. Body.
-    const read = await readBody(request.body, encoding, limits);
+    const read = await timed("body", () => readBody(request.body, encoding, limits));
     log.wire_bytes = read.wireBytes;
     if (!read.ok) return fail(read.reason);
     log.body_bytes = read.body.byteLength;
 
     // 5. Parse.
-    const parsed = route.parse(info, read.body);
+    const parsed = await timed("parse", () => route.parse(info, read.body));
     if (!parsed.ok) return fail(PARSE_ERROR_CODES[parsed.error.kind], parsed.error.detail);
     log.events_in = route.eventCount(parsed.payload);
 
     // 6. Key → project, then the per-key request and byte limits.
-    const resolver = await keyResolverFromSecret(env.INGEST_WRITE_KEYS);
-    const resolved = await resolver.resolve(parsed.writeKey);
+    const resolved = await timed("key", async () => {
+      const resolver = await keyResolverFromSecret(env.INGEST_WRITE_KEYS);
+      return resolver.resolve(parsed.writeKey);
+    });
     if (resolved === null) return fail("unknown_write_key");
     log.project_id = resolved.projectId;
     log.key_id = resolved.limiterKey;
     const limiterKey = `key:${resolved.limiterKey}`;
-    const key = await checkLimit(env.KEY_RATE_LIMITER, limiterKey);
+    const key = await timed("limit", () => checkLimit(env.KEY_RATE_LIMITER, limiterKey));
     failedOpen("key", key);
     if (!key.allowed) {
       return fail("rate_limited", "key", { "retry-after": String(RATE_LIMIT_RETRY_AFTER_SECONDS) });
     }
-    const bytes = await checkLimit(env.KEY_BYTES_LIMITER, limiterKey, bodyKilobytes(read.body));
+    const bytes = await timed("limit", () =>
+      checkLimit(env.KEY_BYTES_LIMITER, limiterKey, bodyKilobytes(read.body)),
+    );
     failedOpen("bytes", bytes);
     if (!bytes.allowed) {
       return fail("byte_limited", "bytes", {
@@ -256,37 +304,51 @@ export async function handleIngest(
       return fail("too_many_events", `more than ${limits.maxBatchEvents} events`);
     }
 
-    // 8. Byte quota.
-    const namespace = env.WRITE_KEY_QUOTA as NonNullable<Env["WRITE_KEY_QUOTA"]>;
-    const admitted = await isolateQuotaGate(quota).admit(
-      resolved.limiterKey,
-      read.body.byteLength,
-      (keyId, req) => namespace.getByName(keyId).reserve(req),
-    );
-    quotaLog(admitted);
-    if (!admitted.allowed) {
-      if (admitted.reason === "exceeded") {
-        return fail("quota_exceeded", admitted.period, {
-          "retry-after": String(admitted.retryAfterSeconds),
-        });
-      }
-      return fail("quota_unavailable", admitted.error);
-    }
-
-    // 9. Normalize and send.
-    const result: NormalizeResult = await route.normalize(parsed.payload, {
-      projectId: resolved.projectId,
-      receivedAt,
-      geo: geoFromCf(request.cf as IncomingRequestCfProperties | undefined),
+    const preparer = createRowPreparer({
+      maxOutputBytes: limits.maxOutputBytes,
+      logContext: { project_id: resolved.projectId, route: route.path },
     });
+    const result: NormalizeResult = await timed("normalize", () =>
+      route.normalize(parsed.payload, {
+        projectId: resolved.projectId,
+        receivedAt,
+        geo: geoFromCf(request.cf as IncomingRequestCfProperties | undefined),
+        onRow: (row, edge, eventIndex, edgeIndex) => {
+          const start = performance.now();
+          try {
+            preparer.addEvent(row, eventIndex);
+            if (edge !== null) preparer.addEdge(edge, edgeIndex, eventIndex);
+          } finally {
+            log.timings_ms.validate += performance.now() - start;
+          }
+        },
+      }),
+    );
     log.rejected = countByReason(result.rejected);
     log.discarded = { ...result.discarded };
+    const prepared = preparer.finish(result);
+    log.output_bytes = prepared.outputBytes;
 
-    const sent = await sendRows(
-      streamsFromEnv(env),
-      { events: result.events, identityEdges: result.identityEdges },
-      { logContext: { project_id: resolved.projectId, route: route.path } },
-    );
+    // Bill valid output once, including edges, before either stream sends anything.
+    if (prepared.outputBytes > 0) {
+      const namespace = env.WRITE_KEY_QUOTA as NonNullable<Env["WRITE_KEY_QUOTA"]>;
+      const admitted = await timed("quota", () =>
+        isolateQuotaGate(quota).admit(resolved.limiterKey, prepared.outputBytes, (keyId, req) =>
+          namespace.getByName(keyId).reserve(req),
+        ),
+      );
+      quotaLog(admitted);
+      if (!admitted.allowed) {
+        if (admitted.reason === "exceeded") {
+          return fail("quota_exceeded", admitted.period, {
+            "retry-after": String(admitted.retryAfterSeconds),
+          });
+        }
+        return fail("quota_unavailable", admitted.error);
+      }
+    }
+    const sent = await sendPreparedRows(streamsFromEnv(env), prepared);
+    Object.assign(log.timings_ms, sent.timings_ms);
     emitQuarantineSamples({
       rejected: result.rejected,
       quarantined: sent.quarantined,
@@ -307,6 +369,7 @@ export async function handleIngest(
 
     return finish(json(route.success()));
   } catch (error) {
+    if (error instanceof OutputTooLargeError) return fail("output_too_large");
     if (error instanceof ConfigError) return fail("config_error", error.message);
     // Only the error's name: messages can quote input.
     return fail("internal_error", error instanceof Error ? error.name : typeof error);

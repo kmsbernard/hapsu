@@ -8,7 +8,7 @@ export interface ReserveRequest {
   readonly min: number;
   /** What the isolate would like: a chunk, or `min` if that is larger. */
   readonly want: number;
-  /** Bytes the isolate let through on its fail-open allowance since its last answer. */
+  /** Emergency output bytes owned by this reservation (never also sent by a pending RPC). */
   readonly debt: number;
 }
 

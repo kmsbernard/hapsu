@@ -1,5 +1,7 @@
 import { JSON_MAX_BYTES, JSON_MAX_DEPTH } from "@hapsu/core";
 
+export const DEFAULT_MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
+
 /**
  * Size limits applied before `send()`. Pipelines answers success for a record it later drops,
  * so anything that might exceed a platform limit is quarantined here instead.

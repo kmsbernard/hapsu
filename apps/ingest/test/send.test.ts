@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 import { OBSERVED_EDGE_CACHE_SIZE, observedEdgeCache } from "../src/pipeline/edges.ts";
 import { DEFAULT_LIMITS } from "../src/pipeline/limits.ts";
 import { LruSet } from "../src/pipeline/lru.ts";
-import { type SendRowsOptions, sendRows, streamsFromEnv } from "../src/pipeline/send.ts";
+import {
+  type SendRowsInput,
+  type SendRowsOptions,
+  type Streams,
+  sendRows,
+  streamsFromEnv,
+} from "../src/pipeline/send.ts";
 import { edgeRow, eventRow, FakeStream, utf8 } from "./helpers.ts";
 
 let log: MockInstance;
@@ -29,17 +35,51 @@ function setup(failEvents: number[] = [], failEdges: number[] = []) {
 
 const noCache: SendRowsOptions = { observedEdgeCache: null };
 
+/** Existing transport cases use one valid parent for their independently constructed edges. */
+function sendWithParents(
+  streams: Streams,
+  input: Omit<SendRowsInput, "identityEdgeEventIndices">,
+  options: SendRowsOptions = {},
+) {
+  return sendRows(
+    streams,
+    {
+      ...input,
+      events:
+        input.events.length === 0 && input.identityEdges.length > 0 ? [eventRow()] : input.events,
+      identityEdgeEventIndices: input.identityEdges.map(() => 0),
+    },
+    options,
+  );
+}
+
 function events(n: number, make: (i: number) => Partial<EventsRow> = () => ({})): EventsRow[] {
   return Array.from({ length: n }, (_, i) => eventRow({ event_id: `evt-${i}`, ...make(i) }));
 }
 
 describe("sendRows: quarantine", () => {
+  it("links edges by parent index even when event IDs are duplicated", async () => {
+    const { streams, events: stream, identityEdges } = setup();
+    const result = await sendRows(
+      streams,
+      {
+        events: [eventRow({ event_name: "x".repeat(1_000_001) }), eventRow()],
+        identityEdges: [edgeRow({ from_id: "bad-parent" }), edgeRow({ from_id: "good-parent" })],
+        identityEdgeEventIndices: [0, 1],
+      },
+      noCache,
+    );
+    expect(stream.records).toHaveLength(1);
+    expect(identityEdges.records.map((edge) => edge.from_id)).toEqual(["good-parent"]);
+    expect(result.droppedEdges).toEqual([{ index: 0, reason: "parent_quarantined" }]);
+  });
+
   it("quarantines one invalid row and sends the rest of its batch", async () => {
     const { streams, events: stream } = setup();
     const rows = events(3);
     rows[1] = eventRow({ event_id: "evt-1", event_kind: "pageview" as never });
 
-    const result = await sendRows(streams, { events: rows, identityEdges: [] }, noCache);
+    const result = await sendWithParents(streams, { events: rows, identityEdges: [] }, noCache);
 
     expect(result.ok).toBe(true);
     expect(result.events.sent).toEqual([0, 2]);
@@ -65,7 +105,7 @@ describe("sendRows: quarantine", () => {
     ];
     const edges = [edgeRow(), edgeRow({ normalization_version: 1.5 })];
 
-    const result = await sendRows(streams, { events: rows, identityEdges: edges }, noCache);
+    const result = await sendWithParents(streams, { events: rows, identityEdges: edges }, noCache);
 
     expect(result.log.events.quarantined).toEqual({
       schema_invalid: 2,
@@ -102,7 +142,7 @@ describe("sendRows: quarantine", () => {
       edgeRow({ to_id: "Guest" }),
       edgeRow(),
     ];
-    const result = await sendRows(streams, { events: [], identityEdges: edges }, noCache);
+    const result = await sendWithParents(streams, { events: [], identityEdges: edges }, noCache);
     expect(result.droppedEdges).toEqual([
       { index: 0, reason: "self_reference" },
       { index: 1, reason: "placeholder_id" },
@@ -116,12 +156,12 @@ describe("sendRows: quarantine", () => {
 describe("sendRows: chunking", () => {
   it("splits at 5 MB of UTF-8 bytes, not characters, keeping order", async () => {
     const { streams, events: stream } = setup();
-    // ~900 KB per row in 3-byte characters but only ~300k characters: twelve rows are 3.6M
-    // characters (one chunk if length were measured) and ~10.8 MB (three chunks).
-    const name = "한".repeat(300_000);
+    // ~840 KB per row in 3-byte characters: twelve rows are 3.36M characters (one chunk
+    // if length were measured), ~10.08 MB (three chunks), below the 10 MiB output cap.
+    const name = "한".repeat(280_000);
     const rows = events(12, () => ({ event_name: name }));
 
-    const result = await sendRows(streams, { events: rows, identityEdges: [] }, noCache);
+    const result = await sendWithParents(streams, { events: rows, identityEdges: [] }, noCache);
 
     expect(result.events.sent).toEqual(rows.map((_, i) => i));
     expect(stream.calls.map((c) => c.length)).toEqual([5, 5, 2]);
@@ -143,12 +183,16 @@ describe("sendRows: chunking", () => {
     const exact = utf8(JSON.stringify(rows));
     const limits = { maxSendBytes: exact, maxRowBytes: exact - 2 };
 
-    await sendRows(streams, { events: rows, identityEdges: [] }, { ...noCache, limits });
+    await sendWithParents(streams, { events: rows, identityEdges: [] }, { ...noCache, limits });
     expect(stream.calls.map((c) => c.length)).toEqual([3]);
 
     stream.calls.length = 0;
     const tighter = { maxSendBytes: exact - 1, maxRowBytes: exact - 3 };
-    await sendRows(streams, { events: rows, identityEdges: [] }, { ...noCache, limits: tighter });
+    await sendWithParents(
+      streams,
+      { events: rows, identityEdges: [] },
+      { ...noCache, limits: tighter },
+    );
     expect(stream.calls.map((c) => c.length)).toEqual([2, 1]);
   });
 
@@ -158,7 +202,7 @@ describe("sendRows: chunking", () => {
     const oneRow = utf8(JSON.stringify(rows[0]));
     const limits = { maxSendBytes: oneRow * 2 + 3, maxRowBytes: oneRow + 1 };
 
-    const result = await sendRows(
+    const result = await sendWithParents(
       streams,
       { events: rows, identityEdges: [] },
       { ...noCache, limits },
@@ -173,7 +217,7 @@ describe("sendRows: chunking", () => {
 
   it("sends nothing when there are no valid rows", async () => {
     const { streams, events: stream, identityEdges } = setup();
-    const result = await sendRows(streams, { events: [], identityEdges: [] }, noCache);
+    const result = await sendWithParents(streams, { events: [], identityEdges: [] }, noCache);
     expect(result.ok).toBe(true);
     expect(stream.calls).toEqual([]);
     expect(identityEdges.calls).toEqual([]);
@@ -190,7 +234,7 @@ describe("sendRows: failures", () => {
     const { streams, events: stream, identityEdges } = setup([1]);
     const rows = events(3);
 
-    const result = await sendRows(
+    const result = await sendWithParents(
       streams,
       { events: rows, identityEdges: [edgeRow()] },
       { ...noCache, limits: oneRowLimits() },
@@ -219,7 +263,7 @@ describe("sendRows: failures", () => {
     const { streams, events: stream } = setup([], [0]);
     const rows = events(2);
 
-    const result = await sendRows(
+    const result = await sendWithParents(
       streams,
       { events: rows, identityEdges: [edgeRow(), edgeRow({ from_id: "anon-2" })] },
       noCache,
@@ -245,13 +289,13 @@ describe("sendRows: failures", () => {
         throw new Error("x".repeat(500));
       },
     };
-    const first = await sendRows(
+    const first = await sendWithParents(
       { events: thrower, identityEdges: new FakeStream() },
       { events: [eventRow()], identityEdges: [] },
       noCache,
     );
     expect(first.events.failure?.error).toBe("non-error: object");
-    const second = await sendRows(
+    const second = await sendWithParents(
       { events: thrower, identityEdges: new FakeStream() },
       { events: [eventRow()], identityEdges: [] },
       noCache,
@@ -268,7 +312,7 @@ describe("sendRows: observed edge suppression", () => {
     const cache = new LruSet(10);
     const edges = [observed({ event_id: "e1" }), observed({ event_id: "e2" })];
 
-    const first = await sendRows(
+    const first = await sendWithParents(
       streams,
       { events: [], identityEdges: edges },
       { observedEdgeCache: cache },
@@ -276,7 +320,7 @@ describe("sendRows: observed edge suppression", () => {
     expect(first.identityEdges.sent).toEqual([0]);
     expect(first.droppedEdges).toEqual([{ index: 1, reason: "duplicate_observed" }]);
 
-    const second = await sendRows(
+    const second = await sendWithParents(
       streams,
       { events: [], identityEdges: [observed({ event_id: "e3" })] },
       { observedEdgeCache: cache },
@@ -295,7 +339,7 @@ describe("sendRows: observed edge suppression", () => {
       observed({ from_id: "anon-2" }),
       observed({ to_id: "user-2" }),
     ];
-    const result = await sendRows(
+    const result = await sendWithParents(
       streams,
       { events: [], identityEdges: edges },
       { observedEdgeCache: cache },
@@ -312,8 +356,12 @@ describe("sendRows: observed edge suppression", () => {
       edgeRow({ edge_type: "alias" }),
       edgeRow({ edge_type: "alias" }),
     ];
-    await sendRows(streams, { events: [], identityEdges: edges }, { observedEdgeCache: cache });
-    const again = await sendRows(
+    await sendWithParents(
+      streams,
+      { events: [], identityEdges: edges },
+      { observedEdgeCache: cache },
+    );
+    const again = await sendWithParents(
       streams,
       { events: [], identityEdges: edges },
       { observedEdgeCache: cache },
@@ -325,7 +373,7 @@ describe("sendRows: observed edge suppression", () => {
   it("does not remember edges whose send failed", async () => {
     const failing = setup([], [0]);
     const cache = new LruSet(10);
-    await sendRows(
+    await sendWithParents(
       failing.streams,
       { events: [], identityEdges: [observed()] },
       { observedEdgeCache: cache },
@@ -333,7 +381,7 @@ describe("sendRows: observed edge suppression", () => {
     expect(cache.size).toBe(0);
 
     const { streams } = setup();
-    const retry = await sendRows(
+    const retry = await sendWithParents(
       streams,
       { events: [], identityEdges: [observed()] },
       { observedEdgeCache: cache },
@@ -347,8 +395,12 @@ describe("sendRows: observed edge suppression", () => {
     const a = observed({ from_id: "a" });
     const b = observed({ from_id: "b" });
     const c = observed({ from_id: "c" });
-    await sendRows(streams, { events: [], identityEdges: [a, b, c] }, { observedEdgeCache: cache });
-    const again = await sendRows(
+    await sendWithParents(
+      streams,
+      { events: [], identityEdges: [a, b, c] },
+      { observedEdgeCache: cache },
+    );
+    const again = await sendWithParents(
       streams,
       { events: [], identityEdges: [a, c] },
       { observedEdgeCache: cache },
@@ -360,7 +412,7 @@ describe("sendRows: observed edge suppression", () => {
 
   it("still deduplicates within a request when the cache is disabled", async () => {
     const { streams } = setup();
-    const result = await sendRows(
+    const result = await sendWithParents(
       streams,
       { events: [], identityEdges: [observed(), observed()] },
       noCache,
@@ -373,10 +425,10 @@ describe("sendRows: observed edge suppression", () => {
     try {
       const { streams } = setup();
       const edge = observed({ from_id: "default-cache" });
-      await sendRows(streams, { events: [], identityEdges: [edge] });
+      await sendWithParents(streams, { events: [], identityEdges: [edge] });
       expect(observedEdgeCache.capacity).toBe(OBSERVED_EDGE_CACHE_SIZE);
       expect(observedEdgeCache.size).toBe(1);
-      const again = await sendRows(streams, { events: [], identityEdges: [edge] });
+      const again = await sendWithParents(streams, { events: [], identityEdges: [edge] });
       expect(again.droppedEdges).toEqual([{ index: 0, reason: "duplicate_observed" }]);
     } finally {
       observedEdgeCache.clear();
@@ -400,7 +452,7 @@ describe("sendRows: log line", () => {
       edgeRow({ from_id: "null" }),
     ];
 
-    const result = await sendRows(
+    const result = await sendWithParents(
       streams,
       { events: rows, identityEdges: edges },
       { ...noCache, logContext: { project_id: "proj_1", route: "/v1/batch" } },
@@ -441,7 +493,12 @@ describe("sendRows: log line", () => {
         unsent_rows: 0,
         quarantined: zero,
         error: null,
-        dropped: { self_reference: 0, placeholder_id: 1, duplicate_observed: 0 },
+        dropped: {
+          parent_quarantined: 0,
+          self_reference: 0,
+          placeholder_id: 1,
+          duplicate_observed: 0,
+        },
       },
     });
     const text = JSON.stringify(record);
@@ -452,7 +509,11 @@ describe("sendRows: log line", () => {
 
   it("omits absent context fields and records the failing stream's error", async () => {
     const { streams } = setup([0]);
-    const result = await sendRows(streams, { events: [eventRow()], identityEdges: [] }, noCache);
+    const result = await sendWithParents(
+      streams,
+      { events: [eventRow()], identityEdges: [] },
+      noCache,
+    );
     expect(result.log).not.toHaveProperty("project_id");
     expect(result.log).not.toHaveProperty("route");
     expect(result.log.events.error).toBe("Error: stream unavailable (call 0)");
@@ -463,7 +524,7 @@ describe("sendRows: log line", () => {
 
 describe("local Pipelines bindings", () => {
   it("binds both streams from wrangler.jsonc to a stub whose send() resolves", async () => {
-    const result = await sendRows(
+    const result = await sendWithParents(
       streamsFromEnv(env),
       { events: [eventRow()], identityEdges: [edgeRow()] },
       noCache,

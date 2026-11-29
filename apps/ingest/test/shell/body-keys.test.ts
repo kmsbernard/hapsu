@@ -161,6 +161,7 @@ describe("shellLimits", () => {
       maxBodyBytes: 5_000_000,
       maxWireBytes: 5_000_000,
       maxBatchEvents: 1_000,
+      maxOutputBytes: 10 * 1024 * 1024,
     });
   });
 
@@ -170,12 +171,14 @@ describe("shellLimits", () => {
         MAX_BODY_BYTES: "1000",
         MAX_WIRE_BYTES: 2000,
         MAX_BATCH_EVENTS: "10",
+        MAX_OUTPUT_BYTES: "5000",
       } as never),
-    ).toEqual({ maxBodyBytes: 1000, maxWireBytes: 2000, maxBatchEvents: 10 });
+    ).toEqual({ maxBodyBytes: 1000, maxWireBytes: 2000, maxBatchEvents: 10, maxOutputBytes: 5000 });
   });
 
   it.each([
     [{ MAX_BATCH_EVENTS: "0" }],
+    [{ MAX_OUTPUT_BYTES: "0" }],
     [{ MAX_BATCH_EVENTS: "1.5" }],
     [{ MAX_WIRE_BYTES: "-1" }],
     [{ MAX_BODY_BYTES: "5000001" }],

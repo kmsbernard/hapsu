@@ -11,7 +11,8 @@ import {
   resolveTime,
 } from "@hapsu/core";
 import type { EventsRow, IdentityEdgesRow } from "@hapsu/schema";
-import type { Geo, NormalizeContext, NormalizeResult, RejectedEvent } from "../types.ts";
+import { compact, countryCode, geoContext } from "../hygiene.ts";
+import type { NormalizeContext, NormalizeResult, RejectedEvent } from "../types.ts";
 import { classifyLibrary, platformFromOsName } from "./libraries.ts";
 
 /** Decoded request body, shared by the batch and the single-call routes. */
@@ -71,27 +72,7 @@ function nested(object: Json, key: string, field: string): unknown {
   return isRecord(inner) ? inner[field] : undefined;
 }
 
-/** ISO alpha-2 uppercase, or null for missing, malformed, `T1` (Tor) and `XX` (unknown). */
-export function countryCode(value: string | null): string | null {
-  const code = value?.trim().toUpperCase() ?? "";
-  if (!/^[A-Z]{2}$/.test(code) || code === "T1" || code === "XX") return null;
-  return code;
-}
-
-/** `context.geo` from `request.cf`: region and city only (country goes to `country_code`). */
-function cfGeoContext(geo: Geo): Json | null {
-  const out: Json = {};
-  const region = cleanString(geo.region);
-  const city = cleanString(geo.city);
-  if (region !== null) out.region = region;
-  if (city !== null) out.city = city;
-  return Object.keys(out).length > 0 ? out : null;
-}
-
-/** Drops null-valued keys: an absent optional column is stored as NULL by Pipelines. */
-function compact<Row extends object>(row: Row): Row {
-  return Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null)) as Row;
-}
+export { countryCode } from "../hygiene.ts";
 
 type EventOutcome =
   | { readonly ok: true; readonly row: EventsRow; readonly edge: IdentityEdgesRow | null }
@@ -177,7 +158,7 @@ export async function normalizeSegmentMessage(
   let country: string | null = null;
   if (sender.kind === "client" && context.geo !== null) {
     country = countryCode(context.geo.country);
-    const geo = cfGeoContext(context.geo);
+    const geo = geoContext(context.geo);
     if (geo !== null) {
       merged.geo = isRecord(merged.geo) ? { ...merged.geo, ...geo } : geo;
     }
@@ -260,6 +241,7 @@ export async function normalizeSegmentPayload(
 ): Promise<NormalizeResult> {
   const events: EventsRow[] = [];
   const identityEdges: IdentityEdgesRow[] = [];
+  const identityEdgeEventIndices: number[] = [];
   const rejected: RejectedEvent[] = [];
   for (const [index, message] of payload.messages.entries()) {
     const outcome = await normalizeSegmentMessage(message, payload, context);
@@ -267,8 +249,12 @@ export async function normalizeSegmentPayload(
       rejected.push({ index, reason: outcome.reason });
       continue;
     }
+    context.onRow?.(outcome.row, outcome.edge, events.length, identityEdges.length);
     events.push(outcome.row);
-    if (outcome.edge !== null) identityEdges.push(outcome.edge);
+    if (outcome.edge !== null) {
+      identityEdges.push(outcome.edge);
+      identityEdgeEventIndices.push(events.length - 1);
+    }
   }
-  return { events, identityEdges, rejected, discarded: {} };
+  return { events, identityEdges, identityEdgeEventIndices, rejected, discarded: {} };
 }
