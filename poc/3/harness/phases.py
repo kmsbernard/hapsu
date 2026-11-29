@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import subprocess
 import sys
 import time
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from hapsu_cleanup.gdpr_lease import validate_owner
 from pyiceberg.expressions import In
 
 from harness import checks, cloud, data
@@ -78,24 +81,98 @@ def safe_state(st: State) -> None:
 
 # ---------------------------------------------------------------- local job runner
 
+# GDPR CLI actions that never take a lease and reject --owner (cli.py READ_ONLY_ACTIONS).
+_GDPR_READ_ONLY_ACTIONS = frozenset({"status"})
 
-def job(st: State, *args: str, extra_env: dict[str, str] | None = None) -> tuple[int, dict[str, Any], float]:
-    """`hapsu-cleanup gdpr <args>` as a local process (same code as the container image)."""
-    env = {**os.environ, "HAPSU_CATALOG_URI": catalog_uri(bucket(st)), "HAPSU_CATALOG_WAREHOUSE": warehouse(bucket(st)),
-           "HAPSU_CATALOG_TOKEN": token(), "HAPSU_NAMESPACE": NAMESPACE, "HAPSU_COMPACTION_POLL_SECONDS": "5",
-           "HAPSU_COMMIT_MAX_ATTEMPTS": "2", "HAPSU_COMMIT_RETRY_BACKOFF_SECONDS": "1", **(extra_env or {})}  # fmt: skip
+GdprStepRunner = Callable[..., tuple[int, dict[str, Any], float]]
+
+
+def inject_owner(run_id: str, stage: str) -> str:
+    """Valid lease owner (gdpr_lease.OWNER_PATTERN) for one local fault-injection run."""
+    return validate_owner(f"poc3-inject-{run_id}-{stage}")
+
+
+def run_gdpr_cli(
+    *args: str,
+    env: dict[str, str],
+    owner: str | None = None,
+    check: bool = False,
+    secret_to_check: str | None = None,
+) -> tuple[int, dict[str, Any], float]:
+    """Run `python -m hapsu_cleanup gdpr <args>` as a local process."""
+    cmd_args = list(args)
+    action = cmd_args[0] if cmd_args else ""
+    if action in _GDPR_READ_ONLY_ACTIONS:
+        if owner is not None:
+            raise ValueError(f"gdpr {action} is read-only and does not take --owner")
+    elif "--owner" not in cmd_args:
+        if not owner:
+            raise ValueError(f"gdpr {action} requires an explicit --owner")
+        cmd_args.extend(["--owner", validate_owner(owner)])
     t0 = time.monotonic()
-    proc = subprocess.run([sys.executable, "-m", "hapsu_cleanup", "gdpr", *args], env=env, capture_output=True,
+    proc = subprocess.run([sys.executable, "-m", "hapsu_cleanup", "gdpr", *cmd_args], env=env, capture_output=True,
                           text=True, check=False, cwd=REPO)  # fmt: skip
     secs = round(time.monotonic() - t0, 2)
-    if token() in proc.stdout or token() in proc.stderr:
+    if secret_to_check and (secret_to_check in proc.stdout or secret_to_check in proc.stderr):
         raise HarnessError("the job printed the token")
     try:
         out = json.loads(proc.stdout)
     except ValueError:
         out = {"stdout": redactor.text(proc.stdout[-400:]), "stderr": redactor.text(proc.stderr[-1200:])}
-    log(f"  gdpr {' '.join(args[:1])}: exit {proc.returncode} in {secs}s {out.get('status', '')} {str(out.get('error', ''))[:160]}")
+    tag = f" [{owner}]" if owner else ""
+    log(f"  gdpr {action}{tag}: exit {proc.returncode} in {secs}s {out.get('status', '')} {str(out.get('error', ''))[:160]}")
+    if check and proc.returncode != 0:
+        raise HarnessError(f"gdpr {action} failed (exit {proc.returncode}): {out}")
     return proc.returncode, out, secs
+
+
+def job(
+    st: State,
+    *args: str,
+    owner: str,
+    extra_env: dict[str, str] | None = None,
+    check: bool = False,
+) -> tuple[int, dict[str, Any], float]:
+    """`hapsu-cleanup gdpr <args>` as a local process (same code as the container image)."""
+    tok = token()
+    env = {**os.environ, "HAPSU_CATALOG_URI": catalog_uri(bucket(st)), "HAPSU_CATALOG_WAREHOUSE": warehouse(bucket(st)),
+           "HAPSU_CATALOG_TOKEN": tok, "HAPSU_NAMESPACE": NAMESPACE, "HAPSU_COMPACTION_POLL_SECONDS": "5",
+           "HAPSU_COMMIT_MAX_ATTEMPTS": "2", "HAPSU_COMMIT_RETRY_BACKOFF_SECONDS": "1", **(extra_env or {})}  # fmt: skip
+    return run_gdpr_cli(*args, env=env, owner=owner, check=check, secret_to_check=tok)
+
+
+def run_local_plan(runner: GdprStepRunner, owner: str) -> tuple[str, list[str], dict[str, Any]]:
+    """Run `gdpr plan` for one local run and require an open batch ID."""
+    rc, plan, _ = runner("plan", owner=owner)
+    batch = plan.get("batch_id")
+    if rc != 0 or not batch:
+        raise HarnessError(f"plan failed: {plan}")
+    return batch, list(plan.get("units", [])), plan
+
+
+def run_local_prepare(runner: GdprStepRunner, batch: str, units: Sequence[str], owner: str) -> None:
+    """Run phase-1 preparation (`pause` and every `rewrite`) under `owner`; stop on any failure."""
+    runner("pause", "--batch", batch, owner=owner, check=True)
+    for u in units:
+        runner("rewrite", "--batch", batch, "--unit", u, owner=owner, check=True)
+
+
+def run_local_finish(runner: GdprStepRunner, batch: str, owner: str) -> dict[str, Any]:
+    """Commit every table and finalize the batch under `owner`, recording each exit/status."""
+    commits = {}
+    for t in TABLES:
+        rc, c, _ = runner("commit", "--batch", batch, "--table", t, owner=owner)
+        commits[t] = {"exit": rc, "status": c.get("status")}
+    rc, fin, _ = runner("finalize", "--batch", batch, owner=owner)
+    return {"commits": commits, "finalize_exit": rc, "finalize_status": fin.get("status")}
+
+
+def _release_best_effort(st: State, owner: str) -> None:
+    """Release an active local run's lease on unexpected exit so re-runs are not blocked."""
+    try:
+        job(st, "release", owner=owner)
+    except Exception as exc:
+        log(f"backstop: gdpr release ({owner}) failed: {exc}")
 
 
 # ---------------------------------------------------------------- setup
@@ -256,21 +333,29 @@ def fault_injection(st: State, cat, s3) -> dict[str, Any]:
     if code != 0:
         raise HarnessError(f"queue-delete-user failed: {redactor.text(qerr[-500:])}")
     prefixes = {t: cloud.table_prefix(cat.load_table((NAMESPACE, t)), b) for t in TABLES}
+    run_id = secrets.token_hex(4)
+
+    def runner(
+        *args: str,
+        owner: str,
+        extra_env: dict[str, str] | None = None,
+        check: bool = False,
+    ) -> tuple[int, dict[str, Any], float]:
+        return job(st, *args, owner=owner, extra_env=extra_env, check=check)
+
+    active_owner: str | None = None
     proxy = FaultProxy(st.dir).start()
     try:
         uri = catalog_uri(b)
         batch = None
         for mode in ("reject", "unknown", "lost"):
-            rc, plan, _ = job(st, "plan")
-            batch = plan.get("batch_id")
-            if rc != 0 or not batch:
-                raise HarnessError(f"plan failed: {plan}")
-            job(st, "pause", "--batch", batch)
-            for u in plan.get("units", []):
-                job(st, "rewrite", "--batch", batch, "--unit", u)
+            owner = inject_owner(run_id, mode)
+            batch, units, _ = run_local_plan(runner, owner)
+            active_owner = owner
+            run_local_prepare(runner, batch, units, owner)
             written = _batch_objects(s3, b, prefixes, batch)
             proxy.mode = mode
-            rc_c, commit_out, secs = job(st, "commit", "--batch", batch, "--table", "events", extra_env=proxy.env(uri))
+            rc_c, commit_out, secs = runner("commit", "--batch", batch, "--table", "events", owner=owner, extra_env=proxy.env(uri))
             proxy.mode = "pass"
             after_fail = _batch_objects(s3, b, prefixes, batch)
             landed = _landed(cat, batch)
@@ -278,11 +363,13 @@ def fault_injection(st: State, cat, s3) -> dict[str, Any]:
             live = set(cloud.live_files(ev))
             ours_live = sorted(p for p in live if f"/data/hapsu-gdpr-{batch}/" in p)
             missing_live = [p for p in ours_live if cloud.key_of(p, b) not in cloud.list_objects(s3, b, cloud.key_of(p, b))]
-            rc_a, abort_out, _ = job(st, "abort", "--batch", batch)
+            rc_a, abort_out, _ = runner("abort", "--batch", batch, owner=owner)
+            if rc_a == 0 and abort_out.get("ok"):
+                active_owner = None
             after_abort = _batch_objects(s3, b, prefixes, batch)
             markers = _batch_markers(s3, b, prefixes, batch)
             out["rounds"].append({
-                "mode": mode, "batch": batch, "units": len(plan.get("units", [])),
+                "mode": mode, "owner": owner, "batch": batch, "units": len(units),
                 "replacement_objects_written": written, "commit_exit": rc_c, "commit_seconds": secs,
                 "commit_error": str(commit_out.get("error", ""))[:300], "commit_landed": landed,
                 "objects_after_failure": after_fail, "referenced_replacements": len(ours_live),
@@ -295,18 +382,22 @@ def fault_injection(st: State, cat, s3) -> dict[str, Any]:
         out["proxy_intercepted"] = proxy.intercepted
     finally:
         proxy.stop()
+        if active_owner is not None:
+            _release_best_effort(st, active_owner)
+            active_owner = None
     # finish the batch on the real catalog: the lost-response commit has landed for events
-    rc, plan, _ = job(st, "plan")
-    batch = plan.get("batch_id", batch)
-    job(st, "pause", "--batch", batch)
-    for u in plan.get("units", []):
-        job(st, "rewrite", "--batch", batch, "--unit", u)
-    commits = {}
-    for t in TABLES:
-        rc, c, _ = job(st, "commit", "--batch", batch, "--table", t)
-        commits[t] = {"exit": rc, "status": c.get("status")}
-    rc, fin, _ = job(st, "finalize", "--batch", batch)
-    out["finish"] = {"commits": commits, "finalize_exit": rc, "finalize_status": fin.get("status")}
+    finish_owner = inject_owner(run_id, "finish")
+    try:
+        batch, units, _ = run_local_plan(runner, finish_owner)
+        active_owner = finish_owner
+        run_local_prepare(runner, batch, units, finish_owner)
+        finish = run_local_finish(runner, batch, finish_owner)
+        if finish["finalize_exit"] == 0 and finish["finalize_status"] in ("finalized", "noop"):
+            active_owner = None
+        out["finish"] = {**finish, "owner": finish_owner}
+    finally:
+        if active_owner is not None:
+            _release_best_effort(st, active_owner)
     referenced = {cloud.key_of(p, b) for t in TABLES for p in cloud.referenced_by_any_snapshot(cat.load_table((NAMESPACE, t)))}
     listing = {}
     for p in prefixes.values():
