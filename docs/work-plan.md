@@ -45,6 +45,7 @@ packages/cli         npx hapsu (cf init / teardown / queue-delete-user / tool ca
 infra/terraform      Cloudflare Provider 템플릿
 fixtures/            SDK 녹화 픽스처 (sdk/버전/시나리오 단위)
 poc/                 PoC 1~5 하네스·합성 데이터 생성기·리포트
+e2e/                 야간 스테이징 E2E (일회용 인스턴스 생성 → 수집 → MCP 조회 → TTL·GDPR 워크플로 → 정리)
 docs/                브리프, 작업 계획, Day 0 스모크 결과 (검증 스크립트는 게이트 통과 후 제거, 커밋 591908d에 보존)
 ```
 
@@ -77,7 +78,7 @@ docs/                브리프, 작업 계획, Day 0 스모크 결과 (검증 �
 | I5 | 완료 | 전송 계층: 스트림 스키마 사전 검증, 5MB 청크 분할, 이벤트 단위 격리 카운터, `identity_edges` 전송 조건·폐기 필터·isolate LRU | 6.2 공통 3, 6.3 엣지 | F2 | 병렬 |
 | I6 | 완료 | HTTP 셸: 라우팅, gzip 스트리밍 해제와 해제 후 5MB 상한, Rate Limiting, 오류 응답 정책, `/healthz`, 클라이언트 한정 Geo, 본문 키 로그 제거 | 6.2 공통 1·2·5 | I3, I4, I5 | 쓰기 키 → `project_id` 매핑 저장 방식은 8절 미결 |
 | I7 | 완료 | Python SDK 라이브 계약 테스트(`segment-analytics-python`, `posthog` 7.x)와 픽스처 녹화 | 6.2 공통 6 | I6 | 병렬. 로컬 Worker 대상, 에이전트 단독 가능 |
-| I8 | 진행 중 (녹화 키트 준비됨, 사람의 녹화 대기) | RN SDK 픽스처 녹화(2종 × 오류 코드별 재시도) | 6.2 공통 6, PoC 5 | I6 | **사람**: 실기기/에뮬레이터 필요. 에이전트는 녹화용 샘플 앱·수집 프록시·시나리오 체크리스트를 준비 |
+| I8 | 진행 중 (녹화 키트를 Segment RN 2.24.2로 올림, 사람의 녹화 대기) | RN SDK 픽스처 녹화(2종 × 오류 코드별 재시도) | 6.2 공통 6, PoC 5 | I6 | **사람**: 실기기/에뮬레이터 필요. 에이전트는 녹화용 샘플 앱·수집 프록시·시나리오 체크리스트를 준비 |
 
 ### M1 — 조회 트랙 (M)
 
@@ -106,7 +107,7 @@ docs/                브리프, 작업 계획, Day 0 스모크 결과 (검증 �
 | P1 | 완료 | 합성 데이터 생성기(이벤트 200종, 키 30~50개, 유저 100만, 중복 1%, 실제 비율 `identify`) — PoC 1·2·3과 M6 공용 | F2 | — | 병렬, M1 첫날 시작 |
 | P2 | 완료 | **PoC 1**: 1~3억 행 적재 후 5개 측정 실행, 리포트 | P1, F5 | 적재 수 시간 | 6개월치 `__ingest_ts` 분포가 필요하므로 Pipelines가 아닌 PyIceberg 직접 쓰기로 적재해야 함. Pipelines가 만든 테이블과 파티션 스펙·파일 크기가 같은지 먼저 확인 |
 | P3 | 진행 중 (하네스 완료, 24시간 실행 대기) | **PoC 2**: 24시간 소크 + 장애 주입 + 배포 중 트래픽 | I5, I6 | **24시간 이상** | 어댑터 완성 전이라도 I5·I6 최소 경로가 되면 즉시 시작 |
-| P4 | 진행 중 (하네스·리허설 완료, 본 실행 대기) | **PoC 3**: TTL + GDPR(`snap_changed=True`, 365일 유저, 공용 기기, 커밋 실패 주입) + 며칠 뒤 재검증 | C1, C2, P1 | **3일 이상** | 재검증·R2 객체 소멸 확인은 예약 실행으로 분리 |
+| P4 | 진행 중 (하네스 수정됨, 리허설 재실행이 네트워크 실패로 미완) | **PoC 3**: TTL + GDPR(`snap_changed=True`, 365일 유저, 공용 기기, 커밋 실패 주입) + 며칠 뒤 재검증 | C1, C2, P1 | **3일 이상** | 재검증·R2 객체 소멸 확인은 예약 실행으로 분리 |
 | P5 | 대기 | **PoC 4**: `cf init` → `teardown` 시간 측정, MCP 클라이언트 연결(Bearer), 가드레일·캐시 검증 | D1, M4, M5 | — | OAuth 클라이언트 연결은 v0 범위 밖(8절 1번). 캐시 히트는 `apps/mcp/scripts/staging-cache-check.mjs`로 배포 후 확인 |
 | P6 | 대기 | **PoC 5**: 실제 SDK 4종 트래픽, 재시도 동작, 승격 컬럼 채움률, 유출 키 공격 시뮬레이션, 비용 대조 | I7, I8 | **1주일**(청구 대조) | 결과로 6.8 비용표와 스트림 스키마를 갱신 |
 
@@ -136,9 +137,11 @@ Basin SQL 공식 문서(문제 해결 가이드, 제한 및 모범 사례)를 �
 | D1 | 완료 | `npx hapsu cf init` / `teardown`: F5를 CLI로 승격, Secrets 주입, 사전 권한 점검 | 6.6 | F5, I6, M4 |
 | D2 | 완료 | `hapsu tool call`(ToolRegistry 재사용) | 6.5 | M3 |
 | D3 | 대기 | Terraform 템플릿 | 6.6 | G2 |
-| D4 | 대기 | 야간 스테이징 E2E(Basin 쿼리, `hapsu-cleanup`) | 6.6 | D1, C3 |
+| D4 | 완료 | 야간 스테이징 E2E(Basin 쿼리, `hapsu-cleanup`) | 6.6 | D1, C3 |
 | D5 | 대기 | 문서: SDK 4종 연동 가이드, IP·PII 정책, 비용·지출 상한 경고, 에이전트용 SQL 가이드, 일일 바이트 상한 공식 | 6.7 | G2 |
-| D6 | 대기 | 관측성: 격리 카운터 로그, Pipelines GraphQL 드롭 지표(Analytics Read 토큰 확인, 미지원 시 카운터로 대체) | 6.7, 8-7 | I5 |
+| D6 | 완료 | 관측성: 격리 카운터 로그, Pipelines GraphQL 드롭 지표(Analytics Read 토큰 확인, 미지원 시 카운터로 대체) | 6.7, 8-7 | I5 |
+
+D4는 `e2e/`와 `.github/workflows/nightly-e2e.yml`이며 실제 계정에서 한 번 통과했습니다(약 9분). 야간 실행은 GitHub 시크릿 `CF_API_TOKEN`·`CF_ACCOUNT_ID` 등록 뒤부터 돌고 그 전에는 건너뜁니다. D6는 격리 표본 로그(`ingest.quarantine_sample`, 기본 비율 0.1)와 `hapsu cf status`의 Pipelines 드롭 지표이며 현재 토큰으로 실제 조회되었습니다.
 
 ---
 
@@ -194,9 +197,10 @@ M3   D3·D4·D5 ─→ 릴리스 점검
 |---|---|
 | M0 전 | 스테이징 Cloudflare 계정(Workers Paid, R2) 지정, 토큰 2종 발급(R2 Admin 포함 / 미포함), GitHub 레포 위치 결정(개인 계정 또는 `hapsu-dev`) |
 | M1 중 | PoC 1·2 비용 승인, MCP 캐시 검증용 커스텀 도메인 제공 |
-| M1 중 | RN 픽스처 녹화(I8): 에뮬레이터 또는 실기기에서 샘플 앱 실행 |
+| M1 중 | RN 픽스처 녹화(I8): 에뮬레이터 또는 실기기에서 샘플 앱 실행(키트는 Expo SDK 58·RN 0.88.1·Segment RN 2.24.2이며 Android 디버그 빌드와 iOS 시뮬레이터 빌드 통과. 절차는 `poc/5/rn-recorder/CHECKLIST.md`, Android 전체 약 2시간 50분) |
 | G1 | PoC 1~3 판정 승인, 탈락 시 폴백 분기 결정 |
-| M2 | `Analytics Read` 토큰 발급 |
+| M2 | `Analytics Read` 토큰 발급 — 별도 발급 불필요(2026-11-29 확인: 현재 스테이징 토큰이 이미 Pipelines 분석 지표를 읽을 수 있음. 셀프호스터 문서(D5)에는 필요한 권한 `Account Analytics Read`를 명시해야 함) |
+| M2 | 야간 E2E용 GitHub 시크릿 등록(`CF_API_TOKEN`, `CF_ACCOUNT_ID`) |
 | G2 | 승격 컬럼 7종 최종 확정, 운영 스트림 스키마·오류 응답 정책 동결 승인 |
 | M3 | npm 패키지 배포, 릴리스 승인 |
 
@@ -208,16 +212,17 @@ M3   D3·D4·D5 ─→ 릴리스 점검
 |---|---|---|---|
 | 1 | OAuth MCP를 v0에 포함할지 (브리프 8-6) | M4, P5 | **결정됨 (2026-11-29)**: v0는 Bearer 토큰만 지원. 웹 커넥터 등 OAuth가 필요한 클라이언트는 v1+에서 **Cloudflare MCP 서버 포털**을 앞단에 두어 대응(포털이 OAuth를 처리하고 `hapsu-mcp`는 상태 없이 유지). `apps/mcp/src/auth/`는 인증 방식을 목록으로 추가할 수 있게 구성돼 있고 Access JWT 검증(`ACCESS_AUD`, 기본 꺼짐)이 이미 들어 있음. PoC 4의 OAuth 항목은 v0 범위에서 제외 |
 | 2 | 쓰기 키 → `project_id` 매핑 저장 위치 (브리프에 없음. KV·DO는 쓰지 않는다는 제약만 있음) | I6, D1 | **결정됨 (2026-11-29)**: Worker Secret `INGEST_WRITE_KEYS`에 JSON 매핑으로 저장(I6 구현). 키 추가·폐기는 `wrangler secret put`. `cf init`이 키를 생성 |
-| 3 | 이벤트 단위 격리분의 행방 (브리프는 "격리"와 카운터만 명시, 저장 여부 없음) | I5, D6 | v0는 사유별 카운터와 표본 로그만 남기고 본문은 저장하지 않음 |
+| 3 | 이벤트 단위 격리분의 행방 (브리프는 "격리"와 카운터만 명시, 저장 여부 없음) | I5, D6 | v0는 사유별 카운터와 표본 로그만 남기고 본문은 저장하지 않음. D6에서 구현됨(사유별 카운터는 요청 로그, 표본 로그는 `ingest.quarantine_sample`) |
 | 4 | 정리 잡 Python 코드를 `apps/cleanup` 안에 둘지 별도 패키지로 둘지 | C1 | `apps/cleanup/container` 하위에 두고 PoC 3 하네스가 같은 코드를 호출 |
 | 5 | "PoC 4~5 통과 후 구현 착수"를 1절의 해석(동결·릴리스만 차단)으로 바꾸는 것 | 계획 전체 | 승인 시 브리프 6.8 결정 규칙 문구도 갱신 |
 | 6 | PoC 1 보강 항목(4절)을 브리프 6.8 통과 기준에 반영할지: `502`·타임아웃 탈락 사유, 구간 분할 실행 시 "조건부 통과" 판정 | P2, G1 | 반영. 조건부 통과를 인정하지 않으면 6개월 단일 쿼리 거부가 곧바로 DuckDB 폴백으로 이어짐 |
 | 7 | 정리 잡 컨테이너에 명령을 전달하는 방식 (**결정 보류**, 2026-11-29). 현재 구현은 대기 상태 컨테이너에 `exec`로 잡을 실행해 표준 출력의 리포트를 받음. Cloudflare 문서가 배치 작업용으로 안내하는 패턴은 컨테이너를 잡 자체로 시작하고 종료를 기다리는 방식(공개 베타)이며, 리포트를 받으려면 잡이 R2 객체로 써야 함 | 없음 (C3는 `exec`로 완료) | 실제 스테이징 배포에서 `exec` 동작과 긴 실행 중 Durable Object 유지 여부를 확인한 뒤 결정. 긴 GDPR 재작성에서 문제가 생기면 R2 리포트 방식으로 전환 |
-| 8 | 폐기되거나 모르는 쓰기 키에 대한 응답 코드. Segment RN SDK는 401을 포함한 모든 오류에 배치를 버리지 않고 매 flush마다 재전송함(SDK 소스 확인) | I8, P6 | **RN 실기기 녹화(I8) 후 결정**. 그때까지 401 유지. 대안은 폐기된 키에 200을 주고 조용히 버리는 것 |
+| 8 | 폐기되거나 모르는 쓰기 키에 대한 응답 코드. Segment RN SDK 2.20.x는 401을 포함한 모든 오류에 배치를 버리지 않고 매 flush마다 재전송함(SDK 소스 확인). 2.24.2는 SDK 소스 기준으로 400·401·413을 첫 시도에 폐기하므로 401을 유지하면 SDK 4종이 모두 "1회 폐기"로 같아지나, 구버전(2.22.x 이하) 앱은 계속 재전송함 | I8, P6 | **RN 실기기 녹화(I8) 후 결정**. 그때까지 401 유지. 대안은 폐기된 키에 200을 주고 조용히 버리는 것 |
 | 9 | 공용 기기 충돌 엣지의 처리 | — | **결정됨 (2026-11-29)**: 삭제 대상에게 가는 엣지를 지우지 않고 `to_id`를 `hapsu:erased:<난수>`로 바꾸는 묘비 방식(C2 구현). `get_schema`에 안내 포함 |
 | 10 | GDPR 워크플로의 실행 시각 | C3 후속 | **결정됨 (2026-11-29)**: TTL과 같은 주간 스케줄(일요일 18:37 UTC)에 이어서 실행. 워크플로 연결은 다음 묶음 |
 | 11 | 유출된 쓰기 키의 지출 상한. Workers Rate Limiting은 근사·위치별 집계라 한도의 2배까지는 전혀 걸리지 않고 폭주 시에도 한도의 7~12배를 통과시킴(실측: 머신 한 대가 하루 약 5.2TB, Pipelines 단가로 약 $315). 브리프 6.8 위험 2번의 "Rate Limiting으로 키당 일일 상한 억제"는 성립하지 않음 | I6 후속, P6 | **결정됨 (2026-11-29)**: 수집 Worker에 **Durable Object 기반 키별 바이트 할당량**을 추가(Cloudflare가 엄격한 제한에 권하는 방식). Worker는 요청마다 호출하지 않고 덩어리 단위로 할당받고, 키별 일일 예산을 넘으면 차단. 브리프의 "수집 Worker에 DO 없음" 원칙의 예외이므로 브리프 6.1·6.8 문구도 갱신 필요. 기존 Rate Limiting 3종은 큰 폭주를 덜어내는 용도로 유지 |
-| 12 | Segment RN SDK 고정 버전. 브리프는 2.20.x로 고정했으나 2.20.x는 RN 0.79까지만 Android 빌드가 되고, 모든 오류 응답에 배치를 버리지 않고 대기열 전체를 매 flush마다 재전송함. 2.23.0부터 백오프가 생기고 4xx에 배치를 폐기하며 설정 응답으로 재시도를 제어할 수 있음 | I8, P6 | **결정됨 (2026-11-29)**: **2.24.x로 상향**. 후속 작업: ① 녹화 키트의 버전 3곳(`poc/5/rn-recorder/app/package.json`, `app/src/config.ts`, `scenarios.json`)과 Expo·RN 버전을 올리고 자체 테스트 통과 확인 ② 브리프 6.2절 어댑터 표의 "2.20.x 고정"과 `proxy`·`useSegmentEndpoints`·설정 응답 서술을 2.24.x 기준으로 재확인해 수정 ③ `apps/ingest/src/shell/responses.ts`의 Segment RN 열과 구성 픽스처(`fixtures/segment/react-native/2.20.5/`)를 새 버전 녹화로 교체 ④ 설정 응답(`/v1/projects/:writeKey/settings`)이 재시도 동작을 제어하게 됐으므로 최소 응답이 여전히 맞는지 확인 ⑤ 녹화 결과로 8번(폐기된 키 응답 코드)을 401로 확정할 수 있는지 판단 |
+| 12 | Segment RN SDK 고정 버전. 브리프는 2.20.x로 고정했으나 2.20.x는 RN 0.79까지만 Android 빌드가 되고, 모든 오류 응답에 배치를 버리지 않고 대기열 전체를 매 flush마다 재전송함. 2.23.0부터 백오프가 생기고 4xx에 배치를 폐기하며 설정 응답으로 재시도를 제어할 수 있음 | I8, P6 | **결정됨 (2026-11-29)**: **2.24.x로 상향**. 후속 작업 중 ①②④ 완료(2.24.2, Expo SDK 58, 브리프 6.2·6.3·6.8·8절 표기 수정, 최소 설정 응답 `{integrations:{"Segment.io":{}}}`은 2.24.2에서도 그대로 맞음 — `httpConfig`가 없으면 SDK 기본 재시도 정책이 적용됨). ③(`apps/ingest/src/shell/responses.ts`의 Segment RN 열과 픽스처 교체)과 ⑤(녹화 결과로 8번 401 확정 여부 판단)는 녹화 후로 남음 |
+| 13 | 할당량 초과(429 `quota_exceeded`)가 길게 이어질 때 Segment RN 2.24.x의 유실. 2.24.2는 429를 `Retry-After`(없으면 60초) 간격으로 최대 100회 또는 12시간까지만 재시도한 뒤 배치를 버림(SDK 소스 기준). 수집 Worker의 `Retry-After`는 최대 60초라, 일일 예산이 소진돼 약 100분 넘게 막힌 키의 Segment RN 이벤트는 유실됨 | P6, D5 | **사용자 결정 필요**. 선택지: 받아들이고 문서에 명시 / 예산 소진 시 `Retry-After`를 더 길게 / 예산 초과분을 200으로 받고 버림. 녹화(I8)에서 실제 동작을 확인한 뒤 결정 |
 
 ---
 
@@ -229,20 +234,20 @@ M3   D3·D4·D5 ─→ 릴리스 점검
 
 **브랜치**
 
-- `main`: `81d5e12`까지 푸시됨.
-- 브리프 문구 수정·CI 간헐 실패 수정·삭제 잡 세 가지 수정은 2026-11-29에 `main`에 커밋·푸시됨.
-- DO 바이트 할당량과 Node 24 전환(`.nvmrc`, `.npmrc`의 `engine-strict`)은 실제 배포 검증 후 `main`에 합쳐짐.
-- **할당량 실제 검증 결과(2026-11-29, 임시 인스턴스, 예산 100MB/일)**: 받아들인 바이트 79.8MB로 예산 이내(초과 0), 초과분은 429 `quota_exceeded`(`Retry-After: 60`), 두 번째 키는 300건 모두 200, 실패 시 통과 0건, DO 호출 지연 p50 66ms·p99 348ms. 인스턴스는 정리됨. 결과 파일은 `poc/.state/quota-live-results.json`.
-- **브리프 문구 수정 완료(2026-11-29)**: 6.1절, 6.2절 공통 규칙 2번·5번, 6.7절 방어 표, 6.8절(위험 2번, 비용표 가정, Day 0 표 5번, PoC 5 행), 8절 3번, 상단 요약, 4절 목표 5번을 DO 바이트 할당량 기준으로 고침. 수치는 `apps/ingest/src/quota/config.ts`의 기본값과 일치.
-- **남은 일**: 할당량 검증에서 정상 요청의 서버 처리 시간이 p50 약 370ms로 측정됐는데 원인(Pipelines `send()` 지연 여부)은 미확인.
+- `main`: `7fdc9fe`까지 푸시됨.
+  - 오후 커밋: `f0f2000`(`quota-live.sh` 정리 수정 — 실제 계정 실행 미확인), `b6d3c38`(D6), `1a31f9b`(D4), `79892b6`(PoC 3 하네스 owner), `ec82038`(Segment RN 2.24.x), `7fdc9fe`(CLI 네트워크 재시도).
+  - 오전 반영분(완료): DO 바이트 할당량(실제 검증 통과: 예산 100MB 중 79.8MB 수용·초과 0·DO 지연 p50 66ms, 결과 `poc/.state/quota-live-results.json`), Node 24 전환(`.nvmrc`, `.npmrc`), 브리프 DO 할당량 문구 수정, CI 간헐 실패 수정, 삭제 잡 수정.
+- CI: `ec82038`·`b6d3c38`에서 통과, 그 사이 커밋의 실행은 뒤 푸시로 취소됨. CI 간헐 실패는 수정 후 재발 없음(통과 4회: `f39f01f`, `9ca4e76`, `b6d3c38`, `ec82038`). `7fdc9fe`의 CI 결과는 미확인.
+- 미확인: 할당량 검증 당시 정상 요청 서버 처리 시간 p50 약 370ms의 원인(Pipelines `send()` 지연 여부).
 
-**세션 종료 시점에 돌고 있던 것**: 없음. 에이전트 작업은 모두 `main`에 합쳐졌고 임시 인스턴스는 정리됨.
+**세션 종료 시점에 돌고 있던 것**: PoC 3 리허설 여섯 번째 시도가 이 체크아웃에서 실행 중(2026-11-29, 다른 무거운 작업 없이 단독. 로그는 `poc/.state/poc3-rerun/run.log`, 인스턴스 이름은 `hapsu-p4-<난수>`이며 하네스가 끝나면 정리함). 워커는 모두 끝났고 워크트리는 정리됨.
 
 **계정에 남아 있는 리소스**
 
-- 스테이징 인스턴스: `hapsu cf init`으로 만든 인스턴스 1개(Worker 3개, 버킷, Pipelines 2세트). 이름과 쓰기 키·MCP 토큰은 `poc/.state/staging-instance.json`(gitignore)에 있음. 주간 스케줄이 켜져 있음. 2026-11-29 현재 이 체크아웃의 `poc/.state/`는 비어 있어 스테이징 자격 증명과 PoC 2 중단 시점 리포트(`poc/.state/p2/`)는 여기에 없음(위치 미확인).
+- 스테이징 인스턴스: `hapsu cf init`으로 만든 인스턴스 1개(Worker 3개, 버킷, Pipelines 2세트). 이름과 쓰기 키·MCP 토큰은 `poc/.state/staging-instance.json`(gitignore)에 있음. 주간 스케줄이 켜져 있음. 2026-11-29 현재 이 체크아웃의 `poc/.state/`에는 스테이징 자격 증명과 PoC 2 중단 시점 리포트(`poc/.state/p2/`)가 없음(위치 미확인).
 - PoC 1 스택: 버킷과 테이블만 남김(1억 행, 약 18GB). 이름은 `poc/1/STACK`. `events_x6` 테이블은 `events`의 데이터 파일을 참조하므로 purge로 드롭하면 안 됨. 접두사가 `hapsu-p2-…`(작업 ID가 P2라서)이므로 PoC 2와 혼동하지 말 것.
 - PoC 2 소크 인스턴스 `hapsu-soak-dd53ef`: 러너북(`docs/poc-runbook.md`)의 PoC 2 소크 인스턴스(`cf init --label soak`)임. 2026-11-29 06:20 UTC에 만들어졌고 06:43 UTC까지 버킷에 쓰기가 있었음(`cf status` 기준 Worker 3개·Pipelines 2세트·Workflows 정상). 이 머신의 다른 워크트리 `Long-run-PoC`(브랜치 `kmsbernard/Long-run-PoC`)가 만든 것이고, 이름과 자격 증명은 그 워크트리의 `poc/.state/soak-instance.json`에 있음. PoC 2 진행 중이므로 지우지 말 것.
+- 임시 인스턴스 정리: 오늘 만든 임시 인스턴스(`hapsu-c2-*`, `hapsu-p4-*` 5개, `hapsu-e2e-*` 2개)는 모두 정리됨(`hapsu-p4-dllavd`는 하네스 정리가 네트워크 오류로 버킷을 남겨 리드가 `cf teardown`으로 지웠음).
 - 확인 명령: `uv run --script poc/lib/provision/provision.py list`
 
 **PoC 2 소크 (중단됨)**
@@ -251,31 +256,43 @@ M3   D3·D4·D5 ─→ 릴리스 점검
 - 중단 시점 결과(스테이징, 정식 결과 아님): 이벤트 169,357건 유실 0, 엣지 3,344건 유실 0, 지연 p95 86.6초, 중복 0, Pipelines 드롭 0. 리포트는 이 머신의 `poc/.state/p2/`에만 있음.
 - Rate Limiting은 고장이 아니라 원래 느슨함(8절 11번).
 
+**PoC 3 리허설 재실행**
+
+- 목적: 삭제 잡 수정의 시간 단축 실측(기준: `identity_edges` 커밋 단계 660초, 파티션당 약 17초). 다섯 번 시도했고 아직 GDPR 워크플로 단계에 닿지 못함.
+- 1·2·5번째: `cf init` 도중 `fetch failed`(인스턴스는 자동 정리).
+- 3번째: 장애 주입에서 `lease_lost`. 원인은 하네스가 로컬 GDPR 스텝에 `--owner`를 넘기지 않은 것. 기준 리허설(커밋된 `poc/3/rehearsal/`)은 임대 코드가 들어가기 직전의 잡 코드로 돌았기 때문에 통과했었음. `79892b6`에서 수정.
+- 4번째: 수정된 하네스로 장애 주입 세 라운드와 마무리 커밋·확정 통과(판정 10개 중 1개 PASS). 78일 적재 후 기준 측정의 `run_sql`이 `fetch failed`로 실패.
+- 6번째: `7fdc9fe` 반영 후 다른 무거운 작업 없이 단독으로 진행 중(로그 `poc/.state/poc3-rerun/run.log`).
+- 리포트와 로그는 이 체크아웃의 `poc/.state/poc3-rerun/`(gitignore)에 있음. 커밋된 기준 리포트는 덮어쓰지 않았음.
+
 **다음에 할 일 (순서대로)**
 
-1. 이후 CI 실행에서 간헐 실패가 재발하지 않는지 지켜보기.
-2. PoC 3 리허설(`poc/3/poc3 all --profile rehearsal`) 재실행으로 삭제 잡 시간 단축 실측(본 PoC 3 실행 전 권장).
-3. 다른 머신에서 PoC 2(24시간)와 PoC 3(3일 이상)을 `docs/poc-runbook.md`대로 실행. 리포트가 나오면 G1 판정을 사용자에게 요청.
-4. I8: Segment RN SDK를 2.24.x로 올리기로 결정됨(8절 12번). 녹화 키트와 브리프·어댑터 문서를 그 버전으로 고친 뒤, 사람이 `poc/5/rn-recorder/CHECKLIST.md`대로 녹화.
-5. 스테이징의 Worker 3개는 이전 코드로 배포돼 있음. 새 가드·임대·할당량을 스테이징에서 보려면 재배포 필요(`cf init` 재실행은 수집 Worker 키를 새로 발급함).
-6. 사용자 결정 대기: 정리 잡 컨테이너 명령 전달 방식(8절 7번, PoC 3 결과로 판단), 폐기된 키 응답 코드(8절 8번, I8 결과로 판단).
+1. 진행 중인 여섯 번째 리허설의 결과 확인. 실패하면 로그의 원인을 보고 단독 재실행(`poc/3/poc3 all --profile rehearsal --out poc/.state/poc3-rerun`).
+2. PoC 2(진행 중, `Long-run-PoC` 워크트리)와 PoC 3 본 실행을 `docs/poc-runbook.md`대로. 리포트가 나오면 G1 판정을 사용자에게 요청.
+3. I8: 사람이 `poc/5/rn-recorder/CHECKLIST.md`대로 녹화. 그 뒤 `responses.ts`의 Segment RN 열과 픽스처 교체, 8절 8번·13번 결정.
+4. 야간 E2E용 GitHub 시크릿 등록(사람).
+5. 스테이징 Worker 3개 재배포(이전 코드로 배포돼 있음. 오늘의 삭제 잡 수정·D6 로그도 반영되지 않은 상태. `cf init` 재실행은 수집 Worker 키를 새로 발급함).
+6. 수집 Worker 서버 처리 시간 p50 약 370ms의 원인 조사(미착수).
+7. 사용자 결정 대기: 8절 7번(정리 잡 컨테이너 명령 전달 방식), 8번(폐기된 키 응답 코드), 13번(429 장기 지속 시 Segment RN 유실).
 
 **알려진 문제**
 
-- **CI 간헐 실패 (원인 확인·수정됨, 2026-11-29)**: 실제 실패는 `apps/cleanup`이 아니라 `apps/ingest/test/shell/worker.test.ts`였음. `freshWindow()`가 최대 5.05초를 기다리는데 Vitest 기본 타임아웃이 5초라, 시작 시각이 Rate Limiting 창 끝에 걸리면 실패했음 → 해당 테스트 두 개에 20초 타임아웃 부여. `apps/cleanup` 도중 끊긴 것처럼 보인 이유는 `cleanup.step.ok` 로그가 `report.units` 전체를 한 줄(약 160KB)에 찍어 `gh run view --log`가 64KiB 초과 줄에서 조용히 출력을 멈췄기 때문(원본 로그는 `gh api repos/<owner>/<repo>/actions/jobs/<id>/logs`로 받으면 끊기지 않음) → 스텝 로그는 건수만 남기도록 수정(스텝 반환값은 그대로). `outputGateBroken`·uncaught exception 출력은 통과한 실행에도 똑같이 나오며 실패와 무관. 푸시한 `f39f01f`의 CI 실행(`46235703644`)이 통과했고 `gh run view --log`가 cleanup 요약 뒤의 패키지까지 끝까지 출력함. 통과는 1회뿐이라 간헐 실패가 사라졌는지는 이후 실행을 더 지켜봐야 함.
+- **이 머신에서 Node의 Cloudflare API 호출이 간헐적으로 `fetch failed`로 실패함.** 확인된 원인: IPv6로 `api.cloudflare.com`에 닿지 못하고(`EHOSTUNREACH`), Node의 주소 자동 선택이 주소당 250ms만 기다려 IPv4 연결이 그보다 늦으면 전부 실패(`ETIMEDOUT`). 재현: 100번 중 28번 실패, `NODE_OPTIONS=--network-family-autoselection-attempt-timeout=2000`에서는 140번 모두 성공. 그러나 그 설정을 붙인 뒤에도 `cf init`이 한 번 더 실패했고 그 원인은 여전히 미확인(당시 TCP 연결 시간 중앙값 약 220ms·최대 약 980ms, E2E의 이미지 업로드와 네이티브 빌드가 동시에 돌고 있었음). 기존 `hapsu` CLI의 API 클라이언트에는 재시도가 없어 호출 하나의 실패가 `cf init` 전체 실패가 됐음. `curl`과 Python은 영향 없음. 대응: `7fdc9fe`에서 CLI에 재시도를 넣음. 다시 보내도 안전한 요청(GET·PUT·DELETE)은 최대 4회·30초 한도로 재시도하고, POST는 연결이 맺어지지 않았거나 429일 때만 재시도함. CLI와 CLI가 띄우는 `wrangler`는 주소당 2초를 기다리고(`NODE_OPTIONS`로 준 값이 있으면 그대로 둠), 최종 실패 시 시도 횟수와 근본 원인을 오류 메시지에 표시함. 확인: `NODE_OPTIONS` 없이 `cf status` 12회에서 네트워크 실패 0회. 재시도가 실제로 발동한 경우와 `cf init` 전체는 실제 계정에서 아직 확인되지 않았음(여섯 번째 리허설이 첫 확인). 인스턴스를 배포하는 실행은 동시에 여러 개 돌리지 말 것.
+- **CI 간헐 실패 (원인 확인·수정됨, 2026-11-29)**: 실제 실패는 `apps/cleanup`이 아니라 `apps/ingest/test/shell/worker.test.ts`였음. `freshWindow()`가 최대 5.05초를 기다리는데 Vitest 기본 타임아웃이 5초라, 시작 시각이 Rate Limiting 창 끝에 걸리면 실패했음 → 해당 테스트 두 개에 20초 타임아웃 부여. `apps/cleanup` 도중 끊긴 것처럼 보인 이유는 `cleanup.step.ok` 로그가 `report.units` 전체를 한 줄(약 160KB)에 찍어 `gh run view --log`가 64KiB 초과 줄에서 조용히 출력을 멈췄기 때문(원본 로그는 `gh api repos/<owner>/<repo>/actions/jobs/<id>/logs`로 받으면 끊기지 않음) → 스텝 로그는 건수만 남기도록 수정(스텝 반환값은 그대로). `outputGateBroken`·uncaught exception 출력은 통과한 실행에도 똑같이 나오며 실패와 무관. 수정 후 재발 없음(통과 4회: `f39f01f`, `9ca4e76`, `b6d3c38`, `ec82038`).
 - **삭제 잡의 문제 세 가지 (수정됨, 2026-11-29 — `apps/cleanup/container/src/hapsu_cleanup/`)**:
   - ① 0바이트 디렉터리 표시 객체(`…/hapsu-gdpr-<batch>/<day>/`): 원인은 `pyarrow` `S3FileSystem.delete_file()`이 삭제 뒤 상위 디렉터리 표시를 다시 쓰는 동작 → S3에 `HEAD`/`DELETE`를 직접 보내는 `S3ObjectDeleter`(`store.py`)로 바꿈.
   - ② 커밋 후 정리 과다 읽기(리허설 `identity_edges` 660초): 커밋 후 정리·중단·오래된 준비분 정리를 테이블당 한 번의 테이블 로드·매니페스트 읽기로 묶음.
   - ③ 파티션당 단계 오버헤드(리허설 약 17초): rewrite당 매니페스트 읽기를 2회에서 1회로 줄이고 병렬화(최대 16스레드), R2 자격 증명 조회와 `state.json` 재다운로드를 한 번으로 줄임(파티션당 남는 오버헤드 3~5초는 추정치이며 실측 아님).
   - **실제 계정 검증**(일회용 스택, `apps/cleanup/container/live/verify_gdpr.py`, 스택 정리됨): 모든 체크 통과, 중단 경로가 실제 R2에서 교체 파일을 지움, 실행 후 버킷에 디렉터리 표시 객체 0개·0바이트 객체 0개. 커밋 단계는 `events` 7.1초, `identity_edges` 8.0초(단, 파티션이 몇 개뿐인 작은 데이터).
-  - **미확인**: 리허설 규모(78일)에서 `identity_edges` 커밋 단계 660초와 파티션당 17초가 얼마로 줄었는지(`poc/3/poc3 all --profile rehearsal` 재실행 필요, 본 PoC 3 실행 전 권장). 더 줄여야 할 때의 구조 변경 선택지(미구현): 파티션 묶음 스텝, 컨테이너 상주 HTTP 워커(8절 7번과 연결), plan 시점 후보 파티션 프루닝.
-- **할당량 검증 스크립트**(`apps/ingest/scripts/quota-live.sh`)가 정리 단계에서 `wrangler tail` 프로세스를 끝내지 않음.
+  - **미확인**: 리허설 규모(78일)에서 `identity_edges` 커밋 단계 660초와 파티션당 17초가 얼마로 줄었는지(`poc/3/poc3 all --profile rehearsal` 재실행 필요, 본 PoC 3 실행 전 권장). E2E에서 배포된 Workflows·Containers로 TTL·GDPR이 끝까지 도는 것은 확인됨(지울 파티션이 없는 경로). 더 줄여야 할 때의 구조 변경 선택지(미구현): 파티션 묶음 스텝, 컨테이너 상주 HTTP 워커(8절 7번과 연결), plan 시점 후보 파티션 프루닝.
+- **D4 E2E 정리 판정 수정 (실제 계정 미확인)**: 정리가 네트워크 오류로 죽으면 한 번 재시도 후 리소스 목록으로 직접 확인하도록 수정했으나 테스트만 통과했고 실제 계정으로는 다시 돌리지 않았음. 통과한 실제 실행은 그 수정 전 코드.
 
 **작업 방식 메모**
 
-- 에이전트는 워크트리에서 구현만 하고 커밋하지 않음. 리드가 코드를 읽고 테스트를 다시 돌린 뒤 `rsync`로 복사해 통합. 커밋과 푸시는 사용자가 요청할 때만.
-- 구현 워커는 Orca의 Antigravity 에이전트(Gemini 4 Neon)를 자식 워크트리에서 실행했고 문서 작업도 워커에게 위임함(사용자 지시, 2026-11-29).
+- 에이전트는 워크트리에서 구현만 하고 커밋하지 않음. 리드가 코드를 읽고 테스트를 다시 돌린 뒤 `rsync`로 복사해 통합. 검토·테스트를 마친 변경은 리드가 판단해 커밋·푸시하고 사후에 알림(사용자 지시, 2026-11-29). Cloudflare 인스턴스 삭제와 비용이 드는 실행은 계속 사용자 확인 후.
+- 구현 워커는 Orca의 Antigravity 에이전트(Gemini 4 Neon)를 자식 워크트리에서 실행했고 문서 작업도 워커에게 위임함(사용자 지시, 2026-11-29). 구현자(Gemini)와 리뷰어(리드, Claude)를 다른 모델로 두기 위함. 워커 하나에 수정 가능 경로를 명시하고, 실제 계정이 필요한 실행은 리드가 함.
 - Node는 `.nvmrc`의 버전(24)을 사용: `nvm use` 우선(직접 경로 지정 시 `$HOME/.nvm/versions/node/<설치된 24.x>/bin`, 이 머신 설치 버전은 `v24.11.1`). 최소 22.12이고 그 미만은 `pnpm`이 거부함(이 머신의 기본 Node는 20이라 매번 맞춰야 함). 토큰은 레포 루트 `.env`를 `set -a; . ./.env; set +a`로 읽고 출력하지 않음.
 - 일부 에이전트는 샌드박스 때문에 `.env`를 읽지 못함. 그 경우 실행 스크립트를 남기게 하고 리드가 실행.
 - Cloudflare API를 Python `urllib`로 부르면 봇 차단(403, 1010)에 걸림. `curl`이나 Node `fetch`를 쓸 것.
+- CI 실패 원인을 볼 때 `gh run view --log`는 64KiB가 넘는 줄에서 출력이 끊기므로 원본 로그로 확인할 것(위 알려진 문제의 CI 간헐 실패 항목 참고).
 
