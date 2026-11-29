@@ -2,6 +2,7 @@ export {
   BasinSqlClient,
   type BasinSqlClientConfig,
   basinSqlClientFromEnv,
+  countPlanScans,
   estimatePlanBytes,
 } from "./basin.ts";
 export {
@@ -26,12 +27,15 @@ export {
   guardSql,
   INGEST_TS_RULE,
   MAX_LIMIT,
+  SCALAR_SUBQUERY_RULE,
 } from "./guard.ts";
 export {
   DEFAULT_MAX_SCAN_BYTES,
+  formatScanCost,
   type GuardedQueryError,
   type GuardedQueryOptions,
   type GuardedQueryResult,
   maxScanBytesFromEnv,
+  PRICE_PER_GB_USD,
   runGuardedQuery,
 } from "./guarded.ts";

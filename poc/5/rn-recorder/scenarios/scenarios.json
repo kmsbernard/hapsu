@@ -1,0 +1,417 @@
+{
+  "$comment": "Single source of the recording scenarios (task I8). The recorder serves this file to the sample app at GET /_rec/scenarios; the app runs each step; postprocess.ts reads `group`, `retry` and `fixtures`. Step kinds: `do` = an app action (app/src/actions.ts), `proxy` = a recorder plan change, `manual` = something the person does by hand, `wait_s` = a wait the app counts down. `phase` labels the time from that step on for the analysis.",
+  "version": 1,
+  "sdks": {
+    "segment": {
+      "package": "@segment/analytics-react-native",
+      "version": "2.20.5",
+      "protocol": "segment",
+      "results_name": "segment-analytics-react-native",
+      "constructed_fixtures": "fixtures/segment/react-native/2.20.5",
+      "responses_ts_column": 1
+    },
+    "posthog": {
+      "package": "posthog-react-native",
+      "version": "4.87.3",
+      "protocol": "posthog",
+      "results_name": "posthog-react-native",
+      "constructed_fixtures": "fixtures/posthog/react-native/4.87.3",
+      "responses_ts_column": 3
+    }
+  },
+  "scenarios": [
+    {
+      "id": "startup",
+      "group": "payload",
+      "fixtures": true,
+      "minutes": 3,
+      "sdks": ["segment", "posthog"],
+      "title_ko": "첫 실행: 설정·원격 설정 호출과 앱 수명주기 이벤트",
+      "start_ko": "앱을 지운 뒤 다시 설치한 상태에서, 앱을 열기 전에 CLI로 이 시나리오를 시작합니다(`ctl start startup`). 그다음 앱을 엽니다.",
+      "steps": [
+        { "wait_s": 40, "ko": "앱이 뜨면 40초 기다립니다(Segment의 30초 타이머 flush를 기다림)." },
+        { "do": "both.flush", "ko": "두 SDK를 강제로 flush합니다." },
+        { "wait_s": 10, "ko": "10초 기다립니다." }
+      ],
+      "expect_ko": "'보낸 요청' 목록에 GET /v1/projects/…/settings, GET /array/…/config, POST /v1/b, POST /batch/ 가 모두 200으로 보입니다.",
+      "records": "Segment settings request, PostHog remote config (and /flags if the SDK calls it), the first event batches with Application Installed / Opened, all forwarded to the Worker."
+    },
+    {
+      "id": "baseline-segment",
+      "group": "payload",
+      "fixtures": true,
+      "minutes": 4,
+      "sdks": ["segment"],
+      "title_ko": "Segment 호출 종류별 기본 페이로드",
+      "steps": [
+        {
+          "do": "seg.track",
+          "args": {
+            "event": "Order Completed",
+            "properties": {
+              "order_id": "o-1",
+              "revenue": 19.99,
+              "currency": "KRW",
+              "items": [{ "sku": "s-1" }],
+              "note": "한글 😀"
+            }
+          },
+          "ko": "track 호출"
+        },
+        { "do": "seg.flush", "ko": "flush" },
+        {
+          "do": "seg.screen",
+          "args": { "name": "Home", "properties": { "tab": "feed" } },
+          "ko": "screen 호출"
+        },
+        { "do": "seg.flush", "ko": "flush" },
+        {
+          "do": "seg.identify",
+          "args": {
+            "userId": "rn-seg-user-1",
+            "traits": { "email": "a@example.com", "plan": "pro" }
+          },
+          "ko": "identify 호출"
+        },
+        { "do": "seg.flush", "ko": "flush" },
+        {
+          "do": "seg.track",
+          "args": { "event": "After Identify", "properties": { "n": 1 } },
+          "ko": "identify 뒤 track(반복 context.traits 확인)"
+        },
+        { "do": "seg.flush", "ko": "flush" },
+        {
+          "do": "seg.group",
+          "args": { "groupId": "org-9", "traits": { "name": "Acme", "employees": 11 } },
+          "ko": "group 호출"
+        },
+        { "do": "seg.flush", "ko": "flush" },
+        { "do": "seg.alias", "args": { "newUserId": "rn-seg-user-1-alias" }, "ko": "alias 호출" },
+        { "do": "seg.flush", "ko": "flush" },
+        { "do": "seg.reset", "ko": "reset 호출(전송 없음, 새 anonymousId)" },
+        { "do": "seg.track", "args": { "event": "After Reset" }, "ko": "reset 뒤 track" },
+        { "do": "seg.flush", "ko": "flush" }
+      ],
+      "expect_ko": "POST /v1/b 가 7번 200으로 보입니다. 각 요청의 이벤트 이름이 track/screen/identify/track/group/alias/track 순서입니다.",
+      "records": "One /v1/b request per call type with the native context of the device."
+    },
+    {
+      "id": "baseline-posthog",
+      "group": "payload",
+      "fixtures": true,
+      "minutes": 4,
+      "sdks": ["posthog"],
+      "title_ko": "PostHog 호출 종류별 기본 페이로드 ($set 형태 포함)",
+      "steps": [
+        {
+          "do": "ph.capture",
+          "args": {
+            "event": "order_completed",
+            "properties": {
+              "order_id": "o-1",
+              "amount": 12000,
+              "currency": "KRW",
+              "note": "한글 😀"
+            }
+          },
+          "ko": "capture 호출"
+        },
+        { "do": "ph.flush", "ko": "flush" },
+        {
+          "do": "ph.screen",
+          "args": { "name": "Home", "properties": { "tab": "feed" } },
+          "ko": "screen 호출"
+        },
+        { "do": "ph.flush", "ko": "flush" },
+        {
+          "do": "ph.identify",
+          "args": {
+            "distinctId": "rn-ph-user-1",
+            "properties": {
+              "$set": { "email": "a@example.com", "plan": "pro" },
+              "$set_once": { "first_login": "2026-11-29" }
+            }
+          },
+          "ko": "identify + $set/$set_once"
+        },
+        { "do": "ph.flush", "ko": "flush" },
+        {
+          "do": "ph.capture",
+          "args": {
+            "event": "plan_changed",
+            "properties": { "$set": { "plan": "team" }, "$set_once": { "first_plan": "pro" } }
+          },
+          "ko": "capture 속 $set/$set_once"
+        },
+        { "do": "ph.flush", "ko": "flush" },
+        {
+          "do": "ph.set_person",
+          "args": { "set": { "nickname": "민" }, "set_once": { "signup_channel": "app" } },
+          "ko": "setPersonProperties($set 이벤트)"
+        },
+        { "do": "ph.flush", "ko": "flush" },
+        {
+          "do": "ph.group",
+          "args": {
+            "groupType": "company",
+            "groupKey": "acme",
+            "properties": { "name": "Acme", "employees": 11 }
+          },
+          "ko": "group 호출"
+        },
+        { "do": "ph.flush", "ko": "flush" },
+        { "do": "ph.alias", "args": { "alias": "rn-ph-user-1-alias" }, "ko": "alias 호출" },
+        { "do": "ph.flush", "ko": "flush" },
+        {
+          "do": "ph.register",
+          "args": { "properties": { "build_flavor": "recorder" } },
+          "ko": "register(슈퍼 속성) 뒤"
+        },
+        { "do": "ph.capture", "args": { "event": "with_super_property" }, "ko": "capture" },
+        { "do": "ph.flush", "ko": "flush" },
+        { "do": "ph.reset", "ko": "reset 호출" },
+        { "do": "ph.capture", "args": { "event": "after_reset" }, "ko": "reset 뒤 capture" },
+        { "do": "ph.flush", "ko": "flush" }
+      ],
+      "expect_ko": "POST /batch/ 가 9번 200으로 보입니다. group 뒤에는 $groupidentify, alias 뒤에는 $create_alias 가 보입니다.",
+      "records": "One /batch/ request per call type, with the native $ properties of the device."
+    },
+    {
+      "id": "identity-journey",
+      "group": "identity",
+      "fixtures": true,
+      "minutes": 8,
+      "sdks": ["segment", "posthog"],
+      "title_ko": "익명 → identify(A) → 재식별(B, reset 없음) → reset → 재시작 (PoC 5 ②)",
+      "steps": [
+        { "do": "both.reset", "ko": "두 SDK reset(익명 상태로 시작)" },
+        { "do": "ph.screen", "args": { "name": "Home" }, "ko": "PostHog screen Home" },
+        { "do": "seg.screen", "args": { "name": "Home" }, "ko": "Segment screen Home" },
+        { "do": "both.track", "args": { "event": "anon_event" }, "ko": "익명 이벤트" },
+        { "do": "both.flush", "ko": "flush (익명: $is_identified=false, $screen_name=Home 기대)" },
+        {
+          "do": "ph.identify",
+          "args": {
+            "distinctId": "rn-user-A",
+            "properties": { "$set": { "email": "a@example.com" } }
+          },
+          "ko": "PostHog identify A"
+        },
+        {
+          "do": "seg.identify",
+          "args": { "userId": "rn-user-A", "traits": { "email": "a@example.com" } },
+          "ko": "Segment identify A"
+        },
+        { "do": "both.track", "args": { "event": "user_a_event" }, "ko": "A로 이벤트" },
+        { "do": "both.flush", "ko": "flush" },
+        { "do": "ph.screen", "args": { "name": "Settings" }, "ko": "PostHog screen Settings" },
+        {
+          "do": "both.track",
+          "args": { "event": "after_settings" },
+          "ko": "이벤트($screen_name=Settings 기대)"
+        },
+        { "do": "both.flush", "ko": "flush" },
+        {
+          "do": "ph.identify",
+          "args": { "distinctId": "rn-user-B" },
+          "ko": "reset 없이 PostHog identify B"
+        },
+        {
+          "do": "seg.identify",
+          "args": { "userId": "rn-user-B" },
+          "ko": "reset 없이 Segment identify B"
+        },
+        { "do": "both.track", "args": { "event": "user_b_event" }, "ko": "B로 이벤트" },
+        { "do": "both.flush", "ko": "flush ($anon_distinct_id 가 A인지 확인)" },
+        {
+          "manual": "kill_and_relaunch",
+          "ko": "앱을 완전히 종료(최근 앱 목록에서 밀어 닫기)하고 다시 엽니다. 다시 열면 이 화면이 같은 단계에서 이어집니다.",
+          "phase": "after-restart"
+        },
+        {
+          "do": "both.track",
+          "args": { "event": "after_restart" },
+          "ko": "재시작 뒤 이벤트($is_identified·$screen_name 유지 여부)"
+        },
+        { "do": "both.flush", "ko": "flush" },
+        { "do": "both.reset", "ko": "두 SDK reset", "phase": "after-reset" },
+        { "do": "both.track", "args": { "event": "after_reset" }, "ko": "reset 뒤 익명 이벤트" },
+        { "do": "both.flush", "ko": "flush" }
+      ],
+      "expect_ko": "POST /v1/b 와 POST /batch/ 가 각각 7번 안팎 200으로 보입니다. 'B로 이벤트' 직전 /batch/ 요청에 $identify 가 있습니다.",
+      "records": "The identity questions of PoC 5 (2): $is_identified on each event, whether $screen_name stays after other calls and after a restart, the $anon_distinct_id of a re-identify without reset; and the Segment userId / anonymousId / context.traits over the same journey."
+    },
+    {
+      "id": "lifecycle",
+      "group": "lifecycle",
+      "fixtures": true,
+      "minutes": 4,
+      "sdks": ["segment", "posthog"],
+      "title_ko": "백그라운드·포그라운드 전환",
+      "steps": [
+        { "do": "both.track", "args": { "event": "before_background" }, "ko": "이벤트 하나" },
+        {
+          "manual": "background",
+          "ko": "홈 버튼(또는 홈 제스처)으로 앱을 백그라운드로 보냅니다. 10초 뒤 앱 아이콘을 눌러 다시 엽니다.",
+          "phase": "background-short"
+        },
+        {
+          "manual": "background",
+          "ko": "다시 백그라운드로 보내고 이번에는 60초 뒤에 다시 엽니다.",
+          "phase": "background-long"
+        },
+        { "do": "both.flush", "ko": "flush" },
+        { "wait_s": 35, "ko": "35초 기다립니다." }
+      ],
+      "expect_ko": "PostHog는 전환마다 POST /batch/ 를 보냅니다(Application Backgrounded / Became Active). Segment는 Application Backgrounded / Opened 이벤트를 보냅니다.",
+      "records": "Lifecycle events of both SDKs and whether each flushes on a transition."
+    },
+    {
+      "id": "err-400",
+      "group": "retry",
+      "fixtures": false,
+      "minutes": 11,
+      "sdks": ["segment", "posthog"],
+      "retry": { "status": 400, "probe_events": 3 },
+      "title_ko": "오류 400 (계속) → 재시작 → 복구",
+      "steps": "retry-template"
+    },
+    {
+      "id": "err-401",
+      "group": "retry",
+      "fixtures": false,
+      "minutes": 11,
+      "sdks": ["segment", "posthog"],
+      "retry": { "status": 401, "probe_events": 3 },
+      "title_ko": "오류 401 (계속) → 재시작 → 복구",
+      "steps": "retry-template"
+    },
+    {
+      "id": "err-413",
+      "group": "retry",
+      "fixtures": false,
+      "minutes": 11,
+      "sdks": ["segment", "posthog"],
+      "retry": { "status": 413, "probe_events": 8 },
+      "title_ko": "오류 413 (계속, 이벤트 8개 배치) → 재시작 → 복구",
+      "steps": "retry-template"
+    },
+    {
+      "id": "err-429-retry-after",
+      "group": "retry",
+      "fixtures": false,
+      "minutes": 11,
+      "sdks": ["segment", "posthog"],
+      "retry": { "status": 429, "retry_after": 10, "probe_events": 3 },
+      "title_ko": "오류 429 + Retry-After: 10 (계속) → 재시작 → 복구",
+      "steps": "retry-template"
+    },
+    {
+      "id": "err-429",
+      "group": "retry",
+      "fixtures": false,
+      "minutes": 11,
+      "sdks": ["segment", "posthog"],
+      "retry": { "status": 429, "probe_events": 3 },
+      "title_ko": "오류 429, Retry-After 없음 (계속) → 재시작 → 복구",
+      "steps": "retry-template"
+    },
+    {
+      "id": "err-503",
+      "group": "retry",
+      "fixtures": false,
+      "minutes": 11,
+      "sdks": ["segment", "posthog"],
+      "retry": { "status": 503, "probe_events": 3 },
+      "title_ko": "오류 503 (계속) → 재시작 → 복구",
+      "steps": "retry-template"
+    },
+    {
+      "id": "err-network",
+      "group": "retry",
+      "fixtures": false,
+      "minutes": 11,
+      "sdks": ["segment", "posthog"],
+      "retry": { "drop": true, "probe_events": 3 },
+      "title_ko": "응답 없이 연결 끊기(네트워크 오류) → 재시작 → 복구",
+      "steps": "retry-template"
+    },
+    {
+      "id": "segment-401-long",
+      "group": "retry-long",
+      "fixtures": false,
+      "minutes": 75,
+      "sdks": ["segment"],
+      "retry": { "status": 401, "probe_events": 3, "sdk": "segment" },
+      "title_ko": "Segment 401 장시간 관찰: 무한 재시도인지, 요청 빈도와 바이트",
+      "steps": [
+        {
+          "proxy": "fail",
+          "ko": "프록시가 Segment 이벤트 업로드에 401을 계속 답하게 합니다(PostHog는 정상)."
+        },
+        {
+          "do": "probe",
+          "ko": "probe 이벤트 3개를 Segment로 보내고 flush합니다.",
+          "phase": "idle-foreground"
+        },
+        {
+          "wait_s": 1800,
+          "ko": "30분 기다립니다. 앱을 전면에 두고 화면이 꺼지지 않게 합니다. 새 이벤트를 만들지 않습니다."
+        },
+        {
+          "do": "traffic.start",
+          "args": { "every_s": 10, "sdks": ["segment"] },
+          "ko": "10초마다 Segment 이벤트 1개를 만드는 트래픽을 켭니다.",
+          "phase": "traffic"
+        },
+        { "wait_s": 900, "ko": "15분 기다립니다(대기열이 커지며 요청 크기가 늘어나는지 봅니다)." },
+        { "do": "traffic.stop", "ko": "트래픽을 끕니다." },
+        {
+          "manual": "background",
+          "ko": "앱을 백그라운드로 보내고 15분 뒤에 다시 엽니다(그동안 다른 앱을 써도 됩니다).",
+          "phase": "background"
+        },
+        {
+          "manual": "kill_and_relaunch",
+          "ko": "앱을 완전히 종료하고 다시 엽니다.",
+          "phase": "restart"
+        },
+        { "wait_s": 300, "ko": "5분 기다립니다." },
+        {
+          "proxy": "recover",
+          "ko": "프록시를 복구합니다(이후 Worker로 전달).",
+          "phase": "recovered"
+        },
+        { "do": "seg.flush", "ko": "flush" },
+        { "wait_s": 120, "ko": "2분 기다립니다." }
+      ],
+      "expect_ko": "상단 카운터의 Segment 실패 요청 수가 30초 안팎마다 1씩 계속 늘어납니다(소스 기준 기대). 복구 뒤 probe 이벤트가 한 번 200으로 들어갑니다.",
+      "records": "Every Segment upload attempt over about 70 minutes with its time, size and event count, split into phases (idle foreground, foreground with traffic, background, after restart, after recovery): attempts per hour, bytes per hour, whether the probe batch is still in the last attempt, and whether it is delivered once after recovery."
+    }
+  ],
+  "templates": {
+    "retry-template": [
+      {
+        "proxy": "fail",
+        "ko": "프록시가 두 SDK의 이벤트 업로드에 이 시나리오의 오류를 계속 답하게 합니다(설정 호출은 정상)."
+      },
+      { "do": "probe", "ko": "probe 이벤트를 두 SDK로 보내고 flush합니다.", "phase": "failing" },
+      { "wait_s": 300, "ko": "5분 기다립니다. 앱을 전면에 두고 화면을 켜 둡니다." },
+      {
+        "manual": "kill_and_relaunch",
+        "ko": "앱을 완전히 종료하고 다시 엽니다(오류는 계속됨).",
+        "phase": "restart"
+      },
+      { "wait_s": 120, "ko": "2분 기다립니다." },
+      {
+        "proxy": "recover",
+        "ko": "프록시를 복구합니다(이후 Worker로 전달).",
+        "phase": "recovered"
+      },
+      { "do": "both.flush", "ko": "flush" },
+      { "wait_s": 90, "ko": "90초 기다립니다." }
+    ]
+  },
+  "retry_expect_ko": "실패 중에는 '보낸 요청' 목록에 해당 상태 코드가 보이고, 복구 뒤에는 200이 보입니다. 횟수와 간격은 SDK마다 다릅니다(그것이 측정 대상).",
+  "retry_records": "Every upload attempt of each SDK while the recorder answers the status, after the app restart, and after recovery: attempt count, intervals, total time, bytes, whether the probe events survive the restart, whether they are delivered after recovery and how often."
+}

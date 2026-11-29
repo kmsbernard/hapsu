@@ -77,7 +77,7 @@ docs/                브리프, 작업 계획, Day 0 스모크 결과 (검증 �
 | I5 | 완료 | 전송 계층: 스트림 스키마 사전 검증, 5MB 청크 분할, 이벤트 단위 격리 카운터, `identity_edges` 전송 조건·폐기 필터·isolate LRU | 6.2 공통 3, 6.3 엣지 | F2 | 병렬 |
 | I6 | 완료 | HTTP 셸: 라우팅, gzip 스트리밍 해제와 해제 후 5MB 상한, Rate Limiting, 오류 응답 정책, `/healthz`, 클라이언트 한정 Geo, 본문 키 로그 제거 | 6.2 공통 1·2·5 | I3, I4, I5 | 쓰기 키 → `project_id` 매핑 저장 방식은 8절 미결 |
 | I7 | 완료 | Python SDK 라이브 계약 테스트(`segment-analytics-python`, `posthog` 7.x)와 픽스처 녹화 | 6.2 공통 6 | I6 | 병렬. 로컬 Worker 대상, 에이전트 단독 가능 |
-| I8 | 진행 중 | RN SDK 픽스처 녹화(2종 × 오류 코드별 재시도) | 6.2 공통 6, PoC 5 | I6 | **사람**: 실기기/에뮬레이터 필요. 에이전트는 녹화용 샘플 앱·수집 프록시·시나리오 체크리스트를 준비 |
+| I8 | 진행 중 (녹화 키트 준비됨, 사람의 녹화 대기) | RN SDK 픽스처 녹화(2종 × 오류 코드별 재시도) | 6.2 공통 6, PoC 5 | I6 | **사람**: 실기기/에뮬레이터 필요. 에이전트는 녹화용 샘플 앱·수집 프록시·시나리오 체크리스트를 준비 |
 
 ### M1 — 조회 트랙 (M)
 
@@ -88,7 +88,7 @@ docs/                브리프, 작업 계획, Day 0 스모크 결과 (검증 �
 | M3 | 완료 | `ToolRegistry` + 도구 6종, `get_schema` 본문(프루닝 불변식·중복 보정·병합 CTE·JSON getter 안내) | 6.5 | M1, M2, F2 | `get_schema`의 SQL 예시는 스테이징에서 실제 실행해 검증 |
 | M4 | 완료 | `McpHandler`: Streamable HTTP, Bearer 인증. OAuth/Access는 8절 미결 결정 후 | 6.5 | M3 | |
 | M5 | 완료 | Workers Cache API 메타데이터 캐시(도구별 5~15분) | 6.4 | M3 | 커스텀 도메인 필요(**사람**: 도메인 제공) |
-| M6 | 진행 중 | 골든 테스트: P1 합성 데이터에 대한 도구 6종 기대 출력 고정 | 6.5 | M3, P1 | |
+| M6 | 완료 | 골든 테스트: P1 합성 데이터에 대한 도구 6종 기대 출력 고정 | 6.5 | M3, P1 | |
 
 ### M1 — 정리 잡 트랙 (C)
 
@@ -242,6 +242,12 @@ M3   D3·D4·D5 ─→ 릴리스 점검
 - 스테이징 인스턴스: `hapsu cf init`으로 만든 인스턴스 1개(Worker 3개, 버킷, Pipelines 2세트). 이름과 쓰기 키·MCP 토큰은 `poc/.state/staging-instance.json`(gitignore)에 있음. 주간 스케줄이 켜져 있음.
 - PoC 1 스택: 버킷과 테이블만 남김(1억 행, 약 18GB). 이름은 `poc/1/STACK`. `events_x6` 테이블은 `events`의 데이터 파일을 참조하므로 purge로 드롭하면 안 됨.
 - 확인 명령: `uv run --script poc/lib/provision/provision.py list`
+
+**실행 중인 PoC 2 소크 (2026-11-29 시작, 24시간)**
+
+- 이 머신에서 분리된 프로세스로 실행 중(`poc/2/soak.ts all`). 로그는 `poc/.state/p2/run.log`, 실행 디렉터리는 `poc/.state/p2/`의 가장 최근 폴더. 머신이 잠들지 않도록 `caffeinate`를 걸어 둠. 머신을 끄거나 재시작하면 멈추며, 로그 첫머리의 `resume` 명령으로 같은 실행을 이어갈 수 있음.
+- 실행 설정과 키는 `poc/.state/p2/env.sh`(gitignore). 끝나면 리포트가 `poc/2/report.md`·`report.json`에 써짐.
+- 10분 리허설 결과(스테이징): 이벤트 14,702건 유실 0, 엣지 271건 유실 0, 조회 반영 지연 p95 80초, 배포 중 유실 0, 요청당 CPU p50 0.64ms. **Rate Limiting 세 종이 배포된 Worker에서 한 번도 걸리지 않음**(IP 제한 500건/10초인데 2,800건이 모두 통과). 원인 미확인이며 소크의 유실·지연 판정과는 무관. `send()` 실패 주입은 미실시.
 
 **다음에 할 일 (순서대로)**
 

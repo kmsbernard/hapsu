@@ -25,6 +25,7 @@ from hapsu_cleanup.config import (
     settings_from_env,
     ttl_retention_days_from_env,
 )
+from hapsu_cleanup.gdpr_lease import LeaseError, validate_owner
 from hapsu_cleanup.maintenance import CloudflareMaintenance, MaintenanceClient
 from hapsu_cleanup.report import EXIT_CONFIG, Redactor, emit, error_text, utc_now_iso
 from hapsu_cleanup.store import LocalStore, ObjectStore, R2Store, r2_credentials_from_token
@@ -51,10 +52,13 @@ GDPR_ENV_HELP = (
   HAPSU_MAINTENANCE_TOKEN             token for the compaction API (default: HAPSU_CATALOG_TOKEN)
   HAPSU_COMPACTION_WAIT_SECONDS       wait for a running compaction to finish, default: 900
   HAPSU_COMPACTION_POLL_SECONDS       default: 15
+  HAPSU_GDPR_LEASE_SECONDS            lease duration, renewed every third of it, default: 900
 """
 )
 
-GDPR_ACTIONS = ("plan", "pause", "rewrite", "commit", "finalize", "abort", "run")
+GDPR_ACTIONS = ("plan", "pause", "rewrite", "commit", "finalize", "abort", "run", "status", "restore-compaction", "release")
+# Units that never take the lease and write nothing.
+READ_ONLY_ACTIONS = ("status",)
 
 
 def _parse_date(value: str) -> date:
@@ -93,33 +97,57 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Delete queued users from events and identity_edges. Each action is one idempotent unit: "
             "plan -> pause -> rewrite (one per unit) -> commit (events, then identity_edges) -> finalize; "
-            "abort on failure. `run` does all of them in one process."
+            "abort on failure. `run` does all of them in one process. Every unit that changes anything "
+            "holds the GDPR lease of --owner; `plan --dry-run` and `status` only read."
         ),
         epilog=GDPR_ENV_HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     actions = p_gdpr.add_subparsers(dest="action", required=True, metavar="ACTION")
     for name, text in (
-        ("plan", "claim queued requests into a batch (or return the open batch) and list its units"),
+        ("plan", "take the lease, claim queued requests into a batch (or return the open batch) and list its "
+                 "units; puts back compaction an abandoned batch left disabled. --dry-run only reports"),
         ("pause", "save and disable automatic compaction on the batch's tables"),
         ("rewrite", "phase 1 for one partition: write replacement files, commit nothing"),
         ("commit", "phase 2 for one table: one atomic swap of every rewritten partition"),
-        ("finalize", "restore compaction, write the report, close the batch"),
-        ("abort", "delete uncommitted replacement files and restore compaction"),
+        ("finalize", "restore compaction, write the report, close the batch, release the lease"),
+        ("abort", "delete uncommitted replacement files, restore compaction, release the lease"),
         ("run", "plan, pause, rewrite, commit and finalize in one process"),
-    ):
+        ("status", "read-only: open batch, lease, compaction now versus saved, queue, carry-over"),
+        ("restore-compaction", "take the lease and put back compaction an abandoned batch left disabled"),
+        ("release", "give up this owner's lease"),
+    ):  # fmt: skip
         p = actions.add_parser(name, help=text, description=text, epilog=GDPR_ENV_HELP,
                                formatter_class=argparse.RawDescriptionHelpFormatter)  # fmt: skip
         if name in ("plan", "run"):
             p.add_argument("--queue-file", type=Path, help="read requests from this local queue file (not modified)")
             p.add_argument("--now", type=_parse_instant, help="plan time, ISO 8601 with offset (default: now)")
-        else:
+        elif name == "status":
+            p.add_argument("--now", type=_parse_instant, help="time to judge carry-over by (default: now)")
+        elif name not in ("restore-compaction", "release"):
             p.add_argument("--batch", required=True, help="batch ID returned by plan")
+        if name == "plan":
+            p.add_argument("--dry-run", action="store_true",
+                           help="report what plan would do; take no lease, write nothing")  # fmt: skip
+        if name not in READ_ONLY_ACTIONS:
+            p.add_argument("--owner", type=_parse_owner,
+                           help="lease owner: the Workflow instance ID (default: a one-off ID for this process). "
+                                "Every unit of one run must pass the same owner")  # fmt: skip
+        if name == "abort":
+            p.add_argument("--rollback", action="store_true",
+                           help="a run's own rollback: abort only while --owner still holds the lease")  # fmt: skip
         if name == "rewrite":
             p.add_argument("--unit", required=True, help="unit from plan, <table>/<YYYY-MM-DD>")
         if name == "commit":
             p.add_argument("--table", required=True, choices=gdpr.TABLE_ORDER)
     return parser
+
+
+def _parse_owner(value: str) -> str:
+    try:
+        return validate_owner(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
 
 
 def _parse_instant(value: str) -> datetime:
@@ -172,8 +200,18 @@ def _identifier_redactions(ctx: gdpr.GdprContext, batch_id: str | None) -> dict[
 def _gdpr_action(ctx: gdpr.GdprContext, args: argparse.Namespace) -> dict[str, Any]:
     if args.action in ("plan", "run"):
         queue = args.queue_file.read_bytes() if args.queue_file else None
+        if args.action == "plan" and args.dry_run:
+            return gdpr.preview(ctx, queue_file=queue, now=args.now)
         fn = gdpr.plan if args.action == "plan" else gdpr.run
         return fn(ctx, queue_file=queue, now=args.now)
+    if args.action == "status":
+        return gdpr.status(ctx, now=args.now)
+    if args.action == "restore-compaction":
+        return gdpr.restore_compaction_unit(ctx)
+    if args.action == "release":
+        return gdpr.release(ctx)
+    if args.action == "abort":
+        return gdpr.abort(ctx, args.batch, rollback=args.rollback)
     if args.action == "rewrite":
         return gdpr.rewrite(ctx, args.batch, args.unit)
     if args.action == "commit":
@@ -181,9 +219,17 @@ def _gdpr_action(ctx: gdpr.GdprContext, args: argparse.Namespace) -> dict[str, A
     action: Callable[[gdpr.GdprContext, str], dict[str, Any]] = {
         "pause": gdpr.pause,
         "finalize": gdpr.finalize,
-        "abort": gdpr.abort,
     }[args.action]
     return action(ctx, args.batch)
+
+
+def _error_fields(exc: Exception) -> dict[str, Any]:
+    """Machine-readable fields of a failure, beside the human-readable `error`."""
+    if isinstance(exc, gdpr.StalePrepare):
+        return {"status": "stale", "stale_units": list(exc.units)}
+    if isinstance(exc, LeaseError):
+        return {"status": exc.status, **({"lease": exc.lease} if exc.lease else {})}
+    return {}
 
 
 def run_gdpr(
@@ -215,10 +261,15 @@ def run_gdpr(
             compaction_wait_seconds=cfg.compaction_wait_seconds,
             compaction_poll_seconds=cfg.compaction_poll_seconds,
             hooks=hooks or gdpr.Hooks(),
+            lease_seconds=cfg.lease_seconds,
         )
+        if getattr(args, "owner", None):
+            ctx.owner = args.owner
+        if args.action not in READ_ONLY_ACTIONS and not getattr(args, "dry_run", False):
+            ctx.lease_store = build_store(cfg)  # the heartbeat thread gets its own HTTP session
         payload = _gdpr_action(ctx, args)
     except Exception as exc:
-        payload = {**base, "ok": False, "error": error_text(exc)}
+        payload = {**base, "ok": False, "error": error_text(exc), **_error_fields(exc)}
     if ctx is not None:
         batch_id = getattr(args, "batch", None) or payload.get("batch_id")
         redactor = Redactor({**settings.catalog.redactions(), **cfg.redactions(), **_identifier_redactions(ctx, batch_id)})

@@ -19,7 +19,8 @@
   // (Cloudflare's documented parent/child pattern), so it always runs after TTL and never
   // commits beside it. concurrency 1 queues a second GDPR instance (manual or a duplicate
   // firing) while one is running. It is not a lock: an instance waiting on a retry delay or
-  // sleep gives up its slot (src/gdpr-workflow.ts).
+  // sleep gives up its slot. The lock is the job's lease in R2 (container/README.md "Lease"),
+  // owned by the instance ID: a second instance that gets a slot is refused at its plan.
   "workflows": [
     {
       "binding": "TTL_WORKFLOW",

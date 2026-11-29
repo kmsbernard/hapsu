@@ -31,36 +31,60 @@ export const resolveIdentityInput = z.strictObject({
 
 export type ResolveIdentityInput = z.output<typeof resolveIdentityInput>;
 
+/**
+ * One scan of identity_edges (PoC 1 finding 5: the previous form referenced its first_edge CTE
+ * three times and NOT EXISTS read the table again; Basin SQL inlines CTEs, so it read the table
+ * once per reference).
+ *
+ * Same result as the standard reading in get_schema's identity_merge topic:
+ *  - `node` keys every edge twice, once by from_id (side 1) and once by to_id (side 2), through a
+ *    CROSS JOIN with a two-row constant, so one window over (project_id, node) sees both roles.
+ *    `is_target` replaces NOT EXISTS (the from_id appears as some to_id, any edge_type), and
+ *    `rn` ranks the node's own identify/observed edges first, by received_at then to_id.
+ *  - `hit` replaces the person CTE: a first edge belongs to the answer when its to_id is the
+ *    person, i.e. when some first edge in the same (project_id, to_id) group has from_id = id,
+ *    or the to_id is the id itself.
+ *  - Each linked row is emitted twice (account row and anonymous row) by the same CROSS JOIN;
+ *    DISTINCT folds the repeated account rows. Anonymous rows are already unique (one first edge
+ *    per from_id), and no from_id can equal a person_id (a to_id is never a resolved from_id).
+ */
 export function resolveIdentitySql(ctx: ToolContext, input: ResolveIdentityInput): string {
   const ed = qualifiedTable(ctx.namespace, EDGES_TABLE);
   const id = sqlString(input.id);
-  return `WITH first_edge AS (
-  SELECT project_id, from_id, to_id, received_at
-  FROM (
-    SELECT e1.project_id, e1.from_id, e1.to_id, e1.received_at,
-           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, e1.to_id) AS rn
-    FROM ${ed} e1
-    WHERE e1.edge_type IN ('identify', 'observed')${projectFilter(effectiveProject(input, ctx), "e1.").replaceAll("\n", "\n    ")}
-      AND NOT EXISTS (
-        SELECT 1 FROM ${ed} e2
-        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
-      )
-  ) ranked
-  WHERE rn = 1
+  return `WITH side AS (
+  SELECT 1 AS n
+  UNION ALL
+  SELECT 2 AS n
 ),
-person AS (
-  SELECT project_id, to_id AS person_id FROM first_edge WHERE from_id = ${id}
-  UNION
-  SELECT project_id, to_id AS person_id FROM first_edge WHERE to_id = ${id}
+keyed AS (
+  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,
+         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node
+  FROM ${ed} e
+  CROSS JOIN side s${projectFilter(effectiveProject(input, ctx), "e.").replace("\n  AND", "\n  WHERE")}
+),
+first_edge AS (
+  SELECT project_id, from_id, to_id, received_at,
+         MAX(CASE WHEN from_id = ${id} OR to_id = ${id} THEN 1 ELSE 0 END)
+           OVER (PARTITION BY project_id, to_id) AS hit
+  FROM (
+    SELECT project_id, from_id, to_id, received_at, side, edge_type,
+           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,
+           ROW_NUMBER() OVER (
+             PARTITION BY project_id, node
+             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,
+                      received_at, to_id
+           ) AS rn
+    FROM keyed
+  ) ranked
+  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1
 )
-SELECT p.project_id, p.person_id, p.person_id AS distinct_id, 'account' AS role,
-       CAST(NULL AS TIMESTAMP) AS linked_at
-FROM person p
-UNION ALL
-SELECT p.project_id, p.person_id, fe.from_id AS distinct_id, 'anonymous' AS role,
-       fe.received_at AS linked_at
-FROM person p
-JOIN first_edge fe ON fe.project_id = p.project_id AND fe.to_id = p.person_id
+SELECT DISTINCT fe.project_id, fe.to_id AS person_id,
+       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,
+       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,
+       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at
+FROM first_edge fe
+CROSS JOIN side s
+WHERE fe.hit = 1
 ORDER BY 1, 2, 4, 5, 3
 LIMIT ${sqlInteger(MAX_LINKED_IDS + 1)}`;
 }

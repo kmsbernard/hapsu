@@ -1,0 +1,1422 @@
+{
+  "recorded_at": "2026-11-29T03:53:27.940Z",
+  "note": "PoC 1 queries with the M6 static guard decision and a fresh EXPLAIN (estimate, scan nodes). poc1.* are PoC 1's own measurements. Rebuild with record-guard-cases.ts.",
+  "cases": [
+    {
+      "id": "V1_rows_per_day",
+      "scale": "100M",
+      "sql": "SELECT CAST(__ingest_ts AS DATE) AS day, COUNT(*) AS n FROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc'\nGROUP BY 1 ORDER BY 1\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023211865,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023211865,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 370435569,
+        "skipped": null
+      }
+    },
+    {
+      "id": "V2_prune_one_day",
+      "scale": "100M",
+      "sql": "SELECT COUNT(*) AS n FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-10-15 00:00:00' AND __ingest_ts < TIMESTAMP '2026-10-16 00:00:00'\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 94859652,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 94859652,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 102912,
+        "skipped": null
+      }
+    },
+    {
+      "id": "V3_prune_whole_table",
+      "scale": "100M",
+      "sql": "SELECT COUNT(*) AS n FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2000-01-01 00:00:00'\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023222874,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023222874,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 12286466,
+        "skipped": null
+      }
+    },
+    {
+      "id": "V4_prune_one_day_column",
+      "scale": "100M",
+      "sql": "SELECT COUNT(DISTINCT event_name) AS n FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-10-15 00:00:00' AND __ingest_ts < TIMESTAMP '2026-10-16 00:00:00'\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 94859652,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 94859652,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 601337,
+        "skipped": null
+      }
+    },
+    {
+      "id": "V5_whole_table_column",
+      "scale": "100M",
+      "sql": "SELECT COUNT(DISTINCT event_name) AS n FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00'\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023211865,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023211865,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 90934378,
+        "skipped": null
+      }
+    },
+    {
+      "id": "V6_edges_by_type",
+      "scale": "100M",
+      "sql": "SELECT edge_type, COUNT(*) AS n FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc' GROUP BY 1 ORDER BY 1\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 117179167,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 117179167,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 12411907,
+        "skipped": null
+      }
+    },
+    {
+      "id": "E1_resolution_counts",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n)\nSELECT (SELECT COUNT(*) FROM first_edge) AS from_ids_with_edges, (SELECT COUNT(*) FROM resolved) AS resolved_from_ids\nLIMIT 10000",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 157409511,
+        "skipped": null
+      }
+    },
+    {
+      "id": "E2_hard_cases",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n)\nSELECT from_id, to_id FROM resolved WHERE from_id IN ('ca8d573a-2d5f-458f-a35d-454a705a0838', 'f26470a0-e963-46b1-beb8-6d714355dcde', 'e224aa8a-a3b4-4360-8ad5-dbbf59784803', 'ac865a33-371c-4754-9d77-2ac39a316adc', 'c9d827b3-4b24-41c6-938b-fb5306cfaec1', '9ec07f6e-0aef-4280-aa81-14b573215dff', '2bae872b-0fe8-4835-9c89-62be4e48fd7a', 'e50942b5-053d-4ce1-b3fd-ded7e0af4904', '47329519-e2fe-4cd4-b047-418742d88e04', '185c03b4-f749-463c-9d08-4efc2acc8bf1', 'c7e1cc61-ddd8-4641-a97d-d9e2021ee57b', 'd3900da2-78d3-450b-8ef9-0cc0c2d6cef2', 'c4ad5b5f-69e9-4a03-ac4d-2274602e4876', '4a858774-b9c5-4617-9197-3b868908527f', 'c8eb0220-8575-49fc-be12-67efef1e5028', '5371355e-826d-4ffb-af8b-1749c3201ec8', '78241e50-d73d-409f-b1d2-cc8a64bf92e7', '7e9cac8e-7771-4d7c-972c-7e12b24b81f1', '15fb4ec7-1198-4221-b4f3-37b3ca85a1fe', 'f3841df7-97d9-4f4a-ab2b-19ed2d2beaaf', '7767205a-80aa-4ae1-9bba-2c0116504ef3', 'a84312f0-7b26-4fa0-ae86-1b93add2f2cf', '54490670-06af-42ab-8f41-16c9e624d5ff', '76d28985-1afa-4ef6-bfda-aba385d1e61b', '9ca164ef-1078-4e52-a652-03952c06c96c', 'f2842f70-4cf5-4e63-b8e4-8d0a0ebca7f3', 'd733054b-3eac-445a-b415-afc3764236e6', '959f3a0c-c786-46b2-8fa5-360a313b3120', 'fe044a62-fd92-4e96-ab94-dcd0ae6c703f', 'ff393546-9f50-4a7b-aa1c-05133e3cf698', 'ffa37477-c010-4efe-82e2-0555ba6fde4b', '6e269dd0-24b3-45c3-a39f-0ef3c5997f7d', '46e40d07-6a31-4134-b9ea-926ed01499f1', '5ceae497-6910-42a1-b3d5-ce27cec10da8', 'd1ed362d-d164-460e-95e1-32e7d0895b29', '997f1e87-e69e-455d-a5c1-2c8cbf73d94f', '7ceb4d4b-45b0-4d77-a46d-e00bdc7c30aa', '981f214e-f694-4d53-8601-8f35007ffdb0', 'fe1bc7a2-69b4-4583-99f9-b57fae223c7c', '9bae0297-5222-4a48-9236-b547f5535b2e', '2e40ed37-3885-4f3c-ac01-60bf7aa38127', '9d9f21f7-043f-4bda-8c69-104475b0bf55', 'a9a52e3d-c130-494a-9379-4347e127ef99', '9d0bd934-53f6-4067-b3a3-64fc54de2f57', 'c6b36ffa-bc52-4590-a62d-d91bd7ddd471', '67f350ee-9dc5-4b1f-8acf-ba1034489ced', 'fa23798d-87c7-4f96-b949-d2165ed654ca', 'eed9642e-2689-4ead-af64-e129ac0bd839', '63caadef-1c90-466a-925f-f83eefca27c0', 'aa123623-fcb3-4caf-bc27-a899800b68fb', '38d3958c-4a66-433b-b098-373eee988398', '102a92f7-e116-4fe2-a970-cf80298f693c', 'a3fd5802-22ad-42c8-a89a-8668f8185ca1', '2ed460c6-d796-489d-b9de-d91d5242bd6e', '9351a96d-d737-4057-9918-de1905e146f4', '21c2f811-cc59-4488-8e6d-74616bdd3d24', '9b786b34-5548-4fdf-8dd3-8a47e598c21d', '5a916573-6b1f-4abf-93d7-2f19b839a417', '7858c603-46ce-43e9-8bcb-044fd1dd9403', '154e5285-39c5-4351-8337-5c9c415abcd7', 'ff41c7ab-52cc-43dd-bf25-86ffd846118a', 'af95e4e4-abe6-444c-abb8-ee184b773699', 'c197c073-0f88-4f02-a3bd-58425b177845', 'cdf48687-07c3-41da-8c60-7b0b284b216e', '6ba75479-8e8c-4a1d-8e67-0b65c7286d8b', '670d1d25-b03f-443b-9376-274d7fbb1930', '78863c79-a0fa-4f61-9095-ce8ba112631a', 'd0598e2f-5cf4-40f6-b4cf-1b13527d0869', 'cd33e9cf-70c9-4e4f-8eef-aa743dfce2a0', '4535e411-30c7-4a16-9191-5bc9088b19fb', '8a26c77e-a89f-4328-9196-0794f67b0f5b', '8a0bdf30-7758-4022-9512-b52e8923d759', '4cbffc3c-63c9-4a5a-b9cd-957fa14f70ea', 'cd04212a-0227-4916-9b14-ac5f9b2c1d07', 'dc428adc-2c2f-413e-a58f-bab61698d400', '7888872a-adb9-46ca-bd71-47174eff8c63', '217245eb-111d-4abf-8b51-58bf41d17577', '10638f3e-3538-4e17-b294-6b0b763f29c0', '6953e570-df10-4181-9f64-999d7ec9de68', '494cf63f-0bad-40f7-aaef-90375a6d7c79', '3e8ae0e1-f2fb-4426-b362-c37c75730e35', '644d2c93-f17d-42f3-a3e4-ac3f457c2fe1', 'a960b6f8-1fda-4126-9d58-298d574df67a', '59ea4669-548b-4a91-ab06-f1db329df245', '9dc92c88-8222-4a85-abdc-52a69c77d871', 'ba29586e-a4f4-47fc-b7b4-9b579b625f80', '7e3571ee-8049-47b0-a9a9-af6140072bf8', '1b7a4dd9-7f7b-4338-9c53-0bf3cc0dbbea', '767eb89c-0096-415f-be3a-e3e5a31c352c', '07e6444b-a871-481f-aee5-c4cd42216aa7', 'f830b476-7762-4c26-a43e-b2d2d3366d33', '574ce3b0-b54b-4ed2-ae33-cc0d327084ba', '0d2145a6-a694-4302-8a0c-45fcfb1e55fa', 'c4b63ccb-37e9-4efb-86a0-ca5782f3538c', '2995e1ba-0238-42c1-ab20-1facd7816afa', 'b822dcbd-21d6-49b4-865d-f64bea94242b', '5d8c9e38-b13d-4748-b5f1-d912b8eb1fe9', 'f521f125-fd6e-4505-8bd2-5769a002d120', 'a901742a-f5b0-4318-9cae-6f3d0c5259da', 'eed2b3e2-640a-4f4c-8319-c69413db292f', '272f619b-51ab-4ba9-a2e1-2efafdcbd04e', 'f43fef66-9503-4b5e-89e7-3f3201b991c5', '69eafb5b-efd3-47c1-83a1-de3a76a0d085', 'c2c60623-9358-41a6-8608-67e2d46b3dcc', '055ed234-7a0f-4a98-8a3d-12dc14f89286', '6060a0a1-f21d-4f57-a044-9784274fbdd5', 'd60b083b-bfea-4d51-8c14-6e36e7bc37e1', '6c6d6adc-642e-4359-9873-cf0556ae9d64', 'b85d363b-f949-4d8a-811b-993c362f1209', '175a992a-ff3c-409d-be36-6819f3de1a67', '3b0c08ff-ebca-4d70-892b-e602b73ec1c4', '14b27275-ebab-483c-928d-487ca5e9f98a', '0c80face-363b-427d-833a-9036c2256e98', 'ad1ae82f-7072-4cfd-8fdc-309de264f82b', 'b6166e57-67be-402d-9ab2-818b5ce25573', 'c986f195-fcc1-475a-969f-6f1cd39f15db', '7c4dd943-da77-4941-9e4b-583abe43a78c', '4de534f6-1115-4b93-826f-e15d8a84d24c', '1ec50c33-599e-42c8-a1ae-6d596b3d5c3c', 'a593f11b-d9f4-4c31-96b0-56eded7ff5f8', '87beb0ae-589a-46fc-838e-0c625a426150', '629da7cd-068c-4b53-93c5-6b16502830ca', '8e397a1b-dd71-488f-931f-797572d686c7', '0b5a823a-14de-446a-ab44-b3e728b77521', '2673b8dd-66cb-4f39-8bb9-108d22725316', 'c7bb6c77-2aa4-406b-95cb-3f5eec5a9f13', '0c6e2939-7976-443e-b14f-5e9377d5a294', '62698d2d-bd23-475a-ae2c-ca20aba1c5a7', 'ace6fee9-5370-4559-9d4a-b5fbef9fad14', '793dc3e0-4a7c-4bd8-8509-62ac3db03462', '43c89cae-d3cd-41b7-a389-685b9afbaff2', '8ce0caee-95c6-4533-ab77-14c2437f3225', '786f56d5-1992-4124-bece-d6f748bbf02d', '8a7840c2-7827-4e83-b62c-a397207647f7', '6c5fab26-8fbd-409b-9b15-acbc00c2d31b', '3c863f94-fb8d-464e-904c-93f9bdc39552', '01b5b059-82cd-4ca3-b6d0-345cb35356f9', '6ff0c811-0247-4b88-a147-bf4cf36c37a7', '30adef3d-c8d3-401a-99e4-6578a695fdce', '93c725b7-33ee-4743-9c25-32ffbc8bb1e6', 'e0b85206-09ad-4fb0-a7de-a6936246072c', '19cff13e-554b-4890-9928-9a6e65423ce6', '5efdb82b-f6a9-4f46-be6d-017c802e2e26', 'a7b9fded-c00a-425a-aa91-306709809ee1', '76595ef6-07f0-4f81-a5fe-5394a5277612', 'fe83ea55-c2de-4500-b583-80b45c72623f', '31fd64f7-de30-4e62-aae5-b301cf6453e4', '2d0ec57f-7f6a-4a6b-a3c0-cb2d6080610c', 'a5045b82-673d-4e14-bfe7-5b1dc9f5807d', '219a4cff-f92d-4fbe-aed5-0638f6c5c989', '74e1afcf-35e5-418d-a458-16614dd07c63', 'e98b39f0-f80e-4c5f-8f57-1cbc5e82c9b0', 'aa21d331-d2d7-40d0-84d2-de77a3d98d4c', '04a55aae-ec70-4ff6-8214-b8342ae2ddd7', 'c1998e1a-2c38-4d61-9bba-eee0664bd6f7', 'de5763bd-42f2-48ae-b8c7-915a84ca04c4', 'b254a754-9770-49f1-bead-15b3408fc7ff', '7481be4c-581b-402f-b808-8b333e89d223', 'd8a2a069-5bbd-4b76-9d63-bc6c29befb33', 'da3f0c67-2898-4ef1-be51-19c10f0176e8', 'd5e26008-69fb-450f-a0a5-735d86dbd5f0', '9a980924-7063-4961-8880-8b0c89c11e84', 'c93b8965-fb3d-44f4-b273-fd3eed3be225', '65a9d650-9d9c-4fda-8f8b-58b5f77b8152', '00fbb59d-1807-4f02-ab52-2fece7515b9b', 'ca02b07b-2519-4dbd-81e5-d12307c18fa3', 'd4d07259-0b0f-4811-ad67-8cae36cb05b0', '11319944-2bf3-409c-af3e-4bfb6aaee3b2', 'b6414431-7ad4-4a8a-b7f6-cf2c21f79991', '8304a1e3-07da-4f26-9f28-76fd1cc7b98d', '81fc411f-d686-4b46-b846-a469637d33bc', '67678f49-ede6-4718-b73b-4d79ed30399a', '0b456f21-ef4b-47ea-99e6-b432dbe1b891', '7ba1147d-a024-46a2-93ab-22e5a3beb884', 'ff3c64a5-187b-40b6-8b8d-82ef791ac857', '827f66d6-3cdd-4028-b887-77c54b894105', 'ddcfe592-8feb-4b11-94e8-92e219e78435', '3ed631b1-e946-4610-b546-b7f4399d87a7', '3b4b37d2-a14f-48d1-b2e7-3c3ffd4ce9ec', 'd72aae1f-3acb-4903-ab98-26786d6e651f', 'dd7ba929-c299-4e00-9297-a58bd3fd4fa3', '8e73c660-b42c-48d2-8a72-855392aa98ee', 'f8348841-db01-455b-af54-08e349abb47b', 'bc7a0aca-681f-4340-a678-3a50cda8eda9', '6423ad94-51c1-46cf-8232-2798238c157d', '6d76c6d7-33aa-4fe5-965c-95789e19aea2', 'ef5f683a-cc02-4383-a84e-98d0b0077748', '49cc4410-8d8d-4e13-ac67-ae7dcf694e44', 'a3f20efc-faf6-475e-9416-ae07ce2d7d59', 'f10bb36c-880e-4bf8-8474-6a753c87316f', '389857d6-c59c-4538-93fe-4be53d45430f', '68715da3-3c3f-4acf-aebc-8a25bf4410f7', 'd9b9ba10-bd78-43be-b811-d5d6d27992e6', '96a1c3ef-dd10-438d-ba5a-43c7b83a33c5', 'a0276e8c-7ee5-4bac-b8ee-e0fdb13c5f26', '023ad599-6011-4268-b98a-7f81e4db00ce', '837ff0da-7156-4812-b8f3-d9774109c3a8', '7c693a33-7cb2-4543-a3ec-7a9a8ccb2f17', '35e4c073-8a03-427e-b0e4-fb8687acb3e8', '80dbc797-fcc1-4e86-8f92-790bae11cacb', 'usr_459', 'usr_684341', 'usr_2069', 'usr_394365', 'usr_2537', 'usr_911239', 'usr_2896', 'usr_795536', 'usr_2925', 'usr_765986', 'usr_3181', 'usr_451089', 'usr_3235', 'usr_244214', 'usr_4236', 'usr_820546', 'usr_5694', 'usr_569326', 'usr_7329', 'usr_370343', 'usr_8498', 'usr_945092', 'usr_8917', 'usr_54092', 'usr_9483', 'usr_960600', 'usr_10881', 'usr_972141', 'usr_11064', 'usr_674178', 'usr_13713', 'usr_600691', 'usr_15362', 'usr_363723', 'usr_16263', 'usr_647079', 'usr_17069', 'usr_836823', 'usr_18671', 'usr_57150', 'usr_18832', 'usr_874751', 'usr_19205', 'usr_632708', 'usr_20031', 'usr_734957', 'usr_23301', 'usr_510370', 'usr_24344', 'usr_527226', 'usr_27145', 'usr_868667', 'usr_27837', 'usr_991535', 'usr_28034', 'usr_543664', 'usr_28439', 'usr_494841', 'usr_33018', 'usr_115192', 'usr_33609', 'usr_334200', 'usr_36469', 'usr_132693', 'usr_38240', 'usr_712878', 'usr_38305', 'usr_109281', 'usr_38358', 'usr_806961', 'usr_39462', 'usr_878957', 'usr_39467', 'usr_761395', 'usr_40865', 'usr_123593', 'usr_41245', 'usr_261458', 'usr_43133', 'usr_70478', 'usr_46281', 'usr_455393', 'usr_47353', 'usr_288728', 'usr_53388', 'usr_345638', 'usr_53630', 'usr_517253', 'usr_54576', 'usr_426037', 'usr_55272', 'usr_197453', 'usr_55704', 'usr_870777', 'usr_61013', 'usr_760817', 'usr_61117', 'usr_634135', 'usr_62533', 'usr_462130', 'usr_62842', 'usr_360565', 'usr_63368', 'usr_590644', 'usr_64313', 'usr_773447', 'usr_65429', 'usr_176461', 'usr_68581', 'usr_99763', 'usr_68809', 'usr_980554', 'usr_69439', 'usr_234809', 'usr_72533', 'usr_614811', 'usr_72634', 'usr_756502', 'usr_73094', 'usr_913549', 'usr_73100', 'usr_78161', 'usr_73853', 'usr_826443', 'usr_73983', 'usr_769218', 'usr_74251', 'usr_992577', 'usr_74838', 'usr_886445', 'usr_76141', 'usr_535690', 'usr_77164', 'usr_401670', 'usr_77401', 'usr_704746', 'usr_77493', 'usr_583112', 'usr_78511', 'usr_312505', 'usr_78726', 'usr_635234', 'usr_79701', 'usr_356611', 'usr_80414', 'usr_696157', 'usr_82567', 'usr_484295', 'usr_85711', 'usr_582500', 'usr_86250', 'usr_903268', 'usr_89293', 'usr_702294', 'usr_90054', 'usr_782677', 'usr_90260', 'usr_516262', 'usr_92213', 'usr_931881', 'usr_93540', 'usr_981850', 'usr_94582', 'usr_914838', 'usr_95138', 'usr_371589', 'usr_95937', 'usr_528212', 'usr_96398', 'usr_372804', 'usr_96638', 'usr_723252', 'usr_97146', 'usr_545385', 'usr_97752', 'usr_579507', 'usr_100022', 'usr_895256', 'usr_101892', 'usr_436487', 'usr_102693', 'usr_181998', 'usr_105991', 'usr_584596', 'usr_106295', 'usr_202707', 'usr_106707', 'usr_454977', 'usr_107323', 'usr_211551', 'usr_107873', 'usr_782774', 'usr_108491', 'usr_758266', 'usr_109644', 'usr_820557', 'usr_110294', 'usr_540558', 'usr_110728', 'usr_748598', '8544f277-95c1-458b-b542-ecb09156ef96', 'ae1bd9d9-2fb1-4935-8b34-b4a967026fe5', 'fd08c4aa-1f06-4dfa-b0ba-7e6937bafd96', '9cd3f534-414d-456f-87d0-564365067a60', '84a17c70-c67c-4493-955c-dcba7dc32a4d', 'b04cf5a3-ef9c-4cf5-9d63-00f3819348db', 'd470a70c-ab94-4a3a-b952-9c26a99a15c5', 'c9986bb2-0bc0-4e93-8133-a81e2cc12c2c', 'a03456a3-3a86-420f-ab8e-819e67004e9b', '094525c4-e10e-4a21-85d7-75bbf0f82be2', '110d8d8e-73ad-42f7-bd9d-1ed10b9659c7', '678e7401-b40e-4cd5-a32b-1503beeb1674', '6414b1e4-a122-438f-9618-97f6c8c169c6', 'fc68b655-d7e8-4eab-8c43-3e7e6c7a63e3', '36513dcc-3653-4df7-99c5-151155398511', 'a1f9e56e-24a7-4d3b-a9f8-8e2a71bedc94', '820bd1d5-9b1f-49ac-b98d-34b3056afb6a', '1251b506-e1c1-40a4-9ea4-7d059dd5ba43', '26630315-dd2e-4d24-a6f0-b02c6321ffb9', 'cccb3a29-2a8e-422b-bfde-dab2e796cb97', '4c2ce853-150b-4e6c-b7c8-4994900f7c36', '311b27e3-afb8-4912-9b25-53fb9acb2d74', '22b91179-9c2b-423d-9878-b7fcc254d948', 'd481788f-b4de-4d8e-a47d-972b0720c62e', '2f5b9a88-84fc-4d4f-b68b-ba2b51f3446a', 'd7547957-6998-47b6-a7d3-4636c3ec57e9', 'f789895a-b5be-4eea-995a-bef26e5c650f', '6e6f514c-8686-45e6-8cda-6e7db465bccc', 'a6559ffb-0c65-4383-853c-ba56a9e6dbff', '7c9cbfef-d4fe-4434-8e99-6983bf2c8eb4', 'f596970c-983d-4def-8b91-fec4acccdb62', 'da963670-5f12-4dcc-9c9f-d7ab4003e354', '938eda6d-459a-4e89-93b4-c7f0906009d5', '10884dd8-e619-444b-954e-70b8d072d831', 'f82ff4b7-7d8c-4940-a1f8-0f0d73cfdf33', 'f13538e9-904f-49f5-96fc-36349932e385', '4cd75a13-0dfb-4c44-9c90-e96ec5f9cc9a', '0a51fc08-5b99-4d2c-8d31-ccf8bdd5568a', 'e8b546a3-9cf6-495b-8d73-7f1021b252f0', '97794440-14f9-4fbf-bcc5-c2ea7af214d8', 'b5ac779a-0493-40c6-bbf6-e9e2a969c864', 'de3a9fa3-6673-4908-82b1-7070d9df7610', '9dcf3027-1435-4834-8d33-871544fcdda4', '1818c289-ba2e-458a-9aaf-0e0c27c42415', 'b97f0913-d66f-4ba1-8d36-2c2b1339fc2d', '5e791ab7-0255-4528-8c6a-7d6b7ec5dad5', 'd57ac44d-b569-41c2-a351-40378c349cf4', '9bc37030-072f-49f1-b4ee-588e58ad2f02', '74ef5eeb-c6ee-4859-859e-780be5db8bbc', '225f75ea-9072-422d-adad-ce717265e1f4', 'dc48c75a-3e80-45bb-9c4a-3b14295b9510', '73d63530-a69b-43df-9229-40932d47ba46', '6b67bac3-795b-43bd-a767-ce8bdee893ef', '822ab826-e0f2-4a16-beae-521512d86917', '96302ddd-ed4d-40fa-a67d-6fab1c6f5250', '89937c18-087f-4c37-b7a5-19ddad63c10b', '76fc0047-6eb8-4571-8686-38c5ac725eff', '46a9f46f-5d1e-4876-b564-124449c540bd', '4de0b4a1-7501-4965-8783-8aee73b63207', '9111eb1f-b7c5-4131-ac48-14a6f1ba37d4', 'f953a86b-2555-4338-a2c0-12df87a0bd70', 'a50c4e0d-69c1-4aaa-afa0-797f6f8cbd17', '900a46e8-e804-48cc-81be-c70357e6d82f', 'aca519cd-e5c6-4731-b8ff-72df183051f5', '991b6677-e402-43ef-8485-75491fb6cd06', '4b007885-f951-498e-8d86-12b2ca49d728', 'a7066344-6126-4fc1-8d6c-3876289465eb', '2a8fd169-10bd-4cc6-b4e1-b75a2dee70ee', '97302193-f019-46dd-817d-5a3007c17c67', '7cc4060a-257f-4a83-a7b9-c380af53033d', '46e5d033-e246-42d4-bdd0-354edd2a8177', '25cd7b34-8077-4ddb-ba22-12932d845bc6', '932901a4-77c6-4394-ba8b-de8ad16fe97a', '95ab2d6a-5249-42a0-984e-8fbbfaa69742', 'b3cce301-78bb-4a18-97ee-1bc0c2e452b6', '1cc6a078-3c02-4db6-af2a-ceab6e105df8', '2b980065-6aac-4bbe-99c6-97c62221fa5d', 'f880ad31-c910-470a-8ddd-5d7926c37cfa', 'f49898d5-4dec-4084-a00e-514ddae24f17', 'c826da66-4591-44ee-b0c7-01e9642bb8ef', '61a417c5-dec4-4b54-84c6-b956a2ad9113', '976b0766-47a8-49c3-b7b4-adad0878f508', 'cf956b92-b870-460f-8661-6308516e25a5', '300f2f3d-d6cc-44e1-bdd4-538f940fe7e5', '3f0ad3a5-f54f-42ba-9f2d-fed3e8cd9932', '8e09c216-d5be-4829-97a6-7c816f17f0d8', '0109cc7a-5dab-44b3-a033-285377567cb6', '637cd15f-0bff-474e-8886-ee44499ee531', '6a9b02d4-16d4-4dfa-9dcb-c5a6adf50191', '92bf0ffc-ed54-41cf-b98f-c7210551ba88', '4e385b2e-5053-4c89-bce0-405254db86d7', 'd6d2b101-e423-4eae-a164-9e9b25402372', 'c6bb661e-2264-4ce7-9469-a7f2223758bd', '79927bb3-8249-4491-8bed-dd7ccdddc7fb', 'a60f2fa0-2748-4e07-9c67-792f59f036f1', '77e9258b-7481-46f2-b49c-19ecfc75d916', '012f017f-7b7e-4b42-96cb-7d72f65f210c', 'd6a837f8-800b-4156-a5b5-0ae6d093a799', '774e483a-d675-4f78-bcc9-8c46d15e36bf', '00a5c0b9-f3eb-46fa-8a57-8998ef86c524')\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 2
+      },
+      "explain": {
+        "estimated_bytes": 234358334,
+        "scans": 2
+      },
+      "poc1": {
+        "explain_estimated_bytes": 234358334,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 89113235,
+        "skipped": null
+      }
+    },
+    {
+      "id": "J1_properties_getters_6m",
+      "scale": "100M",
+      "sql": "SELECT\n  SUM(CASE WHEN event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics' THEN 1 ELSE 0 END) AS electronics_views,\n  SUM(CASE WHEN event_name = 'product_added' THEN json_get_int(properties, 'quantity') END) AS added_quantity_sum,\n  SUM(CASE WHEN event_name = 'product_viewed' THEN CAST(ROUND(json_get_float(properties, 'price') * 100) AS BIGINT) END) AS viewed_price_cents_sum,\n  SUM(CASE WHEN event_name = 'product_added' AND json_get_bool(properties, 'is_promo') THEN 1 ELSE 0 END) AS added_is_promo_true,\n  SUM(CASE WHEN event_name = 'product_added' THEN 1 ELSE 0 END) AS added_rows,\n  SUM(CASE WHEN event_name = 'product_viewed' AND json_get_str(properties, 'experiment', 'variant') = 'test' THEN 1 ELSE 0 END) AS viewed_experiment_variant_test,\n  COUNT(CASE WHEN event_name = 'product_added' THEN json_get_str(properties, 'quantity') END) AS added_quantity_as_str_non_null\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc' AND event_name IN ('product_viewed', 'product_added')\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023211865,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023211865,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 4116919341,
+        "skipped": null
+      }
+    },
+    {
+      "id": "J2_context_nested_1m",
+      "scale": "100M",
+      "sql": "SELECT json_get_str(context, 'os', 'name') AS os, COUNT(*) AS n FROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2026-10-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc'\nGROUP BY 1 ORDER BY 1 NULLS FIRST\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 3049438199,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 3049438199,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 688295638,
+        "skipped": null
+      }
+    },
+    {
+      "id": "C1_total_distinct_exact",
+      "scale": "100M",
+      "sql": "SELECT COUNT(*) AS rows_, COUNT(DISTINCT event_id) AS events FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc'\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023211865,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023211865,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 1922336253,
+        "skipped": null
+      }
+    },
+    {
+      "id": "C2_total_distinct_approx",
+      "scale": "100M",
+      "sql": "SELECT COUNT(*) AS rows_, approx_distinct(event_id) AS events FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc'\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023211865,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023211865,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 1922336253,
+        "skipped": null
+      }
+    },
+    {
+      "id": "C3_month_distinct_exact",
+      "scale": "100M",
+      "sql": "SELECT date_trunc('month', __ingest_ts) AS month, COUNT(*) AS rows_, COUNT(DISTINCT event_id) AS events\nFROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc' GROUP BY 1 ORDER BY 1\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023211865,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023211865,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 2280822298,
+        "skipped": null
+      }
+    },
+    {
+      "id": "C4_month_distinct_approx",
+      "scale": "100M",
+      "sql": "SELECT date_trunc('month', __ingest_ts) AS month, COUNT(*) AS rows_, approx_distinct(event_id) AS events\nFROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc' GROUP BY 1 ORDER BY 1\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023211865,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023211865,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 2280822298,
+        "skipped": null
+      }
+    },
+    {
+      "id": "C5_users_exact",
+      "scale": "100M",
+      "sql": "SELECT COUNT(DISTINCT distinct_id) AS users FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc'\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023211865,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023211865,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 1141227248,
+        "skipped": null
+      }
+    },
+    {
+      "id": "C6_users_approx",
+      "scale": "100M",
+      "sql": "SELECT approx_distinct(distinct_id) AS users FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc'\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023211865,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023211865,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 1141227248,
+        "skipped": null
+      }
+    },
+    {
+      "id": "C7_persons_merged_exact",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n)\nSELECT COUNT(DISTINCT COALESCE(r.to_id, e.distinct_id)) AS persons\nFROM hapsu.events e LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\nWHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND e.project_id = 'hapsu-poc'\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 3
+      },
+      "explain": {
+        "estimated_bytes": 15257570199,
+        "scans": 3
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15257570199,
+        "status": 422,
+        "engine_code": 40015,
+        "bytes_scanned": null,
+        "skipped": null
+      }
+    },
+    {
+      "id": "C8_persons_merged_approx",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n)\nSELECT approx_distinct(COALESCE(r.to_id, e.distinct_id)) AS persons\nFROM hapsu.events e LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\nWHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND e.project_id = 'hapsu-poc'\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 3
+      },
+      "explain": {
+        "estimated_bytes": 15257570199,
+        "scans": 3
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15257570199,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 1230340483,
+        "skipped": null
+      }
+    },
+    {
+      "id": "R1_dedup_qualify",
+      "scale": "100M",
+      "sql": "SELECT SUM(CAST(ROUND(json_get_float(properties, 'revenue') * 100) AS BIGINT)) AS cents, COUNT(*) AS purchases\nFROM (SELECT project_id, event_id, received_at, properties FROM hapsu.events\n      WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc' AND event_name = 'order_completed'\n      QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id ORDER BY received_at) = 1) t\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023211865,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023211865,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 6495010626,
+        "skipped": null
+      }
+    },
+    {
+      "id": "R2_dedup_group_by",
+      "scale": "100M",
+      "sql": "SELECT SUM(c) AS cents, COUNT(*) AS purchases\nFROM (SELECT project_id, event_id, MAX(CAST(ROUND(json_get_float(properties, 'revenue') * 100) AS BIGINT)) AS c FROM hapsu.events\n      WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc' AND event_name = 'order_completed' GROUP BY project_id, event_id) t\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023211865,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023211865,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 6026986182,
+        "skipped": null
+      }
+    },
+    {
+      "id": "R3_naive",
+      "scale": "100M",
+      "sql": "SELECT SUM(CAST(ROUND(json_get_float(properties, 'revenue') * 100) AS BIGINT)) AS cents, COUNT(*) AS purchase_rows FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc' AND event_name = 'order_completed'\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023211865,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023211865,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 4116919341,
+        "skipped": null
+      }
+    },
+    {
+      "id": "R4_purchases_count_distinct",
+      "scale": "100M",
+      "sql": "SELECT COUNT(DISTINCT event_id) AS purchases FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc' AND event_name = 'order_completed'\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023211865,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023211865,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 2359167376,
+        "skipped": null
+      }
+    },
+    {
+      "id": "R5_purchases_approx",
+      "scale": "100M",
+      "sql": "SELECT approx_distinct(event_id) AS purchases FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc' AND event_name = 'order_completed'\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023211865,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023211865,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 2359167376,
+        "skipped": null
+      }
+    },
+    {
+      "id": "F1_raw_ordered_exact",
+      "scale": "100M",
+      "sql": "WITH a AS (\n  SELECT e.distinct_id AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT COUNT(*) FROM s1) AS step1, (SELECT COUNT(*) FROM s2) AS step2, (SELECT COUNT(*) FROM s3) AS step3\nLIMIT 10000",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 23666743128,
+        "skipped": null
+      }
+    },
+    {
+      "id": "F2_merged_ordered_exact",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\na AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT COUNT(*) FROM s1) AS step1, (SELECT COUNT(*) FROM s2) AS step2, (SELECT COUNT(*) FROM s3) AS step3\nLIMIT 10000",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 24201411453,
+        "skipped": null
+      }
+    },
+    {
+      "id": "F3_merged_ordered_count_distinct",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\na AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT COUNT(DISTINCT actor) FROM s1) AS step1, (SELECT COUNT(DISTINCT actor) FROM s2) AS step2, (SELECT COUNT(DISTINCT actor) FROM s3) AS step3\nLIMIT 10000",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 24201411453,
+        "skipped": null
+      }
+    },
+    {
+      "id": "F4_merged_ordered_approx",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\na AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT approx_distinct(actor) FROM s1) AS step1, (SELECT approx_distinct(actor) FROM s2) AS step2, (SELECT approx_distinct(actor) FROM s3) AS step3\nLIMIT 10000",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 24201411453,
+        "skipped": null
+      }
+    },
+    {
+      "id": "F5_raw_step_users_exact",
+      "scale": "100M",
+      "sql": "WITH a AS (\n  SELECT e.distinct_id AS actor, e.event_name, e.properties\n  FROM hapsu.events e\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n)\nSELECT COUNT(DISTINCT CASE WHEN event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics' THEN actor END) AS viewed_electronics,\n       COUNT(DISTINCT CASE WHEN event_name = 'product_added' THEN actor END) AS added,\n       COUNT(DISTINCT CASE WHEN event_name = 'order_completed' THEN actor END) AS ordered\nFROM a\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023211865,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023211865,
+        "status": 422,
+        "engine_code": 40015,
+        "bytes_scanned": null,
+        "skipped": null
+      }
+    },
+    {
+      "id": "F6_raw_step_users_approx",
+      "scale": "100M",
+      "sql": "WITH a AS (\n  SELECT e.distinct_id AS actor, e.event_name, e.properties\n  FROM hapsu.events e\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n)\nSELECT approx_distinct(CASE WHEN event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics' THEN actor END) AS viewed_electronics,\n       approx_distinct(CASE WHEN event_name = 'product_added' THEN actor END) AS added,\n       approx_distinct(CASE WHEN event_name = 'order_completed' THEN actor END) AS ordered\nFROM a\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023211865,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023211865,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 5778368451,
+        "skipped": null
+      }
+    },
+    {
+      "id": "F7_merged_step_users_exact",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\na AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor, e.event_name, e.properties\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n)\nSELECT COUNT(DISTINCT CASE WHEN event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics' THEN actor END) AS viewed_electronics,\n       COUNT(DISTINCT CASE WHEN event_name = 'product_added' THEN actor END) AS added,\n       COUNT(DISTINCT CASE WHEN event_name = 'order_completed' THEN actor END) AS ordered\nFROM a\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 3
+      },
+      "explain": {
+        "estimated_bytes": 15257570199,
+        "scans": 3
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15257570199,
+        "status": 422,
+        "engine_code": 40015,
+        "bytes_scanned": null,
+        "skipped": null
+      }
+    },
+    {
+      "id": "F8_merged_step_users_approx",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\na AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor, e.event_name, e.properties\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n)\nSELECT approx_distinct(CASE WHEN event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics' THEN actor END) AS viewed_electronics,\n       approx_distinct(CASE WHEN event_name = 'product_added' THEN actor END) AS added,\n       approx_distinct(CASE WHEN event_name = 'order_completed' THEN actor END) AS ordered\nFROM a\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 3
+      },
+      "explain": {
+        "estimated_bytes": 15257570199,
+        "scans": 3
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15257570199,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 5867481686,
+        "skipped": null
+      }
+    },
+    {
+      "id": "T_7d_00_heavy_resolve",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id, received_at\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id, e1.received_at,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND e1.project_id = 'hapsu-poc'\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n      )\n  ) ranked\n  WHERE rn = 1\n),\nperson AS (\n  SELECT project_id, to_id AS person_id FROM first_edge WHERE from_id = 'usr_818495'\n  UNION\n  SELECT project_id, to_id AS person_id FROM first_edge WHERE to_id = 'usr_818495'\n)\nSELECT p.project_id, p.person_id, p.person_id AS distinct_id, 'account' AS role,\n       CAST(NULL AS TIMESTAMP) AS linked_at\nFROM person p\nUNION ALL\nSELECT p.project_id, p.person_id, fe.from_id AS distinct_id, 'anonymous' AS role,\n       fe.received_at AS linked_at\nFROM person p\nJOIN first_edge fe ON fe.project_id = p.project_id AND fe.to_id = p.person_id\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 10
+      },
+      "explain": {
+        "estimated_bytes": 1081392466,
+        "scans": 10
+      },
+      "poc1": {
+        "explain_estimated_bytes": 1081392466,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 326186177,
+        "skipped": null
+      }
+    },
+    {
+      "id": "T_7d_00_heavy_timeline",
+      "scale": "100M",
+      "sql": "SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2026-10-25 00:00:00' - INTERVAL '5 minutes' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n  AND occurred_at >= TIMESTAMP '2026-10-25 00:00:00' AND occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n  AND project_id = 'hapsu-poc'\n  AND distinct_id IN ('e58b3de9-d24b-40c4-bd6f-44e36cb1895c', 'usr_818495')\nORDER BY occurred_at\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 814661526,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 814661526,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 287279601,
+        "skipped": null
+      }
+    },
+    {
+      "id": "T_7d_26_random_unlinked_resolve",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id, received_at\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id, e1.received_at,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND e1.project_id = 'hapsu-poc'\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n      )\n  ) ranked\n  WHERE rn = 1\n),\nperson AS (\n  SELECT project_id, to_id AS person_id FROM first_edge WHERE from_id = '03dc9c60-4ebd-4aaa-a357-9aa2be9ab898'\n  UNION\n  SELECT project_id, to_id AS person_id FROM first_edge WHERE to_id = '03dc9c60-4ebd-4aaa-a357-9aa2be9ab898'\n)\nSELECT p.project_id, p.person_id, p.person_id AS distinct_id, 'account' AS role,\n       CAST(NULL AS TIMESTAMP) AS linked_at\nFROM person p\nUNION ALL\nSELECT p.project_id, p.person_id, fe.from_id AS distinct_id, 'anonymous' AS role,\n       fe.received_at AS linked_at\nFROM person p\nJOIN first_edge fe ON fe.project_id = p.project_id AND fe.to_id = p.person_id\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 10
+      },
+      "explain": {
+        "estimated_bytes": 937433336,
+        "scans": 10
+      },
+      "poc1": {
+        "explain_estimated_bytes": 937433336,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 362392333,
+        "skipped": null
+      }
+    },
+    {
+      "id": "T_30d_00_heavy_timeline",
+      "scale": "100M",
+      "sql": "SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2026-10-02 00:00:00' - INTERVAL '5 minutes' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n  AND occurred_at >= TIMESTAMP '2026-10-02 00:00:00' AND occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n  AND project_id = 'hapsu-poc'\n  AND distinct_id IN ('e58b3de9-d24b-40c4-bd6f-44e36cb1895c', 'usr_818495')\nORDER BY occurred_at\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 2957522840,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 2957522840,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 1145174930,
+        "skipped": null
+      }
+    },
+    {
+      "id": "S_raw_2026-05",
+      "scale": "100M",
+      "sql": "WITH a AS (\n  SELECT e.distinct_id AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND e.__ingest_ts < TIMESTAMP '2026-06-01 00:00:00'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT COUNT(*) FROM s1) AS step1, (SELECT COUNT(*) FROM s2) AS step2, (SELECT COUNT(*) FROM s3) AS step3\nLIMIT 10000",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 3230352162,
+        "skipped": null
+      }
+    },
+    {
+      "id": "S_raw_2026-06",
+      "scale": "100M",
+      "sql": "WITH a AS (\n  SELECT e.distinct_id AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-06-01 00:00:00' AND e.__ingest_ts < TIMESTAMP '2026-07-01 00:00:00'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT COUNT(*) FROM s1) AS step1, (SELECT COUNT(*) FROM s2) AS step2, (SELECT COUNT(*) FROM s3) AS step3\nLIMIT 10000",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 3374993502,
+        "skipped": null
+      }
+    },
+    {
+      "id": "S_raw_2026-07",
+      "scale": "100M",
+      "sql": "WITH a AS (\n  SELECT e.distinct_id AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-07-01 00:00:00' AND e.__ingest_ts < TIMESTAMP '2026-08-01 00:00:00'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT COUNT(*) FROM s1) AS step1, (SELECT COUNT(*) FROM s2) AS step2, (SELECT COUNT(*) FROM s3) AS step3\nLIMIT 10000",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 3806671422,
+        "skipped": null
+      }
+    },
+    {
+      "id": "S_raw_2026-08",
+      "scale": "100M",
+      "sql": "WITH a AS (\n  SELECT e.distinct_id AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-08-01 00:00:00' AND e.__ingest_ts < TIMESTAMP '2026-09-01 00:00:00'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT COUNT(*) FROM s1) AS step1, (SELECT COUNT(*) FROM s2) AS step2, (SELECT COUNT(*) FROM s3) AS step3\nLIMIT 10000",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 4163250612,
+        "skipped": null
+      }
+    },
+    {
+      "id": "S_raw_2026-09",
+      "scale": "100M",
+      "sql": "WITH a AS (\n  SELECT e.distinct_id AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-09-01 00:00:00' AND e.__ingest_ts < TIMESTAMP '2026-10-01 00:00:00'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT COUNT(*) FROM s1) AS step1, (SELECT COUNT(*) FROM s2) AS step2, (SELECT COUNT(*) FROM s3) AS step3\nLIMIT 10000",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 4312345416,
+        "skipped": null
+      }
+    },
+    {
+      "id": "S_raw_2026-10",
+      "scale": "100M",
+      "sql": "WITH a AS (\n  SELECT e.distinct_id AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-10-01 00:00:00' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT COUNT(*) FROM s1) AS step1, (SELECT COUNT(*) FROM s2) AS step2, (SELECT COUNT(*) FROM s3) AS step3\nLIMIT 10000",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 4780145724,
+        "skipped": null
+      }
+    },
+    {
+      "id": "S_merged_2026-05",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\na AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND e.__ingest_ts < TIMESTAMP '2026-06-01 00:00:00'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT COUNT(*) FROM s1) AS step1, (SELECT COUNT(*) FROM s2) AS step2, (SELECT COUNT(*) FROM s3) AS step3\nLIMIT 10000",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 3765020487,
+        "skipped": null
+      }
+    },
+    {
+      "id": "S_merged_2026-06",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\na AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-06-01 00:00:00' AND e.__ingest_ts < TIMESTAMP '2026-07-01 00:00:00'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT COUNT(*) FROM s1) AS step1, (SELECT COUNT(*) FROM s2) AS step2, (SELECT COUNT(*) FROM s3) AS step3\nLIMIT 10000",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 3909661827,
+        "skipped": null
+      }
+    },
+    {
+      "id": "S_merged_2026-07",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\na AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-07-01 00:00:00' AND e.__ingest_ts < TIMESTAMP '2026-08-01 00:00:00'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT COUNT(*) FROM s1) AS step1, (SELECT COUNT(*) FROM s2) AS step2, (SELECT COUNT(*) FROM s3) AS step3\nLIMIT 10000",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 4341339747,
+        "skipped": null
+      }
+    },
+    {
+      "id": "S_merged_2026-08",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\na AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-08-01 00:00:00' AND e.__ingest_ts < TIMESTAMP '2026-09-01 00:00:00'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT COUNT(*) FROM s1) AS step1, (SELECT COUNT(*) FROM s2) AS step2, (SELECT COUNT(*) FROM s3) AS step3\nLIMIT 10000",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 4697918937,
+        "skipped": null
+      }
+    },
+    {
+      "id": "S_merged_2026-09",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\na AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-09-01 00:00:00' AND e.__ingest_ts < TIMESTAMP '2026-10-01 00:00:00'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT COUNT(*) FROM s1) AS step1, (SELECT COUNT(*) FROM s2) AS step2, (SELECT COUNT(*) FROM s3) AS step3\nLIMIT 10000",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 4847013741,
+        "skipped": null
+      }
+    },
+    {
+      "id": "S_merged_2026-10",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\na AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-10-01 00:00:00' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT COUNT(*) FROM s1) AS step1, (SELECT COUNT(*) FROM s2) AS step2, (SELECT COUNT(*) FROM s3) AS step3\nLIMIT 10000",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 5314814049,
+        "skipped": null
+      }
+    },
+    {
+      "id": "F11_raw_ordered_chain",
+      "scale": "100M",
+      "sql": "WITH p1 AS (\n  SELECT e.distinct_id AS actor, MIN(e.occurred_at) AS t1\n  FROM hapsu.events e\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name = 'product_viewed' AND json_get_str(e.properties, 'category') = 'electronics'\n  GROUP BY 1\n),\np2 AS (\n  SELECT p1.actor, MIN(CASE WHEN x.occurred_at >= p1.t1 THEN x.occurred_at END) AS t2\n  FROM p1 LEFT JOIN (\n    SELECT e.distinct_id AS actor, e.occurred_at\n    FROM hapsu.events e\n    WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name = 'product_added'\n  ) x ON x.actor = p1.actor\n  GROUP BY p1.actor\n),\np3 AS (\n  SELECT p2.actor, p2.t2, MAX(CASE WHEN y.occurred_at >= p2.t2 THEN 1 ELSE 0 END) AS done\n  FROM p2 LEFT JOIN (\n    SELECT e.distinct_id AS actor, e.occurred_at\n    FROM hapsu.events e\n    WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name = 'order_completed'\n  ) y ON y.actor = p2.actor\n  GROUP BY p2.actor, p2.t2\n)\nSELECT COUNT(*) AS step1, COUNT(t2) AS step2, SUM(done) AS step3 FROM p3\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 3
+      },
+      "explain": {
+        "estimated_bytes": 45069635595,
+        "scans": 3
+      },
+      "poc1": {
+        "explain_estimated_bytes": 45069635595,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 9999463277,
+        "skipped": null
+      }
+    },
+    {
+      "id": "F12_merged_ordered_chain",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\np1 AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor, MIN(e.occurred_at) AS t1\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name = 'product_viewed' AND json_get_str(e.properties, 'category') = 'electronics'\n  GROUP BY 1\n),\np2 AS (\n  SELECT p1.actor, MIN(CASE WHEN x.occurred_at >= p1.t1 THEN x.occurred_at END) AS t2\n  FROM p1 LEFT JOIN (\n    SELECT COALESCE(r.to_id, e.distinct_id) AS actor, e.occurred_at\n    FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n    WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name = 'product_added'\n  ) x ON x.actor = p1.actor\n  GROUP BY p1.actor\n),\np3 AS (\n  SELECT p2.actor, p2.t2, MAX(CASE WHEN y.occurred_at >= p2.t2 THEN 1 ELSE 0 END) AS done\n  FROM p2 LEFT JOIN (\n    SELECT COALESCE(r.to_id, e.distinct_id) AS actor, e.occurred_at\n    FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n    WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name = 'order_completed'\n  ) y ON y.actor = p2.actor\n  GROUP BY p2.actor, p2.t2\n)\nSELECT COUNT(*) AS step1, COUNT(t2) AS step2, SUM(done) AS step3 FROM p3\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 9
+      },
+      "explain": {
+        "estimated_bytes": 45772710597,
+        "scans": 9
+      },
+      "poc1": {
+        "explain_estimated_bytes": 45772710597,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 10266798548,
+        "skipped": null
+      }
+    },
+    {
+      "id": "Z9_x6_funnel_chain_merged",
+      "scale": "600M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\np1 AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor, MIN(e.occurred_at) AS t1\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name = 'product_viewed' AND json_get_str(e.properties, 'category') = 'electronics'\n  GROUP BY 1\n),\np2 AS (\n  SELECT p1.actor, MIN(CASE WHEN x.occurred_at >= p1.t1 THEN x.occurred_at END) AS t2\n  FROM p1 LEFT JOIN (\n    SELECT COALESCE(r.to_id, e.distinct_id) AS actor, e.occurred_at\n    FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n    WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name = 'product_added'\n  ) x ON x.actor = p1.actor\n  GROUP BY p1.actor\n),\np3 AS (\n  SELECT p2.actor, p2.t2, MAX(CASE WHEN y.occurred_at >= p2.t2 THEN 1 ELSE 0 END) AS done\n  FROM p2 LEFT JOIN (\n    SELECT COALESCE(r.to_id, e.distinct_id) AS actor, e.occurred_at\n    FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n    WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name = 'order_completed'\n  ) y ON y.actor = p2.actor\n  GROUP BY p2.actor, p2.t2\n)\nSELECT COUNT(*) AS step1, COUNT(t2) AS step2, SUM(done) AS step3 FROM p3",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 9
+      },
+      "explain": {
+        "estimated_bytes": 271120888572,
+        "scans": 9
+      },
+      "poc1": {
+        "explain_estimated_bytes": 271120888572,
+        "status": null,
+        "engine_code": null,
+        "bytes_scanned": null,
+        "skipped": "cost_guard_estimate"
+      }
+    },
+    {
+      "id": "Z10_x6_funnel_chain_raw",
+      "scale": "600M",
+      "sql": "WITH p1 AS (\n  SELECT e.distinct_id AS actor, MIN(e.occurred_at) AS t1\n  FROM hapsu.events e\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name = 'product_viewed' AND json_get_str(e.properties, 'category') = 'electronics'\n  GROUP BY 1\n),\np2 AS (\n  SELECT p1.actor, MIN(CASE WHEN x.occurred_at >= p1.t1 THEN x.occurred_at END) AS t2\n  FROM p1 LEFT JOIN (\n    SELECT e.distinct_id AS actor, e.occurred_at\n    FROM hapsu.events e\n    WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name = 'product_added'\n  ) x ON x.actor = p1.actor\n  GROUP BY p1.actor\n),\np3 AS (\n  SELECT p2.actor, p2.t2, MAX(CASE WHEN y.occurred_at >= p2.t2 THEN 1 ELSE 0 END) AS done\n  FROM p2 LEFT JOIN (\n    SELECT e.distinct_id AS actor, e.occurred_at\n    FROM hapsu.events e\n    WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name = 'order_completed'\n  ) y ON y.actor = p2.actor\n  GROUP BY p2.actor, p2.t2\n)\nSELECT COUNT(*) AS step1, COUNT(t2) AS step2, SUM(done) AS step3 FROM p3",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 3
+      },
+      "explain": {
+        "estimated_bytes": 270417813570,
+        "scans": 3
+      },
+      "poc1": {
+        "explain_estimated_bytes": 270417813570,
+        "status": null,
+        "engine_code": null,
+        "bytes_scanned": null,
+        "skipped": "cost_guard_estimate"
+      }
+    },
+    {
+      "id": "F13_raw_ordered_two_scan",
+      "scale": "100M",
+      "sql": "WITH p1 AS (\n  SELECT e.distinct_id AS actor, MIN(e.occurred_at) AS t1\n  FROM hapsu.events e\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name = 'product_viewed' AND json_get_str(e.properties, 'category') = 'electronics'\n  GROUP BY 1\n),\np AS (\n  SELECT p1.actor,\n         MIN(CASE WHEN x.event_name = 'product_added' AND x.occurred_at >= p1.t1 THEN x.occurred_at END) AS t2,\n         MAX(CASE WHEN x.event_name = 'order_completed' THEN x.occurred_at END) AS m3\n  FROM p1 LEFT JOIN (\n    SELECT e.distinct_id AS actor, e.event_name, e.occurred_at\n    FROM hapsu.events e\n    WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_added', 'order_completed')\n  ) x ON x.actor = p1.actor\n  GROUP BY p1.actor\n)\nSELECT COUNT(*) AS step1, COUNT(t2) AS step2, SUM(CASE WHEN m3 >= t2 THEN 1 ELSE 0 END) AS step3 FROM p\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 2
+      },
+      "explain": {
+        "estimated_bytes": 30046423730,
+        "scans": 2
+      },
+      "poc1": {
+        "explain_estimated_bytes": 30046423730,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 7888915864,
+        "skipped": null
+      }
+    },
+    {
+      "id": "F14_merged_ordered_two_scan",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\np1 AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor, MIN(e.occurred_at) AS t1\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name = 'product_viewed' AND json_get_str(e.properties, 'category') = 'electronics'\n  GROUP BY 1\n),\np AS (\n  SELECT p1.actor,\n         MIN(CASE WHEN x.event_name = 'product_added' AND x.occurred_at >= p1.t1 THEN x.occurred_at END) AS t2,\n         MAX(CASE WHEN x.event_name = 'order_completed' THEN x.occurred_at END) AS m3\n  FROM p1 LEFT JOIN (\n    SELECT COALESCE(r.to_id, e.distinct_id) AS actor, e.event_name, e.occurred_at\n    FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n    WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_added', 'order_completed')\n  ) x ON x.actor = p1.actor\n  GROUP BY p1.actor\n)\nSELECT COUNT(*) AS step1, COUNT(t2) AS step2, SUM(CASE WHEN m3 >= t2 THEN 1 ELSE 0 END) AS step3 FROM p\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 6
+      },
+      "explain": {
+        "estimated_bytes": 30515140398,
+        "scans": 6
+      },
+      "poc1": {
+        "explain_estimated_bytes": 30515140398,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 8067140117,
+        "skipped": null
+      }
+    },
+    {
+      "id": "Z11_x6_funnel_two_scan_merged",
+      "scale": "600M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\np1 AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor, MIN(e.occurred_at) AS t1\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name = 'product_viewed' AND json_get_str(e.properties, 'category') = 'electronics'\n  GROUP BY 1\n),\np AS (\n  SELECT p1.actor,\n         MIN(CASE WHEN x.event_name = 'product_added' AND x.occurred_at >= p1.t1 THEN x.occurred_at END) AS t2,\n         MAX(CASE WHEN x.event_name = 'order_completed' THEN x.occurred_at END) AS m3\n  FROM p1 LEFT JOIN (\n    SELECT COALESCE(r.to_id, e.distinct_id) AS actor, e.event_name, e.occurred_at\n    FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n    WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_added', 'order_completed')\n  ) x ON x.actor = p1.actor\n  GROUP BY p1.actor\n)\nSELECT COUNT(*) AS step1, COUNT(t2) AS step2, SUM(CASE WHEN m3 >= t2 THEN 1 ELSE 0 END) AS step3 FROM p",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 6
+      },
+      "explain": {
+        "estimated_bytes": 180747259048,
+        "scans": 6
+      },
+      "poc1": {
+        "explain_estimated_bytes": 180747259048,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 47511280620,
+        "skipped": null
+      }
+    },
+    {
+      "id": "Z12_x6_funnel_two_scan_raw",
+      "scale": "600M",
+      "sql": "WITH p1 AS (\n  SELECT e.distinct_id AS actor, MIN(e.occurred_at) AS t1\n  FROM hapsu.events e\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name = 'product_viewed' AND json_get_str(e.properties, 'category') = 'electronics'\n  GROUP BY 1\n),\np AS (\n  SELECT p1.actor,\n         MIN(CASE WHEN x.event_name = 'product_added' AND x.occurred_at >= p1.t1 THEN x.occurred_at END) AS t2,\n         MAX(CASE WHEN x.event_name = 'order_completed' THEN x.occurred_at END) AS m3\n  FROM p1 LEFT JOIN (\n    SELECT e.distinct_id AS actor, e.event_name, e.occurred_at\n    FROM hapsu.events e\n    WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_added', 'order_completed')\n  ) x ON x.actor = p1.actor\n  GROUP BY p1.actor\n)\nSELECT COUNT(*) AS step1, COUNT(t2) AS step2, SUM(CASE WHEN m3 >= t2 THEN 1 ELSE 0 END) AS step3 FROM p",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 2
+      },
+      "explain": {
+        "estimated_bytes": 180278542380,
+        "scans": 2
+      },
+      "poc1": {
+        "explain_estimated_bytes": 180278542380,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 47333056367,
+        "skipped": null
+      }
+    },
+    {
+      "id": "F9_raw_ordered_single_scan",
+      "scale": "100M",
+      "sql": "WITH a AS (\n  SELECT e.distinct_id AS actor, e.occurred_at,\n         CASE WHEN e.event_name = 'product_viewed' AND json_get_str(e.properties, 'category') = 'electronics' THEN 1\n              WHEN e.event_name = 'product_added' THEN 2\n              WHEN e.event_name = 'order_completed' THEN 3 END AS step\n  FROM hapsu.events e\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\nb AS (SELECT actor, step, occurred_at,\n             MIN(CASE WHEN step = 1 THEN occurred_at END) OVER (PARTITION BY actor) AS t1\n      FROM a WHERE step IS NOT NULL),\nc AS (SELECT actor, step, occurred_at, t1,\n             MIN(CASE WHEN step = 2 AND occurred_at >= t1 THEN occurred_at END) OVER (PARTITION BY actor) AS t2\n      FROM b WHERE t1 IS NOT NULL),\np AS (SELECT actor, MAX(t2) AS t2, MAX(CASE WHEN step = 3 AND occurred_at >= t2 THEN 1 ELSE 0 END) AS done\n      FROM c GROUP BY actor)\nSELECT COUNT(*) AS step1, COUNT(t2) AS step2, SUM(done) AS step3 FROM p\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 15023211865,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15023211865,
+        "status": 422,
+        "engine_code": 40015,
+        "bytes_scanned": null,
+        "skipped": null
+      }
+    },
+    {
+      "id": "F10_merged_ordered_single_scan",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\na AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor, e.occurred_at,\n         CASE WHEN e.event_name = 'product_viewed' AND json_get_str(e.properties, 'category') = 'electronics' THEN 1\n              WHEN e.event_name = 'product_added' THEN 2\n              WHEN e.event_name = 'order_completed' THEN 3 END AS step\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\nb AS (SELECT actor, step, occurred_at,\n             MIN(CASE WHEN step = 1 THEN occurred_at END) OVER (PARTITION BY actor) AS t1\n      FROM a WHERE step IS NOT NULL),\nc AS (SELECT actor, step, occurred_at, t1,\n             MIN(CASE WHEN step = 2 AND occurred_at >= t1 THEN occurred_at END) OVER (PARTITION BY actor) AS t2\n      FROM b WHERE t1 IS NOT NULL),\np AS (SELECT actor, MAX(t2) AS t2, MAX(CASE WHEN step = 3 AND occurred_at >= t2 THEN 1 ELSE 0 END) AS done\n      FROM c GROUP BY actor)\nSELECT COUNT(*) AS step1, COUNT(t2) AS step2, SUM(done) AS step3 FROM p\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 3
+      },
+      "explain": {
+        "estimated_bytes": 15257570199,
+        "scans": 3
+      },
+      "poc1": {
+        "explain_estimated_bytes": 15257570199,
+        "status": 422,
+        "engine_code": 40015,
+        "bytes_scanned": null,
+        "skipped": null
+      }
+    },
+    {
+      "id": "Z0_x6_rows",
+      "scale": "600M",
+      "sql": "SELECT COUNT(*) AS n FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc'",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 90139271190,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 90139271190,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 73427692,
+        "skipped": null
+      }
+    },
+    {
+      "id": "Z1_x6_funnel_cte_merged",
+      "scale": "600M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\na AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT COUNT(*) FROM s1) AS step1, (SELECT COUNT(*) FROM s2) AS step2, (SELECT COUNT(*) FROM s3) AS step3",
+      "guard": {
+        "ok": false,
+        "errors": ["table_scalar_subquery"],
+        "table_scans": null
+      },
+      "explain": null,
+      "poc1": {
+        "explain_estimated_bytes": 0,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 142533833208,
+        "skipped": null
+      }
+    },
+    {
+      "id": "Z2_x6_funnel_single_scan_merged",
+      "scale": "600M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\na AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor, e.occurred_at,\n         CASE WHEN e.event_name = 'product_viewed' AND json_get_str(e.properties, 'category') = 'electronics' THEN 1\n              WHEN e.event_name = 'product_added' THEN 2\n              WHEN e.event_name = 'order_completed' THEN 3 END AS step\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\nb AS (SELECT actor, step, occurred_at,\n             MIN(CASE WHEN step = 1 THEN occurred_at END) OVER (PARTITION BY actor) AS t1\n      FROM a WHERE step IS NOT NULL),\nc AS (SELECT actor, step, occurred_at, t1,\n             MIN(CASE WHEN step = 2 AND occurred_at >= t1 THEN occurred_at END) OVER (PARTITION BY actor) AS t2\n      FROM b WHERE t1 IS NOT NULL),\np AS (SELECT actor, MAX(t2) AS t2, MAX(CASE WHEN step = 3 AND occurred_at >= t2 THEN 1 ELSE 0 END) AS done\n      FROM c GROUP BY actor)\nSELECT COUNT(*) AS step1, COUNT(t2) AS step2, SUM(done) AS step3 FROM p",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 3
+      },
+      "explain": {
+        "estimated_bytes": 90373629524,
+        "scans": 3
+      },
+      "poc1": {
+        "explain_estimated_bytes": 90373629524,
+        "status": 422,
+        "engine_code": 40015,
+        "bytes_scanned": null,
+        "skipped": null
+      }
+    },
+    {
+      "id": "Z3_x6_funnel_single_scan_raw",
+      "scale": "600M",
+      "sql": "WITH a AS (\n  SELECT e.distinct_id AS actor, e.occurred_at,\n         CASE WHEN e.event_name = 'product_viewed' AND json_get_str(e.properties, 'category') = 'electronics' THEN 1\n              WHEN e.event_name = 'product_added' THEN 2\n              WHEN e.event_name = 'order_completed' THEN 3 END AS step\n  FROM hapsu.events e\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\nb AS (SELECT actor, step, occurred_at,\n             MIN(CASE WHEN step = 1 THEN occurred_at END) OVER (PARTITION BY actor) AS t1\n      FROM a WHERE step IS NOT NULL),\nc AS (SELECT actor, step, occurred_at, t1,\n             MIN(CASE WHEN step = 2 AND occurred_at >= t1 THEN occurred_at END) OVER (PARTITION BY actor) AS t2\n      FROM b WHERE t1 IS NOT NULL),\np AS (SELECT actor, MAX(t2) AS t2, MAX(CASE WHEN step = 3 AND occurred_at >= t2 THEN 1 ELSE 0 END) AS done\n      FROM c GROUP BY actor)\nSELECT COUNT(*) AS step1, COUNT(t2) AS step2, SUM(done) AS step3 FROM p",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 90139271190,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 90139271190,
+        "status": 422,
+        "engine_code": 40015,
+        "bytes_scanned": null,
+        "skipped": null
+      }
+    },
+    {
+      "id": "Z4_x6_revenue_qualify",
+      "scale": "600M",
+      "sql": "SELECT SUM(CAST(ROUND(json_get_float(properties, 'revenue') * 100) AS BIGINT)) AS cents, COUNT(*) AS purchases\nFROM (SELECT project_id, event_id, received_at, properties FROM hapsu.events\n      WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc' AND event_name = 'order_completed'\n      QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id ORDER BY received_at) = 1) t",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 90139271190,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 90139271190,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 38969874976,
+        "skipped": null
+      }
+    },
+    {
+      "id": "Z5_x6_revenue_group_by",
+      "scale": "600M",
+      "sql": "SELECT SUM(c) AS cents, COUNT(*) AS purchases\nFROM (SELECT project_id, event_id, MAX(CAST(ROUND(json_get_float(properties, 'revenue') * 100) AS BIGINT)) AS c FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc' AND event_name = 'order_completed' GROUP BY project_id, event_id) t",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 90139271190,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 90139271190,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 36161728312,
+        "skipped": null
+      }
+    },
+    {
+      "id": "Z6_x6_events_exact",
+      "scale": "600M",
+      "sql": "SELECT COUNT(DISTINCT event_id) AS events FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc'",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 90139271190,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 90139271190,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 11533828738,
+        "skipped": null
+      }
+    },
+    {
+      "id": "Z7_x6_events_approx",
+      "scale": "600M",
+      "sql": "SELECT approx_distinct(event_id) AS events FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc'",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 90139271190,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 90139271190,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 11533828738,
+        "skipped": null
+      }
+    },
+    {
+      "id": "Z8_x6_users_exact",
+      "scale": "600M",
+      "sql": "SELECT COUNT(DISTINCT distinct_id) AS users FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' AND project_id = 'hapsu-poc'",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 90139271190,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 90139271190,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 6847174708,
+        "skipped": null
+      }
+    },
+    {
+      "id": "Z_x6_T_7d_0_heavy",
+      "scale": "600M",
+      "sql": "SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2026-10-25 00:00:00' - INTERVAL '5 minutes' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n  AND occurred_at >= TIMESTAMP '2026-10-25 00:00:00' AND occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n  AND project_id = 'hapsu-poc'\n  AND distinct_id IN ('e58b3de9-d24b-40c4-bd6f-44e36cb1895c', 'usr_818495')\nORDER BY occurred_at\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 4887969156,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 4887969156,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 1724493028,
+        "skipped": null
+      }
+    },
+    {
+      "id": "Z_x6_T_30d_0_heavy",
+      "scale": "600M",
+      "sql": "SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2026-10-02 00:00:00' - INTERVAL '5 minutes' AND __ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n  AND occurred_at >= TIMESTAMP '2026-10-02 00:00:00' AND occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n  AND project_id = 'hapsu-poc'\n  AND distinct_id IN ('e58b3de9-d24b-40c4-bd6f-44e36cb1895c', 'usr_818495')\nORDER BY occurred_at\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 1
+      },
+      "explain": {
+        "estimated_bytes": 17745137040,
+        "scans": 1
+      },
+      "poc1": {
+        "explain_estimated_bytes": 17745137040,
+        "status": 200,
+        "engine_code": null,
+        "bytes_scanned": 4727696620,
+        "skipped": null
+      }
+    },
+    {
+      "id": "F2x_merged_cte_cross_join",
+      "scale": "100M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\na AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT c1.n AS step1, c2.n AS step2, c3.n AS step3\nFROM (SELECT COUNT(*) AS n FROM s1) c1\nCROSS JOIN (SELECT COUNT(*) AS n FROM s2) c2\nCROSS JOIN (SELECT COUNT(*) AS n FROM s3) c3\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 18
+      },
+      "explain": {
+        "estimated_bytes": 91545421194,
+        "scans": 18
+      },
+      "poc1": {
+        "explain_estimated_bytes": null,
+        "status": null,
+        "engine_code": null,
+        "bytes_scanned": null,
+        "skipped": "not run in PoC 1"
+      }
+    },
+    {
+      "id": "Z1x_x6_merged_cte_cross_join",
+      "scale": "600M",
+      "sql": "WITH first_edge AS (\n  SELECT project_id, from_id, to_id FROM hapsu.identity_edges\n  WHERE project_id = 'hapsu-poc' AND edge_type IN ('identify', 'observed')\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1\n),\nresolved AS (\n  SELECT project_id, from_id, to_id FROM first_edge\n  WHERE from_id NOT IN (SELECT to_id FROM hapsu.identity_edges WHERE project_id = 'hapsu-poc')\n),\na AS (\n  SELECT COALESCE(r.to_id, e.distinct_id) AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  LEFT JOIN resolved r ON r.project_id = e.project_id AND r.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT c1.n AS step1, c2.n AS step2, c3.n AS step3\nFROM (SELECT COUNT(*) AS n FROM s1) c1\nCROSS JOIN (SELECT COUNT(*) AS n FROM s2) c2\nCROSS JOIN (SELECT COUNT(*) AS n FROM s3) c3\nLIMIT 10000",
+      "guard": {
+        "ok": true,
+        "errors": [],
+        "table_scans": 18
+      },
+      "explain": {
+        "estimated_bytes": 542241777144,
+        "scans": 18
+      },
+      "poc1": {
+        "explain_estimated_bytes": null,
+        "status": null,
+        "engine_code": null,
+        "bytes_scanned": null,
+        "skipped": "not run in PoC 1"
+      }
+    }
+  ]
+}

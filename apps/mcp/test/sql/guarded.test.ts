@@ -8,6 +8,7 @@ import type {
 } from "../../src/sql/engine.ts";
 import {
   DEFAULT_MAX_SCAN_BYTES,
+  formatScanCost,
   maxScanBytesFromEnv,
   runGuardedQuery,
 } from "../../src/sql/guarded.ts";
@@ -34,9 +35,12 @@ function fakeEngine(
   return engine satisfies QueryEngine;
 }
 
-const estimate = (estimatedBytes: number | null): Result<ExplainResult, QueryError> => ({
+const estimate = (
+  estimatedBytes: number | null,
+  scans: number | null = 1,
+): Result<ExplainResult, QueryError> => ({
   ok: true,
-  value: { estimatedBytes, plan: {}, elapsedMs: 1 },
+  value: { estimatedBytes, scans, plan: {}, elapsedMs: 1 },
 });
 
 describe("runGuardedQuery", () => {
@@ -136,5 +140,30 @@ describe("maxScanBytesFromEnv", () => {
     [" 1048576 ", 1048576],
   ])("%j -> %d", (raw, expected) => {
     expect(maxScanBytesFromEnv(raw === undefined ? {} : { MAX_SCAN_BYTES: raw })).toBe(expected);
+  });
+});
+
+describe("default ceiling and plan accounting", () => {
+  it("is 200 GB of files, a worst case of $0.50", () => {
+    expect(DEFAULT_MAX_SCAN_BYTES).toBe(200_000_000_000);
+    expect(formatScanCost(DEFAULT_MAX_SCAN_BYTES)).toBe("200.0 GB ($0.50)");
+    expect(formatScanCost(94_859_652)).toBe("94.9 MB ($0.0002)");
+  });
+
+  it("refuses a plan that accounts for fewer scans than the query reads", async () => {
+    const engine = fakeEngine(estimate(10, 0));
+    expect(await runGuardedQuery(engine, SQL, { maxScanBytes: MAX })).toMatchObject({
+      ok: false,
+      error: { kind: "scan_estimate_unavailable", expectedScans: 1, planScans: 0 },
+    });
+    expect(engine.query).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the plan's scan count is unknown", async () => {
+    const engine = fakeEngine(estimate(10, null));
+    expect(await runGuardedQuery(engine, SQL, { maxScanBytes: MAX })).toMatchObject({
+      ok: false,
+      error: { kind: "scan_estimate_unavailable", planScans: null },
+    });
   });
 });

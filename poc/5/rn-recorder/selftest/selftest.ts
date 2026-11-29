@@ -1,0 +1,758 @@
+/**
+ * Self-test of the recording kit; no device, no emulator, no Cloudflare account.
+ *
+ *   node --experimental-strip-types poc/5/rn-recorder/selftest/selftest.ts
+ *
+ * Starts the recorder in front of the local hapsu-ingest Worker, replays the constructed React
+ * Native fixtures through it with non-fake keys in every place a key can be, plays the
+ * resend patterns the SDK sources describe against scripted statuses (Segment: the same batch
+ * on every flush; PostHog: 4 attempts then drop, 413 halving; a dropped connection), switches
+ * scenarios through the control API, then runs the post-processor into a temporary folder and
+ * checks the fixtures and results it writes. Finally the generated fixtures are sent to the
+ * Worker again and must be accepted, so they drop into the replay tests. Exit code 0 = pass.
+ */
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { runPostprocess } from "../postprocess/postprocess.ts";
+import {
+  AttemptCounter,
+  classifyPath,
+  FAKE_KEYS,
+  type PlanStep,
+  rewriteKeys,
+  takeStep,
+} from "../recorder/lib.ts";
+import { defaultOptions, type RecordedRequest, startRecorder } from "../recorder/recorder.ts";
+import { KIT_DIR, loadScenarios, REPO_DIR } from "../recorder/scenarios.ts";
+
+const REAL_SEGMENT = "SEGMENT_REAL_WRITE_KEY_9f8e7d";
+const REAL_POSTHOG = "phc_REALREALREALREALREALREALREALREALREAL42";
+const keepTemp = process.argv.includes("--keep");
+
+let passed = 0;
+let failed = 0;
+function check(name: string, ok: boolean, detail = ""): void {
+  if (ok) {
+    passed += 1;
+    console.log(`  ok   ${name}`);
+  } else {
+    failed += 1;
+    console.log(`  FAIL ${name}${detail ? `: ${detail}` : ""}`);
+  }
+}
+
+type Json = Record<string, unknown>;
+const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8")) as Json;
+
+// ---------------------------------------------------------------------------------------------
+// HTTP helpers. node:http so a destroyed socket shows up as an error, like on a device.
+
+interface Reply {
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+  error?: string;
+}
+
+function send(
+  base: string,
+  method: string,
+  path: string,
+  headers: Record<string, string>,
+  body?: Buffer,
+): Promise<Reply> {
+  return new Promise((resolve) => {
+    const url = new URL(path, base);
+    const req = httpRequest(
+      url,
+      { method, headers: { ...headers, ...(body && { "content-length": String(body.length) }) } },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("end", () => {
+          const out: Record<string, string> = {};
+          for (const [k, v] of Object.entries(res.headers)) if (typeof v === "string") out[k] = v;
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: out,
+            body: Buffer.concat(chunks).toString("utf8"),
+          });
+        });
+      },
+    );
+    req.on("error", (e) => resolve({ status: 0, headers: {}, body: "", error: e.message }));
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+const control = async (base: string, path: string, input?: unknown) => {
+  const r = await send(
+    base,
+    input === undefined ? "GET" : "POST",
+    `/_rec${path}`,
+    { "content-type": "application/json" },
+    input === undefined ? undefined : Buffer.from(JSON.stringify(input)),
+  );
+  if (r.status !== 200) throw new Error(`control ${path}: ${r.status} ${r.body}`);
+  return JSON.parse(r.body) as Json;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Inputs: the constructed fixtures with real-looking keys put back in.
+
+const SEG_DIR = join(REPO_DIR, "fixtures", "segment", "react-native", "2.20.5");
+const PH_DIR = join(REPO_DIR, "fixtures", "posthog", "react-native", "4.87.3");
+
+function segmentBatch(platform: "ios" | "android"): Json {
+  const f = readJson(join(SEG_DIR, `batch-${platform}.json`));
+  return { ...(f.body as Json), writeKey: REAL_SEGMENT };
+}
+
+function posthogFixtures(): { name: string; f: Json }[] {
+  return readdirSync(PH_DIR)
+    .filter((n) => n.endsWith(".json"))
+    .sort()
+    .map((name) => ({ name, f: readJson(join(PH_DIR, name)) }));
+}
+
+function withRealPosthogKey(text: string): string {
+  return text.split(FAKE_KEYS.posthog).join(REAL_POSTHOG);
+}
+
+function segEvent(id: string, name: string, os: string): Json {
+  return {
+    type: "track",
+    event: name,
+    properties: { probe_id: id },
+    messageId: id,
+    timestamp: new Date().toISOString(),
+    anonymousId: "selftest-anon",
+    context: {
+      library: { name: "analytics-react-native", version: "2.20.5" },
+      os: { name: os, version: "18.1" },
+    },
+    integrations: {},
+  };
+}
+
+function phEvent(id: string, name: string): Json {
+  return {
+    event: name,
+    distinct_id: "selftest-anon",
+    uuid: id,
+    timestamp: new Date().toISOString(),
+    properties: {
+      $lib: "posthog-react-native",
+      $lib_version: "4.87.3",
+      $os_name: "iOS",
+      $os_version: "18.1",
+      probe_id: id,
+    },
+  };
+}
+
+const segBody = (events: Json[]) =>
+  Buffer.from(
+    JSON.stringify({ batch: events, sentAt: new Date().toISOString(), writeKey: REAL_SEGMENT }),
+  );
+const phBody = (events: Json[]) =>
+  Buffer.from(
+    JSON.stringify({ api_key: REAL_POSTHOG, batch: events, sent_at: new Date().toISOString() }),
+  );
+const SEG_HEADERS = {
+  "content-type": "application/json; charset=utf-8",
+  "user-agent": "HapsuRNRecorder/1 CFNetwork/3826 Darwin/24.1.0",
+};
+const PH_HEADERS = {
+  "content-type": "application/json",
+  "user-agent": "posthog-react-native/4.87.3",
+};
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// ---------------------------------------------------------------------------------------------
+
+function unitChecks(): void {
+  console.log("lib");
+  const basic = `Basic ${Buffer.from(`${REAL_SEGMENT}:`).toString("base64")}`;
+  const rw2 = rewriteKeys({
+    method: "POST",
+    path: "/v1/b",
+    query: "",
+    headers: { authorization: basic, "content-encoding": "gzip" },
+    wire: gzipSync(
+      Buffer.from(JSON.stringify({ writeKey: REAL_SEGMENT, batch: [{ note: REAL_SEGMENT }] })),
+    ),
+  });
+  const decoded = gunzipSync(rw2.wire).toString("utf8");
+  check(
+    "rewriteKeys replaces body, nested value and Basic auth",
+    !decoded.includes(REAL_SEGMENT) && decoded.includes(FAKE_KEYS.segment),
+  );
+  check(
+    "rewriteKeys rewrites Basic auth to the fake key",
+    rw2.headers.authorization ===
+      `Basic ${Buffer.from(`${FAKE_KEYS.segment}:`).toString("base64")}`,
+  );
+  check("rewriteKeys re-gzips a rewritten gzip body", rw2.gzip && rw2.wireRewritten);
+  const rw3 = rewriteKeys({
+    method: "GET",
+    path: `/array/${REAL_POSTHOG}/config`,
+    query: `token=${REAL_POSTHOG}`,
+    headers: {},
+    wire: Buffer.alloc(0),
+  });
+  check(
+    "rewriteKeys replaces path and query keys",
+    rw3.path === `/array/${FAKE_KEYS.posthog}/config` && rw3.query === `token=${FAKE_KEYS.posthog}`,
+  );
+  const fake = rewriteKeys({
+    method: "POST",
+    path: "/v1/b",
+    query: "",
+    headers: {},
+    wire: Buffer.from(JSON.stringify({ writeKey: FAKE_KEYS.segment })),
+  });
+  check(
+    "rewriteKeys keeps fake keys untouched",
+    fake.keys.replacedCount === 0 && !fake.wireRewritten,
+  );
+  check(
+    "classifyPath",
+    classifyPath("POST", "/v1/b").sdk === "segment" &&
+      classifyPath("POST", "/batch/").kind === "ingest" &&
+      classifyPath("GET", "/array/x/config").kind === "aux",
+  );
+  const plan: PlanStep[] = [{ status: 503, times: 2, sdk: "segment", routes: "ingest" }];
+  const a = takeStep(plan, "posthog", "ingest");
+  const b = takeStep(plan, "segment", "aux");
+  const c = takeStep(plan, "segment", "ingest");
+  const d = takeStep(plan, "segment", "ingest");
+  const e = takeStep(plan, "segment", "ingest");
+  check(
+    "takeStep matches SDK and route, counts down, then forwards",
+    a === null &&
+      b === null &&
+      c?.status === 503 &&
+      d?.status === 503 &&
+      e === null &&
+      plan.length === 0,
+  );
+  const counter = new AttemptCounter();
+  const n1 = counter.next("segment", "POST", "/v1/b", ["x", "y"]);
+  const n2 = counter.next("segment", "POST", "/v1/b", ["x", "y", "z"]);
+  const n3 = counter.next("posthog", "POST", "/batch/", ["x"]);
+  check(
+    "AttemptCounter counts resends per SDK, also merged with new events",
+    n1 === 1 && n2 === 2 && n3 === 1,
+  );
+}
+
+function dataChecks(): void {
+  console.log("scenario data and app");
+  const file = loadScenarios();
+  const actions = readFileSync(join(KIT_DIR, "app", "src", "actions.ts"), "utf8");
+  const ids = new Set([...actions.matchAll(/^\s+"([a-z]+(?:\.[a-z_]+)?)",$/gm)].map((m) => m[1]));
+  const used = new Set(
+    file.scenarios.flatMap((s) => s.steps.map((st) => st.do).filter((x): x is string => !!x)),
+  );
+  const missing = [...used].filter((u) => !ids.has(u));
+  check(
+    "every `do` action in scenarios.json exists in app/src/actions.ts",
+    missing.length === 0,
+    missing.join(", "),
+  );
+  const checklistPath = join(KIT_DIR, "CHECKLIST.md");
+  const checklist = existsSync(checklistPath) ? readFileSync(checklistPath, "utf8") : "";
+  const absent = file.scenarios.filter((s) => !checklist.includes(`\`${s.id}\``)).map((s) => s.id);
+  check("every scenario has a section in CHECKLIST.md", absent.length === 0, absent.join(", "));
+  const pkg = readJson(join(KIT_DIR, "app", "package.json"));
+  const deps = pkg.dependencies as Record<string, string>;
+  const config = readFileSync(join(KIT_DIR, "app", "src", "config.ts"), "utf8");
+  for (const sdk of ["segment", "posthog"] as const) {
+    const info = file.sdks[sdk];
+    check(
+      `${info.package} pinned to ${info.version} in app/package.json`,
+      deps[info.package] === info.version,
+      deps[info.package],
+    );
+    check(
+      `${info.package} ${info.version} in app/src/config.ts SDK_VERSIONS`,
+      config.includes(`"${info.package}": "${info.version}"`),
+    );
+  }
+  const exact = Object.entries(deps).filter(([, v]) => !/^\d+\.\d+\.\d+$/.test(v));
+  check(
+    "every app dependency is an exact version",
+    exact.length === 0,
+    exact.map(([k, v]) => `${k}@${v}`).join(", "),
+  );
+  const lockPath = join(KIT_DIR, "app", "package-lock.json");
+  if (existsSync(lockPath)) {
+    const lock = readJson(lockPath) as { packages?: Record<string, { version?: string }> };
+    const core = lock.packages?.["node_modules/@posthog/core"]?.version;
+    check("package-lock pins @posthog/core 1.69.2", core === "1.69.2", core);
+  }
+}
+
+async function liveChecks(tmp: string): Promise<void> {
+  console.log("recorder (local hapsu-ingest Worker)");
+  const sessions = join(tmp, "sessions");
+  const recorder = await startRecorder(
+    {
+      ...defaultOptions(),
+      port: 0,
+      host: "127.0.0.1",
+      session: "selftest",
+      sessionsDir: sessions,
+      adb: false,
+    },
+    () => {},
+  );
+  const base = recorder.url;
+  try {
+    // Before any scenario: lands in 00-unscoped.
+    const settings = await send(base, "GET", `/v1/projects/${REAL_SEGMENT}/settings`, {});
+    check(
+      "settings call before any scenario is forwarded (200)",
+      settings.status === 200,
+      settings.body,
+    );
+    await control(base, "/device", {
+      event: "app_start",
+      device: {
+        platform: "ios",
+        os_version: "18.1",
+        model: "iPhone 16",
+        manufacturer: "Apple",
+        is_device: false,
+        app_version: "1.0.0",
+        app_build: "1",
+        react_native: "0.79.6",
+      },
+    });
+
+    // Baseline: constructed fixtures, real keys.
+    await control(base, "/start", { scenario: "baseline-segment" });
+    const s1 = await send(
+      base,
+      "POST",
+      "/v1/b",
+      SEG_HEADERS,
+      Buffer.from(JSON.stringify(segmentBatch("ios"))),
+    );
+    check(
+      "Segment RN iOS batch accepted by the Worker through the recorder",
+      s1.status === 200,
+      s1.body,
+    );
+    await control(base, "/start", { scenario: "baseline-posthog" });
+    let phOk = 0;
+    let phTotal = 0;
+    for (const { name, f } of posthogFixtures()) {
+      if (name.startsWith("android")) continue;
+      const text = f.body === null ? null : withRealPosthogKey(String(f.body));
+      const gz = name.startsWith("identify");
+      const body = text === null ? undefined : gz ? gzipSync(Buffer.from(text)) : Buffer.from(text);
+      const headers: Record<string, string> = { ...(f.headers as Record<string, string>) };
+      if (gz) headers["content-encoding"] = "gzip";
+      const path = String(f.path).split(FAKE_KEYS.posthog).join(REAL_POSTHOG);
+      const r = await send(
+        base,
+        String(f.method),
+        `${path}${f.query ? `?${f.query}` : ""}`,
+        headers,
+        body,
+      );
+      phTotal += 1;
+      if (r.status === 200) phOk += 1;
+    }
+    check(
+      "every constructed PostHog RN iOS request accepted through the recorder",
+      phOk === phTotal && phTotal > 0,
+      `${phOk}/${phTotal}`,
+    );
+
+    // Identity journey with phases from steps.
+    await control(base, "/start", { scenario: "identity-journey" });
+    const journey = readJson(join(PH_DIR, "reidentify-1.json"));
+    await control(base, "/step", { index: 16 });
+    const j = await send(
+      base,
+      "POST",
+      "/batch/",
+      PH_HEADERS,
+      Buffer.from(withRealPosthogKey(String(journey.body))),
+    );
+    check("identity-journey request recorded under its scenario", j.status === 200);
+    const status = await control(base, "/status");
+    check("status reports the phase set by a step", (status.run as Json).phase === "after-restart");
+
+    // err-503: Segment resends the same batch on every flush until it gets a 2xx; PostHog makes
+    // 4 attempts and drops.
+    await control(base, "/start", { scenario: "err-503" });
+    await control(base, "/step", { index: 0 }); // proxy: fail (503, both SDKs, until recovered)
+    await control(base, "/step", { index: 1 });
+    const probes = ["p503-1", "p503-2", "p503-3"];
+    const segProbe = segBody(probes.map((id) => segEvent(id, "hapsu_probe", "iOS")));
+    const phProbe = phBody(probes.map((id) => phEvent(`ph-${id}`, "hapsu_probe")));
+    const seg503: number[] = [];
+    const ph503: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      ph503.push((await send(base, "POST", "/batch/", PH_HEADERS, phProbe)).status);
+      await sleep(30);
+    }
+    for (let i = 0; i < 2; i++) {
+      seg503.push((await send(base, "POST", "/v1/b", SEG_HEADERS, segProbe)).status);
+      await sleep(60);
+    }
+    const aux = await send(base, "GET", `/array/${REAL_POSTHOG}/config`, PH_HEADERS);
+    check(
+      "scripted 503 applies to event uploads only; side calls still forwarded",
+      aux.status === 200,
+    );
+    await control(base, "/step", { index: 3 }); // manual: kill and relaunch
+    await control(base, "/device", {
+      event: "app_start",
+      device: { platform: "ios", os_version: "18.1" },
+    });
+    seg503.push((await send(base, "POST", "/v1/b", SEG_HEADERS, segProbe)).status);
+    await sleep(60);
+    await control(base, "/step", { index: 5 }); // proxy: recover
+    const segRecovered = await send(base, "POST", "/v1/b", SEG_HEADERS, segProbe);
+    check(
+      "Segment probe answered 503 three times, then 200 after recovery",
+      seg503.join() === "503,503,503" && segRecovered.status === 200,
+      `${seg503} ${segRecovered.status}`,
+    );
+    check(
+      "PostHog probe answered 503 four times",
+      ph503.join() === "503,503,503,503",
+      ph503.join(),
+    );
+
+    // err-413: PostHog halves the batch, Segment resends.
+    await control(base, "/start", { scenario: "err-413" });
+    await control(base, "/step", { index: 0 });
+    const ids413 = Array.from({ length: 8 }, (_, i) => `ph413-${i + 1}`);
+    for (const n of [8, 4, 2, 1])
+      await send(
+        base,
+        "POST",
+        "/batch/",
+        PH_HEADERS,
+        phBody(ids413.slice(0, n).map((id) => phEvent(id, "hapsu_probe"))),
+      );
+    await control(base, "/step", { index: 5 });
+
+    // err-network: the recorder closes the connection without an answer.
+    await control(base, "/start", { scenario: "err-network" });
+    await control(base, "/step", { index: 0 });
+    const dropped = await send(
+      base,
+      "POST",
+      "/batch/",
+      PH_HEADERS,
+      phBody([phEvent("net-1", "hapsu_probe")]),
+    );
+    check(
+      "drop plan closes the connection without an answer",
+      dropped.status === 0 && dropped.error !== undefined,
+      dropped.error,
+    );
+    await control(base, "/step", { index: 5 });
+    const afterDrop = await send(
+      base,
+      "POST",
+      "/batch/",
+      PH_HEADERS,
+      phBody([phEvent("net-1", "hapsu_probe")]),
+    );
+    check("after recovery the same batch is forwarded", afterDrop.status === 200);
+
+    // Ad-hoc control: answer 429 with Retry-After to the next two Segment uploads only.
+    await control(base, "/start", { scenario: "err-429-retry-after" });
+    await control(base, "/fail", { status: 429, times: 2, retry_after: 10, sdk: "segment" });
+    const r1 = await send(
+      base,
+      "POST",
+      "/v1/b",
+      SEG_HEADERS,
+      segBody([segEvent("ra-1", "hapsu_probe", "iOS")]),
+    );
+    const r2 = await send(
+      base,
+      "POST",
+      "/v1/b",
+      SEG_HEADERS,
+      segBody([segEvent("ra-1", "hapsu_probe", "iOS")]),
+    );
+    const r3 = await send(
+      base,
+      "POST",
+      "/v1/b",
+      SEG_HEADERS,
+      segBody([segEvent("ra-1", "hapsu_probe", "iOS")]),
+    );
+    check(
+      "`fail 429 2 --retry-after 10 --sdk segment` answers two 429 with Retry-After, then forwards",
+      r1.status === 429 &&
+        r1.headers["retry-after"] === "10" &&
+        r2.status === 429 &&
+        r3.status === 200,
+      `${r1.status} ${r1.headers["retry-after"]} ${r2.status} ${r3.status}`,
+    );
+    const body429 = JSON.parse(r1.body) as Json;
+    check("scripted error body has the Worker's shape", body429.error === "rate_limited");
+    await control(base, "/stop", {});
+
+    // Session files.
+    const runDirs = readdirSync(join(sessions, "selftest"))
+      .filter((n) => statSync(join(sessions, "selftest", n)).isDirectory())
+      .sort();
+    check(
+      "one folder per scenario run, plus unscoped",
+      [
+        "00-unscoped",
+        "01-baseline-segment",
+        "02-baseline-posthog",
+        "03-identity-journey",
+        "04-err-503",
+        "05-err-413",
+        "06-err-network",
+        "07-err-429-retry-after",
+      ].every((d) => runDirs.includes(d)),
+      runDirs.join(", "),
+    );
+    const lines = (dir: string) =>
+      readFileSync(join(sessions, "selftest", dir, "requests.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as RecordedRequest);
+    const unscoped = lines("00-unscoped");
+    check(
+      "the pre-scenario settings call is in 00-unscoped",
+      unscoped.length === 1 && unscoped[0]?.path === `/v1/projects/${FAKE_KEYS.segment}/settings`,
+    );
+    const e503 = lines("04-err-503");
+    const segAttempts = e503.filter((r) => r.sdk === "segment").map((r) => r.attempt);
+    check(
+      "attempt numbers count the resends of one batch",
+      segAttempts.join() === "1,2,3,4",
+      segAttempts.join(),
+    );
+    const first = e503.find((r) => r.sdk === "segment") as RecordedRequest;
+    check(
+      "request record has timing, sizes, body, platform, key report",
+      typeof first.t_ms === "number" &&
+        first.wire_bytes > 0 &&
+        first.body_text !== null &&
+        first.platform === "ios" &&
+        first.key_rewrite.replaced === 1,
+    );
+    const delivered = e503.find((r) => r.sdk === "segment" && r.status === 200);
+    check(
+      "Worker rows are attached to forwarded requests",
+      (delivered?.worker?.rows.length ?? 0) === 3,
+      String(delivered?.worker?.rows.length),
+    );
+    const all = readdirSync(join(sessions, "selftest"), { recursive: true })
+      .map(String)
+      .filter((p) => p.endsWith(".jsonl") || p.endsWith(".json"))
+      .map((p) => readFileSync(join(sessions, "selftest", p), "utf8"))
+      .join("\n");
+    check(
+      "no real key anywhere in the session files",
+      !all.includes(REAL_SEGMENT) && !all.includes(REAL_POSTHOG),
+    );
+    const gzRecord = lines("02-baseline-posthog").find((r) => r.gzip);
+    check(
+      "gzip request keeps raw bytes (re-gzipped with the fake key)",
+      gzRecord?.raw_body_base64 !== null &&
+        gzRecord !== undefined &&
+        gunzipSync(Buffer.from(gzRecord.raw_body_base64 as string, "base64")).toString("utf8") ===
+          gzRecord.body_text,
+    );
+
+    // Post-processing.
+    console.log("postprocess");
+    const fixturesOut = join(tmp, "fixtures");
+    const resultsOut = join(tmp, "results");
+    const opts = {
+      session: join(sessions, "selftest"),
+      fixturesOut,
+      resultsOut,
+      force: false,
+      responsesTs: join(REPO_DIR, "apps", "ingest", "src", "shell", "responses.ts"),
+      fixturesRoot: join(REPO_DIR, "fixtures"),
+    };
+    const summary = runPostprocess(opts);
+    const segDir = join(fixturesOut, "segment", "react-native", "2.20.5", "recorded-ios");
+    const phDir = join(fixturesOut, "posthog", "react-native", "4.87.3", "recorded-ios");
+    check(
+      "fixture folders recorded-ios written for both SDKs",
+      existsSync(segDir) && existsSync(phDir),
+    );
+    const readme = existsSync(join(segDir, "README.md"))
+      ? readFileSync(join(segDir, "README.md"), "utf8")
+      : "";
+    check(
+      "fixture README names device, OS version, SDK version and date",
+      /iPhone 16/.test(readme) &&
+        /18\.1/.test(readme) &&
+        /2\.20\.5/.test(readme) &&
+        /\d{4}-\d{2}-\d{2}/.test(readme),
+    );
+    const segFix = readJson(join(segDir, "baseline-segment-1.json"));
+    check(
+      "Segment fixture has the replay format (method, path, headers, receivedAt, body object, fake writeKey)",
+      segFix.method === "POST" &&
+        segFix.path === "/v1/b" &&
+        typeof segFix.receivedAt === "string" &&
+        (segFix.body as Json).writeKey === FAKE_KEYS.segment &&
+        !("host" in (segFix.headers as Json)),
+    );
+    const phFiles = readdirSync(phDir).filter((n) => n.endsWith(".json"));
+    const phGz = phFiles
+      .map((n) => readJson(join(phDir, n)))
+      .find((f) => f.raw_body_base64 !== undefined);
+    check(
+      "PostHog fixture has body text and raw_body_base64 for gzip",
+      phGz !== undefined &&
+        gunzipSync(Buffer.from(String(phGz.raw_body_base64), "base64")).toString("utf8") ===
+          phGz.body,
+    );
+    check(
+      "retry scenarios produce no fixtures",
+      !readdirSync(segDir).some((n) => n.startsWith("err-")),
+    );
+    let refused = false;
+    try {
+      runPostprocess(opts);
+    } catch {
+      refused = true;
+    }
+    check("existing recorded-<platform> folder is not overwritten without --force", refused);
+    runPostprocess({ ...opts, force: true });
+
+    const segRes = readJson(join(resultsOut, "segment-analytics-react-native-2.20.5-ios.json"));
+    const phRes = readJson(join(resultsOut, "posthog-react-native-4.87.3-ios.json"));
+    check(
+      "results written per SDK and platform (json + md)",
+      summary.results.length === 4 &&
+        existsSync(join(resultsOut, "posthog-react-native-4.87.3-ios.md")),
+    );
+    const seg503Row = (segRes.retry_table as Json)["503"] as Json;
+    const segObs = seg503Row.observed as Json;
+    check(
+      "Segment 503: 3 failing attempts, survived restart, delivered once after recovery",
+      segObs.attempts === 3 &&
+        segObs.survived_restart === true &&
+        segObs.outcome === "kept_until_recovery" &&
+        segObs.duplicate_deliveries === 0 &&
+        segObs.rows_delivered === 3,
+      JSON.stringify(segObs),
+    );
+    check(
+      "Segment 503 matches the responses.ts row (kept, resent every flush)",
+      seg503Row.verdict === "match",
+      String(seg503Row.verdict),
+    );
+    const ph503Row = (phRes.retry_table as Json)["503"] as Json;
+    const phObs = ph503Row.observed as Json;
+    check(
+      "PostHog 503: 4 attempts then dropped, matches '3 retries'",
+      phObs.attempts === 4 &&
+        phObs.outcome === "retried_then_dropped" &&
+        ph503Row.verdict === "match",
+      JSON.stringify(ph503Row),
+    );
+    const ph413 = ((phRes.retry_table as Json)["413"] as Json).observed as Json;
+    check(
+      "PostHog 413: halving batch sizes recorded",
+      JSON.stringify(ph413.batch_sizes) === "[8,4,2,1]" &&
+        ph413.outcome === "batch_halved_then_dropped",
+      JSON.stringify(ph413),
+    );
+    const net = ((phRes.retry_table as Json)["network error"] as Json) ?? {};
+    check(
+      "network error row is reported as not in the responses.ts table",
+      net.verdict === "not_in_table",
+      String(net.verdict),
+    );
+    const missingRow = ((segRes.retry_table as Json)["400"] as Json).verdict;
+    check("scenarios not recorded are marked not_recorded", missingRow === "not_recorded");
+    const identity = phRes.identity as Json | null;
+    check(
+      "PostHog identity answers present",
+      identity !== null && typeof identity === "object" && "answers" in identity,
+    );
+    const promoted = phRes.promoted_columns as Json;
+    const os = (promoted.columns as Json).os_name as Json;
+    check(
+      "promoted column fill rates computed from Worker rows and payloads",
+      Number(os.eligible_rows) > 0 && Number(os.payload_eligible) > 0,
+      JSON.stringify(os),
+    );
+    const diff = segRes.constructed_diff as Json;
+    check(
+      "diff against the constructed fixtures computed",
+      diff.status === "compared",
+      String(diff.status),
+    );
+
+    // The generated fixtures drop into the replay path: the Worker accepts every one again.
+    console.log("generated fixtures through the Worker");
+    let ok = 0;
+    let total = 0;
+    for (const dir of [segDir, phDir]) {
+      for (const name of readdirSync(dir).filter((n) => n.endsWith(".json"))) {
+        const f = readJson(join(dir, name));
+        const isSeg = dir === segDir;
+        const text = f.body === null ? null : isSeg ? JSON.stringify(f.body) : String(f.body);
+        const headers = { ...(f.headers as Record<string, string>) };
+        const wire = f.raw_body_base64
+          ? Buffer.from(String(f.raw_body_base64), "base64")
+          : text === null
+            ? undefined
+            : Buffer.from(text);
+        const r = await send(
+          base,
+          String(f.method),
+          `${f.path}${f.query ? `?${f.query}` : ""}`,
+          headers,
+          f.method === "GET" ? undefined : wire,
+        );
+        total += 1;
+        if (r.status === 200) ok += 1;
+      }
+    }
+    check(
+      "every generated fixture is accepted by the Worker (200)",
+      ok === total && total > 0,
+      `${ok}/${total}`,
+    );
+  } finally {
+    await recorder.close();
+  }
+}
+
+async function main() {
+  const tmp = mkdtempSync(join(tmpdir(), "hapsu-rn-recorder-"));
+  try {
+    unitChecks();
+    dataChecks();
+    await liveChecks(tmp);
+  } finally {
+    if (keepTemp) console.log(`kept ${tmp}`);
+    else rmSync(tmp, { recursive: true, force: true });
+  }
+  console.log(`\nselftest: ${passed} passed, ${failed} failed`);
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+await main();

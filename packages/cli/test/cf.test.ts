@@ -200,7 +200,7 @@ describe("deploy-time Wrangler config", () => {
     const c = workerConfig("mcp", source, N, { streamIds: ids });
     expect(c.name).toBe(N.worker.mcp);
     expect(c.exports).toBeDefined();
-    expect(c.vars).toEqual({ MAX_SCAN_BYTES: "10737418240", HAPSU_NAMESPACE: "hapsu" });
+    expect(c.vars).toEqual({ MAX_SCAN_BYTES: "200000000000", HAPSU_NAMESPACE: "hapsu" });
   });
 
   it("parses JSONC comments and trailing commas but not inside strings", () => {

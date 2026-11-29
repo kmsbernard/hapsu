@@ -7,6 +7,18 @@
  *     `__ingest_ts` in its own WHERE clause, as a top-level AND conjunct, against a constant.
  *  3. `user_id` / `anonymous_id` in WHERE or JOIN ON without `distinct_id` adds a warning.
  *  4. Top-level LIMIT defaults to 500 and is clamped to 10,000.
+ *  5. No scalar subquery (a SELECT used as a value) may read a table, directly or through a CTE.
+ *     Basin SQL evaluates uncorrelated scalar subqueries while planning and folds the result
+ *     into the plan as a literal, so EXPLAIN shows no scan for them (estimate 0 B) and has
+ *     already done the work by the time it answers. PoC 1 measured this on the SELECT list
+ *     (a funnel that scanned 142.5 GB estimated 0 B), and the M6 probes found the same in WHERE
+ *     and HAVING; a correlated one was planned as a join and is refused too, for simplicity.
+ *     IN (SELECT ...) and EXISTS (SELECT ...) do appear in the plan and stay allowed.
+ *
+ * The guard also counts the table scans the query implies once CTEs are inlined (Basin SQL
+ * inlines a CTE at every reference, so a CTE read three times is scanned three times). The
+ * EXPLAIN step in guarded.ts refuses a plan that accounts for fewer scans than that, so a scan
+ * the estimate does not cover is treated as unknown rather than as free.
  *
  * The guard fails closed: a query outside the grammar in parser.ts, a table it does not know,
  * or a predicate shape it cannot prove is rejected. Where static checking stops: a syntactic
@@ -63,6 +75,7 @@ export type GuardErrorCode =
   | "shadowed_table"
   | "duplicate_name"
   | "missing_ingest_ts_range"
+  | "table_scalar_subquery"
   | "invalid_limit";
 
 export type GuardWarningCode =
@@ -81,6 +94,11 @@ export interface GuardResult {
   readonly sql: string;
   /** Effective row limit of the rewritten query, or null when rejected. */
   readonly limit: number | null;
+  /**
+   * Table scans (events or identity_edges) the query implies with every CTE inlined at each
+   * reference, or null when rejected. A lower bound on the scan nodes a faithful plan contains.
+   */
+  readonly tableScans: number | null;
   readonly errors: readonly GuardIssue<GuardErrorCode>[];
   readonly warnings: readonly GuardIssue<GuardWarningCode>[];
 }
@@ -121,7 +139,7 @@ export function guardSql(sql: string, options: GuardOptions = {}): GuardResult {
   }
 
   const analyzer = new Analyzer();
-  analyzer.query(query, new Set(), "the main query");
+  const tableScans = analyzer.query(query, new Map(), "the main query");
   if (analyzer.errors.length > 0) return reject(sql, analyzer.errors);
 
   const warnings: GuardIssue<GuardWarningCode>[] = [...analyzer.warnings];
@@ -172,11 +190,11 @@ export function guardSql(sql: string, options: GuardOptions = {}): GuardResult {
     ]);
   }
 
-  return { ok: true, sql: rewritten, limit, errors: [], warnings };
+  return { ok: true, sql: rewritten, limit, tableScans, errors: [], warnings };
 }
 
 function reject(sql: string, errors: readonly GuardIssue<GuardErrorCode>[]): GuardResult {
-  return { ok: false, sql, limit: null, errors, warnings: [] };
+  return { ok: false, sql, limit: null, tableScans: null, errors, warnings: [] };
 }
 
 // --- analysis --------------------------------------------------------------------------------
@@ -188,7 +206,16 @@ interface Source {
   /** Qualifiers that resolve to this source (["e"], or ["hapsu","events"] and ["events"]). */
   readonly qualifiers: readonly (readonly string[])[];
   readonly label: string;
+  /** Table scans reading this source costs (1 for a table, the inlined count for a CTE). */
+  readonly scans: number;
 }
+
+export const SCALAR_SUBQUERY_RULE =
+  "A scalar subquery (a SELECT used as a value, as in SELECT (SELECT COUNT(*) FROM s1)) may not read " +
+  `${EVENTS_TABLE} or ${EDGES_TABLE}, directly or through a CTE: Basin SQL runs it while planning, so EXPLAIN ` +
+  "reports 0 bytes for it and the cost check cannot see it. Compute the value in FROM instead and cross-join " +
+  "the one-row results: SELECT c1.n AS step1, c2.n AS step2 FROM (SELECT COUNT(*) AS n FROM s1) c1 " +
+  "CROSS JOIN (SELECT COUNT(*) AS n FROM s2) c2. For a per-row lookup use a JOIN.";
 
 class Analyzer {
   readonly errors: GuardIssue<GuardErrorCode>[] = [];
@@ -203,8 +230,9 @@ class Analyzer {
     if (!this.warnings.some((w) => w.code === code)) this.warnings.push({ code, message });
   }
 
-  query(query: Query, outerCtes: ReadonlySet<string>, where: string): void {
-    const ctes = new Set(outerCtes);
+  /** Analyzes a query and returns the table scans it implies with CTEs inlined. */
+  query(query: Query, outerCtes: ReadonlyMap<string, number>, where: string): number {
+    const ctes = new Map(outerCtes);
     const local = new Set<string>();
     for (const cte of query.ctes) {
       const lower = cte.name.toLowerCase();
@@ -219,31 +247,28 @@ class Analyzer {
         this.error("duplicate_name", `CTE "${cte.name}" is defined twice.`);
         continue;
       }
-      // Non-recursive: a CTE sees only the CTEs defined before it.
-      this.query(cte.query, ctes, `CTE ${cte.name}`);
-      ctes.add(cte.name);
+      // Non-recursive: a CTE sees only the CTEs defined before it. Its scans count once per
+      // reference, not here.
+      ctes.set(cte.name, this.query(cte.query, ctes, `CTE ${cte.name}`));
       local.add(cte.name);
     }
-    this.setExpr(query.body, ctes, where);
-    for (const e of query.orderBy) this.subqueries(e, ctes, where);
+    let scans = this.setExpr(query.body, ctes, where);
+    for (const e of query.orderBy) scans += this.subqueries(e, ctes, where);
+    return scans;
   }
 
-  private setExpr(body: SetExpr, ctes: ReadonlySet<string>, where: string): void {
+  private setExpr(body: SetExpr, ctes: ReadonlyMap<string, number>, where: string): number {
     switch (body.kind) {
       case "select":
-        this.select(body, ctes, where);
-        return;
+        return this.select(body, ctes, where);
       case "setop":
-        this.setExpr(body.left, ctes, where);
-        this.setExpr(body.right, ctes, where);
-        return;
+        return this.setExpr(body.left, ctes, where) + this.setExpr(body.right, ctes, where);
       case "nested":
-        this.query(body.query, ctes, where);
-        return;
+        return this.query(body.query, ctes, where);
     }
   }
 
-  private select(select: Select, ctes: ReadonlySet<string>, where: string): void {
+  private select(select: Select, ctes: ReadonlyMap<string, number>, where: string): number {
     const sources: Source[] = [];
     const joinConditions: Expr[] = [];
     for (const item of select.from) this.collectSources(item, ctes, where, sources, joinConditions);
@@ -305,12 +330,14 @@ class Analyzer {
       ...(select.qualify ? [select.qualify] : []),
       ...joinConditions,
     ];
-    for (const e of exprs) this.subqueries(e, ctes, where);
+    let scans = sources.reduce((n, s) => n + s.scans, 0);
+    for (const e of exprs) scans += this.subqueries(e, ctes, where);
+    return scans;
   }
 
   private collectSources(
     item: FromItem,
-    ctes: ReadonlySet<string>,
+    ctes: ReadonlyMap<string, number>,
     where: string,
     out: Source[],
     joinConditions: Expr[],
@@ -322,8 +349,8 @@ class Analyzer {
         if (item.on) joinConditions.push(item.on);
         return;
       case "derived":
-        this.query(item.query, ctes, `a derived table in ${where}`);
         out.push({
+          scans: this.query(item.query, ctes, `a derived table in ${where}`),
           kind: "derived",
           key: item.alias,
           qualifiers: item.alias !== undefined ? [[item.alias]] : [],
@@ -336,7 +363,13 @@ class Analyzer {
         const qualifiers = item.alias !== undefined ? [[item.alias]] : [parts, [last]];
         const key = item.alias ?? last;
         if (parts.length === 1 && ctes.has(last)) {
-          out.push({ kind: "cte", key, qualifiers, label: `CTE ${last}` });
+          out.push({
+            kind: "cte",
+            key,
+            qualifiers,
+            label: `CTE ${last}`,
+            scans: ctes.get(last) ?? 0,
+          });
           return;
         }
         const lower = last.toLowerCase();
@@ -344,7 +377,13 @@ class Analyzer {
         // so only an exact lowercase match is one of ours.
         if (last === EVENTS_TABLE || last === EDGES_TABLE) {
           const label = `${parts.join(".")}${item.alias !== undefined ? ` AS ${item.alias}` : ""}`;
-          out.push({ kind: last === EVENTS_TABLE ? "events" : "edges", key, qualifiers, label });
+          out.push({
+            kind: last === EVENTS_TABLE ? "events" : "edges",
+            key,
+            qualifiers,
+            label,
+            scans: 1,
+          });
           return;
         }
         this.error(
@@ -357,13 +396,25 @@ class Analyzer {
     }
   }
 
-  /** Analyzes every subquery inside an expression as its own scope. */
-  private subqueries(expr: Expr, ctes: ReadonlySet<string>, where: string): void {
+  /**
+   * Analyzes every subquery inside an expression as its own scope and returns their scans.
+   * Scalar subqueries that read a table are refused (rule 5).
+   */
+  private subqueries(expr: Expr, ctes: ReadonlyMap<string, number>, where: string): number {
+    let scans = 0;
     walkExpr(expr, (e) => {
       if (e.kind === "subquery" || e.kind === "exists" || e.kind === "in_query") {
-        this.query(e.query, ctes, `a subquery in ${where}`);
+        const n = this.query(e.query, ctes, `a subquery in ${where}`);
+        if (e.kind === "subquery" && n > 0) {
+          this.error(
+            "table_scalar_subquery",
+            `A scalar subquery in ${where} reads a table. ${SCALAR_SUBQUERY_RULE}`,
+          );
+        }
+        scans += n;
       }
     });
+    return scans;
   }
 }
 

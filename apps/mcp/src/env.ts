@@ -9,7 +9,11 @@ export interface Env {
   readonly BASIN_BUCKET?: string;
   /** Secret. API token with Basin SQL read access. */
   readonly BASIN_SQL_TOKEN?: string;
-  /** Var. EXPLAIN scan-byte ceiling for agent queries, in bytes (decimal string). */
+  /**
+   * Var. Per-query ceiling, in bytes (decimal string), on EXPLAIN's upper bound: the size of the
+   * files left after __ingest_ts pruning, once per table scan. Default 200 GB ($0.50 worst case
+   * at $0.0025/GB); see DEFAULT_MAX_SCAN_BYTES in src/sql/guarded.ts for the calibration.
+   */
   readonly MAX_SCAN_BYTES?: string;
   /**
    * Secret. Bearer tokens MCP clients may send, separated by commas or whitespace. More than

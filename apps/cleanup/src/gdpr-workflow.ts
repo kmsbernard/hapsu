@@ -24,18 +24,31 @@ import {
  * so the defaults are the real run. Operators trigger the others by hand:
  *
  *   wrangler workflows trigger hapsu-cleanup-gdpr '{"action":"plan"}'
- *       plan only: claims the queue into a batch (or reports the open one) and stops. The job
- *       has no non-claiming plan for the R2 queue, so this is not side-effect free; the next
- *       run resumes the batch it opened.
+ *       preview (`gdpr plan --dry-run`): what a real plan would claim, resolve, rewrite and
+ *       defer, in counts. Read-only: takes no lease, writes nothing to R2 or the catalog.
+ *   wrangler workflows trigger hapsu-cleanup-gdpr '{"action":"claim"}'
+ *       a real plan, then stop: claims the queue into a batch (or reports the open one), puts
+ *       back compaction an abandoned batch left disabled, releases the lease. The next run
+ *       resumes the batch it opened.
  *   wrangler workflows trigger hapsu-cleanup-gdpr '{"batch":"20261129T183700Z-a1b2c3"}'
  *       a real run that refuses to touch anything unless the open batch is that one.
  *   wrangler workflows trigger hapsu-cleanup-gdpr '{"action":"abort","batch":"..."}'
- *       remove the batch's uncommitted files and restore compaction; it stays open.
+ *       remove the batch's uncommitted files and restore compaction; it stays open. Refused
+ *       while another run holds the lease.
+ *   wrangler workflows trigger hapsu-cleanup-gdpr '{"action":"status"}'
+ *       read-only: open batch, lease holder and expiry, compaction now versus saved, queue.
+ *   wrangler workflows trigger hapsu-cleanup-gdpr '{"action":"restore-compaction"}'
+ *       put back compaction an abandoned batch left disabled. Refused while a run holds the lease.
+ *
+ * Every unit that changes anything runs under the job's lease (container/README.md "Lease"),
+ * owned by this instance's ID: a second instance is refused, a retried step continues.
  */
 export interface GdprParams {
-  action?: "run" | "plan" | "abort";
+  action?: GdprAction;
   batch?: string;
 }
+
+export type GdprAction = "run" | "plan" | "claim" | "abort" | "status" | "restore-compaction";
 
 /** The parts of a run that later steps need, read from the plan step's report. */
 export interface GdprPlan {
@@ -72,6 +85,8 @@ export const FINALIZE_POLICY: JobStepPolicy = {
   timeoutMs: 60 * 60_000,
 };
 export const ABORT_POLICY: JobStepPolicy = { ...DEFAULT_JOB_STEP_POLICY, timeoutMs: 30 * 60_000 };
+/** Reads a few small objects and the compaction settings (status), or writes the lease (release). */
+export const STATUS_POLICY: JobStepPolicy = DEFAULT_JOB_STEP_POLICY;
 /**
  * Retries of the compaction-restoring abort that Workflows runs as the pause step's rollback.
  * Every failure is retried, including the job's own `ok: false` (abort is always safe):
@@ -83,15 +98,18 @@ export const ABORT_ROLLBACK_CONFIG: WorkflowStepRollbackConfig = {
 };
 
 const PARAM_KEYS = new Set(["action", "batch"]);
-const ACTIONS = new Set(["run", "plan", "abort"]);
+const ACTIONS = new Set<string>(["run", "plan", "claim", "abort", "status", "restore-compaction"]);
+/** Actions that act on no particular batch. */
+const NO_BATCH = new Set<string>(["plan", "claim", "status", "restore-compaction"]);
 /** `gdpr.plan` names batches `<now:%Y%m%dT%H%M%SZ>-<6 hex>`. */
 const BATCH = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/;
 const UNIT = /^(events|identity_edges)\/\d{4}-\d{2}-\d{2}$/;
-const STALE_UNIT = /(?:events|identity_edges)\/\d{4}-\d{2}-\d{2}/g;
+/** The job's lease owner rule (gdpr_lease.OWNER_PATTERN), which Workflows instance IDs meet. */
+const OWNER = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,99}$/;
 
 /** Params after validation, with the default action filled in. */
 export interface GdprRequest {
-  action: "run" | "plan" | "abort";
+  action: GdprAction;
   batch: string | undefined;
 }
 
@@ -103,14 +121,22 @@ export function gdprParams(params: unknown): GdprRequest {
   if (unknown.length > 0) throw new Error(`unknown params: ${unknown.join(", ")}`);
   const action = p.action ?? "run";
   if (typeof action !== "string" || !ACTIONS.has(action)) {
-    throw new Error("action must be run, plan or abort");
+    throw new Error(`action must be one of ${[...ACTIONS].join(", ")}`);
   }
   if (p.batch !== undefined && (typeof p.batch !== "string" || !BATCH.test(p.batch))) {
     throw new Error("batch must be a batch ID as plan prints it (YYYYMMDDTHHMMSSZ-xxxxxx)");
   }
   if (action === "abort" && p.batch === undefined) throw new Error("abort needs batch");
-  if (action === "plan" && p.batch !== undefined) throw new Error("plan takes no batch");
-  return { action: action as GdprRequest["action"], batch: p.batch as string | undefined };
+  if (NO_BATCH.has(action) && p.batch !== undefined) throw new Error(`${action} takes no batch`);
+  return { action: action as GdprAction, batch: p.batch as string | undefined };
+}
+
+/** The lease owner for this instance's units: its instance ID. Throws if the job would refuse it. */
+export function leaseOwner(instanceId: string): string {
+  if (!OWNER.test(instanceId)) {
+    throw new Error("instance ID is not a valid lease owner (1-100 letters, digits, - or _)");
+  }
+  return instanceId;
 }
 
 /** `hapsu-cleanup gdpr <action> ...`. Arguments are batch IDs, unit keys and table names only. */
@@ -140,18 +166,21 @@ export function readPlan(report: JobReport): GdprPlan {
   return { status, batchId, units: units as string[], tables: tables as string[] };
 }
 
-/** A commit that found partitions changed since they were rewritten (the job's StalePrepare). */
+/**
+ * A commit that found partitions changed since they were rewritten (the job's StalePrepare):
+ * `status: "stale"` with the units in `stale_units`. The `error` text is for people only.
+ */
 export function isStalePrepare(report: JobReport): boolean {
-  return report.ok === false && typeof report.error === "string"
-    ? report.error.startsWith("StalePrepare:")
-    : false;
+  return report.ok === false && report.status === "stale" && Array.isArray(report.stale_units);
 }
 
-/** The units a StalePrepare error lists, restricted to `table`. */
+/** The units the report's `stale_units` lists, restricted to `table`. Rejects malformed entries. */
 export function staleUnits(report: JobReport, table: string): string[] {
-  const error = typeof report.error === "string" ? report.error : "";
-  const units = [...new Set(error.match(STALE_UNIT) ?? [])];
-  return units.filter((u) => u.startsWith(`${table}/`));
+  const units = Array.isArray(report.stale_units) ? report.stale_units : [];
+  if (!units.every((u) => typeof u === "string" && UNIT.test(u))) {
+    throw new Error("commit reported malformed stale_units");
+  }
+  return [...new Set(units as string[])].filter((u) => u.startsWith(`${table}/`));
 }
 
 type JsonObject = { [key: string]: Json };
@@ -249,10 +278,73 @@ export function summarizeFinalize(report: JobReport): JobReport {
 }
 
 export function summarizeAbort(report: JobReport): JobReport {
-  const out: JobReport = { ok: report.ok, ...pick(report, [...REPORT_KEYS, "orphans_removed"]) };
+  const out: JobReport = {
+    ok: report.ok,
+    ...pick(report, [...REPORT_KEYS, "orphans_removed", "lease"]),
+  };
   const compaction = compactionSummary(report.compaction);
   if (compaction) out.compaction = compaction;
   return out;
+}
+
+/**
+ * The preview's persisted output: counts, days and sizes. The request IDs it would claim stay
+ * out of step output, as everywhere else (they are in R2 once claimed).
+ */
+export function summarizePreview(report: JobReport): JobReport {
+  const out: JobReport = {
+    ok: report.ok,
+    ...pick(report, [
+      ...REPORT_KEYS,
+      "dry_run",
+      "refused_by_lease",
+      "lease",
+      "phase",
+      "eligible_through_day",
+      "requests",
+      "carried_requests",
+      "carry_over_ready",
+      "carry_over_waiting",
+      "stale_requests_in_queue",
+      "unplanned_batch_dropped",
+      "targets",
+      "anonymous_ids",
+      "conflicts",
+      "unit_count",
+      "tables",
+      "files_to_read",
+      "bytes_to_read",
+      "files_to_rewrite_at_most",
+      "bytes_to_rewrite_at_most",
+      "deferred_partitions",
+      "compaction",
+    ]),
+  };
+  if (Array.isArray(report.units)) out.units_remaining = report.units.length;
+  return out;
+}
+
+/** `gdpr status` prints counts, states and batch IDs only; kept as the job printed it. */
+export function summarizeStatus(report: JobReport): JobReport {
+  return {
+    ok: report.ok,
+    ...pick(report, [
+      ...REPORT_KEYS,
+      "open_batch",
+      "lease",
+      "compaction",
+      "queue",
+      "carry_over",
+      "batches_done",
+    ]),
+  };
+}
+
+export function summarizeRestore(report: JobReport): JobReport {
+  return {
+    ok: report.ok,
+    ...pick(report, [...REPORT_KEYS, "compaction", "lease_taken_over_from"]),
+  };
 }
 
 /**
@@ -261,14 +353,23 @@ export function summarizeAbort(report: JobReport): JobReport {
  * instance fails after pause started (any unit's terminal failure, retries exhausted, an
  * uncaught error) and on `wrangler workflows instances terminate --rollback`. A failed or
  * `ok: false` abort throws, so ABORT_ROLLBACK_CONFIG retries it.
+ *
+ * Ownership: the abort runs with `--rollback --owner <this instance>`, so the job acts only
+ * while this instance still owns the lease. If another run has taken it (this instance was
+ * refused, or stalled past its lease), the batch is that run's now: the job touches nothing and
+ * answers `not_owner`, which ends the rollback without a retry.
  */
-export async function abortInRollback(runner: JobRunner, batchId: string): Promise<void> {
+export async function abortInRollback(
+  runner: JobRunner,
+  batchId: string,
+  owner: string,
+): Promise<void> {
   try {
     // A fresh container: the forward run's container was stopped, or holds a killed attempt.
     const result = await runJobAttempt(
       runner,
       "abort (rollback)",
-      gdprCommand("abort", "--batch", batchId),
+      gdprCommand("abort", "--batch", batchId, "--owner", owner, "--rollback"),
       ABORT_POLICY.timeoutMs,
       1,
       { acceptFailure: () => true, summarize: summarizeAbort, freshContainer: true },
@@ -277,6 +378,10 @@ export async function abortInRollback(runner: JobRunner, batchId: string): Promi
       const reason = result.kind === "accepted" ? String(result.report.error) : result.reason;
       log("cleanup.gdpr.abort_failed", { batch: batchId, reason });
       throw new Error(`abort of ${batchId} failed: ${reason}`);
+    }
+    if (result.report.status === "not_owner") {
+      log("cleanup.gdpr.abort_skipped_not_owner", { batch: batchId, report: result.report });
+      return;
     }
     log("cleanup.gdpr.aborted", { batch: batchId, report: result.report });
   } finally {
@@ -290,12 +395,14 @@ export async function abortInRollback(runner: JobRunner, batchId: string): Promi
 
 /** What a GDPR instance returns. Counts and IDs of the batch only. */
 export interface GdprOutput {
-  action: "run" | "plan" | "abort";
+  action: GdprAction;
   status: string;
   batchId?: string;
   units?: number;
   finalize?: JobReport;
   abort?: JobReport;
+  /** `plan` (preview), `status` and `restore-compaction`: the job's summarized report. */
+  report?: JobReport;
 }
 
 /**
@@ -308,13 +415,21 @@ export interface GdprOutput {
  * Step names are fixed by the batch's units ("rewrite events/2026-01-01"), so a resumed
  * instance replays finished steps from their stored results. Compaction: once pause has
  * started, finalize restores it on success, and on every failure the pause step's rollback
- * runs `gdpr abort`. The batch stays open after an abort; the next plan resumes it.
+ * runs `gdpr abort --rollback`. The batch stays open after an abort; the next plan resumes it.
+ *
+ * Mutual exclusion is the job's lease, owned by this instance's ID (`--owner`), not the
+ * Workflow's concurrency limit: plan takes it (another live holder: plan fails, terminal),
+ * every later unit continues it (taken by another instance meanwhile: that unit fails,
+ * terminal, and the rollback's abort finds `not_owner` and touches nothing), finalize and
+ * abort release it. Paths that end after plan without either release it with `gdpr release`.
  */
 export class GdprWorkflow extends WorkflowEntrypoint<Env, GdprParams> {
   async run(event: Readonly<WorkflowEvent<GdprParams>>, step: WorkflowStep): Promise<GdprOutput> {
     let params: GdprRequest;
+    let owner: string;
     try {
       params = gdprParams(event.payload);
+      owner = leaseOwner(event.instanceId);
     } catch (error) {
       const message = `invalid params: ${(error as Error).message}`;
       log("cleanup.workflow.failed", { instanceId: event.instanceId, error: message });
@@ -329,7 +444,7 @@ export class GdprWorkflow extends WorkflowEntrypoint<Env, GdprParams> {
     });
     const runner = this.env.GDPR_CONTAINER.getByName(event.instanceId);
     try {
-      const output = await runGdpr(step, runner, params);
+      const output = await runGdpr(step, runner, params, owner);
       log("cleanup.workflow.done", { instanceId: event.instanceId, ok: true, ...output });
       return output;
     } catch (error) {
@@ -346,63 +461,141 @@ async function runGdpr(
   step: WorkflowStep,
   runner: JobRunner,
   params: GdprRequest,
+  owner: string,
 ): Promise<GdprOutput> {
+  const lease = ["--owner", owner];
   if (params.action === "abort") {
     const batch = params.batch as string;
     const result = await runJobStep(
       step,
       runner,
       "abort",
-      gdprCommand("abort", "--batch", batch),
+      gdprCommand("abort", "--batch", batch, ...lease),
       ABORT_POLICY,
       { summarize: summarizeAbort },
     );
     return { action: "abort", status: "aborted", batchId: batch, abort: result.report };
   }
+  if (params.action === "plan") {
+    // The operator's preview: read-only, so it takes no lease and claims nothing.
+    const result = await runJobStep(
+      step,
+      runner,
+      "preview",
+      gdprCommand("plan", "--dry-run"),
+      PLAN_POLICY,
+      { summarize: summarizePreview },
+    );
+    return { action: "plan", status: String(result.report.status), report: result.report };
+  }
+  if (params.action === "status") {
+    const result = await runJobStep(step, runner, "status", gdprCommand("status"), STATUS_POLICY, {
+      summarize: summarizeStatus,
+    });
+    return { action: "status", status: "ok", report: result.report };
+  }
+  if (params.action === "restore-compaction") {
+    const result = await runJobStep(
+      step,
+      runner,
+      "restore-compaction",
+      gdprCommand("restore-compaction", ...lease),
+      ABORT_POLICY,
+      { summarize: summarizeRestore },
+    );
+    return {
+      action: "restore-compaction",
+      status: String(result.report.status),
+      report: result.report,
+    };
+  }
 
-  const planned = await runJobStep(step, runner, "plan", gdprCommand("plan"), PLAN_POLICY, {
-    summarize: summarizePlan,
-  });
+  const planned = await runJobStep(
+    step,
+    runner,
+    "plan",
+    gdprCommand("plan", ...lease),
+    PLAN_POLICY,
+    {
+      summarize: summarizePlan,
+    },
+  );
   let plan: GdprPlan;
   try {
     plan = readPlan(planned.report);
   } catch (error) {
+    await releaseStep(step, runner, owner);
     throw new NonRetryableError((error as Error).message);
   }
   if (plan.status === "empty" || plan.batchId === undefined) {
-    return { action: params.action, status: "empty" };
+    return { action: params.action, status: "empty" }; // plan released the lease
   }
   const batch = plan.batchId;
   const base = { action: params.action, batchId: batch, units: plan.units.length };
-  // Nothing is touched before these checks, so failing here needs no abort.
+  // Nothing is touched before these checks, so failing here needs no abort; the lease that
+  // plan took is given back so the next run need not wait for it to expire.
   if (params.batch !== undefined && params.batch !== batch) {
+    await releaseStep(step, runner, owner);
     throw new NonRetryableError(`the open batch is ${batch}, not ${params.batch}`);
   }
-  if (params.action === "plan") return { ...base, status: plan.status };
+  if (params.action === "claim") {
+    await releaseStep(step, runner, owner);
+    return { ...base, status: plan.status };
+  }
   if (plan.units.length > MAX_UNITS) {
+    await releaseStep(step, runner, owner);
     throw new NonRetryableError(
       `batch ${batch} has ${plan.units.length} units, more than one instance runs (${MAX_UNITS})`,
     );
   }
 
-  await runJobStep(step, runner, "pause", gdprCommand("pause", "--batch", batch), PAUSE_POLICY, {
-    rollback: { handler: () => abortInRollback(runner, batch), config: ABORT_ROLLBACK_CONFIG },
-  });
+  await runJobStep(
+    step,
+    runner,
+    "pause",
+    gdprCommand("pause", "--batch", batch, ...lease),
+    PAUSE_POLICY,
+    {
+      rollback: {
+        handler: () => abortInRollback(runner, batch, owner),
+        config: ABORT_ROLLBACK_CONFIG,
+      },
+    },
+  );
   for (const unit of plan.units) {
-    await rewriteStep(step, runner, batch, unit, 0);
+    await rewriteStep(step, runner, batch, unit, 0, owner);
   }
   for (const table of TABLE_ORDER) {
-    if (plan.tables.includes(table)) await commitSteps(step, runner, batch, table);
+    if (plan.tables.includes(table)) await commitSteps(step, runner, batch, table, owner);
   }
   const finalized = await runJobStep(
     step,
     runner,
     "finalize",
-    gdprCommand("finalize", "--batch", batch),
+    gdprCommand("finalize", "--batch", batch, ...lease),
     FINALIZE_POLICY,
     { summarize: summarizeFinalize },
   );
   return { ...base, status: "finalized", finalize: finalized.report };
+}
+
+/**
+ * `gdpr release`: give back this instance's lease on a path that ends without finalize or
+ * abort. Best effort: a failure is logged, not thrown (it must not hide why the run ends), and
+ * the lease then expires by itself after HAPSU_GDPR_LEASE_SECONDS.
+ */
+async function releaseStep(step: WorkflowStep, runner: JobRunner, owner: string): Promise<void> {
+  try {
+    await runJobStep(
+      step,
+      runner,
+      "release",
+      gdprCommand("release", "--owner", owner),
+      STATUS_POLICY,
+    );
+  } catch (error) {
+    log("cleanup.gdpr.release_failed", { error: String(error) });
+  }
 }
 
 function rewriteStep(
@@ -411,44 +604,52 @@ function rewriteStep(
   batch: string,
   unit: string,
   round: number,
+  owner: string,
 ): Promise<JobStepResult> {
   return runJobStep(
     step,
     runner,
     round === 0 ? `rewrite ${unit}` : `rewrite ${unit} (stale ${round})`,
-    gdprCommand("rewrite", "--batch", batch, "--unit", unit),
+    gdprCommand("rewrite", "--batch", batch, "--unit", unit, "--owner", owner),
     REWRITE_POLICY,
   );
 }
 
 /**
  * One table's phase 2. A lost race is retried inside the job; when it reports StalePrepare
- * (a partition changed since it was rewritten), rewrite the listed units and commit again,
- * at most MAX_STALE_ROUNDS times. Any other failure is terminal.
+ * (`status: "stale"`, the partitions changed since they were rewritten, listed in
+ * `stale_units`), rewrite those units and commit again, at most MAX_STALE_ROUNDS times. Any
+ * other failure is terminal.
  */
 async function commitSteps(
   step: WorkflowStep,
   runner: JobRunner,
   batch: string,
   table: string,
+  owner: string,
 ): Promise<JobStepResult> {
   for (let round = 0; ; round++) {
     const result = await runJobStep(
       step,
       runner,
       round === 0 ? `commit ${table}` : `commit ${table} (stale ${round})`,
-      gdprCommand("commit", "--batch", batch, "--table", table),
+      gdprCommand("commit", "--batch", batch, "--table", table, "--owner", owner),
       COMMIT_POLICY,
       { acceptFailure: isStalePrepare },
     );
     if (result.report.ok) return result;
-    const units = staleUnits(result.report, table);
+    let units: string[];
+    try {
+      units = staleUnits(result.report, table);
+    } catch (error) {
+      throw new NonRetryableError(`commit ${table}: ${(error as Error).message}`);
+    }
     if (units.length === 0 || round >= MAX_STALE_ROUNDS) {
       throw new NonRetryableError(
         `commit ${table}: partitions still changing after ${round + 1} attempts: ${String(result.report.error)}`,
       );
     }
-    for (const unit of units) await rewriteStep(step, runner, batch, unit, round + 1);
+    for (const unit of units) await rewriteStep(step, runner, batch, unit, round + 1, owner);
   }
 }
 

@@ -9,6 +9,11 @@ Cloudflare API token: the access key ID is the token's ID and the secret is the 
 of the token value (the same rule poc/lib/provision uses). Explicit S3 keys can be given
 instead. The local store is for tests and local runs; its preconditions are checked but
 not atomic across processes.
+
+Reads also return the store's own clock: `modified_at` (when the object was last written)
+and `server_now` (when the read was answered), both in epoch seconds from the same clock.
+For R2 these are the `Last-Modified` and `Date` headers, so the GDPR lease judges expiry on
+R2's clock and not on the clock of whichever container reads it (gdpr_lease.py).
 """
 
 from __future__ import annotations
@@ -17,8 +22,11 @@ import hashlib
 import hmac
 import os
 import tempfile
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Protocol
 from urllib.parse import quote
@@ -40,6 +48,10 @@ class PreconditionFailed(StoreError):
 class StoredObject:
     data: bytes
     etag: str
+    # The store's clock, epoch seconds: when the object was written and when the read was
+    # answered. None when the store did not say.
+    modified_at: float | None = None
+    server_now: float | None = None
 
 
 class ObjectStore(Protocol):
@@ -53,10 +65,12 @@ class ObjectStore(Protocol):
 
 
 class LocalStore:
-    """Objects as files under `root`. ETag is the SHA-256 of the content."""
+    """Objects as files under `root`. ETag is the SHA-256 of the content. `clock` stands in
+    for the server's clock (tests advance it to expire a lease)."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, clock: Callable[[], float] = time.time) -> None:
         self.root = root
+        self.clock = clock
 
     def describe(self) -> str:
         return f"file://{self.root}"
@@ -70,9 +84,10 @@ class LocalStore:
         path = self._path(key)
         try:
             data = path.read_bytes()
+            modified_at = path.stat().st_mtime
         except FileNotFoundError:
             return None
-        return StoredObject(data, hashlib.sha256(data).hexdigest())
+        return StoredObject(data, hashlib.sha256(data).hexdigest(), modified_at, self.clock())
 
     def put(self, key: str, data: bytes, *, if_match: str | None = None, if_none_match: bool = False) -> str:
         current = self.get(key)
@@ -85,6 +100,8 @@ class LocalStore:
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
+        stamp = self.clock()
+        os.utime(tmp, (stamp, stamp))
         os.replace(tmp, path)
         return hashlib.sha256(data).hexdigest()
 
@@ -187,7 +204,12 @@ class R2Store:
             return None
         if resp.status_code != 200:
             raise StoreError(f"R2 GET {self.prefix}{key}: HTTP {resp.status_code}")
-        return StoredObject(resp.content, _etag(resp.headers.get("ETag", "")))
+        return StoredObject(
+            resp.content,
+            _etag(resp.headers.get("ETag", "")),
+            modified_at=_http_date(resp.headers.get("Last-Modified")),
+            server_now=_http_date(resp.headers.get("Date")),
+        )
 
     def put(self, key: str, data: bytes, *, if_match: str | None = None, if_none_match: bool = False) -> str:
         extra = {"content-type": "application/json"}
@@ -215,6 +237,16 @@ def _etag(header: str) -> str:
     if value.startswith("W/"):
         raise StoreError("R2 returned a weak ETag; reads for a conditional write must send Accept-Encoding: identity")
     return value.strip('"')
+
+
+def _http_date(value: str | None) -> float | None:
+    """An HTTP-date header (second resolution) as epoch seconds, or None."""
+    if not value:
+        return None
+    try:
+        return parsedate_to_datetime(value).timestamp()
+    except (TypeError, ValueError):
+        return None
 
 
 def r2_credentials_from_token(token: str, account_id: str, session: requests.Session | None = None) -> tuple[str, str]:

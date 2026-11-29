@@ -45,6 +45,9 @@ describe("get_schema", () => {
       "distinct_id",
       "at_least_once",
       "identity_merge",
+      "query_cost",
+      "funnels",
+      "unique_counts",
       "user_timeline",
       "json_getters",
       "context",
@@ -61,6 +64,29 @@ describe("get_schema", () => {
     expect(text("json_getters")).toContain("json_get_str returns NULL for numeric");
     expect(text("context")).toContain("Segment");
     expect(text("at_least_once")).toContain("COUNT(DISTINCT event_id)");
+    // PoC 1 findings.
+    expect(text("query_cost")).toContain("scanned again every time it is referenced");
+    expect(text("query_cost")).toContain("142.5 GB ($0.36)");
+    expect(text("query_cost")).toContain("47.5 GB ($0.12)");
+    expect(text("query_cost")).toContain("CROSS JOIN");
+    expect(text("funnels")).toContain("two scans");
+    expect(text("unique_counts")).toContain("approx_distinct");
+    expect(text("unique_counts")).toContain("COUNT(DISTINCT) over the identity-merge join");
+    expect(text("unique_counts")).toContain("cannot be added together");
+  });
+
+  it("the funnel example reads events twice and the merge CTE only from identity_edges", () => {
+    const funnel = guide.find((g) => g.topic === "funnels")?.sql?.[0] ?? "";
+    expect(funnel.match(/FROM hapsu\.events e/g)).toHaveLength(2);
+    // first_edge (2 edges scans) is referenced twice: 2 events scans + 4 edges scans.
+    expect(guardSql(funnel).tableScans).toBe(6);
+    expect(funnel).not.toMatch(/OVER \(PARTITION BY (?!e1\.project_id)/);
+    expect(funnel).not.toMatch(/COUNT\(DISTINCT/);
+  });
+
+  it("the merged unique-count example is approximate", () => {
+    const sql = guide.find((g) => g.topic === "unique_counts")?.sql?.[0] ?? "";
+    expect(sql).toContain("approx_distinct(COALESCE(fe.to_id, e.distinct_id))");
   });
 
   const guide = schemaGuide("hapsu");

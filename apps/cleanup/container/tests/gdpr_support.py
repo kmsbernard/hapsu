@@ -18,7 +18,8 @@ from support import at, create_table, records
 from hapsu_cleanup.maintenance import CompactionState
 
 NAMESPACE = "hapsu"
-NOW = datetime(2026, 11, 29, 10, 0, tzinfo=UTC)  # closed: days up to 2026-11-26
+OWNER = "wf-instance-a"  # one Workflow instance: every container it starts uses the same owner
+NOW =datetime(2026, 11, 29, 10, 0, tzinfo=UTC)  # closed: days up to 2026-11-26
 OLD = date(2026, 10, 1)
 OLD2 = date(2026, 11, 26)  # the newest closed day
 OPEN = date(2026, 11, 27)  # ended 34 hours before NOW: deferred
@@ -169,6 +170,41 @@ class FakeMaintenance:
 
     def state_of(self, table: str) -> str:
         return self.states[table].state
+
+
+@dataclass
+class FakeClock:
+    """The store's clock (R2's Date / Last-Modified), advanced by tests to expire a lease."""
+
+    now: float = 1_800_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class RecordingStore:
+    """Wraps a store and logs every write, to prove that a read-only unit wrote nothing."""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+        self.writes: list[tuple[str, str]] = []
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+    def get(self, key: str) -> Any:
+        return self.inner.get(key)
+
+    def put(self, key: str, data: bytes, **kw: Any) -> str:
+        self.writes.append(("put", key))
+        return self.inner.put(key, data, **kw)
+
+    def delete(self, key: str) -> None:
+        self.writes.append(("delete", key))
+        self.inner.delete(key)
 
 
 def snapshot_ids(tables: dict[str, Table]) -> dict[str, int | None]:

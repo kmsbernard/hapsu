@@ -39,8 +39,22 @@ export interface ExplainResult {
    * Estimated bytes the query would scan. 0 when the plan reads no table (for example every
    * file was pruned), null when the plan scans a table but reports no size: callers that gate
    * on cost must treat null as unknown, not as cheap.
+   *
+   * Basin SQL reports the full size of the data files left after partition pruning, for every
+   * scan node: an upper bound on the bytes the scan can read, not a forecast. PoC 1 measured
+   * it at 2.3 to 1,228 times the real `bytes_scanned`, because column selection is ignored.
    */
   readonly estimatedBytes: number | null;
+  /**
+   * Table scans the plan accounts for: scan nodes, plus nodes that stand for an input pruned
+   * to nothing. null when the plan could not be read. A plan with fewer than the query implies
+   * has computed part of the query some other way (Basin folds uncorrelated scalar subqueries
+   * into literals while planning), so its estimate does not cover the whole query.
+   *
+   * Omitted (undefined) only by engines that cannot count plan scans; the accounting check is
+   * then skipped and the estimate alone is used. BasinSqlClient always sets it.
+   */
+  readonly scans?: number | null;
   /** The engine's plan, for diagnostics only. Its shape is engine-specific. */
   readonly plan: unknown;
   readonly elapsedMs: number;
@@ -54,7 +68,8 @@ export interface QueryOptions {
 
 /**
  * Why a query failed.
- * - budget_rejected: the engine refused the query up front as too expensive (resource budget).
+ * - budget_rejected: the engine refused the query up front as too expensive (Basin: HTTP 422,
+ *   code 40015 "scan budget exceeded: ..."; the message says what to change).
  * - invalid_sql: the engine could not parse, plan or type-check the query.
  * - upstream: the engine or its gateway failed (502/5xx, unexpected response, network error).
  * - timeout: no answer within the timeout.

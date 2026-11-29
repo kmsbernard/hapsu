@@ -42,7 +42,8 @@ describe("engine error envelopes", () => {
       return expectFailure(await registry.call("run_sql", { sql: GOOD_SQL }, context(engine))).error
         .hint;
     };
-    expect(await hint("budget_rejected")).toContain("shorter __ingest_ts windows");
+    expect(await hint("budget_rejected")).toContain("approx_distinct");
+    expect(await hint("budget_rejected")).toContain("Do not add up unique counts");
     expect(await hint("invalid_sql")).toContain("MIN_BY");
     expect(await hint("timeout")).toContain("30 s");
     expect(await hint("auth")).toContain("operator");
@@ -63,7 +64,7 @@ describe("engine error envelopes", () => {
 describe("scan check envelopes", () => {
   it("scan_limit_exceeded carries the estimate and the limit, and nothing runs", async () => {
     const engine = fakeEngine({
-      explain: { ok: true, value: { estimatedBytes: 2_000, plan: {}, elapsedMs: 1 } },
+      explain: { ok: true, value: { estimatedBytes: 2_000, scans: 100, plan: {}, elapsedMs: 1 } },
     });
     const res = expectFailure(
       await registry.call("run_sql", { sql: GOOD_SQL }, context(engine, { maxScanBytes: 1_000 })),
@@ -80,7 +81,7 @@ describe("scan check envelopes", () => {
 
   it("scan_estimate_unavailable fails closed", async () => {
     const engine = fakeEngine({
-      explain: { ok: true, value: { estimatedBytes: null, plan: {}, elapsedMs: 1 } },
+      explain: { ok: true, value: { estimatedBytes: null, scans: 100, plan: {}, elapsedMs: 1 } },
     });
     const res = expectFailure(await registry.call("get_status", {}, context(engine)));
     expect(res.error.code).toBe("scan_estimate_unavailable");
@@ -89,7 +90,7 @@ describe("scan check envelopes", () => {
 
   it("convenience tools obey the same scan limit as run_sql", async () => {
     const engine = fakeEngine({
-      explain: { ok: true, value: { estimatedBytes: 5_000, plan: {}, elapsedMs: 1 } },
+      explain: { ok: true, value: { estimatedBytes: 5_000, scans: 100, plan: {}, elapsedMs: 1 } },
     });
     const ctx = context(engine, { maxScanBytes: 1_000 });
     for (const [tool, input] of [

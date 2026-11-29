@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "Hapsu RN Recorder",
+    "slug": "hapsu-rn-recorder",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "bundleIdentifier": "dev.hapsu.rnrecorder",
+      "buildNumber": "1",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true,
+          "NSAllowsLocalNetworking": true
+        },
+        "NSLocalNetworkUsageDescription": "The recorder app sends analytics requests to the recording proxy on this network."
+      }
+    },
+    "android": {
+      "package": "dev.hapsu.rnrecorder",
+      "versionCode": 1
+    },
+    "plugins": [
+      ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }],
+      "./plugins/with-pods-deployment-target.js"
+    ]
+  }
+}

@@ -46,7 +46,10 @@ export function fakeEngine(options: FakeEngineOptions = {}): FakeEngine {
     async explain(sql) {
       explained.push(sql);
       return (
-        options.explain ?? { ok: true, value: { estimatedBytes: 1000, plan: {}, elapsedMs: 1 } }
+        options.explain ?? {
+          ok: true,
+          value: { estimatedBytes: 1000, scans: 100, plan: {}, elapsedMs: 1 },
+        }
       );
     },
     async query(sql) {

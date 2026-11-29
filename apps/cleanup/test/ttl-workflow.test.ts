@@ -144,7 +144,8 @@ describe("TtlWorkflow", () => {
 
     // The GDPR instance is a real run (no params) and runs to completion on its own.
     await gdpr.waitForStatus("complete");
-    expect(gdprFake.events).toEqual(["start", "exec gdpr plan", "destroy"]);
+    // Its units run under the job's lease, owned by the GDPR instance's ID.
+    expect(gdprFake.events).toEqual(["start", `exec gdpr plan --owner gdpr-${id}`, "destroy"]);
     expect(logged()).toContain(`"gdprInstanceId":"gdpr-${id}","created":true`);
 
     // A replayed or retried start step finds the instance instead of creating a second one.

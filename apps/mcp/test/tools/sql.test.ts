@@ -129,44 +129,55 @@ LIMIT 50`,
     );
   });
 
-  it("resolve_identity: first edge per from_id, identify/observed only, cycle protection", async () => {
-    expect(await sqlOf("resolve_identity", { id: "user-42" })).toBe(
-      `WITH first_edge AS (
-  SELECT project_id, from_id, to_id, received_at
-  FROM (
-    SELECT e1.project_id, e1.from_id, e1.to_id, e1.received_at,
-           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, e1.to_id) AS rn
-    FROM hapsu.identity_edges e1
-    WHERE e1.edge_type IN ('identify', 'observed')
-      AND NOT EXISTS (
-        SELECT 1 FROM hapsu.identity_edges e2
-        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
-      )
-  ) ranked
-  WHERE rn = 1
+  it("resolve_identity: first edge per from_id, identify/observed only, cycle protection, one edges scan", async () => {
+    const sql = await sqlOf("resolve_identity", { id: "user-42" });
+    expect(sql).toBe(
+      `WITH side AS (
+  SELECT 1 AS n
+  UNION ALL
+  SELECT 2 AS n
 ),
-person AS (
-  SELECT project_id, to_id AS person_id FROM first_edge WHERE from_id = 'user-42'
-  UNION
-  SELECT project_id, to_id AS person_id FROM first_edge WHERE to_id = 'user-42'
+keyed AS (
+  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,
+         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node
+  FROM hapsu.identity_edges e
+  CROSS JOIN side s
+),
+first_edge AS (
+  SELECT project_id, from_id, to_id, received_at,
+         MAX(CASE WHEN from_id = 'user-42' OR to_id = 'user-42' THEN 1 ELSE 0 END)
+           OVER (PARTITION BY project_id, to_id) AS hit
+  FROM (
+    SELECT project_id, from_id, to_id, received_at, side, edge_type,
+           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,
+           ROW_NUMBER() OVER (
+             PARTITION BY project_id, node
+             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,
+                      received_at, to_id
+           ) AS rn
+    FROM keyed
+  ) ranked
+  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1
 )
-SELECT p.project_id, p.person_id, p.person_id AS distinct_id, 'account' AS role,
-       CAST(NULL AS TIMESTAMP) AS linked_at
-FROM person p
-UNION ALL
-SELECT p.project_id, p.person_id, fe.from_id AS distinct_id, 'anonymous' AS role,
-       fe.received_at AS linked_at
-FROM person p
-JOIN first_edge fe ON fe.project_id = p.project_id AND fe.to_id = p.person_id
+SELECT DISTINCT fe.project_id, fe.to_id AS person_id,
+       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,
+       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,
+       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at
+FROM first_edge fe
+CROSS JOIN side s
+WHERE fe.hit = 1
 ORDER BY 1, 2, 4, 5, 3
 LIMIT 1001`,
     );
+    // PoC 1: the previous form read identity_edges once per CTE reference (ten scan nodes).
+    expect(sql.match(/hapsu\.identity_edges/g)).toHaveLength(1);
+    expect(guardSql(sql).tableScans).toBe(1);
   });
 
   it("resolve_identity: project_id scopes the edges", async () => {
     const sql = await sqlOf("resolve_identity", { id: "u", project_id: "app" });
     expect(sql).toContain(
-      "WHERE e1.edge_type IN ('identify', 'observed')\n      AND e1.project_id = 'app'\n      AND NOT EXISTS (",
+      "FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'app'\n),",
     );
   });
 

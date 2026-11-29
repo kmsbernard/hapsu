@@ -88,6 +88,7 @@ uses the same layout on disk):
 | `index.json` | the job | the open batch, and every batch's request IDs, status, carry-over flag |
 | `batches/<batch_id>/state.json` | the job | plan, resolved identifiers, unit progress |
 | `batches/<batch_id>/report.json` | the job | final report, no identifiers in clear |
+| `lease.json` | the job | who may change anything now (see "Lease"); owner and batch IDs only |
 
 Every write to `queue.json` is a conditional PUT (R2's documented compare-and-swap,
 [conditional operations](https://developers.cloudflare.com/r2/api/s3/conditional-operations/);
@@ -113,9 +114,9 @@ new batch in `index.json` (conditional), then write its `state.json` (create-onl
 remove the claimed IDs from `queue.json` (conditional, re-read on 412, so requests
 appended in between stay). A `state.json` therefore never exists without `index.json`
 referencing it. A crash between the index and the state write leaves an index entry with no
-state and the requests still queued; the next `plan` drops that entry (once it is older
-than 15 minutes, so a plan still running is not disturbed; younger, `plan` refuses) and
-claims the requests again. Requests leave the queue only after their batch's state exists,
+state and the requests still queued; the next `plan` drops that entry and claims the
+requests again. That plan holds the lease, so the plan that wrote the entry is either its
+own earlier attempt or has lost the lease (its fenced writes fail). Requests leave the queue only after their batch's state exists,
 and a request listed in `index.json` is never claimed again. Only one batch is open at a
 time; `plan` returns the open batch until it is finalized. `plan --queue-file PATH` reads a
 local file in the same format instead and does not modify it.
@@ -130,23 +131,108 @@ secret = SHA-256 of the token).
 Each action is one idempotent unit, with all progress in `state.json`, so the Worker can run
 each as its own durable Workflows step and a killed container loses at most the unit it was
 running. Every action prints one JSON object (exit 0 ok, 1 failed, 2 configuration).
+Every action that changes anything takes `--owner O` (the Workflow instance ID; default: a
+one-off ID for that process) and runs under O's lease (see "Lease"); all units of one run
+pass the same owner.
 
-| Action | Input | Output (besides `ok`, `batch_id`) | Re-run |
+| Action | Lease | Output (besides `ok`, `batch_id`) | Re-run |
 |---|---|---|---|
-| `plan [--queue-file F] [--now T]` | queue | `status` (`planned`, `resumed`, `empty`), `units` still to run (`<table>/<YYYY-MM-DD>`), `tables`, counts | returns the open batch (`resumed`) or `empty` |
-| `pause --batch B` | | `compaction` per table: `before`, `paused` | re-disables; keeps the first `before` |
-| `rewrite --batch B --unit U` | one closed partition | `status` (`prepared`, `skipped` = no match, `noop`), rows, bytes | `noop` while the partition still holds the files it read; otherwise rewrites again |
-| `commit --batch B --table T` | all units of T rewritten | `status` (`committed`, `nothing_to_delete`, `noop`), `snapshot_id`, `commit_ms`, `attempts`, `snap_changed` | `noop` once the batch's snapshot is in the table |
-| `finalize --batch B` | all units committed | `report` (below) | `noop`, returns the stored report |
-| `abort --batch B` | | `orphans_removed`, `compaction` | always safe; the batch stays open and the next `plan` resumes it |
-| `run [--queue-file F] [--now T]` | | all of the above in one process | |
+| `plan [--queue-file F] [--now T]` | takes | `status` (`planned`, `resumed`, `empty`), `units` still to run (`<table>/<YYYY-MM-DD>`), `tables`, counts, `compaction_healed` | returns the open batch (`resumed`) or `empty`; releases the lease when `empty` or failed |
+| `plan --dry-run [--queue-file F] [--now T]` | none, writes nothing | `status` (`would_plan`, `would_resume`, `would_be_empty`), `requests_to_claim` (request IDs), counts of requests, targets, anonymous IDs and conflicts, `units`, `bytes_to_read`, `bytes_to_rewrite_at_most`, `deferred_partitions`, `refused_by_lease`, `lease` | always the same answer for the same state |
+| `pause --batch B` | continues | `compaction` per table: `before`, `paused` | re-disables; keeps the first `before` |
+| `rewrite --batch B --unit U` | continues | `status` (`prepared`, `skipped` = no match, `noop`), rows, bytes | `noop` while the partition still holds the files it read; otherwise rewrites again |
+| `commit --batch B --table T` | continues | `status` (`committed`, `nothing_to_delete`, `noop`), `snapshot_id`, `commit_ms`, `attempts`, `snap_changed`; on StalePrepare `ok: false`, `status: "stale"`, `stale_units` | `noop` once the batch's snapshot is in the table |
+| `finalize --batch B` | continues, releases | `report` (below) | `noop`, returns the stored report |
+| `abort --batch B` | takes, releases | `orphans_removed`, `compaction` | always safe; the batch stays open and the next `plan` resumes it |
+| `abort --batch B --rollback` | continues, releases | as `abort`, or `status: "not_owner"` (touched nothing) when another owner has the lease | |
+| `restore-compaction` | takes, releases | `status` (`restored`, `noop`), `compaction` per table: `before`, `after`, `action` | `noop` |
+| `release` | continues | `status` (`released`, `noop`, `not_owner`) | |
+| `status [--now T]` | none, writes nothing | `open_batch` (phase, units by status), `lease`, `compaction` (now, saved, `assessment`), `queue` length, `carry_over` | |
+| `run [--queue-file F] [--now T]` | takes, releases | all of the above in one process | |
 
-Order: `plan` → `pause` → every `rewrite` (any order, in parallel only across tables) →
-`commit events` → `commit identity_edges` → `finalize`. On any failure call `abort`
-(`run` does, also on SIGTERM/SIGINT). `rewrite` and `commit` refuse unless the batch is
-paused. `commit identity_edges` refuses before `events` is committed, so the edges that
-justified a deletion outlive it. If `commit` reports that a partition changed since it was
-rewritten (`StalePrepare`), run `rewrite` for the listed units and `commit` again.
+Order: `plan` → `pause` → every `rewrite` (any order, one at a time) → `commit events` →
+`commit identity_edges` → `finalize`. On any failure call `abort --rollback` (`run` does,
+also on SIGTERM/SIGINT). `rewrite` and `commit` refuse unless the batch is paused.
+`commit identity_edges` refuses before `events` is committed, so the edges that justified a
+deletion outlive it. If `commit` reports `status: "stale"` (a partition changed since it was
+rewritten), run `rewrite` for the units in `stale_units` and `commit` again; the `error`
+text says the same for people. A unit refused by the lease prints `status`
+`lease_refused` (another run holds it) or `lease_lost` (this owner's lease was taken), with
+`lease` (holder, generation, age); both are terminal for that run.
+
+### Lease
+
+The Workflow's concurrency limit is not a lock (an instance waiting on a retry delay gives up
+its slot; an operator can trigger a second instance), so the job has its own:
+`lease.json`, written only with conditional PUTs (the same compare-and-swap as `queue.json`).
+
+- **Identity.** `owner` is the Workflow instance ID (`--owner`). A retried step of the same
+  instance, in a new container, continues the lease; another instance is refused at once,
+  never waits. Each process also writes a random `session` and bumps `generation`, so an
+  older process of the same owner (a stray attempt the retry replaced) is fenced out too.
+  One unit at a time per owner.
+- **Take / continue.** `plan`, an operator's `abort`, `restore-compaction` and `run` take it:
+  free, released or expired, they take it (recording `previous`); live and someone else's,
+  they refuse (`LeaseHeld`). Every other unit only continues the owner's own lease, in any
+  state, and refuses (`LeaseLost`) once another owner has written it: a run that lost the
+  lease never gets it back. Continuing units must name the batch the lease is bound to.
+- **Expiry and clock skew.** Expired means: `Date - Last-Modified` of the GET (both R2's
+  clock) exceeds the holder's `ttl_seconds` (`HAPSU_GDPR_LEASE_SECONDS`, default 900 s) plus
+  30 s. No container's wall clock is read, so skew between containers does not matter. The
+  holder trusts its lease only until `start of its last successful write + ttl - 60 s` on its
+  own monotonic clock, at least 90 s before anyone may take it.
+- **Renewal.** A heartbeat thread renews every ttl/3 (300 s) while a unit runs, so no unit
+  length matters. Between units nobody renews: 900 s covers a step retry delay (1-2 min) and
+  a fresh container start. A gap longer than that (a rollback retry hours later) loses
+  nothing unless another run actually took the lease meanwhile.
+- **Fence.** Right before each destructive moment the process renews (a conditional write)
+  and checks the deadline: before every catalog commit request, PyIceberg's own internal
+  retries included (the table's catalog is wrapped for the attempt), before every deletion
+  of replacement files (with a cheap check per file), before every compaction change, and
+  before plan's index, state and queue writes. A cheap local check runs before each
+  replacement write. After a failed fence the process sends nothing more and deletes nothing.
+- **Replacement paths carry the generation** (`.../hapsu-gdpr-<batch>/<day>/g<gen>-NNNNN.parquet`),
+  so a holder that stalled in the middle of a write can never overwrite a file of the run
+  that took over; a late write lands at a path that run never references (and has listed in
+  `intended_paths`, so its cleanup removes it).
+- **Release.** `finalize` and a successful `abort` release (state `released`, the next run
+  takes it at once); `plan` releases when it finds nothing to do or fails; `release` is for
+  runs that end after plan otherwise. A run that dies keeps it until it expires.
+
+**What remains possible.** A holder that stops for longer than the lease (about 14 minutes)
+*after* a successful fence and *before* its commit request reaches the catalog, or whose
+request is delayed that long in flight (PyIceberg's REST client sets no request timeout),
+can still commit after another run took over. If that other run has deleted the replacement
+files by then (its `abort`, or a re-`rewrite` of the same unit), the late commit references
+missing files. The window is microseconds of CPU between the fence and the send, so it takes
+a process freeze or a network stall of 14+ minutes at that exact point. The late commit's
+`assert-ref-snapshot-id` requirement also fails if anything else committed to the table
+meanwhile (Pipelines commits about every 2 minutes); PyIceberg's own retry then goes through
+the fence again and stops. Closing it fully needs the catalog to check the lease (a
+conditional commit on an external token), which Iceberg REST does not offer.
+
+### Self-healing compaction
+
+When `plan` takes the lease, no other run is in progress (the lease decides, not time), so
+it puts back compaction that the open batch paused and never restored: the instance was
+terminated without rollback, or its abort ran out of retries. The batch's `state.json`
+holds each table's setting from *before* the first pause; healing restores exactly that,
+so a table that was disabled before the batch paused it stays disabled (`left_disabled`),
+and a disabled table without an open batch is not the job's and is never touched. The
+batch then leaves `paused` (rewrite and commit refuse until `pause` runs again) and the
+resumed run pauses again. `restore-compaction` does the same on its own, for operators.
+A table an operator disables *after* a batch was abandoned, while that batch stays open, is
+indistinguishable from the batch's own pause and is re-enabled by the next `plan`.
+
+**TTL during a GDPR run.** The scheduled TTL instance finishes (container stopped) before it
+starts GDPR, so the two never overlap on schedule; nothing else commits to closed partitions
+(Pipelines appends to today, compaction is paused and waited for). An operator-triggered
+TTL does not take the lease and may commit in the middle of a GDPR run. A TTL drops a prefix
+of days, so if it lands between `rewrite` and `commit` the earliest prepared partitions are
+gone: `commit` reports them in `stale_units`, the rewrite finds nothing left there
+(`skipped`), and the next commit lands. A dropped skipped day inside the commit's range is a
+conflict the next attempt resolves. If GDPR commits first, the TTL's own retry handles it.
+Nothing is lost or resurrected either way; it costs one stale round.
 
 ### Which rows are deleted
 
@@ -276,6 +362,7 @@ snapshot expiration (`1d`, brief 6.4).
 | `HAPSU_MAINTENANCE_TOKEN` | `HAPSU_CATALOG_TOKEN` | needs Workers R2 Data Catalog Write |
 | `HAPSU_COMPACTION_WAIT_SECONDS` | `900` | wait for a running compaction after disabling |
 | `HAPSU_COMPACTION_POLL_SECONDS` | `15` | |
+| `HAPSU_GDPR_LEASE_SECONDS` | `900` | lease duration, at least 180; renewed every third of it |
 
 ## Image
 
@@ -295,6 +382,14 @@ uv run --env-file .env --script poc/lib/provision/provision.py run --task c1 --h
   uv run --project apps/cleanup/container --frozen python apps/cleanup/container/live/verify_ttl.py
 uv run --env-file .env --script poc/lib/provision/provision.py run --task c2 --http-ingest -- \
   uv run --project apps/cleanup/container --frozen python apps/cleanup/container/live/verify_gdpr.py
+```
+
+The lease, self-healing compaction and the dry run (`hapsu-c5-*`, about 8 minutes, most of
+it waiting for the 180 s test lease to expire on R2's clock):
+
+```bash
+uv run --env-file .env --script poc/lib/provision/provision.py run --task c5 --http-ingest -- \
+  uv run --project apps/cleanup/container --frozen python apps/cleanup/container/live/verify_lease.py
 ```
 
 `verify_gdpr.py` seeds the test dataset into closed and open partitions while Pipelines

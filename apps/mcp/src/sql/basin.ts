@@ -11,7 +11,15 @@
  *    "success": true, "errors": [], "messages": []}
  * Errors: {"result": null, "success": false, "errors": [{"code": 40004, "message": "invalid
  * query: ..."}]} with HTTP 400. EXPLAIN FORMAT JSON returns one row whose "plan" column is a
- * JSON string of the physical plan; scan nodes carry "bytes".
+ * JSON string of the physical plan; scan nodes carry "table", "files" and "bytes".
+ *
+ * Error statuses observed so far (Day 0, PoC 1 poc/1/report.md):
+ *   400 code 40004 "invalid query: ..."          unsupported or invalid SQL (MIN_BY)
+ *   404 code 40010 "iceberg table not found"     wrong table or namespace
+ *   422 code 40015 "scan budget exceeded: ..."   pre-execution budget rejection, about 1 s, no
+ *                                                metrics (count(DISTINCT) over a join, several
+ *                                                count(DISTINCT), unbounded windows)
+ * No budget rejection was ever seen with 400, and no other 422.
  */
 
 import type { Env } from "../env.ts";
@@ -29,13 +37,14 @@ import {
 
 const API_BASE = "https://api.sql.cloudflarestorage.com/api/v1/accounts";
 
+/** Basin's budget rejection (PoC 1: HTTP 422, code 40015). */
+const BUDGET_CODE = 40015;
 /**
- * Basin documents no message for its pre-execution budget rejection (HTTP 400; DISTINCT
- * aggregates and window functions are budget-gated). Until PoC 1 captures the real text, a 400
- * is a budget rejection only when its message reads like one, and invalid SQL otherwise.
+ * The budget rejection's own wording. Used only for a 422 that arrives without the code, so a
+ * changed code still reaches the agent with the budget hint; never for other statuses, where a
+ * keyword match could mislabel invalid SQL.
  */
-const BUDGET_MESSAGE =
-  /budget|memory|resource|too much data|too many (?:files|bytes|rows)|exceed|scan limit/i;
+const BUDGET_MESSAGE = /^\s*(?:\[\d+\]\s*)?scan budget exceeded\b/i;
 /** Cloudflare API codes for authentication failures sent with a non-401 status. */
 const AUTH_CODES = new Set([9106, 9109, 10000, 10001]);
 const MAX_MESSAGE_LENGTH = 1000;
@@ -88,6 +97,7 @@ export class BasinSqlClient implements QueryEngine {
       ok: true,
       value: {
         estimatedBytes: estimatePlanBytes(plans),
+        scans: countPlanScans(plans),
         plan: plans.length === 1 ? plans[0] : plans,
         elapsedMs: res.value.elapsedMs,
       },
@@ -201,11 +211,18 @@ export class BasinSqlClient implements QueryEngine {
       return { kind: "auth", ...base, retryable: false };
     }
     if (status === 408 || status === 504) return { kind: "timeout", ...base, retryable: true };
-    if (status === 400) {
-      return BUDGET_MESSAGE.test(message)
-        ? { kind: "budget_rejected", ...base, retryable: false }
-        : { kind: "invalid_sql", ...base, retryable: false };
+    // The engine's message names what went over budget and what to change (approximate
+    // functions, GROUP BY, fewer columns), so it is passed on as is.
+    if (
+      code === BUDGET_CODE ||
+      code === String(BUDGET_CODE) ||
+      (status === 422 && BUDGET_MESSAGE.test(message))
+    ) {
+      return { kind: "budget_rejected", ...base, retryable: false };
     }
+    // 400 (measured: 40004 invalid query) and any other 422: the engine refused this query as
+    // written, so the agent should change it rather than retry.
+    if (status === 400 || status === 422) return { kind: "invalid_sql", ...base, retryable: false };
     // A table or namespace that does not exist (measured: 404, code 40010 "iceberg table not
     // found"). The query is wrong, not the engine, so the agent should fix it rather than retry.
     if (status === 404) return { kind: "invalid_sql", ...base, retryable: false };
@@ -347,6 +364,18 @@ function planValues(rows: unknown): unknown[] {
 }
 
 const SCAN_NODE_NAME = /DataSource|Scan|Parquet/i;
+/**
+ * Nodes that stand in for an input with no rows: EmptyExec when every file was pruned, and
+ * PlaceholderRowExec when an aggregate over pruned input was answered from statistics (M6
+ * probes: `COUNT(*), MAX(received_at)` over a future __ingest_ts range, or get_status for an
+ * unknown project). Basin also emits PlaceholderRowExec for a scalar subquery it folded while
+ * planning, which is why the static guard refuses table-reading scalar subqueries outright.
+ */
+const EMPTY_NODE_NAME = /^(?:EmptyExec|PlaceholderRowExec)$/;
+
+function isScanNode(record: Record<string, unknown>): boolean {
+  return "table" in record || (typeof record.name === "string" && SCAN_NODE_NAME.test(record.name));
+}
 
 /**
  * Sums the "bytes" of every plan node (ported from day0 run_smoke.py _sum_plan_bytes, which
@@ -381,12 +410,43 @@ export function estimatePlanBytes(plans: readonly unknown[]): number | null {
         sized = true;
       }
     }
-    const isScan =
-      "table" in record || (typeof record.name === "string" && SCAN_NODE_NAME.test(record.name));
-    if (isScan && !sized) unknown = true;
+    if (isScanNode(record) && !sized) unknown = true;
     for (const v of Object.values(record)) if (v && typeof v === "object") walk(v);
   };
 
   for (const plan of plans) walk(plan);
   return unknown ? null : total;
+}
+
+/**
+ * Table scans a plan accounts for: scan nodes (DataSourceExec, DistributedLeafExec, anything
+ * naming a table) plus empty-input nodes. null when there is no parseable plan.
+ */
+export function countPlanScans(plans: readonly unknown[]): number | null {
+  if (plans.length === 0) return null;
+  let scans = 0;
+  const walk = (node: unknown): void => {
+    if (typeof node === "string" && /^\s*[[{]/.test(node)) {
+      try {
+        walk(JSON.parse(node));
+      } catch {
+        // Ignore non-JSON strings.
+      }
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    if (!node || typeof node !== "object") return;
+    const record = node as Record<string, unknown>;
+    if (
+      isScanNode(record) ||
+      (typeof record.name === "string" && EMPTY_NODE_NAME.test(record.name))
+    )
+      scans++;
+    for (const v of Object.values(record)) if (v && typeof v === "object") walk(v);
+  };
+  for (const plan of plans) walk(plan);
+  return scans;
 }

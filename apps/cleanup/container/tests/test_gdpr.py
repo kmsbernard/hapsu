@@ -20,20 +20,17 @@ from gdpr_support import (
     TARGET,
     TARGET_QUEUE,
     TODAY,
-    FakeMaintenance,
     event_rows,
     first_edge_owner,
     later,
     queue_doc,
-    seed,
     snapshot_ids,
 )
 from pyiceberg.exceptions import CommitFailedException
 from support import all_rows, at, live_file_paths, records
 
 from hapsu_cleanup import gdpr
-from hapsu_cleanup.catalog import connect
-from hapsu_cleanup.config import CatalogConfig, Settings
+from hapsu_cleanup.gdpr_lease import LeaseHeld
 from hapsu_cleanup.gdpr_predicate import TOMBSTONE_PREFIX
 from hapsu_cleanup.gdpr_queue import QUEUE_KEY, QueueFormatError, parse_queue
 from hapsu_cleanup.maintenance import CompactionState
@@ -43,42 +40,6 @@ EVENT_COLUMNS = ("__ingest_ts", "project_id", "event_id", "event_name", "distinc
 EDGE_COLUMNS = ("__ingest_ts", "project_id", "from_id", "to_id", "edge_type", "event_id", "received_at")
 DELETED_EVENTS = {f"ev-{i:02d}" for i, c in enumerate(EVENT_CASES) if c[7]}
 DEFERRED_EVENTS = {f"ev-{i:02d}" for i, c in enumerate(EVENT_CASES) if c[6] >= OPEN and c[1] == "p1" and TARGET in (c[2], c[3])}
-
-
-@pytest.fixture
-def store(tmp_path: Path) -> LocalStore:
-    return LocalStore(tmp_path / "gdpr-store")
-
-
-@pytest.fixture
-def fake() -> FakeMaintenance:
-    return FakeMaintenance()
-
-
-@pytest.fixture
-def make_ctx(catalog_env, store, fake):
-    def _make(hooks: gdpr.Hooks | None = None, **settings_overrides) -> gdpr.GdprContext:
-        cfg = CatalogConfig("sql", catalog_env["HAPSU_CATALOG_URI"], catalog_env["HAPSU_CATALOG_WAREHOUSE"])
-        settings = Settings(
-            **{"catalog": cfg, "namespace": NAMESPACE, "commit_retry_backoff_seconds": 0.0, **settings_overrides}
-        )
-        return gdpr.GdprContext(
-            catalog=connect(cfg),  # a fresh connection per context, like a new container
-            settings=settings,
-            store=store,
-            maintenance=fake,
-            compaction_wait_seconds=5,
-            compaction_poll_seconds=0,
-            sleep=lambda _s: None,
-            hooks=hooks or gdpr.Hooks(),
-        )
-
-    return _make
-
-
-@pytest.fixture
-def tables(catalog):
-    return seed(catalog)
 
 
 def event_ids(table) -> set[str]:
@@ -468,7 +429,7 @@ def store_files_containing(store: LocalStore, *values: str) -> dict[str, list[st
 IDENTIFIERS = (TARGET, SOLE, SHARED)
 
 
-def test_crash_between_index_and_state_write_leaves_no_state_and_heals(tables, make_ctx, store):
+def test_crash_between_index_and_state_write_leaves_no_state_and_heals(tables, make_ctx, store, clock):
     store.put(QUEUE_KEY, TARGET_QUEUE)
 
     class DiesWritingState:
@@ -495,12 +456,13 @@ def test_crash_between_index_and_state_write_leaves_no_state_and_heals(tables, m
     assert [r.request_id for r in parse_queue(store.get(QUEUE_KEY).data)] == ["req-1"]
     assert set(store_files_containing(store, *IDENTIFIERS)) == {QUEUE_KEY}
 
-    young = make_ctx()  # within the grace period it may be a plan still running: do not touch
-    with pytest.raises(gdpr.GdprError, match="being planned by another run"):
-        gdpr.plan(young, now=NOW)
+    # while the dead plan's lease is live, it may be a plan still running: another run refuses
+    with pytest.raises(LeaseHeld):
+        gdpr.plan(make_ctx(owner="wf-instance-b"), now=NOW)
+    assert json.loads(store.get("index.json").data)["open_batch"] == index["open_batch"]
 
-    healed = make_ctx()
-    healed.planning_grace_seconds = 0
+    clock.advance(gdpr.DEFAULT_LEASE_SECONDS + 60)  # the dead plan's lease expires
+    healed = make_ctx(owner="wf-instance-b")
     planned = gdpr.plan(healed, now=NOW)
     assert planned["status"] == "planned" and planned["batch_id"] != index["open_batch"]
     index = json.loads(store.get("index.json").data)

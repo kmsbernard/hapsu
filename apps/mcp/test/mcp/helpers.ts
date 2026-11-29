@@ -2,6 +2,7 @@ import { SELF } from "cloudflare:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { vi } from "vitest";
 import day0Report from "../../../../docs/day0-smoke-report.json";
+import { guardSql } from "../../src/sql/guard.ts";
 
 /** MCP_AUTH_TOKENS in vitest.config.ts: the current token and the one being rotated in. */
 export const TOKEN = "tok-current-6b1f0c9e2d7a4c58b3e91f06a2d4c7e8";
@@ -34,8 +35,9 @@ export type BasinResponder = (sql: string) => Response | undefined;
 
 /**
  * Intercepts Basin SQL REST calls made by the Worker (it shares this isolate, so a global fetch
- * spy reaches it). EXPLAIN gets the Day 0 sample plan (12 KB); queries get `respond(sql)` or an
- * empty result with fixed metrics.
+ * spy reaches it). EXPLAIN gets the Day 0 sample plan (12 KB, one scan node), repeated once per
+ * table scan the query implies so the plan accounts for every scan; queries get `respond(sql)`
+ * or an empty result with fixed metrics.
  */
 export function mockBasin(respond: BasinResponder = () => undefined) {
   const calls: BasinCall[] = [];
@@ -45,7 +47,7 @@ export function mockBasin(respond: BasinResponder = () => undefined) {
     if (!request.url.startsWith("https://api.sql.cloudflarestorage.com/")) return real(request);
     const { query } = (await request.json()) as { query: string };
     calls.push({ sql: query, authorization: request.headers.get("Authorization") });
-    if (query.startsWith("EXPLAIN FORMAT JSON ")) return Response.json(EXPLAIN_SAMPLE);
+    if (query.startsWith("EXPLAIN FORMAT JSON ")) return explainSample(query);
     return respond(query) ?? basinRows([]);
   });
   return {
@@ -54,6 +56,13 @@ export function mockBasin(respond: BasinResponder = () => undefined) {
     /** Queries actually run (EXPLAINs excluded). */
     queries: () => calls.filter((c) => !c.sql.startsWith("EXPLAIN ")).map((c) => c.sql),
   };
+}
+
+function explainSample(query: string): Response {
+  const sample = EXPLAIN_SAMPLE as { result: { rows: unknown[] } };
+  const scans = guardSql(query.slice("EXPLAIN FORMAT JSON ".length)).tableScans ?? 1;
+  const rows = Array.from({ length: Math.max(1, scans) }, () => sample.result.rows).flat();
+  return Response.json({ ...sample, result: { ...sample.result, rows } });
 }
 
 export function basinRows(rows: Record<string, unknown>[], bytesScanned = 2048): Response {

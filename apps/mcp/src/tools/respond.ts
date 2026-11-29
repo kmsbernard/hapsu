@@ -5,10 +5,11 @@
 
 import { TABLES } from "@hapsu/schema";
 import type { QueryResult } from "../sql/engine.ts";
-import { INGEST_TS_RULE, MAX_LIMIT } from "../sql/guard.ts";
+import { INGEST_TS_RULE, MAX_LIMIT, SCALAR_SUBQUERY_RULE } from "../sql/guard.ts";
 import {
   type GuardedQueryError,
   type GuardedQueryResult,
+  PRICE_PER_GB_USD,
   runGuardedQuery,
 } from "../sql/guarded.ts";
 import type {
@@ -158,15 +159,18 @@ const GUARD_HINTS: Readonly<Record<string, string>> = {
   shadowed_table: `Rename the CTE: it may not be called ${EVENTS} or ${EDGES}.`,
   duplicate_name: "Give every table in a FROM clause its own alias, and every CTE its own name.",
   missing_ingest_ts_range: `${INGEST_TS_RULE} Put the bound in the WHERE clause of every SELECT that reads ${EVENTS}, including CTEs and subqueries.`,
+  table_scalar_subquery: SCALAR_SUBQUERY_RULE,
   invalid_limit: `Use an integer literal for LIMIT (at most ${MAX_LIMIT}) and OFFSET.`,
 };
 
 /** What to change, per engine error kind. */
 const ENGINE_HINTS: Readonly<Record<string, string>> = {
   budget_rejected:
-    "The engine refused the query as too expensive before running it. Narrow the __ingest_ts range, " +
-    "or split it into shorter __ingest_ts windows and combine the results; avoid COUNT(DISTINCT) and window " +
-    "functions over long ranges (approx_distinct is cheaper).",
+    "The engine refused the query before running it; its message above says what went over budget. Measured " +
+    "triggers: COUNT(DISTINCT) over the identity-merge join, several COUNT(DISTINCT) in one SELECT, and " +
+    "unbounded window functions over long ranges. Use approx_distinct (about 1% error), add a GROUP BY, read " +
+    "fewer columns, or narrow the __ingest_ts range. Do not add up unique counts from separate time ranges: " +
+    "users active in several ranges are counted more than once.",
   invalid_sql:
     "Fix the SQL and call again. Check table and column names with get_schema. Known Basin SQL limits: MIN_BY " +
     "is not supported (use ROW_NUMBER() ... QUALIFY), and json_get_str returns NULL for numbers (use json_get_int, " +
@@ -198,10 +202,16 @@ export function queryFailure(tool: string, sql: string, err: GuardedQueryError):
         tool,
         "scan_limit_exceeded",
         err.message,
-        "Narrow the __ingest_ts range (it is the only column that prunes partitions), select only the " +
-          "columns you need (properties, traits and context are the largest), or filter on event_name.",
+        "Narrow the __ingest_ts range (it is the only column that prunes partitions) or read events fewer " +
+          "times: every CTE reference and every subquery over events is its own scan. For funnels use the " +
+          "two-scan form in get_schema (topic funnels).",
         {
-          details: { estimated_bytes: err.estimatedBytes, max_scan_bytes: err.maxScanBytes },
+          details: {
+            estimated_bytes: err.estimatedBytes,
+            max_scan_bytes: err.maxScanBytes,
+            estimated_max_usd: usd(err.estimatedBytes),
+            max_scan_usd: usd(err.maxScanBytes),
+          },
           query: { sql: err.sql, stage: "explain" },
         },
       );
@@ -212,7 +222,12 @@ export function queryFailure(tool: string, sql: string, err: GuardedQueryError):
         err.message,
         "The cost check fails closed. Simplify the query (fewer joins and subqueries, a narrower __ingest_ts " +
           "range) and call again; if a simple query still fails, report it to the operator.",
-        { query: { sql: err.sql, stage: "explain" } },
+        {
+          ...(err.expectedScans !== undefined
+            ? { details: { expected_scans: err.expectedScans, plan_scans: err.planScans ?? null } }
+            : {}),
+          query: { sql: err.sql, stage: "explain" },
+        },
       );
     default: {
       const details = {
@@ -232,4 +247,9 @@ export function queryFailure(tool: string, sql: string, err: GuardedQueryError):
       );
     }
   }
+}
+
+/** Dollars at the Basin SQL price, rounded to 0.0001. */
+function usd(bytes: number): number {
+  return Math.round((bytes / 1e9) * PRICE_PER_GB_USD * 10_000) / 10_000;
 }

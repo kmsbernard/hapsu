@@ -1,0 +1,1086 @@
+{
+  "tool": "resolve_identity",
+  "recorded_against": "PoC 1 stack (poc/1/STACK), namespace hapsu, project hapsu-poc, 100M-row events",
+  "now": "2026-11-01T00:00:00.000Z",
+  "context": {
+    "namespace": "hapsu",
+    "defaultProjectId": "hapsu-poc"
+  },
+  "cases": [
+    {
+      "name": "heavy user by account id",
+      "input": {
+        "id": "usr_818495"
+      },
+      "calls": [
+        {
+          "kind": "explain",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'usr_818495' OR to_id = 'usr_818495' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "estimatedBytes": 117179167,
+              "scans": 5,
+              "plan": null,
+              "elapsedMs": 0
+            }
+          }
+        },
+        {
+          "kind": "query",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'usr_818495' OR to_id = 'usr_818495' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "columns": [
+                {
+                  "name": "project_id",
+                  "type": "string"
+                },
+                {
+                  "name": "person_id",
+                  "type": "string"
+                },
+                {
+                  "name": "distinct_id",
+                  "type": "string"
+                },
+                {
+                  "name": "role",
+                  "type": "string"
+                },
+                {
+                  "name": "linked_at",
+                  "type": "timestamp"
+                }
+              ],
+              "rows": [
+                ["hapsu-poc", "usr_818495", "usr_818495", "account", null],
+                [
+                  "hapsu-poc",
+                  "usr_818495",
+                  "e58b3de9-d24b-40c4-bd6f-44e36cb1895c",
+                  "anonymous",
+                  "2026-08-11T21:22:27.935845000Z"
+                ]
+              ],
+              "metrics": {
+                "bytesScanned": 115186345,
+                "filesScanned": 201,
+                "storageRequests": 378,
+                "cacheHits": 377
+              },
+              "elapsedMs": 0
+            }
+          }
+        }
+      ],
+      "response": {
+        "ok": true,
+        "tool": "resolve_identity",
+        "format": "rows",
+        "columns": ["project_id", "person_id", "distinct_id", "role", "linked_at"],
+        "rows": [
+          ["hapsu-poc", "usr_818495", "usr_818495", "account", null],
+          [
+            "hapsu-poc",
+            "usr_818495",
+            "e58b3de9-d24b-40c4-bd6f-44e36cb1895c",
+            "anonymous",
+            "2026-08-11T21:22:27.935845000Z"
+          ]
+        ],
+        "row_count": 2,
+        "truncated": false,
+        "data": {
+          "input_id": "usr_818495",
+          "person_ids": ["usr_818495"],
+          "distinct_ids": ["usr_818495", "e58b3de9-d24b-40c4-bd6f-44e36cb1895c"],
+          "timeline_sql": "SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\n  AND project_id = 'hapsu-poc'\n  AND distinct_id IN ('usr_818495', 'e58b3de9-d24b-40c4-bd6f-44e36cb1895c')\nORDER BY occurred_at\nLIMIT 500"
+        },
+        "warnings": [],
+        "query": {
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'usr_818495' OR to_id = 'usr_818495' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "elapsed_ms": 0,
+          "bytes_scanned": 115186345,
+          "files_scanned": 201,
+          "estimated_bytes": 117179167
+        }
+      },
+      "ground_truth": [
+        {
+          "source": "local_truth.json timelines.7d[0].distinct_ids",
+          "kind": "exact",
+          "expected": ["e58b3de9-d24b-40c4-bd6f-44e36cb1895c", "usr_818495"],
+          "actual": ["e58b3de9-d24b-40c4-bd6f-44e36cb1895c", "usr_818495"],
+          "match": true
+        }
+      ],
+      "legacy_resolve_identity": {
+        "same_rows": true,
+        "legacy_bytes_scanned": 326186177,
+        "legacy_files_scanned": 1416,
+        "bytes_scanned": 115186345
+      }
+    },
+    {
+      "name": "account with two anonymous ids, by anonymous id",
+      "input": {
+        "id": "d385da16-8c48-4c43-aa29-f8befa137300"
+      },
+      "calls": [
+        {
+          "kind": "explain",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'd385da16-8c48-4c43-aa29-f8befa137300' OR to_id = 'd385da16-8c48-4c43-aa29-f8befa137300' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "estimatedBytes": 117179167,
+              "scans": 5,
+              "plan": null,
+              "elapsedMs": 0
+            }
+          }
+        },
+        {
+          "kind": "query",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'd385da16-8c48-4c43-aa29-f8befa137300' OR to_id = 'd385da16-8c48-4c43-aa29-f8befa137300' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "columns": [
+                {
+                  "name": "project_id",
+                  "type": "string"
+                },
+                {
+                  "name": "person_id",
+                  "type": "string"
+                },
+                {
+                  "name": "distinct_id",
+                  "type": "string"
+                },
+                {
+                  "name": "role",
+                  "type": "string"
+                },
+                {
+                  "name": "linked_at",
+                  "type": "timestamp"
+                }
+              ],
+              "rows": [
+                ["hapsu-poc", "usr_215677", "usr_215677", "account", null],
+                [
+                  "hapsu-poc",
+                  "usr_215677",
+                  "d385da16-8c48-4c43-aa29-f8befa137300",
+                  "anonymous",
+                  "2026-10-14T06:08:16.462820000Z"
+                ],
+                [
+                  "hapsu-poc",
+                  "usr_215677",
+                  "e565da0a-af7a-41fc-ac4e-661ec9302177",
+                  "anonymous",
+                  "2026-10-14T18:22:46.418221000Z"
+                ]
+              ],
+              "metrics": {
+                "bytesScanned": 115186345,
+                "filesScanned": 201,
+                "storageRequests": 378,
+                "cacheHits": 377
+              },
+              "elapsedMs": 0
+            }
+          }
+        }
+      ],
+      "response": {
+        "ok": true,
+        "tool": "resolve_identity",
+        "format": "rows",
+        "columns": ["project_id", "person_id", "distinct_id", "role", "linked_at"],
+        "rows": [
+          ["hapsu-poc", "usr_215677", "usr_215677", "account", null],
+          [
+            "hapsu-poc",
+            "usr_215677",
+            "d385da16-8c48-4c43-aa29-f8befa137300",
+            "anonymous",
+            "2026-10-14T06:08:16.462820000Z"
+          ],
+          [
+            "hapsu-poc",
+            "usr_215677",
+            "e565da0a-af7a-41fc-ac4e-661ec9302177",
+            "anonymous",
+            "2026-10-14T18:22:46.418221000Z"
+          ]
+        ],
+        "row_count": 3,
+        "truncated": false,
+        "data": {
+          "input_id": "d385da16-8c48-4c43-aa29-f8befa137300",
+          "person_ids": ["usr_215677"],
+          "distinct_ids": [
+            "usr_215677",
+            "d385da16-8c48-4c43-aa29-f8befa137300",
+            "e565da0a-af7a-41fc-ac4e-661ec9302177"
+          ],
+          "timeline_sql": "SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\n  AND project_id = 'hapsu-poc'\n  AND distinct_id IN ('usr_215677', 'd385da16-8c48-4c43-aa29-f8befa137300', 'e565da0a-af7a-41fc-ac4e-661ec9302177')\nORDER BY occurred_at\nLIMIT 500"
+        },
+        "warnings": [],
+        "query": {
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'd385da16-8c48-4c43-aa29-f8befa137300' OR to_id = 'd385da16-8c48-4c43-aa29-f8befa137300' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "elapsed_ms": 0,
+          "bytes_scanned": 115186345,
+          "files_scanned": 201,
+          "estimated_bytes": 117179167
+        }
+      },
+      "ground_truth": [
+        {
+          "source": "local_truth.json timelines.7d (3 linked ids)",
+          "kind": "exact",
+          "expected": [
+            "d385da16-8c48-4c43-aa29-f8befa137300",
+            "e565da0a-af7a-41fc-ac4e-661ec9302177",
+            "usr_215677"
+          ],
+          "actual": [
+            "d385da16-8c48-4c43-aa29-f8befa137300",
+            "e565da0a-af7a-41fc-ac4e-661ec9302177",
+            "usr_215677"
+          ],
+          "match": true
+        }
+      ],
+      "legacy_resolve_identity": {
+        "same_rows": true,
+        "legacy_bytes_scanned": 362647757,
+        "legacy_files_scanned": 1552,
+        "bytes_scanned": 115186345
+      }
+    },
+    {
+      "name": "unlinked distinct_id",
+      "input": {
+        "id": "03dc9c60-4ebd-4aaa-a357-9aa2be9ab898"
+      },
+      "calls": [
+        {
+          "kind": "explain",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = '03dc9c60-4ebd-4aaa-a357-9aa2be9ab898' OR to_id = '03dc9c60-4ebd-4aaa-a357-9aa2be9ab898' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "estimatedBytes": 117179167,
+              "scans": 5,
+              "plan": null,
+              "elapsedMs": 0
+            }
+          }
+        },
+        {
+          "kind": "query",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = '03dc9c60-4ebd-4aaa-a357-9aa2be9ab898' OR to_id = '03dc9c60-4ebd-4aaa-a357-9aa2be9ab898' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "columns": [
+                {
+                  "name": "project_id",
+                  "type": "string"
+                },
+                {
+                  "name": "person_id",
+                  "type": "string"
+                },
+                {
+                  "name": "distinct_id",
+                  "type": "string"
+                },
+                {
+                  "name": "role",
+                  "type": "string"
+                },
+                {
+                  "name": "linked_at",
+                  "type": "timestamp"
+                }
+              ],
+              "rows": [],
+              "metrics": {
+                "bytesScanned": 115186345,
+                "filesScanned": 201,
+                "storageRequests": 378,
+                "cacheHits": 377
+              },
+              "elapsedMs": 0
+            }
+          }
+        }
+      ],
+      "response": {
+        "ok": true,
+        "tool": "resolve_identity",
+        "format": "rows",
+        "columns": ["project_id", "person_id", "distinct_id", "role", "linked_at"],
+        "rows": [],
+        "row_count": 0,
+        "truncated": false,
+        "data": {
+          "input_id": "03dc9c60-4ebd-4aaa-a357-9aa2be9ab898",
+          "person_ids": [],
+          "distinct_ids": ["03dc9c60-4ebd-4aaa-a357-9aa2be9ab898"],
+          "timeline_sql": "SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\n  AND project_id = 'hapsu-poc'\n  AND distinct_id IN ('03dc9c60-4ebd-4aaa-a357-9aa2be9ab898')\nORDER BY occurred_at\nLIMIT 500"
+        },
+        "warnings": [],
+        "notes": [
+          "No identify or observed edge links this ID (or its links were dropped by cycle protection). Use it directly as distinct_id."
+        ],
+        "query": {
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = '03dc9c60-4ebd-4aaa-a357-9aa2be9ab898' OR to_id = '03dc9c60-4ebd-4aaa-a357-9aa2be9ab898' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "elapsed_ms": 0,
+          "bytes_scanned": 115186345,
+          "files_scanned": 201,
+          "estimated_bytes": 117179167
+        }
+      },
+      "ground_truth": [
+        {
+          "source": "local_truth.json timelines.7d random_unlinked",
+          "kind": "exact",
+          "expected": ["03dc9c60-4ebd-4aaa-a357-9aa2be9ab898"],
+          "actual": ["03dc9c60-4ebd-4aaa-a357-9aa2be9ab898"],
+          "match": true
+        }
+      ],
+      "legacy_resolve_identity": {
+        "same_rows": true,
+        "legacy_bytes_scanned": 362392333,
+        "legacy_files_scanned": 1552,
+        "bytes_scanned": 115186345
+      }
+    },
+    {
+      "name": "shared device, same received_at tie",
+      "input": {
+        "id": "ca8d573a-2d5f-458f-a35d-454a705a0838"
+      },
+      "calls": [
+        {
+          "kind": "explain",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'ca8d573a-2d5f-458f-a35d-454a705a0838' OR to_id = 'ca8d573a-2d5f-458f-a35d-454a705a0838' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "estimatedBytes": 117179167,
+              "scans": 5,
+              "plan": null,
+              "elapsedMs": 0
+            }
+          }
+        },
+        {
+          "kind": "query",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'ca8d573a-2d5f-458f-a35d-454a705a0838' OR to_id = 'ca8d573a-2d5f-458f-a35d-454a705a0838' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "columns": [
+                {
+                  "name": "project_id",
+                  "type": "string"
+                },
+                {
+                  "name": "person_id",
+                  "type": "string"
+                },
+                {
+                  "name": "distinct_id",
+                  "type": "string"
+                },
+                {
+                  "name": "role",
+                  "type": "string"
+                },
+                {
+                  "name": "linked_at",
+                  "type": "timestamp"
+                }
+              ],
+              "rows": [
+                ["hapsu-poc", "usr_2157", "usr_2157", "account", null],
+                [
+                  "hapsu-poc",
+                  "usr_2157",
+                  "ca8d573a-2d5f-458f-a35d-454a705a0838",
+                  "anonymous",
+                  "2026-05-23T08:57:44.290268000Z"
+                ]
+              ],
+              "metrics": {
+                "bytesScanned": 115186345,
+                "filesScanned": 201,
+                "storageRequests": 378,
+                "cacheHits": 371
+              },
+              "elapsedMs": 0
+            }
+          }
+        }
+      ],
+      "response": {
+        "ok": true,
+        "tool": "resolve_identity",
+        "format": "rows",
+        "columns": ["project_id", "person_id", "distinct_id", "role", "linked_at"],
+        "rows": [
+          ["hapsu-poc", "usr_2157", "usr_2157", "account", null],
+          [
+            "hapsu-poc",
+            "usr_2157",
+            "ca8d573a-2d5f-458f-a35d-454a705a0838",
+            "anonymous",
+            "2026-05-23T08:57:44.290268000Z"
+          ]
+        ],
+        "row_count": 2,
+        "truncated": false,
+        "data": {
+          "input_id": "ca8d573a-2d5f-458f-a35d-454a705a0838",
+          "person_ids": ["usr_2157"],
+          "distinct_ids": ["usr_2157", "ca8d573a-2d5f-458f-a35d-454a705a0838"],
+          "timeline_sql": "SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\n  AND project_id = 'hapsu-poc'\n  AND distinct_id IN ('usr_2157', 'ca8d573a-2d5f-458f-a35d-454a705a0838')\nORDER BY occurred_at\nLIMIT 500"
+        },
+        "warnings": [],
+        "query": {
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'ca8d573a-2d5f-458f-a35d-454a705a0838' OR to_id = 'ca8d573a-2d5f-458f-a35d-454a705a0838' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "elapsed_ms": 0,
+          "bytes_scanned": 115186345,
+          "files_scanned": 201,
+          "estimated_bytes": 117179167
+        }
+      },
+      "ground_truth": [
+        {
+          "source": "ground_truth.json hard_cases.shared_devices (tie)",
+          "kind": "exact",
+          "expected": {
+            "person": "usr_2157",
+            "includes": "ca8d573a-2d5f-458f-a35d-454a705a0838",
+            "excludes": "usr_422172"
+          },
+          "actual": {
+            "person": "usr_2157",
+            "distinct_ids": ["usr_2157", "ca8d573a-2d5f-458f-a35d-454a705a0838"]
+          },
+          "match": true
+        }
+      ],
+      "legacy_resolve_identity": {
+        "same_rows": true,
+        "legacy_bytes_scanned": 363001025,
+        "legacy_files_scanned": 1552,
+        "bytes_scanned": 115186345
+      }
+    },
+    {
+      "name": "shared device, first link wins",
+      "input": {
+        "id": "272f619b-51ab-4ba9-a2e1-2efafdcbd04e"
+      },
+      "calls": [
+        {
+          "kind": "explain",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = '272f619b-51ab-4ba9-a2e1-2efafdcbd04e' OR to_id = '272f619b-51ab-4ba9-a2e1-2efafdcbd04e' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "estimatedBytes": 117179167,
+              "scans": 5,
+              "plan": null,
+              "elapsedMs": 0
+            }
+          }
+        },
+        {
+          "kind": "query",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = '272f619b-51ab-4ba9-a2e1-2efafdcbd04e' OR to_id = '272f619b-51ab-4ba9-a2e1-2efafdcbd04e' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "columns": [
+                {
+                  "name": "project_id",
+                  "type": "string"
+                },
+                {
+                  "name": "person_id",
+                  "type": "string"
+                },
+                {
+                  "name": "distinct_id",
+                  "type": "string"
+                },
+                {
+                  "name": "role",
+                  "type": "string"
+                },
+                {
+                  "name": "linked_at",
+                  "type": "timestamp"
+                }
+              ],
+              "rows": [
+                ["hapsu-poc", "usr_563", "usr_563", "account", null],
+                [
+                  "hapsu-poc",
+                  "usr_563",
+                  "272f619b-51ab-4ba9-a2e1-2efafdcbd04e",
+                  "anonymous",
+                  "2026-09-01T02:16:45.167009000Z"
+                ]
+              ],
+              "metrics": {
+                "bytesScanned": 115186345,
+                "filesScanned": 201,
+                "storageRequests": 378,
+                "cacheHits": 377
+              },
+              "elapsedMs": 0
+            }
+          }
+        }
+      ],
+      "response": {
+        "ok": true,
+        "tool": "resolve_identity",
+        "format": "rows",
+        "columns": ["project_id", "person_id", "distinct_id", "role", "linked_at"],
+        "rows": [
+          ["hapsu-poc", "usr_563", "usr_563", "account", null],
+          [
+            "hapsu-poc",
+            "usr_563",
+            "272f619b-51ab-4ba9-a2e1-2efafdcbd04e",
+            "anonymous",
+            "2026-09-01T02:16:45.167009000Z"
+          ]
+        ],
+        "row_count": 2,
+        "truncated": false,
+        "data": {
+          "input_id": "272f619b-51ab-4ba9-a2e1-2efafdcbd04e",
+          "person_ids": ["usr_563"],
+          "distinct_ids": ["usr_563", "272f619b-51ab-4ba9-a2e1-2efafdcbd04e"],
+          "timeline_sql": "SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\n  AND project_id = 'hapsu-poc'\n  AND distinct_id IN ('usr_563', '272f619b-51ab-4ba9-a2e1-2efafdcbd04e')\nORDER BY occurred_at\nLIMIT 500"
+        },
+        "warnings": [],
+        "query": {
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = '272f619b-51ab-4ba9-a2e1-2efafdcbd04e' OR to_id = '272f619b-51ab-4ba9-a2e1-2efafdcbd04e' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "elapsed_ms": 0,
+          "bytes_scanned": 115186345,
+          "files_scanned": 201,
+          "estimated_bytes": 117179167
+        }
+      },
+      "ground_truth": [
+        {
+          "source": "ground_truth.json hard_cases.shared_devices",
+          "kind": "exact",
+          "expected": {
+            "person": "usr_563",
+            "includes": "272f619b-51ab-4ba9-a2e1-2efafdcbd04e",
+            "excludes": "usr_331923"
+          },
+          "actual": {
+            "person": "usr_563",
+            "distinct_ids": ["usr_563", "272f619b-51ab-4ba9-a2e1-2efafdcbd04e"]
+          },
+          "match": true
+        }
+      ],
+      "legacy_resolve_identity": {
+        "same_rows": true,
+        "legacy_bytes_scanned": 363214641,
+        "legacy_files_scanned": 1552,
+        "bytes_scanned": 115186345
+      }
+    },
+    {
+      "name": "user-to-user cycle, side a",
+      "input": {
+        "id": "usr_459"
+      },
+      "calls": [
+        {
+          "kind": "explain",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'usr_459' OR to_id = 'usr_459' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "estimatedBytes": 117179167,
+              "scans": 5,
+              "plan": null,
+              "elapsedMs": 0
+            }
+          }
+        },
+        {
+          "kind": "query",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'usr_459' OR to_id = 'usr_459' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "columns": [
+                {
+                  "name": "project_id",
+                  "type": "string"
+                },
+                {
+                  "name": "person_id",
+                  "type": "string"
+                },
+                {
+                  "name": "distinct_id",
+                  "type": "string"
+                },
+                {
+                  "name": "role",
+                  "type": "string"
+                },
+                {
+                  "name": "linked_at",
+                  "type": "timestamp"
+                }
+              ],
+              "rows": [
+                ["hapsu-poc", "usr_459", "usr_459", "account", null],
+                [
+                  "hapsu-poc",
+                  "usr_459",
+                  "f19bb5a0-4d93-4560-af22-d64d25dee47c",
+                  "anonymous",
+                  "2026-05-03T01:59:41.242369000Z"
+                ]
+              ],
+              "metrics": {
+                "bytesScanned": 115186345,
+                "filesScanned": 201,
+                "storageRequests": 378,
+                "cacheHits": 377
+              },
+              "elapsedMs": 0
+            }
+          }
+        }
+      ],
+      "response": {
+        "ok": true,
+        "tool": "resolve_identity",
+        "format": "rows",
+        "columns": ["project_id", "person_id", "distinct_id", "role", "linked_at"],
+        "rows": [
+          ["hapsu-poc", "usr_459", "usr_459", "account", null],
+          [
+            "hapsu-poc",
+            "usr_459",
+            "f19bb5a0-4d93-4560-af22-d64d25dee47c",
+            "anonymous",
+            "2026-05-03T01:59:41.242369000Z"
+          ]
+        ],
+        "row_count": 2,
+        "truncated": false,
+        "data": {
+          "input_id": "usr_459",
+          "person_ids": ["usr_459"],
+          "distinct_ids": ["usr_459", "f19bb5a0-4d93-4560-af22-d64d25dee47c"],
+          "timeline_sql": "SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\n  AND project_id = 'hapsu-poc'\n  AND distinct_id IN ('usr_459', 'f19bb5a0-4d93-4560-af22-d64d25dee47c')\nORDER BY occurred_at\nLIMIT 500"
+        },
+        "warnings": [],
+        "query": {
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'usr_459' OR to_id = 'usr_459' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "elapsed_ms": 0,
+          "bytes_scanned": 115186345,
+          "files_scanned": 201,
+          "estimated_bytes": 117179167
+        }
+      },
+      "ground_truth": [
+        {
+          "source": "ground_truth.json hard_cases.cycles[0]",
+          "kind": "exact",
+          "expected": {
+            "person": "usr_459",
+            "includes": "usr_459",
+            "excludes": "usr_684341"
+          },
+          "actual": {
+            "person": "usr_459",
+            "distinct_ids": ["usr_459", "f19bb5a0-4d93-4560-af22-d64d25dee47c"]
+          },
+          "match": true
+        }
+      ],
+      "legacy_resolve_identity": {
+        "same_rows": true,
+        "legacy_bytes_scanned": 393178129,
+        "legacy_files_scanned": 1882,
+        "bytes_scanned": 115186345
+      }
+    },
+    {
+      "name": "user-to-user cycle, side b",
+      "input": {
+        "id": "usr_684341"
+      },
+      "calls": [
+        {
+          "kind": "explain",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'usr_684341' OR to_id = 'usr_684341' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "estimatedBytes": 117179167,
+              "scans": 5,
+              "plan": null,
+              "elapsedMs": 0
+            }
+          }
+        },
+        {
+          "kind": "query",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'usr_684341' OR to_id = 'usr_684341' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "columns": [
+                {
+                  "name": "project_id",
+                  "type": "string"
+                },
+                {
+                  "name": "person_id",
+                  "type": "string"
+                },
+                {
+                  "name": "distinct_id",
+                  "type": "string"
+                },
+                {
+                  "name": "role",
+                  "type": "string"
+                },
+                {
+                  "name": "linked_at",
+                  "type": "timestamp"
+                }
+              ],
+              "rows": [
+                ["hapsu-poc", "usr_684341", "usr_684341", "account", null],
+                [
+                  "hapsu-poc",
+                  "usr_684341",
+                  "bc215090-009b-47cb-9a55-4b596cd2f57b",
+                  "anonymous",
+                  "2026-05-02T17:10:09.894167000Z"
+                ]
+              ],
+              "metrics": {
+                "bytesScanned": 115186345,
+                "filesScanned": 201,
+                "storageRequests": 378,
+                "cacheHits": 377
+              },
+              "elapsedMs": 0
+            }
+          }
+        }
+      ],
+      "response": {
+        "ok": true,
+        "tool": "resolve_identity",
+        "format": "rows",
+        "columns": ["project_id", "person_id", "distinct_id", "role", "linked_at"],
+        "rows": [
+          ["hapsu-poc", "usr_684341", "usr_684341", "account", null],
+          [
+            "hapsu-poc",
+            "usr_684341",
+            "bc215090-009b-47cb-9a55-4b596cd2f57b",
+            "anonymous",
+            "2026-05-02T17:10:09.894167000Z"
+          ]
+        ],
+        "row_count": 2,
+        "truncated": false,
+        "data": {
+          "input_id": "usr_684341",
+          "person_ids": ["usr_684341"],
+          "distinct_ids": ["usr_684341", "bc215090-009b-47cb-9a55-4b596cd2f57b"],
+          "timeline_sql": "SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\n  AND project_id = 'hapsu-poc'\n  AND distinct_id IN ('usr_684341', 'bc215090-009b-47cb-9a55-4b596cd2f57b')\nORDER BY occurred_at\nLIMIT 500"
+        },
+        "warnings": [],
+        "query": {
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'usr_684341' OR to_id = 'usr_684341' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "elapsed_ms": 0,
+          "bytes_scanned": 115186345,
+          "files_scanned": 201,
+          "estimated_bytes": 117179167
+        }
+      },
+      "ground_truth": [
+        {
+          "source": "ground_truth.json hard_cases.cycles[0]",
+          "kind": "exact",
+          "expected": {
+            "person": "usr_684341",
+            "includes": "usr_684341",
+            "excludes": "usr_459"
+          },
+          "actual": {
+            "person": "usr_684341",
+            "distinct_ids": ["usr_684341", "bc215090-009b-47cb-9a55-4b596cd2f57b"]
+          },
+          "match": true
+        }
+      ],
+      "legacy_resolve_identity": {
+        "same_rows": true,
+        "legacy_bytes_scanned": 382590633,
+        "legacy_files_scanned": 1842,
+        "bytes_scanned": 115186345
+      }
+    },
+    {
+      "name": "alias decoy",
+      "input": {
+        "id": "8544f277-95c1-458b-b542-ecb09156ef96"
+      },
+      "calls": [
+        {
+          "kind": "explain",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = '8544f277-95c1-458b-b542-ecb09156ef96' OR to_id = '8544f277-95c1-458b-b542-ecb09156ef96' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "estimatedBytes": 117179167,
+              "scans": 5,
+              "plan": null,
+              "elapsedMs": 0
+            }
+          }
+        },
+        {
+          "kind": "query",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = '8544f277-95c1-458b-b542-ecb09156ef96' OR to_id = '8544f277-95c1-458b-b542-ecb09156ef96' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "columns": [
+                {
+                  "name": "project_id",
+                  "type": "string"
+                },
+                {
+                  "name": "person_id",
+                  "type": "string"
+                },
+                {
+                  "name": "distinct_id",
+                  "type": "string"
+                },
+                {
+                  "name": "role",
+                  "type": "string"
+                },
+                {
+                  "name": "linked_at",
+                  "type": "timestamp"
+                }
+              ],
+              "rows": [
+                ["hapsu-poc", "usr_1441", "usr_1441", "account", null],
+                [
+                  "hapsu-poc",
+                  "usr_1441",
+                  "8544f277-95c1-458b-b542-ecb09156ef96",
+                  "anonymous",
+                  "2026-09-24T22:01:40.824854000Z"
+                ]
+              ],
+              "metrics": {
+                "bytesScanned": 115186345,
+                "filesScanned": 201,
+                "storageRequests": 378,
+                "cacheHits": 377
+              },
+              "elapsedMs": 0
+            }
+          }
+        }
+      ],
+      "response": {
+        "ok": true,
+        "tool": "resolve_identity",
+        "format": "rows",
+        "columns": ["project_id", "person_id", "distinct_id", "role", "linked_at"],
+        "rows": [
+          ["hapsu-poc", "usr_1441", "usr_1441", "account", null],
+          [
+            "hapsu-poc",
+            "usr_1441",
+            "8544f277-95c1-458b-b542-ecb09156ef96",
+            "anonymous",
+            "2026-09-24T22:01:40.824854000Z"
+          ]
+        ],
+        "row_count": 2,
+        "truncated": false,
+        "data": {
+          "input_id": "8544f277-95c1-458b-b542-ecb09156ef96",
+          "person_ids": ["usr_1441"],
+          "distinct_ids": ["usr_1441", "8544f277-95c1-458b-b542-ecb09156ef96"],
+          "timeline_sql": "SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\n  AND project_id = 'hapsu-poc'\n  AND distinct_id IN ('usr_1441', '8544f277-95c1-458b-b542-ecb09156ef96')\nORDER BY occurred_at\nLIMIT 500"
+        },
+        "warnings": [],
+        "query": {
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = '8544f277-95c1-458b-b542-ecb09156ef96' OR to_id = '8544f277-95c1-458b-b542-ecb09156ef96' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "elapsed_ms": 0,
+          "bytes_scanned": 115186345,
+          "files_scanned": 201,
+          "estimated_bytes": 117179167
+        }
+      },
+      "ground_truth": [
+        {
+          "source": "ground_truth.json hard_cases.alias_edges[0]",
+          "kind": "exact",
+          "expected": {
+            "person": "usr_1441",
+            "includes": "8544f277-95c1-458b-b542-ecb09156ef96",
+            "excludes": "legacy_216"
+          },
+          "actual": {
+            "person": "usr_1441",
+            "distinct_ids": ["usr_1441", "8544f277-95c1-458b-b542-ecb09156ef96"]
+          },
+          "match": true
+        }
+      ],
+      "legacy_resolve_identity": {
+        "same_rows": true,
+        "legacy_bytes_scanned": 363574079,
+        "legacy_files_scanned": 1552,
+        "bytes_scanned": 115186345
+      }
+    },
+    {
+      "name": "unknown id",
+      "input": {
+        "id": "no-such-id-0000"
+      },
+      "calls": [
+        {
+          "kind": "explain",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'no-such-id-0000' OR to_id = 'no-such-id-0000' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "estimatedBytes": 117179167,
+              "scans": 5,
+              "plan": null,
+              "elapsedMs": 0
+            }
+          }
+        },
+        {
+          "kind": "query",
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'no-such-id-0000' OR to_id = 'no-such-id-0000' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "result": {
+            "ok": true,
+            "value": {
+              "columns": [
+                {
+                  "name": "project_id",
+                  "type": "string"
+                },
+                {
+                  "name": "person_id",
+                  "type": "string"
+                },
+                {
+                  "name": "distinct_id",
+                  "type": "string"
+                },
+                {
+                  "name": "role",
+                  "type": "string"
+                },
+                {
+                  "name": "linked_at",
+                  "type": "timestamp"
+                }
+              ],
+              "rows": [],
+              "metrics": {
+                "bytesScanned": 115186345,
+                "filesScanned": 201,
+                "storageRequests": 378,
+                "cacheHits": 377
+              },
+              "elapsedMs": 0
+            }
+          }
+        }
+      ],
+      "response": {
+        "ok": true,
+        "tool": "resolve_identity",
+        "format": "rows",
+        "columns": ["project_id", "person_id", "distinct_id", "role", "linked_at"],
+        "rows": [],
+        "row_count": 0,
+        "truncated": false,
+        "data": {
+          "input_id": "no-such-id-0000",
+          "person_ids": [],
+          "distinct_ids": ["no-such-id-0000"],
+          "timeline_sql": "SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\n  AND project_id = 'hapsu-poc'\n  AND distinct_id IN ('no-such-id-0000')\nORDER BY occurred_at\nLIMIT 500"
+        },
+        "warnings": [],
+        "notes": [
+          "No identify or observed edge links this ID (or its links were dropped by cycle protection). Use it directly as distinct_id."
+        ],
+        "query": {
+          "sql": "WITH side AS (\n  SELECT 1 AS n\n  UNION ALL\n  SELECT 2 AS n\n),\nkeyed AS (\n  SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,\n         CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node\n  FROM hapsu.identity_edges e\n  CROSS JOIN side s\n  WHERE e.project_id = 'hapsu-poc'\n),\nfirst_edge AS (\n  SELECT project_id, from_id, to_id, received_at,\n         MAX(CASE WHEN from_id = 'no-such-id-0000' OR to_id = 'no-such-id-0000' THEN 1 ELSE 0 END)\n           OVER (PARTITION BY project_id, to_id) AS hit\n  FROM (\n    SELECT project_id, from_id, to_id, received_at, side, edge_type,\n           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,\n           ROW_NUMBER() OVER (\n             PARTITION BY project_id, node\n             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,\n                      received_at, to_id\n           ) AS rn\n    FROM keyed\n  ) ranked\n  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1\n)\nSELECT DISTINCT fe.project_id, fe.to_id AS person_id,\n       CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,\n       CASE WHEN s.n = 1 THEN 'account' ELSE 'anonymous' END AS role,\n       CASE WHEN s.n = 1 THEN CAST(NULL AS TIMESTAMP) ELSE fe.received_at END AS linked_at\nFROM first_edge fe\nCROSS JOIN side s\nWHERE fe.hit = 1\nORDER BY 1, 2, 4, 5, 3\nLIMIT 1001",
+          "elapsed_ms": 0,
+          "bytes_scanned": 115186345,
+          "files_scanned": 201,
+          "estimated_bytes": 117179167
+        }
+      },
+      "ground_truth": [
+        {
+          "source": "not in identity_edges",
+          "kind": "exact",
+          "expected": ["no-such-id-0000"],
+          "actual": ["no-such-id-0000"],
+          "match": true
+        }
+      ],
+      "legacy_resolve_identity": {
+        "same_rows": true,
+        "legacy_bytes_scanned": 308370989,
+        "legacy_files_scanned": 1514,
+        "bytes_scanned": 115186345
+      }
+    }
+  ]
+}

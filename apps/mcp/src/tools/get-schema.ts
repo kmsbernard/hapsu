@@ -51,6 +51,24 @@ export function schemaGuide(namespace: string): GuideTopic[] {
   const ed = qualifiedTable(namespace, EDGES_TABLE);
   const last7 = `${INGEST_TS} >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'`;
   const last30 = `${INGEST_TS} >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '30 days'`;
+  const firstEdge = `first_edge AS (
+  SELECT project_id, from_id, to_id
+  FROM (
+    SELECT e1.project_id, e1.from_id, e1.to_id,
+           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, e1.to_id) AS rn
+    FROM ${ed} e1
+    WHERE e1.edge_type IN ('identify', 'observed')
+      AND NOT EXISTS (
+        SELECT 1 FROM ${ed} e2
+        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+      )
+  ) ranked
+  WHERE rn = 1
+)`;
+  const merged = (indent: string) =>
+    `FROM ${ev} e\n${indent}LEFT JOIN first_edge fe\n${indent}  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id`;
+  const e30 = (indent: string) =>
+    `e.${INGEST_TS} >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n${indent}  AND e.occurred_at >= now() - INTERVAL '30 days'`;
 
   return [
     {
@@ -153,20 +171,7 @@ FROM (
         "a shared device, to_id may hold a placeholder 'hapsu:erased:<random>': an erased user, not a person; " +
         "never count or report such rows as accounts (exclude to_id LIKE 'hapsu:erased:%').",
       sql: [
-        `WITH first_edge AS (
-  SELECT project_id, from_id, to_id
-  FROM (
-    SELECT e1.project_id, e1.from_id, e1.to_id,
-           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, e1.to_id) AS rn
-    FROM ${ed} e1
-    WHERE e1.edge_type IN ('identify', 'observed')
-      AND NOT EXISTS (
-        SELECT 1 FROM ${ed} e2
-        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
-      )
-  ) ranked
-  WHERE rn = 1
-)
+        `WITH ${firstEdge}
 SELECT COALESCE(fe.to_id, e.distinct_id) AS person_id,
        COUNT(DISTINCT e.event_id) AS events
 FROM ${ev} e
@@ -176,6 +181,96 @@ WHERE e.${INGEST_TS} >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
   AND e.occurred_at >= now() - INTERVAL '7 days'
 GROUP BY 1
 ORDER BY events DESC`,
+      ],
+    },
+    {
+      topic: "query_cost",
+      text:
+        "Cost is bytes scanned ($0.0025 per GB). Basin SQL inlines CTEs: a CTE is scanned again every time it is " +
+        "referenced, and every subquery over a table is its own scan. Measured (PoC 1, six-month three-step funnel): " +
+        "a CTE over events referenced three times read 24.2 GB at 100M rows and 142.5 GB ($0.36) at 600M rows; the " +
+        "same answer in two scans read 8.1 GB and 47.5 GB ($0.12). Reference a large-range CTE once; compute " +
+        "several steps from one scan with CASE inside aggregates (topic funnels). A scalar subquery that reads a " +
+        "table (SELECT (SELECT COUNT(*) FROM ...)) is refused: Basin runs it while planning, so its cost cannot be " +
+        "checked; put it in FROM and CROSS JOIN the one-row results. Before running, the server takes EXPLAIN's " +
+        "estimate, which is the full size of the files left after " +
+        `${INGEST_TS} pruning, once per scan, whatever columns you read: an upper bound, typically 2 to 10 times ` +
+        "the real scan. Queries whose bound exceeds the server's limit are refused; narrowing the " +
+        `${INGEST_TS} range or scanning fewer times lowers it, selecting fewer columns lowers only the real cost. ` +
+        "Every response reports query.estimated_bytes and the measured query.bytes_scanned.",
+      sql: [
+        `SELECT c1.n AS viewed, c2.n AS purchased
+FROM (
+  SELECT approx_distinct(distinct_id) AS n
+  FROM ${ev}
+  WHERE ${last30.replaceAll("\n", "\n  ")}
+    AND event_name = 'product_viewed'
+) c1
+CROSS JOIN (
+  SELECT approx_distinct(distinct_id) AS n
+  FROM ${ev}
+  WHERE ${last30.replaceAll("\n", "\n  ")}
+    AND event_name = 'order_completed'
+) c2`,
+      ],
+    },
+    {
+      topic: "funnels",
+      text:
+        "Ordered funnel (step 1, then step 2 at or after it, then step 3 at or after step 2) in two scans of events, " +
+        "with no window functions and no DISTINCT, the form PoC 1 verified exact against ground truth: one scan for " +
+        "step 1 (the only one reading properties) gives each person's first step-1 time t1; one narrow scan for " +
+        "steps 2 and 3 together gives t2 = the first step-2 time at or after t1 and the latest step-3 time; a " +
+        "person reached step 3 when that latest time is at or after t2. Six months at 600M rows: 47.5 GB, $0.12, " +
+        "6 s. The first_edge CTE is referenced twice but reads only the small identity_edges table. For a " +
+        "distinct_id funnel without merging, drop first_edge and use e.distinct_id. Do not run the funnel per month " +
+        "and add the months up (see topic unique_counts).",
+      sql: [
+        `WITH ${firstEdge},
+step1 AS (
+  SELECT COALESCE(fe.to_id, e.distinct_id) AS person_id, MIN(e.occurred_at) AS t1
+  ${merged("  ")}
+  WHERE ${e30("  ")}
+    AND e.event_name = 'product_viewed'
+    AND json_get_str(e.properties, 'category') = 'electronics'
+  GROUP BY 1
+),
+per_person AS (
+  SELECT s.person_id,
+         MIN(CASE WHEN x.event_name = 'product_added' AND x.occurred_at >= s.t1 THEN x.occurred_at END) AS t2,
+         MAX(CASE WHEN x.event_name = 'order_completed' THEN x.occurred_at END) AS last3
+  FROM step1 s
+  LEFT JOIN (
+    SELECT COALESCE(fe.to_id, e.distinct_id) AS person_id, e.event_name, e.occurred_at
+    ${merged("    ")}
+    WHERE ${e30("    ")}
+      AND e.event_name IN ('product_added', 'order_completed')
+  ) x ON x.person_id = s.person_id
+  GROUP BY s.person_id
+)
+SELECT COUNT(*) AS step1,
+       COUNT(t2) AS step2,
+       SUM(CASE WHEN last3 >= t2 THEN 1 ELSE 0 END) AS step3
+FROM per_person`,
+      ],
+    },
+    {
+      topic: "unique_counts",
+      text:
+        "A single COUNT(DISTINCT distinct_id) or COUNT(DISTINCT event_id) over six months runs. The engine refuses " +
+        "with budget_rejected (HTTP 422, 'scan budget exceeded') before running: COUNT(DISTINCT) over the " +
+        "identity-merge join, several COUNT(DISTINCT) in one SELECT, and unbounded window functions over long " +
+        "ranges. Use approx_distinct for those (PoC 1: 0.3 to 1.0% error, never refused), or add a GROUP BY. " +
+        "Unique users from separate time ranges cannot be added together: a person active in two months is " +
+        "counted twice, and a funnel split by month misses steps that cross a month boundary (PoC 1: the summed " +
+        "monthly funnel was +43% at step 1 and -30% at step 3). Query the whole range at once.",
+      sql: [
+        `WITH ${firstEdge}
+SELECT approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS persons
+FROM ${ev} e
+LEFT JOIN first_edge fe
+  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
+WHERE ${e30("")}`,
       ],
     },
     {
@@ -237,10 +332,11 @@ ORDER BY users DESC`,
       topic: "limits",
       text:
         `run_sql accepts one read-only SELECT. Results default to LIMIT ${DEFAULT_LIMIT} (at most ${MAX_LIMIT}; ` +
-        "page with OFFSET). Queries time out after 30 s. Before running, the server asks EXPLAIN for the " +
-        "estimated scan and refuses queries above the configured byte limit. Every response carries the SQL " +
-        "actually run, elapsed time and the measured bytes and files scanned. Basin SQL does not support MIN_BY; " +
-        "ROW_NUMBER, QUALIFY, NOT IN, NOT EXISTS, LEFT JOIN and approx_distinct work.",
+        "page with OFFSET). Queries time out after 30 s. Before running, the server asks EXPLAIN for an upper " +
+        "bound on the scan and refuses queries above the configured limit (topic query_cost); scalar subqueries " +
+        "over tables are refused. Every response carries the SQL actually run, elapsed time, the estimate and the " +
+        "measured bytes and files scanned. Basin SQL does not support MIN_BY; ROW_NUMBER, QUALIFY, NOT IN, " +
+        "NOT EXISTS, LEFT JOIN, CROSS JOIN and approx_distinct work.",
     },
   ];
 }
@@ -251,7 +347,8 @@ export const getSchemaTool = defineTool({
     "Start here. Returns both tables' columns (events with its __ingest_ts partition column, and " +
     "identity_edges) and the rules for querying them correctly, each with copy-paste SQL: the required " +
     "__ingest_ts range, distinct_id as the only user key, at-least-once deduplication (counts vs sums), the " +
-    "identity merge CTE, the context dialect and the typed JSON getters. Static and free; no input.",
+    "identity merge CTE, query cost (CTEs are rescanned per reference), the two-scan funnel, exact vs " +
+    "approximate unique counts, the context dialect and the typed JSON getters. Static and free; no input.",
   input: z.strictObject({}),
   cacheTtlSeconds: null,
   async handler(_input, ctx) {

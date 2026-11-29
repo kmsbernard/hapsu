@@ -125,6 +125,8 @@ DEFAULT_CF_API = "https://api.cloudflare.com/client/v4"
 DEFAULT_MAINTENANCE_PATH_PREFIX = "basin-catalog"
 DEFAULT_COMPACTION_WAIT_SECONDS = 900.0
 DEFAULT_COMPACTION_POLL_SECONDS = 15.0
+DEFAULT_GDPR_LEASE_SECONDS = 900.0
+MIN_GDPR_LEASE_SECONDS = 180.0  # gdpr_lease.MIN_LEASE_SECONDS
 
 # https://catalog.cloudflarestorage.com/<account id>/<bucket>
 _BASIN_CATALOG_URI = re.compile(r"^https://[^/]+/([0-9a-f]{32})/([a-z0-9][a-z0-9-]{1,61}[a-z0-9])/?$")
@@ -149,6 +151,7 @@ class GdprConfig:
     maintenance_path_prefix: str = DEFAULT_MAINTENANCE_PATH_PREFIX
     compaction_wait_seconds: float = DEFAULT_COMPACTION_WAIT_SECONDS
     compaction_poll_seconds: float = DEFAULT_COMPACTION_POLL_SECONDS
+    lease_seconds: float = DEFAULT_GDPR_LEASE_SECONDS
 
     def redactions(self) -> dict[str, str]:
         out: dict[str, str] = {}
@@ -183,6 +186,9 @@ def gdpr_config_from_env(env: Mapping[str, str], catalog: CatalogConfig) -> Gdpr
     secret = (env.get("HAPSU_R2_SECRET_ACCESS_KEY") or "").strip()
     if bool(key_id) != bool(secret):
         raise ConfigError("set both HAPSU_R2_ACCESS_KEY_ID and HAPSU_R2_SECRET_ACCESS_KEY, or neither")
+    lease_seconds = _float(env, "HAPSU_GDPR_LEASE_SECONDS", DEFAULT_GDPR_LEASE_SECONDS)
+    if lease_seconds < MIN_GDPR_LEASE_SECONDS:
+        raise ConfigError(f"HAPSU_GDPR_LEASE_SECONDS must be at least {MIN_GDPR_LEASE_SECONDS:.0f}, got {lease_seconds}")
     return GdprConfig(
         store=store,
         account_id=account_id,
@@ -194,4 +200,5 @@ def gdpr_config_from_env(env: Mapping[str, str], catalog: CatalogConfig) -> Gdpr
         maintenance_path_prefix=(env.get("HAPSU_MAINTENANCE_PATH_PREFIX") or "").strip() or DEFAULT_MAINTENANCE_PATH_PREFIX,
         compaction_wait_seconds=_float(env, "HAPSU_COMPACTION_WAIT_SECONDS", DEFAULT_COMPACTION_WAIT_SECONDS),
         compaction_poll_seconds=_float(env, "HAPSU_COMPACTION_POLL_SECONDS", DEFAULT_COMPACTION_POLL_SECONDS),
+        lease_seconds=lease_seconds,
     )

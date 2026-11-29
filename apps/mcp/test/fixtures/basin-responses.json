@@ -1,0 +1,425 @@
+{
+  "_comment": "Raw Basin SQL responses recorded 2026-11-29 on the PoC 1 stack (100M-row events). plans: EXPLAIN FORMAT JSON bodies of the M6 probes (one-day ranges 2026-10-15 / 2026-10-16), with the probed SQL. budget_422: the C7 and F9 rejection bodies exactly as poc/1/results/measurements.json recorded them.",
+  "plans": {
+    "A_select_scalar": {
+      "sql": "SELECT (SELECT COUNT(*) FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-10-15 00:00:00' AND __ingest_ts < TIMESTAMP '2026-10-16 00:00:00') AS n",
+      "body": {
+        "result": {
+          "request_id": "dqe-prod-01M8JP7Z5PH0X4D5T9TT876ZQK",
+          "schema": [
+            {
+              "name": "plan",
+              "descriptor": "Utf8"
+            }
+          ],
+          "rows": [
+            {
+              "plan": "{\n  \"name\": \"ProjectionExec\",\n  \"output_partitions\": 1,\n  \"rows\": 1,\n  \"size\": \"8B\",\n  \"expressions\": [\n    \"640048 as n\"\n  ],\n  \"children\": [\n    {\n      \"name\": \"PlaceholderRowExec\",\n      \"output_partitions\": 1,\n      \"rows\": 1,\n      \"size\": \"0B\"\n    }\n  ]\n}"
+            }
+          ],
+          "metrics": {
+            "r2_requests_count": 0,
+            "files_scanned": 0,
+            "bytes_scanned": 0,
+            "cache_hits": 0
+          }
+        },
+        "success": true,
+        "errors": [],
+        "messages": []
+      }
+    },
+    "B_where_scalar": {
+      "sql": "SELECT COUNT(*) AS n FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-10-15 00:00:00' AND __ingest_ts < TIMESTAMP '2026-10-16 00:00:00' AND occurred_at >= (SELECT MIN(occurred_at) FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-10-16 00:00:00' AND __ingest_ts < TIMESTAMP '2026-10-17 00:00:00')",
+      "body": {
+        "result": {
+          "request_id": "dqe-prod-01M8JP80A8XG5P7CCMZZB1F2ZD",
+          "schema": [
+            {
+              "name": "plan",
+              "descriptor": "Utf8"
+            }
+          ],
+          "rows": [
+            {
+              "plan": "{\n  \"name\": \"ProjectionExec\",\n  \"output_partitions\": 1,\n  \"rows\": 1,\n  \"size\": \"8B\",\n  \"expressions\": [\n    \"count(Int64(1))@0 as n\"\n  ],\n  \"children\": [\n    {\n      \"name\": \"AggregateExec\",\n      \"output_partitions\": 1,\n      \"rows\": 1,\n      \"size_approx\": \"0B\",\n      \"mode\": \"Final\",\n      \"group_by\": [],\n      \"aggregates\": [\n        \"count(Int64(1))\"\n      ],\n      \"children\": [\n        {\n          \"name\": \"CoalescePartitionsExec\",\n          \"output_partitions\": 1,\n          \"rows\": 6,\n          \"size_approx\": \"0B\",\n          \"children\": [\n            {\n              \"name\": \"AggregateExec\",\n              \"output_partitions\": 6,\n              \"rows\": 6,\n              \"size_approx\": \"0B\",\n              \"mode\": \"Partial\",\n              \"group_by\": [],\n              \"aggregates\": [\n                \"count(Int64(1))\"\n              ],\n              \"children\": [\n                {\n                  \"name\": \"RepartitionExec\",\n                  \"output_partitions\": 6,\n                  \"rows_estimate\": 640048,\n                  \"size_approx\": \"0B\",\n                  \"partitioning\": \"RoundRobinBatch(6)\",\n                  \"input_partitions\": 1,\n                  \"preserve_order\": false,\n                  \"children\": [\n                    {\n                      \"name\": \"DataSourceExec\",\n                      \"output_partitions\": 1,\n                      \"rows_estimate\": 640048,\n                      \"size_approx\": \"0B\",\n                      \"table\": \"hapsu.events\",\n                      \"files\": 1,\n                      \"bytes\": 94859652,\n                      \"projection\": [],\n                      \"predicate\": \"__ingest_ts@0 >= 1792022400000000 AND __ingest_ts@0 < 1792108800000000 AND occurred_at@4 >= 1789537644586936\"\n                    }\n                  ]\n                }\n              ]\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
+            }
+          ],
+          "metrics": {
+            "r2_requests_count": 0,
+            "files_scanned": 0,
+            "bytes_scanned": 0,
+            "cache_hits": 0
+          }
+        },
+        "success": true,
+        "errors": [],
+        "messages": []
+      }
+    },
+    "C_cross_join": {
+      "sql": "SELECT a.n, b.m FROM (SELECT COUNT(*) AS n FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-10-15 00:00:00' AND __ingest_ts < TIMESTAMP '2026-10-16 00:00:00') a CROSS JOIN (SELECT COUNT(*) AS m FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-10-16 00:00:00' AND __ingest_ts < TIMESTAMP '2026-10-17 00:00:00') b",
+      "body": {
+        "result": {
+          "request_id": "dqe-prod-01M8JP822CD5NQZK04J57TY0FB",
+          "schema": [
+            {
+              "name": "plan",
+              "descriptor": "Utf8"
+            }
+          ],
+          "rows": [
+            {
+              "plan": "{\n  \"name\": \"CrossJoinExec\",\n  \"output_partitions\": 1,\n  \"rows\": 1,\n  \"size\": \"16B\",\n  \"children\": [\n    {\n      \"name\": \"ProjectionExec\",\n      \"output_partitions\": 1,\n      \"rows\": 1,\n      \"size\": \"8B\",\n      \"expressions\": [\n        \"count(Int64(1))@0 as n\"\n      ],\n      \"children\": [\n        {\n          \"name\": \"AggregateExec\",\n          \"output_partitions\": 1,\n          \"rows\": 1,\n          \"size_approx\": \"0B\",\n          \"mode\": \"Final\",\n          \"group_by\": [],\n          \"aggregates\": [\n            \"count(Int64(1))\"\n          ],\n          \"children\": [\n            {\n              \"name\": \"CoalescePartitionsExec\",\n              \"output_partitions\": 1,\n              \"rows\": 6,\n              \"size_approx\": \"0B\",\n              \"children\": [\n                {\n                  \"name\": \"AggregateExec\",\n                  \"output_partitions\": 6,\n                  \"rows\": 6,\n                  \"size_approx\": \"0B\",\n                  \"mode\": \"Partial\",\n                  \"group_by\": [],\n                  \"aggregates\": [\n                    \"count(Int64(1))\"\n                  ],\n                  \"children\": [\n                    {\n                      \"name\": \"RepartitionExec\",\n                      \"output_partitions\": 6,\n                      \"rows_estimate\": 640048,\n                      \"size_approx\": \"0B\",\n                      \"partitioning\": \"RoundRobinBatch(6)\",\n                      \"input_partitions\": 1,\n                      \"preserve_order\": false,\n                      \"children\": [\n                        {\n                          \"name\": \"DataSourceExec\",\n                          \"output_partitions\": 1,\n                          \"rows_estimate\": 640048,\n                          \"size_approx\": \"0B\",\n                          \"table\": \"hapsu.events\",\n                          \"files\": 1,\n                          \"bytes\": 94859652,\n                          \"projection\": [],\n                          \"predicate\": \"__ingest_ts@0 >= 1792022400000000 AND __ingest_ts@0 < 1792108800000000\"\n                        }\n                      ]\n                    }\n                  ]\n                }\n              ]\n            }\n          ]\n        }\n      ]\n    },\n    {\n      \"name\": \"ProjectionExec\",\n      \"output_partitions\": 1,\n      \"rows\": 1,\n      \"size\": \"8B\",\n      \"expressions\": [\n        \"count(Int64(1))@0 as m\"\n      ],\n      \"children\": [\n        {\n          \"name\": \"AggregateExec\",\n          \"output_partitions\": 1,\n          \"rows\": 1,\n          \"size_approx\": \"0B\",\n          \"mode\": \"Final\",\n          \"group_by\": [],\n          \"aggregates\": [\n            \"count(Int64(1))\"\n          ],\n          \"children\": [\n            {\n              \"name\": \"CoalescePartitionsExec\",\n              \"output_partitions\": 1,\n              \"rows\": 6,\n              \"size_approx\": \"0B\",\n              \"children\": [\n                {\n                  \"name\": \"AggregateExec\",\n                  \"output_partitions\": 6,\n                  \"rows\": 6,\n                  \"size_approx\": \"0B\",\n                  \"mode\": \"Partial\",\n                  \"group_by\": [],\n                  \"aggregates\": [\n                    \"count(Int64(1))\"\n                  ],\n                  \"children\": [\n                    {\n                      \"name\": \"RepartitionExec\",\n                      \"output_partitions\": 6,\n                      \"rows_estimate\": 641537,\n                      \"size_approx\": \"0B\",\n                      \"partitioning\": \"RoundRobinBatch(6)\",\n                      \"input_partitions\": 1,\n                      \"preserve_order\": false,\n                      \"children\": [\n                        {\n                          \"name\": \"DataSourceExec\",\n                          \"output_partitions\": 1,\n                          \"rows_estimate\": 641537,\n                          \"size_approx\": \"0B\",\n                          \"table\": \"hapsu.events\",\n                          \"files\": 1,\n                          \"bytes\": 95166849,\n                          \"projection\": [],\n                          \"predicate\": \"__ingest_ts@0 >= 1792108800000000 AND __ingest_ts@0 < 1792195200000000\"\n                        }\n                      ]\n                    }\n                  ]\n                }\n              ]\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
+            }
+          ],
+          "metrics": {
+            "r2_requests_count": 0,
+            "files_scanned": 0,
+            "bytes_scanned": 0,
+            "cache_hits": 0
+          }
+        },
+        "success": true,
+        "errors": [],
+        "messages": []
+      }
+    },
+    "D_in_subquery": {
+      "sql": "SELECT COUNT(*) AS n FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-10-15 00:00:00' AND __ingest_ts < TIMESTAMP '2026-10-16 00:00:00' AND distinct_id IN (SELECT distinct_id FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-10-16 00:00:00' AND __ingest_ts < TIMESTAMP '2026-10-17 00:00:00' AND event_name = 'order_completed')",
+      "body": {
+        "result": {
+          "request_id": "dqe-prod-01M8JP82P8HCHDSRDH6GX8Y9YX",
+          "schema": [
+            {
+              "name": "plan",
+              "descriptor": "Utf8"
+            }
+          ],
+          "rows": [
+            {
+              "plan": "{\n  \"name\": \"ProjectionExec\",\n  \"output_partitions\": 1,\n  \"rows\": 1,\n  \"size\": \"8B\",\n  \"expressions\": [\n    \"count(Int64(1))@0 as n\"\n  ],\n  \"children\": [\n    {\n      \"name\": \"AggregateExec\",\n      \"output_partitions\": 1,\n      \"rows\": 1,\n      \"mode\": \"Final\",\n      \"group_by\": [],\n      \"aggregates\": [\n        \"count(Int64(1))\"\n      ],\n      \"children\": [\n        {\n          \"name\": \"CoalescePartitionsExec\",\n          \"output_partitions\": 1,\n          \"rows\": 6,\n          \"children\": [\n            {\n              \"name\": \"AggregateExec\",\n              \"output_partitions\": 6,\n              \"rows\": 6,\n              \"mode\": \"Partial\",\n              \"group_by\": [],\n              \"aggregates\": [\n                \"count(Int64(1))\"\n              ],\n              \"children\": [\n                {\n                  \"name\": \"HashJoinExec\",\n                  \"output_partitions\": 6,\n                  \"rows_estimate\": 640048,\n                  \"join_type\": \"RightSemi\",\n                  \"mode\": \"CollectLeft\",\n                  \"on\": [\n                    [\n                      \"distinct_id@0\",\n                      \"distinct_id@0\"\n                    ]\n                  ],\n                  \"projection\": [],\n                  \"children\": [\n                    {\n                      \"name\": \"DataSourceExec\",\n                      \"output_partitions\": 1,\n                      \"rows_estimate\": 641537,\n                      \"size_approx\": \"95.2MB\",\n                      \"table\": \"hapsu.events\",\n                      \"files\": 1,\n                      \"bytes\": 95166849,\n                      \"projection\": [\n                        \"distinct_id\"\n                      ],\n                      \"predicate\": \"__ingest_ts@0 >= 1792108800000000 AND __ingest_ts@0 < 1792195200000000 AND event_name@9 = order_completed\"\n                    },\n                    {\n                      \"name\": \"BufferExec\",\n                      \"output_partitions\": 6,\n                      \"rows_estimate\": 640048,\n                      \"size_approx\": \"94.9MB\",\n                      \"description\": \"BufferExec: capacity=1\",\n                      \"children\": [\n                        {\n                          \"name\": \"RepartitionExec\",\n                          \"output_partitions\": 6,\n                          \"rows_estimate\": 640048,\n                          \"size_approx\": \"94.9MB\",\n                          \"partitioning\": \"RoundRobinBatch(6)\",\n                          \"input_partitions\": 1,\n                          \"preserve_order\": false,\n                          \"children\": [\n                            {\n                              \"name\": \"DataSourceExec\",\n                              \"output_partitions\": 1,\n                              \"rows_estimate\": 640048,\n                              \"size_approx\": \"94.9MB\",\n                              \"table\": \"hapsu.events\",\n                              \"files\": 1,\n                              \"bytes\": 94859652,\n                              \"projection\": [\n                                \"distinct_id\"\n                              ],\n                              \"predicate\": \"__ingest_ts@0 >= 1792022400000000 AND __ingest_ts@0 < 1792108800000000\"\n                            }\n                          ]\n                        }\n                      ]\n                    }\n                  ]\n                }\n              ]\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
+            }
+          ],
+          "metrics": {
+            "r2_requests_count": 0,
+            "files_scanned": 0,
+            "bytes_scanned": 0,
+            "cache_hits": 0
+          }
+        },
+        "success": true,
+        "errors": [],
+        "messages": []
+      }
+    },
+    "E_having_scalar": {
+      "sql": "SELECT event_name, COUNT(*) AS n FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-10-15 00:00:00' AND __ingest_ts < TIMESTAMP '2026-10-16 00:00:00' GROUP BY event_name HAVING COUNT(*) > (SELECT COUNT(*) / 1000 FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-10-16 00:00:00' AND __ingest_ts < TIMESTAMP '2026-10-17 00:00:00')",
+      "body": {
+        "result": {
+          "request_id": "dqe-prod-01M8JP84BRPGBRDXC97DGRR9XS",
+          "schema": [
+            {
+              "name": "plan",
+              "descriptor": "Utf8"
+            }
+          ],
+          "rows": [
+            {
+              "plan": "{\n  \"name\": \"ProjectionExec\",\n  \"output_partitions\": 6,\n  \"rows_estimate\": 640048,\n  \"size_approx\": \"94.9MB\",\n  \"expressions\": [\n    \"event_name@0 as event_name\",\n    \"count(Int64(1))@1 as n\"\n  ],\n  \"children\": [\n    {\n      \"name\": \"FilterExec\",\n      \"output_partitions\": 6,\n      \"rows_estimate\": 640048,\n      \"size_approx\": \"94.9MB\",\n      \"predicate\": \"count(Int64(1))@1 > 641\",\n      \"children\": [\n        {\n          \"name\": \"AggregateExec\",\n          \"output_partitions\": 6,\n          \"rows_estimate\": 640048,\n          \"size_approx\": \"94.9MB\",\n          \"mode\": \"FinalPartitioned\",\n          \"group_by\": [\n            \"event_name@0 as event_name\"\n          ],\n          \"aggregates\": [\n            \"count(Int64(1))\"\n          ],\n          \"children\": [\n            {\n              \"name\": \"RepartitionExec\",\n              \"output_partitions\": 6,\n              \"rows_estimate\": 640048,\n              \"size_approx\": \"94.9MB\",\n              \"partitioning\": \"Hash([event_name@0], 6)\",\n              \"input_partitions\": 6,\n              \"preserve_order\": false,\n              \"children\": [\n                {\n                  \"name\": \"AggregateExec\",\n                  \"output_partitions\": 6,\n                  \"rows_estimate\": 640048,\n                  \"size_approx\": \"94.9MB\",\n                  \"mode\": \"Partial\",\n                  \"group_by\": [\n                    \"event_name@0 as event_name\"\n                  ],\n                  \"aggregates\": [\n                    \"count(Int64(1))\"\n                  ],\n                  \"children\": [\n                    {\n                      \"name\": \"RepartitionExec\",\n                      \"output_partitions\": 6,\n                      \"rows_estimate\": 640048,\n                      \"size_approx\": \"94.9MB\",\n                      \"partitioning\": \"RoundRobinBatch(6)\",\n                      \"input_partitions\": 1,\n                      \"preserve_order\": false,\n                      \"children\": [\n                        {\n                          \"name\": \"DataSourceExec\",\n                          \"output_partitions\": 1,\n                          \"rows_estimate\": 640048,\n                          \"size_approx\": \"94.9MB\",\n                          \"table\": \"hapsu.events\",\n                          \"files\": 1,\n                          \"bytes\": 94859652,\n                          \"projection\": [\n                            \"event_name\"\n                          ],\n                          \"predicate\": \"__ingest_ts@0 >= 1792022400000000 AND __ingest_ts@0 < 1792108800000000\"\n                        }\n                      ]\n                    }\n                  ]\n                }\n              ]\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
+            }
+          ],
+          "metrics": {
+            "r2_requests_count": 0,
+            "files_scanned": 0,
+            "bytes_scanned": 0,
+            "cache_hits": 0
+          }
+        },
+        "success": true,
+        "errors": [],
+        "messages": []
+      }
+    },
+    "F_correlated_scalar": {
+      "sql": "SELECT e.event_name, (SELECT COUNT(*) FROM hapsu.events x WHERE x.__ingest_ts >= TIMESTAMP '2026-10-16 00:00:00' AND x.__ingest_ts < TIMESTAMP '2026-10-17 00:00:00' AND x.event_name = e.event_name) AS n2 FROM hapsu.events e WHERE e.__ingest_ts >= TIMESTAMP '2026-10-15 00:00:00' AND __ingest_ts < TIMESTAMP '2026-10-16 00:00:00' GROUP BY e.event_name",
+      "body": {
+        "result": {
+          "request_id": "dqe-prod-01M8JP85SWTS15PKXP1RAHNNCH",
+          "schema": [
+            {
+              "name": "plan",
+              "descriptor": "Utf8"
+            }
+          ],
+          "rows": [
+            {
+              "plan": "{\n  \"name\": \"ProjectionExec\",\n  \"output_partitions\": 6,\n  \"rows_estimate\": 640048,\n  \"expressions\": [\n    \"event_name@0 as event_name\",\n    \"CASE WHEN __always_true@1 IS NULL THEN 0 ELSE count(*)@2 END as n2\"\n  ],\n  \"children\": [\n    {\n      \"name\": \"HashJoinExec\",\n      \"output_partitions\": 6,\n      \"rows_estimate\": 640048,\n      \"join_type\": \"Left\",\n      \"mode\": \"Partitioned\",\n      \"on\": [\n        [\n          \"event_name@0\",\n          \"event_name@1\"\n        ]\n      ],\n      \"projection\": [\n        0,\n        3,\n        1\n      ],\n      \"children\": [\n        {\n          \"name\": \"AggregateExec\",\n          \"output_partitions\": 6,\n          \"rows_estimate\": 640048,\n          \"size_approx\": \"94.9MB\",\n          \"mode\": \"FinalPartitioned\",\n          \"group_by\": [\n            \"event_name@0 as event_name\"\n          ],\n          \"aggregates\": [],\n          \"children\": [\n            {\n              \"name\": \"RepartitionExec\",\n              \"output_partitions\": 6,\n              \"rows_estimate\": 640048,\n              \"size_approx\": \"94.9MB\",\n              \"partitioning\": \"Hash([event_name@0], 6)\",\n              \"input_partitions\": 6,\n              \"preserve_order\": false,\n              \"children\": [\n                {\n                  \"name\": \"AggregateExec\",\n                  \"output_partitions\": 6,\n                  \"rows_estimate\": 640048,\n                  \"size_approx\": \"94.9MB\",\n                  \"mode\": \"Partial\",\n                  \"group_by\": [\n                    \"event_name@0 as event_name\"\n                  ],\n                  \"aggregates\": [],\n                  \"children\": [\n                    {\n                      \"name\": \"RepartitionExec\",\n                      \"output_partitions\": 6,\n                      \"rows_estimate\": 640048,\n                      \"size_approx\": \"94.9MB\",\n                      \"partitioning\": \"RoundRobinBatch(6)\",\n                      \"input_partitions\": 1,\n                      \"preserve_order\": false,\n                      \"children\": [\n                        {\n                          \"name\": \"DataSourceExec\",\n                          \"output_partitions\": 1,\n                          \"rows_estimate\": 640048,\n                          \"size_approx\": \"94.9MB\",\n                          \"table\": \"hapsu.events\",\n                          \"files\": 1,\n                          \"bytes\": 94859652,\n                          \"projection\": [\n                            \"event_name\"\n                          ],\n                          \"predicate\": \"__ingest_ts@0 >= 1792022400000000 AND __ingest_ts@0 < 1792108800000000\"\n                        }\n                      ]\n                    }\n                  ]\n                }\n              ]\n            }\n          ]\n        },\n        {\n          \"name\": \"BufferExec\",\n          \"output_partitions\": 6,\n          \"rows_estimate\": 641537,\n          \"size_approx\": \"95.2MB\",\n          \"description\": \"BufferExec: capacity=1\",\n          \"children\": [\n            {\n              \"name\": \"ProjectionExec\",\n              \"output_partitions\": 6,\n              \"rows_estimate\": 641537,\n              \"size_approx\": \"95.2MB\",\n              \"expressions\": [\n                \"count(Int64(1))@1 as count(*)\",\n                \"event_name@0 as event_name\",\n                \"true as __always_true\"\n              ],\n              \"children\": [\n                {\n                  \"name\": \"AggregateExec\",\n                  \"output_partitions\": 6,\n                  \"rows_estimate\": 641537,\n                  \"size_approx\": \"95.2MB\",\n                  \"mode\": \"FinalPartitioned\",\n                  \"group_by\": [\n                    \"event_name@0 as event_name\"\n                  ],\n                  \"aggregates\": [\n                    \"count(Int64(1))\"\n                  ],\n                  \"children\": [\n                    {\n                      \"name\": \"RepartitionExec\",\n                      \"output_partitions\": 6,\n                      \"rows_estimate\": 641537,\n                      \"size_approx\": \"95.2MB\",\n                      \"partitioning\": \"Hash([event_name@0], 6)\",\n                      \"input_partitions\": 6,\n                      \"preserve_order\": false,\n                      \"children\": [\n                        {\n                          \"name\": \"AggregateExec\",\n                          \"output_partitions\": 6,\n                          \"rows_estimate\": 641537,\n                          \"size_approx\": \"95.2MB\",\n                          \"mode\": \"Partial\",\n                          \"group_by\": [\n                            \"event_name@0 as event_name\"\n                          ],\n                          \"aggregates\": [\n                            \"count(Int64(1))\"\n                          ],\n                          \"children\": [\n                            {\n                              \"name\": \"RepartitionExec\",\n                              \"output_partitions\": 6,\n                              \"rows_estimate\": 641537,\n                              \"size_approx\": \"95.2MB\",\n                              \"partitioning\": \"RoundRobinBatch(6)\",\n                              \"input_partitions\": 1,\n                              \"preserve_order\": false,\n                              \"children\": [\n                                {\n                                  \"name\": \"DataSourceExec\",\n                                  \"output_partitions\": 1,\n                                  \"rows_estimate\": 641537,\n                                  \"size_approx\": \"95.2MB\",\n                                  \"table\": \"hapsu.events\",\n                                  \"files\": 1,\n                                  \"bytes\": 95166849,\n                                  \"projection\": [\n                                    \"event_name\"\n                                  ],\n                                  \"predicate\": \"__ingest_ts@0 >= 1792108800000000 AND __ingest_ts@0 < 1792195200000000\"\n                                }\n                              ]\n                            }\n                          ]\n                        }\n                      ]\n                    }\n                  ]\n                }\n              ]\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
+            }
+          ],
+          "metrics": {
+            "r2_requests_count": 0,
+            "files_scanned": 0,
+            "bytes_scanned": 0,
+            "cache_hits": 0
+          }
+        },
+        "success": true,
+        "errors": [],
+        "messages": []
+      }
+    },
+    "G_exists": {
+      "sql": "SELECT COUNT(*) AS n FROM hapsu.events e WHERE e.__ingest_ts >= TIMESTAMP '2026-10-15 00:00:00' AND __ingest_ts < TIMESTAMP '2026-10-16 00:00:00' AND EXISTS (SELECT 1 FROM hapsu.identity_edges x WHERE x.from_id = e.distinct_id)",
+      "body": {
+        "result": {
+          "request_id": "dqe-prod-01M8JP86DT3QNPZARM0D4EC72J",
+          "schema": [
+            {
+              "name": "plan",
+              "descriptor": "Utf8"
+            }
+          ],
+          "rows": [
+            {
+              "plan": "{\n  \"name\": \"DistributedExec\",\n  \"output_partitions\": 1,\n  \"children\": [\n    {\n      \"name\": \"ProjectionExec\",\n      \"output_partitions\": 1,\n      \"rows\": 1,\n      \"size\": \"8B\",\n      \"expressions\": [\n        \"count(Int64(1))@0 as n\"\n      ],\n      \"children\": [\n        {\n          \"name\": \"AggregateExec\",\n          \"output_partitions\": 1,\n          \"rows\": 1,\n          \"mode\": \"Final\",\n          \"group_by\": [],\n          \"aggregates\": [\n            \"count(Int64(1))\"\n          ],\n          \"children\": [\n            {\n              \"name\": \"CoalescePartitionsExec\",\n              \"output_partitions\": 1,\n              \"children\": [\n                {\n                  \"name\": \"NetworkCoalesceExec\",\n                  \"output_partitions\": 186,\n                  \"stage\": 3,\n                  \"input_tasks\": 31,\n                  \"children\": [\n                    {\n                      \"name\": \"AggregateExec\",\n                      \"output_partitions\": 6,\n                      \"rows\": 6,\n                      \"mode\": \"Partial\",\n                      \"group_by\": [],\n                      \"aggregates\": [\n                        \"count(Int64(1))\"\n                      ],\n                      \"children\": [\n                        {\n                          \"name\": \"HashJoinExec\",\n                          \"output_partitions\": 6,\n                          \"rows_estimate\": 640048,\n                          \"join_type\": \"LeftSemi\",\n                          \"mode\": \"Partitioned\",\n                          \"on\": [\n                            [\n                              \"distinct_id@0\",\n                              \"from_id@0\"\n                            ]\n                          ],\n                          \"projection\": [],\n                          \"children\": [\n                            {\n                              \"name\": \"RepartitionExec\",\n                              \"output_partitions\": 6,\n                              \"partitioning\": \"Hash([distinct_id@0], 6)\",\n                              \"input_partitions\": 1,\n                              \"preserve_order\": false,\n                              \"children\": [\n                                {\n                                  \"name\": \"NetworkShuffleExec\",\n                                  \"output_partitions\": 1,\n                                  \"stage\": 1,\n                                  \"input_tasks\": 1,\n                                  \"children\": [\n                                    {\n                                      \"name\": \"RepartitionExec\",\n                                      \"output_partitions\": 31,\n                                      \"rows_estimate\": 640048,\n                                      \"size_approx\": \"94.9MB\",\n                                      \"partitioning\": \"Hash([distinct_id@0, 5871781006564002453], 31)\",\n                                      \"input_partitions\": 1,\n                                      \"preserve_order\": false,\n                                      \"children\": [\n                                        {\n                                          \"name\": \"DistributedLeafExec\",\n                                          \"output_partitions\": 1,\n                                          \"rows_estimate\": 640048,\n                                          \"size_approx\": \"94.9MB\",\n                                          \"table\": \"hapsu.events\",\n                                          \"files\": 1,\n                                          \"bytes\": 94859652,\n                                          \"projection\": [\n                                            \"distinct_id\"\n                                          ],\n                                          \"predicate\": \"__ingest_ts@0 >= 1792022400000000 AND __ingest_ts@0 < 1792108800000000\",\n                                          \"description\": \"DistributedLeafExec: DataSourceExec: hapsu.events (1 file, 94.9MB), projection=[distinct_id], file_type=parquet, predicate=__ingest_ts@0 >= 1792022400000000 AND __ingest_ts@0 < 1792108800000000, pruning_predicate=__ingest_ts_null_count@1 != row_count@2 AND __ingest_ts_max@0 >= 1792022400000000 AND __ingest_ts_null_count@1 != row_count@2 AND __ingest_ts_min@3 < 1792108800000000, required_guarantees=[]\"\n                                        }\n                                      ]\n                                    }\n                                  ]\n                                }\n                              ]\n                            },\n                            {\n                              \"name\": \"BufferExec\",\n                              \"output_partitions\": 6,\n                              \"description\": \"BufferExec: capacity=1\",\n                              \"children\": [\n                                {\n                                  \"name\": \"RepartitionExec\",\n                                  \"output_partitions\": 6,\n                                  \"partitioning\": \"Hash([from_id@0], 6)\",\n                                  \"input_partitions\": 31,\n                                  \"preserve_order\": false,\n                                  \"children\": [\n                                    {\n                                      \"name\": \"NetworkShuffleExec\",\n                                      \"output_partitions\": 31,\n                                      \"stage\": 2,\n                                      \"input_tasks\": 31,\n                                      \"children\": [\n                                        {\n                                          \"name\": \"RepartitionExec\",\n                                          \"output_partitions\": 31,\n                                          \"rows_estimate\": 1708817,\n                                          \"size_approx\": \"117.2MB\",\n                                          \"partitioning\": \"Hash([from_id@0, 5871781006564002453], 31)\",\n                                          \"input_partitions\": 6,\n                                          \"preserve_order\": false,\n                                          \"children\": [\n                                            {\n                                              \"name\": \"DistributedLeafExec\",\n                                              \"output_partitions\": 6,\n                                              \"rows_estimate\": 1708817,\n                                              \"size_approx\": \"117.2MB\",\n                                              \"table\": \"hapsu.identity_edges\",\n                                              \"files\": 185,\n                                              \"bytes\": 117183501,\n                                              \"projection\": [\n                                                \"from_id\"\n                                              ],\n                                              \"description\": \"DistributedLeafExec: DataSourceExec: hapsu.identity_edges (185 files, 117.2MB), projection=[from_id], file_type=parquet, predicate=DynamicFilter [ empty ], dynamic_rg_pruning=eligible\"\n                                            }\n                                          ]\n                                        }\n                                      ]\n                                    }\n                                  ]\n                                }\n                              ]\n                            }\n                          ]\n                        }\n                      ]\n                    }\n                  ]\n                }\n              ]\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
+            }
+          ],
+          "metrics": {
+            "r2_requests_count": 0,
+            "files_scanned": 0,
+            "bytes_scanned": 0,
+            "cache_hits": 0
+          }
+        },
+        "success": true,
+        "errors": [],
+        "messages": []
+      }
+    },
+    "H_scalar_in_derived": {
+      "sql": "SELECT n FROM (SELECT (SELECT COUNT(*) FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-10-15 00:00:00' AND __ingest_ts < TIMESTAMP '2026-10-16 00:00:00') AS n) t",
+      "body": {
+        "result": {
+          "request_id": "dqe-prod-01M8JP8795MCQPCDVCE70VS945",
+          "schema": [
+            {
+              "name": "plan",
+              "descriptor": "Utf8"
+            }
+          ],
+          "rows": [
+            {
+              "plan": "{\n  \"name\": \"ProjectionExec\",\n  \"output_partitions\": 1,\n  \"rows\": 1,\n  \"size\": \"8B\",\n  \"expressions\": [\n    \"640048 as n\"\n  ],\n  \"children\": [\n    {\n      \"name\": \"PlaceholderRowExec\",\n      \"output_partitions\": 1,\n      \"rows\": 1,\n      \"size\": \"0B\"\n    }\n  ]\n}"
+            }
+          ],
+          "metrics": {
+            "r2_requests_count": 0,
+            "files_scanned": 0,
+            "bytes_scanned": 0,
+            "cache_hits": 0
+          }
+        },
+        "success": true,
+        "errors": [],
+        "messages": []
+      }
+    },
+    "I_empty": {
+      "sql": "SELECT COUNT(*) AS n FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2030-01-01 00:00:00'",
+      "body": {
+        "result": {
+          "request_id": "dqe-prod-01M8JP88CW32S5Q1A299NRNCKK",
+          "schema": [
+            {
+              "name": "plan",
+              "descriptor": "Utf8"
+            }
+          ],
+          "rows": [
+            {
+              "plan": "{\n  \"name\": \"ProjectionExec\",\n  \"output_partitions\": 1,\n  \"rows\": 1,\n  \"size\": \"8B\",\n  \"expressions\": [\n    \"0 as n\"\n  ],\n  \"children\": [\n    {\n      \"name\": \"PlaceholderRowExec\",\n      \"output_partitions\": 1,\n      \"rows\": 1,\n      \"size\": \"8B\"\n    }\n  ]\n}"
+            }
+          ],
+          "metrics": {
+            "r2_requests_count": 0,
+            "files_scanned": 0,
+            "bytes_scanned": 0,
+            "cache_hits": 0
+          }
+        },
+        "success": true,
+        "errors": [],
+        "messages": []
+      }
+    },
+    "J_mixed": {
+      "sql": "SELECT COUNT(*) AS n, (SELECT COUNT(*) FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-10-16 00:00:00' AND __ingest_ts < TIMESTAMP '2026-10-17 00:00:00') AS m FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-10-15 00:00:00' AND __ingest_ts < TIMESTAMP '2026-10-16 00:00:00'",
+      "body": {
+        "result": {
+          "request_id": "dqe-prod-01M8JP898KG6NQX9HCDV4CZDK7",
+          "schema": [
+            {
+              "name": "plan",
+              "descriptor": "Utf8"
+            }
+          ],
+          "rows": [
+            {
+              "plan": "{\n  \"name\": \"ProjectionExec\",\n  \"output_partitions\": 1,\n  \"rows\": 1,\n  \"size\": \"16B\",\n  \"expressions\": [\n    \"count(Int64(1))@0 as n\",\n    \"641537 as m\"\n  ],\n  \"children\": [\n    {\n      \"name\": \"AggregateExec\",\n      \"output_partitions\": 1,\n      \"rows\": 1,\n      \"size_approx\": \"0B\",\n      \"mode\": \"Final\",\n      \"group_by\": [],\n      \"aggregates\": [\n        \"count(Int64(1))\"\n      ],\n      \"children\": [\n        {\n          \"name\": \"CoalescePartitionsExec\",\n          \"output_partitions\": 1,\n          \"rows\": 6,\n          \"size_approx\": \"0B\",\n          \"children\": [\n            {\n              \"name\": \"AggregateExec\",\n              \"output_partitions\": 6,\n              \"rows\": 6,\n              \"size_approx\": \"0B\",\n              \"mode\": \"Partial\",\n              \"group_by\": [],\n              \"aggregates\": [\n                \"count(Int64(1))\"\n              ],\n              \"children\": [\n                {\n                  \"name\": \"RepartitionExec\",\n                  \"output_partitions\": 6,\n                  \"rows_estimate\": 640048,\n                  \"size_approx\": \"0B\",\n                  \"partitioning\": \"RoundRobinBatch(6)\",\n                  \"input_partitions\": 1,\n                  \"preserve_order\": false,\n                  \"children\": [\n                    {\n                      \"name\": \"DataSourceExec\",\n                      \"output_partitions\": 1,\n                      \"rows_estimate\": 640048,\n                      \"size_approx\": \"0B\",\n                      \"table\": \"hapsu.events\",\n                      \"files\": 1,\n                      \"bytes\": 94859652,\n                      \"projection\": [],\n                      \"predicate\": \"__ingest_ts@0 >= 1792022400000000 AND __ingest_ts@0 < 1792108800000000\"\n                    }\n                  ]\n                }\n              ]\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
+            }
+          ],
+          "metrics": {
+            "r2_requests_count": 0,
+            "files_scanned": 0,
+            "bytes_scanned": 0,
+            "cache_hits": 0
+          }
+        },
+        "success": true,
+        "errors": [],
+        "messages": []
+      }
+    },
+    "K_empty_group": {
+      "sql": "SELECT event_name, COUNT(*) AS n FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2030-01-01 00:00:00' GROUP BY 1",
+      "body": {
+        "result": {
+          "request_id": "dqe-prod-01M8JP9NZVYPEAN2TRWTPRDB2H",
+          "schema": [
+            {
+              "name": "plan",
+              "descriptor": "Utf8"
+            }
+          ],
+          "rows": [
+            {
+              "plan": "{\n  \"name\": \"ProjectionExec\",\n  \"output_partitions\": 1,\n  \"rows\": 0,\n  \"expressions\": [\n    \"event_name@0 as event_name\",\n    \"count(Int64(1))@1 as n\"\n  ],\n  \"children\": [\n    {\n      \"name\": \"AggregateExec\",\n      \"output_partitions\": 1,\n      \"rows\": 0,\n      \"mode\": \"SinglePartitioned\",\n      \"group_by\": [\n        \"event_name@0 as event_name\"\n      ],\n      \"aggregates\": [\n        \"count(Int64(1))\"\n      ],\n      \"children\": [\n        {\n          \"name\": \"ProjectionExec\",\n          \"output_partitions\": 1,\n          \"rows\": 0,\n          \"size_approx\": \"0B\",\n          \"expressions\": [\n            \"event_name@1 as event_name\"\n          ],\n          \"children\": [\n            {\n              \"name\": \"EmptyExec\",\n              \"output_partitions\": 1,\n              \"rows\": 0,\n              \"size\": \"0B\",\n              \"description\": \"EmptyExec\"\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
+            }
+          ],
+          "metrics": {
+            "r2_requests_count": 0,
+            "files_scanned": 0,
+            "bytes_scanned": 0,
+            "cache_hits": 0
+          }
+        },
+        "success": true,
+        "errors": [],
+        "messages": []
+      }
+    },
+    "L_status_noproject": {
+      "sql": "SELECT 'events' AS table_name,\n  COUNT(*) AS approx_rows,\n  MIN(__ingest_ts) AS oldest_ingest_ts,\n  MAX(__ingest_ts) AS latest_ingest_ts,\n  MAX(received_at) AS latest_received_at\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2025-11-22 00:00:00'\n  AND project_id = 'no-such-project'\nUNION ALL\nSELECT 'identity_edges' AS table_name,\n  COUNT(*) AS approx_rows,\n  MIN(__ingest_ts) AS oldest_ingest_ts,\n  MAX(__ingest_ts) AS latest_ingest_ts,\n  MAX(received_at) AS latest_received_at\nFROM hapsu.identity_edges\nWHERE __ingest_ts >= TIMESTAMP '2025-11-22 00:00:00'\n  AND project_id = 'no-such-project'\nLIMIT 2",
+      "body": {
+        "result": {
+          "request_id": "dqe-prod-01M8JP9Q184QX6E1N4PANBRX5A",
+          "schema": [
+            {
+              "name": "plan",
+              "descriptor": "Utf8"
+            }
+          ],
+          "rows": [
+            {
+              "plan": "{\n  \"name\": \"CoalescePartitionsExec\",\n  \"output_partitions\": 1,\n  \"rows\": 2,\n  \"size_approx\": \"64B\",\n  \"children\": [\n    {\n      \"name\": \"UnionExec\",\n      \"output_partitions\": 2,\n      \"rows\": 2,\n      \"size_approx\": \"64B\",\n      \"description\": \"UnionExec\",\n      \"children\": [\n        {\n          \"name\": \"ProjectionExec\",\n          \"output_partitions\": 1,\n          \"rows\": 1,\n          \"size_approx\": \"32B\",\n          \"expressions\": [\n            \"events as table_name\",\n            \"0 as approx_rows\",\n            \"NULL as oldest_ingest_ts\",\n            \"NULL as latest_ingest_ts\",\n            \"NULL as latest_received_at\"\n          ],\n          \"children\": [\n            {\n              \"name\": \"PlaceholderRowExec\",\n              \"output_partitions\": 1,\n              \"rows\": 1,\n              \"size\": \"32B\"\n            }\n          ]\n        },\n        {\n          \"name\": \"ProjectionExec\",\n          \"output_partitions\": 1,\n          \"rows\": 1,\n          \"size_approx\": \"32B\",\n          \"expressions\": [\n            \"identity_edges as table_name\",\n            \"0 as approx_rows\",\n            \"NULL as oldest_ingest_ts\",\n            \"NULL as latest_ingest_ts\",\n            \"NULL as latest_received_at\"\n          ],\n          \"children\": [\n            {\n              \"name\": \"PlaceholderRowExec\",\n              \"output_partitions\": 1,\n              \"rows\": 1,\n              \"size\": \"32B\"\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
+            }
+          ],
+          "metrics": {
+            "r2_requests_count": 0,
+            "files_scanned": 0,
+            "bytes_scanned": 0,
+            "cache_hits": 0
+          }
+        },
+        "success": true,
+        "errors": [],
+        "messages": []
+      }
+    },
+    "M_empty_max": {
+      "sql": "SELECT COUNT(*) AS n, MAX(received_at) AS m FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2030-01-01 00:00:00'",
+      "body": {
+        "result": {
+          "request_id": "dqe-prod-01M8JP9QXJ8ACP8BN4TMS531JD",
+          "schema": [
+            {
+              "name": "plan",
+              "descriptor": "Utf8"
+            }
+          ],
+          "rows": [
+            {
+              "plan": "{\n  \"name\": \"ProjectionExec\",\n  \"output_partitions\": 1,\n  \"rows\": 1,\n  \"size\": \"16B\",\n  \"expressions\": [\n    \"0 as n\",\n    \"NULL as m\"\n  ],\n  \"children\": [\n    {\n      \"name\": \"PlaceholderRowExec\",\n      \"output_partitions\": 1,\n      \"rows\": 1,\n      \"size\": \"16B\"\n    }\n  ]\n}"
+            }
+          ],
+          "metrics": {
+            "r2_requests_count": 0,
+            "files_scanned": 0,
+            "bytes_scanned": 0,
+            "cache_hits": 0
+          }
+        },
+        "success": true,
+        "errors": [],
+        "messages": []
+      }
+    },
+    "F1_raw_ordered_exact": {
+      "sql": "WITH a AS (\n  SELECT e.distinct_id AS actor,\n         e.event_name, e.occurred_at, e.properties\n  FROM hapsu.events e\n  WHERE e.__ingest_ts >= TIMESTAMP '2026-05-01 00:00:00' - INTERVAL '5 minutes' AND e.__ingest_ts < TIMESTAMP '2026-11-01 00:00:00' + INTERVAL '30 days' + INTERVAL '10 minutes'\n    AND e.project_id = 'hapsu-poc'\n    AND e.occurred_at >= TIMESTAMP '2026-05-01 00:00:00' AND e.occurred_at < TIMESTAMP '2026-11-01 00:00:00'\n    AND e.event_name IN ('product_viewed', 'product_added', 'order_completed')\n),\ns1 AS (SELECT actor, MIN(occurred_at) AS t1 FROM a\n       WHERE event_name = 'product_viewed' AND json_get_str(properties, 'category') = 'electronics'\n       GROUP BY actor),\ns2 AS (SELECT a.actor, MIN(a.occurred_at) AS t2 FROM a JOIN s1 ON a.actor = s1.actor\n       WHERE a.event_name = 'product_added' AND a.occurred_at >= s1.t1 GROUP BY a.actor),\ns3 AS (SELECT DISTINCT a.actor FROM a JOIN s2 ON a.actor = s2.actor\n       WHERE a.event_name = 'order_completed' AND a.occurred_at >= s2.t2)\nSELECT (SELECT COUNT(*) FROM s1) AS step1, (SELECT COUNT(*) FROM s2) AS step2, (SELECT COUNT(*) FROM s3) AS step3\nLIMIT 10000",
+      "body": {
+        "result": {
+          "request_id": "dqe-prod-01M8JP5QP4Q5RTGZPT28XRRNBP",
+          "schema": [
+            {
+              "name": "plan",
+              "descriptor": "Utf8"
+            }
+          ],
+          "rows": [
+            {
+              "plan": "{\n  \"name\": \"ProjectionExec\",\n  \"output_partitions\": 1,\n  \"rows\": 1,\n  \"size\": \"24B\",\n  \"expressions\": [\n    \"252865 as step1\",\n    \"156873 as step2\",\n    \"87574 as step3\"\n  ],\n  \"children\": [\n    {\n      \"name\": \"PlaceholderRowExec\",\n      \"output_partitions\": 1,\n      \"rows\": 1,\n      \"size\": \"0B\"\n    }\n  ]\n}"
+            }
+          ],
+          "metrics": {
+            "r2_requests_count": 0,
+            "files_scanned": 0,
+            "bytes_scanned": 0,
+            "cache_hits": 0
+          }
+        },
+        "success": true,
+        "errors": [],
+        "messages": []
+      }
+    }
+  },
+  "budget_422": {
+    "C7_persons_merged_exact": {
+      "result": null,
+      "success": false,
+      "errors": [
+        {
+          "code": 40015,
+          "message": "scan budget exceeded: scanning too much data for count(DISTINCT) without GROUP BY. Reduce data with WHERE clauses, use approximate functions (APPROX_DISTINCT, APPROX_MEDIAN, APPROX_PERCENTILE_CONT), add a GROUP BY to distribute the aggregation, or narrow the column selection."
+        }
+      ],
+      "messages": [
+        "[40015] scan budget exceeded: scanning too much data for count(DISTINCT) without GROUP BY. Reduce data with WHERE clauses, use approximate functions (APPROX_DISTINCT, APPROX_MEDIAN, APPROX_PERCENTILE_CONT), add a GROUP BY to distribute the aggregation, or narrow the column selection."
+      ]
+    },
+    "F9_raw_ordered_single_scan": {
+      "result": null,
+      "success": false,
+      "errors": [
+        {
+          "code": 40015,
+          "message": "scan budget exceeded: scanning too much data for 2 unbounded window operators. Reduce data with WHERE clauses, use approximate functions (APPROX_DISTINCT, APPROX_MEDIAN, APPROX_PERCENTILE_CONT), add a GROUP BY to distribute the aggregation, or narrow the column selection."
+        }
+      ],
+      "messages": [
+        "[40015] scan budget exceeded: scanning too much data for 2 unbounded window operators. Reduce data with WHERE clauses, use approximate functions (APPROX_DISTINCT, APPROX_MEDIAN, APPROX_PERCENTILE_CONT), add a GROUP BY to distribute the aggregation, or narrow the column selection."
+      ]
+    }
+  }
+}

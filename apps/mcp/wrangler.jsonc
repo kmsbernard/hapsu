@@ -26,11 +26,12 @@
     "default": { "type": "worker", "cache": { "enabled": false } },
     "ToolResultCache": { "type": "worker", "cache": { "enabled": true } }
   },
-  // MAX_SCAN_BYTES: EXPLAIN scan-byte ceiling for agent queries (10 GiB). See src/env.ts.
+  // MAX_SCAN_BYTES: per-query ceiling on EXPLAIN's upper bound (files left after __ingest_ts
+  // pruning, once per scan): 200 GB, a worst case of $0.50 at $0.0025/GB. See src/sql/guarded.ts.
   // HAPSU_NAMESPACE: Iceberg namespace of events and identity_edges.
   // Optional vars (see src/env.ts): DEFAULT_PROJECT_ID, and ACCESS_AUD to accept Cloudflare
   // Access-authenticated requests (off when unset).
-  "vars": { "MAX_SCAN_BYTES": "10737418240", "HAPSU_NAMESPACE": "hapsu" },
+  "vars": { "MAX_SCAN_BYTES": "200000000000", "HAPSU_NAMESPACE": "hapsu" },
   // Secrets, set with `wrangler secret put <NAME>` (never written here):
   //   BASIN_ACCOUNT_ID, BASIN_BUCKET, BASIN_SQL_TOKEN
   //   MCP_AUTH_TOKENS: Bearer tokens for MCP clients (comma-separated, 32+ characters each;
@@ -39,7 +40,7 @@
   "env": {
     "staging": {
       "cache": { "enabled": true },
-      "vars": { "MAX_SCAN_BYTES": "10737418240", "HAPSU_NAMESPACE": "hapsu" }
+      "vars": { "MAX_SCAN_BYTES": "200000000000", "HAPSU_NAMESPACE": "hapsu" }
     }
   }
 }

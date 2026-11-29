@@ -31,8 +31,9 @@ export const runSqlTool = defineTool({
     "Call get_schema first: every SELECT reading events must bound __ingest_ts in its own WHERE clause or the " +
     "query is refused, and the response explains what to change. Count events with COUNT(DISTINCT event_id), " +
     "reduce to one row per event_id before summing, and filter users on distinct_id. Results default to " +
-    `LIMIT ${DEFAULT_LIMIT} (max ${MAX_LIMIT}, page with OFFSET); 30 s timeout; queries whose EXPLAIN estimate ` +
-    "exceeds the scan limit are refused before running. Returns the SQL actually run, elapsed time, bytes and " +
+    `LIMIT ${DEFAULT_LIMIT} (max ${MAX_LIMIT}, page with OFFSET); 30 s timeout. Each CTE reference is a new scan, ` +
+    "scalar subqueries over tables are refused, and queries whose EXPLAIN upper bound exceeds the per-query " +
+    "limit are refused before running. Returns the SQL actually run, elapsed time, estimated and measured bytes, " +
     "files scanned, and guard warnings.",
   input: runSqlInput,
   cacheTtlSeconds: null,

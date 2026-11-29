@@ -554,7 +554,7 @@ describe("identity column warning", () => {
     ],
     [
       "user_id in a subquery's WHERE",
-      `SELECT 1 FROM hapsu.events WHERE ${RECENT} AND distinct_id IN (SELECT to_id FROM hapsu.identity_edges WHERE to_id = (SELECT MAX(user_id) FROM hapsu.events WHERE ${RECENT} AND user_id IS NOT NULL))`,
+      `SELECT 1 FROM hapsu.events WHERE ${RECENT} AND distinct_id IN (SELECT to_id FROM hapsu.identity_edges WHERE to_id IN (SELECT user_id FROM hapsu.events WHERE ${RECENT} AND user_id IS NOT NULL))`,
     ],
   ])("warns: %s", (_name, sql) => {
     expect(guardSql(sql).ok).toBe(true);

@@ -115,8 +115,9 @@ def main() -> int:
 
     def job(*args: str) -> tuple[int, dict[str, Any], float]:
         start = time.monotonic()
+        owner = [] if args[0] == "status" or "--dry-run" in args else ["--owner", "live-c2"]  # one run, one lease owner
         proc = subprocess.run(
-            [sys.executable, "-m", "hapsu_cleanup", "gdpr", *args], env=job_env, capture_output=True, text=True, check=False
+            [sys.executable, "-m", "hapsu_cleanup", "gdpr", *args, *owner], env=job_env, capture_output=True, text=True, check=False
         )
         elapsed = round(time.monotonic() - start, 2)
         for secret in (token, account):

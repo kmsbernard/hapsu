@@ -1,0 +1,35 @@
+import { createClient, type SegmentClient } from "@segment/analytics-react-native";
+import PostHog from "posthog-react-native";
+import { POSTHOG_API_KEY, SEGMENT_WRITE_KEY } from "./config";
+
+export interface Sdks {
+  segment: SegmentClient;
+  posthog: PostHog;
+}
+
+/**
+ * Both SDKs pointed at the recorder, configured only through documented options. Flush
+ * settings stay at the SDK defaults (Segment: 20 events / 30 s; PostHog: 20 events / 10 s),
+ * because the retry recordings must show what an app with default settings does.
+ */
+export function createSdks(base: string): Sdks {
+  const segment = createClient({
+    writeKey: SEGMENT_WRITE_KEY,
+    // brief 6.2: `proxy` + `useSegmentEndpoints` → POST <base>/v1/b; `cdnProxy` → GET
+    // <base>/v1/projects/<key>/settings; `defaultSettings` covers a failed settings call.
+    proxy: `${base}/v1`,
+    cdnProxy: `${base}/v1`,
+    useSegmentEndpoints: true,
+    defaultSettings: { integrations: { "Segment.io": {} } },
+    // Off by default; on here so background / foreground produce events to record.
+    trackAppLifecycleEvents: true,
+    debug: true,
+  });
+  const posthog = new PostHog(POSTHOG_API_KEY, {
+    host: base,
+    // The 4.x default; stated so the recording does not depend on it changing.
+    captureAppLifecycleEvents: true,
+    enableSessionReplay: false,
+  });
+  return { segment, posthog };
+}

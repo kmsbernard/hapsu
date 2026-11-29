@@ -5,6 +5,7 @@ import {
   GdprWorkflow,
   gdprParams,
   isStalePrepare,
+  leaseOwner,
   MAX_UNITS,
   readPlan,
   staleUnits,
@@ -22,6 +23,17 @@ function out(action: string, fields: Record<string, unknown>, exitCode = 0): Fak
   return { exitCode, stdout: `${JSON.stringify(body)}\n` };
 }
 const failed = (action: string, error = "GdprError: boom") => out(action, { error }, 1);
+/** A commit's StalePrepare as the job prints it: structured units, plus the message. */
+const staleReport = (units: string[]) =>
+  out(
+    "commit",
+    {
+      status: "stale",
+      stale_units: units,
+      error: `StalePrepare: partitions changed since they were rewritten, run rewrite again: ${JSON.stringify(units)}`,
+    },
+    1,
+  );
 
 const COMPACTION_PAUSED = {
   events: {
@@ -88,8 +100,27 @@ function keyOf(args: string[]): string {
   const flag = (name: string) => rest[rest.indexOf(name) + 1];
   if (action === "rewrite") return `rewrite ${flag("--unit")}`;
   if (action === "commit") return `commit ${flag("--table")}`;
+  if (action === "plan" && rest.includes("--dry-run")) return "preview";
   return action;
 }
+
+/** The `--owner` a command carried, if any. */
+function ownerOf(args: string[]): string | undefined {
+  const at = args.indexOf("--owner");
+  return at < 0 ? undefined : args[at + 1];
+}
+
+/** What the job says when another instance holds or has taken the lease. */
+const leaseLost = (action: string) =>
+  out(
+    action,
+    {
+      status: "lease_lost",
+      error: "LeaseLost: run gdpr-x no longer holds the GDPR lease: gdpr-other took it",
+      lease: { state: "held", owner: "gdpr-other", generation: 7, batch_id: BATCH },
+    },
+    1,
+  );
 
 /** Answers every gdpr command like the job would, unless `overrides` says otherwise. */
 function gdprJob(job: Job = {}): FakeContainer {
@@ -99,8 +130,26 @@ function gdprJob(job: Job = {}): FakeContainer {
     const key = keyOf(args);
     const scripted = job.overrides?.[key]?.shift();
     if (scripted) return scripted;
-    const action = args[1] ?? "";
+    const action = key === "preview" ? "preview" : (args[1] ?? "");
     switch (action) {
+      case "preview":
+        return out("plan", {
+          dry_run: true,
+          status: "would_plan",
+          refused_by_lease: false,
+          lease: { state: "none" },
+          eligible_through_day: "2026-11-26",
+          requests_to_claim: ["req_01", "req_02"],
+          requests: 2,
+          targets: 2,
+          conflicts: 1,
+          units,
+          unit_count: units.length,
+          tables,
+          bytes_to_read: 5000,
+          bytes_to_rewrite_at_most: 3000,
+          deferred_partitions: [{ table: "events", day: "2026-11-28", candidate_files: 1 }],
+        });
       case "plan":
         if (job.status === "empty") {
           return out("plan", { status: "empty", stale_requests_removed: 0, carry_over_waiting: 0 });
@@ -148,6 +197,23 @@ function gdprJob(job: Job = {}): FakeContainer {
           batch_id: BATCH,
           orphans_removed: { events: 1 },
           compaction: COMPACTION_RESTORED,
+        });
+      case "release":
+        return out("release", { status: "released" });
+      case "status":
+        return out("status", {
+          open_batch: { batch_id: BATCH, phase: "paused", units: 3 },
+          lease: { state: "held", owner: "gdpr-other", ttl_s: 900 },
+          compaction: { events: { now: "disabled", assessment: "paused_by_running_batch" } },
+          queue: { requests: 1, pending: 1 },
+          carry_over: { ready: 0, waiting: 0 },
+          batches_done: 4,
+        });
+      case "restore-compaction":
+        return out("restore-compaction", {
+          status: "restored",
+          batch_id: BATCH,
+          compaction: { events: { before: "enabled", after: "enabled", action: "restored" } },
         });
       default:
         return out(action, { error: `unknown action ${action}` }, 2);
@@ -203,6 +269,8 @@ describe("GdprWorkflow", () => {
       BATCH,
       "--unit",
       "events/2026-01-02",
+      "--owner",
+      "gdpr-ok",
     ]);
     expect(fake.jobs.map((j) => j.cmd.slice(1))).toContainEqual([
       "gdpr",
@@ -211,7 +279,11 @@ describe("GdprWorkflow", () => {
       BATCH,
       "--table",
       "identity_edges",
+      "--owner",
+      "gdpr-ok",
     ]);
+    // Every unit runs under this instance's lease.
+    expect(fake.jobs.map((j) => ownerOf(j.cmd))).toEqual(fake.jobs.map(() => "gdpr-ok"));
     expect(fake.running).toBe(false);
     // One container for the whole run: only the first command started it.
     expect(fake.starts).toHaveLength(1);
@@ -300,7 +372,15 @@ describe("GdprWorkflow", () => {
         "abort",
         "destroy",
       ]);
-      expect(fake.jobs.at(-1)?.cmd.slice(1)).toEqual(["gdpr", "abort", "--batch", BATCH]);
+      expect(fake.jobs.at(-1)?.cmd.slice(1)).toEqual([
+        "gdpr",
+        "abort",
+        "--batch",
+        BATCH,
+        "--owner",
+        id,
+        "--rollback",
+      ]);
       expect(fake.running).toBe(false);
       expect(logged()).toContain('"event":"cleanup.gdpr.aborted"');
       expect(logged()).toContain("GdprError: boom");
@@ -404,10 +484,7 @@ describe("GdprWorkflow", () => {
   });
 
   it("rewrites the units a commit reports as stale, then commits again", async () => {
-    const stale = failed(
-      "commit",
-      "StalePrepare: partitions changed since they were rewritten, run rewrite again: ['events/2026-01-02']",
-    );
+    const stale = staleReport(["events/2026-01-02"]);
     const fake = gdprJob({ overrides: { "commit events": [stale] } });
     await using instance = await start("gdpr-stale", fake);
     await instance.waitForStatus("complete");
@@ -431,11 +508,52 @@ describe("GdprWorkflow", () => {
     });
   });
 
-  it("gives up after the stale rounds and aborts", async () => {
-    const stale = failed(
+  it("reads the stale units from the structured field, never from the error text", async () => {
+    // The text names a unit, but without `status: "stale"` and `stale_units` it is a plain
+    // terminal failure: no rewrite is guessed from free text.
+    const textOnly = failed(
       "commit",
-      "StalePrepare: partitions changed since they were rewritten, run rewrite again: ['events/2026-01-01']",
+      "StalePrepare: partitions changed since they were rewritten, run rewrite again: ['events/2026-01-02']",
     );
+    const fake = gdprJob({ overrides: { "commit events": [textOnly] } });
+    await using instance = await start("gdpr-stale-text", fake);
+    await instance.waitForStatus("errored");
+    const t = trace(fake);
+    expect(t.filter((e) => e === "rewrite events/2026-01-02")).toHaveLength(1);
+    expect(t.slice(-3)).toEqual(["start", "abort", "destroy"]);
+
+    // The field decides even when the text names other units.
+    const fieldOnly = out(
+      "commit",
+      {
+        status: "stale",
+        stale_units: ["events/2026-01-01"],
+        error: "StalePrepare: see stale_units",
+      },
+      1,
+    );
+    const second = gdprJob({ overrides: { "commit events": [fieldOnly] } });
+    await using other = await start("gdpr-stale-field", second);
+    await other.waitForStatus("complete");
+    expect(trace(second).filter((e) => e === "rewrite events/2026-01-01")).toHaveLength(2);
+    expect(trace(second).filter((e) => e === "rewrite events/2026-01-02")).toHaveLength(1);
+  });
+
+  it("rejects malformed stale units without rewriting anything", async () => {
+    const bad = out(
+      "commit",
+      { status: "stale", stale_units: ["events/../../x"], error: "StalePrepare" },
+      1,
+    );
+    const fake = gdprJob({ overrides: { "commit events": [bad] } });
+    await using instance = await start("gdpr-stale-bad", fake);
+    await instance.waitForStatus("errored");
+    expect(fake.jobs.some((j) => j.cmd.includes("events/../../x"))).toBe(false);
+    expect(logged()).toContain("malformed stale_units");
+  });
+
+  it("gives up after the stale rounds and aborts", async () => {
+    const stale = staleReport(["events/2026-01-01"]);
     const fake = gdprJob({ overrides: { "commit events": [stale, stale, stale, stale] } });
     await using instance = await start("gdpr-stale-exhausted", fake);
     await instance.waitForStatus("errored");
@@ -471,20 +589,142 @@ describe("GdprWorkflow", () => {
     const fake = gdprJob({ units });
     await using instance = await start("gdpr-too-many", fake);
     await instance.waitForStatus("errored");
-    expect(trace(fake)).toEqual(["start", "plan", "destroy"]);
+    // Nothing paused, so no abort; the lease plan took is given back.
+    expect(trace(fake)).toEqual(["start", "plan", "release", "destroy"]);
     expect(logged()).toContain(`more than one instance runs (${MAX_UNITS})`);
   });
 
-  it("plan only: plans and stops", async () => {
+  it('{"action":"plan"} is a read-only preview: no lease, nothing claimed', async () => {
     const fake = gdprJob();
-    await using instance = await start("gdpr-plan-only", fake, { action: "plan" });
+    await using instance = await start("gdpr-preview", fake, { action: "plan" });
     await instance.waitForStatus("complete");
-    expect(trace(fake)).toEqual(["start", "plan", "destroy"]);
-    expect(await instance.getOutput()).toEqual({
+    expect(trace(fake)).toEqual(["start", "preview", "destroy"]);
+    expect(fake.jobs[0]?.cmd.slice(1)).toEqual(["gdpr", "plan", "--dry-run"]);
+    const output = await instance.getOutput();
+    expect(output).toMatchObject({
       action: "plan",
+      status: "would_plan",
+      report: {
+        dry_run: true,
+        requests: 2,
+        targets: 2,
+        unit_count: 3,
+        units_remaining: 3,
+        bytes_to_rewrite_at_most: 3000,
+        deferred_partitions: [{ table: "events", day: "2026-11-28" }],
+      },
+    });
+    // Request IDs it would claim stay out of step output, like everywhere else.
+    expect(JSON.stringify(output)).not.toContain("req_01");
+    expect(JSON.stringify(await instance.waitForStepResult({ name: "preview" }))).not.toContain(
+      "req_01",
+    );
+  });
+
+  it('{"action":"claim"} plans for real, then gives the lease back and stops', async () => {
+    const fake = gdprJob();
+    await using instance = await start("gdpr-claim", fake, { action: "claim" });
+    await instance.waitForStatus("complete");
+    expect(trace(fake)).toEqual(["start", "plan", "release", "destroy"]);
+    expect(fake.jobs.map((j) => j.cmd.slice(1))).toEqual([
+      ["gdpr", "plan", "--owner", "gdpr-claim"],
+      ["gdpr", "release", "--owner", "gdpr-claim"],
+    ]);
+    expect(await instance.getOutput()).toEqual({
+      action: "claim",
       status: "planned",
       batchId: BATCH,
       units: 3,
+    });
+  });
+
+  it("status and restore-compaction are single steps", async () => {
+    const fake = gdprJob();
+    await using instance = await start("gdpr-status", fake, { action: "status" });
+    await instance.waitForStatus("complete");
+    expect(fake.jobs.map((j) => j.cmd.slice(1))).toEqual([["gdpr", "status"]]);
+    expect(await instance.getOutput()).toMatchObject({
+      action: "status",
+      report: { lease: { owner: "gdpr-other" }, queue: { pending: 1 } },
+    });
+
+    const restore = gdprJob();
+    await using healed = await start("gdpr-restore", restore, { action: "restore-compaction" });
+    await healed.waitForStatus("complete");
+    expect(restore.jobs.map((j) => j.cmd.slice(1))).toEqual([
+      ["gdpr", "restore-compaction", "--owner", "gdpr-restore"],
+    ]);
+    expect(await healed.getOutput()).toMatchObject({
+      action: "restore-compaction",
+      status: "restored",
+      report: { compaction: { events: { action: "restored" } } },
+    });
+  });
+
+  it("a plan refused by another instance's lease ends the run before anything is touched", async () => {
+    const refused = out(
+      "plan",
+      {
+        status: "lease_refused",
+        error:
+          "LeaseHeld: another GDPR run (gdpr-other) holds the lease; refusing to run beside it",
+        lease: { state: "held", owner: "gdpr-other" },
+      },
+      1,
+    );
+    const fake = gdprJob({ overrides: { plan: [refused] } });
+    await using instance = await start("gdpr-refused", fake);
+    await instance.waitForStatus("errored");
+    expect(trace(fake)).toEqual(["start", "plan", "destroy"]); // once, no pause, no abort
+    expect(logged()).toContain("holds the lease");
+  });
+
+  describe("a unit refused by the lease is terminal and the rollback never aborts the other run's batch", () => {
+    const notOwner = out("abort", {
+      status: "not_owner",
+      batch_id: BATCH,
+      reason: "LeaseLost: run gdpr-x no longer holds the GDPR lease: gdpr-other took it",
+      lease: { state: "held", owner: "gdpr-other" },
+    });
+    it.each([
+      ["pause", []],
+      ["rewrite events/2026-01-02", ["pause", "rewrite events/2026-01-01"]],
+      ["commit events", ["pause", ...UNITS.map((u) => `rewrite ${u}`)]],
+      [
+        "finalize",
+        ["pause", ...UNITS.map((u) => `rewrite ${u}`), "commit events", "commit identity_edges"],
+      ],
+    ])("%s refused", async (point, before) => {
+      const fake = gdprJob({
+        overrides: { [point]: [leaseLost(point.split(" ")[0] ?? point)], abort: [notOwner] },
+      });
+      const id = `gdpr-lost-${point.replace(/[^a-z0-9]+/g, "-")}`;
+      await using instance = await start(id, fake);
+      await instance.waitForStatus("errored");
+
+      expect(trace(fake)).toEqual([
+        "start",
+        "plan",
+        ...before,
+        point, // once: a lease refusal is the job's own terminal answer, not retried
+        "destroy",
+        "start",
+        "abort", // once: `not_owner` ends the rollback, no retry against the other run
+        "destroy",
+      ]);
+      // The rollback's abort is owner-checked: the job acts only for this instance's lease.
+      expect(fake.jobs.at(-1)?.cmd.slice(1)).toEqual([
+        "gdpr",
+        "abort",
+        "--batch",
+        BATCH,
+        "--owner",
+        id,
+        "--rollback",
+      ]);
+      expect(logged()).toContain("cleanup.gdpr.abort_skipped_not_owner");
+      expect(logged()).not.toContain('"event":"cleanup.gdpr.aborted"');
+      expect(fake.running).toBe(false);
     });
   });
 
@@ -499,7 +739,7 @@ describe("GdprWorkflow", () => {
       batch: "20261122T183700Z-ffffff",
     });
     await refused.waitForStatus("errored");
-    expect(trace(other)).toEqual(["start", "plan", "destroy"]); // no pause, so no abort
+    expect(trace(other)).toEqual(["start", "plan", "release", "destroy"]); // no pause, so no abort
     expect(logged()).toContain(`the open batch is ${BATCH}`);
   });
 
@@ -607,6 +847,9 @@ describe("gdprParams", () => {
     [undefined, { action: "run", batch: undefined }],
     [{}, { action: "run", batch: undefined }],
     [{ action: "plan" }, { action: "plan", batch: undefined }],
+    [{ action: "claim" }, { action: "claim", batch: undefined }],
+    [{ action: "status" }, { action: "status", batch: undefined }],
+    [{ action: "restore-compaction" }, { action: "restore-compaction", batch: undefined }],
     [{ batch: BATCH }, { action: "run", batch: BATCH }],
     [
       { action: "abort", batch: BATCH },
@@ -619,6 +862,8 @@ describe("gdprParams", () => {
     [{ action: "delete" }, "action"],
     [{ action: "abort" }, "abort needs batch"],
     [{ action: "plan", batch: BATCH }, "plan takes no batch"],
+    [{ action: "claim", batch: BATCH }, "claim takes no batch"],
+    [{ action: "status", batch: BATCH }, "status takes no batch"],
     [{ batch: "../x" }, "batch must be"],
     [{ batch: `${BATCH} --queue-file /etc/passwd` }, "batch must be"],
     [{ dryRun: true }, "unknown params"],
@@ -655,17 +900,36 @@ describe("readPlan", () => {
 describe("StalePrepare", () => {
   const report = {
     ok: false,
-    error:
-      "StalePrepare: partitions changed since they were rewritten, run rewrite again: ['events/2026-01-02', 'events/2026-01-03']",
+    status: "stale",
+    stale_units: ["events/2026-01-02", "events/2026-01-03", "identity_edges/2026-01-02"],
+    error: "StalePrepare: partitions changed since they were rewritten",
   };
-  it("is recognised from the report's error", () => {
+  it("is recognised from the structured status and field", () => {
     expect(isStalePrepare(report)).toBe(true);
     expect(isStalePrepare({ ok: false, error: "GdprError: commit of events failed" })).toBe(false);
-    expect(isStalePrepare({ ok: true, error: "StalePrepare: x" })).toBe(false);
+    expect(isStalePrepare({ ok: false, error: "StalePrepare: ['events/2026-01-02']" })).toBe(false);
+    expect(isStalePrepare({ ok: false, status: "stale" })).toBe(false);
+    expect(isStalePrepare({ ...report, ok: true })).toBe(false);
   });
   it("lists the table's stale units", () => {
     expect(staleUnits(report, "events")).toEqual(["events/2026-01-02", "events/2026-01-03"]);
-    expect(staleUnits(report, "identity_edges")).toEqual([]);
+    expect(staleUnits(report, "identity_edges")).toEqual(["identity_edges/2026-01-02"]);
+  });
+  it("rejects malformed units", () => {
+    expect(() =>
+      staleUnits({ ...report, stale_units: ["events/2026-01-02 --x"] }, "events"),
+    ).toThrow("malformed");
+    expect(() => staleUnits({ ...report, stale_units: [7] }, "events")).toThrow("malformed");
+  });
+});
+
+describe("leaseOwner", () => {
+  it("accepts Workflow instance IDs", () => {
+    expect(leaseOwner("gdpr-d3b4e1a0-1c2d-4e5f-8a9b-0c1d2e3f4a5b")).toMatch(/^gdpr-/);
+    expect(leaseOwner("9f8e7d6c-5b4a-4321-8fed-cba987654321")).toHaveLength(36);
+  });
+  it.each(["", "-x", "a b", "user@example.com", "x".repeat(101)])("rejects %j", (id) => {
+    expect(() => leaseOwner(id)).toThrow("lease owner");
   });
 });
 
