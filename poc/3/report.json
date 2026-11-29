@@ -1,0 +1,285 @@
+{
+  "poc": 3,
+  "generated_at": "2026-11-29T14:23:53+00:00",
+  "verdict": "PENDING",
+  "verdict_meaning": "당일 본 실행(setup·run)의 남은 단계를 실행하면 G1 판정 가능",
+  "g1_verdict": "PENDING",
+  "g1_ready": false,
+  "g1_meaning": "당일 본 실행 미완료 — setup/run 완료 후 G1 판정",
+  "followup_status": {
+    "a_expiry_and_recheck": "PENDING",
+    "b_pipelines_rewrite": "PENDING"
+  },
+  "profile": "scaled",
+  "profile_description": "100M events/month file layout; 12 days at full 100M/month byte density, the rest at ~5%",
+  "rehearsal": false,
+  "same_day_early": false,
+  "compaction_backstop_used": false,
+  "compaction_backstops": {
+    "setup": {
+      "compaction_backstop_used": false,
+      "status": "commit_unknown"
+    }
+  },
+  "deferred_for_followup_b": [],
+  "instance": "hapsu-p4-ej3p8o",
+  "setup_day": "2026-11-29",
+  "criteria": [
+    {
+      "id": "ttl_under_30s",
+      "scope": "same_day",
+      "criterion": "TTL: 365일 초과 파티션 메타데이터 드롭 (events + identity_edges) < 30초",
+      "measured": null,
+      "threshold": "< 30 s",
+      "verdict": "PENDING",
+      "note": ""
+    },
+    {
+      "id": "concurrent_commit_snap_changed",
+      "scope": "same_day",
+      "criterion": "준비 구간 ≥150초 동안 Pipelines 스냅샷 변경(snap_changed=True) 상태에서 2단계 커밋 성공",
+      "measured": null,
+      "threshold": "window ≥ 150 s, snap_changed=True, committed",
+      "verdict": "PENDING",
+      "note": ""
+    },
+    {
+      "id": "gdpr_365_day_user_deleted",
+      "scope": "same_day",
+      "criterion": "365일 활동 유저 1명 삭제 (PostHog 식별 후 user_id IS NULL 행 포함)",
+      "measured": null,
+      "threshold": "대상 행 0 (재작성한 파티션 전체), PostHog user_id NULL 행 포함",
+      "verdict": "PENDING",
+      "note": ""
+    },
+    {
+      "id": "shared_device_other_user_intact",
+      "scope": "same_day",
+      "criterion": "공용 기기(익명 ID 1개에 2명 연결): 타 유저 데이터 무손상",
+      "measured": null,
+      "threshold": "SH 익명 행·B 행·이웃 N 행 불변, SH→T 묘비, SH→B 유지",
+      "verdict": "PENDING",
+      "note": ""
+    },
+    {
+      "id": "commit_failure_no_orphans",
+      "scope": "same_day",
+      "criterion": "커밋 실패 주입: 고아 파일 0 (자가 정리)",
+      "measured": null,
+      "threshold": "거부·결과불명 후 정리 시 job 파일 0, 응답 유실 시 참조 파일 손실 0, 최종 고아 0",
+      "verdict": "PENDING",
+      "note": ""
+    },
+    {
+      "id": "rewrite_gb_duration_memory",
+      "scope": "same_day",
+      "criterion": "GDPR 1명 삭제: 총 재작성 GB·소요 시간·피크 메모리 측정",
+      "measured": null,
+      "threshold": "측정 완료; 피크 메모리 < 인스턴스 메모리의 80% (standard-1 4096 MiB)",
+      "verdict": "PENDING",
+      "note": ""
+    },
+    {
+      "id": "compaction_paused_and_restored",
+      "scope": "same_day",
+      "criterion": "컴팩션 일시 OFF → 2단계 커밋 → ON (events + identity_edges)",
+      "measured": null,
+      "threshold": "before=enabled, 잡 동안 disabled, 종료 후 enabled (서비스에서 재확인)",
+      "verdict": "PENDING",
+      "note": ""
+    },
+    {
+      "id": "recheck_no_resurrection",
+      "scope": "followup_a",
+      "criterion": "스냅샷 만료 후 재조회: 대상 행 0 · 전체 정상 행 수 불변 (부활·중복 없음)",
+      "measured": null,
+      "threshold": "스냅샷 만료 PASS 이후(약 26시간 이후), 재작성 파티션의 일별 행 수 = 커밋 직후, 대상 0, COUNT = COUNT(DISTINCT) 불변",
+      "verdict": "PENDING",
+      "note": ""
+    },
+    {
+      "id": "old_files_gone_after_expiry",
+      "scope": "followup_a",
+      "criterion": "스냅샷 만료(1d) 후 R2에서 옛 파일 객체 실제 소멸",
+      "measured": null,
+      "threshold": "잡이 테이블에서 뺀 파일(GDPR 원본 + TTL 드롭) 중 R2에 남은 것 0, job 고아 0",
+      "verdict": "PENDING",
+      "note": ""
+    },
+    {
+      "id": "workflow_container_exec",
+      "scope": "same_day",
+      "criterion": "Workflows + Containers 실행 (작업 계획 8절 결정 7: 긴 exec 생존, 콜드 스타트, 메모리)",
+      "measured": null,
+      "threshold": "인스턴스 complete, 컨테이너 유실로 인한 재시도 0, 피크 메모리 < 80%",
+      "verdict": "PENDING",
+      "note": ""
+    },
+    {
+      "id": "followup_b_pipelines_rewrite",
+      "scope": "followup_b",
+      "criterion": "[후속 B] Pipelines가 쓴 당일(S) 파티션 재작성 (S+3 이후)",
+      "measured": null,
+      "threshold": "S 파티션 원본이 Pipelines 경유 파일(loader·gdpr 0), 후속 B 대상 행(user_id NULL 포함)·엣지 0, 타 행 불변",
+      "verdict": "PENDING",
+      "note": "S+3(2026-12-02T00:15:00+00:00) 이후 `poc3 followup-b` 실행"
+    }
+  ],
+  "counts": {
+    "PASS": 0,
+    "WARN": 0,
+    "FAIL": 0,
+    "PENDING": 11,
+    "INCONCLUSIVE": 0
+  },
+  "same_day_counts": {
+    "PASS": 0,
+    "WARN": 0,
+    "FAIL": 0,
+    "PENDING": 8,
+    "INCONCLUSIVE": 0
+  },
+  "followup_counts": {
+    "PASS": 0,
+    "WARN": 0,
+    "FAIL": 0,
+    "PENDING": 3,
+    "INCONCLUSIVE": 0
+  },
+  "setup": {
+    "cf_init": {
+      "seconds": 234.5,
+      "cli_total_seconds": 234.408,
+      "steps": [
+        {
+          "id": "bucket",
+          "status": "created",
+          "seconds": 5.774
+        },
+        {
+          "id": "catalog",
+          "status": "created",
+          "seconds": 6.103
+        },
+        {
+          "id": "compaction",
+          "status": "created",
+          "seconds": 5.768
+        },
+        {
+          "id": "snapshot_expiration",
+          "status": "created",
+          "seconds": 6.072
+        },
+        {
+          "id": "stream_events",
+          "status": "created",
+          "seconds": 5.822
+        },
+        {
+          "id": "sink_events",
+          "status": "created",
+          "seconds": 6.957
+        },
+        {
+          "id": "pipeline_events",
+          "status": "created",
+          "seconds": 6.704
+        },
+        {
+          "id": "stream_identity_edges",
+          "status": "created",
+          "seconds": 8.785
+        },
+        {
+          "id": "sink_identity_edges",
+          "status": "created",
+          "seconds": 7.597
+        },
+        {
+          "id": "pipeline_identity_edges",
+          "status": "created",
+          "seconds": 12.022
+        },
+        {
+          "id": "deploy_ingest",
+          "status": "deployed",
+          "seconds": 8.956
+        },
+        {
+          "id": "deploy_mcp",
+          "status": "deployed",
+          "seconds": 11.217
+        },
+        {
+          "id": "deploy_cleanup",
+          "status": "deployed",
+          "seconds": 130.585
+        },
+        {
+          "id": "verify",
+          "status": "verified",
+          "seconds": 7.044
+        }
+      ]
+    },
+    "load": {},
+    "baseline_tables": {
+      "events": null,
+      "identity_edges": null
+    }
+  },
+  "run": {
+    "early": false,
+    "queued": null,
+    "ttl_instance": null,
+    "gdpr_instance": null,
+    "batch": null,
+    "tail": null,
+    "traffic": null
+  },
+  "followup_b": null,
+  "teardown": null,
+  "execution_interruption": {
+    "status": "STOPPED",
+    "phase": "setup/fault_injection",
+    "source_commit": "c9f269a79691cda0f4769ae0c5e66db48dff546d",
+    "error_code": "commit_unknown",
+    "error_response": {
+      "job": "gdpr",
+      "action": "plan",
+      "ok": false,
+      "error": "CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined",
+      "error_code": "commit_unknown",
+      "started_at": "2026-11-29T13:25:45.271+00:00",
+      "finished_at": "2026-11-29T13:25:52.734+00:00"
+    },
+    "stopped_at_utc": "2026-11-29T13:26:22+00:00",
+    "instance_preserved": true,
+    "bulk_history_load_started": false,
+    "main_run_started": false,
+    "automatic_continuation_stopped": true,
+    "product_code_modified": false,
+    "harness_code_modified": false,
+    "finding": "unknown abort returned exit 0 with status quarantined; the harness proceeded to lost plan, which refused an unresolved events commit. Product reconciliation retains quarantine until it can prove the commit landed or was rejected by a descendant head.",
+    "evidence_limit": "Fault-injection rounds live in a local return value until all rounds finish. The exception prevented saving setup.inject; final orphan and marker counts are unavailable, not zero.",
+    "compaction_backstop_attempted": true,
+    "compaction_backstop_succeeded": false,
+    "backstop_status": "commit_unknown",
+    "source_locations": [
+      "poc/3/harness/phases.py:409",
+      "apps/cleanup/container/src/hapsu_cleanup/gdpr.py:548",
+      "apps/cleanup/container/src/hapsu_cleanup/gdpr_iceberg.py:286"
+    ],
+    "sanitized_log_evidence": [
+      "[13:23:34]   gdpr commit [poc3-inject-d869381c-reject]: exit 1 in 143.27s  GdprError: commit of events failed, 3 replacement files removed: CommitRetriesExhausted: commit still conflicting after 2 attempts: CommitFailedException: Commi",
+      "[13:23:59]   gdpr abort [poc3-inject-d869381c-reject]: exit 0 in 17.89s aborted ",
+      "[13:25:25]   gdpr commit [poc3-inject-d869381c-unknown]: exit 1 in 16.0s  CommitStateUnknownException: ServiceFailure: poc3 fault injection (unknown)",
+      "[13:25:42]   gdpr abort [poc3-inject-d869381c-unknown]: exit 0 in 8.04s quarantined ",
+      "[13:25:52]   gdpr plan [poc3-inject-d869381c-lost]: exit 1 in 7.97s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined",
+      "[13:25:52] live traffic stopped: 45/45 batches accepted",
+      "[13:26:01]   gdpr restore-compaction [poc3-backstop-53963876]: exit 1 in 8.15s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined",
+      "[13:26:10]   gdpr restore-compaction [poc3-backstop-1fc0cf7d]: exit 1 in 7.63s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined"
+    ]
+  }
+}
