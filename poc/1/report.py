@@ -541,7 +541,7 @@ w("## 적재한 데이터와 실제 Pipelines 레이아웃의 차이\n")
 ev = (LAYOUT or {}).get("events", {})
 pe = PIPE["tables"]["events"] if PIPE else {}
 w("| 항목 | Pipelines가 만든 테이블 (부트스트랩 1행) | PoC 1 적재분 |\n|---|---|---|")
-w(f"| 스키마·필드 ID | `__ingest_ts`=1 … `normalization_version`=28 | 동일 (테이블 스키마의 필드 ID로 Parquet 작성) |")
+w("| 스키마·필드 ID | `__ingest_ts`=1부터 마지막 컬럼 `normalization_version`까지 테이블 스키마 순서 | 동일 (테이블 스키마의 필드 ID로 Parquet 작성) |")
 w(f"| 파티션 스펙 / 정렬 | `{' '.join(pe.get('partition_spec', '').split())}` / `{pe.get('sort_order')}` | 동일 (같은 테이블에 커밋) |")
 w(f"| Parquet 작성기 | `{(pe.get('footers') or [{}])[0].get('created_by')}`, ZSTD, 딕셔너리, 통계 | pyarrow 22, ZSTD, 딕셔너리, 컬럼 통계, 행 그룹 최대 1,048,576행 |")
 w(f"| 파일 경로 | `<table>/data/<uuid>.parquet` | 동일 |")
