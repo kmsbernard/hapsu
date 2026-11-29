@@ -1,0 +1,2909 @@
+{
+  "sdk": "segment-analytics-python",
+  "version": "2.4.0",
+  "python": "3.12.13",
+  "ran_at": "2026-11-29T03:11:33+00:00",
+  "verdict": "PASS",
+  "partial_run": null,
+  "checks_passed": 156,
+  "checks_failed": 0,
+  "happy_path": {
+    "all-call-types gzip=True": {
+      "requests": 1,
+      "rows": 10,
+      "edges": [
+        {
+          "project_id": "contract_segment",
+          "from_id": "seg-gz-anon",
+          "to_id": "seg-gz-user",
+          "received_at": "2026-11-29T03:07:08.495000Z",
+          "occurred_at": "2026-11-29T03:07:07.993848Z",
+          "event_id": "seg-gz-identify",
+          "edge_type": "identify",
+          "source_protocol": "segment",
+          "normalization_version": 1
+        },
+        {
+          "project_id": "contract_segment",
+          "from_id": "seg-gz-anon",
+          "to_id": "seg-gz-user",
+          "received_at": "2026-11-29T03:07:08.495000Z",
+          "occurred_at": "2026-11-29T03:07:07.994848Z",
+          "event_id": "seg-gz-track",
+          "edge_type": "observed",
+          "source_protocol": "segment",
+          "normalization_version": 1
+        },
+        {
+          "project_id": "contract_segment",
+          "from_id": "987",
+          "to_id": "1234567",
+          "received_at": "2026-11-29T03:07:08.495000Z",
+          "occurred_at": "2026-11-29T03:07:07.994848Z",
+          "event_id": "seg-gz-track-numeric",
+          "edge_type": "observed",
+          "source_protocol": "segment",
+          "normalization_version": 1
+        },
+        {
+          "project_id": "contract_segment",
+          "from_id": "seg-gz-anon",
+          "to_id": "seg-gz-user",
+          "received_at": "2026-11-29T03:07:08.495000Z",
+          "occurred_at": "2026-11-29T03:07:07.995848Z",
+          "event_id": "seg-gz-alias",
+          "edge_type": "alias",
+          "source_protocol": "segment",
+          "normalization_version": 1
+        }
+      ]
+    },
+    "all-call-types gzip=False": {
+      "requests": 1,
+      "rows": 10,
+      "edges": [
+        {
+          "project_id": "contract_segment",
+          "from_id": "seg-plain-anon",
+          "to_id": "seg-plain-user",
+          "received_at": "2026-11-29T03:07:10.141000Z",
+          "occurred_at": "2026-11-29T03:07:09.635007Z",
+          "event_id": "seg-plain-identify",
+          "edge_type": "identify",
+          "source_protocol": "segment",
+          "normalization_version": 1
+        },
+        {
+          "project_id": "contract_segment",
+          "from_id": "seg-plain-anon",
+          "to_id": "seg-plain-user",
+          "received_at": "2026-11-29T03:07:10.141000Z",
+          "occurred_at": "2026-11-29T03:07:09.635007Z",
+          "event_id": "seg-plain-track",
+          "edge_type": "observed",
+          "source_protocol": "segment",
+          "normalization_version": 1
+        },
+        {
+          "project_id": "contract_segment",
+          "from_id": "seg-plain-anon",
+          "to_id": "seg-plain-user",
+          "received_at": "2026-11-29T03:07:10.141000Z",
+          "occurred_at": "2026-11-29T03:07:09.636007Z",
+          "event_id": "seg-plain-alias",
+          "edge_type": "alias",
+          "source_protocol": "segment",
+          "normalization_version": 1
+        }
+      ]
+    },
+    "batch split (250 events, gzip)": {
+      "request_sizes": [100, 100, 50]
+    },
+    "sync_mode": {
+      "requests": 1
+    }
+  },
+  "geo_control": {
+    "client_event_country_code": "KR"
+  },
+  "aux_calls": {
+    "settings_response": {
+      "integrations": {
+        "Segment.io": {}
+      }
+    }
+  },
+  "retry_table": {
+    "400": {
+      "expected_responses_ts": {
+        "retried": false,
+        "text": "dropped"
+      },
+      "persistent_proxy": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.52,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": [
+          "Unknown error: [400] Bad Request",
+          "Non-retryable error 400 after 1 attempts: [Segment] unknown: {\"error\":\"contract_fault\"} (400)",
+          "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (400)"
+        ]
+      },
+      "transient_proxy": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.52,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": [
+          "Unknown error: [400] Bad Request",
+          "Non-retryable error 400 after 1 attempts: [Segment] unknown: {\"error\":\"contract_fault\"} (400)",
+          "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (400)"
+        ]
+      }
+    },
+    "401": {
+      "expected_responses_ts": {
+        "retried": false,
+        "text": "dropped"
+      },
+      "persistent_proxy": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.51,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": [
+          "Unknown error: [401] Unauthorized",
+          "Non-retryable error 401 after 1 attempts: [Segment] unknown: {\"error\":\"contract_fault\"} (401)",
+          "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (401)"
+        ]
+      },
+      "transient_proxy": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.51,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": [
+          "Unknown error: [401] Unauthorized",
+          "Non-retryable error 401 after 1 attempts: [Segment] unknown: {\"error\":\"contract_fault\"} (401)",
+          "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (401)"
+        ]
+      },
+      "persistent_worker": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.55,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": [
+          "Unknown error: [401] Unauthorized",
+          "Non-retryable error 401 after 1 attempts: [Segment] unknown: {\"error\":\"unknown_write_key\"} (401)",
+          "error uploading: [Segment] unknown: {\"error\":\"unknown_write_key\"} (401)"
+        ]
+      }
+    },
+    "413": {
+      "expected_responses_ts": {
+        "retried": false,
+        "text": "dropped"
+      },
+      "persistent_proxy": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.51,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": [
+          "Unknown error: [413] Payload Too Large",
+          "Non-retryable error 413 after 1 attempts: [Segment] unknown: {\"error\":\"contract_fault\"} (413)",
+          "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (413)"
+        ]
+      },
+      "transient_proxy": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.52,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": [
+          "Unknown error: [413] Payload Too Large",
+          "Non-retryable error 413 after 1 attempts: [Segment] unknown: {\"error\":\"contract_fault\"} (413)",
+          "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (413)"
+        ]
+      },
+      "persistent_worker": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.54,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": [
+          "Unknown error: [413] Payload Too Large",
+          "Non-retryable error 413 after 1 attempts: [Segment] unknown: {\"error\":\"too_many_events\"} (413)",
+          "error uploading: [Segment] unknown: {\"error\":\"too_many_events\"} (413)"
+        ]
+      }
+    },
+    "415": {
+      "expected_responses_ts": {
+        "retried": false,
+        "text": "dropped"
+      },
+      "persistent_proxy": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.5,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": [
+          "Unknown error: [415] Unsupported Media Type",
+          "Non-retryable error 415 after 1 attempts: [Segment] unknown: {\"error\":\"contract_fault\"} (415)",
+          "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (415)"
+        ]
+      },
+      "transient_proxy": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.52,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": [
+          "Unknown error: [415] Unsupported Media Type",
+          "Non-retryable error 415 after 1 attempts: [Segment] unknown: {\"error\":\"contract_fault\"} (415)",
+          "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (415)"
+        ]
+      }
+    },
+    "429+Retry-After": {
+      "expected_responses_ts": {
+        "retried": true,
+        "text": "Retry-After: re-queued for <= 30 min (max_rate_limit_duration 1800 s, Retry-After capped at 300 s)"
+      },
+      "persistent_proxy": {
+        "attempts": 6,
+        "delays_s": [10.01, 10.01, 10.01, 10.01, 10.01],
+        "total_s": 50.04,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 51.06,
+        "config_overrides": {
+          "max_rate_limit_duration": 60
+        },
+        "on_error": 1,
+        "log": [
+          "Unknown error: [429] Too Many Requests",
+          "Unknown error: [429] Too Many Requests",
+          "Rate limit budget (60s) cannot accommodate the requested wait; dropping batch."
+        ]
+      },
+      "transient_proxy": {
+        "attempts": 2,
+        "delays_s": [10.0],
+        "total_s": 10.0,
+        "outcome": "delivered",
+        "rows_delivered": 3,
+        "duplicate_rows": 0,
+        "flush_s": 10.53,
+        "config_overrides": {},
+        "on_error": 0,
+        "log": ["Unknown error: [429] Too Many Requests"]
+      }
+    },
+    "429": {
+      "expected_responses_ts": {
+        "retried": null,
+        "text": "not stated (only the Retry-After case is)"
+      },
+      "persistent_proxy": {
+        "attempts": 11,
+        "delays_s": [0.01, 0.52, 1.09, 2.14, 4.25, 8.45, 17.04, 34.19, 60.01, 60.01],
+        "total_s": 187.7,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 188.21,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": [
+          "Unknown error: [429] Too Many Requests",
+          "All 10 retries exhausted after 11 total attempts. Final error: [Segment] unknown: {\"error\":\"contract_fault\"} (429)",
+          "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (429)"
+        ]
+      },
+      "transient_proxy": {
+        "attempts": 2,
+        "delays_s": [0.01],
+        "total_s": 0.01,
+        "outcome": "delivered",
+        "rows_delivered": 3,
+        "duplicate_rows": 0,
+        "flush_s": 0.55,
+        "config_overrides": {},
+        "on_error": 0,
+        "log": ["Unknown error: [429] Too Many Requests"]
+      }
+    },
+    "500": {
+      "expected_responses_ts": {
+        "retried": true,
+        "text": "retried (\"every SDK also retries\")"
+      },
+      "persistent_proxy": {
+        "attempts": 11,
+        "delays_s": [0.01, 0.52, 1.06, 2.17, 4.16, 8.06, 16.31, 34.9, 60.01, 60.01],
+        "total_s": 187.21,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 187.73,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": [
+          "Unknown error: [500] Internal Server Error",
+          "All 10 retries exhausted after 11 total attempts. Final error: [Segment] unknown: {\"error\":\"contract_fault\"} (500)",
+          "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (500)"
+        ]
+      },
+      "transient_proxy": {
+        "attempts": 2,
+        "delays_s": [0.0],
+        "total_s": 0.0,
+        "outcome": "delivered",
+        "rows_delivered": 3,
+        "duplicate_rows": 0,
+        "flush_s": 0.55,
+        "config_overrides": {},
+        "on_error": 0,
+        "log": ["Unknown error: [500] Internal Server Error"]
+      }
+    },
+    "503": {
+      "expected_responses_ts": {
+        "retried": true,
+        "attempts": 11,
+        "text": "Retry-After as 429; else 10 retries, exponential backoff from 0.5 s capped at 60 s, within 12 h"
+      },
+      "persistent_proxy": {
+        "attempts": 11,
+        "delays_s": [0.01, 0.51, 1.05, 2.06, 4.04, 8.52, 17.25, 33.11, 60.01, 60.01],
+        "total_s": 186.58,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 187.1,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": [
+          "Unknown error: [503] Service Unavailable",
+          "All 10 retries exhausted after 11 total attempts. Final error: [Segment] unknown: {\"error\":\"contract_fault\"} (503)",
+          "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (503)"
+        ]
+      },
+      "transient_proxy": {
+        "attempts": 2,
+        "delays_s": [0.0],
+        "total_s": 0.0,
+        "outcome": "delivered",
+        "rows_delivered": 3,
+        "duplicate_rows": 0,
+        "flush_s": 0.55,
+        "config_overrides": {},
+        "on_error": 0,
+        "log": ["Unknown error: [503] Service Unavailable"]
+      },
+      "persistent_worker": {
+        "attempts": 11,
+        "delays_s": [0.03, 0.52, 1.08, 2.12, 4.02, 8.59, 16.65, 33.5, 60.03, 60.03],
+        "total_s": 186.57,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 187.11,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": [
+          "Unknown error: [503] Service Unavailable",
+          "All 10 retries exhausted after 11 total attempts. Final error: [Segment] unknown: {\"error\":\"send_failed\"} (503)",
+          "error uploading: [Segment] unknown: {\"error\":\"send_failed\"} (503)"
+        ]
+      },
+      "transient_worker": {
+        "attempts": 2,
+        "delays_s": [0.03],
+        "total_s": 0.03,
+        "outcome": "delivered",
+        "rows_delivered": 3,
+        "duplicate_rows": 0,
+        "flush_s": 0.55,
+        "config_overrides": {},
+        "on_error": 0,
+        "log": ["Unknown error: [503] Service Unavailable"]
+      }
+    }
+  },
+  "differences_from_responses_ts": [],
+  "fault_scenarios": [
+    {
+      "id": "seg-400-persistent",
+      "status": 400,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921634.485279,
+          "exception": "APIError",
+          "message": "[Segment] unknown: {\"error\":\"contract_fault\"} (400)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.52,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.485236,
+          "thread": 6394081280,
+          "level": "ERROR",
+          "message": "Unknown error: [400] Bad Request"
+        },
+        {
+          "t": 1795921634.485259,
+          "thread": 6394081280,
+          "level": "ERROR",
+          "message": "Non-retryable error 400 after 1 attempts: [Segment] unknown: {\"error\":\"contract_fault\"} (400)"
+        },
+        {
+          "t": 1795921634.485269,
+          "thread": 6394081280,
+          "level": "ERROR",
+          "message": "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (400)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "seg-400-transient",
+      "status": 400,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921634.481527,
+          "exception": "APIError",
+          "message": "[Segment] unknown: {\"error\":\"contract_fault\"} (400)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.52,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.481488,
+          "thread": 481053143040,
+          "level": "ERROR",
+          "message": "Unknown error: [400] Bad Request"
+        },
+        {
+          "t": 1795921634.481507,
+          "thread": 481053143040,
+          "level": "ERROR",
+          "message": "Non-retryable error 400 after 1 attempts: [Segment] unknown: {\"error\":\"contract_fault\"} (400)"
+        },
+        {
+          "t": 1795921634.4815192,
+          "thread": 481053143040,
+          "level": "ERROR",
+          "message": "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (400)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "seg-401-persistent",
+      "status": 401,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921634.47982,
+          "exception": "APIError",
+          "message": "[Segment] unknown: {\"error\":\"contract_fault\"} (401)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.51,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.4797719,
+          "thread": 6410907648,
+          "level": "ERROR",
+          "message": "Unknown error: [401] Unauthorized"
+        },
+        {
+          "t": 1795921634.479799,
+          "thread": 6410907648,
+          "level": "ERROR",
+          "message": "Non-retryable error 401 after 1 attempts: [Segment] unknown: {\"error\":\"contract_fault\"} (401)"
+        },
+        {
+          "t": 1795921634.479811,
+          "thread": 6410907648,
+          "level": "ERROR",
+          "message": "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (401)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "seg-401-transient",
+      "status": 401,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921634.478862,
+          "exception": "APIError",
+          "message": "[Segment] unknown: {\"error\":\"contract_fault\"} (401)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.51,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.478781,
+          "thread": 6427734016,
+          "level": "ERROR",
+          "message": "Unknown error: [401] Unauthorized"
+        },
+        {
+          "t": 1795921634.4788322,
+          "thread": 6427734016,
+          "level": "ERROR",
+          "message": "Non-retryable error 401 after 1 attempts: [Segment] unknown: {\"error\":\"contract_fault\"} (401)"
+        },
+        {
+          "t": 1795921634.478849,
+          "thread": 6427734016,
+          "level": "ERROR",
+          "message": "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (401)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "seg-413-persistent",
+      "status": 413,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921634.46826,
+          "exception": "APIError",
+          "message": "[Segment] unknown: {\"error\":\"contract_fault\"} (413)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.51,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.468086,
+          "thread": 6309949440,
+          "level": "ERROR",
+          "message": "Unknown error: [413] Payload Too Large"
+        },
+        {
+          "t": 1795921634.46816,
+          "thread": 6309949440,
+          "level": "ERROR",
+          "message": "Non-retryable error 413 after 1 attempts: [Segment] unknown: {\"error\":\"contract_fault\"} (413)"
+        },
+        {
+          "t": 1795921634.468189,
+          "thread": 6309949440,
+          "level": "ERROR",
+          "message": "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (413)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "seg-413-transient",
+      "status": 413,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921634.482964,
+          "exception": "APIError",
+          "message": "[Segment] unknown: {\"error\":\"contract_fault\"} (413)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.52,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.48291,
+          "thread": 481120448512,
+          "level": "ERROR",
+          "message": "Unknown error: [413] Payload Too Large"
+        },
+        {
+          "t": 1795921634.4829388,
+          "thread": 481120448512,
+          "level": "ERROR",
+          "message": "Non-retryable error 413 after 1 attempts: [Segment] unknown: {\"error\":\"contract_fault\"} (413)"
+        },
+        {
+          "t": 1795921634.482954,
+          "thread": 481120448512,
+          "level": "ERROR",
+          "message": "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (413)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "seg-415-persistent",
+      "status": 415,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [415],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921634.468692,
+          "exception": "APIError",
+          "message": "[Segment] unknown: {\"error\":\"contract_fault\"} (415)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.5,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.468619,
+          "thread": 6377254912,
+          "level": "ERROR",
+          "message": "Unknown error: [415] Unsupported Media Type"
+        },
+        {
+          "t": 1795921634.468656,
+          "thread": 6377254912,
+          "level": "ERROR",
+          "message": "Non-retryable error 415 after 1 attempts: [Segment] unknown: {\"error\":\"contract_fault\"} (415)"
+        },
+        {
+          "t": 1795921634.468677,
+          "thread": 6377254912,
+          "level": "ERROR",
+          "message": "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (415)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "seg-415-transient",
+      "status": 415,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [415],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921634.481289,
+          "exception": "APIError",
+          "message": "[Segment] unknown: {\"error\":\"contract_fault\"} (415)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.52,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.481233,
+          "thread": 481069969408,
+          "level": "ERROR",
+          "message": "Unknown error: [415] Unsupported Media Type"
+        },
+        {
+          "t": 1795921634.481264,
+          "thread": 481069969408,
+          "level": "ERROR",
+          "message": "Non-retryable error 415 after 1 attempts: [Segment] unknown: {\"error\":\"contract_fault\"} (415)"
+        },
+        {
+          "t": 1795921634.48128,
+          "thread": 481069969408,
+          "level": "ERROR",
+          "message": "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (415)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "seg-429-ra-persistent",
+      "status": 429,
+      "retry_after": "10",
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {
+        "max_rate_limit_duration": 60
+      },
+      "overrides_reason": "max_rate_limit_duration 1800 s -> 60 s: the default would hold the batch for 30 min",
+      "events": 3,
+      "attempts": 6,
+      "statuses": [429, 429, 429, 429, 429, 429],
+      "delays_s": [10.01, 10.01, 10.01, 10.01, 10.01],
+      "total_s": 50.04,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null, null, null, null, null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921685.026338,
+          "exception": "Exception",
+          "message": "Rate limit duration exceeded, batch dropped",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 51.06,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.48454,
+          "thread": 481221406720,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        },
+        {
+          "t": 1795921644.4902558,
+          "thread": 481221406720,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        },
+        {
+          "t": 1795921654.496354,
+          "thread": 481221406720,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        },
+        {
+          "t": 1795921664.503139,
+          "thread": 481221406720,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        },
+        {
+          "t": 1795921674.512573,
+          "thread": 481221406720,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        },
+        {
+          "t": 1795921684.521006,
+          "thread": 481221406720,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        },
+        {
+          "t": 1795921685.0262332,
+          "thread": 481221406720,
+          "level": "ERROR",
+          "message": "Rate limit budget (60s) cannot accommodate the requested wait; dropping batch."
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "seg-429-ra-transient",
+      "status": 429,
+      "retry_after": "10",
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 2,
+      "statuses": [429, 200],
+      "delays_s": [10.0],
+      "total_s": 10.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null],
+      "outcome": "delivered",
+      "rows_delivered": 3,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 10.53,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.484318,
+          "thread": 481204580352,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "delivered"
+    },
+    {
+      "id": "seg-429-persistent",
+      "status": 429,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 11,
+      "statuses": [429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429],
+      "delays_s": [0.01, 0.52, 1.09, 2.14, 4.25, 8.45, 17.04, 34.19, 60.01, 60.01],
+      "total_s": 187.7,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921822.1807659,
+          "exception": "APIError",
+          "message": "[Segment] unknown: {\"error\":\"contract_fault\"} (429)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 188.21,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.481854,
+          "thread": 481339191296,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        },
+        {
+          "t": 1795921634.491057,
+          "thread": 481339191296,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        },
+        {
+          "t": 1795921635.0142348,
+          "thread": 481339191296,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        },
+        {
+          "t": 1795921636.1033118,
+          "thread": 481339191296,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        },
+        {
+          "t": 1795921638.23929,
+          "thread": 481339191296,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        },
+        {
+          "t": 1795921642.487804,
+          "thread": 481339191296,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        },
+        {
+          "t": 1795921650.936364,
+          "thread": 481339191296,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        },
+        {
+          "t": 1795921667.9727209,
+          "thread": 481339191296,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        },
+        {
+          "t": 1795921702.161128,
+          "thread": 481339191296,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        },
+        {
+          "t": 1795921762.170527,
+          "thread": 481339191296,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        },
+        {
+          "t": 1795921822.180605,
+          "thread": 481339191296,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        },
+        {
+          "t": 1795921822.180707,
+          "thread": 481339191296,
+          "level": "ERROR",
+          "message": "All 10 retries exhausted after 11 total attempts. Final error: [Segment] unknown: {\"error\":\"contract_fault\"} (429)"
+        },
+        {
+          "t": 1795921822.180743,
+          "thread": 481339191296,
+          "level": "ERROR",
+          "message": "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (429)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "seg-429-transient",
+      "status": 429,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 2,
+      "statuses": [429, 200],
+      "delays_s": [0.01],
+      "total_s": 0.01,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, "1"],
+      "outcome": "delivered",
+      "rows_delivered": 3,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 0.55,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.4831538,
+          "thread": 481271885824,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "delivered"
+    },
+    {
+      "id": "seg-500-persistent",
+      "status": 500,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 11,
+      "statuses": [500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500],
+      "delays_s": [0.01, 0.52, 1.06, 2.17, 4.16, 8.06, 16.31, 34.9, 60.01, 60.01],
+      "total_s": 187.21,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921821.6951418,
+          "exception": "APIError",
+          "message": "[Segment] unknown: {\"error\":\"contract_fault\"} (500)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 187.73,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.487251,
+          "thread": 481305538560,
+          "level": "ERROR",
+          "message": "Unknown error: [500] Internal Server Error"
+        },
+        {
+          "t": 1795921634.493918,
+          "thread": 481305538560,
+          "level": "ERROR",
+          "message": "Unknown error: [500] Internal Server Error"
+        },
+        {
+          "t": 1795921635.01768,
+          "thread": 481305538560,
+          "level": "ERROR",
+          "message": "Unknown error: [500] Internal Server Error"
+        },
+        {
+          "t": 1795921636.0770402,
+          "thread": 481305538560,
+          "level": "ERROR",
+          "message": "Unknown error: [500] Internal Server Error"
+        },
+        {
+          "t": 1795921638.248078,
+          "thread": 481305538560,
+          "level": "ERROR",
+          "message": "Unknown error: [500] Internal Server Error"
+        },
+        {
+          "t": 1795921642.404285,
+          "thread": 481305538560,
+          "level": "ERROR",
+          "message": "Unknown error: [500] Internal Server Error"
+        },
+        {
+          "t": 1795921650.466824,
+          "thread": 481305538560,
+          "level": "ERROR",
+          "message": "Unknown error: [500] Internal Server Error"
+        },
+        {
+          "t": 1795921666.782305,
+          "thread": 481305538560,
+          "level": "ERROR",
+          "message": "Unknown error: [500] Internal Server Error"
+        },
+        {
+          "t": 1795921701.67786,
+          "thread": 481305538560,
+          "level": "ERROR",
+          "message": "Unknown error: [500] Internal Server Error"
+        },
+        {
+          "t": 1795921761.6878662,
+          "thread": 481305538560,
+          "level": "ERROR",
+          "message": "Unknown error: [500] Internal Server Error"
+        },
+        {
+          "t": 1795921821.695002,
+          "thread": 481305538560,
+          "level": "ERROR",
+          "message": "Unknown error: [500] Internal Server Error"
+        },
+        {
+          "t": 1795921821.695091,
+          "thread": 481305538560,
+          "level": "ERROR",
+          "message": "All 10 retries exhausted after 11 total attempts. Final error: [Segment] unknown: {\"error\":\"contract_fault\"} (500)"
+        },
+        {
+          "t": 1795921821.695122,
+          "thread": 481305538560,
+          "level": "ERROR",
+          "message": "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (500)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "seg-500-transient",
+      "status": 500,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 2,
+      "statuses": [500, 200],
+      "delays_s": [0.0],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, "1"],
+      "outcome": "delivered",
+      "rows_delivered": 3,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 0.55,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.489001,
+          "thread": 481322364928,
+          "level": "ERROR",
+          "message": "Unknown error: [500] Internal Server Error"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "delivered"
+    },
+    {
+      "id": "seg-503-persistent",
+      "status": 503,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 11,
+      "statuses": [503, 503, 503, 503, 503, 503, 503, 503, 503, 503, 503],
+      "delays_s": [0.01, 0.51, 1.05, 2.06, 4.04, 8.52, 17.25, 33.11, 60.01, 60.01],
+      "total_s": 186.58,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921821.0663738,
+          "exception": "APIError",
+          "message": "[Segment] unknown: {\"error\":\"contract_fault\"} (503)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 187.1,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.487486,
+          "thread": 481356017664,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921634.4937222,
+          "thread": 481356017664,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921635.0084538,
+          "thread": 481356017664,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921636.0609212,
+          "thread": 481356017664,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921638.1235259,
+          "thread": 481356017664,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921642.166163,
+          "thread": 481356017664,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921650.683383,
+          "thread": 481356017664,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921667.938273,
+          "thread": 481356017664,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921701.051027,
+          "thread": 481356017664,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921761.0581279,
+          "thread": 481356017664,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921821.066236,
+          "thread": 481356017664,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921821.066329,
+          "thread": 481356017664,
+          "level": "ERROR",
+          "message": "All 10 retries exhausted after 11 total attempts. Final error: [Segment] unknown: {\"error\":\"contract_fault\"} (503)"
+        },
+        {
+          "t": 1795921821.066356,
+          "thread": 481356017664,
+          "level": "ERROR",
+          "message": "error uploading: [Segment] unknown: {\"error\":\"contract_fault\"} (503)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "seg-503-transient",
+      "status": 503,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 2,
+      "statuses": [503, 200],
+      "delays_s": [0.0],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, "1"],
+      "outcome": "delivered",
+      "rows_delivered": 3,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 0.55,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.48827,
+          "thread": 481389670400,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "delivered"
+    },
+    {
+      "id": "seg-401-worker-unknown-key",
+      "status": 401,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "worker",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921634.516324,
+          "exception": "APIError",
+          "message": "[Segment] unknown: {\"error\":\"unknown_write_key\"} (401)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.55,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.5162911,
+          "thread": 481406496768,
+          "level": "ERROR",
+          "message": "Unknown error: [401] Unauthorized"
+        },
+        {
+          "t": 1795921634.516309,
+          "thread": 481406496768,
+          "level": "ERROR",
+          "message": "Non-retryable error 401 after 1 attempts: [Segment] unknown: {\"error\":\"unknown_write_key\"} (401)"
+        },
+        {
+          "t": 1795921634.516319,
+          "thread": 481406496768,
+          "level": "ERROR",
+          "message": "error uploading: [Segment] unknown: {\"error\":\"unknown_write_key\"} (401)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "seg-413-worker-batch-cap",
+      "status": 413,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "worker",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 10,
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921634.511551,
+          "exception": "APIError",
+          "message": "[Segment] unknown: {\"error\":\"too_many_events\"} (413)",
+          "batch_size": 10
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.54,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.5115032,
+          "thread": 481423323136,
+          "level": "ERROR",
+          "message": "Unknown error: [413] Payload Too Large"
+        },
+        {
+          "t": 1795921634.511532,
+          "thread": 481423323136,
+          "level": "ERROR",
+          "message": "Non-retryable error 413 after 1 attempts: [Segment] unknown: {\"error\":\"too_many_events\"} (413)"
+        },
+        {
+          "t": 1795921634.511544,
+          "thread": 481423323136,
+          "level": "ERROR",
+          "message": "error uploading: [Segment] unknown: {\"error\":\"too_many_events\"} (413)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "seg-503-worker-send-failed",
+      "status": 503,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "worker",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 11,
+      "statuses": [503, 503, 503, 503, 503, 503, 503, 503, 503, 503, 503],
+      "delays_s": [0.03, 0.52, 1.08, 2.12, 4.02, 8.59, 16.65, 33.5, 60.03, 60.03],
+      "total_s": 186.57,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921821.079731,
+          "exception": "APIError",
+          "message": "[Segment] unknown: {\"error\":\"send_failed\"} (503)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 187.11,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.514745,
+          "thread": 481507454976,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921634.5243762,
+          "thread": 481507454976,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921635.050559,
+          "thread": 481507454976,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921636.135683,
+          "thread": 481507454976,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921638.244014,
+          "thread": 481507454976,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921642.273649,
+          "thread": 481507454976,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921650.857997,
+          "thread": 481507454976,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921667.5028281,
+          "thread": 481507454976,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921701.0117528,
+          "thread": 481507454976,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921761.04838,
+          "thread": 481507454976,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921821.079647,
+          "thread": 481507454976,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        },
+        {
+          "t": 1795921821.079704,
+          "thread": 481507454976,
+          "level": "ERROR",
+          "message": "All 10 retries exhausted after 11 total attempts. Final error: [Segment] unknown: {\"error\":\"send_failed\"} (503)"
+        },
+        {
+          "t": 1795921821.0797188,
+          "thread": 481507454976,
+          "level": "ERROR",
+          "message": "error uploading: [Segment] unknown: {\"error\":\"send_failed\"} (503)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "seg-503-worker-send-failed-once",
+      "status": 503,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "worker",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 2,
+      "statuses": [503, 200],
+      "delays_s": [0.03],
+      "total_s": 0.03,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, "1"],
+      "outcome": "delivered",
+      "rows_delivered": 3,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 0.55,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921634.515638,
+          "thread": 481490628608,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "delivered"
+    },
+    {
+      "id": "seg-400-sync",
+      "status": 400,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": true,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 1,
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": {
+        "exception": "APIError",
+        "message": "[Segment] unknown: {\"error\":\"contract_fault\"} (400)"
+      },
+      "flush_s": 0.0,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921633.975439,
+          "thread": 481372844032,
+          "level": "ERROR",
+          "message": "Unknown error: [400] Bad Request"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "quiet"
+    },
+    {
+      "id": "seg-401-sync",
+      "status": 401,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": true,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 1,
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": {
+        "exception": "APIError",
+        "message": "[Segment] unknown: {\"error\":\"contract_fault\"} (401)"
+      },
+      "flush_s": 0.0,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921633.974734,
+          "thread": 481440149504,
+          "level": "ERROR",
+          "message": "Unknown error: [401] Unauthorized"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "quiet"
+    },
+    {
+      "id": "seg-413-sync",
+      "status": 413,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": true,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 1,
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": {
+        "exception": "APIError",
+        "message": "[Segment] unknown: {\"error\":\"contract_fault\"} (413)"
+      },
+      "flush_s": 0.0,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921633.975709,
+          "thread": 481456975872,
+          "level": "ERROR",
+          "message": "Unknown error: [413] Payload Too Large"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "quiet"
+    },
+    {
+      "id": "seg-429-ra-sync",
+      "status": 429,
+      "retry_after": "10",
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": true,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 1,
+      "attempts": 1,
+      "statuses": [429],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": {
+        "exception": "APIError",
+        "message": "[Segment] unknown: {\"error\":\"contract_fault\"} (429)"
+      },
+      "flush_s": 0.0,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921633.9766989,
+          "thread": 481473802240,
+          "level": "ERROR",
+          "message": "Unknown error: [429] Too Many Requests"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "quiet"
+    },
+    {
+      "id": "seg-503-sync",
+      "status": 503,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": true,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 1,
+      "attempts": 1,
+      "statuses": [503],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": {
+        "exception": "APIError",
+        "message": "[Segment] unknown: {\"error\":\"contract_fault\"} (503)"
+      },
+      "flush_s": 0.0,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921633.975196,
+          "thread": 481524281344,
+          "level": "ERROR",
+          "message": "Unknown error: [503] Service Unavailable"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "quiet"
+    }
+  ],
+  "checks": [
+    {
+      "name": "all-call-types gzip=True: SDK reported no error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "all-call-types gzip=True: SDK logged no warning",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "all-call-types gzip=True: every request answered 200",
+      "ok": true,
+      "detail": [200]
+    },
+    {
+      "name": "all-call-types gzip=True: Content-Encoding gzip",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "all-call-types gzip=True: Basic auth and body writeKey sent",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "all-call-types gzip=True: every ingest.request answered 200",
+      "ok": true,
+      "detail": [200]
+    },
+    {
+      "name": "all-call-types gzip=True: no event rejected or discarded",
+      "ok": true,
+      "detail": [[{}, {}]]
+    },
+    {
+      "name": "all-call-types gzip=True: ingest.send sent_rows == 10",
+      "ok": true,
+      "detail": 10
+    },
+    {
+      "name": "all-call-types gzip=True: nothing quarantined",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "all-call-types gzip=True: rows captured == 10",
+      "ok": true,
+      "detail": 10
+    },
+    {
+      "name": "all-call-types gzip=True: row for seg-gz-identify",
+      "ok": true,
+      "detail": [
+        "seg-gz-alias",
+        "seg-gz-group",
+        "seg-gz-identify",
+        "seg-gz-page",
+        "seg-gz-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=True: columns of seg-gz-identify",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for seg-gz-track",
+      "ok": true,
+      "detail": [
+        "seg-gz-alias",
+        "seg-gz-group",
+        "seg-gz-identify",
+        "seg-gz-page",
+        "seg-gz-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=True: columns of seg-gz-track",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for seg-gz-track-anon",
+      "ok": true,
+      "detail": [
+        "seg-gz-alias",
+        "seg-gz-group",
+        "seg-gz-identify",
+        "seg-gz-page",
+        "seg-gz-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=True: columns of seg-gz-track-anon",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for seg-gz-track-non-ascii",
+      "ok": true,
+      "detail": [
+        "seg-gz-alias",
+        "seg-gz-group",
+        "seg-gz-identify",
+        "seg-gz-page",
+        "seg-gz-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=True: columns of seg-gz-track-non-ascii",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for seg-gz-track-numeric",
+      "ok": true,
+      "detail": [
+        "seg-gz-alias",
+        "seg-gz-group",
+        "seg-gz-identify",
+        "seg-gz-page",
+        "seg-gz-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=True: columns of seg-gz-track-numeric",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for seg-gz-page",
+      "ok": true,
+      "detail": [
+        "seg-gz-alias",
+        "seg-gz-group",
+        "seg-gz-identify",
+        "seg-gz-page",
+        "seg-gz-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=True: columns of seg-gz-page",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for seg-gz-page-unnamed",
+      "ok": true,
+      "detail": [
+        "seg-gz-alias",
+        "seg-gz-group",
+        "seg-gz-identify",
+        "seg-gz-page",
+        "seg-gz-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=True: columns of seg-gz-page-unnamed",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for seg-gz-screen",
+      "ok": true,
+      "detail": [
+        "seg-gz-alias",
+        "seg-gz-group",
+        "seg-gz-identify",
+        "seg-gz-page",
+        "seg-gz-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=True: columns of seg-gz-screen",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for seg-gz-group",
+      "ok": true,
+      "detail": [
+        "seg-gz-alias",
+        "seg-gz-group",
+        "seg-gz-identify",
+        "seg-gz-page",
+        "seg-gz-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=True: columns of seg-gz-group",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for seg-gz-alias",
+      "ok": true,
+      "detail": [
+        "seg-gz-alias",
+        "seg-gz-group",
+        "seg-gz-identify",
+        "seg-gz-page",
+        "seg-gz-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=True: columns of seg-gz-alias",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: alias edge seg-gz-anon -> seg-gz-user",
+      "ok": true,
+      "detail": [
+        {
+          "project_id": "contract_segment",
+          "from_id": "seg-gz-anon",
+          "to_id": "seg-gz-user",
+          "received_at": "2026-11-29T03:07:08.495000Z",
+          "occurred_at": "2026-11-29T03:07:07.993848Z",
+          "event_id": "seg-gz-identify",
+          "edge_type": "identify",
+          "source_protocol": "segment",
+          "normalization_version": 1
+        },
+        {
+          "project_id": "contract_segment",
+          "from_id": "seg-gz-anon",
+          "to_id": "seg-gz-user",
+          "received_at": "2026-11-29T03:07:08.495000Z",
+          "occurred_at": "2026-11-29T03:07:07.994848Z",
+          "event_id": "seg-gz-track",
+          "edge_type": "observed",
+          "source_protocol": "segment",
+          "normalization_version": 1
+        },
+        {
+          "project_id": "contract_segment",
+          "from_id": "987",
+          "to_id": "1234567",
+          "received_at": "2026-11-29T03:07:08.495000Z",
+          "occurred_at": "2026-11-29T03:07:07.994848Z",
+          "event_id": "seg-gz-track-numeric",
+          "edge_type": "observed",
+          "source_protocol": "segment",
+          "normalization_version": 1
+        },
+        {
+          "project_id": "contract_segment",
+          "from_id": "seg-gz-anon",
+          "to_id": "seg-gz-user",
+          "received_at": "2026-11-29T03:07:08.495000Z",
+          "occurred_at": "2026-11-29T03:07:07.995848Z",
+          "event_id": "seg-gz-alias",
+          "edge_type": "alias",
+          "source_protocol": "segment",
+          "normalization_version": 1
+        }
+      ]
+    },
+    {
+      "name": "all-call-types gzip=False: SDK reported no error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "all-call-types gzip=False: SDK logged no warning",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "all-call-types gzip=False: every request answered 200",
+      "ok": true,
+      "detail": [200]
+    },
+    {
+      "name": "all-call-types gzip=False: Content-Encoding absent",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "all-call-types gzip=False: Basic auth and body writeKey sent",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "all-call-types gzip=False: every ingest.request answered 200",
+      "ok": true,
+      "detail": [200]
+    },
+    {
+      "name": "all-call-types gzip=False: no event rejected or discarded",
+      "ok": true,
+      "detail": [[{}, {}]]
+    },
+    {
+      "name": "all-call-types gzip=False: ingest.send sent_rows == 10",
+      "ok": true,
+      "detail": 10
+    },
+    {
+      "name": "all-call-types gzip=False: nothing quarantined",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "all-call-types gzip=False: rows captured == 10",
+      "ok": true,
+      "detail": 10
+    },
+    {
+      "name": "all-call-types gzip=False: row for seg-plain-identify",
+      "ok": true,
+      "detail": [
+        "seg-plain-alias",
+        "seg-plain-group",
+        "seg-plain-identify",
+        "seg-plain-page",
+        "seg-plain-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=False: columns of seg-plain-identify",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for seg-plain-track",
+      "ok": true,
+      "detail": [
+        "seg-plain-alias",
+        "seg-plain-group",
+        "seg-plain-identify",
+        "seg-plain-page",
+        "seg-plain-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=False: columns of seg-plain-track",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for seg-plain-track-anon",
+      "ok": true,
+      "detail": [
+        "seg-plain-alias",
+        "seg-plain-group",
+        "seg-plain-identify",
+        "seg-plain-page",
+        "seg-plain-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=False: columns of seg-plain-track-anon",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for seg-plain-track-non-ascii",
+      "ok": true,
+      "detail": [
+        "seg-plain-alias",
+        "seg-plain-group",
+        "seg-plain-identify",
+        "seg-plain-page",
+        "seg-plain-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=False: columns of seg-plain-track-non-ascii",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for seg-plain-track-numeric",
+      "ok": true,
+      "detail": [
+        "seg-plain-alias",
+        "seg-plain-group",
+        "seg-plain-identify",
+        "seg-plain-page",
+        "seg-plain-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=False: columns of seg-plain-track-numeric",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for seg-plain-page",
+      "ok": true,
+      "detail": [
+        "seg-plain-alias",
+        "seg-plain-group",
+        "seg-plain-identify",
+        "seg-plain-page",
+        "seg-plain-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=False: columns of seg-plain-page",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for seg-plain-page-unnamed",
+      "ok": true,
+      "detail": [
+        "seg-plain-alias",
+        "seg-plain-group",
+        "seg-plain-identify",
+        "seg-plain-page",
+        "seg-plain-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=False: columns of seg-plain-page-unnamed",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for seg-plain-screen",
+      "ok": true,
+      "detail": [
+        "seg-plain-alias",
+        "seg-plain-group",
+        "seg-plain-identify",
+        "seg-plain-page",
+        "seg-plain-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=False: columns of seg-plain-screen",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for seg-plain-group",
+      "ok": true,
+      "detail": [
+        "seg-plain-alias",
+        "seg-plain-group",
+        "seg-plain-identify",
+        "seg-plain-page",
+        "seg-plain-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=False: columns of seg-plain-group",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for seg-plain-alias",
+      "ok": true,
+      "detail": [
+        "seg-plain-alias",
+        "seg-plain-group",
+        "seg-plain-identify",
+        "seg-plain-page",
+        "seg-plain-page-unnamed"
+      ]
+    },
+    {
+      "name": "all-call-types gzip=False: columns of seg-plain-alias",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: alias edge seg-plain-anon -> seg-plain-user",
+      "ok": true,
+      "detail": [
+        {
+          "project_id": "contract_segment",
+          "from_id": "seg-plain-anon",
+          "to_id": "seg-plain-user",
+          "received_at": "2026-11-29T03:07:10.141000Z",
+          "occurred_at": "2026-11-29T03:07:09.635007Z",
+          "event_id": "seg-plain-identify",
+          "edge_type": "identify",
+          "source_protocol": "segment",
+          "normalization_version": 1
+        },
+        {
+          "project_id": "contract_segment",
+          "from_id": "seg-plain-anon",
+          "to_id": "seg-plain-user",
+          "received_at": "2026-11-29T03:07:10.141000Z",
+          "occurred_at": "2026-11-29T03:07:09.635007Z",
+          "event_id": "seg-plain-track",
+          "edge_type": "observed",
+          "source_protocol": "segment",
+          "normalization_version": 1
+        },
+        {
+          "project_id": "contract_segment",
+          "from_id": "seg-plain-anon",
+          "to_id": "seg-plain-user",
+          "received_at": "2026-11-29T03:07:10.141000Z",
+          "occurred_at": "2026-11-29T03:07:09.636007Z",
+          "event_id": "seg-plain-alias",
+          "edge_type": "alias",
+          "source_protocol": "segment",
+          "normalization_version": 1
+        }
+      ]
+    },
+    {
+      "name": "batch split (250 events, gzip): SDK split into >= 3 requests of <= 100",
+      "ok": true,
+      "detail": [100, 100, 50]
+    },
+    {
+      "name": "batch split (250 events, gzip): SDK reported no error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "batch split (250 events, gzip): every ingest.request answered 200",
+      "ok": true,
+      "detail": [200, 200, 200]
+    },
+    {
+      "name": "batch split (250 events, gzip): no event rejected or discarded",
+      "ok": true,
+      "detail": [[{}, {}], [{}, {}], [{}, {}]]
+    },
+    {
+      "name": "batch split (250 events, gzip): ingest.send sent_rows == 250",
+      "ok": true,
+      "detail": 250
+    },
+    {
+      "name": "batch split (250 events, gzip): nothing quarantined",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "batch split (250 events, gzip): rows captured == 250",
+      "ok": true,
+      "detail": 250
+    },
+    {
+      "name": "sync_mode: one request, 200",
+      "ok": true,
+      "detail": [200]
+    },
+    {
+      "name": "sync_mode: every ingest.request answered 200",
+      "ok": true,
+      "detail": [200]
+    },
+    {
+      "name": "sync_mode: no event rejected or discarded",
+      "ok": true,
+      "detail": [[{}, {}]]
+    },
+    {
+      "name": "sync_mode: ingest.send sent_rows == 1",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "sync_mode: nothing quarantined",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "sync_mode: rows captured == 1",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "geo control: a client-library event gets country_code locally",
+      "ok": true,
+      "detail": {
+        "project_id": "contract_segment",
+        "event_id": "geo-rn",
+        "received_at": "2026-11-29T03:07:13.634000Z",
+        "occurred_at": "2026-11-29T00:00:00.000000Z",
+        "original_at": "2026-11-29T00:00:00.000000Z",
+        "time_basis": "client",
+        "event_kind": "track",
+        "event_name": "Geo Probe",
+        "distinct_id": "geo-rn",
+        "distinct_id_kind": "user",
+        "user_id": "geo-rn",
+        "platform": "ios",
+        "os_name": "ios",
+        "os_version": "18.0",
+        "country_code": "KR",
+        "properties": {},
+        "context": {
+          "library": {
+            "name": "analytics-react-native",
+            "version": "2.20.5"
+          },
+          "os": {
+            "name": "iOS",
+            "version": "18.0"
+          },
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "source_protocol": "segment",
+        "sdk_name": "analytics-react-native",
+        "sdk_version": "2.20.5",
+        "normalization_version": 1
+      }
+    },
+    {
+      "name": "settings route answers 200 with integrations['Segment.io']",
+      "ok": true,
+      "detail": {
+        "integrations": {
+          "Segment.io": {}
+        }
+      }
+    },
+    {
+      "name": "seg-400-persistent: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-400-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-400-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "seg-400-transient: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-400-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-400-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "seg-401-persistent: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-401-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-401-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "seg-401-transient: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-401-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-401-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "seg-413-persistent: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-413-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-413-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "seg-413-transient: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-413-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-413-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "seg-415-persistent: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-415-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-415-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "seg-415-transient: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-415-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-415-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "seg-429-ra-persistent: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-429-ra-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-429-ra-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "seg-429-ra-transient: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-429-ra-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-429-ra-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "delivered"
+    },
+    {
+      "name": "seg-429-persistent: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-429-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-429-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "seg-429-transient: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-429-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-429-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "delivered"
+    },
+    {
+      "name": "seg-500-persistent: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-500-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-500-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "seg-500-transient: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-500-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-500-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "delivered"
+    },
+    {
+      "name": "seg-503-persistent: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-503-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-503-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "seg-503-transient: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-503-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-503-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "delivered"
+    },
+    {
+      "name": "seg-401-worker-unknown-key: the real Worker answered 401",
+      "ok": true,
+      "detail": [401]
+    },
+    {
+      "name": "seg-401-worker-unknown-key: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-401-worker-unknown-key: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-401-worker-unknown-key: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "seg-413-worker-batch-cap: the real Worker answered 413",
+      "ok": true,
+      "detail": [413]
+    },
+    {
+      "name": "seg-413-worker-batch-cap: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-413-worker-batch-cap: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-413-worker-batch-cap: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "seg-503-worker-send-failed: the real Worker answered 503",
+      "ok": true,
+      "detail": [503, 503, 503, 503, 503, 503, 503, 503, 503, 503, 503]
+    },
+    {
+      "name": "seg-503-worker-send-failed: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-503-worker-send-failed: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-503-worker-send-failed: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "seg-503-worker-send-failed-once: the real Worker answered 503",
+      "ok": true,
+      "detail": [503, 200]
+    },
+    {
+      "name": "seg-503-worker-send-failed-once: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-503-worker-send-failed-once: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-503-worker-send-failed-once: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "delivered"
+    },
+    {
+      "name": "seg-400-sync: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-400-sync: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-400-sync: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "quiet"
+    },
+    {
+      "name": "seg-401-sync: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-401-sync: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-401-sync: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "quiet"
+    },
+    {
+      "name": "seg-413-sync: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-413-sync: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-413-sync: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "quiet"
+    },
+    {
+      "name": "seg-429-ra-sync: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-429-ra-sync: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-429-ra-sync: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "quiet"
+    },
+    {
+      "name": "seg-503-sync: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "seg-503-sync: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "seg-503-sync: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "quiet"
+    }
+  ]
+}

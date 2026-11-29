@@ -1,0 +1,2457 @@
+{
+  "sdk": "posthog",
+  "version": "7.91.4",
+  "python": "3.12.13",
+  "ran_at": "2026-11-29T03:08:33+00:00",
+  "verdict": "PASS",
+  "partial_run": null,
+  "checks_passed": 185,
+  "checks_failed": 0,
+  "happy_path": {
+    "all-call-types gzip=True": {
+      "requests": ["/batch/ (13 events)", "/i/v0/ai/batch/ (1 events)"],
+      "edges": [
+        {
+          "project_id": "contract_posthog",
+          "from_id": "ph-gz-user",
+          "to_id": "ph-gz-anon",
+          "received_at": "2026-11-29T03:07:08.017000Z",
+          "occurred_at": "2026-11-29T03:07:08.012236Z",
+          "event_id": "be2c4aab-7309-5463-9663-3fb2591d1449",
+          "edge_type": "alias",
+          "source_protocol": "posthog",
+          "normalization_version": 1
+        },
+        {
+          "project_id": "contract_posthog",
+          "from_id": "ph-gz-anon",
+          "to_id": "ph-gz-user",
+          "received_at": "2026-11-29T03:07:08.017000Z",
+          "occurred_at": "2026-11-29T03:07:08.012531Z",
+          "event_id": "61252ff4-42b7-51c6-b276-b274d019ee5b",
+          "edge_type": "identify",
+          "source_protocol": "posthog",
+          "normalization_version": 1
+        }
+      ]
+    },
+    "all-call-types gzip=False": {
+      "requests": ["/batch/ (13 events)", "/i/v0/ai/batch/ (1 events)"],
+      "edges": [
+        {
+          "project_id": "contract_posthog",
+          "from_id": "ph-plain-user",
+          "to_id": "ph-plain-anon",
+          "received_at": "2026-11-29T03:07:08.695000Z",
+          "occurred_at": "2026-11-29T03:07:08.691567Z",
+          "event_id": "74f14374-f3b5-570b-9b7e-d9a841283d46",
+          "edge_type": "alias",
+          "source_protocol": "posthog",
+          "normalization_version": 1
+        },
+        {
+          "project_id": "contract_posthog",
+          "from_id": "ph-plain-anon",
+          "to_id": "ph-plain-user",
+          "received_at": "2026-11-29T03:07:08.695000Z",
+          "occurred_at": "2026-11-29T03:07:08.691982Z",
+          "event_id": "b39be1ef-6798-534e-a6ac-cd07b7bbf950",
+          "edge_type": "identify",
+          "source_protocol": "posthog",
+          "normalization_version": 1
+        }
+      ]
+    },
+    "batch split (250 events, gzip)": {
+      "request_sizes": [100, 100, 50]
+    },
+    "sync_mode": {
+      "requests": 1
+    }
+  },
+  "geo_control": {
+    "client_event_country_code": "KR"
+  },
+  "aux_calls": {
+    "remote_evaluation": {
+      "results": {
+        "feature_enabled": "None",
+        "get_feature_flag": "None",
+        "get_feature_flag_payload": "None",
+        "get_all_flags": "{}",
+        "get_all_flags_and_payloads": "{'featureFlags': {}, 'featureFlagPayloads': {}}",
+        "evaluate_flags.is_enabled": "False"
+      },
+      "side_calls": [
+        "POST /flags/?v=4 -> 200",
+        "POST /flags/?v=4 -> 200",
+        "POST /flags/?v=4 -> 200",
+        "POST /flags/?v=4 -> 200",
+        "POST /flags/?v=4 -> 200",
+        "POST /flags/?v=4 -> 200",
+        "POST /flags/?v=4 -> 200"
+      ],
+      "events_sent": ["$feature_flag_called", "checkout_viewed"]
+    },
+    "local_evaluation": {
+      "results": {
+        "feature_enabled": "None",
+        "get_remote_config_payload": "None"
+      },
+      "side_calls": [
+        "GET /flags/definitions -> 200",
+        "POST /flags/ -> 200",
+        "GET /api/projects/@current/feature_flags/new-checkout/remote_config -> 200"
+      ]
+    }
+  },
+  "out_of_scope": {
+    "metrics": {
+      "requests": ["POST /i/v1/metrics -> 404"],
+      "on_error": [],
+      "sdk_log_lines": ["[PostHog] Failed to send metrics batch: HTTP 404"]
+    },
+    "capture_mode=v1": {
+      "requests": [
+        "POST /i/v1/analytics/events -> 404",
+        "POST /i/v1/analytics/events -> 404",
+        "POST /i/v1/analytics/events -> 404",
+        "POST /i/v1/analytics/events -> 404"
+      ],
+      "on_error": ["CaptureV1Error(404, 'not_found')"],
+      "sdk_log_lines": ["[PostHog] error uploading: [PostHog] not_found (404)"]
+    }
+  },
+  "retry_table": {
+    "400": {
+      "expected_responses_ts": {
+        "retried": false,
+        "text": "dropped"
+      },
+      "persistent_proxy": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.01,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": ["[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (400)"]
+      },
+      "transient_proxy": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.01,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": ["[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (400)"]
+      }
+    },
+    "401": {
+      "expected_responses_ts": {
+        "retried": false,
+        "text": "dropped"
+      },
+      "persistent_proxy": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.01,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": ["[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (401)"]
+      },
+      "transient_proxy": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.01,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": ["[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (401)"]
+      },
+      "persistent_worker": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.02,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": ["[PostHog] error uploading: [PostHog] {\"error\":\"unknown_write_key\"} (401)"]
+      }
+    },
+    "413": {
+      "expected_responses_ts": {
+        "retried": false,
+        "text": "dropped"
+      },
+      "persistent_proxy": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.02,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": ["[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (413)"]
+      },
+      "transient_proxy": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.02,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": ["[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (413)"]
+      },
+      "persistent_worker": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.01,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": ["[PostHog] error uploading: [PostHog] {\"error\":\"too_many_events\"} (413)"]
+      }
+    },
+    "415": {
+      "expected_responses_ts": {
+        "retried": false,
+        "text": "dropped"
+      },
+      "persistent_proxy": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.02,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": ["[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (415)"]
+      },
+      "transient_proxy": {
+        "attempts": 1,
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 0.02,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": ["[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (415)"]
+      }
+    },
+    "429+Retry-After": {
+      "expected_responses_ts": {
+        "retried": true,
+        "attempts": 11,
+        "text": "10 retries, backoff 2^attempt s capped, Retry-After as a minimum, then dropped"
+      },
+      "persistent_proxy": {
+        "attempts": 4,
+        "delays_s": [10.01, 10.01, 10.01],
+        "total_s": 30.03,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 10.01,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": [
+          "[PostHog] analytics lane flush ran out of budget (10.0s granted) with 3 items pending.",
+          "[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (429)"
+        ]
+      },
+      "transient_proxy": {
+        "attempts": 2,
+        "delays_s": [10.01],
+        "total_s": 10.01,
+        "outcome": "delivered",
+        "rows_delivered": 3,
+        "duplicate_rows": 0,
+        "flush_s": 10.0,
+        "config_overrides": {},
+        "on_error": 0,
+        "log": [
+          "[PostHog] analytics lane flush ran out of budget (10.0s granted) with 3 items pending."
+        ]
+      }
+    },
+    "429": {
+      "expected_responses_ts": {
+        "retried": true,
+        "attempts": 11,
+        "text": "10 retries, backoff 2^attempt s capped, then dropped"
+      },
+      "persistent_proxy": {
+        "attempts": 4,
+        "delays_s": [1.01, 2.01, 4.0],
+        "total_s": 7.02,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 7.03,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": ["[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (429)"]
+      },
+      "transient_proxy": {
+        "attempts": 2,
+        "delays_s": [1.01],
+        "total_s": 1.01,
+        "outcome": "delivered",
+        "rows_delivered": 3,
+        "duplicate_rows": 0,
+        "flush_s": 1.05,
+        "config_overrides": {},
+        "on_error": 0,
+        "log": []
+      }
+    },
+    "500": {
+      "expected_responses_ts": {
+        "retried": true,
+        "text": "retried (\"every SDK also retries\")"
+      },
+      "persistent_proxy": {
+        "attempts": 4,
+        "delays_s": [1.01, 2.01, 4.0],
+        "total_s": 7.02,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 7.03,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": ["[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (500)"]
+      },
+      "transient_proxy": {
+        "attempts": 2,
+        "delays_s": [1.01],
+        "total_s": 1.01,
+        "outcome": "delivered",
+        "rows_delivered": 3,
+        "duplicate_rows": 0,
+        "flush_s": 1.03,
+        "config_overrides": {},
+        "on_error": 0,
+        "log": []
+      }
+    },
+    "503": {
+      "expected_responses_ts": {
+        "retried": true,
+        "attempts": 11,
+        "text": "10 retries, backoff 2^attempt s capped, then dropped"
+      },
+      "persistent_proxy": {
+        "attempts": 4,
+        "delays_s": [1.0, 2.01, 4.01],
+        "total_s": 7.02,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 7.03,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": ["[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (503)"]
+      },
+      "transient_proxy": {
+        "attempts": 2,
+        "delays_s": [1.0],
+        "total_s": 1.0,
+        "outcome": "delivered",
+        "rows_delivered": 3,
+        "duplicate_rows": 0,
+        "flush_s": 1.03,
+        "config_overrides": {},
+        "on_error": 0,
+        "log": []
+      },
+      "persistent_worker": {
+        "attempts": 4,
+        "delays_s": [1.02, 2.02, 4.02],
+        "total_s": 7.06,
+        "outcome": "dropped",
+        "rows_delivered": 0,
+        "duplicate_rows": 0,
+        "flush_s": 7.07,
+        "config_overrides": {},
+        "on_error": 1,
+        "log": ["[PostHog] error uploading: [PostHog] {\"error\":\"send_failed\"} (503)"]
+      },
+      "transient_worker": {
+        "attempts": 2,
+        "delays_s": [1.02],
+        "total_s": 1.02,
+        "outcome": "delivered",
+        "rows_delivered": 3,
+        "duplicate_rows": 0,
+        "flush_s": 1.04,
+        "config_overrides": {},
+        "on_error": 0,
+        "log": []
+      }
+    }
+  },
+  "differences_from_responses_ts": [
+    "429+Retry-After: responses.ts implies 11 attempts, observed 4 (delays [10.01, 10.01, 10.01] s)",
+    "429: responses.ts implies 11 attempts, observed 4 (delays [1.01, 2.01, 4.0] s)",
+    "503: responses.ts implies 11 attempts, observed 4 (delays [1.0, 2.01, 4.01] s)"
+  ],
+  "fault_scenarios": [
+    {
+      "id": "ph-400-persistent",
+      "status": 400,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921642.7666209,
+          "exception": "APIError",
+          "message": "[PostHog] {\"error\":\"contract_fault\"} (400)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.01,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921642.766569,
+          "thread": 6382874624,
+          "level": "ERROR",
+          "message": "[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (400)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-400-transient",
+      "status": 400,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921642.78321,
+          "exception": "APIError",
+          "message": "[PostHog] {\"error\":\"contract_fault\"} (400)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.01,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921642.7831948,
+          "thread": 6399700992,
+          "level": "ERROR",
+          "message": "[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (400)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-401-persistent",
+      "status": 401,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921642.7816682,
+          "exception": "APIError",
+          "message": "[PostHog] {\"error\":\"contract_fault\"} (401)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.01,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921642.781648,
+          "thread": 481137274880,
+          "level": "ERROR",
+          "message": "[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (401)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-401-transient",
+      "status": 401,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921642.7813492,
+          "exception": "APIError",
+          "message": "[PostHog] {\"error\":\"contract_fault\"} (401)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.01,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921642.781328,
+          "thread": 481255059456,
+          "level": "ERROR",
+          "message": "[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (401)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-413-persistent",
+      "status": 413,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921642.784657,
+          "exception": "APIError",
+          "message": "[PostHog] {\"error\":\"contract_fault\"} (413)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.02,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921642.784638,
+          "thread": 481120448512,
+          "level": "ERROR",
+          "message": "[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (413)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-413-transient",
+      "status": 413,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921642.7849789,
+          "exception": "APIError",
+          "message": "[PostHog] {\"error\":\"contract_fault\"} (413)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.02,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921642.784962,
+          "thread": 481170927616,
+          "level": "ERROR",
+          "message": "[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (413)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-415-persistent",
+      "status": 415,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [415],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921642.785737,
+          "exception": "APIError",
+          "message": "[PostHog] {\"error\":\"contract_fault\"} (415)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.02,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921642.785724,
+          "thread": 481154101248,
+          "level": "ERROR",
+          "message": "[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (415)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-415-transient",
+      "status": 415,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [415],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921642.789639,
+          "exception": "APIError",
+          "message": "[PostHog] {\"error\":\"contract_fault\"} (415)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.02,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921642.7896252,
+          "thread": 481204580352,
+          "level": "ERROR",
+          "message": "[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (415)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-429-ra-persistent",
+      "status": 429,
+      "retry_after": "10",
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 4,
+      "statuses": [429, 429, 429, 429],
+      "delays_s": [10.01, 10.01, 10.01],
+      "total_s": 30.03,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null, null, null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921672.800472,
+          "exception": "APIError",
+          "message": "[PostHog] {\"error\":\"contract_fault\"} (429)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 10.01,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921652.7689831,
+          "thread": 6315569152,
+          "level": "WARNING",
+          "message": "[PostHog] analytics lane flush ran out of budget (10.0s granted) with 3 items pending."
+        },
+        {
+          "t": 1795921672.8003871,
+          "thread": 481069969408,
+          "level": "ERROR",
+          "message": "[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (429)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-429-ra-transient",
+      "status": 429,
+      "retry_after": "10",
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 2,
+      "statuses": [429, 200],
+      "delays_s": [10.01],
+      "total_s": 10.01,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null],
+      "outcome": "delivered",
+      "rows_delivered": 3,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 10.0,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921652.7800581,
+          "thread": 6332395520,
+          "level": "WARNING",
+          "message": "[PostHog] analytics lane flush ran out of budget (10.0s granted) with 3 items pending."
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "delivered"
+    },
+    {
+      "id": "ph-429-persistent",
+      "status": 429,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 4,
+      "statuses": [429, 429, 429, 429],
+      "delays_s": [1.01, 2.01, 4.0],
+      "total_s": 7.02,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null, null, null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921649.8064551,
+          "exception": "APIError",
+          "message": "[PostHog] {\"error\":\"contract_fault\"} (429)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 7.03,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921649.806447,
+          "thread": 481103622144,
+          "level": "ERROR",
+          "message": "[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (429)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-429-transient",
+      "status": 429,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 2,
+      "statuses": [429, 200],
+      "delays_s": [1.01],
+      "total_s": 1.01,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null],
+      "outcome": "delivered",
+      "rows_delivered": 3,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 1.05,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "delivered"
+    },
+    {
+      "id": "ph-500-persistent",
+      "status": 500,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 4,
+      "statuses": [500, 500, 500, 500],
+      "delays_s": [1.01, 2.01, 4.0],
+      "total_s": 7.02,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null, null, null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921649.805965,
+          "exception": "APIError",
+          "message": "[PostHog] {\"error\":\"contract_fault\"} (500)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 7.03,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921649.8059561,
+          "thread": 481423323136,
+          "level": "ERROR",
+          "message": "[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (500)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-500-transient",
+      "status": 500,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 2,
+      "statuses": [500, 200],
+      "delays_s": [1.01],
+      "total_s": 1.01,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null],
+      "outcome": "delivered",
+      "rows_delivered": 3,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 1.03,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "delivered"
+    },
+    {
+      "id": "ph-503-persistent",
+      "status": 503,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 4,
+      "statuses": [503, 503, 503, 503],
+      "delays_s": [1.0, 2.01, 4.01],
+      "total_s": 7.02,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null, null, null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921649.8058639,
+          "exception": "APIError",
+          "message": "[PostHog] {\"error\":\"contract_fault\"} (503)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 7.03,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921649.805844,
+          "thread": 481271885824,
+          "level": "ERROR",
+          "message": "[PostHog] error uploading: [PostHog] {\"error\":\"contract_fault\"} (503)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-503-transient",
+      "status": 503,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 2,
+      "statuses": [503, 200],
+      "delays_s": [1.0],
+      "total_s": 1.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null],
+      "outcome": "delivered",
+      "rows_delivered": 3,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 1.03,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "delivered"
+    },
+    {
+      "id": "ph-401-worker-unknown-key",
+      "status": 401,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "worker",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921642.802778,
+          "exception": "APIError",
+          "message": "[PostHog] {\"error\":\"unknown_write_key\"} (401)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.02,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921642.802761,
+          "thread": 481507454976,
+          "level": "ERROR",
+          "message": "[PostHog] error uploading: [PostHog] {\"error\":\"unknown_write_key\"} (401)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-413-worker-batch-cap",
+      "status": 413,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "worker",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 10,
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921642.79811,
+          "exception": "APIError",
+          "message": "[PostHog] {\"error\":\"too_many_events\"} (413)",
+          "batch_size": 10
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.01,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921642.79809,
+          "thread": 481524281344,
+          "level": "ERROR",
+          "message": "[PostHog] error uploading: [PostHog] {\"error\":\"too_many_events\"} (413)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-503-worker-send-failed",
+      "status": 503,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "worker",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 4,
+      "statuses": [503, 503, 503, 503],
+      "delays_s": [1.02, 2.02, 4.02],
+      "total_s": 7.06,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null, null, null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1795921649.854628,
+          "exception": "APIError",
+          "message": "[PostHog] {\"error\":\"send_failed\"} (503)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 7.07,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921649.854611,
+          "thread": 481473802240,
+          "level": "ERROR",
+          "message": "[PostHog] error uploading: [PostHog] {\"error\":\"send_failed\"} (503)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-503-worker-send-failed-once",
+      "status": 503,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "worker",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 2,
+      "statuses": [503, 200],
+      "delays_s": [1.02],
+      "total_s": 1.02,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null],
+      "outcome": "delivered",
+      "rows_delivered": 3,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 1.04,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "delivered"
+    },
+    {
+      "id": "ph-400-sync",
+      "status": 400,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": true,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 1,
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 0.0,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921642.7898529,
+          "thread": 481372844032,
+          "level": "ERROR",
+          "message": "[PostHog] Error in capture: [PostHog] {\"error\":\"contract_fault\"} (400)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "quiet"
+    },
+    {
+      "id": "ph-401-sync",
+      "status": 401,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": true,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 1,
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 0.0,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921642.789205,
+          "thread": 481389670400,
+          "level": "ERROR",
+          "message": "[PostHog] Error in capture: [PostHog] {\"error\":\"contract_fault\"} (401)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "quiet"
+    },
+    {
+      "id": "ph-413-sync",
+      "status": 413,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": true,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 1,
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 0.0,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921642.787842,
+          "thread": 481406496768,
+          "level": "ERROR",
+          "message": "[PostHog] Error in capture: [PostHog] {\"error\":\"contract_fault\"} (413)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "quiet"
+    },
+    {
+      "id": "ph-429-ra-sync",
+      "status": 429,
+      "retry_after": "10",
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": true,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 1,
+      "attempts": 1,
+      "statuses": [429],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 0.0,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921642.7875571,
+          "thread": 481440149504,
+          "level": "ERROR",
+          "message": "[PostHog] Error in capture: [PostHog] {\"error\":\"contract_fault\"} (429)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "quiet"
+    },
+    {
+      "id": "ph-503-sync",
+      "status": 503,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": true,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 1,
+      "attempts": 1,
+      "statuses": [503],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 0.0,
+      "flush_raised": null,
+      "sdk_log_lines": [
+        {
+          "t": 1795921642.7863529,
+          "thread": 481456975872,
+          "level": "ERROR",
+          "message": "[PostHog] Error in capture: [PostHog] {\"error\":\"contract_fault\"} (503)"
+        }
+      ],
+      "aux_requests": [],
+      "settled_by": "quiet"
+    }
+  ],
+  "checks": [
+    {
+      "name": "all-call-types gzip=True: SDK reported no error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "all-call-types gzip=True: SDK logged no warning",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "all-call-types gzip=True: every request answered 200",
+      "ok": true,
+      "detail": [200, 200]
+    },
+    {
+      "name": "all-call-types gzip=True: events on /batch/, AI events on /i/v0/ai/batch/",
+      "ok": true,
+      "detail": ["/batch/", "/i/v0/ai/batch/"]
+    },
+    {
+      "name": "all-call-types gzip=True: Content-Encoding gzip",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "all-call-types gzip=True: no side call",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "all-call-types gzip=True: every ingest.request answered 200",
+      "ok": true,
+      "detail": [200, 200]
+    },
+    {
+      "name": "all-call-types gzip=True: no event rejected or discarded",
+      "ok": true,
+      "detail": [[{}, {}], [{}, {}]]
+    },
+    {
+      "name": "all-call-types gzip=True: ingest.send sent_rows == 14",
+      "ok": true,
+      "detail": 14
+    },
+    {
+      "name": "all-call-types gzip=True: nothing quarantined",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "all-call-types gzip=True: rows captured == 14",
+      "ok": true,
+      "detail": 14
+    },
+    {
+      "name": "all-call-types gzip=True: row for capture",
+      "ok": true,
+      "detail": {
+        "event_id": "4a575852-843e-53c1-a82d-3b8dce6f31fc"
+      }
+    },
+    {
+      "name": "all-call-types gzip=True: columns of capture",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for capture-groups-session",
+      "ok": true,
+      "detail": {
+        "event_id": "41934dc9-9414-5933-8d0d-9fe80f9807c6"
+      }
+    },
+    {
+      "name": "all-call-types gzip=True: columns of capture-groups-session",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for capture-personless",
+      "ok": true,
+      "detail": {
+        "event_id": "f4494097-d5a7-5bf3-9c19-f21149cd1c36"
+      }
+    },
+    {
+      "name": "all-call-types gzip=True: columns of capture-personless",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for capture-numeric-id",
+      "ok": true,
+      "detail": {
+        "event_id": "e492e9a0-fd60-5ac0-9bdc-7472b0b11a29"
+      }
+    },
+    {
+      "name": "all-call-types gzip=True: columns of capture-numeric-id",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for capture-non-ascii",
+      "ok": true,
+      "detail": {
+        "event_id": "7db135f9-b0ab-5d9a-9a38-1b349adb97a3"
+      }
+    },
+    {
+      "name": "all-call-types gzip=True: columns of capture-non-ascii",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for set",
+      "ok": true,
+      "detail": {
+        "event_id": "03de8818-2e67-5f4d-901e-5e89217482bc"
+      }
+    },
+    {
+      "name": "all-call-types gzip=True: columns of set",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for set_once",
+      "ok": true,
+      "detail": {
+        "event_id": "27434ee4-68e9-5632-859b-f4542b84abd4"
+      }
+    },
+    {
+      "name": "all-call-types gzip=True: columns of set_once",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for group_identify",
+      "ok": true,
+      "detail": {
+        "event_id": "1df33b8f-9954-57bf-8f00-a96381f1a82b"
+      }
+    },
+    {
+      "name": "all-call-types gzip=True: columns of group_identify",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for alias",
+      "ok": true,
+      "detail": {
+        "event_id": "be2c4aab-7309-5463-9663-3fb2591d1449"
+      }
+    },
+    {
+      "name": "all-call-types gzip=True: columns of alias",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for identify-manual",
+      "ok": true,
+      "detail": {
+        "event_id": "61252ff4-42b7-51c6-b276-b274d019ee5b"
+      }
+    },
+    {
+      "name": "all-call-types gzip=True: columns of identify-manual",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for screen-manual",
+      "ok": true,
+      "detail": {
+        "event_id": "695f7aa2-233e-59c6-9fce-a0e96a28ff3f"
+      }
+    },
+    {
+      "name": "all-call-types gzip=True: columns of screen-manual",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for capture-exception",
+      "ok": true,
+      "detail": {
+        "event_id": "2db1fe6d-7292-5769-8c14-8a32fde75c7c"
+      }
+    },
+    {
+      "name": "all-call-types gzip=True: columns of capture-exception",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for capture-ai",
+      "ok": true,
+      "detail": {
+        "event_id": "5a290043-8a86-5539-874e-e3c0c500506a"
+      }
+    },
+    {
+      "name": "all-call-types gzip=True: columns of capture-ai",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: row for context",
+      "ok": true,
+      "detail": {
+        "event_id": "3f9bfa03-2060-5f30-87b6-f9d063073bfc"
+      }
+    },
+    {
+      "name": "all-call-types gzip=True: columns of context",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=True: $identify edge ph-gz-anon -> ph-gz-user",
+      "ok": true,
+      "detail": [
+        {
+          "project_id": "contract_posthog",
+          "from_id": "ph-gz-user",
+          "to_id": "ph-gz-anon",
+          "received_at": "2026-11-29T03:07:08.017000Z",
+          "occurred_at": "2026-11-29T03:07:08.012236Z",
+          "event_id": "be2c4aab-7309-5463-9663-3fb2591d1449",
+          "edge_type": "alias",
+          "source_protocol": "posthog",
+          "normalization_version": 1
+        },
+        {
+          "project_id": "contract_posthog",
+          "from_id": "ph-gz-anon",
+          "to_id": "ph-gz-user",
+          "received_at": "2026-11-29T03:07:08.017000Z",
+          "occurred_at": "2026-11-29T03:07:08.012531Z",
+          "event_id": "61252ff4-42b7-51c6-b276-b274d019ee5b",
+          "edge_type": "identify",
+          "source_protocol": "posthog",
+          "normalization_version": 1
+        }
+      ]
+    },
+    {
+      "name": "all-call-types gzip=False: SDK reported no error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "all-call-types gzip=False: SDK logged no warning",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "all-call-types gzip=False: every request answered 200",
+      "ok": true,
+      "detail": [200, 200]
+    },
+    {
+      "name": "all-call-types gzip=False: events on /batch/, AI events on /i/v0/ai/batch/",
+      "ok": true,
+      "detail": ["/batch/", "/i/v0/ai/batch/"]
+    },
+    {
+      "name": "all-call-types gzip=False: Content-Encoding absent",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "all-call-types gzip=False: no side call",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "all-call-types gzip=False: every ingest.request answered 200",
+      "ok": true,
+      "detail": [200, 200]
+    },
+    {
+      "name": "all-call-types gzip=False: no event rejected or discarded",
+      "ok": true,
+      "detail": [[{}, {}], [{}, {}]]
+    },
+    {
+      "name": "all-call-types gzip=False: ingest.send sent_rows == 14",
+      "ok": true,
+      "detail": 14
+    },
+    {
+      "name": "all-call-types gzip=False: nothing quarantined",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "all-call-types gzip=False: rows captured == 14",
+      "ok": true,
+      "detail": 14
+    },
+    {
+      "name": "all-call-types gzip=False: row for capture",
+      "ok": true,
+      "detail": {
+        "event_id": "02004b4d-aedf-5fe7-a0fe-16dfcb12e710"
+      }
+    },
+    {
+      "name": "all-call-types gzip=False: columns of capture",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for capture-groups-session",
+      "ok": true,
+      "detail": {
+        "event_id": "76e971e3-081b-5af3-9d0f-dbc140288dfe"
+      }
+    },
+    {
+      "name": "all-call-types gzip=False: columns of capture-groups-session",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for capture-personless",
+      "ok": true,
+      "detail": {
+        "event_id": "38721c74-285f-5ef8-aacd-49e8bd2f15a0"
+      }
+    },
+    {
+      "name": "all-call-types gzip=False: columns of capture-personless",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for capture-numeric-id",
+      "ok": true,
+      "detail": {
+        "event_id": "3acfdd07-7f66-59b2-bf79-d72fd49720d6"
+      }
+    },
+    {
+      "name": "all-call-types gzip=False: columns of capture-numeric-id",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for capture-non-ascii",
+      "ok": true,
+      "detail": {
+        "event_id": "91c38467-7bf8-5a8a-8070-2014dcef2845"
+      }
+    },
+    {
+      "name": "all-call-types gzip=False: columns of capture-non-ascii",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for set",
+      "ok": true,
+      "detail": {
+        "event_id": "1c5b8c7c-ba3d-5e4f-a6c0-6082d6e878ba"
+      }
+    },
+    {
+      "name": "all-call-types gzip=False: columns of set",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for set_once",
+      "ok": true,
+      "detail": {
+        "event_id": "2adf78b0-80dd-5c64-be22-fd216a4e5037"
+      }
+    },
+    {
+      "name": "all-call-types gzip=False: columns of set_once",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for group_identify",
+      "ok": true,
+      "detail": {
+        "event_id": "575b8c1b-3eae-5abf-a2d3-9dfd7cdb3ae6"
+      }
+    },
+    {
+      "name": "all-call-types gzip=False: columns of group_identify",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for alias",
+      "ok": true,
+      "detail": {
+        "event_id": "74f14374-f3b5-570b-9b7e-d9a841283d46"
+      }
+    },
+    {
+      "name": "all-call-types gzip=False: columns of alias",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for identify-manual",
+      "ok": true,
+      "detail": {
+        "event_id": "b39be1ef-6798-534e-a6ac-cd07b7bbf950"
+      }
+    },
+    {
+      "name": "all-call-types gzip=False: columns of identify-manual",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for screen-manual",
+      "ok": true,
+      "detail": {
+        "event_id": "4430d8fb-2085-5b49-8227-45238512fca9"
+      }
+    },
+    {
+      "name": "all-call-types gzip=False: columns of screen-manual",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for capture-exception",
+      "ok": true,
+      "detail": {
+        "event_id": "f69ea388-bbb5-5877-b347-b1fdab025879"
+      }
+    },
+    {
+      "name": "all-call-types gzip=False: columns of capture-exception",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for capture-ai",
+      "ok": true,
+      "detail": {
+        "event_id": "2bfd0093-2071-5f22-b296-0d8353b91f0b"
+      }
+    },
+    {
+      "name": "all-call-types gzip=False: columns of capture-ai",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: row for context",
+      "ok": true,
+      "detail": {
+        "event_id": "7316328a-964e-5a25-bead-16adb7192f54"
+      }
+    },
+    {
+      "name": "all-call-types gzip=False: columns of context",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "all-call-types gzip=False: $identify edge ph-plain-anon -> ph-plain-user",
+      "ok": true,
+      "detail": [
+        {
+          "project_id": "contract_posthog",
+          "from_id": "ph-plain-user",
+          "to_id": "ph-plain-anon",
+          "received_at": "2026-11-29T03:07:08.695000Z",
+          "occurred_at": "2026-11-29T03:07:08.691567Z",
+          "event_id": "74f14374-f3b5-570b-9b7e-d9a841283d46",
+          "edge_type": "alias",
+          "source_protocol": "posthog",
+          "normalization_version": 1
+        },
+        {
+          "project_id": "contract_posthog",
+          "from_id": "ph-plain-anon",
+          "to_id": "ph-plain-user",
+          "received_at": "2026-11-29T03:07:08.695000Z",
+          "occurred_at": "2026-11-29T03:07:08.691982Z",
+          "event_id": "b39be1ef-6798-534e-a6ac-cd07b7bbf950",
+          "edge_type": "identify",
+          "source_protocol": "posthog",
+          "normalization_version": 1
+        }
+      ]
+    },
+    {
+      "name": "batch split (250 events, gzip): SDK split into >= 3 requests of <= 100",
+      "ok": true,
+      "detail": [100, 100, 50]
+    },
+    {
+      "name": "batch split (250 events, gzip): SDK reported no error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "batch split (250 events, gzip): every ingest.request answered 200",
+      "ok": true,
+      "detail": [200, 200, 200]
+    },
+    {
+      "name": "batch split (250 events, gzip): no event rejected or discarded",
+      "ok": true,
+      "detail": [[{}, {}], [{}, {}], [{}, {}]]
+    },
+    {
+      "name": "batch split (250 events, gzip): ingest.send sent_rows == 250",
+      "ok": true,
+      "detail": 250
+    },
+    {
+      "name": "batch split (250 events, gzip): nothing quarantined",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "batch split (250 events, gzip): rows captured == 250",
+      "ok": true,
+      "detail": 250
+    },
+    {
+      "name": "sync_mode: one request, 200",
+      "ok": true,
+      "detail": [200]
+    },
+    {
+      "name": "sync_mode: every ingest.request answered 200",
+      "ok": true,
+      "detail": [200]
+    },
+    {
+      "name": "sync_mode: no event rejected or discarded",
+      "ok": true,
+      "detail": [[{}, {}]]
+    },
+    {
+      "name": "sync_mode: ingest.send sent_rows == 1",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "sync_mode: nothing quarantined",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "sync_mode: rows captured == 1",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "geo control: a client-library event gets country_code locally",
+      "ok": true,
+      "detail": {
+        "project_id": "contract_posthog",
+        "event_id": "96462394-a63c-501f-bd98-0474434de2f4",
+        "received_at": "2026-11-29T03:07:10.662000Z",
+        "occurred_at": "2026-11-29T03:07:10.662000Z",
+        "time_basis": "received",
+        "event_kind": "track",
+        "event_name": "geo_probe",
+        "distinct_id": "geo-rn",
+        "distinct_id_kind": "unknown",
+        "platform": "ios",
+        "os_name": "ios",
+        "country_code": "KR",
+        "properties": {},
+        "context": {
+          "os": {
+            "name": "iOS"
+          },
+          "library": {
+            "name": "posthog-react-native",
+            "version": "4.87.3"
+          },
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "source_protocol": "posthog",
+        "sdk_name": "posthog-react-native",
+        "sdk_version": "4.87.3",
+        "normalization_version": 1
+      }
+    },
+    {
+      "name": "remote flags: every side call answered 200",
+      "ok": true,
+      "detail": [
+        ["/flags/", 200],
+        ["/flags/", 200],
+        ["/flags/", 200],
+        ["/flags/", 200],
+        ["/flags/", 200],
+        ["/flags/", 200],
+        ["/flags/", 200]
+      ]
+    },
+    {
+      "name": "remote flags: no flag is on",
+      "ok": true,
+      "detail": {
+        "feature_enabled": null,
+        "get_feature_flag": null,
+        "get_feature_flag_payload": null,
+        "get_all_flags": {},
+        "get_all_flags_and_payloads": {
+          "featureFlags": {},
+          "featureFlagPayloads": {}
+        },
+        "evaluate_flags.is_enabled": false
+      }
+    },
+    {
+      "name": "remote flags: SDK logged no warning",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "remote flags: one /flags call per flag read, no retry loop",
+      "ok": true,
+      "detail": [
+        "POST /flags/?v=4",
+        "POST /flags/?v=4",
+        "POST /flags/?v=4",
+        "POST /flags/?v=4",
+        "POST /flags/?v=4",
+        "POST /flags/?v=4",
+        "POST /flags/?v=4"
+      ]
+    },
+    {
+      "name": "remote flags: every ingest.request answered 200",
+      "ok": true,
+      "detail": [200]
+    },
+    {
+      "name": "remote flags: no event rejected or discarded",
+      "ok": true,
+      "detail": [[{}, {}]]
+    },
+    {
+      "name": "remote flags: ingest.send sent_rows == 2",
+      "ok": true,
+      "detail": 2
+    },
+    {
+      "name": "remote flags: nothing quarantined",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "remote flags: rows captured == 2",
+      "ok": true,
+      "detail": 2
+    },
+    {
+      "name": "local evaluation: every side call answered 200",
+      "ok": true,
+      "detail": [
+        ["/flags/definitions", 200],
+        ["/flags/", 200],
+        ["/api/projects/@current/feature_flags/new-checkout/remote_config", 200]
+      ]
+    },
+    {
+      "name": "local evaluation: SDK logged no warning",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "local evaluation: definitions fetched without a retry loop",
+      "ok": true,
+      "detail": [
+        "GET /flags/definitions",
+        "POST /flags/",
+        "GET /api/projects/@current/feature_flags/new-checkout/remote_config"
+      ]
+    },
+    {
+      "name": "ph-400-persistent: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-400-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-400-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-400-transient: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-400-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-400-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-401-persistent: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-401-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-401-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-401-transient: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-401-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-401-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-413-persistent: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-413-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-413-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-413-transient: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-413-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-413-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-415-persistent: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-415-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-415-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-415-transient: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-415-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-415-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-429-ra-persistent: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-429-ra-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-429-ra-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-429-ra-transient: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-429-ra-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-429-ra-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "delivered"
+    },
+    {
+      "name": "ph-429-persistent: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-429-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-429-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-429-transient: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-429-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-429-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "delivered"
+    },
+    {
+      "name": "ph-500-persistent: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-500-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-500-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-500-transient: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-500-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-500-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "delivered"
+    },
+    {
+      "name": "ph-503-persistent: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-503-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-503-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-503-transient: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-503-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-503-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "delivered"
+    },
+    {
+      "name": "ph-401-worker-unknown-key: the real Worker answered 401",
+      "ok": true,
+      "detail": [401]
+    },
+    {
+      "name": "ph-401-worker-unknown-key: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-401-worker-unknown-key: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-401-worker-unknown-key: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-413-worker-batch-cap: the real Worker answered 413",
+      "ok": true,
+      "detail": [413]
+    },
+    {
+      "name": "ph-413-worker-batch-cap: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-413-worker-batch-cap: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-413-worker-batch-cap: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-503-worker-send-failed: the real Worker answered 503",
+      "ok": true,
+      "detail": [503, 503, 503, 503]
+    },
+    {
+      "name": "ph-503-worker-send-failed: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-503-worker-send-failed: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-503-worker-send-failed: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-503-worker-send-failed-once: the real Worker answered 503",
+      "ok": true,
+      "detail": [503, 200]
+    },
+    {
+      "name": "ph-503-worker-send-failed-once: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-503-worker-send-failed-once: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-503-worker-send-failed-once: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "delivered"
+    },
+    {
+      "name": "ph-400-sync: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-400-sync: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-400-sync: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "quiet"
+    },
+    {
+      "name": "ph-401-sync: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-401-sync: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-401-sync: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "quiet"
+    },
+    {
+      "name": "ph-413-sync: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-413-sync: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-413-sync: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "quiet"
+    },
+    {
+      "name": "ph-429-ra-sync: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-429-ra-sync: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-429-ra-sync: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "quiet"
+    },
+    {
+      "name": "ph-503-sync: no duplicate rows",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "ph-503-sync: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-503-sync: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "quiet"
+    }
+  ]
+}

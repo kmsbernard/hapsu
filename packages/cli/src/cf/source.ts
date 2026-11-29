@@ -1,0 +1,203 @@
+/**
+ * Where the Workers, stream schemas and cleanup image come from, and the deploy-time Wrangler
+ * configuration generated from them.
+ *
+ * Today: a checkout of this monorepo (`--repo`, HAPSU_REPO, or the current directory or one of
+ * its parents). Wrangler is the checkout's own (`node_modules/.bin/wrangler`), the Workers are
+ * bundled from `apps/<app>/src`, and the cleanup image is built from
+ * `apps/cleanup/container/Dockerfile` with the local Docker and pushed to Cloudflare's registry.
+ *
+ * Published (`npx hapsu cf init`, specified, not built yet): the package ships, next to
+ * dist/hapsu.js, `dist/workers/<app>/` (the output of `wrangler deploy --dry-run --outdir` plus
+ * the app's wrangler.jsonc with `main` pointing at the bundle and `no_bundle: true`) and
+ * `dist/streams/*.schema.json`; Wrangler runs as `npx --yes wrangler@<version pinned at build>`;
+ * the cleanup container `image` is a registry reference built and pushed by the release
+ * (`docker.io/<org>/hapsu-cleanup:<version>`, which Containers pull with the default scheduling
+ * policy), so the operator needs no Docker. That layout becomes a second `DeploySource`; the
+ * config generation below is shared, so nothing in the design depends on a checkout.
+ *
+ * Generated config never goes into a tracked file: it is written to a fresh temporary
+ * directory (mode 0700) and removed after the deploy, together with the secrets file.
+ */
+
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { UsageError } from "../io.ts";
+import { parseJsonc } from "./jsonc.ts";
+import type { App, InstanceNames, Table } from "./naming.ts";
+
+export interface DeploySource {
+  readonly kind: "repo" | "package";
+  /** For messages: where the Workers come from. */
+  readonly description: string;
+  /** Wrangler entry, run with the arguments appended. */
+  readonly wranglerCommand: readonly string[];
+  /** Whether deploying needs a local Docker (the cleanup image is built from a Dockerfile). */
+  readonly needsDocker: boolean;
+  schemaFile(table: Table): string;
+  /** Directory Wrangler runs in for this app (resolves its node_modules when bundling). */
+  appDir(app: App): string;
+  /** The app's committed wrangler.jsonc (top level, the production shape). */
+  baseConfig(app: App): Record<string, unknown>;
+}
+
+const REPO_MARKERS = [
+  "apps/ingest/wrangler.jsonc",
+  "apps/mcp/wrangler.jsonc",
+  "apps/cleanup/wrangler.jsonc",
+  "packages/schema/streams/events.schema.json",
+];
+
+function isRepo(dir: string): boolean {
+  return REPO_MARKERS.every((m) => existsSync(join(dir, m)));
+}
+
+function findUp(start: string): string | undefined {
+  let dir = resolve(start);
+  for (;;) {
+    if (isRepo(dir)) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+}
+
+export function repoSource(root: string): DeploySource {
+  const wrangler = join(root, "node_modules", ".bin", "wrangler");
+  if (!existsSync(wrangler)) {
+    throw new UsageError(`${wrangler} not found: run \`pnpm install\` in the checkout first`);
+  }
+  const configs = new Map<App, Record<string, unknown>>();
+  return {
+    kind: "repo",
+    description: `checkout ${root}`,
+    wranglerCommand: [wrangler],
+    needsDocker: true,
+    schemaFile: (table) => join(root, "packages", "schema", "streams", `${table}.schema.json`),
+    appDir: (app) => join(root, "apps", app),
+    baseConfig(app) {
+      let config = configs.get(app);
+      if (!config) {
+        const path = join(root, "apps", app, "wrangler.jsonc");
+        const parsed = parseJsonc(readFileSync(path, "utf8"));
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+          throw new UsageError(`${path} is not a JSON object`);
+        }
+        config = parsed as Record<string, unknown>;
+        configs.set(app, config);
+      }
+      return structuredClone(config);
+    },
+  };
+}
+
+export function resolveSource(
+  repoFlag: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+  cwd: string,
+): DeploySource {
+  const explicit = repoFlag?.trim() || env.HAPSU_REPO?.trim();
+  if (explicit) {
+    const root = resolve(cwd, explicit);
+    if (!isRepo(root)) {
+      throw new UsageError(
+        `--repo ${explicit}: not a Hapsu checkout (missing ${REPO_MARKERS.join(", ")})`,
+      );
+    }
+    return repoSource(root);
+  }
+  const found = findUp(cwd);
+  if (found) return repoSource(found);
+  // The published layout (module comment) slots in here as a second DeploySource.
+  throw new UsageError(
+    "cannot find the Hapsu Workers to deploy. This version deploys from a checkout of the Hapsu " +
+      "repository: run it inside the checkout or pass --repo <path> (or HAPSU_REPO). Prebuilt " +
+      "Workers in the npm package are not available yet.",
+  );
+}
+
+/** Runtime values the generated configs need. */
+export interface DeployValues {
+  readonly streamIds: Readonly<Record<Table, string>>;
+}
+
+const LIMITER_NAMESPACE: Readonly<Record<string, keyof InstanceNames["rateLimitNamespaces"]>> = {
+  KEY_RATE_LIMITER: "key",
+  IP_RATE_LIMITER: "ip",
+  KEY_BYTES_LIMITER: "bytes",
+};
+
+const STREAM_BINDING: Readonly<Record<string, Table>> = {
+  EVENTS_STREAM: "events",
+  IDENTITY_EDGES_STREAM: "identity_edges",
+};
+
+/**
+ * The Wrangler config deployed for one app of one instance: the committed top-level config with
+ * the instance's names, real stream IDs and per-instance rate-limit namespaces, and every path
+ * made absolute (the file is written outside the app directory). Contains no secret and no
+ * account ID.
+ */
+export function workerConfig(
+  app: App,
+  source: DeploySource,
+  names: InstanceNames,
+  values: DeployValues,
+): Record<string, unknown> {
+  const config = source.baseConfig(app);
+  const dir = source.appDir(app);
+  const abs = (p: unknown, field: string): string => {
+    if (typeof p !== "string" || p === "")
+      throw new UsageError(`apps/${app}/wrangler.jsonc: ${field} is missing`);
+    return isAbsolute(p) || /^[a-z0-9.-]+\.[a-z]+\//i.test(p) ? p : resolve(dir, p);
+  };
+  delete config.$schema;
+  delete config.env;
+  config.name = names.worker[app];
+  config.main = abs(config.main, "main");
+
+  if (app === "ingest") {
+    const pipelines = (config.pipelines ?? []) as { binding?: string; stream?: string }[];
+    config.pipelines = pipelines.map((p) => {
+      const table = STREAM_BINDING[p.binding ?? ""];
+      if (!table)
+        throw new UsageError(`apps/ingest/wrangler.jsonc: unknown pipelines binding ${p.binding}`);
+      return { ...p, stream: values.streamIds[table] };
+    });
+    const limiters = (config.ratelimits ?? []) as { name?: string; namespace_id?: string }[];
+    config.ratelimits = limiters.map((l) => {
+      const which = LIMITER_NAMESPACE[l.name ?? ""];
+      if (!which)
+        throw new UsageError(`apps/ingest/wrangler.jsonc: unknown rate limiter ${l.name}`);
+      return { ...l, namespace_id: names.rateLimitNamespaces[which] };
+    });
+  }
+
+  if (app === "cleanup") {
+    const workflows = (config.workflows ?? []) as { name?: string }[];
+    // Named by what the committed config calls them (hapsu-cleanup-ttl, hapsu-cleanup-gdpr).
+    config.workflows = workflows.map((w) => {
+      const name = w.name?.endsWith("-ttl")
+        ? names.ttlWorkflow
+        : w.name?.endsWith("-gdpr")
+          ? names.gdprWorkflow
+          : undefined;
+      if (!name) {
+        throw new UsageError(`apps/cleanup/wrangler.jsonc: unknown Workflow ${w.name}`);
+      }
+      return { ...w, name };
+    });
+    const containers = (config.containers ?? []) as {
+      image?: string;
+      image_build_context?: string;
+    }[];
+    config.containers = containers.map((c) => ({
+      ...c,
+      image: abs(c.image, "containers[].image"),
+      ...(c.image_build_context
+        ? { image_build_context: abs(c.image_build_context, "image_build_context") }
+        : {}),
+    }));
+  }
+  return config;
+}

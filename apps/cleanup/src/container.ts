@@ -139,3 +139,12 @@ export class CleanupContainer extends DurableObject<Env> {
     return env;
   }
 }
+
+/**
+ * The same container owner for the GDPR Workflow. A separate class only because, under the
+ * `default` scheduling policy, the instance type is set per container application and an
+ * application belongs to one Durable Object class (wrangler.jsonc: standard-1, not basic).
+ * The GDPR job reads nothing beyond JOB_ENV_NAMES: its R2 store, S3 credentials and
+ * compaction token all derive from the catalog URI and token (container/README.md).
+ */
+export class GdprContainer extends CleanupContainer {}

@@ -1,0 +1,689 @@
+import { existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { parseJsonc } from "../src/cf/jsonc.ts";
+import { belongsTo, checkInstanceName, instanceNames, newInstanceName } from "../src/cf/naming.ts";
+import { repoSource, workerConfig } from "../src/cf/source.ts";
+import { tail } from "../src/cf/wrangler.ts";
+import type { CfDeps } from "../src/io.ts";
+import {
+  CF_ACCOUNT,
+  DATA_TOKEN,
+  DEPLOY_TOKEN,
+  FakeCloudflare,
+  S3,
+  SQL_TOKEN,
+  SUBDOMAIN,
+} from "./fake-cloudflare.ts";
+import { type FakeIoOptions, run } from "./helpers.ts";
+
+const REPO = fileURLToPath(new URL("../../..", import.meta.url));
+const NAME = "hapsu-t1-abc123";
+const N = instanceNames(NAME);
+
+function env(extra: Record<string, string | undefined> = {}): Record<string, string | undefined> {
+  return {
+    CLOUDFLARE_API_TOKEN: DEPLOY_TOKEN,
+    CLOUDFLARE_ACCOUNT_ID: CF_ACCOUNT,
+    HAPSU_DATA_TOKEN: DATA_TOKEN,
+    HAPSU_SQL_TOKEN: SQL_TOKEN,
+    ...extra,
+  };
+}
+
+function deps(fake: FakeCloudflare, extra: Partial<CfDeps> = {}): CfDeps {
+  let counter = 0;
+  return {
+    wrangler: () => fake.wrangler(),
+    dockerAvailable: async () => true,
+    randomBytes: (n) => Uint8Array.from({ length: n }, () => (counter++ * 37 + 11) % 256),
+    cwd: REPO,
+    s3Endpoint: S3,
+    ...extra,
+  };
+}
+
+function cf(
+  fake: FakeCloudflare,
+  argv: string[],
+  options: FakeIoOptions & { deps?: Partial<CfDeps> } = {},
+) {
+  return run(["cf", ...argv], {
+    env: env(),
+    fetch: fake.fetch,
+    ...options,
+    cf: deps(fake, options.deps),
+  });
+}
+
+/** The subcommand words of each Wrangler call, e.g. "basin pipelines sinks create". */
+function verbs(fake: FakeCloudflare): string[] {
+  return fake.calls.map((c) => {
+    if (c.args[0] === "deploy") return `deploy ${String(c.config?.name)}`;
+    const end = c.args.findIndex((a) => a.startsWith("hapsu") || a.startsWith("--"));
+    return c.args.slice(0, end < 0 ? undefined : end + 1).join(" ");
+  });
+}
+
+const STEP_ORDER = [
+  `r2 bucket create ${N.bucket}`,
+  `basin catalog enable ${N.bucket}`,
+  `basin catalog compaction enable ${N.bucket}`,
+  `basin catalog snapshot-expiration enable ${N.bucket}`,
+  `basin pipelines streams create ${N.stream.events}`,
+  `basin pipelines sinks create ${N.sink.events}`,
+  `basin pipelines create ${N.pipeline.events}`,
+  `basin pipelines streams create ${N.stream.identity_edges}`,
+  `basin pipelines sinks create ${N.sink.identity_edges}`,
+  `basin pipelines create ${N.pipeline.identity_edges}`,
+  `deploy ${N.worker.ingest}`,
+  `deploy ${N.worker.mcp}`,
+  `deploy ${N.worker.cleanup}`,
+];
+
+describe("instance naming", () => {
+  it.each([
+    ["hapsu-d1-k3x9qa", true],
+    ["hapsu-p2-wejnc9", true],
+    ["hapsu-abcdefghijkl-000000", true],
+    ["hapsu-abcdefghijklm-000000", false], // label 13 chars
+    ["hapsu-d1-k3x9q", false], // suffix 5
+    ["hapsu-d1-K3X9QA", false],
+    ["hapsu-ingest", false],
+    ["hapsu-staging", false],
+    ["hapsu-ingest-staging", false],
+    ["hapsu-mcp-staging", false],
+    ["events_stream", false],
+    ["identity_edges_stream", false],
+    ["hapsu", false],
+    ["my-app", false],
+    ["hapsu-d1-k3x9qa-ingest", false],
+    ["hapsu-d_1-k3x9qa", false],
+  ])("%s allowed: %s", (name, ok) => {
+    if (ok) expect(checkInstanceName(name)).toBe(name);
+    else expect(() => checkInstanceName(name)).toThrow(/refusing instance name/);
+  });
+
+  it("derives every resource name from the instance", () => {
+    expect(N).toMatchObject({
+      bucket: NAME,
+      stream: {
+        events: "hapsu_t1_abc123_events_stream",
+        identity_edges: "hapsu_t1_abc123_identity_edges_stream",
+      },
+      sink: { events: "hapsu_t1_abc123_events_sink" },
+      pipeline: { identity_edges: "hapsu_t1_abc123_identity_edges_pipeline" },
+      worker: { ingest: `${NAME}-ingest`, mcp: `${NAME}-mcp`, cleanup: `${NAME}-cleanup` },
+      ttlWorkflow: `${NAME}-cleanup-ttl`,
+      gdprWorkflow: `${NAME}-cleanup-gdpr`,
+      workflows: [`${NAME}-cleanup-ttl`, `${NAME}-cleanup-gdpr`],
+    });
+    const ids = Object.values(N.rateLimitNamespaces).map(Number);
+    expect(ids[1]).toBe((ids[0] as number) + 1);
+    expect(Math.min(...ids)).toBeGreaterThan(1_000_000);
+    expect(Math.max(...ids)).toBeLessThan(2 ** 31);
+    expect(instanceNames("hapsu-t1-abc124").rateLimitNamespaces.key).not.toBe(
+      N.rateLimitNamespaces.key,
+    );
+  });
+
+  it("generates names of the allowed shape from a label", () => {
+    const name = newInstanceName("d1", () => 0);
+    expect(name).toBe("hapsu-d1-aaaaaa");
+    expect(() => newInstanceName("D1")).toThrow(/--label/);
+    expect(checkInstanceName(newInstanceName("ci"))).toMatch(/^hapsu-ci-[a-z0-9]{6}$/);
+  });
+
+  it.each([
+    [`${NAME}-ingest`, true],
+    [`${NAME}-cleanup-cleanupcontainer`, true],
+    ["hapsu_t1_abc123_events_stream", true],
+    [NAME, true],
+    ["hapsu-t1-abc1234", false],
+    ["hapsu-ingest-staging", false],
+    ["hapsu_t1_abc12_events_stream", false],
+  ])("belongsTo(%s) = %s", (resource, expected) => {
+    expect(belongsTo(resource, NAME)).toBe(expected);
+  });
+
+  it.each([
+    [["status", "--name", "hapsu-ingest-staging"]],
+    [["teardown", "--name", "events_stream", "--yes"]],
+    [["teardown", "--name", "hapsu-staging", "--yes"]],
+    [["init", "--name", "hapsu-ingest"]],
+    [["teardown", "--yes"]],
+  ])("refuses %j before any request", async (argv) => {
+    const fake = new FakeCloudflare();
+    const res = await cf(fake, argv);
+    expect(res.code).toBe(2);
+    expect(fake.api).toEqual([]);
+    expect(fake.calls).toEqual([]);
+  });
+});
+
+describe("deploy-time Wrangler config", () => {
+  const source = repoSource(REPO);
+  const ids = { events: "e".repeat(32), identity_edges: "f".repeat(32) };
+
+  it("ingest: real stream IDs, per-instance limiters, absolute main, no env or secrets", () => {
+    const c = workerConfig("ingest", source, N, { streamIds: ids });
+    expect(c.name).toBe(N.worker.ingest);
+    expect(c.env).toBeUndefined();
+    expect(String(c.main).startsWith(REPO)).toBe(true);
+    expect(c.pipelines).toEqual([
+      { binding: "EVENTS_STREAM", stream: ids.events },
+      { binding: "IDENTITY_EDGES_STREAM", stream: ids.identity_edges },
+    ]);
+    const limiters = c.ratelimits as { name: string; namespace_id: string }[];
+    expect(Object.fromEntries(limiters.map((l) => [l.name, l.namespace_id]))).toEqual({
+      KEY_RATE_LIMITER: N.rateLimitNamespaces.key,
+      IP_RATE_LIMITER: N.rateLimitNamespaces.ip,
+      KEY_BYTES_LIMITER: N.rateLimitNamespaces.bytes,
+    });
+    expect(JSON.stringify(c)).not.toMatch(/PLACEHOLDER|staging/);
+  });
+
+  it("cleanup: instance Workflow name and absolute Dockerfile path", () => {
+    const c = workerConfig("cleanup", source, N, { streamIds: ids });
+    expect((c.workflows as { name: string }[]).map((w) => w.name)).toEqual([
+      N.ttlWorkflow,
+      N.gdprWorkflow,
+    ]);
+    const image = (c.containers as { image: string }[])[0]?.image as string;
+    expect(image).toBe(`${REPO}apps/cleanup/container/Dockerfile`.replace("//", "/"));
+    expect(existsSync(image)).toBe(true);
+    expect(c.workers_dev).toBe(false);
+  });
+
+  it("mcp keeps its cache entrypoints and vars", () => {
+    const c = workerConfig("mcp", source, N, { streamIds: ids });
+    expect(c.name).toBe(N.worker.mcp);
+    expect(c.exports).toBeDefined();
+    expect(c.vars).toEqual({ MAX_SCAN_BYTES: "10737418240", HAPSU_NAMESPACE: "hapsu" });
+  });
+
+  it("parses JSONC comments and trailing commas but not inside strings", () => {
+    expect(parseJsonc('{\n // c\n "a": "x // y", /* b */ "b": [1, 2,],\n}')).toEqual({
+      a: "x // y",
+      b: [1, 2],
+    });
+    expect(parseJsonc('{"a": "q\\"/*", "b": 1}')).toEqual({ a: 'q"/*', b: 1 });
+  });
+});
+
+describe("cf init", () => {
+  it("--help documents the naming rule and token separation", async () => {
+    const res = await run(["cf", "--help"]);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("hapsu-<label>-<6 chars>");
+    expect(res.stdout).toContain("The ingest Worker never receives a token");
+  });
+
+  it("creates, deploys and verifies in order, and prints the credentials once", async () => {
+    const fake = new FakeCloudflare();
+    fake.seedForeign();
+    const res = await cf(fake, ["init", "--name", NAME]);
+    expect(res.stderr).not.toContain("error");
+    expect(res.code).toBe(0);
+    expect(verbs(fake)).toEqual(STEP_ORDER);
+    expect(res.stdout).toContain(`Ingest URL  https://${N.worker.ingest}.${SUBDOMAIN}.workers.dev`);
+    expect(res.stdout).toContain(
+      `MCP URL     https://${N.worker.mcp}.${SUBDOMAIN}.workers.dev/mcp`,
+    );
+    const ingest = fake.workers.get(N.worker.ingest);
+    const writeKey = Object.keys(
+      JSON.parse(ingest?.secrets.INGEST_WRITE_KEYS as string),
+    )[0] as string;
+    const mcpToken = fake.workers.get(N.worker.mcp)?.secrets.MCP_AUTH_TOKENS as string;
+    expect(writeKey).toMatch(/^hk_[0-9a-f]{40}$/);
+    expect(mcpToken).toMatch(/^[0-9a-f]{64}$/);
+    expect(res.stdout).toContain(`Write key   ${writeKey}`);
+    expect(res.stdout).toContain(`MCP token   ${mcpToken}`);
+    expect(res.stdout).toContain(`claude mcp add --transport http hapsu`);
+    // Progress output never shows the credentials, and nothing shows a token or the account.
+    expect(res.stderr).not.toContain(writeKey);
+    expect(res.stderr).not.toContain(mcpToken);
+    for (const secret of [DEPLOY_TOKEN, DATA_TOKEN, SQL_TOKEN, CF_ACCOUNT]) {
+      expect(res.stdout).not.toContain(secret);
+      expect(res.stderr).not.toContain(secret);
+    }
+    // The verification sent one event with the new key.
+    expect(fake.ingestEvents).toHaveLength(1);
+    // Timing per step and total.
+    expect(res.stderr).toMatch(/create R2 bucket: created \(\d+\.\ds\)/);
+    expect(res.stdout).toMatch(/is ready \(\d+\.\ds total\)/);
+  });
+
+  it("gives each Worker exactly its secrets; the public ingest Worker holds no token", async () => {
+    const fake = new FakeCloudflare();
+    await cf(fake, ["init", "--name", NAME]);
+    const secrets = (w: string) => fake.workers.get(w)?.secrets ?? {};
+    expect(Object.keys(secrets(N.worker.ingest))).toEqual(["INGEST_WRITE_KEYS"]);
+    const ingestValues = JSON.stringify(secrets(N.worker.ingest));
+    for (const t of [DEPLOY_TOKEN, DATA_TOKEN, SQL_TOKEN, CF_ACCOUNT])
+      expect(ingestValues).not.toContain(t);
+    expect(Object.values(JSON.parse(secrets(N.worker.ingest).INGEST_WRITE_KEYS as string))).toEqual(
+      ["default"],
+    );
+    expect(secrets(N.worker.mcp)).toMatchObject({
+      BASIN_ACCOUNT_ID: CF_ACCOUNT,
+      BASIN_BUCKET: N.bucket,
+      BASIN_SQL_TOKEN: SQL_TOKEN,
+    });
+    expect(secrets(N.worker.cleanup)).toEqual({
+      HAPSU_CATALOG_TOKEN: DATA_TOKEN,
+      HAPSU_CATALOG_URI: `https://catalog.fake.test/${CF_ACCOUNT}/${N.bucket}`,
+      HAPSU_CATALOG_WAREHOUSE: `${CF_ACCOUNT}_${N.bucket}`,
+    });
+    // Sinks and catalog maintenance get the data token, never the deploy token.
+    for (const call of fake.calls) {
+      const joined = call.args.join(" ");
+      expect(joined).not.toContain(DEPLOY_TOKEN);
+      if (joined.includes("--catalog-token") || joined.includes("--token"))
+        expect(joined).toContain(DATA_TOKEN);
+    }
+  });
+
+  it("writes deploy config and secrets only to a temporary directory, removed afterwards", async () => {
+    const fake = new FakeCloudflare();
+    await cf(fake, ["init", "--name", NAME]);
+    const deploys = fake.calls.filter((c) => c.args[0] === "deploy");
+    expect(deploys).toHaveLength(3);
+    for (const d of deploys) {
+      for (const p of [d.configPath, d.secretsPath] as string[]) {
+        expect(p.startsWith(tmpdir())).toBe(true);
+        expect(p.startsWith(REPO)).toBe(false);
+        expect(existsSync(p)).toBe(false);
+      }
+      const config = JSON.stringify(d.config);
+      for (const t of [DEPLOY_TOKEN, DATA_TOKEN, SQL_TOKEN, CF_ACCOUNT])
+        expect(config).not.toContain(t);
+      expect(d.cwd).toBe(
+        `${REPO}apps/${String(d.config?.name).split("-").pop()}`.replace("//", "/"),
+      );
+    }
+    const ingestConfig = deploys[0]?.config as { pipelines: { stream: string }[] };
+    expect(ingestConfig.pipelines.map((p) => p.stream)).toEqual([
+      fake.streams.get(N.stream.events),
+      fake.streams.get(N.stream.identity_edges),
+    ]);
+    // The committed configs still hold their placeholders.
+    expect(readFileSync(`${REPO}apps/ingest/wrangler.jsonc`, "utf8")).toContain(
+      "PLACEHOLDER-local-events-stream",
+    );
+  });
+
+  it("a complete instance is left unchanged on re-run", async () => {
+    const fake = new FakeCloudflare();
+    await cf(fake, ["init", "--name", NAME]);
+    const before = fake.calls.length;
+    const res = await cf(fake, ["init", "--name", NAME]);
+    expect(res.code).toBe(0);
+    expect(res.stderr).toContain("already complete; nothing to do");
+    expect(fake.calls.length).toBe(before);
+    expect(res.stdout).not.toContain("Write key");
+  });
+
+  it("--dry-run prints the plan in order and changes nothing", async () => {
+    const fake = new FakeCloudflare();
+    const res = await cf(fake, ["init", "--name", NAME, "--dry-run"]);
+    expect(res.code).toBe(0);
+    expect(fake.calls).toEqual([]);
+    expect(fake.api.every((c) => c.method === "GET")).toBe(true);
+    const order = STEP_ORDER.map((s) =>
+      res.stdout.indexOf(s.startsWith("deploy") ? `deploy -c <tmp>/${s.split("-").pop()}` : s),
+    );
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(res.stdout).toContain("--catalog-token <HAPSU_DATA_TOKEN>");
+    expect(res.stdout).toContain("'INSERT INTO");
+    expect(res.stdout).not.toContain(DATA_TOKEN);
+  });
+
+  it("--dry-run marks what already exists", async () => {
+    const fake = new FakeCloudflare();
+    fake.buckets.set(N.bucket, new Set());
+    const res = await cf(fake, ["init", "--name", NAME, "--dry-run", "--json"]);
+    const plan = JSON.parse(res.stdout) as { steps: { id: string; detail: string }[] };
+    expect(plan.steps.find((s) => s.id === "bucket")?.detail).toBe("exists, skip");
+    expect(plan.steps.find((s) => s.id === "catalog")?.detail).toBe("create");
+  });
+
+  it("generates an instance name from --label", async () => {
+    const fake = new FakeCloudflare();
+    const res = await cf(fake, ["init", "--label", "ci", "--dry-run"]);
+    expect(res.code).toBe(0);
+    expect(res.stderr).toMatch(/hapsu cf init hapsu-ci-[a-z0-9]{6} \(dry run\)/);
+  });
+});
+
+describe("cf init preflight", () => {
+  it.each([
+    ["/containers", "Containers > Edit"],
+    ["/pipelines", "Pipelines > Edit"],
+    ["/r2-catalog", "Basin Catalog) > Edit"],
+    ["/workers/scripts", "Workers Scripts > Edit"],
+    ["/r2/buckets", "Workers R2 Storage > Edit"],
+    ["/workflows", "covers Workflows"],
+  ])(
+    "a token without %s is refused naming %s, before anything is created",
+    async (path, permission) => {
+      const fake = new FakeCloudflare();
+      fake.deny.add(path);
+      const res = await cf(fake, ["init", "--name", NAME]);
+      expect(res.code).toBe(1);
+      expect(res.stderr).toContain(permission);
+      expect(res.stderr).toContain("nothing was created");
+      expect(fake.calls).toEqual([]);
+      expect(fake.api.every((c) => c.method === "GET")).toBe(true);
+    },
+  );
+
+  it("an invalid deploy token fails preflight", async () => {
+    const fake = new FakeCloudflare();
+    const res = await cf(fake, ["init", "--name", NAME], {
+      env: env({ CLOUDFLARE_API_TOKEN: "not-a-valid-token-0000" }),
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("FAIL deploy token is valid");
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("an invalid data token fails preflight", async () => {
+    const fake = new FakeCloudflare();
+    const res = await cf(fake, ["init", "--name", NAME], {
+      env: env({ HAPSU_DATA_TOKEN: "revoked-data-token-000" }),
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("FAIL HAPSU_DATA_TOKEN is valid");
+    expect(res.stderr).not.toContain("revoked-data-token-000");
+  });
+
+  it("no workers.dev subdomain fails preflight with the fix", async () => {
+    const fake = new FakeCloudflare();
+    fake.subdomain = null;
+    const res = await cf(fake, ["init", "--name", NAME]);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("register the account's workers.dev subdomain");
+  });
+
+  it("Docker not running fails preflight", async () => {
+    const fake = new FakeCloudflare();
+    const res = await cf(fake, ["init", "--name", NAME], {
+      deps: { dockerAvailable: async () => false },
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("FAIL Docker is running");
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("without HAPSU_DATA_TOKEN init needs --single-token", async () => {
+    const fake = new FakeCloudflare();
+    const res = await cf(fake, ["init", "--name", NAME], {
+      env: env({ HAPSU_DATA_TOKEN: undefined, HAPSU_SQL_TOKEN: undefined }),
+    });
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain("missing HAPSU_DATA_TOKEN");
+    expect(fake.api).toEqual([]);
+  });
+
+  it("--single-token reuses the deploy token and says so", async () => {
+    const fake = new FakeCloudflare();
+    const res = await cf(fake, ["init", "--name", NAME, "--single-token"], {
+      env: env({ HAPSU_DATA_TOKEN: undefined, HAPSU_SQL_TOKEN: undefined }),
+    });
+    expect(res.code).toBe(0);
+    expect(res.stderr).toContain("warning: --single-token");
+    expect(fake.workers.get(N.worker.cleanup)?.secrets.HAPSU_CATALOG_TOKEN).toBe(DEPLOY_TOKEN);
+    expect(Object.keys(fake.workers.get(N.worker.ingest)?.secrets ?? {})).toEqual([
+      "INGEST_WRITE_KEYS",
+    ]);
+    expect(res.stderr).not.toContain(DEPLOY_TOKEN);
+  });
+
+  it("missing deploy token is a usage error", async () => {
+    const res = await run(["cf", "status", "--name", NAME], { env: {} });
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain("missing deploy token");
+  });
+});
+
+describe("cf init resume", () => {
+  // Fail at each Wrangler step in turn, then resume: every create runs exactly once overall.
+  it.each(STEP_ORDER.map((s, i) => [i, s] as const))(
+    "failure at step %i (%s) resumes cleanly",
+    async (index, step) => {
+      const fake = new FakeCloudflare();
+      let n = 0;
+      fake.failWrangler = () => (n++ === index ? `boom: token ${DATA_TOKEN} rejected` : undefined);
+      const first = await cf(fake, ["init", "--name", NAME]);
+      expect(first.code).toBe(1);
+      expect(first.stderr).toContain("failed:");
+      expect(first.stderr).toContain(`hapsu cf init --name ${NAME}`);
+      expect(first.stderr).toContain(`hapsu cf teardown --name ${NAME}`);
+      // Wrangler's output is redacted, and no credential is shown for an unfinished instance.
+      expect(first.stderr).not.toContain(DATA_TOKEN);
+      expect(first.stderr).toContain("<data>");
+      expect(first.stdout).not.toContain("Write key");
+
+      fake.failWrangler = undefined;
+      const second = await cf(fake, ["init", "--name", NAME]);
+      expect(second.stderr).not.toContain("error:");
+      expect(second.code).toBe(0);
+      const creates = verbs(fake).filter((v) => !v.startsWith("deploy"));
+      // The failed call plus one successful call per create step: no create was repeated.
+      expect(creates.length).toBe(10 + (step.startsWith("deploy") ? 0 : 1));
+      expect(new Set(creates).size).toBe(10);
+      // The resumed run prints fresh credentials, and they are the ones deployed.
+      const key = Object.keys(
+        JSON.parse(fake.workers.get(N.worker.ingest)?.secrets.INGEST_WRITE_KEYS as string),
+      )[0];
+      expect(second.stdout).toContain(`Write key   ${key}`);
+    },
+  );
+
+  it("a complete cleanup Worker is not redeployed on resume", async () => {
+    const fake = new FakeCloudflare();
+    await cf(fake, ["init", "--name", NAME]);
+    // Break the instance after the fact: drop the mcp Worker.
+    fake.workers.delete(N.worker.mcp);
+    const before = fake.calls.length;
+    const res = await cf(fake, ["init", "--name", NAME]);
+    expect(res.code).toBe(0);
+    expect(verbs(fake).slice(before)).toEqual([
+      `deploy ${N.worker.ingest}`,
+      `deploy ${N.worker.mcp}`,
+    ]);
+  });
+
+  it("interactive: a failed init offers teardown and runs it when the name is typed", async () => {
+    const fake = new FakeCloudflare();
+    fake.failWrangler = (args) => (args[0] === "deploy" ? "deploy failed" : undefined);
+    const res = await cf(fake, ["init", "--name", NAME], { interactive: true, answers: [NAME] });
+    expect(res.code).toBe(1);
+    expect(res.prompts[0]).toContain(`Tear down ${NAME} now?`);
+    expect(fake.inventory().filter((r) => r.includes("abc123"))).toEqual([]);
+  });
+
+  it("interactive: pressing Enter keeps the partial instance", async () => {
+    const fake = new FakeCloudflare();
+    fake.failWrangler = (args) => (args[0] === "deploy" ? "deploy failed" : undefined);
+    await cf(fake, ["init", "--name", NAME], { interactive: true, answers: [""] });
+    expect(fake.buckets.has(N.bucket)).toBe(true);
+  });
+
+  it("--teardown-on-failure removes the instance without asking", async () => {
+    const fake = new FakeCloudflare();
+    fake.seedForeign();
+    const foreign = fake.inventory();
+    fake.failWrangler = (args) =>
+      args.includes(N.sink.identity_edges) ? "sink failed" : undefined;
+    const res = await cf(fake, ["init", "--name", NAME, "--teardown-on-failure", "--json"]);
+    expect(res.code).toBe(1);
+    expect(JSON.parse(res.stdout)).toMatchObject({
+      ok: false,
+      failed_step: "sink_identity_edges",
+      torn_down: true,
+    });
+    expect(fake.inventory()).toEqual(foreign);
+  });
+});
+
+describe("cf teardown", () => {
+  async function initialized() {
+    const fake = new FakeCloudflare();
+    fake.seedForeign();
+    const foreign = fake.inventory();
+    await cf(fake, ["init", "--name", NAME]);
+    fake.buckets.get(N.bucket)?.add("__r2_data_catalog/x/data/1.parquet").add("meta/2.json");
+    fake.multipart.set(N.bucket, 1);
+    fake.api.length = 0;
+    fake.calls.length = 0;
+    return { fake, foreign };
+  }
+
+  it("deletes everything of the instance in order and leaves foreign resources", async () => {
+    const { fake, foreign } = await initialized();
+    const res = await cf(fake, ["teardown", "--name", NAME, "--yes"]);
+    expect(res.stderr).not.toContain("FAILED");
+    expect(res.code).toBe(0);
+    expect(fake.inventory()).toEqual(foreign);
+    expect(res.stdout).toContain(`Teardown of ${NAME} complete`);
+    const deletes = fake.api
+      .filter((c) => c.method !== "GET")
+      .map((c) => c.path.replace(`/accounts/${CF_ACCOUNT}`, ""));
+    const at = (pred: (p: string) => boolean) => deletes.findIndex(pred);
+    const container = at((p) => p.startsWith("/containers/applications/"));
+    const ingest = at((p) => p.includes(`/workers/scripts/${N.worker.ingest}`));
+    const cleanup = at((p) => p.includes(`/workers/scripts/${N.worker.cleanup}`));
+    const pipeline = at((p) => p.startsWith("/pipelines/v1/pipelines/"));
+    const sink = at((p) => p.startsWith("/pipelines/v1/sinks/"));
+    const stream = at((p) => p.startsWith("/pipelines/v1/streams/"));
+    const disable = at((p) => p.endsWith("/disable"));
+    const bucket = at((p) => p.startsWith(`/r2/buckets/${N.bucket}`));
+    expect(
+      [container, ingest, cleanup, pipeline, sink, stream, disable, bucket].every((i) => i >= 0),
+    ).toBe(true);
+    expect(container).toBeLessThan(cleanup);
+    expect(ingest).toBeLessThan(cleanup);
+    expect(cleanup).toBeLessThan(pipeline);
+    expect(pipeline).toBeLessThan(sink);
+    expect(sink).toBeLessThan(stream);
+    expect(stream).toBeLessThan(disable);
+    expect(disable).toBeLessThan(bucket);
+    // Only resources of this instance were deleted.
+    for (const p of deletes) expect(p).not.toMatch(/staging|p2_wejnc9|hapsu-p2/);
+    // Registry image deleted through Wrangler.
+    expect(fake.calls.map((c) => c.args.slice(0, 3).join(" "))).toContain(
+      "containers images delete",
+    );
+  });
+
+  it("asks for the instance name on a terminal; a wrong answer deletes nothing", async () => {
+    const { fake } = await initialized();
+    const before = fake.inventory();
+    const res = await cf(fake, ["teardown", "--name", NAME], {
+      interactive: true,
+      answers: ["yes"],
+    });
+    expect(res.code).toBe(1);
+    expect(res.prompts[0]).toContain(`Type the instance name (${NAME})`);
+    expect(res.stderr).toContain("This permanently deletes");
+    expect(res.stderr).toContain(`worker      ${N.worker.ingest}`);
+    expect(fake.inventory()).toEqual(before);
+  });
+
+  it("typing the name deletes", async () => {
+    const { fake, foreign } = await initialized();
+    const res = await cf(fake, ["teardown", "--name", NAME], {
+      interactive: true,
+      answers: [NAME],
+    });
+    expect(res.code).toBe(0);
+    expect(fake.inventory()).toEqual(foreign);
+  });
+
+  it("refuses without --yes when there is no terminal", async () => {
+    const { fake } = await initialized();
+    const before = fake.inventory();
+    const res = await cf(fake, ["teardown", "--name", NAME]);
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain("pass --yes");
+    expect(fake.inventory()).toEqual(before);
+  });
+
+  it("--dry-run lists and deletes nothing", async () => {
+    const { fake } = await initialized();
+    const before = fake.inventory();
+    const res = await cf(fake, ["teardown", "--name", NAME, "--dry-run"]);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("Dry run");
+    expect(fake.inventory()).toEqual(before);
+  });
+
+  it("an instance that does not exist is a no-op", async () => {
+    const fake = new FakeCloudflare();
+    fake.seedForeign();
+    const before = fake.inventory();
+    const res = await cf(fake, ["teardown", "--name", "hapsu-p2-zzzzzz", "--yes"]);
+    expect(res.code).toBe(0);
+    expect(res.stderr).toContain("nothing of hapsu-p2-zzzzzz exists");
+    expect(fake.inventory()).toEqual(before);
+  });
+
+  it("reports what is left and exits 1 when a delete fails", async () => {
+    const { fake } = await initialized();
+    fake.deny.add("/pipelines/v1/streams/");
+    const res = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"]);
+    expect(res.code).toBe(1);
+    const out = JSON.parse(res.stdout) as { ok: boolean; leftovers: string[] };
+    expect(out.ok).toBe(false);
+    expect(out.leftovers.some((l) => l.includes(N.stream.events))).toBe(true);
+  });
+});
+
+describe("cf status", () => {
+  it("reports a complete instance with URLs and no secret values", async () => {
+    const fake = new FakeCloudflare();
+    await cf(fake, ["init", "--name", NAME]);
+    const res = await cf(fake, ["status", "--name", NAME]);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("Config: complete");
+    expect(res.stdout).toContain(`https://${N.worker.ingest}.${SUBDOMAIN}.workers.dev`);
+    expect(res.stdout).toContain("/healthz HTTP 200");
+    const mcp = fake.workers.get(N.worker.mcp)?.secrets ?? {};
+    // BASIN_BUCKET is stored as a secret but is the bucket name, shown on purpose.
+    const secretValues = [
+      mcp.BASIN_SQL_TOKEN,
+      mcp.MCP_AUTH_TOKENS,
+      mcp.BASIN_ACCOUNT_ID,
+    ] as string[];
+    for (const v of [...secretValues, DEPLOY_TOKEN, DATA_TOKEN])
+      expect(res.stdout).not.toContain(v);
+  });
+
+  it("names what is missing and exits 1", async () => {
+    const fake = new FakeCloudflare();
+    fake.failWrangler = (args) =>
+      args[0] === "deploy" && fake.calls.filter((c) => c.args[0] === "deploy").length === 2
+        ? "x"
+        : undefined;
+    await cf(fake, ["init", "--name", NAME]);
+    const res = await cf(fake, ["status", "--name", NAME, "--json"]);
+    expect(res.code).toBe(1);
+    const s = JSON.parse(res.stdout) as {
+      complete: boolean;
+      workers: Record<string, { exists: boolean }>;
+    };
+    expect(s.complete).toBe(false);
+    expect(s.workers.ingest?.exists).toBe(true);
+    expect(s.workers.mcp?.exists).toBe(false);
+  });
+});
+
+describe("wrangler output", () => {
+  it("tail keeps the explanatory last lines", () => {
+    expect(tail("a\n\n🪵 Logs were written\nb\n─────\nc", 2)).toBe("b\nc");
+  });
+});

@@ -14,24 +14,47 @@
   // 10:37 PT): weekend, Asia overnight, and off the hour. Cron syntax as for Cron Triggers
   // (UTC); the day name avoids the 1 = Sunday numbering. Scheduled instances carry no params,
   // so they run with the defaults: the real run (src/ttl-workflow.ts).
+  //
+  // GDPR has no schedule of its own: the scheduled TTL instance starts it as its last step
+  // (Cloudflare's documented parent/child pattern), so it always runs after TTL and never
+  // commits beside it. concurrency 1 queues a second GDPR instance (manual or a duplicate
+  // firing) while one is running. It is not a lock: an instance waiting on a retry delay or
+  // sleep gives up its slot (src/gdpr-workflow.ts).
   "workflows": [
     {
       "binding": "TTL_WORKFLOW",
       "name": "hapsu-cleanup-ttl",
       "class_name": "TtlWorkflow",
       "schedules": ["37 18 * * SUN"]
+    },
+    {
+      "binding": "GDPR_WORKFLOW",
+      "name": "hapsu-cleanup-gdpr",
+      "class_name": "GdprWorkflow",
+      "concurrency": { "limit": 1 }
     }
   ],
   // One Durable Object per Workflow instance owns that run's container (src/container.ts).
   "durable_objects": {
-    "bindings": [{ "name": "CLEANUP_CONTAINER", "class_name": "CleanupContainer" }]
+    "bindings": [
+      { "name": "CLEANUP_CONTAINER", "class_name": "CleanupContainer" },
+      { "name": "GDPR_CONTAINER", "class_name": "GdprContainer" }
+    ]
   },
-  "exports": { "CleanupContainer": { "type": "durable-object", "storage": "sqlite" } },
-  // basic = 1/4 vCPU, 1 GiB, 4 GB disk: the smallest type that fits. lite (256 MiB) is below
-  // what PyIceberg + PyArrow need once loaded; the ~527 MB image needs well under the 4 GB disk;
-  // the TTL job is metadata-only and peaks well under 1 GiB. The GDPR rewrite (C2) reads and
-  // writes Parquet and will likely need standard-1 (4 GiB) or more: give it its own container
-  // entry rather than growing this one.
+  "exports": {
+    "CleanupContainer": { "type": "durable-object", "storage": "sqlite" },
+    "GdprContainer": { "type": "durable-object", "storage": "sqlite" }
+  },
+  // basic = 1/4 vCPU, 1 GiB, 4 GB disk: the smallest type that fits TTL. lite (256 MiB) is
+  // below what PyIceberg + PyArrow need once loaded; the ~527 MB image needs well under the
+  // 4 GB disk; the TTL job is metadata-only and peaks well under 1 GiB.
+  // GDPR: standard-1 = 1/2 vCPU, 4 GiB, 8 GB disk. `rewrite` reads each data file whole into
+  // Arrow and writes a filtered copy; a 128 MB compacted zstd Parquet file plausibly expands to
+  // several hundred MB to ~1 GB in memory, held twice, plus ~300 MB for PyIceberg. basic is too
+  // tight, standard-1 is the smallest with headroom. UNMEASURED: check `peak_memory_mb` in the
+  // finalize report of the first staging run. The instance type is per container application,
+  // and an application belongs to one class under the `default` scheduling policy, hence the
+  // second class (src/container.ts).
   // max_instances 2: one run at a time, plus headroom while a replaced container shuts down.
   "containers": [
     {
@@ -39,13 +62,21 @@
       "image": "./container/Dockerfile",
       "instance_type": "basic",
       "max_instances": 2
+    },
+    {
+      "class_name": "GdprContainer",
+      "image": "./container/Dockerfile",
+      "instance_type": "standard-1",
+      "max_instances": 2
     }
   ],
   // Tests and `wrangler dev` do not build the image (it needs Docker and ~527 MB); the tests fake
   // the container. Set to true locally to run the real image under `wrangler dev`.
   "dev": { "enable_containers": false },
   // Set with `wrangler secret put <NAME> [--env staging]`; never in this file. The token is the
-  // R2 Admin Read & Write token; URI and warehouse contain the account ID.
+  // R2 Admin Read & Write token; URI and warehouse contain the account ID. GDPR also uses the
+  // token for the compaction API (Workers R2 Data Catalog Write) and derives its R2 S3
+  // credentials from it (container/README.md "Environment").
   "secrets": {
     "required": ["HAPSU_CATALOG_TOKEN", "HAPSU_CATALOG_URI", "HAPSU_CATALOG_WAREHOUSE"]
   },
@@ -62,17 +93,35 @@
           "name": "hapsu-cleanup-ttl-staging",
           "class_name": "TtlWorkflow",
           "schedules": ["37 18 * * SUN"]
+        },
+        {
+          "binding": "GDPR_WORKFLOW",
+          "name": "hapsu-cleanup-gdpr-staging",
+          "class_name": "GdprWorkflow",
+          "concurrency": { "limit": 1 }
         }
       ],
       "durable_objects": {
-        "bindings": [{ "name": "CLEANUP_CONTAINER", "class_name": "CleanupContainer" }]
+        "bindings": [
+          { "name": "CLEANUP_CONTAINER", "class_name": "CleanupContainer" },
+          { "name": "GDPR_CONTAINER", "class_name": "GdprContainer" }
+        ]
       },
-      "exports": { "CleanupContainer": { "type": "durable-object", "storage": "sqlite" } },
+      "exports": {
+        "CleanupContainer": { "type": "durable-object", "storage": "sqlite" },
+        "GdprContainer": { "type": "durable-object", "storage": "sqlite" }
+      },
       "containers": [
         {
           "class_name": "CleanupContainer",
           "image": "./container/Dockerfile",
           "instance_type": "basic",
+          "max_instances": 2
+        },
+        {
+          "class_name": "GdprContainer",
+          "image": "./container/Dockerfile",
+          "instance_type": "standard-1",
           "max_instances": 2
         }
       ],

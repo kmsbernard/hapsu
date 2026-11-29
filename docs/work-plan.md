@@ -76,7 +76,7 @@ docs/                브리프, 작업 계획, Day 0 스모크 결과 (검증 �
 | I4 | 완료 | PostHog 어댑터: `/batch/`, `/capture/`, 부가 호출 고정 응답, `$snapshot` 폐기, allowlist `$` 키 → `context` 이동, `offset`·`$ignore_sent_at` | 6.2, 6.3 매핑표 | I1, I2 | 병렬(I3와) |
 | I5 | 완료 | 전송 계층: 스트림 스키마 사전 검증, 5MB 청크 분할, 이벤트 단위 격리 카운터, `identity_edges` 전송 조건·폐기 필터·isolate LRU | 6.2 공통 3, 6.3 엣지 | F2 | 병렬 |
 | I6 | 완료 | HTTP 셸: 라우팅, gzip 스트리밍 해제와 해제 후 5MB 상한, Rate Limiting, 오류 응답 정책, `/healthz`, 클라이언트 한정 Geo, 본문 키 로그 제거 | 6.2 공통 1·2·5 | I3, I4, I5 | 쓰기 키 → `project_id` 매핑 저장 방식은 8절 미결 |
-| I7 | 대기 | Python SDK 라이브 계약 테스트(`segment-analytics-python`, `posthog` 7.x)와 픽스처 녹화 | 6.2 공통 6 | I6 | 병렬. 로컬 Worker 대상, 에이전트 단독 가능 |
+| I7 | 완료 | Python SDK 라이브 계약 테스트(`segment-analytics-python`, `posthog` 7.x)와 픽스처 녹화 | 6.2 공통 6 | I6 | 병렬. 로컬 Worker 대상, 에이전트 단독 가능 |
 | I8 | 대기 | RN SDK 픽스처 녹화(2종 × 오류 코드별 재시도) | 6.2 공통 6, PoC 5 | I6 | **사람**: 실기기/에뮬레이터 필요. 에이전트는 녹화용 샘플 앱·수집 프록시·시나리오 체크리스트를 준비 |
 
 ### M1 — 조회 트랙 (M)
@@ -104,7 +104,7 @@ docs/                브리프, 작업 계획, Day 0 스모크 결과 (검증 �
 | ID | 상태 | 작업 | 선행 | 달력 시간 | 비고 |
 |---|---|---|---|---|---|
 | P1 | 완료 | 합성 데이터 생성기(이벤트 200종, 키 30~50개, 유저 100만, 중복 1%, 실제 비율 `identify`) — PoC 1·2·3과 M6 공용 | F2 | — | 병렬, M1 첫날 시작 |
-| P2 | 대기 | **PoC 1**: 1~3억 행 적재 후 5개 측정 실행, 리포트 | P1, F5 | 적재 수 시간 | 6개월치 `__ingest_ts` 분포가 필요하므로 Pipelines가 아닌 PyIceberg 직접 쓰기로 적재해야 함. Pipelines가 만든 테이블과 파티션 스펙·파일 크기가 같은지 먼저 확인 |
+| P2 | 진행 중 | **PoC 1**: 1~3억 행 적재 후 5개 측정 실행, 리포트 | P1, F5 | 적재 수 시간 | 6개월치 `__ingest_ts` 분포가 필요하므로 Pipelines가 아닌 PyIceberg 직접 쓰기로 적재해야 함. Pipelines가 만든 테이블과 파티션 스펙·파일 크기가 같은지 먼저 확인 |
 | P3 | 대기 | **PoC 2**: 24시간 소크 + 장애 주입 + 배포 중 트래픽 | I5, I6 | **24시간 이상** | 어댑터 완성 전이라도 I5·I6 최소 경로가 되면 즉시 시작 |
 | P4 | 대기 | **PoC 3**: TTL + GDPR(`snap_changed=True`, 365일 유저, 공용 기기, 커밋 실패 주입) + 며칠 뒤 재검증 | C1, C2, P1 | **3일 이상** | 재검증·R2 객체 소멸 확인은 예약 실행으로 분리 |
 | P5 | 대기 | **PoC 4**: `cf init` → `teardown` 시간 측정, MCP 클라이언트 연결(Bearer), 가드레일·캐시 검증 | D1, M4, M5 | — | OAuth 클라이언트 연결은 v0 범위 밖(8절 1번). 캐시 히트는 `apps/mcp/scripts/staging-cache-check.mjs`로 배포 후 확인 |
@@ -125,7 +125,7 @@ Basin SQL 공식 문서(문제 해결 가이드, 제한 및 모범 사례)를 �
 
 | ID | 상태 | 작업 | 브리프 | 선행 |
 |---|---|---|---|---|
-| D1 | 대기 | `npx hapsu cf init` / `teardown`: F5를 CLI로 승격, Secrets 주입, 사전 권한 점검 | 6.6 | F5, I6, M4 |
+| D1 | 완료 | `npx hapsu cf init` / `teardown`: F5를 CLI로 승격, Secrets 주입, 사전 권한 점검 | 6.6 | F5, I6, M4 |
 | D2 | 완료 | `hapsu tool call`(ToolRegistry 재사용) | 6.5 | M3 |
 | D3 | 대기 | Terraform 템플릿 | 6.6 | G2 |
 | D4 | 대기 | 야간 스테이징 E2E(Basin 쿼리, `hapsu-cleanup`) | 6.6 | D1, C3 |

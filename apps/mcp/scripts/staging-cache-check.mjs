@@ -78,7 +78,8 @@ const otherInput = await callTool("list_events", { days: days + 1 });
 check("another input misses", otherInput.envelope?.cache?.status === "miss");
 
 for (const [label, authorization] of [
-  ["no Authorization", undefined],
+  // null, not undefined: undefined would select callTool's default (the valid token).
+  ["no Authorization", null],
   ["wrong token", "Bearer not-a-real-token-000000000000000000"],
 ]) {
   const refused = await callTool("list_events", { days }, authorization);

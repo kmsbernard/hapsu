@@ -10,7 +10,8 @@ export type FakeExec = { exitCode: number; stdout?: string; stderr?: string } | 
 
 /**
  * Stands in for `ctx.container`. The no-op readiness probe (`true`) always succeeds on a
- * running container; job commands consume `script` in order and default to a TTL noop.
+ * running container; job commands consume `script` in order, then ask `respond` (given the
+ * CLI arguments), and default to a TTL noop.
  */
 export class FakeContainer implements ContainerLike {
   running = false;
@@ -20,7 +21,10 @@ export class FakeContainer implements ContainerLike {
   /** Inactivity timeouts set, in ms. */
   readonly inactivity: number[] = [];
 
-  constructor(readonly script: FakeExec[] = []) {}
+  constructor(
+    readonly script: FakeExec[] = [],
+    readonly respond?: (args: string[]) => FakeExec | undefined,
+  ) {}
 
   start(options?: ContainerStartupOptions): void {
     if (this.running) throw new Error("container is already running");
@@ -43,7 +47,8 @@ export class FakeContainer implements ContainerLike {
     if (cmd[0] === "true") return fakeProcess({ exitCode: 0 });
     this.events.push(`exec ${cmd.slice(1).join(" ")}`);
     this.jobs.push({ cmd, options });
-    const next = this.script.shift() ?? { exitCode: 0, stdout: report({ ok: true }) };
+    const next = this.script.shift() ??
+      this.respond?.(cmd.slice(1)) ?? { exitCode: 0, stdout: report({ ok: true }) };
     if (next instanceof Error) throw next;
     if (next === "hang") return hangingProcess();
     return fakeProcess(next);
@@ -92,13 +97,17 @@ export function report(fields: Record<string, unknown>): string {
   return `${JSON.stringify({ job: "ttl", ...fields })}\n`;
 }
 
-/** Attaches `fake` to the Durable Object that the Workflow instance `instanceId` will use. */
-export async function attachFake(instanceId: string, fake: FakeContainer): Promise<void> {
-  await runInDurableObject(
-    env.CLEANUP_CONTAINER.getByName(instanceId),
-    (instance: CleanupContainer) => {
-      instance.containerForTesting = fake;
-      instance.readyPollMsForTesting = 1;
-    },
-  );
+/**
+ * Attaches `fake` to the Durable Object that the Workflow instance `instanceId` will use:
+ * CLEANUP_CONTAINER (TTL) by default, GDPR_CONTAINER for the GDPR Workflow.
+ */
+export async function attachFake(
+  instanceId: string,
+  fake: FakeContainer,
+  namespace: DurableObjectNamespace<CleanupContainer> = env.CLEANUP_CONTAINER,
+): Promise<void> {
+  await runInDurableObject(namespace.getByName(instanceId), (instance: CleanupContainer) => {
+    instance.containerForTesting = fake;
+    instance.readyPollMsForTesting = 1;
+  });
 }

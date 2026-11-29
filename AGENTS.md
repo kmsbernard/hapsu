@@ -26,7 +26,13 @@ pnpm check        # lint + typecheck + test. PR 전에 반드시 통과시킵니
 pnpm format       # Biome 자동 수정
 pnpm generate     # packages/schema/tables/*.json 수정 후 생성물 갱신
 pnpm --filter @hapsu/ingest test   # 패키지 하나만 실행
-pnpm --filter @hapsu/ingest exec wrangler deploy --env staging   # hapsu-ingest-staging으로 배포
+pnpm --filter @hapsu/ingest contract   # 실제 Python SDK 계약 테스트 (SDK 버전을 바꿀 때, 약 5분)
+
+# 배포: 인스턴스 하나를 통째로 만들고 지웁니다. Worker를 개별로 wrangler deploy 하지 않습니다.
+pnpm --filter hapsu build
+node packages/cli/dist/hapsu.js cf init --label <라벨> --single-token   # hapsu-<라벨>-<6자> 생성
+node packages/cli/dist/hapsu.js cf status --name <인스턴스>
+node packages/cli/dist/hapsu.js cf teardown --name <인스턴스>
 ```
 
 ## 디렉터리와 소유권
@@ -52,6 +58,8 @@ pnpm --filter @hapsu/ingest exec wrangler deploy --env staging   # hapsu-ingest-
 
 ## Cloudflare 계정 안전 규칙
 
+- Worker까지 포함한 전체 인스턴스는 `hapsu cf init`으로, Worker 없이 버킷·Pipelines만 필요한 임시 스택은 `poc/lib/provision/provision.py`로 만듭니다. 두 도구 모두 `hapsu-<라벨>-<난수 6자>` 형식의 이름만 만들고 지웁니다.
+- 지속되는 스테이징 인스턴스의 이름과 자격 증명은 `poc/.state/`(gitignore 대상)에 둡니다. 레포에 적지 않습니다.
 - 임시 리소스는 `poc/lib/provision/provision.py`로만 만듭니다. 이 스크립트는 모든 이름을 `hapsu-<작업ID>-<난수 6자>` 접두사에서 만들고, 그 형식의 접두사만 삭제합니다.
 
   ```bash

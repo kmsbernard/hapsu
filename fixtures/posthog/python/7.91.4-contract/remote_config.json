@@ -1,0 +1,11 @@
+{
+  "scenario": "get_remote_config_payload() with a personal key",
+  "method": "GET",
+  "path": "/api/projects/@current/feature_flags/new-checkout/remote_config",
+  "query": "token=phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00",
+  "headers": {
+    "user-agent": "posthog-python/7.91.4",
+    "authorization": "Bearer phx_FAKEPERSONALKEYFAKEPERSONALKEYFAKE000000"
+  },
+  "body": null
+}

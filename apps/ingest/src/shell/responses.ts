@@ -2,7 +2,8 @@
  * Error response policy (brief 6.2 rule 2).
  *
  * The status decides whether an SDK drops a batch or sends it again, so each one was chosen
- * from what the pinned SDKs do with it (read from their sources):
+ * from what the pinned SDKs do with it (read from their sources; the two Python columns were
+ * then confirmed by running the SDKs: apps/ingest/contract/results/):
  *
  * | Status | Segment RN 2.20.5            | segment-analytics-python 2.4.0           | posthog-react-native 4.87 (@posthog/core 1.69) | posthog (Python) 7.91          |
  * |--------|------------------------------|------------------------------------------|------------------------------------------------|--------------------------------|
@@ -11,8 +12,8 @@
  * | 401    | kept, resent every flush (1) | dropped                                  | dropped                                        | dropped                        |
  * | 413    | kept, resent every flush (1) | dropped                                  | batch halved and resent; one event → dropped   | dropped                        |
  * | 415    | kept, resent every flush (1) | dropped                                  | dropped                                        | dropped                        |
- * | 429    | kept, resent every flush (1) | Retry-After: re-queued for ≤ 30 min (2)  | 3 retries 3 s apart, then dropped              | 10 retries, backoff (3), drop  |
- * | 503    | kept, resent every flush (1) | Retry-After as 429; else 10 retries (4)  | 3 retries 3 s apart, then dropped              | 10 retries, backoff (3), drop  |
+ * | 429    | kept, resent every flush (1) | Retry-After: re-queued for ≤ 30 min (2)  | 3 retries 3 s apart, then dropped              | 3 retries, backoff (3), drop   |
+ * | 503    | kept, resent every flush (1) | Retry-After as 429; else 10 retries (4)  | 3 retries 3 s apart, then dropped              | 3 retries, backoff (3), drop   |
  *
  * (1) `SegmentDestination.sendEvents` dequeues only batches whose response is `ok`; any other
  *     status leaves the events queued for the next flush, with no status distinction, no
@@ -20,7 +21,10 @@
  *     brief warns. That is accepted for v0: the request is rejected before any parsing cost
  *     beyond the body read, and is bounded per IP. To be confirmed by the I8 recordings.
  * (2) `max_rate_limit_duration` 1800 s, Retry-After capped at 300 s.
- * (3) `_backoff`: 2^attempt seconds, capped, Retry-After as a minimum.
+ * (3) `_backoff`: 2^attempt seconds, capped, Retry-After as a minimum. The public client's
+ *     default is `max_retries=3` (observed: 4 attempts at 1/2/4 s, or 10 s apart with
+ *     Retry-After: 10); the 10 in the SDK source is the internal consumer's default, which
+ *     the client never uses. A persistent 429/503 loses the batch after about 7 s.
  * (4) Exponential backoff from 0.5 s, capped at 60 s, within 12 h.
  *
  * Choices, per failure (unknown path or method: 404):

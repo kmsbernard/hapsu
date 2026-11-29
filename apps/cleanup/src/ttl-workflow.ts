@@ -1,6 +1,7 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import type { Env } from "./env.ts";
+import { startGdprStep } from "./gdpr-workflow.ts";
 import type { JobCommand, JobStepResult } from "./jobs.ts";
 import { log } from "./log.ts";
 import {
@@ -76,6 +77,9 @@ export function ttlCommand(params: unknown, event: TtlEventInfo): JobCommand {
  * stopped. Scheduled instances get platform-assigned IDs, so a duplicate firing is a second
  * instance; it runs in its own container (one Durable Object per instance) and the job's
  * idempotence makes it report `noop`.
+ *
+ * A scheduled instance then starts the week's GDPR Workflow (src/gdpr-workflow.ts) as its last
+ * step, also when TTL failed. Manual instances never do; trigger GDPR separately.
  */
 export class TtlWorkflow extends WorkflowEntrypoint<Env, TtlParams> {
   async run(event: Readonly<WorkflowEvent<TtlParams>>, step: WorkflowStep): Promise<JobStepResult> {
@@ -96,19 +100,34 @@ export class TtlWorkflow extends WorkflowEntrypoint<Env, TtlParams> {
       args: command.args,
     });
     const runner = this.env.CLEANUP_CONTAINER.getByName(event.instanceId);
+    let result: JobStepResult;
     try {
-      const result = await runJobStep(step, runner, "ttl", command, TTL_STEP_POLICY);
+      result = await runJobStep(step, runner, "ttl", command, TTL_STEP_POLICY);
       log("cleanup.workflow.done", {
         instanceId: event.instanceId,
         ok: true,
         report: result.report,
       });
-      return result;
     } catch (error) {
       log("cleanup.workflow.failed", { instanceId: event.instanceId, error: String(error) });
       throw error;
     } finally {
       await stopContainerStep(step, runner);
+      // A failed TTL committed nothing (the job fails before committing, or its commit did not
+      // land), so it is no reason to skip the GDPR run. A failure to start GDPR fails this
+      // instance too, so it is not hidden; both failures are logged.
+      if (event.schedule) await startGdpr(step, this.env, event.instanceId);
     }
+    return result;
+  }
+}
+
+async function startGdpr(step: WorkflowStep, env: Env, instanceId: string): Promise<void> {
+  try {
+    const gdpr = await startGdprStep(step, env, instanceId);
+    log("cleanup.gdpr.started", { instanceId, gdprInstanceId: gdpr.id, created: gdpr.created });
+  } catch (error) {
+    log("cleanup.gdpr.start_failed", { instanceId, error: String(error) });
+    throw error;
   }
 }

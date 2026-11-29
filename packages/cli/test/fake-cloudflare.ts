@@ -1,0 +1,423 @@
+/**
+ * An in-memory Cloudflare account for `hapsu cf` tests: the REST API the CLI reads and deletes
+ * through, the R2 S3 and Iceberg REST endpoints teardown empties the bucket with, the deployed
+ * Workers' HTTP behaviour (workers.dev), and a fake Wrangler that applies the create and deploy
+ * commands to the same state.
+ *
+ * Foreign resources (another PoC stack, the staging Workers, production-named streams) can be
+ * seeded to prove teardown never touches them.
+ */
+
+import { readFileSync } from "node:fs";
+import type { WranglerResult, WranglerRunner } from "../src/cf/wrangler.ts";
+
+export const CF_ACCOUNT = "0123456789abcdef0123456789abcdef";
+export const DEPLOY_TOKEN = "deploy-token-value-0123456789";
+export const DATA_TOKEN = "data-token-value-0123456789abc";
+export const SQL_TOKEN = "sql-token-value-0123456789abcd";
+export const SUBDOMAIN = "acme";
+export const S3 = "https://s3.fake.test";
+
+interface Catalog {
+  status: string;
+  compaction?: string;
+  snapshot?: string;
+  age?: string;
+  credential?: boolean;
+  tables: Set<string>;
+}
+
+interface Worker {
+  secrets: Record<string, string>;
+  config: Record<string, unknown>;
+}
+
+export interface WranglerCall {
+  readonly args: readonly string[];
+  readonly cwd: string | undefined;
+  /** Contents of `-c` and `--secrets-file` at call time (they are deleted afterwards). */
+  readonly config?: Record<string, unknown>;
+  readonly configPath?: string;
+  readonly secrets?: Record<string, string>;
+  readonly secretsPath?: string;
+}
+
+export interface ApiCall {
+  readonly method: string;
+  readonly path: string;
+}
+
+let nextId = 1;
+const id = () => (nextId++).toString(16).padStart(32, "0");
+
+export class FakeCloudflare {
+  readonly tokens = new Set([DEPLOY_TOKEN, DATA_TOKEN, SQL_TOKEN]);
+  readonly buckets = new Map<string, Set<string>>();
+  readonly catalogs = new Map<string, Catalog>();
+  readonly streams = new Map<string, string>();
+  readonly sinks = new Map<string, string>();
+  readonly pipelines = new Map<string, string>();
+  readonly workers = new Map<string, Worker>();
+  readonly workflows = new Map<string, string>();
+  readonly namespaces: { id: string; script: string }[] = [];
+  readonly containerApps: {
+    id: string;
+    name: string;
+    durable_objects: { namespace_id: string };
+  }[] = [];
+  readonly images = new Map<string, string[]>();
+  readonly multipart = new Map<string, number>();
+  subdomain: string | null = SUBDOMAIN;
+  /** Path prefixes (after /accounts/<id>) answered 403. */
+  readonly deny = new Set<string>();
+  readonly calls: WranglerCall[] = [];
+  readonly api: ApiCall[] = [];
+  /** Returns a failure for a matching Wrangler call (once each time it matches). */
+  failWrangler?: ((args: readonly string[]) => string | undefined) | undefined;
+  /** Every text any request or Wrangler call carried, to look for leaked secrets. */
+  readonly ingestEvents: unknown[] = [];
+
+  seedForeign(): void {
+    this.buckets.set("hapsu-p2-wejnc9", new Set(["data/1.parquet"]));
+    this.catalogs.set("hapsu-p2-wejnc9", { status: "active", tables: new Set(["events"]) });
+    this.streams.set("hapsu_p2_wejnc9_events_stream", id());
+    this.streams.set("events_stream", id());
+    this.pipelines.set("hapsu_p2_wejnc9_events_pipeline", id());
+    for (const w of ["hapsu-ingest-staging", "hapsu-mcp-staging", "hapsu-cleanup-staging"]) {
+      this.workers.set(w, { secrets: { X: "y" }, config: {} });
+    }
+    const ns = { id: id(), script: "hapsu-cleanup-staging" };
+    this.namespaces.push(ns);
+    this.containerApps.push({
+      id: id(),
+      name: "hapsu-cleanup-staging-cleanupcontainer",
+      durable_objects: { namespace_id: ns.id },
+    });
+    this.workflows.set("hapsu-cleanup-ttl-staging", "hapsu-cleanup-staging");
+    this.images.set("hapsu-cleanup-staging-cleanupcontainer", ["old"]);
+  }
+
+  /** Names of every resource, for before/after comparisons. */
+  inventory(): string[] {
+    return [
+      ...[...this.buckets.keys()].map((b) => `bucket ${b}`),
+      ...[...this.streams.keys()].map((s) => `stream ${s}`),
+      ...[...this.sinks.keys()].map((s) => `sink ${s}`),
+      ...[...this.pipelines.keys()].map((s) => `pipeline ${s}`),
+      ...[...this.workers.keys()].map((s) => `worker ${s}`),
+      ...[...this.workflows.keys()].map((s) => `workflow ${s}`),
+      ...this.containerApps.map((a) => `container ${a.name}`),
+      ...[...this.images.keys()].map((s) => `image ${s}`),
+    ].sort();
+  }
+
+  // --- Wrangler -------------------------------------------------------------------------------
+
+  wrangler(): WranglerRunner {
+    return {
+      display: "/repo/node_modules/.bin/wrangler",
+      run: async (args, options = {}) => this.runWrangler(args, options.cwd),
+    };
+  }
+
+  private runWrangler(args: readonly string[], cwd: string | undefined): WranglerResult {
+    const flag = (name: string) => {
+      const i = args.indexOf(name);
+      return i >= 0 ? args[i + 1] : undefined;
+    };
+    const call: WranglerCall = { args, cwd };
+    const configPath = flag("-c");
+    const secretsPath = flag("--secrets-file");
+    const record: WranglerCall = {
+      ...call,
+      ...(configPath ? { configPath, config: JSON.parse(readFileSync(configPath, "utf8")) } : {}),
+      ...(secretsPath
+        ? { secretsPath, secrets: JSON.parse(readFileSync(secretsPath, "utf8")) }
+        : {}),
+    };
+    this.calls.push(record);
+    const failure = this.failWrangler?.(args);
+    if (failure !== undefined) return { code: 1, output: failure };
+    const ok = (output = "ok"): WranglerResult => ({ code: 0, output });
+    const [a, b, c, d, e] = args;
+    if (a === "r2" && b === "bucket" && c === "create" && d) {
+      this.buckets.set(d, new Set());
+      return ok();
+    }
+    if (a === "basin" && b === "catalog") {
+      const bucket = c === "enable" ? d : e;
+      if (!bucket || !this.buckets.has(bucket)) return { code: 1, output: "bucket not found" };
+      if (c === "enable") {
+        this.catalogs.set(bucket, { status: "active", tables: new Set() });
+        return ok();
+      }
+      const cat = this.catalogs.get(bucket);
+      if (!cat) return { code: 1, output: "catalog not enabled" };
+      if (flag("--token")) cat.credential = true;
+      if (c === "compaction") cat.compaction = "enabled";
+      if (c === "snapshot-expiration") {
+        cat.snapshot = "enabled";
+        cat.age = `${flag("--older-than-days")}d`;
+      }
+      return ok();
+    }
+    if (a === "basin" && b === "pipelines") {
+      if (c === "streams" && d === "create" && e) this.streams.set(e, id());
+      else if (c === "sinks" && d === "create" && e) {
+        const bucket = flag("--bucket") as string;
+        this.sinks.set(e, id());
+        this.catalogs.get(bucket)?.tables.add(flag("--table") as string);
+      } else if (c === "create" && d) this.pipelines.set(d, id());
+      else return { code: 1, output: `unknown ${args.join(" ")}` };
+      return ok();
+    }
+    if (a === "deploy" && record.config) {
+      const name = record.config.name as string;
+      const prev = this.workers.get(name);
+      this.workers.set(name, {
+        secrets: { ...(prev?.secrets ?? {}), ...(record.secrets ?? {}) },
+        config: record.config,
+      });
+      for (const w of (record.config.workflows ?? []) as { name: string }[])
+        this.workflows.set(w.name, name);
+      if (Array.isArray(record.config.containers) && record.config.containers.length > 0) {
+        let ns = this.namespaces.find((n) => n.script === name);
+        if (!ns) {
+          ns = { id: id(), script: name };
+          this.namespaces.push(ns);
+        }
+        const appName = `${name}-cleanupcontainer`;
+        if (!this.containerApps.some((x) => x.name === appName)) {
+          this.containerApps.push({
+            id: id(),
+            name: appName,
+            durable_objects: { namespace_id: ns.id },
+          });
+        }
+        this.images.set(appName, ["deadbeef"]);
+      }
+      return ok(`Deployed ${name}`);
+    }
+    if (a === "containers" && b === "images" && c === "list") {
+      const filter = flag("--filter") ?? "";
+      const list = [...this.images.entries()]
+        .filter(([n]) => n.includes(filter))
+        .map(([n, tags]) => ({ name: n, tags }));
+      return ok(`⛅️ wrangler\n${JSON.stringify(list)}`);
+    }
+    if (a === "containers" && b === "images" && c === "delete" && d) {
+      const [n, t] = d.split(":") as [string, string];
+      const tags = (this.images.get(n) ?? []).filter((x) => x !== t);
+      if (tags.length) this.images.set(n, tags);
+      else this.images.delete(n);
+      return ok();
+    }
+    return { code: 1, output: `fake wrangler: unsupported ${args.join(" ")}` };
+  }
+
+  // --- HTTP -----------------------------------------------------------------------------------
+
+  readonly fetch: typeof fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    const url = new URL(request.url);
+    const auth = request.headers.get("authorization") ?? "";
+    if (url.hostname === "api.cloudflare.com") return this.cfApi(request, url, auth);
+    if (url.hostname.endsWith(`.${SUBDOMAIN}.workers.dev`))
+      return this.workerHttp(request, url, auth);
+    if (url.origin === S3) return this.s3(request, url);
+    if (url.hostname === "catalog.fake.test") return this.iceberg(request, url);
+    throw new Error(`fake: unexpected ${url.origin}`);
+  };
+
+  private json(result: unknown, status = 200, extra: Record<string, unknown> = {}): Response {
+    return Response.json(
+      {
+        success: status < 300,
+        result,
+        errors: status < 300 ? [] : [{ code: status, message: "fake error" }],
+        ...extra,
+      },
+      { status },
+    );
+  }
+
+  private async cfApi(request: Request, url: URL, auth: string): Promise<Response> {
+    const token = auth.replace(/^Bearer /, "");
+    const path = url.pathname.replace("/client/v4", "");
+    this.api.push({ method: request.method, path: `${path}${url.search}` });
+    if (path === "/accounts")
+      return this.tokens.has(token) ? this.json([{ id: CF_ACCOUNT }]) : this.json(null, 401);
+    if (path.endsWith("/tokens/verify")) {
+      return this.tokens.has(token)
+        ? this.json({ id: `id-${token.slice(0, 6)}`, status: "active" })
+        : this.json(null, 401);
+    }
+    if (!this.tokens.has(token)) return this.json(null, 401);
+    const prefix = `/accounts/${CF_ACCOUNT}`;
+    if (!path.startsWith(prefix)) return this.json(null, 404);
+    const p = path.slice(prefix.length);
+    for (const denied of this.deny) if (p.startsWith(denied)) return this.json(null, 403);
+    const m = request.method;
+    const seg = p.split("/").filter(Boolean);
+
+    if (p === "/r2/buckets" && m === "GET")
+      return this.json({ buckets: [...this.buckets.keys()].map((name) => ({ name })) });
+    if (seg[0] === "r2" && seg[1] === "buckets" && seg[2] && m === "DELETE") {
+      const objs = this.buckets.get(seg[2]);
+      if (!objs) return this.json(null, 404);
+      if (objs.size > 0 || (this.multipart.get(seg[2]) ?? 0) > 0) return this.json(null, 409);
+      this.buckets.delete(seg[2]);
+      return this.json(null);
+    }
+    if (p === "/r2-catalog" && m === "GET") return this.json({ warehouses: [] });
+    if (seg[0] === "r2-catalog" && seg[1]) {
+      const cat = this.catalogs.get(seg[1]);
+      if (seg[2] === "disable" && m === "POST") {
+        if (cat) cat.status = "inactive";
+        return this.json(null);
+      }
+      if (!cat) return this.json(null, 404);
+      return this.json({
+        status: cat.status,
+        name: `${CF_ACCOUNT}_${seg[1]}`,
+        catalog_uri: `https://catalog.fake.test/${CF_ACCOUNT}/${seg[1]}`,
+        credential_status: cat.credential ? "present" : "absent",
+        maintenance_config: {
+          compaction: { state: cat.compaction ?? "disabled" },
+          snapshot_expiration: { state: cat.snapshot ?? "disabled", max_snapshot_age: cat.age },
+        },
+      });
+    }
+    if (seg[0] === "pipelines" && seg[1] === "v1") {
+      const kind = seg[2] as "streams" | "sinks" | "pipelines";
+      const map = this[kind];
+      if (m === "GET" && !seg[3]) {
+        const items = [...map.entries()].map(([name, rid]) => ({ id: rid, name }));
+        return this.json(items, 200, { result_info: { page: 1, total_pages: 1 } });
+      }
+      if (m === "DELETE" && seg[3]) {
+        const entry = [...map.entries()].find(([, rid]) => rid === seg[3]);
+        if (!entry) return this.json(null, 404);
+        map.delete(entry[0]);
+        return this.json(null);
+      }
+    }
+    if (p === "/workers/scripts" && m === "GET")
+      return this.json([...this.workers.keys()].map((n) => ({ id: n })));
+    if (seg[0] === "workers" && seg[1] === "scripts" && seg[2]) {
+      const w = this.workers.get(seg[2]);
+      if (seg[3] === "secrets")
+        return w
+          ? this.json(Object.keys(w.secrets).map((name) => ({ name, type: "secret_text" })))
+          : this.json(null, 404);
+      if (m === "DELETE") {
+        if (!w) return this.json(null, 404);
+        this.workers.delete(seg[2]);
+        for (let i = this.namespaces.length - 1; i >= 0; i--)
+          if (this.namespaces[i]?.script === seg[2]) this.namespaces.splice(i, 1);
+        return this.json(null);
+      }
+    }
+    if (p === "/workers/subdomain")
+      return this.subdomain ? this.json({ subdomain: this.subdomain }) : this.json(null, 404);
+    if (p === "/workers/durable_objects/namespaces")
+      return this.json(this.namespaces, 200, { result_info: { page: 1, total_pages: 1 } });
+    if (p === "/workflows" && m === "GET") {
+      return this.json(
+        [...this.workflows.entries()].map(([name, script_name]) => ({ name, script_name })),
+        200,
+        { result_info: { page: 1, total_pages: 1 } },
+      );
+    }
+    if (seg[0] === "workflows" && seg[1] && m === "DELETE") {
+      if (!this.workflows.delete(seg[1])) return this.json(null, 404);
+      return this.json(null);
+    }
+    if (p === "/containers/applications" && m === "GET") return this.json(this.containerApps);
+    if (seg[0] === "containers" && seg[1] === "applications" && seg[2] && m === "DELETE") {
+      const i = this.containerApps.findIndex((x) => x.id === seg[2]);
+      if (i < 0) return this.json(null, 404);
+      this.containerApps.splice(i, 1);
+      return this.json(null);
+    }
+    return this.json(null, 404);
+  }
+
+  private async workerHttp(request: Request, url: URL, auth: string): Promise<Response> {
+    const name = url.hostname.split(".")[0] as string;
+    const w = this.workers.get(name);
+    if (!w || w.config.workers_dev === false) return new Response("not found", { status: 404 });
+    if (url.pathname === "/healthz") return Response.json({ ok: true });
+    if (name.endsWith("-ingest") && url.pathname === "/v1/track") {
+      const keys = JSON.parse(w.secrets.INGEST_WRITE_KEYS ?? "{}") as Record<string, string>;
+      const key = Buffer.from(auth.replace(/^Basic /, ""), "base64")
+        .toString()
+        .replace(/:$/, "");
+      if (!keys[key]) return Response.json({ error: "unauthorized" }, { status: 401 });
+      this.ingestEvents.push(await request.json());
+      return Response.json({ success: true });
+    }
+    if (name.endsWith("-mcp") && url.pathname === "/mcp") {
+      const tokens = (w.secrets.MCP_AUTH_TOKENS ?? "").split(",");
+      if (!auth.startsWith("Bearer ") || !tokens.includes(auth.slice(7)))
+        return new Response("unauthorized", { status: 401 });
+      return new Response(
+        `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: 1, result: { tools: [{ name: "get_schema" }, { name: "run_sql" }] } })}\n\n`,
+        {
+          headers: { "content-type": "text/event-stream" },
+        },
+      );
+    }
+    return new Response("not found", { status: 404 });
+  }
+
+  private async s3(request: Request, url: URL): Promise<Response> {
+    const bucket = decodeURIComponent(url.pathname.split("/")[1] ?? "");
+    const objs = this.buckets.get(bucket);
+    if (!objs) return new Response("<Error/>", { status: 404 });
+    if (request.method === "GET" && url.searchParams.get("list-type") === "2") {
+      const keys = [...objs];
+      return new Response(
+        `<ListBucketResult>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join("")}<IsTruncated>false</IsTruncated></ListBucketResult>`,
+      );
+    }
+    if (request.method === "POST" && url.searchParams.has("delete")) {
+      const body = await request.text();
+      for (const m of body.matchAll(/<Key>(.*?)<\/Key>/g)) objs.delete(m[1] as string);
+      return new Response("<DeleteResult/>");
+    }
+    if (request.method === "GET" && url.searchParams.has("uploads")) {
+      const n = this.multipart.get(bucket) ?? 0;
+      return new Response(
+        `<ListMultipartUploadsResult>${n > 0 ? "<Upload><Key>meta/x</Key><UploadId>u1</UploadId></Upload>" : ""}</ListMultipartUploadsResult>`,
+      );
+    }
+    if (request.method === "DELETE" && url.searchParams.has("uploadId")) {
+      this.multipart.set(bucket, Math.max(0, (this.multipart.get(bucket) ?? 0) - 1));
+      return new Response(null, { status: 204 });
+    }
+    return new Response("<Error/>", { status: 400 });
+  }
+
+  private async iceberg(request: Request, url: URL): Promise<Response> {
+    const parts = url.pathname.split("/").filter(Boolean); // account, bucket, v1, ...
+    const bucket = parts[1] as string;
+    const cat = this.catalogs.get(bucket);
+    if (!cat) return new Response("{}", { status: 404 });
+    const rest = parts.slice(3);
+    if (rest[0] === "config") return Response.json({ overrides: { prefix: "wh" } });
+    if (rest[0] === "wh" && rest[1] === "namespaces" && rest[3] === "tables") {
+      if (request.method === "GET")
+        return Response.json({
+          identifiers: [...cat.tables].map((name) => ({ namespace: ["hapsu"], name })),
+        });
+      if (request.method === "DELETE" && rest[4]) {
+        cat.tables.delete(rest[4]);
+        return new Response(null, { status: 204 });
+      }
+    }
+    if (rest[0] === "wh" && rest[1] === "namespaces" && request.method === "DELETE")
+      return new Response(null, { status: 204 });
+    return new Response("{}", { status: 404 });
+  }
+}

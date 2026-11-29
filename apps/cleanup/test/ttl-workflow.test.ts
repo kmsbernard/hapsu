@@ -2,6 +2,7 @@ import { introspectWorkflowInstance } from "cloudflare:test";
 import { env, type WorkflowStep } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { CLI_PATH, IDLE_ENTRYPOINT, INACTIVITY_TIMEOUT_MS } from "../src/container.ts";
+import { startGdprStep } from "../src/gdpr-workflow.ts";
 import { type TtlParams, TtlWorkflow } from "../src/ttl-workflow.ts";
 import { ACCOUNT, attachFake, FakeContainer, report, TOKEN } from "./helpers.ts";
 
@@ -27,6 +28,51 @@ afterEach(() => {
 // The local engine reports a generic message for an instance ended by NonRetryableError, so
 // the tests read the reason from the structured logs.
 const logged = () => logs.mock.calls.map((call) => call.join(" ")).join("\n");
+
+/** A step that runs each callback once, recording its name. */
+function stepOf(steps: string[]): WorkflowStep {
+  return {
+    do: async (name: string, _config: unknown, callback: (ctx: unknown) => Promise<unknown>) => {
+      steps.push(name);
+      return callback({ step: { name, count: 1 }, attempt: 1, config: {} });
+    },
+  } as unknown as WorkflowStep;
+}
+
+/**
+ * A scheduled TTL instance. The local engine parses `schedules` but never fires them, and
+ * create() cannot set `event.schedule`, so this drives run() directly with the event a schedule
+ * delivers. The GDPR instance it starts gets a fake container whose queue is empty.
+ */
+async function scheduledRun(id: string, fake: FakeContainer) {
+  await attachFake(id, fake);
+  const gdprFake = new FakeContainer([
+    {
+      exitCode: 0,
+      stdout: `${JSON.stringify({ job: "gdpr", action: "plan", ok: true, status: "empty" })}\n`,
+    },
+  ]);
+  await attachFake(`gdpr-${id}`, gdprFake, env.GDPR_CONTAINER);
+  const gdpr = await introspectWorkflowInstance(env.GDPR_WORKFLOW, `gdpr-${id}`);
+  await gdpr.modify(async (m) => {
+    await m.disableRetryDelays();
+  });
+  const steps: string[] = [];
+  // The runtime only lets the engine construct a WorkflowEntrypoint; run() reads just `env`.
+  const run = () =>
+    TtlWorkflow.prototype.run.call(
+      { env } as unknown as TtlWorkflow,
+      {
+        payload: undefined as unknown as TtlParams,
+        timestamp: new Date("2026-11-30T00:05:00Z"), // created just after midnight
+        instanceId: id,
+        workflowName: "hapsu-cleanup-ttl",
+        schedule: { cron: "37 18 * * SUN", scheduledTime: Date.UTC(2026, 10, 29, 18, 37) },
+      },
+      stepOf(steps),
+    );
+  return { gdpr, gdprFake, steps, run };
+}
 
 async function start(id: string, fake: FakeContainer, params: Record<string, unknown>) {
   await attachFake(id, fake);
@@ -82,36 +128,45 @@ describe("TtlWorkflow", () => {
     expect(fake.jobs[0]?.cmd.slice(1)).toEqual(["ttl", "--dry-run", "--as-of", "2026-11-29"]);
   });
 
-  it("runs a scheduled instance as of its trigger date and stops the container", async () => {
-    // The local engine parses `schedules` but never fires them, and create() cannot set
-    // `event.schedule`, so this drives run() directly with the event a schedule delivers.
+  it("runs a scheduled instance as of its trigger date, stops the container, then starts GDPR", async () => {
     const fake = new FakeContainer([{ exitCode: 0, stdout: report(DROPPED) }]);
     const id = "wf-scheduled";
-    await attachFake(id, fake);
-    const steps: string[] = [];
-    const step = {
-      do: async (name: string, _config: unknown, callback: (ctx: unknown) => Promise<unknown>) => {
-        steps.push(name);
-        return callback({ step: { name, count: 1 }, attempt: 1, config: {} });
-      },
-    } as unknown as WorkflowStep;
-    // The runtime only lets the engine construct a WorkflowEntrypoint; run() reads just `env`.
-    const result = await TtlWorkflow.prototype.run.call(
-      { env } as unknown as TtlWorkflow,
-      {
-        payload: undefined as unknown as TtlParams,
-        timestamp: new Date("2026-11-30T00:05:00Z"), // created just after midnight
-        instanceId: id,
-        workflowName: "hapsu-cleanup-ttl",
-        schedule: { cron: "37 18 * * SUN", scheduledTime: Date.UTC(2026, 10, 29, 18, 37) },
-      },
-      step,
-    );
+    const scheduled = await scheduledRun(id, fake);
+    const { gdprFake, steps, run } = scheduled;
+    await using gdpr = scheduled.gdpr;
+    const result = await run();
 
-    expect(steps).toEqual(["ttl", "stop container"]);
+    // GDPR is started only after TTL's container is stopped, so their commits never overlap.
+    expect(steps).toEqual(["ttl", "stop container", "start gdpr"]);
     expect(fake.events).toEqual(["start", "exec ttl --as-of 2026-11-29", "destroy"]);
     expect(result).toMatchObject({ args: ["--as-of", "2026-11-29"], report: DROPPED });
     expect(logged()).toContain('"trigger":"schedule","cron":"37 18 * * SUN"');
+
+    // The GDPR instance is a real run (no params) and runs to completion on its own.
+    await gdpr.waitForStatus("complete");
+    expect(gdprFake.events).toEqual(["start", "exec gdpr plan", "destroy"]);
+    expect(logged()).toContain(`"gdprInstanceId":"gdpr-${id}","created":true`);
+
+    // A replayed or retried start step finds the instance instead of creating a second one.
+    const again = await startGdprStep(stepOf([]), env, id);
+    expect(again).toEqual({ id: `gdpr-${id}`, created: false });
+  });
+
+  it("starts GDPR after a failed scheduled TTL as well", async () => {
+    const fake = new FakeContainer([{ exitCode: 1, stdout: report(STRADDLES) }]);
+    const scheduled = await scheduledRun("wf-scheduled-failed", fake);
+    const { steps, run } = scheduled;
+    await using gdpr = scheduled.gdpr;
+    await expect(run()).rejects.toThrow("crosses the cutoff");
+    expect(steps).toEqual(["ttl", "stop container", "start gdpr"]);
+    await gdpr.waitForStatus("complete");
+  });
+
+  it("does not start GDPR from a manual run", async () => {
+    const fake = new FakeContainer();
+    await using instance = await start("wf-manual-no-gdpr", fake, { asOf: "2026-11-29" });
+    await instance.waitForStatus("complete");
+    await expect(env.GDPR_WORKFLOW.get("gdpr-wf-manual-no-gdpr")).rejects.toThrow();
   });
 
   it("passes retention and table overrides as CLI flags", async () => {

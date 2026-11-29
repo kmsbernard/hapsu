@@ -5,6 +5,7 @@
 
 import { createInterface } from "node:readline/promises";
 import type { QueryEngine } from "@hapsu/mcp/src/sql/engine.ts";
+import type { WranglerEnv, WranglerRunner } from "./cf/wrangler.ts";
 
 export interface EngineConfig {
   readonly accountId: string;
@@ -26,6 +27,20 @@ export interface Io {
   readonly fetch: typeof fetch;
   /** Builds the query engine for `tool call`. Default: BasinSqlClient. */
   readonly createEngine?: (config: EngineConfig) => QueryEngine;
+  /** Process, filesystem and Wrangler access for `hapsu cf`. Default: the real ones. */
+  readonly cf?: CfDeps;
+}
+
+export interface CfDeps {
+  /** Runs Wrangler (`command` is its entry, e.g. `<repo>/node_modules/.bin/wrangler`). */
+  readonly wrangler?: (command: readonly string[], creds: WranglerEnv) => WranglerRunner;
+  /** True when `docker info` succeeds. */
+  readonly dockerAvailable?: () => Promise<boolean>;
+  readonly randomBytes?: (n: number) => Uint8Array;
+  /** Directory the checkout is searched from. Default: process.cwd(). */
+  readonly cwd?: string;
+  /** R2 S3 endpoint override (tests). */
+  readonly s3Endpoint?: string;
 }
 
 /** Exit codes: 0 ok; 1 the operation failed or was refused; 2 usage or configuration error. */

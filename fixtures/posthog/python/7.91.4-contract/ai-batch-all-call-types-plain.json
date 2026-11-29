@@ -1,0 +1,11 @@
+{
+  "scenario": "plain; every capture-side call incl. non-ASCII, numeric ID, context API",
+  "method": "POST",
+  "path": "/i/v0/ai/batch/",
+  "query": "",
+  "headers": {
+    "user-agent": "posthog-python/7.91.4",
+    "content-type": "application/json"
+  },
+  "body": "{\"batch\": [{\"properties\": {\"$ai_model\": \"m-1\", \"$ai_input_tokens\": 12, \"$ai_output_tokens\": 3, \"$python_runtime\": \"CPython\", \"$python_version\": \"3.12.13\", \"$os\": \"Mac OS X\", \"$os_version\": \"27.2.1\", \"$lib\": \"posthog-python\", \"$lib_version\": \"7.91.4\", \"$geoip_disable\": true, \"$is_server\": true}, \"timestamp\": \"2026-11-29T03:07:08.687076+00:00\", \"distinct_id\": \"ph-plain-user\", \"event\": \"$ai_generation\", \"uuid\": \"2bfd0093-2071-5f22-b296-0d8353b91f0b\"}], \"historical_migration\": false, \"sent_at\": \"2026-11-29T03:07:08.707766+00:00\", \"api_key\": \"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\"}"
+}

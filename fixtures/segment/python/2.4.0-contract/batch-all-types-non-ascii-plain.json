@@ -1,0 +1,205 @@
+{
+  "body": {
+    "batch": [
+      {
+        "anonymousId": "seg-plain-anon",
+        "context": {
+          "library": {
+            "name": "analytics-python",
+            "version": "2.4.0"
+          }
+        },
+        "integrations": {},
+        "messageId": "seg-plain-identify",
+        "timestamp": "2026-11-29T03:07:09.628+00:00",
+        "traits": {
+          "plan": "pro"
+        },
+        "type": "identify",
+        "userId": "seg-plain-user"
+      },
+      {
+        "anonymousId": "seg-plain-anon",
+        "context": {
+          "library": {
+            "name": "analytics-python",
+            "version": "2.4.0"
+          }
+        },
+        "event": "Order Completed",
+        "integrations": {},
+        "messageId": "seg-plain-track",
+        "properties": {
+          "items": [
+            {
+              "sku": "s-1"
+            }
+          ],
+          "revenue": 19.99
+        },
+        "timestamp": "2026-11-29T03:07:09.628+00:00",
+        "type": "track",
+        "userId": "seg-plain-user"
+      },
+      {
+        "anonymousId": "seg-plain-anon",
+        "context": {
+          "library": {
+            "name": "analytics-python",
+            "version": "2.4.0"
+          }
+        },
+        "event": "Signup Started",
+        "integrations": {},
+        "messageId": "seg-plain-track-anon",
+        "properties": {},
+        "timestamp": "2026-11-29T03:07:09.628+00:00",
+        "type": "track",
+        "userId": null
+      },
+      {
+        "anonymousId": null,
+        "context": {
+          "library": {
+            "name": "analytics-python",
+            "version": "2.4.0"
+          }
+        },
+        "event": "결제 완료 🎉",
+        "integrations": {},
+        "messageId": "seg-plain-track-non-ascii",
+        "properties": {
+          "note": "naïve – ✓",
+          "상품": "커피"
+        },
+        "timestamp": "2026-11-29T03:07:09.628+00:00",
+        "type": "track",
+        "userId": "seg-plain-user"
+      },
+      {
+        "anonymousId": "987",
+        "context": {
+          "library": {
+            "name": "analytics-python",
+            "version": "2.4.0"
+          }
+        },
+        "event": "Report Exported",
+        "integrations": {},
+        "messageId": "seg-plain-track-numeric",
+        "properties": {},
+        "timestamp": "2026-11-29T03:07:09.628+00:00",
+        "type": "track",
+        "userId": "1234567"
+      },
+      {
+        "anonymousId": null,
+        "category": "Docs",
+        "context": {
+          "library": {
+            "name": "analytics-python",
+            "version": "2.4.0"
+          }
+        },
+        "integrations": {},
+        "messageId": "seg-plain-page",
+        "name": "Pricing",
+        "properties": {
+          "path": "/p"
+        },
+        "timestamp": "2026-11-29T03:07:09.628+00:00",
+        "type": "page",
+        "userId": "seg-plain-user"
+      },
+      {
+        "anonymousId": null,
+        "category": null,
+        "context": {
+          "library": {
+            "name": "analytics-python",
+            "version": "2.4.0"
+          }
+        },
+        "integrations": {},
+        "messageId": "seg-plain-page-unnamed",
+        "name": null,
+        "properties": {
+          "path": "/"
+        },
+        "timestamp": "2026-11-29T03:07:09.628+00:00",
+        "type": "page",
+        "userId": "seg-plain-user"
+      },
+      {
+        "anonymousId": null,
+        "category": null,
+        "context": {
+          "library": {
+            "name": "analytics-python",
+            "version": "2.4.0"
+          }
+        },
+        "integrations": {},
+        "messageId": "seg-plain-screen",
+        "name": "홈",
+        "properties": {
+          "tab": "feed"
+        },
+        "timestamp": "2026-11-29T03:07:09.629+00:00",
+        "type": "screen",
+        "userId": "seg-plain-user"
+      },
+      {
+        "anonymousId": null,
+        "context": {
+          "library": {
+            "name": "analytics-python",
+            "version": "2.4.0"
+          }
+        },
+        "groupId": "org-9",
+        "integrations": {},
+        "messageId": "seg-plain-group",
+        "timestamp": "2026-11-29T03:07:09.629+00:00",
+        "traits": {
+          "name": "Acme"
+        },
+        "type": "group",
+        "userId": "seg-plain-user"
+      },
+      {
+        "anonymousId": null,
+        "context": {
+          "library": {
+            "name": "analytics-python",
+            "version": "2.4.0"
+          }
+        },
+        "integrations": {},
+        "messageId": "seg-plain-alias",
+        "previousId": "seg-plain-anon",
+        "timestamp": "2026-11-29T03:07:09.629+00:00",
+        "type": "alias",
+        "userId": "seg-plain-user"
+      }
+    ],
+    "sentAt": "2026-11-29T03:07:10.133993+00:00",
+    "writeKey": "FAKE_WRITE_KEY_python"
+  },
+  "headers": {
+    "accept": "*/*",
+    "accept-encoding": "gzip, deflate",
+    "authorization": "Basic RkFLRV9XUklURV9LRVlfcHl0aG9uOg==",
+    "content-type": "application/json",
+    "user-agent": "analytics-python/2.4.0"
+  },
+  "method": "POST",
+  "note": "plain; all call types incl. non-ASCII event and property text, numeric IDs",
+  "path": "/v1/batch",
+  "receivedAt": "2026-11-29T03:07:10Z",
+  "sdk": {
+    "gzip": false,
+    "name": "segment-analytics-python",
+    "version": "2.4.0"
+  }
+}

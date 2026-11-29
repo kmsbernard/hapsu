@@ -1,5 +1,5 @@
 import type { QueryEngine } from "@hapsu/mcp/src/sql/engine.ts";
-import type { EngineConfig, Io } from "../src/io.ts";
+import type { CfDeps, EngineConfig, Io } from "../src/io.ts";
 import { main } from "../src/main.ts";
 import { ACCOUNT, BUCKET, type FakeR2, TOKEN } from "./fake-r2.ts";
 
@@ -13,6 +13,7 @@ export interface FakeIoOptions {
   readonly fetch?: typeof fetch;
   readonly now?: Date;
   readonly createEngine?: (config: EngineConfig) => QueryEngine;
+  readonly cf?: CfDeps;
 }
 
 export interface Run {
@@ -41,6 +42,7 @@ export function fakeIo(options: FakeIoOptions = {}) {
     sleep: async () => {},
     fetch: options.fetch ?? (() => Promise.reject(new Error("no network in tests"))),
     ...(options.createEngine ? { createEngine: options.createEngine } : {}),
+    ...(options.cf ? { cf: options.cf } : {}),
   };
   return { io, out, err, prompts };
 }

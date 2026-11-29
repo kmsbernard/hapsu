@@ -1,0 +1,190 @@
+import { parseArgs } from "node:util";
+import { deps, resolveAccount, resolveTokens } from "../cf/context.ts";
+import { runInit } from "../cf/init.ts";
+import { checkInstanceName, instanceNames, NAMING_RULE, newInstanceName } from "../cf/naming.ts";
+import { type DeploySource, resolveSource } from "../cf/source.ts";
+import { runStatus } from "../cf/status.ts";
+import { runTeardown } from "../cf/teardown.ts";
+import { EXIT_OK, type Io, UsageError } from "../io.ts";
+
+export const CF_HELP = `Usage:
+  hapsu cf init [--name <instance> | --label <label>] [options]
+  hapsu cf status --name <instance> [--json]
+  hapsu cf teardown --name <instance> [--yes] [--dry-run] [--json]
+
+Stands up, inspects or removes one complete Hapsu deployment in your Cloudflare account:
+an R2 bucket with the Basin Catalog (compaction on, snapshot expiration 1 day), two streams,
+sinks and pipelines (events, identity_edges), and the Workers <instance>-ingest,
+<instance>-mcp and <instance>-cleanup (with its Workflow and container).
+
+Instance names:
+  Every resource name is derived from the instance name, so several instances can share an
+  account. Until the stream schema freeze only disposable names are allowed:
+    ${NAMING_RULE}
+  init generates one from --label when --name is not given. teardown and status refuse any
+  other name, so they can never touch production or hand-made resources.
+
+init:
+  Checks the tokens' permissions read-only, then creates what is missing, deploys the three
+  Workers with the real stream IDs and their secrets, and verifies them (health, one event
+  through ingest with the new write key, an authenticated MCP tools/list). It prints the
+  ingest and MCP URLs and, once, the new write key and MCP token with client snippets.
+  Re-running resumes after a failure; on a complete instance it changes nothing. One event
+  named hapsu_cf_init_check is written by the verification.
+
+  --name <instance>        Instance to create or resume.
+  --label <label>          Generate hapsu-<label>-<6 chars> (default label: cf).
+  --project <id>           project_id the first write key maps to (default: default).
+  --single-token           Reuse the deploy token as data and SQL token (stored in the
+                           sinks, MCP and cleanup Workers). Without it HAPSU_DATA_TOKEN is
+                           required.
+  --teardown-on-failure    If a step fails, delete the whole instance (for CI).
+  --verify-timeout <s>     Seconds to wait for new URLs to answer (default 120).
+  --dry-run                Print the plan (what exists, what would be created); change nothing.
+  --json                   Print one JSON object on stdout (progress stays on stderr).
+  --repo <path>            Hapsu checkout to deploy from (or HAPSU_REPO; default: the
+                           current directory or a parent).
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID;
+                           default: the only account the token sees).
+
+teardown:
+  Lists everything of the instance, asks you to type its name, then deletes container
+  applications, Workers, the Workflow, registry images, pipelines, sinks, streams, the
+  tables and every object in the bucket, and the bucket, and lists the account again to
+  show nothing is left. This deletes all collected events and cannot be undone.
+  -y, --yes                Do not ask (required without a terminal).
+
+Tokens (environment only, never flags):
+  CLOUDFLARE_API_TOKEN / CF_API_TOKEN
+      Deploy token, used only by this command and Wrangler, never stored in a Worker. Account
+      permissions: Workers Scripts Edit, Workers R2 Storage Edit, Workers R2 Data Catalog
+      (Basin Catalog) Edit, Pipelines Edit, Containers Edit.
+  HAPSU_DATA_TOKEN
+      R2 Admin Read & Write token (R2 > Manage API tokens), also with Basin Catalog write.
+      Stored in the sinks, the catalog maintenance settings and the cleanup Worker.
+  HAPSU_SQL_TOKEN (optional, recommended)
+      Token with Basin SQL Read, Basin Catalog Read and R2 storage access, for the MCP Worker.
+      Default: HAPSU_DATA_TOKEN.
+  The ingest Worker never receives a token: only its write keys.
+
+Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
+`;
+
+const OPTIONS = {
+  name: { type: "string" },
+  label: { type: "string" },
+  project: { type: "string" },
+  "single-token": { type: "boolean" },
+  "teardown-on-failure": { type: "boolean" },
+  "verify-timeout": { type: "string" },
+  "dry-run": { type: "boolean" },
+  json: { type: "boolean" },
+  repo: { type: "string" },
+  "account-id": { type: "string" },
+  yes: { type: "boolean", short: "y" },
+  help: { type: "boolean", short: "h" },
+} as const;
+
+const ALLOWED: Readonly<Record<string, readonly string[]>> = {
+  init: [
+    "name",
+    "label",
+    "project",
+    "single-token",
+    "teardown-on-failure",
+    "verify-timeout",
+    "dry-run",
+    "json",
+    "repo",
+    "account-id",
+  ],
+  status: ["name", "json", "account-id"],
+  teardown: ["name", "yes", "dry-run", "json", "repo", "account-id"],
+};
+
+export async function cf(args: readonly string[], io: Io): Promise<number> {
+  let parsed: ReturnType<
+    typeof parseArgs<{ args: string[]; options: typeof OPTIONS; allowPositionals: true }>
+  >;
+  try {
+    parsed = parseArgs({ args: [...args], options: OPTIONS, allowPositionals: true, strict: true });
+  } catch (err) {
+    throw new UsageError(err instanceof Error ? err.message : String(err));
+  }
+  const { values: flags, positionals } = parsed;
+  const sub = positionals[0];
+  if (flags.help || sub === undefined || sub === "help") {
+    (sub === undefined && !flags.help ? io.stderr : io.stdout)(CF_HELP);
+    return sub === undefined && !flags.help ? 2 : EXIT_OK;
+  }
+  const allowed = ALLOWED[sub];
+  if (!allowed) throw new UsageError(`unknown cf command "${sub}": use init, status or teardown`);
+  if (positionals.length > 1) throw new UsageError(`unexpected argument "${positionals[1]}"`);
+  for (const key of Object.keys(flags)) {
+    if (!allowed.includes(key)) throw new UsageError(`--${key} does not apply to cf ${sub}`);
+  }
+
+  let name: string;
+  if (flags.name !== undefined) {
+    if (flags.label !== undefined) throw new UsageError("use --name or --label, not both");
+    name = checkInstanceName(flags.name);
+  } else if (sub === "init") {
+    const random = deps(io).randomBytes;
+    name = newInstanceName(flags.label ?? "cf", (max) => (random(1)[0] as number) % max);
+  } else {
+    throw new UsageError(`cf ${sub} needs --name <instance> (${NAMING_RULE})`);
+  }
+  const names = instanceNames(name);
+
+  let verifyTimeoutSeconds = 120;
+  if (flags["verify-timeout"] !== undefined) {
+    verifyTimeoutSeconds = Number(flags["verify-timeout"]);
+    if (
+      !Number.isInteger(verifyTimeoutSeconds) ||
+      verifyTimeoutSeconds < 0 ||
+      verifyTimeoutSeconds > 3600
+    ) {
+      throw new UsageError("--verify-timeout: whole seconds from 0 to 3600");
+    }
+  }
+  const project = (flags.project ?? "default").trim();
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(project)) {
+    throw new UsageError("--project: 1-64 letters, digits, '.', '_' or '-'");
+  }
+
+  const tokens = resolveTokens(io.env, {
+    singleToken: flags["single-token"] === true,
+    needData: sub === "init",
+  });
+  const accountId = await resolveAccount(flags["account-id"], io.env, tokens.deploy, io.fetch);
+  const cwd = deps(io).cwd;
+
+  if (sub === "status")
+    return runStatus({ names, tokens, accountId, json: flags.json === true }, io);
+  if (sub === "teardown") {
+    let source: DeploySource | undefined;
+    try {
+      source = resolveSource(flags.repo, io.env, cwd);
+    } catch {
+      source = undefined;
+    }
+    return runTeardown({ names, tokens, accountId, source, json: flags.json === true }, io, false, {
+      yes: flags.yes === true,
+      dryRun: flags["dry-run"] === true,
+    });
+  }
+  return runInit(
+    {
+      names,
+      tokens,
+      accountId,
+      source: resolveSource(flags.repo, io.env, cwd),
+      project,
+      dryRun: flags["dry-run"] === true,
+      json: flags.json === true,
+      teardownOnFailure: flags["teardown-on-failure"] === true,
+      verifyTimeoutSeconds,
+    },
+    io,
+  );
+}

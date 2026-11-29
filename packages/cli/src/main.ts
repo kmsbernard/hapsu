@@ -1,3 +1,4 @@
+import { CF_HELP, cf } from "./commands/cf.ts";
 import { QUEUE_HELP, queueDeleteUser } from "./commands/queue-delete-user.ts";
 import { TOOL_HELP, tool } from "./commands/tool.ts";
 import { TOKEN_ENV } from "./config.ts";
@@ -18,6 +19,11 @@ interface Command {
  * `cf teardown`) take the rest of argv and dispatch themselves.
  */
 const COMMANDS: Readonly<Record<string, Command>> = {
+  cf: {
+    summary: "Create, inspect or remove a Hapsu deployment in your Cloudflare account",
+    help: CF_HELP,
+    run: cf,
+  },
   "queue-delete-user": {
     summary: "Queue, list or cancel a GDPR user deletion for the weekly cleanup",
     help: QUEUE_HELP,
@@ -51,7 +57,13 @@ Options:
 /** Runs the CLI and returns the exit code. Never throws. */
 export async function main(argv: readonly string[], rawIo: Io): Promise<number> {
   // Belt and braces: whatever a command prints, a token from the environment never appears.
-  const secretNames = [...TOKEN_ENV, "BASIN_SQL_TOKEN", "HAPSU_R2_SECRET_ACCESS_KEY"];
+  const secretNames = [
+    ...TOKEN_ENV,
+    "BASIN_SQL_TOKEN",
+    "HAPSU_R2_SECRET_ACCESS_KEY",
+    "HAPSU_DATA_TOKEN",
+    "HAPSU_SQL_TOKEN",
+  ];
   const io = redacting(rawIo, Object.fromEntries(secretNames.map((n) => [n, rawIo.env[n]])));
   const [first, ...rest] = argv;
   try {

@@ -1,0 +1,263 @@
+/**
+ * `hapsu cf teardown`: delete everything of one instance, in this order (ported from
+ * provision.py `down`, plus the Workers):
+ *
+ * 1. the cleanup Worker's Container applications, found through its Durable Object namespace
+ *    while the Worker still exists (deleting a Worker leaves them running and billing);
+ * 2. the Workers, ingest first so nothing writes to the streams any more;
+ * 3. the Workflow, and the instance's images in Cloudflare's container registry;
+ * 4. pipelines, then sinks, then streams;
+ * 5. the bucket: drop the Iceberg tables, disable the catalog, delete every object and abort
+ *    incomplete multipart uploads, then delete the bucket (retried while R2 says not empty).
+ *
+ * Then a fresh listing proves nothing with the instance name is left. Only names that match the
+ * instance scheme (naming.ts) are ever touched; everything is looked up by exact name.
+ */
+
+import { EXIT_FAILED, EXIT_OK, type Io, redacting, UsageError } from "../io.ts";
+import { CloudflareApi } from "./api.ts";
+import { dropTables, emptyBucket } from "./bucket.ts";
+import { deps, type Tokens } from "./context.ts";
+import { discover, existing, type Snapshot } from "./instance.ts";
+import { belongsTo, type InstanceNames, TABLES } from "./naming.ts";
+import type { DeploySource } from "./source.ts";
+import { tail, type WranglerRunner } from "./wrangler.ts";
+
+export interface TeardownOptions {
+  readonly names: InstanceNames;
+  readonly tokens: Tokens;
+  readonly accountId: string;
+  /** For Wrangler (registry images); without it, images are reported and left. */
+  readonly source: DeploySource | undefined;
+  readonly json: boolean;
+}
+
+interface Image {
+  readonly name: string;
+  readonly tags: readonly string[];
+}
+
+async function listImages(
+  wrangler: WranglerRunner | undefined,
+  names: InstanceNames,
+): Promise<Image[] | string> {
+  if (!wrangler) return "no Wrangler available (run inside a Hapsu checkout or pass --repo)";
+  const res = await wrangler.run(
+    ["containers", "images", "list", "--json", "--filter", names.instance],
+    {
+      timeoutMs: 120_000,
+    },
+  );
+  if (res.code !== 0)
+    return `wrangler containers images list exited ${res.code}: ${tail(res.output, 4)}`;
+  // The JSON array starts on its own line; warnings before it may contain "[WARNING]".
+  const match = /^\[\s*(?:\]|\{|$)/m.exec(res.output);
+  const start = match ? match.index : -1;
+  try {
+    if (start < 0) throw new Error("no JSON");
+    const parsed = JSON.parse(res.output.slice(start, res.output.lastIndexOf("]") + 1)) as Image[];
+    return parsed.filter(
+      (i) => typeof i.name === "string" && belongsTo(i.name.split("/").pop() ?? "", names.instance),
+    );
+  } catch {
+    return "could not parse the image listing";
+  }
+}
+
+function seconds(ms: number): string {
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+/**
+ * Runs the teardown. `confirmed` skips the prompt (the caller already confirmed, for example
+ * a failed init whose operator typed the name).
+ */
+export async function runTeardown(
+  o: TeardownOptions,
+  rawIo: Io,
+  confirmed: boolean,
+  options: { yes?: boolean; dryRun?: boolean } = {},
+): Promise<number> {
+  const d = deps(rawIo);
+  const io = redacting(rawIo, {
+    deploy: o.tokens.deploy,
+    data: o.tokens.data,
+    sql: o.tokens.sql,
+    account: o.accountId,
+  });
+  const api = new CloudflareApi(o.tokens.deploy, o.accountId, rawIo.fetch);
+  const wrangler = o.source
+    ? d.wrangler(o.source.wranglerCommand, { token: o.tokens.deploy, accountId: o.accountId })
+    : undefined;
+  const n = o.names;
+  const t0 = rawIo.now().getTime();
+  const elapsed = () => rawIo.now().getTime() - t0;
+  const say = (line: string) => io.stderr(`[${seconds(elapsed()).padStart(7)}] ${line}\n`);
+
+  const before = await discover(api, n);
+  const images = await listImages(wrangler, n);
+  const imageLines = Array.isArray(images)
+    ? images.flatMap((i) => i.tags.map((t) => `image       ${i.name}:${t}`))
+    : [];
+  const doomed = [...existing(before, n), ...imageLines];
+
+  if (doomed.length === 0) {
+    say(`nothing of ${n.instance} exists in this account`);
+    if (typeof images === "string") say(`note: registry images not checked: ${images}`);
+    if (o.json)
+      io.stdout(
+        `${JSON.stringify({ ok: true, instance: n.instance, deleted: [], leftovers: [] }, null, 2)}\n`,
+      );
+    return EXIT_OK;
+  }
+
+  io.stderr(
+    `This permanently deletes ${n.instance}, including every event in its tables:\n` +
+      `${doomed.map((l) => `  ${l}`).join("\n")}\n`,
+  );
+  if (options.dryRun) {
+    io.stdout("Dry run: nothing was deleted.\n");
+    return EXIT_OK;
+  }
+  if (!confirmed && !options.yes) {
+    if (!rawIo.interactive) {
+      throw new UsageError(
+        "refusing an irreversible teardown without confirmation: pass --yes (no terminal to ask on)",
+      );
+    }
+    const answer = await rawIo.prompt(`Type the instance name (${n.instance}) to delete it: `);
+    if (answer.trim() !== n.instance) {
+      io.stderr("Not confirmed: nothing was deleted.\n");
+      return EXIT_FAILED;
+    }
+  }
+
+  const warnings: string[] = [];
+  const timings: { step: string; seconds: number }[] = [];
+  const step = async (label: string, fn: () => Promise<void>) => {
+    const start = elapsed();
+    try {
+      await fn();
+      say(`${label}: done (${seconds(elapsed() - start)})`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      warnings.push(`${label}: ${msg}`);
+      say(`${label}: FAILED ${msg}`);
+    }
+    timings.push({ step: label, seconds: (elapsed() - start) / 1000 });
+  };
+
+  await step("delete container applications", async () => {
+    for (const app of before.containerApps) await api.delete(`/containers/applications/${app.id}`);
+  });
+  for (const app of ["ingest", "mcp", "cleanup"] as const) {
+    if (before.workers[app]) {
+      await step(`delete Worker ${n.worker[app]}`, () =>
+        api.delete(`/workers/scripts/${n.worker[app]}?force=true`),
+      );
+    }
+  }
+  for (const name of before.existingWorkflows)
+    await step(`delete Workflow ${name}`, () => api.delete(`/workflows/${name}`));
+  if (Array.isArray(images) && images.length > 0 && wrangler) {
+    await step("delete registry images", async () => {
+      for (const image of images) {
+        for (const tag of image.tags) {
+          const res = await wrangler.run(
+            ["containers", "images", "delete", `${image.name}:${tag}`, "--skip-confirmation"],
+            {
+              timeoutMs: 120_000,
+            },
+          );
+          if (res.code !== 0) throw new Error(`${image.name}:${tag}: ${tail(res.output, 4)}`);
+        }
+      }
+    });
+  } else if (typeof images === "string") {
+    warnings.push(`registry images not checked: ${images}`);
+  }
+  for (const [kind, of] of [
+    ["pipelines", before.pipelines],
+    ["sinks", before.sinks],
+    ["streams", before.streams],
+  ] as const) {
+    const present = TABLES.map((t) => of[t]).filter((r) => r !== undefined);
+    if (present.length) {
+      await step(`delete ${kind}`, async () => {
+        for (const r of present) await api.delete(`/pipelines/v1/${kind}/${r.id}`);
+      });
+    }
+  }
+  if (before.bucket)
+    await step(`delete bucket ${n.bucket} and its data`, () =>
+      deleteBucket(o, rawIo, api, before, warnings, d.s3Endpoint),
+    );
+
+  const after = await discover(api, n);
+  const imagesAfter = await listImages(wrangler, n);
+  const left = [
+    ...existing(after, n),
+    ...(Array.isArray(imagesAfter)
+      ? imagesAfter.flatMap((i) => i.tags.map((t) => `image       ${i.name}:${t}`))
+      : []),
+  ];
+  const total = elapsed() / 1000;
+  if (o.json) {
+    io.stdout(
+      `${JSON.stringify({ ok: left.length === 0, instance: n.instance, deleted: doomed, leftovers: left, warnings, steps: timings, total_seconds: total }, null, 2)}\n`,
+    );
+  } else if (left.length === 0) {
+    io.stdout(
+      `Teardown of ${n.instance} complete (${seconds(total * 1000)}). A fresh listing finds no bucket, stream, sink, ` +
+        `pipeline, Worker, Workflow, container application${Array.isArray(imagesAfter) ? " or registry image" : ""} named ${n.instance}*.\n`,
+    );
+  } else {
+    io.stdout(
+      `Teardown of ${n.instance} left:\n${left.map((l) => `  ${l}`).join("\n")}\nRe-run hapsu cf teardown --name ${n.instance}.\n`,
+    );
+  }
+  for (const w of warnings) io.stderr(`warning: ${w}\n`);
+  return left.length === 0 ? EXIT_OK : EXIT_FAILED;
+}
+
+async function deleteBucket(
+  o: TeardownOptions,
+  io: Io,
+  api: CloudflareApi,
+  before: Snapshot,
+  warnings: string[],
+  s3Endpoint: string | undefined,
+): Promise<void> {
+  const n = o.names;
+  if (before.catalog?.catalogUri && before.catalog.status === "active") {
+    const r = await dropTables(
+      before.catalog.catalogUri,
+      before.catalog.warehouse,
+      o.tokens.data,
+      io.fetch,
+    );
+    warnings.push(...r.warnings);
+  }
+  if (before.catalog) {
+    await api.post(`/r2-catalog/${n.bucket}/disable`).catch((err: unknown) => {
+      warnings.push(`catalog disable: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  }
+  for (let attempt = 1; ; attempt++) {
+    const emptied = await emptyBucket({
+      accountId: o.accountId,
+      bucket: n.bucket,
+      storageToken: o.tokens.deploy,
+      fetch: io.fetch,
+      ...(s3Endpoint ? { endpoint: s3Endpoint } : {}),
+    });
+    const { status, body } = await api.raw("DELETE", `/r2/buckets/${n.bucket}`);
+    if (status < 300 || status === 404) return;
+    if (attempt >= 4) {
+      const errs = (body?.errors ?? []).map((e) => e.message).join("; ");
+      throw new Error(`bucket delete HTTP ${status} ${errs} (${emptied.warnings.join("; ")})`);
+    }
+    // The catalog may still be purging dropped tables: wait and empty again.
+    await io.sleep(5000);
+  }
+}

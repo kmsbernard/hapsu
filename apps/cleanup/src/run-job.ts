@@ -1,15 +1,18 @@
 import type {
   WorkflowBackoff,
   WorkflowDelayDuration,
+  WorkflowRollbackContext,
   WorkflowStep,
   WorkflowStepConfig,
   WorkflowStepContext,
+  WorkflowStepRollbackConfig,
 } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import {
   classify,
   fitReport,
   type JobCommand,
+  type JobReport,
   type JobRun,
   type JobRunRequest,
   type JobStepResult,
@@ -40,20 +43,107 @@ export const DEFAULT_JOB_STEP_POLICY: JobStepPolicy = {
 /** Time left for the step to return after the process is killed. */
 const KILL_MARGIN_MS = 30_000;
 
+/** Per-call options of `runJobStep`. All optional; the TTL step uses none. */
+export interface JobStepOptions {
+  /**
+   * Return instead of throwing for a terminal failure (exit 1 with a report) whose report this
+   * accepts. The caller decides from `report.ok`, e.g. GDPR's `StalePrepare` commit.
+   */
+  acceptFailure?: (report: JobReport) => boolean;
+  /** Persist and log this instead of the job's report, to keep step output small and fixed. */
+  summarize?: (report: JobReport) => JobReport;
+  /**
+   * Compensation Workflows runs when the instance fails, or is terminated with `--rollback`,
+   * after this step started (saga rollback). It receives this step's output (undefined if the
+   * step itself failed) and cannot run steps, so it calls `runJobAttempt` directly.
+   */
+  rollback?: {
+    handler: (output: JobStepResult | undefined) => Promise<void>;
+    config: WorkflowStepRollbackConfig;
+  };
+}
+
+/** What one attempt of a job command came to, after classification and logging. */
+export type JobAttempt =
+  | { kind: "ok"; run: JobRun; report: JobReport }
+  | { kind: "accepted"; run: JobRun; report: JobReport }
+  | { kind: "terminal"; run: JobRun; reason: string }
+  | { kind: "retryable"; run: JobRun; reason: string };
+
+/**
+ * Runs one job command once in the runner's container, classifies the result and logs it.
+ * `runJobStep` wraps it in a durable step; rollback handlers, which cannot run steps, call it
+ * directly. Attempts after the first replace the container (see JobRunRequest).
+ */
+export async function runJobAttempt(
+  runner: JobRunner,
+  name: string,
+  command: JobCommand,
+  timeoutMs: number,
+  attempt: number,
+  options: Pick<JobStepOptions, "acceptFailure" | "summarize"> & { freshContainer?: boolean } = {},
+): Promise<JobAttempt> {
+  const run = await runner.runJob({
+    argv: [command.job, ...command.args],
+    timeoutMs: Math.max(timeoutMs - KILL_MARGIN_MS, 1_000),
+    freshContainer: attempt > 1 || options.freshContainer === true,
+  });
+  const outcome = classify(run);
+  const fields = {
+    step: name,
+    job: command.job,
+    args: command.args,
+    attempt,
+    exitCode: run.exitCode,
+    durationMs: run.durationMs,
+    timedOut: run.timedOut,
+    reusedContainer: run.reusedContainer,
+  };
+  if (outcome.kind === "retryable") {
+    log("cleanup.step.retryable", {
+      ...fields,
+      reason: outcome.reason,
+      stderrTail: run.stderrTail,
+    });
+    return { kind: "retryable", run, reason: outcome.reason };
+  }
+  const summarize = (report: JobReport) => options.summarize?.(report) ?? report;
+  if (outcome.kind === "terminal") {
+    const report = outcome.report;
+    if (report && options.acceptFailure?.(report)) {
+      const kept = summarize(report);
+      log("cleanup.step.accepted_failure", { ...fields, reason: outcome.reason, report: kept });
+      return { kind: "accepted", run, report: kept };
+    }
+    log("cleanup.step.failed", {
+      ...fields,
+      reason: outcome.reason,
+      report: report && summarize(report),
+      stderrTail: run.stderrTail,
+    });
+    return { kind: "terminal", run, reason: outcome.reason };
+  }
+  const kept = summarize(outcome.report);
+  log("cleanup.step.ok", { ...fields, report: kept });
+  return { kind: "ok", run, report: kept };
+}
+
 /**
  * Runs one job command in the run's container as one durable step and returns its report.
  *
  * - A finished job is final: exit 0 with `ok` returns; exit 1 (the job's own failure, such
- *   as a file straddling the TTL cutoff) and exit 2 (configuration) throw NonRetryableError.
+ *   as a file straddling the TTL cutoff) and exit 2 (configuration) throw NonRetryableError,
+ *   unless `options.acceptFailure` takes the report, which is then returned.
  * - A missing report (timeout, kill, lost container, start failure) throws a plain error,
  *   which Workflows retries per `policy.retries`. Retries start from a fresh container so a
  *   stray earlier attempt cannot keep running beside the new one.
- * - The step result holds the redacted report and the command arguments, never the
- *   environment. The caller stops the container with `stopContainerStep` in a `finally`.
+ * - The step result holds the redacted report (or its summary) and the command arguments,
+ *   never the environment. The caller stops the container with `stopContainerStep` in a
+ *   `finally`.
  *
- * GDPR (C2) composes the same primitive: a plan step, one step per partition (distinct,
- * deterministic names such as `gdpr events 2026-01-01`), and a finalize step, then
- * `stopContainerStep`. A step that completed is not rerun when the Workflow resumes.
+ * GDPR (src/gdpr-workflow.ts) composes the same primitive: a plan step, one step per unit
+ * with a distinct, deterministic name, the commits and finalize, then `stopContainerStep`.
+ * A step that completed is not rerun when the Workflow resumes.
  */
 export async function runJobStep(
   step: WorkflowStep,
@@ -61,57 +151,41 @@ export async function runJobStep(
   name: string,
   command: JobCommand,
   policy: JobStepPolicy = DEFAULT_JOB_STEP_POLICY,
+  options: JobStepOptions = {},
 ): Promise<JobStepResult> {
+  const { rollback } = options;
   return doStep<JobStepResult>(
     step,
     name,
     { retries: policy.retries, timeout: policy.timeoutMs },
     async (ctx): Promise<JobStepResult> => {
-      const run = await runner.runJob({
-        argv: [command.job, ...command.args],
-        timeoutMs: Math.max(policy.timeoutMs - KILL_MARGIN_MS, 1_000),
-        freshContainer: ctx.attempt > 1,
-      });
-      const outcome = classify(run);
-      const fields = {
-        step: name,
-        job: command.job,
-        args: command.args,
-        attempt: ctx.attempt,
-        exitCode: run.exitCode,
-        durationMs: run.durationMs,
-        timedOut: run.timedOut,
-        reusedContainer: run.reusedContainer,
-      };
-      if (outcome.kind === "retryable") {
-        log("cleanup.step.retryable", {
-          ...fields,
-          reason: outcome.reason,
-          stderrTail: run.stderrTail,
-        });
-        throw new Error(`${name}: ${outcome.reason}`);
+      const result = await runJobAttempt(
+        runner,
+        name,
+        command,
+        policy.timeoutMs,
+        ctx.attempt,
+        options,
+      );
+      if (result.kind === "retryable") throw new Error(`${name}: ${result.reason}`);
+      if (result.kind === "terminal") {
+        throw new NonRetryableError(`${name}: exit ${result.run.exitCode}: ${result.reason}`);
       }
-      if (outcome.kind === "terminal") {
-        log("cleanup.step.failed", {
-          ...fields,
-          reason: outcome.reason,
-          report: outcome.report,
-          stderrTail: run.stderrTail,
-        });
-        throw new NonRetryableError(`${name}: exit ${run.exitCode}: ${outcome.reason}`);
-      }
-      log("cleanup.step.ok", { ...fields, report: outcome.report });
-      const { report, truncated } = fitReport(outcome.report, policy.maxReportBytes);
+      const { report, truncated } = fitReport(result.report, policy.maxReportBytes);
       return {
         job: command.job,
         args: command.args,
-        exitCode: run.exitCode,
+        exitCode: result.run.exitCode,
         report,
         reportTruncated: truncated,
-        durationMs: run.durationMs,
+        durationMs: result.run.durationMs,
         attempt: ctx.attempt,
-        reusedContainer: run.reusedContainer,
+        reusedContainer: result.run.reusedContainer,
       };
+    },
+    rollback && {
+      rollback: ({ output }) => rollback.handler(output),
+      rollbackConfig: rollback.config,
     },
   );
 }
@@ -125,6 +199,10 @@ function doStep<T>(
   name: string,
   config: WorkflowStepConfig,
   callback: (ctx: WorkflowStepContext) => Promise<T>,
+  rollback?: {
+    rollback: (ctx: WorkflowRollbackContext<T>) => Promise<void>;
+    rollbackConfig: WorkflowStepRollbackConfig;
+  },
 ): Promise<T> {
   // `step` is an RPC stub, so call `do` on it directly (it has no `bind`).
   const untyped = step as unknown as {
@@ -132,9 +210,12 @@ function doStep<T>(
       name: string,
       config: WorkflowStepConfig,
       callback: (ctx: WorkflowStepContext) => Promise<T>,
+      rollback?: unknown,
     ): Promise<T>;
   };
-  return untyped.do(name, config, callback);
+  return rollback
+    ? untyped.do(name, config, callback, rollback)
+    : untyped.do(name, config, callback);
 }
 
 /**

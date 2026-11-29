@@ -1,0 +1,692 @@
+import { introspectWorkflowInstance } from "cloudflare:test";
+import { env, type WorkflowStep } from "cloudflare:workers";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
+import {
+  GdprWorkflow,
+  gdprParams,
+  isStalePrepare,
+  MAX_UNITS,
+  readPlan,
+  staleUnits,
+  summarizeFinalize,
+} from "../src/gdpr-workflow.ts";
+import { ACCOUNT, attachFake, FakeContainer, type FakeExec, TOKEN } from "./helpers.ts";
+
+const BATCH = "20261129T183700Z-a1b2c3";
+const UNITS = ["events/2026-01-01", "events/2026-01-02", "identity_edges/2026-01-01"];
+const TOMBSTONE = "hapsu:erased:0123456789abcdef";
+
+/** A one-line JSON report as `hapsu-cleanup gdpr <action>` prints it. */
+function out(action: string, fields: Record<string, unknown>, exitCode = 0): FakeExec {
+  const body = { job: "gdpr", action, ok: exitCode === 0, ...fields };
+  return { exitCode, stdout: `${JSON.stringify(body)}\n` };
+}
+const failed = (action: string, error = "GdprError: boom") => out(action, { error }, 1);
+
+const COMPACTION_PAUSED = {
+  events: {
+    before: { state: "enabled", target_size_mb: "128", next_eligible_reason: null },
+    paused: { state: "disabled", target_size_mb: null, next_eligible_reason: "disabled" },
+    restored: false,
+  },
+};
+const COMPACTION_RESTORED = {
+  events: { ...COMPACTION_PAUSED.events, after: { state: "enabled" }, restored: true },
+};
+
+function finalReport(units: string[]) {
+  const partitions = units
+    .filter((u) => u.startsWith("events/"))
+    .map((u) => ({ day: u.slice(7), rows_deleted: 3, files_rewritten: 1, bytes_read: 1000 }));
+  return {
+    batch_id: BATCH,
+    requests: [
+      { request_id: "req_01", anonymous_ids_deleted: 2, conflicts: [TOMBSTONE] },
+      { request_id: "req_02", anonymous_ids_deleted: 0, conflicts: [] },
+    ],
+    conflicts: 1,
+    tables: {
+      events: {
+        partitions_scanned: partitions.length,
+        rows_deleted: 3 * partitions.length,
+        rows_tombstoned: 0,
+        files_rewritten: partitions.length,
+        files_removed: partitions.length,
+        bytes_read: 1000 * partitions.length,
+        bytes_rewritten: 900 * partitions.length,
+        partitions,
+        commit: {
+          snapshot_id: 42,
+          commit_ms: 6670,
+          attempts: 1,
+          conflicts: [],
+          snap_changed: true,
+        },
+      },
+    },
+    deferred: [{ table: "events", day: "2026-11-28", matched_rows: 4 }],
+    carry_over: true,
+    reingested_after_deletion: [],
+    compaction: COMPACTION_RESTORED,
+    peak_memory_mb: 812.5,
+    units: units.length,
+    duration_ms: 1234,
+  };
+}
+
+interface Job {
+  units?: string[];
+  tables?: string[];
+  status?: "planned" | "resumed" | "empty";
+  /** Outputs for one command key ("plan", "rewrite events/2026-01-02", "commit events"), in order. */
+  overrides?: Record<string, FakeExec[]>;
+}
+
+/** The command key of `gdpr <action> ...` arguments. */
+function keyOf(args: string[]): string {
+  const [, action = "", ...rest] = args;
+  const flag = (name: string) => rest[rest.indexOf(name) + 1];
+  if (action === "rewrite") return `rewrite ${flag("--unit")}`;
+  if (action === "commit") return `commit ${flag("--table")}`;
+  return action;
+}
+
+/** Answers every gdpr command like the job would, unless `overrides` says otherwise. */
+function gdprJob(job: Job = {}): FakeContainer {
+  const units = job.units ?? UNITS;
+  const tables = job.tables ?? ["events", "identity_edges"];
+  return new FakeContainer([], (args) => {
+    const key = keyOf(args);
+    const scripted = job.overrides?.[key]?.shift();
+    if (scripted) return scripted;
+    const action = args[1] ?? "";
+    switch (action) {
+      case "plan":
+        if (job.status === "empty") {
+          return out("plan", { status: "empty", stale_requests_removed: 0, carry_over_waiting: 0 });
+        }
+        return out("plan", {
+          status: job.status ?? "planned",
+          batch_id: BATCH,
+          phase: "planned",
+          eligible_through_day: "2026-11-26",
+          requests: 2,
+          targets: 2,
+          conflicts: 1,
+          units,
+          unit_count: units.length,
+          tables,
+        });
+      case "pause":
+        return out("pause", { status: "paused", batch_id: BATCH, compaction: COMPACTION_PAUSED });
+      case "rewrite":
+        return out("rewrite", {
+          status: "prepared",
+          batch_id: BATCH,
+          unit: key.slice(8),
+          rows_deleted: 3,
+          rows_tombstoned: 0,
+          bytes_read: 1000,
+          bytes_written: 900,
+        });
+      case "commit":
+        return out("commit", {
+          status: "committed",
+          batch_id: BATCH,
+          snapshot_id: 42,
+          attempts: 1,
+        });
+      case "finalize":
+        return out("finalize", {
+          status: "finalized",
+          batch_id: BATCH,
+          report: finalReport(units),
+        });
+      case "abort":
+        return out("abort", {
+          status: "aborted",
+          batch_id: BATCH,
+          orphans_removed: { events: 1 },
+          compaction: COMPACTION_RESTORED,
+        });
+      default:
+        return out(action, { error: `unknown action ${action}` }, 2);
+    }
+  });
+}
+
+/** Container lifecycle and job commands as keys: start, plan, pause, rewrite <unit>, ..., destroy. */
+const trace = (fake: FakeContainer) =>
+  fake.events.map((e) => (e.startsWith("exec ") ? keyOf(e.slice(5).split(" ")) : e));
+
+const happyTrace = (units = UNITS) => [
+  "start",
+  "plan",
+  "pause",
+  ...units.map((u) => `rewrite ${u}`),
+  "commit events",
+  "commit identity_edges",
+  "finalize",
+  "destroy",
+];
+
+let logs: MockInstance<typeof console.log>;
+beforeEach(() => {
+  logs = vi.spyOn(console, "log");
+});
+afterEach(() => {
+  logs.mockRestore();
+});
+const logged = () => logs.mock.calls.map((call) => call.join(" ")).join("\n");
+
+async function start(id: string, fake: FakeContainer, params: Record<string, unknown> = {}) {
+  await attachFake(id, fake, env.GDPR_CONTAINER);
+  const instance = await introspectWorkflowInstance(env.GDPR_WORKFLOW, id);
+  await instance.modify(async (m) => {
+    await m.disableRetryDelays();
+  });
+  await env.GDPR_WORKFLOW.create({ id, params });
+  return instance;
+}
+
+describe("GdprWorkflow", () => {
+  it("runs every unit in the job's order, finalizes, and stops the container", async () => {
+    const fake = gdprJob();
+    await using instance = await start("gdpr-ok", fake);
+    await instance.waitForStatus("complete");
+
+    expect(trace(fake)).toEqual(happyTrace());
+    expect(fake.jobs.map((j) => j.cmd.slice(1))).toContainEqual([
+      "gdpr",
+      "rewrite",
+      "--batch",
+      BATCH,
+      "--unit",
+      "events/2026-01-02",
+    ]);
+    expect(fake.jobs.map((j) => j.cmd.slice(1))).toContainEqual([
+      "gdpr",
+      "commit",
+      "--batch",
+      BATCH,
+      "--table",
+      "identity_edges",
+    ]);
+    expect(fake.running).toBe(false);
+    // One container for the whole run: only the first command started it.
+    expect(fake.starts).toHaveLength(1);
+
+    for (const name of ["plan", "pause", ...UNITS.map((u) => `rewrite ${u}`), "finalize"]) {
+      expect(await instance.waitForStepResult({ name })).toMatchObject({ exitCode: 0 });
+    }
+    const output = await instance.getOutput();
+    expect(output).toMatchObject({
+      action: "run",
+      status: "finalized",
+      batchId: BATCH,
+      units: 3,
+      finalize: {
+        ok: true,
+        status: "finalized",
+        summary: {
+          requests: 2,
+          conflicts: 1,
+          deferred_partitions: 1,
+          carry_over: true,
+          tables: { events: { rows_deleted: 6, commit: { snapshot_id: 42 } } },
+          compaction: { events: { before: "enabled", after: "enabled", restored: true } },
+        },
+      },
+    });
+    expect(JSON.stringify(output)).not.toContain('partitions":[');
+    expect(logged()).not.toContain("cleanup.gdpr.aborted");
+  });
+
+  it("ends after the plan step when the queue is empty and nothing is carried over", async () => {
+    const fake = gdprJob({ status: "empty" });
+    await using instance = await start("gdpr-empty", fake);
+    await instance.waitForStatus("complete");
+    expect(trace(fake)).toEqual(["start", "plan", "destroy"]);
+    expect(await instance.getOutput()).toEqual({ action: "run", status: "empty" });
+  });
+
+  it("resumes an open batch with the units plan still lists", async () => {
+    const fake = gdprJob({ status: "resumed", units: ["identity_edges/2026-01-01"] });
+    await using instance = await start("gdpr-resumed", fake);
+    await instance.waitForStatus("complete");
+    expect(trace(fake)).toEqual(happyTrace(["identity_edges/2026-01-01"]));
+  });
+
+  it("skips the commit of a table the batch does not have", async () => {
+    const fake = gdprJob({ units: ["events/2026-01-01"], tables: ["events"] });
+    await using instance = await start("gdpr-one-table", fake);
+    await instance.waitForStatus("complete");
+    expect(trace(fake)).toEqual([
+      "start",
+      "plan",
+      "pause",
+      "rewrite events/2026-01-01",
+      "commit events",
+      "finalize",
+      "destroy",
+    ]);
+  });
+
+  describe("compaction is restored on every failure after pause", () => {
+    // [failing command, the commands that ran before it after plan]
+    const points: [string, string[]][] = [
+      ["pause", []],
+      ["rewrite events/2026-01-02", ["pause", "rewrite events/2026-01-01"]],
+      ["commit events", ["pause", ...UNITS.map((u) => `rewrite ${u}`)]],
+      ["commit identity_edges", ["pause", ...UNITS.map((u) => `rewrite ${u}`), "commit events"]],
+      [
+        "finalize",
+        ["pause", ...UNITS.map((u) => `rewrite ${u}`), "commit events", "commit identity_edges"],
+      ],
+    ];
+    it.each(points)("%s fails: abort runs, then the container stops", async (point, before) => {
+      const fake = gdprJob({ overrides: { [point]: [failed(point.split(" ")[0] ?? point)] } });
+      const id = `gdpr-fail-${point.replace(/[^a-z0-9]+/g, "-")}`;
+      await using instance = await start(id, fake);
+      await instance.waitForStatus("errored");
+
+      expect(trace(fake)).toEqual([
+        "start",
+        "plan",
+        ...before,
+        point, // once: the job's own failure is not retried
+        "destroy", // the run's stop step
+        "start", // the pause step's rollback, in a fresh container
+        "abort",
+        "destroy",
+      ]);
+      expect(fake.jobs.at(-1)?.cmd.slice(1)).toEqual(["gdpr", "abort", "--batch", BATCH]);
+      expect(fake.running).toBe(false);
+      expect(logged()).toContain('"event":"cleanup.gdpr.aborted"');
+      expect(logged()).toContain("GdprError: boom");
+    });
+
+    it("rewrite retries exhausted: abort runs too", async () => {
+      const killed = { exitCode: 137, stderr: "Killed" };
+      const fake = gdprJob({
+        overrides: { "rewrite events/2026-01-01": [killed, killed, killed] },
+      });
+      await using instance = await start("gdpr-fail-retries", fake);
+      await instance.waitForStatus("errored");
+      const t = trace(fake);
+      expect(t.filter((e) => e === "rewrite events/2026-01-01")).toHaveLength(3);
+      expect(t.slice(-4)).toEqual(["destroy", "start", "abort", "destroy"]);
+      expect(t).not.toContain("rewrite events/2026-01-02");
+    });
+
+    it("retries the abort until it restores compaction", async () => {
+      const notRestored = out(
+        "abort",
+        { error: "GdprError: compaction was not restored: events: HTTP 503" },
+        1,
+      );
+      const fake = gdprJob({
+        overrides: { "rewrite events/2026-01-01": [failed("rewrite")], abort: [notRestored] },
+      });
+      await using instance = await start("gdpr-abort-retry", fake);
+      await instance.waitForStatus("errored");
+      const t = trace(fake);
+      expect(t.filter((e) => e === "abort")).toHaveLength(2);
+      expect(t.at(-1)).toBe("destroy");
+      expect(fake.running).toBe(false);
+      expect(logged()).toContain("cleanup.gdpr.abort_failed");
+      expect(logged()).toContain('"event":"cleanup.gdpr.aborted"');
+    });
+
+    it("terminate --rollback restores compaction too", async () => {
+      // The rewrite hangs; the operator terminates the instance with rollback.
+      const fake = gdprJob({ overrides: { "rewrite events/2026-01-01": ["hang"] } });
+      await using instance = await start("gdpr-terminate", fake);
+      await vi.waitUntil(() => trace(fake).includes("rewrite events/2026-01-01"), {
+        timeout: 5_000,
+      });
+      await (await env.GDPR_WORKFLOW.get("gdpr-terminate")).terminate({ rollback: true });
+      await instance.waitForStatus("terminated");
+      const t = trace(fake);
+      expect(t.slice(-3)).toEqual(["start", "abort", "destroy"]);
+      expect(fake.running).toBe(false);
+    });
+  });
+
+  it("does not abort when plan fails (nothing was paused)", async () => {
+    const fake = gdprJob({ overrides: { plan: [failed("plan", "QueueFormatError: bad")] } });
+    await using instance = await start("gdpr-fail-plan", fake);
+    await instance.waitForStatus("errored");
+    expect(trace(fake)).toEqual(["start", "plan", "destroy"]);
+  });
+
+  it("does not retry a configuration error", async () => {
+    const config = out("plan", { error: "config: HAPSU_CATALOG_URI is not set" }, 2);
+    const fake = gdprJob({ overrides: { plan: [config] } });
+    await using instance = await start("gdpr-config", fake);
+    await instance.waitForStatus("errored");
+    expect(trace(fake)).toEqual(["start", "plan", "destroy"]);
+    expect(logged()).toContain("HAPSU_CATALOG_URI is not set");
+  });
+
+  it("retries a unit with no report in a fresh container and goes on", async () => {
+    const fake = gdprJob({
+      overrides: { "rewrite events/2026-01-02": [{ exitCode: 137, stderr: "Killed" }] },
+    });
+    await using instance = await start("gdpr-retry-unit", fake);
+    await instance.waitForStatus("complete");
+    const t = trace(fake);
+    expect(t.slice(0, 7)).toEqual([
+      "start",
+      "plan",
+      "pause",
+      "rewrite events/2026-01-01",
+      "rewrite events/2026-01-02",
+      "destroy", // attempt 2 replaces the container
+      "start",
+    ]);
+    expect(t.slice(7)).toEqual(happyTrace().slice(4));
+    expect(await instance.waitForStepResult({ name: "rewrite events/2026-01-02" })).toMatchObject({
+      attempt: 2,
+    });
+  });
+
+  it("does not multiply a commit conflict the job already retried", async () => {
+    const exhausted = failed(
+      "commit",
+      "GdprError: commit of events failed, 0 replacement files removed: CommitRetriesExhausted: commit still conflicting after 5 attempts",
+    );
+    const fake = gdprJob({ overrides: { "commit events": [exhausted] } });
+    await using instance = await start("gdpr-conflict", fake);
+    await instance.waitForStatus("errored");
+    expect(trace(fake).filter((e) => e === "commit events")).toHaveLength(1);
+    expect(trace(fake).slice(-3)).toEqual(["start", "abort", "destroy"]);
+  });
+
+  it("rewrites the units a commit reports as stale, then commits again", async () => {
+    const stale = failed(
+      "commit",
+      "StalePrepare: partitions changed since they were rewritten, run rewrite again: ['events/2026-01-02']",
+    );
+    const fake = gdprJob({ overrides: { "commit events": [stale] } });
+    await using instance = await start("gdpr-stale", fake);
+    await instance.waitForStatus("complete");
+    expect(trace(fake)).toEqual([
+      "start",
+      "plan",
+      "pause",
+      ...UNITS.map((u) => `rewrite ${u}`),
+      "commit events",
+      "rewrite events/2026-01-02",
+      "commit events",
+      "commit identity_edges",
+      "finalize",
+      "destroy",
+    ]);
+    expect(
+      await instance.waitForStepResult({ name: "rewrite events/2026-01-02 (stale 1)" }),
+    ).toMatchObject({ exitCode: 0 });
+    expect(await instance.waitForStepResult({ name: "commit events (stale 1)" })).toMatchObject({
+      report: { ok: true, status: "committed" },
+    });
+  });
+
+  it("gives up after the stale rounds and aborts", async () => {
+    const stale = failed(
+      "commit",
+      "StalePrepare: partitions changed since they were rewritten, run rewrite again: ['events/2026-01-01']",
+    );
+    const fake = gdprJob({ overrides: { "commit events": [stale, stale, stale, stale] } });
+    await using instance = await start("gdpr-stale-exhausted", fake);
+    await instance.waitForStatus("errored");
+    const t = trace(fake);
+    expect(t.filter((e) => e === "commit events")).toHaveLength(4);
+    expect(t.slice(-3)).toEqual(["start", "abort", "destroy"]);
+    expect(logged()).toContain("partitions still changing after 4 attempts");
+  });
+
+  it("handles a year of daily partitions over both tables within the step limits", async () => {
+    const days = Array.from({ length: 366 }, (_, i) =>
+      new Date(Date.UTC(2025, 10, 28) + i * 86_400_000).toISOString().slice(0, 10),
+    );
+    const units = [...days.map((d) => `events/${d}`), ...days.map((d) => `identity_edges/${d}`)];
+    const fake = gdprJob({ units });
+    await using instance = await start("gdpr-year", fake);
+    await instance.waitForStatus("complete");
+
+    expect(fake.jobs).toHaveLength(units.length + 5);
+    const plan = await instance.waitForStepResult({ name: "plan" });
+    // The unit list is the largest step output; it stays far below the 1 MiB step cap.
+    expect(JSON.stringify(plan).length).toBeLessThan(64 * 1024);
+    const finalize = await instance.waitForStepResult({ name: "finalize" });
+    expect(JSON.stringify(finalize).length).toBeLessThan(4 * 1024);
+    expect(JSON.stringify(finalize)).not.toContain("2026-01-01");
+  }, 120_000);
+
+  it("refuses a batch with more units than one instance may run, before pausing", async () => {
+    const units = Array.from({ length: MAX_UNITS + 1 }, (_, i) => {
+      const day = new Date(Date.UTC(2000, 0, 1) + i * 86_400_000).toISOString().slice(0, 10);
+      return `events/${day}`;
+    });
+    const fake = gdprJob({ units });
+    await using instance = await start("gdpr-too-many", fake);
+    await instance.waitForStatus("errored");
+    expect(trace(fake)).toEqual(["start", "plan", "destroy"]);
+    expect(logged()).toContain(`more than one instance runs (${MAX_UNITS})`);
+  });
+
+  it("plan only: plans and stops", async () => {
+    const fake = gdprJob();
+    await using instance = await start("gdpr-plan-only", fake, { action: "plan" });
+    await instance.waitForStatus("complete");
+    expect(trace(fake)).toEqual(["start", "plan", "destroy"]);
+    expect(await instance.getOutput()).toEqual({
+      action: "plan",
+      status: "planned",
+      batchId: BATCH,
+      units: 3,
+    });
+  });
+
+  it("runs a named batch only when it is the open one", async () => {
+    const fake = gdprJob({ status: "resumed" });
+    await using instance = await start("gdpr-named", fake, { batch: BATCH });
+    await instance.waitForStatus("complete");
+    expect(trace(fake)).toEqual(happyTrace());
+
+    const other = gdprJob({ status: "resumed" });
+    await using refused = await start("gdpr-named-other", other, {
+      batch: "20261122T183700Z-ffffff",
+    });
+    await refused.waitForStatus("errored");
+    expect(trace(other)).toEqual(["start", "plan", "destroy"]); // no pause, so no abort
+    expect(logged()).toContain(`the open batch is ${BATCH}`);
+  });
+
+  it("aborts a named batch on request", async () => {
+    const fake = gdprJob();
+    await using instance = await start("gdpr-abort", fake, { action: "abort", batch: BATCH });
+    await instance.waitForStatus("complete");
+    expect(trace(fake)).toEqual(["start", "abort", "destroy"]);
+    expect(await instance.getOutput()).toMatchObject({
+      action: "abort",
+      status: "aborted",
+      abort: { ok: true, compaction: { events: { restored: true } } },
+    });
+  });
+
+  it("rejects invalid params without starting a container", async () => {
+    const fake = gdprJob();
+    await using instance = await start("gdpr-bad-params", fake, { user_id: "12345" });
+    await instance.waitForStatus("errored");
+    expect(fake.events).toEqual([]);
+    expect(logged()).toContain("unknown params: user_id");
+  });
+
+  it("keeps secrets and identifiers out of step outputs and logs", async () => {
+    // The job never prints these; a leak here checks the Worker's own redaction and summaries.
+    const fake = gdprJob({
+      overrides: {
+        pause: [{ exitCode: 137, stderr: `Traceback: Bearer ${TOKEN} account ${ACCOUNT}` }],
+      },
+    });
+    await using instance = await start("gdpr-secrets", fake);
+    await instance.waitForStatus("complete");
+
+    expect(fake.jobs[0]?.options?.env).toMatchObject({ HAPSU_CATALOG_TOKEN: TOKEN });
+    for (const options of fake.starts) expect(options).not.toHaveProperty("env");
+    const persisted = JSON.stringify([
+      await instance.waitForStepResult({ name: "plan" }),
+      await instance.waitForStepResult({ name: "pause" }),
+      await instance.waitForStepResult({ name: "finalize" }),
+      await instance.getOutput(),
+    ]);
+    expect(logged()).toContain("cleanup.step.retryable");
+    for (const text of [persisted, logged()]) {
+      expect(text).not.toContain(TOKEN);
+      expect(text).not.toContain(ACCOUNT);
+      // The finalize summary keeps counts; request IDs and tombstones stay in R2's report.json.
+      expect(text).not.toContain(TOMBSTONE);
+      expect(text).not.toContain("req_01");
+    }
+  });
+
+  it("resumes after an eviction at the unit it was running, without repeating finished ones", async () => {
+    // A restarted instance replays finished steps from stored results. This drives run()
+    // with a step whose results persist across two calls, the first dying mid-run.
+    const fake = gdprJob();
+    const id = "gdpr-evicted";
+    await attachFake(id, fake, env.GDPR_CONTAINER);
+    const stored = new Map<string, unknown>();
+    let evictAt: string | undefined = "rewrite events/2026-01-02";
+    let dead = false;
+    const step = {
+      do: async (name: string, ...rest: unknown[]) => {
+        if (dead) throw new Error("evicted");
+        if (stored.has(name)) return stored.get(name);
+        if (name === evictAt) {
+          dead = true;
+          throw new Error("evicted");
+        }
+        const callback = rest.find((r) => typeof r === "function") as (
+          ctx: unknown,
+        ) => Promise<unknown>;
+        const result = await callback({ step: { name, count: 1 }, attempt: 1, config: {} });
+        stored.set(name, result);
+        return result;
+      },
+    } as unknown as WorkflowStep;
+    const event = {
+      payload: {},
+      timestamp: new Date("2026-11-29T18:40:00Z"),
+      instanceId: id,
+      workflowName: "hapsu-cleanup-gdpr",
+    };
+    const workflow = { env } as unknown as GdprWorkflow;
+    await expect(GdprWorkflow.prototype.run.call(workflow, event, step)).rejects.toThrow("evicted");
+    expect(trace(fake)).toEqual(["start", "plan", "pause", "rewrite events/2026-01-01"]);
+
+    dead = false;
+    evictAt = undefined;
+    fake.events.length = 0;
+    const output = await GdprWorkflow.prototype.run.call(workflow, event, step);
+    expect(trace(fake)).toEqual([
+      "rewrite events/2026-01-02",
+      "rewrite identity_edges/2026-01-01",
+      "commit events",
+      "commit identity_edges",
+      "finalize",
+      "destroy",
+    ]);
+    expect(output).toMatchObject({ status: "finalized", batchId: BATCH });
+  });
+});
+
+describe("gdprParams", () => {
+  it.each([
+    [undefined, { action: "run", batch: undefined }],
+    [{}, { action: "run", batch: undefined }],
+    [{ action: "plan" }, { action: "plan", batch: undefined }],
+    [{ batch: BATCH }, { action: "run", batch: BATCH }],
+    [
+      { action: "abort", batch: BATCH },
+      { action: "abort", batch: BATCH },
+    ],
+  ])("%j -> %j", (params, expected) => {
+    expect(gdprParams(params)).toEqual(expected);
+  });
+  it.each([
+    [{ action: "delete" }, "action"],
+    [{ action: "abort" }, "abort needs batch"],
+    [{ action: "plan", batch: BATCH }, "plan takes no batch"],
+    [{ batch: "../x" }, "batch must be"],
+    [{ batch: `${BATCH} --queue-file /etc/passwd` }, "batch must be"],
+    [{ dryRun: true }, "unknown params"],
+    [{ user_id: "u" }, "unknown params"],
+  ])("rejects %j", (params, message) => {
+    expect(() => gdprParams(params)).toThrow(message);
+  });
+});
+
+describe("readPlan", () => {
+  const base = { ok: true, batch_id: BATCH, units: UNITS, tables: ["events"] };
+  it("reads a planned batch", () => {
+    expect(readPlan({ ...base, status: "planned" })).toEqual({
+      status: "planned",
+      batchId: BATCH,
+      units: UNITS,
+      tables: ["events"],
+    });
+  });
+  it("reads an empty queue", () => {
+    expect(readPlan({ ok: true, status: "empty" })).toMatchObject({ status: "empty", units: [] });
+  });
+  it.each([
+    [{ ...base, status: "weird" }, "status"],
+    [{ ...base, status: "planned", batch_id: "x" }, "batch_id"],
+    [{ ...base, status: "planned", units: ["events/../x"] }, "units"],
+    [{ ...base, status: "planned", units: ["events/2026-01-01 --x"] }, "units"],
+    [{ ...base, status: "planned", tables: "events" }, "tables"],
+  ])("rejects %j", (report, message) => {
+    expect(() => readPlan(report)).toThrow(message);
+  });
+});
+
+describe("StalePrepare", () => {
+  const report = {
+    ok: false,
+    error:
+      "StalePrepare: partitions changed since they were rewritten, run rewrite again: ['events/2026-01-02', 'events/2026-01-03']",
+  };
+  it("is recognised from the report's error", () => {
+    expect(isStalePrepare(report)).toBe(true);
+    expect(isStalePrepare({ ok: false, error: "GdprError: commit of events failed" })).toBe(false);
+    expect(isStalePrepare({ ok: true, error: "StalePrepare: x" })).toBe(false);
+  });
+  it("lists the table's stale units", () => {
+    expect(staleUnits(report, "events")).toEqual(["events/2026-01-02", "events/2026-01-03"]);
+    expect(staleUnits(report, "identity_edges")).toEqual([]);
+  });
+});
+
+describe("summarizeFinalize", () => {
+  it("keeps totals, drops per-partition rows, request IDs and tombstones", () => {
+    const summary = summarizeFinalize({
+      job: "gdpr",
+      action: "finalize",
+      ok: true,
+      status: "finalized",
+      batch_id: BATCH,
+      report: finalReport(UNITS),
+    });
+    expect(summary).toMatchObject({
+      ok: true,
+      status: "finalized",
+      summary: { requests: 2, deferred_partitions: 1, tables: { events: { rows_deleted: 6 } } },
+    });
+    const text = JSON.stringify(summary);
+    expect(text).not.toContain("req_01");
+    expect(text).not.toContain(TOMBSTONE);
+    expect(text).not.toContain('"partitions":');
+  });
+});
