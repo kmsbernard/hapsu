@@ -73,6 +73,8 @@ export interface IngestRoute<Payload> {
   bodyEncoding(request: RequestInfo): BodyEncoding;
   /** Decode the decompressed body and extract the write key. Must not log or return the key in errors. */
   parse(request: RequestInfo, body: Uint8Array): ParsedRequest<Payload>;
+  /** Input events in a parsed payload. The shell enforces the per-batch cap with it before `normalize`. */
+  eventCount(payload: Payload): number;
   normalize(payload: Payload, context: NormalizeContext): Promise<NormalizeResult>;
   /** The success response this SDK expects once rows were accepted. */
   success(): JsonResponse;

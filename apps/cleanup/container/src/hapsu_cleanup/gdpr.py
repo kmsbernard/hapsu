@@ -118,6 +118,8 @@ class GdprContext:
     maintenance: MaintenanceClient | None
     compaction_wait_seconds: float = 900.0
     compaction_poll_seconds: float = 15.0
+    # An open batch without state younger than this may still be in the middle of plan.
+    planning_grace_seconds: float = 900.0
     sleep: Callable[[float], None] = time.sleep
     hooks: Hooks = field(default_factory=Hooks)
 
@@ -293,19 +295,41 @@ def _count_matches(table: Table, table_name: str, files: list[DataFile], targets
     return total
 
 
-def deferred_matches(ctx: GdprContext, batch: Batch) -> list[dict[str, Any]]:
-    """Matching rows in partitions that were still open at plan time."""
+def _target_key(t: Target) -> str:
+    return f"{t.project_id}\x00{t.user_id}"
+
+
+def deferred_matches(ctx: GdprContext, batch: Batch, targets: list[Target]) -> tuple[list[dict[str, Any]], set[str]]:
+    """Matching rows of `targets` in partitions that were still open at plan time.
+
+    Returns the rows per (table, day) and the keys of the targets that have any. Each file is
+    read once; the match is evaluated per target so carry-over keeps only those that need it.
+    """
     through = date.fromisoformat(batch.state["eligible_through_day"])
-    targets = batch.targets()
     out: list[dict[str, Any]] = []
+    with_rows: set[str] = set()
+    if not targets:
+        return out, with_rows
     for table_name in batch.state["tables"]:
         table = ctx.load(table_name)
         if table is None:
             continue
         for day, files in sorted(live_files_by_day(table).items()):
-            if day > through and (n := _count_matches(table, table_name, files, targets)):
+            if day <= through:
+                continue
+            n = 0
+            for df in files:
+                arrow = read_file(table, df)
+                for t in targets:
+                    mask, after = _actions(table_name, arrow, [t])
+                    hits = int(pc.sum(mask).as_py() or 0) + _tombstoned(arrow, after)
+                    if hits:
+                        with_rows.add(_target_key(t))
+                mask, after = _actions(table_name, arrow, targets)
+                n += int(pc.sum(mask).as_py() or 0) + _tombstoned(arrow, after)
+            if n:
                 out.append({"table": table_name, "day": day.isoformat(), "matched_rows": n})
-    return out
+    return out, with_rows
 
 
 # ---------------------------------------------------------------- plan
@@ -344,6 +368,29 @@ def _remove_claimed_from_queue(ctx: GdprContext, claimed: set[str]) -> int:
     raise GdprError("queue.json kept changing while claimed requests were being removed")
 
 
+def _heal_unplanned_batch(ctx: GdprContext, index: Index, etag: str | None) -> tuple[Index, str | None]:
+    """The open batch has an index entry but no state: a plan died between the two writes.
+
+    Its requests never left the queue (that happens after the state is written), so the
+    entry is dropped and carried batches it had taken over are handed back. A younger entry
+    may belong to a plan that is still running; that is refused rather than disturbed.
+    """
+    entry = index.entry(index.open_batch or "")
+    if entry is None:
+        raise GdprError("index.json names an open batch it does not list")
+    age = (datetime.now(UTC) - datetime.fromisoformat(entry.created_at)).total_seconds()
+    if age < ctx.planning_grace_seconds:
+        raise GdprError(f"batch {entry.batch_id} is being planned by another run ({round(age)}s ago); try again later")
+    index.batches.remove(entry)
+    index.open_batch = None
+    for other in index.batches:
+        if other.carried_by == entry.batch_id:
+            other.carried_by = None
+            other.carry_over = True
+    new_etag = save_index(ctx, index, etag)
+    return index, new_etag
+
+
 def _plan_summary(batch: Batch, status: str) -> dict[str, Any]:
     s = batch.state
     return {
@@ -367,6 +414,8 @@ def plan(ctx: GdprContext, *, queue_file: bytes | None = None, now: datetime | N
     """Claim pending requests into a new batch, or return the batch that is still open."""
     started = time.monotonic()
     index, index_etag = load_index(ctx)
+    if index.open_batch and ctx.store.get(_state_key(index.open_batch)) is None:
+        index, index_etag = _heal_unplanned_batch(ctx, index, index_etag)
     if index.open_batch:
         batch = load_batch(ctx, index.open_batch)
         if queue_file is None:
@@ -440,9 +489,10 @@ def plan(ctx: GdprContext, *, queue_file: bytes | None = None, now: datetime | N
         "commits": {},
         "history": [],
     }
-    batch = Batch(state, "")
-    batch.etag = ctx.store.put(_state_key(batch_id), _dump(state), if_none_match=True)
-
+    # Write order: the index reference first, then the state. A state object therefore never
+    # exists without index.json pointing at it; a crash in between leaves an index entry
+    # without state, which the next plan removes (_heal_unplanned_batch). The queue is
+    # cleaned only after the state exists, so the requests are still queued in that case.
     index.batches.append(
         BatchEntry(batch_id=batch_id, status="open", request_ids=[r.request_id for r in pending], created_at=utc_now_iso())
     )
@@ -450,11 +500,9 @@ def plan(ctx: GdprContext, *, queue_file: bytes | None = None, now: datetime | N
     for entry in carry_entries:
         entry.carry_over = False
         entry.carried_by = batch_id
-    try:
-        save_index(ctx, index, index_etag)
-    except GdprError:
-        ctx.store.delete(_state_key(batch_id))
-        raise
+    save_index(ctx, index, index_etag)
+    batch = Batch(state, "")
+    batch.etag = ctx.store.put(_state_key(batch_id), _dump(state), if_none_match=True)
     for entry in carry_entries:  # their identifiers now live in the new batch only
         _scrub_state(ctx, load_batch(ctx, entry.batch_id))
     if queue_file is None:
@@ -838,12 +886,23 @@ def commit(ctx: GdprContext, batch_id: str, table_name: str) -> dict[str, Any]:
 # ---------------------------------------------------------------- finalize / abort
 
 
-def _scrub_state(ctx: GdprContext, batch: Batch) -> None:
-    """Drop user identifiers from a finished batch's state; keep request IDs and counts."""
+def _scrub_state(ctx: GdprContext, batch: Batch, keep: set[str] | None = None) -> None:
+    """Drop user identifiers from a finished batch's state; keep request IDs and counts.
+
+    `keep` names targets (`_target_key`) that carry-over still needs: their resolution stays
+    until the next batch takes them over (and scrubs this state again). Everything else the
+    batch wrote (report.json, index.json, the unit records) never holds identifiers, and
+    R2 keeps no earlier object versions, so overwriting state.json removes them.
+    """
+    keep = keep or set()
     batch.state["requests"] = [{k: r[k] for k in ("request_id", "requested_at", "carried_from") if k in r} for r in batch.state["requests"]]
-    batch.state["targets"] = []
-    batch.state["scrubbed"] = True
+    batch.state["targets"] = [t for t in batch.state["targets"] if _target_key(Target.from_dict(t)) in keep]
+    batch.state["scrubbed"] = not batch.state["targets"]
     save_batch(ctx, batch)
+
+
+def _carried_request_ids(batch: Batch) -> set[str]:
+    return {r["request_id"] for r in batch.state["requests"] if "carried_from" in r}
 
 
 def build_report(batch: Batch) -> dict[str, Any]:
@@ -898,7 +957,10 @@ def build_report(batch: Batch) -> dict[str, Any]:
         "conflicts": sum(len(r["conflicts"]) for r in requests),
         "tables": tables,
         "deferred": s.get("deferred_at_finalize", []),
-        "carry_over": bool(s.get("deferred_at_finalize")),
+        "carry_over": bool(s.get("carry_over_targets")),
+        # rows of carried users in open partitions again: ingested after the deletion; the
+        # app must stop sending them (brief: 삭제 후 재수집 방지). Not carried a second time.
+        "reingested_after_deletion": s.get("reingested_at_finalize", []),
         "compaction": s["compaction"],
         "peak_memory_mb": s.get("peak_memory_mb"),
         "units": len(s["units"]),
@@ -915,14 +977,26 @@ def finalize(ctx: GdprContext, batch_id: str) -> dict[str, Any]:
         index, etag = load_index(ctx)
         if index.open_batch == batch_id:  # died between report and index: close it now
             _close_in_index(ctx, index, etag, batch)
-        if not batch.state.get("scrubbed") and not (index.entry(batch_id) and index.entry(batch_id).carry_over):
-            _scrub_state(ctx, batch)
+        _finish_cleanup(ctx, batch)
         return {**result, "ok": True, "status": "noop", "report": json.loads(report_obj.data) if report_obj else None}
     restore_compaction(ctx, batch)
     open_units = [k for k, u in batch.state["units"].items() if u["status"] != "committed"]
     if open_units:
         raise GdprError(f"cannot finalize: units not committed {open_units} (compaction was restored)")
-    batch.state["deferred_at_finalize"] = deferred_matches(ctx, batch)
+    # Carry-over is for users of *this* batch's requests only. A carried user is not carried
+    # twice: its rows in open partitions now arrived after its deletion (re-ingestion), are
+    # reported, and its identifiers are scrubbed here. That bounds how long they stay.
+    carried_rids = _carried_request_ids(batch)
+    targets = batch.targets()
+    fresh = [t for t in targets if set(t.request_ids) - carried_rids]
+    carried = [t for t in targets if not set(t.request_ids) - carried_rids]
+    deferred, need_carry = deferred_matches(ctx, batch, fresh)
+    reingested, _ = deferred_matches(ctx, batch, carried)
+    batch.state["deferred_at_finalize"] = deferred
+    batch.state["reingested_at_finalize"] = reingested
+    for t in batch.state["targets"]:
+        t["carry_over"] = _target_key(Target.from_dict(t)) in need_carry
+    batch.state["carry_over_targets"] = len(need_carry)
     batch.state["phase"] = "finalized"
     batch.state["finished_at"] = utc_now_iso()
     batch.state["history"].append(_note_unit(batch, "finalize", started))
@@ -932,9 +1006,21 @@ def finalize(ctx: GdprContext, batch_id: str) -> dict[str, Any]:
     save_batch(ctx, batch)
     index, etag = load_index(ctx)
     _close_in_index(ctx, index, etag, batch)
-    if not report["carry_over"]:
-        _scrub_state(ctx, batch)
+    _finish_cleanup(ctx, batch)
     return {**result, "ok": True, "status": "finalized", "report": report}
+
+
+def _finish_cleanup(ctx: GdprContext, batch: Batch) -> None:
+    """After the batch is closed: no claimed request left in queue.json, and state.json keeps
+    identifiers only for the targets carry-over needs (idempotent)."""
+    index, _ = load_index(ctx)
+    _remove_claimed_from_queue(ctx, index.claimed_request_ids())
+    entry = index.entry(batch.batch_id)
+    carrying = entry is not None and entry.carry_over
+    keep = {_target_key(Target.from_dict(t)) for t in batch.state["targets"] if carrying and t.get("carry_over")}
+    kept = {_target_key(Target.from_dict(t)) for t in batch.state["targets"]}
+    if kept != keep or any("user_id" in r or "project_id" in r for r in batch.state["requests"]):
+        _scrub_state(ctx, batch, keep)
 
 
 def _close_in_index(ctx: GdprContext, index: Index, etag: str | None, batch: Batch) -> None:
@@ -943,7 +1029,7 @@ def _close_in_index(ctx: GdprContext, index: Index, etag: str | None, batch: Bat
         raise GdprError(f"batch {batch.batch_id} is not in index.json")
     entry.status = "done"
     entry.finished_at = batch.state.get("finished_at")
-    entry.carry_over = bool(batch.state.get("deferred_at_finalize"))
+    entry.carry_over = bool(batch.state.get("carry_over_targets"))
     if index.open_batch == batch.batch_id:
         index.open_batch = None
     save_index(ctx, index, etag)

@@ -55,6 +55,9 @@ describe("get_schema", () => {
     expect(text("partition_pruning")).toContain("b + 30 days + 10 minutes");
     expect(text("partition_pruning")).toContain("2026-12-08 00:10:00");
     expect(text("identity_merge")).toContain("MIN_BY is not");
+    expect(text("identity_merge")).toContain(
+      "'hapsu:erased:<random>': an erased user, not a person",
+    );
     expect(text("json_getters")).toContain("json_get_str returns NULL for numeric");
     expect(text("context")).toContain("Segment");
     expect(text("at_least_once")).toContain("COUNT(DISTINCT event_id)");

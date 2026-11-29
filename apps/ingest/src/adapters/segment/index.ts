@@ -30,6 +30,7 @@ function ingestRoute(
     path,
     bodyEncoding: segmentBodyEncoding,
     parse,
+    eventCount: (payload) => payload.messages.length,
     normalize: normalizeSegmentPayload,
     success,
   };

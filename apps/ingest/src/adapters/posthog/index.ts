@@ -21,6 +21,7 @@ function ingestRoute(path: string, shape: "batch" | "capture"): IngestRoute<Post
     path,
     bodyEncoding,
     parse: (request: RequestInfo, body: Uint8Array) => parseCaptureBody(shape, request, body),
+    eventCount: (payload) => payload.events.length,
     normalize: normalizePostHog,
     success: () => SUCCESS,
   };

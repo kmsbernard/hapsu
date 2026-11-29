@@ -11,8 +11,36 @@
     { "binding": "EVENTS_STREAM", "stream": "PLACEHOLDER-local-events-stream" },
     { "binding": "IDENTITY_EDGES_STREAM", "stream": "PLACEHOLDER-local-identity-edges-stream" }
   ],
+  // Workers Rate Limiting (src/shell/rate-limit.ts). Counts are per Cloudflare location and
+  // approximate; `period` is 10 or 60. `namespace_id` is any positive integer unique in the
+  // account: each environment has its own so their counts never mix.
+  // KEY_BYTES_LIMITER counts decompressed KB (delta): 50,000 KB / 10 s = 5 MB/s per key per
+  // location, at most 432 GB/day ($25.92/day at $0.06/GB; ~$28.51 with per-window overshoot).
+  "ratelimits": [
+    {
+      "name": "KEY_RATE_LIMITER",
+      "namespace_id": "4101",
+      "simple": { "limit": 3000, "period": 10 }
+    },
+    {
+      "name": "KEY_BYTES_LIMITER",
+      "namespace_id": "4103",
+      "simple": { "limit": 50000, "period": 10 }
+    },
+    { "name": "IP_RATE_LIMITER", "namespace_id": "4102", "simple": { "limit": 500, "period": 10 } }
+  ],
+  // Input limits (src/shell/config.ts). MAX_BODY_BYTES is after decompression and may not
+  // exceed 5,000,000 (brief 6.2).
+  "vars": {
+    "MAX_BODY_BYTES": "5000000",
+    "MAX_WIRE_BYTES": "5000000",
+    "MAX_BATCH_EVENTS": "1000"
+  },
+  // INGEST_WRITE_KEYS: JSON object {"<write key>": "<project id>"} (src/shell/keys.ts).
+  // Set with `wrangler secret put INGEST_WRITE_KEYS`; locally from .dev.vars (not committed).
+  "secrets": { "required": ["INGEST_WRITE_KEYS"] },
   // Deployed as hapsu-<app>-staging with `wrangler deploy --env staging`.
-  // Bindings are not inherited, so each environment lists its own.
+  // Bindings, vars and secrets are not inherited, so each environment lists its own.
   "env": {
     "staging": {
       "pipelines": [
@@ -21,7 +49,30 @@
           "binding": "IDENTITY_EDGES_STREAM",
           "stream": "PLACEHOLDER-staging-identity-edges-stream-id"
         }
-      ]
+      ],
+      "ratelimits": [
+        {
+          "name": "KEY_RATE_LIMITER",
+          "namespace_id": "4201",
+          "simple": { "limit": 3000, "period": 10 }
+        },
+        {
+          "name": "KEY_BYTES_LIMITER",
+          "namespace_id": "4203",
+          "simple": { "limit": 50000, "period": 10 }
+        },
+        {
+          "name": "IP_RATE_LIMITER",
+          "namespace_id": "4202",
+          "simple": { "limit": 500, "period": 10 }
+        }
+      ],
+      "vars": {
+        "MAX_BODY_BYTES": "5000000",
+        "MAX_WIRE_BYTES": "5000000",
+        "MAX_BATCH_EVENTS": "1000"
+      },
+      "secrets": { "required": ["INGEST_WRITE_KEYS"] }
     }
   }
 }

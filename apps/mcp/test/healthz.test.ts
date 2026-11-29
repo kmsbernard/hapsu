@@ -7,7 +7,7 @@ it("answers /healthz", async () => {
   expect(await res.json()).toEqual({ ok: true, service: "hapsu-mcp" });
 });
 
-it("returns 404 for unknown paths", async () => {
+it("requires credentials for unknown paths (only /healthz is public)", async () => {
   const res = await SELF.fetch("https://hapsu.test/nope");
-  expect(res.status).toBe(404);
+  expect(res.status).toBe(401);
 });

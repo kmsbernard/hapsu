@@ -125,11 +125,16 @@ def test_r2_store_sends_conditional_headers_and_maps_412():
     assert "secret" not in repr(store)
 
 
-def test_r2_store_normalises_weak_etags_and_asks_for_identity_encoding():
-    session = FakeSession(FakeResponse(200, body=b"{}", headers={"ETag": 'W/"abc"'}))
+def test_r2_store_reads_strong_etags_with_identity_encoding():
+    """Live 2026-11-29: GET with Accept-Encoding: gzip -> W/"<md5>" (If-Match: 412);
+    identity -> "<md5>" (If-Match: 200)."""
+    session = FakeSession(FakeResponse(200, body=b"{}", headers={"ETag": '"abc"'}), FakeResponse(200, headers={"ETag": 'W/"abc"'}))
     store = R2Store("acct", "bucket", "kid", "secret", session=session)
     assert store.get("queue.json").etag == "abc"
     assert session.requests[0]["headers"]["accept-encoding"] == "identity"
+    assert "accept-encoding" in session.requests[0]["headers"]["authorization"]  # signed
+    with pytest.raises(Exception, match="weak ETag"):
+        store.get("queue.json")
 
 
 # Shape observed from the live API (probe, 2026-11-29).

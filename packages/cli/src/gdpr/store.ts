@@ -1,0 +1,202 @@
+/**
+ * The GDPR queue's object store: an R2 bucket through R2's S3 API, the path that supports the
+ * conditional writes the queue contract needs (PutObject with `If-Match` / `If-None-Match: *`,
+ * 412 on a failed precondition). Requests are signed with aws4fetch, the client Cloudflare's
+ * R2 docs give for JavaScript; the job (apps/cleanup/container store.py) uses the same API.
+ */
+
+import { createHash } from "node:crypto";
+import { AwsClient } from "aws4fetch";
+
+export interface StoredObject {
+  readonly data: Uint8Array;
+  /** Strong ETag exactly as R2 sent it, quotes included. */
+  readonly etag: string;
+}
+
+export interface PutOptions {
+  /** Write only if the object's current ETag is this one (sent unchanged in If-Match). */
+  readonly ifMatch?: string;
+  /** Write only if the object does not exist. */
+  readonly ifNoneMatch?: true;
+}
+
+export interface ObjectStore {
+  /** Where the objects live, for messages (`r2://bucket/prefix`). Never contains secrets. */
+  describe(key: string): string;
+  get(key: string): Promise<StoredObject | null>;
+  /** Returns the new ETag. Throws PreconditionFailed on 412. */
+  put(key: string, data: string, options?: PutOptions): Promise<string>;
+}
+
+export class StoreError extends Error {
+  override name = "StoreError";
+}
+
+/** A conditional write lost: the object changed (If-Match) or exists (If-None-Match). */
+export class PreconditionFailed extends StoreError {
+  override name = "PreconditionFailed";
+}
+
+/**
+ * Checks an ETag header and returns it unchanged (quoted strong form, `"<md5>"`), which is
+ * what `If-Match` must carry back. R2 sends a weak ETag (`W/"..."`) on a read that accepted
+ * gzip, and If-Match uses strong comparison, so a weak ETag never matches and every
+ * conditional PUT would get 412. Reads therefore ask for identity encoding, and a weak or
+ * missing ETag is an error rather than something to repair.
+ */
+export function strongEtag(header: string | null, what: string): string {
+  const value = (header ?? "").trim();
+  if (value.startsWith("W/")) {
+    throw new StoreError(
+      `${what}: R2 returned a weak ETag; cannot make a conditional write with it`,
+    );
+  }
+  if (!/^"[^"]+"$/.test(value)) throw new StoreError(`${what}: R2 returned no usable ETag`);
+  return value;
+}
+
+export interface R2Credentials {
+  readonly accessKeyId: string;
+  readonly secretAccessKey: string;
+}
+
+export interface R2StoreConfig {
+  readonly accountId: string;
+  readonly bucket: string;
+  readonly prefix: string;
+  readonly credentials: R2Credentials;
+  readonly fetch?: typeof fetch;
+  /** Defaults to https://<account>.r2.cloudflarestorage.com. */
+  readonly endpoint?: string;
+}
+
+export class R2Store implements ObjectStore {
+  private readonly client: AwsClient;
+  private readonly fetchImpl: typeof fetch;
+  private readonly endpoint: string;
+
+  constructor(private readonly config: R2StoreConfig) {
+    this.client = new AwsClient({
+      accessKeyId: config.credentials.accessKeyId,
+      secretAccessKey: config.credentials.secretAccessKey,
+      service: "s3",
+      region: "auto",
+      retries: 0,
+    });
+    this.fetchImpl = config.fetch ?? ((input, init) => fetch(input, init));
+    this.endpoint = config.endpoint ?? `https://${config.accountId}.r2.cloudflarestorage.com`;
+  }
+
+  describe(key: string): string {
+    return `r2://${this.config.bucket}/${this.config.prefix}${key}`;
+  }
+
+  private url(key: string): string {
+    const fullKey = `${this.config.prefix}${key}`;
+    const path = fullKey.split("/").map(encodeURIComponent).join("/");
+    return `${this.endpoint}/${encodeURIComponent(this.config.bucket)}/${path}`;
+  }
+
+  private async send(
+    method: string,
+    key: string,
+    headers: Record<string, string>,
+    body?: string,
+  ): Promise<Response> {
+    const request = await this.client.sign(this.url(key), {
+      method,
+      headers: {
+        ...headers,
+        "x-amz-content-sha256": createHash("sha256")
+          .update(body ?? "")
+          .digest("hex"),
+      },
+      ...(body !== undefined ? { body } : {}),
+    });
+    try {
+      return await this.fetchImpl(request);
+    } catch (err) {
+      throw new StoreError(
+        `R2 ${method} ${this.describe(key)}: ${err instanceof Error ? err.name : "network error"}`,
+      );
+    }
+  }
+
+  async get(key: string): Promise<StoredObject | null> {
+    const res = await this.send("GET", key, { "accept-encoding": "identity" });
+    if (res.status === 404) {
+      await res.body?.cancel();
+      return null;
+    }
+    if (res.status !== 200) {
+      await res.body?.cancel();
+      throw new StoreError(`R2 GET ${this.describe(key)}: HTTP ${res.status}${hint(res.status)}`);
+    }
+    return {
+      data: new Uint8Array(await res.arrayBuffer()),
+      etag: strongEtag(res.headers.get("etag"), `R2 GET ${this.describe(key)}`),
+    };
+  }
+
+  async put(key: string, data: string, options: PutOptions = {}): Promise<string> {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (options.ifMatch !== undefined) headers["if-match"] = options.ifMatch;
+    if (options.ifNoneMatch) headers["if-none-match"] = "*";
+    const res = await this.send("PUT", key, headers, data);
+    await res.body?.cancel();
+    if (res.status === 412)
+      throw new PreconditionFailed(`${this.describe(key)}: precondition failed`);
+    if (res.status !== 200) {
+      throw new StoreError(`R2 PUT ${this.describe(key)}: HTTP ${res.status}${hint(res.status)}`);
+    }
+    // Not validated: the write has succeeded, and every update re-reads before writing.
+    return res.headers.get("etag") ?? "";
+  }
+}
+
+function hint(status: number): string {
+  if (status === 401 || status === 403) {
+    return " (the token was refused: it needs R2 Object Read & Write on this bucket)";
+  }
+  if (status === 404) return " (no such bucket?)";
+  return "";
+}
+
+export const CF_API = "https://api.cloudflare.com/client/v4";
+
+/**
+ * R2 S3 credentials from a Cloudflare API token, R2's documented rule: access key ID = the
+ * token's ID, secret = SHA-256 hex of the token value. The ID comes from the verify endpoint
+ * (user tokens first, then account-owned tokens), as in the job's store.py.
+ */
+export async function r2CredentialsFromToken(
+  token: string,
+  accountId: string,
+  fetchImpl: typeof fetch = (input, init) => fetch(input, init),
+): Promise<R2Credentials> {
+  for (const url of [
+    `${CF_API}/user/tokens/verify`,
+    `${CF_API}/accounts/${accountId}/tokens/verify`,
+  ]) {
+    let res: Response;
+    try {
+      res = await fetchImpl(url, { headers: { authorization: `Bearer ${token}` } });
+    } catch (err) {
+      throw new StoreError(`token verify: ${err instanceof Error ? err.name : "network error"}`);
+    }
+    if (res.status === 200) {
+      const body = (await res.json().catch(() => null)) as { result?: { id?: unknown } } | null;
+      const id = body?.result?.id;
+      if (typeof id === "string" && id) {
+        return {
+          accessKeyId: id,
+          secretAccessKey: createHash("sha256").update(token).digest("hex"),
+        };
+      }
+    } else {
+      await res.body?.cancel();
+    }
+  }
+  throw new StoreError("cannot derive R2 credentials: the API token could not be verified");
+}

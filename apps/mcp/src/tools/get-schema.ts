@@ -149,7 +149,9 @@ FROM (
         "any from_id that also appears as a to_id: this blocks user -> user cycles (A -> B and B -> A). Then LEFT " +
         "JOIN events on distinct_id = from_id and use COALESCE(to_id, distinct_id) as the person. MIN_BY is not " +
         "supported by Basin SQL; use ROW_NUMBER as below. Known limit: on a shared device whose app never resets " +
-        "the SDK on logout, anonymous events before the next login go to the first user.",
+        "the SDK on logout, anonymous events before the next login go to the first user. After a GDPR deletion on " +
+        "a shared device, to_id may hold a placeholder 'hapsu:erased:<random>': an erased user, not a person; " +
+        "never count or report such rows as accounts (exclude to_id LIKE 'hapsu:erased:%').",
       sql: [
         `WITH first_edge AS (
   SELECT project_id, from_id, to_id

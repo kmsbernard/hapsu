@@ -1,0 +1,583 @@
+// The HTTP shell through SELF.fetch: write key handling, the error response policy (brief 6.2
+// rule 2) row by row, input limits, rate limits, aux routes and the request log line.
+import { SELF } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { SEGMENT_SETTINGS_RESPONSE } from "../../src/adapters/segment/index.ts";
+import app from "../../src/index.ts";
+import { DEFAULT_SHELL_LIMITS } from "../../src/shell/config.ts";
+import { ERROR_STATUS, type ErrorCode } from "../../src/shell/responses.ts";
+import {
+  basic,
+  captureLogs,
+  fakeStreams,
+  gzip,
+  json,
+  ORIGIN,
+  POSTHOG_KEY,
+  post,
+  posthogBatch,
+  SEGMENT_KEY,
+  segmentBatch,
+} from "./helpers.ts";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const BYTE_LIMIT_KEY = "FAKE_BYTE_LIMIT_KEY";
+
+/**
+ * Waits for the start of a new limiter window if the current one ends within 5 s. Miniflare's
+ * limiter windows are aligned to the wall clock, so a test that counts to a limit must not
+ * straddle a rollover.
+ */
+async function freshWindow(periodMs = 10_000): Promise<void> {
+  const left = periodMs - (Date.now() % periodMs);
+  if (left < 5_000) await new Promise((resolve) => setTimeout(resolve, left + 50));
+}
+
+async function expectError(res: Response, code: ErrorCode): Promise<void> {
+  expect(res.status).toBe(ERROR_STATUS[code]);
+  expect(await res.json()).toEqual({ error: code });
+}
+
+describe("error response policy (brief 6.2 rule 2)", () => {
+  it("maps each failure to the status chosen from the SDK retry table", () => {
+    expect(ERROR_STATUS).toEqual({
+      not_found: 404,
+      missing_write_key: 401,
+      unknown_write_key: 401,
+      malformed_body: 400,
+      bad_gzip: 400,
+      read_failed: 400,
+      body_too_large: 413,
+      wire_too_large: 413,
+      too_many_events: 413,
+      unsupported_encoding: 415,
+      rate_limited: 429,
+      byte_limited: 429,
+      send_failed: 503,
+      config_error: 503,
+      internal_error: 500,
+    });
+  });
+
+  it("success: 200 with the route's own body (Segment)", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const res = await post("/v1/batch", json(segmentBatch(2)), {
+      headers: { authorization: basic(SEGMENT_KEY) },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ success: true });
+    expect(streams.eventRows).toHaveLength(2);
+    expect(streams.eventRows[0]).toMatchObject({ project_id: "proj_segment_py" });
+  });
+
+  it("success: 200 with the route's own body (PostHog)", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const res = await post("/batch/", json(posthogBatch(3)));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ status: 1 });
+    expect(streams.eventRows).toHaveLength(3);
+    expect(streams.eventRows[0]).toMatchObject({ project_id: "proj_posthog" });
+  });
+
+  it("auth failure, missing key: 401", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    await expectError(await post("/v1/batch", json(segmentBatch(1))), "missing_write_key");
+    const { api_key: _, ...keyless } = posthogBatch(1);
+    await expectError(await post("/batch/", json(keyless)), "missing_write_key");
+    expect(streams.events).toEqual([]);
+  });
+
+  it("auth failure, unknown or revoked key: 401", async () => {
+    const streams = fakeStreams();
+    const logs = captureLogs();
+    const res = await post("/v1/batch", json(segmentBatch(1)), {
+      headers: { authorization: basic("revoked-key-123") },
+    });
+    await expectError(res, "unknown_write_key");
+    await expectError(
+      await post("/batch/", json({ ...posthogBatch(1), api_key: "phc_unknown_key_456" })),
+      "unknown_write_key",
+    );
+    expect(streams.events).toEqual([]);
+    expect(logs.text()).not.toContain("revoked-key-123");
+    expect(logs.text()).not.toContain("phc_unknown_key_456");
+  });
+
+  it("per-event validation failure: the bad event is quarantined, the batch answers 200", async () => {
+    const streams = fakeStreams();
+    const logs = captureLogs();
+    const body = segmentBatch(3);
+    // No userId and no anonymousId: the adapter cannot pick a distinct_id.
+    const bad = body.batch[1] as Record<string, unknown>;
+    delete bad.userId;
+    const res = await post("/v1/batch", json(body), {
+      headers: { authorization: basic(SEGMENT_KEY) },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ success: true });
+    expect(streams.eventRows.map((r) => (r as { distinct_id: string }).distinct_id)).toEqual([
+      "user-0",
+      "user-2",
+    ]);
+    expect(logs.requestLines()[0]).toMatchObject({
+      status: 200,
+      events_in: 3,
+      rejected: { "segment.missing_distinct_id": 1 },
+    });
+  });
+
+  it("events send() failure: 503 so the SDK retries the batch", async () => {
+    const streams = fakeStreams({ failEvents: true });
+    const logs = captureLogs();
+    const res = await post("/batch/", json(posthogBatch(2)));
+    await expectError(res, "send_failed");
+    expect(streams.events).toHaveLength(1);
+    expect(streams.edges).toEqual([]);
+    expect(logs.requestLines()[0]).toMatchObject({ status: 503, outcome: "send_failed" });
+  });
+
+  it("malformed body: 400", async () => {
+    fakeStreams();
+    captureLogs();
+    const auth = { authorization: basic(SEGMENT_KEY) };
+    await expectError(await post("/v1/batch", "{not json", { headers: auth }), "malformed_body");
+    await expectError(
+      await post("/v1/batch", json({ batch: "nope" }), { headers: auth }),
+      "malformed_body",
+    );
+    await expectError(await post("/batch/", json([1, 2])), "malformed_body");
+  });
+
+  it("body that claims gzip but is not: 400", async () => {
+    fakeStreams();
+    captureLogs();
+    const res = await post("/batch/", json(posthogBatch(1)), {
+      headers: { "content-encoding": "gzip" },
+    });
+    await expectError(res, "bad_gzip");
+  });
+
+  it("unexpected exception: 500 with only the error name logged", async () => {
+    fakeStreams();
+    const logs = captureLogs();
+    vi.spyOn(env.KEY_RATE_LIMITER, "limit").mockImplementation(async () => ({ success: true }));
+    vi.spyOn(crypto.subtle, "digest").mockRejectedValueOnce(new TypeError(`secret ${SEGMENT_KEY}`));
+    const res = await post("/v1/batch", json(segmentBatch(1)), {
+      headers: { authorization: basic(SEGMENT_KEY) },
+    });
+    await expectError(res, "internal_error");
+    expect(logs.requestLines()[0]).toMatchObject({ detail: "TypeError" });
+    expect(logs.text()).not.toContain(SEGMENT_KEY);
+  });
+});
+
+describe("write key location", () => {
+  it("Segment: Basic Auth header", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const res = await post("/v1/batch", json(segmentBatch(1)), {
+      headers: { authorization: basic("FAKE_WRITE_KEY_rn") },
+    });
+    expect(res.status).toBe(200);
+    expect(streams.eventRows[0]).toMatchObject({ project_id: "proj_segment_rn" });
+  });
+
+  it("Segment: body writeKey", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const res = await post("/v1/b", json(segmentBatch(1, { writeKey: SEGMENT_KEY })));
+    expect(res.status).toBe(200);
+    expect(streams.eventRows[0]).toMatchObject({ project_id: "proj_segment_py" });
+  });
+
+  it("Segment: header wins over body", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const res = await post("/v1/b", json(segmentBatch(1, { writeKey: SEGMENT_KEY })), {
+      headers: { authorization: basic("FAKE_WRITE_KEY_rn") },
+    });
+    expect(res.status).toBe(200);
+    expect(streams.eventRows[0]).toMatchObject({ project_id: "proj_segment_rn" });
+  });
+
+  it("PostHog: body api_key; the key never reaches a row", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const body = posthogBatch(1);
+    (body.batch[0]?.properties as Record<string, unknown>).token = POSTHOG_KEY;
+    const res = await post("/capture/", json(body));
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(streams.eventRows)).not.toContain(POSTHOG_KEY);
+  });
+});
+
+describe("body limits", () => {
+  it("gzip bomb: 413 once the decompressed size passes the limit, without reading it all", async () => {
+    fakeStreams();
+    const logs = captureLogs();
+    // 256 MB of zeros gzips to about 250 KB; the shell must stop after 5 MB decompressed.
+    const zeros = new Uint8Array(1 << 20);
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < 256; i++) controller.enqueue(zeros);
+        controller.close();
+      },
+    });
+    const bomb = new Uint8Array(
+      await new Response(source.pipeThrough(new CompressionStream("gzip"))).arrayBuffer(),
+    );
+    expect(bomb.byteLength).toBeLessThan(DEFAULT_SHELL_LIMITS.maxWireBytes);
+
+    // Sent in 1 KB pieces on demand, counting what the Worker pulls.
+    const piece = 1024;
+    let offset = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (offset >= bomb.byteLength) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(bomb.slice(offset, offset + piece));
+        offset += piece;
+      },
+    });
+    const res = await post("/batch/", body, { headers: { "content-encoding": "gzip" } });
+    await expectError(res, "body_too_large");
+    const line = logs.requestLines()[0];
+    // About 5 KB of this bomb decompresses to 5 MB; the Worker stops far short of the end.
+    expect(line?.wire_bytes).toBeGreaterThan(0);
+    expect(line?.wire_bytes).toBeLessThan(bomb.byteLength / 2);
+    expect(line?.body_bytes).toBe(0);
+  });
+
+  it("plain body over 5 MB: 413", async () => {
+    fakeStreams();
+    captureLogs();
+    const big = json({ ...posthogBatch(1), pad: "x".repeat(DEFAULT_SHELL_LIMITS.maxBodyBytes) });
+    await expectError(await post("/batch/", big), "wire_too_large");
+  });
+
+  it("gzip body that decompresses to just over 5 MB: 413", async () => {
+    fakeStreams();
+    captureLogs();
+    const big = json({ ...posthogBatch(1), pad: "x".repeat(DEFAULT_SHELL_LIMITS.maxBodyBytes) });
+    const res = await post("/batch/", await gzip(big), {
+      headers: { "content-encoding": "gzip" },
+    });
+    await expectError(res, "body_too_large");
+  });
+
+  it("gzip body just under 5 MB decompressed is accepted", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const head = json(posthogBatch(1));
+    const pad = DEFAULT_SHELL_LIMITS.maxBodyBytes - head.length - 20;
+    const body = `${head.slice(0, -1)},"pad":"${"x".repeat(pad)}"}`;
+    expect(body.length).toBeLessThanOrEqual(DEFAULT_SHELL_LIMITS.maxBodyBytes);
+    const res = await post("/batch/", await gzip(body), {
+      headers: { "content-encoding": "gzip" },
+    });
+    expect(res.status).toBe(200);
+    expect(streams.eventRows).toHaveLength(1);
+  });
+
+  it("declared Content-Length over the limit: 413 before the body is read", async () => {
+    fakeStreams();
+    const logs = captureLogs();
+    const limit = vi.spyOn(env.IP_RATE_LIMITER, "limit");
+    // Through the app directly: fetch() would recompute Content-Length from the body.
+    const request = new Request(`${ORIGIN}/batch/`, {
+      method: "POST",
+      body: json(posthogBatch(1)),
+      headers: { "content-length": String(DEFAULT_SHELL_LIMITS.maxWireBytes + 1) },
+    });
+    expect(request.headers.get("content-length")).toBe(
+      String(DEFAULT_SHELL_LIMITS.maxWireBytes + 1),
+    );
+    const res = await app.fetch(request, env);
+    await expectError(res, "wire_too_large");
+    expect(logs.requestLines()[0]).toMatchObject({ wire_bytes: 0 });
+    expect(limit).not.toHaveBeenCalled();
+  });
+
+  it("unsupported Content-Encoding: 415", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    for (const encoding of ["br", "deflate", "gzip, br", "zstd"]) {
+      const res = await post("/v1/batch", json(segmentBatch(1)), {
+        headers: { authorization: basic(SEGMENT_KEY), "content-encoding": encoding },
+      });
+      await expectError(res, "unsupported_encoding");
+    }
+    expect(streams.events).toEqual([]);
+  });
+
+  it("unsupported PostHog compression query: 415", async () => {
+    fakeStreams();
+    captureLogs();
+    await expectError(
+      await post("/batch/?compression=lz64", json(posthogBatch(1))),
+      "unsupported_encoding",
+    );
+  });
+
+  it("PostHog compression=gzip-js query is decompressed", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const res = await post("/batch/?compression=gzip-js", await gzip(json(posthogBatch(2))));
+    expect(res.status).toBe(200);
+    expect(streams.eventRows).toHaveLength(2);
+  });
+
+  it("batch over the event cap: 413, nothing sent", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const cap = DEFAULT_SHELL_LIMITS.maxBatchEvents;
+    await expectError(await post("/batch/", json(posthogBatch(cap + 1))), "too_many_events");
+    expect(streams.events).toEqual([]);
+    const ok = await post("/batch/", json(posthogBatch(cap)));
+    expect(ok.status).toBe(200);
+    expect(streams.eventRows).toHaveLength(cap);
+  });
+});
+
+describe("rate limits", () => {
+  it("per key: 429 with Retry-After, keyed by a hash of the key", async () => {
+    const streams = fakeStreams();
+    const logs = captureLogs();
+    const limit = vi
+      .spyOn(env.KEY_RATE_LIMITER, "limit")
+      .mockImplementation(async () => ({ success: false }));
+    const res = await post("/batch/", json(posthogBatch(1)));
+    await expectError(res, "rate_limited");
+    expect(res.headers.get("retry-after")).toBe("10");
+    expect(streams.events).toEqual([]);
+    const key = limit.mock.calls[0]?.[0].key ?? "";
+    expect(key).toMatch(/^key:[0-9a-f]{32}$/);
+    expect(key).not.toContain(POSTHOG_KEY);
+    expect(logs.requestLines()[0]).toMatchObject({ detail: "key", project_id: "proj_posthog" });
+  });
+
+  it("per IP: 429 before the body is read", async () => {
+    const streams = fakeStreams();
+    const logs = captureLogs();
+    const limit = vi
+      .spyOn(env.IP_RATE_LIMITER, "limit")
+      .mockImplementation(async () => ({ success: false }));
+    const res = await post("/batch/", json(posthogBatch(1)), { ip: "198.51.100.7" });
+    await expectError(res, "rate_limited");
+    expect(limit).toHaveBeenCalledWith({ key: "ip:198.51.100.7" });
+    expect(streams.events).toEqual([]);
+    expect(logs.requestLines()[0]).toMatchObject({ wire_bytes: 0, detail: "ip" });
+    // The IP is a limiter key only, never logged.
+    expect(logs.text()).not.toContain("198.51.100.7");
+  });
+
+  it("the emulated binding counts per key and rejects past the configured limit", async () => {
+    fakeStreams();
+    captureLogs();
+    await freshWindow();
+    // Miniflare emulates `simple` limiters; the limit is 3,000 per 10 s (wrangler.jsonc).
+    const key = `test:${crypto.randomUUID()}`;
+    let allowed = 0;
+    for (let i = 0; i < 3001; i++) {
+      if ((await env.KEY_RATE_LIMITER.limit({ key })).success) allowed++;
+    }
+    expect(allowed).toBe(3000);
+  });
+
+  it.each([
+    ["key", "KEY_RATE_LIMITER"],
+    ["bytes", "KEY_BYTES_LIMITER"],
+    ["ip", "IP_RATE_LIMITER"],
+  ] as const)(
+    "a %s limiter that throws lets the request through and is logged",
+    async (which, binding) => {
+      const streams = fakeStreams();
+      const logs = captureLogs();
+      vi.spyOn(env[binding], "limit").mockRejectedValue(new Error("limiter down"));
+      const res = await post("/batch/", json(posthogBatch(1)));
+      expect(res.status).toBe(200);
+      expect(streams.eventRows).toHaveLength(1);
+      expect(logs.requestLines()[0]).toMatchObject({ rate_limit_failed_open: [which] });
+    },
+  );
+});
+
+describe("byte limit per key", () => {
+  it("counts decompressed kilobytes, not wire bytes", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const limit = vi
+      .spyOn(env.KEY_BYTES_LIMITER, "limit")
+      .mockImplementation(async () => ({ success: true }));
+    const head = json(posthogBatch(1));
+    const body = `${head.slice(0, -1)},"pad":"${"x".repeat(1_234_567 - head.length - 9)}"}`;
+    expect(body.length).toBe(1_234_567);
+    const wire = await gzip(body);
+    expect(wire.byteLength).toBeLessThan(10_000);
+    const res = await post("/batch/", wire, { headers: { "content-encoding": "gzip" } });
+    expect(res.status).toBe(200);
+    expect(streams.eventRows).toHaveLength(1);
+    const [options] = limit.mock.calls[0] ?? [];
+    expect(options?.delta).toBe(1235);
+    expect(options?.key).toMatch(/^key:[0-9a-f]{32}$/);
+  });
+
+  it("rejects a key under its request limit once its bytes pass the limit: 429 byte_limited", async () => {
+    const streams = fakeStreams();
+    const logs = captureLogs();
+    await freshWindow();
+    // Small gzip bodies that inflate to ~4.99 MB each, from a key no other test uses.
+    const head = json({ ...posthogBatch(1), api_key: BYTE_LIMIT_KEY });
+    const size = 4_990_000;
+    const body = `${head.slice(0, -1)},"pad":"${"x".repeat(size - head.length - 9)}"}`;
+    const wire = await gzip(body);
+    const delta = Math.ceil(size / 1000);
+    // Allowed while the count is below 50,000 KB (wrangler.jsonc), so the call that crosses
+    // the limit is still allowed and the next one is not.
+    const expectedAllowed = Math.floor((50_000 - 1) / delta) + 1;
+
+    const statuses: number[] = [];
+    for (let i = 0; i <= expectedAllowed; i++) {
+      const res = await post("/batch/", wire, { headers: { "content-encoding": "gzip" } });
+      statuses.push(res.status);
+      if (res.status !== 200) {
+        await expectError(res, "byte_limited");
+        expect(res.headers.get("retry-after")).toBe("10");
+      }
+    }
+    expect(statuses).toEqual([...Array(expectedAllowed).fill(200), 429]);
+    expect(streams.eventRows).toHaveLength(expectedAllowed);
+    expect(logs.requestLines().at(-1)).toMatchObject({
+      status: 429,
+      outcome: "byte_limited",
+      detail: "bytes",
+      project_id: "proj_bytes",
+    });
+    // A request-rate rejection is told apart in the log.
+    expect(logs.requestLines().filter((l) => l.outcome === "rate_limited")).toEqual([]);
+  });
+});
+
+describe("configuration", () => {
+  it("missing or invalid INGEST_WRITE_KEYS: 503, secret content never logged", async () => {
+    fakeStreams();
+    const logs = captureLogs();
+    const original = env.INGEST_WRITE_KEYS;
+    try {
+      env.INGEST_WRITE_KEYS = undefined;
+      await expectError(await post("/batch/", json(posthogBatch(1))), "config_error");
+      env.INGEST_WRITE_KEYS = '{"leaky-secret-key": ';
+      await expectError(await post("/batch/", json(posthogBatch(1))), "config_error");
+    } finally {
+      env.INGEST_WRITE_KEYS = original;
+    }
+    expect(logs.text()).not.toContain("leaky-secret-key");
+    expect((await post("/batch/", json(posthogBatch(1)))).status).toBe(200);
+  });
+
+  it("an invalid limit var: 503", async () => {
+    fakeStreams();
+    captureLogs();
+    const original = env.MAX_BATCH_EVENTS;
+    try {
+      env.MAX_BATCH_EVENTS = "lots";
+      await expectError(await post("/batch/", json(posthogBatch(1))), "config_error");
+    } finally {
+      env.MAX_BATCH_EVENTS = original;
+    }
+  });
+});
+
+describe("geo", () => {
+  it("client SDK events take country from request.cf; server events do not", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const client = posthogBatch(1);
+    const props = client.batch[0]?.properties as Record<string, unknown>;
+    props.$lib = "posthog-react-native";
+    props.$lib_version = "4.87.3";
+    await post("/batch/", json(client), { cf: { country: "JP", region: "Tokyo", city: "Tokyo" } });
+    await post("/batch/", json(posthogBatch(1)), { cf: { country: "JP" } });
+    const [clientRow, serverRow] = streams.eventRows as Record<string, unknown>[];
+    expect(clientRow).toMatchObject({ country_code: "JP" });
+    expect(serverRow).not.toHaveProperty("country_code");
+  });
+});
+
+describe("routing", () => {
+  it("Segment settings aux route answers without a valid key", async () => {
+    const res = await SELF.fetch(`${ORIGIN}/v1/projects/anything/settings`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(SEGMENT_SETTINGS_RESPONSE);
+  });
+
+  it("PostHog aux routes answer fixed bodies", async () => {
+    const flags = await SELF.fetch(`${ORIGIN}/flags/?v=2`, { method: "POST", body: "{}" });
+    expect(flags.status).toBe(200);
+    expect(await flags.json()).toMatchObject({ flags: {} });
+    const config = await SELF.fetch(`${ORIGIN}/array/phc_x/config`);
+    expect(await config.json()).toMatchObject({ hasFeatureFlags: false });
+  });
+
+  it("unknown path or method: 404 without touching a binding", async () => {
+    const streams = fakeStreams();
+    const limit = vi.spyOn(env.IP_RATE_LIMITER, "limit");
+    await expectError(await SELF.fetch(`${ORIGIN}/v1/unknown`, { method: "POST" }), "not_found");
+    await expectError(await SELF.fetch(`${ORIGIN}/v1/batch`), "not_found");
+    expect(limit).not.toHaveBeenCalled();
+    expect(streams.events).toEqual([]);
+  });
+
+  it("/healthz still answers", async () => {
+    const res = await SELF.fetch(`${ORIGIN}/healthz`);
+    expect(await res.json()).toEqual({ ok: true, service: "hapsu-ingest" });
+  });
+});
+
+describe("request log line", () => {
+  it("one ingest.request line per request, with counts and no secrets", async () => {
+    fakeStreams();
+    const logs = captureLogs();
+    const body = segmentBatch(2);
+    const auth = basic(SEGMENT_KEY);
+    const res = await post("/v1/batch", await gzip(json(body)), {
+      headers: { authorization: auth, "content-encoding": "gzip" },
+    });
+    expect(res.status).toBe(200);
+    const lines = logs.requestLines();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({
+      msg: "ingest.request",
+      v: 1,
+      protocol: "segment",
+      route: "/v1/batch",
+      status: 200,
+      outcome: "ok",
+      project_id: "proj_segment_py",
+      encoding: "gzip",
+      body_bytes: json(body).length,
+      events_in: 2,
+      rejected: {},
+      discarded: {},
+    });
+    expect(lines[0]?.wire_bytes).toBeGreaterThan(0);
+    expect(typeof lines[0]?.duration_ms).toBe("number");
+    // The send layer's line is still there, once.
+    expect(
+      logs.calls.flat().filter((a) => (a as { msg?: string }).msg === "ingest.send"),
+    ).toHaveLength(1);
+    const text = logs.text();
+    for (const secret of [SEGMENT_KEY, auth, auth.slice(6), "Order Completed"]) {
+      expect(text).not.toContain(secret);
+    }
+  });
+});

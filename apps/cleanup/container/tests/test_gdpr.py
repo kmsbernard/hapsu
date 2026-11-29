@@ -453,6 +453,93 @@ def test_restore_failure_is_reported_and_abort_retries_it(tables, make_ctx, fake
     assert gdpr.abort(make_ctx(), out["batch_id"])["ok"] is True  # idempotent
 
 
+def store_files_containing(store: LocalStore, *values: str) -> dict[str, list[str]]:
+    """Every object under the job's prefix that contains any of `values`."""
+    hits: dict[str, list[str]] = {}
+    for path in store.root.rglob("*"):
+        if path.is_file():
+            text = path.read_bytes().decode("utf-8", "replace")
+            found = [v for v in values if v in text]
+            if found:
+                hits[str(path.relative_to(store.root))] = found
+    return hits
+
+
+IDENTIFIERS = (TARGET, SOLE, SHARED)
+
+
+def test_crash_between_index_and_state_write_leaves_no_state_and_heals(tables, make_ctx, store):
+    store.put(QUEUE_KEY, TARGET_QUEUE)
+
+    class DiesWritingState:
+        def __init__(self, inner):
+            self.inner = inner
+
+        def __getattr__(self, name):
+            return getattr(self.inner, name)
+
+        def put(self, key, data, **kw):
+            if key.endswith("/state.json"):
+                raise KeyboardInterrupt("container killed")
+            return self.inner.put(key, data, **kw)
+
+    ctx = make_ctx()
+    ctx.store = DiesWritingState(store)
+    with pytest.raises(KeyboardInterrupt):
+        gdpr.plan(ctx, now=NOW)
+
+    # the index points at a batch, no state object exists, and nothing left the queue
+    index = json.loads(store.get("index.json").data)
+    assert index["open_batch"] is not None
+    assert not list(store.root.glob("batches/*/state.json"))
+    assert [r.request_id for r in parse_queue(store.get(QUEUE_KEY).data)] == ["req-1"]
+    assert set(store_files_containing(store, *IDENTIFIERS)) == {QUEUE_KEY}
+
+    young = make_ctx()  # within the grace period it may be a plan still running: do not touch
+    with pytest.raises(gdpr.GdprError, match="being planned by another run"):
+        gdpr.plan(young, now=NOW)
+
+    healed = make_ctx()
+    healed.planning_grace_seconds = 0
+    planned = gdpr.plan(healed, now=NOW)
+    assert planned["status"] == "planned" and planned["batch_id"] != index["open_batch"]
+    index = json.loads(store.get("index.json").data)
+    assert [b["batch_id"] for b in index["batches"]] == [planned["batch_id"]]
+    assert parse_queue(store.get(QUEUE_KEY).data) == []
+
+
+def test_no_identifier_under_the_prefix_after_a_fully_processed_batch(tables, make_ctx, store):
+    store.put(QUEUE_KEY, TARGET_QUEUE)  # through the store queue, as in production
+
+    out = gdpr.run(make_ctx(), now=later(4))  # every partition closed: nothing deferred
+
+    assert out["ok"] is True and out["report"]["carry_over"] is False
+    assert store_files_containing(store, *IDENTIFIERS) == {}
+    assert parse_queue(store.get(QUEUE_KEY).data) == []
+
+
+def test_carry_over_keeps_identifiers_only_until_the_next_batch_and_only_once(tables, make_ctx, store):
+    events = tables["events"]
+    first = gdpr.run(make_ctx(), queue_file=TARGET_QUEUE, now=NOW)
+    assert first["report"]["carry_over"] is True
+    # retained while carry-over is pending, and only in the first batch's state
+    assert set(store_files_containing(store, *IDENTIFIERS)) == {f"batches/{first['batch_id']}/state.json"}
+
+    # the app keeps sending after the deletion: a row lands in a partition still open next time
+    reingest_day = later(3).date()
+    events.append(records(events, [{"__ingest_ts": at(reingest_day, 8), "project_id": "p1",
+                                    "event_id": "reingested", "distinct_id": TARGET}]))  # fmt: skip
+    second = gdpr.run(make_ctx(), now=later(4))
+
+    assert second["ok"] is True, second
+    assert second["report"]["carry_over"] is False  # a carried user is not carried twice
+    assert second["report"]["reingested_after_deletion"] == [
+        {"table": "events", "day": reingest_day.isoformat(), "matched_rows": 1}
+    ]
+    assert store_files_containing(store, *IDENTIFIERS) == {}
+    assert gdpr.run(make_ctx(), now=later(20))["status"] == "empty"
+
+
 def test_rewrite_refuses_without_pause(tables, make_ctx):
     ctx = make_ctx()
     planned = gdpr.plan(ctx, queue_file=TARGET_QUEUE, now=NOW)

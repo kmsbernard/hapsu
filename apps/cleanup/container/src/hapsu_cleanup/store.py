@@ -179,8 +179,9 @@ class R2Store:
             raise StoreError(f"R2 {method} {full_key}: {type(exc).__name__}") from None
 
     def get(self, key: str) -> StoredObject | None:
-        # Identity encoding: a compressed response may carry a weak ETag (W/"...") that
-        # If-Match would never match.
+        # Identity encoding: with Accept-Encoding: gzip R2 serves the body gzipped with a weak
+        # ETag W/"<md5>", which never matches If-Match (strong comparison). Uncompressed, the
+        # ETag is the strong "<md5>" (observed live 2026-11-29; R2 conditional-operations docs).
         resp = self._request("GET", key, extra={"accept-encoding": "identity"})
         if resp.status_code == 404:
             return None
@@ -208,9 +209,11 @@ class R2Store:
 
 
 def _etag(header: str) -> str:
+    """The strong ETag value without quotes. R2 compares If-Match strongly, so a weak ETag
+    (W/"...", sent when R2 gzips a response) can never be used for a conditional write."""
     value = header.strip()
     if value.startswith("W/"):
-        value = value[2:]
+        raise StoreError("R2 returned a weak ETag; reads for a conditional write must send Accept-Encoding: identity")
     return value.strip('"')
 
 

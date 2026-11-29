@@ -11,4 +11,30 @@ export interface Env {
   readonly BASIN_SQL_TOKEN?: string;
   /** Var. EXPLAIN scan-byte ceiling for agent queries, in bytes (decimal string). */
   readonly MAX_SCAN_BYTES?: string;
+  /**
+   * Secret. Bearer tokens MCP clients may send, separated by commas or whitespace. More than
+   * one lets a token be rotated without downtime: add the new one, move clients, remove the
+   * old one. Each must be at least 32 characters; shorter values are ignored. Unset or empty
+   * means no Bearer client can connect (the server fails closed).
+   */
+  readonly MCP_AUTH_TOKENS?: string;
+  /**
+   * Var. Application Audience (AUD) tag of the Cloudflare Access application in front of this
+   * Worker. Unset (the default) disables Access authentication. When set, a request Access
+   * authenticated for this audience (`ctx.access.aud`) is accepted without a Bearer token.
+   */
+  readonly ACCESS_AUD?: string;
+  /** Var. Iceberg namespace holding `events` and `identity_edges` (default `hapsu`). */
+  readonly HAPSU_NAMESPACE?: string;
+  /** Var. project_id the convenience tools filter on by default. Unset: every project. */
+  readonly DEFAULT_PROJECT_ID?: string;
+}
+
+type McpEnv = Env;
+
+declare global {
+  namespace Cloudflare {
+    // Types `env` from `cloudflare:test` and `cloudflare:workers`.
+    interface Env extends McpEnv {}
+  }
 }

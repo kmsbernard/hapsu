@@ -1,0 +1,36 @@
+{
+  "name": "hapsu",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Command-line tool for self-hosted Hapsu on Cloudflare",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "hapsu": "dist/hapsu.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "prepack": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "aws4fetch": "1.0.20",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@hapsu/core": "workspace:*",
+    "@hapsu/mcp": "workspace:*",
+    "@hapsu/schema": "workspace:*",
+    "@types/node": "^22.0.0",
+    "esbuild": "0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.0"
+  }
+}

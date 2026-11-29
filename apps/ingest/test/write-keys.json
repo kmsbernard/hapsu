@@ -1,0 +1,6 @@
+{
+  "FAKE_WRITE_KEY_python": "proj_segment_py",
+  "FAKE_WRITE_KEY_rn": "proj_segment_rn",
+  "phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00": "proj_posthog",
+  "FAKE_BYTE_LIMIT_KEY": "proj_bytes"
+}

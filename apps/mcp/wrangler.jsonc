@@ -5,10 +5,41 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
-  // EXPLAIN scan-byte ceiling for agent queries (10 GiB). See src/env.ts.
-  "vars": { "MAX_SCAN_BYTES": "10737418240" },
+  // Reachable at https://hapsu-mcp.<subdomain>.workers.dev/mcp, as in Cloudflare's remote MCP
+  // server guide. Every path except /healthz needs a credential (src/index.ts), so the URL
+  // exposes nothing without a token. Optional hardening:
+  //   - a Custom Domain: "routes": [{ "pattern": "mcp.example.com", "custom_domain": true }],
+  //     then "workers_dev": false;
+  //   - Cloudflare Access in front of the Worker, with ACCESS_AUD set (Bearer clients then
+  //     need Access service tokens, or reach it through an MCP server portal);
+  //   - a Cloudflare MCP server portal (Zero Trust) that adds OAuth for web connectors and
+  //     calls this server with a Bearer token.
+  // Preview URLs stay off: they would expose every uploaded version.
+  "workers_dev": true,
+  "preview_urls": false,
+  // Workers Caching (developers.cloudflare.com/workers/cache/configuration/) caches only the
+  // ToolResultCache entrypoint, which holds one tool result per call and is reached only
+  // through ctx.exports after authentication. The public default entrypoint (auth, MCP
+  // responses) is never cached. Cache keys include the Worker version, so a deploy starts cold.
+  "cache": { "enabled": true },
+  "exports": {
+    "default": { "type": "worker", "cache": { "enabled": false } },
+    "ToolResultCache": { "type": "worker", "cache": { "enabled": true } }
+  },
+  // MAX_SCAN_BYTES: EXPLAIN scan-byte ceiling for agent queries (10 GiB). See src/env.ts.
+  // HAPSU_NAMESPACE: Iceberg namespace of events and identity_edges.
+  // Optional vars (see src/env.ts): DEFAULT_PROJECT_ID, and ACCESS_AUD to accept Cloudflare
+  // Access-authenticated requests (off when unset).
+  "vars": { "MAX_SCAN_BYTES": "10737418240", "HAPSU_NAMESPACE": "hapsu" },
   // Secrets, set with `wrangler secret put <NAME>` (never written here):
   //   BASIN_ACCOUNT_ID, BASIN_BUCKET, BASIN_SQL_TOKEN
+  //   MCP_AUTH_TOKENS: Bearer tokens for MCP clients (comma-separated, 32+ characters each;
+  //   e.g. `openssl rand -hex 32`). Without it, and without ACCESS_AUD, every request gets 401.
   // Deployed as hapsu-<app>-staging with `wrangler deploy --env staging`.
-  "env": { "staging": { "vars": { "MAX_SCAN_BYTES": "10737418240" } } }
+  "env": {
+    "staging": {
+      "cache": { "enabled": true },
+      "vars": { "MAX_SCAN_BYTES": "10737418240", "HAPSU_NAMESPACE": "hapsu" }
+    }
+  }
 }

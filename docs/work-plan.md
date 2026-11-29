@@ -75,7 +75,7 @@ docs/                브리프, 작업 계획, Day 0 스모크 결과 (검증 �
 | I3 | 완료 | Segment 어댑터: `/v1/b`, `/v1/batch`, 설정 응답, Basic/본문 `writeKey`, 매핑표 행 단위 구현 | 6.2, 6.3 매핑표 | I1, I2 | 병렬(I4와) |
 | I4 | 완료 | PostHog 어댑터: `/batch/`, `/capture/`, 부가 호출 고정 응답, `$snapshot` 폐기, allowlist `$` 키 → `context` 이동, `offset`·`$ignore_sent_at` | 6.2, 6.3 매핑표 | I1, I2 | 병렬(I3와) |
 | I5 | 완료 | 전송 계층: 스트림 스키마 사전 검증, 5MB 청크 분할, 이벤트 단위 격리 카운터, `identity_edges` 전송 조건·폐기 필터·isolate LRU | 6.2 공통 3, 6.3 엣지 | F2 | 병렬 |
-| I6 | 대기 | HTTP 셸: 라우팅, gzip 스트리밍 해제와 해제 후 5MB 상한, Rate Limiting, 오류 응답 정책, `/healthz`, 클라이언트 한정 Geo, 본문 키 로그 제거 | 6.2 공통 1·2·5 | I3, I4, I5 | 쓰기 키 → `project_id` 매핑 저장 방식은 8절 미결 |
+| I6 | 완료 | HTTP 셸: 라우팅, gzip 스트리밍 해제와 해제 후 5MB 상한, Rate Limiting, 오류 응답 정책, `/healthz`, 클라이언트 한정 Geo, 본문 키 로그 제거 | 6.2 공통 1·2·5 | I3, I4, I5 | 쓰기 키 → `project_id` 매핑 저장 방식은 8절 미결 |
 | I7 | 대기 | Python SDK 라이브 계약 테스트(`segment-analytics-python`, `posthog` 7.x)와 픽스처 녹화 | 6.2 공통 6 | I6 | 병렬. 로컬 Worker 대상, 에이전트 단독 가능 |
 | I8 | 대기 | RN SDK 픽스처 녹화(2종 × 오류 코드별 재시도) | 6.2 공통 6, PoC 5 | I6 | **사람**: 실기기/에뮬레이터 필요. 에이전트는 녹화용 샘플 앱·수집 프록시·시나리오 체크리스트를 준비 |
 
@@ -86,8 +86,8 @@ docs/                브리프, 작업 계획, Day 0 스모크 결과 (검증 �
 | M1 | 완료 | `BasinSqlClient`: REST 호출, `EXPLAIN FORMAT JSON` 바이트 추출, `result.metrics` 반환, 30초 타임아웃 | 6.4, 6.5 | F1 | 병렬. 엔진 교체가 가능하도록 인터페이스 뒤에 둠(G1 폴백 대비) |
 | M2 | 완료 | SQL 정적 가드: `events` 쿼리의 `__ingest_ts` 범위 술어 필수, `user_id`/`anonymous_id` 단독 사용 경고, 읽기 전용 강제, `LIMIT` 기본 500·최대 10,000 | 6.4 | F1 | 병렬. 우회 사례(서브쿼리·CTE·별칭·주석) 적대적 테스트 포함 |
 | M3 | 완료 | `ToolRegistry` + 도구 6종, `get_schema` 본문(프루닝 불변식·중복 보정·병합 CTE·JSON getter 안내) | 6.5 | M1, M2, F2 | `get_schema`의 SQL 예시는 스테이징에서 실제 실행해 검증 |
-| M4 | 대기 | `McpHandler`: Streamable HTTP, Bearer 인증. OAuth/Access는 8절 미결 결정 후 | 6.5 | M3 | |
-| M5 | 대기 | Workers Cache API 메타데이터 캐시(도구별 5~15분) | 6.4 | M3 | 커스텀 도메인 필요(**사람**: 도메인 제공) |
+| M4 | 완료 | `McpHandler`: Streamable HTTP, Bearer 인증. OAuth/Access는 8절 미결 결정 후 | 6.5 | M3 | |
+| M5 | 완료 | Workers Cache API 메타데이터 캐시(도구별 5~15분) | 6.4 | M3 | 커스텀 도메인 필요(**사람**: 도메인 제공) |
 | M6 | 대기 | 골든 테스트: P1 합성 데이터에 대한 도구 6종 기대 출력 고정 | 6.5 | M3, P1 | |
 
 ### M1 — 정리 잡 트랙 (C)
@@ -97,7 +97,7 @@ docs/                브리프, 작업 계획, Day 0 스모크 결과 (검증 �
 | C1 | 완료 | PyIceberg 컨테이너 이미지 + TTL: 365일 초과 닫힌 파티션 메타데이터 드롭(`events`, `identity_edges`) | 6.4 | F5 | 병렬. Day 0 Check 7 코드 참고(커밋 `591908d`의 `day0-smoke/run_smoke.py`) |
 | C2 | 완료 | GDPR 배치: 삭제 술어(PostHog `user_id IS NULL` 행 포함), 공용 기기 충돌 익명 ID 처리, CoW 2단계 커밋, 고아 파일 정리, 컴팩션 OFF/ON | 6.4 | C1 | 실패 시에도 컴팩션이 다시 켜지는지가 핵심 검증 항목 |
 | C3 | 완료 | Cron → Workflows → Containers 오케스트레이션, 파티션 단위 스텝 재개 | 6.4 | C1 | 병렬(C2와) |
-| C4 | 대기 | R2 삭제 큐 파일 형식 + `queue-delete-user` | 6.6 | C2 | |
+| C4 | 완료 | R2 삭제 큐 파일 형식 + `queue-delete-user` | 6.6 | C2 | |
 
 ### PoC 트랙 (P) — 구현물을 검증 대상으로 사용
 
@@ -107,7 +107,7 @@ docs/                브리프, 작업 계획, Day 0 스모크 결과 (검증 �
 | P2 | 대기 | **PoC 1**: 1~3억 행 적재 후 5개 측정 실행, 리포트 | P1, F5 | 적재 수 시간 | 6개월치 `__ingest_ts` 분포가 필요하므로 Pipelines가 아닌 PyIceberg 직접 쓰기로 적재해야 함. Pipelines가 만든 테이블과 파티션 스펙·파일 크기가 같은지 먼저 확인 |
 | P3 | 대기 | **PoC 2**: 24시간 소크 + 장애 주입 + 배포 중 트래픽 | I5, I6 | **24시간 이상** | 어댑터 완성 전이라도 I5·I6 최소 경로가 되면 즉시 시작 |
 | P4 | 대기 | **PoC 3**: TTL + GDPR(`snap_changed=True`, 365일 유저, 공용 기기, 커밋 실패 주입) + 며칠 뒤 재검증 | C1, C2, P1 | **3일 이상** | 재검증·R2 객체 소멸 확인은 예약 실행으로 분리 |
-| P5 | 대기 | **PoC 4**: `cf init` → `teardown` 시간 측정, MCP 클라이언트 연결, 가드레일·캐시 검증 | D1, M4, M5 | — | **사람**: OAuth 클라이언트 연결 확인 |
+| P5 | 대기 | **PoC 4**: `cf init` → `teardown` 시간 측정, MCP 클라이언트 연결(Bearer), 가드레일·캐시 검증 | D1, M4, M5 | — | OAuth 클라이언트 연결은 v0 범위 밖(8절 1번). 캐시 히트는 `apps/mcp/scripts/staging-cache-check.mjs`로 배포 후 확인 |
 | P6 | 대기 | **PoC 5**: 실제 SDK 4종 트래픽, 재시도 동작, 승격 컬럼 채움률, 유출 키 공격 시뮬레이션, 비용 대조 | I7, I8 | **1주일**(청구 대조) | 결과로 6.8 비용표와 스트림 스키마를 갱신 |
 
 각 PoC는 Day 0와 같은 계약을 따릅니다: 한 번의 명령, 종료 시 정리 보장, `report.md` + 기계 판독 `report.json`(통과 기준별 실측값과 판정 코드).
@@ -126,7 +126,7 @@ Basin SQL 공식 문서(문제 해결 가이드, 제한 및 모범 사례)를 �
 | ID | 상태 | 작업 | 브리프 | 선행 |
 |---|---|---|---|---|
 | D1 | 대기 | `npx hapsu cf init` / `teardown`: F5를 CLI로 승격, Secrets 주입, 사전 권한 점검 | 6.6 | F5, I6, M4 |
-| D2 | 대기 | `hapsu tool call`(ToolRegistry 재사용) | 6.5 | M3 |
+| D2 | 완료 | `hapsu tool call`(ToolRegistry 재사용) | 6.5 | M3 |
 | D3 | 대기 | Terraform 템플릿 | 6.6 | G2 |
 | D4 | 대기 | 야간 스테이징 E2E(Basin 쿼리, `hapsu-cleanup`) | 6.6 | D1, C3 |
 | D5 | 대기 | 문서: SDK 4종 연동 가이드, IP·PII 정책, 비용·지출 상한 경고, 에이전트용 SQL 가이드, 일일 바이트 상한 공식 | 6.7 | G2 |
@@ -188,7 +188,7 @@ M3   D3·D4·D5 ─→ 릴리스 점검
 | M1 중 | PoC 1·2 비용 승인, MCP 캐시 검증용 커스텀 도메인 제공 |
 | M1 중 | RN 픽스처 녹화(I8): 에뮬레이터 또는 실기기에서 샘플 앱 실행 |
 | G1 | PoC 1~3 판정 승인, 탈락 시 폴백 분기 결정 |
-| M2 | OAuth 필요 MCP 클라이언트 연결 확인, `Analytics Read` 토큰 발급 |
+| M2 | `Analytics Read` 토큰 발급 |
 | G2 | 승격 컬럼 7종 최종 확정, 운영 스트림 스키마·오류 응답 정책 동결 승인 |
 | M3 | npm 패키지 배포, 릴리스 승인 |
 
@@ -198,10 +198,13 @@ M3   D3·D4·D5 ─→ 릴리스 점검
 
 | # | 사항 | 막는 작업 | 권장 |
 |---|---|---|---|
-| 1 | OAuth MCP를 v0에 포함할지 (브리프 8-6) | M4, P5 | Bearer + Cloudflare Access를 v0 기본으로 하고 `OAuthResourceServer`는 M2에서 여력이 있으면 추가. PoC 4 통과 기준에 OAuth가 들어 있으므로 제외하려면 기준도 함께 수정 |
-| 2 | 쓰기 키 → `project_id` 매핑 저장 위치 (브리프에 없음. KV·DO는 쓰지 않는다는 제약만 있음) | I6, D1 | Worker Secret에 JSON 매핑으로 저장하고 `cf init`이 키를 생성. 키 추가·폐기는 재배포 |
+| 1 | OAuth MCP를 v0에 포함할지 (브리프 8-6) | M4, P5 | **결정됨 (2026-11-29)**: v0는 Bearer 토큰만 지원. 웹 커넥터 등 OAuth가 필요한 클라이언트는 v1+에서 **Cloudflare MCP 서버 포털**을 앞단에 두어 대응(포털이 OAuth를 처리하고 `hapsu-mcp`는 상태 없이 유지). `apps/mcp/src/auth/`는 인증 방식을 목록으로 추가할 수 있게 구성돼 있고 Access JWT 검증(`ACCESS_AUD`, 기본 꺼짐)이 이미 들어 있음. PoC 4의 OAuth 항목은 v0 범위에서 제외 |
+| 2 | 쓰기 키 → `project_id` 매핑 저장 위치 (브리프에 없음. KV·DO는 쓰지 않는다는 제약만 있음) | I6, D1 | **결정됨 (2026-11-29)**: Worker Secret `INGEST_WRITE_KEYS`에 JSON 매핑으로 저장(I6 구현). 키 추가·폐기는 `wrangler secret put`. `cf init`이 키를 생성 |
 | 3 | 이벤트 단위 격리분의 행방 (브리프는 "격리"와 카운터만 명시, 저장 여부 없음) | I5, D6 | v0는 사유별 카운터와 표본 로그만 남기고 본문은 저장하지 않음 |
 | 4 | 정리 잡 Python 코드를 `apps/cleanup` 안에 둘지 별도 패키지로 둘지 | C1 | `apps/cleanup/container` 하위에 두고 PoC 3 하네스가 같은 코드를 호출 |
 | 5 | "PoC 4~5 통과 후 구현 착수"를 1절의 해석(동결·릴리스만 차단)으로 바꾸는 것 | 계획 전체 | 승인 시 브리프 6.8 결정 규칙 문구도 갱신 |
 | 6 | PoC 1 보강 항목(4절)을 브리프 6.8 통과 기준에 반영할지: `502`·타임아웃 탈락 사유, 구간 분할 실행 시 "조건부 통과" 판정 | P2, G1 | 반영. 조건부 통과를 인정하지 않으면 6개월 단일 쿼리 거부가 곧바로 DuckDB 폴백으로 이어짐 |
 | 7 | 정리 잡 컨테이너에 명령을 전달하는 방식 (**결정 보류**, 2026-11-29). 현재 구현은 대기 상태 컨테이너에 `exec`로 잡을 실행해 표준 출력의 리포트를 받음. Cloudflare 문서가 배치 작업용으로 안내하는 패턴은 컨테이너를 잡 자체로 시작하고 종료를 기다리는 방식(공개 베타)이며, 리포트를 받으려면 잡이 R2 객체로 써야 함 | 없음 (C3는 `exec`로 완료) | 실제 스테이징 배포에서 `exec` 동작과 긴 실행 중 Durable Object 유지 여부를 확인한 뒤 결정. 긴 GDPR 재작성에서 문제가 생기면 R2 리포트 방식으로 전환 |
+| 8 | 폐기되거나 모르는 쓰기 키에 대한 응답 코드. Segment RN SDK는 401을 포함한 모든 오류에 배치를 버리지 않고 매 flush마다 재전송함(SDK 소스 확인) | I8, P6 | **RN 실기기 녹화(I8) 후 결정**. 그때까지 401 유지. 대안은 폐기된 키에 200을 주고 조용히 버리는 것 |
+| 9 | 공용 기기 충돌 엣지의 처리 | — | **결정됨 (2026-11-29)**: 삭제 대상에게 가는 엣지를 지우지 않고 `to_id`를 `hapsu:erased:<난수>`로 바꾸는 묘비 방식(C2 구현). `get_schema`에 안내 포함 |
+| 10 | GDPR 워크플로의 실행 시각 | C3 후속 | **결정됨 (2026-11-29)**: TTL과 같은 주간 스케줄(일요일 18:37 UTC)에 이어서 실행. 워크플로 연결은 다음 묶음 |

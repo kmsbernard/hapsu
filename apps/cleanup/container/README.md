@@ -89,20 +89,36 @@ uses the same layout on disk):
 | `batches/<batch_id>/state.json` | the job | plan, resolved identifiers, unit progress |
 | `batches/<batch_id>/report.json` | the job | final report, no identifiers in clear |
 
-Every write to `queue.json` is a conditional PUT, so the job and `queue-delete-user` never
-overwrite each other: create with `If-None-Match: *`; update by reading the object and its
-ETag, appending, and writing with `If-Match: "<etag>"`; on HTTP 412 read again and retry.
-`queue-delete-user` should refuse a `request_id` already present.
+Every write to `queue.json` is a conditional PUT (R2's documented compare-and-swap,
+[conditional operations](https://developers.cloudflare.com/r2/api/s3/conditional-operations/);
+R2 is strongly consistent, so a read right after a write sees it), and the job and
+`queue-delete-user` never overwrite each other: create with `If-None-Match: *`; update by
+reading the object and its ETag, appending, and writing with `If-Match`; on HTTP 412
+(`PreconditionFailed`) read again and retry. `queue-delete-user` should refuse a
+`request_id` already present.
 
-Claiming (`plan`): read `queue.json`, drop request IDs already in `index.json`, write the
-new batch's `state.json`, then record the batch in `index.json` (conditional), then remove
-the claimed IDs from `queue.json` (conditional, re-read on 412, so requests appended in
-between stay). A crash at any point loses nothing: requests leave the queue only after
-`index.json` lists them, and a request listed in `index.json` is never claimed again. Only
-one batch is open at a time; `plan` returns the open batch until it is finalized. (A crash
-between writing `state.json` and `index.json` leaves an unreferenced `state.json`; the
-requests stay queued and the next `plan` makes a new batch.) `plan --queue-file PATH` reads
-a local file in the same format instead and does not modify it.
+**ETag rule (S3 API).** R2 compares `If-Match` strongly, and a weak ETag never matches.
+Read `queue.json` with `Accept-Encoding: identity` (and sign that header). The response
+then carries the strong ETag, the object's MD5 in hex inside double quotes, for example
+`ETag: "b94e40fe78191bc5eebfd647f7702012"`, which is also what the PUT response returns.
+Send that value back unchanged, quotes included: `If-Match: "b94e40fe78191bc5eebfd647f7702012"`.
+If the read sends `Accept-Encoding: gzip`, which is the default in Python `requests` and in
+Node `fetch`, R2 returns the body gzip-encoded and both GET and HEAD carry a weak
+`ETag: W/"<md5>"`. Sending that value, or a mangled `"W/"<md5>"`, always fails with 412.
+Observed live on 2026-11-29 (GET and HEAD, 218-byte and 8 KB objects). The weak form under
+compression is not in the R2 docs. This job refuses a weak ETag instead of converting it.
+
+Claiming (`plan`): read `queue.json`, drop request IDs already in `index.json`, record the
+new batch in `index.json` (conditional), then write its `state.json` (create-only), then
+remove the claimed IDs from `queue.json` (conditional, re-read on 412, so requests
+appended in between stay). A `state.json` therefore never exists without `index.json`
+referencing it. A crash between the index and the state write leaves an index entry with no
+state and the requests still queued; the next `plan` drops that entry (once it is older
+than 15 minutes, so a plan still running is not disturbed; younger, `plan` refuses) and
+claims the requests again. Requests leave the queue only after their batch's state exists,
+and a request listed in `index.json` is never claimed again. Only one batch is open at a
+time; `plan` returns the open batch until it is finalized. `plan --queue-file PATH` reads a
+local file in the same format instead and does not modify it.
 
 The R2 store uses the S3 API (`https://<account>.r2.cloudflarestorage.com`, SigV4). Its
 credentials are `HAPSU_R2_ACCESS_KEY_ID` / `HAPSU_R2_SECRET_ACCESS_KEY`, or, by default,
@@ -170,10 +186,11 @@ owner and keeps the rows too.
 least 48 hours before `plan` (plan at 2026-11-29 10:00 UTC: up to 2026-11-26). Matching
 rows in newer partitions are listed in the report as `deferred` (table, day, rows), found
 by scanning those partitions at `finalize`. The batch is then marked `carry_over` in
-`index.json`, keeps its resolved identifiers, and its users are planned again (with the
-stored resolution, re-checked against current edges) by the first `plan` after one of
-those partitions has closed, also when the queue is empty. Rows ingested after the request
-are the app's responsibility (brief: 삭제 후 재수집 방지).
+`index.json`, keeps the resolved identifiers of those users only, and they are planned
+again (with the stored resolution, re-checked against current edges) by the first `plan`
+after one of those partitions has closed, also when the queue is empty. That happens once
+per user; see "Identifiers at rest". Rows ingested after the request are the app's
+responsibility (brief: 삭제 후 재수집 방지).
 
 **Two-phase copy-on-write.** `rewrite` reads every live file of the partition, and for each
 file with a match writes one replacement Parquet file under
@@ -213,14 +230,33 @@ Without a maintenance API (`HAPSU_CATALOG_TYPE=sql`) `pause` refuses.
 commit (`snapshot_id`, `commit_ms`, `attempts`, `snap_changed` = the table head moved
 between phase 1 and phase 2); per request the counts of anonymous IDs deleted, the
 conflict tombstones, and linked user IDs skipped by the cycle defence; `deferred`,
-`carry_over`, `compaction` before/after, `duration_ms` (sum of unit times), and
+`carry_over`, `reingested_after_deletion`, `compaction` before/after, `duration_ms` (sum of unit times), and
 `peak_memory_mb` (largest process peak of any unit).
 
 Output never contains user or anonymous IDs: requests appear by `request_id`, conflicts by
 their tombstone (an operator can find the anonymous ID in `identity_edges` by it), and the
 CLI additionally replaces every identifier of the batch (6 characters or longer) with
-`<id>` as a safety net. `state.json` holds identifiers in clear while the batch is open or
-carried over (needed to resume); `finalize` then keeps only request IDs and counts.
+`<id>` as a safety net.
+
+**Identifiers at rest under the job's prefix.** The deleted user's ID, and the anonymous IDs
+resolved for them, exist only in these places and only for this long:
+
+| Where | Until |
+|---|---|
+| `queue.json` | the request is claimed (`plan`, after the batch's `state.json` exists; `finalize` removes any claimed request still there) |
+| `batches/<id>/state.json` of an open batch | `finalize` of that batch. An aborted or failed batch stays open and keeps them until a later run finalizes it. |
+| `batches/<id>/state.json` of a batch with carry-over | the first `plan` after one of its deferred partitions has closed, which is the next weekly run (a deferred partition is at most 2 days newer than the 48-hour line). That plan copies them into the new batch and scrubs the old state; the new batch scrubs at its own `finalize`. Only users with rows in open partitions are kept. |
+
+A carried user is never carried a second time: rows of theirs found in open partitions by
+the carry batch arrived after the deletion. They are reported as `reingested_after_deletion`
+(stopping them is the app's job, brief "삭제 후 재수집 방지"), and the identifiers are scrubbed
+anyway. So a user's identifiers leave the prefix at the latest at the `finalize` of the
+second weekly run after the request. `report.json`, `index.json` and the unit records never
+hold identifiers. Scrubbing overwrites `state.json`, keeping request IDs, counts and
+tombstones (this assumes the bucket keeps no earlier copies of an overwritten object; I
+did not re-check R2 versioning or lock rules for this). The job does not
+touch the Iceberg tables' own old files and snapshots, which keep the deleted rows until
+snapshot expiration (`1d`, brief 6.4).
 
 ## Environment
 
