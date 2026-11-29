@@ -13,6 +13,8 @@ from gdpr_support import (
     EVENT_CASES,
     NAMESPACE,
     NOW,
+    OLD,
+    OLD2,
     OPEN,
     OTHER,
     SHARED,
@@ -528,3 +530,410 @@ def test_closed_partition_rule():
 
 def test_event_rows_helper_matches_cases(tables):
     assert len(event_rows(tables["events"])) == len(EVENT_CASES)
+
+
+# ---------------------------------------------------------------- cleanup scaling, S3 markers, overhead fixes
+
+
+def _seed_many_closed_days(catalog, count: int) -> dict[str, object]:
+    """Create events + identity_edges with `count` closed days (one append/manifest per day),
+    half matching TARGET and half skipped (only OTHER)."""
+    from datetime import date, timedelta
+    from support import create_table
+
+    events = create_table(catalog, NAMESPACE, "events")
+    edges = create_table(catalog, NAMESPACE, "identity_edges")
+    base = date(2026, 9, 1)
+    for i in range(count):
+        day = base + timedelta(days=i)
+        rows = [{"__ingest_ts": at(day, 10), "project_id": "p1", "event_id": f"keep-{i}", "distinct_id": OTHER}]
+        if i % 2 == 0:
+            rows.append({"__ingest_ts": at(day, 11), "project_id": "p1", "event_id": f"del-{i}", "distinct_id": TARGET, "user_id": TARGET})
+        events.append(records(events, rows))
+    edges.append(records(edges, [{"__ingest_ts": at(base, 1), "received_at": at(base, 1), "occurred_at": at(base, 1),
+                                  "project_id": "p1", "from_id": SOLE, "to_id": TARGET, "edge_type": "identify", "event_id": "e0"}]))
+    return {"events": events, "identity_edges": edges}
+
+
+def _count_commit_reads(tmp_path: Path, day_count: int) -> tuple[int, int, int]:
+    """Run plan/pause/rewrite + inject stray earlier-gen intended_paths on every partition,
+    then measure (load_table_calls, live_files_by_day_calls, manifest_fetches) during commit."""
+    from gdpr_support import OWNER, FakeClock, FakeMaintenance
+    from pyiceberg.catalog.sql import SqlCatalog
+    from pyiceberg.manifest import ManifestFile
+    from hapsu_cleanup.catalog import connect
+    from hapsu_cleanup.config import CatalogConfig, Settings
+
+    warehouse = tmp_path / f"wh-{day_count}"
+    warehouse.mkdir()
+    uri = f"sqlite:///{tmp_path / f'cat-{day_count}.db'}"
+    wh_uri = f"file://{warehouse}"
+    cat = SqlCatalog("hapsu", uri=uri, warehouse=wh_uri)
+    cat.create_namespace(NAMESPACE)
+    seeded = _seed_many_closed_days(cat, day_count)
+    store = LocalStore(tmp_path / f"store-{day_count}", clock=FakeClock())
+    cfg = CatalogConfig("sql", uri, wh_uri)
+    settings = Settings(catalog=cfg, namespace=NAMESPACE, commit_retry_backoff_seconds=0.0)
+    ctx = gdpr.GdprContext(
+        catalog=connect(cfg),
+        settings=settings,
+        store=store,
+        maintenance=FakeMaintenance(),
+        compaction_wait_seconds=5,
+        compaction_poll_seconds=0,
+        sleep=lambda _s: None,
+        owner=OWNER,
+    )
+    batch_id = run_units(ctx)
+
+    # Give EVERY unit (both prepared and skipped) a stray earlier-generation intended path
+    # and write an actual orphan file for half of them so post-commit cleanup must run.
+    batch = gdpr.load_batch(ctx, batch_id)
+    strays: list[Path] = []
+    tbl_loc = seeded["events"].location().removeprefix("file://").rstrip("/")
+    for idx, u in enumerate(batch.units_of("events")):
+        stray_path = f"{tbl_loc}/data/hapsu-gdpr-{batch_id}/{u['day']}/g0-00000.parquet"
+        u["intended_paths"] = sorted(set(u.get("intended_paths", [])) | {f"file://{stray_path}"})
+        if idx % 2 == 0:
+            p = Path(stray_path)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"orphan-from-earlier-gen")
+            strays.append(p)
+    gdpr.save_batch(ctx, batch)
+
+    counts = {"load_table": 0, "live_files_by_day": 0, "manifest_fetches": 0}
+    orig_load = ctx.catalog.load_table
+    orig_live = gdpr.live_files_by_day
+    orig_fetch = ManifestFile.fetch_manifest_entry
+
+    def counted_load(*a, **kw):
+        counts["load_table"] += 1
+        return orig_load(*a, **kw)
+
+    def counted_live(*a, **kw):
+        counts["live_files_by_day"] += 1
+        return orig_live(*a, **kw)
+
+    def counted_fetch(self, *a, **kw):
+        counts["manifest_fetches"] += 1
+        return orig_fetch(self, *a, **kw)
+
+    ctx.catalog.load_table = counted_load  # type: ignore[method-assign]
+    gdpr.live_files_by_day = counted_live  # type: ignore[assignment]
+    ManifestFile.fetch_manifest_entry = counted_fetch  # type: ignore[method-assign]
+    try:
+        out = gdpr.commit(ctx, batch_id, "events")
+    finally:
+        gdpr.live_files_by_day = orig_live  # type: ignore[assignment]
+        ManifestFile.fetch_manifest_entry = orig_fetch  # type: ignore[method-assign]
+
+    assert out["status"] == "committed"
+    # All stray orphan files were deleted; all committed replacements remain live and present.
+    assert all(not p.exists() for p in strays)
+    live = live_file_paths(seeded["events"])
+    assert all(Path(p.removeprefix("file://")).exists() for p in live)
+    assert not any(ev.startswith("del-") for ev in event_ids(seeded["events"]))
+    return counts["load_table"], counts["live_files_by_day"], counts["manifest_fetches"]
+
+
+def test_commit_cleanup_reads_table_and_manifests_once_regardless_of_partition_count(tmp_path):
+    """Issue 1: post-commit cleanup must not reload the table or re-read manifests per partition."""
+    loads_small, live_small, fetches_small = _count_commit_reads(tmp_path, day_count=2)
+    loads_many, live_many, fetches_many = _count_commit_reads(tmp_path, day_count=10)
+
+    # Constant O(1) independent of partition count:
+    # 1 initial load (reused by attempt 1) + 1 internal SqlCatalog.commit_table load + 1 batched cleanup refresh.
+    assert loads_small == loads_many == 3
+    assert live_small == live_many == 2
+    # Each day adds 1 manifest; previously fetches grew quadratically (O(days * manifests)).
+    # With O(1) passes, fetches scale only linearly with manifest count (not with days * manifests).
+    assert fetches_many < fetches_small * 6
+
+
+def test_abort_discard_reads_table_and_manifests_once_regardless_of_partition_count(tmp_path):
+    """Issue 1: _discard_uncommitted in abort also batches cleanup to O(1) table/manifest reads."""
+    from gdpr_support import OWNER, FakeClock, FakeMaintenance
+    from pyiceberg.catalog.sql import SqlCatalog
+    from hapsu_cleanup.catalog import connect
+    from hapsu_cleanup.config import CatalogConfig, Settings
+
+    def measure_abort(day_count: int) -> tuple[int, int]:
+        warehouse = tmp_path / f"abort-wh-{day_count}"
+        warehouse.mkdir()
+        uri = f"sqlite:///{tmp_path / f'abort-cat-{day_count}.db'}"
+        wh_uri = f"file://{warehouse}"
+        cat = SqlCatalog("hapsu", uri=uri, warehouse=wh_uri)
+        cat.create_namespace(NAMESPACE)
+        _seed_many_closed_days(cat, day_count)
+        store = LocalStore(tmp_path / f"abort-store-{day_count}", clock=FakeClock())
+        fake = FakeMaintenance()
+        cfg = CatalogConfig("sql", uri, wh_uri)
+        settings = Settings(catalog=cfg, namespace=NAMESPACE, commit_retry_backoff_seconds=0.0)
+        ctx = gdpr.GdprContext(
+            catalog=connect(cfg),
+            settings=settings,
+            store=store,
+            maintenance=fake,
+            compaction_wait_seconds=5,
+            compaction_poll_seconds=0,
+            sleep=lambda _s: None,
+            owner=OWNER,
+        )
+        batch_id = run_units(ctx)
+        counts = {"load_table": 0, "live_files_by_day": 0}
+        orig_load = ctx.catalog.load_table
+        orig_live = gdpr.live_files_by_day
+
+        def counted_load(*a, **kw):
+            counts["load_table"] += 1
+            return orig_load(*a, **kw)
+
+        def counted_live(*a, **kw):
+            counts["live_files_by_day"] += 1
+            return orig_live(*a, **kw)
+
+        ctx.catalog.load_table = counted_load  # type: ignore[method-assign]
+        gdpr.live_files_by_day = counted_live  # type: ignore[assignment]
+        try:
+            out = gdpr.abort(ctx, batch_id)
+        finally:
+            gdpr.live_files_by_day = orig_live  # type: ignore[assignment]
+        assert out["ok"] is True
+        assert fake.state_of("events") == fake.state_of("identity_edges") == "enabled"
+        assert {str(p) for p in warehouse.rglob("*") if p.is_file() and "/hapsu-gdpr-" in str(p)} == set()
+        return counts["load_table"], counts["live_files_by_day"]
+
+    loads_2, live_2 = measure_abort(2)
+    loads_10, live_10 = measure_abort(10)
+    assert loads_2 == loads_10
+    assert live_2 == live_10
+
+
+def test_stale_prepare_cleanup_batches_across_multiple_stale_units(tmp_path):
+    """Issue 1: StalePrepare deletes all stale units' files with one table refresh, not per unit."""
+    from datetime import date, timedelta
+    from gdpr_support import OWNER, FakeClock, FakeMaintenance
+    from pyiceberg.catalog.sql import SqlCatalog
+    from hapsu_cleanup.catalog import connect
+    from hapsu_cleanup.config import CatalogConfig, Settings
+
+    warehouse = tmp_path / "stale-wh"
+    warehouse.mkdir()
+    uri = f"sqlite:///{tmp_path / 'stale-cat.db'}"
+    wh_uri = f"file://{warehouse}"
+    cat = SqlCatalog("hapsu", uri=uri, warehouse=wh_uri)
+    cat.create_namespace(NAMESPACE)
+    seeded = _seed_many_closed_days(cat, 6)  # days 0, 2, 4 match TARGET -> 3 prepared units
+    store = LocalStore(tmp_path / "stale-store", clock=FakeClock())
+    cfg = CatalogConfig("sql", uri, wh_uri)
+    settings = Settings(catalog=cfg, namespace=NAMESPACE, commit_retry_backoff_seconds=0.0)
+    ctx = gdpr.GdprContext(
+        catalog=connect(cfg),
+        settings=settings,
+        store=store,
+        maintenance=FakeMaintenance(),
+        compaction_wait_seconds=5,
+        compaction_poll_seconds=0,
+        sleep=lambda _s: None,
+        owner=OWNER,
+    )
+    batch_id = run_units(ctx)
+
+    # Make all 3 prepared partitions stale before commit.
+    base = date(2026, 9, 1)
+    ev = seeded["events"]
+    for i in (0, 2, 4):
+        ev.append(records(ev, [{"__ingest_ts": at(base + timedelta(days=i), 22), "project_id": "p1",
+                                "event_id": f"late-{i}", "distinct_id": OTHER}]))
+
+    delete_calls = {"n": 0}
+    orig_delete = gdpr._delete_paths
+
+    def counted_delete(*a, **kw):
+        delete_calls["n"] += 1
+        return orig_delete(*a, **kw)
+
+    gdpr._delete_paths = counted_delete  # type: ignore[assignment]
+    try:
+        with pytest.raises(gdpr.StalePrepare) as exc:
+            gdpr.commit(ctx, batch_id, "events")
+    finally:
+        gdpr._delete_paths = orig_delete  # type: ignore[assignment]
+
+    assert len(exc.value.units) == 3
+    assert delete_calls["n"] == 1
+    assert {str(p) for p in warehouse.rglob("*") if p.is_file() and "/events/" in str(p) and "/hapsu-gdpr-" in str(p)} == set()
+
+
+def test_post_commit_cleanup_safety_refuses_live_files_and_restores_compaction_on_error(tables, make_ctx, fake, catalog_env, monkeypatch):
+    """Issue 1 safety: _delete_paths never deletes live files; failure in post-commit cleanup still restores compaction."""
+    ctx = make_ctx()
+    batch_id = run_units(ctx)
+    gdpr.commit(ctx, batch_id, "events")
+
+    # Attempting to delete a live file from events must be refused outright without deleting anything.
+    live_before = live_file_paths(tables["events"])
+    one_live = next(p for p in live_before if "/hapsu-gdpr-" in p)
+    with gdpr._leased(ctx, "continue", batch_id):
+        with pytest.raises(gdpr.GdprError, match="refusing to delete"):
+            gdpr._delete_paths(ctx, tables["events"], [one_live])
+    assert Path(one_live.removeprefix("file://")).exists()
+
+    # If post-commit cleanup fails inside gdpr.run, compaction is still restored to enabled.
+    gdpr.abort(ctx, batch_id)
+    assert fake.state_of("events") == fake.state_of("identity_edges") == "enabled"
+
+    orig_delete = gdpr._delete_paths
+    calls = {"commit_cleanup": False}
+
+    def fail_on_cleanup(c, tbl, paths):
+        if tbl is not None and paths and c.store.get(f"batches/{batch_id}/state.json") is not None:
+            st = gdpr.load_batch(c, batch_id).state
+            if "identity_edges" in st.get("commits", {}):
+                calls["commit_cleanup"] = True
+                raise RuntimeError("injected post-commit cleanup failure")
+        return orig_delete(c, tbl, paths)
+
+    # Plant an unreferenced path on identity_edges so post-commit cleanup actually invokes _delete_paths.
+    batch = gdpr.load_batch(ctx, batch_id)
+    ed_unit = batch.units_of("identity_edges")[0]
+    ed_unit["intended_paths"] = [f"{tables['identity_edges'].location().rstrip('/')}/data/hapsu-gdpr-{batch_id}/{ed_unit['day']}/g0-00000.parquet"]
+    gdpr.save_batch(ctx, batch)
+
+    monkeypatch.setattr(gdpr, "_delete_paths", fail_on_cleanup)
+    out = gdpr.run(make_ctx(), now=NOW)
+    assert calls["commit_cleanup"] is True
+    assert out["ok"] is False
+    assert fake.state_of("events") == fake.state_of("identity_edges") == "enabled"
+    assert all(Path(p.removeprefix("file://")).exists() for p in live_file_paths(tables["events"]))
+
+
+def test_delete_paths_on_s3_leaves_no_directory_markers_and_keeps_live_siblings(make_ctx, monkeypatch):
+    """Issue 2: deleting S3 replacement files via _delete_paths leaves no 0-byte directory markers,
+    preserves live sibling files in the same day prefix, and refuses to delete live files."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from types import SimpleNamespace
+    from pyiceberg.io.pyarrow import PyArrowFileIO
+
+    objects: dict[str, bytes] = {}
+    requests_log: list[tuple[str, str, str | None]] = []
+
+    class MockS3(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_HEAD(self):
+            requests_log.append(("HEAD", self.path, self.headers.get("x-amz-security-token")))
+            if self.path in objects:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(objects[self.path])))
+                self.end_headers()
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def do_PUT(self):
+            n = int(self.headers.get("Content-Length", 0))
+            data = self.rfile.read(n) if n else b""
+            requests_log.append(("PUT", self.path, self.headers.get("x-amz-security-token")))
+            objects[self.path] = data
+            self.send_response(200)
+            self.send_header("ETag", '"e1"')
+            self.end_headers()
+
+        def do_DELETE(self):
+            requests_log.append(("DELETE", self.path, self.headers.get("x-amz-security-token")))
+            objects.pop(self.path, None)
+            self.send_response(204)
+            self.end_headers()
+
+    srv = HTTPServer(("127.0.0.1", 0), MockS3)
+    port = srv.server_address[1]
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        io = PyArrowFileIO(
+            properties={
+                "s3.endpoint": f"http://127.0.0.1:{port}",
+                "s3.access-key-id": "vended-ak",
+                "s3.secret-access-key": "vended-sk",
+                "s3.session-token": "vended-tok",
+                "s3.region": "auto",
+            }
+        )
+        prefix = "/bucket/table/data/hapsu-gdpr-batch1/2026-10-10"
+        orphan_uri = f"s3:/{prefix}/g1-00000.parquet"
+        missing_uri = f"s3:/{prefix}/g1-00001.parquet"
+        sibling_uri = f"s3:/{prefix}/g2-00000.parquet"
+        objects[f"{prefix}/g1-00000.parquet"] = b"orphan-parquet"
+        objects[f"{prefix}/g2-00000.parquet"] = b"live-parquet"
+
+        fake_table = SimpleNamespace(io=io, refresh=lambda: fake_table)
+        monkeypatch.setattr(gdpr, "_live_paths", lambda _t: {sibling_uri})
+
+        ctx = make_ctx()
+        with gdpr._leased(ctx, "start"):
+            removed = gdpr._delete_paths(ctx, fake_table, [orphan_uri, missing_uri])
+            assert removed == [orphan_uri]
+            # Zero PUTs (no 0-byte directory marker created), only orphan removed, live sibling intact.
+            assert [m for m, _p, _t in requests_log if m == "PUT"] == []
+            assert list(objects.keys()) == [f"{prefix}/g2-00000.parquet"]
+            assert all(tok == "vended-tok" for _m, _p, tok in requests_log)
+            # Missing path skipped without sending DELETE.
+            assert [p for m, p, _t in requests_log if m == "DELETE"] == [f"{prefix}/g1-00000.parquet"]
+
+            # Live file must be refused without issuing any DELETE.
+            requests_log.clear()
+            with pytest.raises(gdpr.GdprError, match="refusing to delete"):
+                gdpr._delete_paths(ctx, fake_table, [sibling_uri])
+            assert [m for m, _p, _t in requests_log if m == "DELETE"] == []
+            assert f"{prefix}/g2-00000.parquet" in objects
+    finally:
+        srv.shutdown()
+
+
+def test_rewrite_reads_manifests_once_and_prunes_unwritten_current_gen_paths(tables, make_ctx, monkeypatch):
+    """Issue 3: rewrite reads manifests once (not twice via _committed_elsewhere + live_files_by_day)
+    and prunes its own generation's unwritten paths on clean completion while preserving earlier gens."""
+    ctx = make_ctx()
+    events = tables["events"]
+    extra_day = OPEN.replace(month=10, day=15)  # between OLD (10-01) and OLD2 (11-26), no TARGET rows
+    events.append(records(events, [{"__ingest_ts": at(extra_day, 10), "project_id": "p1", "distinct_id": OTHER}]))
+
+    planned = gdpr.plan(ctx, queue_file=TARGET_QUEUE, now=NOW)
+    batch_id = planned["batch_id"]
+    gdpr.pause(ctx, batch_id)
+    # Run the first matching unit first so `intended_paths` is already populated on the table
+    # (previously this forced _committed_elsewhere to run an extra live_files_by_day scan on every later unit).
+    first_unit = f"events/{OLD.isoformat()}"
+    assert gdpr.rewrite(ctx, batch_id, first_unit)["status"] == "prepared"
+
+    # Also plant an earlier-generation path on the skipped unit to verify it is preserved.
+    skipped_unit = f"events/{extra_day.isoformat()}"
+    batch = gdpr.load_batch(ctx, batch_id)
+    earlier_gen = f"{events.location().rstrip('/')}/data/hapsu-gdpr-{batch_id}/{extra_day.isoformat()}/g0-00000.parquet"
+    batch.state["units"][skipped_unit]["intended_paths"] = [earlier_gen]
+    gdpr.save_batch(ctx, batch)
+
+    calls = {"live_files_by_day": 0}
+    orig_live = gdpr.live_files_by_day
+
+    def counted_live(table):
+        calls["live_files_by_day"] += 1
+        return orig_live(table)
+
+    monkeypatch.setattr(gdpr, "live_files_by_day", counted_live)
+    out = gdpr.rewrite(ctx, batch_id, skipped_unit)
+
+    assert out["status"] == "skipped"
+    assert calls["live_files_by_day"] == 2  # 1 in rewrite + 1 inside _delete_paths for the planted earlier_gen path
+    unit_state = gdpr.load_batch(ctx, batch_id).state["units"][skipped_unit]
+    # Unwritten path of the current generation was pruned; earlier_gen remains tracked for late writes.
+    assert unit_state["intended_paths"] == [earlier_gen]
+
+    # On a clean unit with no prior intended_paths, live_files_by_day runs exactly ONCE.
+    other_unit = f"events/{OLD2.isoformat()}"
+    calls["live_files_by_day"] = 0
+    assert gdpr.rewrite(ctx, batch_id, other_unit)["status"] == "prepared"
+    assert calls["live_files_by_day"] == 1

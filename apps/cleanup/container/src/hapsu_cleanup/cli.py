@@ -160,13 +160,13 @@ def _parse_instant(value: str) -> datetime:
     return parsed.astimezone(UTC)
 
 
-def build_store(cfg: GdprConfig) -> ObjectStore:
+def build_store(cfg: GdprConfig, *, r2_creds: tuple[str, str] | None = None) -> ObjectStore:
     if cfg.store.startswith("file://"):
         return LocalStore(Path(cfg.store.removeprefix("file://")))
     bucket, _, prefix = cfg.store.removeprefix("r2://").partition("/")
     if prefix and not prefix.endswith("/"):
         prefix += "/"
-    key_id, secret = cfg.r2_access_key_id, cfg.r2_secret_access_key
+    key_id, secret = r2_creds if r2_creds is not None else (cfg.r2_access_key_id, cfg.r2_secret_access_key)
     if not key_id:
         key_id, secret = r2_credentials_from_token(cfg.api_token, cfg.account_id)
     return R2Store(cfg.account_id, bucket, key_id, secret, prefix=prefix)
@@ -185,10 +185,12 @@ def _identifier_redactions(ctx: gdpr.GdprContext, batch_id: str | None) -> dict[
     Short values (under 6 characters) are skipped; they would mangle unrelated text."""
     if not batch_id:
         return {}
-    try:
-        targets = gdpr.load_batch(ctx, batch_id).targets()
-    except Exception:
-        return {}
+    targets = ctx.cached_targets(batch_id)
+    if targets is None:
+        try:
+            targets = gdpr.load_batch(ctx, batch_id).targets()
+        except Exception:
+            return {}
     out: dict[str, str] = {}
     for t in targets:
         for value in (t.user_id, *t.anonymous_ids, *t.conflicts):
@@ -253,10 +255,12 @@ def run_gdpr(
 
     ctx: gdpr.GdprContext | None = None
     try:
+        store = build_store(cfg)
+        r2_creds = (store.access_key_id, store.secret_access_key) if isinstance(store, R2Store) else None
         ctx = gdpr.GdprContext(
             catalog=connect(settings.catalog),
             settings=settings,
-            store=build_store(cfg),
+            store=store,
             maintenance=maintenance if maintenance is not None else build_maintenance(cfg),
             compaction_wait_seconds=cfg.compaction_wait_seconds,
             compaction_poll_seconds=cfg.compaction_poll_seconds,
@@ -266,7 +270,8 @@ def run_gdpr(
         if getattr(args, "owner", None):
             ctx.owner = args.owner
         if args.action not in READ_ONLY_ACTIONS and not getattr(args, "dry_run", False):
-            ctx.lease_store = build_store(cfg)  # the heartbeat thread gets its own HTTP session
+            # Separate HTTP session for the heartbeat thread, reusing the credentials already derived.
+            ctx.lease_store = build_store(cfg, r2_creds=r2_creds)
         payload = _gdpr_action(ctx, args)
     except Exception as exc:
         payload = {**base, "ok": False, "error": error_text(exc), **_error_fields(exc)}

@@ -40,10 +40,12 @@ import signal
 import sys
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from urllib.parse import urlparse
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -65,8 +67,22 @@ from pyiceberg.expressions import (
     LessThan,
     Or,
 )
+from pyiceberg.io import (
+    AWS_ACCESS_KEY_ID,
+    AWS_REGION,
+    AWS_SECRET_ACCESS_KEY,
+    AWS_SESSION_TOKEN,
+    S3_ACCESS_KEY_ID,
+    S3_ENDPOINT,
+    S3_FORCE_VIRTUAL_ADDRESSING,
+    S3_PROXY_URI,
+    S3_REGION,
+    S3_SECRET_ACCESS_KEY,
+    S3_SESSION_TOKEN,
+    FileIO,
+)
 from pyiceberg.io.pyarrow import ArrowScan, parquet_file_to_data_file, schema_to_pyarrow
-from pyiceberg.manifest import DataFile, ManifestContent
+from pyiceberg.manifest import DataFile, ManifestContent, ManifestEntry, ManifestFile
 from pyiceberg.table import FileScanTask, Table
 from pyiceberg.table.snapshots import Snapshot, ancestors_of
 from pyiceberg.transforms import DayTransform
@@ -105,7 +121,7 @@ from hapsu_cleanup.maintenance import (
 )
 from hapsu_cleanup.report import error_text, utc_now_iso
 from hapsu_cleanup.retry import CommitRetriesExhausted, with_commit_retries
-from hapsu_cleanup.store import ObjectStore, PreconditionFailed
+from hapsu_cleanup.store import ObjectStore, PreconditionFailed, R2Store, S3ObjectDeleter, is_s3_uri
 
 STATE_FORMAT = "hapsu-gdpr-batch"
 STATE_VERSION = 1
@@ -119,6 +135,7 @@ TABLE_ORDER = (EVENTS, EDGES)
 SNAPSHOT_JOB = "hapsu.cleanup.job"
 SNAPSHOT_BATCH = "hapsu.cleanup.gdpr-batch"
 QUEUE_CAS_ATTEMPTS = 8
+MANIFEST_FETCH_WORKERS = 16
 
 
 class GdprError(RuntimeError):
@@ -164,6 +181,7 @@ class GdprContext:
     monotonic: Callable[[], float] = time.monotonic
     lease: Lease | None = field(default=None, init=False)
     _lease_depth: int = field(default=0, init=False)
+    _targets_by_batch: dict[str, list[Target]] = field(default_factory=dict, init=False)
 
     def identifier(self, table_name: str) -> tuple[str, str]:
         return (self.settings.namespace, table_name)
@@ -173,6 +191,14 @@ class GdprContext:
             return self.catalog.load_table(self.identifier(table_name))
         except NoSuchTableError:
             return None
+
+    def remember_targets(self, batch_id: str, targets: list[Target]) -> None:
+        """Keep targets seen during this process so CLI output redaction never re-reads R2."""
+        if targets or batch_id not in self._targets_by_batch:
+            self._targets_by_batch[batch_id] = list(targets)
+
+    def cached_targets(self, batch_id: str) -> list[Target] | None:
+        return self._targets_by_batch.get(batch_id)
 
 
 # ---------------------------------------------------------------- lease
@@ -277,7 +303,9 @@ def load_batch(ctx: GdprContext, batch_id: str) -> Batch:
     state = json.loads(obj.data)
     if state.get("format") != STATE_FORMAT or state.get("version") != STATE_VERSION:
         raise GdprError(f"batch {batch_id} state has an unknown format")
-    return Batch(state, obj.etag)
+    batch = Batch(state, obj.etag)
+    ctx.remember_targets(batch_id, batch.targets())
+    return batch
 
 
 def save_batch(ctx: GdprContext, batch: Batch) -> None:
@@ -335,6 +363,15 @@ def _day_position(table: Table) -> int:
     raise GdprError(f"{table.name()} is not partitioned by day({PARTITION_SOURCE})")
 
 
+def _fetch_manifest_entries(io: FileIO, manifests: list[ManifestFile]) -> list[list[ManifestEntry]]:
+    """Fetch manifest entries concurrently when a snapshot spans multiple manifests."""
+    if len(manifests) <= 1:
+        return [m.fetch_manifest_entry(io, discard_deleted=True) for m in manifests]
+    workers = min(MANIFEST_FETCH_WORKERS, len(manifests))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(lambda m: m.fetch_manifest_entry(io, discard_deleted=True), manifests))
+
+
 def live_files_by_day(table: Table) -> dict[date, list[DataFile]]:
     """Live data files grouped by partition day. Refuses what a CoW rewrite cannot handle."""
     snapshot = table.current_snapshot()
@@ -342,9 +379,12 @@ def live_files_by_day(table: Table) -> dict[date, list[DataFile]]:
         return {}
     pos = _day_position(table)
     default_spec = table.metadata.default_spec_id
+    manifests = snapshot.manifests(table.io)
+    if not manifests:
+        return {}
     out: dict[date, list[DataFile]] = {}
-    for manifest in snapshot.manifests(table.io):
-        for entry in manifest.fetch_manifest_entry(table.io, discard_deleted=True):
+    for manifest, entries in zip(manifests, _fetch_manifest_entries(table.io, manifests), strict=True):
+        for entry in entries:
             df = entry.data_file
             if manifest.content != ManifestContent.DATA:
                 raise GdprError(f"delete file {df.file_path}: v0 tables are copy-on-write and should have none")
@@ -357,6 +397,10 @@ def live_files_by_day(table: Table) -> dict[date, list[DataFile]]:
     for files in out.values():
         files.sort(key=lambda f: f.file_path)
     return out
+
+
+def _paths_from(live_by_day: dict[date, list[DataFile]]) -> set[str]:
+    return {f.file_path for files in live_by_day.values() for f in files}
 
 
 def read_file(table: Table, data_file: DataFile) -> pa.Table:
@@ -662,6 +706,7 @@ def _plan_leased(ctx: GdprContext, lease: Lease, *, queue_file: bytes | None, no
     lease.bind(batch_id)  # also the fence for the index write
     save_index(ctx, index, index_etag)
     batch = Batch(state, "")
+    ctx.remember_targets(batch_id, inputs.targets)
     _fence(ctx)
     batch.etag = ctx.store.put(_state_key(batch_id), _dump(state), if_none_match=True)
     for entry in carry_entries:  # their identifiers now live in the new batch only
@@ -837,10 +882,16 @@ def _write_replacement(ctx: GdprContext, table: Table, rows: pa.Table, path: str
 
 
 def _live_paths(table: Table) -> set[str]:
-    return {f.file_path for files in live_files_by_day(table).values() for f in files}
+    return _paths_from(live_files_by_day(table))
 
 
-def _commit_landed(table: Table, batch: Batch, table_name: str) -> int | None:
+def _commit_landed(
+    table: Table,
+    batch: Batch,
+    table_name: str,
+    *,
+    live_paths: set[str] | None = None,
+) -> int | None:
     """Snapshot ID (or -1 if unknown) when this batch's commit for the table is in the table:
     its tagged snapshot is in the history, or one of its replacement files is live (the
     history may have expired, the files cannot have been committed any other way)."""
@@ -848,15 +899,25 @@ def _commit_landed(table: Table, batch: Batch, table_name: str) -> int | None:
     if snap is not None:
         return snap.snapshot_id
     ours = {p for u in batch.units_of(table_name) for p in u.get("intended_paths", [])}
-    if ours and ours & _live_paths(table):
+    if not ours:
+        return None
+    live = _live_paths(table) if live_paths is None else live_paths
+    if ours & live:
         return -1
     return None
 
 
-def _committed_elsewhere(ctx: GdprContext, batch: Batch, table: Table, table_name: str) -> bool:
+def _committed_elsewhere(
+    ctx: GdprContext,
+    batch: Batch,
+    table: Table,
+    table_name: str,
+    *,
+    live_paths: set[str] | None = None,
+) -> bool:
     """True when this batch's commit for the table already landed (for example the process
     died after the commit but before saving state); marks the units committed."""
-    snapshot_id = _commit_landed(table, batch, table_name)
+    snapshot_id = _commit_landed(table, batch, table_name, live_paths=live_paths)
     if snapshot_id is None:
         return False
     for unit in batch.units_of(table_name):
@@ -887,10 +948,14 @@ def _rewrite_leased(ctx: GdprContext, batch_id: str, unit_key: str) -> dict[str,
     table = ctx.load(table_name)
     if table is None:
         raise GdprError(f"table {table_name} disappeared")
-    if _committed_elsewhere(ctx, batch, table, table_name):
+    if committed_snapshot(table, batch.batch_id) is not None:
+        _committed_elsewhere(ctx, batch, table, table_name)
+        return {**result, "status": "noop"}
+    live_by_day = live_files_by_day(table)
+    if _committed_elsewhere(ctx, batch, table, table_name, live_paths=_paths_from(live_by_day)):
         return {**result, "status": "noop"}
 
-    files = live_files_by_day(table).get(date.fromisoformat(day), [])
+    files = live_by_day.get(date.fromisoformat(day), [])
     paths = [f.file_path for f in files]
     if unit["status"] in ("prepared", "skipped") and unit.get("partition_files") == paths and all(
         table.io.new_input(r["path"]).exists() for r in unit.get("replacements", [])
@@ -931,6 +996,12 @@ def _rewrite_leased(ctx: GdprContext, batch_id: str, unit_key: str) -> dict[str,
         matched += n_deleted
         tombstoned += n_stoned
 
+    # This generation is done writing: drop paths it never wrote so post-commit cleanup does not
+    # probe unwritten paths for skipped units, while keeping written paths and any paths from
+    # earlier generations (whose stalled processes could still land late).
+    unwritten_this_gen = set(intended) - {r["path"] for r in replacements}
+    unit["intended_paths"] = [p for p in unit.get("intended_paths", []) if p not in unwritten_this_gen]
+
     snap = table.current_snapshot()
     unit.update(
         status="prepared" if sources else "skipped",
@@ -956,24 +1027,79 @@ def _rewrite_leased(ctx: GdprContext, batch_id: str, unit_key: str) -> dict[str,
 # ---------------------------------------------------------------- phase 2: commit
 
 
+def _s3_deleter_for(ctx: GdprContext, table: Table, sample_uri: str) -> S3ObjectDeleter | None:
+    """Build a direct S3 deleter from `table.io` properties (or `ctx.store` if matching R2 bucket).
+
+    Bypasses PyArrow's `S3FileSystem.delete_file()`, which issues a 0-byte `PUT .../<dir>/`
+    directory marker after every deletion. Returns None when no explicit S3 credentials are
+    configured, letting `_delete_paths` fall back to `table.io.delete()`.
+    """
+    props = getattr(table.io, "properties", None) or {}
+    endpoint = props.get(S3_ENDPOINT)
+    access_key = props.get(S3_ACCESS_KEY_ID) or props.get(AWS_ACCESS_KEY_ID)
+    secret_key = props.get(S3_SECRET_ACCESS_KEY) or props.get(AWS_SECRET_ACCESS_KEY)
+    session_token = props.get(S3_SESSION_TOKEN) or props.get(AWS_SESSION_TOKEN)
+    region = props.get(S3_REGION) or props.get(AWS_REGION)
+    force_virtual = str(props.get(S3_FORCE_VIRTUAL_ADDRESSING, "")).strip().lower() in ("true", "1", "yes")
+    proxy_uri = props.get(S3_PROXY_URI)
+
+    if not (access_key and secret_key):
+        bucket = urlparse(sample_uri).netloc
+        if isinstance(ctx.store, R2Store) and ctx.store.bucket == bucket:
+            endpoint = endpoint or f"https://{ctx.store.host}"
+            access_key = ctx.store.access_key_id
+            secret_key = ctx.store.secret_access_key
+            session_token = None
+            region = region or "auto"
+        else:
+            return None
+
+    if not region:
+        region = "auto" if endpoint and "r2.cloudflarestorage.com" in endpoint else "us-east-1"
+
+    return S3ObjectDeleter(
+        endpoint=endpoint,
+        access_key_id=str(access_key),
+        secret_access_key=str(secret_key),
+        region=str(region),
+        session_token=str(session_token) if session_token else None,
+        force_virtual_addressing=force_virtual,
+        proxy_uri=str(proxy_uri) if proxy_uri else None,
+        sleep=ctx.sleep,
+    )
+
+
 def _delete_paths(ctx: GdprContext, table: Table | None, paths: list[str]) -> list[str]:
     """Delete files this batch wrote. Refuses outright if any of them is live in the table.
 
     Fenced first: while this process holds the lease no other run can be committing these
-    files, so the live check below cannot be overtaken by such a commit.
+    files, so the live check below cannot be overtaken by such a commit. Reads the table
+    and its manifests once for the whole batch of paths.
     """
+    unique = list(dict.fromkeys(paths))
     removed: list[str] = []
-    if table is None or not paths:
+    if table is None or not unique:
         return removed
     _fence(ctx)
     live = _live_paths(table.refresh())
-    if referenced := sorted(set(paths) & live):
+    if referenced := sorted(set(unique) & live):
         raise GdprError(f"refusing to delete {len(referenced)} replacement files that the table references")
-    for path in paths:
-        if table.io.new_input(path).exists():
-            _check(ctx)
-            table.io.delete(path)
-            removed.append(path)
+    s3_sample = next((p for p in unique if is_s3_uri(p)), None)
+    s3_deleter = _s3_deleter_for(ctx, table, s3_sample) if s3_sample is not None else None
+    try:
+        for path in unique:
+            if s3_deleter is not None and is_s3_uri(path):
+                if s3_deleter.exists(path):
+                    _check(ctx)
+                    s3_deleter.delete(path)
+                    removed.append(path)
+            elif table.io.new_input(path).exists():
+                _check(ctx)
+                table.io.delete(path)
+                removed.append(path)
+    finally:
+        if s3_deleter is not None:
+            s3_deleter.close()
     return removed
 
 
@@ -983,11 +1109,10 @@ def _discard_uncommitted(ctx: GdprContext, batch: Batch, table_name: str) -> lis
     table = ctx.load(table_name)
     if table is not None and _committed_elsewhere(ctx, batch, table, table_name):
         return []
-    removed: list[str] = []
-    for unit in batch.units_of(table_name):
-        if unit["status"] == "committed":
-            continue
-        removed += _delete_paths(ctx, table, unit.get("intended_paths", []))
+    uncommitted = [u for u in batch.units_of(table_name) if u["status"] != "committed"]
+    paths = [p for u in uncommitted for p in u.get("intended_paths", [])]
+    removed = _delete_paths(ctx, table, paths)
+    for unit in uncommitted:
         unit.update(status="pending", sources=[], replacements=[], partition_files=None)
     save_batch(ctx, batch)
     return removed
@@ -1031,54 +1156,73 @@ def _commit_leased(ctx: GdprContext, batch_id: str, table_name: str) -> dict[str
     table = ctx.load(table_name)
     if table is None:
         raise GdprError(f"table {table_name} disappeared")
-    if _committed_elsewhere(ctx, batch, table, table_name):
+    if committed_snapshot(table, batch.batch_id) is not None:
+        _committed_elsewhere(ctx, batch, table, table_name)
         return {**result, "status": "noop"}
 
     prepared = [u for u in units if u["status"] == "prepared"]
+    ours = [p for u in units for p in u.get("intended_paths", [])]
+    initial_live: dict[date, list[DataFile]] | None = None
+    if ours or prepared:
+        initial_live = live_files_by_day(table)
+    if ours and _committed_elsewhere(
+        ctx, batch, table, table_name, live_paths=_paths_from(initial_live or {})
+    ):
+        return {**result, "status": "noop"}
+
     if not prepared:
         for u in units:
             u["status"] = "committed"
         batch.state["commits"][table_name] = {"snapshot_id": None, "status": "nothing_to_delete"}
         save_batch(ctx, batch)
+        _delete_paths(ctx, table, ours)
         return {**result, "status": "nothing_to_delete"}
 
     def attempt(n: int) -> tuple[Snapshot, int, float]:
         _check(ctx)
-        tbl = ctx.catalog.load_table(ctx.identifier(table_name))  # phase 2 starts from a fresh head
+        if n == 1 and initial_live is not None:
+            tbl = table
+            live = initial_live
+        else:
+            tbl = ctx.catalog.load_table(ctx.identifier(table_name))  # phase 2 starts from a fresh head
+            live = live_files_by_day(tbl)
+        orig_catalog = tbl.catalog
         # Every commit request of this attempt, PyIceberg's own retries included, is fenced.
-        tbl.catalog = _FencedCatalog(tbl.catalog, lambda: _fence(ctx))  # type: ignore[assignment]
-        live = live_files_by_day(tbl)
-        stale = [
-            f"{table_name}/{u['day']}"
-            for u in prepared
-            if [f.file_path for f in live.get(date.fromisoformat(u["day"]), [])] != u["partition_files"]
-        ]
-        if stale:
-            raise StalePrepare(stale)
-        by_path = {f.file_path: f for u in prepared for f in live[date.fromisoformat(u["day"])]}
-        head = tbl.current_snapshot()
-        if ctx.hooks.before_commit is not None:
-            ctx.hooks.before_commit(table_name, n, tbl)
-        t0 = time.monotonic()
-        tx = tbl.transaction()
-        producer = tx.update_snapshot(
-            snapshot_properties={SNAPSHOT_JOB: "gdpr", SNAPSHOT_BATCH: batch_id}
-        ).overwrite()
-        # Scope PyIceberg's concurrency validation to the rewritten (closed) partitions, as its
-        # own copy-on-write delete does: Pipelines appends to today's partition do not conflict,
-        # anything added to or removed from these partitions since the reload does.
-        producer.delete_by_predicate(_rewritten_days_filter([u["day"] for u in prepared]))
-        for u in prepared:
-            for s in u["sources"]:
-                producer.delete_data_file(by_path[s["path"]])
-            for r in u["replacements"]:
-                producer.append_data_file(parquet_file_to_data_file(tbl.io, tbl.metadata, r["path"]))
-        producer.commit()
-        committed = tx.commit_transaction()
-        snap = committed.metadata.snapshot_by_id(producer.snapshot_id)
-        if snap is None:
-            raise GdprError(f"committed snapshot {producer.snapshot_id} not found")
-        return snap, head.snapshot_id if head else 0, (time.monotonic() - t0) * 1000
+        tbl.catalog = _FencedCatalog(orig_catalog, lambda: _fence(ctx))  # type: ignore[assignment]
+        try:
+            stale = [
+                f"{table_name}/{u['day']}"
+                for u in prepared
+                if [f.file_path for f in live.get(date.fromisoformat(u["day"]), [])] != u["partition_files"]
+            ]
+            if stale:
+                raise StalePrepare(stale)
+            by_path = {f.file_path: f for u in prepared for f in live[date.fromisoformat(u["day"])]}
+            head = tbl.current_snapshot()
+            if ctx.hooks.before_commit is not None:
+                ctx.hooks.before_commit(table_name, n, tbl)
+            t0 = time.monotonic()
+            tx = tbl.transaction()
+            producer = tx.update_snapshot(
+                snapshot_properties={SNAPSHOT_JOB: "gdpr", SNAPSHOT_BATCH: batch_id}
+            ).overwrite()
+            # Scope PyIceberg's concurrency validation to the rewritten (closed) partitions, as its
+            # own copy-on-write delete does: Pipelines appends to today's partition do not conflict,
+            # anything added to or removed from these partitions since the reload does.
+            producer.delete_by_predicate(_rewritten_days_filter([u["day"] for u in prepared]))
+            for u in prepared:
+                for s in u["sources"]:
+                    producer.delete_data_file(by_path[s["path"]])
+                for r in u["replacements"]:
+                    producer.append_data_file(parquet_file_to_data_file(tbl.io, tbl.metadata, r["path"]))
+            producer.commit()
+            committed = tx.commit_transaction()
+            snap = committed.metadata.snapshot_by_id(producer.snapshot_id)
+            if snap is None:
+                raise GdprError(f"committed snapshot {producer.snapshot_id} not found")
+            return snap, head.snapshot_id if head else 0, (time.monotonic() - t0) * 1000
+        finally:
+            tbl.catalog = orig_catalog
 
     try:
         outcome = with_commit_retries(
@@ -1092,10 +1236,10 @@ def _commit_leased(ctx: GdprContext, batch_id: str, table_name: str) -> dict[str
         # files now). Nothing was sent to the catalog after the failed check.
         raise
     except StalePrepare as exc:
-        for u in prepared:
-            if f"{table_name}/{u['day']}" in exc.units:
-                _delete_paths(ctx, table, u.get("intended_paths", []))
-                u.update(status="pending", sources=[], replacements=[], partition_files=None)
+        stale_units = [u for u in prepared if f"{table_name}/{u['day']}" in exc.units]
+        _delete_paths(ctx, table, [p for u in stale_units for p in u.get("intended_paths", [])])
+        for u in stale_units:
+            u.update(status="pending", sources=[], replacements=[], partition_files=None)
         save_batch(ctx, batch)
         raise
     except (CommitFailedException, ValidationException, CommitRetriesExhausted, GdprError) as exc:
@@ -1130,9 +1274,9 @@ def _commit_leased(ctx: GdprContext, batch_id: str, table_name: str) -> dict[str
     }
     batch.state["history"].append({**_note_unit(batch, "commit", started), "table": table_name})
     save_batch(ctx, batch)  # the commit is recorded before any cleanup that a lost lease could stop
-    for u in units:
-        referenced = {r["path"] for r in u.get("replacements", [])}
-        _delete_paths(ctx, table, [p for p in u.get("intended_paths", []) if p not in referenced])
+    referenced = {r["path"] for u in units for r in u.get("replacements", [])}
+    unreferenced = [p for u in units for p in u.get("intended_paths", []) if p not in referenced]
+    _delete_paths(ctx, table, unreferenced)
     if ctx.hooks.after_unit:
         ctx.hooks.after_unit("commit", table_name)
     if problems:

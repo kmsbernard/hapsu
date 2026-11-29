@@ -11,7 +11,7 @@ from gdpr_support import queue_doc
 
 from hapsu_cleanup.gdpr_queue import QueueFormatError, parse_queue, render_queue
 from hapsu_cleanup.maintenance import CloudflareMaintenance, MaintenanceError, wait_not_running
-from hapsu_cleanup.store import LocalStore, PreconditionFailed, R2Store, sigv4_headers
+from hapsu_cleanup.store import LocalStore, PreconditionFailed, R2Store, S3ObjectDeleter, StoreError, sigv4_headers
 
 
 def test_queue_round_trip():
@@ -182,3 +182,113 @@ def test_wait_not_running_times_out():
     with pytest.raises(MaintenanceError, match="still disabled/running"):
         wait_not_running(AlwaysRunning(), "hapsu", "events", timeout_seconds=3, poll_seconds=1,
                          sleep=lambda _s: None, clock=lambda: next(ticks))  # fmt: skip
+
+
+def test_s3_object_deleter_deletes_directly_without_directory_markers():
+    """Reproduces pyarrow S3FileSystem.delete_file creating a 0-byte `<dir>/` marker, then
+    proves S3ObjectDeleter removes only the object with SigV4 (including session token)."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import pyarrow.fs as pafs
+
+    objects: dict[str, bytes] = {}
+    calls: list[tuple[str, str, dict[str, str]]] = []
+    fail_once = {"503": True}
+
+    class MockS3(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_HEAD(self):
+            calls.append(("HEAD", self.path, {k.lower(): v for k, v in self.headers.items()}))
+            if self.path in objects:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(objects[self.path])))
+                self.end_headers()
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def do_PUT(self):
+            n = int(self.headers.get("Content-Length", 0))
+            data = self.rfile.read(n) if n else b""
+            calls.append(("PUT", self.path, {k.lower(): v for k, v in self.headers.items()}))
+            objects[self.path] = data
+            self.send_response(200)
+            self.send_header("ETag", '"abc"')
+            self.end_headers()
+
+        def do_DELETE(self):
+            calls.append(("DELETE", self.path, {k.lower(): v for k, v in self.headers.items()}))
+            if fail_once["503"]:
+                fail_once["503"] = False
+                self.send_response(503)
+                self.end_headers()
+                return
+            objects.pop(self.path, None)
+            self.send_response(204)
+            self.end_headers()
+
+    srv = HTTPServer(("127.0.0.1", 0), MockS3)
+    port = srv.server_address[1]
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        # 1. Confirm pyarrow's S3FileSystem.delete_file creates the 0-byte directory marker.
+        key = "/b/tbl/data/hapsu-gdpr-batch1/2026-10-10/g1-00000.parquet"
+        objects[key] = b"data"
+        fail_once["503"] = False
+        pa_fs = pafs.S3FileSystem(access_key="ak", secret_key="sk", endpoint_override=f"http://127.0.0.1:{port}", region="auto")
+        pa_fs.delete_file(key.lstrip("/"))
+        assert list(objects.keys()) == ["/b/tbl/data/hapsu-gdpr-batch1/2026-10-10/"]
+        assert objects["/b/tbl/data/hapsu-gdpr-batch1/2026-10-10/"] == b""
+
+        # 2. S3ObjectDeleter removes the object cleanly (retrying transient 503) with zero markers.
+        objects.clear()
+        calls.clear()
+        objects[key] = b"data"
+        fail_once["503"] = True
+        deleter = S3ObjectDeleter(
+            endpoint=f"http://127.0.0.1:{port}",
+            access_key_id="ak",
+            secret_access_key="sk",
+            session_token="st-123",
+            region="auto",
+            sleep=lambda _s: None,
+        )
+        try:
+            assert deleter.exists(f"s3:/{key}") is True
+            assert deleter.exists("s3://b/tbl/data/missing.parquet") is False
+            deleter.delete(f"s3:/{key}")
+        finally:
+            deleter.close()
+
+        assert objects == {}
+        assert not any(m == "PUT" for m, _p, _h in calls)
+        delete_calls = [(p, h) for m, p, h in calls if m == "DELETE"]
+        assert len(delete_calls) == 2  # 503 then 204
+        assert delete_calls[0][1]["x-amz-security-token"] == "st-123"
+        assert "x-amz-security-token" in delete_calls[0][1]["authorization"]
+        assert "sk" not in repr(deleter) and "st-123" not in repr(deleter)
+    finally:
+        srv.shutdown()
+
+
+def test_s3_object_deleter_addressing_and_errors():
+    session = FakeSession(FakeResponse(403))
+    deleter = S3ObjectDeleter(
+        endpoint="https://acct.r2.cloudflarestorage.com/",
+        access_key_id="ak",
+        secret_access_key="sk",
+        region="auto",
+        force_virtual_addressing=True,
+        session=session,
+    )
+    url, host, path = deleter._target("s3://my-bucket/dir/file.parquet")
+    assert (url, host, path) == (
+        "https://my-bucket.acct.r2.cloudflarestorage.com/dir/file.parquet",
+        "my-bucket.acct.r2.cloudflarestorage.com",
+        "/dir/file.parquet",
+    )
+    with pytest.raises(StoreError, match="HTTP 403"):
+        deleter.delete("s3://my-bucket/dir/file.parquet")

@@ -29,11 +29,18 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Protocol
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import requests
 
 from hapsu_cleanup.config import DEFAULT_CF_API as CF_API
+
+EMPTY_PAYLOAD_SHA256 = hashlib.sha256(b"").hexdigest()
+_S3_SCHEMES = frozenset({"s3", "s3a", "s3n"})
+
+
+def is_s3_uri(uri: str) -> bool:
+    return urlparse(uri).scheme.lower() in _S3_SCHEMES
 
 
 class StoreError(RuntimeError):
@@ -263,3 +270,90 @@ def r2_credentials_from_token(token: str, account_id: str, session: requests.Ses
             if token_id:
                 return token_id, hashlib.sha256(token.encode()).hexdigest()
     raise StoreError("cannot derive R2 credentials: the token could not be verified")
+
+
+@dataclass
+class S3ObjectDeleter:
+    """Direct S3 HEAD/DELETE via SigV4 on a shared HTTP session.
+
+    PyArrow's `S3FileSystem.delete_file()` unconditionally writes a 0-byte parent directory
+    marker (`PUT .../<dir>/`) after deleting an object to emulate POSIX directories. Deleting
+    via S3 `DELETE` directly removes only the target object and never leaves markers behind.
+    """
+
+    endpoint: str | None
+    access_key_id: str = field(repr=False)
+    secret_access_key: str = field(repr=False)
+    region: str = "auto"
+    session_token: str | None = field(default=None, repr=False)
+    force_virtual_addressing: bool = False
+    proxy_uri: str | None = None
+    timeout: float = 30.0
+    max_attempts: int = 3
+    sleep: Callable[[float], None] = time.sleep
+    session: requests.Session = field(default_factory=requests.Session, repr=False)
+
+    def _target(self, uri: str) -> tuple[str, str, str]:
+        parsed = urlparse(uri)
+        if parsed.scheme.lower() not in _S3_SCHEMES or not parsed.netloc:
+            raise StoreError(f"not an S3 URI: {uri!r}")
+        bucket = parsed.netloc
+        key = parsed.path.lstrip("/")
+        if self.endpoint:
+            ep = urlparse(self.endpoint if "://" in self.endpoint else f"https://{self.endpoint}")
+            ep_base = ep.path.rstrip("/")
+            if self.force_virtual_addressing:
+                host = f"{bucket}.{ep.netloc}"
+                url_path = f"{ep_base}/{quote(key, safe='/-_.~')}"
+            else:
+                host = ep.netloc
+                url_path = f"{ep_base}/{quote(bucket, safe='')}/{quote(key, safe='/-_.~')}"
+            return f"{ep.scheme}://{host}{url_path}", host, url_path
+        host = f"{bucket}.s3.{self.region}.amazonaws.com"
+        url_path = f"/{quote(key, safe='/-_.~')}"
+        return f"https://{host}{url_path}", host, url_path
+
+    def _request(self, method: str, uri: str) -> requests.Response:
+        url, host, url_path = self._target(uri)
+        extra = {"x-amz-security-token": self.session_token} if self.session_token else {}
+        proxies = {"http": self.proxy_uri, "https": self.proxy_uri} if self.proxy_uri else None
+        for attempt in range(1, self.max_attempts + 1):
+            headers = sigv4_headers(
+                method=method,
+                host=host,
+                path=url_path,
+                headers=extra,
+                payload_hash=EMPTY_PAYLOAD_SHA256,
+                access_key_id=self.access_key_id,
+                secret_access_key=self.secret_access_key,
+                region=self.region,
+                now=datetime.now(UTC),
+            )
+            try:
+                resp = self.session.request(method, url, headers=headers, timeout=self.timeout, proxies=proxies)
+            except requests.RequestException as exc:
+                if attempt == self.max_attempts:
+                    raise StoreError(f"S3 {method} {uri}: {type(exc).__name__}") from None
+                self.sleep(0.2 * attempt)
+                continue
+            if (resp.status_code >= 500 or resp.status_code == 429) and attempt < self.max_attempts:
+                self.sleep(0.2 * attempt)
+                continue
+            return resp
+        raise AssertionError("unreachable")
+
+    def exists(self, uri: str) -> bool:
+        resp = self._request("HEAD", uri)
+        if resp.status_code == 200:
+            return True
+        if resp.status_code == 404:
+            return False
+        raise StoreError(f"S3 HEAD {uri}: HTTP {resp.status_code}")
+
+    def delete(self, uri: str) -> None:
+        resp = self._request("DELETE", uri)
+        if resp.status_code not in (200, 204, 404):
+            raise StoreError(f"S3 DELETE {uri}: HTTP {resp.status_code}")
+
+    def close(self) -> None:
+        self.session.close()

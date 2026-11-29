@@ -173,3 +173,73 @@ def test_owner_must_look_like_an_instance_id(env, capsys):
         build_parser().parse_args(["gdpr", "plan", "--owner", "user@example.com"])
     with pytest.raises(SystemExit):
         build_parser().parse_args(["gdpr", "status", "--owner", "x"])  # status takes no lease
+
+
+def test_cli_derives_r2_credentials_once_for_store_and_lease_store(monkeypatch):
+    """Issue 3: run_gdpr derives R2 S3 credentials once and shares them across store and lease_store
+    (each keeping its own HTTP session)."""
+    from hapsu_cleanup import cli as cli_mod
+    from hapsu_cleanup.store import R2Store
+
+    account = "0123456789abcdef0123456789abcdef"
+    env = {
+        "HAPSU_CATALOG_URI": f"https://catalog.cloudflarestorage.com/{account}/my-bucket",
+        "HAPSU_CATALOG_WAREHOUSE": f"{account}_my-bucket",
+        "HAPSU_CATALOG_TOKEN": "tok-secret-123",
+    }
+    derive_calls = {"n": 0}
+    seen_ctx: dict[str, object] = {}
+
+    def fake_derive(tok: str, acct: str):
+        derive_calls["n"] += 1
+        assert tok == "tok-secret-123" and acct == account
+        return ("kid-1", "sec-1")
+
+    monkeypatch.setattr(cli_mod, "r2_credentials_from_token", fake_derive)
+    monkeypatch.setattr(cli_mod, "connect", lambda _cfg: object())
+
+    def fake_action(ctx, _args):
+        seen_ctx["ctx"] = ctx
+        return {"job": "gdpr", "action": "plan", "ok": True, "status": "empty"}
+
+    monkeypatch.setattr(cli_mod, "_gdpr_action", fake_action)
+    out = io.StringIO()
+    code = run_gdpr(build_parser().parse_args(["gdpr", "plan", *OWNER]), env, out)
+
+    assert code == 0
+    assert derive_calls["n"] == 1
+    ctx = seen_ctx["ctx"]
+    assert isinstance(ctx.store, R2Store) and isinstance(ctx.lease_store, R2Store)
+    assert ctx.store.session is not ctx.lease_store.session
+    assert ctx.store.access_key_id == ctx.lease_store.access_key_id == "kid-1"
+    assert ctx.store.secret_access_key == ctx.lease_store.secret_access_key == "sec-1"
+
+
+def test_cli_identifier_redactions_reuses_loaded_batch_state(catalog, env, tmp_path, monkeypatch):
+    """Issue 3: _identifier_redactions reuses cached batch targets instead of re-reading state.json."""
+    from hapsu_cleanup import cli as cli_mod
+
+    fake = FakeMaintenance()
+    batch, units = prepared_batch(catalog, env, tmp_path, fake)
+    state_gets = {"n": 0}
+    orig_get = LocalStore.get
+
+    def counted_get(self, key: str):
+        if key == f"batches/{batch}/state.json":
+            state_gets["n"] += 1
+        return orig_get(self, key)
+
+    monkeypatch.setattr(LocalStore, "get", counted_get)
+    # Run rewrite (noop) through CLI: state.json should be read once, not a second time for redaction.
+    code, payload, text = invoke(["gdpr", "rewrite", "--batch", batch, "--unit", units[0], *OWNER], env, fake)
+    assert code == 0 and payload["status"] == "noop"
+    assert state_gets["n"] == 1
+    for identifier in (TARGET, OTHER, SOLE, SHARED):
+        assert identifier not in text
+
+    # Also verify redaction still works if the action raises an error containing an identifier.
+    monkeypatch.setattr(cli_mod, "_gdpr_action", lambda ctx, _a: (_ for _ in ()).throw(RuntimeError(f"leaked {TARGET}")))
+    state_gets["n"] = 0
+    code, payload, text = invoke(["gdpr", "rewrite", "--batch", batch, "--unit", units[0], *OWNER], env, fake)
+    assert code == 1 and TARGET not in text and "<id>" in payload["error"]
+    assert state_gets["n"] == 1  # fell back to load_batch only because _gdpr_action didn't load it
