@@ -498,14 +498,14 @@
           "type": "string",
           "segment": "context.page.url",
           "posthog": "$current_url",
-          "description": "Full URL of the page. On a Segment page call that states a path or a search of its own that the context URL does not have (a virtual page view), the URL is rewritten to that path and query on the same origin. Includes the query string unless the deployment strips query strings."
+          "description": "Full URL of the page, as the SDK reports it. On a Segment page call that states a path or a search of its own that the URL does not already have (a virtual page view), an http(s) URL is rewritten to that path and query on the same origin; any other URL is left as it is. Includes the query string unless the deployment strips query strings."
         },
         {
           "path": "page.path",
           "type": "string",
           "segment": "context.page.path",
           "posthog": "$pathname",
-          "description": "Path of the page. Also the page_path column."
+          "description": "Path of the page as the SDK reports it. Usually the same as the page_path column, but not always: page_path is taken from the page URL, while this is the SDK's own value, which can be a logical or unmasked path the URL does not have (PostHog $pathname beside a masked $current_url) or the browser's path beside a canonical link's URL (Segment). Group pages by the column."
         },
         {
           "path": "page.referrer",
@@ -526,7 +526,7 @@
           "type": "string",
           "segment": "context.page.search",
           "posthog": null,
-          "description": "Query string of the page URL, with its leading '?'. Absent when the deployment strips query strings."
+          "description": "Query string of the page as the SDK reports it, in the client's spelling (normally with its leading '?'). It can differ from the query in page.url, for example when the URL is a canonical link's. Absent when the deployment strips query strings."
         },
         {
           "path": "campaign.source",

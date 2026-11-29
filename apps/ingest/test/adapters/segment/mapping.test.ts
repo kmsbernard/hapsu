@@ -360,6 +360,18 @@ describe("page_host / page_path / referrer_host", () => {
       { url: "https://u:p@other.example/new?keep=1#top", path: "/new" },
     ],
     [
+      "a URL ending in a bare '?' restated with an empty search stays as sent (analytics.js)",
+      { url: "https://site.example/page?", path: "/page", search: "" },
+      { url: "https://site.example/page?", path: "/page", search: "" },
+      { url: "https://site.example/page?", path: "/page", search: "" },
+    ],
+    [
+      "an unusual spelling the call merely restates is not respelled",
+      { path: "/p", search: "" },
+      { url: "hTtPs://u:p@Host.example:443/p?#frag", path: "/p", search: "" },
+      { url: "hTtPs://u:p@Host.example:443/p?#frag", path: "/p", search: "" },
+    ],
+    [
       "a query or fragment inside a path is not part of the path",
       { path: "/reset?account=PRIVATE#frag" },
       { url: "https://site.example/base" },
@@ -394,6 +406,33 @@ describe("page_host / page_path / referrer_host", () => {
     const strict = await one(message, { privacy: { stripUrlQuery: true } });
     expect(JSON.stringify(strict.row)).not.toMatch(/PRIVATE|keep=1|q=1|#|\?/);
     expectColumns(strict.row, { page_host: parsed.hostname, page_path: parsed.pathname });
+  });
+
+  it("fields the call does not state stay as the SDK reported them; the columns follow the URL", async () => {
+    // analytics.js can report a canonical link's URL beside the browser's own path and query.
+    const reported = { url: "https://site.example/canonical", path: "/campaign", search: "?utm=x" };
+    const { row } = await one({
+      type: "page",
+      ...anon,
+      properties: { title: "New" },
+      context: { page: reported },
+    });
+    expect(row.context.page).toEqual({ ...reported, title: "New" });
+    expectColumns(row, { page_host: "site.example", page_path: "/canonical" });
+  });
+
+  it("an address that is not http(s) is never edited: a search stated beside it is stored apart", async () => {
+    const { row } = await one({
+      type: "page",
+      ...anon,
+      properties: { search: "?other=new" },
+      context: { page: { url: "ftp://files.example/old?x=old", path: "/old" } },
+    });
+    expect(row.context.page).toEqual({
+      url: "ftp://files.example/old?x=old",
+      path: "/old",
+      search: "?other=new",
+    });
   });
 
   it("a rewritten URL carries no credentials or fragment, and keeps its port", async () => {

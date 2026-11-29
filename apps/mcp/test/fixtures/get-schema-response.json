@@ -851,7 +851,7 @@
           "context.page.url",
           "$current_url",
           "free_form",
-          "Full URL of the page. On a Segment page call that states a path or a search of its own that the context URL does not have (a virtual page view), the URL is rewritten to that path and query on the same origin. Includes the query string unless the deployment strips query strings."
+          "Full URL of the page, as the SDK reports it. On a Segment page call that states a path or a search of its own that the URL does not already have (a virtual page view), an http(s) URL is rewritten to that path and query on the same origin; any other URL is left as it is. Includes the query string unless the deployment strips query strings."
         ],
         [
           "page.path",
@@ -859,7 +859,7 @@
           "context.page.path",
           "$pathname",
           "free_form",
-          "Path of the page. Also the page_path column."
+          "Path of the page as the SDK reports it. Usually the same as the page_path column, but not always: page_path is taken from the page URL, while this is the SDK's own value, which can be a logical or unmasked path the URL does not have (PostHog $pathname beside a masked $current_url) or the browser's path beside a canonical link's URL (Segment). Group pages by the column."
         ],
         [
           "page.referrer",
@@ -883,7 +883,7 @@
           "context.page.search",
           null,
           "free_form",
-          "Query string of the page URL, with its leading '?'. Absent when the deployment strips query strings."
+          "Query string of the page as the SDK reports it, in the client's spelling (normally with its leading '?'). It can differ from the query in page.url, for example when the URL is a canonical link's. Absent when the deployment strips query strings."
         ],
         [
           "campaign.source",
@@ -1054,7 +1054,7 @@
       },
       {
         "topic": "web",
-        "text": "Web events carry the page they happened on in three columns, set on every event with a page and not only on page views: page_host (lowercase, no port), page_path (no query string or fragment) and referrer_host. They are NULL on events that carry no page, as app events do; a server that sends page calls fills them too, so add platform = 'web' when you mean browsers only. Group pages by page_host and page_path together. referrer_host is the referrer as the SDK reports it, and the protocols differ: Segment reports the document the browser came from, so inside a visit it is the site itself; PostHog reports the referrer the visit arrived with and repeats it on every event of the visit. For traffic sources keep rows where it differs from page_host and count visitors, not events. NULL referrer_host means a direct visit or a browser that sent no referrer. The full URL, referrer, title and UTM values are in context (page.url, page.referrer, page.title, campaign.source, campaign.medium, campaign.name). platform = 'web' means a browser SDK on any device. PostHog's web SDK reports the device OS in os_name; Segment's does not by default, so its web rows have os_name NULL unless the app sets context.os.",
+        "text": "Web events carry the page they happened on in three columns, set on every event with a page and not only on page views: page_host (lowercase, no port), page_path (no query string or fragment) and referrer_host. They are NULL on events that carry no page, as app events do; a server that sends page calls fills them too, so add platform = 'web' when you mean browsers only. Group pages by page_host and page_path together. referrer_host is the referrer as the SDK reports it, and the protocols differ: Segment reports the document the browser came from, so inside a visit it is the site itself; PostHog reports the referrer the visit arrived with and repeats it on every event of the visit. For traffic sources keep rows where it differs from page_host and count visitors, not events. NULL referrer_host means a direct visit or a browser that sent no referrer. The columns are the normalized page: host and path both come from the page URL. context.page.path is the path as the SDK reports it and can differ (a logical or unmasked path, or the browser's path beside a canonical link's URL), so group pages by the columns, never by context.page.path. The full URL, referrer, title and UTM values are in context (page.url, page.referrer, page.title, campaign.source, campaign.medium, campaign.name). platform = 'web' means a browser SDK on any device. PostHog's web SDK reports the device OS in os_name; Segment's does not by default, so its web rows have os_name NULL unless the app sets context.os.",
         "sql": [
           "SELECT project_id, page_host, page_path,\n       approx_distinct(event_id) AS views, approx_distinct(distinct_id) AS visitors\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\n  AND event_kind = 'page'\nGROUP BY 1, 2, 3\nORDER BY views DESC",
           "SELECT project_id, referrer_host, json_get_str(context, 'campaign', 'source') AS utm_source,\n       approx_distinct(distinct_id) AS visitors\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\n  AND event_kind = 'page'\n  AND referrer_host IS NOT NULL\n  AND referrer_host <> page_host\nGROUP BY 1, 2, 3\nORDER BY visitors DESC"

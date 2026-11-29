@@ -411,7 +411,10 @@ ORDER BY users DESC`,
         "reports the document the browser came from, so inside a visit it is the site itself; PostHog reports " +
         "the referrer the visit arrived with and repeats it on every event of the visit. For traffic sources " +
         "keep rows where it differs from page_host and count visitors, not events. NULL referrer_host means a direct " +
-        "visit or a browser that sent no referrer. The full URL, referrer, title and UTM values are in " +
+        "visit or a browser that sent no referrer. The columns are the normalized page: host and path " +
+        "both come from the page URL. context.page.path is the path as the SDK reports it and can differ " +
+        "(a logical or unmasked path, or the browser's path beside a canonical link's URL), so group " +
+        "pages by the columns, never by context.page.path. The full URL, referrer, title and UTM values are in " +
         "context (page.url, page.referrer, page.title, campaign.source, campaign.medium, campaign.name). " +
         "platform = 'web' means a browser SDK on any device. PostHog's web SDK reports the device OS in os_name; " +
         "Segment's does not by default, so its web rows have os_name NULL unless the app sets context.os.",

@@ -100,16 +100,23 @@ const PAGE_FIELDS = ["url", "path", "search", "title", "referrer"] as const;
  * not start with "/". A path is a path: anything from a "?" or "#" on is not part of it. An
  * empty `search`, `title` or `referrer` is a statement ("none").
  *
- * The URL is the page's address, and the other fields are made to agree with it:
+ * The URL is the page's address, and what the call states is made to agree with it:
  * 1. the address is the call's own `url`, else the context's;
  * 2. if the call states a `path` the address does not already have, the address moves to that
  *    path (a virtual page view) and loses its query, which belonged to the page left behind;
- * 3. if the call states a `search`, that is the address's query;
- * 4. `path` is then what the address says, in the URL parser's spelling.
- * An address that already agrees is kept exactly as sent. One the call moves or re-queries is
- * rewritten by the URL parser (never by joining text) without credentials or fragment. When
- * the address is not an absolute http(s) URL, a call that moves the path leaves no URL rather
- * than a wrong one.
+ * 3. if the call states a `search` the address does not already have, that becomes its query;
+ * 4. a `path` the call states is stored as the address has it, in the URL parser's spelling.
+ * An address that already says what the call states is kept exactly as sent, byte for byte.
+ * One the call moves or re-queries is rewritten by the URL parser (never by joining text)
+ * without credentials or fragment.
+ *
+ * What this does not do: fields the call does not state are kept as the SDK reported them,
+ * even where the SDK's own `path` or `search` differs from its `url` (analytics.js reports a
+ * canonical link's URL beside the browser's real query). `search` is stored in the client's
+ * spelling. An address that is not an absolute http(s) URL cannot be edited: a call that
+ * moves the path leaves no URL rather than a wrong one, and a `search` stated beside such an
+ * address is stored without touching it. The page columns, not these fields, are the
+ * normalized page: they come from the address alone.
  */
 function resolvePage(kind: EventKind, properties: unknown, contextPage: unknown): Json | null {
   const page: Json = isRecord(contextPage) ? { ...contextPage } : {};
@@ -145,16 +152,17 @@ function resolvePage(kind: EventKind, properties: unknown, contextPage: unknown)
       }
       if (own.search !== undefined) page.search = own.search;
     } else {
-      const before = address.href;
-      let moved = false;
-      if (own.path !== undefined) {
-        const from = address.pathname;
-        address.pathname = own.path;
-        moved = address.pathname !== from;
-      }
-      if (own.search !== undefined) address.search = own.search;
-      else if (moved) address.search = "";
-      if (address.href !== before) {
+      // What the call asks for is worked out on a copy, and applied only where it differs:
+      // assigning a part it already has can still respell the address ("/page?" loses its "?").
+      const wanted = new URL(address.href);
+      if (own.path !== undefined) wanted.pathname = own.path;
+      const moved = wanted.pathname !== address.pathname;
+      if (own.search !== undefined) wanted.search = own.search;
+      else if (moved) wanted.search = "";
+      const requeried = wanted.search !== address.search;
+      if (moved) address.pathname = wanted.pathname;
+      if (requeried) address.search = wanted.search;
+      if (moved || requeried) {
         address.username = "";
         address.password = "";
         address.hash = "";
