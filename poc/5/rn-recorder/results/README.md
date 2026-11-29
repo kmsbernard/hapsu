@@ -7,14 +7,18 @@ verdict per status, the Segment 401 long run, the PostHog identity answers (PoC 
 promoted-column fill rates (PoC 5 ③), Worker findings, the diff against the constructed
 fixtures, and the side calls.
 
-## 2026-11-29 recording checkpoint
+## 2026-11-30 iOS retry completion
+
+The [iOS continuation report](ios-retry-20261129/README.md) completes all seven required retry scenarios (123 requests). Combined with the five baseline scenarios below, iOS is **12/12 required**, and Android remains **13/13**. The optional iOS long 401 run was not performed. Existing baseline reports and all 84 CI replay fixtures are preserved; the new retry-only reports and per-event verification are in `ios-retry-20261129/`.
+
+## 2026-11-29 recording checkpoint (historical)
 
 | Device | Completed scenarios | Requests in completed runs | Request fixtures | SDK reports |
 |---|---:|---:|---:|---|
 | Android 16 emulator, API 36 (Google Play arm64, 36.1 image) | 13/13 | 197 | 17 Segment + 24 PostHog | [Segment](segment-analytics-react-native-2.24.2-android.md) · [PostHog](posthog-react-native-4.87.3-android.md) |
 | iPhone 17 simulator, iOS 27.2 | 5/12 required | 50 | 18 Segment + 25 PostHog | [Segment](segment-analytics-react-native-2.24.2-ios.md) · [PostHog](posthog-react-native-4.87.3-ios.md) |
 
-iOS completed startup, both SDK baselines, identity journey and lifecycle. The recorder answered the first upload from each SDK with HTTP 400 before recording paused during the five-minute wait. The iOS reports use only the five finished runs. All seven retry outcomes remain unmeasured. Resume in a fresh session by repeating `err-400` from the start. The iOS long 401 run is optional.
+iOS completed startup, both SDK baselines, identity journey and lifecycle. The recorder answered the first upload from each SDK with HTTP 400 before recording paused during the five-minute wait. The original iOS reports use only the five finished runs. All seven retry outcomes were unmeasured at this checkpoint; they are now covered by the continuation linked above. The iOS long 401 run is optional.
 
 ### Reading the Android retry tables
 
