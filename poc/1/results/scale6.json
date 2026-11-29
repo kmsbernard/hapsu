@@ -1,0 +1,14 @@
+{
+  "compaction": {
+    "rc": 0,
+    "out": " ⛅️ wrangler 4.169.0\n────────────────────\n? Are you sure you want to disable file compaction for table 'hapsu.events_x6' in bucket 'hapsu-p2-wejnc9'?\n🤖 Using fallback value in non-interactive context: yes\nSuccessfully disabled file compaction for table 'hapsu.events_x6' in bucket 'hapsu-p2-wejnc9'.\n"
+  },
+  "snapshot-expiration": {
+    "rc": 0,
+    "out": "\n ⛅️ wrangler 4.169.0\n────────────────────\nSuccessfully disabled snapshot expiration for table 'hapsu.events_x6' in bucket 'hapsu-p2-wejnc9'.\n"
+  },
+  "files": 1104,
+  "rows": 606000000,
+  "source_files": 184,
+  "copies": 6
+}

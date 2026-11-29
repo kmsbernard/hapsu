@@ -1,0 +1,481 @@
+{
+  "seed": 0.42,
+  "windows": {
+    "7d": ["2026-10-25", "2026-11-01"],
+    "30d": ["2026-10-02", "2026-11-01"]
+  },
+  "timelines": {
+    "7d": [
+      {
+        "group": "heavy",
+        "input_id": "usr_818495",
+        "linked": true,
+        "distinct_ids": ["e58b3de9-d24b-40c4-bd6f-44e36cb1895c", "usr_818495"],
+        "expected_rows": 1216
+      },
+      {
+        "group": "heavy",
+        "input_id": "usr_509768",
+        "linked": true,
+        "distinct_ids": ["53bbeb99-583d-45e5-bea8-f6c663974f72", "usr_509768"],
+        "expected_rows": 871
+      },
+      {
+        "group": "heavy",
+        "input_id": "usr_26495",
+        "linked": true,
+        "distinct_ids": ["03773d9d-8643-4432-adeb-9aa015609682", "usr_26495"],
+        "expected_rows": 815
+      },
+      {
+        "group": "heavy",
+        "input_id": "usr_354170",
+        "linked": true,
+        "distinct_ids": ["645d5a75-d79f-40c9-ab89-4a06e7e97ac9", "usr_354170"],
+        "expected_rows": 809
+      },
+      {
+        "group": "heavy",
+        "input_id": "usr_740653",
+        "linked": true,
+        "distinct_ids": ["02d9861c-d088-4354-8554-0353d2c13f83", "usr_740653"],
+        "expected_rows": 798
+      },
+      {
+        "group": "heavy",
+        "input_id": "usr_215677",
+        "linked": true,
+        "distinct_ids": [
+          "d385da16-8c48-4c43-aa29-f8befa137300",
+          "e565da0a-af7a-41fc-ac4e-661ec9302177",
+          "usr_215677"
+        ],
+        "expected_rows": 700
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_810291",
+        "linked": true,
+        "distinct_ids": ["8d1cd231-4b1c-4ed5-bdec-c21253725a19", "usr_810291"],
+        "expected_rows": 6
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_467021",
+        "linked": true,
+        "distinct_ids": ["094c499f-e829-4008-a070-7cd6b0ed5bec", "usr_467021"],
+        "expected_rows": 2
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_309904",
+        "linked": true,
+        "distinct_ids": ["61b3f057-0696-44fd-887e-294525e623be", "usr_309904"],
+        "expected_rows": 3
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_87811",
+        "linked": true,
+        "distinct_ids": ["3d9bffd6-51ec-40cc-ba28-faff4e0e9b78", "usr_87811"],
+        "expected_rows": 29
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_366726",
+        "linked": true,
+        "distinct_ids": ["dba28b7f-4fea-4c2f-945f-0942a1af260d", "usr_366726"],
+        "expected_rows": 5
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_298799",
+        "linked": true,
+        "distinct_ids": ["276724d0-a34c-4b70-8206-3b81aa48aae2", "usr_298799"],
+        "expected_rows": 13
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_499586",
+        "linked": true,
+        "distinct_ids": ["fd7945a8-9059-46c6-b5da-8cdf209bc3cc", "usr_499586"],
+        "expected_rows": 2
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_163113",
+        "linked": true,
+        "distinct_ids": ["69c31834-6115-403b-b238-1c3443f80009", "usr_163113"],
+        "expected_rows": 2
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_598959",
+        "linked": true,
+        "distinct_ids": ["f1dc136d-67d2-485f-b0da-2c2651dec88b", "usr_598959"],
+        "expected_rows": 3
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_207028",
+        "linked": true,
+        "distinct_ids": ["1440df25-0744-4649-83bc-4afdd291d03d", "usr_207028"],
+        "expected_rows": 59
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_213019",
+        "linked": true,
+        "distinct_ids": ["4eb725fc-64e4-4580-962b-31e851907df6", "usr_213019"],
+        "expected_rows": 100
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_803816",
+        "linked": true,
+        "distinct_ids": ["eaf7a945-26b8-4f60-b66c-b514afbf28e9", "usr_803816"],
+        "expected_rows": 36
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_142076",
+        "linked": true,
+        "distinct_ids": [
+          "13a4ce73-3257-4d57-8813-390736abf7e9",
+          "83a31208-f54b-4b8d-a47e-7b1f6a36a553",
+          "usr_142076"
+        ],
+        "expected_rows": 8
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_847458",
+        "linked": true,
+        "distinct_ids": [
+          "4b471939-fa2d-4911-a017-41c7968101e9",
+          "b45966c3-4e6d-4492-b5c3-8a730f24b6d9",
+          "usr_847458"
+        ],
+        "expected_rows": 13
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_226687",
+        "linked": true,
+        "distinct_ids": ["09d209e0-96e7-42b4-8bf9-8f9e999dc603", "usr_226687"],
+        "expected_rows": 10
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_156659",
+        "linked": true,
+        "distinct_ids": [
+          "5aab82b5-ee14-44c1-aad3-255929826216",
+          "87f4b772-95cf-4f42-baf2-871465b0c7e5",
+          "usr_156659"
+        ],
+        "expected_rows": 4
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_886432",
+        "linked": true,
+        "distinct_ids": ["b6aa2a66-a510-4f7e-9ba0-ba950af66a8b", "usr_886432"],
+        "expected_rows": 13
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_929626",
+        "linked": true,
+        "distinct_ids": ["c833e1f3-c599-4b1f-b2f7-69bc38ba99e6", "usr_929626"],
+        "expected_rows": 9
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_97256",
+        "linked": true,
+        "distinct_ids": ["da7a6cb7-74e3-4a63-b86d-dbb66b607ef0", "usr_97256"],
+        "expected_rows": 45
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_695483",
+        "linked": true,
+        "distinct_ids": ["c7415c0f-c354-4c85-96b0-e4d373da985e", "usr_695483"],
+        "expected_rows": 1
+      },
+      {
+        "group": "random_unlinked",
+        "input_id": "03dc9c60-4ebd-4aaa-a357-9aa2be9ab898",
+        "linked": false,
+        "distinct_ids": ["03dc9c60-4ebd-4aaa-a357-9aa2be9ab898"],
+        "expected_rows": 10
+      },
+      {
+        "group": "random_unlinked",
+        "input_id": "5733112b-5464-4428-bbdf-0e012b648730",
+        "linked": false,
+        "distinct_ids": ["5733112b-5464-4428-bbdf-0e012b648730"],
+        "expected_rows": 5
+      },
+      {
+        "group": "random_unlinked",
+        "input_id": "25b1d763-abca-4167-98cc-4dc188683819",
+        "linked": false,
+        "distinct_ids": ["25b1d763-abca-4167-98cc-4dc188683819"],
+        "expected_rows": 16
+      },
+      {
+        "group": "random_unlinked",
+        "input_id": "c3ee8520-7a44-45cd-a498-2fdc4e270e15",
+        "linked": false,
+        "distinct_ids": ["c3ee8520-7a44-45cd-a498-2fdc4e270e15"],
+        "expected_rows": 1
+      }
+    ],
+    "30d": [
+      {
+        "group": "heavy",
+        "input_id": "usr_818495",
+        "linked": true,
+        "distinct_ids": ["e58b3de9-d24b-40c4-bd6f-44e36cb1895c", "usr_818495"],
+        "expected_rows": 5095
+      },
+      {
+        "group": "heavy",
+        "input_id": "usr_509768",
+        "linked": true,
+        "distinct_ids": ["53bbeb99-583d-45e5-bea8-f6c663974f72", "usr_509768"],
+        "expected_rows": 3921
+      },
+      {
+        "group": "heavy",
+        "input_id": "usr_26495",
+        "linked": true,
+        "distinct_ids": ["03773d9d-8643-4432-adeb-9aa015609682", "usr_26495"],
+        "expected_rows": 3559
+      },
+      {
+        "group": "heavy",
+        "input_id": "usr_354170",
+        "linked": true,
+        "distinct_ids": ["645d5a75-d79f-40c9-ab89-4a06e7e97ac9", "usr_354170"],
+        "expected_rows": 3513
+      },
+      {
+        "group": "heavy",
+        "input_id": "usr_965820",
+        "linked": true,
+        "distinct_ids": [
+          "06018593-197e-45e1-8da8-f676cf631d4e",
+          "af162079-9024-45c4-a4f2-89b5f3f1cb43",
+          "usr_965820"
+        ],
+        "expected_rows": 2968
+      },
+      {
+        "group": "heavy",
+        "input_id": "usr_163988",
+        "linked": true,
+        "distinct_ids": ["8bec1a18-53c2-40a3-95be-e2272072ad86", "usr_163988"],
+        "expected_rows": 2958
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_810291",
+        "linked": true,
+        "distinct_ids": ["8d1cd231-4b1c-4ed5-bdec-c21253725a19", "usr_810291"],
+        "expected_rows": 20
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_467021",
+        "linked": true,
+        "distinct_ids": ["094c499f-e829-4008-a070-7cd6b0ed5bec", "usr_467021"],
+        "expected_rows": 8
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_309904",
+        "linked": true,
+        "distinct_ids": ["61b3f057-0696-44fd-887e-294525e623be", "usr_309904"],
+        "expected_rows": 29
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_87811",
+        "linked": true,
+        "distinct_ids": ["3d9bffd6-51ec-40cc-ba28-faff4e0e9b78", "usr_87811"],
+        "expected_rows": 123
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_366726",
+        "linked": true,
+        "distinct_ids": ["dba28b7f-4fea-4c2f-945f-0942a1af260d", "usr_366726"],
+        "expected_rows": 14
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_298799",
+        "linked": true,
+        "distinct_ids": ["276724d0-a34c-4b70-8206-3b81aa48aae2", "usr_298799"],
+        "expected_rows": 56
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_499586",
+        "linked": true,
+        "distinct_ids": ["fd7945a8-9059-46c6-b5da-8cdf209bc3cc", "usr_499586"],
+        "expected_rows": 5
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_163113",
+        "linked": true,
+        "distinct_ids": ["69c31834-6115-403b-b238-1c3443f80009", "usr_163113"],
+        "expected_rows": 18
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_598959",
+        "linked": true,
+        "distinct_ids": ["f1dc136d-67d2-485f-b0da-2c2651dec88b", "usr_598959"],
+        "expected_rows": 31
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_663426",
+        "linked": true,
+        "distinct_ids": ["ec81c02a-6d9e-44e2-bb14-df9a88c7e30a", "usr_663426"],
+        "expected_rows": 93
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_207028",
+        "linked": true,
+        "distinct_ids": ["1440df25-0744-4649-83bc-4afdd291d03d", "usr_207028"],
+        "expected_rows": 245
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_213019",
+        "linked": true,
+        "distinct_ids": ["4eb725fc-64e4-4580-962b-31e851907df6", "usr_213019"],
+        "expected_rows": 463
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_803816",
+        "linked": true,
+        "distinct_ids": ["eaf7a945-26b8-4f60-b66c-b514afbf28e9", "usr_803816"],
+        "expected_rows": 36
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_142076",
+        "linked": true,
+        "distinct_ids": [
+          "13a4ce73-3257-4d57-8813-390736abf7e9",
+          "83a31208-f54b-4b8d-a47e-7b1f6a36a553",
+          "usr_142076"
+        ],
+        "expected_rows": 32
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_847458",
+        "linked": true,
+        "distinct_ids": [
+          "4b471939-fa2d-4911-a017-41c7968101e9",
+          "b45966c3-4e6d-4492-b5c3-8a730f24b6d9",
+          "usr_847458"
+        ],
+        "expected_rows": 66
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_226687",
+        "linked": true,
+        "distinct_ids": ["09d209e0-96e7-42b4-8bf9-8f9e999dc603", "usr_226687"],
+        "expected_rows": 116
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_156659",
+        "linked": true,
+        "distinct_ids": [
+          "5aab82b5-ee14-44c1-aad3-255929826216",
+          "87f4b772-95cf-4f42-baf2-871465b0c7e5",
+          "usr_156659"
+        ],
+        "expected_rows": 19
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_886432",
+        "linked": true,
+        "distinct_ids": ["b6aa2a66-a510-4f7e-9ba0-ba950af66a8b", "usr_886432"],
+        "expected_rows": 63
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_929626",
+        "linked": true,
+        "distinct_ids": ["c833e1f3-c599-4b1f-b2f7-69bc38ba99e6", "usr_929626"],
+        "expected_rows": 38
+      },
+      {
+        "group": "random_linked",
+        "input_id": "usr_97256",
+        "linked": true,
+        "distinct_ids": ["da7a6cb7-74e3-4a63-b86d-dbb66b607ef0", "usr_97256"],
+        "expected_rows": 227
+      },
+      {
+        "group": "random_unlinked",
+        "input_id": "03dc9c60-4ebd-4aaa-a357-9aa2be9ab898",
+        "linked": false,
+        "distinct_ids": ["03dc9c60-4ebd-4aaa-a357-9aa2be9ab898"],
+        "expected_rows": 49
+      },
+      {
+        "group": "random_unlinked",
+        "input_id": "5733112b-5464-4428-bbdf-0e012b648730",
+        "linked": false,
+        "distinct_ids": ["5733112b-5464-4428-bbdf-0e012b648730"],
+        "expected_rows": 52
+      },
+      {
+        "group": "random_unlinked",
+        "input_id": "25b1d763-abca-4167-98cc-4dc188683819",
+        "linked": false,
+        "distinct_ids": ["25b1d763-abca-4167-98cc-4dc188683819"],
+        "expected_rows": 16
+      },
+      {
+        "group": "random_unlinked",
+        "input_id": "c3ee8520-7a44-45cd-a498-2fdc4e270e15",
+        "linked": false,
+        "distinct_ids": ["c3ee8520-7a44-45cd-a498-2fdc4e270e15"],
+        "expected_rows": 1
+      }
+    ]
+  },
+  "json_properties_6m": {
+    "electronics_views": 468501,
+    "added_quantity_sum": 4328551,
+    "viewed_price_cents_sum": 53425413130,
+    "added_is_promo_true": 576661,
+    "added_rows": 1442949,
+    "viewed_experiment_variant_test": 1251434,
+    "added_quantity_as_str_non_null": 0
+  },
+  "json_context_os_1m": {
+    "None": 1240196,
+    "Android": 9323869,
+    "Mac OS X": 292023,
+    "Windows": 305380,
+    "iOS": 9418205
+  }
+}

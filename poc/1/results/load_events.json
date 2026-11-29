@@ -1,0 +1,1705 @@
+{
+  "days": {
+    "2026-05-01": {
+      "rows": 397921,
+      "bytes": 63578239,
+      "row_groups": 1,
+      "source_files": 1,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/d05a715b-1e0c-48df-ac51-594f470fae7d.parquet",
+      "encode_s": 2.19,
+      "upload_s": 4.56
+    },
+    "2026-05-02": {
+      "rows": 447329,
+      "bytes": 69792993,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/35042511-5deb-492e-b998-bba32f909ffb.parquet",
+      "encode_s": 2.37,
+      "upload_s": 4.66
+    },
+    "2026-05-03": {
+      "rows": 448956,
+      "bytes": 69298284,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/0cdf4d49-1d9b-49af-b30f-5c15f9e1fb8a.parquet",
+      "encode_s": 2.39,
+      "upload_s": 4.71
+    },
+    "2026-05-04": {
+      "rows": 402307,
+      "bytes": 61655055,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/85fb1b47-227f-401a-8f93-543ec6068b54.parquet",
+      "encode_s": 2.31,
+      "upload_s": 6.68
+    },
+    "2026-05-05": {
+      "rows": 403760,
+      "bytes": 61497685,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/cad103f2-989e-4fca-b666-a22060256f38.parquet",
+      "encode_s": 2.3,
+      "upload_s": 7.09
+    },
+    "2026-05-06": {
+      "rows": 405213,
+      "bytes": 61507358,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/069bfe4d-af6c-4682-8739-9ad36a493428.parquet",
+      "encode_s": 2.29,
+      "upload_s": 6.78
+    },
+    "2026-05-07": {
+      "rows": 406662,
+      "bytes": 61485603,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/b8e4c33c-a83b-4ee7-8b63-31ee893be0c0.parquet",
+      "encode_s": 0.88,
+      "upload_s": 5.48
+    },
+    "2026-05-08": {
+      "rows": 408096,
+      "bytes": 61484628,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/7cc12a4a-0734-4551-9fb9-24ba2f934942.parquet",
+      "encode_s": 0.95,
+      "upload_s": 5.48
+    },
+    "2026-05-09": {
+      "rows": 458694,
+      "bytes": 68713723,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/23eda92c-0cc4-413d-b243-12bdd1d93ff6.parquet",
+      "encode_s": 0.94,
+      "upload_s": 5.34
+    },
+    "2026-05-10": {
+      "rows": 460332,
+      "bytes": 68849763,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/72b290b1-7877-4d94-880d-9cdb3141be11.parquet",
+      "encode_s": 0.93,
+      "upload_s": 4.61
+    },
+    "2026-05-11": {
+      "rows": 412452,
+      "bytes": 61829536,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/59bb8a7f-9fb2-4953-a0b0-e1f2bbc52b9f.parquet",
+      "encode_s": 0.82,
+      "upload_s": 4.47
+    },
+    "2026-05-12": {
+      "rows": 413911,
+      "bytes": 61982115,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/4e6b2e26-8961-4232-ab65-539d54dd8de9.parquet",
+      "encode_s": 0.75,
+      "upload_s": 3.83
+    },
+    "2026-05-13": {
+      "rows": 415343,
+      "bytes": 62186336,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/7fe435ea-b262-462d-aa6d-50c45bb27c33.parquet",
+      "encode_s": 0.83,
+      "upload_s": 5.49
+    },
+    "2026-05-14": {
+      "rows": 416810,
+      "bytes": 62449196,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/5000f66e-a1d0-4164-85b7-f0bd10b91dbf.parquet",
+      "encode_s": 0.84,
+      "upload_s": 6.15
+    },
+    "2026-05-15": {
+      "rows": 418253,
+      "bytes": 62599453,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/e81a71c8-80db-4842-acb3-50baed45e585.parquet",
+      "encode_s": 0.81,
+      "upload_s": 6.0
+    },
+    "2026-05-16": {
+      "rows": 470060,
+      "bytes": 70026039,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/2e680a0d-a638-4537-86ba-da132d17115d.parquet",
+      "encode_s": 0.94,
+      "upload_s": 5.51
+    },
+    "2026-05-17": {
+      "rows": 471696,
+      "bytes": 70303563,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/79ba7704-5333-42c3-8764-06170d2ac151.parquet",
+      "encode_s": 0.89,
+      "upload_s": 5.82
+    },
+    "2026-05-18": {
+      "rows": 422607,
+      "bytes": 63221265,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/bff22ce6-6295-4473-8aa6-04ffdb5a4ce5.parquet",
+      "encode_s": 0.77,
+      "upload_s": 5.46
+    },
+    "2026-05-19": {
+      "rows": 424049,
+      "bytes": 63348254,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/d3caf114-ca42-4e58-9e38-d49fcbc7f295.parquet",
+      "encode_s": 0.78,
+      "upload_s": 1.84
+    },
+    "2026-05-20": {
+      "rows": 425510,
+      "bytes": 63556041,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/db31b302-f661-4482-8535-39ddebb14584.parquet",
+      "encode_s": 1.2,
+      "upload_s": 5.99
+    },
+    "2026-05-21": {
+      "rows": 426943,
+      "bytes": 63775831,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/18b04572-4707-4823-8c6a-57c4a911d8ea.parquet",
+      "encode_s": 1.16,
+      "upload_s": 6.35
+    },
+    "2026-05-22": {
+      "rows": 428410,
+      "bytes": 63898363,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/84912037-d7d2-46f9-9ee9-65113be7ad02.parquet",
+      "encode_s": 1.15,
+      "upload_s": 6.61
+    },
+    "2026-05-23": {
+      "rows": 481424,
+      "bytes": 71671311,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/b7f8f839-e94e-4d41-800a-dc760af24307.parquet",
+      "encode_s": 1.17,
+      "upload_s": 6.14
+    },
+    "2026-05-24": {
+      "rows": 483058,
+      "bytes": 71857404,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/1133f9f5-2627-4dc8-ae38-13b91cb36fb6.parquet",
+      "encode_s": 1.09,
+      "upload_s": 5.54
+    },
+    "2026-05-25": {
+      "rows": 432756,
+      "bytes": 64580210,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/24e6680f-2c6b-4973-9d4e-9ef02d2ebf85.parquet",
+      "encode_s": 0.81,
+      "upload_s": 5.58
+    },
+    "2026-05-26": {
+      "rows": 434191,
+      "bytes": 64814671,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/0614b07b-cfa9-47c1-8b56-f8aaf8a808c1.parquet",
+      "encode_s": 0.97,
+      "upload_s": 5.4
+    },
+    "2026-05-27": {
+      "rows": 435661,
+      "bytes": 65038354,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/880bd09f-f747-45d1-809a-9239954efda5.parquet",
+      "encode_s": 1.15,
+      "upload_s": 5.41
+    },
+    "2026-05-28": {
+      "rows": 437092,
+      "bytes": 65232565,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/86ac326c-41ab-4861-bd09-7114a3f33fdb.parquet",
+      "encode_s": 1.13,
+      "upload_s": 5.23
+    },
+    "2026-05-29": {
+      "rows": 438552,
+      "bytes": 65419137,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/6dea22d4-553a-48fe-96b9-2823fdda5268.parquet",
+      "encode_s": 1.18,
+      "upload_s": 5.24
+    },
+    "2026-05-30": {
+      "rows": 492797,
+      "bytes": 73316463,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/6ccfde47-16ea-4975-b506-b5da15c571ed.parquet",
+      "encode_s": 1.35,
+      "upload_s": 4.97
+    },
+    "2026-05-31": {
+      "rows": 494421,
+      "bytes": 73623188,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/0fb8d3e6-9e5a-4485-ae3c-93c6630b2f3e.parquet",
+      "encode_s": 1.24,
+      "upload_s": 6.0
+    },
+    "2026-06-01": {
+      "rows": 442907,
+      "bytes": 66103946,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/fc3ce300-1351-4696-82a4-610dc75e4dc4.parquet",
+      "encode_s": 3.47,
+      "upload_s": 7.15
+    },
+    "2026-06-02": {
+      "rows": 444345,
+      "bytes": 66255302,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/8e66f033-681c-48cf-8a6f-1b1428bde55e.parquet",
+      "encode_s": 3.55,
+      "upload_s": 6.89
+    },
+    "2026-06-03": {
+      "rows": 445789,
+      "bytes": 66440626,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/091f9b73-1572-4595-8e1a-5567f48aaad3.parquet",
+      "encode_s": 3.46,
+      "upload_s": 6.31
+    },
+    "2026-06-04": {
+      "rows": 447261,
+      "bytes": 66647760,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/bd2dd173-2926-440c-b154-03131e5fed19.parquet",
+      "encode_s": 3.48,
+      "upload_s": 6.7
+    },
+    "2026-06-05": {
+      "rows": 448684,
+      "bytes": 66888005,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/e5a984d5-a67d-4794-83d9-c4c8e7eb804e.parquet",
+      "encode_s": 3.48,
+      "upload_s": 6.79
+    },
+    "2026-06-06": {
+      "rows": 504166,
+      "bytes": 75004138,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/dd54c957-6dd5-4bc9-83fd-b16a9b3553a2.parquet",
+      "encode_s": 3.72,
+      "upload_s": 6.19
+    },
+    "2026-06-07": {
+      "rows": 505807,
+      "bytes": 75161312,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/71ea3da6-ec77-4abf-b2a8-b9c74bea5b4f.parquet",
+      "encode_s": 1.7,
+      "upload_s": 6.66
+    },
+    "2026-06-08": {
+      "rows": 453035,
+      "bytes": 67498487,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/32ca6fd8-473a-4652-85ab-ac21d5cfb239.parquet",
+      "encode_s": 1.49,
+      "upload_s": 6.74
+    },
+    "2026-06-09": {
+      "rows": 454502,
+      "bytes": 67795219,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/97efd661-2240-4fa5-93f0-53319670554a.parquet",
+      "encode_s": 1.34,
+      "upload_s": 6.9
+    },
+    "2026-06-10": {
+      "rows": 455938,
+      "bytes": 67990367,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/2a1c9f49-2a43-4609-8dab-cd454f93d05b.parquet",
+      "encode_s": 1.36,
+      "upload_s": 7.19
+    },
+    "2026-06-11": {
+      "rows": 457406,
+      "bytes": 68167311,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/34f18d58-f7ac-4a43-ab6d-0ca128b1144d.parquet",
+      "encode_s": 1.27,
+      "upload_s": 6.89
+    },
+    "2026-06-12": {
+      "rows": 458839,
+      "bytes": 68469219,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/b30c8197-95b9-40f6-8d08-68f77c3d0aa4.parquet",
+      "encode_s": 1.12,
+      "upload_s": 6.47
+    },
+    "2026-06-13": {
+      "rows": 515536,
+      "bytes": 76690092,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/f242d9d3-4057-4b40-a530-0b4165ed02ed.parquet",
+      "encode_s": 1.79,
+      "upload_s": 6.12
+    },
+    "2026-06-14": {
+      "rows": 517151,
+      "bytes": 76833447,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/8c8ff52f-c612-4499-9650-b00d414eea05.parquet",
+      "encode_s": 1.71,
+      "upload_s": 6.55
+    },
+    "2026-06-15": {
+      "rows": 463193,
+      "bytes": 69018350,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/edfef9cb-0826-4e41-9273-63d27f0a1847.parquet",
+      "encode_s": 1.43,
+      "upload_s": 6.3
+    },
+    "2026-06-16": {
+      "rows": 464643,
+      "bytes": 69135515,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/7c60c804-bc9e-45b0-9e2c-9d76ccaf3f30.parquet",
+      "encode_s": 1.47,
+      "upload_s": 7.14
+    },
+    "2026-06-17": {
+      "rows": 466106,
+      "bytes": 69477203,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/0c1cc9ea-6e13-494e-b7a0-43e06fdcbef3.parquet",
+      "encode_s": 1.33,
+      "upload_s": 6.69
+    },
+    "2026-06-18": {
+      "rows": 467540,
+      "bytes": 69691314,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/78aae3e2-9691-4bfd-9140-0a9fb1e7f263.parquet",
+      "encode_s": 1.23,
+      "upload_s": 7.27
+    },
+    "2026-06-19": {
+      "rows": 468997,
+      "bytes": 69862254,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/fa3d7c6d-bfe9-433c-82b5-2b5655fc430c.parquet",
+      "encode_s": 1.19,
+      "upload_s": 6.75
+    },
+    "2026-06-20": {
+      "rows": 526894,
+      "bytes": 78275873,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/4a5a2f10-4f23-4f41-a607-11345cd34cfb.parquet",
+      "encode_s": 1.32,
+      "upload_s": 6.74
+    },
+    "2026-06-21": {
+      "rows": 528530,
+      "bytes": 78475619,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/ca317668-3bc0-4f6a-a9df-e44665ff327e.parquet",
+      "encode_s": 1.17,
+      "upload_s": 6.82
+    },
+    "2026-06-22": {
+      "rows": 473334,
+      "bytes": 70470419,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/dbb4286a-df7f-4d50-b327-3630dc82a176.parquet",
+      "encode_s": 1.12,
+      "upload_s": 6.29
+    },
+    "2026-06-23": {
+      "rows": 474799,
+      "bytes": 70742946,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/a065ba78-bfc8-4c28-8542-259d6a3ba9b1.parquet",
+      "encode_s": 1.05,
+      "upload_s": 6.48
+    },
+    "2026-06-24": {
+      "rows": 476238,
+      "bytes": 70866023,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/3f6a6b38-9961-4546-8a99-77a6b5edc232.parquet",
+      "encode_s": 1.01,
+      "upload_s": 6.13
+    },
+    "2026-06-25": {
+      "rows": 477682,
+      "bytes": 71153780,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/a2e9fec9-d076-4428-8ffd-3bda23b59785.parquet",
+      "encode_s": 1.39,
+      "upload_s": 7.4
+    },
+    "2026-06-26": {
+      "rows": 479151,
+      "bytes": 71358672,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/6d277832-fabe-408b-ab69-7f536603dbf4.parquet",
+      "encode_s": 1.32,
+      "upload_s": 6.07
+    },
+    "2026-06-27": {
+      "rows": 538262,
+      "bytes": 79922417,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/ef67f515-d773-4857-85dd-9f9de9a48c47.parquet",
+      "encode_s": 1.42,
+      "upload_s": 5.91
+    },
+    "2026-06-28": {
+      "rows": 539889,
+      "bytes": 80107082,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/8229ada6-366b-43df-a61a-beb740465730.parquet",
+      "encode_s": 1.48,
+      "upload_s": 6.98
+    },
+    "2026-06-29": {
+      "rows": 483490,
+      "bytes": 71976861,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/622117f1-4d7a-4709-9660-d2283d4b89e8.parquet",
+      "encode_s": 1.36,
+      "upload_s": 7.29
+    },
+    "2026-06-30": {
+      "rows": 484954,
+      "bytes": 72308043,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/3b8d4a6a-5048-431c-9ead-f6072703771b.parquet",
+      "encode_s": 1.3,
+      "upload_s": 6.77
+    },
+    "2026-07-01": {
+      "rows": 486378,
+      "bytes": 72423629,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/c7508ba5-d2c2-4eea-8dd8-bd7af675c52f.parquet",
+      "encode_s": 3.17,
+      "upload_s": 8.77
+    },
+    "2026-07-02": {
+      "rows": 487849,
+      "bytes": 72686515,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/5219a8f5-582e-45cd-820e-7f2187c6b4a7.parquet",
+      "encode_s": 3.24,
+      "upload_s": 6.93
+    },
+    "2026-07-03": {
+      "rows": 489287,
+      "bytes": 72856490,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/737bd6d1-b7c3-4fd8-b7f7-522f3f8fd4af.parquet",
+      "encode_s": 3.14,
+      "upload_s": 6.41
+    },
+    "2026-07-04": {
+      "rows": 549636,
+      "bytes": 81645425,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/699565cc-e1f0-45c8-a1a7-7c326e6beaa6.parquet",
+      "encode_s": 3.31,
+      "upload_s": 7.2
+    },
+    "2026-07-05": {
+      "rows": 551253,
+      "bytes": 81783024,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/78918404-9b93-4ba7-afd2-73178817e387.parquet",
+      "encode_s": 3.36,
+      "upload_s": 6.98
+    },
+    "2026-07-06": {
+      "rows": 493641,
+      "bytes": 73528107,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/4af55cbb-1606-453c-a919-c748b7ad9c65.parquet",
+      "encode_s": 3.25,
+      "upload_s": 32.41
+    },
+    "2026-07-07": {
+      "rows": 495087,
+      "bytes": 73684248,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/fb0edfd6-09a9-4937-8f9d-21f5d52fa6c4.parquet",
+      "encode_s": 0.95,
+      "upload_s": 6.66
+    },
+    "2026-07-08": {
+      "rows": 496545,
+      "bytes": 73880141,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/ba1ab200-6544-4794-a153-d05047a19e8d.parquet",
+      "encode_s": 1.04,
+      "upload_s": 5.53
+    },
+    "2026-07-09": {
+      "rows": 497976,
+      "bytes": 74166014,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/74ae60c3-5bf7-401b-b244-443a7168caa4.parquet",
+      "encode_s": 1.03,
+      "upload_s": 5.13
+    },
+    "2026-07-10": {
+      "rows": 499438,
+      "bytes": 74366815,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/dc2b5eeb-723b-4033-8544-6e2dd37b2b56.parquet",
+      "encode_s": 0.98,
+      "upload_s": 5.36
+    },
+    "2026-07-11": {
+      "rows": 560990,
+      "bytes": 83280895,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/9ca60534-4b68-40c7-84b6-808ff0765cb6.parquet",
+      "encode_s": 1.03,
+      "upload_s": 4.36
+    },
+    "2026-07-12": {
+      "rows": 562629,
+      "bytes": 83520006,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/8ef1a57e-b63b-4c89-988e-4a86509e0684.parquet",
+      "encode_s": 1.18,
+      "upload_s": 6.29
+    },
+    "2026-07-13": {
+      "rows": 503794,
+      "bytes": 74938387,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/4b15177b-2745-4572-bf4e-2c493f0d5e91.parquet",
+      "encode_s": 0.98,
+      "upload_s": 6.1
+    },
+    "2026-07-14": {
+      "rows": 505235,
+      "bytes": 75141836,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/9797dab6-4f7b-4ae2-a711-5dcedcf23442.parquet",
+      "encode_s": 0.95,
+      "upload_s": 6.36
+    },
+    "2026-07-15": {
+      "rows": 506697,
+      "bytes": 75394940,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/855eea8a-c483-4579-af79-e9d9ca6284ad.parquet",
+      "encode_s": 0.9,
+      "upload_s": 6.4
+    },
+    "2026-07-16": {
+      "rows": 508121,
+      "bytes": 75599190,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/5355454e-ca09-4dfe-a6f9-1d6a7d41b7a0.parquet",
+      "encode_s": 0.9,
+      "upload_s": 6.12
+    },
+    "2026-07-17": {
+      "rows": 509593,
+      "bytes": 75789166,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/055d8a6f-d877-4ebf-8c8d-af8ef712695c.parquet",
+      "encode_s": 0.96,
+      "upload_s": 6.4
+    },
+    "2026-07-18": {
+      "rows": 572367,
+      "bytes": 84874155,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/b8f59d6b-aca9-418c-afd9-a526c6cf1605.parquet",
+      "encode_s": 1.06,
+      "upload_s": 6.47
+    },
+    "2026-07-19": {
+      "rows": 573977,
+      "bytes": 85100085,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/516b230f-bc36-4d27-a894-b469aaead60d.parquet",
+      "encode_s": 1.04,
+      "upload_s": 6.13
+    },
+    "2026-07-20": {
+      "rows": 513940,
+      "bytes": 76432488,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/672b3551-4cbc-4ecc-abb8-65cc568fa8e7.parquet",
+      "encode_s": 0.92,
+      "upload_s": 6.11
+    },
+    "2026-07-21": {
+      "rows": 515381,
+      "bytes": 76664320,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/1d01de4d-4b21-4318-ba0d-baa16eedd50f.parquet",
+      "encode_s": 0.89,
+      "upload_s": 6.03
+    },
+    "2026-07-22": {
+      "rows": 516843,
+      "bytes": 76850534,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/0a183efd-d343-4b95-8e46-1c178af93593.parquet",
+      "encode_s": 1.12,
+      "upload_s": 5.83
+    },
+    "2026-07-23": {
+      "rows": 518286,
+      "bytes": 77138406,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/4725dba7-aaac-4b3a-a859-95942e42b1ab.parquet",
+      "encode_s": 1.03,
+      "upload_s": 6.56
+    },
+    "2026-07-24": {
+      "rows": 519727,
+      "bytes": 77293498,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/e98159dc-5ffd-4f43-9b61-9becccd452e0.parquet",
+      "encode_s": 1.04,
+      "upload_s": 6.1
+    },
+    "2026-07-25": {
+      "rows": 583728,
+      "bytes": 86615000,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/5edc88b1-e05b-4ed7-8aba-8354d306d6f8.parquet",
+      "encode_s": 1.16,
+      "upload_s": 7.7
+    },
+    "2026-07-26": {
+      "rows": 585348,
+      "bytes": 86910681,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/79544891-acd6-4505-9d28-be117d229e60.parquet",
+      "encode_s": 1.1,
+      "upload_s": 6.71
+    },
+    "2026-07-27": {
+      "rows": 524095,
+      "bytes": 78001895,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/01deffbf-1141-4a75-9b31-47609945047d.parquet",
+      "encode_s": 0.87,
+      "upload_s": 5.75
+    },
+    "2026-07-28": {
+      "rows": 525538,
+      "bytes": 78173110,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/a6a1af4a-3300-4f78-b7f0-70967bdeff8b.parquet",
+      "encode_s": 0.91,
+      "upload_s": 5.49
+    },
+    "2026-07-29": {
+      "rows": 526984,
+      "bytes": 78403203,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/99a56f57-ba1f-4ec0-a946-fdcf43b3fed9.parquet",
+      "encode_s": 0.92,
+      "upload_s": 5.35
+    },
+    "2026-07-30": {
+      "rows": 528442,
+      "bytes": 78640202,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/ff6e5ffe-a3f6-4fb3-873a-d3d57cc3b0e7.parquet",
+      "encode_s": 0.91,
+      "upload_s": 5.02
+    },
+    "2026-07-31": {
+      "rows": 529866,
+      "bytes": 78872637,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/f4439e5c-c18b-45de-baef-ce759d3f2d9d.parquet",
+      "encode_s": 0.87,
+      "upload_s": 4.88
+    },
+    "2026-08-01": {
+      "rows": 595097,
+      "bytes": 88330203,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/56bfe03e-dcde-4c44-8831-4535066b7789.parquet",
+      "encode_s": 2.05,
+      "upload_s": 7.17
+    },
+    "2026-08-02": {
+      "rows": 596718,
+      "bytes": 88567105,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/8d0ccd95-2d21-4f71-b211-5fb12ed6ead8.parquet",
+      "encode_s": 2.09,
+      "upload_s": 7.77
+    },
+    "2026-08-03": {
+      "rows": 534236,
+      "bytes": 79493641,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/58c656d2-8f4f-486a-80b7-0397f75e3985.parquet",
+      "encode_s": 1.7,
+      "upload_s": 6.81
+    },
+    "2026-08-04": {
+      "rows": 535681,
+      "bytes": 79618681,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/eab3fbb3-6d8f-4769-a86f-e83883612270.parquet",
+      "encode_s": 1.62,
+      "upload_s": 7.35
+    },
+    "2026-08-05": {
+      "rows": 537131,
+      "bytes": 79782022,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/73883736-1161-4959-b04d-ed1820e2918c.parquet",
+      "encode_s": 1.99,
+      "upload_s": 6.82
+    },
+    "2026-08-06": {
+      "rows": 538582,
+      "bytes": 80050777,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/af8d1e40-065f-4ade-9c81-cfd1053c55a7.parquet",
+      "encode_s": 1.93,
+      "upload_s": 7.56
+    },
+    "2026-08-07": {
+      "rows": 540035,
+      "bytes": 80312901,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/b0d968cd-4a2a-4116-9033-9c6d2bca10f6.parquet",
+      "encode_s": 1.13,
+      "upload_s": 7.04
+    },
+    "2026-08-08": {
+      "rows": 606452,
+      "bytes": 90003709,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/0f4ae621-bd8a-4d5e-80c1-25732fd89cbd.parquet",
+      "encode_s": 1.19,
+      "upload_s": 8.61
+    },
+    "2026-08-09": {
+      "rows": 608075,
+      "bytes": 90169748,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/a57957b4-e236-4ed2-b877-deec3f519ad5.parquet",
+      "encode_s": 1.16,
+      "upload_s": 7.04
+    },
+    "2026-08-10": {
+      "rows": 544400,
+      "bytes": 80938120,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/b9e945ad-5a1d-4697-8017-4c5c6f90b319.parquet",
+      "encode_s": 1.0,
+      "upload_s": 7.63
+    },
+    "2026-08-11": {
+      "rows": 545836,
+      "bytes": 81085494,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/7394df7f-39e2-4c93-bd87-e3a0ee426330.parquet",
+      "encode_s": 0.93,
+      "upload_s": 6.85
+    },
+    "2026-08-12": {
+      "rows": 547270,
+      "bytes": 81316194,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/8fe1e041-43c0-4766-946a-987be74af131.parquet",
+      "encode_s": 0.93,
+      "upload_s": 6.61
+    },
+    "2026-08-13": {
+      "rows": 548736,
+      "bytes": 81568089,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/93f8306b-9b88-4fb2-b9d2-be0778cd9a68.parquet",
+      "encode_s": 1.0,
+      "upload_s": 7.06
+    },
+    "2026-08-14": {
+      "rows": 550174,
+      "bytes": 81804107,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/ffb13bd8-f437-457d-8b3f-23b400a8dbcf.parquet",
+      "encode_s": 1.02,
+      "upload_s": 6.76
+    },
+    "2026-08-15": {
+      "rows": 617815,
+      "bytes": 91590844,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/f0ef652b-0e23-46e6-adf2-afeef6a6fca6.parquet",
+      "encode_s": 1.1,
+      "upload_s": 7.11
+    },
+    "2026-08-16": {
+      "rows": 619470,
+      "bytes": 91746948,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/0ace6c06-4d4e-4db4-b37e-1f8e7fd1e982.parquet",
+      "encode_s": 1.06,
+      "upload_s": 7.06
+    },
+    "2026-08-17": {
+      "rows": 554529,
+      "bytes": 82416447,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/ddd3664c-4d8a-4560-b18e-e0f955822499.parquet",
+      "encode_s": 0.99,
+      "upload_s": 6.71
+    },
+    "2026-08-18": {
+      "rows": 555980,
+      "bytes": 82603553,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/54df74d8-50c0-4f62-abcc-18a4b4f25f4d.parquet",
+      "encode_s": 0.94,
+      "upload_s": 6.1
+    },
+    "2026-08-19": {
+      "rows": 557425,
+      "bytes": 82891110,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/ff40cf44-8a95-4261-bb88-5718be19158f.parquet",
+      "encode_s": 1.24,
+      "upload_s": 5.44
+    },
+    "2026-08-20": {
+      "rows": 558872,
+      "bytes": 83010385,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/ec7b2b46-6974-4c0f-8690-270c0fbc3b56.parquet",
+      "encode_s": 1.22,
+      "upload_s": 6.49
+    },
+    "2026-08-21": {
+      "rows": 560332,
+      "bytes": 83237097,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/b1ce8b01-41e9-42ee-934b-a68f81f1207c.parquet",
+      "encode_s": 1.21,
+      "upload_s": 7.3
+    },
+    "2026-08-22": {
+      "rows": 629185,
+      "bytes": 93262931,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/312c7833-f7e1-4102-952d-ac80717d016b.parquet",
+      "encode_s": 1.51,
+      "upload_s": 8.26
+    },
+    "2026-08-23": {
+      "rows": 630819,
+      "bytes": 93505736,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/29f37254-9e40-4cff-8104-b3d7e0f3b640.parquet",
+      "encode_s": 1.48,
+      "upload_s": 7.14
+    },
+    "2026-08-24": {
+      "rows": 564682,
+      "bytes": 84016750,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/cfc54f03-19c4-4552-88e8-c86cd5601713.parquet",
+      "encode_s": 1.37,
+      "upload_s": 7.0
+    },
+    "2026-08-25": {
+      "rows": 566136,
+      "bytes": 84109983,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/848a0f02-7859-4ac8-928a-cb45c957073f.parquet",
+      "encode_s": 0.95,
+      "upload_s": 3.64
+    },
+    "2026-08-26": {
+      "rows": 567567,
+      "bytes": 84306732,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/2d661243-713a-4161-b7ef-d39e8ca5ad82.parquet",
+      "encode_s": 0.93,
+      "upload_s": 5.51
+    },
+    "2026-08-27": {
+      "rows": 569017,
+      "bytes": 84541457,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/e2905a6f-929d-4bd3-a8bc-92b9d305a35d.parquet",
+      "encode_s": 1.09,
+      "upload_s": 7.01
+    },
+    "2026-08-28": {
+      "rows": 570494,
+      "bytes": 84748603,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/8a6a70d4-2e0f-400b-a7ff-364b9334d17c.parquet",
+      "encode_s": 1.06,
+      "upload_s": 6.58
+    },
+    "2026-08-29": {
+      "rows": 640551,
+      "bytes": 94948480,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/a7219c3b-4e1c-4d0f-8dae-f99e5f097b8c.parquet",
+      "encode_s": 1.09,
+      "upload_s": 7.45
+    },
+    "2026-08-30": {
+      "rows": 642180,
+      "bytes": 95188235,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/64e18b93-1cf0-466d-a818-d573a9dd9a12.parquet",
+      "encode_s": 1.05,
+      "upload_s": 5.97
+    },
+    "2026-08-31": {
+      "rows": 574838,
+      "bytes": 85348778,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/1700bae5-aa57-4ee0-92f6-6ba2786fc1a8.parquet",
+      "encode_s": 0.9,
+      "upload_s": 6.77
+    },
+    "2026-09-01": {
+      "rows": 576276,
+      "bytes": 85605638,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/ffa70f7a-7080-4fc2-8db1-d579e228aa58.parquet",
+      "encode_s": 2.31,
+      "upload_s": 8.38
+    },
+    "2026-09-02": {
+      "rows": 577725,
+      "bytes": 85859621,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/4ac97253-5b6b-493a-a921-b80360fd3a84.parquet",
+      "encode_s": 1.95,
+      "upload_s": 6.85
+    },
+    "2026-09-03": {
+      "rows": 579164,
+      "bytes": 86102256,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/eced308b-5d68-448c-86a8-03ec6434c735.parquet",
+      "encode_s": 2.17,
+      "upload_s": 7.6
+    },
+    "2026-09-04": {
+      "rows": 580628,
+      "bytes": 86271506,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/9f20eec9-e692-4c18-81de-26a7b2eb2e56.parquet",
+      "encode_s": 2.33,
+      "upload_s": 7.71
+    },
+    "2026-09-05": {
+      "rows": 651911,
+      "bytes": 96632083,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/d0c3472f-ff2d-45d1-96e9-dd2106dbf5e2.parquet",
+      "encode_s": 2.42,
+      "upload_s": 7.79
+    },
+    "2026-09-06": {
+      "rows": 653554,
+      "bytes": 96777597,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/e14786a5-7cf4-457f-8dca-7f25300ed8d5.parquet",
+      "encode_s": 2.4,
+      "upload_s": 7.59
+    },
+    "2026-09-07": {
+      "rows": 584986,
+      "bytes": 86862436,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/25fa13f6-a866-42c1-8f3f-c56f1dc9c9d5.parquet",
+      "encode_s": 1.09,
+      "upload_s": 4.79
+    },
+    "2026-09-08": {
+      "rows": 586417,
+      "bytes": 87115176,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/e8e22e82-0a75-440e-b941-db234aca60ef.parquet",
+      "encode_s": 1.27,
+      "upload_s": 7.17
+    },
+    "2026-09-09": {
+      "rows": 587888,
+      "bytes": 87315420,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/749b8013-ced0-4a29-b06a-dcf8befb1651.parquet",
+      "encode_s": 1.24,
+      "upload_s": 7.47
+    },
+    "2026-09-10": {
+      "rows": 589310,
+      "bytes": 87465215,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/d3c09aa0-5c45-4894-8bbd-98b6e5191d6e.parquet",
+      "encode_s": 1.22,
+      "upload_s": 7.22
+    },
+    "2026-09-11": {
+      "rows": 590778,
+      "bytes": 87631588,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/c7763ed6-5f9f-4d7b-bac2-aeeae38c442b.parquet",
+      "encode_s": 1.17,
+      "upload_s": 8.68
+    },
+    "2026-09-12": {
+      "rows": 663276,
+      "bytes": 98214398,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/ddb0e755-3cbd-43ee-8a5a-7069b94676bc.parquet",
+      "encode_s": 1.16,
+      "upload_s": 6.93
+    },
+    "2026-09-13": {
+      "rows": 664919,
+      "bytes": 98481466,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/29e84df8-fd69-4c84-9ba7-6c2226bbbe8d.parquet",
+      "encode_s": 1.2,
+      "upload_s": 3.87
+    },
+    "2026-09-14": {
+      "rows": 595129,
+      "bytes": 88373350,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/c0f2918f-739b-436c-aca0-b0b13f9c7dd5.parquet",
+      "encode_s": 1.3,
+      "upload_s": 7.89
+    },
+    "2026-09-15": {
+      "rows": 596575,
+      "bytes": 88568546,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/7f3fccec-a049-4338-b042-75d325503313.parquet",
+      "encode_s": 1.25,
+      "upload_s": 7.87
+    },
+    "2026-09-16": {
+      "rows": 598021,
+      "bytes": 88712205,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/3d888224-bfc5-4d6a-9b0d-4df8f2c0d452.parquet",
+      "encode_s": 1.28,
+      "upload_s": 7.47
+    },
+    "2026-09-17": {
+      "rows": 599480,
+      "bytes": 88967276,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/9a8c1f46-775d-4a77-b994-a5ac98567367.parquet",
+      "encode_s": 1.22,
+      "upload_s": 7.73
+    },
+    "2026-09-18": {
+      "rows": 600910,
+      "bytes": 89162575,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/d25ec7fa-5344-47d9-a7eb-ef35b8e623b1.parquet",
+      "encode_s": 1.04,
+      "upload_s": 6.56
+    },
+    "2026-09-19": {
+      "rows": 674643,
+      "bytes": 99851752,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/295f8440-2ee3-4c2b-9def-02c195238ad5.parquet",
+      "encode_s": 1.1,
+      "upload_s": 6.24
+    },
+    "2026-09-20": {
+      "rows": 676279,
+      "bytes": 100108524,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/01f982e3-bb68-48ce-9f7a-9bc8d2ff6937.parquet",
+      "encode_s": 3.14,
+      "upload_s": 7.85
+    },
+    "2026-09-21": {
+      "rows": 605275,
+      "bytes": 89870474,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/227dbb8d-8d26-4c49-85bd-045a1b5d0771.parquet",
+      "encode_s": 3.07,
+      "upload_s": 8.11
+    },
+    "2026-09-22": {
+      "rows": 606731,
+      "bytes": 90035049,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/a39428bb-b519-428f-991c-537fcd670daa.parquet",
+      "encode_s": 3.24,
+      "upload_s": 8.4
+    },
+    "2026-09-23": {
+      "rows": 608171,
+      "bytes": 90260603,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/a47e8e65-7c22-473d-9cab-404762385af3.parquet",
+      "encode_s": 3.33,
+      "upload_s": 7.57
+    },
+    "2026-09-24": {
+      "rows": 609625,
+      "bytes": 90463140,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/d53e3ca2-43e8-46d1-9618-6f268cb3c3aa.parquet",
+      "encode_s": 3.09,
+      "upload_s": 8.96
+    },
+    "2026-09-25": {
+      "rows": 611059,
+      "bytes": 90675797,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/663e6418-75fa-4528-9425-1f30bcc5c0fe.parquet",
+      "encode_s": 2.91,
+      "upload_s": 9.67
+    },
+    "2026-09-26": {
+      "rows": 686032,
+      "bytes": 101565760,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/63d912fe-bb4a-46be-aa9e-2a7669309d01.parquet",
+      "encode_s": 1.48,
+      "upload_s": 6.95
+    },
+    "2026-09-27": {
+      "rows": 687641,
+      "bytes": 101773972,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/bb70298f-44f5-41fc-83e0-c06087cbf235.parquet",
+      "encode_s": 1.33,
+      "upload_s": 7.23
+    },
+    "2026-09-28": {
+      "rows": 615420,
+      "bytes": 91302070,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/a97b3a09-5936-4c57-9db2-02f88e1d1fce.parquet",
+      "encode_s": 1.16,
+      "upload_s": 7.21
+    },
+    "2026-09-29": {
+      "rows": 616870,
+      "bytes": 91471595,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/07d74160-765d-4c15-9901-a4033fc6dbba.parquet",
+      "encode_s": 1.13,
+      "upload_s": 7.26
+    },
+    "2026-09-30": {
+      "rows": 618314,
+      "bytes": 91726448,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/3e184130-857b-40dc-ace0-13d8e1da200f.parquet",
+      "encode_s": 1.06,
+      "upload_s": 7.5
+    },
+    "2026-10-01": {
+      "rows": 619759,
+      "bytes": 91915359,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/b5cca237-ffc1-4bd4-88ca-d209b87f2381.parquet",
+      "encode_s": 3.3,
+      "upload_s": 7.8
+    },
+    "2026-10-02": {
+      "rows": 621227,
+      "bytes": 92129334,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/81e4d705-7082-41fb-8f75-3eb05e64c079.parquet",
+      "encode_s": 3.31,
+      "upload_s": 8.35
+    },
+    "2026-10-03": {
+      "rows": 697393,
+      "bytes": 103200229,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/423b28d4-fcd5-4f6b-81dd-b7a06e36d75f.parquet",
+      "encode_s": 3.49,
+      "upload_s": 8.4
+    },
+    "2026-10-04": {
+      "rows": 699005,
+      "bytes": 103481257,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/78b78848-dc59-4850-8e74-5839b826ab09.parquet",
+      "encode_s": 3.46,
+      "upload_s": 8.43
+    },
+    "2026-10-05": {
+      "rows": 625581,
+      "bytes": 92847242,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/02dbc5db-50d8-4d8f-97ef-597ded7c5749.parquet",
+      "encode_s": 3.39,
+      "upload_s": 8.16
+    },
+    "2026-10-06": {
+      "rows": 627013,
+      "bytes": 93028235,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/47547422-a1ac-4458-9023-da475fa07572.parquet",
+      "encode_s": 3.08,
+      "upload_s": 6.97
+    },
+    "2026-10-07": {
+      "rows": 628457,
+      "bytes": 93372218,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/4d816293-11a2-4043-8900-4050b57112d2.parquet",
+      "encode_s": 1.07,
+      "upload_s": 3.12
+    },
+    "2026-10-08": {
+      "rows": 629925,
+      "bytes": 93406248,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/b1b558f7-1d17-4ca8-ab6b-23626c3a8415.parquet",
+      "encode_s": 1.23,
+      "upload_s": 7.69
+    },
+    "2026-10-09": {
+      "rows": 631367,
+      "bytes": 93535398,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/47678030-ed52-4844-a738-6396f6284bf5.parquet",
+      "encode_s": 1.2,
+      "upload_s": 8.52
+    },
+    "2026-10-10": {
+      "rows": 708737,
+      "bytes": 104965229,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/ff7903eb-275b-4657-8f85-d695feae75b5.parquet",
+      "encode_s": 1.35,
+      "upload_s": 7.91
+    },
+    "2026-10-11": {
+      "rows": 710395,
+      "bytes": 105108981,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/7875b79d-bd1f-4b62-814b-772d7b1a313a.parquet",
+      "encode_s": 1.35,
+      "upload_s": 7.94
+    },
+    "2026-10-12": {
+      "rows": 635716,
+      "bytes": 94261779,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/c675cc46-3303-4501-b790-7e133a0e140b.parquet",
+      "encode_s": 1.19,
+      "upload_s": 8.57
+    },
+    "2026-10-13": {
+      "rows": 637160,
+      "bytes": 94619274,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/f1cb55f1-eb79-4ae0-b602-7e602daffebb.parquet",
+      "encode_s": 1.1,
+      "upload_s": 6.01
+    },
+    "2026-10-14": {
+      "rows": 638621,
+      "bytes": 94663734,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/6cec33e5-51f1-45b2-84e9-8d2cd4c4ed02.parquet",
+      "encode_s": 1.05,
+      "upload_s": 4.09
+    },
+    "2026-10-15": {
+      "rows": 640048,
+      "bytes": 94859652,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/18ba7292-2362-495e-bfef-31f7b9d4e532.parquet",
+      "encode_s": 1.35,
+      "upload_s": 8.21
+    },
+    "2026-10-16": {
+      "rows": 641537,
+      "bytes": 95166849,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/8f51ba62-7442-4a91-ae5d-4b1f280cf77f.parquet",
+      "encode_s": 1.33,
+      "upload_s": 8.36
+    },
+    "2026-10-17": {
+      "rows": 720094,
+      "bytes": 106551650,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/7e474129-d630-474d-ad18-72d37d6bfc32.parquet",
+      "encode_s": 1.44,
+      "upload_s": 8.17
+    },
+    "2026-10-18": {
+      "rows": 721745,
+      "bytes": 106791877,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/1016d7c1-aab2-4488-bb32-c2bc013c93b8.parquet",
+      "encode_s": 1.37,
+      "upload_s": 8.34
+    },
+    "2026-10-19": {
+      "rows": 645879,
+      "bytes": 95801800,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/cf9d0345-f651-4326-81ef-77d2469f1d75.parquet",
+      "encode_s": 1.12,
+      "upload_s": 8.7
+    },
+    "2026-10-20": {
+      "rows": 647326,
+      "bytes": 95956051,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/44f9edf8-a2df-40b7-af08-29772655637e.parquet",
+      "encode_s": 1.06,
+      "upload_s": 5.81
+    },
+    "2026-10-21": {
+      "rows": 648753,
+      "bytes": 96115362,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/e98a14d2-96d6-4796-bb9b-ecbbe537249d.parquet",
+      "encode_s": 1.25,
+      "upload_s": 8.81
+    },
+    "2026-10-22": {
+      "rows": 650213,
+      "bytes": 96394899,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/b6afe1b2-d2c2-4da7-a648-0bdcd500d616.parquet",
+      "encode_s": 1.18,
+      "upload_s": 9.45
+    },
+    "2026-10-23": {
+      "rows": 651664,
+      "bytes": 96604016,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/8664991a-64de-441c-b829-89e113725f0a.parquet",
+      "encode_s": 1.31,
+      "upload_s": 8.6
+    },
+    "2026-10-24": {
+      "rows": 731482,
+      "bytes": 108115751,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/46fc0f55-5b4e-40be-ac64-ba6ee632e37d.parquet",
+      "encode_s": 1.27,
+      "upload_s": 9.71
+    },
+    "2026-10-25": {
+      "rows": 733104,
+      "bytes": 108471444,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/9d7ea7b3-f6a8-454f-8040-21a947ea1f33.parquet",
+      "encode_s": 1.25,
+      "upload_s": 8.15
+    },
+    "2026-10-26": {
+      "rows": 656024,
+      "bytes": 97242867,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/f50323b3-38cc-4ec1-9c52-ebceb4febced.parquet",
+      "encode_s": 1.03,
+      "upload_s": 7.77
+    },
+    "2026-10-27": {
+      "rows": 657455,
+      "bytes": 97451370,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/1eff6ca9-8cb2-41e9-b69f-e35a342365eb.parquet",
+      "encode_s": 1.3,
+      "upload_s": 6.66
+    },
+    "2026-10-28": {
+      "rows": 658910,
+      "bytes": 97626549,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/76016824-13c4-4e6b-9d9b-5d5faf8473a7.parquet",
+      "encode_s": 1.27,
+      "upload_s": 7.22
+    },
+    "2026-10-29": {
+      "rows": 660365,
+      "bytes": 97922125,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/4c91cd43-3fc7-4103-8102-740b6340400b.parquet",
+      "encode_s": 1.21,
+      "upload_s": 7.21
+    },
+    "2026-10-30": {
+      "rows": 661821,
+      "bytes": 98014636,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/18777a5c-06f5-41f0-a8d2-3a3ec8fba215.parquet",
+      "encode_s": 1.22,
+      "upload_s": 8.39
+    },
+    "2026-10-31": {
+      "rows": 742897,
+      "bytes": 109816784,
+      "row_groups": 1,
+      "source_files": 2,
+      "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/bd04f38f-f089-4463-8290-67c2433b20fa.parquet",
+      "encode_s": 1.23,
+      "upload_s": 7.72
+    }
+  },
+  "commits": [
+    {
+      "month": "2026-05",
+      "files": 31,
+      "rows": 13515266,
+      "bytes": 2032592626,
+      "commit_s": 2.31
+    },
+    {
+      "month": "2026-06",
+      "files": 30,
+      "rows": 14365068,
+      "bytes": 2138787602,
+      "commit_s": 2.07
+    },
+    {
+      "month": "2026-07",
+      "files": 31,
+      "rows": 16238671,
+      "bytes": 2414655042,
+      "commit_s": 2.16
+    },
+    {
+      "month": "2026-08",
+      "files": 31,
+      "rows": 17808315,
+      "bytes": 2644514860,
+      "commit_s": 2.03
+    },
+    {
+      "month": "2026-09",
+      "files": 30,
+      "rows": 18493007,
+      "bytes": 2743223536,
+      "commit_s": 2.01
+    },
+    {
+      "month": "2026-10",
+      "files": 31,
+      "rows": 20579673,
+      "bytes": 3049438199,
+      "commit_s": 2.28
+    }
+  ],
+  "elapsed_s": 281.5
+}

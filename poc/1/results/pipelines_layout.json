@@ -1,0 +1,715 @@
+{
+  "visible_after_s": 83.0,
+  "sent": {
+    "events": {
+      "status": 200,
+      "body": "{\"success\":true,\"result\":{\"committed\":1}}"
+    },
+    "identity_edges": {
+      "status": 200,
+      "body": "{\"success\":true,\"result\":{\"committed\":1}}"
+    }
+  },
+  "tables": {
+    "events": {
+      "location": "s3://hapsu-p2-wejnc9/__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2",
+      "format_version": 2,
+      "schema": [
+        {
+          "id": 1,
+          "name": "__ingest_ts",
+          "type": "timestamp",
+          "required": true
+        },
+        {
+          "id": 2,
+          "name": "project_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": 3,
+          "name": "event_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": 4,
+          "name": "received_at",
+          "type": "timestamp",
+          "required": true
+        },
+        {
+          "id": 5,
+          "name": "occurred_at",
+          "type": "timestamp",
+          "required": true
+        },
+        {
+          "id": 6,
+          "name": "original_at",
+          "type": "timestamp",
+          "required": false
+        },
+        {
+          "id": 7,
+          "name": "sent_at",
+          "type": "timestamp",
+          "required": false
+        },
+        {
+          "id": 8,
+          "name": "time_basis",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": 9,
+          "name": "event_kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": 10,
+          "name": "event_name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": 11,
+          "name": "view_name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": 12,
+          "name": "distinct_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": 13,
+          "name": "distinct_id_kind",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": 14,
+          "name": "user_id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": 15,
+          "name": "anonymous_id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": 16,
+          "name": "session_id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": 17,
+          "name": "platform",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": 18,
+          "name": "os_name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": 19,
+          "name": "os_version",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": 20,
+          "name": "app_version",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": 21,
+          "name": "country_code",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": 22,
+          "name": "properties",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": 23,
+          "name": "traits",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": 24,
+          "name": "context",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": 25,
+          "name": "source_protocol",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": 26,
+          "name": "sdk_name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": 27,
+          "name": "sdk_version",
+          "type": "string",
+          "required": false
+        },
+        {
+          "id": 28,
+          "name": "normalization_version",
+          "type": "int",
+          "required": true
+        }
+      ],
+      "partition_spec": "[\n  1000: __ingest_ts_day: day(1)\n]",
+      "partition_fields": [
+        {
+          "source_id": 1,
+          "field_id": 1000,
+          "name": "__ingest_ts_day",
+          "transform": "day"
+        }
+      ],
+      "sort_order": "[]",
+      "properties": {},
+      "snapshots": 1,
+      "data_files": [
+        {
+          "path": "s3://hapsu-p2-wejnc9/__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/c0c1e45c-d87f-4928-8658-85b5b068c44b.parquet",
+          "record_count": 1,
+          "file_size_in_bytes": 11009,
+          "partition": "Record[20786]",
+          "has_bounds": true,
+          "has_value_counts": true,
+          "has_null_counts": true,
+          "split_offsets": [4]
+        }
+      ],
+      "footers": [
+        {
+          "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-bcf3-70c3-b1e2-04209a5bb1b2/data/c0c1e45c-d87f-4928-8658-85b5b068c44b.parquet",
+          "bytes": 11009,
+          "created_by": "parquet-rs version 58.4.0",
+          "format_version": "1.0",
+          "num_rows": 1,
+          "num_row_groups": 1,
+          "field_ids": {
+            "__ingest_ts": "1",
+            "project_id": "2",
+            "event_id": "3",
+            "received_at": "4",
+            "occurred_at": "5",
+            "original_at": "6",
+            "sent_at": "7",
+            "time_basis": "8",
+            "event_kind": "9",
+            "event_name": "10",
+            "view_name": "11",
+            "distinct_id": "12",
+            "distinct_id_kind": "13",
+            "user_id": "14",
+            "anonymous_id": "15",
+            "session_id": "16",
+            "platform": "17",
+            "os_name": "18",
+            "os_version": "19",
+            "app_version": "20",
+            "country_code": "21",
+            "properties": "22",
+            "traits": "23",
+            "context": "24",
+            "source_protocol": "25",
+            "sdk_name": "26",
+            "sdk_version": "27",
+            "normalization_version": "28"
+          },
+          "arrow_types": {
+            "__ingest_ts": "timestamp[us]",
+            "project_id": "string",
+            "event_id": "string",
+            "received_at": "timestamp[us]",
+            "occurred_at": "timestamp[us]",
+            "original_at": "timestamp[us]",
+            "sent_at": "timestamp[us]",
+            "time_basis": "string",
+            "event_kind": "string",
+            "event_name": "string",
+            "view_name": "string",
+            "distinct_id": "string",
+            "distinct_id_kind": "string",
+            "user_id": "string",
+            "anonymous_id": "string",
+            "session_id": "string",
+            "platform": "string",
+            "os_name": "string",
+            "os_version": "string",
+            "app_version": "string",
+            "country_code": "string",
+            "properties": "string",
+            "traits": "string",
+            "context": "string",
+            "source_protocol": "string",
+            "sdk_name": "string",
+            "sdk_version": "string",
+            "normalization_version": "int32"
+          },
+          "columns": [
+            {
+              "path": "__ingest_ts",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "INT64"
+            },
+            {
+              "path": "project_id",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "event_id",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "received_at",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "INT64"
+            },
+            {
+              "path": "occurred_at",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "INT64"
+            },
+            {
+              "path": "original_at",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": false,
+              "physical_type": "INT64"
+            },
+            {
+              "path": "sent_at",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": false,
+              "physical_type": "INT64"
+            },
+            {
+              "path": "time_basis",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "event_kind",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "event_name",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "view_name",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": false,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "distinct_id",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "distinct_id_kind",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "user_id",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "anonymous_id",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": false,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "session_id",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": false,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "platform",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "os_name",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": false,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "os_version",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": false,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "app_version",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": false,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "country_code",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": false,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "properties",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "traits",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "context",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "source_protocol",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "sdk_name",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": false,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "sdk_version",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": false,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "normalization_version",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "INT32"
+            }
+          ]
+        }
+      ]
+    },
+    "identity_edges": {
+      "location": "s3://hapsu-p2-wejnc9/__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-c795-7222-a95e-ee45cc12f829",
+      "format_version": 2,
+      "schema": [
+        {
+          "id": 1,
+          "name": "__ingest_ts",
+          "type": "timestamp",
+          "required": true
+        },
+        {
+          "id": 2,
+          "name": "project_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": 3,
+          "name": "from_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": 4,
+          "name": "to_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": 5,
+          "name": "received_at",
+          "type": "timestamp",
+          "required": true
+        },
+        {
+          "id": 6,
+          "name": "occurred_at",
+          "type": "timestamp",
+          "required": true
+        },
+        {
+          "id": 7,
+          "name": "event_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": 8,
+          "name": "edge_type",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": 9,
+          "name": "source_protocol",
+          "type": "string",
+          "required": true
+        },
+        {
+          "id": 10,
+          "name": "normalization_version",
+          "type": "int",
+          "required": true
+        }
+      ],
+      "partition_spec": "[\n  1000: __ingest_ts_day: day(1)\n]",
+      "partition_fields": [
+        {
+          "source_id": 1,
+          "field_id": 1000,
+          "name": "__ingest_ts_day",
+          "transform": "day"
+        }
+      ],
+      "sort_order": "[]",
+      "properties": {},
+      "snapshots": 1,
+      "data_files": [
+        {
+          "path": "s3://hapsu-p2-wejnc9/__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-c795-7222-a95e-ee45cc12f829/data/e5fb1dca-99a5-4688-9bd8-73a904263c3a.parquet",
+          "record_count": 1,
+          "file_size_in_bytes": 4334,
+          "partition": "Record[20786]",
+          "has_bounds": true,
+          "has_value_counts": true,
+          "has_null_counts": true,
+          "split_offsets": [4]
+        }
+      ],
+      "footers": [
+        {
+          "key": "__r2_data_catalog/01a22534-bb67-7073-98c3-6b30f64d779d/01a22534-c795-7222-a95e-ee45cc12f829/data/e5fb1dca-99a5-4688-9bd8-73a904263c3a.parquet",
+          "bytes": 4334,
+          "created_by": "parquet-rs version 58.4.0",
+          "format_version": "1.0",
+          "num_rows": 1,
+          "num_row_groups": 1,
+          "field_ids": {
+            "__ingest_ts": "1",
+            "project_id": "2",
+            "from_id": "3",
+            "to_id": "4",
+            "received_at": "5",
+            "occurred_at": "6",
+            "event_id": "7",
+            "edge_type": "8",
+            "source_protocol": "9",
+            "normalization_version": "10"
+          },
+          "arrow_types": {
+            "__ingest_ts": "timestamp[us]",
+            "project_id": "string",
+            "from_id": "string",
+            "to_id": "string",
+            "received_at": "timestamp[us]",
+            "occurred_at": "timestamp[us]",
+            "event_id": "string",
+            "edge_type": "string",
+            "source_protocol": "string",
+            "normalization_version": "int32"
+          },
+          "columns": [
+            {
+              "path": "__ingest_ts",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "INT64"
+            },
+            {
+              "path": "project_id",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "from_id",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "to_id",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "received_at",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "INT64"
+            },
+            {
+              "path": "occurred_at",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "INT64"
+            },
+            {
+              "path": "event_id",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "edge_type",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "source_protocol",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "BYTE_ARRAY"
+            },
+            {
+              "path": "normalization_version",
+              "compression": "ZSTD",
+              "encodings": ["PLAIN", "RLE", "RLE_DICTIONARY"],
+              "has_statistics": true,
+              "has_min_max": true,
+              "physical_type": "INT32"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

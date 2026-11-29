@@ -1,0 +1,15 @@
+{
+  "elapsed_seconds": 111.42,
+  "generation_seconds": 109.12,
+  "workers": 8,
+  "rows_total": 101000000,
+  "edge_rows_total": 1708816,
+  "rows_per_second": 925606.5,
+  "files": 674,
+  "disk_bytes": 16105959607,
+  "disk_bytes_per_row": 159.5,
+  "uncompressed_bytes_per_row_by_protocol": {
+    "segment": 846.3,
+    "posthog": 970.4
+  }
+}
