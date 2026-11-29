@@ -103,7 +103,7 @@ docs/                브리프, 작업 계획, 러너북, Day 0 스모크 결과
 | I5 | 완료 | 전송 계층: 스트림 스키마 사전 검증, 5MB 청크 분할, 이벤트 단위 격리 카운터, `identity_edges` 전송 조건·폐기 필터·isolate LRU | 6.2 공통 3, 6.3 | F2 | |
 | I6 | 완료 | HTTP 셸: 라우팅, gzip 스트리밍 해제와 5MB 상한, DO 바이트 할당량(`WriteKeyQuota`), Rate Limiting, 오류 응답 정책, `/healthz`, 클라이언트 한정 Geo, 본문 키 로그 제거 | 6.2 공통 1·2·5 | I3, I4, I5 | 쓰기 키 매핑은 `INGEST_WRITE_KEYS` Secret |
 | I7 | 완료 | Python SDK 라이브 계약 테스트(`segment-analytics-python` 2.4.0, `posthog` 7.91.4)와 픽스처 녹화 | 6.2 공통 6 | I6 | |
-| I8 | 진행 중 (Android 13/13·iOS 5/12 완료, iOS 오류 7개 대기) | RN SDK 픽스처 녹화(2종 × 오류 코드별 재시도) 및 실녹화 84개 CI 연결 완료 | 6.2 공통 6, PoC 5 | I6 | [플랫폼별 결과와 중단 지점](../poc/5/rn-recorder/results/README.md). iOS `err-400`~7개는 G1 이후 |
+| I8 | 완료 (Android 13/13·iOS 필수 12/12) | RN SDK 2종 오류 재시도 실측 완료, 기존 실녹화 84개 CI 유지 | 6.2 공통 6, PoC 5 | I6 | [iOS 오류 7개 결과](../poc/5/rn-recorder/results/ios-retry-20261129/README.md): 123요청, 대기·재시작·복구 검증. iOS 장기 401은 선택·미실행. G2 정책 동결은 별도 |
 
 ### M1 — 조회 트랙 (M)
 

@@ -2,8 +2,9 @@
  * Error response policy (brief 6.2 rule 2).
  *
  * The Python contracts are in apps/ingest/contract/results/. RN measurements are from the
- * Android emulator (13/13 scenarios, poc/5/rn-recorder/results/). iOS completed startup,
- * baselines, identity and lifecycle (5/12). Its seven retry scenarios resume after G1 (I8).
+ * Android emulator (13/13 scenarios, poc/5/rn-recorder/results/) and iOS simulator
+ * (12/12 required, retry continuation in results/ios-retry-20261129/). iOS confirms the
+ * RN 400/401/413/429/503 behavior below; its optional long 401 run was not performed.
  *
  * | Status | Segment RN 2.24.2              | segment-analytics-python 2.4.0           | posthog-react-native 4.87.3 (@posthog/core 1.69) | posthog (Python) 7.91          |
  * |--------|--------------------------------|------------------------------------------|--------------------------------------------------|--------------------------------|
@@ -15,7 +16,7 @@
  * | 429    | kept until recovery (6)        | Retry-After: re-queued for ≤ 30 min (2)  | 3 retries 3 s apart, then dropped (5)            | 3 retries, backoff (3), drop   |
  * | 503    | kept until recovery (6)        | Retry-After as 429; else 10 retries (4)  | 3 retries 3 s apart, then dropped                | 3 retries, backoff (3), drop   |
  *
- * (1) No 401 probe reappeared during the 608 s idle observation, later traffic, restart or
+ * (1) On Android, no 401 probe reappeared during the 608 s idle observation, later traffic, restart or
  *     recovery. Legacy Segment RN 2.20.x keeps failed batches and resends on every flush,
  *     including on 401. The 415 row for both RN SDKs is source-based.
  * (2) `max_rate_limit_duration` 1800 s, Retry-After capped at 300 s.
@@ -34,7 +35,8 @@
  * Choices, per failure (unknown path or method: 404):
  * - Per-event validation failure: the event is quarantined and the batch answers 200
  *   (`route.success()`), so good events are kept and the bad one is not resent.
- * - Missing or unknown write key: 401 (checkpoint 1, pending the iOS retry recordings).
+ * - Missing or unknown write key: 401 (Android/iOS retry recordings complete; G2 policy
+ *   freeze remains a separate decision).
  * - Malformed body (not JSON, no batch array, bad gzip): 400. The pinned SDKs drop the batch.
  * - Body over the size limit, or more events than the batch cap: 413. PostHog RN halves its
  *   batch and resends, the others drop. Segment SDKs cap a batch at 500 KB / 100 events,
@@ -47,9 +49,14 @@
  * - Key over its daily or hourly byte budget (`quota_exceeded`, src/quota/): 429 with
  *   `Retry-After` = seconds until the spent budget resets, at most 60. A daily refusal lasts
  *   hours and can outlast the SDK retry budgets above. Checkpoint 1 keeps the 60 s cap
- *   pending the iOS retry recordings. The error detail identifies the day or hour budget.
+ *   with Android/iOS retry evidence available for G2. The error detail identifies the
+ *   day or hour budget. This cap does not prevent PostHog RN from dropping events after
+ *   its four attempts when the quota refusal persists.
  * - Quota object unreachable and the bounded fail-open allowance spent (`quota_unavailable`):
  *   503 like other transient faults; SDKs retry.
+ *
+ * On connection loss, both RN SDKs retained the recorded probes through restart and
+ * delivered them once after recovery (distinct from HTTP 503).
  */
 export const ERROR_STATUS = {
   not_found: 404,
