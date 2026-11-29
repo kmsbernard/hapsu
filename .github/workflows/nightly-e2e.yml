@@ -1,0 +1,127 @@
+name: Nightly Staging E2E
+
+on:
+  schedule:
+    # Nightly at 19:17 UTC (04:17 KST), off the hour and separated from the Sunday 18:37 UTC cleanup cron.
+    - cron: "17 19 * * *"
+  workflow_dispatch:
+    inputs:
+      visibility_timeout:
+        description: "Seconds to wait for Pipelines flush to Iceberg (default: 240)"
+        required: false
+        default: "240"
+        type: string
+      workflow_timeout:
+        description: "Seconds to wait for each hapsu-cleanup Workflow (default: 600)"
+        required: false
+        default: "600"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-e2e
+  # Never cancel an active run mid-provision/teardown; wait for teardown to finish cleanly.
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # GitHub Actions disallows `secrets` in job-level `if:` expressions. Check availability here
+      # so forks and repositories without staging secrets skip cleanly instead of failing.
+      - name: Check Cloudflare credentials
+        id: creds
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CF_API_TOKEN" ] && [ -n "$CF_ACCOUNT_ID" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping nightly staging E2E: CF_API_TOKEN and/or CF_ACCOUNT_ID secrets are not configured."
+            echo "Skipped nightly staging E2E: \`CF_API_TOKEN\` and/or \`CF_ACCOUNT_ID\` secrets are not configured." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Checkout repository
+        if: steps.creds.outputs.configured == 'true'
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        if: steps.creds.outputs.configured == 'true'
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        if: steps.creds.outputs.configured == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Verify Docker daemon (required by hapsu cf init for cleanup container)
+        if: steps.creds.outputs.configured == 'true'
+        run: docker info >/dev/null
+
+      - name: Install dependencies and build CLI
+        if: steps.creds.outputs.configured == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter hapsu build
+
+      - name: Run nightly staging E2E
+        if: steps.creds.outputs.configured == 'true'
+        timeout-minutes: 24
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          VISIBILITY_TIMEOUT: ${{ inputs.visibility_timeout || '240' }}
+          WORKFLOW_TIMEOUT: ${{ inputs.workflow_timeout || '600' }}
+        run: |
+          node e2e/src/run.ts \
+            --report "$RUNNER_TEMP/hapsu-e2e-report.json" \
+            --state-file "$RUNNER_TEMP/hapsu-e2e-state.json" \
+            --visibility-timeout "$VISIBILITY_TIMEOUT" \
+            --workflow-timeout "$WORKFLOW_TIMEOUT"
+
+      # Safety-net teardown in case the E2E step timed out, crashed, or left resources behind.
+      # `e2e/src/run.ts` removes the state file once teardown confirms 0 leftovers, so this step is
+      # a fast no-op on normal runs.
+      - name: Fallback teardown if state file remains
+        if: always() && steps.creds.outputs.configured == 'true'
+        timeout-minutes: 5
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+        run: |
+          STATE_FILE="$RUNNER_TEMP/hapsu-e2e-state.json"
+          if [ ! -f "$STATE_FILE" ]; then
+            echo "No leftover state file; primary teardown already completed cleanly."
+            exit 0
+          fi
+          INSTANCE=$(node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (typeof data.instance === "string" && /^hapsu-e2e-[a-z0-9]{6}$/.test(data.instance)) {
+              process.stdout.write(data.instance);
+            }
+          ' "$STATE_FILE")
+          if [ -z "$INSTANCE" ]; then
+            echo "::warning::State file existed without a valid hapsu-e2e-* instance name."
+            rm -f "$STATE_FILE"
+            exit 0
+          fi
+          echo "Running fallback teardown for $INSTANCE ..."
+          node packages/cli/dist/hapsu.js cf teardown --name "$INSTANCE" --account-id "$CF_ACCOUNT_ID" --yes --json
+          rm -f "$STATE_FILE"
+
+      - name: Upload redacted E2E report
+        if: always() && steps.creds.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-e2e-report
+          path: ${{ runner.temp }}/hapsu-e2e-report.json
+          if-no-files-found: ignore
+          retention-days: 14

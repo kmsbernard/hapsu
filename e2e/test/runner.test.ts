@@ -1,0 +1,909 @@
+import { describe, expect, it } from "vitest";
+import {
+  belongsToInstance,
+  extractInitInstanceName,
+  findWorkflowStepOutput,
+  listInstanceResources,
+  parseMcpRpcBody,
+  parseWorkflowOutput,
+} from "../src/clients.ts";
+import { Redactor } from "../src/redact.ts";
+import { type E2eConfig, type E2eDeps, runE2e } from "../src/runner.ts";
+import {
+  type E2eReport,
+  evaluateVerdict,
+  formatSummaryMarkdown,
+  type InstanceStateFile,
+  REQUIRED_STAGES,
+  type StageResult,
+} from "../src/types.ts";
+
+const SECRETS = {
+  accountId: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+  apiToken: "cf_secret_token_9999999999999999",
+  writeKey: "hk_00112233445566778899aabbccddeeff00112233",
+  mcpToken: "99887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbbaa",
+};
+
+const INSTANCE = "hapsu-e2e-abc123";
+const RUN_ID = "20261129t000000z-deadbe";
+
+interface HarnessOverrides {
+  initFailAfterName?: boolean;
+  initFailAfterNameEmptyStdout?: boolean;
+  initFailBeforeName?: boolean;
+  ingestStatus?: number;
+  visibilityTimeout?: boolean;
+  guardBypassed?: boolean;
+  ttlTableStatus?: string;
+  gdprWorkflowStatus?: "complete" | "errored";
+  gdprCompactionRestored?: boolean;
+  gdprQueueRemaining?: number;
+  teardownLeftovers?: string[];
+  teardownExitCode?: number;
+  teardownEmptyStdout?: boolean;
+  teardownTransientOnce?: boolean;
+  postListingBuckets?: string[];
+  postListingFail?: boolean;
+  leakSecretInError?: boolean;
+  sseMcpResponse?: boolean;
+}
+
+function makeHarness(overrides: HarnessOverrides = {}) {
+  let clockMs = Date.parse("2026-11-29T19:17:00.000Z");
+  const cliCalls: string[][] = [];
+  const stateWrites: InstanceStateFile[] = [];
+  let stateRemoved = false;
+  let writtenReport: E2eReport | null = null;
+  let workflowPolls = 0;
+  let teardownCalls = 0;
+
+  const jsonRes = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+
+  const mcpToolRes = (envelope: unknown) => {
+    const rpc = {
+      jsonrpc: "2.0",
+      id: 1,
+      result: { content: [{ type: "text", text: JSON.stringify(envelope) }] },
+    };
+    if (overrides.sseMcpResponse) {
+      return new Response(`event: message\ndata: ${JSON.stringify(rpc)}\n\n`, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    }
+    return jsonRes(rpc);
+  };
+
+  const expectedRows = [
+    [
+      `e2e-${RUN_ID}-seg-1`,
+      "segment",
+      "track",
+      "e2e_segment_signup",
+      `e2e-seg-anon-${RUN_ID}`,
+      RUN_ID,
+      42,
+      null,
+    ],
+    [
+      `e2e-${RUN_ID}-seg-2`,
+      "segment",
+      "identify",
+      "$identify",
+      `e2e-seg-user-${RUN_ID}`,
+      null,
+      null,
+      null,
+    ],
+    [
+      `e2e-${RUN_ID}-seg-3`,
+      "segment",
+      "track",
+      "e2e_segment_purchase",
+      `e2e-seg-user-${RUN_ID}`,
+      RUN_ID,
+      99,
+      null,
+    ],
+    [
+      `e2e-${RUN_ID}-ph-1`,
+      "posthog",
+      "track",
+      "e2e_posthog_view",
+      `e2e-ph-anon-${RUN_ID}`,
+      RUN_ID,
+      null,
+      7,
+    ],
+    [
+      `e2e-${RUN_ID}-ph-2`,
+      "posthog",
+      "identify",
+      "$identify",
+      `e2e-ph-user-${RUN_ID}`,
+      RUN_ID,
+      null,
+      null,
+    ],
+    [
+      `e2e-${RUN_ID}-ph-3`,
+      "posthog",
+      "track",
+      "e2e_posthog_action",
+      `e2e-ph-user-${RUN_ID}`,
+      RUN_ID,
+      null,
+      null,
+    ],
+  ];
+
+  const deps: E2eDeps = {
+    env: {},
+    now: () => {
+      clockMs += 250;
+      return new Date(clockMs);
+    },
+    sleep: async (ms) => {
+      clockMs += ms;
+    },
+    log: () => {},
+    stateStore: {
+      write: (_path, state) => {
+        stateWrites.push(state);
+      },
+      remove: () => {
+        stateRemoved = true;
+      },
+    },
+    writeReport: (_path, report) => {
+      writtenReport = report;
+    },
+    async cli(args, options) {
+      cliCalls.push([...args]);
+      if (args[0] === "cf" && args[1] === "init") {
+        if (overrides.initFailBeforeName) {
+          return {
+            code: 1,
+            stdout: JSON.stringify({ ok: false, stage: "preflight" }),
+            stderr: `preflight failed for ${SECRETS.apiToken} on ${SECRETS.accountId}`,
+          };
+        }
+        options.onStderrChunk?.(`[   0.1s] hapsu cf init ${INSTANCE} from checkout /repo\n`);
+        if (overrides.initFailAfterNameEmptyStdout) {
+          return {
+            code: 1,
+            stdout: "",
+            stderr: `[   0.1s] hapsu cf init ${INSTANCE} from checkout /repo\nerror: GET /workers/subdomain: fetch failed\n`,
+          };
+        }
+        if (overrides.initFailAfterName) {
+          const leak = overrides.leakSecretInError
+            ? ` token=${SECRETS.apiToken} account=${SECRETS.accountId}`
+            : "";
+          return {
+            code: 1,
+            stdout: JSON.stringify({
+              ok: false,
+              instance: INSTANCE,
+              failed_step: "deploy_cleanup",
+              total_seconds: 12.3,
+            }),
+            stderr: `error: step "deploy Worker cleanup" failed:${leak}\n`,
+          };
+        }
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            instance: INSTANCE,
+            project: "e2e",
+            urls: {
+              ingest: `https://${INSTANCE}-ingest.example.workers.dev`,
+              mcp: `https://${INSTANCE}-mcp.example.workers.dev/mcp`,
+            },
+            credentials: {
+              write_key: SECRETS.writeKey,
+              mcp_token: SECRETS.mcpToken,
+            },
+            total_seconds: 42.5,
+          }),
+          stderr: `[  42.5s] verify: verified\n`,
+        };
+      }
+      if (args[0] === "cf" && args[1] === "teardown") {
+        teardownCalls++;
+        if (overrides.teardownTransientOnce && teardownCalls === 1) {
+          return {
+            code: 1,
+            stdout: "",
+            stderr: "error: GET /workers/subdomain: fetch failed\n",
+          };
+        }
+        if (overrides.teardownEmptyStdout) {
+          return {
+            code: overrides.teardownExitCode ?? 1,
+            stdout: "",
+            stderr: "error: GET /workers/subdomain: fetch failed\n",
+          };
+        }
+        const leftovers = overrides.teardownLeftovers ?? [];
+        const ok = (overrides.teardownExitCode ?? 0) === 0 && leftovers.length === 0;
+        return {
+          code: overrides.teardownExitCode ?? (leftovers.length > 0 ? 1 : 0),
+          stdout: JSON.stringify({
+            ok,
+            instance: INSTANCE,
+            deleted: ["bucket", "workers"],
+            leftovers,
+            total_seconds: 8.2,
+          }),
+          stderr: "",
+        };
+      }
+      if (args[0] === "queue-delete-user") {
+        if (args.includes("--list")) {
+          const remaining = overrides.gdprQueueRemaining ?? 0;
+          return {
+            code: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              requests: Array.from({ length: remaining }, (_, i) => ({ request_id: `req-${i}` })),
+              open_batch: null,
+            }),
+            stderr: "",
+          };
+        }
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            status: "queued",
+            request: {
+              request_id: "req-e2e-1",
+              project_id: "e2e",
+              user_id: `e2e-seg-user-${RUN_ID}`,
+            },
+          }),
+          stderr: "",
+        };
+      }
+      throw new Error(`unexpected CLI call: ${args.join(" ")}`);
+    },
+    async fetch(input, init) {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+
+      // Ingest endpoints
+      if (url.endsWith("/v1/batch")) {
+        const status = overrides.ingestStatus ?? 200;
+        if (overrides.leakSecretInError && status !== 200) {
+          throw new Error(
+            `ingest failed with ${SECRETS.writeKey} and ${SECRETS.apiToken} and ${SECRETS.mcpToken}`,
+          );
+        }
+        return jsonRes(status === 200 ? { success: true } : { error: "bad" }, status);
+      }
+      if (url.endsWith("/batch/")) {
+        return jsonRes({ status: 1 }, 200);
+      }
+
+      // MCP endpoint
+      if (url.endsWith("/mcp")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          params?: { name?: string; arguments?: Record<string, unknown> };
+        };
+        const tool = body.params?.name;
+        const args = body.params?.arguments ?? {};
+        if (tool === "get_schema") {
+          return mcpToolRes({
+            ok: true,
+            tool: "get_schema",
+            columns: ["table", "column"],
+            rows: [
+              ["hapsu.events", "__ingest_ts"],
+              ["hapsu.events", "distinct_id"],
+              ["hapsu.identity_edges", "from_id"],
+            ],
+            row_count: 3,
+            data: { guide: [{ topic: "partition_pruning", text: "bound __ingest_ts" }] },
+            query: null,
+          });
+        }
+        if (tool === "get_status") {
+          return mcpToolRes({
+            ok: true,
+            tool: "get_status",
+            columns: [
+              "table_name",
+              "approx_rows",
+              "oldest_ingest_ts",
+              "latest_ingest_ts",
+              "latest_received_at",
+            ],
+            rows: [
+              ["events", 7, "2026-11-29T19:17:00Z", "2026-11-29T19:19:00Z", "2026-11-29T19:17:10Z"],
+              [
+                "identity_edges",
+                2,
+                "2026-11-29T19:17:00Z",
+                "2026-11-29T19:19:00Z",
+                "2026-11-29T19:17:10Z",
+              ],
+            ],
+            row_count: 2,
+            query: { bytes_scanned: 2048, files_scanned: 2, elapsed_ms: 120 },
+          });
+        }
+        if (tool === "resolve_identity") {
+          const id = String(args.id ?? "");
+          const linked = id.includes("-seg-")
+            ? [`e2e-seg-user-${RUN_ID}`, `e2e-seg-anon-${RUN_ID}`]
+            : [`e2e-ph-user-${RUN_ID}`, `e2e-ph-anon-${RUN_ID}`];
+          return mcpToolRes({
+            ok: true,
+            tool: "resolve_identity",
+            columns: ["distinct_id"],
+            rows: linked.map((x) => [x]),
+            row_count: linked.length,
+            data: { distinct_ids: linked },
+            query: { bytes_scanned: 512, files_scanned: 1, elapsed_ms: 80 },
+          });
+        }
+        if (tool === "run_sql") {
+          const sql = String(args.sql ?? "");
+          // Guard test query (no __ingest_ts)
+          if (!sql.includes("__ingest_ts") && sql.includes("hapsu.events")) {
+            if (overrides.guardBypassed) {
+              return mcpToolRes({ ok: true, tool: "run_sql", columns: ["event_id"], rows: [] });
+            }
+            return mcpToolRes({
+              ok: false,
+              tool: "run_sql",
+              error: {
+                code: "guard_rejected",
+                message: "missing __ingest_ts range",
+                issues: [{ code: "missing_ingest_ts_range", message: "bound __ingest_ts" }],
+              },
+              query: { sql, stage: "guard" },
+            });
+          }
+          // Visibility poll queries
+          if (sql.startsWith("SELECT COUNT(DISTINCT event_id)")) {
+            if (overrides.visibilityTimeout) {
+              return mcpToolRes({
+                ok: true,
+                tool: "run_sql",
+                columns: ["n"],
+                rows: [[0]],
+                row_count: 1,
+                query: { bytes_scanned: 1024, files_scanned: 1, elapsed_ms: 50 },
+              });
+            }
+            const count = sql.includes("hapsu.identity_edges") ? 2 : 6;
+            return mcpToolRes({
+              ok: true,
+              tool: "run_sql",
+              columns: ["n"],
+              rows: [[count]],
+              row_count: 1,
+              query: { bytes_scanned: 1024, files_scanned: 1, elapsed_ms: 50 },
+            });
+          }
+          // Full data check query
+          return mcpToolRes({
+            ok: true,
+            tool: "run_sql",
+            columns: [
+              "event_id",
+              "source_protocol",
+              "event_kind",
+              "event_name",
+              "distinct_id",
+              "run_id",
+              "amount",
+              "count_val",
+            ],
+            rows: expectedRows,
+            row_count: expectedRows.length,
+            query: { bytes_scanned: 4096, files_scanned: 1, elapsed_ms: 95 },
+          });
+        }
+      }
+
+      // Cloudflare Workflows REST API
+      if (url.includes("/workflows/") && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { instance_id?: string };
+        return jsonRes({ success: true, result: { id: body.instance_id ?? "wf-id" } });
+      }
+      if (url.includes("-cleanup-ttl/instances/") && method === "GET") {
+        const ttlStatus = overrides.ttlTableStatus ?? "noop";
+        return jsonRes({
+          success: true,
+          result: {
+            id: `e2e-ttl-${RUN_ID}`,
+            status: "complete",
+            output: {
+              job: "ttl",
+              exitCode: 0,
+              report: {
+                job: "ttl",
+                ok: true,
+                tables: [
+                  { table: "hapsu.events", status: ttlStatus },
+                  { table: "hapsu.identity_edges", status: ttlStatus },
+                ],
+              },
+            },
+            steps: [{ type: "step", name: "ttl-1", success: true }],
+          },
+        });
+      }
+      if (url.includes("-cleanup-gdpr/instances/") && method === "GET") {
+        workflowPolls++;
+        if (workflowPolls === 1) {
+          return jsonRes({
+            success: true,
+            result: {
+              id: `e2e-gdpr-${RUN_ID}`,
+              status: "running",
+              steps: [{ type: "step", name: "plan-1", success: true }],
+            },
+          });
+        }
+        const restored = overrides.gdprCompactionRestored ?? true;
+        return jsonRes({
+          success: true,
+          result: {
+            id: `e2e-gdpr-${RUN_ID}`,
+            status: overrides.gdprWorkflowStatus ?? "complete",
+            output: JSON.stringify({
+              action: "run",
+              batchId: "20261129T192000Z-a1b2c3",
+              units: 0,
+              status: "finalized",
+              finalize: {
+                ok: true,
+                status: "finalized",
+                summary: {
+                  requests: 1,
+                  units: 0,
+                  deferred_partitions: 2,
+                  carry_over: true,
+                  compaction: {
+                    events: { before: "enabled", after: "enabled", restored },
+                    identity_edges: { before: "enabled", after: "enabled", restored },
+                  },
+                },
+              },
+            }),
+            steps: [
+              {
+                type: "step",
+                name: "plan-1",
+                success: true,
+                output: JSON.stringify({
+                  report: { status: "planned", requests: 1, unit_count: 0 },
+                }),
+              },
+              { type: "step", name: "finalize-1", success: true },
+            ],
+          },
+        });
+      }
+
+      // Cloudflare resource listing endpoints (post-teardown verification)
+      if (url.includes(`/accounts/${SECRETS.accountId}/`) && method === "GET") {
+        if (overrides.postListingFail) {
+          return jsonRes(
+            { success: false, errors: [{ code: 500, message: "upstream down" }] },
+            500,
+          );
+        }
+        if (url.includes("/r2/buckets")) {
+          const buckets = (overrides.postListingBuckets ?? ["hapsu-staging"]).map((name) => ({
+            name,
+          }));
+          return jsonRes({ success: true, result: { buckets } });
+        }
+        if (
+          url.includes("/pipelines/v1/") ||
+          url.includes("/workers/scripts") ||
+          url.includes("/workflows") ||
+          url.includes("/containers/applications") ||
+          url.includes("/workers/durable_objects/namespaces")
+        ) {
+          return jsonRes({ success: true, result: [] });
+        }
+      }
+
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    },
+  };
+
+  const config: E2eConfig = {
+    accountId: SECRETS.accountId,
+    apiToken: SECRETS.apiToken,
+    project: "e2e",
+    repoRoot: "/repo",
+    reportPath: "/tmp/fake-report.json",
+    statePath: "/tmp/fake-state.json",
+    visibilityTimeoutMs: 5_000,
+    pollIntervalMs: 1_000,
+    workflowTimeoutMs: 10_000,
+    workflowPollMs: 500,
+    runId: RUN_ID,
+  };
+
+  return {
+    config,
+    deps,
+    cliCalls,
+    stateWrites,
+    getStateRemoved: () => stateRemoved,
+    getWrittenReport: () => writtenReport,
+  };
+}
+
+function assertNoSecrets(report: E2eReport): void {
+  const serialized = JSON.stringify(report);
+  const basic = Buffer.from(`${SECRETS.writeKey}:`).toString("base64");
+  for (const secret of [
+    SECRETS.accountId,
+    SECRETS.apiToken,
+    SECRETS.writeKey,
+    SECRETS.mcpToken,
+    basic,
+  ]) {
+    expect(serialized).not.toContain(secret);
+  }
+}
+
+describe("runE2e", () => {
+  it("runs all 7 stages to PASS, removes state file, and scrubs all secrets from the report", async () => {
+    const h = makeHarness({ sseMcpResponse: true });
+    const report = await runE2e(h.config, h.deps);
+
+    expect(report.verdict).toBe("PASS");
+    expect(report.ok).toBe(true);
+    expect(report.instance).toBe(INSTANCE);
+    expect(report.teardown_ok).toBe(true);
+    expect(report.leftovers).toEqual([]);
+    expect(report.failed_stages).toEqual([]);
+    expect(report.skipped_stages).toEqual([]);
+    expect(report.stages.map((s) => s.id)).toEqual([...REQUIRED_STAGES]);
+    expect(report.stages.every((s) => s.status === "pass")).toBe(true);
+    expect(h.getStateRemoved()).toBe(true);
+    expect(h.getWrittenReport()).toEqual(report);
+
+    // Ensure cf init used --label e2e --single-token and teardown targeted only the created instance.
+    expect(h.cliCalls[0]).toContain("--label");
+    expect(h.cliCalls[0]).toContain("e2e");
+    expect(h.cliCalls[0]).toContain("--single-token");
+    const teardownCall = h.cliCalls.find((c) => c[0] === "cf" && c[1] === "teardown");
+    expect(teardownCall).toContain(INSTANCE);
+    expect(teardownCall).toContain("--yes");
+
+    assertNoSecrets(report);
+    const md = formatSummaryMarkdown(report);
+    expect(md).toContain("**PASS**");
+    expect(md).toContain(INSTANCE);
+  });
+
+  it("still runs cf_teardown when cf_init fails after printing an instance name, and redacts leaked secrets", async () => {
+    const h = makeHarness({ initFailAfterName: true, leakSecretInError: true });
+    const report = await runE2e(h.config, h.deps);
+
+    expect(report.verdict).toBe("FAIL");
+    expect(report.ok).toBe(false);
+    expect(report.instance).toBe(INSTANCE);
+    expect(report.failed_stages).toEqual(["cf_init"]);
+    expect(report.teardown_ok).toBe(true);
+    expect(
+      h.cliCalls.some((c) => c[0] === "cf" && c[1] === "teardown" && c.includes(INSTANCE)),
+    ).toBe(true);
+    expect(h.getStateRemoved()).toBe(true);
+    assertNoSecrets(report);
+  });
+
+  it("skips teardown cleanly when cf_init fails at preflight before any instance name exists", async () => {
+    const h = makeHarness({ initFailBeforeName: true });
+    const report = await runE2e(h.config, h.deps);
+
+    expect(report.verdict).toBe("FAIL");
+    expect(report.instance).toBeNull();
+    expect(report.failed_stages).toEqual(["cf_init"]);
+    expect(h.cliCalls.some((c) => c[1] === "teardown")).toBe(false);
+    assertNoSecrets(report);
+  });
+
+  it("calls cf_teardown even when ingest throws with secrets in the error message", async () => {
+    const h = makeHarness({ ingestStatus: 500, leakSecretInError: true });
+    const report = await runE2e(h.config, h.deps);
+
+    expect(report.verdict).toBe("FAIL");
+    expect(report.failed_stages).toEqual(["ingest"]);
+    expect(report.teardown_ok).toBe(true);
+    expect(h.cliCalls.some((c) => c[1] === "teardown" && c.includes(INSTANCE))).toBe(true);
+    assertNoSecrets(report);
+  });
+
+  it("calls cf_teardown when visibility polling times out", async () => {
+    const h = makeHarness({ visibilityTimeout: true });
+    const report = await runE2e(h.config, h.deps);
+
+    expect(report.verdict).toBe("FAIL");
+    expect(report.failed_stages).toEqual(["wait_visibility"]);
+    expect(report.teardown_ok).toBe(true);
+    expect(h.cliCalls.some((c) => c[1] === "teardown" && c.includes(INSTANCE))).toBe(true);
+    assertNoSecrets(report);
+  });
+
+  it("fails mcp_checks if SQL guard does not reject missing __ingest_ts, while still running cleanup and teardown", async () => {
+    const h = makeHarness({ guardBypassed: true });
+    const report = await runE2e(h.config, h.deps);
+
+    expect(report.verdict).toBe("FAIL");
+    expect(report.failed_stages).toEqual(["mcp_checks"]);
+    expect(report.stages.find((s) => s.id === "cleanup_ttl")?.status).toBe("pass");
+    expect(report.stages.find((s) => s.id === "cleanup_gdpr")?.status).toBe("pass");
+    expect(report.stages.find((s) => s.id === "cf_teardown")?.status).toBe("pass");
+  });
+
+  it("fails cleanup_ttl if a table does not report noop", async () => {
+    const h = makeHarness({ ttlTableStatus: "error" });
+    const report = await runE2e(h.config, h.deps);
+
+    expect(report.verdict).toBe("FAIL");
+    expect(report.failed_stages).toEqual(["cleanup_ttl"]);
+    expect(report.teardown_ok).toBe(true);
+  });
+
+  it("fails cleanup_gdpr if compaction is not restored or queue is not drained", async () => {
+    const h = makeHarness({ gdprCompactionRestored: false, gdprQueueRemaining: 1 });
+    const report = await runE2e(h.config, h.deps);
+
+    expect(report.verdict).toBe("FAIL");
+    expect(report.failed_stages).toEqual(["cleanup_gdpr"]);
+    expect(report.teardown_ok).toBe(true);
+  });
+
+  it("fails overall verdict and retains credential-free state file when teardown leaves leftovers", async () => {
+    const h = makeHarness({ teardownLeftovers: [`bucket      ${INSTANCE}`] });
+    const report = await runE2e(h.config, h.deps);
+
+    expect(report.verdict).toBe("FAIL");
+    expect(report.ok).toBe(false);
+    expect(report.teardown_ok).toBe(false);
+    expect(report.leftovers).toEqual([`bucket      ${INSTANCE}`]);
+    expect(report.failed_stages).toEqual(["cf_teardown"]);
+    expect(h.getStateRemoved()).toBe(false);
+    // Final persisted state keeps only instance name (no credentials) for CI fallback teardown.
+    const lastState = h.stateWrites[h.stateWrites.length - 1];
+    expect(lastState?.instance).toBe(INSTANCE);
+    expect(lastState?.credentials).toBeUndefined();
+    assertNoSecrets(report);
+  });
+
+  it("populates cf_init metrics.instance from stderr and passes cf_teardown when nothing exists in account", async () => {
+    // Reproduces the real-account failure: `cf init` throws `GET /workers/subdomain: fetch failed`
+    // (empty stdout) after printing the instance name, and `cf teardown` also hits empty stdout
+    // exit=1, while post-listing confirms zero resources of that instance exist.
+    const h = makeHarness({
+      initFailAfterNameEmptyStdout: true,
+      teardownEmptyStdout: true,
+      postListingBuckets: ["hapsu-staging"],
+    });
+    const report = await runE2e(h.config, h.deps);
+
+    expect(report.verdict).toBe("FAIL");
+    expect(report.instance).toBe(INSTANCE);
+    const initStage = report.stages.find((s) => s.id === "cf_init");
+    expect(initStage?.status).toBe("fail");
+    expect(initStage?.metrics?.instance).toBe(INSTANCE);
+
+    const teardownStage = report.stages.find((s) => s.id === "cf_teardown");
+    expect(teardownStage?.status).toBe("pass");
+    expect(teardownStage?.metrics?.post_listing_verified).toBe(true);
+    expect(teardownStage?.metrics?.attempts).toBe(2);
+    expect(report.teardown_ok).toBe(true);
+    expect(report.leftovers).toEqual([]);
+    expect(report.failed_stages).toEqual(["cf_init"]);
+    expect(h.getStateRemoved()).toBe(true);
+    assertNoSecrets(report);
+  });
+
+  it("fails cf_teardown when teardown exits 1 with empty stdout and post-listing finds leftover resources", async () => {
+    const h = makeHarness({
+      initFailAfterNameEmptyStdout: true,
+      teardownEmptyStdout: true,
+      postListingBuckets: ["hapsu-staging", INSTANCE],
+    });
+    const report = await runE2e(h.config, h.deps);
+
+    expect(report.verdict).toBe("FAIL");
+    expect(report.teardown_ok).toBe(false);
+    expect(report.leftovers).toEqual([`bucket      ${INSTANCE}`]);
+    expect(report.failed_stages).toEqual(["cf_init", "cf_teardown"]);
+    const teardownStage = report.stages.find((s) => s.id === "cf_teardown");
+    expect(teardownStage?.checks.find((c) => c.name === "no_leftover_resources")?.ok).toBe(false);
+    expect(h.getStateRemoved()).toBe(false);
+    assertNoSecrets(report);
+  });
+
+  it("fails cf_teardown when teardown exits 1 with empty stdout and post-listing also fails", async () => {
+    const h = makeHarness({
+      initFailAfterNameEmptyStdout: true,
+      teardownEmptyStdout: true,
+      postListingFail: true,
+    });
+    const report = await runE2e(h.config, h.deps);
+
+    expect(report.verdict).toBe("FAIL");
+    expect(report.teardown_ok).toBe(false);
+    expect(report.failed_stages).toEqual(["cf_init", "cf_teardown"]);
+    const noLeftoverCheck = report.stages
+      .find((s) => s.id === "cf_teardown")
+      ?.checks.find((c) => c.name === "no_leftover_resources");
+    expect(noLeftoverCheck?.ok).toBe(false);
+    expect(noLeftoverCheck?.detail).toContain("unverified");
+    expect(h.getStateRemoved()).toBe(false);
+    assertNoSecrets(report);
+  });
+
+  it("retries cf_teardown once on transient empty-stdout failure and passes directly when retry succeeds", async () => {
+    const h = makeHarness({ teardownTransientOnce: true });
+    const report = await runE2e(h.config, h.deps);
+
+    expect(report.verdict).toBe("PASS");
+    expect(report.teardown_ok).toBe(true);
+    const teardownStage = report.stages.find((s) => s.id === "cf_teardown");
+    expect(teardownStage?.metrics?.attempts).toBe(2);
+    expect(teardownStage?.metrics?.post_listing_verified).toBeUndefined();
+    expect(h.getStateRemoved()).toBe(true);
+  });
+});
+
+describe("belongsToInstance & listInstanceResources", () => {
+  it("matches only resources belonging to the exact disposable instance", () => {
+    expect(belongsToInstance(INSTANCE, INSTANCE)).toBe(true);
+    expect(belongsToInstance(`${INSTANCE}-ingest`, INSTANCE)).toBe(true);
+    expect(belongsToInstance("hapsu_e2e_abc123_events_stream", INSTANCE)).toBe(true);
+    expect(belongsToInstance(`${INSTANCE}4`, INSTANCE)).toBe(false);
+    expect(belongsToInstance("hapsu-ingest-staging", INSTANCE)).toBe(false);
+    expect(belongsToInstance("hapsu-p2-wejnc9", INSTANCE)).toBe(false);
+  });
+
+  it("lists matching resources across all Cloudflare resource types while ignoring foreign ones", async () => {
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const ok = (result: unknown) =>
+        new Response(JSON.stringify({ success: true, result }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      if (url.includes("/r2/buckets")) {
+        return ok({ buckets: [{ name: INSTANCE }, { name: "hapsu-staging" }] });
+      }
+      if (url.includes("/pipelines/v1/streams")) {
+        return ok([{ name: "hapsu_e2e_abc123_events_stream" }, { name: "events_stream" }]);
+      }
+      if (url.includes("/pipelines/v1/sinks")) return ok([]);
+      if (url.includes("/pipelines/v1/pipelines")) return ok([]);
+      if (url.includes("/workers/scripts")) {
+        return ok([{ id: `${INSTANCE}-ingest` }, { id: "hapsu-ingest-staging" }]);
+      }
+      if (url.includes("/workflows")) {
+        return ok([{ name: `${INSTANCE}-cleanup-ttl` }, { name: "hapsu-cleanup-ttl-staging" }]);
+      }
+      if (url.includes("/workers/durable_objects/namespaces")) {
+        return ok([
+          {
+            id: "ns-1",
+            name: `${INSTANCE}-cleanup_CleanupContainer`,
+            script: `${INSTANCE}-cleanup`,
+          },
+          {
+            id: "ns-2",
+            name: "hapsu-ingest-staging_WriteKeyQuota",
+            script: "hapsu-ingest-staging",
+          },
+        ]);
+      }
+      if (url.includes("/containers/applications")) {
+        return ok([
+          { id: "app-1", name: "cleanup-app", durable_objects: { namespace_id: "ns-1" } },
+          { id: "app-2", name: "staging-app", durable_objects: { namespace_id: "ns-2" } },
+        ]);
+      }
+      throw new Error(`unexpected url: ${url}`);
+    };
+
+    const found = await listInstanceResources(
+      fakeFetch,
+      SECRETS.accountId,
+      SECRETS.apiToken,
+      INSTANCE,
+      async () => {},
+      new Redactor(),
+    );
+    expect(found).toEqual([
+      `bucket      ${INSTANCE}`,
+      "stream      hapsu_e2e_abc123_events_stream",
+      `worker      ${INSTANCE}-ingest`,
+      `workflow    ${INSTANCE}-cleanup-ttl`,
+      `do-namespace ${INSTANCE}-cleanup_CleanupContainer`,
+      "container   cleanup-app",
+    ]);
+  });
+});
+
+describe("evaluateVerdict & helpers", () => {
+  const passStage = (id: (typeof REQUIRED_STAGES)[number]): StageResult => ({
+    id,
+    label: id,
+    status: "pass",
+    duration_ms: 100,
+    checks: [{ name: "ok", ok: true }],
+  });
+
+  it("requires every stage to pass and zero leftovers for PASS", () => {
+    const allPass = REQUIRED_STAGES.map(passStage);
+    expect(evaluateVerdict(allPass, [], true)).toEqual({
+      verdict: "PASS",
+      ok: true,
+      failed_stages: [],
+      skipped_stages: [],
+      teardown_ok: true,
+    });
+
+    // Missing a required stage fails.
+    const missingOne = allPass.filter((s) => s.id !== "cleanup_gdpr");
+    const vMissing = evaluateVerdict(missingOne, [], true);
+    expect(vMissing.verdict).toBe("FAIL");
+    expect(vMissing.skipped_stages).toEqual(["cleanup_gdpr"]);
+
+    // Leftovers fail even if stage status says pass.
+    const vLeft = evaluateVerdict(allPass, ["bucket hapsu-e2e-abc123"], true);
+    expect(vLeft.verdict).toBe("FAIL");
+    expect(vLeft.teardown_ok).toBe(false);
+  });
+
+  it("extracts disposable instance name from cf init stderr", () => {
+    expect(extractInitInstanceName("[   0.0s] hapsu cf init hapsu-e2e-z9a1b2 from checkout")).toBe(
+      "hapsu-e2e-z9a1b2",
+    );
+    expect(extractInitInstanceName("hapsu cf init hapsu-prod-z9a1b2")).toBeNull();
+  });
+
+  it("parses both plain JSON and SSE MCP RPC responses", () => {
+    expect(parseMcpRpcBody('{"jsonrpc":"2.0","result":{"ok":1}}')).toEqual({
+      jsonrpc: "2.0",
+      result: { ok: 1 },
+    });
+    expect(parseMcpRpcBody('event: message\ndata: {"jsonrpc":"2.0","id":1}\n\n')).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+    });
+  });
+
+  it("parses workflow outputs and finds steps with Cloudflare numeric suffixes", () => {
+    expect(parseWorkflowOutput('{"status":"finalized"}')).toEqual({ status: "finalized" });
+    expect(parseWorkflowOutput({ status: "finalized" })).toEqual({ status: "finalized" });
+    expect(
+      findWorkflowStepOutput(
+        {
+          steps: [
+            { type: "step", name: "plan-1", output: '{"report":{"requests":1}}' },
+            { type: "sleep", name: "wait" },
+          ],
+        },
+        "plan",
+      ),
+    ).toEqual({ report: { requests: 1 } });
+  });
+});

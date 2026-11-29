@@ -1,0 +1,22 @@
+{
+  "name": "@hapsu/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Nightly staging end-to-end verification for Hapsu on Cloudflare",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "node src/run.ts",
+    "e2e": "pnpm --filter hapsu build && node src/run.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.0"
+  }
+}
