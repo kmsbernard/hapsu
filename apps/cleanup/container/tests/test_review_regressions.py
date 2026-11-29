@@ -7,7 +7,7 @@ from gdpr_support import NOW, OTHER, TARGET, TARGET_QUEUE, TODAY, later, queue_d
 from pyiceberg.exceptions import CommitFailedException, CommitStateUnknownException
 from support import at, records
 
-from hapsu_cleanup import gdpr
+from hapsu_cleanup import gdpr, gdpr_state
 from hapsu_cleanup.gdpr_queue import INDEX_KEY, QUEUE_KEY, parse_queue
 from hapsu_cleanup.store import StoreError
 
@@ -131,13 +131,13 @@ def test_finalize_scrub_failure_keeps_open_batch_for_next_plan(tables, make_ctx,
     batch_id = prepare(ctx, queue_doc(("other", "p1", OTHER)))
     for table in gdpr.TABLE_ORDER:
         gdpr.commit(ctx, batch_id, table)
-    original = gdpr._scrub_state
+    original = gdpr_state._scrub_state
 
     def fail_once(*args, **kwargs):
-        monkeypatch.setattr(gdpr, "_scrub_state", original)
+        monkeypatch.setattr(gdpr_state, "_scrub_state", original)
         raise StoreError("one-shot R2 outage")
 
-    monkeypatch.setattr(gdpr, "_scrub_state", fail_once)
+    monkeypatch.setattr(gdpr_state, "_scrub_state", fail_once)
     with pytest.raises(StoreError):
         gdpr.finalize(ctx, batch_id)
     assert gdpr.load_index(ctx)[0].open_batch == batch_id
@@ -154,13 +154,13 @@ def test_carryover_scrub_is_retried_after_plan_crash(tables, make_ctx, monkeypat
     out = gdpr.run(ctx, queue_file=TARGET_QUEUE, now=NOW)
     old_id = out["batch_id"]
     assert gdpr.load_batch(ctx, old_id).state["targets"]
-    original = gdpr._scrub_state
+    original = gdpr_state._scrub_state
 
     def fail_once(*args, **kwargs):
-        monkeypatch.setattr(gdpr, "_scrub_state", original)
+        monkeypatch.setattr(gdpr_state, "_scrub_state", original)
         raise StoreError("one-shot carryover scrub outage")
 
-    monkeypatch.setattr(gdpr, "_scrub_state", fail_once)
+    monkeypatch.setattr(gdpr_state, "_scrub_state", fail_once)
     with pytest.raises(StoreError):
         gdpr.plan(ctx, now=later(7))
     new_id = gdpr.load_index(ctx)[0].open_batch

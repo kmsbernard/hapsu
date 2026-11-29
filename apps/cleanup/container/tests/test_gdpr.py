@@ -31,7 +31,7 @@ from gdpr_support import (
 from pyiceberg.exceptions import CommitFailedException
 from support import all_rows, at, live_file_paths, records
 
-from hapsu_cleanup import gdpr
+from hapsu_cleanup import gdpr, gdpr_iceberg
 from hapsu_cleanup.gdpr_lease import LeaseHeld
 from hapsu_cleanup.gdpr_predicate import TOMBSTONE_PREFIX
 from hapsu_cleanup.gdpr_queue import QUEUE_KEY, QueueFormatError, parse_queue
@@ -620,11 +620,13 @@ def _count_commit_reads(tmp_path: Path, day_count: int) -> tuple[int, int, int]:
 
     ctx.catalog.load_table = counted_load  # type: ignore[method-assign]
     gdpr.live_files_by_day = counted_live  # type: ignore[assignment]
+    gdpr_iceberg.live_files_by_day = counted_live
     ManifestFile.fetch_manifest_entry = counted_fetch  # type: ignore[method-assign]
     try:
         out = gdpr.commit(ctx, batch_id, "events")
     finally:
         gdpr.live_files_by_day = orig_live  # type: ignore[assignment]
+        gdpr_iceberg.live_files_by_day = orig_live
         ManifestFile.fetch_manifest_entry = orig_fetch  # type: ignore[method-assign]
 
     assert out["status"] == "committed"
@@ -870,7 +872,7 @@ def test_delete_paths_on_s3_leaves_no_directory_markers_and_keeps_live_siblings(
         objects[f"{prefix}/g2-00000.parquet"] = b"live-parquet"
 
         fake_table = SimpleNamespace(io=io, refresh=lambda: fake_table)
-        monkeypatch.setattr(gdpr, "_live_paths", lambda _t: {sibling_uri})
+        monkeypatch.setattr(gdpr_iceberg, "_live_paths", lambda _t: {sibling_uri})
 
         ctx = make_ctx()
         with gdpr._leased(ctx, "start"):
@@ -924,6 +926,7 @@ def test_rewrite_reads_manifests_once_and_prunes_unwritten_current_gen_paths(tab
         return orig_live(table)
 
     monkeypatch.setattr(gdpr, "live_files_by_day", counted_live)
+    monkeypatch.setattr(gdpr_iceberg, "live_files_by_day", counted_live)
     out = gdpr.rewrite(ctx, batch_id, skipped_unit)
 
     assert out["status"] == "skipped"

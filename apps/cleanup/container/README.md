@@ -50,6 +50,32 @@ catalog URI, warehouse and account ID are replaced before printing.
 `hapsu-cleanup gdpr <action>` deletes every queued user from `events` and `identity_edges`
 in one weekly copy-on-write batch (brief 6.4 "[주간 일괄 배치] GDPR 유저 삭제").
 
+### Implementation map
+
+`hapsu_cleanup.gdpr` remains the import facade for the CLI, tests and live/PoC
+harnesses. It explicitly re-exports the existing helpers and owns the lifecycle
+(`plan`, `rewrite`, `commit`, `finalize`, `abort`, `release`, `run`).
+
+| Module | Responsibility |
+|---|---|
+| `gdpr_state.py` | Errors, context, lease fencing, `Batch` views, R2 persistence, queue recovery and identifier scrubbing |
+| `gdpr_iceberg.py` | Partition/manifest reads, predicates, replacement files, fenced catalog commits and commit reconciliation |
+| `gdpr_compaction.py` | Pause, restoration, abandoned-batch healing and compaction status |
+| `gdpr_reports.py` | Shared read-only planning inputs, report construction, preview, status and estimates |
+| `gdpr.py` | Lifecycle ordering, write-ahead save points, failure cleanup and public re-exports |
+
+Dependencies flow from state to Iceberg, then compaction, then reports; the facade
+imports these modules and none imports it. `Batch` accessors return the existing
+state dictionaries without inserting defaults or saving them. Persisted JSON and
+the placement of conditional writes are unchanged. The catalog RPC helper keeps
+both outer retries and PyIceberg's internal retry telemetry together.
+
+Tests patch helpers where they are called: scrubbing in `gdpr_state`, live-file
+checks in `gdpr_iceberg`, and lifecycle calls in `gdpr`. Manifest-read counters
+patch both the facade and Iceberg call sites so their original exact I/O-count
+assertions still cover the full operation. Fault injection through `Hooks` is
+unchanged.
+
 ### Queue format v1 (contract for `queue-delete-user`, C4)
 
 One JSON object, UTF-8:
