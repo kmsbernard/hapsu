@@ -264,6 +264,7 @@ describe("Basin Pipelines GraphQL drop metrics", () => {
         pipelines: { events: PIPELINES.events },
         now: NOW,
         fetchImpl,
+        retry: { sleep: async () => {} },
       });
       if (!metrics) throw new Error("expected metrics");
       expect(metrics.available).toBe(false);

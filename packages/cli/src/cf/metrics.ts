@@ -12,6 +12,7 @@
  * been verified against a live account with `Account Analytics: Read`.
  */
 
+import { fetchWithRetry, NetworkRetryError, type RetryDeps } from "../net.ts";
 import { CF_API, type PipelineResource } from "./api.ts";
 import { TABLES, type Table } from "./naming.ts";
 
@@ -120,6 +121,7 @@ async function queryPipeline(options: {
   start: string;
   end: string;
   fetchImpl: typeof fetch;
+  retry?: RetryDeps;
 }): Promise<PipelineDropMetrics> {
   const { accountId, token, pipelineId, start, end, fetchImpl } = options;
   const unavailable = (error: string): PipelineDropMetrics => ({
@@ -132,26 +134,43 @@ async function queryPipeline(options: {
     error: scrub(error, token, accountId),
   });
 
+  const serialized = JSON.stringify({
+    query: PIPELINE_DROPS_QUERY,
+    variables: {
+      accountTag: accountId,
+      pipelineId,
+      datetimeStart: start,
+      datetimeEnd: end,
+    },
+  });
   let res: Response;
   try {
-    res = await fetchImpl(CF_GRAPHQL, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
+    const result = await fetchWithRetry(
+      () =>
+        fetchImpl(CF_GRAPHQL, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+          },
+          body: serialized,
+        }),
+      {
+        // Read-only GraphQL query: safe to retry on transient network/429/5xx failures.
+        idempotent: true,
+        secrets: [token, accountId],
+        ...(options.retry ?? {}),
       },
-      body: JSON.stringify({
-        query: PIPELINE_DROPS_QUERY,
-        variables: {
-          accountTag: accountId,
-          pipelineId,
-          datetimeStart: start,
-          datetimeEnd: end,
-        },
-      }),
-    });
+    );
+    res = result.response;
   } catch (err) {
-    return unavailable(err instanceof Error ? err.message : "network error");
+    return unavailable(
+      err instanceof NetworkRetryError
+        ? err.message
+        : err instanceof Error
+          ? err.message
+          : "network error",
+    );
   }
 
   const text = await res.text();
@@ -214,6 +233,7 @@ export async function fetchPipelineDrops(options: {
   now: Date;
   hours?: number;
   fetchImpl: typeof fetch;
+  retry?: RetryDeps;
 }): Promise<InstanceDropMetrics | null> {
   const entries = TABLES.flatMap((t) => {
     const p = options.pipelines[t];
@@ -237,6 +257,7 @@ export async function fetchPipelineDrops(options: {
             start,
             end,
             fetchImpl: options.fetchImpl,
+            ...(options.retry ? { retry: options.retry } : {}),
           }),
         ] as const,
     ),

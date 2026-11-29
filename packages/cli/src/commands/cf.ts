@@ -193,7 +193,10 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
     singleToken: flags["single-token"] === true,
     needData: sub === "init",
   });
-  const accountId = await resolveAccount(flags["account-id"], io.env, tokens.deploy, io.fetch);
+  const accountId = await resolveAccount(flags["account-id"], io.env, tokens.deploy, io.fetch, {
+    sleep: io.sleep,
+    now: () => io.now().getTime(),
+  });
   const cwd = deps(io).cwd;
 
   if (sub === "status")

@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
+import { fetchWithRetry, type RetryDeps } from "../net.ts";
 import { CloudflareApi } from "./api.ts";
 import { deps, formatChecks, preflight, type Tokens } from "./context.ts";
 import {
@@ -30,7 +31,7 @@ import { APPS, type App, type InstanceNames, NAMESPACE, TABLES, type Table } fro
 import { snippets } from "./snippets.ts";
 import { type DeploySource, type QuotaBudgets, quotaBudgets, workerConfig } from "./source.ts";
 import { runTeardown } from "./teardown.ts";
-import { tail, type WranglerRunner } from "./wrangler.ts";
+import { runWranglerWithRetry, tail, type WranglerRunner } from "./wrangler.ts";
 
 export interface InitOptions {
   readonly names: InstanceNames;
@@ -129,6 +130,7 @@ function wranglerStep(
   label: string,
   done: (s: Snapshot) => boolean,
   args: (ctx: Ctx, display: boolean) => string[],
+  options: { readonly retryOnNetworkError?: boolean } = {},
 ): Step {
   return {
     id,
@@ -137,7 +139,19 @@ function wranglerStep(
     done,
     args,
     async run(ctx) {
-      const res = await ctx.wrangler.run(args(ctx, false), { timeoutMs: 180_000 });
+      const cmdArgs = args(ctx, false);
+      if (options.retryOnNetworkError) {
+        const res = await runWranglerWithRetry(ctx.wrangler, cmdArgs, {
+          timeoutMs: 180_000,
+          sleep: ctx.io.sleep,
+        });
+        if (res.code !== 0) {
+          const attempts = res.attempts > 1 ? ` (after ${res.attempts} attempts)` : "";
+          throw new StepError(`wrangler exited ${res.code}${attempts}:\n${tail(res.output)}`);
+        }
+        return undefined;
+      }
+      const res = await ctx.wrangler.run(cmdArgs, { timeoutMs: 180_000 });
       if (res.code !== 0) throw new StepError(`wrangler exited ${res.code}:\n${tail(res.output)}`);
       return undefined;
     },
@@ -261,6 +275,7 @@ export function steps(): Step[] {
         "--token",
         display ? DATA : o.tokens.data,
       ],
+      { retryOnNetworkError: true },
     ),
     wranglerStep(
       "snapshot_expiration",
@@ -279,6 +294,7 @@ export function steps(): Step[] {
         "--token",
         display ? DATA : o.tokens.data,
       ],
+      { retryOnNetworkError: true },
     ),
     ...TABLES.flatMap(tableSteps),
     deployStep("ingest"),
@@ -338,7 +354,8 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
     const secretsPath = join(dir, `${app}.secrets.json`);
     writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
     writeFileSync(secretsPath, JSON.stringify(secrets), { mode: 0o600 });
-    const res = await ctx.wrangler.run(
+    const res = await runWranglerWithRetry(
+      ctx.wrangler,
       [
         "deploy",
         "-c",
@@ -347,10 +364,14 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
         secretsPath,
         ...(app === "cleanup" ? ["--containers-rollout", "immediate"] : []),
       ],
-      { cwd: o.source.appDir(app), timeoutMs: 900_000 },
+      { cwd: o.source.appDir(app), timeoutMs: 900_000, sleep: ctx.io.sleep },
     );
-    if (res.code !== 0)
-      throw new StepError(`wrangler deploy exited ${res.code}:\n${tail(res.output, 20)}`);
+    if (res.code !== 0) {
+      const attempts = res.attempts > 1 ? ` (after ${res.attempts} attempts)` : "";
+      throw new StepError(
+        `wrangler deploy exited ${res.code}${attempts}:\n${tail(res.output, 20)}`,
+      );
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -470,14 +491,26 @@ async function verify(ctx: Ctx): Promise<string> {
       : { ok: false, why: `mcp tools/list with the new token: HTTP ${r.status}` };
   });
   results.push(`mcp tools/list returned ${tools} tools`);
-  const anon = await rpc(io, `${mcp}/mcp`, undefined, {
-    jsonrpc: "2.0",
-    id: 1,
-    method: "tools/list",
-    params: {},
-  });
-  if (anon.status !== 401)
-    throw new StepError(`mcp answered HTTP ${anon.status} without a token (expected 401)`);
+  const { response: anonRes } = await fetchWithRetry(
+    () =>
+      io.fetch(`${mcp}/mcp`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/list",
+          params: {},
+        }),
+      }),
+    { idempotent: true, sleep: io.sleep, now: () => io.now().getTime() },
+  );
+  await anonRes.body?.cancel();
+  if (anonRes.status !== 401)
+    throw new StepError(`mcp answered HTTP ${anonRes.status} without a token (expected 401)`);
   results.push("mcp refuses requests without a token (401)");
 
   const s = await discover(ctx.api, o.names);
@@ -539,7 +572,8 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     "mcp-token": creds.mcpToken,
   });
   const out = redacting(rawIo, scrub);
-  const api = new CloudflareApi(o.tokens.deploy, o.accountId, rawIo.fetch);
+  const retry: RetryDeps = { sleep: rawIo.sleep, now: () => rawIo.now().getTime() };
+  const api = new CloudflareApi(o.tokens.deploy, o.accountId, rawIo.fetch, retry);
   const wrangler = d.wrangler(o.source.wranglerCommand, {
     token: o.tokens.deploy,
     accountId: o.accountId,
@@ -557,6 +591,7 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     fetch: rawIo.fetch,
     source: o.source,
     dockerAvailable: d.dockerAvailable,
+    retry,
   });
   io.stderr(`${formatChecks(pre.checks)}\n`);
   if (o.tokens.single) {

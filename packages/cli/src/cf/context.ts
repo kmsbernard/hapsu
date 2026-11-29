@@ -23,6 +23,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { ACCOUNT_ENV, TOKEN_ENV } from "../config.ts";
 import { type CfDeps, type Io, UsageError } from "../io.ts";
+import { fetchWithRetry, type RetryDeps } from "../net.ts";
 import { CF_API, CloudflareApi } from "./api.ts";
 import { TABLES } from "./naming.ts";
 import type { DeploySource } from "./source.ts";
@@ -82,12 +83,18 @@ export async function resolveAccount(
   env: Io["env"],
   token: string,
   fetchImpl: typeof fetch,
+  retry: RetryDeps = {},
 ): Promise<string> {
   const given = flag?.trim() || envValue(env, ACCOUNT_ENV);
   if (given) return given;
-  const res = await fetchImpl(`${CF_API}/accounts?per_page=50`, {
-    headers: { authorization: `Bearer ${token}` },
-  }).catch(() => null);
+  const result = await fetchWithRetry(
+    () =>
+      fetchImpl(`${CF_API}/accounts?per_page=50`, {
+        headers: { authorization: `Bearer ${token}` },
+      }),
+    { idempotent: true, secrets: [token], ...retry },
+  ).catch(() => null);
+  const res = result?.response ?? null;
   const body =
     res && res.status === 200
       ? ((await res.json().catch(() => null)) as { result?: { id?: string }[] } | null)
@@ -132,14 +139,17 @@ async function verifyToken(
   token: string,
   accountId: string,
   fetchImpl: typeof fetch,
+  retry: RetryDeps = {},
 ): Promise<string> {
   for (const url of [
     `${CF_API}/accounts/${accountId}/tokens/verify`,
     `${CF_API}/user/tokens/verify`,
   ]) {
-    const res = await fetchImpl(url, { headers: { authorization: `Bearer ${token}` } }).catch(
-      () => null,
-    );
+    const result = await fetchWithRetry(
+      () => fetchImpl(url, { headers: { authorization: `Bearer ${token}` } }),
+      { idempotent: true, secrets: [token, accountId], ...retry },
+    ).catch(() => null);
+    const res = result?.response ?? null;
     if (!res) continue;
     const body = (await res.json().catch(() => null)) as { result?: { status?: string } } | null;
     if (res.status === 200) return body?.result?.status ?? "unknown";
@@ -159,12 +169,14 @@ export async function preflight(options: {
   fetch: typeof fetch;
   source?: DeploySource;
   dockerAvailable?: () => Promise<boolean>;
+  retry?: RetryDeps;
 }): Promise<{ ok: boolean; checks: Check[] }> {
   const { tokens, accountId } = options;
+  const retry = options.retry ?? {};
   const checks: Check[] = [];
-  const deployApi = new CloudflareApi(tokens.deploy, accountId, options.fetch);
+  const deployApi = new CloudflareApi(tokens.deploy, accountId, options.fetch, retry);
 
-  const status = await verifyToken(tokens.deploy, accountId, options.fetch);
+  const status = await verifyToken(tokens.deploy, accountId, options.fetch, retry);
   checks.push({
     name: "deploy token is valid",
     ok: status === "active",
@@ -205,7 +217,7 @@ export async function preflight(options: {
   }
 
   if (!tokens.single) {
-    const dataStatus = await verifyToken(tokens.data, accountId, options.fetch);
+    const dataStatus = await verifyToken(tokens.data, accountId, options.fetch, retry);
     checks.push({
       name: `${DATA_TOKEN_ENV} is valid`,
       ok: dataStatus === "active",
@@ -213,7 +225,7 @@ export async function preflight(options: {
       detail: `status ${dataStatus}`,
     });
     if (dataStatus === "active") {
-      const dataApi = new CloudflareApi(tokens.data, accountId, options.fetch);
+      const dataApi = new CloudflareApi(tokens.data, accountId, options.fetch, retry);
       for (const [name, path, permission] of [
         [
           "R2 storage",
@@ -233,7 +245,7 @@ export async function preflight(options: {
     }
   }
   if (tokens.sql !== tokens.data) {
-    const sqlStatus = await verifyToken(tokens.sql, accountId, options.fetch);
+    const sqlStatus = await verifyToken(tokens.sql, accountId, options.fetch, retry);
     checks.push({
       name: `${SQL_TOKEN_ENV} is valid`,
       ok: sqlStatus === "active",

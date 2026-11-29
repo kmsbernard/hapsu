@@ -195,7 +195,10 @@ async function openStore(flags: Flags, rawIo: Io): Promise<{ store: ObjectStore;
     credentials =
       keyId && secret
         ? { accessKeyId: keyId, secretAccessKey: secret }
-        : await r2CredentialsFromToken(token as string, target.accountId, io.fetch);
+        : await r2CredentialsFromToken(token as string, target.accountId, io.fetch, {
+            sleep: io.sleep,
+            now: () => io.now().getTime(),
+          });
   } catch (err) {
     if (err instanceof StoreError) throw new UsageError(err.message);
     throw err;

@@ -1,6 +1,7 @@
 /** `hapsu cf status`: what exists of an instance, its URLs and whether its config is complete. */
 
 import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
+import { describeNetworkError, fetchWithRetry, type RetryDeps } from "../net.ts";
 import { table } from "../text.ts";
 import { CloudflareApi } from "./api.ts";
 import type { Tokens } from "./context.ts";
@@ -15,14 +16,18 @@ import {
 import { fetchPipelineDrops, formatPipelineDrops, pipelineDropsJson } from "./metrics.ts";
 import { APPS, type InstanceNames, TABLES } from "./naming.ts";
 
-async function health(io: Io, url: string | null): Promise<string> {
+async function health(io: Io, url: string | null, retry: RetryDeps): Promise<string> {
   if (!url) return "-";
   try {
-    const res = await io.fetch(`${url}/healthz`);
+    const { response: res } = await fetchWithRetry(() => io.fetch(`${url}/healthz`), {
+      idempotent: true,
+      maxAttempts: 3,
+      ...retry,
+    });
     await res.body?.cancel();
     return `HTTP ${res.status}`;
   } catch (err) {
-    return err instanceof Error ? err.name : "error";
+    return describeNetworkError(err);
   }
 }
 
@@ -37,7 +42,8 @@ export async function runStatus(
     analytics: o.tokens.analytics,
     account: o.accountId,
   });
-  const api = new CloudflareApi(o.tokens.deploy, o.accountId, rawIo.fetch);
+  const retry: RetryDeps = { sleep: rawIo.sleep, now: () => rawIo.now().getTime() };
+  const api = new CloudflareApi(o.tokens.deploy, o.accountId, rawIo.fetch, retry);
   const n = o.names;
   const s = await discover(api, n);
   const dropsPromise = fetchPipelineDrops({
@@ -47,6 +53,7 @@ export async function runStatus(
     now: rawIo.now(),
     ...(o.hours !== undefined ? { hours: o.hours } : {}),
     fetchImpl: rawIo.fetch,
+    retry,
   });
   const yes = (b: boolean) => (b ? "yes" : "MISSING");
   const rows: string[][] = [["RESOURCE", "NAME", "STATE"]];
@@ -69,7 +76,7 @@ export async function runStatus(
     const missing = missingSecrets(s, app);
     // cleanup has no public URL (workers_dev false).
     const url = app === "cleanup" ? null : workerUrl(s.subdomain, n.worker[app]);
-    const h = w && url ? await health(rawIo, url) : "-";
+    const h = w && url ? await health(rawIo, url, retry) : "-";
     const state = !w
       ? "MISSING"
       : missing.length

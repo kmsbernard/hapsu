@@ -6,7 +6,7 @@
 
 import { parseArgs } from "node:util";
 import { BasinSqlClient } from "@hapsu/mcp/src/sql/basin.ts";
-import type { QueryEngine } from "@hapsu/mcp/src/sql/engine.ts";
+import type { QueryEngine, QueryError, QueryOptions, Result } from "@hapsu/mcp/src/sql/engine.ts";
 import { maxScanBytesFromEnv } from "@hapsu/mcp/src/sql/guarded.ts";
 import {
   createToolRegistry,
@@ -15,6 +15,12 @@ import {
 } from "@hapsu/mcp/src/tools/index.ts";
 import { missingError, resolveTarget, resolveToken } from "../config.ts";
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, type Io, redacting, UsageError } from "../io.ts";
+import {
+  backoffDelayMs,
+  DEFAULT_MAX_ATTEMPTS,
+  DEFAULT_MAX_ELAPSED_MS,
+  describeNetworkError,
+} from "../net.ts";
 import { table } from "../text.ts";
 
 export const TOOL_HELP = `Usage:
@@ -128,9 +134,13 @@ export async function tool(args: readonly string[], rawIo: Io): Promise<number> 
     if (!target || !token) throw missingError(missing);
     io = redacting(rawIo, { token, account: target.accountId });
     const config = { ...target, token };
-    engine = rawIo.createEngine
+    const baseEngine = rawIo.createEngine
       ? rawIo.createEngine(config)
-      : new BasinSqlClient({ ...config, fetch: rawIo.fetch });
+      : new BasinSqlClient({
+          ...config,
+          fetch: enrichFetchError(rawIo.fetch, [token, target.accountId]),
+        });
+    engine = retryingEngine(baseEngine, rawIo);
   }
 
   const ctx: ToolContext = {
@@ -235,4 +245,81 @@ function indent(text: string): string {
     .split("\n")
     .map((l) => `  ${l}`)
     .join("\n");
+}
+
+/**
+ * Enriches network exceptions thrown by `fetch` with root-cause details (`cause.code` and
+ * per-address errors) before `BasinSqlClient` stringifies `err.message`, without altering
+ * `AbortError` or leaking tokens/account IDs.
+ */
+function enrichFetchError(fetchImpl: typeof fetch, secrets: readonly string[]): typeof fetch {
+  return async (input, init) => {
+    try {
+      return await fetchImpl(input, init);
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") throw err;
+      const detail = describeNetworkError(err, secrets);
+      const wrapped = new TypeError(detail, { cause: err });
+      if (err instanceof Error && err.name) wrapped.name = err.name;
+      throw wrapped;
+    }
+  };
+}
+
+function isRetryableQueryError(error: QueryError): boolean {
+  // Retry transient network errors (`status === undefined`) and retryable upstream HTTP responses
+  // (429 / 5xx). Do not retry `kind: "timeout"` (30 s query timeout / 504) so an expensive query
+  // is not re-scanned repeatedly.
+  return error.retryable && error.kind === "upstream";
+}
+
+/**
+ * Wraps a read-only `QueryEngine` to retry transient upstream/network errors (`retryable: true`)
+ * inside the CLI without touching the query track's `BasinSqlClient`.
+ */
+function retryingEngine(engine: QueryEngine, io: Io): QueryEngine {
+  const runWithRetry = async <T>(
+    op: (options?: QueryOptions) => Promise<Result<T, QueryError>>,
+    options?: QueryOptions,
+  ): Promise<Result<T, QueryError>> => {
+    const startedAt = io.now().getTime();
+    for (let attempt = 1; ; attempt++) {
+      const res = await op(options);
+      if (
+        res.ok ||
+        options?.signal?.aborted ||
+        !isRetryableQueryError(res.error) ||
+        attempt >= DEFAULT_MAX_ATTEMPTS
+      ) {
+        if (!res.ok && attempt > 1) {
+          return {
+            ok: false,
+            error: {
+              ...res.error,
+              message: `${res.error.message} (after ${attempt} attempts)`,
+            },
+          };
+        }
+        return res;
+      }
+      const delayMs = backoffDelayMs(attempt - 1);
+      if (io.now().getTime() - startedAt + delayMs > DEFAULT_MAX_ELAPSED_MS) {
+        return attempt > 1
+          ? {
+              ok: false,
+              error: {
+                ...res.error,
+                message: `${res.error.message} (after ${attempt} attempts)`,
+              },
+            }
+          : res;
+      }
+      await io.sleep(delayMs);
+    }
+  };
+
+  return {
+    explain: (sql, options) => runWithRetry((opts) => engine.explain(sql, opts), options),
+    query: (sql, options) => runWithRetry((opts) => engine.query(sql, opts), options),
+  };
 }

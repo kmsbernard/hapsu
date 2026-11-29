@@ -7,6 +7,7 @@
 
 import { createHash } from "node:crypto";
 import { AwsClient } from "aws4fetch";
+import { fetchWithRetry, NetworkRetryError, type RetryDeps } from "../net.ts";
 
 export interface StoredObject {
   readonly data: Uint8Array;
@@ -174,6 +175,7 @@ export async function r2CredentialsFromToken(
   token: string,
   accountId: string,
   fetchImpl: typeof fetch = (input, init) => fetch(input, init),
+  retry: RetryDeps = {},
 ): Promise<R2Credentials> {
   for (const url of [
     `${CF_API}/user/tokens/verify`,
@@ -181,9 +183,15 @@ export async function r2CredentialsFromToken(
   ]) {
     let res: Response;
     try {
-      res = await fetchImpl(url, { headers: { authorization: `Bearer ${token}` } });
+      const result = await fetchWithRetry(
+        () => fetchImpl(url, { headers: { authorization: `Bearer ${token}` } }),
+        { idempotent: true, secrets: [token, accountId], ...retry },
+      );
+      res = result.response;
     } catch (err) {
-      throw new StoreError(`token verify: ${err instanceof Error ? err.name : "network error"}`);
+      throw new StoreError(
+        `token verify: ${err instanceof NetworkRetryError ? err.message : err instanceof Error ? err.name : "network error"}`,
+      );
     }
     if (res.status === 200) {
       const body = (await res.json().catch(() => null)) as { result?: { id?: unknown } } | null;

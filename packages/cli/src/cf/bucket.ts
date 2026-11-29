@@ -14,6 +14,7 @@
 import { createHash } from "node:crypto";
 import { AwsClient } from "aws4fetch";
 import { r2CredentialsFromToken } from "../gdpr/store.ts";
+import { fetchWithRetry, type RetryDeps } from "../net.ts";
 import { NAMESPACE } from "./naming.ts";
 
 function decodeXml(s: string): string {
@@ -42,21 +43,25 @@ export async function dropTables(
   warehouse: string,
   token: string,
   fetchImpl: typeof fetch,
+  retry: RetryDeps = {},
 ): Promise<{ dropped: string[]; warnings: string[] }> {
   const dropped: string[] = [];
   const warnings: string[] = [];
   const auth = { authorization: `Bearer ${token}` };
+  const call = (url: string, init?: RequestInit) =>
+    fetchWithRetry(() => fetchImpl(url, init), {
+      idempotent: true,
+      secrets: [token],
+      ...retry,
+    }).then((r) => r.response);
   try {
-    const cfg = await fetchImpl(
-      `${catalogUri}/v1/config?warehouse=${encodeURIComponent(warehouse)}`,
-      {
-        headers: auth,
-      },
-    );
+    const cfg = await call(`${catalogUri}/v1/config?warehouse=${encodeURIComponent(warehouse)}`, {
+      headers: auth,
+    });
     if (cfg.status !== 200) throw new Error(`catalog config HTTP ${cfg.status}`);
     const prefix = ((await cfg.json()) as { overrides?: { prefix?: string } }).overrides?.prefix;
     const base = prefix ? `${catalogUri}/v1/${prefix}` : `${catalogUri}/v1`;
-    const list = await fetchImpl(`${base}/namespaces/${NAMESPACE}/tables`, { headers: auth });
+    const list = await call(`${base}/namespaces/${NAMESPACE}/tables`, { headers: auth });
     if (list.status === 404) {
       await list.body?.cancel();
       return { dropped, warnings };
@@ -65,7 +70,7 @@ export async function dropTables(
     const ids = ((await list.json()) as { identifiers?: { name?: string }[] }).identifiers ?? [];
     for (const id of ids) {
       if (!id.name) continue;
-      const res = await fetchImpl(
+      const res = await call(
         `${base}/namespaces/${NAMESPACE}/tables/${encodeURIComponent(id.name)}?purgeRequested=true`,
         { method: "DELETE", headers: auth },
       );
@@ -73,7 +78,7 @@ export async function dropTables(
       if (res.status < 300 || res.status === 404) dropped.push(`${NAMESPACE}.${id.name}`);
       else warnings.push(`drop ${NAMESPACE}.${id.name}: HTTP ${res.status}`);
     }
-    const ns = await fetchImpl(`${base}/namespaces/${NAMESPACE}`, {
+    const ns = await call(`${base}/namespaces/${NAMESPACE}`, {
       method: "DELETE",
       headers: auth,
     });
@@ -92,12 +97,15 @@ export async function emptyBucket(options: {
   fetch: typeof fetch;
   /** Overrides the S3 endpoint (tests). */
   endpoint?: string;
+  retry?: RetryDeps;
 }): Promise<{ deletedObjects: number; abortedUploads: number; warnings: string[] }> {
   const warnings: string[] = [];
+  const retry = options.retry ?? {};
   const creds = await r2CredentialsFromToken(
     options.storageToken,
     options.accountId,
     options.fetch,
+    retry,
   );
   const client = new AwsClient({
     accessKeyId: creds.accessKeyId,
@@ -108,8 +116,21 @@ export async function emptyBucket(options: {
   const endpoint = options.endpoint ?? `https://${options.accountId}.r2.cloudflarestorage.com`;
   const bucketUrl = `${endpoint}/${encodeURIComponent(options.bucket)}`;
   const send = async (url: string, init: RequestInit = {}) => {
-    const signed = await client.sign(url, init);
-    return options.fetch(signed);
+    const { response } = await fetchWithRetry(
+      async () => {
+        // Re-sign on every attempt so the SigV4 timestamp and Request body stay fresh.
+        const signed = await client.sign(url, init);
+        return options.fetch(signed);
+      },
+      {
+        // All S3 calls here (ListObjectsV2, DeleteObjects by explicit keys, ListMultipartUploads,
+        // AbortMultipartUpload) are idempotent.
+        idempotent: true,
+        secrets: [options.storageToken, options.accountId, creds.secretAccessKey],
+        ...retry,
+      },
+    );
+    return response;
   };
 
   let deletedObjects = 0;

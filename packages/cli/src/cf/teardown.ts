@@ -19,13 +19,14 @@
  */
 
 import { EXIT_FAILED, EXIT_OK, type Io, redacting, UsageError } from "../io.ts";
+import type { RetryDeps } from "../net.ts";
 import { CloudflareApi } from "./api.ts";
 import { dropTables, emptyBucket } from "./bucket.ts";
 import { deps, type Tokens } from "./context.ts";
 import { discover, existing, type Snapshot } from "./instance.ts";
 import { belongsTo, type InstanceNames, TABLES } from "./naming.ts";
 import type { DeploySource } from "./source.ts";
-import { tail, type WranglerRunner } from "./wrangler.ts";
+import { runWranglerWithRetry, tail, type WranglerRunner } from "./wrangler.ts";
 
 export interface TeardownOptions {
   readonly names: InstanceNames;
@@ -44,16 +45,21 @@ interface Image {
 async function listImages(
   wrangler: WranglerRunner | undefined,
   names: InstanceNames,
+  sleep: (ms: number) => Promise<void>,
 ): Promise<Image[] | string> {
   if (!wrangler) return "no Wrangler available (run inside a Hapsu checkout or pass --repo)";
-  const res = await wrangler.run(
+  const res = await runWranglerWithRetry(
+    wrangler,
     ["containers", "images", "list", "--json", "--filter", names.instance],
     {
       timeoutMs: 120_000,
+      sleep,
     },
   );
-  if (res.code !== 0)
-    return `wrangler containers images list exited ${res.code}: ${tail(res.output, 4)}`;
+  if (res.code !== 0) {
+    const attempts = res.attempts > 1 ? ` (after ${res.attempts} attempts)` : "";
+    return `wrangler containers images list exited ${res.code}${attempts}: ${tail(res.output, 4)}`;
+  }
   // The JSON array starts on its own line; warnings before it may contain "[WARNING]".
   const match = /^\[\s*(?:\]|\{|$)/m.exec(res.output);
   const start = match ? match.index : -1;
@@ -89,7 +95,8 @@ export async function runTeardown(
     sql: o.tokens.sql,
     account: o.accountId,
   });
-  const api = new CloudflareApi(o.tokens.deploy, o.accountId, rawIo.fetch);
+  const retry: RetryDeps = { sleep: rawIo.sleep, now: () => rawIo.now().getTime() };
+  const api = new CloudflareApi(o.tokens.deploy, o.accountId, rawIo.fetch, retry);
   const wrangler = o.source
     ? d.wrangler(o.source.wranglerCommand, { token: o.tokens.deploy, accountId: o.accountId })
     : undefined;
@@ -99,7 +106,7 @@ export async function runTeardown(
   const say = (line: string) => io.stderr(`[${seconds(elapsed()).padStart(7)}] ${line}\n`);
 
   const before = await discover(api, n);
-  const images = await listImages(wrangler, n);
+  const images = await listImages(wrangler, n, rawIo.sleep);
   const imageLines = Array.isArray(images)
     ? images.flatMap((i) => i.tags.map((t) => `image       ${i.name}:${t}`))
     : [];
@@ -167,13 +174,18 @@ export async function runTeardown(
     await step("delete registry images", async () => {
       for (const image of images) {
         for (const tag of image.tags) {
-          const res = await wrangler.run(
+          const res = await runWranglerWithRetry(
+            wrangler,
             ["containers", "images", "delete", `${image.name}:${tag}`, "--skip-confirmation"],
             {
               timeoutMs: 120_000,
+              sleep: rawIo.sleep,
             },
           );
-          if (res.code !== 0) throw new Error(`${image.name}:${tag}: ${tail(res.output, 4)}`);
+          if (res.code !== 0) {
+            const attempts = res.attempts > 1 ? ` (after ${res.attempts} attempts)` : "";
+            throw new Error(`${image.name}:${tag}${attempts}: ${tail(res.output, 4)}`);
+          }
         }
       }
     });
@@ -194,11 +206,11 @@ export async function runTeardown(
   }
   if (before.bucket)
     await step(`delete bucket ${n.bucket} and its data`, () =>
-      deleteBucket(o, rawIo, api, before, warnings, d.s3Endpoint),
+      deleteBucket(o, rawIo, api, before, warnings, d.s3Endpoint, retry),
     );
 
   const after = await discover(api, n);
-  const imagesAfter = await listImages(wrangler, n);
+  const imagesAfter = await listImages(wrangler, n, rawIo.sleep);
   const left = [
     ...existing(after, n),
     ...(Array.isArray(imagesAfter)
@@ -231,6 +243,7 @@ async function deleteBucket(
   before: Snapshot,
   warnings: string[],
   s3Endpoint: string | undefined,
+  retry: RetryDeps,
 ): Promise<void> {
   const n = o.names;
   if (before.catalog?.catalogUri && before.catalog.status === "active") {
@@ -239,6 +252,7 @@ async function deleteBucket(
       before.catalog.warehouse,
       o.tokens.data,
       io.fetch,
+      retry,
     );
     warnings.push(...r.warnings);
   }
@@ -253,6 +267,7 @@ async function deleteBucket(
       bucket: n.bucket,
       storageToken: o.tokens.deploy,
       fetch: io.fetch,
+      retry,
       ...(s3Endpoint ? { endpoint: s3Endpoint } : {}),
     });
     const { status, body } = await api.raw("DELETE", `/r2/buckets/${n.bucket}`);

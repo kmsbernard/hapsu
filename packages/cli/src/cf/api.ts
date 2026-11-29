@@ -7,7 +7,29 @@
  * request header or a token.
  */
 
+import { fetchWithRetry, NetworkRetryError, type RetryDeps, redactSecrets } from "../net.ts";
+
 export const CF_API = "https://api.cloudflare.com/client/v4";
+
+const IDEMPOTENT_METHODS: ReadonlySet<string> = new Set([
+  "GET",
+  "HEAD",
+  "OPTIONS",
+  "PUT",
+  "DELETE",
+]);
+
+export interface CloudflareApiOptions extends RetryDeps {
+  readonly maxAttempts?: number;
+  readonly baseDelayMs?: number;
+  readonly maxDelayMs?: number;
+  readonly maxElapsedMs?: number;
+}
+
+export interface RequestOptions {
+  /** Override method-based idempotency (e.g. true for read-only POST queries). */
+  readonly idempotent?: boolean;
+}
 
 export class ApiError extends Error {
   override name = "ApiError";
@@ -63,37 +85,65 @@ export interface DurableObjectNamespaceInfo {
 }
 
 export class CloudflareApi {
+  private readonly retryOptions: CloudflareApiOptions;
+
   constructor(
     private readonly token: string,
     readonly accountId: string,
     private readonly fetchImpl: typeof fetch,
-  ) {}
+    options: CloudflareApiOptions = {},
+  ) {
+    this.retryOptions = options;
+  }
 
   private get base(): string {
     return `${CF_API}/accounts/${this.accountId}`;
+  }
+
+  private get secrets(): readonly string[] {
+    return [this.token, this.accountId];
   }
 
   async raw(
     method: string,
     path: string,
     body?: unknown,
-  ): Promise<{ status: number; body: Envelope<unknown> | null }> {
-    let res: Response;
+    options: RequestOptions = {},
+  ): Promise<{
+    status: number;
+    body: Envelope<unknown> | null;
+    attempts: number;
+    retryAfterExceededSec?: number;
+  }> {
+    const idempotent = options.idempotent ?? IDEMPOTENT_METHODS.has(method.toUpperCase());
+    const url = path.startsWith("https://") ? path : `${this.base}${path}`;
+    const serialized = body === undefined ? undefined : JSON.stringify(body);
+    let result: Awaited<ReturnType<typeof fetchWithRetry>>;
     try {
-      res = await this.fetchImpl(path.startsWith("https://") ? path : `${this.base}${path}`, {
-        method,
-        headers: {
-          authorization: `Bearer ${this.token}`,
-          ...(body === undefined ? {} : { "content-type": "application/json" }),
+      result = await fetchWithRetry(
+        () =>
+          this.fetchImpl(url, {
+            method,
+            headers: {
+              authorization: `Bearer ${this.token}`,
+              ...(serialized === undefined ? {} : { "content-type": "application/json" }),
+            },
+            ...(serialized === undefined ? {} : { body: serialized }),
+          }),
+        {
+          idempotent,
+          secrets: this.secrets,
+          ...this.retryOptions,
         },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-    } catch (err) {
-      throw new ApiError(
-        `${method} ${redactPath(path)}: ${err instanceof Error ? err.message : "network error"}`,
-        0,
       );
+    } catch (err) {
+      const msg =
+        err instanceof NetworkRetryError
+          ? err.message
+          : redactSecrets(err instanceof Error ? err.message : "network error", this.secrets);
+      throw new ApiError(`${method} ${redactPath(path, this.secrets)}: ${msg}`, 0);
     }
+    const res = result.response;
     const text = await res.text();
     let parsed: Envelope<unknown> | null = null;
     try {
@@ -101,20 +151,37 @@ export class CloudflareApi {
     } catch {
       parsed = null;
     }
-    return { status: res.status, body: parsed };
+    return {
+      status: res.status,
+      body: parsed,
+      attempts: result.attempts,
+      ...(result.retryAfterExceededSec !== undefined
+        ? { retryAfterExceededSec: result.retryAfterExceededSec }
+        : {}),
+    };
   }
 
   async get<T>(path: string): Promise<T> {
-    const { status, body } = await this.raw("GET", path);
-    if (status !== 200 || body?.success === false) throw apiError("GET", path, status, body);
+    const { status, body, attempts, retryAfterExceededSec } = await this.raw("GET", path);
+    if (status !== 200 || body?.success === false)
+      throw apiError("GET", path, status, body, {
+        attempts,
+        secrets: this.secrets,
+        ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
+      });
     return body?.result as T;
   }
 
   /** GET that answers null on 404 (and on the "not found" codes Cloudflare sends with 4xx). */
   async getOptional<T>(path: string): Promise<T | null> {
-    const { status, body } = await this.raw("GET", path);
+    const { status, body, attempts, retryAfterExceededSec } = await this.raw("GET", path);
     if (status === 404) return null;
-    if (status !== 200 || body?.success === false) throw apiError("GET", path, status, body);
+    if (status !== 200 || body?.success === false)
+      throw apiError("GET", path, status, body, {
+        attempts,
+        secrets: this.secrets,
+        ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
+      });
     return body?.result as T;
   }
 
@@ -123,11 +190,16 @@ export class CloudflareApi {
     const out: T[] = [];
     for (let page = 1; page <= 1000; page++) {
       const sep = path.includes("?") ? "&" : "?";
-      const { status, body } = await this.raw(
+      const { status, body, attempts, retryAfterExceededSec } = await this.raw(
         "GET",
         `${path}${sep}page=${page}&per_page=${perPage}`,
       );
-      if (status !== 200 || body?.success === false) throw apiError("GET", path, status, body);
+      if (status !== 200 || body?.success === false)
+        throw apiError("GET", path, status, body, {
+          attempts,
+          secrets: this.secrets,
+          ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
+        });
       const items = (body?.result ?? []) as T[];
       out.push(...items);
       const info = body?.result_info;
@@ -141,14 +213,28 @@ export class CloudflareApi {
 
   /** DELETE; a 404 counts as done. */
   async delete(path: string): Promise<void> {
-    const { status, body } = await this.raw("DELETE", path);
+    const { status, body, attempts, retryAfterExceededSec } = await this.raw("DELETE", path);
     if (status === 404 || (status < 300 && body?.success !== false)) return;
-    throw apiError("DELETE", path, status, body);
+    throw apiError("DELETE", path, status, body, {
+      attempts,
+      secrets: this.secrets,
+      ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
+    });
   }
 
-  async post(path: string, payload?: unknown): Promise<void> {
-    const { status, body } = await this.raw("POST", path, payload ?? {});
-    if (status >= 300 || body?.success === false) throw apiError("POST", path, status, body);
+  async post(path: string, payload?: unknown, options: RequestOptions = {}): Promise<void> {
+    const { status, body, attempts, retryAfterExceededSec } = await this.raw(
+      "POST",
+      path,
+      payload ?? {},
+      options,
+    );
+    if (status >= 300 || body?.success === false)
+      throw apiError("POST", path, status, body, {
+        attempts,
+        secrets: this.secrets,
+        ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
+      });
   }
 
   // --- Reads -------------------------------------------------------------------------------
@@ -162,13 +248,25 @@ export class CloudflareApi {
   }
 
   async catalog(bucket: string): Promise<CatalogInfo | null> {
-    const { status, body } = await this.raw("GET", `/r2-catalog/${bucket}`);
+    const { status, body, attempts, retryAfterExceededSec } = await this.raw(
+      "GET",
+      `/r2-catalog/${bucket}`,
+    );
     if (
       status === 404 ||
-      (body?.success === false && status < 500 && status !== 401 && status !== 403)
+      (body?.success === false &&
+        status < 500 &&
+        status !== 401 &&
+        status !== 403 &&
+        status !== 429)
     )
       return null;
-    if (status !== 200) throw apiError("GET", `/r2-catalog/${bucket}`, status, body);
+    if (status !== 200)
+      throw apiError("GET", `/r2-catalog/${bucket}`, status, body, {
+        attempts,
+        secrets: this.secrets,
+        ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
+      });
     const r = (body?.result ?? {}) as {
       status?: string;
       catalog_uri?: string;
@@ -241,8 +339,8 @@ export class CloudflareApi {
   }
 }
 
-function redactPath(path: string): string {
-  return path.replace(/accounts\/[0-9a-f]{32}/g, "accounts/<account>");
+function redactPath(path: string, secrets: readonly string[] = []): string {
+  return redactSecrets(path, secrets);
 }
 
 function apiError(
@@ -250,12 +348,29 @@ function apiError(
   path: string,
   status: number,
   body: Envelope<unknown> | null,
+  meta: {
+    readonly attempts?: number;
+    readonly retryAfterExceededSec?: number;
+    readonly secrets?: readonly string[];
+  } = {},
 ): ApiError {
-  const errors = (body?.errors ?? [])
-    .map((e) => `${e.code ?? "?"} ${e.message ?? ""}`.trim())
-    .join("; ");
+  const secrets = meta.secrets ?? [];
+  const errors = redactSecrets(
+    (body?.errors ?? []).map((e) => `${e.code ?? "?"} ${e.message ?? ""}`.trim()).join("; "),
+    secrets,
+  );
+  const notes: string[] = [];
+  if (meta.retryAfterExceededSec !== undefined) {
+    notes.push(`Retry-After ${meta.retryAfterExceededSec}s exceeds retry limit`);
+  }
+  if (meta.attempts !== undefined && meta.attempts > 1) {
+    notes.push(`after ${meta.attempts} attempts`);
+  } else if (meta.retryAfterExceededSec !== undefined && meta.attempts !== undefined) {
+    notes.push(`attempt ${meta.attempts}`);
+  }
+  const suffix = notes.length > 0 ? ` (${notes.join("; ")})` : "";
   return new ApiError(
-    `${method} ${redactPath(path)}: HTTP ${status}${errors ? ` (${errors})` : ""}`,
+    `${method} ${redactPath(path, secrets)}: HTTP ${status}${errors ? ` (${errors})` : ""}${suffix}`,
     status,
   );
 }
