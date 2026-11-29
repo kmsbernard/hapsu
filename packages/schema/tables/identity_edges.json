@@ -1,61 +1,103 @@
 {
   "table": "identity_edges",
   "stream": "identity_edges_stream",
-  "description": "Links from an anonymous ID to an account ID, written at identify time. Resolve with the first edge per from_id by received_at.",
+  "description": "Links between two IDs of the same actor, one row each time an event states one: usually an anonymous ID and the account it logged in to. Small, and can be rebuilt from events. To merge a person's IDs, take the first edge per from_id by received_at. All timestamps are UTC with microsecond precision.",
   "systemColumns": [
     {
       "name": "__ingest_ts",
       "type": "timestamp",
       "required": true,
-      "description": "Added by Basin Pipelines at write time. Partition key and TTL basis."
+      "pii": "none",
+      "example": "2026-11-29T08:15:40.000000Z",
+      "description": "Added by Basin Pipelines at write time. Partition key (day(__ingest_ts)) and TTL basis. The table is small, so queries need not bound it."
     }
   ],
   "fields": [
-    { "name": "project_id", "type": "string", "required": true, "description": "Project label." },
-    { "name": "from_id", "type": "string", "required": true, "description": "Anonymous ID." },
+    {
+      "name": "project_id",
+      "type": "string",
+      "required": true,
+      "pii": "none",
+      "example": "my-app",
+      "description": "Project of the source event. IDs are unique only within a project: always match project_id together with from_id / to_id."
+    },
+    {
+      "name": "from_id",
+      "type": "string",
+      "required": true,
+      "maxLength": 200,
+      "pii": "identifier",
+      "example": "0c9f2b7e-51d4-4c1a-8a3e-7d2f9b6e4a10",
+      "description": "The ID being linked. For identify and observed edges, the anonymous ID; joins to events.distinct_id. For alias edges the direction is the protocol's own and must not be read as anonymous to account: Segment gives previousId here, PostHog the event's alias property (with posthog-python's alias(previous_id, distinct_id) that is the new ID)."
+    },
     {
       "name": "to_id",
       "type": "string",
       "required": true,
-      "description": "Account ID. Never equal to from_id."
+      "maxLength": 200,
+      "pii": "identifier",
+      "example": "user-42",
+      "description": "For identify and observed edges, the account ID that from_id belongs to. For alias edges the other ID of the pair: on Segment the event's userId, else its anonymousId; on PostHog its distinct_id (with posthog-python's alias() the previous ID). Never equal to from_id. A value starting with 'hapsu:erased:' is the placeholder of a user deleted on request, not a person."
     },
     {
       "name": "received_at",
       "type": "timestamp",
       "required": true,
-      "description": "Server receive time. Decides which link came first."
+      "pii": "none",
+      "example": "2026-11-29T08:15:02.418000Z",
+      "description": "Server receive time of the source event. Decides which link came first, because the client cannot forge it."
     },
     {
       "name": "occurred_at",
       "type": "timestamp",
       "required": true,
-      "description": "Corrected event time of the source event."
+      "pii": "none",
+      "example": "2026-11-29T08:14:58.120000Z",
+      "description": "Corrected event time of the source event (events.occurred_at)."
     },
     {
       "name": "event_id",
       "type": "string",
       "required": true,
-      "description": "event_id of the source event."
+      "maxLength": 128,
+      "pii": "free_form",
+      "example": "019ac2f4-6d1e-7c3a-9b0e-4f5a6b7c8d9e",
+      "description": "event_id of the source event in events: the client's ID as sent, or the ID Hapsu generated for it. Delivery is at-least-once: the same edge can appear more than once."
     },
     {
       "name": "edge_type",
       "type": "string",
       "required": true,
       "enum": ["identify", "observed", "alias"],
-      "description": "How the link was seen. Standard merging uses identify and observed only."
+      "enumDescriptions": {
+        "identify": "An identify event that carried both IDs: Segment identify with userId and anonymousId, or PostHog $identify with $anon_distinct_id.",
+        "observed": "A Segment server-SDK event other than identify or alias that carried both userId and anonymousId. Recovers links for backends that never call identify.",
+        "alias": "An alias event (Segment alias, PostHog $create_alias) stating that two IDs are the same actor. Which of the two is from_id depends on the protocol (see from_id), so treat the pair as unordered. Recorded for reference and left out of the standard merge."
+      },
+      "pii": "none",
+      "example": "identify",
+      "description": "How the link was stated. The standard merge uses identify and observed only."
     },
     {
       "name": "source_protocol",
       "type": "string",
       "required": true,
       "enum": ["segment", "posthog"],
+      "enumDescriptions": {
+        "segment": "Sent with a Segment-compatible SDK or the Segment HTTP API.",
+        "posthog": "Sent with a PostHog-compatible SDK or the PostHog capture API."
+      },
+      "pii": "none",
+      "example": "posthog",
       "description": "Protocol the source event arrived on."
     },
     {
       "name": "normalization_version",
       "type": "int32",
       "required": true,
-      "description": "Version of the adapter normalization rules."
+      "pii": "none",
+      "example": 2,
+      "description": "Version of the mapping rules that produced the row, the same as on the source event."
     }
   ]
 }
