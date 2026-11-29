@@ -1,8 +1,8 @@
 {
   "poc": 3,
-  "generated_at": "2026-11-29T14:37:31+00:00",
-  "verdict": "PENDING",
-  "verdict_meaning": "당일 본 실행(setup·run)의 남은 단계를 실행하면 G1 판정 가능",
+  "generated_at": "2026-11-29T14:59:25+00:00",
+  "verdict": "NO_GO_POC3",
+  "verdict_meaning": "동시 커밋 외 항목 탈락: 정리 잡 수정 후 재실행",
   "execution_notes": [
     {
       "at": "2026-11-29T14:36:24+00:00",
@@ -64,11 +64,52 @@
         "status": "aborted",
         "seconds": 23.16
       }
+    },
+    {
+      "at": "2026-11-29T14:59:25+00:00",
+      "kind": "lost_injection_invalid",
+      "verdict": "NO_GO_POC3",
+      "summary": "lost 주입의 실제 카탈로그 응답이 HTTP 409였으나 프록시가 이를 주입용 502로 덮어썼다. 커밋 반영 후 응답 유실 조건이 성립하지 않아 하네스 판정 NO_GO_POC3. 자동 후속 프로세스 중지 및 setup 정상 인터럽트, 인스턴스 보존. 제품/플랫폼 데이터 손상 판정이 아님.",
+      "evidence": {
+        "commit_exit": 1,
+        "commit_landed": false,
+        "proxy_intercepted": [
+          {
+            "mode": "lost",
+            "table": "events",
+            "forwarded": true,
+            "upstream_status": 409
+          }
+        ],
+        "referenced_replacements": 0,
+        "referenced_replacements_missing": 0,
+        "final_job_orphans_at_injection_end": 0,
+        "final_job_marker_objects_at_injection_end": 0,
+        "injection_rows_after": {
+          "inject_target": 0,
+          "inject_keep": 9
+        },
+        "compaction_final": {
+          "events": "enabled",
+          "identity_edges": "enabled"
+        }
+      },
+      "evidence_limit": "상류 409 응답 본문은 기존 프록시가 저장하지 않아 복원할 수 없음. 주입용 502와 원래 409를 구분해 보고. 고아 0은 장애 주입 종료 시점의 job 파일 기준이며, 적재 중단 청크의 loader 파일은 포함하지 않음.",
+      "detection": "setup은 장애 주입 직후 통과 기준을 평가하지 않고 적재를 시작했다. 상태 확인 중 saved lost 결과를 발견하여 report 명령으로 NO_GO를 확인하고 중지했다.",
+      "loaded_days_committed": 59,
+      "load_stats_last_completed_chunk": {
+        "files": 202,
+        "bytes": 1463117968,
+        "rows": 9549606,
+        "upload_s": 1985.4
+      },
+      "main_run_and_followups_started": false,
+      "remaining_work": "lost 프록시는 성공한 upstream 응답만 유실시켜야 하며 409는 원문 그대로 전달해야 한다. setup은 주입 판정 실패 시 bulk load 전에 중단해야 한다. 사용자 지시 전 재실행/수정/teardown 없음."
     }
   ],
-  "g1_verdict": "PENDING",
+  "g1_verdict": "FAIL",
   "g1_ready": false,
-  "g1_meaning": "당일 본 실행 미완료 — setup/run 완료 후 G1 판정",
+  "g1_meaning": "탈락 항목 존재 — 수정 후 재실행 필요",
   "followup_status": {
     "a_expiry_and_recheck": "PENDING",
     "b_pipelines_rewrite": "PENDING"
@@ -81,7 +122,7 @@
   "compaction_backstops": {
     "setup": {
       "compaction_backstop_used": false,
-      "status": "commit_unknown"
+      "status": "not_needed"
     }
   },
   "deferred_for_followup_b": [],
@@ -128,10 +169,504 @@
       "id": "commit_failure_no_orphans",
       "scope": "same_day",
       "criterion": "커밋 실패 주입: 고아 파일 0 (자가 정리)",
-      "measured": null,
+      "measured": {
+        "checks": {
+          "reject_proxy_intercepted": true,
+          "unknown_proxy_intercepted": true,
+          "lost_proxy_forwarded_success": false,
+          "reject_failed_not_landed": true,
+          "reject_events_files_removed_by_commit": true,
+          "reject_all_files_gone_after_abort": true,
+          "unknown_failed_not_landed": true,
+          "unknown_all_files_gone_after_abort": true,
+          "lost_response_landed": false,
+          "lost_response_no_referenced_file_deleted": false,
+          "batch_finished_after_failures": true,
+          "final_orphans_zero": true,
+          "inject_user_rows_gone": true,
+          "kept_rows_intact": true,
+          "compaction_restored": true
+        },
+        "rounds": [
+          {
+            "mode": "reject",
+            "replacement_objects_written": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "commit_exit": 1,
+            "commit_landed": false,
+            "objects_after_failure": {
+              "events": 0,
+              "identity_edges": 0
+            },
+            "objects_after_abort": {
+              "events": 0,
+              "identity_edges": 0
+            },
+            "referenced_replacements": 0,
+            "referenced_replacements_missing": 0,
+            "marker_objects_after_abort": {
+              "events": {
+                "count": 0,
+                "sizes": [],
+                "sample": []
+              },
+              "identity_edges": {
+                "count": 0,
+                "sizes": [],
+                "sample": []
+              }
+            },
+            "abort_reconcile_attempts": 1,
+            "abort_reconcile_seconds": 11.87,
+            "proxy_intercepted": [
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              }
+            ]
+          },
+          {
+            "mode": "unknown",
+            "replacement_objects_written": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "commit_exit": 1,
+            "commit_landed": false,
+            "objects_after_failure": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "objects_after_abort": {
+              "events": 0,
+              "identity_edges": 0
+            },
+            "referenced_replacements": 0,
+            "referenced_replacements_missing": 0,
+            "marker_objects_after_abort": {
+              "events": {
+                "count": 0,
+                "sizes": [],
+                "sample": []
+              },
+              "identity_edges": {
+                "count": 0,
+                "sizes": [],
+                "sample": []
+              }
+            },
+            "abort_reconcile_attempts": 2,
+            "abort_reconcile_seconds": 29.14,
+            "proxy_intercepted": [
+              {
+                "mode": "unknown",
+                "table": "events",
+                "forwarded": false
+              }
+            ]
+          },
+          {
+            "mode": "lost",
+            "replacement_objects_written": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "commit_exit": 1,
+            "commit_landed": false,
+            "objects_after_failure": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "objects_after_abort": {
+              "events": 0,
+              "identity_edges": 0
+            },
+            "referenced_replacements": 0,
+            "referenced_replacements_missing": 0,
+            "marker_objects_after_abort": {
+              "events": {
+                "count": 0,
+                "sizes": [],
+                "sample": []
+              },
+              "identity_edges": {
+                "count": 0,
+                "sizes": [],
+                "sample": []
+              }
+            },
+            "abort_reconcile_attempts": 1,
+            "abort_reconcile_seconds": 15.96,
+            "proxy_intercepted": [
+              {
+                "mode": "lost",
+                "table": "events",
+                "forwarded": true,
+                "upstream_status": 409
+              }
+            ]
+          }
+        ],
+        "proxy_intercepted": [
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "unknown",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "lost",
+            "table": "events",
+            "forwarded": true,
+            "upstream_status": 409
+          }
+        ],
+        "abort_attempts": {
+          "reject": [
+            {
+              "batch": "20261129T131959Z-822850",
+              "owner": "poc3-inject-7d74ff19-reject",
+              "at": "2026-11-29T14:41:13+00:00",
+              "exit": 0,
+              "seconds": 11.87,
+              "result": {
+                "job": "gdpr",
+                "action": "abort",
+                "batch_id": "20261129T131959Z-822850",
+                "ok": true,
+                "status": "aborted",
+                "orphans_removed": {
+                  "events": 0,
+                  "identity_edges": 0
+                },
+                "compaction": {
+                  "events": {
+                    "before": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    },
+                    "restored": true,
+                    "paused": {
+                      "state": "disabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "disabled"
+                    },
+                    "paused_at": "2026-11-29T14:38:24.739+00:00",
+                    "waited_s": 0.2,
+                    "after": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    }
+                  },
+                  "identity_edges": {
+                    "before": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    },
+                    "restored": true,
+                    "paused": {
+                      "state": "disabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "disabled"
+                    },
+                    "paused_at": "2026-11-29T14:38:27.019+00:00",
+                    "waited_s": 0.2,
+                    "after": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    }
+                  }
+                },
+                "started_at": "2026-11-29T14:41:02.296+00:00",
+                "finished_at": "2026-11-29T14:41:13.235+00:00"
+              }
+            }
+          ],
+          "unknown": [
+            {
+              "batch": "20261129T131959Z-822850",
+              "owner": "poc3-inject-7d74ff19-unknown",
+              "at": "2026-11-29T14:42:17+00:00",
+              "exit": 0,
+              "seconds": 4.08,
+              "result": {
+                "job": "gdpr",
+                "action": "abort",
+                "batch_id": "20261129T131959Z-822850",
+                "ok": true,
+                "status": "quarantined",
+                "error_code": "commit_unknown",
+                "compaction": {
+                  "events": {
+                    "before": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    },
+                    "restored": false,
+                    "paused": {
+                      "state": "disabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "disabled"
+                    },
+                    "paused_at": "2026-11-29T14:41:21.964+00:00",
+                    "waited_s": 0.3
+                  },
+                  "identity_edges": {
+                    "before": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    },
+                    "restored": false,
+                    "paused": {
+                      "state": "disabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "disabled"
+                    },
+                    "paused_at": "2026-11-29T14:41:24.193+00:00",
+                    "waited_s": 0.2
+                  }
+                },
+                "started_at": "2026-11-29T14:42:13.501+00:00",
+                "finished_at": "2026-11-29T14:42:17.098+00:00"
+              }
+            },
+            {
+              "batch": "20261129T131959Z-822850",
+              "owner": "poc3-inject-7d74ff19-unknown",
+              "at": "2026-11-29T14:42:42+00:00",
+              "exit": 0,
+              "seconds": 15.04,
+              "result": {
+                "job": "gdpr",
+                "action": "abort",
+                "batch_id": "20261129T131959Z-822850",
+                "ok": true,
+                "status": "aborted",
+                "orphans_removed": {
+                  "events": 3,
+                  "identity_edges": 0
+                },
+                "compaction": {
+                  "events": {
+                    "before": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    },
+                    "restored": true,
+                    "paused": {
+                      "state": "disabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "disabled"
+                    },
+                    "paused_at": "2026-11-29T14:41:21.964+00:00",
+                    "waited_s": 0.3,
+                    "after": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    }
+                  },
+                  "identity_edges": {
+                    "before": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    },
+                    "restored": true,
+                    "paused": {
+                      "state": "disabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "disabled"
+                    },
+                    "paused_at": "2026-11-29T14:41:24.193+00:00",
+                    "waited_s": 0.2,
+                    "after": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    }
+                  }
+                },
+                "started_at": "2026-11-29T14:42:27.640+00:00",
+                "finished_at": "2026-11-29T14:42:42.133+00:00"
+              }
+            }
+          ],
+          "lost": [
+            {
+              "batch": "20261129T131959Z-822850",
+              "owner": "poc3-inject-7d74ff19-lost",
+              "at": "2026-11-29T14:43:58+00:00",
+              "exit": 0,
+              "seconds": 15.95,
+              "result": {
+                "job": "gdpr",
+                "action": "abort",
+                "batch_id": "20261129T131959Z-822850",
+                "ok": true,
+                "status": "aborted",
+                "orphans_removed": {
+                  "events": 3,
+                  "identity_edges": 0
+                },
+                "compaction": {
+                  "events": {
+                    "before": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    },
+                    "restored": true,
+                    "paused": {
+                      "state": "disabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "disabled"
+                    },
+                    "paused_at": "2026-11-29T14:42:50.687+00:00",
+                    "waited_s": 0.2,
+                    "after": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    }
+                  },
+                  "identity_edges": {
+                    "before": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    },
+                    "restored": true,
+                    "paused": {
+                      "state": "disabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "disabled"
+                    },
+                    "paused_at": "2026-11-29T14:42:52.719+00:00",
+                    "waited_s": 0.4,
+                    "after": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    }
+                  }
+                },
+                "started_at": "2026-11-29T14:43:43.272+00:00",
+                "finished_at": "2026-11-29T14:43:58.667+00:00"
+              }
+            }
+          ]
+        },
+        "final_orphans": 0,
+        "final_marker_objects": 0
+      },
       "threshold": "거부·결과불명 후 정리 시 job 파일 0, 응답 유실 시 참조 파일 손실 0, 최종 고아 0",
-      "verdict": "PENDING",
-      "note": ""
+      "verdict": "FAIL",
+      "note": "실제 카탈로그 앞 로컬 TLS 프록시가 job 커밋 요청만 실패시킴(제품 코드 무변경)."
     },
     {
       "id": "rewrite_gb_duration_memory",
@@ -191,15 +726,15 @@
   "counts": {
     "PASS": 0,
     "WARN": 0,
-    "FAIL": 0,
-    "PENDING": 11,
+    "FAIL": 1,
+    "PENDING": 10,
     "INCONCLUSIVE": 0
   },
   "same_day_counts": {
     "PASS": 0,
     "WARN": 0,
-    "FAIL": 0,
-    "PENDING": 8,
+    "FAIL": 1,
+    "PENDING": 7,
     "INCONCLUSIVE": 0
   },
   "followup_counts": {
@@ -286,7 +821,14 @@
         }
       ]
     },
-    "load": {},
+    "load": {
+      "stats": {
+        "files": 202,
+        "bytes": 1463117968,
+        "rows": 9549606,
+        "upload_s": 1985.4
+      }
+    },
     "baseline_tables": {
       "events": null,
       "identity_edges": null
