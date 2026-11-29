@@ -1,0 +1,47 @@
+// Served only on the synthetic site. The two SDK bundles are served from npm on loopback.
+window.startRecorder = async ({ protocol, capture, key, batching, automatic }) => {
+  if (protocol === "segment") {
+    const destination = {
+      apiKey: key,
+      apiHost: `${new URL(capture).host}/v1`,
+      protocol: "http",
+    };
+    if (batching) {
+      destination.deliveryStrategy = { strategy: "batching", config: { timeout: 250 } };
+    }
+    const sdk = window.AnalyticsNext.AnalyticsBrowser.load(
+      { writeKey: key, cdnURL: capture },
+      { integrations: { "Segment.io": destination } },
+    );
+    await sdk.ready();
+    window.actions = {
+      page: (name) => sdk.page(name),
+      track: (name) => sdk.track(name),
+      identify: () => sdk.identify("synthetic-web-user", { tier: "example" }),
+      group: () => sdk.group("synthetic-web-group", { plan: "example" }),
+    };
+  } else {
+    const { default: sdk } = await import("/posthog.mjs");
+    sdk.init(key, {
+      api_host: capture,
+      flags_api_host: capture,
+      asset_host: capture,
+      ui_host: capture,
+      disable_compression: batching,
+      autocapture: false,
+      opt_out_useragent_filter: true,
+      capture_pageview: automatic,
+      capture_pageleave: false,
+      disable_external_dependency_loading: true,
+      request_queue_config: { flush_interval_ms: 250 },
+    });
+    // A public class field in this pinned SDK, set before the first capture.
+    if (batching) sdk.analyticsDefaultEndpoint = "/batch/";
+    window.actions = {
+      page: () => sdk.capture("$pageview"),
+      track: (name) => sdk.capture(name),
+      identify: () => sdk.identify("synthetic-web-user", { tier: "example" }),
+      group: () => sdk.group("company", "synthetic-web-group", { plan: "example" }),
+    };
+  }
+};
