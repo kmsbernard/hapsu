@@ -6,7 +6,7 @@
 > **한눈에 보는 Lean Basin 아키텍처 (v3 대비 압축 결과)**
 >
 > - **배포 부품**: 상시 서버리스 **4종**(`hapsu-ingest` Worker · `Basin Pipelines 2세트 / Iceberg 2테이블` · `hapsu-mcp` Worker · `Basin SQL`) + 비정기 **주간 정리 잡 1종**(`hapsu-cleanup`, 주 1회 Workers Cron Trigger → **Cloudflare Workflows + Cloudflare Containers** scale-to-zero로 100% CF 내 완결: 초경량 TTL 드롭 + 요청 누적 시 주간 GDPR 배치).
-> - **부품 간 규약**: **0개** (2-테이블 분리 없음, 워터마크 없음, `UNION ALL` 없음, CTE 자동 주입 없음, Metadata DO·5분 메타데이터 Cron·KV 없음, 상태를 가진 자체 코드 0).
+> - **부품 간 규약**: **0개** (2-테이블 분리 없음, 워터마크 없음, `UNION ALL` 없음, CTE 자동 주입 없음, Metadata DO·5분 메타데이터 Cron·KV 없음, 수집 키별 바이트 할당량 DO를 제외하면 상태를 가진 자체 코드 0).
 > - **유지하는 핵심**: 이름 `Hapsu` + MIT, **원격 MCP [확정]**, **v0 어댑터 2종: Segment + PostHog (React Native + Python 서버 SDK 공용) [확정]**, 표준 이벤트 스키마, 식별자 병합(`identity_edges`), 365일 TTL + 주간 GDPR 유저 삭제, 표준 Apache Iceberg + R2(zero-egress).
 > - **단순함을 위해 완화한 목표**: ① 중복은 **`at-least-once`**(고유 유저 기반 퍼널·리텐션은 정확, 건수·합계만 필요 시 `event_id` distinct 보정), ② 미정렬 타임라인 수용(수 초~수십 초, **기본 범위 7일**), ③ 메타데이터는 요청 시점 Basin SQL + Workers Cache API(커스텀 도메인 기준 5~15분 캐시, 회당 1센트 미만), ④ 조회 엔진은 **Basin SQL 단일 확정**(탈락 시에만 Container DuckDB 폴백).
 > - **막다른 길이 아닌 확장 경로**: 향후 실측 임계값(타임라인 p95 > 30초, 중복률 > 1%, 월 스캔 비용 > $20, 억 단위 JSON `400` 거부)을 넘으면 현재 `events` 테이블을 그대로 `events_landing`으로 두고 옆에 `curated` + 일간 정렬/중복 정리 모듈만 추가합니다(수집 경로 변경 0).
@@ -47,7 +47,7 @@
 2. **표준 이벤트 스키마** [확정]: 모든 이벤트를 하나의 표준 스키마로 저장합니다.
 3. **다양한 클라이언트·서버 SDK 지원 (어댑터 레이어)** [확정]: 어댑터 레이어를 통해 **v0에서 Segment와 PostHog 프로토콜을 모두 지원**해 React Native 모바일 앱과 **Python 백엔드 서버**를 drop-in으로 수용하고, 향후 타 SDK도 갈아 끼우거나 추가할 수 있게 합니다.
 4. **단일 조회 엔진 & 개방형 포맷** [CF 변경]: 조회 엔진은 **Basin SQL** 하나로 고정해 에이전트에게 노출되는 SQL 방언을 통일합니다. 저장 포맷은 표준 **Apache Iceberg(Parquet) on R2**(zero-egress)를 사용해 데이터 락인을 없앱니다. *(PoC 1에서 Basin SQL이 기준 미달일 때만 `Container DuckDB`로 폴백합니다.)*
-5. **극강의 단순함 & 제로-옵스 셀프호스팅** [CF 변경]: 상태를 가진 자체 코드·상시 컨테이너·DO·Cron·KV 없이 4종의 Cloudflare 매니지드 부품으로 동작하며, 기존 Workers Paid 계정에서 `npx hapsu cf init`(토큰 입력 후 ~5분) 또는 Terraform으로 배포할 수 있어야 합니다.
+5. **극강의 단순함 & 제로-옵스 셀프호스팅** [CF 변경]: 수집 키별 바이트 할당량 DO를 제외하면 상태를 가진 자체 코드·상시 컨테이너·Cron·KV 없이 4종의 Cloudflare 매니지드 부품으로 동작하며, 기존 Workers Paid 계정에서 `npx hapsu cf init`(토큰 입력 후 ~5분) 또는 Terraform으로 배포할 수 있어야 합니다.
 6. **저비용 서버리스 운영** [CF 변경]: **TypeScript on Cloudflare Workers**로 구현해 유휴 고정비를 최소화합니다(월 1,000만 건 ~$6, 월 1억 건 ~$15~44 목표).
 7. **점진적 스케일 확장** [CF 변경]: v0(Lean Basin)로 **월 수백만~수천만 이벤트**를 서버 증설 없이 편안하게 커버하며, 억 단위 이상에서 스캔 비용·지연 임계값을 넘을 때 수집 경로를 건드리지 않고 별도 정리 모듈을 얹어 확장할 수 있어야 합니다.
 
@@ -81,8 +81,9 @@
         │ (HTTPS, Cloudflare Edge 자동 TLS)
         ▼
 ┌────────────────────────────────────────────────────────────────────────────┐
-│ 1) 공개 수집 Worker: hapsu-ingest (상태 없음 · DO/KV 없음 · R2 토큰 미보유)  │
-│    ├─ Workers Rate Limiting + gzip 해제 후 크기 상한·배치·속성 상한          │
+│ 1) 공개 수집 Worker: hapsu-ingest (할당량 DO 외 상태 없음 · R2 토큰 미보유)│
+│    ├─ 키별 바이트 할당량 DO(8MB 덩어리 할당) + Rate Limiting (폭주 완화)   │
+│    ├─ gzip 해제 후 크기 상한(5MB)·배치·속성 상한                           │
 │    ├─ 어댑터 레이어 (Segment + PostHog · RN/Python) + 클라이언트만 cf Geo   │
 │    ├─ 고정 승격 컬럼 추출 + send() 전 스트림 스키마 사전 검증                │
 │    ├─ Pipelines 바인딩 #1 (events_stream) ─────────▶ Basin Pipelines #1    │
@@ -109,7 +110,7 @@
 ```
 
 - **왜 이 구조가 극단적으로 단순하고 단단한가**:
-  1. **상태를 가진 자체 코드 0 & 100% Cloudflare 완결**: DO·5분 메타데이터 Cron·KV·워터마크·로컬 WAL·외부 CI(GitHub Actions)가 전혀 없어 배포 재시작, `waitUntil` 취소, 메타데이터 드리프트, 일간 작업 실패로 인한 워터마크 정체 같은 장애 모드가 구조적으로 사라집니다.
+  1. **할당량 DO 외 상태 없음 & 100% Cloudflare 완결**: 메타데이터 DO·5분 메타데이터 Cron·KV·워터마크·로컬 WAL·외부 CI(GitHub Actions)가 없어 배포 재시작, `waitUntil` 취소, 메타데이터 드리프트, 일간 작업 실패로 인한 워터마크 정체 같은 장애 모드가 구조적으로 사라집니다. 유일한 예외는 `hapsu-ingest`의 키별 바이트 할당량용 Durable Object(`WriteKeyQuota`, SQLite 기반 카운터 전용)입니다. Worker isolate는 요청마다 DO를 호출하지 않고 8MB 덩어리(`QUOTA_CHUNK_BYTES`) 단위로 예산을 할당받아 로컬에서 차감하므로 대부분 요청에는 DO 왕복이 없으며, 이벤트 본문·원본 키·IP는 DO에 저장하지 않고 그 밖의 "상태 없음" 원칙을 유지합니다.
   2. **에이전트가 보는 테이블이 가상 CTE가 아닌 실제 테이블 2개**: `events`와 `identity_edges`를 그대로 조회하므로 `UNION ALL` 경계 누락이나 이중 집계 버그가 원천 차단됩니다.
   3. **수집/MCP Worker 완전 분리**: 같은 코드베이스의 배포 2개일 뿐 비용은 거의 없고, Basin SQL에 필요한 R2 Admin 토큰을 공개 수집 엔드포인트(`hapsu-ingest`)에서 완전히 격리합니다.
   4. **TTL과 GDPR만 외부 주간 잡으로 분리**: 정렬(`SORTED BY`)과 물리 중복 제거(`W=7일`)를 욕심내지 않기 때문에 자동 컴팩션을 평소 켜 둘 수 있습니다. TTL은 10초짜리 메타데이터 드롭이고, 드문 GDPR 삭제는 요청을 R2 객체에 모아 주 1회 2단계 커밋 + 컴팩션 일시 정지로 안전하게 일괄 처리합니다. *(Day 0 실측 완료: 테이블 단위 컴팩션 OFF/ON·스냅샷 1일·2단계 커밋 검증 통과, PyIceberg는 CoW 폴백 확인; 준비 구간 >150초 동시 스냅샷 변경 충돌은 PoC 3에서 추가 검증합니다.)*
@@ -141,11 +142,11 @@
    - **클라이언트 한정 `request.cf` Geo 보강**: `request.cf` 기반 무료 Geo(`country_code` ISO alpha-2 대문자, `T1`/`XX`는 NULL; 도시·리전은 `context.geo.*`)는 **클라이언트 SDK 요청(Segment `context.library` / PostHog `$lib`로 판별)에만 적용**합니다. Python 백엔드 서버 요청에 적용하면 모든 서버 이벤트의 `country_code`가 데이터센터 국가로 오염됩니다.
 2. **오류 응답 정책 (계약 테스트 1순위 고정)**:
    - 인증 키 오류: `401` *(주의: 폐기된 쓰기 키에 `401` 반환 시 RN SDK가 무한 재시도할 수 있으므로 `401`/`400`/`413`/`429`/`503` 각각에 대한 Segment·PostHog RN/Python 실제 재시도 동작을 계약 테스트로 녹화해 정책을 고정합니다.)*
-   - 남용·장애(Workers Rate Limiting 초과, Pipelines 일시 장애): `429` 또는 `503`
+   - 남용·장애(키별 바이트 할당량·Workers Rate Limiting 초과, 할당량 DO·Pipelines 일시 장애): `429` 또는 `503`
    - 개별 이벤트 검증 실패: **이벤트 단위 격리 후 배치 응답은 `200`** (4xx는 정상 이벤트까지 배치 전체 유실, 5xx는 불량 배치 무한 재시도 유발).
 3. **스키마 사전 검증 (CF 필수)** [CF 변경]: Basin Pipelines는 스트림 스키마 위반 이벤트를 `send()` 성공 후 dead-letter 없이 **조용히 드롭**합니다. 따라서 `hapsu-ingest`가 `send()` 직전에 스트림 스키마와 동일한 타입·`required`·크기 검증 및 5MB 청크 분할을 강제합니다.
 4. **식별자 누락·길이 초과 규칙**: `distinct_id`를 결정할 수 없거나 길이가 상한(예: 200자)을 초과하는 이벤트는 **자르지 말고 이벤트 단위 격리**합니다(자르면 서로 다른 유저가 합쳐짐).
-5. **입력 상한 & 남용 상한**: 압축 해제 후 본문 크기(5MB 이하), 배치당 이벤트 수, JSON 속성 깊이·크기 상한과 **Workers Rate Limiting 바인딩**을 강제합니다. *(키당 최대 일일 바이트 상한 = `초당 요청 상한 × 요청 크기 상한 × 86,400`으로 문서화합니다.)*
+5. **입력 상한 & 남용 상한**: 압축 해제 후 본문 크기(5MB 이하), 배치당 이벤트 수(기본 1,000건), JSON 속성 깊이·크기 상한을 강제합니다. **Workers Rate Limiting 바인딩**은 근사·Cloudflare 위치별 집계라 엄격한 지출 상한이 되지 못하므로 큰 폭주를 덜어내는 용도로만 남기고, 엄격한 키별 지출 상한은 **Durable Object 기반 바이트 할당량(`WriteKeyQuota`)**이 맡습니다(압축 해제 후 바이트 기준 UTC 일일·시간당 예산, isolate당 8MB 덩어리 할당). 예산을 초과하면 HTTP `429`(`{"error":"quota_exceeded"}`)와 `Retry-After` 헤더(해당 기간 초기화까지 남은 초, 최대 60초)를 반환하며, DO 장애 시에는 직전 정상 할당 이력이 있는 키에 한해 isolate당 시간당 1덩어리(8MB) 비상 허용 후 `503`(`quota_unavailable`)을 반환합니다.
 6. **계약 테스트 (2단 구조)**:
    - 매 커밋 CI: Miniflare(`vitest-pool-workers`)에서 Segment·PostHog RN/Python 실제 SDK 녹화 픽스처 재생
    - SDK 버전 업데이트 시: Python(`segment-analytics-python`, `posthog` 7.x)은 로컬 Worker 대상 라이브 테스트, **RN(`@segment/analytics-react-native`, `posthog-react-native`)은 Node 목 환경에서 네이티브 `context`가 가짜가 되므로 SDK 버전당 1회는 실기기 또는 에뮬레이터에서 실제 페이로드와 오류 코드별 재시도 동작을 녹화**해 픽스처로 고정합니다.
@@ -330,7 +331,7 @@
 | 최소 사양·비용 | **Cloudflare Workers Paid ($5/월)** 계정. **월 1,000만 건 약 $6, 월 1억 건 약 $15~$44** (SDK 페이로드 크기에 따라 변동, 종량제·플랫폼 지출 상한 미보장). [CF 변경] |
 | 목표 규모 & 스케일 경로 | v0(Lean Basin)로 **월 수백만~수천만 이벤트** 편안 커버. 억 단위에서 실측 임계값 초과 시 수집 경로 변경 없이 v1+ 스케일 모듈(curated + 일간 정렬/중복 정리) 추가 가능. [확정/CF 변경] |
 | 수집 지연·중복 | **약 2분(110~135초) 수집 지연**(roll 60초 + 커밋 전파, Day 0 실측), **`at-least-once`**, TTL **365일**(주간 초경량 드롭), GDPR 주간 배치 삭제(스냅샷 `1d` 확정 시 **~3일 내 물리 삭제**; 수집 중단은 앱 책임). [확정/CF 변경] |
-| 네트워크·키·남용 방어 | **수집(`hapsu-ingest`, 공개)과 MCP(`hapsu-mcp`, 비공개) Worker·호스트·토큰 완전 분리.** `hapsu-ingest`는 R2 Admin 토큰 미보유 + Rate Limiting + 압축 해제 후 크기 상한 강제. `hapsu-mcp`는 Cloudflare Access / OAuth + `EXPLAIN` 사전 차단 + `result.metrics` 실측 로깅. `hapsu-cleanup`의 R2 Admin 토큰은 전용 **Cloudflare Workers Secrets**에 격리 보관. [CF 변경] |
+| 네트워크·키·남용 방어 | **수집(`hapsu-ingest`, 공개)과 MCP(`hapsu-mcp`, 비공개) Worker·호스트·토큰 완전 분리.** `hapsu-ingest`는 R2 Admin 토큰 미보유 + 키별 바이트 할당량 DO(엄격한 일일·시간당 예산) + Rate Limiting(폭주 완화) + 압축 해제 후 크기 상한 강제. `hapsu-mcp`는 Cloudflare Access / OAuth + `EXPLAIN` 사전 차단 + `result.metrics` 실측 로깅. `hapsu-cleanup`의 R2 Admin 토큰은 전용 **Cloudflare Workers Secrets**에 격리 보관. [CF 변경] |
 | 보안·개인정보·멀티 프로젝트 | 페이로드 검증, 스트림 스키마 사전 검증, MCP 기본 읽기 전용, **IP 저장 정책(기본 미저장, 클라이언트 한정 `request.cf` 국가/도시만 선택 저장) 및 RN `context.traits` PII 제거 정책** 문서화. 멀티 프로젝트는 편의상 구분(보안 경계 아님). [확정] |
 | 관측성 | `/healthz`, Workers 로그(사전 검증 격리 카운터 1차 지표), `get_status` 신선도·보존 범위 확인, Pipelines GraphQL 드롭 지표 *(Day 0 4번에서 데이터셋명/Analytics Read 권한 별도 확인 필요)*. |
 | 데이터 이식성 | 표준 **Apache Iceberg + R2 (egress 무료)** 덕분에 언제든 DuckDB·ClickHouse·Spark 등으로 데이터 락인 없이 이관/직접 조회 가능. [확정/CF 변경] |
@@ -342,14 +343,14 @@
 **알려진 리스크 (Lean Basin 채택 시 감수할 트레이드오프)**
 
 1. **플랫폼 성숙도 & 버전 고정 불가**: Cloudflare Basin은 2026-10-01 GA된 최신 관리형 서비스(과금 2026-08 시작)로, 일부 한도 문서가 미비하고 사용자가 엔진 버전을 고정할 수 없습니다.
-2. **플랫폼 지출 상한 부재 가능성 (Denial-of-Wallet)**: 모바일 앱의 공개 쓰기 키 유출 시 과금이 증가할 수 있습니다(Rate Limiting으로 키당 일일 상한 = `초당 상한 × 요청 크기 상한 × 86,400`까지 억제 + 입력 크기 상한).
+2. **플랫폼 지출 상한 부재 가능성 (Denial-of-Wallet)**: 모바일 앱의 공개 쓰기 키 유출 시 과금이 증가할 수 있습니다. Workers Rate Limiting은 근사·위치별 집계라 엄격한 지출 상한이 되지 못하므로 큰 폭주를 덜어내는 용도로만 두고, 엄격한 상한은 키별 바이트 할당량 DO(`WriteKeyQuota`)로 강제합니다(기본 예산: 키당 UTC 일일 100GB·시간당 12GB, 압축 해제 후 바이트 기준 — Pipelines 싱크 단가 `$0.06/GB` 기준 키당 최악 약 `$6/일`, DO 장애 시 제한된 비상 허용분 별도 + 입력 크기 상한).
 3. **Basin SQL 비공개 예산 한도**: 수개월 대규모 `properties` 필터나 다중 조인이 `400`으로 거부될 수 있습니다(PoC 1에서 실측 검증, 탈락 시 `Container DuckDB` 폴백).
 4. **R2 Admin 토큰 권한 범위**: Pipelines 싱크와 Basin SQL REST가 R2 Storage Admin read/write 토큰을 요구합니다(`hapsu-ingest` 완전 격리 + `hapsu-mcp` Cloudflare Access로 노출면 최소화).
 5. **파티션 키 규율 (Day 0 해소·보완)**: Pipelines가 `day(__ingest_ts)` 일 단위 파티션을 자동 생성함을 확인했습니다. 단, `received_at`만 조건에 쓰면 데이터 파일은 통계로 걸러지나 매니페스트 전체를 스캔하므로, 모든 `events` 쿼리에 `__ingest_ts` 범위 조건을 정적 가드레일로 강제합니다.
 
 **현실적 월간 비용 시뮬레이션 (종량제, 상한 없음 — PoC 5에서 실제 SDK 트래픽으로 실측 확정)**
 
-*가정: 이벤트당 비압축 0.8~3KB(Segment ~1KB, PostHog RN `$` 속성 포함 시 2~3KB), 평균 배치 3~20건/요청, Parquet 압축률 ~7배, 365일 보관(6개월 시점 기준). DO·Workers Cron·KV·상시 Container 비용 $0.*
+*가정: 이벤트당 비압축 0.8~3KB(Segment ~1KB, PostHog RN `$` 속성 포함 시 2~3KB), 평균 배치 3~20건/요청, Parquet 압축률 ~7배, 365일 보관(6개월 시점 기준). 할당량 DO(8MB 덩어리 단위 소량 호출)·Workers Cron·KV·상시 Container 추가 비용 ~$0.*
 
 | 항목 | 월 1,000만 건 | 월 5,000만 건 | 월 1억 건 | 단가 및 민감도 요인 |
 |---|---|---|---|---|
@@ -384,7 +385,7 @@
 | 2 | JSON·시각 물리 타입 왕복 | **PASS** | 시각 4컬럼=`timestamp`(UTC 마이크로초·`+09:00` 정규화 왕복 정상), `properties`/`traits`/`context`=`string`(이중 인코딩 없음), `normalization_version`=`int`. 중첩 경로(`context.os.name`), `$` 키, 한글 UTF-8 정상. 숫자 키는 `json_get_int=19` / `json_get_str=null` → `list_property_keys`에 타입별 getter 안내 필수 확정 |
 | 3 | REST 스캔 바이트 필드 | **PASS** | 응답 `result.metrics`에 **`bytes_scanned`, `files_scanned`, `r2_requests_count`, `cache_hits`** 기본 포함 확인 |
 | 4 | 스키마 위반 드롭 | **PASS** | `required`/타입 위반 전송이 HTTP `200 committed:1` 후 **적재 0건(조용한 드롭)** 확인, 정상 건은 1건 적재. `roll-interval=60` 기준 실제 가시성 지연 **~119초(약 2분)** 확인. *(GraphQL 파이프라인 데이터셋은 빈 배열 반환 — Analytics Read 권한/스키마 별도 확인 필요)* |
-| 5 | 계정 지출 상한 API | **WARN** | Alerting API `HTTP 403`(Notifications Read 스코프 부재). 기존 전제대로 앱 레이어 Rate Limiting을 1차 방어선으로 유지 |
+| 5 | 계정 지출 상한 API | **WARN** | Alerting API `HTTP 403`(Notifications Read 스코프 부재). Day 0 당시 앱 레이어 Rate Limiting을 1차 방어선으로 유지했으나, 후속 실측에서 근사 집계 한계를 확인해 키별 바이트 할당량 DO(`WriteKeyQuota`)를 엄격한 상한으로 추가 |
 | 6 | 엣지 JOIN·윈도우·매출 축소 | **PASS** | `ROW_NUMBER()`, `QUALIFY`, `NOT IN`, `NOT EXISTS`, `LEFT JOIN` 모두 `200`. 병합 CTE(`user_a1`, 4건) 및 동일 금액($19×2+재시도) `QUALIFY` 중복 제거(`purchases=2, gross=38`) 정확 일치. **`MIN_BY` 미지원(`HTTP 400`) 확정** |
 | 7 | TTL/GDPR 2단계 커밋·컴팩션·스냅샷 | **PASS** | **`snapshot-expiration` 최소 `1d` 확정**(카탈로그·테이블 단위 모두 성공), 테이블 단위 컴팩션 OFF/ON 성공. 65,536행 대상 `events` 6.67초 / `identity_edges` 4.26초 커밋, GDPR 잔존 0건, 유지 64,880/64,880건 보존. *(단, 65초 준비 구간 중 파이프라인 스냅샷 미변경(`snap_changed=False`, 실제 주기 ~120초) → PoC 3에서 준비 구간 >150초로 동시 충돌 재검증)* |
 | 8 | Iceberg merge-on-read | **WARN** | PyIceberg가 `CoW`로 폴백(`added-position-deletes=False`). v0 기본 **CoW 2단계 커밋 전략** 확정 |
@@ -398,7 +399,7 @@
 | 2 | **Pipelines 2세트 적재·신선도·사전 검증 소크** | **24시간 이상** 50건/초 + 1,000건/초 버스트(`events_stream` + `identity_edges_stream`). 스키마 위반·gzip 압축 폭탄·5MB 초과·`send()` 실패 주입, **Worker 배포 중** 트래픽 유지 | 사전 검증 통과 후 응답한 이벤트 유실 0, 조회 반영 지연 p95 **< 150초**(Day 0 실측 ~120초 기준), 스키마 위반 드롭 0(Worker 사전 격리), 요청당 CPU ms 안정 |
 | 3 | **주간 TTL/GDPR 잡 검증 (`hapsu-cleanup`)** | Pipelines가 오늘 파티션에 커밋 중인 상태에서, ① 365일 초과 파티션 메타데이터 드롭(`events` + `identity_edges` TTL), ② **준비 구간 150초 이상(실제 파이프라인 스냅샷 변경 발생 보장, `snap_changed=True`) 상태에서 2단계 커밋 충돌 없이 성공 (Day 0 7번 보완)** + **365일 활동 유저 1명 삭제(PostHog 식별 후 `user_id IS NULL` 행 포함)** + **공용 기기(익명 ID 1개에 2명 연결) 케이스** + **커밋 실패 주입(고아 파일 자가 정리)**을 컴팩션 일시 OFF → 2단계 커밋 → ON으로 실행 | TTL < 30초, `snap_changed=True` 동시 커밋 성공, GDPR 1명 삭제 총 재작성 GB·소요 시간·피크 메모리 측정 완료, **며칠 뒤 재조회해도 PostHog 포함 대상 행 0·전체 정상 행 수 불변(부활·중복 없음)**, 공용 기기 타 유저 데이터 무손상, **스냅샷 만료(`1d`) 후 R2에서 옛 파일 객체 실제 소멸 확인**, 실패 시 고아 파일 0 |
 | 4 | **5분 프로비저닝 · 원격 MCP · 캐시/가드레일** | 기존 Paid 계정 + R2 Admin 토큰 입력 후 `hapsu cf init` → `teardown`. Claude Code/Cursor(Bearer) 및 OAuth 요구 MCP 클라이언트 연결, **`__ingest_ts` 필수 검사**·`user_id` 경고·`EXPLAIN` 바이트 사전 차단·`result.metrics` 실측 반환 및 **커스텀 도메인** 기준 Workers Cache API 메타데이터 캐시 검증 | 토큰 입력 후 초기 배포 **< 5분**(사전 단계 수 별도 기록), OAuth/Access 인증 및 정적·`EXPLAIN` 가드레일 정상 동작, 커스텀 도메인 캐시 히트 `<50ms` |
-| 5 | **실제 SDK 계약·비용 실측 & 유출 키 남용 방어** | 실기기/에뮬레이터 녹화 RN SDK(`@segment/analytics-react-native` 2.20.x, `posthog-react-native` 4.x) + 실제 Python SDK(`segment-analytics-python`, `posthog` 7.x V0) 트래픽으로 ① **`401`/`400`/`413`/`429`/`503`별 SDK 재시도 동작**, ② **PostHog RN `$is_identified`·`$screen_name` 지속·재식별 `$anon_distinct_id`·Python `sent_at` 키 이름 확인**, ③ **승격 컬럼 7종 SDK별 적격 행 채움률**, ④ **Python 서버 이벤트 Geo 미적용**, ⑤ 이벤트당 비압축 바이트·배치 크기·부가 호출·1주일 청구 대조 + 유출 키 Rate Limiting 공격 시뮬레이션 | 6.8절 비용표 실측 확정, 오류 응답 정책·운영 스트림 스키마 동결, Rate Limiting(`429`)이 과금 폭주를 `초당 상한 × 요청 크기 상한 × 86,400` 이내로 억제 |
+| 5 | **실제 SDK 계약·비용 실측 & 유출 키 남용 방어** | 실기기/에뮬레이터 녹화 RN SDK(`@segment/analytics-react-native` 2.20.x, `posthog-react-native` 4.x) + 실제 Python SDK(`segment-analytics-python`, `posthog` 7.x V0) 트래픽으로 ① **`401`/`400`/`413`/`429`/`503`별 SDK 재시도 동작**, ② **PostHog RN `$is_identified`·`$screen_name` 지속·재식별 `$anon_distinct_id`·Python `sent_at` 키 이름 확인**, ③ **승격 컬럼 7종 SDK별 적격 행 채움률**, ④ **Python 서버 이벤트 Geo 미적용**, ⑤ 이벤트당 비압축 바이트·배치 크기·부가 호출·1주일 청구 대조 + 유출 키 남용(DO 바이트 할당량·Rate Limiting) 공격 시뮬레이션 | 6.8절 비용표 실측 확정, 오류 응답 정책·운영 스트림 스키마 동결, 키별 바이트 할당량 DO(`429` `quota_exceeded`)가 과금 폭주를 설정된 일일·시간당 예산(기본 100GB/일·12GB/시간, 최악 약 `$6/일`) 이내로 억제 |
 
 - **결정 규칙**:
   - **Day 0(1~9) 통과 (`GO_POC1`, 완료)** → CoW 2단계 커밋 기반 Lean Basin으로 PoC 1~3 착수.
@@ -436,7 +437,7 @@
 
 1. ~~**Day 0 스모크 (9항목)**~~ **완료 (`GO_POC1`, 2026-11-28)**: `day(__ingest_ts)` 파티션·매니페스트 프루닝, `timestamp`/`string` 물리 타입, `result.metrics` 실측 바이트, 스키마 위반 조용한 드롭(~2분 가시성), `ROW_NUMBER`/`QUALIFY`/`NOT IN` 지원(`MIN_BY` 미지원), 스냅샷 최소 `1d`, 테이블 컴팩션 토글, CoW 폴백, unquoted 예약어 전부 확인 완료.
 2. **PoC 1~3 실행 (다음 게이트)**: Basin SQL 단독 성능·비용·중복 1% 매출/퍼널 정확성(PoC 1), Pipelines 2세트 24시간 소크(PoC 2), 주간 TTL/GDPR **준비 구간 >150초(`snap_changed=True`) 동시 커밋** + 365일 활동 유저(PostHog 포함)·공용 기기·며칠 뒤 재검증·`1d` 스냅샷 만료 후 R2 객체 소멸(PoC 3)을 검증합니다.
-3. **PoC 4~5 실행**: 5분 프로비저닝·원격 MCP OAuth/Access·`__ingest_ts` 정적/EXPLAIN 가드레일·커스텀 도메인 캐시(PoC 4), 실기기/에뮬레이터 녹화 RN + Python SDK 오류 코드별 재시도·승격 컬럼 채움률·비용 실측·Rate Limiting 남용 방어(PoC 5)를 검증합니다.
+3. **PoC 4~5 실행**: 5분 프로비저닝·원격 MCP OAuth/Access·`__ingest_ts` 정적/EXPLAIN 가드레일·커스텀 도메인 캐시(PoC 4), 실기기/에뮬레이터 녹화 RN + Python SDK 오류 코드별 재시도·승격 컬럼 채움률·비용 실측·DO 바이트 할당량 및 Rate Limiting 남용 방어(PoC 5)를 검증합니다.
 4. **고정 승격 컬럼 & 운영 스트림 동결**: PoC 5 실트래픽 채움률 확인 후 `events`(사용자 27컬럼 + 시스템 `__ingest_ts`)·`identity_edges`(9컬럼) 운영 스트림 스키마를 동결합니다.
 5. **계약 테스트용 SDK 버전 고정**: Segment(`@segment/analytics-react-native` 2.20.x, `segment-analytics-python`) 및 PostHog(`posthog-react-native` 4.x, **`posthog` Python 7.x V0 모드**) 타겟 버전 고정, RN 실기기/에뮬레이터 녹화 및 오류 코드별 재시도 동작 확인.
 6. **OAuth MCP v0 포함 여부**: Claude Code/Cursor(Bearer) 외에 웹 커넥터 계열(OAuth 필수)을 v0부터 기본 포함할지 결정.
