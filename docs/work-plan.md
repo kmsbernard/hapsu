@@ -239,7 +239,7 @@ M3   D3·D4·D5 ─→ 릴리스 점검
 
 **브랜치**
 
-- `main`: `927b75a` 이후 1차 점검 전 Codex Astra 병렬 코드리뷰 및 수정 4묶음 반영(`5270883` 수집 출력 바이트 할당량·debt 음수화·PostHog ID 사전 검증·격리 부모 엣지 차단·단계별 타이밍 계측, `cfc5821` MCP GDPR 묘비 동률/제외·중첩 PII·멀티 프로젝트 분리·metrics 4필드·공유 30초 deadline·파서 깊이 제한, `4f0f459` 정리 잡 결과 불명 커밋 격리·최초 소유자 묘비·finalize scrub 안전화·재-pause 컴팩션 복구·Dekker 취소-claim·PyIceberg 내부 재시도 계측·PoC 3 backstop 보완, `18d9217` CLI/provision S3 DeleteObjects·타임아웃 토큰 redaction·teardown unknown 판정·R2 cursor 페이지네이션·AbortSignal 30초·D6 메트릭 잘림/null·E2E 복구 파일 시크릿 제거). 전체 통합 검증(`pnpm check` + cleanup `pytest` + `poc/3/poc3 selftest` + `provision` `pytest`) 통과. 실계정 재검증은 미실행.
+- `main`: `927b75a` 이후 1차 점검 전 Codex Astra 병렬 코드리뷰·수정·구조 단순화 반영(`5270883` 수집 출력 바이트 할당량·debt 음수화·PostHog ID 사전 검증·격리 부모 엣지 차단·단계별 타이밍 계측, `cfc5821` MCP GDPR 묘비 동률/제외·중첩 PII·멀티 프로젝트 분리·metrics 4필드·공유 30초 deadline·파서 깊이 제한, `4f0f459` 정리 잡 결과 불명 커밋 격리·최초 소유자 묘비·finalize scrub 안전화·재-pause 컴팩션 복구·Dekker 취소-claim·PyIceberg 내부 재시도 계측·PoC 3 backstop 보완, `18d9217` CLI/provision S3 DeleteObjects·타임아웃 토큰 redaction·teardown unknown 판정·R2 cursor 페이지네이션·AbortSignal 30초·D6 메트릭 잘림/null·E2E 복구 파일 시크릿 제거, `fc3af9f` 교차 통합 보강·문서 동기화, `99c1ea8` `gdpr.py` 5개 모듈 분리, `24b8db3` CLI/E2E CF API 통합 및 `runner.ts` 평탄화). 전체 통합 검증(`pnpm check` 2,068 + cleanup `pytest` 173 + `poc/3/poc3 selftest` 83 + `provision` `pytest` 12) 통과 및 최신 `main` 기준 실계정 야간 E2E(D4) 통과(`hapsu-e2e-qqlq1r`, 14분 0초, 남은 리소스 0).
   - 이전 `95e3bb3`·`a1b9cd4`·`927b75a` 커밋: PoC 3 당일 본 실행 + 후속 확인 A·B 재구성 및 1차 점검 페이지 추가.
   - 오후 커밋: `f0f2000`(`quota-live.sh` 정리 수정 — 실제 계정 실행 미확인), `b6d3c38`(D6), `1a31f9b`(D4), `79892b6`(PoC 3 하네스 owner), `ec82038`(Segment RN 2.24.x), `7fdc9fe`(CLI 네트워크 재시도).
     - `46d173c`: 작업 계획에 오후 결과·네트워크 실패 원인·Segment RN 2.24 429 미결 항목·커밋 위임 반영.
@@ -253,10 +253,10 @@ M3   D3·D4·D5 ─→ 릴리스 점검
 
 **계정에 남아 있는 리소스**
 
-- 스테이징 인스턴스: `hapsu cf init`으로 만든 인스턴스 1개(Worker 3개, 버킷, Pipelines 2세트). 이름과 쓰기 키·MCP 토큰은 `poc/.state/staging-instance.json`(gitignore)에 있음. 주간 스케줄이 켜져 있음. 2026-11-29 현재 이 체크아웃의 `poc/.state/`에는 스테이징 자격 증명과 PoC 2 중단 시점 리포트(`poc/.state/p2/`)가 없음(위치 미확인).
-- PoC 1 스택: 버킷과 테이블만 남김(1억 행, 약 18GB). 이름은 `poc/1/STACK`. `events_x6` 테이블은 `events`의 데이터 파일을 참조하므로 purge로 드롭하면 안 됨. 접두사가 `hapsu-p2-…`(작업 ID가 P2라서)이므로 PoC 2와 혼동하지 말 것.
+- 스테이징 인스턴스: **없음** — 구버전 `hapsu-staging-pgoizn`은 1차 점검 결정에 따라 2026-11-29 `cf teardown`으로 삭제 완료(31.8초, 남은 리소스 0). 필요 시 최신 `main` 코드로 새로 생성.
+- PoC 1 스택: 버킷과 테이블만 남김(1억 행, 약 18GB). 이름은 `poc/1/STACK`(`hapsu-p2-wejnc9`). `events_x6` 테이블은 `events`의 데이터 파일을 참조하므로 purge로 드롭하면 안 됨. 접두사가 `hapsu-p2-…`(작업 ID가 P2라서)이므로 PoC 2와 혼동하지 말 것.
 - PoC 2 소크 인스턴스 `hapsu-soak-dd53ef`: 러너북(`docs/poc-runbook.md`)의 PoC 2 소크 인스턴스(`cf init --label soak`)임. 2026-11-29 06:20 UTC에 만들어졌고 06:43 UTC까지 버킷에 쓰기가 있었음(`cf status` 기준 Worker 3개·Pipelines 2세트·Workflows 정상). 이 머신의 다른 워크트리 `Long-run-PoC`(브랜치 `kmsbernard/Long-run-PoC`)가 만든 것이고, 이름과 자격 증명은 그 워크트리의 `poc/.state/soak-instance.json`에 있음. PoC 2 진행 중이므로 지우지 말 것.
-- 임시 인스턴스 정리: 오늘 만든 임시 인스턴스(`hapsu-c2-*`, `hapsu-p4-*` 6개, `hapsu-e2e-*` 2개)는 모두 정리됨(`hapsu-p4-dllavd`는 하네스 정리가 네트워크 오류로 버킷을 남겨 리드가 `cf teardown`으로 지웠음).
+- 임시 인스턴스 정리: 오늘 만든 임시 인스턴스(`hapsu-c2-*`, `hapsu-p4-*` 6개, `hapsu-e2e-*` 4개 포함)는 모두 정리됨(`hapsu-e2e-qqlq1r` 최신 `main` E2E PASS 후 자동 정리 완료).
 - 확인 명령: `uv run --script poc/lib/provision/provision.py list`
 
 **PoC 2 소크 (중단됨)**
@@ -275,13 +275,12 @@ M3   D3·D4·D5 ─→ 릴리스 점검
 
 **다음에 할 일 (순서대로)**
 
-1. 1차 점검(`docs/checkpoints/2026-11-29-checkpoint-1.md`) → PoC 3 당일 본 실행 승인(8절 15번 결정 포함).
-2. PoC 2(진행 중, `Long-run-PoC` 워크트리)를 `docs/poc-runbook.md`대로 마치고, PoC 3은 승인 후 당일 본 실행 → 당일 실행 리포트로 G1 판정 요청 → 커밋 약 26시간 뒤 후속 확인 A → S+3 이후 후속 확인 B → 인스턴스 정리.
-3. I8: 사람이 `poc/5/rn-recorder/CHECKLIST.md`대로 녹화. 그 뒤 `responses.ts`의 Segment RN 열과 픽스처 교체, 8절 8번·13번 결정.
-4. 야간 E2E용 GitHub 시크릿 등록(사람).
-5. 스테이징 Worker 3개 재배포(이전 코드로 배포돼 있음. 오늘의 삭제 잡 수정·D6 로그도 반영되지 않은 상태. `cf init` 재실행은 수집 Worker 키를 새로 발급함).
-6. 수집 Worker 서버 처리 시간 p50 약 370ms의 원인 조사(미착수).
-7. 사용자 결정 대기: 8절 7번(정리 잡 컨테이너 명령 전달 방식), 8번(폐기된 키 응답 코드), 13번(429 장기 지속 시 Segment RN 유실), 15번(PoC 3 본 실행 전 커밋 내부 재시도 횟수 기록·PyIceberg 재시도 동작 확인 여부).
+1. **PoC 3 당일 본 실행 승인 및 실행 머신 지정** (1차 점검에서 선행 E2E 검증 완료 후 결정하기로 보류 → E2E PASS 완료로 이제 결정 가능).
+2. 야간 E2E용 GitHub 시크릿 등록(`CF_API_TOKEN`, `CF_ACCOUNT_ID`, 사람 — 곧바로 등록하기로 1차 점검 확정).
+3. PoC 2(진행 중, `Long-run-PoC` 워크트리)를 `docs/poc-runbook.md`대로 마치고, PoC 3은 승인 후 당일 본 실행 → 당일 실행 리포트로 G1 판정 요청 → 커밋 약 26시간 뒤 후속 확인 A → S+3 이후 후속 확인 B → 인스턴스 정리.
+4. G1 이후 I8: 사람이 `poc/5/rn-recorder/CHECKLIST.md`대로 녹화. 그 뒤 `responses.ts`의 Segment RN 열과 픽스처 교체, 8절 8번(401 유지 확인)·13번(429 장기 지속 정책) 최종 확정.
+5. 수집 Worker 서버 처리 시간 p50 약 370ms의 원인 조사(`5270883`에서 단계별 `timings_ms` 계측 반영됨, 실측 대기).
+6. 사용자 결정 시점 확정됨: 8절 7번(PoC 3 본 실행 결과 후 `exec` 유지 확정), 8번·13번(현 동작 유지 후 I8 녹화 뒤 최종 결정), 15번(완료 `4f0f459`).
 
 **알려진 문제**
 
@@ -293,7 +292,7 @@ M3   D3·D4·D5 ─→ 릴리스 점검
   - ③ 파티션당 단계 오버헤드(이전 리허설 16.6초): rewrite당 매니페스트 읽기를 2회에서 1회로 줄이고 병렬화(최대 16스레드), R2 자격 증명 조회와 `state.json` 재다운로드를 한 번으로 줄임. 리허설에서 15.1초(잡 내부 12.9→9.0초, 잡 밖 스텝 오버헤드 3.3→5.7초)로 조금만 줄어 **15초가 남음, 추정치(3~5초)에 못 미침**.
   - **실제 계정 검증**: 일회용 스택(`apps/cleanup/container/live/verify_gdpr.py`, 스택 정리됨) 모든 체크 통과, 리허설 재실행(`hapsu-p4-p9pzf8`, 78일, 정리됨)에서 워크플로 3,385→2,054초·표시 객체 0·커밋 실패 주입 PASS 확인. E2E에서 배포된 Workflows·Containers로 TTL·GDPR이 끝까지 도는 것도 확인됨(지울 파티션이 없는 경로).
   - **미확인**: 365일 규모의 시간(약 730 스텝 × 15초 단순 곱으로 약 3시간 추정, 미실측)과 `events` 커밋(리허설 재실행에서 73개 파티션·파일 292개에 잡 `commit_ms` 130.6초·스텝 139초로 수정 전 68.6초보다 느려짐 — 오늘 수정은 `commit_ms` 구간 안쪽을 바꾸지 않았고 이번 실행에 `head_moved_during_commit: true`가 있어 커밋 도중 Pipelines 커밋과 겹친 것이 유력하나, 이전 리포트에 해당 기록이 없고 측정이 한 번씩뿐이라 미확정; 리포트는 커밋 시간과 `head_moved_during_commit`만 기록하고 내부 재시도 횟수는 기록하지 않으며 잡 로그 기록 여부와 파일 수에 따른 재시도 1회 비용 증가도 미확인; 본 실행에서 볼 기준 ①②③과 사전 보완 여부는 8절 15번 참고). 더 줄여야 할 때의 구조 변경 선택지(미구현): 파티션 묶음 스텝, 컨테이너 상주 HTTP 워커(8절 7번과 연결), plan 시점 후보 파티션 프루닝.
-- **D4 E2E 정리 판정 수정 (실제 계정 미확인)**: 정리가 네트워크 오류로 죽으면 한 번 재시도 후 리소스 목록으로 직접 확인하도록 수정했으나 테스트만 통과했고 실제 계정으로는 다시 돌리지 않았음. 통과한 실제 실행은 그 수정 전 코드.
+- **D4 E2E 정리 판정 수정 (실제 계정 확인 완료, 2026-11-29)**: 최신 `main`(`24b8db3`) 코드로 실계정 E2E(`hapsu-e2e-qqlq1r`)를 실행해 전 단계 PASS(14분 0초, 19개 리소스 삭제, 남은 리소스 0, `verificationErrors: []`) 확인 완료. GitHub Actions 야간 실행은 시크릿 등록 후 확인 예정.
 
 **작업 방식 메모**
 
