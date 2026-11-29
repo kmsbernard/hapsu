@@ -33,11 +33,11 @@ export interface RequestOptions {
 
 export class ApiError extends Error {
   override name = "ApiError";
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
     super(message);
+    this.status = status;
   }
 }
 
@@ -86,13 +86,19 @@ export interface DurableObjectNamespaceInfo {
 
 export class CloudflareApi {
   private readonly retryOptions: CloudflareApiOptions;
+  private readonly token: string;
+  readonly accountId: string;
+  private readonly fetchImpl: typeof fetch;
 
   constructor(
-    private readonly token: string,
-    readonly accountId: string,
-    private readonly fetchImpl: typeof fetch,
+    token: string,
+    accountId: string,
+    fetchImpl: typeof fetch,
     options: CloudflareApiOptions = {},
   ) {
+    this.token = token;
+    this.accountId = accountId;
+    this.fetchImpl = fetchImpl;
     this.retryOptions = options;
   }
 
@@ -162,6 +168,28 @@ export class CloudflareApi {
     };
   }
 
+  /** A REST call requiring a result, including POST-created Workflow instances. */
+  async request<T>(
+    method: string,
+    path: string,
+    payload?: unknown,
+    options: RequestOptions = {},
+  ): Promise<T> {
+    const { status, body, attempts, retryAfterExceededSec } = await this.raw(
+      method,
+      path,
+      payload,
+      options,
+    );
+    if (status >= 300 || !body || body.result === undefined || body.success === false)
+      throw apiError(method, path, status, body, {
+        attempts,
+        secrets: this.secrets,
+        ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
+      });
+    return body.result as T;
+  }
+
   async get<T>(path: string): Promise<T> {
     const { status, body, attempts, retryAfterExceededSec } = await this.raw("GET", path);
     if (status !== 200 || body?.success === false)
@@ -201,15 +229,16 @@ export class CloudflareApi {
           secrets: this.secrets,
           ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
         });
-      const items = (body?.result ?? []) as T[];
+      const items = body?.result as T[];
+      if (!Array.isArray(items)) throw new ApiError("listing malformed", status);
       out.push(...items);
       const info = body?.result_info;
       const totalPages =
         info?.total_pages ??
         (info?.total_count !== undefined ? Math.ceil(info.total_count / perPage) : undefined);
-      if (items.length === 0 || totalPages === undefined || page >= totalPages) break;
+      if (items.length === 0 || totalPages === undefined || page >= totalPages) return out;
     }
-    return out;
+    throw new ApiError("listing pagination limit exceeded", 200);
   }
 
   /** DELETE; a 404 counts as done. */
@@ -309,7 +338,7 @@ export class CloudflareApi {
   }
 
   async listWorkers(): Promise<string[]> {
-    const scripts = await this.get<{ id?: string }[]>("/workers/scripts");
+    const scripts = await this.request<{ id?: string }[]>("GET", "/workers/scripts");
     return (scripts ?? []).map((s) => s.id).filter((n): n is string => typeof n === "string");
   }
 
