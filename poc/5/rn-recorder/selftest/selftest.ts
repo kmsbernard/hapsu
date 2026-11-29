@@ -5,8 +5,9 @@
  *
  * Starts the recorder in front of the local hapsu-ingest Worker, replays the constructed React
  * Native fixtures through it with non-fake keys in every place a key can be, plays the
- * resend patterns the SDK sources describe against scripted statuses (Segment: the same batch
- * on every flush; PostHog: 4 attempts then drop, 413 halving; a dropped connection), switches
+ * resend patterns the SDK sources describe against scripted statuses (Segment 2.24.x: 4xx
+ * dropped on the first attempt, 429/5xx retried with Retry-After/backoff until recovery;
+ * PostHog: 4 attempts then drop, 413 halving; a dropped connection), switches
  * scenarios through the control API, then runs the post-processor into a temporary folder and
  * checks the fixtures and results it writes. Finally the generated fixtures are sent to the
  * Worker again and must be accepted, so they drop into the replay tests. Exit code 0 = pass.
@@ -104,6 +105,7 @@ const control = async (base: string, path: string, input?: unknown) => {
 // ---------------------------------------------------------------------------------------------
 // Inputs: the constructed fixtures with real-looking keys put back in.
 
+// Existing constructed fixtures until real device recordings (task I8) replace them.
 const SEG_DIR = join(REPO_DIR, "fixtures", "segment", "react-native", "2.20.5");
 const PH_DIR = join(REPO_DIR, "fixtures", "posthog", "react-native", "4.87.3");
 
@@ -132,7 +134,7 @@ function segEvent(id: string, name: string, os: string): Json {
     timestamp: new Date().toISOString(),
     anonymousId: "selftest-anon",
     context: {
-      library: { name: "analytics-react-native", version: "2.20.5" },
+      library: { name: "analytics-react-native", version: "2.24.2" },
       os: { name: os, version: "18.1" },
     },
     integrations: {},
@@ -332,7 +334,7 @@ async function liveChecks(tmp: string): Promise<void> {
         is_device: false,
         app_version: "1.0.0",
         app_build: "1",
-        react_native: "0.79.6",
+        react_native: "0.88.1",
       },
     });
 
@@ -392,8 +394,38 @@ async function liveChecks(tmp: string): Promise<void> {
     const status = await control(base, "/status");
     check("status reports the phase set by a step", (status.run as Json).phase === "after-restart");
 
-    // err-503: Segment resends the same batch on every flush until it gets a 2xx; PostHog makes
-    // 4 attempts and drops.
+    // err-401: both Segment 2.24.x (default4xxBehavior: 'drop') and PostHog drop on 1st attempt.
+    await control(base, "/start", { scenario: "err-401" });
+    await control(base, "/step", { index: 0 });
+    await control(base, "/step", { index: 1 });
+    const seg401 = await send(
+      base,
+      "POST",
+      "/v1/b",
+      SEG_HEADERS,
+      segBody([segEvent("p401-1", "hapsu_probe", "iOS")]),
+    );
+    const ph401 = await send(
+      base,
+      "POST",
+      "/batch/",
+      PH_HEADERS,
+      phBody([phEvent("ph-p401-1", "hapsu_probe")]),
+    );
+    await control(base, "/step", { index: 3 }); // restart (neither SDK resends)
+    await control(base, "/device", {
+      event: "app_start",
+      device: { platform: "ios", os_version: "18.1" },
+    });
+    await control(base, "/step", { index: 5 }); // recover
+    check(
+      "err-401: both SDKs answered 401 once and drop without resending",
+      seg401.status === 401 && ph401.status === 401,
+      `${seg401.status} ${ph401.status}`,
+    );
+
+    // err-503: Segment 2.24.x retries with exponential backoff (up to 100 retries / 12 h) and
+    // delivers after recovery within this window; PostHog makes 4 attempts and drops.
     await control(base, "/start", { scenario: "err-503" });
     await control(base, "/step", { index: 0 }); // proxy: fail (503, both SDKs, until recovered)
     await control(base, "/step", { index: 1 });
@@ -521,10 +553,11 @@ async function liveChecks(tmp: string): Promise<void> {
         "01-baseline-segment",
         "02-baseline-posthog",
         "03-identity-journey",
-        "04-err-503",
-        "05-err-413",
-        "06-err-network",
-        "07-err-429-retry-after",
+        "04-err-401",
+        "05-err-503",
+        "06-err-413",
+        "07-err-network",
+        "08-err-429-retry-after",
       ].every((d) => runDirs.includes(d)),
       runDirs.join(", "),
     );
@@ -538,7 +571,7 @@ async function liveChecks(tmp: string): Promise<void> {
       "the pre-scenario settings call is in 00-unscoped",
       unscoped.length === 1 && unscoped[0]?.path === `/v1/projects/${FAKE_KEYS.segment}/settings`,
     );
-    const e503 = lines("04-err-503");
+    const e503 = lines("05-err-503");
     const segAttempts = e503.filter((r) => r.sdk === "segment").map((r) => r.attempt);
     check(
       "attempt numbers count the resends of one batch",
@@ -591,7 +624,7 @@ async function liveChecks(tmp: string): Promise<void> {
       fixturesRoot: join(REPO_DIR, "fixtures"),
     };
     const summary = runPostprocess(opts);
-    const segDir = join(fixturesOut, "segment", "react-native", "2.20.5", "recorded-ios");
+    const segDir = join(fixturesOut, "segment", "react-native", "2.24.2", "recorded-ios");
     const phDir = join(fixturesOut, "posthog", "react-native", "4.87.3", "recorded-ios");
     check(
       "fixture folders recorded-ios written for both SDKs",
@@ -604,7 +637,7 @@ async function liveChecks(tmp: string): Promise<void> {
       "fixture README names device, OS version, SDK version and date",
       /iPhone 16/.test(readme) &&
         /18\.1/.test(readme) &&
-        /2\.20\.5/.test(readme) &&
+        /2\.24\.2/.test(readme) &&
         /\d{4}-\d{2}-\d{2}/.test(readme),
     );
     const segFix = readJson(join(segDir, "baseline-segment-1.json"));
@@ -639,12 +672,22 @@ async function liveChecks(tmp: string): Promise<void> {
     check("existing recorded-<platform> folder is not overwritten without --force", refused);
     runPostprocess({ ...opts, force: true });
 
-    const segRes = readJson(join(resultsOut, "segment-analytics-react-native-2.20.5-ios.json"));
+    const segRes = readJson(join(resultsOut, "segment-analytics-react-native-2.24.2-ios.json"));
     const phRes = readJson(join(resultsOut, "posthog-react-native-4.87.3-ios.json"));
     check(
       "results written per SDK and platform (json + md)",
       summary.results.length === 4 &&
         existsSync(join(resultsOut, "posthog-react-native-4.87.3-ios.md")),
+    );
+    const seg401Row = (segRes.retry_table as Json)["401"] as Json;
+    const seg401Obs = seg401Row.observed as Json;
+    check(
+      "Segment 2.24.2 401: dropped on first attempt, did not survive restart, flagged vs 2.20.5 responses.ts",
+      seg401Obs.attempts === 1 &&
+        seg401Obs.outcome === "dropped_first_attempt" &&
+        seg401Obs.survived_restart === false &&
+        seg401Row.verdict === "MISMATCH",
+      JSON.stringify(seg401Row),
     );
     const seg503Row = (segRes.retry_table as Json)["503"] as Json;
     const segObs = seg503Row.observed as Json;

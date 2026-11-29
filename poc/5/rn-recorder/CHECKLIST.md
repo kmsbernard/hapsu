@@ -2,7 +2,7 @@
 
 이 문서만 보고 녹화를 끝낼 수 있게 썼습니다. 브리프를 읽지 않아도 됩니다.
 
-**무엇을 하나요?** 실제 React Native SDK 두 개(`@segment/analytics-react-native` 2.20.5, `posthog-react-native` 4.87.3)가 들어 있는 작은 앱을 에뮬레이터·시뮬레이터에서 실행하고, 화면의 버튼을 순서대로 누릅니다. 맥에서 돌아가는 **녹화기**가 앱이 보내는 요청을 모두 파일로 남기고, 정해진 순간에는 일부러 오류(400·401·413·429·503)를 답해 SDK가 어떻게 재시도하는지 기록합니다. 끝나면 스크립트 하나로 저장소 형식의 픽스처와 결과표가 만들어집니다.
+**무엇을 하나요?** 실제 React Native SDK 두 개(`@segment/analytics-react-native` 2.24.2, `posthog-react-native` 4.87.3)가 들어 있는 작은 앱을 에뮬레이터·시뮬레이터에서 실행하고, 화면의 버튼을 순서대로 누릅니다. 맥에서 돌아가는 **녹화기**가 앱이 보내는 요청을 모두 파일로 남기고, 정해진 순간에는 일부러 오류(400·401·413·429·503)를 답해 SDK가 어떻게 재시도하는지 기록합니다. 끝나면 스크립트 하나로 저장소 형식의 픽스처와 결과표가 만들어집니다.
 
 **Cloudflare 계정, 실제 키는 필요 없습니다.** 앱에는 가짜 키만 들어 있고, 녹화기는 혹시 다른 키가 오더라도 가짜 키로 바꿔서 저장합니다.
 
@@ -13,9 +13,9 @@
 | 준비(설치, 첫 빌드) | 30~40분 | 30~40분 (CocoaPods 포함) |
 | 기본 페이로드·식별·수명주기 5개 | 약 25분 | 약 25분 |
 | 오류 재시도 7개 (각 11분) | 약 80분 | 약 80분 |
-| Segment 401 장시간 1개 | 약 75분 | 선택 (하면 75분) |
+| Segment 401 지속 관찰 1개 | 약 25분 | 선택 (하면 25분) |
 | 후처리와 보내기 | 10분 | 10분 |
-| **합계** | **약 3시간 40분** | **약 2시간 30분** |
+| **합계** | **약 2시간 50분** | **약 2시간 30분** |
 
 한 플랫폼씩 차례로 하세요. 두 기기를 동시에 녹화기에 붙이지 않습니다(어느 기기의 요청인지 섞일 수 있음).
 
@@ -24,15 +24,15 @@
 | 항목 | 버전 | 확인 명령 |
 |---|---|---|
 | macOS | iOS 녹화에 필수. Android만 하면 Linux도 됨 | |
-| Node.js | 22.12 이상 (저장소 `.nvmrc`) | `node -v` |
+| Node.js | 22.12 이상 (저장소 `.nvmrc` 24) | `node -v` |
 | pnpm | 10 | `pnpm -v` |
 | JDK | 17 | `java -version` |
-| Android Studio | Android SDK Platform 35, Build-Tools, Emulator, 시스템 이미지 **API 35 (Google APIs, arm64 또는 x86_64)** | Android Studio → Device Manager |
-| Xcode | 16.1 이상 (27.2에서 빌드 확인), iOS 시뮬레이터 런타임 | `xcodebuild -version` |
+| Android Studio | Android SDK Platform 37(`compileSdk 37`, Build-Tools `37.0.0`, `targetSdk 36`), Emulator, 시스템 이미지 **API 35 또는 36 (Google APIs, arm64 또는 x86_64)** | Android Studio → Device Manager |
+| Xcode | 16.1 이상 (27.2에서 Expo SDK 58 시뮬레이터 빌드 확인), iOS 시뮬레이터 런타임 | `xcodebuild -version` |
 | CocoaPods | 1.15 이상 | `pod --version` |
 | 환경 변수 | `ANDROID_HOME=$HOME/Library/Android/sdk`, `PATH`에 `$ANDROID_HOME/platform-tools` | `adb version` |
 
-샘플 앱은 **Expo SDK 53 (React Native 0.79.6) 개발 빌드**입니다. Expo Go 앱으로는 실행되지 않습니다(Segment SDK가 자체 네이티브 모듈을 쓰기 때문). 아래 명령이 네이티브 프로젝트를 만들고 빌드합니다.
+샘플 앱은 **Expo SDK 58 (React Native 0.88.1) 개발 빌드**입니다. Expo Go 앱으로는 실행되지 않습니다(Segment SDK가 자체 네이티브 모듈을 쓰기 때문). 아래 명령이 네이티브 프로젝트를 만들고 빌드합니다.
 
 ## 2. 한 번만 하는 설정 (약 10분 + 첫 빌드)
 
@@ -116,8 +116,8 @@ node --experimental-strip-types poc/5/rn-recorder/recorder/ctl.ts status
 | 3 | `baseline-posthog` | 4분 | PostHog 호출 종류별 페이로드 |
 | 4 | `identity-journey` | 8분 | `$is_identified`, `$screen_name` 유지, 재식별 `$anon_distinct_id` |
 | 5 | `lifecycle` | 4분 | 백그라운드·포그라운드 이벤트와 flush |
-| 6~12 | `err-400`, `err-401`, `err-413`, `err-429-retry-after`, `err-429`, `err-503`, `err-network` | 각 11분 | 오류 코드별 재시도 |
-| 13 | `segment-401-long` | 75분 | Segment가 401에 무한 재시도하는지, 요청 빈도와 바이트 |
+| 6~12 | `err-400`, `err-401`, `err-413`, `err-429-retry-after`, `err-429`, `err-503`, `err-network` | 각 11분 | 오류 코드별 재시도·백오프·4xx 폐기 |
+| 13 | `segment-401-long` | 25분 | Segment 2.24.x가 401에 1회 폐기를 유지하는지, 지속 트래픽 시 대기열 비증가 확인 |
 
 ### 6.1 `startup` (3분)
 
@@ -167,31 +167,31 @@ node --experimental-strip-types poc/5/rn-recorder/recorder/ctl.ts status
 |---|---|---|
 | 1 | 다음 단계 실행 (프록시 오류 시작) | 빨간 `프록시 오류 응답 중: 503` 등 |
 | 2 | 다음 단계 실행 (probe 이벤트를 두 SDK로 보내고 flush) | 빨간 줄: `POST /v1/b … → 503`, `POST /batch/ … → 503` |
-| 3 | 5분 대기. 앱을 전면에, 화면을 켜 둠 | SDK마다 다르게 빨간 줄이 늘어남(그 횟수와 간격이 측정 대상) |
+| 3 | 5분 대기. 앱을 전면에, 화면을 켜 둠 | 400·401·413은 두 SDK 모두 배치를 폐기해 1회 이후 멈추는 것이 정상(PostHog 413은 절반 분할 후 폐기). 429·503·연결 끊김에서는 백오프·`Retry-After`에 따라 빨간 줄이 늘어남 |
 | 4 | 다음 단계 실행 → 앱을 **완전히 종료하고 다시 열기** | 다시 열면 5단계부터 |
-| 5 | 2분 대기 | Segment는 재시작 뒤에도 같은 이벤트를 다시 보낼 수 있음 |
+| 5 | 2분 대기 | 429·503·연결 끊김에서는 Segment가 재시작 뒤에도 같은 이벤트를 다시 보낼 수 있음(400·401·413은 이미 폐기돼 재전송 없음) |
 | 6 | 다음 단계 실행 (복구) | 빨간 문구가 사라짐 |
-| 7 | 다음 단계 실행 (flush) | 남아 있던 이벤트가 있으면 200 |
+| 7 | 다음 단계 실행 (flush) | 남아 있던 이벤트가 있으면 200(400·401·413은 이미 폐기돼 200이 안 나올 수 있음) |
 | 8 | 90초 대기 → **저장하고 종료** | |
 
-각 시나리오의 오류: `err-400` 400, `err-401` 401, `err-413` 413(probe 이벤트 8개를 한 배치로), `err-429-retry-after` 429 + `Retry-After: 10`, `err-429` 429(헤더 없음), `err-503` 503, `err-network` 응답 없이 연결을 끊음(네트워크 오류).
+각 시나리오의 오류: `err-400` 400, `err-401` 401, `err-413` 413(probe 이벤트 8개를 한 배치로), `err-429-retry-after` 429 + `Retry-After: 10`, `err-429` 429(헤더 없음, Segment 2.24.x 기본 대기 60초), `err-503` 503(Segment 2.24.x 지수 백오프), `err-network` 응답 없이 연결을 끊음(네트워크 오류).
 
 생기는 파일: `sessions/<세션>/0N-err-…/requests.jsonl`, `timeline.jsonl`(재시작·복구 시각)
 
-### 6.7 `segment-401-long` (75분)
+### 6.7 `segment-401-long` (25분)
 
-작업 계획 8절 결정 8번의 질문("폐기된 키에 401을 주면 Segment RN이 영원히 다시 보내는가?")에 답하는 시나리오입니다. **Android 에뮬레이터에서는 필수**, iOS는 시간이 되면 합니다.
+작업 계획 8절 결정 8번의 질문("폐기된 키에 401을 주면 Segment RN이 재전송 없이 배치를 버리는가?")을 유휴·지속 트래픽·백그라운드·재시작 구간에 걸쳐 확인하는 시나리오입니다. **Android 에뮬레이터에서는 필수**, iOS는 시간이 되면 합니다.
 
 1. 화면이 꺼지지 않는지 확인(Android: `adb shell svc power stayon true`, 실기기는 자동 잠금 '안 함'). 충전기 연결.
 2. **다음 단계 실행** (Segment 업로드에만 401 시작. PostHog는 정상)
 3. **다음 단계 실행** (probe 3개 전송)
-4. 30분 대기. 새 이벤트를 만들지 않습니다. 화면 위 `segment: 요청 N, 실패 N`의 실패 수가 30초 안팎마다 늘어나는지 보세요.
-5. **다음 단계 실행** (10초마다 이벤트를 만드는 트래픽 켜기) → 15분 대기 → **다음 단계 실행** (트래픽 끄기)
-6. **다음 단계 실행** → 앱을 백그라운드로 보내고 15분 뒤 다시 엽니다(그동안 다른 앱을 써도 됨).
-7. **다음 단계 실행** → 앱을 완전히 종료하고 다시 엽니다 → 5분 대기
-8. **다음 단계 실행** (복구) → flush → 2분 대기 → **저장하고 종료**
+4. 10분 대기. 새 이벤트를 만들지 않습니다. 화면 위 `segment: 요청 N, 실패 N`의 실패 수가 1에서 더 늘지 않는지 보세요.
+5. **다음 단계 실행** (10초마다 이벤트를 만드는 트래픽 켜기) → 5분 대기 → **다음 단계 실행** (트래픽 끄기)
+6. **다음 단계 실행** → 앱을 백그라운드로 보내고 5분 뒤 다시 엽니다(그동안 다른 앱을 써도 됨).
+7. **다음 단계 실행** → 앱을 완전히 종료하고 다시 엽니다 → 2분 대기
+8. **다음 단계 실행** (복구) → flush → 90초 대기 → **저장하고 종료**
 
-기대 화면(소스 기준 예측): 실패 수가 일정한 간격으로 계속 늘고, 복구 뒤 probe 이벤트가 200으로 한 번 들어갑니다. 예측과 다르면 그대로 두고 메모만 남기세요. 그것이 측정 결과입니다.
+기대 화면(2.24.2 소스 기준 예측): 유휴 10분 동안 실패 수가 1에서 멈추고, 트래픽 5분 동안은 매 flush마다 새 이벤트 3건 안팎만 보내고 대기열이 커지지 않으며, 복구 뒤에도 처음 probe 이벤트는 들어오지 않습니다. 예측과 다르면 그대로 두고 메모만 남기세요. 그것이 측정 결과입니다.
 생기는 파일: `sessions/<세션>/0N-segment-401-long/requests.jsonl`
 
 **배터리(선택, Android 실기기만 의미 있음):** 시작 전 `adb shell dumpsys batterystats --reset`, 끝난 뒤 `adb shell dumpsys batterystats dev.hapsu.rnrecorder > battery.txt`를 받아 함께 보내 주세요. 에뮬레이터·시뮬레이터의 배터리 수치는 의미가 없으니 생략합니다.
@@ -210,8 +210,8 @@ node --experimental-strip-types poc/5/rn-recorder/postprocess/postprocess.ts poc
 
 출력:
 
-- `fixtures/segment/react-native/2.20.5/recorded-android/` 와 `fixtures/posthog/react-native/4.87.3/recorded-android/` : 요청 하나당 JSON 하나 + `README.md`(기기, OS 버전, SDK 버전, 날짜)
-- `poc/5/rn-recorder/results/segment-analytics-react-native-2.20.5-android.{json,md}`, `posthog-react-native-4.87.3-android.{json,md}` : 관찰된 재시도 표, `responses.ts`와의 차이, 식별 질문 답, 승격 컬럼 채움률, 손으로 만든 픽스처와의 차이
+- `fixtures/segment/react-native/2.24.2/recorded-android/` 와 `fixtures/posthog/react-native/4.87.3/recorded-android/` : 요청 하나당 JSON 하나 + `README.md`(기기, OS 버전, SDK 버전, 날짜)
+- `poc/5/rn-recorder/results/segment-analytics-react-native-2.24.2-android.{json,md}`, `posthog-react-native-4.87.3-android.{json,md}` : 관찰된 재시도 표, `responses.ts`와의 차이(녹화 전 `responses.ts`가 2.20.5 기준이므로 Segment 400·401·413에서 `MISMATCH`가 표시되는 것이 정상), 식별 질문 답, 승격 컬럼 채움률, 손으로 만든 픽스처와의 차이
 
 같은 플랫폼을 다시 후처리하면 `--force`가 필요합니다(이미 있는 `recorded-<플랫폼>` 폴더만 지우고 다시 씀).
 

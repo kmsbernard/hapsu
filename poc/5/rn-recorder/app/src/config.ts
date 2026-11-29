@@ -5,7 +5,7 @@ import { NativeModules, Platform } from "react-native";
 
 /** Pinned SDK versions; the self-test checks they match package.json. */
 export const SDK_VERSIONS = {
-  "@segment/analytics-react-native": "2.20.5",
+  "@segment/analytics-react-native": "2.24.2",
   "posthog-react-native": "4.87.3",
 } as const;
 

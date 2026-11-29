@@ -1,17 +1,17 @@
 # React Native SDK recording kit (task I8)
 
-Everything needed to record what the real `@segment/analytics-react-native` 2.20.5 and
+Everything needed to record what the real `@segment/analytics-react-native` 2.24.2 and
 `posthog-react-native` 4.87.3 send from an Android emulator, an iOS simulator or a device, and
 how each one retries when the server answers 400, 401, 413, 429 (with and without
 `Retry-After`), 503 or drops the connection. Brief 6.2 common rule 6 and PoC 5 (1) to (3);
-work plan decision 8.
+work plan decisions 8 and 12.
 
 The person doing the recording follows **[CHECKLIST.md](./CHECKLIST.md)** (Korean). This file
 is for whoever maintains the kit.
 
 ```
 sample app (Expo dev build) ──▶ recorder :8787 ──▶ hapsu-ingest (local, createTestHarness)
-  Segment RN 2.20.5               │ records every request      │ stream bindings → capture worker
+  Segment RN 2.24.2               │ records every request      │ stream bindings → capture worker
   PostHog RN 4.87.3               │ or answers a planned status│   (rows observable)
   scenario runner ◀── /_rec/* ────┘ sessions/<session>/NN-<scenario>/requests.jsonl
                                           │
@@ -54,7 +54,7 @@ node_modules/.bin/tsc -p poc/5/rn-recorder/tsconfig.json        # needs app/node
 (cd poc/5/rn-recorder/app && npm run bundle:android && npm run bundle:ios)   # Metro bundles into app/dist
 ```
 
-## Why Expo SDK 53 (React Native 0.79.6)
+## Why Expo SDK 58 (React Native 0.88.1)
 
 - **Not Expo Go**: Segment RN ships its own native module (`AnalyticsReactNative`) and needs
   `@segment/sovran-react-native`; neither is in Expo Go (brief 6.2). PostHog RN would run in
@@ -65,15 +65,18 @@ node_modules/.bin/tsc -p poc/5/rn-recorder/tsconfig.json        # needs app/node
   platforms. Cleartext HTTP and iOS ATS are set in `app.json`, not in hand-edited native files.
   PostHog's Expo install (`expo-application`, `expo-device`, `expo-file-system`,
   `expo-localization`) is its documented path for Expo apps.
-- **SDK 53, not the current SDK 58**: the Android native module of Segment **2.20.x** does not
-  compile against React Native 0.81 or later, where `ActivityEventListener` and
-  `ReactContextBaseJavaModule` became Kotlin (`onActivityResult(activity: Activity?, …)` no
-  longer overrides, `currentActivity` is unresolved). Segment fixed this in 2.21. RN 0.79.6
-  (Expo SDK 53) is the newest Expo release on which the pinned 2.20.5 builds. Checked with a
-  real Gradle build on both SDK 58 (fails) and SDK 53 (passes).
-- `plugins/with-pods-deployment-target.js`: Xcode 27 rejects pod targets below iOS 15, and the
-  resource bundle of `@react-native-async-storage/async-storage` 2.1.2 declares 13.4. The plugin
-  raises pod deployment targets to the app's 15.1 in the generated Podfile (build settings only).
+- **Expo SDK 58 (React Native 0.88.1)**: Segment fixed its RN 0.81+ Android Kotlin build
+  issues (`ActivityEventListener`, `ReactContextBaseJavaModule`) in 2.21.2/2.21.3 and widened
+  `react-native-get-random-values` to `1.x || 2.x` in 2.24.0, so `@segment/analytics-react-native`
+  2.24.2 no longer needs to stay on Expo SDK 53 (RN 0.79.6). Expo SDK 58 (`58.1.0`, `latest`)
+  bundles `@react-native-async-storage/async-storage` 2.2.0 (matching Segment's `2.x` peer
+  dependency) and opts out of AGP 9 built-in Kotlin (`android.builtInKotlin=false`), matching
+  Segment and Sovran's Gradle files. `app/src/sdks.ts` passes `allowInsecureProxy: true` for
+  `http://` recorder URLs because Segment 2.24.1+ rejects cleartext HTTP proxies by default.
+- `plugins/with-pods-deployment-target.js`: Xcode 27 rejects pod targets below iOS 15, while
+  `@react-native-async-storage/async-storage` 2.2.0 declares 13.4, Segment 2.24.2 / Sovran
+  1.1.5 declare 11.0, and `react-native-get-random-values` 2.1.0 declares 9.0. The plugin
+  raises pod deployment targets to the app's 16.4 in the generated Podfile (build settings only).
 
 Every dependency is an exact version and `package-lock.json` is committed; `@posthog/core` is
 held at 1.69.2 with `overrides`.
@@ -116,16 +119,18 @@ replacement.
 
 Change the pin in `app/package.json` and `app/src/config.ts` (`SDK_VERSIONS`) and the `version`
 in `scenarios/scenarios.json`, `npm install`, then run the self-test (it checks the three agree)
-and record again. A Segment pin of 2.21 or later also allows moving the app to a current Expo
-SDK. Note that Segment 2.23.0 added a `RetryManager` (backoff, 4xx dropped by default, settings
-`httpConfig`), so its retry columns must be recorded again rather than carried over.
+and record again. Segment 2.23.0+ uses `RetryManager` (exponential backoff, 4xx dropped by
+default, settings `httpConfig`) and 2.24.0+ honors `Retry-After` on any retryable code, so its
+retry columns must be recorded again rather than carried over from 2.20.x.
 
 ## Verified here, and not
 
-Verified without a device: dependency install, `tsc` for app and tools, `expo install --check`,
-Metro bundles for Android and iOS, a native Android debug build (`assembleDebug`, JDK 17), a
-native iOS simulator build (`xcodebuild`, Xcode 27.2, with the Podfile plugin above), the
-self-test. Not verified until someone runs
-the checklist: that the app starts and both SDKs reach the recorder on a device (native
-modules under the New Architecture interop layer, the recorder address the app derives), the
-on-screen step runner across an app kill, and every SDK behaviour the scenarios measure.
+Verified without a device on Segment 2.24.2 / Expo SDK 58 (RN 0.88.1): dependency install,
+`tsc` for app and tools, `expo install --check`, Metro bundles for Android and iOS, a native
+Android debug build (`expo prebuild` + `./gradlew assembleDebug`, JDK 17.0.12, AGP 9.2.1 /
+Gradle 9.4.1, `compileSdk 37` / `targetSdk 36`), a native iOS simulator build (`pod install` +
+`xcodebuild -sdk iphonesimulator`, Xcode 27.2, with the Podfile plugin above), and the
+self-test. Not verified until someone runs the checklist on an emulator, simulator or device:
+that the app starts and both SDKs reach the recorder on a device (native modules under the New
+Architecture interop layer, `allowInsecureProxy` with the recorder address), the on-screen step
+runner across an app kill, and every SDK behaviour the scenarios measure.

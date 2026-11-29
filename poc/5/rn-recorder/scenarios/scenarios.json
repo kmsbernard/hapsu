@@ -4,7 +4,7 @@
   "sdks": {
     "segment": {
       "package": "@segment/analytics-react-native",
-      "version": "2.20.5",
+      "version": "2.24.2",
       "protocol": "segment",
       "results_name": "segment-analytics-react-native",
       "constructed_fixtures": "fixtures/segment/react-native/2.20.5",
@@ -340,10 +340,10 @@
       "id": "segment-401-long",
       "group": "retry-long",
       "fixtures": false,
-      "minutes": 75,
+      "minutes": 25,
       "sdks": ["segment"],
       "retry": { "status": 401, "probe_events": 3, "sdk": "segment" },
-      "title_ko": "Segment 401 장시간 관찰: 무한 재시도인지, 요청 빈도와 바이트",
+      "title_ko": "Segment 401 지속 관찰: 1회 폐기 유지 여부와 지속 트래픽 시 대기열 크기",
       "steps": [
         {
           "proxy": "fail",
@@ -355,8 +355,8 @@
           "phase": "idle-foreground"
         },
         {
-          "wait_s": 1800,
-          "ko": "30분 기다립니다. 앱을 전면에 두고 화면이 꺼지지 않게 합니다. 새 이벤트를 만들지 않습니다."
+          "wait_s": 600,
+          "ko": "10분 기다립니다. 앱을 전면에 두고 화면이 꺼지지 않게 합니다. 새 이벤트를 만들지 않습니다(2.24.x 기본 동작은 1회 폐기 후 재전송 없음)."
         },
         {
           "do": "traffic.start",
@@ -364,11 +364,14 @@
           "ko": "10초마다 Segment 이벤트 1개를 만드는 트래픽을 켭니다.",
           "phase": "traffic"
         },
-        { "wait_s": 900, "ko": "15분 기다립니다(대기열이 커지며 요청 크기가 늘어나는지 봅니다)." },
+        {
+          "wait_s": 300,
+          "ko": "5분 기다립니다(새 이벤트만 전송되고 폐기된 이전 배치가 대기열에 쌓이지 않는지 봅니다)."
+        },
         { "do": "traffic.stop", "ko": "트래픽을 끕니다." },
         {
           "manual": "background",
-          "ko": "앱을 백그라운드로 보내고 15분 뒤에 다시 엽니다(그동안 다른 앱을 써도 됩니다).",
+          "ko": "앱을 백그라운드로 보내고 5분 뒤에 다시 엽니다(그동안 다른 앱을 써도 됩니다).",
           "phase": "background"
         },
         {
@@ -376,17 +379,17 @@
           "ko": "앱을 완전히 종료하고 다시 엽니다.",
           "phase": "restart"
         },
-        { "wait_s": 300, "ko": "5분 기다립니다." },
+        { "wait_s": 120, "ko": "2분 기다립니다." },
         {
           "proxy": "recover",
           "ko": "프록시를 복구합니다(이후 Worker로 전달).",
           "phase": "recovered"
         },
         { "do": "seg.flush", "ko": "flush" },
-        { "wait_s": 120, "ko": "2분 기다립니다." }
+        { "wait_s": 90, "ko": "90초 기다립니다." }
       ],
-      "expect_ko": "상단 카운터의 Segment 실패 요청 수가 30초 안팎마다 1씩 계속 늘어납니다(소스 기준 기대). 복구 뒤 probe 이벤트가 한 번 200으로 들어갑니다.",
-      "records": "Every Segment upload attempt over about 70 minutes with its time, size and event count, split into phases (idle foreground, foreground with traffic, background, after restart, after recovery): attempts per hour, bytes per hour, whether the probe batch is still in the last attempt, and whether it is delivered once after recovery."
+      "expect_ko": "유휴 10분 동안 Segment 실패 수가 1에서 더 늘지 않고(2.24.x 소스 기준 401 1회 폐기), 트래픽 5분 동안은 매 flush마다 새 이벤트 3건 안팎만 보내고 대기열이 커지지 않으며, 복구 뒤에도 처음 probe 이벤트는 들어오지 않습니다.",
+      "records": "Every Segment upload attempt over about 25 minutes with its time, size and event count, split into phases (idle foreground, foreground with traffic, background, after restart, after recovery): confirms 2.24.x drops 401 batches on the first attempt without resends or queue growth, and records attempts/bytes per hour if any retries occur."
     }
   ],
   "templates": {
@@ -412,6 +415,6 @@
       { "wait_s": 90, "ko": "90초 기다립니다." }
     ]
   },
-  "retry_expect_ko": "실패 중에는 '보낸 요청' 목록에 해당 상태 코드가 보이고, 복구 뒤에는 200이 보입니다. 횟수와 간격은 SDK마다 다릅니다(그것이 측정 대상).",
+  "retry_expect_ko": "실패 중에는 '보낸 요청' 목록에 해당 상태 코드가 보입니다. 400·401·413은 두 SDK 모두 배치를 폐기해 복구 뒤 200이 안 나올 수 있고, 429·503·연결 끊김은 남은 배치가 복구 뒤 200으로 들어갑니다(횟수·간격·폐기 여부가 측정 대상).",
   "retry_records": "Every upload attempt of each SDK while the recorder answers the status, after the app restart, and after recovery: attempt count, intervals, total time, bytes, whether the probe events survive the restart, whether they are delivered after recovery and how often."
 }

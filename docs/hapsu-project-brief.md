@@ -131,7 +131,7 @@
 
 | 어댑터 | 대상 SDK (라이선스) | 엔드포인트 · 인증 · 부가 호출 | 비고 및 검증 항목 |
 |---|---|---|---|
-| **Segment** | **RN**: `@segment/analytics-react-native` (MIT, 2.20.x 고정)<br>**Python**: `segment-analytics-python` (MIT) | `POST /v1/b`(RN), `POST /v1/batch`(Python, `host` 지정, `gzip=True`). `writeKey`는 **Basic Auth와 본문 모두 허용**. `GET /v1/projects/:writeKey/settings`에 최소 설정 응답 | RN `proxy`의 `/b` 접미사는 `useSegmentEndpoints`에 의존(README 고정 + `defaultSettings` 권장). 설정 응답의 `integrations["Segment.io"]` 필수 검증. `identify` 이후 RN 반복 `context.traits`는 **기본 폐기**. Python 성공 판정 `200`, 숫자 `user_id` 문자열 변환. Expo Go 미지원 |
+| **Segment** | **RN**: `@segment/analytics-react-native` (MIT, 2.24.x 고정)<br>**Python**: `segment-analytics-python` (MIT) | `POST /v1/b`(RN), `POST /v1/batch`(Python, `host` 지정, `gzip=True`). `writeKey`는 **Basic Auth와 본문 모두 허용**. `GET /v1/projects/:writeKey/settings`에 최소 설정 응답 | RN `proxy`(`/b`)와 `cdnProxy`(`/projects/:writeKey/settings`)의 경로 접미사는 `useSegmentEndpoints: true`에 의존하며 기본은 `https://`만 허용(로컬 HTTP는 `allowInsecureProxy: true` 필요; README 고정 + `defaultSettings` 권장). 설정 응답의 `integrations["Segment.io"]` 필수 검증(`httpConfig` 생략 시 SDK 기본 재시도·4xx 폐기 정책 적용). `identify` 이후 RN 반복 `context.traits`는 **기본 폐기**. Python 성공 판정 `200`, 숫자 `user_id` 문자열 변환. Expo Go 미지원 |
 | **PostHog** | **RN**: `posthog-react-native` **4.x 최신 고정**<br>**Python**: `posthog` **7.x (V0 모드, 예: 7.91.4)** 고정 *(8.x는 Capture v1만 전송하므로 RN 5.0과 함께 후속 지원)* | **`POST /batch/` (주)** 및 `/capture/`, 본문 `api_key`, `gzip` 압축·쿼리 파라미터 지원. 부가 호출(`/flags`, `/decide`, 원격 설정, 설문)에 고정 응답. 세션 리플레이(`$snapshot`) 수신 즉시 폐기 | **Capture v1(RN 5.0 / Python 8.x)은 후속 추가.** legacy batch의 `distinct_id`는 최상위 우선, 없으면 `properties.distinct_id`(둘 다 있고 다르면 격리). `$identify`(`$anon_distinct_id → distinct_id`)에서만 `identity_edges` 전송. allowlist 기기·OS·앱 `$` 키는 `properties`에서 빼내 `context`의 Segment 경로로 정규화(복제 금지). 레거시 `offset` 및 `$ignore_sent_at` 처리. Expo Go 포함 RN 연동 간편(`host` 1개) |
 
 **공통 어댑터 규칙** [제안]
@@ -214,7 +214,7 @@
 
 **Segment ↔ PostHog 핵심 매핑표 (행 단위 계약)**
 
-| 표준 컬럼 | Segment (RN 2.20.x / Python) | PostHog (RN 4.x / Python 7.x V0) |
+| 표준 컬럼 | Segment (RN 2.24.x / Python) | PostHog (RN 4.x / Python 7.x V0) |
 |---|---|---|
 | `event_id` | `messageId` | `uuid` |
 | `event_kind` / `event_name` | `track` → `track` / 원본 `event`<br>`screen` → `screen` / `$screen`<br>`page` → `page` / `$pageview`<br>`identify` → `identify` / `$identify`<br>`group` → `group` / `$groupidentify`<br>`alias` → `alias` / `$create_alias` | 일반 이벤트 → `track` / 원본 `event` *(기타 `$` 제어 이벤트도 `track`/원본 유지)*<br>`$screen` → `screen` / `$screen`<br>`$pageview` → `page` / `$pageview`<br>`$identify` → `identify` / `$identify`<br>`$groupidentify` → `group` / `$groupidentify`<br>`$create_alias` → `alias` / `$create_alias` |
@@ -399,7 +399,7 @@
 | 2 | **Pipelines 2세트 적재·신선도·사전 검증 소크** | **24시간 이상** 50건/초 + 1,000건/초 버스트(`events_stream` + `identity_edges_stream`). 스키마 위반·gzip 압축 폭탄·5MB 초과·`send()` 실패 주입, **Worker 배포 중** 트래픽 유지 | 사전 검증 통과 후 응답한 이벤트 유실 0, 조회 반영 지연 p95 **< 150초**(Day 0 실측 ~120초 기준), 스키마 위반 드롭 0(Worker 사전 격리), 요청당 CPU ms 안정 |
 | 3 | **주간 TTL/GDPR 잡 검증 (`hapsu-cleanup`)** | Pipelines가 오늘 파티션에 커밋 중인 상태에서, ① 365일 초과 파티션 메타데이터 드롭(`events` + `identity_edges` TTL), ② **준비 구간 150초 이상(실제 파이프라인 스냅샷 변경 발생 보장, `snap_changed=True`) 상태에서 2단계 커밋 충돌 없이 성공 (Day 0 7번 보완)** + **365일 활동 유저 1명 삭제(PostHog 식별 후 `user_id IS NULL` 행 포함)** + **공용 기기(익명 ID 1개에 2명 연결) 케이스** + **커밋 실패 주입(고아 파일 자가 정리)**을 컴팩션 일시 OFF → 2단계 커밋 → ON으로 실행 | TTL < 30초, `snap_changed=True` 동시 커밋 성공, GDPR 1명 삭제 총 재작성 GB·소요 시간·피크 메모리 측정 완료, **며칠 뒤 재조회해도 PostHog 포함 대상 행 0·전체 정상 행 수 불변(부활·중복 없음)**, 공용 기기 타 유저 데이터 무손상, **스냅샷 만료(`1d`) 후 R2에서 옛 파일 객체 실제 소멸 확인**, 실패 시 고아 파일 0 |
 | 4 | **5분 프로비저닝 · 원격 MCP · 캐시/가드레일** | 기존 Paid 계정 + R2 Admin 토큰 입력 후 `hapsu cf init` → `teardown`. Claude Code/Cursor(Bearer) 및 OAuth 요구 MCP 클라이언트 연결, **`__ingest_ts` 필수 검사**·`user_id` 경고·`EXPLAIN` 바이트 사전 차단·`result.metrics` 실측 반환 및 **커스텀 도메인** 기준 Workers Cache API 메타데이터 캐시 검증 | 토큰 입력 후 초기 배포 **< 5분**(사전 단계 수 별도 기록), OAuth/Access 인증 및 정적·`EXPLAIN` 가드레일 정상 동작, 커스텀 도메인 캐시 히트 `<50ms` |
-| 5 | **실제 SDK 계약·비용 실측 & 유출 키 남용 방어** | 실기기/에뮬레이터 녹화 RN SDK(`@segment/analytics-react-native` 2.20.x, `posthog-react-native` 4.x) + 실제 Python SDK(`segment-analytics-python`, `posthog` 7.x V0) 트래픽으로 ① **`401`/`400`/`413`/`429`/`503`별 SDK 재시도 동작**, ② **PostHog RN `$is_identified`·`$screen_name` 지속·재식별 `$anon_distinct_id`·Python `sent_at` 키 이름 확인**, ③ **승격 컬럼 7종 SDK별 적격 행 채움률**, ④ **Python 서버 이벤트 Geo 미적용**, ⑤ 이벤트당 비압축 바이트·배치 크기·부가 호출·1주일 청구 대조 + 유출 키 남용(DO 바이트 할당량·Rate Limiting) 공격 시뮬레이션 | 6.8절 비용표 실측 확정, 오류 응답 정책·운영 스트림 스키마 동결, 키별 바이트 할당량 DO(`429` `quota_exceeded`)가 과금 폭주를 설정된 일일·시간당 예산(기본 100GB/일·12GB/시간, 최악 약 `$6/일`) 이내로 억제 |
+| 5 | **실제 SDK 계약·비용 실측 & 유출 키 남용 방어** | 실기기/에뮬레이터 녹화 RN SDK(`@segment/analytics-react-native` 2.24.x, `posthog-react-native` 4.x) + 실제 Python SDK(`segment-analytics-python`, `posthog` 7.x V0) 트래픽으로 ① **`401`/`400`/`413`/`429`/`503`별 SDK 재시도 동작**, ② **PostHog RN `$is_identified`·`$screen_name` 지속·재식별 `$anon_distinct_id`·Python `sent_at` 키 이름 확인**, ③ **승격 컬럼 7종 SDK별 적격 행 채움률**, ④ **Python 서버 이벤트 Geo 미적용**, ⑤ 이벤트당 비압축 바이트·배치 크기·부가 호출·1주일 청구 대조 + 유출 키 남용(DO 바이트 할당량·Rate Limiting) 공격 시뮬레이션 | 6.8절 비용표 실측 확정, 오류 응답 정책·운영 스트림 스키마 동결, 키별 바이트 할당량 DO(`429` `quota_exceeded`)가 과금 폭주를 설정된 일일·시간당 예산(기본 100GB/일·12GB/시간, 최악 약 `$6/일`) 이내로 억제 |
 
 - **결정 규칙**:
   - **Day 0(1~9) 통과 (`GO_POC1`, 완료)** → CoW 2단계 커밋 기반 Lean Basin으로 PoC 1~3 착수.
@@ -439,7 +439,7 @@
 2. **PoC 1~3 실행 (다음 게이트)**: Basin SQL 단독 성능·비용·중복 1% 매출/퍼널 정확성(PoC 1), Pipelines 2세트 24시간 소크(PoC 2), 주간 TTL/GDPR **준비 구간 >150초(`snap_changed=True`) 동시 커밋** + 365일 활동 유저(PostHog 포함)·공용 기기·며칠 뒤 재검증·`1d` 스냅샷 만료 후 R2 객체 소멸(PoC 3)을 검증합니다.
 3. **PoC 4~5 실행**: 5분 프로비저닝·원격 MCP OAuth/Access·`__ingest_ts` 정적/EXPLAIN 가드레일·커스텀 도메인 캐시(PoC 4), 실기기/에뮬레이터 녹화 RN + Python SDK 오류 코드별 재시도·승격 컬럼 채움률·비용 실측·DO 바이트 할당량 및 Rate Limiting 남용 방어(PoC 5)를 검증합니다.
 4. **고정 승격 컬럼 & 운영 스트림 동결**: PoC 5 실트래픽 채움률 확인 후 `events`(사용자 27컬럼 + 시스템 `__ingest_ts`)·`identity_edges`(9컬럼) 운영 스트림 스키마를 동결합니다.
-5. **계약 테스트용 SDK 버전 고정**: Segment(`@segment/analytics-react-native` 2.20.x, `segment-analytics-python`) 및 PostHog(`posthog-react-native` 4.x, **`posthog` Python 7.x V0 모드**) 타겟 버전 고정, RN 실기기/에뮬레이터 녹화 및 오류 코드별 재시도 동작 확인.
+5. **계약 테스트용 SDK 버전 고정**: Segment(`@segment/analytics-react-native` 2.24.x, `segment-analytics-python`) 및 PostHog(`posthog-react-native` 4.x, **`posthog` Python 7.x V0 모드**) 타겟 버전 고정, RN 실기기/에뮬레이터 녹화 및 오류 코드별 재시도 동작 확인.
 6. **OAuth MCP v0 포함 여부**: Claude Code/Cursor(Bearer) 외에 웹 커넥터 계열(OAuth 필수)을 v0부터 기본 포함할지 결정.
 7. **Pipelines GraphQL 드롭 지표 확인**: `Analytics Read` 권한 토큰으로 Pipelines 드롭 지표 GraphQL 데이터셋명 확인(미지원 시 Worker 사전 검증 격리 카운터로 대체).
 

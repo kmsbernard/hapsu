@@ -17,8 +17,10 @@ export function createSdks(base: string): Sdks {
     writeKey: SEGMENT_WRITE_KEY,
     // brief 6.2: `proxy` + `useSegmentEndpoints` → POST <base>/v1/b; `cdnProxy` → GET
     // <base>/v1/projects/<key>/settings; `defaultSettings` covers a failed settings call.
+    // 2.24.1+ rejects http:// proxies by default; allow it for the local HTTP recorder.
     proxy: `${base}/v1`,
     cdnProxy: `${base}/v1`,
+    allowInsecureProxy: base.startsWith("http://"),
     useSegmentEndpoints: true,
     defaultSettings: { integrations: { "Segment.io": {} } },
     // Off by default; on here so background / foreground produce events to record.
