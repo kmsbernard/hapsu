@@ -88,8 +88,9 @@ export async function resolveAccount(
   const given = flag?.trim() || envValue(env, ACCOUNT_ENV);
   if (given) return given;
   const result = await fetchWithRetry(
-    () =>
+    (signal) =>
       fetchImpl(`${CF_API}/accounts?per_page=50`, {
+        signal,
         headers: { authorization: `Bearer ${token}` },
       }),
     { idempotent: true, secrets: [token], ...retry },
@@ -146,7 +147,7 @@ async function verifyToken(
     `${CF_API}/user/tokens/verify`,
   ]) {
     const result = await fetchWithRetry(
-      () => fetchImpl(url, { headers: { authorization: `Bearer ${token}` } }),
+      (signal) => fetchImpl(url, { signal, headers: { authorization: `Bearer ${token}` } }),
       { idempotent: true, secrets: [token, accountId], ...retry },
     ).catch(() => null);
     const res = result?.response ?? null;

@@ -61,7 +61,7 @@ class Stack:
     account_id: str
 
     def __post_init__(self) -> None:
-        if not PREFIX_RE.match(self.prefix):
+        if not PREFIX_RE.fullmatch(self.prefix):
             raise SystemExit(f"refusing prefix {self.prefix!r}: expected hapsu-<task>-<6 chars>")
 
     @property
@@ -142,7 +142,7 @@ class Cloudflare:
 
     def wrangler(self, args: list[str], timeout: int = 180) -> tuple[int, str]:
         if not WRANGLER.exists():
-            raise SystemExit(f"{WRANGLER} not found: run `pnpm install` at the repo root")
+            raise ProvisionError("wrangler missing: run pnpm install", [])
         env = os.environ.copy()
         env.update(
             {
@@ -153,29 +153,63 @@ class Cloudflare:
                 "CLOUDFLARE_API_TOKEN": self.token,
             }
         )
-        proc = subprocess.run(
-            [str(WRANGLER), *args],
-            cwd=str(REPO_ROOT),
-            env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-        return proc.returncode, self.redact((proc.stdout + "\n" + proc.stderr).strip())
+        sensitive = [self.token]
+        for i, arg in enumerate(args):
+            if "token" in arg.lower() or "secret" in arg.lower():
+                if "=" in arg:
+                    sensitive.append(arg.split("=", 1)[1])
+                elif i + 1 < len(args):
+                    sensitive.append(args[i + 1])
+
+        def scrub(value: str | bytes | None) -> str:
+            text = value.decode(errors="replace") if isinstance(value, bytes) else (value or "")
+            for secret in sensitive:
+                if secret:
+                    text = text.replace(secret, "<token>")
+            return text
+
+        try:
+            proc = subprocess.run(
+                [str(WRANGLER), *args], cwd=str(REPO_ROOT), env=env,
+                stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                timeout=timeout, check=False,
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            detail = scrub(str(exc))
+            output = scrub(getattr(exc, "stdout", None)) + "\n" + scrub(getattr(exc, "stderr", None))
+            raise ProvisionError(f"wrangler {type(exc).__name__}: {detail}", [{"out": output[-300:]}]) from None
+        return proc.returncode, scrub((proc.stdout + "\n" + proc.stderr).strip())
 
     def list_pipeline_resources(self, kind: str) -> list[dict[str, Any]]:
         resp = self.http.get(f"{self.api}/pipelines/v1/{kind}", headers=self.headers)
-        return (resp.json().get("result") or []) if resp.status_code == 200 else []
+        if resp.status_code != 200 or resp.json().get("success") is False:
+            raise ProvisionError(f"list {kind}: HTTP {resp.status_code}", [])
+        result = resp.json().get("result")
+        if not isinstance(result, list):
+            raise ProvisionError(f"list {kind}: malformed response", [])
+        return result
 
     def list_buckets(self) -> list[str]:
-        resp = self.http.get(f"{self.api}/r2/buckets", headers=self.headers)
-        if resp.status_code != 200:
-            return []
-        result = resp.json().get("result") or {}
-        buckets = result.get("buckets", []) if isinstance(result, dict) else result
-        return [b["name"] for b in buckets if b.get("name")]
+        found: list[str] = []
+        cursor = None
+        seen: set[str] = set()
+        while True:
+            params = {"per_page": 1000, **({"cursor": cursor} if cursor else {})}
+            resp = self.http.get(f"{self.api}/r2/buckets", headers=self.headers, params=params)
+            if resp.status_code != 200 or resp.json().get("success") is False:
+                raise ProvisionError(f"list buckets: HTTP {resp.status_code}", [])
+            payload = resp.json()
+            result = payload.get("result")
+            buckets = result.get("buckets") if isinstance(result, dict) else result
+            if not isinstance(buckets, list):
+                raise ProvisionError("list buckets: malformed response", [])
+            found.extend(b["name"] for b in buckets if b.get("name"))
+            cursor = (payload.get("result_info") or {}).get("cursor")
+            if not cursor:
+                return found
+            if cursor in seen:
+                raise ProvisionError("list buckets: repeated cursor", [])
+            seen.add(cursor)
 
 
 def preflight(cf: Cloudflare) -> dict[str, Any]:
@@ -280,6 +314,7 @@ def _delete_pipeline_resource(cf: Cloudflare, kind: str, name: str) -> dict[str,
 
 
 def _empty_bucket(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
+    _validate_bucket(stack)
     from pyiceberg.catalog.rest import RestCatalog
 
     dropped: list[str] = []
@@ -293,25 +328,37 @@ def _empty_bucket(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
         warnings.append(cf.redact(str(exc))[:200])
 
     deleted = 0
-    cursor: str | None = None
+    s3 = _s3_client(cf)
+    # Restart at the first page after each delete; bucket and keys are separate S3 fields.
     while True:
-        params: dict[str, Any] = {"per_page": 1000}
-        if cursor:
-            params["cursor"] = cursor
-        resp = cf.http.get(f"{cf.api}/r2/buckets/{stack.bucket}/objects", headers=cf.headers, params=params)
-        if resp.status_code != 200:
-            warnings.append(f"object list HTTP {resp.status_code}")
+        objects = s3.list_objects_v2(Bucket=stack.bucket, MaxKeys=1000).get("Contents", [])
+        if not objects:
             break
-        payload = resp.json()
-        objects = payload.get("result") or []
-        for obj in objects:
-            key = obj.get("key")
-            if key and cf.http.delete(f"{cf.api}/r2/buckets/{stack.bucket}/objects/{key}", headers=cf.headers).status_code < 300:
-                deleted += 1
-        cursor = (payload.get("result_info") or {}).get("cursor")
-        if not objects or not cursor:
-            break
+        result = s3.delete_objects(Bucket=stack.bucket, Delete={"Objects": [{"Key": obj["Key"]} for obj in objects], "Quiet": True})
+        if result.get("Errors"):
+            raise ProvisionError("S3 DeleteObjects returned per-object errors", [])
+        deleted += len(objects)
     return {"dropped_tables": dropped, "deleted_objects": deleted, "warnings": warnings}
+
+
+def _validate_bucket(stack: Stack) -> None:
+    if not PREFIX_RE.fullmatch(stack.bucket):
+        raise ProvisionError("refusing bucket outside hapsu-<task>-<6 chars>", [])
+
+
+def _s3_client(cf: Cloudflare) -> Any:
+    import boto3
+
+    verify = cf.http.get("https://api.cloudflare.com/client/v4/user/tokens/verify", headers=cf.headers)
+    if verify.status_code != 200:
+        verify = cf.http.get(f"{cf.api}/tokens/verify", headers=cf.headers)
+    if verify.status_code != 200:
+        raise ProvisionError(f"S3 credential verification: HTTP {verify.status_code}", [])
+    return boto3.client(
+        "s3", endpoint_url=f"https://{cf.account_id}.r2.cloudflarestorage.com",
+        aws_access_key_id=verify.json()["result"]["id"],
+        aws_secret_access_key=hashlib.sha256(cf.token.encode()).hexdigest(), region_name="auto",
+    )
 
 
 def _abort_multipart_uploads(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
@@ -321,19 +368,9 @@ def _abort_multipart_uploads(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
     Only the S3 API can list them. R2 derives S3 credentials from an API token: the access
     key is the token ID and the secret is the SHA-256 of the token value.
     """
-    import boto3
-
+    _validate_bucket(stack)
     try:
-        verify = cf.http.get("https://api.cloudflare.com/client/v4/user/tokens/verify", headers=cf.headers)
-        if verify.status_code != 200:
-            verify = cf.http.get(f"{cf.api}/tokens/verify", headers=cf.headers)
-        s3 = boto3.client(
-            "s3",
-            endpoint_url=f"https://{cf.account_id}.r2.cloudflarestorage.com",
-            aws_access_key_id=verify.json()["result"]["id"],
-            aws_secret_access_key=hashlib.sha256(cf.token.encode()).hexdigest(),
-            region_name="auto",
-        )
+        s3 = _s3_client(cf)
         aborted = 0
         while uploads := s3.list_multipart_uploads(Bucket=stack.bucket).get("Uploads", []):
             for upload in uploads:
@@ -345,36 +382,51 @@ def _abort_multipart_uploads(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
 
 
 def down(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
+    _validate_bucket(stack)
     log: dict[str, Any] = {}
+    errors: list[str] = []
+
+    def attempt(label: str, action: Any) -> Any:
+        try:
+            return action()
+        except Exception as exc:
+            errors.append(f"{label}: {cf.redact(str(exc))[:200]}")
+            return None
     # Pipelines first so nothing writes while sinks, streams, and the bucket go away.
     for kind, name_of in (("pipelines", stack.pipeline), ("sinks", stack.sink), ("streams", stack.stream)):
         for table in TABLES:
-            log[name_of(table)] = _delete_pipeline_resource(cf, kind, name_of(table))
+            log[name_of(table)] = attempt(name_of(table), lambda: _delete_pipeline_resource(cf, kind, name_of(table)))
 
-    if stack.bucket in cf.list_buckets():
-        log["bucket_empty"] = _empty_bucket(cf, stack)
-        rc, out = cf.wrangler(["basin", "catalog", "disable", stack.bucket])
-        log["catalog_disable"] = {"rc": rc, "out": out[-200:]}
-        log["multipart_abort"] = _abort_multipart_uploads(cf, stack)
-        rc, out = cf.wrangler(["r2", "bucket", "delete", stack.bucket])
-        log["bucket_delete"] = {"rc": rc, "out": out[-200:]}
-    else:
+    buckets = attempt("list buckets", cf.list_buckets)
+    if buckets is not None and stack.bucket in buckets:
+        log["bucket_empty"] = attempt("empty bucket", lambda: _empty_bucket(cf, stack))
+        log["catalog_disable"] = attempt("disable catalog", lambda: cf.wrangler(["basin", "catalog", "disable", stack.bucket]))
+        log["multipart_abort"] = attempt("abort multipart", lambda: _abort_multipart_uploads(cf, stack))
+        log["bucket_delete"] = attempt("delete bucket", lambda: cf.wrangler(["r2", "bucket", "delete", stack.bucket]))
+    elif buckets is not None:
         log["bucket_delete"] = {"rc": 0, "out": "absent"}
 
     left = leftovers(cf, stack.prefix)
     clean = not any(left.values())
     if clean:
         (STATE_DIR / f"{stack.prefix}.json").unlink(missing_ok=True)
-    return {"ok": clean, "prefix": stack.prefix, "leftovers": left, "log": log}
+    return {"ok": clean, "prefix": stack.prefix, "leftovers": left, "verificationErrors": left["verificationErrors"], "warnings": errors, "log": log}
 
 
 def leftovers(cf: Cloudflare, prefix: str = "hapsu-") -> dict[str, list[str]]:
     ident = prefix.replace("-", "_")
-    found = {"buckets": [b for b in cf.list_buckets() if b.startswith(prefix)]}
+    found: dict[str, list[str]] = {"verificationErrors": []}
+    try:
+        found["buckets"] = [b for b in cf.list_buckets() if b.startswith(prefix)]
+    except Exception as exc:
+        found["verificationErrors"].append(f"buckets: {cf.redact(str(exc))[:200]}")
     for kind in ("pipelines", "sinks", "streams"):
-        found[kind] = [
-            item["name"] for item in cf.list_pipeline_resources(kind) if str(item.get("name", "")).startswith(ident)
-        ]
+        try:
+            found[kind] = [
+                item["name"] for item in cf.list_pipeline_resources(kind) if str(item.get("name", "")).startswith(ident)
+            ]
+        except Exception as exc:
+            found["verificationErrors"].append(f"{kind}: {cf.redact(str(exc))[:200]}")
     return found
 
 
@@ -413,7 +465,8 @@ def main() -> int:
         print(json.dumps(result, indent=2))
         return 0 if result["ok"] else 2
     if args.command == "list":
-        return emit({"leftovers": leftovers(cf)})
+        left = leftovers(cf)
+        return emit({"ok": not left["verificationErrors"], "leftovers": left})
     if args.command == "down":
         return emit(down(cf, Stack(args.prefix, cf.account_id)))
 
@@ -424,10 +477,16 @@ def main() -> int:
     stack = Stack(new_prefix(args.task), cf.account_id)
     try:
         created = up(cf, stack, args.http_ingest)
-    except ProvisionError as err:
+    except BaseException as err:
         # A half-built stack is useless and costs money: remove what was created.
-        cleanup = down(cf, stack)
-        emit({"ok": False, "failed_step": err.failed_step, "steps": err.steps, "teardown": cleanup})
+        try:
+            cleanup = down(cf, stack)
+        except BaseException:
+            cleanup = {"ok": False, "prefix": stack.prefix, "verificationErrors": ["rollback failed; retry down"]}
+        # Unexpected exceptions can contain arbitrary argv/credentials; expose only their type.
+        failed_step = cf.redact(err.failed_step) if isinstance(err, ProvisionError) else type(err).__name__
+        steps = err.steps if isinstance(err, ProvisionError) else []
+        emit({"ok": False, "failed_step": failed_step, "steps": steps, "teardown": cleanup})
         return 1
 
     if args.command == "up":
@@ -453,6 +512,8 @@ def main() -> int:
     rc = 1
     try:
         rc = subprocess.run(cmd, env=env, check=False).returncode
+    except BaseException as exc:
+        print(f"[provision] command failed: {type(exc).__name__}", file=sys.stderr)
     finally:
         if args.keep:
             print(f"[provision] --keep: stack {stack.prefix} left in place", file=sys.stderr)

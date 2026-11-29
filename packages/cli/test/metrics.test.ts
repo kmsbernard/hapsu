@@ -55,6 +55,68 @@ const DOCS_USER_ERRORS_EXAMPLE = [
 ];
 
 describe("Basin Pipelines GraphQL drop metrics", () => {
+  it("aggregates 30 days by error type without a date dimension", async () => {
+    const metrics = await fetchPipelineDrops({
+      accountId: CF_ACCOUNT,
+      token: ANALYTICS_TOKEN,
+      pipelines: { events: PIPELINES.events },
+      now: NOW,
+      hours: 720,
+      fetchImpl: async (_input, init) => {
+        const body = JSON.parse(String(init?.body));
+        expect(body.query).not.toMatch(/\bdate\b/);
+        return Response.json({
+          data: {
+            viewer: {
+              accounts: [
+                {
+                  pipelinesOperatorAdaptiveGroups: [{ sum: { recordsIn: 120, decodeErrors: 120 } }],
+                  pipelinesUserErrorsAdaptiveGroups: ["missing", "type", "parse", "null"].map(
+                    (errorType) => ({
+                      count: 30,
+                      dimensions: { errorFamily: "decode", errorType },
+                    }),
+                  ),
+                },
+              ],
+            },
+          },
+        });
+      },
+    });
+    expect(metrics?.pipelines.events).toMatchObject({ dropped: 120, truncated: false });
+  });
+
+  it("flags a breakdown that reaches its limit", async () => {
+    const metrics = await fetchPipelineDrops({
+      accountId: CF_ACCOUNT,
+      token: ANALYTICS_TOKEN,
+      pipelines: { events: PIPELINES.events },
+      now: NOW,
+      fetchImpl: async () =>
+        Response.json({
+          data: {
+            viewer: {
+              accounts: [
+                {
+                  pipelinesOperatorAdaptiveGroups: [],
+                  pipelinesUserErrorsAdaptiveGroups: Array.from({ length: 100 }, (_, i) => ({
+                    count: 1,
+                    dimensions: { errorType: `error-${i}` },
+                  })),
+                },
+              ],
+            },
+          },
+        }),
+    });
+    expect(metrics?.pipelines.events?.truncated).toBe(true);
+    expect(pipelineDropsJson(metrics)).toMatchObject({
+      pipelines: { events: { truncated: true } },
+    });
+    if (!metrics) throw new Error("missing metrics");
+    expect(formatPipelineDrops(metrics)).toContain("lower bounds");
+  });
   it("parses the documented GraphQL response shape for both pipelines and formats output", async () => {
     const requests: { url: string; auth: string | null; body: Record<string, unknown> }[] = [];
     const fetchImpl: typeof fetch = async (input, init) => {
@@ -126,6 +188,7 @@ describe("Basin Pipelines GraphQL drop metrics", () => {
         events: {
           pipelineId: "pipe-events-id",
           available: true,
+          truncated: false,
           dropped: 1478,
           decodeErrors: 1478,
           recordsIn: 5000,
@@ -139,6 +202,7 @@ describe("Basin Pipelines GraphQL drop metrics", () => {
         identity_edges: {
           pipelineId: "pipe-edges-id",
           available: true,
+          truncated: false,
           dropped: 0,
           decodeErrors: 0,
           recordsIn: 12,
@@ -229,6 +293,12 @@ describe("Basin Pipelines GraphQL drop metrics", () => {
 
     if (!metrics) throw new Error("expected metrics");
     expect(metrics.available).toBe(false);
+    expect(pipelineDropsJson(metrics)).toMatchObject({
+      pipelines: {
+        events: { available: false, dropped: null, decode_errors: null, records_in: null },
+        identity_edges: { available: false, dropped: null, decode_errors: null, records_in: null },
+      },
+    });
     expect(metrics.reason).toContain("Account > Account Analytics > Read");
     expect(formatPipelineDrops(metrics)).toContain("unavailable");
     expect(formatPipelineDrops(metrics)).toContain("HAPSU_ANALYTICS_TOKEN");

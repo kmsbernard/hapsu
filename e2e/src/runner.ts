@@ -16,16 +16,19 @@
 
 import { randomBytes } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import {
   buildIngestFixture,
   type CliRunner,
   callMcpTool,
+  createNodeCliRunner,
   E2E_INSTANCE_RE,
   extractInitInstanceName,
+  fetchWithDeadline,
   findWorkflowStepOutput,
   type IngestFixture,
   listInstanceResources,
+  listRegistryImages,
   parseWorkflowOutput,
   triggerWorkflow,
   waitWorkflowInstance,
@@ -61,6 +64,7 @@ export interface StateStore {
 
 export interface E2eDeps {
   readonly cli: CliRunner;
+  readonly wrangler?: CliRunner;
   readonly fetch: typeof fetch;
   readonly now: () => Date;
   readonly sleep: (ms: number) => Promise<void>;
@@ -254,7 +258,7 @@ export async function runE2e(config: E2eConfig, deps: E2eDeps): Promise<E2eRepor
                 say(`captured disposable instance name: ${found}`);
                 persistState({
                   instance: found,
-                  project: config.project,
+                  run_id: runId,
                   created_at: deps.now().toISOString(),
                 });
               }
@@ -269,7 +273,7 @@ export async function runE2e(config: E2eConfig, deps: E2eDeps): Promise<E2eRepor
         instanceName = parsedInstance;
         persistState({
           instance: parsedInstance,
-          project: config.project,
+          run_id: runId,
           created_at: deps.now().toISOString(),
         });
       }
@@ -314,10 +318,8 @@ export async function runE2e(config: E2eConfig, deps: E2eDeps): Promise<E2eRepor
         };
         persistState({
           instance: info.instance,
-          project: info.project,
+          run_id: runId,
           created_at: deps.now().toISOString(),
-          urls: { ingest: info.ingestUrl, mcp: info.mcpUrl },
-          credentials: { write_key: info.writeKey, mcp_token: info.mcpToken },
         });
       } else if (res.stderr.trim()) {
         const tail = res.stderr.trim().split("\n").slice(-6).join(" | ");
@@ -354,14 +356,18 @@ export async function runE2e(config: E2eConfig, deps: E2eDeps): Promise<E2eRepor
         "Send Segment and PostHog events",
         async (checks) => {
           const segAuth = `Basic ${Buffer.from(`${active.writeKey}:`).toString("base64")}`;
-          const segRes = await deps.fetch(`${active.ingestUrl.replace(/\/$/, "")}/v1/batch`, {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              authorization: segAuth,
+          const segRes = await fetchWithDeadline(
+            deps.fetch,
+            `${active.ingestUrl.replace(/\/$/, "")}/v1/batch`,
+            {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                authorization: segAuth,
+              },
+              body: JSON.stringify(fixture.segmentBatch),
             },
-            body: JSON.stringify(fixture.segmentBatch),
-          });
+          );
           const segBody = (await segRes.json().catch(() => null)) as { success?: unknown } | null;
           checks.push({
             name: "segment_batch_accepted",
@@ -369,11 +375,15 @@ export async function runE2e(config: E2eConfig, deps: E2eDeps): Promise<E2eRepor
             detail: `HTTP ${segRes.status}`,
           });
 
-          const phRes = await deps.fetch(`${active.ingestUrl.replace(/\/$/, "")}/batch/`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ ...fixture.posthogBatch, api_key: active.writeKey }),
-          });
+          const phRes = await fetchWithDeadline(
+            deps.fetch,
+            `${active.ingestUrl.replace(/\/$/, "")}/batch/`,
+            {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ ...fixture.posthogBatch, api_key: active.writeKey }),
+            },
+          );
           const phBody = (await phRes.json().catch(() => null)) as { status?: unknown } | null;
           checks.push({
             name: "posthog_batch_accepted",
@@ -943,6 +953,7 @@ export async function runE2e(config: E2eConfig, deps: E2eDeps): Promise<E2eRepor
         const cliClean =
           res.code === 0 &&
           parsed?.ok === true &&
+          (!Array.isArray(parsed?.verificationErrors) || parsed.verificationErrors.length === 0) &&
           reportedLeftovers !== null &&
           reportedLeftovers.length === 0;
 
@@ -964,8 +975,14 @@ export async function runE2e(config: E2eConfig, deps: E2eDeps): Promise<E2eRepor
               deps.sleep,
               redactor,
             );
+            const images = await listRegistryImages(
+              deps.wrangler ??
+                createNodeCliRunner(join(config.repoRoot, "node_modules/wrangler/bin/wrangler.js")),
+              targetInstance,
+              { cwd: config.repoRoot, env: cliEnv, timeoutMs: 120_000 },
+            );
             postListingVerified = true;
-            finalLeftovers = listed.map((item) => redactor.scrubText(item));
+            finalLeftovers = [...listed, ...images].map((item) => redactor.scrubText(item));
             verifiedClean = finalLeftovers.length === 0;
           } catch (err) {
             postListingError = redactor.scrubText(err instanceof Error ? err.message : String(err));
@@ -1003,7 +1020,8 @@ export async function runE2e(config: E2eConfig, deps: E2eDeps): Promise<E2eRepor
             ok: false,
             detail: `exit=${res.code}, ok=${String(parsed?.ok ?? false)}${stderrTail ? ` (${stderrTail})` : ""}`,
           });
-          const leftoversKnown = reportedLeftovers !== null || postListingVerified;
+          const leftoversKnown =
+            postListingVerified || (reportedLeftovers !== null && reportedLeftovers.length > 0);
           checks.push({
             name: "no_leftover_resources",
             ok: leftoversKnown && finalLeftovers.length === 0,
@@ -1017,10 +1035,10 @@ export async function runE2e(config: E2eConfig, deps: E2eDeps): Promise<E2eRepor
           if (verifiedClean) {
             deps.stateStore.remove(config.statePath);
           } else {
-            // Strip credentials but keep the instance name so a CI fallback step can retry teardown.
+            // Keep the instance name so a CI fallback step can retry teardown.
             persistState({
               instance: targetInstance,
-              project: config.project,
+              run_id: runId,
               created_at: startedAt.toISOString(),
             });
           }
@@ -1033,6 +1051,14 @@ export async function runE2e(config: E2eConfig, deps: E2eDeps): Promise<E2eRepor
           deleted_count: Array.isArray(parsed?.deleted) ? parsed.deleted.length : undefined,
           leftovers_count: finalLeftovers.length,
           post_listing_verified: postListingVerified || undefined,
+          verificationErrors: postListingVerified
+            ? []
+            : [
+                ...(Array.isArray(parsed?.verificationErrors)
+                  ? parsed.verificationErrors.map((error) => redactor.scrubText(String(error)))
+                  : []),
+                ...(postListingError ? [postListingError] : []),
+              ],
           teardown_total_seconds:
             typeof parsed?.total_seconds === "number" ? parsed.total_seconds : undefined,
         };

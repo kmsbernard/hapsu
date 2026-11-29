@@ -475,9 +475,10 @@ export function isRetryableHttpStatus(status: number, idempotent: boolean): bool
 /**
  * Executes `doFetch` with retries on transient network errors, HTTP 429 (honouring `Retry-After`),
  * and transient 5xx responses (for idempotent requests). Respects `maxAttempts` and `maxElapsedMs`.
+ * The callback must forward its signal to fetch; that signal also bounds response body reads.
  */
 export async function fetchWithRetry(
-  doFetch: () => Promise<Response>,
+  doFetch: (signal: AbortSignal) => Promise<Response>,
   options: RetryOptions,
 ): Promise<FetchRetryResponse> {
   const maxAttempts = Math.max(1, options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS);
@@ -492,10 +493,17 @@ export async function fetchWithRetry(
 
   for (let attempt = 1; ; attempt++) {
     let res: Response;
+    const deadlineSignal = AbortSignal.timeout(
+      Math.max(0, Math.ceil(maxElapsedMs - (now() - startedAt))),
+    );
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, deadlineSignal])
+      : deadlineSignal;
     try {
-      res = await doFetch();
+      signal.throwIfAborted();
+      res = await doFetch(signal);
     } catch (err) {
-      const kind = options.signal?.aborted ? "fatal" : classifyFetchError(err);
+      const kind = signal.aborted ? "fatal" : classifyFetchError(err);
       const canRetry =
         kind === "pre_connect" || (kind === "ambiguous" && options.idempotent === true);
       if (canRetry && attempt < maxAttempts) {

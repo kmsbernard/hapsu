@@ -184,7 +184,7 @@ export async function r2CredentialsFromToken(
     let res: Response;
     try {
       const result = await fetchWithRetry(
-        () => fetchImpl(url, { headers: { authorization: `Bearer ${token}` } }),
+        (signal) => fetchImpl(url, { signal, headers: { authorization: `Bearer ${token}` } }),
         { idempotent: true, secrets: [token, accountId], ...retry },
       );
       res = result.response;

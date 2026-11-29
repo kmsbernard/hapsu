@@ -386,15 +386,18 @@ describe("queue-delete-user --cancel", () => {
     expect(puts(r2)[0]?.headers["if-match"]).toBe(before);
   });
 
-  it("refuses a request a batch has claimed, even while it is still in the queue", async () => {
-    const r2 = new FakeR2();
-    r2.set(QUEUE, renderQueue(existing));
-    r2.set(INDEX, index([{ batch_id: "B1", status: "open", request_ids: ["req-by-hand"] }], "B1"));
-    const res = await runQueue(r2, ["--cancel", "req-by-hand"]);
-    expect(res.code).toBe(1);
-    expect(res.stderr).toContain("already claimed by batch B1");
-    expect(puts(r2)).toHaveLength(0);
-  });
+  it.each(["open", "claiming"])(
+    "refuses a request in a %s batch, even while it is still queued",
+    async (status) => {
+      const r2 = new FakeR2();
+      r2.set(QUEUE, renderQueue(existing));
+      r2.set(INDEX, index([{ batch_id: "B1", status, request_ids: ["req-by-hand"] }], "B1"));
+      const res = await runQueue(r2, ["--cancel", "req-by-hand"]);
+      expect(res.code).toBe(1);
+      expect(res.stderr).toContain("already claimed by batch B1");
+      expect(puts(r2)).toHaveLength(0);
+    },
+  );
 
   it("refuses a request a finished batch processed (gone from the queue)", async () => {
     const r2 = new FakeR2();
@@ -429,18 +432,18 @@ describe("queue-delete-user --cancel", () => {
     ]);
   });
 
-  it("reports a claim that raced the cancel", async () => {
+  it.each(["open", "claiming"])("reports a %s claim that raced the cancel", async (status) => {
     const r2 = new FakeR2();
     r2.set(QUEUE, renderQueue(existing));
     r2.beforePut = async () => {
-      r2.set(
-        INDEX,
-        index([{ batch_id: "B2", status: "open", request_ids: ["req-by-hand"] }], "B2"),
-      );
+      r2.set(INDEX, index([{ batch_id: "B2", status, request_ids: ["req-by-hand"] }], "B2"));
     };
-    const res = await runQueue(r2, ["--cancel", "req-by-hand"]);
+    const res = await runQueue(r2, ["--cancel", "req-by-hand", "--json"]);
     expect(res.code).toBe(1);
-    expect(res.stderr).toContain("the deletion will run");
+    expect(JSON.parse(res.stdout)).toMatchObject({
+      status: "claimed_during_cancel",
+      batch: { status },
+    });
   });
 
   it("--dry-run shows the result and writes nothing", async () => {

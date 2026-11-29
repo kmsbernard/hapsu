@@ -48,14 +48,19 @@ async function listImages(
   sleep: (ms: number) => Promise<void>,
 ): Promise<Image[] | string> {
   if (!wrangler) return "no Wrangler available (run inside a Hapsu checkout or pass --repo)";
-  const res = await runWranglerWithRetry(
-    wrangler,
-    ["containers", "images", "list", "--json", "--filter", names.instance],
-    {
-      timeoutMs: 120_000,
-      sleep,
-    },
-  );
+  let res: Awaited<ReturnType<typeof runWranglerWithRetry>>;
+  try {
+    res = await runWranglerWithRetry(
+      wrangler,
+      ["containers", "images", "list", "--json", "--filter", names.instance],
+      {
+        timeoutMs: 120_000,
+        sleep,
+      },
+    );
+  } catch (err) {
+    return `registry image listing failed: ${err instanceof Error ? err.message : String(err)}`;
+  }
   if (res.code !== 0) {
     const attempts = res.attempts > 1 ? ` (after ${res.attempts} attempts)` : "";
     return `wrangler containers images list exited ${res.code}${attempts}: ${tail(res.output, 4)}`;
@@ -66,6 +71,17 @@ async function listImages(
   try {
     if (start < 0) throw new Error("no JSON");
     const parsed = JSON.parse(res.output.slice(start, res.output.lastIndexOf("]") + 1)) as Image[];
+    if (
+      !Array.isArray(parsed) ||
+      !parsed.every(
+        (i) =>
+          i &&
+          typeof i.name === "string" &&
+          Array.isArray(i.tags) &&
+          i.tags.every((t) => typeof t === "string"),
+      )
+    )
+      throw new Error("malformed image listing");
     return parsed.filter(
       (i) => typeof i.name === "string" && belongsTo(i.name.split("/").pop() ?? "", names.instance),
     );
@@ -105,21 +121,39 @@ export async function runTeardown(
   const elapsed = () => rawIo.now().getTime() - t0;
   const say = (line: string) => io.stderr(`[${seconds(elapsed()).padStart(7)}] ${line}\n`);
 
-  const before = await discover(api, n);
+  const before = await discover(api, n).catch((err: unknown) => {
+    const verificationErrors = [
+      `resource discovery: ${err instanceof Error ? err.message : String(err)}`,
+    ];
+    io.stderr(`cleanup could not be verified: ${verificationErrors[0]}\n`);
+    if (o.json)
+      io.stdout(
+        `${JSON.stringify({ ok: false, instance: n.instance, deleted: [], leftovers: [], verificationErrors }, null, 2)}\n`,
+      );
+    return null;
+  });
+  if (!before) return EXIT_FAILED;
   const images = await listImages(wrangler, n, rawIo.sleep);
   const imageLines = Array.isArray(images)
-    ? images.flatMap((i) => i.tags.map((t) => `image       ${i.name}:${t}`))
+    ? images.flatMap((i) =>
+        i.tags.length ? i.tags.map((t) => `image       ${i.name}:${t}`) : [`image       ${i.name}`],
+      )
     : [];
   const doomed = [...existing(before, n), ...imageLines];
 
   if (doomed.length === 0) {
-    say(`nothing of ${n.instance} exists in this account`);
+    const verificationErrors = typeof images === "string" ? [`registry images: ${images}`] : [];
+    say(
+      verificationErrors.length
+        ? `cleanup of ${n.instance} could not be verified`
+        : `nothing of ${n.instance} exists in this account`,
+    );
     if (typeof images === "string") say(`note: registry images not checked: ${images}`);
     if (o.json)
       io.stdout(
-        `${JSON.stringify({ ok: true, instance: n.instance, deleted: [], leftovers: [] }, null, 2)}\n`,
+        `${JSON.stringify({ ok: verificationErrors.length === 0, instance: n.instance, deleted: [], leftovers: [], verificationErrors }, null, 2)}\n`,
       );
-    return EXIT_OK;
+    return verificationErrors.length === 0 ? EXIT_OK : EXIT_FAILED;
   }
 
   io.stderr(
@@ -209,20 +243,32 @@ export async function runTeardown(
       deleteBucket(o, rawIo, api, before, warnings, d.s3Endpoint, retry),
     );
 
-  const after = await discover(api, n);
+  const verificationErrors: string[] = [];
+  const after = await discover(api, n).catch((err: unknown) => {
+    verificationErrors.push(
+      `resource discovery: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return null;
+  });
   const imagesAfter = await listImages(wrangler, n, rawIo.sleep);
+  if (typeof imagesAfter === "string") verificationErrors.push(`registry images: ${imagesAfter}`);
   const left = [
-    ...existing(after, n),
+    ...(after ? existing(after, n) : []),
     ...(Array.isArray(imagesAfter)
-      ? imagesAfter.flatMap((i) => i.tags.map((t) => `image       ${i.name}:${t}`))
+      ? imagesAfter.flatMap((i) =>
+          i.tags.length
+            ? i.tags.map((t) => `image       ${i.name}:${t}`)
+            : [`image       ${i.name}`],
+        )
       : []),
   ];
   const total = elapsed() / 1000;
+  const clean = left.length === 0 && verificationErrors.length === 0;
   if (o.json) {
     io.stdout(
-      `${JSON.stringify({ ok: left.length === 0, instance: n.instance, deleted: doomed, leftovers: left, warnings, steps: timings, total_seconds: total }, null, 2)}\n`,
+      `${JSON.stringify({ ok: clean, instance: n.instance, deleted: doomed, leftovers: left, verificationErrors, warnings, steps: timings, total_seconds: total }, null, 2)}\n`,
     );
-  } else if (left.length === 0) {
+  } else if (clean) {
     io.stdout(
       `Teardown of ${n.instance} complete (${seconds(total * 1000)}). A fresh listing finds no bucket, stream, sink, ` +
         `pipeline, Worker, Workflow, container application, Durable Object namespace${Array.isArray(imagesAfter) ? " or registry image" : ""} named ${n.instance}*.\n`,
@@ -233,7 +279,8 @@ export async function runTeardown(
     );
   }
   for (const w of warnings) io.stderr(`warning: ${w}\n`);
-  return left.length === 0 ? EXIT_OK : EXIT_FAILED;
+  for (const error of verificationErrors) io.stderr(`verification failed: ${error}\n`);
+  return clean ? EXIT_OK : EXIT_FAILED;
 }
 
 async function deleteBucket(

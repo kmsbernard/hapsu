@@ -156,6 +156,7 @@ export function isComplete(snapshot: Snapshot): boolean {
     snapshot.catalog.compaction === "enabled" &&
     snapshot.catalog.credentialStatus === "present" &&
     snapshot.catalog.snapshotExpiration === "enabled" &&
+    snapshot.catalog.maxSnapshotAge === "1d" &&
     TABLES.every((t) => snapshot.streams[t] && snapshot.sinks[t] && snapshot.pipelines[t]) &&
     APPS.every((a) => snapshot.workers[a] && missingSecrets(snapshot, a).length === 0) &&
     snapshot.durableObjects.some((n) => n.className === QUOTA_CLASS) &&

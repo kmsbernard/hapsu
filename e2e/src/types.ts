@@ -52,16 +52,8 @@ export interface E2eReport {
 
 export interface InstanceStateFile {
   readonly instance: string;
-  readonly project: string;
+  readonly run_id: string;
   readonly created_at: string;
-  readonly urls?: {
-    readonly ingest: string;
-    readonly mcp: string;
-  };
-  readonly credentials?: {
-    readonly write_key: string;
-    readonly mcp_token: string;
-  };
 }
 
 export interface VerdictEvaluation {

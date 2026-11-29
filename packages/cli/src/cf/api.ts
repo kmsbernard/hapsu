@@ -121,8 +121,9 @@ export class CloudflareApi {
     let result: Awaited<ReturnType<typeof fetchWithRetry>>;
     try {
       result = await fetchWithRetry(
-        () =>
+        (signal) =>
           this.fetchImpl(url, {
+            signal,
             method,
             headers: {
               authorization: `Bearer ${this.token}`,
@@ -240,11 +241,26 @@ export class CloudflareApi {
   // --- Reads -------------------------------------------------------------------------------
 
   async listBuckets(): Promise<string[]> {
-    const result = await this.get<{ buckets?: { name?: string }[] } | { name?: string }[]>(
-      "/r2/buckets?per_page=1000",
-    );
-    const buckets = Array.isArray(result) ? result : (result?.buckets ?? []);
-    return buckets.map((b) => b.name).filter((n): n is string => typeof n === "string");
+    const found: string[] = [];
+    const seen = new Set<string>();
+    let cursor: string | undefined;
+    do {
+      const path = `/r2/buckets?per_page=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+      const { status, body, attempts } = await this.raw("GET", path);
+      if (status !== 200 || body?.success === false)
+        throw apiError("GET", path, status, body, { attempts, secrets: this.secrets });
+      const result = body?.result as
+        | { buckets?: { name?: string }[] }
+        | { name?: string }[]
+        | undefined;
+      const buckets = Array.isArray(result) ? result : result?.buckets;
+      if (!Array.isArray(buckets)) throw new ApiError("bucket listing malformed", status);
+      found.push(...buckets.map((b) => b.name).filter((n): n is string => typeof n === "string"));
+      cursor = body?.result_info?.cursor;
+      if (cursor && seen.has(cursor)) throw new ApiError("bucket listing repeated cursor", status);
+      if (cursor) seen.add(cursor);
+    } while (cursor);
+    return found;
   }
 
   async catalog(bucket: string): Promise<CatalogInfo | null> {

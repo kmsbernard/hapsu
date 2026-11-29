@@ -111,6 +111,14 @@ describe.skipIf(!runner)(`python parity (job's gdpr_queue.py via ${runner?.[0]})
   });
 
   const malformed: [string, string][] = [
+    ...[
+      "2026-01-01T00:00:00+25:00",
+      "2026-01-01T00:00:00+24:00",
+      "2026-01-01T00:00:00-24:00",
+      "1900-02-29T00:00:00Z",
+      "2025-02-29T00:00:00Z",
+      "0000-01-01T00:00:00Z",
+    ].map((requested_at): [string, string] => [requested_at, doc([{ ...req, requested_at }])]),
     ["not JSON", "{"],
     ["wrong format", JSON.stringify({ format: "x", version: 1, requests: [] })],
     ["wrong version", JSON.stringify({ format: "hapsu-gdpr-queue", version: 2, requests: [] })],
@@ -138,6 +146,14 @@ describe.skipIf(!runner)(`python parity (job's gdpr_queue.py via ${runner?.[0]})
     ["requested_at bad day", doc([{ ...req, requested_at: "2026-02-30T10:00:00Z" }])],
   ];
   const wellFormed: [string, string][] = [
+    ...[
+      "2026-01-01T00:00:00+23:59",
+      "2026-01-01T00:00:00-23:59",
+      "2000-02-29T00:00:00Z",
+      "2024-02-29T00:00:00Z",
+      "0004-02-29T00:00:00Z",
+      "0001-01-01T00:00:00Z",
+    ].map((requested_at): [string, string] => [requested_at, doc([{ ...req, requested_at }])]),
     ["empty", doc([])],
     ["Z offset", doc([req])],
     ["+00:00 and micros", doc([{ ...req, requested_at: "2026-11-29T10:00:00.123456+00:00" }])],

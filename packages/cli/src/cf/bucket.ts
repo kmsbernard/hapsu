@@ -49,8 +49,9 @@ export async function dropTables(
   const warnings: string[] = [];
   const auth = { authorization: `Bearer ${token}` };
   const call = (url: string, init?: RequestInit) =>
-    fetchWithRetry(() => fetchImpl(url, init), {
+    fetchWithRetry((signal) => fetchImpl(url, { ...init, signal }), {
       idempotent: true,
+      ...(init?.signal ? { signal: init.signal } : {}),
       secrets: [token],
       ...retry,
     }).then((r) => r.response);
@@ -117,10 +118,10 @@ export async function emptyBucket(options: {
   const bucketUrl = `${endpoint}/${encodeURIComponent(options.bucket)}`;
   const send = async (url: string, init: RequestInit = {}) => {
     const { response } = await fetchWithRetry(
-      async () => {
+      async (signal) => {
         // Re-sign on every attempt so the SigV4 timestamp and Request body stay fresh.
         const signed = await client.sign(url, init);
-        return options.fetch(signed);
+        return options.fetch(signed, { signal });
       },
       {
         // All S3 calls here (ListObjectsV2, DeleteObjects by explicit keys, ListMultipartUploads,

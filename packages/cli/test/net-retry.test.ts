@@ -10,6 +10,7 @@ import {
   classifyFetchError,
   configureNetworkDefaults,
   describeNetworkError,
+  fetchWithRetry,
   hasAutoSelectFamilyOption,
   parseRetryAfterMs,
   withAutoSelectFamilyNodeOptions,
@@ -27,6 +28,91 @@ import { type FakeIoOptions, run } from "./helpers.ts";
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
 const NAME = "hapsu-t1-abc123";
 const N = instanceNames(NAME);
+
+describe("request deadlines", () => {
+  it("aborts an 80ms fetch within a 5ms budget", async () => {
+    let completed = false;
+    let aborted = false;
+    const start = performance.now();
+    await expect(
+      fetchWithRetry(
+        (signal) =>
+          new Promise<Response>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              completed = true;
+              resolve(new Response("late"));
+            }, 80);
+            signal.addEventListener(
+              "abort",
+              () => {
+                aborted = true;
+                clearTimeout(timer);
+                reject(signal.reason);
+              },
+              { once: true },
+            );
+          }),
+        { idempotent: true, maxElapsedMs: 5 },
+      ),
+    ).rejects.toThrow(/timeout/i);
+    expect(aborted).toBe(true);
+    expect(completed).toBe(false);
+    expect(performance.now() - start).toBeLessThan(75);
+  });
+
+  it("composes caller cancellation with the deadline", async () => {
+    const caller = new AbortController();
+    caller.abort(new Error("caller cancelled"));
+    let called = false;
+    await expect(
+      fetchWithRetry(
+        async () => {
+          called = true;
+          return new Response();
+        },
+        {
+          idempotent: true,
+          signal: caller.signal,
+        },
+      ),
+    ).rejects.toThrow("caller cancelled");
+    expect(called).toBe(false);
+  });
+
+  it("keeps the deadline active while consuming the response body", async () => {
+    const { response } = await fetchWithRetry(
+      async (signal) =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              signal.addEventListener("abort", () => controller.error(signal.reason), {
+                once: true,
+              });
+            },
+          }),
+        ),
+      { idempotent: true, maxElapsedMs: 5 },
+    );
+    await expect(response.text()).rejects.toThrow(/timeout/i);
+  });
+});
+
+describe("R2 bucket pagination", () => {
+  it("follows every result_info.cursor including an empty middle page", async () => {
+    const cursors: (string | null)[] = [];
+    const api = new CloudflareApi(DEPLOY_TOKEN, CF_ACCOUNT, async (input) => {
+      const cursor = new URL(String(input)).searchParams.get("cursor");
+      cursors.push(cursor);
+      return Response.json({
+        success: true,
+        result: { buckets: cursor === "page 2" ? [] : [{ name: cursor ? NAME : "foreign" }] },
+        result_info: { cursor: cursor === null ? "page 2" : cursor === "page 2" ? "page 3" : "" },
+      });
+    });
+    expect(await api.listBuckets()).toEqual(["foreign", NAME]);
+    expect(cursors).toEqual([null, "page 2", "page 3"]);
+  });
+});
 
 function happyEyeballsTimeout(): TypeError {
   const v6 = Object.assign(new Error("connect EHOSTUNREACH 2606:4700::6813:c01d:443"), {

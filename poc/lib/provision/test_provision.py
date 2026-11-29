@@ -1,0 +1,141 @@
+"""Offline safety regressions: no credentials or Cloudflare account required."""
+import importlib.util
+import json
+import subprocess
+import sys
+import types
+from pathlib import Path
+from unittest.mock import Mock
+
+import httpx
+import pytest
+
+spec = importlib.util.spec_from_file_location("provision", Path(__file__).with_name("provision.py"))
+p = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = p
+spec.loader.exec_module(p)
+
+
+@pytest.fixture
+def cf():
+    client = p.Cloudflare.__new__(p.Cloudflare)
+    client.token = "private-api-token"
+    client.account_id = "test-account"
+    client.api = "https://example.test/accounts/test-account"
+    return client
+
+
+def test_empty_bucket_keeps_hostile_keys_inside_bucket(cf, monkeypatch):
+    stack = p.Stack("hapsu-p2-abc123", cf.account_id)
+    keys = ["../../production-bucket", "?foo=1", "#frag", "%2e%2e"]
+    catalog = types.ModuleType("pyiceberg.catalog.rest")
+    catalog.RestCatalog = Mock(return_value=Mock(list_tables=Mock(return_value=[])))
+    monkeypatch.setitem(sys.modules, "pyiceberg.catalog.rest", catalog)
+    s3 = Mock()
+    s3.list_objects_v2.side_effect = [{"Contents": [{"Key": key} for key in keys]}, {}]
+    s3.delete_objects.return_value = {}
+    monkeypatch.setattr(p, "_s3_client", lambda _: s3)
+    cf.http = Mock()
+    assert p._empty_bucket(cf, stack)["deleted_objects"] == 4
+    s3.delete_objects.assert_called_once_with(
+        Bucket=stack.bucket, Delete={"Objects": [{"Key": key} for key in keys], "Quiet": True}
+    )
+    assert all(call.kwargs["Bucket"] == stack.bucket for call in s3.list_objects_v2.call_args_list)
+    cf.http.delete.assert_not_called()
+
+
+@pytest.mark.parametrize("bucket", ["production-bucket", "hapsu-p2-abc123/../production", "hapsu-p2-abc123\n"])
+def test_empty_bucket_rejects_unsafe_bucket_before_any_call(cf, monkeypatch, bucket):
+    s3 = Mock()
+    monkeypatch.setattr(p, "_s3_client", s3)
+    with pytest.raises(p.ProvisionError):
+        p._empty_bucket(cf, types.SimpleNamespace(bucket=bucket))
+    s3.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["timeout", "oserror"])
+def test_subprocess_errors_redact_argv_and_output(cf, monkeypatch, tmp_path, failure):
+    wrangler = tmp_path / "wrangler"
+    wrangler.touch()
+    monkeypatch.setattr(p, "WRANGLER", wrangler)
+    catalog_token = "separate-catalog-token"
+    args = ["sink", "--catalog-token", catalog_token, "--token", cf.token]
+    exc = (subprocess.TimeoutExpired(args, 180, output=f"stdout {catalog_token}".encode(), stderr=cf.token.encode())
+           if failure == "timeout" else OSError(f"failed {args}"))
+    monkeypatch.setattr(p.subprocess, "run", Mock(side_effect=exc))
+    with pytest.raises(p.ProvisionError) as caught:
+        cf.wrangler(args)
+    rendered = str(caught.value) + json.dumps(caught.value.steps)
+    assert cf.token not in rendered
+    assert catalog_token not in rendered
+    assert "<token>" in rendered
+    assert caught.value.__suppress_context__
+
+
+@pytest.mark.parametrize("failure", ["timeout", "unexpected"])
+def test_provision_failure_always_rolls_back_without_secrets(cf, monkeypatch, tmp_path, capsys, failure):
+    wrangler = tmp_path / "wrangler"
+    wrangler.touch()
+    monkeypatch.setattr(p, "WRANGLER", wrangler)
+    monkeypatch.setattr(p, "Cloudflare", lambda: cf)
+    monkeypatch.setattr(p, "preflight", lambda _: {"ok": True})
+    monkeypatch.setattr(sys, "argv", ["provision.py", "up", "--task", "p2"])
+    calls = 0
+
+    def run(args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired([*args, cf.token], 180, output=cf.token, stderr=cf.token)
+        raise ValueError(cf.token)
+
+    monkeypatch.setattr(p.subprocess, "run", run)
+    cleanup = Mock(return_value={"ok": True})
+    monkeypatch.setattr(p, "down", cleanup)
+    assert p.main() == 1
+    cleanup.assert_called_once()
+    output = capsys.readouterr()
+    assert cf.token not in output.out + output.err
+    assert json.loads(output.out)["teardown"]["ok"]
+
+
+def test_bucket_cursor_pagination(cf):
+    cursors = []
+
+    def handler(req):
+        cursor = req.url.params.get("cursor")
+        cursors.append(cursor)
+        index = len(cursors)
+        return httpx.Response(200, json={
+            "result": {"buckets": [{"name": f"bucket-{index}"}]},
+            "result_info": {"cursor": f"next {index}" if index < 3 else ""},
+        })
+
+    cf.http = httpx.Client(transport=httpx.MockTransport(handler))
+    assert cf.list_buckets() == ["bucket-1", "bucket-2", "bucket-3"]
+    assert cursors == [None, "next 1", "next 2"]
+
+
+@pytest.mark.parametrize("status", [403, 503])
+def test_unverifiable_cleanup_is_not_clean_and_retains_state(cf, monkeypatch, tmp_path, status):
+    cf.http = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(status)))
+    cf.wrangler = Mock(return_value=(1, "denied"))
+    monkeypatch.setattr(p, "STATE_DIR", tmp_path)
+    stack = p.Stack("hapsu-p2-abc123", cf.account_id)
+    state = tmp_path / f"{stack.prefix}.json"
+    state.write_text("{}")
+    result = p.down(cf, stack)
+    assert result["ok"] is False
+    assert len(result["verificationErrors"]) == 4
+    assert state.exists()
+    assert p.emit(result) == 1
+
+
+def test_bucket_repeated_cursor_is_unknown(cf):
+    cf.http = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={
+        "result": {"buckets": []}, "result_info": {"cursor": "repeat"},
+    })))
+    with pytest.raises(p.ProvisionError, match="repeated cursor"):
+        cf.list_buckets()

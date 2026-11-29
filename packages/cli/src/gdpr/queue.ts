@@ -70,8 +70,14 @@ export function isIsoWithOffset(value: string): boolean {
   const m = ISO_WITH_OFFSET.exec(value);
   if (!m) return false;
   const [y, mo, d, h, mi, s] = [m[1], m[2], m[3], m[4], m[5], m[6] ?? "0"].map(Number) as number[];
-  const date = new Date(Date.UTC(y as number, (mo as number) - 1, d as number));
+  const offset = m[8] as string;
+  if (offset !== "Z" && (Number(offset.slice(1, 3)) > 23 || Number(offset.slice(4, 6)) > 59))
+    return false;
+  const date = new Date(0);
+  date.setUTCFullYear(y as number, (mo as number) - 1, d as number);
   return (
+    (y as number) >= 1 &&
+    date.getUTCFullYear() === y &&
     date.getUTCMonth() === (mo as number) - 1 &&
     date.getUTCDate() === d &&
     (h as number) < 24 &&

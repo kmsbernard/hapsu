@@ -2,7 +2,7 @@
  * Basin Pipelines drop metrics from Cloudflare's GraphQL Analytics API.
  *
  * Datasets documented at https://developers.cloudflare.com/basin-pipelines/observability/metrics/:
- *   - `pipelinesUserErrorsAdaptiveGroups` (`count`, `dimensions { date, errorFamily, errorType }`)
+ *   - `pipelinesUserErrorsAdaptiveGroups` (`count`, `dimensions { errorFamily, errorType }`)
  *   - `pipelinesOperatorAdaptiveGroups` (`sum { bytesIn, recordsIn, decodeErrors }`, `streamId_neq: ""`)
  *
  * Requires an API token with **Account > Account Analytics > Read**
@@ -24,6 +24,8 @@ export const DEFAULT_METRICS_HOURS = 24;
 /** Adaptive GraphQL datasets retain at least 31 days; cap CLI lookback at 30 days. */
 export const MAX_METRICS_HOURS = 720;
 
+// Group over the whole window: selecting date would turn 4 types over 30 days into 120
+// groups and silently lose the bottom 20 at limit 100. Surface any future type-limit overflow.
 export const PIPELINE_DROPS_QUERY = `query PipelineDrops(
   $accountTag: String!
   $pipelineId: String!
@@ -58,7 +60,6 @@ export const PIPELINE_DROPS_QUERY = `query PipelineDrops(
       ) {
         count
         dimensions {
-          date
           errorFamily
           errorType
         }
@@ -70,6 +71,8 @@ export const PIPELINE_DROPS_QUERY = `query PipelineDrops(
 export interface PipelineDropMetrics {
   readonly pipelineId: string;
   readonly available: boolean;
+  /** True if the error breakdown reached the query limit; counts may be incomplete. */
+  readonly truncated?: boolean;
   /** Total dropped events from `pipelinesUserErrorsAdaptiveGroups.count`. */
   readonly dropped: number;
   /** Total decode errors from `pipelinesOperatorAdaptiveGroups.sum.decodeErrors`. */
@@ -146,8 +149,9 @@ async function queryPipeline(options: {
   let res: Response;
   try {
     const result = await fetchWithRetry(
-      () =>
+      (signal) =>
         fetchImpl(CF_GRAPHQL, {
+          signal,
           method: "POST",
           headers: {
             authorization: `Bearer ${token}`,
@@ -173,7 +177,12 @@ async function queryPipeline(options: {
     );
   }
 
-  const text = await res.text();
+  let text: string;
+  try {
+    text = await res.text();
+  } catch (err) {
+    return unavailable(err instanceof Error ? err.message : "response body failed");
+  }
   let body: GraphqlBody | null = null;
   try {
     body = text ? (JSON.parse(text) as GraphqlBody) : null;
@@ -223,7 +232,8 @@ async function queryPipeline(options: {
     byError[key] = (byError[key] ?? 0) + count;
   }
 
-  return { pipelineId, available: true, dropped, decodeErrors, recordsIn, byError };
+  const truncated = (account.pipelinesUserErrorsAdaptiveGroups?.length ?? 0) >= 100;
+  return { pipelineId, available: true, truncated, dropped, decodeErrors, recordsIn, byError };
 }
 
 export async function fetchPipelineDrops(options: {
@@ -299,7 +309,7 @@ export function formatPipelineDrops(metrics: InstanceDropMetrics): string {
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .map(([k, v]) => `${k}=${v}`)
       .join(", ");
-    const stats = `records_in ${m.recordsIn}, decode_errors ${m.decodeErrors}`;
+    const stats = `records_in ${m.recordsIn}, decode_errors ${m.decodeErrors}${m.truncated ? "; truncated, counts are lower bounds" : ""}`;
     parts.push(
       breakdown
         ? `${table} ${m.dropped} (${breakdown}; ${stats})`
@@ -329,9 +339,10 @@ export function pipelineDropsJson(
     pipelines[table] = {
       pipeline_id: m.pipelineId,
       available: m.available,
-      dropped: m.dropped,
-      decode_errors: m.decodeErrors,
-      records_in: m.recordsIn,
+      dropped: m.available ? m.dropped : null,
+      decode_errors: m.available ? m.decodeErrors : null,
+      records_in: m.available ? m.recordsIn : null,
+      truncated: m.truncated ?? false,
       by_error: m.byError,
       ...(m.error !== undefined ? { error: m.error } : {}),
     };

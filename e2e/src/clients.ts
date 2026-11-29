@@ -10,6 +10,20 @@ import { spawn } from "node:child_process";
 import type { Redactor } from "./redact.ts";
 
 export const CF_API = "https://api.cloudflare.com/client/v4";
+export const REQUEST_TIMEOUT_MS = 30_000;
+
+/** The timeout signal remains attached while callers consume the response body. */
+export function fetchWithDeadline(
+  fetchImpl: typeof fetch,
+  input: Parameters<typeof fetch>[0],
+  init: RequestInit = {},
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): Promise<Response> {
+  const caller = init.signal ?? (input instanceof Request ? input.signal : undefined);
+  const deadline = AbortSignal.timeout(timeoutMs);
+  const signal = caller ? AbortSignal.any([caller, deadline]) : deadline;
+  return fetchImpl(input, { ...init, signal });
+}
 export const E2E_INSTANCE_RE = /^hapsu-e2e-[a-z0-9]{6}$/;
 const INIT_INSTANCE_LINE_RE = /hapsu cf init (hapsu-e2e-[a-z0-9]{6})\b/;
 
@@ -308,7 +322,7 @@ export async function callMcpTool(
   toolName: string,
   args: Record<string, unknown>,
 ): Promise<McpCallResult> {
-  const res = await fetchImpl(mcpUrl, {
+  const res = await fetchWithDeadline(fetchImpl, mcpUrl, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -379,7 +393,7 @@ async function cfApiRequest<T>(
   for (let attempt = 0; attempt <= retries; attempt++) {
     let res: Response;
     try {
-      res = await fetchImpl(url, {
+      res = await fetchWithDeadline(fetchImpl, url, {
         method,
         headers: {
           authorization: `Bearer ${token}`,
@@ -406,7 +420,12 @@ async function cfApiRequest<T>(
     } catch {
       envelope = null;
     }
-    if (res.status >= 300 || envelope?.success === false) {
+    if (
+      res.status >= 300 ||
+      !envelope ||
+      envelope.result === undefined ||
+      envelope.success === false
+    ) {
       const details = (envelope?.errors ?? [])
         .map((e) => `${e.code ?? "?"} ${e.message ?? ""}`.trim())
         .join("; ");
@@ -541,11 +560,43 @@ export function belongsToInstance(resourceName: string, instance: string): boole
   );
 }
 
-interface CfPagedEnvelope<T> extends CfEnvelope<T[]> {
+/** Use Wrangler's supported registry listing rather than guessing the registry API. */
+export async function listRegistryImages(
+  wrangler: CliRunner,
+  instance: string,
+  options: CliRunOptions,
+): Promise<string[]> {
+  const result = await wrangler(
+    ["containers", "images", "list", "--json", "--filter", instance],
+    options,
+  );
+  if (result.code !== 0) throw new Error(`registry images: Wrangler exited ${result.code}`);
+  const start = /^\[\s*(?:\]|\{|$)/m.exec(result.stdout)?.index;
+  if (start === undefined) throw new Error("registry images: missing JSON listing");
+  const images: unknown = JSON.parse(
+    result.stdout.slice(start, result.stdout.lastIndexOf("]") + 1),
+  );
+  if (!Array.isArray(images)) throw new Error("registry images: malformed listing");
+  return images.flatMap((image: { name?: unknown; tags?: unknown }) => {
+    if (
+      typeof image.name !== "string" ||
+      !Array.isArray(image.tags) ||
+      !image.tags.every((tag) => typeof tag === "string")
+    )
+      throw new Error("registry images: malformed image");
+    if (!belongsToInstance(image.name.split("/").pop() ?? "", instance)) return [];
+    return image.tags.length
+      ? image.tags.map((tag) => `image       ${image.name}:${tag}`)
+      : [`image       ${image.name}`];
+  });
+}
+
+interface CfPagedEnvelope<T> extends CfEnvelope<T[] | { buckets: T[] }> {
   result_info?: {
     page?: number;
     total_pages?: number;
     total_count?: number;
+    cursor?: string;
   };
 }
 
@@ -559,14 +610,20 @@ async function cfApiList<T>(
   perPage = 100,
 ): Promise<T[]> {
   const out: T[] = [];
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  const bucketListing = path === "/r2/buckets";
   for (let page = 1; page <= 100; page++) {
     const sep = path.includes("?") ? "&" : "?";
-    const url = `${CF_API}/accounts/${accountId}${path}${sep}page=${page}&per_page=${perPage}`;
+    const pagination = bucketListing
+      ? `per_page=${perPage}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`
+      : `page=${page}&per_page=${perPage}`;
+    const url = `${CF_API}/accounts/${accountId}${path}${sep}${pagination}`;
     let pageEnvelope: CfPagedEnvelope<T> | null = null;
     for (let attempt = 0; attempt <= 4; attempt++) {
       let res: Response;
       try {
-        res = await fetchImpl(url, {
+        res = await fetchWithDeadline(fetchImpl, url, {
           method: "GET",
           headers: { authorization: `Bearer ${token}` },
         });
@@ -588,7 +645,7 @@ async function cfApiList<T>(
       } catch {
         pageEnvelope = null;
       }
-      if (res.status >= 300 || pageEnvelope?.success === false) {
+      if (res.status >= 300 || !pageEnvelope || pageEnvelope.success === false) {
         const details = (pageEnvelope?.errors ?? [])
           .map((e) => `${e.code ?? "?"} ${e.message ?? ""}`.trim())
           .join("; ");
@@ -598,15 +655,24 @@ async function cfApiList<T>(
       }
       break;
     }
-    const items = Array.isArray(pageEnvelope?.result) ? pageEnvelope.result : [];
+    const result = pageEnvelope?.result;
+    const items = Array.isArray(result) ? result : bucketListing ? result?.buckets : undefined;
+    if (!Array.isArray(items)) throw new Error(`GET ${path}: malformed listing`);
     out.push(...items);
     const info = pageEnvelope?.result_info;
+    if (bucketListing) {
+      cursor = info?.cursor;
+      if (!cursor) return out;
+      if (cursors.has(cursor)) throw new Error(`GET ${path}: repeated cursor`);
+      cursors.add(cursor);
+      continue;
+    }
     const totalPages =
       info?.total_pages ??
       (info?.total_count !== undefined ? Math.ceil(info.total_count / perPage) : undefined);
-    if (items.length === 0 || totalPages === undefined || page >= totalPages) break;
+    if (items.length === 0 || totalPages === undefined || page >= totalPages) return out;
   }
-  return out;
+  throw new Error(`GET ${path}: pagination limit exceeded`);
 }
 
 /**
@@ -625,15 +691,14 @@ export async function listInstanceResources(
 ): Promise<string[]> {
   const [bucketsRaw, streams, sinks, pipelines, workers, workflows, apps, namespaces] =
     await Promise.all([
-      cfApiRequest<{ buckets?: { name?: string }[] } | { name?: string }[]>(
+      cfApiList<{ name?: string }>(
         fetchImpl,
         accountId,
         token,
-        "GET",
-        "/r2/buckets?per_page=1000",
-        undefined,
+        "/r2/buckets",
         sleep,
         redactor,
+        1000,
       ),
       cfApiList<{ name?: string }>(
         fetchImpl,
@@ -691,7 +756,7 @@ export async function listInstanceResources(
     ]);
 
   const found: string[] = [];
-  const buckets = Array.isArray(bucketsRaw) ? bucketsRaw : (bucketsRaw?.buckets ?? []);
+  const buckets = bucketsRaw;
   for (const b of buckets) {
     if (typeof b.name === "string" && belongsToInstance(b.name, instance)) {
       found.push(`bucket      ${b.name}`);

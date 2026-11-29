@@ -19,11 +19,14 @@ import { APPS, type InstanceNames, TABLES } from "./naming.ts";
 async function health(io: Io, url: string | null, retry: RetryDeps): Promise<string> {
   if (!url) return "-";
   try {
-    const { response: res } = await fetchWithRetry(() => io.fetch(`${url}/healthz`), {
-      idempotent: true,
-      maxAttempts: 3,
-      ...retry,
-    });
+    const { response: res } = await fetchWithRetry(
+      (signal) => io.fetch(`${url}/healthz`, { signal }),
+      {
+        idempotent: true,
+        maxAttempts: 3,
+        ...retry,
+      },
+    );
     await res.body?.cancel();
     return `HTTP ${res.status}`;
   } catch (err) {

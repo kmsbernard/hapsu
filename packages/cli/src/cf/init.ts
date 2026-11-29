@@ -3,8 +3,8 @@
  *
  * Every step first checks the account (instance.ts) and is skipped when its resource already
  * exists, so re-running after a failure resumes where it stopped. The write key and the MCP
- * token are generated fresh on every run that deploys, and shown only at the end of a run
- * that verified: an instance that never finished has no clients to break, and no credential
+ * token are generated fresh on every run that deploys, and returned even if post-deploy
+ * verification fails so they cannot be lost on a transient health error. No credential
  * is ever stored on disk. A run against a complete instance changes nothing.
  */
 
@@ -492,8 +492,9 @@ async function verify(ctx: Ctx): Promise<string> {
   });
   results.push(`mcp tools/list returned ${tools} tools`);
   const { response: anonRes } = await fetchWithRetry(
-    () =>
+    (signal) =>
       io.fetch(`${mcp}/mcp`, {
+        signal,
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -737,6 +738,17 @@ async function failed(
   elapsedMs: number,
 ): Promise<number> {
   const { o, io } = ctx;
+  const deployed = step.kind === "verify";
+  const credentials = deployed
+    ? { write_key: ctx.creds.writeKey, mcp_token: ctx.creds.mcpToken }
+    : undefined;
+  // Emit before optional teardown: even a failure of teardown must not lose the keys.
+  if (credentials && !o.json) {
+    out.stdout(
+      `Deployment completed; verification failed. Save these credentials (shown once):\n` +
+        `  Write key   ${credentials.write_key}\n  MCP token   ${credentials.mcp_token}\n`,
+    );
+  }
   io.stderr(`error: step "${step.label}" failed:\n${message.replace(/^/gm, "  ")}\n`);
   const snapshot = await discover(ctx.api, o.names).catch(() => ctx.snapshot);
   const have = existing(snapshot, o.names);
@@ -761,13 +773,16 @@ async function failed(
         // Its report goes to stderr: stdout carries init's own result (maybe JSON).
         { ...ctx.io, stdout: ctx.io.stderr },
         true,
-      );
+      ).catch((err: unknown) => {
+        io.stderr(`teardown failed: ${err instanceof Error ? err.message : String(err)}\n`);
+        return EXIT_FAILED;
+      });
       tornDown = code === EXIT_OK;
     }
   }
   if (o.json) {
     out.stdout(
-      `${JSON.stringify({ ok: false, instance: o.names.instance, failed_step: step.id, steps: records, total_seconds: elapsedMs / 1000, torn_down: tornDown ?? false }, null, 2)}\n`,
+      `${JSON.stringify({ ok: false, deployment_complete: deployed, verified: false, credentials, instance: o.names.instance, failed_step: step.id, steps: records, total_seconds: elapsedMs / 1000, torn_down: tornDown ?? false }, null, 2)}\n`,
     );
   }
   return EXIT_FAILED;

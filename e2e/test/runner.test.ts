@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   belongsToInstance,
   extractInitInstanceName,
+  fetchWithDeadline,
   findWorkflowStepOutput,
   listInstanceResources,
   parseMcpRpcBody,
@@ -45,6 +46,8 @@ interface HarnessOverrides {
   teardownTransientOnce?: boolean;
   postListingBuckets?: string[];
   postListingFail?: boolean;
+  imageListFail?: boolean;
+  images?: string[];
   leakSecretInError?: boolean;
   sseMcpResponse?: boolean;
 }
@@ -143,6 +146,16 @@ function makeHarness(overrides: HarnessOverrides = {}) {
   ];
 
   const deps: E2eDeps = {
+    wrangler: async () =>
+      overrides.imageListFail
+        ? { code: 1, stdout: "", stderr: "HTTP 403" }
+        : {
+            code: 0,
+            stdout: JSON.stringify(
+              (overrides.images ?? []).map((name) => ({ name, tags: ["latest"] })),
+            ),
+            stderr: "",
+          },
     env: {},
     now: () => {
       clockMs += 250;
@@ -685,7 +698,12 @@ describe("runE2e", () => {
     // Final persisted state keeps only instance name (no credentials) for CI fallback teardown.
     const lastState = h.stateWrites[h.stateWrites.length - 1];
     expect(lastState?.instance).toBe(INSTANCE);
-    expect(lastState?.credentials).toBeUndefined();
+    expect(lastState).not.toHaveProperty("credentials");
+    for (const state of h.stateWrites) {
+      expect(Object.keys(state).sort()).toEqual(["created_at", "instance", "run_id"]);
+      expect(JSON.stringify(state)).not.toContain(SECRETS.writeKey);
+      expect(JSON.stringify(state)).not.toContain(SECRETS.mcpToken);
+    }
     assertNoSecrets(report);
   });
 
@@ -755,6 +773,28 @@ describe("runE2e", () => {
     assertNoSecrets(report);
   });
 
+  it.each(["denied", "leftover"])(
+    "keeps recovery state when registry verification is %s",
+    async (mode) => {
+      const h = makeHarness({
+        teardownExitCode: 1,
+        teardownEmptyStdout: true,
+        imageListFail: mode === "denied",
+        images: mode === "leftover" ? [`${INSTANCE}-cleanupcontainer`] : [],
+      });
+      const report = await runE2e(h.config, h.deps);
+      expect(report.teardown_ok).toBe(false);
+      expect(h.getStateRemoved()).toBe(false);
+      const teardown = report.stages.find((s) => s.id === "cf_teardown");
+      expect(teardown?.checks.find((c) => c.name === "no_leftover_resources")?.ok).toBe(false);
+      if (mode === "denied")
+        expect(teardown?.metrics?.verificationErrors).toEqual([
+          expect.stringContaining("registry images"),
+        ]);
+      else expect(report.leftovers).toEqual([`image       ${INSTANCE}-cleanupcontainer:latest`]);
+    },
+  );
+
   it("retries cf_teardown once on transient empty-stdout failure and passes directly when retry succeeds", async () => {
     const h = makeHarness({ teardownTransientOnce: true });
     const report = await runE2e(h.config, h.deps);
@@ -769,6 +809,57 @@ describe("runE2e", () => {
 });
 
 describe("belongsToInstance & listInstanceResources", () => {
+  it("follows R2 cursors through an empty page and finds a later instance bucket", async () => {
+    const cursors: (string | null)[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/r2/buckets")) {
+        const cursor = url.searchParams.get("cursor");
+        cursors.push(cursor);
+        return Response.json({
+          success: true,
+          result: { buckets: cursor === "last page" ? [{ name: INSTANCE }] : [] },
+          result_info: {
+            cursor: cursor === null ? "empty page" : cursor === "empty page" ? "last page" : "",
+          },
+        });
+      }
+      return Response.json({ success: true, result: [] });
+    };
+    const found = await listInstanceResources(
+      fetchImpl,
+      SECRETS.accountId,
+      SECRETS.apiToken,
+      INSTANCE,
+      async () => {},
+      new Redactor({}),
+    );
+    expect(found).toEqual([`bucket      ${INSTANCE}`]);
+    expect(cursors).toEqual([null, "empty page", "last page"]);
+  });
+
+  it("aborts a slow HTTP request before its 80ms completion", async () => {
+    let completed = false;
+    const slow: typeof fetch = (_input, init) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          completed = true;
+          resolve(new Response());
+        }, 80);
+        init?.signal?.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            reject(init.signal?.reason);
+          },
+          { once: true },
+        );
+      });
+    await expect(fetchWithDeadline(slow, "https://example.test", {}, 5)).rejects.toThrow(
+      /timeout/i,
+    );
+    expect(completed).toBe(false);
+  });
   it("matches only resources belonging to the exact disposable instance", () => {
     expect(belongsToInstance(INSTANCE, INSTANCE)).toBe(true);
     expect(belongsToInstance(`${INSTANCE}-ingest`, INSTANCE)).toBe(true);

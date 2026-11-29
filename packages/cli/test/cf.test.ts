@@ -373,6 +373,57 @@ describe("cf init", () => {
     expect(res.stdout).not.toContain("Write key");
   });
 
+  it.each([false, true])(
+    "returns freshly deployed credentials on verification failure (json: %s)",
+    async (json) => {
+      const fake = new FakeCloudflare();
+      const res = await cf(
+        fake,
+        ["init", "--name", NAME, "--verify-timeout", "1", ...(json ? ["--json"] : [])],
+        {
+          fetch: async (input, init) =>
+            new URL(input instanceof Request ? input.url : String(input)).pathname === "/healthz"
+              ? new Response("unavailable", { status: 503 })
+              : fake.fetch(input, init),
+        },
+      );
+      expect(res.code).toBe(1);
+      const writeKeys = JSON.parse(
+        fake.workers.get(N.worker.ingest)?.secrets.INGEST_WRITE_KEYS ?? "{}",
+      );
+      const writeKey = Object.keys(writeKeys)[0];
+      const mcpToken = fake.workers.get(N.worker.mcp)?.secrets.MCP_AUTH_TOKENS;
+      expect(writeKey).toBeTruthy();
+      expect(mcpToken).toBeTruthy();
+      expect(res.stdout).toContain(writeKey as string);
+      expect(res.stdout).toContain(mcpToken as string);
+      expect(res.stderr).not.toContain(writeKey as string);
+      if (json)
+        expect(JSON.parse(res.stdout)).toMatchObject({
+          ok: false,
+          deployment_complete: true,
+          verified: false,
+          failed_step: "verify",
+          credentials: { write_key: writeKey, mcp_token: mcpToken },
+        });
+      const rerun = await cf(fake, ["init", "--name", NAME]);
+      expect(rerun.stderr).toContain("already complete");
+    },
+  );
+
+  it("repairs snapshot expiration age before treating an instance as complete", async () => {
+    const fake = new FakeCloudflare();
+    await cf(fake, ["init", "--name", NAME]);
+    const catalog = fake.catalogs.get(N.bucket);
+    if (!catalog) throw new Error("missing catalog");
+    catalog.age = "7d";
+    const status = await cf(fake, ["status", "--name", NAME, "--json"]);
+    expect(JSON.parse(status.stdout).complete).toBe(false);
+    const result = await cf(fake, ["init", "--name", NAME]);
+    expect(result.code).toBe(0);
+    expect(catalog.age).toBe("1d");
+  });
+
   it("--dry-run prints the plan in order and changes nothing", async () => {
     const fake = new FakeCloudflare();
     const res = await cf(fake, ["init", "--name", NAME, "--dry-run"]);
@@ -659,6 +710,20 @@ describe("cf init resume", () => {
 });
 
 describe("cf teardown", () => {
+  it.each([false, true])(
+    "image list 403 never reports clean (resources present: %s)",
+    async (present) => {
+      const fake = new FakeCloudflare();
+      if (present) await cf(fake, ["init", "--name", NAME]);
+      fake.failWrangler = (args) =>
+        args.slice(0, 3).join(" ") === "containers images list" ? "HTTP 403 forbidden" : undefined;
+      const res = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"]);
+      expect(res.code).toBe(1);
+      const out = JSON.parse(res.stdout);
+      expect(out.ok).toBe(false);
+      expect(out.verificationErrors).toEqual([expect.stringContaining("403")]);
+    },
+  );
   async function initialized() {
     const fake = new FakeCloudflare();
     fake.seedForeign();
