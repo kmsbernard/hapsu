@@ -186,7 +186,7 @@ export async function runGuardedQuery(
     ok: true,
     value: {
       ...run.value,
-      elapsedMs: Date.now() - started,
+      elapsedMs: Math.max(Date.now() - started, explain.value.elapsedMs + run.value.elapsedMs),
       sql: guard.sql,
       limit: guard.limit,
       estimatedBytes,

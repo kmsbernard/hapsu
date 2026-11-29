@@ -1,6 +1,6 @@
 import type { QueryEngine, QueryResult } from "@hapsu/mcp/src/sql/engine.ts";
 import { createToolRegistry } from "@hapsu/mcp/src/tools/index.ts";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EngineConfig } from "../src/io.ts";
 import { run } from "./helpers.ts";
 
@@ -87,7 +87,10 @@ describe("hapsu tool call", () => {
     ]);
   });
 
+  afterEach(() => vi.restoreAllMocks());
+
   it("output is the registry's envelope, byte for byte, and deterministic", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(1_764_374_400_000);
     const fake = fakeEngine();
     const argv = ["tool", "call", "list_events", '{"days": 7}', "--now", "2026-11-29T00:00:00Z"];
     const a = await run(argv, { env: ENV, createEngine: fake.createEngine });
@@ -166,7 +169,7 @@ describe("hapsu tool call", () => {
       Purchase    track       3
       (1 row)
       warning [limit_applied]: No LIMIT given; LIMIT 500 was added (maximum 10000).
-      query: 7 ms, scanned 2048 bytes in 2 files (estimate 1000 bytes)
+      query: 8 ms, scanned 2048 bytes in 2 files (estimate 1000 bytes)
         SELECT event_name, event_kind, COUNT(*) AS n FROM hapsu.events WHERE __ingest_ts >= now() - INTERVAL '1 day' GROUP BY 1, 2
         LIMIT 500
       "
