@@ -12,6 +12,7 @@ import {
   quotaNamespace,
   workerUrl,
 } from "./instance.ts";
+import { fetchPipelineDrops, formatPipelineDrops, pipelineDropsJson } from "./metrics.ts";
 import { APPS, type InstanceNames, TABLES } from "./naming.ts";
 
 async function health(io: Io, url: string | null): Promise<string> {
@@ -26,18 +27,27 @@ async function health(io: Io, url: string | null): Promise<string> {
 }
 
 export async function runStatus(
-  o: { names: InstanceNames; tokens: Tokens; accountId: string; json: boolean },
+  o: { names: InstanceNames; tokens: Tokens; accountId: string; json: boolean; hours?: number },
   rawIo: Io,
 ): Promise<number> {
   const io = redacting(rawIo, {
     deploy: o.tokens.deploy,
     data: o.tokens.data,
     sql: o.tokens.sql,
+    analytics: o.tokens.analytics,
     account: o.accountId,
   });
   const api = new CloudflareApi(o.tokens.deploy, o.accountId, rawIo.fetch);
   const n = o.names;
   const s = await discover(api, n);
+  const dropsPromise = fetchPipelineDrops({
+    accountId: o.accountId,
+    token: o.tokens.analytics,
+    pipelines: s.pipelines,
+    now: rawIo.now(),
+    ...(o.hours !== undefined ? { hours: o.hours } : {}),
+    fetchImpl: rawIo.fetch,
+  });
   const yes = (b: boolean) => (b ? "yes" : "MISSING");
   const rows: string[][] = [["RESOURCE", "NAME", "STATE"]];
   rows.push(["bucket", n.bucket, yes(s.bucket)]);
@@ -89,6 +99,7 @@ export async function runStatus(
     quota?.name || `${n.worker.ingest} ${QUOTA_CLASS}`,
     quota ? "yes (Durable Object, per write key)" : "MISSING",
   ]);
+  const drops = await dropsPromise;
   const complete = isComplete(s);
   const urls = {
     ingest: s.workers.ingest ? workerUrl(s.subdomain, n.worker.ingest) : null,
@@ -96,13 +107,14 @@ export async function runStatus(
   };
   if (o.json) {
     io.stdout(
-      `${JSON.stringify({ instance: n.instance, complete, urls, workers, resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
+      `${JSON.stringify({ instance: n.instance, complete, urls, workers, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
     );
   } else {
     io.stdout(
       `${table(rows)}\n\n` +
         (urls.ingest ? `Ingest URL  ${urls.ingest}\n` : "") +
         (urls.mcp ? `MCP URL     ${urls.mcp}\n` : "") +
+        (drops ? `${formatPipelineDrops(drops)}\n` : "") +
         `Config: ${complete ? "complete" : `incomplete; run hapsu cf init --name ${n.instance} to finish it`}\n`,
     );
   }

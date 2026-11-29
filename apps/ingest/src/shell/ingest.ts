@@ -15,6 +15,7 @@ import { readBody } from "./body.ts";
 import { ConfigError, shellLimits } from "./config.ts";
 import { geoFromCf } from "./geo.ts";
 import { keyResolverFromSecret } from "./keys.ts";
+import { emitQuarantineSamples, quarantineSampleRate } from "./quarantine.ts";
 import { bodyKilobytes, checkLimit, ipLimiterKey, type LimitOutcome } from "./rate-limit.ts";
 import {
   ERROR_STATUS,
@@ -192,6 +193,7 @@ export async function handleIngest(
 
   try {
     const limits = shellLimits(env);
+    const sampleRate = quarantineSampleRate(env);
     const quota = quotaConfig(env);
     const info = requestInfo(request);
 
@@ -285,6 +287,22 @@ export async function handleIngest(
       { events: result.events, identityEdges: result.identityEdges },
       { logContext: { project_id: resolved.projectId, route: route.path } },
     );
+    emitQuarantineSamples({
+      rejected: result.rejected,
+      quarantined: sent.quarantined,
+      eventsIn: log.events_in,
+      validatedCounts: {
+        events: result.events.length,
+        identity_edges: result.identityEdges.length,
+      },
+      context: {
+        protocol,
+        route: route.path,
+        project_id: resolved.projectId,
+        key_id: resolved.limiterKey,
+      },
+      sampleRate,
+    });
     if (!sent.ok) return fail("send_failed", "events send() failed");
 
     return finish(json(route.success()));

@@ -4,6 +4,7 @@ import { env } from "cloudflare:workers";
 import { vi } from "vitest";
 import { observedEdgeCache } from "../../src/pipeline/edges.ts";
 import type { RequestLogRecord } from "../../src/shell/ingest.ts";
+import { type QuarantineSampleLogRecord, quarantineSampler } from "../../src/shell/quarantine.ts";
 import writeKeys from "../write-keys.json";
 
 export const WRITE_KEYS: Record<string, string> = writeKeys;
@@ -25,6 +26,7 @@ export interface FakeStreams {
  */
 export function fakeStreams(options: { failEvents?: boolean } = {}): FakeStreams {
   observedEdgeCache.clear();
+  quarantineSampler.clear();
   const events: PipelineRecord[][] = [];
   const edges: PipelineRecord[][] = [];
   vi.spyOn(env.EVENTS_STREAM, "send").mockImplementation(async (records) => {
@@ -51,6 +53,7 @@ export interface CapturedLogs {
   /** Every logged argument, serialized. */
   text(): string;
   requestLines(): RequestLogRecord[];
+  quarantineSamples(): QuarantineSampleLogRecord[];
 }
 
 /** Silences and records console output. */
@@ -72,6 +75,15 @@ export function captureLogs(): CapturedLogs {
             typeof a === "object" &&
             a !== null &&
             (a as { msg?: unknown }).msg === "ingest.request",
+        ),
+    quarantineSamples: () =>
+      calls
+        .flat()
+        .filter(
+          (a): a is QuarantineSampleLogRecord =>
+            typeof a === "object" &&
+            a !== null &&
+            (a as { msg?: unknown }).msg === "ingest.quarantine_sample",
         ),
   };
 }

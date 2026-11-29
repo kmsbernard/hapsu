@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { deps, resolveAccount, resolveTokens } from "../cf/context.ts";
 import { runInit } from "../cf/init.ts";
+import { DEFAULT_METRICS_HOURS, MAX_METRICS_HOURS } from "../cf/metrics.ts";
 import { checkInstanceName, instanceNames, NAMING_RULE, newInstanceName } from "../cf/naming.ts";
 import { type DeploySource, resolveSource } from "../cf/source.ts";
 import { runStatus } from "../cf/status.ts";
@@ -9,7 +10,7 @@ import { EXIT_OK, type Io, UsageError } from "../io.ts";
 
 export const CF_HELP = `Usage:
   hapsu cf init [--name <instance> | --label <label>] [options]
-  hapsu cf status --name <instance> [--json]
+  hapsu cf status --name <instance> [--hours <n>] [--json]
   hapsu cf teardown --name <instance> [--yes] [--dry-run] [--json]
 
 Stands up, inspects or removes one complete Hapsu deployment in your Cloudflare account:
@@ -72,7 +73,14 @@ Tokens (environment only, never flags):
   HAPSU_SQL_TOKEN (optional, recommended)
       Token with Basin SQL Read, Basin Catalog Read and R2 storage access, for the MCP Worker.
       Default: HAPSU_DATA_TOKEN.
+  HAPSU_ANALYTICS_TOKEN (optional)
+      Token with Account Analytics Read for Pipelines drop metrics in \`cf status\`.
+      Default: CLOUDFLARE_API_TOKEN. Never stored in a Worker.
   The ingest Worker never receives a token: only its write keys.
+
+status:
+  --hours <n>              Lookback window in hours for Pipelines drop metrics
+                           (1-${MAX_METRICS_HOURS}, default ${DEFAULT_METRICS_HOURS}).
 
 Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
 `;
@@ -90,6 +98,7 @@ const OPTIONS = {
   json: { type: "boolean" },
   repo: { type: "string" },
   "account-id": { type: "string" },
+  hours: { type: "string" },
   yes: { type: "boolean", short: "y" },
   help: { type: "boolean", short: "h" },
 } as const;
@@ -109,7 +118,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
     "repo",
     "account-id",
   ],
-  status: ["name", "json", "account-id"],
+  status: ["name", "hours", "json", "account-id"],
   teardown: ["name", "yes", "dry-run", "json", "repo", "account-id"],
 };
 
@@ -172,6 +181,14 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
     }),
   };
 
+  let hours: number | undefined;
+  if (flags.hours !== undefined) {
+    hours = Number(flags.hours);
+    if (!Number.isInteger(hours) || hours < 1 || hours > MAX_METRICS_HOURS) {
+      throw new UsageError(`--hours: whole hours from 1 to ${MAX_METRICS_HOURS}`);
+    }
+  }
+
   const tokens = resolveTokens(io.env, {
     singleToken: flags["single-token"] === true,
     needData: sub === "init",
@@ -180,7 +197,16 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
   const cwd = deps(io).cwd;
 
   if (sub === "status")
-    return runStatus({ names, tokens, accountId, json: flags.json === true }, io);
+    return runStatus(
+      {
+        names,
+        tokens,
+        accountId,
+        json: flags.json === true,
+        ...(hours !== undefined ? { hours } : {}),
+      },
+      io,
+    );
   if (sub === "teardown") {
     let source: DeploySource | undefined;
     try {

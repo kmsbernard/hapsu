@@ -31,6 +31,8 @@ export interface Env {
   MAX_BODY_BYTES?: string | number | undefined;
   MAX_WIRE_BYTES?: string | number | undefined;
   MAX_BATCH_EVENTS?: string | number | undefined;
+  /** Quarantine sample log rate in [0, 1] (src/shell/quarantine.ts). Absent means 0.1. */
+  QUARANTINE_SAMPLE_RATE?: string | number | undefined;
 }
 
 type IngestEnv = Env;

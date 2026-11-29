@@ -30,11 +30,14 @@ import { spawnWrangler, type WranglerRunner } from "./wrangler.ts";
 
 export const DATA_TOKEN_ENV = "HAPSU_DATA_TOKEN";
 export const SQL_TOKEN_ENV = "HAPSU_SQL_TOKEN";
+export const ANALYTICS_TOKEN_ENV = "HAPSU_ANALYTICS_TOKEN";
 
 export interface Tokens {
   readonly deploy: string;
   readonly data: string;
   readonly sql: string;
+  /** Optional Account Analytics Read token for GraphQL metrics (`cf status`); defaults to deploy. */
+  readonly analytics: string;
   readonly single: boolean;
 }
 
@@ -69,6 +72,7 @@ export function resolveTokens(
     deploy,
     data: dataToken,
     sql: envValue(env, [SQL_TOKEN_ENV]) ?? dataToken,
+    analytics: envValue(env, [ANALYTICS_TOKEN_ENV]) ?? deploy,
     single: !data,
   };
 }

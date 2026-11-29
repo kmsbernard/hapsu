@@ -10,6 +10,7 @@ import { tail } from "../src/cf/wrangler.ts";
 import { parseSize } from "../src/commands/cf.ts";
 import type { CfDeps } from "../src/io.ts";
 import {
+  ANALYTICS_TOKEN,
   CF_ACCOUNT,
   DATA_TOKEN,
   DEPLOY_TOKEN,
@@ -831,6 +832,87 @@ describe("cf status", () => {
     expect(s.complete).toBe(false);
     expect(s.workers.ingest?.exists).toBe(true);
     expect(s.workers.mcp?.exists).toBe(false);
+  });
+
+  it("prints Pipelines drop metrics from GraphQL using HAPSU_ANALYTICS_TOKEN and --hours", async () => {
+    const fake = new FakeCloudflare();
+    await cf(fake, ["init", "--name", NAME]);
+    const eventsPipeId = fake.pipelines.get(N.pipeline.events);
+    fake.graphql = (body) =>
+      Response.json({
+        data: {
+          viewer: {
+            accounts: [
+              body.variables.pipelineId === eventsPipeId
+                ? {
+                    pipelinesOperatorAdaptiveGroups: [
+                      { sum: { bytesIn: 1000, recordsIn: 50, decodeErrors: 2 } },
+                    ],
+                    pipelinesUserErrorsAdaptiveGroups: [
+                      {
+                        count: 2,
+                        dimensions: {
+                          date: "2026-11-29",
+                          errorFamily: "deserialization",
+                          errorType: "type_mismatch",
+                        },
+                      },
+                    ],
+                  }
+                : {
+                    pipelinesOperatorAdaptiveGroups: [
+                      { sum: { bytesIn: 200, recordsIn: 4, decodeErrors: 0 } },
+                    ],
+                    pipelinesUserErrorsAdaptiveGroups: [],
+                  },
+            ],
+          },
+        },
+        errors: null,
+      });
+
+    const res = await cf(fake, ["status", "--name", NAME, "--hours", "6"], {
+      env: env({ HAPSU_ANALYTICS_TOKEN: ANALYTICS_TOKEN }),
+    });
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain(
+      "Pipeline drops (6h): events 2 (deserialization/type_mismatch=2; records_in 50, decode_errors 2); identity_edges 0 (records_in 4, decode_errors 0)",
+    );
+    expect(fake.graphqlCalls).toHaveLength(2);
+    expect(fake.graphqlCalls.every((c) => c.token === ANALYTICS_TOKEN)).toBe(true);
+    expect(res.stdout).not.toContain(ANALYTICS_TOKEN);
+    expect(res.stderr).not.toContain(ANALYTICS_TOKEN);
+  });
+
+  it("keeps exit 0 on a complete instance when Account Analytics: Read is unavailable", async () => {
+    const fake = new FakeCloudflare();
+    await cf(fake, ["init", "--name", NAME]);
+    fake.graphql = () => new Response("forbidden", { status: 403 });
+
+    const res = await cf(fake, ["status", "--name", NAME]);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("Pipeline drops (24h): unavailable");
+    expect(res.stdout).toContain("HAPSU_ANALYTICS_TOKEN");
+    expect(res.stdout).toContain("Config: complete");
+
+    const jsonRes = await cf(fake, ["status", "--name", NAME, "--json"]);
+    expect(jsonRes.code).toBe(0);
+    const out = JSON.parse(jsonRes.stdout) as {
+      complete: boolean;
+      pipeline_drops: { available: boolean; reason: string };
+    };
+    expect(out.complete).toBe(true);
+    expect(out.pipeline_drops.available).toBe(false);
+    expect(out.pipeline_drops.reason).toContain("HTTP 403");
+  });
+
+  it("rejects out-of-range --hours on cf status", async () => {
+    const fake = new FakeCloudflare();
+    for (const bad of ["0", "721", "abc", "1.5"]) {
+      const res = await cf(fake, ["status", "--name", NAME, "--hours", bad]);
+      expect(res.code).toBe(2);
+      expect(res.stderr).toContain("--hours");
+    }
   });
 });
 

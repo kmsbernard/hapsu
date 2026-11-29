@@ -40,6 +40,16 @@ export function positiveInteger(name: string, value: unknown, fallback: number):
   return n;
 }
 
+/** A finite number in `[0, 1]` from a `vars` value; absent or empty means `fallback`. */
+export function unitInterval(name: string, value: unknown, fallback: number): number {
+  if (value === undefined || value === null || value === "") return fallback;
+  const n = typeof value === "number" ? value : Number(String(value).trim());
+  if (!Number.isFinite(n) || n < 0 || n > 1) {
+    throw new ConfigError(`var ${name} must be a number between 0 and 1`);
+  }
+  return n;
+}
+
 let cached: { key: string; limits: ShellLimits } | null = null;
 
 /** Limits from `vars`, parsed once per isolate (re-parsed only if the values change). */

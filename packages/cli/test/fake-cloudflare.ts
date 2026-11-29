@@ -15,6 +15,7 @@ export const CF_ACCOUNT = "0123456789abcdef0123456789abcdef";
 export const DEPLOY_TOKEN = "deploy-token-value-0123456789";
 export const DATA_TOKEN = "data-token-value-0123456789abc";
 export const SQL_TOKEN = "sql-token-value-0123456789abcd";
+export const ANALYTICS_TOKEN = "analytics-token-value-0123456789";
 export const SUBDOMAIN = "acme";
 export const S3 = "https://s3.fake.test";
 
@@ -51,7 +52,7 @@ let nextId = 1;
 const id = () => (nextId++).toString(16).padStart(32, "0");
 
 export class FakeCloudflare {
-  readonly tokens = new Set([DEPLOY_TOKEN, DATA_TOKEN, SQL_TOKEN]);
+  readonly tokens = new Set([DEPLOY_TOKEN, DATA_TOKEN, SQL_TOKEN, ANALYTICS_TOKEN]);
   readonly buckets = new Map<string, Set<string>>();
   readonly catalogs = new Map<string, Catalog>();
   readonly streams = new Map<string, string>();
@@ -71,6 +72,11 @@ export class FakeCloudflare {
   subdomain: string | null = SUBDOMAIN;
   /** Path prefixes (after /accounts/<id>) answered 403. */
   readonly deny = new Set<string>();
+  /** Custom handler for POST /client/v4/graphql (for testing Pipelines drop metrics). */
+  graphql?:
+    | ((body: { query: string; variables: Record<string, unknown> }, token: string) => Response)
+    | undefined;
+  readonly graphqlCalls: { token: string; variables: Record<string, unknown> }[] = [];
   readonly calls: WranglerCall[] = [];
   readonly api: ApiCall[] = [];
   /** Returns a failure for a matching Wrangler call (once each time it matches). */
@@ -269,6 +275,27 @@ export class FakeCloudflare {
         : this.json(null, 401);
     }
     if (!this.tokens.has(token)) return this.json(null, 401);
+    if (path === "/graphql" && request.method === "POST") {
+      const body = (await request.json()) as {
+        query: string;
+        variables: Record<string, unknown>;
+      };
+      this.graphqlCalls.push({ token, variables: body.variables });
+      if (this.graphql) return this.graphql(body, token);
+      return Response.json({
+        data: {
+          viewer: {
+            accounts: [
+              {
+                pipelinesOperatorAdaptiveGroups: [],
+                pipelinesUserErrorsAdaptiveGroups: [],
+              },
+            ],
+          },
+        },
+        errors: null,
+      });
+    }
     const prefix = `/accounts/${CF_ACCOUNT}`;
     if (!path.startsWith(prefix)) return this.json(null, 404);
     const p = path.slice(prefix.length);
