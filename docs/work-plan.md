@@ -229,17 +229,20 @@ M3   D3·D4·D5 ─→ 릴리스 점검
 
 **브랜치**
 
-- `main`: `08c0f4a`까지 푸시됨(PoC 러너북 포함).
+- `main`: `81d5e12`까지 푸시됨.
+- 브리프 문구 수정·CI 간헐 실패 수정·삭제 잡 세 가지 수정은 2026-11-29에 `main`에 커밋·푸시됨.
 - DO 바이트 할당량과 Node 24 전환(`.nvmrc`, `.npmrc`의 `engine-strict`)은 실제 배포 검증 후 `main`에 합쳐짐.
 - **할당량 실제 검증 결과(2026-11-29, 임시 인스턴스, 예산 100MB/일)**: 받아들인 바이트 79.8MB로 예산 이내(초과 0), 초과분은 429 `quota_exceeded`(`Retry-After: 60`), 두 번째 키는 300건 모두 200, 실패 시 통과 0건, DO 호출 지연 p50 66ms·p99 348ms. 인스턴스는 정리됨. 결과 파일은 `poc/.state/quota-live-results.json`.
-- **남은 일**: 브리프 6.1절·6.2절 공통 규칙 5번·6.8절 위험 2번 문구 수정("수집 Worker에 DO 없음"과 "초당 상한 × 요청 크기 × 86,400" 공식이 더는 맞지 않음. 기본 예산은 키당 하루 100GB·시간당 12GB, 최악 $6/일). 검증에서 정상 요청의 서버 처리 시간이 p50 약 370ms로 측정됐는데 원인(Pipelines `send()` 지연 여부)은 미확인.
+- **브리프 문구 수정 완료(2026-11-29)**: 6.1절, 6.2절 공통 규칙 2번·5번, 6.7절 방어 표, 6.8절(위험 2번, 비용표 가정, Day 0 표 5번, PoC 5 행), 8절 3번, 상단 요약, 4절 목표 5번을 DO 바이트 할당량 기준으로 고침. 수치는 `apps/ingest/src/quota/config.ts`의 기본값과 일치.
+- **남은 일**: 할당량 검증에서 정상 요청의 서버 처리 시간이 p50 약 370ms로 측정됐는데 원인(Pipelines `send()` 지연 여부)은 미확인.
 
 **세션 종료 시점에 돌고 있던 것**: 없음. 에이전트 작업은 모두 `main`에 합쳐졌고 임시 인스턴스는 정리됨.
 
 **계정에 남아 있는 리소스**
 
-- 스테이징 인스턴스: `hapsu cf init`으로 만든 인스턴스 1개(Worker 3개, 버킷, Pipelines 2세트). 이름과 쓰기 키·MCP 토큰은 `poc/.state/staging-instance.json`(gitignore)에 있음. 주간 스케줄이 켜져 있음.
-- PoC 1 스택: 버킷과 테이블만 남김(1억 행, 약 18GB). 이름은 `poc/1/STACK`. `events_x6` 테이블은 `events`의 데이터 파일을 참조하므로 purge로 드롭하면 안 됨.
+- 스테이징 인스턴스: `hapsu cf init`으로 만든 인스턴스 1개(Worker 3개, 버킷, Pipelines 2세트). 이름과 쓰기 키·MCP 토큰은 `poc/.state/staging-instance.json`(gitignore)에 있음. 주간 스케줄이 켜져 있음. 2026-11-29 현재 이 체크아웃의 `poc/.state/`는 비어 있어 스테이징 자격 증명과 PoC 2 중단 시점 리포트(`poc/.state/p2/`)는 여기에 없음(다른 머신에 있음).
+- PoC 1 스택: 버킷과 테이블만 남김(1억 행, 약 18GB). 이름은 `poc/1/STACK`. `events_x6` 테이블은 `events`의 데이터 파일을 참조하므로 purge로 드롭하면 안 됨. 접두사가 `hapsu-p2-…`(작업 ID가 P2라서)이므로 PoC 2와 혼동하지 말 것.
+- PoC 2 소크 인스턴스 `hapsu-soak-dd53ef`: 러너북(`docs/poc-runbook.md`)의 PoC 2 소크 인스턴스(`cf init --label soak`)임. 2026-11-29 06:20 UTC에 만들어졌고 06:43 UTC까지 버킷에 쓰기가 있었음(`cf status` 기준 Worker 3개·Pipelines 2세트·Workflows 정상). 다른 머신이 PoC 2를 진행 중인 것으로 보이므로 지우지 말 것. 이 머신에는 그 자격 증명이 없음.
 - 확인 명령: `uv run --script poc/lib/provision/provision.py list`
 
 **PoC 2 소크 (중단됨)**
@@ -250,8 +253,8 @@ M3   D3·D4·D5 ─→ 릴리스 점검
 
 **다음에 할 일 (순서대로)**
 
-1. 브리프의 수집 Worker DO 관련 문구 수정, 아래 "알려진 문제"의 삭제 잡 세 가지 수정.
-2. CI 간헐 실패 원인 찾기(아래 "알려진 문제").
+1. 푸시된 커밋에 대해 GitHub Actions CI 반복 통과 및 `gh run view --log` 끝까지 출력되는지 확인.
+2. PoC 3 리허설(`poc/3/poc3 all --profile rehearsal`) 재실행으로 삭제 잡 시간 단축 실측(본 PoC 3 실행 전 권장).
 3. 다른 머신에서 PoC 2(24시간)와 PoC 3(3일 이상)을 `docs/poc-runbook.md`대로 실행. 리포트가 나오면 G1 판정을 사용자에게 요청.
 4. I8: Segment RN SDK를 2.24.x로 올리기로 결정됨(8절 12번). 녹화 키트와 브리프·어댑터 문서를 그 버전으로 고친 뒤, 사람이 `poc/5/rn-recorder/CHECKLIST.md`대로 녹화.
 5. 스테이징의 Worker 3개는 이전 코드로 배포돼 있음. 새 가드·임대·할당량을 스테이징에서 보려면 재배포 필요(`cf init` 재실행은 수집 Worker 키를 새로 발급함).
@@ -259,15 +262,20 @@ M3   D3·D4·D5 ─→ 릴리스 점검
 
 **알려진 문제**
 
-- **CI의 정리 Worker 테스트가 간헐적으로 실패함.** 삭제 잡 임대 수정이 합쳐진 뒤(`9a31e78` 이후) GitHub에서 4번 중 2번 `pnpm test` 단계가 `apps/cleanup` 테스트 도중 요약 없이 끝남(약 1분 내, 시간 초과 아님). 같은 커밋을 다시 돌리면 통과하고 로컬에서는 재현되지 않음. 로그에는 워크플로 실패 경로 테스트의 `outputGateBroken`·uncaught exception 출력이 있어, 실패를 일부러 일으키는 테스트에서 workerd가 죽는 것으로 추정(미확인). 원인을 찾아 고칠 때까지 실패한 실행은 재실행으로 확인할 것.
-
-- **삭제 잡의 문제 세 가지 (PoC 3 리허설에서 발견, 미수정)**: ① 교체 파일을 지운 뒤 0바이트 디렉터리 표시 객체(`…/hapsu-gdpr-<batch>/<day>/`)가 R2에 남음 ② 커밋 후 정리가 파티션마다 테이블을 다시 읽고 모든 매니페스트를 읽어서, `identity_edges` 커밋 자체는 4.3초인데 단계는 660초가 걸림. 1년치 파티션에서는 커밋 단계의 30분 제한에 근접할 수 있음 ③ 데이터가 작아도 파티션당 약 17초의 단계 오버헤드가 있어 1년치는 데이터 이동 전에 약 3.5시간이 걸림. 본 PoC 3 실행 전에 ②를 고치는 것을 권함.
+- **CI 간헐 실패 (원인 확인·수정됨, 2026-11-29)**: 실제 실패는 `apps/cleanup`이 아니라 `apps/ingest/test/shell/worker.test.ts`였음. `freshWindow()`가 최대 5.05초를 기다리는데 Vitest 기본 타임아웃이 5초라, 시작 시각이 Rate Limiting 창 끝에 걸리면 실패했음 → 해당 테스트 두 개에 20초 타임아웃 부여. `apps/cleanup` 도중 끊긴 것처럼 보인 이유는 `cleanup.step.ok` 로그가 `report.units` 전체를 한 줄(약 160KB)에 찍어 `gh run view --log`가 64KiB 초과 줄에서 조용히 출력을 멈췄기 때문(원본 로그는 `gh api repos/<owner>/<repo>/actions/jobs/<id>/logs`로 받으면 끊기지 않음) → 스텝 로그는 건수만 남기도록 수정(스텝 반환값은 그대로). `outputGateBroken`·uncaught exception 출력은 통과한 실행에도 똑같이 나오며 실패와 무관. **미확인**: 푸시 후 GitHub Actions 반복 통과 여부 및 `gh run view --log` 끝까지 출력 여부.
+- **삭제 잡의 문제 세 가지 (수정됨, 2026-11-29 — `apps/cleanup/container/src/hapsu_cleanup/`)**:
+  - ① 0바이트 디렉터리 표시 객체(`…/hapsu-gdpr-<batch>/<day>/`): 원인은 `pyarrow` `S3FileSystem.delete_file()`이 삭제 뒤 상위 디렉터리 표시를 다시 쓰는 동작 → S3에 `HEAD`/`DELETE`를 직접 보내는 `S3ObjectDeleter`(`store.py`)로 바꿈.
+  - ② 커밋 후 정리 과다 읽기(리허설 `identity_edges` 660초): 커밋 후 정리·중단·오래된 준비분 정리를 테이블당 한 번의 테이블 로드·매니페스트 읽기로 묶음.
+  - ③ 파티션당 단계 오버헤드(리허설 약 17초): rewrite당 매니페스트 읽기를 2회에서 1회로 줄이고 병렬화(최대 16스레드), R2 자격 증명 조회와 `state.json` 재다운로드를 한 번으로 줄임(파티션당 남는 오버헤드 3~5초는 추정치이며 실측 아님).
+  - **실제 계정 검증**(일회용 스택, `apps/cleanup/container/live/verify_gdpr.py`, 스택 정리됨): 모든 체크 통과, 중단 경로가 실제 R2에서 교체 파일을 지움, 실행 후 버킷에 디렉터리 표시 객체 0개·0바이트 객체 0개. 커밋 단계는 `events` 7.1초, `identity_edges` 8.0초(단, 파티션이 몇 개뿐인 작은 데이터).
+  - **미확인**: 리허설 규모(78일)에서 `identity_edges` 커밋 단계 660초와 파티션당 17초가 얼마로 줄었는지(`poc/3/poc3 all --profile rehearsal` 재실행 필요, 본 PoC 3 실행 전 권장). 더 줄여야 할 때의 구조 변경 선택지(미구현): 파티션 묶음 스텝, 컨테이너 상주 HTTP 워커(8절 7번과 연결), plan 시점 후보 파티션 프루닝.
 - **할당량 검증 스크립트**(`apps/ingest/scripts/quota-live.sh`)가 정리 단계에서 `wrangler tail` 프로세스를 끝내지 않음.
 
 **작업 방식 메모**
 
 - 에이전트는 워크트리에서 구현만 하고 커밋하지 않음. 리드가 코드를 읽고 테스트를 다시 돌린 뒤 `rsync`로 복사해 통합. 커밋과 푸시는 사용자가 요청할 때만.
-- Node는 `.nvmrc`의 버전(24)을 사용: `nvm use` 또는 `export PATH="$HOME/.nvm/versions/node/v24.15.0/bin:$PATH"`. 최소 22.12이고 그 미만은 `pnpm`이 거부함(이 머신의 기본 Node는 20이라 매번 맞춰야 함). 토큰은 레포 루트 `.env`를 `set -a; . ./.env; set +a`로 읽고 출력하지 않음.
+- 구현 워커는 Orca의 Antigravity 에이전트(Gemini 4 Neon)를 자식 워크트리에서 실행했고 문서 작업도 워커에게 위임함(사용자 지시, 2026-11-29).
+- Node는 `.nvmrc`의 버전(24)을 사용: `nvm use` 우선(직접 경로 지정 시 `$HOME/.nvm/versions/node/<설치된 24.x>/bin`, 이 머신 설치 버전은 `v24.11.1`). 최소 22.12이고 그 미만은 `pnpm`이 거부함(이 머신의 기본 Node는 20이라 매번 맞춰야 함). 토큰은 레포 루트 `.env`를 `set -a; . ./.env; set +a`로 읽고 출력하지 않음.
 - 일부 에이전트는 샌드박스 때문에 `.env`를 읽지 못함. 그 경우 실행 스크립트를 남기게 하고 리드가 실행.
 - Cloudflare API를 Python `urllib`로 부르면 봇 차단(403, 1010)에 걸림. `curl`이나 Node `fetch`를 쓸 것.
 
