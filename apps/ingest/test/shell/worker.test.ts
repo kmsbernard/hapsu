@@ -30,7 +30,8 @@ const BYTE_LIMIT_KEY = "FAKE_BYTE_LIMIT_KEY";
 /**
  * Waits for the start of a new limiter window if the current one ends within 5 s. Miniflare's
  * limiter windows are aligned to the wall clock, so a test that counts to a limit must not
- * straddle a rollover.
+ * straddle a rollover. Callers can sleep up to ~5 s here, so they must pass a Vitest timeout
+ * above the 5 s default to cover the wait plus the test body.
  */
 async function freshWindow(periodMs = 10_000): Promise<void> {
   const left = periodMs - (Date.now() % periodMs);
@@ -393,7 +394,7 @@ describe("rate limits", () => {
       if ((await env.KEY_RATE_LIMITER.limit({ key })).success) allowed++;
     }
     expect(allowed).toBe(3000);
-  });
+  }, 20_000);
 
   it.each([
     ["key", "KEY_RATE_LIMITER"],
@@ -487,7 +488,7 @@ describe("byte limit per key", () => {
     });
     // A request-rate rejection is told apart in the log.
     expect(logs.requestLines().filter((l) => l.outcome === "rate_limited")).toEqual([]);
-  });
+  }, 20_000);
 });
 
 describe("byte quota per key (src/quota/)", () => {

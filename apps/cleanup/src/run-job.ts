@@ -53,6 +53,11 @@ export interface JobStepOptions {
   /** Persist and log this instead of the job's report, to keep step output small and fixed. */
   summarize?: (report: JobReport) => JobReport;
   /**
+   * Shape of the report for `cleanup.step.*` logs when it differs from `summarize` (for example,
+   * omitting large arrays that later steps need in the persisted output). Defaults to `summarize`.
+   */
+  summarizeLog?: (report: JobReport) => JobReport;
+  /**
    * Compensation Workflows runs when the instance fails, or is terminated with `--rollback`,
    * after this step started (saga rollback). It receives this step's output (undefined if the
    * step itself failed) and cannot run steps, so it calls `runJobAttempt` directly.
@@ -81,7 +86,9 @@ export async function runJobAttempt(
   command: JobCommand,
   timeoutMs: number,
   attempt: number,
-  options: Pick<JobStepOptions, "acceptFailure" | "summarize"> & { freshContainer?: boolean } = {},
+  options: Pick<JobStepOptions, "acceptFailure" | "summarize" | "summarizeLog"> & {
+    freshContainer?: boolean;
+  } = {},
 ): Promise<JobAttempt> {
   const run = await runner.runJob({
     argv: [command.job, ...command.args],
@@ -108,23 +115,29 @@ export async function runJobAttempt(
     return { kind: "retryable", run, reason: outcome.reason };
   }
   const summarize = (report: JobReport) => options.summarize?.(report) ?? report;
+  const summarizeLog = (report: JobReport) =>
+    options.summarizeLog ? options.summarizeLog(report) : summarize(report);
   if (outcome.kind === "terminal") {
     const report = outcome.report;
     if (report && options.acceptFailure?.(report)) {
       const kept = summarize(report);
-      log("cleanup.step.accepted_failure", { ...fields, reason: outcome.reason, report: kept });
+      log("cleanup.step.accepted_failure", {
+        ...fields,
+        reason: outcome.reason,
+        report: summarizeLog(report),
+      });
       return { kind: "accepted", run, report: kept };
     }
     log("cleanup.step.failed", {
       ...fields,
       reason: outcome.reason,
-      report: report && summarize(report),
+      report: report && summarizeLog(report),
       stderrTail: run.stderrTail,
     });
     return { kind: "terminal", run, reason: outcome.reason };
   }
   const kept = summarize(outcome.report);
-  log("cleanup.step.ok", { ...fields, report: kept });
+  log("cleanup.step.ok", { ...fields, report: summarizeLog(outcome.report) });
   return { kind: "ok", run, report: kept };
 }
 

@@ -9,7 +9,10 @@ import {
   MAX_UNITS,
   readPlan,
   staleUnits,
+  summarizeCommitForLog,
   summarizeFinalize,
+  summarizePlan,
+  summarizePlanForLog,
 } from "../src/gdpr-workflow.ts";
 import { ACCOUNT, attachFake, FakeContainer, type FakeExec, TOKEN } from "./helpers.ts";
 
@@ -592,6 +595,40 @@ describe("GdprWorkflow", () => {
     // Nothing paused, so no abort; the lease plan took is given back.
     expect(trace(fake)).toEqual(["start", "plan", "release", "destroy"]);
     expect(logged()).toContain(`more than one instance runs (${MAX_UNITS})`);
+
+    // Persisted plan step output keeps `units` for later steps, while logs keep only counts
+    // so every single log line stays far below 64 KiB (even for 8,001 units).
+    const planStep = (await instance.waitForStepResult({ name: "plan" })) as {
+      report: { units?: string[]; unit_count?: number };
+    };
+    expect(planStep.report.units).toHaveLength(MAX_UNITS + 1);
+    const lines = logs.mock.calls.map((call) => call.join(" "));
+    const encoder = new TextEncoder();
+    for (const line of lines) {
+      expect(encoder.encode(line).byteLength).toBeLessThan(4 * 1024);
+    }
+    const planLog = lines
+      .map((line) => {
+        try {
+          return JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          return undefined;
+        }
+      })
+      .find((entry) => entry?.event === "cleanup.step.ok" && entry?.step === "plan");
+    expect(planLog?.report).toMatchObject({
+      ok: true,
+      status: "planned",
+      batch_id: BATCH,
+      eligible_through_day: "2026-11-26",
+      requests: 2,
+      targets: 2,
+      conflicts: 1,
+      unit_count: MAX_UNITS + 1,
+      tables: ["events", "identity_edges"],
+    });
+    expect(planLog?.report).not.toHaveProperty("units");
+    expect(planLog?.report).not.toHaveProperty("units_remaining");
   });
 
   it('{"action":"plan"} is a read-only preview: no lease, nothing claimed', async () => {
@@ -952,5 +989,75 @@ describe("summarizeFinalize", () => {
     expect(text).not.toContain("req_01");
     expect(text).not.toContain(TOMBSTONE);
     expect(text).not.toContain('"partitions":');
+  });
+});
+
+describe("summarizePlanForLog and summarizeCommitForLog", () => {
+  it("keeps plan scalar summary and counts in logs while leaving units in summarizePlan", () => {
+    const units = Array.from({ length: MAX_UNITS + 1 }, (_, i) => {
+      const day = new Date(Date.UTC(2000, 0, 1) + i * 86_400_000).toISOString().slice(0, 10);
+      return `events/${day}`;
+    });
+    const raw = {
+      job: "gdpr",
+      action: "plan",
+      ok: true,
+      status: "planned",
+      batch_id: BATCH,
+      phase: "planned",
+      eligible_through_day: "2026-11-26",
+      requests: 2,
+      targets: 2,
+      conflicts: 1,
+      tables: ["events"],
+      units,
+      unit_count: units.length,
+      stale_requests_removed: 3,
+      carry_over_waiting: 1,
+    };
+    const persisted = summarizePlan(raw);
+    expect(persisted.units).toHaveLength(MAX_UNITS + 1);
+
+    const forLog = summarizePlanForLog(raw);
+    expect(forLog).not.toHaveProperty("units");
+    expect(forLog).not.toHaveProperty("units_remaining");
+    expect(forLog).toMatchObject({
+      ok: true,
+      status: "planned",
+      batch_id: BATCH,
+      requests: 2,
+      targets: 2,
+      conflicts: 1,
+      unit_count: MAX_UNITS + 1,
+      stale_requests_removed: 3,
+      carry_over_waiting: 1,
+    });
+    expect(new TextEncoder().encode(JSON.stringify(forLog)).byteLength).toBeLessThan(1024);
+
+    // Derives unit_count if the raw report omitted it.
+    const { unit_count: _, ...withoutCount } = raw;
+    expect(summarizePlanForLog(withoutCount)).toMatchObject({
+      unit_count: MAX_UNITS + 1,
+    });
+  });
+
+  it("drops stale_units and caps error in commit logs", () => {
+    const staleUnitsList = Array.from({ length: MAX_UNITS + 1 }, (_, i) => `events/2026-${i}`);
+    const raw = {
+      job: "gdpr",
+      action: "commit",
+      ok: false,
+      status: "stale",
+      stale_units: staleUnitsList,
+      error: `StalePrepare: ${JSON.stringify(staleUnitsList)}`,
+    };
+    const forLog = summarizeCommitForLog(raw);
+    expect(forLog).not.toHaveProperty("stale_units");
+    expect(forLog).toMatchObject({
+      ok: false,
+      status: "stale",
+      stale_unit_count: MAX_UNITS + 1,
+    });
+    expect(new TextEncoder().encode(JSON.stringify(forLog)).byteLength).toBeLessThan(1024);
   });
 });

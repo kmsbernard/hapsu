@@ -213,24 +213,52 @@ function compactionSummary(value: Json | undefined): JsonObject | undefined {
   return out;
 }
 
+const PLAN_LOG_KEYS = [
+  ...REPORT_KEYS,
+  "phase",
+  "eligible_through_day",
+  "requests",
+  "targets",
+  "conflicts",
+  "unit_count",
+  "tables",
+  "stale_requests_removed",
+  "carry_over_waiting",
+];
+
 /** The plan step's persisted output: what later steps need, plus counts. */
 export function summarizePlan(report: JobReport): JobReport {
   return {
     ok: report.ok,
-    ...pick(report, [
-      ...REPORT_KEYS,
-      "phase",
-      "eligible_through_day",
-      "requests",
-      "targets",
-      "conflicts",
-      "unit_count",
-      "tables",
-      "units",
-      "stale_requests_removed",
-      "carry_over_waiting",
-    ]),
+    ...pick(report, [...PLAN_LOG_KEYS, "units"]),
   };
+}
+
+/**
+ * The plan step's log summary: counts and scalar fields only, without the `units` list
+ * (up to MAX_UNITS strings, which would bloat a single log line past 64 KiB).
+ */
+export function summarizePlanForLog(report: JobReport): JobReport {
+  const out: JobReport = { ok: report.ok, ...pick(report, PLAN_LOG_KEYS) };
+  if (Array.isArray(report.units) && out.unit_count === undefined) {
+    out.unit_count = report.units.length;
+  }
+  return out;
+}
+
+/**
+ * The commit step's log summary: replaces a potentially large `stale_units` list with its
+ * count and caps `error`, while keeping all scalar fields. The step's persisted output still
+ * carries `stale_units` for `staleUnits()`.
+ */
+export function summarizeCommitForLog(report: JobReport): JobReport {
+  const { stale_units, ...rest } = report;
+  const out: JobReport = { ...rest, ok: report.ok };
+  if (Array.isArray(stale_units)) out.stale_unit_count = stale_units.length;
+  if (typeof out.error === "string" && out.error.length > 500) {
+    out.error = `${out.error.slice(0, 500)}...`;
+  }
+  return out;
 }
 
 /**
@@ -518,6 +546,7 @@ async function runGdpr(
     PLAN_POLICY,
     {
       summarize: summarizePlan,
+      summarizeLog: summarizePlanForLog,
     },
   );
   let plan: GdprPlan;
@@ -635,7 +664,7 @@ async function commitSteps(
       round === 0 ? `commit ${table}` : `commit ${table} (stale ${round})`,
       gdprCommand("commit", "--batch", batch, "--table", table, "--owner", owner),
       COMMIT_POLICY,
-      { acceptFailure: isStalePrepare },
+      { acceptFailure: isStalePrepare, summarizeLog: summarizeCommitForLog },
     );
     if (result.report.ok) return result;
     let units: string[];
