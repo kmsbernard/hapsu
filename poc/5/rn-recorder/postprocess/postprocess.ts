@@ -331,7 +331,7 @@ export interface ExpectedRow {
 export function readResponsesTable(
   path: string,
   column: number,
-  headerMatch: RegExp,
+  expectedHeader: string,
 ): Record<string, ExpectedRow> {
   const out: Record<string, ExpectedRow> = {};
   const lines = readFileSync(path, "utf8").split("\n");
@@ -344,14 +344,14 @@ export function readResponsesTable(
       .slice(1, -1)
       .map((c) => c.trim());
     if (cells[0] === "Status") {
-      headerOk = headerMatch.test(cells[column] ?? "");
+      headerOk = cells[column]?.split(" (")[0] === expectedHeader;
       continue;
     }
     if (!headerOk || !/^(\d{3}|2xx)$/.test(cells[0] ?? "")) continue;
     const text = cells[column] ?? "";
     out[cells[0] as string] = { text, ...categorize(text) };
   }
-  if (!headerOk) throw new Error(`responses.ts: column ${column} does not match ${headerMatch}`);
+  if (!headerOk) throw new Error(`responses.ts: column ${column} does not match ${expectedHeader}`);
   return out;
 }
 
@@ -1310,7 +1310,7 @@ export function runPostprocess(opts: PostprocessOptions): PostprocessSummary {
       const expected = readResponsesTable(
         opts.responsesTs,
         info.responses_ts_column,
-        sdk === "segment" ? /Segment RN/ : /posthog-react-native/,
+        `${sdk === "segment" ? "Segment RN" : info.package} ${info.version}`,
       );
       const retryTable: Json = {};
       const differences: string[] = [];
@@ -1345,12 +1345,12 @@ export function runPostprocess(opts: PostprocessOptions): PostprocessSummary {
       const longRun = latest.get("segment-401-long");
       const long = sdk === "segment" && longRun ? analyzeLong(longRun, sdk) : null;
       if (
-        long &&
-        long.verdict !== "retries_forever" &&
-        expected["401"]?.category === "kept_until_recovery"
+        (long?.verdict === "retries_forever" ||
+          long?.verdict === "retries_with_growing_interval") &&
+        expected["401"]?.category === "dropped_first_attempt"
       ) {
         differences.push(
-          `401 long run: footnote (1) expects resending forever; observed ${String(long.verdict)}`,
+          "401 long run: responses.ts expects a first-attempt drop; the SDK kept retrying",
         );
       }
       const identityRun = latest.get("identity-journey");

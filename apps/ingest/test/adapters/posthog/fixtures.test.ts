@@ -543,7 +543,7 @@ describe("posthog-react-native 4.87.3 constructed sample replay", () => {
     ]);
   });
 
-  it("re-identify without reset: $anon_distinct_id is the previous user and still makes an edge", async () => {
+  it("constructed user-valued $anon_distinct_id still makes an edge", async () => {
     const result = await replay(RN_FIXTURES.reidentify, RN_RECEIVED);
     expect(result.events).toEqual([
       iosRow({

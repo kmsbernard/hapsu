@@ -1,7 +1,7 @@
 # PostHog SDK request fixtures
 
 One JSON file per HTTP request an SDK makes. The PostHog adapter tests replay them
-(`apps/ingest/test/adapters/posthog/`).
+in `apps/ingest/test/adapters/posthog/` and `apps/ingest/test/shell/`.
 
 | Field | Meaning |
 |---|---|
@@ -45,9 +45,27 @@ What the recording shows:
   `GET /flags/definitions?token=…&send_cohorts` with a Bearer personal key for local
   evaluation. Nothing is called at start-up.
 
-## `react-native/4.87.3/`: constructed, not recorded
+## React Native 4.87.3 recordings
 
-**These samples are built by hand from the SDK source; no device or emulator produced them.**
+| Directory | Device | Requests |
+|---|---|---:|
+| [react-native/4.87.3/recorded-android/](react-native/4.87.3/recorded-android/) | Android 16 emulator | 24 |
+| [react-native/4.87.3/recorded-ios/](react-native/4.87.3/recorded-ios/) | iPhone 17 simulator, iOS 27.2 | 25 |
+
+These first-attempt successes cover startup, baseline, identity and lifecycle requests,
+including `GET /array/<token>/config` and `POST /flags/?v=2`. The Android recorder finished
+13/13 scenarios. iOS finished 5/12 required scenarios across the two SDKs, with seven retry
+scenarios pending after G1. The [recording reports](../../poc/5/rn-recorder/results/README.md)
+contain the error and retry measurements.
+
+On both platforms, `identify(B)` after `identify(A)` without `reset()` sent the anonymous UUID
+already used for the journey's anonymous event and first identify. The second edge also
+starts at that UUID and ends at B. The original claim that `$anon_distinct_id = A` received
+the verdict `CONTRADICTED` (`is_previous_user: false`).
+[Android identity journey](../../poc/5/rn-recorder/results/posthog-react-native-4.87.3-android.md#identity-journey) · [iOS identity journey](../../poc/5/rn-recorder/results/posthog-react-native-4.87.3-ios.md#identity-journey)
+
+## Constructed samples in the root of `react-native/4.87.3/`
+
 `posthog-react-native` 4.87.3 (the latest 4.x) with `@posthog/core` 1.69.2 was read from the
 npm tarballs (TypeScript sources recovered from the published source maps). Regenerate with:
 
@@ -55,12 +73,9 @@ npm tarballs (TypeScript sources recovered from the published source maps). Rege
 uv run --script fixtures/posthog/react-native/construct.py
 ```
 
-The structure (keys, nesting, property order, which events carry `$is_identified`, how
-`$screen_name` and `$anon_distinct_id` behave) follows the source. Native values (device
-model, OS version, screen size, locale) are plausible stand-ins. Replace these files with
-real recordings when work plan task I8 records the SDK on a device.
-
-What the source shows:
+These hand-built payloads use illustrative native values. They also exercise inputs absent
+from the recordings, including a `$snapshot` in `misc-1.json` and a user-valued
+`$anon_distinct_id` in `reidentify-1.json`.
 
 - Events go to `POST /batch/` with `{"api_key", "batch", "sent_at"}`. The body is gzipped with
   `Content-Encoding: gzip` only when the runtime has `CompressionStream` and the remote config
@@ -75,6 +90,4 @@ What the source shows:
   `$identify`, `$create_alias` and `$groupidentify` do not carry it.
 - `screen(name)` registers `$screen_name` as a session property, so every later event of the
   session, including `$identify`, carries the last screen name.
-- `identify(B)` while already identified as A, without `reset()`, stores A as the anonymous ID:
-  the `$identify` event then has `$anon_distinct_id = A`, a user ID.
 - Session replay `$snapshot` events go through the same `/batch/` queue.
