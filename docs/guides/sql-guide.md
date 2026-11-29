@@ -29,7 +29,7 @@ Hapsu exposes two physical Apache Iceberg tables directly to agents over **Basin
 
 Both tables live in the `hapsu` Iceberg namespace by default (`HAPSU_NAMESPACE`) and are partitioned by `day(__ingest_ts)` with 365-day TTL retention.
 
-### `hapsu.events` (27 user columns + 1 system column `__ingest_ts`)
+### `hapsu.events` (30 user columns + 1 system column `__ingest_ts`)
 
 | Column | Iceberg type | Nullable | Description |
 |---|---|---|---|
@@ -43,26 +43,29 @@ Both tables live in the `hapsu` Iceberg namespace by default (`HAPSU_NAMESPACE`)
 | `time_basis` | `string` | `NOT NULL` | `corrected` \| `client` \| `received` \| `reset_future` \| `reset_past` \| `invalid`. |
 | `event_kind` | `string` | `NOT NULL` | `track` \| `screen` \| `page` \| `identify` \| `group` \| `alias`. |
 | `event_name` | `string` | `NOT NULL` | Original event name for `track`; fixed constants otherwise (`$screen`, `$pageview`, `$identify`, `$groupidentify`, `$create_alias`). |
-| `view_name` | `string` | `NULL` | Explicit screen/page name on `screen`/`page` events. *(Promoted column)* |
+| `view_name` | `string` | `NULL` | Explicit screen/page name on `screen`/`page` events (`NULL` on PostHog `$pageview`). *(Promoted column)* |
+| `page_host` | `string` | `NULL` | Host of the web page the event happened on: lowercase, no port. Set on every event that carries a page. *(Promoted column)* |
+| `page_path` | `string` | `NULL` | Path of that page, without query string or fragment. Group by `page_host` and `page_path` together. *(Promoted column)* |
+| `referrer_host` | `string` | `NULL` | Host of the referrer as the SDK reports it (`NULL` when there is none). Segment reports the previous document; PostHog repeats the referrer the visit arrived with on every event. *(Promoted column)* |
 | `distinct_id` | `string` | `NOT NULL` | **Primary actor key.** The only column to use for user filters, grouping, and joins. |
 | `distinct_id_kind` | `string` | `NOT NULL` | `user` \| `anonymous` \| `unknown`. |
 | `user_id` | `string` | `NULL` | Account ID only when explicitly stated in the payload. **Do not filter on this alone** (PostHog rows are often `NULL`). |
 | `anonymous_id` | `string` | `NULL` | Anonymous ID only when explicitly stated. **Do not filter on this alone.** |
-| `session_id` | `string` | `NULL` | Session ID (PostHog `$session_id`; `NULL` for Segment by default). *(Promoted column)* |
+| `session_id` | `string` | `NULL` | Session ID the client states (PostHog `$session_id`, Segment `context.sessionId`; Segment SDKs send none by default). *(Promoted column)* |
 | `platform` | `string` | `NOT NULL` | `ios` \| `android` \| `web` \| `server` \| `unknown`. *(Promoted column)* |
 | `os_name` | `string` | `NULL` | Lowercase device OS name (`NULL` for server events). *(Promoted column)* |
 | `os_version` | `string` | `NULL` | Device OS version (`NULL` for server events). *(Promoted column)* |
 | `app_version` | `string` | `NULL` | Device app version (`NULL` for server events). *(Promoted column)* |
 | `country_code` | `string` | `NULL` | Uppercase ISO 3166-1 alpha-2 from client `request.cf.country` only (`NULL` for server events and `T1`/`XX`). *(Promoted column)* |
 | `properties` | `string` (JSON) | `NOT NULL` | Business event properties JSON object (`{}` when absent). |
-| `traits` | `string` (JSON) | `NULL` | User/group attribute updates (Segment `identify`/`group` traits, PostHog `$set`). |
-| `context` | `string` (JSON) | `NOT NULL` | Unified Segment-path device/OS/app/locale/library/geo metadata (`{}` when absent). |
+| `traits` | `string` (JSON) | `NULL` | Attribute updates: the group's on `group` events (Segment group traits, PostHog `$group_set`), the user's elsewhere (Segment identify traits, PostHog `$set`). |
+| `context` | `string` (JSON) | `NOT NULL` | Device/OS/app/locale/library/page/campaign metadata on Segment's paths (`{}` when absent). Values Hapsu defines or adds live under `hapsu.*`. `get_schema` lists every documented path. |
 | `source_protocol` | `string` | `NOT NULL` | `segment` \| `posthog`. |
 | `sdk_name` | `string` | `NULL` | Sending SDK library name (`NULL` for direct HTTP calls). |
 | `sdk_version` | `string` | `NULL` | Sending SDK version. |
 | `normalization_version` | `int32` | `NOT NULL` | Adapter normalization rule version. |
 
-<!-- TODO(G2): confirm the 7 promoted columns (session_id, view_name, platform, os_name, os_version, app_version, country_code) after PoC 5 real-SDK fill-rate measurements -->
+<!-- TODO(G2): confirm the 7 promoted columns (session_id, view_name, platform, os_name, os_version, app_version, country_code) after PoC 5 real-SDK fill-rate measurements, and the 3 web columns (page_host, page_path, referrer_host) after recording posthog-js and analytics.js in real browsers -->
 
 ### `hapsu.identity_edges` (9 user columns + 1 system column `__ingest_ts`)
 
@@ -229,7 +232,7 @@ WHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
 LIMIT 20
 ```
 
-- **Unified `context` dialect:** Both Segment and PostHog device/OS/app/screen/library metadata live in `context` using Segment paths (`os.name`, `os.version`, `app.version`, `app.build`, `device.manufacturer`, `device.model`, `locale`, `timezone`, `library.name`, `library.version`, `screen.width`, `screen.height`, `geo.*`, `current_view_name`). Do **not** search `properties` for PostHog `$os`, `$app_version`, `$device_model`, etc. — they were moved to `context`.
+- **Unified `context` dialect:** Both Segment and PostHog device/OS/app/screen/library metadata live in `context` using Segment paths (`os.name`, `os.version`, `app.version`, `app.build`, `device.manufacturer`, `device.model`, `locale`, `timezone`, `library.name`, `library.version`, `screen.width`, `screen.height`, `page.*`, `campaign.*`, and Hapsu's own values under `hapsu.*` such as `hapsu.geo.*` and `hapsu.current_view_name`). Do **not** search `properties` for PostHog `$os`, `$app_version`, `$device_model`, etc. — they were moved to `context`.
 - **Cheaper promoted columns:** Prefer `platform`, `os_name`, `os_version`, `app_version`, `country_code`, `view_name`, and `session_id` over parsing `context` or `properties` when available — Parquet columnar reads skip the JSON column entirely.
 
 ---

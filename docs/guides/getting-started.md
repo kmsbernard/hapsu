@@ -232,6 +232,8 @@ hapsu cf upgrade --name <instance> --only ingest
 - After each deploy, `cf upgrade` checks the active deployment and probes `/healthz` on public Workers. If your Workers sit behind custom domains or Cloudflare Access where `workers.dev` is disabled, pass `--skip-verify`.
 
 > **Schema immutability:** Basin Pipelines stream schemas cannot be modified in place after creation. `cf upgrade` updates Worker code only; stream schema changes require a new stream/instance.
+>
+> **Instances created before the 30-column `events` schema (`normalization_version` 1) cannot be upgraded.** Their stream has 27 columns, and `cf upgrade` does not check for that: the new ingest Worker would send three columns the stream does not have, and the new MCP guide would query columns the table lacks. Create a fresh instance with `cf init` and remove the old one with `cf teardown`. <!-- TODO(G2): make cf upgrade refuse a stream whose columns differ from the packaged schema -->
 
 ---
 

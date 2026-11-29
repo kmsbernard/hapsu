@@ -8,8 +8,25 @@
 
 ## 1. IP Address & Geolocation Policy
 
-- **Client IP addresses are never stored.** `hapsu-ingest` reads `CF-Connecting-IP` solely in memory as the transient key for `IP_RATE_LIMITER`. IP addresses are never written to `events`, `identity_edges`, the `WriteKeyQuota` Durable Object, or Workers logs.
-- **Client-only Cloudflare geolocation (`request.cf`):** Hapsu extracts only `country` (stored in `country_code`, uppercase ISO 3166-1 alpha-2) and `region`/`city` (stored in `context.geo.*`). Coordinates (`latitude`/`longitude`) are never read.
+- **The client's IP address is not collected by default.** `hapsu-ingest` reads `CF-Connecting-IP` in memory as the transient key for `IP_RATE_LIMITER`. IP addresses are never written to `identity_edges`, the `WriteKeyQuota` Durable Object, or Workers logs, and an IP a payload carries (Segment `context.ip`, PostHog `properties.$ip`) is removed.
+- **Three Worker variables decide what personal data `events` keeps.** Set them on `hapsu-ingest` as `"true"` or `"false"` (case and surrounding spaces are ignored); anything else, an empty value included, makes the Worker answer `503` rather than guess.
+
+  | Variable | Default | Effect |
+  |---|---|---|
+  | `PRIVACY_COLLECT_IP` | `false` | When `true`, an IP address is stored in `context.ip`: the one the payload states, else, for events from a client SDK, the address the request came from. A server SDK's own address is never used (it is the data center's). |
+  | `PRIVACY_COLLECT_USER_AGENT` | `true` | When `false`, the browser User-Agent string and client hints are dropped (Segment `context.userAgent` / `userAgentData`, PostHog `$raw_user_agent`). Parsed values such as PostHog's `$browser` stay. Segment's web SDK reports the browser only through the User-Agent, so turning this off removes browser breakdowns for Segment web traffic. |
+  | `PRIVACY_STRIP_URL_QUERY` | `false` | When `true`, query strings and fragments are removed from stored page and referrer URLs, including PostHog's session-entry and first-touch URLs. Hosts, paths and extracted UTM values stay. It does not help when a secret is part of the path (`/reset/<token>`), and it does not touch URLs an app puts in its own event properties. |
+
+  The settings apply to events ingested after the change; they do not rewrite stored rows. They never change an `event_id`.
+
+  **What the settings cover.** They name the fields the supported SDKs write and the places those SDKs write them, and inspect nothing else:
+
+  - IP: Segment `context.ip`; PostHog `$ip` in `properties`, `$set`, `$set_once` and `traits`.
+  - User-Agent: Segment `context.userAgent` and `userAgentData`; PostHog `$raw_user_agent` and `$initial_raw_user_agent` in the same four places.
+  - Page and referrer URLs: `context.page`; a Segment page call's own `url`, `path`, `referrer` and `search`; PostHog's current, session-entry and first-touch URL and path keys in the same four places; the page URL repeated inside `$web_vitals` metrics; the page URLs that key `$$heatmap` data.
+
+  Not covered: URLs of things other than the page (link targets and element chains from autocapture, resource URLs in web-vitals attribution), and what an app puts in its own event properties, traits or custom context keys. The settings go by field and place, not by who wrote the value: an app that writes one of the SDK's keys in one of the places listed above (say `$current_url` inside `$set`) gets the same treatment as the SDK, and the same key anywhere else is left alone. A value that merely looks like an IP address or a URL (a group named after an IP, a link in a custom property) is the app's data and is stored as sent. If such data must not be stored, do not send it.
+- **Client-only Cloudflare geolocation (`request.cf`):** Hapsu extracts only `country` (stored in `country_code`, uppercase ISO 3166-1 alpha-2) and `region`/`city` (stored in `context.hapsu.geo.*`). Coordinates (`latitude`/`longitude`) are never read.
   - Special Cloudflare country codes `T1` (Tor) and `XX` (unknown) are normalized to `NULL`.
   - Geo enrichment is applied **only to client SDK traffic** (determined from Segment `context.library` / PostHog `$lib`). Python and other server SDK requests always leave `country_code` as `NULL` so server events are not misattributed to a cloud datacenter's country.
 

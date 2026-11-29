@@ -17,6 +17,8 @@ Pin your SDKs to the tested major/minor ranges below. Protocol and retry behavio
 | **Segment** | React Native | `@segment/analytics-react-native` (MIT) | **`2.24.x`** (tested `2.24.2`) | Native modules required (**Expo Go not supported**). **Do not use `<= 2.22.x`**: older versions retry `401` indefinitely on revoked write keys. |
 | **Segment** | Python server | `segment-analytics-python` (MIT) | **`2.4.x`** (tested `2.4.0`) | Supports `gzip=True`. Numeric `user_id` values are converted to strings losslessly. |
 | **PostHog** | React Native | `posthog-react-native` (MIT) | **`4.x`** (tested `4.87.3`) | Works in **Expo Go** and bare/dev builds (`host` only). Capture v1 (`5.x`) is planned post-v0. |
+| **Segment** | Web | `@segment/analytics-next` (MIT) | recorded with `1.84.4` | Default one-call-per-event transport and the batching strategy both work. Sends no session ID. <!-- TODO(G2): verified by replaying recorded browser requests through the Worker; not yet run end to end from a real browser against a deployed Worker, nor on physical phones --> |
+| **PostHog** | Web | `posthog-js` (MIT) | recorded with `1.455.4` | Default transport (`/e/`, gzip) works as is. Feature flags, session replay and surveys are answered as "off". <!-- TODO(G2): same verification limit as the Segment web row --> |
 | **PostHog** | Python server | `posthog` (MIT) | **`7.x` (V0 mode, tested `7.91.4`)** | **Do not upgrade to `posthog` `8.x` yet**: `8.x` sends Capture v1 only (planned post-v0). |
 
 ---
@@ -92,6 +94,41 @@ posthog.capture("user-42", "order_completed", properties={"amount": 49.99, "curr
 posthog.flush()
 ```
 
+### Segment — Web (`@segment/analytics-next`)
+
+```js
+import { AnalyticsBrowser } from "@segment/analytics-next";
+
+const analytics = AnalyticsBrowser.load(
+  // cdnURL: where the SDK fetches /v1/projects/<writeKey>/settings.
+  { writeKey: "<SEGMENT_WRITE_KEY>", cdnURL: "https://<ingest-host>" },
+  // apiKey is required here: Hapsu's settings response carries none, and without it the SDK
+  // sends no write key and every upload is answered 401.
+  {
+    integrations: {
+      "Segment.io": {
+        apiKey: "<SEGMENT_WRITE_KEY>",
+        apiHost: "<ingest-host>/v1",
+        protocol: "https",
+      },
+    },
+  },
+);
+analytics.page();
+analytics.track("Order Completed", { revenue: 49.99, currency: "USD" });
+```
+
+### PostHog — Web (`posthog-js`)
+
+```js
+import posthog from "posthog-js";
+
+posthog.init("<POSTHOG_PROJECT_KEY>", { api_host: "https://<ingest-host>" });
+posthog.capture("order_completed", { amount: 49.99, currency: "USD" });
+```
+
+The ingest host may be a different origin from your site: every route answers CORS preflights and echoes the request's `Origin`. Web events get `platform = 'web'` on every device, and the page they happened on in `page_host`, `page_path` and `referrer_host` (see the SQL guide for how the two protocols differ on the referrer).
+
 ### Quick verification with `curl`
 
 ```bash
@@ -144,8 +181,8 @@ Events become queryable in Basin SQL / MCP after about **2 minutes** (60-second 
 
 | Protocol | Routes | Success response |
 |---|---|---|
-| Segment | `POST /v1/b`, `POST /v1/batch`, `POST /v1/track`, `POST /v1/identify`, `POST /v1/screen`, `POST /v1/page`, `POST /v1/group`, `POST /v1/alias` | `200 {"success": true}` |
-| PostHog | `POST /batch/`, `POST /batch`, `POST /i/v0/ai/batch/`, `POST /i/v0/ai/batch`, `POST /capture/`, `POST /capture` | `200 {"status": 1}` |
+| Segment | `POST /v1/b`, `POST /v1/batch`, `POST /v1/track`, `POST /v1/identify`, `POST /v1/screen`, `POST /v1/page`, `POST /v1/group`, `POST /v1/alias`, and the web SDK's one-letter forms `POST /v1/t`, `/v1/i`, `/v1/p`, `/v1/s`, `/v1/g`, `/v1/a` | `200 {"success": true}` |
+| PostHog | `POST /batch/`, `POST /batch`, `POST /i/v0/ai/batch/`, `POST /i/v0/ai/batch`, `POST /capture/`, `POST /capture`, and posthog-js's `POST /e/`, `POST /e` (gzip bodies are recognised from their first bytes when no `Content-Encoding` or `compression` names them) | `200 {"status": 1}` |
 
 ### Auxiliary routes (fixed responses, no body read, no quota consumed)
 
@@ -168,13 +205,13 @@ Both protocols land in the exact same `events` and `identity_edges` tables. Key 
 | Behavior | Segment | PostHog |
 |---|---|---|
 | **Event categories (`event_kind` / `event_name`)** | `track` keeps original `event`; `screen` → `$screen`, `page` → `$pageview`, `identify` → `$identify`, `group` → `$groupidentify`, `alias` → `$create_alias`. | General events → `track`; `$screen`, `$pageview`, `$identify`, `$groupidentify`, `$create_alias` map to matching `event_kind`. |
-| **Screen / page name (`view_name`)** | `screen` / `page` `name` field. | `$screen` `properties.$screen_name`. On non-`$screen` events, `$screen_name` moves to `context.current_view_name`. |
+| **Screen / page name (`view_name`)** | `screen` / `page` `name` field. | `$screen` `properties.$screen_name`. On non-`$screen` events, `$screen_name` moves to `context.hapsu.current_view_name`. |
 | **Actor identity (`distinct_id`)** | `userId` if present (`distinct_id_kind='user'`), else `anonymousId` (`'anonymous'`). | Top-level `distinct_id` (fallback `properties.distinct_id`; mismatch quarantines the event). `$identify` sets `user_id=distinct_id`, `anonymous_id=$anon_distinct_id`. |
 | **Identity edges (`identity_edges`)** | Written on `identify` (`edge_type='identify'`) and on server SDK non-identify events carrying both `userId` & `anonymousId` (`edge_type='observed'`, isolate LRU-deduplicated). | Written on `$identify` when `$anon_distinct_id` is present (`edge_type='identify'`). |
 | **User traits (`traits`)** | `identify` / `group` `traits`. Repeated `context.traits` attached by RN SDKs are **dropped by default**. | `properties.$set` is moved into `traits` (not duplicated in `properties`). `$set_once` and `$unset` remain in `properties`. |
-| **Device/OS/App metadata (`context`)** | Kept in Segment's native `context` structure + `geo` (client SDKs only). | Allowlisted `$` keys (`$os*`, `$app_*`, `$device_*`, `$locale`, `$timezone`, `$screen_*`, `$lib*`) are **moved** out of `properties` into `context` under Segment paths (e.g. `$os_name` → `context.os.name`, `$device_model` → `context.device.model`). |
-| **Dropped payloads** | `_metadata`, per-event `integrations`, repeated `context.traits`, body `writeKey`. | `$snapshot` (session replay), body `api_key`. |
-| **Server vs client Geo** | `request.cf` (`country_code`, `context.geo.*`) is enriched **only for client SDKs**, never Python/server SDKs (prevents datacenter country pollution). | Same. |
+| **Device/OS/App metadata (`context`)** | Kept in Segment's native `context` structure (minus `traits`, `ip` and any client-sent `hapsu`) + `hapsu.geo` (client SDKs only). | Allowlisted `$` keys (`$os*`, `$app_*`, `$device_*`, `$locale`, `$timezone`, `$screen_*`, `$lib*`) are **moved** out of `properties` into `context` under Segment paths (e.g. `$os_name` → `context.os.name`, `$device_model` → `context.device.model`). Page, campaign and group keys move too (`$current_url` → `context.page.url`, `utm_source` → `context.campaign.source`, `$groups` → `context.hapsu.groups`); `$device_type` goes to `context.hapsu.device_class`. |
+| **Dropped payloads** | `_metadata`, per-event `integrations`, repeated `context.traits`, body `writeKey`, and `context.ip` unless `PRIVACY_COLLECT_IP` is on. | `$snapshot` (session replay), body `api_key`, and `properties.$ip` unless `PRIVACY_COLLECT_IP` is on (it is then stored as `context.ip`, never in `properties`). |
+| **Server vs client Geo** | `request.cf` (`country_code`, `context.hapsu.geo.*`) is enriched **only for client SDKs**, never Python/server SDKs (prevents datacenter country pollution). | Same. |
 | **Clock invariant (`occurred_at`)** | Always UTC and bounded to `[received_at - 30 days, received_at + 5 minutes]`. Out-of-bounds timestamps reset to `received_at` (`time_basis` records `reset_future` / `reset_past` / `invalid`). | Same. Legacy `offset` (ms) is converted as `sent_at - offset` when `timestamp` is absent; `$ignore_sent_at=true` skips drift correction. |
 | **IDs & string hygiene** | Numeric IDs are stringified losslessly; non-safe integers, objects/arrays, blank IDs, or `distinct_id` > 200 chars are **quarantined** (never truncated). Invalid UTF-8 / lone surrogates / NUL bytes become `U+FFFD`. | Same. |
 
