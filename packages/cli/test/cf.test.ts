@@ -2,10 +2,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { formatBytes, quotaObjectName } from "../src/cf/init.ts";
 import { parseJsonc } from "../src/cf/jsonc.ts";
 import { belongsTo, checkInstanceName, instanceNames, newInstanceName } from "../src/cf/naming.ts";
-import { repoSource, workerConfig } from "../src/cf/source.ts";
+import { quotaBudgets, repoSource, workerConfig } from "../src/cf/source.ts";
 import { tail } from "../src/cf/wrangler.ts";
+import { parseSize } from "../src/commands/cf.ts";
 import type { CfDeps } from "../src/io.ts";
 import {
   CF_ACCOUNT,
@@ -184,6 +186,51 @@ describe("deploy-time Wrangler config", () => {
     expect(JSON.stringify(c)).not.toMatch(/PLACEHOLDER|staging/);
   });
 
+  it("ingest: keeps the quota Durable Object binding and SQLite export, default budgets", () => {
+    const c = workerConfig("ingest", source, N, { streamIds: ids });
+    expect(c.durable_objects).toEqual({
+      bindings: [{ name: "WRITE_KEY_QUOTA", class_name: "WriteKeyQuota" }],
+    });
+    expect(c.exports).toEqual({ WriteKeyQuota: { type: "durable-object", storage: "sqlite" } });
+    expect(c.migrations).toBeUndefined();
+    expect(quotaBudgets(c)).toEqual({ dailyBytes: 100_000_000_000, hourlyBytes: 12_000_000_000 });
+    expect((c.vars as Record<string, string>).QUOTA_CHUNK_BYTES).toBe("8000000");
+  });
+
+  it("ingest: --quota-* budgets replace the committed vars, nothing else", () => {
+    const c = workerConfig("ingest", source, N, {
+      streamIds: ids,
+      quota: { dailyBytes: 200_000_000 },
+    });
+    expect(c.vars).toMatchObject({
+      QUOTA_DAILY_BYTES: "200000000",
+      QUOTA_HOURLY_BYTES: "12000000000",
+      MAX_BATCH_EVENTS: "1000",
+    });
+  });
+
+  it("ingest: refuses to deploy a config without the quota binding", () => {
+    for (const strip of [
+      (c: Record<string, unknown>) => delete c.durable_objects,
+      (c: Record<string, unknown>) => delete c.exports,
+      (c: Record<string, unknown>) => {
+        c.exports = { WriteKeyQuota: { type: "durable-object", storage: "legacy-kv" } };
+      },
+    ]) {
+      const broken = {
+        ...source,
+        baseConfig: (app: "ingest" | "mcp" | "cleanup") => {
+          const c = source.baseConfig(app);
+          strip(c);
+          return c;
+        },
+      };
+      expect(() => workerConfig("ingest", broken, N, { streamIds: ids })).toThrow(
+        /WRITE_KEY_QUOTA Durable Object binding/,
+      );
+    }
+  });
+
   it("cleanup: instance Workflow name and absolute Dockerfile path", () => {
     const c = workerConfig("cleanup", source, N, { streamIds: ids });
     expect((c.workflows as { name: string }[]).map((w) => w.name)).toEqual([
@@ -348,6 +395,86 @@ describe("cf init", () => {
     const plan = JSON.parse(res.stdout) as { steps: { id: string; detail: string }[] };
     expect(plan.steps.find((s) => s.id === "bucket")?.detail).toBe("exists, skip");
     expect(plan.steps.find((s) => s.id === "catalog")?.detail).toBe("create");
+  });
+
+  it("deploys the quota namespace, verifies it, and tells the operator how to adjust it", async () => {
+    const fake = new FakeCloudflare();
+    const res = await cf(fake, ["init", "--name", NAME, "--quota-daily", "200MB", "--json"]);
+    expect(res.code).toBe(0);
+    expect(fake.namespaces.map((n) => `${n.script} ${n.class}`)).toContain(
+      `${N.worker.ingest} WriteKeyQuota`,
+    );
+    const ingest = fake.workers.get(N.worker.ingest)?.config as { vars: Record<string, string> };
+    expect(ingest.vars.QUOTA_DAILY_BYTES).toBe("200000000");
+    const out = JSON.parse(res.stdout) as {
+      credentials: { write_key: string };
+      quota: Record<string, unknown>;
+      steps: { id: string; detail?: string }[];
+    };
+    expect(out.quota).toEqual({
+      daily_bytes: 200_000_000,
+      hourly_bytes: 12_000_000_000,
+      worst_case_usd_per_day: 0.01,
+      object_name: quotaObjectName(out.credentials.write_key),
+    });
+    expect(out.steps.find((s) => s.id === "verify")?.detail).toContain(
+      "WriteKeyQuota Durable Object namespace exists",
+    );
+  });
+
+  it("prints the spend bound and the key's quota object with the credentials", async () => {
+    const fake = new FakeCloudflare();
+    const res = await cf(fake, ["init", "--name", NAME]);
+    expect(res.code).toBe(0);
+    const writeKey = Object.keys(
+      JSON.parse(fake.workers.get(N.worker.ingest)?.secrets.INGEST_WRITE_KEYS as string),
+    )[0] as string;
+    expect(res.stdout).toContain(
+      "Spend bound: 100 GB/day and 12 GB/hour per write key (~$6.00/day per key at most)",
+    );
+    expect(res.stdout).toContain(`${N.worker.ingest}_WriteKeyQuota > Data Studio`);
+    expect(res.stdout).toContain(`object ${quotaObjectName(writeKey)}`);
+    // The object name is a hash, never the key.
+    expect(quotaObjectName(writeKey)).not.toContain(writeKey.slice(3, 12));
+  });
+
+  it("names the quota object as the ingest Worker does (pinned vector)", () => {
+    // apps/ingest/test/shell/worker.test.ts pins the same value for this key.
+    expect(quotaObjectName("FAKE_QUOTA_KEY_over")).toBe("4204c8154c7e9b1cded7e36a786452bc");
+  });
+
+  it("parses --quota-* sizes and refuses bad ones", async () => {
+    expect(parseSize("q", "50MB")).toBe(50_000_000);
+    expect(parseSize("q", "1.5 gb")).toBe(1_500_000_000);
+    expect(parseSize("q", "123456")).toBe(123_456);
+    expect(parseSize("q", "2TB")).toBe(2e12);
+    for (const bad of ["", "0", "999", "10 MiB", "-5MB", "lots"])
+      expect(() => parseSize("q", bad)).toThrow(/--q: a size/);
+    expect(formatBytes(12_000_000_000)).toBe("12 GB");
+    expect(formatBytes(150_000_000)).toBe("150 MB");
+    const fake = new FakeCloudflare();
+    const res = await cf(fake, ["init", "--name", NAME, "--quota-hourly", "1MiB"]);
+    expect(res.code).toBe(2);
+    expect(fake.calls).toEqual([]);
+    const dry = await cf(fake, ["init", "--name", NAME, "--dry-run", "--quota-hourly", "50MB"]);
+    expect(dry.stdout).toContain("Byte quota (WriteKeyQuota Durable Object");
+    expect(dry.stdout).toContain("100 GB/day and 50 MB/hour per write key");
+    expect((await cf(fake, ["status", "--name", NAME, "--quota-daily", "1GB"])).stderr).toContain(
+      "--quota-daily does not apply to cf status",
+    );
+  });
+
+  it("an ingest Worker without its quota namespace is not complete; init redeploys it", async () => {
+    const fake = new FakeCloudflare();
+    await cf(fake, ["init", "--name", NAME]);
+    const i = fake.namespaces.findIndex((n) => n.class === "WriteKeyQuota");
+    fake.namespaces.splice(i, 1);
+    const status = await cf(fake, ["status", "--name", NAME]);
+    expect(status.code).toBe(1);
+    expect(status.stdout).toMatch(/quota\s+.*WriteKeyQuota\s+MISSING/);
+    const again = await cf(fake, ["init", "--name", NAME]);
+    expect(again.code).toBe(0);
+    expect(fake.namespaces.some((n) => n.class === "WriteKeyQuota")).toBe(true);
   });
 
   it("generates an instance name from --label", async () => {
@@ -574,6 +701,12 @@ describe("cf teardown", () => {
     expect(disable).toBeLessThan(bucket);
     // Only resources of this instance were deleted.
     for (const p of deletes) expect(p).not.toMatch(/staging|p2_wejnc9|hapsu-p2/);
+    // The Durable Object namespaces went with their Workers; staging's are untouched.
+    expect(res.stderr).toContain(`do-namespace ${N.worker.ingest}_WriteKeyQuota`);
+    expect(fake.namespaces.map((n) => n.script)).toEqual([
+      "hapsu-cleanup-staging",
+      "hapsu-ingest-staging",
+    ]);
     // Registry image deleted through Wrangler.
     expect(fake.calls.map((c) => c.args.slice(0, 3).join(" "))).toContain(
       "containers images delete",
@@ -632,6 +765,20 @@ describe("cf teardown", () => {
     expect(fake.inventory()).toEqual(before);
   });
 
+  it("a Durable Object namespace left after its Worker is reported as a leftover", async () => {
+    const { fake } = await initialized();
+    fake.namespaces.push({
+      id: "f".repeat(32),
+      script: "gone",
+      class: "WriteKeyQuota",
+      name: `${N.worker.ingest}_Orphan`,
+    });
+    const res = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"]);
+    expect(res.code).toBe(1);
+    const out = JSON.parse(res.stdout) as { leftovers: string[] };
+    expect(out.leftovers).toEqual([`do-namespace ${N.worker.ingest}_Orphan`]);
+  });
+
   it("reports what is left and exits 1 when a delete fails", async () => {
     const { fake } = await initialized();
     fake.deny.add("/pipelines/v1/streams/");
@@ -652,6 +799,11 @@ describe("cf status", () => {
     expect(res.stdout).toContain("Config: complete");
     expect(res.stdout).toContain(`https://${N.worker.ingest}.${SUBDOMAIN}.workers.dev`);
     expect(res.stdout).toContain("/healthz HTTP 200");
+    expect(res.stdout).toMatch(
+      new RegExp(
+        `quota\\s+${N.worker.ingest}_WriteKeyQuota\\s+yes \\(Durable Object, per write key\\)`,
+      ),
+    );
     const mcp = fake.workers.get(N.worker.mcp)?.secrets ?? {};
     // BASIN_BUCKET is stored as a secret but is the bucket name, shown on purpose.
     const secretValues = [

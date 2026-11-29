@@ -4,7 +4,13 @@
  * they work from any machine and after any partial failure.
  */
 
-import type { CatalogInfo, CloudflareApi, ContainerApp, PipelineResource } from "./api.ts";
+import type {
+  CatalogInfo,
+  CloudflareApi,
+  ContainerApp,
+  DurableObjectNamespaceInfo,
+  PipelineResource,
+} from "./api.ts";
 import { APPS, type App, belongsTo, type InstanceNames, TABLES, type Table } from "./naming.ts";
 
 /** Secret names each Worker needs before it can serve (values are never read back). */
@@ -14,6 +20,12 @@ export const REQUIRED_SECRETS: Readonly<Record<App, readonly string[]>> = {
   mcp: ["BASIN_ACCOUNT_ID", "BASIN_BUCKET", "BASIN_SQL_TOKEN", "MCP_AUTH_TOKENS"],
   cleanup: ["HAPSU_CATALOG_TOKEN", "HAPSU_CATALOG_URI", "HAPSU_CATALOG_WAREHOUSE"],
 };
+
+/**
+ * The ingest Worker's per-write-key byte quota class (apps/ingest/src/quota/object.ts): the
+ * spend bound. An instance whose ingest Worker lacks this namespace is not complete.
+ */
+export const QUOTA_CLASS = "WriteKeyQuota";
 
 export interface WorkerState {
   readonly secrets: readonly string[];
@@ -31,6 +43,12 @@ export interface Snapshot {
   /** The instance's Workflows that exist. */
   readonly existingWorkflows: readonly string[];
   readonly containerApps: readonly ContainerApp[];
+  /**
+   * Durable Object namespaces of the instance: implemented by one of its Workers, or named
+   * after it (one whose Worker is already gone). Deleting a Worker with `force` deletes the
+   * namespaces it implements, with their objects.
+   */
+  readonly durableObjects: readonly DurableObjectNamespaceInfo[];
   readonly subdomain: string | null;
 }
 
@@ -47,7 +65,7 @@ function byName(
 }
 
 export async function discover(api: CloudflareApi, names: InstanceNames): Promise<Snapshot> {
-  const [buckets, streams, sinks, pipelines, workers, workflows, apps, subdomain] =
+  const [buckets, streams, sinks, pipelines, workers, workflows, apps, namespaces, subdomain] =
     await Promise.all([
       api.listBuckets(),
       api.listPipelineResources("streams"),
@@ -56,6 +74,7 @@ export async function discover(api: CloudflareApi, names: InstanceNames): Promis
       api.listWorkers(),
       api.listWorkflows(),
       api.listContainerApps(),
+      api.listDurableObjectNamespaces(),
       api.workersSubdomain(),
     ]);
   const bucket = buckets.includes(names.bucket);
@@ -69,9 +88,13 @@ export async function discover(api: CloudflareApi, names: InstanceNames): Promis
   // Container applications Wrangler created for the cleanup Worker are tied to it through its
   // Durable Object namespace (wrangler's own lookup in `wrangler delete`); the name check also
   // finds an application whose Worker is already gone.
-  const namespaceIds = workerStates.cleanup
-    ? new Set(await api.durableObjectNamespaces(names.worker.cleanup))
-    : new Set<string>();
+  const scripts = new Set<string>(APPS.map((a) => names.worker[a]));
+  const durableObjects = namespaces.filter(
+    (n) => (n.script !== undefined && scripts.has(n.script)) || belongsTo(n.name, names.instance),
+  );
+  const namespaceIds = new Set(
+    durableObjects.filter((n) => n.script === names.worker.cleanup).map((n) => n.id),
+  );
   const containerApps = apps.filter(
     (a) =>
       (a.namespaceId !== undefined && namespaceIds.has(a.namespaceId)) ||
@@ -87,8 +110,19 @@ export async function discover(api: CloudflareApi, names: InstanceNames): Promis
     workflow: names.workflows.every((name) => workflows.some((w) => w.name === name)),
     existingWorkflows: names.workflows.filter((name) => workflows.some((w) => w.name === name)),
     containerApps,
+    durableObjects,
     subdomain,
   };
+}
+
+/** The ingest Worker's quota namespace, if deployed. */
+export function quotaNamespace(
+  snapshot: Snapshot,
+  names: InstanceNames,
+): DurableObjectNamespaceInfo | undefined {
+  return snapshot.durableObjects.find(
+    (n) => n.script === names.worker.ingest && n.className === QUOTA_CLASS,
+  );
 }
 
 export function missingSecrets(snapshot: Snapshot, app: App): string[] {
@@ -102,6 +136,8 @@ export function existing(snapshot: Snapshot, names: InstanceNames): string[] {
   for (const app of APPS) if (snapshot.workers[app]) out.push(`worker      ${names.worker[app]}`);
   for (const name of snapshot.existingWorkflows) out.push(`workflow    ${name}`);
   for (const a of snapshot.containerApps) out.push(`container   ${a.name}`);
+  for (const d of snapshot.durableObjects)
+    out.push(`do-namespace ${d.name || `${d.script ?? "?"}/${d.className ?? "?"}`}`);
   for (const t of TABLES) if (snapshot.pipelines[t]) out.push(`pipeline    ${names.pipeline[t]}`);
   for (const t of TABLES) if (snapshot.sinks[t]) out.push(`sink        ${names.sink[t]}`);
   for (const t of TABLES) if (snapshot.streams[t]) out.push(`stream      ${names.stream[t]}`);
@@ -122,6 +158,7 @@ export function isComplete(snapshot: Snapshot): boolean {
     snapshot.catalog.snapshotExpiration === "enabled" &&
     TABLES.every((t) => snapshot.streams[t] && snapshot.sinks[t] && snapshot.pipelines[t]) &&
     APPS.every((a) => snapshot.workers[a] && missingSecrets(snapshot, a).length === 0) &&
+    snapshot.durableObjects.some((n) => n.className === QUOTA_CLASS) &&
     snapshot.workflow &&
     snapshot.containerApps.length > 0
   );

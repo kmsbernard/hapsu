@@ -119,6 +119,28 @@ export function resolveSource(
 /** Runtime values the generated configs need. */
 export interface DeployValues {
   readonly streamIds: Readonly<Record<Table, string>>;
+  /** Per-key byte budgets for the ingest Worker's quota; absent keeps the committed vars. */
+  readonly quota?: QuotaBudgets;
+}
+
+export interface QuotaBudgets {
+  readonly dailyBytes?: number;
+  readonly hourlyBytes?: number;
+}
+
+/** The ingest Worker's quota binding and class (apps/ingest/wrangler.jsonc). */
+export const QUOTA_BINDING = "WRITE_KEY_QUOTA";
+
+/** The per-key budgets an ingest config deploys, read back from its vars. */
+export function quotaBudgets(config: Record<string, unknown>): {
+  dailyBytes: number;
+  hourlyBytes: number;
+} {
+  const vars = (config.vars ?? {}) as Record<string, unknown>;
+  return {
+    dailyBytes: Number(vars.QUOTA_DAILY_BYTES),
+    hourlyBytes: Number(vars.QUOTA_HOURLY_BYTES),
+  };
 }
 
 const LIMITER_NAMESPACE: Readonly<Record<string, keyof InstanceNames["rateLimitNamespaces"]>> = {
@@ -171,6 +193,27 @@ export function workerConfig(
         throw new UsageError(`apps/ingest/wrangler.jsonc: unknown rate limiter ${l.name}`);
       return { ...l, namespace_id: names.rateLimitNamespaces[which] };
     });
+    // The quota is the spend bound: refuse to deploy an ingest config without it. Class names
+    // are per Worker, so the binding and export deploy unchanged; the namespace is created
+    // from `exports` on the first deploy and deleted with the Worker.
+    const objects = (config.durable_objects ?? {}) as {
+      bindings?: { name?: string; class_name?: string }[];
+    };
+    const binding = objects.bindings?.find((b) => b.name === QUOTA_BINDING);
+    const exported = (config.exports ?? {}) as Record<string, { type?: string; storage?: string }>;
+    const cls = binding?.class_name;
+    if (!cls || exported[cls]?.type !== "durable-object" || exported[cls]?.storage !== "sqlite") {
+      throw new UsageError(
+        `apps/ingest/wrangler.jsonc: the ${QUOTA_BINDING} Durable Object binding and its SQLite ` +
+          "export are required (the per-key byte quota)",
+      );
+    }
+    const vars = { ...((config.vars ?? {}) as Record<string, string>) };
+    if (values.quota?.dailyBytes !== undefined)
+      vars.QUOTA_DAILY_BYTES = String(values.quota.dailyBytes);
+    if (values.quota?.hourlyBytes !== undefined)
+      vars.QUOTA_HOURLY_BYTES = String(values.quota.hourlyBytes);
+    config.vars = vars;
   }
 
   if (app === "cleanup") {

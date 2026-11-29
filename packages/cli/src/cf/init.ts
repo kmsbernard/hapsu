@@ -8,6 +8,7 @@
  * is ever stored on disk. A run against a complete instance changes nothing.
  */
 
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,13 +20,15 @@ import {
   existing,
   isComplete,
   missingSecrets,
+  QUOTA_CLASS,
+  quotaNamespace,
   REQUIRED_SECRETS,
   type Snapshot,
   workerUrl,
 } from "./instance.ts";
 import { APPS, type App, type InstanceNames, NAMESPACE, TABLES, type Table } from "./naming.ts";
 import { snippets } from "./snippets.ts";
-import { type DeploySource, workerConfig } from "./source.ts";
+import { type DeploySource, type QuotaBudgets, quotaBudgets, workerConfig } from "./source.ts";
 import { runTeardown } from "./teardown.ts";
 import { tail, type WranglerRunner } from "./wrangler.ts";
 
@@ -40,6 +43,52 @@ export interface InitOptions {
   readonly teardownOnFailure: boolean;
   /** Seconds to wait for a new workers.dev URL to answer. */
   readonly verifyTimeoutSeconds: number;
+  /** Per-key byte budgets for the ingest quota; absent keeps the committed defaults. */
+  readonly quota?: QuotaBudgets;
+}
+
+/**
+ * The name of a write key's quota object: what the ingest Worker derives (32 hex characters of
+ * the key's SHA-256, apps/ingest/src/shell/keys.ts) and logs as `key_id`. Not secret.
+ */
+export function quotaObjectName(writeKey: string): string {
+  return createHash("sha256").update(writeKey).digest("hex").slice(0, 32);
+}
+
+/** Decimal size for messages: 100 GB, 12 GB, 50 MB. */
+export function formatBytes(bytes: number): string {
+  for (const [unit, size] of [
+    ["TB", 1e12],
+    ["GB", 1e9],
+    ["MB", 1e6],
+    ["KB", 1e3],
+  ] as const) {
+    if (bytes >= size) return `${Number((bytes / size).toFixed(2))} ${unit}`;
+  }
+  return `${bytes} B`;
+}
+
+/** The per-key budgets one instance deploys, and the worst case they allow per key per day. */
+function quotaSummary(o: InitOptions): {
+  daily_bytes: number;
+  hourly_bytes: number;
+  worst_case_usd_per_day: number;
+  text: string;
+} {
+  const b = quotaBudgets(
+    workerConfig("ingest", o.source, o.names, {
+      streamIds: { events: "-", identity_edges: "-" },
+      ...(o.quota ? { quota: o.quota } : {}),
+    }),
+  );
+  // The Pipelines sink price per uncompressed GB.
+  const usd = Math.round(b.dailyBytes * 0.06e-9 * 100) / 100;
+  return {
+    daily_bytes: b.dailyBytes,
+    hourly_bytes: b.hourlyBytes,
+    worst_case_usd_per_day: usd,
+    text: `${formatBytes(b.dailyBytes)}/day and ${formatBytes(b.hourlyBytes)}/hour per write key (~$${usd.toFixed(2)}/day per key at most)`,
+  };
 }
 
 export interface Credentials {
@@ -273,7 +322,10 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
     if (!id) throw new StepError(`stream ${o.names.stream[t]} does not exist`);
     streamIds[t] = id;
   }
-  const config = workerConfig(app, o.source, o.names, { streamIds });
+  const config = workerConfig(app, o.source, o.names, {
+    streamIds,
+    ...(o.quota ? { quota: o.quota } : {}),
+  });
   const secrets = secretsFor(ctx, app);
   // Sanity: what we upload is exactly what the Worker needs, and the public Worker gets no token.
   const names = Object.keys(secrets).sort();
@@ -438,7 +490,10 @@ async function verify(ctx: Ctx): Promise<string> {
   }
   if (!s.workflow) gaps.push(`Workflows ${o.names.workflows.join(", ")} not all present`);
   if (s.containerApps.length === 0) gaps.push("no container application for the cleanup Worker");
+  if (!quotaNamespace(s, o.names))
+    gaps.push(`no ${QUOTA_CLASS} Durable Object namespace for ${o.names.worker.ingest}`);
   if (gaps.length) throw new StepError(gaps.join("; "));
+  results.push(`${QUOTA_CLASS} Durable Object namespace exists (per-key byte quota)`);
   results.push(
     `cleanup Worker, Workflows ${o.names.workflows.join(", ")} and container applications exist`,
   );
@@ -536,6 +591,9 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     return EXIT_OK;
   }
 
+  const quota = quotaSummary(o);
+  const { text: quotaText, ...quotaJson } = quota;
+
   if (o.dryRun) {
     const lines = all.map((s) => {
       const state = s.done(ctx.snapshot) ? "exists, skip" : s.kind === "verify" ? "run" : s.kind;
@@ -547,14 +605,15 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     });
     if (o.json) {
       out.stdout(
-        `${JSON.stringify({ ok: true, dry_run: true, instance: o.names.instance, steps: records }, null, 2)}\n`,
+        `${JSON.stringify({ ok: true, dry_run: true, instance: o.names.instance, steps: records, quota: quotaJson }, null, 2)}\n`,
       );
     } else {
       out.stdout(
         `Plan for ${o.names.instance} (nothing is created in a dry run):\n${lines.join("\n")}\n\n` +
           `Workers: ${APPS.map((a) => o.names.worker[a]).join(", ")}; Workflows ${o.names.workflows.join(", ")}.\n` +
           "Secrets: ingest gets INGEST_WRITE_KEYS only; mcp gets BASIN_ACCOUNT_ID, BASIN_BUCKET, BASIN_SQL_TOKEN, " +
-          "MCP_AUTH_TOKENS; cleanup gets HAPSU_CATALOG_TOKEN, HAPSU_CATALOG_URI, HAPSU_CATALOG_WAREHOUSE.\n",
+          "MCP_AUTH_TOKENS; cleanup gets HAPSU_CATALOG_TOKEN, HAPSU_CATALOG_URI, HAPSU_CATALOG_WAREHOUSE.\n" +
+          `Byte quota (${QUOTA_CLASS} Durable Object in ${o.names.worker.ingest}): ${quotaText}.\n`,
       );
     }
     return EXIT_OK;
@@ -610,6 +669,7 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
           project: o.project,
           urls,
           credentials: { write_key: creds.writeKey, mcp_token: creds.mcpToken },
+          quota: { ...quotaJson, object_name: quotaObjectName(creds.writeKey) },
           steps: records,
           total_seconds: total,
         },
@@ -623,6 +683,10 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
         `  Ingest URL  ${urls.ingest}\n  MCP URL     ${urls.mcp}\n  Project     ${o.project}\n\n` +
         "Credentials, shown once (Hapsu stores no copy; keep them in a secret manager):\n" +
         `  Write key   ${creds.writeKey}\n  MCP token   ${creds.mcpToken}\n\n` +
+        `Spend bound: ${quotaText}. Over it, ingest answers 429 quota_exceeded.\n` +
+        "  Per deployment: the QUOTA_DAILY_BYTES / QUOTA_HOURLY_BYTES vars of the ingest Worker.\n" +
+        `  Per key: dashboard > Durable Objects > ${quotaNamespace(ctx.snapshot, o.names)?.name || `${o.names.worker.ingest}_${QUOTA_CLASS}`} > Data Studio,\n` +
+        `  object ${quotaObjectName(creds.writeKey)} (tables usage, budget).\n\n` +
         snippets({ ...urls, writeKey: creds.writeKey, mcpToken: creds.mcpToken, names: o.names }),
     );
   }

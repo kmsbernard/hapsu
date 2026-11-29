@@ -4,7 +4,14 @@ import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
 import { table } from "../text.ts";
 import { CloudflareApi } from "./api.ts";
 import type { Tokens } from "./context.ts";
-import { discover, isComplete, missingSecrets, workerUrl } from "./instance.ts";
+import {
+  discover,
+  isComplete,
+  missingSecrets,
+  QUOTA_CLASS,
+  quotaNamespace,
+  workerUrl,
+} from "./instance.ts";
 import { APPS, type InstanceNames, TABLES } from "./naming.ts";
 
 async function health(io: Io, url: string | null): Promise<string> {
@@ -74,6 +81,13 @@ export async function runStatus(
     "container",
     s.containerApps.map((a) => a.name).join(", ") || "-",
     yes(s.containerApps.length > 0),
+  ]);
+  // The ingest Worker's spend bound (apps/ingest/src/quota/): without it ingest answers 503.
+  const quota = quotaNamespace(s, n);
+  rows.push([
+    "quota",
+    quota?.name || `${n.worker.ingest} ${QUOTA_CLASS}`,
+    quota ? "yes (Durable Object, per write key)" : "MISSING",
   ]);
   const complete = isComplete(s);
   const urls = {

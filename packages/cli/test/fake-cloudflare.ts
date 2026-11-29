@@ -59,7 +59,8 @@ export class FakeCloudflare {
   readonly pipelines = new Map<string, string>();
   readonly workers = new Map<string, Worker>();
   readonly workflows = new Map<string, string>();
-  readonly namespaces: { id: string; script: string }[] = [];
+  /** Durable Object namespaces, created by a deploy from the config's `exports`. */
+  readonly namespaces: { id: string; script: string; class: string; name: string }[] = [];
   readonly containerApps: {
     id: string;
     name: string;
@@ -86,8 +87,18 @@ export class FakeCloudflare {
     for (const w of ["hapsu-ingest-staging", "hapsu-mcp-staging", "hapsu-cleanup-staging"]) {
       this.workers.set(w, { secrets: { X: "y" }, config: {} });
     }
-    const ns = { id: id(), script: "hapsu-cleanup-staging" };
-    this.namespaces.push(ns);
+    const ns = {
+      id: id(),
+      script: "hapsu-cleanup-staging",
+      class: "CleanupContainer",
+      name: "hapsu-cleanup-staging_CleanupContainer",
+    };
+    this.namespaces.push(ns, {
+      id: id(),
+      script: "hapsu-ingest-staging",
+      class: "WriteKeyQuota",
+      name: "hapsu-ingest-staging_WriteKeyQuota",
+    });
     this.containerApps.push({
       id: id(),
       name: "hapsu-cleanup-staging-cleanupcontainer",
@@ -107,6 +118,7 @@ export class FakeCloudflare {
       ...[...this.workers.keys()].map((s) => `worker ${s}`),
       ...[...this.workflows.keys()].map((s) => `workflow ${s}`),
       ...this.containerApps.map((a) => `container ${a.name}`),
+      ...this.namespaces.map((n) => `do-namespace ${n.name}`),
       ...[...this.images.keys()].map((s) => `image ${s}`),
     ].sort();
   }
@@ -180,12 +192,16 @@ export class FakeCloudflare {
       });
       for (const w of (record.config.workflows ?? []) as { name: string }[])
         this.workflows.set(w.name, name);
+      const exportsMap = (record.config.exports ?? {}) as Record<string, { type?: string }>;
+      for (const [cls, e] of Object.entries(exportsMap)) {
+        if (e.type !== "durable-object") continue;
+        if (!this.namespaces.some((n) => n.script === name && n.class === cls))
+          this.namespaces.push({ id: id(), script: name, class: cls, name: `${name}_${cls}` });
+      }
       if (Array.isArray(record.config.containers) && record.config.containers.length > 0) {
-        let ns = this.namespaces.find((n) => n.script === name);
-        if (!ns) {
-          ns = { id: id(), script: name };
-          this.namespaces.push(ns);
-        }
+        const cls = (record.config.containers[0] as { class_name: string }).class_name;
+        const ns = this.namespaces.find((n) => n.script === name && n.class === cls);
+        if (!ns) return { code: 1, output: `fake wrangler: no Durable Object export ${cls}` };
         const appName = `${name}-cleanupcontainer`;
         if (!this.containerApps.some((x) => x.name === appName)) {
           this.containerApps.push({

@@ -9,6 +9,8 @@ import type {
 } from "../adapters/types.ts";
 import type { Env } from "../env.ts";
 import { sendRows, streamsFromEnv } from "../pipeline/send.ts";
+import { quotaConfig } from "../quota/config.ts";
+import { isolateQuotaGate, type QuotaDecision } from "../quota/gate.ts";
 import { readBody } from "./body.ts";
 import { ConfigError, shellLimits } from "./config.ts";
 import { geoFromCf } from "./geo.ts";
@@ -37,6 +39,11 @@ export interface RequestLogRecord {
   status: number;
   outcome: "ok" | ErrorCode;
   project_id?: string;
+  /**
+   * Non-secret identifier of the write key (32 hex characters of its SHA-256): the name of its
+   * quota object, for the operator to look it up in Data Studio (src/quota/object.ts).
+   */
+  key_id?: string;
   encoding?: BodyEncoding;
   /** Body bytes read from the wire (stops at the limit). */
   wire_bytes: number;
@@ -52,6 +59,14 @@ export interface RequestLogRecord {
   rate_limit_failed_open?: ("ip" | "key" | "bytes")[];
   /** Name of what each bypassed limiter threw, in the same order. */
   rate_limit_errors?: string[];
+  /** The quota object call this request made, if any; most requests make none. */
+  quota_call?: "granted" | "refused" | "failed";
+  quota_call_ms?: number;
+  quota_granted_bytes?: number;
+  /** Let through on the quota's emergency allowance: the object failed. Logged at error level. */
+  quota_failed_open?: true;
+  /** Name of the quota object's fault ("QuotaTimeout" for a timeout). */
+  quota_error?: string;
   /** Why the request failed, in words that never contain request content. */
   detail?: string;
   duration_ms: number;
@@ -92,7 +107,14 @@ function countByReason(rejected: NormalizeResult["rejected"]): Record<string, nu
 function writeLog(record: RequestLogRecord): void {
   // Workers Logs indexes the fields of a logged object. A limiter that failed open is an
   // error whatever the answer was: the request succeeded, so the status would hide it.
-  if (record.status >= 500 || record.rate_limit_failed_open) console.error(record);
+  // So is a quota object fault.
+  if (
+    record.status >= 500 ||
+    record.rate_limit_failed_open ||
+    record.quota_failed_open ||
+    record.quota_call === "failed"
+  )
+    console.error(record);
   else if (record.status >= 400) console.warn(record);
   else console.log(record);
 }
@@ -107,7 +129,9 @@ function writeLog(record: RequestLogRecord): void {
  * 5. adapter `parse` (JSON, write key extraction);
  * 6. write key → project (one SHA-256), then the per-key request and byte limits;
  * 7. per-batch event cap;
- * 8. `normalize`, then `sendRows`, then the route's success answer.
+ * 8. per-key byte quota (src/quota/), on decompressed bytes of bodies that will be sent: the
+ *    spend bound; the three limiters above only shed floods in front of it;
+ * 9. `normalize`, then `sendRows`, then the route's success answer.
  *
  * The per-key limit needs the key, which PostHog and Segment RN carry only in the body, so it
  * cannot come before the body read; the per-IP limit covers that gap.
@@ -153,8 +177,22 @@ export async function handleIngest(
     log.rate_limit_errors = [...(log.rate_limit_errors ?? []), outcome.error ?? "unknown"];
   };
 
+  const quotaLog = (decision: QuotaDecision) => {
+    if (decision.call) {
+      log.quota_call = decision.call.result;
+      log.quota_call_ms = decision.call.ms;
+      log.quota_granted_bytes = decision.call.grantedBytes;
+      if (decision.call.error !== undefined) log.quota_error = decision.call.error;
+    }
+    if (decision.allowed && decision.failedOpen !== undefined) {
+      log.quota_failed_open = true;
+      log.quota_error = decision.failedOpen;
+    }
+  };
+
   try {
     const limits = shellLimits(env);
+    const quota = quotaConfig(env);
     const info = requestInfo(request);
 
     // 2. Headers. The adapter contract cannot say "this encoding is not supported", so the
@@ -196,6 +234,7 @@ export async function handleIngest(
     const resolved = await resolver.resolve(parsed.writeKey);
     if (resolved === null) return fail("unknown_write_key");
     log.project_id = resolved.projectId;
+    log.key_id = resolved.limiterKey;
     const limiterKey = `key:${resolved.limiterKey}`;
     const key = await checkLimit(env.KEY_RATE_LIMITER, limiterKey);
     failedOpen("key", key);
@@ -215,7 +254,24 @@ export async function handleIngest(
       return fail("too_many_events", `more than ${limits.maxBatchEvents} events`);
     }
 
-    // 8. Normalize and send.
+    // 8. Byte quota.
+    const namespace = env.WRITE_KEY_QUOTA as NonNullable<Env["WRITE_KEY_QUOTA"]>;
+    const admitted = await isolateQuotaGate(quota).admit(
+      resolved.limiterKey,
+      read.body.byteLength,
+      (keyId, req) => namespace.getByName(keyId).reserve(req),
+    );
+    quotaLog(admitted);
+    if (!admitted.allowed) {
+      if (admitted.reason === "exceeded") {
+        return fail("quota_exceeded", admitted.period, {
+          "retry-after": String(admitted.retryAfterSeconds),
+        });
+      }
+      return fail("quota_unavailable", admitted.error);
+    }
+
+    // 9. Normalize and send.
     const result: NormalizeResult = await route.normalize(parsed.payload, {
       projectId: resolved.projectId,
       receivedAt,

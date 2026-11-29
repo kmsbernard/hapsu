@@ -6,6 +6,9 @@ import type { Env } from "./env.ts";
 import { handleIngest } from "./shell/ingest.ts";
 import { errorBody } from "./shell/responses.ts";
 
+// The per-key byte quota's Durable Object class (wrangler.jsonc `exports`).
+export { WriteKeyQuota } from "./quota/object.ts";
+
 export const ADAPTERS: readonly ProtocolAdapter[] = [segmentAdapter, posthogAdapter];
 
 const app = new Hono<{ Bindings: Env }>();

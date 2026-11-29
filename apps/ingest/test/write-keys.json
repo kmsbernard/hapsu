@@ -2,5 +2,9 @@
   "FAKE_WRITE_KEY_python": "proj_segment_py",
   "FAKE_WRITE_KEY_rn": "proj_segment_rn",
   "phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00": "proj_posthog",
-  "FAKE_BYTE_LIMIT_KEY": "proj_bytes"
+  "FAKE_BYTE_LIMIT_KEY": "proj_bytes",
+  "FAKE_QUOTA_KEY_over": "proj_quota_over",
+  "FAKE_QUOTA_KEY_other": "proj_quota_other",
+  "FAKE_QUOTA_KEY_fault": "proj_quota_fault",
+  "FAKE_QUOTA_KEY_cold": "proj_quota_cold"
 }

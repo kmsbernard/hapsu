@@ -18,7 +18,7 @@
 
 ## 2. 머신 준비
 
-1. **도구**: Node 22.12 이상, pnpm 10, `uv`, Docker(실행 중이어야 함), `git`, `curl`. macOS와 Linux 모두 가능합니다.
+1. **도구**: Node 24(`.nvmrc`, 최소 22.12), pnpm 10, `uv`, Docker(실행 중이어야 함), `git`, `curl`. macOS와 Linux 모두 가능합니다.
 2. **레포**: `git clone` 후 `pnpm install`, `pnpm --filter hapsu build`.
 3. **자격 증명**: 레포 루트에 `.env`를 만들고 권한을 소유자 전용으로 둡니다(`chmod 600 .env`). 이 파일은 gitignore 대상입니다.
 
@@ -53,7 +53,7 @@
 ### 4.1 인스턴스 만들기
 
 ```bash
-export PATH=<node22>/bin:$PATH
+nvm use            # .nvmrc의 Node 24
 set -a; . ./.env; set +a
 export CLOUDFLARE_API_TOKEN="$CF_API_TOKEN" CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT_ID"
 mkdir -p poc/.state/p2 && umask 077

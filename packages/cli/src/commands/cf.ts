@@ -14,8 +14,9 @@ export const CF_HELP = `Usage:
 
 Stands up, inspects or removes one complete Hapsu deployment in your Cloudflare account:
 an R2 bucket with the Basin Catalog (compaction on, snapshot expiration 1 day), two streams,
-sinks and pipelines (events, identity_edges), and the Workers <instance>-ingest,
-<instance>-mcp and <instance>-cleanup (with its Workflow and container).
+sinks and pipelines (events, identity_edges), and the Workers <instance>-ingest (with its
+per-write-key byte quota Durable Object, the spend bound), <instance>-mcp and
+<instance>-cleanup (with its Workflow and container).
 
 Instance names:
   Every resource name is derived from the instance name, so several instances can share an
@@ -40,7 +41,12 @@ init:
                            required.
   --teardown-on-failure    If a step fails, delete the whole instance (for CI).
   --verify-timeout <s>     Seconds to wait for new URLs to answer (default 120).
-  --dry-run                Print the plan (what exists, what would be created); change nothing.
+  --quota-daily <size>     Per-write-key byte budget per UTC day, decompressed (default
+                           100GB, at most ~$6/day per key at the Pipelines sink price).
+  --quota-hourly <size>    Per-write-key byte budget per UTC hour (default 12GB). Sizes are
+                           bytes or decimal KB/MB/GB/TB, e.g. 50MB. Over budget, ingest
+                           answers 429 quota_exceeded.
+  --dry-run               Print the plan (what exists, what would be created); change nothing.
   --json                   Print one JSON object on stdout (progress stays on stderr).
   --repo <path>            Hapsu checkout to deploy from (or HAPSU_REPO; default: the
                            current directory or a parent).
@@ -49,7 +55,8 @@ init:
 
 teardown:
   Lists everything of the instance, asks you to type its name, then deletes container
-  applications, Workers, the Workflow, registry images, pipelines, sinks, streams, the
+  applications, Workers (with their Durable Object namespaces), the Workflow, registry
+  images, pipelines, sinks, streams, the
   tables and every object in the bucket, and the bucket, and lists the account again to
   show nothing is left. This deletes all collected events and cannot be undone.
   -y, --yes                Do not ask (required without a terminal).
@@ -77,6 +84,8 @@ const OPTIONS = {
   "single-token": { type: "boolean" },
   "teardown-on-failure": { type: "boolean" },
   "verify-timeout": { type: "string" },
+  "quota-daily": { type: "string" },
+  "quota-hourly": { type: "string" },
   "dry-run": { type: "boolean" },
   json: { type: "boolean" },
   repo: { type: "string" },
@@ -93,6 +102,8 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
     "single-token",
     "teardown-on-failure",
     "verify-timeout",
+    "quota-daily",
+    "quota-hourly",
     "dry-run",
     "json",
     "repo",
@@ -152,6 +163,15 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
     throw new UsageError("--project: 1-64 letters, digits, '.', '_' or '-'");
   }
 
+  const quota = {
+    ...(flags["quota-daily"] !== undefined && {
+      dailyBytes: parseSize("quota-daily", flags["quota-daily"]),
+    }),
+    ...(flags["quota-hourly"] !== undefined && {
+      hourlyBytes: parseSize("quota-hourly", flags["quota-hourly"]),
+    }),
+  };
+
   const tokens = resolveTokens(io.env, {
     singleToken: flags["single-token"] === true,
     needData: sub === "init",
@@ -184,7 +204,28 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
       json: flags.json === true,
       teardownOnFailure: flags["teardown-on-failure"] === true,
       verifyTimeoutSeconds,
+      quota,
     },
     io,
   );
+}
+
+const SIZE_UNITS: Readonly<Record<string, number>> = {
+  "": 1,
+  b: 1,
+  kb: 1e3,
+  mb: 1e6,
+  gb: 1e9,
+  tb: 1e12,
+};
+
+/** A byte size: digits with an optional decimal unit (B, KB, MB, GB, TB). At least 1 KB. */
+export function parseSize(flag: string, raw: string): number {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*([a-z]*)\s*$/i.exec(raw);
+  const unit = SIZE_UNITS[(m?.[2] ?? "").toLowerCase()];
+  const bytes = m && unit !== undefined ? Math.round(Number(m[1]) * unit) : Number.NaN;
+  if (!Number.isSafeInteger(bytes) || bytes < 1_000) {
+    throw new UsageError(`--${flag}: a size of at least 1KB, e.g. 50MB or 100GB`);
+  }
+  return bytes;
 }

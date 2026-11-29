@@ -4,13 +4,17 @@
  *
  * 1. the cleanup Worker's Container applications, found through its Durable Object namespace
  *    while the Worker still exists (deleting a Worker leaves them running and billing);
- * 2. the Workers, ingest first so nothing writes to the streams any more;
+ * 2. the Workers, ingest first so nothing writes to the streams any more. `force=true` also
+ *    deletes the Durable Object namespaces each Worker implements, with their objects: the
+ *    ingest Worker's per-key quota counters and the cleanup Worker's container objects;
  * 3. the Workflow, and the instance's images in Cloudflare's container registry;
  * 4. pipelines, then sinks, then streams;
  * 5. the bucket: drop the Iceberg tables, disable the catalog, delete every object and abort
  *    incomplete multipart uploads, then delete the bucket (retried while R2 says not empty).
  *
- * Then a fresh listing proves nothing with the instance name is left. Only names that match the
+ * Then a fresh listing proves nothing with the instance name is left, Durable Object
+ * namespaces included (the API has no call to delete one on its own: a namespace left after
+ * its Worker is reported as a leftover). Only names that match the
  * instance scheme (naming.ts) are ever touched; everything is looked up by exact name.
  */
 
@@ -209,7 +213,7 @@ export async function runTeardown(
   } else if (left.length === 0) {
     io.stdout(
       `Teardown of ${n.instance} complete (${seconds(total * 1000)}). A fresh listing finds no bucket, stream, sink, ` +
-        `pipeline, Worker, Workflow, container application${Array.isArray(imagesAfter) ? " or registry image" : ""} named ${n.instance}*.\n`,
+        `pipeline, Worker, Workflow, container application, Durable Object namespace${Array.isArray(imagesAfter) ? " or registry image" : ""} named ${n.instance}*.\n`,
     );
   } else {
     io.stdout(

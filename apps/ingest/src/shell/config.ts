@@ -30,7 +30,8 @@ export class ConfigError extends Error {
   override name = "ConfigError";
 }
 
-function positiveInteger(name: string, value: unknown, fallback: number): number {
+/** A positive integer from a `vars` value; absent or empty means `fallback`. */
+export function positiveInteger(name: string, value: unknown, fallback: number): number {
   if (value === undefined || value === null || value === "") return fallback;
   const n = typeof value === "number" ? value : Number(String(value).trim());
   if (!Number.isSafeInteger(n) || n <= 0) {

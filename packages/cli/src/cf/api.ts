@@ -54,6 +54,14 @@ export interface ContainerApp {
   readonly namespaceId: string | undefined;
 }
 
+export interface DurableObjectNamespaceInfo {
+  readonly id: string;
+  readonly name: string;
+  /** The Worker that implements the class. */
+  readonly script: string | undefined;
+  readonly className: string | undefined;
+}
+
 export class CloudflareApi {
   constructor(
     private readonly token: string,
@@ -222,14 +230,14 @@ export class CloudflareApi {
       .map((a) => ({ id: a.id, name: a.name, namespaceId: a.durable_objects?.namespace_id }));
   }
 
-  /** Durable Object namespace IDs implemented by `script`. */
-  async durableObjectNamespaces(script: string): Promise<string[]> {
-    const items = await this.list<{ id?: string; script?: string }>(
+  /** Every Durable Object namespace in the account. */
+  async listDurableObjectNamespaces(): Promise<DurableObjectNamespaceInfo[]> {
+    const items = await this.list<{ id?: string; name?: string; script?: string; class?: string }>(
       "/workers/durable_objects/namespaces",
     );
     return items
-      .filter((n) => n.script === script && typeof n.id === "string")
-      .map((n) => n.id as string);
+      .filter((n): n is { id: string } & typeof n => typeof n.id === "string")
+      .map((n) => ({ id: n.id, name: n.name ?? "", script: n.script, className: n.class }));
   }
 }
 

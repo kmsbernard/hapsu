@@ -41,6 +41,19 @@
  *   `Retry-After`. All four SDKs retry it. The two codes keep the cause apart in the log.
  * - Events `send()` failed, configuration missing: 503. All four SDKs retry it.
  * - Unexpected exception: 500, which every SDK also retries, so a fixed bug loses nothing.
+ * - Key over its daily or hourly byte budget (`quota_exceeded`, src/quota/): 429 with
+ *   `Retry-After` = seconds until the spent budget resets, at most 60. A daily refusal lasts
+ *   hours, so the status must not make SDKs retry in a tight loop: Segment RN resends at its
+ *   own flush interval (30 s) as for any status, and delivers once the budget is raised or
+ *   resets; segment-analytics-python waits Retry-After between attempts for up to 30 min,
+ *   then drops; posthog-react-native retries 3 times 3 s apart and drops; posthog (Python)
+ *   retries 3 times Retry-After apart (observed with 10 s) and drops. Every SDK sees an error,
+ *   so the app's own error hooks show it. 200-and-drop would stop Segment RN's resends but
+ *   lose the batches for good and hide the refusal from the app; 400/413 would make PostHog
+ *   RN drop at once or split the batch. The cap of 60 s keeps posthog-python's consumer from
+ *   sleeping for hours on one batch; detail says which budget ("day" or "hour").
+ * - Quota object unreachable and the bounded fail-open allowance spent (`quota_unavailable`):
+ *   503 like other transient faults; SDKs retry.
  */
 export const ERROR_STATUS = {
   not_found: 404,
@@ -55,7 +68,9 @@ export const ERROR_STATUS = {
   unsupported_encoding: 415,
   rate_limited: 429,
   byte_limited: 429,
+  quota_exceeded: 429,
   send_failed: 503,
+  quota_unavailable: 503,
   config_error: 503,
   internal_error: 500,
 } as const;

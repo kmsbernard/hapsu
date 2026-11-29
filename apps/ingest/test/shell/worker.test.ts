@@ -1,6 +1,6 @@
 // The HTTP shell through SELF.fetch: write key handling, the error response policy (brief 6.2
 // rule 2) row by row, input limits, rate limits, aux routes and the request log line.
-import { SELF } from "cloudflare:test";
+import { runInDurableObject, SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SEGMENT_SETTINGS_RESPONSE } from "../../src/adapters/segment/index.ts";
@@ -57,7 +57,9 @@ describe("error response policy (brief 6.2 rule 2)", () => {
       unsupported_encoding: 415,
       rate_limited: 429,
       byte_limited: 429,
+      quota_exceeded: 429,
       send_failed: 503,
+      quota_unavailable: 503,
       config_error: 503,
       internal_error: 500,
     });
@@ -485,6 +487,186 @@ describe("byte limit per key", () => {
     });
     // A request-rate rejection is told apart in the log.
     expect(logs.requestLines().filter((l) => l.outcome === "rate_limited")).toEqual([]);
+  });
+});
+
+describe("byte quota per key (src/quota/)", () => {
+  /** The quota object name for a key: what keys.ts derives, and what the log line shows. */
+  async function keyId(writeKey: string): Promise<string> {
+    const digest = new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(writeKey)),
+    );
+    return Array.from(digest.slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  function quotaNamespace() {
+    const ns = env.WRITE_KEY_QUOTA;
+    if (!ns) throw new Error("WRITE_KEY_QUOTA missing");
+    return ns;
+  }
+
+  const phBatch = (key: string, n = 1) => ({ ...posthogBatch(n), api_key: key });
+
+  it("a key over its budget: 429 quota_exceeded with Retry-After; other keys unaffected", async () => {
+    const streams = fakeStreams();
+    const logs = captureLogs();
+    const key = "FAKE_QUOTA_KEY_over";
+    const id = await keyId(key);
+    // Pinned: `hapsu cf init` prints the same name for a key (packages/cli quotaObjectName).
+    expect(id).toBe("4204c8154c7e9b1cded7e36a786452bc");
+    const body = json(phBatch(key));
+    const size = new TextEncoder().encode(body).byteLength;
+    // The operator's per-key override (Data Studio): room for exactly three bodies today.
+    await runInDurableObject(quotaNamespace().getByName(id), (_, state) => {
+      state.storage.sql.exec("INSERT OR REPLACE INTO budget VALUES ('day', ?)", 3 * size);
+    });
+    const statuses: number[] = [];
+    let refused: Response | undefined;
+    for (let i = 0; i < 5; i++) {
+      const res = await post("/batch/", body);
+      statuses.push(res.status);
+      if (res.status !== 200) refused = res;
+    }
+    expect(statuses).toEqual([200, 200, 200, 429, 429]);
+    expect(streams.eventRows).toHaveLength(3);
+    await expectError(refused as Response, "quota_exceeded");
+    const retryAfter = Number(refused?.headers.get("retry-after"));
+    expect(retryAfter).toBeGreaterThanOrEqual(1);
+    expect(retryAfter).toBeLessThanOrEqual(60);
+
+    const lines = logs.requestLines();
+    expect(lines[0]).toMatchObject({
+      status: 200,
+      key_id: id,
+      quota_call: "granted",
+      quota_granted_bytes: 3 * size,
+    });
+    // Spent locally: no object call.
+    expect(lines[1]?.quota_call).toBeUndefined();
+    expect(lines[3]).toMatchObject({
+      status: 429,
+      outcome: "quota_exceeded",
+      detail: "day",
+      project_id: "proj_quota_over",
+      key_id: id,
+      quota_call: "refused",
+    });
+    // The second refusal is answered from the isolate's memory.
+    expect(lines[4]).toMatchObject({ outcome: "quota_exceeded" });
+    expect(lines[4]?.quota_call).toBeUndefined();
+    expect(logs.text()).not.toContain(key);
+
+    // Another key of the same isolate is not affected.
+    const other = await post("/batch/", json(phBatch("FAKE_QUOTA_KEY_other")));
+    expect(other.status).toBe(200);
+  });
+
+  it("counts decompressed body bytes of bodies that are sent, not wire bytes or refused batches", async () => {
+    fakeStreams();
+    const logs = captureLogs();
+    const head = json(posthogBatch(1));
+    const body = `${head.slice(0, -1)},"pad":"${"x".repeat(1_234_567 - head.length - 9)}"}`;
+    const res = await post("/batch/", await gzip(body), {
+      headers: { "content-encoding": "gzip" },
+    });
+    expect(res.status).toBe(200);
+    expect(logs.requestLines()[0]?.body_bytes).toBe(1_234_567);
+    const id = await keyId(POSTHOG_KEY);
+    const before = await quotaUsage(id);
+    // Over the batch cap: answered 413 before the quota, so nothing is counted.
+    const tooMany = await post(
+      "/batch/",
+      json(posthogBatch(DEFAULT_SHELL_LIMITS.maxBatchEvents + 1)),
+    );
+    expect(tooMany.status).toBe(413);
+    expect(await quotaUsage(id)).toEqual(before);
+
+    async function quotaUsage(name: string) {
+      return runInDurableObject(quotaNamespace().getByName(name), (_, state) =>
+        state.storage.sql.exec("SELECT * FROM usage").toArray(),
+      );
+    }
+  });
+
+  it("an object fault on a key with no earlier grant: 503 quota_unavailable, logged at error level", async () => {
+    const streams = fakeStreams();
+    const logs = captureLogs();
+    const error = vi.spyOn(console, "error");
+    const ns = quotaNamespace();
+    vi.spyOn(ns, "getByName").mockImplementation(
+      () =>
+        ({
+          reserve: () => Promise.reject(new TypeError("object down for FAKE_QUOTA_KEY_cold")),
+        }) as never,
+    );
+    const res = await post("/batch/", json(phBatch("FAKE_QUOTA_KEY_cold")));
+    await expectError(res, "quota_unavailable");
+    expect(streams.events).toEqual([]);
+    const line = logs.requestLines()[0];
+    expect(line).toMatchObject({
+      status: 503,
+      outcome: "quota_unavailable",
+      detail: "TypeError",
+      quota_call: "failed",
+      quota_error: "TypeError",
+    });
+    expect(error.mock.calls.flat()).toContain(line);
+    expect(logs.text()).not.toContain("object down");
+  });
+
+  it("an object fault after a grant: let through on the emergency allowance, loudly", async () => {
+    const streams = fakeStreams();
+    const logs = captureLogs();
+    const error = vi.spyOn(console, "error");
+    const key = "FAKE_QUOTA_KEY_fault";
+    const body = json(phBatch(key));
+    const size = new TextEncoder().encode(body).byteLength;
+    // A tiny override so the isolate's chunk is spent by the first request.
+    await runInDurableObject(quotaNamespace().getByName(await keyId(key)), (_, state) => {
+      state.storage.sql.exec("INSERT OR REPLACE INTO budget VALUES ('day', ?)", size);
+    });
+    expect((await post("/batch/", body)).status).toBe(200);
+    vi.spyOn(quotaNamespace(), "getByName").mockImplementation(
+      () => ({ reserve: () => Promise.reject(new RangeError("overloaded")) }) as never,
+    );
+    const res = await post("/batch/", body);
+    expect(res.status).toBe(200);
+    expect(streams.eventRows).toHaveLength(2);
+    const line = logs.requestLines()[1];
+    expect(line).toMatchObject({
+      status: 200,
+      quota_failed_open: true,
+      quota_error: "RangeError",
+      quota_call: "failed",
+    });
+    expect(error.mock.calls.flat()).toContain(line);
+  });
+
+  it("missing WRITE_KEY_QUOTA binding: the Worker refuses to serve (503 config_error)", async () => {
+    const streams = fakeStreams();
+    const logs = captureLogs();
+    const original = env.WRITE_KEY_QUOTA;
+    try {
+      env.WRITE_KEY_QUOTA = undefined;
+      await expectError(await post("/batch/", json(posthogBatch(1))), "config_error");
+    } finally {
+      env.WRITE_KEY_QUOTA = original;
+    }
+    expect(streams.events).toEqual([]);
+    expect(logs.requestLines()[0]?.detail).toContain("WRITE_KEY_QUOTA is missing");
+    expect((await post("/batch/", json(posthogBatch(1)))).status).toBe(200);
+  });
+
+  it("an invalid quota var: 503", async () => {
+    fakeStreams();
+    captureLogs();
+    const original = env.QUOTA_DAILY_BYTES;
+    try {
+      env.QUOTA_DAILY_BYTES = "100GB";
+      await expectError(await post("/batch/", json(posthogBatch(1))), "config_error");
+    } finally {
+      env.QUOTA_DAILY_BYTES = original;
+    }
   });
 });
 

@@ -18,7 +18,7 @@ Cloudflare 제품을 쓸 때 Cloudflare가 현재 권장하는 방식이 있으�
 
 ## 명령
 
-Node 22.12 이상과 pnpm 10이 필요합니다(`.nvmrc` 참고). Python 스크립트는 `uv run --script`로 실행합니다.
+Node는 `.nvmrc`의 버전(24)을 쓰고 pnpm 10이 필요합니다. 최소 버전은 wrangler가 요구하는 22.12이며, 그보다 낮은 Node에서는 `pnpm`이 설치와 실행을 거부합니다(`.npmrc`의 `engine-strict`). 셸의 기본 Node가 다르면 `nvm use`로 맞춘 뒤 작업합니다. Python 스크립트는 `uv run --script`로 실행합니다.
 
 ```bash
 pnpm install

@@ -1,4 +1,5 @@
 import type { Pipeline } from "cloudflare:pipelines";
+import type { WriteKeyQuota } from "./quota/object.ts";
 
 /** Bindings declared in wrangler.jsonc. */
 export interface Env {
@@ -12,6 +13,15 @@ export interface Env {
   KEY_BYTES_LIMITER: RateLimit;
   /** Workers Rate Limiting, keyed per client IP, applied before the body is read. */
   IP_RATE_LIMITER: RateLimit;
+  /**
+   * Per-write-key byte quota, one object per key hash (src/quota/). Optional in the type so a
+   * deployment without it is refused with 503 instead of serving without a spend bound.
+   */
+  WRITE_KEY_QUOTA?: DurableObjectNamespace<WriteKeyQuota> | undefined;
+  /** Quota budgets from `vars` (src/quota/config.ts). Absent means the default. */
+  QUOTA_DAILY_BYTES?: string | number | undefined;
+  QUOTA_HOURLY_BYTES?: string | number | undefined;
+  QUOTA_CHUNK_BYTES?: string | number | undefined;
   /**
    * Worker secret: JSON object mapping each write key to its project ID (src/shell/keys.ts).
    * Optional in the type so a missing secret is handled (503) instead of crashing.
