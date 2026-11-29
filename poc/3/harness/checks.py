@@ -1,0 +1,226 @@
+"""Row-level checks through the product's own query path, and object-level set arithmetic.
+
+Row checks run `hapsu tool call run_sql`, i.e. the hapsu-mcp ToolRegistry with its SQL guard
+(`__ingest_ts` range required on events, read-only, LIMIT) and EXPLAIN scan-byte ceiling,
+against Basin SQL. Every events query is bounded by `__ingest_ts` and split into windows so
+none comes near the 10 GiB default ceiling. Object checks are pure functions over R2
+listings and Iceberg file sets so `selftest` can drive them with synthetic data.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from collections import defaultdict
+from datetime import date, timedelta
+from typing import Any
+
+from harness import data
+from harness.env import (
+    CLI_DIST,
+    PROJECT,
+    REPO,
+    HarnessError,
+    account_id,
+    log,
+    redactor,
+    token,
+)
+
+WINDOW_DAYS = 100
+
+
+# ---------------------------------------------------------------- the product CLI
+
+
+def node() -> str:
+    exe = shutil.which("node")
+    if not exe:
+        raise HarnessError("node not found: put Node 22.12+ on PATH")
+    v = subprocess.run([exe, "--version"], capture_output=True, text=True).stdout.strip().lstrip("v")
+    major, minor = (int(x) for x in v.split(".")[:2])
+    if (major, minor) < (22, 12):
+        raise HarnessError(f"node {v} is too old: Hapsu needs 22.12+")
+    return exe
+
+
+def ensure_cli() -> None:
+    if not CLI_DIST.exists():
+        log("building the hapsu CLI (pnpm --filter hapsu build)")
+        subprocess.run(["pnpm", "--filter", "hapsu", "build"], cwd=REPO, check=True, capture_output=True)
+
+
+def hapsu(args: list[str], *, bucket: str | None = None, timeout: float = 1800, extra_env: dict | None = None,
+          stream_stderr: bool = False) -> tuple[int, str, str]:  # fmt: skip
+    ensure_cli()
+    env = {**os.environ, "CF_API_TOKEN": token(), "CF_ACCOUNT_ID": account_id(), **(extra_env or {})}
+    if bucket:
+        env["HAPSU_BUCKET"] = bucket
+    proc = subprocess.run([node(), str(CLI_DIST), *args], cwd=REPO, env=env, capture_output=True, text=True,
+                          timeout=timeout, check=False)  # fmt: skip
+    if stream_stderr and proc.stderr:
+        for line in proc.stderr.splitlines()[-40:]:
+            log(f"  hapsu: {line}")
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def run_sql(bucket: str, sql: str) -> dict[str, Any]:
+    code, out, err = hapsu(["tool", "call", "run_sql", json.dumps({"sql": sql})], bucket=bucket, timeout=300)
+    try:
+        env = json.loads(out)
+    except ValueError:
+        raise HarnessError(f"run_sql printed no envelope (exit {code}): {redactor.text(err[-800:])}") from None
+    if not env.get("ok"):
+        raise HarnessError(f"run_sql refused or failed: {json.dumps(redactor.scrub(env.get('error')))[:800]}")
+    cols = env["columns"]
+    q = env.get("query") or {}
+    return {
+        "rows": [dict(zip(cols, r)) for r in env.get("rows") or []],
+        "bytes_scanned": q.get("bytes_scanned"),
+        "estimated_bytes": q.get("estimated_bytes"),
+        "elapsed_ms": q.get("elapsed_ms"),
+        "warnings": [w.get("code") for w in env.get("warnings") or []],
+    }
+
+
+def _windows(first: date, last_excl: date) -> list[tuple[date, date]]:
+    out = []
+    a = first
+    while a < last_excl:
+        b = min(a + timedelta(days=WINDOW_DAYS), last_excl)
+        out.append((a, b))
+        a = b
+    return out
+
+
+def _q(s: str) -> str:
+    return "'" + s.replace("'", "''") + "'"
+
+
+SCENARIO_IDS = (data.T, data.A1, data.A2, data.A3, data.SH, data.B, data.N, data.NA, data.I, data.IA, data.K)
+
+
+def row_checks(bucket: str, day0: date, first: date, last_excl: date) -> dict[str, Any]:
+    """Per-day total rows and per-day scenario categories, plus the scenario edges.
+
+    The category CASEs are the deletion predicate of brief 6.4 written out for the cohort:
+    target = distinct_id in (T and its sole anonymous IDs) or user_id = T.
+    """
+    ids = ", ".join(_q(i) for i in SCENARIO_IDS)
+    tgt = ", ".join(_q(i) for i in data.TARGET_IDS)
+    total: dict[str, int] = {}
+    cats: dict[str, dict[str, int]] = defaultdict(dict)
+    scanned = 0
+    queries = 0
+    for a, b in _windows(first, last_excl):
+        rng = f"__ingest_ts >= TIMESTAMP '{a}T00:00:00' AND __ingest_ts < TIMESTAMP '{b}T00:00:00'"
+        r = run_sql(bucket, f"SELECT CAST(__ingest_ts AS DATE) AS d, COUNT(*) AS n FROM hapsu.events "
+                            f"WHERE {rng} GROUP BY CAST(__ingest_ts AS DATE) ORDER BY d LIMIT 10000")  # fmt: skip
+        scanned += r["bytes_scanned"] or 0
+        queries += 1
+        for row in r["rows"]:
+            total[str(row["d"])[:10]] = int(row["n"])
+        r = run_sql(bucket, f"""SELECT CAST(__ingest_ts AS DATE) AS d,
+  SUM(CASE WHEN distinct_id IN ({tgt}) OR user_id = {_q(data.T)} THEN 1 ELSE 0 END) AS target,
+  SUM(CASE WHEN (distinct_id IN ({tgt}) OR user_id = {_q(data.T)}) AND user_id IS NULL THEN 1 ELSE 0 END) AS target_user_id_null,
+  SUM(CASE WHEN distinct_id = {_q(data.SH)} AND user_id IS NULL THEN 1 ELSE 0 END) AS shared_anon,
+  SUM(CASE WHEN distinct_id = {_q(data.B)} OR user_id = {_q(data.B)} THEN 1 ELSE 0 END) AS other_user_b,
+  SUM(CASE WHEN distinct_id IN ({_q(data.N)}, {_q(data.NA)}) OR user_id = {_q(data.N)} THEN 1 ELSE 0 END) AS neighbour,
+  SUM(CASE WHEN distinct_id IN ({_q(data.I)}, {_q(data.IA)}) OR user_id = {_q(data.I)} THEN 1 ELSE 0 END) AS inject_target,
+  SUM(CASE WHEN distinct_id = {_q(data.K)} THEN 1 ELSE 0 END) AS inject_keep
+FROM hapsu.events WHERE project_id = {_q(PROJECT)} AND {rng}
+  AND (distinct_id IN ({ids}) OR user_id IN ({_q(data.T)}, {_q(data.B)}, {_q(data.N)}, {_q(data.I)}))
+GROUP BY CAST(__ingest_ts AS DATE) ORDER BY d LIMIT 10000""")  # fmt: skip
+        scanned += r["bytes_scanned"] or 0
+        queries += 1
+        for row in r["rows"]:
+            cats[str(row["d"])[:10]] = {k: int(v or 0) for k, v in row.items() if k != "d"}
+    edges = run_sql(bucket, f"""SELECT CAST(__ingest_ts AS DATE) AS d, from_id, to_id, edge_type FROM hapsu.identity_edges
+WHERE project_id = {_q(PROJECT)} AND (from_id IN ({ids}) OR to_id IN ({ids}) OR to_id LIKE 'hapsu:erased:%')
+ORDER BY from_id, to_id LIMIT 1000""")  # fmt: skip
+    scanned += edges["bytes_scanned"] or 0
+    queries += 1
+    sums: dict[str, int] = defaultdict(int)
+    for c in cats.values():
+        for k, v in c.items():
+            sums[k] += v
+    return {
+        "window": [first.isoformat(), last_excl.isoformat()],
+        "rows_by_day": dict(sorted(total.items())),
+        "scenario_by_day": dict(sorted(cats.items())),
+        "scenario_totals": dict(sums),
+        "edges": [{"day": str(e["d"])[:10], "from": e["from_id"], "to": e["to_id"], "type": e["edge_type"]}
+                  for e in edges["rows"]],  # fmt: skip
+        "queries": queries,
+        "bytes_scanned": scanned,
+    }
+
+
+def distinct_check(bucket: str, days: list[date]) -> dict[str, Any]:
+    """COUNT(*) vs COUNT(DISTINCT event_id) on a few days: a duplicated (resurrected) file shows up here."""
+    out = {}
+    for d in days:
+        r = run_sql(bucket, f"SELECT COUNT(*) AS n, COUNT(DISTINCT event_id) AS d FROM hapsu.events WHERE "
+                            f"__ingest_ts >= TIMESTAMP '{d}T00:00:00' AND __ingest_ts < TIMESTAMP '{d + timedelta(days=1)}T00:00:00' LIMIT 1")  # fmt: skip
+        row = r["rows"][0]
+        out[d.isoformat()] = {"rows": int(row["n"]), "distinct_event_ids": int(row["d"])}
+    return out
+
+
+# ---------------------------------------------------------------- object-level arithmetic (pure)
+
+
+def removed_files(before: dict[str, Any], after: dict[str, Any], days: set[str] | None = None) -> list[str]:
+    """Files the table referenced before and does not reference now (optionally in `days`)."""
+    return sorted(p for p, f in before.items() if p not in after and (days is None or f["day"] in days))
+
+
+def still_present(keys: list[str], listing: dict[str, Any]) -> list[str]:
+    return sorted(k for k in keys if k in listing)
+
+
+def is_marker(key: str, obj: dict[str, Any]) -> bool:
+    """A zero-byte "directory" object (`.../`), as pyarrow's S3 filesystem writes on delete."""
+    return key.endswith("/") and obj.get("size", 0) == 0
+
+
+def job_orphans(listing: dict[str, Any], referenced: set[str], batch: str | None = None) -> list[str]:
+    """Files the GDPR job wrote (data/hapsu-gdpr-<batch>/...) that no snapshot references."""
+    tag = f"/data/hapsu-gdpr-{batch}/" if batch else "/data/hapsu-gdpr-"
+    return sorted(k for k in listing if tag in k and k not in referenced and not is_marker(k, listing[k]))
+
+
+def job_markers(listing: dict[str, Any], batch: str | None = None) -> list[str]:
+    """Directory-marker objects left under the job's replacement prefix (no data, never referenced)."""
+    tag = f"/data/hapsu-gdpr-{batch}/" if batch else "/data/hapsu-gdpr-"
+    return sorted(k for k in listing if tag in k and is_marker(k, listing[k]))
+
+
+def classify_unreferenced(listing: dict[str, Any], referenced: set[str]) -> dict[str, int]:
+    """Data objects no snapshot references, by who wrote them (a Pipelines file may be in flight)."""
+    out: dict[str, int] = defaultdict(int)
+    for k in listing:
+        if "/data/" not in k or k in referenced:
+            continue
+        if is_marker(k, listing[k]):
+            out["directory_markers"] += 1
+            continue
+        name = k.rsplit("/data/", 1)[1]
+        kind = ("gdpr_job" if name.startswith("hapsu-gdpr-") else "poc3_loader" if name.startswith("poc3-load-")
+                else "compaction" if name.startswith("compacted-") else "pipelines_or_other")  # fmt: skip
+        out[kind] += 1
+    return dict(out)
+
+
+def compare_counts(before: dict[str, int], after: dict[str, int], expected_delta: dict[str, int],
+                   days: set[str]) -> dict[str, Any]:  # fmt: skip
+    """after == before - expected_delta on every day in `days`; mismatches listed."""
+    bad = {}
+    for d in sorted(days):
+        want = before.get(d, 0) - expected_delta.get(d, 0)
+        got = after.get(d, 0)
+        if want != got:
+            bad[d] = {"before": before.get(d, 0), "expected": want, "after": got}
+    return {"days": len(days), "mismatches": bad, "ok": not bad}

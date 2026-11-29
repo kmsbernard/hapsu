@@ -1,0 +1,547 @@
+"""The PoC 3 phases. Each is one command, resumable from the state file, and leaves the
+account in a safe state when it stops (traffic stopped, compaction on, proxy down).
+
+  setup    S        hapsu cf init, day-S cohort through ingest, fault injection on the
+                    real service, bulk history load, baseline
+  run      >= S+3   TTL Workflow, then GDPR Workflow, with live traffic; measurements
+  expire   >= commit+1d   old files gone from R2? (re-run until it passes)
+  recheck  >= commit+3d   rows still gone, kept rows unchanged, no duplicates
+  teardown          hapsu cf teardown, then list what is left
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+from pyiceberg.expressions import In
+
+from harness import checks, cloud, data
+from harness.env import (
+    CURRENT,
+    NAMESPACE,
+    PROJECT,
+    REPO,
+    TABLES,
+    HarnessError,
+    State,
+    catalog_uri,
+    iso,
+    log,
+    now_utc,
+    redactor,
+    token,
+    wait_until,
+    warehouse,
+)
+from harness.faultproxy import FaultProxy
+from harness.traffic import LiveTraffic, send_scenario_day
+
+GDPR_PREFIX = "hapsu-cleanup/gdpr/"
+
+
+def day0(st: State) -> date:
+    return date.fromisoformat(st.data["setup_day"])
+
+
+def profile(st: State) -> data.Profile:
+    return data.PROFILES[st.data["profile"]]
+
+
+def bucket(st: State) -> str:
+    return st.data["instance"]
+
+
+def traffic(st: State) -> LiveTraffic:
+    s = st.load_secrets()
+    return LiveTraffic(st.data["urls"]["ingest"], s["write_key"], interval=float(st.data.get("traffic_interval", 10)))
+
+
+def safe_state(st: State) -> None:
+    """Whatever happened: compaction back on for both tables (the job's own restore is the
+    first line; this is the harness's backstop)."""
+    if not st.data.get("instance"):
+        return
+    for t in TABLES:
+        try:
+            if cloud.compaction(bucket(st), t)["state"] != "enabled":
+                cloud.set_compaction_enabled(bucket(st), t)
+                log(f"backstop: compaction re-enabled on {t}")
+        except Exception as exc:  # table may not exist yet
+            log(f"backstop: compaction check on {t}: {type(exc).__name__}")
+
+
+# ---------------------------------------------------------------- local job runner
+
+
+def job(st: State, *args: str, extra_env: dict[str, str] | None = None) -> tuple[int, dict[str, Any], float]:
+    """`hapsu-cleanup gdpr <args>` as a local process (same code as the container image)."""
+    env = {**os.environ, "HAPSU_CATALOG_URI": catalog_uri(bucket(st)), "HAPSU_CATALOG_WAREHOUSE": warehouse(bucket(st)),
+           "HAPSU_CATALOG_TOKEN": token(), "HAPSU_NAMESPACE": NAMESPACE, "HAPSU_COMPACTION_POLL_SECONDS": "5",
+           "HAPSU_COMMIT_MAX_ATTEMPTS": "2", "HAPSU_COMMIT_RETRY_BACKOFF_SECONDS": "1", **(extra_env or {})}  # fmt: skip
+    t0 = time.monotonic()
+    proc = subprocess.run([sys.executable, "-m", "hapsu_cleanup", "gdpr", *args], env=env, capture_output=True,
+                          text=True, check=False, cwd=REPO)  # fmt: skip
+    secs = round(time.monotonic() - t0, 2)
+    if token() in proc.stdout or token() in proc.stderr:
+        raise HarnessError("the job printed the token")
+    try:
+        out = json.loads(proc.stdout)
+    except ValueError:
+        out = {"stdout": redactor.text(proc.stdout[-400:]), "stderr": redactor.text(proc.stderr[-1200:])}
+    log(f"  gdpr {' '.join(args[:1])}: exit {proc.returncode} in {secs}s {out.get('status', '')} {str(out.get('error', ''))[:160]}")
+    return proc.returncode, out, secs
+
+
+# ---------------------------------------------------------------- setup
+
+
+def setup(st: State, profile_name: str, label: str) -> None:
+    ph = st.phase("setup")
+    if not st.data.get("instance"):
+        st.data.update(profile=profile_name, setup_day=now_utc().date().isoformat())
+        log(f"hapsu cf init --label {label} --single-token --project {PROJECT} (deploys three Workers; ~5-10 min)")
+        t0 = time.monotonic()
+        code, out, err = checks.hapsu(["cf", "init", "--label", label, "--single-token", "--project", PROJECT,
+                                       "--json", "--teardown-on-failure", "--verify-timeout", "300"],
+                                      timeout=3600, stream_stderr=True)  # fmt: skip
+        try:
+            res = json.loads(out)
+        except ValueError:
+            raise HarnessError(f"cf init printed no JSON (exit {code}): {redactor.text(err[-1500:])}") from None
+        if not res.get("ok"):
+            raise HarnessError(f"cf init failed at {res.get('failed_step')} (torn down: {res.get('torn_down')})")
+        inst = res["instance"]
+        setup_day = st.data["setup_day"]
+        st.__init__(inst)  # re-home the state under the instance directory
+        st.data.update(profile=profile_name, setup_day=setup_day, instance=inst,
+                       urls=res["urls"], project=res["project"],
+                       workflows={"ttl": f"{inst}-cleanup-ttl", "gdpr": f"{inst}-cleanup-gdpr"})  # fmt: skip
+        st.save_secrets({"write_key": res["credentials"]["write_key"], "mcp_token": res["credentials"]["mcp_token"]})
+        ph = st.phase("setup")
+        ph["cf_init"] = {"seconds": round(time.monotonic() - t0, 1), "cli_total_seconds": res.get("total_seconds"),
+                         "steps": [{k: s.get(k) for k in ("id", "status", "seconds")} for s in res.get("steps", [])]}  # fmt: skip
+        st.save()
+        CURRENT.parent.mkdir(parents=True, exist_ok=True)
+        CURRENT.write_text(inst + "\n")
+        log(f"instance {inst} is up")
+    b = bucket(st)
+    cat = cloud.catalog(b)
+    s3 = cloud.s3_client()
+    live = traffic(st).start()
+    try:
+        if "day_s" not in ph:
+            ph["day_s"] = {"sent": send_scenario_day(st.data["urls"]["ingest"], st.load_secrets()["write_key"]),
+                           "sent_at": iso()}  # fmt: skip
+            st.save()
+        tbls = wait_until(lambda: _both_tables(cat), 900, 15, "Pipelines to create both tables")
+        if "tables" not in ph:
+            ph["tables"] = {t: {"format_version": tbl.metadata.format_version, "spec": str(tbl.spec()),
+                                "ingest_ts_type": str(tbl.schema().find_field("__ingest_ts").field_type)}
+                            for t, tbl in tbls.items()}  # fmt: skip
+            st.save()
+        if "day_s_landed" not in ph:
+            ph["day_s_landed"] = wait_until(lambda: _day_s_rows(cat, day0(st)), 900, 20, "day-S cohort rows in events")
+            st.save()
+        if "inject" not in ph:
+            ph["inject"] = fault_injection(st, cat, s3)
+            st.save()
+        if not ph.get("load_done"):
+            loader = data.Loader(cat, s3, b, day0(st), st.dir / "work", ph.setdefault("load", {}))
+            (st.dir / "work").mkdir(parents=True, exist_ok=True)
+            t0 = time.monotonic()
+            loader.load(profile(st), workers=4, on_progress=st.save)
+            ph["load"]["seconds"] = round(ph["load"].get("seconds", 0) + time.monotonic() - t0, 1)
+            ph["load_done"] = True
+            st.save()
+        if "baseline" not in ph:
+            ph["baseline"] = snapshot_all(st, cat, s3, "baseline")
+            st.save()
+        ph["traffic"] = live.stop()
+        ph["done_at"] = iso()
+        st.save()
+        nxt = datetime.combine(day0(st) + timedelta(days=3), datetime.min.time(), UTC) + timedelta(minutes=15)
+        log(f"setup complete. Next: `run` not before {nxt.isoformat()} (day S closes 48 h after it ends)")
+    finally:
+        live.stop()
+        safe_state(st)
+
+
+def _both_tables(cat) -> dict[str, Any] | None:
+    out = {}
+    for t in TABLES:
+        tbl = cloud.load(cat, t)
+        if tbl is None or tbl.current_snapshot() is None:
+            return None
+        out[t] = tbl
+    return out
+
+
+def distinct_days(st: State) -> list[date]:
+    """Up to three full-density days still inside the retention window, for duplicate checks."""
+    dense = sorted(day0(st) + timedelta(days=o) for o in profile(st).dense_days)
+    keep_from = now_utc().date() - timedelta(days=360)
+    return [d for d in dense if d >= keep_from][:3]
+
+
+def _day_s_rows(cat, d0: date) -> dict[str, Any] | None:
+    tbl = cloud.load(cat, "events")
+    if tbl is None:
+        return None
+    ids = [data.T, data.A3, data.B, data.N]
+    rows = tbl.scan(row_filter=In("distinct_id", ids), selected_fields=("__ingest_ts", "distinct_id", "user_id",
+                    "distinct_id_kind", "platform", "source_protocol")).to_arrow().to_pylist()  # fmt: skip
+    rows = [r for r in rows if r["__ingest_ts"].date() == d0]
+    if len(rows) < 15:
+        return None
+    t_rows = [r for r in rows if r["distinct_id"] in (data.T, data.A3)]
+    return {
+        "rows": len(rows), "target_rows": len(t_rows),
+        "target_user_id_null": sum(1 for r in t_rows if r["user_id"] is None),
+        "target_server_rows": sum(1 for r in t_rows if r["platform"] == "server"),
+        "protocols": sorted({r["source_protocol"] for r in rows}),
+        "kinds": sorted({r["distinct_id_kind"] for r in t_rows}),
+    }  # fmt: skip
+
+
+# ---------------------------------------------------------------- fault injection
+
+
+def _batch_listing(s3, b: str, prefixes: dict[str, str], batch: str) -> dict[str, dict[str, Any]]:
+    return {t: cloud.list_objects(s3, b, f"{p}data/hapsu-gdpr-{batch}/") for t, p in prefixes.items()}
+
+
+def _batch_objects(s3, b: str, prefixes: dict[str, str], batch: str) -> dict[str, int]:
+    """Parquet objects under the batch's replacement prefix (directory markers not counted)."""
+    return {t: sum(1 for k in lst if not checks.is_marker(k, lst[k])) for t, lst in _batch_listing(s3, b, prefixes, batch).items()}
+
+
+def _batch_markers(s3, b: str, prefixes: dict[str, str], batch: str) -> dict[str, Any]:
+    """Zero-byte `.../` directory-marker objects under the batch's prefix, with sample keys."""
+    out = {}
+    for t, lst in _batch_listing(s3, b, prefixes, batch).items():
+        marks = sorted(k for k in lst if checks.is_marker(k, lst[k]))
+        out[t] = {"count": len(marks), "sizes": sorted({lst[k]["size"] for k in marks}),
+                  "sample": [k.split("/data/", 1)[-1] for k in marks[:3]]}  # fmt: skip
+    return out
+
+
+def _landed(cat, batch: str) -> bool:
+    return any(s["batch"] == batch for s in cloud.snapshots(cat.load_table((NAMESPACE, "events"))))
+
+
+def fault_injection(st: State, cat, s3) -> dict[str, Any]:
+    """Commit failures after phase 1 on the real catalog, in three flavours (faultproxy.py)."""
+    b = bucket(st)
+    out: dict[str, Any] = {"rounds": []}
+    ev_rows, ed_rows = data.inject_rows(day0(st))
+    for table, rows in (("events", ev_rows), ("identity_edges", ed_rows)):
+        for _o, rs in sorted(rows.items()):
+            from hapsu_cleanup.retry import with_commit_retries
+            from pyiceberg.io.pyarrow import schema_to_pyarrow
+
+            tbl = cat.load_table((NAMESPACE, table))
+            arrow = data._rows_table(rs, schema_to_pyarrow(tbl.schema(), include_field_ids=False))
+            with_commit_retries(lambda _n, t=table, a=arrow: cat.load_table((NAMESPACE, t)).append(a),
+                                max_attempts=6, backoff_seconds=2.0)  # fmt: skip
+    out["seeded"] = {"events": sum(len(v) for v in ev_rows.values()), "identity_edges": sum(len(v) for v in ed_rows.values()),
+                     "truth": data.tally(r for v in ev_rows.values() for r in v)}  # fmt: skip
+    code, qout, qerr = checks.hapsu(["queue-delete-user", data.I, "--project", PROJECT, "--yes", "--json"], bucket=b)
+    out["queue"] = {"exit": code, "status": (json.loads(qout) if qout.strip().startswith("{") else {}).get("status")}
+    if code != 0:
+        raise HarnessError(f"queue-delete-user failed: {redactor.text(qerr[-500:])}")
+    prefixes = {t: cloud.table_prefix(cat.load_table((NAMESPACE, t)), b) for t in TABLES}
+    proxy = FaultProxy(st.dir).start()
+    try:
+        uri = catalog_uri(b)
+        batch = None
+        for mode in ("reject", "unknown", "lost"):
+            rc, plan, _ = job(st, "plan")
+            batch = plan.get("batch_id")
+            if rc != 0 or not batch:
+                raise HarnessError(f"plan failed: {plan}")
+            job(st, "pause", "--batch", batch)
+            for u in plan.get("units", []):
+                job(st, "rewrite", "--batch", batch, "--unit", u)
+            written = _batch_objects(s3, b, prefixes, batch)
+            proxy.mode = mode
+            rc_c, commit_out, secs = job(st, "commit", "--batch", batch, "--table", "events", extra_env=proxy.env(uri))
+            proxy.mode = "pass"
+            after_fail = _batch_objects(s3, b, prefixes, batch)
+            landed = _landed(cat, batch)
+            ev = cat.load_table((NAMESPACE, "events"))
+            live = set(cloud.live_files(ev))
+            ours_live = sorted(p for p in live if f"/data/hapsu-gdpr-{batch}/" in p)
+            missing_live = [p for p in ours_live if cloud.key_of(p, b) not in cloud.list_objects(s3, b, cloud.key_of(p, b))]
+            rc_a, abort_out, _ = job(st, "abort", "--batch", batch)
+            after_abort = _batch_objects(s3, b, prefixes, batch)
+            markers = _batch_markers(s3, b, prefixes, batch)
+            out["rounds"].append({
+                "mode": mode, "batch": batch, "units": len(plan.get("units", [])),
+                "replacement_objects_written": written, "commit_exit": rc_c, "commit_seconds": secs,
+                "commit_error": str(commit_out.get("error", ""))[:300], "commit_landed": landed,
+                "objects_after_failure": after_fail, "referenced_replacements": len(ours_live),
+                "referenced_replacements_missing": len(missing_live),
+                "abort_exit": rc_a, "abort_removed": abort_out.get("orphans_removed"),
+                "objects_after_abort": after_abort, "marker_objects_after_abort": markers,
+                "compaction_after_abort": {t: cloud.compaction(b, t)["state"] for t in TABLES},
+            })  # fmt: skip
+            st.save()
+        out["proxy_intercepted"] = proxy.intercepted
+    finally:
+        proxy.stop()
+    # finish the batch on the real catalog: the lost-response commit has landed for events
+    rc, plan, _ = job(st, "plan")
+    batch = plan.get("batch_id", batch)
+    job(st, "pause", "--batch", batch)
+    for u in plan.get("units", []):
+        job(st, "rewrite", "--batch", batch, "--unit", u)
+    commits = {}
+    for t in TABLES:
+        rc, c, _ = job(st, "commit", "--batch", batch, "--table", t)
+        commits[t] = {"exit": rc, "status": c.get("status")}
+    rc, fin, _ = job(st, "finalize", "--batch", batch)
+    out["finish"] = {"commits": commits, "finalize_exit": rc, "finalize_status": fin.get("status")}
+    referenced = {cloud.key_of(p, b) for t in TABLES for p in cloud.referenced_by_any_snapshot(cat.load_table((NAMESPACE, t)))}
+    listing = {}
+    for p in prefixes.values():
+        listing.update(cloud.list_objects(s3, b, p))
+    out["final_orphans"] = len(checks.job_orphans(listing, referenced, batch))
+    out["final_marker_objects"] = len(checks.job_markers(listing, batch))
+    rows = cat.load_table((NAMESPACE, "events")).scan(row_filter=In("distinct_id", [data.I, data.IA, data.K]),
+                                                      selected_fields=("distinct_id", "user_id")).to_arrow().to_pylist()  # fmt: skip
+    out["rows_after"] = {"inject_target": sum(1 for r in rows if r["distinct_id"] in (data.I, data.IA)),
+                         "inject_keep": sum(1 for r in rows if r["distinct_id"] == data.K)}  # fmt: skip
+    out["compaction_final"] = {t: cloud.compaction(b, t)["state"] for t in TABLES}
+    return out
+
+
+# ---------------------------------------------------------------- snapshots of the world
+
+
+def snapshot_all(st: State, cat, s3, label: str, *, sql: bool = True, until: date | None = None) -> dict[str, Any]:
+    b = bucket(st)
+    d0 = day0(st)
+    out: dict[str, Any] = {"at": iso(), "tables": {}}
+    listings = {}
+    for t in TABLES:
+        tbl = cat.load_table((NAMESPACE, t))
+        prefix = cloud.table_prefix(tbl, b)
+        listing = cloud.list_objects(s3, b, prefix)
+        listings[t] = listing
+        live = {cloud.key_of(p, b): f for p, f in cloud.live_files(tbl).items()}
+        st.write_result(f"{label}-{t}-live.json", live)
+        st.write_result(f"{label}-{t}-listing.json", listing)
+        lay = cloud.layout(tbl)
+        out["tables"][t] = {
+            "layout": {k: v for k, v in lay.items() if k != "days"}, "days": lay["days"],
+            "objects": len(listing), "object_bytes": sum(o["size"] for o in listing.values()),
+            "data_objects": sum(1 for k in listing if "/data/" in k),
+            "compaction": cloud.compaction(b, t),
+        }  # fmt: skip
+        st.write_result(f"{label}-{t}-snapshots.json", cloud.snapshots(tbl))
+    if sql:
+        last = until or (now_utc().date() + timedelta(days=1))
+        out["sql"] = checks.row_checks(b, d0, d0 - timedelta(days=401), last)
+        st.write_result(f"{label}-sql.json", out["sql"])
+        out["sql_summary"] = {"queries": out["sql"]["queries"], "bytes_scanned": out["sql"]["bytes_scanned"],
+                              "scenario_totals": out["sql"]["scenario_totals"]}  # fmt: skip
+        del out["sql"]
+    return out
+
+
+# ---------------------------------------------------------------- run
+
+
+def run(st: State, *, early: bool) -> None:
+    ph = st.phase("run")
+    d0 = day0(st)
+    earliest = datetime.combine(d0 + timedelta(days=3), datetime.min.time(), UTC) + timedelta(minutes=15)
+    if now_utc() < earliest and not early:
+        raise HarnessError(f"too early: day S ({d0}) is closed for the GDPR job only from {earliest.isoformat()} "
+                           "(pass --early to run anyway; day S is then deferred)")  # fmt: skip
+    ph["early"] = early or ph.get("early", False)
+    b = bucket(st)
+    cat = cloud.catalog(b)
+    s3 = cloud.s3_client()
+    wf = st.data["workflows"]
+    live = traffic(st).start()
+    try:
+        if "pre" not in ph:
+            ph["pre"] = snapshot_all(st, cat, s3, "pre")
+            st.save()
+        if "queued" not in ph:
+            code, out, err = checks.hapsu(["queue-delete-user", data.T, "--project", PROJECT, "--yes", "--json"], bucket=b)
+            res = json.loads(out) if out.strip().startswith("{") else {}
+            if code != 0:
+                raise HarnessError(f"queue-delete-user failed: {redactor.text(err[-500:])}")
+            ph["queued"] = {"request_id": (res.get("request") or {}).get("request_id"), "at": iso(),
+                            "next_run": res.get("next_run"), "eligible_through_day": res.get("eligible_through_day")}  # fmt: skip
+            st.save()
+        for kind, timeout in (("ttl", 3600), ("gdpr", 48 * 3600)):
+            sec = ph.setdefault(kind, {})
+            if "instance_id" not in sec:
+                iid = f"poc3-{kind}-{now_utc():%Y%m%dT%H%M%S}"
+                sec["instance_id"] = cloud.trigger_workflow(wf[kind], {}, iid)
+                sec["triggered_at"] = iso()
+                st.save()
+                log(f"triggered {wf[kind]} instance {sec['instance_id']}")
+            if "status" not in sec:
+                inst = cloud.wait_instance(wf[kind], sec["instance_id"], timeout_s=timeout, poll_s=15 if kind == "ttl" else 30,
+                                           on_poll=lambda i, k=kind: st.write_result(f"run-{k}-instance.json", i))  # fmt: skip
+                st.write_result(f"run-{kind}-instance.json", inst)
+                sec["status"] = inst.get("status")
+                sec["finished_at"] = iso()
+                sec["output"] = inst.get("output")
+                st.save()
+        gdpr_out = ph["gdpr"].get("output") or {}
+        if isinstance(gdpr_out, str):  # the Workflows API returns output as a JSON string
+            try:
+                gdpr_out = json.loads(gdpr_out)
+            except ValueError:
+                gdpr_out = {}
+        batch = gdpr_out.get("batchId") if isinstance(gdpr_out, dict) else None
+        if batch is None:
+            batch = _batch_from_steps(st.read_result("run-gdpr-instance.json") or {})
+        ph["batch"] = batch
+        if batch and "batch_docs" not in ph:
+            for name in ("report", "state"):
+                try:
+                    obj = s3.get_object(Bucket=b, Key=f"{GDPR_PREFIX}batches/{batch}/{name}.json")
+                    st.write_result(f"run-batch-{name}.json", json.loads(obj["Body"].read()))
+                except Exception as exc:
+                    log(f"could not read batch {name}.json: {type(exc).__name__}")
+            ph["batch_docs"] = True
+            st.save()
+        if "post" not in ph:
+            ph["post"] = snapshot_all(st, cat, s3, "post")
+            ph["post"]["distinct"] = checks.distinct_check(b, distinct_days(st))
+            st.save()
+        if "tail" not in ph:
+            ph["tail"] = _tail_snapshots(cat, st, batch)
+            st.save()
+        ph["traffic"] = live.stop()
+        ph["done_at"] = iso()
+        st.save()
+        log("run complete. Next: `expire` from 24 h after the GDPR commit, `recheck` from 72 h after it")
+    finally:
+        live.stop()
+        safe_state(st)
+
+
+def _batch_from_steps(inst: dict[str, Any]) -> str | None:
+    for s in cloud.step_rows(inst):
+        rep = s.get("report") or {}
+        if isinstance(rep, dict) and rep.get("batch_id"):
+            return rep["batch_id"]
+    return None
+
+
+def _tail_snapshots(cat, st: State, batch: str | None, want: int = 6, timeout_s: float = 1800) -> dict[str, Any]:
+    """Snapshot expiration keeps the last 5 snapshots whatever their age (cf init: retain-last 5),
+    so the pre-commit snapshot only becomes expirable after 5 newer ones. Keep traffic flowing
+    until each table has `want` snapshots newer than the GDPR commit."""
+    start = time.monotonic()
+    out: dict[str, Any] = {}
+    while True:
+        for t in TABLES:
+            snaps = cloud.snapshots(cat.load_table((NAMESPACE, t)))
+            ours = [s for s in snaps if s["batch"] == batch]
+            after = [s for s in snaps if ours and s["ts_ms"] > ours[-1]["ts_ms"]]
+            out[t] = {"commit_ts_ms": ours[-1]["ts_ms"] if ours else None, "newer_snapshots": len(after)}
+        if all(v["newer_snapshots"] >= want or v["commit_ts_ms"] is None for v in out.values()):
+            break
+        if time.monotonic() - start > timeout_s:
+            log(f"tail: not enough newer snapshots after {timeout_s:.0f}s: {out}")
+            break
+        time.sleep(30)
+    out["waited_s"] = round(time.monotonic() - start)
+    return out
+
+
+# ---------------------------------------------------------------- expire / recheck
+
+
+def expire(st: State) -> None:
+    ph = st.phase("expire")
+    b = bucket(st)
+    cat = cloud.catalog(b)
+    s3 = cloud.s3_client()
+    n = len(ph.setdefault("checks", [])) + 1
+    rec: dict[str, Any] = {"at": iso(), "tables": {}}
+    for t in TABLES:
+        pre = st.read_result(f"pre-{t}-live.json") or {}
+        post = st.read_result(f"post-{t}-live.json") or {}
+        tbl = cat.load_table((NAMESPACE, t))
+        listing = cloud.list_objects(s3, b, cloud.table_prefix(tbl, b))
+        referenced = {cloud.key_of(p, b) for p in cloud.referenced_by_any_snapshot(tbl)}
+        removed = checks.removed_files(pre, post)
+        remaining = checks.still_present(removed, listing)
+        rec["tables"][t] = {
+            "removed_by_jobs": len(removed), "still_in_r2": len(remaining), "sample_still_in_r2": remaining[:3],
+            "snapshots": len(tbl.metadata.snapshots),
+            "oldest_snapshot_age_h": round((time.time() * 1000 - min(s.timestamp_ms for s in tbl.metadata.snapshots)) / 3.6e6, 1),
+            "job_orphans": len(checks.job_orphans(listing, referenced)),
+            "job_marker_objects": len(checks.job_markers(listing)),
+            "unreferenced_data_objects": checks.classify_unreferenced(listing, referenced),
+        }  # fmt: skip
+    ph["checks"].append(rec)
+    st.save()
+    log(f"expire check {n}: " + json.dumps({t: (v["removed_by_jobs"], v["still_in_r2"]) for t, v in rec["tables"].items()}))
+
+
+def recheck(st: State) -> None:
+    ph = st.phase("recheck")
+    b = bucket(st)
+    cat = cloud.catalog(b)
+    s3 = cloud.s3_client()
+    live = traffic(st).start()  # compaction and Pipelines active while we look, as in production
+    try:
+        n = len(ph.setdefault("checks", [])) + 1
+        snap = snapshot_all(st, cat, s3, f"recheck{n}")
+        post_days = [date.fromisoformat(d) for d in (st.phase("run").get("post") or {}).get("distinct", {})]
+        snap["distinct"] = checks.distinct_check(b, post_days or distinct_days(st))
+        snap["n"] = n
+        ph["checks"].append(snap)
+        ph["traffic"] = live.stop()
+        st.save()
+    finally:
+        live.stop()
+        safe_state(st)
+
+
+# ---------------------------------------------------------------- teardown
+
+
+def teardown(st: State) -> dict[str, Any]:
+    inst = st.data.get("instance")
+    if not inst:
+        return {"status": "nothing"}
+    safe_state(st)
+    code, out, err = checks.hapsu(["cf", "teardown", "--name", inst, "--yes", "--json"], timeout=3600, stream_stderr=True)
+    res = json.loads(out) if out.strip().startswith("{") else {"stdout": out[-500:]}
+    proc = subprocess.run(["uv", "run", "--script", str(REPO / "poc/lib/provision/provision.py"), "list"],
+                          capture_output=True, text=True, cwd=REPO)  # fmt: skip
+    left = []
+    try:
+        for kind, names in (json.loads(proc.stdout).get("leftovers") or {}).items():
+            left += [f"{kind}:{n}" for n in names if inst in n or inst.replace("-", "_") in n]
+    except ValueError:
+        left = ["<provision.py list failed>"]
+    rec = {"exit": code, "ok": code == 0, "at": iso(), "leftovers_of_instance": left,
+           "result": {k: res.get(k) for k in ("ok", "status", "deleted", "remaining") if k in res}}  # fmt: skip
+    st.data["teardown"] = rec
+    st.save()
+    return rec
+
+
+def ensure_safe_after_failure(st: State) -> None:
+    try:
+        safe_state(st)
+    except Exception as exc:
+        log(f"backstop failed: {exc}")
