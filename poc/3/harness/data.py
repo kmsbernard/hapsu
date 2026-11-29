@@ -22,6 +22,10 @@ scenario cohort is added by this module so its ground truth is exact:
   N   neighbour "<T>2" whose ID starts with T's, device NA identified at S-250. Untouched.
   I/K fault-injection user and a kept user in three closed partitions, seeded before the
       bulk load (setup step "inject").
+  F   Follow-up B target user (with anonymous device FA), sent ONLY on day S through the
+      real ingest Worker (PostHog RN + Python). Untouched by the same-day `run --early`
+      and any Sunday weekly cron, so `followup-b` (>= S+3) always has Pipelines-written
+      day-S rows and an identify edge to rewrite.
 """
 
 from __future__ import annotations
@@ -54,7 +58,9 @@ A1, A2, A3 = "poc3-anon-t1", "poc3-anon-t2", "poc3-anon-t3-live"
 SH = "poc3-anon-shared"
 NA = "poc3-anon-n"
 I, IA, K = "poc3-user-inject", "poc3-anon-inject", "poc3-user-keep"
+F, FA = "poc3-user-followup", "poc3-anon-followup"
 TARGET_IDS = (T, A1, A2, A3)  # what the predicate must delete in events (sole anonymous IDs + T)
+FOLLOWUP_IDS = (F, FA)  # Follow-up B target (day S only, written through ingest + Pipelines)
 INJECT_DAYS = (-50, -45, -40)
 
 ROW_GROUP_ROWS = 1024 * 1024
@@ -227,6 +233,8 @@ def classify(row: dict[str, Any]) -> str:
         return "inject_target"
     if d == K:
         return "inject_keep"
+    if d in FOLLOWUP_IDS or u == F:
+        return "followup_target"
     return "other"
 
 
@@ -237,6 +245,8 @@ def tally(rows: Iterable[dict[str, Any]]) -> dict[str, int]:
         out[c] += 1
         if c == "target" and r["user_id"] is None:
             out["target_user_id_null"] += 1
+        if c == "followup_target" and r["user_id"] is None:
+            out["followup_user_id_null"] += 1
     return dict(out)
 
 

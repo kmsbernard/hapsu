@@ -1,12 +1,18 @@
 """The PoC 3 phases. Each is one command, resumable from the state file, and leaves the
 account in a safe state when it stops (traffic stopped, compaction on, proxy down).
 
-  setup    S        hapsu cf init, day-S cohort through ingest, fault injection on the
-                    real service, bulk history load, baseline
-  run      >= S+3   TTL Workflow, then GDPR Workflow, with live traffic; measurements
-  expire   >= commit+1d   old files gone from R2? (re-run until it passes)
-  recheck  >= commit+3d   rows still gone, kept rows unchanged, no duplicates
-  teardown          hapsu cf teardown, then list what is left
+  setup       S              hapsu cf init, day-S cohort (T + Follow-up B user F) through
+                             ingest, fault injection on the real service, bulk history load,
+                             baseline
+  run         S (--early)    TTL Workflow, then GDPR Workflow for T, with live traffic;
+              or >= S+3      measurements. Same-day `--early` is a real run for G1 (S, S-1,
+                             S-2 deferred to Follow-up B)
+  expire      >= commit+26h  Follow-up A: old files gone from R2? Re-run until PASS; once
+                             PASS, immediately runs post-expiry recheck (unless --no-recheck)
+  recheck     after expire   standalone SQL recheck (no resurrection / no duplicates)
+  followup-b  >= S+3 00:15   Follow-up B: queue F, run GDPR Workflow to rewrite Pipelines-
+                             written day-S files, verify origin, target 0, other rows intact
+  teardown                   hapsu cf teardown, then list what is left
 """
 
 from __future__ import annotations
@@ -50,6 +56,11 @@ GDPR_PREFIX = "hapsu-cleanup/gdpr/"
 
 def day0(st: State) -> date:
     return date.fromisoformat(st.data["setup_day"])
+
+
+def earliest_followup_b(d0: date) -> datetime:
+    """Earliest UTC timestamp when day S is closed for GDPR (S+3 00:00 + 15 min buffer)."""
+    return datetime.combine(d0 + timedelta(days=3), datetime.min.time(), UTC) + timedelta(minutes=15)
 
 
 def profile(st: State) -> data.Profile:
@@ -242,8 +253,9 @@ def setup(st: State, profile_name: str, label: str) -> None:
         ph["traffic"] = live.stop()
         ph["done_at"] = iso()
         st.save()
-        nxt = datetime.combine(day0(st) + timedelta(days=3), datetime.min.time(), UTC) + timedelta(minutes=15)
-        log(f"setup complete. Next: `run` not before {nxt.isoformat()} (day S closes 48 h after it ends)")
+        nxt = earliest_followup_b(day0(st))
+        log(f"setup complete. Next (same-day main run): `poc3 run --early` now "
+            f"(Follow-up B / closed day S available from {nxt.isoformat()})")  # fmt: skip
     finally:
         live.stop()
         safe_state(st)
@@ -268,19 +280,33 @@ def distinct_days(st: State) -> list[date]:
 
 def _day_s_rows(cat, d0: date) -> dict[str, Any] | None:
     tbl = cloud.load(cat, "events")
-    if tbl is None:
+    ed_tbl = cloud.load(cat, "identity_edges")
+    if tbl is None or ed_tbl is None:
         return None
-    ids = [data.T, data.A3, data.B, data.N]
+    ids = [data.T, data.A3, data.B, data.N, data.F, data.FA]
     rows = tbl.scan(row_filter=In("distinct_id", ids), selected_fields=("__ingest_ts", "distinct_id", "user_id",
                     "distinct_id_kind", "platform", "source_protocol")).to_arrow().to_pylist()  # fmt: skip
     rows = [r for r in rows if r["__ingest_ts"].date() == d0]
-    if len(rows) < 15:
+    base_rows = [r for r in rows if r["distinct_id"] in (data.T, data.A3, data.B, data.N)]
+    f_rows = [r for r in rows if r["distinct_id"] in (data.F, data.FA)]
+    if len(base_rows) < 15 or len(f_rows) < 9:
         return None
-    t_rows = [r for r in rows if r["distinct_id"] in (data.T, data.A3)]
+    ed_rows = ed_tbl.scan(row_filter=In("from_id", [data.A3, data.FA]),
+                          selected_fields=("__ingest_ts", "from_id", "to_id")).to_arrow().to_pylist()  # fmt: skip
+    ed_day_s = [r for r in ed_rows if r["__ingest_ts"].date() == d0]
+    has_t_edge = any(r["from_id"] == data.A3 and r["to_id"] == data.T for r in ed_day_s)
+    has_f_edge = any(r["from_id"] == data.FA and r["to_id"] == data.F for r in ed_day_s)
+    if not (has_t_edge and has_f_edge):
+        return None
+    t_rows = [r for r in base_rows if r["distinct_id"] in (data.T, data.A3)]
     return {
         "rows": len(rows), "target_rows": len(t_rows),
         "target_user_id_null": sum(1 for r in t_rows if r["user_id"] is None),
         "target_server_rows": sum(1 for r in t_rows if r["platform"] == "server"),
+        "followup_rows": len(f_rows),
+        "followup_user_id_null": sum(1 for r in f_rows if r["user_id"] is None),
+        "followup_server_rows": sum(1 for r in f_rows if r["platform"] == "server"),
+        "day_s_edges": len(ed_day_s),
         "protocols": sorted({r["source_protocol"] for r in rows}),
         "kinds": sorted({r["distinct_id_kind"] for r in t_rows}),
     }  # fmt: skip
@@ -452,10 +478,10 @@ def snapshot_all(st: State, cat, s3, label: str, *, sql: bool = True, until: dat
 def run(st: State, *, early: bool) -> None:
     ph = st.phase("run")
     d0 = day0(st)
-    earliest = datetime.combine(d0 + timedelta(days=3), datetime.min.time(), UTC) + timedelta(minutes=15)
+    earliest = earliest_followup_b(d0)
     if now_utc() < earliest and not early:
-        raise HarnessError(f"too early: day S ({d0}) is closed for the GDPR job only from {earliest.isoformat()} "
-                           "(pass --early to run anyway; day S is then deferred)")  # fmt: skip
+        raise HarnessError(f"too early without --early: day S ({d0}) closes for GDPR at {earliest.isoformat()} "
+                           "(pass --early for the same-day main run; S, S-1, S-2 are verified in Follow-up B)")  # fmt: skip
     ph["early"] = early or ph.get("early", False)
     b = bucket(st)
     cat = cloud.catalog(b)
@@ -519,7 +545,8 @@ def run(st: State, *, early: bool) -> None:
         ph["traffic"] = live.stop()
         ph["done_at"] = iso()
         st.save()
-        log("run complete. Next: `expire` from 24 h after the GDPR commit, `recheck` from 72 h after it")
+        log("run complete. Next: Follow-up A `poc3 expire` (~26 h after commit; includes recheck once PASS), "
+            f"Follow-up B `poc3 followup-b` (from {earliest_followup_b(d0).isoformat()}); see `poc3 status`")  # fmt: skip
     finally:
         live.stop()
         safe_state(st)
@@ -555,10 +582,16 @@ def _tail_snapshots(cat, st: State, batch: str | None, want: int = 6, timeout_s:
     return out
 
 
-# ---------------------------------------------------------------- expire / recheck
+# ---------------------------------------------------------------- expire / recheck (Follow-up A)
 
 
-def expire(st: State) -> None:
+def expire(st: State, *, run_recheck: bool = True) -> bool:
+    """Follow-up A: verify old files left R2 after 1d snapshot expiration.
+
+    If expiration has not completed yet, records the check (PENDING) and skips recheck so the
+    operator can re-run `poc3 expire` later. Once PASS (still_in_r2 == 0 and job_orphans == 0),
+    runs post-expiry `recheck` immediately unless `run_recheck=False`.
+    """
     ph = st.phase("expire")
     b = bucket(st)
     cat = cloud.catalog(b)
@@ -583,7 +616,18 @@ def expire(st: State) -> None:
         }  # fmt: skip
     ph["checks"].append(rec)
     st.save()
+    total_removed = sum(v["removed_by_jobs"] for v in rec["tables"].values())
+    total_remaining = sum(v["still_in_r2"] for v in rec["tables"].values())
+    total_orphans = sum(v["job_orphans"] for v in rec["tables"].values())
+    passed = total_removed > 0 and total_remaining == 0 and total_orphans == 0
     log(f"expire check {n}: " + json.dumps({t: (v["removed_by_jobs"], v["still_in_r2"]) for t, v in rec["tables"].items()}))
+    if passed and run_recheck:
+        log("snapshot expiration confirmed (0 old files left in R2); running post-expiry recheck now")
+        recheck(st)
+    elif not passed:
+        log(f"expiration not complete yet ({total_remaining} removed files still in R2, {total_orphans} job orphans); "
+            "recheck skipped — re-run `poc3 expire` in ~12 h")  # fmt: skip
+    return passed
 
 
 def recheck(st: State) -> None:
@@ -601,6 +645,110 @@ def recheck(st: State) -> None:
         ph["checks"].append(snap)
         ph["traffic"] = live.stop()
         st.save()
+    finally:
+        live.stop()
+        safe_state(st)
+
+
+# ---------------------------------------------------------------- followup-b (S+3 Pipelines rewrite)
+
+
+def _day_s_snapshot(st: State, cat, label: str) -> dict[str, Any]:
+    """Lightweight snapshot focused on day S (metadata + 1-day SQL check) for Follow-up B."""
+    b = bucket(st)
+    d0 = day0(st)
+    d0_s = d0.isoformat()
+    out: dict[str, Any] = {"at": iso(), "day": d0_s, "tables": {}}
+    for t in TABLES:
+        tbl = cat.load_table((NAMESPACE, t))
+        live = {cloud.key_of(p, b): f for p, f in cloud.live_files(tbl).items()}
+        st.write_result(f"{label}-{t}-live.json", live)
+        st.write_result(f"{label}-{t}-snapshots.json", cloud.snapshots(tbl))
+        day_files = {k: v for k, v in live.items() if v["day"] == d0_s}
+        out["tables"][t] = {
+            "day_s_files": len(day_files),
+            "day_s_records": sum(v["records"] for v in day_files.values()),
+            "day_s_bytes": sum(v["bytes"] for v in day_files.values()),
+            "compaction": cloud.compaction(b, t),
+        }
+    sql = checks.row_checks(b, d0, d0, d0 + timedelta(days=1))
+    st.write_result(f"{label}-sql.json", sql)
+    out["sql_summary"] = {"queries": sql["queries"], "bytes_scanned": sql["bytes_scanned"],
+                          "scenario_totals": sql["scenario_totals"],
+                          "day_s_total": sql["rows_by_day"].get(d0_s, 0)}  # fmt: skip
+    out["distinct"] = checks.distinct_check(b, [d0])
+    return out
+
+
+def followup_b(st: State) -> None:
+    """Follow-up B (>= S+3 00:15 UTC): queue Follow-up B user F, run the deployed GDPR
+    Workflow to rewrite day S's Pipelines-written files, and verify provenance and row counts."""
+    ph = st.phase("followup_b")
+    d0 = day0(st)
+    earliest = earliest_followup_b(d0)
+    if now_utc() < earliest:
+        raise HarnessError(f"too early for Follow-up B: day S ({d0}) is closed for the GDPR job only from {earliest.isoformat()}")
+    b = bucket(st)
+    cat = cloud.catalog(b)
+    s3 = cloud.s3_client()
+    wf = st.data["workflows"]
+    live = traffic(st).start()
+    try:
+        if "pre" not in ph:
+            ph["pre"] = _day_s_snapshot(st, cat, "followup-b-pre")
+            pre_f = (ph["pre"]["sql_summary"]["scenario_totals"] or {}).get("followup_target", 0)
+            if pre_f < 1:
+                raise HarnessError(f"Follow-up B target user ({data.F}) has 0 rows in day S ({d0}); cannot verify rewrite")
+            st.save()
+        if "queued" not in ph:
+            code, out, err = checks.hapsu(["queue-delete-user", data.F, "--project", PROJECT, "--yes", "--json"], bucket=b)
+            res = json.loads(out) if out.strip().startswith("{") else {}
+            if code != 0:
+                raise HarnessError(f"queue-delete-user ({data.F}) failed: {redactor.text(err[-500:])}")
+            ph["queued"] = {"user": data.F, "request_id": (res.get("request") or {}).get("request_id"), "at": iso(),
+                            "next_run": res.get("next_run"), "eligible_through_day": res.get("eligible_through_day")}  # fmt: skip
+            st.save()
+        sec = ph.setdefault("gdpr", {})
+        if "instance_id" not in sec:
+            iid = f"poc3-followup-b-{now_utc():%Y%m%dT%H%M%S}"
+            sec["instance_id"] = cloud.trigger_workflow(wf["gdpr"], {}, iid)
+            sec["triggered_at"] = iso()
+            st.save()
+            log(f"triggered {wf['gdpr']} instance {sec['instance_id']} (Follow-up B)")
+        if "status" not in sec:
+            inst = cloud.wait_instance(wf["gdpr"], sec["instance_id"], timeout_s=48 * 3600, poll_s=30,
+                                       on_poll=lambda i: st.write_result("followup-b-gdpr-instance.json", i))  # fmt: skip
+            st.write_result("followup-b-gdpr-instance.json", inst)
+            sec["status"] = inst.get("status")
+            sec["finished_at"] = iso()
+            sec["output"] = inst.get("output")
+            st.save()
+        gdpr_out = sec.get("output") or {}
+        if isinstance(gdpr_out, str):
+            try:
+                gdpr_out = json.loads(gdpr_out)
+            except ValueError:
+                gdpr_out = {}
+        batch = gdpr_out.get("batchId") if isinstance(gdpr_out, dict) else None
+        if batch is None:
+            batch = _batch_from_steps(st.read_result("followup-b-gdpr-instance.json") or {})
+        ph["batch"] = batch
+        if batch and "batch_docs" not in ph:
+            for name in ("report", "state"):
+                try:
+                    obj = s3.get_object(Bucket=b, Key=f"{GDPR_PREFIX}batches/{batch}/{name}.json")
+                    st.write_result(f"followup-b-batch-{name}.json", json.loads(obj["Body"].read()))
+                except Exception as exc:
+                    log(f"could not read Follow-up B batch {name}.json: {type(exc).__name__}")
+            ph["batch_docs"] = True
+            st.save()
+        if "post" not in ph:
+            ph["post"] = _day_s_snapshot(st, cat, "followup-b-post")
+            st.save()
+        ph["traffic"] = live.stop()
+        ph["done_at"] = iso()
+        st.save()
+        log("Follow-up B complete. Run `poc3 report` and, once Follow-up A is also PASS, `poc3 teardown`.")
     finally:
         live.stop()
         safe_state(st)

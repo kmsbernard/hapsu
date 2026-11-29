@@ -14,44 +14,62 @@ real run; the rehearsal's are in [`rehearsal/`](./rehearsal/).
 
 ## What the lead runs
 
+PoC 3 splits the **same-day main run (for G1)** from two **non-blocking follow-up checks (A and B)** that require waiting for 1-day snapshot expiration and the 48-hour closed-partition rule. The instance stays up until both follow-ups finish (~3.5-4 days) and is torn down afterwards.
+
 ```bash
 set -a; . ./.env; set +a                      # CF_API_TOKEN, CF_ACCOUNT_ID (R2 Admin + deploy rights)
-export PATH="$HOME/.nvm/versions/node/v22.20.0/bin:$PATH"   # Node 22.12+, Docker running
+nvm use                                       # Node 24 (.nvmrc; minimum 22.12; Docker running)
 pnpm install && pnpm --filter hapsu build
 
-poc/3/poc3 setup                 # day S, any time: ~1.5-2.5 h (see below)
-poc/3/poc3 status                # prints the earliest time for each next phase
-poc/3/poc3 run                   # day S+3, after 00:15 UTC: ~4-6 h; keep the laptop awake (caffeinate -i)
-poc/3/poc3 expire                # from ~26 h after the run; re-run every 12 h until PASS (~2 min each)
-poc/3/poc3 recheck               # from 72 h after the run (~5 min)
-poc/3/poc3 report                # any time; writes poc/3/report.{json,md}
-poc/3/poc3 teardown              # last: hapsu cf teardown, then lists anything left of the instance
+# --- Day S (same-day main run -> G1 verdict) ---
+poc/3/poc3 setup --profile scaled             # day S: cf init, day-S cohort (T + Follow-up B user F), fault injection, ~15 GB history load, baseline
+poc/3/poc3 run --early                        # day S (right after setup): TTL + GDPR Workflow for T; writes poc/3/report.{json,md}
+                                              #   all 8 same-day criteria PASS -> PASS_PENDING_FOLLOWUP (ready for G1)
+poc/3/poc3 status                             # prints earliest UTC timestamps for Follow-up A and Follow-up B
+
+# --- Follow-up A (snapshot expiration + post-expiry recheck, >= commit + 26 h) ---
+poc/3/poc3 expire                             # re-run every ~12 h until PASS; once PASS, runs post-expiry recheck automatically in the same command
+                                              #   (`poc/3/poc3 recheck` is also available standalone if needed)
+
+# --- Follow-up B (Pipelines-written day-S partition rewrite, >= S+3 00:15 UTC) ---
+poc/3/poc3 followup-b                         # queues dedicated day-S user F, runs GDPR Workflow, checks Pipelines origin, target=0, kept rows exact
+
+# --- Finish (after both Follow-up A and Follow-up B finish) ---
+poc/3/poc3 report                             # any time; refreshes poc/3/report.{json,md}
+poc/3/poc3 teardown                           # last: hapsu cf teardown, then lists anything left of the instance
 ```
 
-Every phase writes `report.json`/`report.md` as it ends, with not-yet-run criteria as
-`PENDING`, so the lead can look at the state between phases. Each phase is resumable: if a
-command dies (laptop asleep, network), run it again and it continues from the state file
-(`poc/.state/poc3/<instance>/state.json`). A Workflow instance that is already running is
-polled, not triggered twice.
+Every phase writes `poc/3/report.json` and `poc/3/report.md` as it ends (`--profile scaled` with `run --early` is a **real run**, not a rehearsal; only `--profile rehearsal` writes to `poc/3/rehearsal/`). Deferred partitions (`S-2`, `S-1`, `S`) from `run --early` are listed explicitly in the report as Follow-up B targets. Each phase is resumable from `poc/.state/poc3/<instance>/state.json`: if a command dies (laptop asleep, network), run it again and it continues without double-triggering an already running Workflow instance.
 
-Other commands: `poc/3/poc3 selftest` (offline: verdict rules, the expiration check on synthetic
-listings, ground truth against the job's own predicate), `poc/3/poc3 all --profile rehearsal`
-(every phase back to back on a fresh instance, always torn down; this is the rehearsal).
+Other commands: `poc/3/poc3 selftest` (offline: verdict rules including `PASS_PENDING_FOLLOWUP`, schedule calculations, Follow-up B file-origin provenance, expiration arithmetic, ground truth against the job's own predicate, local SQLite GDPR CLI), `poc/3/poc3 all --profile rehearsal` (every day-S phase back to back on a fresh instance, always torn down).
 
-## Calendar
+## Calendar and duration
 
-| When (UTC) | Command | Takes | Why then |
+Durations for `scaled` after the 2026-11-29 cleanup-job optimizations have **not been measured yet** (`미실측`). The table below separates measured baseline rehearsal numbers (`rehearsal` profile, 78 sparse days, ~150k rows, **before** the cleanup-job optimizations) from unmeasured `scaled` expectations.
+
+| Stage | When (UTC) | Command | Duration (rehearsal baseline vs `scaled`) | Why then |
+|---|---|---|---|---|
+| Same-day setup | Day S, any time | `poc3 setup --profile scaled` | Rehearsal: `cf init` 92 s, 78-day load 123 s, fault injection ~2 min. `scaled`: **미실측** (rough ~1-2 h: ~15 GB generation + upload + baseline) | Creates instance, sends day-S cohort (`T` + Follow-up B user `F`) through `hapsu-ingest` (Pipelines), runs fault injection, loads `S-400..S-1` |
+| Same-day main run (G1) | Day S, right after `setup` | `poc3 run --early` | Rehearsal (pre-optimization): TTL 21.6 s wall (19.5 s exec), GDPR 151 steps 56 min (~17 s/unit + 660 s commit). `scaled` (post-optimization): **미실측** (keep laptop awake: `caffeinate -i`) | Evaluates all 8 same-day G1 criteria immediately (`TTL`, `snap_changed=True` concurrent commit, 363 closed days of `T` incl. `user_id IS NULL`, shared device, fault injection, GB/time/memory, compaction OFF/ON, Workflows+Containers). Days `S-2`, `S-1`, `S` stay open (48 h rule) and are deferred to Follow-up B |
+| Follow-up A (expiry + recheck) | `run` GDPR commit + 26 h, then every 12 h until PASS | `poc3 expire` | `scaled`: **미실측** (~2 min while PENDING; ~5-10 min when PASS and automatic post-expiry recheck runs) | Snapshot expiration keeps snapshots for 1 day and the last 5 (`run` tails 6 newer snapshots); schedule is undocumented. Once 0 old files remain in R2, `expire` immediately runs the SQL recheck (replaces the old 48 h / 72 h wait) |
+| Follow-up B (Pipelines rewrite) | `S+3` from 00:15 UTC | `poc3 followup-b` | `scaled`: **미실측** (GDPR Workflow scans closed partitions to rewrite day S; no rehearsal measurement because rehearsal finishes on day S) | Day S closes for GDPR at `S+3 00:00 UTC` (48 h after day S ends; +15 min buffer). Queues `F`, rewrites day-S Pipelines-written files through the deployed GDPR Workflow, checks Pipelines origin, target=0, kept rows exact |
+| Teardown | After Follow-up A and B finish (~day S+3..S+4) | `poc3 report`, `poc3 teardown` | ~2-5 min (rehearsal teardown: < 1 min) | Tears down instance and verifies `provision.py list` has no leftovers |
+
+### Instance retention period, Sunday weekly schedule, and cost
+
+- **How long the instance stays up**: about **3.5 to 4 days** (from day S `setup` until both Follow-up A at `commit + 26 h` and Follow-up B at `>= S+3 00:15 UTC` finish), down from ~6 days in the previous calendar.
+- **Sunday 18:37 UTC weekly schedule**: the deployed `hapsu-cleanup` Worker keeps its weekly Cron trigger (Sunday 18:37 UTC) active until `teardown`.
+  - Avoid starting `run --early` or `followup-b` right before Sunday 18:00 UTC so the scheduled run does not contend for the GDPR lease.
+  - If the 3.5-4 day window crosses Sunday 18:37 UTC while the instance is idle, the scheduled TTL drops at most 0-3 partitions (~20 s on `basic`, ~$0), and the scheduled GDPR may pick up `T`'s carry-over from `run --early` (for `S-2`/`S-1`, or `S` if Sunday is already `S+3`). **This does not break Follow-up B**: Follow-up B targets a dedicated day-S user `F` that is not queued until `poc3 followup-b` runs, so neither `run --early` nor the Sunday cron touches `F`.
+- **Cost while kept alive (`scaled`)**: R2 storage (~15 GB + ~15 GB rewritten copies until 1d expiry, then ~15 GB for ~3-4 days) is ~$0.05-0.08; Follow-up A SQL recheck is ~$0.01; Follow-up B runs one more GDPR Workflow pass (mostly skipped partitions, 1 day rewritten) plus 1-day SQL checks. Even if one Sunday cron fires during the wait, total cost for the entire PoC 3 stays **under $1** (budget ~$10; most container time sits inside the monthly 25 GiB-h / 375 vCPU-min free tier).
+
+### Tradeoffs vs the 6-day schedule, and how Follow-up B covers them
+
+| Aspect | Old 6-day schedule (`setup` S -> `run` S+3 -> `expire` S+4 -> `recheck` S+6) | New same-day + Follow-up A/B schedule | What is lost and how it is covered |
 |---|---|---|---|
-| Day S, any time | `setup` | 1.5-2.5 h | `cf init` ~10 min, tables ~3 min, fault injection ~10 min, load of ~15 GB at ~50 MB/s ~10-20 min plus generation, baseline |
-| S+3 from 00:15 | `run` | 4-6 h | the GDPR job rewrites only partitions whose day ended 48 h before the plan; day S (the cohort rows sent through the ingest Worker) is eligible from S+3 00:00 |
-| run + 26 h, then every 12 h | `expire` | 2 min | snapshot expiration keeps snapshots for 1 day and the last 5; its schedule is not documented |
-| run + 72 h ("며칠 뒤") | `recheck` | 5 min | rows still gone, kept counts unchanged, no duplicates, with compaction back on and Pipelines writing |
-| after the last PASS/FAIL | `report`, `teardown` | 10 min | |
-
-About six days end to end. If `run` falls on a Sunday, start it before 18:00 UTC: the
-instance's own weekly schedule (Sunday 18:37 UTC) also starts a TTL and a GDPR run. The harness
-reads only the instances it triggered, and the scheduled ones find nothing to do, but they add
-snapshots.
+| Time to G1 decision | ~6 days | **Same day (day S)** (`PASS_PENDING_FOLLOWUP`) | G1 is no longer blocked by 48 h + 26 h + 72 h calendar waits; Follow-up A/B still flip the overall verdict to `NO_GO_POC3` if either fails |
+| Rewriting Pipelines-written files (day S) | Day S was closed on S+3, so `run` rewrote day S (Pipelines `parquet-rs` files) in the same batch as `S-362..S-1` (loader files) | `run --early` on day S defers `S-2`, `S-1`, `S` (`eligible_through = S-3`), so day-S `run --early` only rewrites PyIceberg-loader files (`S-365..S-3`, 363 days — same count as `S-362..S` and keeps all 12 dense days) | **Covered by Follow-up B (`poc3 followup-b` at >= S+3)**: deletes dedicated day-S user `F` (PostHog RN + Python `user_id IS NULL` + `$identify` edge, written through `hapsu-ingest` and Pipelines), verifying that day-S source files are Pipelines-origin (0 loader / 0 prior GDPR files; handles both raw Pipelines files and Basin-compacted day-S files), target rows & edges become 0, and non-target rows on day S are exact |
+| Post-commit recheck window | 72 h after commit (`recheck`) | At snapshot expiration confirmation (~26 h+ after commit, inside `poc3 expire`) | Verifies no resurrection/duplication right after old R2 files actually vanish. The only thing shortened is the extra ~46 h of post-expiry compaction observation between 26 h and 72 h |
 
 ## Rehearsal (2026-11-29, profile `rehearsal`, instance `hapsu-p4-41dd73`, torn down)
 
@@ -115,8 +133,9 @@ cleanup Workers with Workflows and containers. Then:
 
 - **Day S through the product.** The cohort's day-S activity goes through the ingest Worker's
   PostHog adapter (`/batch/`, RN and Python payloads as in `fixtures/posthog`): an anonymous
-  device, `$identify`, rows without `$is_identified` (so `user_id IS NULL`), server events. So
-  the PostHog `user_id IS NULL` case is produced by the real adapter, and Pipelines writes it.
+  device, `$identify`, rows without `$is_identified` (so `user_id IS NULL`), server events —
+  for both the main target `T` (`A3`) and a dedicated Follow-up B user `F` (`FA`). So the
+  PostHog `user_id IS NULL` case is produced by the real adapter, and Pipelines writes it.
 - **History S-400 .. S-1 with PyIceberg**, the PoC 1 method (`poc/1/load.py`): Parquet files
   with the table's field IDs uploaded under `<table>/data/`, fast-append commits. Filler rows
   come from `poc/lib/generate` (same project, real row shapes, 1% duplicates). The scenario
@@ -125,8 +144,8 @@ cleanup Workers with Workflows and containers. Then:
   mostly `user_id IS NULL`, plus server rows), a second device, a shared device `SH`
   (T at S-100, then user `B` at S-90), `B`, and a neighbour whose ID starts with T's.
   **T has a row in every data file**: the brief's worst case, every file is rewritten.
-- **Old partitions** S-400 .. S-370 for the TTL in both tables (the TTL also drops S-369 ..
-  S-363 at a run on S+3).
+- **Old partitions** S-400 .. S-370 for the TTL in both tables (on day S, the TTL drops
+  S-400 .. S-366, keeping all 12 dense days `S-365 .. S-35`).
 - **Live traffic** (`harness/traffic.py`): during every phase, one Segment batch every 10 s
   through the ingest Worker (8 tracks plus 1 identify, so both tables get Pipelines commits).
 
@@ -204,9 +223,16 @@ that no snapshot references, compaction back on.
   Each query reads 3-4 narrow columns: about 2 GB scanned per pass at `scaled`. Pass rules:
   0 target rows in rewritten partitions; post = pre - target on every rewritten day (the
   deletion removed exactly the target's rows); shared-device rows and B unchanged; `SH->B`
-  kept, exactly one tombstone for `SH`; days later, the per-day counts equal the post-commit
-  counts and `COUNT(*) = COUNT(DISTINCT event_id)` is unchanged on three dense days (a
-  resurrected or duplicated file would change both).
+  kept, exactly one tombstone for `SH`; after snapshot expiration passes (Follow-up A, ~26 h+),
+  the per-day counts equal the post-commit counts and `COUNT(*) = COUNT(DISTINCT event_id)` is
+  unchanged on three dense days (a resurrected or duplicated file would change both).
+- **Follow-up B (day-S Pipelines rewrite).** At `>= S+3 00:15 UTC`, `poc3 followup-b` checks
+  day S's live files and snapshot metadata (merged with day-S baseline snapshots so provenance
+  survives 1-day expiration), queues `F`, runs the deployed GDPR Workflow, and checks: all
+  rewritten source files in `events/S` and `identity_edges/S` are Pipelines-origin (0
+  `poc3-load-*`, 0 `hapsu-gdpr-*`; handles both raw Pipelines files and Basin-compacted
+  day-S files), `F`/`FA` rows (incl. `user_id IS NULL`) and `FA->F` edges drop to 0, `B`/`N`
+  are unchanged, and total day-S rows equal `before - F (- carried-over T if applicable)`.
 - The ground truth is checked offline against the job's own `events_match`
   (`poc3 selftest`).
 
@@ -231,9 +257,9 @@ egress 1 TB free in NA/EU ($0.025/GB beyond, $0.05/GB in Korea beyond 500 GB); W
 
 | Item | Assumption | Cost |
 |---|---|---|
-| R2 storage | ~15 GB loaded + ~15 GB rewritten copies until expiry, ~6 days | ~$0.10 |
+| R2 storage | ~15 GB loaded + ~15 GB rewritten copies until 1d expiry, ~3.5-4 days total | ~$0.05-0.08 |
 | R2 operations | ~2k uploads + parts, ~1.5k rewritten files, listings | $0 (free tier) |
-| Containers | GDPR ~4-6 h on standard-1 (4 GiB, 1/2 vCPU) = ~20 GiB-h, ~150 vCPU-min; TTL < 1 min on basic | $0-0.30 (mostly within the free 25 GiB-h / 375 vCPU-min) |
+| Containers | `run --early` + Follow-up B on standard-1 (4 GiB, 1/2 vCPU; duration unmeasured post-optimization); TTL < 1 min on basic | $0-0.30 (mostly within the free 25 GiB-h / 375 vCPU-min) |
 | Container egress | ~15 GB of replacement files to R2 | $0 (within 1 TB) |
 | Basin SQL | ~2 GB per check pass x ~4 passes + small queries | $0-0.05 |
 | Compaction | if Basin compacts the loaded files once: ~15 GB | ~$0.03 |
@@ -250,6 +276,7 @@ egress 1 TB free in NA/EU ($0.025/GB beyond, $0.05/GB in Korea beyond 500 GB); W
 | `setup` | instance `hapsu-p4-<6>`: bucket (~15 GB, both tables, GDPR queue prefix with one finished batch), catalog, 2 streams/sinks/pipelines, Workers `-ingest`, `-mcp`, `-cleanup`, 2 Workflows, 2 container applications and their image. No traffic. |
 | `run` | the same, plus the deletion request (claimed), one TTL and one GDPR Workflow instance, the batch's state and report under `hapsu-cleanup/gdpr/`, the rewritten files (old ones until expiry) |
 | `expire`, `recheck` | nothing new apart from Pipelines rows from the live traffic |
+| `followup-b` | one GDPR deletion request for `F`, one GDPR Workflow instance, batch state/report under `hapsu-cleanup/gdpr/`, rewritten day-S files |
 | `teardown` | nothing of the instance (the command lists what is left, expected: empty) |
 
 The instance's weekly schedule (Sunday 18:37 UTC) stays active until teardown.
@@ -260,16 +287,19 @@ The instance's weekly schedule (Sunday 18:37 UTC) stays active until teardown.
 |---|---|
 | `poc3` | entry point (runs in the cleanup container's Python project, plus boto3) |
 | `poc3.py` | command line |
-| `harness/phases.py` | setup, run, expire, recheck, teardown, fault-injection rounds |
-| `harness/data.py` | profiles, scenario cohort and ground truth, generator driver, loader |
-| `harness/traffic.py` | live Segment traffic and the day-S PostHog cohort through the ingest Worker |
+| `harness/phases.py` | setup, run, expire (Follow-up A), recheck, followup-b (Follow-up B), teardown, fault-injection rounds |
+| `harness/data.py` | profiles, scenario cohort (`T`, `SH`, `B`, `N`, `I`/`K`, Follow-up B user `F`/`FA`) and ground truth, generator driver, loader |
+| `harness/traffic.py` | live Segment traffic and the day-S PostHog cohort (`T` + `F`) through the ingest Worker |
 | `harness/faultproxy.py` | catalog proxy that fails the job's commit |
-| `harness/checks.py` | `run_sql` through the hapsu CLI; object set arithmetic |
-| `harness/cloud.py` | Cloudflare API (Workflows instances), R2 listings, Iceberg metadata |
-| `harness/report.py` | criteria, verdict codes, report.md |
-| `harness/selftest.py` | offline checks |
+| `harness/checks.py` | `run_sql` through the hapsu CLI; object set arithmetic and file-origin provenance |
+| `harness/cloud.py` | Cloudflare API (Workflows instances), R2 listings, Iceberg metadata (incl. per-file `snapshot_id`) |
+| `harness/report.py` | 11 criteria (8 same-day + Follow-up A + Follow-up B), schedule helpers, verdict codes, report.md |
+| `harness/selftest.py` | offline checks (verdicts, schedule, provenance, predicate, local SQLite GDPR CLI) |
 
-Verdict codes: `GO_LEAN_BASIN_CLEANUP` (all pass), `DECIDE_GDPR_FALLBACK` (only the concurrent
-commit failed: brief 6.8 rule, a person decides between the v3 landing/curated tables and
-moving GDPR to v1; TTL stays), `NO_GO_POC3` (another criterion failed), `RERUN_POC3` (the
-concurrent-commit condition was not created), `PENDING` (phases left).
+Verdict codes:
+- `GO_LEAN_BASIN_CLEANUP`: all 11 criteria pass (same-day + Follow-up A + Follow-up B complete).
+- `PASS_PENDING_FOLLOWUP`: all 8 same-day criteria pass (ready for G1 decision); Follow-up A and/or Follow-up B still pending. Any follow-up failure flips the overall verdict to `NO_GO_POC3`.
+- `DECIDE_GDPR_FALLBACK`: only the concurrent commit (`snap_changed=True`) failed (brief 6.8 rule: a person decides between the v3 landing/curated tables and moving GDPR to v1; TTL stays).
+- `NO_GO_POC3`: another same-day criterion failed, or any follow-up criterion (Follow-up A or B) failed.
+- `RERUN_POC3`: the concurrent-commit condition was not created (`< 150 s` or no Pipelines commit).
+- `PENDING`: same-day `setup`/`run` phases not yet complete.

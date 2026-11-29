@@ -1,25 +1,122 @@
 """report.json and report.md (Korean, verdict first) from the state file and results/.
 
 One entry per pass criterion of brief 6.8 PoC 3 (plus the Workflows measurement asked by work
-plan decision 7), each with the measured value, the threshold and a verdict:
-PASS, WARN, FAIL, PENDING (its phase has not run yet), INCONCLUSIVE (ran, but the setup did
-not create the condition the criterion needs, e.g. no Pipelines commit inside the window).
+plan decision 7, and Follow-up B verifying Pipelines-written day-S file rewrites), each with
+the measured value, threshold, scope (`same_day`, `followup_a`, `followup_b`) and verdict:
+PASS, WARN, FAIL, PENDING, INCONCLUSIVE.
+
+Verdict rules (same-day G1 + non-blocking Follow-ups A & B):
+- Same-day criteria (#1-#7, #10) decide whether G1 can proceed.
+- Follow-up A (#8 recheck after snapshot expiry, #9 R2 old files gone) and Follow-up B (#11
+  day-S Pipelines file rewrite at >= S+3) do not block G1: when all same-day criteria pass and
+  any follow-up is still PENDING, overall verdict is `PASS_PENDING_FOLLOWUP`.
+- Any FAIL in a follow-up criterion flips the overall verdict to `NO_GO_POC3`.
 """
 
 from __future__ import annotations
 
 import json
 import statistics
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from harness import checks, cloud, data
-from harness.env import TABLES, State, dump, iso
+from harness.env import TABLES, State, dump, iso, now_utc
 
 INSTANCE_MEMORY_MB = {"standard-1": 4096, "basic": 1024}
 PREPARE_MIN_S = 150
 TTL_MAX_S = 30
+EXPIRE_WAIT_HOURS = 26
+
+FOLLOWUP_A_IDS = frozenset({"recheck_no_resurrection", "old_files_gone_after_expiry"})
+FOLLOWUP_B_IDS = frozenset({"followup_b_pipelines_rewrite"})
+FOLLOWUP_IDS = FOLLOWUP_A_IDS | FOLLOWUP_B_IDS
+
+
+def _scope_of(cid: str) -> str:
+    if cid in FOLLOWUP_A_IDS:
+        return "followup_a"
+    if cid in FOLLOWUP_B_IDS:
+        return "followup_b"
+    return "same_day"
+
+
+def earliest_followup_b(setup_day: date) -> datetime:
+    """Earliest UTC time when day S is closed for GDPR (S+3 00:00 UTC + 15 min buffer)."""
+    return datetime.combine(setup_day + timedelta(days=3), datetime.min.time(), UTC) + timedelta(minutes=15)
+
+
+def latest_commit_ts_ms(run_phase: dict[str, Any]) -> float | None:
+    """Latest GDPR commit timestamp (ms) across events and identity_edges."""
+    tail = run_phase.get("tail") or {}
+    ts = [float((tail.get(t) or {}).get("commit_ts_ms")) for t in TABLES if (tail.get(t) or {}).get("commit_ts_ms")]
+    return max(ts) if ts else None
+
+
+def earliest_followup_a(commit_ts_ms: float | None) -> datetime | None:
+    """Earliest UTC time to run Follow-up A (snapshot expiration 1d + 2 h buffer)."""
+    if commit_ts_ms is None:
+        return None
+    return datetime.fromtimestamp(commit_ts_ms / 1000, UTC) + timedelta(hours=EXPIRE_WAIT_HOURS)
+
+
+def _check_expiry_passed(check: dict[str, Any]) -> bool:
+    t = check.get("tables") or {}
+    if not t:
+        return False
+    removed = sum(v.get("removed_by_jobs", 0) for v in t.values())
+    remaining = sum(v.get("still_in_r2", 0) for v in t.values())
+    orphans = sum(v.get("job_orphans", 0) for v in t.values())
+    return removed > 0 and remaining == 0 and orphans == 0
+
+
+def status_summary(st: State, *, now: datetime | None = None) -> dict[str, Any]:
+    """Structured status with earliest UTC execution times for Follow-up A and Follow-up B."""
+    now = now or now_utc()
+    ph = st.data.get("phases", {})
+    d0 = date.fromisoformat(st.data["setup_day"])
+    run = ph.get("run", {})
+    commit_ms = latest_commit_ts_ms(run)
+    fa_dt = earliest_followup_a(commit_ms)
+    fb_dt = earliest_followup_b(d0)
+    expire_checks = (ph.get("expire") or {}).get("checks") or []
+    recheck_checks = (ph.get("recheck") or {}).get("checks") or []
+    expiry_passed_at = next((c["at"] for c in expire_checks if _check_expiry_passed(c)), None)
+    recheck_after_expiry = bool(
+        expiry_passed_at
+        and recheck_checks
+        and datetime.fromisoformat(recheck_checks[-1]["at"]) >= datetime.fromisoformat(expiry_passed_at)
+    )
+    run_done = bool(run.get("done_at"))
+    followup_a_done = bool(expiry_passed_at) and recheck_after_expiry
+    followup_b_done = bool((ph.get("followup_b") or {}).get("done_at"))
+    done = {
+        "setup": bool((ph.get("setup") or {}).get("done_at")),
+        "run": run_done,
+        "expire": bool(expiry_passed_at),
+        "recheck": recheck_after_expiry,
+        "followup_a": followup_a_done,
+        "followup_b": followup_b_done,
+    }
+    nxt = {
+        "run_early_from": "immediately after setup (`poc3 run --early`)",
+        "run_closed_day_s_from": fb_dt.isoformat(),
+        "followup_a_from": fa_dt.isoformat() if fa_dt else "after run",
+        "followup_a_command": "poc/3/poc3 expire",
+        "followup_a_ready": bool(run_done and fa_dt and now >= fa_dt and not followup_a_done),
+        "followup_b_from": fb_dt.isoformat(),
+        "followup_b_command": "poc/3/poc3 followup-b",
+        "followup_b_ready": bool(run_done and now >= fb_dt and not followup_b_done),
+    }
+    return {
+        "instance": st.data.get("instance"),
+        "profile": st.data.get("profile"),
+        "setup_day": st.data.get("setup_day"),
+        "done": done,
+        "next": nxt,
+        "teardown": st.data.get("teardown"),
+    }
 
 
 def _verdict(ok: bool | None, *, warn: bool = False) -> str:
@@ -31,7 +128,8 @@ def _verdict(ok: bool | None, *, warn: bool = False) -> str:
 
 
 def _entry(cid: str, title: str, measured: Any, threshold: str, verdict: str, note: str = "") -> dict[str, Any]:
-    return {"id": cid, "criterion": title, "measured": measured, "threshold": threshold, "verdict": verdict, "note": note}
+    return {"id": cid, "scope": _scope_of(cid), "criterion": title, "measured": measured, "threshold": threshold,
+            "verdict": verdict, "note": note}  # fmt: skip
 
 
 def _days_le(d: dict[str, Any], last: str) -> dict[str, Any]:
@@ -57,6 +155,25 @@ class Ctx:
     @property
     def eligible_through(self) -> str | None:
         return (self.batch_report or {}).get("eligible_through_day")
+
+    def deferred_days_for_followup_b(self) -> list[str]:
+        """Days after eligible_through up to setup_day S (typically S-2, S-1, S in --early runs)."""
+        last = self.eligible_through
+        if not last:
+            return []
+        end = self.d0.isoformat()
+        if last >= end:
+            return []
+        cur = date.fromisoformat(last) + timedelta(days=1)
+        out = []
+        while cur <= self.d0:
+            out.append(cur.isoformat())
+            cur += timedelta(days=1)
+        return out
+
+    def expiry_passed_at(self) -> str | None:
+        checks_ = (self.st.data.get("phases", {}).get("expire") or {}).get("checks") or []
+        return next((chk["at"] for chk in checks_ if _check_expiry_passed(chk)), None)
 
     def commit_ts(self, table: str) -> float | None:
         tail = self.run.get("tail") or {}
@@ -173,20 +290,28 @@ def c_user_deleted(c: Ctx) -> dict[str, Any]:
     rewritten_days = {d for d in c.pre_sql["rows_by_day"] if cutoff <= d <= last}
     delta = {d: v.get("target", 0) for d, v in pre_by.items()}
     kept = checks.compare_counts(c.pre_sql["rows_by_day"], c.post_sql["rows_by_day"], delta, rewritten_days)
+    deferred_list = (c.batch_report or {}).get("deferred", [])
+    deferred_days = c.deferred_days_for_followup_b()
     measured = {
         "target_rows_before": sum(v.get("target", 0) for v in pre_by.values()),
         "target_user_id_null_before": sum(v.get("target_user_id_null", 0) for v in pre_by.values()),
         "target_days_before": len(days), "target_span_days": (date.fromisoformat(days[-1]) - date.fromisoformat(days[0])).days + 1 if days else 0,
         "eligible_through_day": last, "target_rows_left_in_rewritten_partitions": within,
         "target_rows_in_newer_partitions": after, "deferred_rows_reported": deferred,
+        "deferred_days_for_followup_b": deferred_days,
+        "deferred_partitions_for_followup_b": deferred_list,
         "target_edges_left_in_rewritten_partitions": len(edges_left),
         "day_s_rows_via_posthog_adapter": day_s,
         "kept_rows_exact": {"days_compared": kept["days"], "mismatches": dict(list(kept["mismatches"].items())[:5])},
     }  # fmt: skip
     ok = (within == 0 and not edges_left and measured["target_user_id_null_before"] > 0 and after == deferred
           and kept["ok"] and kept["days"] > 0)  # fmt: skip
-    return _entry("gdpr_365_day_user_deleted", title, measured, thr, _verdict(ok),
-                  "닫힌 파티션(48시간)만 재작성; 더 새 파티션의 행은 job이 deferred로 보고하고 다음 주 배치가 처리")  # fmt: skip
+    if deferred_days:
+        note = (f"닫힌 파티션(48시간, ≤ {last})만 당일 재작성; 미뤄진 파티션({', '.join(deferred_days)}: S-2·S-1·S)은 "
+                "job이 deferred로 보고하며, Pipelines가 쓴 당일(S) 파티션 재작성은 후속 확인 B 대상")
+    else:
+        note = "닫힌 파티션(48시간) 전체 재작성 완료"
+    return _entry("gdpr_365_day_user_deleted", title, measured, thr, _verdict(ok), note)
 
 
 def c_shared(c: Ctx) -> dict[str, Any]:
@@ -334,8 +459,8 @@ def _hours_after_commit(c: Ctx, at: str) -> float | None:
 
 
 def c_recheck(c: Ctx) -> dict[str, Any]:
-    title = "며칠 뒤 재조회: 대상 행 0 · 전체 정상 행 수 불변 (부활·중복 없음)"
-    thr = "커밋 ≥48시간 뒤, 재작성 파티션의 일별 행 수 = 커밋 직후, 대상 0, COUNT = COUNT(DISTINCT) 불변"
+    title = "스냅샷 만료 후 재조회: 대상 행 0 · 전체 정상 행 수 불변 (부활·중복 없음)"
+    thr = "스냅샷 만료 PASS 이후(약 26시간 이후), 재작성 파티션의 일별 행 수 = 커밋 직후, 대상 0, COUNT = COUNT(DISTINCT) 불변"
     checks_ = (c.st.data.get("phases", {}).get("recheck") or {}).get("checks") or []
     if not checks_ or not c.post_sql:
         return _entry("recheck_no_resurrection", title, None, thr, "PENDING")
@@ -353,13 +478,16 @@ def c_recheck(c: Ctx) -> dict[str, Any]:
     dist_now = last_check.get("distinct") or {}
     dup = {d: v for d, v in dist_now.items() if v != dist_post.get(d)}
     hours = _hours_after_commit(c, at)
-    measured = {"hours_after_commit": hours, "days_compared": len(post_days), "days_changed": len(changed),
+    expiry_at = c.expiry_passed_at()
+    after_expiry = bool(expiry_at and datetime.fromisoformat(at) >= datetime.fromisoformat(expiry_at))
+    measured = {"hours_after_commit": hours, "after_expiry_confirmed": after_expiry, "expiry_confirmed_at": expiry_at,
+                "days_compared": len(post_days), "days_changed": len(changed),
                 "changed_sample": dict(sorted(changed.items())[:5]), "target_rows_left": within,
                 "distinct_check": dist_now, "distinct_changed": dup, "checks_run": len(checks_)}  # fmt: skip
     ok = not changed and within == 0 and not dup
-    warn = hours is None or hours < 48
-    return _entry("recheck_no_resurrection", title, measured, thr, _verdict(ok, warn=warn),
-                  "48시간 이전 재조회는 WARN(리허설)" if warn else "")  # fmt: skip
+    warn = not after_expiry
+    note = "스냅샷 만료 확인 이전 재조회(리허설/조기 실행): 스냅샷 만료 PASS 이후 재실행 필요" if warn else ""
+    return _entry("recheck_no_resurrection", title, measured, thr, _verdict(ok, warn=warn), note)
 
 
 def c_expiry(c: Ctx) -> dict[str, Any]:
@@ -439,41 +567,258 @@ def _cold_start(c: Ctx, plan: dict[str, Any] | None) -> float | None:
     return round((plan["wall_ms"] - hist["duration_ms"]) / 1000, 1) if hist else None
 
 
-CRITERIA = (c_ttl, c_concurrent, c_user_deleted, c_shared, c_inject, c_measured, c_compaction, c_recheck, c_expiry, c_workflow)
+def _merged_snapshots(st: State, table: str, labels: tuple[str, ...]) -> dict[int, dict[str, Any]]:
+    by_id: dict[int, dict[str, Any]] = {}
+    for label in labels:
+        for s in st.read_result(f"{label}-{table}-snapshots.json") or []:
+            if "id" in s:
+                by_id[int(s["id"])] = s
+    return by_id
+
+
+def _baseline_day_keys(st: State, table: str, day_s: str, labels: tuple[str, ...]) -> set[str]:
+    keys: set[str] = set()
+    for label in labels:
+        for k, v in (st.read_result(f"{label}-{table}-live.json") or {}).items():
+            if v.get("day") == day_s:
+                keys.add(k)
+    return keys
+
+
+def c_followup_b(c: Ctx) -> dict[str, Any]:
+    title = "[후속 B] Pipelines가 쓴 당일(S) 파티션 재작성 (S+3 이후)"
+    thr = "S 파티션 원본이 Pipelines 경유 파일(loader·gdpr 0), 후속 B 대상 행(user_id NULL 포함)·엣지 0, 타 행 불변"
+    d0_s = c.d0.isoformat()
+    b = c.st.data.get("instance") or ""
+    fb = c.st.data.get("phases", {}).get("followup_b") or {}
+    fb_pre_sql = c.st.read_result("followup-b-pre-sql.json")
+    fb_post_sql = c.st.read_result("followup-b-post-sql.json")
+    fb_state = c.st.read_result("followup-b-batch-state.json")
+    fb_inst = c.st.read_result("followup-b-gdpr-instance.json")
+
+    fb_wf_status = (fb_inst or {}).get("status") or (fb.get("gdpr") or {}).get("status")
+    if fb_wf_status in ("errored", "terminated") and not (fb_pre_sql and fb_post_sql and fb_state):
+        return _entry("followup_b_pipelines_rewrite", title,
+                      {"mode": "followup_b", "day_s": d0_s, "workflow_status": fb_wf_status, "batch_id": fb.get("batch")},
+                      thr, "FAIL", f"후속 B GDPR 워크플로가 {fb_wf_status}로 종료됨")  # fmt: skip
+
+    if fb_pre_sql and fb_post_sql and fb_state:
+        pre_day = fb_pre_sql["scenario_by_day"].get(d0_s, {})
+        post_day = fb_post_sql["scenario_by_day"].get(d0_s, {})
+        pre_f = pre_day.get("followup_target", 0)
+        pre_f_null = pre_day.get("followup_user_id_null", 0)
+        post_f = post_day.get("followup_target", 0)
+        pre_t = pre_day.get("target", 0)
+        post_t = post_day.get("target", 0)
+        carried = bool(fb_state.get("carried_from"))
+        pre_b, post_b = pre_day.get("other_user_b", 0), post_day.get("other_user_b", 0)
+        pre_n, post_n = pre_day.get("neighbour", 0), post_day.get("neighbour", 0)
+        pre_total = fb_pre_sql["rows_by_day"].get(d0_s, 0)
+        post_total = fb_post_sql["rows_by_day"].get(d0_s, 0)
+        pre_f_edges = [e for e in fb_pre_sql["edges"] if e["day"] == d0_s and data.F in (e["from"], e["to"])]
+        post_f_edges = [e for e in fb_post_sql["edges"] if e["day"] == d0_s and data.F in (e["from"], e["to"])]
+        t_deleted = pre_t if carried else 0
+        t_ok = (post_t == 0) if carried else (post_t == pre_t)
+        expected_post_total = pre_total - pre_f - t_deleted
+        total_exact = post_total == expected_post_total
+
+        origins: dict[str, Any] = {}
+        for t in TABLES:
+            unit = (fb_state.get("units") or {}).get(f"{t}/{d0_s}") or {}
+            src_paths = [s["path"] for s in unit.get("sources") or []]
+            live_meta = c.st.read_result(f"followup-b-pre-{t}-live.json") or {}
+            snaps = _merged_snapshots(c.st, t, ("baseline", "post", "followup-b-pre"))
+            base_keys = _baseline_day_keys(c.st, t, d0_s, ("baseline", "post"))
+            origins[t] = checks.summarize_source_origins(
+                src_paths, b, live_meta=live_meta, snapshots_by_id=snaps, baseline_day_keys=base_keys
+            )
+
+        post_comp = {t: ((fb.get("post") or {}).get("tables", {}).get(t, {}).get("compaction") or {}).get("state") for t in TABLES}
+        comp_ok = all(s == "enabled" for s in post_comp.values())
+        wf_status = (fb_inst or {}).get("status") or (fb.get("gdpr") or {}).get("status")
+        wf_ok = wf_status == "complete"
+        measured = {
+            "mode": "followup_b",
+            "day_s": d0_s,
+            "target_user": data.F,
+            "workflow_status": wf_status,
+            "batch_id": fb.get("batch"),
+            "carried_over_from_earlier_batch": carried,
+            "followup_target_rows": {"before": pre_f, "user_id_null_before": pre_f_null, "after": post_f},
+            "followup_target_edges": {"before": len(pre_f_edges), "after": len(post_f_edges)},
+            "day_s_target_T_rows": {"before": pre_t, "after": post_t},
+            "other_user_b": {"before": pre_b, "after": post_b},
+            "neighbour": {"before": pre_n, "after": post_n},
+            "day_s_total_rows": {"before": pre_total, "expected_after": expected_post_total, "after": post_total},
+            "source_file_origins": origins,
+            "compaction_after": post_comp,
+        }
+        ok = (
+            wf_ok
+            and pre_f > 0
+            and pre_f_null > 0
+            and post_f == 0
+            and len(pre_f_edges) > 0
+            and len(post_f_edges) == 0
+            and pre_b > 0
+            and post_b == pre_b
+            and pre_n > 0
+            and post_n == pre_n
+            and t_ok
+            and total_exact
+            and origins["events"]["all_pipelines_origin"]
+            and origins["identity_edges"]["all_pipelines_origin"]
+            and comp_ok
+        )
+        compacted_only = origins["events"]["direct_pipelines_confirmed"] == 0 and origins["events"]["all_pipelines_origin"]
+        note = ("S 파티션의 Pipelines 원본이 S+3 전 자동 컴팩션으로 병합된 상태에서 재작성됨(운영 동일 경로)"
+                if compacted_only else "S 파티션의 Pipelines 작성 원본 파일 재작성 검증 완료")
+        return _entry("followup_b_pipelines_rewrite", title, measured, thr, _verdict(ok), note)
+
+    # If `run` itself ran on >= S+3 (non-early) and already rewrote day S, evaluate from `run`.
+    if c.eligible_through and c.eligible_through >= d0_s and c.pre_sql and c.post_sql and c.batch_state:
+        pre_day = c.pre_sql["scenario_by_day"].get(d0_s, {})
+        post_day = c.post_sql["scenario_by_day"].get(d0_s, {})
+        pre_t = pre_day.get("target", 0)
+        pre_t_null = pre_day.get("target_user_id_null", 0)
+        post_t = post_day.get("target", 0)
+        pre_b, post_b = pre_day.get("other_user_b", 0), post_day.get("other_user_b", 0)
+        pre_n, post_n = pre_day.get("neighbour", 0), post_day.get("neighbour", 0)
+        pre_total = c.pre_sql["rows_by_day"].get(d0_s, 0)
+        post_total = c.post_sql["rows_by_day"].get(d0_s, 0)
+        origins = {}
+        for t in TABLES:
+            unit = (c.batch_state.get("units") or {}).get(f"{t}/{d0_s}") or {}
+            src_paths = [s["path"] for s in unit.get("sources") or []]
+            live_meta = c.st.read_result(f"pre-{t}-live.json") or {}
+            snaps = _merged_snapshots(c.st, t, ("baseline", "pre"))
+            base_keys = _baseline_day_keys(c.st, t, d0_s, ("baseline", "pre"))
+            origins[t] = checks.summarize_source_origins(
+                src_paths, b, live_meta=live_meta, snapshots_by_id=snaps, baseline_day_keys=base_keys
+            )
+        measured = {
+            "mode": "covered_by_run_after_s_plus_3",
+            "day_s": d0_s,
+            "target_user": data.T,
+            "day_s_target_rows": {"before": pre_t, "user_id_null_before": pre_t_null, "after": post_t},
+            "other_user_b": {"before": pre_b, "after": post_b},
+            "neighbour": {"before": pre_n, "after": post_n},
+            "day_s_total_rows": {"before": pre_total, "expected_after": pre_total - pre_t, "after": post_total},
+            "source_file_origins": origins,
+        }
+        ok = (
+            pre_t > 0
+            and pre_t_null > 0
+            and post_t == 0
+            and pre_b > 0
+            and post_b == pre_b
+            and pre_n > 0
+            and post_n == pre_n
+            and post_total == pre_total - pre_t
+            and origins["events"]["all_pipelines_origin"]
+            and origins["identity_edges"]["all_pipelines_origin"]
+        )
+        return _entry("followup_b_pipelines_rewrite", title, measured, thr, _verdict(ok),
+                      "당일(S) 파티션이 S+3 본 실행에서 이미 재작성됨(별도 followup-b 불필요)")  # fmt: skip
+
+    earliest = earliest_followup_b(c.d0).isoformat()
+    return _entry("followup_b_pipelines_rewrite", title, None, thr, "PENDING",
+                  f"S+3({earliest}) 이후 `poc3 followup-b` 실행")  # fmt: skip
+
+
+CRITERIA = (c_ttl, c_concurrent, c_user_deleted, c_shared, c_inject, c_measured, c_compaction, c_recheck, c_expiry, c_workflow, c_followup_b)
 
 
 def overall(entries: list[dict[str, Any]]) -> tuple[str, str]:
     v = {e["id"]: e["verdict"] for e in entries}
     if any(x == "FAIL" for x in v.values()):
         others = [k for k, x in v.items() if x == "FAIL" and k != "concurrent_commit_snap_changed"]
-        if v["concurrent_commit_snap_changed"] == "FAIL" and not others:
+        if v.get("concurrent_commit_snap_changed") == "FAIL" and not others:
             return "DECIDE_GDPR_FALLBACK", ("동시 커밋만 탈락: 브리프 6.8 결정 규칙에 따라 사람이 결정 — GDPR이 필수면 v3 "
                                             "landing/curated 2-테이블 도입, 아니면 GDPR을 v1으로 미루고 TTL은 유지")  # fmt: skip
+        followup_only = all(k in FOLLOWUP_IDS for k, x in v.items() if x == "FAIL")
+        if followup_only:
+            return "NO_GO_POC3", "후속 확인 탈락: 당일 기준은 통과했으나 후속 확인(만료·재조회 또는 Pipelines 재작성)이 실패해 전체 판정이 탈락으로 전환됨"
         return "NO_GO_POC3", "동시 커밋 외 항목 탈락: 정리 잡 수정 후 재실행"
-    if v.get("concurrent_commit_snap_changed") == "INCONCLUSIVE":
+    if any(x == "INCONCLUSIVE" for x in v.values()):
         return "RERUN_POC3", "동시 커밋 조건이 만들어지지 않음(창 < 150초 또는 Pipelines 커밋 없음): 트래픽 확인 후 run 재실행"
-    if any(x == "PENDING" for x in v.values()):
-        return "PENDING", "남은 단계(달력 계획 참고)를 실행하면 최종 판정"
-    return "GO_LEAN_BASIN_CLEANUP", "PoC 3 통과: Lean Basin + 주간 TTL/GDPR 잡 유지"
+    same_day_pending = any(e["verdict"] == "PENDING" for e in entries if e["id"] not in FOLLOWUP_IDS)
+    if same_day_pending:
+        return "PENDING", "당일 본 실행(setup·run)의 남은 단계를 실행하면 G1 판정 가능"
+    followup_pending = any(e["verdict"] == "PENDING" for e in entries if e["id"] in FOLLOWUP_IDS)
+    if followup_pending:
+        return "PASS_PENDING_FOLLOWUP", ("당일 기준 모두 통과(G1 판정 가능) — 후속 확인 A(스냅샷 만료·재조회)·B(Pipelines 파일 재작성) 대기 중 "
+                                         "(후속 실패 시 전체 판정이 NO_GO_POC3로 전환됨)")  # fmt: skip
+    return "GO_LEAN_BASIN_CLEANUP", "PoC 3 전체 통과(당일 기준 + 후속 확인 A·B 완료): Lean Basin + 주간 TTL/GDPR 잡 유지"
+
+
+def g1_status(entries: list[dict[str, Any]], *, rehearsal: bool) -> tuple[str, bool, str]:
+    """Same-day G1 gate summary, independent of pending follow-ups (but flipped by follow-up FAIL)."""
+    code, _ = overall(entries)
+    if rehearsal:
+        return "REHEARSAL", False, "리허설 실행(소규모): 게이트 판정에 쓰지 않음"
+    if code == "GO_LEAN_BASIN_CLEANUP":
+        return "PASS", True, "당일 기준 + 후속 확인 A·B 모두 통과 — G1 확정 가능"
+    if code == "PASS_PENDING_FOLLOWUP":
+        return "PASS", True, "당일 기준 모두 통과 — G1 판정 가능(후속 확인 A·B는 G1을 막지 않으며, 추후 실패 시 전체 판정 FAIL)"
+    if code == "DECIDE_GDPR_FALLBACK":
+        return "DECIDE_GDPR_FALLBACK", False, "동시 커밋만 탈락 — 브리프 6.8 폴백 분기 결정 필요"
+    if code == "RERUN_POC3":
+        return "RERUN", False, "동시 커밋 조건 미형성 — run 재실행 필요"
+    if code == "PENDING":
+        return "PENDING", False, "당일 본 실행 미완료 — setup/run 완료 후 G1 판정"
+    return "FAIL", False, "탈락 항목 존재 — 수정 후 재실행 필요"
+
+
+def _group_status(entries: list[dict[str, Any]], ids: frozenset[str]) -> str:
+    vs = [e["verdict"] for e in entries if e["id"] in ids]
+    if any(v == "FAIL" for v in vs):
+        return "FAIL"
+    if any(v == "PENDING" for v in vs):
+        return "PENDING"
+    if any(v == "WARN" for v in vs):
+        return "WARN"
+    return "PASS"
+
+
+def _verdict_counts(entries: list[dict[str, Any]]) -> dict[str, int]:
+    return {k: sum(1 for x in entries if x["verdict"] == k) for k in ("PASS", "WARN", "FAIL", "PENDING", "INCONCLUSIVE")}
 
 
 def build(st: State, out_dir: Path) -> dict[str, Any]:
     c = Ctx(st)
     entries = [f(c) for f in CRITERIA]
     code, meaning = overall(entries)
+    is_rehearsal = c.profile.name == "rehearsal"
+    g1_code, g1_ready, g1_meaning = g1_status(entries, rehearsal=is_rehearsal)
     setup = c.setup
+    fb = st.data.get("phases", {}).get("followup_b") or {}
+    same_day_entries = [e for e in entries if e["id"] not in FOLLOWUP_IDS]
+    followup_entries = [e for e in entries if e["id"] in FOLLOWUP_IDS]
     doc = {
         "poc": 3, "generated_at": iso(), "verdict": code, "verdict_meaning": meaning,
+        "g1_verdict": g1_code, "g1_ready": g1_ready, "g1_meaning": g1_meaning,
+        "followup_status": {
+            "a_expiry_and_recheck": _group_status(entries, FOLLOWUP_A_IDS),
+            "b_pipelines_rewrite": _group_status(entries, FOLLOWUP_B_IDS),
+        },
         "profile": c.profile.name, "profile_description": c.profile.description,
-        "rehearsal": c.profile.name == "rehearsal" or bool(c.run.get("early")),
+        "rehearsal": is_rehearsal,
+        "same_day_early": bool(c.run.get("early")),
+        "deferred_for_followup_b": c.deferred_days_for_followup_b(),
         "instance": st.data.get("instance"), "setup_day": st.data.get("setup_day"),
         "criteria": entries,
-        "counts": {e: sum(1 for x in entries if x["verdict"] == e) for e in ("PASS", "WARN", "FAIL", "PENDING", "INCONCLUSIVE")},
+        "counts": _verdict_counts(entries),
+        "same_day_counts": _verdict_counts(same_day_entries),
+        "followup_counts": _verdict_counts(followup_entries),
         "setup": {"cf_init": setup.get("cf_init"), "load": {k: v for k, v in (setup.get("load") or {}).items() if k in ("stats", "seconds")},
                   "baseline_tables": {t: (setup.get("baseline") or {}).get("tables", {}).get(t, {}).get("layout") for t in TABLES}},
-        "run": {"queued": c.run.get("queued"), "ttl_instance": (c.run.get("ttl") or {}).get("instance_id"),
+        "run": {"early": bool(c.run.get("early")), "queued": c.run.get("queued"),
+                "ttl_instance": (c.run.get("ttl") or {}).get("instance_id"),
                 "gdpr_instance": (c.run.get("gdpr") or {}).get("instance_id"), "batch": c.run.get("batch"),
                 "tail": c.run.get("tail"), "traffic": c.run.get("traffic")},
+        "followup_b": {"queued": fb.get("queued"), "gdpr_instance": (fb.get("gdpr") or {}).get("instance_id"),
+                       "batch": fb.get("batch"), "done_at": fb.get("done_at"), "traffic": fb.get("traffic")} if fb else None,
         "teardown": st.data.get("teardown"),
     }  # fmt: skip
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -499,6 +844,7 @@ def _biome_format(path: Path) -> None:
 # ---------------------------------------------------------------- Markdown (Korean)
 
 _V = {"PASS": "**PASS**", "WARN": "**WARN**", "FAIL": "**FAIL**", "PENDING": "대기", "INCONCLUSIVE": "**판정 불가**"}
+_SCOPE_LABEL = {"same_day": "당일", "followup_a": "후속 A", "followup_b": "후속 B"}
 
 
 def _short(v: Any, n: int = 160) -> str:
@@ -511,16 +857,28 @@ def render_md(doc: dict[str, Any]) -> str:
     L.append("# Hapsu PoC 3 리포트 — 주간 TTL/GDPR 정리 잡")
     L.append("")
     L.append(f"- **판정**: **`{doc['verdict']}`** — {doc['verdict_meaning']}")
+    L.append(f"- **G1 게이트 판정**: **`{doc['g1_verdict']}`** — {doc['g1_meaning']}")
+    fs = doc["followup_status"]
+    L.append(f"- **후속 확인 상태**: 후속 A(스냅샷 만료·재조회) {_V[fs['a_expiry_and_recheck']]} / 후속 B(Pipelines 파일 재작성) {_V[fs['b_pipelines_rewrite']]}")
+    L.append("- **판정 규칙**: 당일 기준 8항목(1~7, 10)이 모두 통과이면 후속 A·B 대기 중에도 **`PASS_PENDING_FOLLOWUP`**으로 G1 판정 가능. 후속 A·B 중 하나라도 실패하면 전체 판정이 **`NO_GO_POC3`**로 전환됨.")
     c = doc["counts"]
-    L.append(f"- 항목: PASS {c['PASS']} / WARN {c['WARN']} / FAIL {c['FAIL']} / 대기 {c['PENDING']} / 판정 불가 {c['INCONCLUSIVE']}")
+    sc = doc["same_day_counts"]
+    fc = doc["followup_counts"]
+    L.append(f"- 항목: 전체 PASS {c['PASS']} / WARN {c['WARN']} / FAIL {c['FAIL']} / 대기 {c['PENDING']} / 판정 불가 {c['INCONCLUSIVE']} "
+             f"(당일: PASS {sc['PASS']}·WARN {sc['WARN']}·FAIL {sc['FAIL']}·대기 {sc['PENDING']} / "
+             f"후속: PASS {fc['PASS']}·WARN {fc['WARN']}·FAIL {fc['FAIL']}·대기 {fc['PENDING']})")  # fmt: skip
     if doc["rehearsal"]:
         L.append("- **리허설 실행**입니다(소규모, 대기 생략). 수치는 하네스 동작 확인용이며 게이트 판정에 쓰지 않습니다.")
+    elif doc.get("same_day_early"):
+        deferred = ", ".join(doc.get("deferred_for_followup_b") or []) or "S-2, S-1, S"
+        L.append(f"- **당일 본 실행** (`run --early`): 48시간 닫힘 규칙으로 미뤄진 파티션(`{deferred}`)은 **후속 확인 B 대상**입니다(인스턴스는 후속 A·B 완료 후 정리).")
     L.append(f"- 프로파일: `{doc['profile']}` ({doc['profile_description']}), 설정일 S = {doc['setup_day']}, 생성 {doc['generated_at']}")
     L.append("")
-    L.append("| # | 통과 기준 | 판정 | 실측 요약 | 기준 |")
-    L.append("|---|---|---|---|---|")
+    L.append("| # | 구분 | 통과 기준 | 판정 | 실측 요약 | 기준 |")
+    L.append("|---|---|---|---|---|---|")
     for i, e in enumerate(doc["criteria"], 1):
-        L.append(f"| {i} | {e['criterion']} | {_V[e['verdict']]} | {_short(_summary(e))} | {e['threshold']} |")
+        scope = _SCOPE_LABEL.get(e.get("scope", "same_day"), "당일")
+        L.append(f"| {i} | {scope} | {e['criterion']} | {_V[e['verdict']]} | {_short(_summary(e))} | {e['threshold']} |")
     L.append("")
     for e in doc["criteria"]:
         L.append(f"## {e['criterion']}")
@@ -535,8 +893,8 @@ def render_md(doc: dict[str, Any]) -> str:
     L.append("## 설정·실행 기록")
     L.append("")
     L.append("```json")
-    L.append(json.dumps({"setup": doc["setup"], "run": doc["run"], "teardown": doc["teardown"]}, ensure_ascii=False,
-                        indent=2, default=str)[:6000])  # fmt: skip
+    rec = {"setup": doc["setup"], "run": doc["run"], "followup_b": doc.get("followup_b"), "teardown": doc["teardown"]}
+    L.append(json.dumps(rec, ensure_ascii=False, indent=2, default=str)[:6000])
     L.append("```")
     L.append("")
     L.append("계정 ID와 토큰은 리포트에 넣지 않습니다. 원시 측정값은 `poc/.state/poc3/<instance>/results/`(git 제외)에 있습니다.")
@@ -555,9 +913,10 @@ def _summary(e: dict[str, Any]) -> Any:
         "commit_failure_no_orphans": ("final_orphans",),
         "rewrite_gb_duration_memory": ("bytes_rewritten_gb", "workflow_duration_s", "peak_memory_mb"),
         "compaction_paused_and_restored": ("service_after_run",),
-        "recheck_no_resurrection": ("hours_after_commit", "days_changed", "target_rows_left"),
+        "recheck_no_resurrection": ("after_expiry_confirmed", "hours_after_commit", "days_changed", "target_rows_left"),
         "old_files_gone_after_expiry": ("hours_after_commit", "removed_by_jobs", "still_in_r2"),
         "workflow_container_exec": ("longest_step", "cold_start_s_gdpr", "steps_reusing_container"),
+        "followup_b_pipelines_rewrite": ("day_s", "followup_target_rows", "day_s_total_rows"),
     }.get(e["id"], ())
     return {k: m.get(k) for k in pick} if isinstance(m, dict) else m
 

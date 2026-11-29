@@ -99,7 +99,7 @@ def _q(s: str) -> str:
     return "'" + s.replace("'", "''") + "'"
 
 
-SCENARIO_IDS = (data.T, data.A1, data.A2, data.A3, data.SH, data.B, data.N, data.NA, data.I, data.IA, data.K)
+SCENARIO_IDS = (data.T, data.A1, data.A2, data.A3, data.SH, data.B, data.N, data.NA, data.I, data.IA, data.K, data.F, data.FA)
 
 
 def row_checks(bucket: str, day0: date, first: date, last_excl: date) -> dict[str, Any]:
@@ -110,6 +110,7 @@ def row_checks(bucket: str, day0: date, first: date, last_excl: date) -> dict[st
     """
     ids = ", ".join(_q(i) for i in SCENARIO_IDS)
     tgt = ", ".join(_q(i) for i in data.TARGET_IDS)
+    fup = ", ".join(_q(i) for i in data.FOLLOWUP_IDS)
     total: dict[str, int] = {}
     cats: dict[str, dict[str, int]] = defaultdict(dict)
     scanned = 0
@@ -129,9 +130,11 @@ def row_checks(bucket: str, day0: date, first: date, last_excl: date) -> dict[st
   SUM(CASE WHEN distinct_id = {_q(data.B)} OR user_id = {_q(data.B)} THEN 1 ELSE 0 END) AS other_user_b,
   SUM(CASE WHEN distinct_id IN ({_q(data.N)}, {_q(data.NA)}) OR user_id = {_q(data.N)} THEN 1 ELSE 0 END) AS neighbour,
   SUM(CASE WHEN distinct_id IN ({_q(data.I)}, {_q(data.IA)}) OR user_id = {_q(data.I)} THEN 1 ELSE 0 END) AS inject_target,
-  SUM(CASE WHEN distinct_id = {_q(data.K)} THEN 1 ELSE 0 END) AS inject_keep
+  SUM(CASE WHEN distinct_id = {_q(data.K)} THEN 1 ELSE 0 END) AS inject_keep,
+  SUM(CASE WHEN distinct_id IN ({fup}) OR user_id = {_q(data.F)} THEN 1 ELSE 0 END) AS followup_target,
+  SUM(CASE WHEN (distinct_id IN ({fup}) OR user_id = {_q(data.F)}) AND user_id IS NULL THEN 1 ELSE 0 END) AS followup_user_id_null
 FROM hapsu.events WHERE project_id = {_q(PROJECT)} AND {rng}
-  AND (distinct_id IN ({ids}) OR user_id IN ({_q(data.T)}, {_q(data.B)}, {_q(data.N)}, {_q(data.I)}))
+  AND (distinct_id IN ({ids}) OR user_id IN ({_q(data.T)}, {_q(data.B)}, {_q(data.N)}, {_q(data.I)}, {_q(data.F)}))
 GROUP BY CAST(__ingest_ts AS DATE) ORDER BY d LIMIT 10000""")  # fmt: skip
         scanned += r["bytes_scanned"] or 0
         queries += 1
@@ -224,3 +227,79 @@ def compare_counts(before: dict[str, int], after: dict[str, int], expected_delta
         if want != got:
             bad[d] = {"before": before.get(d, 0), "expected": want, "after": got}
     return {"days": len(days), "mismatches": bad, "ok": not bad}
+
+
+def _data_relpath(key_or_uri: str) -> str:
+    return key_or_uri.rsplit("/data/", 1)[-1] if "/data/" in key_or_uri else key_or_uri
+
+
+def classify_data_file_origin(
+    key: str,
+    *,
+    snapshot: dict[str, Any] | None = None,
+    baseline_day_keys: set[str] | None = None,
+) -> str:
+    """Classify who wrote a data file from its path, creating snapshot summary, and day-S baseline.
+
+    Returns one of:
+      gdpr_job               written by hapsu-cleanup GDPR job (`hapsu-gdpr-*` or snapshot job tag)
+      poc3_loader            written by PoC 3 bulk loader (`poc3-load-*` or snapshot loader tag)
+      pipelines_compacted    Basin Catalog compaction of Pipelines files (`compacted-*` or `replace` snapshot)
+      pipelines_direct       directly written by Pipelines (non-loader/non-gdpr path confirmed by
+                             Pipelines `append` snapshot or day-S baseline live-file set)
+      pipelines_or_compacted non-loader/non-gdpr path whose creating snapshot already expired
+                             (e.g. a day-S Pipelines file compacted >24 h before S+3)
+    """
+    name = _data_relpath(key)
+    if name.startswith("hapsu-gdpr-") or (snapshot is not None and snapshot.get("job") is not None):
+        return "gdpr_job"
+    if name.startswith("poc3-load-") or (snapshot is not None and snapshot.get("loader") is not None):
+        return "poc3_loader"
+    if name.startswith("compacted-") or (snapshot is not None and snapshot.get("operation") == "replace"):
+        return "pipelines_compacted"
+    if snapshot is not None and snapshot.get("operation") == "append" and snapshot.get("job") is None and snapshot.get("loader") is None:
+        return "pipelines_direct"
+    if baseline_day_keys is not None and key in baseline_day_keys:
+        return "pipelines_direct"
+    return "pipelines_or_compacted"
+
+
+def summarize_source_origins(
+    source_paths: list[str],
+    bucket: str,
+    *,
+    live_meta: dict[str, dict[str, Any]] | None = None,
+    snapshots_by_id: dict[int, dict[str, Any]] | None = None,
+    baseline_day_keys: set[str] | None = None,
+) -> dict[str, Any]:
+    """Check whether all GDPR-rewritten source files for a partition came from Pipelines."""
+    prefix = f"s3://{bucket}/"
+    counts: dict[str, int] = defaultdict(int)
+    non_pipelines: list[str] = []
+    samples: list[dict[str, Any]] = []
+    meta = live_meta or {}
+    snaps = snapshots_by_id or {}
+    for p in source_paths:
+        key = p.split(prefix, 1)[1] if p.startswith(prefix) else p
+        entry = meta.get(key) or meta.get(p) or {}
+        sid = entry.get("snapshot_id")
+        snap = snaps.get(sid) if sid is not None else None
+        origin = classify_data_file_origin(key, snapshot=snap, baseline_day_keys=baseline_day_keys)
+        counts[origin] += 1
+        rel = _data_relpath(key)
+        if origin in ("poc3_loader", "gdpr_job"):
+            non_pipelines.append(rel)
+        if len(samples) < 5:
+            samples.append({
+                "file": rel, "origin": origin, "snapshot_id": sid,
+                "snapshot_operation": snap.get("operation") if snap else None,
+            })  # fmt: skip
+    return {
+        "total_sources": len(source_paths),
+        "counts": dict(sorted(counts.items())),
+        "all_pipelines_origin": bool(source_paths) and not non_pipelines,
+        "direct_pipelines_confirmed": counts.get("pipelines_direct", 0),
+        "compacted_pipelines": counts.get("pipelines_compacted", 0),
+        "non_pipelines_files": non_pipelines[:10],
+        "sample_sources": samples,
+    }

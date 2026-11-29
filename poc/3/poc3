@@ -2,7 +2,7 @@
 # PoC 3 harness entry point. Runs in the cleanup container's own Python project (the same
 # PyIceberg and job code as the image) plus boto3 for R2 listings.
 #   set -a; . ./.env; set +a
-#   poc/3/poc3 <setup|run|expire|recheck|report|status|teardown|selftest|all> [options]
+#   poc/3/poc3 <setup|run|expire|recheck|followup-b|report|status|teardown|selftest|all> [options]
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo"

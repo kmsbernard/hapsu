@@ -1,9 +1,14 @@
 """Offline checks of the parts a rehearsal cannot reach (no network).
 
 - the expiration check on a synthetic before/after listing (a real expiry takes a day);
-- the overall verdict codes, including the brief's fallback rule;
-- the scenario ground truth against the deletion predicate as the job implements it
-  (gdpr_predicate.events_match on the same rows);
+- the post-expiry recheck rule (WARN before expiry PASS, PASS at/after expiry PASS, FAIL on drift);
+- the overall verdict codes (PASS_PENDING_FOLLOWUP, G1 gate status, follow-up FAIL -> NO_GO_POC3,
+  and the brief's fallback rule);
+- earliest schedule calculations (`earliest_followup_a`, `earliest_followup_b`, `status_summary`)
+  cross-checked against `gdpr.eligible_through`;
+- Follow-up B file-origin provenance classification and synthetic `c_followup_b` evaluation;
+- rehearsal vs same-day real run (`profile="scaled"` + `run --early` -> `rehearsal=False`);
+- the scenario ground truth (both `T` and Follow-up B user `F`) against the deletion predicate;
 - profile chunking covers each day exactly once; the proxy only matches commit requests;
 - the harness's local GDPR CLI sequence against a local SQL catalog and file store
   (owner propagation across steps, round-to-round lease handoff, prepare-step failure check).
@@ -21,9 +26,130 @@ from typing import Any
 
 import pyarrow as pa
 
-from harness import checks, data, phases, report
+from harness import checks, data, phases, report, traffic
 from harness.env import NAMESPACE, PROJECT, REPO, TABLES, HarnessError, State
 from harness.faultproxy import COMMIT_PATH
+
+
+def _synthetic_state(tmp: Path, name: str, data_doc: dict[str, Any]) -> State:
+    st = State.__new__(State)
+    st.instance = "hapsu-p4-selfts"
+    st.dir = tmp / name
+    st.dir.mkdir(parents=True, exist_ok=True)
+    st.path = st.dir / "state.json"
+    st.data = data_doc
+    return st
+
+
+def _recheck_case(
+    tmp: Path,
+    name: str,
+    *,
+    recheck_hours: float,
+    expiry_hours: float | None,
+    expiry_still: int = 0,
+    target_left: int = 0,
+    day_drift: int = 0,
+) -> dict[str, Any]:
+    commit_dt = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
+    commit_ms = commit_dt.timestamp() * 1000
+    recheck_at = commit_dt + timedelta(hours=recheck_hours)
+    expire_checks = []
+    if expiry_hours is not None:
+        exp_at = commit_dt + timedelta(hours=expiry_hours)
+        tbl = {"removed_by_jobs": 10, "still_in_r2": expiry_still, "job_orphans": 0}
+        expire_checks.append({"at": exp_at.isoformat(), "tables": {"events": tbl, "identity_edges": dict(tbl)}})
+    st = _synthetic_state(tmp, name, {
+        "instance": "hapsu-p4-selfts",
+        "setup_day": "2026-11-29",
+        "profile": "scaled",
+        "phases": {
+            "run": {
+                "early": True,
+                "tail": {"events": {"commit_ts_ms": commit_ms}},
+                "post": {"distinct": {"2026-06-01": {"rows": 100, "distinct_event_ids": 99}}},
+            },
+            "expire": {"checks": expire_checks},
+            "recheck": {"checks": [{"n": 1, "at": recheck_at.isoformat(),
+                                    "distinct": {"2026-06-01": {"rows": 100, "distinct_event_ids": 99}}}]},
+        },
+    })  # fmt: skip
+    st.write_result("run-batch-report.json", {"eligible_through_day": "2026-11-26"})
+    st.write_result("post-sql.json", {
+        "rows_by_day": {"2026-06-01": 100, "2026-11-26": 50},
+        "scenario_by_day": {"2026-06-01": {"target": 0}, "2026-11-26": {"target": 0}},
+    })
+    st.write_result("recheck1-sql.json", {
+        "rows_by_day": {"2026-06-01": 100 + day_drift, "2026-11-26": 50},
+        "scenario_by_day": {"2026-06-01": {"target": target_left}, "2026-11-26": {"target": 0}},
+    })
+    return report.c_recheck(report.Ctx(st))
+
+
+def _followup_b_case(
+    tmp: Path,
+    name: str,
+    *,
+    ev_src_key: str,
+    ed_src_key: str,
+    ev_snap_op: str = "append",
+    ev_snap_loader: str | None = None,
+    post_f: int = 0,
+    carried_t: bool = True,
+    post_total_delta: int = 0,
+    wf_status: str = "complete",
+) -> dict[str, Any]:
+    b = "hapsu-p4-selfts"
+    d0_s = "2026-11-29"
+    st = _synthetic_state(tmp, name, {
+        "instance": b,
+        "setup_day": d0_s,
+        "profile": "scaled",
+        "phases": {
+            "run": {"early": True},
+            "followup_b": {
+                "batch": "20261202T010000Z-abcdef",
+                "gdpr": {"status": wf_status},
+                "post": {"tables": {"events": {"compaction": {"state": "enabled"}},
+                                    "identity_edges": {"compaction": {"state": "enabled"}}}},
+            },
+        },
+    })
+    pre_f, pre_t = 9, 11
+    pre_total = 200
+    post_t = 0 if carried_t else pre_t
+    expected_total = pre_total - pre_f - (pre_t if carried_t else 0)
+    st.write_result("followup-b-gdpr-instance.json", {"status": wf_status})
+    st.write_result("followup-b-pre-sql.json", {
+        "rows_by_day": {d0_s: pre_total},
+        "scenario_by_day": {d0_s: {"followup_target": pre_f, "followup_user_id_null": 6, "target": pre_t,
+                                   "other_user_b": 2, "neighbour": 2}},
+        "edges": [{"day": d0_s, "from": data.FA, "to": data.F, "type": "identify"}],
+    })
+    st.write_result("followup-b-post-sql.json", {
+        "rows_by_day": {d0_s: expected_total + post_total_delta},
+        "scenario_by_day": {d0_s: {"followup_target": post_f, "followup_user_id_null": 0, "target": post_t,
+                                   "other_user_b": 2, "neighbour": 2}},
+        "edges": [],
+    })
+    st.write_result("followup-b-batch-state.json", {
+        "carried_from": ["20261129T040000Z-111111"] if carried_t else [],
+        "units": {
+            f"events/{d0_s}": {"sources": [{"path": f"s3://{b}/{ev_src_key}"}]},
+            f"identity_edges/{d0_s}": {"sources": [{"path": f"s3://{b}/{ed_src_key}"}]},
+        },
+    })
+    st.write_result("followup-b-pre-events-live.json", {ev_src_key: {"day": d0_s, "records": 200, "bytes": 5000, "snapshot_id": 101}})
+    st.write_result("followup-b-pre-identity_edges-live.json", {ed_src_key: {"day": d0_s, "records": 5, "bytes": 1000, "snapshot_id": 201}})
+    st.write_result("baseline-events-live.json", {ev_src_key: {"day": d0_s, "records": 200, "bytes": 5000, "snapshot_id": 101}}
+                    if ev_snap_op == "append" and ev_snap_loader is None else {})
+    st.write_result("baseline-events-snapshots.json", [
+        {"id": 101, "operation": ev_snap_op, "job": None, "loader": ev_snap_loader},
+    ])
+    st.write_result("baseline-identity_edges-snapshots.json", [
+        {"id": 201, "operation": "append", "job": None, "loader": None},
+    ])
+    return report.c_followup_b(report.Ctx(st))
 
 
 def _expiry_case(tmp: Path, still: int, hours: float, orphans: int = 0) -> str:
@@ -256,21 +382,148 @@ def main() -> int:
         check("job_orphans", checks.job_orphans(lst, {"x/data/hapsu-gdpr-B1/d/0.parquet"}, "B1") == ["x/data/hapsu-gdpr-B1/d/1.parquet"])
         check("classify_unreferenced", checks.classify_unreferenced(lst, set()) == {"gdpr_job": 2, "pipelines_or_other": 1})
 
-        # overall verdict and the fallback rule
+        # post-expiry recheck rule (Follow-up A)
+        rc_early = _recheck_case(tmp, "rc-early", recheck_hours=0.5, expiry_hours=None)
+        check("recheck: before expiry PASS -> WARN", rc_early["verdict"] == "WARN" and rc_early["measured"]["after_expiry_confirmed"] is False)
+        rc_after = _recheck_case(tmp, "rc-after", recheck_hours=26.5, expiry_hours=26.5, expiry_still=0)
+        check("recheck: at/after expiry PASS (26.5h < 48h) -> PASS",
+              rc_after["verdict"] == "PASS" and rc_after["measured"]["after_expiry_confirmed"] is True)
+        rc_before_then_exp = _recheck_case(tmp, "rc-before-exp", recheck_hours=20.0, expiry_hours=26.5, expiry_still=0)
+        check("recheck: ran before expiry passed -> still WARN",
+              rc_before_then_exp["verdict"] == "WARN" and rc_before_then_exp["measured"]["after_expiry_confirmed"] is False)
+        rc_drift = _recheck_case(tmp, "rc-drift", recheck_hours=0.5, expiry_hours=None, day_drift=1)
+        check("recheck: count drift even before expiry -> FAIL", rc_drift["verdict"] == "FAIL")
+        rc_resurrect = _recheck_case(tmp, "rc-resurrect", recheck_hours=27.0, expiry_hours=26.5, target_left=1)
+        check("recheck: resurrected target row -> FAIL", rc_resurrect["verdict"] == "FAIL")
+
+        # overall verdict, PASS_PENDING_FOLLOWUP, G1 gate readiness, and the fallback rule
+        all_ids = [
+            "ttl_under_30s", "concurrent_commit_snap_changed", "gdpr_365_day_user_deleted",
+            "shared_device_other_user_intact", "commit_failure_no_orphans", "rewrite_gb_duration_memory",
+            "compaction_paused_and_restored", "recheck_no_resurrection", "old_files_gone_after_expiry",
+            "workflow_container_exec", "followup_b_pipelines_rewrite",
+        ]
+
+        def entries(**v: str) -> list[dict[str, str]]:
+            return [{"id": i, "verdict": v.get(i, "PASS")} for i in all_ids]
+
         def ov(**v: str) -> str:
-            ids = ["ttl_under_30s", "concurrent_commit_snap_changed", "gdpr_365_day_user_deleted", "old_files_gone_after_expiry"]
-            return report.overall([{"id": i, "verdict": v.get(i, "PASS")} for i in ids])[0]
+            return report.overall(entries(**v))[0]
 
         check("all PASS -> GO", ov() == "GO_LEAN_BASIN_CLEANUP")
         check("WARN still GO", ov(ttl_under_30s="WARN") == "GO_LEAN_BASIN_CLEANUP")
-        check("only concurrent FAIL -> DECIDE_GDPR_FALLBACK", ov(concurrent_commit_snap_changed="FAIL") == "DECIDE_GDPR_FALLBACK")
-        check("other FAIL -> NO_GO", ov(gdpr_365_day_user_deleted="FAIL") == "NO_GO_POC3")
+        check("same-day PASS + follow-ups PENDING -> PASS_PENDING_FOLLOWUP",
+              ov(recheck_no_resurrection="PENDING", old_files_gone_after_expiry="PENDING",
+                 followup_b_pipelines_rewrite="PENDING") == "PASS_PENDING_FOLLOWUP")
+        check("same-day PASS + only Follow-up B PENDING -> PASS_PENDING_FOLLOWUP",
+              ov(followup_b_pipelines_rewrite="PENDING") == "PASS_PENDING_FOLLOWUP")
+        check("same-day PENDING -> PENDING (not PASS_PENDING_FOLLOWUP)",
+              ov(ttl_under_30s="PENDING", old_files_gone_after_expiry="PENDING") == "PENDING")
+        check("Follow-up A (expire) FAIL -> NO_GO", ov(old_files_gone_after_expiry="FAIL") == "NO_GO_POC3")
+        check("Follow-up A (recheck) FAIL -> NO_GO", ov(recheck_no_resurrection="FAIL") == "NO_GO_POC3")
+        check("Follow-up B FAIL -> NO_GO", ov(followup_b_pipelines_rewrite="FAIL") == "NO_GO_POC3")
+        check("only concurrent FAIL (follow-ups PENDING) -> DECIDE_GDPR_FALLBACK",
+              ov(concurrent_commit_snap_changed="FAIL", old_files_gone_after_expiry="PENDING",
+                 followup_b_pipelines_rewrite="PENDING") == "DECIDE_GDPR_FALLBACK")
+        check("concurrent + Follow-up B FAIL -> NO_GO",
+              ov(concurrent_commit_snap_changed="FAIL", followup_b_pipelines_rewrite="FAIL") == "NO_GO_POC3")
+        check("other same-day FAIL -> NO_GO", ov(gdpr_365_day_user_deleted="FAIL") == "NO_GO_POC3")
         check("concurrent + other FAIL -> NO_GO",
               ov(concurrent_commit_snap_changed="FAIL", ttl_under_30s="FAIL") == "NO_GO_POC3")
         check("INCONCLUSIVE -> RERUN", ov(concurrent_commit_snap_changed="INCONCLUSIVE") == "RERUN_POC3")
-        check("pending -> PENDING", ov(old_files_gone_after_expiry="PENDING") == "PENDING")
 
-        # ground truth vs the job's own predicate
+        g1_pend = report.g1_status(entries(old_files_gone_after_expiry="PENDING", followup_b_pipelines_rewrite="PENDING"),
+                                   rehearsal=False)
+        check("G1 ready on PASS_PENDING_FOLLOWUP (non-rehearsal)", g1_pend[0] == "PASS" and g1_pend[1] is True)
+        g1_reh = report.g1_status(entries(old_files_gone_after_expiry="PENDING"), rehearsal=True)
+        check("G1 not ready on rehearsal", g1_reh[0] == "REHEARSAL" and g1_reh[1] is False)
+        g1_fb_fail = report.g1_status(entries(followup_b_pipelines_rewrite="FAIL"), rehearsal=False)
+        check("G1 flips to FAIL when Follow-up B fails", g1_fb_fail[0] == "FAIL" and g1_fb_fail[1] is False)
+
+        # schedule calculations cross-checked against gdpr.eligible_through
+        from hapsu_cleanup.gdpr import eligible_through
+
+        d0_sched = date(2026, 11, 29)
+        fb_earliest = report.earliest_followup_b(d0_sched)
+        check("earliest_followup_b is S+3 00:15 UTC", fb_earliest == datetime(2026, 12, 2, 0, 15, tzinfo=UTC))
+        check("gdpr.eligible_through(earliest_followup_b) == S", eligible_through(fb_earliest) == d0_sched)
+        check("gdpr.eligible_through(S+2 23:59:59 UTC) < S",
+              eligible_through(datetime(2026, 12, 1, 23, 59, 59, tzinfo=UTC)) < d0_sched)
+
+        ev_ts = datetime(2026, 11, 29, 10, 0, tzinfo=UTC).timestamp() * 1000
+        ed_ts = datetime(2026, 11, 29, 10, 5, tzinfo=UTC).timestamp() * 1000
+        latest_ms = report.latest_commit_ts_ms({"tail": {"events": {"commit_ts_ms": ev_ts}, "identity_edges": {"commit_ts_ms": ed_ts}}})
+        check("latest_commit_ts_ms picks later of events and identity_edges", latest_ms == ed_ts)
+        fa_earliest = report.earliest_followup_a(latest_ms)
+        check("earliest_followup_a is latest commit + 26 h", fa_earliest == datetime(2026, 11, 30, 12, 5, tzinfo=UTC))
+
+        st_sched = _synthetic_state(tmp, "sched", {
+            "instance": "hapsu-p4-sched",
+            "profile": "scaled",
+            "setup_day": "2026-11-29",
+            "phases": {
+                "setup": {"done_at": "2026-11-29T08:00:00+00:00"},
+                "run": {"early": True, "done_at": "2026-11-29T10:30:00+00:00",
+                        "tail": {"events": {"commit_ts_ms": ev_ts}, "identity_edges": {"commit_ts_ms": ed_ts}}},
+            },
+        })
+        s_wait = report.status_summary(st_sched, now=datetime(2026, 11, 30, 12, 0, tzinfo=UTC))
+        check("status: before commit+26h -> followup_a not ready", s_wait["next"]["followup_a_ready"] is False)
+        check("status: before S+3 00:15 -> followup_b not ready", s_wait["next"]["followup_b_ready"] is False)
+        s_fa = report.status_summary(st_sched, now=datetime(2026, 11, 30, 12, 5, tzinfo=UTC))
+        check("status: at commit+26h -> followup_a ready, followup_b not ready",
+              s_fa["next"]["followup_a_ready"] is True and s_fa["next"]["followup_b_ready"] is False)
+        s_fb = report.status_summary(st_sched, now=datetime(2026, 12, 2, 0, 15, tzinfo=UTC))
+        check("status: at S+3 00:15 -> followup_b ready", s_fb["next"]["followup_b_ready"] is True)
+
+        # same-day `run --early` on scaled is NOT a rehearsal
+        out_real = tmp / "report-real"
+        doc_real = report.build(st_sched, out_real)
+        check("scaled + run --early is NOT rehearsal", doc_real["rehearsal"] is False and doc_real["same_day_early"] is True)
+        st_reh = _synthetic_state(tmp, "reh-flag", {
+            "instance": "hapsu-p4-reh", "profile": "rehearsal", "setup_day": "2026-11-29",
+            "phases": {"run": {"early": True}},
+        })
+        doc_reh = report.build(st_reh, tmp / "report-reh")
+        check("profile=rehearsal IS rehearsal", doc_reh["rehearsal"] is True)
+
+        # Follow-up B file-origin provenance and criterion checks
+        b_name = "hapsu-p4-selfts"
+        pipe_key = "tbl/data/c0c1e45c-d87f-4928-8658-85b5b068c44b.parquet"
+        comp_key = "tbl/data/compacted-1234.parquet"
+        load_key = "tbl/data/poc3-load-2026-11-28-0-abcd1234.parquet"
+        gdpr_key = "tbl/data/hapsu-gdpr-20261129T010000Z-abcdef/2026-11-29/g1-00000.parquet"
+        check("origin: Pipelines append snapshot -> pipelines_direct",
+              checks.classify_data_file_origin(pipe_key, snapshot={"operation": "append", "job": None, "loader": None}) == "pipelines_direct")
+        check("origin: day-S baseline key (snapshot expired) -> pipelines_direct",
+              checks.classify_data_file_origin(pipe_key, baseline_day_keys={pipe_key}) == "pipelines_direct")
+        check("origin: replace snapshot -> pipelines_compacted",
+              checks.classify_data_file_origin(pipe_key, snapshot={"operation": "replace", "job": None, "loader": None}) == "pipelines_compacted")
+        check("origin: compacted- prefix -> pipelines_compacted",
+              checks.classify_data_file_origin(comp_key) == "pipelines_compacted")
+        check("origin: poc3-load- prefix -> poc3_loader",
+              checks.classify_data_file_origin(load_key) == "poc3_loader")
+        check("origin: hapsu-gdpr- prefix -> gdpr_job",
+              checks.classify_data_file_origin(gdpr_key) == "gdpr_job")
+
+        fb_ok = _followup_b_case(tmp, "fb-ok", ev_src_key=pipe_key, ed_src_key=pipe_key, carried_t=True)
+        check("followup_b: Pipelines direct files + carry-over T + exact counts -> PASS",
+              fb_ok["verdict"] == "PASS" and fb_ok["measured"]["source_file_origins"]["events"]["direct_pipelines_confirmed"] == 1)
+        fb_comp = _followup_b_case(tmp, "fb-comp", ev_src_key=comp_key, ed_src_key=pipe_key, ev_snap_op="replace", carried_t=False)
+        check("followup_b: compacted Pipelines files (without T carry-over) -> PASS",
+              fb_comp["verdict"] == "PASS" and fb_comp["measured"]["source_file_origins"]["events"]["compacted_pipelines"] == 1)
+        fb_loader = _followup_b_case(tmp, "fb-loader", ev_src_key=load_key, ed_src_key=pipe_key)
+        check("followup_b: loader file in sources -> FAIL", fb_loader["verdict"] == "FAIL")
+        fb_left = _followup_b_case(tmp, "fb-left", ev_src_key=pipe_key, ed_src_key=pipe_key, post_f=1)
+        check("followup_b: target row left -> FAIL", fb_left["verdict"] == "FAIL")
+        fb_drift = _followup_b_case(tmp, "fb-drift", ev_src_key=pipe_key, ed_src_key=pipe_key, post_total_delta=-1)
+        check("followup_b: other row lost -> FAIL", fb_drift["verdict"] == "FAIL")
+        fb_err = _followup_b_case(tmp, "fb-err", ev_src_key=pipe_key, ed_src_key=pipe_key, wf_status="errored")
+        check("followup_b: workflow errored -> FAIL", fb_err["verdict"] == "FAIL")
+        fb_pend = report.c_followup_b(report.Ctx(st_sched))
+        check("followup_b: before running on --early -> PENDING", fb_pend["verdict"] == "PENDING")
+
+        # ground truth vs the job's own predicate (both T and Follow-up B user F)
         from hapsu_cleanup.gdpr_predicate import (
             Edge,
             events_match,
@@ -294,6 +547,30 @@ def main() -> int:
         check("scenario 'target' == job predicate on every row", mask == truth)
         check("scenario has PostHog user_id NULL target rows", data.tally(rows).get("target_user_id_null", 0) > 0)
         check("shared device is a conflict for the job", any(t.conflicts for t in targets))
+
+        # day-S scenario batches include dedicated Follow-up B cohort F/FA
+        day_s_batches = traffic.scenario_day_batches(datetime(2026, 11, 29, 12, 0, tzinfo=UTC))
+        day_s_events = [item for _p, body in day_s_batches for item in body["batch"]]
+        f_events = [e for e in day_s_events if e["distinct_id"] in (data.F, data.FA)]
+        check("day-S batches include 9 Follow-up B events (F + FA)", len(f_events) == 9)
+        check("day-S batches include $identify FA -> F",
+              any(e["event"] == "$identify" and e["distinct_id"] == data.F
+                  and e["properties"].get("$anon_distinct_id") == data.FA for e in f_events))
+        # simulate PostHog normalization of day-S events for predicate check on F
+        sim_rows = []
+        sim_edges = []
+        for e in day_s_events:
+            props = e["properties"]
+            is_id = bool(props.get("$is_identified")) or e["event"] == "$identify"
+            uid = e["distinct_id"] if is_id else None
+            sim_rows.append({"project_id": data.PROJECT, "distinct_id": e["distinct_id"], "user_id": uid})
+            if e["event"] == "$identify" and props.get("$anon_distinct_id"):
+                sim_edges.append(Edge(data.PROJECT, props["$anon_distinct_id"], e["distinct_id"], "identify"))
+        f_targets = resolve_targets([("rf", data.PROJECT, data.F)], sim_edges)
+        f_mask = events_match(pa.Table.from_pylist(sim_rows), project_sets(f_targets)).to_pylist()
+        f_truth = [data.classify(r) == "followup_target" for r in sim_rows]
+        check("day-S 'followup_target' == job predicate for F (untouches T/B/N)", f_mask == f_truth and sum(f_mask) == 9)
+        check("day-S Follow-up B cohort has user_id NULL rows", data.tally(sim_rows).get("followup_user_id_null", 0) == 6)
 
         # profiles and proxy
         for name, p in data.PROFILES.items():

@@ -113,7 +113,14 @@ def scenario_day_batches(now: datetime) -> list[tuple[str, dict[str, Any]]]:
     rn += [ev(t[7 + k], "item_liked", data.T, {**RN_PROPS, "$is_identified": True}) for k in range(2)]
     rn += [ev(t[9 + k], "board_opened", data.B, {**RN_PROPS, "$is_identified": True}) for k in range(2)]
     rn += [ev(t[11 + k], "item_viewed", data.N, {**RN_PROPS, "$is_identified": True}) for k in range(2)]
-    py = [ev(t[13 + k], "order_completed", data.T, {**PY_PROPS, "amount": 1000 + k}) for k in range(2)]
+    # Dedicated Follow-up B user (F + anonymous FA): untouched by same-day run and Sunday cron,
+    # rewritten by `poc3 followup-b` on >= S+3 to verify GDPR rewriting of Pipelines-written files.
+    rn += [ev(t[13 + k], "screen_opened", data.FA, {**RN_PROPS, "$session_id": "poc3-s-fa"}) for k in range(2)]
+    rn.append(ev(t[15], "$identify", data.F, {**RN_PROPS, "$anon_distinct_id": data.FA, "$session_id": "poc3-s-fa"}))
+    rn += [ev(t[16 + k], "item_viewed", data.F, {**RN_PROPS, "$session_id": "poc3-s-fa"}) for k in range(2)]
+    rn += [ev(t[18 + k], "item_liked", data.F, {**RN_PROPS, "$is_identified": True}) for k in range(2)]
+    py = [ev(t[20 + k], "order_completed", data.T, {**PY_PROPS, "amount": 1000 + k}) for k in range(2)]
+    py += [ev(t[22 + k], "order_completed", data.F, {**PY_PROPS, "amount": 2000 + k}) for k in range(2)]
     return [("/batch/", {"batch": rn, "sent_at": _iso(now)}), ("/batch/", {"batch": py, "sent_at": _iso(now)})]
 
 

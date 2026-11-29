@@ -216,7 +216,7 @@ def _day_pos(tbl: Table) -> int:
 
 
 def live_files(tbl: Table) -> dict[str, dict[str, Any]]:
-    """Data files of the current snapshot: path -> day, records, bytes."""
+    """Data files of the current snapshot: path -> day, records, bytes, snapshot_id."""
     snap = tbl.current_snapshot()
     if snap is None:
         return {}
@@ -225,7 +225,10 @@ def live_files(tbl: Table) -> dict[str, dict[str, Any]]:
     for m in snap.manifests(tbl.io):
         for e in m.fetch_manifest_entry(tbl.io, discard_deleted=True):
             df = e.data_file
-            out[df.file_path] = {"day": day_of(df, pos), "records": df.record_count, "bytes": df.file_size_in_bytes}
+            out[df.file_path] = {
+                "day": day_of(df, pos), "records": df.record_count, "bytes": df.file_size_in_bytes,
+                "snapshot_id": e.snapshot_id,
+            }  # fmt: skip
     return out
 
 
