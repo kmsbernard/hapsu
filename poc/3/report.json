@@ -1,8 +1,8 @@
 {
   "poc": 3,
-  "generated_at": "2026-11-29T14:59:25+00:00",
-  "verdict": "NO_GO_POC3",
-  "verdict_meaning": "동시 커밋 외 항목 탈락: 정리 잡 수정 후 재실행",
+  "generated_at": "2026-11-29T15:51:46+00:00",
+  "verdict": "PENDING",
+  "verdict_meaning": "당일 본 실행(setup·run)의 남은 단계를 실행하면 G1 판정 가능",
   "execution_notes": [
     {
       "at": "2026-11-29T14:36:24+00:00",
@@ -105,118 +105,86 @@
       },
       "main_run_and_followups_started": false,
       "remaining_work": "lost 프록시는 성공한 upstream 응답만 유실시켜야 하며 409는 원문 그대로 전달해야 한다. setup은 주입 판정 실패 시 bulk load 전에 중단해야 한다. 사용자 지시 전 재실행/수정/teardown 없음."
+    },
+    {
+      "at": "2026-11-29T15:22:25+00:00",
+      "kind": "lost_proxy_recovery",
+      "detail": "User authorized repair and continuation after preserved NO_GO. Harness now passes upstream errors unchanged, loses only successful commit responses, evaluates all injection criteria before bulk load, preserves explicit named instances on failure, and checks TTL fixture coverage. Old failed injection evidence retained; new distinct synthetic cohort avoids existing tombstones. Product deployment remains c9f269a. Next interrupted loader chunk has no commit in either table. Additional data reload and small local injection remain within original under-$1 estimate, below $10 stop threshold."
+    },
+    {
+      "at": "2026-11-29T15:32:21+00:00",
+      "kind": "seed_guard_projection",
+      "detail": "Interrupted the read-only pre-seed scan before any seed/queue/round checkpoint. The guard now projects only the ID column and stops after its first match, preserving the full-table predicate. No existing committed dataset was changed. Normal cleanup completed; remaining read threads were stopped. The same seed guard verifies absence again before any write."
+    },
+    {
+      "at": "2026-11-29T15:32:21+00:00",
+      "kind": "lost_proxy_recovery",
+      "detail": "User authorized repair and continuation after preserved NO_GO. Harness now passes upstream errors unchanged, loses only successful commit responses, evaluates all injection criteria before bulk load, preserves explicit named instances on failure, and checks TTL fixture coverage. Old failed injection evidence retained; new distinct synthetic cohort avoids existing tombstones. Product deployment remains c9f269a. Next interrupted loader chunk has no commit in either table. Additional data reload and small local injection remain within original under-$1 estimate, below $10 stop threshold."
+    },
+    {
+      "at": "2026-11-29T15:35:24+00:00",
+      "kind": "seed_guard_projection",
+      "detail": "Interrupted the read-only pre-seed scan before any seed/queue/round checkpoint. The guard now projects only the ID column and stops after its first match, preserving the full-table predicate. No existing committed dataset was changed. Normal cleanup completed; remaining read threads were stopped. The same seed guard verifies absence again before any write."
+    },
+    {
+      "at": "2026-11-29T15:35:24+00:00",
+      "kind": "lost_proxy_recovery",
+      "detail": "User authorized repair and continuation after preserved NO_GO. Harness now passes upstream errors unchanged, loses only successful commit responses, evaluates all injection criteria before bulk load, preserves explicit named instances on failure, and checks TTL fixture coverage. Old failed injection evidence retained; new distinct synthetic cohort avoids existing tombstones. Product deployment remains c9f269a. Next interrupted loader chunk has no commit in either table. Additional data reload and small local injection remain within original under-$1 estimate, below $10 stop threshold."
+    },
+    {
+      "at": "2026-11-29T15:48:55+00:00",
+      "kind": "injection_deferred_for_cron",
+      "detail": "Fresh r3 cohort absence check, seed and queue succeeded. Real plan expanded to 122 units because 59 history days were already loaded; local skipped rewrites took about 46-61 s each. Stopped before any injected commit to avoid Sunday Cron. Normal product abort restored both compactions and released lease; batch stays open for the scheduled GDPR Workflow to finalize. After scheduled TTL/GDPR completes and row-count audit passes, fresh r4 cohort repeats all three fault rounds before restoring missing TTL fixtures and continuing history loading. No injection PASS is claimed yet.",
+      "abort_orphans_removed": {
+        "events": 0,
+        "identity_edges": 0
+      }
+    },
+    {
+      "at": "2026-11-29T15:48:55+00:00",
+      "kind": "local_r2_read_recovery",
+      "detail": "A pre-seed ID scan failed before writes: AWS Error NETWORK_CONNECTION during HeadObject, curlCode 28, connection timed out after 3102 ms. Original traceback preserved. ID-only projection with limit 1, parent harness FileIO connect/read timeouts 30/120 s, and local PYICEBERG_MAX_WORKERS=8 allowed the scan and seed to complete. Local cleanup subprocess catalog timeout defaults and deployed product/Workflow commit settings were not changed."
+    },
+    {
+      "at": "2026-11-29T15:51:46+00:00",
+      "kind": "cron_recovery_wait",
+      "detail": "Supervisor resumes after 2026-11-29 18:50 UTC / 2026-11-30 03:50 KST and actual completion of scheduled TTL/GDPR, including the safely aborted synthetic batch. It verifies both-table row counts and drop evidence, releases only confirmed absent loaded days for reload, then repeats all three injection rounds using fresh r4 IDs before any bulk load. Only a passing injection gate permits fixture restoration, remaining scaled setup, and run --early. Existing STOPPED/exit/PID/log evidence archived before restarting. A load failure is not blindly retried; instance is preserved for a two-table commit audit. Independent Claude review completed; accepted marker/inventory findings addressed. Live injection PASS remains unverified."
+    },
+    {
+      "at": "2026-11-29T15:51:46+00:00",
+      "kind": "controlled_stop_backstop",
+      "detail": "At 2026-11-29 15:48:02 UTC the harness invoked the product lease-aware restore-compaction after the controlled rewrite interruption; it returned restored in 7.51 s. Therefore compaction_backstop_used=true. Subsequent normal abort returned aborted in 14.44 s, removed events=0/identity_edges=0 orphan files, and confirmed both compactions enabled and lease released. This is recorded as harness-assisted recovery, not autonomous job-only recovery."
     }
   ],
-  "g1_verdict": "FAIL",
-  "g1_ready": false,
-  "g1_meaning": "탈락 항목 존재 — 수정 후 재실행 필요",
-  "followup_status": {
-    "a_expiry_and_recheck": "PENDING",
-    "b_pipelines_rewrite": "PENDING"
-  },
-  "profile": "scaled",
-  "profile_description": "100M events/month file layout; 12 days at full 100M/month byte density, the rest at ~5%",
-  "rehearsal": false,
-  "same_day_early": false,
-  "compaction_backstop_used": false,
-  "compaction_backstops": {
-    "setup": {
-      "compaction_backstop_used": false,
-      "status": "not_needed"
-    }
-  },
-  "deferred_for_followup_b": [],
-  "instance": "hapsu-p4-ej3p8o",
-  "setup_day": "2026-11-29",
-  "criteria": [
+  "prior_injection_attempts": [
     {
-      "id": "ttl_under_30s",
-      "scope": "same_day",
-      "criterion": "TTL: 365일 초과 파티션 메타데이터 드롭 (events + identity_edges) < 30초",
-      "measured": null,
-      "threshold": "< 30 s",
-      "verdict": "PENDING",
-      "note": ""
-    },
-    {
-      "id": "concurrent_commit_snap_changed",
-      "scope": "same_day",
-      "criterion": "준비 구간 ≥150초 동안 Pipelines 스냅샷 변경(snap_changed=True) 상태에서 2단계 커밋 성공",
-      "measured": null,
-      "threshold": "window ≥ 150 s, snap_changed=True, committed",
-      "verdict": "PENDING",
-      "note": ""
-    },
-    {
-      "id": "gdpr_365_day_user_deleted",
-      "scope": "same_day",
-      "criterion": "365일 활동 유저 1명 삭제 (PostHog 식별 후 user_id IS NULL 행 포함)",
-      "measured": null,
-      "threshold": "대상 행 0 (재작성한 파티션 전체), PostHog user_id NULL 행 포함",
-      "verdict": "PENDING",
-      "note": ""
-    },
-    {
-      "id": "shared_device_other_user_intact",
-      "scope": "same_day",
-      "criterion": "공용 기기(익명 ID 1개에 2명 연결): 타 유저 데이터 무손상",
-      "measured": null,
-      "threshold": "SH 익명 행·B 행·이웃 N 행 불변, SH→T 묘비, SH→B 유지",
-      "verdict": "PENDING",
-      "note": ""
-    },
-    {
-      "id": "commit_failure_no_orphans",
-      "scope": "same_day",
-      "criterion": "커밋 실패 주입: 고아 파일 0 (자가 정리)",
-      "measured": {
-        "checks": {
-          "reject_proxy_intercepted": true,
-          "unknown_proxy_intercepted": true,
-          "lost_proxy_forwarded_success": false,
-          "reject_failed_not_landed": true,
-          "reject_events_files_removed_by_commit": true,
-          "reject_all_files_gone_after_abort": true,
-          "unknown_failed_not_landed": true,
-          "unknown_all_files_gone_after_abort": true,
-          "lost_response_landed": false,
-          "lost_response_no_referenced_file_deleted": false,
-          "batch_finished_after_failures": true,
-          "final_orphans_zero": true,
-          "inject_user_rows_gone": true,
-          "kept_rows_intact": true,
-          "compaction_restored": true
-        },
+      "archived_at": "2026-11-29T15:22:25+00:00",
+      "reason": "Harness lost proxy hid a real upstream 409; user authorized fixing and resuming",
+      "inject": {
         "rounds": [
           {
             "mode": "reject",
+            "owner": "poc3-inject-7d74ff19-reject",
+            "batch": "20261129T131959Z-822850",
+            "units": 4,
             "replacement_objects_written": {
               "events": 3,
               "identity_edges": 0
             },
             "commit_exit": 1,
+            "commit_seconds": 90.34,
+            "commit_error": "GdprError: commit of events failed, 3 replacement files removed: CommitRetriesExhausted: commit still conflicting after 2 attempts: CommitFailedException: CommitFailedException: poc3 fault injection (reject)",
             "commit_landed": false,
             "objects_after_failure": {
               "events": 0,
               "identity_edges": 0
             },
-            "objects_after_abort": {
-              "events": 0,
-              "identity_edges": 0
-            },
             "referenced_replacements": 0,
             "referenced_replacements_missing": 0,
-            "marker_objects_after_abort": {
-              "events": {
-                "count": 0,
-                "sizes": [],
-                "sample": []
-              },
-              "identity_edges": {
-                "count": 0,
-                "sizes": [],
-                "sample": []
-              }
+            "abort_exit": 0,
+            "abort_removed": {
+              "events": 0,
+              "identity_edges": 0
             },
             "abort_reconcile_attempts": 1,
             "abort_reconcile_seconds": 11.87,
@@ -271,26 +239,11 @@
                 "table": "events",
                 "forwarded": false
               }
-            ]
-          },
-          {
-            "mode": "unknown",
-            "replacement_objects_written": {
-              "events": 3,
-              "identity_edges": 0
-            },
-            "commit_exit": 1,
-            "commit_landed": false,
-            "objects_after_failure": {
-              "events": 3,
-              "identity_edges": 0
-            },
+            ],
             "objects_after_abort": {
               "events": 0,
               "identity_edges": 0
             },
-            "referenced_replacements": 0,
-            "referenced_replacements_missing": 0,
             "marker_objects_after_abort": {
               "events": {
                 "count": 0,
@@ -302,6 +255,35 @@
                 "sizes": [],
                 "sample": []
               }
+            },
+            "compaction_after_abort": {
+              "events": "enabled",
+              "identity_edges": "enabled"
+            }
+          },
+          {
+            "mode": "unknown",
+            "owner": "poc3-inject-7d74ff19-unknown",
+            "batch": "20261129T131959Z-822850",
+            "units": 4,
+            "replacement_objects_written": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "commit_exit": 1,
+            "commit_seconds": 9.87,
+            "commit_error": "CommitStateUnknownException: ServiceFailure: poc3 fault injection (unknown)",
+            "commit_landed": false,
+            "objects_after_failure": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "referenced_replacements": 0,
+            "referenced_replacements_missing": 0,
+            "abort_exit": 0,
+            "abort_removed": {
+              "events": 3,
+              "identity_edges": 0
             },
             "abort_reconcile_attempts": 2,
             "abort_reconcile_seconds": 29.14,
@@ -311,26 +293,11 @@
                 "table": "events",
                 "forwarded": false
               }
-            ]
-          },
-          {
-            "mode": "lost",
-            "replacement_objects_written": {
-              "events": 3,
-              "identity_edges": 0
-            },
-            "commit_exit": 1,
-            "commit_landed": false,
-            "objects_after_failure": {
-              "events": 3,
-              "identity_edges": 0
-            },
+            ],
             "objects_after_abort": {
               "events": 0,
               "identity_edges": 0
             },
-            "referenced_replacements": 0,
-            "referenced_replacements_missing": 0,
             "marker_objects_after_abort": {
               "events": {
                 "count": 0,
@@ -342,6 +309,35 @@
                 "sizes": [],
                 "sample": []
               }
+            },
+            "compaction_after_abort": {
+              "events": "enabled",
+              "identity_edges": "enabled"
+            }
+          },
+          {
+            "mode": "lost",
+            "owner": "poc3-inject-7d74ff19-lost",
+            "batch": "20261129T131959Z-822850",
+            "units": 4,
+            "replacement_objects_written": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "commit_exit": 1,
+            "commit_seconds": 10.47,
+            "commit_error": "CommitStateUnknownException: ServiceFailure: poc3 fault injection (lost response)",
+            "commit_landed": false,
+            "objects_after_failure": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "referenced_replacements": 0,
+            "referenced_replacements_missing": 0,
+            "abort_exit": 0,
+            "abort_removed": {
+              "events": 3,
+              "identity_edges": 0
             },
             "abort_reconcile_attempts": 1,
             "abort_reconcile_seconds": 15.96,
@@ -352,9 +348,129 @@
                 "forwarded": true,
                 "upstream_status": 409
               }
-            ]
+            ],
+            "objects_after_abort": {
+              "events": 0,
+              "identity_edges": 0
+            },
+            "marker_objects_after_abort": {
+              "events": {
+                "count": 0,
+                "sizes": [],
+                "sample": []
+              },
+              "identity_edges": {
+                "count": 0,
+                "sizes": [],
+                "sample": []
+              }
+            },
+            "compaction_after_abort": {
+              "events": "enabled",
+              "identity_edges": "enabled"
+            }
           }
         ],
+        "seeded": {
+          "events": 17,
+          "identity_edges": 1,
+          "truth": {
+            "inject_target": 8,
+            "inject_keep": 9
+          }
+        },
+        "queue": {
+          "exit": 0,
+          "status": "verified_existing_claimed_request"
+        },
+        "legacy_recovery": {
+          "at": "2026-11-29T14:36:24+00:00",
+          "batch": "20261129T131959Z-822850",
+          "seed_check": {
+            "batch_id": "20261129T131959Z-822850",
+            "seed_matches": {
+              "events": {
+                "exact_except_random_event_id": true,
+                "expected": 17,
+                "actual": 17
+              },
+              "identity_edges": {
+                "exact_except_random_event_id": true,
+                "expected": 1,
+                "actual": 1
+              }
+            },
+            "commits": {
+              "events": {
+                "record_status": "commit_unknown",
+                "expected_head": 288334903210591014,
+                "current_head": 527325340574367208,
+                "descendant_proves_rejection": true
+              },
+              "identity_edges": {
+                "record_status": null,
+                "expected_head": null,
+                "current_head": 985962789920276866,
+                "descendant_proves_rejection": false
+              }
+            }
+          },
+          "abort": {
+            "job": "gdpr",
+            "action": "abort",
+            "batch_id": "20261129T131959Z-822850",
+            "ok": true,
+            "status": "aborted",
+            "orphans_removed": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "compaction": {
+              "events": {
+                "before": {
+                  "state": "enabled",
+                  "target_size_mb": "128",
+                  "next_eligible_reason": "scheduled"
+                },
+                "restored": true,
+                "paused": {
+                  "state": "disabled",
+                  "target_size_mb": "128",
+                  "next_eligible_reason": "disabled"
+                },
+                "paused_at": "2026-11-29T13:24:12.662+00:00",
+                "waited_s": 0.4,
+                "after": {
+                  "state": "enabled",
+                  "target_size_mb": "128",
+                  "next_eligible_reason": "scheduled"
+                }
+              },
+              "identity_edges": {
+                "before": {
+                  "state": "enabled",
+                  "target_size_mb": "128",
+                  "next_eligible_reason": "scheduled"
+                },
+                "restored": true,
+                "paused": {
+                  "state": "disabled",
+                  "target_size_mb": "128",
+                  "next_eligible_reason": "disabled"
+                },
+                "paused_at": "2026-11-29T13:24:15.329+00:00",
+                "waited_s": 0.4,
+                "after": {
+                  "state": "enabled",
+                  "target_size_mb": "128",
+                  "next_eligible_reason": "scheduled"
+                }
+              }
+            },
+            "started_at": "2026-11-29T14:36:01.914+00:00",
+            "finished_at": "2026-11-29T14:36:24.598+00:00"
+          }
+        },
         "proxy_intercepted": [
           {
             "mode": "reject",
@@ -661,12 +777,833 @@
             }
           ]
         },
+        "finish": {
+          "commits": {
+            "events": {
+              "exit": 0,
+              "status": "committed"
+            },
+            "identity_edges": {
+              "exit": 0,
+              "status": "committed"
+            }
+          },
+          "finalize_exit": 0,
+          "finalize_status": "finalized",
+          "owner": "poc3-inject-7d74ff19-finish",
+          "batch": "20261129T131959Z-822850"
+        },
         "final_orphans": 0,
-        "final_marker_objects": 0
+        "final_marker_objects": 0,
+        "rows_after": {
+          "inject_target": 0,
+          "inject_keep": 9
+        },
+        "compaction_final": {
+          "events": "enabled",
+          "identity_edges": "enabled"
+        }
       },
+      "inject_progress": {
+        "rounds": [
+          {
+            "mode": "reject",
+            "owner": "poc3-inject-7d74ff19-reject",
+            "batch": "20261129T131959Z-822850",
+            "units": 4,
+            "replacement_objects_written": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "commit_exit": 1,
+            "commit_seconds": 90.34,
+            "commit_error": "GdprError: commit of events failed, 3 replacement files removed: CommitRetriesExhausted: commit still conflicting after 2 attempts: CommitFailedException: CommitFailedException: poc3 fault injection (reject)",
+            "commit_landed": false,
+            "objects_after_failure": {
+              "events": 0,
+              "identity_edges": 0
+            },
+            "referenced_replacements": 0,
+            "referenced_replacements_missing": 0,
+            "abort_exit": 0,
+            "abort_removed": {
+              "events": 0,
+              "identity_edges": 0
+            },
+            "abort_reconcile_attempts": 1,
+            "abort_reconcile_seconds": 11.87,
+            "proxy_intercepted": [
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              },
+              {
+                "mode": "reject",
+                "table": "events",
+                "forwarded": false
+              }
+            ],
+            "objects_after_abort": {
+              "events": 0,
+              "identity_edges": 0
+            },
+            "marker_objects_after_abort": {
+              "events": {
+                "count": 0,
+                "sizes": [],
+                "sample": []
+              },
+              "identity_edges": {
+                "count": 0,
+                "sizes": [],
+                "sample": []
+              }
+            },
+            "compaction_after_abort": {
+              "events": "enabled",
+              "identity_edges": "enabled"
+            }
+          },
+          {
+            "mode": "unknown",
+            "owner": "poc3-inject-7d74ff19-unknown",
+            "batch": "20261129T131959Z-822850",
+            "units": 4,
+            "replacement_objects_written": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "commit_exit": 1,
+            "commit_seconds": 9.87,
+            "commit_error": "CommitStateUnknownException: ServiceFailure: poc3 fault injection (unknown)",
+            "commit_landed": false,
+            "objects_after_failure": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "referenced_replacements": 0,
+            "referenced_replacements_missing": 0,
+            "abort_exit": 0,
+            "abort_removed": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "abort_reconcile_attempts": 2,
+            "abort_reconcile_seconds": 29.14,
+            "proxy_intercepted": [
+              {
+                "mode": "unknown",
+                "table": "events",
+                "forwarded": false
+              }
+            ],
+            "objects_after_abort": {
+              "events": 0,
+              "identity_edges": 0
+            },
+            "marker_objects_after_abort": {
+              "events": {
+                "count": 0,
+                "sizes": [],
+                "sample": []
+              },
+              "identity_edges": {
+                "count": 0,
+                "sizes": [],
+                "sample": []
+              }
+            },
+            "compaction_after_abort": {
+              "events": "enabled",
+              "identity_edges": "enabled"
+            }
+          },
+          {
+            "mode": "lost",
+            "owner": "poc3-inject-7d74ff19-lost",
+            "batch": "20261129T131959Z-822850",
+            "units": 4,
+            "replacement_objects_written": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "commit_exit": 1,
+            "commit_seconds": 10.47,
+            "commit_error": "CommitStateUnknownException: ServiceFailure: poc3 fault injection (lost response)",
+            "commit_landed": false,
+            "objects_after_failure": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "referenced_replacements": 0,
+            "referenced_replacements_missing": 0,
+            "abort_exit": 0,
+            "abort_removed": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "abort_reconcile_attempts": 1,
+            "abort_reconcile_seconds": 15.96,
+            "proxy_intercepted": [
+              {
+                "mode": "lost",
+                "table": "events",
+                "forwarded": true,
+                "upstream_status": 409
+              }
+            ],
+            "objects_after_abort": {
+              "events": 0,
+              "identity_edges": 0
+            },
+            "marker_objects_after_abort": {
+              "events": {
+                "count": 0,
+                "sizes": [],
+                "sample": []
+              },
+              "identity_edges": {
+                "count": 0,
+                "sizes": [],
+                "sample": []
+              }
+            },
+            "compaction_after_abort": {
+              "events": "enabled",
+              "identity_edges": "enabled"
+            }
+          }
+        ],
+        "seeded": {
+          "events": 17,
+          "identity_edges": 1,
+          "truth": {
+            "inject_target": 8,
+            "inject_keep": 9
+          }
+        },
+        "queue": {
+          "exit": 0,
+          "status": "verified_existing_claimed_request"
+        },
+        "legacy_recovery": {
+          "at": "2026-11-29T14:36:24+00:00",
+          "batch": "20261129T131959Z-822850",
+          "seed_check": {
+            "batch_id": "20261129T131959Z-822850",
+            "seed_matches": {
+              "events": {
+                "exact_except_random_event_id": true,
+                "expected": 17,
+                "actual": 17
+              },
+              "identity_edges": {
+                "exact_except_random_event_id": true,
+                "expected": 1,
+                "actual": 1
+              }
+            },
+            "commits": {
+              "events": {
+                "record_status": "commit_unknown",
+                "expected_head": 288334903210591014,
+                "current_head": 527325340574367208,
+                "descendant_proves_rejection": true
+              },
+              "identity_edges": {
+                "record_status": null,
+                "expected_head": null,
+                "current_head": 985962789920276866,
+                "descendant_proves_rejection": false
+              }
+            }
+          },
+          "abort": {
+            "job": "gdpr",
+            "action": "abort",
+            "batch_id": "20261129T131959Z-822850",
+            "ok": true,
+            "status": "aborted",
+            "orphans_removed": {
+              "events": 3,
+              "identity_edges": 0
+            },
+            "compaction": {
+              "events": {
+                "before": {
+                  "state": "enabled",
+                  "target_size_mb": "128",
+                  "next_eligible_reason": "scheduled"
+                },
+                "restored": true,
+                "paused": {
+                  "state": "disabled",
+                  "target_size_mb": "128",
+                  "next_eligible_reason": "disabled"
+                },
+                "paused_at": "2026-11-29T13:24:12.662+00:00",
+                "waited_s": 0.4,
+                "after": {
+                  "state": "enabled",
+                  "target_size_mb": "128",
+                  "next_eligible_reason": "scheduled"
+                }
+              },
+              "identity_edges": {
+                "before": {
+                  "state": "enabled",
+                  "target_size_mb": "128",
+                  "next_eligible_reason": "scheduled"
+                },
+                "restored": true,
+                "paused": {
+                  "state": "disabled",
+                  "target_size_mb": "128",
+                  "next_eligible_reason": "disabled"
+                },
+                "paused_at": "2026-11-29T13:24:15.329+00:00",
+                "waited_s": 0.4,
+                "after": {
+                  "state": "enabled",
+                  "target_size_mb": "128",
+                  "next_eligible_reason": "scheduled"
+                }
+              }
+            },
+            "started_at": "2026-11-29T14:36:01.914+00:00",
+            "finished_at": "2026-11-29T14:36:24.598+00:00"
+          }
+        },
+        "proxy_intercepted": [
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "reject",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "unknown",
+            "table": "events",
+            "forwarded": false
+          },
+          {
+            "mode": "lost",
+            "table": "events",
+            "forwarded": true,
+            "upstream_status": 409
+          }
+        ],
+        "abort_attempts": {
+          "reject": [
+            {
+              "batch": "20261129T131959Z-822850",
+              "owner": "poc3-inject-7d74ff19-reject",
+              "at": "2026-11-29T14:41:13+00:00",
+              "exit": 0,
+              "seconds": 11.87,
+              "result": {
+                "job": "gdpr",
+                "action": "abort",
+                "batch_id": "20261129T131959Z-822850",
+                "ok": true,
+                "status": "aborted",
+                "orphans_removed": {
+                  "events": 0,
+                  "identity_edges": 0
+                },
+                "compaction": {
+                  "events": {
+                    "before": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    },
+                    "restored": true,
+                    "paused": {
+                      "state": "disabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "disabled"
+                    },
+                    "paused_at": "2026-11-29T14:38:24.739+00:00",
+                    "waited_s": 0.2,
+                    "after": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    }
+                  },
+                  "identity_edges": {
+                    "before": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    },
+                    "restored": true,
+                    "paused": {
+                      "state": "disabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "disabled"
+                    },
+                    "paused_at": "2026-11-29T14:38:27.019+00:00",
+                    "waited_s": 0.2,
+                    "after": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    }
+                  }
+                },
+                "started_at": "2026-11-29T14:41:02.296+00:00",
+                "finished_at": "2026-11-29T14:41:13.235+00:00"
+              }
+            }
+          ],
+          "unknown": [
+            {
+              "batch": "20261129T131959Z-822850",
+              "owner": "poc3-inject-7d74ff19-unknown",
+              "at": "2026-11-29T14:42:17+00:00",
+              "exit": 0,
+              "seconds": 4.08,
+              "result": {
+                "job": "gdpr",
+                "action": "abort",
+                "batch_id": "20261129T131959Z-822850",
+                "ok": true,
+                "status": "quarantined",
+                "error_code": "commit_unknown",
+                "compaction": {
+                  "events": {
+                    "before": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    },
+                    "restored": false,
+                    "paused": {
+                      "state": "disabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "disabled"
+                    },
+                    "paused_at": "2026-11-29T14:41:21.964+00:00",
+                    "waited_s": 0.3
+                  },
+                  "identity_edges": {
+                    "before": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    },
+                    "restored": false,
+                    "paused": {
+                      "state": "disabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "disabled"
+                    },
+                    "paused_at": "2026-11-29T14:41:24.193+00:00",
+                    "waited_s": 0.2
+                  }
+                },
+                "started_at": "2026-11-29T14:42:13.501+00:00",
+                "finished_at": "2026-11-29T14:42:17.098+00:00"
+              }
+            },
+            {
+              "batch": "20261129T131959Z-822850",
+              "owner": "poc3-inject-7d74ff19-unknown",
+              "at": "2026-11-29T14:42:42+00:00",
+              "exit": 0,
+              "seconds": 15.04,
+              "result": {
+                "job": "gdpr",
+                "action": "abort",
+                "batch_id": "20261129T131959Z-822850",
+                "ok": true,
+                "status": "aborted",
+                "orphans_removed": {
+                  "events": 3,
+                  "identity_edges": 0
+                },
+                "compaction": {
+                  "events": {
+                    "before": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    },
+                    "restored": true,
+                    "paused": {
+                      "state": "disabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "disabled"
+                    },
+                    "paused_at": "2026-11-29T14:41:21.964+00:00",
+                    "waited_s": 0.3,
+                    "after": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    }
+                  },
+                  "identity_edges": {
+                    "before": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    },
+                    "restored": true,
+                    "paused": {
+                      "state": "disabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "disabled"
+                    },
+                    "paused_at": "2026-11-29T14:41:24.193+00:00",
+                    "waited_s": 0.2,
+                    "after": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    }
+                  }
+                },
+                "started_at": "2026-11-29T14:42:27.640+00:00",
+                "finished_at": "2026-11-29T14:42:42.133+00:00"
+              }
+            }
+          ],
+          "lost": [
+            {
+              "batch": "20261129T131959Z-822850",
+              "owner": "poc3-inject-7d74ff19-lost",
+              "at": "2026-11-29T14:43:58+00:00",
+              "exit": 0,
+              "seconds": 15.95,
+              "result": {
+                "job": "gdpr",
+                "action": "abort",
+                "batch_id": "20261129T131959Z-822850",
+                "ok": true,
+                "status": "aborted",
+                "orphans_removed": {
+                  "events": 3,
+                  "identity_edges": 0
+                },
+                "compaction": {
+                  "events": {
+                    "before": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    },
+                    "restored": true,
+                    "paused": {
+                      "state": "disabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "disabled"
+                    },
+                    "paused_at": "2026-11-29T14:42:50.687+00:00",
+                    "waited_s": 0.2,
+                    "after": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    }
+                  },
+                  "identity_edges": {
+                    "before": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    },
+                    "restored": true,
+                    "paused": {
+                      "state": "disabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "disabled"
+                    },
+                    "paused_at": "2026-11-29T14:42:52.719+00:00",
+                    "waited_s": 0.4,
+                    "after": {
+                      "state": "enabled",
+                      "target_size_mb": "128",
+                      "next_eligible_reason": "scheduled"
+                    }
+                  }
+                },
+                "started_at": "2026-11-29T14:43:43.272+00:00",
+                "finished_at": "2026-11-29T14:43:58.667+00:00"
+              }
+            }
+          ]
+        },
+        "finish": {
+          "commits": {
+            "events": {
+              "exit": 0,
+              "status": "committed"
+            },
+            "identity_edges": {
+              "exit": 0,
+              "status": "committed"
+            }
+          },
+          "finalize_exit": 0,
+          "finalize_status": "finalized",
+          "owner": "poc3-inject-7d74ff19-finish",
+          "batch": "20261129T131959Z-822850"
+        },
+        "final_orphans": 0,
+        "final_marker_objects": 0,
+        "rows_after": {
+          "inject_target": 0,
+          "inject_keep": 9
+        },
+        "compaction_final": {
+          "events": "enabled",
+          "identity_edges": "enabled"
+        }
+      },
+      "injection_gate": null
+    },
+    {
+      "archived_at": "2026-11-29T15:48:55+00:00",
+      "reason": "Controlled stop before any injected commit: 122 preparation units would overlap weekly Cron",
+      "inject_progress": {
+        "rounds": [],
+        "cohort": {
+          "user": "poc3-user-inject-r3",
+          "anonymous": "poc3-anon-inject-r3",
+          "keep": "poc3-user-keep-r3"
+        },
+        "seeded": {
+          "events": 17,
+          "identity_edges": 1,
+          "truth": {
+            "inject_target": 8,
+            "inject_keep": 9
+          }
+        },
+        "queue": {
+          "exit": 0,
+          "status": "queued"
+        },
+        "round_in_progress": {
+          "mode": "reject",
+          "owner": "poc3-inject-b3ca0c0e-reject",
+          "started_at": "2026-11-29T15:39:55+00:00",
+          "batch": "20261129T153957Z-63a393"
+        }
+      },
+      "abort": {
+        "job": "gdpr",
+        "action": "abort",
+        "batch_id": "20261129T153957Z-63a393",
+        "ok": true,
+        "status": "aborted",
+        "orphans_removed": {
+          "events": 0,
+          "identity_edges": 0
+        },
+        "compaction": {
+          "events": {
+            "before": {
+              "state": "enabled",
+              "target_size_mb": "128",
+              "next_eligible_reason": "scheduled"
+            },
+            "restored": true,
+            "paused": {
+              "state": "disabled",
+              "target_size_mb": "128",
+              "next_eligible_reason": "disabled"
+            },
+            "paused_at": "2026-11-29T15:41:02.866+00:00",
+            "waited_s": 0.5,
+            "after": {
+              "state": "enabled",
+              "target_size_mb": "128",
+              "next_eligible_reason": "scheduled"
+            }
+          },
+          "identity_edges": {
+            "before": {
+              "state": "enabled",
+              "target_size_mb": "128",
+              "next_eligible_reason": "scheduled"
+            },
+            "restored": true,
+            "paused": {
+              "state": "disabled",
+              "target_size_mb": "128",
+              "next_eligible_reason": "disabled"
+            },
+            "paused_at": "2026-11-29T15:41:05.386+00:00",
+            "waited_s": 0.3,
+            "after": {
+              "state": "enabled",
+              "target_size_mb": "128",
+              "next_eligible_reason": "scheduled"
+            }
+          }
+        },
+        "started_at": "2026-11-29T15:48:38.802+00:00",
+        "finished_at": "2026-11-29T15:48:52.777+00:00",
+        "reconcile_attempts": 1,
+        "reconcile_seconds": 14.44
+      }
+    }
+  ],
+  "g1_verdict": "PENDING",
+  "g1_ready": false,
+  "g1_meaning": "당일 본 실행 미완료 — setup/run 완료 후 G1 판정",
+  "followup_status": {
+    "a_expiry_and_recheck": "PENDING",
+    "b_pipelines_rewrite": "PENDING"
+  },
+  "profile": "scaled",
+  "profile_description": "100M events/month file layout; 12 days at full 100M/month byte density, the rest at ~5%",
+  "rehearsal": false,
+  "same_day_early": false,
+  "compaction_backstop_used": true,
+  "compaction_backstops": {
+    "setup": {
+      "compaction_backstop_used": true,
+      "status": "restored"
+    }
+  },
+  "deferred_for_followup_b": [],
+  "instance": "hapsu-p4-ej3p8o",
+  "setup_day": "2026-11-29",
+  "criteria": [
+    {
+      "id": "ttl_under_30s",
+      "scope": "same_day",
+      "criterion": "TTL: 365일 초과 파티션 메타데이터 드롭 (events + identity_edges) < 30초",
+      "measured": null,
+      "threshold": "< 30 s",
+      "verdict": "PENDING",
+      "note": ""
+    },
+    {
+      "id": "concurrent_commit_snap_changed",
+      "scope": "same_day",
+      "criterion": "준비 구간 ≥150초 동안 Pipelines 스냅샷 변경(snap_changed=True) 상태에서 2단계 커밋 성공",
+      "measured": null,
+      "threshold": "window ≥ 150 s, snap_changed=True, committed",
+      "verdict": "PENDING",
+      "note": ""
+    },
+    {
+      "id": "gdpr_365_day_user_deleted",
+      "scope": "same_day",
+      "criterion": "365일 활동 유저 1명 삭제 (PostHog 식별 후 user_id IS NULL 행 포함)",
+      "measured": null,
+      "threshold": "대상 행 0 (재작성한 파티션 전체), PostHog user_id NULL 행 포함",
+      "verdict": "PENDING",
+      "note": ""
+    },
+    {
+      "id": "shared_device_other_user_intact",
+      "scope": "same_day",
+      "criterion": "공용 기기(익명 ID 1개에 2명 연결): 타 유저 데이터 무손상",
+      "measured": null,
+      "threshold": "SH 익명 행·B 행·이웃 N 행 불변, SH→T 묘비, SH→B 유지",
+      "verdict": "PENDING",
+      "note": ""
+    },
+    {
+      "id": "commit_failure_no_orphans",
+      "scope": "same_day",
+      "criterion": "커밋 실패 주입: 고아 파일 0 (자가 정리)",
+      "measured": null,
       "threshold": "거부·결과불명 후 정리 시 job 파일 0, 응답 유실 시 참조 파일 손실 0, 최종 고아 0",
-      "verdict": "FAIL",
-      "note": "실제 카탈로그 앞 로컬 TLS 프록시가 job 커밋 요청만 실패시킴(제품 코드 무변경)."
+      "verdict": "PENDING",
+      "note": ""
     },
     {
       "id": "rewrite_gb_duration_memory",
@@ -726,15 +1663,15 @@
   "counts": {
     "PASS": 0,
     "WARN": 0,
-    "FAIL": 1,
-    "PENDING": 10,
+    "FAIL": 0,
+    "PENDING": 11,
     "INCONCLUSIVE": 0
   },
   "same_day_counts": {
     "PASS": 0,
     "WARN": 0,
-    "FAIL": 1,
-    "PENDING": 7,
+    "FAIL": 0,
+    "PENDING": 8,
     "INCONCLUSIVE": 0
   },
   "followup_counts": {

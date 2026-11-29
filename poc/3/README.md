@@ -185,6 +185,15 @@ cheap):
 | unknown | 502, not forwarded | CommitStateUnknownException | not landed; the job keeps the files (state unknown); `abort` leaves 0 |
 | lost | forwarded, lands, then 502 | CommitStateUnknownException | landed; **no referenced file deleted** by the job or by `abort`; the batch then finishes |
 
+In `lost` mode, real upstream errors (including 409 conflicts) are returned unchanged,
+so PyIceberg can retry normally. Only an upstream 2xx response is replaced with 502.
+The evidence distinguishes upstream errors from an actually lost successful response.
+`setup` checks the full injection criterion before loading history, also on resume;
+a failed criterion writes a report and preserves the instance without starting the load.
+A deliberate rerun after a finalized failed test can use a separate synthetic cohort in
+`inject_progress.cohort` (`user`, `anonymous`, `keep`); previous attempts stay in
+`inject_history` and the report. This avoids reusing a deleted user's tombstones.
+
 An `abort` response with exit 0 and `status=quarantined` is not completed cleanup.
 The harness keeps live Pipelines traffic running and retries the normal job `abort`
 for up to 10 minutes, allowing a descendant snapshot to prove that an unknown commit
@@ -243,7 +252,8 @@ it never directly enables compaction under a running job. Phase state and JSON/M
 reports record `compaction_backstop_used` so job recovery and harness intervention are
 distinguishable. It keeps the instance, because the next
 phases need it; `teardown` removes everything. `setup` tears down a half-built instance
-unless `--keep-on-failure` is given. `all` always tears down.
+unless `--keep-on-failure` is given. Resuming an explicit `--name` always preserves the
+instance on failure. `all` always tears down.
 
 ## Cost estimate (profile `scaled`)
 
@@ -278,6 +288,21 @@ egress 1 TB free in NA/EU ($0.025/GB beyond, $0.05/GB in Korea beyond 500 GB); W
 | `teardown` | nothing of the instance (the command lists what is left, expected: empty) |
 
 The instance's weekly schedule (Sunday 18:37 UTC) stays active until teardown.
+If it runs between history loading and the main run, it removes the TTL fixtures. Waiting
+until 18:50 alone does not restore them: verify both scheduled Workflows have finished,
+audit both tables, and restore only confirmed missing loader partitions before resuming.
+The main run refuses to queue GDPR if the profile's TTL fixture days are missing; the TTL
+criterion also requires those days in both the pre-run inventory and the actual drop report.
+After an interrupted bulk-load chunk, compare both tables' loader snapshots and live
+per-day row counts with `loaded_days` before retrying: the two table commits and the local
+checkpoint are not atomic. A missing checkpoint alone does not prove the append failed.
+The harness process's own catalog uses 30 s connect / 120 s read timeouts for Arrow R2
+FileIO, avoiding the short AWS SDK defaults on macOS. Local cleanup subprocesses construct
+their own product catalog and retain its timeout defaults; injection evidence still requires
+actual intercepted commits and a landed successful lost response. The seed guard projects only the ID column and
+needs at most one matching row. Local concurrency can be limited with
+`PYICEBERG_MAX_WORKERS=8` ([PyIceberg configuration](https://py.iceberg.apache.org/configuration/));
+these settings do not alter the deployed Workflow or its commit policy.
 
 ## Files
 

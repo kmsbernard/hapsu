@@ -159,7 +159,10 @@ def step_rows(inst: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def catalog(bucket: str) -> RestCatalog:
-    return RestCatalog(name="poc3", uri=catalog_uri(bucket), warehouse=warehouse(bucket), token=token())
+    # The local macOS Arrow/AWS default can time out an R2 connection in ~3 s.
+    # These are harness FileIO timeouts, not Workflow or product commit policies.
+    return RestCatalog(name="poc3", uri=catalog_uri(bucket), warehouse=warehouse(bucket), token=token(),
+                       **{"s3.connect-timeout": "30", "s3.request-timeout": "120"})
 
 
 def load(cat: RestCatalog, table: str) -> Table | None:
