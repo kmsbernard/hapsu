@@ -240,9 +240,9 @@ M3   D3·D4·D5 ─→ 릴리스 점검
 
 **계정에 남아 있는 리소스**
 
-- 스테이징 인스턴스: `hapsu cf init`으로 만든 인스턴스 1개(Worker 3개, 버킷, Pipelines 2세트). 이름과 쓰기 키·MCP 토큰은 `poc/.state/staging-instance.json`(gitignore)에 있음. 주간 스케줄이 켜져 있음. 2026-11-29 현재 이 체크아웃의 `poc/.state/`는 비어 있어 스테이징 자격 증명과 PoC 2 중단 시점 리포트(`poc/.state/p2/`)는 여기에 없음(다른 머신에 있음).
+- 스테이징 인스턴스: `hapsu cf init`으로 만든 인스턴스 1개(Worker 3개, 버킷, Pipelines 2세트). 이름과 쓰기 키·MCP 토큰은 `poc/.state/staging-instance.json`(gitignore)에 있음. 주간 스케줄이 켜져 있음. 2026-11-29 현재 이 체크아웃의 `poc/.state/`는 비어 있어 스테이징 자격 증명과 PoC 2 중단 시점 리포트(`poc/.state/p2/`)는 여기에 없음(위치 미확인).
 - PoC 1 스택: 버킷과 테이블만 남김(1억 행, 약 18GB). 이름은 `poc/1/STACK`. `events_x6` 테이블은 `events`의 데이터 파일을 참조하므로 purge로 드롭하면 안 됨. 접두사가 `hapsu-p2-…`(작업 ID가 P2라서)이므로 PoC 2와 혼동하지 말 것.
-- PoC 2 소크 인스턴스 `hapsu-soak-dd53ef`: 러너북(`docs/poc-runbook.md`)의 PoC 2 소크 인스턴스(`cf init --label soak`)임. 2026-11-29 06:20 UTC에 만들어졌고 06:43 UTC까지 버킷에 쓰기가 있었음(`cf status` 기준 Worker 3개·Pipelines 2세트·Workflows 정상). 다른 머신이 PoC 2를 진행 중인 것으로 보이므로 지우지 말 것. 이 머신에는 그 자격 증명이 없음.
+- PoC 2 소크 인스턴스 `hapsu-soak-dd53ef`: 러너북(`docs/poc-runbook.md`)의 PoC 2 소크 인스턴스(`cf init --label soak`)임. 2026-11-29 06:20 UTC에 만들어졌고 06:43 UTC까지 버킷에 쓰기가 있었음(`cf status` 기준 Worker 3개·Pipelines 2세트·Workflows 정상). 이 머신의 다른 워크트리 `Long-run-PoC`(브랜치 `kmsbernard/Long-run-PoC`)가 만든 것이고, 이름과 자격 증명은 그 워크트리의 `poc/.state/soak-instance.json`에 있음. PoC 2 진행 중이므로 지우지 말 것.
 - 확인 명령: `uv run --script poc/lib/provision/provision.py list`
 
 **PoC 2 소크 (중단됨)**
@@ -253,7 +253,7 @@ M3   D3·D4·D5 ─→ 릴리스 점검
 
 **다음에 할 일 (순서대로)**
 
-1. 푸시된 커밋에 대해 GitHub Actions CI 반복 통과 및 `gh run view --log` 끝까지 출력되는지 확인.
+1. 이후 CI 실행에서 간헐 실패가 재발하지 않는지 지켜보기.
 2. PoC 3 리허설(`poc/3/poc3 all --profile rehearsal`) 재실행으로 삭제 잡 시간 단축 실측(본 PoC 3 실행 전 권장).
 3. 다른 머신에서 PoC 2(24시간)와 PoC 3(3일 이상)을 `docs/poc-runbook.md`대로 실행. 리포트가 나오면 G1 판정을 사용자에게 요청.
 4. I8: Segment RN SDK를 2.24.x로 올리기로 결정됨(8절 12번). 녹화 키트와 브리프·어댑터 문서를 그 버전으로 고친 뒤, 사람이 `poc/5/rn-recorder/CHECKLIST.md`대로 녹화.
@@ -262,7 +262,7 @@ M3   D3·D4·D5 ─→ 릴리스 점검
 
 **알려진 문제**
 
-- **CI 간헐 실패 (원인 확인·수정됨, 2026-11-29)**: 실제 실패는 `apps/cleanup`이 아니라 `apps/ingest/test/shell/worker.test.ts`였음. `freshWindow()`가 최대 5.05초를 기다리는데 Vitest 기본 타임아웃이 5초라, 시작 시각이 Rate Limiting 창 끝에 걸리면 실패했음 → 해당 테스트 두 개에 20초 타임아웃 부여. `apps/cleanup` 도중 끊긴 것처럼 보인 이유는 `cleanup.step.ok` 로그가 `report.units` 전체를 한 줄(약 160KB)에 찍어 `gh run view --log`가 64KiB 초과 줄에서 조용히 출력을 멈췄기 때문(원본 로그는 `gh api repos/<owner>/<repo>/actions/jobs/<id>/logs`로 받으면 끊기지 않음) → 스텝 로그는 건수만 남기도록 수정(스텝 반환값은 그대로). `outputGateBroken`·uncaught exception 출력은 통과한 실행에도 똑같이 나오며 실패와 무관. **미확인**: 푸시 후 GitHub Actions 반복 통과 여부 및 `gh run view --log` 끝까지 출력 여부.
+- **CI 간헐 실패 (원인 확인·수정됨, 2026-11-29)**: 실제 실패는 `apps/cleanup`이 아니라 `apps/ingest/test/shell/worker.test.ts`였음. `freshWindow()`가 최대 5.05초를 기다리는데 Vitest 기본 타임아웃이 5초라, 시작 시각이 Rate Limiting 창 끝에 걸리면 실패했음 → 해당 테스트 두 개에 20초 타임아웃 부여. `apps/cleanup` 도중 끊긴 것처럼 보인 이유는 `cleanup.step.ok` 로그가 `report.units` 전체를 한 줄(약 160KB)에 찍어 `gh run view --log`가 64KiB 초과 줄에서 조용히 출력을 멈췄기 때문(원본 로그는 `gh api repos/<owner>/<repo>/actions/jobs/<id>/logs`로 받으면 끊기지 않음) → 스텝 로그는 건수만 남기도록 수정(스텝 반환값은 그대로). `outputGateBroken`·uncaught exception 출력은 통과한 실행에도 똑같이 나오며 실패와 무관. 푸시한 `f39f01f`의 CI 실행(`46235703644`)이 통과했고 `gh run view --log`가 cleanup 요약 뒤의 패키지까지 끝까지 출력함. 통과는 1회뿐이라 간헐 실패가 사라졌는지는 이후 실행을 더 지켜봐야 함.
 - **삭제 잡의 문제 세 가지 (수정됨, 2026-11-29 — `apps/cleanup/container/src/hapsu_cleanup/`)**:
   - ① 0바이트 디렉터리 표시 객체(`…/hapsu-gdpr-<batch>/<day>/`): 원인은 `pyarrow` `S3FileSystem.delete_file()`이 삭제 뒤 상위 디렉터리 표시를 다시 쓰는 동작 → S3에 `HEAD`/`DELETE`를 직접 보내는 `S3ObjectDeleter`(`store.py`)로 바꿈.
   - ② 커밋 후 정리 과다 읽기(리허설 `identity_edges` 660초): 커밋 후 정리·중단·오래된 준비분 정리를 테이블당 한 번의 테이블 로드·매니페스트 읽기로 묶음.
