@@ -1,0 +1,17 @@
+{
+  "scenario": "identity-journey",
+  "method": "GET",
+  "path": "/array/phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00/config",
+  "query": "",
+  "headers": {
+    "content-type": "application/json",
+    "user-agent": "posthog-react-native/4.87.3"
+  },
+  "body": null,
+  "recorded": {
+    "platform": "ios",
+    "session": "ios-I8-20261129",
+    "run": "04-identity-journey",
+    "seq": 38
+  }
+}

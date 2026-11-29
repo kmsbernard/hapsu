@@ -1,0 +1,17 @@
+{
+  "scenario": "startup",
+  "method": "POST",
+  "path": "/batch/",
+  "query": "",
+  "headers": {
+    "content-type": "application/json",
+    "user-agent": "posthog-react-native/4.87.3"
+  },
+  "body": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"distinct_id\":\"01a226af-9b16-7b13-8bf2-265346e0f1b0\",\"event\":\"Application Installed\",\"properties\":{\"$lib\":\"posthog-react-native\",\"$lib_version\":\"4.87.3\",\"$device_type\":\"Mobile\",\"$app_build\":\"1\",\"$app_name\":\"Hapsu RN Recorder\",\"$app_namespace\":\"dev.hapsu.rnrecorder\",\"$app_version\":\"1.0.0\",\"$device_manufacturer\":\"Apple\",\"$device_name\":\"Simulator iOS\",\"$os_name\":\"iOS\",\"$os_version\":\"27.2\",\"$is_emulator\":true,\"$locale\":\"en-KR\",\"$timezone\":\"Asia/Seoul\",\"$screen_height\":874,\"$screen_width\":402,\"$react_native_version\":\"0.88.1\",\"$session_id\":\"01a226af-9b16-7b13-8bf2-2654235078bf\",\"$process_person_profile\":false,\"$is_identified\":false,\"$recording_status\":\"disabled\"},\"timestamp\":\"2026-11-29T09:42:52.439Z\",\"uuid\":\"01a226af-9b17-712e-a4a0-0c5d990e0492\"},{\"distinct_id\":\"01a226af-9b16-7b13-8bf2-265346e0f1b0\",\"event\":\"Application Opened\",\"properties\":{\"$lib\":\"posthog-react-native\",\"$lib_version\":\"4.87.3\",\"$device_type\":\"Mobile\",\"$app_build\":\"1\",\"$app_name\":\"Hapsu RN Recorder\",\"$app_namespace\":\"dev.hapsu.rnrecorder\",\"$app_version\":\"1.0.0\",\"$device_manufacturer\":\"Apple\",\"$device_name\":\"Simulator iOS\",\"$os_name\":\"iOS\",\"$os_version\":\"27.2\",\"$is_emulator\":true,\"$locale\":\"en-KR\",\"$timezone\":\"Asia/Seoul\",\"$screen_height\":874,\"$screen_width\":402,\"$session_id\":\"01a226af-9b16-7b13-8bf2-2654235078bf\",\"$process_person_profile\":false,\"$is_identified\":false,\"$recording_status\":\"disabled\"},\"timestamp\":\"2026-11-29T09:42:52.449Z\",\"uuid\":\"01a226af-9b21-72af-b615-6c0e3b27554a\"}],\"sent_at\":\"2026-11-29T09:43:02.447Z\"}",
+  "recorded": {
+    "platform": "ios",
+    "session": "ios-I8-20261129",
+    "run": "01-startup",
+    "seq": 3
+  }
+}

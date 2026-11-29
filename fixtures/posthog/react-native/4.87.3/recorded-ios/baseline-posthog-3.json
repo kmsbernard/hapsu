@@ -1,0 +1,17 @@
+{
+  "scenario": "baseline-posthog",
+  "method": "POST",
+  "path": "/flags/",
+  "query": "v=2",
+  "headers": {
+    "content-type": "application/json",
+    "user-agent": "posthog-react-native/4.87.3"
+  },
+  "body": "{\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"distinct_id\":\"rn-ph-user-1\",\"groups\":{},\"person_properties\":{\"$app_version\":\"1.0.0\",\"$app_build\":\"1\",\"$app_namespace\":\"dev.hapsu.rnrecorder\",\"$os_name\":\"iOS\",\"$os_version\":\"27.2\",\"$device_type\":\"Mobile\",\"$lib\":\"posthog-react-native\",\"$lib_version\":\"4.87.3\",\"first_login\":\"2026-11-29\",\"email\":\"a@example.com\",\"plan\":\"pro\"},\"group_properties\":{},\"$anon_distinct_id\":\"01a226af-9b16-7b13-8bf2-265346e0f1b0\"}",
+  "recorded": {
+    "platform": "ios",
+    "session": "ios-I8-20261129",
+    "run": "03-baseline-posthog",
+    "seq": 14
+  }
+}

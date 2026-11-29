@@ -80,7 +80,7 @@ docs/                브리프, 작업 계획, Day 0 스모크 결과 (검증 �
 | I5 | 완료 | 전송 계층: 스트림 스키마 사전 검증, 5MB 청크 분할, 이벤트 단위 격리 카운터, `identity_edges` 전송 조건·폐기 필터·isolate LRU | 6.2 공통 3, 6.3 엣지 | F2 | 병렬 |
 | I6 | 완료 | HTTP 셸: 라우팅, gzip 스트리밍 해제와 해제 후 5MB 상한, Rate Limiting, 오류 응답 정책, `/healthz`, 클라이언트 한정 Geo, 본문 키 로그 제거 | 6.2 공통 1·2·5 | I3, I4, I5 | 쓰기 키 → `project_id` 매핑 저장 방식은 8절 미결 |
 | I7 | 완료 | Python SDK 라이브 계약 테스트(`segment-analytics-python`, `posthog` 7.x)와 픽스처 녹화 | 6.2 공통 6 | I6 | 병렬. 로컬 Worker 대상, 에이전트 단독 가능 |
-| I8 | 진행 중 (녹화 키트를 Segment RN 2.24.2로 올림, 사람의 녹화 대기) | RN SDK 픽스처 녹화(2종 × 오류 코드별 재시도) | 6.2 공통 6, PoC 5 | I6 | **사람**: 실기기/에뮬레이터 필요. 에이전트는 녹화용 샘플 앱·수집 프록시·시나리오 체크리스트를 준비 |
+| I8 | 진행 중 (Android 13/13 완료, iOS 필수 5/12 완료 후 일시중지) | RN SDK 픽스처 녹화(2종 × 오류 코드별 재시도) | 6.2 공통 6, PoC 5 | I6 | [플랫폼별 결과와 중단 지점](../poc/5/rn-recorder/results/README.md) |
 
 ### M1 — 조회 트랙 (M)
 
@@ -276,7 +276,7 @@ M3   D3·D4·D5 ─→ 릴리스 점검
 
 1. 1차 점검(`docs/checkpoints/2026-11-29-checkpoint-1.md`) → PoC 3 당일 본 실행 승인(8절 15번 결정 포함).
 2. PoC 2(진행 중, `Long-run-PoC` 워크트리)를 `docs/poc-runbook.md`대로 마치고, PoC 3은 승인 후 당일 본 실행 → 당일 실행 리포트로 G1 판정 요청 → 커밋 약 26시간 뒤 후속 확인 A → S+3 이후 후속 확인 B → 인스턴스 정리.
-3. I8: 사람이 `poc/5/rn-recorder/CHECKLIST.md`대로 녹화. 그 뒤 `responses.ts`의 Segment RN 열과 픽스처 교체, 8절 8번·13번 결정.
+3. I8: 재개 지시 후 iOS `err-400`부터 오류 시나리오 7개를 녹화. 그 뒤 `responses.ts`의 Segment RN 열과 픽스처 교체, 8절 8번·13번 결정.
 4. 야간 E2E용 GitHub 시크릿 등록(사람).
 5. 스테이징 Worker 3개 재배포(이전 코드로 배포돼 있음. 오늘의 삭제 잡 수정·D6 로그도 반영되지 않은 상태. `cf init` 재실행은 수집 Worker 키를 새로 발급함).
 6. 수집 Worker 서버 처리 시간 p50 약 370ms의 원인 조사(미착수).

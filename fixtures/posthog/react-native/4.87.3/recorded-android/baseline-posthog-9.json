@@ -1,0 +1,17 @@
+{
+  "scenario": "baseline-posthog",
+  "method": "POST",
+  "path": "/batch/",
+  "query": "",
+  "headers": {
+    "content-type": "application/json",
+    "user-agent": "posthog-react-native/4.87.3"
+  },
+  "body": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"distinct_id\":\"rn-ph-user-1\",\"event\":\"with_super_property\",\"properties\":{\"$active_feature_flags\":[],\"$lib\":\"posthog-react-native\",\"$lib_version\":\"4.87.3\",\"$device_type\":\"Mobile\",\"$app_build\":\"1\",\"$app_name\":\"Hapsu RN Recorder\",\"$app_namespace\":\"dev.hapsu.rnrecorder\",\"$app_version\":\"1.0.0\",\"$device_manufacturer\":\"Google\",\"$device_name\":\"sdk_gphone64_arm64\",\"$os_name\":\"Android\",\"$os_version\":\"16\",\"$is_emulator\":true,\"$locale\":\"en-US\",\"$timezone\":\"Asia/Seoul\",\"$screen_height\":914.2857142857143,\"$screen_width\":411.42857142857144,\"$groups\":{\"company\":\"acme\"},\"build_flavor\":\"recorder\",\"$screen_name\":\"Home\",\"$session_id\":\"01a22656-4003-7db8-aa62-a5f4b60eb910\",\"$process_person_profile\":true,\"$is_identified\":true,\"$recording_status\":\"disabled\"},\"timestamp\":\"2026-11-29T08:08:35.113Z\",\"uuid\":\"01a22659-4829-7040-a9d1-ec5638326945\"}],\"sent_at\":\"2026-11-29T08:08:38.365Z\"}",
+  "recorded": {
+    "platform": "android",
+    "session": "android-I8-20261129",
+    "run": "03-baseline-posthog",
+    "seq": 23
+  }
+}
