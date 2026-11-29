@@ -1,0 +1,17 @@
+{
+  "scenario": "baseline-posthog",
+  "method": "POST",
+  "path": "/batch/",
+  "query": "",
+  "headers": {
+    "content-type": "application/json",
+    "user-agent": "posthog-react-native/4.87.3"
+  },
+  "body": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"distinct_id\":\"01a22656-4001-7173-ab7e-a8b135c18aef\",\"event\":\"$screen\",\"properties\":{\"$active_feature_flags\":[],\"$lib\":\"posthog-react-native\",\"$lib_version\":\"4.87.3\",\"$device_type\":\"Mobile\",\"$app_build\":\"1\",\"$app_name\":\"Hapsu RN Recorder\",\"$app_namespace\":\"dev.hapsu.rnrecorder\",\"$app_version\":\"1.0.0\",\"$device_manufacturer\":\"Google\",\"$device_name\":\"sdk_gphone64_arm64\",\"$os_name\":\"Android\",\"$os_version\":\"16\",\"$is_emulator\":true,\"$locale\":\"en-US\",\"$timezone\":\"Asia/Seoul\",\"$screen_height\":914.2857142857143,\"$screen_width\":411.42857142857144,\"$screen_name\":\"Home\",\"tab\":\"feed\",\"$session_id\":\"01a22656-4003-7db8-aa62-a5f4b60eb910\",\"$process_person_profile\":false,\"$is_identified\":false,\"$recording_status\":\"disabled\"},\"timestamp\":\"2026-11-29T08:07:56.034Z\",\"uuid\":\"01a22658-af82-724e-8053-596d97f2f7b6\"}],\"sent_at\":\"2026-11-29T08:07:58.914Z\"}",
+  "recorded": {
+    "platform": "android",
+    "session": "android-I8-20261129",
+    "run": "03-baseline-posthog",
+    "seq": 13
+  }
+}
