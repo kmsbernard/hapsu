@@ -51,15 +51,18 @@ export function listEventsSql(ctx: ToolContext, input: ListEventsInput): string 
   const ingestFrom = new Date(from.getTime() - 5 * MINUTE_MS);
   const kind =
     input.event_kind === undefined ? "" : `\n  AND event_kind = ${sqlString(input.event_kind)}`;
-  return `SELECT event_kind, event_name,
+  const project = effectiveProject(input, ctx);
+  const grouping =
+    project === undefined ? "project_id, event_kind, event_name" : "event_kind, event_name";
+  return `SELECT ${grouping},
   approx_distinct(event_id) AS approx_events,
   MIN(occurred_at) AS first_seen,
   MAX(occurred_at) AS last_seen
 FROM ${qualifiedTable(ctx.namespace, EVENTS_TABLE)}
 WHERE ${INGEST_TS} >= ${sqlTimestamp(ingestFrom)}
-  AND occurred_at >= ${sqlTimestamp(from)}${projectFilter(effectiveProject(input, ctx))}${kind}
-GROUP BY event_kind, event_name
-ORDER BY approx_events DESC, event_kind, event_name
+  AND occurred_at >= ${sqlTimestamp(from)}${projectFilter(project)}${kind}
+GROUP BY ${grouping}
+ORDER BY approx_events DESC, ${grouping}
 LIMIT ${sqlInteger(input.limit + 1)}`;
 }
 
@@ -68,7 +71,8 @@ export const listEventsTool = defineTool({
   description:
     "Lists the event names that occurred in the last N days (default 30) with their event_kind, an " +
     "approximate deduplicated count (approx_distinct(event_id)) and first/last occurred_at, most frequent " +
-    "first. Use it to find exact event_name spellings before writing SQL. Non-track kinds use fixed names: " +
+    "first. Without a project filter, returns a separate row per project_id and event name. " +
+    "Use it to find exact event_name spellings before writing SQL. Non-track kinds use fixed names: " +
     "$screen, $pageview, $identify, $groupidentify, $create_alias.",
   input: listEventsInput,
   cacheTtlSeconds: 600,

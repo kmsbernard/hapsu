@@ -20,7 +20,14 @@
  */
 
 import type { Env } from "../env.ts";
-import type { QueryEngine, QueryError, QueryOptions, QueryResult, Result } from "./engine.ts";
+import {
+  MAX_QUERY_TIMEOUT_MS,
+  type QueryEngine,
+  type QueryError,
+  type QueryOptions,
+  type QueryResult,
+  type Result,
+} from "./engine.ts";
 import { type GuardIssue, type GuardOptions, type GuardWarningCode, guardSql } from "./guard.ts";
 
 /** Basin SQL price per GB (10^9 bytes) scanned (brief 6.4; PoC 1 pricing check 2026-11-29). */
@@ -83,6 +90,24 @@ export async function runGuardedQuery(
   sql: string,
   options: GuardedQueryOptions,
 ): Promise<Result<GuardedQueryResult, GuardedQueryError>> {
+  const started = Date.now();
+  const timeoutMs = Number.isFinite(options.timeoutMs)
+    ? Math.max(1, Math.min(options.timeoutMs ?? MAX_QUERY_TIMEOUT_MS, MAX_QUERY_TIMEOUT_MS))
+    : MAX_QUERY_TIMEOUT_MS;
+  const deadline = started + timeoutMs;
+  const timeout = (
+    stage: "explain" | "query",
+    executedSql: string,
+  ): Result<never, GuardedQueryError> => ({
+    ok: false,
+    error: {
+      kind: "timeout",
+      stage,
+      sql: executedSql,
+      retryable: true,
+      message: `The shared EXPLAIN and query timeout of ${timeoutMs} ms was exhausted.`,
+    },
+  });
   const guard = guardSql(sql, options);
   if (!guard.ok || guard.limit === null || guard.tableScans === null) {
     return {
@@ -96,11 +121,12 @@ export async function runGuardedQuery(
   }
 
   const queryOptions: QueryOptions = {
-    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
   };
 
-  const explain = await engine.explain(guard.sql, queryOptions);
+  const explainBudget = deadline - Date.now();
+  if (explainBudget <= 0) return timeout("explain", guard.sql);
+  const explain = await engine.explain(guard.sql, { ...queryOptions, timeoutMs: explainBudget });
   if (!explain.ok)
     return { ok: false, error: { ...explain.error, stage: "explain", sql: guard.sql } };
 
@@ -152,12 +178,15 @@ export async function runGuardedQuery(
     };
   }
 
-  const run = await engine.query(guard.sql, queryOptions);
+  const queryBudget = deadline - Date.now();
+  if (queryBudget <= 0) return timeout("query", guard.sql);
+  const run = await engine.query(guard.sql, { ...queryOptions, timeoutMs: queryBudget });
   if (!run.ok) return { ok: false, error: { ...run.error, stage: "query", sql: guard.sql } };
   return {
     ok: true,
     value: {
       ...run.value,
+      elapsedMs: Date.now() - started,
       sql: guard.sql,
       limit: guard.limit,
       estimatedBytes,

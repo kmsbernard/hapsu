@@ -25,9 +25,11 @@ describe("result envelope", () => {
       warnings: [],
       query: {
         sql: `${SQL} LIMIT 10`,
-        elapsed_ms: 42,
+        elapsed_ms: expect.any(Number),
         bytes_scanned: 1234,
         files_scanned: 3,
+        r2_requests_count: 4,
+        cache_hits: 0,
         estimated_bytes: 1000,
       },
     });
@@ -216,7 +218,13 @@ describe("resolve_identity", () => {
       await registry.call("resolve_identity", { id: "u" }, context(engine)),
     );
     expect(res.notes?.join(" ")).toContain("2 projects");
-    expect(res.data?.timeline_sql).not.toContain("project_id =");
+    expect(res.data?.timeline_sql).toBeUndefined();
+    expect(res.data?.person_ids).toBeUndefined();
+    expect(res.data?.distinct_ids).toBeUndefined();
+    expect(res.data?.projects).toEqual([
+      { project_id: "a", person_ids: ["u"], distinct_ids: ["u"] },
+      { project_id: "b", person_ids: ["u"], distinct_ids: ["u"] },
+    ]);
   });
 
   it("omits timeline_sql when an ID cannot be written as a literal", async () => {

@@ -96,6 +96,8 @@ export async function handleMcpRequest(
                 ? {
                     bytes_scanned: response.query.bytes_scanned,
                     files_scanned: response.query.files_scanned,
+                    r2_requests_count: response.query.r2_requests_count,
+                    cache_hits: response.query.cache_hits,
                   }
                 : {}),
             }),

@@ -4,7 +4,7 @@
  * rate and a few example values.
  *
  * PII rule for examples (types, getters and fill rates are always reported):
- *  1. Sensitive key: when the key's last path segment names personal data or an identifier,
+ *  1. Sensitive key: when any path segment names personal data or an identifier,
  *     no examples are shown for that key at all (`examples_redacted: "key"`). The segment is
  *     split into lowercase words (camelCase, snake_case, kebab-case, leading "$" dropped) and
  *     matched against SENSITIVE_WORDS (email, phone, address, ip, password, token, id, user,
@@ -99,7 +99,7 @@ export function inferKeys(values: readonly unknown[], column: JsonColumn): Infer
         filled: 0,
         examples: new Set(),
         exampleValues: [],
-        sensitiveKey: isSensitiveKey(path[path.length - 1] ?? ""),
+        sensitiveKey: isSensitivePath(path),
       };
       stats.set(id, s);
     }
@@ -272,6 +272,20 @@ export function isSensitiveKey(segment: string): boolean {
   const words = keyWords(segment);
   if (words.some((w) => SENSITIVE_WORDS.has(w))) return true;
   return SENSITIVE_SEGMENTS.has(words.join(""));
+}
+
+// Exact non-personal context paths only; a sensitive ancestor or extra descendant still wins.
+const SAFE_PATHS = new Set([
+  "device.model",
+  "device.manufacturer",
+  "device.type",
+  "os.name",
+  "app.name",
+  "library.name",
+]);
+
+function isSensitivePath(path: readonly string[]): boolean {
+  return !(path.length === 2 && SAFE_PATHS.has(path.join("."))) && path.some(isSensitiveKey);
 }
 
 /** The KIND of sensitive data a string looks like, or null. */

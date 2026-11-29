@@ -29,6 +29,7 @@ import type {
 } from "../../src/sql/engine.ts";
 import { createToolRegistry } from "../../src/tools/index.ts";
 import type { ToolContext } from "../../src/tools/types.ts";
+import schemaGuide from "../fixtures/schema-guide.json";
 
 interface RecordedCall {
   readonly kind: "explain" | "query";
@@ -61,6 +62,55 @@ const FILES = [
   resolveIdentity,
   runSql,
 ] as unknown as GoldenFile[];
+
+/** Review fixes over immutable PoC recordings. Identity SQL changes are explicit and retain
+ * the recorded rows; executable SQLite regressions cover tombstones and project collisions.
+ * The updated guide is a local snapshot, not a claim of a new live Basin recording. */
+function revisedSql(sql: string): string {
+  return sql
+    .replace(
+      "received_at, to_id\n",
+      "received_at, CASE WHEN to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, to_id\n",
+    )
+    .replace(
+      "AND is_target = 0 AND rn = 1\n",
+      "AND is_target = 0 AND rn = 1\n    AND to_id NOT LIKE 'hapsu:erased:%'\n",
+    );
+}
+
+function expectedResponse(file: GoldenFile, c: GoldenCase): unknown {
+  const expected = structuredClone(c.response) as {
+    query?: { sql: string; r2_requests_count?: number | null; cache_hits?: number | null } | null;
+    data?: { guide?: unknown };
+    rows?: unknown[][];
+  };
+  const call = c.calls.find((call) => call.kind === "query");
+  if (call && expected.query) {
+    const result = call.result as Result<QueryResult, QueryError>;
+    if (result.ok) {
+      expected.query.r2_requests_count = result.value.metrics.storageRequests;
+      expected.query.cache_hits = result.value.metrics.cacheHits;
+    }
+    if (file.tool === "resolve_identity") expected.query.sql = revisedSql(expected.query.sql);
+  }
+  if (file.tool === "get_schema" && expected.data) expected.data.guide = schemaGuide;
+  // Newly explicit safe paths retain product/platform names. Other recorded redactions stay.
+  if (file.tool === "list_property_keys" && c.input.column === "context") {
+    const examples: Record<string, string[]> = {
+      "app.name": ["Hapsu Demo"],
+      "os.name": ["Android", "iOS", "Mac OS X"],
+      "library.name": ["analytics-python", "posthog-react-native", "posthog-python"],
+    };
+    for (const row of expected.rows ?? []) {
+      const values = examples[String(row[0])];
+      if (values) {
+        row[4] = values;
+        row[5] = null;
+      }
+    }
+  }
+  return expected;
+}
 
 /** Answers the recorded calls in order; anything else is a changed query. */
 function replayEngine(calls: readonly RecordedCall[]) {
@@ -118,7 +168,11 @@ describe("goldens cover every v0 tool", () => {
 for (const file of FILES) {
   describe(`golden: ${file.tool}`, () => {
     it.each(file.cases.map((c) => [c.name, c] as const))("%s", async (_name, c) => {
-      const replay = replayEngine(c.calls);
+      const replay = replayEngine(
+        file.tool === "resolve_identity"
+          ? c.calls.map((call) => ({ ...call, sql: revisedSql(call.sql) }))
+          : c.calls,
+      );
       const base = toolContextFromEnv({
         HAPSU_NAMESPACE: file.context.namespace,
         DEFAULT_PROJECT_ID: file.context.defaultProjectId,
@@ -133,7 +187,7 @@ for (const file of FILES) {
       expect(replay.unexpected).toEqual([]);
       // Every recorded call was made: a tool that stops sending a query is a change too.
       expect(replay.consumed()).toBe(c.calls.length);
-      expect(stable(response)).toEqual(stable(c.response));
+      expect(stable(response)).toEqual(stable(expectedResponse(file, c)));
       for (const t of c.ground_truth ?? [])
         expect(t.match, `${t.source} ${t.note ?? ""}`).toBe(true);
       if (c.legacy_resolve_identity) expect(c.legacy_resolve_identity.same_rows).toBe(true);

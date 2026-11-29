@@ -10,7 +10,13 @@
  * typed literals, INTERVAL).
  */
 
-import { SqlSyntaxError, type Token, tokenize } from "./tokenizer.ts";
+import {
+  MAX_SQL_DEPTH,
+  MAX_SQL_TOKENS,
+  SqlSyntaxError,
+  type Token,
+  tokenize,
+} from "./tokenizer.ts";
 
 export { SqlSyntaxError };
 
@@ -203,11 +209,35 @@ export function parse(sql: string): Query {
 
 /** Parses an already tokenized statement (the token list must end with the eof token). */
 export function parseTokens(tokens: readonly Token[]): Query {
-  return new Parser(tokens).parseStatement();
+  if (tokens.length > MAX_SQL_TOKENS + 1) throw new SqlSyntaxError("SQL token limit exceeded", 0);
+  const query = new Parser(tokens).parseStatement();
+  // Iterative check also bounds left-deep binary/set/join trees before guard traversal.
+  const pending: { value: unknown; depth: number }[] = [{ value: query, depth: 0 }];
+  while (pending.length) {
+    const entry = pending.pop();
+    if (!entry || entry.value === null || typeof entry.value !== "object") continue;
+    if (entry.depth > MAX_SQL_DEPTH) throw new SqlSyntaxError("SQL AST depth limit exceeded", 0);
+    for (const value of Object.values(entry.value)) {
+      pending.push({ value, depth: entry.depth + (Array.isArray(entry.value) ? 0 : 1) });
+    }
+  }
+  return query;
 }
 
 class Parser {
   private pos = 0;
+  private depth = 0;
+
+  private nested<T>(parse: () => T): T {
+    if (++this.depth > MAX_SQL_DEPTH) {
+      throw new SqlSyntaxError("SQL recursion depth limit exceeded", this.peek().start);
+    }
+    try {
+      return parse();
+    } finally {
+      this.depth--;
+    }
+  }
 
   constructor(private readonly tokens: readonly Token[]) {}
 
@@ -289,6 +319,10 @@ class Parser {
   }
 
   private parseQuery(): Query {
+    return this.nested(() => this.parseQueryInner());
+  }
+
+  private parseQueryInner(): Query {
     const ctes: Cte[] = [];
     if (this.acceptWord("with")) {
       if (this.isWord("recursive")) this.fail("WITH RECURSIVE is not allowed");
@@ -493,7 +527,7 @@ class Parser {
   // --- expressions ---------------------------------------------------------------------------
 
   parseExpr(): Expr {
-    return this.parseOr();
+    return this.nested(() => this.parseOr());
   }
 
   private parseOr(): Expr {
@@ -512,7 +546,7 @@ class Parser {
   private parseNot(): Expr {
     if (this.isWord("not") && !this.isWord("exists", 1)) {
       this.next();
-      return { kind: "unary", op: "not", expr: this.parseNot() };
+      return { kind: "unary", op: "not", expr: this.nested(() => this.parseNot()) };
     }
     return this.parseComparison();
   }
@@ -632,7 +666,7 @@ class Parser {
   private parseUnary(): Expr {
     if (this.isOp("-") || this.isOp("+")) {
       const op = this.next().value;
-      return { kind: "unary", op, expr: this.parseUnary() };
+      return { kind: "unary", op, expr: this.nested(() => this.parseUnary()) };
     }
     return this.parsePostfix();
   }
@@ -696,7 +730,7 @@ class Parser {
         case "not":
           if (this.isWord("exists", 1)) {
             this.next();
-            return { kind: "unary", op: "not", expr: this.parsePrimary() };
+            return { kind: "unary", op: "not", expr: this.nested(() => this.parsePrimary()) };
           }
           break;
         case "exists": {

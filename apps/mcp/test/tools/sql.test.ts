@@ -51,15 +51,15 @@ LIMIT 2`,
 
   it("list_events: default 30 days, occurred_at mapped to an __ingest_ts lower bound", async () => {
     expect(await sqlOf("list_events", {})).toBe(
-      `SELECT event_kind, event_name,
+      `SELECT project_id, event_kind, event_name,
   approx_distinct(event_id) AS approx_events,
   MIN(occurred_at) AS first_seen,
   MAX(occurred_at) AS last_seen
 FROM hapsu.events
 WHERE __ingest_ts >= TIMESTAMP '2026-10-30 12:29:00'
   AND occurred_at >= TIMESTAMP '2026-10-30 12:34:00'
-GROUP BY event_kind, event_name
-ORDER BY approx_events DESC, event_kind, event_name
+GROUP BY project_id, event_kind, event_name
+ORDER BY approx_events DESC, project_id, event_kind, event_name
 LIMIT 201`,
     );
   });
@@ -153,11 +153,12 @@ first_edge AS (
            ROW_NUMBER() OVER (
              PARTITION BY project_id, node
              ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,
-                      received_at, to_id
+                      received_at, CASE WHEN to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, to_id
            ) AS rn
     FROM keyed
   ) ranked
   WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1
+    AND to_id NOT LIKE 'hapsu:erased:%'
 )
 SELECT DISTINCT fe.project_id, fe.to_id AS person_id,
        CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,

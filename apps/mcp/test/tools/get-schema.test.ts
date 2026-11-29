@@ -110,7 +110,7 @@ describe("get_schema", () => {
     expect(all).toContain("QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id");
     expect(all).toContain("GROUP BY project_id, event_id");
     expect(all).toContain(
-      "ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, e1.to_id)",
+      "ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id)",
     );
     expect(all).toContain("LEFT JOIN first_edge");
     expect(all).toContain("edge_type IN ('identify', 'observed')");

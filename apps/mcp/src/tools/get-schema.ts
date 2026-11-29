@@ -55,7 +55,7 @@ export function schemaGuide(namespace: string): GuideTopic[] {
   SELECT project_id, from_id, to_id
   FROM (
     SELECT e1.project_id, e1.from_id, e1.to_id,
-           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, e1.to_id) AS rn
+           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn
     FROM ${ed} e1
     WHERE e1.edge_type IN ('identify', 'observed')
       AND NOT EXISTS (
@@ -63,7 +63,7 @@ export function schemaGuide(namespace: string): GuideTopic[] {
         WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
       )
   ) ranked
-  WHERE rn = 1
+  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
 )`;
   const merged = (indent: string) =>
     `FROM ${ev} e\n${indent}LEFT JOIN first_edge fe\n${indent}  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id`;
@@ -93,31 +93,34 @@ export function schemaGuide(namespace: string): GuideTopic[] {
         "2026-10-31 23:55:00, b + 30 days + 10 minutes = 2026-12-08 00:10:00. For 'the last N days' the upper " +
         "bound is in the future and can be left out.",
       sql: [
-        `SELECT COUNT(DISTINCT event_id) AS events
+        `SELECT project_id, COUNT(DISTINCT event_id) AS events
 FROM ${ev}
 WHERE ${INGEST_TS} >= TIMESTAMP '2026-10-31 23:55:00'
   AND ${INGEST_TS} < TIMESTAMP '2026-12-08 00:10:00'
   AND occurred_at >= TIMESTAMP '2026-11-01 00:00:00'
-  AND occurred_at < TIMESTAMP '2026-11-08 00:00:00'`,
-        `SELECT event_name, COUNT(DISTINCT event_id) AS events
+  AND occurred_at < TIMESTAMP '2026-11-08 00:00:00'
+GROUP BY project_id`,
+        `SELECT project_id, event_name, COUNT(DISTINCT event_id) AS events
 FROM ${ev}
 WHERE ${last7}
-GROUP BY event_name
+GROUP BY project_id, event_name
 ORDER BY events DESC`,
       ],
     },
     {
       topic: "distinct_id",
       text:
-        "distinct_id is the only user key: filter, group, count and join users on distinct_id. user_id and " +
+        "User identity is (project_id, distinct_id): always preserve project_id when grouping or joining users " +
+        "across projects. Within a project, distinct_id is the only user key. user_id and " +
         "anonymous_id are filled only when the payload states them (PostHog rows often leave both NULL), so " +
         "filtering on them alone silently drops rows; the server warns when you do. distinct_id_kind tells " +
         `whether a distinct_id is a user, anonymous or unknown ID. To see one person across anonymous and account ` +
         `IDs, merge through ${ed} (topic identity_merge) or call resolve_identity.`,
       sql: [
-        `SELECT COUNT(DISTINCT distinct_id) AS users
+        `SELECT project_id, COUNT(DISTINCT distinct_id) AS users
 FROM ${ev}
-WHERE ${last30}`,
+WHERE ${last30}
+GROUP BY project_id`,
       ],
     },
     {
@@ -129,13 +132,14 @@ WHERE ${last30}`,
         "(event_id, occurred_at). Unique-user metrics (COUNT(DISTINCT distinct_id), funnels, retention) need no " +
         "correction. Event counts: COUNT(DISTINCT event_id), or approx_distinct(event_id) when approximate is " +
         "fine; never COUNT(*). Sums and amounts (revenue): first reduce to one row per event_id, with QUALIFY " +
-        "ROW_NUMBER() ... = 1 or a GROUP BY event_id subquery, then sum. Read the amount with the getter " +
+        "ROW_NUMBER() ... = 1 or a GROUP BY project_id, event_id subquery, then sum. Keep project_id in " +
+        "distinct-count groups too, as the examples do. Read the amount with the getter " +
         "list_property_keys reports for it (json_get_int for integers, json_get_float for decimals).",
       sql: [
-        `SELECT event_name, COUNT(DISTINCT event_id) AS events, approx_distinct(event_id) AS approx_events
+        `SELECT project_id, event_name, COUNT(DISTINCT event_id) AS events, approx_distinct(event_id) AS approx_events
 FROM ${ev}
 WHERE ${last30}
-GROUP BY event_name
+GROUP BY project_id, event_name
 ORDER BY events DESC`,
         `WITH purchases AS (
   SELECT event_id, properties
@@ -162,24 +166,27 @@ FROM (
       topic: "identity_merge",
       text:
         `${ed} links an anonymous from_id to an account to_id. Standard reading: keep only the first link per ` +
-        "from_id (ROW_NUMBER() OVER (PARTITION BY project_id, from_id ORDER BY received_at, to_id) = 1; ties go to " +
-        "the smaller to_id), use edge_type identify and observed only (alias is recorded but not merged), and drop " +
+        "from_id within project_id, ordered by received_at, then tombstones before real accounts, then to_id. " +
+        "Use edge_type identify and observed only (alias is recorded but not merged), and drop " +
         "any from_id that also appears as a to_id: this blocks user -> user cycles (A -> B and B -> A). Then LEFT " +
         "JOIN events on distinct_id = from_id and use COALESCE(to_id, distinct_id) as the person. MIN_BY is not " +
         "supported by Basin SQL; use ROW_NUMBER as below. Known limit: on a shared device whose app never resets " +
         "the SDK on logout, anonymous events before the next login go to the first user. After a GDPR deletion on " +
         "a shared device, to_id may hold a placeholder 'hapsu:erased:<random>': an erased user, not a person; " +
-        "never count or report such rows as accounts (exclude to_id LIKE 'hapsu:erased:%').",
+        "keep tombstones during ROW_NUMBER ranking, with CASE WHEN to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END " +
+        "before to_id to preserve ownership on equal received_at. Only AFTER rn = 1, apply " +
+        "to_id NOT LIKE 'hapsu:erased:%'. Never filter them before ranking: that would transfer a shared device " +
+        "to another account. The LEFT JOIN then leaves the anonymous distinct_id unattributed.",
       sql: [
         `WITH ${firstEdge}
-SELECT COALESCE(fe.to_id, e.distinct_id) AS person_id,
+SELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id,
        COUNT(DISTINCT e.event_id) AS events
 FROM ${ev} e
 LEFT JOIN first_edge fe
   ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
 WHERE e.${INGEST_TS} >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
   AND e.occurred_at >= now() - INTERVAL '7 days'
-GROUP BY 1
+GROUP BY 1, 2
 ORDER BY events DESC`,
       ],
     },
@@ -199,19 +206,21 @@ ORDER BY events DESC`,
         `${INGEST_TS} range or scanning fewer times lowers it, selecting fewer columns lowers only the real cost. ` +
         "Every response reports query.estimated_bytes and the measured query.bytes_scanned.",
       sql: [
-        `SELECT c1.n AS viewed, c2.n AS purchased
+        `SELECT COALESCE(c1.project_id, c2.project_id) AS project_id, c1.n AS viewed, c2.n AS purchased
 FROM (
-  SELECT approx_distinct(distinct_id) AS n
+  SELECT project_id, approx_distinct(distinct_id) AS n
   FROM ${ev}
   WHERE ${last30.replaceAll("\n", "\n  ")}
     AND event_name = 'product_viewed'
+  GROUP BY project_id
 ) c1
-CROSS JOIN (
-  SELECT approx_distinct(distinct_id) AS n
+FULL JOIN (
+  SELECT project_id, approx_distinct(distinct_id) AS n
   FROM ${ev}
   WHERE ${last30.replaceAll("\n", "\n  ")}
     AND event_name = 'order_completed'
-) c2`,
+  GROUP BY project_id
+) c2 ON c1.project_id = c2.project_id`,
       ],
     },
     {
@@ -228,25 +237,25 @@ CROSS JOIN (
       sql: [
         `WITH ${firstEdge},
 step1 AS (
-  SELECT COALESCE(fe.to_id, e.distinct_id) AS person_id, MIN(e.occurred_at) AS t1
+  SELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id, MIN(e.occurred_at) AS t1
   ${merged("  ")}
   WHERE ${e30("  ")}
     AND e.event_name = 'product_viewed'
     AND json_get_str(e.properties, 'category') = 'electronics'
-  GROUP BY 1
+  GROUP BY 1, 2
 ),
 per_person AS (
-  SELECT s.person_id,
+  SELECT s.project_id, s.person_id,
          MIN(CASE WHEN x.event_name = 'product_added' AND x.occurred_at >= s.t1 THEN x.occurred_at END) AS t2,
          MAX(CASE WHEN x.event_name = 'order_completed' THEN x.occurred_at END) AS last3
   FROM step1 s
   LEFT JOIN (
-    SELECT COALESCE(fe.to_id, e.distinct_id) AS person_id, e.event_name, e.occurred_at
+    SELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id, e.event_name, e.occurred_at
     ${merged("    ")}
     WHERE ${e30("    ")}
       AND e.event_name IN ('product_added', 'order_completed')
-  ) x ON x.person_id = s.person_id
-  GROUP BY s.person_id
+  ) x ON x.project_id = s.project_id AND x.person_id = s.person_id
+  GROUP BY s.project_id, s.person_id
 )
 SELECT COUNT(*) AS step1,
        COUNT(t2) AS step2,
@@ -266,23 +275,25 @@ FROM per_person`,
         "monthly funnel was +43% at step 1 and -30% at step 3). Query the whole range at once.",
       sql: [
         `WITH ${firstEdge}
-SELECT approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS persons
+SELECT e.project_id, approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS persons
 FROM ${ev} e
 LEFT JOIN first_edge fe
   ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
-WHERE ${e30("")}`,
+WHERE ${e30("")}
+GROUP BY e.project_id`,
       ],
     },
     {
       topic: "user_timeline",
       text:
-        "For one person's events use two steps: call resolve_identity with the ID you have to get every linked " +
+        "For one person's events use two steps: call resolve_identity with project_id and the ID you have to get every linked " +
         "distinct_id, then filter events with distinct_id IN (...) and a bounded " +
         `${INGEST_TS} range (default: the last 7 days).`,
       sql: [
         `SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties
 FROM ${ev}
 WHERE ${last7}
+  AND project_id = 'your-project'
   AND distinct_id IN ('anon-123', 'user-42')
 ORDER BY occurred_at
 LIMIT 200`,
@@ -320,11 +331,11 @@ LIMIT 20`,
         "country_code are cheaper than reading context. Call list_property_keys with column = 'context' for the " +
         "keys actually present.",
       sql: [
-        `SELECT json_get_str(context, 'device', 'model') AS device_model,
+        `SELECT project_id, json_get_str(context, 'device', 'model') AS device_model,
        COUNT(DISTINCT distinct_id) AS users
 FROM ${ev}
 WHERE ${last7}
-GROUP BY 1
+GROUP BY 1, 2
 ORDER BY users DESC`,
       ],
     },

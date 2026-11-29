@@ -1,0 +1,183 @@
+import { env } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { QueryEngine } from "../../src/sql/engine.ts";
+import { guardSql } from "../../src/sql/guard.ts";
+import { schemaGuide } from "../../src/tools/get-schema.ts";
+import { createToolRegistry } from "../../src/tools/index.ts";
+import { listEventsSql } from "../../src/tools/list-events.ts";
+import { resolveIdentitySql } from "../../src/tools/resolve-identity.ts";
+import { context, expectSuccess, fakeEngine, rowsResult } from "./helpers.ts";
+
+// Local SQLite executes the actual window/join SQL. Only dialect-specific timestamps,
+// JSON getters and approximate aggregates are translated; identity logic is unchanged.
+const db = (env as unknown as { SQL_REGRESSION_DB: D1Database }).SQL_REGRESSION_DB;
+function sqlite(sql: string): string {
+  expect(guardSql(sql).errors).toEqual([]);
+  return sql
+    .replaceAll("hapsu.", "")
+    .replace(
+      /now\(\) - INTERVAL '([0-9]+) days'( - INTERVAL '5 minutes')?/g,
+      "'2026-10-01 00:00:00'",
+    )
+    .replace(/TIMESTAMP ('[^']*')/g, "$1")
+    .replaceAll("approx_distinct(", "COUNT(DISTINCT ")
+    .replaceAll(
+      "json_get_str(e.properties, 'category')",
+      "json_extract(e.properties, '$.category')",
+    );
+}
+
+async function query(sql: string) {
+  return (await db.prepare(sqlite(sql)).all()).results;
+}
+
+const engine: QueryEngine = {
+  ...fakeEngine(),
+  async query(sql) {
+    const result = await query(sql);
+    const columns = result[0] ? Object.keys(result[0]) : [];
+    return rowsResult(
+      columns,
+      result.map((r) => columns.map((c) => r[c])),
+    );
+  },
+};
+const ctx = context(engine);
+const registry = createToolRegistry();
+const resolve = async (id: string, project_id?: string) =>
+  expectSuccess(
+    await registry.call("resolve_identity", { id, ...(project_id ? { project_id } : {}) }, ctx),
+  );
+const example = (topic: string) =>
+  schemaGuide("hapsu").find((g) => g.topic === topic)?.sql?.[0] ?? "";
+
+beforeEach(async () => {
+  await db.exec("DROP TABLE IF EXISTS identity_edges; DROP TABLE IF EXISTS events;");
+  await db.exec(
+    "CREATE TABLE identity_edges (project_id TEXT, from_id TEXT, to_id TEXT, received_at TEXT, edge_type TEXT);",
+  );
+  await db.exec(
+    "CREATE TABLE events (project_id TEXT, event_id TEXT, distinct_id TEXT, event_kind TEXT, event_name TEXT, occurred_at TEXT, __ingest_ts TEXT, properties TEXT);",
+  );
+});
+
+async function edge(project: string, from: string, to: string, time: string, kind = "identify") {
+  await db
+    .prepare("INSERT INTO identity_edges VALUES (?, ?, ?, ?, ?)")
+    .bind(project, from, to, time, kind)
+    .run();
+}
+async function event(
+  project: string,
+  id: string,
+  distinct: string,
+  name = "product_viewed",
+  time = "2026-11-29 10:00:00",
+) {
+  await db
+    .prepare("INSERT INTO events VALUES (?, ?, ?, 'track', ?, ?, ?, ?)")
+    .bind(project, id, distinct, name, time, time, '{"category":"electronics"}')
+    .run();
+}
+
+describe("GDPR tombstones in executable SQL", () => {
+  it.each(["2026-11-01", "2026-11-02"])(
+    "keeps shared anonymous IDs unattributed when the next owner is at %s",
+    async (nextTime) => {
+      await edge("p", "shared", "hapsu:erased:abc", "2026-11-01");
+      await edge("p", "shared", "b", nextTime);
+      await edge("p", "own-b", "b", "2026-11-03");
+      const shared = await resolve("shared");
+      expect(shared.rows).toEqual([]);
+      expect(shared.data).toMatchObject({ person_ids: [], distinct_ids: ["shared"] });
+      const b = await resolve("b");
+      expect(b.data).toMatchObject({ person_ids: ["b"], distinct_ids: ["b", "own-b"] });
+      expect(JSON.stringify(b)).not.toContain('"hapsu:erased:abc"');
+      for (const topic of ["identity_merge", "funnels", "unique_counts"]) {
+        const sql = example(topic);
+        const cte = sql.slice(0, sql.indexOf(") ranked") + ") ranked".length);
+        expect(cte).not.toContain("NOT LIKE 'hapsu:erased:%'");
+        expect(sql).toContain("WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'");
+        const first = sql.slice(0, sql.indexOf("\n)") + 2);
+        expect(await query(`${first} SELECT * FROM first_edge`)).toEqual([
+          { project_id: "p", from_id: "own-b", to_id: "b" },
+        ]);
+      }
+      await event("p", "e1", "shared");
+      await event("p", "e2", "own-b");
+      expect(await query(example("identity_merge"))).toEqual(
+        expect.arrayContaining([
+          { project_id: "p", person_id: "shared", events: 1 },
+          { project_id: "p", person_id: "b", events: 1 },
+        ]),
+      );
+      expect(await query(example("unique_counts"))).toEqual([{ project_id: "p", persons: 2 }]);
+    },
+  );
+
+  it("retains lexical ties for real owners and does not let a later tombstone displace the first owner", async () => {
+    await edge("p", "shared", "b", "2026-11-01");
+    await edge("p", "shared", "a", "2026-11-01");
+    await edge("p", "shared", "hapsu:erased:abc", "2026-11-02");
+    expect((await resolve("shared")).data?.person_ids).toEqual(["a"]);
+    expect((await resolve("b")).data?.distinct_ids).toEqual(["b"]);
+  });
+
+  it("preserves cycle protection and ignores alias edges", async () => {
+    await edge("p", "a", "b", "2026-11-01");
+    await edge("p", "b", "a", "2026-11-01");
+    await edge("p", "alias", "a", "2026-11-01", "alias");
+    expect(await query(resolveIdentitySql(ctx, { id: "a" }))).toEqual([]);
+    expect((await resolve("alias")).data?.person_ids).toEqual([]);
+  });
+});
+
+describe("project-scoped identity and event counts", () => {
+  it("keeps the same account ID separate across projects and requires a project for a timeline", async () => {
+    await edge("p1", "anon1", "u", "2026-11-01");
+    await edge("p2", "anon2", "u", "2026-11-01");
+    const all = await resolve("u");
+    expect(all.data).toEqual({
+      input_id: "u",
+      projects: [
+        { project_id: "p1", person_ids: ["u"], distinct_ids: ["u", "anon1"] },
+        { project_id: "p2", person_ids: ["u"], distinct_ids: ["u", "anon2"] },
+      ],
+    });
+    expect(all.notes?.join(" ")).toContain("pass project_id");
+    const one = await resolve("u", "p1");
+    expect(one.data?.timeline_sql).toContain("project_id = 'p1'");
+    expect(one.data?.distinct_ids).toEqual(["u", "anon1"]);
+  });
+
+  it("counts duplicate event IDs once per project in list_events and identity_merge", async () => {
+    await event("p1", "same-id", "u");
+    await event("p1", "same-id", "u");
+    await event("p2", "same-id", "u");
+    const sql = listEventsSql(ctx, { days: 30, limit: 20 });
+    expect((await query(sql)).map((r) => [r.project_id, r.approx_events])).toEqual([
+      ["p1", 1],
+      ["p2", 1],
+    ]);
+    expect(await query(example("identity_merge"))).toEqual(
+      expect.arrayContaining([
+        { project_id: "p1", person_id: "u", events: 1 },
+        { project_id: "p2", person_id: "u", events: 1 },
+      ]),
+    );
+    expect(await query(example("unique_counts"))).toEqual([
+      { project_id: "p1", persons: 1 },
+      { project_id: "p2", persons: 1 },
+    ]);
+  });
+
+  it("does not complete a funnel using another project's events with the same person ID", async () => {
+    await event("p1", "e1", "u");
+    await event("p2", "e2", "u", "product_added");
+    await event("p2", "e3", "u", "order_completed");
+    expect(await query(example("funnels"))).toEqual([{ step1: 1, step2: 0, step3: 0 }]);
+    await event("p1", "e4", "u", "product_added");
+    await event("p1", "e5", "u", "order_completed");
+    expect(await query(example("funnels"))).toEqual([{ step1: 1, step2: 1, step3: 1 }]);
+  });
+});

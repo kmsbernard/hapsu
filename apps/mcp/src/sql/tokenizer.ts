@@ -9,6 +9,9 @@
 
 export type TokenKind = "word" | "quoted" | "string" | "number" | "op" | "eof";
 
+export const MAX_SQL_TOKENS = 4000;
+export const MAX_SQL_DEPTH = 64;
+
 export interface Token {
   readonly kind: TokenKind;
   /**
@@ -45,6 +48,7 @@ export function tokenize(sql: string): Token[] {
   const tokens: Token[] = [];
   let i = 0;
   const n = sql.length;
+  let nesting = 0;
 
   while (i < n) {
     const c = sql.charAt(i);
@@ -76,6 +80,10 @@ export function tokenize(sql: string): Token[] {
         i++;
       }
       continue;
+    }
+
+    if (tokens.length >= MAX_SQL_TOKENS) {
+      throw new SqlSyntaxError(`SQL exceeds ${MAX_SQL_TOKENS} tokens`, i);
     }
 
     // String literal: '' is the only escape. A backslash is rejected because some dialects
@@ -159,6 +167,10 @@ export function tokenize(sql: string): Token[] {
     }
 
     if (PUNCTUATION.has(c)) {
+      if (c === "(" && ++nesting > MAX_SQL_DEPTH) {
+        throw new SqlSyntaxError(`SQL nesting exceeds ${MAX_SQL_DEPTH}`, i);
+      }
+      if (c === ")") nesting--;
       tokens.push({ kind: "op", value: c, start: i, end: i + 1 });
       i++;
       continue;

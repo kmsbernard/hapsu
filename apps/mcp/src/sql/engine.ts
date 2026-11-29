@@ -1,7 +1,7 @@
 /**
  * Engine-neutral query interface. BasinSqlClient implements it today; if Basin SQL fails the
- * PoC 1 gate, a DuckDB-backed engine implements the same interface and nothing above changes.
- * Keep Basin-specific names and shapes out of this file.
+ * PoC 1 gate, a DuckDB-backed engine can implement this interface, but the migration also
+ * requires SQL dialect (including json_get_*), cost/scan policy and allowed-table policy changes.
  */
 
 /** Hard ceiling for one query (brief 6.4: timeout 30 s or less). */

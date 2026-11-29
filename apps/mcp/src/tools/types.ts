@@ -38,6 +38,8 @@ export interface ExecutedQuery {
   readonly elapsed_ms: number;
   readonly bytes_scanned: number | null;
   readonly files_scanned: number | null;
+  readonly r2_requests_count: number | null;
+  readonly cache_hits: number | null;
   /** EXPLAIN estimate the scan-byte check passed on. */
   readonly estimated_bytes: number | null;
 }

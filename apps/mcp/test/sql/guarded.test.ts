@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   ExplainResult,
   QueryEngine,
@@ -16,6 +16,8 @@ import {
 const SQL =
   "SELECT event_id FROM hapsu.events WHERE __ingest_ts >= now() - INTERVAL '1 day' AND user_id = 'u'";
 const MAX = 1_000_000;
+
+afterEach(() => vi.restoreAllMocks());
 
 const RESULT: QueryResult = {
   columns: [{ name: "event_id", type: "Utf8" }],
@@ -45,6 +47,7 @@ const estimate = (
 
 describe("runGuardedQuery", () => {
   it("runs guard -> explain -> query on the rewritten SQL", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(1000);
     const engine = fakeEngine(estimate(500));
     const res = await runGuardedQuery(engine, SQL, { maxScanBytes: MAX, timeoutMs: 10_000 });
     const executed = `${SQL}\nLIMIT 500`;
@@ -62,6 +65,61 @@ describe("runGuardedQuery", () => {
       "identity_column_without_distinct_id",
       "limit_applied",
     ]);
+  });
+
+  it("shares the deadline and measures EXPLAIN plus query wall time", async () => {
+    let now = 1000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const engine: QueryEngine = {
+      explain: vi.fn(async (_sql, options) => {
+        expect(options?.timeoutMs).toBe(1000);
+        now += 700;
+        return estimate(100);
+      }),
+      query: vi.fn(async (_sql, options) => {
+        expect(options?.timeoutMs).toBe(300);
+        now += 200;
+        return { ok: true as const, value: RESULT };
+      }),
+    };
+    const result = await runGuardedQuery(engine, SQL, { maxScanBytes: MAX, timeoutMs: 1000 });
+    expect(result).toMatchObject({ ok: true, value: { elapsedMs: 900 } });
+  });
+
+  it("does not query when EXPLAIN consumes the entire deadline", async () => {
+    let now = 1000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const engine = fakeEngine(estimate(100));
+    engine.explain.mockImplementation(async () => {
+      now += 30_000;
+      return estimate(100);
+    });
+    const result = await runGuardedQuery(engine, SQL, { maxScanBytes: MAX });
+    expect(result).toMatchObject({ ok: false, error: { kind: "timeout", stage: "query" } });
+    expect(engine.query).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    `SELECT ${"(".repeat(1000)}1${")".repeat(1000)}`,
+    `SELECT ${"NOT ".repeat(1000)}true`,
+    `SELECT ${"- ".repeat(1000)}1`,
+    `SELECT ${"CASE WHEN true THEN ".repeat(100)}1${" END".repeat(100)}`,
+    `SELECT ${Array.from({ length: 2100 }, () => "1").join(", ")}`,
+    `SELECT ${Array.from({ length: 1000 }, () => "1").join(" + ")}`,
+  ])("rejects adversarial SQL without reaching the engine (%#)", async (sql) => {
+    const engine = fakeEngine(estimate(0));
+    expect(await runGuardedQuery(engine, sql, { maxScanBytes: MAX })).toMatchObject({
+      ok: false,
+      error: { kind: "guard_rejected" },
+    });
+    expect(engine.explain).not.toHaveBeenCalled();
+    expect(engine.query).not.toHaveBeenCalled();
+  });
+
+  it("allows ordinary nesting within the recursion budget", async () => {
+    const engine = fakeEngine(estimate(0));
+    const sql = `SELECT ${"(".repeat(32)}1${")".repeat(32)}`;
+    expect(await runGuardedQuery(engine, sql, { maxScanBytes: MAX })).toMatchObject({ ok: true });
   });
 
   it("does not call the engine when the guard rejects", async () => {

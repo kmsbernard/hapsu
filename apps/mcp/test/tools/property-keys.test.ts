@@ -179,6 +179,56 @@ describe("PII protection for examples", () => {
     });
   });
 
+  it.each(["properties", "context", "traits"] as const)(
+    "propagates sensitive ancestors in %s",
+    (column) => {
+      const keys = byKey(
+        [
+          {
+            address: { line1: "42 Secret Lane" },
+            password: { value: "hunter2" },
+            user: { first: "Alice", device: { model: "Alice's phone" } },
+            meta: { secret: { nested: { payload: { value: "hidden" } } } },
+            device: { model: { owner: "Alice" }, name: "Alice's phone" },
+          },
+        ],
+        column,
+      );
+      for (const key of Object.values(keys)) {
+        expect(key.examples, key.key).toEqual([]);
+        expect(key.examples_redacted, key.key).toBe("key");
+        expect(key.fill_rate).toBe(1);
+        expect(key.types).toBe("string:1");
+      }
+    },
+  );
+
+  it("keeps exact non-personal context paths without allowing sensitive descendants", () => {
+    const keys = byKey(
+      [
+        {
+          device: { model: "Pixel", manufacturer: "Google", type: "Mobile", id: "hidden" },
+          os: { name: "Android" },
+          app: { name: "Demo" },
+          library: { name: "analytics" },
+        },
+      ],
+      "context",
+    );
+    for (const path of [
+      "device.model",
+      "device.manufacturer",
+      "device.type",
+      "os.name",
+      "app.name",
+      "library.name",
+    ]) {
+      expect(keys[path]?.examples_redacted).toBeNull();
+      expect(keys[path]?.examples).toHaveLength(1);
+    }
+    expect(keys["device.id"]?.examples).toEqual([]);
+  });
+
   it("redacts sensitive values under harmless keys", () => {
     const keys = byKey([
       {

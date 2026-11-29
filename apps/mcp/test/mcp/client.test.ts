@@ -1,12 +1,72 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createToolRegistry } from "../../src/tools/index.ts";
-import { basinError, connectClient, envelope, mockBasin, TOKEN, worker } from "./helpers.ts";
+import {
+  basinError,
+  captureConsole,
+  connectClient,
+  envelope,
+  mockBasin,
+  TOKEN,
+  worker,
+} from "./helpers.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 describe("MCP over Streamable HTTP (SDK client handshake)", () => {
+  it.each([false, true])(
+    "preserves all scan metrics in responses and logs (missing=%s)",
+    async (missing) => {
+      const logs = captureConsole();
+      mockBasin(() =>
+        Response.json({
+          success: true,
+          result: {
+            rows: [{ value: 1 }],
+            metrics: missing
+              ? {}
+              : {
+                  bytes_scanned: 100,
+                  files_scanned: 2,
+                  r2_requests_count: 7,
+                  cache_hits: 3,
+                },
+          },
+        }),
+      );
+      const client = await connectClient({ token: TOKEN });
+      const response = envelope(
+        await client.callTool({
+          name: "run_sql",
+          arguments: {
+            sql: "SELECT event_id FROM hapsu.events WHERE __ingest_ts >= now() - INTERVAL '1 day'",
+          },
+        }),
+      );
+      const expected = {
+        bytes_scanned: missing ? null : 100,
+        files_scanned: missing ? null : 2,
+        r2_requests_count: missing ? null : 7,
+        cache_hits: missing ? null : 3,
+      };
+      expect(response.query).toMatchObject(expected);
+      expect(
+        logs.some((line) => {
+          try {
+            const record = JSON.parse(line);
+            return (
+              record.r2_requests_count === expected.r2_requests_count &&
+              record.cache_hits === expected.cache_hits
+            );
+          } catch {
+            return false;
+          }
+        }),
+      ).toBe(true);
+      await client.close();
+    },
+  );
   it("connects, lists the six tools with the registry's names, descriptions and schemas", async () => {
     const client = await connectClient({ token: TOKEN });
     expect(client.getServerVersion()?.name).toBe("hapsu-mcp");

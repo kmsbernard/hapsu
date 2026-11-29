@@ -1,6 +1,7 @@
 /**
  * resolve_identity: every distinct_id linked to one ID through identity_edges, using the
- * standard reading of brief 6.3 (first edge per from_id by received_at then to_id; identify and
+ * standard reading of brief 6.3 (first edge per from_id by received_at then to_id, with GDPR
+ * tombstones winning equal-time ties and excluded only after ranking; identify and
  * observed edges only; from_ids that also appear as a to_id are dropped to block cycles).
  * Step one of the two-step user timeline; 5-minute cache.
  */
@@ -40,7 +41,8 @@ export type ResolveIdentityInput = z.output<typeof resolveIdentityInput>;
  *  - `node` keys every edge twice, once by from_id (side 1) and once by to_id (side 2), through a
  *    CROSS JOIN with a two-row constant, so one window over (project_id, node) sees both roles.
  *    `is_target` replaces NOT EXISTS (the from_id appears as some to_id, any edge_type), and
- *    `rn` ranks the node's own identify/observed edges first, by received_at then to_id.
+ *    `rn` ranks the node's own identify/observed edges first, by received_at, tombstone priority,
+ *    then to_id. Tombstones are excluded after ranking so later users cannot inherit the ID.
  *  - `hit` replaces the person CTE: a first edge belongs to the answer when its to_id is the
  *    person, i.e. when some first edge in the same (project_id, to_id) group has from_id = id,
  *    or the to_id is the id itself.
@@ -72,11 +74,12 @@ first_edge AS (
            ROW_NUMBER() OVER (
              PARTITION BY project_id, node
              ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,
-                      received_at, to_id
+                      received_at, CASE WHEN to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, to_id
            ) AS rn
     FROM keyed
   ) ranked
   WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1
+    AND to_id NOT LIKE 'hapsu:erased:%'
 )
 SELECT DISTINCT fe.project_id, fe.to_id AS person_id,
        CASE WHEN s.n = 1 THEN fe.to_id ELSE fe.from_id END AS distinct_id,
@@ -106,7 +109,8 @@ export const resolveIdentityTool = defineTool({
     "Finds every distinct_id that belongs to the same person as the given ID, through identity_edges: the " +
     "account ID (role account) and the anonymous IDs first linked to it (role anonymous, with linked_at). " +
     "Works whether you pass the account ID or one of the anonymous IDs. Use it before looking at one person's " +
-    "events: data.timeline_sql is a ready run_sql query over the last 7 days for all linked IDs. An ID with no " +
+    "events: data.timeline_sql is a ready run_sql query over the last 7 days for all linked IDs. When multiple " +
+    "projects match, data.projects groups the IDs and timeline_sql is omitted; pass project_id to scope it. An ID with no " +
     "links comes back alone.",
   input: resolveIdentityInput,
   cacheTtlSeconds: 300,
@@ -135,7 +139,7 @@ export const resolveIdentityTool = defineTool({
     }
     if (projects.length > 1) {
       notes.push(
-        `The ID is linked in ${projects.length} projects; pass project_id to resolve within one project.`,
+        `The ID is linked in ${projects.length} projects; pass project_id to generate a single-project timeline_sql.`,
       );
     }
 
@@ -160,9 +164,21 @@ export const resolveIdentityTool = defineTool({
       moreRows: more,
       data: {
         input_id: input.id,
-        person_ids: personIds,
-        distinct_ids: distinctIds,
-        ...(safe ? { timeline_sql: timelineSql(ctx, timelineIds, project) } : {}),
+        ...(projects.length > 1
+          ? {
+              projects: projects.map((projectId) => {
+                const linked = rows.filter((r) => r[projectAt] === projectId);
+                return {
+                  project_id: projectId,
+                  person_ids: [...new Set(linked.map((r) => String(r[personAt])))],
+                  distinct_ids: [...new Set(linked.map((r) => String(r[idAt])))],
+                };
+              }),
+            }
+          : { person_ids: personIds, distinct_ids: distinctIds }),
+        ...(safe && projects.length <= 1
+          ? { timeline_sql: timelineSql(ctx, timelineIds, project) }
+          : {}),
       },
       warnings: result.warnings,
       notes,

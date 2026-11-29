@@ -50,6 +50,8 @@ export function executedQuery(result: GuardedQueryResult): ExecutedQuery {
     elapsed_ms: result.elapsedMs,
     bytes_scanned: result.metrics.bytesScanned,
     files_scanned: result.metrics.filesScanned,
+    r2_requests_count: result.metrics.storageRequests,
+    cache_hits: result.metrics.cacheHits,
     estimated_bytes: result.estimatedBytes,
   };
 }
