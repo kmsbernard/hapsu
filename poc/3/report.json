@@ -1,8 +1,71 @@
 {
   "poc": 3,
-  "generated_at": "2026-11-29T14:23:53+00:00",
+  "generated_at": "2026-11-29T14:37:31+00:00",
   "verdict": "PENDING",
   "verdict_meaning": "당일 본 실행(setup·run)의 남은 단계를 실행하면 G1 판정 가능",
+  "execution_notes": [
+    {
+      "at": "2026-11-29T14:36:24+00:00",
+      "source_commit": "c9f269a",
+      "kind": "harness_only_recovery",
+      "prior_failure": {
+        "status": "STOPPED",
+        "phase": "setup/fault_injection",
+        "source_commit": "c9f269a79691cda0f4769ae0c5e66db48dff546d",
+        "error_code": "commit_unknown",
+        "error_response": {
+          "job": "gdpr",
+          "action": "plan",
+          "ok": false,
+          "error": "CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined",
+          "error_code": "commit_unknown",
+          "started_at": "2026-11-29T13:25:45.271+00:00",
+          "finished_at": "2026-11-29T13:25:52.734+00:00"
+        },
+        "stopped_at_utc": "2026-11-29T13:26:22+00:00",
+        "instance_preserved": true,
+        "bulk_history_load_started": false,
+        "main_run_started": false,
+        "automatic_continuation_stopped": true,
+        "product_code_modified": false,
+        "harness_code_modified": false,
+        "finding": "unknown abort returned exit 0 with status quarantined; the harness proceeded to lost plan, which refused an unresolved events commit. Product reconciliation retains quarantine until it can prove the commit landed or was rejected by a descendant head.",
+        "evidence_limit": "Fault-injection rounds live in a local return value until all rounds finish. The exception prevented saving setup.inject; final orphan and marker counts are unavailable, not zero.",
+        "compaction_backstop_attempted": true,
+        "compaction_backstop_succeeded": false,
+        "backstop_status": "commit_unknown",
+        "source_locations": [
+          "poc/3/harness/phases.py:409",
+          "apps/cleanup/container/src/hapsu_cleanup/gdpr.py:548",
+          "apps/cleanup/container/src/hapsu_cleanup/gdpr_iceberg.py:286"
+        ],
+        "sanitized_log_evidence": [
+          "[13:23:34]   gdpr commit [poc3-inject-d869381c-reject]: exit 1 in 143.27s  GdprError: commit of events failed, 3 replacement files removed: CommitRetriesExhausted: commit still conflicting after 2 attempts: CommitFailedException: Commi",
+          "[13:23:59]   gdpr abort [poc3-inject-d869381c-reject]: exit 0 in 17.89s aborted ",
+          "[13:25:25]   gdpr commit [poc3-inject-d869381c-unknown]: exit 1 in 16.0s  CommitStateUnknownException: ServiceFailure: poc3 fault injection (unknown)",
+          "[13:25:42]   gdpr abort [poc3-inject-d869381c-unknown]: exit 0 in 8.04s quarantined ",
+          "[13:25:52]   gdpr plan [poc3-inject-d869381c-lost]: exit 1 in 7.97s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined",
+          "[13:25:52] live traffic stopped: 45/45 batches accepted",
+          "[13:26:01]   gdpr restore-compaction [poc3-backstop-53963876]: exit 1 in 8.15s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined",
+          "[13:26:10]   gdpr restore-compaction [poc3-backstop-1fc0cf7d]: exit 1 in 7.63s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined"
+        ]
+      },
+      "summary": "unknown abort의 quarantined 상태를 기다리지 않아 중단. 기존 이벤트 17행·엣지 1행을 원래 시드와 대조(랜덤 event_id 제외, UTC 표기 정규화)해 일치 확인. 후속 Pipelines 스냅샷의 계보로 거절 증명 가능함을 확인하고 제품 abort로 정상 정리. 시드·큐를 추가하지 않고 동일 인스턴스에서 3라운드 전체 재검증. 제품 코드는 변경하지 않음.",
+      "harness_changes": [
+        "abort 격리 정상 재조정 대기",
+        "라운드 시작·응답·실제 프록시 주입 증거 보존",
+        "중단된 라운드 자동 재실행 차단",
+        "기존 시드 중복 적재 방지",
+        "실제 주입 여부 판정",
+        "finalize 이후 재조회 재개"
+      ],
+      "recovery_abort": {
+        "exit": 0,
+        "status": "aborted",
+        "seconds": 23.16
+      }
+    }
+  ],
   "g1_verdict": "PENDING",
   "g1_ready": false,
   "g1_meaning": "당일 본 실행 미완료 — setup/run 완료 후 G1 판정",
@@ -239,47 +302,5 @@
     "traffic": null
   },
   "followup_b": null,
-  "teardown": null,
-  "execution_interruption": {
-    "status": "STOPPED",
-    "phase": "setup/fault_injection",
-    "source_commit": "c9f269a79691cda0f4769ae0c5e66db48dff546d",
-    "error_code": "commit_unknown",
-    "error_response": {
-      "job": "gdpr",
-      "action": "plan",
-      "ok": false,
-      "error": "CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined",
-      "error_code": "commit_unknown",
-      "started_at": "2026-11-29T13:25:45.271+00:00",
-      "finished_at": "2026-11-29T13:25:52.734+00:00"
-    },
-    "stopped_at_utc": "2026-11-29T13:26:22+00:00",
-    "instance_preserved": true,
-    "bulk_history_load_started": false,
-    "main_run_started": false,
-    "automatic_continuation_stopped": true,
-    "product_code_modified": false,
-    "harness_code_modified": false,
-    "finding": "unknown abort returned exit 0 with status quarantined; the harness proceeded to lost plan, which refused an unresolved events commit. Product reconciliation retains quarantine until it can prove the commit landed or was rejected by a descendant head.",
-    "evidence_limit": "Fault-injection rounds live in a local return value until all rounds finish. The exception prevented saving setup.inject; final orphan and marker counts are unavailable, not zero.",
-    "compaction_backstop_attempted": true,
-    "compaction_backstop_succeeded": false,
-    "backstop_status": "commit_unknown",
-    "source_locations": [
-      "poc/3/harness/phases.py:409",
-      "apps/cleanup/container/src/hapsu_cleanup/gdpr.py:548",
-      "apps/cleanup/container/src/hapsu_cleanup/gdpr_iceberg.py:286"
-    ],
-    "sanitized_log_evidence": [
-      "[13:23:34]   gdpr commit [poc3-inject-d869381c-reject]: exit 1 in 143.27s  GdprError: commit of events failed, 3 replacement files removed: CommitRetriesExhausted: commit still conflicting after 2 attempts: CommitFailedException: Commi",
-      "[13:23:59]   gdpr abort [poc3-inject-d869381c-reject]: exit 0 in 17.89s aborted ",
-      "[13:25:25]   gdpr commit [poc3-inject-d869381c-unknown]: exit 1 in 16.0s  CommitStateUnknownException: ServiceFailure: poc3 fault injection (unknown)",
-      "[13:25:42]   gdpr abort [poc3-inject-d869381c-unknown]: exit 0 in 8.04s quarantined ",
-      "[13:25:52]   gdpr plan [poc3-inject-d869381c-lost]: exit 1 in 7.97s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined",
-      "[13:25:52] live traffic stopped: 45/45 batches accepted",
-      "[13:26:01]   gdpr restore-compaction [poc3-backstop-53963876]: exit 1 in 8.15s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined",
-      "[13:26:10]   gdpr restore-compaction [poc3-backstop-1fc0cf7d]: exit 1 in 7.63s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined"
-    ]
-  }
+  "teardown": null
 }

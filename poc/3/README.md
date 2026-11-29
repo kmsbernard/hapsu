@@ -185,6 +185,16 @@ cheap):
 | unknown | 502, not forwarded | CommitStateUnknownException | not landed; the job keeps the files (state unknown); `abort` leaves 0 |
 | lost | forwarded, lands, then 502 | CommitStateUnknownException | landed; **no referenced file deleted** by the job or by `abort`; the batch then finishes |
 
+An `abort` response with exit 0 and `status=quarantined` is not completed cleanup.
+The harness keeps live Pipelines traffic running and retries the normal job `abort`
+for up to 10 minutes, allowing a descendant snapshot to prove that an unknown commit
+was rejected. It never overrides quarantine or directly enables compaction. Abort
+responses and completed rounds are checkpointed in `setup.inject_progress`; unresolved
+quarantine stops the phase with the instance preserved. A legacy run with existing seed
+rows but no seed checkpoint must have those rows verified before resuming, to avoid
+duplicating the injection cohort. An interrupted round is preserved for inspection and
+is not replayed automatically, because its commit may already have landed.
+
 Then the batch is finished without the proxy (`commit` reports noop for events), and the
 harness checks: I's rows gone, K's rows intact, no object under `data/hapsu-gdpr-<batch>/`
 that no snapshot references, compaction back on.

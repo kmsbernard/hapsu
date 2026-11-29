@@ -23,7 +23,7 @@ import tempfile
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pyarrow as pa
 
@@ -370,6 +370,94 @@ def main() -> int:
 
     tmp = Path(tempfile.mkdtemp(prefix="poc3-selftest-"))
     try:
+        interrupted = _synthetic_state(tmp, "interrupted-injection", {
+            "instance": "hapsu-p4-selfts", "phases": {"setup": {"inject_progress": {
+                "rounds": [], "round_in_progress": {"mode": "lost"}}}}})
+        with patch.object(phases.data, "inject_rows") as seed:
+            try:
+                phases.fault_injection(interrupted, None, None)
+                check("injection: interrupted round cannot replay a possibly landed commit", False)
+            except HarnessError:
+                check("injection: interrupted round cannot replay a possibly landed commit", not seed.called)
+
+        evidence: list[dict[str, Any]] = []
+        with patch.object(phases.time, "sleep") as sleep, patch.object(phases.time, "monotonic", side_effect=[0, 1, 12]):
+            runner = Mock(side_effect=[(0, {"ok": True, "status": "quarantined", "error_code": "commit_unknown"}, 1),
+                                       (0, {"ok": True, "status": "aborted", "orphans_removed": {"events": 3}}, 1)])
+            rc, result, _ = phases.run_local_abort(runner, "batch", "owner", on_attempt=evidence.append)
+            check("abort: quarantine waits for job reconciliation", rc == 0 and result["status"] == "aborted"
+                  and result["reconcile_attempts"] == 2 and sleep.call_count == 1 and len(evidence) == 2)
+            check("abort: retries only same batch and owner", all(call.args == ("abort", "--batch", "batch")
+                  and call.kwargs == {"owner": "owner"} for call in runner.call_args_list))
+        with patch.object(phases.time, "sleep") as sleep, patch.object(phases.time, "monotonic", side_effect=[0, 601]):
+            runner = Mock(return_value=(0, {"ok": True, "status": "quarantined"}, 1))
+            try:
+                phases.run_local_abort(runner, "batch", "owner")
+                check("abort: timeout keeps quarantine", False)
+            except HarnessError as exc:
+                check("abort: timeout keeps quarantine", "commit_unknown" in str(exc) and sleep.call_count == 0)
+        for rc, result in ((1, {"ok": False, "error_code": "lease_busy"}),
+                           (0, {"ok": True, "status": "not_owner"})):
+            runner = Mock(return_value=(rc, result, 1))
+            try:
+                phases.run_local_abort(runner, "batch", "owner")
+                check(f"abort: refuses {result}", False)
+            except HarnessError:
+                check(f"abort: refuses {result}", runner.call_count == 1)
+
+        # A finalized checkpoint resumes verification without re-seeding, re-queuing,
+        # re-injecting or calling plan on an already closed batch.
+        complete_rounds = [{"mode": mode, "batch": "b1"} for mode in ("reject", "unknown", "lost")]
+        progress = {"seeded": {"truth": {"inject_keep": 0}}, "queue": {"exit": 0}, "rounds": complete_rounds,
+                    "finish": {"finalize_exit": 0, "finalize_status": "finalized", "batch": "b1"},
+                    "proxy_intercepted": [{"mode": "reject", "forwarded": False}]}
+        st = _synthetic_state(tmp, "finish-resume", {"instance": "hapsu-p4-selfts", "setup_day": "2026-11-29",
+            "phases": {"setup": {"inject_progress": progress}}})
+        cat = MagicMock()
+        cat.load_table.return_value.scan.return_value.to_arrow.return_value.to_pylist.return_value = []
+        proxy = MagicMock()
+        proxy.intercepted = []
+        with patch.object(phases, "FaultProxy") as make_proxy, patch.object(phases, "job") as job, \
+             patch.object(phases, "catalog_uri", return_value="https://catalog.invalid/test"), \
+             patch.object(phases.checks, "hapsu") as queue, patch.object(phases.cloud, "table_prefix", return_value="t/"), \
+             patch.object(phases.cloud, "referenced_by_any_snapshot", return_value=[]), \
+             patch.object(phases.cloud, "list_objects", return_value={}), \
+             patch.object(phases.cloud, "compaction", return_value={"state": "enabled"}):
+            make_proxy.return_value.start.return_value = proxy
+            result = phases.fault_injection(st, cat, MagicMock())
+            check("injection: finalized resume only rechecks; no seed, queue, plan or replay",
+                  not job.called and not queue.called and not cat.load_table.return_value.append.called
+                  and result["proxy_intercepted"] == [{"mode": "reject", "forwarded": False}])
+        st = _synthetic_state(tmp, "legacy-seed", {"instance": "hapsu-p4-selfts", "setup_day": "2026-11-29", "phases": {}})
+        cat = MagicMock()
+        cat.load_table.return_value.scan.return_value.to_arrow.return_value.num_rows = 17
+        with patch.object(phases.checks, "hapsu") as queue:
+            try:
+                phases.fault_injection(st, cat, MagicMock())
+                check("injection: legacy seed requires verification before writes", False)
+            except HarnessError:
+                check("injection: legacy seed requires verification before writes", not queue.called
+                      and not cat.load_table.return_value.append.called)
+
+        zero_files = {"events": 0, "identity_edges": 0}
+        rounds = [{"mode": mode, "commit_exit": 1, "commit_landed": mode == "lost",
+                   "objects_after_failure": zero_files, "objects_after_abort": zero_files,
+                   "referenced_replacements_missing": 0, "referenced_replacements": 3}
+                  for mode in ("reject", "unknown", "lost")]
+        interceptions = [{"mode": mode, "table": "events", "forwarded": mode == "lost", "upstream_status": 200}
+                         for mode in ("reject", "unknown", "lost")]
+        inj = {"rounds": rounds, "proxy_intercepted": interceptions, "finish": {"finalize_status": "finalized"},
+               "final_orphans": 0, "final_marker_objects": 0, "rows_after": {"inject_target": 0, "inject_keep": 9},
+               "seeded": {"truth": {"inject_keep": 9}}, "compaction_final": {"events": "enabled", "identity_edges": "enabled"}}
+        ctx = Mock(setup={"inject": inj})
+        check("injection verdict: real proxy failures pass", report.c_inject(ctx)["verdict"] == "PASS")
+        for mode in ("reject", "unknown", "lost"):
+            inj["proxy_intercepted"] = [x for x in interceptions if x["mode"] != mode]
+            check(f"injection verdict: absent {mode} interception fails", report.c_inject(ctx)["verdict"] == "FAIL")
+        inj["proxy_intercepted"] = interceptions
+        rounds[-1]["commit_exit"] = 0
+        check("injection verdict: lost noop cannot pass", report.c_inject(ctx)["verdict"] == "FAIL")
+
         for remote_status in ("running", "waiting", "paused", "queued", "unknown"):
             st = _synthetic_state(tmp, f"backstop-{remote_status}", {
                 "instance": "hapsu-p4-selfts", "workflows": {"gdpr": "test-gdpr"},

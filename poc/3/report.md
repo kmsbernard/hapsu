@@ -1,30 +1,13 @@
 # Hapsu PoC 3 리포트 — 주간 TTL/GDPR 정리 잡
 
-> **실행 중단 — setup 장애 주입, `commit_unknown` (2026-11-29 13:26 UTC).** 인스턴스 `hapsu-p4-ej3p8o`를 보존했고 자동 후속 실행은 중단했다. 대량 적재·당일 본 실행·A/B는 미실시. 아래 `PENDING`은 하네스의 미완료 표시이며, PoC 최종 코드나 G1 판정이 아니다.
-
-## 중단 원인과 보존 증거
-
-- 1차 `reject`: events 커밋이 의도한 실패로 종료(143.27초), 대체 파일 3개 제거 메시지, abort 종료 코드 0(`aborted`, 17.89초).
-- 2차 `unknown`: 의도한 `CommitStateUnknownException` 발생(16.0초). abort는 종료 코드 0이지만 상태가 `quarantined`(8.04초)였다.
-- 3차 `lost`: plan이 `commit_unknown`으로 거부돼 주입을 시작하지 못했다. 오류: `events commit unresolved; replacement files and compaction quarantined`.
-- 제품 코드는 커밋의 반영 또는 후속 head에 의한 거절을 입증하기 전까지 파일·컴팩션 격리를 유지한다. 하네스는 `abort`의 종료 코드와 `ok`만 보고 `quarantined` 상태에서도 다음 라운드로 진행한다. 이 상태 처리의 불일치는 코드에서 확인했다. 플랫폼 동시 커밋 실패나 데이터 손상으로 판정하지 않는다.
-- 컴팩션 복구 backstop 두 차례도 같은 오류로 거부됐다. `compaction_backstop_used=false`는 복구 성공을 의미하지 않는다. 격리를 강제로 해제하지 않았다.
-- 트래픽은 수용 45/45 배치 후 정지했다. 제품·하네스 코드 수정, 재실행, teardown은 하지 않았다.
-- 장애 주입 중간 결과는 함수 반환 전 로컬 변수에만 있어 예외 시 `setup.inject`에 보존되지 않는다. 따라서 3라운드 최종 고아 파일·디렉터리 표시 객체 수와 정확성 결과는 **미측정**이다.
-- 365일 커밋 시간/내부 재시도·충돌/카탈로그 시간, 워크플로 총 시간·스텝 수, 밀집/일반 파티션 시간·메모리, 컨테이너 재사용·유실, 삭제·공용 기기 정확성은 본 실행 전 중단으로 모두 **미측정**이다.
-- 다음 조치는 격리 상태를 존중하도록 장애 주입 하네스의 후속 스냅샷 확인·재조정 절차를 검토하는 것이다. 현재 자동 재시작은 비활성 상태다.
-
-원문 오류 응답과 해당 시점의 정제된 로그는 `report.json.execution_interruption`에 보존했다.
-
----
-
 - **판정**: **`PENDING`** — 당일 본 실행(setup·run)의 남은 단계를 실행하면 G1 판정 가능
 - **G1 게이트 판정**: **`PENDING`** — 당일 본 실행 미완료 — setup/run 완료 후 G1 판정
+- **실행 이력**: {"at": "2026-11-29T14:36:24+00:00", "source_commit": "c9f269a", "kind": "harness_only_recovery", "prior_failure": {"status": "STOPPED", "phase": "setup/fault_injection", "source_commit": "c9f269a79691cda0f4769ae0c5e66db48dff546d", "error_code": "commit_unknown", "error_response": {"job": "gdpr", "action": "plan", "ok": false, "error": "CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined", "error_code": "commit_unknown", "started_at": "2026-11-29T13:25:45.271+00:00", "finished_at": "2026-11-29T13:25:52.734+00:00"}, "stopped_at_utc": "2026-11-29T13:26:22+00:00", "instance_preserved": true, "bulk_history_load_started": false, "main_run_started": false, "automatic_continuation_stopped": true, "product_code_modified": false, "harness_code_modified": false, "finding": "unknown abort returned exit 0 with status quarantined; the harness proceeded to lost plan, which refused an unresolved events commit. Product reconciliation retains quarantine until it can prove the commit landed or was rejected by a descendant head.", "evidence_limit": "Fault-injection rounds live in a local return value until all rounds finish. The exception prevented saving setup.inject; final orphan and marker counts are unavailable, not zero.", "compaction_backstop_attempted": true, "compaction_backstop_succeeded": false, "backstop_status": "commit_unknown", "source_locations": ["poc/3/harness/phases.py:409", "apps/cleanup/container/src/hapsu_cleanup/gdpr.py:548", "apps/cleanup/container/src/hapsu_cleanup/gdpr_iceberg.py:286"], "sanitized_log_evidence": ["[13:23:34]   gdpr commit [poc3-inject-d869381c-reject]: exit 1 in 143.27s  GdprError: commit of events failed, 3 replacement files removed: CommitRetriesExhausted: commit still conflicting after 2 attempts: CommitFailedException: Commi", "[13:23:59]   gdpr abort [poc3-inject-d869381c-reject]: exit 0 in 17.89s aborted ", "[13:25:25]   gdpr commit [poc3-inject-d869381c-unknown]: exit 1 in 16.0s  CommitStateUnknownException: ServiceFailure: poc3 fault injection (unknown)", "[13:25:42]   gdpr abort [poc3-inject-d869381c-unknown]: exit 0 in 8.04s quarantined ", "[13:25:52]   gdpr plan [poc3-inject-d869381c-lost]: exit 1 in 7.97s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined", "[13:25:52] live traffic stopped: 45/45 batches accepted", "[13:26:01]   gdpr restore-compaction [poc3-backstop-53963876]: exit 1 in 8.15s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined", "[13:26:10]   gdpr restore-compaction [poc3-backstop-1fc0cf7d]: exit 1 in 7.63s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined"]}, "summary": "unknown abort의 quarantined 상태를 기다리지 않아 중단. 기존 이벤트 17행·엣지 1행을 원래 시드와 대조(랜덤 event_id 제외, UTC 표기 정규화)해 일치 확인. 후속 Pipelines 스냅샷의 계보로 거절 증명 가능함을 확인하고 제품 abort로 정상 정리. 시드·큐를 추가하지 않고 동일 인스턴스에서 3라운드 전체 재검증. 제품 코드는 변경하지 않음.", "harness_change…
 - **컴팩션 하네스 복구 개입**: False (단계별: {"setup": {"compaction_backstop_used": false, "status": "commit_unknown"}})
 - **후속 확인 상태**: 후속 A(스냅샷 만료·재조회) 대기 / 후속 B(Pipelines 파일 재작성) 대기
 - **판정 규칙**: 당일 기준 8항목(1~7, 10)이 모두 통과이면 후속 A·B 대기 중에도 **`PASS_PENDING_FOLLOWUP`**으로 G1 판정 가능. 후속 A·B 중 하나라도 실패하면 전체 판정이 **`NO_GO_POC3`**로 전환됨.
 - 항목: 전체 PASS 0 / WARN 0 / FAIL 0 / 대기 11 / 판정 불가 0 (당일: PASS 0·WARN 0·FAIL 0·대기 8 / 후속: PASS 0·WARN 0·FAIL 0·대기 3)
-- 프로파일: `scaled` (100M events/month file layout; 12 days at full 100M/month byte density, the rest at ~5%), 설정일 S = 2026-11-29, 생성 2026-11-29T14:23:53+00:00
+- 프로파일: `scaled` (100M events/month file layout; 12 days at full 100M/month byte density, the rest at ~5%), 설정일 S = 2026-11-29, 생성 2026-11-29T14:37:31+00:00
 
 | # | 구분 | 통과 기준 | 판정 | 실측 요약 | 기준 |
 |---|---|---|---|---|---|

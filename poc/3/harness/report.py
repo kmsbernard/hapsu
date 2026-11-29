@@ -341,13 +341,24 @@ def c_inject(c: Ctx) -> dict[str, Any]:
     r = {x["mode"]: x for x in inj["rounds"]}
     rej, unk, lost = r.get("reject", {}), r.get("unknown", {}), r.get("lost", {})
     zero = lambda d: bool(d) and all(v == 0 for v in d.values())
+    interceptions = inj.get("proxy_intercepted", [])
+
+    def intercepted(mode: str) -> bool:
+        return any(x.get("mode") == mode and x.get("table") == "events" and (
+            (x.get("forwarded") is False) if mode != "lost" else
+            (x.get("forwarded") is True and 200 <= (x.get("upstream_status") or 0) < 300)
+        ) for x in interceptions)
+
     checks_ = {
+        "reject_proxy_intercepted": intercepted("reject"),
+        "unknown_proxy_intercepted": intercepted("unknown"),
+        "lost_proxy_forwarded_success": intercepted("lost"),
         "reject_failed_not_landed": rej.get("commit_exit") != 0 and rej.get("commit_landed") is False,
         "reject_events_files_removed_by_commit": (rej.get("objects_after_failure") or {}).get("events") == 0,
         "reject_all_files_gone_after_abort": zero(rej.get("objects_after_abort")),
         "unknown_failed_not_landed": unk.get("commit_exit") != 0 and unk.get("commit_landed") is False,
         "unknown_all_files_gone_after_abort": zero(unk.get("objects_after_abort")),
-        "lost_response_landed": lost.get("commit_landed") is True,
+        "lost_response_landed": lost.get("commit_exit") not in (None, 0) and lost.get("commit_landed") is True,
         "lost_response_no_referenced_file_deleted": lost.get("referenced_replacements_missing") == 0
         and lost.get("referenced_replacements", 0) > 0,
         "batch_finished_after_failures": (inj.get("finish") or {}).get("finalize_status") in ("finalized", "noop"),
@@ -358,7 +369,10 @@ def c_inject(c: Ctx) -> dict[str, Any]:
     }  # fmt: skip
     measured = {"checks": checks_, "rounds": [{k: x.get(k) for k in ("mode", "replacement_objects_written", "commit_exit",
                 "commit_landed", "objects_after_failure", "objects_after_abort", "referenced_replacements",
-                "referenced_replacements_missing", "marker_objects_after_abort")} for x in inj["rounds"]],
+                "referenced_replacements_missing", "marker_objects_after_abort", "abort_reconcile_attempts",
+                "abort_reconcile_seconds", "proxy_intercepted")} for x in inj["rounds"]],
+                "proxy_intercepted": interceptions,
+                "abort_attempts": inj.get("abort_attempts", {}),
                 "final_orphans": inj.get("final_orphans"), "final_marker_objects": inj.get("final_marker_objects")}  # fmt: skip
     markers = inj.get("final_marker_objects") or 0
     note = "실제 카탈로그 앞 로컬 TLS 프록시가 job 커밋 요청만 실패시킴(제품 코드 무변경)."
@@ -797,6 +811,7 @@ def build(st: State, out_dir: Path) -> dict[str, Any]:
     followup_entries = [e for e in entries if e["id"] in FOLLOWUP_IDS]
     doc = {
         "poc": 3, "generated_at": iso(), "verdict": code, "verdict_meaning": meaning,
+        "execution_notes": st.data.get("execution_notes", []),
         "g1_verdict": g1_code, "g1_ready": g1_ready, "g1_meaning": g1_meaning,
         "followup_status": {
             "a_expiry_and_recheck": _group_status(entries, FOLLOWUP_A_IDS),
@@ -863,6 +878,8 @@ def render_md(doc: dict[str, Any]) -> str:
     L.append("")
     L.append(f"- **판정**: **`{doc['verdict']}`** — {doc['verdict_meaning']}")
     L.append(f"- **G1 게이트 판정**: **`{doc['g1_verdict']}`** — {doc['g1_meaning']}")
+    for note in doc.get("execution_notes", []):
+        L.append(f"- **실행 이력**: {_short(note, 3000)}")
     L.append(f"- **컴팩션 하네스 복구 개입**: {bool(doc.get('compaction_backstop_used'))} "
              f"(단계별: {_short(doc.get('compaction_backstops', {}), 1000)})")
     fs = doc["followup_status"]
