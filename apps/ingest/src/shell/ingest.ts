@@ -13,7 +13,7 @@ import { readBody } from "./body.ts";
 import { ConfigError, shellLimits } from "./config.ts";
 import { geoFromCf } from "./geo.ts";
 import { keyResolverFromSecret } from "./keys.ts";
-import { bodyKilobytes, checkLimit, ipLimiterKey } from "./rate-limit.ts";
+import { bodyKilobytes, checkLimit, ipLimiterKey, type LimitOutcome } from "./rate-limit.ts";
 import {
   ERROR_STATUS,
   type ErrorCode,
@@ -48,8 +48,10 @@ export interface RequestLogRecord {
   rejected: Record<string, number>;
   /** Events the adapter dropped on purpose, by reason. */
   discarded: Record<string, number>;
-  /** Rate limiters that threw and were bypassed. */
+  /** Rate limiters that threw and were bypassed. The line is then logged at error level. */
   rate_limit_failed_open?: ("ip" | "key" | "bytes")[];
+  /** Name of what each bypassed limiter threw, in the same order. */
+  rate_limit_errors?: string[];
   /** Why the request failed, in words that never contain request content. */
   detail?: string;
   duration_ms: number;
@@ -88,8 +90,9 @@ function countByReason(rejected: NormalizeResult["rejected"]): Record<string, nu
 }
 
 function writeLog(record: RequestLogRecord): void {
-  // Workers Logs indexes the fields of a logged object.
-  if (record.status >= 500) console.error(record);
+  // Workers Logs indexes the fields of a logged object. A limiter that failed open is an
+  // error whatever the answer was: the request succeeded, so the status would hide it.
+  if (record.status >= 500 || record.rate_limit_failed_open) console.error(record);
   else if (record.status >= 400) console.warn(record);
   else console.log(record);
 }
@@ -144,8 +147,10 @@ export async function handleIngest(
       json({ status: ERROR_STATUS[code], body: errorBody(code), ...(headers && { headers }) }),
     );
   };
-  const failedOpen = (which: "ip" | "key" | "bytes") => {
+  const failedOpen = (which: "ip" | "key" | "bytes", outcome: LimitOutcome) => {
+    if (!outcome.failedOpen) return;
     log.rate_limit_failed_open = [...(log.rate_limit_failed_open ?? []), which];
+    log.rate_limit_errors = [...(log.rate_limit_errors ?? []), outcome.error ?? "unknown"];
   };
 
   try {
@@ -170,7 +175,7 @@ export async function handleIngest(
 
     // 3. Per-IP limit.
     const ip = await checkLimit(env.IP_RATE_LIMITER, ipLimiterKey(request.headers));
-    if (ip.failedOpen) failedOpen("ip");
+    failedOpen("ip", ip);
     if (!ip.allowed) {
       return fail("rate_limited", "ip", { "retry-after": String(RATE_LIMIT_RETRY_AFTER_SECONDS) });
     }
@@ -193,12 +198,12 @@ export async function handleIngest(
     log.project_id = resolved.projectId;
     const limiterKey = `key:${resolved.limiterKey}`;
     const key = await checkLimit(env.KEY_RATE_LIMITER, limiterKey);
-    if (key.failedOpen) failedOpen("key");
+    failedOpen("key", key);
     if (!key.allowed) {
       return fail("rate_limited", "key", { "retry-after": String(RATE_LIMIT_RETRY_AFTER_SECONDS) });
     }
     const bytes = await checkLimit(env.KEY_BYTES_LIMITER, limiterKey, bodyKilobytes(read.body));
-    if (bytes.failedOpen) failedOpen("bytes");
+    failedOpen("bytes", bytes);
     if (!bytes.allowed) {
       return fail("byte_limited", "bytes", {
         "retry-after": String(RATE_LIMIT_RETRY_AFTER_SECONDS),

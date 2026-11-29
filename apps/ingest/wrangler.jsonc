@@ -15,7 +15,9 @@
   // approximate; `period` is 10 or 60. `namespace_id` is any positive integer unique in the
   // account: each environment has its own so their counts never mix.
   // KEY_BYTES_LIMITER counts decompressed KB (delta): 50,000 KB / 10 s = 5 MB/s per key per
-  // location, at most 432 GB/day ($25.92/day at $0.06/GB; ~$28.51 with per-window overshoot).
+  // location if it held exactly. Measured, it lets 2x through indefinitely and 10-14x under a
+  // flood, so it is not a spend cap (rate-limit.ts). Check a deploy with
+  // scripts/rate-limit-check.ts.
   "ratelimits": [
     {
       "name": "KEY_RATE_LIMITER",

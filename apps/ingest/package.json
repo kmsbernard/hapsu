@@ -8,7 +8,8 @@
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "contract": "node --experimental-strip-types contract/run.ts"
+    "contract": "node --experimental-strip-types contract/run.ts",
+    "rate-limit-check": "node --experimental-strip-types scripts/rate-limit-check.ts"
   },
   "dependencies": {
     "@hapsu/core": "workspace:*",

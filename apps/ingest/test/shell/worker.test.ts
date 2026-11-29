@@ -398,17 +398,38 @@ describe("rate limits", () => {
     ["bytes", "KEY_BYTES_LIMITER"],
     ["ip", "IP_RATE_LIMITER"],
   ] as const)(
-    "a %s limiter that throws lets the request through and is logged",
+    "a %s limiter that throws lets the request through and is logged at error level",
     async (which, binding) => {
       const streams = fakeStreams();
       const logs = captureLogs();
-      vi.spyOn(env[binding], "limit").mockRejectedValue(new Error("limiter down"));
+      const error = vi.spyOn(console, "error");
+      vi.spyOn(env[binding], "limit").mockRejectedValue(new TypeError("limiter down for key:x"));
       const res = await post("/batch/", json(posthogBatch(1)));
       expect(res.status).toBe(200);
       expect(streams.eventRows).toHaveLength(1);
-      expect(logs.requestLines()[0]).toMatchObject({ rate_limit_failed_open: [which] });
+      const line = logs.requestLines()[0];
+      expect(line).toMatchObject({
+        status: 200,
+        rate_limit_failed_open: [which],
+        rate_limit_errors: ["TypeError"],
+      });
+      // Logged through console.error although the answer was 200, and without the message.
+      expect(error.mock.calls.flat()).toContain(line);
+      expect(logs.text()).not.toContain("limiter down");
     },
   );
+
+  it("a healthy limiter leaves no failed-open fields and a 200 is not an error", async () => {
+    fakeStreams();
+    const logs = captureLogs();
+    const error = vi.spyOn(console, "error");
+    const res = await post("/batch/", json(posthogBatch(1)));
+    expect(res.status).toBe(200);
+    const line = logs.requestLines()[0];
+    expect(line?.rate_limit_failed_open).toBeUndefined();
+    expect(line?.rate_limit_errors).toBeUndefined();
+    expect(error).not.toHaveBeenCalled();
+  });
 });
 
 describe("byte limit per key", () => {

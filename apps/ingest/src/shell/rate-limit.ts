@@ -12,7 +12,8 @@
  * - `KEY_RATE_LIMITER`, keyed by a hash of the resolved write key: 3,000 requests / 10 s.
  * - `KEY_BYTES_LIMITER`, same key, counting decompressed body kilobytes (1 KB = 1,000 bytes)
  *   through `limit({ key, delta })`: 50,000 KB / 10 s = 5 MB/s. Checked after the body is read
- *   and the key resolved, before `normalize` and `send()`. This is the wallet bound.
+ *   and the key resolved, before `normalize` and `send()`. Meant as the wallet bound; see below
+ *   for why it is not one.
  *
  * Traffic assumed for one key shared by a whole app: 100k daily users, about 10 active
  * minutes each, one flush per active user every 10 s (posthog-react-native `flushInterval`
@@ -22,23 +23,34 @@
  * a one-country app, ~210 requests/s and ~1 MB/s. The limits leave ~1.4x on requests and
  * ~5x on bytes over that peak.
  *
- * Worst case per key, per location:
+ * If every limiter held its configured number, the worst case per key, per location, would be:
  *
  * - Requests (the brief's formula): 300 req/s × 5,000,000 B × 86,400 = 129.6 TB/day. The
  *   request limit alone does not bound spend, which is why the byte limit exists.
  * - Bytes: 5 MB/s × 86,400 = 432 GB/day, $25.92/day at the Pipelines sink price of $0.06 per
- *   uncompressed GB. A call is allowed while the count is below the limit even if its delta
- *   passes it, so a window can overshoot by one request (≤ 5 MB / 10 s): at most 475 GB/day,
- *   $28.51/day.
+ *   uncompressed GB (≤ $28.51/day with the one-request overshoot a window allows).
+ *
+ * They do not hold it. Measured on a deployed instance from one client in one location
+ * (November 2026; `scripts/rate-limit-check.ts` repeats it): traffic at 2x a limit was never
+ * rejected over 90 s, with a 10 s or a 60 s period; at 8x the IP limit, 7.8x was let through
+ * per window (first 429 after 2,843 requests, 7.2 s); at 81x the byte limit, 10-14x was let
+ * through, ~61 MB/s, ~5.2 TB/day, ~$315/day, and the allowance grows with the offered rate.
+ * The platform documents counts as approximate, per location and eventually consistent, and
+ * points to Durable Objects for a strict limit. So these limiters shed floods and protect the
+ * Worker; they are not the denial-of-wallet bound the brief asks for (6.8 risk 2).
  *
  * The IP is only passed to the limiter as its key; it is not logged or stored. If a limiter
- * call throws, the request is let through and the log line says which limiter failed open:
- * losing events to a limiter fault is worse than briefly not limiting.
+ * call throws, the request is let through: losing events to a limiter fault is worse than not
+ * limiting, which the platform already does loosely. The request log line names the limiter
+ * that failed open and the error's name, and is written at error level whatever the status,
+ * so a limiter that keeps failing shows up in every query or alert on errors.
  */
 export interface LimitOutcome {
   readonly allowed: boolean;
   /** The limiter threw and the request was let through. */
   readonly failedOpen: boolean;
+  /** Name of what the limiter threw (never its message, which could quote the key). */
+  readonly error?: string;
 }
 
 export async function checkLimit(
@@ -49,8 +61,12 @@ export async function checkLimit(
   try {
     const { success } = await limiter.limit(delta === undefined ? { key } : { key, delta });
     return { allowed: success, failedOpen: false };
-  } catch {
-    return { allowed: true, failedOpen: true };
+  } catch (error) {
+    return {
+      allowed: true,
+      failedOpen: true,
+      error: error instanceof Error ? error.name : typeof error,
+    };
   }
 }
 
