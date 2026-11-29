@@ -45,14 +45,14 @@ Other commands: `poc/3/poc3 selftest` (offline: verdict rules including `PASS_PE
 
 ## Calendar and duration
 
-Durations for `scaled` after the 2026-11-29 cleanup-job optimizations have **not been measured yet** (`미실측`). The table below separates measured baseline rehearsal numbers (`rehearsal` profile, 78 sparse days, ~150k rows, **before** the cleanup-job optimizations) from unmeasured `scaled` expectations.
+Durations for `scaled` (365-day scale) have **not been measured** yet. The table below separates measured post-fix rehearsal numbers (`rehearsal` profile, 78 sparse days, ~150k rows) from unmeasured `scaled` expectations.
 
-| Stage | When (UTC) | Command | Duration (rehearsal baseline vs `scaled`) | Why then |
+| Stage | When (UTC) | Command | Duration (rehearsal vs `scaled`) | Why then |
 |---|---|---|---|---|
-| Same-day setup | Day S, any time | `poc3 setup --profile scaled` | Rehearsal: `cf init` 92 s, 78-day load 123 s, fault injection ~2 min. `scaled`: **미실측** (rough ~1-2 h: ~15 GB generation + upload + baseline) | Creates instance, sends day-S cohort (`T` + Follow-up B user `F`) through `hapsu-ingest` (Pipelines), runs fault injection, loads `S-400..S-1` |
-| Same-day main run (G1) | Day S, right after `setup` | `poc3 run --early` | Rehearsal (pre-optimization): TTL 21.6 s wall (19.5 s exec), GDPR 151 steps 56 min (~17 s/unit + 660 s commit). `scaled` (post-optimization): **미실측** (keep laptop awake: `caffeinate -i`) | Evaluates all 8 same-day G1 criteria immediately (`TTL`, `snap_changed=True` concurrent commit, 363 closed days of `T` incl. `user_id IS NULL`, shared device, fault injection, GB/time/memory, compaction OFF/ON, Workflows+Containers). Days `S-2`, `S-1`, `S` stay open (48 h rule) and are deferred to Follow-up B |
-| Follow-up A (expiry + recheck) | `run` GDPR commit + 26 h, then every 12 h until PASS | `poc3 expire` | `scaled`: **미실측** (~2 min while PENDING; ~5-10 min when PASS and automatic post-expiry recheck runs) | Snapshot expiration keeps snapshots for 1 day and the last 5 (`run` tails 6 newer snapshots); schedule is undocumented. Once 0 old files remain in R2, `expire` immediately runs the SQL recheck (replaces the old 48 h / 72 h wait) |
-| Follow-up B (Pipelines rewrite) | `S+3` from 00:15 UTC | `poc3 followup-b` | `scaled`: **미실측** (GDPR Workflow scans closed partitions to rewrite day S; no rehearsal measurement because rehearsal finishes on day S) | Day S closes for GDPR at `S+3 00:00 UTC` (48 h after day S ends; +15 min buffer). Queues `F`, rewrites day-S Pipelines-written files through the deployed GDPR Workflow, checks Pipelines origin, target=0, kept rows exact |
+| Same-day setup | Day S, any time | `poc3 setup --profile scaled` | Rehearsal (earlier baseline): `cf init` 92 s, 78-day load 123 s, fault injection ~2 min. `scaled`: **not measured** (rough ~1-2 h: ~15 GB generation + upload + baseline) | Creates instance, sends day-S cohort (`T` + Follow-up B user `F`) through `hapsu-ingest` (Pipelines), runs fault injection, loads `S-400..S-1` |
+| Same-day main run (G1) | Day S, right after `setup` | `poc3 run --early` | Rehearsal (post-fix): GDPR Workflow 2,054 s (~15.1 s/partition wall, `identity_edges` commit step 15 s, `events` commit step 139 s, finalize 69 s; down from 3,385 s pre-fix). `scaled`: **not measured** (~3 h estimated by simple multiplication at ~15 s/step for ~730 steps; keep laptop awake: `caffeinate -i`) | Evaluates all 8 same-day G1 criteria immediately (`TTL`, `snap_changed=True` concurrent commit, 363 closed days of `T` incl. `user_id IS NULL`, shared device, fault injection, GB/time/memory, compaction OFF/ON, Workflows+Containers). Days `S-2`, `S-1`, `S` stay open (48 h rule) and are deferred to Follow-up B |
+| Follow-up A (expiry + recheck) | `run` GDPR commit + 26 h, then every 12 h until PASS | `poc3 expire` | `scaled`: **not measured** (~2 min while PENDING; ~5-10 min when PASS and automatic post-expiry recheck runs) | Snapshot expiration keeps snapshots for 1 day and the last 5 (`run` tails 6 newer snapshots); schedule is undocumented. Once 0 old files remain in R2, `expire` immediately runs the SQL recheck (replaces the old 48 h / 72 h wait) |
+| Follow-up B (Pipelines rewrite) | `S+3` from 00:15 UTC | `poc3 followup-b` | `scaled`: **not measured** (GDPR Workflow scans closed partitions to rewrite day S; no rehearsal measurement because rehearsal finishes on day S) | Day S closes for GDPR at `S+3 00:00 UTC` (48 h after day S ends; +15 min buffer). Queues `F`, rewrites day-S Pipelines-written files through the deployed GDPR Workflow, checks Pipelines origin, target=0, kept rows exact |
 | Teardown | After Follow-up A and B finish (~day S+3..S+4) | `poc3 report`, `poc3 teardown` | ~2-5 min (rehearsal teardown: < 1 min) | Tears down instance and verifies `provision.py list` has no leftovers |
 
 ### Instance retention period, Sunday weekly schedule, and cost
@@ -71,51 +71,28 @@ Durations for `scaled` after the 2026-11-29 cleanup-job optimizations have **not
 | Rewriting Pipelines-written files (day S) | Day S was closed on S+3, so `run` rewrote day S (Pipelines `parquet-rs` files) in the same batch as `S-362..S-1` (loader files) | `run --early` on day S defers `S-2`, `S-1`, `S` (`eligible_through = S-3`), so day-S `run --early` only rewrites PyIceberg-loader files (`S-365..S-3`, 363 days — same count as `S-362..S` and keeps all 12 dense days) | **Covered by Follow-up B (`poc3 followup-b` at >= S+3)**: deletes dedicated day-S user `F` (PostHog RN + Python `user_id IS NULL` + `$identify` edge, written through `hapsu-ingest` and Pipelines), verifying that day-S source files are Pipelines-origin (0 loader / 0 prior GDPR files; handles both raw Pipelines files and Basin-compacted day-S files), target rows & edges become 0, and non-target rows on day S are exact |
 | Post-commit recheck window | 72 h after commit (`recheck`) | At snapshot expiration confirmation (~26 h+ after commit, inside `poc3 expire`) | Verifies no resurrection/duplication right after old R2 files actually vanish. The only thing shortened is the extra ~46 h of post-expiry compaction observation between 26 h and 72 h |
 
-## Rehearsal (2026-11-29, profile `rehearsal`, instance `hapsu-p4-41dd73`, torn down)
+## Rehearsal (2026-11-29, profile `rehearsal`, instance `hapsu-p4-p9pzf8`, torn down)
 
-`poc/3/poc3 all --profile rehearsal`: 78 sparse days, ~150k rows, every phase at once (`run
---early`, so day S and S-2/S-1 were still open and correctly deferred). Report:
-[`rehearsal/report.md`](./rehearsal/report.md). Measured on the real service:
+`poc/3/poc3 all --profile rehearsal` (sixth attempt, run on the pre-restructuring `all` harness with the cleanup-job fixes `807ec97`, harness lease fix `79892b6`, and CLI retries `7fdc9fe`): 78 sparse days, ~150k rows, every phase at once (`run --early`, so day S and S-2/S-1 were still open and deferred), torn down with 0 leftover resources. Report: [`rehearsal/report.md`](./rehearsal/report.md) (replaced in `95e3bb3`; the earlier pre-fix baseline report is in git history at `81d5e12`). Verdicts: **PASS 8 / WARN 1 / PENDING 1 / FAIL 0** (WARN: recheck ran 0.2 h after commit with the wait skipped; PENDING: before 1-day snapshot expiration).
 
-- `cf init` 92 s. TTL Workflow: job 19.5 s in the container (17.4 s inside the job), 21.6 s with
-  the basic container's cold start; both tables `dropped`, 3 partitions each.
-- GDPR Workflow 56 min for 151 job steps, all in one container (148 of 150 later steps reused
-  it, no retries; cold start about 5 s). **Every rewrite step took ~17 s even for a 300 kB
-  partition**: plain per-unit overhead (process start, catalog load, state writes). At a year
-  of partitions (~730 steps over both tables) that is ~3.5 h before any data is moved.
-- Prepare window 2,496 s (events) with 37 Pipelines commits inside it; `commit events`:
-  `snap_changed=true`, `head_moved_during_commit=true`, 1 attempt, 292 files swapped,
-  `commit_ms` 68.6 s. identity_edges: 1,363 s, 19 Pipelines commits, `snap_changed=true`,
-  `commit_ms` 4.3 s.
-- 544 target rows (362 with `user_id IS NULL`, 8 of them from day S through the real PostHog
-  adapter) over 401 days: 0 left in rewritten partitions; the 29 in open partitions equal the
-  job's `deferred`; kept rows exact on 75 days; shared device intact (1 tombstone); compaction
-  disabled during the job and enabled after; peak memory 217 MB (small files).
-- Fault injection: all three rounds behaved (no Parquet orphan; lost response: referenced files
-  kept and the batch finished), but see findings.
-- Not rehearsable: snapshot expiration (needs a day: `expire` reported PENDING with 301 removed
-  files still in R2; the check itself is exercised on synthetic listings by `selftest`), the
-  "days later" recheck (ran 0.3 h after the commit: WARN), and scale (memory and throughput of
-  128 MB files).
+Measured on the real service (compared with the earlier pre-fix rehearsal from the same morning):
 
-Harness issues fixed during the rehearsal: Basin SQL needs `hapsu.events` (unqualified names
-resolve to `default`); the Workflows API returns step output as a string, truncated at about
-1 kB, and suffixes step names with a counter (`ttl-1`). The harness parses around both and reads
-the TTL report from the instance output.
+- **GDPR Workflow**: **2,054 s** total (down from 3,385 s), **148/148** steps reused the container (previously 148/150), peak memory **234 MB** (previously 217 MB).
+- **Per-partition rewrite step**: **15.1 s** wall clock (down from 16.6 s), of which **9.0 s** was inside the job (down from 12.9 s) and **5.7 s** was step overhead outside the job (up from 3.3 s; process startup, catalog connection, etc.). Longest reported step: `rewrite events/2026-03-01` at **16.8 s** (previously `commit identity_edges` at 660 s).
+- **Commits and finalize**: `identity_edges` commit step fell from **660 s to 15 s**. `events` commit took **130.6 s** inside the job (`commit_ms`, up from 68.6 s) and **139 s** for the commit step (75 days, 295 files; not recorded earlier); the finalize step took **69 s** (not recorded earlier).
+- **Concurrent Pipelines commits**: prepare window **1,790 s** with **26** Pipelines commits inside it (previously 2,496 s and 37 commits); committed on the 1st attempt with **0 conflicts**.
+- **Commit fault injection**: moved from WARN to **PASS** — final orphans **0**, remaining directory-marker objects **0** (down from 3+ pre-fix).
+- **Not rehearsable**: snapshot expiration (needs a day: PENDING), post-expiry recheck (ran 0.2 h after commit: WARN), 365-day scale (memory, throughput, and commit duration at 365 days are not measured), and the restructured same-day/follow-up stages integrated in `95e3bb3` (`selftest` only; not yet run on a real account).
 
-## Findings for the job owners (not fixed here: outside `poc/3/`)
+Harness issues fixed during the earlier rehearsal: Basin SQL needs `hapsu.events` (unqualified names resolve to `default`); the Workflows API returns step output as a string, truncated at about 1 kB, and suffixes step names with a counter (`ttl-1`). The harness parses around both and reads the TTL report from the instance output.
 
-1. **Directory-marker objects left behind.** After deleting uncommitted replacement files, 0-byte
-   objects `.../data/hapsu-gdpr-<batch>/<day>/` remain, one per rewritten day (pyarrow's S3
-   filesystem recreates the parent "directory" after `delete_file`). No data, but never removed
-   and not covered by snapshot expiration. Reported as WARN, not counted as orphans.
-2. **Slow post-commit cleanup.** `gdpr.commit()` calls `_delete_paths` once per unit for intended
-   paths it never wrote, and each call refreshes the table and reads every manifest. In the
-   rehearsal the identity_edges commit itself took 4.3 s but the step took 660 s. At a year of
-   partitions this grows with units x manifests and may approach the 30 min `COMMIT_POLICY`
-   timeout (safe on retry, since the commit is detected as landed, but slow).
-3. **Per-unit overhead** (~17 s per Workflow step) dominates small partitions; the brief's "수 시간"
-   holds, but most of it is overhead, not rewriting.
+## Findings for the job owners (status after the 2026-11-29 fixes)
+
+1. **Directory-marker objects left behind — fixed and confirmed at rehearsal scale.** Remaining directory-marker objects dropped from 3+ to **0**, and commit fault injection moved from WARN to PASS (0 final orphans, 0 directory-marker objects).
+2. **Slow post-commit cleanup — fixed and confirmed at rehearsal scale.** The `identity_edges` commit step dropped from **660 s to 15 s**.
+3. **Per-unit overhead — only slightly reduced.** Per-partition rewrite steps still take about **15 s** wall clock (16.6 s -> 15.1 s), of which about **9 s** is inside the job (12.9 s -> 9.0 s) and **5.7 s** is step overhead outside the job (process startup, catalog connection, etc.), falling short of the earlier 3-5 s estimate. At a year of partitions (~730 steps), total time is still about **3 hours** by simple multiplication (not measured), which stays within the brief's "수 시간" ("several hours") for a weekly job.
+
+**Number to watch in the scaled run:** `events` commit took **139 s** for the step (**130.6 s** `commit_ms` inside the job) at 75 days and 295 files, slower than the earlier **68.6 s** for a reason not yet found (single measurements each, so it could be variance). Whether 365-day scale fits within the commit step's 30-minute limit is the key number for the same-day main run to verify; structural changes (such as grouping partitions per step) are deferred unless the scaled run approaches the limit or runs too long overall.
 
 ## Design
 
@@ -259,7 +236,7 @@ egress 1 TB free in NA/EU ($0.025/GB beyond, $0.05/GB in Korea beyond 500 GB); W
 |---|---|---|
 | R2 storage | ~15 GB loaded + ~15 GB rewritten copies until 1d expiry, ~3.5-4 days total | ~$0.05-0.08 |
 | R2 operations | ~2k uploads + parts, ~1.5k rewritten files, listings | $0 (free tier) |
-| Containers | `run --early` + Follow-up B on standard-1 (4 GiB, 1/2 vCPU; duration unmeasured post-optimization); TTL < 1 min on basic | $0-0.30 (mostly within the free 25 GiB-h / 375 vCPU-min) |
+| Containers | `run --early` + Follow-up B on standard-1 (4 GiB, 1/2 vCPU; 365-day duration not measured — ~3 h estimated by simple multiplication at ~15 s/step); TTL < 1 min on basic | $0-0.30 (mostly within the free 25 GiB-h / 375 vCPU-min) |
 | Container egress | ~15 GB of replacement files to R2 | $0 (within 1 TB) |
 | Basin SQL | ~2 GB per check pass x ~4 passes + small queries | $0-0.05 |
 | Compaction | if Basin compacts the loaded files once: ~15 GB | ~$0.03 |
