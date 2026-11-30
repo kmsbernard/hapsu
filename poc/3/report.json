@@ -1,6 +1,6 @@
 {
   "poc": 3,
-  "generated_at": "2026-11-30T11:45:32+00:00",
+  "generated_at": "2026-11-30T12:20:36+00:00",
   "verdict": "NO_GO_POC3",
   "verdict_meaning": "동시 커밋 외 항목 탈락: 정리 잡 수정 후 재실행",
   "execution_notes": [
@@ -352,6 +352,23 @@
       "diagnosis": "TTL 프로세스 자체36.6803초, exec39.286초, cold start 포함 스텝41.248초. 양 테이블36파티션씩 dropped, TTL job exit0 및 재시도0. 실패한 API 응답이 아니라 성능 임계 초과이며 병목 원인은 아직 미확정.",
       "backstop_used_earlier": true,
       "teardown": false,
+      "g1_decision": false
+    },
+    {
+      "at": "2026-11-30T12:19:34+00:00",
+      "kind": "authorized_continue_after_ttl_failure",
+      "authorization": "사용자 명시 요청: 라이브 트래픽과 동일 paused GDPR을 재개하여 나머지427유닛, 커밋, finalize/컴팩션 자동복구, 핵심 실측 및 후속A/B 확보. 수동 중단 콜드스타트 명시.",
+      "ttl_verdict_preserved": "NO_GO_POC3; exec39.286s >=30s",
+      "instance_id": "poc3-gdpr-20261130T100735",
+      "batch_id": "20261130T100742Z-d05803",
+      "remaining_units_at_authorization": 427,
+      "prepared_units_at_authorization": 299,
+      "exception_scope": "기존 TTL 성능 FAIL만 계속 실행 예외. 새 정확성 실패·동시 커밋 실패·파일 손상·예산초과 징후 시 중단. 판정 임계값 변경 없음.",
+      "manual_pause_reason": "TTL 30초 미만 기준 실패를 발견하여 기존 즉시 중단 지시를 적용함.",
+      "expected_interruption_cold_starts": 1,
+      "post_resume_cold_start_count": null,
+      "cold_start_note": "수동 중단으로 인한 추가1회 콜드스타트 예상. 실제 resumed step의 reusedContainer 값을 읽어 확정하고 추가 발생분은 분리 기록.",
+      "teardown_policy": "NO_GO 증거 보존 규칙에 따라 A/B 완료 후에도 인스턴스 보존; 이번 요청은 측정 완주 허용.",
       "g1_decision": false
     }
   ],
@@ -2506,6 +2523,5 @@
     "traffic": null
   },
   "followup_b": null,
-  "teardown": null,
-  "execution_status": "STOPPED_NO_GO_POC3"
+  "teardown": null
 }
