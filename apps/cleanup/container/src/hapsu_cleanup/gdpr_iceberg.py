@@ -7,6 +7,7 @@ until table history proves whether the catalog accepted them.
 from __future__ import annotations
 
 import time
+from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -41,11 +42,21 @@ from pyiceberg.io import (
     S3_SESSION_TOKEN,
     FileIO,
 )
-from pyiceberg.io.pyarrow import ArrowScan, parquet_file_to_data_file, schema_to_pyarrow
-from pyiceberg.manifest import DataFile, ManifestContent, ManifestEntry, ManifestFile
-from pyiceberg.table import FileScanTask, Table
+from pyiceberg.io.pyarrow import (
+    ArrowScan,
+    # Private PyIceberg helpers pinned to >=0.12.0,<0.13 (pyproject.toml); re-verify on upgrades.
+    _get_column_projection_values,
+    _to_requested_schema,
+    parquet_file_to_data_file,
+    pyarrow_to_schema,
+    schema_to_pyarrow,
+)
+from pyiceberg.manifest import DataFile, FileFormat, ManifestContent, ManifestEntry, ManifestFile
+from pyiceberg.schema import prune_columns
+from pyiceberg.table import DOWNCAST_NS_TIMESTAMP_TO_US_ON_WRITE, FileScanTask, Table
 from pyiceberg.table.snapshots import Snapshot, ancestors_of
 from pyiceberg.transforms import DayTransform
+from pyiceberg.utils.config import Config
 
 from hapsu_cleanup.gdpr_predicate import Edge, Target, apply_tombstones, edges_actions, events_match, project_sets
 from hapsu_cleanup.gdpr_state import (
@@ -130,12 +141,142 @@ def _paths_from(live_by_day: dict[date, list[DataFile]]) -> set[str]:
     return {f.file_path for files in live_by_day.values() for f in files}
 
 
+STREAM_BATCH_ROWS = 32_768
+WRITE_ROW_GROUP_ROWS = 131_072
+WRITE_ROW_GROUP_MAX_BYTES = 64 * 1024 * 1024
+_PARQUET_PREBUFFER_BYTES = 8 * 1024 * 1024
+_PREDICATE_COLUMNS: dict[str, tuple[str, ...]] = {
+    EVENTS: ("project_id", "distinct_id", "user_id"),
+    EDGES: ("project_id", "from_id", "to_id", "event_id"),
+}
+
+
+def iter_file_batches(
+    table: Table,
+    data_file: DataFile,
+    *,
+    selected_fields: tuple[str, ...] | None = None,
+    max_batch_rows: int | None = None,
+) -> Iterator[pa.RecordBatch]:
+    """Lazily stream one data file as Arrow RecordBatches projected onto the current schema.
+
+    For Parquet files, reads strictly one batch at a time via `ParquetFile.iter_batches(...,
+    use_threads=False)` instead of `ArrowScan.to_table()` or `ds.Scanner.to_batches()`, which
+    otherwise materialize the file or decode up to 16 batches ahead in parallel C++ threads
+    (spiking RSS near the 4 GiB container limit on 128 MB dense-day files). Applies Iceberg's
+    field-ID schema projection, missing-column filling, and timestamp downcasting to each batch.
+    """
+    projected = table.schema().select(*selected_fields) if selected_fields else table.schema()
+    batch_size = STREAM_BATCH_ROWS if max_batch_rows is None or max_batch_rows <= 0 else max_batch_rows
+    rows_read = 0
+
+    if data_file.file_format == FileFormat.PARQUET:
+        downcast_cfg = Config().get_bool(DOWNCAST_NS_TIMESTAMP_TO_US_ON_WRITE)
+        downcast_ns = downcast_cfg if downcast_cfg is not None else table.metadata.format_version <= 2
+        with table.io.new_input(data_file.file_path).open() as fin:
+            pf = pq.ParquetFile(fin, pre_buffer=True, buffer_size=_PARQUET_PREBUFFER_BYTES)
+            file_schema = pyarrow_to_schema(
+                pf.schema_arrow,
+                table.metadata.name_mapping(),
+                downcast_ns_timestamp_to_us=downcast_ns,
+                format_version=table.metadata.format_version,
+            )
+            projected_missing = _get_column_projection_values(
+                data_file,
+                projected,
+                table.schema(),
+                table.metadata.specs().get(data_file.spec_id),
+                file_schema.field_ids,
+            )
+            file_project_schema = prune_columns(file_schema, projected.field_ids, select_full_types=False)
+            cols = [col.name for col in file_project_schema.columns]
+            if cols:
+                for batch in pf.iter_batches(batch_size=batch_size, columns=cols, use_threads=False):
+                    if batch.num_rows == 0:
+                        continue
+                    rows_read += batch.num_rows
+                    yield _to_requested_schema(
+                        projected,
+                        file_project_schema,
+                        batch,
+                        downcast_ns_timestamp_to_us=downcast_ns,
+                        projected_missing_fields=projected_missing,
+                        allow_timestamp_tz_mismatch=True,
+                    )
+                if rows_read != data_file.record_count:
+                    raise GdprError(f"{data_file.file_path}: read {rows_read} rows, manifest says {data_file.record_count}")
+                return
+
+    scan = ArrowScan(table.metadata, table.io, projected, AlwaysTrue())
+    task = FileScanTask(data_file)
+    for batch in scan.to_record_batches([task]):
+        rows_read += batch.num_rows
+        if batch_size > 0 and batch.num_rows > batch_size:
+            for offset in range(0, batch.num_rows, batch_size):
+                yield batch.slice(offset, min(batch_size, batch.num_rows - offset))
+        else:
+            yield batch
+    if rows_read != data_file.record_count:
+        raise GdprError(f"{data_file.file_path}: read {rows_read} rows, manifest says {data_file.record_count}")
+
+
 def read_file(table: Table, data_file: DataFile) -> pa.Table:
     """Every row of one data file, projected onto the current table schema."""
     arrow = ArrowScan(table.metadata, table.io, table.schema(), AlwaysTrue()).to_table([FileScanTask(data_file)])
     if arrow.num_rows != data_file.record_count:
         raise GdprError(f"{data_file.file_path}: read {arrow.num_rows} rows, manifest says {data_file.record_count}")
     return arrow
+
+
+def _predicate_columns(table_name: str) -> tuple[str, ...]:
+    cols = _PREDICATE_COLUMNS.get(table_name)
+    if cols is None:
+        raise GdprError(f"no deletion rule for table {table_name!r}")
+    return cols
+
+
+def scan_file_matches(
+    table: Table, table_name: str, data_file: DataFile, targets: list[Target]
+) -> tuple[int, int]:
+    """Stream only the predicate columns of one file and return (deleted_rows, tombstoned_rows)."""
+    deleted = 0
+    tombstoned = 0
+    for batch in iter_file_batches(table, data_file, selected_fields=_predicate_columns(table_name)):
+        chunk = pa.Table.from_batches([batch])
+        mask, rows = _actions(table_name, chunk, targets)
+        deleted += int(pc.sum(mask).as_py() or 0)
+        tombstoned += _tombstoned(chunk, rows)
+    return deleted, tombstoned
+
+
+def stream_filtered_chunks(
+    table: Table,
+    table_name: str,
+    data_file: DataFile,
+    targets: list[Target],
+    stats: dict[str, int],
+) -> Iterator[pa.Table]:
+    """Stream full-schema batches from one file, yielding only kept rows after tombstones.
+
+    Populates `stats` with `read`, `deleted`, `tombstoned`, and `kept` counts as batches pass.
+    """
+    read_rows = deleted = tombstoned = kept_rows = 0
+    for batch in iter_file_batches(table, data_file):
+        read_rows += batch.num_rows
+        chunk = pa.Table.from_batches([batch])
+        mask, rows = _actions(table_name, chunk, targets)
+        n_deleted = int(pc.sum(mask).as_py() or 0)
+        n_stoned = _tombstoned(chunk, rows)
+        kept = rows.filter(pc.invert(mask)) if n_deleted else rows
+        if kept.num_rows + n_deleted != batch.num_rows:
+            raise GdprError(f"{data_file.file_path}: kept + deleted != rows in file")
+        deleted += n_deleted
+        tombstoned += n_stoned
+        kept_rows += kept.num_rows
+        if kept.num_rows:
+            yield kept
+        del batch, chunk, mask, rows, kept
+    stats.update(read=read_rows, deleted=deleted, tombstoned=tombstoned, kept=kept_rows)
 
 
 def _actions(table_name: str, arrow: pa.Table, targets: list[Target]) -> tuple[pa.ChunkedArray, pa.Table]:
@@ -166,9 +307,8 @@ def committed_snapshot(table: Table, batch_id: str) -> Snapshot | None:
 def _count_matches(table: Table, table_name: str, files: list[DataFile], targets: list[Target]) -> int:
     total = 0
     for df in files:
-        arrow = read_file(table, df)
-        mask, after = _actions(table_name, arrow, targets)
-        total += int(pc.sum(mask).as_py() or 0) + _tombstoned(arrow, after)
+        deleted, tombstoned = scan_file_matches(table, table_name, df, targets)
+        total += deleted + tombstoned
     return total
 
 
@@ -176,7 +316,8 @@ def deferred_matches(ctx: GdprContext, batch: Batch, targets: list[Target]) -> t
     """Matching rows of `targets` in partitions that were still open at plan time.
 
     Returns the rows per (table, day) and the keys of the targets that have any. Each file is
-    read once; the match is evaluated per target so carry-over keeps only those that need it.
+    streamed once on predicate columns only; the match is evaluated per target so carry-over
+    keeps only those that need it without materializing full files in memory.
     """
     through = date.fromisoformat(batch.state["eligible_through_day"])
     out: list[dict[str, Any]] = []
@@ -187,19 +328,24 @@ def deferred_matches(ctx: GdprContext, batch: Batch, targets: list[Target]) -> t
         table = ctx.load(table_name)
         if table is None:
             continue
+        cols = _predicate_columns(table_name)
         for day, files in sorted(live_files_by_day(table).items()):
             if day <= through:
                 continue
             n = 0
             for df in files:
-                arrow = read_file(table, df)
-                for t in targets:
-                    mask, after = _actions(table_name, arrow, [t])
-                    hits = int(pc.sum(mask).as_py() or 0) + _tombstoned(arrow, after)
-                    if hits:
-                        with_rows.add(_target_key(t))
-                mask, after = _actions(table_name, arrow, targets)
-                n += int(pc.sum(mask).as_py() or 0) + _tombstoned(arrow, after)
+                for batch_arr in iter_file_batches(table, df, selected_fields=cols):
+                    chunk = pa.Table.from_batches([batch_arr])
+                    for t in targets:
+                        key = _target_key(t)
+                        if key in with_rows:
+                            continue
+                        mask, after = _actions(table_name, chunk, [t])
+                        hits = int(pc.sum(mask).as_py() or 0) + _tombstoned(chunk, after)
+                        if hits:
+                            with_rows.add(key)
+                    mask, after = _actions(table_name, chunk, targets)
+                    n += int(pc.sum(mask).as_py() or 0) + _tombstoned(chunk, after)
             if n:
                 out.append({"table": table_name, "day": day.isoformat(), "matched_rows": n})
     return out, with_rows
@@ -225,13 +371,52 @@ def _replacement_path(table: Table, batch_id: str, day: str, index: int, generat
     return f"{table.location().rstrip('/')}/data/hapsu-gdpr-{batch_id}/{day}/g{generation}-{index:05d}.parquet"
 
 
-def _write_replacement(ctx: GdprContext, table: Table, rows: pa.Table, path: str, source: DataFile) -> DataFile:
+def _write_replacement(
+    ctx: GdprContext,
+    table: Table,
+    rows: pa.Table | Iterable[pa.Table | pa.RecordBatch],
+    path: str,
+    source: DataFile,
+) -> DataFile:
     _check(ctx)
     arrow_schema = schema_to_pyarrow(table.schema())
+    chunks: Iterable[pa.Table | pa.RecordBatch] = (rows,) if isinstance(rows, pa.Table) else rows
+    written_rows = 0
+    buf: list[pa.Table] = []
+    buf_rows = 0
+    buf_bytes = 0
+
+    def flush(writer: pq.ParquetWriter) -> None:
+        nonlocal buf_rows, buf_bytes
+        if not buf:
+            return
+        merged = buf[0] if len(buf) == 1 else pa.concat_tables(buf)
+        buf.clear()
+        buf_rows = 0
+        buf_bytes = 0
+        writer.write_table(merged)
+        del merged
+        pa.default_memory_pool().release_unused()
+
     with table.io.new_output(path).create(overwrite=True) as stream:
-        pq.write_table(rows.cast(arrow_schema), stream, compression="zstd")
+        with pq.ParquetWriter(stream, arrow_schema, compression="zstd") as writer:
+            for chunk in chunks:
+                _check(ctx)
+                if isinstance(chunk, pa.RecordBatch):
+                    chunk = pa.Table.from_batches([chunk])
+                if chunk.num_rows == 0:
+                    continue
+                written_rows += chunk.num_rows
+                casted = chunk.cast(arrow_schema)
+                del chunk
+                buf.append(casted)
+                buf_rows += casted.num_rows
+                buf_bytes += casted.nbytes
+                if buf_rows >= WRITE_ROW_GROUP_ROWS or buf_bytes >= WRITE_ROW_GROUP_MAX_BYTES:
+                    flush(writer)
+            flush(writer)
     data_file = parquet_file_to_data_file(table.io, table.metadata, path)
-    if data_file.record_count != rows.num_rows or data_file.partition != source.partition:
+    if data_file.record_count != written_rows or data_file.partition != source.partition:
         raise GdprError(f"replacement for {source.file_path} does not match its source partition or row count")
     return data_file
 

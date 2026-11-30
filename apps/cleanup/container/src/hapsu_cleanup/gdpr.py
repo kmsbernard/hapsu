@@ -40,7 +40,7 @@ import time
 from datetime import date, datetime
 from typing import Any
 
-import pyarrow.compute as pc
+import pyarrow as pa
 from pyiceberg.exceptions import CommitFailedException, CommitStateUnknownException, ValidationException
 from pyiceberg.io.pyarrow import parquet_file_to_data_file
 from pyiceberg.manifest import DataFile
@@ -84,8 +84,11 @@ from hapsu_cleanup.gdpr_iceberg import (
     day_start_micros,
     deferred_matches,
     eligible_through,
+    iter_file_batches,
     live_files_by_day,
     read_file,
+    scan_file_matches,
+    stream_filtered_chunks,
 )
 from hapsu_cleanup.gdpr_lease import DEFAULT_LEASE_SECONDS, Lease, LeaseError, LeaseLost, read_lease
 from hapsu_cleanup.gdpr_predicate import Target
@@ -312,25 +315,34 @@ def _rewrite_leased(ctx: GdprContext, batch_id: str, unit_key: str) -> dict[str,
     replacements: list[dict[str, Any]] = []
     matched = tombstoned = bytes_read = bytes_written = 0
     for i, df in enumerate(files):
-        arrow = read_file(table, df)
+        n_deleted, n_stoned = scan_file_matches(table, table_name, df, targets)
         bytes_read += df.file_size_in_bytes
-        mask, rows = _actions(table_name, arrow, targets)
-        n_deleted = int(pc.sum(mask).as_py() or 0)
-        n_stoned = _tombstoned(arrow, rows)
         if n_deleted == 0 and n_stoned == 0:
+            pa.default_memory_pool().release_unused()
             continue
-        kept = rows.filter(pc.invert(mask))
-        if kept.num_rows + n_deleted != df.record_count:
+        expected_kept = df.record_count - n_deleted
+        if expected_kept < 0:
             raise GdprError(f"{df.file_path}: kept + deleted != rows in file")
         source = {"path": df.file_path, "records": df.record_count, "bytes": df.file_size_in_bytes, "deleted": n_deleted}
-        if kept.num_rows:
-            new = _write_replacement(ctx, table, kept, intended[i], df)
+        if expected_kept:
+            stats: dict[str, int] = {}
+            chunks = stream_filtered_chunks(table, table_name, df, targets, stats)
+            new = _write_replacement(ctx, table, chunks, intended[i], df)
+            if (
+                stats.get("read") != df.record_count
+                or stats.get("deleted") != n_deleted
+                or stats.get("tombstoned") != n_stoned
+                or stats.get("kept") != expected_kept
+                or new.record_count != expected_kept
+            ):
+                raise GdprError(f"{df.file_path}: streamed rewrite counts disagree with predicate scan")
             replacements.append({"path": new.file_path, "records": new.record_count, "bytes": new.file_size_in_bytes})
             bytes_written += new.file_size_in_bytes
             source["replacement"] = new.file_path
         sources.append(source)
         matched += n_deleted
         tombstoned += n_stoned
+        pa.default_memory_pool().release_unused()
 
     # This generation is done writing: drop paths it never wrote so post-commit cleanup does not
     # probe unwritten paths for skipped units, while keeping written paths and any paths from

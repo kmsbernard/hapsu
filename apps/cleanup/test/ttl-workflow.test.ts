@@ -4,6 +4,7 @@ import { NonRetryableError } from "cloudflare:workflows";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { CLI_PATH, IDLE_ENTRYPOINT, INACTIVITY_TIMEOUT_MS } from "../src/container.ts";
 import { gdprChildInstanceId, leaseOwner, startGdprStep } from "../src/gdpr-workflow.ts";
+import { runJobStep } from "../src/run-job.ts";
 import { type TtlParams, TtlWorkflow } from "../src/ttl-workflow.ts";
 import { ACCOUNT, attachFake, FakeContainer, report, TOKEN } from "./helpers.ts";
 
@@ -385,5 +386,39 @@ describe("gdprChildInstanceId and startGdprStep", () => {
     );
     expect(err).toBe(transient);
     expect(err).not.toBeInstanceOf(NonRetryableError);
+  });
+});
+
+describe("runJobStep output key ordering", () => {
+  it("serializes fixed-size scalar telemetry before args and large reports", async () => {
+    const largeReport = {
+      ok: true,
+      job: "gdpr",
+      action: "commit",
+      summary: { padding: "x".repeat(4_000) },
+    };
+    const runner = {
+      runJob: vi.fn().mockResolvedValue({
+        exitCode: 0,
+        stdout: `${JSON.stringify(largeReport)}\n`,
+        stderrTail: "",
+        durationMs: 516_749,
+        timedOut: false,
+        reusedContainer: true,
+      }),
+      stop: vi.fn().mockResolvedValue({ wasRunning: false }),
+    };
+
+    const result = await runJobStep(stepOf([]), runner, "commit events", {
+      job: "gdpr",
+      args: ["commit", "--batch", "b1", "--table", "events", "--padding", "a".repeat(2_000)],
+    });
+    const preview = JSON.stringify(result).slice(0, 256);
+    expect(preview).toContain('"durationMs":516749');
+    expect(preview).toContain('"attempt":1');
+    expect(preview).toContain('"reusedContainer":true');
+    expect(preview).toContain('"reportTruncated":false');
+    expect(preview.indexOf('"durationMs"')).toBeLessThan(preview.indexOf('"args":'));
+    expect(preview.indexOf('"reportTruncated"')).toBeLessThan(preview.indexOf('"args":'));
   });
 });
