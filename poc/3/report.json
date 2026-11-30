@@ -1,6 +1,6 @@
 {
   "poc": 3,
-  "generated_at": "2026-11-30T15:01:31+00:00",
+  "generated_at": "2026-11-30T15:15:13+00:00",
   "verdict": "NO_GO_POC3",
   "verdict_meaning": "동시 커밋 외 항목 탈락: 정리 잡 수정 후 재실행",
   "execution_notes": [
@@ -1959,18 +1959,79 @@
       "id": "gdpr_365_day_user_deleted",
       "scope": "same_day",
       "criterion": "365일 활동 유저 1명 삭제 (PostHog 식별 후 user_id IS NULL 행 포함)",
-      "measured": null,
+      "measured": {
+        "target_rows_before": 2551,
+        "target_user_id_null_before": 1745,
+        "target_days_before": 401,
+        "target_span_days": 401,
+        "eligible_through_day": "2026-11-27",
+        "target_rows_left_in_rewritten_partitions": 0,
+        "target_rows_in_newer_partitions": 20,
+        "deferred_rows_reported": 20,
+        "deferred_days_for_followup_b": ["2026-11-28", "2026-11-29"],
+        "deferred_partitions_for_followup_b": [
+          {
+            "table": "events",
+            "day": "2026-11-28",
+            "matched_rows": 9
+          },
+          {
+            "table": "events",
+            "day": "2026-11-29",
+            "matched_rows": 11
+          },
+          {
+            "table": "identity_edges",
+            "day": "2026-11-29",
+            "matched_rows": 1
+          }
+        ],
+        "target_edges_left_in_rewritten_partitions": 0,
+        "day_s_rows_via_posthog_adapter": {
+          "rows": 24,
+          "target_rows": 11,
+          "target_user_id_null": 8,
+          "target_server_rows": 2,
+          "followup_rows": 9,
+          "followup_user_id_null": 6,
+          "followup_server_rows": 2,
+          "day_s_edges": 2,
+          "protocols": ["posthog"],
+          "kinds": ["unknown", "user"]
+        },
+        "kept_rows_exact": {
+          "days_compared": 363,
+          "mismatches": {}
+        }
+      },
       "threshold": "대상 행 0 (재작성한 파티션 전체), PostHog user_id NULL 행 포함",
-      "verdict": "PENDING",
-      "note": ""
+      "verdict": "PASS",
+      "note": "닫힌 파티션(48시간, ≤ 2026-11-27)만 당일 재작성; 미뤄진 파티션(2026-11-28, 2026-11-29: S-2·S-1·S)은 job이 deferred로 보고하며, Pipelines가 쓴 당일(S) 파티션 재작성은 후속 확인 B 대상"
     },
     {
       "id": "shared_device_other_user_intact",
       "scope": "same_day",
       "criterion": "공용 기기(익명 ID 1개에 2명 연결): 타 유저 데이터 무손상",
-      "measured": null,
+      "measured": {
+        "shared_anon": {
+          "before": 60,
+          "after": 60
+        },
+        "other_user_b": {
+          "before": 93,
+          "after": 93
+        },
+        "neighbour": {
+          "before": 303,
+          "after": 303
+        },
+        "edge_SH_to_B_kept": true,
+        "edge_SH_to_T_left": false,
+        "tombstones_for_SH": 1,
+        "conflicts_reported": 1
+      },
       "threshold": "SH 익명 행·B 행·이웃 N 행 불변, SH→T 묘비, SH→B 유지",
-      "verdict": "PENDING",
+      "verdict": "PASS",
       "note": ""
     },
     {
@@ -2518,12 +2579,12 @@
           "waited_s": 0.9
         },
         "service_after_run": {
-          "events": null,
-          "identity_edges": null
+          "events": "enabled",
+          "identity_edges": "enabled"
         }
       },
       "threshold": "before=enabled, 잡 동안 disabled, 종료 후 enabled (서비스에서 재확인)",
-      "verdict": "FAIL",
+      "verdict": "PASS",
       "note": ""
     },
     {
@@ -2579,17 +2640,17 @@
     }
   ],
   "counts": {
-    "PASS": 2,
+    "PASS": 5,
     "WARN": 2,
-    "FAIL": 2,
-    "PENDING": 5,
+    "FAIL": 1,
+    "PENDING": 3,
     "INCONCLUSIVE": 0
   },
   "same_day_counts": {
-    "PASS": 2,
+    "PASS": 5,
     "WARN": 2,
-    "FAIL": 2,
-    "PENDING": 2,
+    "FAIL": 1,
+    "PENDING": 0,
     "INCONCLUSIVE": 0
   },
   "followup_counts": {
@@ -2713,8 +2774,27 @@
     "ttl_instance": "poc3-ttl-20261130T100647",
     "gdpr_instance": "poc3-gdpr-20261130T100735",
     "batch": "20261130T100742Z-d05803",
-    "tail": null,
-    "traffic": null
+    "tail": {
+      "events": {
+        "commit_ts_ms": 1796046449764,
+        "newer_snapshots": 27
+      },
+      "identity_edges": {
+        "commit_ts_ms": 1796046484292,
+        "newer_snapshots": 26
+      },
+      "waited_s": 3
+    },
+    "traffic": {
+      "batches": 66,
+      "ok": 66,
+      "errors": 0,
+      "events": 594,
+      "identifies": 66,
+      "statuses": {
+        "200": 66
+      }
+    }
   },
   "followup_b": null,
   "teardown": null

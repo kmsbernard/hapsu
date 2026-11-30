@@ -28,19 +28,19 @@
 - **컴팩션 하네스 복구 개입**: True (단계별: {"setup": {"compaction_backstop_used": true, "status": "not_needed"}, "run": {"compaction_backstop_used": false, "status": "not_needed"}})
 - **후속 확인 상태**: 후속 A(스냅샷 만료·재조회) 대기 / 후속 B(Pipelines 파일 재작성) 대기
 - **판정 규칙**: 당일 기준 8항목(1~7, 10)이 모두 통과이면 후속 A·B 대기 중에도 **`PASS_PENDING_FOLLOWUP`**으로 G1 판정 가능. 후속 A·B 중 하나라도 실패하면 전체 판정이 **`NO_GO_POC3`**로 전환됨.
-- 항목: 전체 PASS 2 / WARN 2 / FAIL 2 / 대기 5 / 판정 불가 0 (당일: PASS 2·WARN 2·FAIL 2·대기 2 / 후속: PASS 0·WARN 0·FAIL 0·대기 3)
+- 항목: 전체 PASS 5 / WARN 2 / FAIL 1 / 대기 3 / 판정 불가 0 (당일: PASS 5·WARN 2·FAIL 1·대기 0 / 후속: PASS 0·WARN 0·FAIL 0·대기 3)
 - **당일 본 실행** (`run --early`): 48시간 닫힘 규칙으로 미뤄진 파티션(`2026-11-28, 2026-11-29`)은 **후속 확인 B 대상**입니다(인스턴스는 후속 A·B 완료 후 정리).
-- 프로파일: `scaled` (100M events/month file layout; 12 days at full 100M/month byte density, the rest at ~5%), 설정일 S = 2026-11-29, 생성 2026-11-30T15:01:31+00:00
+- 프로파일: `scaled` (100M events/month file layout; 12 days at full 100M/month byte density, the rest at ~5%), 설정일 S = 2026-11-29, 생성 2026-11-30T15:15:13+00:00
 
 | # | 구분 | 통과 기준 | 판정 | 실측 요약 | 기준 |
 |---|---|---|---|---|---|
 | 1 | 당일 | TTL: 365일 초과 파티션 메타데이터 드롭 (events + identity_edges) < 30초 | **FAIL** | {"job_exec_s": 39.286, "statuses": ["dropped", "dropped"]} | < 30 s, both tables `dropped`, metadata-only |
 | 2 | 당일 | 준비 구간 ≥150초 동안 Pipelines 스냅샷 변경(snap_changed=True) 상태에서 2단계 커밋 성공 | **PASS** | {"events": {"prepare_window_s": 12561.5, "pipelines_commits_in_window": 151, "snap_changed": true, "commit_ms": 516749.1, "attempts": 1, "conflicts": 0}} | window ≥ 150 s, snap_changed=True, committed |
-| 3 | 당일 | 365일 활동 유저 1명 삭제 (PostHog 식별 후 user_id IS NULL 행 포함) | 대기 | - | 대상 행 0 (재작성한 파티션 전체), PostHog user_id NULL 행 포함 |
-| 4 | 당일 | 공용 기기(익명 ID 1개에 2명 연결): 타 유저 데이터 무손상 | 대기 | - | SH 익명 행·B 행·이웃 N 행 불변, SH→T 묘비, SH→B 유지 |
+| 3 | 당일 | 365일 활동 유저 1명 삭제 (PostHog 식별 후 user_id IS NULL 행 포함) | **PASS** | {"target_rows_before": 2551, "target_user_id_null_before": 1745, "target_rows_left_in_rewritten_partitions": 0} | 대상 행 0 (재작성한 파티션 전체), PostHog user_id NULL 행 포함 |
+| 4 | 당일 | 공용 기기(익명 ID 1개에 2명 연결): 타 유저 데이터 무손상 | **PASS** | {"shared_anon": {"before": 60, "after": 60}, "other_user_b": {"before": 93, "after": 93}, "tombstones_for_SH": 1} | SH 익명 행·B 행·이웃 N 행 불변, SH→T 묘비, SH→B 유지 |
 | 5 | 당일 | 커밋 실패 주입: 고아 파일 0 (자가 정리) | **PASS** | {"final_orphans": 0} | 거부·결과불명 후 정리 시 job 파일 0, 응답 유실 시 참조 파일 손실 0, 최종 고아 0 |
 | 6 | 당일 | GDPR 1명 삭제: 총 재작성 GB·소요 시간·피크 메모리 측정 | **WARN** | {"bytes_rewritten_gb": 14.497, "workflow_duration_s": 13403.8, "peak_memory_mb": 4083.9} | 측정 완료; 피크 메모리 < 인스턴스 메모리의 80% (standard-1 4096 MiB) |
-| 7 | 당일 | 컴팩션 일시 OFF → 2단계 커밋 → ON (events + identity_edges) | **FAIL** | {"service_after_run": {"events": null, "identity_edges": null}} | before=enabled, 잡 동안 disabled, 종료 후 enabled (서비스에서 재확인) |
+| 7 | 당일 | 컴팩션 일시 OFF → 2단계 커밋 → ON (events + identity_edges) | **PASS** | {"service_after_run": {"events": "enabled", "identity_edges": "enabled"}} | before=enabled, 잡 동안 disabled, 종료 후 enabled (서비스에서 재확인) |
 | 8 | 후속 A | 스냅샷 만료 후 재조회: 대상 행 0 · 전체 정상 행 수 불변 (부활·중복 없음) | 대기 | - | 스냅샷 만료 PASS 이후(약 26시간 이후), 재작성 파티션의 일별 행 수 = 커밋 직후, 대상 0, COUNT = COUNT(DISTINCT) 불변 |
 | 9 | 후속 A | 스냅샷 만료(1d) 후 R2에서 옛 파일 객체 실제 소멸 | 대기 | - | 잡이 테이블에서 뺀 파일(GDPR 원본 + TTL 드롭) 중 R2에 남은 것 0, job 고아 0 |
 | 10 | 당일 | Workflows + Containers 실행 (작업 계획 8절 결정 7: 긴 exec 생존, 콜드 스타트, 메모리) | **WARN** | {"longest_step": {"name": "rewrite events/2026-09-25", "wall_s": 64.0, "exec_s": 62.9}, "cold_start_s_gdpr": 5.1, "steps_reusing_container": "725/726"} | 인스턴스 complete, 컨테이너 유실로 인한 재시도 0, 피크 메모리 < 80% |
@@ -118,11 +118,88 @@
 
 ## 365일 활동 유저 1명 삭제 (PostHog 식별 후 user_id IS NULL 행 포함)
 
-판정 대기.
+판정 **PASS**. 닫힌 파티션(48시간, ≤ 2026-11-27)만 당일 재작성; 미뤄진 파티션(2026-11-28, 2026-11-29: S-2·S-1·S)은 job이 deferred로 보고하며, Pipelines가 쓴 당일(S) 파티션 재작성은 후속 확인 B 대상
+
+```json
+{
+  "target_rows_before": 2551,
+  "target_user_id_null_before": 1745,
+  "target_days_before": 401,
+  "target_span_days": 401,
+  "eligible_through_day": "2026-11-27",
+  "target_rows_left_in_rewritten_partitions": 0,
+  "target_rows_in_newer_partitions": 20,
+  "deferred_rows_reported": 20,
+  "deferred_days_for_followup_b": [
+    "2026-11-28",
+    "2026-11-29"
+  ],
+  "deferred_partitions_for_followup_b": [
+    {
+      "table": "events",
+      "day": "2026-11-28",
+      "matched_rows": 9
+    },
+    {
+      "table": "events",
+      "day": "2026-11-29",
+      "matched_rows": 11
+    },
+    {
+      "table": "identity_edges",
+      "day": "2026-11-29",
+      "matched_rows": 1
+    }
+  ],
+  "target_edges_left_in_rewritten_partitions": 0,
+  "day_s_rows_via_posthog_adapter": {
+    "rows": 24,
+    "target_rows": 11,
+    "target_user_id_null": 8,
+    "target_server_rows": 2,
+    "followup_rows": 9,
+    "followup_user_id_null": 6,
+    "followup_server_rows": 2,
+    "day_s_edges": 2,
+    "protocols": [
+      "posthog"
+    ],
+    "kinds": [
+      "unknown",
+      "user"
+    ]
+  },
+  "kept_rows_exact": {
+    "days_compared": 363,
+    "mismatches": {}
+  }
+}
+```
 
 ## 공용 기기(익명 ID 1개에 2명 연결): 타 유저 데이터 무손상
 
-판정 대기.
+판정 **PASS**.
+
+```json
+{
+  "shared_anon": {
+    "before": 60,
+    "after": 60
+  },
+  "other_user_b": {
+    "before": 93,
+    "after": 93
+  },
+  "neighbour": {
+    "before": 303,
+    "after": 303
+  },
+  "edge_SH_to_B_kept": true,
+  "edge_SH_to_T_left": false,
+  "tombstones_for_SH": 1,
+  "conflicts_reported": 1
+}
+```
 
 ## 커밋 실패 주입: 고아 파일 0 (자가 정리)
 
@@ -466,7 +543,7 @@
 
 ## 컴팩션 일시 OFF → 2단계 커밋 → ON (events + identity_edges)
 
-판정 **FAIL**.
+판정 **PASS**.
 
 ```json
 {
@@ -483,8 +560,8 @@
     "waited_s": 0.9
   },
   "service_after_run": {
-    "events": null,
-    "identity_edges": null
+    "events": "enabled",
+    "identity_edges": "enabled"
   }
 }
 ```
@@ -642,8 +719,27 @@
     "ttl_instance": "poc3-ttl-20261130T100647",
     "gdpr_instance": "poc3-gdpr-20261130T100735",
     "batch": "20261130T100742Z-d05803",
-    "tail": null,
-    "traffic": null
+    "tail": {
+      "events": {
+        "commit_ts_ms": 1796046449764,
+        "newer_snapshots": 27
+      },
+      "identity_edges": {
+        "commit_ts_ms": 1796046484292,
+        "newer_snapshots": 26
+      },
+      "waited_s": 3
+    },
+    "traffic": {
+      "batches": 66,
+      "ok": 66,
+      "errors": 0,
+      "events": 594,
+      "identifies": 66,
+      "statuses": {
+        "200": 66
+      }
+    }
   },
   "followup_b": null,
   "teardown": null
