@@ -5,6 +5,7 @@ import { deployWorker, existingStreamIds, poll, verifyHealth } from "./deploy.ts
 import { discover, missingSecrets, type Snapshot, workerUrl } from "./instance.ts";
 import { APPS, type App, type InstanceNames, TABLES } from "./naming.ts";
 import { type DeploySource, workerConfig } from "./source.ts";
+import { requireMatchingStreamSchemas } from "./stream-schema.ts";
 
 interface UpgradeOptions {
   names: InstanceNames;
@@ -69,6 +70,7 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
     const snapshot = await discover(api, o.names);
     requireExisting(snapshot, o.names, apps);
     const streamIds = existingStreamIds(snapshot, o.names);
+    await requireMatchingStreamSchemas(api, o.source, streamIds);
     // Preserve ingest/mcp's remote workers.dev setting (fail-closed if unreadable): Wrangler
     // POSTs /subdomain on every deploy with `config.workers_dev ?? (routes.length === 0)`, which
     // would otherwise re-enable workers.dev on a Worker locked behind a Custom Domain / Access.

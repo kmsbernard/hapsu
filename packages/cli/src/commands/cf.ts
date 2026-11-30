@@ -62,6 +62,8 @@ upgrade:
   Redeploys all three existing Workers, or just --only <app>. Requires the deploy token.
   Preserves existing secrets, plain variables (including quotas, namespace and Access config),
   and each Worker's remote workers.dev setting (fails closed if unreadable).
+  Before any deploy, both stream schemas must match the selected repo/package assets.
+  Schema lookup failures or differences also block --dry-run, --only and --skip-verify.
   New release defaults for variables must be applied explicitly in the dashboard.
   Checks the active deployment and probes /healthz for Workers with workers.dev enabled.
   --verify-timeout <s>     Seconds to wait per check (default 120).

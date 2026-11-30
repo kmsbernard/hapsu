@@ -6,7 +6,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import pkg from "../package.json" with { type: "json" };
 import { APPS, instanceNames, TABLES } from "../src/cf/naming.ts";
 import { packageSource, resolveSource, workerConfig } from "../src/cf/source.ts";
-import { CF_ACCOUNT, DEPLOY_TOKEN } from "./fake-cloudflare.ts";
+import { runUpgrade } from "../src/cf/upgrade.ts";
+import { CF_ACCOUNT, DEPLOY_TOKEN, FakeCloudflare } from "./fake-cloudflare.ts";
+import recorded from "./fixtures/stream-schemas-20261130.json" with { type: "json" };
+import { fakeIo, run } from "./helpers.ts";
 
 const cliDir = resolve(import.meta.dirname, "..");
 const repo = resolve(cliDir, "../..");
@@ -34,6 +37,73 @@ beforeAll(() => {
 afterAll(() => rmSync(temp, { recursive: true, force: true }));
 
 describe("packaged Workers", () => {
+  it("compares against the selected package's schema, not the CLI checkout's schema", async () => {
+    const fake = new FakeCloudflare();
+    const options = {
+      env: { CF_API_TOKEN: DEPLOY_TOKEN, CF_ACCOUNT_ID: CF_ACCOUNT },
+      fetch: fake.fetch,
+      cf: {
+        cwd: repo,
+        wrangler: () => fake.wrangler(),
+        dockerAvailable: async () => true,
+        randomBytes: (n: number) => new Uint8Array(n),
+      },
+    };
+    const initialized = await run(
+      ["cf", "init", "--single-token", "--name", names.instance],
+      options,
+    );
+    expect(initialized.code, initialized.stderr).toBe(0);
+    fake.calls.length = 0;
+    const selected = mkdtempSync(join(temp, "selected-"));
+    cpSync(dist, selected, { recursive: true });
+    const schemaPath = join(selected, "streams/events.schema.json");
+    const schema = JSON.parse(readFileSync(schemaPath, "utf8"));
+    // Reconstruct the legacy release from generated fields, independently of the real API fixture.
+    schema.fields = schema.fields.filter(
+      (f: { name: string }) => !["page_host", "page_path", "referrer_host"].includes(f.name),
+    );
+    writeFileSync(schemaPath, JSON.stringify(schema));
+    const upgrade = () => {
+      const capture = fakeIo(options);
+      return {
+        capture,
+        result: runUpgrade(
+          {
+            names,
+            accountId: CF_ACCOUNT,
+            source: packageSource(selected),
+            tokens: {
+              deploy: DEPLOY_TOKEN,
+              data: DEPLOY_TOKEN,
+              sql: DEPLOY_TOKEN,
+              analytics: DEPLOY_TOKEN,
+              single: true,
+            },
+            dryRun: false,
+            json: true,
+            skipVerify: false,
+            verifyTimeoutSeconds: 0,
+          },
+          capture.io,
+        ),
+      };
+    };
+    const blocked = upgrade();
+    expect(await blocked.result).toBe(1);
+    expect(blocked.capture.out.join("")).toContain("unexpected field page_host");
+    expect(fake.calls).toEqual([]);
+    for (const table of TABLES)
+      fake.streamSchemas.set(names.stream[table], recorded.schemas[table]);
+    const matching = upgrade();
+    expect(await matching.result, matching.capture.err.join("")).toBe(0);
+    expect(fake.calls).toHaveLength(3);
+    expect(JSON.parse(matching.capture.out.join(""))).toMatchObject({
+      source: "package",
+      deployed: APPS,
+    });
+  });
+
   it("selects the installed assets outside a checkout, and prefers discoverable or explicit checkouts", () => {
     const source = resolveSource(undefined, {}, temp, undefined, dist);
     const { version } = JSON.parse(

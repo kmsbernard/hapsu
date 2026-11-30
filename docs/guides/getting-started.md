@@ -233,7 +233,9 @@ hapsu cf upgrade --name <instance> --only ingest
 
 > **Schema immutability:** Basin Pipelines stream schemas cannot be modified in place after creation. `cf upgrade` updates Worker code only; stream schema changes require a new stream/instance.
 >
-> **Instances created before the 30-column `events` schema (`normalization_version` 1) cannot be upgraded.** Their stream has 27 columns, and `cf upgrade` does not check for that: the new ingest Worker would send three columns the stream does not have, and the new MCP guide would query columns the table lacks. Create a fresh instance with `cf init` and remove the old one with `cf teardown`. <!-- TODO(G2): make cf upgrade refuse a stream whose columns differ from the packaged schema -->
+> **`cf upgrade` checks both stream schemas before deploying any Worker.** It compares the remote fields with the schema files of the selected checkout or npm package, including column names, types and required flags. Missing, extra or changed fields stop the upgrade with a description of the differences. An unreadable or unsupported schema also stops the upgrade. This check applies to `--dry-run`, every `--only` target and `--skip-verify`; there is no bypass. Field order does not matter, and omitted `required: false` and an explicit `sql_name` equal to the field name are treated as equivalent.
+>
+> **Instances with the old 27-column `events` schema cannot receive the new 30-column release in place.** Use deployment assets that match the existing schema, or create a fresh instance with `cf init` and plan the data transition. `cf upgrade` does not migrate existing data or delete the old instance. Retire it with `cf teardown` only when its data and pending work are no longer needed.
 
 ---
 

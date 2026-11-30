@@ -148,7 +148,7 @@ docs/                브리프, 작업 계획, 러너북, Day 0 스모크 결과
 
 | ID | 상태 | 작업 | 브리프 | 선행 | 비고 |
 |---|---|---|---|---|---|
-| D1 | 완료 | `npx hapsu cf init` / `upgrade` / `status` / `teardown`, npm `package` DeploySource(`build:package`/`prepack`) | 6.6 | F5, I6, M4 | `cf upgrade` 원격 `workers_dev` 보존 반영, 실계정 1회 확인(PoC 4 회귀 포함) 및 G2 후 운영 이름 정책 반영 남음 |
+| D1 | 완료 | `npx hapsu cf init` / `upgrade` / `status` / `teardown`, npm `package` DeploySource(`build:package`/`prepack`) | 6.6 | F5, I6, M4 | `cf upgrade` 원격 `workers_dev` 보존 + 배포 전 양 스트림과 선택한 repo/package 스키마 비교·불일치/조회 실패 차단 완료(`--dry-run`·`--only`·`--skip-verify` 포함). 2026-11-30 실계정 읽기 전용 스키마 응답을 익명화 픽스처로 검증, `pnpm check` 통과·별도 Claude 리뷰 반영. 실계정 업그레이드 1회 확인(PoC 4 회귀 포함) 및 G2 후 운영 이름 정책 반영 남음 |
 | D2 | 완료 | `hapsu tool call` (ToolRegistry 재사용) | 6.5 | M3 | |
 | D3 | 대기 | 경계 하드닝 Terraform 예시 (`examples/terraform-edge/`: 커스텀 도메인·Access, PR CI `terraform validate`) | 6.6 | G2 | 풀 스택 TF는 v1 재검토(8절 #14) |
 | D4 | 완료 | 야간 스테이징 E2E (`e2e/`, `.github/workflows/nightly-e2e.yml`) | 6.6 | D1, C3 | 최신 `main` 실계정 PASS(14분, 잔여 0). GitHub 시크릿 등록 완료, 다음 19:17 UTC 자동 실행 확인 예정 |

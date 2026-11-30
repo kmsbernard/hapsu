@@ -10,6 +10,7 @@ import {
   checkInstanceName,
   instanceNames,
   newInstanceName,
+  TABLES,
 } from "../src/cf/naming.ts";
 import { quotaBudgets, repoSource, workerConfig } from "../src/cf/source.ts";
 import { tail } from "../src/cf/wrangler.ts";
@@ -25,6 +26,7 @@ import {
   SQL_TOKEN,
   SUBDOMAIN,
 } from "./fake-cloudflare.ts";
+import recorded from "./fixtures/stream-schemas-20261130.json" with { type: "json" };
 import { type FakeIoOptions, run } from "./helpers.ts";
 
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
@@ -1122,6 +1124,151 @@ describe("cf upgrade", () => {
     return fake;
   }
   const args = ["upgrade", "--name", NAME, "--json", "--verify-timeout", "0"];
+
+  type Schema = { fields: { name: string; type: string; required?: boolean; sql_name?: string }[] };
+
+  it.each(TABLES)("reads %s details instead of trusting the resource listing", async (table) => {
+    const fake = await installed();
+    const schema = fake.streamSchemas.get(N.stream[table]) as Schema;
+    // JSON key/field ordering and omitted optional defaults do not change the contract.
+    schema.fields.reverse();
+    for (const field of schema.fields) {
+      field.sql_name = field.name;
+      if (!field.required) delete field.required;
+    }
+    const result = await cf(fake, args);
+    expect(result.code, result.stderr).toBe(0);
+    expect(fake.api).toContainEqual({
+      method: "GET",
+      path: `/accounts/${CF_ACCOUNT}/pipelines/v1/streams/${fake.streams.get(N.stream[table])}`,
+    });
+  });
+
+  it.each([
+    ["missing", "missing field project_id"],
+    ["extra", "unexpected field unexpected_column"],
+    ["type", "project_id.type"],
+    ["required", "project_id.required"],
+    ["sql_name", "project_id.sql_name"],
+    ["duplicate", "duplicate field project_id"],
+  ])("rejects %s fields in either stream before any deployment", async (mode, message) => {
+    for (const table of TABLES) {
+      const fake = await installed();
+      const schema = fake.streamSchemas.get(N.stream[table]) as Schema;
+      const first = schema.fields[0];
+      if (!first) throw new Error("missing test schema");
+      if (mode === "missing") schema.fields.shift();
+      if (mode === "extra") schema.fields.push({ name: "unexpected_column", type: "string" });
+      if (mode === "type") first.type = "int32";
+      if (mode === "required") first.required = false;
+      if (mode === "sql_name") first.sql_name = "renamed_column";
+      if (mode === "duplicate") schema.fields.push({ ...first });
+      const before = structuredClone([...fake.workers]);
+      const result = await cf(fake, args);
+      expect(result.code, result.stderr).toBe(1);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        ok: false,
+        deployed: [],
+        error: expect.stringContaining(message),
+      });
+      expect(fake.calls).toEqual([]);
+      expect(fake.workerRequests).toEqual([]);
+      expect(fake.api.every((c) => c.method === "GET")).toBe(true);
+      expect([...fake.workers]).toEqual(before);
+    }
+  });
+
+  it.each([[], ["--dry-run"], ["--skip-verify"], ...APPS.map((app) => ["--only", app])])(
+    "refuses a legacy 27-column stream with options %j",
+    async (...options) => {
+      const fake = await installed();
+      const schema = structuredClone(recorded.schemas.events);
+      fake.streamSchemas.set(N.stream.events, schema);
+      expect(schema.fields).toHaveLength(27);
+      const result = await cf(fake, [...args, ...options]);
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        ok: false,
+        deployed: [],
+        error: expect.stringContaining("Stream schema mismatch for events"),
+      });
+      for (const field of ["page_host", "page_path", "referrer_host"])
+        expect(result.stderr).toContain(`missing field ${field}`);
+      expect(result.stderr).toContain("hapsu cf init");
+      expect(fake.calls).toEqual([]);
+    },
+  );
+
+  it.each([
+    undefined,
+    null,
+    {},
+    { fields: [] },
+    { fields: "bad" },
+    { fields: [null] },
+    { fields: [{ name: "x", type: "string", required: "false" }] },
+  ])("fails closed for an unreadable schema %j", async (schema) => {
+    const fake = await installed();
+    fake.streamSchemas.set(N.stream.identity_edges, schema);
+    const result = await cf(fake, args);
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: false,
+      deployed: [],
+      error: expect.stringContaining("identity_edges remote stream"),
+    });
+    expect(fake.calls).toEqual([]);
+  });
+
+  it.each(["inferred", "unknown-option", "metadata_key", "unit"])(
+    "refuses a changed %s schema attribute",
+    async (attribute) => {
+      const fake = await installed();
+      const schema = fake.streamSchemas.get(N.stream.events) as {
+        fields: Record<string, unknown>[];
+        inferred?: boolean;
+      };
+      if (attribute === "inferred") schema.inferred = true;
+      else {
+        const field = schema.fields.find((f) => f.type === "timestamp");
+        if (!field) throw new Error("missing timestamp field in test schema");
+        field[attribute] = attribute === "unit" ? "second" : "changed";
+      }
+      const result = await cf(fake, args);
+      expect(result.code).toBe(1);
+      expect(JSON.parse(result.stdout)).toMatchObject({ ok: false, deployed: [] });
+      expect(fake.calls).toEqual([]);
+    },
+  );
+
+  it.each([403, 404, 503, 200])("fails closed on HTTP %s stream lookup failure", async (status) => {
+    const fake = await installed();
+    const path = `/pipelines/v1/streams/${fake.streams.get(N.stream.identity_edges)}`;
+    const result = await cf(fake, args, {
+      fetch: (input, init) =>
+        String(input).endsWith(path)
+          ? Promise.resolve(
+              Response.json(
+                status === 200
+                  ? { success: true }
+                  : {
+                      success: false,
+                      errors: [{ message: `denied ${DEPLOY_TOKEN} ${CF_ACCOUNT}` }],
+                    },
+                { status },
+              ),
+            )
+          : fake.fetch(input, init),
+    });
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({ ok: false, deployed: [] });
+    expect(fake.calls).toEqual([]);
+    expect(fake.workerRequests).toEqual([]);
+    expect(result.stderr).toContain("Cannot verify identity_edges remote stream schema");
+    expect(result.stderr).toContain("No Workers were deployed");
+    for (const secret of [DEPLOY_TOKEN, CF_ACCOUNT])
+      expect(result.stderr + result.stdout).not.toContain(secret);
+  });
 
   it("redeploys all three in place with the existing data path, variables and secret values", async () => {
     const fake = await installed();
