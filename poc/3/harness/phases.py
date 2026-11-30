@@ -654,12 +654,14 @@ def run(st: State, *, early: bool) -> None:
                     log(f"could not read batch {name}.json: {type(exc).__name__}")
             ph["batch_docs"] = True
             st.save()
+        # Ensure post-commit tail snapshots (retain-last 5 prerequisite for Follow-up A) finish
+        # before SQL verification so a post-run SQL error cannot leave Follow-up A unready.
+        if "tail" not in ph:
+            ph["tail"] = _tail_snapshots(cat, st, batch)
+            st.save()
         if "post" not in ph:
             ph["post"] = snapshot_all(st, cat, s3, "post")
             ph["post"]["distinct"] = checks.distinct_check(b, distinct_days(st))
-            st.save()
-        if "tail" not in ph:
-            ph["tail"] = _tail_snapshots(cat, st, batch)
             st.save()
         ph["traffic"] = live.stop()
         ph["done_at"] = iso()
