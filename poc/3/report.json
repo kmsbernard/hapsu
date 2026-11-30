@@ -1,6 +1,6 @@
 {
   "poc": 3,
-  "generated_at": "2026-11-29T19:05:33+00:00",
+  "generated_at": "2026-11-30T03:06:41+00:00",
   "verdict": "PENDING",
   "verdict_meaning": "당일 본 실행(setup·run)의 남은 단계를 실행하면 G1 판정 가능",
   "execution_notes": [
@@ -192,7 +192,10 @@
       "queue_requests": 0,
       "inventory": {
         "missing_days_per_table": 35,
-        "missing_range": ["2025-10-25", "2025-11-28"],
+        "missing_range": [
+          "2025-10-25",
+          "2025-11-28"
+        ],
         "retained_loaded_days_per_table": 24,
         "retained_metadata_row_count_drift_days": 0,
         "loaded_days_checkpoint_unchanged": true
@@ -213,6 +216,46 @@
       "teardown": false,
       "g1_decision": false,
       "next": "리드가 예약 GDPR ID 제품 결함을 처리하고 버전 고정 제약 아래 후속 방침을 정해야 한다. 이후 r3 정상 reconciliation/finalization, 완전한 TTL drop 증거와 두 테이블 audit, r4 injection PASS, 35일 복원/나머지 적재, run, A/B 순서가 남아 있다."
+    },
+    {
+      "at": "2026-11-30T03:06:41+00:00",
+      "kind": "upstream_fix_deployed_and_recovery_started",
+      "execution_status": "RECOVERING_R3",
+      "source_commit": "34b3b45",
+      "fix_commit": "c08ea4e",
+      "deployment": "cf upgrade --only cleanup --source repo",
+      "deployment_verified": true,
+      "workflow_version": "bccdb03c-8491-4200-9083-e5ed2c91c27a",
+      "recovery_workflow": "gdpr-37-18-SUN-1795977420000-4d0d878923c1428d5360b85d811a8136",
+      "batch": "20261129T153957Z-63a393",
+      "status_observed": "running",
+      "completed_steps_observed": 16,
+      "detail": "최신 main의 Cron 자식 ID 수정본을 전용 인스턴스 cleanup에 배포하고 활성 배포를 확인했다. 실패한 예약 TTL 증거는 보존했다. 수정된 해시 ID 알고리즘과 정확한 r3 batch guard로 수동 GDPR 복구를 시작했고 plan/pause/rewrite 진행을 확인했다. 배치 완료와 행 검증 후 TTL 삭제된 35일 체크포인트만 복원하고 r4 장애 주입 PASS를 거쳐 적재·본 실행·A/B를 계속한다.",
+      "verification_limit": "실제 Cron의 start gdpr 스텝 재실행은 하지 않았다. Cron 원본 ID 입력은 제품 테스트로, 새 ID 수락 및 GDPR 진행은 실계정 수동 실행으로 확인했다. 전체 PoC 통과나 G1 판정이 아니다.",
+      "ttl_recovery_evidence": {
+        "method": "TTL-tagged snapshot versus its parent: exact file set difference",
+        "events_deleted_files": 47,
+        "identity_edges_deleted_files": 35,
+        "days_each": 35,
+        "range": [
+          "2025-10-25",
+          "2025-11-28"
+        ],
+        "retained_loaded_days": 24,
+        "retained_metadata_row_count_drift": 0,
+        "full_ttl_output": "still truncated; not fabricated"
+      },
+      "validation": {
+        "pnpm_check": "PASS",
+        "poc3_selftest": "PASS",
+        "cleanup_tests": "147/147 PASS"
+      },
+      "schema_compatibility": "기존 events 27개 사용자 컬럼(+__ingest_ts) 유지. 새 생성기 추가 컬럼은 기존 _sorted_cast가 테이블 스키마로 투영한다. ingest/mcp/streams 변경 없음.",
+      "compaction_backstop_used": true,
+      "calendar": "S는 2026-11-29로 유지. 중단으로 본 실행은 S 이후이며 실제 cutoff/eligible-through와 dense-day 수를 보고한다.",
+      "cost": "새 청구 실측 없음. 문서상 scaled 총예산 $10; 현재 복구는 122개 경량 unit, 이전 59일 약1.46GB 누적 업로드. 비용 상한 징후 발생 시 보존·중단.",
+      "teardown": false,
+      "g1_decision": false
     }
   ],
   "prior_injection_attempts": [
@@ -1841,5 +1884,5 @@
   },
   "followup_b": null,
   "teardown": null,
-  "execution_status": "BLOCKED_PRODUCT_DEFECT"
+  "execution_status": "RECOVERING_R3"
 }
