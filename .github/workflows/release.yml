@@ -125,6 +125,8 @@ jobs:
   ci:
     name: CI checks
     needs: prepare
+    permissions:
+      contents: read
     uses: ./.github/workflows/ci.yml
 
   image:
