@@ -22,7 +22,7 @@ Hapsu (합수, 合水) is Korean for the point where several streams merge into 
 
 | Area | v0 scope |
 |---|---|
-| Ingestion | Segment and PostHog protocol adapters. React Native apps and Python backend SDKs connect without changes. |
+| Ingestion | Segment and PostHog protocol adapters. React Native, web (posthog-js, analytics.js), and Python backend SDKs connect without changes. |
 | Storage | Two Iceberg tables in a canonical event schema: `events` (30 columns) and `identity_edges` (9 columns) |
 | Identity merging | Records the anonymous ID → account ID link at `identify` time in `identity_edges`. |
 | Querying | Six remote MCP (Streamable HTTP) tools: `get_schema`, `get_status`, `list_events`, `list_property_keys`, `resolve_identity`, `run_sql` |

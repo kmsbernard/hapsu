@@ -366,6 +366,12 @@ describe("page_host / page_path / referrer_host", () => {
       { url: "https://site.example/page?", path: "/page", search: "" },
     ],
     [
+      "moving away from a URL ending in a bare '?' drops the trailing '?'",
+      { path: "/new" },
+      { url: "https://site.example/old?", path: "/old", search: "" },
+      { url: "https://site.example/new", path: "/new" },
+    ],
+    [
       "an unusual spelling the call merely restates is not respelled",
       { path: "/p", search: "" },
       { url: "hTtPs://u:p@Host.example:443/p?#frag", path: "/p", search: "" },

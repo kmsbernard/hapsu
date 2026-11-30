@@ -867,6 +867,20 @@ describe("privacy: every container posthog-js repeats a field in", () => {
     expect(Object.getPrototypeOf(forward)).toBe(Object.prototype);
   });
 
+  it("$$heatmap: large point arrays under the 256 KB JSON limit do not overflow the call stack", async () => {
+    const points = Array.from({ length: 130_000 }, () => 0);
+    const row = await one(
+      {
+        event: "$$heatmap",
+        properties: { $heatmap_data: { "https://a.example.com/p?token=SECRET": points } },
+      },
+      strict,
+    );
+    const stripped = row.properties.$heatmap_data as Record<string, unknown[]>;
+    expect(Object.keys(stripped)).toEqual(["https://a.example.com/p"]);
+    expect(stripped["https://a.example.com/p"]).toHaveLength(130_000);
+  });
+
   it("a value under a URL key that is not a string cannot be a URL: it is removed, not kept unexamined", async () => {
     const row = await one(
       { event: "e", properties: { $session_entry_url: [{ $ip: "203.0.113.7" }], keep: 1 } },

@@ -160,15 +160,13 @@ function resolvePage(kind: EventKind, properties: unknown, contextPage: unknown)
       if (own.search !== undefined) wanted.search = own.search;
       else if (moved) wanted.search = "";
       const requeried = wanted.search !== address.search;
-      if (moved) address.pathname = wanted.pathname;
-      if (requeried) address.search = wanted.search;
       if (moved || requeried) {
-        address.username = "";
-        address.password = "";
-        address.hash = "";
-        page.url = address.href;
+        wanted.username = "";
+        wanted.password = "";
+        wanted.hash = "";
+        page.url = wanted.href;
       }
-      if (own.path !== undefined) page.path = address.pathname;
+      if (own.path !== undefined) page.path = wanted.pathname;
       if (own.search !== undefined) page.search = own.search;
       else if (moved) delete page.search;
     }

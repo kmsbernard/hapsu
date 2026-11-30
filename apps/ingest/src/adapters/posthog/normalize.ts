@@ -270,7 +270,8 @@ function applyPrivacy(
       if (!Array.isArray(points)) continue;
       const page = withoutQuery(url) as string;
       if (!Object.hasOwn(byPage, page)) setOwn(byPage, page, []);
-      (byPage[page] as unknown[]).push(...points);
+      const list = byPage[page] as unknown[];
+      for (const point of points) list.push(point);
     }
     properties[HEATMAP_DATA_KEY] = byPage;
   }

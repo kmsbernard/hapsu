@@ -452,7 +452,7 @@
 6. **OAuth MCP v0 포함 여부**: Claude Code/Cursor(Bearer) 외에 웹 커넥터 계열(OAuth 필수)을 v0부터 기본 포함할지 결정.
 7. **Pipelines GraphQL 드롭 지표 확인**: `Analytics Read` 권한 토큰으로 Pipelines 드롭 지표 GraphQL 데이터셋명 확인(미지원 시 Worker 사전 검증 격리 카운터로 대체).
 
-*(확정된 제품·아키텍처 결정: 이름 `Hapsu` + MIT 라이선스, 외부 셀프호스터 오픈소스, **100% Cloudflare 완결 Lean Basin + 주간 TTL/GDPR 정리 잡(Workflows+Containers, CoW 2단계 커밋)**, **원격 MCP 필수**, **v0 어댑터 2종: Segment + PostHog (RN + Python 7.x 서버 SDK 공용)**, RN 모바일 + Python 백엔드 서버 출처, `events`(30컬럼+`__ingest_ts`, `day(__ingest_ts)` 파티션)·`identity_edges`(9컬럼) 표준 스키마, `at-least-once` 중복 모델, 기본 TTL 365일(`events`+`identity_edges`) + 스냅샷 `1d` + 주간 GDPR 배치 삭제(~3일 내 물리 삭제), 멀티 프로젝트 편의상 구분, 과거 데이터 백필·유저별 최신 속성 뷰·그룹 분석 v0 제외.)*
+*(확정된 제품·아키텍처 결정: 이름 `Hapsu` + MIT 라이선스, 외부 셀프호스터 오픈소스, **100% Cloudflare 완결 Lean Basin + 주간 TTL/GDPR 정리 잡(Workflows+Containers, CoW 2단계 커밋)**, **원격 MCP 필수**, **v0 어댑터 2종: Segment + PostHog (RN · 웹 · Python 7.x 서버 SDK 공용)**, RN 모바일 · 웹(posthog-js, analytics.js) · Python 백엔드 서버 출처, `events`(30컬럼+`__ingest_ts`, `day(__ingest_ts)` 파티션)·`identity_edges`(9컬럼) 표준 스키마, `at-least-once` 중복 모델, 기본 TTL 365일(`events`+`identity_edges`) + 스냅샷 `1d` + 주간 GDPR 배치 삭제(~3일 내 물리 삭제), 멀티 프로젝트 편의상 구분, 과거 데이터 백필·유저별 최신 속성 뷰·그룹 분석 v0 제외.)*
 
 ---
 
