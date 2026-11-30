@@ -1,6 +1,6 @@
 {
   "poc": 3,
-  "generated_at": "2026-11-30T03:06:41+00:00",
+  "generated_at": "2026-11-30T06:17:09+00:00",
   "verdict": "PENDING",
   "verdict_meaning": "당일 본 실행(setup·run)의 남은 단계를 실행하면 G1 판정 가능",
   "execution_notes": [
@@ -192,10 +192,7 @@
       "queue_requests": 0,
       "inventory": {
         "missing_days_per_table": 35,
-        "missing_range": [
-          "2025-10-25",
-          "2025-11-28"
-        ],
+        "missing_range": ["2025-10-25", "2025-11-28"],
         "retained_loaded_days_per_table": 24,
         "retained_metadata_row_count_drift_days": 0,
         "loaded_days_checkpoint_unchanged": true
@@ -237,10 +234,7 @@
         "events_deleted_files": 47,
         "identity_edges_deleted_files": 35,
         "days_each": 35,
-        "range": [
-          "2025-10-25",
-          "2025-11-28"
-        ],
+        "range": ["2025-10-25", "2025-11-28"],
         "retained_loaded_days": 24,
         "retained_metadata_row_count_drift": 0,
         "full_ttl_output": "still truncated; not fabricated"
@@ -256,6 +250,29 @@
       "cost": "새 청구 실측 없음. 문서상 scaled 총예산 $10; 현재 복구는 122개 경량 unit, 이전 59일 약1.46GB 누적 업로드. 비용 상한 징후 발생 시 보존·중단.",
       "teardown": false,
       "g1_decision": false
+    },
+    {
+      "at": "2026-11-30T03:20:53+00:00",
+      "kind": "fixed_product_recovery_completed",
+      "detail": "Scheduled TTL job succeeded; parent failed only at child creation. Exact TTL snapshot/parent file differences prove 35 removed days on both tables. Manual GDPR remediation finalized r3, targets zero and kept rows exact. Only absent completed days are released for reload; upload statistics include the reload. Full scheduled TTL output remains truncated; this is metadata evidence, not reconstructed job output.",
+      "removed_days": 35,
+      "retained_days": 24,
+      "r3_rows": {
+        "user": 0,
+        "anonymous": 0,
+        "keep": 9
+      },
+      "scheduled_trigger_revalidated": false,
+      "calendar_slip": "Original S=2026-11-29 retained. Main run now occurs after S; use actual TTL cutoff and eligible-through dates; do not describe it as completed on S."
+    },
+    {
+      "at": "2026-11-30T06:17:09+00:00",
+      "kind": "r4_pre_plan_timeout_retry",
+      "detail": "r3 복구 128/128 완료, 대상 행/엣지0 및 keep9 확인 후 r4 plan에서 로컬 R2 HeadObject 3102ms 연결 시간 초과. 재점검: batch state 없음, 두 테이블 batch 커밋/교체 객체0, lease released, compaction enabled, 기존 요청1 유지. 실패 증거 보존 후 pre-plan 표시만 해제하여 동일 seed/요청으로 재시도한다. 제품 코드·연결 설정·판정 기준 변경 없음.",
+      "remote_mutations_during_audit": false,
+      "r3_completed": true,
+      "r4_rounds_completed": 0,
+      "teardown": false
     }
   ],
   "prior_injection_attempts": [
@@ -1655,7 +1672,7 @@
   "compaction_backstops": {
     "setup": {
       "compaction_backstop_used": true,
-      "status": "restored"
+      "status": "unknown"
     }
   },
   "deferred_for_followup_b": [],
@@ -1883,6 +1900,5 @@
     "traffic": null
   },
   "followup_b": null,
-  "teardown": null,
-  "execution_status": "RECOVERING_R3"
+  "teardown": null
 }
