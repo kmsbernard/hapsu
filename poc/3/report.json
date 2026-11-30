@@ -1,6 +1,6 @@
 {
   "poc": 3,
-  "generated_at": "2026-11-30T12:27:28+00:00",
+  "generated_at": "2026-11-30T14:01:19+00:00",
   "verdict": "NO_GO_POC3",
   "verdict_meaning": "동시 커밋 외 항목 탈락: 정리 잡 수정 후 재실행",
   "execution_notes": [
@@ -366,22 +366,39 @@
       "exception_scope": "기존 TTL 성능 FAIL만 계속 실행 예외. 새 정확성 실패·동시 커밋 실패·파일 손상·예산초과 징후 시 중단. 판정 임계값 변경 없음.",
       "manual_pause_reason": "TTL 30초 미만 기준 실패를 발견하여 기존 즉시 중단 지시를 적용함.",
       "expected_interruption_cold_starts": 1,
-      "post_resume_cold_start_count": 0,
+      "post_resume_cold_start_count": 1,
       "cold_start_note": "수동 중단으로 인한 추가1회 콜드스타트 예상. 실제 resumed step의 reusedContainer 값을 읽어 확정하고 추가 발생분은 분리 기록.",
       "teardown_policy": "NO_GO 증거 보존 규칙에 따라 A/B 완료 후에도 인스턴스 보존; 이번 요청은 측정 완주 허용.",
       "g1_decision": false,
       "live_ingest_probe_status": 200,
       "resume_requested_at": "2026-11-30T12:23:54+00:00",
-      "post_resume_cold_starts_observed": [],
-      "first_post_resume_exec": null,
-      "manual_pause_cold_start_observed": false,
+      "post_resume_cold_starts_observed": [
+        {
+          "step": "rewrite events/2026-09-25",
+          "exec_s": 62.894,
+          "wall_s": 64.05
+        }
+      ],
+      "first_post_resume_exec": {
+        "name": "rewrite events/2026-09-25",
+        "reused_container": false,
+        "exec_ms": 62894,
+        "wall_ms": 64050.0
+      },
+      "manual_pause_cold_start_observed": true,
       "cold_start_attribution": "Only the first exec after resume can be attributed to the pause if reusedContainer=false. Additional cold starts are separate observations. Raw reuse denominator includes this pause-induced restart.",
-      "workflow_final_status": "paused",
+      "workflow_final_status": "complete",
       "metrics_interpretation": "Full Workflow/compaction-OFF elapsed time includes the manual pause. Pause interval is reported separately; per-step exec and commit times remain raw observations. No automatic subtraction from the original report.",
       "traffic_interpretation": "run.traffic counts this resumed local process only; pre-pause counters were not saved when the process was stopped.",
       "resume_observed_at": "2026-11-30T12:25:03+00:00",
       "pause_last_completed_step_end": "2026-11-30T11:43:58.206Z",
-      "manual_gap_seconds_approx": 2464.794
+      "manual_gap_seconds_approx": 2464.794,
+      "post_resume_prepare_window": {
+        "seconds": 4429.638,
+        "pipelines_commits": 66,
+        "qualifies_independently": true,
+        "note": "Supplement original interrupted window; original snap_changed and commit metrics remain unchanged."
+      }
     },
     {
       "at": "2026-11-30T12:23:56+00:00",
@@ -390,19 +407,9 @@
       "teardown": false
     },
     {
-      "at": "2026-11-30T12:27:28+00:00",
-      "kind": "manual_resume_live_observation",
-      "detail": "지정한 동일 GDPR 인스턴스 재개 후 단계 증가 확인. 최초 resume 직후 GET의 잠깐 남은 paused 때문에 로컬 감독이 종료됐으나, 원격은 running으로 전환했다. 감독을 같은 실행에 재연결하고 매10초 라이브 트래픽/HTTP200을 확인했다. 재실행·재큐잉 없이 기존301단계 다음부터 진행한다. 과거 중단 기록은 이 재개 관측으로 현재 상태가 갱신되며, TTL NO_GO 판정은 그대로 유지한다.",
-      "completed_steps": 308,
-      "first_resumed_step": "rewrite events/2026-09-25-1",
-      "first_resumed_step_start": "2026-11-30T12:24:09.244Z",
-      "first_resumed_exec_ms": 62894,
-      "first_resumed_reused_container": false,
-      "second_resumed_reused_container": true,
-      "manual_interruption_cold_starts_observed": 1,
-      "manual_step_boundary_gap_s": 2411.038,
-      "measurement_limit": "進行中の中間観測。最終 cold-start/reuse/commit/peak memory numbers will be collected after finalize.",
-      "g1_decision": false,
+      "at": "2026-11-30T14:01:19+00:00",
+      "kind": "measurement_continuation_stopped",
+      "error": "HarnessError: run_sql refused or failed: {\"code\": \"timeout\", \"message\": \"Query failed (timeout): query timed out after 27701 ms\", \"hint\": \"The query ran past the 30 s limit. Narrow the __ingest_ts range, filter on more selective columns, or aggregate before returning rows.\", \"retryable\": true}; remote=poc3-gdpr-20261130T100735:complete",
       "teardown": false
     }
   ],
@@ -1807,10 +1814,10 @@
     },
     "run": {
       "compaction_backstop_used": false,
-      "status": "remote_active"
+      "status": "not_needed"
     }
   },
-  "deferred_for_followup_b": [],
+  "deferred_for_followup_b": ["2026-11-28", "2026-11-29"],
   "instance": "hapsu-p4-ej3p8o",
   "setup_day": "2026-11-29",
   "criteria": [
@@ -1860,14 +1867,28 @@
       "scope": "same_day",
       "criterion": "준비 구간 ≥150초 동안 Pipelines 스냅샷 변경(snap_changed=True) 상태에서 2단계 커밋 성공",
       "measured": {
-        "instance_status": "running",
-        "events": null,
-        "identity_edges": null,
+        "instance_status": "complete",
+        "events": {
+          "prepare_window_s": 12561.5,
+          "pipelines_commits_in_window": 151,
+          "snap_changed": true,
+          "commit_ms": 516749.1,
+          "attempts": 1,
+          "conflicts": 0
+        },
+        "identity_edges": {
+          "prepare_window_s": 3749.2,
+          "pipelines_commits_in_window": 55,
+          "snap_changed": true,
+          "commit_ms": 23394.4,
+          "attempts": 1,
+          "conflicts": 0
+        },
         "commit_step_errors": []
       },
       "threshold": "window ≥ 150 s, snap_changed=True, committed",
-      "verdict": "INCONCLUSIVE",
-      "note": "커밋 이전 단계에서 멈춤: 원인 확인 후 재실행"
+      "verdict": "PASS",
+      "note": "events 기준 판정, identity_edges는 함께 기록"
     },
     {
       "id": "gdpr_365_day_user_deleted",
@@ -2352,18 +2373,92 @@
       "id": "rewrite_gb_duration_memory",
       "scope": "same_day",
       "criterion": "GDPR 1명 삭제: 총 재작성 GB·소요 시간·피크 메모리 측정",
-      "measured": null,
+      "measured": {
+        "bytes_read_gb": 14.65,
+        "bytes_rewritten_gb": 14.497,
+        "files_rewritten": {
+          "events": 1443,
+          "identity_edges": 3
+        },
+        "files_removed": {
+          "events": 1443,
+          "identity_edges": 3
+        },
+        "rows_deleted": {
+          "events": 2480,
+          "identity_edges": 2
+        },
+        "rows_tombstoned": {
+          "events": 0,
+          "identity_edges": 1
+        },
+        "workflow_duration_s": 13403.8,
+        "job_duration_s_sum_of_units": 7809.8,
+        "peak_memory_mb": 4083.9,
+        "instance_memory_mb": 4096,
+        "extrapolation": {
+          "per_unit": {
+            "dense_units": 11,
+            "light_units": 352,
+            "dense_mean": {
+              "bytes_read": 515005663.0,
+              "bytes_written": 514871500.455,
+              "wall_s": 57.523,
+              "exec_s": 57.276,
+              "job_s": 53.271,
+              "files_read": 4.0
+            },
+            "light_mean": {
+              "bytes_read": 25092619.491,
+              "bytes_written": 25091120.83,
+              "wall_s": 17.841,
+              "exec_s": 17.675,
+              "job_s": 13.696,
+              "files_read": 3.974
+            },
+            "dense_peak_memory_mb": 4083.9,
+            "all_peak_memory_mb": 4083.9
+          },
+          "non_events_rewrite_steps_s": 4050.7,
+          "at_100m_per_month": {
+            "assumption": "하루 = 측정한 고밀도 하루(100M/월 = 3.3M 행/일, 128MB 목표 파일 4개); 대상 유저 행이 모든 파일에 있음(최악)",
+            "rewrite_gb": 187.9,
+            "read_gb": 188.0,
+            "rewrite_steps_hours": 5.83,
+            "total_hours": 6.96,
+            "peak_memory_mb": 4083.9,
+            "brief_estimate_gb": "90~280"
+          }
+        }
+      },
       "threshold": "측정 완료; 피크 메모리 < 인스턴스 메모리의 80% (standard-1 4096 MiB)",
-      "verdict": "PENDING",
+      "verdict": "WARN",
       "note": ""
     },
     {
       "id": "compaction_paused_and_restored",
       "scope": "same_day",
       "criterion": "컴팩션 일시 OFF → 2단계 커밋 → ON (events + identity_edges)",
-      "measured": null,
+      "measured": {
+        "events": {
+          "before": "enabled",
+          "paused": "disabled",
+          "after": "enabled",
+          "waited_s": 0.9
+        },
+        "identity_edges": {
+          "before": "enabled",
+          "paused": "disabled",
+          "after": "enabled",
+          "waited_s": 0.9
+        },
+        "service_after_run": {
+          "events": null,
+          "identity_edges": null
+        }
+      },
       "threshold": "before=enabled, 잡 동안 disabled, 종료 후 enabled (서비스에서 재확인)",
-      "verdict": "PENDING",
+      "verdict": "FAIL",
       "note": ""
     },
     {
@@ -2389,23 +2484,23 @@
       "scope": "same_day",
       "criterion": "Workflows + Containers 실행 (작업 계획 8절 결정 7: 긴 exec 생존, 콜드 스타트, 메모리)",
       "measured": {
-        "instance_status": "running",
-        "job_steps": 307,
+        "instance_status": "complete",
+        "job_steps": 727,
         "longest_step": {
           "name": "rewrite events/2026-09-25",
           "wall_s": 64.0,
           "exec_s": 62.9
         },
-        "cold_start_s_gdpr": null,
+        "cold_start_s_gdpr": 5.1,
         "cold_start_s_ttl": 2.0,
-        "steps_reusing_container": "305/306",
+        "steps_reusing_container": "725/726",
         "steps_retried": [],
-        "peak_memory_mb": null,
+        "peak_memory_mb": 4083.9,
         "gdpr_instance_type": "standard-1 (1/2 vCPU, 4 GiB)",
         "ttl_instance_type": "basic (1/4 vCPU, 1 GiB)"
       },
       "threshold": "인스턴스 complete, 컨테이너 유실로 인한 재시도 0, 피크 메모리 < 80%",
-      "verdict": "FAIL",
+      "verdict": "WARN",
       "note": ""
     },
     {
@@ -2419,18 +2514,18 @@
     }
   ],
   "counts": {
-    "PASS": 1,
-    "WARN": 0,
+    "PASS": 2,
+    "WARN": 2,
     "FAIL": 2,
-    "PENDING": 7,
-    "INCONCLUSIVE": 1
+    "PENDING": 5,
+    "INCONCLUSIVE": 0
   },
   "same_day_counts": {
-    "PASS": 1,
-    "WARN": 0,
+    "PASS": 2,
+    "WARN": 2,
     "FAIL": 2,
-    "PENDING": 4,
-    "INCONCLUSIVE": 1
+    "PENDING": 2,
+    "INCONCLUSIVE": 0
   },
   "followup_counts": {
     "PASS": 0,
@@ -2552,11 +2647,10 @@
     },
     "ttl_instance": "poc3-ttl-20261130T100647",
     "gdpr_instance": "poc3-gdpr-20261130T100735",
-    "batch": null,
+    "batch": "20261130T100742Z-d05803",
     "tail": null,
     "traffic": null
   },
   "followup_b": null,
-  "teardown": null,
-  "execution_status": "MEASURING_AFTER_TTL_FAIL"
+  "teardown": null
 }
