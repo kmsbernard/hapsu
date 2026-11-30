@@ -1,56 +1,56 @@
-# 1차 중간 점검 (2026-11-29)
+# Checkpoint 1 (2026-11-29)
 
-PoC 3 본 실행 직전 점검 문서입니다. 결정할 사항, 바뀐 결정, 워커 자율 선택, 검증 현황만 정리했습니다.
+Midpoint checkpoint document immediately prior to the PoC 3 main run. Summarizes decisions to make, changed decisions, autonomous worker choices, and verification status.
 
-## 1. 점검에서 정할 것 (2026-11-29 점검 완료)
+## 1. Decisions to Make at This Checkpoint (Completed 2026-11-29)
 
-1. **PoC 3 본 실행 승인 및 실행 머신 지정**: **보류 → 선행 E2E 통과 완료, 본 실행 승인·머신 지정 대기**. 먼저 리뷰 수정·구조 단순화 반영 코드(`24b8db3`)로 야간 E2E(D4) 1회 실계정 실행을 완료(아래 4절 참조: `hapsu-e2e-qqlq1r` 전 단계 PASS, 14분 0초, 남은 리소스 0)했으며, 이제 PoC 3 본 실행 시작과 실행 머신을 결정할 차례입니다.
-   - 본 실행에서 볼 것은 ① `events` 커밋이 재시도 한도 안에서 끝나는지(다 쓰면 그 주 삭제가 다음 주로 밀림), ② 리허설(파일 292개, 약 2분) 대비 파일 수에 비례해 늘어나는지(30분은 우리가 `COMMIT_POLICY`에 정한 스텝 제한이며 넘겨도 데이터 손상 없이 재실행될 뿐이나, 제한에 가까우면 경고), ③ 자동 컴팩션이 꺼져 있는 잡 전체 시간(약 3시간 추정, 미실측)입니다.
-2. **본 실행 전에 커밋의 내부 재시도 횟수 기록과 PyIceberg 재시도 동작 확인을 할지(작업 계획 8절 15번)**: **완료 (`4f0f459`, 1차 점검 전 코드리뷰 반영)**. 설치된 PyIceberg 0.12.0 소스 확인 결과 기본 1+내부 재시도 4회이며 재시도 시 Parquet 행 재작성은 하지 않지만 `table.refresh`와 관련 manifest 재조회·재생성을 파일 수에 비례해 수행합니다. `_FencedCatalog.commit_table`에 `catalog_commit_attempts`·`internal_retries`·`internal_conflicts`·`catalog_commit_ms` 계측을 추가해 리포트와 Workflow 요약에 남기도록 반영했습니다(단위 테스트 통과).
-3. **G1 판정 근거 확인**: **확정 (2026-11-29)** — G1 판정 근거를 **"PoC 3 당일 본 실행 리포트"**로 확정합니다. 대기 필요한 후속 확인 두 가지(약 26시간 뒤 스냅샷 만료 후 객체 소멸·재조회, 사흘 뒤 Pipelines가 직접 쓴 파티션 재작성)는 G1을 막지 않으며 실패 시 G1 이후 재개합니다.
-4. **정리 잡 컨테이너 명령 전달 방식(작업 계획 8절 7번)**: **확정 (2026-11-29)** — **PoC 3 당일 본 실행 결과까지 확인한 뒤 `exec` 유지 확정**합니다.
-5. **폐기·미등록 쓰기 키 응답 코드(작업 계획 8절 8번)**: **확정 (2026-11-29)** — **401 유지**하고 RN SDK 픽스처 녹화(I8)에서 실제 동작을 확인한 뒤 최종 확정합니다.
-6. **할당량 초과(429) 장기 지속 시 Segment RN 2.24.x 유실(작업 계획 8절 13번)**: **확정 (2026-11-29)** — **현 동작 유지(`Retry-After` 최대 60초)**하고 RN 녹화(I8)에서 실제 동작을 확인한 뒤 최종 결정합니다.
-7. **스테이징 인스턴스(`hapsu-staging-…`) 처리**: **완료 (2026-11-29)** — 구버전 스테이징 인스턴스 `hapsu-staging-pgoizn`을 즉시 삭제했습니다(`cf teardown` 31.8초, 남은 리소스 0, `verificationErrors: []`). 필요할 때 최신 코드로 새로 생성합니다.
-8. **사람이 할 일 두 가지 시점 지정**: **확정 (2026-11-29)** — 야간 스테이징 E2E(D4)용 **GitHub 시크릿(`CF_API_TOKEN`, `CF_ACCOUNT_ID`)은 곧바로 등록**하고, **RN SDK 픽스처 녹화(I8)는 G1 이후** 진행합니다.
+1. **PoC 3 main run approval and runner machine assignment**: **Deferred → Prerequisite E2E passed; awaiting main-run approval & machine assignment**. First completed 1 live-account run of Nightly E2E (D4) on the post-review, simplified code (`24b8db3`) (see Section 4 below: `hapsu-e2e-qqlq1r` all stages PASS, 14m 0s, 0 leftovers). Next step is approving the PoC 3 main run and choosing the machine.
+   - What to watch in the main run: (1) whether the `events` commit finishes within its retry limit (exhausting it pushes that week's deletion to the next week); (2) whether runtime scales linearly with file count relative to rehearsal (292 files, ~2 min)—30 minutes is our own `COMMIT_POLICY` step cap (exceeding it restarts cleanly without corruption, though approaching it warrants a warning); and (3) total wall-clock time while automatic compaction is paused (~3 h estimated, unmeasured).
+2. **Whether to instrument internal commit retries and verify PyIceberg retry behavior before the main run (work-plan §8 #15)**: **Done (`4f0f459`, applied during pre-checkpoint code review)**. Inspecting installed PyIceberg 0.12.0 source confirmed default 1 + 4 internal retries; retries do not rewrite Parquet rows, but perform `table.refresh` and re-read/regenerate affected manifests in proportion to file count. Added `catalog_commit_attempts`, `internal_retries`, `internal_conflicts`, and `catalog_commit_ms` instrumentation to `_FencedCatalog.commit_table` so they appear in reports and Workflow summaries (unit tests passing).
+3. **Confirm G1 decision basis**: **Confirmed (2026-11-29)** — G1 will be decided on the **"PoC 3 same-day main run report."** The two time-delayed follow-ups (~26 h post-commit snapshot expiration object disappearance & re-query, and day S+3 rewrite of a Pipelines-written partition) do not block G1 and will be reopened post-G1 if either fails.
+4. **Cleanup-job container command dispatch (work-plan §8 #7)**: **Confirmed (2026-11-29)** — **Confirm keeping `exec` after reviewing PoC 3 same-day main run results.**
+5. **Revoked/unregistered write-key response code (work-plan §8 #8)**: **Confirmed (2026-11-29)** — **Keep `401`**, finalizing after checking live behavior in the RN SDK fixture recordings (I8).
+6. **Segment RN 2.24.x event loss under prolonged quota-exceeded `429` (work-plan §8 #13)**: **Confirmed (2026-11-29)** — **Keep current behavior (`Retry-After` capped at 60 s)**, making the final call after observing live behavior in RN recordings (I8).
+7. **Staging instance (`hapsu-staging-…`) cleanup**: **Done (2026-11-29)** — Immediately deleted the older staging instance `hapsu-staging-pgoizn` (`cf teardown` 31.8 s, 0 leftovers, `verificationErrors: []`). Recreate on latest code when needed.
+8. **Timing for two human tasks**: **Confirmed (2026-11-29)** — Register **GitHub secrets (`CF_API_TOKEN`, `CF_ACCOUNT_ID`) for Nightly Staging E2E (D4) immediately**, and run **RN SDK fixture recordings (I8) after G1**.
 
-## 2. 오늘 바뀐 결정
+## 2. Decisions Changed Today
 
-- **1차 점검 전 전수 코드리뷰 · 수정 · 구조 단순화 반영 (`5270883`..`24b8db3`)**: Codex Astra 병렬 리뷰·수정으로 필수 수정 13건, 중요 권고 사항(PyIceberg 내부 재시도 계측 등), 구조 단순화 2건(`gdpr.py` 5개 모듈 분리 `99c1ea8`, CLI/E2E CF API 통합 및 `runner.ts` 평탄화 `24b8db3`)을 모두 통합했고, 최신 `main`으로 야간 E2E(D4) 실계정 검증까지 통과했습니다(`hapsu-e2e-qqlq1r`, PASS).
-- **PoC 3 진행 방식 재구성**: 6일 일정에서 당일 본 실행 + 후속 확인으로 바꾸어 당일 G1 판정이 가능해졌습니다. (브리프 6.8절, 작업 계획 8절 14번, 러너북 — 반영됨(`1c02c79`, `95e3bb3`))
-- **커밋·푸시 위임**: 커밋·푸시는 리드가 판단해 진행하고 사후에 알립니다. 인스턴스 삭제와 비용 발생 실행은 계속 사전 확인합니다. (작업 계획 9절 작업 방식 메모)
-- **구현·리뷰 역할 분담**: 구현과 문서 수정은 구현 워커(Gemini 4 Neon)가 맡고 리드(Claude)가 검토·통합합니다. (작업 계획 9절)
-- **Segment RN SDK 고정 버전 2.24.x**: 녹화 키트는 2.24.2·Expo SDK 58·RN 0.88.1입니다. (브리프 6.2·6.3·6.8·8절, 작업 계획 8절 12번)
-- **수집 Worker 할당량 문서 반영**: 수집 Worker의 Durable Object(DO) 바이트 할당량을 반영했습니다. (브리프 6.1·6.2·6.7·6.8절)
-- **`Analytics Read` 토큰**: 현재 토큰으로 조회되어 별도 발급이 필요 없습니다. (작업 계획 7절)
+- **Pre-Checkpoint-1 full code review, fixes & simplification merged (`5270883`..`24b8db3`)**: Parallel Codex Astra review/fix pass merged all 13 must-fix items, key recommendations (including PyIceberg internal retry instrumentation), and 2 structural simplifications (splitting `gdpr.py` into 5 modules `99c1ea8`, unifying CLI/E2E CF APIs and flattening `runner.ts` `24b8db3`), followed by a live-account Nightly E2E (D4) pass on latest `main` (`hapsu-e2e-qqlq1r`, PASS).
+- **PoC 3 schedule restructured**: Changed from a 6-day sequence to a same-day main run + non-blocking follow-ups so G1 can be decided the same day (reflected in brief §6.8, work-plan §8 #14, and runbook — `1c02c79`, `95e3bb3`).
+- **Commit/push delegation**: Lead commits and pushes reviewed/tested changes at their discretion and notifies afterward. Instance deletions and cost-incurring runs still require prior confirmation (work-plan §9 notes).
+- **Implementation vs. review role split**: Implementation and doc edits handled by implementation workers (Gemini 4 Neon), reviewed and integrated by the lead (Claude) (work-plan §9).
+- **Segment RN SDK pinned to 2.24.x**: Recording kit updated to 2.24.2 · Expo SDK 58 · RN 0.88.1 (brief §§6.2, 6.3, 6.8, 8; work-plan §8 #12).
+- **Ingest Worker quota documented**: Reflected the Durable Object (DO) byte quota in the brief (§§6.1, 6.2, 6.7, 6.8).
+- **`Analytics Read` token**: Current token already succeeds on queries; no separate token issuance needed (work-plan §7).
 
-## 3. 워커가 스스로 정한 것
+## 3. Autonomous Worker Choices
 
-- **관측성(D6)**: 격리 표본 로그 비율 기본값을 0.1로 두고, 사유별 첫 발생은 항상 기록합니다.
-- **관측성(D6)**: `hapsu cf status`는 분석 토큰이 없으면 배포 토큰으로 드롭 지표를 조회하고, 권한이 없으면 0 대신 `"unavailable"`로 표시합니다.
-- **RN SDK 픽스처 녹화(I8)**: 지시는 Segment 버전 상향이었으나 녹화 키트를 Expo SDK 53에서 58로 올렸습니다(Android 디버그·iOS 시뮬레이터 빌드는 워커가 통과시킴).
-- **CLI 재시도 정책**: GET·PUT·DELETE는 최대 4회·30초 한도, POST는 연결이 맺어지지 않았거나 429일 때만 재시도합니다. 주소당 연결 대기는 2초입니다.
-- **삭제 잡**: `pyarrow` 삭제가 디렉터리 표시 객체를 남겨 S3에 직접 `HEAD`/`DELETE`를 보내는 삭제기를 도입했고, 매니페스트 병렬 읽기를 최대 16스레드로 정했습니다.
-- **야간 스테이징 E2E(D4)**: 매일 19:17 UTC에 일회용 인스턴스를 매번 생성·삭제하며, 시크릿이 없으면 건너뜁니다.
-- **PoC 3 하네스**: 장애 주입 라운드마다 새 임대 소유자를 쓰고 라운드 끝에 임대를 내려놓습니다.
+- **Observability (D6)**: Defaulted quarantine sample log rate to 0.1 while always logging the first occurrence of each reason.
+- **Observability (D6)**: `hapsu cf status` falls back to the deploy token for drop metrics when no analytics token is provided, displaying `"unavailable"` instead of `0` if permissions are missing.
+- **RN SDK fixture recording (I8)**: Instruction was to bump the Segment SDK version; the worker also upgraded the recording kit from Expo SDK 53 to 58 (verified Android debug and iOS simulator builds).
+- **CLI retry policy**: GET/PUT/DELETE retry up to 4 times within a 30 s budget; POST retries only on pre-connection failure or 429; per-address connect timeout 2 s.
+- **Cleanup job**: Because `pyarrow` deletes left directory-marker objects behind, added a direct S3 `HEAD`/`DELETE` deleter and capped parallel manifest reads at 16 threads.
+- **Nightly Staging E2E (D4)**: Runs daily at 19:17 UTC, provisioning and tearing down a fresh disposable instance each run, and skips cleanly when secrets are absent.
+- **PoC 3 harness**: Uses a fresh lease owner per fault-injection round and releases the lease at the end of each round.
 
-## 4. 확인된 것과 아직 확인되지 않은 것
+## 4. What Is Confirmed vs. Unconfirmed
 
-| 항목 | 확인된 것 | 미확인 |
+| Area | Confirmed | Unconfirmed |
 |---|---|---|
-| CI 간헐 실패 | 원인은 `apps/ingest` 테스트 타임아웃, 수정 후 통과 7회 | 장기 재발 여부 |
-| 삭제 잡 수정 세 가지 | 일회용 스택 16개 체크 통과, 리허설 통과(커밋 스텝 660→15초, 워크플로 3,385→2,054초, 파티션당 16.6→15.1초, 표시 객체 0, `events` 커밋 139초) | 365일 규모의 시간(약 3시간 추정), `events` 커밋이 느려진 원인(커밋 도중 Pipelines 커밋과 겹친 것이 유력, 미확정) |
-| PoC 3 하네스 임대 수정 | 수정된 하네스로 리허설 전 단계 통과, 재구성(당일 실행 + 후속 확인) 통합(`95e3bb3`)·자체 검사 통과 | 재구성된 단계의 실제 계정 실행 |
-| 야간 스테이징 E2E(D4) | 최신 `main`(`24b8db3`)에서 실제 계정 재실행 통과(`hapsu-e2e-qqlq1r`, 14분 0초, `cf_init`·`ingest`·`wait_visibility` 95.6s·`mcp_checks`·`cleanup_ttl`·`cleanup_gdpr`·`cf_teardown` 19개 삭제·남은 리소스 0·`verificationErrors: []`) | GitHub Actions 야간 실행(시크릿 등록 후) |
-| 관측성(D6) | 실제 계정 드롭 지표 조회됨(스테이징 24시간 15만 건 수신·드롭 0) | 실제 드롭이 있을 때의 표시 |
-| RN SDK 픽스처 녹화(I8) 준비 | 네이티브 빌드 통과, 키트 자체 검사 54개 통과 | 실기기·에뮬레이터 런타임 동작 전부 |
-| CLI 네트워크 재시도 | `cf status` 12회 네트워크 실패 0, 이후 리허설의 `cf init`·`cf teardown` 통과 | 재시도 실제 발동 사례, 설정 후에도 실패했던 1건의 원인 |
-| 할당량 검증 스크립트(`quota-live.sh`) 정리 수정 | 가짜 프로세스 7개 시나리오 통과(워커 보고) | 실제 계정 실행 |
-| PoC 2 소크 | 장시간 실행용 워크트리(`Long-run-PoC`)에서 진행 중으로 보임(6시간 8만 건 수신·드롭 0) | 시작 시각과 진행 상태(리드 미확인) |
+| Intermittent CI failures | Root cause was `apps/ingest` test timeouts; passed 7 consecutive times after fix | Long-term recurrence |
+| Three cleanup-job fixes | 16 checks passed on disposable stack; rehearsal passed (commit step 660→15 s, workflow 3,385→2,054 s, per-partition 16.6→15.1 s, 0 marker objects, `events` commit 139 s) | 365-day scale runtime (~3 h estimated), root cause of slower `events` commit (overlap with Pipelines commit likely, unconfirmed) |
+| PoC 3 harness lease fix | Rehearsal passed all stages with fixed harness; restructured schedule (same-day + follow-ups) integrated (`95e3bb3`) & self-tests passing | Live-account execution of restructured stages |
+| Nightly Staging E2E (D4) | Live-account rerun on latest `main` (`24b8db3`) passed (`hapsu-e2e-qqlq1r`, 14m 0s: `cf_init`, `ingest`, `wait_visibility` 95.6 s, `mcp_checks`, `cleanup_ttl`, `cleanup_gdpr`, `cf_teardown` 19 deleted, 0 leftovers, `verificationErrors: []`) | Scheduled GitHub Actions nightly run (after secrets are registered) |
+| Observability (D6) | Live-account drop metrics queried successfully (staging 24 h: 150k received, 0 drops) | Rendering when actual drops occur |
+| RN SDK fixture recording (I8) prep | Native builds passed; 54 kit self-tests passed | All runtime behavior on real devices/emulators |
+| CLI network retries | 12 `cf status` runs with 0 network failures; subsequent rehearsal `cf init` & `cf teardown` passed | Live retry trigger observation; root cause of 1 failure even after config |
+| Quota check script (`quota-live.sh`) cleanup fix | Passed 7 fake-process scenarios (worker report) | Live-account execution |
+| PoC 2 soak | Appears running in long-run worktree (`Long-run-PoC`) (6 h: 80k received, 0 drops) | Exact start time and progress (not yet checked by lead) |
 
-## 5. 점검 뒤 바로 이어질 일
+## 5. Immediate Next Steps After Checkpoint
 
-- **PoC 3 당일 본 실행 승인 및 실행 머신 지정** → 당일 본 실행 → 약 26시간 뒤 후속 확인 A(객체 소멸·재조회) → 사흘 뒤 후속 확인 B(Pipelines 파티션 재작성) → 인스턴스 정리 순으로 진행합니다.
-- **GitHub 시크릿(`CF_API_TOKEN`, `CF_ACCOUNT_ID`) 등록**(사람)으로 야간 스테이징 E2E(D4) 자동 실행을 켭니다.
-- PoC 2 리포트와 PoC 3 당일 리포트가 나오면 **G1(2차 점검)**을 진행하고, G1 이후 RN 픽스처 녹화(I8)를 진행합니다.
-- 병렬로 수집 Worker 서버 처리 시간 p50 약 370ms 원인 조사(이번 수정으로 단계별 `timings_ms` 계측 반영 완료, 실측 대기)를 진행합니다.
+- **Approve PoC 3 same-day main run & assign machine** → Same-day main run → ~26 h later Follow-up Check A (object disappearance & re-query) → Day S+3 Follow-up Check B (Pipelines partition rewrite) → teardown.
+- **Register GitHub secrets (`CF_API_TOKEN`, `CF_ACCOUNT_ID`)** (human) to enable automated Nightly Staging E2E (D4).
+- Once PoC 2 and PoC 3 same-day reports land, hold **G1 (Checkpoint 2)**, followed by RN fixture recordings (I8).
+- In parallel, investigate Ingest Worker server latency p50 ~370 ms (per-stage `timings_ms` instrumentation already merged, awaiting live measurements).

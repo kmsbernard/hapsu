@@ -1,87 +1,87 @@
-# Hapsu PoC 2 — Pipelines 2세트 적재·신선도·사전 검증 소크 리포트
+# Hapsu PoC 2 — Pipelines 2-Set Ingest, Freshness & Pre-Validation Soak Report
 
-## 운영자 판정 (docs/poc-runbook.md 4.4절 기준)
+## Operator Verdict (Per `docs/poc-runbook.md` §4.4)
 
-- **런북 기준 판정: `PASS`** — 판정 항목 C3, C5, C6, C9, C12, C13이 모두 통과했습니다. 응답한 이벤트 5,122,506건 중 유실 0, 조회 반영 지연 p95 86.9초(기준 150초 미만), 스키마 위반 적재 0, 배포 8회 구간 유실 0, 중복률 0.018%(전부 하네스 재전송), 포기한 요청 0.
-- **하네스 판정은 `FIX_AND_RERUN_POC2`이며 그대로 둡니다.** 원인은 C8(장애 주입) 하나이고, 아래 네 항목으로 구성됩니다.
+- **Runbook Verdict: `PASS`** — All governing criteria (C3, C5, C6, C9, C12, C13) passed: 0 lost out of 5,122,506 acknowledged events, query visibility latency p95 86.9 s (threshold < 150 s), 0 schema-violating rows ingested, 0 loss across 8 deployments, 0.018% duplicate rate (all harness retries), and 0 abandoned requests.
+- **Automated harness verdict remains `FIX_AND_RERUN_POC2` (left untouched).** The sole cause is C8 (fault injection), broken down across the four items below:
 
-| C8 항목 | 실측 | 분류 |
+| C8 Item | Observed | Classification |
 |---|---|---|
-| `byte_rate_limit` | 480건 전부 200, 429 없음 | 런북 4.4의 알려진 예외. Workers Rate Limiting은 한도의 몇 배가 들어와야 걸립니다(work-plan 8절 11번) |
-| `ip_rate_limit` | 16,800건 중 401이 16,756건, 429 없음. 나머지 44건은 연결 오류 | 런북 4.4의 알려진 예외(같은 이유). 연결 오류는 아래 네트워크 끊김 |
-| `send_failure` | 미실행 | 런북 4.4의 알려진 예외(주입 방법 미검증으로 생략) |
-| `oversize_gzip` | 7건 중 6건 413 `body_too_large`, 1건은 응답 없음(연결 오류, 2026-11-30T03:56:00Z, 10.1초 타임아웃) | **런북에 없는 불일치.** Worker의 잘못된 응답이 아니라 실행 머신의 네트워크 끊김 구간에 요청이 닿지 못한 것입니다. 같은 종류의 나머지 6건은 기대대로 응답했습니다 |
+| `byte_rate_limit` | All 480 returned 200, zero 429 | Known exception in runbook §4.4. Workers Rate Limiting only engages at several multiples of the configured limit (work-plan §8 #11) |
+| `ip_rate_limit` | 16,756 of 16,800 returned 401, zero 429; remaining 44 were connection errors | Known exception in runbook §4.4 (same reason). Connection errors came from the runner network outage below |
+| `send_failure` | Not executed | Known exception in runbook §4.4 (omitted due to unverified injection method) |
+| `oversize_gzip` | 6 of 7 returned 413 `body_too_large`; 1 got no response (connection error, 2026-11-30T03:56:00Z, 10.1 s timeout) | **Mismatch not listed in runbook.** Not a Worker bug—the request never reached Cloudflare during the runner machine's network outage. All 6 other injections returned the expected 413 |
 
-- **엣지 유실(C4, 별도 보고)**: 기대 102,443건 중 유실 0. 중복 행 19.
-- **미측정**: C11(Worker 로그 카운터 대조). `tail.jsonl`이 1.37 GB로 커져 검증 단계가 읽지 못했습니다(하네스 한계, 수정하지 않음). 리허설에서는 격리 19건 대 원장 19건으로 일치했습니다.
-- **실제 지출**: 청구 내역을 조회하지 않았으므로 사용량으로 추정한 값입니다. **약 $0.12~0.15.** Basin SQL이 대부분입니다(15초 간격 프로브 폴링 약 5,900회 × 최소 과금 10 MB ≈ 59 GB, 무료 10 GB 제외 후 $0.0025/GB; 검증은 59회 139 MB). Pipelines 기록량은 비압축 1.18 GB로 무료 구간(50 GB/월) 안이고, Workers 요청 약 22만 건도 포함량 안입니다. 이 계정의 월 무료 구간이 이미 소진됐다면 최대 $0.3 정도 더 듭니다. 중단된 실행 2회와 리허설 2회는 여기에 포함하지 않았습니다(합쳐서 1시간 반 분량).
+- **Edge loss (C4, reported separately)**: 0 lost out of 102,443 expected; 19 duplicate rows.
+- **Unmeasured**: C11 (Worker log counter reconciliation). `tail.jsonl` grew to 1.37 GB and exceeded what the verify step could read (harness limitation, left unmodified). In rehearsal, quarantine matched 19 vs. 19 in the ledger.
+- **Estimated spend**: Usage-based estimate (invoice not queried): **~$0.12–0.15**, mostly Basin SQL (~5,900 probe polls every 15 s × 10 MB minimum ≈ 59 GB, billed at $0.0025/GB after 10 GB free tier; verification ran 59 queries / 139 MB). Pipelines volume was 1.18 GB uncompressed (within 50 GB/mo free tier), and ~220k Workers requests fell within included requests. If the account's monthly free tiers were already exhausted, add up to ~$0.30. Excludes 2 aborted runs and 2 rehearsals (~1.5 hours combined).
 
-### 실행 환경에서 달라진 점
+### Environment Adjustments During Execution
 
-- **실행 머신의 네트워크**: Cloudflare까지 왕복 지연이 약 148 ms였고(TCP 연결 p90 275 ms), 두 번 끊겼습니다. 2026-11-29T12:25~12:33Z에 연결 실패 567건, 2026-11-30T03:10~04:15Z에 약 4,030건(연결 타임아웃, `ECONNRESET`). 전체 연결 실패는 트래픽 4,579건, 프로브 130건이고 모두 재시도로 응답받았습니다(한 요청의 최대 시도 12회, 포기 기준 15회). 프로브 폴링도 92회 실패해 03시(UTC) 시간대 p95가 141.8초, 최대 260.9초로 올라갔습니다. 다른 시간대의 p95는 80~102초입니다.
-- **Node 연결 대기 시간**: `NODE_OPTIONS=--network-family-autoselection-attempt-timeout=5000`으로 실행했습니다. Node 기본값(주소당 250 ms)에서는 위 지연 때문에 첫 리허설의 요청 940건 중 595건이 연결 단계에서 실패했고 지연 p95가 212초로 측정됐습니다. 하네스 코드는 수정하지 않았습니다.
-- **배포 명령**: `wrangler secret put`에 최대 6회 재시도를 넣었습니다(같은 지연으로 `wrangler`가 `fetch failed`를 반복). 본 실행의 배포 8회는 모두 첫 시도에 성공했습니다.
-- **실행 방식**: 런북의 `nohup ... soak.ts all` 대신 launchd 작업으로 `start` → (중단 시 `resume`) → 30분 대기 → `verify`를 실행했습니다. `nohup`으로 띄운 두 번의 본 실행(`p2p4s8e5` 34분, `p2n9ezl6` 40분)이 에이전트 세션 종료 때 `SIGTERM`을 받아 중단됐기 때문입니다. 두 실행은 이어가지 않고 버렸으며, 이 리포트의 실행 `p2de6zu6`는 중단 없이 24.5시간을 채웠습니다.
-- **같은 테이블에 섞인 데이터**: 리허설 2회(각 약 1.5만 건)와 중단된 실행 2회(약 13만, 15만 건)가 같은 인스턴스·프로젝트에 적재됐습니다. 대조는 실행 ID로 시작하는 `event_id` 범위로 하므로 이 실행의 수치에는 들어가지 않고, "원장 밖 ID 0"으로 확인됩니다. C7의 `recordsIn`은 계정의 모든 파이프라인 합계라 다른 실행과 스테이징 분량이 섞여 있습니다.
-- **CPU**: 요청당 p50 중앙값 3.43 ms로 리허설(0.66 ms)보다 높습니다. 배치가 커진 영향으로 보이며 시간대 간 안정 기준(C10)은 통과했습니다.
-- **정리**: 판정 후 인스턴스를 삭제했고 `provision.py list`에 이 실행의 라벨(`soak`)이 남지 않은 것을 확인했습니다.
+- **Runner machine network**: Round-trip latency to Cloudflare was ~148 ms (TCP connect p90 275 ms) with two outages: 567 connection failures during 2026-11-29T12:25–12:33Z and ~4,030 during 2026-11-30T03:10–04:15Z (connect timeouts, `ECONNRESET`). Total connection failures were 4,579 on traffic and 130 on probes; all succeeded on retry (max 12 attempts, abandon threshold 15). 92 probe polls also failed, lifting the 03:00 UTC hour p95 to 141.8 s (max 260.9 s); all other hours stayed at p95 80–102 s.
+- **Node connect timeout**: Ran with `NODE_OPTIONS=--network-family-autoselection-attempt-timeout=5000`. Under Node's 250 ms default per address, the first rehearsal failed 595 of 940 requests at connect and measured p95 latency at 212 s. No harness code was modified.
+- **Deploy command**: Wrapped `wrangler secret put` with up to 6 retries (same latency caused `wrangler` `fetch failed` errors). All 8 deploys during the main run succeeded on attempt 1.
+- **Process management**: Used a launchd job to run `start` → (`resume` if interrupted) → 30-min wait → `verify` instead of `nohup ... soak.ts all`, because two earlier `nohup` main runs (`p2p4s8e5` at 34 min, `p2n9ezl6` at 40 min) received `SIGTERM` when the agent session closed. Both aborted runs were discarded; run `p2de6zu6` reported here ran 24.5 hours uninterrupted.
+- **Co-located data in the same table**: Two rehearsals (~15k events each) and two aborted runs (~130k and ~150k events) landed in the same instance/project. Reconciliation scopes strictly to the run-ID prefix of `event_id`, excluding those runs and confirming 0 out-of-ledger IDs. `recordsIn` in C7 is an account-wide pipelines total and includes other runs and staging traffic.
+- **CPU**: Median p50 CPU per request was 3.43 ms vs. 0.66 ms in rehearsal, likely due to larger batches; hourly stability criterion (C10) passed.
+- **Cleanup**: Tore down the instance after verdict and verified `provision.py list` shows no remaining `soak` label.
 
 ---
 
-> 아래는 하네스가 생성한 원문입니다.
+> Below is the raw report generated by the harness (translated to English).
 
-- **판정**: **`FIX_AND_RERUN_POC2`** — Worker 또는 실행 환경의 실패 항목을 고친 뒤 소크 재실행
-- 항목: PASS 11 / WARN 0 / FAIL 1 / 미측정 1 (해당: C8)
-- 실행 ID `p2de6zu6` · 모드 `full` · 시작 2026-11-29T12:05:50.241Z (UTC) · 정상 종료 예
-- 프로젝트 `soak` · 네임스페이스 `hapsu` · 생성 2026-11-30T13:11:18.500Z
+- **Verdict**: **`FIX_AND_RERUN_POC2`** — Fix failed Worker or environment items and re-run soak
+- Summary: PASS 11 / WARN 0 / FAIL 1 / Unmeasured 1 (Failed: C8)
+- Run ID `p2de6zu6` · Mode `full` · Started 2026-11-29T12:05:50.241Z (UTC) · Clean exit: yes
+- Project `soak` · Namespace `hapsu` · Generated 2026-11-30T13:11:18.500Z
 
-## 통과 기준
+## Acceptance Criteria
 
-| # | 항목 | 결과 | 기준 | 실측 |
+| # | Criterion | Result | Threshold | Measured |
 |---|---|---|---|---|
-| C1 | 소크 시간 | PASS | >= 24h 트래픽 (중단 시간 제외) | 트래픽 24.50시간, 중단 0초 |
-| C2 | 부하 프로필 | PASS | 정상 >= 47.5건/초, 버스트마다 >= 900건/초 | 정상 50.0건/초, 버스트 25회 최저 990.9건/초 |
-| C3 | 응답한 이벤트 유실 (events) (브리프 기준) | PASS | acked_missing = 0 | 응답 5122506건 중 존재 5122506, 유실 0, 늦게 도착 0, 미응답·존재 0, 원장 밖 ID 0 |
-| C4 | 응답한 엣지 유실 (identity_edges) (브리프 기준) | PASS | acked identify 이벤트의 엣지 missing = 0 | 기대 102443, 존재 102443, 유실 0, 예상 밖 0 |
-| C5 | 조회 반영 지연 p95 (브리프 기준) | PASS | 전체 p95 < 150초 (상한값 기준), 미관측 프로브 0 | events p50 56.8s / p95 86.9s / max 260.9s (하한 p95 67.1s), 최악 시간대 p95 141.8s, 미관측 0; edges p95 89.2s |
-| C6 | 스키마 위반 사전 격리 (브리프 기준) | PASS | x 레인 적재 0, 같은 배치 정상 이벤트 유실 0, 429 플러드 적재 0 | 불량 이벤트 7782건 중 적재 0, 배치 동료 3125건 중 유실 0, 제한된 플러드 적재 0 |
-| C7 | Pipelines 측 드롭 지표 (브리프 기준) | PASS | userErrors = 0, decodeErrors = 0 | 드롭 0 ({}), decodeErrors 0, recordsIn 5053361 |
-| C8 | 장애 주입 기대 응답 | **FAIL** | 종류마다 1회 이상 주입, 모든 응답이 기대값 | 실패 oversize_gzip, byte_rate_limit, ip_rate_limit; 미실행 send_failure |
-| C9 | 배포 중 트래픽 유지 | PASS | 배포 1회 이상 성공, 배포 구간 응답 이벤트 유실 0 | 배포 8회 (성공 8), 배포 구간 유실 0 |
-| C10 | 요청당 CPU ms 안정 (브리프 기준) | PASS | 시간대별 p99 최대 <= 중앙값 x2, p50 최대 <= 중앙값 x1.5 | p50 중앙값 3.43ms (최대 4.46), p99 중앙값 21.27ms (최대 29.90) |
-| C11 | Worker 로그 카운터 대조 | 미측정 | 격리 카운터 = 원장 불량 이벤트 수 | tail 캡처 없음 (P2_TAIL_CMD) |
-| C12 | 중복률 | PASS | <= 1% (브리프 v1+ 스케일 모듈 임계값; 초과는 WARN) | 중복 행 927 (0.018%), 하네스 재전송 927, 플랫폼 0 |
-| C13 | 정상 트래픽 응답 | PASS | 정상 요청의 429 외 4xx = 0, 포기 요청 0 | 요청 204586, 응답 204586, 포기 0, 거부 0, 4xx 0 |
+| C1 | Soak duration | PASS | >= 24h traffic (excluding downtime) | 24.50h traffic, 0s downtime |
+| C2 | Load profile | PASS | Steady >= 47.5 events/s, every burst >= 900 events/s | Steady 50.0 events/s, 25 bursts min 990.9 events/s |
+| C3 | Acknowledged event loss (`events`) (brief criterion) | PASS | `acked_missing = 0` | 5122506 acked, 5122506 present, 0 missing, 0 late, 0 unacked-present, 0 out-of-ledger IDs |
+| C4 | Acknowledged edge loss (`identity_edges`) (brief criterion) | PASS | `missing = 0` for acked identify events | 102443 expected, 102443 present, 0 missing, 0 unexpected |
+| C5 | Query visibility latency p95 (brief criterion) | PASS | Overall p95 < 150 s (upper bound), 0 unobserved probes | `events` p50 56.8s / p95 86.9s / max 260.9s (lower-bound p95 67.1s), worst hour p95 141.8s, 0 unobserved; `edges` p95 89.2s |
+| C6 | Schema-violation pre-quarantine (brief criterion) | PASS | 0 ingested from `x` lane, 0 valid batch siblings lost, 0 429 flood rows ingested | 0 ingested of 7782 malformed, 0 lost of 3125 batch siblings, 0 throttled flood rows ingested |
+| C7 | Pipelines drop metrics (brief criterion) | PASS | `userErrors = 0`, `decodeErrors = 0` | 0 drops (`{}`), `decodeErrors 0`, `recordsIn 5053361` |
+| C8 | Fault-injection expected responses | **FAIL** | ≥1 injection per type, all responses match expected | Failed: `oversize_gzip`, `byte_rate_limit`, `ip_rate_limit`; not run: `send_failure` |
+| C9 | Live traffic across deploys | PASS | ≥1 successful deploy, 0 acked event loss during deploy windows | 8 deploys (8 succeeded), 0 lost during deploy windows |
+| C10 | Stable CPU ms per request (brief criterion) | PASS | Hourly max p99 <= median × 2, max p50 <= median × 1.5 | p50 median 3.43ms (max 4.46), p99 median 21.27ms (max 29.90) |
+| C11 | Worker log counter reconciliation | Unmeasured | Quarantine counter = ledger malformed count | No tail capture (`P2_TAIL_CMD`) |
+| C12 | Duplicate rate | PASS | <= 1% (brief v1+ scale-module threshold; WARN above) | 927 duplicate rows (0.018%), 927 harness retries, 0 platform |
+| C13 | Steady traffic responses | PASS | 0 non-429 4xx on normal requests, 0 abandoned requests | 204586 requests, 204586 acked, 0 abandoned, 0 rejected, 0 4xx |
 
-## 부하
+## Load
 
-- 이벤트 5,122,506건 / 요청 200,177건 (평균 배치 25.6건, gzip 25.1%)
-- 정상 구간 50.0건/초, 버스트 25회: 1000, 1000, 1002, 999, 1001, 1000, 1002, 991, 1002, 999, 998, 1000, 1001, 1000, 1000, 998, 1000, 1002, 1002, 1002, 1000, 1000, 999, 1000, 1000건/초
-- 프로필별 요청: segment-rn 66559, posthog-rn 66793, segment-py 33548, posthog-py 33277
+- 5,122,506 events / 200,177 requests (avg batch 25.6 events, 25.1% gzip)
+- Steady 50.0 events/s, 25 bursts: 1000, 1000, 1002, 999, 1001, 1000, 1002, 991, 1002, 999, 998, 1000, 1001, 1000, 1000, 998, 1000, 1002, 1002, 1002, 1000, 1000, 999, 1000, 1000 events/s
+- Requests by profile: `segment-rn` 66559, `posthog-rn` 66793, `segment-py` 33548, `posthog-py` 33277
 
-## 원장 대조 (events, 레인 e)
+## Ledger Reconciliation (`events`, lane `e`)
 
-| 구분 | 건수 |
+| Category | Count |
 |---|---|
-| 보냄 | 5,122,506 |
-| 응답(2xx) | 5,122,506 |
-| 응답·존재 | 5,122,506 |
-| **응답·유실** | 0 |
-| 응답·늦게 도착 | 0 |
-| 미응답·존재 (at-least-once 허용) | 0 |
-| 미응답·부재 | 0 |
-| 원장 밖 ID | 0 |
+| Sent | 5,122,506 |
+| Acknowledged (2xx) | 5,122,506 |
+| Acked & present | 5,122,506 |
+| **Acked & missing** | 0 |
+| Acked & late | 0 |
+| Unacked & present (allowed by at-least-once) | 0 |
+| Unacked & absent | 0 |
+| Out-of-ledger IDs | 0 |
 
-- 중복 행 927 (0.018%): 하네스 재전송 ID 927, 한 번만 보낸 ID 0
-- 엣지: 기대 102443, 존재 102443, 유실 0, 미응답·존재 0, 중복 행 19
-- 블록 513개 (집계로 확정 513, ID 목록 조회 0); 쿼리 59회, 스캔 139.4 MB
+- Duplicate rows: 927 (0.018%) — 927 harness-retried IDs, 0 sent-once IDs
+- Edges: 102443 expected, 102443 present, 0 missing, 0 unacked-present, 19 duplicate rows
+- 513 blocks (513 confirmed by aggregate, 0 ID-list lookups); 59 queries, 139.4 MB scanned
 
-## 신선도 (프로브)
+## Freshness (Probes)
 
-- `events`: 프로브 4409, 관측 4409; 상한 p50 56.8s / p95 86.9s / max 260.9s; 하한 p95 67.1s; 구간별 p95 steady 86.9, burst 87.0, deploy 89.4, fault 86.9
-- `identity_edges`: 프로브 1470, 관측 1470; 상한 p50 56.9s / p95 89.2s / max 271.0s; 하한 p95 69.7s; 구간별 p95 steady 89.4, burst 78.4, deploy 86.7, fault 79.2
+- `events`: 4409 probes, 4409 observed; upper-bound p50 56.8s / p95 86.9s / max 260.9s; lower-bound p95 67.1s; per-phase p95 steady 86.9, burst 87.0, deploy 89.4, fault 86.9
+- `identity_edges`: 1470 probes, 1470 observed; upper-bound p50 56.9s / p95 89.2s / max 271.0s; lower-bound p95 69.7s; per-phase p95 steady 89.4, burst 78.4, deploy 86.7, fault 79.2
 
-| 시간(UTC) | n | p50 | p95 | max |
+| Hour (UTC) | n | p50 | p95 | max |
 |---|---|---|---|---|
 | 2026-11-29T12 | 163 | 56.5 | 98.1 | 158.2 |
 | 2026-11-29T13 | 180 | 57.6 | 87.3 | 100.6 |
@@ -109,25 +109,25 @@
 | 2026-11-30T11 | 180 | 56.9 | 87.7 | 98.0 |
 | 2026-11-30T12 | 107 | 59.0 | 88.6 | 97.8 |
 
-## 장애 주입
+## Fault Injection
 
-| 종류 | 주입 | 요청 | 기대와 다름 | 판정 | 응답 분포 |
+| Kind | Injections | Requests | Unexpected | Verdict | Status Distribution |
 |---|---|---|---|---|---|
 | schema_violation | 7 | 140 | 0 | OK | 200: 140 |
 | gzip_bomb | 7 | 7 | 0 | OK | 413 body_too_large: 7 |
 | oversize_plain | 7 | 7 | 0 | OK | 413 wire_too_large: 7 |
-| oversize_gzip | 7 | 7 | 1 | **불일치** | 0: 1; 413 body_too_large: 6 |
+| oversize_gzip | 7 | 7 | 1 | **Mismatch** | 0: 1; 413 body_too_large: 6 |
 | too_many_events | 7 | 7 | 0 | OK | 413 too_many_events: 7 |
 | malformed_json | 7 | 7 | 0 | OK | 400 malformed_body: 7 |
 | bad_gzip | 7 | 7 | 0 | OK | 400 bad_gzip: 7 |
 | unknown_key | 6 | 6 | 0 | OK | 401 unknown_write_key: 6 |
-| byte_rate_limit | 6 | 480 | 0 | **불일치** | 200: 480 |
-| send_failure | 0 | 0 | 0 | 미실행 |  |
-| ip_rate_limit | 6 | 16800 | 44 | **불일치** | 0: 44; 401 unknown_write_key: 16756 |
+| byte_rate_limit | 6 | 480 | 0 | **Mismatch** | 200: 480 |
+| send_failure | 0 | 0 | 0 | Not run | |
+| ip_rate_limit | 6 | 16800 | 44 | **Mismatch** | 0: 44; 401 unknown_write_key: 16756 |
 
-## 측정 방법과 한계
+## Methodology and Limits
 
-- 응답(acknowledged)은 2xx 응답을 받은 시도가 하나 이상 있는 요청입니다. 429(설계된 제한), 503, 5xx, 타임아웃은 미응답이며 SDK처럼 재시도합니다.
-- 신선도는 프로브를 응답받은 시도의 시작 시각부터, 처음 보인 폴링 시각까지입니다(상한). 하한은 직전 폴링 시각 기준입니다.
-- 블록 집계(COUNT/COUNT DISTINCT)가 보낸 seq 수와 같으면 블록 전체가 존재한다고 확정하고, 다르면 ID 목록으로 정확히 대조합니다.
-- CPU는 GraphQL `workersInvocationsAdaptive`(적응 샘플링) 시간대별 분위수, 없으면 tail `cpuTime`입니다.
+- Acknowledged means at least one attempt received a 2xx response. 429 (intentional throttle), 503, 5xx, and timeouts count as unacknowledged and are retried like an SDK.
+- Freshness upper bound is measured from the start of the acknowledged probe attempt to the first poll where it appeared; lower bound uses the immediately preceding poll.
+- If a block's aggregate (`COUNT` / `COUNT DISTINCT`) matches the sent sequence count, the entire block is confirmed present; otherwise exact ID-list reconciliation runs.
+- CPU comes from GraphQL `workersInvocationsAdaptive` (adaptive sampling) hourly quantiles, falling back to tail `cpuTime`.

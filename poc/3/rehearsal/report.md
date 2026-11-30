@@ -1,26 +1,26 @@
-# Hapsu PoC 3 리포트 — 주간 TTL/GDPR 정리 잡
+# Hapsu PoC 3 Report — Weekly TTL/GDPR Cleanup Job
 
-- **판정**: **`PENDING`** — 남은 단계(달력 계획 참고)를 실행하면 최종 판정
-- 항목: PASS 8 / WARN 1 / FAIL 0 / 대기 1 / 판정 불가 0
-- **리허설 실행**입니다(소규모, 대기 생략). 수치는 하네스 동작 확인용이며 게이트 판정에 쓰지 않습니다.
-- 프로파일: `rehearsal` (rehearsal: sparse days, ~2k rows per day), 설정일 S = 2026-11-29, 생성 2026-11-29T08:59:36+00:00
+- **Verdict**: **`PENDING`** — Run remaining stages (see calendar schedule) for final verdict
+- Summary: PASS 8 / WARN 1 / FAIL 0 / Pending 1 / Indeterminate 0
+- **Rehearsal run** (small scale, wait skipped). Numbers verify harness behavior only and are not used for gate decisions.
+- Profile: `rehearsal` (rehearsal: sparse days, ~2k rows per day), Setup day S = 2026-11-29, Generated 2026-11-29T08:59:36+00:00
 
-| # | 통과 기준 | 판정 | 실측 요약 | 기준 |
+| # | Acceptance Criterion | Verdict | Measured Summary | Threshold |
 |---|---|---|---|---|
-| 1 | TTL: 365일 초과 파티션 메타데이터 드롭 (events + identity_edges) < 30초 | **PASS** | {"job_exec_s": 24.169, "statuses": ["dropped", "dropped"]} | < 30 s, both tables `dropped`, metadata-only |
-| 2 | 준비 구간 ≥150초 동안 Pipelines 스냅샷 변경(snap_changed=True) 상태에서 2단계 커밋 성공 | **PASS** | {"events": {"prepare_window_s": 1790.2, "pipelines_commits_in_window": 26, "snap_changed": true, "commit_ms": 130618.9, "attempts": 1, "conflicts": 0}} | window ≥ 150 s, snap_changed=True, committed |
-| 3 | 365일 활동 유저 1명 삭제 (PostHog 식별 후 user_id IS NULL 행 포함) | **PASS** | {"target_rows_before": 544, "target_user_id_null_before": 362, "target_rows_left_in_rewritten_partitions": 0} | 대상 행 0 (재작성한 파티션 전체), PostHog user_id NULL 행 포함 |
-| 4 | 공용 기기(익명 ID 1개에 2명 연결): 타 유저 데이터 무손상 | **PASS** | {"shared_anon": {"before": 14, "after": 14}, "other_user_b": {"before": 24, "after": 24}, "tombstones_for_SH": 1} | SH 익명 행·B 행·이웃 N 행 불변, SH→T 묘비, SH→B 유지 |
-| 5 | 커밋 실패 주입: 고아 파일 0 (자가 정리) | **PASS** | {"final_orphans": 0} | 거부·결과불명 후 정리 시 job 파일 0, 응답 유실 시 참조 파일 손실 0, 최종 고아 0 |
-| 6 | GDPR 1명 삭제: 총 재작성 GB·소요 시간·피크 메모리 측정 | **PASS** | {"bytes_rewritten_gb": 0.027, "workflow_duration_s": 2053.9, "peak_memory_mb": 233.7} | 측정 완료; 피크 메모리 < 인스턴스 메모리의 80% (standard-1 4096 MiB) |
-| 7 | 컴팩션 일시 OFF → 2단계 커밋 → ON (events + identity_edges) | **PASS** | {"service_after_run": {"events": "enabled", "identity_edges": "enabled"}} | before=enabled, 잡 동안 disabled, 종료 후 enabled (서비스에서 재확인) |
-| 8 | 며칠 뒤 재조회: 대상 행 0 · 전체 정상 행 수 불변 (부활·중복 없음) | **WARN** | {"hours_after_commit": 0.2, "days_changed": 0, "target_rows_left": 0} | 커밋 ≥48시간 뒤, 재작성 파티션의 일별 행 수 = 커밋 직후, 대상 0, COUNT = COUNT(DISTINCT) 불변 |
-| 9 | 스냅샷 만료(1d) 후 R2에서 옛 파일 객체 실제 소멸 | 대기 | {"hours_after_commit": 0.1, "removed_by_jobs": 301, "still_in_r2": 301} | 잡이 테이블에서 뺀 파일(GDPR 원본 + TTL 드롭) 중 R2에 남은 것 0, job 고아 0 |
-| 10 | Workflows + Containers 실행 (작업 계획 8절 결정 7: 긴 exec 생존, 콜드 스타트, 메모리) | **PASS** | {"longest_step": {"name": "rewrite events/2026-03-01", "wall_s": 16.8, "exec_s": 16.4}, "cold_start_s_gdpr": 8.2, "steps_reusing_container": "148/148"} | 인스턴스 complete, 컨테이너 유실로 인한 재시도 0, 피크 메모리 < 80% |
+| 1 | TTL: metadata drop of partitions >365d (`events` + `identity_edges`) < 30 s | **PASS** | {"job_exec_s": 24.169, "statuses": ["dropped", "dropped"]} | < 30 s, both tables `dropped`, metadata-only |
+| 2 | Two-phase commit succeeds with Pipelines snapshot changes (`snap_changed=True`) during ≥150 s prepare window | **PASS** | {"events": {"prepare_window_s": 1790.2, "pipelines_commits_in_window": 26, "snap_changed": true, "commit_ms": 130618.9, "attempts": 1, "conflicts": 0}} | window ≥ 150 s, `snap_changed=True`, committed |
+| 3 | Delete 1 user active over 365 days (incl. PostHog identified `user_id IS NULL` rows) | **PASS** | {"target_rows_before": 544, "target_user_id_null_before": 362, "target_rows_left_in_rewritten_partitions": 0} | 0 target rows (across all rewritten partitions), incl. PostHog `user_id IS NULL` rows |
+| 4 | Shared device (1 anonymous ID linked to 2 users): other user data intact | **PASS** | {"shared_anon": {"before": 14, "after": 14}, "other_user_b": {"before": 24, "after": 24}, "tombstones_for_SH": 1} | SH anon rows, B rows, neighbour N rows unchanged; SH→T tombstoned; SH→B kept |
+| 5 | Commit fault injection: 0 orphan files (self-cleanup) | **PASS** | {"final_orphans": 0} | 0 job files after reject/unknown cleanup, 0 referenced files lost on lost response, 0 final orphans |
+| 6 | GDPR 1-user deletion: measure total rewritten GB, duration, and peak memory | **PASS** | {"bytes_rewritten_gb": 0.027, "workflow_duration_s": 2053.9, "peak_memory_mb": 233.7} | Measured; peak memory < 80% of instance memory (`standard-1` 4096 MiB) |
+| 7 | Compaction paused OFF → two-phase commit → ON (`events` + `identity_edges`) | **PASS** | {"service_after_run": {"events": "enabled", "identity_edges": "enabled"}} | `before=enabled`, `disabled` during job, `enabled` afterward (re-verified via API) |
+| 8 | Re-query days later: 0 target rows & unchanged valid counts (no resurrection/duplication) | **WARN** | {"hours_after_commit": 0.2, "days_changed": 0, "target_rows_left": 0} | ≥48 h after commit, per-day row counts on rewritten partitions = right after commit, 0 target, `COUNT = COUNT(DISTINCT)` unchanged |
+| 9 | Physical R2 disappearance of old file objects after `1d` snapshot expiration | Pending | {"hours_after_commit": 0.1, "removed_by_jobs": 301, "still_in_r2": 301} | 0 files removed by jobs (GDPR originals + TTL drops) still in R2, 0 job orphans |
+| 10 | Workflows + Containers execution (work-plan §8 #7: long `exec` survival, cold start, memory) | **PASS** | {"longest_step": {"name": "rewrite events/2026-03-01", "wall_s": 16.8, "exec_s": 16.4}, "cold_start_s_gdpr": 8.2, "steps_reusing_container": "148/148"} | Instance `complete`, 0 retries from lost containers, peak memory < 80% |
 
-## TTL: 365일 초과 파티션 메타데이터 드롭 (events + identity_edges) < 30초
+## TTL: metadata drop of partitions >365d (`events` + `identity_edges`) < 30 s
 
-판정 **PASS**. 측정값은 컨테이너 안 잡 프로세스 시간(exec). 콜드 스타트 포함 스텝 시간은 별도 표기
+Verdict **PASS**. Measurement is in-container job process time (`exec`); step duration including cold start is reported separately.
 
 ```json
 {
@@ -52,9 +52,9 @@
 }
 ```
 
-## 준비 구간 ≥150초 동안 Pipelines 스냅샷 변경(snap_changed=True) 상태에서 2단계 커밋 성공
+## Two-phase commit succeeds with Pipelines snapshot changes (`snap_changed=True`) during ≥150 s prepare window
 
-판정 **PASS**. events 기준 판정, identity_edges는 함께 기록
+Verdict **PASS**. Judged on `events`; `identity_edges` recorded alongside.
 
 ```json
 {
@@ -79,9 +79,9 @@
 }
 ```
 
-## 365일 활동 유저 1명 삭제 (PostHog 식별 후 user_id IS NULL 행 포함)
+## Delete 1 user active over 365 days (incl. PostHog identified `user_id IS NULL` rows)
 
-판정 **PASS**. 닫힌 파티션(48시간)만 재작성; 더 새 파티션의 행은 job이 deferred로 보고하고 다음 주 배치가 처리
+Verdict **PASS**. Rewrites closed partitions (>48 h) only; rows in newer partitions are reported as `deferred` and processed in the next weekly batch.
 
 ```json
 {
@@ -114,9 +114,9 @@
 }
 ```
 
-## 공용 기기(익명 ID 1개에 2명 연결): 타 유저 데이터 무손상
+## Shared device (1 anonymous ID linked to 2 users): other user data intact
 
-판정 **PASS**.
+Verdict **PASS**.
 
 ```json
 {
@@ -139,9 +139,9 @@
 }
 ```
 
-## 커밋 실패 주입: 고아 파일 0 (자가 정리)
+## Commit fault injection: 0 orphan files (self-cleanup)
 
-판정 **PASS**. 실제 카탈로그 앞 로컬 TLS 프록시가 job 커밋 요청만 실패시킴(제품 코드 무변경).
+Verdict **PASS**. A local TLS proxy in front of the live catalog failed only job commit requests (product code unmodified).
 
 ```json
 {
@@ -259,9 +259,9 @@
 }
 ```
 
-## GDPR 1명 삭제: 총 재작성 GB·소요 시간·피크 메모리 측정
+## GDPR 1-user deletion: measure total rewritten GB, duration, and peak memory
 
-판정 **PASS**.
+Verdict **PASS**.
 
 ```json
 {
@@ -312,7 +312,7 @@
     },
     "non_events_rewrite_steps_s": 914.3,
     "at_100m_per_month": {
-      "assumption": "하루 = 측정한 고밀도 하루(100M/월 = 3.3M 행/일, 128MB 목표 파일 4개); 대상 유저 행이 모든 파일에 있음(최악)",
+      "assumption": "1 day = measured dense day (100M/mo = 3.3M rows/day, four 128 MB target files); target user rows appear in every file (worst case)",
       "rewrite_gb": 0.9,
       "read_gb": 0.9,
       "rewrite_steps_hours": 1.55,
@@ -324,9 +324,9 @@
 }
 ```
 
-## 컴팩션 일시 OFF → 2단계 커밋 → ON (events + identity_edges)
+## Compaction paused OFF → two-phase commit → ON (`events` + `identity_edges`)
 
-판정 **PASS**.
+Verdict **PASS**.
 
 ```json
 {
@@ -349,9 +349,9 @@
 }
 ```
 
-## 며칠 뒤 재조회: 대상 행 0 · 전체 정상 행 수 불변 (부활·중복 없음)
+## Re-query days later: 0 target rows & unchanged valid counts (no resurrection/duplication)
 
-판정 **WARN**. 48시간 이전 재조회는 WARN(리허설)
+Verdict **WARN**. Re-query earlier than 48 hours is WARN (rehearsal).
 
 ```json
 {
@@ -375,9 +375,9 @@
 }
 ```
 
-## 스냅샷 만료(1d) 후 R2에서 옛 파일 객체 실제 소멸
+## Physical R2 disappearance of old file objects after `1d` snapshot expiration
 
-판정 대기. 만료가 아직 돌지 않음: 12시간 뒤 `expire` 재실행
+Pending. Expiration has not run yet: re-run `expire` in 12 hours.
 
 ```json
 {
@@ -419,9 +419,9 @@
 }
 ```
 
-## Workflows + Containers 실행 (작업 계획 8절 결정 7: 긴 exec 생존, 콜드 스타트, 메모리)
+## Workflows + Containers execution (work-plan §8 #7: long `exec` survival, cold start, memory)
 
-판정 **PASS**.
+Verdict **PASS**.
 
 ```json
 {
@@ -442,7 +442,7 @@
 }
 ```
 
-## 설정·실행 기록
+## Setup & Execution Log
 
 ```json
 {
@@ -614,4 +614,4 @@
 }
 ```
 
-계정 ID와 토큰은 리포트에 넣지 않습니다. 원시 측정값은 `poc/.state/poc3/<instance>/results/`(git 제외)에 있습니다.
+Account IDs and tokens are never included in reports. Raw measurements live in `poc/.state/poc3/<instance>/results/` (gitignored).
