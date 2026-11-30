@@ -1,6 +1,6 @@
 {
   "poc": 3,
-  "generated_at": "2026-11-30T15:15:13+00:00",
+  "generated_at": "2026-11-30T15:16:05+00:00",
   "verdict": "NO_GO_POC3",
   "verdict_meaning": "동시 커밋 외 항목 탈락: 정리 잡 수정 후 재실행",
   "execution_notes": [
@@ -476,6 +476,31 @@
       "longest_step_wall_s": 526.018,
       "commit_job_internal_s": 516.7491,
       "note": "Legacy workflow_container_exec.longest_step considers only steps with durationMs visible in API output and omits truncated commit/finalize/plan outputs. The actual longest completed step is commit events; its exact container exec duration/reuse flag is unavailable from truncated API output. Wall time and job commit_ms above are separate direct measurements; no container exec duration is invented."
+    },
+    {
+      "at": "2026-11-30T15:16:05+00:00",
+      "kind": "postcheck_sql_timeout_resolved",
+      "result": "All 14-day windows, scenario edges and three dense-day distinct checks completed. No completed GDPR work replayed.",
+      "queries": 59,
+      "bytes_scanned": 2441476323,
+      "source": "run-batch-state history per-rewrite peak_memory_mb; dense event units >100 MB read (11), light units <=100 MB (352), matching profile dense/light counts.",
+      "per_unit_peak_memory": {
+        "dense_events": {
+          "units": 11,
+          "peak_memory_mb": 4083.9
+        },
+        "light_events": {
+          "units": 352,
+          "peak_memory_mb": 719.6
+        },
+        "identity_edges": {
+          "units": 363,
+          "peak_memory_mb": 195.6
+        }
+      },
+      "followup_a_from_utc": "2026-12-01T15:48:04.292000+00:00",
+      "followup_b_from_utc": "2026-12-02T00:15:00+00:00",
+      "preservation": "TTL NO_GO retained. Instance preserved; no teardown while NO_GO. A retries every 12 h if PENDING; B proceeds at its due time."
     }
   ],
   "prior_injection_attempts": [
