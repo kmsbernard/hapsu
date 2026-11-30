@@ -209,6 +209,12 @@ def c_ttl(c: Ctx) -> dict[str, Any]:
     rep = (step or {}).get("report") or {}
     statuses = [t.get("status") for t in rep.get("tables", [])]
     cutoff = rep.get("cutoff_day")
+    expected = {(c.d0 + timedelta(days=o)).isoformat() for o in c.profile.ttl_days}
+    before = c.run.get("pre", {}).get("tables", {})
+    missing_before = {t: sorted(expected - (before.get(t, {}).get("days") or {}).keys()) for t in TABLES}
+    reported = {t.get("table", "").split(".")[-1]: {p.get("day") for p in t.get("partitions", [])}
+                for t in rep.get("tables", [])}
+    missing_dropped = {t: sorted(expected - reported.get(t, set())) for t in TABLES}
     post = c.run.get("post", {}).get("tables", {})
     leftover = {t: [d for d in (post.get(t, {}).get("days") or {}) if cutoff and d < cutoff] for t in TABLES}
     dropped = {t.get("table", "?"): {"partitions": len(t.get("partitions", [])), "rows": t.get("rows"),
@@ -220,9 +226,12 @@ def c_ttl(c: Ctx) -> dict[str, Any]:
         "step_wall_s_incl_cold_start": (step or {}).get("wall_ms", 0) / 1000 if step and step.get("wall_ms") else None,
         "instance_status": c.ttl_inst.get("status"), "cutoff_day": cutoff, "statuses": statuses,
         "dropped": dropped, "partitions_older_than_cutoff_left": {t: len(v) for t, v in leftover.items()},
+        "expected_fixture_days": len(expected), "fixture_missing_before": missing_before,
+        "fixture_missing_from_drop": missing_dropped,
     }  # fmt: skip
     ok = (c.ttl_inst.get("status") == "complete" and exec_s is not None and exec_s < TTL_MAX_S
-          and statuses and all(s == "dropped" for s in statuses) and not any(leftover.values()))  # fmt: skip
+          and len(statuses) == len(TABLES) and all(s == "dropped" for s in statuses) and not any(leftover.values())
+          and not any(missing_before.values()) and not any(missing_dropped.values()))  # fmt: skip
     return _entry("ttl_under_30s", title, measured, f"< {TTL_MAX_S} s, both tables `dropped`, metadata-only",
                   _verdict(bool(ok)), "측정값은 컨테이너 안 잡 프로세스 시간(exec). 콜드 스타트 포함 스텝 시간은 별도 표기")  # fmt: skip
 
@@ -341,13 +350,24 @@ def c_inject(c: Ctx) -> dict[str, Any]:
     r = {x["mode"]: x for x in inj["rounds"]}
     rej, unk, lost = r.get("reject", {}), r.get("unknown", {}), r.get("lost", {})
     zero = lambda d: bool(d) and all(v == 0 for v in d.values())
+    interceptions = inj.get("proxy_intercepted", [])
+
+    def intercepted(mode: str) -> bool:
+        return any(x.get("mode") == mode and x.get("table") == "events" and (
+            (x.get("forwarded") is False) if mode != "lost" else
+            (x.get("forwarded") is True and 200 <= (x.get("upstream_status") or 0) < 300)
+        ) for x in interceptions)
+
     checks_ = {
+        "reject_proxy_intercepted": intercepted("reject"),
+        "unknown_proxy_intercepted": intercepted("unknown"),
+        "lost_proxy_forwarded_success": intercepted("lost"),
         "reject_failed_not_landed": rej.get("commit_exit") != 0 and rej.get("commit_landed") is False,
         "reject_events_files_removed_by_commit": (rej.get("objects_after_failure") or {}).get("events") == 0,
         "reject_all_files_gone_after_abort": zero(rej.get("objects_after_abort")),
         "unknown_failed_not_landed": unk.get("commit_exit") != 0 and unk.get("commit_landed") is False,
         "unknown_all_files_gone_after_abort": zero(unk.get("objects_after_abort")),
-        "lost_response_landed": lost.get("commit_landed") is True,
+        "lost_response_landed": lost.get("commit_exit") not in (None, 0) and lost.get("commit_landed") is True,
         "lost_response_no_referenced_file_deleted": lost.get("referenced_replacements_missing") == 0
         and lost.get("referenced_replacements", 0) > 0,
         "batch_finished_after_failures": (inj.get("finish") or {}).get("finalize_status") in ("finalized", "noop"),
@@ -356,9 +376,12 @@ def c_inject(c: Ctx) -> dict[str, Any]:
         "kept_rows_intact": (inj.get("rows_after") or {}).get("inject_keep") == (inj.get("seeded", {}).get("truth") or {}).get("inject_keep"),
         "compaction_restored": all(v == "enabled" for v in (inj.get("compaction_final") or {}).values()),
     }  # fmt: skip
-    measured = {"checks": checks_, "rounds": [{k: x.get(k) for k in ("mode", "replacement_objects_written", "commit_exit",
+    measured = {"cohort": inj.get("cohort"), "checks": checks_, "rounds": [{k: x.get(k) for k in ("mode", "replacement_objects_written", "commit_exit",
                 "commit_landed", "objects_after_failure", "objects_after_abort", "referenced_replacements",
-                "referenced_replacements_missing", "marker_objects_after_abort")} for x in inj["rounds"]],
+                "referenced_replacements_missing", "marker_objects_after_abort", "abort_reconcile_attempts",
+                "abort_reconcile_seconds", "proxy_intercepted")} for x in inj["rounds"]],
+                "proxy_intercepted": interceptions,
+                "abort_attempts": inj.get("abort_attempts", {}),
                 "final_orphans": inj.get("final_orphans"), "final_marker_objects": inj.get("final_marker_objects")}  # fmt: skip
     markers = inj.get("final_marker_objects") or 0
     note = "실제 카탈로그 앞 로컬 TLS 프록시가 job 커밋 요청만 실패시킴(제품 코드 무변경)."
@@ -797,6 +820,8 @@ def build(st: State, out_dir: Path) -> dict[str, Any]:
     followup_entries = [e for e in entries if e["id"] in FOLLOWUP_IDS]
     doc = {
         "poc": 3, "generated_at": iso(), "verdict": code, "verdict_meaning": meaning,
+        "execution_notes": st.data.get("execution_notes", []),
+        "prior_injection_attempts": setup.get("inject_history", []),
         "g1_verdict": g1_code, "g1_ready": g1_ready, "g1_meaning": g1_meaning,
         "followup_status": {
             "a_expiry_and_recheck": _group_status(entries, FOLLOWUP_A_IDS),
@@ -863,6 +888,8 @@ def render_md(doc: dict[str, Any]) -> str:
     L.append("")
     L.append(f"- **판정**: **`{doc['verdict']}`** — {doc['verdict_meaning']}")
     L.append(f"- **G1 게이트 판정**: **`{doc['g1_verdict']}`** — {doc['g1_meaning']}")
+    for note in doc.get("execution_notes", []):
+        L.append(f"- **실행 이력**: {_short(note, 3000)}")
     L.append(f"- **컴팩션 하네스 복구 개입**: {bool(doc.get('compaction_backstop_used'))} "
              f"(단계별: {_short(doc.get('compaction_backstops', {}), 1000)})")
     fs = doc["followup_status"]

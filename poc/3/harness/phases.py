@@ -34,6 +34,7 @@ from harness import checks, cloud, data
 from harness.env import (
     CURRENT,
     NAMESPACE,
+    POC_DIR,
     PROJECT,
     REPO,
     TABLES,
@@ -202,6 +203,33 @@ def run_local_finish(runner: GdprStepRunner, batch: str, owner: str) -> dict[str
     return {"commits": commits, "finalize_exit": rc, "finalize_status": fin.get("status")}
 
 
+def run_local_abort(runner: GdprStepRunner, batch: str, owner: str, *, timeout_s: float = 600,
+                    poll_s: float = 10, on_attempt: Callable[[dict[str, Any]], None] | None = None) -> tuple[int, dict[str, Any], float]:
+    """Wait for the job to reconcile an unknown commit; never bypass its quarantine.
+
+    Live Pipelines traffic advances the head. Only the job can prove that an unknown
+    commit landed or was rejected. Exit 0 + quarantined is not completed cleanup.
+    """
+    start = time.monotonic()
+    attempts = 0
+    while True:
+        rc, result, secs = runner("abort", "--batch", batch, owner=owner)
+        attempts += 1
+        if on_attempt is not None:
+            on_attempt({"at": iso(), "exit": rc, "seconds": secs, "result": result})
+        if rc != 0 or not result.get("ok"):
+            raise HarnessError(f"abort failed; preserving batch {batch}: {result}")
+        elapsed = time.monotonic() - start
+        if result.get("status") in ("aborted", "finalized", "noop"):
+            return rc, {**result, "reconcile_attempts": attempts, "reconcile_seconds": round(elapsed, 2)}, secs
+        if result.get("status") != "quarantined":
+            raise HarnessError(f"unexpected abort status; preserving batch {batch}: {result}")
+        if elapsed >= timeout_s:
+            raise HarnessError(f"commit_unknown: abort still quarantined after {elapsed:.1f}s; preserving batch {batch}")
+        log(f"abort quarantined: waiting for a Pipelines descendant snapshot ({elapsed:.1f}s/{timeout_s}s)")
+        time.sleep(min(poll_s, timeout_s - elapsed))
+
+
 def _release_best_effort(st: State, owner: str) -> None:
     """Release an active local run's lease on unexpected exit so re-runs are not blocked."""
     try:
@@ -263,6 +291,7 @@ def setup(st: State, profile_name: str, label: str) -> None:
         if "inject" not in ph:
             ph["inject"] = fault_injection(st, cat, s3)
             st.save()
+        require_injection_pass(st)
         if not ph.get("load_done"):
             loader = data.Loader(cat, s3, b, day0(st), st.dir / "work", ph.setdefault("load", {}))
             (st.dir / "work").mkdir(parents=True, exist_ok=True)
@@ -276,6 +305,7 @@ def setup(st: State, profile_name: str, label: str) -> None:
             st.save()
         ph["traffic"] = live.stop()
         ph["done_at"] = iso()
+        ph.pop("error", None)
         st.save()
         nxt = earliest_followup_b(day0(st))
         log(f"setup complete. Next (same-day main run): `poc3 run --early` now "
@@ -339,6 +369,19 @@ def _day_s_rows(cat, d0: date) -> dict[str, Any] | None:
 # ---------------------------------------------------------------- fault injection
 
 
+def require_injection_pass(st: State) -> None:
+    """Evaluate completed injection evidence before any history loading, including resumes."""
+    from harness import report
+
+    entry = report.c_inject(report.Ctx(st))
+    st.phase("setup")["injection_gate"] = entry
+    st.save()
+    if entry["verdict"] not in ("PASS", "WARN"):
+        report.build(st, POC_DIR / "rehearsal" if st.data.get("profile") == "rehearsal" else POC_DIR)
+        raise HarnessError(f"NO_GO_POC3: fault-injection gate is {entry['verdict']}; history loading refused, instance preserved")
+    log(f"fault-injection gate {entry['verdict']}: history loading may proceed")
+
+
 def _batch_listing(s3, b: str, prefixes: dict[str, str], batch: str) -> dict[str, dict[str, Any]]:
     return {t: cloud.list_objects(s3, b, f"{p}data/hapsu-gdpr-{batch}/") for t, p in prefixes.items()}
 
@@ -365,23 +408,41 @@ def _landed(cat, batch: str) -> bool:
 def fault_injection(st: State, cat, s3) -> dict[str, Any]:
     """Commit failures after phase 1 on the real catalog, in three flavours (faultproxy.py)."""
     b = bucket(st)
-    out: dict[str, Any] = {"rounds": []}
-    ev_rows, ed_rows = data.inject_rows(day0(st))
-    for table, rows in (("events", ev_rows), ("identity_edges", ed_rows)):
-        for _o, rs in sorted(rows.items()):
-            from hapsu_cleanup.retry import with_commit_retries
-            from pyiceberg.io.pyarrow import schema_to_pyarrow
+    out: dict[str, Any] = st.phase("setup").setdefault("inject_progress", {"rounds": []})
+    if out.get("round_in_progress"):
+        raise HarnessError("injection round was interrupted; inspect its saved evidence before retrying (do not replay a possibly landed commit)")
+    cohort = out.setdefault("cohort", {"user": data.I, "anonymous": data.IA, "keep": data.K})
+    if set(cohort) != {"user", "anonymous", "keep"} or len(set(cohort.values())) != 3 or not all(
+        isinstance(v, str) and v.startswith("poc3-") for v in cohort.values()
+    ):
+        raise HarnessError("invalid synthetic injection cohort")
+    user, anonymous, keep = cohort["user"], cohort["anonymous"], cohort["keep"]
+    ev_rows, ed_rows = data.inject_rows(day0(st), **cohort)
+    if "seeded" not in out:
+        for table, field, ids in (("events", "distinct_id", [user, anonymous, keep]),
+                                  ("identity_edges", "from_id", [anonymous])):
+            if cat.load_table((NAMESPACE, table)).scan(row_filter=In(field, ids),
+                                                      selected_fields=(field,), limit=1).to_arrow().num_rows:
+                raise HarnessError("injection seed exists without a checkpoint; verify existing rows before resuming (do not reseed)")
+        for table, rows in (("events", ev_rows), ("identity_edges", ed_rows)):
+            for _o, rs in sorted(rows.items()):
+                from hapsu_cleanup.retry import with_commit_retries
+                from pyiceberg.io.pyarrow import schema_to_pyarrow
 
-            tbl = cat.load_table((NAMESPACE, table))
-            arrow = data._rows_table(rs, schema_to_pyarrow(tbl.schema(), include_field_ids=False))
-            with_commit_retries(lambda _n, t=table, a=arrow: cat.load_table((NAMESPACE, t)).append(a),
-                                max_attempts=6, backoff_seconds=2.0)  # fmt: skip
-    out["seeded"] = {"events": sum(len(v) for v in ev_rows.values()), "identity_edges": sum(len(v) for v in ed_rows.values()),
-                     "truth": data.tally(r for v in ev_rows.values() for r in v)}  # fmt: skip
-    code, qout, qerr = checks.hapsu(["queue-delete-user", data.I, "--project", PROJECT, "--yes", "--json"], bucket=b)
-    out["queue"] = {"exit": code, "status": (json.loads(qout) if qout.strip().startswith("{") else {}).get("status")}
-    if code != 0:
-        raise HarnessError(f"queue-delete-user failed: {redactor.text(qerr[-500:])}")
+                tbl = cat.load_table((NAMESPACE, table))
+                arrow = data._rows_table(rs, schema_to_pyarrow(tbl.schema(), include_field_ids=False))
+                with_commit_retries(lambda _n, t=table, a=arrow: cat.load_table((NAMESPACE, t)).append(a),
+                                    max_attempts=6, backoff_seconds=2.0)  # fmt: skip
+        out["seeded"] = {"events": sum(len(v) for v in ev_rows.values()), "identity_edges": sum(len(v) for v in ed_rows.values()),
+                         "truth": {"inject_target": sum(r["distinct_id"] in (user, anonymous) for v in ev_rows.values() for r in v),
+                                   "inject_keep": sum(r["distinct_id"] == keep for v in ev_rows.values() for r in v)}}  # fmt: skip
+        st.save()
+    if "queue" not in out:
+        code, qout, qerr = checks.hapsu(["queue-delete-user", user, "--project", PROJECT, "--yes", "--json"], bucket=b)
+        if code != 0:
+            raise HarnessError(f"queue-delete-user failed: {redactor.text(qerr[-500:])}")
+        out["queue"] = {"exit": code, "status": (json.loads(qout) if qout.strip().startswith("{") else {}).get("status")}
+        st.save()
     prefixes = {t: cloud.table_prefix(cat.load_table((NAMESPACE, t)), b) for t in TABLES}
     run_id = secrets.token_hex(4)
 
@@ -399,21 +460,40 @@ def fault_injection(st: State, cat, s3) -> dict[str, Any]:
         uri = catalog_uri(b)
         batch = None
         for mode in ("reject", "unknown", "lost"):
+            if any(r["mode"] == mode for r in out["rounds"]):
+                batch = next(r["batch"] for r in out["rounds"] if r["mode"] == mode)
+                continue
             owner = inject_owner(run_id, mode)
+            out["round_in_progress"] = {"mode": mode, "owner": owner, "started_at": iso()}
+            st.save()
             batch, units, _ = run_local_plan(runner, owner)
+            out["round_in_progress"]["batch"] = batch
+            st.save()
             active_owner = owner
             run_local_prepare(runner, batch, units, owner)
             written = _batch_objects(s3, b, prefixes, batch)
+            interception_start = len(proxy.intercepted)
             proxy.mode = mode
             rc_c, commit_out, secs = runner("commit", "--batch", batch, "--table", "events", owner=owner, extra_env=proxy.env(uri))
             proxy.mode = "pass"
+            interceptions = list(proxy.intercepted[interception_start:])
+            out.setdefault("proxy_intercepted", []).extend(interceptions)
+            out["round_in_progress"].update(commit_exit=rc_c, commit_response=commit_out,
+                                             commit_seconds=secs, proxy_intercepted=interceptions)
+            st.save()
             after_fail = _batch_objects(s3, b, prefixes, batch)
             landed = _landed(cat, batch)
             ev = cat.load_table((NAMESPACE, "events"))
             live = set(cloud.live_files(ev))
             ours_live = sorted(p for p in live if f"/data/hapsu-gdpr-{batch}/" in p)
             missing_live = [p for p in ours_live if cloud.key_of(p, b) not in cloud.list_objects(s3, b, cloud.key_of(p, b))]
-            rc_a, abort_out, _ = runner("abort", "--batch", batch, owner=owner)
+            evidence = out.setdefault("abort_attempts", {}).setdefault(mode, [])
+
+            def record_abort(attempt: dict[str, Any]) -> None:
+                evidence.append({"batch": batch, "owner": owner, **attempt})
+                st.save()
+
+            rc_a, abort_out, _ = run_local_abort(runner, batch, owner, on_attempt=record_abort)
             if rc_a == 0 and abort_out.get("ok"):
                 active_owner = None
             after_abort = _batch_objects(s3, b, prefixes, batch)
@@ -425,39 +505,47 @@ def fault_injection(st: State, cat, s3) -> dict[str, Any]:
                 "objects_after_failure": after_fail, "referenced_replacements": len(ours_live),
                 "referenced_replacements_missing": len(missing_live),
                 "abort_exit": rc_a, "abort_removed": abort_out.get("orphans_removed"),
+                "abort_reconcile_attempts": abort_out["reconcile_attempts"],
+                "abort_reconcile_seconds": abort_out["reconcile_seconds"],
+                "proxy_intercepted": interceptions,
                 "objects_after_abort": after_abort, "marker_objects_after_abort": markers,
                 "compaction_after_abort": {t: cloud.compaction(b, t)["state"] for t in TABLES},
             })  # fmt: skip
+            out.pop("round_in_progress", None)
             st.save()
-        out["proxy_intercepted"] = proxy.intercepted
     finally:
         proxy.stop()
         if active_owner is not None:
             _release_best_effort(st, active_owner)
             active_owner = None
     # finish the batch on the real catalog: the lost-response commit has landed for events
-    finish_owner = inject_owner(run_id, "finish")
-    try:
-        batch, units, _ = run_local_plan(runner, finish_owner)
-        active_owner = finish_owner
-        run_local_prepare(runner, batch, units, finish_owner)
-        finish = run_local_finish(runner, batch, finish_owner)
-        if finish["finalize_exit"] == 0 and finish["finalize_status"] in ("finalized", "noop"):
-            active_owner = None
-        out["finish"] = {**finish, "owner": finish_owner}
-    finally:
-        if active_owner is not None:
-            _release_best_effort(st, active_owner)
+    finished = out.get("finish", {})
+    if finished.get("finalize_exit") == 0 and finished.get("finalize_status") in ("finalized", "noop"):
+        batch = finished["batch"]
+    else:
+        finish_owner = inject_owner(run_id, "finish")
+        try:
+            batch, units, _ = run_local_plan(runner, finish_owner)
+            active_owner = finish_owner
+            run_local_prepare(runner, batch, units, finish_owner)
+            finish = run_local_finish(runner, batch, finish_owner)
+            if finish["finalize_exit"] == 0 and finish["finalize_status"] in ("finalized", "noop"):
+                active_owner = None
+            out["finish"] = {**finish, "owner": finish_owner, "batch": batch}
+            st.save()
+        finally:
+            if active_owner is not None:
+                _release_best_effort(st, active_owner)
     referenced = {cloud.key_of(p, b) for t in TABLES for p in cloud.referenced_by_any_snapshot(cat.load_table((NAMESPACE, t)))}
     listing = {}
     for p in prefixes.values():
         listing.update(cloud.list_objects(s3, b, p))
     out["final_orphans"] = len(checks.job_orphans(listing, referenced, batch))
     out["final_marker_objects"] = len(checks.job_markers(listing, batch))
-    rows = cat.load_table((NAMESPACE, "events")).scan(row_filter=In("distinct_id", [data.I, data.IA, data.K]),
+    rows = cat.load_table((NAMESPACE, "events")).scan(row_filter=In("distinct_id", [user, anonymous, keep]),
                                                       selected_fields=("distinct_id", "user_id")).to_arrow().to_pylist()  # fmt: skip
-    out["rows_after"] = {"inject_target": sum(1 for r in rows if r["distinct_id"] in (data.I, data.IA)),
-                         "inject_keep": sum(1 for r in rows if r["distinct_id"] == data.K)}  # fmt: skip
+    out["rows_after"] = {"inject_target": sum(1 for r in rows if r["distinct_id"] in (user, anonymous)),
+                         "inject_keep": sum(1 for r in rows if r["distinct_id"] == keep)}  # fmt: skip
     out["compaction_final"] = {t: cloud.compaction(b, t)["state"] for t in TABLES}
     return out
 
@@ -513,7 +601,14 @@ def run(st: State, *, early: bool) -> None:
     wf = st.data["workflows"]
     live = traffic(st).start()
     try:
-        if "pre" not in ph:
+        if "instance_id" not in ph.get("ttl", {}):
+            expected = {(d0 + timedelta(days=o)).isoformat() for o in profile(st).ttl_days}
+            for table in TABLES:
+                present = cloud.layout(cat.load_table((NAMESPACE, table)))["days"]
+                if expected - present.keys():
+                    raise HarnessError(f"TTL fixture missing in {table} before run (possibly weekly Cron); inspect before queuing GDPR")
+            # A saved baseline can predate the weekly Cron or a fixture restoration.
+            # Until TTL starts, every resume takes a current baseline.
             ph["pre"] = snapshot_all(st, cat, s3, "pre")
             st.save()
         if "queued" not in ph:

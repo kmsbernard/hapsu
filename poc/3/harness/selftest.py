@@ -23,13 +23,14 @@ import tempfile
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pyarrow as pa
+import httpx
 
 from harness import checks, data, phases, report, traffic
 from harness.env import NAMESPACE, PROJECT, REPO, TABLES, HarnessError, State
-from harness.faultproxy import COMMIT_PATH
+from harness.faultproxy import COMMIT_PATH, FaultProxy
 
 
 def _synthetic_state(tmp: Path, name: str, data_doc: dict[str, Any]) -> State:
@@ -370,6 +371,200 @@ def main() -> int:
 
     tmp = Path(tempfile.mkdtemp(prefix="poc3-selftest-"))
     try:
+        # Exercise the actual TLS handler, not just a report fixture: a real 409/503
+        # must reach the client unchanged; only an upstream success becomes 502.
+        proxy = FaultProxy(tmp).start()
+        proxy.client.close()
+        statuses = iter((409, 503, 200))
+
+        def upstream(request):
+            status = next(statuses)
+            return httpx.Response(status, json={"original": status}, headers={"X-Upstream": str(status)}, request=request)
+
+        proxy.client = httpx.Client(transport=httpx.MockTransport(upstream))
+        proxy.mode = "lost"
+        try:
+            path = f"/{'0' * 32}/test/v1/test/namespaces/hapsu/tables/events"
+            with httpx.Client(verify=str(proxy.bundle), trust_env=False) as client:
+                for status in (409, 503):
+                    response = client.post(proxy.base_uri_for("https://catalog.cloudflarestorage.com") + path,
+                                           json={"hapsu.cleanup.gdpr-batch": "batch"})
+                    check(f"TLS lost proxy: upstream {status} body/header preserved",
+                          response.status_code == status and response.json() == {"original": status}
+                          and response.headers["X-Upstream"] == str(status))
+                response = client.post(proxy.base_uri_for("https://catalog.cloudflarestorage.com") + path,
+                                       json={"hapsu.cleanup.gdpr-batch": "batch"})
+                check("TLS lost proxy: only successful commit response is lost", response.status_code == 502
+                      and response.json()["error"]["type"] == "ServiceFailure")
+            check("TLS lost proxy: original errors and actual loss recorded separately",
+                  [x["response_lost"] for x in proxy.intercepted] == [False, False, True]
+                  and json.loads(proxy.intercepted[0]["upstream_error"]) == {"original": 409})
+        finally:
+            proxy.stop()
+
+        for verdict in ("FAIL", "PASS", "WARN"):
+            st = _synthetic_state(tmp, f"setup-gate-{verdict}", {
+                "instance": "hapsu-p4-selfts", "setup_day": "2026-11-29", "profile": "scaled",
+                "phases": {"setup": {"day_s": {}, "tables": {}, "day_s_landed": {}, "inject": {}, "baseline": {}}}})
+            live = MagicMock()
+            live.stop.return_value = {}
+            with patch.object(phases.cloud, "catalog"), patch.object(phases.cloud, "s3_client"), \
+                 patch.object(phases, "traffic") as traffic_factory, patch.object(phases, "wait_until", return_value={}), \
+                 patch.object(phases, "safe_state"), patch.object(phases.data, "Loader") as loader, \
+                 patch.object(report, "c_inject", return_value={"verdict": verdict}), patch.object(report, "build") as build:
+                traffic_factory.return_value.start.return_value = live
+                try:
+                    phases.setup(st, "scaled", "p4")
+                    check(f"setup gate {verdict}: load only after pass", verdict in ("PASS", "WARN") and loader.called)
+                except HarnessError:
+                    check(f"setup gate {verdict}: stops before bulk load and writes report",
+                          verdict == "FAIL" and not loader.called and build.called)
+        import poc3 as entrypoint
+
+        stopped = _synthetic_state(tmp, "gate-preserve", {"instance": "hapsu-p4-selfts",
+            "phases": {"setup": {"injection_gate": {"verdict": "FAIL"}}}})
+        with patch.object(entrypoint, "State", return_value=stopped), patch.object(entrypoint, "_fail"), \
+             patch.object(entrypoint, "_write_report") as write_report, \
+             patch.object(phases, "setup", side_effect=HarnessError("NO_GO_POC3")), patch.object(phases, "teardown") as teardown:
+            rc = entrypoint.main(["setup", "--name", "hapsu-p4-selfts"])
+            check("setup gate failure preserves instance even without keep-on-failure", rc == 1 and not teardown.called and write_report.called)
+        stopped.phase("setup")["injection_gate"] = {"verdict": "PASS"}
+        with patch.object(entrypoint, "State", return_value=stopped), patch.object(entrypoint, "_fail"), \
+             patch.object(entrypoint, "_write_report"), \
+             patch.object(phases, "setup", side_effect=HarnessError("load interrupted")), patch.object(phases, "teardown") as teardown:
+            rc = entrypoint.main(["setup", "--name", "hapsu-p4-selfts"])
+            check("resumed setup preserves instance after load failure too", rc == 1 and not teardown.called)
+
+        ttl_days = [(date(2026, 11, 29) + timedelta(days=o)).isoformat() for o in data.PROFILES["scaled"].ttl_days]
+        for case in ("full", "cron-already-dropped", "one-day-only"):
+            pre_days = ttl_days if case != "cron-already-dropped" else ["2025-11-29"]
+            dropped_days = ttl_days if case != "one-day-only" else [ttl_days[0]]
+            ttl_state = _synthetic_state(tmp, f"ttl-{case}", {"setup_day": "2026-11-29", "profile": "scaled",
+                "phases": {"run": {"pre": {"tables": {t: {"days": dict.fromkeys(pre_days, {})} for t in TABLES}},
+                                   "post": {"tables": {t: {"days": {}} for t in TABLES}}}}})
+            ctx = report.Ctx(ttl_state)
+            ctx.ttl_inst = {"status": "complete"}
+            ttl_step = {"exec_ms": 1000, "report": {"cutoff_day": "2025-11-29", "tables": [
+                {"table": f"hapsu.{t}", "status": "dropped", "partitions": [{"day": d} for d in dropped_days]}
+                for t in TABLES]}}
+            with patch.object(ctx, "ttl_step", return_value=ttl_step):
+                check(f"TTL fixture coverage: {case}", report.c_ttl(ctx)["verdict"] == ("PASS" if case == "full" else "FAIL"))
+        missing = _synthetic_state(tmp, "run-missing-ttl", {"instance": "hapsu-p4-selfts",
+            "setup_day": "2026-11-29", "profile": "scaled", "workflows": {}, "phases": {
+            "run": {"pre": {"tables": {t: {"days": {}} for t in TABLES}}}}})
+        for empty_ttl in (False, True):
+            if empty_ttl:
+                missing.phase("run")["ttl"] = {}
+            missing.phase("run")["pre"]["tables"] = {t: {"days": dict.fromkeys(ttl_days, {})} for t in TABLES}
+            with patch.object(phases.cloud, "catalog"), patch.object(phases.cloud, "s3_client"), \
+                 patch.object(phases.cloud, "layout", return_value={"days": {}}), \
+                 patch.object(phases, "traffic"), patch.object(phases, "safe_state"), patch.object(phases.checks, "hapsu") as queue:
+                try:
+                    phases.run(missing, early=True)
+                    check(f"run checks live TTL fixture despite stale pre; empty ttl={empty_ttl}", False)
+                except HarnessError:
+                    check(f"run checks live TTL fixture despite stale pre; empty ttl={empty_ttl}", not queue.called)
+        with patch.object(phases.cloud, "catalog"), patch.object(phases.cloud, "s3_client"), \
+             patch.object(phases.cloud, "layout", return_value={"days": dict.fromkeys(ttl_days, {})}), \
+             patch.object(phases, "snapshot_all", return_value={"fresh": True}), \
+             patch.object(phases, "traffic"), patch.object(phases, "safe_state"), \
+             patch.object(phases.checks, "hapsu", side_effect=HarnessError("stop before queue")):
+            try:
+                phases.run(missing, early=True)
+            except HarnessError:
+                check("run refreshes stale pre after verified fixture restoration", missing.phase("run")["pre"] == {"fresh": True})
+
+        interrupted = _synthetic_state(tmp, "interrupted-injection", {
+            "instance": "hapsu-p4-selfts", "phases": {"setup": {"inject_progress": {
+                "rounds": [], "round_in_progress": {"mode": "lost"}}}}})
+        with patch.object(phases.data, "inject_rows") as seed:
+            try:
+                phases.fault_injection(interrupted, None, None)
+                check("injection: interrupted round cannot replay a possibly landed commit", False)
+            except HarnessError:
+                check("injection: interrupted round cannot replay a possibly landed commit", not seed.called)
+
+        evidence: list[dict[str, Any]] = []
+        with patch.object(phases.time, "sleep") as sleep, patch.object(phases.time, "monotonic", side_effect=[0, 1, 12]):
+            runner = Mock(side_effect=[(0, {"ok": True, "status": "quarantined", "error_code": "commit_unknown"}, 1),
+                                       (0, {"ok": True, "status": "aborted", "orphans_removed": {"events": 3}}, 1)])
+            rc, result, _ = phases.run_local_abort(runner, "batch", "owner", on_attempt=evidence.append)
+            check("abort: quarantine waits for job reconciliation", rc == 0 and result["status"] == "aborted"
+                  and result["reconcile_attempts"] == 2 and sleep.call_count == 1 and len(evidence) == 2)
+            check("abort: retries only same batch and owner", all(call.args == ("abort", "--batch", "batch")
+                  and call.kwargs == {"owner": "owner"} for call in runner.call_args_list))
+        with patch.object(phases.time, "sleep") as sleep, patch.object(phases.time, "monotonic", side_effect=[0, 601]):
+            runner = Mock(return_value=(0, {"ok": True, "status": "quarantined"}, 1))
+            try:
+                phases.run_local_abort(runner, "batch", "owner")
+                check("abort: timeout keeps quarantine", False)
+            except HarnessError as exc:
+                check("abort: timeout keeps quarantine", "commit_unknown" in str(exc) and sleep.call_count == 0)
+        for rc, result in ((1, {"ok": False, "error_code": "lease_busy"}),
+                           (0, {"ok": True, "status": "not_owner"})):
+            runner = Mock(return_value=(rc, result, 1))
+            try:
+                phases.run_local_abort(runner, "batch", "owner")
+                check(f"abort: refuses {result}", False)
+            except HarnessError:
+                check(f"abort: refuses {result}", runner.call_count == 1)
+
+        # A finalized checkpoint resumes verification without re-seeding, re-queuing,
+        # re-injecting or calling plan on an already closed batch.
+        complete_rounds = [{"mode": mode, "batch": "b1"} for mode in ("reject", "unknown", "lost")]
+        progress = {"seeded": {"truth": {"inject_keep": 0}}, "queue": {"exit": 0}, "rounds": complete_rounds,
+                    "finish": {"finalize_exit": 0, "finalize_status": "finalized", "batch": "b1"},
+                    "proxy_intercepted": [{"mode": "reject", "forwarded": False}]}
+        st = _synthetic_state(tmp, "finish-resume", {"instance": "hapsu-p4-selfts", "setup_day": "2026-11-29",
+            "phases": {"setup": {"inject_progress": progress}}})
+        cat = MagicMock()
+        cat.load_table.return_value.scan.return_value.to_arrow.return_value.to_pylist.return_value = []
+        proxy = MagicMock()
+        proxy.intercepted = []
+        with patch.object(phases, "FaultProxy") as make_proxy, patch.object(phases, "job") as job, \
+             patch.object(phases, "catalog_uri", return_value="https://catalog.invalid/test"), \
+             patch.object(phases.checks, "hapsu") as queue, patch.object(phases.cloud, "table_prefix", return_value="t/"), \
+             patch.object(phases.cloud, "referenced_by_any_snapshot", return_value=[]), \
+             patch.object(phases.cloud, "list_objects", return_value={}), \
+             patch.object(phases.cloud, "compaction", return_value={"state": "enabled"}):
+            make_proxy.return_value.start.return_value = proxy
+            result = phases.fault_injection(st, cat, MagicMock())
+            check("injection: finalized resume only rechecks; no seed, queue, plan or replay",
+                  not job.called and not queue.called and not cat.load_table.return_value.append.called
+                  and result["proxy_intercepted"] == [{"mode": "reject", "forwarded": False}])
+        st = _synthetic_state(tmp, "legacy-seed", {"instance": "hapsu-p4-selfts", "setup_day": "2026-11-29", "phases": {}})
+        cat = MagicMock()
+        cat.load_table.return_value.scan.return_value.to_arrow.return_value.num_rows = 17
+        with patch.object(phases.checks, "hapsu") as queue:
+            try:
+                phases.fault_injection(st, cat, MagicMock())
+                check("injection: legacy seed requires verification before writes", False)
+            except HarnessError:
+                check("injection: legacy seed requires verification before writes", not queue.called
+                      and not cat.load_table.return_value.append.called)
+                kwargs = cat.load_table.return_value.scan.call_args.kwargs
+                check("injection: seed guard reads only ID column and one matching row",
+                      kwargs["selected_fields"] == ("distinct_id",) and kwargs["limit"] == 1)
+
+        zero_files = {"events": 0, "identity_edges": 0}
+        rounds = [{"mode": mode, "commit_exit": 1, "commit_landed": mode == "lost",
+                   "objects_after_failure": zero_files, "objects_after_abort": zero_files,
+                   "referenced_replacements_missing": 0, "referenced_replacements": 3}
+                  for mode in ("reject", "unknown", "lost")]
+        interceptions = [{"mode": mode, "table": "events", "forwarded": mode == "lost", "upstream_status": 200}
+                         for mode in ("reject", "unknown", "lost")]
+        inj = {"rounds": rounds, "proxy_intercepted": interceptions, "finish": {"finalize_status": "finalized"},
+               "final_orphans": 0, "final_marker_objects": 0, "rows_after": {"inject_target": 0, "inject_keep": 9},
+               "seeded": {"truth": {"inject_keep": 9}}, "compaction_final": {"events": "enabled", "identity_edges": "enabled"}}
+        ctx = Mock(setup={"inject": inj})
+        check("injection verdict: real proxy failures pass", report.c_inject(ctx)["verdict"] == "PASS")
+        for mode in ("reject", "unknown", "lost"):
+            inj["proxy_intercepted"] = [x for x in interceptions if x["mode"] != mode]
+            check(f"injection verdict: absent {mode} interception fails", report.c_inject(ctx)["verdict"] == "FAIL")
+        inj["proxy_intercepted"] = interceptions
+        rounds[-1]["commit_exit"] = 0
+        check("injection verdict: lost noop cannot pass", report.c_inject(ctx)["verdict"] == "FAIL")
+
         for remote_status in ("running", "waiting", "paused", "queued", "unknown"):
             st = _synthetic_state(tmp, f"backstop-{remote_status}", {
                 "instance": "hapsu-p4-selfts", "workflows": {"gdpr": "test-gdpr"},
@@ -559,6 +754,14 @@ def main() -> int:
             project_sets,
             resolve_targets,
         )
+        ev, ed = data.inject_rows(date(2026, 11, 29), user="poc3-inject-r2", anonymous="poc3-anon-r2", keep="poc3-keep-r2")
+        ev_rows = [r for rows in ev.values() for r in rows]
+        ed_rows = [r for rows in ed.values() for r in rows]
+        fresh_targets = resolve_targets([("ri2", data.PROJECT, "poc3-inject-r2")],
+            [Edge(data.PROJECT, e["from_id"], e["to_id"], "identify") for e in ed_rows])
+        fresh_mask = events_match(pa.Table.from_pylist(ev_rows), project_sets(fresh_targets)).to_pylist()
+        check("fresh injection cohort: 8 targets deleted and 9 keep rows protected", sum(fresh_mask) == 8
+              and all(hit == (row["distinct_id"] != "poc3-keep-r2") for hit, row in zip(fresh_mask, ev_rows)))
 
         d0 = date(2026, 11, 29)
         rows, edges = [], []

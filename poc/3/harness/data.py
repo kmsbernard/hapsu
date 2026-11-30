@@ -250,7 +250,7 @@ def tally(rows: Iterable[dict[str, Any]]) -> dict[str, int]:
     return dict(out)
 
 
-def inject_rows(day0: date) -> tuple[dict[int, list[dict]], dict[int, list[dict]]]:
+def inject_rows(day0: date, *, user: str = I, anonymous: str = IA, keep: str = K) -> tuple[dict[int, list[dict]], dict[int, list[dict]]]:
     """Fault-injection seed: user I (and anonymous IA) plus kept user K in three closed days."""
     events: dict[int, list[dict]] = defaultdict(list)
     edges: dict[int, list[dict]] = defaultdict(list)
@@ -258,14 +258,14 @@ def inject_rows(day0: date) -> tuple[dict[int, list[dict]], dict[int, list[dict]
         base = datetime.combine(day0 + timedelta(days=o), datetime.min.time(), UTC) + timedelta(hours=10)
         ts = [base + timedelta(minutes=k) for k in range(10)]
         if n == 0:
-            events[o].append(event_row(ts[0], distinct_id=IA))
-            e, g = _identify(ts[1], IA, I)
+            events[o].append(event_row(ts[0], distinct_id=anonymous))
+            e, g = _identify(ts[1], anonymous, user)
             events[o].append(e)
-            g = {**g, "from_id": IA, "to_id": I}
+            g = {**g, "from_id": anonymous, "to_id": user}
             edges[o].append(g)
-        events[o] += [event_row(ts[2], distinct_id=I, kind="user", user_id=I),
-                      event_row(ts[3], distinct_id=I)]  # fmt: skip
-        events[o] += [event_row(ts[4 + k], distinct_id=K, kind="user", user_id=K) for k in range(3)]
+        events[o] += [event_row(ts[2], distinct_id=user, kind="user", user_id=user),
+                      event_row(ts[3], distinct_id=user)]  # fmt: skip
+        events[o] += [event_row(ts[4 + k], distinct_id=keep, kind="user", user_id=keep) for k in range(3)]
     return dict(events), dict(edges)
 
 

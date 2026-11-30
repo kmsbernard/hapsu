@@ -33,7 +33,7 @@ from typing import Any
 
 import httpx
 
-from harness.env import CATALOG_HOST
+from harness.env import CATALOG_HOST, redactor
 
 COMMIT_PATH = re.compile(r"^/[0-9a-f]{32}/[^/]+/v1/[^/]+/namespaces/[^/]+/tables/(?P<table>[^/?]+)$")
 HOP = {"connection", "keep-alive", "transfer-encoding", "content-length", "content-encoding", "host"}
@@ -48,6 +48,19 @@ class FaultProxy:
         self.intercepted: list[dict[str, Any]] = []
         self.server: ThreadingHTTPServer | None = None
         self.client = httpx.Client(timeout=120)
+
+    def lost_response(self, table: str, response: httpx.Response) -> tuple[int, bytes, dict[str, str]]:
+        """Lose only a successful commit response; preserve real errors and retry semantics."""
+        lost = 200 <= response.status_code < 300
+        evidence = {"mode": "lost", "table": table, "forwarded": True,
+                    "upstream_status": response.status_code, "response_lost": lost}
+        if not lost:
+            evidence["upstream_error"] = redactor.text(response.text[:3000])
+        self.intercepted.append(evidence)
+        if not lost:
+            return response.status_code, response.content, dict(response.headers)
+        error = {"error": {"message": "poc3 fault injection (lost response)", "type": "ServiceFailure", "code": 502}}
+        return 502, json.dumps(error).encode(), {"Content-Type": "application/json"}
 
     # -- TLS material ---------------------------------------------------------------------
     def _cert(self) -> tuple[Path, Path, Path]:
@@ -108,10 +121,7 @@ class FaultProxy:
                     except ValueError:
                         pass
                 if mode == "lost":
-                    proxy.intercepted.append({"mode": mode, "table": m.group("table"), "forwarded": True,
-                                              "upstream_status": r.status_code})  # fmt: skip
-                    err = {"error": {"message": "poc3 fault injection (lost response)", "type": "ServiceFailure", "code": 502}}
-                    return self._respond(502, json.dumps(err).encode(), {"Content-Type": "application/json"})
+                    return self._respond(*proxy.lost_response(m.group("table"), r))
                 self._respond(r.status_code, content, dict(r.headers))
 
             do_GET = do_POST = do_DELETE = do_HEAD = do_PUT = _handle

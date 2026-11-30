@@ -1,8 +1,9 @@
 import { introspectWorkflowInstance } from "cloudflare:test";
 import { env, type WorkflowStep } from "cloudflare:workers";
+import { NonRetryableError } from "cloudflare:workflows";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { CLI_PATH, IDLE_ENTRYPOINT, INACTIVITY_TIMEOUT_MS } from "../src/container.ts";
-import { startGdprStep } from "../src/gdpr-workflow.ts";
+import { gdprChildInstanceId, leaseOwner, startGdprStep } from "../src/gdpr-workflow.ts";
 import { type TtlParams, TtlWorkflow } from "../src/ttl-workflow.ts";
 import { ACCOUNT, attachFake, FakeContainer, report, TOKEN } from "./helpers.ts";
 
@@ -46,14 +47,15 @@ function stepOf(steps: string[]): WorkflowStep {
  */
 async function scheduledRun(id: string, fake: FakeContainer) {
   await attachFake(id, fake);
+  const gdprId = await gdprChildInstanceId(id);
   const gdprFake = new FakeContainer([
     {
       exitCode: 0,
       stdout: `${JSON.stringify({ job: "gdpr", action: "plan", ok: true, status: "empty" })}\n`,
     },
   ]);
-  await attachFake(`gdpr-${id}`, gdprFake, env.GDPR_CONTAINER);
-  const gdpr = await introspectWorkflowInstance(env.GDPR_WORKFLOW, `gdpr-${id}`);
+  await attachFake(gdprId, gdprFake, env.GDPR_CONTAINER);
+  const gdpr = await introspectWorkflowInstance(env.GDPR_WORKFLOW, gdprId);
   await gdpr.modify(async (m) => {
     await m.disableRetryDelays();
   });
@@ -71,7 +73,7 @@ async function scheduledRun(id: string, fake: FakeContainer) {
       },
       stepOf(steps),
     );
-  return { gdpr, gdprFake, steps, run };
+  return { gdpr, gdprId, gdprFake, steps, run };
 }
 
 async function start(id: string, fake: FakeContainer, params: Record<string, unknown>) {
@@ -130,9 +132,10 @@ describe("TtlWorkflow", () => {
 
   it("runs a scheduled instance as of its trigger date, stops the container, then starts GDPR", async () => {
     const fake = new FakeContainer([{ exitCode: 0, stdout: report(DROPPED) }]);
-    const id = "wf-scheduled";
+    // Real Cloudflare Cron instance ID format (contains spaces and `*`).
+    const id = "37 18 * * SUN-1795977420000";
     const scheduled = await scheduledRun(id, fake);
-    const { gdprFake, steps, run } = scheduled;
+    const { gdprId, gdprFake, steps, run } = scheduled;
     await using gdpr = scheduled.gdpr;
     const result = await run();
 
@@ -144,18 +147,19 @@ describe("TtlWorkflow", () => {
 
     // The GDPR instance is a real run (no params) and runs to completion on its own.
     await gdpr.waitForStatus("complete");
-    // Its units run under the job's lease, owned by the GDPR instance's ID.
-    expect(gdprFake.events).toEqual(["start", `exec gdpr plan --owner gdpr-${id}`, "destroy"]);
-    expect(logged()).toContain(`"gdprInstanceId":"gdpr-${id}","created":true`);
+    // Its units run under the job's lease, owned by the derived GDPR instance ID.
+    expect(gdprId).toMatch(/^gdpr-37-18-SUN-1795977420000-[0-9a-f]{32}$/);
+    expect(gdprFake.events).toEqual(["start", `exec gdpr plan --owner ${gdprId}`, "destroy"]);
+    expect(logged()).toContain(`"gdprInstanceId":"${gdprId}","created":true`);
 
     // A replayed or retried start step finds the instance instead of creating a second one.
     const again = await startGdprStep(stepOf([]), env, id);
-    expect(again).toEqual({ id: `gdpr-${id}`, created: false });
+    expect(again).toEqual({ id: gdprId, created: false });
   });
 
   it("starts GDPR after a failed scheduled TTL as well", async () => {
     const fake = new FakeContainer([{ exitCode: 1, stdout: report(STRADDLES) }]);
-    const scheduled = await scheduledRun("wf-scheduled-failed", fake);
+    const scheduled = await scheduledRun("37 18 * * SUN-1796582220000", fake);
     const { steps, run } = scheduled;
     await using gdpr = scheduled.gdpr;
     await expect(run()).rejects.toThrow("crosses the cutoff");
@@ -167,7 +171,9 @@ describe("TtlWorkflow", () => {
     const fake = new FakeContainer();
     await using instance = await start("wf-manual-no-gdpr", fake, { asOf: "2026-11-29" });
     await instance.waitForStatus("complete");
-    await expect(env.GDPR_WORKFLOW.get("gdpr-wf-manual-no-gdpr")).rejects.toThrow();
+    await expect(
+      env.GDPR_WORKFLOW.get(await gdprChildInstanceId("wf-manual-no-gdpr")),
+    ).rejects.toThrow();
   });
 
   it("passes retention and table overrides as CLI flags", async () => {
@@ -310,5 +316,74 @@ describe("TtlWorkflow", () => {
       expect(text).not.toContain(TOKEN);
       expect(text).not.toContain(ACCOUNT);
     }
+  });
+});
+
+describe("gdprChildInstanceId and startGdprStep", () => {
+  const WORKFLOW_ID = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,99}$/;
+
+  it.each([
+    "37 18 * * SUN-1795977420000",
+    "*/5 * * * *-1795977420000",
+    "wf-scheduled",
+    "",
+    "***   ///",
+    "---leading-and-trailing---",
+    "한국어-🔥-1795977420000",
+    `${"a".repeat(61)}-boundary`,
+    "x".repeat(140),
+  ])("derives a valid, deterministic Workflows and lease-owner ID for %j", async (parentId) => {
+    const first = await gdprChildInstanceId(parentId);
+    const second = await gdprChildInstanceId(parentId);
+    expect(first).toBe(second);
+    expect(first).toMatch(WORKFLOW_ID);
+    expect(first.length).toBeLessThanOrEqual(100);
+    expect(leaseOwner(first)).toBe(first);
+  });
+
+  it("avoids collisions across punctuation variants and long prefixes", async () => {
+    const parents = [
+      "37 18 * * SUN-1795977420000",
+      "37-18-SUN-1795977420000",
+      "a b",
+      "a*b",
+      "a-b",
+      "a_b",
+      "",
+      "***",
+      `${"x".repeat(120)}-1`,
+      `${"x".repeat(120)}-2`,
+    ];
+    const children = await Promise.all(parents.map((id) => gdprChildInstanceId(id)));
+    expect(new Set(children).size).toBe(parents.length);
+  });
+
+  it("does not retry instance.invalid_id failures from Workflow.create", async () => {
+    const fakeEnv = {
+      GDPR_WORKFLOW: {
+        get: vi.fn().mockRejectedValue(new Error("not found")),
+        create: vi
+          .fn()
+          .mockRejectedValue(new Error("(instance.invalid_id) Instance has invalid id")),
+      },
+    } as unknown as typeof env;
+    await expect(
+      startGdprStep(stepOf([]), fakeEnv, "37 18 * * SUN-1795977420000"),
+    ).rejects.toBeInstanceOf(NonRetryableError);
+  });
+
+  it("keeps transient Workflow.create failures retryable", async () => {
+    const transient = new Error("503 service unavailable");
+    const fakeEnv = {
+      GDPR_WORKFLOW: {
+        get: vi.fn().mockRejectedValue(new Error("not found")),
+        create: vi.fn().mockRejectedValue(transient),
+      },
+    } as unknown as typeof env;
+    const err = await startGdprStep(stepOf([]), fakeEnv, "37 18 * * SUN-1795977420000").catch(
+      (e: unknown) => e,
+    );
+    expect(err).toBe(transient);
+    expect(err).not.toBeInstanceOf(NonRetryableError);
   });
 });

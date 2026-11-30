@@ -76,7 +76,10 @@ def main(argv: list[str]) -> int:
             phases.setup(st, a.profile, a.label)
         except BaseException as exc:
             _fail(st, "setup", exc)
-            if st.data.get("instance") and not a.keep_on_failure:
+            gate_failed = st.phase("setup").get("injection_gate", {}).get("verdict") not in (None, "PASS", "WARN")
+            if st.data.get("instance"):
+                _write_report(st, a.out)
+            if st.data.get("instance") and not a.name and not a.keep_on_failure and not gate_failed:
                 log("setup failed: tearing the instance down (pass --keep-on-failure to keep it)")
                 phases.teardown(st)
             return 1

@@ -1,0 +1,192 @@
+# Hapsu PoC 3 리포트 — 주간 TTL/GDPR 정리 잡
+
+> **실행 중단: BLOCKED_PRODUCT_DEFECT (2026-11-30 04시 KST 점검)**
+> 예약 TTL 삭제 단계는 성공했으나 자식 GDPR ID가 유효하지 않아 시작이 6회 모두 실패했습니다. 로컬 조회 시각의 `Z` 누락은 수정·검증했지만 제품 결함은 그대로 보존했으며 **재개하지 않았습니다**. 기준별 `PENDING`은 성공이나 정상 진행을 뜻하지 않습니다. r3 배치는 open/aborted, 컴팩션 양쪽 enabled, lease released입니다. 후속 A·B 전 teardown은 수행하지 않습니다. 자세한 오류·검증·제약은 아래 `check_at_0400_product_blocker` 실행 이력에 있습니다.
+
+- **판정**: **`PENDING`** — 당일 본 실행(setup·run)의 남은 단계를 실행하면 G1 판정 가능
+- **G1 게이트 판정**: **`PENDING`** — 당일 본 실행 미완료 — setup/run 완료 후 G1 판정
+- **실행 이력**: {"at": "2026-11-29T14:36:24+00:00", "source_commit": "c9f269a", "kind": "harness_only_recovery", "prior_failure": {"status": "STOPPED", "phase": "setup/fault_injection", "source_commit": "c9f269a79691cda0f4769ae0c5e66db48dff546d", "error_code": "commit_unknown", "error_response": {"job": "gdpr", "action": "plan", "ok": false, "error": "CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined", "error_code": "commit_unknown", "started_at": "2026-11-29T13:25:45.271+00:00", "finished_at": "2026-11-29T13:25:52.734+00:00"}, "stopped_at_utc": "2026-11-29T13:26:22+00:00", "instance_preserved": true, "bulk_history_load_started": false, "main_run_started": false, "automatic_continuation_stopped": true, "product_code_modified": false, "harness_code_modified": false, "finding": "unknown abort returned exit 0 with status quarantined; the harness proceeded to lost plan, which refused an unresolved events commit. Product reconciliation retains quarantine until it can prove the commit landed or was rejected by a descendant head.", "evidence_limit": "Fault-injection rounds live in a local return value until all rounds finish. The exception prevented saving setup.inject; final orphan and marker counts are unavailable, not zero.", "compaction_backstop_attempted": true, "compaction_backstop_succeeded": false, "backstop_status": "commit_unknown", "source_locations": ["poc/3/harness/phases.py:409", "apps/cleanup/container/src/hapsu_cleanup/gdpr.py:548", "apps/cleanup/container/src/hapsu_cleanup/gdpr_iceberg.py:286"], "sanitized_log_evidence": ["[13:23:34]   gdpr commit [poc3-inject-d869381c-reject]: exit 1 in 143.27s  GdprError: commit of events failed, 3 replacement files removed: CommitRetriesExhausted: commit still conflicting after 2 attempts: CommitFailedException: Commi", "[13:23:59]   gdpr abort [poc3-inject-d869381c-reject]: exit 0 in 17.89s aborted ", "[13:25:25]   gdpr commit [poc3-inject-d869381c-unknown]: exit 1 in 16.0s  CommitStateUnknownException: ServiceFailure: poc3 fault injection (unknown)", "[13:25:42]   gdpr abort [poc3-inject-d869381c-unknown]: exit 0 in 8.04s quarantined ", "[13:25:52]   gdpr plan [poc3-inject-d869381c-lost]: exit 1 in 7.97s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined", "[13:25:52] live traffic stopped: 45/45 batches accepted", "[13:26:01]   gdpr restore-compaction [poc3-backstop-53963876]: exit 1 in 8.15s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined", "[13:26:10]   gdpr restore-compaction [poc3-backstop-1fc0cf7d]: exit 1 in 7.63s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined"]}, "summary": "unknown abort의 quarantined 상태를 기다리지 않아 중단. 기존 이벤트 17행·엣지 1행을 원래 시드와 대조(랜덤 event_id 제외, UTC 표기 정규화)해 일치 확인. 후속 Pipelines 스냅샷의 계보로 거절 증명 가능함을 확인하고 제품 abort로 정상 정리. 시드·큐를 추가하지 않고 동일 인스턴스에서 3라운드 전체 재검증. 제품 코드는 변경하지 않음.", "harness_change…
+- **실행 이력**: {"at": "2026-11-29T14:59:25+00:00", "kind": "lost_injection_invalid", "verdict": "NO_GO_POC3", "summary": "lost 주입의 실제 카탈로그 응답이 HTTP 409였으나 프록시가 이를 주입용 502로 덮어썼다. 커밋 반영 후 응답 유실 조건이 성립하지 않아 하네스 판정 NO_GO_POC3. 자동 후속 프로세스 중지 및 setup 정상 인터럽트, 인스턴스 보존. 제품/플랫폼 데이터 손상 판정이 아님.", "evidence": {"commit_exit": 1, "commit_landed": false, "proxy_intercepted": [{"mode": "lost", "table": "events", "forwarded": true, "upstream_status": 409}], "referenced_replacements": 0, "referenced_replacements_missing": 0, "final_job_orphans_at_injection_end": 0, "final_job_marker_objects_at_injection_end": 0, "injection_rows_after": {"inject_target": 0, "inject_keep": 9}, "compaction_final": {"events": "enabled", "identity_edges": "enabled"}}, "evidence_limit": "상류 409 응답 본문은 기존 프록시가 저장하지 않아 복원할 수 없음. 주입용 502와 원래 409를 구분해 보고. 고아 0은 장애 주입 종료 시점의 job 파일 기준이며, 적재 중단 청크의 loader 파일은 포함하지 않음.", "detection": "setup은 장애 주입 직후 통과 기준을 평가하지 않고 적재를 시작했다. 상태 확인 중 saved lost 결과를 발견하여 report 명령으로 NO_GO를 확인하고 중지했다.", "loaded_days_committed": 59, "load_stats_last_completed_chunk": {"files": 202, "bytes": 1463117968, "rows": 9549606, "upload_s": 1985.4}, "main_run_and_followups_started": false, "remaining_work": "lost 프록시는 성공한 upstream 응답만 유실시켜야 하며 409는 원문 그대로 전달해야 한다. setup은 주입 판정 실패 시 bulk load 전에 중단해야 한다. 사용자 지시 전 재실행/수정/teardown 없음."}
+- **실행 이력**: {"at": "2026-11-29T15:22:25+00:00", "kind": "lost_proxy_recovery", "detail": "User authorized repair and continuation after preserved NO_GO. Harness now passes upstream errors unchanged, loses only successful commit responses, evaluates all injection criteria before bulk load, preserves explicit named instances on failure, and checks TTL fixture coverage. Old failed injection evidence retained; new distinct synthetic cohort avoids existing tombstones. Product deployment remains c9f269a. Next interrupted loader chunk has no commit in either table. Additional data reload and small local injection remain within original under-$1 estimate, below $10 stop threshold."}
+- **실행 이력**: {"at": "2026-11-29T15:32:21+00:00", "kind": "seed_guard_projection", "detail": "Interrupted the read-only pre-seed scan before any seed/queue/round checkpoint. The guard now projects only the ID column and stops after its first match, preserving the full-table predicate. No existing committed dataset was changed. Normal cleanup completed; remaining read threads were stopped. The same seed guard verifies absence again before any write."}
+- **실행 이력**: {"at": "2026-11-29T15:32:21+00:00", "kind": "lost_proxy_recovery", "detail": "User authorized repair and continuation after preserved NO_GO. Harness now passes upstream errors unchanged, loses only successful commit responses, evaluates all injection criteria before bulk load, preserves explicit named instances on failure, and checks TTL fixture coverage. Old failed injection evidence retained; new distinct synthetic cohort avoids existing tombstones. Product deployment remains c9f269a. Next interrupted loader chunk has no commit in either table. Additional data reload and small local injection remain within original under-$1 estimate, below $10 stop threshold."}
+- **실행 이력**: {"at": "2026-11-29T15:35:24+00:00", "kind": "seed_guard_projection", "detail": "Interrupted the read-only pre-seed scan before any seed/queue/round checkpoint. The guard now projects only the ID column and stops after its first match, preserving the full-table predicate. No existing committed dataset was changed. Normal cleanup completed; remaining read threads were stopped. The same seed guard verifies absence again before any write."}
+- **실행 이력**: {"at": "2026-11-29T15:35:24+00:00", "kind": "lost_proxy_recovery", "detail": "User authorized repair and continuation after preserved NO_GO. Harness now passes upstream errors unchanged, loses only successful commit responses, evaluates all injection criteria before bulk load, preserves explicit named instances on failure, and checks TTL fixture coverage. Old failed injection evidence retained; new distinct synthetic cohort avoids existing tombstones. Product deployment remains c9f269a. Next interrupted loader chunk has no commit in either table. Additional data reload and small local injection remain within original under-$1 estimate, below $10 stop threshold."}
+- **실행 이력**: {"at": "2026-11-29T15:48:55+00:00", "kind": "injection_deferred_for_cron", "detail": "Fresh r3 cohort absence check, seed and queue succeeded. Real plan expanded to 122 units because 59 history days were already loaded; local skipped rewrites took about 46-61 s each. Stopped before any injected commit to avoid Sunday Cron. Normal product abort restored both compactions and released lease; batch stays open for the scheduled GDPR Workflow to finalize. After scheduled TTL/GDPR completes and row-count audit passes, fresh r4 cohort repeats all three fault rounds before restoring missing TTL fixtures and continuing history loading. No injection PASS is claimed yet.", "abort_orphans_removed": {"events": 0, "identity_edges": 0}}
+- **실행 이력**: {"at": "2026-11-29T15:48:55+00:00", "kind": "local_r2_read_recovery", "detail": "A pre-seed ID scan failed before writes: AWS Error NETWORK_CONNECTION during HeadObject, curlCode 28, connection timed out after 3102 ms. Original traceback preserved. ID-only projection with limit 1, parent harness FileIO connect/read timeouts 30/120 s, and local PYICEBERG_MAX_WORKERS=8 allowed the scan and seed to complete. Local cleanup subprocess catalog timeout defaults and deployed product/Workflow commit settings were not changed."}
+- **실행 이력**: {"at": "2026-11-29T15:51:46+00:00", "kind": "cron_recovery_wait", "detail": "Supervisor resumes after 2026-11-29 18:50 UTC / 2026-11-30 03:50 KST and actual completion of scheduled TTL/GDPR, including the safely aborted synthetic batch. It verifies both-table row counts and drop evidence, releases only confirmed absent loaded days for reload, then repeats all three injection rounds using fresh r4 IDs before any bulk load. Only a passing injection gate permits fixture restoration, remaining scaled setup, and run --early. Existing STOPPED/exit/PID/log evidence archived before restarting. A load failure is not blindly retried; instance is preserved for a two-table commit audit. Independent Claude review completed; accepted marker/inventory findings addressed. Live injection PASS remains unverified."}
+- **실행 이력**: {"at": "2026-11-29T15:51:46+00:00", "kind": "controlled_stop_backstop", "detail": "At 2026-11-29 15:48:02 UTC the harness invoked the product lease-aware restore-compaction after the controlled rewrite interruption; it returned restored in 7.51 s. Therefore compaction_backstop_used=true. Subsequent normal abort returned aborted in 14.44 s, removed events=0/identity_edges=0 orphan files, and confirmed both compactions enabled and lease released. This is recorded as harness-assisted recovery, not autonomous job-only recovery."}
+- **실행 이력**: {"at": "2026-11-29T19:05:33+00:00", "kind": "check_at_0400_product_blocker", "execution_status": "BLOCKED_PRODUCT_DEFECT", "product_commit": "c9f269a", "harness_commit": "addb4d0", "detail": "2026-11-30 04:00 KST 점검: 정상 대기가 아닌 중단. 로컬 watcher date_start의 UTC Z 누락으로 03:50 KST HTTP 400 종료; Z 추가만 수정했고 실제 GET은 성공했다. 별도로 예약 TTL은 자식 GDPR 시작 실패로 03:53:07 KST errored. 제품 결함 중단 규칙에 따라 인스턴스와 기존 STOPPED/exit/PID/log를 보존하며 재개하지 않았다.", "remote_error": "(instance.invalid_id) Instance has invalid id", "ttl_instance_id": "37 18 * * SUN-1795977420000", "failed_step": "start gdpr-1", "attempts_failed": 6, "ttl_step_seconds": 16.928, "ttl_job_success": true, "gdpr_instances": 0, "root_cause": "제품 startGdprStep의 gdpr-${ttlInstanceId}.slice(0,100)가 Cron ID의 공백과 별표를 유지한다. 실제 invalid_id 오류 및 공식 사용자 생성 ID 규칙과 일치한다. 동일 형식의 Cron에서는 주간 GDPR 시작이 반복 실패할 가능성이 있다(한 번의 실측에서 추론).", "product_source": "apps/cleanup/src/gdpr-workflow.ts:706", "official_references": ["https://developers.cloudflare.com/workers/wrangler/commands/workflows/", "https://developers.cloudflare.com/workflows/examples/trigger-from-webhook/", "https://developers.cloudflare.com/api/typescript/resources/workflows/subresources/instances/subresources/events/methods/create/"], "batch": {"phase": "aborted", "open": true, "pending_units": 122, "committed_tables": [], "quarantined_tables": [], "finalized": false}, "lease": "released", "compaction": {"events": "enabled", "identity_edges": "enabled"}, "queue_requests": 0, "inventory": {"missing_days_per_table": 35, "missing_range": ["2025-10-25", "2025-11-28"], "retained_loaded_days_per_table": 24, "retained_metadata_row_count_drift_days": 0, "loaded_days_checkpoint_unchanged": true}, "evidence_limits": "행 수는 현재 스냅샷 파일 메타데이터 합계이며 전수 SQL 행 검증이 아니다. TTL step output은 API에서 truncated되어 전체 drop report는 확보되지 않았다. fixture 복원 승인 조건을 충족했다고 주장하지 않으며 체크포인트를 해제하거나 재적재하지 않았다. 큐 0은 r3 완료를 뜻하지 않는다. 새 비용 실측 없음; 추가 부하 없이 조회와 로컬 테스트만 수행했다.", "validation": {"pnpm_check": "PASS", "poc3_selftest": "PASS", "local_cron_resume_checks": "PASS", "live_date_probe": "missing Z -> HTTP 400; Z -> success", "independent_review": "Claude sonnet: critical issues none, fix and preserve decision supported"}, "review_actions": "독립 리뷰 제안 반영: TTL 원격 응답 로컬 보존, 실제 35일 삭제와 stale checkpoint 구분, queue 0과 미완료 batch 구분, 기준 PENDING과 실행 BLOCKED 구분. 향후 제품 수정 시 child ID 매칭 및 truncated TTL output 처리도 재검토해야 한다.", "restarted": false, "r4_injection_pass_verified": false, "remote_mutations": false, "product_modified": false, "teardown": false, "g1_decision": false, "next": "리드가 예약 GDPR ID 제품 결함을 처리하고 버전 고정 제약 아래 후속 방침을 정해야 한다. 이후 r3 정상 reconciliation/finalization, 완전한 TTL drop 증거와 두 테이블 audit, r4 injection PASS, 35일 복원/나머지 적재, run, A/B 순서가 남아 있다."}
+- **컴팩션 하네스 복구 개입**: True (단계별: {"setup": {"compaction_backstop_used": true, "status": "restored"}})
+- **후속 확인 상태**: 후속 A(스냅샷 만료·재조회) 대기 / 후속 B(Pipelines 파일 재작성) 대기
+- **판정 규칙**: 당일 기준 8항목(1~7, 10)이 모두 통과이면 후속 A·B 대기 중에도 **`PASS_PENDING_FOLLOWUP`**으로 G1 판정 가능. 후속 A·B 중 하나라도 실패하면 전체 판정이 **`NO_GO_POC3`**로 전환됨.
+- 항목: 전체 PASS 0 / WARN 0 / FAIL 0 / 대기 11 / 판정 불가 0 (당일: PASS 0·WARN 0·FAIL 0·대기 8 / 후속: PASS 0·WARN 0·FAIL 0·대기 3)
+- 프로파일: `scaled` (100M events/month file layout; 12 days at full 100M/month byte density, the rest at ~5%), 설정일 S = 2026-11-29, 생성 2026-11-29T19:05:33+00:00
+
+| # | 구분 | 통과 기준 | 판정 | 실측 요약 | 기준 |
+|---|---|---|---|---|---|
+| 1 | 당일 | TTL: 365일 초과 파티션 메타데이터 드롭 (events + identity_edges) < 30초 | 대기 | - | < 30 s |
+| 2 | 당일 | 준비 구간 ≥150초 동안 Pipelines 스냅샷 변경(snap_changed=True) 상태에서 2단계 커밋 성공 | 대기 | - | window ≥ 150 s, snap_changed=True, committed |
+| 3 | 당일 | 365일 활동 유저 1명 삭제 (PostHog 식별 후 user_id IS NULL 행 포함) | 대기 | - | 대상 행 0 (재작성한 파티션 전체), PostHog user_id NULL 행 포함 |
+| 4 | 당일 | 공용 기기(익명 ID 1개에 2명 연결): 타 유저 데이터 무손상 | 대기 | - | SH 익명 행·B 행·이웃 N 행 불변, SH→T 묘비, SH→B 유지 |
+| 5 | 당일 | 커밋 실패 주입: 고아 파일 0 (자가 정리) | 대기 | - | 거부·결과불명 후 정리 시 job 파일 0, 응답 유실 시 참조 파일 손실 0, 최종 고아 0 |
+| 6 | 당일 | GDPR 1명 삭제: 총 재작성 GB·소요 시간·피크 메모리 측정 | 대기 | - | 측정 완료; 피크 메모리 < 인스턴스 메모리의 80% (standard-1 4096 MiB) |
+| 7 | 당일 | 컴팩션 일시 OFF → 2단계 커밋 → ON (events + identity_edges) | 대기 | - | before=enabled, 잡 동안 disabled, 종료 후 enabled (서비스에서 재확인) |
+| 8 | 후속 A | 스냅샷 만료 후 재조회: 대상 행 0 · 전체 정상 행 수 불변 (부활·중복 없음) | 대기 | - | 스냅샷 만료 PASS 이후(약 26시간 이후), 재작성 파티션의 일별 행 수 = 커밋 직후, 대상 0, COUNT = COUNT(DISTINCT) 불변 |
+| 9 | 후속 A | 스냅샷 만료(1d) 후 R2에서 옛 파일 객체 실제 소멸 | 대기 | - | 잡이 테이블에서 뺀 파일(GDPR 원본 + TTL 드롭) 중 R2에 남은 것 0, job 고아 0 |
+| 10 | 당일 | Workflows + Containers 실행 (작업 계획 8절 결정 7: 긴 exec 생존, 콜드 스타트, 메모리) | 대기 | - | 인스턴스 complete, 컨테이너 유실로 인한 재시도 0, 피크 메모리 < 80% |
+| 11 | 후속 B | [후속 B] Pipelines가 쓴 당일(S) 파티션 재작성 (S+3 이후) | 대기 | - | S 파티션 원본이 Pipelines 경유 파일(loader·gdpr 0), 후속 B 대상 행(user_id NULL 포함)·엣지 0, 타 행 불변 |
+
+## TTL: 365일 초과 파티션 메타데이터 드롭 (events + identity_edges) < 30초
+
+판정 대기.
+
+## 준비 구간 ≥150초 동안 Pipelines 스냅샷 변경(snap_changed=True) 상태에서 2단계 커밋 성공
+
+판정 대기.
+
+## 365일 활동 유저 1명 삭제 (PostHog 식별 후 user_id IS NULL 행 포함)
+
+판정 대기.
+
+## 공용 기기(익명 ID 1개에 2명 연결): 타 유저 데이터 무손상
+
+판정 대기.
+
+## 커밋 실패 주입: 고아 파일 0 (자가 정리)
+
+판정 대기.
+
+## GDPR 1명 삭제: 총 재작성 GB·소요 시간·피크 메모리 측정
+
+판정 대기.
+
+## 컴팩션 일시 OFF → 2단계 커밋 → ON (events + identity_edges)
+
+판정 대기.
+
+## 스냅샷 만료 후 재조회: 대상 행 0 · 전체 정상 행 수 불변 (부활·중복 없음)
+
+판정 대기.
+
+## 스냅샷 만료(1d) 후 R2에서 옛 파일 객체 실제 소멸
+
+판정 대기.
+
+## Workflows + Containers 실행 (작업 계획 8절 결정 7: 긴 exec 생존, 콜드 스타트, 메모리)
+
+판정 대기.
+
+## [후속 B] Pipelines가 쓴 당일(S) 파티션 재작성 (S+3 이후)
+
+판정 대기. S+3(2026-12-02T00:15:00+00:00) 이후 `poc3 followup-b` 실행
+
+## 설정·실행 기록
+
+```json
+{
+  "setup": {
+    "cf_init": {
+      "seconds": 234.5,
+      "cli_total_seconds": 234.408,
+      "steps": [
+        {
+          "id": "bucket",
+          "status": "created",
+          "seconds": 5.774
+        },
+        {
+          "id": "catalog",
+          "status": "created",
+          "seconds": 6.103
+        },
+        {
+          "id": "compaction",
+          "status": "created",
+          "seconds": 5.768
+        },
+        {
+          "id": "snapshot_expiration",
+          "status": "created",
+          "seconds": 6.072
+        },
+        {
+          "id": "stream_events",
+          "status": "created",
+          "seconds": 5.822
+        },
+        {
+          "id": "sink_events",
+          "status": "created",
+          "seconds": 6.957
+        },
+        {
+          "id": "pipeline_events",
+          "status": "created",
+          "seconds": 6.704
+        },
+        {
+          "id": "stream_identity_edges",
+          "status": "created",
+          "seconds": 8.785
+        },
+        {
+          "id": "sink_identity_edges",
+          "status": "created",
+          "seconds": 7.597
+        },
+        {
+          "id": "pipeline_identity_edges",
+          "status": "created",
+          "seconds": 12.022
+        },
+        {
+          "id": "deploy_ingest",
+          "status": "deployed",
+          "seconds": 8.956
+        },
+        {
+          "id": "deploy_mcp",
+          "status": "deployed",
+          "seconds": 11.217
+        },
+        {
+          "id": "deploy_cleanup",
+          "status": "deployed",
+          "seconds": 130.585
+        },
+        {
+          "id": "verify",
+          "status": "verified",
+          "seconds": 7.044
+        }
+      ]
+    },
+    "load": {
+      "stats": {
+        "files": 202,
+        "bytes": 1463117968,
+        "rows": 9549606,
+        "upload_s": 1985.4
+      }
+    },
+    "baseline_tables": {
+      "events": null,
+      "identity_edges": null
+    }
+  },
+  "run": {
+    "early": false,
+    "queued": null,
+    "ttl_instance": null,
+    "gdpr_instance": null,
+    "batch": null,
+    "tail": null,
+    "traffic": null
+  },
+  "followup_b": null,
+  "teardown": null
+}
+```
+
+계정 ID와 토큰은 리포트에 넣지 않습니다. 원시 측정값은 `poc/.state/poc3/<instance>/results/`(git 제외)에 있습니다.
