@@ -1,7 +1,9 @@
 # Hapsu PoC 3 리포트 — 주간 TTL/GDPR 정리 잡
 
-- **판정**: **`PENDING`** — 당일 본 실행(setup·run)의 남은 단계를 실행하면 G1 판정 가능
-- **G1 게이트 판정**: **`PENDING`** — 당일 본 실행 미완료 — setup/run 완료 후 G1 판정
+> **중단: STOPPED_NO_GO_POC3** — TTL exec **39.286초**로 **30초 미만** 기준 실패. GDPR은 **301개 단계 완료 후 paused**, 로컬 감독·트래픽 종료, 인스턴스 보존. GDPR 미완료 항목은 추가 제품 결함으로 단정하지 않습니다. 전체 커밋·정확성·후속 A/B는 미검증이며 G1 승인 판단을 하지 않습니다.
+
+- **판정**: **`NO_GO_POC3`** — 동시 커밋 외 항목 탈락: 정리 잡 수정 후 재실행
+- **G1 게이트 판정**: **`FAIL`** — 탈락 항목 존재 — 수정 후 재실행 필요
 - **실행 이력**: {"at": "2026-11-29T14:36:24+00:00", "source_commit": "c9f269a", "kind": "harness_only_recovery", "prior_failure": {"status": "STOPPED", "phase": "setup/fault_injection", "source_commit": "c9f269a79691cda0f4769ae0c5e66db48dff546d", "error_code": "commit_unknown", "error_response": {"job": "gdpr", "action": "plan", "ok": false, "error": "CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined", "error_code": "commit_unknown", "started_at": "2026-11-29T13:25:45.271+00:00", "finished_at": "2026-11-29T13:25:52.734+00:00"}, "stopped_at_utc": "2026-11-29T13:26:22+00:00", "instance_preserved": true, "bulk_history_load_started": false, "main_run_started": false, "automatic_continuation_stopped": true, "product_code_modified": false, "harness_code_modified": false, "finding": "unknown abort returned exit 0 with status quarantined; the harness proceeded to lost plan, which refused an unresolved events commit. Product reconciliation retains quarantine until it can prove the commit landed or was rejected by a descendant head.", "evidence_limit": "Fault-injection rounds live in a local return value until all rounds finish. The exception prevented saving setup.inject; final orphan and marker counts are unavailable, not zero.", "compaction_backstop_attempted": true, "compaction_backstop_succeeded": false, "backstop_status": "commit_unknown", "source_locations": ["poc/3/harness/phases.py:409", "apps/cleanup/container/src/hapsu_cleanup/gdpr.py:548", "apps/cleanup/container/src/hapsu_cleanup/gdpr_iceberg.py:286"], "sanitized_log_evidence": ["[13:23:34]   gdpr commit [poc3-inject-d869381c-reject]: exit 1 in 143.27s  GdprError: commit of events failed, 3 replacement files removed: CommitRetriesExhausted: commit still conflicting after 2 attempts: CommitFailedException: Commi", "[13:23:59]   gdpr abort [poc3-inject-d869381c-reject]: exit 0 in 17.89s aborted ", "[13:25:25]   gdpr commit [poc3-inject-d869381c-unknown]: exit 1 in 16.0s  CommitStateUnknownException: ServiceFailure: poc3 fault injection (unknown)", "[13:25:42]   gdpr abort [poc3-inject-d869381c-unknown]: exit 0 in 8.04s quarantined ", "[13:25:52]   gdpr plan [poc3-inject-d869381c-lost]: exit 1 in 7.97s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined", "[13:25:52] live traffic stopped: 45/45 batches accepted", "[13:26:01]   gdpr restore-compaction [poc3-backstop-53963876]: exit 1 in 8.15s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined", "[13:26:10]   gdpr restore-compaction [poc3-backstop-1fc0cf7d]: exit 1 in 7.63s  CommitStateUnknownException: events commit unresolved; replacement files and compaction quarantined"]}, "summary": "unknown abort의 quarantined 상태를 기다리지 않아 중단. 기존 이벤트 17행·엣지 1행을 원래 시드와 대조(랜덤 event_id 제외, UTC 표기 정규화)해 일치 확인. 후속 Pipelines 스냅샷의 계보로 거절 증명 가능함을 확인하고 제품 abort로 정상 정리. 시드·큐를 추가하지 않고 동일 인스턴스에서 3라운드 전체 재검증. 제품 코드는 변경하지 않음.", "harness_change…
 - **실행 이력**: {"at": "2026-11-29T14:59:25+00:00", "kind": "lost_injection_invalid", "verdict": "NO_GO_POC3", "summary": "lost 주입의 실제 카탈로그 응답이 HTTP 409였으나 프록시가 이를 주입용 502로 덮어썼다. 커밋 반영 후 응답 유실 조건이 성립하지 않아 하네스 판정 NO_GO_POC3. 자동 후속 프로세스 중지 및 setup 정상 인터럽트, 인스턴스 보존. 제품/플랫폼 데이터 손상 판정이 아님.", "evidence": {"commit_exit": 1, "commit_landed": false, "proxy_intercepted": [{"mode": "lost", "table": "events", "forwarded": true, "upstream_status": 409}], "referenced_replacements": 0, "referenced_replacements_missing": 0, "final_job_orphans_at_injection_end": 0, "final_job_marker_objects_at_injection_end": 0, "injection_rows_after": {"inject_target": 0, "inject_keep": 9}, "compaction_final": {"events": "enabled", "identity_edges": "enabled"}}, "evidence_limit": "상류 409 응답 본문은 기존 프록시가 저장하지 않아 복원할 수 없음. 주입용 502와 원래 409를 구분해 보고. 고아 0은 장애 주입 종료 시점의 job 파일 기준이며, 적재 중단 청크의 loader 파일은 포함하지 않음.", "detection": "setup은 장애 주입 직후 통과 기준을 평가하지 않고 적재를 시작했다. 상태 확인 중 saved lost 결과를 발견하여 report 명령으로 NO_GO를 확인하고 중지했다.", "loaded_days_committed": 59, "load_stats_last_completed_chunk": {"files": 202, "bytes": 1463117968, "rows": 9549606, "upload_s": 1985.4}, "main_run_and_followups_started": false, "remaining_work": "lost 프록시는 성공한 upstream 응답만 유실시켜야 하며 409는 원문 그대로 전달해야 한다. setup은 주입 판정 실패 시 bulk load 전에 중단해야 한다. 사용자 지시 전 재실행/수정/teardown 없음."}
 - **실행 이력**: {"at": "2026-11-29T15:22:25+00:00", "kind": "lost_proxy_recovery", "detail": "User authorized repair and continuation after preserved NO_GO. Harness now passes upstream errors unchanged, loses only successful commit responses, evaluates all injection criteria before bulk load, preserves explicit named instances on failure, and checks TTL fixture coverage. Old failed injection evidence retained; new distinct synthetic cohort avoids existing tombstones. Product deployment remains c9f269a. Next interrupted loader chunk has no commit in either table. Additional data reload and small local injection remain within original under-$1 estimate, below $10 stop threshold."}
@@ -17,33 +19,83 @@
 - **실행 이력**: {"at": "2026-11-30T03:06:41+00:00", "kind": "upstream_fix_deployed_and_recovery_started", "execution_status": "RECOVERING_R3", "source_commit": "34b3b45", "fix_commit": "c08ea4e", "deployment": "cf upgrade --only cleanup --source repo", "deployment_verified": true, "workflow_version": "bccdb03c-8491-4200-9083-e5ed2c91c27a", "recovery_workflow": "gdpr-37-18-SUN-1795977420000-4d0d878923c1428d5360b85d811a8136", "batch": "20261129T153957Z-63a393", "status_observed": "running", "completed_steps_observed": 16, "detail": "최신 main의 Cron 자식 ID 수정본을 전용 인스턴스 cleanup에 배포하고 활성 배포를 확인했다. 실패한 예약 TTL 증거는 보존했다. 수정된 해시 ID 알고리즘과 정확한 r3 batch guard로 수동 GDPR 복구를 시작했고 plan/pause/rewrite 진행을 확인했다. 배치 완료와 행 검증 후 TTL 삭제된 35일 체크포인트만 복원하고 r4 장애 주입 PASS를 거쳐 적재·본 실행·A/B를 계속한다.", "verification_limit": "실제 Cron의 start gdpr 스텝 재실행은 하지 않았다. Cron 원본 ID 입력은 제품 테스트로, 새 ID 수락 및 GDPR 진행은 실계정 수동 실행으로 확인했다. 전체 PoC 통과나 G1 판정이 아니다.", "ttl_recovery_evidence": {"method": "TTL-tagged snapshot versus its parent: exact file set difference", "events_deleted_files": 47, "identity_edges_deleted_files": 35, "days_each": 35, "range": ["2025-10-25", "2025-11-28"], "retained_loaded_days": 24, "retained_metadata_row_count_drift": 0, "full_ttl_output": "still truncated; not fabricated"}, "validation": {"pnpm_check": "PASS", "poc3_selftest": "PASS", "cleanup_tests": "147/147 PASS"}, "schema_compatibility": "기존 events 27개 사용자 컬럼(+__ingest_ts) 유지. 새 생성기 추가 컬럼은 기존 _sorted_cast가 테이블 스키마로 투영한다. ingest/mcp/streams 변경 없음.", "compaction_backstop_used": true, "calendar": "S는 2026-11-29로 유지. 중단으로 본 실행은 S 이후이며 실제 cutoff/eligible-through와 dense-day 수를 보고한다.", "cost": "새 청구 실측 없음. 문서상 scaled 총예산 $10; 현재 복구는 122개 경량 unit, 이전 59일 약1.46GB 누적 업로드. 비용 상한 징후 발생 시 보존·중단.", "teardown": false, "g1_decision": false}
 - **실행 이력**: {"at": "2026-11-30T03:20:53+00:00", "kind": "fixed_product_recovery_completed", "detail": "Scheduled TTL job succeeded; parent failed only at child creation. Exact TTL snapshot/parent file differences prove 35 removed days on both tables. Manual GDPR remediation finalized r3, targets zero and kept rows exact. Only absent completed days are released for reload; upload statistics include the reload. Full scheduled TTL output remains truncated; this is metadata evidence, not reconstructed job output.", "removed_days": 35, "retained_days": 24, "r3_rows": {"user": 0, "anonymous": 0, "keep": 9}, "scheduled_trigger_revalidated": false, "calendar_slip": "Original S=2026-11-29 retained. Main run now occurs after S; use actual TTL cutoff and eligible-through dates; do not describe it as completed on S."}
 - **실행 이력**: {"at": "2026-11-30T06:17:09+00:00", "kind": "r4_pre_plan_timeout_retry", "detail": "r3 복구 128/128 완료, 대상 행/엣지0 및 keep9 확인 후 r4 plan에서 로컬 R2 HeadObject 3102ms 연결 시간 초과. 재점검: batch state 없음, 두 테이블 batch 커밋/교체 객체0, lease released, compaction enabled, 기존 요청1 유지. 실패 증거 보존 후 pre-plan 표시만 해제하여 동일 seed/요청으로 재시도한다. 제품 코드·연결 설정·판정 기준 변경 없음.", "remote_mutations_during_audit": false, "r3_completed": true, "r4_rounds_completed": 0, "teardown": false}
-- **컴팩션 하네스 복구 개입**: True (단계별: {"setup": {"compaction_backstop_used": true, "status": "unknown"}})
+- **실행 이력**: {"at": "2026-11-30T11:45:32+00:00", "kind": "ttl_threshold_no_go_stop", "execution_status": "STOPPED_NO_GO_POC3", "verdict": "NO_GO_POC3", "reason": "TTL exec39.286秒 is not <30秒; job succeeded but performance criterion FAIL.", "ttl": {"job_exec_s": 39.286, "job_internal_s": 36.6803, "step_wall_s_incl_cold_start": 41.248, "instance_status": "complete", "cutoff_day": "2025-11-30", "statuses": ["dropped", "dropped"], "dropped": {"hapsu.events": {"partitions": 36, "rows": 8794751, "added_files": null}, "hapsu.identity_edges": {"partitions": 36, "rows": 227107, "added_files": null}}, "partitions_older_than_cutoff_left": {"events": 0, "identity_edges": 0}, "expected_fixture_days": 31, "fixture_missing_before": {"events": [], "identity_edges": []}, "fixture_missing_from_drop": {"events": [], "identity_edges": []}}, "gdpr_remote_status": "paused", "gdpr_completed_steps": 301, "partial_execution": {"exec_steps_observed": 300, "reused_after_first": 299, "reusable_steps_observed": 299, "longest_exec_name": "rewrite events/2026-07-27", "longest_exec_seconds": 60.484, "failed_attempts": 0, "commit_steps_observed": []}, "open_batch_status": {"batch_id": "20261130T100742Z-d05803", "has_state": true, "phase": "paused", "created_at": "2026-11-30T10:07:42+00:00", "eligible_through_day": "2026-11-27", "tables": ["events", "identity_edges"], "units": 726, "units_by_status": {"prepared": 299, "pending": 427}, "committed_tables": [], "quarantined_tables": [], "requests": 1, "carried_from": 0, "last_unit": "rewrite"}, "lease_state": "held", "compaction_now": {"events": "disabled", "identity_edges": "disabled"}, "detail": "사용자 즉시 중단 규칙에 따라 TTL 기준 초과 발견 즉시 로컬 감독/트래픽을 멈추고 원격 GDPR pause 확인. 인스턴스·배치·교체 파일을 보존하며 abort/teardown/재시도는 하지 않았다. 원격 실행 paused 때문에 workflow 기준 FAIL, 동시 커밋 INCONCLUSIVE는 중단에 따른 미완료이며 별도 제품 결함으로 단정하지 않는다.", "measurement_limits": "GDPR 총시간·최종 메모리·밀집/일반 비교·테이블별 commit_ms 및 catalog 내부 재시도는 미완료. 본 실행 대상0·공용기기 보호·스냅샷 만료·A/B는 아직 검증 전. TTL post 조회도 미실시이므로 보고서의 빈 post 집계0은 잔존0 실측이 아니다. 장애 주입3종 PASS와 고아/표시객체0은 완료된 별도 측정.", "diagnosis": "TTL 프로세스 자체36.6803초, exec39.286초, cold start 포함 스텝41.248초. 양 테이블36파티션씩 dropped, TTL job exit0 및 재시도0. 실패한 API 응답이 아니라 성능 임계 초과이며 병목 원인은 아직 미확정.", "backstop_used_earlier": true, "teardown": false, "g1_decision": false}
+- **컴팩션 하네스 복구 개입**: True (단계별: {"setup": {"compaction_backstop_used": true, "status": "not_needed"}, "run": {"compaction_backstop_used": false, "status": null}})
 - **후속 확인 상태**: 후속 A(스냅샷 만료·재조회) 대기 / 후속 B(Pipelines 파일 재작성) 대기
 - **판정 규칙**: 당일 기준 8항목(1~7, 10)이 모두 통과이면 후속 A·B 대기 중에도 **`PASS_PENDING_FOLLOWUP`**으로 G1 판정 가능. 후속 A·B 중 하나라도 실패하면 전체 판정이 **`NO_GO_POC3`**로 전환됨.
-- 항목: 전체 PASS 0 / WARN 0 / FAIL 0 / 대기 11 / 판정 불가 0 (당일: PASS 0·WARN 0·FAIL 0·대기 8 / 후속: PASS 0·WARN 0·FAIL 0·대기 3)
-- 프로파일: `scaled` (100M events/month file layout; 12 days at full 100M/month byte density, the rest at ~5%), 설정일 S = 2026-11-29, 생성 2026-11-30T06:17:09+00:00
+- 항목: 전체 PASS 1 / WARN 0 / FAIL 2 / 대기 7 / 판정 불가 1 (당일: PASS 1·WARN 0·FAIL 2·대기 4 / 후속: PASS 0·WARN 0·FAIL 0·대기 3)
+- **당일 본 실행** (`run --early`): 48시간 닫힘 규칙으로 미뤄진 파티션(`S-2, S-1, S`)은 **후속 확인 B 대상**입니다(인스턴스는 후속 A·B 완료 후 정리).
+- 프로파일: `scaled` (100M events/month file layout; 12 days at full 100M/month byte density, the rest at ~5%), 설정일 S = 2026-11-29, 생성 2026-11-30T11:45:32+00:00
 
 | # | 구분 | 통과 기준 | 판정 | 실측 요약 | 기준 |
 |---|---|---|---|---|---|
-| 1 | 당일 | TTL: 365일 초과 파티션 메타데이터 드롭 (events + identity_edges) < 30초 | 대기 | - | < 30 s |
-| 2 | 당일 | 준비 구간 ≥150초 동안 Pipelines 스냅샷 변경(snap_changed=True) 상태에서 2단계 커밋 성공 | 대기 | - | window ≥ 150 s, snap_changed=True, committed |
+| 1 | 당일 | TTL: 365일 초과 파티션 메타데이터 드롭 (events + identity_edges) < 30초 | **FAIL** | {"job_exec_s": 39.286, "statuses": ["dropped", "dropped"]} | < 30 s, both tables `dropped`, metadata-only |
+| 2 | 당일 | 준비 구간 ≥150초 동안 Pipelines 스냅샷 변경(snap_changed=True) 상태에서 2단계 커밋 성공 | **판정 불가** | {"events": null} | window ≥ 150 s, snap_changed=True, committed |
 | 3 | 당일 | 365일 활동 유저 1명 삭제 (PostHog 식별 후 user_id IS NULL 행 포함) | 대기 | - | 대상 행 0 (재작성한 파티션 전체), PostHog user_id NULL 행 포함 |
 | 4 | 당일 | 공용 기기(익명 ID 1개에 2명 연결): 타 유저 데이터 무손상 | 대기 | - | SH 익명 행·B 행·이웃 N 행 불변, SH→T 묘비, SH→B 유지 |
-| 5 | 당일 | 커밋 실패 주입: 고아 파일 0 (자가 정리) | 대기 | - | 거부·결과불명 후 정리 시 job 파일 0, 응답 유실 시 참조 파일 손실 0, 최종 고아 0 |
+| 5 | 당일 | 커밋 실패 주입: 고아 파일 0 (자가 정리) | **PASS** | {"final_orphans": 0} | 거부·결과불명 후 정리 시 job 파일 0, 응답 유실 시 참조 파일 손실 0, 최종 고아 0 |
 | 6 | 당일 | GDPR 1명 삭제: 총 재작성 GB·소요 시간·피크 메모리 측정 | 대기 | - | 측정 완료; 피크 메모리 < 인스턴스 메모리의 80% (standard-1 4096 MiB) |
 | 7 | 당일 | 컴팩션 일시 OFF → 2단계 커밋 → ON (events + identity_edges) | 대기 | - | before=enabled, 잡 동안 disabled, 종료 후 enabled (서비스에서 재확인) |
 | 8 | 후속 A | 스냅샷 만료 후 재조회: 대상 행 0 · 전체 정상 행 수 불변 (부활·중복 없음) | 대기 | - | 스냅샷 만료 PASS 이후(약 26시간 이후), 재작성 파티션의 일별 행 수 = 커밋 직후, 대상 0, COUNT = COUNT(DISTINCT) 불변 |
 | 9 | 후속 A | 스냅샷 만료(1d) 후 R2에서 옛 파일 객체 실제 소멸 | 대기 | - | 잡이 테이블에서 뺀 파일(GDPR 원본 + TTL 드롭) 중 R2에 남은 것 0, job 고아 0 |
-| 10 | 당일 | Workflows + Containers 실행 (작업 계획 8절 결정 7: 긴 exec 생존, 콜드 스타트, 메모리) | 대기 | - | 인스턴스 complete, 컨테이너 유실로 인한 재시도 0, 피크 메모리 < 80% |
+| 10 | 당일 | Workflows + Containers 실행 (작업 계획 8절 결정 7: 긴 exec 생존, 콜드 스타트, 메모리) | **FAIL** | {"longest_step": {"name": "rewrite events/2026-07-27", "wall_s": 60.6, "exec_s": 60.5}, "cold_start_s_gdpr": null, "steps_reusing_container": "299/299"} | 인스턴스 complete, 컨테이너 유실로 인한 재시도 0, 피크 메모리 < 80% |
 | 11 | 후속 B | [후속 B] Pipelines가 쓴 당일(S) 파티션 재작성 (S+3 이후) | 대기 | - | S 파티션 원본이 Pipelines 경유 파일(loader·gdpr 0), 후속 B 대상 행(user_id NULL 포함)·엣지 0, 타 행 불변 |
 
 ## TTL: 365일 초과 파티션 메타데이터 드롭 (events + identity_edges) < 30초
 
-판정 대기.
+판정 **FAIL**. 측정값은 컨테이너 안 잡 프로세스 시간(exec). 콜드 스타트 포함 스텝 시간은 별도 표기
+
+```json
+{
+  "job_exec_s": 39.286,
+  "job_internal_s": 36.6803,
+  "step_wall_s_incl_cold_start": 41.248,
+  "instance_status": "complete",
+  "cutoff_day": "2025-11-30",
+  "statuses": [
+    "dropped",
+    "dropped"
+  ],
+  "dropped": {
+    "hapsu.events": {
+      "partitions": 36,
+      "rows": 8794751,
+      "added_files": null
+    },
+    "hapsu.identity_edges": {
+      "partitions": 36,
+      "rows": 227107,
+      "added_files": null
+    }
+  },
+  "partitions_older_than_cutoff_left": {
+    "events": 0,
+    "identity_edges": 0
+  },
+  "expected_fixture_days": 31,
+  "fixture_missing_before": {
+    "events": [],
+    "identity_edges": []
+  },
+  "fixture_missing_from_drop": {
+    "events": [],
+    "identity_edges": []
+  }
+}
+```
 
 ## 준비 구간 ≥150초 동안 Pipelines 스냅샷 변경(snap_changed=True) 상태에서 2단계 커밋 성공
 
-판정 대기.
+판정 **판정 불가**. 커밋 이전 단계에서 멈춤: 원인 확인 후 재실행
+
+```json
+{
+  "instance_status": "paused",
+  "events": null,
+  "identity_edges": null,
+  "commit_step_errors": []
+}
+```
 
 ## 365일 활동 유저 1명 삭제 (PostHog 식별 후 user_id IS NULL 행 포함)
 
@@ -55,7 +107,278 @@
 
 ## 커밋 실패 주입: 고아 파일 0 (자가 정리)
 
-판정 대기.
+판정 **PASS**. 실제 카탈로그 앞 로컬 TLS 프록시가 job 커밋 요청만 실패시킴(제품 코드 무변경).
+
+```json
+{
+  "cohort": {
+    "user": "poc3-user-inject-r4",
+    "anonymous": "poc3-anon-inject-r4",
+    "keep": "poc3-user-keep-r4"
+  },
+  "checks": {
+    "reject_proxy_intercepted": true,
+    "unknown_proxy_intercepted": true,
+    "lost_proxy_forwarded_success": true,
+    "reject_failed_not_landed": true,
+    "reject_events_files_removed_by_commit": true,
+    "reject_all_files_gone_after_abort": true,
+    "unknown_failed_not_landed": true,
+    "unknown_all_files_gone_after_abort": true,
+    "lost_response_landed": true,
+    "lost_response_no_referenced_file_deleted": true,
+    "batch_finished_after_failures": true,
+    "final_orphans_zero": true,
+    "inject_user_rows_gone": true,
+    "kept_rows_intact": true,
+    "compaction_restored": true
+  },
+  "rounds": [
+    {
+      "mode": "reject",
+      "replacement_objects_written": {
+        "events": 3,
+        "identity_edges": 0
+      },
+      "commit_exit": 1,
+      "commit_landed": false,
+      "objects_after_failure": {
+        "events": 0,
+        "identity_edges": 0
+      },
+      "objects_after_abort": {
+        "events": 0,
+        "identity_edges": 0
+      },
+      "referenced_replacements": 0,
+      "referenced_replacements_missing": 0,
+      "marker_objects_after_abort": {
+        "events": {
+          "count": 0,
+          "sizes": [],
+          "sample": []
+        },
+        "identity_edges": {
+          "count": 0,
+          "sizes": [],
+          "sample": []
+        }
+      },
+      "abort_reconcile_attempts": 1,
+      "abort_reconcile_seconds": 14.72,
+      "proxy_intercepted": [
+        {
+          "mode": "reject",
+          "table": "events",
+          "forwarded": false
+        },
+        {
+          "mode": "reject",
+          "table": "events",
+          "forwarded": false
+        },
+        {
+          "mode": "reject",
+          "table": "events",
+          "forwarded": false
+        },
+        {
+          "mode": "reject",
+          "table": "events",
+          "forwarded": false
+        },
+        {
+          "mode": "reject",
+          "table": "events",
+          "forwarded": false
+        },
+        {
+          "mode": "reject",
+          "table": "events",
+          "forwarded": false
+        },
+        {
+          "mode": "reject",
+          "table": "events",
+          "forwarded": false
+        },
+        {
+          "mode": "reject",
+          "table": "events",
+          "forwarded": false
+        },
+        {
+          "mode": "reject",
+          "table": "events",
+          "forwarded": false
+        },
+        {
+          "mode": "reject",
+          "table": "events",
+          "forwarded": false
+        }
+      ]
+    },
+    {
+      "mode": "unknown",
+      "replacement_objects_written": {
+        "events": 3,
+        "identity_edges": 0
+      },
+      "commit_exit": 1,
+      "commit_landed": false,
+      "objects_after_failure": {
+        "events": 3,
+        "identity_edges": 0
+      },
+      "objects_after_abort": {
+        "events": 0,
+        "identity_edges": 0
+      },
+      "referenced_replacements": 0,
+      "referenced_replacements_missing": 0,
+      "marker_objects_after_abort": {
+        "events": {
+          "count": 0,
+          "sizes": [],
+          "sample": []
+        },
+        "identity_edges": {
+          "count": 0,
+          "sizes": [],
+          "sample": []
+        }
+      },
+      "abort_reconcile_attempts": 1,
+      "abort_reconcile_seconds": 20.57,
+      "proxy_intercepted": [
+        {
+          "mode": "unknown",
+          "table": "events",
+          "forwarded": false
+        }
+      ]
+    },
+    {
+      "mode": "lost",
+      "replacement_objects_written": {
+        "events": 3,
+        "identity_edges": 0
+      },
+      "commit_exit": 1,
+      "commit_landed": true,
+      "objects_after_failure": {
+        "events": 3,
+        "identity_edges": 0
+      },
+      "objects_after_abort": {
+        "events": 3,
+        "identity_edges": 0
+      },
+      "referenced_replacements": 3,
+      "referenced_replacements_missing": 0,
+      "marker_objects_after_abort": {
+        "events": {
+          "count": 0,
+          "sizes": [],
+          "sample": []
+        },
+        "identity_edges": {
+          "count": 0,
+          "sizes": [],
+          "sample": []
+        }
+      },
+      "abort_reconcile_attempts": 1,
+      "abort_reconcile_seconds": 8.79,
+      "proxy_intercepted": [
+        {
+          "mode": "lost",
+          "table": "events",
+          "forwarded": true,
+          "upstream_status": 200,
+          "response_lost": true
+        }
+      ]
+    }
+  ],
+  "proxy_intercepted": [
+    {
+      "mode": "reject",
+      "table": "events",
+      "forwarded": false
+    },
+    {
+      "mode": "reject",
+      "table": "events",
+      "forwarded": false
+    },
+    {
+      "mode": "reject",
+      "table": "events",
+      "forwarded": false
+    },
+    {
+      "mode": "reject",
+      "table": "events",
+      "forwarded": false
+    },
+    {
+      "mode": "reject",
+      "table": "events",
+      "forwarded": false
+    },
+    {
+      "mode": "reject",
+      "table": "events",
+      "forwarded": false
+    },
+    {
+      "mode": "reject",
+      "table": "events",
+      "forwarded": false
+    },
+    {
+      "mode": "reject",
+      "table": "events",
+      "forwarded": false
+    },
+    {
+      "mode": "reject",
+      "table": "events",
+      "forwarded": false
+    },
+    {
+      "mode": "reject",
+      "table": "events",
+      "forwarded": false
+    },
+    {
+      "mode": "unknown",
+      "table": "events",
+      "forwarded": false
+    },
+    {
+      "mode": "lost",
+      "table": "events",
+      "forwarded": true,
+      "upstream_status": 200,
+      "response_lost": true
+    }
+  ],
+  "abort_attempts": {
+    "reject": [
+      {
+        "batch": "20261130T061740Z-3721ea",
+        "owner": "poc3-inject-a9d264cf-reject",
+        "at": "2026-11-30T06:50:12+00:00",
+        "exit": 0,
+        "seconds": 14.71,
+        "result": {
+          "job": "gdpr",
+          "action": "abort",
+          "batch_i
+```
 
 ## GDPR 1명 삭제: 총 재작성 GB·소요 시간·피크 메모리 측정
 
@@ -75,7 +398,26 @@
 
 ## Workflows + Containers 실행 (작업 계획 8절 결정 7: 긴 exec 생존, 콜드 스타트, 메모리)
 
-판정 대기.
+판정 **FAIL**.
+
+```json
+{
+  "instance_status": "paused",
+  "job_steps": 300,
+  "longest_step": {
+    "name": "rewrite events/2026-07-27",
+    "wall_s": 60.6,
+    "exec_s": 60.5
+  },
+  "cold_start_s_gdpr": null,
+  "cold_start_s_ttl": 2.0,
+  "steps_reusing_container": "299/299",
+  "steps_retried": [],
+  "peak_memory_mb": null,
+  "gdpr_instance_type": "standard-1 (1/2 vCPU, 4 GiB)",
+  "ttl_instance_type": "basic (1/4 vCPU, 1 GiB)"
+}
+```
 
 ## [후속 B] Pipelines가 쓴 당일(S) 파티션 재작성 (S+3 이후)
 
@@ -164,22 +506,40 @@
     },
     "load": {
       "stats": {
-        "files": 202,
-        "bytes": 1463117968,
-        "rows": 9549606,
-        "upload_s": 1985.4
-      }
+        "files": 1989,
+        "bytes": 16853538683,
+        "rows": 108469771,
+        "upload_s": 15390.9
+      },
+      "seconds": 7141.6
     },
     "baseline_tables": {
-      "events": null,
-      "identity_edges": null
+      "events": {
+        "snapshot_id": 3328054429842454701,
+        "snapshots": 295,
+        "files": 1519,
+        "records": 103020001,
+        "bytes": 15857259619
+      },
+      "identity_edges": {
+        "snapshot_id": 767936447360429912,
+        "snapshots": 283,
+        "files": 443,
+        "records": 2554935,
+        "bytes": 168508321
+      }
     }
   },
   "run": {
-    "early": false,
-    "queued": null,
-    "ttl_instance": null,
-    "gdpr_instance": null,
+    "early": true,
+    "queued": {
+      "request_id": "req_01M8NYQPXBN5Q959TNR7YTMQZQ",
+      "at": "2026-11-30T10:06:47+00:00",
+      "next_run": "2026-12-06T18:37:00Z",
+      "eligible_through_day": "2026-12-03"
+    },
+    "ttl_instance": "poc3-ttl-20261130T100647",
+    "gdpr_instance": "poc3-gdpr-20261130T100735",
     "batch": null,
     "tail": null,
     "traffic": null
