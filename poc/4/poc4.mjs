@@ -3,11 +3,16 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { createNodeCliRunner, fetchWithDeadline } from "../../e2e/src/clients.ts";
+import {
+  belongsToInstance,
+  CF_API,
+  createNodeCliRunner,
+  fetchWithDeadline,
+} from "../../e2e/src/clients.ts";
 import { Redactor } from "../../e2e/src/redact.ts";
 import { parseJsonObject } from "../../e2e/src/stage-utils.ts";
 import { checkGuards, checkTools } from "./checks.mjs";
-import { checkAuth, checkCache, mcpClient } from "./client.mjs";
+import { checkAuth, checkCache, mcpClient, waitForCustomDomain } from "./client.mjs";
 import { createReport, measure, requireCheck, writeReport } from "./report.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -95,6 +100,25 @@ export async function run(
     );
   };
   const deps = { request, sleep, now };
+  // `cf teardown` does not list Workers Custom Domains, and the Cloudflare docs do not say
+  // whether deleting a Worker removes them. Count the ones still attached to this instance's
+  // Workers; null means the listing could not prove the count.
+  const remainingCustomDomains = async () => {
+    try {
+      const res = await request(`${CF_API}/accounts/${env.CF_ACCOUNT_ID}/workers/domains`, {
+        headers: { authorization: `Bearer ${env.CF_API_TOKEN}` },
+      });
+      const body = await res.json();
+      const total = body?.result_info?.total_count;
+      if (res.status !== 200 || body?.success !== true || !Array.isArray(body.result)) return null;
+      if (Number.isInteger(total) && total > body.result.length) return null;
+      return body.result.filter(
+        (d) => typeof d?.service === "string" && belongsToInstance(d.service, instance),
+      ).length;
+    } catch {
+      return null;
+    }
+  };
   let instance;
   let info;
   let custom;
@@ -177,15 +201,20 @@ export async function run(
         if (await runCheck("tools", (m) => checkTools(c, info, deps, m))) {
           await runCheck("guards", (m) => checkGuards(c, info, deps, m));
           const target = custom ?? info.mcp;
-          await runCheck("cache", (m) =>
-            checkCache(
-              mcpClient(target, info.token, request),
+          await runCheck("cache", async (m) => {
+            const client = mcpClient(target, info.token, request);
+            if (custom) {
+              say(`cache: waiting for the Custom Domain to serve ${instance}-mcp (up to 10 min)`);
+              await waitForCustomDomain(client, deps, m);
+            }
+            return checkCache(
+              client,
               info.project,
               !target.hostname.endsWith(".workers.dev"),
               now,
               m,
-            ),
-          );
+            );
+          });
         }
       }
     }
@@ -193,12 +222,14 @@ export async function run(
     await runCheck("teardown", async (m) => {
       m.instance = instance ?? null;
       m.remaining_resources = null;
+      m.remaining_custom_domains = null;
       if (!initStarted) return { status: "INFO", code: "INIT_NOT_STARTED" };
       requireCheck(instance && instancePattern.test(instance), "NO_VERIFIABLE_INSTANCE");
       if (keepInstance) return { status: "WARN", code: "KEPT_FOR_DEBUG" };
       const start = now();
       try {
-        for (let attempt = 1; attempt <= 2; attempt++) {
+        let clean = false;
+        for (let attempt = 1; attempt <= 2 && !clean; attempt++) {
           m.attempts = attempt;
           const result = await cli(["cf", "teardown", "--name", instance, "--yes", "--json"], {
             ...cliOptions,
@@ -214,10 +245,14 @@ export async function run(
           m.remaining_resources =
             verified && !m.verification_errors ? parsed.leftovers.length : null;
           m.steps = timings(parsed?.steps);
-          if (verified && result.code === 0 && parsed.ok === true && m.remaining_resources === 0)
-            return;
+          clean =
+            verified && result.code === 0 && parsed.ok === true && m.remaining_resources === 0;
         }
-        requireCheck(false, "TEARDOWN_NOT_VERIFIED_CLEAN");
+        // Checked even after a failed teardown so the report says what is left.
+        m.remaining_custom_domains = await remainingCustomDomains();
+        requireCheck(clean, "TEARDOWN_NOT_VERIFIED_CLEAN");
+        requireCheck(m.remaining_custom_domains !== null, "CUSTOM_DOMAINS_NOT_VERIFIED");
+        requireCheck(m.remaining_custom_domains === 0, "CUSTOM_DOMAIN_LEFTOVER");
       } finally {
         m.teardown_duration_s = (now() - start) / 1000;
       }

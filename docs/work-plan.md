@@ -53,7 +53,7 @@
 
 | 근거 산출물 | 현재 상태 | 확인·통과 큐 |
 |---|---|---|
-| **PoC 4** (`poc/4/report.json`) | 하네스·오프라인 17/17 완료, **실계정 대기** | • `hapsu cf init` **< 5분(300초)** + 사전 준비 단계 수 기록 + `teardown` 잔여 **0**<br>• Bearer 원격 MCP 6종 도구·`get_schema` SQL 예제·`result.metrics` 정상<br>• 정적 가드(`__ingest_ts`, 읽기 전용, `user_id` 경고, `LIMIT`) + `EXPLAIN` 사전 차단 정상<br>• **커스텀 도메인** warm 캐시 히트 p95 **< 50ms** (`verdict === "PASS"`)<br>• `hapsu cf upgrade` 후 커스텀 도메인·`workers.dev` 차단 유지 회귀 확인(`ingest` `preview_urls` 동작 포함) |
+| **PoC 4** (`poc/4/report.json`) | 하네스·오프라인 23/23 완료, **실계정 대기** | • `hapsu cf init` **< 5분(300초)** + 사전 준비 단계 수 기록 + `teardown` 잔여 **0**<br>• Bearer 원격 MCP 6종 도구·`get_schema` SQL 예제·`result.metrics` 정상<br>• 정적 가드(`__ingest_ts`, 읽기 전용, `user_id` 경고, `LIMIT`) + `EXPLAIN` 사전 차단 정상<br>• **커스텀 도메인** warm 캐시 히트 p95 **< 50ms** (`verdict === "PASS"`)<br>• `hapsu cf upgrade` 후 커스텀 도메인·`workers.dev` 차단 유지 회귀 확인(`ingest` `preview_urls` 동작 포함) |
 | **I8 RN 오류 재시도** (`poc/5/rn-recorder/results/`) | **완료** (Android 13/13 · iOS 필수 12/12) | • `400`/`401`: Android·iOS 양 SDK 모두 1회 폐기(iOS `0/3`, 선택 항목 iOS `segment-401-long`은 미실행 — `401` 유지 근거)<br>• `413`: Segment 1회 폐기(iOS `0/8`), PostHog `8→4→2→1` 분할 후 복구 전달(iOS `6/8`)<br>• `429`/`503`/`429+Retry-After: 10`: Segment 재시작 보존·복구 전달(iOS `3/3`, `~60초`/`~30초`, 중복 0), PostHog `Retry-After` 무시·이벤트당 3초 간격 4회 후 폐기(iOS `0/3`) (8절 #13 근거)<br>• 연결 끊김: 양 SDK 모두 재시작 보존·복구 전달(iOS `3/3`, HTTP 503과 구분) |
 | **PoC 5** (`poc/5/report.json`) | 대기 (**1주일 청구 대조** 포함) | • 실제 SDK 4종 오류 코드별 재시도 표 검증 완료<br>• **승격 컬럼 7종 SDK별 적격 행 채움률** (스키마 동결 직접 근거)<br>• Python 서버 이벤트 Geo 미적용 · 이벤트당 바이트·배치 크기·부가 호출 + **1주일 실제 CF 청구서 대조** (비용표 확정 근거)<br>• 유출 키 공격 시뮬레이션에서 **DO 바이트 할당량이 설정 예산 이내로 과금 폭주 억제** |
 | **PoC 3 후속 확인 A·B** | G1 비차단, G2 전 마감 권장 | • `1d` 스냅샷 만료 후 R2 옛 파일 물리 소멸 & 재조회 시 대상 0건·정상 행 불변 ("~3일 내 물리 삭제" 약속 근거)<br>• S+3 이후 Pipelines 직접 작성 파티션 삭제 재작성 성공 |
@@ -133,7 +133,7 @@ docs/                브리프, 작업 계획, 러너북, Day 0 스모크 결과
 | P2 | 완료 | **PoC 1**: 1~3억 행 적재 후 5개 측정 실행, 리포트 (`poc/1/report.md`) | P1, F5 | 완료 | 판정 `PASS` (아래 실측 전제 참고) |
 | P3 | 진행 중 (별도 머신 24h 소크 실행 중) | **PoC 2**: 24시간 소크 + 장애 주입 + 배포 중 트래픽 | I5, I6 | **24시간 이상** | 인스턴스 `hapsu-soak-dd53ef` |
 | P4 | 진행 중 (별도 머신 당일 본 실행 중) | **PoC 3**: 365일치 당일 본 실행(TTL + GDPR `snap_changed=True`·365일 유저·공용 기기·커밋 실패 주입) + 후속 확인 A(약 26시간 뒤)·B(S+3 이후) | C1, C2, P1 | 당일(G1) + 후속 확인(비차단) | 당일 리포트로 G1 판정 |
-| P5 | 진행 중 (하네스·오프라인 17/17 완료, 실계정 대기) | **PoC 4**: `cf init` → `teardown` 시간, Bearer MCP, 가드레일·캐시 검증 | D1, M4, M5 | — | `poc/4/poc4.mjs`, `poc/4/test/selftest.mjs` 완료. PoC 2·3 후 실계정 실행 (`cf upgrade` 후 커스텀 도메인·`workers.dev` 차단 유지 회귀 확인 포함) |
+| P5 | 진행 중 (하네스·오프라인 23/23 완료, 실계정 대기) | **PoC 4**: `cf init` → `teardown` 시간, Bearer MCP, 가드레일·캐시 검증 | D1, M4, M5 | — | `poc/4/poc4.mjs`, `poc/4/test/selftest.mjs` 완료. 커스텀 도메인 준비 대기(최대 10분)와 정리 후 Workers Custom Domain 잔여 확인 추가. PoC 2·3 후 실계정 실행 (`cf upgrade` 후 커스텀 도메인·`workers.dev` 차단 유지 회귀 확인 포함) |
 | P6 | 대기 | **PoC 5**: 실제 SDK 4종 트래픽, 재시도, 승격 컬럼 채움률, 유출 키 DO 할당량 공격, 1주일 비용 대조 | I7, I8 | **1주일**(청구 대조) | 선행(`I7`·`I8`) 완료 — 하네스·오프라인 자체 검사 선행 착수 가능, 실계정 실행(공격·1주일 청구 대조)은 PoC 2·3 후 사람 승인. 6.8 비용표·스트림 스키마 확정 근거 |
 
 각 PoC는 단일 명령, 종료 시 정리 보장, `report.md` + 기계 판독 `report.json`(통과 기준별 실측값·판정 코드, 시크릿·계정 ID 제거) 계약을 따릅니다.

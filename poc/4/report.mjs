@@ -17,9 +17,12 @@ const criteria = {
   ],
   cache: [
     "메타데이터 캐시",
-    "첫 miss → hit, 인자 변경 miss, 인증 격리, 커스텀 도메인 warm p95 < 50 ms",
+    "커스텀 도메인 준비 대기(최대 10분), 첫 miss → hit, 인자 변경 miss, 인증 격리, 커스텀 도메인 warm p95 < 50 ms",
   ],
-  teardown: ["리소스 정리", "teardown 성공, 잔여 리소스 0, 검증 오류 0"],
+  teardown: [
+    "리소스 정리",
+    "teardown 성공, 잔여 리소스 0, 검증 오류 0, 남은 Workers Custom Domain 0",
+  ],
 };
 
 export function createReport(manualSteps, mode) {
@@ -75,7 +78,7 @@ export async function writeReport(report, outputDir, redactor) {
     "",
     `실행 모드 **${clean.mode}** · ${clean.started_at} ~ ${clean.finished_at} (UTC)`,
     "",
-    `초기 배포 **${value(init.measured.init_duration_s)}초**, 데이터 가시화 **${value(tools.measured.visibility_s)}초**, 정리 **${value(teardown.measured.teardown_duration_s)}초**, 잔여 리소스 **${value(teardown.measured.remaining_resources)}**.`,
+    `초기 배포 **${value(init.measured.init_duration_s)}초**, 데이터 가시화 **${value(tools.measured.visibility_s)}초**, 정리 **${value(teardown.measured.teardown_duration_s)}초**, 잔여 리소스 **${value(teardown.measured.remaining_resources)}**, 남은 커스텀 도메인 **${value(teardown.measured.remaining_custom_domains)}**.`,
     `캐시 히트 왕복 시간은 p50 **${value(cache.measured.p50_ms)} ms**, p95 **${value(cache.measured.p95_ms)} ms**입니다. 판정에는 반올림 전 값을 사용합니다.`,
     "",
     `사전 준비 ${clean.prerequisites.count}단계 (배포 시간에서 제외)`,
