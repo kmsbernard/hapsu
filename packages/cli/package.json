@@ -16,7 +16,8 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "prepack": "node build.mjs",
+    "build:package": "node build.mjs --with-workers",
+    "prepack": "node build.mjs --with-workers",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

@@ -1,7 +1,8 @@
 # Synthetic data generator (P1)
 
-`generate.py` writes `events` and `identity_edges` rows in the canonical schema, exactly as the
-ingest Worker and Basin Pipelines would have stored them, for PoC 1–3 and M6. It is local-only:
+`generate.py` writes `events` and `identity_edges` rows in the canonical schema, in the shape
+the ingest Worker and Basin Pipelines stored them under normalization version 1 (see
+"Differences from the current mapping" at the end), for PoC 1–3 and M6. It is local-only:
 it never talks to Cloudflare.
 
 - Columns, Arrow types, required flags and enum values are read at runtime from
@@ -335,3 +336,25 @@ Extrapolation, at 8 workers on this machine and 150–170 B/row:
 
 `--validate` is single-process. It took 7.8 s for the 10.1M-row run (about 1.3M rows/s, so about
 4 minutes for 300M rows), with the default 200 fully parsed JSON values per column per batch.
+
+## Differences from the current mapping
+
+The generator reproduces the rows of normalization version 1, with the 30-column physical
+schema. It was not rewritten for version 2, so that PoC 1-3 data, ground truth and the
+recorded goldens stay comparable. A real version 2 Worker differs in these ways:
+
+- `page_host`, `page_path` and `referrer_host` are NULL on every generated row. The Worker
+  fills them for web events (and for server page calls that state a page).
+- Generated `context` keeps `geo` and `current_view_name` at its root and PostHog's device
+  class under `device.type`. The Worker writes `hapsu.geo`, `hapsu.current_view_name` and
+  `hapsu.device_class`.
+- Generated PostHog web rows keep `$current_url` and the UTM keys in `properties`. The Worker
+  moves them to `context.page` and `context.campaign`.
+- Generated PostHog group events keep `$group_type`, `$group_key` and `$group_set` in
+  `properties`. The Worker moves them to `context` and `traits`.
+- `normalization_version` is 1.
+
+None of this changes row counts, identity edges or the queries PoC 1-3 measure. Row sizes
+differ slightly (an estimate, not measured), and the web columns' fill rate and scan cost
+cannot be measured from generated data. Use recorded SDK payloads (apps/ingest/test) for anything that
+depends on the mapping itself.

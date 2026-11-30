@@ -1,0 +1,81 @@
+{
+  "scenario": "baseline-segment",
+  "method": "POST",
+  "path": "/v1/b",
+  "query": "",
+  "headers": {
+    "accept-encoding": "zstd, br, gzip",
+    "content-type": "application/json; charset=utf-8",
+    "user-agent": "okhttp/4.9.2"
+  },
+  "receivedAt": "2026-11-29T08:07:18.140Z",
+  "body": {
+    "batch": [
+      {
+        "type": "track",
+        "event": "After Identify",
+        "properties": {
+          "n": 1
+        },
+        "messageId": "dae7b7d1-6a75-469c-bb85-a97362f9e6e9",
+        "timestamp": "2026-11-29T08:07:14.532Z",
+        "integrations": {},
+        "anonymousId": "54442244-1727-48f5-9538-e591a6a835e4",
+        "userId": "rn-seg-user-1",
+        "context": {
+          "app": {
+            "build": "1",
+            "name": "Hapsu RN Recorder",
+            "namespace": "dev.hapsu.rnrecorder",
+            "version": "1.0.0"
+          },
+          "device": {
+            "manufacturer": "Google",
+            "model": "sdk_gphone64_arm64",
+            "name": "emu64a",
+            "type": "android"
+          },
+          "library": {
+            "name": "analytics-react-native",
+            "version": "2.24.2"
+          },
+          "locale": "en-US",
+          "network": {
+            "cellular": false,
+            "wifi": true
+          },
+          "os": {
+            "name": "Android",
+            "version": "16"
+          },
+          "screen": {
+            "width": 1080,
+            "height": 2400,
+            "density": 2.625
+          },
+          "timezone": "Asia/Seoul",
+          "traits": {},
+          "instanceId": "63aab057-8cf5-4aed-9231-32707fa49c49"
+        },
+        "_metadata": {
+          "bundled": [],
+          "unbundled": [],
+          "bundledIds": []
+        }
+      }
+    ],
+    "sentAt": "2026-11-29T08:07:17.700Z",
+    "writeKey": "FAKE_WRITE_KEY_rn"
+  },
+  "sdk": {
+    "name": "@segment/analytics-react-native",
+    "version": "2.24.2",
+    "gzip": false
+  },
+  "recorded": {
+    "platform": "android",
+    "session": "android-I8-20261129",
+    "run": "02-baseline-segment",
+    "seq": 8
+  }
+}

@@ -1,3 +1,4 @@
+import { NORMALIZATION_VERSION } from "@hapsu/core";
 import type { EventsRow, IdentityEdgesRow } from "@hapsu/schema";
 import { describe, expect, it } from "vitest";
 import { posthogAdapter } from "../../../src/adapters/posthog/index.ts";
@@ -72,7 +73,7 @@ function pythonRow(row: Partial<EventsRow> & Pick<EventsRow, "event_id">): Event
     source_protocol: "posthog",
     sdk_name: "posthog-python",
     sdk_version: "7.91.4",
-    normalization_version: 1,
+    normalization_version: NORMALIZATION_VERSION,
     ...row,
   };
 }
@@ -148,11 +149,10 @@ describe("posthog-python 7.91.4 fixture replay", () => {
           format: "csv",
           $python_runtime: "CPython",
           $python_version: "3.12.13",
-          $groups: { company: "acme" },
           $geoip_disable: true,
           $is_server: true,
         },
-        context: { ...PY_HOST_OS, ...PY_LIBRARY },
+        context: { ...PY_HOST_OS, ...PY_LIBRARY, hapsu: { groups: { company: "acme" } } },
       }),
     ]);
   });
@@ -226,14 +226,9 @@ describe("posthog-python 7.91.4 fixture replay", () => {
         event_kind: "group",
         event_name: "$groupidentify",
         distinct_id: "4f222b6d-5a99-478c-b536-7b50889f5aec",
-        properties: {
-          $group_type: "company",
-          $group_key: "acme",
-          $group_set: { name: "Acme", employees: 11 },
-          $geoip_disable: true,
-          $is_server: true,
-        },
-        context: PY_LIBRARY,
+        properties: { $geoip_disable: true, $is_server: true },
+        traits: { name: "Acme", employees: 11 },
+        context: { ...PY_LIBRARY, groupId: "acme", hapsu: { group_type: "company" } },
       }),
     ]);
     expect(result.identityEdges).toEqual([]);
@@ -268,7 +263,7 @@ describe("posthog-python 7.91.4 fixture replay", () => {
         event_id: row.event_id,
         edge_type: "alias",
         source_protocol: "posthog",
-        normalization_version: 1,
+        normalization_version: NORMALIZATION_VERSION,
       },
     ]);
   });
@@ -300,7 +295,7 @@ describe("posthog-python 7.91.4 fixture replay", () => {
         event_id: row.event_id,
         edge_type: "identify",
         source_protocol: "posthog",
-        normalization_version: 1,
+        normalization_version: NORMALIZATION_VERSION,
       },
     ]);
   });
@@ -390,14 +385,18 @@ describe("posthog-python 7.91.4 fixture replay", () => {
 const RN_SESSION = "019ac9e2-0000-7000-8000-00000000a001";
 const RN_ANON = "019ac9e1-ffff-7000-8000-0000000000aa";
 const RN_IOS_CONTEXT = {
-  device: { type: "Mobile", manufacturer: "Apple", name: "iPhone 15" },
+  device: { manufacturer: "Apple", name: "iPhone 15" },
   app: { build: "17", name: "Hapsu Demo", namespace: "dev.hapsu.demo", version: "1.4.0" },
   os: { name: "iOS", version: "18.1" },
   locale: "ko-KR",
   timezone: "Asia/Seoul",
   screen: { height: 852, width: 393 },
   library: { name: "posthog-react-native", version: "4.87.3" },
-  geo: { region: "Seoul", city: "Seoul" },
+  hapsu: { device_class: "Mobile", geo: { region: "Seoul", city: "Seoul" } },
+};
+const RN_IOS_CONTEXT_ON_HOME = {
+  ...RN_IOS_CONTEXT,
+  hapsu: { ...RN_IOS_CONTEXT.hapsu, current_view_name: "Home" },
 };
 
 /** The columns every posthog-react-native iOS row shares. */
@@ -422,7 +421,7 @@ function iosRow(row: Partial<EventsRow> & Pick<EventsRow, "event_id">): EventsRo
     source_protocol: "posthog",
     sdk_name: "posthog-react-native",
     sdk_version: "4.87.3",
-    normalization_version: 1,
+    normalization_version: NORMALIZATION_VERSION,
     ...row,
   };
 }
@@ -479,7 +478,7 @@ describe("posthog-react-native 4.87.3 constructed sample replay", () => {
           $process_person_profile: true,
           $is_identified: false,
         },
-        context: { ...RN_IOS_CONTEXT, current_view_name: "Home" },
+        context: RN_IOS_CONTEXT_ON_HOME,
       }),
     ]);
     expect(result.identityEdges).toEqual([]);
@@ -505,7 +504,7 @@ describe("posthog-react-native 4.87.3 constructed sample replay", () => {
         $session_id: RN_SESSION,
       },
       traits: { email: "a@example.com", plan: "pro" },
-      context: { ...RN_IOS_CONTEXT, current_view_name: "Home" },
+      context: RN_IOS_CONTEXT_ON_HOME,
     });
     expect(result.events).toEqual([
       identify,
@@ -525,7 +524,7 @@ describe("posthog-react-native 4.87.3 constructed sample replay", () => {
           $process_person_profile: true,
           $is_identified: true,
         },
-        context: { ...RN_IOS_CONTEXT, current_view_name: "Home" },
+        context: RN_IOS_CONTEXT_ON_HOME,
       }),
     ]);
     expect(result.identityEdges).toEqual<IdentityEdgesRow[]>([
@@ -538,12 +537,12 @@ describe("posthog-react-native 4.87.3 constructed sample replay", () => {
         event_id: identify.event_id,
         edge_type: "identify",
         source_protocol: "posthog",
-        normalization_version: 1,
+        normalization_version: NORMALIZATION_VERSION,
       },
     ]);
   });
 
-  it("re-identify without reset: $anon_distinct_id is the previous user and still makes an edge", async () => {
+  it("constructed user-valued $anon_distinct_id still makes an edge", async () => {
     const result = await replay(RN_FIXTURES.reidentify, RN_RECEIVED);
     expect(result.events).toEqual([
       iosRow({
@@ -562,7 +561,7 @@ describe("posthog-react-native 4.87.3 constructed sample replay", () => {
           $anon_distinct_id: "user-42",
           $session_id: RN_SESSION,
         },
-        context: { ...RN_IOS_CONTEXT, current_view_name: "Home" },
+        context: RN_IOS_CONTEXT_ON_HOME,
       }),
     ]);
     expect(result.identityEdges.map((e) => [e.from_id, e.to_id, e.edge_type])).toEqual([
@@ -597,12 +596,12 @@ describe("posthog-react-native 4.87.3 constructed sample replay", () => {
         original_at: "2026-11-29T03:03:01.000000Z",
         event_kind: "group",
         event_name: "$groupidentify",
-        properties: {
-          $is_emulator: false,
-          $session_id: RN_SESSION,
-          $group_type: "company",
-          $group_key: "acme",
-          $group_set: { name: "Acme" },
+        properties: { $is_emulator: false, $session_id: RN_SESSION },
+        traits: { name: "Acme" },
+        context: {
+          ...RN_IOS_CONTEXT,
+          groupId: "acme",
+          hapsu: { ...RN_IOS_CONTEXT.hapsu, group_type: "company" },
         },
       }),
       iosRow({
@@ -649,7 +648,7 @@ describe("posthog-react-native 4.87.3 constructed sample replay", () => {
         },
         context: {
           ...RN_IOS_CONTEXT,
-          device: { type: "Mobile", manufacturer: "Google", name: "Pixel 8" },
+          device: { manufacturer: "Google", name: "Pixel 8" },
           os: { name: "Android", version: "15" },
           screen: { height: 915, width: 412 },
         },

@@ -1,30 +1,11 @@
-/**
- * Where the Workers, stream schemas and cleanup image come from, and the deploy-time Wrangler
- * configuration generated from them.
- *
- * Today: a checkout of this monorepo (`--repo`, HAPSU_REPO, or the current directory or one of
- * its parents). Wrangler is the checkout's own (`node_modules/.bin/wrangler`), the Workers are
- * bundled from `apps/<app>/src`, and the cleanup image is built from
- * `apps/cleanup/container/Dockerfile` with the local Docker and pushed to Cloudflare's registry.
- *
- * Published (`npx hapsu cf init`, specified, not built yet): the package ships, next to
- * dist/hapsu.js, `dist/workers/<app>/` (the output of `wrangler deploy --dry-run --outdir` plus
- * the app's wrangler.jsonc with `main` pointing at the bundle and `no_bundle: true`) and
- * `dist/streams/*.schema.json`; Wrangler runs as `npx --yes wrangler@<version pinned at build>`;
- * the cleanup container `image` is a registry reference built and pushed by the release
- * (`docker.io/<org>/hapsu-cleanup:<version>`, which Containers pull with the default scheduling
- * policy), so the operator needs no Docker. That layout becomes a second `DeploySource`; the
- * config generation below is shared, so nothing in the design depends on a checkout.
- *
- * Generated config never goes into a tracked file: it is written to a fresh temporary
- * directory (mode 0700) and removed after the deploy, together with the secrets file.
+/** Deployment assets come from the checkout or the npm release next to dist/hapsu.js.
+ * Both use the same per-instance config and the release's pinned Wrangler version.
  */
-
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { UsageError } from "../io.ts";
 import { parseJsonc } from "./jsonc.ts";
-import type { App, InstanceNames, Table } from "./naming.ts";
+import { APPS, type App, type InstanceNames, TABLES, type Table } from "./naming.ts";
 
 export interface DeploySource {
   readonly kind: "repo" | "package";
@@ -79,11 +60,7 @@ export function repoSource(root: string): DeploySource {
       let config = configs.get(app);
       if (!config) {
         const path = join(root, "apps", app, "wrangler.jsonc");
-        const parsed = parseJsonc(readFileSync(path, "utf8"));
-        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-          throw new UsageError(`${path} is not a JSON object`);
-        }
-        config = parsed as Record<string, unknown>;
+        config = readObject(path);
         configs.set(app, config);
       }
       return structuredClone(config);
@@ -91,11 +68,86 @@ export function repoSource(root: string): DeploySource {
   };
 }
 
+function readObject(path: string): Record<string, unknown> {
+  const text = readFileSync(path, "utf8");
+  let value: unknown;
+  try {
+    value = parseJsonc(text);
+  } catch {
+    throw new UsageError(`invalid JSON in ${path}`);
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error(`expected a JSON object in ${path}`);
+  return value as Record<string, unknown>;
+}
+
+/** A release is self-contained except for pinned Wrangler and the pre-published container image. */
+export function packageSource(distDir: string, imageOverride?: string): DeploySource {
+  try {
+    const manifest = readObject(join(distDir, "package-manifest.json"));
+    const version = manifest.wranglerVersion;
+    if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version))
+      throw new Error("package-manifest.json needs an exact wranglerVersion");
+    const image = imageOverride ?? manifest.cleanupImage;
+    if (
+      typeof image !== "string" ||
+      !/^[a-z0-9.-]+\.[a-z]+\/[a-z0-9._/-]+(?::[\w.-]+|@sha256:[a-f0-9]{64})$/i.test(image)
+    )
+      throw new Error(
+        "cleanupImage / HAPSU_CLEANUP_IMAGE must be a fully qualified registry image with a tag or digest",
+      );
+    const appDir = (app: App) => resolve(distDir, "workers", app);
+    const schemaFile = (table: Table) => resolve(distDir, "streams", `${table}.schema.json`);
+    for (const table of TABLES) {
+      const { fields } = readObject(schemaFile(table));
+      if (!Array.isArray(fields) || !fields.length)
+        throw new Error(`invalid schema: ${schemaFile(table)}`);
+    }
+    const configs = new Map<App, Record<string, unknown>>();
+    for (const app of APPS) {
+      const config = readObject(join(appDir(app), "wrangler.jsonc"));
+      if (config.no_bundle !== true || typeof config.main !== "string" || isAbsolute(config.main))
+        throw new Error(`${app}: expected no_bundle and a relative main`);
+      const main = resolve(appDir(app), config.main);
+      const stat = main.startsWith(appDir(app) + sep) ? statSync(main) : undefined;
+      if (!stat?.isFile() || stat.size === 0) throw new Error(`invalid Worker bundle: ${main}`);
+      if (app === "cleanup") {
+        if (!Array.isArray(config.containers) || !config.containers.length)
+          throw new Error("cleanup: missing containers");
+        for (const container of config.containers) {
+          container.image = image;
+          delete container.image_build_context;
+        }
+      }
+      configs.set(app, config);
+    }
+    return {
+      kind: "package",
+      description: `npm package ${distDir}`,
+      wranglerCommand: ["npx", "--yes", `wrangler@${version}`],
+      needsDocker: false,
+      appDir,
+      schemaFile,
+      baseConfig: (app) => structuredClone(configs.get(app) as Record<string, unknown>),
+    };
+  } catch (err) {
+    throw new UsageError(
+      `Cannot use packaged Workers in ${distDir}: ${err instanceof Error ? err.message : err}. Reinstall the package, run the checkout's build:package, or pass --repo <path>.`,
+    );
+  }
+}
+
 export function resolveSource(
   repoFlag: string | undefined,
   env: Readonly<Record<string, string | undefined>>,
   cwd: string,
+  kind?: "repo" | "package",
+  distDir = import.meta.dirname,
 ): DeploySource {
+  if (kind === "package") {
+    if (repoFlag !== undefined) throw new UsageError("use either --source package or --repo");
+    return packageSource(distDir, env.HAPSU_CLEANUP_IMAGE);
+  }
   const explicit = repoFlag?.trim() || env.HAPSU_REPO?.trim();
   if (explicit) {
     const root = resolve(cwd, explicit);
@@ -108,12 +160,8 @@ export function resolveSource(
   }
   const found = findUp(cwd);
   if (found) return repoSource(found);
-  // The published layout (module comment) slots in here as a second DeploySource.
-  throw new UsageError(
-    "cannot find the Hapsu Workers to deploy. This version deploys from a checkout of the Hapsu " +
-      "repository: run it inside the checkout or pass --repo <path> (or HAPSU_REPO). Prebuilt " +
-      "Workers in the npm package are not available yet.",
-  );
+  if (kind === "repo") throw new UsageError("cannot find a Hapsu checkout; pass --repo <path>");
+  return packageSource(distDir, env.HAPSU_CLEANUP_IMAGE);
 }
 
 /** Runtime values the generated configs need. */

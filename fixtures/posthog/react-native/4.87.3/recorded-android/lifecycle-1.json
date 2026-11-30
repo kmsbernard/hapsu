@@ -1,0 +1,17 @@
+{
+  "scenario": "lifecycle",
+  "method": "POST",
+  "path": "/batch/",
+  "query": "",
+  "headers": {
+    "content-type": "application/json",
+    "user-agent": "posthog-react-native/4.87.3"
+  },
+  "body": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"distinct_id\":\"01a2265a-9ad9-7171-8c08-d77086401152\",\"event\":\"before_background\",\"properties\":{\"$active_feature_flags\":[],\"$lib\":\"posthog-react-native\",\"$lib_version\":\"4.87.3\",\"$device_type\":\"Mobile\",\"$app_build\":\"1\",\"$app_name\":\"Hapsu RN Recorder\",\"$app_namespace\":\"dev.hapsu.rnrecorder\",\"$app_version\":\"1.0.0\",\"$device_manufacturer\":\"Google\",\"$device_name\":\"sdk_gphone64_arm64\",\"$os_name\":\"Android\",\"$os_version\":\"16\",\"$is_emulator\":true,\"$locale\":\"en-US\",\"$timezone\":\"Asia/Seoul\",\"$screen_height\":914.2857142857143,\"$screen_width\":411.42857142857144,\"$session_id\":\"01a2265a-a756-721d-9715-ccf5c483eb24\",\"$process_person_profile\":false,\"$is_identified\":false,\"$recording_status\":\"disabled\"},\"timestamp\":\"2026-11-29T08:10:19.129Z\",\"uuid\":\"01a2265a-de79-79b5-9960-847c443dcb6b\"},{\"distinct_id\":\"01a2265a-9ad9-7171-8c08-d77086401152\",\"event\":\"Application Backgrounded\",\"properties\":{\"$active_feature_flags\":[],\"$lib\":\"posthog-react-native\",\"$lib_version\":\"4.87.3\",\"$device_type\":\"Mobile\",\"$app_build\":\"1\",\"$app_name\":\"Hapsu RN Recorder\",\"$app_namespace\":\"dev.hapsu.rnrecorder\",\"$app_version\":\"1.0.0\",\"$device_manufacturer\":\"Google\",\"$device_name\":\"sdk_gphone64_arm64\",\"$os_name\":\"Android\",\"$os_version\":\"16\",\"$is_emulator\":true,\"$locale\":\"en-US\",\"$timezone\":\"Asia/Seoul\",\"$screen_height\":914.2857142857143,\"$screen_width\":411.42857142857144,\"$session_id\":\"01a2265a-a756-721d-9715-ccf5c483eb24\",\"$process_person_profile\":false,\"$is_identified\":false,\"$recording_status\":\"disabled\"},\"timestamp\":\"2026-11-29T08:10:22.775Z\",\"uuid\":\"01a2265a-ecb7-746c-a0de-ab187fdac389\"}],\"sent_at\":\"2026-11-29T08:10:22.784Z\"}",
+  "recorded": {
+    "platform": "android",
+    "session": "android-I8-20261129",
+    "run": "05-lifecycle",
+    "seq": 44
+  }
+}

@@ -20,7 +20,7 @@ interface Command {
  */
 const COMMANDS: Readonly<Record<string, Command>> = {
   cf: {
-    summary: "Create, inspect or remove a Hapsu deployment in your Cloudflare account",
+    summary: "Create, upgrade, inspect or remove a Hapsu deployment in your Cloudflare account",
     help: CF_HELP,
     run: cf,
   },

@@ -1,0 +1,154 @@
+import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
+import { CloudflareApi } from "./api.ts";
+import { deps, type Tokens } from "./context.ts";
+import { deployWorker, existingStreamIds, poll, verifyHealth } from "./deploy.ts";
+import { discover, missingSecrets, type Snapshot, workerUrl } from "./instance.ts";
+import { APPS, type App, type InstanceNames, TABLES } from "./naming.ts";
+import { type DeploySource, workerConfig } from "./source.ts";
+
+interface UpgradeOptions {
+  names: InstanceNames;
+  tokens: Tokens;
+  accountId: string;
+  source: DeploySource;
+  only?: App;
+  dryRun: boolean;
+  json: boolean;
+  skipVerify: boolean;
+  verifyTimeoutSeconds: number;
+}
+
+function requireExisting(snapshot: Snapshot, names: InstanceNames, apps: readonly App[]) {
+  const missing: string[] = [];
+  if (!snapshot.bucket) missing.push(`bucket ${names.bucket}`);
+  if (snapshot.catalog?.status !== "active") missing.push("active Basin Catalog");
+  for (const table of TABLES) {
+    if (!snapshot.streams[table]?.id) missing.push(`stream ${names.stream[table]}`);
+    if (!snapshot.sinks[table]) missing.push(`sink ${names.sink[table]}`);
+    if (!snapshot.pipelines[table]) missing.push(`pipeline ${names.pipeline[table]}`);
+  }
+  for (const app of apps) {
+    if (!snapshot.workers[app]) missing.push(`Worker ${names.worker[app]}`);
+    else for (const key of missingSecrets(snapshot, app)) missing.push(`${app} secret ${key}`);
+  }
+  if (missing.length)
+    throw new Error(
+      `Missing ${missing.join(", ")}. Check the account and instance name, then inspect the instance with hapsu cf status --name ${names.instance}.`,
+    );
+}
+
+export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> {
+  const io = redacting(rawIo, {
+    deploy: o.tokens.deploy,
+    data: o.tokens.data,
+    sql: o.tokens.sql,
+    analytics: o.tokens.analytics,
+    account: o.accountId,
+  });
+  const api = new CloudflareApi(o.tokens.deploy, o.accountId, io.fetch, {
+    sleep: io.sleep,
+    now: () => io.now().getTime(),
+  });
+  const apps = o.only ? [o.only] : APPS;
+  const deployed: App[] = [];
+  const verified: App[] = [];
+  const healthSkipped: App[] = [];
+  const workersDevByApp: Partial<Record<App, boolean>> = {};
+  const report = {
+    instance: o.names.instance,
+    source: o.source.kind,
+    dry_run: o.dryRun,
+    workers: apps,
+    workers_dev: workersDevByApp,
+    deployed,
+    verified,
+    health_skipped: healthSkipped,
+  };
+  let current: App | undefined;
+  try {
+    const snapshot = await discover(api, o.names);
+    requireExisting(snapshot, o.names, apps);
+    const streamIds = existingStreamIds(snapshot, o.names);
+    // Preserve ingest/mcp's remote workers.dev setting (fail-closed if unreadable): Wrangler
+    // POSTs /subdomain on every deploy with `config.workers_dev ?? (routes.length === 0)`, which
+    // would otherwise re-enable workers.dev on a Worker locked behind a Custom Domain / Access.
+    // cleanup is always private (brief 6.7), so workers_dev stays unconditionally false.
+    const plan = await Promise.all(
+      apps.map(async (app) => {
+        const config = workerConfig(app, o.source, o.names, { streamIds });
+        // --keep-vars retains unspecified remote vars. Sending template defaults here would
+        // still overwrite an operator's budgets, namespace, or Access configuration.
+        delete config.vars;
+        const workersDev =
+          app === "cleanup" ? false : await api.workerSubdomainEnabled(o.names.worker[app]);
+        config.workers_dev = workersDev;
+        workersDevByApp[app] = workersDev;
+        return { app, config, workersDev };
+      }),
+    );
+    if (
+      !o.skipVerify &&
+      !snapshot.subdomain &&
+      plan.some((p) => p.app !== "cleanup" && p.workersDev)
+    ) {
+      throw new Error(
+        "Health verification needs a workers.dev subdomain. For private ingress use --skip-verify.",
+      );
+    }
+    if (!o.dryRun) {
+      const d = deps(io);
+      if (apps.includes("cleanup") && o.source.needsDocker && !(await d.dockerAvailable()))
+        throw new Error(
+          "Start Docker to build the checkout's cleanup image or use packaged Workers.",
+        );
+      const wrangler = d.wrangler(o.source.wranglerCommand, {
+        token: o.tokens.deploy,
+        accountId: o.accountId,
+      });
+      for (const { app, config, workersDev } of plan) {
+        current = app;
+        io.stderr(`Deploying ${o.names.worker[app]}\n`);
+        await deployWorker(wrangler, o.source, app, config, io);
+        deployed.push(app);
+        if (o.skipVerify) continue;
+        await poll(io, o.verifyTimeoutSeconds, async () => {
+          const active = await api.hasActiveDeployment(o.names.worker[app]);
+          return active
+            ? { ok: true, value: true }
+            : { ok: false, why: `${app}: no active Worker deployment` };
+        });
+        const url = workerUrl(snapshot.subdomain, o.names.worker[app]);
+        if (app !== "cleanup" && workersDev && url) {
+          await verifyHealth(io, app, url, o.verifyTimeoutSeconds);
+        } else {
+          healthSkipped.push(app);
+        }
+        verified.push(app);
+      }
+    }
+    const verifiedLine = verified.length
+      ? `Verified: ${verified
+          .map((app) => {
+            if (!healthSkipped.includes(app)) return app;
+            return app === "cleanup"
+              ? `${app} (private)`
+              : `${app} (workers.dev off: /healthz skipped)`;
+          })
+          .join(", ")}\n`
+      : "";
+    io.stdout(
+      o.json
+        ? `${JSON.stringify({ ...report, ok: true })}\n`
+        : `${o.dryRun ? "Would deploy" : "Deployed"} ${apps.map((app) => o.names.worker[app]).join(", ")} from ${o.source.description}. Existing secrets, vars and workers.dev settings are preserved.\n${verifiedLine}`,
+    );
+    return EXIT_OK;
+  } catch (err) {
+    const cause = err instanceof Error ? err.message : String(err);
+    const error = current
+      ? `${current}: ${cause}. Inspect with cf status and retry hapsu cf upgrade --name ${o.names.instance}${o.only ? ` --only ${o.only}` : ""}.`
+      : cause;
+    if (o.json) io.stdout(`${JSON.stringify({ ...report, ok: false, error })}\n`);
+    io.stderr(`Upgrade failed: ${error}\n`);
+    return EXIT_FAILED;
+  }
+}

@@ -51,7 +51,12 @@
     "MAX_BATCH_EVENTS": "1000",
     "QUOTA_DAILY_BYTES": "100000000000",
     "QUOTA_HOURLY_BYTES": "12000000000",
-    "QUOTA_CHUNK_BYTES": "8000000"
+    "QUOTA_CHUNK_BYTES": "8000000",
+    // Personal data (src/shell/config.ts), "true" or "false". These are the defaults: no IP
+    // address is stored, the browser User-Agent is, and page URLs keep their query strings.
+    "PRIVACY_COLLECT_IP": "false",
+    "PRIVACY_COLLECT_USER_AGENT": "true",
+    "PRIVACY_STRIP_URL_QUERY": "false"
   },
   // INGEST_WRITE_KEYS: JSON object {"<write key>": "<project id>"} (src/shell/keys.ts).
   // Set with `wrangler secret put INGEST_WRITE_KEYS`; locally from .dev.vars (not committed).
@@ -96,7 +101,10 @@
         "MAX_BATCH_EVENTS": "1000",
         "QUOTA_DAILY_BYTES": "100000000000",
         "QUOTA_HOURLY_BYTES": "12000000000",
-        "QUOTA_CHUNK_BYTES": "8000000"
+        "QUOTA_CHUNK_BYTES": "8000000",
+        "PRIVACY_COLLECT_IP": "false",
+        "PRIVACY_COLLECT_USER_AGENT": "true",
+        "PRIVACY_STRIP_URL_QUERY": "false"
       },
       "secrets": { "required": ["INGEST_WRITE_KEYS"] }
     }

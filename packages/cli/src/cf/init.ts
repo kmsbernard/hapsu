@@ -9,13 +9,11 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
 import { fetchWithRetry, type RetryDeps } from "../net.ts";
 import { CloudflareApi } from "./api.ts";
 import { deps, formatChecks, preflight, type Tokens } from "./context.ts";
+import { deployWorker, existingStreamIds, poll, verifyHealth } from "./deploy.ts";
 import {
   discover,
   existing,
@@ -103,7 +101,24 @@ interface Ctx {
   readonly wrangler: WranglerRunner;
   readonly io: Io;
   readonly creds: Credentials;
+  /** True once this run deploys ingest or mcp with `creds`; false when existing Workers are kept. */
+  deployedCredentials: boolean;
   snapshot: Snapshot;
+}
+
+/**
+ * True when all three Workers already exist with their required secrets, quota Durable Object
+ * namespace, Workflows and container apps. Re-running `init` to repair a non-Worker step (such
+ * as catalog snapshot expiration) must skip all deploys so it never rotates live write keys /
+ * MCP tokens, overwrites operator vars, or re-enables workers.dev.
+ */
+function workersComplete(s: Snapshot, names: InstanceNames): boolean {
+  return (
+    APPS.every((app) => s.workers[app] !== undefined && missingSecrets(s, app).length === 0) &&
+    quotaNamespace(s, names) !== undefined &&
+    s.workflow &&
+    s.containerApps.length > 0
+  );
 }
 
 type StepKind = "create" | "deploy" | "verify";
@@ -219,20 +234,25 @@ function tableSteps(t: Table): Step[] {
   ];
 }
 
-function deployStep(app: App): Step {
+function deployStep(app: App, preserveExistingWorkers: boolean): Step {
   return {
     id: `deploy_${app}`,
     label: `deploy Worker ${app}`,
     kind: "deploy",
-    // ingest and mcp carry this run's fresh credentials, so they deploy whenever init deploys.
-    // cleanup holds only the data token and catalog location; its image build is the slowest
-    // step, so a complete cleanup Worker is kept.
+    // During an incomplete first-time init, ingest and mcp deploy with fresh credentials so the
+    // operator receives a working pair once the run finishes; cleanup is skipped when already
+    // complete because its image build is slowest. Once all Workers are complete (repairing a
+    // catalog drift on a live instance), every Worker deploy is skipped to preserve live keys,
+    // vars and workers.dev settings.
     done: (s) =>
-      app === "cleanup" &&
-      s.workers.cleanup !== undefined &&
-      missingSecrets(s, "cleanup").length === 0 &&
-      s.workflow &&
-      s.containerApps.length > 0,
+      (preserveExistingWorkers &&
+        s.workers[app] !== undefined &&
+        missingSecrets(s, app).length === 0) ||
+      (app === "cleanup" &&
+        s.workers.cleanup !== undefined &&
+        missingSecrets(s, "cleanup").length === 0 &&
+        s.workflow &&
+        s.containerApps.length > 0),
     args: () => [
       "deploy",
       "-c",
@@ -245,7 +265,7 @@ function deployStep(app: App): Step {
   };
 }
 
-export function steps(): Step[] {
+export function steps(preserveExistingWorkers = false): Step[] {
   return [
     wranglerStep(
       "bucket",
@@ -280,7 +300,10 @@ export function steps(): Step[] {
     wranglerStep(
       "snapshot_expiration",
       "enable snapshot expiration (1 day)",
-      (s) => s.catalog?.snapshotExpiration === "enabled" && s.catalog.maxSnapshotAge === "1d",
+      (s) =>
+        s.catalog?.snapshotExpiration === "enabled" &&
+        s.catalog.maxSnapshotAge === "1d" &&
+        (s.catalog.minSnapshotsToKeep === undefined || s.catalog.minSnapshotsToKeep === 5),
       ({ o }, display) => [
         "basin",
         "catalog",
@@ -297,9 +320,9 @@ export function steps(): Step[] {
       { retryOnNetworkError: true },
     ),
     ...TABLES.flatMap(tableSteps),
-    deployStep("ingest"),
-    deployStep("mcp"),
-    deployStep("cleanup"),
+    deployStep("ingest", preserveExistingWorkers),
+    deployStep("mcp", preserveExistingWorkers),
+    deployStep("cleanup", preserveExistingWorkers),
     { id: "verify", label: "verify", kind: "verify", done: () => false, run: verify },
   ];
 }
@@ -332,12 +355,7 @@ function secretsFor(ctx: Ctx, app: App): Record<string, string> {
 
 async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
   const { o } = ctx;
-  const streamIds = {} as Record<Table, string>;
-  for (const t of TABLES) {
-    const id = ctx.snapshot.streams[t]?.id;
-    if (!id) throw new StepError(`stream ${o.names.stream[t]} does not exist`);
-    streamIds[t] = id;
-  }
+  const streamIds = existingStreamIds(ctx.snapshot, o.names);
   const config = workerConfig(app, o.source, o.names, {
     streamIds,
     ...(o.quota ? { quota: o.quota } : {}),
@@ -348,33 +366,8 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
   if (names.join() !== [...REQUIRED_SECRETS[app]].sort().join()) {
     throw new StepError(`internal: secrets for ${app} do not match its required list`);
   }
-  const dir = mkdtempSync(join(tmpdir(), "hapsu-deploy-"));
-  try {
-    const configPath = join(dir, `${app}.wrangler.json`);
-    const secretsPath = join(dir, `${app}.secrets.json`);
-    writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-    writeFileSync(secretsPath, JSON.stringify(secrets), { mode: 0o600 });
-    const res = await runWranglerWithRetry(
-      ctx.wrangler,
-      [
-        "deploy",
-        "-c",
-        configPath,
-        "--secrets-file",
-        secretsPath,
-        ...(app === "cleanup" ? ["--containers-rollout", "immediate"] : []),
-      ],
-      { cwd: o.source.appDir(app), timeoutMs: 900_000, sleep: ctx.io.sleep },
-    );
-    if (res.code !== 0) {
-      const attempts = res.attempts > 1 ? ` (after ${res.attempts} attempts)` : "";
-      throw new StepError(
-        `wrangler deploy exited ${res.code}${attempts}:\n${tail(res.output, 20)}`,
-      );
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  await deployWorker(ctx.wrangler, o.source, app, config, ctx.io, secrets);
+  if (app === "ingest" || app === "mcp") ctx.deployedCredentials = true;
   // cleanup is private (workers_dev false): it has no URL to show.
   return app === "cleanup"
     ? undefined
@@ -382,27 +375,6 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
 }
 
 // --- Verification ----------------------------------------------------------------------------
-
-async function poll<T>(
-  io: Io,
-  timeoutSeconds: number,
-  attempt: () => Promise<{ ok: true; value: T } | { ok: false; why: string }>,
-): Promise<T> {
-  const start = io.now().getTime();
-  let why = "";
-  for (let i = 0; ; i++) {
-    const r = await attempt().catch((err: unknown) => ({
-      ok: false as const,
-      why: err instanceof Error ? err.message : String(err),
-    }));
-    if (r.ok) return r.value;
-    why = r.why;
-    if (io.now().getTime() - start >= timeoutSeconds * 1000 || i >= Math.max(3, timeoutSeconds / 3))
-      break;
-    await io.sleep(3000);
-  }
-  throw new StepError(why);
-}
 
 async function rpc(io: Io, url: string, token: string | undefined, body: unknown) {
   const res = await io.fetch(url, {
@@ -435,88 +407,105 @@ async function verify(ctx: Ctx): Promise<string> {
   const { o, io, creds } = ctx;
   const ingest = workerUrl(ctx.snapshot.subdomain, o.names.worker.ingest);
   const mcp = workerUrl(ctx.snapshot.subdomain, o.names.worker.mcp);
-  if (!ingest || !mcp) throw new StepError("the account has no workers.dev subdomain");
+  if (ctx.deployedCredentials && (!ingest || !mcp))
+    throw new StepError("the account has no workers.dev subdomain");
   const timeout = o.verifyTimeoutSeconds;
   const results: string[] = [];
 
-  for (const [app, base] of [
-    ["ingest", ingest],
-    ["mcp", mcp],
-  ] as const) {
+  if (ctx.deployedCredentials) {
+    for (const [app, base] of [
+      ["ingest", ingest as string],
+      ["mcp", mcp as string],
+    ] as const) {
+      await verifyHealth(io, app, base, timeout);
+      results.push(`${app} /healthz 200`);
+    }
+
     await poll(io, timeout, async () => {
-      const res = await io.fetch(`${base}/healthz`);
-      await res.body?.cancel();
-      return res.status === 200
-        ? { ok: true, value: null }
-        : { ok: false, why: `${app} /healthz: HTTP ${res.status}` };
-    });
-    results.push(`${app} /healthz 200`);
-  }
-
-  await poll(io, timeout, async () => {
-    const res = await io.fetch(`${ingest}/v1/track`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Basic ${Buffer.from(`${creds.writeKey}:`).toString("base64")}`,
-      },
-      body: JSON.stringify({
-        type: "track",
-        event: "hapsu_cf_init_check",
-        anonymousId: "hapsu-cf-init",
-        messageId: crypto.randomUUID(),
-        timestamp: io.now().toISOString(),
-        properties: { source: "hapsu cf init" },
-      }),
-    });
-    const body = (await res.json().catch(() => null)) as { success?: boolean } | null;
-    return res.status === 200 && body?.success === true
-      ? { ok: true, value: null }
-      : { ok: false, why: `ingest POST /v1/track with the new write key: HTTP ${res.status}` };
-  });
-  // 200 means the key was accepted and the batch processed; a quarantined event also gets 200
-  // (the ingest Worker's contract), so this proves the key and the route, not the row.
-  results.push("ingest answered 200 to one event (hapsu_cf_init_check) with the new write key");
-
-  const tools = await poll(io, timeout, async () => {
-    const r = await rpc(io, `${mcp}/mcp`, creds.mcpToken, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/list",
-      params: {},
-    });
-    const list = r.rpc?.result?.tools;
-    return r.status === 200 && Array.isArray(list) && list.length > 0
-      ? { ok: true, value: list.length }
-      : { ok: false, why: `mcp tools/list with the new token: HTTP ${r.status}` };
-  });
-  results.push(`mcp tools/list returned ${tools} tools`);
-  const { response: anonRes } = await fetchWithRetry(
-    (signal) =>
-      io.fetch(`${mcp}/mcp`, {
-        signal,
+      const res = await io.fetch(`${ingest}/v1/track`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          accept: "application/json, text/event-stream",
+          authorization: `Basic ${Buffer.from(`${creds.writeKey}:`).toString("base64")}`,
         },
         body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/list",
-          params: {},
+          type: "track",
+          event: "hapsu_cf_init_check",
+          anonymousId: "hapsu-cf-init",
+          messageId: crypto.randomUUID(),
+          timestamp: io.now().toISOString(),
+          properties: { source: "hapsu cf init" },
         }),
-      }),
-    { idempotent: true, sleep: io.sleep, now: () => io.now().getTime() },
-  );
-  await anonRes.body?.cancel();
-  if (anonRes.status !== 401)
-    throw new StepError(`mcp answered HTTP ${anonRes.status} without a token (expected 401)`);
-  results.push("mcp refuses requests without a token (401)");
+      });
+      const body = (await res.json().catch(() => null)) as { success?: boolean } | null;
+      return res.status === 200 && body?.success === true
+        ? { ok: true, value: null }
+        : { ok: false, why: `ingest POST /v1/track with the new write key: HTTP ${res.status}` };
+    });
+    // 200 means the key was accepted and the batch processed; a quarantined event also gets 200
+    // (the ingest Worker's contract), so this proves the key and the route, not the row.
+    results.push("ingest answered 200 to one event (hapsu_cf_init_check) with the new write key");
+
+    const tools = await poll(io, timeout, async () => {
+      const r = await rpc(io, `${mcp}/mcp`, creds.mcpToken, {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/list",
+        params: {},
+      });
+      const list = r.rpc?.result?.tools;
+      return r.status === 200 && Array.isArray(list) && list.length > 0
+        ? { ok: true, value: list.length }
+        : { ok: false, why: `mcp tools/list with the new token: HTTP ${r.status}` };
+    });
+    results.push(`mcp tools/list returned ${tools} tools`);
+    const { response: anonRes } = await fetchWithRetry(
+      (signal) =>
+        io.fetch(`${mcp}/mcp`, {
+          signal,
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/list",
+            params: {},
+          }),
+        }),
+      { idempotent: true, sleep: io.sleep, now: () => io.now().getTime() },
+    );
+    await anonRes.body?.cancel();
+    if (anonRes.status !== 401)
+      throw new StepError(`mcp answered HTTP ${anonRes.status} without a token (expected 401)`);
+    results.push("mcp refuses requests without a token (401)");
+  } else {
+    for (const [app, base] of [
+      ["ingest", ingest],
+      ["mcp", mcp],
+    ] as const) {
+      const enabled = await ctx.api.workerSubdomainEnabled(o.names.worker[app]).catch(() => false);
+      if (enabled && base) {
+        await verifyHealth(io, app, base, timeout);
+        results.push(`${app} /healthz 200`);
+      } else {
+        results.push(`${app} workers.dev off (/healthz skipped)`);
+      }
+    }
+    results.push("existing Workers and credentials preserved");
+  }
 
   const s = await discover(ctx.api, o.names);
   ctx.snapshot = s;
   const gaps: string[] = [];
+  if (!isComplete(s)) {
+    if (s.catalog?.snapshotExpiration !== "enabled" || s.catalog.maxSnapshotAge !== "1d")
+      gaps.push("catalog snapshot expiration is not 1d");
+    if (s.catalog?.minSnapshotsToKeep !== undefined && s.catalog.minSnapshotsToKeep !== 5)
+      gaps.push(`catalog min_snapshots_to_keep is ${s.catalog.minSnapshotsToKeep} (expected 5)`);
+  }
   for (const app of APPS) {
     if (!s.workers[app]) gaps.push(`Worker ${o.names.worker[app]} missing`);
     else if (missingSecrets(s, app).length)
@@ -612,8 +601,18 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
   }
   say(`preflight ok (${seconds(elapsed())})`);
 
-  const ctx: Ctx = { o, api, wrangler, io, creds, snapshot: await discover(api, o.names) };
-  const all = steps();
+  const initialSnapshot = await discover(api, o.names);
+  const preserveExistingWorkers = workersComplete(initialSnapshot, o.names);
+  const ctx: Ctx = {
+    o,
+    api,
+    wrangler,
+    io,
+    creds,
+    deployedCredentials: false,
+    snapshot: initialSnapshot,
+  };
+  const all = steps(preserveExistingWorkers);
   const records: StepRecord[] = [];
 
   if (isComplete(ctx.snapshot) && !o.dryRun) {
@@ -691,29 +690,41 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     }
   }
 
+  const ingestUrl = workerUrl(ctx.snapshot.subdomain, o.names.worker.ingest);
+  const mcpBaseUrl = workerUrl(ctx.snapshot.subdomain, o.names.worker.mcp);
   const urls = {
-    ingest: workerUrl(ctx.snapshot.subdomain, o.names.worker.ingest) as string,
-    mcp: `${workerUrl(ctx.snapshot.subdomain, o.names.worker.mcp)}/mcp`,
+    ingest: ingestUrl,
+    mcp: mcpBaseUrl ? `${mcpBaseUrl}/mcp` : null,
   };
   const total = elapsed() / 1000;
   if (o.json) {
     out.stdout(
       `${JSON.stringify(
-        {
-          ok: true,
-          instance: o.names.instance,
-          project: o.project,
-          urls,
-          credentials: { write_key: creds.writeKey, mcp_token: creds.mcpToken },
-          quota: { ...quotaJson, object_name: quotaObjectName(creds.writeKey) },
-          steps: records,
-          total_seconds: total,
-        },
+        ctx.deployedCredentials
+          ? {
+              ok: true,
+              instance: o.names.instance,
+              project: o.project,
+              urls,
+              credentials: { write_key: creds.writeKey, mcp_token: creds.mcpToken },
+              quota: { ...quotaJson, object_name: quotaObjectName(creds.writeKey) },
+              steps: records,
+              total_seconds: total,
+            }
+          : {
+              ok: true,
+              instance: o.names.instance,
+              project: o.project,
+              urls,
+              credentials_unchanged: true,
+              steps: records,
+              total_seconds: total,
+            },
         null,
         2,
       )}\n`,
     );
-  } else {
+  } else if (ctx.deployedCredentials) {
     out.stdout(
       `\nHapsu instance ${o.names.instance} is ready (${seconds(total * 1000)} total).\n\n` +
         `  Ingest URL  ${urls.ingest}\n  MCP URL     ${urls.mcp}\n  Project     ${o.project}\n\n` +
@@ -723,7 +734,18 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
         "  Per deployment: the QUOTA_DAILY_BYTES / QUOTA_HOURLY_BYTES vars of the ingest Worker.\n" +
         `  Per key: dashboard > Durable Objects > ${quotaNamespace(ctx.snapshot, o.names)?.name || `${o.names.worker.ingest}_${QUOTA_CLASS}`} > Data Studio,\n` +
         `  object ${quotaObjectName(creds.writeKey)} (tables usage, budget).\n\n` +
-        snippets({ ...urls, writeKey: creds.writeKey, mcpToken: creds.mcpToken, names: o.names }),
+        snippets({
+          ingest: urls.ingest as string,
+          mcp: urls.mcp as string,
+          writeKey: creds.writeKey,
+          mcpToken: creds.mcpToken,
+          names: o.names,
+        }),
+    );
+  } else {
+    out.stdout(
+      `\nHapsu instance ${o.names.instance} is ready (${seconds(total * 1000)} total).\n` +
+        "Existing Workers, variables, workers.dev settings and credentials were left unchanged.\n",
     );
   }
   return EXIT_OK;
@@ -739,9 +761,10 @@ async function failed(
 ): Promise<number> {
   const { o, io } = ctx;
   const deployed = step.kind === "verify";
-  const credentials = deployed
-    ? { write_key: ctx.creds.writeKey, mcp_token: ctx.creds.mcpToken }
-    : undefined;
+  const credentials =
+    deployed && ctx.deployedCredentials
+      ? { write_key: ctx.creds.writeKey, mcp_token: ctx.creds.mcpToken }
+      : undefined;
   // Emit before optional teardown: even a failure of teardown must not lose the keys.
   if (credentials && !o.json) {
     out.stdout(

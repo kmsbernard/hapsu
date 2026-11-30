@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { cors } from "hono/cors";
 import { posthogAdapter } from "./adapters/posthog/index.ts";
 import { segmentAdapter } from "./adapters/segment/index.ts";
 import type { ProtocolAdapter, RequestInfo } from "./adapters/types.ts";
@@ -12,6 +13,21 @@ export { WriteKeyQuota } from "./quota/object.ts";
 export const ADAPTERS: readonly ProtocolAdapter[] = [segmentAdapter, posthogAdapter];
 
 const app = new Hono<{ Bindings: Env }>();
+
+// Browser SDKs call the ingest host from the site's own origin, so every route answers CORS:
+// the preflight (OPTIONS) and the headers that let the page read the response. The request's
+// origin is echoed with credentials allowed, because a browser refuses "*" for a request sent
+// with credentials. That grants nothing: the Worker sets no cookie and reads none, and the
+// write key a browser sends is public by nature.
+app.use(
+  "*",
+  cors({
+    origin: (origin) => origin,
+    credentials: true,
+    allowMethods: ["GET", "POST", "OPTIONS"],
+    maxAge: 7200,
+  }),
+);
 
 app.get("/healthz", (c) => c.json({ ok: true, service: "hapsu-ingest" }));
 

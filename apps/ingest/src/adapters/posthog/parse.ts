@@ -28,15 +28,18 @@ function contentEncoding(request: RequestInfo): string | null {
 
 /**
  * Body compression of a capture request: `Content-Encoding: gzip`, or a `compression=gzip` /
- * `compression=gzip-js` query parameter. Anything else is read as identity; `parse` then
- * rejects encodings it cannot read.
+ * `compression=gzip-js` query parameter. When the request names no encoding at all the shell
+ * detects it from the body: posthog-js 1.455 posts gzip bytes to `/e/` as `text/plain` with
+ * neither (recorded in test/fixtures/recorded-web). A named encoding the shell cannot read is
+ * taken as identity; `parse` then rejects it.
  */
 export function bodyEncoding(request: RequestInfo): BodyEncoding {
   const header = contentEncoding(request);
   if (header === "gzip" || header === "x-gzip") return "gzip";
   const query = request.query.get("compression")?.trim().toLowerCase();
   if (query !== undefined && GZIP_QUERY_VALUES.has(query)) return "gzip";
-  return "identity";
+  const named = (header !== null && header !== "") || (query !== undefined && query !== "");
+  return named ? "identity" : "detect";
 }
 
 // An encoding the shell will not have undone. Reported as `unsupported` instead of letting
@@ -47,13 +50,14 @@ function unsupportedEncoding(request: RequestInfo): string | null {
     header !== null &&
     header !== "" &&
     header !== "identity" &&
-    bodyEncoding(request) !== "gzip"
+    header !== "gzip" &&
+    header !== "x-gzip"
   ) {
-    return `content-encoding ${header}`;
+    return "content-encoding";
   }
   const query = request.query.get("compression")?.trim().toLowerCase();
   if (query !== undefined && query !== "" && !GZIP_QUERY_VALUES.has(query)) {
-    return `compression ${query}`;
+    return "compression";
   }
   return null;
 }
@@ -96,7 +100,8 @@ export function parseCaptureBody(
   if (unsupported !== null) {
     return {
       ok: false,
-      error: { kind: "unsupported", detail: `unsupported body encoding: ${unsupported}` },
+      // Never the client's own text: the detail is logged.
+      error: { kind: "unsupported", detail: `unsupported ${unsupported} value` },
     };
   }
 

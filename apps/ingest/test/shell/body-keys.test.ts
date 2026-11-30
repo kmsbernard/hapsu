@@ -38,7 +38,12 @@ describe("readBody", () => {
 
   it("reads an identity body", async () => {
     const result = await readBody(new Blob(["hello"]).stream(), "identity", limits);
-    expect(result).toEqual({ ok: true, body: encoder.encode("hello"), wireBytes: 5 });
+    expect(result).toEqual({
+      ok: true,
+      body: encoder.encode("hello"),
+      wireBytes: 5,
+      encoding: "identity",
+    });
   });
 
   it("reads no body as empty", async () => {
@@ -46,6 +51,67 @@ describe("readBody", () => {
       ok: true,
       body: new Uint8Array(0),
       wireBytes: 0,
+      encoding: "identity",
+    });
+  });
+
+  /** A stream that delivers `bytes` in chunks of `size`. */
+  function chunked(bytes: Uint8Array, size: number): ReadableStream<Uint8Array> {
+    return new ReadableStream({
+      start(controller) {
+        for (let i = 0; i < bytes.length; i += size) controller.enqueue(bytes.slice(i, i + size));
+        controller.close();
+      },
+    });
+  }
+
+  it.each([
+    [1, "the magic number split across two chunks"],
+    [2, "the magic number alone in the first chunk"],
+    [4096, "one chunk"],
+  ])("detect: gzip bytes are inflated (chunks of %i: %s)", async (size) => {
+    const compressed = await gzip("x".repeat(900));
+    const result = await readBody(chunked(compressed, size), "detect", limits);
+    expect(result).toMatchObject({ ok: true, encoding: "gzip", wireBytes: compressed.byteLength });
+    expect(result.ok && new TextDecoder().decode(result.body)).toBe("x".repeat(900));
+  });
+
+  it.each([
+    ["JSON", '{"a":1}'],
+    ["one byte", "{"],
+    ["nothing", ""],
+    // 0x1f alone is not the magic number.
+    ["a control character first", "\u001f{}"],
+  ])("detect: %s is read as it is", async (_name, text) => {
+    const result = await readBody(chunked(encoder.encode(text), 1), "detect", limits);
+    expect(result).toEqual({
+      ok: true,
+      body: encoder.encode(text),
+      wireBytes: encoder.encode(text).byteLength,
+      encoding: "identity",
+    });
+  });
+
+  it("detect: the limits hold whichever way the body is read", async () => {
+    const bomb = await gzip("y".repeat(1001));
+    expect(await readBody(chunked(bomb, 1), "detect", limits)).toMatchObject({
+      ok: false,
+      reason: "body_too_large",
+      encoding: "gzip",
+    });
+    const plain = encoder.encode("z".repeat(1001));
+    expect(await readBody(chunked(plain, 64), "detect", limits)).toMatchObject({
+      ok: false,
+      reason: "wire_too_large",
+      encoding: "identity",
+    });
+  });
+
+  it("detect: bytes that start like gzip but are not: bad_gzip", async () => {
+    const fake = new Uint8Array([0x1f, 0x8b, 1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(await readBody(chunked(fake, 3), "detect", limits)).toMatchObject({
+      ok: false,
+      reason: "bad_gzip",
     });
   });
 

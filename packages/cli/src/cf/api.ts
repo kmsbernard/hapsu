@@ -64,8 +64,10 @@ export interface CatalogInfo {
   readonly catalogUri: string;
   readonly warehouse: string;
   readonly compaction: string | undefined;
+  readonly compactionTargetSizeMb: string | undefined;
   readonly snapshotExpiration: string | undefined;
   readonly maxSnapshotAge: string | undefined;
+  readonly minSnapshotsToKeep: number | undefined;
   /** "present" once a maintenance token is stored; compaction and expiration need it to run. */
   readonly credentialStatus: string | undefined;
 }
@@ -318,17 +320,28 @@ export class CloudflareApi {
       name?: string;
       credential_status?: string;
       maintenance_config?: {
-        compaction?: { state?: string };
-        snapshot_expiration?: { state?: string; max_snapshot_age?: string };
+        compaction?: { state?: string; target_size_mb?: string | number };
+        snapshot_expiration?: {
+          state?: string;
+          max_snapshot_age?: string;
+          min_snapshots_to_keep?: number;
+        };
       };
     };
+    const rawTarget = r.maintenance_config?.compaction?.target_size_mb;
+    const rawMinKeep = r.maintenance_config?.snapshot_expiration?.min_snapshots_to_keep;
     return {
       status: r.status ?? "unknown",
       catalogUri: r.catalog_uri ?? "",
       warehouse: r.name ?? "",
       compaction: r.maintenance_config?.compaction?.state,
+      compactionTargetSizeMb:
+        typeof rawTarget === "string" || typeof rawTarget === "number"
+          ? String(rawTarget)
+          : undefined,
       snapshotExpiration: r.maintenance_config?.snapshot_expiration?.state,
       maxSnapshotAge: r.maintenance_config?.snapshot_expiration?.max_snapshot_age,
+      minSnapshotsToKeep: typeof rawMinKeep === "number" ? rawMinKeep : undefined,
       credentialStatus: r.credential_status,
     };
   }
@@ -340,6 +353,28 @@ export class CloudflareApi {
   async listWorkers(): Promise<string[]> {
     const scripts = await this.request<{ id?: string }[]>("GET", "/workers/scripts");
     return (scripts ?? []).map((s) => s.id).filter((n): n is string => typeof n === "string");
+  }
+
+  async hasActiveDeployment(script: string): Promise<boolean> {
+    const result = await this.request<{ deployments: { versions: { percentage: number }[] }[] }>(
+      "GET",
+      `/workers/scripts/${script}/deployments`,
+    );
+    return result.deployments[0]?.versions.some((version) => version.percentage > 0) ?? false;
+  }
+
+  async workerSubdomainEnabled(script: string): Promise<boolean> {
+    const result = await this.request<{ enabled?: unknown } | null>(
+      "GET",
+      `/workers/scripts/${script}/subdomain`,
+    );
+    if (!result || typeof result !== "object" || typeof result.enabled !== "boolean") {
+      throw new ApiError(
+        `GET /workers/scripts/${script}/subdomain: missing boolean enabled flag`,
+        200,
+      );
+    }
+    return result.enabled;
   }
 
   async workerSecretNames(script: string): Promise<string[]> {

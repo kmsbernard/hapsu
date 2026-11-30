@@ -11,8 +11,22 @@ import {
   resolveTime,
 } from "@hapsu/core";
 import type { EventsRow, IdentityEdgesRow } from "@hapsu/schema";
-import { compact, countryCode, geoContext } from "../hygiene.ts";
-import type { NormalizeContext, NormalizeResult, RejectedEvent } from "../types.ts";
+import {
+  compact,
+  countryCode,
+  DEFAULT_PRIVACY,
+  dropKeys,
+  geoContext,
+  ipAddress,
+  pageColumns,
+  stripUrlKeys,
+} from "../hygiene.ts";
+import type {
+  NormalizeContext,
+  NormalizeResult,
+  PrivacySettings,
+  RejectedEvent,
+} from "../types.ts";
 import { classifyLibrary, platformFromOsName } from "./libraries.ts";
 
 /** Decoded request body, shared by the batch and the single-call routes. */
@@ -73,6 +87,127 @@ function nested(object: Json, key: string, field: string): unknown {
 }
 
 export { countryCode } from "../hygiene.ts";
+
+const PAGE_FIELDS = ["url", "path", "search", "title", "referrer"] as const;
+
+/**
+ * The one page an event is on, from `context.page` and, on a page call, the call's own
+ * properties (analytics.js sends both, identical; a server or a virtual page view states only
+ * the properties). Null when the event has no page.
+ *
+ * A page call's own field wins when it is a usable string: any other type is ignored, an
+ * empty `url` or `path` is ignored (they have no empty form), and so is a `path` that does
+ * not start with "/". A path is a path: anything from a "?" or "#" on is not part of it. An
+ * empty `search`, `title` or `referrer` is a statement ("none").
+ *
+ * The URL is the page's address, and what the call states is made to agree with it:
+ * 1. the address is the call's own `url`, else the context's;
+ * 2. if the call states a `path` the address does not already have, the address moves to that
+ *    path (a virtual page view) and loses its query, which belonged to the page left behind;
+ * 3. if the call states a `search` the address does not already have, that becomes its query;
+ * 4. a `path` the call states is stored as the address has it, in the URL parser's spelling.
+ * An address that already says what the call states is kept exactly as sent, byte for byte.
+ * One the call moves or re-queries is rewritten by the URL parser (never by joining text)
+ * without credentials or fragment.
+ *
+ * What this does not do: fields the call does not state are kept as the SDK reported them,
+ * even where the SDK's own `path` or `search` differs from its `url` (analytics.js reports a
+ * canonical link's URL beside the browser's real query). `search` is stored in the client's
+ * spelling. An address that is not an absolute http(s) URL cannot be edited: a call that
+ * moves the path leaves no URL rather than a wrong one, and a `search` stated beside such an
+ * address is stored without touching it. The page columns, not these fields, are the
+ * normalized page: they come from the address alone.
+ */
+function resolvePage(kind: EventKind, properties: unknown, contextPage: unknown): Json | null {
+  const page: Json = isRecord(contextPage) ? { ...contextPage } : {};
+  if (kind === "page" && isRecord(properties)) {
+    const own: Partial<Record<(typeof PAGE_FIELDS)[number], string>> = {};
+    for (const field of PAGE_FIELDS) {
+      const value = properties[field];
+      if (typeof value === "string") own[field] = value;
+    }
+    if (own.url === "") delete own.url;
+    if (own.path !== undefined) {
+      const path = own.path.replace(/[?#].*$/s, "");
+      if (path.startsWith("/")) own.path = path;
+      else delete own.path;
+    }
+
+    // 1. The address.
+    if (own.url !== undefined && own.url !== page.url) {
+      page.url = own.url;
+      delete page.path;
+      delete page.search;
+    }
+    for (const field of ["title", "referrer"] as const) {
+      if (own[field] !== undefined) page[field] = own[field];
+    }
+    // 2-4. Path and query, through the parsed address when there is one.
+    const address = httpUrl(page.url);
+    if (address === null) {
+      if (own.path !== undefined && own.path !== page.path) {
+        page.path = own.path;
+        delete page.url;
+        delete page.search;
+      }
+      if (own.search !== undefined) page.search = own.search;
+    } else {
+      // What the call asks for is worked out on a copy, and applied only where it differs:
+      // assigning a part it already has can still respell the address ("/page?" loses its "?").
+      const wanted = new URL(address.href);
+      if (own.path !== undefined) wanted.pathname = own.path;
+      const moved = wanted.pathname !== address.pathname;
+      if (own.search !== undefined) wanted.search = own.search;
+      else if (moved) wanted.search = "";
+      const requeried = wanted.search !== address.search;
+      if (moved || requeried) {
+        wanted.username = "";
+        wanted.password = "";
+        wanted.hash = "";
+        page.url = wanted.href;
+      }
+      if (own.path !== undefined) page.path = wanted.pathname;
+      if (own.search !== undefined) page.search = own.search;
+      else if (moved) delete page.search;
+    }
+  }
+  // analytics.js sends `referrer: ""` for a direct visit. Absent means "no referrer" in both
+  // protocols, so the empty string is not kept.
+  if (page.referrer === "") delete page.referrer;
+  return Object.keys(page).length > 0 ? page : null;
+}
+
+/** `url` parsed, when it is an absolute http(s) URL; else null. */
+function httpUrl(url: unknown): URL | null {
+  if (typeof url !== "string") return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Applies the deployment's privacy settings to the stored JSON of one row, in place. It
+ * covers the fields Segment's SDKs write: `context.userAgent` / `userAgentData`, and the page
+ * in `context.page` and in a page call's own properties (which repeat it). An app's own
+ * properties, traits and custom context keys are not inspected. `context.ip` is decided
+ * where the context is built.
+ */
+function applyPrivacy(
+  stored: { kind: EventKind; properties: Json; context: Json },
+  privacy: PrivacySettings,
+): void {
+  const { kind, properties, context } = stored;
+  if (!privacy.collectUserAgent) dropKeys(context, ["userAgent", "userAgentData"]);
+  if (!privacy.stripUrlQuery) return;
+  for (const holder of [context.page, kind === "page" ? properties : null]) {
+    stripUrlKeys(holder, ["url", "referrer", "path"]);
+    // `search` is nothing but the query.
+    dropKeys(holder, ["search"]);
+  }
+}
 
 type EventOutcome =
   | { readonly ok: true; readonly row: EventsRow; readonly edge: IdentityEdgesRow | null }
@@ -152,16 +287,30 @@ export async function normalizeSegmentMessage(
       : { value: rawContext };
   const merged: Json = { ...payload.batchContext, ...eventContext, ...moved };
   delete merged.traits;
+  const privacy = context.privacy ?? DEFAULT_PRIVACY;
+  // Removed here; put back below only when the deployment collects IP addresses.
+  const payloadIp = ipAddress(merged.ip);
+  delete merged.ip;
+  // `hapsu` holds only what Hapsu itself writes: a client cannot supply its own enrichment.
+  delete merged.hapsu;
+  // One page per row: context.page, the page columns and the event ID all use this result.
+  const resolvedPage = resolvePage(kind, message.properties, merged.page);
+  if (resolvedPage === null) delete merged.page;
+  else merged.page = resolvedPage;
 
   const libraryName = text(nested(merged, "library", "name"));
   const sender = classifyLibrary(libraryName);
+  // The IP the payload states (a server forwarding its user's address), else the request's own
+  // for client SDK events. A server SDK's request address is its data center's.
+  if (privacy.collectIp) {
+    const ip = payloadIp ?? (sender.kind === "client" ? ipAddress(context.clientIp) : null);
+    if (ip !== null) merged.ip = ip;
+  }
   let country: string | null = null;
   if (sender.kind === "client" && context.geo !== null) {
     country = countryCode(context.geo.country);
     const geo = geoContext(context.geo);
-    if (geo !== null) {
-      merged.geo = isRecord(merged.geo) ? { ...merged.geo, ...geo } : geo;
-    }
+    if (geo !== null) merged.hapsu = { geo };
   }
 
   const contextJson = coerceJsonObject(merged);
@@ -179,6 +328,31 @@ export async function normalizeSegmentMessage(
     const traitsJson = coerceJsonObject(message.traits);
     if (traitsJson.status === "quarantine") return reject(`segment.traits_${traitsJson.reason}`);
     traits = traitsJson.status === "ok" ? traitsJson.value : null;
+  }
+
+  // Page columns, from the same page the row's context.page describes.
+  const page = pageColumns({
+    url: nested(finalContext, "page", "url"),
+    path: nested(finalContext, "page", "path"),
+    referrer: nested(finalContext, "page", "referrer"),
+  });
+  // What the event is about beyond its properties: the group, the other ID of an identify or
+  // alias, the category of a page or screen, and the page. Part of the `h1:` ID through `about`, so two page views at one instant
+  // that differ only by URL, or two group calls that differ only by group, are two events.
+  const about: Json = {};
+  for (const key of ["groupId", "previousId"]) {
+    if (finalContext[key] !== undefined) about[key] = finalContext[key];
+  }
+  // The call's own top-level category, which only page and screen calls have a use for. A
+  // `category` key in a client's context is ambient, like the rest of the context.
+  if ((kind === "page" || kind === "screen") && moved.category !== undefined) {
+    about.category = finalContext.category;
+  }
+  // distinct_id is the userId when there is one; the anonymous ID then only shows here.
+  if (user !== null && anonymous !== null) about.anonymousId = anonymous;
+  for (const key of ["url", "path"]) {
+    const value = nested(finalContext, "page", key);
+    if (value !== undefined) about[`page.${key}`] = value;
   }
 
   // platform / device columns
@@ -203,7 +377,12 @@ export async function normalizeSegmentMessage(
     hashTimestamp: time.hashTimestamp,
     properties,
     traits,
+    about,
   });
+
+  // Last, and only on what is stored: the event ID above is computed from the event as sent,
+  // so no privacy setting can change one.
+  applyPrivacy({ kind, properties, context: finalContext }, privacy);
 
   const row: EventsRow = compact({
     project_id: context.projectId,
@@ -212,11 +391,13 @@ export async function normalizeSegmentMessage(
     event_kind: kind,
     event_name: eventName,
     view_name: viewName,
+    ...page,
     distinct_id: distinctId,
     distinct_id_kind: user !== null ? "user" : "anonymous",
     user_id: user,
     anonymous_id: anonymous,
-    session_id: null,
+    // The one registered Segment source of a session ID (Segment's spec has none).
+    session_id: text(finalContext.sessionId),
     platform,
     os_name: isServer ? null : osName,
     os_version: isServer ? null : text(nested(finalContext, "os", "version")),

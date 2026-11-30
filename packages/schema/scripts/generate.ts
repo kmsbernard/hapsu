@@ -6,12 +6,33 @@ import { fileURLToPath } from "node:url";
 
 type ColumnType = "string" | "timestamp" | "json" | "int32";
 
+type PiiClass = "identifier" | "quasi_identifier" | "free_form" | "none";
+
+// A documented path inside a JSON column. Documentation only: not part of the stream schema.
+interface JsonPath {
+  path: string;
+  type: "string" | "number" | "boolean" | "object";
+  segment: string | null;
+  posthog: string | null;
+  description: string;
+  pii?: PiiClass;
+}
+
+// Only name, type and required reach the Pipelines stream schema. Everything else documents
+// the column (and feeds the validator), so it can change after the stream is frozen.
 interface Column {
   name: string;
   type: ColumnType;
   required: boolean;
   description: string;
+  pii: PiiClass;
+  example: unknown;
   enum?: string[];
+  enumDescriptions?: Record<string, string>;
+  maxLength?: number;
+  maxBytes?: number;
+  maxDepth?: number;
+  paths?: JsonPath[];
 }
 
 interface TableDef {

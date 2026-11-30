@@ -1,0 +1,363 @@
+# Agent & Analyst SQL Guide (Basin SQL)
+
+> **Pre-v0 Draft.** This guide documents the current schema, MCP tools, and Basin SQL rules ahead of gate G2. The promoted column set (`TODO(G2)`) will be finalized after PoC 5 fill-rate measurements.
+
+Hapsu exposes two physical Apache Iceberg tables directly to agents over **Basin SQL** — no virtual views, no `UNION ALL` seams, and no hidden SQL rewriting beyond enforcing safety guardrails. Every agent session should start by calling `get_schema`, which returns this specification and copy-paste SQL dynamically qualified for your deployment's namespace.
+
+**Related guides:** [Getting started](./getting-started.md) · [SDK integration](./sdks.md) · [Costs & spend bounds](./costs-and-quotas.md) · [Privacy, security & GDPR](./privacy-security-gdpr.md)
+
+---
+
+## 1. MCP Tools
+
+`hapsu-mcp` (and `hapsu tool call`) provides six read-only tools:
+
+| Tool | Cache TTL (custom domain) | Role |
+|---|---|---|
+| `get_schema` | Static (free, offline) | Full schema for `events` and `identity_edges` plus every query rule and verified SQL template below. **Start here.** |
+| `get_status` | 5 min | Data freshness (latest `__ingest_ts` / `received_at`), 365-day TTL retention window, and approximate event counts. |
+| `list_events` | 10 min | Event counts and first/last timestamps grouped by `event_kind` and `event_name` over the last N days (default 30). |
+| `list_property_keys` | 15 min | Samples recent rows for an event (or `properties` / `traits` / `context`) in the Worker and reports key paths, observed types, **recommended typed JSON getter**, fill rate, and PII-redacted example values. |
+| `resolve_identity` | 5 min | Returns all `distinct_id` values linked to a given `user_id` or `anonymous_id` via `identity_edges`. |
+| `run_sql` | None | Runs one read-only `SELECT` through the static guard, `EXPLAIN` scan-byte ceiling, 30 s timeout, and row limit, returning rows plus `query.sql`, `query.elapsed_ms`, `query.estimated_bytes`, `query.bytes_scanned`, and `query.files_scanned`. |
+
+> **Freshness:** Data becomes queryable roughly **2 minutes** after ingestion (60 s Pipelines roll + commit propagation). All timestamps are **UTC**.
+
+---
+
+## 2. Canonical Tables
+
+Both tables live in the `hapsu` Iceberg namespace by default (`HAPSU_NAMESPACE`) and are partitioned by `day(__ingest_ts)` with 365-day TTL retention.
+
+### `hapsu.events` (30 user columns + 1 system column `__ingest_ts`)
+
+| Column | Iceberg type | Nullable | Description |
+|---|---|---|---|
+| `__ingest_ts` *(system)* | `timestamp` | `NOT NULL` | Added automatically by Basin Pipelines at write time. Partition key (`day(__ingest_ts)`) and TTL basis. **Required lower bound in every `events` query.** |
+| `project_id` | `string` | `NOT NULL` | Project resolved from the write key (organizational label, not a security boundary). |
+| `event_id` | `string` | `NOT NULL` | Only deduplication key (per `project_id`). Client-issued (`messageId`/`uuid`, hashed if > 128 chars) or generated (`h1:` deterministic hash, `r1:` random UUID). |
+| `received_at` | `timestamp` | `NOT NULL` | UTC time the ingest Worker received the request. Basis for the clock-correction invariant. |
+| `occurred_at` | `timestamp` | `NOT NULL` | Corrected UTC event time for analysis. Always satisfies `received_at - 30 days <= occurred_at <= received_at + 5 minutes`. |
+| `original_at` | `timestamp` | `NULL` | Raw client event timestamp as sent. |
+| `sent_at` | `timestamp` | `NULL` | Client send time (event level first, else batch level). |
+| `time_basis` | `string` | `NOT NULL` | `corrected` \| `client` \| `received` \| `reset_future` \| `reset_past` \| `invalid`. |
+| `event_kind` | `string` | `NOT NULL` | `track` \| `screen` \| `page` \| `identify` \| `group` \| `alias`. |
+| `event_name` | `string` | `NOT NULL` | Original event name for `track`; fixed constants otherwise (`$screen`, `$pageview`, `$identify`, `$groupidentify`, `$create_alias`). |
+| `view_name` | `string` | `NULL` | Explicit screen/page name on `screen`/`page` events (`NULL` on PostHog `$pageview`). *(Promoted column)* |
+| `page_host` | `string` | `NULL` | Host of the web page the event happened on: lowercase, no port. Set on every event that carries a page. *(Promoted column)* |
+| `page_path` | `string` | `NULL` | Path of that page, without query string or fragment. Group by `page_host` and `page_path` together. *(Promoted column)* |
+| `referrer_host` | `string` | `NULL` | Host of the referrer as the SDK reports it (`NULL` when there is none). Segment reports the previous document; PostHog repeats the referrer the visit arrived with on every event. *(Promoted column)* |
+| `distinct_id` | `string` | `NOT NULL` | **Primary actor key.** The only column to use for user filters, grouping, and joins. |
+| `distinct_id_kind` | `string` | `NOT NULL` | `user` \| `anonymous` \| `unknown`. |
+| `user_id` | `string` | `NULL` | Account ID only when explicitly stated in the payload. **Do not filter on this alone** (PostHog rows are often `NULL`). |
+| `anonymous_id` | `string` | `NULL` | Anonymous ID only when explicitly stated. **Do not filter on this alone.** |
+| `session_id` | `string` | `NULL` | Session ID the client states (PostHog `$session_id`, Segment `context.sessionId`; Segment SDKs send none by default). *(Promoted column)* |
+| `platform` | `string` | `NOT NULL` | `ios` \| `android` \| `web` \| `server` \| `unknown`. *(Promoted column)* |
+| `os_name` | `string` | `NULL` | Lowercase device OS name (`NULL` for server events). *(Promoted column)* |
+| `os_version` | `string` | `NULL` | Device OS version (`NULL` for server events). *(Promoted column)* |
+| `app_version` | `string` | `NULL` | Device app version (`NULL` for server events). *(Promoted column)* |
+| `country_code` | `string` | `NULL` | Uppercase ISO 3166-1 alpha-2 from client `request.cf.country` only (`NULL` for server events and `T1`/`XX`). *(Promoted column)* |
+| `properties` | `string` (JSON) | `NOT NULL` | Business event properties JSON object (`{}` when absent). |
+| `traits` | `string` (JSON) | `NULL` | Attribute updates: the group's on `group` events (Segment group traits, PostHog `$group_set`), the user's elsewhere (Segment identify traits, PostHog `$set`). |
+| `context` | `string` (JSON) | `NOT NULL` | Device/OS/app/locale/library/page/campaign metadata on Segment's paths (`{}` when absent). Values Hapsu defines or adds live under `hapsu.*`. `get_schema` lists every documented path. |
+| `source_protocol` | `string` | `NOT NULL` | `segment` \| `posthog`. |
+| `sdk_name` | `string` | `NULL` | Sending SDK library name (`NULL` for direct HTTP calls). |
+| `sdk_version` | `string` | `NULL` | Sending SDK version. |
+| `normalization_version` | `int32` | `NOT NULL` | Adapter normalization rule version. |
+
+<!-- TODO(G2): confirm the 7 promoted columns (session_id, view_name, platform, os_name, os_version, app_version, country_code) after PoC 5 real-SDK fill-rate measurements, and the 3 web columns (page_host, page_path, referrer_host) after recording posthog-js and analytics.js in real browsers -->
+
+### `hapsu.identity_edges` (9 user columns + 1 system column `__ingest_ts`)
+
+| Column | Iceberg type | Nullable | Description |
+|---|---|---|---|
+| `__ingest_ts` *(system)* | `timestamp` | `NOT NULL` | Added by Basin Pipelines at write time. Partition key and TTL basis. |
+| `project_id` | `string` | `NOT NULL` | Project label. |
+| `from_id` | `string` | `NOT NULL` | Anonymous ID. |
+| `to_id` | `string` | `NOT NULL` | Account ID (`from_id <> to_id`), or a GDPR shared-device tombstone `hapsu:erased:<16 hex>`. |
+| `received_at` | `timestamp` | `NOT NULL` | Server receive time — decides which link came first (tamper-proof). |
+| `occurred_at` | `timestamp` | `NOT NULL` | Corrected event time of the source event. |
+| `event_id` | `string` | `NOT NULL` | `event_id` of the source event. |
+| `edge_type` | `string` | `NOT NULL` | `identify` \| `observed` \| `alias`. Standard merging uses `identify` and `observed` only. |
+| `source_protocol` | `string` | `NOT NULL` | `segment` \| `posthog`. |
+| `normalization_version` | `int32` | `NOT NULL` | Normalization version matching the parent event. |
+
+---
+
+## 3. Mandatory Query Rules
+
+### Rule 1: Always bound `__ingest_ts` on `events` (partition pruning)
+
+Every `SELECT` reading `hapsu.events` — including CTEs and subqueries — **must** include a lower bound on `__ingest_ts` in its own `WHERE` clause. `run_sql` rejects queries without one before calling Basin SQL.
+
+- **Why:** `__ingest_ts` is the only column that triggers Iceberg manifest and partition pruning (`day(__ingest_ts)`). Filtering on `received_at` or `occurred_at` alone scans every manifest.
+- **Exact safe window:** Because `received_at - 30 days <= occurred_at <= received_at + 5 minutes`, an analysis range `occurred_at ∈ [a, b)` maps safely to:
+  - `__ingest_ts >= a - INTERVAL '5 minutes'`
+  - `__ingest_ts <  b + INTERVAL '30 days' + INTERVAL '10 minutes'` (omit the upper bound when querying "last N days" up to `now()`).
+- Keep the `occurred_at` predicate alongside `__ingest_ts`: `__ingest_ts` prunes files, while `occurred_at` defines the analytical window.
+
+```sql
+-- Example: occurred_at in [2026-11-01, 2026-11-08)
+SELECT project_id, COUNT(DISTINCT event_id) AS events
+FROM hapsu.events
+WHERE __ingest_ts >= TIMESTAMP '2026-10-31 23:55:00'
+  AND __ingest_ts < TIMESTAMP '2026-12-08 00:10:00'
+  AND occurred_at >= TIMESTAMP '2026-11-01 00:00:00'
+  AND occurred_at < TIMESTAMP '2026-11-08 00:00:00'
+GROUP BY project_id
+```
+
+### Rule 2: Always key users by `(project_id, distinct_id)`
+
+Within a project, `distinct_id` is the only universal user identifier. Filtering or joining on `user_id` or `anonymous_id` alone silently drops PostHog events (which frequently leave both columns `NULL`); `run_sql` attaches a static warning whenever you do. Always include `project_id` in `WHERE`, `GROUP BY`, and `JOIN` keys when multiple projects share a deployment.
+
+### Rule 3: Handle `at-least-once` delivery correctly
+
+Retries can produce duplicate rows for the same event, and duplicates may differ in `received_at`, `occurred_at`, and `__ingest_ts`. Always deduplicate on `(project_id, event_id)` — **never** `(event_id, occurred_at)`.
+
+| Metric type | Rule |
+|---|---|
+| **Unique users** (DAU/MAU, funnels, retention) | No deduplication needed (`COUNT(DISTINCT ...)` or `approx_distinct(...)` is already exact). |
+| **Event counts** | Use `COUNT(DISTINCT event_id)` or `approx_distinct(event_id)`. Never `COUNT(*)`. |
+| **Sums / revenue** | First reduce to **one row per `(project_id, event_id)`** using `QUALIFY ROW_NUMBER() ... = 1` or a `GROUP BY project_id, event_id` subquery, then `SUM(...)`. |
+
+```sql
+-- Exact deduplicated revenue sum using QUALIFY
+WITH purchases AS (
+  SELECT project_id, event_id, properties
+  FROM hapsu.events
+  WHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+    AND occurred_at >= now() - INTERVAL '30 days'
+    AND event_kind = 'track'
+    AND event_name = 'Purchase'
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id ORDER BY received_at) = 1
+)
+SELECT project_id,
+       COUNT(*) AS purchases,
+       SUM(json_get_float(properties, 'amount')) AS gross
+FROM purchases
+GROUP BY project_id
+```
+
+### Rule 4: Standard identity-merging CTE (`first_edge`)
+
+To attribute pre-login anonymous events to a user's account ID:
+
+- Keep only `edge_type IN ('identify', 'observed')` (`alias` is stored for audit only, not merged in v0).
+- Drop any `from_id` that also appears as a `to_id` (`NOT EXISTS`) to block user-to-user cycles (`A → B`, `B → A`).
+- Pick the **first** link per `(project_id, from_id)` by `received_at`, ranking GDPR tombstones (`hapsu:erased:%`) first on ties, then `to_id`.
+- **Critical tombstone rule:** Filter `to_id NOT LIKE 'hapsu:erased:%'` **only after** `rn = 1`. Filtering tombstones before ranking would transfer a shared device's anonymous events to another user after a GDPR deletion.
+- **Basin SQL note:** `MIN_BY` is **not supported** (`HTTP 400`). Always use `ROW_NUMBER()` as shown below.
+
+```sql
+WITH first_edge AS (
+  SELECT project_id, from_id, to_id
+  FROM (
+    SELECT e1.project_id,
+           e1.from_id,
+           e1.to_id,
+           ROW_NUMBER() OVER (
+             PARTITION BY e1.project_id, e1.from_id
+             ORDER BY e1.received_at,
+                      CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END,
+                      e1.to_id
+           ) AS rn
+    FROM hapsu.identity_edges e1
+    WHERE e1.edge_type IN ('identify', 'observed')
+      AND NOT EXISTS (
+        SELECT 1
+        FROM hapsu.identity_edges e2
+        WHERE e2.project_id = e1.project_id
+          AND e2.to_id = e1.from_id
+      )
+  ) ranked
+  WHERE rn = 1
+    AND to_id NOT LIKE 'hapsu:erased:%'
+)
+SELECT e.project_id,
+       COALESCE(fe.to_id, e.distinct_id) AS person_id,
+       COUNT(DISTINCT e.event_id) AS events
+FROM hapsu.events e
+LEFT JOIN first_edge fe
+  ON fe.project_id = e.project_id
+ AND fe.from_id = e.distinct_id
+WHERE e.__ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
+  AND e.occurred_at >= now() - INTERVAL '7 days'
+GROUP BY 1, 2
+ORDER BY events DESC
+```
+
+### Rule 5: Two-step user timeline (default 7 days)
+
+For debugging a single user's timeline, avoid scanning `identity_edges` in a join:
+
+1. Call `resolve_identity` with `project_id` and any known `user_id` or `anonymous_id` to retrieve all linked `distinct_id` values.
+2. Query `hapsu.events` with `distinct_id IN (...)` and a bounded `__ingest_ts` window (default last 7 days):
+
+```sql
+SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties
+FROM hapsu.events
+WHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
+  AND occurred_at >= now() - INTERVAL '7 days'
+  AND project_id = 'app-prod'
+  AND distinct_id IN ('anon-123', 'user-42')
+ORDER BY occurred_at
+LIMIT 200
+```
+
+### Rule 6: Use typed JSON getters and unified `context` paths
+
+`properties`, `traits`, and `context` are JSON objects stored as Iceberg strings. Basin SQL requires the getter that matches the JSON value type:
+
+| Value type | Basin SQL function | Pitfall |
+|---|---|---|
+| String | `json_get_str(col, 'key', ...)` | Returns **`NULL`** for numeric or boolean values (never throws). |
+| Integer | `json_get_int(col, 'key', ...)` | Use for whole numbers. |
+| Float / mixed int+float | `json_get_float(col, 'key', ...)` | Use for decimals or keys with both ints and floats. |
+| Boolean | `json_get_bool(col, 'key', ...)` | Use for `true`/`false`. |
+
+Call `list_property_keys` first to inspect exact types and copy-paste getter expressions. Nested keys are passed as extra arguments:
+
+```sql
+SELECT json_get_str(context, 'os', 'name') AS os,
+       json_get_str(context, 'device', 'model') AS device_model,
+       json_get_str(properties, 'plan') AS plan,
+       json_get_int(properties, 'quantity') AS quantity,
+       json_get_float(properties, 'price') AS price,
+       json_get_bool(properties, 'is_trial') AS is_trial
+FROM hapsu.events
+WHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
+  AND occurred_at >= now() - INTERVAL '7 days'
+  AND event_name = 'Purchase'
+LIMIT 20
+```
+
+- **Unified `context` dialect:** Both Segment and PostHog device/OS/app/screen/library metadata live in `context` using Segment paths (`os.name`, `os.version`, `app.version`, `app.build`, `device.manufacturer`, `device.model`, `locale`, `timezone`, `library.name`, `library.version`, `screen.width`, `screen.height`, `page.*`, `campaign.*`, and Hapsu's own values under `hapsu.*` such as `hapsu.geo.*` and `hapsu.current_view_name`). Do **not** search `properties` for PostHog `$os`, `$app_version`, `$device_model`, etc. — they were moved to `context`.
+- **Cheaper promoted columns:** Prefer `platform`, `os_name`, `os_version`, `app_version`, `country_code`, `view_name`, and `session_id` over parsing `context` or `properties` when available — Parquet columnar reads skip the JSON column entirely.
+
+---
+
+## 4. Basin SQL Cost Optimization & Verified Patterns (PoC 1)
+
+Basin SQL bills **$0.0025 per GB scanned** (10 MB minimum per query). Empirical benchmarking at 100M–600M rows (PoC 1) established four critical engine behaviors:
+
+### 1. CTEs are inlined and re-scanned on every reference
+
+Basin SQL does **not** materialize CTEs. Referencing a CTE over `events` three times scans `events` three times (PoC 1 at 600M rows over 6 months: 3-reference CTE scanned **142.5 GB / $0.36**, whereas the two-scan funnel below scanned **47.5 GB / $0.12** in **5.8 seconds**).
+
+**Verified two-scan ordered 3-step funnel (with identity merge, 0% error under 1% duplicates):**
+
+```sql
+WITH first_edge AS (
+  SELECT project_id, from_id, to_id
+  FROM (
+    SELECT e1.project_id, e1.from_id, e1.to_id,
+           ROW_NUMBER() OVER (
+             PARTITION BY e1.project_id, e1.from_id
+             ORDER BY e1.received_at,
+                      CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END,
+                      e1.to_id
+           ) AS rn
+    FROM hapsu.identity_edges e1
+    WHERE e1.edge_type IN ('identify', 'observed')
+      AND NOT EXISTS (
+        SELECT 1 FROM hapsu.identity_edges e2
+        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+      )
+  ) ranked
+  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
+),
+step1 AS (
+  -- Only this scan touches `properties`
+  SELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id, MIN(e.occurred_at) AS t1
+  FROM hapsu.events e
+  LEFT JOIN first_edge fe
+    ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
+  WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+    AND e.occurred_at >= now() - INTERVAL '30 days'
+    AND e.event_name = 'product_viewed'
+    AND json_get_str(e.properties, 'category') = 'electronics'
+  GROUP BY 1, 2
+),
+per_person AS (
+  -- Narrow second scan covers both step 2 and step 3 without reading `properties`
+  SELECT s.project_id,
+         s.person_id,
+         MIN(CASE WHEN x.event_name = 'product_added' AND x.occurred_at >= s.t1 THEN x.occurred_at END) AS t2,
+         MAX(CASE WHEN x.event_name = 'order_completed' THEN x.occurred_at END) AS last3
+  FROM step1 s
+  LEFT JOIN (
+    SELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id, e.event_name, e.occurred_at
+    FROM hapsu.events e
+    LEFT JOIN first_edge fe
+      ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
+    WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+      AND e.occurred_at >= now() - INTERVAL '30 days'
+      AND e.event_name IN ('product_added', 'order_completed')
+  ) x ON x.project_id = s.project_id AND x.person_id = s.person_id
+  GROUP BY s.project_id, s.person_id
+)
+SELECT COUNT(*) AS step1,
+       COUNT(t2) AS step2,
+       SUM(CASE WHEN last3 >= t2 THEN 1 ELSE 0 END) AS step3
+FROM per_person
+```
+
+### 2. Avoid table-reading scalar subqueries in `SELECT`
+
+Queries like `SELECT (SELECT COUNT(*) FROM hapsu.events WHERE ...)` are **rejected by the static guard** because Basin SQL executes scalar subqueries during planning (hiding their cost from `EXPLAIN`). Put each subquery in `FROM` and join them with `FULL JOIN` or `CROSS JOIN`.
+
+### 3. Engine scan budget (`HTTP 422`, code `40015`) & `approx_distinct`
+
+Basin SQL enforces an internal scan budget and refuses overly heavy plans before execution with `HTTP 422` (`40015`, `"scan budget exceeded"`):
+
+- A single `COUNT(DISTINCT distinct_id)` or `COUNT(DISTINCT event_id)` over 6 months succeeds.
+- `COUNT(DISTINCT ...)` over an identity-merge join, multiple `COUNT(DISTINCT ...)` expressions in one `SELECT`, or unbounded window functions over long ranges can be refused.
+- **Fix:** Use `approx_distinct(...)` (PoC 1 measured 0.3–1.0% error, never refused) or add a `GROUP BY`.
+
+```sql
+WITH first_edge AS (
+  SELECT project_id, from_id, to_id
+  FROM (
+    SELECT e1.project_id, e1.from_id, e1.to_id,
+           ROW_NUMBER() OVER (
+             PARTITION BY e1.project_id, e1.from_id
+             ORDER BY e1.received_at,
+                      CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END,
+                      e1.to_id
+           ) AS rn
+    FROM hapsu.identity_edges e1
+    WHERE e1.edge_type IN ('identify', 'observed')
+      AND NOT EXISTS (
+        SELECT 1 FROM hapsu.identity_edges e2
+        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+      )
+  ) ranked
+  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
+)
+SELECT e.project_id,
+       approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS persons
+FROM hapsu.events e
+LEFT JOIN first_edge fe
+  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
+WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+  AND e.occurred_at >= now() - INTERVAL '30 days'
+GROUP BY e.project_id
+```
+
+### 4. Never split unique-user counts or funnels by month and sum them
+
+Adding monthly unique user counts double-counts users active in multiple months, and splitting funnels by month misses conversions crossing month boundaries (PoC 1: summed monthly funnel was **+43% at step 1** and **−30% at step 3**). Query the full time window in one query.
+
+---
+
+## 5. Server Guardrails & Limits (`run_sql`)
+
+| Guardrail | Default | Configurable via | Behavior |
+|---|---|---|---|
+| Read-only single statement | Enforced | Fixed | Rejects DDL/DML, multi-statement SQL, and table-reading scalar subqueries. |
+| `__ingest_ts` lower bound | Enforced on `events` | Fixed | Rejects any `events` scan without a syntactic `__ingest_ts` lower bound. |
+| `user_id` / `anonymous_id` check | Warning | Fixed | Attaches warning if filtered without `distinct_id`. |
+| `EXPLAIN` scan-byte ceiling | `200,000,000,000` B (200 GB ≈ `$0.50` worst case) | `MAX_SCAN_BYTES` var / `--max-scan-bytes` | Sums post-pruning file sizes across all table scans (`EXPLAIN` ignores column projection, so it is a 2–10×+ upper bound). Fails closed if the plan omits any scan. Narrow `__ingest_ts` or reduce scans to pass. |
+| Row limit | `500` (max `10,000`) | `LIMIT` / `OFFSET` in SQL | Automatically appends `LIMIT 500` when omitted; rejects `LIMIT > 10,000`. |
+| Timeout | `30` seconds | Fixed ceiling | Shared deadline across `EXPLAIN` and query execution. |

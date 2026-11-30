@@ -1,0 +1,33 @@
+# Web SDK recording kit
+
+Run from the Hapsu root with the workspace dependencies installed. This command installs the pinned recorder dependencies and browser engines, exercises both SDKs on three profiles, and regenerates all 12 fixtures and the recording inventory.
+
+```sh
+(source ~/.nvm/nvm.sh && nvm use && cd poc/5/web-recorder && npm ci --no-audit --no-fund && npm run record)
+```
+
+Replay the saved fixtures locally without starting a browser or installing the recorder.
+
+```sh
+pnpm --filter @hapsu/ingest exec vitest run test/shell/recorded-web.test.ts
+```
+
+The pins are `posthog-js@1.455.4`, `@segment/analytics-next@1.84.4` and `playwright@1.65.1`. The desktop and Pixel 7 profiles use Chromium 159.0.8154.6. The iPhone 15 profile uses WebKit 27.2. The engines execute the published npm bundles. **The mobile profiles are emulated. These recordings do not establish real Mobile Safari or Android Chrome device behavior.** Playwright supplies the user agent, screen and device parameters. The recorder sets locale to en-US and timezone to UTC.
+
+## Capture
+
+1. Free loopback ports 18765–18767. The site runs on `127.0.0.1:18765`, the referring origin on `localhost:18765`, and the capture service on `127.0.0.1:18766`.
+2. Run the recording command. Each profile starts fresh browser contexts for direct, tagged campaign and cross-origin arrivals. The campaign visit identifies a user to expose first-touch attributes. The cross-origin visit follows an actual hyperlink, pushes a new history entry, calls the SDK's page method, tracks before identify, identifies, groups, tracks again and follows an actual link to a second document. The SPA call gives Segment an explicit name. A separate fresh PostHog context exercises the automatic initial pageview with no application capture call. Each action waits for its event at the collector.
+3. Run the replay command or `pnpm check`. The fixtures store ten common event checkpoints per mode/profile, the additional automatic PostHog checkpoint, startup calls, flag requests and browser preflights. Auxiliary timing can change between recordings. UUIDs, SDK timestamps and compressed bytes also change.
+
+The SDKs use synthetic keys already present in the Worker test bindings. Both configuration and event traffic go to the local collector. The collector returns the minimal settings and remote config used by the Worker, disables remote features, accepts uploads and allows CORS so the SDKs can finish. On Segment the harness supplies the destination's `apiKey` as well as the loader's `writeKey`, since the local settings response is empty under `Segment.io`. PostHog pageviews are explicit except in the automatic checkpoint. Click autocapture and pageleave are disabled so each action can be identified. Its bot filter is disabled because it recognizes Playwright, and its default batching timer is shortened. PostHog still tags the emulated browser as a bot.
+
+The recorder also exercises opt-in configurations for the existing batch routes. Segment selects `deliveryStrategy.strategy = "batching"`. PostHog sets the pinned instance's `analyticsDefaultEndpoint` field to `"/batch/"` before the first explicit capture and sets `disable_compression: true` at init. Endpoint field assignment is a version-specific diagnostic, outside the normal initialization options. The default runs apply neither override. [Client configuration](./client.js)
+
+The recording fails on attempted external traffic. The browser uses a rejecting loopback proxy, a content security policy, passive request observation and blocked service workers. Passive observation preserves native CORS preflights. Only an explicit allowlist of headers is saved, excluding cookies. The server captures body bytes before decoding them and keeps the original base64 side by side with decoded JSON. The independent page URL, browser referrer and document title are stored outside the SDK payload under `pages`.
+
+## Output
+
+- [Fixture directory](../../../apps/ingest/test/fixtures/recorded-web/) contains one JSON file per transport mode and browser profile, with each request in arrival order.
+- [Replay suite](../../../apps/ingest/test/shell/recorded-web.test.ts) submits every captured request to `SELF.fetch`, exactly as the browser sent it, and inspects rows from the fake Pipelines bindings. (When the recording was made the Worker rejected the default event routes and the suite used a rewritten probe for them; it now accepts them, so every request is replayed unchanged.)
+- [Findings and field evidence](./report.md) give the compatibility and freeze decisions. [Recording inventory](./report.json) lists engine versions, request totals, routes and scenario coverage per fixture.

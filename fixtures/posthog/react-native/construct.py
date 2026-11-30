@@ -139,7 +139,7 @@ def main() -> None:
                     identified=True, ts="2026-11-29T03:01:02.000Z",
                     uuid="019ac9e2-0004-7000-8000-000000000004"),
         ], "2026-11-29T03:01:03.000Z")),
-        # identify() again without reset(): AnonymousId becomes the previous distinct_id.
+        # Synthetic case: the sender supplied a user ID in $anon_distinct_id.
         request("reidentify-1", "POST", "/batch/", "", batch([
             identify("user-77", "user-42", None, None, session_props=screen_props,
                      ts="2026-11-29T03:02:00.000Z", uuid="019ac9e2-0005-7000-8000-000000000005"),

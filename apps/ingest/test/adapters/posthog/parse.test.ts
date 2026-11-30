@@ -17,7 +17,7 @@ describe("posthogAdapter routes", () => {
   it("is the posthog protocol", () => {
     expect(posthogAdapter.protocol).toBe("posthog");
   });
-  it("registers /batch/ (both SDKs), posthog-python's AI lane, and /capture/, with and without slash", () => {
+  it("registers /batch/ (RN, Python), posthog-python's AI lane, /capture/ and posthog-js's /e/, with and without slash", () => {
     expect(posthogAdapter.ingestRoutes.map((r) => `${r.method} ${r.path}`)).toEqual([
       "POST /batch/",
       "POST /batch",
@@ -25,6 +25,8 @@ describe("posthogAdapter routes", () => {
       "POST /i/v0/ai/batch",
       "POST /capture/",
       "POST /capture",
+      "POST /e/",
+      "POST /e",
     ]);
   });
   it("answers success with 200 {status: 1}", () => {
@@ -40,7 +42,10 @@ describe("bodyEncoding", () => {
     [{ "content-encoding": "GZIP" }, "", "gzip"],
     [{}, "compression=gzip-js", "gzip"],
     [{}, "compression=gzip", "gzip"],
-    [{}, "", "identity"],
+    // Nothing named: the shell looks at the body (posthog-js sends headerless gzip).
+    [{}, "", "detect"],
+    [{ "content-type": "text/plain" }, "", "detect"],
+    [{ "content-encoding": "" }, "compression=", "detect"],
     [{ "content-encoding": "identity" }, "", "identity"],
     [{}, "compression=base64", "identity"],
   ])("headers %j query %j → %s", (headers, query, expected) => {

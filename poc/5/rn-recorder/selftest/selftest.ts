@@ -682,11 +682,11 @@ async function liveChecks(tmp: string): Promise<void> {
     const seg401Row = (segRes.retry_table as Json)["401"] as Json;
     const seg401Obs = seg401Row.observed as Json;
     check(
-      "Segment 2.24.2 401: dropped on first attempt, did not survive restart, flagged vs 2.20.5 responses.ts",
+      "Segment 2.24.2 401: dropped on first attempt, did not survive restart, matches the pinned responses.ts row",
       seg401Obs.attempts === 1 &&
         seg401Obs.outcome === "dropped_first_attempt" &&
         seg401Obs.survived_restart === false &&
-        seg401Row.verdict === "MISMATCH",
+        seg401Row.verdict === "match",
       JSON.stringify(seg401Row),
     );
     const seg503Row = (segRes.retry_table as Json)["503"] as Json;
@@ -701,7 +701,7 @@ async function liveChecks(tmp: string): Promise<void> {
       JSON.stringify(segObs),
     );
     check(
-      "Segment 503 matches the responses.ts row (kept, resent every flush)",
+      "Segment 503 matches the responses.ts row (kept until recovery)",
       seg503Row.verdict === "match",
       String(seg503Row.verdict),
     );

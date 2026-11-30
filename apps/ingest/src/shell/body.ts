@@ -17,9 +17,25 @@ export type BodyReadFailure =
   /** The stream failed for another reason (client went away). */
   | "read_failed";
 
+/** The encoding a body was actually read with: `detect` resolved to one of these. */
+export type ReadEncoding = Exclude<BodyEncoding, "detect">;
+
 export type BodyReadResult =
-  | { readonly ok: true; readonly body: Uint8Array; readonly wireBytes: number }
-  | { readonly ok: false; readonly reason: BodyReadFailure; readonly wireBytes: number };
+  | {
+      readonly ok: true;
+      readonly body: Uint8Array;
+      readonly wireBytes: number;
+      readonly encoding: ReadEncoding;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: BodyReadFailure;
+      readonly wireBytes: number;
+      readonly encoding: ReadEncoding;
+    };
+
+/** First two bytes of every gzip member (RFC 1952). No JSON text starts with them. */
+const GZIP_MAGIC = [0x1f, 0x8b] as const;
 
 class WireLimitExceeded extends Error {
   override name = "WireLimitExceeded";
@@ -68,32 +84,48 @@ export async function readBody(
   encoding: BodyEncoding,
   limits: BodyLimits,
 ): Promise<BodyReadResult> {
-  if (stream === null) return { ok: true, body: new Uint8Array(0), wireBytes: 0 };
+  let actual: ReadEncoding = encoding === "gzip" ? "gzip" : "identity";
+  if (stream === null) return { ok: true, body: new Uint8Array(0), wireBytes: 0, encoding: actual };
 
   const source = stream.getReader();
   let wireBytes = 0;
-  const nextWireChunk = async (): Promise<Uint8Array | null> => {
+  // Chunks read ahead to detect the encoding, handed back out before the stream is read again.
+  const peeked: Uint8Array[] = [];
+  const readWire = async (): Promise<Uint8Array | null> => {
     const { done, value } = await source.read();
     if (done) return null;
     wireBytes += value.byteLength;
     if (wireBytes > limits.maxWireBytes) throw new WireLimitExceeded();
     return value;
   };
+  const nextWireChunk = async (): Promise<Uint8Array | null> => peeked.shift() ?? readWire();
 
   const collected = new Collector(limits.maxBodyBytes);
   try {
-    if (encoding === "gzip") await inflate(nextWireChunk, collected);
+    if (encoding === "detect") {
+      // The magic number may be split across chunks, so read until two bytes are in hand.
+      const head: number[] = [];
+      while (head.length < GZIP_MAGIC.length) {
+        const chunk = await readWire();
+        if (chunk === null) break;
+        peeked.push(chunk);
+        head.push(...chunk.subarray(0, GZIP_MAGIC.length - head.length));
+      }
+      if (GZIP_MAGIC.every((byte, i) => head[i] === byte)) actual = "gzip";
+    }
+    if (actual === "gzip") await inflate(nextWireChunk, collected);
     else
       for (let c = await nextWireChunk(); c !== null; c = await nextWireChunk()) collected.add(c);
   } catch (error) {
     await source.cancel().catch(() => {});
     if (error instanceof WireLimitExceeded)
-      return { ok: false, reason: "wire_too_large", wireBytes };
+      return { ok: false, reason: "wire_too_large", wireBytes, encoding: actual };
     if (error instanceof BodyLimitExceeded)
-      return { ok: false, reason: "body_too_large", wireBytes };
-    return { ok: false, reason: encoding === "gzip" ? "bad_gzip" : "read_failed", wireBytes };
+      return { ok: false, reason: "body_too_large", wireBytes, encoding: actual };
+    const reason = actual === "gzip" ? "bad_gzip" : "read_failed";
+    return { ok: false, reason, wireBytes, encoding: actual };
   }
-  return { ok: true, body: collected.bytes(), wireBytes };
+  return { ok: true, body: collected.bytes(), wireBytes, encoding: actual };
 }
 
 /**
