@@ -1,6 +1,6 @@
 {
   "poc": 3,
-  "generated_at": "2026-11-30T12:23:56+00:00",
+  "generated_at": "2026-11-30T12:27:28+00:00",
   "verdict": "NO_GO_POC3",
   "verdict_meaning": "동시 커밋 외 항목 탈락: 정리 잡 수정 후 재실행",
   "execution_notes": [
@@ -378,12 +378,31 @@
       "cold_start_attribution": "Only the first exec after resume can be attributed to the pause if reusedContainer=false. Additional cold starts are separate observations. Raw reuse denominator includes this pause-induced restart.",
       "workflow_final_status": "paused",
       "metrics_interpretation": "Full Workflow/compaction-OFF elapsed time includes the manual pause. Pause interval is reported separately; per-step exec and commit times remain raw observations. No automatic subtraction from the original report.",
-      "traffic_interpretation": "run.traffic counts this resumed local process only; pre-pause counters were not saved when the process was stopped."
+      "traffic_interpretation": "run.traffic counts this resumed local process only; pre-pause counters were not saved when the process was stopped.",
+      "resume_observed_at": "2026-11-30T12:25:03+00:00",
+      "pause_last_completed_step_end": "2026-11-30T11:43:58.206Z",
+      "manual_gap_seconds_approx": 2464.794
     },
     {
       "at": "2026-11-30T12:23:56+00:00",
       "kind": "measurement_continuation_stopped",
       "error": "AssertionError: paused; remote=poc3-gdpr-20261130T100735:paused",
+      "teardown": false
+    },
+    {
+      "at": "2026-11-30T12:27:28+00:00",
+      "kind": "manual_resume_live_observation",
+      "detail": "지정한 동일 GDPR 인스턴스 재개 후 단계 증가 확인. 최초 resume 직후 GET의 잠깐 남은 paused 때문에 로컬 감독이 종료됐으나, 원격은 running으로 전환했다. 감독을 같은 실행에 재연결하고 매10초 라이브 트래픽/HTTP200을 확인했다. 재실행·재큐잉 없이 기존301단계 다음부터 진행한다. 과거 중단 기록은 이 재개 관측으로 현재 상태가 갱신되며, TTL NO_GO 판정은 그대로 유지한다.",
+      "completed_steps": 308,
+      "first_resumed_step": "rewrite events/2026-09-25-1",
+      "first_resumed_step_start": "2026-11-30T12:24:09.244Z",
+      "first_resumed_exec_ms": 62894,
+      "first_resumed_reused_container": false,
+      "second_resumed_reused_container": true,
+      "manual_interruption_cold_starts_observed": 1,
+      "manual_step_boundary_gap_s": 2411.038,
+      "measurement_limit": "進行中の中間観測。最終 cold-start/reuse/commit/peak memory numbers will be collected after finalize.",
+      "g1_decision": false,
       "teardown": false
     }
   ],
@@ -1841,7 +1860,7 @@
       "scope": "same_day",
       "criterion": "준비 구간 ≥150초 동안 Pipelines 스냅샷 변경(snap_changed=True) 상태에서 2단계 커밋 성공",
       "measured": {
-        "instance_status": "paused",
+        "instance_status": "running",
         "events": null,
         "identity_edges": null,
         "commit_step_errors": []
@@ -2370,16 +2389,16 @@
       "scope": "same_day",
       "criterion": "Workflows + Containers 실행 (작업 계획 8절 결정 7: 긴 exec 생존, 콜드 스타트, 메모리)",
       "measured": {
-        "instance_status": "paused",
-        "job_steps": 300,
+        "instance_status": "running",
+        "job_steps": 307,
         "longest_step": {
-          "name": "rewrite events/2026-07-27",
-          "wall_s": 60.6,
-          "exec_s": 60.5
+          "name": "rewrite events/2026-09-25",
+          "wall_s": 64.0,
+          "exec_s": 62.9
         },
         "cold_start_s_gdpr": null,
         "cold_start_s_ttl": 2.0,
-        "steps_reusing_container": "299/299",
+        "steps_reusing_container": "305/306",
         "steps_retried": [],
         "peak_memory_mb": null,
         "gdpr_instance_type": "standard-1 (1/2 vCPU, 4 GiB)",
@@ -2538,5 +2557,6 @@
     "traffic": null
   },
   "followup_b": null,
-  "teardown": null
+  "teardown": null,
+  "execution_status": "MEASURING_AFTER_TTL_FAIL"
 }
