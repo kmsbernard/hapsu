@@ -2,10 +2,12 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  type ColumnDef,
   type EventsRow,
   eventsRowSchema,
   type IdentityEdgesRow,
   identityEdgesRowSchema,
+  PII_CLASSES,
   TABLES,
 } from "../src/index.ts";
 
@@ -63,8 +65,125 @@ describe("generated outputs", () => {
   });
 
   it("keeps the column counts frozen in the brief", () => {
-    expect(TABLES.events.fields).toHaveLength(27);
+    expect(TABLES.events.fields).toHaveLength(30);
     expect(TABLES.identity_edges.fields).toHaveLength(9);
+  });
+});
+
+const TABLE_NAMES = ["events", "identity_edges"] as const;
+
+function allColumns(table: (typeof TABLE_NAMES)[number]): readonly ColumnDef[] {
+  return [...TABLES[table].systemColumns, ...TABLES[table].fields];
+}
+
+function exampleRow(table: (typeof TABLE_NAMES)[number]): Record<string, unknown> {
+  const fields: readonly ColumnDef[] = TABLES[table].fields;
+  return Object.fromEntries(fields.map((c) => [c.name, c.example]));
+}
+
+describe("column documentation", () => {
+  const columns = TABLE_NAMES.flatMap((t) => allColumns(t).map((c) => [`${t}.${c.name}`, c]));
+
+  it.each(columns)("%s has a description, a personal-data class and an example", (_name, c) => {
+    const col = c as ColumnDef;
+    expect(col.description.length).toBeGreaterThan(20);
+    expect(Object.keys(PII_CLASSES)).toContain(col.pii);
+    expect(col.example).not.toBeUndefined();
+    expect(col.example).not.toBeNull();
+  });
+
+  it.each(columns.filter(([, c]) => (c as ColumnDef).enum))(
+    "%s describes exactly its enum values",
+    (_name, c) => {
+      const col = c as ColumnDef;
+      expect(Object.keys(col.enumDescriptions ?? {})).toEqual(col.enum);
+      for (const text of Object.values(col.enumDescriptions ?? {})) {
+        expect(text.length).toBeGreaterThan(20);
+      }
+    },
+  );
+
+  it("only enum columns carry enumDescriptions", () => {
+    for (const [, c] of columns) {
+      const col = c as ColumnDef;
+      if (!col.enum) expect(col.enumDescriptions).toBeUndefined();
+    }
+  });
+
+  it("limits sit on the column types they apply to", () => {
+    for (const [, c] of columns) {
+      const col = c as ColumnDef;
+      if (col.maxLength !== undefined) expect(col.type).toBe("string");
+      if (col.type === "json") {
+        expect(col.maxBytes).toBeGreaterThan(0);
+        expect(col.maxDepth).toBeGreaterThan(0);
+      } else {
+        expect(col.maxBytes).toBeUndefined();
+        expect(col.maxDepth).toBeUndefined();
+        expect(col.paths).toBeUndefined();
+      }
+    }
+  });
+
+  it("the examples of each table form a row its validator accepts", () => {
+    expect(eventsRowSchema.safeParse(exampleRow("events")).error?.issues).toBeUndefined();
+    expect(
+      identityEdgesRowSchema.safeParse(exampleRow("identity_edges")).error?.issues,
+    ).toBeUndefined();
+  });
+
+  it("the events examples obey the time invariant they document", () => {
+    const row = exampleRow("events");
+    const ms = (key: string) => Date.parse(row[key] as string);
+    expect(row.time_basis).toBe("corrected");
+    expect(ms("occurred_at")).toBe(ms("received_at") - (ms("sent_at") - ms("original_at")));
+  });
+
+  it("the same column means the same thing in both tables", () => {
+    const events = new Map(allColumns("events").map((c) => [c.name, c]));
+    for (const edge of allColumns("identity_edges")) {
+      const event = events.get(edge.name);
+      if (!event) continue;
+      expect([edge.name, edge.type, edge.pii, edge.maxLength, edge.enum]).toEqual([
+        event.name,
+        event.type,
+        event.pii,
+        event.maxLength,
+        event.enum,
+      ]);
+    }
+  });
+});
+
+describe("context paths", () => {
+  const context = allColumns("events").find((c) => c.name === "context");
+  const paths = context?.paths ?? [];
+
+  it("are documented, unique and well formed", () => {
+    expect(paths.length).toBeGreaterThan(0);
+    expect(new Set(paths.map((p) => p.path)).size).toBe(paths.length);
+    for (const p of paths) {
+      expect(p.path).toMatch(/^[A-Za-z_]+(\.[A-Za-z_]+)*$/);
+      expect(p.description.length).toBeGreaterThan(5);
+      // A path no protocol can fill would be dead documentation.
+      expect(p.segment ?? p.posthog).not.toBeNull();
+      if (p.pii !== undefined) expect(Object.keys(PII_CLASSES)).toContain(p.pii);
+    }
+  });
+
+  it("the context example uses documented paths only, with the documented types", () => {
+    const leaves = (value: unknown, prefix: string): [string, unknown][] =>
+      typeof value === "object" && value !== null
+        ? Object.entries(value).flatMap(([k, v]) => leaves(v, prefix ? `${prefix}.${k}` : k))
+        : [[prefix, value]];
+    const byPath = new Map(paths.map((p) => [p.path, p]));
+    for (const [path, value] of leaves(context?.example, "")) {
+      expect(byPath.get(path)?.type, path).toBe(typeof value);
+    }
+    // Paths are leaves or documented maps: none is the parent of another.
+    for (const p of paths) {
+      expect(paths.some((q) => q.path.startsWith(`${p.path}.`))).toBe(false);
+    }
   });
 });
 
@@ -85,8 +204,18 @@ describe("eventsRowSchema", () => {
     ["JSON column holding an array", { ...event, properties: [1, 2] }],
     ["JSON column holding a string", { ...event, context: "{}" }],
     ["unknown column", { ...event, raw: "{}" }],
+    ["distinct_id over maxLength", { ...event, distinct_id: "x".repeat(201) }],
+    ["event_id over maxLength", { ...event, event_id: "x".repeat(129) }],
+    ["country_code over maxLength", { ...event, country_code: "KOR" }],
   ])("rejects %s", (_name, row) => {
     expect(eventsRowSchema.safeParse(row).success).toBe(false);
+  });
+
+  it("counts maxLength in code points, not UTF-16 units", () => {
+    // 200 astral characters are 400 UTF-16 units.
+    const id = "\u{1F600}".repeat(200);
+    expect(eventsRowSchema.safeParse({ ...event, distinct_id: id }).success).toBe(true);
+    expect(eventsRowSchema.safeParse({ ...event, distinct_id: `${id}x` }).success).toBe(false);
   });
 });
 

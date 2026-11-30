@@ -132,15 +132,15 @@
 
 | 어댑터 | 대상 SDK (라이선스) | 엔드포인트 · 인증 · 부가 호출 | 비고 및 검증 항목 |
 |---|---|---|---|
-| **Segment** | **RN**: `@segment/analytics-react-native` (MIT, 2.24.x 고정)<br>**Python**: `segment-analytics-python` (MIT) | `POST /v1/b`(RN), `POST /v1/batch`(Python, `host` 지정, `gzip=True`). `writeKey`는 **Basic Auth와 본문 모두 허용**. `GET /v1/projects/:writeKey/settings`에 최소 설정 응답 | RN `proxy`(`/b`)와 `cdnProxy`(`/projects/:writeKey/settings`)의 경로 접미사는 `useSegmentEndpoints: true`에 의존하며 기본은 `https://`만 허용(로컬 HTTP는 `allowInsecureProxy: true` 필요; README 고정 + `defaultSettings` 권장). 설정 응답의 `integrations["Segment.io"]` 필수 검증(`httpConfig` 생략 시 SDK 기본 재시도·4xx 폐기 정책 적용). `identify` 이후 RN 반복 `context.traits`는 **기본 폐기**. Python 성공 판정 `200`, 숫자 `user_id` 문자열 변환. Expo Go 미지원 |
-| **PostHog** | **RN**: `posthog-react-native` **4.x 최신 고정**<br>**Python**: `posthog` **7.x (V0 모드, 예: 7.91.4)** 고정 *(8.x는 Capture v1만 전송하므로 RN 5.0과 함께 후속 지원)* | **`POST /batch/` (주)** 및 `/capture/`, 본문 `api_key`, `gzip` 압축·쿼리 파라미터 지원. 부가 호출(`/flags`, `/decide`, 원격 설정, 설문)에 고정 응답. 세션 리플레이(`$snapshot`) 수신 즉시 폐기 | **Capture v1(RN 5.0 / Python 8.x)은 후속 추가.** legacy batch의 `distinct_id`는 최상위 우선, 없으면 `properties.distinct_id`(둘 다 있고 다르면 격리). `$identify`(`$anon_distinct_id → distinct_id`)에서만 `identity_edges` 전송. allowlist 기기·OS·앱 `$` 키는 `properties`에서 빼내 `context`의 Segment 경로로 정규화(복제 금지). 레거시 `offset` 및 `$ignore_sent_at` 처리. Expo Go 포함 RN 연동 간편(`host` 1개) |
+| **Segment** | **RN**: `@segment/analytics-react-native` (MIT, 2.24.x 고정)<br>**Python**: `segment-analytics-python` (MIT) | `POST /v1/b`(RN), `POST /v1/batch`(Python, `host` 지정, `gzip=True`), 웹(analytics.js)은 `POST /v1/{t,i,p,s,g,a}`. `writeKey`는 **Basic Auth와 본문 모두 허용**. `GET /v1/projects/:writeKey/settings`에 최소 설정 응답 | RN `proxy`(`/b`)와 `cdnProxy`(`/projects/:writeKey/settings`)의 경로 접미사는 `useSegmentEndpoints: true`에 의존하며 기본은 `https://`만 허용(로컬 HTTP는 `allowInsecureProxy: true` 필요; README 고정 + `defaultSettings` 권장). 설정 응답의 `integrations["Segment.io"]` 필수 검증(`httpConfig` 생략 시 SDK 기본 재시도·4xx 폐기 정책 적용). `identify` 이후 RN 반복 `context.traits`는 **기본 폐기**. Python 성공 판정 `200`, 숫자 `user_id` 문자열 변환. Expo Go 미지원 |
+| **PostHog** | **RN**: `posthog-react-native` **4.x 최신 고정**<br>**Python**: `posthog` **7.x (V0 모드, 예: 7.91.4)** 고정 *(8.x는 Capture v1만 전송하므로 RN 5.0과 함께 후속 지원)* | **`POST /batch/` (주)** 및 `/capture/`, 웹(posthog-js)은 `/e/`, 본문 `api_key`, `gzip` 압축·쿼리 파라미터 지원. 부가 호출(`/flags`, `/decide`, 원격 설정, 설문)에 고정 응답. 세션 리플레이(`$snapshot`) 수신 즉시 폐기 | **Capture v1(RN 5.0 / Python 8.x)은 후속 추가.** legacy batch의 `distinct_id`는 최상위 우선, 없으면 `properties.distinct_id`(둘 다 있고 다르면 격리). `$identify`(`$anon_distinct_id → distinct_id`)에서만 `identity_edges` 전송. allowlist 기기·OS·앱 `$` 키는 `properties`에서 빼내 `context`의 Segment 경로로 정규화(복제 금지). 레거시 `offset` 및 `$ignore_sent_at` 처리. Expo Go 포함 RN 연동 간편(`host` 1개) |
 
 **공통 어댑터 규칙** [제안]
 1. **책임 및 세부 매핑**:
    - 경로·응답 정합, 인증 추출(Basic Auth·본문 `writeKey`/`api_key` — 본문 키는 로그에서 제거).
    - **gzip 해제 & 압축 폭탄 방어**: `Content-Encoding: gzip` 요청을 Worker가 스트리밍 해제하며, 크기 상한(5MB)은 **압축 해제 후 바이트** 기준으로 적용해 초과 시 즉시 중단합니다.
    - **필드·문자열 위생**: Segment `screen`/`page` 이름은 `name` → `view_name`, 숫자형 ID는 손실 없는 문자열 변환(JS 안전 정수 초과·객체/배열·공백만 있는 ID는 격리, 대소문자·앞자리 0 유지), 빈 문자열은 `NULL`, 잘못된 UTF-8·짝 없는 서로게이트·NUL 문자는 치환, 열거형(`platform`/`os_name`/`event_kind`/`source_protocol`)은 소문자 정규화, `properties`/`context`/`traits`는 JSON 객체만 허용(배열·스칼라는 `{"value": ...}` 래핑). Segment `_metadata`·이벤트별 `integrations`·반복 `context.traits`(기본)와 PostHog `$snapshot`은 폐기합니다.
-   - **클라이언트 한정 `request.cf` Geo 보강**: `request.cf` 기반 무료 Geo(`country_code` ISO alpha-2 대문자, `T1`/`XX`는 NULL; 도시·리전은 `context.geo.*`)는 **클라이언트 SDK 요청(Segment `context.library` / PostHog `$lib`로 판별)에만 적용**합니다. Python 백엔드 서버 요청에 적용하면 모든 서버 이벤트의 `country_code`가 데이터센터 국가로 오염됩니다.
+   - **클라이언트 한정 `request.cf` Geo 보강**: `request.cf` 기반 무료 Geo(`country_code` ISO alpha-2 대문자, `T1`/`XX`는 NULL; 도시·리전은 `context.hapsu.geo.*`)는 **클라이언트 SDK 요청(Segment `context.library` / PostHog `$lib`로 판별)에만 적용**합니다. Python 백엔드 서버 요청에 적용하면 모든 서버 이벤트의 `country_code`가 데이터센터 국가로 오염됩니다.
 2. **오류 응답 정책 (계약 테스트 1순위 고정)**:
    - 인증 키 오류: `401` *(주의: 폐기된 쓰기 키에 `401` 반환 시 RN SDK가 무한 재시도할 수 있으므로 `401`/`400`/`413`/`429`/`503` 각각에 대한 Segment·PostHog RN/Python 실제 재시도 동작을 계약 테스트로 녹화해 정책을 고정합니다.)*
    - 남용·장애(키별 바이트 할당량·Workers Rate Limiting 초과, 할당량 DO·Pipelines 일시 장애): `429` 또는 `503`
@@ -175,9 +175,9 @@
 | 없음 / 파싱 실패 / 범위 밖 | 무관 | `received_at` *(파싱 실패·연도 범위 밖은 `original_at = NULL` 저장, 격리하지 않음)* | `received` / `invalid` |
 
 - 타임존 오프셋 없는 ISO 문자열은 UTC로 해석합니다. PostHog 레거시 `offset`(ms)이 있고 `timestamp`가 없으면 `original_at = sent_at - offset`으로 계산합니다.
-- **결정적 해시 `event_id` (`h1:`) 입력**: `project_id`, `source_protocol`, `distinct_id`, `event_kind`, 원본 이벤트 이름, `original_at` 원문 문자열, 키 정렬 정규 JSON(`properties` + `traits`). (`received_at`, `sent_at`, `occurred_at`, `context`, Geo 제외. `original_at` 없으면 무조건 무작위 `r1:` 발급.)
+- **결정적 해시 `event_id` (`h1:`) 입력**: `project_id`, `source_protocol`, `distinct_id`, `event_kind`, 원본 이벤트 이름, `original_at` 원문 문자열, 키 정렬 정규 JSON(`properties` + `traits`). (`received_at`, `sent_at`, `occurred_at`, `context`, Geo 제외. 단, PostHog에서 `context`로 옮기는 페이지·캠페인·그룹 키는 이벤트 내용이므로 해시 입력에 그대로 남깁니다 — 같은 시각의 두 페이지뷰가 URL만 달라도 서로 다른 이벤트입니다. 이벤트를 구분하는 값은 `properties`와 분리된 해시 입력 `about`에 담아, 어떤 속성 이름도 이와 충돌하지 않게 합니다. Segment도 같은 원칙으로 `groupId`·`previousId`·페이지 URL/경로, `page`·`screen` 호출 자체의 `category`, 그리고 `userId`와 함께 온 `anonymousId`를 `about`에 포함합니다(이름 없는 두 `page` 호출이 `context.page`의 URL만 다르거나 두 `group` 호출이 `groupId`만 달라도 서로 다른 이벤트). 개인정보 설정은 해시 계산 뒤에 적용되어 `event_id`를 바꾸지 않습니다. `original_at` 없으면 무조건 무작위 `r1:` 발급.)
 
-**최종 추천 스키마 — `events` 테이블 (사용자 스트림 27개 컬럼 + Pipelines 자동 컬럼 `__ingest_ts` = 물리 28컬럼, Pipelines #1 / Apache Iceberg v2)** [CF 변경]
+**최종 추천 스키마 — `events` 테이블 (사용자 스트림 30개 컬럼 + Pipelines 자동 컬럼 `__ingest_ts` = 물리 31컬럼, Pipelines #1 / Apache Iceberg v2)** [CF 변경]
 
 *(`raw` 컬럼 제거 — PII 중복·파이프라인 과금 2배 방지. 어댑터 디버깅용 원본은 필요 시 별도 7일 보존 `events_raw` 테이블로 분리. Day 0 1·2·9번 실측 완료: Pipelines가 1번 시스템 컬럼 `__ingest_ts`(`timestamp`, 파티션 `day(__ingest_ts)`)를 자동 주입하며, 시각 4컬럼은 Iceberg `timestamp`(UTC 마이크로초), `json` 3컬럼은 이중 인코딩 없는 Iceberg `string`, 전체 컬럼명 unquoted 사용 가능.)*
 
@@ -193,25 +193,32 @@
 | `time_basis` | `string` | `NOT NULL` | `corrected` / `client` / `received` / `reset_future` / `reset_past` / `invalid` |
 | `event_kind` | `string` | `NOT NULL` | `track` / `screen` / `page` / `identify` / `group` / `alias` (소문자) |
 | `event_name` | `string` | `NOT NULL` | `track`은 원본 이름, 비-track은 고정 상수(`$screen`, `$pageview`, `$identify`, `$groupidentify`, `$create_alias`) — NULL 3값 논리 함정 차단 |
-| `view_name` | `string` | `NULL` | 명시적 화면·페이지 이름 (Segment `screen`/`page`의 `name`, PostHog `$screen`의 `$screen_name`; 일반 `track`의 현재 화면은 `context.current_view_name`과 구분) |
+| `view_name` | `string` | `NULL` | 명시적 화면·페이지 이름 (Segment `screen`/`page`의 `name`, PostHog `$screen`의 `$screen_name`; 일반 `track`의 현재 화면은 `context.hapsu.current_view_name`과 구분. PostHog `$pageview`는 이름이 없어 NULL — 웹 페이지는 `page_host`·`page_path` 사용) |
+| `page_host` | `string` | `NULL` | 이벤트가 발생한 페이지의 호스트 (소문자, 포트·끝점 제외, IPv6는 대괄호 표기). 페이지 정보가 있는 모든 이벤트에 **플랫폼과 무관하게** 채움(브라우저 이벤트, 페이지를 명시한 서버 `page` 호출). 페이지 정보가 없으면 NULL |
+| `page_path` | `string` | `NULL` | 웹 페이지 경로 (`/`로 시작, 쿼리스트링·프래그먼트 제외). 전체 URL은 `context.page.url` |
+| `referrer_host` | `string` | `NULL` | SDK가 보고한 리퍼러의 호스트 (소문자, 포트 제외). 리퍼러 없음은 NULL. **프로토콜별 의미가 다름**: Segment는 브라우저의 직전 문서(방문 두 번째 페이지부터는 자기 사이트), PostHog는 방문을 시작시킨 리퍼러를 그 방문의 모든 이벤트에 반복. 유입 경로는 `referrer_host <> page_host`인 행에서 이벤트가 아닌 방문자 수로 집계 |
 | `distinct_id` | `string` | `NOT NULL` | 행위자 주 식별자 (유저 필터·집계·조인에 쓰는 유일한 컬럼) |
 | `distinct_id_kind` | `string` | `NOT NULL` | `user` / `anonymous` / `unknown` (PostHog 일반 행은 `$is_identified` 미확인 시 `unknown`) |
 | `user_id` | `string` | `NULL` | 페이로드가 명시한 계정 ID (단독 필터 금지; PostHog `$identify`에서 `distinct_id`, 일반 행은 `$is_identified=true`일 때만 채움) |
 | `anonymous_id` | `string` | `NULL` | 페이로드가 명시한 익명 ID (단독 필터 금지; PostHog `$identify`에서 `$anon_distinct_id`, 일반 행은 `$is_identified=false`일 때만 채움) |
-| `session_id` | `string` | `NULL` | 세션 ID (PostHog `$session_id`; Segment는 명시 등록 경로만, 기본 NULL) |
-| `platform` | `string` | `NOT NULL` | `ios` / `android` / `web` / `server` / `unknown` (소문자; 서버 트래픽을 NULL로 뭉개지 않음) |
+| `session_id` | `string` | `NULL` | 세션 ID (PostHog `$session_id`; Segment는 등록 경로 `context.sessionId`만, 기본 NULL) |
+| `platform` | `string` | `NOT NULL` | `ios` / `android` / `web` / `server` / `unknown` (소문자; 서버 트래픽을 NULL로 뭉개지 않음). 브라우저 라이브러리는 단말 OS와 무관하게 `web`이며 OS는 `os_name`에 남김 |
 | `os_name` | `string` | `NULL` | 단말 소문자 OS 이름 (`ios`, `android` 등; Python 서버 호스트 OS 제외) |
 | `os_version` | `string` | `NULL` | 단말 OS 버전 (서버 NULL) |
 | `app_version` | `string` | `NULL` | 단말 앱 버전 (서버 NULL) |
 | `country_code` | `string` | `NULL` | ISO 3166-1 alpha-2 대문자 (클라이언트 요청 `request.cf.country`만; `T1`/`XX`는 NULL) |
 | `properties` | `json` (`string` 확정) | `NOT NULL` | 이벤트 업무 속성. 없으면 `{}`. PostHog context allowlist `$` 키와 `$set`은 제거해 이동(복제 금지 → 스캔 비용 절감). `$set_once`/`$unset`은 의미가 달라 원본 유지. *(Day 0 확인: 숫자 키에 `json_get_str`은 `NULL` 반환 → 타입별 `json_get_int`/`float`/`bool` 사용 필수)* |
-| `traits` | `json` (`string` 확정) | `NULL` | 유저·그룹 속성 변경(덮어쓰기 의미: Segment `identify`/`group`의 `traits`, PostHog `$set`). Segment RN 반복 `context.traits`는 **기본 폐기** |
-| `context` | `json` (`string` 확정) | `NOT NULL` | **Segment 경로 단일 방언**으로 정규화한 기기·앱·OS·로케일·라이브러리·geo + `groupId`/`previousId`/`category` + 확장 예약 `context.hapsu.*`. 없으면 `{}`. 중첩 경로 `json_get_str(context, 'os', 'name')` 정상 동작 확인 |
+| `traits` | `json` (`string` 확정) | `NULL` | 유저·그룹 속성 변경(덮어쓰기 의미). `group` 이벤트에서는 그룹 속성(Segment `group`의 `traits`, PostHog `$group_set`), 그 밖에는 유저 속성(Segment `identify`의 `traits`, PostHog `$set`). 한 행에 유저·그룹 속성을 섞지 않으므로 PostHog `group` 이벤트의 `$set`은 `properties`에 남김. Segment RN 반복 `context.traits`는 **기본 폐기** |
+| `context` | `json` (`string` 확정) | `NOT NULL` | **Segment 경로 단일 방언**으로 정규화한 기기·앱·OS·로케일·라이브러리·페이지(`page.*`)·캠페인(`campaign.*`) + `groupId`/`previousId`/`category`. Hapsu가 정의하거나 직접 추가하는 값은 **`context.hapsu.*`**에만 둠(`geo`, `current_view_name`, `device_class`, `groups`, `group_type`; 클라이언트가 보낸 `context.hapsu`는 폐기). `context.ip`는 배포가 IP 수집을 켠 경우에만 저장(기본 미저장, 6.7). 없으면 `{}`. 보장 경로 목록의 단일 원천은 `packages/schema/tables/events.json`의 `paths`. 중첩 경로 `json_get_str(context, 'os', 'name')` 정상 동작 확인 |
 | `source_protocol` | `string` | `NOT NULL` | `segment` / `posthog` |
 | `sdk_name`, `sdk_version` | `string` | `NULL` 각 | 보낸 라이브러리 (직접 HTTP 호출은 NULL) |
-| `normalization_version` | `int32` (`int` 확정) | `NOT NULL` | 어댑터 정규화 매핑 규약 버전 (동일 물리 스키마에서 매핑 변경 시점 추적) |
+| `normalization_version` | `int32` (`int` 확정) | `NOT NULL` | 어댑터 정규화 매핑 규약 버전 (동일 물리 스키마에서 매핑 변경 시점 추적). **현재 2**: 30컬럼·웹 매핑·`context.hapsu.*`·해시 입력 변경을 반영. 버전 1 인스턴스(27컬럼)는 제자리 업그레이드 불가, 새 인스턴스로 전환 |
 
-> **고정 승격 컬럼 최종 동결**: `session_id`, `view_name`, `platform`, `os_name`, `os_version`, `app_version`, `country_code`의 실제 채움률과 스캔 절감 효과는 PoC 5(4개 SDK 실트래픽)에서 확인한 뒤 운영 스트림을 동결합니다.
+> **고정 승격 컬럼 최종 동결**: `session_id`, `view_name`, `platform`, `os_name`, `os_version`, `app_version`, `country_code`의 실제 채움률과 스캔 절감 효과는 PoC 5(4개 SDK 실트래픽)에서 확인한 뒤 운영 스트림을 동결합니다. 웹 승격 컬럼 `page_host`, `page_path`, `referrer_host`는 **웹 SDK(posthog-js, analytics.js) 실제 브라우저 녹화로 값 규칙을 확인한 뒤** 함께 동결합니다(아래 실녹화로 값 규칙 확인 완료; 실기기 브라우저와 배포 인스턴스 종단 검증은 남음).
+>
+> **2026-11-30 스키마 결정 (웹 범위 편입, G2 전)**: ① 웹 컬럼 3종 추가(전체 URL·리퍼러·UTM은 `context.page.*`·`context.campaign.*`에 기본 저장), ② 브라우저 라이브러리는 OS와 무관하게 `platform='web'`, ③ Segment 세션은 `context.sessionId` 한 경로만 읽고 그 밖에는 조회 시점 30분 간격 세션화, ④ 그룹은 컬럼 승격 없이 타입을 보존해 `context`/`traits`로 통일, ⑤ Hapsu 고유 값은 `context.hapsu.*`, IP는 양 프로토콜에서 폐기(6.7), ⑥ SDK 자동 이벤트용 `event_kind`는 만들지 않으며 `$` 접두사는 힌트일 뿐 계약이 아님(활성 사용자는 프로젝트가 정한 이벤트 목록으로 계산).
+>
+> **웹 SDK 실녹화 반영 (posthog-js 1.455.4, `@segment/analytics-next` 1.84.4; `poc/5/web-recorder`, 픽스처 `apps/ingest/test/fixtures/recorded-web`)**: ① 두 SDK의 기본 전송 경로를 수용 — PostHog `POST /e/`(gzip 본문을 `Content-Encoding`·`compression` 없이 `text/plain`으로 보내므로 본문 첫 2바이트로 gzip 판별), Segment `POST /v1/{t,i,p,s,g,a}`. ② 모든 경로가 CORS에 응답(OPTIONS 사전 요청 204, 요청 Origin 반향 + credentials 허용; Worker는 쿠키를 쓰지 않음). ③ PostHog `$pageview`의 `title` → `context.page.title`, Segment 직접 방문의 빈 `referrer`는 저장하지 않음. ④ `referrer_host`는 SDK 보고값 그대로이며 프로토콜별 의미 차이를 계약으로 명시(PostHog 페이로드에는 직전 문서 정보가 없어 정규화 불가). 기기 프로필 에뮬레이션 녹화이며 실기기 Mobile Safari·Android Chrome은 미검증.
 
 **Segment ↔ PostHog 핵심 매핑표 (행 단위 계약)**
 
@@ -219,16 +226,17 @@
 |---|---|---|
 | `event_id` | `messageId` | `uuid` |
 | `event_kind` / `event_name` | `track` → `track` / 원본 `event`<br>`screen` → `screen` / `$screen`<br>`page` → `page` / `$pageview`<br>`identify` → `identify` / `$identify`<br>`group` → `group` / `$groupidentify`<br>`alias` → `alias` / `$create_alias` | 일반 이벤트 → `track` / 원본 `event` *(기타 `$` 제어 이벤트도 `track`/원본 유지)*<br>`$screen` → `screen` / `$screen`<br>`$pageview` → `page` / `$pageview`<br>`$identify` → `identify` / `$identify`<br>`$groupidentify` → `group` / `$groupidentify`<br>`$create_alias` → `alias` / `$create_alias` |
-| `view_name` | `screen`·`page`의 `name` *(무명 page는 NULL)* | `$screen`의 `properties.$screen_name` *(일반 `track`에 붙으면 `context.current_view_name`)* |
+| `view_name` | `screen`·`page`의 `name` *(무명 page는 NULL)* | `$screen`의 `properties.$screen_name` *(일반 `track`에 붙으면 `context.hapsu.current_view_name`; `$pageview`는 NULL)* |
+| `page_host` / `page_path` / `referrer_host` | `context.page.url`·`path`·`referrer` *(`page` 호출은 자신의 `properties.url`·`path`·`referrer` 우선)* | `$current_url`(없으면 `$host`) / `$pathname`(없으면 URL 경로) / `$referring_domain`(없으면 `$referrer`; `$direct`는 NULL) |
 | `distinct_id` / `distinct_id_kind` | `userId` 있으면 `user`, 없으면 `anonymousId`(`anonymous`) | 최상위 `distinct_id`(없으면 `properties.distinct_id`, 충돌 시 격리). `$identify`는 `user`, 일반 행은 `$is_identified` 확인 시 `user`/`anonymous`, 미확인 시 `unknown` |
 | `user_id` / `anonymous_id` | `userId` / `anonymousId` | `$identify`: `distinct_id` / `$anon_distinct_id`. 일반 행: `$is_identified` 확인 시만 채움, 없으면 둘 다 `NULL` |
 | `original_at` / `sent_at` | `originalTimestamp` 우선 없으면 `timestamp` / `sentAt`(이벤트→배치) | `timestamp`(없으면 `sent_at - offset`) / `sent_at`(배치 최상위) |
-| `session_id` | 명시 등록 경로만 (기본 NULL) | `properties.$session_id` |
-| `platform` / `os_name` / `os_version` / `app_version` | `context.library.name` + `context.os.*` + `context.app.version` (서버는 `platform='server'`, 단말 컬럼 NULL) | `$lib` + `$os` + `$os_version` + `$app_version` (Python 서버는 `platform='server'`, 단말 컬럼 NULL) |
+| `session_id` | 등록 경로 `context.sessionId`만 (기본 NULL) | `properties.$session_id` |
+| `platform` / `os_name` / `os_version` / `app_version` | `context.library.name` + `context.os.*` + `context.app.version` (서버는 `platform='server'`, 단말 컬럼 NULL) | `$lib` + `$os` + `$os_version` + `$app_version` (Python 서버는 `platform='server'`, 단말 컬럼 NULL; `$lib='web'`은 OS와 무관하게 `web`) |
 | `country_code` | 클라이언트 요청 `request.cf.country`만 (`T1`/`XX` → NULL) | 동일 |
-| `properties` / `traits` | `properties` / `identify`·`group`의 `traits` | `properties`(context allowlist 키·`$set` 제외) / `$set` |
-| `context` | `context`(반복 `traits` 제거) + `groupId`·`previousId`·`category` + `geo` | allowlist `$` 키(`$os*`·`$app_*`·`$device_*`·`$locale`·`$timezone`·`$screen_*`·`$lib*`) → Segment 경로 변환 + `geo` |
-| 폐기 대상 | `_metadata`, 이벤트별 `integrations`, 반복 `context.traits`(기본), 본문 `writeKey` | `$snapshot`, 본문 `api_key` |
+| `properties` / `traits` | `properties` / `identify`·`group`의 `traits` | `properties`(context 이동 키·`$set`·`$ip` 제외) / `$set` *(`$groupidentify`는 `$group_set`)* |
+| `context` | `context`(반복 `traits`·`ip`·클라이언트 `hapsu` 제거) + `groupId`·`previousId`·`category` + `hapsu.geo` | allowlist `$` 키(`$os*`·`$app_*`·`$device_*`·`$locale`·`$timezone`·`$screen_*`·`$lib*`) → Segment 경로 변환; `$current_url`·`$pathname`·`$referrer` → `page.*`; `utm_*` → `campaign.*`; `$device_type` → `hapsu.device_class`; `$groups` → `hapsu.groups`; `$groupidentify`의 `$group_key`·`$group_type` → `groupId`·`hapsu.group_type`; + `hapsu.geo` |
+| 폐기 대상 | `_metadata`, 이벤트별 `integrations`, 반복 `context.traits`(기본), `context.ip`, 클라이언트가 보낸 `context.hapsu`, 본문 `writeKey` | `$snapshot`, `properties.$ip`, 본문 `api_key` |
 
 **최종 추천 스키마 — `identity_edges` 테이블 (9개 컬럼, Pipelines #2 / Apache Iceberg)** [CF 변경]
 
@@ -301,7 +309,7 @@
 
 | 도구 | 방식 (캐시) | 역할 |
 |---|---|---|
-| `get_schema` | Workers 정적 | `events`(사용자 27컬럼 + 시스템 `__ingest_ts`)·`identity_edges`(9컬럼) 스키마, `__ingest_ts` 파티션 프루닝 불변식, `distinct_id` 단일 키 규칙, 매출 합계/식별자 병합 검증된 표준 SQL 패턴(`ROW_NUMBER`/`QUALIFY`, `MIN_BY` 미지원), `context` 단일 Segment 경로, 타입별 Basin SQL JSON 문법 |
+| `get_schema` | Workers 정적 | `events`(사용자 30컬럼 + 시스템 `__ingest_ts`)·`identity_edges`(9컬럼) 스키마, `__ingest_ts` 파티션 프루닝 불변식, `distinct_id` 단일 키 규칙, 매출 합계/식별자 병합 검증된 표준 SQL 패턴(`ROW_NUMBER`/`QUALIFY`, `MIN_BY` 미지원), `context` 단일 Segment 경로, 타입별 Basin SQL JSON 문법 |
 | `get_status` | Basin SQL (5분 캐시) | 데이터 신선도(최근 `__ingest_ts` / `received_at`), 보존 범위(365일 TTL 기준), 총 이벤트 근사 건수 |
 | `list_events` | Basin SQL (10분 캐시) | 최근 N일(기본 30일) `event_kind`·`event_name`별 근사 건수, 최초/최근 시각 (회당 ~10MB 스캔, 1센트 미만) |
 | `list_property_keys` | Basin SQL 샘플 (15분 캐시) | 지정 이벤트 최근 N행 샘플을 Worker에서 파싱해 키 경로, 관측 타입 + **권장 타입별 JSON 추출 함수(`json_get_str`/`int`/`float`/`bool`)**, 근사 채움률, 샘플 값 반환 (PII 보호 적용) |
@@ -333,7 +341,7 @@
 | 목표 규모 & 스케일 경로 | v0(Lean Basin)로 **월 수백만~수천만 이벤트** 편안 커버. 억 단위에서 실측 임계값 초과 시 수집 경로 변경 없이 v1+ 스케일 모듈(curated + 일간 정렬/중복 정리) 추가 가능. [확정/CF 변경] |
 | 수집 지연·중복 | **약 2분(110~135초) 수집 지연**(roll 60초 + 커밋 전파, Day 0 실측), **`at-least-once`**, TTL **365일**(주간 초경량 드롭), GDPR 주간 배치 삭제(스냅샷 `1d` 확정 시 **~3일 내 물리 삭제**; 수집 중단은 앱 책임). [확정/CF 변경] |
 | 네트워크·키·남용 방어 | **수집(`hapsu-ingest`, 공개)과 MCP(`hapsu-mcp`, 비공개) Worker·호스트·토큰 완전 분리.** `hapsu-ingest`는 R2 Admin 토큰 미보유 + 키별 바이트 할당량 DO(엄격한 일일·시간당 예산) + Rate Limiting(폭주 완화) + 압축 해제 후 크기 상한 강제. `hapsu-mcp`는 Cloudflare Access / OAuth + `EXPLAIN` 사전 차단 + `result.metrics` 실측 로깅. `hapsu-cleanup`의 R2 Admin 토큰은 전용 **Cloudflare Workers Secrets**에 격리 보관. [CF 변경] |
-| 보안·개인정보·멀티 프로젝트 | 페이로드 검증, 스트림 스키마 사전 검증, MCP 기본 읽기 전용, **IP 저장 정책(기본 미저장, 클라이언트 한정 `request.cf` 국가/도시만 선택 저장) 및 RN `context.traits` PII 제거 정책** 문서화. 멀티 프로젝트는 편의상 구분(보안 경계 아님). [확정] |
+| 보안·개인정보·멀티 프로젝트 | 페이로드 검증, 스트림 스키마 사전 검증, MCP 기본 읽기 전용, **IP 저장 정책(기본 미저장, 클라이언트 한정 `request.cf` 국가/도시만 선택 저장) 및 RN `context.traits` PII 제거 정책** 문서화. 개인정보 수집은 `hapsu-ingest`의 변수 세 개로 배포 단위에서 조정: `PRIVACY_COLLECT_IP`(기본 `false`; 켜면 `context.ip`에 저장 — 페이로드가 명시한 주소, 없으면 클라이언트 SDK 요청에 한해 요청 주소. 서버 SDK의 요청 주소는 데이터센터 주소라 쓰지 않음), `PRIVACY_COLLECT_USER_AGENT`(기본 `true`; 끄면 `context.userAgent`·`userAgentData`·PostHog `$raw_user_agent` 폐기), `PRIVACY_STRIP_URL_QUERY`(기본 `false`; 켜면 페이지·리퍼러·최초 유입 URL의 쿼리스트링과 프래그먼트 제거, 호스트·경로·UTM은 유지). 값이 `true`/`false`가 아니면(빈 문자열 포함) 추측하지 않고 `503`. 적용 범위는 지원 SDK가 쓰는 필드와 그 위치로 한정해 명시: 페이지·리퍼러 URL(`context.page`, Segment `page` 호출의 자체 속성, PostHog의 현재·세션 진입·최초 유입 URL 키가 놓이는 `properties`·`$set`·`$set_once`·`traits`, `$web_vitals` 지표의 페이지 URL, `$$heatmap` 데이터의 URL 키). 링크 목적지·리소스 URL과 앱이 직접 넣은 속성은 범위 밖이며 검사하지 않음. 설정은 `event_id`에 영향을 주지 않음. 멀티 프로젝트는 편의상 구분(보안 경계 아님). [확정] |
 | 관측성 | `/healthz`, Workers 로그(사전 검증 격리 카운터 1차 지표), `get_status` 신선도·보존 범위 확인, Pipelines GraphQL 드롭 지표 *(Day 0 4번에서 데이터셋명/Analytics Read 권한 별도 확인 필요)*. |
 | 데이터 이식성 | 표준 **Apache Iceberg + R2 (egress 무료)** 덕분에 언제든 DuckDB·ClickHouse·Spark 등으로 데이터 락인 없이 이관/직접 조회 가능. [확정/CF 변경] |
 
@@ -439,12 +447,12 @@
 1. ~~**Day 0 스모크 (9항목)**~~ **완료 (`GO_POC1`, 2026-11-28)**: `day(__ingest_ts)` 파티션·매니페스트 프루닝, `timestamp`/`string` 물리 타입, `result.metrics` 실측 바이트, 스키마 위반 조용한 드롭(~2분 가시성), `ROW_NUMBER`/`QUALIFY`/`NOT IN` 지원(`MIN_BY` 미지원), 스냅샷 최소 `1d`, 테이블 컴팩션 토글, CoW 폴백, unquoted 예약어 전부 확인 완료.
 2. **PoC 1~3 실행 (다음 게이트)**: Basin SQL 단독 성능·비용·중복 1% 매출/퍼널 정확성(PoC 1), Pipelines 2세트 24시간 소크(PoC 2), 주간 TTL/GDPR **준비 구간 >150초(`snap_changed=True`) 동시 커밋** + 365일 활동 유저(PostHog 포함)·공용 기기의 당일 검증과 G1을 막지 않는 후속 확인(`1d` 스냅샷 만료 확인 시점의 R2 객체 소멸·재조회, S+3 이후 Pipelines가 쓴 파티션의 재작성)(PoC 3)을 검증합니다.
 3. **PoC 4~5 실행**: 5분 프로비저닝·원격 MCP OAuth/Access·`__ingest_ts` 정적/EXPLAIN 가드레일·커스텀 도메인 캐시(PoC 4), 실기기/에뮬레이터 녹화 RN + Python SDK 오류 코드별 재시도·승격 컬럼 채움률·비용 실측·DO 바이트 할당량 및 Rate Limiting 남용 방어(PoC 5)를 검증합니다.
-4. **고정 승격 컬럼 & 운영 스트림 동결**: PoC 5 실트래픽 채움률 확인 후 `events`(사용자 27컬럼 + 시스템 `__ingest_ts`)·`identity_edges`(9컬럼) 운영 스트림 스키마를 동결합니다.
+4. **고정 승격 컬럼 & 운영 스트림 동결**: PoC 5 실트래픽 채움률 확인 후 `events`(사용자 30컬럼 + 시스템 `__ingest_ts`)·`identity_edges`(9컬럼) 운영 스트림 스키마를 동결합니다.
 5. **계약 테스트용 SDK 버전 고정**: Segment(`@segment/analytics-react-native` 2.24.x, `segment-analytics-python`) 및 PostHog(`posthog-react-native` 4.x, **`posthog` Python 7.x V0 모드**) 타겟 버전 고정, RN 실기기/에뮬레이터 녹화 및 오류 코드별 재시도 동작 확인.
 6. **OAuth MCP v0 포함 여부**: Claude Code/Cursor(Bearer) 외에 웹 커넥터 계열(OAuth 필수)을 v0부터 기본 포함할지 결정.
 7. **Pipelines GraphQL 드롭 지표 확인**: `Analytics Read` 권한 토큰으로 Pipelines 드롭 지표 GraphQL 데이터셋명 확인(미지원 시 Worker 사전 검증 격리 카운터로 대체).
 
-*(확정된 제품·아키텍처 결정: 이름 `Hapsu` + MIT 라이선스, 외부 셀프호스터 오픈소스, **100% Cloudflare 완결 Lean Basin + 주간 TTL/GDPR 정리 잡(Workflows+Containers, CoW 2단계 커밋)**, **원격 MCP 필수**, **v0 어댑터 2종: Segment + PostHog (RN + Python 7.x 서버 SDK 공용)**, RN 모바일 + Python 백엔드 서버 출처, `events`(27컬럼+`__ingest_ts`, `day(__ingest_ts)` 파티션)·`identity_edges`(9컬럼) 표준 스키마, `at-least-once` 중복 모델, 기본 TTL 365일(`events`+`identity_edges`) + 스냅샷 `1d` + 주간 GDPR 배치 삭제(~3일 내 물리 삭제), 멀티 프로젝트 편의상 구분, 과거 데이터 백필·유저별 최신 속성 뷰·그룹 분석 v0 제외.)*
+*(확정된 제품·아키텍처 결정: 이름 `Hapsu` + MIT 라이선스, 외부 셀프호스터 오픈소스, **100% Cloudflare 완결 Lean Basin + 주간 TTL/GDPR 정리 잡(Workflows+Containers, CoW 2단계 커밋)**, **원격 MCP 필수**, **v0 어댑터 2종: Segment + PostHog (RN · 웹 · Python 7.x 서버 SDK 공용)**, RN 모바일 · 웹(posthog-js, analytics.js) · Python 백엔드 서버 출처, `events`(30컬럼+`__ingest_ts`, `day(__ingest_ts)` 파티션)·`identity_edges`(9컬럼) 표준 스키마, `at-least-once` 중복 모델, 기본 TTL 365일(`events`+`identity_edges`) + 스냅샷 `1d` + 주간 GDPR 배치 삭제(~3일 내 물리 삭제), 멀티 프로젝트 편의상 구분, 과거 데이터 백필·유저별 최신 속성 뷰·그룹 분석 v0 제외.)*
 
 ---
 

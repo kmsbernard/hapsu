@@ -99,7 +99,8 @@ describe("segment-analytics-python 2.4.0 (recorded)", () => {
         user_id: "user-42",
         anonymous_id: "anon-7",
         properties: { items: [{ sku: "s-1" }], order_id: "o-1", revenue: 19.99 },
-        context: { ip: "203.0.113.7", ...library },
+        // The recording sends context.ip (203.0.113.7); IP addresses are never stored.
+        context: library,
       },
       {
         ...python,
@@ -120,11 +121,13 @@ describe("segment-analytics-python 2.4.0 (recorded)", () => {
         event_kind: "page",
         event_name: "$pageview",
         view_name: "Pricing",
+        page_path: "/pricing",
         distinct_id: "user-42",
         distinct_id_kind: "user",
         user_id: "user-42",
         properties: { path: "/pricing" },
-        context: { ...library, category: "Docs" },
+        // A page call's own path is the page: context.page says the same as page_path.
+        context: { ...library, category: "Docs", page: { path: "/pricing" } },
       },
       {
         ...python,
@@ -132,11 +135,12 @@ describe("segment-analytics-python 2.4.0 (recorded)", () => {
         event_id: "dcaa6541-c808-47dc-99f9-86b7b2c1d567",
         event_kind: "page",
         event_name: "$pageview",
+        page_path: "/",
         distinct_id: "user-42",
         distinct_id_kind: "user",
         user_id: "user-42",
         properties: { path: "/" },
-        context: library,
+        context: { ...library, page: { path: "/" } },
       },
       {
         ...python,
@@ -249,7 +253,7 @@ function pick(row: EventsRow | undefined) {
 }
 
 describe("@segment/analytics-react-native 2.20.5 (constructed from source)", () => {
-  const geoContext = { geo: { region: "Seoul", city: "Seoul" } };
+  const geoContext = { hapsu: { geo: { region: "Seoul", city: "Seoul" } } };
   const rnContext = (os: object, device: object, geo: object = geoContext) => ({
     app: { build: "42", name: "Hapsu Demo", namespace: "dev.hapsu.demo", version: "1.4.0" },
     device,
@@ -422,7 +426,7 @@ describe("@segment/analytics-react-native 2.20.5 (constructed from source)", () 
           ...rnContext(
             { name: "Android", version: "15" },
             { id: "", manufacturer: "Google", model: "Pixel 8", name: "shiba", type: "android" },
-            // T1 (Tor) gives no country_code, and no region/city means no context.geo.
+            // T1 (Tor) gives no country_code, and no region/city means no context.hapsu.geo.
             {},
           ),
         },

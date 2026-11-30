@@ -1382,6 +1382,10 @@ def materialize(c: dict[str, np.ndarray], rng: np.random.Generator, P: Plan, cat
     cols["event_kind"] = take_str(EVENT_KINDS, ekind)
     cols["event_name"] = take_str(cat.event_name_arr, name_idx)
     cols["view_name"] = take_str(VIEWS, np.minimum(c["view"], len(VIEWS) - 1), view_ok)
+    # Web columns (page_host, page_path, referrer_host): not synthesised. They are NULL on
+    # every row, the web share included. See "Differences from the current mapping" in README.md.
+    for web_column in ("page_host", "page_path", "referrer_host"):
+        cols[web_column] = pa.nulls(n, pa.string())
     cols["distinct_id"] = pa.array(distinct_s, pa.string())
     cols["distinct_id_kind"] = take_str(DISTINCT_KINDS, c["dkind"])
     cols["user_id"] = uid_s

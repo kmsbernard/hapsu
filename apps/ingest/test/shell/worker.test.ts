@@ -326,11 +326,18 @@ describe("body limits", () => {
 
   it("unsupported PostHog compression query: 415", async () => {
     fakeStreams();
-    captureLogs();
+    const logs = captureLogs();
     await expectError(
       await post("/batch/?compression=lz64", json(posthogBatch(1))),
       "unsupported_encoding",
     );
+    // The client's own text never reaches the request log.
+    await expectError(
+      await post("/e/?compression=user%40example.com", json(posthogBatch(1))),
+      "unsupported_encoding",
+    );
+    expect(logs.text()).toContain("unsupported compression value");
+    expect(logs.text()).not.toMatch(/lz64|example\.com/);
   });
 
   it("PostHog compression=gzip-js query is decompressed", async () => {
@@ -350,6 +357,100 @@ describe("body limits", () => {
     const ok = await post("/batch/", json(posthogBatch(cap)));
     expect(ok.status).toBe(200);
     expect(streams.eventRows).toHaveLength(cap);
+  });
+});
+
+describe("browser SDK transport", () => {
+  const SITE = "https://app.example.com";
+
+  it("posthog-js default: gzip bytes on /e/ with no Content-Encoding and no query", async () => {
+    const streams = fakeStreams();
+    const logs = captureLogs();
+    const res = await post("/e/", await gzip(json(posthogBatch(2))), {
+      headers: { "content-type": "text/plain" },
+    });
+    expect(res.status).toBe(200);
+    expect(streams.eventRows).toHaveLength(2);
+    // The log says what the body turned out to be.
+    expect(logs.text()).toContain('"encoding":"gzip"');
+  });
+
+  it("an uncompressed body on the same route is read as it is", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const res = await post("/e/", json(posthogBatch(1)), {
+      headers: { "content-type": "text/plain" },
+    });
+    expect(res.status).toBe(200);
+    expect(streams.eventRows).toHaveLength(1);
+  });
+
+  it.each([
+    ["t", "track", { event: "Order Completed" }],
+    ["i", "identify", {}],
+    ["p", "page", { name: "Home" }],
+    ["s", "screen", { name: "Home" }],
+    ["g", "group", { groupId: "g1" }],
+    ["a", "alias", { previousId: "anon-1" }],
+  ])("analytics.js /v1/%s is a %s call", async (letter, kind, extra) => {
+    const streams = fakeStreams();
+    captureLogs();
+    const res = await post(
+      `/v1/${letter}`,
+      json({ userId: "user-1", messageId: `m-${letter}`, writeKey: SEGMENT_KEY, ...extra }),
+      { headers: { "content-type": "text/plain" } },
+    );
+    expect(res.status).toBe(200);
+    expect(streams.eventRows).toHaveLength(1);
+    expect(streams.eventRows[0]).toMatchObject({ event_kind: kind, event_id: `m-${letter}` });
+    expect(JSON.stringify(streams.eventRows)).not.toContain(SEGMENT_KEY);
+  });
+
+  it.each(["/v1/t", "/e/", "/v1/projects/k/settings", "/flags/", "/nope"])(
+    "preflight on %s: 204, the origin echoed, the asked headers allowed, nothing logged",
+    async (path) => {
+      const logs = captureLogs();
+      const res = await SELF.fetch(`${ORIGIN}${path}`, {
+        method: "OPTIONS",
+        headers: {
+          origin: SITE,
+          "access-control-request-method": "POST",
+          "access-control-request-headers": "authorization,content-type",
+        },
+      });
+      expect(res.status).toBe(204);
+      expect(res.headers.get("access-control-allow-origin")).toBe(SITE);
+      expect(res.headers.get("access-control-allow-credentials")).toBe("true");
+      expect(res.headers.get("access-control-allow-methods")).toContain("POST");
+      expect(res.headers.get("access-control-allow-headers")).toBe("authorization,content-type");
+      expect(logs.text()).toBe("");
+    },
+  );
+
+  it("a page can read successes, fixed answers and errors alike", async () => {
+    fakeStreams();
+    captureLogs();
+    const origin = { origin: SITE };
+    const responses = [
+      await post("/batch/", json(posthogBatch(1)), { headers: origin }),
+      await SELF.fetch(`${ORIGIN}/v1/projects/k/settings`, { headers: origin }),
+      // An error must be readable too, or the SDK sees a network failure and retries blindly.
+      await post("/batch/", "not json", { headers: origin }),
+      await SELF.fetch(`${ORIGIN}/nope`, { headers: origin }),
+    ];
+    expect(responses.map((r) => r.status)).toEqual([200, 200, 400, 404]);
+    for (const res of responses) {
+      expect(res.headers.get("access-control-allow-origin")).toBe(SITE);
+      expect(res.headers.get("vary")?.toLowerCase()).toContain("origin");
+    }
+  });
+
+  it("a request without an Origin (a server SDK, a native app) gets no CORS grant", async () => {
+    fakeStreams();
+    captureLogs();
+    const res = await post("/batch/", json(posthogBatch(1)));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("access-control-allow-origin")).toBeNull();
   });
 });
 
@@ -855,6 +956,103 @@ describe("configuration", () => {
     } finally {
       env.MAX_BATCH_EVENTS = original;
     }
+  });
+});
+
+describe("privacy vars", () => {
+  const VARS = [
+    "PRIVACY_COLLECT_IP",
+    "PRIVACY_COLLECT_USER_AGENT",
+    "PRIVACY_STRIP_URL_QUERY",
+  ] as const;
+  async function withVars<T>(
+    vars: Partial<Record<(typeof VARS)[number], string>>,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const original = Object.fromEntries(VARS.map((name) => [name, env[name]]));
+    try {
+      Object.assign(env, vars);
+      return await run();
+    } finally {
+      Object.assign(env, original);
+    }
+  }
+  const rnEvent = {
+    api_key: POSTHOG_KEY,
+    batch: [
+      {
+        event: "$pageview",
+        distinct_id: "user-1",
+        uuid: "0192f0c0-0000-7000-8000-00000000aaaa",
+        properties: {
+          $lib: "web",
+          $current_url: "https://a.example.com/x?token=SECRET",
+          $raw_user_agent: "Mozilla/5.0 (X11)",
+        },
+      },
+    ],
+  };
+  const fromBrowser = { headers: { "cf-connecting-ip": "198.51.100.9" } };
+
+  it("defaults: no IP address anywhere, User-Agent and whole URL kept", async () => {
+    const streams = fakeStreams();
+    const logs = captureLogs();
+    expect((await post("/e/", json(rnEvent), fromBrowser)).status).toBe(200);
+    expect(streams.eventRows[0]).toMatchObject({
+      context: {
+        userAgent: "Mozilla/5.0 (X11)",
+        page: { url: rnEvent.batch[0]?.properties.$current_url },
+      },
+    });
+    expect(JSON.stringify(streams.eventRows) + logs.text()).not.toContain("198.51.100.9");
+  });
+
+  it("PRIVACY_COLLECT_IP=true: the browser's address is stored in context.ip and never logged", async () => {
+    const streams = fakeStreams();
+    const logs = captureLogs();
+    await withVars({ PRIVACY_COLLECT_IP: "true" }, async () => {
+      expect((await post("/e/", json(rnEvent), fromBrowser)).status).toBe(200);
+    });
+    expect(streams.eventRows[0]).toHaveProperty("context.ip", "198.51.100.9");
+    expect(logs.text()).not.toContain("198.51.100.9");
+  });
+
+  it("PRIVACY_COLLECT_USER_AGENT=false and PRIVACY_STRIP_URL_QUERY=true", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    await withVars(
+      { PRIVACY_COLLECT_USER_AGENT: "false", PRIVACY_STRIP_URL_QUERY: "true" },
+      async () => {
+        expect((await post("/e/", json(rnEvent), fromBrowser)).status).toBe(200);
+      },
+    );
+    expect(JSON.stringify(streams.eventRows)).not.toMatch(/Mozilla|SECRET/);
+    expect(streams.eventRows[0]).toHaveProperty("context.page.url", "https://a.example.com/x");
+  });
+
+  it.each(VARS.flatMap((name) => ["yes", "", " ", "1"].map((value) => [name, value] as const)))(
+    "%s = %j is not true or false: 503, never a guess",
+    async (name, value) => {
+      fakeStreams();
+      captureLogs();
+      await withVars({ [name]: value }, async () => {
+        await expectError(await post("/batch/", json(posthogBatch(1))), "config_error");
+      });
+    },
+  );
+
+  it("a var that is not set at all means the default", async () => {
+    const streams = fakeStreams();
+    captureLogs();
+    const original = Object.fromEntries(VARS.map((name) => [name, env[name]]));
+    try {
+      for (const name of VARS) delete env[name];
+      expect((await post("/e/", json(rnEvent), fromBrowser)).status).toBe(200);
+    } finally {
+      Object.assign(env, original);
+    }
+    expect(streams.eventRows[0]).toHaveProperty("context.userAgent");
+    expect(streams.eventRows[0]).not.toHaveProperty("context.ip");
   });
 });
 

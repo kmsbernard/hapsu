@@ -1,0 +1,1087 @@
+{
+  "ok": true,
+  "tool": "get_schema",
+  "format": "rows",
+  "columns": [
+    "table",
+    "column",
+    "type",
+    "required",
+    "description",
+    "enum",
+    "max_length",
+    "pii",
+    "example"
+  ],
+  "rows": [
+    [
+      "hapsu.events",
+      "__ingest_ts",
+      "timestamp",
+      true,
+      "Added by Basin Pipelines at write time. Partition key (day(__ingest_ts)) and TTL basis. Every query on events must bound this column: for occurred_at in [a, b), use __ingest_ts >= a - 5 minutes AND __ingest_ts < b + 30 days + 10 minutes.",
+      null,
+      null,
+      "none",
+      "2026-11-29T08:15:40.000000Z"
+    ],
+    [
+      "hapsu.events",
+      "project_id",
+      "string",
+      true,
+      "Project resolved from the write key. A convenience label, not a security boundary. Every other ID (event_id, distinct_id, session_id) is unique only within a project.",
+      null,
+      null,
+      "none",
+      "my-app"
+    ],
+    [
+      "hapsu.events",
+      "event_id",
+      "string",
+      true,
+      "The only deduplication key, unique per project_id. The client's ID (Segment messageId, PostHog uuid) as sent, or a generated one with a prefix: 'c1:' SHA-256 of a client ID longer than 128 characters, 'h1:' deterministic hash of the event content when the client sent an event time but no ID, 'r1:' random UUID when it sent neither. A client-issued ID is stored exactly as sent, so it holds whatever the client put in it.",
+      null,
+      128,
+      "free_form",
+      "019ac2f4-6d1e-7c3a-9b0e-4f5a6b7c8d9e"
+    ],
+    [
+      "hapsu.events",
+      "received_at",
+      "timestamp",
+      true,
+      "Server clock: when the ingest Worker received the request. Cannot be forged by the client. Basis for the clock-correction invariant.",
+      null,
+      null,
+      "none",
+      "2026-11-29T08:15:02.418000Z"
+    ],
+    [
+      "hapsu.events",
+      "occurred_at",
+      "timestamp",
+      true,
+      "When the event happened: the time to use for analysis. Derived from the client's clock and corrected against the server's (see time_basis). Always within received_at - 30 days and received_at + 5 minutes.",
+      null,
+      null,
+      "none",
+      "2026-11-29T08:14:58.120000Z"
+    ],
+    [
+      "hapsu.events",
+      "original_at",
+      "timestamp",
+      false,
+      "Event time exactly as the client's clock reported it (Segment originalTimestamp or timestamp, PostHog timestamp), uncorrected. NULL when the client sent none or it was unparseable. Kept for audit; analyse with occurred_at.",
+      null,
+      null,
+      "none",
+      "2026-11-29T08:14:57.902000Z"
+    ],
+    [
+      "hapsu.events",
+      "sent_at",
+      "timestamp",
+      false,
+      "Client clock when the request was sent: the event's own value first, then the batch's. received_at - sent_at is the client's clock skew, which the 'corrected' time_basis removes. NULL when absent or unparseable.",
+      null,
+      null,
+      "none",
+      "2026-11-29T08:15:02.200000Z"
+    ],
+    [
+      "hapsu.events",
+      "time_basis",
+      "string",
+      true,
+      "How occurred_at was derived. Rows with reset_future, reset_past or invalid carry the arrival time, not the real event time: exclude them when exact timing matters.",
+      "corrected|client|received|reset_future|reset_past|invalid",
+      null,
+      "none",
+      "corrected"
+    ],
+    [
+      "hapsu.events",
+      "event_kind",
+      "string",
+      true,
+      "Event category, the same six values for both protocols.",
+      "track|screen|page|identify|group|alias",
+      null,
+      "none",
+      "track"
+    ],
+    [
+      "hapsu.events",
+      "event_name",
+      "string",
+      true,
+      "For track events, the name the client sent, case preserved. For the other kinds a fixed constant, never NULL: $screen, $pageview, $identify, $groupidentify, $create_alias. PostHog's SDKs name the events they generate themselves with a leading '$', but an app can use that prefix too, so it is a hint, not a guarantee.",
+      null,
+      null,
+      "none",
+      "Order Completed"
+    ],
+    [
+      "hapsu.events",
+      "view_name",
+      "string",
+      false,
+      "Name of the screen or page a screen/page event shows: Segment screen/page name, PostHog $screen_name on $screen. NULL on every other kind, on unnamed Segment pages and on PostHog $pageview. The screen a track event happened on is in context.hapsu.current_view_name, and a web page's address in page_host and page_path.",
+      null,
+      null,
+      "free_form",
+      "Checkout"
+    ],
+    [
+      "hapsu.events",
+      "page_host",
+      "string",
+      false,
+      "Host of the page the event happened on: lowercase, without port or trailing dot; an IPv6 address in brackets. From the page URL (Segment context.page.url, or a page call's own url property; PostHog $current_url, else $host). Set on every event that carries a page, on any platform: a browser's events, and a server's page calls when it states the page. NULL when the event carries no page, as app events do.",
+      null,
+      253,
+      "quasi_identifier",
+      "app.example.com"
+    ],
+    [
+      "hapsu.events",
+      "page_path",
+      "string",
+      false,
+      "Path of the page the event happened on, starting with '/', without query string or fragment. It is the path of the page URL, in the URL parser's one spelling ('/a/../b' is '/b'), so it always goes with page_host; when there is no usable URL it is the path the client states (Segment context.page.path, or a page call's own path property; PostHog $pathname). Set under the same conditions as page_host; a server page call that states only a path has a path and no host. Group by page_host and page_path together: the same path on two hosts is two pages. The full URL is in context.page.url (without its query string when the deployment strips them).",
+      null,
+      null,
+      "free_form",
+      "/pricing"
+    ],
+    [
+      "hapsu.events",
+      "referrer_host",
+      "string",
+      false,
+      "Host of the referrer as the SDK reports it: lowercase, without port or trailing dot (Segment context.page.referrer; PostHog $referring_domain, else $referrer). NULL when there is none. The two protocols mean different things by it. Segment reports the document the browser came from, so after the first page of a visit it is the site itself. PostHog reports the referrer the visit arrived with and repeats it on every event of that visit. For traffic sources keep rows where it differs from page_host and count visitors, not events.",
+      null,
+      253,
+      "quasi_identifier",
+      "www.google.com"
+    ],
+    [
+      "hapsu.events",
+      "distinct_id",
+      "string",
+      true,
+      "Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges.",
+      null,
+      200,
+      "identifier",
+      "user-42"
+    ],
+    [
+      "hapsu.events",
+      "distinct_id_kind",
+      "string",
+      true,
+      "Whether distinct_id is an account ID or an anonymous one. Use it to split logged-in from logged-out activity.",
+      "user|anonymous|unknown",
+      null,
+      "none",
+      "user"
+    ],
+    [
+      "hapsu.events",
+      "user_id",
+      "string",
+      false,
+      "Account ID, only when the payload states it: Segment userId; PostHog distinct_id on $identify or when $is_identified = true. Do not filter on this column alone: PostHog rows are often NULL. Use distinct_id.",
+      null,
+      200,
+      "identifier",
+      "user-42"
+    ],
+    [
+      "hapsu.events",
+      "anonymous_id",
+      "string",
+      false,
+      "Anonymous ID, only when the payload states it: Segment anonymousId; PostHog $anon_distinct_id on $identify, or distinct_id when $is_identified = false. Do not filter on this column alone. Use distinct_id.",
+      null,
+      200,
+      "identifier",
+      "0c9f2b7e-51d4-4c1a-8a3e-7d2f9b6e4a10"
+    ],
+    [
+      "hapsu.events",
+      "session_id",
+      "string",
+      false,
+      "Session ID as the client states it: PostHog $session_id, Segment context.sessionId. Segment's SDKs send none by default, so Segment rows are NULL unless the app sets that path.",
+      null,
+      null,
+      "quasi_identifier",
+      "019ac2f4-5b00-7e11-a2c4-1d3e5f7a9b0c"
+    ],
+    [
+      "hapsu.events",
+      "platform",
+      "string",
+      true,
+      "Where the event was sent from. Never NULL: server traffic is 'server'.",
+      "ios|android|web|server|unknown",
+      null,
+      "none",
+      "ios"
+    ],
+    [
+      "hapsu.events",
+      "os_name",
+      "string",
+      false,
+      "Device OS name, lowercased and trimmed but otherwise as the SDK reports it (for example 'ios', 'ipados', 'android'). NULL for server events. Not a closed list.",
+      null,
+      null,
+      "none",
+      "ios"
+    ],
+    [
+      "hapsu.events",
+      "os_version",
+      "string",
+      false,
+      "Device OS version as the SDK reports it. A string: compare for equality, not order. NULL for server events.",
+      null,
+      null,
+      "quasi_identifier",
+      "18.1"
+    ],
+    [
+      "hapsu.events",
+      "app_version",
+      "string",
+      false,
+      "App version as the SDK reports it. A string: compare for equality, not order. NULL for server events.",
+      null,
+      null,
+      "none",
+      "3.2.0"
+    ],
+    [
+      "hapsu.events",
+      "country_code",
+      "string",
+      false,
+      "ISO 3166-1 alpha-2, uppercase, from the network location of the client's request. Set only for events from known client SDKs: NULL for server events, unrecognised senders, Tor and unknown locations, and PostHog events with $geoip_disable = true. Region and city are in context.hapsu.geo.",
+      null,
+      2,
+      "quasi_identifier",
+      "KR"
+    ],
+    [
+      "hapsu.events",
+      "properties",
+      "json",
+      true,
+      "Event properties as a JSON object ({} when absent), as the client sent them. Stored as a string: use json_get_str / json_get_int / json_get_float / json_get_bool by value type; json_get_str returns NULL for numeric values. PostHog keys that have a documented context path (device, OS, app, library, page, campaign, groups) are moved there and are not here (when two keys map to one path, as $os_name and $os do, the first is moved and the other stays); $set is moved to traits, except on a group event, where it stays. PostHog's $ip is never kept here. Hapsu does not inspect an app's own properties, on either protocol.",
+      null,
+      null,
+      "free_form",
+      "{\"revenue\":19.99,\"currency\":\"USD\",\"quantity\":2}"
+    ],
+    [
+      "hapsu.events",
+      "traits",
+      "json",
+      false,
+      "Attributes the event sets on the user or group, as a change, not the current state. On a group event they are the group's attributes (Segment group traits, PostHog $group_set); on every other event the user's (Segment identify traits, PostHog $set). PostHog $set_once and $unset stay in properties. Commonly holds names and e-mail addresses.",
+      null,
+      null,
+      "free_form",
+      "{\"plan\":\"pro\",\"company\":\"Acme\"}"
+    ],
+    [
+      "hapsu.events",
+      "context",
+      "json",
+      true,
+      "Where and how the event was sent, as a JSON object ({} when absent). Both protocols use Segment's paths, listed under paths; hapsu.* holds what Hapsu defines or adds itself and cannot be set by a client. Values are as the SDK sent them and are not validated. A null segment or posthog source means that protocol's SDKs do not fill the path. PostHog rows hold only the listed paths; Segment rows hold the client's whole context object except traits, so other keys, and listed paths the SDK does not fill, may be present. Three deployment settings decide what personal data is kept: an IP address is stored only when the deployment turns collection on (off by default), the User-Agent unless it turns that off, and URLs with their query strings unless it strips them.",
+      null,
+      null,
+      "free_form",
+      "{\"os\":{\"name\":\"iOS\",\"version\":\"18.1\"},\"app\":{\"version\":\"3.2.0\",\"build\":\"412\"},\"device\":{\"manufacturer\":\"Apple\",\"model\":\"iPhone16,2\"},\"locale\":\"ko-KR\",\"timezone\":\"Asia/Seoul\",\"library\":{\"name\":\"posthog-react-native\",\"version\":\"4.0.0\"},\"hapsu\":{\"device_class\":\"Mobile\",\"geo\":{\"region\":\"Seoul\",\"city\":\"Seoul\"}}}"
+    ],
+    [
+      "hapsu.events",
+      "source_protocol",
+      "string",
+      true,
+      "Protocol the event arrived on. Decides which source fields the other columns were mapped from.",
+      "segment|posthog",
+      null,
+      "none",
+      "posthog"
+    ],
+    [
+      "hapsu.events",
+      "sdk_name",
+      "string",
+      false,
+      "Sending library name as it reports itself (Segment context.library.name, PostHog $lib). NULL for direct HTTP calls.",
+      null,
+      null,
+      "none",
+      "posthog-react-native"
+    ],
+    [
+      "hapsu.events",
+      "sdk_version",
+      "string",
+      false,
+      "Sending library version. NULL for direct HTTP calls.",
+      null,
+      null,
+      "none",
+      "4.0.0"
+    ],
+    [
+      "hapsu.events",
+      "normalization_version",
+      "int32",
+      true,
+      "Version of the mapping rules that produced the row. It increases when the way source fields map to these columns changes, so rows with different versions may differ in how a column was filled.",
+      null,
+      null,
+      "none",
+      2
+    ],
+    [
+      "hapsu.identity_edges",
+      "__ingest_ts",
+      "timestamp",
+      true,
+      "Added by Basin Pipelines at write time. Partition key (day(__ingest_ts)) and TTL basis. The table is small, so queries need not bound it.",
+      null,
+      null,
+      "none",
+      "2026-11-29T08:15:40.000000Z"
+    ],
+    [
+      "hapsu.identity_edges",
+      "project_id",
+      "string",
+      true,
+      "Project of the source event. IDs are unique only within a project: always match project_id together with from_id / to_id.",
+      null,
+      null,
+      "none",
+      "my-app"
+    ],
+    [
+      "hapsu.identity_edges",
+      "from_id",
+      "string",
+      true,
+      "The ID being linked. For identify and observed edges, the anonymous ID; joins to events.distinct_id. For alias edges the direction is the protocol's own and must not be read as anonymous to account: Segment gives previousId here, PostHog the event's alias property (with posthog-python's alias(previous_id, distinct_id) that is the new ID).",
+      null,
+      200,
+      "identifier",
+      "0c9f2b7e-51d4-4c1a-8a3e-7d2f9b6e4a10"
+    ],
+    [
+      "hapsu.identity_edges",
+      "to_id",
+      "string",
+      true,
+      "For identify and observed edges, the account ID that from_id belongs to. For alias edges the other ID of the pair: on Segment the event's userId, else its anonymousId; on PostHog its distinct_id (with posthog-python's alias() the previous ID). Never equal to from_id. A value starting with 'hapsu:erased:' is the placeholder of a user deleted on request, not a person.",
+      null,
+      200,
+      "identifier",
+      "user-42"
+    ],
+    [
+      "hapsu.identity_edges",
+      "received_at",
+      "timestamp",
+      true,
+      "Server receive time of the source event. Decides which link came first, because the client cannot forge it.",
+      null,
+      null,
+      "none",
+      "2026-11-29T08:15:02.418000Z"
+    ],
+    [
+      "hapsu.identity_edges",
+      "occurred_at",
+      "timestamp",
+      true,
+      "Corrected event time of the source event (events.occurred_at).",
+      null,
+      null,
+      "none",
+      "2026-11-29T08:14:58.120000Z"
+    ],
+    [
+      "hapsu.identity_edges",
+      "event_id",
+      "string",
+      true,
+      "event_id of the source event in events: the client's ID as sent, or the ID Hapsu generated for it. Delivery is at-least-once: the same edge can appear more than once.",
+      null,
+      128,
+      "free_form",
+      "019ac2f4-6d1e-7c3a-9b0e-4f5a6b7c8d9e"
+    ],
+    [
+      "hapsu.identity_edges",
+      "edge_type",
+      "string",
+      true,
+      "How the link was stated. The standard merge uses identify and observed only.",
+      "identify|observed|alias",
+      null,
+      "none",
+      "identify"
+    ],
+    [
+      "hapsu.identity_edges",
+      "source_protocol",
+      "string",
+      true,
+      "Protocol the source event arrived on.",
+      "segment|posthog",
+      null,
+      "none",
+      "posthog"
+    ],
+    [
+      "hapsu.identity_edges",
+      "normalization_version",
+      "int32",
+      true,
+      "Version of the mapping rules that produced the row, the same as on the source event.",
+      null,
+      null,
+      "none",
+      2
+    ]
+  ],
+  "row_count": 41,
+  "truncated": false,
+  "data": {
+    "tables": {
+      "events": "hapsu.events",
+      "identity_edges": "hapsu.identity_edges"
+    },
+    "enum_values": {
+      "columns": ["table", "column", "value", "description"],
+      "rows": [
+        [
+          "hapsu.events",
+          "time_basis",
+          "corrected",
+          "original_at and sent_at were both usable: occurred_at = received_at - (sent_at - original_at), so the client's clock skew is removed. The most reliable basis."
+        ],
+        [
+          "hapsu.events",
+          "time_basis",
+          "client",
+          "original_at was usable but sent_at was not (absent, unparseable, or PostHog $ignore_sent_at): occurred_at = original_at, trusting the client clock."
+        ],
+        [
+          "hapsu.events",
+          "time_basis",
+          "received",
+          "The client sent no event time: occurred_at = received_at."
+        ],
+        [
+          "hapsu.events",
+          "time_basis",
+          "reset_future",
+          "The computed time was in the future (after received_at when corrected, after received_at + 5 minutes otherwise): occurred_at = received_at. The client's value stays in original_at."
+        ],
+        [
+          "hapsu.events",
+          "time_basis",
+          "reset_past",
+          "The computed time was more than 30 days before received_at, typically an event queued offline for a long time or a device with a wrong date: occurred_at = received_at, so these events pile up at arrival time. The client's value stays in original_at."
+        ],
+        [
+          "hapsu.events",
+          "time_basis",
+          "invalid",
+          "The client sent an event time that could not be parsed or was outside 2000-2200: occurred_at = received_at and original_at is NULL."
+        ],
+        [
+          "hapsu.events",
+          "event_kind",
+          "track",
+          "A named action. Segment track calls and every PostHog event that is not one of the five kinds below, which includes PostHog's own $-prefixed events."
+        ],
+        [
+          "hapsu.events",
+          "event_kind",
+          "screen",
+          "A mobile screen view (Segment screen, PostHog $screen). The screen is in view_name."
+        ],
+        [
+          "hapsu.events",
+          "event_kind",
+          "page",
+          "A web page view (Segment page, PostHog $pageview)."
+        ],
+        [
+          "hapsu.events",
+          "event_kind",
+          "identify",
+          "Links an anonymous ID to an account and/or sets user attributes in traits (Segment identify, PostHog $identify)."
+        ],
+        [
+          "hapsu.events",
+          "event_kind",
+          "group",
+          "Describes a group such as a company: its ID is in context.groupId and its attributes in traits (Segment group, PostHog $groupidentify). A Segment group call also says the actor belongs to the group; a PostHog one only updates the group, and membership is stated by context.hapsu.groups on the actor's other events."
+        ],
+        [
+          "hapsu.events",
+          "event_kind",
+          "alias",
+          "Declares that two IDs are the same actor (Segment alias, PostHog $create_alias). Recorded, but not used by the standard identity merge."
+        ],
+        [
+          "hapsu.events",
+          "distinct_id_kind",
+          "user",
+          "distinct_id is an account ID: Segment userId was present, or the PostHog event is $identify or carries $is_identified = true."
+        ],
+        [
+          "hapsu.events",
+          "distinct_id_kind",
+          "anonymous",
+          "distinct_id is an anonymous (device or browser) ID: Segment anonymousId without userId, or PostHog $is_identified = false."
+        ],
+        [
+          "hapsu.events",
+          "distinct_id_kind",
+          "unknown",
+          "A PostHog event without $is_identified, so the role cannot be told. Never occurs on Segment rows."
+        ],
+        [
+          "hapsu.events",
+          "platform",
+          "ios",
+          "A client whose device OS is iOS or iPadOS, or Segment's native iOS library."
+        ],
+        [
+          "hapsu.events",
+          "platform",
+          "android",
+          "A client whose device OS is Android, or Segment's native Android library."
+        ],
+        [
+          "hapsu.events",
+          "platform",
+          "web",
+          "A browser SDK on any device OS (Segment analytics.js / analytics-next, PostHog's web library). The OS is in os_name."
+        ],
+        [
+          "hapsu.events",
+          "platform",
+          "server",
+          "A known server SDK (for example analytics-python, posthog-python). Device columns and country_code are NULL."
+        ],
+        [
+          "hapsu.events",
+          "platform",
+          "unknown",
+          "None of the above: a direct HTTP call, an unlisted library, or a client on another OS such as a desktop app."
+        ],
+        [
+          "hapsu.events",
+          "source_protocol",
+          "segment",
+          "Sent with a Segment-compatible SDK or the Segment HTTP API."
+        ],
+        [
+          "hapsu.events",
+          "source_protocol",
+          "posthog",
+          "Sent with a PostHog-compatible SDK or the PostHog capture API."
+        ],
+        [
+          "hapsu.identity_edges",
+          "edge_type",
+          "identify",
+          "An identify event that carried both IDs: Segment identify with userId and anonymousId, or PostHog $identify with $anon_distinct_id."
+        ],
+        [
+          "hapsu.identity_edges",
+          "edge_type",
+          "observed",
+          "A Segment server-SDK event other than identify or alias that carried both userId and anonymousId. Recovers links for backends that never call identify."
+        ],
+        [
+          "hapsu.identity_edges",
+          "edge_type",
+          "alias",
+          "An alias event (Segment alias, PostHog $create_alias) stating that two IDs are the same actor. Which of the two is from_id depends on the protocol (see from_id), so treat the pair as unordered. Recorded for reference and left out of the standard merge."
+        ],
+        [
+          "hapsu.identity_edges",
+          "source_protocol",
+          "segment",
+          "Sent with a Segment-compatible SDK or the Segment HTTP API."
+        ],
+        [
+          "hapsu.identity_edges",
+          "source_protocol",
+          "posthog",
+          "Sent with a PostHog-compatible SDK or the PostHog capture API."
+        ]
+      ]
+    },
+    "context_paths": {
+      "columns": ["path", "type", "segment", "posthog", "pii", "description"],
+      "rows": [
+        [
+          "os.name",
+          "string",
+          "context.os.name",
+          "$os_name, else $os",
+          "free_form",
+          "Device OS name in the SDK's own casing. The os_name column is the lowercased form."
+        ],
+        [
+          "os.version",
+          "string",
+          "context.os.version",
+          "$os_version",
+          "free_form",
+          "Device OS version. Also the os_version column."
+        ],
+        [
+          "os.distro",
+          "string",
+          null,
+          "$os_distro",
+          "free_form",
+          "Linux distribution of a server host."
+        ],
+        ["app.name", "string", "context.app.name", "$app_name", "free_form", "App display name."],
+        [
+          "app.version",
+          "string",
+          "context.app.version",
+          "$app_version",
+          "free_form",
+          "App version. Also the app_version column."
+        ],
+        [
+          "app.build",
+          "string",
+          "context.app.build",
+          "$app_build",
+          "free_form",
+          "App build number."
+        ],
+        [
+          "app.namespace",
+          "string",
+          "context.app.namespace",
+          "$app_namespace",
+          "free_form",
+          "Bundle ID or package name."
+        ],
+        ["app.language", "string", null, "$app_language", "free_form", "The app's UI language."],
+        [
+          "device.id",
+          "string",
+          "context.device.id",
+          "$device_id",
+          "identifier",
+          "Device or install identifier."
+        ],
+        [
+          "device.type",
+          "string",
+          "context.device.type",
+          null,
+          "free_form",
+          "Device platform as Segment's SDKs report it, for example 'ios' or 'android'. PostHog's device class is a different vocabulary and lives in hapsu.device_class."
+        ],
+        [
+          "device.manufacturer",
+          "string",
+          "context.device.manufacturer",
+          "$device_manufacturer",
+          "free_form",
+          "Device maker."
+        ],
+        [
+          "device.model",
+          "string",
+          "context.device.model",
+          "$device_model",
+          "free_form",
+          "Device model identifier."
+        ],
+        [
+          "device.name",
+          "string",
+          "context.device.name",
+          "$device_name",
+          "free_form",
+          "Device name as the OS reports it."
+        ],
+        [
+          "locale",
+          "string",
+          "context.locale",
+          "$locale",
+          "free_form",
+          "Device locale, for example 'ko-KR'."
+        ],
+        [
+          "timezone",
+          "string",
+          "context.timezone",
+          "$timezone",
+          "free_form",
+          "IANA time zone of the device, for example 'Asia/Seoul'."
+        ],
+        [
+          "screen.width",
+          "number",
+          "context.screen.width",
+          "$screen_width",
+          "free_form",
+          "Screen width."
+        ],
+        [
+          "screen.height",
+          "number",
+          "context.screen.height",
+          "$screen_height",
+          "free_form",
+          "Screen height."
+        ],
+        [
+          "screen.density",
+          "number",
+          "context.screen.density",
+          "$screen_density",
+          "free_form",
+          "Screen pixel density."
+        ],
+        [
+          "library.name",
+          "string",
+          "context.library.name",
+          "$lib",
+          "free_form",
+          "Sending SDK. Also the sdk_name column."
+        ],
+        [
+          "library.version",
+          "string",
+          "context.library.version",
+          "$lib_version",
+          "free_form",
+          "Sending SDK version. Also the sdk_version column."
+        ],
+        [
+          "groupId",
+          "string",
+          "groupId (top level)",
+          "$group_key on $groupidentify",
+          "free_form",
+          "The group a group event describes. On other Segment events, the group the client attached. Segment groups are untyped; a PostHog group's type is in hapsu.group_type."
+        ],
+        [
+          "previousId",
+          "string",
+          "previousId (top level)",
+          null,
+          "identifier",
+          "The ID an alias event replaces. PostHog keeps it in properties.alias."
+        ],
+        [
+          "category",
+          "string",
+          "category (top level)",
+          null,
+          "free_form",
+          "Category of a page or screen call."
+        ],
+        [
+          "ip",
+          "string",
+          "context.ip, else the request's address (client SDKs)",
+          "$ip, else the request's address (client SDKs)",
+          "identifier",
+          "IP address. Present only when the deployment collects IP addresses, which is off by default. It is the address the payload states, or for events from a client SDK the address the request came from; a server SDK's own address is never used."
+        ],
+        [
+          "userAgent",
+          "string",
+          "context.userAgent",
+          "$raw_user_agent",
+          "quasi_identifier",
+          "Browser User-Agent string. Absent when the deployment turns User-Agent collection off."
+        ],
+        [
+          "userAgentData",
+          "object",
+          "context.userAgentData",
+          null,
+          "quasi_identifier",
+          "User-Agent client hints (brands, mobile, platform), sent by Chromium browsers only. Absent when the deployment turns User-Agent collection off."
+        ],
+        [
+          "sessionId",
+          "string",
+          "context.sessionId",
+          null,
+          "free_form",
+          "Session ID set by the app. The source of the session_id column for Segment."
+        ],
+        [
+          "page.url",
+          "string",
+          "context.page.url",
+          "$current_url",
+          "free_form",
+          "Full URL of the page, as the SDK reports it. On a Segment page call that states a path or a search of its own that the URL does not already have (a virtual page view), an http(s) URL is rewritten to that path and query on the same origin; any other URL is left as it is. Includes the query string unless the deployment strips query strings."
+        ],
+        [
+          "page.path",
+          "string",
+          "context.page.path",
+          "$pathname",
+          "free_form",
+          "Path of the page as the SDK reports it. Usually the same as the page_path column, but not always: page_path is taken from the page URL, while this is the SDK's own value, which can be a logical or unmasked path the URL does not have (PostHog $pathname beside a masked $current_url) or the browser's path beside a canonical link's URL (Segment). Group pages by the column."
+        ],
+        [
+          "page.referrer",
+          "string",
+          "context.page.referrer",
+          "$referrer",
+          "free_form",
+          "Full URL of the referrer, with the same per-protocol meaning as the referrer_host column. Absent when there is none."
+        ],
+        [
+          "page.title",
+          "string",
+          "context.page.title",
+          "title on $pageview",
+          "free_form",
+          "Title of the page. PostHog sends it on page views only."
+        ],
+        [
+          "page.search",
+          "string",
+          "context.page.search",
+          null,
+          "free_form",
+          "Query string of the page as the SDK reports it, in the client's spelling (normally with its leading '?'). It can differ from the query in page.url, for example when the URL is a canonical link's. Absent when the deployment strips query strings."
+        ],
+        [
+          "campaign.source",
+          "string",
+          "context.campaign.source",
+          "utm_source",
+          "free_form",
+          "UTM source the visit arrived with."
+        ],
+        [
+          "campaign.medium",
+          "string",
+          "context.campaign.medium",
+          "utm_medium",
+          "free_form",
+          "UTM medium."
+        ],
+        [
+          "campaign.name",
+          "string",
+          "context.campaign.name",
+          "utm_campaign",
+          "free_form",
+          "UTM campaign name."
+        ],
+        ["campaign.term", "string", "context.campaign.term", "utm_term", "free_form", "UTM term."],
+        [
+          "campaign.content",
+          "string",
+          "context.campaign.content",
+          "utm_content",
+          "free_form",
+          "UTM content."
+        ],
+        [
+          "hapsu.geo.region",
+          "string",
+          "added by Hapsu",
+          "added by Hapsu",
+          "quasi_identifier",
+          "Region of the client's network location. Set under the same conditions as country_code."
+        ],
+        [
+          "hapsu.geo.city",
+          "string",
+          "added by Hapsu",
+          "added by Hapsu",
+          "quasi_identifier",
+          "City of the client's network location. Same conditions as hapsu.geo.region."
+        ],
+        [
+          "hapsu.current_view_name",
+          "string",
+          null,
+          "$screen_name on events other than $screen",
+          "free_form",
+          "The screen a non-screen event happened on."
+        ],
+        [
+          "hapsu.device_class",
+          "string",
+          null,
+          "$device_type",
+          "free_form",
+          "Device class as PostHog reports it, for example 'Mobile'."
+        ],
+        [
+          "hapsu.groups",
+          "object",
+          null,
+          "$groups",
+          "free_form",
+          "Groups the event belongs to, as { group type: group key }. Read one with json_get_str(context, 'hapsu', 'groups', '<type>')."
+        ],
+        [
+          "hapsu.group_type",
+          "string",
+          null,
+          "$group_type on $groupidentify",
+          "free_form",
+          "Type of the group a group event describes; its key is in groupId."
+        ]
+      ]
+    },
+    "pii_classes": {
+      "identifier": "Identifies one person, account or device.",
+      "quasi_identifier": "Does not identify anyone alone, but narrows down who it is when combined with other columns.",
+      "free_form": "Client-supplied content that Hapsu does not inspect; it may hold personal data such as names or e-mail addresses.",
+      "none": "Holds no personal data."
+    },
+    "guide": [
+      {
+        "topic": "tables",
+        "text": "Two real tables, no views: hapsu.events (one row per ingested event) and hapsu.identity_edges (anonymous ID -> account ID links written at identify time). Both are Apache Iceberg tables partitioned by day(__ingest_ts), a timestamp Basin Pipelines adds at write time. Data becomes queryable about 120 s after ingestion. Retention is 365 days by __ingest_ts. All timestamps are UTC. properties, traits and context are JSON objects stored as strings. project_id separates projects; add project_id = '...' when several projects share the deployment."
+      },
+      {
+        "topic": "partition_pruning",
+        "text": "Every SELECT that reads hapsu.events must put a lower bound on __ingest_ts in its own WHERE clause (CTEs and subqueries included); the server rejects queries without one. __ingest_ts is the only column that prunes partitions and manifests: received_at or occurred_at alone scan everything. Because occurred_at is always within received_at - 30 days and received_at + 5 minutes, occurred_at in [a, b) maps to __ingest_ts >= a - 5 minutes AND __ingest_ts < b + 30 days + 10 minutes. Keep the occurred_at filter too: __ingest_ts only narrows the scan. Worked example, occurred_at in [2026-11-01, 2026-11-08): a - 5 minutes = 2026-10-31 23:55:00, b + 30 days + 10 minutes = 2026-12-08 00:10:00. For 'the last N days' the upper bound is in the future and can be left out.",
+        "sql": [
+          "SELECT project_id, COUNT(DISTINCT event_id) AS events\nFROM hapsu.events\nWHERE __ingest_ts >= TIMESTAMP '2026-10-31 23:55:00'\n  AND __ingest_ts < TIMESTAMP '2026-12-08 00:10:00'\n  AND occurred_at >= TIMESTAMP '2026-11-01 00:00:00'\n  AND occurred_at < TIMESTAMP '2026-11-08 00:00:00'\nGROUP BY project_id",
+          "SELECT project_id, event_name, COUNT(DISTINCT event_id) AS events\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\nGROUP BY project_id, event_name\nORDER BY events DESC"
+        ]
+      },
+      {
+        "topic": "distinct_id",
+        "text": "User identity is (project_id, distinct_id): always preserve project_id when grouping or joining users across projects. Within a project, distinct_id is the only user key. user_id and anonymous_id are filled only when the payload states them (PostHog rows often leave both NULL), so filtering on them alone silently drops rows; the server warns when you do. distinct_id_kind tells whether a distinct_id is a user, anonymous or unknown ID. To see one person across anonymous and account IDs, merge through hapsu.identity_edges (topic identity_merge) or call resolve_identity.",
+        "sql": [
+          "SELECT project_id, COUNT(DISTINCT distinct_id) AS users\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '30 days'\nGROUP BY project_id"
+        ]
+      },
+      {
+        "topic": "at_least_once",
+        "text": "Delivery is at-least-once: the same event can appear more than once, and copies may differ in received_at, occurred_at and __ingest_ts. event_id (per project_id) is the only deduplication key; never deduplicate on (event_id, occurred_at). Unique-user metrics (COUNT(DISTINCT distinct_id), funnels, retention) need no deduplication (they do need topic identity_merge to follow a person across login). Event counts: COUNT(DISTINCT event_id), or approx_distinct(event_id) when approximate is fine; never COUNT(*). Sums and amounts (revenue): first reduce to one row per event_id, with QUALIFY ROW_NUMBER() ... = 1 or a GROUP BY project_id, event_id subquery, then sum. Keep project_id in distinct-count groups too, as the examples do. Read the amount with the getter list_property_keys reports for it (json_get_int for integers, json_get_float for decimals).",
+        "sql": [
+          "SELECT project_id, event_name, COUNT(DISTINCT event_id) AS events, approx_distinct(event_id) AS approx_events\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '30 days'\nGROUP BY project_id, event_name\nORDER BY events DESC",
+          "WITH purchases AS (\n  SELECT event_id, properties\n  FROM hapsu.events\n  WHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n    AND occurred_at >= now() - INTERVAL '30 days'\n    AND event_kind = 'track'\n    AND event_name = 'Purchase'\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id ORDER BY received_at) = 1\n)\nSELECT COUNT(*) AS purchases, SUM(json_get_int(properties, 'amount')) AS gross\nFROM purchases",
+          "SELECT COUNT(*) AS purchases, SUM(amount) AS gross\nFROM (\n  SELECT project_id, event_id, MAX(json_get_float(properties, 'amount')) AS amount\n  FROM hapsu.events\n  WHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n    AND occurred_at >= now() - INTERVAL '30 days'\n    AND event_kind = 'track'\n    AND event_name = 'Purchase'\n  GROUP BY project_id, event_id\n) per_event"
+        ]
+      },
+      {
+        "topic": "identity_merge",
+        "text": "hapsu.identity_edges links an anonymous from_id to an account to_id. Standard reading: keep only the first link per from_id within project_id, ordered by received_at, then tombstones before real accounts, then to_id. Use edge_type identify and observed only (alias is recorded but not merged), and drop any from_id that also appears as a to_id: this blocks user -> user cycles (A -> B and B -> A). Then LEFT JOIN events on distinct_id = from_id and use COALESCE(to_id, distinct_id) as the person. MIN_BY is not supported by Basin SQL; use ROW_NUMBER as below. Known limit: on a shared device whose app never resets the SDK on logout, anonymous events before the next login go to the first user. After a GDPR deletion on a shared device, to_id may hold a placeholder 'hapsu:erased:<random>': an erased user, not a person; keep tombstones during ROW_NUMBER ranking, with CASE WHEN to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END before to_id to preserve ownership on equal received_at. Only AFTER rn = 1, apply to_id NOT LIKE 'hapsu:erased:%'. Never filter them before ranking: that would transfer a shared device to another account. The LEFT JOIN then leaves the anonymous distinct_id unattributed.",
+        "sql": [
+          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n)\nSELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id,\n       COUNT(DISTINCT e.event_id) AS events\nFROM hapsu.events e\nLEFT JOIN first_edge fe\n  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\nWHERE e.__ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND e.occurred_at >= now() - INTERVAL '7 days'\nGROUP BY 1, 2\nORDER BY events DESC"
+        ]
+      },
+      {
+        "topic": "query_cost",
+        "text": "Cost is bytes scanned ($0.0025 per GB). Basin SQL inlines CTEs: a CTE is scanned again every time it is referenced, and every subquery over a table is its own scan. Measured (PoC 1, six-month three-step funnel): a CTE over events referenced three times read 24.2 GB at 100M rows and 142.5 GB ($0.36) at 600M rows; the same answer in two scans read 8.1 GB and 47.5 GB ($0.12). Reference a large-range CTE once; compute several steps from one scan with CASE inside aggregates (topic funnels). A scalar subquery that reads a table (SELECT (SELECT COUNT(*) FROM ...)) is refused: Basin runs it while planning, so its cost cannot be checked; put it in FROM and CROSS JOIN the one-row results. Before running, the server takes EXPLAIN's estimate, which is the full size of the files left after __ingest_ts pruning, once per scan, whatever columns you read: an upper bound, typically 2 to 10 times the real scan. Queries whose bound exceeds the server's limit are refused; narrowing the __ingest_ts range or scanning fewer times lowers it, selecting fewer columns lowers only the real cost. Every response reports query.estimated_bytes and the measured query.bytes_scanned.",
+        "sql": [
+          "SELECT COALESCE(c1.project_id, c2.project_id) AS project_id, c1.n AS viewed, c2.n AS purchased\nFROM (\n  SELECT project_id, approx_distinct(distinct_id) AS n\n  FROM hapsu.events\n  WHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n    AND occurred_at >= now() - INTERVAL '30 days'\n    AND event_name = 'product_viewed'\n  GROUP BY project_id\n) c1\nFULL JOIN (\n  SELECT project_id, approx_distinct(distinct_id) AS n\n  FROM hapsu.events\n  WHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n    AND occurred_at >= now() - INTERVAL '30 days'\n    AND event_name = 'order_completed'\n  GROUP BY project_id\n) c2 ON c1.project_id = c2.project_id"
+        ]
+      },
+      {
+        "topic": "funnels",
+        "text": "Ordered funnel (step 1, then step 2 at or after it, then step 3 at or after step 2) in two scans of events, with no window functions and no DISTINCT, the form PoC 1 verified exact against ground truth: one scan for step 1 (the only one reading properties) gives each person's first step-1 time t1; one narrow scan for steps 2 and 3 together gives t2 = the first step-2 time at or after t1 and the latest step-3 time; a person reached step 3 when that latest time is at or after t2. Six months at 600M rows: 47.5 GB, $0.12, 6 s. The first_edge CTE is referenced twice but reads only the small identity_edges table. For a distinct_id funnel without merging, drop first_edge and use e.distinct_id. Do not run the funnel per month and add the months up (see topic unique_counts).",
+        "sql": [
+          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n),\nstep1 AS (\n  SELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id, MIN(e.occurred_at) AS t1\n  FROM hapsu.events e\n  LEFT JOIN first_edge fe\n    ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n    AND e.occurred_at >= now() - INTERVAL '30 days'\n    AND e.event_name = 'product_viewed'\n    AND json_get_str(e.properties, 'category') = 'electronics'\n  GROUP BY 1, 2\n),\nper_person AS (\n  SELECT s.project_id, s.person_id,\n         MIN(CASE WHEN x.event_name = 'product_added' AND x.occurred_at >= s.t1 THEN x.occurred_at END) AS t2,\n         MAX(CASE WHEN x.event_name = 'order_completed' THEN x.occurred_at END) AS last3\n  FROM step1 s\n  LEFT JOIN (\n    SELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id, e.event_name, e.occurred_at\n    FROM hapsu.events e\n    LEFT JOIN first_edge fe\n      ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\n    WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n      AND e.occurred_at >= now() - INTERVAL '30 days'\n      AND e.event_name IN ('product_added', 'order_completed')\n  ) x ON x.project_id = s.project_id AND x.person_id = s.person_id\n  GROUP BY s.project_id, s.person_id\n)\nSELECT COUNT(*) AS step1,\n       COUNT(t2) AS step2,\n       SUM(CASE WHEN last3 >= t2 THEN 1 ELSE 0 END) AS step3\nFROM per_person"
+        ]
+      },
+      {
+        "topic": "unique_counts",
+        "text": "A single COUNT(DISTINCT distinct_id) or COUNT(DISTINCT event_id) over six months runs. The engine refuses with budget_rejected (HTTP 422, 'scan budget exceeded') before running: COUNT(DISTINCT) over the identity-merge join, several COUNT(DISTINCT) in one SELECT, and unbounded window functions over long ranges. Use approx_distinct for those (PoC 1: 0.3 to 1.0% error, never refused), or add a GROUP BY. Unique users from separate time ranges cannot be added together: a person active in two months is counted twice, and a funnel split by month misses steps that cross a month boundary (PoC 1: the summed monthly funnel was +43% at step 1 and -30% at step 3). Query the whole range at once.",
+        "sql": [
+          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n)\nSELECT e.project_id, approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS persons\nFROM hapsu.events e\nLEFT JOIN first_edge fe\n  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\nWHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n  AND e.occurred_at >= now() - INTERVAL '30 days'\nGROUP BY e.project_id"
+        ]
+      },
+      {
+        "topic": "user_timeline",
+        "text": "For one person's events use two steps: call resolve_identity with project_id and the ID you have to get every linked distinct_id, then filter events with distinct_id IN (...) and a bounded __ingest_ts range (default: the last 7 days).",
+        "sql": [
+          "SELECT occurred_at, event_kind, event_name, view_name, distinct_id, properties\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\n  AND project_id = 'your-project'\n  AND distinct_id IN ('anon-123', 'user-42')\nORDER BY occurred_at\nLIMIT 200"
+        ]
+      },
+      {
+        "topic": "json_getters",
+        "text": "Read JSON with the getter that matches the value's type: json_get_str for strings, json_get_int for integers, json_get_float for decimals, json_get_bool for booleans. json_get_str returns NULL for numeric values, so a wrong getter silently yields NULL rather than an error. Nested keys are extra arguments: json_get_str(context, 'os', 'name'). list_property_keys reports the observed type and the getter to use for every key of an event.",
+        "sql": [
+          "SELECT json_get_str(context, 'os', 'name') AS os,\n       json_get_str(properties, 'plan') AS plan,\n       json_get_int(properties, 'quantity') AS quantity,\n       json_get_float(properties, 'price') AS price,\n       json_get_bool(properties, 'is_trial') AS is_trial\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\n  AND event_name = 'Purchase'\nLIMIT 20"
+        ]
+      },
+      {
+        "topic": "context",
+        "text": "context uses one dialect, Segment's paths, for both Segment and PostHog events (PostHog $os, $app_*, $device_*, $lib, $screen_* and similar keys are moved there, so never look for them in properties). data.context_paths lists every documented path with its type and source: os.name, os.version, os.distro, app.name, app.version, app.build, app.namespace, app.language, device.id, device.type, device.manufacturer, device.model, device.name, locale, timezone, screen.width, screen.height, screen.density, library.name, library.version, groupId, previousId, category, ip, userAgent, userAgentData, sessionId, page.url, page.path, page.referrer, page.title, page.search, campaign.source, campaign.medium, campaign.name, campaign.term, campaign.content, hapsu.geo.region, hapsu.geo.city, hapsu.current_view_name, hapsu.device_class, hapsu.groups, hapsu.group_type. Read a path with one getter argument per key: os.name is json_get_str(context, 'os', 'name'). Values are as the SDK sent them. A path whose segment or posthog source is null is not filled by that protocol's SDKs (a Segment client can still put anything in its context): device.type is Segment's platform word ('ios'), hapsu.device_class PostHog's device class ('Mobile'), so compare platforms with the platform column. Paths under hapsu.* are defined or added by Hapsu itself (network location, PostHog's typed groups) and cannot be set by a client. Segment rows keep the client's whole context object, so they may hold more keys than the documented ones. Three deployment settings change what is present: context.ip exists only where the deployment collects IP addresses (off by default), context.userAgent is absent where it turned User-Agent collection off, and page.url and page.referrer have no query string where it strips them. The promoted columns platform, os_name, page_host, page_path, referrer_host, os_version, app_version and country_code are cheaper than reading context. Call list_property_keys with column = 'context' for the keys actually present.",
+        "sql": [
+          "SELECT project_id, json_get_str(context, 'device', 'model') AS device_model,\n       COUNT(DISTINCT distinct_id) AS users\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\nGROUP BY 1, 2\nORDER BY users DESC"
+        ]
+      },
+      {
+        "topic": "web",
+        "text": "Web events carry the page they happened on in three columns, set on every event with a page and not only on page views: page_host (lowercase, no port), page_path (no query string or fragment) and referrer_host. They are NULL on events that carry no page, as app events do; a server that sends page calls fills them too, so add platform = 'web' when you mean browsers only. Group pages by page_host and page_path together. referrer_host is the referrer as the SDK reports it, and the protocols differ: Segment reports the document the browser came from, so inside a visit it is the site itself; PostHog reports the referrer the visit arrived with and repeats it on every event of the visit. For traffic sources keep rows where it differs from page_host and count visitors, not events. NULL referrer_host means a direct visit or a browser that sent no referrer. The columns are the normalized page: host and path both come from the page URL. context.page.path is the path as the SDK reports it and can differ (a logical or unmasked path, or the browser's path beside a canonical link's URL), so group pages by the columns, never by context.page.path. The full URL, referrer, title and UTM values are in context (page.url, page.referrer, page.title, campaign.source, campaign.medium, campaign.name). platform = 'web' means a browser SDK on any device. PostHog's web SDK reports the device OS in os_name; Segment's does not by default, so its web rows have os_name NULL unless the app sets context.os.",
+        "sql": [
+          "SELECT project_id, page_host, page_path,\n       approx_distinct(event_id) AS views, approx_distinct(distinct_id) AS visitors\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\n  AND event_kind = 'page'\nGROUP BY 1, 2, 3\nORDER BY views DESC",
+          "SELECT project_id, referrer_host, json_get_str(context, 'campaign', 'source') AS utm_source,\n       approx_distinct(distinct_id) AS visitors\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\n  AND event_kind = 'page'\n  AND referrer_host IS NOT NULL\n  AND referrer_host <> page_host\nGROUP BY 1, 2, 3\nORDER BY visitors DESC"
+        ]
+      },
+      {
+        "topic": "sessions",
+        "text": "session_id is the session the client states: PostHog's client SDKs normally send one, its server SDKs only when the caller passes it, and Segment's send none unless the app sets context.sessionId. Use it wherever it is filled, and check how far that is first (first example, counted per event). The other two examples infer sessions ONLY for events that have no session_id; they are a fallback, never a replacement for a stated ID, and their result must be reported as inferred. The rule: reduce to one row per event_id first, across every copy of the event: keep a copy that states a session_id when the copies disagree, otherwise a copy that is not from a server. Only then leave out the events that have a session_id and the ones that came from a server. Within one device order by occurred_at then event_id and start a new session when the gap to the previous event exceeds 30 minutes (a gap of exactly 30 minutes continues the session). The device is COALESCE(anonymous_id, distinct_id): Segment keeps sending the device's anonymous_id after login, so two devices of one account stay apart; where a row has no anonymous_id the account ID is all there is, and two devices of one account active in the same half hour merge into one inferred session. Server events are left out, since they would bridge gaps. The second example counts inferred sessions per device and the third numbers each event's session (session_seq, from 1 per device); the LAG and running-SUM shape ran on Basin SQL and matched a hand-checked case, on a small table. A session that began before the window is cut at its edge: to avoid that, widen both time bounds by 30 minutes and discard sessions that start in the added margin. Window functions over long ranges can be refused by the scan budget (topic unique_counts): keep the range to days, not months.",
+        "sql": [
+          "SELECT project_id, source_protocol, platform,\n       approx_distinct(event_id) AS events,\n       approx_distinct(CASE WHEN session_id IS NOT NULL THEN event_id END) AS events_with_session_id\nFROM hapsu.events\nWHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND occurred_at >= now() - INTERVAL '7 days'\nGROUP BY 1, 2, 3",
+          "WITH marked AS (\n  SELECT project_id, device_id,\n         CASE WHEN LAG(occurred_at) OVER (PARTITION BY project_id, device_id ORDER BY occurred_at, event_id) IS NULL\n                OR occurred_at - LAG(occurred_at) OVER (PARTITION BY project_id, device_id ORDER BY occurred_at, event_id) > INTERVAL '30 minutes'\n              THEN 1 ELSE 0 END AS is_start\n  FROM (\n    SELECT project_id, COALESCE(anonymous_id, distinct_id) AS device_id, event_id, occurred_at, session_id, platform\n    FROM hapsu.events\n    WHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n      AND occurred_at >= now() - INTERVAL '7 days'\n    QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id ORDER BY CASE WHEN session_id IS NOT NULL THEN 0 ELSE 1 END, CASE WHEN platform = 'server' THEN 1 ELSE 0 END, received_at) = 1\n  ) deduped\n  WHERE session_id IS NULL\n    AND platform <> 'server'\n)\nSELECT project_id, device_id, SUM(is_start) AS inferred_sessions\nFROM marked\nGROUP BY project_id, device_id\nORDER BY inferred_sessions DESC",
+          "WITH marked AS (\n  SELECT project_id, device_id, event_id, occurred_at,\n         CASE WHEN LAG(occurred_at) OVER (PARTITION BY project_id, device_id ORDER BY occurred_at, event_id) IS NULL\n                OR occurred_at - LAG(occurred_at) OVER (PARTITION BY project_id, device_id ORDER BY occurred_at, event_id) > INTERVAL '30 minutes'\n              THEN 1 ELSE 0 END AS is_start\n  FROM (\n    SELECT project_id, COALESCE(anonymous_id, distinct_id) AS device_id, event_id, occurred_at, session_id, platform\n    FROM hapsu.events\n    WHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n      AND occurred_at >= now() - INTERVAL '7 days'\n    QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id ORDER BY CASE WHEN session_id IS NOT NULL THEN 0 ELSE 1 END, CASE WHEN platform = 'server' THEN 1 ELSE 0 END, received_at) = 1\n  ) deduped\n  WHERE session_id IS NULL\n    AND platform <> 'server'\n)\nSELECT project_id, device_id, event_id, occurred_at,\n       SUM(is_start) OVER (PARTITION BY project_id, device_id ORDER BY occurred_at, event_id\n                           ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS session_seq\nFROM marked\nORDER BY project_id, device_id, occurred_at, event_id"
+        ]
+      },
+      {
+        "topic": "active_users",
+        "text": "An active user is a person who did something the project counts as use, so the list of qualifying events belongs to the project: ask for it or propose one from list_events. Counting every row overstates activity, because SDKs send events of their own (PostHog names its own with a leading '$', for example '$feature_flag_called'; lifecycle events such as 'Application Opened' have no prefix), and identify, group and alias rows are bookkeeping. The '$' prefix is a hint, not a rule: an app may use it too. Count merged people (topic identity_merge), per project, over the whole range at once (topic unique_counts).",
+        "sql": [
+          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n)\nSELECT e.project_id, approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS active_persons\nFROM hapsu.events e\nLEFT JOIN first_edge fe\n  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\nWHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n  AND e.occurred_at >= now() - INTERVAL '30 days'\n  AND e.event_kind IN ('track', 'screen', 'page')\n  AND e.event_name IN ('Order Completed', 'Product Viewed', '$screen', '$pageview')\nGROUP BY e.project_id"
+        ]
+      },
+      {
+        "topic": "limits",
+        "text": "run_sql accepts one read-only SELECT. Results default to LIMIT 500 (at most 10000; page with OFFSET). Queries time out after 30 s. Before running, the server asks EXPLAIN for an upper bound on the scan and refuses queries above the configured limit (topic query_cost); scalar subqueries over tables are refused. Every response carries the SQL actually run, elapsed time, the estimate and the measured bytes and files scanned. Basin SQL does not support MIN_BY; ROW_NUMBER, QUALIFY, NOT IN, NOT EXISTS, LEFT JOIN, CROSS JOIN and approx_distinct work."
+      }
+    ]
+  },
+  "warnings": [],
+  "query": null
+}

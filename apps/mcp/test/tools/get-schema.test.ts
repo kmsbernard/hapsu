@@ -17,7 +17,17 @@ async function getSchema(namespace = "hapsu") {
 describe("get_schema", () => {
   it("lists every column of both tables from TABLES, system columns included", async () => {
     const res = await getSchema();
-    expect(res.columns).toEqual(["table", "column", "type", "required", "description", "enum"]);
+    expect(res.columns).toEqual([
+      "table",
+      "column",
+      "type",
+      "required",
+      "description",
+      "enum",
+      "max_length",
+      "pii",
+      "example",
+    ]);
     const expected = [TABLES.events, TABLES.identity_edges].flatMap((t) =>
       [...t.systemColumns, ...t.fields].map((c) => [
         `hapsu.${t.table}`,
@@ -26,14 +36,81 @@ describe("get_schema", () => {
         c.required,
         c.description,
         "enum" in c ? c.enum.join("|") : null,
+        "maxLength" in c ? c.maxLength : null,
+        c.pii,
+        c.type === "json" ? JSON.stringify(c.example) : c.example,
       ]),
     );
     expect(res.rows).toEqual(expected);
-    // events: 27 user columns + __ingest_ts; identity_edges: 9 + __ingest_ts.
-    expect(res.rows?.filter((r) => r[0] === "hapsu.events")).toHaveLength(28);
+    // events: 30 user columns + __ingest_ts; identity_edges: 9 + __ingest_ts.
+    expect(res.rows?.filter((r) => r[0] === "hapsu.events")).toHaveLength(31);
     expect(res.rows?.filter((r) => r[0] === "hapsu.identity_edges")).toHaveLength(10);
     expect(res.rows?.[0]?.slice(0, 2)).toEqual(["hapsu.events", "__ingest_ts"]);
     expect(res.query).toBeNull();
+  });
+
+  it("explains every enum value, table by table", async () => {
+    const res = await getSchema();
+    const enums = res.data?.enum_values as { columns: string[]; rows: unknown[][] };
+    expect(enums.columns).toEqual(["table", "column", "value", "description"]);
+    const expected = [TABLES.events, TABLES.identity_edges].flatMap((t) =>
+      t.fields.flatMap((c) =>
+        "enum" in c
+          ? c.enum.map((value) => [
+              `hapsu.${t.table}`,
+              c.name,
+              value,
+              (c.enumDescriptions as Record<string, string>)[value],
+            ])
+          : [],
+      ),
+    );
+    expect(enums.rows).toEqual(expected);
+    expect(enums.rows.every((r) => typeof r[3] === "string" && r[3].length > 0)).toBe(true);
+    expect(enums.rows).toContainEqual([
+      "hapsu.events",
+      "time_basis",
+      "reset_past",
+      expect.stringContaining("30 days"),
+    ]);
+  });
+
+  it("lists the documented context paths with their source per protocol", async () => {
+    const res = await getSchema();
+    const paths = res.data?.context_paths as { columns: string[]; rows: unknown[][] };
+    expect(paths.columns).toEqual(["path", "type", "segment", "posthog", "pii", "description"]);
+    const context = TABLES.events.fields.find((c) => c.name === "context");
+    const defined = context && "paths" in context ? context.paths : [];
+    expect(paths.rows.map((r) => r[0])).toEqual(defined.map((p) => p.path));
+    expect(paths.rows).toContainEqual([
+      "os.name",
+      "string",
+      "context.os.name",
+      "$os_name, else $os",
+      "free_form",
+      expect.any(String),
+    ]);
+    // A path's own class wins over the column's.
+    expect(paths.rows.find((r) => r[0] === "device.id")?.[4]).toBe("identifier");
+    // Segment-only and PostHog-only paths say so with a null source.
+    expect(paths.rows.find((r) => r[0] === "device.type")?.[3]).toBeNull();
+    expect(paths.rows.find((r) => r[0] === "hapsu.current_view_name")?.[2]).toBeNull();
+    // The guide names every path, so it cannot drift from the table.
+    const guide = res.data?.guide as { topic: string; text: string }[];
+    const text = guide.find((g) => g.topic === "context")?.text ?? "";
+    for (const p of defined) expect(text).toContain(p.path);
+  });
+
+  it("defines every personal-data class the columns use", async () => {
+    const res = await getSchema();
+    const classes = res.data?.pii_classes as Record<string, string>;
+    const used = new Set(res.rows?.map((r) => r[7] as string));
+    for (const cls of used) expect(classes[cls]).toEqual(expect.any(String));
+    const pii = (column: string) =>
+      res.rows?.find((r) => r[0] === "hapsu.events" && r[1] === column)?.[7];
+    expect(pii("distinct_id")).toBe("identifier");
+    expect(pii("traits")).toBe("free_form");
+    expect(pii("event_kind")).toBe("none");
   });
 
   it("covers every topic the brief requires", async () => {
@@ -51,6 +128,9 @@ describe("get_schema", () => {
       "user_timeline",
       "json_getters",
       "context",
+      "web",
+      "sessions",
+      "active_users",
       "limits",
     ]);
     const text = (topic: string) => guide.find((g) => g.topic === topic)?.text ?? "";
@@ -82,6 +162,35 @@ describe("get_schema", () => {
     expect(guardSql(funnel).tableScans).toBe(6);
     expect(funnel).not.toMatch(/OVER \(PARTITION BY (?!e1\.project_id)/);
     expect(funnel).not.toMatch(/COUNT\(DISTINCT/);
+  });
+
+  it("the session examples follow the inference rule that ran on Basin SQL", () => {
+    const [fill, counts, ids] = guide.find((g) => g.topic === "sessions")?.sql ?? [];
+    // Per event, not per stored row: retries must not skew the rate.
+    expect(fill).toContain("approx_distinct(CASE WHEN session_id IS NOT NULL THEN event_id END)");
+    expect(fill).not.toContain("COUNT(*)");
+    for (const sql of [counts, ids]) {
+      // One row per event first, server rows out, then the 30-minute gap per distinct_id.
+      expect(sql).toContain("QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id");
+      // A fallback only: an event with a stated session is never re-inferred, even when one
+      // of its copies arrived without it. Every copy is ranked first (a stated session, then a
+      // non-server copy), and only the surviving row is tested.
+      expect(sql).toContain(
+        "ORDER BY CASE WHEN session_id IS NOT NULL THEN 0 ELSE 1 END, CASE WHEN platform = 'server' THEN 1 ELSE 0 END, received_at) = 1\n  ) deduped\n  WHERE session_id IS NULL\n    AND platform <> 'server'",
+      );
+      // No filter on the copies before they are ranked, other than the time range.
+      const inner = (sql as string).slice(0, (sql as string).indexOf("QUALIFY"));
+      expect(inner).not.toMatch(/AND (session_id IS NULL|platform <> 'server')/);
+      // Per device, so one account on two devices stays two streams where the SDK allows.
+      expect(sql).toContain("COALESCE(anonymous_id, distinct_id) AS device_id");
+      expect(sql).toContain(
+        "LAG(occurred_at) OVER (PARTITION BY project_id, device_id ORDER BY occurred_at, event_id)",
+      );
+      expect(sql).toContain("> INTERVAL '30 minutes'");
+      // A single scan of events.
+      expect(guardSql(sql as string).tableScans).toBe(1);
+    }
+    expect(ids).toContain("ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS session_seq");
   });
 
   it("the merged unique-count example is approximate", () => {

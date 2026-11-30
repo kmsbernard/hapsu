@@ -32,6 +32,13 @@ export interface Env {
   MAX_WIRE_BYTES?: string | number | undefined;
   MAX_OUTPUT_BYTES?: string | number | undefined;
   MAX_BATCH_EVENTS?: string | number | undefined;
+  /**
+   * What personal data is kept, "true" or "false" (src/shell/config.ts). Absent means the
+   * default: no IP address, User-Agent kept, URLs kept whole.
+   */
+  PRIVACY_COLLECT_IP?: string | boolean | undefined;
+  PRIVACY_COLLECT_USER_AGENT?: string | boolean | undefined;
+  PRIVACY_STRIP_URL_QUERY?: string | boolean | undefined;
   /** Quarantine sample log rate in [0, 1] (src/shell/quarantine.ts). Absent means 0.1. */
   QUARANTINE_SAMPLE_RATE?: string | number | undefined;
 }

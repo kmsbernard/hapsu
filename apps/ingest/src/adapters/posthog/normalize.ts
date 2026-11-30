@@ -12,9 +12,42 @@ import {
   resolveTime,
 } from "@hapsu/core";
 import type { EventsRow, IdentityEdgesRow } from "@hapsu/schema";
-import { compact, countryCode, geoContext } from "../hygiene.ts";
-import type { NormalizeContext, NormalizeResult, RejectedEvent } from "../types.ts";
-import { CONTEXT_KEY_PATHS, CURRENT_VIEW_NAME_PATH } from "./context-keys.ts";
+import {
+  compact,
+  countryCode,
+  DEFAULT_PRIVACY,
+  dropKeys,
+  geoContext,
+  ipAddress,
+  pageColumns,
+  stripUrlKeys,
+  withoutQuery,
+} from "../hygiene.ts";
+import type {
+  NormalizeContext,
+  NormalizeResult,
+  PrivacySettings,
+  RejectedEvent,
+} from "../types.ts";
+import {
+  CONTEXT_KEY_PATHS,
+  CURRENT_VIEW_NAME_PATH,
+  DIRECT_REFERRER,
+  EVENT_CONTEXT_KEY_PATHS,
+  GEO_PATH,
+  GROUP_ID_PATH,
+  GROUP_TYPE_PATH,
+  HEATMAP_DATA_KEY,
+  HEATMAP_EVENT,
+  IP_KEYS,
+  IP_PATH,
+  PAGE_TITLE_PATH,
+  PAGE_URL_KEYS,
+  USER_AGENT_KEYS,
+  WEB_VITALS_EVENT,
+  WEB_VITALS_METRIC_KEY,
+  WEB_VITALS_PAGE_URL_KEYS,
+} from "./context-keys.ts";
 import type { PostHogPayload } from "./parse.ts";
 
 /** `discarded` key for session replay events, dropped on receipt (brief 6.2). */
@@ -187,6 +220,8 @@ function resolveDistinctId(event: Record<string, unknown>): DistinctId {
 
 function platformOf(isServer: boolean, lib: string | null, osName: string | null): Platform {
   if (isServer) return "server";
+  // The browser library is 'web' on every OS, as Segment's is; the OS stays in os_name.
+  if (lib === "web") return "web";
   const fromOs =
     osName === null
       ? undefined
@@ -194,7 +229,52 @@ function platformOf(isServer: boolean, lib: string | null, osName: string | null
         ? OS_PLATFORMS[osName]
         : undefined;
   if (fromOs !== undefined) return fromOs;
-  return normalizePlatform(lib === "web" ? "web" : null);
+  return normalizePlatform(null);
+}
+
+/**
+ * Applies the deployment's privacy settings to the three JSON columns of one row, in place.
+ * It names every posthog-js field it covers (context-keys.ts) and looks nowhere else.
+ */
+function applyPrivacy(
+  stored: {
+    properties: Record<string, unknown>;
+    traits: Record<string, unknown> | null;
+    context: Record<string, unknown>;
+  },
+  privacy: PrivacySettings,
+  eventName: string,
+): void {
+  const { properties, traits, context } = stored;
+  const containers = [properties, properties.$set, properties.$set_once, traits];
+  // An IP address is stored in context.ip or not at all.
+  for (const container of containers) dropKeys(container, IP_KEYS);
+  if (!privacy.collectUserAgent) {
+    delete context.userAgent;
+    for (const container of containers) dropKeys(container, USER_AGENT_KEYS);
+  }
+  if (!privacy.stripUrlQuery) return;
+  stripUrlKeys(context.page, ["url", "referrer", "path"]);
+  for (const container of containers) stripUrlKeys(container, PAGE_URL_KEYS);
+  if (eventName === WEB_VITALS_EVENT) {
+    for (const [key, metric] of Object.entries(properties)) {
+      if (WEB_VITALS_METRIC_KEY.test(key)) stripUrlKeys(metric, WEB_VITALS_PAGE_URL_KEYS);
+    }
+  }
+  if (eventName === HEATMAP_EVENT && isRecord(properties[HEATMAP_DATA_KEY])) {
+    // Keyed by page URL: the keys are rewritten, and pages that become one share their points.
+    // The SDK's value is always an array of points. Anything else is not heatmap data and is
+    // left out, so the result does not depend on the order the keys arrived in.
+    const byPage: Record<string, unknown[]> = {};
+    for (const [url, points] of Object.entries(properties[HEATMAP_DATA_KEY])) {
+      if (!Array.isArray(points)) continue;
+      const page = withoutQuery(url) as string;
+      if (!Object.hasOwn(byPage, page)) setOwn(byPage, page, []);
+      const list = byPage[page] as unknown[];
+      for (const point of points) list.push(point);
+    }
+    properties[HEATMAP_DATA_KEY] = byPage;
+  }
 }
 
 type EventOutcome =
@@ -241,6 +321,10 @@ async function normalizeEvent(
   }
   // A fresh sanitized copy, so keys can be moved out of it.
   const properties: Record<string, unknown> = coerced.status === "ok" ? coerced.value : {};
+  const privacy = context.privacy ?? DEFAULT_PRIVACY;
+  // An IP address never stays in properties; whether it is stored at all is decided below.
+  const payloadIp = ipAddress(properties.$ip);
+  delete properties.$ip;
 
   // Column inputs, read before the context keys are moved out of properties.
   const lib = stringValue(properties.$lib);
@@ -255,11 +339,14 @@ async function normalizeEvent(
   const ignoreSentAt = properties.$ignore_sent_at === true;
   const geoipDisabled = properties.$geoip_disable === true;
 
-  // `$set` → traits (moved). `$set_once` and `$unset` stay in properties.
+  // traits (moved): the group's attributes (`$group_set`) on a group event, the user's (`$set`)
+  // on every other. `$set_once` and `$unset` stay in properties, and so does a group event's
+  // own `$set`, so one row never mixes user and group attributes.
+  const traitsKey = eventKind === "group" ? "$group_set" : "$set";
   let traits: Record<string, unknown> | null = null;
-  if (Object.hasOwn(properties, "$set")) {
-    const traitsResult = coerceJsonObject(properties.$set);
-    delete properties.$set;
+  if (Object.hasOwn(properties, traitsKey)) {
+    const traitsResult = coerceJsonObject(properties[traitsKey]);
+    delete properties[traitsKey];
     if (traitsResult.status === "quarantine") {
       return { kind: "rejected", reason: `posthog.traits_${traitsResult.reason}` };
     }
@@ -286,12 +373,63 @@ async function normalizeEvent(
     }
   }
 
+  // What the event is about, moved to context below. It stays part of the `h1:` event ID
+  // through `about`: two page views at one instant that differ only by URL are two events.
+  const about: Record<string, unknown> = {};
+
+  const page = pageColumns({
+    url: properties.$current_url,
+    host: properties.$host,
+    path: properties.$pathname,
+    referrer: properties.$referrer,
+    referrerHost: properties.$referring_domain,
+  });
+  for (const [key, path] of EVENT_CONTEXT_KEY_PATHS) {
+    if (!Object.hasOwn(properties, key)) continue;
+    const value = properties[key];
+    if (key === "$referrer" && value === DIRECT_REFERRER) continue;
+    if (key === "$groups" && !isRecord(value)) continue;
+    if (claimPath(rawContext, path, value)) {
+      about[key] = value;
+      delete properties[key];
+    }
+  }
+  // posthog-js sends the document title as plain `title`, on page views only. On any other
+  // event a `title` property is the app's own.
+  if (eventKind === "page" && typeof properties.title === "string") {
+    if (claimPath(rawContext, PAGE_TITLE_PATH, properties.title)) {
+      about.title = properties.title;
+      delete properties.title;
+    }
+  }
+  // `$groupidentify` names the group it describes: its key lands where Segment's groupId does.
+  if (eventKind === "group") {
+    const groupKey = normalizeId(properties.$group_key);
+    if (groupKey.status === "ok" && claimPath(rawContext, GROUP_ID_PATH, groupKey.value)) {
+      about.$group_key = groupKey.value;
+      delete properties.$group_key;
+    }
+    const groupType = stringValue(properties.$group_type);
+    if (groupType !== null && claimPath(rawContext, GROUP_TYPE_PATH, groupType)) {
+      about.$group_type = groupType;
+      delete properties.$group_type;
+    }
+  }
+
+  // IP, only when the deployment collects it: the one the payload states (a server forwarding
+  // its user's address), else the request's own for client SDK events. A server SDK's
+  // request address is its data center's, so it is never used.
+  if (privacy.collectIp) {
+    const ip = payloadIp ?? (isClient ? ipAddress(context.clientIp) : null);
+    if (ip !== null) claimPath(rawContext, IP_PATH, ip);
+  }
+
   // Geo for client SDK events only, and never when the event opted out of GeoIP.
   let country: string | null = null;
   if (isClient && !geoipDisabled && context.geo !== null) {
     country = countryCode(context.geo.country);
     const geo = geoContext(context.geo);
-    if (geo !== null) setOwn(rawContext, "geo", geo);
+    if (geo !== null) claimPath(rawContext, GEO_PATH, geo);
   }
 
   const contextResult = coerceJsonObject(rawContext);
@@ -334,7 +472,12 @@ async function normalizeEvent(
     hashTimestamp: time.hashTimestamp,
     properties,
     traits,
+    about,
   });
+
+  // Last, and only on what is stored: the event ID above is computed from the event as sent,
+  // so no privacy setting can change one.
+  applyPrivacy({ properties, traits, context: rowContext }, privacy, eventName);
 
   const row = compact<Row>({
     project_id: context.projectId,
@@ -343,6 +486,7 @@ async function normalizeEvent(
     event_kind: eventKind,
     event_name: eventName,
     view_name: viewName,
+    ...page,
     distinct_id: distinctId.value,
     distinct_id_kind: distinctIdKind,
     user_id: userId,

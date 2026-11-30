@@ -2,7 +2,7 @@
  * Version of the adapter normalization rules. Written to every row as `normalization_version`.
  * Bump it whenever a mapping rule changes the output for the same input.
  */
-export const NORMALIZATION_VERSION = 1;
+export const NORMALIZATION_VERSION = 2;
 
 // Pure normalization logic shared by the Segment and PostHog adapters. No Workers-only APIs:
 // only ES2022 plus WebCrypto and TextEncoder, which Workers and Node 22 both provide.

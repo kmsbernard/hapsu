@@ -45,6 +45,19 @@ const SINGLE_CALL_TYPES = ["track", "identify", "page", "screen", "group", "alia
  * out keeps the SDK on its configured `proxy`. `DestinationMetadataEnrichment` defaults
  * `unbundledIntegrations` to []. Nothing here depends on the write key.
  */
+/**
+ * analytics.js (analytics-next) default endpoints: one message per request, the type given by
+ * a one-letter path (recorded with @segment/analytics-next 1.84.4 for p, t, i and g).
+ */
+const SHORT_CALL_TYPES = {
+  t: "track",
+  i: "identify",
+  p: "page",
+  s: "screen",
+  g: "group",
+  a: "alias",
+} as const satisfies Record<string, (typeof SINGLE_CALL_TYPES)[number]>;
+
 export const SEGMENT_SETTINGS_RESPONSE = Object.freeze({
   integrations: Object.freeze({ "Segment.io": Object.freeze({}) }),
 });
@@ -63,6 +76,9 @@ export const segmentAdapter: ProtocolAdapter = {
     // segment-analytics-python (`host` + "/v1/batch") and the HTTP API batch call.
     ingestRoute("/v1/batch", parseBatch),
     ...SINGLE_CALL_TYPES.map((type) => ingestRoute(`/v1/${type}`, parseSingle(type))),
+    ...Object.entries(SHORT_CALL_TYPES).map(([letter, type]) =>
+      ingestRoute(`/v1/${letter}`, parseSingle(type)),
+    ),
   ],
   auxRoutes: [settingsRoute],
 };

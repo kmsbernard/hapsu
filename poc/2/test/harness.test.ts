@@ -107,7 +107,10 @@ async function throughAdapter(profile: Profile, r: ReqRecord) {
   assert.equal(built.path, PROFILE_PATHS[profile]);
   const headers = new Headers(built.headers);
   const info = { method: "POST", path: built.path, query: new URLSearchParams(), headers };
-  assert.equal(route.bodyEncoding(info), r.gzip ? "gzip" : "identity");
+  // A plain body names no encoding. Segment routes read that as identity; PostHog routes ask
+  // the shell to look at the body ("detect"), which resolves to identity for JSON.
+  const plain = profile.startsWith("segment") ? "identity" : "detect";
+  assert.equal(route.bodyEncoding(info), r.gzip ? "gzip" : plain);
   const body = r.gzip ? new Uint8Array(gunzipSync(built.body)) : built.body;
   const parsed = route.parse(info, body);
   assert.ok(parsed.ok, JSON.stringify(parsed));

@@ -279,6 +279,7 @@ const SAFE_PATHS = new Set([
   "device.model",
   "device.manufacturer",
   "device.type",
+  "hapsu.device_class",
   "os.name",
   "app.name",
   "library.name",

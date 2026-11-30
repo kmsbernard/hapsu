@@ -1,0 +1,14 @@
+{
+  "name": "hapsu-web-recorder",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "record": "playwright install chromium webkit && node record.mjs",
+    "postrecord": "cd ../../.. && pnpm exec biome format --write apps/ingest/test/fixtures/recorded-web"
+  },
+  "devDependencies": {
+    "@segment/analytics-next": "1.84.4",
+    "posthog-js": "1.455.4",
+    "playwright": "1.65.1"
+  }
+}

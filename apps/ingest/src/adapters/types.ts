@@ -16,12 +16,33 @@ export interface Geo {
   readonly city: string | null;
 }
 
+/**
+ * What personal data a deployment keeps, from the Worker's `PRIVACY_*` vars. The defaults
+ * (`DEFAULT_PRIVACY` in hygiene.ts) are what the brief fixes: no IP address, everything else
+ * as the SDK sends it.
+ */
+export interface PrivacySettings {
+  /** Store an IP address in `context.ip`. Off by default (brief 6.7). */
+  readonly collectIp: boolean;
+  /** Store the browser's User-Agent string and client hints. On by default. */
+  readonly collectUserAgent: boolean;
+  /** Remove query strings and fragments from stored page and referrer URLs. Off by default. */
+  readonly stripUrlQuery: boolean;
+}
+
 export interface NormalizeContext {
   /** Project resolved from the write key by the shell. */
   readonly projectId: string;
   /** When the Worker received the request. */
   readonly receivedAt: Date;
   readonly geo: Geo | null;
+  /**
+   * Address the request came from. Like `geo`, the adapter applies it to client SDK events
+   * only, and only when `privacy.collectIp` is on. Absent means unknown.
+   */
+  readonly clientIp?: string | null;
+  /** Absent means `DEFAULT_PRIVACY`. */
+  readonly privacy?: PrivacySettings;
   /** Shell pre-validation hook, called once per normalized row before retaining it. */
   readonly onRow?: (
     row: EventsRow,
@@ -49,7 +70,12 @@ export interface NormalizeResult {
   readonly discarded: Record<string, number>;
 }
 
-export type BodyEncoding = "identity" | "gzip";
+/**
+ * How a request body is compressed. `detect` means the request does not say: the shell looks
+ * at the body's first two bytes and treats the gzip magic number as gzip, anything else as
+ * identity (posthog-js sends gzip bodies as `text/plain` with no `Content-Encoding`).
+ */
+export type BodyEncoding = "identity" | "gzip" | "detect";
 
 /** A protocol-level failure of the whole request, before any event is looked at. */
 export interface RequestError {

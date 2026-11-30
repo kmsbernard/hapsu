@@ -1,0 +1,735 @@
+{
+  "recorded": {
+    "sdk": "@segment/analytics-next",
+    "version": "1.84.4",
+    "mode": "segment-batching",
+    "profile": "iphone",
+    "device": "iPhone 15",
+    "engine": "webkit",
+    "browser_version": "27.2"
+  },
+  "pages": {
+    "direct": {
+      "url": "http://127.0.0.1:18765/direct",
+      "referrer": "",
+      "title": "Fixture /direct"
+    },
+    "campaign": {
+      "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment",
+      "referrer": "",
+      "title": "Fixture /campaign"
+    },
+    "campaign-identify": {
+      "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment",
+      "referrer": "",
+      "title": "Fixture /campaign"
+    },
+    "cross-origin": {
+      "url": "http://127.0.0.1:18765/landing",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture /landing"
+    },
+    "spa": {
+      "url": "http://127.0.0.1:18765/spa?step=2#details",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture SPA"
+    },
+    "anonymous-track": {
+      "url": "http://127.0.0.1:18765/spa?step=2#details",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture SPA"
+    },
+    "identify": {
+      "url": "http://127.0.0.1:18765/spa?step=2#details",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture SPA"
+    },
+    "group": {
+      "url": "http://127.0.0.1:18765/spa?step=2#details",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture SPA"
+    },
+    "identified-track": {
+      "url": "http://127.0.0.1:18765/spa?step=2#details",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture SPA"
+    },
+    "same-site": {
+      "url": "http://127.0.0.1:18765/second",
+      "referrer": "http://127.0.0.1:18765/spa?step=2",
+      "title": "Fixture /second"
+    }
+  },
+  "requests": [
+    {
+      "scenario": "direct",
+      "method": "GET",
+      "path": "/v1/projects/FAKE_WRITE_KEY_rn/settings",
+      "query": "",
+      "headers": {
+        "origin": "http://127.0.0.1:18765",
+        "referer": "http://127.0.0.1:18765/"
+      },
+      "raw_body_base64": "",
+      "decoded": null
+    },
+    {
+      "scenario": "direct",
+      "method": "OPTIONS",
+      "path": "/v1/b",
+      "query": "",
+      "headers": {
+        "origin": "http://127.0.0.1:18765",
+        "referer": "http://127.0.0.1:18765/",
+        "access-control-request-method": "POST",
+        "access-control-request-headers": "authorization"
+      },
+      "raw_body_base64": "",
+      "decoded": null
+    },
+    {
+      "scenario": "direct",
+      "method": "POST",
+      "path": "/v1/b",
+      "query": "",
+      "headers": {
+        "content-type": "text/plain",
+        "authorization": "Basic RkFLRV9XUklURV9LRVlfcm46",
+        "origin": "http://127.0.0.1:18765",
+        "referer": "http://127.0.0.1:18765/"
+      },
+      "raw_body_base64": "eyJ3cml0ZUtleSI6IkZBS0VfV1JJVEVfS0VZX3JuIiwiYmF0Y2giOlt7InRpbWVzdGFtcCI6IjIwMjYtMTEtMjlUMTU6NDk6MzcuMjc4WiIsImludGVncmF0aW9ucyI6eyJTZWdtZW50LmlvIjp0cnVlfSwidHlwZSI6InBhZ2UiLCJwcm9wZXJ0aWVzIjp7InBhdGgiOiIvZGlyZWN0IiwicmVmZXJyZXIiOiIiLCJzZWFyY2giOiIiLCJ0aXRsZSI6IkZpeHR1cmUgL2RpcmVjdCIsInVybCI6Imh0dHA6Ly8xMjcuMC4wLjE6MTg3NjUvZGlyZWN0In0sImNvbnRleHQiOnsicGFnZSI6eyJwYXRoIjoiL2RpcmVjdCIsInJlZmVycmVyIjoiIiwic2VhcmNoIjoiIiwidGl0bGUiOiJGaXh0dXJlIC9kaXJlY3QiLCJ1cmwiOiJodHRwOi8vMTI3LjAuMC4xOjE4NzY1L2RpcmVjdCJ9LCJ1c2VyQWdlbnQiOiJNb3ppbGxhLzUuMCAoaVBob25lOyBDUFUgaVBob25lIE9TIDE3XzUgbGlrZSBNYWMgT1MgWCkgQXBwbGVXZWJLaXQvNjA1LjEuMTUgKEtIVE1MLCBsaWtlIEdlY2tvKSBWZXJzaW9uLzI3LjIgTW9iaWxlLzE1RTE0OCBTYWZhcmkvNjA0LjEiLCJsb2NhbGUiOiJlbi1VUyIsImxpYnJhcnkiOnsibmFtZSI6ImFuYWx5dGljcy5qcyIsInZlcnNpb24iOiJuZXh0LTEuODQuNCJ9LCJ0aW1lem9uZSI6IlVUQyJ9LCJtZXNzYWdlSWQiOiJhanMtbmV4dC0xNzk1OTY3Mzc3Mjc4LTVkNjQ0Y2NiLWNhNzEtNDAxNC1hYWViLWNlODE2MTdjZWRiMyIsImFub255bW91c0lkIjoiNjQ0Y2NiY2EtNzFlMC00NDZhLWFiY2UtODE2MTdjZWRiM2Q1Iiwid3JpdGVLZXkiOiJGQUtFX1dSSVRFX0tFWV9ybiIsInVzZXJJZCI6bnVsbCwiX21ldGFkYXRhIjp7ImJ1bmRsZWQiOlsiU2VnbWVudC5pbyJdLCJ1bmJ1bmRsZWQiOltdLCJidW5kbGVkSWRzIjpbXX19XSwic2VudEF0IjoiMjAyNi0xMS0yOVQxNTo0OTozNy41MzNaIn0=",
+      "decoded": {
+        "writeKey": "FAKE_WRITE_KEY_rn",
+        "batch": [
+          {
+            "timestamp": "2026-11-29T15:49:37.278Z",
+            "integrations": {
+              "Segment.io": true
+            },
+            "type": "page",
+            "properties": {
+              "path": "/direct",
+              "referrer": "",
+              "search": "",
+              "title": "Fixture /direct",
+              "url": "http://127.0.0.1:18765/direct"
+            },
+            "context": {
+              "page": {
+                "path": "/direct",
+                "referrer": "",
+                "search": "",
+                "title": "Fixture /direct",
+                "url": "http://127.0.0.1:18765/direct"
+              },
+              "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+              "locale": "en-US",
+              "library": {
+                "name": "analytics.js",
+                "version": "next-1.84.4"
+              },
+              "timezone": "UTC"
+            },
+            "messageId": "ajs-next-1795967377278-5d644ccb-ca71-4014-aaeb-ce81617cedb3",
+            "anonymousId": "644ccbca-71e0-446a-abce-81617cedb3d5",
+            "writeKey": "FAKE_WRITE_KEY_rn",
+            "userId": null,
+            "_metadata": {
+              "bundled": ["Segment.io"],
+              "unbundled": [],
+              "bundledIds": []
+            }
+          }
+        ],
+        "sentAt": "2026-11-29T15:49:37.533Z"
+      }
+    },
+    {
+      "scenario": "campaign",
+      "method": "GET",
+      "path": "/v1/projects/FAKE_WRITE_KEY_rn/settings",
+      "query": "",
+      "headers": {
+        "origin": "http://127.0.0.1:18765",
+        "referer": "http://127.0.0.1:18765/"
+      },
+      "raw_body_base64": "",
+      "decoded": null
+    },
+    {
+      "scenario": "campaign",
+      "method": "OPTIONS",
+      "path": "/v1/b",
+      "query": "",
+      "headers": {
+        "origin": "http://127.0.0.1:18765",
+        "referer": "http://127.0.0.1:18765/",
+        "access-control-request-method": "POST",
+        "access-control-request-headers": "authorization"
+      },
+      "raw_body_base64": "",
+      "decoded": null
+    },
+    {
+      "scenario": "campaign",
+      "method": "POST",
+      "path": "/v1/b",
+      "query": "",
+      "headers": {
+        "content-type": "text/plain",
+        "authorization": "Basic RkFLRV9XUklURV9LRVlfcm46",
+        "origin": "http://127.0.0.1:18765",
+        "referer": "http://127.0.0.1:18765/"
+      },
+      "raw_body_base64": "eyJ3cml0ZUtleSI6IkZBS0VfV1JJVEVfS0VZX3JuIiwiYmF0Y2giOlt7InRpbWVzdGFtcCI6IjIwMjYtMTEtMjlUMTU6NDk6MzcuNzcxWiIsImludGVncmF0aW9ucyI6eyJTZWdtZW50LmlvIjp0cnVlfSwidHlwZSI6InBhZ2UiLCJwcm9wZXJ0aWVzIjp7InBhdGgiOiIvY2FtcGFpZ24iLCJyZWZlcnJlciI6IiIsInNlYXJjaCI6Ij91dG1fc291cmNlPWV4YW1wbGUtc291cmNlJnV0bV9tZWRpdW09ZXhhbXBsZS1tZWRpdW0mdXRtX2NhbXBhaWduPWV4YW1wbGUtbmFtZSZ1dG1fdGVybT1leGFtcGxlLXRlcm0mdXRtX2NvbnRlbnQ9ZXhhbXBsZS1jb250ZW50JmV4dHJhPWtlZXAiLCJ0aXRsZSI6IkZpeHR1cmUgL2NhbXBhaWduIiwidXJsIjoiaHR0cDovLzEyNy4wLjAuMToxODc2NS9jYW1wYWlnbj91dG1fc291cmNlPWV4YW1wbGUtc291cmNlJnV0bV9tZWRpdW09ZXhhbXBsZS1tZWRpdW0mdXRtX2NhbXBhaWduPWV4YW1wbGUtbmFtZSZ1dG1fdGVybT1leGFtcGxlLXRlcm0mdXRtX2NvbnRlbnQ9ZXhhbXBsZS1jb250ZW50JmV4dHJhPWtlZXAifSwiY29udGV4dCI6eyJwYWdlIjp7InBhdGgiOiIvY2FtcGFpZ24iLCJyZWZlcnJlciI6IiIsInNlYXJjaCI6Ij91dG1fc291cmNlPWV4YW1wbGUtc291cmNlJnV0bV9tZWRpdW09ZXhhbXBsZS1tZWRpdW0mdXRtX2NhbXBhaWduPWV4YW1wbGUtbmFtZSZ1dG1fdGVybT1leGFtcGxlLXRlcm0mdXRtX2NvbnRlbnQ9ZXhhbXBsZS1jb250ZW50JmV4dHJhPWtlZXAiLCJ0aXRsZSI6IkZpeHR1cmUgL2NhbXBhaWduIiwidXJsIjoiaHR0cDovLzEyNy4wLjAuMToxODc2NS9jYW1wYWlnbj91dG1fc291cmNlPWV4YW1wbGUtc291cmNlJnV0bV9tZWRpdW09ZXhhbXBsZS1tZWRpdW0mdXRtX2NhbXBhaWduPWV4YW1wbGUtbmFtZSZ1dG1fdGVybT1leGFtcGxlLXRlcm0mdXRtX2NvbnRlbnQ9ZXhhbXBsZS1jb250ZW50JmV4dHJhPWtlZXAifSwidXNlckFnZW50IjoiTW96aWxsYS81LjAgKGlQaG9uZTsgQ1BVIGlQaG9uZSBPUyAxN181IGxpa2UgTWFjIE9TIFgpIEFwcGxlV2ViS2l0LzYwNS4xLjE1IChLSFRNTCwgbGlrZSBHZWNrbykgVmVyc2lvbi8yNy4yIE1vYmlsZS8xNUUxNDggU2FmYXJpLzYwNC4xIiwibG9jYWxlIjoiZW4tVVMiLCJsaWJyYXJ5Ijp7Im5hbWUiOiJhbmFseXRpY3MuanMiLCJ2ZXJzaW9uIjoibmV4dC0xLjg0LjQifSwiY2FtcGFpZ24iOnsic291cmNlIjoiZXhhbXBsZS1zb3VyY2UiLCJtZWRpdW0iOiJleGFtcGxlLW1lZGl1bSIsIm5hbWUiOiJleGFtcGxlLW5hbWUiLCJ0ZXJtIjoiZXhhbXBsZS10ZXJtIiwiY29udGVudCI6ImV4YW1wbGUtY29udGVudCJ9LCJ0aW1lem9uZSI6IlVUQyJ9LCJtZXNzYWdlSWQiOiJhanMtbmV4dC0xNzk1OTY3Mzc3NzcxLWFjODJiYjA5LTNkMjAtNDQ3ZS05ZDQzLWQ2ZjMwODdjNTI0YyIsImFub255bW91c0lkIjoiODJiYjA5M2QtMjA4NC00ZTFkLTgzZDYtZjMwODdjNTI0Y2UwIiwid3JpdGVLZXkiOiJGQUtFX1dSSVRFX0tFWV9ybiIsInVzZXJJZCI6bnVsbCwiX21ldGFkYXRhIjp7ImJ1bmRsZWQiOlsiU2VnbWVudC5pbyJdLCJ1bmJ1bmRsZWQiOltdLCJidW5kbGVkSWRzIjpbXX19XSwic2VudEF0IjoiMjAyNi0xMS0yOVQxNTo0OTozOC4wMjVaIn0=",
+      "decoded": {
+        "writeKey": "FAKE_WRITE_KEY_rn",
+        "batch": [
+          {
+            "timestamp": "2026-11-29T15:49:37.771Z",
+            "integrations": {
+              "Segment.io": true
+            },
+            "type": "page",
+            "properties": {
+              "path": "/campaign",
+              "referrer": "",
+              "search": "?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep",
+              "title": "Fixture /campaign",
+              "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep"
+            },
+            "context": {
+              "page": {
+                "path": "/campaign",
+                "referrer": "",
+                "search": "?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep",
+                "title": "Fixture /campaign",
+                "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep"
+              },
+              "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+              "locale": "en-US",
+              "library": {
+                "name": "analytics.js",
+                "version": "next-1.84.4"
+              },
+              "campaign": {
+                "source": "example-source",
+                "medium": "example-medium",
+                "name": "example-name",
+                "term": "example-term",
+                "content": "example-content"
+              },
+              "timezone": "UTC"
+            },
+            "messageId": "ajs-next-1795967377771-ac82bb09-3d20-447e-9d43-d6f3087c524c",
+            "anonymousId": "82bb093d-2084-4e1d-83d6-f3087c524ce0",
+            "writeKey": "FAKE_WRITE_KEY_rn",
+            "userId": null,
+            "_metadata": {
+              "bundled": ["Segment.io"],
+              "unbundled": [],
+              "bundledIds": []
+            }
+          }
+        ],
+        "sentAt": "2026-11-29T15:49:38.025Z"
+      }
+    },
+    {
+      "scenario": "campaign-identify",
+      "method": "POST",
+      "path": "/v1/b",
+      "query": "",
+      "headers": {
+        "content-type": "text/plain",
+        "authorization": "Basic RkFLRV9XUklURV9LRVlfcm46",
+        "origin": "http://127.0.0.1:18765",
+        "referer": "http://127.0.0.1:18765/"
+      },
+      "raw_body_base64": "eyJ3cml0ZUtleSI6IkZBS0VfV1JJVEVfS0VZX3JuIiwiYmF0Y2giOlt7InRpbWVzdGFtcCI6IjIwMjYtMTEtMjlUMTU6NDk6MzguMDg1WiIsImludGVncmF0aW9ucyI6eyJTZWdtZW50LmlvIjp0cnVlfSwidHlwZSI6ImlkZW50aWZ5IiwidXNlcklkIjoic3ludGhldGljLXdlYi11c2VyIiwidHJhaXRzIjp7InRpZXIiOiJleGFtcGxlIn0sImNvbnRleHQiOnsicGFnZSI6eyJwYXRoIjoiL2NhbXBhaWduIiwicmVmZXJyZXIiOiIiLCJzZWFyY2giOiI/dXRtX3NvdXJjZT1leGFtcGxlLXNvdXJjZSZ1dG1fbWVkaXVtPWV4YW1wbGUtbWVkaXVtJnV0bV9jYW1wYWlnbj1leGFtcGxlLW5hbWUmdXRtX3Rlcm09ZXhhbXBsZS10ZXJtJnV0bV9jb250ZW50PWV4YW1wbGUtY29udGVudCZleHRyYT1rZWVwIiwidGl0bGUiOiJGaXh0dXJlIC9jYW1wYWlnbiIsInVybCI6Imh0dHA6Ly8xMjcuMC4wLjE6MTg3NjUvY2FtcGFpZ24/dXRtX3NvdXJjZT1leGFtcGxlLXNvdXJjZSZ1dG1fbWVkaXVtPWV4YW1wbGUtbWVkaXVtJnV0bV9jYW1wYWlnbj1leGFtcGxlLW5hbWUmdXRtX3Rlcm09ZXhhbXBsZS10ZXJtJnV0bV9jb250ZW50PWV4YW1wbGUtY29udGVudCZleHRyYT1rZWVwIn0sInVzZXJBZ2VudCI6Ik1vemlsbGEvNS4wIChpUGhvbmU7IENQVSBpUGhvbmUgT1MgMTdfNSBsaWtlIE1hYyBPUyBYKSBBcHBsZVdlYktpdC82MDUuMS4xNSAoS0hUTUwsIGxpa2UgR2Vja28pIFZlcnNpb24vMjcuMiBNb2JpbGUvMTVFMTQ4IFNhZmFyaS82MDQuMSIsImxvY2FsZSI6ImVuLVVTIiwibGlicmFyeSI6eyJuYW1lIjoiYW5hbHl0aWNzLmpzIiwidmVyc2lvbiI6Im5leHQtMS44NC40In0sImNhbXBhaWduIjp7InNvdXJjZSI6ImV4YW1wbGUtc291cmNlIiwibWVkaXVtIjoiZXhhbXBsZS1tZWRpdW0iLCJuYW1lIjoiZXhhbXBsZS1uYW1lIiwidGVybSI6ImV4YW1wbGUtdGVybSIsImNvbnRlbnQiOiJleGFtcGxlLWNvbnRlbnQifSwidGltZXpvbmUiOiJVVEMifSwibWVzc2FnZUlkIjoiYWpzLW5leHQtMTc5NTk2NzM3ODA4NS0wOTNkMjA4NC03ZTFkLTQzZDYtYjMwOC03YzUyNGNlMDA4NDQiLCJhbm9ueW1vdXNJZCI6IjgyYmIwOTNkLTIwODQtNGUxZC04M2Q2LWYzMDg3YzUyNGNlMCIsIndyaXRlS2V5IjoiRkFLRV9XUklURV9LRVlfcm4iLCJfbWV0YWRhdGEiOnsiYnVuZGxlZCI6WyJTZWdtZW50LmlvIl0sInVuYnVuZGxlZCI6W10sImJ1bmRsZWRJZHMiOltdfX1dLCJzZW50QXQiOiIyMDI2LTExLTI5VDE1OjQ5OjM4LjMzOVoifQ==",
+      "decoded": {
+        "writeKey": "FAKE_WRITE_KEY_rn",
+        "batch": [
+          {
+            "timestamp": "2026-11-29T15:49:38.085Z",
+            "integrations": {
+              "Segment.io": true
+            },
+            "type": "identify",
+            "userId": "synthetic-web-user",
+            "traits": {
+              "tier": "example"
+            },
+            "context": {
+              "page": {
+                "path": "/campaign",
+                "referrer": "",
+                "search": "?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep",
+                "title": "Fixture /campaign",
+                "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep"
+              },
+              "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+              "locale": "en-US",
+              "library": {
+                "name": "analytics.js",
+                "version": "next-1.84.4"
+              },
+              "campaign": {
+                "source": "example-source",
+                "medium": "example-medium",
+                "name": "example-name",
+                "term": "example-term",
+                "content": "example-content"
+              },
+              "timezone": "UTC"
+            },
+            "messageId": "ajs-next-1795967378085-093d2084-7e1d-43d6-b308-7c524ce00844",
+            "anonymousId": "82bb093d-2084-4e1d-83d6-f3087c524ce0",
+            "writeKey": "FAKE_WRITE_KEY_rn",
+            "_metadata": {
+              "bundled": ["Segment.io"],
+              "unbundled": [],
+              "bundledIds": []
+            }
+          }
+        ],
+        "sentAt": "2026-11-29T15:49:38.339Z"
+      }
+    },
+    {
+      "scenario": "cross-origin",
+      "method": "GET",
+      "path": "/v1/projects/FAKE_WRITE_KEY_rn/settings",
+      "query": "",
+      "headers": {
+        "origin": "http://127.0.0.1:18765",
+        "referer": "http://127.0.0.1:18765/"
+      },
+      "raw_body_base64": "",
+      "decoded": null
+    },
+    {
+      "scenario": "cross-origin",
+      "method": "OPTIONS",
+      "path": "/v1/b",
+      "query": "",
+      "headers": {
+        "origin": "http://127.0.0.1:18765",
+        "referer": "http://127.0.0.1:18765/",
+        "access-control-request-method": "POST",
+        "access-control-request-headers": "authorization"
+      },
+      "raw_body_base64": "",
+      "decoded": null
+    },
+    {
+      "scenario": "cross-origin",
+      "method": "POST",
+      "path": "/v1/b",
+      "query": "",
+      "headers": {
+        "content-type": "text/plain",
+        "authorization": "Basic RkFLRV9XUklURV9LRVlfcm46",
+        "origin": "http://127.0.0.1:18765",
+        "referer": "http://127.0.0.1:18765/"
+      },
+      "raw_body_base64": "eyJ3cml0ZUtleSI6IkZBS0VfV1JJVEVfS0VZX3JuIiwiYmF0Y2giOlt7InRpbWVzdGFtcCI6IjIwMjYtMTEtMjlUMTU6NDk6MzguNjgxWiIsImludGVncmF0aW9ucyI6eyJTZWdtZW50LmlvIjp0cnVlfSwidHlwZSI6InBhZ2UiLCJwcm9wZXJ0aWVzIjp7InBhdGgiOiIvbGFuZGluZyIsInJlZmVycmVyIjoiaHR0cDovL2xvY2FsaG9zdDoxODc2NS8iLCJzZWFyY2giOiIiLCJ0aXRsZSI6IkZpeHR1cmUgL2xhbmRpbmciLCJ1cmwiOiJodHRwOi8vMTI3LjAuMC4xOjE4NzY1L2xhbmRpbmcifSwiY29udGV4dCI6eyJwYWdlIjp7InBhdGgiOiIvbGFuZGluZyIsInJlZmVycmVyIjoiaHR0cDovL2xvY2FsaG9zdDoxODc2NS8iLCJzZWFyY2giOiIiLCJ0aXRsZSI6IkZpeHR1cmUgL2xhbmRpbmciLCJ1cmwiOiJodHRwOi8vMTI3LjAuMC4xOjE4NzY1L2xhbmRpbmcifSwidXNlckFnZW50IjoiTW96aWxsYS81LjAgKGlQaG9uZTsgQ1BVIGlQaG9uZSBPUyAxN181IGxpa2UgTWFjIE9TIFgpIEFwcGxlV2ViS2l0LzYwNS4xLjE1IChLSFRNTCwgbGlrZSBHZWNrbykgVmVyc2lvbi8yNy4yIE1vYmlsZS8xNUUxNDggU2FmYXJpLzYwNC4xIiwibG9jYWxlIjoiZW4tVVMiLCJsaWJyYXJ5Ijp7Im5hbWUiOiJhbmFseXRpY3MuanMiLCJ2ZXJzaW9uIjoibmV4dC0xLjg0LjQifSwidGltZXpvbmUiOiJVVEMifSwibWVzc2FnZUlkIjoiYWpzLW5leHQtMTc5NTk2NzM3ODY4MS0yMTNhODZlMC1lZmViLTRmOTctODYwYS05NTBjOTllMzE5OGUiLCJhbm9ueW1vdXNJZCI6IjNhODZlMGVmLWViNmYtNDc0Ni04YTk1LTBjOTllMzE5OGVjYSIsIndyaXRlS2V5IjoiRkFLRV9XUklURV9LRVlfcm4iLCJ1c2VySWQiOm51bGwsIl9tZXRhZGF0YSI6eyJidW5kbGVkIjpbIlNlZ21lbnQuaW8iXSwidW5idW5kbGVkIjpbXSwiYnVuZGxlZElkcyI6W119fV0sInNlbnRBdCI6IjIwMjYtMTEtMjlUMTU6NDk6MzguOTM2WiJ9",
+      "decoded": {
+        "writeKey": "FAKE_WRITE_KEY_rn",
+        "batch": [
+          {
+            "timestamp": "2026-11-29T15:49:38.681Z",
+            "integrations": {
+              "Segment.io": true
+            },
+            "type": "page",
+            "properties": {
+              "path": "/landing",
+              "referrer": "http://localhost:18765/",
+              "search": "",
+              "title": "Fixture /landing",
+              "url": "http://127.0.0.1:18765/landing"
+            },
+            "context": {
+              "page": {
+                "path": "/landing",
+                "referrer": "http://localhost:18765/",
+                "search": "",
+                "title": "Fixture /landing",
+                "url": "http://127.0.0.1:18765/landing"
+              },
+              "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+              "locale": "en-US",
+              "library": {
+                "name": "analytics.js",
+                "version": "next-1.84.4"
+              },
+              "timezone": "UTC"
+            },
+            "messageId": "ajs-next-1795967378681-213a86e0-efeb-4f97-860a-950c99e3198e",
+            "anonymousId": "3a86e0ef-eb6f-4746-8a95-0c99e3198eca",
+            "writeKey": "FAKE_WRITE_KEY_rn",
+            "userId": null,
+            "_metadata": {
+              "bundled": ["Segment.io"],
+              "unbundled": [],
+              "bundledIds": []
+            }
+          }
+        ],
+        "sentAt": "2026-11-29T15:49:38.936Z"
+      }
+    },
+    {
+      "scenario": "spa",
+      "method": "POST",
+      "path": "/v1/b",
+      "query": "",
+      "headers": {
+        "content-type": "text/plain",
+        "authorization": "Basic RkFLRV9XUklURV9LRVlfcm46",
+        "origin": "http://127.0.0.1:18765",
+        "referer": "http://127.0.0.1:18765/"
+      },
+      "raw_body_base64": "eyJ3cml0ZUtleSI6IkZBS0VfV1JJVEVfS0VZX3JuIiwiYmF0Y2giOlt7InRpbWVzdGFtcCI6IjIwMjYtMTEtMjlUMTU6NDk6MzguOTk0WiIsImludGVncmF0aW9ucyI6eyJTZWdtZW50LmlvIjp0cnVlfSwidHlwZSI6InBhZ2UiLCJwcm9wZXJ0aWVzIjp7InBhdGgiOiIvc3BhIiwicmVmZXJyZXIiOiJodHRwOi8vbG9jYWxob3N0OjE4NzY1LyIsInNlYXJjaCI6Ij9zdGVwPTIiLCJ0aXRsZSI6IkZpeHR1cmUgU1BBIiwidXJsIjoiaHR0cDovLzEyNy4wLjAuMToxODc2NS9zcGE/c3RlcD0yIiwibmFtZSI6IlN5bnRoZXRpYyBTUEEifSwibmFtZSI6IlN5bnRoZXRpYyBTUEEiLCJjb250ZXh0Ijp7InBhZ2UiOnsicGF0aCI6Ii9zcGEiLCJyZWZlcnJlciI6Imh0dHA6Ly9sb2NhbGhvc3Q6MTg3NjUvIiwic2VhcmNoIjoiP3N0ZXA9MiIsInRpdGxlIjoiRml4dHVyZSBTUEEiLCJ1cmwiOiJodHRwOi8vMTI3LjAuMC4xOjE4NzY1L3NwYT9zdGVwPTIifSwidXNlckFnZW50IjoiTW96aWxsYS81LjAgKGlQaG9uZTsgQ1BVIGlQaG9uZSBPUyAxN181IGxpa2UgTWFjIE9TIFgpIEFwcGxlV2ViS2l0LzYwNS4xLjE1IChLSFRNTCwgbGlrZSBHZWNrbykgVmVyc2lvbi8yNy4yIE1vYmlsZS8xNUUxNDggU2FmYXJpLzYwNC4xIiwibG9jYWxlIjoiZW4tVVMiLCJsaWJyYXJ5Ijp7Im5hbWUiOiJhbmFseXRpY3MuanMiLCJ2ZXJzaW9uIjoibmV4dC0xLjg0LjQifSwiY2FtcGFpZ24iOnt9LCJ0aW1lem9uZSI6IlVUQyJ9LCJtZXNzYWdlSWQiOiJhanMtbmV4dC0xNzk1OTY3Mzc4OTk0LWUwZWZlYjZmLTk3NDYtNGE5NS04Yzk5LWUzMTk4ZWNhYmVmNSIsImFub255bW91c0lkIjoiM2E4NmUwZWYtZWI2Zi00NzQ2LThhOTUtMGM5OWUzMTk4ZWNhIiwid3JpdGVLZXkiOiJGQUtFX1dSSVRFX0tFWV9ybiIsInVzZXJJZCI6bnVsbCwiX21ldGFkYXRhIjp7ImJ1bmRsZWQiOlsiU2VnbWVudC5pbyJdLCJ1bmJ1bmRsZWQiOltdLCJidW5kbGVkSWRzIjpbXX19XSwic2VudEF0IjoiMjAyNi0xMS0yOVQxNTo0OTozOS4yNDhaIn0=",
+      "decoded": {
+        "writeKey": "FAKE_WRITE_KEY_rn",
+        "batch": [
+          {
+            "timestamp": "2026-11-29T15:49:38.994Z",
+            "integrations": {
+              "Segment.io": true
+            },
+            "type": "page",
+            "properties": {
+              "path": "/spa",
+              "referrer": "http://localhost:18765/",
+              "search": "?step=2",
+              "title": "Fixture SPA",
+              "url": "http://127.0.0.1:18765/spa?step=2",
+              "name": "Synthetic SPA"
+            },
+            "name": "Synthetic SPA",
+            "context": {
+              "page": {
+                "path": "/spa",
+                "referrer": "http://localhost:18765/",
+                "search": "?step=2",
+                "title": "Fixture SPA",
+                "url": "http://127.0.0.1:18765/spa?step=2"
+              },
+              "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+              "locale": "en-US",
+              "library": {
+                "name": "analytics.js",
+                "version": "next-1.84.4"
+              },
+              "campaign": {},
+              "timezone": "UTC"
+            },
+            "messageId": "ajs-next-1795967378994-e0efeb6f-9746-4a95-8c99-e3198ecabef5",
+            "anonymousId": "3a86e0ef-eb6f-4746-8a95-0c99e3198eca",
+            "writeKey": "FAKE_WRITE_KEY_rn",
+            "userId": null,
+            "_metadata": {
+              "bundled": ["Segment.io"],
+              "unbundled": [],
+              "bundledIds": []
+            }
+          }
+        ],
+        "sentAt": "2026-11-29T15:49:39.248Z"
+      }
+    },
+    {
+      "scenario": "anonymous-track",
+      "method": "POST",
+      "path": "/v1/b",
+      "query": "",
+      "headers": {
+        "content-type": "text/plain",
+        "authorization": "Basic RkFLRV9XUklURV9LRVlfcm46",
+        "origin": "http://127.0.0.1:18765",
+        "referer": "http://127.0.0.1:18765/"
+      },
+      "raw_body_base64": "eyJ3cml0ZUtleSI6IkZBS0VfV1JJVEVfS0VZX3JuIiwiYmF0Y2giOlt7InRpbWVzdGFtcCI6IjIwMjYtMTEtMjlUMTU6NDk6MzkuMjU0WiIsImludGVncmF0aW9ucyI6eyJTZWdtZW50LmlvIjp0cnVlfSwiZXZlbnQiOiJTeW50aGV0aWMgQW5vbnltb3VzIiwidHlwZSI6InRyYWNrIiwicHJvcGVydGllcyI6e30sImNvbnRleHQiOnsicGFnZSI6eyJwYXRoIjoiL3NwYSIsInJlZmVycmVyIjoiaHR0cDovL2xvY2FsaG9zdDoxODc2NS8iLCJzZWFyY2giOiI/c3RlcD0yIiwidGl0bGUiOiJGaXh0dXJlIFNQQSIsInVybCI6Imh0dHA6Ly8xMjcuMC4wLjE6MTg3NjUvc3BhP3N0ZXA9MiJ9LCJ1c2VyQWdlbnQiOiJNb3ppbGxhLzUuMCAoaVBob25lOyBDUFUgaVBob25lIE9TIDE3XzUgbGlrZSBNYWMgT1MgWCkgQXBwbGVXZWJLaXQvNjA1LjEuMTUgKEtIVE1MLCBsaWtlIEdlY2tvKSBWZXJzaW9uLzI3LjIgTW9iaWxlLzE1RTE0OCBTYWZhcmkvNjA0LjEiLCJsb2NhbGUiOiJlbi1VUyIsImxpYnJhcnkiOnsibmFtZSI6ImFuYWx5dGljcy5qcyIsInZlcnNpb24iOiJuZXh0LTEuODQuNCJ9LCJjYW1wYWlnbiI6e30sInRpbWV6b25lIjoiVVRDIn0sIm1lc3NhZ2VJZCI6ImFqcy1uZXh0LTE3OTU5NjczNzkyNTQtZWI2Zjk3NDYtMGE5NS00Yzk5LWEzMTktOGVjYWJlZjViNzMwIiwiYW5vbnltb3VzSWQiOiIzYTg2ZTBlZi1lYjZmLTQ3NDYtOGE5NS0wYzk5ZTMxOThlY2EiLCJ3cml0ZUtleSI6IkZBS0VfV1JJVEVfS0VZX3JuIiwidXNlcklkIjpudWxsLCJfbWV0YWRhdGEiOnsiYnVuZGxlZCI6WyJTZWdtZW50LmlvIl0sInVuYnVuZGxlZCI6W10sImJ1bmRsZWRJZHMiOltdfX1dLCJzZW50QXQiOiIyMDI2LTExLTI5VDE1OjQ5OjM5LjUwOVoifQ==",
+      "decoded": {
+        "writeKey": "FAKE_WRITE_KEY_rn",
+        "batch": [
+          {
+            "timestamp": "2026-11-29T15:49:39.254Z",
+            "integrations": {
+              "Segment.io": true
+            },
+            "event": "Synthetic Anonymous",
+            "type": "track",
+            "properties": {},
+            "context": {
+              "page": {
+                "path": "/spa",
+                "referrer": "http://localhost:18765/",
+                "search": "?step=2",
+                "title": "Fixture SPA",
+                "url": "http://127.0.0.1:18765/spa?step=2"
+              },
+              "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+              "locale": "en-US",
+              "library": {
+                "name": "analytics.js",
+                "version": "next-1.84.4"
+              },
+              "campaign": {},
+              "timezone": "UTC"
+            },
+            "messageId": "ajs-next-1795967379254-eb6f9746-0a95-4c99-a319-8ecabef5b730",
+            "anonymousId": "3a86e0ef-eb6f-4746-8a95-0c99e3198eca",
+            "writeKey": "FAKE_WRITE_KEY_rn",
+            "userId": null,
+            "_metadata": {
+              "bundled": ["Segment.io"],
+              "unbundled": [],
+              "bundledIds": []
+            }
+          }
+        ],
+        "sentAt": "2026-11-29T15:49:39.509Z"
+      }
+    },
+    {
+      "scenario": "identify",
+      "method": "POST",
+      "path": "/v1/b",
+      "query": "",
+      "headers": {
+        "content-type": "text/plain",
+        "authorization": "Basic RkFLRV9XUklURV9LRVlfcm46",
+        "origin": "http://127.0.0.1:18765",
+        "referer": "http://127.0.0.1:18765/"
+      },
+      "raw_body_base64": "eyJ3cml0ZUtleSI6IkZBS0VfV1JJVEVfS0VZX3JuIiwiYmF0Y2giOlt7InRpbWVzdGFtcCI6IjIwMjYtMTEtMjlUMTU6NDk6MzkuNTcxWiIsImludGVncmF0aW9ucyI6eyJTZWdtZW50LmlvIjp0cnVlfSwidHlwZSI6ImlkZW50aWZ5IiwidXNlcklkIjoic3ludGhldGljLXdlYi11c2VyIiwidHJhaXRzIjp7InRpZXIiOiJleGFtcGxlIn0sImNvbnRleHQiOnsicGFnZSI6eyJwYXRoIjoiL3NwYSIsInJlZmVycmVyIjoiaHR0cDovL2xvY2FsaG9zdDoxODc2NS8iLCJzZWFyY2giOiI/c3RlcD0yIiwidGl0bGUiOiJGaXh0dXJlIFNQQSIsInVybCI6Imh0dHA6Ly8xMjcuMC4wLjE6MTg3NjUvc3BhP3N0ZXA9MiJ9LCJ1c2VyQWdlbnQiOiJNb3ppbGxhLzUuMCAoaVBob25lOyBDUFUgaVBob25lIE9TIDE3XzUgbGlrZSBNYWMgT1MgWCkgQXBwbGVXZWJLaXQvNjA1LjEuMTUgKEtIVE1MLCBsaWtlIEdlY2tvKSBWZXJzaW9uLzI3LjIgTW9iaWxlLzE1RTE0OCBTYWZhcmkvNjA0LjEiLCJsb2NhbGUiOiJlbi1VUyIsImxpYnJhcnkiOnsibmFtZSI6ImFuYWx5dGljcy5qcyIsInZlcnNpb24iOiJuZXh0LTEuODQuNCJ9LCJjYW1wYWlnbiI6e30sInRpbWV6b25lIjoiVVRDIn0sIm1lc3NhZ2VJZCI6ImFqcy1uZXh0LTE3OTU5NjczNzk1NzEtOTc0NjBhOTUtMGM5OS00MzE5LThlY2EtYmVmNWI3MzBiOWM3IiwiYW5vbnltb3VzSWQiOiIzYTg2ZTBlZi1lYjZmLTQ3NDYtOGE5NS0wYzk5ZTMxOThlY2EiLCJ3cml0ZUtleSI6IkZBS0VfV1JJVEVfS0VZX3JuIiwiX21ldGFkYXRhIjp7ImJ1bmRsZWQiOlsiU2VnbWVudC5pbyJdLCJ1bmJ1bmRsZWQiOltdLCJidW5kbGVkSWRzIjpbXX19XSwic2VudEF0IjoiMjAyNi0xMS0yOVQxNTo0OTozOS44MjRaIn0=",
+      "decoded": {
+        "writeKey": "FAKE_WRITE_KEY_rn",
+        "batch": [
+          {
+            "timestamp": "2026-11-29T15:49:39.571Z",
+            "integrations": {
+              "Segment.io": true
+            },
+            "type": "identify",
+            "userId": "synthetic-web-user",
+            "traits": {
+              "tier": "example"
+            },
+            "context": {
+              "page": {
+                "path": "/spa",
+                "referrer": "http://localhost:18765/",
+                "search": "?step=2",
+                "title": "Fixture SPA",
+                "url": "http://127.0.0.1:18765/spa?step=2"
+              },
+              "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+              "locale": "en-US",
+              "library": {
+                "name": "analytics.js",
+                "version": "next-1.84.4"
+              },
+              "campaign": {},
+              "timezone": "UTC"
+            },
+            "messageId": "ajs-next-1795967379571-97460a95-0c99-4319-8eca-bef5b730b9c7",
+            "anonymousId": "3a86e0ef-eb6f-4746-8a95-0c99e3198eca",
+            "writeKey": "FAKE_WRITE_KEY_rn",
+            "_metadata": {
+              "bundled": ["Segment.io"],
+              "unbundled": [],
+              "bundledIds": []
+            }
+          }
+        ],
+        "sentAt": "2026-11-29T15:49:39.824Z"
+      }
+    },
+    {
+      "scenario": "group",
+      "method": "POST",
+      "path": "/v1/b",
+      "query": "",
+      "headers": {
+        "content-type": "text/plain",
+        "authorization": "Basic RkFLRV9XUklURV9LRVlfcm46",
+        "origin": "http://127.0.0.1:18765",
+        "referer": "http://127.0.0.1:18765/"
+      },
+      "raw_body_base64": "eyJ3cml0ZUtleSI6IkZBS0VfV1JJVEVfS0VZX3JuIiwiYmF0Y2giOlt7InRpbWVzdGFtcCI6IjIwMjYtMTEtMjlUMTU6NDk6MzkuODg1WiIsImludGVncmF0aW9ucyI6eyJTZWdtZW50LmlvIjp0cnVlfSwidHlwZSI6Imdyb3VwIiwidHJhaXRzIjp7InBsYW4iOiJleGFtcGxlIn0sImdyb3VwSWQiOiJzeW50aGV0aWMtd2ViLWdyb3VwIiwiY29udGV4dCI6eyJwYWdlIjp7InBhdGgiOiIvc3BhIiwicmVmZXJyZXIiOiJodHRwOi8vbG9jYWxob3N0OjE4NzY1LyIsInNlYXJjaCI6Ij9zdGVwPTIiLCJ0aXRsZSI6IkZpeHR1cmUgU1BBIiwidXJsIjoiaHR0cDovLzEyNy4wLjAuMToxODc2NS9zcGE/c3RlcD0yIn0sInVzZXJBZ2VudCI6Ik1vemlsbGEvNS4wIChpUGhvbmU7IENQVSBpUGhvbmUgT1MgMTdfNSBsaWtlIE1hYyBPUyBYKSBBcHBsZVdlYktpdC82MDUuMS4xNSAoS0hUTUwsIGxpa2UgR2Vja28pIFZlcnNpb24vMjcuMiBNb2JpbGUvMTVFMTQ4IFNhZmFyaS82MDQuMSIsImxvY2FsZSI6ImVuLVVTIiwibGlicmFyeSI6eyJuYW1lIjoiYW5hbHl0aWNzLmpzIiwidmVyc2lvbiI6Im5leHQtMS44NC40In0sImNhbXBhaWduIjp7fSwidGltZXpvbmUiOiJVVEMifSwibWVzc2FnZUlkIjoiYWpzLW5leHQtMTc5NTk2NzM3OTg4NS0wYTk1MGM5OS1lMzE5LTRlY2EtYmVmNS1iNzMwYjljNzQyNzEiLCJ1c2VySWQiOiJzeW50aGV0aWMtd2ViLXVzZXIiLCJhbm9ueW1vdXNJZCI6IjNhODZlMGVmLWViNmYtNDc0Ni04YTk1LTBjOTllMzE5OGVjYSIsIndyaXRlS2V5IjoiRkFLRV9XUklURV9LRVlfcm4iLCJfbWV0YWRhdGEiOnsiYnVuZGxlZCI6WyJTZWdtZW50LmlvIl0sInVuYnVuZGxlZCI6W10sImJ1bmRsZWRJZHMiOltdfX1dLCJzZW50QXQiOiIyMDI2LTExLTI5VDE1OjQ5OjQwLjEzOVoifQ==",
+      "decoded": {
+        "writeKey": "FAKE_WRITE_KEY_rn",
+        "batch": [
+          {
+            "timestamp": "2026-11-29T15:49:39.885Z",
+            "integrations": {
+              "Segment.io": true
+            },
+            "type": "group",
+            "traits": {
+              "plan": "example"
+            },
+            "groupId": "synthetic-web-group",
+            "context": {
+              "page": {
+                "path": "/spa",
+                "referrer": "http://localhost:18765/",
+                "search": "?step=2",
+                "title": "Fixture SPA",
+                "url": "http://127.0.0.1:18765/spa?step=2"
+              },
+              "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+              "locale": "en-US",
+              "library": {
+                "name": "analytics.js",
+                "version": "next-1.84.4"
+              },
+              "campaign": {},
+              "timezone": "UTC"
+            },
+            "messageId": "ajs-next-1795967379885-0a950c99-e319-4eca-bef5-b730b9c74271",
+            "userId": "synthetic-web-user",
+            "anonymousId": "3a86e0ef-eb6f-4746-8a95-0c99e3198eca",
+            "writeKey": "FAKE_WRITE_KEY_rn",
+            "_metadata": {
+              "bundled": ["Segment.io"],
+              "unbundled": [],
+              "bundledIds": []
+            }
+          }
+        ],
+        "sentAt": "2026-11-29T15:49:40.139Z"
+      }
+    },
+    {
+      "scenario": "identified-track",
+      "method": "POST",
+      "path": "/v1/b",
+      "query": "",
+      "headers": {
+        "content-type": "text/plain",
+        "authorization": "Basic RkFLRV9XUklURV9LRVlfcm46",
+        "origin": "http://127.0.0.1:18765",
+        "referer": "http://127.0.0.1:18765/"
+      },
+      "raw_body_base64": "eyJ3cml0ZUtleSI6IkZBS0VfV1JJVEVfS0VZX3JuIiwiYmF0Y2giOlt7InRpbWVzdGFtcCI6IjIwMjYtMTEtMjlUMTU6NDk6NDAuMTk1WiIsImludGVncmF0aW9ucyI6eyJTZWdtZW50LmlvIjp0cnVlfSwiZXZlbnQiOiJTeW50aGV0aWMgSWRlbnRpZmllZCIsInR5cGUiOiJ0cmFjayIsInByb3BlcnRpZXMiOnt9LCJjb250ZXh0Ijp7InBhZ2UiOnsicGF0aCI6Ii9zcGEiLCJyZWZlcnJlciI6Imh0dHA6Ly9sb2NhbGhvc3Q6MTg3NjUvIiwic2VhcmNoIjoiP3N0ZXA9MiIsInRpdGxlIjoiRml4dHVyZSBTUEEiLCJ1cmwiOiJodHRwOi8vMTI3LjAuMC4xOjE4NzY1L3NwYT9zdGVwPTIifSwidXNlckFnZW50IjoiTW96aWxsYS81LjAgKGlQaG9uZTsgQ1BVIGlQaG9uZSBPUyAxN181IGxpa2UgTWFjIE9TIFgpIEFwcGxlV2ViS2l0LzYwNS4xLjE1IChLSFRNTCwgbGlrZSBHZWNrbykgVmVyc2lvbi8yNy4yIE1vYmlsZS8xNUUxNDggU2FmYXJpLzYwNC4xIiwibG9jYWxlIjoiZW4tVVMiLCJsaWJyYXJ5Ijp7Im5hbWUiOiJhbmFseXRpY3MuanMiLCJ2ZXJzaW9uIjoibmV4dC0xLjg0LjQifSwiY2FtcGFpZ24iOnt9LCJ0aW1lem9uZSI6IlVUQyJ9LCJtZXNzYWdlSWQiOiJhanMtbmV4dC0xNzk1OTY3MzgwMTk1LTBjOTllMzE5LThlY2EtNGVmNS1iNzMwLWI5Yzc0MjcxMTBjOCIsInVzZXJJZCI6InN5bnRoZXRpYy13ZWItdXNlciIsImFub255bW91c0lkIjoiM2E4NmUwZWYtZWI2Zi00NzQ2LThhOTUtMGM5OWUzMTk4ZWNhIiwid3JpdGVLZXkiOiJGQUtFX1dSSVRFX0tFWV9ybiIsIl9tZXRhZGF0YSI6eyJidW5kbGVkIjpbIlNlZ21lbnQuaW8iXSwidW5idW5kbGVkIjpbXSwiYnVuZGxlZElkcyI6W119fV0sInNlbnRBdCI6IjIwMjYtMTEtMjlUMTU6NDk6NDAuNDQ5WiJ9",
+      "decoded": {
+        "writeKey": "FAKE_WRITE_KEY_rn",
+        "batch": [
+          {
+            "timestamp": "2026-11-29T15:49:40.195Z",
+            "integrations": {
+              "Segment.io": true
+            },
+            "event": "Synthetic Identified",
+            "type": "track",
+            "properties": {},
+            "context": {
+              "page": {
+                "path": "/spa",
+                "referrer": "http://localhost:18765/",
+                "search": "?step=2",
+                "title": "Fixture SPA",
+                "url": "http://127.0.0.1:18765/spa?step=2"
+              },
+              "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+              "locale": "en-US",
+              "library": {
+                "name": "analytics.js",
+                "version": "next-1.84.4"
+              },
+              "campaign": {},
+              "timezone": "UTC"
+            },
+            "messageId": "ajs-next-1795967380195-0c99e319-8eca-4ef5-b730-b9c7427110c8",
+            "userId": "synthetic-web-user",
+            "anonymousId": "3a86e0ef-eb6f-4746-8a95-0c99e3198eca",
+            "writeKey": "FAKE_WRITE_KEY_rn",
+            "_metadata": {
+              "bundled": ["Segment.io"],
+              "unbundled": [],
+              "bundledIds": []
+            }
+          }
+        ],
+        "sentAt": "2026-11-29T15:49:40.449Z"
+      }
+    },
+    {
+      "scenario": "same-site",
+      "method": "GET",
+      "path": "/v1/projects/FAKE_WRITE_KEY_rn/settings",
+      "query": "",
+      "headers": {
+        "origin": "http://127.0.0.1:18765",
+        "referer": "http://127.0.0.1:18765/"
+      },
+      "raw_body_base64": "",
+      "decoded": null
+    },
+    {
+      "scenario": "same-site",
+      "method": "POST",
+      "path": "/v1/b",
+      "query": "",
+      "headers": {
+        "content-type": "text/plain",
+        "authorization": "Basic RkFLRV9XUklURV9LRVlfcm46",
+        "origin": "http://127.0.0.1:18765",
+        "referer": "http://127.0.0.1:18765/"
+      },
+      "raw_body_base64": "eyJ3cml0ZUtleSI6IkZBS0VfV1JJVEVfS0VZX3JuIiwiYmF0Y2giOlt7InRpbWVzdGFtcCI6IjIwMjYtMTEtMjlUMTU6NDk6NDAuNTc3WiIsImludGVncmF0aW9ucyI6eyJTZWdtZW50LmlvIjp0cnVlfSwidHlwZSI6InBhZ2UiLCJwcm9wZXJ0aWVzIjp7InBhdGgiOiIvc2Vjb25kIiwicmVmZXJyZXIiOiJodHRwOi8vMTI3LjAuMC4xOjE4NzY1L3NwYT9zdGVwPTIiLCJzZWFyY2giOiIiLCJ0aXRsZSI6IkZpeHR1cmUgL3NlY29uZCIsInVybCI6Imh0dHA6Ly8xMjcuMC4wLjE6MTg3NjUvc2Vjb25kIn0sImNvbnRleHQiOnsicGFnZSI6eyJwYXRoIjoiL3NlY29uZCIsInJlZmVycmVyIjoiaHR0cDovLzEyNy4wLjAuMToxODc2NS9zcGE/c3RlcD0yIiwic2VhcmNoIjoiIiwidGl0bGUiOiJGaXh0dXJlIC9zZWNvbmQiLCJ1cmwiOiJodHRwOi8vMTI3LjAuMC4xOjE4NzY1L3NlY29uZCJ9LCJ1c2VyQWdlbnQiOiJNb3ppbGxhLzUuMCAoaVBob25lOyBDUFUgaVBob25lIE9TIDE3XzUgbGlrZSBNYWMgT1MgWCkgQXBwbGVXZWJLaXQvNjA1LjEuMTUgKEtIVE1MLCBsaWtlIEdlY2tvKSBWZXJzaW9uLzI3LjIgTW9iaWxlLzE1RTE0OCBTYWZhcmkvNjA0LjEiLCJsb2NhbGUiOiJlbi1VUyIsImxpYnJhcnkiOnsibmFtZSI6ImFuYWx5dGljcy5qcyIsInZlcnNpb24iOiJuZXh0LTEuODQuNCJ9LCJ0aW1lem9uZSI6IlVUQyJ9LCJtZXNzYWdlSWQiOiJhanMtbmV4dC0xNzk1OTY3MzgwNTc3LWRmNDhiYTM2LWYwOTAtNGE4OC1hNWZmLTliZGM1MzYxOTRjZCIsInVzZXJJZCI6InN5bnRoZXRpYy13ZWItdXNlciIsImFub255bW91c0lkIjoiM2E4NmUwZWYtZWI2Zi00NzQ2LThhOTUtMGM5OWUzMTk4ZWNhIiwid3JpdGVLZXkiOiJGQUtFX1dSSVRFX0tFWV9ybiIsIl9tZXRhZGF0YSI6eyJidW5kbGVkIjpbIlNlZ21lbnQuaW8iXSwidW5idW5kbGVkIjpbXSwiYnVuZGxlZElkcyI6W119fV0sInNlbnRBdCI6IjIwMjYtMTEtMjlUMTU6NDk6NDAuODMwWiJ9",
+      "decoded": {
+        "writeKey": "FAKE_WRITE_KEY_rn",
+        "batch": [
+          {
+            "timestamp": "2026-11-29T15:49:40.577Z",
+            "integrations": {
+              "Segment.io": true
+            },
+            "type": "page",
+            "properties": {
+              "path": "/second",
+              "referrer": "http://127.0.0.1:18765/spa?step=2",
+              "search": "",
+              "title": "Fixture /second",
+              "url": "http://127.0.0.1:18765/second"
+            },
+            "context": {
+              "page": {
+                "path": "/second",
+                "referrer": "http://127.0.0.1:18765/spa?step=2",
+                "search": "",
+                "title": "Fixture /second",
+                "url": "http://127.0.0.1:18765/second"
+              },
+              "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+              "locale": "en-US",
+              "library": {
+                "name": "analytics.js",
+                "version": "next-1.84.4"
+              },
+              "timezone": "UTC"
+            },
+            "messageId": "ajs-next-1795967380577-df48ba36-f090-4a88-a5ff-9bdc536194cd",
+            "userId": "synthetic-web-user",
+            "anonymousId": "3a86e0ef-eb6f-4746-8a95-0c99e3198eca",
+            "writeKey": "FAKE_WRITE_KEY_rn",
+            "_metadata": {
+              "bundled": ["Segment.io"],
+              "unbundled": [],
+              "bundledIds": []
+            }
+          }
+        ],
+        "sentAt": "2026-11-29T15:49:40.830Z"
+      }
+    }
+  ]
+}

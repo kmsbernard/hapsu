@@ -17,7 +17,7 @@ import {
 import { quotaConfig } from "../quota/config.ts";
 import { isolateQuotaGate, type QuotaDecision } from "../quota/gate.ts";
 import { readBody } from "./body.ts";
-import { ConfigError, shellLimits } from "./config.ts";
+import { ConfigError, privacySettings, shellLimits } from "./config.ts";
 import { geoFromCf } from "./geo.ts";
 import { keyResolverFromSecret } from "./keys.ts";
 import { emitQuarantineSamples, quarantineSampleRate } from "./quarantine.ts";
@@ -237,6 +237,7 @@ export async function handleIngest(
     const limits = shellLimits(env);
     const sampleRate = quarantineSampleRate(env);
     const quota = quotaConfig(env);
+    const privacy = privacySettings(env);
     const info = requestInfo(request);
 
     // 2. Headers. The adapter contract cannot say "this encoding is not supported", so the
@@ -267,6 +268,8 @@ export async function handleIngest(
     // 4. Body.
     const read = await timed("body", () => readBody(request.body, encoding, limits));
     log.wire_bytes = read.wireBytes;
+    // What the body was read as: `detect` is resolved by now.
+    log.encoding = read.encoding;
     if (!read.ok) return fail(read.reason);
     log.body_bytes = read.body.byteLength;
 
@@ -313,6 +316,9 @@ export async function handleIngest(
         projectId: resolved.projectId,
         receivedAt,
         geo: geoFromCf(request.cf as IncomingRequestCfProperties | undefined),
+        // Read only when the deployment collects IP addresses; never logged.
+        clientIp: privacy.collectIp ? request.headers.get("cf-connecting-ip") : null,
+        privacy,
         onRow: (row, edge, eventIndex, edgeIndex) => {
           const start = performance.now();
           try {

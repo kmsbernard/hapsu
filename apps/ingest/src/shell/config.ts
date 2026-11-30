@@ -1,3 +1,5 @@
+import { DEFAULT_PRIVACY } from "../adapters/hygiene.ts";
+import type { PrivacySettings } from "../adapters/types.ts";
 import type { Env } from "../env.ts";
 import { DEFAULT_MAX_OUTPUT_BYTES } from "../pipeline/limits.ts";
 
@@ -51,6 +53,38 @@ export function unitInterval(name: string, value: unknown, fallback: number): nu
     throw new ConfigError(`var ${name} must be a number between 0 and 1`);
   }
   return n;
+}
+
+/**
+ * "true" or "false" from a `vars` value. Only a var that is not set at all means `fallback`:
+ * an empty one is a mistake like any other, and for a privacy setting a mistake must stop
+ * ingestion rather than pick a side.
+ */
+export function booleanVar(name: string, value: unknown, fallback: boolean): boolean {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === "boolean") return value;
+  const text = String(value).trim().toLowerCase();
+  if (text === "true") return true;
+  if (text === "false") return false;
+  // Never guessed: a typo must not silently switch IP collection on or a protection off.
+  throw new ConfigError(`var ${name} must be "true" or "false"`);
+}
+
+/** The deployment's personal-data settings from the `PRIVACY_*` vars. */
+export function privacySettings(env: Env): PrivacySettings {
+  return {
+    collectIp: booleanVar("PRIVACY_COLLECT_IP", env.PRIVACY_COLLECT_IP, DEFAULT_PRIVACY.collectIp),
+    collectUserAgent: booleanVar(
+      "PRIVACY_COLLECT_USER_AGENT",
+      env.PRIVACY_COLLECT_USER_AGENT,
+      DEFAULT_PRIVACY.collectUserAgent,
+    ),
+    stripUrlQuery: booleanVar(
+      "PRIVACY_STRIP_URL_QUERY",
+      env.PRIVACY_STRIP_URL_QUERY,
+      DEFAULT_PRIVACY.stripUrlQuery,
+    ),
+  };
 }
 
 let cached: { key: string; limits: ShellLimits } | null = null;

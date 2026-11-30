@@ -1,5 +1,6 @@
 import { eventsRowSchema, identityEdgesRowSchema } from "@hapsu/schema";
 import { expect } from "vitest";
+import { DEFAULT_PRIVACY } from "../../../src/adapters/hygiene.ts";
 import {
   normalizeSegmentPayload,
   type SegmentPayload,
@@ -8,6 +9,7 @@ import type {
   Geo,
   NormalizeContext,
   NormalizeResult,
+  PrivacySettings,
   RequestInfo,
 } from "../../../src/adapters/types.ts";
 import { DEFAULT_LIMITS } from "../../../src/pipeline/limits.ts";
@@ -66,14 +68,27 @@ export function expectColumns(row: object, expected: Record<string, unknown>): v
 /** Normalizes messages as one batch and checks that every output is sendable. */
 export async function normalize(
   messages: unknown[],
-  options: { geo?: Geo | null; batchSentAt?: unknown; batchContext?: Record<string, unknown> } = {},
+  options: {
+    geo?: Geo | null;
+    batchSentAt?: unknown;
+    batchContext?: Record<string, unknown>;
+    clientIp?: string | null;
+    privacy?: Partial<PrivacySettings>;
+  } = {},
 ): Promise<NormalizeResult> {
   const payload: SegmentPayload = {
     messages,
     batchSentAt: options.batchSentAt,
     batchContext: options.batchContext,
   };
-  const result = await normalizeSegmentPayload(payload, context({ geo: options.geo ?? null }));
+  const result = await normalizeSegmentPayload(
+    payload,
+    context({
+      geo: options.geo ?? null,
+      clientIp: options.clientIp ?? null,
+      privacy: { ...DEFAULT_PRIVACY, ...options.privacy },
+    }),
+  );
   expectSendable(result);
   return result;
 }
