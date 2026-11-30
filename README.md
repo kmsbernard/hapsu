@@ -2,106 +2,153 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/brand/hapsu-logo-dark.svg">
-  <img src="./assets/brand/hapsu-logo.svg" alt="" width="320">
+  <img src="./assets/brand/hapsu-logo.svg" alt="Hapsu" width="320">
 </picture>
 
-Hapsu is an open-source, serverless, self-hosted event collector that agents analyze over **remote MCP**.
-Cloudflare Workers adapters receive events from Segment and PostHog SDKs, store them in one canonical schema on Cloudflare Basin (Apache Iceberg on R2), and query them with Basin SQL.
+**Serverless, self-hosted product analytics built for AI agents.**
 
-Hapsu (합수, 合水) is Korean for the point where several streams merge into one. The name comes from the design: several SDK protocols flow into one canonical event schema.
+Hapsu receives events from existing **Segment** and **PostHog** SDKs on Cloudflare Workers, stores them in one canonical **Apache Iceberg** schema on Cloudflare Basin (R2), and exposes them to AI agents over **remote MCP** (Streamable HTTP) backed by Basin SQL.
 
-> **Status: pre-release (v0 validation in progress).** The collector, remote MCP server, weekly TTL/GDPR cleanup job, and `hapsu` CLI are implemented and passing automated tests. Final live-account validation gates (PoC 2–5, G1/G2) are underway ahead of the v0 npm and container-image release. See the [work plan](./docs/work-plan.md) for current gate status.
+*Hapsu (합수, 合水) is Korean for the confluence where streams merge into one — multiple SDK protocols flowing into a single canonical event schema.*
 
-## Why
+[Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md)
 
-- We need a self-hosted event collector to replace PostHog, but not a dashboard for people to look at. The main consumer of the data is an agent.
-- Existing alternatives either need heavy components to operate, such as Kafka, ClickHouse, and Postgres, or are built around a dashboard.
-- Hapsu aims to run in your own Cloudflare account with no stateful server, database, or backup to manage.
+> [!NOTE]
+> **Pre-release (v0 validation in progress).** The collector, remote MCP server, weekly TTL/GDPR cleanup job, and `hapsu` CLI are implemented and passing automated tests. Live-account validation gates (PoC 2–5, G1/G2) are underway ahead of the v0 npm and container-image release. See the [work plan](./docs/work-plan.md) for current gate status.
 
-## What it does
+---
 
-| Area | v0 scope |
+## Why Hapsu
+
+- **Built for agents, not dashboards.** Instead of maintaining a human BI frontend, your team queries product data directly from Claude Code, Cursor, or any MCP client.
+- **Zero stateful infrastructure.** No Kafka, ClickHouse, Postgres, or backups to run — everything runs serverless inside your own Cloudflare account.
+- **Drop-in SDK compatibility.** Point existing Segment or PostHog SDKs (React Native, Web, Python) at your ingest URL without rewriting instrumentation.
+- **No data lock-in.** Events live as standard Apache Iceberg (Parquet) in R2 with **$0 egress**, ready for DuckDB, ClickHouse, Trino, or Spark at any time.
+
+---
+
+## What it does (v0)
+
+| Area | Scope |
 |---|---|
-| Ingestion | Segment and PostHog protocol adapters. React Native, web (posthog-js, analytics.js), and Python backend SDKs connect without changes. |
-| Storage | Two Iceberg tables in a canonical event schema: `events` (30 columns) and `identity_edges` (9 columns) |
-| Identity merging | Records the anonymous ID → account ID link at `identify` time in `identity_edges`. |
-| Querying | Six remote MCP (Streamable HTTP) tools: `get_schema`, `get_status`, `list_events`, `list_property_keys`, `resolve_identity`, `run_sql` |
-| Retention | 365-day TTL and a weekly GDPR user deletion batch |
+| **Ingestion** | Protocol-compatible Segment & PostHog adapters for React Native (`@segment/analytics-react-native` 2.24.x, `posthog-react-native` 4.x), Web (`@segment/analytics-next`, `posthog-js`), and Python (`segment-analytics-python` 2.4.x, `posthog` 7.x). |
+| **Storage** | Two canonical Apache Iceberg tables on R2 + Basin Catalog: `events` (30 columns + `__ingest_ts`) and `identity_edges` (9 columns + `__ingest_ts`). |
+| **Identity merging** | Captures anonymous → account links at `identify` time in `identity_edges` for cross-login funnels, retention, and user timelines. |
+| **Agent querying** | Six read-only remote MCP (Streamable HTTP) tools: `get_schema`, `get_status`, `list_events`, `list_property_keys`, `resolve_identity`, `run_sql`. |
+| **Retention & GDPR** | Weekly automated 365-day metadata-only TTL drop and batched copy-on-write GDPR user deletion (with shared-device tombstone protection). |
+| **Spend bounds** | Per-write-key Durable Object byte quota (`WriteKeyQuota`, default 100 GB/day) on ingest and per-query `EXPLAIN` scan ceiling (default 200 GB) on MCP. |
 
-Out of scope: web dashboards, feature flags, session replay, surveys, CDP routing, historical backfill, group analytics, and multi-tenant security isolation.
+**Out of scope:** web dashboards, feature flags, session replay, surveys, CDP routing, historical backfill, group analytics, and multi-tenant security isolation.
+
+---
 
 ## Architecture
 
-Four Cloudflare managed services run all the time, plus one cleanup job that runs weekly.
+Four Cloudflare managed services run continuously, plus one private cleanup Worker triggered weekly.
 
 ```text
-[Client SDKs / servers]
-        │ HTTPS
-        ▼
-hapsu-ingest (public Worker, stateless)
-  adapters (Segment + PostHog) → schema pre-validation
-        │
-        ▼
-Basin Pipelines ×2 (60-second minimum roll)
-        │
-        ▼
-R2 + Basin Catalog (Apache Iceberg)
-  ├─ events
-  └─ identity_edges
-        ▲                         ▲
-        │ read-only               │ weekly cron
-hapsu-mcp (private Worker)     hapsu-cleanup
-  remote MCP + Basin SQL         365-day TTL drop + GDPR deletion
+[Mobile / Web / Backend SDKs]
+              │ HTTPS
+              ▼
+  hapsu-ingest (public Worker, stateless)
+    Segment + PostHog adapters → schema pre-validation → WriteKeyQuota DO
+              │
+              ▼
+  Basin Pipelines ×2 (60-second roll)
+              │
+              ▼
+  R2 + Basin Catalog (Apache Iceberg v2)
+    ├─ events
+    └─ identity_edges
+        ▲                             ▲
+        │ read-only                   │ weekly schedule (Sun 18:37 UTC)
+  hapsu-mcp (private Worker)     hapsu-cleanup (no public URL)
+    remote MCP + Basin SQL         365-day TTL drop → GDPR batch delete
 ```
 
-- **Ingestion and querying are separate.** `hapsu-ingest` and `hapsu-mcp` deploy as separate Workers on separate hosts with separate tokens. The public ingestion endpoint never holds the R2 Admin token.
-- **Agents query the two real tables directly.** There are no virtual views or `UNION ALL` boundaries.
-- **The data format is standard Apache Iceberg.** R2 has no egress fees, so you can query the data directly from DuckDB, ClickHouse, or Spark, or move it elsewhere.
+- **Strict credential isolation.** `hapsu-ingest`, `hapsu-mcp`, and `hapsu-cleanup` deploy as separate Workers with separate tokens. The public ingest Worker holds **zero Cloudflare API tokens** (only `INGEST_WRITE_KEYS`).
+- **Two real tables, no magic views.** Agents inspect and query `events` and `identity_edges` directly with explicit SQL guardrails.
+- **Standard Apache Iceberg on R2.** Zero egress fees mean you can attach DuckDB or any Iceberg engine directly whenever you outgrow MCP queries.
 
-## Trade-offs to know
+---
 
-v0 accepts these constraints to stay simple.
+## Quickstart (pre-release)
 
-- **Ingestion lag is about 2 minutes.** Sub-second real-time queries are not supported.
-- **Delivery is `at-least-once`.** Funnels and retention based on unique users stay accurate. For event counts, use `COUNT(DISTINCT event_id)`. For sums such as revenue, reduce to one row per `event_id` before adding.
-- **Filter users by `distinct_id`.** Filtering by `user_id` or `anonymous_id` alone can miss PostHog rows.
-- **It is tied to Cloudflare.** Vendor-neutral on-premises deployment is not a goal.
-- **Billing is pay-as-you-go with no Cloudflare platform spending cap.** `hapsu-ingest` enforces a per-write-key byte quota via a Durable Object (`WriteKeyQuota`, default 100 GB/day ≈ $6/day worst case per key) and `hapsu-mcp` enforces a per-query `EXPLAIN` scan ceiling (default 200 GB ≈ $0.50 worst case). Estimated steady-state cost is about $6/month for 10M events and $15–$44/month for 100M events *(pending PoC 5 live billing reconciliation)*.
+**Prerequisites:** Cloudflare Workers Paid account ($5/mo), R2 enabled, a registered `workers.dev` subdomain, Node.js `>= 22.12`, pnpm 10, and Docker (until the v0 npm package and container image ship in M3).
 
-## Deployment (pre-release)
-
-Until `hapsu` is published to npm in M3, build and run the CLI from a repository checkout (Node >= 22.12, pnpm 10):
+### 1. Build the CLI and provision your stack
 
 ```bash
 pnpm install
 pnpm --filter hapsu build
 
+export CLOUDFLARE_API_TOKEN="<deploy-token>"
+export HAPSU_DATA_TOKEN="<r2-admin-token>"
+
+# Provision R2, Basin Catalog, Pipelines, and all 3 Workers (~5 min)
 node packages/cli/dist/hapsu.js cf init --label demo --project app-prod
-node packages/cli/dist/hapsu.js cf status --name <instance>
-node packages/cli/dist/hapsu.js cf upgrade --name <instance>
-node packages/cli/dist/hapsu.js queue-delete-user <user-id> --project app-prod
-node packages/cli/dist/hapsu.js tool call get_schema --pretty
-node packages/cli/dist/hapsu.js cf teardown --name <instance>
 ```
 
-Prerequisites: a Cloudflare Workers Paid account ($5/month), R2 enabled, a deploy API token, and an R2 Admin Read & Write API token. See [Getting started & lifecycle](./docs/guides/getting-started.md) for the exact token permissions matrix.
+`cf init` prints your **Ingest URL**, **MCP URL**, and one-time **Write key** + **MCP token**, and sends one verification event (`hapsu_cf_init_check`).
+
+### 2. Point your SDK at Hapsu
+
+```js
+// PostHog Web / React Native / Python (just change the host)
+posthog.init("<WRITE_KEY>", { api_host: "https://<ingest-host>" });
+```
+
+```ts
+// Segment React Native
+createClient({ writeKey: "<WRITE_KEY>", proxy: "https://<ingest-host>/v1", cdnProxy: "https://<ingest-host>/v1", useSegmentEndpoints: true });
+```
+
+### 3. Connect your AI agent and ask a question
+
+```bash
+claude mcp add --transport http hapsu "https://<mcp-host>/mcp" \
+  --header "Authorization: Bearer <mcp-token>"
+```
+
+Wait ~2 minutes for Basin Pipelines to commit, then ask Claude Code or Cursor:
+*"Check Hapsu status and list the events we've received today."*
+
+See [Getting started](./docs/guides/getting-started.md) for the exact token permissions table, Cursor/`mcp-remote` configs, and terminal `hapsu tool` usage.
+
+---
+
+## Trade-offs to know
+
+v0 accepts these constraints to stay lean and serverless:
+
+- **~2-minute ingestion lag.** Basin Pipelines rolls every 60 s plus commit propagation; sub-second real-time analytics is out of scope.
+- **`at-least-once` delivery.** Unique-user metrics (DAU, funnels, retention) stay accurate; use `COUNT(DISTINCT event_id)` for event counts and deduplicate per `(project_id, event_id)` before summing revenue.
+- **Always key users by `distinct_id`.** Filtering by `user_id` or `anonymous_id` alone can miss PostHog rows.
+- **Cloudflare-native.** Built specifically on Workers, Durable Objects, Workflows, Containers, and Basin; vendor-neutral on-prem deployment is not a goal.
+- **Pay-as-you-go with no Cloudflare platform spending cap.** Hapsu bounds spend per write key (`WriteKeyQuota` DO, default 100 GB/day ≈ `$6/day` worst case) and per query (`EXPLAIN` ceiling, default 200 GB ≈ `$0.50` worst case). Estimated steady-state cost is **~$6/month** at 10M events and **$15–$44/month** at 100M events *(pending PoC 5 live billing reconciliation)*.
+
+---
 
 ## Documentation
 
-### Self-hosting guides (English, pre-v0 draft — follow in order)
+### Self-hosting guides (follow in order)
 
-1. [Getting started (Quickstart)](./docs/guides/getting-started.md): prerequisites, Cloudflare token setup, `cf init`, test event, and connecting Claude Code, Cursor, or `hapsu tool`.
-2. [Connecting SDKs](./docs/guides/sdks.md): pinned setup for Segment (React Native `2.24.x`, Web `@segment/analytics-next`, Python `2.4.x`) and PostHog (React Native `4.x`, Web `posthog-js`, Python `7.x` V0), migration & instrumentation best practices, normalization rules, payload limits, and error retry matrix.
-3. [Agent & analyst SQL guide](./docs/guides/sql-guide.md): agent workflow & `CLAUDE.md` template, MCP tool reference, canonical schema, ready-to-run SQL recipes (DAU/MAU, funnels, retention, web traffic, sessions, revenue, timelines), Basin SQL cost optimization, and DuckDB direct access.
-4. [Production operations](./docs/guides/operations.md): production hardening (Custom Domains → Cloudflare Access + Service Token / MCP Server Portal → disabling `workers.dev`), `cf upgrade` & CI/CD, credential rotation runbook, `cf status` & cleanup observability, troubleshooting FAQ, and `cf teardown`.
-5. [Costs, spend bounds & scaling](./docs/guides/costs-and-quotas.md): monthly cost model, `WriteKeyQuota` DO formulas & Data Studio SQL, `EXPLAIN` spend-bound ceiling, and v1+ scale triggers.
-6. [Privacy, security, TTL & GDPR](./docs/guides/privacy-security-gdpr.md): privacy variables (`PRIVACY_*`), IP/Geo policy, PII hygiene, Worker isolation, 365-day TTL, and the `queue-delete-user` GDPR deletion runbook.
+| Step | Guide | What it covers |
+|---|---|---|
+| **1** | [Getting started (Quickstart)](./docs/guides/getting-started.md) | Prerequisites, Cloudflare token setup, `cf init`, test events, and connecting Claude Code, Cursor, or `hapsu tool`. |
+| **2** | [Connecting SDKs](./docs/guides/sdks.md) | Pinned setup for Segment & PostHog (RN, Web, Python), migration & instrumentation best practices, verification loop, normalization, limits, and retry matrix. |
+| **3** | [Agent & analyst SQL guide](./docs/guides/sql-guide.md) | AI agent workflow & `CLAUDE.md` template, MCP tool reference, schema, recipes (DAU/MAU, funnels, retention, web traffic, sessions, revenue, timelines), Basin SQL cost optimization, and DuckDB direct queries. |
+| **4** | [Production operations](./docs/guides/operations.md) | Production hardening (Custom Domains → Cloudflare Access + Service Token / MCP Portal → disabling `workers.dev`), `cf upgrade` & CI/CD, credential rotation runbook, `cf status` & cleanup monitoring, troubleshooting FAQ, and `cf teardown`. |
+| **5** | [Costs, spend bounds & scaling](./docs/guides/costs-and-quotas.md) | Monthly cost model, `WriteKeyQuota` DO formulas & Data Studio SQL, `EXPLAIN` ceiling, and v1+ scale triggers. |
+| **6** | [Privacy, security, TTL & GDPR](./docs/guides/privacy-security-gdpr.md) | Privacy variables (`PRIVACY_*`), IP/Geo policy, PII hygiene, Worker isolation, 365-day TTL, and the `queue-delete-user` GDPR runbook. |
 
 ### Project design & validation (Korean)
 
-- [docs/hapsu-project-brief.md](./docs/hapsu-project-brief.md): the project brief (full schema, adapter specs, cost simulation, and validation gates).
-- [docs/work-plan.md](./docs/work-plan.md): the work plan (task breakdown, dependencies, and G1/G2 gate criteria).
+- [docs/hapsu-project-brief.md](./docs/hapsu-project-brief.md) — full architecture brief, canonical schema, adapter specs, cost simulation, and validation gates.
+- [docs/work-plan.md](./docs/work-plan.md) — task breakdown, dependencies, and G1/G2 gate status.
+
+---
 
 ## License
 
-MIT
+[MIT](./LICENSE)
