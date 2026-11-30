@@ -7,6 +7,29 @@
 
 ---
 
+## 빠른 실행 요약 (TL;DR)
+
+- **드라이런만 확인 (발행 안 함):**
+  ```bash
+  gh workflow run release.yml
+  ```
+- **최초 1회만 준비 (세부 절차는 2절):**
+  1. GitHub 저장소 **Public** 전환 (`npm --provenance` 필수 조건)
+  2. Docker Hub 공개 리포지토리(`hapsu/hapsu-cleanup`) 생성 · 불변 태그 설정 · PAT 발급
+  3. GitHub `release` Environment 생성 (승인자, `v*.*.*` 태그 제한, `vars.DOCKERHUB_USERNAME`, `secrets.DOCKERHUB_TOKEN`)
+  4. 로컬에서 첫 RC 1회 부트스트랩 발행 → npmjs.com **Trusted Publisher(OIDC)** 연결 (`release.yml` / `release` 환경)
+- **매 릴리스 실행 (세부 절차는 5절):**
+  1. `packages/cli/package.json`의 `version`을 올리고(최초 1회는 `private: true` 제거 및 `repository` 추가) `main`에 병합 *(이미지 태그는 이 버전을 자동 추적하므로 `pyproject.toml`은 건드리지 않음)*
+  2. 태그 푸시:
+     ```bash
+     git checkout main && git pull --ff-only
+     git tag -a v0.1.0 -m "Release v0.1.0"   # RC는 v0.1.0-rc.1 (npm `next`로만 발행)
+     git push origin v0.1.0
+     ```
+  3. GitHub Actions에서 `prepare` → `ci` → `image` · `package` 통과 후 **`release` Environment 승인 1회 클릭** → Docker Hub 푸시 · 익명 공개 검증 · npm OIDC 발행 · GitHub Release 생성 자동 완료
+
+---
+
 ## 1. 릴리스 파이프라인과 핵심 설계 결정
 
 ```text
