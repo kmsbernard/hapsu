@@ -88,13 +88,14 @@ Prerequisites: a Cloudflare Workers Paid account ($5/month), R2 enabled, a deplo
 
 ## Documentation
 
-### Self-hosting guides (English, pre-v0 draft)
+### Self-hosting guides (English, pre-v0 draft — follow in order)
 
-- [Getting started & lifecycle](./docs/guides/getting-started.md): prerequisites, Cloudflare token permissions (`Account Analytics Read` included), `cf init` / `upgrade` / `status` / `teardown`, and connecting Claude Code, Cursor, or Cloudflare Access.
-- [Connecting SDKs](./docs/guides/sdks.md): pinned setup for Segment (React Native `2.24.x`, Python `2.4.x`) and PostHog (React Native `4.x`, Python `7.x` V0), normalization rules, payload limits, and error retry matrix.
-- [Agent & analyst SQL guide](./docs/guides/sql-guide.md): canonical schema, MCP tools, `__ingest_ts` partition pruning, `distinct_id` rules, `at-least-once` deduplication, identity merging + tombstones, typed JSON getters, and Basin SQL cost patterns.
-- [Costs, spend bounds & scaling](./docs/guides/costs-and-quotas.md): monthly cost model, `WriteKeyQuota` DO and `EXPLAIN` spend-bound formulas, and v1+ scale triggers.
-- [Privacy, security, TTL & GDPR](./docs/guides/privacy-security-gdpr.md): IP/Geo policy, PII hygiene, Worker isolation, 365-day TTL, and the `queue-delete-user` GDPR deletion runbook.
+1. [Getting started (Quickstart)](./docs/guides/getting-started.md): prerequisites, Cloudflare token setup, `cf init`, test event, and connecting Claude Code, Cursor, or `hapsu tool`.
+2. [Connecting SDKs](./docs/guides/sdks.md): pinned setup for Segment (React Native `2.24.x`, Web `@segment/analytics-next`, Python `2.4.x`) and PostHog (React Native `4.x`, Web `posthog-js`, Python `7.x` V0), migration & instrumentation best practices, normalization rules, payload limits, and error retry matrix.
+3. [Agent & analyst SQL guide](./docs/guides/sql-guide.md): agent workflow & `CLAUDE.md` template, MCP tool reference, canonical schema, ready-to-run SQL recipes (DAU/MAU, funnels, retention, web traffic, sessions, revenue, timelines), Basin SQL cost optimization, and DuckDB direct access.
+4. [Production operations](./docs/guides/operations.md): production hardening (Custom Domains → Cloudflare Access + Service Token / MCP Server Portal → disabling `workers.dev`), `cf upgrade` & CI/CD, credential rotation runbook, `cf status` & cleanup observability, troubleshooting FAQ, and `cf teardown`.
+5. [Costs, spend bounds & scaling](./docs/guides/costs-and-quotas.md): monthly cost model, `WriteKeyQuota` DO formulas & Data Studio SQL, `EXPLAIN` spend-bound ceiling, and v1+ scale triggers.
+6. [Privacy, security, TTL & GDPR](./docs/guides/privacy-security-gdpr.md): privacy variables (`PRIVACY_*`), IP/Geo policy, PII hygiene, Worker isolation, 365-day TTL, and the `queue-delete-user` GDPR deletion runbook.
 
 ### Project design & validation (Korean)
 

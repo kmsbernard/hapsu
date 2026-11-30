@@ -41,7 +41,7 @@ Options:
       --project <id>     Default project_id for convenience tools (Worker: defaultProjectId).
       --namespace <ns>   Catalog namespace (or HAPSU_NAMESPACE; default hapsu).
       --max-scan-bytes <n>
-                         EXPLAIN scan-byte ceiling (or MAX_SCAN_BYTES; default 10 GiB, as the
+                         EXPLAIN scan-byte ceiling (or MAX_SCAN_BYTES; default 200 GB, as the
                          Worker).
       --now <iso>        Fix the clock for time windows (reproducible output).
       --account-id <id>  Cloudflare account ID (or BASIN_ACCOUNT_ID / CLOUDFLARE_ACCOUNT_ID /

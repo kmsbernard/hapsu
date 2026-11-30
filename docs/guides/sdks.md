@@ -2,9 +2,9 @@
 
 > **Pre-v0 Draft.** This guide documents the current implementation ahead of the v0 release gates (G1/G2). Items marked **`TODO(G2)`** will be finalized after PoC 5 and the G2 policy freeze complete.
 
-Hapsu exposes protocol-compatible adapters on `hapsu-ingest` so existing **Segment** and **PostHog** SDKs (both React Native mobile apps and Python backend servers) can send events into one canonical Apache Iceberg schema without rewriting application tracking calls.
+Hapsu exposes protocol-compatible adapters on `hapsu-ingest` so existing **Segment** and **PostHog** SDKs — across **React Native mobile apps, web browsers, and Python backend servers** — can send events into one canonical Apache Iceberg schema without rewriting application tracking calls.
 
-**Related guides:** [Getting started](./getting-started.md) · [Agent SQL guide](./sql-guide.md) · [Costs & spend bounds](./costs-and-quotas.md) · [Privacy, security & GDPR](./privacy-security-gdpr.md)
+**Guides (in order):** [1. Getting started](./getting-started.md) · **2. Connecting SDKs** · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · [6. Privacy, security & GDPR](./privacy-security-gdpr.md)
 
 ---
 
@@ -15,9 +15,9 @@ Pin your SDKs to the tested major/minor ranges below. Protocol and retry behavio
 | Protocol | Platform | Package | Supported v0 version | Notes |
 |---|---|---|---|---|
 | **Segment** | React Native | `@segment/analytics-react-native` (MIT) | **`2.24.x`** (tested `2.24.2`) | Native modules required (**Expo Go not supported**). **Do not use `<= 2.22.x`**: older versions retry `401` indefinitely on revoked write keys. |
+| **Segment** | Web | `@segment/analytics-next` (MIT) | recorded with `1.84.4` | Default one-call-per-event transport and the batching strategy both work. Sends no session ID. <!-- TODO(G2): verified by replaying recorded browser requests through the Worker; not yet run end to end from a real browser against a deployed Worker, nor on physical phones --> |
 | **Segment** | Python server | `segment-analytics-python` (MIT) | **`2.4.x`** (tested `2.4.0`) | Supports `gzip=True`. Numeric `user_id` values are converted to strings losslessly. |
 | **PostHog** | React Native | `posthog-react-native` (MIT) | **`4.x`** (tested `4.87.3`) | Works in **Expo Go** and bare/dev builds (`host` only). Capture v1 (`5.x`) is planned post-v0. |
-| **Segment** | Web | `@segment/analytics-next` (MIT) | recorded with `1.84.4` | Default one-call-per-event transport and the batching strategy both work. Sends no session ID. <!-- TODO(G2): verified by replaying recorded browser requests through the Worker; not yet run end to end from a real browser against a deployed Worker, nor on physical phones --> |
 | **PostHog** | Web | `posthog-js` (MIT) | recorded with `1.455.4` | Default transport (`/e/`, gzip) works as is. Feature flags, session replay and surveys are answered as "off". <!-- TODO(G2): same verification limit as the Segment web row --> |
 | **PostHog** | Python server | `posthog` (MIT) | **`7.x` (V0 mode, tested `7.91.4`)** | **Do not upgrade to `posthog` `8.x` yet**: `8.x` sends Capture v1 only (planned post-v0). |
 
@@ -50,6 +50,30 @@ export const analytics = createClient({
 - By default, `@segment/analytics-react-native` only allows `https://` proxies. For local HTTP development against `wrangler dev`, add `allowInsecureProxy: true` (never enable in production).
 - Providing `defaultSettings` lets the SDK flush immediately on cold start while `GET /v1/projects/:writeKey/settings` still returns `{"integrations":{"Segment.io":{}}}` if fetched.
 
+### Segment — Web (`@segment/analytics-next`)
+
+```js
+import { AnalyticsBrowser } from "@segment/analytics-next";
+
+const analytics = AnalyticsBrowser.load(
+  // cdnURL: where the SDK fetches /v1/projects/<writeKey>/settings.
+  { writeKey: "<SEGMENT_WRITE_KEY>", cdnURL: "https://<ingest-host>" },
+  // apiKey is required here: Hapsu's settings response carries none, and without it the SDK
+  // sends no write key and every upload is answered 401.
+  {
+    integrations: {
+      "Segment.io": {
+        apiKey: "<SEGMENT_WRITE_KEY>",
+        apiHost: "<ingest-host>/v1",
+        protocol: "https",
+      },
+    },
+  },
+);
+analytics.page();
+analytics.track("Order Completed", { revenue: 49.99, currency: "USD" });
+```
+
 ### Segment — Python (`segment-analytics-python` 2.4.x)
 
 ```python
@@ -77,6 +101,17 @@ export const posthog = new PostHog("<WRITE_KEY>", {
 
 - Hapsu answers startup remote config (`GET /array/:token/config`) with `hasFeatureFlags: false`, `sessionRecording: false`, `surveys: false`, and `supportedCompression: ["gzip", "gzip-js"]` so the SDK uses gzip compression and skips unnecessary feature-flag / replay polling.
 
+### PostHog — Web (`posthog-js`)
+
+```js
+import posthog from "posthog-js";
+
+posthog.init("<POSTHOG_PROJECT_KEY>", { api_host: "https://<ingest-host>" });
+posthog.capture("order_completed", { amount: 49.99, currency: "USD" });
+```
+
+The ingest host may be a different origin from your site: every route answers CORS preflights and echoes the request's `Origin`. Web events get `platform = 'web'` on every device, and the page they happened on in `page_host`, `page_path` and `referrer_host` (see [Web pages & traffic sources](./sql-guide.md#web-pages--traffic-sources) for how the two protocols differ on the referrer).
+
 ### PostHog — Python (`posthog` 7.x V0)
 
 ```python
@@ -94,40 +129,57 @@ posthog.capture("user-42", "order_completed", properties={"amount": 49.99, "curr
 posthog.flush()
 ```
 
-### Segment — Web (`@segment/analytics-next`)
+---
 
-```js
-import { AnalyticsBrowser } from "@segment/analytics-next";
+## 3. Instrumentation Best Practices & Migration Notes
 
-const analytics = AnalyticsBrowser.load(
-  // cdnURL: where the SDK fetches /v1/projects/<writeKey>/settings.
-  { writeKey: "<SEGMENT_WRITE_KEY>", cdnURL: "https://<ingest-host>" },
-  // apiKey is required here: Hapsu's settings response carries none, and without it the SDK
-  // sends no write key and every upload is answered 401.
-  {
-    integrations: {
-      "Segment.io": {
-        apiKey: "<SEGMENT_WRITE_KEY>",
-        apiHost: "<ingest-host>/v1",
-        protocol: "https",
-      },
-    },
-  },
-);
-analytics.page();
-analytics.track("Order Completed", { revenue: 49.99, currency: "USD" });
-```
+Because Hapsu stores events directly in Apache Iceberg and queries them with Basin SQL, a few small habits in your application code dramatically improve analysis accuracy.
 
-### PostHog — Web (`posthog-js`)
+### Instrumentation checklist
 
-```js
-import posthog from "posthog-js";
+- **Always call `reset()` on logout:** On a shared device, if your app does not call `analytics.reset()` / `posthog.reset()` when a user logs out, anonymous events emitted before the next login stay tied to the previous anonymous ID and attribute to the first user under Hapsu's `first_edge` merge rule.
+- **Call `identify()` right at signup and login:** `identity_edges` is populated when an `identify` / `$identify` event links an anonymous ID to an account ID. Calling it immediately on authentication ensures pre-login onboarding funnels stitch cleanly to the signed-in account.
+- **Keep property value types consistent:** Basin SQL requires typed JSON getters (`json_get_str`, `json_get_int`, `json_get_float`, `json_get_bool`), and a mismatched getter silently returns `NULL`. Never send `amount: "49.99"` on one screen and `amount: 49.99` on another.
+- **Keep IDs clean and secrets out of URLs:**
+  - `distinct_id` / `user_id` / `anonymous_id` must be non-blank and ≤ 200 characters (longer IDs are quarantined, never truncated).
+  - Never put secrets or tokens inside URL path segments (e.g. `/reset/<token>`): `PRIVACY_STRIP_URL_QUERY=true` strips query strings and fragments, not path segments.
+- **Understand client vs server SDK differences:**
+  - Server SDKs (Python, backend HTTP) receive `platform = 'server'` and `country_code = NULL` (no Cloudflare Geo enrichment, preventing cloud datacenter pollution).
+  - Segment server events that carry both `userId` and `anonymousId` automatically emit an `observed` edge into `identity_edges`.
+  - PostHog server SDKs do not generate `session_id` automatically unless you pass `$session_id` explicitly.
+- **Stop tracking deleted users on GDPR erasure:** `hapsu-ingest` is stateless and keeps no user blocklist; stop sending events for a deleted `user_id` in your app at the same time you run `hapsu queue-delete-user`.
 
-posthog.init("<POSTHOG_PROJECT_KEY>", { api_host: "https://<ingest-host>" });
-posthog.capture("order_completed", { amount: 49.99, currency: "USD" });
-```
+### Migrating from PostHog Cloud or Segment
 
-The ingest host may be a different origin from your site: every route answers CORS preflights and echoes the request's `Origin`. Web events get `platform = 'web'` on every device, and the page they happened on in `page_host`, `page_path` and `referrer_host` (see the SQL guide for how the two protocols differ on the referrer).
+- **Out-of-scope product features are safely stubbed:** Hapsu returns `200` with disabled/empty payloads for PostHog feature flags (`/flags/`, `/decide/`), remote config (`/array/:token/config`), surveys (`/api/surveys/`), and Segment settings (`/v1/projects/:writeKey/settings`), and silently discards PostHog `$snapshot` session-replay events. If your app depends on feature flags or session replay, keep a dedicated provider for those features.
+- **PostHog `$` context keys move to `context`:** Do not query `properties` for `$os`, `$app_version`, `$device_model`, `$current_url`, or `utm_*` — Hapsu moves them into Segment-style paths in `context` and into promoted top-level columns (`os_name`, `app_version`, `page_host`, `page_path`, `referrer_host`).
+- **Use a Custom Domain (`events.example.com`) for web and mobile:** Pointing SDKs at your own hostname lets you switch or upgrade Hapsu instances without shipping a new mobile release, and improves first-party reliability in browsers.
+
+---
+
+## 4. Verifying Your Integration End-to-End
+
+After wiring an SDK into your app, verify the full path from device to Iceberg before shipping:
+
+1. **Watch live ingest logs while exercising your app:**
+   ```bash
+   wrangler tail <instance>-ingest
+   ```
+   Confirm requests succeed (`200`) and look for any `ingest.quarantine_sample` warnings. Quarantine logs tell you the exact `(stage, stream, reason)` and schema column/issue code if an event is being dropped (without logging user PII).
+2. **Wait ~2 minutes** for Basin Pipelines to roll and commit, then confirm your new event names appear:
+   ```bash
+   hapsu tool call list_events '{"days": 1}' --pretty
+   ```
+   *(Or ask your connected MCP agent: "List events received in the last day.")*
+3. **Inspect property types and fill rates** for each key business event:
+   ```bash
+   hapsu tool call list_property_keys '{"event_name": "Order Completed", "days": 1}' --pretty
+   ```
+   Verify every expected property appears with a single clean type (not mixed `string` + `float`) and a high fill rate.
+4. **Confirm zero Pipelines drops:**
+   ```bash
+   hapsu cf status --name <instance> --hours 1
+   ```
 
 ### Quick verification with `curl`
 
@@ -144,11 +196,9 @@ curl -i -H "content-type: application/json" \
   -d '{"api_key":"<WRITE_KEY>","event":"smoke_check","distinct_id":"user-1","properties":{"source":"curl"}}'
 ```
 
-Events become queryable in Basin SQL / MCP after about **2 minutes** (60-second Pipelines roll interval + commit propagation).
-
 ---
 
-## 3. Write Keys & Multi-Project Routing
+## 5. Write Keys & Multi-Project Routing
 
 `hapsu-ingest` authenticates ingestion requests using the `INGEST_WRITE_KEYS` Worker secret, a JSON object mapping each write key to a `project_id`:
 
@@ -162,7 +212,7 @@ Events become queryable in Basin SQL / MCP after about **2 minutes** (60-second 
 
 - **Segment** accepts the write key via HTTP Basic Auth (`Authorization: Basic base64("<key>:")`) or in the JSON body (`writeKey`).
 - **PostHog** accepts the write key in the JSON body (`api_key`).
-- Multiple keys can map to the same `project_id` (for example, separate keys for mobile vs backend, or during zero-downtime key rotation).
+- Multiple keys can map to the same `project_id` (for example, separate keys for mobile vs web vs backend, or during zero-downtime key rotation).
 - **Rotate or add write keys:**
 
   ```bash
@@ -175,7 +225,7 @@ Events become queryable in Basin SQL / MCP after about **2 minutes** (60-second 
 
 ---
 
-## 4. Supported HTTP Routes
+## 6. Supported HTTP Routes
 
 ### Ingestion routes (authenticated, rate-limited, quota-enforced)
 
@@ -198,7 +248,7 @@ Unknown paths and methods return `404 {"error":"not_found"}` without reading the
 
 ---
 
-## 5. Normalization & Mapping Highlights
+## 7. Normalization & Mapping Highlights
 
 Both protocols land in the exact same `events` and `identity_edges` tables. Key rules to keep in mind when instrumenting your apps:
 
@@ -217,7 +267,7 @@ Both protocols land in the exact same `events` and `identity_edges` tables. Key 
 
 ---
 
-## 6. Payload Limits & Error Response Policy
+## 8. Payload Limits & Error Response Policy
 
 ### Input & serialization limits
 
@@ -250,3 +300,7 @@ All error responses return a stable JSON code `{"error":"<code>"}` with no echoe
 <!-- TODO(G2): finalize the 401 and persistent 429 Retry-After policy at gate G2 (Android 13/13 and iOS required 12/12 I8 recordings complete; optional iOS long 401 not run) -->
 
 > **Draft note (`TODO(G2)`):** Android (13/13), iOS required scenarios (12/12), and both Python SDKs are contract-verified above. On connection loss (distinct from HTTP `429`/`503`), both RN SDKs retained recorded events across app restarts and delivered them once after recovery. The `401` and `429 quota_exceeded` (`Retry-After` ≤ 60 s) policies will be frozen at gate G2 alongside PoC 5.
+
+---
+
+**Next:** Once events are flowing from your apps, continue to the [Agent & analyst SQL guide](./sql-guide.md) to configure your AI agent and run production analyses, or [Production operations](./operations.md) to harden your deployment before launch.

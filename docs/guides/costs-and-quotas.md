@@ -4,7 +4,7 @@
 
 Hapsu runs on Cloudflare's pay-as-you-go serverless primitives with minimal idle cost, **but Cloudflare does not provide an account-wide hard spending cap**. This guide explains what drives your monthly bill, the exact spend-bound formulas built into Hapsu to prevent denial-of-wallet attacks, and when to scale beyond v0.
 
-**Related guides:** [Getting started](./getting-started.md) · [SDK integration](./sdks.md) · [Agent SQL guide](./sql-guide.md) · [Privacy, security & GDPR](./privacy-security-gdpr.md)
+**Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · **5. Costs & spend bounds** · [6. Privacy, security & GDPR](./privacy-security-gdpr.md)
 
 ---
 
@@ -89,7 +89,26 @@ hapsu cf init --label prod --quota-daily 20GB --quota-hourly 3GB
 
 **Deployment-wide after init:** Update `QUOTA_DAILY_BYTES`, `QUOTA_HOURLY_BYTES`, or `QUOTA_CHUNK_BYTES` (integer bytes) on `<instance>-ingest` in the Cloudflare Dashboard or via Wrangler (`cf upgrade` preserves your custom values).
 
-**Per-key override (without redeploying):** Each key's `WriteKeyQuota` Durable Object has a SQLite `budget` table editable in Cloudflare Dashboard's Durable Object Data Studio to set a tighter or higher cap for an individual write key.
+**Per-key override & incident control (without redeploying):** Each write key's `WriteKeyQuota` Durable Object is addressed by its non-secret `key_id` (first 32 hex chars of `SHA-256(write_key)`, printed by `cf init` and logged in `ingest.request`). Open **Cloudflare Dashboard > Durable Objects > `<instance>-ingest_WriteKeyQuota` > Data Studio**, select that `key_id`, and run SQL directly (edits take effect within 10 seconds):
+
+```sql
+-- Inspect recent UTC day (kept 35 days) and hour (kept 2 days) usage
+SELECT * FROM usage ORDER BY period DESC;
+
+-- Raise this key's daily budget (bytes)
+INSERT OR REPLACE INTO budget VALUES ('day', 300000000000);
+
+-- Immediately block a leaked key without redeploying (returns 429 quota_exceeded)
+INSERT OR REPLACE INTO budget VALUES ('day', 0);
+
+-- Revert this key back to the Worker's QUOTA_DAILY_BYTES / QUOTA_HOURLY_BYTES vars
+DELETE FROM budget;
+
+-- Reset a single period after raising the budget or resolving a spike
+UPDATE usage SET bytes = 0 WHERE period = 'day:2026-11-29';
+```
+
+> **Billing alerts:** Because Cloudflare has no account-wide hard spending cap, configure **Cloudflare Dashboard > Notifications** for monthly usage alerts in addition to `WriteKeyQuota` and `MAX_SCAN_BYTES`.
 
 <!-- TODO(G2): add PoC 5 leaked-key attack simulation verification results -->
 
@@ -135,4 +154,8 @@ When triggered, you can treat the existing `events` table as `events_landing` an
 
 ### Data portability (no vendor lock-in)
 
-Your events are stored as standard **Apache Iceberg v2 (Parquet)** in R2 with **$0 egress fees**. You can query the same tables directly from DuckDB, ClickHouse, Trino, or Spark at any time, or migrate the Parquet files out of Cloudflare with no egress charges.
+Your events are stored as standard **Apache Iceberg v2 (Parquet)** in R2 with **$0 egress fees**. You can query the same tables directly from DuckDB (see [Querying directly with DuckDB](./sql-guide.md#8-querying-directly-with-external-engines-duckdb)), ClickHouse, Trino, or Spark at any time, or migrate the Parquet files out of Cloudflare with no egress charges.
+
+---
+
+**Next:** Review [Privacy, security, TTL & GDPR](./privacy-security-gdpr.md) for IP/Geo defaults, PII hygiene, 365-day retention, and the GDPR user deletion runbook.
