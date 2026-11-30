@@ -220,7 +220,8 @@ that no snapshot references, compaction back on.
   snapshots, because expiration always keeps the last 5 (`cf init` sets `--retain-last 5`).
 - **Rows**, through the product's own query path: `hapsu tool call run_sql`, the MCP
   ToolRegistry with its guard (`__ingest_ts` range required, read-only, LIMIT) and EXPLAIN
-  ceiling, in 100-day windows so no query nears the 10 GiB default. Per day: `COUNT(*)`, and
+  ceiling, in 14-day windows (100-day scans timed out after the scaled rewrite) so queries
+  are smaller relative to the 30 s timeout and 10 GiB default scan ceiling. Per day: `COUNT(*)`, and
   one pass with `SUM(CASE ...)` per cohort category (target, its `user_id IS NULL` share,
   shared-device anonymous rows, B, neighbour, injection users), plus the cohort's edges.
   Each query reads 3-4 narrow columns: about 2 GB scanned per pass at `scaled`. Pass rules:

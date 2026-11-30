@@ -29,7 +29,9 @@ from harness.env import (
     token,
 )
 
-WINDOW_DAYS = 100
+# The scaled post-rewrite scan timed out at the product's 30 s query limit
+# with 100-day windows. Keep the same complete, non-overlapping day coverage.
+WINDOW_DAYS = 14
 
 
 # ---------------------------------------------------------------- the product CLI
@@ -116,6 +118,7 @@ def row_checks(bucket: str, day0: date, first: date, last_excl: date) -> dict[st
     scanned = 0
     queries = 0
     for a, b in _windows(first, last_excl):
+        log(f"row checks: {a} <= day < {b} (total rows + cohort categories)")
         rng = f"__ingest_ts >= TIMESTAMP '{a}T00:00:00' AND __ingest_ts < TIMESTAMP '{b}T00:00:00'"
         r = run_sql(bucket, f"SELECT CAST(__ingest_ts AS DATE) AS d, COUNT(*) AS n FROM hapsu.events "
                             f"WHERE {rng} GROUP BY CAST(__ingest_ts AS DATE) ORDER BY d LIMIT 10000")  # fmt: skip
@@ -140,6 +143,7 @@ GROUP BY CAST(__ingest_ts AS DATE) ORDER BY d LIMIT 10000""")  # fmt: skip
         queries += 1
         for row in r["rows"]:
             cats[str(row["d"])[:10]] = {k: int(v or 0) for k, v in row.items() if k != "d"}
+    log("row checks: scenario identity edges")
     edges = run_sql(bucket, f"""SELECT CAST(__ingest_ts AS DATE) AS d, from_id, to_id, edge_type FROM hapsu.identity_edges
 WHERE project_id = {_q(PROJECT)} AND (from_id IN ({ids}) OR to_id IN ({ids}) OR to_id LIKE 'hapsu:erased:%')
 ORDER BY from_id, to_id LIMIT 1000""")  # fmt: skip
@@ -165,6 +169,7 @@ def distinct_check(bucket: str, days: list[date]) -> dict[str, Any]:
     """COUNT(*) vs COUNT(DISTINCT event_id) on a few days: a duplicated (resurrected) file shows up here."""
     out = {}
     for d in days:
+        log(f"distinct check: {d}")
         r = run_sql(bucket, f"SELECT COUNT(*) AS n, COUNT(DISTINCT event_id) AS d FROM hapsu.events WHERE "
                             f"__ingest_ts >= TIMESTAMP '{d}T00:00:00' AND __ingest_ts < TIMESTAMP '{d + timedelta(days=1)}T00:00:00' LIMIT 1")  # fmt: skip
         row = r["rows"][0]

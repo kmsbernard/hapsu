@@ -1,6 +1,6 @@
 {
   "poc": 3,
-  "generated_at": "2026-11-30T14:01:19+00:00",
+  "generated_at": "2026-11-30T15:01:31+00:00",
   "verdict": "NO_GO_POC3",
   "verdict_meaning": "동시 커밋 외 항목 탈락: 정리 잡 수정 후 재실행",
   "execution_notes": [
@@ -411,6 +411,71 @@
       "kind": "measurement_continuation_stopped",
       "error": "HarnessError: run_sql refused or failed: {\"code\": \"timeout\", \"message\": \"Query failed (timeout): query timed out after 27701 ms\", \"hint\": \"The query ran past the 30 s limit. Narrow the __ingest_ts range, filter on more selective columns, or aggregate before returning rows.\", \"retryable\": true}; remote=poc3-gdpr-20261130T100735:complete",
       "teardown": false
+    },
+    {
+      "at": "2026-11-30T15:01:31+00:00",
+      "kind": "postcheck_sql_timeout_resume",
+      "original_error": "HarnessError: run_sql refused or failed: {\"code\": \"timeout\", \"message\": \"Query failed (timeout): query timed out after 27701 ms\", \"hint\": \"The query ran past the 30 s limit. Narrow the __ingest_ts range, filter on more selective columns, or aggregate before returning rows.\", \"retryable\": true}",
+      "authorized_by": "User: 계속 진행해줘",
+      "harness_fix": "poc/3/harness/checks.py: 100-day -> 14-day disjoint SQL windows; same full coverage, predicates and thresholds; progress logging added.",
+      "validation": "poc3 selftest and pnpm check passed; independent Claude review found no correctness defects.",
+      "resume_scope": "Existing completed GDPR batch; post SQL, distinct checks and snapshot tail only, then Follow-up A/B. No queue, rewrite, commit or finalize replay.",
+      "compaction_service_rechecked": {
+        "events": "enabled",
+        "identity_edges": "enabled"
+      },
+      "prior_evidence_archive": "poc/.state/poc3-execution/postcheck-timeout-20261130T150131Z",
+      "evidence_timing": "Post inventory is recaptured after timeout; compaction is enabled. Raw pre-timeout inventory and error preserved. Live traffic affects open days; exact before/after checks use closed rewritten days.",
+      "verdict": "Original TTL 39.286 s failure remains NO_GO_POC3; new correctness failures still stop and preserve the instance."
+    },
+    {
+      "at": "2026-11-30T15:01:31+00:00",
+      "kind": "full_commit_measurement",
+      "table": "events",
+      "snapshot_id": 5710138199425313569,
+      "commit_ms": 516749.1,
+      "attempts": 1,
+      "conflicts": [],
+      "snap_changed": true,
+      "head_moved_during_commit": true,
+      "catalog_commit_attempts": 3,
+      "internal_retries": 2,
+      "internal_conflicts": 2,
+      "catalog_commit_ms": [492.6, 470.0, 1961.2],
+      "workflow_step_s": 526.018,
+      "workflow_attempts": 1,
+      "commit_policy_s": 1800,
+      "commit_policy_margin_s": 1273.982,
+      "source": "Untruncated R2 batch report + Workflow step timestamps; catalog internal retries are separate from outer attempts/conflicts."
+    },
+    {
+      "at": "2026-11-30T15:01:31+00:00",
+      "kind": "full_commit_measurement",
+      "table": "identity_edges",
+      "snapshot_id": 6355426824712313156,
+      "commit_ms": 23394.4,
+      "attempts": 1,
+      "conflicts": [],
+      "snap_changed": true,
+      "head_moved_during_commit": true,
+      "catalog_commit_attempts": 2,
+      "internal_retries": 1,
+      "internal_conflicts": 1,
+      "catalog_commit_ms": [428.6, 1494.6],
+      "workflow_step_s": 32.77,
+      "workflow_attempts": 1,
+      "commit_policy_s": 1800,
+      "commit_policy_margin_s": 1767.23,
+      "source": "Untruncated R2 batch report + Workflow step timestamps; catalog internal retries are separate from outer attempts/conflicts."
+    },
+    {
+      "at": "2026-11-30T15:01:31+00:00",
+      "kind": "truncated_workflow_output_measurement_caveat",
+      "workflow_steps_total": 732,
+      "longest_step_including_truncated_output": "commit events",
+      "longest_step_wall_s": 526.018,
+      "commit_job_internal_s": 516.7491,
+      "note": "Legacy workflow_container_exec.longest_step considers only steps with durationMs visible in API output and omits truncated commit/finalize/plan outputs. The actual longest completed step is commit events; its exact container exec duration/reuse flag is unavailable from truncated API output. Wall time and job commit_ms above are separate direct measurements; no container exec duration is invented."
     }
   ],
   "prior_injection_attempts": [
