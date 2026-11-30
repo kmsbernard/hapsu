@@ -70,7 +70,7 @@ Maximum burst across a UTC hour boundary (fixed windows):
 
 #### Over-budget & DO outage behavior
 
-- **Over budget:** `hapsu-ingest` rejects requests with **HTTP `429`** (`{"error":"quota_exceeded"}`) and `Retry-After` set to seconds until the exhausted UTC hour/day resets, capped at **60 seconds**. <!-- TODO(G2): confirm 60 s Retry-After cap after iOS I8 recordings -->
+- **Over budget:** `hapsu-ingest` rejects requests with **HTTP `429`** (`{"error":"quota_exceeded"}`) and `Retry-After` set to seconds until the exhausted UTC hour/day resets, capped at **60 seconds**. <!-- TODO(G2): freeze 60 s Retry-After cap at gate G2 (Android & iOS I8 retry recordings complete) -->
 - **DO unreachable (bounded fail-open):** If `WriteKeyQuota` is temporarily unreachable, an isolate allows at most **`1 × QUOTA_CHUNK_BYTES` (8 MB) per UTC hour** **only for keys that previously completed a normal reservation in that isolate**, then returns **`503 quota_unavailable`** so SDKs retry.
   ```text
   Fail-open worst-case allowance during a DO outage:

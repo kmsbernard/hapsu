@@ -1,6 +1,6 @@
 # Connecting SDKs (Segment & PostHog)
 
-> **Pre-v0 Draft.** This guide documents the current implementation ahead of the v0 release gates (G1/G2). Items marked **`TODO(G2)`** will be finalized after the remaining iOS retry recordings (I8) and PoC 5 complete.
+> **Pre-v0 Draft.** This guide documents the current implementation ahead of the v0 release gates (G1/G2). Items marked **`TODO(G2)`** will be finalized after PoC 5 and the G2 policy freeze complete.
 
 Hapsu exposes protocol-compatible adapters on `hapsu-ingest` so existing **Segment** and **PostHog** SDKs (both React Native mobile apps and Python backend servers) can send events into one canonical Apache Iceberg schema without rewriting application tracking calls.
 
@@ -236,10 +236,10 @@ Both protocols land in the exact same `events` and `identity_edges` tables. Key 
 
 All error responses return a stable JSON code `{"error":"<code>"}` with no echoed request content.
 
-| HTTP | Error code(s) | Cause | Segment RN `2.24.2` (Android) | Segment Python `2.4.0` | PostHog RN `4.87.3` (Android) | PostHog Python `7.91.4` |
+| HTTP | Error code(s) | Cause | Segment RN `2.24.2` (Android & iOS) | Segment Python `2.4.0` | PostHog RN `4.87.3` (Android & iOS) | PostHog Python `7.91.4` |
 |---|---|---|---|---|---|---|
 | `400` | `malformed_body`, `bad_gzip`, `read_failed` | Invalid JSON, missing batch array, corrupt gzip | Dropped on 1st attempt | Dropped | Dropped on 1st attempt | Dropped |
-| `401` | `missing_write_key`, `unknown_write_key` | Missing or revoked/unknown key | Dropped on 1st attempt (0 retries over 608 s) | Dropped | Dropped on 1st attempt | Dropped |
+| `401` | `missing_write_key`, `unknown_write_key` | Missing or revoked/unknown key | Dropped on 1st attempt (Android: 0 retries over 608 s) | Dropped | Dropped on 1st attempt | Dropped |
 | `413` | `body_too_large`, `wire_too_large`, `output_too_large`, `too_many_events` | Request exceeds size or batch count limit | Dropped on 1st attempt | Dropped | Halves batch (`8→4→2→1`), drops single oversize event | Dropped |
 | `415` | `unsupported_encoding` | Unsupported `Content-Encoding` / `compression` | Dropped (SDK source) | Dropped | Dropped (SDK source) | Dropped |
 | `429` | `rate_limited`, `byte_limited` | Per-IP or per-key rate limit (`Retry-After: 10`) | Retried across restarts (~30 s / ~60 s); 0 duplicates | Re-queued up to 30 min (`Retry-After` capped 300 s) | 3 retries ~3 s apart (ignores `Retry-After`), then dropped | 3 retries w/ backoff (`Retry-After` as min), then dropped |
@@ -247,6 +247,6 @@ All error responses return a stable JSON code `{"error":"<code>"}` with no echoe
 | `503` | `send_failed`, `quota_unavailable`, `config_error` | Pipelines transient failure, DO outage past fail-open allowance, missing secret | Retried across restarts; 0 duplicates | Retried (exp. backoff, 10 retries / 12 h) | 3 retries ~3 s apart, then dropped | 3 retries w/ backoff, then dropped |
 | `500` | `internal_error` | Unexpected Worker exception | Retried per SDK policy | Retried per SDK policy | Retried per SDK policy | Retried per SDK policy |
 
-<!-- TODO(G2): confirm iOS error retry scenarios (7 remaining recordings in I8: err-400..err-503) and finalize the 401 and persistent 429 Retry-After policy at gate G2 -->
+<!-- TODO(G2): finalize the 401 and persistent 429 Retry-After policy at gate G2 (Android 13/13 and iOS required 12/12 I8 recordings complete; optional iOS long 401 not run) -->
 
-> **Draft note (`TODO(G2)`):** Android (13/13 scenarios) and both Python SDKs are contract-verified above. The remaining 7 iOS error-retry scenarios (`err-400`–`err-503`) will be recorded before gate G2 to freeze the `401` and `429 quota_exceeded` (`Retry-After` ≤ 60 s) policies.
+> **Draft note (`TODO(G2)`):** Android (13/13), iOS required scenarios (12/12), and both Python SDKs are contract-verified above. On connection loss (distinct from HTTP `429`/`503`), both RN SDKs retained recorded events across app restarts and delivered them once after recovery. The `401` and `429 quota_exceeded` (`Retry-After` ≤ 60 s) policies will be frozen at gate G2 alongside PoC 5.
