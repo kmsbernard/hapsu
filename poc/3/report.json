@@ -192,10 +192,7 @@
       "queue_requests": 0,
       "inventory": {
         "missing_days_per_table": 35,
-        "missing_range": [
-          "2025-10-25",
-          "2025-11-28"
-        ],
+        "missing_range": ["2025-10-25", "2025-11-28"],
         "retained_loaded_days_per_table": 24,
         "retained_metadata_row_count_drift_days": 0,
         "loaded_days_checkpoint_unchanged": true

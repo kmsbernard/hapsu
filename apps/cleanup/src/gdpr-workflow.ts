@@ -692,6 +692,36 @@ async function commitSteps(
   }
 }
 
+const CHILD_ID_PREFIX = "gdpr-";
+/** 128 bits of SHA-256 (32 lowercase hex chars): collision-resistant and well within 100 chars. */
+const CHILD_ID_HASH_HEX = 32;
+/** Max readable hint length: `gdpr-` (5) + hint + `-` (1) + 32 hex <= 100. */
+const CHILD_ID_MAX_HINT = 100 - CHILD_ID_PREFIX.length - 1 - CHILD_ID_HASH_HEX;
+
+/**
+ * Derives a valid, deterministic, collision-resistant GDPR Workflow instance ID from a
+ * scheduled TTL instance ID.
+ *
+ * Cloudflare assigns Cron-triggered Workflow instances system IDs such as
+ * `"37 18 * * SUN-1795977420000"`, which contain spaces and `*` and are rejected by
+ * `Workflow.create({ id })` (`instance.invalid_id`) and `leaseOwner` (both require
+ * `/^[A-Za-z0-9_][A-Za-z0-9_-]{0,99}$/`). Hashing the raw parent ID ensures a retried or
+ * replayed start step finds the same child without colliding across distinct parent IDs.
+ */
+export async function gdprChildInstanceId(ttlInstanceId: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(ttlInstanceId));
+  const hash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .slice(0, CHILD_ID_HASH_HEX);
+  const hint = ttlInstanceId
+    .replace(/[^A-Za-z0-9_-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, CHILD_ID_MAX_HINT)
+    .replace(/-+$/, "");
+  return leaseOwner(hint ? `${CHILD_ID_PREFIX}${hint}-${hash}` : `${CHILD_ID_PREFIX}${hash}`);
+}
+
 /**
  * The scheduled TTL instance's last step: start this week's GDPR run (decision 10: same
  * schedule, after TTL). Runs after TTL's container is stopped, so the two never commit to the
@@ -703,19 +733,26 @@ export async function startGdprStep(
   env: Env,
   ttlInstanceId: string,
 ): Promise<{ id: string; created: boolean }> {
-  const id = `gdpr-${ttlInstanceId}`.slice(0, 100);
   return step.do(
     "start gdpr",
     { retries: { limit: 5, delay: "30 seconds", backoff: "exponential" }, timeout: "2 minutes" },
     async () => {
+      const id = await gdprChildInstanceId(ttlInstanceId);
       try {
         const existing = await env.GDPR_WORKFLOW.get(id);
         return { id: existing.id, created: false };
       } catch {
         // Not created yet. A create that fails for another reason throws and is retried.
       }
-      const instance = await env.GDPR_WORKFLOW.create({ id, params: {} });
-      return { id: instance.id, created: true };
+      try {
+        const instance = await env.GDPR_WORKFLOW.create({ id, params: {} });
+        return { id: instance.id, created: true };
+      } catch (error) {
+        if (/instance\.invalid_id|invalid id/i.test(String(error))) {
+          throw new NonRetryableError(`invalid GDPR instance ID ${id}: ${String(error)}`);
+        }
+        throw error;
+      }
     },
   );
 }
