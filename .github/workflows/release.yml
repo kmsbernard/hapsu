@@ -1,0 +1,354 @@
+name: Release (M3 Draft)
+
+# Pre-v0 release workflow draft (see docs/release-runbook.md).
+#
+# Triggers:
+#   - `push` of a `v*.*.*` tag  -> full release (requires 1 approval in `release` Environment)
+#   - `workflow_dispatch`       -> dry-run rehearsal only (builds & verifies artifacts, never publishes)
+#
+# Single sources of truth:
+#   - Release version: `packages/cli/package.json` (`version`)
+#   - Cleanup image ref: `packages/cli/build.mjs` (embedded in `dist/package-manifest.json`)
+#   - Verification suite: `.github/workflows/ci.yml` (reused via `workflow_call`)
+#
+# Why Docker Hub (`docker.io`) instead of GHCR?
+#   Cloudflare Containers natively pulls public external images from Docker Hub
+#   (and ECR/GAR), not `ghcr.io`.
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare release metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.meta.outputs.publish }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      npm_dist_tag: ${{ steps.meta.outputs.npm_dist_tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Resolve & validate release metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          node --input-type=module <<'EOF'
+          import { execFileSync } from "node:child_process";
+          import { appendFileSync, readFileSync } from "node:fs";
+
+          const publish = process.env.EVENT_NAME === "push";
+          const refName = process.env.REF_NAME || "";
+          const cliPkg = JSON.parse(readFileSync("packages/cli/package.json", "utf8"));
+          const version = publish ? refName.replace(/^v/, "") : String(cliPkg.version || "");
+
+          const match = /^(\d+\.\d+\.\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(version);
+          if (!match) {
+            console.error(`Invalid semver version "${version}" (ref: ${refName}).`);
+            process.exit(1);
+          }
+          const prerelease = Boolean(match[2]);
+          const npmDistTag = prerelease ? "next" : "latest";
+          const repoUrl =
+            typeof cliPkg.repository === "string"
+              ? cliPkg.repository
+              : (cliPkg.repository?.url || "");
+
+          const blockers = [];
+          if (process.env.REPO_PRIVATE === "true") {
+            blockers.push("GitHub repository is private (npm --provenance requires a public repo)");
+          }
+          if (cliPkg.private === true) {
+            blockers.push('packages/cli/package.json still has "private": true');
+          }
+          if (!repoUrl) {
+            blockers.push("packages/cli/package.json is missing repository.url (required for npm provenance)");
+          }
+          if (version === "0.0.0") {
+            blockers.push("packages/cli/package.json version is still 0.0.0");
+          } else if (cliPkg.version !== version) {
+            blockers.push(`packages/cli/package.json version (${cliPkg.version}) != tag version (${version})`);
+          }
+          if (publish && !prerelease) {
+            try {
+              execFileSync("git", ["merge-base", "--is-ancestor", "HEAD", "origin/main"], { stdio: "ignore" });
+            } catch {
+              blockers.push("stable release tag commit must be on origin/main");
+            }
+          }
+
+          const lines = [
+            "## Hapsu Release Prepare",
+            "",
+            `- **Mode:** \`${publish ? "publish" : "dry-run"}\``,
+            `- **Version:** \`${version}\` (npm dist-tag: \`${npmDistTag}\`)`,
+            "",
+            ...(blockers.length
+              ? ["### Publish preconditions not yet met", "", ...blockers.map((b) => `- [ ] ${b}`), ""]
+              : ["All publish preconditions passed.", ""]),
+          ];
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`);
+
+          if (publish && blockers.length > 0) {
+            for (const b of blockers) console.error(`::error::${b}`);
+            process.exit(1);
+          }
+
+          appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `publish=${publish}\nversion=${version}\nprerelease=${prerelease}\nnpm_dist_tag=${npmDistTag}\n`,
+          );
+          EOF
+
+  ci:
+    name: CI checks
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
+
+  image:
+    name: Build & smoke-test cleanup image
+    needs: [prepare, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build linux/amd64 cleanup image locally
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: apps/cleanup/container
+          file: apps/cleanup/container/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          provenance: false
+          sbom: false
+          tags: hapsu-cleanup:smoke
+          cache-from: type=gha,scope=hapsu-cleanup
+          cache-to: type=gha,mode=max,scope=hapsu-cleanup
+
+      - name: Smoke-test container user, CLI, and Python dependencies
+        run: |
+          set -euo pipefail
+          test "$(docker run --rm --entrypoint id hapsu-cleanup:smoke -u)" = "10001"
+          docker run --rm hapsu-cleanup:smoke --help >/dev/null
+          docker run --rm hapsu-cleanup:smoke ttl --help >/dev/null
+          docker run --rm hapsu-cleanup:smoke gdpr --help >/dev/null
+          docker run --rm --entrypoint python hapsu-cleanup:smoke -c \
+            'import pyiceberg, pyarrow, requests, hapsu_cleanup; print(pyiceberg.__version__, pyarrow.__version__)'
+
+  package:
+    name: Pack & smoke-test npm tarball
+    needs: [prepare, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      tarball_name: ${{ steps.pack.outputs.tarball_name }}
+      cleanup_image: ${{ steps.pack.outputs.cleanup_image }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Pack tarball & verify clean external install
+        id: pack
+        env:
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          PACK_DIR="$RUNNER_TEMP/hapsu-pack"
+          INSPECT_DIR="$RUNNER_TEMP/hapsu-inspect"
+          INSTALL_DIR="$RUNNER_TEMP/hapsu-install"
+          mkdir -p "$PACK_DIR" "$INSPECT_DIR" "$INSTALL_DIR"
+
+          pnpm --filter hapsu pack --pack-destination "$PACK_DIR"
+          TARBALL=$(find "$PACK_DIR" -maxdepth 1 -name 'hapsu-*.tgz' -print | head -n 1)
+          test -f "$TARBALL"
+          tar -xzf "$TARBALL" -C "$INSPECT_DIR"
+
+          CLEANUP_IMAGE=$(node --input-type=module <<'EOF'
+          import { readFileSync } from "node:fs";
+          import { join } from "node:path";
+          const dir = join(process.env.RUNNER_TEMP, "hapsu-inspect", "package");
+          const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+          const manifest = JSON.parse(readFileSync(join(dir, "dist", "package-manifest.json"), "utf8"));
+          const expected = process.env.EXPECTED_VERSION;
+          if (pkg.version !== expected) throw new Error(`version ${pkg.version} !== ${expected}`);
+          if (typeof manifest.cleanupImage !== "string" || !manifest.cleanupImage.endsWith(`:${expected}`)) {
+            throw new Error(`cleanupImage "${manifest.cleanupImage}" does not end with :${expected}`);
+          }
+          process.stdout.write(manifest.cleanupImage);
+          EOF
+          )
+
+          npm install --prefix "$INSTALL_DIR" --no-save "$TARBALL"
+          test "$("$INSTALL_DIR/node_modules/.bin/hapsu" --version)" = "$EXPECTED_VERSION"
+          "$INSTALL_DIR/node_modules/.bin/hapsu" cf --help >/dev/null
+
+          {
+            echo "tarball_path=$TARBALL"
+            echo "tarball_name=$(basename "$TARBALL")"
+            echo "cleanup_image=$CLEANUP_IMAGE"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hapsu-npm-tarball
+          path: ${{ steps.pack.outputs.tarball_path }}
+          retention-days: 14
+
+  publish:
+    name: Publish image & npm package
+    needs: [prepare, image, package]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: release
+    permissions:
+      contents: read
+      # Required for npm Trusted Publishers (OIDC) and Sigstore provenance attestation.
+      id-token: write
+    outputs:
+      # Output digest only (never interpolate registry username) to avoid secret redaction.
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push linux/amd64 cleanup image
+        id: push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: apps/cleanup/container
+          file: apps/cleanup/container/Dockerfile
+          platforms: linux/amd64
+          push: true
+          # Flat single-platform manifest (no OCI index attestation wrapper) for Cloudflare Containers.
+          provenance: false
+          sbom: false
+          tags: ${{ needs.package.outputs.cleanup_image }}
+          labels: |
+            org.opencontainers.image.title=hapsu-cleanup
+            org.opencontainers.image.description=Hapsu weekly TTL drop and GDPR batch delete container
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
+            org.opencontainers.image.licenses=MIT
+          cache-from: type=gha,scope=hapsu-cleanup
+
+      - name: Verify image is publicly pullable (anonymous inspect)
+        env:
+          IMAGE: ${{ needs.package.outputs.cleanup_image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test -n "$DIGEST"
+          docker logout docker.io || true
+          docker buildx imagetools inspect "$IMAGE"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          # Omit registry-url so setup-node does not write `_authToken=` into .npmrc,
+          # which would override npm OIDC Trusted Publishing.
+          node-version-file: .nvmrc
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hapsu-npm-tarball
+          path: ${{ runner.temp }}/hapsu-pack
+
+      - name: Publish verified tarball to npm (OIDC Trusted Publishing)
+        env:
+          TARBALL: ${{ runner.temp }}/hapsu-pack/${{ needs.package.outputs.tarball_name }}
+          DIST_TAG: ${{ needs.prepare.outputs.npm_dist_tag }}
+        run: |
+          set -euo pipefail
+          test -f "$TARBALL"
+          npm publish "$TARBALL" --access public --provenance --tag "$DIST_TAG"
+
+  github-release:
+    name: Create GitHub Release
+    needs: [prepare, package, publish]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          NPM_DIST_TAG: ${{ needs.prepare.outputs.npm_dist_tag }}
+          CLEANUP_IMAGE: ${{ needs.package.outputs.cleanup_image }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          IMAGE_REPO="${CLEANUP_IMAGE%:*}"
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          cat > "$NOTES_FILE" <<EOF
+          ## Install / Upgrade
+
+          \`\`\`bash
+          # New deployment
+          npx hapsu@${VERSION} cf init
+
+          # Upgrade existing Workers (preserves secrets, variables, and workers.dev settings)
+          npx hapsu@${VERSION} cf upgrade --name <instance> --source package
+          \`\`\`
+
+          ## Artifacts
+
+          - **npm package:** \`hapsu@${VERSION}\` (dist-tag: \`${NPM_DIST_TAG}\`)
+          - **Cleanup container image (\`linux/amd64\`):** \`${CLEANUP_IMAGE}\`
+          - **Image digest:** \`${IMAGE_REPO}@${DIGEST}\`
+          EOF
+
+          ARGS=("$TAG" --title "$TAG" --notes-file "$NOTES_FILE" --generate-notes)
+          if [ "$PRERELEASE" = "true" ]; then
+            ARGS+=(--prerelease)
+          fi
+          gh release create "${ARGS[@]}"
