@@ -36,8 +36,8 @@ Per `AGENTS.md`, cost-incurring live runs require prior human approval based on 
 | **1-Week Billing Soak** (`all`, default) | `200,000 events/day` × 7 days = **1.4M events/week** across all 6 SDK profiles + aux `/settings` & `/flags/` calls | ~2.1 GB Pipelines sink (≪ 50 GB free tier), ~155k Worker reqs (≪ 10M free), ~300 DO calls, ~0.3 GB R2 | **< $0.20** (well under **$1.00** total cap) | 7 days (168 h) |
 | **Optional Paid-Tier Soak** | `--events-per-day 7000000` (only if explicitly testing >50 GB paid Pipelines billing line) | ~65–70 GB Pipelines sink | **~$1.20–$2.00** | 7 days |
 
-> **Quota Isolation Design (`--quota-daily-bytes 2GB --quota-hourly-bytes 100MB`)**:
-> The instance provisions with a `100 MB/hr` hourly cap and `2 GB/day` daily cap. During `attack`, leaked key 1 hits `100 MB/hr` in seconds (proving `429 quota_exceeded`, `Retry-After ≤ 60 s`, and 0 B overshoot for pennies). During the 7-day soak, healthy key 2 runs at ~12.5 MB/hr (~300 MB/day), comfortably under both caps without interfering with the soak.
+> **Quota Isolation & Isolate-Chunking Note (`--quota-daily-bytes 2GB --quota-hourly-bytes 400MB`)**:
+> `WriteKeyQuota` reserves `8 MB` (`QUOTA_CHUNK_BYTES`) per active Worker isolate per UTC hour. Live rehearsal confirmed that with `100 MB/hr` (`12.5` chunks), ~31 small sequential requests fanned out across ~13 edge isolates and tripped `429 quota_exceeded`. Provisioning the PoC 5 instance with `400 MB/hr` (50-isolate headroom, ~$0.024 worst-case paid sink / $0 inside 50 GB free tier) and isolating `live-sdk`/`soak` on `writeKey2` from `attack` on `writeKey1` cleanly tests both normal traffic and DO quota enforcement. Production defaults (`12 GB/hr · 100 GB/day`) provide 1,500-isolate/hr headroom; operators setting tighter hourly budgets (e.g., `50–100 MB/hr`) should lower `QUOTA_CHUNK_BYTES` proportionally.
 
 ---
 

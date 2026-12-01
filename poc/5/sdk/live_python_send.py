@@ -95,9 +95,8 @@ def run_segment(host: str, write_key: str, run_tag: str) -> dict:
         traits={"seats": 12, "poc5_run_tag": run_tag},
         message_id=next_id("group"),
     )
-    client.flush()
-    client.shutdown()
-
+    # In sync_mode=True, segment-analytics-python 2.4.0 sets self.consumers = None, so
+    # calling shutdown()/join() raises TypeError; all calls have already been sent synchronously.
     return {
         "sdk": "segment-python",
         "version": "2.4.0",
@@ -169,9 +168,8 @@ def run_posthog(host: str, api_key: str, run_tag: str) -> dict:
         group_key=f"{run_tag}-org-1",
         properties={"seats": 12, "poc5_run_tag": run_tag},
     )
-    client.flush()
-    client.shutdown()
-
+    # In sync_mode=True, segment-analytics-python 2.4.0 sets self.consumers = None, so
+    # calling shutdown()/join() raises TypeError; all calls have already been sent synchronously.
     return {
         "sdk": "posthog-python",
         "version": "7.91.4",

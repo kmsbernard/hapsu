@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createNodeCliRunner } from "../../e2e/src/clients.ts";
@@ -42,7 +43,7 @@ Options:
   --days N                    Soak duration in days (default: 7)
   --events-per-day N          Target events/day for soak (default: 200000 -> 1.4M/week)
   --quota-daily-bytes B       Daily byte budget on instance (default: 2000000000 = 2 GB)
-  --quota-hourly-bytes B      Hourly byte budget for attack cap (default: 100000000 = 100 MB)
+  --quota-hourly-bytes B      Hourly byte budget for attack cap (default: 400000000 = 400 MB)
   --invoice-file PATH         Actual Cloudflare Billing/Usage JSON for final reconciliation
   --single-token              Pass --single-token to hapsu cf init
   --keep-instance             Skip automatic teardown (for continuing 7-day soak or debugging)
@@ -81,8 +82,8 @@ async function putWriteKeysSecret(options: {
 }): Promise<void> {
   const wranglerBin = join(repoRoot, "node_modules/.bin/wrangler");
   const payload = JSON.stringify({
-    [options.writeKey1]: options.projectId,
-    [options.writeKey2]: `${options.projectId}_healthy`,
+    [options.writeKey1]: `${options.projectId}_attack`,
+    [options.writeKey2]: options.projectId,
   });
   await new Promise<void>((resolvePromise, reject) => {
     const child = spawn(
@@ -193,7 +194,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       days: { type: "string", default: "7" },
       "events-per-day": { type: "string", default: "200000" },
       "quota-daily-bytes": { type: "string", default: "2000000000" },
-      "quota-hourly-bytes": { type: "string", default: "100000000" },
+      "quota-hourly-bytes": { type: "string", default: "400000000" },
       "invoice-file": { type: "string" },
       "single-token": { type: "boolean", default: false },
       "keep-instance": { type: "boolean", default: false },
@@ -324,7 +325,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     const finalState = await runBillingSoak({
       stateFile: soakStateFile,
       instance: inst.instance,
-      projectId: `${inst.project_id}_healthy`,
+      projectId: inst.project_id,
       ingestUrl: inst.ingest_url,
       writeKey: inst.write_key_2,
       days: Number(values.days),
@@ -367,35 +368,48 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
 
   try {
     const cli = createNodeCliRunner(cliPath);
-    const initArgs = [
-      "cf",
-      "init",
-      "--label",
-      "p6",
-      "--project",
-      "p6",
-      "--teardown-on-failure",
-      "--json",
-      "--quota-daily",
-      `${quotaDailyMb}MB`,
-      "--quota-hourly",
-      `${quotaHourlyMb}MB`,
-    ];
-    if (values["single-token"]) initArgs.push("--single-token");
+    const cliEnv = {
+      ...process.env,
+      CLOUDFLARE_API_TOKEN: apiToken,
+      CLOUDFLARE_ACCOUNT_ID: accountId,
+      WRANGLER_WRITE_LOGS: "false",
+      WRANGLER_LOG_SANITIZE: "true",
+    };
+    const buildInitArgs = (resumeName?: string): string[] => {
+      const args = [
+        "cf",
+        "init",
+        ...(resumeName ? ["--name", resumeName] : ["--label", "p6"]),
+        "--project",
+        "p6",
+        "--json",
+        "--quota-daily",
+        `${quotaDailyMb}MB`,
+        "--quota-hourly",
+        `${quotaHourlyMb}MB`,
+      ];
+      if (values["single-token"]) args.push("--single-token");
+      return args;
+    };
 
     say(
       `Provisioning PoC 5 instance (quota ${quotaDailyMb}MB/day · ${quotaHourlyMb}MB/hr for attack cap + 7d soak)...`,
     );
-    const initRes = await cli(initArgs, {
+    let initRes = await cli(buildInitArgs(), {
       cwd: repoRoot,
-      env: {
-        ...process.env,
-        CLOUDFLARE_API_TOKEN: apiToken,
-        CLOUDFLARE_ACCOUNT_ID: accountId,
-        WRANGLER_WRITE_LOGS: "false",
-        WRANGLER_LOG_SANITIZE: "true",
+      env: cliEnv,
+      onStderrChunk: (chunk) => {
+        const m = /hapsu cf init (hapsu-p6-[a-z0-9]{6})\b/.exec(chunk);
+        if (m?.[1] && !instanceName) instanceName = m[1];
       },
     });
+    if (initRes.code !== 0 && instanceName && /step "verify" failed/.test(initRes.stderr)) {
+      say(
+        `cf init hit transient workers.dev propagation failure on ${instanceName}; waiting 15 s and resuming...`,
+      );
+      await delay(15_000);
+      initRes = await cli(buildInitArgs(instanceName), { cwd: repoRoot, env: cliEnv });
+    }
     if (initRes.code !== 0) {
       throw new Error(
         `hapsu cf init failed (code ${initRes.code}): ${redactor.scrubText(initRes.stderr)}`,
@@ -431,8 +445,32 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       projectId: "p6",
       env: process.env,
     });
+    // Wait 25 s for Wrangler secret deployment to roll across edge isolates, then verify
+    // 5 consecutive HTTP 200 responses on a zero-row PostHog $snapshot probe for writeKey2.
+    say("Waiting 25 s + probing for updated INGEST_WRITE_KEYS secret propagation...");
+    await delay(25_000);
+    const probeDeadline = Date.now() + 60_000;
+    let consecutiveOk = 0;
+    while (Date.now() < probeDeadline && consecutiveOk < 5) {
+      const res = await fetch(`${instState.ingest_url.replace(/\/+$/, "")}/batch/`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          api_key: writeKey2,
+          batch: [{ event: "$snapshot", distinct_id: "poc5-secret-probe" }],
+        }),
+      });
+      await res.text();
+      if (res.status === 200) consecutiveOk++;
+      else consecutiveOk = 0;
+      if (consecutiveOk < 5) await delay(2_000);
+    }
+    if (consecutiveOk < 5) {
+      throw new Error("Timed out waiting for updated INGEST_WRITE_KEYS secret to propagate");
+    }
 
     // Stage 1: Live 4-SDK (+Web) replay & real Python SDK send + Basin SQL verification
+    // Uses healthy writeKey2 (project "p6") so leaked writeKey1 starts attack with 0 bytes used.
     say("Running live SDK verification (RN + Web replay + live Python SDKs)...");
     liveSdk = await runLiveSdkVerification({
       repoRoot,
@@ -440,7 +478,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       bucket: instanceName,
       projectId: "p6",
       ingestUrl: instState.ingest_url,
-      writeKey: writeKey1,
+      writeKey: writeKey2,
       accountId,
       sqlToken,
     });
@@ -452,31 +490,58 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // Stage 2: Leaked-key abuse attack simulation (uses writeKey1 as leaked key, writeKey2 as healthy key)
     const nss = await listInstanceDoNamespaces({ accountId, apiToken, instance: instanceName });
     const doNs = nss.find((n) => n.class === "WriteKeyQuota")?.id ?? null;
-    say("Running leaked-key DO byte quota attack simulation...");
-    attack = await runAttackSimulation({
-      instance: instanceName,
-      ingestUrl: instState.ingest_url,
-      leakedWriteKey: writeKey1,
-      healthyWriteKey: writeKey2,
-      configuredDailyBudgetBytes: quotaDailyBytes,
-      configuredHourlyBudgetBytes: quotaHourlyBytes,
-      accountId,
-      apiToken,
-      doNamespaceId: doNs,
-    });
+    const tailPath = join(stateDir, "attack-tail.jsonl");
+    const tailStream = createWriteStream(tailPath, { flags: "w", mode: 0o600 });
+    const tailChild = spawn(
+      join(repoRoot, "node_modules/.bin/wrangler"),
+      ["tail", `${instanceName}-ingest`, "--format", "json"],
+      {
+        cwd: repoRoot,
+        env: {
+          ...process.env,
+          CLOUDFLARE_API_TOKEN: apiToken,
+          CLOUDFLARE_ACCOUNT_ID: accountId,
+          WRANGLER_WRITE_LOGS: "false",
+          WRANGLER_LOG_SANITIZE: "true",
+        },
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    );
+    tailChild.stdout.pipe(tailStream);
+    say("Capturing wrangler tail for 10 s before starting leaked-key attack simulation...");
+    await delay(10_000);
+    try {
+      say("Running leaked-key DO byte quota attack simulation...");
+      attack = await runAttackSimulation({
+        instance: instanceName,
+        ingestUrl: instState.ingest_url,
+        leakedWriteKey: writeKey1,
+        healthyWriteKey: writeKey2,
+        configuredDailyBudgetBytes: quotaDailyBytes,
+        configuredHourlyBudgetBytes: quotaHourlyBytes,
+        tailFilePath: tailPath,
+        accountId,
+        apiToken,
+        doNamespaceId: doNs,
+      });
+    } finally {
+      await delay(5_000);
+      tailChild.kill("SIGTERM");
+      tailStream.end();
+    }
     writeFileSync(attackFile, `${JSON.stringify(attack, null, 2)}\n`, "utf8");
     say(
       `Attack simulation done: accepted=${attack.flood.accepted_output_bytes} B, overshoot=${attack.flood.overshoot_bytes} B, quota_429=${attack.flood.quota_exceeded_429}`,
     );
 
-    // Stage 3: 7-day soak (only in `all` mode; uses healthy writeKey2 since writeKey1 exhausted its daily budget)
+    // Stage 3: 7-day soak (only in `all` mode; uses healthy writeKey2)
     if (command === "all") {
       const pipes = await findInstancePipelineIds({ accountId, apiToken, instance: instanceName });
       say("Starting 7-day realistic traffic soak on healthy key...");
       const soakState = await runBillingSoak({
         stateFile: soakStateFile,
         instance: instanceName,
-        projectId: "p6_healthy",
+        projectId: "p6",
         ingestUrl: instState.ingest_url,
         writeKey: writeKey2,
         days: Number(values.days),
@@ -521,10 +586,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
   }
 
-  const costModel = buildEmpiricalCostModel(
-    evidence.payload_profiles,
-    liveSdk?.parquet_compression_ratio ?? null,
-  );
+  // Only override the 7x steady-state Parquet compression ratio when we observed a compacted
+  // dataset (>= 10k rows); tiny ~150-row micro-batches are dominated by Parquet footer overhead.
+  const steadyStateCompression =
+    liveSdk && liveSdk.observed_rows >= 10_000 ? liveSdk.parquet_compression_ratio : null;
+  const costModel = buildEmpiricalCostModel(evidence.payload_profiles, steadyStateCompression);
   const report = buildPoc5Report({
     mode: "live",
     evidence,

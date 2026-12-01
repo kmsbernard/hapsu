@@ -358,7 +358,10 @@ export async function runLiveSdkVerification(
   const pollIntervalMs = options.pollIntervalMs ?? 15_000;
 
   const base = options.ingestUrl.replace(/\/+$/, "");
-  const startDate = new Date(now() - 60_000);
+  // Exclude any verify probe sent earlier by `hapsu cf init` (which runs >25 s prior to live-sdk)
+  // using received_at >= runStart, while keeping __ingest_ts bounded for manifest pruning.
+  const runStartDate = new Date(now() - 2_000);
+  const ingestBoundDate = new Date(now() - 60_000);
   const nowIso = new Date(now()).toISOString();
 
   const sentCounts: Record<string, number> = {};
@@ -401,13 +404,15 @@ export async function runLiveSdkVerification(
   sentCounts["posthog-python"] = pyOut.posthog.sent_events;
   totalExpectedEvents += pyOut.segment.sent_events + pyOut.posthog.sent_events;
 
-  // 3. Poll Basin SQL until all rows for this run_tag appear (or visibility timeout)
+  // 3. Poll Basin SQL until all rows for this project appear (or visibility timeout).
+  // Note: identify/group/alias rows have empty `properties`, so we scope by project_id +
+  // __ingest_ts (manifest pruning) + received_at >= runStartDate (excludes earlier cf init verify).
   const pollStart = now();
   const countSql = `SELECT COUNT(DISTINCT event_id) AS n
 FROM ${namespace}.events
-WHERE __ingest_ts >= ${sqlTimestamp(startDate)}
+WHERE __ingest_ts >= ${sqlTimestamp(ingestBoundDate)}
+  AND received_at >= ${sqlTimestamp(runStartDate)}
   AND project_id = ${sqlQuote(options.projectId)}
-  AND json_get_str(properties, 'poc5_run_tag') = ${sqlQuote(runTag)}
 LIMIT 10`;
 
   let observedDistinct = 0;
@@ -429,16 +434,16 @@ LIMIT 10`;
   }
   const visibilityWaitS = Math.round(((now() - pollStart) / 1000) * 100) / 100;
 
-  // 4. Fetch all rows for this run_tag to verify Geo and promoted columns
+  // 4. Fetch all rows for this project to verify Geo and promoted columns
   const fetchSql = `SELECT
   event_id, event_kind, event_name, view_name, page_host, page_path, referrer_host,
   distinct_id, distinct_id_kind, user_id, anonymous_id, session_id,
   platform, os_name, os_version, app_version, country_code,
   source_protocol, sdk_name, sdk_version, properties, context
 FROM ${namespace}.events
-WHERE __ingest_ts >= ${sqlTimestamp(startDate)}
+WHERE __ingest_ts >= ${sqlTimestamp(ingestBoundDate)}
+  AND received_at >= ${sqlTimestamp(runStartDate)}
   AND project_id = ${sqlQuote(options.projectId)}
-  AND json_get_str(properties, 'poc5_run_tag') = ${sqlQuote(runTag)}
 LIMIT 10000`;
 
   const rowsRes = await runGuardedBasinSql({
@@ -452,7 +457,7 @@ LIMIT 10000`;
   const edgesSql = `SELECT COUNT(*) AS n
 FROM ${namespace}.identity_edges
 WHERE project_id = ${sqlQuote(options.projectId)}
-  AND received_at >= ${sqlTimestamp(startDate)}
+  AND received_at >= ${sqlTimestamp(runStartDate)}
 LIMIT 10`;
 
   let observedEdges = 0;

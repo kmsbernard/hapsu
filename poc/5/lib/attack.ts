@@ -282,7 +282,11 @@ export async function runAttackSimulation(
 
   const endIso = new Date(now()).toISOString();
 
-  // Exact output bytes from wrangler tail if provided; otherwise conservative upper bound from 200 count
+  // Exact output bytes from wrangler tail if provided (wait briefly for tail flush); otherwise
+  // conservative estimate from 200 count.
+  if (options.tailFilePath) {
+    await sleep(5_000);
+  }
   const tailBytes = options.tailFilePath
     ? parseTailAcceptedBytes(options.tailFilePath, options.leakedWriteKey)
     : null;
