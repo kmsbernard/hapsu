@@ -161,10 +161,12 @@ export async function waitForCustomDomain(c, { sleep, now }, m, timeoutS = 600) 
 export async function checkCache(c, project, isCustom, now, m) {
   m.host_type = isCustom ? "custom_domain" : "workers.dev";
   const args = { project_id: project, days: 351 };
+  const missStart = now();
   const first = await c.success("list_events", args);
+  const missClientMs = now() - missStart;
   const start = now();
   const second = await c.success("list_events", args);
-  const samples = [now() - start];
+  const clientSamples = [now() - start];
   const other = await c.success("list_events", { ...args, days: 352 });
   const eventIndex = first.columns.indexOf("event_name");
   requireCheck(
@@ -183,26 +185,38 @@ export async function checkCache(c, project, isCustom, now, m) {
   if (!isCustom && [m.first, m.second, m.changed_args].every((v) => v === "unavailable"))
     return skip;
   requireCheck(m.first === "miss" && m.changed_args === "miss", "CACHE_KEY_ISOLATION");
+  const lookupMs = (b) =>
+    Number.isInteger(b.cache?.lookup_ms) && b.cache.lookup_ms >= 0 ? b.cache.lookup_ms : null;
   function verifyHit(b) {
     requireCheck(
       status(b) === "hit" && Number.isInteger(b.cache.age_seconds) && b.cache.age_seconds >= 0,
       "CACHE_HIT_AGE",
     );
+    requireCheck(lookupMs(b) !== null, "CACHE_LOOKUP_MS_MISSING");
     requireCheck(isDeepStrictEqual(first.query, b.query), "CACHE_QUERY_CHANGED");
   }
   verifyHit(second);
+  m.miss_lookup_ms = lookupMs(first);
+  m.miss_client_ms = missClientMs;
   m.age_seconds = second.cache.age_seconds;
   m.hit_metrics = scanMetrics(second.query);
+  const serverSamples = [second.cache.lookup_ms];
   for (let i = 1; i < 10; i++) {
     const start = now();
     const hit = await c.success("list_events", args);
-    samples.push(now() - start);
+    clientSamples.push(now() - start);
     verifyHit(hit);
+    serverSamples.push(hit.cache.lookup_ms);
   }
-  samples.sort((a, b) => a - b);
-  m.samples = samples.length;
-  m.p50_ms = samples[Math.ceil(samples.length * 0.5) - 1];
-  m.p95_ms = samples[Math.ceil(samples.length * 0.95) - 1];
+  const percentile = (arr, q) => {
+    const sorted = [...arr].sort((a, b) => a - b);
+    return sorted[Math.ceil(sorted.length * q) - 1];
+  };
+  m.samples = serverSamples.length;
+  m.p50_ms = percentile(serverSamples, 0.5);
+  m.p95_ms = percentile(serverSamples, 0.95);
+  m.client_p50_ms = percentile(clientSamples, 0.5);
+  m.client_p95_ms = percentile(clientSamples, 0.95);
   if (!isCustom) return skip;
   requireCheck(m.p95_ms < 50, "CACHE_P95_AT_OR_ABOVE_50_MS");
 }

@@ -32,8 +32,18 @@ const LOOPBACK_ORIGIN = "https://tool-cache.invalid";
 
 /** What the response says about the cache. Absent for tools that are never cached. */
 export type CacheInfo =
-  | { readonly status: "hit"; readonly age_seconds: number; readonly ttl_seconds: number }
-  | { readonly status: "miss"; readonly ttl_seconds: number }
+  | {
+      readonly status: "hit";
+      readonly age_seconds: number;
+      readonly ttl_seconds: number;
+      /** Worker-side duration of the cache lookup I/O in ms (clamped at 0; excludes pure CPU per CF Workers timer rules). */
+      readonly lookup_ms: number;
+    }
+  | {
+      readonly status: "miss";
+      readonly ttl_seconds: number;
+      readonly lookup_ms: number;
+    }
   /** No Workers Caching here (disabled, local dev, or it failed): the result is fresh. */
   | { readonly status: "unavailable" };
 
@@ -197,6 +207,7 @@ export async function callToolCached(
   const now = options.now ?? Date.now;
   const call = cachedCall(name, parsed.data, ctx, options.dataScope);
   const callId = crypto.randomUUID();
+  const started = now();
   let body: unknown;
   let cacheStatus: string | null;
   try {
@@ -204,27 +215,36 @@ export async function callToolCached(
   } catch {
     return fresh();
   }
+  const finished = now();
+  const lookupMs = Math.max(0, finished - started);
   if (!isFilledResult(body)) return fresh();
 
   if (body.filled_by === callId) {
     // Computed for this call. Cf-Cache-Status is absent where Workers Caching is not running.
     return {
       response: body.response,
-      cache: cacheStatus ? { status: "miss", ttl_seconds: ttl } : UNAVAILABLE,
+      cache: cacheStatus ? { status: "miss", ttl_seconds: ttl, lookup_ms: lookupMs } : UNAVAILABLE,
     };
   }
 
-  const ageMs = now() - body.stored_at;
+  const ageMs = finished - body.stored_at;
   if (body.response.ok && ageMs >= 0 && ageMs < ttl * 1000) {
     return {
       response: body.response,
-      cache: { status: "hit", age_seconds: Math.floor(ageMs / 1000), ttl_seconds: ttl },
+      cache: {
+        status: "hit",
+        age_seconds: Math.floor(ageMs / 1000),
+        ttl_seconds: ttl,
+        lookup_ms: lookupMs,
+      },
     };
   }
   // A stored entry the cache should not have served (expired by our clock, or an error).
+  const rerunStarted = now();
+  const response = await registry.call(name, input, ctx);
   return {
-    response: await registry.call(name, input, ctx),
-    cache: { status: "miss", ttl_seconds: ttl },
+    response,
+    cache: { status: "miss", ttl_seconds: ttl, lookup_ms: Math.max(0, now() - rerunStarted) },
   };
 }
 

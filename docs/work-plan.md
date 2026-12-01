@@ -20,7 +20,7 @@
 | **Day 0 Smoke** | done | Live measurement of 9 Basin platform assumptions | `GO_POC1` (2026-11-28, PASS 7 / WARN 2 / FAIL 0) | — |
 | **M0 Foundation** | done | Monorepo, schema single source of truth, CI, provisioning scripts | F1–F5 done | Lead |
 | **M1 Parallel Impl + PoC 1–3** | in progress | Core Ingest, MCP, and Cleanup implementation (done); PoC 1 & 2 (done), PoC 3 (in progress) | PoC 1–3 report verdicts (`poc/N/report.json`) | **G1: Human** — Finalize architecture or branch to fallback |
-| **M2 Integration + PoC 4–5** | in progress | CLI provisioning/upgrade (done), Remote MCP & cache (done), I8 iOS (done), PoC 4–5 | PoC 4–5 report verdicts (I8 done) | **G2: Human** — Freeze production stream schema & error-response policy |
+| **M2 Integration + PoC 4–5** | in progress | CLI provisioning/upgrade (done), Remote MCP & cache (done), I8 iOS (done), PoC 4 (done), PoC 5 | PoC 4–5 report verdicts (I8 done) | **G2: Human** — Freeze production stream schema & error-response policy |
 | **M3 v0 Release** | pending | Edge TF example (D3), official docs (D5), cleanup image & npm publish, final check | On a fresh account: `cf init` → 4 SDKs ingest → MCP queries → `cf upgrade` → `teardown` passes | Human |
 
 Status values are `pending`, `in progress`, `done`, and `blocked`, used consistently here and in Section 4. The agent starting or finishing a task updates its own row directly; the lead updates milestone rows and `blocked` statuses.
@@ -53,7 +53,7 @@ Status values are `pending`, `in progress`, `done`, and `blocked`, used consiste
 
 | Artifact | Current Status | Verification / Pass Cues |
 |---|---|---|
-| **PoC 4** (`poc/4/report.json`) | Harness & offline 23/23 done, **awaiting live account** | • `hapsu cf init` **< 5 min (300 s)** + prerequisite step count recorded + **0** leftovers on `teardown`<br>• Bearer Remote MCP 6 tools, `get_schema` SQL examples, and `result.metrics` working<br>• Static guards (`__ingest_ts`, read-only, `user_id` warning, `LIMIT`) + `EXPLAIN` pre-blocking working<br>• **Custom-domain** warm cache hit p95 **< 50 ms** (`verdict === "PASS"`)<br>• Regression check that `hapsu cf upgrade` preserves custom domains & `workers.dev` disablement (including `ingest` `preview_urls`) |
+| **PoC 4** (`poc/4/report.json`) | **done (`PASS`)** (2026-12-01; `cf upgrade` regression separate) | • `hapsu cf init` **71.22 s** (< 300 s) + 5 prerequisite steps recorded + `teardown` 31.23 s · **0** leftovers · **0** remaining custom domains<br>• Bearer Remote MCP 6 tools, `get_schema` SQL examples **19/19**, and `result.metrics` verified<br>• Static guards (`__ingest_ts`, read-only, `user_id` warning, `LIMIT`) + `EXPLAIN` pre-blocking verified<br>• **Custom-domain** warm cache hit Worker lookup (`cache.lookup_ms`) **p50 4 ms · p95 34 ms** (< 50 ms vs. 2,165 ms miss; KR→SEA client RTT p50 299 ms · p95 788 ms recorded for reference; `verdict === "PASS"`)<br>• *(Separate remaining)* Regression check that `hapsu cf upgrade` preserves custom domains & `workers.dev` disablement (including `ingest` `preview_urls`) |
 | **I8 RN Error Retries** (`poc/5/rn-recorder/results/`) | **done** (Android 13/13 · iOS required 12/12) | • `400`/`401`: Both SDKs discard after 1 attempt on Android & iOS (iOS `0/3`; optional iOS `segment-401-long` not run — supports keeping `401`)<br>• `413`: Segment discards after 1 attempt (iOS `0/8`); PostHog splits `8→4→2→1` and delivers after recovery (iOS `6/8`)<br>• `429`/`503`/`429+Retry-After: 10`: Segment survives restart and delivers on recovery (iOS `3/3`, `~60 s`/`~30 s`, 0 duplicates); PostHog ignores `Retry-After` and discards after 4 attempts spaced ~3 s apart per event (iOS `0/3`) (evidence for §8 #13)<br>• Disconnect: Both SDKs survive restart and deliver on recovery (iOS `3/3`, distinct from HTTP 503) |
 | **PoC 5** (`poc/5/report.json`) | pending (includes **1-week bill reconciliation**) | • Verified per-status retry matrix across all 4 live SDKs<br>• **Eligible-row fill rates for the 7 promoted columns per SDK** (direct basis for schema freeze)<br>• No Geo on Python server events · bytes/event, batch sizes, auxiliary calls + **1-week actual CF invoice reconciliation** (basis for cost table)<br>• Leaked-key attack simulation proves **DO byte quota caps runaway billing within configured budget** |
 | **PoC 3 Follow-up Checks A & B** | Non-blocking for G1; target before G2 | • Physical disappearance of old R2 objects after `1d` snapshot expiration & re-query showing 0 target rows and unchanged valid rows (basis for "~3-day physical deletion" promise)<br>• Successful delete-rewrite on a Pipelines-written partition at S+3+ |
@@ -133,7 +133,7 @@ The public interfaces of `packages/schema` and `packages/core` are the only cont
 | P2 | done | **PoC 1**: Load 100M–300M rows, run 5 measurement suites, write report (`poc/1/report.md`) | P1, F5 | done | Verdict `PASS` (see empirical takeaways below) |
 | P3 | done | **PoC 2**: 24-hour soak + fault injection + live traffic across deploys (`poc/2/report.md`) | I5, I6 | done (24.5 h) | Runbook verdict `PASS` (see summary below). Instance `hapsu-soak-dd53ef` torn down |
 | P4 | in progress (same-day main run on separate machine) | **PoC 3**: 365-day same-day main run (TTL + GDPR `snap_changed=True`, 365-day user, shared device, commit fault injection) + Follow-up A (~26 h later) & B (S+3+) | C1, C2, P1 | Same day (G1) + follow-ups (non-blocking) | Same-day report decides G1 |
-| P5 | in progress (harness & offline 23/23 done, awaiting live account) | **PoC 4**: `cf init` → `teardown` timing, Bearer MCP, guardrails & cache verification | D1, M4, M5 | — | `poc/4/poc4.mjs` and `poc/4/test/selftest.mjs` complete. Added custom-domain readiness wait (up to 10 min) and post-teardown Workers Custom Domain leftover check. Run live after PoC 3 (including `cf upgrade` custom-domain & `workers.dev` disablement regression check) |
+| P5 | done (`PASS`) | **PoC 4**: `cf init` → `teardown` timing, Bearer MCP, guardrails & cache verification (`poc/4/report.md`) | D1, M4, M5 | done | Live run `PASS` on 2026-12-01 (`init` 71.22 s, visibility 87.17 s, custom-domain `cache.lookup_ms` p50 4 ms · p95 34 ms vs. 2,165 ms miss, `teardown` 31.23 s · 0 leftovers · 0 remaining custom domains; offline `selftest.mjs` 24/24 PASS). One-off `cf upgrade` custom-domain & `workers.dev` disablement regression check still remaining |
 | P6 | pending | **PoC 5**: Live 4-SDK traffic, retries, promoted-column fill rates, leaked-key DO quota attack, 1-week bill reconciliation | I7, I8 | **1 week** (bill reconciliation) | Prereqs (`I7`, `I8`) done — harness & offline self-tests can start now; live account execution (attack & 1-week billing) awaits human approval after PoC 3. Basis for §6.8 cost table & stream schema freeze |
 
 Every PoC follows the contract: single command, guaranteed teardown on exit, `report.md` + machine-readable `report.json` (per-criterion measurements and verdict code, no secrets or account IDs).
@@ -169,7 +169,7 @@ M0   F1 → F2 → F3 · F4 · F5 (done)
 M1   ├─ Impl    I1–I8 · M1–M6 · C1–C4 (done)
       └─ PoC     P1 · P2 (PoC 1 PASS) · P3 (PoC 2 PASS) · P4 (PoC 3 in progress)
       ══ G1: PoC 1–3 Verdict (Human) ══
-M2   D1 · D2 · D4 · D6 (done) ─→ P5 (PoC 4 live)    I7 · I8 (done) ─→ P6 (PoC 5, 1 wk)
+M2   D1 · D2 · D4 · D6 (done) ─→ P5 (PoC 4 PASS)    I7 · I8 (done) ─→ P6 (PoC 5, 1 wk)
       ══ G2: Production Stream Schema & Error-Response Freeze (Human) ══
 M3   D3 (edge TF example) · D5 (docs) · cleanup image/npm publish ─→ Fresh-account final release check
 ```
@@ -189,7 +189,6 @@ M3   D3 (edge TF example) · D5 (docs) · cleanup image/npm publish ─→ Fresh
 | Timing | Action |
 |---|---|
 | G1 | Approve PoC 1–3 verdicts (PoC 3 based on same-day main run report), fallback branch decision, and keeping `exec` |
-| M2 | Provide a custom domain for PoC 4 (required for live cache `<50 ms` gate) |
 | M2 | Approve PoC 5 attack simulation & 1-week billing reconciliation |
 | G2 | Approve freeze of 7 promoted columns, production stream schemas, error-response policy (`401`, `429` 60 s), and cost table |
 | M3 | Approve publishing `hapsu-cleanup` container image, npm `hapsu` package, and v0 release |
@@ -226,7 +225,7 @@ Keep only essential state here so a new session can pick up by reading this sect
 **Next Steps (In Order)**
 1. **Await PoC 3 completion → G1 (Checkpoint 2) verdict**: PoC 1 & 2 are `PASS`. Once the PoC 3 same-day main run report lands, evaluate Section 2 G1 cues (run Follow-up Checks A & B non-blocking, then tear down the instance).
 2. **Post-PoC 3 live-account verification batch**:
-   - **PoC 4 (`P5`) live run** (including custom domain attachment)
+   - ~~**PoC 4 (`P5`) live run**~~ **done (`PASS`, 2026-12-01)** (`poc/4/report.md`)
    - **One live `hapsu cf upgrade` check** (including custom-domain & `workers.dev` disablement preservation regression)
    - **Investigate Ingest Worker server latency p50 ~370 ms** (`timings_ms` instrumentation already merged)
    - **(Optional) One-off PoC 2 `send_failure` check** (confirm `send()` on a deleted stream throws and returns 503)

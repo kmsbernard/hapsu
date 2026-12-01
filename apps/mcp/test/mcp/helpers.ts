@@ -107,7 +107,7 @@ export async function connectClient(
 /** The envelope inside a CallToolResult's single text block. */
 export function envelope(result: unknown): Record<string, unknown> & {
   ok: boolean;
-  cache?: { status: string; age_seconds?: number; ttl_seconds?: number };
+  cache?: { status: string; age_seconds?: number; ttl_seconds?: number; lookup_ms?: number };
 } {
   const content = (result as { content: { type: string; text: string }[] }).content;
   if (content.length !== 1 || content[0]?.type !== "text") {

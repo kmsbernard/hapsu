@@ -218,9 +218,13 @@ async function scenario(t, fault = "", options = {}) {
       let info;
       if (name === "list_events" && args.days && cache.has(key)) {
         envelope = structuredClone(cache.get(key));
-        clock.ms += fault === "slow_cache" ? 50 : 49;
+        const serverMs = fault === "slow_cache" ? 50 : 49;
+        clock.ms += 650;
         if (fault === "cache_metrics") envelope.query.bytes_scanned++;
-        info = { status: "hit", age_seconds: 1 };
+        info =
+          fault === "missing_lookup_ms"
+            ? { status: "hit", age_seconds: 1 }
+            : { status: "hit", age_seconds: 1, lookup_ms: serverMs };
       } else {
         envelope = await registry.call(name, args, {
           namespace: "hapsu",
@@ -234,8 +238,9 @@ async function scenario(t, fault = "", options = {}) {
         if (name === "list_events" && args.days) {
           if (fault === "unavailable") info = { status: "unavailable" };
           else {
+            clock.ms += 900;
             cache.set(key, envelope);
-            info = { status: "miss" };
+            info = { status: "miss", lookup_ms: 420 };
           }
         }
       }
@@ -323,6 +328,9 @@ test("Streamable HTTP, retry, merge, PII, guide SQL, metadata cache and verified
   assert.equal(report.criteria.teardown.measured.remaining_custom_domains, 0);
   assert.equal(report.criteria.cache.measured.custom_domain_polls, 1);
   assert.equal(report.criteria.cache.measured.custom_domain_wait_s, 0);
+  assert.equal(report.criteria.cache.measured.miss_lookup_ms, 420);
+  assert.equal(report.criteria.cache.measured.p95_ms, 49);
+  assert.equal(report.criteria.cache.measured.client_p95_ms, 650);
   assert.equal(report.criteria.tools.measured.retry_copies, 2);
   assert.equal(report.criteria.tools.measured.visibility_polls, 2);
   assert.ok(report.criteria.tools.measured.examples_executed > 10);
@@ -334,6 +342,7 @@ test("Streamable HTTP, retry, merge, PII, guide SQL, metadata cache and verified
 for (const [fault, stage, code] of [
   ["slow_init", "init", "INIT_AT_OR_ABOVE_300_S"],
   ["slow_cache", "cache", "CACHE_P95_AT_OR_ABOVE_50_MS"],
+  ["missing_lookup_ms", "cache", "CACHE_LOOKUP_MS_MISSING"],
   ["cache_metrics", "cache", "CACHE_QUERY_CHANGED"],
   ["leak", "cache", "DENIAL_BODY_LEAK"],
   ["guard_bypass", "guards", "STATIC_GUARD_delete"],

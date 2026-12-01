@@ -70,12 +70,41 @@ describe("callToolCached (fake Workers Caching)", () => {
     const wc = fakeWorkersCache(engine, t.now);
     const opts = { cache: wc.cache, dataScope: "all", now: t.now };
     const first = await callToolCached(registry, "list_events", {}, context(engine), opts);
-    expect(first.cache).toEqual({ status: "miss", ttl_seconds: 600 });
+    expect(first.cache).toEqual({ status: "miss", ttl_seconds: 600, lookup_ms: 0 });
     t.advance(125_000);
     const second = await callToolCached(registry, "list_events", {}, context(engine), opts);
-    expect(second.cache).toEqual({ status: "hit", age_seconds: 125, ttl_seconds: 600 });
+    expect(second.cache).toEqual({
+      status: "hit",
+      age_seconds: 125,
+      ttl_seconds: 600,
+      lookup_ms: 0,
+    });
     expect(second.response).toEqual(first.response);
     expect(engine.queried).toHaveLength(1);
+  });
+
+  it("records lookup_ms across the cache fetch on both miss and hit", async () => {
+    const engine = fakeEngine({ query: listEventsResult });
+    const t = clock();
+    const wc = fakeWorkersCache(engine, t.now);
+    const timedCache: ToolResultCache = {
+      async fetch(path, call, callId) {
+        const res = await wc.cache.fetch(path, call, callId);
+        t.advance(res.cacheStatus === "HIT" ? 7 : 340);
+        return res;
+      },
+    };
+    const opts = { cache: timedCache, dataScope: "all", now: t.now };
+    const first = await callToolCached(registry, "list_events", {}, context(engine), opts);
+    expect(first.cache).toEqual({ status: "miss", ttl_seconds: 600, lookup_ms: 340 });
+    t.advance(10_000);
+    const second = await callToolCached(registry, "list_events", {}, context(engine), opts);
+    expect(second.cache).toEqual({
+      status: "hit",
+      age_seconds: 10,
+      ttl_seconds: 600,
+      lookup_ms: 7,
+    });
   });
 
   it("expires entries after the tool's TTL", async () => {
@@ -89,7 +118,7 @@ describe("callToolCached (fake Workers Caching)", () => {
     ).toBe("hit");
     t.advance(1);
     const expired = await callToolCached(registry, "get_status", {}, context(engine), opts);
-    expect(expired.cache).toEqual({ status: "miss", ttl_seconds: 300 });
+    expect(expired.cache).toEqual({ status: "miss", ttl_seconds: 300, lookup_ms: 0 });
     expect(engine.queried).toHaveLength(2);
   });
 
@@ -113,7 +142,7 @@ describe("callToolCached (fake Workers Caching)", () => {
       dataScope: "all",
       now: t.now,
     });
-    expect(res.cache).toEqual({ status: "miss", ttl_seconds: 600 });
+    expect(res.cache).toEqual({ status: "miss", ttl_seconds: 600, lookup_ms: 0 });
     expect(engine.queried).toHaveLength(2);
   });
 
