@@ -26,12 +26,12 @@
 - **실행 이력**: {"at": "2026-11-30T15:01:31+00:00", "kind": "full_commit_measurement", "table": "identity_edges", "snapshot_id": 6355426824712313156, "commit_ms": 23394.4, "attempts": 1, "conflicts": [], "snap_changed": true, "head_moved_during_commit": true, "catalog_commit_attempts": 2, "internal_retries": 1, "internal_conflicts": 1, "catalog_commit_ms": [428.6, 1494.6], "workflow_step_s": 32.77, "workflow_attempts": 1, "commit_policy_s": 1800, "commit_policy_margin_s": 1767.23, "source": "Untruncated R2 batch report + Workflow step timestamps; catalog internal retries are separate from outer attempts/conflicts."}
 - **실행 이력**: {"at": "2026-11-30T15:01:31+00:00", "kind": "truncated_workflow_output_measurement_caveat", "workflow_steps_total": 732, "longest_step_including_truncated_output": "commit events", "longest_step_wall_s": 526.018, "commit_job_internal_s": 516.7491, "note": "Legacy workflow_container_exec.longest_step considers only steps with durationMs visible in API output and omits truncated commit/finalize/plan outputs. The actual longest completed step is commit events; its exact container exec duration/reuse flag is unavailable from truncated API output. Wall time and job commit_ms above are separate direct measurements; no container exec duration is invented."}
 - **실행 이력**: {"at": "2026-11-30T15:16:05+00:00", "kind": "postcheck_sql_timeout_resolved", "result": "All 14-day windows, scenario edges and three dense-day distinct checks completed. No completed GDPR work replayed.", "queries": 59, "bytes_scanned": 2441476323, "source": "run-batch-state history per-rewrite peak_memory_mb; dense event units >100 MB read (11), light units <=100 MB (352), matching profile dense/light counts.", "per_unit_peak_memory": {"dense_events": {"units": 11, "peak_memory_mb": 4083.9}, "light_events": {"units": 352, "peak_memory_mb": 719.6}, "identity_edges": {"units": 363, "peak_memory_mb": 195.6}}, "followup_a_from_utc": "2026-12-01T15:48:04.292000+00:00", "followup_b_from_utc": "2026-12-02T00:15:00+00:00", "preservation": "TTL NO_GO retained. Instance preserved; no teardown while NO_GO. A retries every 12 h if PENDING; B proceeds at its due time."}
-- **컴팩션 하네스 복구 개입**: True (단계별: {"setup": {"compaction_backstop_used": true, "status": "not_needed"}, "run": {"compaction_backstop_used": false, "status": "not_needed"}})
+- **컴팩션 하네스 복구 개입**: True (단계별: {"setup": {"compaction_backstop_used": true, "status": "not_needed"}, "run": {"compaction_backstop_used": false, "status": "not_needed"}, "expire": {"compaction_backstop_used": false, "status": null}})
 - **후속 확인 상태**: 후속 A(스냅샷 만료·재조회) 대기 / 후속 B(Pipelines 파일 재작성) 대기
 - **판정 규칙**: 당일 기준 8항목(1~7, 10)이 모두 통과이면 후속 A·B 대기 중에도 **`PASS_PENDING_FOLLOWUP`**으로 G1 판정 가능. 후속 A·B 중 하나라도 실패하면 전체 판정이 **`NO_GO_POC3`**로 전환됨.
 - 항목: 전체 PASS 5 / WARN 2 / FAIL 1 / 대기 3 / 판정 불가 0 (당일: PASS 5·WARN 2·FAIL 1·대기 0 / 후속: PASS 0·WARN 0·FAIL 0·대기 3)
 - **당일 본 실행** (`run --early`): 48시간 닫힘 규칙으로 미뤄진 파티션(`2026-11-28, 2026-11-29`)은 **후속 확인 B 대상**입니다(인스턴스는 후속 A·B 완료 후 정리).
-- 프로파일: `scaled` (100M events/month file layout; 12 days at full 100M/month byte density, the rest at ~5%), 설정일 S = 2026-11-29, 생성 2026-11-30T15:16:05+00:00
+- 프로파일: `scaled` (100M events/month file layout; 12 days at full 100M/month byte density, the rest at ~5%), 설정일 S = 2026-11-29, 생성 2026-12-01T16:08:48+00:00
 
 | # | 구분 | 통과 기준 | 판정 | 실측 요약 | 기준 |
 |---|---|---|---|---|---|
@@ -43,7 +43,7 @@
 | 6 | 당일 | GDPR 1명 삭제: 총 재작성 GB·소요 시간·피크 메모리 측정 | **WARN** | {"bytes_rewritten_gb": 14.497, "workflow_duration_s": 13403.8, "peak_memory_mb": 4083.9} | 측정 완료; 피크 메모리 < 인스턴스 메모리의 80% (standard-1 4096 MiB) |
 | 7 | 당일 | 컴팩션 일시 OFF → 2단계 커밋 → ON (events + identity_edges) | **PASS** | {"service_after_run": {"events": "enabled", "identity_edges": "enabled"}} | before=enabled, 잡 동안 disabled, 종료 후 enabled (서비스에서 재확인) |
 | 8 | 후속 A | 스냅샷 만료 후 재조회: 대상 행 0 · 전체 정상 행 수 불변 (부활·중복 없음) | 대기 | - | 스냅샷 만료 PASS 이후(약 26시간 이후), 재작성 파티션의 일별 행 수 = 커밋 직후, 대상 0, COUNT = COUNT(DISTINCT) 불변 |
-| 9 | 후속 A | 스냅샷 만료(1d) 후 R2에서 옛 파일 객체 실제 소멸 | 대기 | - | 잡이 테이블에서 뺀 파일(GDPR 원본 + TTL 드롭) 중 R2에 남은 것 0, job 고아 0 |
+| 9 | 후속 A | 스냅샷 만료(1d) 후 R2에서 옛 파일 객체 실제 소멸 | 대기 | {"hours_after_commit": 26.0, "removed_by_jobs": 1601, "still_in_r2": 1601} | 잡이 테이블에서 뺀 파일(GDPR 원본 + TTL 드롭) 중 R2에 남은 것 0, job 고아 0 |
 | 10 | 당일 | Workflows + Containers 실행 (작업 계획 8절 결정 7: 긴 exec 생존, 콜드 스타트, 메모리) | **WARN** | {"longest_step": {"name": "rewrite events/2026-09-25", "wall_s": 64.0, "exec_s": 62.9}, "cold_start_s_gdpr": 5.1, "steps_reusing_container": "725/726"} | 인스턴스 complete, 컨테이너 유실로 인한 재시도 0, 피크 메모리 < 80% |
 | 11 | 후속 B | [후속 B] Pipelines가 쓴 당일(S) 파티션 재작성 (S+3 이후) | 대기 | - | S 파티션 원본이 Pipelines 경유 파일(loader·gdpr 0), 후속 B 대상 행(user_id NULL 포함)·엣지 0, 타 행 불변 |
 
@@ -573,7 +573,51 @@
 
 ## 스냅샷 만료(1d) 후 R2에서 옛 파일 객체 실제 소멸
 
-판정 대기.
+판정 대기. 만료가 아직 돌지 않음: 12시간 뒤 `expire` 재실행
+
+```json
+{
+  "hours_after_commit": 26.0,
+  "removed_by_jobs": 1601,
+  "still_in_r2": 1601,
+  "job_orphans": 0,
+  "per_table": {
+    "events": {
+      "removed_by_jobs": 1517,
+      "still_in_r2": 1517,
+      "sample_still_in_r2": [
+        "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-08d7-7d31-81e1-dd31e5d53780/data/0a8819d7-0d7d-48ac-8228-89797469ab9a.parquet",
+        "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-08d7-7d31-81e1-dd31e5d53780/data/1caabb60-6ed5-4517-9445-a5d948e636a1.parquet",
+        "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-08d7-7d31-81e1-dd31e5d53780/data/1e2147ed-6fff-4bfb-91d4-cd1a2651b9e4.parquet"
+      ],
+      "snapshots": 436,
+      "oldest_snapshot_age_h": 45.4,
+      "job_orphans": 0,
+      "job_marker_objects": 0,
+      "unreferenced_data_objects": {
+        "poc3_loader": 48
+      }
+    },
+    "identity_edges": {
+      "removed_by_jobs": 84,
+      "still_in_r2": 84,
+      "sample_still_in_r2": [
+        "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-50ac-7573-9698-3bcc8dd46667/data/01d638c6-deb0-469c-814d-be6c19af8f1e.parquet",
+        "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-50ac-7573-9698-3bcc8dd46667/data/0d104f07-fda9-44f7-9672-4f3a13f7cb64.parquet",
+        "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-50ac-7573-9698-3bcc8dd46667/data/12265fdf-3002-47b8-bdb5-c9bd6402c3f3.parquet"
+      ],
+      "snapshots": 425,
+      "oldest_snapshot_age_h": 45.5,
+      "job_orphans": 0,
+      "job_marker_objects": 0,
+      "unreferenced_data_objects": {
+        "poc3_loader": 12
+      }
+    }
+  },
+  "checks_run": 1
+}
+```
 
 ## Workflows + Containers 실행 (작업 계획 8절 결정 7: 긴 exec 생존, 콜드 스타트, 메모리)
 

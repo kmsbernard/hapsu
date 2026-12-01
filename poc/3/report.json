@@ -1,6 +1,6 @@
 {
   "poc": 3,
-  "generated_at": "2026-11-30T15:16:05+00:00",
+  "generated_at": "2026-12-01T16:08:48+00:00",
   "verdict": "NO_GO_POC3",
   "verdict_meaning": "동시 커밋 외 항목 탈락: 정리 잡 수정 후 재실행",
   "execution_notes": [
@@ -1905,6 +1905,10 @@
     "run": {
       "compaction_backstop_used": false,
       "status": "not_needed"
+    },
+    "expire": {
+      "compaction_backstop_used": false,
+      "status": null
     }
   },
   "deferred_for_followup_b": ["2026-11-28", "2026-11-29"],
@@ -2625,10 +2629,50 @@
       "id": "old_files_gone_after_expiry",
       "scope": "followup_a",
       "criterion": "스냅샷 만료(1d) 후 R2에서 옛 파일 객체 실제 소멸",
-      "measured": null,
+      "measured": {
+        "hours_after_commit": 26.0,
+        "removed_by_jobs": 1601,
+        "still_in_r2": 1601,
+        "job_orphans": 0,
+        "per_table": {
+          "events": {
+            "removed_by_jobs": 1517,
+            "still_in_r2": 1517,
+            "sample_still_in_r2": [
+              "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-08d7-7d31-81e1-dd31e5d53780/data/0a8819d7-0d7d-48ac-8228-89797469ab9a.parquet",
+              "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-08d7-7d31-81e1-dd31e5d53780/data/1caabb60-6ed5-4517-9445-a5d948e636a1.parquet",
+              "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-08d7-7d31-81e1-dd31e5d53780/data/1e2147ed-6fff-4bfb-91d4-cd1a2651b9e4.parquet"
+            ],
+            "snapshots": 436,
+            "oldest_snapshot_age_h": 45.4,
+            "job_orphans": 0,
+            "job_marker_objects": 0,
+            "unreferenced_data_objects": {
+              "poc3_loader": 48
+            }
+          },
+          "identity_edges": {
+            "removed_by_jobs": 84,
+            "still_in_r2": 84,
+            "sample_still_in_r2": [
+              "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-50ac-7573-9698-3bcc8dd46667/data/01d638c6-deb0-469c-814d-be6c19af8f1e.parquet",
+              "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-50ac-7573-9698-3bcc8dd46667/data/0d104f07-fda9-44f7-9672-4f3a13f7cb64.parquet",
+              "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-50ac-7573-9698-3bcc8dd46667/data/12265fdf-3002-47b8-bdb5-c9bd6402c3f3.parquet"
+            ],
+            "snapshots": 425,
+            "oldest_snapshot_age_h": 45.5,
+            "job_orphans": 0,
+            "job_marker_objects": 0,
+            "unreferenced_data_objects": {
+              "poc3_loader": 12
+            }
+          }
+        },
+        "checks_run": 1
+      },
       "threshold": "잡이 테이블에서 뺀 파일(GDPR 원본 + TTL 드롭) 중 R2에 남은 것 0, job 고아 0",
       "verdict": "PENDING",
-      "note": ""
+      "note": "만료가 아직 돌지 않음: 12시간 뒤 `expire` 재실행"
     },
     {
       "id": "workflow_container_exec",
