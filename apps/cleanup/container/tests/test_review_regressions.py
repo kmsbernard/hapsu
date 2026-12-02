@@ -100,7 +100,16 @@ def test_internal_retry_is_in_commit_report(tables, make_ctx, monkeypatch):
     assert out["catalog_commit_attempts"] == 2
     assert out["internal_retries"] == out["internal_conflicts"] == 1
     assert len(out["catalog_commit_ms"]) == 2
-    assert gdpr.build_report(gdpr.load_batch(ctx, batch_id))["tables"]["events"]["commit"]["internal_conflicts"] == 1
+    commit = gdpr.build_report(gdpr.load_batch(ctx, batch_id))["tables"]["events"]["commit"]
+    assert commit["internal_conflicts"] == 1
+    # The phase split covers the measured commit window and reaches the final report.
+    phases = out["commit_phase_ms"]
+    assert set(phases) == {"data_file_ms", "stage_ms", "producer_commit_ms", "transaction_commit_ms"}
+    assert all(v >= 0 for v in phases.values())
+    assert phases["data_file_ms"] > 0 and phases["transaction_commit_ms"] > 0
+    assert sum(phases.values()) <= out["commit_ms"] + 1.0
+    assert commit["commit_phase_ms"] == phases
+
 
 
 def test_unknown_internal_retry_quarantines_against_its_rebased_head(tables, make_ctx, monkeypatch):

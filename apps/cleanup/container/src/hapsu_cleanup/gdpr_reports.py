@@ -126,7 +126,7 @@ def build_report(batch: Batch) -> dict[str, Any]:
             "bytes_read": sum(u.get("bytes_read", 0) for u in units),
             "bytes_rewritten": sum(p["bytes_written"] for p in partitions),
             "partitions": partitions,
-            "commit": {k: commit_info.get(k) for k in ("snapshot_id", "commit_ms", "attempts", "conflicts", "snap_changed", "head_moved_during_commit", "catalog_commit_attempts", "internal_retries", "internal_conflicts", "catalog_commit_ms") if k in commit_info},
+            "commit": {k: commit_info.get(k) for k in ("snapshot_id", "commit_ms", "attempts", "conflicts", "snap_changed", "head_moved_during_commit", "catalog_commit_attempts", "internal_retries", "internal_conflicts", "catalog_commit_ms", "commit_phase_ms") if k in commit_info},
         }
     requests = []
     by_request = {rid: t for t in s["targets"] for rid in t["request_ids"]}

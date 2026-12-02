@@ -228,12 +228,20 @@ def c_ttl(c: Ctx) -> dict[str, Any]:
         "dropped": dropped, "partitions_older_than_cutoff_left": {t: len(v) for t, v in leftover.items()},
         "expected_fixture_days": len(expected), "fixture_missing_before": missing_before,
         "fixture_missing_from_drop": missing_dropped,
+        # Per-table split of the job time (load / plan / commit) and manifest cache use, so a
+        # miss of the gate can be attributed. Tables run concurrently: these do not add up.
+        "per_table": {t.get("table", "?"): {k: t.get(k) for k in TTL_DETAIL_KEYS} for t in rep.get("tables", [])},
     }  # fmt: skip
     ok = (c.ttl_inst.get("status") == "complete" and exec_s is not None and exec_s < TTL_MAX_S
           and len(statuses) == len(TABLES) and all(s == "dropped" for s in statuses) and not any(leftover.values())
           and not any(missing_before.values()) and not any(missing_dropped.values()))  # fmt: skip
     return _entry("ttl_under_30s", title, measured, f"< {TTL_MAX_S} s, both tables `dropped`, metadata-only",
                   _verdict(bool(ok)), "측정값은 컨테이너 안 잡 프로세스 시간(exec). 콜드 스타트 포함 스텝 시간은 별도 표기")  # fmt: skip
+
+
+COMMIT_DETAIL_KEYS = ("head_moved_during_commit", "catalog_commit_attempts", "internal_retries",
+                      "internal_conflicts", "catalog_commit_ms", "commit_phase_ms")  # fmt: skip
+TTL_DETAIL_KEYS = ("duration_ms", "timings_ms", "manifests", "attempts", "conflicts")
 
 
 def prepare_window(c: Ctx, table: str) -> dict[str, Any] | None:
@@ -245,9 +253,13 @@ def prepare_window(c: Ctx, table: str) -> dict[str, Any] | None:
     snaps = c.st.read_result(f"post-{table}-snapshots.json") or []
     pipe = [s for s in snaps if s["job"] is None and s["loader"] is None and start <= s["ts_ms"] <= end]
     rep_commit = (((c.batch_report or {}).get("tables") or {}).get(table) or {}).get("commit") or {}
-    return {"prepare_window_s": round((end - start) / 1000, 1), "pipelines_commits_in_window": len(pipe),
-            "snap_changed": rep_commit.get("snap_changed"), "commit_ms": rep_commit.get("commit_ms"),
-            "attempts": rep_commit.get("attempts"), "conflicts": len(rep_commit.get("conflicts") or [])}  # fmt: skip
+    out = {"prepare_window_s": round((end - start) / 1000, 1), "pipelines_commits_in_window": len(pipe),
+           "snap_changed": rep_commit.get("snap_changed"), "commit_ms": rep_commit.get("commit_ms"),
+           "attempts": rep_commit.get("attempts"), "conflicts": len(rep_commit.get("conflicts") or [])}  # fmt: skip
+    # Where commit_ms went (None when the deployed job predates the field): PyIceberg's own
+    # retries and catalog RPC times, and the phase split of the last attempt.
+    out.update({k: rep_commit.get(k) for k in COMMIT_DETAIL_KEYS})
+    return out
 
 
 def c_concurrent(c: Ctx) -> dict[str, Any]:
