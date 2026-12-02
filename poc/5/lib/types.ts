@@ -2,7 +2,12 @@ import type { EventsRow } from "../../../packages/schema/src/index.ts";
 
 export type CriterionStatus = "PASS" | "FAIL" | "PENDING" | "SKIP";
 
-export type OverallVerdict = "PASS" | "OFFLINE_EVIDENCE_ONLY" | "PARTIAL_NO_INVOICE" | "FAIL";
+export type OverallVerdict =
+  | "PASS"
+  | "OFFLINE_EVIDENCE_ONLY"
+  | "REHEARSAL_PASS_PENDING_SOAK"
+  | "PARTIAL_NO_INVOICE"
+  | "FAIL";
 
 export type SdkId =
   | "segment-rn-android"

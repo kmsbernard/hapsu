@@ -322,6 +322,16 @@ export function buildPoc5Report(input: {
     empirical_cost_and_reconciliation.code === "AWAITING_INVOICE_INPUT"
   ) {
     verdict = "PARTIAL_NO_INVOICE";
+  } else if (
+    retry_matrix.status === "PASS" &&
+    posthog_sdk_details.status === "PASS" &&
+    promoted_columns.status === "PASS" &&
+    python_no_geo.status === "PASS" &&
+    leaked_key_attack.status === "PASS" &&
+    teardown.status === "PASS" &&
+    empirical_cost_and_reconciliation.code === "AWAITING_WEEKLY_RECONCILIATION"
+  ) {
+    verdict = "REHEARSAL_PASS_PENDING_SOAK";
   } else {
     verdict = "OFFLINE_EVIDENCE_ONLY";
   }

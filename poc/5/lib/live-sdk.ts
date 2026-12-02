@@ -370,20 +370,29 @@ export async function runLiveSdkVerification(
     ...prepareWebReplayRequests(options.repoRoot, options.writeKey, runTag, nowIso),
   ];
 
-  // 1. Send replayed RN & Web payloads to the live Cloudflare Worker
+  // 1. Send replayed RN & Web payloads to the live Cloudflare Worker.
+  // Retry briefly on HTTP 401 only (handles straggler edge isolates immediately after
+  // `wrangler secret put INGEST_WRITE_KEYS`); all other non-2xx errors fail immediately.
   let totalExpectedEvents = 0;
   for (const req of replayReqs) {
-    const res = await fetchFn(`${base}${req.path}`, {
-      method: "POST",
-      headers: req.headers,
-      body: req.body,
-    });
-    if (res.status < 200 || res.status >= 300) {
-      const bodyText = await res.text();
+    let res: Response | null = null;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      res = await fetchFn(`${base}${req.path}`, {
+        method: "POST",
+        headers: req.headers,
+        body: req.body,
+      });
+      if (res.status !== 401 || attempt === 5) break;
+      await res.text();
+      await sleep(3_000);
+    }
+    if (!res || res.status < 200 || res.status >= 300) {
+      const bodyText = res ? await res.text() : "no response";
       throw new Error(
-        `Live replay failed for ${req.sdkLabel} ${req.path}: HTTP ${res.status} (${bodyText.slice(0, 200)})`,
+        `Live replay failed for ${req.sdkLabel} ${req.path}: HTTP ${res?.status ?? 0} (${bodyText.slice(0, 200)})`,
       );
     }
+    await res.text();
     sentCounts[req.sdkLabel] = (sentCounts[req.sdkLabel] ?? 0) + req.eventCount;
     totalExpectedEvents += req.eventCount;
   }
