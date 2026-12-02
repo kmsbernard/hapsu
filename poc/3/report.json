@@ -1,6 +1,6 @@
 {
   "poc": 3,
-  "generated_at": "2026-12-02T03:00:16+00:00",
+  "generated_at": "2026-12-02T04:32:16+00:00",
   "verdict": "NO_GO_POC3",
   "verdict_meaning": "동시 커밋 외 항목 탈락: 정리 잡 수정 후 재실행",
   "execution_notes": [
@@ -1889,7 +1889,7 @@
   "g1_ready": false,
   "g1_meaning": "탈락 항목 존재 — 수정 후 재실행 필요",
   "followup_status": {
-    "a_expiry_and_recheck": "PENDING",
+    "a_expiry_and_recheck": "PASS",
     "b_pipelines_rewrite": "PASS"
   },
   "profile": "scaled",
@@ -1911,6 +1911,10 @@
       "status": null
     },
     "followup_b": {
+      "compaction_backstop_used": false,
+      "status": "not_needed"
+    },
+    "recheck": {
       "compaction_backstop_used": false,
       "status": "not_needed"
     }
@@ -2624,9 +2628,33 @@
       "id": "recheck_no_resurrection",
       "scope": "followup_a",
       "criterion": "스냅샷 만료 후 재조회: 대상 행 0 · 전체 정상 행 수 불변 (부활·중복 없음)",
-      "measured": null,
+      "measured": {
+        "hours_after_commit": 38.6,
+        "after_expiry_confirmed": true,
+        "expiry_confirmed_at": "2026-12-02T04:08:53+00:00",
+        "days_compared": 360,
+        "days_changed": 0,
+        "changed_sample": {},
+        "target_rows_left": 0,
+        "distinct_check": {
+          "2025-12-29": {
+            "rows": 3333000,
+            "distinct_event_ids": 3300000
+          },
+          "2026-01-28": {
+            "rows": 3333000,
+            "distinct_event_ids": 3300000
+          },
+          "2026-02-27": {
+            "rows": 3333001,
+            "distinct_event_ids": 3300001
+          }
+        },
+        "distinct_changed": {},
+        "checks_run": 1
+      },
       "threshold": "스냅샷 만료 PASS 이후(약 26시간 이후), 재작성 파티션의 일별 행 수 = 커밋 직후, 대상 0, COUNT = COUNT(DISTINCT) 불변",
-      "verdict": "PENDING",
+      "verdict": "PASS",
       "note": ""
     },
     {
@@ -2634,21 +2662,17 @@
       "scope": "followup_a",
       "criterion": "스냅샷 만료(1d) 후 R2에서 옛 파일 객체 실제 소멸",
       "measured": {
-        "hours_after_commit": 26.0,
+        "hours_after_commit": 38.4,
         "removed_by_jobs": 1601,
-        "still_in_r2": 1601,
+        "still_in_r2": 0,
         "job_orphans": 0,
         "per_table": {
           "events": {
             "removed_by_jobs": 1517,
-            "still_in_r2": 1517,
-            "sample_still_in_r2": [
-              "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-08d7-7d31-81e1-dd31e5d53780/data/0a8819d7-0d7d-48ac-8228-89797469ab9a.parquet",
-              "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-08d7-7d31-81e1-dd31e5d53780/data/1caabb60-6ed5-4517-9445-a5d948e636a1.parquet",
-              "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-08d7-7d31-81e1-dd31e5d53780/data/1e2147ed-6fff-4bfb-91d4-cd1a2651b9e4.parquet"
-            ],
-            "snapshots": 436,
-            "oldest_snapshot_age_h": 45.4,
+            "still_in_r2": 0,
+            "sample_still_in_r2": [],
+            "snapshots": 150,
+            "oldest_snapshot_age_h": 3.9,
             "job_orphans": 0,
             "job_marker_objects": 0,
             "unreferenced_data_objects": {
@@ -2657,14 +2681,10 @@
           },
           "identity_edges": {
             "removed_by_jobs": 84,
-            "still_in_r2": 84,
-            "sample_still_in_r2": [
-              "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-50ac-7573-9698-3bcc8dd46667/data/01d638c6-deb0-469c-814d-be6c19af8f1e.parquet",
-              "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-50ac-7573-9698-3bcc8dd46667/data/0d104f07-fda9-44f7-9672-4f3a13f7cb64.parquet",
-              "__r2_data_catalog/01a22771-073a-7d80-b4f5-d2acea66139f/01a22771-50ac-7573-9698-3bcc8dd46667/data/12265fdf-3002-47b8-bdb5-c9bd6402c3f3.parquet"
-            ],
-            "snapshots": 425,
-            "oldest_snapshot_age_h": 45.5,
+            "still_in_r2": 0,
+            "sample_still_in_r2": [],
+            "snapshots": 149,
+            "oldest_snapshot_age_h": 4.1,
             "job_orphans": 0,
             "job_marker_objects": 0,
             "unreferenced_data_objects": {
@@ -2672,11 +2692,11 @@
             }
           }
         },
-        "checks_run": 1
+        "checks_run": 2
       },
       "threshold": "잡이 테이블에서 뺀 파일(GDPR 원본 + TTL 드롭) 중 R2에 남은 것 0, job 고아 0",
-      "verdict": "PENDING",
-      "note": "만료가 아직 돌지 않음: 12시간 뒤 `expire` 재실행"
+      "verdict": "PASS",
+      "note": ""
     },
     {
       "id": "workflow_container_exec",
@@ -2788,10 +2808,10 @@
     }
   ],
   "counts": {
-    "PASS": 6,
+    "PASS": 8,
     "WARN": 2,
     "FAIL": 1,
-    "PENDING": 2,
+    "PENDING": 0,
     "INCONCLUSIVE": 0
   },
   "same_day_counts": {
@@ -2802,10 +2822,10 @@
     "INCONCLUSIVE": 0
   },
   "followup_counts": {
-    "PASS": 1,
+    "PASS": 3,
     "WARN": 0,
     "FAIL": 0,
-    "PENDING": 2,
+    "PENDING": 0,
     "INCONCLUSIVE": 0
   },
   "setup": {
