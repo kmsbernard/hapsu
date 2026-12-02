@@ -102,7 +102,23 @@ node --experimental-transform-types --no-warnings poc/5/poc5.ts reconcile \
 uv run --script poc/lib/provision/provision.py list
 ```
 
-## 4. Verdict Codes
+## 4. Empirical Findings & G2 Input (Live Cloudflare Measurements)
+
+### Finding 1 — `WriteKeyQuota` 8 MB Chunk Amplification Across Edge Isolates (2026-12-02)
+
+- **Observation A (Live rehearsal, `hapsu-p6-x01lpa`)**: With `QUOTA_HOURLY_BYTES = 100 MB` and default `QUOTA_CHUNK_BYTES = 8 MB` (`12.5` chunks/hr), ~31 sequential small requests (< 50 KB actual payload) fanned out across ~13 Cloudflare edge isolates in one region (`KR`) and tripped `HTTP 429 quota_exceeded`.
+- **Observation B (7-day soak, `hapsu-p6-q1upzm`)**: With `QUOTA_DAILY_BYTES = 2 GB`, `QUOTA_HOURLY_BYTES = 400 MB`, and `QUOTA_CHUNK_BYTES = 8 MB` (`250` chunks/day), steady low-volume traffic (~10 req/min from one client) sent **39,245 events / 2,944 requests / 46.8 MB** over **4.57 hours** (`01:45–06:19 UTC`) before exhausting the entire `2 GB/day` budget (`HTTP 429 quota_exceeded` for the remainder of the UTC day).
+  - Measured isolate turnover/fan-out: **~250 isolate grants in 4.57 h ≈ 55 new isolates/hr ≈ ~440 MB/hr reserved for ~10 MB/hr actual payload (~43× chunk amplification at low volume)**.
+  - Raising `hapsu-p6-q1upzm-ingest` to production defaults (`100 GB/day · 12 GB/hr`) via Cloudflare Workers Settings API immediately restored `HTTP 200` without losing data or redeploying.
+- **G2 / Docs Impact**:
+  - Default `100 GB/day · 12 GB/hr` with `8 MB` chunks gives **12,500 isolates/day · 1,500 isolates/hr** headroom (safe for single-region / moderate apps), but a global multi-colo low-volume app can burn tens of GB/day in unspent chunk reservations if an operator tightens `--quota-daily` (e.g., the `20 GB/day · 3 GB/hr` example in `docs/guides/costs-and-quotas.md`) without also reducing `QUOTA_CHUNK_BYTES`.
+  - **Recommended G2 follow-up**: Either scale `QUOTA_CHUNK_BYTES` automatically when operators pass small `--quota-daily`/`--quota-hourly` (e.g., `chunk <= hourly / 200`, or lower default chunk from `8 MB` to `1–2 MB`), or document the `budget / chunk >= expected_isolates` formula prominently in `docs/guides/costs-and-quotas.md`.
+
+### Finding 2 — `hapsu cf init` `verify` Step Transient `404` on `workers.dev` Propagation
+
+- Observed 2 transient `verify` failures (`mcp answered HTTP 404 without a token (expected 401)`) right after deploying a brand-new Worker when `POST /mcp` hit an edge PoP before the new `workers.dev` route finished propagating (despite `/healthz` returning `200` on another PoP). Resuming with `--name <instance>` after 15 s passed cleanly. Suggest retrying `404` inside `cf init`'s `verify` step.
+
+## 5. Verdict Codes
 
 - `PASS`: All 7 criteria (`retry_matrix`, `posthog_sdk_details`, `promoted_columns`, `python_no_geo`, `empirical_cost_and_reconciliation`, `leaked_key_attack`, `teardown`) pass.
 - `OFFLINE_EVIDENCE_ONLY`: Offline `evidence` run (local checks pass; live CF criteria remain `PENDING`).
