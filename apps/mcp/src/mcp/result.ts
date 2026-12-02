@@ -8,7 +8,7 @@
  * - Failures set isError: true, so the agent reads them as a tool error it can fix (the MCP
  *   spec's "tool execution error"), not a protocol error. Only an unknown tool name stays a
  *   JSON-RPC error, raised by the SDK before any tool runs.
- * - Results of cached tools carry `cache` ({status, age_seconds, ttl_seconds}), so a hit is
+ * - Results of cached tools carry `cache` ({status, age_seconds, ttl_seconds, lookup_ms}), so a hit is
  *   never mistaken for a fresh query: its `query` metrics describe the run `age_seconds` ago.
  */
 

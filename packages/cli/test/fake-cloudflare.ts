@@ -59,6 +59,7 @@ export class FakeCloudflare {
   readonly buckets = new Map<string, Set<string>>();
   readonly catalogs = new Map<string, Catalog>();
   readonly streams = new Map<string, string>();
+  readonly streamSchemas = new Map<string, unknown>();
   readonly sinks = new Map<string, string>();
   readonly pipelines = new Map<string, string>();
   readonly workers = new Map<string, Worker>();
@@ -194,8 +195,13 @@ export class FakeCloudflare {
       return ok();
     }
     if (a === "basin" && b === "pipelines") {
-      if (c === "streams" && d === "create" && e) this.streams.set(e, id());
-      else if (c === "sinks" && d === "create" && e) {
+      if (c === "streams" && d === "create" && e) {
+        this.streams.set(e, id());
+        this.streamSchemas.set(
+          e,
+          JSON.parse(readFileSync(flag("--schema-file") as string, "utf8")),
+        );
+      } else if (c === "sinks" && d === "create" && e) {
         const bucket = flag("--bucket") as string;
         this.sinks.set(e, id());
         this.catalogs.get(bucket)?.tables.add(flag("--table") as string);
@@ -371,6 +377,12 @@ export class FakeCloudflare {
       if (m === "GET" && !seg[3]) {
         const items = [...map.entries()].map(([name, rid]) => ({ id: rid, name }));
         return this.json(items, 200, { result_info: { page: 1, total_pages: 1 } });
+      }
+      if (m === "GET" && kind === "streams" && seg[3]) {
+        const entry = [...map.entries()].find(([, rid]) => rid === seg[3]);
+        return entry
+          ? this.json({ id: entry[1], name: entry[0], schema: this.streamSchemas.get(entry[0]) })
+          : this.json(null, 404);
       }
       if (m === "DELETE" && seg[3]) {
         const entry = [...map.entries()].find(([, rid]) => rid === seg[3]);

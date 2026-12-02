@@ -4,11 +4,22 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
+import sys
 from datetime import date
 
+import pytest
 from conftest import NAMESPACE
+from pyiceberg.exceptions import (
+    CommitStateUnknownException,
+    ServerError,
+    ServiceUnavailableError,
+    TooManyRequestsError,
+)
+from requests import RequestException
 from support import append_days, create_table, rows_per_day
 
+from hapsu_cleanup import cli, gdpr
 from hapsu_cleanup.cli import main
 from hapsu_cleanup.config import CatalogConfig
 from hapsu_cleanup.report import Redactor
@@ -104,3 +115,40 @@ def test_help_runs(capsys):
     except SystemExit as exc:
         assert exc.code == 0
     assert "ttl" in capsys.readouterr().out
+
+
+def test_gdpr_table_order_matches_gdpr_module():
+    assert cli.GDPR_TABLE_ORDER == gdpr.TABLE_ORDER
+
+
+def test_ttl_cli_does_not_eagerly_import_gdpr_before_table_load():
+    """CLI parsing and config validation for `ttl` stay free of eager GDPR / PyArrow imports."""
+    script = (
+        "import io, sys; "
+        "from hapsu_cleanup.cli import main; "
+        "out = io.StringIO(); "
+        "code = main(['ttl'], env={}, stdout=out); "
+        "assert code == 2; "
+        "assert 'hapsu_cleanup.gdpr' not in sys.modules, 'gdpr was eagerly imported'; "
+        "assert 'pyarrow' not in sys.modules, 'pyarrow was eagerly imported'"
+    )
+    proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        (CommitStateUnknownException("timeout"), "commit_unknown"),
+        (RequestException("connection reset"), "transient"),
+        (OSError("network"), "transient"),
+        (ServerError("500"), "transient"),
+        (ServiceUnavailableError("503"), "transient"),
+        (TooManyRequestsError("429"), "transient"),
+        (RuntimeError("boom"), "terminal"),
+        (ValueError("bad"), "terminal"),
+    ],
+)
+def test_ttl_error_fields_matches_gdpr_error_fields(exc, expected):
+    assert cli._ttl_error_fields(exc) == {"error_code": expected}
+    assert cli._ttl_error_fields(exc) == gdpr.error_fields(exc)

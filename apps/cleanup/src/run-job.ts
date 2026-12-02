@@ -188,13 +188,13 @@ export async function runJobStep(
       const { report, truncated } = fitReport(result.report, policy.maxReportBytes);
       return {
         job: command.job,
-        args: command.args,
         exitCode: result.run.exitCode,
-        report,
-        reportTruncated: truncated,
         durationMs: result.run.durationMs,
         attempt: ctx.attempt,
         reusedContainer: result.run.reusedContainer,
+        reportTruncated: truncated,
+        args: command.args,
+        report,
       };
     },
     rollback && {

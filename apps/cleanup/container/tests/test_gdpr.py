@@ -940,3 +940,210 @@ def test_rewrite_reads_manifests_once_and_prunes_unwritten_current_gen_paths(tab
     calls["live_files_by_day"] = 0
     assert gdpr.rewrite(ctx, batch_id, other_unit)["status"] == "prepared"
     assert calls["live_files_by_day"] == 1
+
+
+def test_streaming_rewrite_handles_multi_batch_deletes_tombstones_and_skip_projection(tables, make_ctx, monkeypatch):
+    """Streaming rewrite processes files batch-by-batch without calling whole-file read_file,
+    coalesces streamed chunks into buffered row groups, projects only predicate columns on
+    skipped files, skips Pass 2 when every row is deleted, and preserves exact row columns
+    and tombstones across multiple RecordBatches."""
+    import pyarrow.parquet as pq
+
+    events = tables["events"]
+    edges = tables["identity_edges"]
+    day_mixed = OLD.replace(day=5)
+    day_all_deleted = OLD.replace(day=6)
+    day_skipped = OLD.replace(day=7)
+
+    # Mixed file: 120 rows across multiple streamed batches (chunk size 25 -> 5 batches):
+    # batch 0 (0..24): mixed, batch 1 (25..49): 100% deleted, batch 2 (50..74): 0% deleted, rest mixed.
+    mixed_rows = []
+    for i in range(120):
+        is_target = (25 <= i < 50) or (i < 25 and i % 3 == 0) or (i >= 75 and i % 4 == 0)
+        mixed_rows.append(
+            {
+                "__ingest_ts": at(day_mixed, 10, i % 60),
+                "project_id": "p1",
+                "event_id": f"mix-{i}",
+                "event_name": f"ev-name-{i}",
+                "distinct_id": TARGET if is_target else OTHER,
+                "user_id": TARGET if is_target else OTHER,
+                "source_protocol": "posthog" if i % 2 == 0 else "segment",
+            }
+        )
+    events.append(records(events, mixed_rows))
+    events.append(
+        records(
+            events,
+            [
+                {"__ingest_ts": at(day_all_deleted, 10, i), "project_id": "p1", "event_id": f"del-{i}",
+                 "distinct_id": TARGET, "user_id": TARGET}
+                for i in range(30)
+            ],
+        )
+    )
+    events.append(
+        records(
+            events,
+            [
+                {"__ingest_ts": at(day_skipped, 10, i), "project_id": "p1", "event_id": f"keep-{i}",
+                 "distinct_id": OTHER, "user_id": OTHER}
+                for i in range(30)
+            ],
+        )
+    )
+
+    skipped_paths = {df.file_path for df in gdpr_iceberg.live_files_by_day(events.refresh())[day_skipped]}
+    all_deleted_paths = {df.file_path for df in gdpr_iceberg.live_files_by_day(events)[day_all_deleted]}
+
+    # Ensure whole-file read_file is never invoked during rewrite, commit, or finalize.
+    def forbid_read_file(*_args, **_kwargs):
+        raise AssertionError("whole-file read_file must not be called")
+
+    monkeypatch.setattr(gdpr, "read_file", forbid_read_file)
+    monkeypatch.setattr(gdpr_iceberg, "read_file", forbid_read_file)
+    monkeypatch.setattr(gdpr_iceberg, "STREAM_BATCH_ROWS", 25)
+    monkeypatch.setattr(gdpr_iceberg, "WRITE_ROW_GROUP_ROWS", 45)
+
+    scan_calls: list[tuple[str, str, tuple[str, ...] | None]] = []
+    orig_iter = gdpr_iceberg.iter_file_batches
+
+    def tracking_iter(table, data_file, *, selected_fields=None, max_batch_rows=None):
+        scan_calls.append((table.name()[-1], data_file.file_path, selected_fields))
+        return orig_iter(table, data_file, selected_fields=selected_fields, max_batch_rows=max_batch_rows)
+
+    monkeypatch.setattr(gdpr_iceberg, "iter_file_batches", tracking_iter)
+
+    write_calls: list[str] = []
+    orig_write = gdpr._write_replacement
+
+    def tracking_write(ctx_, table, rows, path, source):
+        write_calls.append(path)
+        return orig_write(ctx_, table, rows, path, source)
+
+    monkeypatch.setattr(gdpr, "_write_replacement", tracking_write)
+
+    out = gdpr.run(make_ctx(), queue_file=TARGET_QUEUE, now=NOW)
+    assert out["ok"] is True, out
+
+    # Mixed day: exact kept rows and all column values preserved, 0 target rows remain.
+    ev_after = events.refresh().scan().to_arrow().to_pylist()
+    expected_mixed = {
+        r["event_id"]: (r["event_name"], r["distinct_id"], r["user_id"], r["source_protocol"], r["__ingest_ts"])
+        for r in mixed_rows
+        if r["distinct_id"] != TARGET
+    }
+    actual_mixed = {
+        r["event_id"]: (r["event_name"], r["distinct_id"], r["user_id"], r["source_protocol"], r["__ingest_ts"])
+        for r in ev_after
+        if r["event_id"].startswith("mix-")
+    }
+    assert actual_mixed == expected_mixed
+    # Row-group buffering: 5 streamed batches (~74 kept rows) coalesced to 2 row groups (threshold 45), not 5.
+    mixed_replacement = next(p for p in write_calls if day_mixed.isoformat() in p)
+    with events.io.new_input(mixed_replacement).open() as fin:
+        assert pq.ParquetFile(fin).num_row_groups == 2
+    # All-deleted day: 0 rows remain, no replacement written, and only predicate columns scanned (no Pass 2).
+    assert not any(r["event_id"].startswith("del-") for r in ev_after)
+    assert not any(day_all_deleted.isoformat() in p for p in write_calls)
+    assert [cols for _t, path, cols in scan_calls if path in all_deleted_paths] == [
+        ("project_id", "distinct_id", "user_id")
+    ]
+    # Skipped day: all 30 kept rows remain, no replacement written, and ONLY predicate columns scanned per file.
+    assert sum(1 for r in ev_after if r["event_id"].startswith("keep-")) == 30
+    assert not any(day_skipped.isoformat() in p for p in write_calls)
+    assert [cols for _t, path, cols in scan_calls if path in skipped_paths] == [
+        ("project_id", "distinct_id", "user_id")
+    ]
+    # Shared-device tombstone on identity_edges still intact via streaming path.
+    ed_after = edges.refresh().scan().to_arrow().to_pylist()
+    assert any(r["from_id"] == SHARED and r["to_id"].startswith("hapsu:erased:") for r in ed_after)
+    assert any(r["from_id"] == SHARED and r["to_id"] == OTHER for r in ed_after)
+
+
+def test_streaming_rewrite_mid_stream_lease_loss_and_integrity_guards(tables, make_ctx, monkeypatch):
+    """Lease loss between streamed chunks aborts before committing (leaving unit pending and path
+    in intended_paths), and both manifest row-count mismatch and pass-1/pass-2 count drift raise."""
+    from types import SimpleNamespace
+
+    from hapsu_cleanup.gdpr_lease import LeaseLost
+
+    events = tables["events"]
+    day_multi = OLD.replace(day=8)
+    events.append(
+        records(
+            events,
+            [
+                {"__ingest_ts": at(day_multi, 10, i % 60), "project_id": "p1", "event_id": f"ls-{i}",
+                 "distinct_id": TARGET if i % 5 == 0 else OTHER, "user_id": TARGET if i % 5 == 0 else OTHER}
+                for i in range(60)
+            ],
+        )
+    )
+    monkeypatch.setattr(gdpr_iceberg, "STREAM_BATCH_ROWS", 20)
+
+    ctx = make_ctx()
+    planned = gdpr.plan(ctx, queue_file=TARGET_QUEUE, now=NOW)
+    batch_id = planned["batch_id"]
+    gdpr.pause(ctx, batch_id)
+    unit_key = f"events/{day_multi.isoformat()}"
+
+    # 1. LeaseLost on the 2nd chunk inside _write_replacement leaves unit pending with intended_paths tracked.
+    orig_check = gdpr_iceberg._check
+    checks_seen = {"n": 0}
+
+    def fail_on_second_chunk(ctx_):
+        checks_seen["n"] += 1
+        if checks_seen["n"] == 3:  # 1: before open, 2: chunk 0, 3: chunk 1
+            raise LeaseLost("lease expired mid-stream")
+        return orig_check(ctx_)
+
+    monkeypatch.setattr(gdpr_iceberg, "_check", fail_on_second_chunk)
+    with pytest.raises(LeaseLost, match="mid-stream"):
+        gdpr.rewrite(ctx, batch_id, unit_key)
+    unit_state = gdpr.load_batch(make_ctx(), batch_id).state["units"][unit_key]
+    assert unit_state["status"] == "pending"
+    assert not unit_state.get("replacements")
+    assert unit_state.get("intended_paths")
+
+    # 2. Pass-1 / Pass-2 count mismatch raises GdprError.
+    monkeypatch.setattr(gdpr_iceberg, "_check", orig_check)
+    orig_scan = gdpr.scan_file_matches
+    monkeypatch.setattr(gdpr, "scan_file_matches", lambda t, tn, df, tgt: (orig_scan(t, tn, df, tgt)[0] + 1, 0))
+    with pytest.raises(gdpr.GdprError, match="streamed rewrite counts disagree"):
+        gdpr.rewrite(make_ctx(), batch_id, unit_key)
+
+    # 3. Manifest record_count mismatch in iter_file_batches raises GdprError.
+    monkeypatch.setattr(gdpr, "scan_file_matches", orig_scan)
+    df = gdpr_iceberg.live_files_by_day(events.refresh())[day_multi][0]
+    bad_df = SimpleNamespace(
+        file_path=df.file_path,
+        file_format=df.file_format,
+        spec_id=df.spec_id,
+        partition=df.partition,
+        record_count=df.record_count + 5,
+    )
+    with pytest.raises(gdpr.GdprError, match="manifest says"):
+        list(gdpr_iceberg.iter_file_batches(events, bad_df))
+
+
+def test_streaming_rewrite_projects_evolved_schema_columns(tables, make_ctx):
+    """Files written before a schema evolution (missing newer optional columns) stream cleanly
+    and materialize the added column as NULL in the replacement file."""
+    from pyiceberg.types import StringType
+
+    events = tables["events"]
+    with events.update_schema() as upd:
+        upd.add_column("evolved_attr", StringType())
+
+    out = gdpr.run(make_ctx(), queue_file=TARGET_QUEUE, now=NOW)
+    assert out["ok"] is True, out
+
+    rows = events.refresh().scan().to_arrow().to_pylist()
+    assert rows
+    assert all("evolved_attr" in r and r["evolved_attr"] is None for r in rows)
+    assert not any(
+        r["project_id"] == "p1" and r["distinct_id"] == TARGET and r["__ingest_ts"].date() <= OLD2
+        for r in rows
+    )
+    assert any(r["project_id"] == "p2" and r["distinct_id"] == TARGET for r in rows)

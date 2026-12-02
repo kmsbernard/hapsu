@@ -48,7 +48,7 @@ catalog URI, warehouse and account ID are replaced before printing.
 ## GDPR batch delete
 
 `hapsu-cleanup gdpr <action>` deletes every queued user from `events` and `identity_edges`
-in one weekly copy-on-write batch (brief 6.4 "[주간 일괄 배치] GDPR 유저 삭제").
+in one weekly copy-on-write batch (brief 6.4 "[Weekly Batch] GDPR User Deletion").
 
 ### Implementation map
 
@@ -306,7 +306,7 @@ by scanning those partitions at `finalize`. The batch is then marked `carry_over
 again (with the stored resolution, re-checked against current edges) by the first `plan`
 after one of those partitions has closed, also when the queue is empty. That happens once
 per user; see "Identifiers at rest". Rows ingested after the request are the app's
-responsibility (brief: 삭제 후 재수집 방지).
+responsibility (brief: "Preventing re-ingestion after deletion").
 
 **Two-phase copy-on-write.** `rewrite` reads every live file of the partition, and for each
 file with a match writes one replacement Parquet file under
@@ -366,7 +366,7 @@ resolved for them, exist only in these places and only for this long:
 
 A carried user is never carried a second time: rows of theirs found in open partitions by
 the carry batch arrived after the deletion. They are reported as `reingested_after_deletion`
-(stopping them is the app's job, brief "삭제 후 재수집 방지"), and the identifiers are scrubbed
+(stopping them is the app's job, brief "Preventing re-ingestion after deletion"), and the identifiers are scrubbed
 anyway. So a user's identifiers leave the prefix at the latest at the `finalize` of the
 second weekly run after the request. `report.json`, `index.json` and the unit records never
 hold identifiers. Scrubbing overwrites `state.json`, keeping request IDs, counts and

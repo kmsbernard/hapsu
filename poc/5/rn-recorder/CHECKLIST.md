@@ -1,233 +1,233 @@
-# React Native SDK 녹화 체크리스트 (작업 I8)
+# React Native SDK Recording Checklist (Task I8)
 
-이 문서만 보고 녹화를 끝낼 수 있게 썼습니다. 브리프를 읽지 않아도 됩니다.
+This document is self-contained—you can complete the entire recording without reading the project brief.
 
-**무엇을 하나요?** 실제 React Native SDK 두 개(`@segment/analytics-react-native` 2.24.2, `posthog-react-native` 4.87.3)가 들어 있는 작은 앱을 에뮬레이터·시뮬레이터에서 실행하고, 화면의 버튼을 순서대로 누릅니다. 맥에서 돌아가는 **녹화기**가 앱이 보내는 요청을 모두 파일로 남기고, 정해진 순간에는 일부러 오류(400·401·413·429·503)를 답해 SDK가 어떻게 재시도하는지 기록합니다. 끝나면 스크립트 하나로 저장소 형식의 픽스처와 결과표가 만들어집니다.
+**What are we doing?** We run a small sample app embedding both real React Native SDKs (`@segment/analytics-react-native` 2.24.2 and `posthog-react-native` 4.87.3) on an emulator/simulator and tap the on-screen buttons in order. A **recorder** running on your Mac logs every request sent by the app to disk and intentionally replies with errors (400, 401, 413, 429, 503) at designated steps to capture how each SDK retries. Afterward, a single script generates repo-format fixtures and result tables.
 
-**Cloudflare 계정, 실제 키는 필요 없습니다.** 앱에는 가짜 키만 들어 있고, 녹화기는 혹시 다른 키가 오더라도 가짜 키로 바꿔서 저장합니다.
+**No Cloudflare account or real API keys are required.** The app contains fake keys only, and the recorder replaces any other key with a fake key before writing to disk.
 
-## 0. 시간 계획
+## 0. Time Budget
 
-| 묶음 | Android 에뮬레이터 | iOS 시뮬레이터 |
+| Group | Android Emulator | iOS Simulator |
 |---|---|---|
-| 준비(설치, 첫 빌드) | 30~40분 | 30~40분 (CocoaPods 포함) |
-| 기본 페이로드·식별·수명주기 5개 | 약 25분 | 약 25분 |
-| 오류 재시도 7개 (각 11분) | 약 80분 | 약 80분 |
-| Segment 401 지속 관찰 1개 | 약 25분 | 선택 (하면 25분) |
-| 후처리와 보내기 | 10분 | 10분 |
-| **합계** | **약 2시간 50분** | **약 2시간 30분** |
+| Setup (install, initial build) | 30–40 min | 30–40 min (incl. CocoaPods) |
+| 5 baseline payload, identity & lifecycle scenarios | ~25 min | ~25 min |
+| 7 error-retry scenarios (11 min each) | ~80 min | ~80 min |
+| 1 Segment 401 sustained observation | ~25 min | Optional (25 min if run) |
+| Post-processing & packaging | 10 min | 10 min |
+| **Total** | **~2 h 50 min** | **~2 h 30 min** |
 
-한 플랫폼씩 차례로 하세요. 두 기기를 동시에 녹화기에 붙이지 않습니다(어느 기기의 요청인지 섞일 수 있음).
+Run one platform at a time. Never attach two devices to the recorder simultaneously (requests from both devices would interleave).
 
-## 1. 준비물과 버전
+## 1. Prerequisites and Versions
 
-| 항목 | 버전 | 확인 명령 |
+| Item | Version | Check Command |
 |---|---|---|
-| macOS | iOS 녹화에 필수. Android만 하면 Linux도 됨 | |
-| Node.js | 22.12 이상 (저장소 `.nvmrc` 24) | `node -v` |
+| macOS | Required for iOS recording (Linux works for Android-only) | |
+| Node.js | 22.12+ (repo `.nvmrc` is 24) | `node -v` |
 | pnpm | 10 | `pnpm -v` |
 | JDK | 17 | `java -version` |
-| Android Studio | Android SDK Platform 37(`compileSdk 37`, Build-Tools `37.0.0`, `targetSdk 36`), Emulator, 시스템 이미지 **API 35 또는 36 (Google APIs, arm64 또는 x86_64)** | Android Studio → Device Manager |
-| Xcode | 16.1 이상 (27.2에서 Expo SDK 58 시뮬레이터 빌드 확인), iOS 시뮬레이터 런타임 | `xcodebuild -version` |
-| CocoaPods | 1.15 이상 | `pod --version` |
-| 환경 변수 | `ANDROID_HOME=$HOME/Library/Android/sdk`, `PATH`에 `$ANDROID_HOME/platform-tools` | `adb version` |
+| Android Studio | Android SDK Platform 37 (`compileSdk 37`, Build-Tools `37.0.0`, `targetSdk 36`), Emulator, system image **API 35 or 36 (Google APIs, arm64 or x86_64)** | Android Studio → Device Manager |
+| Xcode | 16.1+ (Expo SDK 58 simulator build verified on 27.2), iOS Simulator runtime | `xcodebuild -version` |
+| CocoaPods | 1.15+ | `pod --version` |
+| Env vars | `ANDROID_HOME=$HOME/Library/Android/sdk`, `$ANDROID_HOME/platform-tools` on `PATH` | `adb version` |
 
-샘플 앱은 **Expo SDK 58 (React Native 0.88.1) 개발 빌드**입니다. Expo Go 앱으로는 실행되지 않습니다(Segment SDK가 자체 네이티브 모듈을 쓰기 때문). 아래 명령이 네이티브 프로젝트를 만들고 빌드합니다.
+The sample app is an **Expo SDK 58 (React Native 0.88.1) development build**. It cannot run in Expo Go because the Segment SDK uses its own native module. The commands below generate and build the native projects.
 
-## 2. 한 번만 하는 설정 (약 10분 + 첫 빌드)
+## 2. One-Time Setup (~10 min + Initial Build)
 
-저장소 루트에서:
+From the repository root:
 
 ```bash
-pnpm install                                   # 녹화기가 쓰는 로컬 hapsu-ingest Worker
-cd poc/5/rn-recorder/app && npm ci && cd -     # 샘플 앱 (버전 고정 lockfile)
+pnpm install                                   # Local hapsu-ingest Worker used by the recorder
+cd poc/5/rn-recorder/app && npm ci && cd -     # Sample app (version-locked lockfile)
 node --experimental-strip-types poc/5/rn-recorder/selftest/selftest.ts
 ```
 
-마지막 줄이 `selftest: NN passed, 0 failed`이면 녹화기와 후처리가 정상입니다. 실패가 있으면 멈추고 출력 전체를 보내 주세요.
+If the final line reads `selftest: NN passed, 0 failed`, the recorder and post-processor are healthy. If anything fails, stop and send the full output.
 
-## 3. 녹화기 켜기 (플랫폼마다 새 세션)
+## 3. Start the Recorder (Fresh Session per Platform)
 
-터미널 1을 열어 둡니다. 세션 이름에 플랫폼을 넣으세요.
+Keep Terminal 1 open. Include the platform in the session name:
 
 ```bash
 node --experimental-strip-types poc/5/rn-recorder/recorder/recorder.ts --session android-$(date +%Y%m%d)
 ```
 
-시작 메시지에 기기별 주소가 나옵니다.
+The startup banner prints per-device URLs:
 
-| 기기 | 앱이 쓰는 녹화기 주소 | 추가 설정 |
+| Device | Recorder URL Used by App | Extra Setup |
 |---|---|---|
-| Android 에뮬레이터 | `http://10.0.2.2:8787` (자동) | 없음 |
-| iOS 시뮬레이터 | `http://127.0.0.1:8787` (자동) | 없음 |
-| Android 실기기 (USB) | `http://localhost:8787` | 녹화기가 시작할 때 `adb reverse tcp:8787 tcp:8787`을 자동 실행. 기기를 나중에 꽂았다면 직접 실행 |
-| Android·iPhone 실기기 (같은 Wi-Fi) | `http://<맥의 Wi-Fi IP>:8787` (시작 메시지의 `device on Wi-Fi`) | 앱 아래쪽 '녹화기 주소'에 입력 → 저장 → 앱 재시작. 맥 방화벽이 Node의 수신 연결을 허용해야 함 |
+| Android emulator | `http://10.0.2.2:8787` (automatic) | None |
+| iOS simulator | `http://127.0.0.1:8787` (automatic) | None |
+| Physical Android (USB) | `http://localhost:8787` | Recorder automatically runs `adb reverse tcp:8787 tcp:8787` on start; run manually if plugged in later |
+| Physical Android / iPhone (same Wi-Fi) | `http://<Mac Wi-Fi IP>:8787` (`device on Wi-Fi` in startup banner) | Enter in the app's bottom "Recorder URL" field → Save → restart app. macOS firewall must allow incoming Node connections |
 
-평문 HTTP 허용은 앱에 이미 들어 있습니다: Android는 `usesCleartextTraffic=true`(`expo-build-properties`), iOS는 `NSAllowsArbitraryLoads` + `NSAllowsLocalNetworking`. iPhone 실기기는 처음 실행 때 **로컬 네트워크 접근 허용** 창이 뜨면 허용합니다.
+Cleartext HTTP is already permitted in the app: Android uses `usesCleartextTraffic=true` (`expo-build-properties`), iOS uses `NSAllowsArbitraryLoads` + `NSAllowsLocalNetworking`. On a physical iPhone, tap **Allow** when prompted for **Local Network** access on first launch.
 
-다른 터미널에서 녹화기 상태를 볼 때(선택):
+To inspect recorder status from another terminal (optional):
 
 ```bash
 node --experimental-strip-types poc/5/rn-recorder/recorder/ctl.ts status
 ```
 
-## 4. 앱 설치·실행
+## 4. Install and Launch the App
 
-터미널 2에서 (Metro가 이 터미널에서 계속 돌아야 합니다. 녹화가 끝날 때까지 끄지 마세요):
+In Terminal 2 (Metro must keep running in this terminal—do not close it until recording finishes):
 
-**Android 에뮬레이터**
+**Android Emulator**
 
-1. Android Studio → Device Manager에서 API 35 에뮬레이터를 켭니다.
-2. 화면이 꺼지지 않게: `adb shell svc power stayon true`
-3. `cd poc/5/rn-recorder/app && npx expo run:android` (첫 빌드 10~15분)
+1. Start an API 35 emulator from Android Studio → Device Manager.
+2. Keep the screen awake: `adb shell svc power stayon true`
+3. `cd poc/5/rn-recorder/app && npx expo run:android` (initial build 10–15 min)
 
-**iOS 시뮬레이터**
+**iOS Simulator**
 
-1. `cd poc/5/rn-recorder/app && npx expo run:ios` (CocoaPods 설치 포함 첫 빌드 15~20분, 시뮬레이터가 자동으로 뜸)
+1. `cd poc/5/rn-recorder/app && npx expo run:ios` (initial build 15–20 min incl. CocoaPods; simulator launches automatically)
 
-**확인:** 앱 맨 위에 초록색 `● 녹화기 연결됨 http://…:8787`이 보이고, 녹화기 터미널에 `app started on android …`(또는 ios)가 찍힙니다. 빨간 `연결되지 않음`이면 10절을 보세요.
+**Verify:** The top of the app displays a green connected status (`http://…:8787`), and the recorder terminal logs `app started on android …` (or `ios`). If it shows red / disconnected, see Section 10.
 
-## 5. 시나리오를 수행하는 방법 (공통)
+## 5. How to Run a Scenario (Common Flow)
 
-1. 앱의 '시나리오' 아래 버튼 중 해당 시나리오(예: `baseline-segment (4분)`)를 누릅니다. 녹화기 터미널에 `started 0N-<시나리오>`가 찍힙니다.
-2. 파란 **다음 단계 실행** 버튼을 누르면 앱이 '다음 단계' 상자에 적힌 일을 합니다. 단계가 끝날 때까지 반복합니다.
-   - **대기** 단계는 카운트다운이 끝나야 다음 버튼이 켜집니다. 대기 중에는 앱을 전면에 두고 화면을 켜 둡니다.
-   - **수동** 단계(백그라운드, 앱 종료 후 재실행)는 버튼을 먼저 누른 다음, 상자에 적힌 대로 직접 합니다. 앱을 다시 열면 같은 시나리오의 다음 단계부터 이어집니다.
-3. '모든 단계 완료'가 보이면 **저장하고 종료**를 누릅니다. 녹화기 터미널에 `stopped 0N-<시나리오> (… requests) → …/sessions/<세션>/0N-<시나리오>`가 찍히면 그 폴더에 `requests.jsonl`, `timeline.jsonl`, `run.json`이 있습니다.
-4. 같은 시나리오를 다시 하고 싶으면 그 시나리오 버튼을 다시 누릅니다. 후처리는 가장 마지막 실행을 씁니다.
+1. Tap the scenario button under the app's Scenarios list (e.g., `baseline-segment (4m)`). The recorder terminal logs `started 0N-<scenario>`.
+2. Tap the blue **Run Next Step** button to execute what is shown in the "Next step" box. Repeat until all steps finish.
+   - **Wait** steps disable the next button until the countdown ends. Keep the app in the foreground with the screen awake during waits.
+   - **Manual** steps (backgrounding, force-quitting and relaunching) require tapping the button first, then performing the instruction in the box. Relaunching resumes at the next step of the same scenario.
+3. When all steps are complete, tap **Save & Finish**. Once the recorder terminal logs `stopped 0N-<scenario> (… requests) → …/sessions/<session>/0N-<scenario>`, that folder contains `requests.jsonl`, `timeline.jsonl`, and `run.json`.
+4. To redo a scenario, simply tap its scenario button again. Post-processing uses the latest run.
 
-앱 조작 방법:
+App controls:
 
-| 동작 | Android 에뮬레이터 | iOS 시뮬레이터 |
+| Action | Android Emulator | iOS Simulator |
 |---|---|---|
-| 백그라운드로 보내기 | 에뮬레이터 툴바의 홈(○) 버튼 | `Cmd+Shift+H` |
-| 다시 열기 | 앱 서랍에서 `Hapsu RN Recorder` 아이콘 | 홈 화면의 아이콘 |
-| 완전히 종료 | 최근 앱(□) → 위로 밀기. 또는 `adb shell am force-stop dev.hapsu.rnrecorder` | `Cmd+Shift+H` 두 번 → 위로 밀기. 또는 `xcrun simctl terminate booted dev.hapsu.rnrecorder` |
-| 앱 데이터 초기화(삭제) | `adb uninstall dev.hapsu.rnrecorder` 후 `npx expo run:android` | `xcrun simctl uninstall booted dev.hapsu.rnrecorder` 후 `npx expo run:ios` |
+| Send to background | Emulator toolbar Home (○) button | `Cmd+Shift+H` |
+| Reopen | `Hapsu RN Recorder` icon in app drawer | Home screen icon |
+| Force-quit | Recents (□) → swipe up, or `adb shell am force-stop dev.hapsu.rnrecorder` | `Cmd+Shift+H` twice → swipe up, or `xcrun simctl terminate booted dev.hapsu.rnrecorder` |
+| Clear app data (reinstall) | `adb uninstall dev.hapsu.rnrecorder`, then `npx expo run:android` | `xcrun simctl uninstall booted dev.hapsu.rnrecorder`, then `npx expo run:ios` |
 
-'녹화기가 받은 요청 (최근)' 목록이 **앱이 실제로 보낸 것**입니다. 빨간 줄은 2xx가 아닌 답(또는 연결 끊김)입니다.
+The "Requests received by recorder (recent)" list shows **what the app actually sent**. Red lines indicate non-2xx responses (or dropped connections).
 
-## 6. 시나리오 목록과 권장 순서
+## 6. Scenario List and Recommended Order
 
-| 순서 | ID | 시간 | 확인하는 것 |
+| Order | ID | Duration | What It Checks |
 |---|---|---|---|
-| 1 | `startup` | 3분 | 설정 호출, 원격 설정, 첫 실행 이벤트 |
-| 2 | `baseline-segment` | 4분 | Segment 호출 종류별 페이로드 |
-| 3 | `baseline-posthog` | 4분 | PostHog 호출 종류별 페이로드 |
-| 4 | `identity-journey` | 8분 | `$is_identified`, `$screen_name` 유지, 재식별 `$anon_distinct_id` |
-| 5 | `lifecycle` | 4분 | 백그라운드·포그라운드 이벤트와 flush |
-| 6~12 | `err-400`, `err-401`, `err-413`, `err-429-retry-after`, `err-429`, `err-503`, `err-network` | 각 11분 | 오류 코드별 재시도·백오프·4xx 폐기 |
-| 13 | `segment-401-long` | 25분 | Segment 2.24.x가 401에 1회 폐기를 유지하는지, 지속 트래픽 시 대기열 비증가 확인 |
+| 1 | `startup` | 3 min | Settings call, remote config, first-launch events |
+| 2 | `baseline-segment` | 4 min | Segment payload per call type |
+| 3 | `baseline-posthog` | 4 min | PostHog payload per call type |
+| 4 | `identity-journey` | 8 min | `$is_identified`, `$screen_name` persistence, re-identify `$anon_distinct_id` |
+| 5 | `lifecycle` | 4 min | Background/foreground events and flush |
+| 6–12 | `err-400`, `err-401`, `err-413`, `err-429-retry-after`, `err-429`, `err-503`, `err-network` | 11 min each | Per-status retry, backoff, and 4xx discard behavior |
+| 13 | `segment-401-long` | 25 min | Confirms Segment 2.24.x keeps single-attempt discard on 401 and queue does not grow under steady traffic |
 
-### 6.1 `startup` (3분)
+### 6.1 `startup` (3 min)
 
-이 시나리오만 앱을 열기 **전에** 시작합니다.
+Start this scenario **before** opening the app:
 
-1. 터미널 3에서 `node --experimental-strip-types poc/5/rn-recorder/recorder/ctl.ts start startup`
-2. 앱 데이터를 초기화하고 다시 설치·실행합니다(5절 표의 '앱 데이터 초기화'). 첫 실행 이벤트(`Application Installed`)를 녹화하기 위해서입니다.
-3. 앱이 뜨면 **다음 단계 실행** 3번: 40초 대기 → 두 SDK flush → 10초 대기.
-4. **저장하고 종료**.
+1. In Terminal 3: `node --experimental-strip-types poc/5/rn-recorder/recorder/ctl.ts start startup`
+2. Clear app data and reinstall/launch (see "Clear app data" in Section 5) so the first-launch event (`Application Installed`) is recorded.
+3. Once the app opens, tap **Run Next Step** 3 times: wait 40 s → flush both SDKs → wait 10 s.
+4. Tap **Save & Finish**.
 
-기대 화면: 요청 목록에 `GET /v1/projects/…/settings`, `GET /array/…/config`, `POST /v1/b`, `POST /batch/`가 모두 200.
-생기는 파일: `sessions/<세션>/01-startup/requests.jsonl`
+Expected screen: `GET /v1/projects/…/settings`, `GET /array/…/config`, `POST /v1/b`, and `POST /batch/` all return 200.
+Output file: `sessions/<session>/01-startup/requests.jsonl`
 
-### 6.2 `baseline-segment` (4분)
+### 6.2 `baseline-segment` (4 min)
 
-**다음 단계 실행** 15번. 앱이 Segment의 track → screen → identify → (identify 뒤) track → group → alias → reset 뒤 track을 하나씩 보내고 매번 flush합니다.
+Tap **Run Next Step** 15 times. The app sends Segment track → screen → identify → (post-identify) track → group → alias → post-reset track one by one, flushing each time.
 
-기대 화면: `POST /v1/b` 7개가 200. 이벤트 이름이 `Order Completed`, `(screen)`, `(identify)`, `After Identify`, `(group)`, `(alias)`, `After Reset` 순서.
-생기는 파일: `sessions/<세션>/0N-baseline-segment/requests.jsonl`
+Expected screen: Seven `POST /v1/b` requests returning 200, in order: `Order Completed`, `(screen)`, `(identify)`, `After Identify`, `(group)`, `(alias)`, `After Reset`.
+Output file: `sessions/<session>/0N-baseline-segment/requests.jsonl`
 
-### 6.3 `baseline-posthog` (4분)
+### 6.3 `baseline-posthog` (4 min)
 
-**다음 단계 실행** 20번. capture, screen, identify(`$set`/`$set_once`), capture 속 `$set`, setPersonProperties, group, alias, register 뒤 capture, reset 뒤 capture.
+Tap **Run Next Step** 20 times: capture, screen, identify (`$set`/`$set_once`), capture with `$set`, setPersonProperties, group, alias, capture after register, capture after reset.
 
-기대 화면: `POST /batch/` 9개가 200. `$identify`, `$set`, `$groupidentify`, `$create_alias`가 보입니다.
-생기는 파일: `sessions/<세션>/0N-baseline-posthog/requests.jsonl`
+Expected screen: Nine `POST /batch/` requests returning 200, showing `$identify`, `$set`, `$groupidentify`, and `$create_alias`.
+Output file: `sessions/<session>/0N-baseline-posthog/requests.jsonl`
 
-### 6.4 `identity-journey` (8분)
+### 6.4 `identity-journey` (8 min)
 
-**다음 단계 실행** 22번. 중간(17번째 단계)에 앱을 **완전히 종료하고 다시 엽니다**. 다시 열면 18번째 단계부터 이어집니다.
+Tap **Run Next Step** 22 times. Midway (step 17), **force-quit and reopen** the app; it resumes at step 18.
 
-기대 화면: `/v1/b`와 `/batch/`가 각각 7번 안팎 200. 'B로 이벤트' 직전 `/batch/`에 `$identify`.
-생기는 파일: `sessions/<세션>/0N-identity-journey/requests.jsonl`
+Expected screen: Roughly seven 200 responses each for `/v1/b` and `/batch/`, with `$identify` in `/batch/` right before user B's event.
+Output file: `sessions/<session>/0N-identity-journey/requests.jsonl`
 
-### 6.5 `lifecycle` (4분)
+### 6.5 `lifecycle` (4 min)
 
-**다음 단계 실행** 5번. 2번째 단계 뒤 앱을 백그라운드로 보내 10초 뒤 다시 열고, 3번째 단계 뒤 다시 백그라운드로 보내 60초 뒤 다시 엽니다.
+Tap **Run Next Step** 5 times. Background the app for 10 s after step 2, reopen, then background again for 60 s after step 3 and reopen.
 
-기대 화면: PostHog는 전환마다 `POST /batch/`(Application Backgrounded / Became Active), Segment는 `Application Backgrounded` / `Application Opened`.
-생기는 파일: `sessions/<세션>/0N-lifecycle/requests.jsonl`
+Expected screen: PostHog sends `POST /batch/` on each transition (`Application Backgrounded` / `Became Active`); Segment sends `Application Backgrounded` / `Application Opened`.
+Output file: `sessions/<session>/0N-lifecycle/requests.jsonl`
 
-### 6.6 오류 재시도 7개 (각 11분)
+### 6.6 Seven Error-Retry Scenarios (11 min each)
 
-`err-400`, `err-401`, `err-413`, `err-429-retry-after`, `err-429`, `err-503`, `err-network` 모두 같은 8단계입니다. 녹화기가 **이벤트 업로드에만** 오류를 답하고 설정 호출은 정상으로 둡니다.
+`err-400`, `err-401`, `err-413`, `err-429-retry-after`, `err-429`, `err-503`, and `err-network` share the same 8 steps. The recorder injects errors **only on event uploads**, leaving settings/config calls healthy.
 
-| 단계 | 할 일 | 화면에서 보이는 것 |
+| Step | Action | What You See on Screen |
 |---|---|---|
-| 1 | 다음 단계 실행 (프록시 오류 시작) | 빨간 `프록시 오류 응답 중: 503` 등 |
-| 2 | 다음 단계 실행 (probe 이벤트를 두 SDK로 보내고 flush) | 빨간 줄: `POST /v1/b … → 503`, `POST /batch/ … → 503` |
-| 3 | 5분 대기. 앱을 전면에, 화면을 켜 둠 | 400·401·413은 두 SDK 모두 배치를 폐기해 1회 이후 멈추는 것이 정상(PostHog 413은 절반 분할 후 폐기). 429·503·연결 끊김에서는 백오프·`Retry-After`에 따라 빨간 줄이 늘어남 |
-| 4 | 다음 단계 실행 → 앱을 **완전히 종료하고 다시 열기** | 다시 열면 5단계부터 |
-| 5 | 2분 대기 | 429·503·연결 끊김에서는 Segment가 재시작 뒤에도 같은 이벤트를 다시 보낼 수 있음(400·401·413은 이미 폐기돼 재전송 없음) |
-| 6 | 다음 단계 실행 (복구) | 빨간 문구가 사라짐 |
-| 7 | 다음 단계 실행 (flush) | 남아 있던 이벤트가 있으면 200(400·401·413은 이미 폐기돼 200이 안 나올 수 있음) |
-| 8 | 90초 대기 → **저장하고 종료** | |
+| 1 | Run Next Step (enable proxy error) | Red proxy-error banner (e.g., 503) |
+| 2 | Run Next Step (send probe events via both SDKs & flush) | Red lines: `POST /v1/b … → 503`, `POST /batch/ … → 503` |
+| 3 | Wait 5 min with app in foreground & screen awake | On 400/401/413, both SDKs normally discard and stop after 1 attempt (PostHog 413 halves batch size before discarding). On 429/503/network, red lines accumulate per backoff / `Retry-After` |
+| 4 | Run Next Step → **force-quit and reopen** the app | Resumes at step 5 |
+| 5 | Wait 2 min | On 429/503/network, Segment may re-send the same events after restart (400/401/413 were already discarded so no resends) |
+| 6 | Run Next Step (recover) | Red banner disappears |
+| 7 | Run Next Step (flush) | Remaining events return 200 (400/401/413 may produce no 200 since events were discarded) |
+| 8 | Wait 90 s → **Save & Finish** | |
 
-각 시나리오의 오류: `err-400` 400, `err-401` 401, `err-413` 413(probe 이벤트 8개를 한 배치로), `err-429-retry-after` 429 + `Retry-After: 10`, `err-429` 429(헤더 없음, Segment 2.24.x 기본 대기 60초), `err-503` 503(Segment 2.24.x 지수 백오프), `err-network` 응답 없이 연결을 끊음(네트워크 오류).
+Injected error per scenario: `err-400` 400, `err-401` 401, `err-413` 413 (8 probe events in one batch), `err-429-retry-after` 429 + `Retry-After: 10`, `err-429` 429 (no header; Segment 2.24.x defaults to 60 s wait), `err-503` 503 (Segment 2.24.x exponential backoff), `err-network` closes connection without response (network error).
 
-생기는 파일: `sessions/<세션>/0N-err-…/requests.jsonl`, `timeline.jsonl`(재시작·복구 시각)
+Output files: `sessions/<session>/0N-err-…/requests.jsonl`, `timeline.jsonl` (restart & recovery timestamps)
 
-### 6.7 `segment-401-long` (25분)
+### 6.7 `segment-401-long` (25 min)
 
-작업 계획 8절 결정 8번의 질문("폐기된 키에 401을 주면 Segment RN이 재전송 없이 배치를 버리는가?")을 유휴·지속 트래픽·백그라운드·재시작 구간에 걸쳐 확인하는 시나리오입니다. **Android 에뮬레이터에서는 필수**, iOS는 시간이 되면 합니다.
+Verifies work-plan §8 decision #8 ("Does Segment RN discard batches without retrying when given 401 for a revoked key?") across idle, steady-traffic, background, and restart phases. **Mandatory on Android emulator**; optional on iOS if time permits.
 
-1. 화면이 꺼지지 않는지 확인(Android: `adb shell svc power stayon true`, 실기기는 자동 잠금 '안 함'). 충전기 연결.
-2. **다음 단계 실행** (Segment 업로드에만 401 시작. PostHog는 정상)
-3. **다음 단계 실행** (probe 3개 전송)
-4. 10분 대기. 새 이벤트를 만들지 않습니다. 화면 위 `segment: 요청 N, 실패 N`의 실패 수가 1에서 더 늘지 않는지 보세요.
-5. **다음 단계 실행** (10초마다 이벤트를 만드는 트래픽 켜기) → 5분 대기 → **다음 단계 실행** (트래픽 끄기)
-6. **다음 단계 실행** → 앱을 백그라운드로 보내고 5분 뒤 다시 엽니다(그동안 다른 앱을 써도 됨).
-7. **다음 단계 실행** → 앱을 완전히 종료하고 다시 엽니다 → 2분 대기
-8. **다음 단계 실행** (복구) → flush → 90초 대기 → **저장하고 종료**
+1. Keep the screen awake (Android: `adb shell svc power stayon true`; physical device: Auto-Lock Never) and plug in power.
+2. **Run Next Step** (enable 401 on Segment uploads only; PostHog stays healthy).
+3. **Run Next Step** (send 3 probes).
+4. Wait 10 min without creating new events. Watch whether the Segment failure counter stays at 1.
+5. **Run Next Step** (start traffic generating 1 event every 10 s) → wait 5 min → **Run Next Step** (stop traffic).
+6. **Run Next Step** → send app to background for 5 min, then reopen (using other apps meanwhile is fine).
+7. **Run Next Step** → force-quit and reopen the app → wait 2 min.
+8. **Run Next Step** (recover) → flush → wait 90 s → **Save & Finish**.
 
-기대 화면(2.24.2 소스 기준 예측): 유휴 10분 동안 실패 수가 1에서 멈추고, 트래픽 5분 동안은 매 flush마다 새 이벤트 3건 안팎만 보내고 대기열이 커지지 않으며, 복구 뒤에도 처음 probe 이벤트는 들어오지 않습니다. 예측과 다르면 그대로 두고 메모만 남기세요. 그것이 측정 결과입니다.
-생기는 파일: `sessions/<세션>/0N-segment-401-long/requests.jsonl`
+Expected screen (predicted from 2.24.2 source): failure count stays at 1 during the 10-min idle window; during the 5-min traffic window each flush sends only ~3 new events without queue growth; original probe events do not arrive after recovery. If behavior differs, leave it as-is and take notes—that is the measurement.
+Output file: `sessions/<session>/0N-segment-401-long/requests.jsonl`
 
-**배터리(선택, Android 실기기만 의미 있음):** 시작 전 `adb shell dumpsys batterystats --reset`, 끝난 뒤 `adb shell dumpsys batterystats dev.hapsu.rnrecorder > battery.txt`를 받아 함께 보내 주세요. 에뮬레이터·시뮬레이터의 배터리 수치는 의미가 없으니 생략합니다.
+**Battery (optional, meaningful only on physical Android devices):** Run `adb shell dumpsys batterystats --reset` before starting, then `adb shell dumpsys batterystats dev.hapsu.rnrecorder > battery.txt` afterward. Skip on emulators/simulators.
 
-## 7. 녹화기를 끄기
+## 7. Stop the Recorder
 
-모든 시나리오가 끝나면 녹화기 터미널에서 `Ctrl+C`. `saving and shutting down`이 찍히고 꺼집니다.
+After all scenarios finish, press `Ctrl+C` in the recorder terminal. It logs `saving and shutting down` and exits.
 
-## 8. 후처리 (5분)
+## 8. Post-Processing (5 min)
 
-저장소 루트에서 세션마다:
+From the repository root, for each session:
 
 ```bash
 node --experimental-strip-types poc/5/rn-recorder/postprocess/postprocess.ts poc/5/rn-recorder/sessions/android-20261130
 ```
 
-출력:
+Outputs:
 
-- `fixtures/segment/react-native/2.24.2/recorded-android/` 와 `fixtures/posthog/react-native/4.87.3/recorded-android/` : 요청 하나당 JSON 하나 + `README.md`(기기, OS 버전, SDK 버전, 날짜)
-- `poc/5/rn-recorder/results/segment-analytics-react-native-2.24.2-android.{json,md}`, `posthog-react-native-4.87.3-android.{json,md}` : 관찰된 재시도 표, `responses.ts`와의 차이(녹화 전 `responses.ts`가 2.20.5 기준이므로 Segment 400·401·413에서 `MISMATCH`가 표시되는 것이 정상), 식별 질문 답, 승격 컬럼 채움률, 손으로 만든 픽스처와의 차이
+- `fixtures/segment/react-native/2.24.2/recorded-android/` and `fixtures/posthog/react-native/4.87.3/recorded-android/`: one JSON per request + `README.md` (device, OS version, SDK version, date)
+- `poc/5/rn-recorder/results/segment-analytics-react-native-2.24.2-android.{json,md}` and `posthog-react-native-4.87.3-android.{json,md}`: observed retry table, diff against `responses.ts` (`MISMATCH` on Segment 400/401/413 is expected when `responses.ts` still reflects 2.20.5), identity answers, promoted-column fill rates, and diffs against hand-built fixtures
 
-같은 플랫폼을 다시 후처리하면 `--force`가 필요합니다(이미 있는 `recorded-<플랫폼>` 폴더만 지우고 다시 씀).
+Re-running post-processing for the same platform requires `--force` (deletes and rewrites only the existing `recorded-<platform>` folder).
 
-## 9. 보낼 것
+## 9. What to Send
 
-1. `poc/5/rn-recorder/sessions/<세션>` 폴더 전체(플랫폼마다 하나). 압축해서 보내도 됩니다. 가짜 키만 들어 있습니다.
-2. 8절에서 생긴 `fixtures/*/react-native/*/recorded-*` 폴더와 `poc/5/rn-recorder/results/` 파일.
-3. 짧은 메모: 기기(에뮬레이터 이미지 이름, iOS 런타임), 단계 중 예상과 다르게 보였던 것, 건너뛴 시나리오와 이유, (선택) `battery.txt`.
+1. The full `poc/5/rn-recorder/sessions/<session>` folder (one per platform, compressed is fine—contains fake keys only).
+2. The `fixtures/*/react-native/*/recorded-*` folders and `poc/5/rn-recorder/results/` files generated in Section 8.
+3. Short notes: device details (emulator image name, iOS runtime), anything unexpected during steps, any skipped scenarios and why, and optional `battery.txt`.
 
-## 10. 문제 해결
+## 10. Troubleshooting
 
-| 증상 | 해결 |
+| Symptom | Fix |
 |---|---|
-| 앱에 `● 녹화기에 연결되지 않음` | 녹화기가 켜져 있는지 확인. 에뮬레이터는 `10.0.2.2`, 시뮬레이터는 `127.0.0.1`. 실기기는 앱의 '녹화기 주소'에 맥 Wi-Fi IP를 넣고 저장 후 앱 재시작. 맥 방화벽에서 node 수신 허용 |
-| Android에서 요청이 하나도 안 옴 | `adb reverse --list`로 8787이 있는지 확인. 없으면 `adb reverse tcp:8787 tcp:8787` |
-| 앱이 빨간 화면(Metro 연결 실패) | 터미널 2의 Metro가 꺼졌음. `cd poc/5/rn-recorder/app && npx expo start`로 다시 켜고 앱을 재실행 |
-| `npx expo run:ios`가 서명 오류 | 시뮬레이터는 서명이 필요 없음. 실기기는 Xcode에서 `ios/HapsuRNRecorder.xcworkspace`를 열어 Team 지정 |
-| 단계를 잘못 눌렀음 | 그 시나리오 버튼을 다시 눌러 처음부터. 이전 실행은 폴더에 남지만 후처리는 마지막 실행만 씀 |
-| 녹화기가 `upstream failed` | 저장소 루트에서 `pnpm install`을 다시 실행했는지 확인. 출력 전체를 보내 주세요 |
+| App shows disconnected from recorder | Verify the recorder is running. Emulator uses `10.0.2.2`, simulator uses `127.0.0.1`. On physical devices, enter your Mac's Wi-Fi IP in the app's Recorder URL, save, and restart the app. Allow incoming Node connections in macOS Firewall |
+| Zero requests arriving from Android | Check `adb reverse --list` for 8787; if missing, run `adb reverse tcp:8787 tcp:8787` |
+| Red screen in app (Metro connection failed) | Metro in Terminal 2 stopped. Restart with `cd poc/5/rn-recorder/app && npx expo start` and relaunch the app |
+| Signing error on `npx expo run:ios` | Simulators need no signing. For physical devices, open `ios/HapsuRNRecorder.xcworkspace` in Xcode and set a Team |
+| Tapped the wrong step | Tap that scenario button again to restart from step 1. Prior runs stay in the folder, and post-processing uses the last run |
+| Recorder logs `upstream failed` | Confirm `pnpm install` was run at the repo root, and send the full console output |

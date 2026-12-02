@@ -551,25 +551,83 @@ def c_compaction(c: Ctx) -> dict[str, Any]:
     return _entry("compaction_paused_and_restored", title, measured, thr, _verdict(bool(comp) and ok))
 
 
+_JOB_STEP_NAMES = frozenset({"plan", "pause", "finalize", "abort", "preview", "status", "release", "restore-compaction"})
+
+
+def _is_job_step(step: dict[str, Any]) -> bool:
+    if step.get("exec_ms") is not None:
+        return True
+    name = step.get("name") or ""
+    return name in _JOB_STEP_NAMES or name.startswith(("rewrite ", "commit "))
+
+
+def _pick_round(matches: list[dict[str, Any]], step_name: str) -> dict[str, Any] | None:
+    if not matches:
+        return None
+    if "(stale " in step_name:
+        try:
+            round_idx = int(step_name.split("(stale ", 1)[1].split(")", 1)[0])
+        except ValueError:
+            round_idx = len(matches) - 1
+        return matches[round_idx] if 0 <= round_idx < len(matches) else matches[-1]
+    return matches[0]
+
+
+def _step_job_s(c: Ctx, step: dict[str, Any]) -> float | None:
+    """Fallback job duration from batch state/report when step output was truncated by the Workflows API."""
+    name = step.get("name") or ""
+    history = (c.batch_state or {}).get("history") or []
+    if name.startswith("commit "):
+        table = name.split(" ", 1)[1].split(" (", 1)[0]
+        matches = [h for h in history if h.get("action") == "commit" and h.get("table") == table and h.get("duration_ms") is not None]
+        hit = _pick_round(matches, name)
+        if hit is not None:
+            return round(float(hit["duration_ms"]) / 1000, 1)
+        commit_ms = ((((c.batch_report or {}).get("tables") or {}).get(table) or {}).get("commit") or {}).get("commit_ms")
+        return round(float(commit_ms) / 1000, 1) if commit_ms is not None else None
+    if name.startswith("rewrite "):
+        unit = name.split(" ", 1)[1].split(" (", 1)[0]
+        matches = [h for h in history if h.get("action") == "rewrite" and h.get("unit") == unit and h.get("duration_ms") is not None]
+        hit = _pick_round(matches, name)
+        return round(float(hit["duration_ms"]) / 1000, 1) if hit is not None else None
+    matches = [h for h in history if h.get("action") == name and h.get("duration_ms") is not None]
+    hit = _pick_round(matches, name)
+    return round(float(hit["duration_ms"]) / 1000, 1) if hit is not None else None
+
+
 def c_workflow(c: Ctx) -> dict[str, Any]:
     title = "Workflows + Containers 실행 (작업 계획 8절 결정 7: 긴 exec 생존, 콜드 스타트, 메모리)"
     thr = "인스턴스 complete, 컨테이너 유실로 인한 재시도 0, 피크 메모리 < 80%"
     if not c.gdpr_inst:
         return _entry("workflow_container_exec", title, None, thr, "PENDING")
-    steps = [s for s in c.gdpr_steps if s["exec_ms"] is not None]
+    steps = [s for s in c.gdpr_steps if _is_job_step(s)]
     longest = max(steps, key=lambda s: s["wall_ms"] or 0) if steps else None
     plan = next((s for s in c.gdpr_steps if s["name"] == "plan"), None)
     retried = [s for s in c.gdpr_steps if s["attempts"] > 1]
-    reused = [s for s in steps[1:] if s["reused_container"]]
+    after_first = steps[1:]
+    observed_reuse = [s for s in after_first if s["reused_container"] is not None]
+    reused = [s for s in observed_reuse if s["reused_container"]]
+    unobserved_reuse = len(after_first) - len(observed_reuse)
     ttl_first = c.ttl_step()
     peak = (c.batch_report or {}).get("peak_memory_mb")
+    longest_info = None
+    if longest:
+        longest_info = {
+            "name": longest["name"],
+            "wall_s": round(longest["wall_ms"] / 1000, 1) if longest["wall_ms"] is not None else None,
+            "exec_s": round(longest["exec_ms"] / 1000, 1) if longest["exec_ms"] is not None else None,
+        }
+        if longest_info["exec_s"] is None:
+            job_s = _step_job_s(c, longest)
+            if job_s is not None:
+                longest_info["job_s"] = job_s
     measured = {
         "instance_status": c.gdpr_inst.get("status"), "job_steps": len(steps),
-        "longest_step": {"name": longest["name"], "wall_s": round(longest["wall_ms"] / 1000, 1),
-                         "exec_s": round(longest["exec_ms"] / 1000, 1)} if longest else None,
+        "longest_step": longest_info,
         "cold_start_s_gdpr": _cold_start(c, plan),
         "cold_start_s_ttl": round(((ttl_first["wall_ms"] or 0) - (ttl_first["exec_ms"] or 0)) / 1000, 1) if ttl_first else None,
-        "steps_reusing_container": f"{len(reused)}/{max(len(steps) - 1, 0)}",
+        "steps_reusing_container": f"{len(reused)}/{len(observed_reuse)}",
+        **({"steps_reuse_unobserved": unobserved_reuse} if unobserved_reuse else {}),
         "steps_retried": [{"name": s["name"], "attempts": s["attempts"], "errors": s["errors"][:2]} for s in retried][:10],
         "peak_memory_mb": peak, "gdpr_instance_type": "standard-1 (1/2 vCPU, 4 GiB)",
         "ttl_instance_type": "basic (1/4 vCPU, 1 GiB)",

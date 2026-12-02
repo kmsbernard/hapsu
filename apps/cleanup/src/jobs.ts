@@ -38,17 +38,22 @@ export type Json = string | number | boolean | null | Json[] | { [key: string]: 
 /** A parsed job report. Only `ok` is relied on; the rest is the job's own shape. */
 export type JobReport = { ok: boolean; [key: string]: Json };
 
-/** A job step's persisted result. Workflows stores this, so it must hold no secrets. */
+/**
+ * A job step's persisted result. Workflows stores this, so it must hold no secrets.
+ * Fixed-size scalar metadata precedes `args` and `report` so the Workflows API's ~1 KiB
+ * output preview truncation preserves timing and container-reuse telemetry even for large
+ * argument lists or reports.
+ */
 export interface JobStepResult {
   job: string;
-  args: string[];
   exitCode: number;
-  report: JobReport;
-  /** True when the report was too large to persist and only its summary is kept. */
-  reportTruncated: boolean;
   durationMs: number;
   attempt: number;
   reusedContainer: boolean;
+  /** True when the report was too large to persist and only its summary is kept. */
+  reportTruncated: boolean;
+  args: string[];
+  report: JobReport;
 }
 
 export const EXIT_OK = 0;

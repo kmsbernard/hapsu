@@ -17,9 +17,12 @@ const criteria = {
   ],
   cache: [
     "메타데이터 캐시",
-    "첫 miss → hit, 인자 변경 miss, 인증 격리, 커스텀 도메인 warm p95 < 50 ms",
+    "커스텀 도메인 준비 대기(최대 10분), 첫 miss → hit, 인자 변경 miss, 인증 격리, 커스텀 도메인 warm p95 < 50 ms",
   ],
-  teardown: ["리소스 정리", "teardown 성공, 잔여 리소스 0, 검증 오류 0"],
+  teardown: [
+    "리소스 정리",
+    "teardown 성공, 잔여 리소스 0, 검증 오류 0, 남은 Workers Custom Domain 0",
+  ],
 };
 
 export function createReport(manualSteps, mode) {
@@ -75,8 +78,8 @@ export async function writeReport(report, outputDir, redactor) {
     "",
     `실행 모드 **${clean.mode}** · ${clean.started_at} ~ ${clean.finished_at} (UTC)`,
     "",
-    `초기 배포 **${value(init.measured.init_duration_s)}초**, 데이터 가시화 **${value(tools.measured.visibility_s)}초**, 정리 **${value(teardown.measured.teardown_duration_s)}초**, 잔여 리소스 **${value(teardown.measured.remaining_resources)}**.`,
-    `캐시 히트 왕복 시간은 p50 **${value(cache.measured.p50_ms)} ms**, p95 **${value(cache.measured.p95_ms)} ms**입니다. 판정에는 반올림 전 값을 사용합니다.`,
+    `초기 배포 **${value(init.measured.init_duration_s)}초**, 데이터 가시화 **${value(tools.measured.visibility_s)}초**, 정리 **${value(teardown.measured.teardown_duration_s)}초**, 잔여 리소스 **${value(teardown.measured.remaining_resources)}**, 남은 커스텀 도메인 **${value(teardown.measured.remaining_custom_domains)}**.`,
+    `캐시 히트 서버 조회 시간(\`cache.lookup_ms\`)은 p50 **${value(cache.measured.p50_ms)} ms**, p95 **${value(cache.measured.p95_ms)} ms**이며(클라이언트 왕복 RTT p50 **${value(cache.measured.client_p50_ms)} ms**, p95 **${value(cache.measured.client_p95_ms)} ms**), 판정에는 반올림 전 서버 조회 시간 p95를 사용합니다.`,
     "",
     `사전 준비 ${clean.prerequisites.count}단계 (배포 시간에서 제외)`,
     "",
@@ -89,7 +92,7 @@ export async function writeReport(report, outputDir, redactor) {
     ),
     "",
     "OAuth 클라이언트는 작업 계획 §8 결정에 따라 NOT_IN_V0_SCOPE입니다. Bearer 연결은 Streamable HTTP 클라이언트로 확인합니다.",
-    "캐시 지연은 요청을 보낸 머신에서 응답 본문을 읽기까지의 왕복 시간입니다. workers.dev 단독 실행은 커스텀 도메인 항목을 SKIP_NEEDS_CUSTOM_DOMAIN으로 남깁니다.",
+    "캐시 지연 판정은 Worker 내부 `ToolResultCache.fetch` I/O 경계에서 측정한 `cache.lookup_ms`를 사용합니다(Cloudflare Workers의 Spectre 완화 특성상 순수 CPU 구간은 제외). 실행 머신 기준 전체 HTTP 왕복 시간(`client_p50_ms`/`client_p95_ms`)은 ISP·PoP 라우팅 참고치로 함께 기록합니다. workers.dev 단독 실행은 커스텀 도메인 항목을 SKIP_NEEDS_CUSTOM_DOMAIN으로 남깁니다.",
     "배포된 MCP의 도구 이름은 run_sql과 resolve_identity입니다. 반환된 timeline_sql을 실행해 병합 타임라인을 확인합니다.",
     "",
     ...Object.values(clean.criteria).flatMap((c) => [

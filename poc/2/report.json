@@ -1,0 +1,2937 @@
+{
+  "generated_at": "2026-11-30T13:11:18.500Z",
+  "run_id": "p2de6zu6",
+  "mode": "full",
+  "project_id": "soak",
+  "namespace": "hapsu",
+  "started_at": "2026-11-29T12:05:50.241Z",
+  "completed": true,
+  "verdict": {
+    "code": "FIX_AND_RERUN_POC2",
+    "failed_checks": ["C8"],
+    "next_action": "Worker 또는 실행 환경의 실패 항목을 고친 뒤 소크 재실행"
+  },
+  "operator_review": {
+    "runbook_verdict": {
+      "code": "PASS",
+      "basis": "docs/poc-runbook.md 4.4: C3, C5, C6, C9, C12, C13",
+      "checks": {
+        "C3": "PASS",
+        "C5": "PASS",
+        "C6": "PASS",
+        "C9": "PASS",
+        "C12": "PASS",
+        "C13": "PASS"
+      },
+      "edge_loss_C4": {
+        "expected": 102443,
+        "missing": 0
+      }
+    },
+    "harness_verdict_kept": "FIX_AND_RERUN_POC2",
+    "c8_breakdown": {
+      "byte_rate_limit": "known exception (runbook 4.4): 480/480 answered 200, never limited",
+      "ip_rate_limit": "known exception (runbook 4.4): 16756/16800 answered 401, never limited; 44 connection errors",
+      "send_failure": "known exception (runbook 4.4): not run",
+      "oversize_gzip": "NOT in runbook: 6/7 answered 413 body_too_large; 1 had no response (client connection error at 2026-11-30T03:56:00Z during the run machine network outage)"
+    },
+    "not_measured": {
+      "C11": "tail.jsonl grew to 1.37 GB and verify could not read it (harness limit, not changed)"
+    },
+    "estimated_spend_usd": {
+      "low": 0.12,
+      "high": 0.15,
+      "measured": false,
+      "note": "usage-based estimate, billing not queried; dominated by Basin SQL probe polling minimums (~59 GB billed, 10 GB free). Up to ~0.3 more if the account free tiers were already used. Excludes two aborted runs and two rehearsals."
+    },
+    "environment": {
+      "rtt_ms_to_cloudflare": 148,
+      "node_options": "--network-family-autoselection-attempt-timeout=5000",
+      "network_outages_utc": [
+        {
+          "from": "2026-11-29T12:25Z",
+          "to": "2026-11-29T12:33Z",
+          "connection_failures": 567
+        },
+        {
+          "from": "2026-11-30T03:10Z",
+          "to": "2026-11-30T04:15Z",
+          "connection_failures": 4030
+        }
+      ],
+      "probe_poll_failures": 92,
+      "max_attempts_of_one_request": 12,
+      "deploy_cmd_retries": "up to 6; all 8 deploys succeeded on the first attempt",
+      "launcher": "launchd job running start -> resume on interruption -> 1830 s wait -> verify (instead of nohup soak.ts all)",
+      "aborted_runs_discarded": [
+        {
+          "run_id": "p2p4s8e5",
+          "minutes": 34,
+          "reason": "SIGTERM at agent session end"
+        },
+        {
+          "run_id": "p2n9ezl6",
+          "minutes": 40,
+          "reason": "SIGTERM at agent session end"
+        }
+      ],
+      "other_data_in_same_tables": "2 rehearsals and 2 aborted runs; excluded by run-ID event_id ranges"
+    },
+    "teardown": {
+      "instance_deleted": true,
+      "own_label_left_in_account": false
+    }
+  },
+  "results": [
+    {
+      "id": "C1",
+      "name": "소크 시간",
+      "status": "PASS",
+      "core": false,
+      "threshold": ">= 24h 트래픽 (중단 시간 제외)",
+      "measured": {
+        "traffic_hours": 24.49997,
+        "downtime_seconds": 0
+      },
+      "summary": "트래픽 24.50시간, 중단 0초"
+    },
+    {
+      "id": "C2",
+      "name": "부하 프로필",
+      "status": "PASS",
+      "core": false,
+      "threshold": "정상 >= 47.5건/초, 버스트마다 >= 900건/초",
+      "measured": {
+        "steady_rate": 50.00131503716409,
+        "bursts": 25,
+        "min_burst_rate": 990.9333333333333
+      },
+      "summary": "정상 50.0건/초, 버스트 25회 최저 990.9건/초"
+    },
+    {
+      "id": "C3",
+      "name": "응답한 이벤트 유실 (events)",
+      "status": "PASS",
+      "core": true,
+      "threshold": "acked_missing = 0",
+      "measured": {
+        "lanes": {
+          "e": {
+            "lane": "e",
+            "sent": 5122506,
+            "acked": 5122506,
+            "ackedPresent": 5122506,
+            "ackedMissing": 0,
+            "ackedLate": 0,
+            "notAckedPresent": 0,
+            "notAckedAbsent": 0,
+            "unexpectedIds": 0
+          },
+          "p": {
+            "lane": "p",
+            "sent": 4409,
+            "acked": 4409,
+            "ackedPresent": 4409,
+            "ackedMissing": 0,
+            "ackedLate": 0,
+            "notAckedPresent": 0,
+            "notAckedAbsent": 0,
+            "unexpectedIds": 0
+          },
+          "x": {
+            "lane": "x",
+            "sent": 7782,
+            "acked": 288,
+            "ackedPresent": 0,
+            "ackedMissing": 288,
+            "ackedLate": 0,
+            "notAckedPresent": 0,
+            "notAckedAbsent": 7494,
+            "unexpectedIds": 0
+          },
+          "f": {
+            "lane": "f",
+            "sent": 14400,
+            "acked": 14400,
+            "ackedPresent": 14400,
+            "ackedMissing": 0,
+            "ackedLate": 0,
+            "notAckedPresent": 0,
+            "notAckedAbsent": 0,
+            "unexpectedIds": 0
+          }
+        },
+        "late": 0
+      },
+      "summary": "응답 5122506건 중 존재 5122506, 유실 0, 늦게 도착 0, 미응답·존재 0, 원장 밖 ID 0"
+    },
+    {
+      "id": "C4",
+      "name": "응답한 엣지 유실 (identity_edges)",
+      "status": "PASS",
+      "core": true,
+      "threshold": "acked identify 이벤트의 엣지 missing = 0",
+      "measured": {
+        "expected": 102443,
+        "present": 102443,
+        "missing": 0,
+        "late": 0,
+        "notAckedPresent": 0,
+        "unexpected": 0,
+        "duplicateRows": 19
+      },
+      "summary": "기대 102443, 존재 102443, 유실 0, 예상 밖 0"
+    },
+    {
+      "id": "C5",
+      "name": "조회 반영 지연 p95",
+      "status": "PASS",
+      "core": true,
+      "threshold": "전체 p95 < 150초 (상한값 기준), 미관측 프로브 0",
+      "measured": {
+        "events": {
+          "table": "events",
+          "probes": 4409,
+          "seen": 4409,
+          "upper": {
+            "n": 4409,
+            "p50": 56.825,
+            "p95": 86.949,
+            "p99": 99.859,
+            "max": 260.937
+          },
+          "lower": {
+            "n": 4409,
+            "p50": 37.709,
+            "p95": 67.074,
+            "p99": 74.677,
+            "max": 82.623
+          },
+          "byHour": [
+            {
+              "hour": "2026-11-29T12",
+              "q": {
+                "n": 163,
+                "p50": 56.524,
+                "p95": 98.148,
+                "p99": 138.976,
+                "max": 158.172
+              }
+            },
+            {
+              "hour": "2026-11-29T13",
+              "q": {
+                "n": 180,
+                "p50": 57.632,
+                "p95": 87.296,
+                "p99": 92.702,
+                "max": 100.572
+              }
+            },
+            {
+              "hour": "2026-11-29T14",
+              "q": {
+                "n": 180,
+                "p50": 57.982,
+                "p95": 86.721,
+                "p99": 92.379,
+                "max": 94.327
+              }
+            },
+            {
+              "hour": "2026-11-29T15",
+              "q": {
+                "n": 180,
+                "p50": 54.748,
+                "p95": 84.782,
+                "p99": 94.344,
+                "max": 94.546
+              }
+            },
+            {
+              "hour": "2026-11-29T16",
+              "q": {
+                "n": 180,
+                "p50": 54.304,
+                "p95": 82.696,
+                "p99": 89.922,
+                "max": 96.649
+              }
+            },
+            {
+              "hour": "2026-11-29T17",
+              "q": {
+                "n": 180,
+                "p50": 54.358,
+                "p95": 82.389,
+                "p99": 88.438,
+                "max": 91.216
+              }
+            },
+            {
+              "hour": "2026-11-29T18",
+              "q": {
+                "n": 180,
+                "p50": 54.826,
+                "p95": 84.975,
+                "p99": 93.384,
+                "max": 94.295
+              }
+            },
+            {
+              "hour": "2026-11-29T19",
+              "q": {
+                "n": 180,
+                "p50": 54.622,
+                "p95": 81.6,
+                "p99": 88.776,
+                "max": 89.453
+              }
+            },
+            {
+              "hour": "2026-11-29T20",
+              "q": {
+                "n": 180,
+                "p50": 56.835,
+                "p95": 84.671,
+                "p99": 90.101,
+                "max": 93.883
+              }
+            },
+            {
+              "hour": "2026-11-29T21",
+              "q": {
+                "n": 179,
+                "p50": 55.804,
+                "p95": 84.816,
+                "p99": 92.145,
+                "max": 93.315
+              }
+            },
+            {
+              "hour": "2026-11-29T22",
+              "q": {
+                "n": 180,
+                "p50": 51.732,
+                "p95": 79.837,
+                "p99": 87.29,
+                "max": 90.332
+              }
+            },
+            {
+              "hour": "2026-11-29T23",
+              "q": {
+                "n": 180,
+                "p50": 55.509,
+                "p95": 84.592,
+                "p99": 93.97,
+                "max": 94.257
+              }
+            },
+            {
+              "hour": "2026-11-30T00",
+              "q": {
+                "n": 180,
+                "p50": 55.003,
+                "p95": 85.09,
+                "p99": 95.013,
+                "max": 95.863
+              }
+            },
+            {
+              "hour": "2026-11-30T01",
+              "q": {
+                "n": 180,
+                "p50": 55.354,
+                "p95": 84.671,
+                "p99": 94.035,
+                "max": 97.778
+              }
+            },
+            {
+              "hour": "2026-11-30T02",
+              "q": {
+                "n": 180,
+                "p50": 55.985,
+                "p95": 84.5,
+                "p99": 89.437,
+                "max": 91.026
+              }
+            },
+            {
+              "hour": "2026-11-30T03",
+              "q": {
+                "n": 179,
+                "p50": 65.469,
+                "p95": 141.833,
+                "p99": 231.037,
+                "max": 251.04
+              }
+            },
+            {
+              "hour": "2026-11-30T04",
+              "q": {
+                "n": 181,
+                "p50": 58.688,
+                "p95": 102.032,
+                "p99": 220.923,
+                "max": 260.937
+              }
+            },
+            {
+              "hour": "2026-11-30T05",
+              "q": {
+                "n": 180,
+                "p50": 57.747,
+                "p95": 86.724,
+                "p99": 95.565,
+                "max": 96.61
+              }
+            },
+            {
+              "hour": "2026-11-30T06",
+              "q": {
+                "n": 180,
+                "p50": 58.66,
+                "p95": 88.067,
+                "p99": 98.519,
+                "max": 99.859
+              }
+            },
+            {
+              "hour": "2026-11-30T07",
+              "q": {
+                "n": 180,
+                "p50": 57.182,
+                "p95": 84.817,
+                "p99": 95.983,
+                "max": 96.871
+              }
+            },
+            {
+              "hour": "2026-11-30T08",
+              "q": {
+                "n": 180,
+                "p50": 59.496,
+                "p95": 89.773,
+                "p99": 98.021,
+                "max": 103.104
+              }
+            },
+            {
+              "hour": "2026-11-30T09",
+              "q": {
+                "n": 180,
+                "p50": 59.146,
+                "p95": 85.653,
+                "p99": 95.244,
+                "max": 97.08
+              }
+            },
+            {
+              "hour": "2026-11-30T10",
+              "q": {
+                "n": 180,
+                "p50": 55.487,
+                "p95": 85.841,
+                "p99": 93.255,
+                "max": 97.818
+              }
+            },
+            {
+              "hour": "2026-11-30T11",
+              "q": {
+                "n": 180,
+                "p50": 56.901,
+                "p95": 87.653,
+                "p99": 95.891,
+                "max": 97.995
+              }
+            },
+            {
+              "hour": "2026-11-30T12",
+              "q": {
+                "n": 107,
+                "p50": 59.021,
+                "p95": 88.639,
+                "p99": 96.036,
+                "max": 97.752
+              }
+            }
+          ],
+          "byPhase": {
+            "steady": {
+              "n": 4205,
+              "p50": 56.818,
+              "p95": 86.901,
+              "p99": 100.419,
+              "max": 260.937
+            },
+            "burst": {
+              "n": 117,
+              "p50": 54.801,
+              "p95": 87.032,
+              "p99": 95.244,
+              "max": 97.08
+            },
+            "deploy": {
+              "n": 49,
+              "p50": 60.117,
+              "p95": 89.437,
+              "p99": 91.604,
+              "max": 91.604
+            },
+            "fault": {
+              "n": 38,
+              "p50": 57.038,
+              "p95": 86.916,
+              "p99": 89.866,
+              "max": 89.866
+            }
+          }
+        },
+        "identity_edges": {
+          "table": "identity_edges",
+          "probes": 1470,
+          "seen": 1470,
+          "upper": {
+            "n": 1470,
+            "p50": 56.941,
+            "p95": 89.215,
+            "p99": 103.445,
+            "max": 271.047
+          },
+          "lower": {
+            "n": 1470,
+            "p50": 38.165,
+            "p95": 69.73,
+            "p99": 76.976,
+            "max": 144.892
+          },
+          "byHour": [
+            {
+              "hour": "2026-11-29T12",
+              "q": {
+                "n": 55,
+                "p50": 54.649,
+                "p95": 115.549,
+                "p99": 138.164,
+                "max": 138.164
+              }
+            },
+            {
+              "hour": "2026-11-29T13",
+              "q": {
+                "n": 60,
+                "p50": 62.795,
+                "p95": 86.764,
+                "p99": 97.649,
+                "max": 97.649
+              }
+            },
+            {
+              "hour": "2026-11-29T14",
+              "q": {
+                "n": 60,
+                "p50": 52.078,
+                "p95": 88.917,
+                "p99": 163.277,
+                "max": 163.277
+              }
+            },
+            {
+              "hour": "2026-11-29T15",
+              "q": {
+                "n": 60,
+                "p50": 66.91,
+                "p95": 92.237,
+                "p99": 103.445,
+                "max": 103.445
+              }
+            },
+            {
+              "hour": "2026-11-29T16",
+              "q": {
+                "n": 60,
+                "p50": 51.021,
+                "p95": 71.139,
+                "p99": 93.212,
+                "max": 93.212
+              }
+            },
+            {
+              "hour": "2026-11-29T17",
+              "q": {
+                "n": 60,
+                "p50": 54.68,
+                "p95": 88.598,
+                "p99": 89.266,
+                "max": 89.266
+              }
+            },
+            {
+              "hour": "2026-11-29T18",
+              "q": {
+                "n": 60,
+                "p50": 59.306,
+                "p95": 83.641,
+                "p99": 99.965,
+                "max": 99.965
+              }
+            },
+            {
+              "hour": "2026-11-29T19",
+              "q": {
+                "n": 60,
+                "p50": 48.179,
+                "p95": 84.888,
+                "p99": 89.142,
+                "max": 89.142
+              }
+            },
+            {
+              "hour": "2026-11-29T20",
+              "q": {
+                "n": 60,
+                "p50": 52.271,
+                "p95": 79.674,
+                "p99": 93.809,
+                "max": 93.809
+              }
+            },
+            {
+              "hour": "2026-11-29T21",
+              "q": {
+                "n": 59,
+                "p50": 57.025,
+                "p95": 86.179,
+                "p99": 93.861,
+                "max": 93.861
+              }
+            },
+            {
+              "hour": "2026-11-29T22",
+              "q": {
+                "n": 60,
+                "p50": 45.971,
+                "p95": 86.155,
+                "p99": 101.011,
+                "max": 101.011
+              }
+            },
+            {
+              "hour": "2026-11-29T23",
+              "q": {
+                "n": 60,
+                "p50": 62.073,
+                "p95": 82.214,
+                "p99": 89.066,
+                "max": 89.066
+              }
+            },
+            {
+              "hour": "2026-11-30T00",
+              "q": {
+                "n": 60,
+                "p50": 48.363,
+                "p95": 87.216,
+                "p99": 88.509,
+                "max": 88.509
+              }
+            },
+            {
+              "hour": "2026-11-30T01",
+              "q": {
+                "n": 60,
+                "p50": 61.559,
+                "p95": 85.202,
+                "p99": 91.539,
+                "max": 91.539
+              }
+            },
+            {
+              "hour": "2026-11-30T02",
+              "q": {
+                "n": 60,
+                "p50": 51.007,
+                "p95": 89.339,
+                "p99": 93.043,
+                "max": 93.043
+              }
+            },
+            {
+              "hour": "2026-11-30T03",
+              "q": {
+                "n": 60,
+                "p50": 62.761,
+                "p95": 165.262,
+                "p99": 271.047,
+                "max": 271.047
+              }
+            },
+            {
+              "hour": "2026-11-30T04",
+              "q": {
+                "n": 60,
+                "p50": 54.03,
+                "p95": 91.809,
+                "p99": 260.937,
+                "max": 260.937
+              }
+            },
+            {
+              "hour": "2026-11-30T05",
+              "q": {
+                "n": 60,
+                "p50": 58.505,
+                "p95": 84.159,
+                "p99": 89.215,
+                "max": 89.215
+              }
+            },
+            {
+              "hour": "2026-11-30T06",
+              "q": {
+                "n": 60,
+                "p50": 62.197,
+                "p95": 87.517,
+                "p99": 95.712,
+                "max": 95.712
+              }
+            },
+            {
+              "hour": "2026-11-30T07",
+              "q": {
+                "n": 60,
+                "p50": 53.704,
+                "p95": 90.083,
+                "p99": 96.813,
+                "max": 96.813
+              }
+            },
+            {
+              "hour": "2026-11-30T08",
+              "q": {
+                "n": 60,
+                "p50": 69.265,
+                "p95": 90.865,
+                "p99": 95.493,
+                "max": 95.493
+              }
+            },
+            {
+              "hour": "2026-11-30T09",
+              "q": {
+                "n": 60,
+                "p50": 51.42,
+                "p95": 94.32,
+                "p99": 99.155,
+                "max": 99.155
+              }
+            },
+            {
+              "hour": "2026-11-30T10",
+              "q": {
+                "n": 60,
+                "p50": 59.795,
+                "p95": 85.676,
+                "p99": 90.988,
+                "max": 90.988
+              }
+            },
+            {
+              "hour": "2026-11-30T11",
+              "q": {
+                "n": 60,
+                "p50": 53.071,
+                "p95": 89.135,
+                "p99": 96.478,
+                "max": 96.478
+              }
+            },
+            {
+              "hour": "2026-11-30T12",
+              "q": {
+                "n": 36,
+                "p50": 51.5,
+                "p95": 89.444,
+                "p99": 94.783,
+                "max": 94.783
+              }
+            }
+          ],
+          "byPhase": {
+            "steady": {
+              "n": 1389,
+              "p50": 56.979,
+              "p95": 89.444,
+              "p99": 105.252,
+              "max": 271.047
+            },
+            "burst": {
+              "n": 50,
+              "p50": 54.622,
+              "p95": 78.431,
+              "p99": 85.202,
+              "max": 85.202
+            },
+            "deploy": {
+              "n": 16,
+              "p50": 49.933,
+              "p95": 86.728,
+              "p99": 86.728,
+              "max": 86.728
+            },
+            "fault": {
+              "n": 15,
+              "p50": 52.493,
+              "p95": 79.161,
+              "p99": 79.161,
+              "max": 79.161
+            }
+          }
+        },
+        "worst_hour_p95": 141.833,
+        "unseen_probes": 0
+      },
+      "summary": "events p50 56.8s / p95 86.9s / max 260.9s (하한 p95 67.1s), 최악 시간대 p95 141.8s, 미관측 0; edges p95 89.2s"
+    },
+    {
+      "id": "C6",
+      "name": "스키마 위반 사전 격리",
+      "status": "PASS",
+      "core": true,
+      "threshold": "x 레인 적재 0, 같은 배치 정상 이벤트 유실 0, 429 플러드 적재 0",
+      "measured": {
+        "rejected_leaked": 0,
+        "batch_mates_checked": 3125,
+        "batch_mates_missing": 0,
+        "limited_leaked": 0,
+        "x_sent": 7782
+      },
+      "summary": "불량 이벤트 7782건 중 적재 0, 배치 동료 3125건 중 유실 0, 제한된 플러드 적재 0"
+    },
+    {
+      "id": "C7",
+      "name": "Pipelines 측 드롭 지표",
+      "status": "PASS",
+      "core": true,
+      "threshold": "userErrors = 0, decodeErrors = 0",
+      "measured": {
+        "available": true,
+        "errors": [],
+        "userErrors": {},
+        "userErrorsTotal": 0,
+        "decodeErrors": 0,
+        "recordsIn": 5053361,
+        "recordsWritten": 5235794,
+        "uncompressedBytesWritten": 1178029361,
+        "pipelines": [
+          "03eab189e261408abf62cf6958dc438e",
+          "f134ff8bd5d44d38b05b31ec0ceb773a",
+          "3b6444f70da549c4885f56b6c4132e41",
+          "eb6326d9ba0e4ec5b66a4f157e5c3629",
+          "dbecbcf445984ae392412903c74f9b84",
+          "d4e960fcfae8435ba3898aac53fea972",
+          "6ee758ecc2b148359e851950cfd06e1b",
+          "bff01e083e714ed99f39e0328e67c25a",
+          "a1ac0156756b40489b6ed514ce9c858e",
+          "1827c1178dc44dcd91e986c1b8b73fae",
+          "5d6e302b0acc46418f0d0ab176d7113f",
+          "135f49920bca4e3185116aef7b96210a",
+          "bc712362fc3e4e1e97562f0fee577599",
+          "5834f5dbca474bc8a339a85321252d30",
+          "d22d2f47487747619937ae5c0b2f6710",
+          "8818822e08d4429080e6afb3b98b79ce",
+          "5ec6341b983046658b6bc0d31b9d0ced",
+          "87052e3197324e3396c8a9c074c8b9a5"
+        ]
+      },
+      "summary": "드롭 0 ({}), decodeErrors 0, recordsIn 5053361"
+    },
+    {
+      "id": "C8",
+      "name": "장애 주입 기대 응답",
+      "status": "FAIL",
+      "core": false,
+      "threshold": "종류마다 1회 이상 주입, 모든 응답이 기대값",
+      "measured": [
+        {
+          "kind": "schema_violation",
+          "injections": 7,
+          "requests": 140,
+          "statuses": {
+            "200": 140
+          },
+          "unexpected": 0,
+          "ok": true,
+          "detail": "140 requests with broken events; 0 not acknowledged"
+        },
+        {
+          "kind": "gzip_bomb",
+          "injections": 7,
+          "requests": 7,
+          "statuses": {
+            "413 body_too_large": 7
+          },
+          "unexpected": 0,
+          "ok": true,
+          "detail": "7/7 answered as expected"
+        },
+        {
+          "kind": "oversize_plain",
+          "injections": 7,
+          "requests": 7,
+          "statuses": {
+            "413 wire_too_large": 7
+          },
+          "unexpected": 0,
+          "ok": true,
+          "detail": "7/7 answered as expected"
+        },
+        {
+          "kind": "oversize_gzip",
+          "injections": 7,
+          "requests": 7,
+          "statuses": {
+            "0": 1,
+            "413 body_too_large": 6
+          },
+          "unexpected": 1,
+          "ok": false,
+          "detail": "6/7 answered as expected"
+        },
+        {
+          "kind": "too_many_events",
+          "injections": 7,
+          "requests": 7,
+          "statuses": {
+            "413 too_many_events": 7
+          },
+          "unexpected": 0,
+          "ok": true,
+          "detail": "7/7 answered as expected"
+        },
+        {
+          "kind": "malformed_json",
+          "injections": 7,
+          "requests": 7,
+          "statuses": {
+            "400 malformed_body": 7
+          },
+          "unexpected": 0,
+          "ok": true,
+          "detail": "7/7 answered as expected"
+        },
+        {
+          "kind": "bad_gzip",
+          "injections": 7,
+          "requests": 7,
+          "statuses": {
+            "400 bad_gzip": 7
+          },
+          "unexpected": 0,
+          "ok": true,
+          "detail": "7/7 answered as expected"
+        },
+        {
+          "kind": "unknown_key",
+          "injections": 6,
+          "requests": 6,
+          "statuses": {
+            "401 unknown_write_key": 6
+          },
+          "unexpected": 0,
+          "ok": true,
+          "detail": "6/6 answered as expected"
+        },
+        {
+          "kind": "byte_rate_limit",
+          "injections": 6,
+          "requests": 480,
+          "statuses": {
+            "200": 480
+          },
+          "unexpected": 0,
+          "ok": false,
+          "detail": "480/480 answered as expected; 0 limited (byte_limited)"
+        },
+        {
+          "kind": "send_failure",
+          "injections": 0,
+          "requests": 0,
+          "statuses": {},
+          "unexpected": 0,
+          "ok": false,
+          "detail": "not injected"
+        },
+        {
+          "kind": "ip_rate_limit",
+          "injections": 6,
+          "requests": 16800,
+          "statuses": {
+            "0": 44,
+            "401 unknown_write_key": 16756
+          },
+          "unexpected": 44,
+          "ok": false,
+          "detail": "16756/16800 answered as expected; 0 limited (rate_limited)"
+        }
+      ],
+      "summary": "실패 oversize_gzip, byte_rate_limit, ip_rate_limit; 미실행 send_failure"
+    },
+    {
+      "id": "C9",
+      "name": "배포 중 트래픽 유지",
+      "status": "PASS",
+      "core": false,
+      "threshold": "배포 1회 이상 성공, 배포 구간 응답 이벤트 유실 0",
+      "measured": {
+        "deploys": [
+          {
+            "t": "deploy",
+            "at": 1795961604072,
+            "index": 0,
+            "phase": "end",
+            "rc": 0,
+            "ms": 3821,
+            "tail": "\n ⛅️ wrangler 4.169.0\n────────────────────\n🌀 Creating the secret for the Worker \"hapsu-soak-dd53ef-ingest\"\n✨ Success! Uploaded secret INGEST_WRITE_KEYS\nredeploy ok after 1 attempt(s)\n"
+          },
+          {
+            "t": "deploy",
+            "at": 1795972404314,
+            "index": 1,
+            "phase": "end",
+            "rc": 0,
+            "ms": 4073,
+            "tail": "\n ⛅️ wrangler 4.169.0\n────────────────────\n🌀 Creating the secret for the Worker \"hapsu-soak-dd53ef-ingest\"\n✨ Success! Uploaded secret INGEST_WRITE_KEYS\nredeploy ok after 1 attempt(s)\n"
+          },
+          {
+            "t": "deploy",
+            "at": 1795983205206,
+            "index": 2,
+            "phase": "end",
+            "rc": 0,
+            "ms": 4961,
+            "tail": "\n ⛅️ wrangler 4.169.0\n────────────────────\n🌀 Creating the secret for the Worker \"hapsu-soak-dd53ef-ingest\"\n✨ Success! Uploaded secret INGEST_WRITE_KEYS\nredeploy ok after 1 attempt(s)\n"
+          },
+          {
+            "t": "deploy",
+            "at": 1795994004209,
+            "index": 3,
+            "phase": "end",
+            "rc": 0,
+            "ms": 3964,
+            "tail": "\n ⛅️ wrangler 4.169.0\n────────────────────\n🌀 Creating the secret for the Worker \"hapsu-soak-dd53ef-ingest\"\n✨ Success! Uploaded secret INGEST_WRITE_KEYS\nredeploy ok after 1 attempt(s)\n"
+          },
+          {
+            "t": "deploy",
+            "at": 1796004804143,
+            "index": 4,
+            "phase": "end",
+            "rc": 0,
+            "ms": 3898,
+            "tail": "\n ⛅️ wrangler 4.169.0\n────────────────────\n🌀 Creating the secret for the Worker \"hapsu-soak-dd53ef-ingest\"\n✨ Success! Uploaded secret INGEST_WRITE_KEYS\nredeploy ok after 1 attempt(s)\n"
+          },
+          {
+            "t": "deploy",
+            "at": 1796015604279,
+            "index": 5,
+            "phase": "end",
+            "rc": 0,
+            "ms": 4027,
+            "tail": "\n ⛅️ wrangler 4.169.0\n────────────────────\n🌀 Creating the secret for the Worker \"hapsu-soak-dd53ef-ingest\"\n✨ Success! Uploaded secret INGEST_WRITE_KEYS\nredeploy ok after 1 attempt(s)\n"
+          },
+          {
+            "t": "deploy",
+            "at": 1796026404530,
+            "index": 6,
+            "phase": "end",
+            "rc": 0,
+            "ms": 4283,
+            "tail": "\n ⛅️ wrangler 4.169.0\n────────────────────\n🌀 Creating the secret for the Worker \"hapsu-soak-dd53ef-ingest\"\n✨ Success! Uploaded secret INGEST_WRITE_KEYS\nredeploy ok after 1 attempt(s)\n"
+          },
+          {
+            "t": "deploy",
+            "at": 1796037204451,
+            "index": 7,
+            "phase": "end",
+            "rc": 0,
+            "ms": 4208,
+            "tail": "\n ⛅️ wrangler 4.169.0\n────────────────────\n🌀 Creating the secret for the Worker \"hapsu-soak-dd53ef-ingest\"\n✨ Success! Uploaded secret INGEST_WRITE_KEYS\nredeploy ok after 1 attempt(s)\n"
+          }
+        ],
+        "windows": [
+          {
+            "label": "deploy 0",
+            "startMs": 1795961600251,
+            "endMs": 1795961664072,
+            "ackedEvents": 3196,
+            "ackedMissing": 0
+          },
+          {
+            "label": "deploy 1",
+            "startMs": 1795972400241,
+            "endMs": 1795972464314,
+            "ackedEvents": 3220,
+            "ackedMissing": 0
+          },
+          {
+            "label": "deploy 2",
+            "startMs": 1795983200245,
+            "endMs": 1795983265206,
+            "ackedEvents": 3205,
+            "ackedMissing": 0
+          },
+          {
+            "label": "deploy 3",
+            "startMs": 1795994000245,
+            "endMs": 1795994064209,
+            "ackedEvents": 3209,
+            "ackedMissing": 0
+          },
+          {
+            "label": "deploy 4",
+            "startMs": 1796004800245,
+            "endMs": 1796004864143,
+            "ackedEvents": 3194,
+            "ackedMissing": 0
+          },
+          {
+            "label": "deploy 5",
+            "startMs": 1796015600252,
+            "endMs": 1796015664279,
+            "ackedEvents": 3198,
+            "ackedMissing": 0
+          },
+          {
+            "label": "deploy 6",
+            "startMs": 1796026400247,
+            "endMs": 1796026464530,
+            "ackedEvents": 3168,
+            "ackedMissing": 0
+          },
+          {
+            "label": "deploy 7",
+            "startMs": 1796037200243,
+            "endMs": 1796037264451,
+            "ackedEvents": 3227,
+            "ackedMissing": 0
+          }
+        ]
+      },
+      "summary": "배포 8회 (성공 8), 배포 구간 유실 0"
+    },
+    {
+      "id": "C10",
+      "name": "요청당 CPU ms 안정",
+      "status": "PASS",
+      "core": true,
+      "threshold": "시간대별 p99 최대 <= 중앙값 x2, p50 최대 <= 중앙값 x1.5",
+      "measured": {
+        "source": "graphql workersInvocationsAdaptive",
+        "hours": [
+          {
+            "start": "2026-11-29T12:05:50.241Z",
+            "requests": 8403,
+            "errors": 0,
+            "cpuP50Ms": 3.33,
+            "cpuP99Ms": 17.466
+          },
+          {
+            "start": "2026-11-29T13:05:50.241Z",
+            "requests": 8431,
+            "errors": 0,
+            "cpuP50Ms": 3.078,
+            "cpuP99Ms": 14.77
+          },
+          {
+            "start": "2026-11-29T14:05:50.241Z",
+            "requests": 8649,
+            "errors": 0,
+            "cpuP50Ms": 3.545,
+            "cpuP99Ms": 24.086
+          },
+          {
+            "start": "2026-11-29T15:05:50.241Z",
+            "requests": 11179,
+            "errors": 0,
+            "cpuP50Ms": 2.663,
+            "cpuP99Ms": 17.937
+          },
+          {
+            "start": "2026-11-29T16:05:50.241Z",
+            "requests": 8238,
+            "errors": 0,
+            "cpuP50Ms": 3.763,
+            "cpuP99Ms": 21.276
+          },
+          {
+            "start": "2026-11-29T17:05:50.241Z",
+            "requests": 8270,
+            "errors": 0,
+            "cpuP50Ms": 3.198,
+            "cpuP99Ms": 20.804
+          },
+          {
+            "start": "2026-11-29T18:05:50.241Z",
+            "requests": 8539,
+            "errors": 0,
+            "cpuP50Ms": 3.454,
+            "cpuP99Ms": 24.262
+          },
+          {
+            "start": "2026-11-29T19:05:50.241Z",
+            "requests": 11056,
+            "errors": 0,
+            "cpuP50Ms": 2.909,
+            "cpuP99Ms": 20.682
+          },
+          {
+            "start": "2026-11-29T20:05:50.241Z",
+            "requests": 8331,
+            "errors": 0,
+            "cpuP50Ms": 4.093,
+            "cpuP99Ms": 22.969
+          },
+          {
+            "start": "2026-11-29T21:05:50.241Z",
+            "requests": 8258,
+            "errors": 0,
+            "cpuP50Ms": 3.851,
+            "cpuP99Ms": 21.719
+          },
+          {
+            "start": "2026-11-29T22:05:50.241Z",
+            "requests": 11053,
+            "errors": 0,
+            "cpuP50Ms": 3.074,
+            "cpuP99Ms": 23.923
+          },
+          {
+            "start": "2026-11-29T23:05:50.241Z",
+            "requests": 8575,
+            "errors": 0,
+            "cpuP50Ms": 4.317,
+            "cpuP99Ms": 23.786
+          },
+          {
+            "start": "2026-11-30T00:05:50.241Z",
+            "requests": 8476,
+            "errors": 0,
+            "cpuP50Ms": 4.461,
+            "cpuP99Ms": 23.841
+          },
+          {
+            "start": "2026-11-30T01:05:50.241Z",
+            "requests": 8276,
+            "errors": 0,
+            "cpuP50Ms": 4.276,
+            "cpuP99Ms": 29.84
+          },
+          {
+            "start": "2026-11-30T02:05:50.241Z",
+            "requests": 11013,
+            "errors": 0,
+            "cpuP50Ms": 2.786,
+            "cpuP99Ms": 20.374
+          },
+          {
+            "start": "2026-11-30T03:05:50.241Z",
+            "requests": 8393,
+            "errors": 0,
+            "cpuP50Ms": 3.53,
+            "cpuP99Ms": 21.858
+          },
+          {
+            "start": "2026-11-30T04:05:50.241Z",
+            "requests": 8365,
+            "errors": 0,
+            "cpuP50Ms": 3.559,
+            "cpuP99Ms": 18.804
+          },
+          {
+            "start": "2026-11-30T05:05:50.241Z",
+            "requests": 8458,
+            "errors": 0,
+            "cpuP50Ms": 4.305,
+            "cpuP99Ms": 29.898
+          },
+          {
+            "start": "2026-11-30T06:05:50.241Z",
+            "requests": 11278,
+            "errors": 0,
+            "cpuP50Ms": 2.946,
+            "cpuP99Ms": 21.266
+          },
+          {
+            "start": "2026-11-30T07:05:50.241Z",
+            "requests": 8263,
+            "errors": 0,
+            "cpuP50Ms": 3.472,
+            "cpuP99Ms": 20.622
+          },
+          {
+            "start": "2026-11-30T08:05:50.241Z",
+            "requests": 8372,
+            "errors": 0,
+            "cpuP50Ms": 3.427,
+            "cpuP99Ms": 22.775
+          },
+          {
+            "start": "2026-11-30T09:05:50.241Z",
+            "requests": 11119,
+            "errors": 0,
+            "cpuP50Ms": 2.518,
+            "cpuP99Ms": 20.189
+          },
+          {
+            "start": "2026-11-30T10:05:50.241Z",
+            "requests": 8402,
+            "errors": 0,
+            "cpuP50Ms": 3.006,
+            "cpuP99Ms": 16.962
+          },
+          {
+            "start": "2026-11-30T11:05:50.241Z",
+            "requests": 8206,
+            "errors": 0,
+            "cpuP50Ms": 3.404,
+            "cpuP99Ms": 20.034
+          },
+          {
+            "start": "2026-11-30T12:05:50.241Z",
+            "requests": 4314,
+            "errors": 0,
+            "cpuP50Ms": 3.269,
+            "cpuP99Ms": 20.956
+          }
+        ],
+        "median_p50_ms": 3.427,
+        "max_p50_ms": 4.461,
+        "median_p99_ms": 21.266,
+        "max_p99_ms": 29.898
+      },
+      "summary": "p50 중앙값 3.43ms (최대 4.46), p99 중앙값 21.27ms (최대 29.90)"
+    },
+    {
+      "id": "C11",
+      "name": "Worker 로그 카운터 대조",
+      "status": "NOT_MEASURED",
+      "core": false,
+      "threshold": "격리 카운터 = 원장 불량 이벤트 수",
+      "measured": null,
+      "summary": "tail 캡처 없음 (P2_TAIL_CMD)"
+    },
+    {
+      "id": "C12",
+      "name": "중복률",
+      "status": "PASS",
+      "core": false,
+      "threshold": "<= 1% (브리프 v1+ 스케일 모듈 임계값; 초과는 WARN)",
+      "measured": {
+        "duplicateRows": 927,
+        "duplicateIds": 927,
+        "retryDuplicateIds": 927,
+        "platformDuplicateIds": 0,
+        "rate": 0.00018096611307043858,
+        "consistent": true
+      },
+      "summary": "중복 행 927 (0.018%), 하네스 재전송 927, 플랫폼 0"
+    },
+    {
+      "id": "C13",
+      "name": "정상 트래픽 응답",
+      "status": "PASS",
+      "core": false,
+      "threshold": "정상 요청의 429 외 4xx = 0, 포기 요청 0",
+      "measured": {
+        "requests": 204586,
+        "acked": 204586,
+        "abandoned": 0,
+        "rejected": 0,
+        "attemptsByStatus": {
+          "0": 4709,
+          "200": 204586
+        }
+      },
+      "summary": "요청 204586, 응답 204586, 포기 0, 거부 0, 4xx 0"
+    }
+  ],
+  "load": {
+    "trafficSeconds": 88199.892,
+    "downtimeSeconds": 0,
+    "events": 5122506,
+    "requests": 200177,
+    "steadyRate": 50.00131503716409,
+    "bursts": [
+      {
+        "startS": 900,
+        "rate": 1000.4666666666667
+      },
+      {
+        "startS": 4500,
+        "rate": 999.8333333333334
+      },
+      {
+        "startS": 8100,
+        "rate": 1001.5333333333333
+      },
+      {
+        "startS": 11700,
+        "rate": 998.9333333333333
+      },
+      {
+        "startS": 15300,
+        "rate": 1000.6666666666666
+      },
+      {
+        "startS": 18900,
+        "rate": 1000.3333333333334
+      },
+      {
+        "startS": 22500,
+        "rate": 1002.4333333333333
+      },
+      {
+        "startS": 26100,
+        "rate": 990.9333333333333
+      },
+      {
+        "startS": 29700,
+        "rate": 1001.7
+      },
+      {
+        "startS": 33300,
+        "rate": 999.0333333333333
+      },
+      {
+        "startS": 36900,
+        "rate": 998.4
+      },
+      {
+        "startS": 40500,
+        "rate": 1000.2
+      },
+      {
+        "startS": 44100,
+        "rate": 1000.5666666666667
+      },
+      {
+        "startS": 47700,
+        "rate": 999.5666666666667
+      },
+      {
+        "startS": 51300,
+        "rate": 999.6333333333333
+      },
+      {
+        "startS": 54900,
+        "rate": 998.2333333333333
+      },
+      {
+        "startS": 58500,
+        "rate": 999.6
+      },
+      {
+        "startS": 62100,
+        "rate": 1001.6
+      },
+      {
+        "startS": 65700,
+        "rate": 1001.8333333333334
+      },
+      {
+        "startS": 69300,
+        "rate": 1001.7666666666667
+      },
+      {
+        "startS": 72900,
+        "rate": 1000.4
+      },
+      {
+        "startS": 76500,
+        "rate": 999.5
+      },
+      {
+        "startS": 80100,
+        "rate": 999.1333333333333
+      },
+      {
+        "startS": 83700,
+        "rate": 1000.4
+      },
+      {
+        "startS": 87300,
+        "rate": 999.6666666666666
+      }
+    ],
+    "gzipShare": 0.2511577254130095,
+    "meanBatch": 25.589882953586077,
+    "profiles": {
+      "segment-rn": 66559,
+      "posthog-rn": 66793,
+      "segment-py": 33548,
+      "posthog-py": 33277
+    }
+  },
+  "freshness": {
+    "events": {
+      "table": "events",
+      "probes": 4409,
+      "seen": 4409,
+      "upper": {
+        "n": 4409,
+        "p50": 56.825,
+        "p95": 86.949,
+        "p99": 99.859,
+        "max": 260.937
+      },
+      "lower": {
+        "n": 4409,
+        "p50": 37.709,
+        "p95": 67.074,
+        "p99": 74.677,
+        "max": 82.623
+      },
+      "byHour": [
+        {
+          "hour": "2026-11-29T12",
+          "q": {
+            "n": 163,
+            "p50": 56.524,
+            "p95": 98.148,
+            "p99": 138.976,
+            "max": 158.172
+          }
+        },
+        {
+          "hour": "2026-11-29T13",
+          "q": {
+            "n": 180,
+            "p50": 57.632,
+            "p95": 87.296,
+            "p99": 92.702,
+            "max": 100.572
+          }
+        },
+        {
+          "hour": "2026-11-29T14",
+          "q": {
+            "n": 180,
+            "p50": 57.982,
+            "p95": 86.721,
+            "p99": 92.379,
+            "max": 94.327
+          }
+        },
+        {
+          "hour": "2026-11-29T15",
+          "q": {
+            "n": 180,
+            "p50": 54.748,
+            "p95": 84.782,
+            "p99": 94.344,
+            "max": 94.546
+          }
+        },
+        {
+          "hour": "2026-11-29T16",
+          "q": {
+            "n": 180,
+            "p50": 54.304,
+            "p95": 82.696,
+            "p99": 89.922,
+            "max": 96.649
+          }
+        },
+        {
+          "hour": "2026-11-29T17",
+          "q": {
+            "n": 180,
+            "p50": 54.358,
+            "p95": 82.389,
+            "p99": 88.438,
+            "max": 91.216
+          }
+        },
+        {
+          "hour": "2026-11-29T18",
+          "q": {
+            "n": 180,
+            "p50": 54.826,
+            "p95": 84.975,
+            "p99": 93.384,
+            "max": 94.295
+          }
+        },
+        {
+          "hour": "2026-11-29T19",
+          "q": {
+            "n": 180,
+            "p50": 54.622,
+            "p95": 81.6,
+            "p99": 88.776,
+            "max": 89.453
+          }
+        },
+        {
+          "hour": "2026-11-29T20",
+          "q": {
+            "n": 180,
+            "p50": 56.835,
+            "p95": 84.671,
+            "p99": 90.101,
+            "max": 93.883
+          }
+        },
+        {
+          "hour": "2026-11-29T21",
+          "q": {
+            "n": 179,
+            "p50": 55.804,
+            "p95": 84.816,
+            "p99": 92.145,
+            "max": 93.315
+          }
+        },
+        {
+          "hour": "2026-11-29T22",
+          "q": {
+            "n": 180,
+            "p50": 51.732,
+            "p95": 79.837,
+            "p99": 87.29,
+            "max": 90.332
+          }
+        },
+        {
+          "hour": "2026-11-29T23",
+          "q": {
+            "n": 180,
+            "p50": 55.509,
+            "p95": 84.592,
+            "p99": 93.97,
+            "max": 94.257
+          }
+        },
+        {
+          "hour": "2026-11-30T00",
+          "q": {
+            "n": 180,
+            "p50": 55.003,
+            "p95": 85.09,
+            "p99": 95.013,
+            "max": 95.863
+          }
+        },
+        {
+          "hour": "2026-11-30T01",
+          "q": {
+            "n": 180,
+            "p50": 55.354,
+            "p95": 84.671,
+            "p99": 94.035,
+            "max": 97.778
+          }
+        },
+        {
+          "hour": "2026-11-30T02",
+          "q": {
+            "n": 180,
+            "p50": 55.985,
+            "p95": 84.5,
+            "p99": 89.437,
+            "max": 91.026
+          }
+        },
+        {
+          "hour": "2026-11-30T03",
+          "q": {
+            "n": 179,
+            "p50": 65.469,
+            "p95": 141.833,
+            "p99": 231.037,
+            "max": 251.04
+          }
+        },
+        {
+          "hour": "2026-11-30T04",
+          "q": {
+            "n": 181,
+            "p50": 58.688,
+            "p95": 102.032,
+            "p99": 220.923,
+            "max": 260.937
+          }
+        },
+        {
+          "hour": "2026-11-30T05",
+          "q": {
+            "n": 180,
+            "p50": 57.747,
+            "p95": 86.724,
+            "p99": 95.565,
+            "max": 96.61
+          }
+        },
+        {
+          "hour": "2026-11-30T06",
+          "q": {
+            "n": 180,
+            "p50": 58.66,
+            "p95": 88.067,
+            "p99": 98.519,
+            "max": 99.859
+          }
+        },
+        {
+          "hour": "2026-11-30T07",
+          "q": {
+            "n": 180,
+            "p50": 57.182,
+            "p95": 84.817,
+            "p99": 95.983,
+            "max": 96.871
+          }
+        },
+        {
+          "hour": "2026-11-30T08",
+          "q": {
+            "n": 180,
+            "p50": 59.496,
+            "p95": 89.773,
+            "p99": 98.021,
+            "max": 103.104
+          }
+        },
+        {
+          "hour": "2026-11-30T09",
+          "q": {
+            "n": 180,
+            "p50": 59.146,
+            "p95": 85.653,
+            "p99": 95.244,
+            "max": 97.08
+          }
+        },
+        {
+          "hour": "2026-11-30T10",
+          "q": {
+            "n": 180,
+            "p50": 55.487,
+            "p95": 85.841,
+            "p99": 93.255,
+            "max": 97.818
+          }
+        },
+        {
+          "hour": "2026-11-30T11",
+          "q": {
+            "n": 180,
+            "p50": 56.901,
+            "p95": 87.653,
+            "p99": 95.891,
+            "max": 97.995
+          }
+        },
+        {
+          "hour": "2026-11-30T12",
+          "q": {
+            "n": 107,
+            "p50": 59.021,
+            "p95": 88.639,
+            "p99": 96.036,
+            "max": 97.752
+          }
+        }
+      ],
+      "byPhase": {
+        "steady": {
+          "n": 4205,
+          "p50": 56.818,
+          "p95": 86.901,
+          "p99": 100.419,
+          "max": 260.937
+        },
+        "burst": {
+          "n": 117,
+          "p50": 54.801,
+          "p95": 87.032,
+          "p99": 95.244,
+          "max": 97.08
+        },
+        "deploy": {
+          "n": 49,
+          "p50": 60.117,
+          "p95": 89.437,
+          "p99": 91.604,
+          "max": 91.604
+        },
+        "fault": {
+          "n": 38,
+          "p50": 57.038,
+          "p95": 86.916,
+          "p99": 89.866,
+          "max": 89.866
+        }
+      }
+    },
+    "identity_edges": {
+      "table": "identity_edges",
+      "probes": 1470,
+      "seen": 1470,
+      "upper": {
+        "n": 1470,
+        "p50": 56.941,
+        "p95": 89.215,
+        "p99": 103.445,
+        "max": 271.047
+      },
+      "lower": {
+        "n": 1470,
+        "p50": 38.165,
+        "p95": 69.73,
+        "p99": 76.976,
+        "max": 144.892
+      },
+      "byHour": [
+        {
+          "hour": "2026-11-29T12",
+          "q": {
+            "n": 55,
+            "p50": 54.649,
+            "p95": 115.549,
+            "p99": 138.164,
+            "max": 138.164
+          }
+        },
+        {
+          "hour": "2026-11-29T13",
+          "q": {
+            "n": 60,
+            "p50": 62.795,
+            "p95": 86.764,
+            "p99": 97.649,
+            "max": 97.649
+          }
+        },
+        {
+          "hour": "2026-11-29T14",
+          "q": {
+            "n": 60,
+            "p50": 52.078,
+            "p95": 88.917,
+            "p99": 163.277,
+            "max": 163.277
+          }
+        },
+        {
+          "hour": "2026-11-29T15",
+          "q": {
+            "n": 60,
+            "p50": 66.91,
+            "p95": 92.237,
+            "p99": 103.445,
+            "max": 103.445
+          }
+        },
+        {
+          "hour": "2026-11-29T16",
+          "q": {
+            "n": 60,
+            "p50": 51.021,
+            "p95": 71.139,
+            "p99": 93.212,
+            "max": 93.212
+          }
+        },
+        {
+          "hour": "2026-11-29T17",
+          "q": {
+            "n": 60,
+            "p50": 54.68,
+            "p95": 88.598,
+            "p99": 89.266,
+            "max": 89.266
+          }
+        },
+        {
+          "hour": "2026-11-29T18",
+          "q": {
+            "n": 60,
+            "p50": 59.306,
+            "p95": 83.641,
+            "p99": 99.965,
+            "max": 99.965
+          }
+        },
+        {
+          "hour": "2026-11-29T19",
+          "q": {
+            "n": 60,
+            "p50": 48.179,
+            "p95": 84.888,
+            "p99": 89.142,
+            "max": 89.142
+          }
+        },
+        {
+          "hour": "2026-11-29T20",
+          "q": {
+            "n": 60,
+            "p50": 52.271,
+            "p95": 79.674,
+            "p99": 93.809,
+            "max": 93.809
+          }
+        },
+        {
+          "hour": "2026-11-29T21",
+          "q": {
+            "n": 59,
+            "p50": 57.025,
+            "p95": 86.179,
+            "p99": 93.861,
+            "max": 93.861
+          }
+        },
+        {
+          "hour": "2026-11-29T22",
+          "q": {
+            "n": 60,
+            "p50": 45.971,
+            "p95": 86.155,
+            "p99": 101.011,
+            "max": 101.011
+          }
+        },
+        {
+          "hour": "2026-11-29T23",
+          "q": {
+            "n": 60,
+            "p50": 62.073,
+            "p95": 82.214,
+            "p99": 89.066,
+            "max": 89.066
+          }
+        },
+        {
+          "hour": "2026-11-30T00",
+          "q": {
+            "n": 60,
+            "p50": 48.363,
+            "p95": 87.216,
+            "p99": 88.509,
+            "max": 88.509
+          }
+        },
+        {
+          "hour": "2026-11-30T01",
+          "q": {
+            "n": 60,
+            "p50": 61.559,
+            "p95": 85.202,
+            "p99": 91.539,
+            "max": 91.539
+          }
+        },
+        {
+          "hour": "2026-11-30T02",
+          "q": {
+            "n": 60,
+            "p50": 51.007,
+            "p95": 89.339,
+            "p99": 93.043,
+            "max": 93.043
+          }
+        },
+        {
+          "hour": "2026-11-30T03",
+          "q": {
+            "n": 60,
+            "p50": 62.761,
+            "p95": 165.262,
+            "p99": 271.047,
+            "max": 271.047
+          }
+        },
+        {
+          "hour": "2026-11-30T04",
+          "q": {
+            "n": 60,
+            "p50": 54.03,
+            "p95": 91.809,
+            "p99": 260.937,
+            "max": 260.937
+          }
+        },
+        {
+          "hour": "2026-11-30T05",
+          "q": {
+            "n": 60,
+            "p50": 58.505,
+            "p95": 84.159,
+            "p99": 89.215,
+            "max": 89.215
+          }
+        },
+        {
+          "hour": "2026-11-30T06",
+          "q": {
+            "n": 60,
+            "p50": 62.197,
+            "p95": 87.517,
+            "p99": 95.712,
+            "max": 95.712
+          }
+        },
+        {
+          "hour": "2026-11-30T07",
+          "q": {
+            "n": 60,
+            "p50": 53.704,
+            "p95": 90.083,
+            "p99": 96.813,
+            "max": 96.813
+          }
+        },
+        {
+          "hour": "2026-11-30T08",
+          "q": {
+            "n": 60,
+            "p50": 69.265,
+            "p95": 90.865,
+            "p99": 95.493,
+            "max": 95.493
+          }
+        },
+        {
+          "hour": "2026-11-30T09",
+          "q": {
+            "n": 60,
+            "p50": 51.42,
+            "p95": 94.32,
+            "p99": 99.155,
+            "max": 99.155
+          }
+        },
+        {
+          "hour": "2026-11-30T10",
+          "q": {
+            "n": 60,
+            "p50": 59.795,
+            "p95": 85.676,
+            "p99": 90.988,
+            "max": 90.988
+          }
+        },
+        {
+          "hour": "2026-11-30T11",
+          "q": {
+            "n": 60,
+            "p50": 53.071,
+            "p95": 89.135,
+            "p99": 96.478,
+            "max": 96.478
+          }
+        },
+        {
+          "hour": "2026-11-30T12",
+          "q": {
+            "n": 36,
+            "p50": 51.5,
+            "p95": 89.444,
+            "p99": 94.783,
+            "max": 94.783
+          }
+        }
+      ],
+      "byPhase": {
+        "steady": {
+          "n": 1389,
+          "p50": 56.979,
+          "p95": 89.444,
+          "p99": 105.252,
+          "max": 271.047
+        },
+        "burst": {
+          "n": 50,
+          "p50": 54.622,
+          "p95": 78.431,
+          "p99": 85.202,
+          "max": 85.202
+        },
+        "deploy": {
+          "n": 16,
+          "p50": 49.933,
+          "p95": 86.728,
+          "p99": 86.728,
+          "max": 86.728
+        },
+        "fault": {
+          "n": 15,
+          "p50": 52.493,
+          "p95": 79.161,
+          "p99": 79.161,
+          "max": 79.161
+        }
+      }
+    }
+  },
+  "reconciliation": {
+    "lanes": {
+      "e": {
+        "lane": "e",
+        "sent": 5122506,
+        "acked": 5122506,
+        "ackedPresent": 5122506,
+        "ackedMissing": 0,
+        "ackedLate": 0,
+        "notAckedPresent": 0,
+        "notAckedAbsent": 0,
+        "unexpectedIds": 0
+      },
+      "p": {
+        "lane": "p",
+        "sent": 4409,
+        "acked": 4409,
+        "ackedPresent": 4409,
+        "ackedMissing": 0,
+        "ackedLate": 0,
+        "notAckedPresent": 0,
+        "notAckedAbsent": 0,
+        "unexpectedIds": 0
+      },
+      "x": {
+        "lane": "x",
+        "sent": 7782,
+        "acked": 288,
+        "ackedPresent": 0,
+        "ackedMissing": 288,
+        "ackedLate": 0,
+        "notAckedPresent": 0,
+        "notAckedAbsent": 7494,
+        "unexpectedIds": 0
+      },
+      "f": {
+        "lane": "f",
+        "sent": 14400,
+        "acked": 14400,
+        "ackedPresent": 14400,
+        "ackedMissing": 0,
+        "ackedLate": 0,
+        "notAckedPresent": 0,
+        "notAckedAbsent": 0,
+        "unexpectedIds": 0
+      }
+    },
+    "duplicates": {
+      "duplicateRows": 927,
+      "duplicateIds": 927,
+      "retryDuplicateIds": 927,
+      "platformDuplicateIds": 0,
+      "rate": 0.00018096611307043858,
+      "consistent": true
+    },
+    "edges": {
+      "expected": 102443,
+      "present": 102443,
+      "missing": 0,
+      "late": 0,
+      "notAckedPresent": 0,
+      "unexpected": 0,
+      "duplicateRows": 19
+    },
+    "rejectedLeaked": 0,
+    "batchMatesMissing": 0,
+    "batchMatesChecked": 3125,
+    "limitedLeaked": 0,
+    "windows": [
+      {
+        "label": "deploy 0",
+        "startMs": 1795961600251,
+        "endMs": 1795961664072,
+        "ackedEvents": 3196,
+        "ackedMissing": 0
+      },
+      {
+        "label": "deploy 1",
+        "startMs": 1795972400241,
+        "endMs": 1795972464314,
+        "ackedEvents": 3220,
+        "ackedMissing": 0
+      },
+      {
+        "label": "deploy 2",
+        "startMs": 1795983200245,
+        "endMs": 1795983265206,
+        "ackedEvents": 3205,
+        "ackedMissing": 0
+      },
+      {
+        "label": "deploy 3",
+        "startMs": 1795994000245,
+        "endMs": 1795994064209,
+        "ackedEvents": 3209,
+        "ackedMissing": 0
+      },
+      {
+        "label": "deploy 4",
+        "startMs": 1796004800245,
+        "endMs": 1796004864143,
+        "ackedEvents": 3194,
+        "ackedMissing": 0
+      },
+      {
+        "label": "deploy 5",
+        "startMs": 1796015600252,
+        "endMs": 1796015664279,
+        "ackedEvents": 3198,
+        "ackedMissing": 0
+      },
+      {
+        "label": "deploy 6",
+        "startMs": 1796026400247,
+        "endMs": 1796026464530,
+        "ackedEvents": 3168,
+        "ackedMissing": 0
+      },
+      {
+        "label": "deploy 7",
+        "startMs": 1796037200243,
+        "endMs": 1796037264451,
+        "ackedEvents": 3227,
+        "ackedMissing": 0
+      }
+    ],
+    "missingSamples": [],
+    "queries": [
+      {
+        "purpose": "events blocks 0-19",
+        "bytesScanned": 1261782,
+        "filesScanned": 8,
+        "elapsedMs": 14816,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 0-19",
+        "bytesScanned": 562375,
+        "filesScanned": 6,
+        "elapsedMs": 2989,
+        "rows": 3943
+      },
+      {
+        "purpose": "events blocks 20-39",
+        "bytesScanned": 1960452,
+        "filesScanned": 8,
+        "elapsedMs": 5604,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 20-39",
+        "bytesScanned": 562375,
+        "filesScanned": 6,
+        "elapsedMs": 2866,
+        "rows": 4011
+      },
+      {
+        "purpose": "events blocks 40-59",
+        "bytesScanned": 2392177,
+        "filesScanned": 8,
+        "elapsedMs": 5133,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 40-59",
+        "bytesScanned": 562375,
+        "filesScanned": 6,
+        "elapsedMs": 1139,
+        "rows": 4028
+      },
+      {
+        "purpose": "events blocks 60-79",
+        "bytesScanned": 2856732,
+        "filesScanned": 8,
+        "elapsedMs": 6375,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 60-79",
+        "bytesScanned": 562375,
+        "filesScanned": 6,
+        "elapsedMs": 1343,
+        "rows": 3946
+      },
+      {
+        "purpose": "events blocks 80-99",
+        "bytesScanned": 3280194,
+        "filesScanned": 8,
+        "elapsedMs": 3227,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 80-99",
+        "bytesScanned": 562375,
+        "filesScanned": 6,
+        "elapsedMs": 1069,
+        "rows": 4004
+      },
+      {
+        "purpose": "events blocks 100-119",
+        "bytesScanned": 3086297,
+        "filesScanned": 8,
+        "elapsedMs": 7274,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 100-119",
+        "bytesScanned": 562375,
+        "filesScanned": 6,
+        "elapsedMs": 1010,
+        "rows": 4041
+      },
+      {
+        "purpose": "events blocks 120-139",
+        "bytesScanned": 3344184,
+        "filesScanned": 8,
+        "elapsedMs": 3083,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 120-139",
+        "bytesScanned": 562375,
+        "filesScanned": 6,
+        "elapsedMs": 1765,
+        "rows": 3900
+      },
+      {
+        "purpose": "events blocks 140-159",
+        "bytesScanned": 3740671,
+        "filesScanned": 8,
+        "elapsedMs": 5240,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 140-159",
+        "bytesScanned": 562375,
+        "filesScanned": 6,
+        "elapsedMs": 1144,
+        "rows": 3918
+      },
+      {
+        "purpose": "events blocks 160-179",
+        "bytesScanned": 3968173,
+        "filesScanned": 8,
+        "elapsedMs": 4292,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 160-179",
+        "bytesScanned": 562375,
+        "filesScanned": 6,
+        "elapsedMs": 1364,
+        "rows": 4106
+      },
+      {
+        "purpose": "events blocks 180-199",
+        "bytesScanned": 4229042,
+        "filesScanned": 8,
+        "elapsedMs": 3664,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 180-199",
+        "bytesScanned": 562375,
+        "filesScanned": 6,
+        "elapsedMs": 852,
+        "rows": 4045
+      },
+      {
+        "purpose": "events blocks 200-219",
+        "bytesScanned": 4244761,
+        "filesScanned": 9,
+        "elapsedMs": 5455,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 200-219",
+        "bytesScanned": 562375,
+        "filesScanned": 6,
+        "elapsedMs": 1426,
+        "rows": 4002
+      },
+      {
+        "purpose": "events blocks 220-239",
+        "bytesScanned": 2492965,
+        "filesScanned": 11,
+        "elapsedMs": 3061,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 220-239",
+        "bytesScanned": 576180,
+        "filesScanned": 12,
+        "elapsedMs": 1126,
+        "rows": 4057
+      },
+      {
+        "purpose": "events blocks 240-259",
+        "bytesScanned": 1420206,
+        "filesScanned": 11,
+        "elapsedMs": 5667,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 240-259",
+        "bytesScanned": 1103812,
+        "filesScanned": 13,
+        "elapsedMs": 2761,
+        "rows": 4002
+      },
+      {
+        "purpose": "events blocks 260-279",
+        "bytesScanned": 1310919,
+        "filesScanned": 6,
+        "elapsedMs": 4178,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 260-279",
+        "bytesScanned": 544002,
+        "filesScanned": 10,
+        "elapsedMs": 1247,
+        "rows": 4014
+      },
+      {
+        "purpose": "events blocks 280-299",
+        "bytesScanned": 1773925,
+        "filesScanned": 6,
+        "elapsedMs": 4319,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 280-299",
+        "bytesScanned": 544002,
+        "filesScanned": 10,
+        "elapsedMs": 2065,
+        "rows": 3945
+      },
+      {
+        "purpose": "events blocks 300-319",
+        "bytesScanned": 2245885,
+        "filesScanned": 6,
+        "elapsedMs": 10280,
+        "rows": 20
+      },
+      {
+        "purpose": "events dups 300-319",
+        "bytesScanned": 2245885,
+        "filesScanned": 6,
+        "elapsedMs": 2892,
+        "rows": 83
+      },
+      {
+        "purpose": "edges 300-319",
+        "bytesScanned": 544002,
+        "filesScanned": 10,
+        "elapsedMs": 1237,
+        "rows": 4036
+      },
+      {
+        "purpose": "events blocks 320-339",
+        "bytesScanned": 2477045,
+        "filesScanned": 6,
+        "elapsedMs": 3380,
+        "rows": 20
+      },
+      {
+        "purpose": "events dups 320-339",
+        "bytesScanned": 2477045,
+        "filesScanned": 6,
+        "elapsedMs": 1970,
+        "rows": 844
+      },
+      {
+        "purpose": "edges 320-339",
+        "bytesScanned": 544002,
+        "filesScanned": 10,
+        "elapsedMs": 3020,
+        "rows": 3950
+      },
+      {
+        "purpose": "events blocks 340-359",
+        "bytesScanned": 2477045,
+        "filesScanned": 6,
+        "elapsedMs": 7005,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 340-359",
+        "bytesScanned": 544002,
+        "filesScanned": 10,
+        "elapsedMs": 1191,
+        "rows": 4041
+      },
+      {
+        "purpose": "events blocks 360-379",
+        "bytesScanned": 3351506,
+        "filesScanned": 6,
+        "elapsedMs": 5169,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 360-379",
+        "bytesScanned": 544002,
+        "filesScanned": 10,
+        "elapsedMs": 2477,
+        "rows": 3876
+      },
+      {
+        "purpose": "events blocks 380-399",
+        "bytesScanned": 3583108,
+        "filesScanned": 6,
+        "elapsedMs": 3013,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 380-399",
+        "bytesScanned": 544002,
+        "filesScanned": 10,
+        "elapsedMs": 1841,
+        "rows": 4077
+      },
+      {
+        "purpose": "events blocks 400-419",
+        "bytesScanned": 3607138,
+        "filesScanned": 6,
+        "elapsedMs": 5716,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 400-419",
+        "bytesScanned": 544002,
+        "filesScanned": 10,
+        "elapsedMs": 2451,
+        "rows": 3948
+      },
+      {
+        "purpose": "events blocks 420-439",
+        "bytesScanned": 4244162,
+        "filesScanned": 6,
+        "elapsedMs": 4861,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 420-439",
+        "bytesScanned": 544002,
+        "filesScanned": 10,
+        "elapsedMs": 1946,
+        "rows": 3989
+      },
+      {
+        "purpose": "events blocks 440-459",
+        "bytesScanned": 3824828,
+        "filesScanned": 6,
+        "elapsedMs": 5441,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 440-459",
+        "bytesScanned": 544002,
+        "filesScanned": 10,
+        "elapsedMs": 3011,
+        "rows": 4054
+      },
+      {
+        "purpose": "events blocks 460-479",
+        "bytesScanned": 4651693,
+        "filesScanned": 6,
+        "elapsedMs": 5492,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 460-479",
+        "bytesScanned": 544002,
+        "filesScanned": 10,
+        "elapsedMs": 1077,
+        "rows": 3979
+      },
+      {
+        "purpose": "events blocks 480-499",
+        "bytesScanned": 4498452,
+        "filesScanned": 6,
+        "elapsedMs": 3952,
+        "rows": 20
+      },
+      {
+        "purpose": "edges 480-499",
+        "bytesScanned": 544002,
+        "filesScanned": 10,
+        "elapsedMs": 2572,
+        "rows": 3974
+      },
+      {
+        "purpose": "events blocks 500-512",
+        "bytesScanned": 3338862,
+        "filesScanned": 6,
+        "elapsedMs": 7176,
+        "rows": 13
+      },
+      {
+        "purpose": "edges 500-512",
+        "bytesScanned": 576194,
+        "filesScanned": 12,
+        "elapsedMs": 9892,
+        "rows": 2557
+      },
+      {
+        "purpose": "events beyond ledger",
+        "bytesScanned": 9733885,
+        "filesScanned": 12,
+        "elapsedMs": 2044,
+        "rows": 0
+      },
+      {
+        "purpose": "events lane p",
+        "bytesScanned": 9733885,
+        "filesScanned": 12,
+        "elapsedMs": 1565,
+        "rows": 4409
+      },
+      {
+        "purpose": "events lane x",
+        "bytesScanned": 1061498,
+        "filesScanned": 10,
+        "elapsedMs": 2831,
+        "rows": 0
+      },
+      {
+        "purpose": "events lane f",
+        "bytesScanned": 9733885,
+        "filesScanned": 12,
+        "elapsedMs": 2216,
+        "rows": 10000
+      },
+      {
+        "purpose": "events lane f",
+        "bytesScanned": 9733885,
+        "filesScanned": 12,
+        "elapsedMs": 2223,
+        "rows": 4400
+      }
+    ],
+    "blocks": {
+      "total": 513,
+      "complete": 513,
+      "drilled": 0
+    },
+    "query_cost": {
+      "queries": 59,
+      "bytes_scanned": 139352507
+    }
+  },
+  "reconciliation_error": null,
+  "tail": {
+    "available": false,
+    "items": 0,
+    "byStatus": {},
+    "requestLines": 0,
+    "sendLines": 0,
+    "outcomes": {},
+    "rejectedOn200": {},
+    "rejectedOn200Total": 0,
+    "quarantinedTotal": 0,
+    "sentRows": {
+      "events": 0,
+      "identityEdges": 0
+    },
+    "sendOutcomes": {},
+    "cpuMs": null,
+    "cpuMsByHour": []
+  },
+  "workers": {
+    "available": true,
+    "errors": [],
+    "hours": [
+      {
+        "start": "2026-11-29T12:05:50.241Z",
+        "requests": 8403,
+        "errors": 0,
+        "cpuP50Ms": 3.33,
+        "cpuP99Ms": 17.466
+      },
+      {
+        "start": "2026-11-29T13:05:50.241Z",
+        "requests": 8431,
+        "errors": 0,
+        "cpuP50Ms": 3.078,
+        "cpuP99Ms": 14.77
+      },
+      {
+        "start": "2026-11-29T14:05:50.241Z",
+        "requests": 8649,
+        "errors": 0,
+        "cpuP50Ms": 3.545,
+        "cpuP99Ms": 24.086
+      },
+      {
+        "start": "2026-11-29T15:05:50.241Z",
+        "requests": 11179,
+        "errors": 0,
+        "cpuP50Ms": 2.663,
+        "cpuP99Ms": 17.937
+      },
+      {
+        "start": "2026-11-29T16:05:50.241Z",
+        "requests": 8238,
+        "errors": 0,
+        "cpuP50Ms": 3.763,
+        "cpuP99Ms": 21.276
+      },
+      {
+        "start": "2026-11-29T17:05:50.241Z",
+        "requests": 8270,
+        "errors": 0,
+        "cpuP50Ms": 3.198,
+        "cpuP99Ms": 20.804
+      },
+      {
+        "start": "2026-11-29T18:05:50.241Z",
+        "requests": 8539,
+        "errors": 0,
+        "cpuP50Ms": 3.454,
+        "cpuP99Ms": 24.262
+      },
+      {
+        "start": "2026-11-29T19:05:50.241Z",
+        "requests": 11056,
+        "errors": 0,
+        "cpuP50Ms": 2.909,
+        "cpuP99Ms": 20.682
+      },
+      {
+        "start": "2026-11-29T20:05:50.241Z",
+        "requests": 8331,
+        "errors": 0,
+        "cpuP50Ms": 4.093,
+        "cpuP99Ms": 22.969
+      },
+      {
+        "start": "2026-11-29T21:05:50.241Z",
+        "requests": 8258,
+        "errors": 0,
+        "cpuP50Ms": 3.851,
+        "cpuP99Ms": 21.719
+      },
+      {
+        "start": "2026-11-29T22:05:50.241Z",
+        "requests": 11053,
+        "errors": 0,
+        "cpuP50Ms": 3.074,
+        "cpuP99Ms": 23.923
+      },
+      {
+        "start": "2026-11-29T23:05:50.241Z",
+        "requests": 8575,
+        "errors": 0,
+        "cpuP50Ms": 4.317,
+        "cpuP99Ms": 23.786
+      },
+      {
+        "start": "2026-11-30T00:05:50.241Z",
+        "requests": 8476,
+        "errors": 0,
+        "cpuP50Ms": 4.461,
+        "cpuP99Ms": 23.841
+      },
+      {
+        "start": "2026-11-30T01:05:50.241Z",
+        "requests": 8276,
+        "errors": 0,
+        "cpuP50Ms": 4.276,
+        "cpuP99Ms": 29.84
+      },
+      {
+        "start": "2026-11-30T02:05:50.241Z",
+        "requests": 11013,
+        "errors": 0,
+        "cpuP50Ms": 2.786,
+        "cpuP99Ms": 20.374
+      },
+      {
+        "start": "2026-11-30T03:05:50.241Z",
+        "requests": 8393,
+        "errors": 0,
+        "cpuP50Ms": 3.53,
+        "cpuP99Ms": 21.858
+      },
+      {
+        "start": "2026-11-30T04:05:50.241Z",
+        "requests": 8365,
+        "errors": 0,
+        "cpuP50Ms": 3.559,
+        "cpuP99Ms": 18.804
+      },
+      {
+        "start": "2026-11-30T05:05:50.241Z",
+        "requests": 8458,
+        "errors": 0,
+        "cpuP50Ms": 4.305,
+        "cpuP99Ms": 29.898
+      },
+      {
+        "start": "2026-11-30T06:05:50.241Z",
+        "requests": 11278,
+        "errors": 0,
+        "cpuP50Ms": 2.946,
+        "cpuP99Ms": 21.266
+      },
+      {
+        "start": "2026-11-30T07:05:50.241Z",
+        "requests": 8263,
+        "errors": 0,
+        "cpuP50Ms": 3.472,
+        "cpuP99Ms": 20.622
+      },
+      {
+        "start": "2026-11-30T08:05:50.241Z",
+        "requests": 8372,
+        "errors": 0,
+        "cpuP50Ms": 3.427,
+        "cpuP99Ms": 22.775
+      },
+      {
+        "start": "2026-11-30T09:05:50.241Z",
+        "requests": 11119,
+        "errors": 0,
+        "cpuP50Ms": 2.518,
+        "cpuP99Ms": 20.189
+      },
+      {
+        "start": "2026-11-30T10:05:50.241Z",
+        "requests": 8402,
+        "errors": 0,
+        "cpuP50Ms": 3.006,
+        "cpuP99Ms": 16.962
+      },
+      {
+        "start": "2026-11-30T11:05:50.241Z",
+        "requests": 8206,
+        "errors": 0,
+        "cpuP50Ms": 3.404,
+        "cpuP99Ms": 20.034
+      },
+      {
+        "start": "2026-11-30T12:05:50.241Z",
+        "requests": 4314,
+        "errors": 0,
+        "cpuP50Ms": 3.269,
+        "cpuP99Ms": 20.956
+      }
+    ]
+  },
+  "pipelines": {
+    "available": true,
+    "errors": [],
+    "userErrors": {},
+    "userErrorsTotal": 0,
+    "decodeErrors": 0,
+    "recordsIn": 5053361,
+    "recordsWritten": 5235794,
+    "uncompressedBytesWritten": 1178029361,
+    "pipelines": [
+      "03eab189e261408abf62cf6958dc438e",
+      "f134ff8bd5d44d38b05b31ec0ceb773a",
+      "3b6444f70da549c4885f56b6c4132e41",
+      "eb6326d9ba0e4ec5b66a4f157e5c3629",
+      "dbecbcf445984ae392412903c74f9b84",
+      "d4e960fcfae8435ba3898aac53fea972",
+      "6ee758ecc2b148359e851950cfd06e1b",
+      "bff01e083e714ed99f39e0328e67c25a",
+      "a1ac0156756b40489b6ed514ce9c858e",
+      "1827c1178dc44dcd91e986c1b8b73fae",
+      "5d6e302b0acc46418f0d0ab176d7113f",
+      "135f49920bca4e3185116aef7b96210a",
+      "bc712362fc3e4e1e97562f0fee577599",
+      "5834f5dbca474bc8a339a85321252d30",
+      "d22d2f47487747619937ae5c0b2f6710",
+      "8818822e08d4429080e6afb3b98b79ce",
+      "5ec6341b983046658b6bc0d31b9d0ced",
+      "87052e3197324e3396c8a9c074c8b9a5"
+    ]
+  },
+  "config": {
+    "runId": "p2de6zu6",
+    "seed": "p2de6zu6",
+    "mode": "full",
+    "startedAt": 1795953950241,
+    "durationS": 88200,
+    "ingestUrl": "[omitted]",
+    "sendfailUrl": null,
+    "projectId": "soak",
+    "namespace": "hapsu",
+    "steadyRate": 50,
+    "burstRate": 1000,
+    "burstEveryS": 3600,
+    "burstDurationS": 30,
+    "burstOffsetS": 900,
+    "steadyMix": {
+      "segment-rn": 0.35,
+      "segment-py": 0.15,
+      "posthog-rn": 0.35,
+      "posthog-py": 0.15
+    },
+    "burstMix": {
+      "segment-rn": 0,
+      "segment-py": 0.5,
+      "posthog-rn": 0,
+      "posthog-py": 0.5
+    },
+    "batch": {
+      "segment-rn": [1, 20],
+      "segment-py": [5, 100],
+      "posthog-rn": [1, 20],
+      "posthog-py": [5, 100]
+    },
+    "burstBatch": [50, 100],
+    "gzipShare": {
+      "segment-rn": 0,
+      "segment-py": 1,
+      "posthog-rn": 0,
+      "posthog-py": 0.5
+    },
+    "identifyShare": 0.02,
+    "probeIntervalS": 20,
+    "probeIdentifyEvery": 3,
+    "pollIntervalS": 15,
+    "faultEveryS": 1200,
+    "faultFirstAtS": 600,
+    "faultKinds": [
+      "schema_violation",
+      "gzip_bomb",
+      "oversize_plain",
+      "oversize_gzip",
+      "too_many_events",
+      "malformed_json",
+      "bad_gzip",
+      "unknown_key",
+      "byte_rate_limit",
+      "send_failure",
+      "ip_rate_limit"
+    ],
+    "schemaViolationRequests": 20,
+    "ipFloodRequests": 700,
+    "byteFloodRequests": 80,
+    "sendfailWindowS": 300,
+    "sendfailShare": 0.2,
+    "deployEveryS": 10800,
+    "deployFirstAtS": 7650,
+    "maxInflight": 64,
+    "timeoutMs": 30000,
+    "maxAttempts": 15,
+    "maxRetryAgeS": 3600,
+    "maxBatchEvents": 1000,
+    "lateMarginS": 1800
+  }
+}

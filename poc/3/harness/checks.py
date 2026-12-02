@@ -13,7 +13,9 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import date, timedelta
 from typing import Any
 
@@ -29,9 +31,13 @@ from harness.env import (
     token,
 )
 
-# The scaled post-rewrite scan timed out at the product's 30 s query limit
-# with 100-day windows. Keep the same complete, non-overlapping day coverage.
-WINDOW_DAYS = 14
+WINDOW_DAYS = 30
+SQL_RETRIES = 3
+MULTI_DAY_SQL_RETRIES = 1
+
+
+class SqlTimeoutError(HarnessError):
+    """Raised when Basin SQL times out after retries (can be resolved by narrowing the date window)."""
 
 
 # ---------------------------------------------------------------- the product CLI
@@ -68,33 +74,62 @@ def hapsu(args: list[str], *, bucket: str | None = None, timeout: float = 1800, 
     return proc.returncode, proc.stdout, proc.stderr
 
 
-def run_sql(bucket: str, sql: str) -> dict[str, Any]:
-    code, out, err = hapsu(["tool", "call", "run_sql", json.dumps({"sql": sql})], bucket=bucket, timeout=300)
-    try:
-        env = json.loads(out)
-    except ValueError:
-        raise HarnessError(f"run_sql printed no envelope (exit {code}): {redactor.text(err[-800:])}") from None
-    if not env.get("ok"):
-        raise HarnessError(f"run_sql refused or failed: {json.dumps(redactor.scrub(env.get('error')))[:800]}")
-    cols = env["columns"]
-    q = env.get("query") or {}
-    return {
-        "rows": [dict(zip(cols, r)) for r in env.get("rows") or []],
-        "bytes_scanned": q.get("bytes_scanned"),
-        "estimated_bytes": q.get("estimated_bytes"),
-        "elapsed_ms": q.get("elapsed_ms"),
-        "warnings": [w.get("code") for w in env.get("warnings") or []],
-    }
+def run_sql(bucket: str, sql: str, *, retries: int = SQL_RETRIES, sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
+    for attempt in range(retries + 1):
+        code, out, err = hapsu(["tool", "call", "run_sql", json.dumps({"sql": sql})], bucket=bucket, timeout=300)
+        try:
+            env = json.loads(out)
+        except ValueError:
+            raise HarnessError(f"run_sql printed no envelope (exit {code}): {redactor.text(err[-800:])}") from None
+        if env.get("ok"):
+            cols = env["columns"]
+            q = env.get("query") or {}
+            return {
+                "rows": [dict(zip(cols, r)) for r in env.get("rows") or []],
+                "bytes_scanned": q.get("bytes_scanned"),
+                "estimated_bytes": q.get("estimated_bytes"),
+                "elapsed_ms": q.get("elapsed_ms"),
+                "warnings": [w.get("code") for w in env.get("warnings") or []],
+            }
+        error = env.get("error")
+        retryable = isinstance(error, dict) and error.get("retryable") is True
+        if retryable and attempt < retries:
+            delay = 2 + attempt * 3
+            log(f"run_sql retryable error ({error.get('code') or 'unknown'}), retrying in {delay}s ({attempt + 1}/{retries})")
+            sleep(delay)
+            continue
+        msg = f"run_sql refused or failed: {json.dumps(redactor.scrub(error))[:800]}"
+        if isinstance(error, dict) and error.get("code") == "timeout":
+            raise SqlTimeoutError(msg)
+        raise HarnessError(msg)
+    raise AssertionError("unreachable")
 
 
-def _windows(first: date, last_excl: date) -> list[tuple[date, date]]:
+def _windows(first: date, last_excl: date, window_days: int = WINDOW_DAYS) -> list[tuple[date, date]]:
     out = []
     a = first
     while a < last_excl:
-        b = min(a + timedelta(days=WINDOW_DAYS), last_excl)
+        b = min(a + timedelta(days=window_days), last_excl)
         out.append((a, b))
         a = b
     return out
+
+
+def _run_windowed(first: date, last_excl: date, fn: Callable[[date, date], None]) -> None:
+    """Run `fn(a, b)` over date windows, bisecting multi-day windows if Basin SQL still times out."""
+    stack = list(reversed(_windows(first, last_excl)))
+    while stack:
+        a, b = stack.pop()
+        try:
+            fn(a, b)
+        except SqlTimeoutError:
+            days = (b - a).days
+            if days <= 1:
+                raise
+            mid = a + timedelta(days=days // 2)
+            log(f"run_sql window [{a}, {b}) timed out; splitting into [{a}, {mid}) and [{mid}, {b})")
+            stack.append((mid, b))
+            stack.append((a, mid))
 
 
 def _q(s: str) -> str:
@@ -117,16 +152,15 @@ def row_checks(bucket: str, day0: date, first: date, last_excl: date) -> dict[st
     cats: dict[str, dict[str, int]] = defaultdict(dict)
     scanned = 0
     queries = 0
-    for a, b in _windows(first, last_excl):
-        log(f"row checks: {a} <= day < {b} (total rows + cohort categories)")
+    def query_window(a: date, b: date) -> None:
+        nonlocal scanned, queries
+        win_retries = MULTI_DAY_SQL_RETRIES if (b - a).days > 1 else SQL_RETRIES
         rng = f"__ingest_ts >= TIMESTAMP '{a}T00:00:00' AND __ingest_ts < TIMESTAMP '{b}T00:00:00'"
-        r = run_sql(bucket, f"SELECT CAST(__ingest_ts AS DATE) AS d, COUNT(*) AS n FROM hapsu.events "
-                            f"WHERE {rng} GROUP BY CAST(__ingest_ts AS DATE) ORDER BY d LIMIT 10000")  # fmt: skip
-        scanned += r["bytes_scanned"] or 0
+        r_total = run_sql(bucket, f"SELECT CAST(__ingest_ts AS DATE) AS d, COUNT(*) AS n FROM hapsu.events "
+                          f"WHERE {rng} GROUP BY CAST(__ingest_ts AS DATE) ORDER BY d LIMIT 10000", retries=win_retries)  # fmt: skip
+        scanned += r_total["bytes_scanned"] or 0
         queries += 1
-        for row in r["rows"]:
-            total[str(row["d"])[:10]] = int(row["n"])
-        r = run_sql(bucket, f"""SELECT CAST(__ingest_ts AS DATE) AS d,
+        r_cats = run_sql(bucket, f"""SELECT CAST(__ingest_ts AS DATE) AS d,
   SUM(CASE WHEN distinct_id IN ({tgt}) OR user_id = {_q(data.T)} THEN 1 ELSE 0 END) AS target,
   SUM(CASE WHEN (distinct_id IN ({tgt}) OR user_id = {_q(data.T)}) AND user_id IS NULL THEN 1 ELSE 0 END) AS target_user_id_null,
   SUM(CASE WHEN distinct_id = {_q(data.SH)} AND user_id IS NULL THEN 1 ELSE 0 END) AS shared_anon,
@@ -138,12 +172,15 @@ def row_checks(bucket: str, day0: date, first: date, last_excl: date) -> dict[st
   SUM(CASE WHEN (distinct_id IN ({fup}) OR user_id = {_q(data.F)}) AND user_id IS NULL THEN 1 ELSE 0 END) AS followup_user_id_null
 FROM hapsu.events WHERE project_id = {_q(PROJECT)} AND {rng}
   AND (distinct_id IN ({ids}) OR user_id IN ({_q(data.T)}, {_q(data.B)}, {_q(data.N)}, {_q(data.I)}, {_q(data.F)}))
-GROUP BY CAST(__ingest_ts AS DATE) ORDER BY d LIMIT 10000""")  # fmt: skip
-        scanned += r["bytes_scanned"] or 0
+GROUP BY CAST(__ingest_ts AS DATE) ORDER BY d LIMIT 10000""", retries=win_retries)  # fmt: skip
+        scanned += r_cats["bytes_scanned"] or 0
         queries += 1
-        for row in r["rows"]:
+        for row in r_total["rows"]:
+            total[str(row["d"])[:10]] = int(row["n"])
+        for row in r_cats["rows"]:
             cats[str(row["d"])[:10]] = {k: int(v or 0) for k, v in row.items() if k != "d"}
-    log("row checks: scenario identity edges")
+
+    _run_windowed(first, last_excl, query_window)
     edges = run_sql(bucket, f"""SELECT CAST(__ingest_ts AS DATE) AS d, from_id, to_id, edge_type FROM hapsu.identity_edges
 WHERE project_id = {_q(PROJECT)} AND (from_id IN ({ids}) OR to_id IN ({ids}) OR to_id LIKE 'hapsu:erased:%')
 ORDER BY from_id, to_id LIMIT 1000""")  # fmt: skip
@@ -169,7 +206,6 @@ def distinct_check(bucket: str, days: list[date]) -> dict[str, Any]:
     """COUNT(*) vs COUNT(DISTINCT event_id) on a few days: a duplicated (resurrected) file shows up here."""
     out = {}
     for d in days:
-        log(f"distinct check: {d}")
         r = run_sql(bucket, f"SELECT COUNT(*) AS n, COUNT(DISTINCT event_id) AS d FROM hapsu.events WHERE "
                             f"__ingest_ts >= TIMESTAMP '{d}T00:00:00' AND __ingest_ts < TIMESTAMP '{d + timedelta(days=1)}T00:00:00' LIMIT 1")  # fmt: skip
         row = r["rows"][0]

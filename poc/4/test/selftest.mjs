@@ -32,6 +32,7 @@ async function scenario(t, fault = "", options = {}) {
   let edges = [];
   let groupedPolls = 0;
   const cache = new Map();
+  let customHealthPolls = 0;
   async function cli(args, config) {
     cliCalls.push(args);
     if (args[1] === "init") {
@@ -146,6 +147,23 @@ async function scenario(t, fault = "", options = {}) {
         },
       });
     }
+    if (url.hostname === "api.cloudflare.com") {
+      assert.equal(url.pathname, `/client/v4/accounts/${env.CF_ACCOUNT_ID}/workers/domains`);
+      assert.equal(req.headers.get("authorization"), `Bearer ${env.CF_API_TOKEN}`);
+      if (fault === "domain_listing_error")
+        return Response.json({ success: false, errors: [{ message: noise }] }, { status: 403 });
+      const result = [
+        { hostname: "other.example.com", service: "hapsu-p5-zzz999-mcp" },
+        { hostname: "prefix.example.com", service: `${instance}x-mcp` },
+      ];
+      if (fault === "domain_leftover")
+        result.push({ hostname: "mcp.invalid", service: `${instance}-mcp` });
+      return Response.json({
+        success: true,
+        result,
+        result_info: { total_count: result.length + (fault === "domain_listing_paged" ? 1 : 0) },
+      });
+    }
     if (url.hostname === "ingest.invalid") {
       const segment = url.pathname === "/v1/batch";
       if (segment) assert.equal(req.headers.get("authorization"), `Basic ${basic}`);
@@ -166,8 +184,17 @@ async function scenario(t, fault = "", options = {}) {
       return Response.json(segment ? { success: true } : { status: 1 });
     }
     assert.ok(["p5.workers.dev", "mcp.invalid"].includes(url.hostname));
-    if (url.pathname === "/healthz") return Response.json({ service: "hapsu-mcp" });
+    if (url.pathname === "/healthz") {
+      if (url.hostname === "mcp.invalid") {
+        customHealthPolls++;
+        if (fault === "domain_pending" || (fault === "domain_late" && customHealthPolls < 3))
+          return new Response("no such host", { status: 530 });
+      }
+      return Response.json({ service: "hapsu-mcp" });
+    }
     const auth = req.headers.get("Authorization");
+    if (fault === "domain_other_instance" && url.hostname === "mcp.invalid")
+      return unauthorized(Boolean(auth));
     if (auth !== `Bearer ${mcpToken}`) {
       if (fault === "leak" && cache.size)
         return Response.json({ error: "unauthorized", rows: [noise] }, { status: 401 });
@@ -191,9 +218,13 @@ async function scenario(t, fault = "", options = {}) {
       let info;
       if (name === "list_events" && args.days && cache.has(key)) {
         envelope = structuredClone(cache.get(key));
-        clock.ms += fault === "slow_cache" ? 50 : 49;
+        const serverMs = fault === "slow_cache" ? 50 : 49;
+        clock.ms += 650;
         if (fault === "cache_metrics") envelope.query.bytes_scanned++;
-        info = { status: "hit", age_seconds: 1 };
+        info =
+          fault === "missing_lookup_ms"
+            ? { status: "hit", age_seconds: 1 }
+            : { status: "hit", age_seconds: 1, lookup_ms: serverMs };
       } else {
         envelope = await registry.call(name, args, {
           namespace: "hapsu",
@@ -207,8 +238,9 @@ async function scenario(t, fault = "", options = {}) {
         if (name === "list_events" && args.days) {
           if (fault === "unavailable") info = { status: "unavailable" };
           else {
+            clock.ms += 900;
             cache.set(key, envelope);
-            info = { status: "miss" };
+            info = { status: "miss", lookup_ms: 420 };
           }
         }
       }
@@ -293,6 +325,12 @@ test("Streamable HTTP, retry, merge, PII, guide SQL, metadata cache and verified
   const { report, cliCalls } = await scenario(t);
   assert.equal(report.verdict, "PASS", JSON.stringify(report.criteria));
   assert.equal(report.criteria.teardown.measured.remaining_resources, 0);
+  assert.equal(report.criteria.teardown.measured.remaining_custom_domains, 0);
+  assert.equal(report.criteria.cache.measured.custom_domain_polls, 1);
+  assert.equal(report.criteria.cache.measured.custom_domain_wait_s, 0);
+  assert.equal(report.criteria.cache.measured.miss_lookup_ms, 420);
+  assert.equal(report.criteria.cache.measured.p95_ms, 49);
+  assert.equal(report.criteria.cache.measured.client_p95_ms, 650);
   assert.equal(report.criteria.tools.measured.retry_copies, 2);
   assert.equal(report.criteria.tools.measured.visibility_polls, 2);
   assert.ok(report.criteria.tools.measured.examples_executed > 10);
@@ -304,6 +342,7 @@ test("Streamable HTTP, retry, merge, PII, guide SQL, metadata cache and verified
 for (const [fault, stage, code] of [
   ["slow_init", "init", "INIT_AT_OR_ABOVE_300_S"],
   ["slow_cache", "cache", "CACHE_P95_AT_OR_ABOVE_50_MS"],
+  ["missing_lookup_ms", "cache", "CACHE_LOOKUP_MS_MISSING"],
   ["cache_metrics", "cache", "CACHE_QUERY_CHANGED"],
   ["leak", "cache", "DENIAL_BODY_LEAK"],
   ["guard_bypass", "guards", "STATIC_GUARD_delete"],
@@ -315,6 +354,11 @@ for (const [fault, stage, code] of [
   ["unavailable", "cache", "CACHE_KEY_ISOLATION"],
   ["listing_error", "teardown", "TEARDOWN_NOT_VERIFIED_CLEAN"],
   ["leftovers", "teardown", "TEARDOWN_NOT_VERIFIED_CLEAN"],
+  ["domain_pending", "cache", "CUSTOM_DOMAIN_NOT_READY"],
+  ["domain_other_instance", "cache", "CUSTOM_DOMAIN_NOT_READY"],
+  ["domain_leftover", "teardown", "CUSTOM_DOMAIN_LEFTOVER"],
+  ["domain_listing_error", "teardown", "CUSTOM_DOMAINS_NOT_VERIFIED"],
+  ["domain_listing_paged", "teardown", "CUSTOM_DOMAINS_NOT_VERIFIED"],
 ])
   test(`${fault}: FAIL, teardown attempted, report and logs scrubbed`, async (t) => {
     const { report, cliCalls } = await scenario(t, fault);
@@ -323,14 +367,41 @@ for (const [fault, stage, code] of [
     assert.equal(cliCalls.at(-1)[1], "teardown");
     const cleanup = report.criteria.teardown;
     if (stage !== "teardown") assert.equal(cleanup.status, "PASS");
-    else assert.equal(cleanup.measured.remaining_resources, fault === "listing_error" ? null : 1);
+    else if (fault.startsWith("domain_")) {
+      assert.equal(cleanup.measured.remaining_resources, 0);
+      assert.equal(
+        cleanup.measured.remaining_custom_domains,
+        fault === "domain_leftover" ? 1 : null,
+      );
+    } else {
+      assert.equal(cleanup.measured.remaining_resources, fault === "listing_error" ? null : 1);
+      assert.equal(cleanup.measured.remaining_custom_domains, 0);
+    }
+    if (fault === "domain_pending" || fault === "domain_other_instance") {
+      const waited = report.criteria.cache.measured;
+      assert.equal(waited.custom_domain_wait_s, 600);
+      assert.equal(
+        waited.custom_domain_state,
+        fault === "domain_pending" ? "not_hapsu_mcp" : "other_instance_or_blocked",
+      );
+      assert.equal(waited.samples, undefined);
+    }
   });
+test("a Custom Domain that becomes ready during the run is waited for, then measured", async (t) => {
+  const { report } = await scenario(t, "domain_late");
+  assert.equal(report.verdict, "PASS", JSON.stringify(report.criteria));
+  assert.equal(report.criteria.cache.measured.custom_domain_polls, 3);
+  assert.equal(report.criteria.cache.measured.custom_domain_wait_s, 20);
+  assert.equal(report.criteria.cache.measured.custom_domain_state, "ready");
+});
 for (const fault of ["unavailable", "slow_cache"])
   test(`workers.dev with ${fault} cannot certify custom domain`, async (t) => {
     const { report } = await scenario(t, fault, { customUrl: undefined });
     assert.equal(report.verdict, "CONDITIONAL_PASS");
     assert.equal(report.criteria.cache.code, "SKIP_NEEDS_CUSTOM_DOMAIN");
     assert.equal(report.criteria.cache.measured.wrong_http, 401);
+    assert.equal(report.criteria.cache.measured.custom_domain_polls, undefined);
+    assert.equal(report.criteria.teardown.measured.remaining_custom_domains, 0);
   });
 test("explicit retention records an unverified resource count", async (t) => {
   const { report, cliCalls } = await scenario(t, "", { keepInstance: true });

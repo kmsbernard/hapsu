@@ -1,237 +1,240 @@
-# Hapsu v0 작업 계획 — 에이전트 팀용
+# Hapsu v0 Work Plan — Agent Team
 
-> 기준 문서: [hapsu-project-brief.md](./hapsu-project-brief.md) 초안 v4.6 (Day 0 `GO_POC1` 및 v0 `hapsu cf` 단일 배포 경로 반영)
-> 갱신: 2026-11-30. 요구사항의 원천은 항상 브리프이며, 이 문서는 **누가 무엇을 어떤 순서로 하는가**와 **게이트 판정 기준·현재 인수인계**만 다룹니다. 둘이 어긋나면 브리프가 우선합니다.
-
----
-
-## 1. 계획의 핵심 판단
-
-1. **PoC와 구현을 직렬로 두지 않습니다.** PoC는 버릴 프로토타입이 아니라 **실제 구현물의 첫 검증 실행**으로 취급하며, PoC 4~5 통과가 막는 것은 구현이 아니라 **운영 스트림 동결과 v0 릴리스**입니다.
-2. **달력 시간이 임계 경로입니다.** PoC 2는 24시간 이상, PoC 5는 1주일 청구 대조가 필요합니다. PoC 3은 365일치 적재 당일에 본 실행을 마쳐 G1 판정을 수행하고, 대기가 필요한 후속 확인 A(약 26시간 뒤)·B(S+3 이후)는 G1을 막지 않는 후속 검증으로 분리합니다.
-3. **스트림 스키마는 G2 전까지 전부 일회용입니다.** 스트림은 생성 후 수정할 수 없으므로 G2(운영 스트림 동결) 전에 만드는 모든 스트림·테이블은 `hapsu-<라벨>-<6자>` 임시 리소스이고, 운영용 이름은 G2 이후 사람 승인으로만 만듭니다.
+> Source document: [hapsu-project-brief.md](./hapsu-project-brief.md) Draft v4.6 (reflecting Day 0 `GO_POC1` and unified v0 `hapsu cf` deployment path)
+> Updated: 2026-11-30. The project brief is always the source of truth for requirements; this document covers only **who does what in what order**, **gate decision criteria**, and **current handoff state**. If the two conflict, the brief takes precedence.
 
 ---
 
-## 2. 마일스톤과 게이트
+## 1. Core Planning Principles
 
-| 단계 | 상태 | 내용 | 종료 조건 | 승인 |
+1. **Do not serialize PoCs and implementation.** Treat each PoC not as a throwaway prototype, but as **the first verification run of the real implementation**. Passing PoC 4–5 gates **production stream freeze and v0 release**, not implementation.
+2. **Calendar time is the critical path.** PoC 2 requires ≥24 hours and PoC 5 requires 1-week billing reconciliation. PoC 3 finishes its main run on the same day as the 365-day data load to unlock G1, separating time-delayed follow-up checks A (~26 hours later) and B (S+3 onward) so they do not block G1.
+3. **All stream schemas are disposable before G2.** Because streams cannot be modified after creation, every stream and table created before G2 (production stream freeze) is a temporary `hapsu-<label>-<6chars>` resource; production names may only be created after G2 with human approval.
+
+---
+
+## 2. Milestones and Gates
+
+| Phase | Status | Scope | Exit Criteria | Approval |
 |---|---|---|---|---|
-| **Day 0 스모크** | 완료 | Basin 플랫폼 가정 9항목 실측 | `GO_POC1` (2026-11-28, PASS 7 / WARN 2 / FAIL 0) | — |
-| **M0 기반** | 완료 | 모노레포·스키마 단일 원천·CI·프로비저닝 스크립트 | F1~F5 완료 | 리드 |
-| **M1 병렬 구현 + PoC 1~3** | 진행 중 | 수집·MCP·정리 잡 코어 구현(완료), PoC 1(완료)·2·3(실행 중) | PoC 1~3 리포트(`poc/N/report.json`) 판정 | **G1: 사람** — 아키텍처 최종 확정 또는 폴백 분기 |
-| **M2 통합 + PoC 4~5** | 진행 중 | CLI 프로비저닝·업그레이드(완료), 원격 MCP·캐시(완료), I8 iOS(완료), PoC 4·5 | PoC 4~5 리포트 판정(I8 완료) | **G2: 사람** — 운영 스트림 스키마·오류 응답 정책 동결 |
-| **M3 v0 릴리스** | 대기 | 경계 TF 예시(D3), 공식 문서(D5), cleanup 이미지·npm 발행, 최종 점검 | 새 계정에서 `cf init` → SDK 4종 수집 → MCP 조회 → `cf upgrade` → `teardown` 통과 | 사람 |
+| **Day 0 Smoke** | done | Live measurement of 9 Basin platform assumptions | `GO_POC1` (2026-11-28, PASS 7 / WARN 2 / FAIL 0) | — |
+| **M0 Foundation** | done | Monorepo, schema single source of truth, CI, provisioning scripts | F1–F5 done | Lead |
+| **M1 Parallel Impl + PoC 1–3** | in progress | Core Ingest, MCP, and Cleanup implementation (done); PoC 1 & 2 (done), PoC 3 (in progress) | PoC 1–3 report verdicts (`poc/N/report.json`) | **G1: Human** — Finalize architecture or branch to fallback |
+| **M2 Integration + PoC 4–5** | in progress | CLI provisioning/upgrade (done), Remote MCP & cache (done), I8 iOS (done), PoC 4 (done), PoC 5 | PoC 4–5 report verdicts (I8 done) | **G2: Human** — Freeze production stream schema & error-response policy |
+| **M3 v0 Release** | pending | Edge TF example (D3), official docs (D5), cleanup image & npm publish, final check | On a fresh account: `cf init` → 4 SDKs ingest → MCP queries → `cf upgrade` → `teardown` passes | Human |
 
-상태 값은 `대기` · `진행 중` · `완료` · `차단` 네 가지이며, 4절 작업 표에도 같은 값을 씁니다. 작업을 시작·종료하는 에이전트가 자기 작업 행을 직접 갱신하고, 마일스톤 행과 `차단` 판정은 리드가 갱신합니다.
+Status values are `pending`, `in progress`, `done`, and `blocked`, used consistently here and in Section 4. The agent starting or finishing a task updates its own row directly; the lead updates milestone rows and `blocked` statuses.
 
-### G1 게이트 — 아키텍처 최종 확정 (2차 점검, 사람 승인)
+### G1 Gate — Finalize Architecture (Checkpoint 2, Human Approval)
 
-**결정해야 하는 것**
-1. **Lean Basin + 주간 TTL/GDPR 잡 최종 확정** vs **폴백 분기** (조회 엔진 / 수집 배관 / GDPR 구조)
-2. **정리 잡 컨테이너 실행 방식(`exec`) 유지 확정** (8절 #7) vs 잡 단위 컨테이너 + R2 리포트 전환
-3. **365일 규모 삭제 잡 구조 변경 필요 여부** (현 파티션당 1스텝 유지 vs 파티션 묶음·후보 프루닝 등)
+**Decisions Required**
+1. **Lock in Lean Basin + Weekly TTL/GDPR Job** vs. **Fallback branch** (query engine / ingest plumbing / GDPR architecture)
+2. **Confirm keeping `exec` for cleanup-job container command dispatch** (§8 #7) vs. switching to per-job containers + R2 reports
+3. **Determine whether 365-day cleanup job needs structural changes** (keep 1 Workflow step per partition vs. partition batching / candidate pruning, etc.)
 
-**근거가 되는 큐**
+**Evidence Cues**
 
-| 근거 산출물 | 현재 상태 | 통과 큐 | 분기 / 실패 큐 |
+| Artifact | Current Status | Pass Cues | Branch / Fail Cues |
 |---|---|---|---|
-| **PoC 1** (`poc/1/report.json`) | **완료 (`PASS`)** | 6억 행 환산 6개월 퍼널 5.8초·$0.119(≤$0.15), 7일 타임라인 p95 3.65초(<10초), 중복 1% 오차 0% | *(통과 완료 — `Container DuckDB` 폴백 기각)* |
-| **PoC 2** (`poc/2/report.json`) | **실행 중** (별도 머신, 24h+) | 사전 검증 통과 이벤트 유실 **0**, 가시성 지연 p95 **< 150초**, Pipelines 조용한 드롭 **0**, 장애 주입·Worker 배포 중 무손실, CPU 안정 | 유실·드롭·지속 지연 초과 → **전 트랙 중단, `olup/porcupine` 평가 선행** |
-| **PoC 3 당일 본 실행** (`poc/3/report.json`) | **실행 중** (별도 머신, 365일 규모) | TTL **< 30초**, `snap_changed=True`(>150초 준비 구간) 동시 커밋 성공, `events` 커밋 스텝 30분 제한 여유(내부 재시도 한도 내·25분 경고선 미만·5분/15분 유휴 경계 무사 통과), 공용 기기 타 유저 무손상, 커밋 실패 주입 고아 파일 **0**, 컨테이너 재사용률·피크 메모리 정상 | `snap_changed=True` 동시 커밋만 플랫폼 제약으로 실패 → **2-테이블(`landing`/`curated`) 도입 vs GDPR v1 연기 결정**(TTL 유지)<br>`exec` 유휴 종료·유실 또는 커밋 30분 근접 → **해당 스텝 R2 리포트 분리 또는 파티션 묶음 등 구조 변경 검토** |
+| **PoC 1** (`poc/1/report.json`) | **done (`PASS`)** | 6-month funnel at 600M-row scale: 5.8 s & $0.119 (≤ $0.15); 7d timeline p95 3.65 s (< 10 s); 0% error under 1% duplicates | *(Passed — `Container DuckDB` fallback rejected)* |
+| **PoC 2** (`poc/2/report.json`) | **done (`PASS`)** | 24.5 h, 5,122,506 events with **0** lost (102,443 edges, **0** lost); visibility latency p95 **86.9 s** (< 150 s); 7,782 malformed events with **0** ingested & **0** Pipelines drops; 8 zero-loss deploys; duplicate rate **0.018%** (0 platform); CPU p50 median 3.43 ms & 0 Worker errors | *(Passed — `olup/porcupine` reversion rejected. C8 exceptions: 3 runbook §4.4 cases + 1 `oversize_gzip` timeout during runner network outage; C11 `tail.jsonl` 1.37 GB unmeasured)* |
+| **PoC 3 Same-Day Main Run** (`poc/3/report.json`) | **in progress** (separate machine, 365-day scale) | TTL **< 30 s**; `snap_changed=True` (>150 s prepare window) concurrent commit succeeds; `events` commit step comfortably inside 30-min cap (within retry limit, under 25-min warning line, survives 5-min/15-min idle boundaries); shared-device other user intact; **0** orphan files on commit fault injection; healthy container reuse & peak memory | Only `snap_changed=True` concurrent commit fails due to platform limit → **decide between 2-table (`landing`/`curated`) split vs. deferring GDPR to v1** (keep TTL)<br>`exec` idle termination/loss or commit approaching 30 min → **consider moving that step to R2 reports or batching partitions** |
 
-> PoC 3 **후속 확인 A**(커밋 ~26시간 뒤 `1d` 스냅샷 만료 후 R2 옛 파일 물리 소멸·재조회)와 **B**(S+3 이후 Pipelines가 직접 쓴 파티션 재작성)는 G1을 막지 않으며, 실패 시 G1 이후 해당 항목을 다시 엽니다.
+> PoC 3 **Follow-up Check A** (~26 h post-commit: physical R2 disappearance of old files after `1d` snapshot expiration + re-query) and **Follow-up Check B** (S+3+: rewriting a partition written directly by Pipelines) do not block G1; if either fails, reopen the item post-G1.
 
-### G2 게이트 — 운영 스트림 스키마 · 오류 응답 정책 동결 (사람 승인)
+### G2 Gate — Freeze Production Stream Schema & Error-Response Policy (Human Approval)
 
-**결정해야 하는 것**
-1. **운영 스트림 스키마 최종 동결** (`events` 30컬럼 + `__ingest_ts`, `identity_edges` 9컬럼 — 승격 컬럼 7종 유지·조정, 웹 컬럼 3종 `page_host`·`page_path`·`referrer_host`는 posthog-js·analytics.js 실브라우저 녹화로 값 규칙 확인 후 동결)
-2. **오류 응답 정책 최종 동결**: 폐기·미등록 쓰기 키 `401` 유지(8절 #8), 할당량 초과 `429 quota_exceeded`(`Retry-After ≤ 60초`) 장기 지속 정책(8절 #13)
-3. **현실 월간 비용표·기본 DO 지출 상한(100GB/일·12GB/시간 ≈ 최악 $6/일)·운영 리소스 명명 정책 확정**
+**Decisions Required**
+1. **Final freeze of production stream schemas** (`events` 30 columns + `__ingest_ts`, `identity_edges` 9 columns — keep/adjust the 7 promoted columns; freeze the 3 web columns `page_host`, `page_path`, `referrer_host` after confirming value rules via real browser recordings of `posthog-js` and `analytics.js`)
+2. **Final freeze of error-response policy**: keep `401` for revoked/unregistered write keys (§8 #8); prolonged `429 quota_exceeded` (`Retry-After ≤ 60 s`) policy (§8 #13)
+3. **Finalize realistic monthly cost table, default DO spend cap (100 GB/day · 12 GB/hr ≈ ~$6/day worst case), and production resource naming policy**
 
-**근거가 되는 큐**
+**Evidence Cues**
 
-| 근거 산출물 | 현재 상태 | 확인·통과 큐 |
+| Artifact | Current Status | Verification / Pass Cues |
 |---|---|---|
-| **PoC 4** (`poc/4/report.json`) | 하네스·오프라인 17/17 완료, **실계정 대기** | • `hapsu cf init` **< 5분(300초)** + 사전 준비 단계 수 기록 + `teardown` 잔여 **0**<br>• Bearer 원격 MCP 6종 도구·`get_schema` SQL 예제·`result.metrics` 정상<br>• 정적 가드(`__ingest_ts`, 읽기 전용, `user_id` 경고, `LIMIT`) + `EXPLAIN` 사전 차단 정상<br>• **커스텀 도메인** warm 캐시 히트 p95 **< 50ms** (`verdict === "PASS"`)<br>• `hapsu cf upgrade` 후 커스텀 도메인·`workers.dev` 차단 유지 회귀 확인(`ingest` `preview_urls` 동작 포함) |
-| **I8 RN 오류 재시도** (`poc/5/rn-recorder/results/`) | **완료** (Android 13/13 · iOS 필수 12/12) | • `400`/`401`: Android·iOS 양 SDK 모두 1회 폐기(iOS `0/3`, 선택 항목 iOS `segment-401-long`은 미실행 — `401` 유지 근거)<br>• `413`: Segment 1회 폐기(iOS `0/8`), PostHog `8→4→2→1` 분할 후 복구 전달(iOS `6/8`)<br>• `429`/`503`/`429+Retry-After: 10`: Segment 재시작 보존·복구 전달(iOS `3/3`, `~60초`/`~30초`, 중복 0), PostHog `Retry-After` 무시·이벤트당 3초 간격 4회 후 폐기(iOS `0/3`) (8절 #13 근거)<br>• 연결 끊김: 양 SDK 모두 재시작 보존·복구 전달(iOS `3/3`, HTTP 503과 구분) |
-| **PoC 5** (`poc/5/report.json`) | 대기 (**1주일 청구 대조** 포함) | • 실제 SDK 4종 오류 코드별 재시도 표 검증 완료<br>• **승격 컬럼 7종 SDK별 적격 행 채움률** (스키마 동결 직접 근거)<br>• Python 서버 이벤트 Geo 미적용 · 이벤트당 바이트·배치 크기·부가 호출 + **1주일 실제 CF 청구서 대조** (비용표 확정 근거)<br>• 유출 키 공격 시뮬레이션에서 **DO 바이트 할당량이 설정 예산 이내로 과금 폭주 억제** |
-| **PoC 3 후속 확인 A·B** | G1 비차단, G2 전 마감 권장 | • `1d` 스냅샷 만료 후 R2 옛 파일 물리 소멸 & 재조회 시 대상 0건·정상 행 불변 ("~3일 내 물리 삭제" 약속 근거)<br>• S+3 이후 Pipelines 직접 작성 파티션 삭제 재작성 성공 |
+| **PoC 4** (`poc/4/report.json`) | **done (`PASS`)** (2026-12-01, incl. live `cf upgrade` regression) | • `hapsu cf init` **71.22 s** (< 300 s) + 5 prerequisite steps recorded + `teardown` 31.23 s · **0** leftovers · **0** remaining custom domains<br>• Bearer Remote MCP 6 tools, `get_schema` SQL examples **19/19**, and `result.metrics` verified<br>• Static guards (`__ingest_ts`, read-only, `user_id` warning, `LIMIT`) + `EXPLAIN` pre-blocking verified<br>• **Custom-domain** warm cache hit Worker lookup (`cache.lookup_ms`) **p50 4 ms · p95 34 ms** (< 50 ms vs. 2,165 ms miss; KR→SEA client RTT p50 299 ms · p95 788 ms recorded for reference; `verdict === "PASS"`)<br>• **Live `hapsu cf upgrade` regression PASS** (`hapsu-upg-7yd6ks`, 2026-12-01): `--dry-run`, full 3-Worker upgrade, and `--only mcp` preserved both custom domains (`200` `/healthz`, `200` `/v1/batch`, `401`/`200` MCP), kept `workers.dev` disabled (`404`) and `previews_enabled: false` on all 3 Workers including `ingest`, and tore down with 0 leftovers & 0 remaining domains *(note: initial `cf init` leaves `ingest` `previews_enabled: true` because `apps/ingest/wrangler.jsonc` omits `"preview_urls": false`)* |
+| **I8 RN Error Retries** (`poc/5/rn-recorder/results/`) | **done** (Android 13/13 · iOS required 12/12) | • `400`/`401`: Both SDKs discard after 1 attempt on Android & iOS (iOS `0/3`; optional iOS `segment-401-long` not run — supports keeping `401`)<br>• `413`: Segment discards after 1 attempt (iOS `0/8`); PostHog splits `8→4→2→1` and delivers after recovery (iOS `6/8`)<br>• `429`/`503`/`429+Retry-After: 10`: Segment survives restart and delivers on recovery (iOS `3/3`, `~60 s`/`~30 s`, 0 duplicates); PostHog ignores `Retry-After` and discards after 4 attempts spaced ~3 s apart per event (iOS `0/3`) (evidence for §8 #13)<br>• Disconnect: Both SDKs survive restart and deliver on recovery (iOS `3/3`, distinct from HTTP 503) |
+| **PoC 5** (`poc/5/report.json`) | pending (includes **1-week bill reconciliation**) | • Verified per-status retry matrix across all 4 live SDKs<br>• **Eligible-row fill rates for the 7 promoted columns per SDK** (direct basis for schema freeze)<br>• No Geo on Python server events · bytes/event, batch sizes, auxiliary calls + **1-week actual CF invoice reconciliation** (basis for cost table)<br>• Leaked-key attack simulation proves **DO byte quota caps runaway billing within configured budget** |
+| **PoC 3 Follow-up Checks A & B** | Non-blocking for G1; target before G2 | • Physical disappearance of old R2 objects after `1d` snapshot expiration & re-query showing 0 target rows and unchanged valid rows (basis for "~3-day physical deletion" promise)<br>• Successful delete-rewrite on a Pipelines-written partition at S+3+ |
 
 ---
 
-## 3. 레포 구조 (확정)
+## 3. Repository Layout (Confirmed)
 
 ```text
-packages/schema      스트림 스키마 단일 원천(JSON) → TS 타입·Zod 검증기·get_schema 문서 생성
-packages/core        순수 정규화 로직 (시간 결정표, event_id, 위생 규칙, 상한) — Workers API 의존 없음
-apps/ingest          hapsu-ingest Worker (Hono, 어댑터, 사전 검증, WriteKeyQuota DO, Pipelines 전송)
-apps/mcp             hapsu-mcp Worker (McpHandler, ToolRegistry, BasinSqlClient, SQL 가드, 캐시)
-apps/cleanup         hapsu-cleanup (Cron + Workflows Worker, PyIceberg 컨테이너 이미지)
-packages/cli         npx hapsu (cf init / upgrade / status / teardown / queue-delete-user / tool call)
-examples/terraform-edge  init 이후 경계 하드닝 Terraform 예시(커스텀 도메인·Access, PR CI validate, D3, G2 이후)
-fixtures/            SDK 녹화 픽스처 (sdk/버전/시나리오 단위)
-poc/                 PoC 1~5 하네스·합성 데이터 생성기·리포트
-e2e/                 야간 스테이징 E2E (일회용 인스턴스 생성 → 수집 → MCP 조회 → TTL·GDPR → 정리)
-docs/                브리프, 작업 계획, 러너북, Day 0 스모크 결과, 중간 점검 기록
+packages/schema          Single source of truth for stream schemas (JSON) → generates TS types, Zod validators, get_schema docs
+packages/core            Pure normalization logic (time decision table, event_id, hygiene rules, limits) — no Workers API deps
+apps/ingest              hapsu-ingest Worker (Hono, adapters, pre-validation, WriteKeyQuota DO, Pipelines send)
+apps/mcp                 hapsu-mcp Worker (McpHandler, ToolRegistry, BasinSqlClient, SQL guard, cache)
+apps/cleanup             hapsu-cleanup (Cron + Workflows Worker, PyIceberg container image)
+packages/cli             npx hapsu (cf init / upgrade / status / teardown / queue-delete-user / tool call)
+examples/terraform-edge  Post-init edge-hardening Terraform example (custom domain & Access, PR CI validate, D3, post-G2)
+fixtures/                Recorded SDK fixtures (by sdk/version/scenario)
+poc/                     PoC 1–5 harnesses, synthetic data generator, reports
+e2e/                     Nightly staging E2E (ephemeral init → ingest → MCP query → TTL & GDPR → teardown)
+docs/                    Project brief, work plan, runbooks, Day 0 smoke results, checkpoint records
 ```
 
-`packages/schema`와 `packages/core`의 공개 인터페이스가 트랙 간 유일한 계약입니다. 이 둘의 변경은 리드만 병합합니다.
+The public interfaces of `packages/schema` and `packages/core` are the only contracts across tracks. Changes to either are merged only by the lead.
 
 ---
 
-## 4. 작업 분해
+## 4. Task Breakdown
 
-### M0 기반
+### M0 Foundation
 
-| ID | 상태 | 작업 | 산출물 | 선행 |
+| ID | Status | Task | Deliverables | Prereqs |
 |---|---|---|---|---|
-| F1 | 완료 | pnpm 워크스페이스·TypeScript·lint·vitest(`@cloudflare/vitest-plugin`) 골격, 빈 Worker 3개 | 레포 구조, `pnpm check` 통과 | — |
-| F2 | 완료 | 스키마 단일 원천(`packages/schema/tables/*.json`) → TS 타입·Zod 검증기·Pipelines 스키마·문서 생성 | `packages/schema`, 일치 테스트 | F1 |
-| F3 | 완료 | `AGENTS.md`: 작업 규약, 디렉터리 소유권, 완료 정의 | `AGENTS.md` | F1 |
-| F4 | 완료 | PR CI: 타입 검사·lint·단위·계약 테스트 | `.github/workflows/ci.yml` | F1 |
-| F5 | 완료 | 스테이징 프로비저닝 스크립트: 접두사 가드·종료 시 정리 보장 | `poc/lib/provision` | F2 |
+| F1 | done | pnpm workspace, TypeScript, lint, vitest (`@cloudflare/vitest-plugin`) scaffold, 3 empty Workers | Repo layout, `pnpm check` passing | — |
+| F2 | done | Schema single source of truth (`packages/schema/tables/*.json`) → TS types, Zod validators, Pipelines schemas, docs | `packages/schema`, parity tests | F1 |
+| F3 | done | `AGENTS.md`: working rules, directory ownership, definition of done | `AGENTS.md` | F1 |
+| F4 | done | PR CI: typecheck, lint, unit, contract tests | `.github/workflows/ci.yml` | F1 |
+| F5 | done | Staging provisioning script: prefix guard & guaranteed teardown | `poc/lib/provision` | F2 |
 
-### M1 — 수집 트랙 (I)
+### M1 — Ingest Track (I)
 
-| ID | 상태 | 작업 | 브리프 | 선행 | 비고 |
+| ID | Status | Task | Brief | Prereqs | Notes |
 |---|---|---|---|---|---|
-| I1 | 완료 | 시간 결정표(`occurred_at`·`time_basis`, 불변식), `event_id`(`h1:`/`r1:`, 128자 초과 해시) | 6.3 | F2 | 표 기반 테스트 고정 |
-| I2 | 완료 | 필드·문자열 위생: ID 문자열화·격리 규칙, UTF-8 치환, 열거형 정규화, JSON 객체 래핑, 무의미 ID 목록 | 6.2 공통 1·4 | F2 | |
-| I3 | 완료 | Segment 어댑터: `/v1/b`, `/v1/batch`, 설정 응답, Basic/본문 `writeKey`, 매핑표 행 단위 구현 | 6.2, 6.3 | I1, I2 | |
-| I4 | 완료 | PostHog 어댑터: `/batch/`, `/capture/`, 부가 호출 고정 응답, `$snapshot` 폐기, allowlist `$` → `context`, `offset`·`$ignore_sent_at` | 6.2, 6.3 | I1, I2 | |
-| I5 | 완료 | 전송 계층: 스트림 스키마 사전 검증, 5MB 청크 분할, 이벤트 단위 격리 카운터, `identity_edges` 전송 조건·폐기 필터·isolate LRU | 6.2 공통 3, 6.3 | F2 | |
-| I6 | 완료 | HTTP 셸: 라우팅, gzip 스트리밍 해제와 5MB 상한, DO 바이트 할당량(`WriteKeyQuota`), Rate Limiting, 오류 응답 정책, `/healthz`, 클라이언트 한정 Geo, 본문 키 로그 제거 | 6.2 공통 1·2·5 | I3, I4, I5 | 쓰기 키 매핑은 `INGEST_WRITE_KEYS` Secret |
-| I7 | 완료 | Python SDK 라이브 계약 테스트(`segment-analytics-python` 2.4.0, `posthog` 7.91.4)와 픽스처 녹화 | 6.2 공통 6 | I6 | |
-| I8 | 완료 (Android 13/13·iOS 필수 12/12) | RN SDK 2종 오류 재시도 실측 완료, 기존 실녹화 84개 CI 유지 | 6.2 공통 6, PoC 5 | I6 | [전체 요약](../poc/5/rn-recorder/results/README.md) · [iOS 오류 7개 결과](../poc/5/rn-recorder/results/ios-retry-20261129/README.md): 123요청, 대기·재시작·복구 검증. iOS 장기 401은 선택·미실행. G2 정책 동결은 별도 |
+| I1 | done | Time decision table (`occurred_at`·`time_basis`, invariants), `event_id` (`h1:`/`r1:`, >128-char hash) | 6.3 | F2 | Locked by table-driven tests |
+| I2 | done | Field & string hygiene: ID stringification/quarantine rules, UTF-8 replacement, enum normalization, JSON object wrapping, placeholder ID list | 6.2 Common 1 & 4 | F2 | |
+| I3 | done | Segment adapter: `/v1/b`, `/v1/batch`, settings response, Basic/body `writeKey`, row-by-row mapping table | 6.2, 6.3 | I1, I2 | |
+| I4 | done | PostHog adapter: `/batch/`, `/capture/`, static auxiliary responses, `$snapshot` drop, allowlisted `$` → `context`, `offset` & `$ignore_sent_at` | 6.2, 6.3 | I1, I2 | |
+| I5 | done | Send layer: stream schema pre-validation, 5 MB chunking, per-event quarantine counters, `identity_edges` emission/drop filter/isolate LRU | 6.2 Common 3, 6.3 | F2 | |
+| I6 | done | HTTP shell: routing, streaming gzip decompression & 5 MB cap, DO byte quota (`WriteKeyQuota`), Rate Limiting, error-response policy, `/healthz`, client-only Geo, body-key log scrubbing | 6.2 Common 1, 2, 5 | I3, I4, I5 | Write-key mapping in `INGEST_WRITE_KEYS` Secret |
+| I7 | done | Live Python SDK contract tests (`segment-analytics-python` 2.4.0, `posthog` 7.91.4) and fixture recordings | 6.2 Common 6 | I6 | |
+| I8 | done (Android 13/13 · iOS required 12/12) | Live error-retry measurements for both RN SDKs; 84 recorded CI fixtures preserved | 6.2 Common 6, PoC 5 | I6 | [Full summary](../poc/5/rn-recorder/results/README.md) · [iOS 7 error results](../poc/5/rn-recorder/results/ios-retry-20261129/README.md): 123 requests, wait/restart/recovery verified. Optional iOS long 401 not run. G2 policy freeze separate |
 
-### M1 — 조회 트랙 (M)
+### M1 — Query Track (M)
 
-| ID | 상태 | 작업 | 브리프 | 선행 | 비고 |
+| ID | Status | Task | Brief | Prereqs | Notes |
 |---|---|---|---|---|---|
-| M1 | 완료 | `BasinSqlClient`: REST 호출, `EXPLAIN FORMAT JSON` 바이트 추출, `result.metrics` 반환, 30초 타임아웃 | 6.4, 6.5 | F1 | 엔진 교체 가능 인터페이스 |
-| M2 | 완료 | SQL 정적 가드: `events` `__ingest_ts` 범위 술어 필수, `user_id`/`anonymous_id` 단독 경고, 읽기 전용 강제, `LIMIT` 기본 500·최대 10,000 | 6.4 | F1 | 우회 적대적 테스트 포함 |
-| M3 | 완료 | `ToolRegistry` + 도구 6종, `get_schema` 본문(프루닝·중복 보정·병합 CTE·JSON getter·묘비 안내) | 6.5 | M1, M2, F2 | |
-| M4 | 완료 | `McpHandler`: Streamable HTTP, Bearer 인증 (Access JWT 선택) | 6.5 | M3 | OAuth는 v0 범위 밖 |
-| M5 | 완료 | Workers Cache API 메타데이터 캐시(도구별 5~15분) | 6.4 | M3 | 커스텀 도메인 지연 검증은 PoC 4에서 수행 |
-| M6 | 완료 | 골든 테스트: P1 합성 데이터에 대한 도구 6종 기대 출력 고정 | 6.5 | M3, P1 | |
+| M1 | done | `BasinSqlClient`: REST calls, `EXPLAIN FORMAT JSON` byte extraction, `result.metrics` pass-through, 30 s timeout | 6.4, 6.5 | F1 | Swappable engine interface |
+| M2 | done | Static SQL guard: mandatory `__ingest_ts` range on `events`, standalone `user_id`/`anonymous_id` warning, read-only enforcement, `LIMIT` default 500 / max 10,000 | 6.4 | F1 | Includes adversarial bypass tests |
+| M3 | done | `ToolRegistry` + 6 tools, `get_schema` guide (pruning, dedup, merge CTE, JSON getters, tombstones) | 6.5 | M1, M2, F2 | |
+| M4 | done | `McpHandler`: Streamable HTTP, Bearer auth (optional Access JWT) | 6.5 | M3 | OAuth out of v0 scope |
+| M5 | done | Workers Cache API metadata cache (5–15 min per tool) | 6.4 | M3 | Custom-domain latency verified in PoC 4 |
+| M6 | done | Golden tests: lock expected outputs of all 6 tools against P1 synthetic data | 6.5 | M3, P1 | |
 
-### M1 — 정리 잡 트랙 (C)
+### M1 — Cleanup Track (C)
 
-| ID | 상태 | 작업 | 브리프 | 선행 | 비고 |
+| ID | Status | Task | Brief | Prereqs | Notes |
 |---|---|---|---|---|---|
-| C1 | 완료 | PyIceberg 컨테이너 이미지 + TTL: 365일 초과 닫힌 파티션 메타데이터 드롭(`events`, `identity_edges`) | 6.4 | F5 | |
-| C2 | 완료 | GDPR 배치: 삭제 술어(PostHog `user_id IS NULL` 포함), 공용 기기 묘비 처리, CoW 2단계 커밋, 고아 파일 정리, 컴팩션 OFF/ON, 내부 재시도 계측 | 6.4 | C1 | 실패 시 컴팩션 복구 포함 |
-| C3 | 완료 | Cron(주간 일요일 18:37 UTC) → Workflows(TTL→GDPR) → Containers(`exec`) 오케스트레이션, 파티션 단위 스텝 재개 | 6.4 | C1 | |
-| C4 | 완료 | R2 삭제 큐 파일 형식 + `hapsu queue-delete-user` | 6.6 | C2 | |
+| C1 | done | PyIceberg container image + TTL: metadata drop of closed partitions >365d (`events`, `identity_edges`) | 6.4 | F5 | |
+| C2 | done | GDPR batch: deletion predicate (incl. PostHog `user_id IS NULL`), shared-device tombstones, CoW two-phase commit, orphan cleanup, compaction OFF/ON, internal retry instrumentation | 6.4 | C1 | Includes compaction restoration on failure |
+| C3 | done | Cron (weekly Sunday 18:37 UTC) → Workflows (TTL→GDPR) → Containers (`exec`) orchestration with per-partition step resume | 6.4 | C1 | |
+| C4 | done | R2 deletion queue file format + `hapsu queue-delete-user` | 6.6 | C2 | |
 
-### PoC 트랙 (P) — 구현물을 검증 대상으로 사용
+### PoC Track (P) — Testing the Real Implementation
 
-| ID | 상태 | 작업 | 선행 | 달력 시간 | 비고 |
+| ID | Status | Task | Prereqs | Calendar Time | Notes |
 |---|---|---|---|---|---|
-| P1 | 완료 | 합성 데이터 생성기(이벤트 200종, 키 30~50개, 유저 100만, 중복 1%, 실제 비율 `identify`) | F2 | — | |
-| P2 | 완료 | **PoC 1**: 1~3억 행 적재 후 5개 측정 실행, 리포트 (`poc/1/report.md`) | P1, F5 | 완료 | 판정 `PASS` (아래 실측 전제 참고) |
-| P3 | 진행 중 (별도 머신 24h 소크 실행 중) | **PoC 2**: 24시간 소크 + 장애 주입 + 배포 중 트래픽 | I5, I6 | **24시간 이상** | 인스턴스 `hapsu-soak-dd53ef` |
-| P4 | 진행 중 (별도 머신 당일 본 실행 중) | **PoC 3**: 365일치 당일 본 실행(TTL + GDPR `snap_changed=True`·365일 유저·공용 기기·커밋 실패 주입) + 후속 확인 A(약 26시간 뒤)·B(S+3 이후) | C1, C2, P1 | 당일(G1) + 후속 확인(비차단) | 당일 리포트로 G1 판정 |
-| P5 | 진행 중 (하네스·오프라인 17/17 완료, 실계정 대기) | **PoC 4**: `cf init` → `teardown` 시간, Bearer MCP, 가드레일·캐시 검증 | D1, M4, M5 | — | `poc/4/poc4.mjs`, `poc/4/test/selftest.mjs` 완료. PoC 2·3 후 실계정 실행 (`cf upgrade` 후 커스텀 도메인·`workers.dev` 차단 유지 회귀 확인 포함) |
-| P6 | 대기 | **PoC 5**: 실제 SDK 4종 트래픽, 재시도, 승격 컬럼 채움률, 유출 키 DO 할당량 공격, 1주일 비용 대조 | I7, I8 | **1주일**(청구 대조) | 선행(`I7`·`I8`) 완료 — 하네스·오프라인 자체 검사 선행 착수 가능, 실계정 실행(공격·1주일 청구 대조)은 PoC 2·3 후 사람 승인. 6.8 비용표·스트림 스키마 확정 근거 |
+| P1 | done | Synthetic data generator (200 event types, 30–50 keys, 1M users, 1% duplicates, realistic `identify` ratio) | F2 | — | |
+| P2 | done | **PoC 1**: Load 100M–300M rows, run 5 measurement suites, write report (`poc/1/report.md`) | P1, F5 | done | Verdict `PASS` (see empirical takeaways below) |
+| P3 | done | **PoC 2**: 24-hour soak + fault injection + live traffic across deploys (`poc/2/report.md`) | I5, I6 | done (24.5 h) | Runbook verdict `PASS` (see summary below). Instance `hapsu-soak-dd53ef` torn down |
+| P4 | in progress (same-day main run on separate machine) | **PoC 3**: 365-day same-day main run (TTL + GDPR `snap_changed=True`, 365-day user, shared device, commit fault injection) + Follow-up A (~26 h later) & B (S+3+) | C1, C2, P1 | Same day (G1) + follow-ups (non-blocking) | Same-day report decides G1 |
+| P5 | done (`PASS`) | **PoC 4**: `cf init` → `teardown` timing, Bearer MCP, guardrails & cache verification (`poc/4/report.md`) | D1, M4, M5 | done | Live run `PASS` on 2026-12-01 (`init` 71.22 s, visibility 87.17 s, custom-domain `cache.lookup_ms` p50 4 ms · p95 34 ms vs. 2,165 ms miss, `teardown` 31.23 s · 0 leftovers · 0 remaining custom domains; offline `selftest.mjs` 24/24 PASS) + live `cf upgrade` regression `PASS` (`hapsu-upg-7yd6ks`: custom domains & `workers.dev`/`previews_enabled` disablement preserved across all 3 Workers, 0 leftovers) |
+| P6 | pending | **PoC 5**: Live 4-SDK traffic, retries, promoted-column fill rates, leaked-key DO quota attack, 1-week bill reconciliation | I7, I8 | **1 week** (bill reconciliation) | Prereqs (`I7`, `I8`) done — harness & offline self-tests can start now; live account execution (attack & 1-week billing) awaits human approval after PoC 3. Basis for §6.8 cost table & stream schema freeze |
 
-각 PoC는 단일 명령, 종료 시 정리 보장, `report.md` + 기계 판독 `report.json`(통과 기준별 실측값·판정 코드, 시크릿·계정 ID 제거) 계약을 따릅니다.
+Every PoC follows the contract: single command, guaranteed teardown on exit, `report.md` + machine-readable `report.json` (per-criterion measurements and verdict code, no secrets or account IDs).
 
-**PoC 1 실측으로 확정된 Basin SQL 전제 (2026-11-29, `poc/1/report.md`, `PASS`)**:
-- 예산 거부는 HTTP `400`이 아니라 **`422`, 코드 `40015`**("scan budget exceeded")입니다.
-- Basin SQL은 **CTE를 참조할 때마다 다시 스캔**합니다(2회 스캔 $0.119 vs 3회 참조 $0.356).
-- `EXPLAIN` 추정치는 프루닝 후 남은 파일의 전체 크기라 실제 스캔의 2.3~1,228배이며, SELECT 목록의 스칼라 서브쿼리 안 스캔은 0바이트로 추정됩니다.
-- 월 단위로 쪼개 실행한 고유 유저 수 단순 합산은 틀립니다(퍼널 1단계 +43%, 3단계 −30%).
+**Basin SQL Facts Confirmed by PoC 1 (2026-11-29, `poc/1/report.md`, `PASS`)**:
+- Budget rejections return **`HTTP 422`, code `40015`** ("scan budget exceeded"), not HTTP `400`.
+- Basin SQL **re-scans CTEs on every reference** (two-scan $0.119 vs. 3-reference CTE $0.356).
+- `EXPLAIN` estimates report full post-pruning file sizes (2.3x–1,228x actual scans), and scans inside scalar subqueries in the `SELECT` list estimate as 0 bytes.
+- Naively summing monthly unique-user splits is wrong (step 1 +43%, step 3 −30%).
 
-### M2~M3 — 배포 DX 트랙 (D)
+**PoC 2 Live Summary (2026-11-30, `poc/2/report.md`, Runbook Verdict `PASS`)**:
+- 24.5 hours at 50 events/s steady + 25 bursts at 1,000 events/s (run ID `p2de6zu6`, code including DO byte quota): 5,122,506 acknowledged events with **0** lost; 102,443 edges with **0** lost; visibility latency p50 56.8 s, p95 **86.9 s** (worst hour 141.8 s); 7,782 malformed events with **0** ingested (3,125 valid batch siblings, 0 lost); Pipelines GraphQL `userErrors`/`decodeErrors` **0**; 8 deploys with **0** lost; **0** Worker errors across 221,917 requests (CPU p50 median 3.43 ms, p99 21.27 ms); duplicate rate **0.018%** (all 927 from runner-disconnect retries, 0 platform duplicates). Estimated spend ~$0.12–0.15.
+- Exceptions & unmeasured: Automated harness verdict `FIX_AND_RERUN_POC2` was caused solely by C8 (3 runbook §4.4 exceptions: `byte_rate_limit`, `ip_rate_limit`, `send_failure`, plus 1 `oversize_gzip` connection timeout during the runner's second network outage), accepted as non-Worker defects. C11 went unmeasured because `tail.jsonl` (1.37 GB) exceeded Node's `readFileSync` string-length limit (rehearsal matched 19/19; indirectly confirmed by C6 & C7). Confirm whether `send()` rejects on a deleted stream (`send_failure`) in a one-off check if needed.
 
-| ID | 상태 | 작업 | 브리프 | 선행 | 비고 |
+### M2–M3 — Deploy DX Track (D)
+
+| ID | Status | Task | Brief | Prereqs | Notes |
 |---|---|---|---|---|---|
-| D1 | 완료 | `npx hapsu cf init` / `upgrade` / `status` / `teardown`, npm `package` DeploySource(`build:package`/`prepack`) | 6.6 | F5, I6, M4 | `cf upgrade` 원격 `workers_dev` 보존 반영, 실계정 1회 확인(PoC 4 회귀 포함) 및 G2 후 운영 이름 정책 반영 남음 |
-| D2 | 완료 | `hapsu tool call` (ToolRegistry 재사용) | 6.5 | M3 | |
-| D3 | 대기 | 경계 하드닝 Terraform 예시 (`examples/terraform-edge/`: 커스텀 도메인·Access, PR CI `terraform validate`) | 6.6 | G2 | 풀 스택 TF는 v1 재검토(8절 #14) |
-| D4 | 완료 | 야간 스테이징 E2E (`e2e/`, `.github/workflows/nightly-e2e.yml`) | 6.6 | D1, C3 | 최신 `main` 실계정 PASS(14분, 잔여 0). GitHub 시크릿 등록 완료, 다음 19:17 UTC 자동 실행 확인 예정 |
-| D5 | 진행 중 (초안 작성 완료, G2 후 확정) | 공식 문서: SDK 4종 연동, 설치·업그레이드·CI 가이드(`cf upgrade --source package`/`cf status`)·경계 하드닝 절차(도메인→Access→`ACCESS_AUD`→`workers.dev` 차단)·자격 증명 수동 로테이션(계정 토큰 TF 발급은 `tfstate` 경고 포함 문서만 수록)·GDPR·토큰 권한(`Account Analytics Read`), IP·PII 정책, 비용·지출 상한 공식, 에이전트용 SQL 가이드 | 6.7 | G2 | `docs/guides/` 5종 + `README.md` 사전 릴리스 초안 작성. G1/G2 미확정 항목은 `TODO(G1)`/`TODO(G2)` 표기; CI 가이드·경계 하드닝·수동 로테이션·`workers.dev` 보존 반영 예정 |
-| D6 | 완료 | 관측성: 격리 표본 로그(`ingest.quarantine_sample`, 0.1), `cf status` Pipelines GraphQL 드롭 지표 | 6.7, 8-7 | I5 | 현재 토큰으로 실제 조회 확인 |
+| D1 | done | `npx hapsu cf init` / `upgrade` / `status` / `teardown`, npm `package` DeploySource (`build:package`/`prepack`) | 6.6 | F5, I6, M4 | `cf upgrade` preserves remote `workers_dev` and compares both live streams against the chosen repo/package schema before deploy, blocking on mismatch or fetch failure (incl. `--dry-run`, `--only`, `--skip-verify`). Verified against anonymized live read-only schema fixtures on 2026-11-30 and live `cf upgrade` regression PASS on 2026-12-01 (`hapsu-upg-7yd6ks`: custom domains, secrets, and `workers.dev`/`previews_enabled` disablement preserved). Remaining: post-G2 production naming policy |
+| D2 | done | `hapsu tool call` (reusing `ToolRegistry`) | 6.5 | M3 | |
+| D3 | pending | Edge-hardening Terraform example (`examples/terraform-edge/`: custom domain & Access, PR CI `terraform validate`) | 6.6 | G2 | Full-stack TF revisited in v1 (§8 #14) |
+| D4 | done | Nightly staging E2E (`e2e/`, `.github/workflows/nightly-e2e.yml`) | 6.6 | D1, C3 | Live run on latest `main` PASSED (14 min, 0 leftovers). GitHub secrets configured; awaiting next 19:17 UTC scheduled run |
+| D5 | in progress (drafts written, finalize post-G2) | Official docs: 4-SDK setup, install/upgrade/CI guide (`cf upgrade --source package`/`cf status`), edge-hardening procedure (domain → Access → `ACCESS_AUD` → disable `workers.dev`), manual credential rotation (TF token issuance documented only with `tfstate` warning), GDPR, token scopes (`Account Analytics Read`), IP/PII policy, cost & spend-cap formulas, agent SQL guide | 6.7 | G2 | Pre-release drafts written for 5 guides in `docs/guides/` + `README.md`. Unfrozen G1/G2 items tagged `TODO(G1)`/`TODO(G2)`; CI guide, edge hardening, manual rotation, and `workers.dev` preservation to be folded in |
+| D6 | done | Observability: quarantine sample logs (`ingest.quarantine_sample`, 0.1), `cf status` Pipelines GraphQL drop metrics | 6.7, 8-7 | I5 | Verified live with current token |
 
 ---
 
-## 5. 실행 순서
+## 5. Execution Order
 
 ```text
-M0   F1 → F2 → F3·F4·F5 (완료)
+M0   F1 → F2 → F3 · F4 · F5 (done)
       │
-M1   ├─ 구현   I1~I8 · M1~M6 · C1~C4 (완료)
-      └─ PoC    P1·P2(PoC 1 PASS) · P3(PoC 2 실행 중) · P4(PoC 3 실행 중)
-      ══ G1: PoC 1~3 판정 (사람) ══
-M2   D1·D2·D4·D6(완료) ─→ P5(PoC 4 실계정)    I7·I8(완료) ─→ P6(PoC 5, 1주)
-      ══ G2: 스트림 스키마·오류 응답 정책 동결 (사람) ══
-M3   D3(경계 TF 예시) · D5(문서) · cleanup 이미지/npm 발행 ─→ 새 계정 최종 릴리스 점검
+M1   ├─ Impl    I1–I8 · M1–M6 · C1–C4 (done)
+      └─ PoC     P1 · P2 (PoC 1 PASS) · P3 (PoC 2 PASS) · P4 (PoC 3 in progress)
+      ══ G1: PoC 1–3 Verdict (Human) ══
+M2   D1 · D2 · D4 · D6 (done) ─→ P5 (PoC 4 PASS)    I7 · I8 (done) ─→ P6 (PoC 5, 1 wk)
+      ══ G2: Production Stream Schema & Error-Response Freeze (Human) ══
+M3   D3 (edge TF example) · D5 (docs) · cleanup image/npm publish ─→ Fresh-account final release check
 ```
 
 ---
 
-## 6. 에이전트 팀 운영 규약
+## 6. Agent Team Operating Conventions
 
-- **역할**: 리드(작업 배정, `packages/schema`·`packages/core` 변경 병합, 검토·통합, 게이트 취합) / 구현 워커(독립 자식 워크트리에서 작업 ID 수행, 미커밋 상태로 보고) / 교차 모델 리뷰 유지.
-- **완료 정의**: `pnpm check` 통과, 브리프 규칙별 테스트, 브리프와 다르거나 미명시된 결정 기록, `docs/work-plan.md` 상태 갱신.
-- **Cloudflare 계정 안전 규칙**: 임시 리소스는 `hapsu-<작업ID>-<6자>` 접두사만 생성·삭제. 운영용 이름(`events`, `identity_edges`)은 G2 이후 사람 승인으로만 생성·삭제. 토큰은 환경 변수로만 주입하고 레포·로그·리포트에 남기지 않으며, R2 Admin 토큰은 수집 트랙에 주지 않음. 비용 발생 실행·인스턴스 삭제는 사람 사전 승인.
+- **Roles**: Lead (task assignment, merging `packages/schema` & `packages/core`, review/integration, gate synthesis) / Implementation workers (execute task IDs in isolated child worktrees, report uncommitted) / cross-model review preserved.
+- **Definition of Done**: `pnpm check` passes, tests covering each brief rule, record deviations or unspecified decisions, update task status in `docs/work-plan.md`.
+- **Cloudflare Account Safety Rules**: Only create/delete temporary resources under `hapsu-<taskID>-<6chars>`. Production names (`events`, `identity_edges`) require post-G2 human approval. Inject tokens strictly via environment variables; never leave them in repos, logs, or reports; never give R2 Admin tokens to the Ingest track. Cost-incurring runs and instance deletions require prior human approval.
 
 ---
 
-## 7. 사람이 해야 하는 일 (남은 항목)
+## 7. Human Action Items (Remaining)
 
-| 시점 | 내용 |
+| Timing | Action |
 |---|---|
-| G1 | PoC 1~3 판정 승인(PoC 3은 당일 본 실행 리포트 기준), 폴백 분기 및 `exec` 유지 확정 |
-| M2 | PoC 4 커스텀 도메인 제공(실계정 캐시 `<50ms` 게이트용) |
-| M2 | PoC 5 공격 시뮬레이션·1주일 청구 대조 실행 승인 |
-| G2 | 승격 컬럼 7종·운영 스트림 스키마·오류 응답 정책(`401`, `429` 60초)·비용표 동결 승인 |
-| M3 | `hapsu-cleanup` 컨테이너 이미지·npm `hapsu` 패키지 발행 및 릴리스 승인 |
+| G1 | Approve PoC 1–3 verdicts (PoC 3 based on same-day main run report), fallback branch decision, and keeping `exec` |
+| M2 | Approve PoC 5 attack simulation & 1-week billing reconciliation |
+| G2 | Approve freeze of 7 promoted columns, production stream schemas, error-response policy (`401`, `429` 60 s), and cost table |
+| M3 | Approve publishing `hapsu-cleanup` container image, npm `hapsu` package, and v0 release |
 
 ---
 
-## 8. 미결 사항 (남은 결정)
+## 8. Open Decisions (Remaining)
 
-확정 완료되어 코드·브리프에 반영된 결정은 생략했습니다(v0 Bearer 전용, `INGEST_WRITE_KEYS` Secret, 격리 카운터+표본 로그, 공용 기기 최초 소유자 묘비, 주간 일요일 18:37 UTC TTL→GDPR 스케줄, `WriteKeyQuota` DO 출력 바이트 할당량, Segment RN `2.24.x` 상향 및 실녹화 84개 CI 연결, PoC 3 당일 본 실행+후속 확인 A·B 분리, PyIceberg 내부 재시도 계측 `4f0f459`).
+Resolved decisions already reflected in code and the brief are omitted (v0 Bearer-only, `INGEST_WRITE_KEYS` Secret, quarantine counters + sample logs, shared-device first-owner tombstone, weekly Sunday 18:37 UTC TTL→GDPR schedule, `WriteKeyQuota` DO output byte quota, Segment RN bump to `2.24.x` + 84 recorded CI fixtures, PoC 3 same-day main run + Follow-up A/B split, PyIceberg internal retry instrumentation `4f0f459`).
 
-| # | 사항 | 관련 게이트 | 현재 방침 및 확인 포인트 |
+| # | Topic | Gate | Current Stance & Verification Points |
 |---|---|---|---|
-| 7 | 정리 잡 컨테이너 명령 전달 방식(`exec` 유지 여부) | **G1** | **1차 점검 결정**: PoC 3 당일 본 실행 결과 확인 후 `exec` 유지 최종 확정(리허설: 유실 재시도 0, 148/148 재사용, 최장 `exec` 139초). **외부 사례 점검(2026-11-29)**: `ctx.container.exec()`는 Sandbox SDK 1.0도 채택한 방향이고, HTTP 프록시(`containerFetch`+`sleepAfter`)는 조기 `SIGTERM`·`inflightRequests` 누수 이슈(#138·#162·#241·#242)가 잦으며 스텝별 `start()`+`monitor()`는 ~730회 콜드 스타트 부담이 큼. **PoC 3 중점 관찰**: 365일 `events` 커밋이 **5분(`INACTIVITY_TIMEOUT_MS`)·15분 경계**를 넘을 때 유휴 종료·hang 없이 완주하는지 확인(장시간 커밋만 문제가 나면 해당 스텝만 R2 리포트로 분리 검토). **G1 이후 `exec` 확정 시 보강 후보**: ① `apps/cleanup/src/container.ts` `constructor`에 `setInactivityTimeout` 복구 추가(DO 재시작 대비), ② `stderr` 크기가 문제 되면 `process.output()` 대신 스트리밍 tail 전환(DO 128MB 보호) |
-| 8 | 폐기·미등록 쓰기 키 응답 코드(`401` 유지 여부) | **G2** | **1차 점검 확정 · 실측 근거 완료**: `401` 유지(Android 13/13·iOS 필수 12/12 실측에서 Segment RN `2.24.2`·PostHog RN `4.87.3` 모두 400·401 1회 폐기 확인; Android는 608초 장기 401 재전송 0건, iOS 선택 항목 `segment-401-long`은 미실행). **G2 사람 최종 동결 승인 대기**(구버전 Segment 2.22.x 이하는 계속 재전송함) |
-| 13 | 할당량 초과(`429 quota_exceeded`) 장기 지속 시 정책 | **G2** | **1차 점검 확정 · 실측 근거 완료**: 현 동작(`Retry-After` 최대 60초) 유지. Android·iOS 모두 Segment RN `2.24.2`는 429(~60초)·429+`Retry-After: 10`(~30초) 재시작 후 보존·복구 시 중복 0 전달(장기 시 최대 100회/12시간 후 폐기, SDK 소스), PostHog RN `4.87.3`은 `Retry-After`를 무시하고 이벤트당 3초 간격 4회 시도 후 폐기(iOS 429+`Retry-After` 집계 8회는 앞선 413 배치 축소 영향으로 서로 다른 2개 배치의 각 4회 시도; 연결 끊김은 HTTP 429/503과 달리 양 SDK 모두 재시작 보존·복구 전달). **G2에서 최종 선택 대기**(현 동작 문서 명시 / `Retry-After` 연장 / 초과분 200 폐기) |
-| 14 | 풀 스택 Terraform v1 재검토 | **v1** | **확정 (2026-11-29, 교차 검토·사람 승인)**: Cloudflare Provider `v5.29.0` 기준 Containers Application 리소스 부재 및 `cloudflare_r2_data_catalog.maintenance_config` 읽기 전용 제약으로 v0는 `hapsu cf` 단일 배포 + 경계 하드닝 TF 예시(`examples/terraform-edge/`)로 확정(브리프 4·5·6.6절 반영). **재검토 트리거**: ① Provider에 Container Application 리소스(또는 `worker_version.containers`의 이미지·`instance_type`·`max_instances`) 추가 **AND** ② `cloudflare_r2_data_catalog.maintenance_config` 쓰기·`Update()` 지원(가점: 시크릿 write-only/ephemeral), **OR** ③ TF 의무화로 도입 불가 외부 요청 누적(예: 서로 다른 조직 3곳). 릴리스 체크리스트에서 Provider 변경 이력 추적 |
+| 7 | Cleanup-job container command dispatch (keep `exec`?) | **G1** | **Checkpoint 1 decision**: Confirm keeping `exec` after reviewing PoC 3 same-day main run results (rehearsal: 0 lost-container retries, 148/148 reuse, longest `exec` 139 s). **External precedent check (2026-11-29)**: `ctx.container.exec()` is the same direction Sandbox SDK 1.0 adopted; HTTP proxy (`containerFetch` + `sleepAfter`) suffers frequent early `SIGTERM` and `inflightRequests` leak bugs (#138, #162, #241, #242), while per-step `start()` + `monitor()` incurs ~730 cold starts. **PoC 3 focus**: Verify whether a 365-day `events` commit crossing the **5-min (`INACTIVITY_TIMEOUT_MS`) and 15-min marks** finishes without idle termination or hang (if only long commits hit trouble, consider isolating that step to R2 reports). **Post-G1 hardening candidates if `exec` is confirmed**: (1) restore `setInactivityTimeout` inside `apps/cleanup/src/container.ts` `constructor` (for DO restarts), (2) switch `stderr` from `process.output()` to a streaming tail if size becomes an issue (128 MB DO limit) |
+| 8 | Revoked / unregistered write-key response code (keep `401`?) | **G2** | **Confirmed at Checkpoint 1 · Empirical evidence complete**: Keep `401` (Android 13/13 & iOS required 12/12 recordings confirmed both Segment RN `2.24.2` and PostHog RN `4.87.3` discard 400 and 401 after 1 attempt; Android observed 0 retries across 608 s long 401; optional iOS `segment-401-long` not run). **Awaiting final human freeze at G2** (older Segment ≤2.22.x keeps retrying) |
+| 13 | Prolonged quota-exceeded (`429 quota_exceeded`) policy | **G2** | **Confirmed at Checkpoint 1 · Empirical evidence complete**: Keep current behavior (`Retry-After` capped at 60 s). On both Android and iOS, Segment RN `2.24.2` survives restarts on 429 (~60 s) and 429+`Retry-After: 10` (~30 s) and delivers on recovery with 0 duplicates (up to 100 attempts / 12 h before discard per SDK source); PostHog RN `4.87.3` ignores `Retry-After` and discards after 4 attempts spaced ~3 s apart per event (iOS 429+`Retry-After` total of 8 attempts was 4 attempts each on two separate batches caused by prior 413 batch shrinking; unlike HTTP 429/503, network disconnects survived restart and delivered on both SDKs). **Awaiting final G2 choice** (document current behavior / extend `Retry-After` / drop overflow with 200) |
+| 14 | Full-stack Terraform revisit in v1 | **v1** | **Confirmed (2026-11-29, cross-reviewed & human-approved)**: Because Cloudflare Provider `v5.29.0` lacks a Containers Application resource and `cloudflare_r2_data_catalog.maintenance_config` is read-only, v0 uses `hapsu cf` exclusively plus edge-hardening TF examples (`examples/terraform-edge/`) (reflected in brief §§4, 5, 6.6). **Re-evaluation triggers**: (1) Provider adds a Container Application resource (or `worker_version.containers` image/`instance_type`/`max_instances`) **AND** (2) `cloudflare_r2_data_catalog.maintenance_config` supports writes/`Update()` (bonus: write-only/ephemeral secrets), **OR** (3) accumulated external requests blocked by mandatory TF policies (e.g., 3 distinct organizations). Track Provider changelogs in the release checklist |
 
 ---
 
-## 9. 현재 상태와 인수인계 (2026-11-30 기준)
+## 9. Current Status and Handoff (as of 2026-11-30)
 
-새 세션이 이 절만 읽고 이어받을 수 있도록 핵심 상태만 유지합니다. 장시간 PoC(PoC 2·3) 실행 절차는 [poc-runbook.md](./poc-runbook.md)에 있습니다.
+Keep only essential state here so a new session can pick up by reading this section alone. Procedures for long-running PoCs (PoC 2 & 3) live in [poc-runbook.md](./poc-runbook.md).
 
-**코드베이스 상태 (`main`, 최신 커밋 `1cd33a1`)**
-- 최근 통합: 1차 점검 전 코드리뷰·구조 단순화(`5270883`..`c9f269a`), PR #1(`1a54225`, Android 13/13·iOS 5/12 실녹화 84개), 병렬 3건 통합(`5b2ce30` 실녹화 84개 CI 연결·`responses.ts` 갱신, `52bf94a` CLI `cf upgrade`·npm `package` DeploySource, `832d45b` PoC 4 하네스·오프라인 17/17), `c7e4dfd`(컨테이너 `exec` 외부 사례 점검 반영), `e35324a`(D5 공식 가이드 초안 5종·README), `e26ba3b`(v0 경계 하드닝 TF 스코프 확정·`cf upgrade` `workers.dev` 보존), PR #2(`1cd33a1`, I8 iOS 오류 7개 실측 완료·`responses.ts` 주석 갱신).
-- 통합 검증 통과(Node `v24.15.0`): `pnpm check` 60파일 2,192 테스트 PASS + `poc/4/test/selftest.mjs` 17/17 + `poc/5/rn-recorder/selftest/selftest.ts` 54/54 + cleanup `pytest` 173 + `poc/3/poc3 selftest` 83 + `provision` `pytest` 12.
-- PoC 3 리허설 기준선(`poc/3/rehearsal/report.md`, 75일·295파일): `events` 커밋 139초(`head_moved_during_commit: true`, 충돌 0), `identity_edges` 커밋 15초, 파티션당 rewrite 15.1초(365일치 단순 곱 약 3시간 추정), 피크 메모리 234MB, 컨테이너 재사용 148/148, 고아/표시 객체 0.
+**Codebase State (`main`, latest commit `c6b2a7c`)**
+- Recent integrations: pre-Checkpoint-1 code review & simplification (`5270883`..`c9f269a`), PR #1 (`1a54225`, 84 real recordings: Android 13/13 & iOS 5/12), 3 parallel merges (`5b2ce30` wiring 84 recordings into CI & updating `responses.ts`, `52bf94a` CLI `cf upgrade` & npm `package` DeploySource, `832d45b` PoC 4 harness & offline 17/17), `c7e4dfd` (container `exec` external precedent review), `e35324a` (D5 5 official guide drafts & README), `e26ba3b` (v0 edge-hardening TF scope & `cf upgrade` `workers.dev` preservation), PR #2 (`1cd33a1`, I8 iOS 7 error measurements complete & `responses.ts` comments updated), PR #3 (`87160bf`, 30-column schema, web SDKs, privacy env vars), PR #4 (`34b3b45`, scheduled GDPR ID fix & PoC 3 harness recovery), `25a6acd`..`c32eaf7` (CLI schema compatibility guard, parallel cleanup TTL, PoC 4 custom-domain wait, docs/README overhaul), PR #6 (`c6b2a7c`, PoC 2 24.5-hour soak report `PASS`).
+- Integrated verification passing (Node `v24.15.0`): `pnpm check` 60 files / 2,192 tests PASS + `poc/4/test/selftest.mjs` 17/17 + `poc/5/rn-recorder/selftest/selftest.ts` 54/54 + cleanup `pytest` 173 + `poc/3/poc3 selftest` 83 + `provision` `pytest` 12.
+- PoC 3 rehearsal baseline (`poc/3/rehearsal/report.md`, 75 days / 295 files): `events` commit 139 s (`head_moved_during_commit: true`, 0 conflicts), `identity_edges` commit 15 s, per-partition rewrite 15.1 s (~3 h simple extrapolation for 365 days), peak memory 234 MB, container reuse 148/148, 0 orphans/markers.
 
-**계정에 남아 있는 리소스 (함부로 삭제 금지)**
-- **PoC 1 스택** `hapsu-p2-wejnc9` (`poc/1/STACK`): 버킷·테이블만 유지(1억 행, 약 18GB). `events_x6`가 `events` 데이터 파일을 참조하므로 purge 드롭 금지.
-- **PoC 2 소크 인스턴스** `hapsu-soak-dd53ef`: PoC 2 진행 중(`Long-run-PoC` 워크트리의 `poc/.state/soak-instance.json`). 삭제 금지.
-- **PoC 3 본 실행 인스턴스**: 별도 머신에서 실행 중(후속 확인 A·B 종료까지 유지).
-- 스테이징 인스턴스·임시 인스턴스: 없음(모두 정리 완료). 점검 명령: `uv run --script poc/lib/provision/provision.py list`
+**Remaining Account Resources (Do Not Delete Casually)**
+- **PoC 1 stack** `hapsu-p2-wejnc9` (`poc/1/STACK`): Bucket & tables retained (100M rows, ~18 GB). Do not purge-drop `events_x6` because it shares `events` data files.
+- **PoC 3 main-run instance**: Running on a separate machine (keep until Follow-up Checks A & B finish).
+- PoC 2 soak instance (`hapsu-soak-dd53ef`) and temporary/staging instances: cleaned up (`provision.py list` confirmed empty). Check command: `uv run --script poc/lib/provision/provision.py list`
 
-**다음에 할 일 (순서대로)**
-1. **PoC 2·3 완료 대기 → G1(2차 점검) 판정**: PoC 2 리포트 + PoC 3 당일 본 실행 리포트로 2절 G1 큐 판정(PoC 3 후속 확인 A·B는 비차단 진행 후 인스턴스 정리).
-2. **PoC 2·3 종료 뒤 실계정 검증 묶음**:
-   - **PoC 4 (`P5`) 실계정 실행** (커스텀 도메인 연결 포함)
-   - **`hapsu cf upgrade` 실계정 1회 확인** (커스텀 도메인·`workers.dev` 차단 보존 회귀 확인 포함)
-   - **수집 Worker 서버 처리 시간 p50 ~370ms 원인 실측** (`timings_ms` 계측 반영 완료)
-   - **야간 E2E(D4) GitHub Actions 자동 실행 첫 결과 확인** (19:17 UTC)
-3. **PoC 5 (`P6`) 하네스 준비·실행 → G2 동결**: I8 완료로 선행 해제됨(하네스·오프라인 자체 검사는 PoC 2·3 대기 중 선행 가능) → PoC 5 실계정 실행(공격 시뮬레이션·1주일 청구 대조) → 2절 G2 큐 판정 및 스키마·오류 응답·비용표 동결.
-4. **M3 v0 릴리스**: D3(경계 TF 예시), D5(외부 셀프호스터 문서), G2 후 운영 이름 정책 반영, cleanup 컨테이너 이미지·npm `hapsu` 발행, 새 계정 최종 점검. *(D5 문서 초안·릴리스 워크플로 초안은 PoC 대기 중 선행 가능)*
+**Next Steps (In Order)**
+1. **Await PoC 3 completion → G1 (Checkpoint 2) verdict**: PoC 1 & 2 are `PASS`. Once the PoC 3 same-day main run report lands, evaluate Section 2 G1 cues (run Follow-up Checks A & B non-blocking, then tear down the instance).
+2. **Post-PoC 3 live-account verification batch**:
+   - ~~**PoC 4 (`P5`) live run**~~ **done (`PASS`, 2026-12-01)** (`poc/4/report.md`)
+   - ~~**One live `hapsu cf upgrade` check**~~ **done (`PASS`, 2026-12-01)** (`hapsu-upg-7yd6ks`: custom domains & `workers.dev`/`previews_enabled` disablement preserved across all 3 Workers)
+   - **Investigate Ingest Worker server latency p50 ~370 ms** (`timings_ms` instrumentation already merged)
+   - **(Optional) One-off PoC 2 `send_failure` check** (confirm `send()` on a deleted stream throws and returns 503)
+   - **Verify first scheduled GitHub Actions Nightly E2E (D4) run** (19:17 UTC)
+3. **PoC 5 (`P6`) harness prep & run → G2 freeze**: Unblocked now that I8 is done (harness & offline self-tests can run while waiting for PoC 3) → live PoC 5 run (attack simulation & 1-week bill reconciliation) → evaluate Section 2 G2 cues and freeze schema, error-response policy, and cost table.
+4. **M3 v0 Release**: D3 (edge TF example), D5 (external self-hoster docs), post-G2 production naming policy, publish cleanup container image & npm `hapsu` package, final fresh-account verification. *(D5 doc drafts and release workflow drafts can proceed in parallel during PoC waits.)*
 
-**운영·작업 방식 메모**
-- **커밋·푸시 vs 승인**: 검토·테스트를 마친 변경은 리드가 판단해 커밋·푸시하고 사후 알림(사용자 지시, 2026-11-29). Cloudflare 인스턴스 삭제와 비용 발생 실행은 사전 승인.
-- **동시 배포 회피**: 이 머신의 Node IPv6 `fetch failed` 이슈(CLI에 재시도 및 주소당 2초 대기 적용 완료)와 계정 충돌 방지를 위해 인스턴스 배포 실행은 동시에 여러 개 돌리지 않음.
-- **환경**: Node 24(`.nvmrc`, 현재 설치 `v24.15.0`, 기본 Node 20이므로 `nvm use` 또는 `$HOME/.nvm/versions/node/v24.*/bin` 사용). 토큰은 루트 `.env`에서 읽고 출력 금지.
-- **도구 주의사항**: Cloudflare API를 Python `urllib`로 부르면 403/1010 봇 차단에 걸리므로 `curl` 또는 Node `fetch` 사용. `gh run view --log`는 64KiB 초과 줄에서 출력이 끊기므로 원본 로그는 `gh api repos/<owner>/<repo>/actions/jobs/<id>/logs`로 확인.
+**Operational & Working Notes**
+- **Commit/push vs. approval**: After review and tests pass, the lead commits and pushes at their discretion and notifies afterward (user instruction, 2026-11-29). Deleting Cloudflare instances and running cost-incurring executions still require prior approval.
+- **Avoid concurrent deploys**: Do not run multiple instance deployments concurrently to avoid account collisions and this machine's Node IPv6 `fetch failed` issue (CLI now retries with a 2 s per-address timeout).
+- **Environment**: Node 24 (`.nvmrc`, currently `v24.15.0`; shell default is Node 20, so use `nvm use` or `$HOME/.nvm/versions/node/v24.*/bin`). Load tokens from root `.env` and never print them.
+- **Tool caveats**: Calling the Cloudflare API via Python `urllib` hits bot blocking (403/1010)—use `curl` or Node `fetch`. `gh run view --log` truncates lines over 64 KiB—fetch raw logs via `gh api repos/<owner>/<repo>/actions/jobs/<id>/logs`.

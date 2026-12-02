@@ -13,9 +13,17 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, TYPE_CHECKING, Any
 
-from hapsu_cleanup import gdpr, ttl
+from pyiceberg.exceptions import (
+    CommitStateUnknownException,
+    ServerError,
+    ServiceUnavailableError,
+    TooManyRequestsError,
+)
+from requests import RequestException
+
+from hapsu_cleanup import ttl
 from hapsu_cleanup.catalog import connect
 from hapsu_cleanup.config import (
     ConfigError,
@@ -29,6 +37,9 @@ from hapsu_cleanup.gdpr_lease import validate_owner
 from hapsu_cleanup.maintenance import CloudflareMaintenance, MaintenanceClient
 from hapsu_cleanup.report import EXIT_CONFIG, Redactor, emit, error_text, utc_now_iso
 from hapsu_cleanup.store import LocalStore, ObjectStore, R2Store, r2_credentials_from_token
+
+if TYPE_CHECKING:
+    from hapsu_cleanup import gdpr
 
 ENV_HELP = """\
 environment:
@@ -57,6 +68,7 @@ GDPR_ENV_HELP = (
 )
 
 GDPR_ACTIONS = ("plan", "pause", "rewrite", "commit", "finalize", "abort", "run", "status", "restore-compaction", "release")
+GDPR_TABLE_ORDER = ("events", "identity_edges")
 # Units that never take the lease and write nothing.
 READ_ONLY_ACTIONS = ("status",)
 
@@ -139,7 +151,7 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "rewrite":
             p.add_argument("--unit", required=True, help="unit from plan, <table>/<YYYY-MM-DD>")
         if name == "commit":
-            p.add_argument("--table", required=True, choices=gdpr.TABLE_ORDER)
+            p.add_argument("--table", required=True, choices=GDPR_TABLE_ORDER)
     return parser
 
 
@@ -185,6 +197,8 @@ def _identifier_redactions(ctx: gdpr.GdprContext, batch_id: str | None) -> dict[
     Short values (under 6 characters) are skipped; they would mangle unrelated text."""
     if not batch_id:
         return {}
+    from hapsu_cleanup import gdpr
+
     targets = ctx.cached_targets(batch_id)
     if targets is None:
         try:
@@ -200,6 +214,8 @@ def _identifier_redactions(ctx: gdpr.GdprContext, batch_id: str | None) -> dict[
 
 
 def _gdpr_action(ctx: gdpr.GdprContext, args: argparse.Namespace) -> dict[str, Any]:
+    from hapsu_cleanup import gdpr
+
     if args.action in ("plan", "run"):
         queue = args.queue_file.read_bytes() if args.queue_file else None
         if args.action == "plan" and args.dry_run:
@@ -227,7 +243,18 @@ def _gdpr_action(ctx: gdpr.GdprContext, args: argparse.Namespace) -> dict[str, A
 
 def _error_fields(exc: Exception) -> dict[str, Any]:
     """Machine-readable fields of a failure, beside the human-readable `error`."""
+    from hapsu_cleanup import gdpr
+
     return gdpr.error_fields(exc)
+
+
+def _ttl_error_fields(exc: Exception) -> dict[str, Any]:
+    """Classify TTL top-level errors without importing the GDPR / PyArrow modules."""
+    if isinstance(exc, CommitStateUnknownException):
+        return {"error_code": "commit_unknown"}
+    if isinstance(exc, (RequestException, OSError, ServerError, ServiceUnavailableError, TooManyRequestsError)):
+        return {"error_code": "transient"}
+    return {"error_code": "terminal"}
 
 
 def run_gdpr(
@@ -238,6 +265,8 @@ def run_gdpr(
     maintenance: MaintenanceClient | None = None,
     hooks: gdpr.Hooks | None = None,
 ) -> int:
+    from hapsu_cleanup import gdpr
+
     redactor = Redactor()
     started_at = utc_now_iso()
     base = {"job": "gdpr", "action": args.action}
@@ -302,9 +331,17 @@ def main(
 
     try:
         catalog = connect(settings.catalog)
-        payload = ttl.run(catalog, settings, as_of=args.as_of, retention_days=retention_days, dry_run=args.dry_run)
+        catalog_factory = (lambda: connect(settings.catalog)) if settings.catalog.kind == "rest" else None
+        payload = ttl.run(
+            catalog,
+            settings,
+            as_of=args.as_of,
+            retention_days=retention_days,
+            dry_run=args.dry_run,
+            catalog_factory=catalog_factory,
+        )
     except Exception as exc:
-        payload = {"job": args.job, "ok": False, "error": error_text(exc), **_error_fields(exc)}
+        payload = {"job": args.job, "ok": False, "error": error_text(exc), **_ttl_error_fields(exc)}
     payload = {**payload, "started_at": started_at, "finished_at": utc_now_iso()}
     return emit(payload, redactor, stdout)
 

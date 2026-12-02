@@ -812,6 +812,121 @@ def main() -> int:
         check("proxy matches a table commit", bool(COMMIT_PATH.match(f"/{acct}/bkt/v1/{acct}_bkt/namespaces/hapsu/tables/events")))
         check("proxy ignores credentials", not COMMIT_PATH.match(f"/{acct}/bkt/v1/p/namespaces/hapsu/tables/events/credentials"))
 
+        # run_sql retry + window bisection on timeout
+        attempts = {"n": 0}
+
+        def fake_hapsu_retry(_args, **_kwargs):
+            attempts["n"] += 1
+            if attempts["n"] == 1:
+                return 0, json.dumps({"ok": False, "error": {"code": "timeout", "retryable": True}}), ""
+            return 0, json.dumps({"ok": True, "columns": ["n"], "rows": [[42]], "query": {"bytes_scanned": 100}}), ""
+
+        sleeps: list[float] = []
+        with patch.object(checks, "hapsu", side_effect=fake_hapsu_retry):
+            res = checks.run_sql("bkt", "SELECT 42 AS n", retries=2, sleep=sleeps.append)
+            check("run_sql retries retryable timeout and succeeds", res["rows"] == [{"n": 42}] and attempts["n"] == 2 and len(sleeps) == 1)
+
+        with patch.object(checks, "hapsu", return_value=(0, json.dumps({"ok": False, "error": {"code": "invalid_sql", "retryable": False}}), "")) as m_nonret:
+            try:
+                checks.run_sql("bkt", "BAD SQL", retries=3, sleep=lambda _s: None)
+                check("run_sql does not retry non-retryable error", False)
+            except HarnessError as exc:
+                check("run_sql does not retry non-retryable error", m_nonret.call_count == 1 and not isinstance(exc, checks.SqlTimeoutError))
+
+        with patch.object(checks, "hapsu", return_value=(0, json.dumps({"ok": False, "error": {"code": "timeout", "retryable": True}}), "")) as m_to:
+            try:
+                checks.run_sql("bkt", "SLOW SQL", retries=1, sleep=lambda _s: None)
+                check("run_sql raises SqlTimeoutError after exhausting retries", False)
+            except checks.SqlTimeoutError:
+                check("run_sql raises SqlTimeoutError after exhausting retries", m_to.call_count == 2)
+
+        seen_windows: list[tuple[str, str]] = []
+        retries_by_span: dict[int, int] = {}
+
+        def fake_run_sql(_bucket, sql, **kwargs):
+            if "hapsu.identity_edges" in sql:
+                return {"rows": [], "bytes_scanned": 10, "estimated_bytes": 10, "elapsed_ms": 5, "warnings": []}
+            import re
+
+            m = re.search(r"TIMESTAMP '(\d{4}-\d{2}-\d{2})T00:00:00'.*TIMESTAMP '(\d{4}-\d{2}-\d{2})T00:00:00'", sql)
+            assert m is not None
+            a_s, b_s = m.group(1), m.group(2)
+            a_d, b_d = date.fromisoformat(a_s), date.fromisoformat(b_s)
+            span = (b_d - a_d).days
+            retries_by_span[span] = kwargs.get("retries", checks.SQL_RETRIES)
+            # Simulate 1st query (COUNT) succeeding on 5-day window and 2nd query (CASE) timing out,
+            # verifying both bisection and per-query bytes_scanned/queries accounting.
+            if span > 2:
+                if "COUNT(*) AS n" in sql:
+                    return {"rows": [], "bytes_scanned": 70, "estimated_bytes": 70, "elapsed_ms": 10, "warnings": []}
+                raise checks.SqlTimeoutError("simulated window timeout on cats")
+            if "COUNT(*) AS n" in sql:
+                seen_windows.append((a_s, b_s))
+                rows_out = [{"d": (a_d + timedelta(days=i)).isoformat(), "n": 10} for i in range(span)]
+                return {"rows": rows_out, "bytes_scanned": 50, "estimated_bytes": 50, "elapsed_ms": 10, "warnings": []}
+            return {"rows": [], "bytes_scanned": 50, "estimated_bytes": 50, "elapsed_ms": 10, "warnings": []}
+
+        with patch.object(checks, "run_sql", side_effect=fake_run_sql):
+            rc_split = checks.row_checks("bkt", date(2026, 11, 29), date(2026, 11, 1), date(2026, 11, 6))
+            # Splits: [1,6) -> [1,3) (ok) + [3,6) -> [3,4) (ok) + [4,6) (ok).
+            # Successful calls: 2 partial COUNTs (70 each) + 3*2 leaf queries (50 each) + 1 edges (10) = 9 queries, 450 bytes.
+            check("row_checks bisects timed-out multi-day windows, uses 1 retry on multi-day and 3 on 1-day, and counts all billed queries",
+                  len(rc_split["rows_by_day"]) == 5
+                  and sum(rc_split["rows_by_day"].values()) == 50
+                  and len(seen_windows) == 3
+                  and retries_by_span.get(5) == checks.MULTI_DAY_SQL_RETRIES
+                  and retries_by_span.get(1) == checks.SQL_RETRIES
+                  and rc_split["queries"] == 9
+                  and rc_split["bytes_scanned"] == 450)
+
+        with patch.object(checks, "run_sql", side_effect=checks.SqlTimeoutError("1-day timeout")):
+            try:
+                checks.row_checks("bkt", date(2026, 11, 29), date(2026, 11, 1), date(2026, 11, 2))
+                check("row_checks re-raises SqlTimeoutError on 1-day window", False)
+            except checks.SqlTimeoutError:
+                check("row_checks re-raises SqlTimeoutError on 1-day window", True)
+
+        # c_workflow includes truncated commit step (exec_ms=None) as longest_step with fallback job_s
+        st_wf = _synthetic_state(tmp, "wf-truncated-commit", {
+            "instance": "hapsu-p4-selfts",
+            "setup_day": "2026-11-29",
+            "profile": "scaled",
+            "phases": {"run": {"early": True}},
+        })
+        st_wf.write_result("run-gdpr-instance.json", {
+            "status": "complete",
+            "steps": [
+                {"type": "step", "name": "plan-1", "success": True, "start": "2026-11-30T10:00:00Z", "end": "2026-11-30T10:00:10Z",
+                 "output": '{"job":"gdpr","report":{"ok":true}...[truncated output]', "attempts": [{}]},
+                {"type": "step", "name": "rewrite events/2026-09-25-1", "success": True, "start": "2026-11-30T10:00:11Z", "end": "2026-11-30T10:01:15Z",
+                 "output": json.dumps({"durationMs": 62900, "reusedContainer": True, "report": {"ok": True}}), "attempts": [{}]},
+                {"type": "step", "name": "commit events-1", "success": True, "start": "2026-11-30T10:02:00Z", "end": "2026-11-30T10:10:40Z",
+                 "output": '{"job":"gdpr","args":["commit"],"report":{"summary":{"huge":"..."}...[truncated output]', "attempts": [{}]},
+                {"type": "step", "name": "commit events (stale 1)-1", "success": True, "start": "2026-11-30T10:11:00Z", "end": "2026-11-30T10:12:00Z",
+                 "output": '{"job":"gdpr","args":["commit"],"report":{"summary":{"huge":"..."}...[truncated output]', "attempts": [{}]},
+                {"type": "step", "name": "stop container-1", "success": True, "start": "2026-11-30T10:12:01Z", "end": "2026-11-30T10:12:02Z",
+                 "output": json.dumps({"wasRunning": True}), "attempts": [{}]},
+            ],
+        })
+        st_wf.write_result("run-batch-state.json", {
+            "history": [
+                {"action": "plan", "duration_ms": 4900},
+                {"action": "commit", "table": "events", "duration_ms": 516749.1},
+                {"action": "commit", "table": "events", "duration_ms": 42100.0},
+            ],
+        })
+        st_wf.write_result("run-batch-report.json", {"peak_memory_mb": 420.5})
+        wf_ctx = report.Ctx(st_wf)
+        wf_entry = report.c_workflow(wf_ctx)
+        wf_m = wf_entry["measured"]
+        check("c_workflow includes truncated commit step as longest_step, resolves round-0 vs stale-1 job_s, and excludes stop container",
+              wf_entry["verdict"] == "PASS"
+              and wf_m["job_steps"] == 4
+              and wf_m["longest_step"] == {"name": "commit events", "wall_s": 520.0, "exec_s": None, "job_s": 516.7}
+              and report._step_job_s(wf_ctx, {"name": "commit events (stale 1)"}) == 42.1
+              and wf_m["steps_reusing_container"] == "1/1"
+              and wf_m["steps_reuse_unobserved"] == 2)
+
         # local GDPR CLI sequence (lease owner propagation, round handoff, prepare-step failure check)
         _check_local_gdpr_cli(tmp, check)
     finally:

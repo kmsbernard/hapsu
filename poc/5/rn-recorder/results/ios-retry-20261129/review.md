@@ -1,21 +1,21 @@
-# I8 iOS 측정 독립 리뷰
+# Independent Review of I8 iOS Measurements
 
-2026-11-30, Claude Code / Sonnet으로 별도 읽기 전용 리뷰를 실행했습니다. 검토 대상은 I8 변경분, 측정 보고서, 완료된 7개 실행의 원본 요청·타임라인, 완료본 선택 및 audit 스크립트입니다. 리뷰어는 파일이나 시뮬레이터를 변경하지 않았습니다.
+On 2026-11-30, an independent read-only review was conducted using Claude Code / Sonnet. Reviewed artifacts included the I8 diff, measurement reports, raw requests and timelines from all 7 completed runs, and the selection and audit scripts. The reviewer did not modify any files or touch the simulator.
 
-## 판정과 대응
+## Verdict and Actions Taken
 
-Critical/high 지적은 없었습니다. 7개 시나리오 완료, 123개 요청, 대기 시간, SDK별 시도 횟수·전달 수·중복 0건, 원본과 선택본의 일치 및 압축 파일 해시가 근거와 맞는다고 확인했습니다.
+No critical or high findings were raised. The reviewer confirmed all 7 scenarios completed, 123 requests, wait durations, per-SDK attempt and delivery counts with 0 duplicates, parity between raw and selected runs, and matching archive checksums.
 
-| 지적 | 대응 |
+| Finding | Action Taken |
 |---|---|
-| Medium: gitignore된 원본이 워크트리 삭제 시 유실될 수 있음 | 압축 파일을 `~/.local/share/hapsu/recordings/`에 추가 보관하고 해시 확인. README에 로컬 보관 범위와 복원 방법 명시. |
-| Low: `responses.ts`의 iOS 실측 범위가 넓게 표현됨 | RN 400/401/413/429/503으로 한정하고 608초 401 관찰은 Android라고 명시. |
-| Low: 연결 끊김 설명이 quota 항목에 포함됨 | 별도 주석으로 이동. quota의 60초 cap이 PostHog의 네 번 시도 후 폐기를 방지하지 못한다는 점 명시. |
-| Low: PostHog 429+Retry-After의 미전송 probe 보존 설명이 모호함 | 두 probe는 재시작 전 생성·큐 보관, 재시작 후 최초 업로드되어 각각 네 번 시도 후 폐기됐다고 명시. |
-| Low: audit의 자동 검증 범위가 전체 실행 유효성을 포괄하지 않음 | 전면 유지 관찰은 실행 절차에 의존함을 명시. 리뷰어가 헤더 없는 429의 헤더 부재, 중단된 실행의 probe 유입 없음, runner의 프로세스 종료·재실행과 SDK 앱 실행 이벤트를 추가 확인. |
+| Medium: Gitignored raw archive could be lost if the worktree is deleted | Copied the archive to `~/.local/share/hapsu/recordings/` and verified SHA-256. Documented local-storage scope and restore instructions in the README. |
+| Low: Comment in `responses.ts` overstated iOS live-measurement coverage | Narrowed wording to RN 400/401/413/429/503 and explicitly attributed the 608 s 401 observation to Android. |
+| Low: Disconnect explanation was folded into the quota comment | Moved into a separate comment and clarified that the 60 s quota cap does not prevent PostHog from discarding after 4 attempts. |
+| Low: Description of unsent-probe preservation in PostHog 429+Retry-After was ambiguous | Clarified that the two probes were created and queued before restart, uploaded for the first time after restart, and discarded after 4 attempts each. |
+| Low: Automated audit does not cover every aspect of run validity | Documented that foreground observation relies on execution procedure. Reviewer manually verified from raw logs the missing `Retry-After` on headerless 429, zero probe leakage from the aborted run, and matching runner terminate/launch + SDK app-launch events. |
 
-PostHog의 429+Retry-After 집계 8회는 같은 probe의 8회 시도가 아니라 서로 다른 두 배치의 각 4회 시도입니다. 앞선 413이 남긴 배치 크기의 영향이 있으므로 이벤트별 검증을 함께 읽어야 한다는 점도 재확인했습니다. 다음 독립 측정에서는 시나리오 시작 전 앱 재시작으로 이 영향을 줄일 수 있습니다.
+Reconfirmed that PostHog's aggregate count of 8 attempts on `429+Retry-After` represents 4 attempts each across two distinct batches rather than 8 attempts on a single probe, influenced by batch-size shrinking carried over from the preceding 413—so per-event verification must be read alongside the summary table. Future independent runs can restart the app before each scenario to eliminate this carry-over.
 
-리뷰어는 `pnpm check`·후처리를 직접 실행하지 않았으며, 기존 84개 픽스처 수와 기본 5개 시나리오를 재검증하지 않았습니다. 전체 검사와 원본 재생성 검증은 작업 세션에서 별도로 통과했습니다. 자동 audit를 보강한 것으로 오해하지 않도록 수동 추가 확인과 자동 판정을 구분했습니다.
+The reviewer did not run `pnpm check` or the post-processor directly and did not re-verify the 84 pre-existing fixtures or the 5 baseline scenarios; full checks and archive reproduction passed separately in the working session. Manual reviewer checks and automated audit checks are kept explicitly distinct so automated coverage is not overstated.
 
-서버 응답 정책 동결(G2), 선택 항목 iOS 장기 401 관찰, Cloudflare 적재 검증은 이번 리뷰의 완료 판정에 포함되지 않습니다.
+Freezing server response policy (G2), optional iOS long-401 observation, and Cloudflare ingestion validation remain outside the completion scope of this review.

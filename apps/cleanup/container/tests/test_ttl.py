@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -341,3 +342,218 @@ def test_summary_check_requires_delete_and_nothing_added():
     assert ttl.metadata_only_problems({**ok, "deleted-records": "6"}, plan)
     plan.files = [object(), object()]  # type: ignore[list-item]
     assert ttl.plan_differences(ok, plan) == ["deleted-data-files=3, planned 2", "removed-files-size=90, planned 100"]
+
+
+def test_manifest_cache_avoids_duplicate_avro_reads_and_restores_io(catalog, catalog_env):
+    """plan_expired reads each manifest once; _commit_drop reuses cached .avro bytes instead of re-reading."""
+    table = create_table(catalog, NAMESPACE, "events")
+    # Separate appends create distinct manifests (one per day).
+    for day, count in ((OLD, 2), (DAY_BEFORE_CUTOFF, 3), (CUTOFF, 4), (RECENT, 2), (TODAY, 1)):
+        append_days(table, {day: count}, "events")
+
+    avro_reads: list[str] = []
+    loaded_tables: list[Table] = []
+    real_load = catalog.load_table
+
+    class _CountingCatalog:
+        def load_namespace_properties(self, ns):
+            return catalog.load_namespace_properties(ns)
+
+        def load_table(self, identifier):
+            tbl = real_load(identifier)
+            inner_io = tbl.io
+            orig_new_input = inner_io.new_input
+
+            def counted_new_input(location: str):
+                if location.endswith(".avro"):
+                    avro_reads.append(location)
+                return orig_new_input(location)
+
+            inner_io.new_input = counted_new_input  # type: ignore[method-assign]
+            loaded_tables.append(tbl)
+            return tbl
+
+    payload = run(_CountingCatalog(), catalog_env, settings={"tables": ("events",)})
+    result = by_table(payload)["events"]
+
+    assert payload["ok"] is True
+    assert result["status"] == "dropped"
+    assert result["rows"] == 5 and result["files"] == 2
+    assert result["manifests"]["total"] >= 5
+    # Manifest list + the 2 expired manifests are hit in cache during _commit_drop.
+    assert result["manifests"]["cache_hits"] >= 3
+    assert result["manifests"]["cache_bytes"] > 0
+    assert {"load_ms", "plan_ms", "commit_ms"} == result["timings_ms"].keys()
+    assert all(v >= 0 for v in result["timings_ms"].values())
+    # Every .avro path read from the underlying FileIO was fetched at most once.
+    assert len(avro_reads) == len(set(avro_reads))
+    # Table FileIO is restored after the attempt completes.
+    assert loaded_tables and not isinstance(loaded_tables[0].io, ttl._CachingAvroFileIO)
+
+
+def test_manifest_cache_restores_io_on_plan_error(catalog, catalog_env):
+    table = create_table(catalog, NAMESPACE, "events", transform="month")
+    append_days(table, {OLD: 2, RECENT: 1}, "events")
+    loaded: list[Table] = []
+    real_load = catalog.load_table
+
+    class _CapturingCatalog:
+        def load_namespace_properties(self, ns):
+            return catalog.load_namespace_properties(ns)
+
+        def load_table(self, identifier):
+            tbl = real_load(identifier)
+            loaded.append(tbl)
+            return tbl
+
+    payload = run(_CapturingCatalog(), catalog_env, settings={"tables": ("events",)})
+    assert payload["ok"] is False
+    assert by_table(payload)["events"]["status"] == "error"
+    assert loaded and not isinstance(loaded[0].io, ttl._CachingAvroFileIO)
+
+
+def test_fetch_manifest_entries_runs_concurrently_and_preserves_order():
+    barrier = threading.Barrier(2, timeout=5.0)
+
+    class _FakeManifest:
+        def __init__(self, label: str) -> None:
+            self.label = label
+
+        def fetch_manifest_entry(self, _io, discard_deleted: bool = True):
+            assert discard_deleted is True
+            barrier.wait()
+            return [self.label]
+
+    out = list(ttl._fetch_manifest_entries(object(), [_FakeManifest("first"), _FakeManifest("second")]))  # type: ignore[arg-type,list-item]
+    assert out == [["first"], ["second"]]
+
+
+def test_dry_run_cache_has_no_hits_and_restores_io(catalog, catalog_env):
+    seed(catalog, "events")
+    loaded: list[Table] = []
+    real_load = catalog.load_table
+
+    class _CapturingCatalog:
+        def load_namespace_properties(self, ns):
+            return catalog.load_namespace_properties(ns)
+
+        def load_table(self, identifier):
+            tbl = real_load(identifier)
+            loaded.append(tbl)
+            return tbl
+
+    payload = run(_CapturingCatalog(), catalog_env, dry_run=True, settings={"tables": ("events",)})
+    result = by_table(payload)["events"]
+
+    assert payload["ok"] is True
+    assert result["status"] == "would_drop"
+    assert result["manifests"]["total"] >= 1
+    assert result["manifests"]["cache_hits"] == 0
+    assert result["timings_ms"]["commit_ms"] == 0.0
+    assert loaded and not isinstance(loaded[0].io, ttl._CachingAvroFileIO)
+
+
+def test_failed_and_retried_attempt_preserves_commit_timing_and_cache_hits(catalog, catalog_env):
+    """A ValidationException retry still accumulates commit_ms and cache_hits from the failed attempt."""
+    table = seed(catalog, "events")
+    compactor = catalog.load_table((NAMESPACE, "events"))
+
+    def compaction_rewrites_old_partition(attempt: int, _table: Table) -> None:
+        if attempt == 1:
+            old = compactor.scan(row_filter=f"__ingest_ts < '{at(DAY_BEFORE_CUTOFF).isoformat()}'").to_arrow()
+            compactor.overwrite(old, overwrite_filter=f"__ingest_ts < '{at(DAY_BEFORE_CUTOFF).isoformat()}'")
+
+    result = by_table(
+        run(catalog, catalog_env, settings={"tables": ("events",)}, before_commit=compaction_rewrites_old_partition)
+    )["events"]
+
+    assert result["status"] == "dropped"
+    assert result["attempts"] == 2
+    # Both attempt 1 (failed commit) and attempt 2 (succeeded commit) hit the cache (>= 2 hits each).
+    assert result["manifests"]["cache_hits"] >= 4
+    assert result["timings_ms"]["commit_ms"] > 0.0
+    assert result["timings_ms"]["plan_ms"] > 0.0
+
+
+def test_manifest_cache_respects_memory_cap(catalog, catalog_env):
+    table = seed(catalog, "events")
+    cache = ttl._CachingAvroFileIO(table.io, max_bytes=1)
+    manifest_list = table.current_snapshot().manifest_list
+    first = cache.new_input(manifest_list)
+    with first.open() as f:
+        data1 = f.read()
+    second = cache.new_input(manifest_list)
+    with second.open() as f:
+        data2 = f.read()
+    assert data1 == data2 and len(data1) > 1
+    assert cache.cached_bytes == 0 and cache.hits == 0
+
+
+def test_parallel_tables_run_concurrently_and_preserve_order(catalog, catalog_env):
+    """When catalog_factory is provided, tables run in parallel with independent catalog instances."""
+    barrier = threading.Barrier(2, timeout=5.0)
+    factory_calls = 0
+    factory_lock = threading.Lock()
+    seen_catalogs: dict[str, int] = {}
+
+    class _ConcurrentFakeCatalog:
+        def __init__(self, tag: int) -> None:
+            self.tag = tag
+
+        def load_namespace_properties(self, _ns):
+            return {}
+
+        def load_table(self, identifier):
+            name = identifier[1]
+            seen_catalogs[name] = self.tag
+            barrier.wait()  # only passes if both tables are executing at the same time
+            raise ttl.NoSuchTableError(name)
+
+    def make_catalog():
+        nonlocal factory_calls
+        with factory_lock:
+            factory_calls += 1
+            tag = factory_calls
+        return _ConcurrentFakeCatalog(tag)
+
+    payload = ttl.run(
+        _ConcurrentFakeCatalog(0),
+        settings(catalog_env, tables=("events", "identity_edges")),
+        as_of=AS_OF,
+        retention_days=RETENTION,
+        dry_run=False,
+        sleep=lambda _s: None,
+        catalog_factory=make_catalog,
+    )
+
+    assert payload["ok"] is True
+    assert [t["table"] for t in payload["tables"]] == [f"{NAMESPACE}.events", f"{NAMESPACE}.identity_edges"]
+    assert [t["status"] for t in payload["tables"]] == ["missing", "missing"]
+    assert factory_calls == 1
+    assert seen_catalogs == {"events": 0, "identity_edges": 1}
+
+
+def test_parallel_catalog_factory_failure_falls_back_to_primary_catalog(catalog, catalog_env):
+    """A transient failure of the secondary catalog handshake falls back to the primary catalog."""
+    seed(catalog, "events")
+    seed(catalog, "identity_edges")
+
+    def broken_factory():
+        raise RuntimeError("config handshake failed")
+
+    payload = ttl.run(
+        catalog,
+        settings(catalog_env, tables=("events", "identity_edges")),
+        as_of=AS_OF,
+        retention_days=RETENTION,
+        dry_run=False,
+        sleep=lambda _s: None,
+        catalog_factory=broken_factory,
+    )
+
+    assert payload["ok"] is True
+    assert [t["table"] for t in payload["tables"]] == [f"{NAMESPACE}.events", f"{NAMESPACE}.identity_edges"]
+    results = by_table(payload)
+    assert results["events"]["status"] == "dropped"
+    assert results["identity_edges"]["status"] == "dropped"
+    assert "timings_ms" in results["identity_edges"] and "manifests" in results["identity_edges"]

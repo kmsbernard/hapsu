@@ -2,7 +2,7 @@
 
 > **Pre-v0 Draft.** This guide documents the current privacy, security, TTL, and GDPR deletion behavior ahead of gates G1 and G2. Items marked **`TODO(G1)`** or **`TODO(G2)`** will be updated once PoC 3 (365-day scale + snapshot-expiration follow-up) completes.
 
-**Related guides:** [Getting started](./getting-started.md) · [SDK integration](./sdks.md) · [Agent SQL guide](./sql-guide.md) · [Costs & spend bounds](./costs-and-quotas.md)
+**Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · **6. Privacy, security & GDPR**
 
 ---
 
@@ -70,7 +70,7 @@ Hapsu isolates its three Workers by role, hostname, and credential scope:
 
 ## 4. Data Retention (365-Day TTL)
 
-- **Default retention:** **365 days** (`HAPSU_TTL_RETENTION_DAYS`), applied to both `events` and `identity_edges` based on `day(__ingest_ts)`.
+- **Retention:** **365 days** on the scheduled weekly `TtlWorkflow`, applied to both `events` and `identity_edges` based on `day(__ingest_ts)` (also reported by `get_status` and `get_schema`). The `hapsu-cleanup` Worker forwards only `HAPSU_CATALOG_URI`, `HAPSU_CATALOG_WAREHOUSE`, `HAPSU_CATALOG_TOKEN`, and `HAPSU_NAMESPACE` to the container, so setting `HAPSU_TTL_RETENTION_DAYS` as a Worker variable has no effect; to run a one-off TTL drop with a different cutoff, pass `retentionDays` in a manual Workflow trigger (see [Manual trigger](#manual-trigger-advanced)).
 - **Schedule:** `TtlWorkflow` runs every **Sunday at 18:37 UTC** (`37 18 * * SUN`) inside a `basic` Cloudflare Container (1/4 vCPU, 1 GiB RAM).
 - **Metadata-only drop:** Partitions strictly older than `as_of - 365 days` (always closed partitions) are removed via Iceberg metadata-only deletes — zero Parquet files are rewritten (~10 s runtime, ~$0 cost). The job refuses to commit if PyIceberg indicates a file rewrite would be required.
 - **Chained GDPR execution:** Once `TtlWorkflow` completes, it triggers `GdprWorkflow` as its final step so TTL and GDPR never compete to commit against the same tables.
@@ -169,6 +169,17 @@ For each queued `(project_id = P, user_id = U)`:
 Operators can run TTL or GDPR outside the Sunday 18:37 UTC schedule via Wrangler (authenticated with your Cloudflare login):
 
 ```bash
+# Preview TTL drops (or override retentionDays / asOf / tables for a one-off run)
+wrangler workflows trigger <instance>-cleanup-ttl '{"dryRun":true}'
+wrangler workflows trigger <instance>-cleanup-ttl '{"dryRun":true,"retentionDays":90}'
+
+# Execute TTL or GDPR immediately
 wrangler workflows trigger <instance>-cleanup-ttl '{}'
 wrangler workflows trigger <instance>-cleanup-gdpr '{}'
 ```
+
+> **Note:** A manually triggered `TtlWorkflow` does **not** chain into `GdprWorkflow` (only the weekly scheduled run chains TTL → GDPR). Trigger `<instance>-cleanup-gdpr` separately when running GDPR ad hoc.
+
+---
+
+**Related guides:** [Getting started](./getting-started.md) · [Connecting SDKs](./sdks.md) · [Agent & analyst SQL guide](./sql-guide.md) · [Production operations](./operations.md) · [Costs & spend bounds](./costs-and-quotas.md)

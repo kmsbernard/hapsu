@@ -27,12 +27,17 @@
 - **실행 이력**: {"at": "2026-11-30T15:01:31+00:00", "kind": "truncated_workflow_output_measurement_caveat", "workflow_steps_total": 732, "longest_step_including_truncated_output": "commit events", "longest_step_wall_s": 526.018, "commit_job_internal_s": 516.7491, "note": "Legacy workflow_container_exec.longest_step considers only steps with durationMs visible in API output and omits truncated commit/finalize/plan outputs. The actual longest completed step is commit events; its exact container exec duration/reuse flag is unavailable from truncated API output. Wall time and job commit_ms above are separate direct measurements; no container exec duration is invented."}
 - **실행 이력**: {"at": "2026-11-30T15:16:05+00:00", "kind": "postcheck_sql_timeout_resolved", "result": "All 14-day windows, scenario edges and three dense-day distinct checks completed. No completed GDPR work replayed.", "queries": 59, "bytes_scanned": 2441476323, "source": "run-batch-state history per-rewrite peak_memory_mb; dense event units >100 MB read (11), light units <=100 MB (352), matching profile dense/light counts.", "per_unit_peak_memory": {"dense_events": {"units": 11, "peak_memory_mb": 4083.9}, "light_events": {"units": 352, "peak_memory_mb": 719.6}, "identity_edges": {"units": 363, "peak_memory_mb": 195.6}}, "followup_a_from_utc": "2026-12-01T15:48:04.292000+00:00", "followup_b_from_utc": "2026-12-02T00:15:00+00:00", "preservation": "TTL NO_GO retained. Instance preserved; no teardown while NO_GO. A retries every 12 h if PENDING; B proceeds at its due time."}
 - **실행 이력**: {"at": "2026-12-02T13:24:59+00:00", "kind": "explicit_user_teardown_authorization", "instruction": "이제 인스턴스 정리하고 잔여 리소스 없는지 확인해줘.", "scope": "hapsu-p4-ej3p8o", "note": "All measurements complete; explicit user cleanup instruction supersedes earlier NO_GO preservation hold. Original TTL failure and all local evidence remain unchanged."}
+- **실행 이력**: {"at": "2026-12-02T14:00:12+00:00", "kind": "compaction_pause_elapsed_evidence", "source": "run-batch-state.json: compaction.paused_at and finished_at", "finalized_at": "2026-11-30T13:50:56.235+00:00", "per_table": {"events": {"paused_at": "2026-11-30T10:09:24.354+00:00", "restored": true, "pause_to_finalized_upper_bound_s": 13291.881}, "identity_edges": {"paused_at": "2026-11-30T10:09:30.165+00:00", "restored": true, "pause_to_finalized_upper_bound_s": 13286.07}}, "note": "Upper bound, including manual pause; actual restoration completed inside finalize, not necessarily at finished_at."}
+- **실행 이력**: {"at": "2026-12-02T14:00:12+00:00", "kind": "followup_b_workflow_retry_evidence", "source": "followup-b-gdpr-instance.json", "status": "complete", "start": "2026-12-02T00:18:47.145Z", "end": "2026-12-02T02:55:55.540Z", "total_steps": 736, "retried_steps": [{"name": "rewrite events/2026-11-01-1", "success": true, "attempts": 2, "errors": [{"name": "WorkflowInternalError", "message": "Attempt failed due to internal workflows error"}]}, {"name": "rewrite identity_edges/2026-08-31-1", "success": true, "attempts": 2, "errors": [{"name": "WorkflowInternalError", "message": "Attempt failed due to internal workflows error"}]}]}
+- **실행 이력**: {"at": "2026-12-02T14:00:12+00:00", "kind": "followup_a_expiry_history", "source": "phase expire.checks", "checks": [{"at": "2026-12-01T15:48:05+00:00", "removed_by_jobs": 1601, "still_in_r2": 1601, "job_orphans": 0}, {"at": "2026-12-02T04:08:53+00:00", "removed_by_jobs": 1601, "still_in_r2": 0, "job_orphans": 0}], "note": "Loader-origin unreferenced objects at the final expiry check were events=48 and identity_edges=12; these were not job orphans. Subsequent whole-instance teardown removed all storage."}
+- **실행 이력**: {"at": "2026-12-02T14:00:12+00:00", "kind": "carried_over_target_post_expiry_evidence", "source": "post-sql.json (before Follow-up B) vs recheck1-sql.json (after B and snapshot expiry)", "per_day": {"2026-11-28": {"target_before_b": 9, "target_after_expiry": 0, "target_user_id_null_after_expiry": 0}, "2026-11-29": {"target_before_b": 11, "target_after_expiry": 0, "target_user_id_null_after_expiry": 0}}}
+- **실행 이력**: {"at": "2026-12-02T14:00:12+00:00", "kind": "final_pr_evidence_rendering", "measurement_checkout": "34b3b45", "cleanup_cron_fix_deployed": "c08ea4e", "later_main_fixes_not_live_measured": ["6ec9ddf", "c6598aa", "b40f957"], "rendering": "Final reports regenerated with the b40f957 renderer from saved measurements only; no remote execution after teardown. Current longest-step and reuse coverage fields supersede the old summary limitation described in historical notes.", "ttl_inventory": "Final post inventory confirms zero partitions older than the actual cutoff. Required 31-day fixture is a subset of the 36 actual expired days.", "ownership": "Work-plan P4 is PoC 3. Its dedicated p4-labeled instance was created by this execution; no PoC 4 or pre-existing instance was removed."}
 - **컴팩션 하네스 복구 개입**: True (단계별: {"setup": {"compaction_backstop_used": true, "status": "not_needed"}, "run": {"compaction_backstop_used": false, "status": "not_needed"}, "expire": {"compaction_backstop_used": false, "status": null}, "followup_b": {"compaction_backstop_used": false, "status": "not_needed"}, "recheck": {"compaction_backstop_used": false, "status": "not_needed"}})
 - **후속 확인 상태**: 후속 A(스냅샷 만료·재조회) **PASS** / 후속 B(Pipelines 파일 재작성) **PASS**
 - **판정 규칙**: 당일 기준 8항목(1~7, 10)이 모두 통과이면 후속 A·B 대기 중에도 **`PASS_PENDING_FOLLOWUP`**으로 G1 판정 가능. 후속 A·B 중 하나라도 실패하면 전체 판정이 **`NO_GO_POC3`**로 전환됨.
 - 항목: 전체 PASS 8 / WARN 2 / FAIL 1 / 대기 0 / 판정 불가 0 (당일: PASS 5·WARN 2·FAIL 1·대기 0 / 후속: PASS 3·WARN 0·FAIL 0·대기 0)
 - **당일 본 실행** (`run --early`): 48시간 닫힘 규칙으로 미뤄진 파티션(`2026-11-28, 2026-11-29`)은 **후속 확인 B 대상**입니다(인스턴스는 후속 A·B 완료 후 정리).
-- 프로파일: `scaled` (100M events/month file layout; 12 days at full 100M/month byte density, the rest at ~5%), 설정일 S = 2026-11-29, 생성 2026-12-02T13:26:27+00:00
+- 프로파일: `scaled` (100M events/month file layout; 12 days at full 100M/month byte density, the rest at ~5%), 설정일 S = 2026-11-29, 생성 2026-12-02T14:00:12+00:00
 
 | # | 구분 | 통과 기준 | 판정 | 실측 요약 | 기준 |
 |---|---|---|---|---|---|
@@ -45,7 +50,7 @@
 | 7 | 당일 | 컴팩션 일시 OFF → 2단계 커밋 → ON (events + identity_edges) | **PASS** | {"service_after_run": {"events": "enabled", "identity_edges": "enabled"}} | before=enabled, 잡 동안 disabled, 종료 후 enabled (서비스에서 재확인) |
 | 8 | 후속 A | 스냅샷 만료 후 재조회: 대상 행 0 · 전체 정상 행 수 불변 (부활·중복 없음) | **PASS** | {"after_expiry_confirmed": true, "hours_after_commit": 38.6, "days_changed": 0, "target_rows_left": 0} | 스냅샷 만료 PASS 이후(약 26시간 이후), 재작성 파티션의 일별 행 수 = 커밋 직후, 대상 0, COUNT = COUNT(DISTINCT) 불변 |
 | 9 | 후속 A | 스냅샷 만료(1d) 후 R2에서 옛 파일 객체 실제 소멸 | **PASS** | {"hours_after_commit": 38.4, "removed_by_jobs": 1601, "still_in_r2": 0} | 잡이 테이블에서 뺀 파일(GDPR 원본 + TTL 드롭) 중 R2에 남은 것 0, job 고아 0 |
-| 10 | 당일 | Workflows + Containers 실행 (작업 계획 8절 결정 7: 긴 exec 생존, 콜드 스타트, 메모리) | **WARN** | {"longest_step": {"name": "rewrite events/2026-09-25", "wall_s": 64.0, "exec_s": 62.9}, "cold_start_s_gdpr": 5.1, "steps_reusing_container": "725/726"} | 인스턴스 complete, 컨테이너 유실로 인한 재시도 0, 피크 메모리 < 80% |
+| 10 | 당일 | Workflows + Containers 실행 (작업 계획 8절 결정 7: 긴 exec 생존, 콜드 스타트, 메모리) | **WARN** | {"longest_step": {"name": "commit events", "wall_s": 526.0, "exec_s": null, "job_s": 521.5}, "cold_start_s_gdpr": 5.1, "steps_reusing_container": "726/727"} | 인스턴스 complete, 컨테이너 유실로 인한 재시도 0, 피크 메모리 < 80% |
 | 11 | 후속 B | [후속 B] Pipelines가 쓴 당일(S) 파티션 재작성 (S+3 이후) | **PASS** | {"day_s": "2026-11-29", "followup_target_rows": {"before": 9, "user_id_null_before": 6, "after": 0}, "day_s_total_rows": {"before": 2230, "expected_after": 221… | S 파티션 원본이 Pipelines 경유 파일(loader·gdpr 0), 후속 B 대상 행(user_id NULL 포함)·엣지 0, 타 행 불변 |
 
 ## TTL: 365일 초과 파티션 메타데이터 드롭 (events + identity_edges) < 30초
@@ -647,15 +652,17 @@
 ```json
 {
   "instance_status": "complete",
-  "job_steps": 727,
+  "job_steps": 731,
   "longest_step": {
-    "name": "rewrite events/2026-09-25",
-    "wall_s": 64.0,
-    "exec_s": 62.9
+    "name": "commit events",
+    "wall_s": 526.0,
+    "exec_s": null,
+    "job_s": 521.5
   },
   "cold_start_s_gdpr": 5.1,
   "cold_start_s_ttl": 2.0,
-  "steps_reusing_container": "725/726",
+  "steps_reusing_container": "726/727",
+  "steps_reuse_unobserved": 3,
   "steps_retried": [],
   "peak_memory_mb": 4083.9,
   "gdpr_instance_type": "standard-1 (1/2 vCPU, 4 GiB)",
