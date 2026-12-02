@@ -1,6 +1,6 @@
 {
   "poc": 3,
-  "generated_at": "2026-12-01T16:08:48+00:00",
+  "generated_at": "2026-12-02T03:00:16+00:00",
   "verdict": "NO_GO_POC3",
   "verdict_meaning": "동시 커밋 외 항목 탈락: 정리 잡 수정 후 재실행",
   "execution_notes": [
@@ -1890,7 +1890,7 @@
   "g1_meaning": "탈락 항목 존재 — 수정 후 재실행 필요",
   "followup_status": {
     "a_expiry_and_recheck": "PENDING",
-    "b_pipelines_rewrite": "PENDING"
+    "b_pipelines_rewrite": "PASS"
   },
   "profile": "scaled",
   "profile_description": "100M events/month file layout; 12 days at full 100M/month byte density, the rest at ~5%",
@@ -1909,6 +1909,10 @@
     "expire": {
       "compaction_backstop_used": false,
       "status": null
+    },
+    "followup_b": {
+      "compaction_backstop_used": false,
+      "status": "not_needed"
     }
   },
   "deferred_for_followup_b": ["2026-11-28", "2026-11-29"],
@@ -2702,17 +2706,92 @@
       "id": "followup_b_pipelines_rewrite",
       "scope": "followup_b",
       "criterion": "[후속 B] Pipelines가 쓴 당일(S) 파티션 재작성 (S+3 이후)",
-      "measured": null,
+      "measured": {
+        "mode": "followup_b",
+        "day_s": "2026-11-29",
+        "target_user": "poc3-user-followup",
+        "workflow_status": "complete",
+        "batch_id": "20261202T001851Z-fe747e",
+        "carried_over_from_earlier_batch": true,
+        "followup_target_rows": {
+          "before": 9,
+          "user_id_null_before": 6,
+          "after": 0
+        },
+        "followup_target_edges": {
+          "before": 1,
+          "after": 0
+        },
+        "day_s_target_T_rows": {
+          "before": 11,
+          "after": 0
+        },
+        "other_user_b": {
+          "before": 2,
+          "after": 2
+        },
+        "neighbour": {
+          "before": 2,
+          "after": 2
+        },
+        "day_s_total_rows": {
+          "before": 2230,
+          "expected_after": 2210,
+          "after": 2210
+        },
+        "source_file_origins": {
+          "events": {
+            "total_sources": 1,
+            "counts": {
+              "pipelines_compacted": 1
+            },
+            "all_pipelines_origin": true,
+            "direct_pipelines_confirmed": 0,
+            "compacted_pipelines": 1,
+            "non_pipelines_files": [],
+            "sample_sources": [
+              {
+                "file": "__ingest_ts_day=2026-11-29/compacted-00000-01a227fd-f88f-7e31-8506-c534c4e1d22b.parquet",
+                "origin": "pipelines_compacted",
+                "snapshot_id": 7221576720768748382,
+                "snapshot_operation": "replace"
+              }
+            ]
+          },
+          "identity_edges": {
+            "total_sources": 1,
+            "counts": {
+              "pipelines_compacted": 1
+            },
+            "all_pipelines_origin": true,
+            "direct_pipelines_confirmed": 0,
+            "compacted_pipelines": 1,
+            "non_pipelines_files": [],
+            "sample_sources": [
+              {
+                "file": "__ingest_ts_day=2026-11-29/compacted-00000-01a227fd-f4c1-7443-9ff7-28cec96c4844.parquet",
+                "origin": "pipelines_compacted",
+                "snapshot_id": 6476430771032588078,
+                "snapshot_operation": "replace"
+              }
+            ]
+          }
+        },
+        "compaction_after": {
+          "events": "enabled",
+          "identity_edges": "enabled"
+        }
+      },
       "threshold": "S 파티션 원본이 Pipelines 경유 파일(loader·gdpr 0), 후속 B 대상 행(user_id NULL 포함)·엣지 0, 타 행 불변",
-      "verdict": "PENDING",
-      "note": "S+3(2026-12-02T00:15:00+00:00) 이후 `poc3 followup-b` 실행"
+      "verdict": "PASS",
+      "note": "S 파티션의 Pipelines 원본이 S+3 전 자동 컴팩션으로 병합된 상태에서 재작성됨(운영 동일 경로)"
     }
   ],
   "counts": {
-    "PASS": 5,
+    "PASS": 6,
     "WARN": 2,
     "FAIL": 1,
-    "PENDING": 3,
+    "PENDING": 2,
     "INCONCLUSIVE": 0
   },
   "same_day_counts": {
@@ -2723,10 +2802,10 @@
     "INCONCLUSIVE": 0
   },
   "followup_counts": {
-    "PASS": 0,
+    "PASS": 1,
     "WARN": 0,
     "FAIL": 0,
-    "PENDING": 3,
+    "PENDING": 2,
     "INCONCLUSIVE": 0
   },
   "setup": {
@@ -2865,6 +2944,27 @@
       }
     }
   },
-  "followup_b": null,
+  "followup_b": {
+    "queued": {
+      "user": "poc3-user-followup",
+      "request_id": "req_01M8T1WCHKCGH3FSFFJ4W9B3K7",
+      "at": "2026-12-02T00:18:44+00:00",
+      "next_run": "2026-12-06T18:37:00Z",
+      "eligible_through_day": "2026-12-03"
+    },
+    "gdpr_instance": "poc3-followup-b-20261202T001844",
+    "batch": "20261202T001851Z-fe747e",
+    "done_at": "2026-12-02T03:00:13+00:00",
+    "traffic": {
+      "batches": 810,
+      "ok": 810,
+      "errors": 0,
+      "events": 7290,
+      "identifies": 810,
+      "statuses": {
+        "200": 810
+      }
+    }
+  },
   "teardown": null
 }
