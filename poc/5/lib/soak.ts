@@ -272,11 +272,11 @@ export async function runBillingSoak(options: RunSoakOptions): Promise<SoakState
     saveStateAtomic(options.stateFile, state);
   }
 
-  // Spread target events evenly across the configured duration (default 1 tick/min unless overridden)
+  // Spread target events evenly across the exact wall-clock duration (default 1 tick/min)
+  // so batch-size rounding never finishes early and brief outages catch up smoothly.
   const totalDurationMs = days * 86_400_000;
   const tickIntervalMs = options.tickIntervalMs ?? 60_000;
-  const totalTicks = Math.max(1, Math.ceil(totalDurationMs / tickIntervalMs));
-  const eventsPerTick = Math.max(10, Math.ceil(targetTotalEvents / totalTicks));
+  const startMs = Date.parse(state.started_at);
 
   let ticksExecuted = 0;
   let lastSnapshotDay =
@@ -291,9 +291,17 @@ export async function runBillingSoak(options: RunSoakOptions): Promise<SoakState
       break;
     }
     const tickStart = now();
-    let sentThisTick = 0;
+    const elapsedForBudget = Math.min(
+      totalDurationMs,
+      Math.max(0, tickStart - startMs) + tickIntervalMs,
+    );
+    const targetByEndOfTick = Math.min(
+      state.target_total_events,
+      Math.ceil((elapsedForBudget / totalDurationMs) * state.target_total_events),
+    );
+    let consecutiveFailures = 0;
 
-    while (sentThisTick < eventsPerTick && state.events_sent < state.target_total_events) {
+    while (state.events_sent < targetByEndOfTick && consecutiveFailures < 5) {
       const profile = DEFAULT_SOAK_TRAFFIC_MIX[mixCursor % DEFAULT_SOAK_TRAFFIC_MIX.length];
       mixCursor++;
       if (!profile) break;
@@ -306,58 +314,79 @@ export async function runBillingSoak(options: RunSoakOptions): Promise<SoakState
         new Date(now()).toISOString(),
       );
 
-      const res = await fetchFn(`${base}${req.path}`, {
-        method: "POST",
-        headers: req.headers,
-        body: req.body as BodyInit,
-      });
-      await res.text();
-      if (res.status >= 200 && res.status < 300) {
-        state.events_sent += req.events;
-        state.edges_expected += req.edges;
-        state.output_bytes_estimated += req.estimatedOutputBytes;
-        state.event_requests++;
-        state.by_sdk_events[profile.sdk] = (state.by_sdk_events[profile.sdk] ?? 0) + req.events;
-        sentThisTick += req.events;
-      } else {
+      let batchOk = false;
+      try {
+        const res = await fetchFn(`${base}${req.path}`, {
+          method: "POST",
+          headers: req.headers,
+          body: req.body as BodyInit,
+        });
+        await res.text();
+        if (res.status >= 200 && res.status < 300) {
+          batchOk = true;
+          consecutiveFailures = 0;
+          state.events_sent += req.events;
+          state.edges_expected += req.edges;
+          state.output_bytes_estimated += req.estimatedOutputBytes;
+          state.event_requests++;
+          state.by_sdk_events[profile.sdk] = (state.by_sdk_events[profile.sdk] ?? 0) + req.events;
+        } else {
+          state.failed_requests++;
+          consecutiveFailures++;
+        }
+      } catch {
         state.failed_requests++;
+        consecutiveFailures++;
+      }
+
+      if (!batchOk) {
+        await sleep(2_000);
+        continue;
       }
 
       // Periodically emit realistic SDK auxiliary calls (/settings or /flags/)
       if (state.event_requests > 0 && state.event_requests % auxEvery === 0) {
         const isSeg = profile.sdk.startsWith("segment");
-        const auxRes = await fetchFn(
-          isSeg ? `${base}/v1/projects/${options.writeKey}/settings` : `${base}/flags/?v=4`,
-          isSeg
-            ? { method: "GET" }
-            : {
-                method: "POST",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({ api_key: options.writeKey, distinct_id: "aux-probe" }),
-              },
-        );
-        await auxRes.text();
-        state.aux_requests++;
+        try {
+          const auxRes = await fetchFn(
+            isSeg ? `${base}/v1/projects/${options.writeKey}/settings` : `${base}/flags/?v=4`,
+            isSeg
+              ? { method: "GET" }
+              : {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({ api_key: options.writeKey, distinct_id: "aux-probe" }),
+                },
+          );
+          await auxRes.text();
+          state.aux_requests++;
+        } catch {
+          // Transient aux error does not abort the 7-day soak
+        }
       }
     }
 
     // Collect daily GraphQL snapshot when UTC day rolls over
     const currentDay = new Date(now()).toISOString().slice(0, 10);
     if (options.accountId && options.apiToken && lastSnapshotDay && currentDay > lastSnapshotDay) {
-      const snap = await collectAnalyticsSnapshot({
-        accountId: options.accountId,
-        apiToken: options.apiToken,
-        ingestScriptName: `${options.instance}-ingest`,
-        doNamespaceId: options.doNamespaceId ?? null,
-        eventsPipelineId: options.eventsPipelineId ?? null,
-        edgesPipelineId: options.edgesPipelineId ?? null,
-        dateLabel: lastSnapshotDay,
-        startIso: `${lastSnapshotDay}T00:00:00Z`,
-        endIso: `${lastSnapshotDay}T23:59:59Z`,
-        fetchImpl: fetchFn,
-      });
-      state.daily_snapshots.push(snap);
-      lastSnapshotDay = currentDay;
+      try {
+        const snap = await collectAnalyticsSnapshot({
+          accountId: options.accountId,
+          apiToken: options.apiToken,
+          ingestScriptName: `${options.instance}-ingest`,
+          doNamespaceId: options.doNamespaceId ?? null,
+          eventsPipelineId: options.eventsPipelineId ?? null,
+          edgesPipelineId: options.edgesPipelineId ?? null,
+          dateLabel: lastSnapshotDay,
+          startIso: `${lastSnapshotDay}T00:00:00Z`,
+          endIso: `${lastSnapshotDay}T23:59:59Z`,
+          fetchImpl: fetchFn,
+        });
+        state.daily_snapshots.push(snap);
+        lastSnapshotDay = currentDay;
+      } catch {
+        // Retry daily snapshot collection on the next tick
+      }
     }
 
     state.updated_at = new Date(now()).toISOString();
