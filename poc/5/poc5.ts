@@ -44,6 +44,8 @@ Options:
   --events-per-day N          Target events/day for soak (default: 200000 -> 1.4M/week)
   --quota-daily-bytes B       Daily byte budget on instance (default: 2000000000 = 2 GB)
   --quota-hourly-bytes B      Hourly byte budget for attack cap (default: 400000000 = 400 MB)
+  --existing-instance NAME    Reuse an already-provisioned hapsu-p6-* instance (skips cf init)
+  --ingest-url URL            Ingest URL when using --existing-instance
   --invoice-file PATH         Actual Cloudflare Billing/Usage JSON for final reconciliation
   --single-token              Pass --single-token to hapsu cf init
   --keep-instance             Skip automatic teardown (for continuing 7-day soak or debugging)
@@ -195,6 +197,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       "events-per-day": { type: "string", default: "200000" },
       "quota-daily-bytes": { type: "string", default: "2000000000" },
       "quota-hourly-bytes": { type: "string", default: "400000000" },
+      "existing-instance": { type: "string" },
+      "ingest-url": { type: "string" },
       "invoice-file": { type: "string" },
       "single-token": { type: "boolean", default: false },
       "keep-instance": { type: "boolean", default: false },
@@ -367,75 +371,90 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   let teardown: TeardownResult | null = null;
 
   try {
-    const cli = createNodeCliRunner(cliPath);
-    const cliEnv = {
-      ...process.env,
-      CLOUDFLARE_API_TOKEN: apiToken,
-      CLOUDFLARE_ACCOUNT_ID: accountId,
-      WRANGLER_WRITE_LOGS: "false",
-      WRANGLER_LOG_SANITIZE: "true",
-    };
-    const buildInitArgs = (resumeName?: string): string[] => {
-      const args = [
-        "cf",
-        "init",
-        ...(resumeName ? ["--name", resumeName] : ["--label", "p6"]),
-        "--project",
-        "p6",
-        "--json",
-        "--quota-daily",
-        `${quotaDailyMb}MB`,
-        "--quota-hourly",
-        `${quotaHourlyMb}MB`,
-      ];
-      if (values["single-token"]) args.push("--single-token");
-      return args;
-    };
-
-    say(
-      `Provisioning PoC 5 instance (quota ${quotaDailyMb}MB/day · ${quotaHourlyMb}MB/hr for attack cap + 7d soak)...`,
-    );
-    let initRes = await cli(buildInitArgs(), {
-      cwd: repoRoot,
-      env: cliEnv,
-      onStderrChunk: (chunk) => {
-        const m = /hapsu cf init (hapsu-p6-[a-z0-9]{6})\b/.exec(chunk);
-        if (m?.[1] && !instanceName) instanceName = m[1];
-      },
-    });
-    if (initRes.code !== 0 && instanceName && /step "verify" failed/.test(initRes.stderr)) {
-      say(
-        `cf init hit transient workers.dev propagation failure on ${instanceName}; waiting 15 s and resuming...`,
-      );
-      await delay(15_000);
-      initRes = await cli(buildInitArgs(instanceName), { cwd: repoRoot, env: cliEnv });
-    }
-    if (initRes.code !== 0) {
-      throw new Error(
-        `hapsu cf init failed (code ${initRes.code}): ${redactor.scrubText(initRes.stderr)}`,
-      );
-    }
-    const initJson = JSON.parse(initRes.stdout) as {
-      instance: string;
-      urls: { ingest: string };
-      credentials: { write_key: string };
-    };
-    instanceName = initJson.instance;
-    const writeKey1 = initJson.credentials.write_key;
+    let ingestUrl: string;
+    let writeKey1: string;
     const writeKey2 = `hk_${randomBytes(20).toString("hex")}`;
+
+    if (values["existing-instance"]) {
+      instanceName = values["existing-instance"];
+      ingestUrl = values["ingest-url"] ?? "";
+      if (!ingestUrl) {
+        throw new Error("--ingest-url is required when using --existing-instance");
+      }
+      writeKey1 = `hk_${randomBytes(20).toString("hex")}`;
+      say(`Reusing existing PoC 5 instance: ${instanceName}`);
+    } else {
+      const cli = createNodeCliRunner(cliPath);
+      const cliEnv = {
+        ...process.env,
+        CLOUDFLARE_API_TOKEN: apiToken,
+        CLOUDFLARE_ACCOUNT_ID: accountId,
+        WRANGLER_WRITE_LOGS: "false",
+        WRANGLER_LOG_SANITIZE: "true",
+      };
+      const buildInitArgs = (resumeName?: string): string[] => {
+        const args = [
+          "cf",
+          "init",
+          ...(resumeName ? ["--name", resumeName] : ["--label", "p6"]),
+          "--project",
+          "p6",
+          "--json",
+          "--quota-daily",
+          `${quotaDailyMb}MB`,
+          "--quota-hourly",
+          `${quotaHourlyMb}MB`,
+        ];
+        if (values["single-token"]) args.push("--single-token");
+        return args;
+      };
+
+      say(
+        `Provisioning PoC 5 instance (quota ${quotaDailyMb}MB/day · ${quotaHourlyMb}MB/hr for attack cap + 7d soak)...`,
+      );
+      let initRes = await cli(buildInitArgs(), {
+        cwd: repoRoot,
+        env: cliEnv,
+        onStderrChunk: (chunk) => {
+          const m = /hapsu cf init (hapsu-p6-[a-z0-9]{6})\b/.exec(chunk);
+          if (m?.[1] && !instanceName) instanceName = m[1];
+        },
+      });
+      if (initRes.code !== 0 && instanceName && /step "verify" failed/.test(initRes.stderr)) {
+        say(
+          `cf init hit transient workers.dev propagation failure on ${instanceName}; waiting 15 s and resuming...`,
+        );
+        await delay(15_000);
+        initRes = await cli(buildInitArgs(instanceName), { cwd: repoRoot, env: cliEnv });
+      }
+      if (initRes.code !== 0) {
+        throw new Error(
+          `hapsu cf init failed (code ${initRes.code}): ${redactor.scrubText(initRes.stderr)}`,
+        );
+      }
+      const initJson = JSON.parse(initRes.stdout) as {
+        instance: string;
+        urls: { ingest: string };
+        credentials: { write_key: string };
+      };
+      instanceName = initJson.instance;
+      ingestUrl = initJson.urls.ingest;
+      writeKey1 = initJson.credentials.write_key;
+      say(`Instance provisioned: ${instanceName}`);
+    }
+
     redactor.addWriteKey(writeKey1);
     redactor.addWriteKey(writeKey2);
 
     const instState: InstanceState = {
       instance: instanceName,
       project_id: "p6",
-      ingest_url: initJson.urls.ingest,
+      ingest_url: ingestUrl,
       write_key: writeKey1,
       write_key_2: writeKey2,
       created_at: new Date().toISOString(),
     };
     writeFileSync(instanceFile, `${JSON.stringify(instState, null, 2)}\n`, { mode: 0o600 });
-    say(`Instance provisioned: ${instanceName}`);
 
     // Configure second write key for unaffected-key verification in attack simulation
     await putWriteKeysSecret({
