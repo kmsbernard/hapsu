@@ -26,12 +26,13 @@
 - **실행 이력**: {"at": "2026-11-30T15:01:31+00:00", "kind": "full_commit_measurement", "table": "identity_edges", "snapshot_id": 6355426824712313156, "commit_ms": 23394.4, "attempts": 1, "conflicts": [], "snap_changed": true, "head_moved_during_commit": true, "catalog_commit_attempts": 2, "internal_retries": 1, "internal_conflicts": 1, "catalog_commit_ms": [428.6, 1494.6], "workflow_step_s": 32.77, "workflow_attempts": 1, "commit_policy_s": 1800, "commit_policy_margin_s": 1767.23, "source": "Untruncated R2 batch report + Workflow step timestamps; catalog internal retries are separate from outer attempts/conflicts."}
 - **실행 이력**: {"at": "2026-11-30T15:01:31+00:00", "kind": "truncated_workflow_output_measurement_caveat", "workflow_steps_total": 732, "longest_step_including_truncated_output": "commit events", "longest_step_wall_s": 526.018, "commit_job_internal_s": 516.7491, "note": "Legacy workflow_container_exec.longest_step considers only steps with durationMs visible in API output and omits truncated commit/finalize/plan outputs. The actual longest completed step is commit events; its exact container exec duration/reuse flag is unavailable from truncated API output. Wall time and job commit_ms above are separate direct measurements; no container exec duration is invented."}
 - **실행 이력**: {"at": "2026-11-30T15:16:05+00:00", "kind": "postcheck_sql_timeout_resolved", "result": "All 14-day windows, scenario edges and three dense-day distinct checks completed. No completed GDPR work replayed.", "queries": 59, "bytes_scanned": 2441476323, "source": "run-batch-state history per-rewrite peak_memory_mb; dense event units >100 MB read (11), light units <=100 MB (352), matching profile dense/light counts.", "per_unit_peak_memory": {"dense_events": {"units": 11, "peak_memory_mb": 4083.9}, "light_events": {"units": 352, "peak_memory_mb": 719.6}, "identity_edges": {"units": 363, "peak_memory_mb": 195.6}}, "followup_a_from_utc": "2026-12-01T15:48:04.292000+00:00", "followup_b_from_utc": "2026-12-02T00:15:00+00:00", "preservation": "TTL NO_GO retained. Instance preserved; no teardown while NO_GO. A retries every 12 h if PENDING; B proceeds at its due time."}
+- **실행 이력**: {"at": "2026-12-02T13:24:59+00:00", "kind": "explicit_user_teardown_authorization", "instruction": "이제 인스턴스 정리하고 잔여 리소스 없는지 확인해줘.", "scope": "hapsu-p4-ej3p8o", "note": "All measurements complete; explicit user cleanup instruction supersedes earlier NO_GO preservation hold. Original TTL failure and all local evidence remain unchanged."}
 - **컴팩션 하네스 복구 개입**: True (단계별: {"setup": {"compaction_backstop_used": true, "status": "not_needed"}, "run": {"compaction_backstop_used": false, "status": "not_needed"}, "expire": {"compaction_backstop_used": false, "status": null}, "followup_b": {"compaction_backstop_used": false, "status": "not_needed"}, "recheck": {"compaction_backstop_used": false, "status": "not_needed"}})
 - **후속 확인 상태**: 후속 A(스냅샷 만료·재조회) **PASS** / 후속 B(Pipelines 파일 재작성) **PASS**
 - **판정 규칙**: 당일 기준 8항목(1~7, 10)이 모두 통과이면 후속 A·B 대기 중에도 **`PASS_PENDING_FOLLOWUP`**으로 G1 판정 가능. 후속 A·B 중 하나라도 실패하면 전체 판정이 **`NO_GO_POC3`**로 전환됨.
 - 항목: 전체 PASS 8 / WARN 2 / FAIL 1 / 대기 0 / 판정 불가 0 (당일: PASS 5·WARN 2·FAIL 1·대기 0 / 후속: PASS 3·WARN 0·FAIL 0·대기 0)
 - **당일 본 실행** (`run --early`): 48시간 닫힘 규칙으로 미뤄진 파티션(`2026-11-28, 2026-11-29`)은 **후속 확인 B 대상**입니다(인스턴스는 후속 A·B 완료 후 정리).
-- 프로파일: `scaled` (100M events/month file layout; 12 days at full 100M/month byte density, the rest at ~5%), 설정일 S = 2026-11-29, 생성 2026-12-02T04:32:19+00:00
+- 프로파일: `scaled` (100M events/month file layout; 12 days at full 100M/month byte density, the rest at ~5%), 설정일 S = 2026-11-29, 생성 2026-12-02T13:26:27+00:00
 
 | # | 구분 | 통과 기준 | 판정 | 실측 요약 | 기준 |
 |---|---|---|---|---|---|
@@ -907,7 +908,53 @@
       }
     }
   },
-  "teardown": null
+  "teardown": {
+    "exit": 0,
+    "ok": true,
+    "at": "2026-12-02T13:26:23+00:00",
+    "leftovers_of_instance": [],
+    "result": {
+      "ok": true,
+      "deleted": [
+        "worker      hapsu-p4-ej3p8o-ingest",
+        "worker      hapsu-p4-ej3p8o-mcp",
+        "worker      hapsu-p4-ej3p8o-cleanup",
+        "workflow    hapsu-p4-ej3p8o-cleanup-ttl",
+        "workflow    hapsu-p4-ej3p8o-cleanup-gdpr",
+        "container   hapsu-p4-ej3p8o-cleanup-gdprcontainer",
+        "container   hapsu-p4-ej3p8o-cleanup-cleanupcontainer",
+        "do-namespace hapsu-p4-ej3p8o-ingest_WriteKeyQuota",
+        "do-namespace hapsu-p4-ej3p8o-cleanup_CleanupContainer",
+        "do-namespace hapsu-p4-ej3p8o-cleanup_GdprContainer",
+        "pipeline    hapsu_p4_ej3p8o_events_pipeline",
+        "pipeline    hapsu_p4_ej3p8o_identity_edges_pipeline",
+        "sink        hapsu_p4_ej3p8o_events_sink",
+        "sink        hapsu_p4_ej3p8o_identity_edges_sink",
+        "stream      hapsu_p4_ej3p8o_events_stream",
+        "stream      hapsu_p4_ej3p8o_identity_edges_stream",
+        "bucket      hapsu-p4-ej3p8o (catalog active, tables hapsu.events, hapsu.identity_edges)",
+        "image       hapsu-p4-ej3p8o-cleanup-cleanupcontainer:99342a07",
+        "image       hapsu-p4-ej3p8o-cleanup-cleanupcontainer:d252f5f2",
+        "image       hapsu-p4-ej3p8o-cleanup-gdprcontainer:99342a07",
+        "image       hapsu-p4-ej3p8o-cleanup-gdprcontainer:d252f5f2"
+      ]
+    },
+    "independent_verification": {
+      "at": "2026-12-02T13:26:27+00:00",
+      "full_cli_discovery_ok": true,
+      "full_cli_leftovers": [],
+      "full_cli_verification_errors": [],
+      "provision_list_ok": true,
+      "owned_resources_by_kind": {
+        "buckets": [],
+        "pipelines": [],
+        "sinks": [],
+        "streams": []
+      },
+      "owned_resources_total": 0,
+      "scope": "Only this session instance; other account resources were not modified."
+    }
+  }
 }
 ```
 

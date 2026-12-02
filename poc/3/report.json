@@ -1,6 +1,6 @@
 {
   "poc": 3,
-  "generated_at": "2026-12-02T04:32:19+00:00",
+  "generated_at": "2026-12-02T13:26:27+00:00",
   "verdict": "NO_GO_POC3",
   "verdict_meaning": "동시 커밋 외 항목 탈락: 정리 잡 수정 후 재실행",
   "execution_notes": [
@@ -501,6 +501,13 @@
       "followup_a_from_utc": "2026-12-01T15:48:04.292000+00:00",
       "followup_b_from_utc": "2026-12-02T00:15:00+00:00",
       "preservation": "TTL NO_GO retained. Instance preserved; no teardown while NO_GO. A retries every 12 h if PENDING; B proceeds at its due time."
+    },
+    {
+      "at": "2026-12-02T13:24:59+00:00",
+      "kind": "explicit_user_teardown_authorization",
+      "instruction": "이제 인스턴스 정리하고 잔여 리소스 없는지 확인해줘.",
+      "scope": "hapsu-p4-ej3p8o",
+      "note": "All measurements complete; explicit user cleanup instruction supersedes earlier NO_GO preservation hold. Original TTL failure and all local evidence remain unchanged."
     }
   ],
   "prior_injection_attempts": [
@@ -2986,5 +2993,51 @@
       }
     }
   },
-  "teardown": null
+  "teardown": {
+    "exit": 0,
+    "ok": true,
+    "at": "2026-12-02T13:26:23+00:00",
+    "leftovers_of_instance": [],
+    "result": {
+      "ok": true,
+      "deleted": [
+        "worker      hapsu-p4-ej3p8o-ingest",
+        "worker      hapsu-p4-ej3p8o-mcp",
+        "worker      hapsu-p4-ej3p8o-cleanup",
+        "workflow    hapsu-p4-ej3p8o-cleanup-ttl",
+        "workflow    hapsu-p4-ej3p8o-cleanup-gdpr",
+        "container   hapsu-p4-ej3p8o-cleanup-gdprcontainer",
+        "container   hapsu-p4-ej3p8o-cleanup-cleanupcontainer",
+        "do-namespace hapsu-p4-ej3p8o-ingest_WriteKeyQuota",
+        "do-namespace hapsu-p4-ej3p8o-cleanup_CleanupContainer",
+        "do-namespace hapsu-p4-ej3p8o-cleanup_GdprContainer",
+        "pipeline    hapsu_p4_ej3p8o_events_pipeline",
+        "pipeline    hapsu_p4_ej3p8o_identity_edges_pipeline",
+        "sink        hapsu_p4_ej3p8o_events_sink",
+        "sink        hapsu_p4_ej3p8o_identity_edges_sink",
+        "stream      hapsu_p4_ej3p8o_events_stream",
+        "stream      hapsu_p4_ej3p8o_identity_edges_stream",
+        "bucket      hapsu-p4-ej3p8o (catalog active, tables hapsu.events, hapsu.identity_edges)",
+        "image       hapsu-p4-ej3p8o-cleanup-cleanupcontainer:99342a07",
+        "image       hapsu-p4-ej3p8o-cleanup-cleanupcontainer:d252f5f2",
+        "image       hapsu-p4-ej3p8o-cleanup-gdprcontainer:99342a07",
+        "image       hapsu-p4-ej3p8o-cleanup-gdprcontainer:d252f5f2"
+      ]
+    },
+    "independent_verification": {
+      "at": "2026-12-02T13:26:27+00:00",
+      "full_cli_discovery_ok": true,
+      "full_cli_leftovers": [],
+      "full_cli_verification_errors": [],
+      "provision_list_ok": true,
+      "owned_resources_by_kind": {
+        "buckets": [],
+        "pipelines": [],
+        "sinks": [],
+        "streams": []
+      },
+      "owned_resources_total": 0,
+      "scope": "Only this session instance; other account resources were not modified."
+    }
+  }
 }
