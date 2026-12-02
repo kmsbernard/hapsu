@@ -444,11 +444,42 @@ def main() -> int:
                                    "post": {"tables": {t: {"days": {}} for t in TABLES}}}}})
             ctx = report.Ctx(ttl_state)
             ctx.ttl_inst = {"status": "complete"}
+            ttl_timings = {"load_ms": 400.0, "plan_ms": 5200.0, "commit_ms": 3100.0}
             ttl_step = {"exec_ms": 1000, "report": {"cutoff_day": "2025-11-29", "tables": [
-                {"table": f"hapsu.{t}", "status": "dropped", "partitions": [{"day": d} for d in dropped_days]}
+                {"table": f"hapsu.{t}", "status": "dropped", "partitions": [{"day": d} for d in dropped_days],
+                 "duration_ms": 8800.0, "timings_ms": ttl_timings, "attempts": 1, "conflicts": 0,
+                 "manifests": {"total": 40, "cache_hits": 41, "cache_bytes": 123456}}
                 for t in TABLES]}}
             with patch.object(ctx, "ttl_step", return_value=ttl_step):
-                check(f"TTL fixture coverage: {case}", report.c_ttl(ctx)["verdict"] == ("PASS" if case == "full" else "FAIL"))
+                ttl_entry = report.c_ttl(ctx)
+                check(f"TTL fixture coverage: {case}", ttl_entry["verdict"] == ("PASS" if case == "full" else "FAIL"))
+                per_table = ttl_entry["measured"]["per_table"]
+                check(f"TTL per-table timings reported: {case}", set(per_table) == {f"hapsu.{t}" for t in TABLES}
+                      and all(v["timings_ms"] == ttl_timings and v["manifests"]["cache_hits"] == 41
+                              and v["duration_ms"] == 8800.0 for v in per_table.values()))
+            if case == "full":
+                # A job deployed before the timing fields existed still reports, with None.
+                old_step = {"exec_ms": 1000, "report": {"cutoff_day": "2025-11-29", "tables": [
+                    {"table": f"hapsu.{t}", "status": "dropped", "partitions": [{"day": d} for d in dropped_days]}
+                    for t in TABLES]}}
+                with patch.object(ctx, "ttl_step", return_value=old_step):
+                    old_entry = report.c_ttl(ctx)
+                check("TTL without timing fields keeps its verdict", old_entry["verdict"] == "PASS"
+                      and all(v["timings_ms"] is None for v in old_entry["measured"]["per_table"].values()))
+                phase_ms = {"data_file_ms": 480000.0, "stage_ms": 900.0, "producer_commit_ms": 30000.0,
+                            "transaction_commit_ms": 5800.0}
+                ctx.gdpr_steps = [{"name": "rewrite events/2026-01-01", "start_ms": 1_000},
+                                  {"name": "commit events", "start_ms": 301_000}]
+                ctx.batch_report = {"tables": {"events": {"commit": {
+                    "snap_changed": True, "commit_ms": 516749.1, "attempts": 1, "conflicts": [],
+                    "head_moved_during_commit": True, "catalog_commit_attempts": 3, "internal_retries": 2,
+                    "internal_conflicts": 2, "catalog_commit_ms": [492.6, 470.0, 1961.2], "commit_phase_ms": phase_ms}}}}
+                win = report.prepare_window(ctx, "events") or {}
+                check("commit phase split and internal retries reported", win.get("commit_phase_ms") == phase_ms
+                      and win.get("internal_retries") == 2 and win.get("catalog_commit_ms") == [492.6, 470.0, 1961.2]
+                      and win.get("prepare_window_s") == 300.0 and win.get("conflicts") == 0)
+                ctx.batch_report = {"tables": {"events": {"commit": {"snap_changed": True, "commit_ms": 1.0}}}}
+                check("commit without phase split reports None", (report.prepare_window(ctx, "events") or {}).get("commit_phase_ms", 0) is None)
         missing = _synthetic_state(tmp, "run-missing-ttl", {"instance": "hapsu-p4-selfts",
             "setup_day": "2026-11-29", "profile": "scaled", "workflows": {}, "phases": {
             "run": {"pre": {"tables": {t: {"days": {}} for t in TABLES}}}}})

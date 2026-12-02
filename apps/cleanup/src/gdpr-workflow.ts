@@ -294,6 +294,7 @@ export function summarizeFinalize(report: JobReport): JobReport {
           "internal_retries",
           "internal_conflicts",
           "catalog_commit_ms",
+          "commit_phase_ms",
         ]);
       }
     }

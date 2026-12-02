@@ -77,6 +77,12 @@ function finalReport(units: string[]) {
           attempts: 1,
           conflicts: [],
           snap_changed: true,
+          commit_phase_ms: {
+            data_file_ms: 5000,
+            stage_ms: 70,
+            producer_commit_ms: 900,
+            transaction_commit_ms: 700,
+          },
         },
       },
     },
@@ -1020,7 +1026,16 @@ describe("summarizeFinalize", () => {
     expect(summary).toMatchObject({
       ok: true,
       status: "finalized",
-      summary: { requests: 2, deferred_partitions: 1, tables: { events: { rows_deleted: 6 } } },
+      summary: {
+        requests: 2,
+        deferred_partitions: 1,
+        tables: {
+          events: {
+            rows_deleted: 6,
+            commit: { commit_ms: 6670, commit_phase_ms: { data_file_ms: 5000 } },
+          },
+        },
+      },
     });
     const text = JSON.stringify(summary);
     expect(text).not.toContain("req_01");

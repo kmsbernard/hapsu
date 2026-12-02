@@ -626,6 +626,12 @@ def _commit_prepared(
 
     Reuse the caller's manifest scan on the first attempt; subsequent attempts
     reload the head. Cleanup and the durable success record belong to the caller.
+
+    `commit_phase_ms` splits the last attempt's `commit_ms`: `data_file_ms` (reading each
+    replacement file's Parquet footer to build its DataFile), `stage_ms` (the rest of staging
+    the overwrite), `producer_commit_ms` and `transaction_commit_ms` (PyIceberg's two commit
+    calls; the catalog RPCs inside them are in `catalog_commit_ms`). It is written when the
+    attempt ends, so the write-ahead saves during the commit never hold a half-filled split.
     """
     batch_id = batch.batch_id
     record = batch.commits.setdefault(table_name, {})
@@ -644,6 +650,7 @@ def _commit_prepared(
             live = live_files_by_day(tbl)
         orig_catalog = tbl.catalog
         rpc_count = 0
+        phases = {"data_file_ms": 0.0, "stage_ms": 0.0, "producer_commit_ms": 0.0, "transaction_commit_ms": 0.0}
 
         def intent(table: Table, requirements: Any, updates: Any) -> None:
             nonlocal rpc_count
@@ -685,15 +692,28 @@ def _commit_prepared(
                 for s in u["sources"]:
                     producer.delete_data_file(by_path[s["path"]])
                 for r in u["replacements"]:
-                    producer.append_data_file(parquet_file_to_data_file(tbl.io, tbl.metadata, r["path"]))
-            producer.commit()
-            committed = tx.commit_transaction()
+                    t_file = time.monotonic()
+                    data_file = parquet_file_to_data_file(tbl.io, tbl.metadata, r["path"])
+                    phases["data_file_ms"] += (time.monotonic() - t_file) * 1000
+                    producer.append_data_file(data_file)
+            t_staged = time.monotonic()
+            phases["stage_ms"] = (t_staged - t0) * 1000 - phases["data_file_ms"]
+            try:
+                producer.commit()
+            finally:
+                t_produced = time.monotonic()
+                phases["producer_commit_ms"] = (t_produced - t_staged) * 1000
+            try:
+                committed = tx.commit_transaction()
+            finally:
+                phases["transaction_commit_ms"] = (time.monotonic() - t_produced) * 1000
             snap = committed.metadata.snapshot_by_id(producer.snapshot_id)
             if snap is None:
                 raise GdprError(f"committed snapshot {producer.snapshot_id} not found")
             return snap, head.snapshot_id if head else 0, (time.monotonic() - t0) * 1000
         finally:
             tbl.catalog = orig_catalog
+            record["commit_phase_ms"] = {k: round(v, 1) for k, v in phases.items()}
 
     return with_commit_retries(
         attempt,
