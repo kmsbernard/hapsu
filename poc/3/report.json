@@ -1,6 +1,6 @@
 {
   "poc": 3,
-  "generated_at": "2026-12-02T04:32:16+00:00",
+  "generated_at": "2026-12-02T04:32:19+00:00",
   "verdict": "NO_GO_POC3",
   "verdict_meaning": "동시 커밋 외 항목 탈락: 정리 잡 수정 후 재실행",
   "execution_notes": [
