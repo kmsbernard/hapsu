@@ -110,7 +110,7 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
 
 - [ ] **Human approval on G1 & G2 gates** (`docs/work-plan.md` §2)
 - [ ] **GitHub repository switched to Public** (prerequisite for `npm --provenance`)
-- [ ] **D3 complete**: `examples/terraform-edge/` edge-hardening TF example + PR CI `terraform validate`
+- [ ] **D7–D10 complete**: guided `cf init` (questions, browser-guided token creation, custom-domain and Access steps)
 - [ ] **D5 complete**: Resolve all `TODO(G1)` / `TODO(G2)` markers in `docs/guides/` and `README.md`
 - [ ] **Review Cloudflare Terraform Provider changelog** (`docs/work-plan.md` §8 #14)
 - [ ] **Apply production resource naming policy**: Update pre-G2 restrictions in `packages/cli/src/cf/naming.ts` to match the finalized policy

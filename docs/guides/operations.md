@@ -75,8 +75,6 @@ Verify `https://events.example.com/healthz` and `https://mcp.example.com/mcp` wo
 - **`hapsu-cleanup` is always private** (`workers_dev: false`, `preview_urls: false`) and never has a public URL.
 - **`cf upgrade` preserves your `workers.dev` setting:** Before deploying, `hapsu cf upgrade` queries each Worker's remote `workers.dev` state (failing closed if unreadable) so future upgrades never accidentally re-enable `workers.dev`.
 
-<!-- TODO(G2): link `examples/terraform-edge/` once D3 edge hardening Terraform example lands after G2 -->
-
 ### Step 4: Tune spend bounds, privacy variables, and project keys
 
 Before sending production traffic, review these Worker settings:

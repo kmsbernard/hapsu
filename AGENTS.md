@@ -45,7 +45,6 @@ node packages/cli/dist/hapsu.js cf teardown --name <instance>
 | `apps/mcp` | `hapsu-mcp` Worker | Query (M) |
 | `apps/cleanup` | `hapsu-cleanup` Worker and PyIceberg container | Cleanup (C) |
 | `poc/` | PoC harnesses, synthetic data generator, provisioning scripts | PoC (P) |
-| `examples/` | Production edge-hardening examples (`terraform-edge/`, etc.) | Deploy DX (D) / Lead |
 | `docs/` | Project brief, work plan, Day 0 smoke results | Lead |
 
 Paths outside your track are read-only. If you need changes in another track's code, do not edit it directly—request it from the lead.
