@@ -1,6 +1,6 @@
 # Production Operations & Lifecycle
 
-> **Pre-v0 Draft.** This guide documents production hardening, upgrades, CI/CD, credential rotation, observability, troubleshooting, and teardown ahead of gates G1/G2. Items marked **`TODO(G2)`** will be finalized once validation gates complete.
+> **Pre-v0 Draft.** This guide documents production hardening, upgrades, CI/CD, credential rotation, observability, troubleshooting, and teardown ahead of gate G2 and v0 release. Items marked **`TODO(G2)`** will be finalized once validation gates complete.
 
 Use this guide to take a working Hapsu instance from [Getting started](./getting-started.md) to a hardened production deployment and operate it day to day.
 

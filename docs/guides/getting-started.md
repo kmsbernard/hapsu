@@ -1,6 +1,6 @@
 # Getting Started (Quickstart)
 
-> **Pre-v0 Draft.** This guide documents the current implementation ahead of the v0 release gates (G1/G2). Items marked **`TODO(G1)`**, **`TODO(G2)`**, or **`TODO(M3)`** will be finalized once validation gates and npm publishing complete.
+> **Pre-v0 Draft.** This guide documents the current implementation ahead of the remaining v0 release gates (G2/M3). Items marked **`TODO(G2)`** or **`TODO(M3)`** will be finalized once validation gates and npm publishing complete.
 
 Go from zero to querying live events with an AI agent over remote MCP in about **10 minutes**:
 

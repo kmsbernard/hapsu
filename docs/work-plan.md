@@ -1,7 +1,7 @@
 # Hapsu v0 Work Plan — Agent Team
 
 > Source document: [hapsu-project-brief.md](./hapsu-project-brief.md) Draft v4.6 (reflecting Day 0 `GO_POC1` and unified v0 `hapsu cf` deployment path)
-> Updated: 2026-11-30. The project brief is always the source of truth for requirements; this document covers only **who does what in what order**, **gate decision criteria**, and **current handoff state**. If the two conflict, the brief takes precedence.
+> Updated: 2026-12-03. The project brief is always the source of truth for requirements; this document covers only **who does what in what order**, **gate decision criteria**, and **current handoff state**. If the two conflict, the brief takes precedence.
 
 ---
 
@@ -19,18 +19,20 @@
 |---|---|---|---|---|
 | **Day 0 Smoke** | done | Live measurement of 9 Basin platform assumptions | `GO_POC1` (2026-11-28, PASS 7 / WARN 2 / FAIL 0) | — |
 | **M0 Foundation** | done | Monorepo, schema single source of truth, CI, provisioning scripts | F1–F5 done | Lead |
-| **M1 Parallel Impl + PoC 1–3** | in progress | Core Ingest, MCP, and Cleanup implementation (done); PoC 1 & 2 (done), PoC 3 (main run `NO_GO_POC3` on TTL only; no rerun — human decision 2026-12-03; G1 verdict pending) | PoC 1–3 report verdicts (`poc/N/report.json`) | **G1: Human** — Finalize architecture or branch to fallback |
-| **M2 Integration + PoC 4–5** | in progress | CLI provisioning/upgrade (done), Remote MCP & cache (done), I8 iOS (done), PoC 4 (done), PoC 5 | PoC 4–5 report verdicts (I8 done) | **G2: Human** — Freeze production stream schema & error-response policy |
+| **M1 Parallel Impl + PoC 1–3** | done | Core Ingest, MCP, and Cleanup implementation (done); PoC 1 & 2 (`PASS`), PoC 3 (main run `NO_GO_POC3` on TTL only; Follow-ups A & B `PASS`; scaled rerun waived). **G1 approved with exceptions (2026-12-03)** — see [Checkpoint 2](./checkpoints/2026-12-03-checkpoint-2-g1.md) | PoC 1–3 report verdicts (`poc/N/report.json`) | **G1: Human** — Approved with exceptions (2026-12-03) |
+| **M2 Integration + PoC 4–5** | in progress | CLI provisioning/upgrade (done), Remote MCP & cache (done), I8 iOS (done), PoC 4 (done), PoC 5 (in progress) | PoC 4–5 report verdicts (I8 done) | **G2: Human** — Freeze production stream schema & error-response policy |
 | **M3 v0 Release** | pending | Edge TF example (D3), official docs (D5), cleanup image & npm publish, final check | On a fresh account: `cf init` → 4 SDKs ingest → MCP queries → `cf upgrade` → `teardown` passes | Human |
 
 Status values are `pending`, `in progress`, `done`, and `blocked`, used consistently here and in Section 4. The agent starting or finishing a task updates its own row directly; the lead updates milestone rows and `blocked` statuses.
 
-### G1 Gate — Finalize Architecture (Checkpoint 2, Human Approval)
+### G1 Gate — Finalize Architecture (Checkpoint 2, Human Approval — Approved with Exceptions 2026-12-03)
 
-**Decisions Required**
-1. **Lock in Lean Basin + Weekly TTL/GDPR Job** vs. **Fallback branch** (query engine / ingest plumbing / GDPR architecture)
-2. **Confirm keeping `exec` for cleanup-job container command dispatch** (§8 #7) vs. switching to per-job containers + R2 reports
-3. **Determine whether 365-day cleanup job needs structural changes** (keep 1 Workflow step per partition vs. partition batching / candidate pruning, etc.)
+> **Final Decision Record:** [docs/checkpoints/2026-12-03-checkpoint-2-g1.md](./checkpoints/2026-12-03-checkpoint-2-g1.md) — **APPROVED WITH EXCEPTIONS (2026-12-03)**.
+
+**Decisions Finalized (2026-12-03)**
+1. **Locked in Lean Basin + Weekly TTL/GDPR Job** (all fallback branches rejected). PoC 3's TTL `< 30 s` miss (`39.286 s`, functionally correct) is recorded as a formal brief exception, and unmeasured post-run fixes (`6ec9ddf`, `c6598aa`, `c08ea4e`) are accepted as explicit residual risks with no scaled rerun.
+2. **Confirmed keeping `ctx.container.exec()`** for cleanup-job container command dispatch (§8 #7 resolved; ≥15-min survival noted as unproven). Registered post-G1 hardening backlog: restore `setInactivityTimeout` in `apps/cleanup/src/container.ts` `constructor`.
+3. **Confirmed keeping the current 365-day cleanup job structure for v0** (1 Workflow step per partition). Partition batching, candidate pruning, and long-commit optimizations are deferred to v1 or revisited if workloads approach the 30-min commit cap.
 
 **Evidence Cues**
 
@@ -55,7 +57,7 @@ Status values are `pending`, `in progress`, `done`, and `blocked`, used consiste
 |---|---|---|
 | **PoC 4** (`poc/4/report.json`) | **done (`PASS`)** (2026-12-01, incl. live `cf upgrade` regression) | • `hapsu cf init` **71.22 s** (< 300 s) + 5 prerequisite steps recorded + `teardown` 31.23 s · **0** leftovers · **0** remaining custom domains<br>• Bearer Remote MCP 6 tools, `get_schema` SQL examples **19/19**, and `result.metrics` verified<br>• Static guards (`__ingest_ts`, read-only, `user_id` warning, `LIMIT`) + `EXPLAIN` pre-blocking verified<br>• **Custom-domain** warm cache hit Worker lookup (`cache.lookup_ms`) **p50 4 ms · p95 34 ms** (< 50 ms vs. 2,165 ms miss; KR→SEA client RTT p50 299 ms · p95 788 ms recorded for reference; `verdict === "PASS"`)<br>• **Live `hapsu cf upgrade` regression PASS** (`hapsu-upg-7yd6ks`, 2026-12-01): `--dry-run`, full 3-Worker upgrade, and `--only mcp` preserved both custom domains (`200` `/healthz`, `200` `/v1/batch`, `401`/`200` MCP), kept `workers.dev` disabled (`404`) and `previews_enabled: false` on all 3 Workers including `ingest`, and tore down with 0 leftovers & 0 remaining domains *(note: initial `cf init` leaves `ingest` `previews_enabled: true` because `apps/ingest/wrangler.jsonc` omits `"preview_urls": false`)* |
 | **I8 RN Error Retries** (`poc/5/rn-recorder/results/`) | **done** (Android 13/13 · iOS required 12/12) | • `400`/`401`: Both SDKs discard after 1 attempt on Android & iOS (iOS `0/3`; optional iOS `segment-401-long` not run — supports keeping `401`)<br>• `413`: Segment discards after 1 attempt (iOS `0/8`); PostHog splits `8→4→2→1` and delivers after recovery (iOS `6/8`)<br>• `429`/`503`/`429+Retry-After: 10`: Segment survives restart and delivers on recovery (iOS `3/3`, `~60 s`/`~30 s`, 0 duplicates); PostHog ignores `Retry-After` and discards after 4 attempts spaced ~3 s apart per event (iOS `0/3`) (evidence for §8 #13)<br>• Disconnect: Both SDKs survive restart and deliver on recovery (iOS `3/3`, distinct from HTTP 503) |
-| **PoC 5** (`poc/5/report.json`) | pending (includes **1-week bill reconciliation**) | • Verified per-status retry matrix across all 4 live SDKs<br>• **Eligible-row fill rates for the 7 promoted columns per SDK** (direct basis for schema freeze)<br>• No Geo on Python server events · bytes/event, batch sizes, auxiliary calls + **1-week actual CF invoice reconciliation** (basis for cost table)<br>• Leaked-key attack simulation proves **DO byte quota caps runaway billing within configured budget** |
+| **PoC 5** (`poc/5/report.json`) | in progress (includes **1-week bill reconciliation**) | • Verified per-status retry matrix across all 4 live SDKs<br>• **Eligible-row fill rates for the 7 promoted columns per SDK** (direct basis for schema freeze)<br>• No Geo on Python server events · bytes/event, batch sizes, auxiliary calls + **1-week actual CF invoice reconciliation** (basis for cost table)<br>• Leaked-key attack simulation proves **DO byte quota caps runaway billing within configured budget** |
 | **PoC 3 Follow-up Checks A & B** | **done (`PASS`, 2026-12-02)** on the first main run: A — all 1,601 removed files gone from R2 at commit + 38.4 h, 0 target rows, 0 row-count drift; B — Pipelines-origin day-S partition rewritten (2,230 → 2,210 rows, exact). **Not repeated** (no rerun planned, human decision 2026-12-03): the `c6598aa` rewrite reader/writer has therefore not rewritten Pipelines-written files on a live account | • Physical disappearance of old R2 objects after `1d` snapshot expiration & re-query showing 0 target rows and unchanged valid rows (basis for "~3-day physical deletion" promise)<br>• Successful delete-rewrite on a Pipelines-written partition at S+3+ |
 
 ---
@@ -132,9 +134,9 @@ The public interfaces of `packages/schema` and `packages/core` are the only cont
 | P1 | done | Synthetic data generator (200 event types, 30–50 keys, 1M users, 1% duplicates, realistic `identify` ratio) | F2 | — | |
 | P2 | done | **PoC 1**: Load 100M–300M rows, run 5 measurement suites, write report (`poc/1/report.md`) | P1, F5 | done | Verdict `PASS` (see empirical takeaways below) |
 | P3 | done | **PoC 2**: 24-hour soak + fault injection + live traffic across deploys (`poc/2/report.md`) | I5, I6 | done (24.5 h) | Runbook verdict `PASS` (see summary below). Instance `hapsu-soak-dd53ef` torn down |
-| P4 | done (`NO_GO_POC3`; rerun waived by human 2026-12-03) | **PoC 3**: 365-day same-day main run (TTL + GDPR `snap_changed=True`, 365-day user, shared device, commit fault injection) + Follow-up A (~26 h later) & B (S+3+) | C1, C2, P1 | Same day (G1) + follow-ups (non-blocking) | First `scaled` run (PR #5, instance `hapsu-p4-ej3p8o`, torn down 2026-12-02 with 0 leftovers): **PASS 8 / WARN 2 / FAIL 1**, Follow-ups A & B `PASS`. Only FAIL is TTL 39.3 s (≥ 30 s); both WARNs are the 99.7% memory peak. Fixes merged but unmeasured at scale (`6ec9ddf`, `c6598aa`; harness `b40f957`). Instrumentation for a rerun was added (PR #7) but **no rerun is planned** (human decision 2026-12-03): G1 is decided on this report (see §9 Next Steps 1) |
+| P4 | done (`NO_GO_POC3`; rerun waived & G1 approved with exceptions 2026-12-03) | **PoC 3**: 365-day same-day main run (TTL + GDPR `snap_changed=True`, 365-day user, shared device, commit fault injection) + Follow-up A (~26 h later) & B (S+3+) | C1, C2, P1 | Same day (G1) + follow-ups (non-blocking) | First `scaled` run (PR #5, instance `hapsu-p4-ej3p8o`, torn down 2026-12-02 with 0 leftovers): **PASS 8 / WARN 2 / FAIL 1**, Follow-ups A & B `PASS`. Only FAIL is TTL 39.3 s (≥ 30 s); both WARNs are the 99.7% memory peak. Fixes merged but unmeasured at scale (`6ec9ddf`, `c6598aa`; harness `b40f957`). Instrumentation for a rerun was added (PR #7) and rerun was waived; **G1 approved with documented exceptions on 2026-12-03** ([Checkpoint 2](./checkpoints/2026-12-03-checkpoint-2-g1.md)) |
 | P5 | done (`PASS`) | **PoC 4**: `cf init` → `teardown` timing, Bearer MCP, guardrails & cache verification (`poc/4/report.md`) | D1, M4, M5 | done | Live run `PASS` on 2026-12-01 (`init` 71.22 s, visibility 87.17 s, custom-domain `cache.lookup_ms` p50 4 ms · p95 34 ms vs. 2,165 ms miss, `teardown` 31.23 s · 0 leftovers · 0 remaining custom domains; offline `selftest.mjs` 24/24 PASS) + live `cf upgrade` regression `PASS` (`hapsu-upg-7yd6ks`: custom domains & `workers.dev`/`previews_enabled` disablement preserved across all 3 Workers, 0 leftovers) |
-| P6 | pending | **PoC 5**: Live 4-SDK traffic, retries, promoted-column fill rates, leaked-key DO quota attack, 1-week bill reconciliation | I7, I8 | **1 week** (bill reconciliation) | Prereqs (`I7`, `I8`) done — harness & offline self-tests can start now; live account execution (attack & 1-week billing) awaits human approval after PoC 3. Basis for §6.8 cost table & stream schema freeze |
+| P6 | in progress | **PoC 5**: Live 4-SDK traffic, retries, promoted-column fill rates, leaked-key DO quota attack, 1-week bill reconciliation | I7, I8 | **1 week** (bill reconciliation) | Prereqs (`I7`, `I8`) done; PoC 5 execution underway (2026-12-03). Basis for §6.8 cost table & stream schema freeze at G2 |
 
 Every PoC follows the contract: single command, guaranteed teardown on exit, `report.md` + machine-readable `report.json` (per-criterion measurements and verdict code, no secrets or account IDs).
 
@@ -156,7 +158,7 @@ Every PoC follows the contract: single command, guaranteed teardown on exit, `re
 | D2 | done | `hapsu tool call` (reusing `ToolRegistry`) | 6.5 | M3 | |
 | D3 | pending | Edge-hardening Terraform example (`examples/terraform-edge/`: custom domain & Access, PR CI `terraform validate`) | 6.6 | G2 | Full-stack TF revisited in v1 (§8 #14) |
 | D4 | done | Nightly staging E2E (`e2e/`, `.github/workflows/nightly-e2e.yml`) | 6.6 | D1, C3 | Live run on latest `main` PASSED (14 min, 0 leftovers). GitHub secrets configured; awaiting next 19:17 UTC scheduled run |
-| D5 | in progress (drafts written, finalize post-G2) | Official docs: 4-SDK setup, install/upgrade/CI guide (`cf upgrade --source package`/`cf status`), edge-hardening procedure (domain → Access → `ACCESS_AUD` → disable `workers.dev`), manual credential rotation (TF token issuance documented only with `tfstate` warning), GDPR, token scopes (`Account Analytics Read`), IP/PII policy, cost & spend-cap formulas, agent SQL guide | 6.7 | G2 | Pre-release drafts written for 5 guides in `docs/guides/` + `README.md`. Unfrozen G1/G2 items tagged `TODO(G1)`/`TODO(G2)`; CI guide, edge hardening, manual rotation, and `workers.dev` preservation to be folded in |
+| D5 | in progress (drafts written, finalize post-G2) | Official docs: 4-SDK setup, install/upgrade/CI guide (`cf upgrade --source package`/`cf status`), edge-hardening procedure (domain → Access → `ACCESS_AUD` → disable `workers.dev`), manual credential rotation (TF token issuance documented only with `tfstate` warning), GDPR, token scopes (`Account Analytics Read`), IP/PII policy, cost & spend-cap formulas, agent SQL guide | 6.7 | G2 | Pre-release drafts written for 6 guides in `docs/guides/` + `README.md`. `TODO(G1)` markers resolved (2026-12-03); remaining `TODO(G2)`/`TODO(M3)` items to be finalized post-G2 |
 | D6 | done | Observability: quarantine sample logs (`ingest.quarantine_sample`, 0.1), `cf status` Pipelines GraphQL drop metrics | 6.7, 8-7 | I5 | Verified live with current token |
 
 ---
@@ -168,8 +170,8 @@ M0   F1 → F2 → F3 · F4 · F5 (done)
       │
 M1   ├─ Impl    I1–I8 · M1–M6 · C1–C4 (done)
       └─ PoC     P1 · P2 (PoC 1 PASS) · P3 (PoC 2 PASS) · P4 (PoC 3 NO_GO on TTL; rerun waived)
-      ══ G1: PoC 1–3 Verdict (Human) ══
-M2   D1 · D2 · D4 · D6 (done) ─→ P5 (PoC 4 PASS)    I7 · I8 (done) ─→ P6 (PoC 5, 1 wk)
+      ══ G1: PoC 1–3 Verdict (Human — Approved w/ Exceptions 2026-12-03) ══
+M2   D1 · D2 · D4 · D6 (done) ─→ P5 (PoC 4 PASS)    I7 · I8 (done) ─→ P6 (PoC 5, in progress, 1 wk)
       ══ G2: Production Stream Schema & Error-Response Freeze (Human) ══
 M3   D3 (edge TF example) · D5 (docs) · cleanup image/npm publish ─→ Fresh-account final release check
 ```
@@ -188,8 +190,6 @@ M3   D3 (edge TF example) · D5 (docs) · cleanup image/npm publish ─→ Fresh
 
 | Timing | Action |
 |---|---|
-| G1 | Approve PoC 1–3 verdicts (PoC 3 based on same-day main run report), fallback branch decision, and keeping `exec` |
-| M2 | Approve PoC 5 attack simulation & 1-week billing reconciliation |
 | G2 | Approve freeze of 7 promoted columns, production stream schemas, error-response policy (`401`, `429` 60 s), and cost table |
 | M3 | Approve publishing `hapsu-cleanup` container image, npm `hapsu` package, and v0 release |
 
@@ -197,18 +197,17 @@ M3   D3 (edge TF example) · D5 (docs) · cleanup image/npm publish ─→ Fresh
 
 ## 8. Open Decisions (Remaining)
 
-Resolved decisions already reflected in code and the brief are omitted (v0 Bearer-only, `INGEST_WRITE_KEYS` Secret, quarantine counters + sample logs, shared-device first-owner tombstone, weekly Sunday 18:37 UTC TTL→GDPR schedule, `WriteKeyQuota` DO output byte quota, Segment RN bump to `2.24.x` + 84 recorded CI fixtures, PoC 3 same-day main run + Follow-up A/B split, PyIceberg internal retry instrumentation `4f0f459`).
+Resolved decisions already reflected in code and the brief are omitted (v0 Bearer-only, `INGEST_WRITE_KEYS` Secret, quarantine counters + sample logs, shared-device first-owner tombstone, weekly Sunday 18:37 UTC TTL→GDPR schedule, `WriteKeyQuota` DO output byte quota, Segment RN bump to `2.24.x` + 84 recorded CI fixtures, PoC 3 same-day main run + Follow-up A/B split, PyIceberg internal retry instrumentation `4f0f459`, and **G1 Decision #7**: keeping `ctx.container.exec()` for cleanup container dispatch + keeping v0 1-step-per-partition cleanup structure — see [Checkpoint 2](./checkpoints/2026-12-03-checkpoint-2-g1.md)).
 
 | # | Topic | Gate | Current Stance & Verification Points |
 |---|---|---|---|
-| 7 | Cleanup-job container command dispatch (keep `exec`?) | **G1** | **Checkpoint 1 decision**: Confirm keeping `exec` after reviewing PoC 3 same-day main run results (rehearsal: 0 lost-container retries, 148/148 reuse, longest `exec` 139 s). **PoC 3 scaled main run (2026-11-30)**: 731 job steps, 0 retries, reuse observed on 726/727 steps (3 unobserved), longest step `commit events` **526 s** — the 5-min idle boundary was crossed without loss, but **survival of a ≥15-min `exec` is still unproven** (not reachable at 1,443 files). Follow-up B: 2 rewrite steps hit `WorkflowInternalError` and each succeeded on 1 retry. **External precedent check (2026-11-29)**: `ctx.container.exec()` is the same direction Sandbox SDK 1.0 adopted; HTTP proxy (`containerFetch` + `sleepAfter`) suffers frequent early `SIGTERM` and `inflightRequests` leak bugs (#138, #162, #241, #242), while per-step `start()` + `monitor()` incurs ~730 cold starts. **PoC 3 focus**: Verify whether a 365-day `events` commit crossing the **5-min (`INACTIVITY_TIMEOUT_MS`) and 15-min marks** finishes without idle termination or hang (if only long commits hit trouble, consider isolating that step to R2 reports). **Post-G1 hardening candidates if `exec` is confirmed**: (1) restore `setInactivityTimeout` inside `apps/cleanup/src/container.ts` `constructor` (for DO restarts), (2) switch `stderr` from `process.output()` to a streaming tail if size becomes an issue (128 MB DO limit) |
 | 8 | Revoked / unregistered write-key response code (keep `401`?) | **G2** | **Confirmed at Checkpoint 1 · Empirical evidence complete**: Keep `401` (Android 13/13 & iOS required 12/12 recordings confirmed both Segment RN `2.24.2` and PostHog RN `4.87.3` discard 400 and 401 after 1 attempt; Android observed 0 retries across 608 s long 401; optional iOS `segment-401-long` not run). **Awaiting final human freeze at G2** (older Segment ≤2.22.x keeps retrying) |
 | 13 | Prolonged quota-exceeded (`429 quota_exceeded`) policy | **G2** | **Confirmed at Checkpoint 1 · Empirical evidence complete**: Keep current behavior (`Retry-After` capped at 60 s). On both Android and iOS, Segment RN `2.24.2` survives restarts on 429 (~60 s) and 429+`Retry-After: 10` (~30 s) and delivers on recovery with 0 duplicates (up to 100 attempts / 12 h before discard per SDK source); PostHog RN `4.87.3` ignores `Retry-After` and discards after 4 attempts spaced ~3 s apart per event (iOS 429+`Retry-After` total of 8 attempts was 4 attempts each on two separate batches caused by prior 413 batch shrinking; unlike HTTP 429/503, network disconnects survived restart and delivered on both SDKs). **Awaiting final G2 choice** (document current behavior / extend `Retry-After` / drop overflow with 200) |
 | 14 | Full-stack Terraform revisit in v1 | **v1** | **Confirmed (2026-11-29, cross-reviewed & human-approved)**: Because Cloudflare Provider `v5.29.0` lacks a Containers Application resource and `cloudflare_r2_data_catalog.maintenance_config` is read-only, v0 uses `hapsu cf` exclusively plus edge-hardening TF examples (`examples/terraform-edge/`) (reflected in brief §§4, 5, 6.6). **Re-evaluation triggers**: (1) Provider adds a Container Application resource (or `worker_version.containers` image/`instance_type`/`max_instances`) **AND** (2) `cloudflare_r2_data_catalog.maintenance_config` supports writes/`Update()` (bonus: write-only/ephemeral secrets), **OR** (3) accumulated external requests blocked by mandatory TF policies (e.g., 3 distinct organizations). Track Provider changelogs in the release checklist |
 
 ---
 
-## 9. Current Status and Handoff (as of 2026-12-02)
+## 9. Current Status and Handoff (as of 2026-12-03)
 
 Keep only essential state here so a new session can pick up by reading this section alone. Procedures for long-running PoCs (PoC 2 & 3) live in [poc-runbook.md](./poc-runbook.md).
 
@@ -224,19 +223,17 @@ Keep only essential state here so a new session can pick up by reading this sect
 - PoC 2 soak instance (`hapsu-soak-dd53ef`) and temporary/staging instances: cleaned up (`provision.py list` confirmed empty). Check command: `uv run --script poc/lib/provision/provision.py list`
 
 **Next Steps (In Order)**
-1. **G1 (Checkpoint 2) verdict on the existing PoC 3 evidence**: PoC 1 & 2 are `PASS`; PoC 3's first main run is `NO_GO_POC3` on TTL alone and no fallback-branch cue fired. **The human decided on 2026-12-03 not to rerun `scaled`** (the 2026-12-02 cost approval is unused), so G1 is decided on `poc/3/report.md` as it stands. The G1 record must state explicitly:
-   - **TTL gate miss**: 39.3 s against the brief's same-day criterion (< 30 s). Accepting it is an exception to the brief and has to be recorded as such (as PoC 2's C8 exceptions were), not treated as a pass.
-   - **Fixes without live evidence**: `6ec9ddf` (TTL) and `c6598aa` (streaming GDPR rewrite) have unit tests and a local benchmark only. The PoC's correctness results (target rows 0, kept rows exact, Follow-up B on Pipelines-written files) and its 99.7% memory peak were measured on the code **before** `c6598aa`; the rewrite reader/writer that ships has not run on a live account. Cheapest partial cover if wanted: `poc/3/poc3 all --profile rehearsal` (sparse days, ~150k rows, always torn down; the earlier rehearsal's Workflow took 2,054 s) exercises the new code end to end, but not scale, memory, or Pipelines-written files.
-   - **Other unobserved items**: a real Cron pass through `start gdpr` after the child-ID fix `c08ea4e` (tests and a manual run only); the PR #7 instrumentation values (the commit-time hypothesis — serial Parquet footer reads — stays unverified).
-   - **Open decisions**: accept ≥15-min `exec` survival as unproven (§8 #7); whether the commit-time growth (292 files → 131 s, 1,443 files → 517 s; two data points) and the compaction-off duration (~3.7 h measured, ~7 h extrapolated at full density) need structural changes (Decision 3).
-2. **Post-PoC 3 live-account verification batch**:
+1. ~~**G1 (Checkpoint 2) verdict**~~ **done (`APPROVED WITH EXCEPTIONS`, 2026-12-03)** — recorded in [docs/checkpoints/2026-12-03-checkpoint-2-g1.md](./checkpoints/2026-12-03-checkpoint-2-g1.md): Lean Basin + Weekly TTL/GDPR locked in (PoC 3 TTL `39.29 s` recorded as brief exception; post-run fixes `6ec9ddf`, `c6598aa`, `c08ea4e` accepted with documented live-unverified risks), `ctx.container.exec()` confirmed (≥15-min unproven; `setInactivityTimeout` hardening queued), v0 1-step-per-partition cleanup structure kept.
+2. **Post-G1 engineering & operational batch (can run in parallel with PoC 5)**:
    - ~~**PoC 4 (`P5`) live run**~~ **done (`PASS`, 2026-12-01)** (`poc/4/report.md`)
    - ~~**One live `hapsu cf upgrade` check**~~ **done (`PASS`, 2026-12-01)** (`hapsu-upg-7yd6ks`: custom domains & `workers.dev`/`previews_enabled` disablement preserved across all 3 Workers)
+   - **Cleanup DO hardening (G1 Decision 2)**: Restore `setInactivityTimeout` inside `apps/cleanup/src/container.ts` `constructor` (for DO restarts)
+   - **Ingest preview URLs**: Add `"preview_urls": false` to `apps/ingest/wrangler.jsonc` so initial `cf init` disables preview URLs consistently across all 3 Workers
    - **Investigate Ingest Worker server latency p50 ~370 ms** (`timings_ms` instrumentation already merged)
-   - **(Optional) One-off PoC 2 `send_failure` check** (confirm `send()` on a deleted stream throws and returns 503)
    - **Verify first scheduled GitHub Actions Nightly E2E (D4) run** (19:17 UTC)
-3. **PoC 5 (`P6`) harness prep & run → G2 freeze**: Unblocked now that I8 is done (harness & offline self-tests can run while waiting for PoC 3) → live PoC 5 run (attack simulation & 1-week bill reconciliation) → evaluate Section 2 G2 cues and freeze schema, error-response policy, and cost table.
-4. **M3 v0 Release**: D3 (edge TF example), D5 (external self-hoster docs), post-G2 production naming policy, publish cleanup container image & npm `hapsu` package, final fresh-account verification. *(D5 doc drafts and release workflow drafts can proceed in parallel during PoC waits.)*
+   - **(Optional) One-off PoC 2 `send_failure` check** (confirm `send()` on a deleted stream throws and returns 503) & `release.yml` dry-run rehearsal
+3. **PoC 5 (`P6`, in progress) → G2 freeze**: Complete live PoC 5 run (4-SDK fill rates, attack simulation, 1-week bill reconciliation) → evaluate Section 2 G2 cues and freeze production stream schemas, error-response policy (`401`, `429` 60 s), cost table, and production naming policy.
+4. **M3 v0 Release**: D3 (edge TF example), D5 (external self-hoster docs — remaining `TODO(G2)`/`TODO(M3)`), post-G2 production naming policy, publish cleanup container image & npm `hapsu` package, final fresh-account verification.
 
 **Operational & Working Notes**
 - **Commit/push vs. approval**: After review and tests pass, the lead commits and pushes at their discretion and notifies afterward (user instruction, 2026-11-29). Deleting Cloudflare instances and running cost-incurring executions still require prior approval.

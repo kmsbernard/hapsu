@@ -1,6 +1,6 @@
 # Privacy, Security, Retention (TTL) & GDPR Deletion
 
-> **Pre-v0 Draft.** This guide documents the current privacy, security, TTL, and GDPR deletion behavior ahead of gates G1 and G2. Items marked **`TODO(G1)`** or **`TODO(G2)`** will be updated once PoC 3 (365-day scale + snapshot-expiration follow-up) completes.
+> **Pre-v0 Draft.** This guide documents the current privacy, security, TTL, and GDPR deletion behavior after G1 architecture approval and ahead of gate G2 (production stream schema & policy freeze).
 
 **Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · **6. Privacy, security & GDPR**
 
@@ -72,7 +72,7 @@ Hapsu isolates its three Workers by role, hostname, and credential scope:
 
 - **Retention:** **365 days** on the scheduled weekly `TtlWorkflow`, applied to both `events` and `identity_edges` based on `day(__ingest_ts)` (also reported by `get_status` and `get_schema`). The `hapsu-cleanup` Worker forwards only `HAPSU_CATALOG_URI`, `HAPSU_CATALOG_WAREHOUSE`, `HAPSU_CATALOG_TOKEN`, and `HAPSU_NAMESPACE` to the container, so setting `HAPSU_TTL_RETENTION_DAYS` as a Worker variable has no effect; to run a one-off TTL drop with a different cutoff, pass `retentionDays` in a manual Workflow trigger (see [Manual trigger](#manual-trigger-advanced)).
 - **Schedule:** `TtlWorkflow` runs every **Sunday at 18:37 UTC** (`37 18 * * SUN`) inside a `basic` Cloudflare Container (1/4 vCPU, 1 GiB RAM).
-- **Metadata-only drop:** Partitions strictly older than `as_of - 365 days` (always closed partitions) are removed via Iceberg metadata-only deletes — zero Parquet files are rewritten (~10 s runtime, ~$0 cost). The job refuses to commit if PyIceberg indicates a file rewrite would be required.
+- **Metadata-only drop:** Partitions strictly older than `as_of - 365 days` (always closed partitions) are removed via Iceberg metadata-only deletes — zero Parquet files are rewritten (`39.3 s` measured at 365-day scale in PoC 3 prior to parallel manifest/cache optimization; `~$0` cost). The job refuses to commit if PyIceberg indicates a file rewrite would be required.
 - **Chained GDPR execution:** Once `TtlWorkflow` completes, it triggers `GdprWorkflow` as its final step so TTL and GDPR never compete to commit against the same tables.
 
 ---
@@ -161,8 +161,11 @@ For each queued `(project_id = P, user_id = U)`:
 | **Recent (< 48 h) rows (`carry_over`)** | Next weekly run (~7 days later) | Matching rows in open partitions are automatically recorded as `deferred` / `carry_over` and rewritten once those partitions close, well inside the 30-day GDPR window. A user is carried over at most once; rows arriving later are logged as `reingested_after_deletion`. |
 | **Queue / state identifier scrubbing** | At `finalize` (≤ 2 weekly runs if carried over) | `state.json` is overwritten to scrub user and anonymous IDs while retaining `request_id`, counts, and tombstones. `index.json` and `report.json` never store user IDs. |
 
-<!-- TODO(G1): add PoC 3 365-day scale GDPR duration, rewrite GB, and peak memory benchmark -->
-<!-- TODO(G2): confirm PoC 3 follow-up check A (physical R2 file disappearance after 1d snapshot expiry & zero resurrection) and check B (rewriting Pipelines-authored partitions) -->
+### Observed 365-day scale & erasure verification (PoC 3)
+
+- **365-day GDPR rewrite (`scaled` profile, `standard-1` 4 GiB container):** Deleting 1 user active across 363 closed partitions (`1,443` `events` files + `3` `identity_edges` files, including `1,745` PostHog `user_id IS NULL` rows) rewrote **`14.50 GB`** in **`7,809.8 s`** (~2.17 h) of active unit execution (`13,403.8 s` total Workflow elapsed including a `2,464.8 s` manual pause). The `events` atomic overwrite committed in **`516.7 s`** (`526.0 s` step wall) across `151` concurrent live Pipelines commits with `0` orphans and `0` lost kept rows. Linear extrapolation to worst-case full 100M events/month density across all 365 days is **`~187.9 GB` rewritten** and **`~6.96 h` total**.
+- **Memory profile:** Dense-day rewrites peaked at **`4,083.9 / 4,096 MiB` (`99.7%`)** during the PoC 3 run. A subsequent streaming Parquet rewrite (`c6598aa`) reduced peak RSS `4.9×` in a local 800K-row benchmark (`1,867.6 → 381.1 MiB`, `9.3%` of `standard-1`), though it has not been re-measured live at 365-day scale.
+- **Physical erasure & Pipelines-origin verification:** Follow-up Check A confirmed all **`1,601` removed files disappeared from R2** after `1d` snapshot expiration (`38.4 h` post-commit) with `0` target rows remaining and `0` row-count drift across `360` verified days. Follow-up Check B confirmed rewriting a Pipelines-origin compacted partition (`2,230 → 2,210` rows exact). *(Both checks ran on the pre-`c6598aa` rewrite code.)*
 
 ### Manual trigger (advanced)
 
