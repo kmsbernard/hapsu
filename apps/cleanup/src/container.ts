@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env.ts";
 import { type JobRun, type JobRunRequest, redact, redactions } from "./jobs.ts";
+import { log } from "./log.ts";
 
 /**
  * Owns one container for one Workflow instance (addressed by the instance ID).
@@ -43,11 +44,44 @@ const JOB_ENV_NAMES = [
   "HAPSU_NAMESPACE",
 ] as const;
 
+/** The parts of the Durable Object's `ctx` that restoreInactivityTimeout() uses. */
+export type RestoreState = Pick<DurableObjectState, "blockConcurrencyWhile"> & {
+  container?: ContainerLike | undefined;
+};
+
+/**
+ * Called from the constructor. The inactivity timeout belongs to the Durable Object instance,
+ * not the container: an instance that restarts (a deploy, a runtime update) starts without
+ * one, and Cloudflare then stops a still-running container shortly after the instance goes
+ * idle. runJob() sets it again, but only on the next step; this covers the gap, as
+ * Cloudflare's container API reference recommends. A separate function because the base
+ * class accepts only a real `ctx`, so tests cannot construct the class with a fake one.
+ *
+ * A failure is logged, not thrown: throwing inside blockConcurrencyWhile() would reset the
+ * instance, and runJob() sets the timeout anyway.
+ */
+export function restoreInactivityTimeout(ctx: RestoreState): void {
+  const container = ctx.container;
+  if (!container?.running) return;
+  void ctx.blockConcurrencyWhile(async () => {
+    try {
+      await container.setInactivityTimeout(INACTIVITY_TIMEOUT_MS);
+    } catch (error) {
+      log("cleanup.container.inactivity_timeout_failed", { error: String(error) });
+    }
+  });
+}
+
 export class CleanupContainer extends DurableObject<Env> {
   /** Test seam: when set, used instead of `ctx.container`. */
   containerForTesting: ContainerLike | undefined;
   /** Test seam: shortens the readiness polling interval. */
   readyPollMsForTesting: number | undefined;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    restoreInactivityTimeout(ctx);
+  }
 
   private container(): ContainerLike {
     const container = this.containerForTesting ?? this.ctx.container;

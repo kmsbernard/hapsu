@@ -1,7 +1,12 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
-import type { CleanupContainer } from "../src/container.ts";
+import { describe, expect, it, vi } from "vitest";
+import {
+  type CleanupContainer,
+  INACTIVITY_TIMEOUT_MS,
+  type RestoreState,
+  restoreInactivityTimeout,
+} from "../src/container.ts";
 import { attachFake, FakeContainer, report } from "./helpers.ts";
 
 const stub = (name: string) => env.CLEANUP_CONTAINER.getByName(name);
@@ -68,6 +73,70 @@ describe("CleanupContainer", () => {
     expect(await stub("do-stop").stop()).toEqual({ wasRunning: true });
     expect(await stub("do-stop").stop()).toEqual({ wasRunning: false });
     expect(await stub("do-none").stop()).toEqual({ wasRunning: false });
+  });
+
+  describe("on construction (a restarted Durable Object)", () => {
+    /** A `ctx` with only what the restore reads; records what it was asked to block on. */
+    function fakeState(container: FakeContainer | undefined) {
+      const blocked: Promise<unknown>[] = [];
+      const ctx: RestoreState = {
+        container,
+        blockConcurrencyWhile: <T>(callback: () => Promise<T>): Promise<T> => {
+          const done = callback();
+          blocked.push(done);
+          return done;
+        },
+      };
+      return { ctx, blocked };
+    }
+
+    it("sets the inactivity timeout again when its container is already running", async () => {
+      const fake = new FakeContainer();
+      fake.running = true;
+      const { ctx, blocked } = fakeState(fake);
+      restoreInactivityTimeout(ctx);
+      expect(blocked).toHaveLength(1);
+      await Promise.all(blocked);
+      expect(fake.inactivity).toEqual([INACTIVITY_TIMEOUT_MS]);
+    });
+
+    it("leaves a stopped container alone", () => {
+      const fake = new FakeContainer();
+      const { ctx, blocked } = fakeState(fake);
+      restoreInactivityTimeout(ctx);
+      expect(blocked).toEqual([]);
+      expect(fake.inactivity).toEqual([]);
+    });
+
+    it("does nothing when no container is attached", () => {
+      const { ctx, blocked } = fakeState(undefined);
+      restoreInactivityTimeout(ctx);
+      expect(blocked).toEqual([]);
+    });
+
+    it("logs a failure instead of rejecting, which would reset the Durable Object", async () => {
+      const fake = new FakeContainer();
+      fake.running = true;
+      fake.setInactivityTimeout = () => Promise.reject(new Error("container is gone"));
+      const lines: string[] = [];
+      const spy = vi.spyOn(console, "log").mockImplementation((line: string) => {
+        lines.push(line);
+      });
+      try {
+        const { ctx, blocked } = fakeState(fake);
+        restoreInactivityTimeout(ctx);
+        await expect(Promise.all(blocked)).resolves.toEqual([undefined]);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(lines.map((line) => JSON.parse(line))).toEqual([
+        {
+          service: "hapsu-cleanup",
+          event: "cleanup.container.inactivity_timeout_failed",
+          error: "Error: container is gone",
+        },
+      ]);
+    });
   });
 
   it("fails runJob when no container is attached", async () => {
