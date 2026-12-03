@@ -1,6 +1,14 @@
 /**
  * `hapsu cf init`: stand up one complete instance.
  *
+ * Structured in three composable phases so guided setup (D7) and post-deploy extensions
+ * (D9 custom domains, D10 Cloudflare Access) plug in without duplicating flow or mixing
+ * terminal UI branches into core provisioning logic:
+ *
+ *   1. `planInit`        — read-only preflight (if not already run) + fresh account discovery.
+ *   2. `applyInit`       — executes missing create/deploy/verify steps via an `InitReporter`.
+ *   3. `renderInitResult` — renders JSON, plain, or guided final summary & snippets.
+ *
  * Every step first checks the account (instance.ts) and is skipped when its resource already
  * exists, so re-running after a failure resumes where it stopped. The write key and the MCP
  * token are generated fresh on every run that deploys, and returned even if post-deploy
@@ -9,11 +17,18 @@
  */
 
 import { createHash } from "node:crypto";
-import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
+import { EXIT_FAILED, EXIT_OK, type Io, Redactor } from "../io.ts";
 import { fetchWithRetry, type RetryDeps } from "../net.ts";
 import { CloudflareApi } from "./api.ts";
-import { deps, formatChecks, preflight, type Tokens } from "./context.ts";
+import { type Check, deps, formatChecks, preflight, type Tokens } from "./context.ts";
 import { deployWorker, existingStreamIds, poll, verifyHealth } from "./deploy.ts";
+import {
+  buildInitCommand,
+  defaultQuotaBudgets,
+  formatBytes,
+  quotaSummary,
+  shellQuote,
+} from "./init-args.ts";
 import {
   discover,
   existing,
@@ -27,9 +42,18 @@ import {
 } from "./instance.ts";
 import { APPS, type App, type InstanceNames, NAMESPACE, TABLES, type Table } from "./naming.ts";
 import { snippets } from "./snippets.ts";
-import { type DeploySource, type QuotaBudgets, quotaBudgets, workerConfig } from "./source.ts";
+import { type DeploySource, type QuotaBudgets, workerConfig } from "./source.ts";
 import { runTeardown } from "./teardown.ts";
+import { CancelledError, type SpinnerHandle, type WizardUi } from "./ui.ts";
 import { runWranglerWithRetry, tail, type WranglerRunner } from "./wrangler.ts";
+
+export { formatBytes, quotaSummary };
+
+export interface ReproduceHint {
+  readonly label: string;
+  readonly command: string;
+  readonly note?: string;
+}
 
 export interface InitOptions {
   readonly names: InstanceNames;
@@ -39,11 +63,24 @@ export interface InitOptions {
   readonly project: string;
   readonly dryRun: boolean;
   readonly json: boolean;
+  /** Suppress every interactive prompt (including teardown-on-failure). */
+  readonly nonInteractive?: boolean;
   readonly teardownOnFailure: boolean;
   /** Seconds to wait for a new workers.dev URL to answer. */
   readonly verifyTimeoutSeconds: number;
   /** Per-key byte budgets for the ingest quota; absent keeps the committed defaults. */
   readonly quota?: QuotaBudgets;
+  /** Optional preflight result already run by the wizard (still checked for `ok`). */
+  readonly preflightResult?: { readonly ok: boolean; readonly checks: Check[] };
+  /** Shared mutable redactor from the wizard so late secrets are scrubbed everywhere. */
+  readonly redactor?: Redactor;
+  /** Interactive UI instance for guided rendering (when set, uses the guided reporter). */
+  readonly ui?: WizardUi;
+  /** Equivalent non-interactive CLI command to display in guided mode. */
+  readonly reproduce?: ReproduceHint;
+  /** Explicit source flags preserved in failure resume hints. */
+  readonly sourceKind?: "package" | "repo";
+  readonly repoFlag?: string;
 }
 
 /**
@@ -52,42 +89,6 @@ export interface InitOptions {
  */
 export function quotaObjectName(writeKey: string): string {
   return createHash("sha256").update(writeKey).digest("hex").slice(0, 32);
-}
-
-/** Decimal size for messages: 100 GB, 12 GB, 50 MB. */
-export function formatBytes(bytes: number): string {
-  for (const [unit, size] of [
-    ["TB", 1e12],
-    ["GB", 1e9],
-    ["MB", 1e6],
-    ["KB", 1e3],
-  ] as const) {
-    if (bytes >= size) return `${Number((bytes / size).toFixed(2))} ${unit}`;
-  }
-  return `${bytes} B`;
-}
-
-/** The per-key budgets one instance deploys, and the worst case they allow per key per day. */
-function quotaSummary(o: InitOptions): {
-  daily_bytes: number;
-  hourly_bytes: number;
-  worst_case_usd_per_day: number;
-  text: string;
-} {
-  const b = quotaBudgets(
-    workerConfig("ingest", o.source, o.names, {
-      streamIds: { events: "-", identity_edges: "-" },
-      ...(o.quota ? { quota: o.quota } : {}),
-    }),
-  );
-  // The Pipelines sink price per uncompressed GB.
-  const usd = Math.round(b.dailyBytes * 0.06e-9 * 100) / 100;
-  return {
-    daily_bytes: b.dailyBytes,
-    hourly_bytes: b.hourlyBytes,
-    worst_case_usd_per_day: usd,
-    text: `${formatBytes(b.dailyBytes)}/day and ${formatBytes(b.hourlyBytes)}/hour per write key (~$${usd.toFixed(2)}/day per key at most)`,
-  };
 }
 
 export interface Credentials {
@@ -112,7 +113,7 @@ interface Ctx {
  * as catalog snapshot expiration) must skip all deploys so it never rotates live write keys /
  * MCP tokens, overwrites operator vars, or re-enables workers.dev.
  */
-function workersComplete(s: Snapshot, names: InstanceNames): boolean {
+export function workersComplete(s: Snapshot, names: InstanceNames): boolean {
   return (
     APPS.every((app) => s.workers[app] !== undefined && missingSecrets(s, app).length === 0) &&
     quotaNamespace(s, names) !== undefined &&
@@ -123,7 +124,7 @@ function workersComplete(s: Snapshot, names: InstanceNames): boolean {
 
 type StepKind = "create" | "deploy" | "verify";
 
-interface Step {
+export interface Step {
   readonly id: string;
   readonly label: string;
   readonly kind: StepKind;
@@ -523,11 +524,7 @@ async function verify(ctx: Ctx): Promise<string> {
   return results.join("; ");
 }
 
-// --- Driver ----------------------------------------------------------------------------------
-
-function shellQuote(arg: string): string {
-  return /^[A-Za-z0-9_@%+=:,./<>-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`;
-}
+// --- Reporters (plain vs. guided) ------------------------------------------------------------
 
 function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
@@ -546,91 +543,289 @@ export interface StepRecord {
   detail?: string;
 }
 
-export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
-  const d = deps(rawIo);
-  const creds = generateCredentials(d.randomBytes);
-  const scrub = {
-    deploy: o.tokens.deploy,
-    data: o.tokens.data,
-    sql: o.tokens.sql,
-    account: o.accountId,
-  };
-  // Progress and errors never show the new credentials; only the final summary does.
-  const io = redacting(rawIo, {
-    ...scrub,
-    "write-key": creds.writeKey,
-    "mcp-token": creds.mcpToken,
-  });
-  const out = redacting(rawIo, scrub);
-  const retry: RetryDeps = { sleep: rawIo.sleep, now: () => rawIo.now().getTime() };
-  const api = new CloudflareApi(o.tokens.deploy, o.accountId, rawIo.fetch, retry);
-  const wrangler = d.wrangler(o.source.wranglerCommand, {
-    token: o.tokens.deploy,
-    accountId: o.accountId,
-  });
-  const t0 = rawIo.now().getTime();
-  const elapsed = () => rawIo.now().getTime() - t0;
+/**
+ * Progress and lifecycle presentation for `runInit`.
+ * Two implementations — timestamped plain stderr (`createPlainReporter`) and guided terminal UI
+ * (`createUiReporter`) — keep `applyInit` free of UI branching.
+ */
+interface InitReporter {
+  banner(instance: string, dryRun: boolean, sourceDescription: string): void;
+  preflight(
+    pre: { readonly ok: boolean; readonly checks: Check[] },
+    singleToken: boolean,
+    elapsedMs: number,
+  ): void;
+  stepSkipped(label: string): void;
+  stepStart(label: string): SpinnerHandle;
+  stepDone(
+    spin: SpinnerHandle,
+    label: string,
+    status: string,
+    tookMs: number,
+    detail?: string,
+  ): void;
+  stepFail(spin: SpinnerHandle, label: string, tookMs: number, message: string): void;
+  recovery(instance: string, have: readonly string[], resumeCmd: string, teardownCmd: string): void;
+  promptTeardown(instance: string): Promise<boolean>;
+  tearingDown(instance: string): void;
+  alreadyComplete(instance: string): void;
+  finished(instance: string, totalMs: number): void;
+  dryRunFinished(): void;
+  interrupted(instance: string, resumeCmd: string, teardownCmd: string): void;
+  failedEnd(): void;
+}
+
+function createPlainReporter(io: Io, elapsed: () => number): InitReporter {
   const say = (line: string) => io.stderr(`[${seconds(elapsed()).padStart(7)}] ${line}\n`);
-
-  say(
-    `hapsu cf init ${o.names.instance}${o.dryRun ? " (dry run)" : ""} from ${o.source.description}`,
-  );
-  const pre = await preflight({
-    tokens: o.tokens,
-    accountId: o.accountId,
-    fetch: rawIo.fetch,
-    source: o.source,
-    dockerAvailable: d.dockerAvailable,
-    retry,
-  });
-  io.stderr(`${formatChecks(pre.checks)}\n`);
-  if (o.tokens.single) {
-    say(
-      "warning: --single-token: the deploy token is stored in the sinks, the MCP Worker and the cleanup Worker",
-    );
-  }
-  if (!pre.ok) {
-    io.stderr(
-      "error: preflight failed; nothing was created. Fix the items marked FAIL and re-run.\n",
-    );
-    if (o.json)
-      out.stdout(
-        `${JSON.stringify({ ok: false, stage: "preflight", checks: pre.checks }, null, 2)}\n`,
+  return {
+    banner(instance, dryRun, sourceDescription) {
+      say(`hapsu cf init ${instance}${dryRun ? " (dry run)" : ""} from ${sourceDescription}`);
+    },
+    preflight(pre, singleToken, elapsedMs) {
+      io.stderr(`${formatChecks(pre.checks)}\n`);
+      if (singleToken) {
+        say(
+          "warning: --single-token: the deploy token is stored in the sinks, the MCP Worker and the cleanup Worker",
+        );
+      }
+      if (!pre.ok) {
+        io.stderr(
+          "error: preflight failed; nothing was created. Fix the items marked FAIL and re-run.\n",
+        );
+      } else {
+        say(`preflight ok (${seconds(elapsedMs)})`);
+      }
+    },
+    stepSkipped(label) {
+      say(`${label}: exists, skipped`);
+    },
+    stepStart(label) {
+      say(`${label} ...`);
+      return { stop() {}, error() {}, cancel() {} };
+    },
+    stepDone(_spin, label, status, tookMs, detail) {
+      say(`${label}: ${status} (${seconds(tookMs)})${detail ? ` ${detail}` : ""}`);
+    },
+    stepFail(_spin, label, _tookMs, message) {
+      io.stderr(`error: step "${label}" failed:\n${message.replace(/^/gm, "  ")}\n`);
+    },
+    recovery(instance, have, resumeCmd, teardownCmd) {
+      io.stderr(
+        `\nWhat exists of ${instance} now:\n${have.length ? have.map((l) => `  ${l}`).join("\n") : "  nothing"}\n` +
+          `\nRe-run the same command to resume:  ${resumeCmd}\n` +
+          `Or remove everything:               ${teardownCmd}\n`,
       );
-    return EXIT_FAILED;
-  }
-  say(`preflight ok (${seconds(elapsed())})`);
-
-  const initialSnapshot = await discover(api, o.names);
-  const preserveExistingWorkers = workersComplete(initialSnapshot, o.names);
-  const ctx: Ctx = {
-    o,
-    api,
-    wrangler,
-    io,
-    creds,
-    deployedCredentials: false,
-    snapshot: initialSnapshot,
+    },
+    async promptTeardown(instance) {
+      const answer = await io.prompt(
+        `Tear down ${instance} now? Type the instance name to delete it, or press Enter to keep it for a resume: `,
+      );
+      return answer.trim() === instance;
+    },
+    tearingDown(instance) {
+      io.stderr(`Tearing down ${instance} ...\n`);
+    },
+    alreadyComplete(instance) {
+      say(
+        `${instance} is already complete; nothing to do. See: hapsu cf status --name ${instance}`,
+      );
+    },
+    finished() {},
+    dryRunFinished() {},
+    interrupted(_instance, resumeCmd, teardownCmd) {
+      io.stderr(
+        `\nInterrupted. Resume with:  ${resumeCmd}\nOr tear down with:         ${teardownCmd}\n`,
+      );
+    },
+    failedEnd() {},
   };
-  const all = steps(preserveExistingWorkers);
-  const records: StepRecord[] = [];
+}
 
-  if (isComplete(ctx.snapshot) && !o.dryRun) {
-    say(
-      `${o.names.instance} is already complete; nothing to do. See: hapsu cf status --name ${o.names.instance}`,
-    );
-    if (o.json)
-      out.stdout(
-        `${JSON.stringify({ ok: true, instance: o.names.instance, status: "complete" }, null, 2)}\n`,
+function createUiReporter(ui: WizardUi): InitReporter {
+  return {
+    banner() {},
+    preflight(pre) {
+      if (!pre.ok) {
+        ui.error("Preflight failed; nothing was created. Fix the failed checks and re-run.");
+        ui.cancel("Setup stopped.");
+      }
+    },
+    stepSkipped(label) {
+      ui.step(`${label}: exists, skipped`);
+    },
+    stepStart(label) {
+      return ui.spinner(`${label}...`);
+    },
+    stepDone(spin, label, status, tookMs, detail) {
+      spin.stop(`${label}: ${status} (${seconds(tookMs)})${detail ? ` — ${detail}` : ""}`);
+    },
+    stepFail(spin, label, tookMs, message) {
+      spin.error(`${label}: failed (${seconds(tookMs)})`);
+      ui.error(`Step "${label}" failed:\n${message.replace(/^/gm, "  ")}`);
+    },
+    recovery(instance, have, resumeCmd, teardownCmd) {
+      ui.note(
+        `What exists of ${instance} now:\n` +
+          `${have.length ? have.map((l) => `  ${l}`).join("\n") : "  nothing"}\n\n` +
+          `Resume:    ${resumeCmd}\n` +
+          `Tear down: ${teardownCmd}`,
+        "Recovery",
       );
-    return EXIT_OK;
+    },
+    async promptTeardown(instance) {
+      try {
+        const answer = await ui.text({
+          message: `Tear down ${instance} now? Type the instance name to delete it, or press Enter to keep it for a resume`,
+          placeholder: "Press Enter to keep",
+          defaultValue: "",
+        });
+        return answer.trim() === instance;
+      } catch (err) {
+        if (err instanceof CancelledError) return false;
+        throw err;
+      }
+    },
+    tearingDown(instance) {
+      ui.info(`Tearing down ${instance}...`);
+    },
+    alreadyComplete(instance) {
+      ui.success(`${instance} is already complete — nothing to do.`);
+      ui.info(`Inspect status: hapsu cf status --name ${instance}`);
+      ui.outro("Already up to date.");
+    },
+    finished(instance, totalMs) {
+      ui.outro(`Hapsu instance ${instance} is ready (${seconds(totalMs)}).`);
+    },
+    dryRunFinished() {
+      ui.outro("Dry run complete — nothing was created.");
+    },
+    interrupted(_instance, resumeCmd, teardownCmd) {
+      ui.note(`Resume:    ${resumeCmd}\nTear down: ${teardownCmd}`, "Interrupted");
+      ui.cancel("Interrupted before deployment completed.");
+    },
+    failedEnd() {
+      ui.cancel("Init did not complete.");
+    },
+  };
+}
+
+// --- Plan / Apply / Render Phases ------------------------------------------------------------
+
+export type InitPlan =
+  | { readonly kind: "preflight_failed"; readonly checks: Check[] }
+  | {
+      readonly kind: "ready";
+      readonly snapshot: Snapshot;
+      readonly preserveExistingWorkers: boolean;
+      readonly steps: Step[];
+      readonly quota: ReturnType<typeof quotaSummary>;
+      readonly alreadyComplete: boolean;
+    };
+
+export type InitResult =
+  | { readonly kind: "preflight_failed"; readonly checks: Check[] }
+  | { readonly kind: "complete"; readonly instance: string }
+  | {
+      readonly kind: "dry_run";
+      readonly records: StepRecord[];
+      readonly lines: string[];
+      readonly quota: ReturnType<typeof quotaSummary>;
+    }
+  | {
+      readonly kind: "applied";
+      readonly snapshot: Snapshot;
+      readonly urls: { readonly ingest: string | null; readonly mcp: string | null };
+      readonly credentials?: { readonly write_key: string; readonly mcp_token: string };
+      readonly deployedCredentials: boolean;
+      readonly quota: ReturnType<typeof quotaSummary>;
+      readonly records: StepRecord[];
+      readonly totalSeconds: number;
+    }
+  | {
+      readonly kind: "failed";
+      readonly deployed: boolean;
+      readonly credentials?: { readonly write_key: string; readonly mcp_token: string };
+      readonly failedStepId: string;
+      readonly records: StepRecord[];
+      readonly totalSeconds: number;
+      readonly tornDown: boolean;
+    };
+
+function resumeCommandFor(o: InitOptions): string {
+  const defaultQuota = defaultQuotaBudgets(o.source, o.names);
+  return buildInitCommand({
+    instanceName: o.names.instance,
+    project: o.project,
+    ...(o.quota ? { quota: o.quota } : {}),
+    defaultQuota,
+    singleToken: o.tokens.single,
+    ...(o.sourceKind !== undefined ? { sourceKind: o.sourceKind } : {}),
+    ...(o.repoFlag !== undefined ? { repo: o.repoFlag } : {}),
+    verifyTimeoutSeconds: o.verifyTimeoutSeconds,
+    teardownOnFailure: o.teardownOnFailure,
+    dryRun: false,
+    yes: false,
+  });
+}
+
+async function planInit(
+  o: InitOptions,
+  rawIo: Io,
+  api: CloudflareApi,
+  retry: RetryDeps,
+  reporter: InitReporter,
+  elapsed: () => number,
+): Promise<InitPlan> {
+  const d = deps(rawIo);
+  if (o.preflightResult) {
+    if (!o.preflightResult.ok) {
+      reporter.preflight(o.preflightResult, o.tokens.single, elapsed());
+      return { kind: "preflight_failed", checks: o.preflightResult.checks };
+    }
+  } else {
+    reporter.banner(o.names.instance, o.dryRun, o.source.description);
+    const pre = await preflight({
+      tokens: o.tokens,
+      accountId: o.accountId,
+      fetch: rawIo.fetch,
+      source: o.source,
+      dockerAvailable: d.dockerAvailable,
+      retry,
+    });
+    reporter.preflight(pre, o.tokens.single, elapsed());
+    if (!pre.ok) return { kind: "preflight_failed", checks: pre.checks };
   }
 
-  const quota = quotaSummary(o);
-  const { text: quotaText, ...quotaJson } = quota;
+  const snapshot = await discover(api, o.names);
+  const preserveExistingWorkers = workersComplete(snapshot, o.names);
+  return {
+    kind: "ready",
+    snapshot,
+    preserveExistingWorkers,
+    steps: steps(preserveExistingWorkers),
+    quota: quotaSummary(o.source, o.names, o.quota),
+    alreadyComplete: isComplete(snapshot),
+  };
+}
 
+async function applyInit(
+  plan: Extract<InitPlan, { kind: "ready" }>,
+  ctx: Ctx,
+  out: Io,
+  reporter: InitReporter,
+  elapsed: () => number,
+): Promise<InitResult> {
+  const { o, api, wrangler } = ctx;
+  ctx.snapshot = plan.snapshot;
+
+  if (plan.alreadyComplete && !o.dryRun) {
+    reporter.alreadyComplete(o.names.instance);
+    return { kind: "complete", instance: o.names.instance };
+  }
+
+  const records: StepRecord[] = [];
   if (o.dryRun) {
-    const lines = all.map((s) => {
+    const lines = plan.steps.map((s) => {
       const state = s.done(ctx.snapshot) ? "exists, skip" : s.kind === "verify" ? "run" : s.kind;
       const cmd = s.args
         ? `\n           ${wrangler.display.split("/").pop()} ${s.args(ctx, true).map(shellQuote).join(" ")}`
@@ -638,127 +833,111 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
       records.push({ id: s.id, label: s.label, status: "planned", seconds: 0, detail: state });
       return `  ${s.label.padEnd(38)} ${state}${cmd}`;
     });
-    if (o.json) {
-      out.stdout(
-        `${JSON.stringify({ ok: true, dry_run: true, instance: o.names.instance, steps: records, quota: quotaJson }, null, 2)}\n`,
-      );
-    } else {
-      out.stdout(
-        `Plan for ${o.names.instance} (nothing is created in a dry run):\n${lines.join("\n")}\n\n` +
-          `Workers: ${APPS.map((a) => o.names.worker[a]).join(", ")}; Workflows ${o.names.workflows.join(", ")}.\n` +
-          "Secrets: ingest gets INGEST_WRITE_KEYS only; mcp gets BASIN_ACCOUNT_ID, BASIN_BUCKET, BASIN_SQL_TOKEN, " +
-          "MCP_AUTH_TOKENS; cleanup gets HAPSU_CATALOG_TOKEN, HAPSU_CATALOG_URI, HAPSU_CATALOG_WAREHOUSE.\n" +
-          `Byte quota (${QUOTA_CLASS} Durable Object in ${o.names.worker.ingest}): ${quotaText}.\n`,
-      );
-    }
-    return EXIT_OK;
+    return { kind: "dry_run", records, lines, quota: plan.quota };
   }
 
-  for (const step of all) {
-    const start = elapsed();
-    if (step.done(ctx.snapshot)) {
-      records.push({ id: step.id, label: step.label, status: "exists", seconds: 0 });
-      say(`${step.label}: exists, skipped`);
-      continue;
+  const resumeCmd = resumeCommandFor(o);
+  const teardownCmd = `hapsu cf teardown --name ${o.names.instance}`;
+  let activeSpin: SpinnerHandle | undefined;
+  const onSigint = () => {
+    activeSpin?.cancel("Interrupted");
+    activeSpin = undefined;
+    if (ctx.deployedCredentials && !o.json) {
+      out.stdout(
+        `Interrupted after deploy. Save these credentials (shown once):\n` +
+          `  Write key   ${ctx.creds.writeKey}\n  MCP token   ${ctx.creds.mcpToken}\n`,
+      );
     }
-    say(`${step.label} ...`);
-    try {
-      const detail = await step.run(ctx);
-      if (step.kind !== "verify") ctx.snapshot = await discover(api, o.names);
-      const took = elapsed() - start;
-      const status =
-        step.kind === "create" ? "created" : step.kind === "deploy" ? "deployed" : "verified";
-      records.push({
-        id: step.id,
-        label: step.label,
-        status,
-        seconds: took / 1000,
-        ...(detail ? { detail } : {}),
-      });
-      say(`${step.label}: ${status} (${seconds(took)})${detail ? ` ${detail}` : ""}`);
-    } catch (err) {
-      const took = elapsed() - start;
-      const message = err instanceof Error ? err.message : String(err);
-      records.push({
-        id: step.id,
-        label: step.label,
-        status: "failed",
-        seconds: took / 1000,
-        detail: message,
-      });
-      return await failed(ctx, out, step, message, records, elapsed());
+    reporter.interrupted(o.names.instance, resumeCmd, teardownCmd);
+    process.exit(130);
+  };
+  const installSigint = o.ui !== undefined;
+  if (installSigint) process.once("SIGINT", onSigint);
+
+  try {
+    for (const step of plan.steps) {
+      const start = elapsed();
+      if (step.done(ctx.snapshot)) {
+        records.push({ id: step.id, label: step.label, status: "exists", seconds: 0 });
+        reporter.stepSkipped(step.label);
+        continue;
+      }
+      const spin = reporter.stepStart(step.label);
+      activeSpin = spin;
+      try {
+        const detail = await step.run(ctx);
+        if (step.kind !== "verify") ctx.snapshot = await discover(api, o.names);
+        const took = elapsed() - start;
+        const status =
+          step.kind === "create" ? "created" : step.kind === "deploy" ? "deployed" : "verified";
+        records.push({
+          id: step.id,
+          label: step.label,
+          status,
+          seconds: took / 1000,
+          ...(detail ? { detail } : {}),
+        });
+        activeSpin = undefined;
+        reporter.stepDone(spin, step.label, status, took, detail);
+      } catch (err) {
+        activeSpin = undefined;
+        const took = elapsed() - start;
+        const message = err instanceof Error ? err.message : String(err);
+        records.push({
+          id: step.id,
+          label: step.label,
+          status: "failed",
+          seconds: took / 1000,
+          detail: message,
+        });
+        return await handleFailure(
+          ctx,
+          out,
+          reporter,
+          spin,
+          step,
+          took,
+          message,
+          records,
+          elapsed(),
+          resumeCmd,
+          teardownCmd,
+        );
+      }
     }
+  } finally {
+    if (installSigint) process.removeListener("SIGINT", onSigint);
   }
 
   const ingestUrl = workerUrl(ctx.snapshot.subdomain, o.names.worker.ingest);
   const mcpBaseUrl = workerUrl(ctx.snapshot.subdomain, o.names.worker.mcp);
-  const urls = {
-    ingest: ingestUrl,
-    mcp: mcpBaseUrl ? `${mcpBaseUrl}/mcp` : null,
+  return {
+    kind: "applied",
+    snapshot: ctx.snapshot,
+    urls: { ingest: ingestUrl, mcp: mcpBaseUrl ? `${mcpBaseUrl}/mcp` : null },
+    ...(ctx.deployedCredentials
+      ? { credentials: { write_key: ctx.creds.writeKey, mcp_token: ctx.creds.mcpToken } }
+      : {}),
+    deployedCredentials: ctx.deployedCredentials,
+    quota: plan.quota,
+    records,
+    totalSeconds: elapsed() / 1000,
   };
-  const total = elapsed() / 1000;
-  if (o.json) {
-    out.stdout(
-      `${JSON.stringify(
-        ctx.deployedCredentials
-          ? {
-              ok: true,
-              instance: o.names.instance,
-              project: o.project,
-              urls,
-              credentials: { write_key: creds.writeKey, mcp_token: creds.mcpToken },
-              quota: { ...quotaJson, object_name: quotaObjectName(creds.writeKey) },
-              steps: records,
-              total_seconds: total,
-            }
-          : {
-              ok: true,
-              instance: o.names.instance,
-              project: o.project,
-              urls,
-              credentials_unchanged: true,
-              steps: records,
-              total_seconds: total,
-            },
-        null,
-        2,
-      )}\n`,
-    );
-  } else if (ctx.deployedCredentials) {
-    out.stdout(
-      `\nHapsu instance ${o.names.instance} is ready (${seconds(total * 1000)} total).\n\n` +
-        `  Ingest URL  ${urls.ingest}\n  MCP URL     ${urls.mcp}\n  Project     ${o.project}\n\n` +
-        "Credentials, shown once (Hapsu stores no copy; keep them in a secret manager):\n" +
-        `  Write key   ${creds.writeKey}\n  MCP token   ${creds.mcpToken}\n\n` +
-        `Spend bound: ${quotaText}. Over it, ingest answers 429 quota_exceeded.\n` +
-        "  Per deployment: the QUOTA_DAILY_BYTES / QUOTA_HOURLY_BYTES vars of the ingest Worker.\n" +
-        `  Per key: dashboard > Durable Objects > ${quotaNamespace(ctx.snapshot, o.names)?.name || `${o.names.worker.ingest}_${QUOTA_CLASS}`} > Data Studio,\n` +
-        `  object ${quotaObjectName(creds.writeKey)} (tables usage, budget).\n\n` +
-        snippets({
-          ingest: urls.ingest as string,
-          mcp: urls.mcp as string,
-          writeKey: creds.writeKey,
-          mcpToken: creds.mcpToken,
-          names: o.names,
-        }),
-    );
-  } else {
-    out.stdout(
-      `\nHapsu instance ${o.names.instance} is ready (${seconds(total * 1000)} total).\n` +
-        "Existing Workers, variables, workers.dev settings and credentials were left unchanged.\n",
-    );
-  }
-  return EXIT_OK;
 }
 
-async function failed(
+async function handleFailure(
   ctx: Ctx,
   out: Io,
+  reporter: InitReporter,
+  spin: SpinnerHandle,
   step: Step,
+  stepTookMs: number,
   message: string,
   records: StepRecord[],
   elapsedMs: number,
-): Promise<number> {
+  resumeCmd: string,
+  teardownCmd: string,
+): Promise<Extract<InitResult, { kind: "failed" }>> {
   const { o, io } = ctx;
   const deployed = step.kind === "verify";
   const credentials =
@@ -772,25 +951,19 @@ async function failed(
         `  Write key   ${credentials.write_key}\n  MCP token   ${credentials.mcp_token}\n`,
     );
   }
-  io.stderr(`error: step "${step.label}" failed:\n${message.replace(/^/gm, "  ")}\n`);
+  reporter.stepFail(spin, step.label, stepTookMs, message);
   const snapshot = await discover(ctx.api, o.names).catch(() => ctx.snapshot);
   const have = existing(snapshot, o.names);
-  io.stderr(
-    `\nWhat exists of ${o.names.instance} now:\n${have.length ? have.map((l) => `  ${l}`).join("\n") : "  nothing"}\n` +
-      `\nRe-run the same command to resume:  hapsu cf init --name ${o.names.instance}\n` +
-      `Or remove everything:               hapsu cf teardown --name ${o.names.instance}\n`,
-  );
-  let tornDown: boolean | undefined;
+  reporter.recovery(o.names.instance, have, resumeCmd, teardownCmd);
+
+  let tornDown = false;
   if (have.length > 0) {
     let go = o.teardownOnFailure;
-    if (!go && ctx.io.interactive && !o.json) {
-      const answer = await ctx.io.prompt(
-        `Tear down ${o.names.instance} now? Type the instance name to delete it, or press Enter to keep it for a resume: `,
-      );
-      go = answer.trim() === o.names.instance;
+    if (!go && !o.nonInteractive && ctx.io.interactive && !o.json) {
+      go = await reporter.promptTeardown(o.names.instance);
     }
     if (go) {
-      io.stderr(`Tearing down ${o.names.instance} ...\n`);
+      reporter.tearingDown(o.names.instance);
       const code = await runTeardown(
         { names: o.names, tokens: o.tokens, accountId: o.accountId, source: o.source, json: false },
         // Its report goes to stderr: stdout carries init's own result (maybe JSON).
@@ -803,10 +976,197 @@ async function failed(
       tornDown = code === EXIT_OK;
     }
   }
-  if (o.json) {
-    out.stdout(
-      `${JSON.stringify({ ok: false, deployment_complete: deployed, verified: false, credentials, instance: o.names.instance, failed_step: step.id, steps: records, total_seconds: elapsedMs / 1000, torn_down: tornDown ?? false }, null, 2)}\n`,
-    );
+  reporter.failedEnd();
+  return {
+    kind: "failed",
+    deployed,
+    ...(credentials ? { credentials } : {}),
+    failedStepId: step.id,
+    records,
+    totalSeconds: elapsedMs / 1000,
+    tornDown,
+  };
+}
+
+function renderInitResult(
+  result: InitResult,
+  o: InitOptions,
+  out: Io,
+  reporter: InitReporter,
+): number {
+  switch (result.kind) {
+    case "preflight_failed":
+      if (o.json) {
+        out.stdout(
+          `${JSON.stringify({ ok: false, stage: "preflight", checks: result.checks }, null, 2)}\n`,
+        );
+      }
+      return EXIT_FAILED;
+
+    case "complete":
+      if (o.json) {
+        out.stdout(
+          `${JSON.stringify({ ok: true, instance: result.instance, status: "complete" }, null, 2)}\n`,
+        );
+      }
+      return EXIT_OK;
+
+    case "dry_run": {
+      const { text: quotaText, ...quotaJson } = result.quota;
+      if (o.json) {
+        out.stdout(
+          `${JSON.stringify({ ok: true, dry_run: true, instance: o.names.instance, steps: result.records, quota: quotaJson }, null, 2)}\n`,
+        );
+      } else {
+        const reproBlock = o.reproduce
+          ? `\n${o.reproduce.label}:\n  ${o.reproduce.command}\n${o.reproduce.note ? `  (${o.reproduce.note})\n` : ""}`
+          : "";
+        out.stdout(
+          `Plan for ${o.names.instance} (nothing is created in a dry run):\n${result.lines.join("\n")}\n\n` +
+            `Workers: ${APPS.map((a) => o.names.worker[a]).join(", ")}; Workflows ${o.names.workflows.join(", ")}.\n` +
+            "Secrets: ingest gets INGEST_WRITE_KEYS only; mcp gets BASIN_ACCOUNT_ID, BASIN_BUCKET, BASIN_SQL_TOKEN, " +
+            "MCP_AUTH_TOKENS; cleanup gets HAPSU_CATALOG_TOKEN, HAPSU_CATALOG_URI, HAPSU_CATALOG_WAREHOUSE.\n" +
+            `Byte quota (${QUOTA_CLASS} Durable Object in ${o.names.worker.ingest}): ${quotaText}.\n` +
+            reproBlock,
+        );
+        reporter.dryRunFinished();
+      }
+      return EXIT_OK;
+    }
+
+    case "failed":
+      if (o.json) {
+        out.stdout(
+          `${JSON.stringify(
+            {
+              ok: false,
+              deployment_complete: result.deployed,
+              verified: false,
+              credentials: result.credentials,
+              instance: o.names.instance,
+              failed_step: result.failedStepId,
+              steps: result.records,
+              total_seconds: result.totalSeconds,
+              torn_down: result.tornDown,
+            },
+            null,
+            2,
+          )}\n`,
+        );
+      }
+      return EXIT_FAILED;
+
+    case "applied": {
+      const { text: quotaText, ...quotaJson } = result.quota;
+      if (o.json) {
+        out.stdout(
+          `${JSON.stringify(
+            result.credentials
+              ? {
+                  ok: true,
+                  instance: o.names.instance,
+                  project: o.project,
+                  urls: result.urls,
+                  credentials: result.credentials,
+                  quota: {
+                    ...quotaJson,
+                    object_name: quotaObjectName(result.credentials.write_key),
+                  },
+                  steps: result.records,
+                  total_seconds: result.totalSeconds,
+                }
+              : {
+                  ok: true,
+                  instance: o.names.instance,
+                  project: o.project,
+                  urls: result.urls,
+                  credentials_unchanged: true,
+                  steps: result.records,
+                  total_seconds: result.totalSeconds,
+                },
+            null,
+            2,
+          )}\n`,
+        );
+      } else if (result.credentials) {
+        reporter.finished(o.names.instance, result.totalSeconds * 1000);
+        const reproBlock = o.reproduce
+          ? `\n${o.reproduce.label}:\n  ${o.reproduce.command}\n${o.reproduce.note ? `  (${o.reproduce.note})\n` : ""}`
+          : "";
+        out.stdout(
+          `\nHapsu instance ${o.names.instance} is ready (${seconds(result.totalSeconds * 1000)} total).\n\n` +
+            `  Ingest URL  ${result.urls.ingest}\n  MCP URL     ${result.urls.mcp}\n  Project     ${o.project}\n\n` +
+            "Credentials, shown once (Hapsu stores no copy; keep them in a secret manager):\n" +
+            `  Write key   ${result.credentials.write_key}\n  MCP token   ${result.credentials.mcp_token}\n\n` +
+            `Spend bound: ${quotaText}. Over it, ingest answers 429 quota_exceeded.\n` +
+            "  Per deployment: the QUOTA_DAILY_BYTES / QUOTA_HOURLY_BYTES vars of the ingest Worker.\n" +
+            `  Per key: dashboard > Durable Objects > ${quotaNamespace(result.snapshot, o.names)?.name || `${o.names.worker.ingest}_${QUOTA_CLASS}`} > Data Studio,\n` +
+            `  object ${quotaObjectName(result.credentials.write_key)} (tables usage, budget).\n` +
+            reproBlock +
+            "\n" +
+            snippets({
+              ingest: result.urls.ingest as string,
+              mcp: result.urls.mcp as string,
+              writeKey: result.credentials.write_key,
+              mcpToken: result.credentials.mcp_token,
+              names: o.names,
+            }),
+        );
+      } else {
+        reporter.finished(o.names.instance, result.totalSeconds * 1000);
+        out.stdout(
+          `\nHapsu instance ${o.names.instance} is ready (${seconds(result.totalSeconds * 1000)} total).\n` +
+            "Existing Workers, variables, workers.dev settings and credentials were left unchanged.\n",
+        );
+      }
+      return EXIT_OK;
+    }
   }
-  return EXIT_FAILED;
+}
+
+export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
+  const d = deps(rawIo);
+  const creds = generateCredentials(d.randomBytes);
+  const baseSecrets = {
+    deploy: o.tokens.deploy,
+    data: o.tokens.data,
+    sql: o.tokens.sql,
+    account: o.accountId,
+  };
+  // Progress and errors never show the new credentials; only the final summary (`out`) does.
+  const progressRedactor = o.redactor ?? new Redactor(baseSecrets);
+  progressRedactor.add("deploy", o.tokens.deploy);
+  progressRedactor.add("data", o.tokens.data);
+  progressRedactor.add("sql", o.tokens.sql);
+  progressRedactor.add("account", o.accountId);
+  progressRedactor.add("write-key", creds.writeKey);
+  progressRedactor.add("mcp-token", creds.mcpToken);
+
+  const io = progressRedactor.wrap(rawIo);
+  const out = new Redactor(baseSecrets).wrap(rawIo);
+  const retry: RetryDeps = { sleep: rawIo.sleep, now: () => rawIo.now().getTime() };
+  const api = new CloudflareApi(o.tokens.deploy, o.accountId, rawIo.fetch, retry);
+  const wrangler = d.wrangler(o.source.wranglerCommand, {
+    token: o.tokens.deploy,
+    accountId: o.accountId,
+  });
+  const t0 = rawIo.now().getTime();
+  const elapsed = () => rawIo.now().getTime() - t0;
+  const reporter = o.ui ? createUiReporter(o.ui) : createPlainReporter(io, elapsed);
+
+  const plan = await planInit(o, rawIo, api, retry, reporter, elapsed);
+  if (plan.kind === "preflight_failed") {
+    return renderInitResult(plan, o, out, reporter);
+  }
+  const ctx: Ctx = {
+    o,
+    api,
+    wrangler,
+    io,
+    creds,
+    deployedCredentials: false,
+    snapshot: plan.snapshot,
+  };
+  const result = await applyInit(plan, ctx, out, reporter, elapsed);
+  return renderInitResult(result, o, out, reporter);
 }

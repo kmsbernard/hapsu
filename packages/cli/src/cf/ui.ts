@@ -1,0 +1,480 @@
+/**
+ * Terminal UI abstraction for guided `hapsu cf` commands (D7 init wizard, and future
+ * D8 token setup, D9 custom domains, and D10 Cloudflare Access steps).
+ *
+ * Production interactive terminals use `@clack/prompts` for prompts/layout routed through a
+ * Writable backed by `io.stderr`, plus a lightweight non-raw-mode rail spinner (using Clack's
+ * symbols and timer layout). Not using Clack's built-in spinner avoids `@clack/core`'s `block()`,
+ * which puts stdin into raw mode and calls `process.exit(0)` on Ctrl+C (preventing SIGINT
+ * propagation to child Wrangler processes and exiting 0 mid-deploy).
+ *
+ * Pre-render scrubbing runs before strings reach Clack so line wrapping inside `note()` boxes
+ * can never split a secret across lines to bypass stream-level redaction.
+ */
+
+import { type Readable, Writable } from "node:stream";
+import { styleText } from "node:util";
+import * as clack from "@clack/prompts";
+import type { Io } from "../io.ts";
+import { isStderrTty } from "./init-args.ts";
+
+/** Thrown when the operator cancels an interactive prompt (e.g. Ctrl+C). */
+export class CancelledError extends Error {
+  override name = "CancelledError";
+
+  constructor(message = "Setup cancelled.") {
+    super(message);
+  }
+}
+
+export interface SelectOption<T extends string> {
+  readonly value: T;
+  readonly label: string;
+  readonly hint?: string;
+}
+
+export interface TextPromptOptions {
+  readonly message: string;
+  readonly placeholder?: string;
+  readonly defaultValue?: string;
+  readonly validate?: (value: string) => string | undefined;
+}
+
+export interface SelectPromptOptions<T extends string> {
+  readonly message: string;
+  readonly options: readonly SelectOption<T>[];
+  readonly initialValue?: T;
+}
+
+export interface ConfirmPromptOptions {
+  readonly message: string;
+  readonly initialValue?: boolean;
+}
+
+export interface SpinnerHandle {
+  stop(text?: string): void;
+  error(text?: string): void;
+  cancel(text?: string): void;
+}
+
+export interface UiOptions {
+  /** Pre-render secret scrubber applied before Clack wraps lines or draws boxes. */
+  readonly scrub?: (text: string) => string;
+  /** Input stream override for tests exercising `@clack/prompts`. Default: `process.stdin`. */
+  readonly input?: Readable;
+  /** Override terminal column width (tests). Default: `process.stderr.columns ?? 80`. */
+  readonly columns?: number;
+}
+
+export interface WizardUi {
+  intro(title: string): void;
+  outro(message: string): void;
+  cancel(message: string): void;
+  note(body: string, title?: string): void;
+  info(message: string): void;
+  success(message: string): void;
+  step(message: string): void;
+  warn(message: string): void;
+  error(message: string): void;
+  spinner(initialMessage: string): SpinnerHandle;
+  text(options: TextPromptOptions): Promise<string>;
+  select<T extends string>(options: SelectPromptOptions<T>): Promise<T>;
+  confirm(options: ConfirmPromptOptions): Promise<boolean>;
+}
+
+/**
+ * Runs an async action under a spinner, guaranteeing the spinner stops on both success and
+ * thrown exceptions so its timer never keeps the event loop alive.
+ */
+export async function withSpinner<T>(
+  ui: WizardUi,
+  label: string,
+  fn: (spin: SpinnerHandle) => Promise<T>,
+  options: {
+    readonly onSuccess?: (value: T) => string;
+    readonly onError?: (err: unknown) => string;
+  } = {},
+): Promise<T> {
+  const spin = ui.spinner(label);
+  let settled = false;
+  const wrapped: SpinnerHandle = {
+    stop(text) {
+      settled = true;
+      spin.stop(text);
+    },
+    error(text) {
+      settled = true;
+      spin.error(text);
+    },
+    cancel(text) {
+      settled = true;
+      spin.cancel(text);
+    },
+  };
+  try {
+    const result = await fn(wrapped);
+    if (!settled) {
+      spin.stop(options.onSuccess ? options.onSuccess(result) : label);
+    }
+    return result;
+  } catch (err) {
+    if (!settled) {
+      spin.error(options.onError ? options.onError(err) : `${label} failed`);
+    }
+    throw err;
+  }
+}
+
+/**
+ * True when ANSI colors should be emitted for stderr.
+ * Decided per-stream (stderr) rather than ambient `process.stdout` so piping stdout
+ * (`hapsu cf init | tee log`) preserves stderr color, while `NO_COLOR` / `TERM=dumb` disable it.
+ */
+export function useColor(io: Io): boolean {
+  if (io.env.NO_COLOR !== undefined && io.env.NO_COLOR !== "") return false;
+  if (io.env.FORCE_COLOR !== undefined && io.env.FORCE_COLOR !== "") {
+    return io.env.FORCE_COLOR !== "0";
+  }
+  if (io.env.TERM === "dumb") return false;
+  return isStderrTty(io);
+}
+
+/** Style helper that respects `useColor(io)` and bypasses `styleText`'s `process.stdout` sniffing. */
+export function paint(io: Io, format: Parameters<typeof styleText>[0], text: string): string {
+  return useColor(io) ? styleText(format, text, { validateStream: false }) : text;
+}
+
+/**
+ * Columns the rail spinner adds around a message: frame + two spaces in front, timer `[59m 59s]`
+ * behind, and a 2-column safety margin for wide glyphs so the animating line never wraps.
+ */
+const SPINNER_CHROME_COLUMNS = 3 + 1 + 9 + 2;
+
+/** Trims a single-line spinner message so the decorated row always fits within `columns`. */
+export function fitSpinnerLine(message: string, columns: number | undefined): string {
+  const singleLine = message.replace(/\s+/g, " ").trim();
+  const room = Math.max((columns ?? 80) - SPINNER_CHROME_COLUMNS, 8);
+  const glyphs = Array.from(singleLine);
+  if (glyphs.length <= room) return singleLine;
+  return `${glyphs.slice(0, Math.max(room - 1, 1)).join("")}…`;
+}
+
+function formatTimer(elapsedMs: number): string {
+  const totalSec = Math.floor(elapsedMs / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return mins > 0 ? `[${mins}m ${secs}s]` : `[${secs}s]`;
+}
+
+/**
+ * Writable adapter that forwards Clack output through `io.stderr` (keeping `Redactor` intact)
+ * while exposing stderr's TTY geometry so Clack renders boxes and prompts accurately.
+ */
+function stderrWritable(
+  io: Io,
+  columnsOverride?: number,
+): Writable & { isTTY: boolean; columns: number } {
+  const stream = new Writable({
+    write(chunk, _encoding, callback) {
+      io.stderr(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+      callback();
+    },
+  });
+  Object.defineProperties(stream, {
+    isTTY: { get: () => isStderrTty(io) },
+    columns: { get: () => columnsOverride ?? process.stderr.columns ?? 80 },
+    rows: { get: () => process.stderr.rows ?? 24 },
+  });
+  return stream as Writable & { isTTY: boolean; columns: number };
+}
+
+/**
+ * Lightweight rail spinner matching Clack's visuals without calling `@clack/core`'s `block()`.
+ * Never puts stdin into raw mode, so Ctrl+C sends a real OS SIGINT to the process group
+ * (reaching both our cleanup handler and any child Wrangler process) and Escape is ignored.
+ */
+function createRailSpinner(
+  io: Io,
+  output: Writable & { isTTY: boolean; columns: number },
+  scrub: (text: string) => string,
+  initialMessage: string,
+): SpinnerHandle {
+  const frames = clack.unicode ? ["◒", "◐", "◓", "◑"] : ["•", "o", "O", "0"];
+  const delay = clack.unicode ? 80 : 120;
+  const bar = paint(io, "gray", clack.S_BAR);
+  const startedAt = io.now().getTime();
+  const label = scrub(initialMessage).replace(/\.+$/, "");
+  let frameIndex = 0;
+  let active = true;
+  let renderedFrame = false;
+
+  const drawFrame = () => {
+    if (!active) return;
+    const frame = paint(io, "magenta", frames[frameIndex % frames.length] as string);
+    frameIndex += 1;
+    const text = fitSpinnerLine(label, output.columns);
+    const timer = paint(io, "dim", formatTimer(Math.max(0, io.now().getTime() - startedAt)));
+    if (renderedFrame) {
+      output.write(`\r\x1b[2K${frame}  ${text} ${timer}`);
+    } else {
+      renderedFrame = true;
+      output.write(`${bar}\n\x1b[?25l${frame}  ${text} ${timer}`);
+    }
+  };
+
+  let timerHandle: ReturnType<typeof setInterval> | undefined;
+  const restoreCursorOnExit = () => {
+    if (renderedFrame) output.write("\x1b[?25h");
+  };
+  const onSigint = () => {
+    settle(paint(io, "yellow", clack.S_STEP_CANCEL), "Interrupted");
+    if (process.listenerCount("SIGINT") === 0) {
+      process.exit(130);
+    }
+  };
+
+  if (output.isTTY) {
+    drawFrame();
+    timerHandle = setInterval(drawFrame, delay);
+    process.once("exit", restoreCursorOnExit);
+    process.once("SIGINT", onSigint);
+  } else {
+    output.write(`${bar}\n${paint(io, "magenta", clack.S_STEP_ACTIVE)}  ${label}\n`);
+  }
+
+  const settle = (symbol: string, finalMessage?: string) => {
+    if (!active) return;
+    active = false;
+    if (timerHandle !== undefined) {
+      clearInterval(timerHandle);
+      timerHandle = undefined;
+    }
+    process.removeListener("exit", restoreCursorOnExit);
+    process.removeListener("SIGINT", onSigint);
+    const text = scrub(finalMessage ?? label);
+    if (output.isTTY && renderedFrame) {
+      output.write(`\r\x1b[2K${symbol}  ${text}\x1b[?25h\n`);
+    } else {
+      output.write(`${symbol}  ${text}\n`);
+    }
+  };
+
+  return {
+    stop(text) {
+      settle(paint(io, "green", clack.S_STEP_SUBMIT), text);
+    },
+    error(text) {
+      settle(paint(io, "red", clack.S_STEP_ERROR), text);
+    },
+    cancel(text) {
+      settle(paint(io, "yellow", clack.S_STEP_CANCEL), text);
+    },
+  };
+}
+
+function unwrapOrCancel<T>(value: T): Exclude<T, symbol> {
+  if (clack.isCancel(value)) {
+    throw new CancelledError();
+  }
+  return value as Exclude<T, symbol>;
+}
+
+/** Production interactive UI backed by `@clack/prompts` + non-raw-mode rail spinner. */
+export function createClackUi(io: Io, options: UiOptions = {}): WizardUi {
+  const scrub = options.scrub ?? ((s: string) => s);
+  const output = stderrWritable(io, options.columns);
+  const common = { output };
+  const promptCommon = { input: options.input ?? process.stdin, output };
+
+  return {
+    intro(title) {
+      clack.intro(paint(io, ["bgCyan", "black"], ` ${scrub(title)} `), common);
+    },
+    outro(message) {
+      clack.outro(paint(io, "green", scrub(message)), common);
+    },
+    cancel(message) {
+      clack.cancel(scrub(message), common);
+    },
+    note(body, title) {
+      clack.note(scrub(body), title !== undefined ? scrub(title) : undefined, common);
+    },
+    info(message) {
+      clack.log.info(scrub(message), common);
+    },
+    success(message) {
+      clack.log.success(scrub(message), common);
+    },
+    step(message) {
+      clack.log.step(scrub(message), common);
+    },
+    warn(message) {
+      clack.log.warn(scrub(message), common);
+    },
+    error(message) {
+      clack.log.error(scrub(message), common);
+    },
+    spinner(initialMessage) {
+      return createRailSpinner(io, output, scrub, initialMessage);
+    },
+    async text(opts) {
+      const result = await clack.text({
+        ...promptCommon,
+        message: scrub(opts.message),
+        ...(opts.placeholder !== undefined ? { placeholder: scrub(opts.placeholder) } : {}),
+        ...(opts.defaultValue !== undefined ? { defaultValue: opts.defaultValue } : {}),
+        ...(opts.validate
+          ? {
+              validate: (v) => {
+                const candidate =
+                  (v ?? "") === "" && opts.defaultValue !== undefined
+                    ? opts.defaultValue
+                    : (v ?? "");
+                return opts.validate?.(candidate);
+              },
+            }
+          : {}),
+      });
+      return unwrapOrCancel(result);
+    },
+    async select<T extends string>(opts: SelectPromptOptions<T>): Promise<T> {
+      const result = await clack.select<T>({
+        ...promptCommon,
+        message: scrub(opts.message),
+        options: opts.options.map((o) => ({
+          value: o.value,
+          label: scrub(o.label),
+          ...(o.hint !== undefined ? { hint: scrub(o.hint) } : {}),
+        })) as clack.Option<T>[],
+        ...(opts.initialValue !== undefined ? { initialValue: opts.initialValue } : {}),
+      });
+      return unwrapOrCancel(result);
+    },
+    async confirm(opts) {
+      const result = await clack.confirm({
+        ...promptCommon,
+        message: scrub(opts.message),
+        ...(opts.initialValue !== undefined ? { initialValue: opts.initialValue } : {}),
+      });
+      return unwrapOrCancel(result);
+    },
+  };
+}
+
+/** Sentinel answer tests can pass via `io.prompt` to simulate Ctrl+C cancellation. */
+export const CANCEL_ANSWER = "\x03";
+
+/**
+ * Pure `Io`-backed prompt UI (uses `io.stderr` + `io.prompt`, never touches `process.stdin`).
+ * Used in unit tests and as the non-TTY fallback when a caller drives `WizardUi` directly.
+ */
+export function createPromptUi(io: Io, options: UiOptions = {}): WizardUi {
+  const scrub = options.scrub ?? ((s: string) => s);
+  const write = (line: string) => io.stderr(`${scrub(line)}\n`);
+
+  return {
+    intro(title) {
+      write(`\n${title}`);
+    },
+    outro(message) {
+      write(`\n${message}`);
+    },
+    cancel(message) {
+      write(message);
+    },
+    note(body, title) {
+      if (title) write(`\n${title}:`);
+      for (const line of body.split("\n")) write(`  ${line}`);
+    },
+    info(message) {
+      write(message);
+    },
+    success(message) {
+      write(`ok  ${message}`);
+    },
+    step(message) {
+      write(`-   ${message}`);
+    },
+    warn(message) {
+      write(`warning: ${message}`);
+    },
+    error(message) {
+      write(`error: ${message}`);
+    },
+    spinner(initialMessage) {
+      write(initialMessage);
+      let settled = false;
+      return {
+        stop: (text) => {
+          if (settled) return;
+          settled = true;
+          if (text) write(`ok  ${text}`);
+        },
+        error: (text) => {
+          if (settled) return;
+          settled = true;
+          if (text) write(`FAIL ${text}`);
+        },
+        cancel: (text) => {
+          if (settled) return;
+          settled = true;
+          if (text) write(text);
+        },
+      };
+    },
+    async text(opts) {
+      for (;;) {
+        const suffix = opts.defaultValue !== undefined ? ` [${opts.defaultValue}]` : "";
+        const raw = await io.prompt(`${scrub(opts.message)}${suffix}: `);
+        if (raw === CANCEL_ANSWER) throw new CancelledError();
+        const value = raw === "" && opts.defaultValue !== undefined ? opts.defaultValue : raw;
+        const err = opts.validate?.(value);
+        if (err) {
+          write(`invalid: ${err}`);
+          continue;
+        }
+        return value;
+      }
+    },
+    async select<T extends string>(opts: SelectPromptOptions<T>): Promise<T> {
+      const defaultIdx = Math.max(
+        0,
+        opts.options.findIndex((o) => o.value === opts.initialValue),
+      );
+      const defaultOpt = opts.options[defaultIdx];
+      if (!defaultOpt) throw new Error("select requires at least one option");
+      const list = opts.options
+        .map((o, i) => `  ${i + 1}) ${o.label}${o.hint ? ` (${o.hint})` : ""}`)
+        .join("\n");
+      write(`${opts.message}\n${list}`);
+      // Display default by 1-based number + label (never raw value, which may be an account ID).
+      const defaultHint = `${defaultIdx + 1}`;
+      for (;;) {
+        const raw = await io.prompt(`${scrub(opts.message)} [${defaultHint}]: `);
+        if (raw === CANCEL_ANSWER) throw new CancelledError();
+        const trimmed = raw.trim();
+        if (trimmed === "") return defaultOpt.value;
+        const idx = Number(trimmed);
+        if (Number.isInteger(idx) && idx >= 1 && idx <= opts.options.length) {
+          return (opts.options[idx - 1] as SelectOption<T>).value;
+        }
+        const byValue = opts.options.find((o) => o.value === trimmed);
+        if (byValue) return byValue.value;
+        write(`invalid: choose a number from 1 to ${opts.options.length}`);
+      }
+    },
+    async confirm(opts) {
+      const def = opts.initialValue ?? true;
+      const hint = def ? "Y/n" : "y/N";
+      for (;;) {
+        const raw = await io.prompt(`${scrub(opts.message)} (${hint}): `);
+        if (raw === CANCEL_ANSWER) throw new CancelledError();
+        const trimmed = raw.trim().toLowerCase();
+        if (trimmed === "") return def;
+        if (trimmed === "y" || trimmed === "yes") return true;
+        if (trimmed === "n" || trimmed === "no") return false;
+        write("invalid: answer y or n");
+      }
+    },
+  };
+}

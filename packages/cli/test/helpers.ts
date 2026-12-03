@@ -8,6 +8,7 @@ export const NOW = new Date("2026-11-29T10:00:00.000Z");
 export interface FakeIoOptions {
   readonly env?: Record<string, string | undefined>;
   readonly interactive?: boolean;
+  readonly stderrIsTty?: boolean;
   readonly answers?: string[];
   readonly stdin?: string;
   readonly fetch?: typeof fetch;
@@ -33,6 +34,7 @@ export function fakeIo(options: FakeIoOptions = {}) {
     stdout: (t) => out.push(t),
     stderr: (t) => err.push(t),
     interactive: options.interactive ?? false,
+    ...(options.stderrIsTty !== undefined ? { stderrIsTty: options.stderrIsTty } : {}),
     prompt: async (q) => {
       prompts.push(q);
       return answers.shift() ?? "";

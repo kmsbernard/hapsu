@@ -1,13 +1,23 @@
 import { parseArgs } from "node:util";
 import { deps, resolveAccount, resolveTokens } from "../cf/context.ts";
 import { runInit } from "../cf/init.ts";
+import {
+  DEFAULT_VERIFY_TIMEOUT_SECONDS,
+  generateInstanceName,
+  isNonInteractiveInit,
+  PROJECT_RE,
+  parseSize,
+} from "../cf/init-args.ts";
+import { runGuidedInit } from "../cf/init-wizard.ts";
 import { DEFAULT_METRICS_HOURS, MAX_METRICS_HOURS } from "../cf/metrics.ts";
-import { checkInstanceName, instanceNames, NAMING_RULE, newInstanceName } from "../cf/naming.ts";
+import { checkInstanceName, checkLabel, instanceNames, NAMING_RULE } from "../cf/naming.ts";
 import { type DeploySource, resolveSource } from "../cf/source.ts";
 import { runStatus } from "../cf/status.ts";
 import { runTeardown } from "../cf/teardown.ts";
 import { runUpgrade } from "../cf/upgrade.ts";
 import { EXIT_OK, type Io, UsageError } from "../io.ts";
+
+export { parseSize };
 
 export const CF_HELP = `Usage:
   hapsu cf init [--name <instance> | --label <label>] [options]
@@ -29,12 +39,18 @@ Instance names:
   other name, so they can never touch production or hand-made resources.
 
 init:
-  Checks the tokens' permissions read-only, then creates what is missing, deploys the three
-  Workers with the real stream IDs and their secrets, and verifies them (health, one event
-  through ingest with the new write key, an authenticated MCP tools/list). It prints the
-  ingest and MCP URLs and, once, the new write key and MCP token with client snippets.
-  Re-running resumes after a failure; on a complete instance it changes nothing. One event
-  named hapsu_cf_init_check is written by the verification.
+  In an interactive terminal (stdin and stderr TTY, without --yes, --json, or CI), runs
+  read-only preflight first, then guides you through any unspecified options (label, project,
+  spend-bound quotas) with defaults and asks to confirm before creating anything. Without a
+  terminal on stdin and stderr, with --json, with --yes, or when CI / HAPSU_NON_INTERACTIVE
+  is set, it never prompts and uses flags or defaults directly (every interactive choice has
+  a flag below).
+
+  Creates what is missing, deploys the three Workers with the real stream IDs and their
+  secrets, and verifies them (health, one event through ingest with the new write key, an
+  authenticated MCP tools/list). It prints the ingest and MCP URLs and, once, the new write
+  key and MCP token with client snippets. Re-running resumes after a failure; on a complete
+  instance it changes nothing. One event named hapsu_cf_init_check is written by verification.
 
   --name <instance>        Instance to create or resume.
   --label <label>          Generate hapsu-<label>-<6 chars> (default label: cf).
@@ -49,14 +65,17 @@ init:
   --quota-hourly <size>    Per-write-key byte budget per UTC hour (default 12GB). Sizes are
                            bytes or decimal KB/MB/GB/TB, e.g. 50MB. Over budget, ingest
                            answers 429 quota_exceeded.
-  --dry-run               Print the plan (what exists, what would be created); change nothing.
-  --json                   Print one JSON object on stdout (progress stays on stderr).
+  -y, --yes                Do not prompt; use defaults for omitted options and proceed
+                           immediately (for scripts and AI agents in a TTY).
+  --dry-run                Print the plan (what exists, what would be created); change nothing.
+  --json                   Print one JSON object on stdout (progress stays on stderr); never prompts.
   --repo <path>            Hapsu checkout to deploy from (or HAPSU_REPO).
   --source package|repo    Select deployment assets. Default: checkout when found, else
                            Worker bundles shipped in the npm package. HAPSU_CLEANUP_IMAGE
                            overrides the packaged cleanup image (registry URL with tag/digest).
   --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID;
-                           default: the only account the token sees).
+                           default: the only account the token sees; interactive picker when
+                           multiple accounts are visible in a terminal).
 
 upgrade:
   Redeploys all three existing Workers, or just --only <app>. Requires the deploy token.
@@ -135,6 +154,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
     "quota-hourly",
     "dry-run",
     "json",
+    "yes",
     "repo",
     "source",
     "account-id",
@@ -184,19 +204,20 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
   if (only !== undefined && only !== "ingest" && only !== "mcp" && only !== "cleanup")
     throw new UsageError("--only must be ingest, mcp or cleanup");
 
-  let name: string;
+  let explicitName: string | undefined;
+  let explicitLabel: string | undefined;
   if (flags.name !== undefined) {
     if (flags.label !== undefined) throw new UsageError("use --name or --label, not both");
-    name = checkInstanceName(flags.name);
+    explicitName = checkInstanceName(flags.name);
   } else if (sub === "init") {
-    const random = deps(io).randomBytes;
-    name = newInstanceName(flags.label ?? "cf", (max) => (random(1)[0] as number) % max);
+    if (flags.label !== undefined) {
+      explicitLabel = checkLabel(flags.label);
+    }
   } else {
     throw new UsageError(`cf ${sub} needs --name <instance> (${NAMING_RULE})`);
   }
-  const names = instanceNames(name);
 
-  let verifyTimeoutSeconds = 120;
+  let verifyTimeoutSeconds = DEFAULT_VERIFY_TIMEOUT_SECONDS;
   if (flags["verify-timeout"] !== undefined) {
     verifyTimeoutSeconds = Number(flags["verify-timeout"]);
     if (
@@ -207,19 +228,21 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
       throw new UsageError("--verify-timeout: whole seconds from 0 to 3600");
     }
   }
-  const project = (flags.project ?? "default").trim();
-  if (!/^[A-Za-z0-9._-]{1,64}$/.test(project)) {
-    throw new UsageError("--project: 1-64 letters, digits, '.', '_' or '-'");
+  let explicitProject: string | undefined;
+  if (flags.project !== undefined) {
+    const trimmed = flags.project.trim();
+    if (!PROJECT_RE.test(trimmed)) {
+      throw new UsageError("--project: 1-64 letters, digits, '.', '_' or '-'");
+    }
+    explicitProject = trimmed;
   }
 
-  const quota = {
-    ...(flags["quota-daily"] !== undefined && {
-      dailyBytes: parseSize("quota-daily", flags["quota-daily"]),
-    }),
-    ...(flags["quota-hourly"] !== undefined && {
-      hourlyBytes: parseSize("quota-hourly", flags["quota-hourly"]),
-    }),
-  };
+  const quotaDailyBytes =
+    flags["quota-daily"] !== undefined ? parseSize("quota-daily", flags["quota-daily"]) : undefined;
+  const quotaHourlyBytes =
+    flags["quota-hourly"] !== undefined
+      ? parseSize("quota-hourly", flags["quota-hourly"])
+      : undefined;
 
   let hours: number | undefined;
   if (flags.hours !== undefined) {
@@ -229,15 +252,44 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
     }
   }
 
+  const cwd = deps(io).cwd;
+  const nonInteractive = isNonInteractiveInit(io, {
+    json: flags.json === true,
+    yes: flags.yes === true,
+  });
+
+  if (sub === "init" && !nonInteractive) {
+    const source = resolveSource(flags.repo, io.env, cwd, sourceKind);
+    return runGuidedInit(
+      {
+        ...(flags["account-id"] !== undefined ? { accountIdFlag: flags["account-id"] } : {}),
+        source,
+        ...(sourceKind !== undefined ? { sourceKind } : {}),
+        ...(flags.repo !== undefined ? { repoFlag: flags.repo } : {}),
+        ...(explicitName !== undefined ? { nameFlag: explicitName } : {}),
+        ...(explicitLabel !== undefined ? { labelFlag: explicitLabel } : {}),
+        ...(explicitProject !== undefined ? { projectFlag: explicitProject } : {}),
+        ...(quotaDailyBytes !== undefined ? { quotaDailyFlag: quotaDailyBytes } : {}),
+        ...(quotaHourlyBytes !== undefined ? { quotaHourlyFlag: quotaHourlyBytes } : {}),
+        singleToken: flags["single-token"] === true,
+        dryRun: flags["dry-run"] === true,
+        teardownOnFailure: flags["teardown-on-failure"] === true,
+        verifyTimeoutSeconds,
+      },
+      io,
+    );
+  }
+
   const tokens = resolveTokens(io.env, {
     singleToken: flags["single-token"] === true,
     needData: sub === "init",
   });
+  const name = explicitName ?? generateInstanceName(explicitLabel ?? "cf", deps(io).randomBytes);
+  const names = instanceNames(name);
   const accountId = await resolveAccount(flags["account-id"], io.env, tokens.deploy, io.fetch, {
     sleep: io.sleep,
     now: () => io.now().getTime(),
   });
-  const cwd = deps(io).cwd;
 
   if (sub === "status")
     return runStatus(
@@ -278,39 +330,26 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
       },
       io,
     );
+  const quota = {
+    ...(quotaDailyBytes !== undefined ? { dailyBytes: quotaDailyBytes } : {}),
+    ...(quotaHourlyBytes !== undefined ? { hourlyBytes: quotaHourlyBytes } : {}),
+  };
   return runInit(
     {
       names,
       tokens,
       accountId,
       source,
-      project,
+      project: explicitProject ?? "default",
       dryRun: flags["dry-run"] === true,
       json: flags.json === true,
+      nonInteractive,
       teardownOnFailure: flags["teardown-on-failure"] === true,
       verifyTimeoutSeconds,
       quota,
+      ...(sourceKind !== undefined ? { sourceKind } : {}),
+      ...(flags.repo !== undefined ? { repoFlag: flags.repo } : {}),
     },
     io,
   );
-}
-
-const SIZE_UNITS: Readonly<Record<string, number>> = {
-  "": 1,
-  b: 1,
-  kb: 1e3,
-  mb: 1e6,
-  gb: 1e9,
-  tb: 1e12,
-};
-
-/** A byte size: digits with an optional decimal unit (B, KB, MB, GB, TB). At least 1 KB. */
-export function parseSize(flag: string, raw: string): number {
-  const m = /^\s*(\d+(?:\.\d+)?)\s*([a-z]*)\s*$/i.exec(raw);
-  const unit = SIZE_UNITS[(m?.[2] ?? "").toLowerCase()];
-  const bytes = m && unit !== undefined ? Math.round(Number(m[1]) * unit) : Number.NaN;
-  if (!Number.isSafeInteger(bytes) || bytes < 1_000) {
-    throw new UsageError(`--${flag}: a size of at least 1KB, e.g. 50MB or 100GB`);
-  }
-  return bytes;
 }

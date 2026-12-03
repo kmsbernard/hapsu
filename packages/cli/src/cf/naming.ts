@@ -63,15 +63,21 @@ export function checkInstanceName(name: string): string {
 
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 
-export function newInstanceName(
-  label: string,
-  random: (max: number) => number = randomInt,
-): string {
+/** Throws a UsageError unless `label` matches the instance label rule. */
+export function checkLabel(label: string): string {
   if (!LABEL_RE.test(label)) {
     throw new UsageError(
       `--label "${label}": use 1-12 lowercase letters or digits, for example d1`,
     );
   }
+  return label;
+}
+
+export function newInstanceName(
+  label: string,
+  random: (max: number) => number = randomInt,
+): string {
+  checkLabel(label);
   let suffix = "";
   for (let i = 0; i < 6; i++) suffix += ALPHABET[random(ALPHABET.length)];
   return `hapsu-${label}-${suffix}`;

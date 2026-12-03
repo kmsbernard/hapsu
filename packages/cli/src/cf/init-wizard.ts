@@ -1,0 +1,467 @@
+/**
+ * Guided interactive setup for `hapsu cf init` (work plan D7).
+ *
+ * When run in an interactive terminal (both stdin and stderr TTY) without `--json`, `--yes`,
+ * or `CI` / `HAPSU_NON_INTERACTIVE`:
+ *   1. Resolves tokens (future D8 plugs browser-guided token creation in here) and Cloudflare
+ *      account (offering a picker when multiple accounts are visible).
+ *   2. Runs read-only preflight checks under `withSpinner` BEFORE asking setup questions.
+ *   3. Prompts only for unspecified configuration (label, project, spend-bound quotas) with
+ *      defaults, inline validation, and dollar-impact hints.
+ *   4. Shows a concise deployment plan + equivalent non-interactive CLI command, asks to
+ *      confirm, and delegates execution to `runInit` sharing the same `Redactor` and `WizardUi`.
+ *
+ * Non-interactive runs bypass this module completely so agents and CI scripts remain 100%
+ * deterministic and flag-driven.
+ */
+
+import { ACCOUNT_ENV } from "../config.ts";
+import { EXIT_FAILED, type Io, Redactor } from "../io.ts";
+import type { RetryDeps } from "../net.ts";
+import { CloudflareApi } from "./api.ts";
+import {
+  type CloudflareAccount,
+  deps,
+  preflight,
+  resolveAccount,
+  resolveTokens,
+  type Tokens,
+} from "./context.ts";
+import { runInit, steps, workersComplete } from "./init.ts";
+import {
+  buildInitCommand,
+  defaultQuotaBudgets,
+  formatBytes,
+  formatFlagSize,
+  generateInstanceName,
+  parseSize,
+  quotaSummary,
+  validateLabel,
+  validateProject,
+  validateQuotaSize,
+  worstCaseUsdPerDay,
+} from "./init-args.ts";
+import { discover, isComplete } from "./instance.ts";
+import { instanceNames } from "./naming.ts";
+import type { DeploySource, QuotaBudgets } from "./source.ts";
+import { CancelledError, paint, type SelectOption, type WizardUi, withSpinner } from "./ui.ts";
+
+type QuotaPresetId = "standard" | "light" | "high" | "custom";
+
+interface QuotaPresetDef {
+  readonly id: Exclude<QuotaPresetId, "standard" | "custom">;
+  readonly title: string;
+  readonly dailyBytes: number;
+  readonly hourlyBytes: number;
+}
+
+const EXTRA_QUOTA_PRESETS: readonly QuotaPresetDef[] = [
+  { id: "light", title: "Light / Dev", dailyBytes: 10e9, hourlyBytes: 2e9 },
+  { id: "high", title: "High volume", dailyBytes: 500e9, hourlyBytes: 60e9 },
+];
+
+function formatCostHint(dailyBytes: number, prefix = ""): string {
+  const usd = worstCaseUsdPerDay(dailyBytes).toFixed(2);
+  return `${prefix}~$${usd}/day per key at most`;
+}
+
+function formatAccountOption(account: CloudflareAccount): SelectOption<string> {
+  if (account.name) {
+    const shortId =
+      account.id.length > 12 ? `${account.id.slice(0, 6)}...${account.id.slice(-4)}` : account.id;
+    return { value: account.id, label: account.name, hint: shortId };
+  }
+  return { value: account.id, label: account.id };
+}
+
+function formatCheckLine(
+  io: Io,
+  check: {
+    readonly ok: boolean;
+    readonly name: string;
+    readonly detail?: string;
+    readonly fix: string;
+  },
+): string {
+  const badge = check.ok ? paint(io, "green", "✓") : paint(io, "red", "✗");
+  const detail = check.detail ? paint(io, "dim", ` (${check.detail})`) : "";
+  const fix = check.ok ? "" : `\n    ${paint(io, "yellow", `fix: ${check.fix}`)}`;
+  return `${badge} ${check.name}${detail}${fix}`;
+}
+
+function hasExplicitAccount(flag: string | undefined, env: Io["env"]): boolean {
+  if (flag?.trim()) return true;
+  return ACCOUNT_ENV.some((name) => Boolean(env[name]?.trim()));
+}
+
+async function promptForQuotas(
+  ui: WizardUi,
+  defaultQuota: { readonly dailyBytes: number; readonly hourlyBytes: number },
+  quotaDailyFlag: number | undefined,
+  quotaHourlyFlag: number | undefined,
+): Promise<QuotaBudgets> {
+  let dailyBytes = quotaDailyFlag;
+  let hourlyBytes = quotaHourlyFlag;
+
+  if (dailyBytes === undefined && hourlyBytes === undefined) {
+    const preset = await ui.select<QuotaPresetId>({
+      message: "Per-write-key spend bound (Pipelines output byte quota)",
+      initialValue: "standard",
+      options: [
+        {
+          value: "standard",
+          label: `Standard — ${formatBytes(defaultQuota.dailyBytes)}/day · ${formatBytes(defaultQuota.hourlyBytes)}/hour`,
+          hint: formatCostHint(defaultQuota.dailyBytes, "default, "),
+        },
+        ...EXTRA_QUOTA_PRESETS.map((p) => ({
+          value: p.id as QuotaPresetId,
+          label: `${p.title} — ${formatBytes(p.dailyBytes)}/day · ${formatBytes(p.hourlyBytes)}/hour`,
+          hint: formatCostHint(p.dailyBytes),
+        })),
+        {
+          value: "custom",
+          label: "Custom...",
+          hint: "enter daily and hourly byte limits",
+        },
+      ],
+    });
+    const matched = EXTRA_QUOTA_PRESETS.find((p) => p.id === preset);
+    if (matched) {
+      dailyBytes = matched.dailyBytes;
+      hourlyBytes = matched.hourlyBytes;
+    } else if (preset === "custom") {
+      const dailyDefault = formatFlagSize(defaultQuota.dailyBytes);
+      const hourlyDefault = formatFlagSize(defaultQuota.hourlyBytes);
+      const rawDaily = await ui.text({
+        message: "Daily byte limit per write key (UTC day, e.g. 50GB)",
+        placeholder: dailyDefault,
+        defaultValue: dailyDefault,
+        validate: (v) => validateQuotaSize("quota-daily", v),
+      });
+      dailyBytes = parseSize("quota-daily", rawDaily);
+      const rawHourly = await ui.text({
+        message: "Hourly byte limit per write key (UTC hour, e.g. 6GB)",
+        placeholder: hourlyDefault,
+        defaultValue: hourlyDefault,
+        validate: (v) => validateQuotaSize("quota-hourly", v),
+      });
+      hourlyBytes = parseSize("quota-hourly", rawHourly);
+    }
+  } else if (dailyBytes === undefined) {
+    const dailyDefault = formatFlagSize(defaultQuota.dailyBytes);
+    const rawDaily = await ui.text({
+      message: "Daily byte limit per write key (UTC day, e.g. 100GB)",
+      placeholder: dailyDefault,
+      defaultValue: dailyDefault,
+      validate: (v) => validateQuotaSize("quota-daily", v),
+    });
+    dailyBytes = parseSize("quota-daily", rawDaily);
+  } else if (hourlyBytes === undefined) {
+    const hourlyDefault = formatFlagSize(defaultQuota.hourlyBytes);
+    const rawHourly = await ui.text({
+      message: "Hourly byte limit per write key (UTC hour, e.g. 12GB)",
+      placeholder: hourlyDefault,
+      defaultValue: hourlyDefault,
+      validate: (v) => validateQuotaSize("quota-hourly", v),
+    });
+    hourlyBytes = parseSize("quota-hourly", rawHourly);
+  }
+
+  return {
+    ...(dailyBytes !== undefined ? { dailyBytes } : {}),
+    ...(hourlyBytes !== undefined ? { hourlyBytes } : {}),
+  };
+}
+
+export interface GuidedInitInput {
+  readonly accountIdFlag?: string;
+  readonly source: DeploySource;
+  readonly sourceKind?: "package" | "repo";
+  readonly repoFlag?: string;
+  readonly nameFlag?: string;
+  readonly labelFlag?: string;
+  readonly projectFlag?: string;
+  readonly quotaDailyFlag?: number;
+  readonly quotaHourlyFlag?: number;
+  readonly singleToken: boolean;
+  readonly dryRun: boolean;
+  readonly teardownOnFailure: boolean;
+  readonly verifyTimeoutSeconds: number;
+}
+
+export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<number> {
+  // Future D8 will replace missing env tokens here with browser-guided creation + masked paste.
+  const tokens: Tokens = resolveTokens(rawIo.env, {
+    singleToken: input.singleToken,
+    needData: true,
+  });
+
+  const d = deps(rawIo);
+  const retry: RetryDeps = { sleep: rawIo.sleep, now: () => rawIo.now().getTime() };
+  const redactor = new Redactor({
+    deploy: tokens.deploy,
+    data: tokens.data,
+    sql: tokens.sql,
+  });
+  const safeIo = redactor.wrap(rawIo);
+  const ui = d.ui(safeIo, { scrub: (text) => redactor.scrub(text) });
+
+  // Pre-deploy wizard phase: CancelledError here means nothing was created.
+  let prepared: {
+    readonly accountId: string;
+    readonly pre: Awaited<ReturnType<typeof preflight>>;
+    readonly names: ReturnType<typeof instanceNames>;
+    readonly project: string;
+    readonly quota: QuotaBudgets;
+    readonly reproduce?: {
+      readonly label: string;
+      readonly command: string;
+      readonly note?: string;
+    };
+  };
+
+  try {
+    ui.intro("hapsu cf init");
+    ui.info(`Deployment source: ${input.source.description}`);
+
+    // 1. Account resolution (only spin when calling the API; offer picker when multiple accounts exist)
+    let accountPicked = false;
+    const accountExplicit = hasExplicitAccount(input.accountIdFlag, rawIo.env);
+    const resolveWithPicker = (onPickStart?: () => void) =>
+      resolveAccount(input.accountIdFlag, rawIo.env, tokens.deploy, rawIo.fetch, {
+        ...retry,
+        pick: async (accounts) => {
+          onPickStart?.();
+          accountPicked = true;
+          return await ui.select({
+            message: "Select Cloudflare account",
+            options: accounts.map(formatAccountOption),
+          });
+        },
+      });
+
+    const accountId = accountExplicit
+      ? await resolveWithPicker()
+      : await withSpinner(
+          ui,
+          "Checking Cloudflare account...",
+          (spin) => resolveWithPicker(() => spin.stop("Multiple Cloudflare accounts found")),
+          {
+            onSuccess: () => "Cloudflare account ready",
+            onError: () => "Cloudflare account resolution failed",
+          },
+        );
+    redactor.add("account", accountId);
+
+    // 2. Read-only preflight BEFORE asking setup questions
+    const pre = await withSpinner(
+      ui,
+      "Running read-only preflight checks...",
+      async (spin) => {
+        const result = await preflight({
+          tokens,
+          accountId,
+          fetch: rawIo.fetch,
+          source: input.source,
+          dockerAvailable: d.dockerAvailable,
+          retry,
+        });
+        if (result.ok) {
+          spin.stop(`Preflight passed (${result.checks.length}/${result.checks.length} checks ok)`);
+        } else {
+          const failedCount = result.checks.filter((c) => !c.ok).length;
+          spin.error(`Preflight failed (${failedCount} of ${result.checks.length} checks failed)`);
+        }
+        return result;
+      },
+      { onError: () => "Preflight check failed" },
+    );
+
+    ui.note(pre.checks.map((c) => formatCheckLine(safeIo, c)).join("\n"), "Preflight checks");
+    if (tokens.single) {
+      ui.warn(
+        "--single-token: the deploy token will be stored in the sinks, the MCP Worker, and the cleanup Worker.",
+      );
+    }
+    if (!pre.ok) {
+      ui.error("Nothing was created. Fix the items marked ✗ and re-run `hapsu cf init`.");
+      ui.cancel("Setup stopped.");
+      return EXIT_FAILED;
+    }
+
+    // 3. Instance name / label
+    const api = new CloudflareApi(tokens.deploy, accountId, rawIo.fetch, retry);
+    let selectedLabel = input.labelFlag;
+    let instanceName: string;
+
+    if (input.nameFlag !== undefined) {
+      instanceName = input.nameFlag;
+    } else if (input.labelFlag !== undefined) {
+      instanceName = generateInstanceName(input.labelFlag, d.randomBytes);
+      ui.info(`Instance name: ${instanceName} (from --label ${input.labelFlag})`);
+    } else {
+      const answeredLabel = await ui.text({
+        message: "Instance label (generates hapsu-<label>-<6chars>)",
+        placeholder: "cf",
+        defaultValue: "cf",
+        validate: validateLabel,
+      });
+      selectedLabel = answeredLabel.trim();
+      instanceName = generateInstanceName(selectedLabel, d.randomBytes);
+      ui.info(`Instance name: ${instanceName}`);
+    }
+
+    const names = instanceNames(instanceName);
+
+    // Inspect existing resources (for resume/repair detection and accurate plan counts).
+    const snapshot = await withSpinner(
+      ui,
+      `Inspecting account for ${names.instance}...`,
+      () => discover(api, names),
+      {
+        onSuccess: () => `Account state inspected for ${names.instance}`,
+        onError: () => `Failed to inspect ${names.instance}`,
+      },
+    );
+
+    const defaultQuota = defaultQuotaBudgets(input.source, names);
+
+    // If the instance is already complete (and not dry-run), skip prompts and delegate to runInit
+    // so "already complete" handling lives in one place (and future D9 hooks run after applyInit).
+    if (isComplete(snapshot) && !input.dryRun) {
+      prepared = {
+        accountId,
+        pre,
+        names,
+        project: input.projectFlag ?? "default",
+        quota: {},
+      };
+    } else {
+      const preserveExistingWorkers = workersComplete(snapshot, names);
+      if (preserveExistingWorkers) {
+        ui.info(
+          "Existing Workers, variables, workers.dev settings, and credentials will be preserved; only missing or drifted resources will be repaired.",
+        );
+      }
+
+      // 4. Project ID
+      let project: string;
+      if (input.projectFlag !== undefined) {
+        project = input.projectFlag;
+      } else if (preserveExistingWorkers) {
+        project = "default";
+      } else {
+        const answeredProject = await ui.text({
+          message: "Initial project_id (mapped to your first write key)",
+          placeholder: "default",
+          defaultValue: "default",
+          validate: validateProject,
+        });
+        project = answeredProject.trim();
+      }
+
+      // 5. Spend-bound byte quotas
+      const quota = preserveExistingWorkers
+        ? {}
+        : await promptForQuotas(ui, defaultQuota, input.quotaDailyFlag, input.quotaHourlyFlag);
+
+      const reproduceCommand = buildInitCommand({
+        ...(input.nameFlag !== undefined ? { instanceName: names.instance } : {}),
+        ...(input.nameFlag === undefined && selectedLabel !== undefined
+          ? { label: selectedLabel }
+          : {}),
+        project,
+        quota,
+        defaultQuota,
+        singleToken: input.singleToken,
+        ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
+        ...(input.repoFlag !== undefined ? { repo: input.repoFlag } : {}),
+        verifyTimeoutSeconds: input.verifyTimeoutSeconds,
+        teardownOnFailure: input.teardownOnFailure,
+        dryRun: input.dryRun,
+        yes: true,
+      });
+
+      const reproduce = {
+        label:
+          input.nameFlag !== undefined
+            ? "Run non-interactively (CI / agents)"
+            : "Create another instance non-interactively (CI / agents)",
+        command: reproduceCommand,
+        ...(accountPicked
+          ? {
+              note: "Set CLOUDFLARE_ACCOUNT_ID first (multiple accounts are visible to your token)",
+            }
+          : {}),
+      };
+
+      // 6. Plan summary & confirmation
+      const allSteps = steps(preserveExistingWorkers);
+      const toCreate = allSteps.filter((s) => s.kind === "create" && !s.done(snapshot)).length;
+      const toDeploy = allSteps.filter((s) => s.kind === "deploy" && !s.done(snapshot)).length;
+      const toSkip = allSteps.filter((s) => s.kind !== "verify" && s.done(snapshot)).length;
+      const q = quotaSummary(input.source, names, quota);
+
+      const actionParts: string[] = [];
+      if (toCreate > 0) actionParts.push(`create ${toCreate} resource${toCreate === 1 ? "" : "s"}`);
+      if (toDeploy > 0) actionParts.push(`deploy ${toDeploy} Worker${toDeploy === 1 ? "" : "s"}`);
+      if (toSkip > 0) actionParts.push(`skip ${toSkip} existing`);
+      actionParts.push("verify");
+
+      const planLines = [
+        `Instance     ${names.instance}`,
+        `Project      ${preserveExistingWorkers ? "(preserved on existing Workers)" : project}`,
+        `Spend bound  ${preserveExistingWorkers ? "(preserved on existing Workers)" : q.text}`,
+        `Tokens       ${tokens.single ? "single-token (deploy token reused)" : tokens.sql !== tokens.data ? "separate deploy / data / sql" : "separate deploy / data"}`,
+        `Steps        ${actionParts.join(", ")}`,
+        `CLI command  ${reproduceCommand}`,
+        ...(reproduce.note ? [`Note         ${reproduce.note}`] : []),
+      ];
+      ui.note(planLines.join("\n"), input.dryRun ? "Deployment plan (dry run)" : "Deployment plan");
+
+      if (!input.dryRun) {
+        const proceed = await ui.confirm({
+          message: "Proceed with deployment?",
+          initialValue: true,
+        });
+        if (!proceed) {
+          ui.cancel("Setup cancelled. Nothing was created.");
+          return EXIT_FAILED;
+        }
+      }
+
+      prepared = { accountId, pre, names, project, quota, reproduce };
+    }
+  } catch (err) {
+    if (err instanceof CancelledError) {
+      ui.cancel("Setup cancelled. Nothing was created.");
+      return EXIT_FAILED;
+    }
+    throw err;
+  }
+
+  // Deployment phase (outside pre-deploy CancelledError handler so post-deploy cancellation
+  // in future D9/D10 steps never misreports "Nothing was created").
+  return await runInit(
+    {
+      names: prepared.names,
+      tokens,
+      accountId: prepared.accountId,
+      source: input.source,
+      project: prepared.project,
+      dryRun: input.dryRun,
+      json: false,
+      nonInteractive: false,
+      teardownOnFailure: input.teardownOnFailure,
+      verifyTimeoutSeconds: input.verifyTimeoutSeconds,
+      quota: prepared.quota,
+      preflightResult: prepared.pre,
+      redactor,
+      ui,
+      ...(prepared.reproduce ? { reproduce: prepared.reproduce } : {}),
+      ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
+      ...(input.repoFlag !== undefined ? { repoFlag: input.repoFlag } : {}),
+    },
+    rawIo,
+  );
+}

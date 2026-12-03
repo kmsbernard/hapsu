@@ -5,6 +5,7 @@
 
 import { createInterface } from "node:readline/promises";
 import type { QueryEngine } from "@hapsu/mcp/src/sql/engine.ts";
+import { createClackUi, createPromptUi, type UiOptions, type WizardUi } from "./cf/ui.ts";
 import type { WranglerEnv, WranglerRunner } from "./cf/wrangler.ts";
 
 export interface EngineConfig {
@@ -19,6 +20,8 @@ export interface Io {
   stderr(text: string): void;
   /** True when stdin is a terminal (a confirmation prompt can be answered). */
   readonly interactive: boolean;
+  /** True when stderr is a terminal (guided TUI output is visible). Defaults to `interactive` in tests. */
+  readonly stderrIsTty?: boolean;
   /** Asks one question on the terminal and returns the answer line. */
   prompt(question: string): Promise<string>;
   readStdin(): Promise<string>;
@@ -41,6 +44,8 @@ export interface CfDeps {
   readonly cwd?: string;
   /** R2 S3 endpoint override (tests). */
   readonly s3Endpoint?: string;
+  /** Interactive terminal UI factory for guided `cf` commands. */
+  readonly ui?: (io: Io, options?: UiOptions) => WizardUi;
 }
 
 /** Exit codes: 0 ok; 1 the operation failed or was refused; 2 usage or configuration error. */
@@ -59,6 +64,7 @@ export function nodeIo(): Io {
     stdout: (text) => process.stdout.write(text),
     stderr: (text) => process.stderr.write(text),
     interactive: process.stdin.isTTY === true,
+    stderrIsTty: process.stderr.isTTY === true,
     async prompt(question) {
       const rl = createInterface({ input: process.stdin, output: process.stderr });
       try {
@@ -75,7 +81,48 @@ export function nodeIo(): Io {
     now: () => new Date(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     fetch: (input, init) => fetch(input, init),
+    cf: {
+      ui: (targetIo, options) =>
+        process.stdin.isTTY === true && process.stderr.isTTY === true
+          ? createClackUi(targetIo, options)
+          : createPromptUi(targetIo, options),
+    },
   };
+}
+
+/**
+ * Mutable secret redactor shared by `Io` wrappers and `WizardUi`.
+ * Secrets discovered mid-flow (account ID, pasted tokens in D8, newly generated credentials)
+ * are added via `add()` and immediately scrubbed from every subsequent write and UI call
+ * without recreating streams or UI instances. Values shorter than 8 characters are ignored.
+ */
+export class Redactor {
+  private readonly entries = new Map<string, string>();
+  private pairs: [string, string][] = [];
+
+  constructor(initial: Readonly<Record<string, string | undefined>> = {}) {
+    for (const [label, value] of Object.entries(initial)) {
+      this.add(label, value);
+    }
+  }
+
+  add(label: string, value: string | undefined): void {
+    if (typeof value !== "string" || value.length < 8) return;
+    this.entries.set(label, value);
+    this.pairs = [...this.entries.entries()].sort((a, b) => b[1].length - a[1].length);
+  }
+
+  scrub(text: string): string {
+    return this.pairs.reduce((t, [label, value]) => t.split(value).join(`<${label}>`), text);
+  }
+
+  wrap(io: Io): Io {
+    return {
+      ...io,
+      stdout: (t) => io.stdout(this.scrub(t)),
+      stderr: (t) => io.stderr(this.scrub(t)),
+    };
+  }
 }
 
 /**
@@ -83,10 +130,5 @@ export function nodeIo(): Io {
  * (an upstream error body, an exception). Values shorter than 8 characters are not scrubbed.
  */
 export function redacting(io: Io, secrets: Readonly<Record<string, string | undefined>>): Io {
-  const pairs = Object.entries(secrets)
-    .filter((e): e is [string, string] => typeof e[1] === "string" && e[1].length >= 8)
-    .sort((a, b) => b[1].length - a[1].length);
-  const scrub = (text: string) =>
-    pairs.reduce((t, [label, value]) => t.split(value).join(`<${label}>`), text);
-  return { ...io, stdout: (t) => io.stdout(scrub(t)), stderr: (t) => io.stderr(scrub(t)) };
+  return new Redactor(secrets).wrap(io);
 }

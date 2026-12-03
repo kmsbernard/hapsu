@@ -27,6 +27,7 @@ import { fetchWithRetry, type RetryDeps } from "../net.ts";
 import { CF_API, CloudflareApi } from "./api.ts";
 import { TABLES } from "./naming.ts";
 import type { DeploySource } from "./source.ts";
+import { createPromptUi } from "./ui.ts";
 import { spawnWrangler, type WranglerRunner } from "./wrangler.ts";
 
 export const DATA_TOKEN_ENV = "HAPSU_DATA_TOKEN";
@@ -78,15 +79,16 @@ export function resolveTokens(
   };
 }
 
-export async function resolveAccount(
-  flag: string | undefined,
-  env: Io["env"],
+export interface CloudflareAccount {
+  readonly id: string;
+  readonly name?: string;
+}
+
+export async function listAccounts(
   token: string,
   fetchImpl: typeof fetch,
   retry: RetryDeps = {},
-): Promise<string> {
-  const given = flag?.trim() || envValue(env, ACCOUNT_ENV);
-  if (given) return given;
+): Promise<CloudflareAccount[]> {
   const result = await fetchWithRetry(
     (signal) =>
       fetchImpl(`${CF_API}/accounts?per_page=50`, {
@@ -98,14 +100,37 @@ export async function resolveAccount(
   const res = result?.response ?? null;
   const body =
     res && res.status === 200
-      ? ((await res.json().catch(() => null)) as { result?: { id?: string }[] } | null)
+      ? ((await res.json().catch(() => null)) as {
+          result?: { id?: string; name?: string }[];
+        } | null)
       : null;
-  const ids = (body?.result ?? [])
-    .map((a) => a.id)
-    .filter((id): id is string => typeof id === "string");
-  if (ids.length === 1) return ids[0] as string;
+  return (body?.result ?? [])
+    .filter((a): a is { id: string; name?: string } => typeof a.id === "string" && a.id.length > 0)
+    .map((a) => ({
+      id: a.id,
+      ...(typeof a.name === "string" && a.name.trim() ? { name: a.name.trim() } : {}),
+    }));
+}
+
+export interface ResolveAccountOptions extends RetryDeps {
+  /** Interactive picker invoked when the token sees multiple accounts. */
+  readonly pick?: (accounts: readonly CloudflareAccount[]) => Promise<string>;
+}
+
+export async function resolveAccount(
+  flag: string | undefined,
+  env: Io["env"],
+  token: string,
+  fetchImpl: typeof fetch,
+  options: ResolveAccountOptions = {},
+): Promise<string> {
+  const given = flag?.trim() || envValue(env, ACCOUNT_ENV);
+  if (given) return given;
+  const accounts = await listAccounts(token, fetchImpl, options);
+  if (accounts.length === 1) return (accounts[0] as CloudflareAccount).id;
+  if (accounts.length > 1 && options.pick) return await options.pick(accounts);
   throw new UsageError(
-    `cannot pick the Cloudflare account (${ids.length} visible to the token): pass --account-id or set ${ACCOUNT_ENV.join(" / ")}`,
+    `cannot pick the Cloudflare account (${accounts.length} visible to the token): pass --account-id or set ${ACCOUNT_ENV.join(" / ")}`,
   );
 }
 
@@ -116,6 +141,7 @@ export function deps(io: Io): Required<Omit<CfDeps, "s3Endpoint">> & Pick<CfDeps
     dockerAvailable: d.dockerAvailable ?? dockerInfo,
     randomBytes: d.randomBytes ?? ((n) => new Uint8Array(randomBytes(n))),
     cwd: d.cwd ?? process.cwd(),
+    ui: d.ui ?? createPromptUi,
     ...(d.s3Endpoint ? { s3Endpoint: d.s3Endpoint } : {}),
   };
 }

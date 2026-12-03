@@ -56,6 +56,8 @@ const id = () => (nextId++).toString(16).padStart(32, "0");
 
 export class FakeCloudflare {
   readonly tokens = new Set([DEPLOY_TOKEN, DATA_TOKEN, SQL_TOKEN, ANALYTICS_TOKEN]);
+  /** Accounts returned by GET /accounts. Defaults to the single CF_ACCOUNT. */
+  accounts: { id: string; name?: string }[] = [{ id: CF_ACCOUNT, name: "Acme Corp" }];
   readonly buckets = new Map<string, Set<string>>();
   readonly catalogs = new Map<string, Catalog>();
   readonly streams = new Map<string, string>();
@@ -299,7 +301,7 @@ export class FakeCloudflare {
     const path = url.pathname.replace("/client/v4", "");
     this.api.push({ method: request.method, path: `${path}${url.search}` });
     if (path === "/accounts")
-      return this.tokens.has(token) ? this.json([{ id: CF_ACCOUNT }]) : this.json(null, 401);
+      return this.tokens.has(token) ? this.json(this.accounts) : this.json(null, 401);
     if (path.endsWith("/tokens/verify")) {
       return this.tokens.has(token)
         ? this.json({ id: `id-${token.slice(0, 6)}`, status: "active" })

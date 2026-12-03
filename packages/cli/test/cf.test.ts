@@ -694,16 +694,23 @@ describe("cf init resume", () => {
   it("interactive: a failed init offers teardown and runs it when the name is typed", async () => {
     const fake = new FakeCloudflare();
     fake.failWrangler = (args) => (args[0] === "deploy" ? "deploy failed" : undefined);
-    const res = await cf(fake, ["init", "--name", NAME], { interactive: true, answers: [NAME] });
+    const res = await cf(fake, ["init", "--name", NAME], {
+      interactive: true,
+      // Accept default project, standard quota, confirm deployment, then type instance name to tear down.
+      answers: ["", "", "y", NAME],
+    });
     expect(res.code).toBe(1);
-    expect(res.prompts[0]).toContain(`Tear down ${NAME} now?`);
+    expect(res.prompts.at(-1)).toContain(`Tear down ${NAME} now?`);
     expect(fake.inventory().filter((r) => r.includes("abc123"))).toEqual([]);
   });
 
   it("interactive: pressing Enter keeps the partial instance", async () => {
     const fake = new FakeCloudflare();
     fake.failWrangler = (args) => (args[0] === "deploy" ? "deploy failed" : undefined);
-    await cf(fake, ["init", "--name", NAME], { interactive: true, answers: [""] });
+    await cf(fake, ["init", "--name", NAME], {
+      interactive: true,
+      answers: ["", "", "y", ""],
+    });
     expect(fake.buckets.has(N.bucket)).toBe(true);
   });
 
