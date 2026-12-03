@@ -4,6 +4,10 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "observability": { "enabled": true },
+  // Preview URLs stay off: they would expose every uploaded version. Wrangler leaves the
+  // remote setting untouched when this key is absent, so it is stated, as in the other two
+  // Workers. Environments inherit it.
+  "preview_urls": false,
   // `stream` takes a stream ID. These are placeholders: no stream exists yet, and production
   // streams are created only after G2 with human approval. Locally (wrangler dev, vitest)
   // Miniflare binds a stub whose send() resolves and discards the records.

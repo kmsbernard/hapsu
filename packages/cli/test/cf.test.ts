@@ -363,6 +363,8 @@ describe("cf init", () => {
       expect(d.cwd).toBe(
         `${REPO}apps/${String(d.config?.name).split("-").pop()}`.replace("//", "/"),
       );
+      // No Worker of a new instance gets preview URLs, which would expose every version.
+      expect(d.config?.preview_urls, String(d.config?.name)).toBe(false);
     }
     const ingestConfig = deploys[0]?.config as { pipelines: { stream: string }[] };
     expect(ingestConfig.pipelines.map((p) => p.stream)).toEqual([
@@ -1429,8 +1431,7 @@ describe("cf upgrade", () => {
     expect(fake.calls.map((c) => [c.config?.name, c.config?.workers_dev])).toEqual(
       APPS.map((app) => [N.worker[app], false]),
     );
-    expect(fake.calls[1]?.config?.preview_urls).toBe(false);
-    expect(fake.calls[2]?.config?.preview_urls).toBe(false);
+    expect(fake.calls.map((c) => c.config?.preview_urls)).toEqual([false, false, false]);
     expect(fake.workers.get(N.worker.ingest)?.workersDev).toBe(false);
     expect(fake.workers.get(N.worker.mcp)?.workersDev).toBe(false);
     expect(fake.workers.get(N.worker.cleanup)?.workersDev).toBe(false);
