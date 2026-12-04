@@ -20,6 +20,8 @@ export interface PutOptions {
   readonly ifMatch?: string;
   /** Write only if the object does not exist. */
   readonly ifNoneMatch?: true;
+  /** MIME Content-Type (default: "application/json"). */
+  readonly contentType?: string;
 }
 
 export interface ObjectStore {
@@ -27,7 +29,9 @@ export interface ObjectStore {
   describe(key: string): string;
   get(key: string): Promise<StoredObject | null>;
   /** Returns the new ETag. Throws PreconditionFailed on 412. */
-  put(key: string, data: string, options?: PutOptions): Promise<string>;
+  put(key: string, data: string | Uint8Array, options?: PutOptions): Promise<string>;
+  /** Deletes an object; 404 is treated as already absent. */
+  delete?(key: string): Promise<void>;
 }
 
 export class StoreError extends Error {
@@ -70,12 +74,18 @@ export interface R2StoreConfig {
   readonly fetch?: typeof fetch;
   /** Defaults to https://<account>.r2.cloudflarestorage.com. */
   readonly endpoint?: string;
+  /** Optional retry configuration for transient network / 429 / 5xx R2 responses. */
+  readonly retry?: RetryDeps & {
+    readonly maxAttempts?: number;
+    readonly maxElapsedMs?: number;
+  };
 }
 
 export class R2Store implements ObjectStore {
   private readonly client: AwsClient;
   private readonly fetchImpl: typeof fetch;
   private readonly endpoint: string;
+  private readonly retryConfig: R2StoreConfig["retry"];
 
   constructor(private readonly config: R2StoreConfig) {
     this.client = new AwsClient({
@@ -87,6 +97,7 @@ export class R2Store implements ObjectStore {
     });
     this.fetchImpl = config.fetch ?? ((input, init) => fetch(input, init));
     this.endpoint = config.endpoint ?? `https://${config.accountId}.r2.cloudflarestorage.com`;
+    this.retryConfig = config.retry;
   }
 
   describe(key: string): string {
@@ -103,18 +114,46 @@ export class R2Store implements ObjectStore {
     method: string,
     key: string,
     headers: Record<string, string>,
-    body?: string,
+    body?: string | Uint8Array,
   ): Promise<Response> {
-    const request = await this.client.sign(this.url(key), {
-      method,
-      headers: {
-        ...headers,
-        "x-amz-content-sha256": createHash("sha256")
-          .update(body ?? "")
-          .digest("hex"),
-      },
-      ...(body !== undefined ? { body } : {}),
-    });
+    const contentSha256 = createHash("sha256")
+      .update(body ?? "")
+      .digest("hex");
+    const bodyPayload =
+      body !== undefined ? (typeof body === "string" ? body : Buffer.from(body)) : undefined;
+    const signRequest = async () =>
+      this.client.sign(this.url(key), {
+        method,
+        headers: {
+          ...headers,
+          "x-amz-content-sha256": contentSha256,
+        },
+        ...(bodyPayload !== undefined ? { body: bodyPayload } : {}),
+      });
+
+    if (this.retryConfig) {
+      try {
+        const result = await fetchWithRetry(
+          async (signal) => {
+            const req = await signRequest();
+            return this.fetchImpl(req, { signal });
+          },
+          {
+            idempotent: true,
+            maxElapsedMs: 60_000,
+            secrets: [this.config.credentials.secretAccessKey, this.config.accountId],
+            ...this.retryConfig,
+          },
+        );
+        return result.response;
+      } catch (err) {
+        throw new StoreError(
+          `R2 ${method} ${this.describe(key)}: ${err instanceof NetworkRetryError ? err.message : err instanceof Error ? err.name : "network error"}`,
+        );
+      }
+    }
+
+    const request = await signRequest();
     try {
       return await this.fetchImpl(request);
     } catch (err) {
@@ -140,8 +179,10 @@ export class R2Store implements ObjectStore {
     };
   }
 
-  async put(key: string, data: string, options: PutOptions = {}): Promise<string> {
-    const headers: Record<string, string> = { "content-type": "application/json" };
+  async put(key: string, data: string | Uint8Array, options: PutOptions = {}): Promise<string> {
+    const headers: Record<string, string> = {
+      "content-type": options.contentType ?? "application/json",
+    };
     if (options.ifMatch !== undefined) headers["if-match"] = options.ifMatch;
     if (options.ifNoneMatch) headers["if-none-match"] = "*";
     const res = await this.send("PUT", key, headers, data);
@@ -153,6 +194,13 @@ export class R2Store implements ObjectStore {
     }
     // Not validated: the write has succeeded, and every update re-reads before writing.
     return res.headers.get("etag") ?? "";
+  }
+
+  async delete(key: string): Promise<void> {
+    const res = await this.send("DELETE", key, {});
+    await res.body?.cancel();
+    if (res.status === 200 || res.status === 204 || res.status === 404) return;
+    throw new StoreError(`R2 DELETE ${this.describe(key)}: HTTP ${res.status}${hint(res.status)}`);
   }
 }
 

@@ -86,6 +86,23 @@ export interface DurableObjectNamespaceInfo {
   readonly className: string | undefined;
 }
 
+export interface WorkflowStepInfo {
+  readonly type?: string;
+  readonly name?: string;
+  readonly success?: boolean | null;
+  readonly output?: unknown;
+  readonly start?: string;
+  readonly end?: string;
+}
+
+export interface WorkflowInstanceInfo {
+  readonly id?: string;
+  readonly status?: string;
+  readonly output?: unknown;
+  readonly error?: unknown;
+  readonly steps?: readonly WorkflowStepInfo[];
+}
+
 export class CloudflareApi {
   private readonly retryOptions: CloudflareApiOptions;
   private readonly token: string;
@@ -416,6 +433,38 @@ export class CloudflareApi {
     return items
       .filter((n): n is { id: string } & typeof n => typeof n.id === "string")
       .map((n) => ({ id: n.id, name: n.name ?? "", script: n.script, className: n.class }));
+  }
+
+  /** Checks whether a Cloudflare Workflow exists (`GET /workflows/{workflow_name}`). */
+  async getWorkflow(workflowName: string): Promise<{ readonly name?: string }> {
+    return this.get<{ readonly name?: string }>(`/workflows/${encodeURIComponent(workflowName)}`);
+  }
+
+  /**
+   * Starts a Cloudflare Workflow instance (`POST /workflows/{workflow_name}/instances`).
+   * Returns the instance ID assigned/confirmed by Cloudflare.
+   */
+  async triggerWorkflow(
+    workflowName: string,
+    instanceId: string,
+    params: Record<string, unknown>,
+  ): Promise<string> {
+    const result = await this.request<{ id?: string }>(
+      "POST",
+      `/workflows/${encodeURIComponent(workflowName)}/instances`,
+      { instance_id: instanceId, params },
+    );
+    return typeof result?.id === "string" && result.id.length > 0 ? result.id : instanceId;
+  }
+
+  /** Fetches the status, steps and output of a Workflow instance. */
+  async getWorkflowInstance(
+    workflowName: string,
+    instanceId: string,
+  ): Promise<WorkflowInstanceInfo> {
+    return this.get<WorkflowInstanceInfo>(
+      `/workflows/${encodeURIComponent(workflowName)}/instances/${encodeURIComponent(instanceId)}`,
+    );
   }
 }
 

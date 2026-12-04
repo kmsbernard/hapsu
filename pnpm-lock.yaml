@@ -144,6 +144,9 @@ importers:
       '@hapsu/core':
         specifier: workspace:*
         version: link:../core
+      '@hapsu/ingest':
+        specifier: workspace:*
+        version: link:../../apps/ingest
       '@hapsu/mcp':
         specifier: workspace:*
         version: link:../../apps/mcp

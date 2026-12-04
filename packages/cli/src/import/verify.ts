@@ -1,0 +1,235 @@
+/**
+ * `--verify` count comparison (brief 6.9):
+ * Compares per-day, per-event-name counts in PostHog (HogQL API or local export files)
+ * against `COUNT(DISTINCT event_id)` in Hapsu via Basin SQL, reconciling differences
+ * against the run's counted discards and rejections.
+ */
+
+import type { QueryEngine } from "@hapsu/mcp/src/sql/engine.ts";
+import { qualifiedTable, sqlString } from "@hapsu/mcp/src/tools/sql-text.ts";
+import { addUtcDays, minUtcDay } from "./window.ts";
+
+const VERIFY_SLICE_DAYS = 30;
+const VERIFY_ROW_LIMIT = 10_000;
+
+export interface VerifyMismatch {
+  readonly day: string;
+  readonly eventName: string;
+  readonly sourceCount: number;
+  readonly explainedLoss: number;
+  readonly expectedImported: number;
+  readonly hapsuCount: number;
+  readonly reason: "missing_in_hapsu" | "source_export_mismatch";
+}
+
+export interface VerifySurplus {
+  readonly day: string;
+  readonly eventName: string;
+  readonly expectedImported: number;
+  readonly hapsuCount: number;
+  readonly extra: number;
+}
+
+export interface VerifyReport {
+  readonly ok: boolean;
+  readonly sourceKind: "posthog-hogql" | "local-files";
+  readonly fromDay: string;
+  readonly toDay: string;
+  readonly checkedPairs: number;
+  readonly totalSourceEvents: number;
+  readonly totalExplainedLoss: number;
+  readonly totalExpectedImported: number;
+  readonly totalHapsuEvents: number;
+  readonly mismatches: readonly VerifyMismatch[];
+  readonly surpluses: readonly VerifySurplus[];
+  readonly truncatedSlices: readonly string[];
+}
+
+export interface QueryHapsuCountsOptions {
+  readonly engine: QueryEngine;
+  readonly namespace: string;
+  readonly projectId: string;
+  readonly fromDay: string;
+  readonly toDay: string;
+}
+
+/**
+ * Queries `COUNT(DISTINCT event_id)` per `(day, event_name)` from Hapsu in <=30-day slices
+ * so even 365-day projects with many event names stay below Basin SQL's row cap.
+ */
+export async function queryHapsuEventCountsByDay(
+  options: QueryHapsuCountsOptions,
+): Promise<{ counts: Map<string, number>; truncatedSlices: string[] }> {
+  const counts = new Map<string, number>();
+  const truncatedSlices: string[] = [];
+  const table = qualifiedTable(options.namespace, "events");
+  const projectLiteral = sqlString(options.projectId);
+
+  let cursor = options.fromDay;
+  while (cursor <= options.toDay) {
+    const candidateEnd = addUtcDays(cursor, VERIFY_SLICE_DAYS - 1);
+    const sliceEnd = minUtcDay(candidateEnd, options.toDay);
+    const exclusiveNext = addUtcDays(sliceEnd, 1);
+
+    const sql = [
+      "SELECT",
+      "  CAST(__ingest_ts AS DATE) AS day,",
+      "  event_name,",
+      "  COUNT(DISTINCT event_id) AS events",
+      `FROM ${table}`,
+      `WHERE project_id = ${projectLiteral}`,
+      `  AND __ingest_ts >= TIMESTAMP '${cursor} 00:00:00'`,
+      `  AND __ingest_ts < TIMESTAMP '${exclusiveNext} 00:00:00'`,
+      "GROUP BY 1, 2",
+      "ORDER BY 1, 2",
+      `LIMIT ${VERIFY_ROW_LIMIT}`,
+    ].join("\n");
+
+    const res = await options.engine.query(sql);
+    if (!res.ok) {
+      throw new Error(
+        `Basin SQL verify query failed (${cursor}..${sliceEnd}): ${res.error.message}`,
+      );
+    }
+    const cols = res.value.columns.map((c) => c.name.toLowerCase());
+    const dayIdx = cols.indexOf("day");
+    const nameIdx = cols.indexOf("event_name");
+    const cntIdx = cols.indexOf("events");
+    if (dayIdx === -1 || nameIdx === -1 || cntIdx === -1) {
+      throw new Error(`Basin SQL verify query returned unexpected columns: ${cols.join(", ")}`);
+    }
+
+    if (res.value.rows.length >= VERIFY_ROW_LIMIT) {
+      truncatedSlices.push(`basin:${cursor}..${sliceEnd}`);
+    }
+
+    for (const row of res.value.rows) {
+      const day = normalizeSqlDate(row[dayIdx]);
+      const eventName = String(row[nameIdx] ?? "");
+      const cnt = Number(row[cntIdx] ?? 0);
+      if (!day || !Number.isFinite(cnt)) continue;
+      const key = `${day}\0${eventName}`;
+      counts.set(key, (counts.get(key) ?? 0) + cnt);
+    }
+
+    cursor = exclusiveNext;
+  }
+
+  return { counts, truncatedSlices };
+}
+
+export interface ReconcileInput {
+  readonly sourceKind: "posthog-hogql" | "local-files";
+  readonly fromDay: string;
+  readonly toDay: string;
+  readonly sourceCounts: ReadonlyMap<string, number>;
+  readonly explainedLoss: ReadonlyMap<string, number>;
+  readonly expectedDistinct: ReadonlyMap<string, number>;
+  readonly hapsuCounts: ReadonlyMap<string, number>;
+  readonly truncatedSlices: readonly string[];
+}
+
+/**
+ * Reconciles per-(day, event_name) source counts against Hapsu's `COUNT(DISTINCT event_id)`.
+ *
+ * Fails whenever:
+ *   1. Either PostHog HogQL or Basin SQL hit its row limit (`truncatedSlices.length > 0`).
+ *   2. `hapsuCount < expectedImported` (`missing_in_hapsu`).
+ *   3. In `posthog-hogql` mode, `sourceCount - explainedLoss > hapsuCount` (`source_export_mismatch`:
+ *      PostHog reports more distinct UUIDs than reached Hapsu even after counted discards/rejects).
+ */
+export function reconcileCounts(input: ReconcileInput): VerifyReport {
+  const allKeys = new Set<string>([
+    ...input.sourceCounts.keys(),
+    ...input.expectedDistinct.keys(),
+    ...input.hapsuCounts.keys(),
+  ]);
+  const sortedKeys = [...allKeys].sort();
+
+  const mismatches: VerifyMismatch[] = [];
+  const surpluses: VerifySurplus[] = [];
+  let totalSourceEvents = 0;
+  let totalExplainedLoss = 0;
+  let totalExpectedImported = 0;
+  let totalHapsuEvents = 0;
+
+  for (const key of sortedKeys) {
+    const sep = key.indexOf("\0");
+    const day = sep === -1 ? key : key.slice(0, sep);
+    const eventName = sep === -1 ? "" : key.slice(sep + 1);
+
+    const sourceCount = input.sourceCounts.get(key) ?? 0;
+    const explainedLoss = input.explainedLoss.get(key) ?? 0;
+    const expectedFromSource = Math.max(0, sourceCount - explainedLoss);
+    const expectedLocal = input.expectedDistinct.get(key) ?? 0;
+    const expectedImported =
+      input.sourceKind === "posthog-hogql"
+        ? Math.max(expectedLocal, expectedFromSource)
+        : input.expectedDistinct.size > 0
+          ? expectedLocal
+          : expectedFromSource;
+    const hapsuCount = input.hapsuCounts.get(key) ?? 0;
+
+    totalSourceEvents += sourceCount;
+    totalExplainedLoss += explainedLoss;
+    totalExpectedImported += expectedImported;
+    totalHapsuEvents += hapsuCount;
+
+    if (hapsuCount < expectedLocal) {
+      mismatches.push({
+        day,
+        eventName,
+        sourceCount,
+        explainedLoss,
+        expectedImported: expectedLocal,
+        hapsuCount,
+        reason: "missing_in_hapsu",
+      });
+    } else if (input.sourceKind === "posthog-hogql" && expectedFromSource > hapsuCount) {
+      mismatches.push({
+        day,
+        eventName,
+        sourceCount,
+        explainedLoss,
+        expectedImported: expectedFromSource,
+        hapsuCount,
+        reason: "source_export_mismatch",
+      });
+    } else if (hapsuCount > expectedImported) {
+      surpluses.push({
+        day,
+        eventName,
+        expectedImported,
+        hapsuCount,
+        extra: hapsuCount - expectedImported,
+      });
+    }
+  }
+
+  return {
+    ok: mismatches.length === 0 && input.truncatedSlices.length === 0,
+    sourceKind: input.sourceKind,
+    fromDay: input.fromDay,
+    toDay: input.toDay,
+    checkedPairs: sortedKeys.length,
+    totalSourceEvents,
+    totalExplainedLoss,
+    totalExpectedImported,
+    totalHapsuEvents,
+    mismatches,
+    surpluses,
+    truncatedSlices: input.truncatedSlices,
+  };
+}
+
+function normalizeSqlDate(raw: unknown): string | null {
+  if (typeof raw === "string") {
+    const m = raw.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    return m?.[1] ?? null;
+  }
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const ms = Math.abs(raw) < 100_000 ? raw * 86_400_000 : raw;
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+  return null;
+}
