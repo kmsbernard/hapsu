@@ -20,8 +20,10 @@ import { addUtcDays, type ExportWindow, minUtcDay } from "./window.ts";
 export const DEFAULT_POSTHOG_HOST = "https://us.posthog.com";
 export const POSTHOG_API_KEY_ENV = ["POSTHOG_API_KEY"] as const;
 export const DEFAULT_EXPORT_PART_MAX_MB = 128;
-export const HOGQL_SLICE_DAYS = 14;
+export const HOGQL_SLICE_DAYS = 60;
 export const HOGQL_ROW_LIMIT = 50_000;
+const HOGQL_ASYNC_POLL_INTERVAL_MS = 2_000;
+const HOGQL_ASYNC_MAX_WAIT_MS = 5 * 60_000;
 
 const PENDING_STATUSES: ReadonlySet<string> = new Set(["Starting", "Running", "NotStarted"]);
 const TERMINAL_FAILURE_STATUSES: ReadonlySet<string> = new Set([
@@ -591,11 +593,87 @@ export class PostHogClient {
   }
 
   /**
+   * Executes a HogQL query using PostHog's async query mode (`refresh: "force_async"`) to avoid
+   * synchronous HTTP 504 gateway timeouts on `created_at`-filtered scans, while seamlessly
+   * accepting direct synchronous `{ results, hasMore }` responses as well.
+   */
+  async runHogQlQuery(
+    hogql: string,
+  ): Promise<{ readonly results: unknown[][]; readonly hasMore: boolean }> {
+    interface HogQlPayload {
+      results?: unknown[][];
+      hasMore?: boolean;
+      query_status?: {
+        id?: string;
+        complete?: boolean;
+        error?: boolean;
+        error_message?: string | null;
+        results?: {
+          results?: unknown[][];
+          hasMore?: boolean;
+        } | null;
+      };
+    }
+
+    const initial = await this.jsonRequest<HogQlPayload>(
+      "POST",
+      "/query/",
+      { query: { kind: "HogQLQuery", query: hogql }, refresh: "force_async" },
+      { idempotent: true, maxElapsedMs: this.queryTimeoutMs },
+    );
+
+    if (Array.isArray(initial.results)) {
+      return { results: initial.results, hasMore: initial.hasMore === true };
+    }
+    const qs0 = initial.query_status;
+    if (qs0?.error) {
+      throw new PostHogExportError(
+        `PostHog HogQL query failed: ${redactSecrets(String(qs0.error_message ?? "unknown error"), this.secrets)}`,
+      );
+    }
+    if (qs0?.complete && Array.isArray(qs0.results?.results)) {
+      return { results: qs0.results.results, hasMore: qs0.results.hasMore === true };
+    }
+    const queryId = qs0?.id;
+    if (!queryId) {
+      return { results: [], hasMore: false };
+    }
+
+    const deadline = this.nowFn() + Math.max(this.queryTimeoutMs, HOGQL_ASYNC_MAX_WAIT_MS);
+    while (this.nowFn() < deadline) {
+      await this.sleepFn(Math.min(this.pollIntervalMs, HOGQL_ASYNC_POLL_INTERVAL_MS));
+      const polled = await this.jsonRequest<HogQlPayload>(
+        "GET",
+        `/query/${encodeURIComponent(queryId)}/`,
+        undefined,
+        { idempotent: true, maxElapsedMs: this.queryTimeoutMs },
+      );
+      if (Array.isArray(polled.results)) {
+        return { results: polled.results, hasMore: polled.hasMore === true };
+      }
+      const qs = polled.query_status;
+      if (qs?.error) {
+        throw new PostHogExportError(
+          `PostHog HogQL query ${queryId} failed: ${redactSecrets(String(qs.error_message ?? "unknown error"), this.secrets)}`,
+        );
+      }
+      if (qs?.complete) {
+        const inner = qs.results;
+        return {
+          results: Array.isArray(inner?.results) ? inner.results : [],
+          hasMore: inner?.hasMore === true,
+        };
+      }
+    }
+    throw new PostHogExportError(`PostHog HogQL async query ${queryId} timed out`);
+  }
+
+  /**
    * Queries per-day, per-event-name distinct UUID counts from PostHog's HogQL Query API
    * for `--verify`.
    *
-   * - Sliced into <=14-day intervals with a 120 s per-slice timeout so 365-day projects
-   *   neither hit 30 s aborts nor PostHog's 50,000-row `MAX_SELECT_RETURNED_ROWS` cap.
+   * - Uses `refresh: "force_async"` + polling in <=60-day slices so 365-day projects neither
+   *   hit HTTP 504 gateway timeouts on `created_at` scans nor PostHog's 50,000-row cap.
    * - Converts timestamps explicitly to UTC (`toDate(toTimeZone(..., 'UTC'))`) so non-UTC
    *   PostHog projects bucket days identically to Hapsu.
    * - Flags any slice hitting `HOGQL_ROW_LIMIT` in `truncatedSlices` so `--verify` never
@@ -627,18 +705,10 @@ export class PostHogClient {
         `LIMIT ${HOGQL_ROW_LIMIT}`,
       ].join("\n");
 
-      const response = await this.jsonRequest<{
-        results?: unknown[][];
-        hasMore?: boolean;
-      }>(
-        "POST",
-        "/query/",
-        { query: { kind: "HogQLQuery", query: hogql } },
-        { idempotent: true, maxElapsedMs: this.queryTimeoutMs },
-      );
+      const response = await this.runHogQlQuery(hogql);
 
-      const rows = response.results ?? [];
-      if (response.hasMore === true || rows.length >= HOGQL_ROW_LIMIT) {
+      const rows = response.results;
+      if (response.hasMore || rows.length >= HOGQL_ROW_LIMIT) {
         truncatedSlices.push(`posthog:${cursor}..${sliceEnd}`);
       }
 

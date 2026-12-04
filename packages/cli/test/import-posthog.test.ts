@@ -430,6 +430,72 @@ describe("PostHogClient", () => {
     expect(downloadCalls).toBeGreaterThanOrEqual(2);
   });
 
+  it("polls PostHog force_async HogQL queries until complete and surfaces async query errors", async () => {
+    let polls = 0;
+    const client = new PostHogClient({
+      host: "https://us.posthog.com",
+      projectId: "42",
+      apiKey: "phx_secret_key",
+      sleep: async () => {},
+      pollIntervalMs: 1,
+      fetch: async (input, init) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (init?.method === "POST" && url.endsWith("/query/")) {
+          const body = JSON.parse(String(init.body));
+          expect(body.refresh).toBe("force_async");
+          if (String(body.query.query).includes("FAIL_ME")) {
+            return Response.json(
+              { query_status: { id: "q-err", complete: false, error: false } },
+              { status: 202 },
+            );
+          }
+          return Response.json(
+            { query_status: { id: "q-ok", complete: false, error: false } },
+            { status: 202 },
+          );
+        }
+        if (url.endsWith("/query/q-ok/")) {
+          polls++;
+          if (polls === 1) {
+            return Response.json({ query_status: { id: "q-ok", complete: false, error: false } });
+          }
+          return Response.json({
+            query_status: {
+              id: "q-ok",
+              complete: true,
+              error: false,
+              results: {
+                results: [["2026-11-25", "$identify", 329]],
+                hasMore: false,
+              },
+            },
+          });
+        }
+        if (url.endsWith("/query/q-err/")) {
+          return Response.json({
+            query_status: {
+              id: "q-err",
+              complete: true,
+              error: true,
+              error_message: "ClickHouse limit hit for phx_secret_key",
+            },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    const res = await client.queryEventCountsByDay("2026-11-25", "2026-11-25");
+    expect(polls).toBe(2);
+    expect(res.counts.get("2026-11-25\0$identify")).toBe(329);
+    expect(res.truncatedSlices).toEqual([]);
+
+    await expect(client.runHogQlQuery("SELECT FAIL_ME")).rejects.toThrow(
+      /ClickHouse limit hit for <redacted>/,
+    );
+  });
+
   it("retries mid-body stream failures and tolerates slow multi-chunk downloads with idle timeout (H2)", async () => {
     const dir = await makeTempDir();
     const dest = join(dir, "part.jsonl.gz");
@@ -492,11 +558,11 @@ describe("PostHogClient", () => {
       },
     });
 
-    const res = await client.queryEventCountsByDay("2026-06-01", "2026-06-20"); // 20 days -> 2 slices (14 + 6)
+    const res = await client.queryEventCountsByDay("2026-06-01", "2026-08-05"); // 66 days -> 2 slices (60 + 6)
     expect(seenQueries).toHaveLength(2);
     expect(seenQueries[0]).toContain("toTimeZone(coalesce(created_at, timestamp), 'UTC')");
     expect(seenQueries[0]).toContain("LIMIT 50000");
-    expect(res.truncatedSlices).toEqual(["posthog:2026-06-15..2026-06-20"]);
+    expect(res.truncatedSlices).toEqual(["posthog:2026-07-31..2026-08-05"]);
   });
 
   it("throws PostHogExportError on failed export and redacts API key from error details", async () => {

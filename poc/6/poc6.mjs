@@ -462,28 +462,14 @@ function normalizeTsSecond(raw) {
   return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 19);
 }
 
-async function runHogQl(phHost, phProject, apiKey, hogql, maxAttempts = 3) {
-  const host = (phHost || "https://us.posthog.com").replace(/\/+$/, "");
-  let lastStatus = 0;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const res = await fetch(`${host}/api/projects/${encodeURIComponent(phProject)}/query/`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${apiKey}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ query: { kind: "HogQLQuery", query: hogql } }),
-    });
-    if (res.ok) {
-      const body = await res.json();
-      return body.results ?? [];
-    }
-    lastStatus = res.status;
-    await res.body?.cancel();
-    if (![429, 500, 502, 503, 504].includes(res.status) || attempt >= maxAttempts) break;
-    await sleep(2_000 * attempt);
-  }
-  throw new Error(`PostHog HogQL query failed: HTTP ${lastStatus}`);
+async function runHogQl(phHost, phProject, apiKey, hogql) {
+  const client = new PostHogClient({
+    host: phHost || "https://us.posthog.com",
+    projectId: phProject,
+    apiKey,
+  });
+  const res = await client.runHogQlQuery(hogql);
+  return res.results;
 }
 
 function meaninglessHogQlList() {
