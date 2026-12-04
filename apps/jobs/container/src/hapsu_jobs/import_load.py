@@ -725,6 +725,7 @@ def plan(
     now: datetime | None = None,
     retention_days: int = DEFAULT_TTL_RETENTION_DAYS,
     dry_run: bool = False,
+    keep_lease_on_noop: bool = False,
 ) -> dict[str, Any]:
     """Validate manifest days against `[cutoff_day, eligible_through(now)]`, skip committed chunks
     (checked in both snapshot summaries and durable ledgers), and acquire the shared lease."""
@@ -777,7 +778,7 @@ def plan(
                 pending_days.append(day.isoformat())
 
         status = "noop" if not pending_days else "planned"
-        if not dry_run and status == "noop":
+        if not dry_run and status == "noop" and not keep_lease_on_noop:
             ctx.stop_lease(release=True)
         else:
             ctx.stop_lease(release=False)

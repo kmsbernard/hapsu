@@ -97,7 +97,7 @@ Target:
       --instance <name>        Hapsu instance name (derives --bucket and --workflow; or
                                HAPSU_INSTANCE).
       --account-id <id>        Cloudflare account ID (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
-      --bucket <name>          R2 data bucket (or HAPSU_BUCKET; default <instance>-data).
+      --bucket <name>          R2 data bucket (or HAPSU_BUCKET; default <instance>).
       --workflow <name>        Import Workflow name (or HAPSU_IMPORT_WORKFLOW; default
                                <instance>-jobs-import).
       --prefix <prefix>        R2 staging prefix (or HAPSU_IMPORT_PREFIX; default ${DEFAULT_IMPORT_PREFIX};

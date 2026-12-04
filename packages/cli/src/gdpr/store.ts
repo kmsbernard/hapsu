@@ -32,6 +32,8 @@ export interface ObjectStore {
   put(key: string, data: string | Uint8Array, options?: PutOptions): Promise<string>;
   /** Deletes an object; 404 is treated as already absent. */
   delete?(key: string): Promise<void>;
+  /** Lists keys under `prefix + subPrefix` (returned relative to `prefix`). */
+  list?(subPrefix?: string): Promise<string[]>;
 }
 
 export class StoreError extends Error {
@@ -202,6 +204,98 @@ export class R2Store implements ObjectStore {
     if (res.status === 200 || res.status === 204 || res.status === 404) return;
     throw new StoreError(`R2 DELETE ${this.describe(key)}: HTTP ${res.status}${hint(res.status)}`);
   }
+
+  async list(subPrefix = ""): Promise<string[]> {
+    const fullPrefix = `${this.config.prefix}${subPrefix}`;
+    const bucketUrl = `${this.endpoint}/${encodeURIComponent(this.config.bucket)}`;
+    const keys: string[] = [];
+    let token: string | undefined;
+    for (let round = 0; round < 10_000; round++) {
+      const q = new URLSearchParams({ "list-type": "2", "max-keys": "1000" });
+      if (fullPrefix) q.set("prefix", fullPrefix);
+      if (token) q.set("continuation-token", token);
+      const url = `${bucketUrl}?${q}`;
+      const signRequest = () => this.client.sign(url, { method: "GET" });
+      let res: Response;
+      if (this.retryConfig) {
+        try {
+          const result = await fetchWithRetry(
+            async (signal) => {
+              const req = await signRequest();
+              return this.fetchImpl(req, { signal });
+            },
+            {
+              idempotent: true,
+              maxElapsedMs: 60_000,
+              secrets: [this.config.credentials.secretAccessKey, this.config.accountId],
+              ...this.retryConfig,
+            },
+          );
+          res = result.response;
+        } catch (err) {
+          throw new StoreError(
+            `R2 LIST ${this.describe(subPrefix)}: ${err instanceof NetworkRetryError ? err.message : err instanceof Error ? err.name : "network error"}`,
+          );
+        }
+      } else {
+        const req = await signRequest();
+        try {
+          res = await this.fetchImpl(req);
+        } catch (err) {
+          throw new StoreError(
+            `R2 LIST ${this.describe(subPrefix)}: ${err instanceof Error ? err.name : "network error"}`,
+          );
+        }
+      }
+      const xml = await res.text();
+      if (res.status !== 200) {
+        throw new StoreError(
+          `R2 LIST ${this.describe(subPrefix)}: HTTP ${res.status}${hint(res.status)}`,
+        );
+      }
+      const page = parseListObjectsV2Xml(xml);
+      for (const rawKey of page.keys) {
+        keys.push(
+          this.config.prefix && rawKey.startsWith(this.config.prefix)
+            ? rawKey.slice(this.config.prefix.length)
+            : rawKey,
+        );
+      }
+      if (!page.isTruncated || !page.nextContinuationToken) break;
+      token = page.nextContinuationToken;
+    }
+    return keys;
+  }
+}
+
+function decodeS3Xml(s: string): string {
+  return s
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) =>
+      String.fromCodePoint(Number.parseInt(hex, 16)),
+    )
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
+    .replace(/&amp;/g, "&");
+}
+
+/** Parses an S3 ListObjectsV2 XML response into keys and pagination state. */
+export function parseListObjectsV2Xml(xml: string): {
+  readonly keys: string[];
+  readonly isTruncated: boolean;
+  readonly nextContinuationToken?: string;
+} {
+  const keys = [...xml.matchAll(/<Key>([\s\S]*?)<\/Key>/g)].map((m) => decodeS3Xml(m[1] as string));
+  const truncatedMatch = /<IsTruncated>([\s\S]*?)<\/IsTruncated>/.exec(xml);
+  const nextMatch = /<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/.exec(xml);
+  const nextToken = nextMatch ? decodeS3Xml(nextMatch[1] as string) : undefined;
+  return {
+    keys,
+    isTruncated: truncatedMatch?.[1]?.trim() === "true",
+    ...(nextToken ? { nextContinuationToken: nextToken } : {}),
+  };
 }
 
 function hint(status: number): string {

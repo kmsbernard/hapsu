@@ -130,7 +130,11 @@ export function importPlanCommand(params: ValidatedImportParams, owner: string):
   if (params.retentionDays !== undefined) {
     args.push("--retention-days", String(params.retentionDays));
   }
-  if (params.dryRun) args.push("--dry-run");
+  if (params.dryRun) {
+    args.push("--dry-run");
+  } else if (!params.keepChunks) {
+    args.push("--keep-lease-on-noop");
+  }
   return { job: "import", args };
 }
 
@@ -317,6 +321,17 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
       }
 
       if (plan.status === "noop" || plan.days.length === 0) {
+        let finalizeReport: JobReport | undefined;
+        if (!params.keepChunks) {
+          const finStep = await runJobStep(
+            step,
+            runner,
+            "finalize",
+            importFinalizeCommand(params, event.instanceId),
+            IMPORT_FINALIZE_POLICY,
+          );
+          finalizeReport = finStep.report;
+        }
         log("jobs.workflow.done", {
           instanceId: event.instanceId,
           job: "import",
@@ -331,6 +346,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
           rowsLoaded: 0,
           skippedChunks: plan.skippedChunks,
           plan: summarizePlanLog(planStep.report),
+          ...(finalizeReport ? { finalize: finalizeReport } : {}),
         };
       }
 

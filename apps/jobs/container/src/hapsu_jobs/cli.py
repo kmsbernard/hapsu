@@ -195,6 +195,11 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--now", type=_parse_instant, help="reference time, ISO 8601 with offset (default: now)")
         if name == "plan":
             p.add_argument("--dry-run", action="store_true", help="validate and report without taking the lease")
+            p.add_argument(
+                "--keep-lease-on-noop",
+                action="store_true",
+                help="keep the shared lease when plan reports noop so finalize can delete staged objects",
+            )
         if name == "load":
             p.add_argument("--day", required=True, type=_parse_date, help="UTC day partition to load, YYYY-MM-DD")
             p.add_argument("--keep-chunks", action="store_true", help="do not delete staging chunk objects after commit")
@@ -421,6 +426,7 @@ def run_import(
                 now=args.now,
                 retention_days=retention_days,
                 dry_run=args.dry_run,
+                keep_lease_on_noop=args.keep_lease_on_noop,
             )
         elif args.action == "load":
             payload = import_load.load_day(

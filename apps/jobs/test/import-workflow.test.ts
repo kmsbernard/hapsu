@@ -57,8 +57,15 @@ describe("ImportWorkflow param & command builders", () => {
         "2026-06-15T12:00:00.000Z",
         "--retention-days",
         "90",
+        "--keep-lease-on-noop",
       ],
     });
+    expect(importPlanCommand({ ...ok, keepChunks: true }, "wf-1").args).not.toContain(
+      "--keep-lease-on-noop",
+    );
+    expect(importPlanCommand({ ...ok, dryRun: true }, "wf-1").args).not.toContain(
+      "--keep-lease-on-noop",
+    );
     expect(importLoadCommand({ ...ok, keepChunks: true }, "2026-06-10", "wf-1").args).toContain(
       "--keep-chunks",
     );
@@ -174,7 +181,7 @@ describe("ImportWorkflow execution", () => {
     expect(fake.running).toBe(false);
   });
 
-  it("finishes as noop when all chunks are already committed", async () => {
+  it("finishes as noop and runs finalize to clean staged chunks unless keepChunks is set", async () => {
     const fake = new FakeContainer([
       {
         exitCode: 0,
@@ -188,6 +195,17 @@ describe("ImportWorkflow execution", () => {
           skipped_chunks: 5,
         }),
       },
+      {
+        exitCode: 0,
+        stdout: impReport({
+          action: "finalize",
+          ok: true,
+          status: "finalized",
+          deleted_staging_chunks: 5,
+          deleted_manifest: true,
+          lease_released: true,
+        }),
+      },
     ]);
     const instance = await startImport("imp-noop-1", fake, {
       runId: "run-noop",
@@ -199,9 +217,37 @@ describe("ImportWorkflow execution", () => {
       daysLoaded: 0,
       rowsLoaded: 0,
       skippedChunks: 5,
+      finalize: { status: "finalized", deleted_manifest: true },
     });
-    expect(fake.jobs).toHaveLength(1);
+    expect(fake.jobs.map((j) => j.cmd.slice(1, 3))).toEqual([
+      ["import", "plan"],
+      ["import", "finalize"],
+    ]);
     expect(fake.running).toBe(false);
+
+    // With keepChunks: true, skips finalize and finishes in 1 step.
+    const fakeKeep = new FakeContainer([
+      {
+        exitCode: 0,
+        stdout: impReport({
+          action: "plan",
+          ok: true,
+          status: "noop",
+          run_id: "run-noop-keep",
+          days: [],
+          pending_chunks: 0,
+          skipped_chunks: 5,
+        }),
+      },
+    ]);
+    const instKeep = await startImport("imp-noop-keep", fakeKeep, {
+      runId: "run-noop-keep",
+      now: "2026-06-15T12:00:00Z",
+      keepChunks: true,
+    });
+    await expect(instKeep.waitForStatus("complete")).resolves.not.toThrow();
+    expect(fakeKeep.jobs).toHaveLength(1);
+    expect(fakeKeep.running).toBe(false);
   });
 
   it("releases the shared lease via rollback when a day step fails terminally", async () => {

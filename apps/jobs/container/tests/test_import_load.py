@@ -799,3 +799,108 @@ class TestReviewFollowUps:
                 if col.get("type") == "json":
                     expected_json_cols.add(col["name"])
         assert expected_json_cols == import_load.JSON_COLUMNS
+
+    def test_plan_keep_lease_on_noop_and_retryable_finalize_cleanup(self, catalog, tmp_path: Path):
+        _setup_tables(catalog)
+        ctx1, import_store, lease_store, _ = _make_ctx(catalog, tmp_path, owner="imp-noop-clean-1")
+        _stage_run(
+            import_store,
+            "run-nc-1",
+            {CLOSED_DAY_1: {"events": [("c-nc", [_event_row(CLOSED_DAY_1, "e1", "u1")], True)]}},
+        )
+        import_load.plan(ctx1, "run-nc-1", now=NOW)
+        import_load.load_day(ctx1, "run-nc-1", CLOSED_DAY_1, now=NOW)
+        import_load.finalize(ctx1, "run-nc-1")
+
+        # 1. Default keep_lease_on_noop=False releases lease and leaves staged objects untouched.
+        ctx_def, _, _, _ = _make_ctx(catalog, tmp_path, owner="imp-noop-def")
+        _stage_run(
+            import_store,
+            "run-nc-2",
+            {CLOSED_DAY_1: {"events": [("c-nc", [_event_row(CLOSED_DAY_1, "e1", "u1")], True)]}},
+        )
+        res_def = import_load.plan(ctx_def, "run-nc-2", now=NOW)
+        assert res_def["status"] == "noop"
+        assert read_lease(lease_store).released is True
+        assert import_store.get(import_load.manifest_key("run-nc-2")) is not None
+
+        # 2. dry_run=True with keep_lease_on_noop=True takes no lease and deletes nothing.
+        ctx_dry, _, _, _ = _make_ctx(catalog, tmp_path, owner="imp-noop-dry")
+        res_dry = import_load.plan(ctx_dry, "run-nc-2", now=NOW, dry_run=True, keep_lease_on_noop=True)
+        assert res_dry["status"] == "noop"
+        assert read_lease(lease_store).released is True
+        assert import_store.get(import_load.manifest_key("run-nc-2")) is not None
+
+        # 3. keep_lease_on_noop=True (via CLI flag) keeps lease so finalize deletes chunks + manifest,
+        #    and retrying finalize afterwards returns already_finalized (N1 + N3).
+        env = {
+            "HAPSU_CATALOG_TYPE": "sql",
+            "HAPSU_CATALOG_URI": catalog.properties["uri"],
+            "HAPSU_CATALOG_WAREHOUSE": catalog.properties["warehouse"],
+            "HAPSU_GDPR_STORE": f"file://{tmp_path / 'gdpr'}",
+            "HAPSU_IMPORT_STORE": f"file://{tmp_path / 'import'}",
+        }
+        buf1 = io.StringIO()
+        code1 = cli.main(
+            [
+                "import",
+                "plan",
+                "--run-id",
+                "run-nc-2",
+                "--owner",
+                "imp-noop-cli",
+                "--now",
+                NOW.isoformat(),
+                "--keep-lease-on-noop",
+            ],
+            env=env,
+            stdout=buf1,
+        )
+        r1 = json.loads(buf1.getvalue().strip())
+        assert code1 == 0 and r1["status"] == "noop"
+        assert read_lease(lease_store).released is False  # held for finalize!
+
+        # Retrying plan itself before finalize must stay idempotent (N1: manifest still exists!).
+        buf1_retry = io.StringIO()
+        code1_retry = cli.main(
+            [
+                "import",
+                "plan",
+                "--run-id",
+                "run-nc-2",
+                "--owner",
+                "imp-noop-cli",
+                "--now",
+                NOW.isoformat(),
+                "--keep-lease-on-noop",
+            ],
+            env=env,
+            stdout=buf1_retry,
+        )
+        r1_retry = json.loads(buf1_retry.getvalue().strip())
+        assert code1_retry == 0 and r1_retry["status"] == "noop"
+        assert read_lease(lease_store).released is False
+
+        # Finalize deletes chunk + manifest and releases lease.
+        buf2 = io.StringIO()
+        code2 = cli.main(
+            ["import", "finalize", "--run-id", "run-nc-2", "--owner", "imp-noop-cli"],
+            env=env,
+            stdout=buf2,
+        )
+        r2 = json.loads(buf2.getvalue().strip())
+        assert code2 == 0 and r2["deleted_staging_chunks"] == 1 and r2["deleted_manifest"] is True
+        assert read_lease(lease_store).released is True
+        assert import_store.get(import_load.manifest_key("run-nc-2")) is None
+        assert import_store.get("run-nc-2/chunks/c-nc.jsonl.gz") is None
+
+        # Retried finalize after manifest was deleted succeeds idempotently and keeps lease released.
+        buf3 = io.StringIO()
+        code3 = cli.main(
+            ["import", "finalize", "--run-id", "run-nc-2", "--owner", "imp-noop-cli"],
+            env=env,
+            stdout=buf3,
+        )
+        r3 = json.loads(buf3.getvalue().strip())
+        assert code3 == 0 and r3["ok"] is True and r3["deleted_staging_chunks"] == 0
+        assert read_lease(lease_store).released is True
