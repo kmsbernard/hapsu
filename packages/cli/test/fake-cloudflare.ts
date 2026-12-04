@@ -457,6 +457,14 @@ export class FakeCloudflare {
       this.ingestEvents.push(await request.json());
       return Response.json({ success: true });
     }
+    if (name.endsWith("-ingest") && url.pathname === "/capture/") {
+      const keys = JSON.parse(w.secrets.INGEST_WRITE_KEYS ?? "{}") as Record<string, string>;
+      const body = (await request.json()) as Record<string, unknown>;
+      const key = typeof body.api_key === "string" ? body.api_key : "";
+      if (!keys[key]) return Response.json({ error: "unauthorized" }, { status: 401 });
+      this.ingestEvents.push(body);
+      return Response.json({ status: 1 });
+    }
     if (name.endsWith("-mcp") && url.pathname === "/mcp") {
       const tokens = (w.secrets.MCP_AUTH_TOKENS ?? "").split(",");
       if (!auth.startsWith("Bearer ") || !tokens.includes(auth.slice(7)))

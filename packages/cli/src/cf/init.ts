@@ -447,6 +447,35 @@ async function verify(ctx: Ctx): Promise<string> {
     // (the ingest Worker's contract), so this proves the key and the route, not the row.
     results.push("ingest answered 200 to one event (hapsu_cf_init_check) with the new write key");
 
+    // Also send one PostHog `$identify` with `$anon_distinct_id` so Pipelines creates
+    // `hapsu.identity_edges` alongside `hapsu.events` on first flush (required before running
+    // `hapsu import posthog` on a brand-new instance before live traffic switches over).
+    await poll(io, timeout, async () => {
+      const res = await io.fetch(`${ingest}/capture/`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          api_key: creds.writeKey,
+          uuid: crypto.randomUUID(),
+          event: "$identify",
+          distinct_id: "hapsu-cf-init-user",
+          timestamp: io.now().toISOString(),
+          properties: {
+            $anon_distinct_id: "hapsu-cf-init-anon",
+            source: "hapsu cf init",
+          },
+        }),
+      });
+      const body = (await res.json().catch(() => null)) as { status?: number } | null;
+      return res.status === 200 && body?.status === 1
+        ? { ok: true, value: null }
+        : {
+            ok: false,
+            why: `ingest POST /capture/ ($identify) with the new write key: HTTP ${res.status}`,
+          };
+    });
+    results.push("ingest answered 200 to one $identify event (initializes identity_edges)");
+
     const tools = await poll(io, timeout, async () => {
       const r = await rpc(io, `${mcp}/mcp`, creds.mcpToken, {
         jsonrpc: "2.0",

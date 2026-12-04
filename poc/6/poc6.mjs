@@ -295,42 +295,10 @@ export function startLiveTrickle(
 }
 
 /**
- * Primes both `hapsu.events` and `hapsu.identity_edges` on a fresh instance (R1):
- * `hapsu cf init` sends an anonymous track event which creates `events` only; sending one
- * live `$identify` with `$anon_distinct_id` causes Pipelines to create `identity_edges` on
- * today's UTC partition (outside the closed import window `[fromDay, toDay]`).
+ * Waits for both `hapsu.events` and `hapsu.identity_edges` (created by `hapsu cf init`'s
+ * verification `track` + `$identify` events) to flush through Pipelines and answer Basin SQL.
  */
-async function primeTablesForImport(
-  ingestUrl,
-  writeKey,
-  engine,
-  projectId,
-  runTag,
-  startedAt,
-  timeoutMs = PRIME_TIMEOUT_MS,
-) {
-  const endpoint = `${ingestUrl.replace(/\/+$/, "")}/capture/`;
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      api_key: writeKey,
-      uuid: `poc6-prime-${runTag}`,
-      event: "$identify",
-      distinct_id: `poc6-prime-user-${runTag}`,
-      timestamp: new Date().toISOString(),
-      properties: {
-        $lib: "posthog-python",
-        $lib_version: "7.91.4",
-        $anon_distinct_id: `poc6-prime-anon-${runTag}`,
-        rehearsal_prime: true,
-      },
-    }),
-  });
-  if (!res.ok) {
-    throw new Error(`failed to send priming $identify event: HTTP ${res.status}`);
-  }
-
+async function waitForTablesReady(engine, projectId, startedAt, timeoutMs = PRIME_TIMEOUT_MS) {
   const lowerBound = new Date(startedAt.getTime() - 5 * 60_000)
     .toISOString()
     .slice(0, 19)
@@ -494,19 +462,28 @@ function normalizeTsSecond(raw) {
   return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 19);
 }
 
-async function runHogQl(phHost, phProject, apiKey, hogql) {
+async function runHogQl(phHost, phProject, apiKey, hogql, maxAttempts = 3) {
   const host = (phHost || "https://us.posthog.com").replace(/\/+$/, "");
-  const res = await fetch(`${host}/api/projects/${encodeURIComponent(phProject)}/query/`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${apiKey}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ query: { kind: "HogQLQuery", query: hogql } }),
-  });
-  if (!res.ok) throw new Error(`PostHog HogQL query failed: HTTP ${res.status}`);
-  const body = await res.json();
-  return body.results ?? [];
+  let lastStatus = 0;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const res = await fetch(`${host}/api/projects/${encodeURIComponent(phProject)}/query/`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${apiKey}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ query: { kind: "HogQLQuery", query: hogql } }),
+    });
+    if (res.ok) {
+      const body = await res.json();
+      return body.results ?? [];
+    }
+    lastStatus = res.status;
+    await res.body?.cancel();
+    if (![429, 500, 502, 503, 504].includes(res.status) || attempt >= maxAttempts) break;
+    await sleep(2_000 * attempt);
+  }
+  throw new Error(`PostHog HogQL query failed: HTTP ${lastStatus}`);
 }
 
 function meaninglessHogQlList() {
@@ -517,17 +494,22 @@ async function queryPostHogIdentifyEdgeCount(phHost, phProject, apiKey, slices) 
   const bad = meaninglessHogQlList();
   let total = 0;
   for (const s of slices) {
+    // Filter `event = '$identify'` + `coalesce(created_at, timestamp)` in a subquery first so
+    // ClickHouse skips decoding `properties` JSON on non-matching rows (avoids 504 query_timeout).
     const hogql = [
       "SELECT count() AS n",
-      "FROM events",
-      "WHERE event = '$identify'",
-      "  AND trimBoth(JSONExtractString(properties, '$anon_distinct_id')) != ''",
+      "FROM (",
+      "  SELECT distinct_id, properties",
+      "  FROM events",
+      "  WHERE event = '$identify'",
+      `    AND coalesce(created_at, timestamp) >= toDateTime('${s.from} 00:00:00', 'UTC')`,
+      `    AND coalesce(created_at, timestamp) < toDateTime('${s.exclusiveEnd} 00:00:00', 'UTC')`,
+      ")",
+      "WHERE trimBoth(JSONExtractString(properties, '$anon_distinct_id')) != ''",
       "  AND trimBoth(distinct_id) != ''",
       "  AND JSONExtractString(properties, '$anon_distinct_id') != distinct_id",
       `  AND lower(trimBoth(JSONExtractString(properties, '$anon_distinct_id'))) NOT IN (${bad})`,
       `  AND lower(trimBoth(distinct_id)) NOT IN (${bad})`,
-      `  AND coalesce(created_at, timestamp) >= toDateTime('${s.from} 00:00:00', 'UTC')`,
-      `  AND coalesce(created_at, timestamp) < toDateTime('${s.exclusiveEnd} 00:00:00', 'UTC')`,
     ].join("\n");
     const rows = await runHogQl(phHost, phProject, apiKey, hogql);
     total += Number(rows?.[0]?.[0] ?? 0);
@@ -544,16 +526,19 @@ async function queryPostHogFirstLinksForIds(phHost, phProject, apiKey, slices, a
     const hogql = [
       "SELECT",
       "  JSONExtractString(properties, '$anon_distinct_id') AS anon_id,",
-      "  toString(toTimeZone(coalesce(created_at, timestamp), 'UTC')) AS ts,",
+      "  toString(toTimeZone(ev_ts, 'UTC')) AS ts,",
       "  distinct_id",
-      "FROM events",
-      "WHERE event = '$identify'",
-      `  AND JSONExtractString(properties, '$anon_distinct_id') IN (${inList})`,
+      "FROM (",
+      "  SELECT distinct_id, properties, coalesce(created_at, timestamp) AS ev_ts",
+      "  FROM events",
+      "  WHERE event = '$identify'",
+      `    AND coalesce(created_at, timestamp) >= toDateTime('${s.from} 00:00:00', 'UTC')`,
+      `    AND coalesce(created_at, timestamp) < toDateTime('${s.exclusiveEnd} 00:00:00', 'UTC')`,
+      ")",
+      `WHERE JSONExtractString(properties, '$anon_distinct_id') IN (${inList})`,
       "  AND trimBoth(distinct_id) != ''",
       "  AND JSONExtractString(properties, '$anon_distinct_id') != distinct_id",
       `  AND lower(trimBoth(distinct_id)) NOT IN (${bad})`,
-      `  AND coalesce(created_at, timestamp) >= toDateTime('${s.from} 00:00:00', 'UTC')`,
-      `  AND coalesce(created_at, timestamp) < toDateTime('${s.exclusiveEnd} 00:00:00', 'UTC')`,
       "LIMIT 10000",
     ].join("\n");
     const rows = await runHogQl(phHost, phProject, apiKey, hogql);
@@ -865,10 +850,10 @@ async function runRehearsal(flags) {
       .replace(/[^0-9]/g, "")
       .slice(0, 14);
 
-    // 1b. R1: Prime both `events` and `identity_edges` before first import so `ImportWorkflow plan` finds both tables.
+    // 1b. Wait for `hapsu.events` and `hapsu.identity_edges` (from `cf init`'s verification track + $identify) to flush.
     const tPrime = Date.now();
-    await primeTablesForImport(ingestUrl, writeKey, engine, projectId, runTag, startedAt);
-    timings.prime_tables_s = Math.round((Date.now() - tPrime) / 1000);
+    await waitForTablesReady(engine, projectId, startedAt);
+    timings.tables_ready_s = Math.round((Date.now() - tPrime) / 1000);
 
     // 2. Start live event trickle throughout the entire historical import (Check 5, H2 + F4)
     trickle = startLiveTrickle(ingestUrl, writeKey, runTag, liveCount);

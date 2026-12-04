@@ -261,7 +261,7 @@ export class PostHogClient {
       undefined,
       { idempotent: true },
     );
-    return parseExportRun(raw);
+    return parseExportRun(raw, runId);
   }
 
   /** Waits until an export run reaches `Completed`, throwing on terminal failure or timeout. */
@@ -678,8 +678,16 @@ async function writeStreamWithIdleTimeout(
       if (chunk && chunk.byteLength > 0) {
         if (!out.write(chunk)) {
           await new Promise<void>((resolve, reject) => {
-            out.once("drain", resolve);
-            out.once("error", reject);
+            const onDrain = () => {
+              out.off("error", onError);
+              resolve();
+            };
+            const onError = (err: Error) => {
+              out.off("drain", onDrain);
+              reject(err);
+            };
+            out.once("drain", onDrain);
+            out.once("error", onError);
           });
         }
       }
@@ -714,8 +722,13 @@ function readWithTimeout(
   });
 }
 
-function parseExportRun(raw: Record<string, unknown>): PostHogExportRun {
-  const id = typeof raw.id === "string" && raw.id ? raw.id : String(raw.id ?? "");
+function parseExportRun(raw: Record<string, unknown>, fallbackId?: string): PostHogExportRun {
+  const id =
+    typeof raw.id === "string" && raw.id
+      ? raw.id
+      : raw.id != null && String(raw.id)
+        ? String(raw.id)
+        : (fallbackId ?? "");
   if (!id) throw new PostHogExportError("PostHog export response missing run id");
   const status = typeof raw.status === "string" ? raw.status : "Unknown";
   const files = Array.isArray(raw.files)

@@ -52,7 +52,7 @@ Per `AGENTS.md`, document and approve estimated cost before running `poc6.mjs ru
 
 ## Notes
 
-- **Table priming**: A fresh instance created by `hapsu cf init` has `hapsu.events` only until its first `$identify` arrives. The harness sends one live priming `$identify` (with `__ingest_ts = now`, outside the closed import window) and waits for both tables to appear before running the first import.
+- **Table readiness**: `hapsu cf init` sends both a verification `track` event and a verification `$identify` event so Pipelines creates both `hapsu.events` and `hapsu.identity_edges` automatically on first flush. The harness waits for both tables to answer Basin SQL before starting the first import.
 - **Compaction wait (`--compaction-wait-minutes`, default 30)**: Check 4 records a baseline distinct count and timestamp right after GDPR, starts a gentle secondary live trickle so small live files continue arriving for automatic compaction, and waits for a **new** Iceberg `replace` snapshot strictly after that baseline (`compaction_snapshot_id` and `compaction_snapshot_ms` are written to `report.json`). Note that Basin automatic compaction may compact small live-partition files while single-file imported partitions remain untouched; check the recorded snapshot and adjust `--compaction-wait-minutes` if needed.
 - **Partial-failure preservation**: Each of the 5 checks runs in isolation so a failure in a later check never discards measurements already collected.
 

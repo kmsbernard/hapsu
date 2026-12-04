@@ -50,7 +50,8 @@ init:
   secrets, and verifies them (health, one event through ingest with the new write key, an
   authenticated MCP tools/list). It prints the ingest and MCP URLs and, once, the new write
   key and MCP token with client snippets. Re-running resumes after a failure; on a complete
-  instance it changes nothing. One event named hapsu_cf_init_check is written by verification.
+  instance it changes nothing. One track event (hapsu_cf_init_check) and one $identify event
+  (initializing identity_edges) are written by verification.
 
   --name <instance>        Instance to create or resume.
   --label <label>          Generate hapsu-<label>-<6 chars> (default label: cf).

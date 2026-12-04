@@ -311,8 +311,22 @@ describe("cf init", () => {
       expect(res.stdout).not.toContain(secret);
       expect(res.stderr).not.toContain(secret);
     }
-    // The verification sent one event with the new key.
-    expect(fake.ingestEvents).toHaveLength(1);
+    // The verification sent one track event (events) and one $identify event (identity_edges).
+    expect(fake.ingestEvents).toHaveLength(2);
+    expect(fake.ingestEvents[0]).toMatchObject({
+      type: "track",
+      event: "hapsu_cf_init_check",
+      anonymousId: "hapsu-cf-init",
+    });
+    expect(fake.ingestEvents[1]).toMatchObject({
+      api_key: writeKey,
+      event: "$identify",
+      distinct_id: "hapsu-cf-init-user",
+      properties: {
+        $anon_distinct_id: "hapsu-cf-init-anon",
+        source: "hapsu cf init",
+      },
+    });
     // Timing per step and total.
     expect(res.stderr).toMatch(/create R2 bucket: created \(\d+\.\ds\)/);
     expect(res.stdout).toMatch(/is ready \(\d+\.\ds total\)/);

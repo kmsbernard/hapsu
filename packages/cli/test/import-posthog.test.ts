@@ -265,15 +265,16 @@ describe("PostHogClient", () => {
           data_interval_start: "2026-06-10T00:00:00Z",
           data_interval_end: "2026-06-12T00:00:00Z",
         });
-        return Response.json({ id: "exp-run-1", status: "Starting", files: [] });
+        // Real PostHog Cloud POST returns 202 with only `{ id }`.
+        return Response.json({ id: "exp-run-1" }, { status: 202 });
       }
       if (method === "GET" && url.endsWith("/file_download_batch_exports/exp-run-1/")) {
         pollCount++;
+        // Real PostHog Cloud GET omits `id` from status responses.
         if (pollCount === 1) {
-          return Response.json({ id: "exp-run-1", status: "Running", files: [] });
+          return Response.json({ status: "Running", files: [] });
         }
         return Response.json({
-          id: "exp-run-1",
           status: "Completed",
           files: ["part-a"],
           records_completed: 1,

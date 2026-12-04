@@ -65,7 +65,7 @@ One command provisions the entire stack in your Cloudflare account:
    - `<instance>-ingest` (public collector + `WriteKeyQuota` Durable Object + Rate Limiting bindings)
    - `<instance>-mcp` (private remote MCP server)
    - `<instance>-jobs` (private Worker with no public URL; weekly TTL & GDPR Workflows + Containers)
-4. Post-deploy verification: `/healthz` probes, one test event (`hapsu_cf_init_check`) sent through ingest with your newly generated write key, and an authenticated MCP `tools/list` check (plus verifying unauthenticated requests get `401`).
+4. Post-deploy verification: `/healthz` probes, one test `track` event (`hapsu_cf_init_check`) and one `$identify` event (so both `events` and `identity_edges` tables are created on first flush) sent through ingest with your newly generated write key, and an authenticated MCP `tools/list` check (plus verifying unauthenticated requests get `401`).
 
 ### Instance naming (pre-G2 policy)
 
@@ -121,7 +121,7 @@ At the end of a successful `cf init`, Hapsu prints:
 
 ## 4. Send a Test Event (Optional)
 
-`cf init` already sent one verification event named `hapsu_cf_init_check`. You can send an additional test event with `curl` to verify either protocol right away:
+`cf init` already sent a verification `track` event (`hapsu_cf_init_check`) and a `$identify` event (initializing `identity_edges`). You can send an additional test event with `curl` to verify either protocol right away:
 
 ```bash
 # Segment single-event endpoint (HTTP Basic Auth: write key as username, empty password)
