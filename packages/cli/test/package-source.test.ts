@@ -241,4 +241,12 @@ describe("packaged Workers", () => {
       }),
     ).toContain(expected);
   });
+
+  it("includes README.md and an up-to-date copy of root LICENSE in the npm package files", () => {
+    expect(pkg.files).toEqual(expect.arrayContaining(["dist", "README.md", "LICENSE"]));
+    expect(readFileSync(join(cliDir, "README.md"), "utf8")).toContain("npx hapsu cf init");
+    expect(readFileSync(join(cliDir, "LICENSE"), "utf8")).toBe(
+      readFileSync(join(repo, "LICENSE"), "utf8"),
+    );
+  });
 });

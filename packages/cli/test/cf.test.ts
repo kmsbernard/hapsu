@@ -426,6 +426,47 @@ describe("cf init", () => {
     },
   );
 
+  it("retries transient 404 on unauthenticated MCP verify check while routes propagate", async () => {
+    const fake = new FakeCloudflare();
+    let anonCalls = 0;
+    const res = await cf(fake, ["init", "--name", NAME, "--verify-timeout", "10", "--json"], {
+      fetch: async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        const headers = new Headers(
+          input instanceof Request ? input.headers : (init?.headers ?? {}),
+        );
+        if (url.pathname === "/mcp" && !headers.has("authorization")) {
+          anonCalls++;
+          if (anonCalls <= 2) return new Response("Not Found", { status: 404 });
+        }
+        return fake.fetch(input, init);
+      },
+    });
+    expect(res.code, res.stderr).toBe(0);
+    expect(anonCalls).toBe(3);
+  });
+
+  it("fails fast without retrying when unauthenticated MCP check returns 200", async () => {
+    const fake = new FakeCloudflare();
+    let anonCalls = 0;
+    const res = await cf(fake, ["init", "--name", NAME, "--verify-timeout", "30", "--json"], {
+      fetch: async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        const headers = new Headers(
+          input instanceof Request ? input.headers : (init?.headers ?? {}),
+        );
+        if (url.pathname === "/mcp" && !headers.has("authorization")) {
+          anonCalls++;
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return fake.fetch(input, init);
+      },
+    });
+    expect(res.code).toBe(1);
+    expect(anonCalls).toBe(1);
+    expect(res.stderr).toContain("mcp answered HTTP 200 without a token (expected 401)");
+  });
+
   it("repairs snapshot expiration age before treating an instance as complete", async () => {
     const fake = new FakeCloudflare();
     await cf(fake, ["init", "--name", NAME]);

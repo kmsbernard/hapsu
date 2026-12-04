@@ -18,7 +18,7 @@
 
 import { createHash } from "node:crypto";
 import { EXIT_FAILED, EXIT_OK, type Io, Redactor } from "../io.ts";
-import { fetchWithRetry, type RetryDeps } from "../net.ts";
+import type { RetryDeps } from "../net.ts";
 import {
   ACCESS_SERVICE_TOKENS_URL,
   AccessApplyError,
@@ -520,27 +520,35 @@ async function verify(ctx: Ctx): Promise<string> {
           : { ok: false, why: `mcp tools/list with the new token: HTTP ${r.status}` };
       });
       results.push(`mcp tools/list returned ${tools} tools`);
-      const { response: anonRes } = await fetchWithRetry(
-        (signal) =>
-          io.fetch(`${mcp}/mcp`, {
-            signal,
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              accept: "application/json, text/event-stream",
-            },
-            body: JSON.stringify({
-              jsonrpc: "2.0",
-              id: 1,
-              method: "tools/list",
-              params: {},
-            }),
+      // Newly deployed workers.dev routes can return transient 404/5xx on another edge PoP right
+      // after /healthz succeeds; poll retryable statuses, but fail fast on auth-bypass statuses
+      // (such as 200) instead of waiting out the verification timeout.
+      const anonStatus = await poll(io, timeout, async () => {
+        const res = await io.fetch(`${mcp}/mcp`, {
+          signal: AbortSignal.timeout(Math.max(1, Math.min(timeout, 10)) * 1000),
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/list",
+            params: {},
           }),
-        { idempotent: true, sleep: io.sleep, now: () => io.now().getTime() },
-      );
-      await anonRes.body?.cancel();
-      if (anonRes.status !== 401)
-        throw new StepError(`mcp answered HTTP ${anonRes.status} without a token (expected 401)`);
+        });
+        await res.body?.cancel();
+        if (res.status === 404 || res.status === 429 || res.status >= 500) {
+          return {
+            ok: false,
+            why: `mcp answered HTTP ${res.status} without a token (expected 401)`,
+          };
+        }
+        return { ok: true, value: res.status };
+      });
+      if (anonStatus !== 401)
+        throw new StepError(`mcp answered HTTP ${anonStatus} without a token (expected 401)`);
       results.push("mcp refuses requests without a token (401)");
     }
   } else {

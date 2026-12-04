@@ -75,10 +75,10 @@ describe("published bundle", () => {
     expect(res.stdout).toBe(`${pkg.version}\n`);
   });
 
-  it("package.json publishes only dist with the bin", () => {
+  it("package.json publishes only dist, README.md, and LICENSE with the bin", () => {
     expect(pkg.name).toBe("hapsu");
     expect(pkg.bin).toEqual({ hapsu: "dist/hapsu.js" });
-    expect(pkg.files).toEqual(["dist"]);
+    expect(pkg.files).toEqual(["dist", "README.md", "LICENSE"]);
     expect(Object.keys(pkg.dependencies).some((d) => d.startsWith("@hapsu/"))).toBe(false);
   });
 });
