@@ -23,6 +23,8 @@ export interface Env {
   HAPSU_CATALOG_URI?: string;
   /** Secret: `<account>_<bucket>`. */
   HAPSU_CATALOG_WAREHOUSE?: string;
+  /** Optional secret: PostHog Personal API Key. Passed ONLY to node-stage exec() calls; never logged. */
+  POSTHOG_API_KEY?: string;
   /** Var: Iceberg namespace (default `hapsu`). */
   HAPSU_NAMESPACE?: string;
 }

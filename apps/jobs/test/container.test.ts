@@ -2,12 +2,15 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 import {
+  CLI_PATH,
   INACTIVITY_TIMEOUT_MS,
   type JobsContainer,
+  NODE_PATH,
   type RestoreState,
   restoreInactivityTimeout,
+  STAGE_SCRIPT_PATH,
 } from "../src/container.ts";
-import { attachFake, FakeContainer, report } from "./helpers.ts";
+import { attachFake, FakeContainer, POSTHOG_KEY, report } from "./helpers.ts";
 
 const stub = (name: string) => env.JOBS_CONTAINER.getByName(name);
 
@@ -147,5 +150,80 @@ describe("JobsContainer", () => {
       .runJob({ argv: ["ttl"], timeoutMs: 1_000, freshContainer: false })
       .catch((e: unknown) => e);
     expect(String(error)).toContain("no container");
+  });
+
+  it("enforces least-privilege POSTHOG_API_KEY and node-stage runner isolation", async () => {
+    // 1. JobsContainer and GdprContainer reject node-stage and never pass POSTHOG_API_KEY.
+    const ttlFake = new FakeContainer();
+    await attachFake("do-ttl-iso", ttlFake, env.JOBS_CONTAINER);
+    await env.JOBS_CONTAINER.getByName("do-ttl-iso").runJob({
+      argv: ["ttl"],
+      timeoutMs: 60_000,
+      freshContainer: false,
+    });
+    expect(ttlFake.jobs[0]?.options?.env?.POSTHOG_API_KEY).toBeUndefined();
+    const ttlErr = await env.JOBS_CONTAINER.getByName("do-ttl-iso")
+      .runJob({
+        argv: ["prepare-run"],
+        timeoutMs: 60_000,
+        freshContainer: false,
+        runner: "node-stage",
+      })
+      .catch((e: unknown) => e);
+    expect(String(ttlErr)).toMatch(/only permitted on ImportContainer/);
+
+    const gdprFake = new FakeContainer();
+    await attachFake("do-gdpr-iso", gdprFake, env.GDPR_CONTAINER);
+    const gdprErr = await env.GDPR_CONTAINER.getByName("do-gdpr-iso")
+      .runJob({
+        argv: ["prepare-run"],
+        timeoutMs: 60_000,
+        freshContainer: false,
+        runner: "node-stage",
+      })
+      .catch((e: unknown) => e);
+    expect(String(gdprErr)).toMatch(/only permitted on ImportContainer/);
+
+    // 2. ImportContainer injects POSTHOG_API_KEY ONLY for node-stage (not python, not start)
+    //    and redacts POSTHOG_API_KEY from stdout and stderr.
+    const impFake = new FakeContainer([
+      {
+        exitCode: 0,
+        stdout: report({ ok: true, leak: `stdout ${POSTHOG_KEY}` }),
+        stderr: `stderr ${POSTHOG_KEY}`,
+      },
+      { exitCode: 0, stdout: report({ ok: true }) },
+    ]);
+    await attachFake("do-imp-iso", impFake, env.IMPORT_CONTAINER);
+    const nodeRun = await env.IMPORT_CONTAINER.getByName("do-imp-iso").runJob({
+      argv: ["export-start", "--from", "2026-06-10"],
+      timeoutMs: 60_000,
+      freshContainer: false,
+      runner: "node-stage",
+    });
+    const pyRun = await env.IMPORT_CONTAINER.getByName("do-imp-iso").runJob({
+      argv: ["import", "plan"],
+      timeoutMs: 60_000,
+      freshContainer: false,
+      runner: "python",
+    });
+
+    expect(impFake.starts[0]?.env).toBeUndefined();
+    expect(impFake.jobs[0]?.cmd).toEqual([
+      NODE_PATH,
+      STAGE_SCRIPT_PATH,
+      "export-start",
+      "--from",
+      "2026-06-10",
+    ]);
+    expect(impFake.jobs[0]?.options?.env?.POSTHOG_API_KEY).toBe(POSTHOG_KEY);
+    expect(nodeRun.stdout).not.toContain(POSTHOG_KEY);
+    expect(nodeRun.stdout).toContain("<posthog-key>");
+    expect(nodeRun.stderrTail).not.toContain(POSTHOG_KEY);
+    expect(nodeRun.stderrTail).toContain("<posthog-key>");
+
+    expect(impFake.jobs[1]?.cmd).toEqual([CLI_PATH, "import", "plan"]);
+    expect(impFake.jobs[1]?.options?.env?.POSTHOG_API_KEY).toBeUndefined();
+    expect(pyRun.exitCode).toBe(0);
   });
 });

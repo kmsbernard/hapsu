@@ -736,18 +736,24 @@ export async function runStageCli(
           );
         }
 
-        const sweptOrphans = await sweepStagingPrefix(
-          stores.staging,
-          (key) => !isStagingKeyForRun(key, runId),
-        );
+        let sweptOrphans = 0;
+        try {
+          sweptOrphans = await sweepStagingPrefix(
+            stores.staging,
+            (key) => !isStagingKeyForRun(key, runId),
+          );
 
-        await writeImportProfile(stores.root, scope, {
-          privacy,
-          batch_days: batchDays,
-          export_lookback_days: exportLookbackDays,
-          last_run_id: runId,
-          updated_at: wallNow.toISOString(),
-        });
+          await writeImportProfile(stores.root, scope, {
+            privacy,
+            batch_days: batchDays,
+            export_lookback_days: exportLookbackDays,
+            last_run_id: runId,
+            updated_at: wallNow.toISOString(),
+          });
+        } catch (err) {
+          await releaseRunLock(stores.root, owner).catch(() => {});
+          throw err;
+        }
 
         emitJson({
           ok: true,
@@ -800,6 +806,7 @@ export async function runStageCli(
           options: {
             "run-id": { type: "string" },
             owner: { type: "string" },
+            "lock-only": { type: "boolean" },
           },
         });
         const runId = validateImportRunId(
@@ -807,16 +814,18 @@ export async function runStageCli(
           "--run-id",
         );
         const owner = requireStringFlag(flags.owner, "--owner");
+        const lockOnly = flags["lock-only"] === true;
         const stores = await openStores();
-        const sweptObjects = await sweepStagingPrefix(stores.staging, (key) =>
-          isStagingKeyForRun(key, runId),
-        );
+        const sweptObjects = lockOnly
+          ? 0
+          : await sweepStagingPrefix(stores.staging, (key) => isStagingKeyForRun(key, runId));
         const lock = await releaseRunLock(stores.root, owner);
         emitJson({
           ok: true,
           job: "cleanup-run",
           status: "cleaned",
           run_id: runId,
+          lock_only: lockOnly,
           swept_objects: sweptObjects,
           lock_released: lock.released,
           lock_reason: lock.reason,

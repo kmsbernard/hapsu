@@ -4,6 +4,7 @@ import type { ContainerLike, JobsContainer } from "../src/container.ts";
 
 export const TOKEN = "test-token-5f2c9a7e";
 export const ACCOUNT = "0123456789abcdef0123456789abcdef";
+export const POSTHOG_KEY = "phx_test_secret_9a8b7c6d";
 
 /** One scripted job process: its output, or an error thrown by exec(), or a hang until killed. */
 export type FakeExec = { exitCode: number; stdout?: string; stderr?: string } | Error | "hang";

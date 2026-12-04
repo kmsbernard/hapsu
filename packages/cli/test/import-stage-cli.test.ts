@@ -9,6 +9,17 @@ import { build } from "esbuild";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseCatalogCoords, runStageCli } from "../../../apps/jobs/container/src/stage/cli.ts";
 import { FileObjectStore } from "../../../apps/jobs/container/src/stage/file-store.ts";
+import {
+  stageAdvanceWatermarkCommand,
+  stageBatchCommand,
+  stageCleanupRunCommand,
+  stageExportStartCommand,
+  stageExportStatusCommand,
+  stagePrepareRunCommand,
+  stageRefreshLockCommand,
+  stageVerifyCommand,
+  validateImportParams,
+} from "../../../apps/jobs/src/import-commands.ts";
 import { classify, parseReport } from "../../../apps/jobs/src/jobs.ts";
 import { assertPublicPostHogHost } from "../src/import/posthog-client.ts";
 import {
@@ -375,6 +386,148 @@ describe("container stage CLI subcommands", () => {
     expect(cleanLong.code).toBe(0);
     expect(cleanLong.json.swept_objects).toBe(1);
     expect(await stagingStore.get(truncatedBatch)).toBeNull();
+
+    // cleanup-run --lock-only releases our lock without sweeping staging objects
+    await acquireRunLock(rootStore, { owner: "wf-lo", runId: "imp-lo", now: wallClock });
+    await stagingStore.put("imp-lo-b001/manifest.json", "{}\n");
+    const lockOnlyRes = await execStage(
+      ["cleanup-run", "--run-id", "imp-lo", "--owner", "wf-lo", "--lock-only"],
+      env,
+    );
+    expect(lockOnlyRes.code).toBe(0);
+    expect(lockOnlyRes.json).toMatchObject({
+      ok: true,
+      lock_only: true,
+      swept_objects: 0,
+      lock_released: true,
+    });
+    expect(await stagingStore.get("imp-lo-b001/manifest.json")).not.toBeNull();
+  });
+
+  it("prepare-run releases lock if profile write fails after lock acquisition", async () => {
+    const baseDir = await makeTempDir();
+    const rootStore = new FileObjectStore(baseDir);
+    const stagingStore = new FileObjectStore(join(baseDir, "staging"));
+    const failingRoot = {
+      describe: (k: string) => rootStore.describe(k),
+      get: (k: string) => rootStore.get(k),
+      list: (p?: string) => rootStore.list(p),
+      delete: (k: string) => rootStore.delete(k),
+      put: async (
+        k: string,
+        body: string | Uint8Array,
+        opts?: Parameters<FileObjectStore["put"]>[2],
+      ) => {
+        if (k.startsWith("profiles/")) throw new Error("simulated profile write failure");
+        return rootStore.put(k, body, opts);
+      },
+    };
+    const res = await execStage(
+      [
+        "prepare-run",
+        "--run-id",
+        "imp-prof-fail",
+        "--owner",
+        "wf-prof-fail",
+        "--posthog-host",
+        "https://us.posthog.com",
+        "--posthog-project",
+        "12345",
+        "--project",
+        "default",
+        "--from",
+        "2026-06-10",
+        "--to",
+        "2026-06-10",
+        "--now",
+        "2026-06-20T12:00:00Z",
+      ],
+      {},
+      {
+        openStores: async () => ({
+          root: failingRoot,
+          staging: stagingStore,
+          accountId: "00000000000000000000000000000000",
+          bucket: "local-test-bucket",
+        }),
+      },
+    );
+    expect(res.code).toBe(1);
+    expect(await rootStore.get(runLockKey())).toBeNull();
+  });
+
+  it("all ImportWorkflow node-stage command builders pass stage.mjs strict parseArgs without config_error", async () => {
+    const baseDir = await makeTempDir();
+    const env = {
+      HAPSU_IMPORT_BASE_DIR: baseDir,
+      POSTHOG_API_KEY: "phx_contract_test",
+      HAPSU_CATALOG_TOKEN: "cf_contract_test",
+    };
+    const params = validateImportParams(
+      {
+        runId: "contract-1",
+        posthogHost: "https://us.posthog.com",
+        posthogProjectId: "42",
+        projectId: "default",
+        privacy: { collectIp: true, collectUserAgent: false, stripUrlQuery: true },
+        fromDay: "2026-06-10",
+        toDay: "2026-06-10",
+        batchDays: 5,
+        exportLookbackDays: 1,
+        retentionDays: 365,
+        now: "2026-06-20T12:00:00Z",
+      },
+      new Date("2026-06-20T12:00:00Z"),
+    );
+    const cmds = [
+      stagePrepareRunCommand(params, "wf-c"),
+      stageRefreshLockCommand("wf-c"),
+      stageExportStartCommand(params, { fromDay: "2026-06-10", toDay: "2026-06-10" }),
+      stageExportStatusCommand(params, ["exp-1"], "wf-c"),
+      stageBatchCommand(
+        params,
+        { batchRunId: "contract-1-b001", fromDay: "2026-06-10", toDay: "2026-06-10" },
+        ["exp-1"],
+        "wf-c",
+      ),
+      stageAdvanceWatermarkCommand(params, "2026-06-10", "2026-06-10", "wf-c"),
+      stageVerifyCommand({ ...params, action: "verify" }, "wf-c"),
+      stageCleanupRunCommand(params.runId, "wf-c", { lockOnly: true }),
+      stageCleanupRunCommand(params.runId, "wf-c"),
+    ];
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/file_download_batch_exports/")) {
+        return new Response(
+          JSON.stringify({ id: "exp-1", status: "Completed", files: [], records_completed: 0 }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ results: [], hasMore: false }), { status: 200 });
+    };
+    const fakeEngine: QueryEngine = {
+      explain: async () => ({ ok: true, value: { estimatedBytes: 0, plan: {}, elapsedMs: 1 } }),
+      query: async () => ({
+        ok: true,
+        value: {
+          columns: [
+            { name: "day", type: "DATE" },
+            { name: "event_name", type: "VARCHAR" },
+            { name: "events", type: "BIGINT" },
+          ],
+          rows: [],
+          metrics: { bytesScanned: 0, filesScanned: 0, storageRequests: 0, cacheHits: 0 },
+          elapsedMs: 1,
+        },
+      }),
+    };
+    for (const cmd of cmds) {
+      const res = await execStage([cmd.job, ...cmd.args], env, {
+        fetch: fakeFetch,
+        createQueryEngine: () => fakeEngine,
+      });
+      expect(res.code, `cmd ${cmd.job} ${cmd.args.join(" ")}: ${res.raw}`).toBe(0);
+    }
   });
 
   it("prepare-run validates before mutating (no leaked lock/profile), handles up_to_date, watermark --from, and --mode verify", async () => {

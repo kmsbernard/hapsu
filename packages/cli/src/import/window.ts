@@ -243,15 +243,16 @@ export function splitIntoTargetBatches(
 }
 
 /**
- * Estimates worst-case Cloudflare Workflow step count (excluding `step.sleep`, which does not
- * count toward the step cap) for a remote import run so huge `--batch-days 1` runs fail fast
- * with split guidance instead of hitting the 10,000-step limit mid-run.
+ * Estimates nominal worst-case Cloudflare Workflow step count (excluding `step.sleep`, which
+ * does not count toward the step cap) for a remote import run so huge `--batch-days 1` runs fail
+ * fast with split guidance instead of hitting `IMPORT_WORKFLOW` `limits.steps` (25,000, leaving
+ * >4× headroom for export restarts, lease waits, and per-day lock heartbeats).
  *
- * Per batch worst case:
+ * Per batch nominal bound (single export attempt, no lease waits):
  *   1 (`export-start`) + `maxPollsPerBatch` (`export-status`) + 1 (`stage`)
- *   + 1 (`plan`, excluding rare lease-busy retries) + `dayCount` (`load <day>`)
+ *   + 1 (`plan`) + `2 * dayCount` (`load <day>` + `refresh-lock`)
  *   + 1 (`finalize`) + 1 (`advance-watermark`)
- * Plus 4 fixed steps (`guard-rollback`, `prepare-run`, `cleanup-run`, `stop-container`).
+ * Plus 4 fixed steps (`prepare-run`, `cleanup-run`, `stop-container`, overhead).
  */
 export function estimateWorstCaseImportSteps(
   batches: readonly TargetBatch[],
@@ -259,7 +260,7 @@ export function estimateWorstCaseImportSteps(
 ): number {
   let steps = 4;
   for (const b of batches) {
-    steps += 1 + maxPollsPerBatch + 1 + 1 + b.dayCount + 1 + 1;
+    steps += 1 + maxPollsPerBatch + 1 + 1 + b.dayCount * 2 + 1 + 1;
   }
   return steps;
 }

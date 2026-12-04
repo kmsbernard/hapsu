@@ -12,6 +12,7 @@ export default defineConfig({
           HAPSU_CATALOG_URI:
             "https://catalog.cloudflarestorage.com/0123456789abcdef0123456789abcdef/hapsu-test",
           HAPSU_CATALOG_WAREHOUSE: "0123456789abcdef0123456789abcdef_hapsu-test",
+          POSTHOG_API_KEY: "phx_test_secret_9a8b7c6d",
         },
       },
     }),

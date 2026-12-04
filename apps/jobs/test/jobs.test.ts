@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { classify, fitReport, type JobRun, parseReport, redact, redactions } from "../src/jobs.ts";
 import { ttlCommand } from "../src/ttl-workflow.ts";
-import { ACCOUNT, report, TOKEN } from "./helpers.ts";
+import { ACCOUNT, POSTHOG_KEY, report, TOKEN } from "./helpers.ts";
 
 function run(fields: Partial<JobRun>): JobRun {
   return {
@@ -71,6 +71,16 @@ describe("classify", () => {
       reason: "config: HAPSU_CATALOG_TOKEN is not set",
     });
   });
+
+  it("surfaces error_code on terminal reports", () => {
+    const out = classify(
+      run({
+        exitCode: 1,
+        stdout: report({ ok: false, error: "bad key", error_code: "posthog_auth" }),
+      }),
+    );
+    expect(out).toMatchObject({ kind: "terminal", errorCode: "posthog_auth", reason: "bad key" });
+  });
 });
 
 describe("parseReport", () => {
@@ -110,10 +120,17 @@ describe("redact", () => {
     HAPSU_CATALOG_TOKEN: TOKEN,
     HAPSU_CATALOG_URI: `https://catalog.cloudflarestorage.com/${ACCOUNT}/b`,
     HAPSU_CATALOG_WAREHOUSE: `${ACCOUNT}_b`,
+    POSTHOG_API_KEY: POSTHOG_KEY,
   });
-  it("replaces the token, URI, warehouse and account ID", () => {
-    const text = `${TOKEN} https://catalog.cloudflarestorage.com/${ACCOUNT}/b ${ACCOUNT}_b ${ACCOUNT}`;
-    expect(redact(text, pairs)).toBe("<token> <catalog-uri> <warehouse> <account>");
+  it("replaces the PostHog key, token, URI, warehouse and account ID", () => {
+    const text = `${POSTHOG_KEY} ${TOKEN} https://catalog.cloudflarestorage.com/${ACCOUNT}/b ${ACCOUNT}_b ${ACCOUNT}`;
+    expect(redact(text, pairs)).toBe("<posthog-key> <token> <catalog-uri> <warehouse> <account>");
+  });
+  it("extracts account ID from URI even when warehouse is absent", () => {
+    const uriOnly = redactions({
+      HAPSU_CATALOG_URI: `https://catalog.cloudflarestorage.com/${ACCOUNT}/b`,
+    });
+    expect(redact(`acct ${ACCOUNT}`, uriOnly)).toBe("acct <account>");
   });
   it("ignores unset values", () => {
     expect(redactions({})).toEqual([]);

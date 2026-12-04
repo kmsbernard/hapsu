@@ -63,7 +63,7 @@ export interface JobStepOptions {
    * step itself failed) and cannot run steps, so it calls `runJobAttempt` directly.
    */
   rollback?: {
-    handler: (output: JobStepResult | undefined) => Promise<void>;
+    handler: (output: JobStepResult | undefined, error: Error) => Promise<void>;
     config: WorkflowStepRollbackConfig;
   };
 }
@@ -72,7 +72,7 @@ export interface JobStepOptions {
 export type JobAttempt =
   | { kind: "ok"; run: JobRun; report: JobReport }
   | { kind: "accepted"; run: JobRun; report: JobReport }
-  | { kind: "terminal"; run: JobRun; reason: string }
+  | { kind: "terminal"; run: JobRun; reason: string; errorCode?: string }
   | { kind: "retryable"; run: JobRun; reason: string };
 
 /**
@@ -94,6 +94,7 @@ export async function runJobAttempt(
     argv: [command.job, ...command.args],
     timeoutMs: Math.max(timeoutMs - KILL_MARGIN_MS, 1_000),
     freshContainer: attempt > 1 || options.freshContainer === true,
+    ...(command.runner ? { runner: command.runner } : {}),
   });
   const outcome = classify(run);
   const fields = {
@@ -132,10 +133,16 @@ export async function runJobAttempt(
     log("jobs.step.failed", {
       ...fields,
       reason: outcome.reason,
+      ...(outcome.errorCode ? { errorCode: outcome.errorCode } : {}),
       report: report && summarizeLog(report),
       stderrTail: run.stderrTail,
     });
-    return { kind: "terminal", run, reason: outcome.reason };
+    return {
+      kind: "terminal",
+      run,
+      reason: outcome.reason,
+      ...(outcome.errorCode ? { errorCode: outcome.errorCode } : {}),
+    };
   }
   const kept = summarize(outcome.report);
   log("jobs.step.ok", { ...fields, report: summarizeLog(outcome.report) });
@@ -183,7 +190,10 @@ export async function runJobStep(
       );
       if (result.kind === "retryable") throw new Error(`${name}: ${result.reason}`);
       if (result.kind === "terminal") {
-        throw new NonRetryableError(`${name}: exit ${result.run.exitCode}: ${result.reason}`);
+        const codeTag = result.errorCode ? `[${result.errorCode}] ` : "";
+        throw new NonRetryableError(
+          `${name}: exit ${result.run.exitCode}: ${codeTag}${result.reason}`,
+        );
       }
       const { report, truncated } = fitReport(result.report, policy.maxReportBytes);
       return {
@@ -198,7 +208,7 @@ export async function runJobStep(
       };
     },
     rollback && {
-      rollback: ({ output }) => rollback.handler(output),
+      rollback: ({ output, error }) => rollback.handler(output, error),
       rollbackConfig: rollback.config,
     },
   );

@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env.ts";
-import { type JobRun, type JobRunRequest, redact, redactions } from "./jobs.ts";
+import { type JobRun, type JobRunnerKind, type JobRunRequest, redact, redactions } from "./jobs.ts";
 import { log } from "./log.ts";
 
 /**
@@ -24,6 +24,9 @@ export type ContainerLike = Pick<
 export const IDLE_ENTRYPOINT = ["sleep", "infinity"];
 /** Absolute, so the command does not depend on the exec'd process's PATH. */
 export const CLI_PATH = "/app/.venv/bin/hapsu-jobs";
+/** Bundled Node binary and standalone stager script for remote PostHog imports. */
+export const NODE_PATH = "/usr/local/bin/node";
+export const STAGE_SCRIPT_PATH = "/app/stage/stage.mjs";
 /**
  * How long the container outlives an idle Durable Object. Long enough to bridge the gap
  * between steps (and retry delays) so a run reuses one container; short enough that a
@@ -73,6 +76,8 @@ export function restoreInactivityTimeout(ctx: RestoreState): void {
 }
 
 export class JobsContainer extends DurableObject<Env> {
+  /** Only `ImportContainer` is permitted to execute `node-stage` or receive `POSTHOG_API_KEY`. */
+  protected readonly allowNodeStage: boolean = false;
   /** Test seam: when set, used instead of `ctx.container`. */
   containerForTesting: ContainerLike | undefined;
   /** Test seam: shortens the readiness polling interval. */
@@ -91,6 +96,10 @@ export class JobsContainer extends DurableObject<Env> {
 
   /** Starts (or reuses) the container, runs one job command, and returns its redacted output. */
   async runJob(request: JobRunRequest): Promise<JobRun> {
+    const runnerKind: JobRunnerKind = request.runner ?? "python";
+    if (runnerKind === "node-stage" && !this.allowNodeStage) {
+      throw new Error("node-stage runner is only permitted on ImportContainer");
+    }
     const container = this.container();
     const pairs = redactions(this.env);
     if (request.freshContainer && container.running) await container.destroy();
@@ -100,8 +109,12 @@ export class JobsContainer extends DurableObject<Env> {
     await this.waitUntilReady(container);
 
     const started = Date.now();
-    const process = await container.exec([CLI_PATH, ...request.argv], {
-      env: this.jobEnv(),
+    const cmd =
+      runnerKind === "node-stage"
+        ? [NODE_PATH, STAGE_SCRIPT_PATH, ...request.argv]
+        : [CLI_PATH, ...request.argv];
+    const process = await container.exec(cmd, {
+      env: this.jobEnv(runnerKind),
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -164,11 +177,17 @@ export class JobsContainer extends DurableObject<Env> {
     }
   }
 
-  private jobEnv(): Record<string, string> {
-    const env: Record<string, string> = {};
+  private jobEnv(runnerKind: JobRunnerKind): Record<string, string> {
+    // Set TMPDIR and HOME explicitly so non-home uid 10001 works even if exec() omits image ENV.
+    const env: Record<string, string> = { TMPDIR: "/tmp", HOME: "/tmp" };
     for (const name of JOB_ENV_NAMES) {
       const value = this.env[name];
       if (value) env[name] = value;
+    }
+    // Least privilege: inject POSTHOG_API_KEY ONLY into node-stage exec() on ImportContainer,
+    // never into start(), TTL, GDPR, or Python PyIceberg jobs.
+    if (runnerKind === "node-stage" && this.allowNodeStage && this.env.POSTHOG_API_KEY) {
+      env.POSTHOG_API_KEY = this.env.POSTHOG_API_KEY;
     }
     return env;
   }
@@ -184,8 +203,11 @@ export class JobsContainer extends DurableObject<Env> {
 export class GdprContainer extends JobsContainer {}
 
 /**
- * Dedicated container owner for the history import Workflow (work plan X2, decided 2026-12-04).
- * Separate class so `instance_type` (`standard-1`), `max_instances`, and container metrics stay
- * independent from TTL (`JobsContainer`, `basic`) and GDPR (`GdprContainer`, `standard-1`).
+ * Dedicated container owner for the remote PostHog history import Workflow (brief 6.9).
+ * Separate class so `instance_type` (`standard-2`: 1 vCPU, 6 GiB RAM, 12 GB disk),
+ * `max_instances`, `node-stage` access, and container metrics stay isolated from TTL
+ * (`JobsContainer`, `basic`) and GDPR (`GdprContainer`, `standard-1`).
  */
-export class ImportContainer extends JobsContainer {}
+export class ImportContainer extends JobsContainer {
+  protected override readonly allowNodeStage = true;
+}
