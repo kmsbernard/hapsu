@@ -1,7 +1,7 @@
 # Hapsu v0 Work Plan — Agent Team
 
 > Source document: [hapsu-project-brief.md](./hapsu-project-brief.md) Draft v4.6 (reflecting Day 0 `GO_POC1` and unified v0 `hapsu cf` deployment path)
-> Updated: 2026-12-03. The project brief is always the source of truth for requirements; this document covers only **who does what in what order**, **gate decision criteria**, and **current handoff state**. If the two conflict, the brief takes precedence.
+> Updated: 2026-12-04. The project brief is always the source of truth for requirements; this document covers only **who does what in what order**, **gate decision criteria**, and **current handoff state**. If the two conflict, the brief takes precedence.
 
 ---
 
@@ -21,7 +21,7 @@
 | **M0 Foundation** | done | Monorepo, schema single source of truth, CI, provisioning scripts | F1–F5 done | Lead |
 | **M1 Parallel Impl + PoC 1–3** | done | Core Ingest, MCP, and Cleanup implementation (done); PoC 1 & 2 (`PASS`), PoC 3 (main run `NO_GO_POC3` on TTL only; Follow-ups A & B `PASS`; scaled rerun waived). **G1 approved with exceptions (2026-12-03)** — see [Checkpoint 2](./checkpoints/2026-12-03-checkpoint-2-g1.md) | PoC 1–3 report verdicts (`poc/N/report.json`) | **G1: Human** — Approved with exceptions (2026-12-03) |
 | **M2 Integration + PoC 4–5** | in progress | CLI provisioning/upgrade (done), Remote MCP & cache (done), I8 iOS (done), PoC 4 (done), PoC 5 (in progress) | PoC 4–5 report verdicts (I8 done) | **G2: Human** — Freeze production stream schema & error-response policy |
-| **M3 v0 Release** | pending | Guided `cf init` with token, custom-domain and Access steps (D7–D10), official docs (D5), cleanup image & npm publish, final check | On a fresh account: `cf init` → 4 SDKs ingest → MCP queries → `cf upgrade` → `teardown` passes | Human |
+| **M3 v0 Release** | pending | Guided `cf init` with token, custom-domain and Access steps (D7–D10), RevenueCat webhook source (F6, I9, I10, M7, D11; brief amendment 2 of 2026-12-04), official docs (D5), cleanup image & npm publish, final check | On a fresh account: `cf init` → 4 SDKs ingest → a signed RevenueCat delivery is stored → MCP queries → `cf upgrade` → `teardown` passes | Human |
 
 Status values are `pending`, `in progress`, `done`, `blocked`, and `dropped` (removed from scope by a human decision), used consistently here and in Section 4. The agent starting or finishing a task updates its own row directly; the lead updates milestone rows and `blocked` statuses.
 
@@ -164,6 +164,18 @@ Every PoC follows the contract: single command, guaranteed teardown on exit, `re
 | D9 | pending | **Custom domain step**: after the deploy verifies, optionally ask for hostnames for ingest and mcp, attach them as Worker Custom Domains (Cloudflare creates the DNS record and certificate), verify them, then turn off `workers.dev` and print the new URLs. Also reachable on an existing instance by re-running `cf init --name <instance>`; `cf status` shows the domains and `cf teardown` removes them | 6.6 | D7 | Replaces the manual Steps 1 and 3 in `docs/guides/operations.md`. Cloudflare: a Custom Domain needs an active zone and no existing CNAME on the hostname. **To verify live**: which zone-level permissions the attach needs (the API page lists only Workers Scripts Write) and what happens with an existing A/AAAA record |
 | D10 | pending | **Cloudflare Access step**: optionally create a self-hosted Access application for the mcp hostname with an allow policy and a service-token policy, and set `ACCESS_AUD` on the MCP Worker | 6.6 | D9 | Replaces manual Step 2. Needs Zero Trust already enabled on the account and a token with Access: Apps and Policies Write. **To verify live**: the AUD field in the create response and the error when Zero Trust is not set up. Cloudflare also offers Worker-level Access (covers every hostname of the Worker, no WebSocket support); choose between it and a hostname application when building |
 
+### M3 — Webhook Sources: RevenueCat (F · I · M · D)
+
+Added by the brief's 2026-12-04 amendment 2 (human decision). No stream schema changes, so nothing here is gated on G2 and it can run alongside PoC 5 and D8–D10. Do not deploy it to the PoC 5 instance (`hapsu-p6-q1upzm`) while the 1-week bill reconciliation is running.
+
+| ID | Status | Task | Brief | Prereqs | Notes |
+|---|---|---|---|---|---|
+| F6 | pending | Schema: add `revenuecat` to the `source_protocol` values of `packages/schema/tables/events.json` and describe it (webhook token only, the filter for trusted revenue); `pnpm generate` | 6.3 | — | **Lead only.** The two generated stream schemas must come out byte-identical (they hold name, type and required only); assert that in the PR. `identity_edges.json` is unchanged: RevenueCat emits no edges |
+| I9 | pending | Shell: webhook credentials. Per-source secret `INGEST_WEBHOOK_<SOURCE>`, a credential kind declared by each route (write key or webhook token, a token valid for its source only), token check from the `Authorization` header before the body is read, optional signature check over the raw body after it, per-IP limit only on failed token checks, per-token limits and byte quota | 6.2 Webhook Source Adapters, 6.7 | F6 | Changes `apps/ingest/src/adapters/types.ts` and `src/shell/`; touches `packages/core` only if it lists protocols (merged by lead). Existing SDK routes must behave exactly as before: the recorded-fixture suites are the regression check |
+| I10 | pending | RevenueCat adapter (`apps/ingest/src/adapters/revenuecat/`): envelope parse, the two §6.3 RevenueCat tables row by row, `TEST` discard, generic name rule for unknown types, quarantine reasons, HMAC verification (`t=…,v1=…`, 300 s tolerance) | 6.2, 6.3 | I9 | Tests first from RevenueCat's published sample events. **Needs a human for the recordings** (brief §8 #8): the dashboard test event, a sandbox purchase and a trial from a RevenueCat project, plus one signed delivery with a throwaway signing secret; scrub subscriber attributes before committing fixtures. The three trial name rows are inferred and stay Proposed until a recorded trial confirms them |
+| M7 | pending | `get_schema`: RevenueCat revenue guide (event names, `price` in USD with negative refunds, `source_protocol = 'revenuecat'` filter, one row per `event_id` before summing, sandbox in `properties.environment`); update golden tests and `docs/guides/sql-guide.md` | 6.5 | F6 | |
+| D11 | pending | `hapsu cf webhook add revenuecat` (token generation, signing-secret prompt, one write of `INGEST_WEBHOOK_REVENUECAT`), `cf status` shows which sources have a secret, `cf upgrade` keeps them; setup and privacy sections in `docs/guides/` | 6.6, 6.7 | I9 | `REQUIRED_SECRETS` in `packages/cli/src/cf/instance.ts` stays as is: the webhook secret is optional. Verify live that `cf upgrade` leaves a secret it did not set in place |
+
 ---
 
 ## 5. Execution Order
@@ -177,6 +189,7 @@ M1   ├─ Impl    I1–I8 · M1–M6 · C1–C4 (done)
 M2   D1 · D2 · D4 · D6 (done) ─→ P5 (PoC 4 PASS)    I7 · I8 (done) ─→ P6 (PoC 5, in progress, 1 wk)
       ══ G2: Production Stream Schema & Error-Response Freeze (Human) ══
 M3   D7 → D8 · D9 → D10 (guided cf init; may start before G2) · D5 (docs) · cleanup image/npm publish ─→ Fresh-account final release check
+      F6 → I9 → I10 · D11    F6 → M7    (RevenueCat webhook source; not gated on G2)
 ```
 
 ---
@@ -193,6 +206,7 @@ M3   D7 → D8 · D9 → D10 (guided cf init; may start before G2) · D5 (docs) 
 
 | Timing | Action |
 |---|---|
+| I10 (any time) | Record RevenueCat deliveries for the adapter's fixtures: the dashboard test event, a sandbox purchase and a trial, plus one signed delivery from a throwaway webhook (brief §8 #8) |
 | G2 | Approve freeze of 7 promoted columns, production stream schemas, error-response policy (`401`, `429` 60 s), and cost table |
 | M3 | Approve publishing `hapsu-cleanup` container image, npm `hapsu` package, and v0 release |
 
@@ -249,7 +263,7 @@ Keep only essential state here so a new session can pick up by reading this sect
      - **The schedule does not fire at 19:17 UTC.** The three runs started at 01:24, 08:59 and 15:39 UTC, 6 to 20 hours after the cron time and later each day. No run has yet covered `15a5291` (inactivity timeout) or `3cfb59a` (ingest `preview_urls`).
    - **(Optional) One-off PoC 2 `send_failure` check** (confirm `send()` on a deleted stream throws and returns 503) & `release.yml` dry-run rehearsal
 3. **PoC 5 (`P6`, in progress) → G2 freeze**: Complete live PoC 5 run (4-SDK fill rates, attack simulation, 1-week bill reconciliation) → evaluate Section 2 G2 cues and freeze production stream schemas, error-response policy (`401`, `429` 60 s), cost table, and production naming policy.
-4. **M3 v0 Release**: guided `cf init` D7–D10 (not gated on G2, can start now), D5 (external self-hoster docs — remaining `TODO(G2)`/`TODO(M3)`), post-G2 production naming policy, publish cleanup container image & npm `hapsu` package, final fresh-account verification.
+4. **M3 v0 Release**: guided `cf init` D7–D10 (not gated on G2, can start now), RevenueCat webhook source F6 → I9 → I10 · M7 · D11 (brief amendment 2 of 2026-12-04; not gated on G2; I10's recordings need a human with a RevenueCat project), D5 (external self-hoster docs — remaining `TODO(G2)`/`TODO(M3)`), post-G2 production naming policy, publish cleanup container image & npm `hapsu` package, final fresh-account verification.
 
 **Operational & Working Notes**
 - **Commit/push vs. approval**: After review and tests pass, the lead commits and pushes at their discretion and notifies afterward (user instruction, 2026-11-29). Deleting Cloudflare instances and running cost-incurring executions still require prior approval.
