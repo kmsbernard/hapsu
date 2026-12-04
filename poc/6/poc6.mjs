@@ -85,7 +85,7 @@ Options:
   --work-dir <dir>         Directory for PostHog export cache & compressed spool (reused on repeat).
   --live-events <n>        Minimum live synthetic events trickled during import (default 12).
   --compaction-wait-minutes <n>
-                           Minutes to wait for a post-baseline Iceberg replace compaction snapshot (default 60).
+                           Minutes to wait for a post-baseline Iceberg replace compaction snapshot (default 120).
   --single-token           Pass --single-token to 'hapsu cf init'.
   --out-dir <dir>          Where to write report.json and report.md (default poc/6).
   -h, --help               Show this help.
@@ -672,7 +672,7 @@ async function runRehearsal(flags) {
   const compWaitParsed = parseIntFlag(
     "compaction-wait-minutes",
     flags["compaction-wait-minutes"],
-    60,
+    120,
     { min: 0 },
   );
   for (const p of [daysParsed, lookbackParsed, liveParsed, compWaitParsed]) {

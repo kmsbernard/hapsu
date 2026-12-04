@@ -467,13 +467,13 @@ export async function runSelftest() {
     assert.deepEqual(parseIntFlag("days", "365", 365, { min: 1 }), { ok: true, value: 365 });
     assert.equal(parseIntFlag("days", "abc", 365, { min: 1 }).ok, false);
     assert.equal(parseIntFlag("days", "0", 365, { min: 1 }).ok, false);
-    assert.deepEqual(parseIntFlag("compaction-wait-minutes", "0", 60, { min: 0 }), {
+    assert.deepEqual(parseIntFlag("compaction-wait-minutes", "0", 120, { min: 0 }), {
       ok: true,
       value: 0,
     });
-    assert.deepEqual(parseIntFlag("compaction-wait-minutes", undefined, 60, { min: 0 }), {
+    assert.deepEqual(parseIntFlag("compaction-wait-minutes", undefined, 120, { min: 0 }), {
       ok: true,
-      value: 60,
+      value: 120,
     });
   });
 
