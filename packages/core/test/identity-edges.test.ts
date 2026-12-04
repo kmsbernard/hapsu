@@ -252,4 +252,20 @@ describe("deriveIdentityEdge discard filter (meaningless IDs)", () => {
     };
     expect(deriveIdentityEdge(row, { isServerSdk: false })).toBeNull();
   });
+
+  it("emits no edge for RevenueCat webhook rows (even with both IDs and isServerSdk)", () => {
+    const rcRow: EventsRow = {
+      ...base,
+      source_protocol: "revenuecat",
+      event_kind: "track",
+      event_name: "rc_initial_purchase_event",
+      user_id: "u1",
+      anonymous_id: "$RCAnonymousID:abc",
+    };
+    expect(deriveIdentityEdge(rcRow, { isServerSdk: true })).toBeNull();
+    expect(
+      deriveIdentityEdge({ ...rcRow, event_kind: "identify" }, { isServerSdk: true }),
+    ).toBeNull();
+    expect(deriveIdentityEdge({ ...rcRow, event_kind: "alias" }, { isServerSdk: true })).toBeNull();
+  });
 });

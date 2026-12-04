@@ -28,6 +28,7 @@ function ingestRoute(
   return {
     method: "POST",
     path,
+    credential: "write_key",
     bodyEncoding: segmentBodyEncoding,
     parse,
     eventCount: (payload) => payload.messages.length,

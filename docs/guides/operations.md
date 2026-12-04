@@ -186,6 +186,13 @@ Rotate credentials without downtime using the procedures below. Never commit tok
 3. Roll out the new key to your apps/servers.
 4. Once traffic on the old key stops (or immediately if leaked — see [Troubleshooting FAQ](#5-troubleshooting-faq)), run `wrangler secret put INGEST_WRITE_KEYS` again with only the active keys.
 
+### 1b. Webhook source tokens & HMAC signing secrets (`INGEST_WEBHOOK_<SOURCE>`)
+
+Each webhook source has its own optional JSON-array secret on `<instance>-ingest` (for example `INGEST_WEBHOOK_REVENUECAT`, holding `[{"project":"...","token":"...","signing_secret":"..."}]`). `hapsu cf status` reports which sources have a secret configured (never values), and `hapsu cf upgrade` preserves them.
+
+- **Token rotation (zero downtime):** Worker secrets cannot be read back, so keep the token (and signing secret, if set) printed by `hapsu cf webhook add` in a secret manager. To rotate without downtime, write both the old and new `{project, token, signing_secret?}` entries with `wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest`, update the `Authorization` header in RevenueCat, then remove the old entry.
+- **HMAC signing secret rotation:** RevenueCat invalidates the previous signing secret immediately when rotated; deliveries return `401` until `INGEST_WEBHOOK_REVENUECAT` is updated and are recovered automatically by RevenueCat's retries (up to ~80 minutes).
+
 ### 2. MCP Bearer tokens (`MCP_AUTH_TOKENS`) — zero downtime
 
 `MCP_AUTH_TOKENS` on `<instance>-mcp` accepts multiple comma- or whitespace-separated tokens (each must be ≥ 32 characters; shorter tokens are ignored, and an empty secret fails closed).

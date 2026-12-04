@@ -40,6 +40,11 @@ export interface TextPromptOptions {
   readonly validate?: (value: string) => string | undefined;
 }
 
+export interface PasswordPromptOptions {
+  readonly message: string;
+  readonly validate?: (value: string) => string | undefined;
+}
+
 export interface SelectPromptOptions<T extends string> {
   readonly message: string;
   readonly options: readonly SelectOption<T>[];
@@ -78,6 +83,7 @@ export interface WizardUi {
   error(message: string): void;
   spinner(initialMessage: string): SpinnerHandle;
   text(options: TextPromptOptions): Promise<string>;
+  password(options: PasswordPromptOptions): Promise<string>;
   select<T extends string>(options: SelectPromptOptions<T>): Promise<T>;
   confirm(options: ConfirmPromptOptions): Promise<boolean>;
 }
@@ -337,6 +343,18 @@ export function createClackUi(io: Io, options: UiOptions = {}): WizardUi {
       });
       return unwrapOrCancel(result);
     },
+    async password(opts) {
+      const result = await clack.password({
+        ...promptCommon,
+        message: scrub(opts.message),
+        ...(opts.validate
+          ? {
+              validate: (v) => opts.validate?.(v ?? ""),
+            }
+          : {}),
+      });
+      return unwrapOrCancel(result);
+    },
     async select<T extends string>(opts: SelectPromptOptions<T>): Promise<T> {
       const result = await clack.select<T>({
         ...promptCommon,
@@ -434,6 +452,20 @@ export function createPromptUi(io: Io, options: UiOptions = {}): WizardUi {
           continue;
         }
         return value;
+      }
+    },
+    // Plain-line fallback for non-TTY test fakes only; interactive TTYs use createClackUi().password
+    // which masks terminal input.
+    async password(opts) {
+      for (;;) {
+        const raw = await io.prompt(`${scrub(opts.message)}: `);
+        if (raw === CANCEL_ANSWER) throw new CancelledError();
+        const err = opts.validate?.(raw);
+        if (err) {
+          write(`invalid: ${err}`);
+          continue;
+        }
+        return raw;
       }
     },
     async select<T extends string>(opts: SelectPromptOptions<T>): Promise<T> {

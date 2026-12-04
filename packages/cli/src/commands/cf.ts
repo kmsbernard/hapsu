@@ -15,6 +15,13 @@ import { type DeploySource, resolveSource } from "../cf/source.ts";
 import { runStatus } from "../cf/status.ts";
 import { runTeardown } from "../cf/teardown.ts";
 import { runUpgrade } from "../cf/upgrade.ts";
+import {
+  isWebhookSource,
+  runWebhookAdd,
+  WEBHOOK_SIGNING_SECRET_ENV,
+  WEBHOOK_SOURCES,
+  type WebhookSource,
+} from "../cf/webhook.ts";
 import { EXIT_OK, type Io, UsageError } from "../io.ts";
 
 export { parseSize };
@@ -23,6 +30,7 @@ export const CF_HELP = `Usage:
   hapsu cf init [--name <instance> | --label <label>] [options]
   hapsu cf upgrade --name <instance> [--only ingest|mcp|cleanup] [options]
   hapsu cf status --name <instance> [--hours <n>] [--json]
+  hapsu cf webhook add <source> --name <instance> [--project <id>] [--yes] [--dry-run] [--json]
   hapsu cf teardown --name <instance> [--yes] [--dry-run] [--json]
 
 Creates, upgrades, inspects or removes one complete Hapsu deployment in your Cloudflare account:
@@ -118,6 +126,20 @@ status:
   --hours <n>              Lookback window in hours for Pipelines drop metrics
                            (1-${MAX_METRICS_HOURS}, default ${DEFAULT_METRICS_HOURS}).
 
+webhook add <source>:
+  Connects a webhook source (${WEBHOOK_SOURCES.join(", ")}) to <instance>-ingest.
+  Generates a fresh webhook token, prints the endpoint URL and Authorization header to paste
+  into the service dashboard, optionally asks for the HMAC signing secret (hidden prompt or
+  ${WEBHOOK_SIGNING_SECRET_ENV}, never a flag), and writes INGEST_WEBHOOK_<SOURCE> in one step.
+  Worker secrets cannot be read back, so running this command again replaces the whole secret.
+  --name <instance>        Instance to configure.
+  --project <id>           project_id events from this webhook map to (default: default).
+  -y, --yes                Do not prompt (uses ${WEBHOOK_SIGNING_SECRET_ENV} if set, else skips HMAC);
+                           required in non-interactive runs to replace an existing secret.
+  --dry-run                Inspect the instance and print the plan without writing or generating a token.
+  --json                   Print one JSON object on stdout; never prompts.
+  --account-id <id>        Cloudflare account (same as init).
+
 Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
 `;
 
@@ -171,6 +193,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
     "account-id",
   ],
   status: ["name", "hours", "json", "account-id"],
+  webhook: ["name", "project", "yes", "dry-run", "json", "account-id"],
   teardown: ["name", "yes", "dry-run", "json", "repo", "account-id"],
 };
 
@@ -191,8 +214,28 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
   }
   const allowed = Object.hasOwn(ALLOWED, sub) && ALLOWED[sub];
   if (!allowed)
-    throw new UsageError(`unknown cf command "${sub}": use init, upgrade, status or teardown`);
-  if (positionals.length > 1) throw new UsageError(`unexpected argument "${positionals[1]}"`);
+    throw new UsageError(
+      `unknown cf command "${sub}": use init, upgrade, status, webhook or teardown`,
+    );
+  let webhookSource: WebhookSource | undefined;
+  if (sub === "webhook") {
+    const action = positionals[1];
+    const sourceArg = positionals[2];
+    if (action !== "add" || sourceArg === undefined) {
+      throw new UsageError(
+        `usage: hapsu cf webhook add <source> --name <instance> (sources: ${WEBHOOK_SOURCES.join(", ")})`,
+      );
+    }
+    if (positionals.length > 3) throw new UsageError(`unexpected argument "${positionals[3]}"`);
+    if (!isWebhookSource(sourceArg)) {
+      throw new UsageError(
+        `unknown webhook source "${sourceArg}": supported sources are ${WEBHOOK_SOURCES.join(", ")}`,
+      );
+    }
+    webhookSource = sourceArg;
+  } else if (positionals.length > 1) {
+    throw new UsageError(`unexpected argument "${positionals[1]}"`);
+  }
   for (const key of Object.keys(flags)) {
     if (!allowed.includes(key)) throw new UsageError(`--${key} does not apply to cf ${sub}`);
   }
@@ -299,6 +342,21 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
         accountId,
         json: flags.json === true,
         ...(hours !== undefined ? { hours } : {}),
+      },
+      io,
+    );
+  if (sub === "webhook" && webhookSource !== undefined)
+    return runWebhookAdd(
+      {
+        source: webhookSource,
+        names,
+        tokens,
+        accountId,
+        project: explicitProject ?? "default",
+        dryRun: flags["dry-run"] === true,
+        json: flags.json === true,
+        yes: flags.yes === true,
+        nonInteractive,
       },
       io,
     );

@@ -15,6 +15,7 @@ import {
 } from "./instance.ts";
 import { fetchPipelineDrops, formatPipelineDrops, pipelineDropsJson } from "./metrics.ts";
 import { APPS, type InstanceNames, TABLES } from "./naming.ts";
+import { webhookSourcesFromSecrets } from "./webhook.ts";
 
 async function health(io: Io, url: string | null, retry: RetryDeps): Promise<string> {
   if (!url) return "-";
@@ -142,6 +143,12 @@ export async function runStatus(
     quota?.name || `${n.worker.ingest} ${QUOTA_CLASS}`,
     quota ? "yes (Durable Object, per write key)" : "MISSING",
   ]);
+  const webhookSources = webhookSourcesFromSecrets(s.workers.ingest?.secrets ?? []);
+  rows.push([
+    "webhooks",
+    n.worker.ingest,
+    webhookSources.length > 0 ? webhookSources.join(", ") : "none",
+  ]);
   const drops = await dropsPromise;
   const complete = isComplete(s);
   const ingestUrl =
@@ -156,7 +163,7 @@ export async function runStatus(
   };
   if (o.json) {
     io.stdout(
-      `${JSON.stringify({ instance: n.instance, complete, urls, workers, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
+      `${JSON.stringify({ instance: n.instance, complete, urls, workers, webhooks: webhookSources, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
     );
   } else {
     io.stdout(

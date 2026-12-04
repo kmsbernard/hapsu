@@ -405,10 +405,22 @@ export class FakeCloudflare {
         return w
           ? this.json({ enabled: w.workersDev, previews_enabled: w.config.preview_urls === true })
           : this.json(null, 404);
-      if (seg[3] === "secrets")
-        return w
-          ? this.json(Object.keys(w.secrets).map((name) => ({ name, type: "secret_text" })))
-          : this.json(null, 404);
+      if (seg[3] === "secrets") {
+        if (!w) return this.json(null, 404);
+        if (m === "PUT") {
+          const payload = (await request.json()) as {
+            name?: string;
+            text?: string;
+            type?: string;
+          };
+          if (typeof payload.name !== "string" || typeof payload.text !== "string") {
+            return this.json(null, 400);
+          }
+          w.secrets[payload.name] = payload.text;
+          return this.json({ name: payload.name, type: payload.type ?? "secret_text" });
+        }
+        return this.json(Object.keys(w.secrets).map((name) => ({ name, type: "secret_text" })));
+      }
       if (m === "DELETE") {
         if (!w) return this.json(null, 404);
         this.workers.delete(seg[2]);

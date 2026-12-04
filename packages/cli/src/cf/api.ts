@@ -29,6 +29,8 @@ export interface CloudflareApiOptions extends RetryDeps {
 export interface RequestOptions {
   /** Override method-based idempotency (e.g. true for read-only POST queries). */
   readonly idempotent?: boolean;
+  /** Additional sensitive values to redact from any error message produced by this call. */
+  readonly extraSecrets?: readonly string[];
 }
 
 export class ApiError extends Error {
@@ -124,6 +126,9 @@ export class CloudflareApi {
     retryAfterExceededSec?: number;
   }> {
     const idempotent = options.idempotent ?? IDEMPOTENT_METHODS.has(method.toUpperCase());
+    const callSecrets = options.extraSecrets?.length
+      ? [...this.secrets, ...options.extraSecrets]
+      : this.secrets;
     const url = path.startsWith("https://") ? path : `${this.base}${path}`;
     const serialized = body === undefined ? undefined : JSON.stringify(body);
     let result: Awaited<ReturnType<typeof fetchWithRetry>>;
@@ -141,7 +146,7 @@ export class CloudflareApi {
           }),
         {
           idempotent,
-          secrets: this.secrets,
+          secrets: callSecrets,
           ...this.retryOptions,
         },
       );
@@ -149,8 +154,8 @@ export class CloudflareApi {
       const msg =
         err instanceof NetworkRetryError
           ? err.message
-          : redactSecrets(err instanceof Error ? err.message : "network error", this.secrets);
-      throw new ApiError(`${method} ${redactPath(path, this.secrets)}: ${msg}`, 0);
+          : redactSecrets(err instanceof Error ? err.message : "network error", callSecrets);
+      throw new ApiError(`${method} ${redactPath(path, callSecrets)}: ${msg}`, 0);
     }
     const res = result.response;
     const text = await res.text();
@@ -382,6 +387,36 @@ export class CloudflareApi {
       `/workers/scripts/${script}/secrets`,
     );
     return (secrets ?? []).map((s) => s.name).filter((n): n is string => typeof n === "string");
+  }
+
+  /**
+   * Adds or updates one Worker secret without redeploying the script bundle
+   * (`PUT /accounts/{account_id}/workers/scripts/{script_name}/secrets`).
+   * `extraSecrets` may pass individual sensitive values inside `text` so each is redacted
+   * separately from any upstream error message.
+   */
+  async putWorkerSecret(
+    script: string,
+    name: string,
+    text: string,
+    extraSecrets: readonly string[] = [],
+  ): Promise<void> {
+    const path = `/workers/scripts/${script}/secrets`;
+    const extra = [text, ...extraSecrets];
+    const callSecrets = [...this.secrets, ...extra];
+    const { status, body, attempts, retryAfterExceededSec } = await this.raw(
+      "PUT",
+      path,
+      { name, text, type: "secret_text" },
+      { extraSecrets: extra },
+    );
+    if (status >= 300 || body?.success === false) {
+      throw apiError("PUT", path, status, body, {
+        attempts,
+        secrets: callSecrets,
+        ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
+      });
+    }
   }
 
   async workersSubdomain(): Promise<string | null> {

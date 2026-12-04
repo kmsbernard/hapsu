@@ -144,13 +144,21 @@ describe("column documentation", () => {
     for (const edge of allColumns("identity_edges")) {
       const event = events.get(edge.name);
       if (!event) continue;
-      expect([edge.name, edge.type, edge.pii, edge.maxLength, edge.enum]).toEqual([
+      expect([edge.name, edge.type, edge.pii, edge.maxLength]).toEqual([
         event.name,
         event.type,
         event.pii,
         event.maxLength,
-        event.enum,
       ]);
+      // Webhook sources (e.g. revenuecat) emit no identity edges, so identity_edges.source_protocol
+      // is intentionally a subset of events.source_protocol; all other shared enums must match.
+      if (edge.name === "source_protocol") {
+        expect(edge.enum).toBeDefined();
+        expect(event.enum).toBeDefined();
+        for (const value of edge.enum ?? []) expect(event.enum).toContain(value);
+      } else {
+        expect(edge.enum).toEqual(event.enum);
+      }
     }
   });
 });
@@ -192,6 +200,12 @@ describe("eventsRowSchema", () => {
     expect(eventsRowSchema.safeParse(event).success).toBe(true);
   });
 
+  it("accepts revenuecat as a source_protocol on events", () => {
+    expect(eventsRowSchema.safeParse({ ...event, source_protocol: "revenuecat" }).success).toBe(
+      true,
+    );
+  });
+
   it.each([
     ["missing required column", { ...event, distinct_id: undefined }],
     ["null in a required column", { ...event, properties: null }],
@@ -226,5 +240,11 @@ describe("identityEdgesRowSchema", () => {
 
   it("rejects an unknown edge_type", () => {
     expect(identityEdgesRowSchema.safeParse({ ...edge, edge_type: "merge" }).success).toBe(false);
+  });
+
+  it("rejects revenuecat as source_protocol (webhook sources emit no edges)", () => {
+    expect(
+      identityEdgesRowSchema.safeParse({ ...edge, source_protocol: "revenuecat" }).success,
+    ).toBe(false);
   });
 });
