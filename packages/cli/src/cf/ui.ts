@@ -17,6 +17,14 @@ import { styleText } from "node:util";
 import * as clack from "@clack/prompts";
 import type { Io } from "../io.ts";
 import { isStderrTty } from "./init-args.ts";
+import {
+  classifyRawKeyChunk,
+  runWaitController,
+  type WaitOutcome,
+  type WaitProbeResult,
+} from "./wait-controller.ts";
+
+export type { WaitOutcome, WaitProbeResult };
 
 /** Thrown when the operator cancels an interactive prompt (e.g. Ctrl+C). */
 export class CancelledError extends Error {
@@ -71,6 +79,24 @@ export interface UiOptions {
   readonly columns?: number;
 }
 
+export interface WaitForConditionOptions {
+  /** Spinner label (kept concise; key hints are rendered on a static line above the spinner). */
+  readonly message: string;
+  /** Optional success label when the probe resolves. */
+  readonly resolvedMessage?: (detail?: string) => string;
+  readonly intervalMs?: number;
+  readonly timeoutMs?: number;
+  readonly probe: (signal: AbortSignal) => Promise<WaitProbeResult>;
+  /**
+   * Optional interrupt callback invoked on Ctrl+C after synchronously restoring the terminal
+   * (used inside `runInit` so the credential-saving interrupt handler runs cleanly on all platforms,
+   * including Windows, without racing `CancelledError`). When omitted, throws `CancelledError`.
+   */
+  readonly onInterrupt?: () => void;
+  /** Registers the active spinner handle for SIGTERM/SIGHUP cursor cleanup. */
+  readonly onSpinner?: (spin: SpinnerHandle | undefined) => void;
+}
+
 export interface WizardUi {
   intro(title: string): void;
   outro(message: string): void;
@@ -92,6 +118,11 @@ export interface WizardUi {
    * `createClackUi` masks characters without echo; `createPromptUi` is the non-TTY test driver.
    */
   password(options: PasswordPromptOptions): Promise<string>;
+  /**
+   * Polls a read-only condition in the background while allowing Enter (check now), `m` (menu),
+   * and Ctrl+C (cancel / SIGINT), safely ignoring pasted text and escape sequences.
+   */
+  waitForCondition(options: WaitForConditionOptions): Promise<WaitOutcome>;
 }
 
 /**
@@ -383,6 +414,132 @@ export function createClackUi(io: Io, options: UiOptions = {}): WizardUi {
       });
       return unwrapOrCancel(result);
     },
+    async waitForCondition(opts) {
+      const intervalSec = Math.max(1, Math.round((opts.intervalMs ?? 4_000) / 1000));
+      // Print key hints on a static line above the spinner so `fitSpinnerLine` never truncates them.
+      clack.log.info(
+        paint(
+          io,
+          "dim",
+          `Auto-checking every ${intervalSec}s · Enter: check now · m: menu · Ctrl+C: stop`,
+        ),
+        common,
+      );
+      const input = options.input ?? process.stdin;
+      const rawStream = input as Readable & {
+        isTTY?: boolean;
+        isRaw?: boolean;
+        setRawMode?: (mode: boolean) => void;
+      };
+      const supportsRaw = rawStream.isTTY === true && typeof rawStream.setRawMode === "function";
+      const prevRaw = supportsRaw ? rawStream.isRaw === true : false;
+      const spin = createRailSpinner(io, output, scrub, opts.message);
+      opts.onSpinner?.(spin);
+
+      let cleaned = false;
+      let dataListener: ((chunk: Buffer | string) => void) | undefined;
+      let sigcontListener: (() => void) | undefined;
+
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        if (dataListener) {
+          input.removeListener("data", dataListener);
+          dataListener = undefined;
+        }
+        if (sigcontListener) {
+          process.removeListener("SIGCONT", sigcontListener);
+          sigcontListener = undefined;
+        }
+        process.removeListener("exit", cleanup);
+        if (supportsRaw && typeof rawStream.setRawMode === "function") {
+          try {
+            rawStream.setRawMode(prevRaw);
+          } catch {
+            // Stream may already be closed during process exit.
+          }
+        }
+        // Drain buffered input so residual bytes cannot drive the next Clack prompt (P0-5).
+        try {
+          while (input.read() !== null) {
+            // discard buffered bytes
+          }
+        } catch {
+          // ignore non-readable states
+        }
+        input.pause();
+        opts.onSpinner?.(undefined);
+      };
+
+      let outcome: WaitOutcome;
+      try {
+        outcome = await runWaitController({
+          ...(opts.intervalMs !== undefined ? { intervalMs: opts.intervalMs } : {}),
+          ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+          probe: opts.probe,
+          subscribeKey: (onKey) => {
+            process.once("exit", cleanup);
+            if (supportsRaw) {
+              rawStream.setRawMode?.(true);
+              input.resume();
+              dataListener = (chunk: Buffer | string) => {
+                onKey(classifyRawKeyChunk(chunk));
+              };
+              input.on("data", dataListener);
+              // After an external Ctrl+Z (`SIGTSTP`) + `fg`, the shell resets terminal mode;
+              // exit the wait cleanly into the action menu (POSIX only — SIGCONT is unsupported on Windows).
+              if (process.platform !== "win32") {
+                sigcontListener = () => onKey("menu");
+                process.once("SIGCONT", sigcontListener);
+              }
+            } else {
+              // Non-TTY / plain Readable fallback (e.g. unit tests passing a PassThrough).
+              input.resume();
+              dataListener = (chunk: Buffer | string) => {
+                const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+                if (text.includes("\x03")) {
+                  onKey("cancel");
+                  return;
+                }
+                const trimmed = text.trim().toLowerCase();
+                if (trimmed === "m" || trimmed === "menu") onKey("menu");
+                else if (text.includes("\r") || text.includes("\n")) onKey("check");
+              };
+              input.on("data", dataListener);
+            }
+            return cleanup;
+          },
+        });
+      } catch (err) {
+        cleanup();
+        spin.error("Wait failed");
+        throw err;
+      }
+
+      cleanup();
+      if (outcome.kind === "resolved") {
+        spin.stop(
+          opts.resolvedMessage
+            ? opts.resolvedMessage(outcome.detail)
+            : `${opts.message.replace(/\.+$/, "")}: ready`,
+        );
+        return outcome;
+      }
+      if (outcome.kind === "cancelled") {
+        spin.cancel("Interrupted");
+        if (opts.onInterrupt) {
+          opts.onInterrupt();
+          return outcome;
+        }
+        throw new CancelledError();
+      }
+      if (outcome.kind === "timeout") {
+        spin.cancel("Still waiting — opening menu");
+        return outcome;
+      }
+      spin.cancel("Paused — opening menu");
+      return outcome;
+    },
   };
 }
 
@@ -515,6 +672,29 @@ export function createPromptUi(io: Io, options: UiOptions = {}): WizardUi {
         }
         return raw;
       }
+    },
+    async waitForCondition(opts) {
+      const MAX_PROMPT_TICKS = 50;
+      write(opts.message);
+      for (let tick = 0; tick < MAX_PROMPT_TICKS; tick++) {
+        const ac = new AbortController();
+        const res = await opts.probe(ac.signal).catch(() => ({ ok: false as const }));
+        if (res.ok) {
+          const doneMsg = opts.resolvedMessage
+            ? opts.resolvedMessage(res.detail)
+            : `${opts.message.replace(/\.+$/, "")}: ready`;
+          write(`ok  ${doneMsg}`);
+          return {
+            kind: "resolved",
+            ...(res.detail !== undefined ? { detail: res.detail } : {}),
+          };
+        }
+        const raw = await io.prompt("Waiting (Enter: check now, m: menu): ");
+        if (raw === CANCEL_ANSWER) throw new CancelledError();
+        const trimmed = raw.trim().toLowerCase();
+        if (trimmed === "m" || trimmed === "menu") return { kind: "menu" };
+      }
+      return { kind: "timeout" };
     },
   };
 }

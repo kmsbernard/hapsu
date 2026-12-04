@@ -352,15 +352,16 @@ describe("guided cf init helpers", () => {
 });
 
 describe("guided cf init (interactive terminal)", () => {
-  it("runs preflight first and stops before asking any setup questions when preflight fails", async () => {
+  it("runs preflight first and offers inline repair before setup questions when preflight fails", async () => {
     const fake = new FakeCloudflare();
     fake.deny.add("/pipelines/");
     const res = await cf(fake, ["init"], {
       interactive: true,
-      answers: ["prod", "app", "standard", "y"],
+      answers: ["stop"],
     });
     expect(res.code).toBe(1);
-    expect(res.prompts).toEqual([]);
+    expect(res.prompts).toHaveLength(1);
+    expect(res.prompts[0]).toContain("fix the deploy token");
     expect(res.stderr).toContain("Preflight checks");
     expect(res.stderr).toContain("Pipelines");
     expect(res.stderr).toContain("Nothing was created");

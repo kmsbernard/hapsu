@@ -32,6 +32,7 @@ import {
   promptAccess,
 } from "./access.ts";
 import { CloudflareApi } from "./api.ts";
+import type { TokenScope } from "./blockers.ts";
 import { type Check, deps, formatChecks, preflight, type Tokens } from "./context.ts";
 import { deployWorker, existingStreamIds, poll, verifyHealth } from "./deploy.ts";
 import {
@@ -113,6 +114,14 @@ export interface InitOptions {
   /** Explicit source flags preserved in failure resume hints. */
   readonly sourceKind?: "package" | "repo";
   readonly repoFlag?: string;
+  /** Optional display name of the Cloudflare account (for browser launch confirmation copy). */
+  readonly accountName?: string;
+  /** Whether the deploy token is account-owned or user-owned (for token-edit deep links). */
+  readonly deployTokenScope?: TokenScope;
+  /** True if Workers Paid was upgraded earlier in this session (entitlement propagation hint). */
+  readonly upgradedPaidInSession?: boolean;
+  /** Env var names replaced mid-session so the final summary warns the shell env is stale. */
+  readonly replacedEnvTokens?: readonly string[];
 }
 
 /**

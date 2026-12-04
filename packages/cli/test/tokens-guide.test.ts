@@ -167,9 +167,11 @@ describe("D8 browser-guided token creation in cf init", () => {
     expect(res.code).toBe(0);
     expect(opened).toEqual([
       deployTokenTemplateUrl(),
-      dataTokenDashboardUrl(),
+      `https://dash.cloudflare.com/${CF_ACCOUNT}/r2/api-tokens`,
       sqlTokenTemplateUrl(),
     ]);
+    // Printed URL uses :account redirect so raw account ID never appears in terminal output.
+    expect(res.stderr).toContain(dataTokenDashboardUrl());
     expect(fake.workers.size).toBe(3);
 
     // MCP Worker received the dedicated SQL token; cleanup received DATA_TOKEN; ingest received none.

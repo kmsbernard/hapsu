@@ -14,20 +14,23 @@
 import { TOKEN_ENV } from "../config.ts";
 import type { Io, Redactor } from "../io.ts";
 import type { RetryDeps } from "../net.ts";
+import { r2ApiTokensLinks, type TokenScope } from "./blockers.ts";
 import {
   ANALYTICS_TOKEN_ENV,
   type Check,
   type CloudflareAccount,
   checkDataToken,
-  checkDeployToken,
+  checkDeployTokenDetailed,
   checkSqlToken,
   DATA_TOKEN_ENV,
   envValue,
   explicitAccountId,
+  listAccounts,
   type PreflightTokenChecks,
   resolveAccount,
   SQL_TOKEN_ENV,
   type Tokens,
+  verifyTokenDetailed,
 } from "./context.ts";
 import { CancelledError, paint, type SelectOption, type WizardUi, withSpinner } from "./ui.ts";
 
@@ -173,19 +176,25 @@ const SAVE_TOKEN_REMINDER =
 async function offerBrowserOpen(
   ui: WizardUi,
   openBrowser: (url: string) => Promise<boolean>,
-  url: string,
+  displayUrl: string,
   title: string,
   instructions: string,
+  options: {
+    readonly browserUrl?: string;
+    readonly accountName?: string;
+    readonly isSsh?: boolean;
+  } = {},
 ): Promise<void> {
   ui.note(`${instructions}\n\n${SAVE_TOKEN_REMINDER}`, title);
   // Print the bare URL outside Clack's box so terminal copy/click never splits or injects borders.
-  ui.link(url);
+  ui.link(displayUrl);
+  const acctSuffix = options.accountName ? ` for "${options.accountName}"` : "";
   const openNow = await ui.confirm({
-    message: "Open this link in your browser?",
-    initialValue: true,
+    message: `Open this link${acctSuffix} in your browser?`,
+    initialValue: !options.isSsh,
   });
   if (openNow) {
-    const opened = await openBrowser(url);
+    const opened = await openBrowser(options.browserUrl ?? displayUrl);
     if (opened) {
       ui.info("Opened in your browser. Create the token and paste it below.");
     } else {
@@ -266,111 +275,280 @@ export interface GuidedTokensResult {
   readonly preverified: PreflightTokenChecks;
 }
 
-/**
- * Ensures deploy, data, and (optionally) SQL tokens plus the Cloudflare account ID are ready
- * for guided `hapsu init`. Tokens present in the environment are used without prompting; missing
- * tokens guide the operator through Cloudflare's dashboard and verify immediately on paste.
- */
-export async function resolveGuidedTokens(opts: GuidedTokensOptions): Promise<GuidedTokensResult> {
-  const { env, ui, redactor, openBrowser, fetch: fetchImpl, retry, io } = opts;
-  const pastedTokens: string[] = [];
-  let accountPicked = false;
-  let deployChecks: Check[] | undefined;
-  let dataChecks: Check[] | undefined;
-  let sqlChecks: Check[] | undefined;
+export interface DeployTokenPhaseResult {
+  readonly deploy: string;
+  readonly accountId: string;
+  readonly accountName?: string;
+  readonly accountPicked: boolean;
+  readonly deployScope: TokenScope;
+  readonly deployChecks?: readonly Check[];
+  readonly pastedDeploy: boolean;
+  readonly deployTokenFromEnv: boolean;
+  /** True when an invalid env deploy token was replaced interactively during Phase 1A. */
+  readonly replacedEnvDeployToken?: boolean;
+}
 
-  const hasAccount = Boolean(explicitAccountId(opts.accountIdFlag, env));
+/**
+ * Phase 1A: Resolves the deploy token (`CLOUDFLARE_API_TOKEN` / `CF_API_TOKEN`) and target
+ * Cloudflare account before account-state preflight (Paid / R2 / `workers.dev`) and before
+ * asking for `HAPSU_DATA_TOKEN` (which requires R2 to be enabled first).
+ *
+ * Handles:
+ * - Explicit `--account-id` / `CLOUDFLARE_ACCOUNT_ID` mismatch against token's visible accounts.
+ * - Fresh accounts where R2 is not yet enabled (`10042`): accepts a valid deploy token so Phase
+ *   1B can walk the user through enabling R2 rather than rejecting the token.
+ */
+export async function resolveDeployTokenAndAccount(
+  opts: Omit<GuidedTokensOptions, "singleToken">,
+): Promise<DeployTokenPhaseResult> {
+  const { env, ui, redactor, openBrowser, fetch: fetchImpl, retry, io } = opts;
+  const isSsh = Boolean(env.SSH_CONNECTION || env.SSH_TTY);
+  const explicitAcct = explicitAccountId(opts.accountIdFlag, env);
+  let accountPicked = false;
+  let accountName: string | undefined;
+  let deployScope: TokenScope = "account";
+
   const resolveAccountForToken = async (
     deployToken: string,
     useSpinner: boolean,
   ): Promise<string> => {
+    // Reset stale account name from any prior failed token attempt.
+    accountName = undefined;
     const runPick = (onPickStart?: () => void) =>
       resolveAccount(opts.accountIdFlag, env, deployToken, fetchImpl, {
         ...retry,
         pick: async (accounts) => {
           onPickStart?.();
           accountPicked = true;
-          return await ui.select({
+          const picked = await ui.select({
             message: "Select Cloudflare account",
             options: accounts.map(formatAccountOption),
           });
+          accountName = accounts.find((a) => a.id === picked)?.name;
+          return picked;
         },
       });
-    if (!useSpinner) return await runPick();
-    return await withSpinner(
-      ui,
-      "Checking Cloudflare account...",
-      (spin) => runPick(() => spin.stop("Multiple Cloudflare accounts found")),
-      {
-        onSuccess: () => "Cloudflare account ready",
-        onError: () => "Cloudflare account resolution failed",
-      },
-    );
-  };
-
-  // --- 1. Deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN) + Account resolution ---
-  let deploy = envValue(env, TOKEN_ENV);
-  let accountId: string;
-
-  if (deploy) {
-    redactor.add("deploy", deploy);
-    accountId = await resolveAccountForToken(deploy, !hasAccount);
-    redactor.add("account", accountId);
-  } else {
-    await offerBrowserOpen(
-      ui,
-      openBrowser,
-      deployTokenTemplateUrl(),
-      "Create Cloudflare deploy token (CLOUDFLARE_API_TOKEN)",
-      "No deploy token was found in CLOUDFLARE_API_TOKEN or CF_API_TOKEN.\n" +
-        "Open the link below to create an Account API Token with the required permissions pre-selected:\n" +
-        "  • Workers Scripts, R2 Storage, R2 Data Catalog, Pipelines, Containers (Edit)\n" +
-        "  • Access: Apps and Policies (Edit, for optional Cloudflare Access setup)\n" +
-        "  • Zone Read, Billing Read (Workers Paid check), Account Analytics Read\n" +
-        "This token is used only by the CLI and Wrangler — it is never stored in a Worker.",
-    );
-
-    const verifiedDeploy = await pasteAndVerify<{ accountId: string; checks: Check[] }>({
-      ui,
-      io,
-      redactor,
-      secretLabel: "deploy",
-      promptMessage: "Paste your Cloudflare deploy token (hidden)",
-      retryMessage: "Try pasting a different deploy token?",
-      failTitle: "Deploy token check failed",
-      verify: async (candidate) => {
-        const resolvedAccount = await resolveAccountForToken(candidate, !hasAccount);
-        redactor.add("account", resolvedAccount);
-        const checks = await withSpinner(
+    const resolved = !useSpinner
+      ? await runPick()
+      : await withSpinner(
           ui,
-          "Verifying deploy token permissions...",
-          () => checkDeployToken(candidate, resolvedAccount, fetchImpl, retry),
+          "Checking Cloudflare account...",
+          (spin) => runPick(() => spin.stop("Multiple Cloudflare accounts found")),
           {
-            onSuccess: (c) =>
-              c.every((x) => x.ok)
-                ? "Deploy token verified"
-                : "Deploy token is missing required permissions",
-            onError: () => "Deploy token verification failed",
+            onSuccess: () => "Cloudflare account ready",
+            onError: () => "Cloudflare account resolution failed",
           },
         );
-        return checks.every((c) => c.ok)
-          ? { ok: true, value: { accountId: resolvedAccount, checks } }
-          : { ok: false, checks };
-      },
+    // Capture account display name when single-account resolution succeeded without picker.
+    if (!accountName && !explicitAcct) {
+      const visible = await listAccounts(deployToken, fetchImpl, retry).catch(() => []);
+      accountName = visible.find((a) => a.id === resolved)?.name;
+    }
+    return resolved;
+  };
+
+  /**
+   * When an explicit `--account-id` / `CLOUDFLARE_ACCOUNT_ID` fails token verification, check
+   * whether the token is actually valid for another account and offer to switch in-place.
+   */
+  const recoverAccountMismatch = async (
+    deployToken: string,
+    currentAccountId: string,
+  ): Promise<string> => {
+    if (!explicitAcct) return currentAccountId;
+    const verification = await verifyTokenDetailed(deployToken, currentAccountId, fetchImpl, retry);
+    if (verification.scope) deployScope = verification.scope;
+    if (verification.status === "unreachable") return currentAccountId;
+    const visible = await listAccounts(deployToken, fetchImpl, retry).catch(() => []);
+    // Even if a user-owned token passes /user/tokens/verify, it may still not belong to explicitAcct.
+    const accountVisible = visible.some((a) => a.id === currentAccountId);
+    if (verification.status === "active" && (visible.length === 0 || accountVisible)) {
+      if (!accountName) accountName = visible.find((a) => a.id === currentAccountId)?.name;
+      return currentAccountId;
+    }
+    const alternatives = visible.filter((a) => a.id !== currentAccountId);
+    if (alternatives.length === 0) return currentAccountId;
+    ui.warn(
+      "The configured CLOUDFLARE_ACCOUNT_ID / --account-id did not verify with this deploy token, " +
+        `but the token can access ${alternatives.length} other Cloudflare account${alternatives.length === 1 ? "" : "s"}.`,
+    );
+    const useAlt = await ui.confirm({
+      message: "Switch to an account accessible by this token?",
+      initialValue: true,
     });
-    deploy = verifiedDeploy.token;
-    accountId = verifiedDeploy.value.accountId;
-    deployChecks = verifiedDeploy.value.checks;
-    pastedTokens.push("CLOUDFLARE_API_TOKEN");
+    if (!useAlt) return currentAccountId;
+    if (alternatives.length === 1 && alternatives[0]) {
+      accountPicked = true;
+      accountName = alternatives[0].name;
+      redactor.add("account", alternatives[0].id);
+      return alternatives[0].id;
+    }
+    accountPicked = true;
+    const picked = await ui.select({
+      message: "Select Cloudflare account",
+      options: alternatives.map(formatAccountOption),
+    });
+    accountName = alternatives.find((a) => a.id === picked)?.name;
+    redactor.add("account", picked);
+    return picked;
+  };
+
+  const envDeploy = envValue(env, TOKEN_ENV);
+  let replacedEnvDeploy = false;
+  if (envDeploy) {
+    redactor.add("deploy", envDeploy);
+    try {
+      let accountId = await resolveAccountForToken(envDeploy, !explicitAcct);
+      redactor.add("account", accountId);
+      accountId = await recoverAccountMismatch(envDeploy, accountId);
+      return {
+        deploy: envDeploy,
+        accountId,
+        ...(accountName ? { accountName } : {}),
+        accountPicked,
+        deployScope,
+        pastedDeploy: false,
+        deployTokenFromEnv: true,
+      };
+    } catch (err) {
+      if (err instanceof CancelledError) throw err;
+      // P1-3: An expired/invalid env deploy token without --account-id throws UsageError on
+      // GET /accounts. Fall through to browser-guided replacement instead of hard-exiting!
+      ui.error(err instanceof Error ? err.message : String(err));
+      const replaceNow = await ui.confirm({
+        message: "Replace your invalid CLOUDFLARE_API_TOKEN interactively now?",
+        initialValue: true,
+      });
+      if (!replaceNow) throw new CancelledError();
+      replacedEnvDeploy = true;
+    }
   }
 
-  // --- 2. Data token (HAPSU_DATA_TOKEN) ---
+  await offerBrowserOpen(
+    ui,
+    openBrowser,
+    deployTokenTemplateUrl(),
+    "Create Cloudflare deploy token (CLOUDFLARE_API_TOKEN)",
+    "No deploy token was found in CLOUDFLARE_API_TOKEN or CF_API_TOKEN.\n" +
+      "Open the link below to create an Account API Token with the required permissions pre-selected:\n" +
+      "  • Workers Scripts, R2 Storage, R2 Data Catalog, Pipelines, Containers (Edit)\n" +
+      "  • Access: Apps and Policies (Edit, for optional Cloudflare Access setup)\n" +
+      "  • Zone Read, Billing Read (Workers Paid check), Account Analytics Read\n" +
+      "This token is used only by the CLI and Wrangler — it is never stored in a Worker.",
+    { isSsh },
+  );
+
+  const verifiedDeploy = await pasteAndVerify<{
+    accountId: string;
+    checks: Check[];
+    scope: TokenScope;
+  }>({
+    ui,
+    io,
+    redactor,
+    secretLabel: "deploy",
+    tokenKind: "deploy",
+    promptMessage: "Paste your Cloudflare deploy token (hidden)",
+    retryMessage: "Try pasting a different deploy token?",
+    failTitle: "Deploy token check failed",
+    verify: async (candidate) => {
+      let resolvedAccount = await resolveAccountForToken(candidate, !explicitAcct);
+      redactor.add("account", resolvedAccount);
+      resolvedAccount = await recoverAccountMismatch(candidate, resolvedAccount);
+      const detailed = await withSpinner(
+        ui,
+        "Verifying deploy token permissions...",
+        () => checkDeployTokenDetailed(candidate, resolvedAccount, fetchImpl, retry),
+        {
+          onSuccess: (d) => {
+            const nonAccountFails = d.checks.filter(
+              (x) => !x.ok && x.blocker !== "r2_not_enabled" && x.blocker !== "email_unverified",
+            );
+            return d.status === "active" && nonAccountFails.length === 0
+              ? "Deploy token verified"
+              : "Deploy token is missing required permissions";
+          },
+          onError: () => "Deploy token verification failed",
+        },
+      );
+      // Account-state blockers (R2 not yet enabled 10042, unverified email 10034) are cleared in
+      // Phase 1B right after this step — do not reject a valid deploy token because R2 is off.
+      const tokenPermFailures = detailed.checks.filter(
+        (c) => !c.ok && c.blocker !== "r2_not_enabled" && c.blocker !== "email_unverified",
+      );
+      if (detailed.status === "active" && tokenPermFailures.length === 0) {
+        return {
+          ok: true,
+          value: {
+            accountId: resolvedAccount,
+            checks: detailed.checks,
+            scope: detailed.scope ?? "account",
+          },
+        };
+      }
+      return { ok: false, checks: detailed.checks };
+    },
+  });
+
+  deployScope = verifiedDeploy.value.scope;
+  const deployChecks = verifiedDeploy.value.checks;
+  return {
+    deploy: verifiedDeploy.token,
+    accountId: verifiedDeploy.value.accountId,
+    ...(accountName ? { accountName } : {}),
+    accountPicked,
+    deployScope,
+    deployChecks,
+    pastedDeploy: true,
+    deployTokenFromEnv: false,
+    ...(replacedEnvDeploy ? { replacedEnvDeployToken: true } : {}),
+  };
+}
+
+export interface DataAndSqlTokensOptions {
+  readonly env: Io["env"];
+  readonly singleToken: boolean;
+  readonly deploy: string;
+  readonly accountId: string;
+  readonly accountName?: string;
+  readonly io: Io;
+  readonly ui: WizardUi;
+  readonly redactor: Redactor;
+  readonly openBrowser: (url: string) => Promise<boolean>;
+  readonly fetch: typeof fetch;
+  readonly retry: RetryDeps;
+  readonly dryRun?: boolean;
+}
+
+export interface DataAndSqlTokensResult {
+  readonly tokens: Tokens;
+  readonly pastedTokens: readonly string[];
+  readonly replacedEnvTokens: readonly string[];
+  readonly dataChecks?: readonly Check[];
+  readonly sqlChecks?: readonly Check[];
+}
+
+/**
+ * Phase 1C: Resolves `HAPSU_DATA_TOKEN` and optional `HAPSU_SQL_TOKEN` AFTER Phase 1B has
+ * confirmed R2 is enabled on the account.
+ */
+export async function resolveDataAndSqlTokens(
+  opts: DataAndSqlTokensOptions,
+): Promise<DataAndSqlTokensResult> {
+  const { env, ui, redactor, openBrowser, fetch: fetchImpl, retry, io, deploy, accountId } = opts;
+  const isSsh = Boolean(env.SSH_CONNECTION || env.SSH_TTY);
+  const pastedTokens: string[] = [];
+  const replacedEnvTokens: string[] = [];
+  let dataChecks: Check[] | undefined;
+  let sqlChecks: Check[] | undefined;
+
+  // --- Data token (HAPSU_DATA_TOKEN) ---
   let data = envValue(env, [DATA_TOKEN_ENV]);
   let single = opts.singleToken;
 
   if (data) {
     redactor.add("data", data);
-    single = false;
+    single = data === deploy;
   } else if (single) {
     data = deploy;
   } else {
@@ -395,14 +573,20 @@ export async function resolveGuidedTokens(opts: GuidedTokensOptions): Promise<Gu
       single = true;
       data = deploy;
     } else {
+      const r2Links = r2ApiTokensLinks(accountId);
       await offerBrowserOpen(
         ui,
         openBrowser,
-        dataTokenDashboardUrl(),
+        r2Links.displayUrl,
         `Create R2 data token (${DATA_TOKEN_ENV})`,
         "1. Click 'Create Account API Token' (or 'Create API token' under Account API Tokens).\n" +
           "2. Select 'Admin Read & Write' permissions (includes Basin Catalog write + S3 credentials).\n" +
           "3. Copy the 'Token value' (not Access Key ID) and paste it below.",
+        {
+          browserUrl: r2Links.browserUrl,
+          ...(opts.accountName ? { accountName: opts.accountName } : {}),
+          isSsh,
+        },
       );
 
       const verifiedData = await pasteAndVerify<Check[]>({
@@ -444,12 +628,134 @@ export async function resolveGuidedTokens(opts: GuidedTokensOptions): Promise<Gu
     }
   }
 
-  // --- 3. Optional SQL token (HAPSU_SQL_TOKEN) ---
-  // Only offer interactive creation when the user already created HAPSU_DATA_TOKEN interactively;
-  // when tokens come from env or --single-token, keep the zero-extra-prompt default.
+  // If HAPSU_DATA_TOKEN came from env (not pasted/single) and not dry-run, verify & allow inline fix.
+  if (!single && !dataChecks && data) {
+    const envDataChecks = await checkDataToken(data, accountId, fetchImpl, retry);
+    if (envDataChecks.every((c) => c.ok)) {
+      dataChecks = envDataChecks;
+    } else if (!opts.dryRun) {
+      ui.note(formatFailedChecks(io, envDataChecks), `${DATA_TOKEN_ENV} check failed`);
+      const act = await ui.select<"paste" | "single" | "stop">({
+        message: `${DATA_TOKEN_ENV} from your environment failed verification`,
+        initialValue: "paste",
+        options: [
+          {
+            value: "paste",
+            label: `Paste a replacement ${DATA_TOKEN_ENV}`,
+            hint: "opens R2 API Tokens link if needed",
+          },
+          {
+            value: "single",
+            label: "Reuse the deploy token (--single-token, evaluation only)",
+            hint: "stores deploy token (including Billing Read & Access Edit) in Workers",
+          },
+          { value: "stop", label: "Stop setup here" },
+        ],
+      });
+      if (act === "stop") throw new CancelledError();
+      if (act === "single") {
+        single = true;
+        data = deploy;
+        dataChecks = undefined;
+        replacedEnvTokens.push(DATA_TOKEN_ENV);
+      } else {
+        const r2Links = r2ApiTokensLinks(accountId);
+        await offerBrowserOpen(
+          ui,
+          openBrowser,
+          r2Links.displayUrl,
+          `Create R2 data token (${DATA_TOKEN_ENV})`,
+          "Create an R2 Admin Read & Write token and copy its 'Token value' (not Access Key ID).",
+          {
+            browserUrl: r2Links.browserUrl,
+            ...(opts.accountName ? { accountName: opts.accountName } : {}),
+            isSsh,
+          },
+        );
+        const verifiedData = await pasteAndVerify<Check[]>({
+          ui,
+          io,
+          redactor,
+          secretLabel: "data",
+          tokenKind: "data",
+          promptMessage: `Paste your replacement ${DATA_TOKEN_ENV} (hidden)`,
+          retryMessage: `Try pasting a different ${DATA_TOKEN_ENV}?`,
+          failTitle: `${DATA_TOKEN_ENV} check failed`,
+          verify: async (candidate) => {
+            if (candidate === deploy) {
+              return {
+                ok: false,
+                error: "This is the same value as your deploy token. Paste a dedicated R2 token.",
+              };
+            }
+            const checks = await checkDataToken(candidate, accountId, fetchImpl, retry);
+            return checks.every((c) => c.ok) ? { ok: true, value: checks } : { ok: false, checks };
+          },
+        });
+        data = verifiedData.token;
+        dataChecks = verifiedData.value;
+        pastedTokens.push(DATA_TOKEN_ENV);
+        replacedEnvTokens.push(DATA_TOKEN_ENV);
+      }
+    } else {
+      dataChecks = envDataChecks;
+    }
+  }
+
+  // --- Optional SQL token (HAPSU_SQL_TOKEN) ---
   let sql = envValue(env, [SQL_TOKEN_ENV]);
   if (sql) {
     redactor.add("sql", sql);
+    if (sql !== data) {
+      const envSqlChecks = await checkSqlToken(sql, accountId, fetchImpl, retry);
+      if (envSqlChecks.every((c) => c.ok) || opts.dryRun) {
+        sqlChecks = envSqlChecks;
+      } else {
+        ui.note(formatFailedChecks(io, envSqlChecks), `${SQL_TOKEN_ENV} check failed`);
+        const act = await ui.select<"paste" | "reuse" | "stop">({
+          message: `${SQL_TOKEN_ENV} from your environment failed verification`,
+          initialValue: "paste",
+          options: [
+            { value: "paste", label: `Paste a replacement ${SQL_TOKEN_ENV}` },
+            { value: "reuse", label: `Reuse ${DATA_TOKEN_ENV} instead` },
+            { value: "stop", label: "Stop setup here" },
+          ],
+        });
+        if (act === "stop") throw new CancelledError();
+        if (act === "reuse") {
+          sql = undefined;
+          replacedEnvTokens.push(SQL_TOKEN_ENV);
+        } else {
+          const verifiedSql = await pasteAndVerify<Check[]>({
+            ui,
+            io,
+            redactor,
+            secretLabel: "sql",
+            tokenKind: "sql",
+            promptMessage: `Paste your replacement ${SQL_TOKEN_ENV} (hidden)`,
+            retryMessage: `Try pasting a different ${SQL_TOKEN_ENV}?`,
+            failTitle: `${SQL_TOKEN_ENV} check failed`,
+            verify: async (candidate) => {
+              if (candidate === deploy) {
+                return {
+                  ok: false,
+                  error:
+                    "This is the same value as your deploy token. Paste a dedicated read-only SQL token.",
+                };
+              }
+              const checks = await checkSqlToken(candidate, accountId, fetchImpl, retry);
+              return checks.every((c) => c.ok)
+                ? { ok: true, value: checks }
+                : { ok: false, checks };
+            },
+          });
+          sql = verifiedSql.token;
+          sqlChecks = verifiedSql.value;
+          pastedTokens.push(SQL_TOKEN_ENV);
+          replacedEnvTokens.push(SQL_TOKEN_ENV);
+        }
+      }
+    }
   } else if (!single && pastedTokens.includes(DATA_TOKEN_ENV)) {
     const sqlChoice = await ui.select<"reuse" | "create">({
       message: `${SQL_TOKEN_ENV} (optional read-only token for MCP SQL queries)`,
@@ -475,6 +781,7 @@ export async function resolveGuidedTokens(opts: GuidedTokensOptions): Promise<Gu
         `Create read-only SQL token (${SQL_TOKEN_ENV})`,
         "Open the link below to create a read-only Account API Token with pre-selected permissions:\n" +
           "  • Workers R2 SQL Read, Workers R2 Data Catalog Read, Workers R2 Storage Read",
+        { isSsh },
       );
       const verifiedSql = await pasteAndVerify<Check[]>({
         ui,
@@ -525,13 +832,44 @@ export async function resolveGuidedTokens(opts: GuidedTokensOptions): Promise<Gu
       analytics,
       single,
     },
-    accountId,
-    accountPicked,
     pastedTokens,
+    replacedEnvTokens,
+    ...(dataChecks ? { dataChecks } : {}),
+    ...(sqlChecks ? { sqlChecks } : {}),
+  };
+}
+
+/**
+ * Convenience wrapper combining Phase 1A (deploy token + account) and Phase 1C (data + SQL tokens).
+ * `init-wizard.ts` calls the two phases separately with Phase 1B account-state preflight in between.
+ */
+export async function resolveGuidedTokens(opts: GuidedTokensOptions): Promise<GuidedTokensResult> {
+  const phase1a = await resolveDeployTokenAndAccount(opts);
+  const phase1c = await resolveDataAndSqlTokens({
+    env: opts.env,
+    singleToken: opts.singleToken,
+    deploy: phase1a.deploy,
+    accountId: phase1a.accountId,
+    ...(phase1a.accountName ? { accountName: phase1a.accountName } : {}),
+    io: opts.io,
+    ui: opts.ui,
+    redactor: opts.redactor,
+    openBrowser: opts.openBrowser,
+    fetch: opts.fetch,
+    retry: opts.retry,
+  });
+  return {
+    tokens: phase1c.tokens,
+    accountId: phase1a.accountId,
+    accountPicked: phase1a.accountPicked,
+    pastedTokens: [
+      ...(phase1a.pastedDeploy ? ["CLOUDFLARE_API_TOKEN"] : []),
+      ...phase1c.pastedTokens,
+    ],
     preverified: {
-      ...(deployChecks ? { deploy: deployChecks } : {}),
-      ...(dataChecks ? { data: dataChecks } : {}),
-      ...(sqlChecks ? { sql: sqlChecks } : {}),
+      ...(phase1a.deployChecks ? { deploy: phase1a.deployChecks } : {}),
+      ...(phase1c.dataChecks ? { data: phase1c.dataChecks } : {}),
+      ...(phase1c.sqlChecks ? { sql: phase1c.sqlChecks } : {}),
     },
   };
 }

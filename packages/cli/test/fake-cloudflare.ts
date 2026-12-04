@@ -206,6 +206,7 @@ export class FakeCloudflare {
     if (failure !== undefined) return { code: 1, output: failure };
     const ok = (output = "ok"): WranglerResult => ({ code: 0, output });
     const [a, b, c, d, e] = args;
+    if (a === "--version") return ok("wrangler 4.124.0");
     if (a === "r2" && b === "bucket" && c === "create" && d) {
       this.buckets.set(d, new Set());
       return ok();
@@ -344,6 +345,9 @@ export class FakeCloudflare {
     if (path.endsWith("/tokens/verify")) {
       if (!this.tokens.has(token)) return this.json(null, 401);
       const isUserEndpoint = path === "/user/tokens/verify";
+      if (!isUserEndpoint && !path.startsWith(`/accounts/${CF_ACCOUNT}/`)) {
+        return this.json(null, 401);
+      }
       if (this.userOwnedTokens.has(token) && !isUserEndpoint) return this.json(null, 401);
       if (!this.userOwnedTokens.has(token) && isUserEndpoint) return this.json(null, 401);
       return this.json({ id: `id-${token.slice(0, 6)}`, status: "active" });
