@@ -146,10 +146,12 @@ describe("packaged Workers", () => {
         expect(config.workflows).toMatchObject([
           { name: names.ttlWorkflow },
           { name: names.gdprWorkflow },
+          { name: names.importWorkflow },
         ]);
         expect(config.exports).toHaveProperty("JobsContainer");
+        expect(config.exports).toHaveProperty("ImportContainer");
         expect(config.containers).toMatchObject(
-          ["JobsContainer", "GdprContainer"].map((class_name) => ({
+          ["JobsContainer", "GdprContainer", "ImportContainer"].map((class_name) => ({
             class_name,
             image: `docker.io/hapsu/hapsu-jobs:${pkg.version}`,
           })),
@@ -172,10 +174,11 @@ describe("packaged Workers", () => {
     30000,
   );
 
-  it("uses an operator-selected registry image for both cleanup classes", () => {
-    const image = "registry.cloudflare.com/acme/cleanup:tag";
+  it("uses an operator-selected registry image for all jobs container classes", () => {
+    const image = "registry.cloudflare.com/acme/jobs:tag";
     const source = resolveSource(undefined, { HAPSU_JOBS_IMAGE: image }, temp, "package", dist);
     expect(workerConfig("jobs", source, names, { streamIds }).containers).toMatchObject([
+      { image },
       { image },
       { image },
     ]);

@@ -395,11 +395,55 @@ re-reading the queue; requests cancelled before that publication never enter res
 | `HAPSU_COMMIT_MAX_ATTEMPTS` | `5` | |
 | `HAPSU_COMMIT_RETRY_BACKOFF_SECONDS` | `2.0` | doubles after each conflict |
 | `HAPSU_GDPR_STORE` | `r2://<catalog bucket>/hapsu-jobs/gdpr/` | or `file:///dir`; required for `sql` |
+| `HAPSU_IMPORT_STORE` | `r2://<catalog bucket>/import/` | or `file:///dir`; required for `sql` (`import` job) |
 | `HAPSU_R2_ACCESS_KEY_ID`, `HAPSU_R2_SECRET_ACCESS_KEY` | derived from the token | both or neither |
 | `HAPSU_MAINTENANCE_TOKEN` | `HAPSU_CATALOG_TOKEN` | needs Workers R2 Data Catalog Write |
 | `HAPSU_COMPACTION_WAIT_SECONDS` | `900` | wait for a running compaction after disabling |
 | `HAPSU_COMPACTION_POLL_SECONDS` | `15` | |
 | `HAPSU_GDPR_LEASE_SECONDS` | `900` | lease duration, at least 180; renewed every third of it |
+
+## History import (`hapsu-jobs import`)
+
+`hapsu-jobs import <plan|load|finalize|release>` reads normalized NDJSON chunks (plain `.jsonl`
+or gzipped `.jsonl.gz`, max 256 MiB per object) staged under `HAPSU_IMPORT_STORE`
+(`r2://<bucket>/import/` by default), writes ZSTD Parquet with the tables' Iceberg field IDs and
+column statistics, and fast-appends to closed day partitions of `events` and `identity_edges`
+(brief 6.9).
+
+### Manifest contract (`<run_id>/manifest.json`)
+
+```json
+{
+  "format": "hapsu-import-manifest",
+  "version": 1,
+  "run_id": "20261204T120000Z-a1b2c3",
+  "source": "posthog",
+  "project_id": "my-app",
+  "days": {
+    "2026-06-10": {
+      "events": [{ "chunk_id": "20260610-0", "key": "20261204T120000Z-a1b2c3/chunks/20260610-0.jsonl.gz", "rows": 1200 }],
+      "identity_edges": [{ "chunk_id": "20260610-0", "key": "20261204T120000Z-a1b2c3/chunks/20260610-0.jsonl.gz", "rows": 15 }]
+    }
+  }
+}
+```
+
+- `source` and `project_id` must match `^[A-Za-z0-9_.-]{1,64}$`; every row's `project_id` must
+  equal the manifest's `project_id`.
+- Every chunk `key` must start with `<run_id>/`.
+- `rows: 0` means unspecified (skip expected-count check); `rows > 0` verifies exact row count. A
+  day with 0 total rows fails the load.
+- Every row must carry `__ingest_ts == received_at` inside the target UTC day; unknown columns and
+  non-string values in non-JSON string columns are rejected.
+- Closed retention window: `[today(UTC) - retention_days, eligible_through(now)]`, where
+  `eligible_through(now) = (now - 48h).date() - 1 day`. `now` cannot be in the future.
+- **Idempotency & lease**: chunks are scoped as `<source>:<project_id>:<chunk_id>` and recorded in
+  both the Iceberg snapshot summary (`hapsu.jobs.import-chunks`) and the durable ledger under
+  `HAPSU_GDPR_STORE` (`import-ledger/<table>/<YYYY-MM-DD>.json`), so repeat runs add 0 rows even
+  after 1-day snapshot expiration. `plan` backfills any snapshot-only chunk IDs into the ledger.
+  `finalize` deletes every staged chunk listed in the manifest before deleting the manifest itself,
+  failing transiently if a chunk delete fails so the Workflow can retry cleanly. Mutating actions
+  hold the shared lease (`lease.json`, `kind="import"`) and fence every catalog commit RPC.
 
 ## Image
 

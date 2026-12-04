@@ -121,6 +121,7 @@ def ttl_retention_days_from_env(env: Mapping[str, str]) -> int:
 
 
 DEFAULT_GDPR_PREFIX = "hapsu-jobs/gdpr/"
+DEFAULT_IMPORT_PREFIX = "import/"
 DEFAULT_CF_API = "https://api.cloudflare.com/client/v4"
 DEFAULT_MAINTENANCE_PATH_PREFIX = "basin-catalog"
 DEFAULT_COMPACTION_WAIT_SECONDS = 900.0
@@ -202,3 +203,29 @@ def gdpr_config_from_env(env: Mapping[str, str], catalog: CatalogConfig) -> Gdpr
         compaction_poll_seconds=_float(env, "HAPSU_COMPACTION_POLL_SECONDS", DEFAULT_COMPACTION_POLL_SECONDS),
         lease_seconds=lease_seconds,
     )
+
+
+@dataclass(frozen=True)
+class ImportConfig:
+    """Where staged import chunks live (`import/` in the catalog bucket by default) plus the
+    shared lease store (same as GDPR so import and deletion never overlap)."""
+
+    import_store: str
+    gdpr: GdprConfig
+
+    def redactions(self) -> dict[str, str]:
+        return self.gdpr.redactions()
+
+
+def import_config_from_env(env: Mapping[str, str], catalog: CatalogConfig) -> ImportConfig:
+    gdpr = gdpr_config_from_env(env, catalog)
+    import_store = (env.get("HAPSU_IMPORT_STORE") or "").strip()
+    if not import_store:
+        if catalog.kind != "rest":
+            raise ConfigError("HAPSU_IMPORT_STORE is not set (file:///dir or r2://bucket/prefix)")
+        import_store = f"r2://{gdpr.bucket}/{DEFAULT_IMPORT_PREFIX}"
+    if not (import_store.startswith("file:///") or import_store.startswith("r2://")):
+        raise ConfigError(f"HAPSU_IMPORT_STORE must start with file:/// or r2://, got {import_store!r}")
+    if import_store.startswith("r2://") and not gdpr.account_id:
+        raise ConfigError("an r2:// import store needs the Basin catalog (HAPSU_CATALOG_TYPE=rest)")
+    return ImportConfig(import_store=import_store, gdpr=gdpr)

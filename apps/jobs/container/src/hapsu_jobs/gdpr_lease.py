@@ -54,6 +54,8 @@ from hapsu_jobs.store import ObjectStore, PreconditionFailed, StoreError
 LEASE_KEY = "lease.json"
 LEASE_FORMAT = "hapsu-gdpr-lease"
 LEASE_VERSION = 1
+LEASE_KINDS = ("gdpr", "import")
+DEFAULT_LEASE_KIND = "gdpr"
 DEFAULT_LEASE_SECONDS = 900.0
 # Slack on the store's clock before a taker treats a lease as expired. Covers the
 # second resolution of Date / Last-Modified and clock differences inside the store.
@@ -109,6 +111,10 @@ class LeaseInfo:
         return str(self.doc.get("owner", ""))
 
     @property
+    def kind(self) -> str:
+        return str(self.doc.get("kind") or DEFAULT_LEASE_KIND)
+
+    @property
     def released(self) -> bool:
         return self.doc.get("state") == "released"
 
@@ -132,6 +138,7 @@ class LeaseInfo:
         state = "released" if self.released else ("expired" if self.expired() else "held")
         out: dict[str, Any] = {
             "state": state,
+            "kind": self.kind,
             "owner": self.owner,
             "generation": self.doc.get("generation"),
             "batch_id": self.doc.get("batch_id"),
@@ -171,13 +178,17 @@ class Lease:
         store: ObjectStore,
         owner: str,
         *,
+        kind: str = DEFAULT_LEASE_KIND,
         ttl_seconds: float = DEFAULT_LEASE_SECONDS,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
+        if kind not in LEASE_KINDS:
+            raise ValueError(f"lease kind must be one of {LEASE_KINDS}, got {kind!r}")
         if ttl_seconds < MIN_LEASE_SECONDS:
             raise ValueError(f"lease must last at least {MIN_LEASE_SECONDS:.0f} s")
         self.store = store
         self.owner = validate_owner(owner)
+        self.kind = kind
         self.ttl = float(ttl_seconds)
         self.monotonic = monotonic
         self.session = secrets.token_hex(8)
@@ -201,21 +212,49 @@ class Lease:
     def batch_id(self) -> str | None:
         return (self.doc or {}).get("batch_id")
 
+    def _label(self) -> str:
+        return "GDPR" if self.kind == "gdpr" else self.kind
+
     def acquire(self, mode: str, batch_id: str | None = None) -> None:
         """Take (`start`) or continue (`continue`) the lease, or raise LeaseHeld / LeaseLost."""
         if mode not in ("start", "continue"):
             raise ValueError(f"lease mode must be start or continue, got {mode!r}")
+        label = self._label()
         for _ in range(WRITE_ATTEMPTS):
             info = read_lease(self.store)
             now = utc_now_iso()
             if info is None:
                 if mode == "continue":
-                    raise LeaseLost(f"run {self.owner} does not hold the GDPR lease (there is none); run plan first")
+                    raise LeaseLost(f"run {self.owner} does not hold the {label} lease (there is none); run plan first")
                 doc = self._new_doc(generation=1, acquired_at=now, batch_id=batch_id)
                 if self._write(doc, create=True):
                     return
                 continue
             if info.owner == self.owner:
+                if info.kind != self.kind:
+                    if mode == "continue":
+                        raise LeaseLost(
+                            f"run {self.owner} holds the lease for {info.kind}, not {self.kind}",
+                            info.summary(),
+                        )
+                    if info.live():
+                        raise LeaseHeld(
+                            f"another {info.kind} run ({info.owner}) holds the lease; refusing to run beside it",
+                            info.summary(),
+                        )
+                    # Released or expired lease from a different kind: take it over fresh.
+                    doc = self._new_doc(generation=int(info.doc.get("generation", 0)) + 1, acquired_at=now, batch_id=batch_id)
+                    doc["previous"] = {
+                        "owner": info.owner,
+                        "kind": info.kind,
+                        "generation": info.doc.get("generation"),
+                        "state": "released" if info.released else "expired",
+                        "age_s": None if info.age_s is None else round(info.age_s, 1),
+                    }
+                    if self._write(doc, if_match=info.etag):
+                        self.took_over = doc["previous"]
+                        return
+                    continue
                 bound = info.doc.get("batch_id")
                 if mode == "continue" and batch_id and bound and bound != batch_id:
                     raise LeaseLost(f"run {self.owner} holds the lease for batch {bound}, not {batch_id}", info.summary())
@@ -229,14 +268,18 @@ class Lease:
                 continue
             if mode == "continue":
                 raise LeaseLost(
-                    f"run {self.owner} no longer holds the GDPR lease: {info.owner} took it; this run must stop",
+                    f"run {self.owner} no longer holds the {label} lease: {info.owner} took it; this run must stop",
                     info.summary(),
                 )
             if info.live():
-                raise LeaseHeld(f"another GDPR run ({info.owner}) holds the lease; refusing to run beside it", info.summary())
+                raise LeaseHeld(
+                    f"another {info.kind} run ({info.owner}) holds the lease; refusing to run beside it",
+                    info.summary(),
+                )
             doc = self._new_doc(generation=int(info.doc.get("generation", 0)) + 1, acquired_at=now, batch_id=None)
             doc["previous"] = {
                 "owner": info.owner,
+                "kind": info.kind,
                 "generation": info.doc.get("generation"),
                 "state": "released" if info.released else "expired",
                 "age_s": None if info.age_s is None else round(info.age_s, 1),
@@ -244,12 +287,13 @@ class Lease:
             if self._write(doc, if_match=info.etag):
                 self.took_over = doc["previous"]
                 return
-        raise LeaseHeld("the GDPR lease kept changing while this run tried to take it")
+        raise LeaseHeld(f"the {label} lease kept changing while this run tried to take it")
 
     def _new_doc(self, *, generation: int, acquired_at: str, batch_id: str | None) -> dict[str, Any]:
         return {
             "format": LEASE_FORMAT,
             "version": LEASE_VERSION,
+            "kind": self.kind,
             "owner": self.owner,
             "session": self.session,
             "generation": generation,
@@ -296,7 +340,7 @@ class Lease:
                     self.valid_until = started + self.ttl - HOLDER_MARGIN_SECONDS
                     return
                 self.lost = (
-                    f"run {self.owner} lost the GDPR lease to "
+                    f"run {self.owner} lost the {self._label()} lease to "
                     f"{info.owner + ' ' if info else ''}another process; this run must stop"
                 )
                 raise LeaseLost(self.lost, info.summary() if info else None) from None
@@ -322,13 +366,14 @@ class Lease:
 
     def fence(self) -> None:
         """Prove this process holds the lease now, right before a destructive moment."""
+        label = self._label()
         try:
             self.renew()
         except StoreError as exc:
-            raise LeaseError(f"could not confirm the GDPR lease before a destructive step: {exc}") from None
+            raise LeaseError(f"could not confirm the {label} lease before a destructive step: {exc}") from None
         with self._lock:
             if self.monotonic() >= self.valid_until:
-                raise LeaseError("the GDPR lease could not be renewed in time; refusing the destructive step")
+                raise LeaseError(f"the {label} lease could not be renewed in time; refusing the destructive step")
 
     def release(self) -> bool:
         """Mark the lease released, so the next run may take it at once. False if lost."""

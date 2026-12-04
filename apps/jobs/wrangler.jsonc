@@ -33,18 +33,26 @@
       "name": "hapsu-jobs-gdpr",
       "class_name": "GdprWorkflow",
       "concurrency": { "limit": 1 }
+    },
+    {
+      "binding": "IMPORT_WORKFLOW",
+      "name": "hapsu-jobs-import",
+      "class_name": "ImportWorkflow",
+      "concurrency": { "limit": 1 }
     }
   ],
   // One Durable Object per Workflow instance owns that run's container (src/container.ts).
   "durable_objects": {
     "bindings": [
       { "name": "JOBS_CONTAINER", "class_name": "JobsContainer" },
-      { "name": "GDPR_CONTAINER", "class_name": "GdprContainer" }
+      { "name": "GDPR_CONTAINER", "class_name": "GdprContainer" },
+      { "name": "IMPORT_CONTAINER", "class_name": "ImportContainer" }
     ]
   },
   "exports": {
     "JobsContainer": { "type": "durable-object", "storage": "sqlite" },
-    "GdprContainer": { "type": "durable-object", "storage": "sqlite" }
+    "GdprContainer": { "type": "durable-object", "storage": "sqlite" },
+    "ImportContainer": { "type": "durable-object", "storage": "sqlite" }
   },
   // basic = 1/4 vCPU, 1 GiB, 4 GB disk: the smallest type that fits TTL. lite (256 MiB) is
   // below what PyIceberg + PyArrow need once loaded; the ~527 MB image needs well under the
@@ -66,6 +74,12 @@
     },
     {
       "class_name": "GdprContainer",
+      "image": "./container/Dockerfile",
+      "instance_type": "standard-1",
+      "max_instances": 2
+    },
+    {
+      "class_name": "ImportContainer",
       "image": "./container/Dockerfile",
       "instance_type": "standard-1",
       "max_instances": 2
@@ -100,17 +114,25 @@
           "name": "hapsu-jobs-gdpr-staging",
           "class_name": "GdprWorkflow",
           "concurrency": { "limit": 1 }
+        },
+        {
+          "binding": "IMPORT_WORKFLOW",
+          "name": "hapsu-jobs-import-staging",
+          "class_name": "ImportWorkflow",
+          "concurrency": { "limit": 1 }
         }
       ],
       "durable_objects": {
         "bindings": [
           { "name": "JOBS_CONTAINER", "class_name": "JobsContainer" },
-          { "name": "GDPR_CONTAINER", "class_name": "GdprContainer" }
+          { "name": "GDPR_CONTAINER", "class_name": "GdprContainer" },
+          { "name": "IMPORT_CONTAINER", "class_name": "ImportContainer" }
         ]
       },
       "exports": {
         "JobsContainer": { "type": "durable-object", "storage": "sqlite" },
-        "GdprContainer": { "type": "durable-object", "storage": "sqlite" }
+        "GdprContainer": { "type": "durable-object", "storage": "sqlite" },
+        "ImportContainer": { "type": "durable-object", "storage": "sqlite" }
       },
       "containers": [
         {
@@ -121,6 +143,12 @@
         },
         {
           "class_name": "GdprContainer",
+          "image": "./container/Dockerfile",
+          "instance_type": "standard-1",
+          "max_instances": 2
+        },
+        {
+          "class_name": "ImportContainer",
           "image": "./container/Dockerfile",
           "instance_type": "standard-1",
           "max_instances": 2

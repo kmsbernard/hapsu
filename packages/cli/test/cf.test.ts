@@ -128,7 +128,8 @@ describe("instance naming", () => {
       worker: { ingest: `${NAME}-ingest`, mcp: `${NAME}-mcp`, jobs: `${NAME}-jobs` },
       ttlWorkflow: `${NAME}-jobs-ttl`,
       gdprWorkflow: `${NAME}-jobs-gdpr`,
-      workflows: [`${NAME}-jobs-ttl`, `${NAME}-jobs-gdpr`],
+      importWorkflow: `${NAME}-jobs-import`,
+      workflows: [`${NAME}-jobs-ttl`, `${NAME}-jobs-gdpr`, `${NAME}-jobs-import`],
     });
     const ids = Object.values(N.rateLimitNamespaces).map(Number);
     expect(ids[1]).toBe((ids[0] as number) + 1);
@@ -250,6 +251,7 @@ describe("deploy-time Wrangler config", () => {
     expect((c.workflows as { name: string }[]).map((w) => w.name)).toEqual([
       N.ttlWorkflow,
       N.gdprWorkflow,
+      N.importWorkflow,
     ]);
     const image = (c.containers as { image: string }[])[0]?.image as string;
     expect(image).toBe(`${REPO}apps/jobs/container/Dockerfile`.replace("//", "/"));

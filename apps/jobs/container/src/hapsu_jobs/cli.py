@@ -28,8 +28,10 @@ from hapsu_jobs.catalog import connect
 from hapsu_jobs.config import (
     ConfigError,
     GdprConfig,
+    ImportConfig,
     Settings,
     gdpr_config_from_env,
+    import_config_from_env,
     settings_from_env,
     ttl_retention_days_from_env,
 )
@@ -39,7 +41,7 @@ from hapsu_jobs.report import EXIT_CONFIG, Redactor, emit, error_text, utc_now_i
 from hapsu_jobs.store import LocalStore, ObjectStore, R2Store, r2_credentials_from_token
 
 if TYPE_CHECKING:
-    from hapsu_jobs import gdpr
+    from hapsu_jobs import gdpr, import_load
 
 ENV_HELP = """\
 environment:
@@ -64,6 +66,13 @@ GDPR_ENV_HELP = (
   HAPSU_COMPACTION_WAIT_SECONDS       wait for a running compaction to finish, default: 900
   HAPSU_COMPACTION_POLL_SECONDS       default: 15
   HAPSU_GDPR_LEASE_SECONDS            lease duration, renewed every third of it, default: 900
+"""
+)
+
+IMPORT_ENV_HELP = (
+    GDPR_ENV_HELP
+    + """\
+  HAPSU_IMPORT_STORE                  file:///dir or r2://bucket/prefix (default: r2://<catalog bucket>/import/)
 """
 )
 
@@ -152,6 +161,45 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--unit", required=True, help="unit from plan, <table>/<YYYY-MM-DD>")
         if name == "commit":
             p.add_argument("--table", required=True, choices=GDPR_TABLE_ORDER)
+
+    p_imp = sub.add_parser(
+        "import",
+        help="load staged historical NDJSON chunks into closed Iceberg partitions",
+        description=(
+            "Read normalized chunks under import/<run_id>/, write Parquet with Iceberg field IDs "
+            "and column statistics, and fast-append to closed day partitions of events and "
+            "identity_edges under the shared GDPR/import lease."
+        ),
+        epilog=IMPORT_ENV_HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    imp_actions = p_imp.add_subparsers(dest="action", required=True, metavar="ACTION")
+    for name, text in (
+        ("plan", "take the shared lease, validate manifest days, and list days with uncommitted chunks"),
+        ("load", "load one closed day partition across events and identity_edges"),
+        ("finalize", "clean up the staging manifest and release the shared lease"),
+        ("release", "release this owner's import lease (rollback)"),
+    ):
+        p = imp_actions.add_parser(
+            name,
+            help=text,
+            description=text,
+            epilog=IMPORT_ENV_HELP,
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+        )
+        p.add_argument("--owner", type=_parse_owner, help="lease owner (Workflow instance ID)")
+        if name != "release":
+            p.add_argument("--run-id", required=True, help="import run ID under the import/ prefix")
+        if name in ("plan", "load"):
+            p.add_argument("--retention-days", type=int, help="override HAPSU_TTL_RETENTION_DAYS")
+            p.add_argument("--now", type=_parse_instant, help="reference time, ISO 8601 with offset (default: now)")
+        if name == "plan":
+            p.add_argument("--dry-run", action="store_true", help="validate and report without taking the lease")
+        if name == "load":
+            p.add_argument("--day", required=True, type=_parse_date, help="UTC day partition to load, YYYY-MM-DD")
+            p.add_argument("--keep-chunks", action="store_true", help="do not delete staging chunk objects after commit")
+        if name == "finalize":
+            p.add_argument("--keep-manifest", action="store_true", help="do not delete manifest.json after finalize")
     return parser
 
 
@@ -172,16 +220,25 @@ def _parse_instant(value: str) -> datetime:
     return parsed.astimezone(UTC)
 
 
-def build_store(cfg: GdprConfig, *, r2_creds: tuple[str, str] | None = None) -> ObjectStore:
-    if cfg.store.startswith("file://"):
-        return LocalStore(Path(cfg.store.removeprefix("file://")))
-    bucket, _, prefix = cfg.store.removeprefix("r2://").partition("/")
+def build_store_from_uri(
+    store_uri: str,
+    cfg: GdprConfig,
+    *,
+    r2_creds: tuple[str, str] | None = None,
+) -> ObjectStore:
+    if store_uri.startswith("file://"):
+        return LocalStore(Path(store_uri.removeprefix("file://")))
+    bucket, _, prefix = store_uri.removeprefix("r2://").partition("/")
     if prefix and not prefix.endswith("/"):
         prefix += "/"
     key_id, secret = r2_creds if r2_creds is not None else (cfg.r2_access_key_id, cfg.r2_secret_access_key)
     if not key_id:
         key_id, secret = r2_credentials_from_token(cfg.api_token, cfg.account_id)
     return R2Store(cfg.account_id, bucket, key_id, secret, prefix=prefix)
+
+
+def build_store(cfg: GdprConfig, *, r2_creds: tuple[str, str] | None = None) -> ObjectStore:
+    return build_store_from_uri(cfg.store, cfg, r2_creds=r2_creds)
 
 
 def build_maintenance(cfg: GdprConfig) -> MaintenanceClient | None:
@@ -307,6 +364,87 @@ def run_gdpr(
     return emit(payload, redactor, stdout)
 
 
+def run_import(
+    args: argparse.Namespace,
+    env: Mapping[str, str],
+    stdout: IO[str] | None,
+    *,
+    hooks: import_load.ImportHooks | None = None,
+) -> int:
+    from hapsu_jobs import import_load
+
+    redactor = Redactor()
+    started_at = utc_now_iso()
+    base = {"job": "import", "action": args.action}
+    try:
+        settings: Settings = settings_from_env(env)
+        cfg: ImportConfig = import_config_from_env(env, settings.catalog)
+        redactor = Redactor({**settings.catalog.redactions(), **cfg.redactions()})
+        retention_days = (
+            args.retention_days
+            if getattr(args, "retention_days", None) is not None
+            else ttl_retention_days_from_env(env)
+        )
+        ttl.cutoff_day(date.today(), retention_days)
+    except ConfigError as exc:
+        emit(
+            {**base, "ok": False, "started_at": started_at, "error": f"config: {exc}", "error_code": "terminal"},
+            redactor,
+            stdout,
+        )
+        return EXIT_CONFIG
+
+    try:
+        lease_store = build_store(cfg.gdpr)
+        r2_creds = (
+            (lease_store.access_key_id, lease_store.secret_access_key)
+            if isinstance(lease_store, R2Store)
+            else None
+        )
+        import_store = build_store_from_uri(cfg.import_store, cfg.gdpr, r2_creds=r2_creds)
+        heartbeat_store = build_store(cfg.gdpr, r2_creds=r2_creds)
+        ctx = import_load.ImportContext(
+            catalog=connect(settings.catalog),
+            settings=settings,
+            import_store=import_store,
+            lease_store=lease_store,
+            heartbeat_store=heartbeat_store,
+            lease_seconds=cfg.gdpr.lease_seconds,
+            hooks=hooks or import_load.ImportHooks(),
+        )
+        if getattr(args, "owner", None):
+            ctx.owner = args.owner
+        if args.action == "plan":
+            payload = import_load.plan(
+                ctx,
+                args.run_id,
+                now=args.now,
+                retention_days=retention_days,
+                dry_run=args.dry_run,
+            )
+        elif args.action == "load":
+            payload = import_load.load_day(
+                ctx,
+                args.run_id,
+                args.day,
+                now=args.now,
+                retention_days=retention_days,
+                delete_chunks=not args.keep_chunks,
+            )
+        elif args.action == "finalize":
+            payload = import_load.finalize(
+                ctx,
+                args.run_id,
+                delete_manifest=not args.keep_manifest,
+            )
+        else:
+            payload = import_load.release(ctx)
+    except Exception as exc:
+        payload = {**base, "ok": False, "error": error_text(exc), **import_load.error_fields(exc)}
+    payload = {**payload, "started_at": started_at, "finished_at": utc_now_iso()}
+    return emit(payload, redactor, stdout)
+
+
 def main(
     argv: Sequence[str] | None = None,
     env: Mapping[str, str] | None = None,
@@ -316,6 +454,8 @@ def main(
     env = os.environ if env is None else env
     if args.job == "gdpr":
         return run_gdpr(args, env, stdout)
+    if args.job == "import":
+        return run_import(args, env, stdout)
     redactor = Redactor()
     started_at = utc_now_iso()
     try:

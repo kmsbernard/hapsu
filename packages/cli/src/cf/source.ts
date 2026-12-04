@@ -266,13 +266,15 @@ export function workerConfig(
 
   if (app === "jobs") {
     const workflows = (config.workflows ?? []) as { name?: string }[];
-    // Named by what the committed config calls them (hapsu-jobs-ttl, hapsu-jobs-gdpr).
+    // Named by what the committed config calls them (hapsu-jobs-ttl, hapsu-jobs-gdpr, hapsu-jobs-import).
     config.workflows = workflows.map((w) => {
       const name = w.name?.endsWith("-ttl")
         ? names.ttlWorkflow
         : w.name?.endsWith("-gdpr")
           ? names.gdprWorkflow
-          : undefined;
+          : w.name?.endsWith("-import")
+            ? names.importWorkflow
+            : undefined;
       if (!name) {
         throw new UsageError(`apps/jobs/wrangler.jsonc: unknown Workflow ${w.name}`);
       }

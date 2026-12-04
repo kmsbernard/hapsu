@@ -182,3 +182,10 @@ export class JobsContainer extends DurableObject<Env> {
  * compaction token all derive from the catalog URI and token (container/README.md).
  */
 export class GdprContainer extends JobsContainer {}
+
+/**
+ * Dedicated container owner for the history import Workflow (work plan X2, decided 2026-12-04).
+ * Separate class so `instance_type` (`standard-1`), `max_instances`, and container metrics stay
+ * independent from TTL (`JobsContainer`, `basic`) and GDPR (`GdprContainer`, `standard-1`).
+ */
+export class ImportContainer extends JobsContainer {}

@@ -81,7 +81,7 @@ def test_start_continue_refuse_and_release(store):
     assert again.release() is True
     b = holder(store, B)
     b.acquire("start")  # released: taken at once, no expiry wait
-    assert b.took_over == {"owner": OWNER, "generation": 2, "state": "released", "age_s": 0.0}
+    assert b.took_over == {"owner": OWNER, "kind": "gdpr", "generation": 2, "state": "released", "age_s": 0.0}
 
 
 def test_continue_needs_an_existing_lease_of_the_same_batch(store):

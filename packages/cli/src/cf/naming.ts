@@ -39,6 +39,7 @@ export interface InstanceNames {
   /** Workflows of the jobs Worker (account-wide namespace, so they carry the instance). */
   readonly ttlWorkflow: string;
   readonly gdprWorkflow: string;
+  readonly importWorkflow: string;
   /** Every Workflow the jobs Worker declares. */
   readonly workflows: readonly string[];
   /** Workers Rate Limiting namespace IDs of the ingest Worker, unique per instance. */
@@ -114,7 +115,8 @@ export function instanceNames(name: string): InstanceNames {
     },
     ttlWorkflow: `${instance}-jobs-ttl`,
     gdprWorkflow: `${instance}-jobs-gdpr`,
-    workflows: [`${instance}-jobs-ttl`, `${instance}-jobs-gdpr`],
+    importWorkflow: `${instance}-jobs-import`,
+    workflows: [`${instance}-jobs-ttl`, `${instance}-jobs-gdpr`, `${instance}-jobs-import`],
     rateLimitNamespaces: { key: String(base), ip: String(base + 1), bytes: String(base + 2) },
   };
 }

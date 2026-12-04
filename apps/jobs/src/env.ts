@@ -1,5 +1,6 @@
-import type { GdprContainer, JobsContainer } from "./container.ts";
+import type { GdprContainer, ImportContainer, JobsContainer } from "./container.ts";
 import type { GdprParams } from "./gdpr-workflow.ts";
+import type { ImportParams } from "./import-workflow.ts";
 import type { TtlParams } from "./ttl-workflow.ts";
 
 /** Bindings, vars and secrets declared in wrangler.jsonc. */
@@ -8,10 +9,14 @@ export interface Env {
   TTL_WORKFLOW: Workflow<TtlParams>;
   /** Weekly GDPR batch delete (src/gdpr-workflow.ts); started by the scheduled TTL run. */
   GDPR_WORKFLOW: Workflow<GdprParams>;
+  /** On-demand history import Workflow (src/import-workflow.ts). */
+  IMPORT_WORKFLOW: Workflow<ImportParams>;
   /** One Durable Object per TTL Workflow instance; each owns that run's container. */
   JOBS_CONTAINER: DurableObjectNamespace<JobsContainer>;
   /** One Durable Object per GDPR Workflow instance, on the larger GDPR container. */
   GDPR_CONTAINER: DurableObjectNamespace<GdprContainer>;
+  /** One Durable Object per import Workflow instance, on its dedicated container class. */
+  IMPORT_CONTAINER: DurableObjectNamespace<ImportContainer>;
   /** Secret: R2 Admin Read & Write token. Passed only to the job process; never logged. */
   HAPSU_CATALOG_TOKEN?: string;
   /** Secret: `https://catalog.cloudflarestorage.com/<account>/<bucket>`. */
