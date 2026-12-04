@@ -250,7 +250,9 @@ export class PostHogClient {
         data_interval_start: window.intervalStart,
         data_interval_end: window.intervalEnd,
       },
-      { idempotent: false },
+      // Starting a disposable on-demand export is safe to retry and PostHog Cloud can take >30s
+      // under load before returning 202.
+      { idempotent: true, maxElapsedMs: this.queryTimeoutMs },
     );
     return parseExportRun(raw);
   }
@@ -261,7 +263,7 @@ export class PostHogClient {
       "GET",
       `/file_download_batch_exports/${encodeURIComponent(runId)}/`,
       undefined,
-      { idempotent: true },
+      { idempotent: true, maxElapsedMs: this.queryTimeoutMs },
     );
     return parseExportRun(raw, runId);
   }
