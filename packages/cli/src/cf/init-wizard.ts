@@ -1,32 +1,38 @@
 /**
- * Guided interactive setup for `hapsu cf init` (work plan D7).
+ * Guided interactive setup for `hapsu init` (work plan D7/D8/D9).
  *
  * When run in an interactive terminal (both stdin and stderr TTY) without `--json`, `--yes`,
  * or `CI` / `HAPSU_NON_INTERACTIVE`:
- *   1. Resolves tokens (future D8 plugs browser-guided token creation in here) and Cloudflare
- *      account (offering a picker when multiple accounts are visible).
+ *   1. Resolves tokens (from env or browser-guided hidden paste) and Cloudflare account
+ *      (offering a picker when multiple accounts are visible).
  *   2. Runs read-only preflight checks under `withSpinner` BEFORE asking setup questions.
  *   3. Prompts only for unspecified configuration (label, project, spend-bound quotas) with
  *      defaults, inline validation, and dollar-impact hints.
  *   4. Shows a concise deployment plan + equivalent non-interactive CLI command, asks to
- *      confirm, and delegates execution to `runInit` sharing the same `Redactor` and `WizardUi`.
+ *      confirm, and delegates execution (plus optional Custom Domain setup) to `runInit`
+ *      sharing the same `Redactor` and `WizardUi`.
  *
  * Non-interactive runs bypass this module completely so agents and CI scripts remain 100%
  * deterministic and flag-driven.
  */
 
-import { ACCOUNT_ENV } from "../config.ts";
 import { EXIT_FAILED, type Io, Redactor } from "../io.ts";
 import type { RetryDeps } from "../net.ts";
-import { CloudflareApi } from "./api.ts";
 import {
-  type CloudflareAccount,
-  deps,
-  preflight,
-  resolveAccount,
-  resolveTokens,
-  type Tokens,
-} from "./context.ts";
+  type AccessConfig,
+  accessCommandFlags,
+  type PlannedAccessConfig,
+  preflightAccess,
+} from "./access.ts";
+import { CloudflareApi } from "./api.ts";
+import type { TokenScope } from "./blockers.ts";
+import { type Check, deps, type Tokens } from "./context.ts";
+import {
+  type CustomDomainConfig,
+  type PlannedDomainTarget,
+  preflightCustomDomains,
+  targetsFromConfig,
+} from "./domains.ts";
 import { runInit, steps, workersComplete } from "./init.ts";
 import {
   buildInitCommand,
@@ -43,8 +49,10 @@ import {
 } from "./init-args.ts";
 import { discover, isComplete } from "./instance.ts";
 import { instanceNames } from "./naming.ts";
+import { runAccountPreflightWithRepair } from "./remediate.ts";
 import type { DeploySource, QuotaBudgets } from "./source.ts";
-import { CancelledError, paint, type SelectOption, type WizardUi, withSpinner } from "./ui.ts";
+import { resolveDataAndSqlTokens, resolveDeployTokenAndAccount } from "./tokens-guide.ts";
+import { CancelledError, type WizardUi, withSpinner } from "./ui.ts";
 
 type QuotaPresetId = "standard" | "light" | "high" | "custom";
 
@@ -63,35 +71,6 @@ const EXTRA_QUOTA_PRESETS: readonly QuotaPresetDef[] = [
 function formatCostHint(dailyBytes: number, prefix = ""): string {
   const usd = worstCaseUsdPerDay(dailyBytes).toFixed(2);
   return `${prefix}~$${usd}/day per key at most`;
-}
-
-function formatAccountOption(account: CloudflareAccount): SelectOption<string> {
-  if (account.name) {
-    const shortId =
-      account.id.length > 12 ? `${account.id.slice(0, 6)}...${account.id.slice(-4)}` : account.id;
-    return { value: account.id, label: account.name, hint: shortId };
-  }
-  return { value: account.id, label: account.id };
-}
-
-function formatCheckLine(
-  io: Io,
-  check: {
-    readonly ok: boolean;
-    readonly name: string;
-    readonly detail?: string;
-    readonly fix: string;
-  },
-): string {
-  const badge = check.ok ? paint(io, "green", "✓") : paint(io, "red", "✗");
-  const detail = check.detail ? paint(io, "dim", ` (${check.detail})`) : "";
-  const fix = check.ok ? "" : `\n    ${paint(io, "yellow", `fix: ${check.fix}`)}`;
-  return `${badge} ${check.name}${detail}${fix}`;
-}
-
-function hasExplicitAccount(flag: string | undefined, env: Io["env"]): boolean {
-  if (flag?.trim()) return true;
-  return ACCOUNT_ENV.some((name) => Boolean(env[name]?.trim()));
 }
 
 async function promptForQuotas(
@@ -183,6 +162,8 @@ export interface GuidedInitInput {
   readonly projectFlag?: string;
   readonly quotaDailyFlag?: number;
   readonly quotaHourlyFlag?: number;
+  readonly domains?: CustomDomainConfig;
+  readonly access?: AccessConfig;
   readonly singleToken: boolean;
   readonly dryRun: boolean;
   readonly teardownOnFailure: boolean;
@@ -190,29 +171,29 @@ export interface GuidedInitInput {
 }
 
 export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<number> {
-  // Future D8 will replace missing env tokens here with browser-guided creation + masked paste.
-  const tokens: Tokens = resolveTokens(rawIo.env, {
-    singleToken: input.singleToken,
-    needData: true,
-  });
-
   const d = deps(rawIo);
   const retry: RetryDeps = { sleep: rawIo.sleep, now: () => rawIo.now().getTime() };
-  const redactor = new Redactor({
-    deploy: tokens.deploy,
-    data: tokens.data,
-    sql: tokens.sql,
-  });
+  const redactor = new Redactor();
   const safeIo = redactor.wrap(rawIo);
   const ui = d.ui(safeIo, { scrub: (text) => redactor.scrub(text) });
 
-  // Pre-deploy wizard phase: CancelledError here means nothing was created.
+  // Pre-deploy wizard phase: track whether account-level state changed (Paid/R2/workers.dev)
+  // so cancellation copy never falsely claims "Nothing was created."
+  let mutatedAccount = false;
   let prepared: {
+    readonly tokens: Tokens;
     readonly accountId: string;
-    readonly pre: Awaited<ReturnType<typeof preflight>>;
+    readonly accountName?: string;
+    readonly deployScope: TokenScope;
+    readonly upgradedPaidInSession: boolean;
+    readonly verifyTimeoutSeconds: number;
+    readonly replacedEnvTokens: readonly string[];
+    readonly pre: { readonly ok: boolean; readonly checks: Check[] };
     readonly names: ReturnType<typeof instanceNames>;
     readonly project: string;
     readonly quota: QuotaBudgets;
+    readonly plannedDomains?: readonly PlannedDomainTarget[];
+    readonly plannedAccess?: PlannedAccessConfig;
     readonly reproduce?: {
       readonly label: string;
       readonly command: string;
@@ -221,73 +202,112 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
   };
 
   try {
-    ui.intro("hapsu cf init");
+    ui.intro("hapsu init");
     ui.info(`Deployment source: ${input.source.description}`);
 
-    // 1. Account resolution (only spin when calling the API; offer picker when multiple accounts exist)
-    let accountPicked = false;
-    const accountExplicit = hasExplicitAccount(input.accountIdFlag, rawIo.env);
-    const resolveWithPicker = (onPickStart?: () => void) =>
-      resolveAccount(input.accountIdFlag, rawIo.env, tokens.deploy, rawIo.fetch, {
-        ...retry,
-        pick: async (accounts) => {
-          onPickStart?.();
-          accountPicked = true;
-          return await ui.select({
-            message: "Select Cloudflare account",
-            options: accounts.map(formatAccountOption),
-          });
-        },
-      });
-
-    const accountId = accountExplicit
-      ? await resolveWithPicker()
-      : await withSpinner(
-          ui,
-          "Checking Cloudflare account...",
-          (spin) => resolveWithPicker(() => spin.stop("Multiple Cloudflare accounts found")),
-          {
-            onSuccess: () => "Cloudflare account ready",
-            onError: () => "Cloudflare account resolution failed",
-          },
-        );
-    redactor.add("account", accountId);
-
-    // 2. Read-only preflight BEFORE asking setup questions
-    const pre = await withSpinner(
+    // Phase 1A: Deploy token & Cloudflare account resolution
+    const phase1a = await resolveDeployTokenAndAccount({
+      env: rawIo.env,
+      ...(input.accountIdFlag !== undefined ? { accountIdFlag: input.accountIdFlag } : {}),
+      io: safeIo,
       ui,
-      "Running read-only preflight checks...",
-      async (spin) => {
-        const result = await preflight({
-          tokens,
-          accountId,
-          fetch: rawIo.fetch,
-          source: input.source,
-          dockerAvailable: d.dockerAvailable,
-          retry,
-        });
-        if (result.ok) {
-          spin.stop(`Preflight passed (${result.checks.length}/${result.checks.length} checks ok)`);
-        } else {
-          const failedCount = result.checks.filter((c) => !c.ok).length;
-          spin.error(`Preflight failed (${failedCount} of ${result.checks.length} checks failed)`);
-        }
-        return result;
-      },
-      { onError: () => "Preflight check failed" },
-    );
+      redactor,
+      openBrowser: d.openBrowser,
+      fetch: rawIo.fetch,
+      retry,
+    });
 
-    ui.note(pre.checks.map((c) => formatCheckLine(safeIo, c)).join("\n"), "Preflight checks");
-    if (tokens.single) {
-      ui.warn(
-        "--single-token: the deploy token will be stored in the sinks, the MCP Worker, and the jobs Worker.",
+    // Phase 1B: Account-state & local preflight (Paid / R2 / workers.dev / Docker / Wrangler)
+    // Runs BEFORE Phase 1C (HAPSU_DATA_TOKEN) so R2 is enabled before asking for an R2 token.
+    const phase1b = await runAccountPreflightWithRepair({
+      ui,
+      io: safeIo,
+      env: rawIo.env,
+      openBrowser: d.openBrowser,
+      fetch: rawIo.fetch,
+      retry,
+      redactor,
+      accountId: phase1a.accountId,
+      ...(phase1a.accountName ? { accountName: phase1a.accountName } : {}),
+      deployToken: phase1a.deploy,
+      deployScope: phase1a.deployScope,
+      deployTokenFromEnv: phase1a.deployTokenFromEnv,
+      ...(phase1a.deployChecks ? { initialDeployChecks: phase1a.deployChecks } : {}),
+      source: input.source,
+      dockerAvailable: d.dockerAvailable,
+      wranglerFactory: (creds) => d.wrangler(input.source.wranglerCommand, creds),
+      dryRun: input.dryRun,
+      onMutatedAccount: () => {
+        mutatedAccount = true;
+      },
+    });
+    mutatedAccount = mutatedAccount || phase1b.mutatedAccount;
+
+    if (!phase1b.ok) {
+      ui.error(
+        mutatedAccount
+          ? "No Hapsu instance resources were created (account-level changes completed above remain in place). Fix the remaining items and re-run `hapsu init`."
+          : "Nothing was created. Fix the items marked ✗ and re-run `hapsu init`.",
       );
-    }
-    if (!pre.ok) {
-      ui.error("Nothing was created. Fix the items marked ✗ and re-run `hapsu cf init`.");
       ui.cancel("Setup stopped.");
       return EXIT_FAILED;
     }
+
+    // Phase 1C: Data (HAPSU_DATA_TOKEN) & optional SQL token (now that R2 is enabled)
+    const phase1c = await resolveDataAndSqlTokens({
+      env: rawIo.env,
+      singleToken: input.singleToken,
+      deploy: phase1b.deployToken,
+      accountId: phase1a.accountId,
+      ...(phase1a.accountName ? { accountName: phase1a.accountName } : {}),
+      io: safeIo,
+      ui,
+      redactor,
+      openBrowser: d.openBrowser,
+      fetch: rawIo.fetch,
+      retry,
+      dryRun: input.dryRun,
+    });
+
+    const tokens = phase1c.tokens;
+    const accountId = phase1a.accountId;
+    const accountPicked = phase1a.accountPicked;
+    const pastedTokens = [
+      ...(phase1a.pastedDeploy || phase1b.pastedDeployToken ? ["CLOUDFLARE_API_TOKEN"] : []),
+      ...phase1c.pastedTokens,
+    ];
+    const replacedEnvTokens = [
+      ...(phase1a.replacedEnvDeployToken || phase1b.replacedEnvDeployToken
+        ? ["CLOUDFLARE_API_TOKEN"]
+        : []),
+      ...phase1c.replacedEnvTokens,
+    ];
+    const allChecks: Check[] = [
+      ...phase1b.checks,
+      ...(phase1c.dataChecks ?? []),
+      ...(phase1c.sqlChecks ?? []),
+    ];
+    const pre = { ok: allChecks.every((c) => c.ok), checks: allChecks };
+
+    if (tokens.single) {
+      ui.warn(
+        "--single-token (evaluation only): the deploy token — including Billing Read and account-wide Access Edit — will be stored in the sinks, the MCP Worker, and the cleanup Worker.",
+      );
+    }
+    if (!pre.ok) {
+      ui.error(
+        mutatedAccount
+          ? "No Hapsu instance resources were created. Fix the items marked ✗ and re-run `hapsu init`."
+          : "Nothing was created. Fix the items marked ✗ and re-run `hapsu init`.",
+      );
+      ui.cancel("Setup stopped.");
+      return EXIT_FAILED;
+    }
+
+    // Raise verify timeout automatically when workers.dev subdomain was freshly registered in this run.
+    const effectiveVerifyTimeout = phase1b.registeredSubdomainInSession
+      ? Math.max(input.verifyTimeoutSeconds, 300)
+      : input.verifyTimeoutSeconds;
 
     // 3. Instance name / label
     const api = new CloudflareApi(tokens.deploy, accountId, rawIo.fetch, retry);
@@ -326,15 +346,87 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
 
     const defaultQuota = defaultQuotaBudgets(input.source, names);
 
+    // Validate explicit domain flags BEFORE asking to deploy (or running dry-run).
+    let plannedDomains: readonly PlannedDomainTarget[] | undefined;
+    const explicitDomainTargets = targetsFromConfig(input.domains);
+    if (explicitDomainTargets.length > 0) {
+      try {
+        const domainCheck = await withSpinner(
+          ui,
+          "Validating Custom Domain flags...",
+          () => preflightCustomDomains({ api, names, targets: explicitDomainTargets }),
+          {
+            onSuccess: (r) =>
+              r.zonesUnavailable
+                ? "Custom Domain ownership checked (zone lookup skipped without Zone Read)"
+                : "Custom Domains verified against active zones",
+            onError: () => "Custom Domain preflight failed",
+          },
+        );
+        plannedDomains = domainCheck.targets;
+      } catch (err) {
+        ui.error(err instanceof Error ? err.message : String(err));
+        ui.cancel(
+          mutatedAccount
+            ? "Setup stopped (account-level changes completed above remain in place; no Hapsu instance resources were created)."
+            : "Setup stopped. Nothing was created.",
+        );
+        return EXIT_FAILED;
+      }
+    }
+
+    // Validate explicit Cloudflare Access flags BEFORE asking to deploy (or running dry-run).
+    let plannedAccess: PlannedAccessConfig | undefined;
+    if (input.access?.enabled) {
+      const accessCfg = input.access;
+      try {
+        plannedAccess = await withSpinner(
+          ui,
+          "Validating Cloudflare Access flags...",
+          () =>
+            preflightAccess({
+              api,
+              names,
+              snapshot,
+              ...(input.domains?.mcp ? { mcpDomainFlag: input.domains.mcp } : {}),
+              config: accessCfg,
+            }),
+          {
+            onSuccess: (p) =>
+              p.existingApp
+                ? `Cloudflare Access app verified (${p.domain})`
+                : `Cloudflare Access ready for ${p.domain}`,
+            onError: () => "Cloudflare Access preflight failed",
+          },
+        );
+      } catch (err) {
+        ui.error(err instanceof Error ? err.message : String(err));
+        ui.cancel(
+          mutatedAccount
+            ? "Setup stopped (account-level changes completed above remain in place; no Hapsu instance resources were created)."
+            : "Setup stopped. Nothing was created.",
+        );
+        return EXIT_FAILED;
+      }
+    }
+
     // If the instance is already complete (and not dry-run), skip prompts and delegate to runInit
-    // so "already complete" handling lives in one place (and future D9 hooks run after applyInit).
+    // so "already complete" handling and post-deploy steps (Custom Domains, Cloudflare Access) live in one place.
     if (isComplete(snapshot) && !input.dryRun) {
       prepared = {
+        tokens,
         accountId,
+        ...(phase1a.accountName ? { accountName: phase1a.accountName } : {}),
+        deployScope: phase1b.deployScope,
+        upgradedPaidInSession: phase1b.upgradedPaidInSession,
+        verifyTimeoutSeconds: effectiveVerifyTimeout,
+        replacedEnvTokens,
         pre,
         names,
         project: input.projectFlag ?? "default",
         quota: {},
+        ...(plannedDomains ? { plannedDomains } : {}),
+        ...(plannedAccess ? { plannedAccess } : {}),
       };
     } else {
       const preserveExistingWorkers = workersComplete(snapshot, names);
@@ -373,7 +465,11 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         project,
         quota,
         defaultQuota,
-        singleToken: input.singleToken,
+        singleToken: tokens.single,
+        ...(input.domains?.ingest ? { ingestDomain: input.domains.ingest } : {}),
+        ...(input.domains?.mcp ? { mcpDomain: input.domains.mcp } : {}),
+        ...(input.domains?.keepWorkersDev ? { keepWorkersDev: true } : {}),
+        ...accessCommandFlags(input.access),
         ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
         ...(input.repoFlag !== undefined ? { repo: input.repoFlag } : {}),
         verifyTimeoutSeconds: input.verifyTimeoutSeconds,
@@ -382,17 +478,25 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         yes: true,
       });
 
+      const notes: string[] = [];
+      if (pastedTokens.length > 0) {
+        notes.push(`Set ${pastedTokens.join(", ")} in your environment for non-interactive runs`);
+      }
+      if (replacedEnvTokens.length > 0) {
+        notes.push(
+          `Your shell environment still holds the old ${replacedEnvTokens.join(", ")} — update it before running status/upgrade/teardown`,
+        );
+      }
+      if (accountPicked) {
+        notes.push("Set CLOUDFLARE_ACCOUNT_ID first (multiple accounts are visible to your token)");
+      }
       const reproduce = {
         label:
           input.nameFlag !== undefined
             ? "Run non-interactively (CI / agents)"
             : "Create another instance non-interactively (CI / agents)",
         command: reproduceCommand,
-        ...(accountPicked
-          ? {
-              note: "Set CLOUDFLARE_ACCOUNT_ID first (multiple accounts are visible to your token)",
-            }
-          : {}),
+        ...(notes.length > 0 ? { note: notes.join("; ") } : {}),
       };
 
       // 6. Plan summary & confirmation
@@ -430,34 +534,63 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         }
       }
 
-      prepared = { accountId, pre, names, project, quota, reproduce };
+      prepared = {
+        tokens,
+        accountId,
+        ...(phase1a.accountName ? { accountName: phase1a.accountName } : {}),
+        deployScope: phase1b.deployScope,
+        upgradedPaidInSession: phase1b.upgradedPaidInSession,
+        verifyTimeoutSeconds: effectiveVerifyTimeout,
+        replacedEnvTokens,
+        pre,
+        names,
+        project,
+        quota,
+        ...(plannedDomains ? { plannedDomains } : {}),
+        ...(plannedAccess ? { plannedAccess } : {}),
+        reproduce,
+      };
     }
   } catch (err) {
     if (err instanceof CancelledError) {
-      ui.cancel("Setup cancelled. Nothing was created.");
+      ui.cancel(
+        mutatedAccount
+          ? "Setup cancelled (account-level changes completed above remain in place; no Hapsu instance resources were created)."
+          : "Setup cancelled. Nothing was created.",
+      );
       return EXIT_FAILED;
     }
     throw err;
   }
 
-  // Deployment phase (outside pre-deploy CancelledError handler so post-deploy cancellation
-  // in future D9/D10 steps never misreports "Nothing was created").
+  // Deployment and post-deploy phases (outside pre-deploy CancelledError handler so post-deploy
+  // cancellation in Custom Domains or Cloudflare Access steps never misreports "Nothing was created").
   return await runInit(
     {
       names: prepared.names,
-      tokens,
+      tokens: prepared.tokens,
       accountId: prepared.accountId,
+      ...(prepared.accountName ? { accountName: prepared.accountName } : {}),
+      deployTokenScope: prepared.deployScope,
+      upgradedPaidInSession: prepared.upgradedPaidInSession,
+      ...(prepared.replacedEnvTokens.length > 0
+        ? { replacedEnvTokens: prepared.replacedEnvTokens }
+        : {}),
       source: input.source,
       project: prepared.project,
       dryRun: input.dryRun,
       json: false,
       nonInteractive: false,
       teardownOnFailure: input.teardownOnFailure,
-      verifyTimeoutSeconds: input.verifyTimeoutSeconds,
+      verifyTimeoutSeconds: prepared.verifyTimeoutSeconds,
       quota: prepared.quota,
       preflightResult: prepared.pre,
       redactor,
       ui,
+      ...(input.domains ? { domains: input.domains } : {}),
+      ...(prepared.plannedDomains ? { plannedDomains: prepared.plannedDomains } : {}),
+      ...(input.access ? { access: input.access } : {}),
+      ...(prepared.plannedAccess ? { plannedAccess: prepared.plannedAccess } : {}),
       ...(prepared.reproduce ? { reproduce: prepared.reproduce } : {}),
       ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
       ...(input.repoFlag !== undefined ? { repoFlag: input.repoFlag } : {}),

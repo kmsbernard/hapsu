@@ -8,7 +8,6 @@ export async function stageInit(ctx: E2eContext): Promise<boolean> {
     let stderrBuf = "";
     const res = await deps.cli(
       [
-        "cf",
         "init",
         "--label",
         "e2e",

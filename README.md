@@ -14,7 +14,7 @@ Hapsu receives events from existing **Segment** and **PostHog** SDKs on Cloudfla
 [Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md) · [Migrating from PostHog](./docs/guides/migrating-from-posthog.md)
 
 > [!NOTE]
-> **Pre-release (v0 validation in progress).** The collector, remote MCP server, weekly TTL/GDPR cleanup job, and `hapsu` CLI are implemented and passing automated tests. Live-account validation gates (PoC 2–5, G1/G2) are underway ahead of the v0 npm and container-image release. See the [work plan](./docs/work-plan.md) for current gate status.
+> **Pre-release (G2 validation in progress).** The collector, remote MCP server, weekly TTL/GDPR cleanup job, guided `hapsu` CLI, and RevenueCat webhook source are implemented and passing automated tests. PoC 1–4 and architecture gate G1 are complete; PoC 5 (7-day billing reconciliation) and schema/policy gate G2 are underway ahead of the v0 npm and container-image release. See the [work plan](./docs/work-plan.md) for current gate status.
 
 ---
 
@@ -31,7 +31,7 @@ Hapsu receives events from existing **Segment** and **PostHog** SDKs on Cloudfla
 
 | Area | Scope |
 |---|---|
-| **Ingestion** | Protocol-compatible Segment & PostHog adapters for React Native (`@segment/analytics-react-native` 2.24.x, `posthog-react-native` 4.x), Web (`@segment/analytics-next`, `posthog-js`), and Python (`segment-analytics-python` 2.4.x, `posthog` 7.x). |
+| **Ingestion** | Protocol-compatible Segment & PostHog adapters for React Native (`@segment/analytics-react-native` 2.24.x, `posthog-react-native` 4.x), Web (`@segment/analytics-next`, `posthog-js`), and Python (`segment-analytics-python` 2.4.x, `posthog` 7.x), plus a RevenueCat webhook adapter (`POST /webhooks/revenuecat`). |
 | **Storage** | Two canonical Apache Iceberg tables on R2 + Basin Catalog: `events` (30 columns + `__ingest_ts`) and `identity_edges` (9 columns + `__ingest_ts`). |
 | **Identity merging** | Captures anonymous → account links at `identify` time in `identity_edges` for cross-login funnels, retention, and user timelines. |
 | **Agent querying** | Six read-only remote MCP (Streamable HTTP) tools: `get_schema`, `get_status`, `list_events`, `list_property_keys`, `resolve_identity`, `run_sql`. |
@@ -86,10 +86,10 @@ export CLOUDFLARE_API_TOKEN="<deploy-token>"
 export HAPSU_DATA_TOKEN="<r2-admin-token>"
 
 # Provision R2, Basin Catalog, Pipelines, and all 3 Workers (~5 min)
-node packages/cli/dist/hapsu.js cf init --label demo --project app-prod
+node packages/cli/dist/hapsu.js init --label demo --project app-prod
 ```
 
-`cf init` prints your **Ingest URL**, **MCP URL**, and one-time **Write key** + **MCP token**, and sends one verification event (`hapsu_cf_init_check`).
+`hapsu init` prints your **Ingest URL**, **MCP URL**, and one-time **Write key** + **MCP token**, and sends one verification event (`hapsu_init_check`).
 
 ### 2. Point your SDK at Hapsu
 
@@ -135,10 +135,10 @@ v0 accepts these constraints to stay lean and serverless:
 
 | Step | Guide | What it covers |
 |---|---|---|
-| **1** | [Getting started (Quickstart)](./docs/guides/getting-started.md) | Prerequisites, Cloudflare token setup, `cf init`, test events, and connecting Claude Code, Cursor, or `hapsu tool`. |
+| **1** | [Getting started (Quickstart)](./docs/guides/getting-started.md) | Prerequisites, Cloudflare token setup, `hapsu init`, test events, and connecting Claude Code, Cursor, or `hapsu tool`. |
 | **2** | [Connecting SDKs](./docs/guides/sdks.md) | Pinned setup for Segment & PostHog (RN, Web, Python), migration & instrumentation best practices, verification loop, normalization, limits, and retry matrix. |
 | **3** | [Agent & analyst SQL guide](./docs/guides/sql-guide.md) | AI agent workflow & `CLAUDE.md` template, MCP tool reference, schema, recipes (DAU/MAU, funnels, retention, web traffic, sessions, revenue, timelines), Basin SQL cost optimization, and DuckDB direct queries. |
-| **4** | [Production operations](./docs/guides/operations.md) | Production hardening (Custom Domains → Cloudflare Access + Service Token / MCP Portal → disabling `workers.dev`), `cf upgrade` & CI/CD, credential rotation runbook, `cf status` & cleanup monitoring, troubleshooting FAQ, and `cf teardown`. |
+| **4** | [Production operations](./docs/guides/operations.md) | Production hardening (Custom Domains → Cloudflare Access + Service Token / MCP Portal → disabling `workers.dev`), `hapsu upgrade` & CI/CD, credential rotation runbook, `hapsu status` & cleanup monitoring, troubleshooting FAQ, and `hapsu teardown`. |
 | **5** | [Costs, spend bounds & scaling](./docs/guides/costs-and-quotas.md) | Monthly cost model, `WriteKeyQuota` DO formulas & Data Studio SQL, `EXPLAIN` ceiling, and v1+ scale triggers. |
 | **6** | [Privacy, security, TTL & GDPR](./docs/guides/privacy-security-gdpr.md) | Privacy variables (`PRIVACY_*`), IP/Geo policy, PII hygiene, Worker isolation, 365-day TTL, and the `queue-delete-user` GDPR runbook. |
 

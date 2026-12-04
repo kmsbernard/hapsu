@@ -1,5 +1,5 @@
 /**
- * Shared flag parsing, validation, size formatting, and command builders for `hapsu cf init`.
+ * Shared flag parsing, validation, size formatting, and command builders for `hapsu init`.
  *
  * Kept separate from both `commands/cf.ts` and `cf/init-wizard.ts` so CLI parsing,
  * interactive validation, and non-interactive/resume command rendering share one source of truth.
@@ -115,7 +115,7 @@ export function isStderrTty(io: Io): boolean {
 }
 
 /**
- * Single source of truth for non-interactive execution on `cf init`.
+ * Single source of truth for non-interactive execution on `hapsu init`.
  * True when any of: no stdin TTY, no stderr TTY, `--json`, `--yes`, or `CI`/`HAPSU_NON_INTERACTIVE`.
  */
 export function isNonInteractiveInit(
@@ -181,6 +181,11 @@ export interface CliCommandOptions {
   readonly quota?: QuotaBudgets;
   readonly defaultQuota: { readonly dailyBytes: number; readonly hourlyBytes: number };
   readonly singleToken: boolean;
+  readonly ingestDomain?: string;
+  readonly mcpDomain?: string;
+  readonly keepWorkersDev?: boolean;
+  readonly access?: boolean;
+  readonly accessAllow?: string;
   readonly sourceKind?: "package" | "repo";
   readonly repo?: string;
   readonly verifyTimeoutSeconds: number;
@@ -190,12 +195,12 @@ export interface CliCommandOptions {
 }
 
 /**
- * Builds an equivalent `hapsu cf init` CLI invocation (never includes tokens or account IDs).
+ * Builds an equivalent `hapsu init` CLI invocation (never includes tokens or account IDs).
  * Used both for the reproducible non-interactive command (`--yes`) and for failure resume hints
  * (preserving `--project` and `--quota-*` choices from the failed session).
  */
 export function buildInitCommand(o: CliCommandOptions): string {
-  const parts = ["hapsu", "cf", "init"];
+  const parts = ["hapsu", "init"];
   if (o.instanceName) {
     parts.push("--name", o.instanceName);
   } else if (o.label && o.label !== "cf") {
@@ -209,6 +214,11 @@ export function buildInitCommand(o: CliCommandOptions): string {
     parts.push("--quota-hourly", formatFlagSize(o.quota.hourlyBytes));
   }
   if (o.singleToken) parts.push("--single-token");
+  if (o.ingestDomain) parts.push("--ingest-domain", o.ingestDomain);
+  if (o.mcpDomain) parts.push("--mcp-domain", o.mcpDomain);
+  if (o.keepWorkersDev && (o.ingestDomain || o.mcpDomain)) parts.push("--keep-workers-dev");
+  if (o.accessAllow) parts.push("--access-allow", o.accessAllow);
+  else if (o.access) parts.push("--access");
   if (o.sourceKind) parts.push("--source", o.sourceKind);
   if (o.repo) parts.push("--repo", shellQuote(o.repo));
   if (o.verifyTimeoutSeconds !== DEFAULT_VERIFY_TIMEOUT_SECONDS) {

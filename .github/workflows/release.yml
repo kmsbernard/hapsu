@@ -217,7 +217,7 @@ jobs:
 
           npm install --prefix "$INSTALL_DIR" --no-save "$TARBALL"
           test "$("$INSTALL_DIR/node_modules/.bin/hapsu" --version)" = "$EXPECTED_VERSION"
-          "$INSTALL_DIR/node_modules/.bin/hapsu" cf --help >/dev/null
+          "$INSTALL_DIR/node_modules/.bin/hapsu" init --help >/dev/null
 
           {
             echo "tarball_path=$TARBALL"
@@ -336,10 +336,10 @@ jobs:
 
           \`\`\`bash
           # New deployment
-          npx hapsu@${VERSION} cf init
+          npx hapsu@${VERSION} init
 
           # Upgrade existing Workers (preserves secrets, variables, and workers.dev settings)
-          npx hapsu@${VERSION} cf upgrade --name <instance> --source package
+          npx hapsu@${VERSION} upgrade --name <instance> --source package
           \`\`\`
 
           ## Artifacts

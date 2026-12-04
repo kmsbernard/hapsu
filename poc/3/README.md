@@ -22,7 +22,7 @@ nvm use                                       # Node 24 (.nvmrc; minimum 22.12; 
 pnpm install && pnpm --filter hapsu build
 
 # --- Day S (same-day main run -> G1 verdict) ---
-poc/3/poc3 setup --profile scaled             # day S: cf init, day-S cohort (T + Follow-up B user F), fault injection, ~15 GB history load, baseline
+poc/3/poc3 setup --profile scaled             # day S: hapsu init, day-S cohort (T + Follow-up B user F), fault injection, ~15 GB history load, baseline
 poc/3/poc3 run --early                        # day S (right after setup): TTL + GDPR Workflow for T; writes poc/3/report.{json,md}
                                               #   all 8 same-day criteria PASS -> PASS_PENDING_FOLLOWUP (ready for G1)
 poc/3/poc3 status                             # prints earliest UTC timestamps for Follow-up A and Follow-up B
@@ -36,7 +36,7 @@ poc/3/poc3 followup-b                         # queues dedicated day-S user F, r
 
 # --- Finish (after both Follow-up A and Follow-up B finish) ---
 poc/3/poc3 report                             # any time; refreshes poc/3/report.{json,md}
-poc/3/poc3 teardown                           # last: hapsu cf teardown, then lists anything left of the instance
+poc/3/poc3 teardown                           # last: hapsu teardown, then lists anything left of the instance
 ```
 
 Every phase writes `poc/3/report.json` and `poc/3/report.md` as it ends (`--profile scaled` with `run --early` is a **real run**, not a rehearsal; only `--profile rehearsal` writes to `poc/3/rehearsal/`). Deferred partitions (`S-2`, `S-1`, `S`) from `run --early` are listed explicitly in the report as Follow-up B targets. Each phase is resumable from `poc/.state/poc3/<instance>/state.json`: if a command dies (laptop asleep, network), run it again and it continues without double-triggering an already running Workflow instance.
@@ -103,14 +103,14 @@ The historical rehearsal numbers above cannot recover these missing measurements
 
 ## Design
 
-### 1. Data and stack: a fresh `hapsu cf init` instance with a history loaded for this PoC
+### 1. Data and stack: a fresh `hapsu init` instance with a history loaded for this PoC
 
 PoC 1's stack `hapsu-p2-wejnc9` is not reused. It has no pipelines left (no live commits, no
 compaction activity), its history covers six months, not a year, and `events_x6` references
 the same data files as `events`: after a GDPR commit on `events`, the 1-day snapshot expiration
 of `events` would delete files that `events_x6` still uses.
 
-Instead `setup` runs `hapsu cf init --label p4 --single-token --project poc3`, which creates
+Instead `setup` runs `hapsu init --label p4 --single-token --project poc3`, which creates
 exactly what an operator gets: bucket, catalog with compaction (128 MB) and snapshot
 expiration (1 day, retain 5), both streams, sinks and pipelines, and the ingest, MCP and
 cleanup Workers with Workflows and containers. Then:
@@ -217,7 +217,7 @@ that no snapshot references, compaction back on.
   written by the job (`data/hapsu-gdpr-*`) is unreferenced by every snapshot in the metadata.
   Other unreferenced objects are counted by origin (Pipelines in flight, compaction, loader)
   for information. `run` keeps traffic going after the commit until each table has 6 newer
-  snapshots, because expiration always keeps the last 5 (`cf init` sets `--retain-last 5`).
+  snapshots, because expiration always keeps the last 5 (`hapsu init` sets `--retain-last 5`).
 - **Rows**, through the product's own query path: `hapsu tool call run_sql`, the MCP
   ToolRegistry with its guard (`__ingest_ts` range required, read-only, LIMIT) and EXPLAIN
   ceiling, in 100-day windows so no query nears the 10 GiB default. Per day: `COUNT(*)`, and
@@ -243,7 +243,7 @@ that no snapshot references, compaction back on.
 
 Each phase is a separate command that reads and extends
 `poc/.state/poc3/<instance>/state.json`. No secrets are in it: the write key and MCP token
-that `cf init` prints once are in `secrets.json` (0600) next to it. Raw measurements are in
+that `hapsu init` prints once are in `secrets.json` (0600) next to it. Raw measurements are in
 `results/`. Every sub-step records its completion, so a re-run resumes. When a phase stops on
 an error it stops traffic and shuts the proxy down. Its compaction backstop checks remote
 Workflow status and defers while a run is active or its status is unknown. Recovery uses

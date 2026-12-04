@@ -1,4 +1,15 @@
-import { CF_HELP, cf } from "./commands/cf.ts";
+import {
+  INIT_HELP,
+  initCommand,
+  STATUS_HELP,
+  statusCommand,
+  TEARDOWN_HELP,
+  teardownCommand,
+  UPGRADE_HELP,
+  upgradeCommand,
+  WEBHOOK_HELP,
+  webhookCommand,
+} from "./commands/cf.ts";
 import { IMPORT_HELP, importCommand } from "./commands/import.ts";
 import { QUEUE_HELP, queueDeleteUser } from "./commands/queue-delete-user.ts";
 import { TOOL_HELP, tool } from "./commands/tool.ts";
@@ -16,14 +27,34 @@ interface Command {
 }
 
 /**
- * Top-level commands. Groups with their own subcommands (`tool`, later `cf init` /
- * `cf teardown`) take the rest of argv and dispatch themselves.
+ * Top-level commands. Commands with their own subcommands (`webhook`, `tool`) take the rest of
+ * argv and dispatch themselves.
  */
 const COMMANDS: Readonly<Record<string, Command>> = {
-  cf: {
-    summary: "Create, upgrade, inspect or remove a Hapsu deployment in your Cloudflare account",
-    help: CF_HELP,
-    run: cf,
+  init: {
+    summary: "Create or resume a Hapsu deployment in your Cloudflare account",
+    help: INIT_HELP,
+    run: initCommand,
+  },
+  upgrade: {
+    summary: "Redeploy Workers of an existing Hapsu deployment",
+    help: UPGRADE_HELP,
+    run: upgradeCommand,
+  },
+  status: {
+    summary: "Inspect health, domains, Access, webhooks, and drop metrics",
+    help: STATUS_HELP,
+    run: statusCommand,
+  },
+  webhook: {
+    summary: "Connect a third-party webhook source (e.g. webhook add revenuecat)",
+    help: WEBHOOK_HELP,
+    run: webhookCommand,
+  },
+  teardown: {
+    summary: "Permanently remove all Cloudflare resources for an instance",
+    help: TEARDOWN_HELP,
+    run: teardownCommand,
   },
   import: {
     summary: "Import historical events (e.g. from PostHog) into an existing Hapsu instance",
@@ -92,13 +123,27 @@ export async function main(argv: readonly string[], rawIo: Io): Promise<number> 
         io.stdout(mainHelp());
         return EXIT_OK;
       }
-      const cmd = COMMANDS[target];
-      if (!cmd) throw new UsageError(`unknown command "${target}"`);
+      const cmd = Object.hasOwn(COMMANDS, target) ? COMMANDS[target] : undefined;
+      if (!cmd) {
+        if (target === "cf") {
+          throw new UsageError(
+            'unknown command "cf" (removed; use hapsu init, upgrade, status, webhook, or teardown)',
+          );
+        }
+        throw new UsageError(`unknown command "${target}"`);
+      }
       io.stdout(cmd.help);
       return EXIT_OK;
     }
     const cmd = Object.hasOwn(COMMANDS, first) ? COMMANDS[first] : undefined;
-    if (!cmd) throw new UsageError(`unknown command "${first}". Run: hapsu --help`);
+    if (!cmd) {
+      if (first === "cf") {
+        throw new UsageError(
+          'unknown command "cf" (removed; use hapsu init, upgrade, status, webhook, or teardown)',
+        );
+      }
+      throw new UsageError(`unknown command "${first}". Run: hapsu --help`);
+    }
     return await cmd.run(rest, io);
   } catch (err) {
     if (err instanceof UsageError) {

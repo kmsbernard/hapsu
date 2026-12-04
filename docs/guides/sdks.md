@@ -1,6 +1,6 @@
 # Connecting SDKs (Segment & PostHog)
 
-> **Pre-v0 Draft.** This guide documents the current implementation ahead of the v0 release gates (G1/G2). Items marked **`TODO(G2)`** will be finalized after PoC 5 and the G2 policy freeze complete.
+> **Pre-v0 Draft.** This guide documents the current implementation ahead of gate G2 and v0 release. Items marked **`TODO(G2)`** will be finalized after PoC 5 and the G2 policy freeze complete.
 
 Hapsu exposes protocol-compatible adapters on `hapsu-ingest` so existing **Segment** and **PostHog** SDKs — across **React Native mobile apps, web browsers, and Python backend servers** — can send events into one canonical Apache Iceberg schema without rewriting application tracking calls.
 
@@ -179,7 +179,7 @@ After wiring an SDK into your app, verify the full path from device to Iceberg b
    Verify every expected property appears with a single clean type (not mixed `string` + `float`) and a high fill rate.
 4. **Confirm zero Pipelines drops:**
    ```bash
-   hapsu cf status --name <instance> --hours 1
+   hapsu status --name <instance> --hours 1
    ```
 
 ### Quick verification with `curl`
@@ -234,6 +234,7 @@ curl -i -H "content-type: application/json" \
 |---|---|---|
 | Segment | `POST /v1/b`, `POST /v1/batch`, `POST /v1/track`, `POST /v1/identify`, `POST /v1/screen`, `POST /v1/page`, `POST /v1/group`, `POST /v1/alias`, and the web SDK's one-letter forms `POST /v1/t`, `/v1/i`, `/v1/p`, `/v1/s`, `/v1/g`, `/v1/a` | `200 {"success": true}` |
 | PostHog | `POST /batch/`, `POST /batch`, `POST /i/v0/ai/batch/`, `POST /i/v0/ai/batch`, `POST /capture/`, `POST /capture`, and posthog-js's `POST /e/`, `POST /e` (gzip bodies are recognised from their first bytes when no `Content-Encoding` or `compression` names them) | `200 {"status": 1}` |
+| RevenueCat (webhook) | `POST /webhooks/revenuecat` (authenticated by `INGEST_WEBHOOK_REVENUECAT` + optional `X-RevenueCat-Webhook-Signature` HMAC; uncompressed JSON only) | `200 {"ok": true}` |
 
 ### Auxiliary routes (fixed responses, no body read, no quota consumed)
 
@@ -301,6 +302,48 @@ All error responses return a stable JSON code `{"error":"<code>"}` with no echoe
 <!-- TODO(G2): finalize the 401 and persistent 429 Retry-After policy at gate G2 (Android 13/13 and iOS required 12/12 I8 recordings complete; optional iOS long 401 not run) -->
 
 > **Draft note (`TODO(G2)`):** Android (13/13), iOS required scenarios (12/12), and both Python SDKs are contract-verified above. On connection loss (distinct from HTTP `429`/`503`), both RN SDKs retained recorded events across app restarts and delivered them once after recovery. The `401` and `429 quota_exceeded` (`Retry-After` ≤ 60 s) policies will be frozen at gate G2 alongside PoC 5.
+
+---
+
+## 9. Webhook Sources: RevenueCat
+
+In addition to SDK protocols, `hapsu-ingest` accepts third-party service webhooks. Each webhook source uses its own Worker secret (`INGEST_WEBHOOK_<SOURCE>`) rather than a public SDK write key, so public app keys can never forge `source_protocol = 'revenuecat'` rows.
+
+### Connecting RevenueCat
+
+1. Run the CLI helper against your deployed instance:
+
+   ```bash
+   npx hapsu webhook add revenuecat --name <instance> --project app-prod
+   ```
+
+   The command generates a fresh webhook token (`hwh_...`) and prints the endpoint URL (`https://<ingest-host>/webhooks/revenuecat`) and `Authorization: Bearer <token>` header.
+2. In your **RevenueCat project's webhook settings**:
+   - Paste the **Webhook URL** and **Authorization header value** printed by the CLI.
+   - Choose **Production events only** (recommended), or create a second webhook mapped to a separate staging `project_id` if you want sandbox purchases too.
+   - Enable HMAC webhook signing (recommended) and copy the signing secret shown once.
+3. Paste the signing secret into the CLI's hidden prompt (or press Enter to skip HMAC; in scripts/CI pass it via `HAPSU_WEBHOOK_SIGNING_SECRET`, never a flag). The CLI writes `INGEST_WEBHOOK_REVENUECAT` to `<instance>-ingest` in one step.
+4. Click **Send test event** in RevenueCat: Hapsu answers `200`, does not store the `TEST` event, and counts it as `discarded.revenuecat_test` in Workers Logs.
+5. Verify configured webhook sources at any time with `npx hapsu status --name <instance>` (shows source names only, never values). `npx hapsu upgrade` preserves optional webhook secrets.
+
+### Secret format, rotation & multiple projects
+
+Worker secrets cannot be read back, so re-running `hapsu webhook add revenuecat` replaces the entire `INGEST_WEBHOOK_REVENUECAT` secret. To keep multiple tokens (zero-downtime rotation, or separate production and sandbox projects), write the full JSON array directly with Wrangler:
+
+```bash
+wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest
+# Paste a JSON array of {project, token, signing_secret?} entries:
+# [
+#   {"project":"app-prod","token":"hwh_prod...","signing_secret":"<your-signing-secret>"},
+#   {"project":"app-sandbox","token":"hwh_sandbox..."}
+# ]
+```
+
+### Delivery & identity notes
+
+- **Retry window:** RevenueCat treats only HTTP `200` as delivered and retries failed deliveries up to 5 times over ~80 minutes. A quota refusal (`429`) or outage longer than that loses events unless you resend them manually from the RevenueCat dashboard (safe: RevenueCat preserves `event.id`, so standard `(project_id, event_id)` deduplication collapses resends).
+- **Analytics only:** Hapsu stores webhook deliveries as analytics events; it never calls RevenueCat's API back and must not be used as the system of record to grant or revoke entitlements.
+- **Actor matching:** Set RevenueCat's `$posthogUserId` subscriber attribute if your app uses PostHog IDs — Hapsu uses `$posthogUserId` as `distinct_id` when set and usable (else `app_user_id`), while still recording the RevenueCat ID in `user_id` or `anonymous_id`. See [SQL guide](./sql-guide.md) for trusted revenue query patterns.
 
 ---
 

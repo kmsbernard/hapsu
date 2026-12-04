@@ -1,10 +1,10 @@
 # Hapsu Nightly Staging E2E (`e2e/`)
 
-Per Project Brief §6.6 ("Local development & CI") and Work Plan D4, this suite provisions an ephemeral Cloudflare instance (`hapsu-e2e-<6-random-chars>`) and validates **Ingest (Segment + PostHog) → Pipelines delivery → Remote MCP / Basin SQL queries & guardrails → `hapsu-jobs` (TTL & GDPR workflows) → full teardown (`cf teardown`)** in a single command.
+Per Project Brief §6.6 ("Local development & CI") and Work Plan D4, this suite provisions an ephemeral Cloudflare instance (`hapsu-e2e-<6-random-chars>`) and validates **Ingest (Segment + PostHog) → Pipelines delivery → Remote MCP / Basin SQL queries & guardrails → `hapsu-jobs` (TTL & GDPR workflows) → full teardown (`hapsu teardown`)** in a single command.
 
 ## How to Run
 
-Prerequisites: Node 24 (`.nvmrc`), `pnpm` 10, and a running Docker daemon (`hapsu cf init` builds `apps/jobs/container/Dockerfile` from the checkout).
+Prerequisites: Node 24 (`.nvmrc`), `pnpm` 10, and a running Docker daemon (`hapsu init` builds `apps/jobs/container/Dockerfile` from the checkout).
 
 ```bash
 nvm use
@@ -33,7 +33,7 @@ pnpm --filter @hapsu/e2e test
 
 ## Required Token Permissions
 
-Because the runner invokes `hapsu cf init --label e2e --single-token` for the ephemeral staging instance, a single `CF_API_TOKEN` needs the following Account permissions (matching preflight checks in `packages/cli/src/cf/context.ts` and Workflows/R2 calls):
+Because the runner invokes `hapsu init --label e2e --single-token` for the ephemeral staging instance, a single `CF_API_TOKEN` needs the following Account permissions (matching preflight checks in `packages/cli/src/cf/context.ts` and Workflows/R2 calls):
 
 | Permission | Purpose |
 |---|---|
@@ -44,24 +44,24 @@ Because the runner invokes `hapsu cf init --label e2e --single-token` for the ep
 | **Pipelines: Edit** | Create and delete `events` / `identity_edges` streams, sinks, and pipelines |
 | **Containers: Edit** | Push `hapsu-jobs` container images; create, run, and delete container applications |
 
-> The account must have a `workers.dev` subdomain registered (checked during `cf init` preflight).
+> The account must have a `workers.dev` subdomain registered (checked during `hapsu init` preflight).
 
 ## Stage-by-Stage Checks and Pass Criteria
 
 | Stage | Action | Pass Criteria |
 |---|---|---|
-| `cf_init` | `hapsu cf init --label e2e --single-token --json` | Exit code 0, `ok: true`, instance name matching `hapsu-e2e-[a-z0-9]{6}`, URLs and credentials returned |
+| `cf_init` | `hapsu init --label e2e --single-token --json` | Exit code 0, `ok: true`, instance name matching `hapsu-e2e-[a-z0-9]{6}`, URLs and credentials returned |
 | `ingest` | Send Segment `/v1/batch` (2 tracks + 1 identify) and PostHog `/batch/` (2 tracks + 1 `$identify`) | Segment `200 {"success":true}`, PostHog `200 {"status":1}` |
 | `wait_visibility` | Poll via uncached MCP `run_sql` (default max 240 s) | All 6 `event_id`s and 2 `identity_edges` rows become visible in Basin SQL |
 | `mcp_checks` | Call deployed `hapsu-mcp` Worker over Bearer-authenticated Streamable HTTP | (1) `get_schema` succeeds (includes `__ingest_ts`, `partition_pruning`); (2) `get_status` returns valid row counts & freshness for both tables; (3) `run_sql` verifies all 6 mapped rows + `json_get_str`/`json_get_int` + `result.metrics.bytes_scanned`; (4) `resolve_identity` returns linked anonymous/account IDs for both Segment and PostHog; (5) an `events` query without `__ingest_ts` is blocked with `guard_rejected` / `missing_ingest_ts_range` (stage `guard`) |
 | `cleanup_ttl` | Trigger and poll `${instance}-jobs-ttl` via REST API | Status `complete`, `exitCode: 0`, `report.ok: true`, both `hapsu.events` and `hapsu.identity_edges` report `noop` |
 | `cleanup_gdpr` | Enqueue 1 Segment user via `queue-delete-user`, then trigger and poll `${instance}-jobs-gdpr` | Enqueue succeeds → workflow `complete` → `plan` claims 1 request (`requests: 1`) → 0 closed partitions (`units: 0`, `status: finalized`) → compaction restored on both tables (`restored: true`) → `queue-delete-user --list` shows 0 queued requests and no open batch |
-| `cf_teardown` | Always run `hapsu cf teardown --name <instance> --yes --json` in `finally` regardless of pass/fail | Exit code 0, `ok: true`, 0 `leftovers` |
+| `cf_teardown` | Always run `hapsu teardown --name <instance> --yes --json` in `finally` regardless of pass/fail | Exit code 0, `ok: true`, 0 `leftovers` |
 
 ## What Is (and Is Not) Covered
 
 - **Covered**:
-  - Full lifecycle from `cf init` → live deployment of 3 Workers, 2 Pipelines sets, Basin Catalog, Workflows, and Containers → `cf teardown` with guaranteed 0 leftovers
+  - Full lifecycle from `hapsu init` → live deployment of 3 Workers, 2 Pipelines sets, Basin Catalog, Workflows, and Containers → `hapsu teardown` with guaranteed 0 leftovers
   - Segment/PostHog ingest adapters, ~2-minute Pipelines visibility, Remote MCP Streamable HTTP (Bearer), Basin SQL queries, JSON getters, `result.metrics`, and static SQL guardrails (mandatory `__ingest_ts`)
   - Cold-start end-to-end execution of `hapsu-jobs` TTL/GDPR Workflows and PyIceberg containers on a live account, including GDPR `plan` reading and claiming a queue entry written by `queue-delete-user`, toggling/restoring compaction, and finalizing
 - **Not covered**:

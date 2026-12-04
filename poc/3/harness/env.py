@@ -1,7 +1,7 @@
 """Paths, credentials, the run state file and redaction.
 
 Credentials come from the environment only (CF_API_TOKEN, CF_ACCOUNT_ID). The instance's own
-credentials (ingest write key, MCP token), which `hapsu cf init` prints once, are kept in a
+credentials (ingest write key, MCP token), which `hapsu init` prints once, are kept in a
 0600 file under poc/.state/ (git-ignored), never in the state file, the report or a log.
 """
 

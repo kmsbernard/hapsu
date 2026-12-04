@@ -19,7 +19,14 @@ import { isolateQuotaGate, type QuotaDecision } from "../quota/gate.ts";
 import { readBody } from "./body.ts";
 import { ConfigError, privacySettings, shellLimits } from "./config.ts";
 import { geoFromCf } from "./geo.ts";
-import { keyResolverFromSecret } from "./keys.ts";
+import {
+  extractWebhookToken,
+  keyResolverFromSecret,
+  type ResolvedKey,
+  type ResolvedWebhookToken,
+  webhookResolverFromSecret,
+  webhookSecretFromEnv,
+} from "./keys.ts";
 import { emitQuarantineSamples, quarantineSampleRate } from "./quarantine.ts";
 import { bodyKilobytes, checkLimit, ipLimiterKey, type LimitOutcome } from "./rate-limit.ts";
 import {
@@ -140,20 +147,21 @@ function writeLog(record: RequestLogRecord): void {
 }
 
 /**
- * Runs one ingest request. Order, cheapest rejection first:
+ * Runs one ingest request in a single linear pipeline, cheapest rejection first:
  *
  * 1. method and path (the router; unknown paths never get here);
- * 2. headers only: `Content-Encoding` the shell can decode, declared `Content-Length`;
- * 3. per-IP rate limit, before any body byte is read;
- * 4. body read with streaming gzip and both size limits;
- * 5. adapter `parse` (JSON, write key extraction);
- * 6. write key → project (one SHA-256), then the per-key request and byte limits;
- * 7. per-batch event cap;
- * 8. normalize and validate once, enforcing the total output cap;
- * 9. admit valid output bytes against quota, then send the prepared rows.
- *
- * The per-key limit needs the key, which PostHog and Segment RN carry only in the body, so it
- * cannot come before the body read; the per-IP limit covers that gap.
+ * 2. pre-body webhook auth (for `credential === "webhook"`): check `Authorization` token in
+ *    constant time before reading any body byte; charge per-IP limit ONLY on failed token auth;
+ * 3. headers only: `Content-Encoding` the shell can decode, declared `Content-Length`;
+ * 4. pre-body rate limit: per-IP limit for SDK write-key routes (keys live in the body), or
+ *    per-token request limit for pre-authenticated webhook routes;
+ * 5. body read with streaming gzip and wire/body size caps;
+ * 6. optional webhook signature verification over exact raw body bytes before JSON parsing;
+ * 7. adapter `parse` (JSON envelope, plus write key extraction on SDK routes);
+ * 8. post-body write-key auth + per-key request limit (for SDK routes);
+ * 9. per-key/per-token byte rate limit, then per-batch event cap;
+ * 10. normalize and validate once, enforcing the total output cap;
+ * 11. admit valid output bytes against quota, then send the prepared rows.
  */
 export async function handleIngest(
   request: Request,
@@ -240,8 +248,50 @@ export async function handleIngest(
     const privacy = privacySettings(env);
     const info = requestInfo(request);
 
-    // 2. Headers. The adapter contract cannot say "this encoding is not supported", so the
-    // shell rejects anything other than identity or gzip before reading a byte.
+    const isWebhook = route.credential === "webhook";
+
+    const enforceIpLimit = async (): Promise<Response | null> => {
+      const ip = await timed("limit", () =>
+        checkLimit(env.IP_RATE_LIMITER, ipLimiterKey(request.headers)),
+      );
+      failedOpen("ip", ip);
+      return ip.allowed
+        ? null
+        : fail("rate_limited", "ip", { "retry-after": String(RATE_LIMIT_RETRY_AFTER_SECONDS) });
+    };
+
+    const enforceKeyRequestLimit = async (limiterKey: string): Promise<Response | null> => {
+      const key = await timed("limit", () => checkLimit(env.KEY_RATE_LIMITER, `key:${limiterKey}`));
+      failedOpen("key", key);
+      return key.allowed
+        ? null
+        : fail("rate_limited", "key", { "retry-after": String(RATE_LIMIT_RETRY_AFTER_SECONDS) });
+    };
+
+    // 2. Pre-body webhook auth: resolve token from Authorization header before reading any byte;
+    //    charge per-IP limit only when token auth fails.
+    let preAuth: ResolvedWebhookToken | null = null;
+    if (isWebhook) {
+      const token = extractWebhookToken(request.headers);
+      if (token === null) {
+        const blocked = await enforceIpLimit();
+        return blocked ?? fail("missing_webhook_token");
+      }
+      const rawWebhookSecret = webhookSecretFromEnv(env, protocol);
+      const matched = await timed("key", async () => {
+        const resolver = await webhookResolverFromSecret(protocol, rawWebhookSecret);
+        return resolver.resolve(token);
+      });
+      if (matched === null) {
+        const blocked = await enforceIpLimit();
+        return blocked ?? fail("unknown_webhook_token");
+      }
+      preAuth = matched;
+      log.project_id = preAuth.projectId;
+      log.key_id = preAuth.limiterKey;
+    }
+
+    // 3. Headers (reads no body bytes).
     const contentEncoding = (request.headers.get("content-encoding") ?? "").trim().toLowerCase();
     if (!SUPPORTED_CONTENT_ENCODINGS.has(contentEncoding)) {
       return fail("unsupported_encoding", "content-encoding not supported");
@@ -256,44 +306,58 @@ export async function handleIngest(
       return fail("wire_too_large", "declared content-length over the limit");
     }
 
-    // 3. Per-IP limit.
-    const ip = await timed("limit", () =>
-      checkLimit(env.IP_RATE_LIMITER, ipLimiterKey(request.headers)),
-    );
-    failedOpen("ip", ip);
-    if (!ip.allowed) {
-      return fail("rate_limited", "ip", { "retry-after": String(RATE_LIMIT_RETRY_AFTER_SECONDS) });
-    }
+    // 4. Pre-body rate limit: per-token for pre-authenticated webhooks, per-IP for SDK routes.
+    const preBodyLimit = preAuth
+      ? await enforceKeyRequestLimit(preAuth.limiterKey)
+      : await enforceIpLimit();
+    if (preBodyLimit !== null) return preBodyLimit;
 
-    // 4. Body.
+    // 5. Body read (streaming gzip + wire/body caps).
     const read = await timed("body", () => readBody(request.body, encoding, limits));
     log.wire_bytes = read.wireBytes;
-    // What the body was read as: `detect` is resolved by now.
     log.encoding = read.encoding;
     if (!read.ok) return fail(read.reason);
     log.body_bytes = read.body.byteLength;
 
-    // 5. Parse.
+    // 6. Optional webhook signature check over exact raw body bytes before JSON parsing.
+    if (preAuth?.signingSecret !== undefined) {
+      if (!route.verifySignature) {
+        throw new ConfigError(`webhook route ${route.path} does not support signing_secret`);
+      }
+      const sigSecret = preAuth.signingSecret;
+      const verify = route.verifySignature;
+      const sig = await timed("key", () => verify(info, read.body, sigSecret, receivedAt));
+      if (!sig.ok) return fail("invalid_webhook_signature", sig.detail);
+    }
+
+    // 7. Parse.
     const parsed = await timed("parse", () => route.parse(info, read.body));
     if (!parsed.ok) return fail(PARSE_ERROR_CODES[parsed.error.kind], parsed.error.detail);
-    log.events_in = route.eventCount(parsed.payload);
+    const payload = parsed.payload;
+    log.events_in = route.eventCount(payload);
 
-    // 6. Key → project, then the per-key request and byte limits.
-    const resolved = await timed("key", async () => {
-      const resolver = await keyResolverFromSecret(env.INGEST_WRITE_KEYS);
-      return resolver.resolve(parsed.writeKey);
-    });
-    if (resolved === null) return fail("unknown_write_key");
-    log.project_id = resolved.projectId;
-    log.key_id = resolved.limiterKey;
-    const limiterKey = `key:${resolved.limiterKey}`;
-    const key = await timed("limit", () => checkLimit(env.KEY_RATE_LIMITER, limiterKey));
-    failedOpen("key", key);
-    if (!key.allowed) {
-      return fail("rate_limited", "key", { "retry-after": String(RATE_LIMIT_RETRY_AFTER_SECONDS) });
+    // 8. Post-body write-key auth + per-key request limit (SDK routes).
+    let resolved: ResolvedKey;
+    if (preAuth !== null) {
+      resolved = preAuth;
+    } else {
+      if (parsed.writeKey === undefined) return fail("missing_write_key");
+      const writeKey = parsed.writeKey;
+      const keyResolved = await timed("key", async () => {
+        const resolver = await keyResolverFromSecret(env.INGEST_WRITE_KEYS);
+        return resolver.resolve(writeKey);
+      });
+      if (keyResolved === null) return fail("unknown_write_key");
+      resolved = keyResolved;
+      log.project_id = resolved.projectId;
+      log.key_id = resolved.limiterKey;
+      const blocked = await enforceKeyRequestLimit(resolved.limiterKey);
+      if (blocked !== null) return blocked;
     }
+
+    // 9. Per-key / per-token byte rate limit.
     const bytes = await timed("limit", () =>
-      checkLimit(env.KEY_BYTES_LIMITER, limiterKey, bodyKilobytes(read.body)),
+      checkLimit(env.KEY_BYTES_LIMITER, `key:${resolved.limiterKey}`, bodyKilobytes(read.body)),
     );
     failedOpen("bytes", bytes);
     if (!bytes.allowed) {
@@ -302,7 +366,7 @@ export async function handleIngest(
       });
     }
 
-    // 7. Batch cap.
+    // 10. Batch cap.
     if (log.events_in > limits.maxBatchEvents) {
       return fail("too_many_events", `more than ${limits.maxBatchEvents} events`);
     }
@@ -312,12 +376,17 @@ export async function handleIngest(
       logContext: { project_id: resolved.projectId, route: route.path },
     });
     const result: NormalizeResult = await timed("normalize", () =>
-      route.normalize(parsed.payload, {
+      route.normalize(payload, {
         projectId: resolved.projectId,
         receivedAt,
-        geo: geoFromCf(request.cf as IncomingRequestCfProperties | undefined),
+        // Webhooks are server senders: never enrich with request.cf Geo or request IP.
+        geo: isWebhook ? null : geoFromCf(request.cf as IncomingRequestCfProperties | undefined),
         // Read only when the deployment collects IP addresses; never logged.
-        clientIp: privacy.collectIp ? request.headers.get("cf-connecting-ip") : null,
+        clientIp: isWebhook
+          ? null
+          : privacy.collectIp
+            ? request.headers.get("cf-connecting-ip")
+            : null,
         privacy,
         onRow: (row, edge, eventIndex, edgeIndex) => {
           const start = performance.now();

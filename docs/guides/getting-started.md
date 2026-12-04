@@ -5,7 +5,7 @@
 Go from zero to querying live events with an AI agent over remote MCP in about **10 minutes**:
 
 1. Create your Cloudflare API tokens
-2. Provision the stack with `hapsu cf init`
+2. Provision the stack with `hapsu init`
 3. Verify event ingestion (takes ~2 minutes to become queryable)
 4. Connect Claude Code, Cursor, or another MCP client and run your first query
 
@@ -19,9 +19,11 @@ For production hardening (Custom Domains, Cloudflare Access, disabling `workers.
 
 - A **Cloudflare Workers Paid** account ($5/month).
 - **R2** enabled on the account (requires a payment method on file).
-- A **`workers.dev` subdomain** registered on your account. If you have never deployed a Worker on this account, open **Workers & Pages** in the Cloudflare Dashboard once so Cloudflare registers your `<subdomain>.workers.dev` (`cf init` preflight checks this).
+- A **`workers.dev` subdomain** registered on your account.
 - **Node.js >= 22.12** (Node 24 recommended; see `.nvmrc`).
 - If deploying from a repository checkout before npm publishing: **pnpm 10** and **Docker** running locally (needed to build the `hapsu-jobs` container image).
+
+> **Interactive guided setup:** If your account is not yet on Workers Paid, does not have R2 enabled, or does not have a `workers.dev` subdomain, interactive `hapsu init` detects each prerequisite during preflight, opens the exact Cloudflare Dashboard page (or registers `workers.dev` directly via API), waits for activation, and continues automatically without restarting.
 
 > **Pre-release CLI setup:** Until `hapsu` is published to npm in M3, build the CLI from a repository checkout and alias it for the commands below:
 >
@@ -37,25 +39,28 @@ For production hardening (Custom Domains, Cloudflare Access, disabling `workers.
 
 ## 2. Create Cloudflare API Tokens
 
-Hapsu separates credentials by blast radius. Tokens are read **only from environment variables**, never CLI flags, and are never written to repository files or logs.
+Hapsu separates credentials by blast radius. Tokens are never passed as CLI flags and are never written to repository files or logs.
+
+- **Interactive quickstart (`hapsu init` in a terminal):** If `CLOUDFLARE_API_TOKEN` or `HAPSU_DATA_TOKEN` is unset, `hapsu init` prints (and optionally opens) pre-filled Cloudflare dashboard links, reads each pasted token without echo, and verifies permissions read-only before creating anything. Save the created tokens in a password manager — `hapsu status`, `hapsu upgrade`, and `hapsu teardown` read them from environment variables.
+- **CI, scripts, and AI agents (non-interactive):** Provide tokens via the environment variables below, and pass `-y` or `--json` (or run without a TTY / with `CI=true`).
 
 | Environment variable | Required for | Stored in Workers? | Where to create & minimum permissions |
 |---|---|---|---|
-| `CLOUDFLARE_API_TOKEN` (or `CF_API_TOKEN`) | `cf init`, `cf upgrade`, `cf status`, `cf teardown` | **No** (CLI / Wrangler only) | **Manage Account > Account API Tokens** (or *My Profile > API Tokens*) → *Create Custom Token*:<br>**Account:** Workers Scripts *Edit*, Workers R2 Storage *Edit*, Workers R2 Data Catalog (Basin Catalog) *Edit*, Pipelines *Edit*, Containers *Edit* |
-| `HAPSU_DATA_TOKEN` | `cf init` (unless `--single-token`) | Yes (`sinks`, Basin Catalog maintenance, `hapsu-jobs`) | **R2 Object Storage > Manage R2 API Tokens** → *Create API token*:<br>**Admin Read & Write** (also includes Basin Catalog write) |
+| `CLOUDFLARE_API_TOKEN` (or `CF_API_TOKEN`) | `init`, `upgrade`, `status`, `teardown` | **No** (CLI / Wrangler only) | **Manage Account > Account API Tokens** (or *My Profile > API Tokens*) → *Create Custom Token*:<br>**Minimum (Account):** Workers Scripts *Edit*, Workers R2 Storage *Edit*, Workers R2 Data Catalog (Basin Catalog) *Edit*, Pipelines *Edit*, Containers *Edit*<br>**Included in interactive template / Recommended:** Billing *Read* (Workers Paid preflight check), Access: Apps and Policies *Edit* (optional Cloudflare Access setup)<br>**Optional:** Zone *Read* (interactive Custom Domain zone listing) |
+| `HAPSU_DATA_TOKEN` | `init` (unless `--single-token`) | Yes (`sinks`, Basin Catalog maintenance, `hapsu-jobs`) | **R2 Object Storage > Manage R2 API Tokens** → *Create Account API token*:<br>**Admin Read & Write** (also includes Basin Catalog write and S3 credentials) |
 | `HAPSU_SQL_TOKEN` | Optional (recommended for production) | Yes (`hapsu-mcp`) | **Account API Tokens** → *Create Custom Token*:<br>**Basin SQL Read**, **Basin Catalog Read**, and **R2 Storage Read**. Defaults to `HAPSU_DATA_TOKEN` if unset. |
-| `HAPSU_ANALYTICS_TOKEN` | Optional (`cf status` Pipelines drop metrics) | **No** (CLI only) | **Account API Tokens** → *Create Custom Token*:<br>**Account > Account Analytics > Read**. Defaults to `CLOUDFLARE_API_TOKEN` if unset. |
-| `CLOUDFLARE_ACCOUNT_ID` (or `CF_ACCOUNT_ID`) | Optional | — | Only needed if your deploy token can access more than one Cloudflare account (can also be passed via `--account-id`). |
+| `HAPSU_ANALYTICS_TOKEN` | Optional (`status` Pipelines drop metrics) | **No** (CLI only) | **Account API Tokens** → *Create Custom Token*:<br>**Account > Account Analytics > Read**. Defaults to `CLOUDFLARE_API_TOKEN` if unset. |
+| `CLOUDFLARE_ACCOUNT_ID` (or `CF_ACCOUNT_ID`) | Optional | — | Only needed in non-interactive runs if your deploy token can access more than one Cloudflare account (can also be passed via `--account-id`; interactive `hapsu init` shows an account picker). |
 
 ### Key security properties
 
 - **`hapsu-ingest` holds zero Cloudflare API tokens.** The public collector Worker only receives `INGEST_WRITE_KEYS` and Cloudflare Pipelines bindings. Even a full compromise of `hapsu-ingest` cannot read R2 or run Basin SQL.
-- **Account Analytics Read (`cf status`):** If neither `HAPSU_ANALYTICS_TOKEN` nor your deploy token has `Account > Account Analytics > Read`, `hapsu cf status` explicitly prints `unavailable` for Pipelines drop metrics rather than misreporting `0` drops.
-- **Fast evaluation shortcut (`--single-token`):** For disposable test instances, pass `--single-token` to `cf init` to reuse `CLOUDFLARE_API_TOKEN` as both data and SQL token. For production, create dedicated `HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` credentials so the deploy token is never stored inside a Worker.
+- **Account Analytics Read (`hapsu status`):** If neither `HAPSU_ANALYTICS_TOKEN` nor your deploy token has `Account > Account Analytics > Read`, `hapsu status` explicitly prints `unavailable` for Pipelines drop metrics rather than misreporting `0` drops.
+- **Fast evaluation shortcut (`--single-token`):** For disposable evaluation instances only, pass `--single-token` to `hapsu init` to reuse `CLOUDFLARE_API_TOKEN` as both data and SQL token. Because the default deploy token template includes `Billing Read` and account-wide `Access: Apps and Policies Edit`, using `--single-token` stores those permissions inside sinks and Workers (`hapsu-mcp`, `hapsu-cleanup`). For production, create dedicated `HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` credentials so the deploy token is never stored inside a Worker.
 
 ---
 
-## 3. Provision with `hapsu cf init`
+## 3. Provision with `hapsu init`
 
 One command provisions the entire stack in your Cloudflare account:
 
@@ -64,18 +69,18 @@ One command provisions the entire stack in your Cloudflare account:
 3. Three Workers:
    - `<instance>-ingest` (public collector + `WriteKeyQuota` Durable Object + Rate Limiting bindings)
    - `<instance>-mcp` (private remote MCP server)
-   - `<instance>-jobs` (private Worker with no public URL; weekly TTL & GDPR Workflows + Containers)
-4. Post-deploy verification: `/healthz` probes, one test `track` event (`hapsu_cf_init_check`) and one `$identify` event (so both `events` and `identity_edges` tables are created on first flush) sent through ingest with your newly generated write key, and an authenticated MCP `tools/list` check (plus verifying unauthenticated requests get `401`).
+   - `<instance>-jobs` (private Worker with no public URL; weekly TTL & GDPR and PostHog import Workflows + Containers)
+4. Post-deploy verification: `/healthz` probes, one test `track` event (`hapsu_init_check`) and one `$identify` event (so both `events` and `identity_edges` tables are created on first flush) sent through ingest with your newly generated write key, and an authenticated MCP `tools/list` check (plus verifying unauthenticated requests get `401`).
 
 ### Instance naming (pre-G2 policy)
 
-Until the operational stream schema freeze (gate G2), `hapsu cf` only creates and deletes instances matching:
+Until the operational stream schema freeze (gate G2), `hapsu` only creates and deletes instances matching:
 
 ```text
 hapsu-<label>-<6 random lowercase alphanumeric chars>   # e.g. hapsu-prod-k3x9qa
 ```
 
-`<label>` is 1–12 lowercase letters or digits. Every resource created by `cf init` derives from the instance name so multiple instances can safely coexist in one account, and `cf teardown` refuses any non-matching name.
+`<label>` is 1–12 lowercase letters or digits. Every resource created by `hapsu init` derives from the instance name so multiple instances can safely coexist in one account, and `hapsu teardown` refuses any non-matching name.
 
 <!-- TODO(G2): document production instance naming policy once operational streams are frozen at G2 -->
 
@@ -88,21 +93,21 @@ export HAPSU_SQL_TOKEN="<basin-sql-read-token>"         # optional; defaults to 
 export HAPSU_ANALYTICS_TOKEN="<analytics-read-token>"   # optional; defaults to CLOUDFLARE_API_TOKEN
 
 # 1. Inspect the plan without changing anything (also runs read-only preflight checks)
-hapsu cf init --label demo --dry-run
+hapsu init --label demo --dry-run
 
 # 2. Provision the instance (typically under 5 minutes)
-hapsu cf init --label demo --project app-prod
+hapsu init --label demo --project app-prod
 ```
 
-<!-- TODO(G2): add PoC 4 measured end-to-end provisioning time and prerequisite step count -->
+> **Measured end-to-end timing (PoC 4, 2026-12-01):** From a local checkout, `hapsu init` (formerly `cf init`) completed in **71.2 s** (excluding the 5 one-time prerequisites: Paid account/R2/`workers.dev`, Node 24/pnpm/Docker, dependency install & CLI build, token env setup, and optional custom domain), events became queryable in Basin SQL in **87.2 s**, and `hapsu teardown` removed all resources in **31.2 s** with **0** leftovers and **0** remaining Custom Domains.
 
-`cf init` is idempotent: if a network error interrupts a step, re-run with `--name <instance>` to resume without recreating existing resources.
+`hapsu init` is idempotent and resilient: if a step fails in interactive mode (for example due to missing permissions, an unactivated service, or a DNS conflict), `hapsu init` offers an inline recovery menu to fix the blocker and retry without losing your progress. If verification fails after Workers are deployed, Hapsu prints your Write key and MCP token once before opening the recovery menu so credentials are never lost. If you replace an environment-provided token mid-session, Hapsu prints a reminder to update your shell environment before running `status`, `upgrade`, or `teardown`. If a network error still interrupts a run, re-run with `--name <instance>` to resume without recreating existing resources.
 
-At the end of a successful `cf init`, Hapsu prints:
+At the end of a successful `hapsu init`, Hapsu prints:
 - The **Ingest URL** and **MCP URL** (`https://<instance>-mcp.<subdomain>.workers.dev/mcp`).
 - **Shown once only:** the initial **Write key** (`hk_...`) and **MCP token**, along with copy-paste snippets for Segment, PostHog, `curl`, Claude Code, and Cursor. **Save both credentials in your secret manager immediately** — Hapsu stores no local copy. (If lost, replace them via `wrangler secret put`; see [Credential rotation](./operations.md#3-credential-rotation-runbook).)
 
-### Useful `cf init` options
+### Useful `hapsu init` options
 
 | Option | Default | Description |
 |---|---|---|
@@ -114,14 +119,20 @@ At the end of a successful `cf init`, Hapsu prints:
 | `--single-token` | off | Reuse `CLOUDFLARE_API_TOKEN` as data and SQL token (staging/evaluation only). |
 | `--source package\|repo` | auto | Deploy bundled package assets (`package`) or a local checkout (`repo` / `--repo <path>`). Override the packaged cleanup container image with `HAPSU_JOBS_IMAGE`. |
 | `--verify-timeout <s>` | `120` | Seconds to wait for newly deployed Workers to answer verification checks (`0`–`3600`). |
-| `--teardown-on-failure` | off | Automatically delete the entire instance if any init step fails (intended for CI). |
-| `--dry-run` / `--json` | off | Preview changes or output machine-readable JSON on stdout (progress stays on stderr). |
+| `--teardown-on-failure` | off | Automatically delete the entire instance if any init step fails in non-interactive/CI runs (in guided interactive mode, the recovery menu still runs first; only explicitly choosing **Stop here and tear down** deletes resources without re-prompting). |
+| `--ingest-domain <host>` | off | Attach a Worker Custom Domain to `<instance>-ingest` (e.g. `events.example.com`), verify `/healthz`, and disable `workers.dev` unless `--keep-workers-dev` is set. |
+| `--mcp-domain <host>` | off | Attach a Worker Custom Domain to `<instance>-mcp` (e.g. `mcp.example.com`). Must differ from `--ingest-domain`. |
+| `--keep-workers-dev` | off | Keep `workers.dev` enabled after Custom Domains verify. |
+| `--access` | off | Protect the MCP Custom Domain with a Self-hosted Cloudflare Access application (Service Token policy) and set `ACCESS_AUD` on `<instance>-mcp`. |
+| `--access-allow <rules>` | off | Comma-separated emails or email domains for the Access Allow policy (e.g. `@example.com,alice@example.com`). Implies `--access`. |
+| `--yes` / `-y` | off | Skip interactive prompts and run non-interactively using flags and environment variables (also automatic with `--json`, `CI=true`, `HAPSU_NON_INTERACTIVE=1`, or non-TTY). |
+| `--dry-run` / `--json` | off | Preview changes or output machine-readable JSON on stdout (progress stays on stderr). Failed `--json` runs include a structured `remediation` object (`{ code, title, fix, url? }`) with account-ID-free dashboard links. |
 
 ---
 
 ## 4. Send a Test Event (Optional)
 
-`cf init` already sent a verification `track` event (`hapsu_cf_init_check`) and a `$identify` event (initializing `identity_edges`). You can send an additional test event with `curl` to verify either protocol right away:
+`hapsu init` already sent a verification `track` event (`hapsu_init_check`) and a `$identify` event (initializing `identity_edges`). You can send an additional test event with `curl` to verify either protocol right away:
 
 ```bash
 # Segment single-event endpoint (HTTP Basic Auth: write key as username, empty password)
@@ -189,11 +200,11 @@ claude mcp add --transport http hapsu "https://<mcp-host>/mcp" \
 
 ### Verify end-to-end with your first prompt
 
-Once ~2 minutes have elapsed since `cf init` (or your `curl` call), ask your agent:
+Once ~2 minutes have elapsed since `hapsu init` (or your `curl` call), ask your agent:
 
 > *"Check Hapsu status and list the events we've received today."*
 
-Your agent will call `get_status` and `list_events` and report `hapsu_cf_init_check` (and any `curl` test event you sent).
+Your agent will call `get_status` and `list_events` and report `hapsu_init_check` (and any `curl` test event you sent).
 
 ### Or verify from your terminal (`hapsu tool`)
 

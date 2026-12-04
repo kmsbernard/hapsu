@@ -1644,6 +1644,7 @@ describe("hapsu import posthog CLI end-to-end", () => {
         note: (body) => {
           notes.push(body);
         },
+        link: () => {},
         info: () => {},
         success: () => {},
         step: () => {},
@@ -1653,6 +1654,8 @@ describe("hapsu import posthog CLI end-to-end", () => {
         select: async <T extends string>() => "files" as T,
         text: async () => textAnswers[textIdx++] ?? "",
         confirm: async () => confirmAnswer,
+        password: async () => "",
+        waitForCondition: async () => ({ kind: "cancelled" }),
       };
     };
 

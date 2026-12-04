@@ -275,6 +275,65 @@ LIMIT 20
 
 All queries below follow Hapsu's mandatory rules (`__ingest_ts` pruning, `distinct_id` keying, `at-least-once` deduplication, tombstone-safe `first_edge`, and minimal `events` scans).
 
+### RevenueCat subscription & revenue queries
+
+RevenueCat webhook deliveries are stored in `hapsu.events` with `source_protocol = 'revenuecat'`, `event_kind = 'track'`, `platform = 'server'`, and `country_code` set from the store account's country.
+
+- **Always filter `source_protocol = 'revenuecat'` for trusted revenue:** A public SDK write key can still send an event *named* `rc_initial_purchase_event` through an SDK endpoint. Only requests authenticated with the dedicated `INGEST_WEBHOOK_REVENUECAT` token can produce `source_protocol = 'revenuecat'` rows.
+- **Event names** follow the defaults of RevenueCat's PostHog integration (`properties.type` always holds the raw RevenueCat type):
+  - `rc_initial_purchase_event` (`INITIAL_PURCHASE`), `rc_trial_started_event` (`INITIAL_PURCHASE` with `period_type = 'TRIAL'`)
+  - `rc_renewal_event` (`RENEWAL`), `rc_trial_converted_event` (`RENEWAL` with `is_trial_conversion = true`)
+  - `rc_cancellation_event` (`CANCELLATION`; refunds carry `cancel_reason = 'CUSTOMER_SUPPORT'` and a **negative** `price`), `rc_trial_cancelled_event` (`CANCELLATION` with `period_type = 'TRIAL'`)
+  - `rc_non_subscription_purchase_event` (`NON_RENEWING_PURCHASE`)
+  - Any other type maps to `rc_<type in lowercase>_event` (`rc_expiration_event`, `rc_billing_issue_event`, `rc_product_change_event`, `rc_transfer_event`, …). Dashboard `TEST` events are discarded on receipt and never stored.
+- **Deduplicate to one row per `(project_id, event_id)` before summing `price`:** `json_get_float(properties, 'price')` is USD before store commission and tax (`0` for trials, negative for refunds, `NULL` when unknown). `price_in_purchased_currency` and `currency` hold the charged amount; `commission_percentage` and `tax_percentage` hold RevenueCat's estimates.
+- **Separate sandbox from production:** `json_get_str(properties, 'environment')` holds `'PRODUCTION'` or `'SANDBOX'`. Filter `= 'PRODUCTION'` for real revenue.
+- **Identity & attributes:** `distinct_id` is `subscriber_attributes.$posthogUserId` when set and usable (`distinct_id_kind = 'unknown'`), else `app_user_id` (or `transferred_to[0]` / `redeemed_by[0]`; `distinct_id_kind` is `'anonymous'` when starting with `$RCAnonymousID:`, else `'user'`). Regardless of which value became `distinct_id`, the RevenueCat ID is always stored in `anonymous_id` (for `$RCAnonymousID:`) or `user_id` (otherwise); no `identity_edges` are emitted in v0. `traits` holds flattened `subscriber_attributes` (`{name: value}`) without `$ip` or push tokens (`$apnsTokens`, `$fcmTokens`).
+
+```sql
+-- Trusted RevenueCat gross, refunds, and net USD revenue (last 30 days, production only)
+WITH rc_events AS (
+  SELECT project_id, event_id, event_name, occurred_at, properties
+  FROM hapsu.events
+  WHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+    AND occurred_at >= now() - INTERVAL '30 days'
+    AND source_protocol = 'revenuecat'
+    AND json_get_str(properties, 'environment') = 'PRODUCTION'
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id ORDER BY received_at) = 1
+)
+SELECT project_id,
+       COUNT(*) AS events,
+       SUM(CASE WHEN json_get_float(properties, 'price') > 0 THEN json_get_float(properties, 'price') ELSE 0 END) AS gross_usd,
+       SUM(CASE WHEN json_get_float(properties, 'price') < 0 THEN json_get_float(properties, 'price') ELSE 0 END) AS refunds_usd,
+       SUM(COALESCE(json_get_float(properties, 'price'), 0)) AS net_usd
+FROM rc_events
+GROUP BY project_id
+```
+
+```sql
+-- Breakdown by RevenueCat event_name and store (last 30 days, production only)
+SELECT project_id,
+       event_name,
+       store,
+       COUNT(*) AS events,
+       SUM(COALESCE(price_usd, 0)) AS net_usd
+FROM (
+  SELECT project_id,
+         event_id,
+         MAX(event_name) AS event_name,
+         MAX(json_get_str(properties, 'store')) AS store,
+         MAX(json_get_float(properties, 'price')) AS price_usd
+  FROM hapsu.events
+  WHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+    AND occurred_at >= now() - INTERVAL '30 days'
+    AND source_protocol = 'revenuecat'
+    AND json_get_str(properties, 'environment') = 'PRODUCTION'
+  GROUP BY project_id, event_id
+) per_event
+GROUP BY project_id, event_name, store
+ORDER BY net_usd DESC
+```
+
 ### Active users (DAU / MAU)
 
 Counting every row in `events` overstates activity because SDKs emit background events (`$feature_flag_called`, `Application Opened`) and `identify`/`group`/`alias` rows are bookkeeping. Define the qualifying events for your product explicitly and count merged people over the whole window at once:

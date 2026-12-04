@@ -60,7 +60,7 @@ function cf(
   argv: string[],
   options: FakeIoOptions & { deps?: Partial<CfDeps> } = {},
 ) {
-  return run(["cf", ...argv], {
+  return run(argv, {
     env: env(),
     fetch: fake.fetch,
     ...options,
@@ -277,7 +277,7 @@ describe("deploy-time Wrangler config", () => {
 
 describe("cf init", () => {
   it("--help documents the naming rule and token separation", async () => {
-    const res = await run(["cf", "--help"]);
+    const res = await run(["init", "--help"]);
     expect(res.code).toBe(0);
     expect(res.stdout).toContain("hapsu-<label>-<6 chars>");
     expect(res.stdout).toContain("The ingest Worker never receives a token");
@@ -315,8 +315,8 @@ describe("cf init", () => {
     expect(fake.ingestEvents).toHaveLength(2);
     expect(fake.ingestEvents[0]).toMatchObject({
       type: "track",
-      event: "hapsu_cf_init_check",
-      anonymousId: "hapsu-cf-init",
+      event: "hapsu_init_check",
+      anonymousId: "hapsu-init",
     });
     expect(fake.ingestEvents[1]).toMatchObject({
       api_key: writeKey,
@@ -324,7 +324,7 @@ describe("cf init", () => {
       distinct_id: "hapsu-cf-init-user",
       properties: {
         $anon_distinct_id: "hapsu-cf-init-anon",
-        source: "hapsu cf init",
+        source: "hapsu init",
       },
     });
     // Timing per step and total.
@@ -442,6 +442,47 @@ describe("cf init", () => {
     },
   );
 
+  it("retries transient 404 on unauthenticated MCP verify check while routes propagate", async () => {
+    const fake = new FakeCloudflare();
+    let anonCalls = 0;
+    const res = await cf(fake, ["init", "--name", NAME, "--verify-timeout", "10", "--json"], {
+      fetch: async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        const headers = new Headers(
+          input instanceof Request ? input.headers : (init?.headers ?? {}),
+        );
+        if (url.pathname === "/mcp" && !headers.has("authorization")) {
+          anonCalls++;
+          if (anonCalls <= 2) return new Response("Not Found", { status: 404 });
+        }
+        return fake.fetch(input, init);
+      },
+    });
+    expect(res.code, res.stderr).toBe(0);
+    expect(anonCalls).toBe(3);
+  });
+
+  it("fails fast without retrying when unauthenticated MCP check returns 200", async () => {
+    const fake = new FakeCloudflare();
+    let anonCalls = 0;
+    const res = await cf(fake, ["init", "--name", NAME, "--verify-timeout", "30", "--json"], {
+      fetch: async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        const headers = new Headers(
+          input instanceof Request ? input.headers : (init?.headers ?? {}),
+        );
+        if (url.pathname === "/mcp" && !headers.has("authorization")) {
+          anonCalls++;
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return fake.fetch(input, init);
+      },
+    });
+    expect(res.code).toBe(1);
+    expect(anonCalls).toBe(1);
+    expect(res.stderr).toContain("mcp answered HTTP 200 without a token (expected 401)");
+  });
+
   it("repairs snapshot expiration age before treating an instance as complete", async () => {
     const fake = new FakeCloudflare();
     await cf(fake, ["init", "--name", NAME]);
@@ -543,7 +584,7 @@ describe("cf init", () => {
     expect(dry.stdout).toContain("Byte quota (WriteKeyQuota Durable Object");
     expect(dry.stdout).toContain("100 GB/day and 50 MB/hour per write key");
     expect((await cf(fake, ["status", "--name", NAME, "--quota-daily", "1GB"])).stderr).toContain(
-      "--quota-daily does not apply to cf status",
+      "--quota-daily does not apply to hapsu status",
     );
   });
 
@@ -564,7 +605,7 @@ describe("cf init", () => {
     const fake = new FakeCloudflare();
     const res = await cf(fake, ["init", "--label", "ci", "--dry-run"]);
     expect(res.code).toBe(0);
-    expect(res.stderr).toMatch(/hapsu cf init hapsu-ci-[a-z0-9]{6} \(dry run\)/);
+    expect(res.stderr).toMatch(/hapsu init hapsu-ci-[a-z0-9]{6} \(dry run\)/);
   });
 });
 
@@ -653,7 +694,7 @@ describe("cf init preflight", () => {
   });
 
   it("missing deploy token is a usage error", async () => {
-    const res = await run(["cf", "status", "--name", NAME], { env: {} });
+    const res = await run(["status", "--name", NAME], { env: {} });
     expect(res.code).toBe(2);
     expect(res.stderr).toContain("missing deploy token");
   });
@@ -670,8 +711,8 @@ describe("cf init resume", () => {
       const first = await cf(fake, ["init", "--name", NAME]);
       expect(first.code).toBe(1);
       expect(first.stderr).toContain("failed:");
-      expect(first.stderr).toContain(`hapsu cf init --name ${NAME}`);
-      expect(first.stderr).toContain(`hapsu cf teardown --name ${NAME}`);
+      expect(first.stderr).toContain(`hapsu init --name ${NAME}`);
+      expect(first.stderr).toContain(`hapsu teardown --name ${NAME}`);
       // Wrangler's output is redacted, and no credential is shown for an unfinished instance.
       expect(first.stderr).not.toContain(DATA_TOKEN);
       expect(first.stderr).toContain("<data>");
@@ -712,8 +753,9 @@ describe("cf init resume", () => {
     fake.failWrangler = (args) => (args[0] === "deploy" ? "deploy failed" : undefined);
     const res = await cf(fake, ["init", "--name", NAME], {
       interactive: true,
-      // Accept default project, standard quota, confirm deployment, then type instance name to tear down.
-      answers: ["", "", "y", NAME],
+      // Accept default project, standard quota, confirm deployment, choose teardown in recovery menu,
+      // then type exact instance name to confirm tearing down.
+      answers: ["", "", "y", "3", NAME],
     });
     expect(res.code).toBe(1);
     expect(res.prompts.at(-1)).toContain(`Tear down ${NAME} now?`);
@@ -1219,7 +1261,7 @@ describe("cf upgrade", () => {
       });
       for (const field of ["page_host", "page_path", "referrer_host"])
         expect(result.stderr).toContain(`missing field ${field}`);
-      expect(result.stderr).toContain("hapsu cf init");
+      expect(result.stderr).toContain("hapsu init");
       expect(fake.calls).toEqual([]);
     },
   );
@@ -1387,7 +1429,7 @@ describe("cf upgrade", () => {
       expect(JSON.parse(result.stdout)).toMatchObject({
         ok: false,
         deployed: [],
-        error: expect.stringContaining("cf status"),
+        error: expect.stringContaining("hapsu status"),
       });
       expect(fake.calls).toEqual([]);
     },

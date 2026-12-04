@@ -1,7 +1,7 @@
 """The PoC 3 phases. Each is one command, resumable from the state file, and leaves the
 account in a safe state when it stops (traffic stopped, compaction on, proxy down).
 
-  setup       S              hapsu cf init, day-S cohort (T + Follow-up B user F) through
+  setup       S              hapsu init, day-S cohort (T + Follow-up B user F) through
                              ingest, fault injection on the real service, bulk history load,
                              baseline
   run         S (--early)    TTL Workflow, then GDPR Workflow for T, with live traffic;
@@ -12,7 +12,7 @@ account in a safe state when it stops (traffic stopped, compaction on, proxy dow
   recheck     after expire   standalone SQL recheck (no resurrection / no duplicates)
   followup-b  >= S+3 00:15   Follow-up B: queue F, run GDPR Workflow to rewrite Pipelines-
                              written day-S files, verify origin, target 0, other rows intact
-  teardown                   hapsu cf teardown, then list what is left
+  teardown                   hapsu teardown, then list what is left
 """
 
 from __future__ import annotations
@@ -245,17 +245,17 @@ def setup(st: State, profile_name: str, label: str) -> None:
     ph = st.phase("setup")
     if not st.data.get("instance"):
         st.data.update(profile=profile_name, setup_day=now_utc().date().isoformat())
-        log(f"hapsu cf init --label {label} --single-token --project {PROJECT} (deploys three Workers; ~5-10 min)")
+        log(f"hapsu init --label {label} --single-token --project {PROJECT} (deploys three Workers; ~5-10 min)")
         t0 = time.monotonic()
-        code, out, err = checks.hapsu(["cf", "init", "--label", label, "--single-token", "--project", PROJECT,
+        code, out, err = checks.hapsu(["init", "--label", label, "--single-token", "--project", PROJECT,
                                        "--json", "--teardown-on-failure", "--verify-timeout", "300"],
                                       timeout=3600, stream_stderr=True)  # fmt: skip
         try:
             res = json.loads(out)
         except ValueError:
-            raise HarnessError(f"cf init printed no JSON (exit {code}): {redactor.text(err[-1500:])}") from None
+            raise HarnessError(f"hapsu init printed no JSON (exit {code}): {redactor.text(err[-1500:])}") from None
         if not res.get("ok"):
-            raise HarnessError(f"cf init failed at {res.get('failed_step')} (torn down: {res.get('torn_down')})")
+            raise HarnessError(f"hapsu init failed at {res.get('failed_step')} (torn down: {res.get('torn_down')})")
         inst = res["instance"]
         setup_day = st.data["setup_day"]
         st.__init__(inst)  # re-home the state under the instance directory
@@ -682,7 +682,7 @@ def _batch_from_steps(inst: dict[str, Any]) -> str | None:
 
 
 def _tail_snapshots(cat, st: State, batch: str | None, want: int = 6, timeout_s: float = 1800) -> dict[str, Any]:
-    """Snapshot expiration keeps the last 5 snapshots whatever their age (cf init: retain-last 5),
+    """Snapshot expiration keeps the last 5 snapshots whatever their age (hapsu init: retain-last 5),
     so the pre-commit snapshot only becomes expirable after 5 newer ones. Keep traffic flowing
     until each table has `want` snapshots newer than the GDPR commit."""
     start = time.monotonic()
@@ -883,7 +883,7 @@ def teardown(st: State) -> dict[str, Any]:
     if not inst:
         return {"status": "nothing"}
     safe_state(st)
-    code, out, err = checks.hapsu(["cf", "teardown", "--name", inst, "--yes", "--json"], timeout=3600, stream_stderr=True)
+    code, out, err = checks.hapsu(["teardown", "--name", inst, "--yes", "--json"], timeout=3600, stream_stderr=True)
     res = json.loads(out) if out.strip().startswith("{") else {"stdout": out[-500:]}
     proc = subprocess.run(["uv", "run", "--script", str(REPO / "poc/lib/provision/provision.py"), "list"],
                           capture_output=True, text=True, cwd=REPO)  # fmt: skip

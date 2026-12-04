@@ -9,7 +9,9 @@
     "hapsu": "dist/hapsu.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=22.12.0"

@@ -18,7 +18,7 @@ import { createReport, measure, requireCheck, writeReport } from "./report.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
 const instancePattern = /^hapsu-p5-[a-z0-9]{6}$/;
-const initLine = /hapsu cf init (hapsu-p5-[a-z0-9]{6}) from /;
+const initLine = /hapsu init (hapsu-p5-[a-z0-9]{6}) from /;
 const help =
   "node --experimental-transform-types poc/4/poc4.mjs [--output-dir DIR] [--mcp-custom-domain-url https://HOST/mcp] [--keep-instance] [--single-token]";
 
@@ -100,7 +100,7 @@ export async function run(
     );
   };
   const deps = { request, sleep, now };
-  // `cf teardown` does not list Workers Custom Domains, and the Cloudflare docs do not say
+  // `hapsu teardown` does not list Workers Custom Domains, and the Cloudflare docs do not say
   // whether deleting a Worker removes them. Count the ones still attached to this instance's
   // Workers; null means the listing could not prove the count.
   const remainingCustomDomains = async () => {
@@ -140,7 +140,6 @@ export async function run(
       initStarted = true;
       const result = await cli(
         [
-          "cf",
           "init",
           "--label",
           "p5",
@@ -159,7 +158,7 @@ export async function run(
             buffer = buffer.slice(-160);
             if (found) {
               instance = found;
-              say(`cf init ${instance} (MCP Worker: ${instance}-mcp)`);
+              say(`init ${instance} (MCP Worker: ${instance}-mcp)`);
             }
           },
         },
@@ -231,7 +230,7 @@ export async function run(
         let clean = false;
         for (let attempt = 1; attempt <= 2 && !clean; attempt++) {
           m.attempts = attempt;
-          const result = await cli(["cf", "teardown", "--name", instance, "--yes", "--json"], {
+          const result = await cli(["teardown", "--name", instance, "--yes", "--json"], {
             ...cliOptions,
             timeoutMs: 300_000,
           });

@@ -9,6 +9,11 @@ describe("hapsu (top level)", () => {
   it("--help lists the commands", async () => {
     const res = await run(["--help"]);
     expect(res.code).toBe(0);
+    expect(res.stdout).toContain("init ");
+    expect(res.stdout).toContain("upgrade ");
+    expect(res.stdout).toContain("status ");
+    expect(res.stdout).toContain("webhook ");
+    expect(res.stdout).toContain("teardown ");
     expect(res.stdout).toContain("queue-delete-user");
     expect(res.stdout).toContain("tool ");
   });
@@ -25,6 +30,16 @@ describe("hapsu (top level)", () => {
   });
 
   it.each([
+    [["help", "init"], "hapsu init [--name <instance>"],
+    [["init", "--help"], "The ingest Worker never receives a token"],
+    [["help", "upgrade"], "hapsu upgrade --name <instance>"],
+    [["upgrade", "--help"], "--only <app>"],
+    [["help", "status"], "hapsu status --name <instance>"],
+    [["status", "--help"], "--hours <n>"],
+    [["help", "webhook"], "hapsu webhook add <source>"],
+    [["webhook", "--help"], "INGEST_WEBHOOK_<SOURCE>"],
+    [["help", "teardown"], "hapsu teardown --name <instance>"],
+    [["teardown", "--help"], "cannot be undone"],
     [["help", "queue-delete-user"], "hapsu queue-delete-user <user-id> --project"],
     [["queue-delete-user", "--help"], "hapsu queue-delete-user --cancel"],
     [["help", "tool"], "hapsu tool call <tool>"],
@@ -38,9 +53,48 @@ describe("hapsu (top level)", () => {
   it("unknown commands and options are usage errors", async () => {
     expect((await run(["frobnicate"])).code).toBe(2);
     expect((await run(["toString"])).code).toBe(2);
+    expect((await run(["help", "toString"])).code).toBe(2);
     const res = await run(["queue-delete-user", "--token", "x"]);
     expect(res.code).toBe(2);
     expect(res.stderr).toContain("--token");
+  });
+
+  it.each([
+    [["cf"]],
+    [["cf", "init"]],
+    [["cf", "--help"]],
+    [["cf", "init", "--help"]],
+    [["help", "cf"]],
+  ])("rejects removed cf command group: %j", async (argv) => {
+    const res = await run(argv);
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain('unknown command "cf"');
+  });
+
+  it.each(["init", "upgrade", "status", "webhook", "teardown"] as const)(
+    "%s help prints usage on stdout and exits 0",
+    async (cmd) => {
+      const res = await run([cmd, "help"]);
+      expect(res.code).toBe(0);
+      expect(res.stdout).toContain(`hapsu ${cmd}`);
+    },
+  );
+
+  it("rejects extra positional arguments on init", async () => {
+    const res = await run(["init", "foo"]);
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain('unexpected argument "foo"');
+  });
+
+  it.each([
+    [["status"], "hapsu status needs --name <instance>"],
+    [["upgrade"], "hapsu upgrade needs --name <instance>"],
+    [["teardown"], "hapsu teardown needs --name <instance>"],
+    [["webhook", "add", "revenuecat"], "hapsu webhook add needs --name <instance>"],
+  ])("requires --name for %j", async (argv, expected) => {
+    const res = await run(argv);
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain(expected);
   });
 });
 
@@ -75,10 +129,10 @@ describe("published bundle", () => {
     expect(res.stdout).toBe(`${pkg.version}\n`);
   });
 
-  it("package.json publishes only dist with the bin", () => {
+  it("package.json publishes only dist, README.md, and LICENSE with the bin", () => {
     expect(pkg.name).toBe("hapsu");
     expect(pkg.bin).toEqual({ hapsu: "dist/hapsu.js" });
-    expect(pkg.files).toEqual(["dist"]);
+    expect(pkg.files).toEqual(["dist", "README.md", "LICENSE"]);
     expect(Object.keys(pkg.dependencies).some((d) => d.startsWith("@hapsu/"))).toBe(false);
   });
 });

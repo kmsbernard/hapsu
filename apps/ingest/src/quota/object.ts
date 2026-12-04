@@ -58,7 +58,7 @@ function byteCount(name: string, value: unknown): number {
  * the dashboard's Data Studio take effect on the next call.
  *
  * Operator, in the dashboard: Durable Objects > <worker>_WriteKeyQuota > Data Studio, object
- * name = the `key_id` of the key's `ingest.request` log lines (also printed by `hapsu cf init`).
+ * name = the `key_id` of the key's `ingest.request` log lines (also printed by `hapsu init`).
  *
  *   SELECT * FROM usage ORDER BY period DESC;                     -- usage per day and hour
  *   INSERT OR REPLACE INTO budget VALUES ('day', 300000000000);   -- raise this key's daily budget

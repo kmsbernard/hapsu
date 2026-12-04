@@ -37,6 +37,7 @@ function ingestRoute(path: string, shape: "batch" | "capture"): IngestRoute<Post
   return {
     method: "POST",
     path,
+    credential: "write_key",
     bodyEncoding,
     parse: (request: RequestInfo, body: Uint8Array) => parseCaptureBody(shape, request, body),
     eventCount: (payload) => payload.events.length,

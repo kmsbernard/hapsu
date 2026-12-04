@@ -1,6 +1,6 @@
 /**
  * External clients used by the E2E runner:
- * - Hapsu CLI subprocess (`cf init`, `cf teardown`, `queue-delete-user`)
+ * - Hapsu CLI subprocess (`init`, `teardown`, `queue-delete-user`)
  * - Ingest HTTP requests (Segment `/v1/batch`, PostHog `/batch/`)
  * - Deployed MCP Worker Streamable HTTP JSON-RPC (`tools/call`)
  * - Cloudflare Workflows REST API (create instance, poll instance status)
@@ -31,7 +31,7 @@ export function fetchWithDeadline(
   return fetchImpl(input, { ...init, signal });
 }
 export const E2E_INSTANCE_RE = /^hapsu-e2e-[a-z0-9]{6}$/;
-const INIT_INSTANCE_LINE_RE = /hapsu cf init (hapsu-e2e-[a-z0-9]{6})\b/;
+const INIT_INSTANCE_LINE_RE = /hapsu init (hapsu-e2e-[a-z0-9]{6})\b/;
 
 export interface CliResult {
   readonly code: number;
@@ -48,7 +48,7 @@ export interface CliRunOptions {
 
 export type CliRunner = (args: readonly string[], options: CliRunOptions) => Promise<CliResult>;
 
-/** Extracts `hapsu-e2e-<6 chars>` from `hapsu cf init` progress output on stderr. */
+/** Extracts `hapsu-e2e-<6 chars>` from `hapsu init` progress output on stderr. */
 export function extractInitInstanceName(text: string): string | null {
   const m = INIT_INSTANCE_LINE_RE.exec(text);
   return m?.[1] ?? null;

@@ -1,8 +1,23 @@
-import type { EventsRow, IdentityEdgesRow } from "@hapsu/schema";
+import { type EventsRow, type IdentityEdgesRow, TABLES } from "@hapsu/schema";
 import { isMeaninglessId, normalizeId } from "./ids.ts";
 
 /** Values of the `edge_type` column. */
 export type EdgeType = IdentityEdgesRow["edge_type"];
+
+type EdgeSourceProtocol = IdentityEdgesRow["source_protocol"];
+type EdgeEventsRow = EventsRow & { readonly source_protocol: EdgeSourceProtocol };
+
+const EDGE_SOURCE_PROTOCOLS: ReadonlySet<string> = new Set(
+  (
+    TABLES.identity_edges.fields.find((f) => f.name === "source_protocol") as {
+      readonly enum: readonly string[];
+    }
+  ).enum,
+);
+
+function isEdgeEventsRow(row: EventsRow): row is EdgeEventsRow {
+  return EDGE_SOURCE_PROTOCOLS.has(row.source_protocol);
+}
 
 /** Options for `deriveIdentityEdge`. */
 export interface IdentityEdgeOptions {
@@ -12,7 +27,7 @@ export interface IdentityEdgeOptions {
 
 // The alias source ID: Segment `previousId` (moved to context.previousId by the adapter) or
 // PostHog `$create_alias` properties.alias. Only lossless string IDs count.
-function aliasFromId(row: EventsRow): string | null {
+function aliasFromId(row: EdgeEventsRow): string | null {
   let raw: unknown;
   switch (row.source_protocol) {
     case "segment":
@@ -33,7 +48,7 @@ function unreachable(protocol: never): never {
 }
 
 function edgeEnds(
-  row: EventsRow,
+  row: EdgeEventsRow,
   isServerSdk: boolean,
 ): { from: string | null | undefined; to: string | null | undefined; type: EdgeType } | null {
   switch (row.source_protocol) {
@@ -75,6 +90,7 @@ function edgeEnds(
  *   (anonymous → `distinct_id`).
  * - ④ `alias` events → `alias`: Segment `context.previousId` → `user_id ?? distinct_id`,
  *   PostHog `properties.alias` → `distinct_id`.
+ * - Protocols outside `identity_edges.source_protocol` (such as webhook sources) emit no edge.
  *
  * Discarded (null): a missing end, `from_id === to_id`, or either end `isMeaninglessId`.
  * Time, event ID, protocol and normalization version are copied from the row.
@@ -83,6 +99,7 @@ export function deriveIdentityEdge(
   row: EventsRow,
   options: IdentityEdgeOptions,
 ): IdentityEdgesRow | null {
+  if (!isEdgeEventsRow(row)) return null;
   const ends = edgeEnds(row, options.isServerSdk);
   if (!ends) return null;
   const { from, to, type } = ends;

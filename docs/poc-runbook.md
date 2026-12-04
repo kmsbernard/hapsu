@@ -42,7 +42,7 @@ Inspect with `uv run --script poc/lib/provision/provision.py list`.
 | Bucket listed in `poc/1/STACK` | PoC 1 100M-row dataset (no pipelines) | Use only if explicitly directed by the PoC 3 harness. Never purge-drop `events_x6` because it shares `events` data files |
 | Any other `hapsu-<label>-<6chars>` | Temporary resources from other tasks | Delete only resources you created |
 
-Create instances exclusively via `hapsu cf init --label <label>`, and store instance names and credentials only under `poc/.state/` (gitignored).
+Create instances exclusively via `hapsu init --label <label>`, and store instance names and credentials only under `poc/.state/` (gitignored).
 
 ## 4. PoC 2 — 24-Hour Soak
 
@@ -57,7 +57,7 @@ nvm use            # Node 24 from .nvmrc
 set -a; . ./.env; set +a
 export CLOUDFLARE_API_TOKEN="$CF_API_TOKEN" CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT_ID"
 mkdir -p poc/.state/p2 && umask 077
-node packages/cli/dist/hapsu.js cf init --label soak --project soak --single-token --json \
+node packages/cli/dist/hapsu.js init --label soak --project soak --single-token --json \
   > poc/.state/soak-instance.json 2> poc/.state/soak-init.log
 ```
 
@@ -110,14 +110,14 @@ Both cause the fault-injection check (C8) to flag as FAIL. Document these reason
 ### 4.5 Wrap-Up
 
 1. The report is written to `poc/2/report.md` and `report.json`. Put the verdict, estimated spend, and the exceptions above at the very top.
-2. Tear down the instance: `node packages/cli/dist/hapsu.js cf teardown --name <instance> --yes`, then confirm your instance name is gone via `provision.py list`.
+2. Tear down the instance: `node packages/cli/dist/hapsu.js teardown --name <instance> --yes`, then confirm your instance name is gone via `provision.py list`.
 3. Push the report as described in Section 6.
 
 **If PoC 2 fails**: Losing even a single acknowledged event is a Cloudflare-ingest failure under the brief's decision rules. **Do not delete the instance**—record the lost event IDs, request responses, and timestamps in the report and notify a human.
 
 ## 5. PoC 3 — TTL & GDPR Verification
 
-**Harness**: `poc/3/`. Design and rehearsal results are in `poc/3/README.md` and `poc/3/rehearsal/report.md`. Do not reuse PoC 1 data; create a dedicated instance (`hapsu cf init --label p4`). Follow the latest commands and flags in `poc/3/README.md`.
+**Harness**: `poc/3/`. Design and rehearsal results are in `poc/3/README.md` and `poc/3/rehearsal/report.md`. Do not reuse PoC 1 data; create a dedicated instance (`hapsu init --label p4`). Follow the latest commands and flags in `poc/3/README.md`.
 
 **What Is Verified** (brief §6.8, PoC 3 row)
 

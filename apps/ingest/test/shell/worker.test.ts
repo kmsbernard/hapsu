@@ -50,6 +50,9 @@ describe("error response policy (brief 6.2 rule 2)", () => {
       not_found: 404,
       missing_write_key: 401,
       unknown_write_key: 401,
+      missing_webhook_token: 401,
+      unknown_webhook_token: 401,
+      invalid_webhook_signature: 401,
       malformed_body: 400,
       bad_gzip: 400,
       read_failed: 400,
@@ -747,7 +750,7 @@ describe("byte quota per key (src/quota/)", () => {
     const logs = captureLogs();
     const key = "FAKE_QUOTA_KEY_over";
     const id = await keyId(key);
-    // Pinned: `hapsu cf init` prints the same name for a key (packages/cli quotaObjectName).
+    // Pinned: `hapsu init` prints the same name for a key (packages/cli quotaObjectName).
     expect(id).toBe("4204c8154c7e9b1cded7e36a786452bc");
     const body = json(phBatch(key));
     const normalized = await normalizePostHog(

@@ -178,7 +178,7 @@ function makeHarness(overrides: HarnessOverrides = {}) {
     },
     async cli(args, options) {
       cliCalls.push([...args]);
-      if (args[0] === "cf" && args[1] === "init") {
+      if (args[0] === "init") {
         if (overrides.initFailBeforeName) {
           return {
             code: 1,
@@ -186,12 +186,12 @@ function makeHarness(overrides: HarnessOverrides = {}) {
             stderr: `preflight failed for ${SECRETS.apiToken} on ${SECRETS.accountId}`,
           };
         }
-        options.onStderrChunk?.(`[   0.1s] hapsu cf init ${INSTANCE} from checkout /repo\n`);
+        options.onStderrChunk?.(`[   0.1s] hapsu init ${INSTANCE} from checkout /repo\n`);
         if (overrides.initFailAfterNameEmptyStdout) {
           return {
             code: 1,
             stdout: "",
-            stderr: `[   0.1s] hapsu cf init ${INSTANCE} from checkout /repo\nerror: GET /workers/subdomain: fetch failed\n`,
+            stderr: `[   0.1s] hapsu init ${INSTANCE} from checkout /repo\nerror: GET /workers/subdomain: fetch failed\n`,
           };
         }
         if (overrides.initFailAfterName) {
@@ -228,7 +228,7 @@ function makeHarness(overrides: HarnessOverrides = {}) {
           stderr: `[  42.5s] verify: verified\n`,
         };
       }
-      if (args[0] === "cf" && args[1] === "teardown") {
+      if (args[0] === "teardown") {
         teardownCalls++;
         if (overrides.teardownTransientOnce && teardownCalls === 1) {
           return {
@@ -597,7 +597,7 @@ describe("runE2e", () => {
     expect(h.cliCalls[0]).toContain("--label");
     expect(h.cliCalls[0]).toContain("e2e");
     expect(h.cliCalls[0]).toContain("--single-token");
-    const teardownCall = h.cliCalls.find((c) => c[0] === "cf" && c[1] === "teardown");
+    const teardownCall = h.cliCalls.find((c) => c[0] === "teardown");
     expect(teardownCall).toContain(INSTANCE);
     expect(teardownCall).toContain("--yes");
 
@@ -616,9 +616,7 @@ describe("runE2e", () => {
     expect(report.instance).toBe(INSTANCE);
     expect(report.failed_stages).toEqual(["cf_init"]);
     expect(report.teardown_ok).toBe(true);
-    expect(
-      h.cliCalls.some((c) => c[0] === "cf" && c[1] === "teardown" && c.includes(INSTANCE)),
-    ).toBe(true);
+    expect(h.cliCalls.some((c) => c[0] === "teardown" && c.includes(INSTANCE))).toBe(true);
     expect(h.getStateRemoved()).toBe(true);
     assertNoSecrets(report);
   });
@@ -630,7 +628,7 @@ describe("runE2e", () => {
     expect(report.verdict).toBe("FAIL");
     expect(report.instance).toBeNull();
     expect(report.failed_stages).toEqual(["cf_init"]);
-    expect(h.cliCalls.some((c) => c[1] === "teardown")).toBe(false);
+    expect(h.cliCalls.some((c) => c[0] === "teardown")).toBe(false);
     assertNoSecrets(report);
   });
 
@@ -641,7 +639,7 @@ describe("runE2e", () => {
     expect(report.verdict).toBe("FAIL");
     expect(report.failed_stages).toEqual(["ingest"]);
     expect(report.teardown_ok).toBe(true);
-    expect(h.cliCalls.some((c) => c[1] === "teardown" && c.includes(INSTANCE))).toBe(true);
+    expect(h.cliCalls.some((c) => c[0] === "teardown" && c.includes(INSTANCE))).toBe(true);
     assertNoSecrets(report);
   });
 
@@ -652,7 +650,7 @@ describe("runE2e", () => {
     expect(report.verdict).toBe("FAIL");
     expect(report.failed_stages).toEqual(["wait_visibility"]);
     expect(report.teardown_ok).toBe(true);
-    expect(h.cliCalls.some((c) => c[1] === "teardown" && c.includes(INSTANCE))).toBe(true);
+    expect(h.cliCalls.some((c) => c[0] === "teardown" && c.includes(INSTANCE))).toBe(true);
     assertNoSecrets(report);
   });
 
@@ -965,10 +963,10 @@ describe("evaluateVerdict & helpers", () => {
   });
 
   it("extracts disposable instance name from cf init stderr", () => {
-    expect(extractInitInstanceName("[   0.0s] hapsu cf init hapsu-e2e-z9a1b2 from checkout")).toBe(
+    expect(extractInitInstanceName("[   0.0s] hapsu init hapsu-e2e-z9a1b2 from checkout")).toBe(
       "hapsu-e2e-z9a1b2",
     );
-    expect(extractInitInstanceName("hapsu cf init hapsu-prod-z9a1b2")).toBeNull();
+    expect(extractInitInstanceName("hapsu init hapsu-prod-z9a1b2")).toBeNull();
   });
 
   it("parses both plain JSON and SSE MCP RPC responses", () => {

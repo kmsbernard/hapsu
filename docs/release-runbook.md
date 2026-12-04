@@ -60,7 +60,7 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
 | **Docker Hub (`docker.io`) over GHCR** | Among external registries, Cloudflare Containers natively supports pulling only from **Docker Hub (`docker.io`)**, Amazon ECR, and GAR—direct pulls from `ghcr.io` are unsupported (verified in `wrangler` `ExternalRegistryKind`). |
 | **Single source of truth** | Version lives solely in `packages/cli/package.json` and the image name solely in `packages/cli/build.mjs`. The workflow reads `jobsImage` from `dist/package-manifest.json` produced by `pnpm pack`, avoiding naming drift or duplicate regexes. `apps/jobs/container/pyproject.toml` is not synced separately since the image tag is the version (avoiding `uv.lock` churn). |
 | **Docker Buildx `provenance: false`, `sbom: false`** | Keeps a single `linux/amd64` manifest and avoids OCI Image Index wrapper compatibility issues at runtime. |
-| **Anonymous public check (`imagetools inspect` after `docker logout`)** | Checking while logged in would silently pass even if the Docker Hub repo were accidentally private, breaking user `cf init`. Verify anonymous public pullability before publishing to npm. |
+| **Anonymous public check (`imagetools inspect` after `docker logout`)** | Checking while logged in would silently pass even if the Docker Hub repo were accidentally private, breaking user `hapsu init`. Verify anonymous public pullability before publishing to npm. |
 | **Single `publish` job + 1 approval + SHA-pinned actions** | Combining Docker push and npm publish into one `environment: release` job requires only one human approval and makes switching to digest pinning (`@sha256:`) in v1 a step-order change. All GitHub Actions are pinned by commit SHA to protect `id-token: write`. |
 | **`pnpm pack` → `npm publish <tgz> --provenance`** | Publishes the exact byte-for-byte `.tgz` that was tested, and omits `registry-url` on `actions/setup-node` so an empty `_authToken=` in `.npmrc` does not block OIDC Trusted Publishing. No `NPM_TOKEN` fallback path—OIDC only. |
 | **Single publish trigger** | Only tag pushes (`v*.*.*`) publish; `workflow_dispatch` is always a `dry-run`. |
@@ -108,17 +108,17 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
 
 ## 3. Pre-Release Checklist (G2 → M3)
 
-- [ ] **Human approval on G1 & G2 gates** (`docs/work-plan.md` §2)
+- [ ] **Human approval on G1 & G2 gates** (`docs/work-plan.md` §2 — G1 approved with exceptions 2026-12-03; awaiting G2)
 - [ ] **GitHub repository switched to Public** (prerequisite for `npm --provenance`)
-- [ ] **D7–D10 complete**: guided `cf init` (questions, browser-guided token creation, custom-domain and Access steps)
-- [ ] **D5 complete**: Resolve all `TODO(G1)` / `TODO(G2)` markers in `docs/guides/` and `README.md`
-- [ ] **Review Cloudflare Terraform Provider changelog** (`docs/work-plan.md` §8 #14)
+- [x] **D7–D10 complete**: guided `hapsu init` (questions, browser-guided token creation, custom-domain and Access steps)
+- [ ] **D5 complete**: Resolve all remaining `TODO(G2)` / `TODO(M3)` markers in `docs/guides/` and `README.md` (`TODO(G1)` and PoC 4 metrics resolved; remaining markers depend on PoC 5 / G2 / M3)
+- [x] **Review Cloudflare Terraform Provider changelog** (`docs/work-plan.md` §8 #14 — re-checked 2026-12-04: latest v5 release is still `v5.29.0`, no Containers Application resource and `cloudflare_r2_data_catalog.maintenance_config` remains `Computed: true` read-only)
 - [ ] **Apply production resource naming policy**: Update pre-G2 restrictions in `packages/cli/src/cf/naming.ts` to match the finalized policy
 - [ ] **Update publish metadata in `packages/cli/package.json`**:
-  - Remove `"private": true`
-  - Set `"version"` to the release version (e.g., `"0.1.0-rc.1"` or `"0.1.0"`)
-  - Add `"repository"` (`{ "type": "git", "url": "git+https://github.com/<owner>/hapsu.git", "directory": "packages/cli" }`), `"homepage"`, `"bugs"`, and `"keywords"`
-  - Confirm `packages/cli/README.md` and `LICENSE` inclusion (check `files` field)
+  - [ ] Remove `"private": true`
+  - [ ] Set `"version"` to the release version (e.g., `"0.1.0-rc.1"` or `"0.1.0"`)
+  - [ ] Add `"repository"` (`{ "type": "git", "url": "git+https://github.com/<owner>/hapsu.git", "directory": "packages/cli" }`), `"homepage"`, `"bugs"`, and `"keywords"`
+  - [x] Confirm `packages/cli/README.md` and `LICENSE` inclusion (`files`: `["dist", "README.md", "LICENSE"]`, parity-tested in `package-source.test.ts`)
 - [ ] **Confirm Docker Hub namespace**: Verify it matches `packages/cli/build.mjs`
 - [ ] **`pnpm check` + full Python test suites passing**
 
@@ -137,7 +137,7 @@ Check:
 1. `prepare` Job Summary accurately flags any unmet prerequisites (private repo, `private: true`, `0.0.0`, missing `repository.url`)
 2. Reusable `ci` workflow passes independently without cancelling `main` push CI
 3. `image` passes `linux/amd64`, `uid=10001`, CLI `--help`, and `pyiceberg` import checks
-4. `package` validates `jobsImage` and version in `dist/package-manifest.json`, installs cleanly outside the repo via `npm install`, and runs `hapsu --version` and `cf --help`
+4. `package` validates `jobsImage` and version in `dist/package-manifest.json`, installs cleanly outside the repo via `npm install`, and runs `hapsu --version` and `init --help`
 5. Uploaded `hapsu-npm-tarball` artifact contains no unintended files
 
 ---
@@ -155,11 +155,11 @@ Check:
    - RCs publish only to npm dist-tag `next` and Docker Hub `:<version>`, leaving `latest` untouched.
 3. **Fresh Cloudflare account final check (M3 exit criteria, `docs/work-plan.md` §2)**:
    In an environment without local Docker (or outside the repo directory), run the full flow using the published package:
-   - `npx hapsu@0.1.0-rc.1 cf init` (confirm public Docker Hub image pull without local Docker)
+   - `npx hapsu@0.1.0-rc.1 init` (confirm public Docker Hub image pull without local Docker)
    - Ingest from all 4 SDKs (RN/Web/Python Segment & PostHog) → verify visibility
    - Query all 6 Remote MCP tools
-   - `npx hapsu@0.1.0-rc.1 cf upgrade --name <instance> --source package`
-   - `npx hapsu@0.1.0-rc.1 cf teardown --name <instance>` (confirm 0 leftovers)
+   - `npx hapsu@0.1.0-rc.1 upgrade --name <instance> --source package`
+   - `npx hapsu@0.1.0-rc.1 teardown --name <instance>` (confirm 0 leftovers)
 4. **Publish stable `v0.1.0` tag**:
    - Bump `packages/cli/package.json` to `0.1.0` and merge to `main` → push tag `v0.1.0` → approve `release` Environment once → verify Docker Hub (`0.1.0`), npm (`latest`), and GitHub Release.
 

@@ -526,6 +526,68 @@ GROUP BY e.project_id`,
       ],
     },
     {
+      topic: "revenuecat",
+      text:
+        "RevenueCat webhook rows carry source_protocol = 'revenuecat' and can only be written with the " +
+        "dedicated webhook token (never a public SDK write key). Always filter on source_protocol = " +
+        "'revenuecat' for trusted revenue queries: a public write key can still send an event named " +
+        "rc_initial_purchase_event through an SDK route. Event names follow the defaults of RevenueCat's " +
+        "PostHog integration (raw type is always in properties.type): rc_initial_purchase_event, " +
+        "rc_trial_started_event, rc_renewal_event, rc_trial_converted_event, rc_cancellation_event, " +
+        "rc_trial_cancelled_event, rc_non_subscription_purchase_event, and rc_<type in lowercase>_event " +
+        "for other types (rc_expiration_event, rc_billing_issue_event, rc_product_change_event, " +
+        "rc_uncancellation_event, rc_subscription_paused_event, rc_transfer_event, ...); TEST events are " +
+        "discarded and not stored. json_get_float(properties, 'price') is USD before store commission and " +
+        "tax (0 for trials, negative for refunds on rc_cancellation_event with cancel_reason = " +
+        "'CUSTOMER_SUPPORT', NULL when unknown); price_in_purchased_currency and currency hold the local " +
+        "charge, and commission_percentage / tax_percentage are estimates. Always reduce to one row per " +
+        "(project_id, event_id) before summing price (topic at_least_once). Filter sandbox rows with " +
+        "json_get_str(properties, 'environment') = 'PRODUCTION' unless inspecting sandbox purchases. " +
+        "distinct_id is subscriber_attributes.$posthogUserId when set and usable (distinct_id_kind = " +
+        "'unknown'), else app_user_id (or transferred_to[0] / redeemed_by[0]; distinct_id_kind is " +
+        "'anonymous' if it starts with '$RCAnonymousID:', else 'user'). Regardless of which value became " +
+        "distinct_id, the RevenueCat ID is always stored in anonymous_id (when '$RCAnonymousID:') or " +
+        "user_id (otherwise); no identity_edges are emitted for RevenueCat in v0. traits holds flattened " +
+        "subscriber_attributes ({name: value}) without $ip (context.ip only when IP collection is on) or " +
+        "push tokens ($apnsTokens, $fcmTokens); country_code is the store account's country.",
+      sql: [
+        `WITH rc_events AS (
+  SELECT project_id, event_id, event_name, occurred_at, properties
+  FROM ${ev}
+  WHERE ${last30.replaceAll("\n", "\n  ")}
+    AND source_protocol = 'revenuecat'
+    AND json_get_str(properties, 'environment') = 'PRODUCTION'
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id ORDER BY received_at) = 1
+)
+SELECT project_id,
+       COUNT(*) AS events,
+       SUM(CASE WHEN json_get_float(properties, 'price') > 0 THEN json_get_float(properties, 'price') ELSE 0 END) AS gross_usd,
+       SUM(CASE WHEN json_get_float(properties, 'price') < 0 THEN json_get_float(properties, 'price') ELSE 0 END) AS refunds_usd,
+       SUM(COALESCE(json_get_float(properties, 'price'), 0)) AS net_usd
+FROM rc_events
+GROUP BY project_id`,
+        `SELECT project_id,
+       event_name,
+       store,
+       COUNT(*) AS events,
+       SUM(COALESCE(price_usd, 0)) AS net_usd
+FROM (
+  SELECT project_id,
+         event_id,
+         MAX(event_name) AS event_name,
+         MAX(json_get_str(properties, 'store')) AS store,
+         MAX(json_get_float(properties, 'price')) AS price_usd
+  FROM ${ev}
+  WHERE ${last30.replaceAll("\n", "\n  ")}
+    AND source_protocol = 'revenuecat'
+    AND json_get_str(properties, 'environment') = 'PRODUCTION'
+  GROUP BY project_id, event_id
+) per_event
+GROUP BY project_id, event_name, store
+ORDER BY net_usd DESC`,
+      ],
+    },
+    {
       topic: "limits",
       text:
         `run_sql accepts one read-only SELECT. Results default to LIMIT ${DEFAULT_LIMIT} (at most ${MAX_LIMIT}; ` +
@@ -547,7 +609,7 @@ export const getSchemaTool = defineTool({
     "__ingest_ts range, distinct_id as the only user key, at-least-once deduplication (counts vs sums), the " +
     "identity merge CTE, query cost (CTEs are rescanned per reference), the two-scan funnel, exact vs " +
     "approximate unique counts, the context dialect, the typed JSON getters, web pages and traffic sources, " +
-    "sessions and active users. Static and free; no input.",
+    "sessions, active users and RevenueCat webhook revenue queries. Static and free; no input.",
   input: z.strictObject({}),
   cacheTtlSeconds: null,
   async handler(_input, ctx) {

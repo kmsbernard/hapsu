@@ -35,9 +35,9 @@ async function scenario(t, fault = "", options = {}) {
   let customHealthPolls = 0;
   async function cli(args, config) {
     cliCalls.push(args);
-    if (args[1] === "init") {
-      assert.deepEqual(args, ["cf", "init", "--label", "p5", "--project", "p5", "--json"]);
-      config.onStderrChunk(`[0.1s] hapsu cf init hapsu-p5-`);
+    if (args[0] === "init") {
+      assert.deepEqual(args, ["init", "--label", "p5", "--project", "p5", "--json"]);
+      config.onStderrChunk(`[0.1s] hapsu init hapsu-p5-`);
       config.onStderrChunk(`abc123 from checkout\n${noise}\n`);
       clock.ms += fault === "slow_init" ? 300000 : 299999;
       if (fault === "partial_init") return { code: 1, stdout: noise, stderr: noise };
@@ -53,7 +53,7 @@ async function scenario(t, fault = "", options = {}) {
         }),
       };
     }
-    assert.deepEqual(args, ["cf", "teardown", "--name", instance, "--yes", "--json"]);
+    assert.deepEqual(args, ["teardown", "--name", instance, "--yes", "--json"]);
     clock.ms += 1000;
     return {
       code: 0,
@@ -335,7 +335,7 @@ test("Streamable HTTP, retry, merge, PII, guide SQL, metadata cache and verified
   assert.equal(report.criteria.tools.measured.visibility_polls, 2);
   assert.ok(report.criteria.tools.measured.examples_executed > 10);
   assert.deepEqual(
-    cliCalls.map((a) => a[1]),
+    cliCalls.map((a) => a[0]),
     ["init", "teardown"],
   );
 });
@@ -364,7 +364,7 @@ for (const [fault, stage, code] of [
     const { report, cliCalls } = await scenario(t, fault);
     assert.equal(report.verdict, "FAIL");
     assert.equal(report.criteria[stage].code, code);
-    assert.equal(cliCalls.at(-1)[1], "teardown");
+    assert.equal(cliCalls.at(-1)[0], "teardown");
     const cleanup = report.criteria.teardown;
     if (stage !== "teardown") assert.equal(cleanup.status, "PASS");
     else if (fault.startsWith("domain_")) {

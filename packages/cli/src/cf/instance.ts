@@ -4,12 +4,15 @@
  * they work from any machine and after any partial failure.
  */
 
-import type {
-  CatalogInfo,
-  CloudflareApi,
-  ContainerApp,
-  DurableObjectNamespaceInfo,
-  PipelineResource,
+import {
+  type AccessApp,
+  ApiError,
+  type CatalogInfo,
+  type CloudflareApi,
+  type ContainerApp,
+  type DurableObjectNamespaceInfo,
+  type PipelineResource,
+  type WorkerDomain,
 } from "./api.ts";
 import { APPS, type App, belongsTo, type InstanceNames, TABLES, type Table } from "./naming.ts";
 
@@ -49,6 +52,16 @@ export interface Snapshot {
    * namespaces it implements, with their objects.
    */
   readonly durableObjects: readonly DurableObjectNamespaceInfo[];
+  /** Workers Custom Domains attached to this instance's Workers. */
+  readonly domains: readonly WorkerDomain[];
+  /** Cloudflare Access applications owned by this instance (`name === names.worker.mcp`). */
+  readonly accessApps: readonly AccessApp[];
+  /** False when Access applications could not be listed (missing permission, Zero Trust off, or API error). */
+  readonly accessReadable: boolean;
+  /** Reason `accessReadable` is false (for honest diagnostics/warnings). */
+  readonly accessReadError?: string;
+  /** Value of the MCP Worker's `ACCESS_AUD` plain variable if configured, else null. */
+  readonly mcpAccessAud: string | null;
   readonly subdomain: string | null;
 }
 
@@ -65,18 +78,42 @@ function byName(
 }
 
 export async function discover(api: CloudflareApi, names: InstanceNames): Promise<Snapshot> {
-  const [buckets, streams, sinks, pipelines, workers, workflows, apps, namespaces, subdomain] =
-    await Promise.all([
-      api.listBuckets(),
-      api.listPipelineResources("streams"),
-      api.listPipelineResources("sinks"),
-      api.listPipelineResources("pipelines"),
-      api.listWorkers(),
-      api.listWorkflows(),
-      api.listContainerApps(),
-      api.listDurableObjectNamespaces(),
-      api.workersSubdomain(),
-    ]);
+  let accessReadable = true;
+  let accessReadError: string | undefined;
+  const [
+    buckets,
+    streams,
+    sinks,
+    pipelines,
+    workers,
+    workflows,
+    apps,
+    namespaces,
+    allDomains,
+    allAccessApps,
+    subdomain,
+  ] = await Promise.all([
+    api.listBuckets(),
+    api.listPipelineResources("streams"),
+    api.listPipelineResources("sinks"),
+    api.listPipelineResources("pipelines"),
+    api.listWorkers(),
+    api.listWorkflows(),
+    api.listContainerApps(),
+    api.listDurableObjectNamespaces(),
+    api.listWorkerDomains(),
+    // Never let an Access API failure break status/upgrade/teardown/init for instances that do
+    // not use Access; strict validation happens in `preflightAccess()` when Access is requested.
+    api.listAccessApps().catch((err: unknown) => {
+      if (err instanceof ApiError) {
+        accessReadable = false;
+        accessReadError = err.message;
+        return [] as AccessApp[];
+      }
+      throw err;
+    }),
+    api.workersSubdomain(),
+  ]);
   const bucket = buckets.includes(names.bucket);
   const catalog = bucket ? await api.catalog(names.bucket) : null;
   const workerStates: Partial<Record<App, WorkerState>> = {};
@@ -84,6 +121,14 @@ export async function discover(api: CloudflareApi, names: InstanceNames): Promis
     if (workers.includes(names.worker[app])) {
       workerStates[app] = { secrets: await api.workerSecretNames(names.worker[app]) };
     }
+  }
+  let mcpAccessAud: string | null = null;
+  if (workerStates.mcp) {
+    const bindings = await api.workerSettingsBindings(names.worker.mcp).catch(() => null);
+    const audBinding = bindings?.find(
+      (b) => b.type === "plain_text" && b.name === "ACCESS_AUD" && typeof b.text === "string",
+    );
+    mcpAccessAud = audBinding?.text?.trim() || null;
   }
   // Container applications Wrangler created for the jobs Worker are tied to it through its
   // Durable Object namespace (wrangler's own lookup in `wrangler delete`); the name check also
@@ -100,6 +145,8 @@ export async function discover(api: CloudflareApi, names: InstanceNames): Promis
       (a.namespaceId !== undefined && namespaceIds.has(a.namespaceId)) ||
       belongsTo(a.name, names.instance),
   );
+  const domains = allDomains.filter((d) => scripts.has(d.service));
+  const accessApps = allAccessApps.filter((a) => a.name === names.worker.mcp);
   return {
     bucket,
     catalog,
@@ -111,8 +158,23 @@ export async function discover(api: CloudflareApi, names: InstanceNames): Promis
     existingWorkflows: names.workflows.filter((name) => workflows.some((w) => w.name === name)),
     containerApps,
     durableObjects,
+    domains,
+    accessApps,
+    accessReadable,
+    ...(accessReadError ? { accessReadError } : {}),
+    mcpAccessAud,
     subdomain,
   };
+}
+
+/** True when the instance's MCP Worker has Cloudflare Access configured (app or `ACCESS_AUD`). */
+export function isMcpAccessProtected(snapshot: Snapshot): boolean {
+  return Boolean(snapshot.mcpAccessAud || snapshot.accessApps.length > 0);
+}
+
+/** Custom Domains attached to a specific Worker of this instance. */
+export function workerDomains(snapshot: Snapshot, worker: string): WorkerDomain[] {
+  return snapshot.domains.filter((d) => d.service === worker);
 }
 
 /** The ingest Worker's quota namespace, if deployed. */
@@ -133,6 +195,8 @@ export function missingSecrets(snapshot: Snapshot, app: App): string[] {
 /** Every resource of the instance that exists, as `kind name` lines (for prompts and listings). */
 export function existing(snapshot: Snapshot, names: InstanceNames): string[] {
   const out: string[] = [];
+  for (const a of snapshot.accessApps) out.push(`access      ${a.domain} (${a.name})`);
+  for (const d of snapshot.domains) out.push(`domain      ${d.hostname} (${d.service})`);
   for (const app of APPS) if (snapshot.workers[app]) out.push(`worker      ${names.worker[app]}`);
   for (const name of snapshot.existingWorkflows) out.push(`workflow    ${name}`);
   for (const a of snapshot.containerApps) out.push(`container   ${a.name}`);
@@ -169,4 +233,27 @@ export function isComplete(snapshot: Snapshot): boolean {
 
 export function workerUrl(subdomain: string | null, worker: string): string | null {
   return subdomain ? `https://${worker}.${subdomain}.workers.dev` : null;
+}
+
+/**
+ * Resolves the active HTTPS base URL for a public Worker (`ingest` or `mcp`), preferring
+ * an attached Custom Domain (prioritizing `preferredHostname` when just attached) over
+ * `workers.dev`, and returning `null` when `workers.dev` is disabled and no Custom Domain exists.
+ */
+export function workerIngressUrl(
+  snapshot: Snapshot,
+  worker: string,
+  workersDev: boolean | null,
+  preferredHostname?: string,
+): string | null {
+  const custom = workerDomains(snapshot, worker);
+  if (custom.length > 0) {
+    const preferred = preferredHostname
+      ? custom.find((d) => d.hostname === preferredHostname)
+      : undefined;
+    const chosen = preferred ?? custom[0];
+    return chosen ? `https://${chosen.hostname}` : null;
+  }
+  if (workersDev === false) return null;
+  return workerUrl(snapshot.subdomain, worker);
 }

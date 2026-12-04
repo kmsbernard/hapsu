@@ -1,5 +1,5 @@
 /**
- * Wrangler as a subprocess: how `hapsu cf init` creates the bucket, catalog, streams, sinks and
+ * Wrangler as a subprocess: how `hapsu init` creates the bucket, catalog, streams, sinks and
  * pipelines and deploys the three Workers. Wrangler is what Cloudflare documents for deploying
  * Workers (it bundles, uploads, builds and pushes the Container image, creates the Workflow
  * and Durable Object migrations), and the Pipelines and Basin Catalog commands are the

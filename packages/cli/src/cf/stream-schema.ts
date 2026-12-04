@@ -105,8 +105,8 @@ export async function requireMatchingStreamSchemas(
     if (differences.length) {
       throw new Error(
         `Stream schema mismatch for ${table}: ${differences.join("; ")}. No Workers were deployed. ` +
-          "Use deployment assets matching this instance's schema, or create a new instance with hapsu cf init. " +
-          "cf upgrade does not migrate streams or existing data.",
+          "Use deployment assets matching this instance's schema, or create a new instance with hapsu init. " +
+          "hapsu upgrade does not migrate streams or existing data.",
       );
     }
   }
