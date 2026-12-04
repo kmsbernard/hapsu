@@ -18,7 +18,7 @@
 import { type Io, UsageError } from "../io.ts";
 import { ApiError, type CloudflareApi, type ZoneInfo } from "./api.ts";
 import { verifyHealth } from "./deploy.ts";
-import { discover, type Snapshot, workerDomains } from "./instance.ts";
+import { discover, isMcpAccessProtected, type Snapshot, workerDomains } from "./instance.ts";
 import type { InstanceNames } from "./naming.ts";
 import { type SpinnerHandle, type WizardUi, withSpinner } from "./ui.ts";
 
@@ -538,8 +538,11 @@ export async function applyCustomDomains(options: {
         if (attached.zoneName) resolvedZoneName = attached.zoneName;
       }
 
+      const accessProtected = target.app === "mcp" && isMcpAccessProtected(options.snapshot);
       try {
-        await verifyHealth(io, target.app, `https://${target.hostname}`, verifyTimeoutSeconds);
+        await verifyHealth(io, target.app, `https://${target.hostname}`, verifyTimeoutSeconds, {
+          accessProtected,
+        });
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
         throw new Error(

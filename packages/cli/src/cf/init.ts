@@ -19,6 +19,18 @@
 import { createHash } from "node:crypto";
 import { EXIT_FAILED, EXIT_OK, type Io, Redactor } from "../io.ts";
 import { fetchWithRetry, type RetryDeps } from "../net.ts";
+import {
+  ACCESS_SERVICE_TOKENS_URL,
+  AccessApplyError,
+  type AccessConfig,
+  type AccessOutcome,
+  accessCommandFlags,
+  applyAccess,
+  buildAccessPolicies,
+  type PlannedAccessConfig,
+  preflightAccess,
+  promptAccess,
+} from "./access.ts";
 import { CloudflareApi } from "./api.ts";
 import { type Check, deps, formatChecks, preflight, type Tokens } from "./context.ts";
 import { deployWorker, existingStreamIds, poll, verifyHealth } from "./deploy.ts";
@@ -43,6 +55,7 @@ import {
   discover,
   existing,
   isComplete,
+  isMcpAccessProtected,
   missingSecrets,
   QUOTA_CLASS,
   quotaNamespace,
@@ -93,6 +106,10 @@ export interface InitOptions {
   readonly domains?: CustomDomainConfig;
   /** Pre-validated domain targets from the wizard to avoid duplicate zone lookups. */
   readonly plannedDomains?: readonly PlannedDomainTarget[];
+  /** Optional Cloudflare Access flags (`--access`, `--access-allow`). */
+  readonly access?: AccessConfig;
+  /** Pre-validated Cloudflare Access config from the wizard. */
+  readonly plannedAccess?: PlannedAccessConfig;
   /** Explicit source flags preserved in failure resume hints. */
   readonly sourceKind?: "package" | "repo";
   readonly repoFlag?: string;
@@ -387,6 +404,15 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
     workersDev = await ctx.api.workerSubdomainEnabled(o.names.worker[app]);
     config.workers_dev = workersDev;
   }
+  // Preserve ACCESS_AUD across recovery redeploys of the MCP Worker (since --secrets-file does
+  // not pass --keep-vars and would otherwise wipe ACCESS_AUD while Access stays active at the edge).
+  if (app === "mcp") {
+    const existingAud = ctx.snapshot.mcpAccessAud ?? ctx.snapshot.accessApps[0]?.aud;
+    if (existingAud) {
+      const currentVars = (config.vars ?? {}) as Record<string, string>;
+      config.vars = { ...currentVars, ACCESS_AUD: existingAud };
+    }
+  }
   const secrets = secretsFor(ctx, app);
   // Sanity: what we upload is exactly what the Worker needs, and the public Worker gets no token.
   const names = Object.keys(secrets).sort();
@@ -443,14 +469,13 @@ async function verify(ctx: Ctx): Promise<string> {
   const timeout = o.verifyTimeoutSeconds;
   const results: string[] = [];
 
+  const mcpAccessProtected =
+    isMcpAccessProtected(ctx.snapshot) && Boolean(mcp && !mcp.endsWith(".workers.dev"));
   if (ctx.deployedCredentials) {
-    for (const [app, base] of [
-      ["ingest", ingest as string],
-      ["mcp", mcp as string],
-    ] as const) {
-      await verifyHealth(io, app, base, timeout);
-      results.push(`${app} /healthz 200`);
-    }
+    await verifyHealth(io, "ingest", ingest as string, timeout);
+    results.push("ingest /healthz 200");
+    await verifyHealth(io, "mcp", mcp as string, timeout, { accessProtected: mcpAccessProtected });
+    results.push(mcpAccessProtected ? "mcp /healthz (Access-protected)" : "mcp /healthz 200");
 
     await poll(io, timeout, async () => {
       const res = await io.fetch(`${ingest}/v1/track`, {
@@ -477,49 +502,58 @@ async function verify(ctx: Ctx): Promise<string> {
     // (the ingest Worker's contract), so this proves the key and the route, not the row.
     results.push("ingest answered 200 to one event (hapsu_cf_init_check) with the new write key");
 
-    const tools = await poll(io, timeout, async () => {
-      const r = await rpc(io, `${mcp}/mcp`, creds.mcpToken, {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/list",
-        params: {},
+    if (mcpAccessProtected) {
+      results.push(
+        "mcp behind Cloudflare Access (unauthenticated Bearer tools/list check skipped)",
+      );
+    } else {
+      const tools = await poll(io, timeout, async () => {
+        const r = await rpc(io, `${mcp}/mcp`, creds.mcpToken, {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/list",
+          params: {},
+        });
+        const list = r.rpc?.result?.tools;
+        return r.status === 200 && Array.isArray(list) && list.length > 0
+          ? { ok: true, value: list.length }
+          : { ok: false, why: `mcp tools/list with the new token: HTTP ${r.status}` };
       });
-      const list = r.rpc?.result?.tools;
-      return r.status === 200 && Array.isArray(list) && list.length > 0
-        ? { ok: true, value: list.length }
-        : { ok: false, why: `mcp tools/list with the new token: HTTP ${r.status}` };
-    });
-    results.push(`mcp tools/list returned ${tools} tools`);
-    const { response: anonRes } = await fetchWithRetry(
-      (signal) =>
-        io.fetch(`${mcp}/mcp`, {
-          signal,
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            accept: "application/json, text/event-stream",
-          },
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/list",
-            params: {},
+      results.push(`mcp tools/list returned ${tools} tools`);
+      const { response: anonRes } = await fetchWithRetry(
+        (signal) =>
+          io.fetch(`${mcp}/mcp`, {
+            signal,
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              accept: "application/json, text/event-stream",
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "tools/list",
+              params: {},
+            }),
           }),
-        }),
-      { idempotent: true, sleep: io.sleep, now: () => io.now().getTime() },
-    );
-    await anonRes.body?.cancel();
-    if (anonRes.status !== 401)
-      throw new StepError(`mcp answered HTTP ${anonRes.status} without a token (expected 401)`);
-    results.push("mcp refuses requests without a token (401)");
+        { idempotent: true, sleep: io.sleep, now: () => io.now().getTime() },
+      );
+      await anonRes.body?.cancel();
+      if (anonRes.status !== 401)
+        throw new StepError(`mcp answered HTTP ${anonRes.status} without a token (expected 401)`);
+      results.push("mcp refuses requests without a token (401)");
+    }
   } else {
     for (const [app, base] of [
       ["ingest", ingest],
       ["mcp", mcp],
     ] as const) {
       if (base) {
-        await verifyHealth(io, app, base, timeout);
-        results.push(`${app} /healthz 200`);
+        const accessProtected = app === "mcp" && mcpAccessProtected;
+        await verifyHealth(io, app, base, timeout, { accessProtected });
+        results.push(
+          accessProtected ? `${app} /healthz (Access-protected)` : `${app} /healthz 200`,
+        );
       } else {
         results.push(`${app} workers.dev off (/healthz skipped)`);
       }
@@ -751,10 +785,12 @@ export type InitPlan =
       readonly alreadyComplete: boolean;
       readonly plannedDomains: readonly PlannedDomainTarget[];
       readonly zonesUnavailable: boolean;
+      readonly plannedAccess?: PlannedAccessConfig;
     };
 
 export interface PostDeployFailure {
   readonly stepId: string;
+  readonly stepLabel: string;
   readonly error: string;
   readonly retryCommand: string;
   readonly tornDown: boolean;
@@ -769,6 +805,7 @@ export type InitResult =
       readonly snapshot: Snapshot;
       readonly urls?: { readonly ingest: string | null; readonly mcp: string | null };
       readonly customDomains?: readonly DomainOutcome[];
+      readonly access?: AccessOutcome;
       readonly records?: StepRecord[];
       readonly totalSeconds?: number;
       readonly postDeployFailure?: PostDeployFailure;
@@ -789,6 +826,7 @@ export type InitResult =
       readonly records: StepRecord[];
       readonly totalSeconds: number;
       readonly customDomains?: readonly DomainOutcome[];
+      readonly access?: AccessOutcome;
       readonly postDeployFailure?: PostDeployFailure;
       readonly summaryAlreadyPrinted?: boolean;
     }
@@ -803,9 +841,14 @@ export type InitResult =
       readonly tornDown: boolean;
     };
 
-function resumeCommandFor(o: InitOptions, domainOverride?: CustomDomainConfig): string {
+function resumeCommandFor(
+  o: InitOptions,
+  domainOverride?: CustomDomainConfig,
+  accessOverride?: AccessConfig,
+): string {
   const defaultQuota = defaultQuotaBudgets(o.source, o.names);
   const domains = domainOverride ?? o.domains;
+  const access = accessOverride ?? o.access;
   return buildInitCommand({
     instanceName: o.names.instance,
     project: o.project,
@@ -815,6 +858,7 @@ function resumeCommandFor(o: InitOptions, domainOverride?: CustomDomainConfig): 
     ...(domains?.ingest ? { ingestDomain: domains.ingest } : {}),
     ...(domains?.mcp ? { mcpDomain: domains.mcp } : {}),
     ...(domains?.keepWorkersDev ? { keepWorkersDev: true } : {}),
+    ...accessCommandFlags(access),
     ...(o.sourceKind !== undefined ? { sourceKind: o.sourceKind } : {}),
     ...(o.repoFlag !== undefined ? { repo: o.repoFlag } : {}),
     verifyTimeoutSeconds: o.verifyTimeoutSeconds,
@@ -883,6 +927,32 @@ async function planInit(
   }
 
   const snapshot = await discover(api, o.names);
+
+  // Validate explicit Cloudflare Access flags BEFORE creating any resources (and in --dry-run).
+  let plannedAccess: PlannedAccessConfig | undefined = o.plannedAccess;
+  if (o.access?.enabled && !plannedAccess) {
+    try {
+      plannedAccess = await preflightAccess({
+        api,
+        names: o.names,
+        snapshot,
+        ...(o.domains?.mcp ? { mcpDomainFlag: o.domains.mcp } : {}),
+        config: o.access,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const accessCheck: Check = {
+        name: "Cloudflare Access preflight",
+        ok: false,
+        detail: msg,
+        fix: "enable Cloudflare Zero Trust, ensure an MCP Custom Domain is attached, and grant Account > Access: Apps and Policies > Edit",
+      };
+      checks.push(accessCheck);
+      reporter.preflight({ ok: false, checks: [accessCheck] }, o.tokens.single, elapsed());
+      return { kind: "preflight_failed", checks };
+    }
+  }
+
   const preserveExistingWorkers = workersComplete(snapshot, o.names);
   return {
     kind: "ready",
@@ -893,6 +963,7 @@ async function planInit(
     alreadyComplete: isComplete(snapshot),
     plannedDomains,
     zonesUnavailable,
+    ...(plannedAccess ? { plannedAccess } : {}),
   };
 }
 
@@ -939,6 +1010,37 @@ async function applyInit(
         detail,
       });
       lines.push(`  ${label.padEnd(38)} ${detail}`);
+    }
+    if (plan.plannedAccess) {
+      const p = plan.plannedAccess;
+      const policySummary = buildAccessPolicies(p.allowRules)
+        .map((pol) => pol.name)
+        .join(", ");
+      const appLabel = `Cloudflare Access app (${p.domain})`;
+      const appDetail = p.existingApp
+        ? `exists (${p.existingApp.id}; policies unchanged: ${p.existingApp.policies.join(", ") || "none"})`
+        : `create self_hosted (${policySummary})`;
+      records.push({
+        id: "access_app",
+        label: appLabel,
+        status: "planned",
+        seconds: 0,
+        detail: appDetail,
+      });
+      lines.push(`  ${appLabel.padEnd(38)} ${appDetail}`);
+      const audLabel = `set ACCESS_AUD on ${o.names.worker.mcp}`;
+      const audDetail =
+        p.existingApp && ctx.snapshot.mcpAccessAud === p.existingApp.aud
+          ? "exists, skip"
+          : "patch plain var & disable workers.dev";
+      records.push({
+        id: "access_aud",
+        label: audLabel,
+        status: "planned",
+        seconds: 0,
+        detail: audDetail,
+      });
+      lines.push(`  ${audLabel.padEnd(38)} ${audDetail}`);
     }
     return { kind: "dry_run", records, lines, quota: plan.quota };
   }
@@ -1021,6 +1123,23 @@ function formatDomainLines(outcomes: readonly DomainOutcome[]): string {
     .join("\n");
 }
 
+function formatAccessBlock(access: AccessOutcome): string {
+  const hasServiceTokens = access.policies.some((p) => /service\s*token/i.test(p));
+  const scopeNote = hasServiceTokens
+    ? "  Note        Service Token policy accepts any valid Service Token in this Zero Trust account; narrow to specific tokens in Zero Trust if needed.\n"
+    : "";
+  return (
+    "Cloudflare Access:\n" +
+    `  Domain      https://${access.domain}\n` +
+    `  App         ${access.name} (${access.status})\n` +
+    `  ACCESS_AUD  ${access.aud}${access.aud_set ? " (set on MCP Worker)" : " (not set)"}\n` +
+    `  Policies    ${access.policies.join(", ") || "(unchanged)"}\n` +
+    `  Service Tokens  ${ACCESS_SERVICE_TOKENS_URL}\n` +
+    scopeNote +
+    "\n"
+  );
+}
+
 function renderAppliedTextSummary(
   result: Extract<InitResult, { kind: "applied" }>,
   o: InitOptions,
@@ -1037,10 +1156,13 @@ function renderAppliedTextSummary(
       result.customDomains && result.customDomains.length > 0
         ? `Custom Domains:\n${formatDomainLines(result.customDomains)}\n\n`
         : "";
+    const accessBlock = result.access ? formatAccessBlock(result.access) : "";
+    const accessProtected = Boolean(result.access) || isMcpAccessProtected(result.snapshot);
     out.stdout(
       `\nHapsu instance ${o.names.instance} is ready (${seconds(result.totalSeconds * 1000)} total).\n\n` +
         `  Ingest URL  ${result.urls.ingest}\n  MCP URL     ${result.urls.mcp}\n  Project     ${o.project}\n\n` +
         domainBlock +
+        accessBlock +
         "Credentials, shown once (Hapsu stores no copy; keep them in a secret manager):\n" +
         `  Write key   ${result.credentials.write_key}\n  MCP token   ${result.credentials.mcp_token}\n\n` +
         `Spend bound: ${quotaText}. Over it, ingest answers 429 quota_exceeded.\n` +
@@ -1055,14 +1177,17 @@ function renderAppliedTextSummary(
           writeKey: result.credentials.write_key,
           mcpToken: result.credentials.mcp_token,
           names: o.names,
+          accessProtected,
         }),
     );
   } else {
+    const accessBlock = result.access ? `\n${formatAccessBlock(result.access)}` : "";
     out.stdout(
       `\nHapsu instance ${o.names.instance} is ready (${seconds(result.totalSeconds * 1000)} total).\n` +
         (result.customDomains && result.customDomains.length > 0
           ? `  Ingest URL  ${result.urls.ingest}\n  MCP URL     ${result.urls.mcp}\n`
           : "") +
+        accessBlock +
         "Existing Workers, variables, workers.dev settings and credentials were left unchanged.\n",
     );
   }
@@ -1163,6 +1288,7 @@ function renderInitResult(
                 ...(result.customDomains && result.customDomains.length > 0
                   ? { custom_domains: result.customDomains }
                   : {}),
+                ...(result.access ? { access: result.access } : {}),
                 failed_step: fail.stepId,
                 error: fail.error,
                 ...(result.records ? { steps: result.records } : {}),
@@ -1181,6 +1307,7 @@ function renderInitResult(
               `\nCustom Domains configured before error:\n${formatDomainLines(result.customDomains)}\n`,
             );
           }
+          if (result.access) out.stdout(`\n${formatAccessBlock(result.access)}`);
           if (result.urls && (result.urls.ingest || result.urls.mcp)) {
             out.stdout(
               (result.urls.ingest ? `  Ingest URL  ${result.urls.ingest}\n` : "") +
@@ -1188,17 +1315,17 @@ function renderInitResult(
             );
           }
           if (o.ui) {
-            o.ui.error(`Custom Domain setup failed: ${fail.error}`);
+            o.ui.error(`${fail.stepLabel} failed: ${fail.error}`);
             o.ui.info(`Retry with: ${fail.retryCommand}`);
-            o.ui.cancel("Custom Domain setup did not complete.");
+            o.ui.cancel(`${fail.stepLabel} did not complete.`);
           } else {
-            io.stderr(`error: Custom Domain setup failed: ${fail.error}\n`);
+            io.stderr(`error: ${fail.stepLabel} failed: ${fail.error}\n`);
             io.stderr(`Retry with: ${fail.retryCommand}\n`);
           }
         }
         return fail.failExit ? EXIT_FAILED : EXIT_OK;
       }
-      if (result.customDomains && result.customDomains.length > 0) {
+      if ((result.customDomains && result.customDomains.length > 0) || result.access) {
         if (o.json) {
           out.stdout(
             `${JSON.stringify(
@@ -1207,7 +1334,10 @@ function renderInitResult(
                 instance: result.instance,
                 status: "complete",
                 urls: result.urls,
-                custom_domains: result.customDomains,
+                ...(result.customDomains && result.customDomains.length > 0
+                  ? { custom_domains: result.customDomains }
+                  : {}),
+                ...(result.access ? { access: result.access } : {}),
                 ...(result.records ? { steps: result.records } : {}),
                 ...(result.totalSeconds !== undefined
                   ? { total_seconds: result.totalSeconds }
@@ -1219,11 +1349,20 @@ function renderInitResult(
           );
         } else {
           reporter.finished(result.instance, (result.totalSeconds ?? 0) * 1000);
+          const parts: string[] = [];
+          if (result.customDomains && result.customDomains.length > 0) {
+            parts.push(
+              `Custom Domains configured for ${result.instance}:\n${formatDomainLines(result.customDomains)}\n`,
+            );
+          }
+          if (result.access) {
+            parts.push(formatAccessBlock(result.access).trimEnd());
+          }
+          const urlLines =
+            (result.urls?.ingest ? `  Ingest URL  ${result.urls.ingest}\n` : "") +
+            (result.urls?.mcp ? `  MCP URL     ${result.urls.mcp}\n` : "");
           out.stdout(
-            `\nCustom Domains configured for ${result.instance}:\n${formatDomainLines(result.customDomains)}\n\n` +
-              (result.urls?.ingest ? `  Ingest URL  ${result.urls.ingest}\n` : "") +
-              (result.urls?.mcp ? `  MCP URL     ${result.urls.mcp}\n` : "") +
-              "\nExisting Workers, variables, and credentials were left unchanged.\n",
+            `\n${parts.join("\n")}\n${urlLines ? `\n${urlLines}` : ""}\nExisting Workers, secrets, and credentials were left unchanged.\n`,
           );
         }
         return EXIT_OK;
@@ -1296,6 +1435,7 @@ function renderInitResult(
           ...(result.customDomains && result.customDomains.length > 0
             ? { custom_domains: result.customDomains }
             : {}),
+          ...(result.access ? { access: result.access } : {}),
           ...(result.credentials
             ? {
                 credentials: result.credentials,
@@ -1321,51 +1461,68 @@ function renderInitResult(
 
       if (result.summaryAlreadyPrinted) {
         // Core summary (and credentials) were already printed immediately after deploy.
-        if (result.customDomains && result.customDomains.length > 0) {
+        const hasDomains = Boolean(result.customDomains && result.customDomains.length > 0);
+        if (hasDomains && result.customDomains) {
           out.stdout(
             `\nCustom Domains attached — updated endpoints:\n${formatDomainLines(result.customDomains)}\n\n` +
               (result.urls.ingest ? `  Ingest URL  ${result.urls.ingest}\n` : "") +
               (result.urls.mcp ? `  MCP URL     ${result.urls.mcp}\n` : ""),
           );
-          if (result.credentials && result.urls.ingest && result.urls.mcp && !fail) {
-            out.stdout(
-              `\n${snippets({
-                ingest: result.urls.ingest,
-                mcp: result.urls.mcp,
-                writeKey: result.credentials.write_key,
-                mcpToken: result.credentials.mcp_token,
-                names: o.names,
-              })}`,
-            );
-          }
+        }
+        if (result.access) {
+          out.stdout(`\n${formatAccessBlock(result.access)}`);
+        }
+        if (
+          (hasDomains || result.access) &&
+          result.credentials &&
+          result.urls.ingest &&
+          result.urls.mcp &&
+          !fail
+        ) {
+          out.stdout(
+            `\n${snippets({
+              ingest: result.urls.ingest,
+              mcp: result.urls.mcp,
+              writeKey: result.credentials.write_key,
+              mcpToken: result.credentials.mcp_token,
+              names: o.names,
+              accessProtected: Boolean(result.access) || isMcpAccessProtected(result.snapshot),
+            })}`,
+          );
         }
         if (fail) {
           if (o.ui) {
-            o.ui.warn(`Custom Domain setup did not complete: ${fail.error}`);
+            o.ui.warn(`${fail.stepLabel} did not complete: ${fail.error}`);
             o.ui.info(`Your instance is live. Retry with: ${fail.retryCommand}`);
           } else {
-            io.stderr(`error: Custom Domain setup failed: ${fail.error}\n`);
+            io.stderr(`error: ${fail.stepLabel} failed: ${fail.error}\n`);
             io.stderr(`Retry with: ${fail.retryCommand}\n`);
           }
           return fail.failExit ? EXIT_FAILED : EXIT_OK;
         }
-        if (result.customDomains && result.customDomains.length > 0 && o.ui) {
-          o.ui.outro(`Custom Domains ready for ${o.names.instance}.`);
+        if ((hasDomains || result.access) && o.ui) {
+          o.ui.outro(
+            hasDomains && result.access
+              ? `Edge hardening (Custom Domains + Cloudflare Access) ready for ${o.names.instance}.`
+              : result.access
+                ? `Cloudflare Access ready for ${o.names.instance}.`
+                : `Custom Domains ready for ${o.names.instance}.`,
+          );
         }
         return EXIT_OK;
       }
 
-      // Summary was not pre-printed (e.g. non-interactive / explicit domain flags).
+      // Summary was not pre-printed (e.g. non-interactive / explicit post-deploy flags).
       if (!fail?.tornDown) {
         renderAppliedTextSummary(result, o, out, reporter);
       }
       if (fail) {
         if (o.ui) {
-          o.ui.error(`Custom Domain setup failed: ${fail.error}`);
+          o.ui.error(`${fail.stepLabel} failed: ${fail.error}`);
           if (!fail.tornDown) o.ui.info(`Retry with: ${fail.retryCommand}`);
-          o.ui.cancel("Custom Domain setup did not complete.");
+          o.ui.cancel(`${fail.stepLabel} did not complete.`);
         } else {
-          io.stderr(`error: Custom Domain setup failed: ${fail.error}\n`);
+          io.stderr(`error: ${fail.stepLabel} failed: ${fail.error}\n`);
           if (!fail.tornDown) io.stderr(`Retry with: ${fail.retryCommand}\n`);
         }
         return fail.failExit ? EXIT_FAILED : EXIT_OK;
@@ -1421,7 +1578,10 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
 
   // Single unified SIGINT guard spanning BOTH core deploy AND post-deploy steps (D9/D10),
   // installed for every real (non-dry-run) run so Ctrl+C during any spinner never loses keys.
-  const resumeCmd = resumeCommandFor(o);
+  let resumeCmd = resumeCommandFor(o);
+  const setResumeCmd = (next: string) => {
+    resumeCmd = next;
+  };
   const teardownCmd = `hapsu cf teardown --name ${o.names.instance}`;
   let activeSpin: SpinnerHandle | undefined;
   let credentialsEmitted = false;
@@ -1470,11 +1630,12 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
   try {
     let result = await applyInit(plan, ctx, out, reporter, elapsed, setActiveSpin);
 
-    // In guided interactive mode without explicit domain flags, print the full deploy summary
+    // In guided interactive mode without explicit post-deploy flags, print the full deploy summary
     // and credentials BEFORE running optional post-deploy prompts/spinners so SIGHUP, crashes,
-    // or Ctrl+C during zone lookup can never lose newly generated credentials.
-    const hasExplicitDomains = plan.plannedDomains.length > 0;
-    if (result.kind === "applied" && !o.json && o.ui && !hasExplicitDomains) {
+    // or Ctrl+C during zone/Access lookup can never lose newly generated credentials.
+    const hasExplicitPostDeploy =
+      plan.plannedDomains.length > 0 || plan.plannedAccess !== undefined;
+    if (result.kind === "applied" && !o.json && o.ui && !hasExplicitPostDeploy) {
       renderAppliedTextSummary(result, o, out, reporter);
       credentialsEmitted = true;
       result = { ...result, summaryAlreadyPrinted: true };
@@ -1490,10 +1651,12 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
         reporter,
         elapsed,
         plannedDomains: plan.plannedDomains,
+        ...(plan.plannedAccess ? { plannedAccess: plan.plannedAccess } : {}),
         setActiveSpin,
+        setResumeCmd,
         summaryAlreadyPrinted: result.kind === "applied" && result.summaryAlreadyPrinted === true,
       },
-      [customDomainsPostDeployStep],
+      [customDomainsPostDeployStep, cloudflareAccessPostDeployStep],
     );
     return renderInitResult(finalResult, o, io, out, reporter);
   } finally {
@@ -1530,7 +1693,7 @@ async function resolveEffectiveUrls(
   };
 }
 
-// --- Post-Deploy Step Framework (D9 Custom Domains, extensible for D10 Cloudflare Access) ----
+// --- Post-Deploy Step Framework (D9 Custom Domains, D10 Cloudflare Access) ------------------
 
 interface PostDeployContext {
   readonly o: InitOptions;
@@ -1540,7 +1703,9 @@ interface PostDeployContext {
   readonly reporter: InitReporter;
   readonly elapsed: () => number;
   readonly plannedDomains: readonly PlannedDomainTarget[];
+  readonly plannedAccess?: PlannedAccessConfig;
   readonly setActiveSpin: (spin: SpinnerHandle | undefined) => void;
+  readonly setResumeCmd: (cmd: string) => void;
   readonly summaryAlreadyPrinted: boolean;
 }
 
@@ -1549,6 +1714,9 @@ interface PostDeployState {
   urls: { readonly ingest: string | null; readonly mcp: string | null };
   records: StepRecord[];
   customDomains: DomainOutcome[];
+  access?: AccessOutcome;
+  /** Tracks whether interactive Custom Domain setup kept workers.dev enabled (blocks Access). */
+  keptWorkersDev?: boolean;
   failure?: PostDeployFailure;
 }
 
@@ -1609,6 +1777,7 @@ async function runPostDeploySteps(
       urls: state.urls,
       records: state.records,
       ...(state.customDomains.length > 0 ? { customDomains: state.customDomains } : {}),
+      ...(state.access ? { access: state.access } : {}),
       ...(state.failure ? { postDeployFailure: state.failure } : {}),
       totalSeconds: ctx.elapsed() / 1000,
     };
@@ -1616,8 +1785,11 @@ async function runPostDeploySteps(
   return {
     ...result,
     snapshot: state.snapshot,
-    ...(state.customDomains.length > 0 || state.failure ? { urls: state.urls } : {}),
+    ...(state.customDomains.length > 0 || state.access || state.failure
+      ? { urls: state.urls }
+      : {}),
     ...(state.customDomains.length > 0 ? { customDomains: state.customDomains } : {}),
+    ...(state.access ? { access: state.access } : {}),
     ...(state.records.length > 0 ? { records: state.records } : {}),
     ...(state.failure ? { postDeployFailure: state.failure } : {}),
     totalSeconds: ctx.elapsed() / 1000,
@@ -1687,6 +1859,7 @@ const customDomainsPostDeployStep: PostDeployStep = {
       state.snapshot = applied.snapshot;
       state.customDomains.push(...applied.outcomes);
       state.records.push(...applied.records);
+      if (!disableWorkersDev) state.keptWorkersDev = true;
       state.urls = await resolveEffectiveUrls(api, applied.snapshot, o.names, {
         ...(chosenConfig.ingest ? { ingest: chosenConfig.ingest } : {}),
         ...(chosenConfig.mcp ? { mcp: chosenConfig.mcp } : {}),
@@ -1719,11 +1892,105 @@ const customDomainsPostDeployStep: PostDeployStep = {
       });
       state.failure = {
         stepId: "custom_domains",
+        stepLabel: "Custom Domain setup",
         error: message,
         retryCommand,
         tornDown: false,
         // Exit 1 when explicit flags failed or when running against an already-complete instance;
         // on a fresh interactive deploy where core deploy succeeded, keep exit 0 after warning.
+        failExit: explicitMode || baseKind === "complete",
+      };
+    }
+  },
+};
+
+const cloudflareAccessPostDeployStep: PostDeployStep = {
+  id: "cloudflare_access",
+  async run(ctx, state, baseKind) {
+    const { o, api, io, reporter, elapsed, setActiveSpin } = ctx;
+    const explicitMode = ctx.plannedAccess !== undefined;
+    let planned: PlannedAccessConfig | null;
+
+    if (explicitMode) {
+      planned = ctx.plannedAccess ?? null;
+    } else if (o.ui) {
+      try {
+        planned = await promptAccess({
+          api,
+          ui: o.ui,
+          names: o.names,
+          snapshot: state.snapshot,
+          alreadyComplete: baseKind === "complete",
+          ...(o.domains?.keepWorkersDev || state.keptWorkersDev ? { keepWorkersDev: true } : {}),
+          onSpinner: setActiveSpin,
+        });
+      } catch (err) {
+        if (err instanceof CancelledError) {
+          o.ui.info("Cloudflare Access setup skipped — your instance is still ready.");
+          return;
+        }
+        throw err;
+      }
+    } else {
+      return;
+    }
+
+    if (!planned) return;
+
+    const chosenAccess: AccessConfig = { enabled: true, allowRules: planned.allowRules };
+    const existingAppAccess: AccessConfig = { enabled: true, allowRules: [] };
+    if (planned.existingApp) {
+      ctx.setResumeCmd(resumeCommandFor(o, undefined, existingAppAccess));
+    }
+
+    try {
+      const applied = await applyAccess({
+        api,
+        io,
+        names: o.names,
+        snapshot: state.snapshot,
+        planned,
+        verifyTimeoutSeconds: o.verifyTimeoutSeconds,
+        reporter,
+        elapsed,
+        onSpinner: setActiveSpin,
+        onAppReady: () => ctx.setResumeCmd(resumeCommandFor(o, undefined, existingAppAccess)),
+      });
+      state.snapshot = applied.snapshot;
+      state.access = applied.outcome;
+      state.records.push(...applied.records);
+      if (state.urls.ingest === null && state.urls.mcp === null) {
+        state.urls = await resolveEffectiveUrls(api, applied.snapshot, o.names, {
+          mcp: applied.outcome.domain,
+        });
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      let appRemains = Boolean(planned.existingApp);
+      if (err instanceof AccessApplyError) {
+        state.snapshot = err.snapshot;
+        if (err.outcome) {
+          state.access = err.outcome;
+          appRemains = true;
+        }
+        state.records.push(...err.records);
+      }
+      if (state.urls.ingest === null && state.urls.mcp === null) {
+        state.urls = await resolveEffectiveUrls(api, state.snapshot, o.names);
+      }
+      // Once the Access app exists on Cloudflare, retry with `--access` (not `--access-allow`)
+      // so preflight does not reject the retry command for trying to overwrite policies (P2-N1).
+      const retryCommand = resumeCommandFor(
+        o,
+        undefined,
+        appRemains ? existingAppAccess : chosenAccess,
+      );
+      state.failure = {
+        stepId: "cloudflare_access",
+        stepLabel: "Cloudflare Access setup",
+        error: message,
+        retryCommand,
+        tornDown: false,
         failExit: explicitMode || baseKind === "complete",
       };
     }

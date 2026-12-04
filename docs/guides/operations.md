@@ -41,7 +41,26 @@ Why this matters in production:
 
 ### Step 2: Protect `hapsu-mcp` with Cloudflare Access (recommended for teams)
 
-By default, `hapsu-mcp` authenticates callers with static Bearer tokens (`MCP_AUTH_TOKENS`). For shared team access or web connectors, put Cloudflare Access in front of `mcp.example.com`:
+By default, `hapsu-mcp` authenticates callers with static Bearer tokens (`MCP_AUTH_TOKENS`). For shared team access or web connectors, put Cloudflare Access in front of `mcp.example.com` directly with `hapsu cf init` (requires Cloudflare Zero Trust enabled on your account and `Account > Access: Apps and Policies > Edit` on your deploy token):
+
+```bash
+# Non-interactive (attaches domains, disables workers.dev, creates Access app + policies, sets ACCESS_AUD)
+hapsu cf init --name <instance> \
+  --ingest-domain events.example.com \
+  --mcp-domain mcp.example.com \
+  --access-allow @example.com \
+  --yes
+
+# Or add Access to an existing instance that already has an MCP Custom Domain
+hapsu cf init --name <instance> --access-allow @example.com --yes
+
+# Or run interactively to configure Custom Domains and Access step by step
+hapsu cf init --name <instance>
+```
+
+Use `--access` without `--access-allow` to create a Service-Token-only policy (`non_identity`, `any_valid_service_token`). (`--access-allow` applies when creating the Access application; on subsequent runs against an existing app, pass `--access` to keep existing policies and manage policy edits in Zero Trust.) Note that `any_valid_service_token` accepts **any valid Service Token** in your Zero Trust account — if other internal apps share the same Zero Trust account and you want tighter scoping, narrow the policy to specific Service Tokens in **Zero Trust > Access > Applications**. (`hapsu cf status --name <instance>` shows the Access application and `ACCESS_AUD` match status; `hapsu cf upgrade` recognizes Access edge challenges on `/healthz`; `hapsu cf teardown --name <instance>` deletes the instance's Access application automatically when your token has `Access: Apps and Policies Edit`.)
+
+You can also configure Access manually:
 
 1. In **Cloudflare Zero Trust > Access > Applications**, create a **Self-hosted** application for `mcp.example.com` and define who is allowed to reach it.
 2. Copy the application's **Application Audience (AUD)** tag.

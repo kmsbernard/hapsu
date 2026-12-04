@@ -5,9 +5,11 @@ import { describeNetworkError, fetchWithRetry, type RetryDeps } from "../net.ts"
 import { table } from "../text.ts";
 import { CloudflareApi } from "./api.ts";
 import type { Tokens } from "./context.ts";
+import { isAccessChallengeResponse } from "./deploy.ts";
 import {
   discover,
   isComplete,
+  isMcpAccessProtected,
   missingSecrets,
   QUOTA_CLASS,
   quotaNamespace,
@@ -17,11 +19,16 @@ import {
 import { fetchPipelineDrops, formatPipelineDrops, pipelineDropsJson } from "./metrics.ts";
 import { APPS, type InstanceNames, TABLES } from "./naming.ts";
 
-async function health(io: Io, url: string | null, retry: RetryDeps): Promise<string> {
+async function health(
+  io: Io,
+  url: string | null,
+  retry: RetryDeps,
+  accessProtected = false,
+): Promise<string> {
   if (!url) return "-";
   try {
     const { response: res } = await fetchWithRetry(
-      (signal) => io.fetch(`${url}/healthz`, { signal }),
+      (signal) => io.fetch(`${url}/healthz`, { signal, redirect: "manual" }),
       {
         idempotent: true,
         maxAttempts: 3,
@@ -29,6 +36,9 @@ async function health(io: Io, url: string | null, retry: RetryDeps): Promise<str
       },
     );
     await res.body?.cancel();
+    if (accessProtected && isAccessChallengeResponse(res)) {
+      return `HTTP ${res.status} (Access-protected)`;
+    }
     return `HTTP ${res.status}`;
   } catch (err) {
     return describeNetworkError(err);
@@ -107,7 +117,8 @@ export async function runStatus(
     // cleanup is always private; ingest/mcp prefer Custom Domain, falling back to workers.dev.
     const url = app === "cleanup" ? null : workerIngressUrl(s, n.worker[app], workersDev);
     primaryUrls[app] = w ? url : null;
-    const h = w && url ? await health(rawIo, url, retry) : "-";
+    const accessProtected = app === "mcp" && isMcpAccessProtected(s);
+    const h = w && url ? await health(rawIo, url, retry, accessProtected) : "-";
     const state = !w
       ? "MISSING"
       : missing.length
@@ -136,6 +147,24 @@ export async function runStatus(
       "domain",
       d.hostname,
       `-> ${d.service}${d.zoneName ? ` (zone ${d.zoneName})` : ""}`,
+    ]);
+  }
+  for (const a of s.accessApps) {
+    const audState =
+      s.mcpAccessAud === a.aud
+        ? "ACCESS_AUD matched"
+        : s.mcpAccessAud
+          ? "ACCESS_AUD MISMATCH"
+          : "ACCESS_AUD missing";
+    rows.push(["access", a.domain, `-> ${a.name} (${audState})`]);
+  }
+  if (s.mcpAccessAud && s.accessApps.length === 0) {
+    rows.push([
+      "access",
+      "ACCESS_AUD",
+      s.accessReadable
+        ? "set on mcp Worker (external Access app)"
+        : "set on mcp Worker (Access apps not readable with this token)",
     ]);
   }
   for (const name of n.workflows) {
@@ -167,9 +196,19 @@ export async function runStatus(
     service: d.service,
     zone_name: d.zoneName,
   }));
+  const accessJson = {
+    aud: s.mcpAccessAud,
+    readable: s.accessReadable,
+    apps: s.accessApps.map((a) => ({
+      id: a.id,
+      name: a.name,
+      domain: a.domain,
+      aud: a.aud,
+    })),
+  };
   if (o.json) {
     io.stdout(
-      `${JSON.stringify({ instance: n.instance, complete, urls, domains: domainsJson, workers, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
+      `${JSON.stringify({ instance: n.instance, complete, urls, domains: domainsJson, access: accessJson, workers, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
     );
   } else {
     io.stdout(

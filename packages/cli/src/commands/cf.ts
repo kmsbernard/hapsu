@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { type AccessConfig, parseAccessAllowRules } from "../cf/access.ts";
 import { deps, resolveAccount, resolveTokens } from "../cf/context.ts";
 import { type CustomDomainConfig, checkHostnameFlag, targetsFromConfig } from "../cf/domains.ts";
 import { runInit } from "../cf/init.ts";
@@ -67,6 +68,12 @@ init:
   --mcp-domain <host>      Attach a Worker Custom Domain to <instance>-mcp (e.g.
                            mcp.example.com). Must differ from --ingest-domain.
   --keep-workers-dev       Keep workers.dev enabled after Custom Domains verify.
+  --access                 Protect the MCP Custom Domain with a Self-hosted Cloudflare Access
+                           application (Service Token policy) and set ACCESS_AUD on the MCP
+                           Worker. Requires Zero Trust enabled and an MCP Custom Domain, and
+                           disables workers.dev on the MCP Worker.
+  --access-allow <rules>   Comma-separated emails or email domains for the Access Allow policy
+                           (e.g. @example.com,alice@example.com). Implies --access.
   --teardown-on-failure    If a step fails, delete the whole instance (for CI).
   --verify-timeout <s>     Seconds to wait for new URLs to answer (default 120).
   --quota-daily <size>     Per-write-key byte budget per UTC day, decompressed (default
@@ -101,11 +108,11 @@ upgrade:
 
 teardown:
   Lists everything of the instance, asks you to type its name, then deletes container
-  applications, Custom Domains, Workers (with their Durable Object namespaces), the
-  Workflow, registry images, pipelines, sinks, streams, the tables and every object in
-  the bucket, and the bucket, and lists the account again to show nothing is left.
-  (Cloudflare does not auto-delete Advanced Certificates on your zone.) This deletes all
-  collected events and cannot be undone.
+  applications, Cloudflare Access applications, Custom Domains, Workers (with their Durable
+  Object namespaces), the Workflow, registry images, pipelines, sinks, streams, the tables
+  and every object in the bucket, and the bucket, and lists the account again to show nothing
+  is left. (Cloudflare does not auto-delete Advanced Certificates on your zone.) This deletes
+  all collected events and cannot be undone.
   -y, --yes                Do not ask (required without a terminal).
 
 Tokens (environment variables, or pasted without echo in guided \`cf init\`; never flags):
@@ -113,7 +120,8 @@ Tokens (environment variables, or pasted without echo in guided \`cf init\`; nev
       Deploy token, used only by this command and Wrangler, never stored in a Worker. Account
       permissions: Workers Scripts Edit, Workers R2 Storage Edit, Workers R2 Data Catalog
       (Basin Catalog) Edit, Pipelines Edit, Containers Edit (plus optional Zone Read for
-      interactive Custom Domain zone listing, and optional Account Analytics Read).
+      interactive Custom Domain zone listing, optional Access: Apps and Policies Edit for
+      Cloudflare Access, and optional Account Analytics Read).
   HAPSU_DATA_TOKEN
       R2 Admin Read & Write token (R2 > Manage API tokens), also with Basin Catalog write.
       Stored in the sinks, the catalog maintenance settings and the cleanup Worker.
@@ -144,6 +152,8 @@ const OPTIONS = {
   "ingest-domain": { type: "string" },
   "mcp-domain": { type: "string" },
   "keep-workers-dev": { type: "boolean" },
+  access: { type: "boolean" },
+  "access-allow": { type: "string" },
   "dry-run": { type: "boolean" },
   json: { type: "boolean" },
   repo: { type: "string" },
@@ -169,6 +179,8 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
     "ingest-domain",
     "mcp-domain",
     "keep-workers-dev",
+    "access",
+    "access-allow",
     "dry-run",
     "json",
     "yes",
@@ -280,6 +292,18 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
   // Validates distinct ingest/mcp hostnames in one place (domains.ts).
   targetsFromConfig(domains);
 
+  const accessAllowRules =
+    flags["access-allow"] !== undefined ? parseAccessAllowRules(flags["access-allow"]) : [];
+  const access: AccessConfig | undefined =
+    flags.access === true || accessAllowRules.length > 0
+      ? { enabled: true, allowRules: accessAllowRules }
+      : undefined;
+  if (access && flags["keep-workers-dev"]) {
+    throw new UsageError(
+      "--access / --access-allow cannot be combined with --keep-workers-dev: leaving workers.dev enabled bypasses hostname Access",
+    );
+  }
+
   let hours: number | undefined;
   if (flags.hours !== undefined) {
     hours = Number(flags.hours);
@@ -304,6 +328,11 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
       "--keep-workers-dev requires --ingest-domain or --mcp-domain in non-interactive mode",
     );
   }
+  if (sub === "init" && access && !mcpDomain && explicitName === undefined) {
+    throw new UsageError(
+      "--access / --access-allow requires --mcp-domain <host> (or --name <instance> with an existing MCP Custom Domain)",
+    );
+  }
 
   if (sub === "init" && !nonInteractive) {
     const source = resolveSource(flags.repo, io.env, cwd, sourceKind);
@@ -319,6 +348,7 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
         ...(quotaDailyBytes !== undefined ? { quotaDailyFlag: quotaDailyBytes } : {}),
         ...(quotaHourlyBytes !== undefined ? { quotaHourlyFlag: quotaHourlyBytes } : {}),
         ...(domains ? { domains } : {}),
+        ...(access ? { access } : {}),
         singleToken: flags["single-token"] === true,
         dryRun: flags["dry-run"] === true,
         teardownOnFailure: flags["teardown-on-failure"] === true,
@@ -396,6 +426,7 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
       verifyTimeoutSeconds,
       quota,
       ...(domains ? { domains } : {}),
+      ...(access ? { access } : {}),
       ...(sourceKind !== undefined ? { sourceKind } : {}),
       ...(flags.repo !== undefined ? { repoFlag: flags.repo } : {}),
     },

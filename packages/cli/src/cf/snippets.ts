@@ -1,5 +1,6 @@
 /** Copy-paste client configuration printed once at the end of `cf init`. */
 
+import { ACCESS_SERVICE_TOKENS_URL } from "./access.ts";
 import type { InstanceNames } from "./naming.ts";
 
 export function snippets(v: {
@@ -8,8 +9,22 @@ export function snippets(v: {
   writeKey: string;
   mcpToken: string;
   names: InstanceNames;
+  accessProtected?: boolean;
 }): string {
   const ingestHost = v.ingest.replace(/^https?:\/\//, "");
+  const mcpSnippets = v.accessProtected
+    ? `Claude Code (Cloudflare Access Service Token — create at ${ACCESS_SERVICE_TOKENS_URL}):
+  claude mcp add --transport http hapsu ${v.mcp} \\
+    --header "CF-Access-Client-Id: <client-id>" \\
+    --header "CF-Access-Client-Secret: <client-secret>"
+
+Cursor and other clients (mcp.json, Cloudflare Access Service Token):
+  {"mcpServers":{"hapsu":{"url":"${v.mcp}","headers":{"CF-Access-Client-Id":"<client-id>","CF-Access-Client-Secret":"<client-secret>"}}}}`
+    : `Claude Code:
+  claude mcp add --transport http hapsu ${v.mcp} --header "Authorization: Bearer ${v.mcpToken}"
+
+Cursor and other clients (mcp.json):
+  {"mcpServers":{"hapsu":{"url":"${v.mcp}","headers":{"Authorization":"Bearer ${v.mcpToken}"}}}}`;
   return `Segment React Native (@segment/analytics-react-native):
   createClient({
     writeKey: "${v.writeKey}",
@@ -38,11 +53,7 @@ curl:
   curl -u "${v.writeKey}:" -H 'content-type: application/json' ${v.ingest}/v1/track \\
     -d '{"event":"Signed Up","userId":"user-1"}'
 
-Claude Code:
-  claude mcp add --transport http hapsu ${v.mcp} --header "Authorization: Bearer ${v.mcpToken}"
-
-Cursor and other clients (mcp.json):
-  {"mcpServers":{"hapsu":{"url":"${v.mcp}","headers":{"Authorization":"Bearer ${v.mcpToken}"}}}}
+${mcpSnippets}
 
 Lost a credential? Replace it (this redeploys the Worker):
   wrangler secret put INGEST_WRITE_KEYS --name ${v.names.worker.ingest}   # {"<new key>":"<project>"}

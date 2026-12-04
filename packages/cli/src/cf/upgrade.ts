@@ -2,7 +2,13 @@ import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
 import { CloudflareApi } from "./api.ts";
 import { deps, type Tokens } from "./context.ts";
 import { deployWorker, existingStreamIds, poll, verifyHealth } from "./deploy.ts";
-import { discover, missingSecrets, type Snapshot, workerIngressUrl } from "./instance.ts";
+import {
+  discover,
+  isMcpAccessProtected,
+  missingSecrets,
+  type Snapshot,
+  workerIngressUrl,
+} from "./instance.ts";
 import { APPS, type App, type InstanceNames, TABLES } from "./naming.ts";
 import { type DeploySource, workerConfig } from "./source.ts";
 import { requireMatchingStreamSchemas } from "./stream-schema.ts";
@@ -54,6 +60,7 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
   const deployed: App[] = [];
   const verified: App[] = [];
   const healthSkipped: App[] = [];
+  const accessEdgeOnly: App[] = [];
   const workersDevByApp: Partial<Record<App, boolean>> = {};
   const report = {
     instance: o.names.instance,
@@ -122,7 +129,10 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
         const url =
           app === "cleanup" ? null : workerIngressUrl(snapshot, o.names.worker[app], workersDev);
         if (app !== "cleanup" && url) {
-          await verifyHealth(io, app, url, o.verifyTimeoutSeconds);
+          const accessProtected =
+            app === "mcp" && isMcpAccessProtected(snapshot) && !url.endsWith(".workers.dev");
+          await verifyHealth(io, app, url, o.verifyTimeoutSeconds, { accessProtected });
+          if (accessProtected) accessEdgeOnly.push(app);
         } else {
           healthSkipped.push(app);
         }
@@ -132,6 +142,9 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
     const verifiedLine = verified.length
       ? `Verified: ${verified
           .map((app) => {
+            if (accessEdgeOnly.includes(app)) {
+              return `${app} (Access-protected: edge challenge only)`;
+            }
             if (!healthSkipped.includes(app)) return app;
             return app === "cleanup"
               ? `${app} (private)`

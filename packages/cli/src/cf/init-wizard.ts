@@ -18,6 +18,12 @@
 
 import { EXIT_FAILED, type Io, Redactor } from "../io.ts";
 import type { RetryDeps } from "../net.ts";
+import {
+  type AccessConfig,
+  accessCommandFlags,
+  type PlannedAccessConfig,
+  preflightAccess,
+} from "./access.ts";
 import { CloudflareApi } from "./api.ts";
 import { deps, preflight, type Tokens } from "./context.ts";
 import {
@@ -170,6 +176,7 @@ export interface GuidedInitInput {
   readonly quotaDailyFlag?: number;
   readonly quotaHourlyFlag?: number;
   readonly domains?: CustomDomainConfig;
+  readonly access?: AccessConfig;
   readonly singleToken: boolean;
   readonly dryRun: boolean;
   readonly teardownOnFailure: boolean;
@@ -192,6 +199,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
     readonly project: string;
     readonly quota: QuotaBudgets;
     readonly plannedDomains?: readonly PlannedDomainTarget[];
+    readonly plannedAccess?: PlannedAccessConfig;
     readonly reproduce?: {
       readonly label: string;
       readonly command: string;
@@ -208,6 +216,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
       await resolveGuidedTokens({
         env: rawIo.env,
         singleToken: input.singleToken,
+        ...(input.access?.enabled ? { requireAccess: true } : {}),
         ...(input.accountIdFlag !== undefined ? { accountIdFlag: input.accountIdFlag } : {}),
         io: safeIo,
         ui,
@@ -316,8 +325,39 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
       }
     }
 
+    // Validate explicit Cloudflare Access flags BEFORE asking to deploy (or running dry-run).
+    let plannedAccess: PlannedAccessConfig | undefined;
+    if (input.access?.enabled) {
+      const accessCfg = input.access;
+      try {
+        plannedAccess = await withSpinner(
+          ui,
+          "Validating Cloudflare Access flags...",
+          () =>
+            preflightAccess({
+              api,
+              names,
+              snapshot,
+              ...(input.domains?.mcp ? { mcpDomainFlag: input.domains.mcp } : {}),
+              config: accessCfg,
+            }),
+          {
+            onSuccess: (p) =>
+              p.existingApp
+                ? `Cloudflare Access app verified (${p.domain})`
+                : `Cloudflare Access ready for ${p.domain}`,
+            onError: () => "Cloudflare Access preflight failed",
+          },
+        );
+      } catch (err) {
+        ui.error(err instanceof Error ? err.message : String(err));
+        ui.cancel("Setup stopped. Nothing was created.");
+        return EXIT_FAILED;
+      }
+    }
+
     // If the instance is already complete (and not dry-run), skip prompts and delegate to runInit
-    // so "already complete" handling and post-deploy steps (Custom Domains, future Access) live in one place.
+    // so "already complete" handling and post-deploy steps (Custom Domains, Cloudflare Access) live in one place.
     if (isComplete(snapshot) && !input.dryRun) {
       prepared = {
         tokens,
@@ -327,6 +367,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         project: input.projectFlag ?? "default",
         quota: {},
         ...(plannedDomains ? { plannedDomains } : {}),
+        ...(plannedAccess ? { plannedAccess } : {}),
       };
     } else {
       const preserveExistingWorkers = workersComplete(snapshot, names);
@@ -369,6 +410,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         ...(input.domains?.ingest ? { ingestDomain: input.domains.ingest } : {}),
         ...(input.domains?.mcp ? { mcpDomain: input.domains.mcp } : {}),
         ...(input.domains?.keepWorkersDev ? { keepWorkersDev: true } : {}),
+        ...accessCommandFlags(input.access),
         ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
         ...(input.repoFlag !== undefined ? { repo: input.repoFlag } : {}),
         verifyTimeoutSeconds: input.verifyTimeoutSeconds,
@@ -436,6 +478,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         project,
         quota,
         ...(plannedDomains ? { plannedDomains } : {}),
+        ...(plannedAccess ? { plannedAccess } : {}),
         reproduce,
       };
     }
@@ -448,7 +491,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
   }
 
   // Deployment and post-deploy phases (outside pre-deploy CancelledError handler so post-deploy
-  // cancellation in Custom Domains or future Access steps never misreports "Nothing was created").
+  // cancellation in Custom Domains or Cloudflare Access steps never misreports "Nothing was created").
   return await runInit(
     {
       names: prepared.names,
@@ -467,6 +510,8 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
       ui,
       ...(input.domains ? { domains: input.domains } : {}),
       ...(prepared.plannedDomains ? { plannedDomains: prepared.plannedDomains } : {}),
+      ...(input.access ? { access: input.access } : {}),
+      ...(prepared.plannedAccess ? { plannedAccess: prepared.plannedAccess } : {}),
       ...(prepared.reproduce ? { reproduce: prepared.reproduce } : {}),
       ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
       ...(input.repoFlag !== undefined ? { repoFlag: input.repoFlag } : {}),

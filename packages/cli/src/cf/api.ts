@@ -10,6 +10,7 @@
 import { fetchWithRetry, NetworkRetryError, type RetryDeps, redactSecrets } from "../net.ts";
 
 export const CF_API = "https://api.cloudflare.com/client/v4";
+export const ZERO_TRUST_DASHBOARD_URL = "https://one.dash.cloudflare.com/";
 
 const IDEMPOTENT_METHODS: ReadonlySet<string> = new Set([
   "GET",
@@ -101,6 +102,31 @@ export interface WorkerDomain {
   readonly environment: string;
 }
 
+export interface AccessPolicyInput {
+  readonly name: string;
+  readonly decision: "allow" | "non_identity";
+  readonly include: readonly Record<string, unknown>[];
+}
+
+export interface AccessApp {
+  readonly id: string;
+  readonly name: string;
+  readonly domain: string;
+  readonly aud: string;
+  readonly type: string;
+  /** Policy names reported by Cloudflare on the application object. */
+  readonly policies: readonly string[];
+  /** Additional self-hosted domains / destination URIs configured on the application. */
+  readonly selfHostedDomains: readonly string[];
+}
+
+export interface WorkerBinding {
+  readonly type: string;
+  readonly name: string;
+  readonly text?: string;
+  readonly [key: string]: unknown;
+}
+
 export class CloudflareApi {
   private readonly retryOptions: CloudflareApiOptions;
   private readonly token: string;
@@ -140,20 +166,23 @@ export class CloudflareApi {
   }> {
     const idempotent = options.idempotent ?? IDEMPOTENT_METHODS.has(method.toUpperCase());
     const url = path.startsWith("https://") ? path : `${this.base}${path}`;
-    const serialized = body === undefined ? undefined : JSON.stringify(body);
+    const isFormFactory = typeof body === "function";
+    const serialized = body === undefined || isFormFactory ? undefined : JSON.stringify(body);
     let result: Awaited<ReturnType<typeof fetchWithRetry>>;
     try {
       result = await fetchWithRetry(
-        (signal) =>
-          this.fetchImpl(url, {
+        (signal) => {
+          const reqBody = isFormFactory ? (body as () => FormData)() : serialized;
+          return this.fetchImpl(url, {
             signal,
             method,
             headers: {
               authorization: `Bearer ${this.token}`,
               ...(serialized === undefined ? {} : { "content-type": "application/json" }),
             },
-            ...(serialized === undefined ? {} : { body: serialized }),
-          }),
+            ...(reqBody === undefined ? {} : { body: reqBody }),
+          });
+        },
         {
           idempotent,
           secrets: this.secrets,
@@ -554,6 +583,193 @@ export class CloudflareApi {
       { idempotent: true },
     );
   }
+
+  /** Reads a Worker's current bindings from `/workers/scripts/{script}/settings`. */
+  async workerSettingsBindings(script: string): Promise<WorkerBinding[]> {
+    const result = await this.get<{ bindings?: WorkerBinding[] }>(
+      `/workers/scripts/${script}/settings`,
+    );
+    return Array.isArray(result?.bindings) ? result.bindings : [];
+  }
+
+  /**
+   * Upserts a single `plain_text` variable on a Worker via `PATCH /workers/scripts/{script}/settings`
+   * (multipart/form-data `settings` JSON Blob). Preserves every other binding—including secrets—using
+   * Cloudflare's documented `{"type":"inherit","name":...}` bindings (live-verified 2026-12-04),
+   * then re-reads `workerSecretNames` as a fail-closed safeguard that no secret was lost.
+   */
+  async setWorkerPlainVar(script: string, name: string, value: string): Promise<void> {
+    const existingBindings = await this.workerSettingsBindings(script);
+    const priorSecrets = existingBindings
+      .filter((b) => (b.type === "secret_text" || b.type === "secret_key") && b.name !== name)
+      .map((b) => b.name);
+    const inherited = existingBindings
+      .filter((b) => b.name !== name)
+      .map((b) => ({ type: "inherit", name: b.name }));
+    const settingsPayload = JSON.stringify({
+      bindings: [...inherited, { type: "plain_text", name, text: value }],
+    });
+    const path = `/workers/scripts/${script}/settings`;
+    const { status, body, attempts, retryAfterExceededSec } = await this.raw(
+      "PATCH",
+      path,
+      () => {
+        const form = new FormData();
+        form.set("settings", new Blob([settingsPayload], { type: "application/json" }));
+        return form;
+      },
+      { idempotent: true },
+    );
+    if (status >= 300 || body?.success === false) {
+      throw apiError("PATCH", path, status, body, {
+        attempts,
+        secrets: this.secrets,
+        ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
+      });
+    }
+    if (priorSecrets.length > 0) {
+      const afterSecrets = new Set(await this.workerSecretNames(script));
+      const dropped = priorSecrets.filter((s) => !afterSecrets.has(s));
+      if (dropped.length > 0) {
+        throw new ApiError(
+          `PATCH ${path} unexpectedly dropped Worker secrets (${dropped.join(", ")}). Re-deploy or rotate them immediately.`,
+          500,
+        );
+      }
+    }
+  }
+
+  /** Lists Cloudflare Zero Trust Access applications in the account. */
+  async listAccessApps(): Promise<AccessApp[]> {
+    const items = await this.list<RawAccessApp>("/access/apps", 50);
+    return items.map(parseAccessApp).filter((a): a is AccessApp => a !== null);
+  }
+
+  /** Creates a Self-hosted Cloudflare Access application with inline policies. */
+  async createAccessApp(params: {
+    readonly name: string;
+    readonly domain: string;
+    readonly sessionDuration?: string;
+    readonly policies: readonly AccessPolicyInput[];
+  }): Promise<AccessApp> {
+    const { status, body, attempts, retryAfterExceededSec } = await this.raw(
+      "POST",
+      "/access/apps",
+      {
+        name: params.name,
+        domain: params.domain,
+        type: "self_hosted",
+        session_duration: params.sessionDuration ?? "24h",
+        policies: params.policies,
+      },
+    );
+    if (status >= 300 || body?.success === false) {
+      const cfDetail = formatCfErrors(body, this.secrets);
+      if (isZeroTrustNotEnabledError(status, cfDetail)) {
+        throw new ApiError(
+          `Cloudflare Zero Trust is not enabled on this account${cfDetail ? ` (${cfDetail})` : ""}. Complete the one-time Zero Trust setup at ${ZERO_TRUST_DASHBOARD_URL} and retry.`,
+          status,
+        );
+      }
+      if (status === 403) {
+        throw new ApiError(
+          `permission denied creating Cloudflare Access application "${params.domain}" (HTTP 403${cfDetail ? `: ${cfDetail}` : ""}): grant Account > Access: Apps and Policies > Edit on your deploy token.`,
+          status,
+        );
+      }
+      throw apiError("POST", "/access/apps", status, body, {
+        attempts,
+        secrets: this.secrets,
+        ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
+      });
+    }
+    const r = (body?.result ?? {}) as RawAccessApp;
+    const parsed = parseAccessApp({
+      ...r,
+      name: r.name ?? params.name,
+      domain: r.domain ?? params.domain,
+      policies: r.policies ?? params.policies.map((p) => ({ name: p.name })),
+    });
+    if (!parsed) {
+      throw new ApiError(
+        `POST /access/apps succeeded but response was missing required id or aud field`,
+        status,
+      );
+    }
+    return parsed;
+  }
+
+  /** Deletes a Cloudflare Zero Trust Access application by ID. */
+  async deleteAccessApp(appId: string): Promise<void> {
+    await this.delete(`/access/apps/${encodeURIComponent(appId)}`);
+  }
+}
+
+interface RawAccessApp {
+  readonly id?: string;
+  readonly name?: string;
+  readonly domain?: string;
+  readonly aud?: string;
+  readonly type?: string;
+  readonly policies?: readonly (string | { readonly name?: string })[];
+  readonly self_hosted_domains?: readonly string[];
+  readonly destinations?: readonly { readonly uri?: string }[];
+}
+
+function parseAccessApp(r: RawAccessApp): AccessApp | null {
+  if (
+    typeof r.id !== "string" ||
+    !r.id ||
+    typeof r.name !== "string" ||
+    typeof r.domain !== "string" ||
+    typeof r.aud !== "string" ||
+    !r.aud
+  ) {
+    return null;
+  }
+  const policies = Array.isArray(r.policies)
+    ? r.policies
+        .map((p) => (typeof p === "string" ? p : typeof p?.name === "string" ? p.name : ""))
+        .filter(Boolean)
+    : [];
+  const selfHosted = new Set<string>();
+  if (Array.isArray(r.self_hosted_domains)) {
+    for (const d of r.self_hosted_domains) {
+      if (typeof d === "string" && d.trim()) selfHosted.add(d.trim().toLowerCase());
+    }
+  }
+  if (Array.isArray(r.destinations)) {
+    for (const dest of r.destinations) {
+      if (typeof dest?.uri === "string" && dest.uri.trim()) {
+        selfHosted.add(dest.uri.trim().toLowerCase());
+      }
+    }
+  }
+  return {
+    id: r.id,
+    name: r.name,
+    domain: r.domain.toLowerCase(),
+    aud: r.aud,
+    type: r.type ?? "self_hosted",
+    policies,
+    selfHostedDomains: [...selfHosted],
+  };
+}
+
+function formatCfErrors(body: Envelope<unknown> | null, secrets: readonly string[]): string {
+  const raw = (body?.errors ?? [])
+    .map((e) => `${e.code ?? "?"} ${e.message ?? ""}`.trim())
+    .filter(Boolean)
+    .join("; ");
+  return raw ? redactSecrets(raw, secrets) : "";
+}
+
+/** True when a Cloudflare Access API error indicates Zero Trust is not yet initialized. */
+export function isZeroTrustNotEnabledError(status: number, message: string): boolean {
+  if (status !== 400 && status !== 403 && status !== 404) return false;
+  return /zero\s*trust|organization.*not\s*found|access\.api\.error\.(organization|not_enabled)/i.test(
+    message,
+  );
 }
 
 function redactPath(path: string, secrets: readonly string[] = []): string {

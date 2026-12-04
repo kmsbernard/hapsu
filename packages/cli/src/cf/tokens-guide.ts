@@ -53,7 +53,9 @@ export interface DeployTokenTemplateOptions {
   readonly name?: string;
   /** Include Zone: Read so guided `cf init` can list active zones for Custom Domains (default true). */
   readonly customDomains?: boolean;
-  /** Future D10 hook: include Cloudflare Access permission keys when requested. */
+  /** Include `Access: Apps and Policies` Edit (`access`) for Cloudflare Access setup (default false). */
+  readonly access?: boolean;
+  /** Additional Cloudflare permission keys to include in the template URL. */
   readonly extraPermissions?: readonly TemplatePermission[];
 }
 
@@ -90,6 +92,7 @@ export function deployTokenTemplateUrl(
     ...(opts.customDomains !== false
       ? [{ key: PERMISSION_GROUP_IDS.zoneRead, type: "read" as const }]
       : []),
+    ...(opts.access === true ? [{ key: "access", type: "edit" as const }] : []),
     { key: "account_analytics", type: "read" },
     ...(opts.extraPermissions ?? []),
   ];
@@ -225,6 +228,8 @@ async function pasteAndVerify<T>(opts: {
 export interface GuidedTokensOptions {
   readonly env: Io["env"];
   readonly singleToken: boolean;
+  /** True when explicit `--access` / `--access-allow` flags were passed (pre-selects `access` edit). */
+  readonly requireAccess?: boolean;
   readonly accountIdFlag?: string;
   readonly io: Io;
   readonly ui: WizardUi;
@@ -297,12 +302,15 @@ export async function resolveGuidedTokens(opts: GuidedTokensOptions): Promise<Gu
     await offerBrowserOpen(
       ui,
       openBrowser,
-      deployTokenTemplateUrl(),
+      deployTokenTemplateUrl({ ...(opts.requireAccess ? { access: true } : {}) }),
       "Create Cloudflare deploy token (CLOUDFLARE_API_TOKEN)",
       "No deploy token was found in CLOUDFLARE_API_TOKEN or CF_API_TOKEN.\n" +
         "Open the link below to create an Account API Token with the required permissions pre-selected:\n" +
         "  • Workers Scripts, R2 Storage, R2 Data Catalog, Pipelines, Containers (Edit)\n" +
         "  • Zone Read (for listing zones in Custom Domain setup), Account Analytics Read\n" +
+        (opts.requireAccess
+          ? "  • Access: Apps and Policies (Edit, for Cloudflare Access setup)\n"
+          : "") +
         "This token is used only by the CLI and Wrangler — it is never stored in a Worker.",
     );
 

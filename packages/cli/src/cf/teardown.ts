@@ -4,8 +4,9 @@
  *
  * 1. the cleanup Worker's Container applications, found through its Durable Object namespace
  *    while the Worker still exists (deleting a Worker leaves them running and billing);
- * 2. Custom Domains attached to the instance's Workers (before deleting Workers; Cloudflare does
- *    not automatically delete associated Advanced Certificates on the zone);
+ * 2. Cloudflare Access applications owned by the instance (`name === <instance>-mcp`),
+ *    then Custom Domains attached to the instance's Workers (before deleting Workers;
+ *    Cloudflare does not automatically delete associated Advanced Certificates on the zone);
  * 3. the Workers, ingest first so nothing writes to the streams any more. `force=true` also
  *    deletes the Durable Object namespaces each Worker implements, with their objects: the
  *    ingest Worker's per-key quota counters and the cleanup Worker's container objects;
@@ -197,6 +198,18 @@ export async function runTeardown(
   await step("delete container applications", async () => {
     for (const app of before.containerApps) await api.delete(`/containers/applications/${app.id}`);
   });
+  if (before.accessApps.length > 0) {
+    await step("delete Cloudflare Access applications", async () => {
+      for (const app of before.accessApps) await api.deleteAccessApp(app.id);
+    });
+  } else if (!before.accessReadable) {
+    const why = before.accessReadError ? ` (${before.accessReadError})` : "";
+    warnings.push(
+      before.mcpAccessAud
+        ? `Worker ${n.worker.mcp} had ACCESS_AUD set, but Cloudflare Access applications could not be listed${why} — delete any Access app for this instance manually in Zero Trust if needed`
+        : `Cloudflare Access applications could not be checked${why} — if this instance used Access, delete its Access app in Zero Trust manually`,
+    );
+  }
   if (before.domains.length > 0) {
     await step("delete Custom Domains", async () => {
       for (const domain of before.domains) await api.deleteWorkerDomain(domain.id);
@@ -271,9 +284,10 @@ export async function runTeardown(
   ];
   const total = elapsed() / 1000;
   const clean = left.length === 0 && verificationErrors.length === 0;
+  const accessChecked = after?.accessReadable === true;
   if (o.json) {
     io.stdout(
-      `${JSON.stringify({ ok: clean, instance: n.instance, deleted: doomed, leftovers: left, verificationErrors, warnings, steps: timings, total_seconds: total }, null, 2)}\n`,
+      `${JSON.stringify({ ok: clean, instance: n.instance, deleted: doomed, leftovers: left, access_checked: accessChecked, verificationErrors, warnings, steps: timings, total_seconds: total }, null, 2)}\n`,
     );
   } else if (clean) {
     const certNote =
@@ -282,7 +296,7 @@ export async function runTeardown(
         : "";
     io.stdout(
       `Teardown of ${n.instance} complete (${seconds(total * 1000)}). A fresh listing finds no bucket, stream, sink, ` +
-        `pipeline, Worker, Custom Domain, Workflow, container application, Durable Object namespace${Array.isArray(imagesAfter) ? " or registry image" : ""} named ${n.instance}*.\n` +
+        `pipeline, Worker,${accessChecked ? " Access application," : ""} Custom Domain, Workflow, container application, Durable Object namespace${Array.isArray(imagesAfter) ? " or registry image" : ""} named ${n.instance}*.\n` +
         certNote,
     );
   } else {
