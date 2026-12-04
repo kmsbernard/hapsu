@@ -11,6 +11,24 @@ export {
   SNAPSHOT_DISCARD_REASON,
 } from "./normalize.ts";
 export type { PostHogPayload } from "./parse.ts";
+export {
+  extractPostHogGeo,
+  type ImportedEventsRow,
+  type ImportedIdentityEdgesRow,
+  isPostHogServerAddedKey,
+  type NormalizeStoredBatchResult,
+  type NormalizeStoredOptions,
+  normalizeStoredPostHogBatch,
+  normalizeStoredPostHogEvent,
+  POSTHOG_EVENT_TO_PERSON_PROPERTIES,
+  POSTHOG_SERVER_ADDED_KEYS,
+  STORED_POSTHOG_REJECT_REASONS,
+  type StoredEventOutcome,
+  type StoredPostHogEvent,
+  type StoredPostHogRejectReason,
+  type StoredRejectedEvent,
+  type StoredRejectReason,
+} from "./stored.ts";
 
 /** What PostHog capture answers on success; both pinned SDKs only check for HTTP 200. */
 const SUCCESS: JsonResponse = { status: 200, body: { status: 1 } };

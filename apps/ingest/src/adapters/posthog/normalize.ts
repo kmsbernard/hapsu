@@ -277,12 +277,12 @@ function applyPrivacy(
   }
 }
 
-type EventOutcome =
+export type EventOutcome =
   | { kind: "row"; row: Row; edge: IdentityEdgesRow | null }
   | { kind: "rejected"; reason: PostHogRejectReason }
   | { kind: "discarded"; reason: string };
 
-async function normalizeEvent(
+export async function normalizePostHogEvent(
   event: unknown,
   sentAt: unknown,
   context: NormalizeContext,
@@ -456,6 +456,7 @@ async function normalizeEvent(
 
   const time = resolveTime({
     receivedAt: context.receivedAt,
+    receivedAtMicros: context.receivedAtMicros,
     originalAt: event.timestamp,
     sentAt,
     ignoreSentAt,
@@ -520,7 +521,7 @@ export async function normalizePostHog(
   const rejected: RejectedEvent[] = [];
   const discarded: Record<string, number> = {};
   for (const [index, event] of payload.events.entries()) {
-    const outcome = await normalizeEvent(event, payload.sentAt, context);
+    const outcome = await normalizePostHogEvent(event, payload.sentAt, context);
     if (outcome.kind === "row") {
       context.onRow?.(outcome.row, outcome.edge, events.length, identityEdges.length);
       events.push(outcome.row);
