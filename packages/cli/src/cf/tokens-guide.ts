@@ -21,6 +21,7 @@ import {
   type CloudflareAccount,
   checkDataToken,
   checkDeployTokenDetailed,
+  checkImportTokenDetailed,
   checkSqlToken,
   DATA_TOKEN_ENV,
   envValue,
@@ -117,6 +118,14 @@ export function dataTokenDashboardUrl(): string {
   return "https://dash.cloudflare.com/?to=/:account/r2/api-tokens";
 }
 
+/** Pre-filled Account API Token template URL for `hapsu import posthog` (Workers Scripts Edit only). */
+export function importTokenTemplateUrl(name = "Hapsu Import Token"): string {
+  return accountTokenTemplateUrl(
+    [{ key: PERMISSION_GROUP_IDS.workersScriptsWrite, type: "edit" }],
+    name,
+  );
+}
+
 /** Pre-filled Account API Token template URL for `HAPSU_SQL_TOKEN` (least-privilege MCP read). */
 export function sqlTokenTemplateUrl(name = "Hapsu SQL Read Token"): string {
   return accountTokenTemplateUrl(
@@ -151,7 +160,7 @@ export function validateTokenInput(
   return undefined;
 }
 
-function formatAccountOption(account: CloudflareAccount): SelectOption<string> {
+export function formatAccountOption(account: CloudflareAccount): SelectOption<string> {
   if (account.name) {
     const shortId =
       account.id.length > 12 ? `${account.id.slice(0, 6)}...${account.id.slice(-4)}` : account.id;
@@ -171,11 +180,14 @@ function formatFailedChecks(io: Io, checks: readonly Check[]): string {
 }
 
 const SAVE_TOKEN_REMINDER =
-  "Cloudflare shows the token value once — save it in your password manager (you will need it as an environment variable for hapsu status, hapsu upgrade, and hapsu teardown).";
+  "Cloudflare shows the token value once — save it in your password manager (you will need it as an environment variable for hapsu status, hapsu upgrade, hapsu import, and hapsu teardown).";
 
-async function offerBrowserOpen(
+export async function offerBrowserOpen(
   ui: WizardUi,
-  openBrowser: (url: string) => Promise<boolean>,
+  openBrowser: (
+    url: string,
+    options?: { readonly allowedOrigins?: readonly string[] },
+  ) => Promise<boolean>,
   displayUrl: string,
   title: string,
   instructions: string,
@@ -183,9 +195,16 @@ async function offerBrowserOpen(
     readonly browserUrl?: string;
     readonly accountName?: string;
     readonly isSsh?: boolean;
+    /** Override the default save reminder (pass `null` to omit). */
+    readonly reminder?: string | null;
+    /** Message printed after the browser opens successfully. */
+    readonly openedMessage?: string;
+    /** Explicit extra HTTPS origins permitted for self-hosted PostHog key settings. */
+    readonly allowedOrigins?: readonly string[];
   } = {},
 ): Promise<void> {
-  ui.note(`${instructions}\n\n${SAVE_TOKEN_REMINDER}`, title);
+  const reminder = options.reminder === undefined ? SAVE_TOKEN_REMINDER : options.reminder;
+  ui.note(reminder ? `${instructions}\n\n${reminder}` : instructions, title);
   // Print the bare URL outside Clack's box so terminal copy/click never splits or injects borders.
   ui.link(displayUrl);
   const acctSuffix = options.accountName ? ` for "${options.accountName}"` : "";
@@ -194,21 +213,28 @@ async function offerBrowserOpen(
     initialValue: !options.isSsh,
   });
   if (openNow) {
-    const opened = await openBrowser(options.browserUrl ?? displayUrl);
+    const opened = await openBrowser(
+      options.browserUrl ?? displayUrl,
+      options.allowedOrigins ? { allowedOrigins: options.allowedOrigins } : undefined,
+    );
     if (opened) {
-      ui.info("Opened in your browser. Create the token and paste it below.");
+      ui.info(
+        options.openedMessage ?? "Opened in your browser. Create the token and paste it below.",
+      );
     } else {
       ui.warn("Could not launch a browser automatically — open the URL above manually.");
     }
   }
 }
 
-async function pasteAndVerify<T>(opts: {
+export async function pasteAndVerify<T>(opts: {
   readonly ui: WizardUi;
   readonly io: Io;
   readonly redactor: Redactor;
   readonly secretLabel: string;
   readonly tokenKind?: "deploy" | "data" | "sql";
+  /** Optional custom input validator (defaults to Cloudflare `validateTokenInput`). */
+  readonly validate?: (raw: string) => string | undefined;
   readonly promptMessage: string;
   readonly retryMessage: string;
   readonly failTitle: string;
@@ -225,7 +251,9 @@ async function pasteAndVerify<T>(opts: {
       await ui.password({
         message: opts.promptMessage,
         validate: (v) =>
-          validateTokenInput(v, opts.tokenKind ? { kind: opts.tokenKind } : undefined),
+          opts.validate
+            ? opts.validate(v)
+            : validateTokenInput(v, opts.tokenKind ? { kind: opts.tokenKind } : undefined),
       })
     ).trim();
     redactor.add(opts.secretLabel, candidate);
@@ -261,7 +289,10 @@ export interface GuidedTokensOptions {
   readonly io: Io;
   readonly ui: WizardUi;
   readonly redactor: Redactor;
-  readonly openBrowser: (url: string) => Promise<boolean>;
+  readonly openBrowser: (
+    url: string,
+    options?: { readonly allowedOrigins?: readonly string[] },
+  ) => Promise<boolean>;
   readonly fetch: typeof fetch;
   readonly retry: RetryDeps;
 }
@@ -299,9 +330,14 @@ export interface DeployTokenPhaseResult {
  *   1B can walk the user through enabling R2 rather than rejecting the token.
  */
 export async function resolveDeployTokenAndAccount(
-  opts: Omit<GuidedTokensOptions, "singleToken">,
+  opts: Omit<GuidedTokensOptions, "singleToken"> & {
+    /** `"init"` (default, full deploy template) or `"import"` (Workers Scripts Edit only). */
+    readonly purpose?: "init" | "import";
+  },
 ): Promise<DeployTokenPhaseResult> {
   const { env, ui, redactor, openBrowser, fetch: fetchImpl, retry, io } = opts;
+  const purpose = opts.purpose ?? "init";
+  const isImport = purpose === "import";
   const isSsh = Boolean(env.SSH_CONNECTION || env.SSH_TTY);
   const explicitAcct = explicitAccountId(opts.accountIdFlag, env);
   let accountPicked = false;
@@ -427,14 +463,21 @@ export async function resolveDeployTokenAndAccount(
   await offerBrowserOpen(
     ui,
     openBrowser,
-    deployTokenTemplateUrl(),
-    "Create Cloudflare deploy token (CLOUDFLARE_API_TOKEN)",
-    "No deploy token was found in CLOUDFLARE_API_TOKEN or CF_API_TOKEN.\n" +
-      "Open the link below to create an Account API Token with the required permissions pre-selected:\n" +
-      "  • Workers Scripts, R2 Storage, R2 Data Catalog, Pipelines, Containers (Edit)\n" +
-      "  • Access: Apps and Policies (Edit, for optional Cloudflare Access setup)\n" +
-      "  • Zone Read, Billing Read (Workers Paid check), Account Analytics Read\n" +
-      "This token is used only by the CLI and Wrangler — it is never stored in a Worker.",
+    isImport ? importTokenTemplateUrl() : deployTokenTemplateUrl(),
+    isImport
+      ? "Create Cloudflare token for import (CLOUDFLARE_API_TOKEN)"
+      : "Create Cloudflare deploy token (CLOUDFLARE_API_TOKEN)",
+    isImport
+      ? "No Cloudflare token was found in CLOUDFLARE_API_TOKEN or CF_API_TOKEN.\n" +
+          "Open the link below to create an Account API Token with the single required permission pre-selected:\n" +
+          "  • Account > Workers Scripts > Edit (covers Workers, secrets, and Workflows)\n" +
+          "If you already have a Hapsu deploy token from `hapsu init`, you can paste that instead."
+      : "No deploy token was found in CLOUDFLARE_API_TOKEN or CF_API_TOKEN.\n" +
+          "Open the link below to create an Account API Token with the required permissions pre-selected:\n" +
+          "  • Workers Scripts, R2 Storage, R2 Data Catalog, Pipelines, Containers (Edit)\n" +
+          "  • Access: Apps and Policies (Edit, for optional Cloudflare Access setup)\n" +
+          "  • Zone Read, Billing Read (Workers Paid check), Account Analytics Read\n" +
+          "This token is used only by the CLI and Wrangler — it is never stored in a Worker.",
     { isSsh },
   );
 
@@ -448,27 +491,41 @@ export async function resolveDeployTokenAndAccount(
     redactor,
     secretLabel: "deploy",
     tokenKind: "deploy",
-    promptMessage: "Paste your Cloudflare deploy token (hidden)",
-    retryMessage: "Try pasting a different deploy token?",
-    failTitle: "Deploy token check failed",
+    promptMessage: isImport
+      ? "Paste your Cloudflare API token (hidden)"
+      : "Paste your Cloudflare deploy token (hidden)",
+    retryMessage: isImport
+      ? "Try pasting a different Cloudflare token?"
+      : "Try pasting a different deploy token?",
+    failTitle: isImport ? "Cloudflare token check failed" : "Deploy token check failed",
     verify: async (candidate) => {
       let resolvedAccount = await resolveAccountForToken(candidate, !explicitAcct);
       redactor.add("account", resolvedAccount);
       resolvedAccount = await recoverAccountMismatch(candidate, resolvedAccount);
       const detailed = await withSpinner(
         ui,
-        "Verifying deploy token permissions...",
-        () => checkDeployTokenDetailed(candidate, resolvedAccount, fetchImpl, retry),
+        isImport
+          ? "Verifying Cloudflare token permissions..."
+          : "Verifying deploy token permissions...",
+        () =>
+          isImport
+            ? checkImportTokenDetailed(candidate, resolvedAccount, fetchImpl, retry)
+            : checkDeployTokenDetailed(candidate, resolvedAccount, fetchImpl, retry),
         {
           onSuccess: (d) => {
             const nonAccountFails = d.checks.filter(
               (x) => !x.ok && x.blocker !== "r2_not_enabled" && x.blocker !== "email_unverified",
             );
             return d.status === "active" && nonAccountFails.length === 0
-              ? "Deploy token verified"
-              : "Deploy token is missing required permissions";
+              ? isImport
+                ? "Cloudflare token verified"
+                : "Deploy token verified"
+              : isImport
+                ? "Cloudflare token is missing Workers Scripts permission"
+                : "Deploy token is missing required permissions";
           },
-          onError: () => "Deploy token verification failed",
+          onError: () =>
+            isImport ? "Cloudflare token verification failed" : "Deploy token verification failed",
         },
       );
       // Account-state blockers (R2 not yet enabled 10042, unverified email 10034) are cleared in
@@ -514,7 +571,10 @@ export interface DataAndSqlTokensOptions {
   readonly io: Io;
   readonly ui: WizardUi;
   readonly redactor: Redactor;
-  readonly openBrowser: (url: string) => Promise<boolean>;
+  readonly openBrowser: (
+    url: string,
+    options?: { readonly allowedOrigins?: readonly string[] },
+  ) => Promise<boolean>;
   readonly fetch: typeof fetch;
   readonly retry: RetryDeps;
   readonly dryRun?: boolean;

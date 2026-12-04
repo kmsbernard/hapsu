@@ -23,6 +23,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { ACCOUNT_ENV, TOKEN_ENV } from "../config.ts";
+import { isPrivateOrLocalHost } from "../import/posthog-client.ts";
 import { type CfDeps, type Io, UsageError } from "../io.ts";
 import { fetchWithRetry, type RetryDeps } from "../net.ts";
 import {
@@ -175,24 +176,83 @@ export function deps(io: Io): Required<Omit<CfDeps, "s3Endpoint">> & Pick<CfDeps
   };
 }
 
-function isAllowedDashboardUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "https:" && parsed.hostname === "dash.cloudflare.com";
-  } catch {
-    return false;
+const ALLOWED_BROWSER_HOSTS = new Set([
+  "dash.cloudflare.com",
+  "us.posthog.com",
+  "eu.posthog.com",
+  "app.posthog.com",
+]);
+
+/**
+ * Validates and normalizes URLs that `openUrlInBrowser` may pass to the OS launcher:
+ * - Always rejects control characters/newlines, non-HTTPS schemes, embedded credentials, and
+ *   loopback/RFC 1918/private/local/internal hosts.
+ * - Always permits `https://dash.cloudflare.com` and PostHog Cloud (`us/eu/app.posthog.com`).
+ * - Permits a self-hosted PostHog URL ONLY when its origin is explicitly listed in
+ *   `options.allowedOrigins` AND its exact normalized pathname is `/settings/user-api-keys`.
+ * Returns `parsed.href` when allowed, or `null` when rejected.
+ */
+export function normalizeAllowedBrowserUrl(
+  url: string,
+  options: { readonly allowedOrigins?: readonly string[] } = {},
+): string | null {
+  for (let i = 0; i < url.length; i++) {
+    const code = url.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return null;
   }
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  if (parsed.username || parsed.password) return null;
+  const host = parsed.hostname.toLowerCase();
+  if (isPrivateOrLocalHost(host)) return null;
+  if (ALLOWED_BROWSER_HOSTS.has(host)) return parsed.href;
+  const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  if (cleanPath !== "/settings/user-api-keys") return null;
+  const allowed = options.allowedOrigins ?? [];
+  for (const rawOrigin of allowed) {
+    try {
+      const originUrl = new URL(rawOrigin);
+      if (
+        originUrl.protocol === "https:" &&
+        !originUrl.username &&
+        !originUrl.password &&
+        !isPrivateOrLocalHost(originUrl.hostname.toLowerCase()) &&
+        originUrl.origin === parsed.origin
+      ) {
+        return parsed.href;
+      }
+    } catch {
+      // ignore invalid origin entries
+    }
+  }
+  return null;
 }
 
-function openUrlInBrowser(url: string): Promise<boolean> {
-  if (!isAllowedDashboardUrl(url)) return Promise.resolve(false);
+export function isAllowedBrowserUrl(
+  url: string,
+  options: { readonly allowedOrigins?: readonly string[] } = {},
+): boolean {
+  return normalizeAllowedBrowserUrl(url, options) !== null;
+}
+
+function openUrlInBrowser(
+  url: string,
+  options?: { readonly allowedOrigins?: readonly string[] },
+): Promise<boolean> {
+  const safeUrl = normalizeAllowedBrowserUrl(url, options);
+  if (!safeUrl) return Promise.resolve(false);
   // Shell-free argv on all platforms (`rundll32` avoids cmd.exe splitting `&` in query strings).
   const [cmd, args]: [string, string[]] =
     process.platform === "darwin"
-      ? ["open", [url]]
+      ? ["open", [safeUrl]]
       : process.platform === "win32"
-        ? ["rundll32", ["url.dll,FileProtocolHandler", url]]
-        : ["xdg-open", [url]];
+        ? ["rundll32", ["url.dll,FileProtocolHandler", safeUrl]]
+        : ["xdg-open", [safeUrl]];
   return new Promise((resolve) => {
     try {
       const child = spawn(cmd, args, { stdio: "ignore", detached: true });
@@ -410,6 +470,76 @@ export async function checkDeployTokenDetailed(
           body: res?.body ?? null,
           secrets: [token, accountId],
           authBlocker: "deploy_token_invalid",
+        }),
+      );
+    });
+  }
+  return {
+    checks,
+    status,
+    ...(scope ? { scope } : {}),
+    workersScriptsOk,
+  };
+}
+
+/**
+ * Minimal read-only permission probes for `hapsu import posthog` (Workers Scripts Edit only —
+ * covers Worker listing, ingest settings, Worker secrets, and Workflows without demanding R2,
+ * Pipelines, Containers, Access, Billing, or Zone permissions).
+ */
+export async function checkImportTokenDetailed(
+  token: string,
+  accountId: string,
+  fetchImpl: typeof fetch,
+  retry: RetryDeps = {},
+  signal?: AbortSignal,
+): Promise<DeployTokenCheckResult> {
+  const checks: Check[] = [];
+  const api = new CloudflareApi(token, accountId, fetchImpl, retry);
+  const { status, scope } = await verifyTokenDetailed(token, accountId, fetchImpl, retry, signal);
+  checks.push({
+    name: "Cloudflare token is valid",
+    ok: status === "active",
+    fix:
+      status === "unreachable"
+        ? "check your network connection to api.cloudflare.com and retry"
+        : "use an active API token for this account (CLOUDFLARE_API_TOKEN)",
+    detail: `status ${status}`,
+    ...(status !== "active" && status !== "unreachable"
+      ? { blocker: "deploy_token_invalid" as const }
+      : {}),
+  });
+  let workersScriptsOk = false;
+  if (status === "active") {
+    const probes: [string, string, string][] = [
+      [
+        "Workers scripts (read verified; Edit checked on secret write)",
+        "/workers/scripts",
+        "Account > Workers Scripts > Edit",
+      ],
+      [
+        "Workflows (read verified; Edit checked on trigger)",
+        "/workflows?per_page=1",
+        "Account > Workers Scripts > Edit (covers Workflows)",
+      ],
+    ];
+    const reqOpts = signal ? { signal } : {};
+    const results = await Promise.all(
+      probes.map(([, path]) => api.raw("GET", path, undefined, reqOpts)),
+    );
+    probes.forEach(([name, path, permission], i) => {
+      const res = results[i];
+      const s = res?.status ?? 0;
+      if (path === "/workers/scripts" && s === 200) workersScriptsOk = true;
+      checks.push(
+        buildProbeCheck({
+          label: `Cloudflare token: ${name}`,
+          path,
+          permission,
+          status: s,
+          body: res?.body ?? null,
+          secrets: [token, accountId],
+          authBlocker: "cf_token_missing_workers_edit",
         }),
       );
     });

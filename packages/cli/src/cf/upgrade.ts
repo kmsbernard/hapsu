@@ -1,5 +1,5 @@
 import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
-import { CloudflareApi } from "./api.ts";
+import { ApiError, CloudflareApi, isWorkflowNonTerminal } from "./api.ts";
 import { deps, type Tokens } from "./context.ts";
 import { deployWorker, existingStreamIds, poll, verifyHealth } from "./deploy.ts";
 import {
@@ -103,6 +103,29 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
       throw new Error(
         "Health verification needs a workers.dev subdomain. For private ingress use --skip-verify.",
       );
+    }
+    // Refuse upgrading jobs while any PostHog import Workflow is non-terminal (including dry-run,
+    // since the check is read-only and avoids misleading "Would deploy" output).
+    if (apps.includes("jobs") && snapshot.existingWorkflows.includes(o.names.importWorkflow)) {
+      let instances: Awaited<ReturnType<CloudflareApi["listWorkflowInstances"]>>;
+      try {
+        instances = await api.listWorkflowInstances(o.names.importWorkflow);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          instances = [];
+        } else {
+          const msg = err instanceof Error ? err.message : String(err);
+          throw new Error(`could not check for an active PostHog import: ${msg}`);
+        }
+      }
+      const active = instances.find((inst) => isWorkflowNonTerminal(inst.status));
+      if (active) {
+        throw new Error(
+          `cannot upgrade ${o.names.worker.jobs} while PostHog import Workflow "${active.id}" is ${active.status}; ` +
+            `wait for it to finish (\`npx hapsu import posthog --name ${o.names.instance} --attach\`) ` +
+            `or cancel it first (\`npx hapsu import posthog --name ${o.names.instance} --cancel\`).`,
+        );
+      }
     }
     if (!o.dryRun) {
       const d = deps(io);

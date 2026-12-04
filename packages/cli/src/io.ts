@@ -47,7 +47,10 @@ export interface CfDeps {
   /** Interactive terminal UI factory for guided commands. */
   readonly ui?: (io: Io, options?: UiOptions) => WizardUi;
   /** Opens a URL in the user's browser; returns true if launched (tests inject a stub). */
-  readonly openBrowser?: (url: string) => Promise<boolean>;
+  readonly openBrowser?: (
+    url: string,
+    options?: { readonly allowedOrigins?: readonly string[] },
+  ) => Promise<boolean>;
 }
 
 /** Exit codes: 0 ok; 1 the operation failed or was refused; 2 usage or configuration error. */
