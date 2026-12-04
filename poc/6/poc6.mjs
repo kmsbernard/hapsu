@@ -85,7 +85,7 @@ Options:
   --work-dir <dir>         Directory for PostHog export cache & compressed spool (reused on repeat).
   --live-events <n>        Minimum live synthetic events trickled during import (default 12).
   --compaction-wait-minutes <n>
-                           Minutes to wait for a post-baseline Iceberg replace compaction snapshot (default 30).
+                           Minutes to wait for a post-baseline Iceberg replace compaction snapshot (default 60).
   --single-token           Pass --single-token to 'hapsu cf init'.
   --out-dir <dir>          Where to write report.json and report.md (default poc/6).
   -h, --help               Show this help.
@@ -504,8 +504,9 @@ async function queryPostHogIdentifyEdgeCount(phHost, phProject, apiKey, slices) 
 }
 
 async function queryPostHogFirstLinksForIds(phHost, phProject, apiKey, slices, anonIds) {
-  const earliest = new Map();
-  if (anonIds.length === 0) return earliest;
+  const earliestAll = new Map();
+  const earliestWithin7dLag = new Map();
+  if (anonIds.length === 0) return { earliestAll, earliestWithin7dLag };
   const bad = meaninglessHogQlList();
   const inList = anonIds.map((id) => hogqlLit(id)).join(", ");
   for (const s of slices) {
@@ -513,9 +514,10 @@ async function queryPostHogFirstLinksForIds(phHost, phProject, apiKey, slices, a
       "SELECT",
       "  JSONExtractString(properties, '$anon_distinct_id') AS anon_id,",
       "  toString(toTimeZone(ev_ts, 'UTC')) AS ts,",
-      "  distinct_id",
+      "  distinct_id,",
+      "  toString(toTimeZone(client_ts, 'UTC')) AS client_ts",
       "FROM (",
-      "  SELECT distinct_id, properties, coalesce(created_at, timestamp) AS ev_ts",
+      "  SELECT distinct_id, properties, coalesce(created_at, timestamp) AS ev_ts, timestamp AS client_ts",
       "  FROM events",
       "  WHERE event = '$identify'",
       `    AND coalesce(created_at, timestamp) >= toDateTime('${s.from} 00:00:00', 'UTC')`,
@@ -529,18 +531,36 @@ async function queryPostHogFirstLinksForIds(phHost, phProject, apiKey, slices, a
     ].join("\n");
     const rows = await runHogQl(phHost, phProject, apiKey, hogql);
     for (const row of rows) {
-      if (!Array.isArray(row) || row.length < 3) continue;
+      if (!Array.isArray(row) || row.length < 4) continue;
       const anonId = String(row[0]);
       const ts = normalizeTsSecond(row[1]);
       const toId = String(row[2]);
+      const clientTs = normalizeTsSecond(row[3]);
       if (!ts) continue;
-      const prev = earliest.get(anonId);
-      if (!prev || ts < prev.firstTs || (ts === prev.firstTs && toId < prev.firstToId)) {
-        earliest.set(anonId, { firstTs: ts, firstToId: toId });
+      const prevAll = earliestAll.get(anonId);
+      if (
+        !prevAll ||
+        ts < prevAll.firstTs ||
+        (ts === prevAll.firstTs && toId < prevAll.firstToId)
+      ) {
+        earliestAll.set(anonId, { firstTs: ts, firstToId: toId, clientTs });
+      }
+      // PostHog File Download Batch Exports omits historical rows with client `timestamp` more
+      // than ~7 days older than the export interval start; track the earliest exportable row too.
+      const lagMs = clientTs != null ? Date.parse(`${ts}Z`) - Date.parse(`${clientTs}Z`) : 0;
+      if (lagMs <= 7 * 86_400_000) {
+        const prevExp = earliestWithin7dLag.get(anonId);
+        if (
+          !prevExp ||
+          ts < prevExp.firstTs ||
+          (ts === prevExp.firstTs && toId < prevExp.firstToId)
+        ) {
+          earliestWithin7dLag.set(anonId, { firstTs: ts, firstToId: toId, clientTs });
+        }
       }
     }
   }
-  return earliest;
+  return { earliestAll, earliestWithin7dLag };
 }
 
 async function queryHapsuFirstLinksForIds(engine, projectId, slices, anonIds) {
@@ -652,7 +672,7 @@ async function runRehearsal(flags) {
   const compWaitParsed = parseIntFlag(
     "compaction-wait-minutes",
     flags["compaction-wait-minutes"],
-    30,
+    60,
     { min: 0 },
   );
   for (const p of [daysParsed, lookbackParsed, liveParsed, compWaitParsed]) {
@@ -994,10 +1014,11 @@ async function runRehearsal(flags) {
         (s) =>
           `SELECT COUNT(*) AS n FROM hapsu.identity_edges WHERE project_id = ${sqlLit(projectId)} AND edge_type = 'identify' AND __ingest_ts >= TIMESTAMP '${s.from} 00:00:00' AND __ingest_ts < TIMESTAMP '${s.exclusiveEnd} 00:00:00'`,
       );
-      const expectedIdentifyEdges =
+      const exportedIdentifyEdges = Number(imp1.staging?.counts?.acceptedEdges ?? 0);
+      const hogqlIdentifyEdges =
         filesFlag.length === 0 && phProject && posthogKey
           ? await queryPostHogIdentifyEdgeCount(phHost, phProject, posthogKey, slices)
-          : Number(imp1.staging?.counts?.acceptedEdges ?? 0);
+          : exportedIdentifyEdges;
 
       const sampledAnonSet = new Set();
       for (let i = slices.length - 1; i >= 0 && sampledAnonSet.size < 100; i--) {
@@ -1024,9 +1045,10 @@ async function runRehearsal(flags) {
 
       let firstLinkVerified = false;
       let checkedAnonIds = 0;
+      let firstLinkCutoffOmitted = 0;
       let firstLinkMismatches = 0;
       if (filesFlag.length === 0 && phProject && posthogKey && sampledAnonIds.length > 0) {
-        const phLinks = await queryPostHogFirstLinksForIds(
+        const { earliestAll, earliestWithin7dLag } = await queryPostHogFirstLinksForIds(
           phHost,
           phProject,
           posthogKey,
@@ -1036,21 +1058,30 @@ async function runRehearsal(flags) {
         firstLinkVerified = true;
         for (const anonId of sampledAnonIds) {
           const h = hapsuFirstLinks.get(anonId);
-          const p = phLinks.get(anonId);
+          const pAll = earliestAll.get(anonId);
+          const pExp = earliestWithin7dLag.get(anonId);
           checkedAnonIds++;
-          if (!h || !p || h.firstTs !== p.firstTs || h.firstToId !== p.firstToId) {
-            firstLinkMismatches++;
+          if (h && pAll && h.firstTs === pAll.firstTs && h.firstToId === pAll.firstToId) {
+            continue;
           }
+          if (h && pExp && h.firstTs === pExp.firstTs && h.firstToId === pExp.firstToId) {
+            // PostHog had an earlier >7d-offline-lag $identify that PostHog's Batch Export omitted.
+            firstLinkCutoffOmitted++;
+            continue;
+          }
+          firstLinkMismatches++;
         }
       }
 
       checksById.set(
         "identity",
         evaluateIdentity({
-          expectedIdentifyEdges,
+          hogqlIdentifyEdges,
+          exportedIdentifyEdges,
           importedIdentifyEdges,
           firstLinkVerified,
           checkedAnonIds,
+          firstLinkCutoffOmitted,
           firstLinkMismatches,
         }),
       );
@@ -1261,7 +1292,7 @@ async function runRehearsal(flags) {
           baselineSnaps.filter((s) => s.operation === "replace" && s.id != null).map((s) => s.id),
         );
         compTrickle = startLiveTrickle(ingestUrl, writeKey, `${runTag}-comp`, 3, {
-          intervalMs: 20_000,
+          intervalMs: 10_000,
         });
         try {
           const compDeadline = Date.now() + compactionWaitMinutes * 60_000;

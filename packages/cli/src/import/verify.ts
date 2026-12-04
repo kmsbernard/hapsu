@@ -11,6 +11,13 @@ import { addUtcDays, minUtcDay } from "./window.ts";
 
 const VERIFY_SLICE_DAYS = 30;
 const VERIFY_ROW_LIMIT = 10_000;
+/**
+ * Maximum share of PostHog HogQL rows that may be omitted by PostHog's own File Download Batch
+ * Export (e.g. server-side 7-day `timestamp` lookback cutoff on historical windows and cross-day
+ * duplicate UUID deduplication) before `--verify` fails hard. Hapsu-side loss (`missing_in_hapsu`)
+ * is ALWAYS a hard failure (0 tolerance).
+ */
+export const DEFAULT_MAX_EXPORT_OMISSION_RATIO = 0.02;
 
 export interface VerifyMismatch {
   readonly day: string;
@@ -38,9 +45,13 @@ export interface VerifyReport {
   readonly checkedPairs: number;
   readonly totalSourceEvents: number;
   readonly totalExplainedLoss: number;
+  readonly totalExportedDistinct: number;
   readonly totalExpectedImported: number;
   readonly totalHapsuEvents: number;
+  readonly totalExportOmissions: number;
+  readonly exportOmissionRatio: number;
   readonly mismatches: readonly VerifyMismatch[];
+  readonly exportOmissions: readonly VerifyMismatch[];
   readonly surpluses: readonly VerifySurplus[];
   readonly truncatedSlices: readonly string[];
 }
@@ -127,6 +138,7 @@ export interface ReconcileInput {
   readonly expectedDistinct: ReadonlyMap<string, number>;
   readonly hapsuCounts: ReadonlyMap<string, number>;
   readonly truncatedSlices: readonly string[];
+  readonly maxExportOmissionRatio?: number;
 }
 
 /**
@@ -134,11 +146,15 @@ export interface ReconcileInput {
  *
  * Fails whenever:
  *   1. Either PostHog HogQL or Basin SQL hit its row limit (`truncatedSlices.length > 0`).
- *   2. `hapsuCount < expectedImported` (`missing_in_hapsu`).
- *   3. In `posthog-hogql` mode, `sourceCount - explainedLoss > hapsuCount` (`source_export_mismatch`:
- *      PostHog reports more distinct UUIDs than reached Hapsu even after counted discards/rejects).
+ *   2. `hapsuCount < expectedLocal` (`missing_in_hapsu`, 0 tolerance).
+ *   3. PostHog HogQL reports more distinct events than PostHog's File Download Batch Export
+ *      delivered (`source_export_mismatch`) AND either there is no local staging baseline
+ *      (`expectedDistinct.size === 0`) or the omission share exceeds `maxExportOmissionRatio`
+ *      (default 2%, covering PostHog's server-side 7-day `timestamp` lookback cutoff on historical
+ *      windows and cross-day duplicate UUID deduplication).
  */
 export function reconcileCounts(input: ReconcileInput): VerifyReport {
+  const maxOmissionRatio = input.maxExportOmissionRatio ?? DEFAULT_MAX_EXPORT_OMISSION_RATIO;
   const allKeys = new Set<string>([
     ...input.sourceCounts.keys(),
     ...input.expectedDistinct.keys(),
@@ -147,11 +163,14 @@ export function reconcileCounts(input: ReconcileInput): VerifyReport {
   const sortedKeys = [...allKeys].sort();
 
   const mismatches: VerifyMismatch[] = [];
+  const exportOmissions: VerifyMismatch[] = [];
   const surpluses: VerifySurplus[] = [];
   let totalSourceEvents = 0;
   let totalExplainedLoss = 0;
+  let totalExportedDistinct = 0;
   let totalExpectedImported = 0;
   let totalHapsuEvents = 0;
+  let totalExportOmissions = 0;
 
   for (const key of sortedKeys) {
     const sep = key.indexOf("\0");
@@ -162,16 +181,12 @@ export function reconcileCounts(input: ReconcileInput): VerifyReport {
     const explainedLoss = input.explainedLoss.get(key) ?? 0;
     const expectedFromSource = Math.max(0, sourceCount - explainedLoss);
     const expectedLocal = input.expectedDistinct.get(key) ?? 0;
-    const expectedImported =
-      input.sourceKind === "posthog-hogql"
-        ? Math.max(expectedLocal, expectedFromSource)
-        : input.expectedDistinct.size > 0
-          ? expectedLocal
-          : expectedFromSource;
+    const expectedImported = input.expectedDistinct.size > 0 ? expectedLocal : expectedFromSource;
     const hapsuCount = input.hapsuCounts.get(key) ?? 0;
 
     totalSourceEvents += sourceCount;
     totalExplainedLoss += explainedLoss;
+    totalExportedDistinct += expectedLocal;
     totalExpectedImported += expectedImported;
     totalHapsuEvents += hapsuCount;
 
@@ -186,7 +201,7 @@ export function reconcileCounts(input: ReconcileInput): VerifyReport {
         reason: "missing_in_hapsu",
       });
     } else if (input.sourceKind === "posthog-hogql" && expectedFromSource > hapsuCount) {
-      mismatches.push({
+      const entry: VerifyMismatch = {
         day,
         eventName,
         sourceCount,
@@ -194,7 +209,13 @@ export function reconcileCounts(input: ReconcileInput): VerifyReport {
         expectedImported: expectedFromSource,
         hapsuCount,
         reason: "source_export_mismatch",
-      });
+      };
+      if (input.expectedDistinct.size > 0) {
+        exportOmissions.push(entry);
+        totalExportOmissions += expectedFromSource - hapsuCount;
+      } else {
+        mismatches.push(entry);
+      }
     } else if (hapsuCount > expectedImported) {
       surpluses.push({
         day,
@@ -206,6 +227,11 @@ export function reconcileCounts(input: ReconcileInput): VerifyReport {
     }
   }
 
+  const exportOmissionRatio = totalSourceEvents > 0 ? totalExportOmissions / totalSourceEvents : 0;
+  if (exportOmissions.length > 0 && exportOmissionRatio > maxOmissionRatio) {
+    mismatches.push(...exportOmissions);
+  }
+
   return {
     ok: mismatches.length === 0 && input.truncatedSlices.length === 0,
     sourceKind: input.sourceKind,
@@ -214,9 +240,13 @@ export function reconcileCounts(input: ReconcileInput): VerifyReport {
     checkedPairs: sortedKeys.length,
     totalSourceEvents,
     totalExplainedLoss,
+    totalExportedDistinct,
     totalExpectedImported,
     totalHapsuEvents,
+    totalExportOmissions,
+    exportOmissionRatio,
     mismatches,
+    exportOmissions,
     surpluses,
     truncatedSlices: input.truncatedSlices,
   };

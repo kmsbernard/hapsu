@@ -935,6 +935,53 @@ describe("verify reconciliation", () => {
     });
     expect(truncReport.ok).toBe(false);
   });
+
+  it("reports small PostHog export omissions (<=2%) without failing when Hapsu loss is 0, and fails hard on >2% or any Hapsu loss", () => {
+    // 0.3% PostHog export omission (3 out of 1000), 0 Hapsu loss -> PASS with exportOmissions reported.
+    const smallGap = reconcileCounts({
+      sourceKind: "posthog-hogql",
+      fromDay: "2026-11-25",
+      toDay: "2026-11-25",
+      sourceCounts: new Map([["2026-11-25\0$screen", 1000]]),
+      explainedLoss: new Map(),
+      expectedDistinct: new Map([["2026-11-25\0$screen", 997]]),
+      hapsuCounts: new Map([["2026-11-25\0$screen", 997]]),
+      truncatedSlices: [],
+    });
+    expect(smallGap.ok).toBe(true);
+    expect(smallGap.mismatches).toHaveLength(0);
+    expect(smallGap.totalExportOmissions).toBe(3);
+    expect(smallGap.exportOmissions).toHaveLength(1);
+
+    // 5% PostHog export omission -> exceeds 2% safety ceiling -> FAIL hard!
+    const largeGap = reconcileCounts({
+      sourceKind: "posthog-hogql",
+      fromDay: "2026-11-25",
+      toDay: "2026-11-25",
+      sourceCounts: new Map([["2026-11-25\0$screen", 1000]]),
+      explainedLoss: new Map(),
+      expectedDistinct: new Map([["2026-11-25\0$screen", 950]]),
+      hapsuCounts: new Map([["2026-11-25\0$screen", 950]]),
+      truncatedSlices: [],
+    });
+    expect(largeGap.ok).toBe(false);
+    expect(largeGap.mismatches).toHaveLength(1);
+    expect(largeGap.mismatches[0]?.reason).toBe("source_export_mismatch");
+
+    // Even 1 row lost between PostHog export and Hapsu -> ALWAYS FAIL hard!
+    const hapsuLoss = reconcileCounts({
+      sourceKind: "posthog-hogql",
+      fromDay: "2026-11-25",
+      toDay: "2026-11-25",
+      sourceCounts: new Map([["2026-11-25\0$screen", 1000]]),
+      explainedLoss: new Map(),
+      expectedDistinct: new Map([["2026-11-25\0$screen", 997]]),
+      hapsuCounts: new Map([["2026-11-25\0$screen", 996]]),
+      truncatedSlices: [],
+    });
+    expect(hapsuLoss.ok).toBe(false);
+    expect(hapsuLoss.mismatches[0]?.reason).toBe("missing_in_hapsu");
+  });
 });
 
 describe("Workflow helpers (M4 + N2)", () => {

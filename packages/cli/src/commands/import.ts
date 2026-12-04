@@ -1240,6 +1240,12 @@ function formatHumanReport(
     lines.push(
       `  Verify (${verify.sourceKind}): ${verify.ok ? "PASS" : "FAIL"} (${verify.checkedPairs} day/event pairs, Hapsu=${verify.totalHapsuEvents}, expected=${verify.totalExpectedImported}, explained_loss=${verify.totalExplainedLoss})`,
     );
+    if (verify.totalExportOmissions > 0) {
+      const pct = (verify.exportOmissionRatio * 100).toFixed(2);
+      lines.push(
+        `  PostHog export omissions: ${verify.totalExportOmissions} (${pct}%, e.g. >7d offline-lag cutoff or cross-day duplicate UUIDs)`,
+      );
+    }
     if (verify.truncatedSlices.length > 0) {
       lines.push(`  Truncated slices: ${verify.truncatedSlices.join(", ")}`);
     }

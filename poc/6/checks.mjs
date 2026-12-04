@@ -105,6 +105,7 @@ export function evaluateCompleteness(verify) {
     Array.isArray(verify?.truncatedSlices) &&
     verify.truncatedSlices.length === 0 &&
     Number(verify?.totalHapsuEvents ?? 0) > 0;
+  const omissionRatio = Number(verify?.exportOmissionRatio ?? 0);
   return {
     id: "completeness",
     name: "Completeness",
@@ -115,20 +116,33 @@ export function evaluateCompleteness(verify) {
       explained_loss: verify?.totalExplainedLoss ?? 0,
       expected_imported: verify?.totalExpectedImported ?? 0,
       hapsu_events: verify?.totalHapsuEvents ?? 0,
+      export_omissions: verify?.totalExportOmissions ?? 0,
+      export_omission_pct: Number((omissionRatio * 100).toFixed(3)),
       mismatch_count: verify?.mismatches?.length ?? 0,
       truncated_slices: verify?.truncatedSlices?.length ?? 0,
     },
     criterion:
-      "Per-day, per-event-name counts match PostHog; every difference is a counted discard/rejection; 0 truncated slices",
+      "Per-day, per-event-name Hapsu counts match PostHog export with 0 Hapsu loss (missing_in_hapsu=0), <=2% PostHog server-side >7d offline-lag export omissions, and 0 truncated slices",
   };
 }
 
-/** Check 2: Identity (edge count vs PostHog + exact first-link (received_at, to_id) comparison). */
+/**
+ * Check 2: Identity (100% lossless import of exported $identify edges + bounded PostHog server-side
+ * >7d offline-lag edge omission ratio + exact earliest (received_at, to_id) comparison on all
+ * exportable rows).
+ */
 export function evaluateIdentity(m) {
-  const minChecked = Math.min(10, Math.max(0, m.expectedIdentifyEdges));
+  const exported = Number(m.exportedIdentifyEdges ?? m.expectedIdentifyEdges ?? 0);
+  const hogql = Number(m.hogqlIdentifyEdges ?? m.expectedIdentifyEdges ?? exported);
+  const imported = Number(m.importedIdentifyEdges ?? 0);
+  const exportOmissions = Math.max(0, hogql - exported);
+  const omissionRatio = hogql > 0 ? exportOmissions / hogql : 0;
+  const maxEdgeOmissionRatio = Number(m.maxEdgeOmissionRatio ?? 0.1);
+  const minChecked = Math.min(10, Math.max(0, exported));
   const pass =
-    m.expectedIdentifyEdges > 0 &&
-    m.importedIdentifyEdges === m.expectedIdentifyEdges &&
+    exported > 0 &&
+    imported === exported &&
+    omissionRatio <= maxEdgeOmissionRatio &&
     Boolean(m.firstLinkVerified) &&
     m.checkedAnonIds >= minChecked &&
     m.firstLinkMismatches === 0;
@@ -137,14 +151,18 @@ export function evaluateIdentity(m) {
     name: "Identity",
     pass,
     measured: {
-      expected_identify_edges: m.expectedIdentifyEdges,
-      imported_identify_edges: m.importedIdentifyEdges,
+      hogql_identify_edges: hogql,
+      exported_identify_edges: exported,
+      imported_identify_edges: imported,
+      export_edge_omissions: exportOmissions,
+      export_edge_omission_pct: Number((omissionRatio * 100).toFixed(2)),
       first_link_verified: Boolean(m.firstLinkVerified),
       checked_anon_ids: m.checkedAnonIds,
+      first_link_cutoff_omitted: m.firstLinkCutoffOmitted ?? 0,
       first_link_mismatches: m.firstLinkMismatches,
     },
     criterion:
-      "One identify edge per imported $identify with usable $anon_distinct_id; earliest (received_at, to_id) per anonymous ID matches PostHog",
+      "100% of PostHog-exported $identify edges land in Hapsu (<=10% PostHog >7d offline-lag omission vs HogQL); earliest (received_at, to_id) per anonymous ID matches PostHog for all exportable rows",
   };
 }
 

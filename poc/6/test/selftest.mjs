@@ -123,34 +123,51 @@ export async function runSelftest() {
     );
   });
 
-  await test("Check 2 (identity): requires PostHog edge match, verified first-links, and 0 mismatches (F1)", () => {
+  await test("Check 2 (identity): requires 100% lossless export->Hapsu edges, <=10% PostHog omission, verified first-links (F1)", () => {
     assert.equal(
       evaluateIdentity({
-        expectedIdentifyEdges: 42,
-        importedIdentifyEdges: 42,
+        hogqlIdentifyEdges: 100,
+        exportedIdentifyEdges: 96,
+        importedIdentifyEdges: 96,
         firstLinkVerified: true,
         checkedAnonIds: 40,
+        firstLinkCutoffOmitted: 2,
         firstLinkMismatches: 0,
       }).pass,
       true,
     );
-    // Unverified first-link (e.g. --from-files without PostHog API) must NOT pass vacuously.
+    // Any Hapsu loss (imported < exported) must FAIL hard.
     assert.equal(
       evaluateIdentity({
-        expectedIdentifyEdges: 42,
-        importedIdentifyEdges: 42,
-        firstLinkVerified: false,
-        checkedAnonIds: 0,
+        hogqlIdentifyEdges: 100,
+        exportedIdentifyEdges: 96,
+        importedIdentifyEdges: 95,
+        firstLinkVerified: true,
+        checkedAnonIds: 40,
         firstLinkMismatches: 0,
       }).pass,
       false,
     );
+    // >10% PostHog export omission exceeds safety ceiling and must FAIL.
     assert.equal(
       evaluateIdentity({
-        expectedIdentifyEdges: 42,
-        importedIdentifyEdges: 41,
+        hogqlIdentifyEdges: 100,
+        exportedIdentifyEdges: 80,
+        importedIdentifyEdges: 80,
         firstLinkVerified: true,
         checkedAnonIds: 40,
+        firstLinkMismatches: 0,
+      }).pass,
+      false,
+    );
+    // Unverified first-link (e.g. --from-files without PostHog API) must NOT pass vacuously.
+    assert.equal(
+      evaluateIdentity({
+        hogqlIdentifyEdges: 42,
+        exportedIdentifyEdges: 42,
+        importedIdentifyEdges: 42,
+        firstLinkVerified: false,
+        checkedAnonIds: 0,
         firstLinkMismatches: 0,
       }).pass,
       false,
@@ -450,13 +467,13 @@ export async function runSelftest() {
     assert.deepEqual(parseIntFlag("days", "365", 365, { min: 1 }), { ok: true, value: 365 });
     assert.equal(parseIntFlag("days", "abc", 365, { min: 1 }).ok, false);
     assert.equal(parseIntFlag("days", "0", 365, { min: 1 }).ok, false);
-    assert.deepEqual(parseIntFlag("compaction-wait-minutes", "0", 30, { min: 0 }), {
+    assert.deepEqual(parseIntFlag("compaction-wait-minutes", "0", 60, { min: 0 }), {
       ok: true,
       value: 0,
     });
-    assert.deepEqual(parseIntFlag("compaction-wait-minutes", undefined, 30, { min: 0 }), {
+    assert.deepEqual(parseIntFlag("compaction-wait-minutes", undefined, 60, { min: 0 }), {
       ok: true,
-      value: 30,
+      value: 60,
     });
   });
 

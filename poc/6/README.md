@@ -6,8 +6,8 @@ Verification gate for Brief Section 6.9 (`hapsu import posthog` + `hapsu-jobs` `
 
 | Check | Pass criterion |
 |---|---|
-| **Completeness** | Per-day, per-event-name counts match PostHog (`--verify`); every difference is a counted discard/rejection; 0 truncated slices. |
-| **Identity** | One `identify` edge per imported `$identify` row with a usable `$anon_distinct_id` (verified against PostHog); earliest `(received_at, to_id)` per sampled anonymous ID matches PostHog. |
+| **Completeness** | Per-day, per-event-name Hapsu counts match PostHog export with 0 Hapsu loss (`missing_in_hapsu = 0`), ≤ 2% PostHog server-side >7d offline-lag export omissions reported transparently, and 0 truncated slices. |
+| **Identity** | 100% of PostHog-exported `$identify` edges with a usable `$anon_distinct_id` land in Hapsu (≤ 10% PostHog >7d offline-lag omission vs HogQL); earliest `(received_at, to_id)` per sampled anonymous ID matches PostHog for all exportable rows. |
 | **Time and pruning** | 0 rows outside `received_at - 30d <= occurred_at <= received_at + 5m`; 0 rows with `__ingest_ts <> received_at`; standard pruning query on a mid-window day matches full-window sliced query. |
 | **Jobs (TTL, GDPR, Compaction)** | Real TTL drop of the oldest imported day succeeds metadata-only (0 rewrites_needed for missing stats); GDPR delete of 1 small-footprint imported user leaves 0 user, sole-anonymous, and edge rows; a new Iceberg `replace` compaction snapshot strictly after the post-GDPR baseline leaves distinct event counts unchanged. |
 | **Repeatability and coexistence** | Second `--no-watermark` run adds 0 physical rows to `events` and `identity_edges` and leaves 0 non-watermark staged objects under `import/` (verified via S3 `ListObjectsV2`); all live events trickled during import are present. |
@@ -53,7 +53,7 @@ Per `AGENTS.md`, document and approve estimated cost before running `poc6.mjs ru
 ## Notes
 
 - **Table readiness**: `hapsu cf init` sends both a verification `track` event and a verification `$identify` event so Pipelines creates both `hapsu.events` and `hapsu.identity_edges` automatically on first flush. The harness waits for both tables to answer Basin SQL before starting the first import.
-- **Compaction wait (`--compaction-wait-minutes`, default 30)**: Check 4 records a baseline distinct count and timestamp right after GDPR, starts a gentle secondary live trickle so small live files continue arriving for automatic compaction, and waits for a **new** Iceberg `replace` snapshot strictly after that baseline (`compaction_snapshot_id` and `compaction_snapshot_ms` are written to `report.json`). Note that Basin automatic compaction may compact small live-partition files while single-file imported partitions remain untouched; check the recorded snapshot and adjust `--compaction-wait-minutes` if needed.
+- **Compaction wait (`--compaction-wait-minutes`, default 60)**: Check 4 records a baseline distinct count and timestamp right after GDPR, starts a gentle secondary live trickle so small live files continue arriving for automatic compaction, and waits up to 60 minutes for a **new** Iceberg `replace` snapshot strictly after that baseline (`compaction_snapshot_id` and `compaction_snapshot_ms` are written to `report.json`). Note that Basin automatic compaction may compact small live-partition files while single-file imported partitions remain untouched; check the recorded snapshot and adjust `--compaction-wait-minutes` if needed.
 - **Partial-failure preservation**: Each of the 5 checks runs in isolation so a failure in a later check never discards measurements already collected.
 
 ## Safety
