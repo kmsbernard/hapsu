@@ -37,15 +37,18 @@ For production hardening (Custom Domains, Cloudflare Access, disabling `workers.
 
 ## 2. Create Cloudflare API Tokens
 
-Hapsu separates credentials by blast radius. Tokens are read **only from environment variables**, never CLI flags, and are never written to repository files or logs.
+Hapsu separates credentials by blast radius. Tokens are never passed as CLI flags and are never written to repository files or logs.
+
+- **Interactive quickstart (`hapsu cf init` in a terminal):** If `CLOUDFLARE_API_TOKEN` or `HAPSU_DATA_TOKEN` is unset, `hapsu cf init` prints (and optionally opens) pre-filled Cloudflare dashboard links, reads each pasted token without echo, and verifies permissions read-only before creating anything. Save the created tokens in a password manager — `cf status`, `cf upgrade`, and `cf teardown` read them from environment variables.
+- **CI, scripts, and AI agents (non-interactive):** Provide tokens via the environment variables below, and pass `-y` or `--json` (or run without a TTY / with `CI=true`).
 
 | Environment variable | Required for | Stored in Workers? | Where to create & minimum permissions |
 |---|---|---|---|
-| `CLOUDFLARE_API_TOKEN` (or `CF_API_TOKEN`) | `cf init`, `cf upgrade`, `cf status`, `cf teardown` | **No** (CLI / Wrangler only) | **Manage Account > Account API Tokens** (or *My Profile > API Tokens*) → *Create Custom Token*:<br>**Account:** Workers Scripts *Edit*, Workers R2 Storage *Edit*, Workers R2 Data Catalog (Basin Catalog) *Edit*, Pipelines *Edit*, Containers *Edit* |
-| `HAPSU_DATA_TOKEN` | `cf init` (unless `--single-token`) | Yes (`sinks`, Basin Catalog maintenance, `hapsu-cleanup`) | **R2 Object Storage > Manage R2 API Tokens** → *Create API token*:<br>**Admin Read & Write** (also includes Basin Catalog write) |
+| `CLOUDFLARE_API_TOKEN` (or `CF_API_TOKEN`) | `cf init`, `cf upgrade`, `cf status`, `cf teardown` | **No** (CLI / Wrangler only) | **Manage Account > Account API Tokens** (or *My Profile > API Tokens*) → *Create Custom Token*:<br>**Account:** Workers Scripts *Edit*, Workers R2 Storage *Edit*, Workers R2 Data Catalog (Basin Catalog) *Edit*, Pipelines *Edit*, Containers *Edit*<br>**Optional:** Zone *Read* (interactive Custom Domain zone listing), Access: Apps and Policies *Edit* (Cloudflare Access setup) |
+| `HAPSU_DATA_TOKEN` | `cf init` (unless `--single-token`) | Yes (`sinks`, Basin Catalog maintenance, `hapsu-cleanup`) | **R2 Object Storage > Manage R2 API Tokens** → *Create Account API token*:<br>**Admin Read & Write** (also includes Basin Catalog write and S3 credentials) |
 | `HAPSU_SQL_TOKEN` | Optional (recommended for production) | Yes (`hapsu-mcp`) | **Account API Tokens** → *Create Custom Token*:<br>**Basin SQL Read**, **Basin Catalog Read**, and **R2 Storage Read**. Defaults to `HAPSU_DATA_TOKEN` if unset. |
 | `HAPSU_ANALYTICS_TOKEN` | Optional (`cf status` Pipelines drop metrics) | **No** (CLI only) | **Account API Tokens** → *Create Custom Token*:<br>**Account > Account Analytics > Read**. Defaults to `CLOUDFLARE_API_TOKEN` if unset. |
-| `CLOUDFLARE_ACCOUNT_ID` (or `CF_ACCOUNT_ID`) | Optional | — | Only needed if your deploy token can access more than one Cloudflare account (can also be passed via `--account-id`). |
+| `CLOUDFLARE_ACCOUNT_ID` (or `CF_ACCOUNT_ID`) | Optional | — | Only needed in non-interactive runs if your deploy token can access more than one Cloudflare account (can also be passed via `--account-id`; interactive `cf init` shows an account picker). |
 
 ### Key security properties
 

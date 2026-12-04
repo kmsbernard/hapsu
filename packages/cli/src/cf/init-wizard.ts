@@ -1,32 +1,37 @@
 /**
- * Guided interactive setup for `hapsu cf init` (work plan D7).
+ * Guided interactive setup for `hapsu cf init` (work plan D7/D8/D9).
  *
  * When run in an interactive terminal (both stdin and stderr TTY) without `--json`, `--yes`,
  * or `CI` / `HAPSU_NON_INTERACTIVE`:
- *   1. Resolves tokens (future D8 plugs browser-guided token creation in here) and Cloudflare
- *      account (offering a picker when multiple accounts are visible).
+ *   1. Resolves tokens (from env or browser-guided hidden paste) and Cloudflare account
+ *      (offering a picker when multiple accounts are visible).
  *   2. Runs read-only preflight checks under `withSpinner` BEFORE asking setup questions.
  *   3. Prompts only for unspecified configuration (label, project, spend-bound quotas) with
  *      defaults, inline validation, and dollar-impact hints.
  *   4. Shows a concise deployment plan + equivalent non-interactive CLI command, asks to
- *      confirm, and delegates execution to `runInit` sharing the same `Redactor` and `WizardUi`.
+ *      confirm, and delegates execution (plus optional Custom Domain setup) to `runInit`
+ *      sharing the same `Redactor` and `WizardUi`.
  *
  * Non-interactive runs bypass this module completely so agents and CI scripts remain 100%
  * deterministic and flag-driven.
  */
 
-import { ACCOUNT_ENV } from "../config.ts";
 import { EXIT_FAILED, type Io, Redactor } from "../io.ts";
 import type { RetryDeps } from "../net.ts";
-import { CloudflareApi } from "./api.ts";
 import {
-  type CloudflareAccount,
-  deps,
-  preflight,
-  resolveAccount,
-  resolveTokens,
-  type Tokens,
-} from "./context.ts";
+  type AccessConfig,
+  accessCommandFlags,
+  type PlannedAccessConfig,
+  preflightAccess,
+} from "./access.ts";
+import { CloudflareApi } from "./api.ts";
+import { deps, preflight, type Tokens } from "./context.ts";
+import {
+  type CustomDomainConfig,
+  type PlannedDomainTarget,
+  preflightCustomDomains,
+  targetsFromConfig,
+} from "./domains.ts";
 import { runInit, steps, workersComplete } from "./init.ts";
 import {
   buildInitCommand,
@@ -44,7 +49,8 @@ import {
 import { discover, isComplete } from "./instance.ts";
 import { instanceNames } from "./naming.ts";
 import type { DeploySource, QuotaBudgets } from "./source.ts";
-import { CancelledError, paint, type SelectOption, type WizardUi, withSpinner } from "./ui.ts";
+import { resolveGuidedTokens } from "./tokens-guide.ts";
+import { CancelledError, paint, type WizardUi, withSpinner } from "./ui.ts";
 
 type QuotaPresetId = "standard" | "light" | "high" | "custom";
 
@@ -65,15 +71,6 @@ function formatCostHint(dailyBytes: number, prefix = ""): string {
   return `${prefix}~$${usd}/day per key at most`;
 }
 
-function formatAccountOption(account: CloudflareAccount): SelectOption<string> {
-  if (account.name) {
-    const shortId =
-      account.id.length > 12 ? `${account.id.slice(0, 6)}...${account.id.slice(-4)}` : account.id;
-    return { value: account.id, label: account.name, hint: shortId };
-  }
-  return { value: account.id, label: account.id };
-}
-
 function formatCheckLine(
   io: Io,
   check: {
@@ -87,11 +84,6 @@ function formatCheckLine(
   const detail = check.detail ? paint(io, "dim", ` (${check.detail})`) : "";
   const fix = check.ok ? "" : `\n    ${paint(io, "yellow", `fix: ${check.fix}`)}`;
   return `${badge} ${check.name}${detail}${fix}`;
-}
-
-function hasExplicitAccount(flag: string | undefined, env: Io["env"]): boolean {
-  if (flag?.trim()) return true;
-  return ACCOUNT_ENV.some((name) => Boolean(env[name]?.trim()));
 }
 
 async function promptForQuotas(
@@ -183,6 +175,8 @@ export interface GuidedInitInput {
   readonly projectFlag?: string;
   readonly quotaDailyFlag?: number;
   readonly quotaHourlyFlag?: number;
+  readonly domains?: CustomDomainConfig;
+  readonly access?: AccessConfig;
   readonly singleToken: boolean;
   readonly dryRun: boolean;
   readonly teardownOnFailure: boolean;
@@ -190,29 +184,22 @@ export interface GuidedInitInput {
 }
 
 export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<number> {
-  // Future D8 will replace missing env tokens here with browser-guided creation + masked paste.
-  const tokens: Tokens = resolveTokens(rawIo.env, {
-    singleToken: input.singleToken,
-    needData: true,
-  });
-
   const d = deps(rawIo);
   const retry: RetryDeps = { sleep: rawIo.sleep, now: () => rawIo.now().getTime() };
-  const redactor = new Redactor({
-    deploy: tokens.deploy,
-    data: tokens.data,
-    sql: tokens.sql,
-  });
+  const redactor = new Redactor();
   const safeIo = redactor.wrap(rawIo);
   const ui = d.ui(safeIo, { scrub: (text) => redactor.scrub(text) });
 
   // Pre-deploy wizard phase: CancelledError here means nothing was created.
   let prepared: {
+    readonly tokens: Tokens;
     readonly accountId: string;
     readonly pre: Awaited<ReturnType<typeof preflight>>;
     readonly names: ReturnType<typeof instanceNames>;
     readonly project: string;
     readonly quota: QuotaBudgets;
+    readonly plannedDomains?: readonly PlannedDomainTarget[];
+    readonly plannedAccess?: PlannedAccessConfig;
     readonly reproduce?: {
       readonly label: string;
       readonly command: string;
@@ -224,36 +211,22 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
     ui.intro("hapsu cf init");
     ui.info(`Deployment source: ${input.source.description}`);
 
-    // 1. Account resolution (only spin when calling the API; offer picker when multiple accounts exist)
-    let accountPicked = false;
-    const accountExplicit = hasExplicitAccount(input.accountIdFlag, rawIo.env);
-    const resolveWithPicker = (onPickStart?: () => void) =>
-      resolveAccount(input.accountIdFlag, rawIo.env, tokens.deploy, rawIo.fetch, {
-        ...retry,
-        pick: async (accounts) => {
-          onPickStart?.();
-          accountPicked = true;
-          return await ui.select({
-            message: "Select Cloudflare account",
-            options: accounts.map(formatAccountOption),
-          });
-        },
+    // 1. Tokens (from env or browser-guided paste) & Cloudflare account resolution
+    const { tokens, accountId, accountPicked, pastedTokens, preverified } =
+      await resolveGuidedTokens({
+        env: rawIo.env,
+        singleToken: input.singleToken,
+        ...(input.access?.enabled ? { requireAccess: true } : {}),
+        ...(input.accountIdFlag !== undefined ? { accountIdFlag: input.accountIdFlag } : {}),
+        io: safeIo,
+        ui,
+        redactor,
+        openBrowser: d.openBrowser,
+        fetch: rawIo.fetch,
+        retry,
       });
 
-    const accountId = accountExplicit
-      ? await resolveWithPicker()
-      : await withSpinner(
-          ui,
-          "Checking Cloudflare account...",
-          (spin) => resolveWithPicker(() => spin.stop("Multiple Cloudflare accounts found")),
-          {
-            onSuccess: () => "Cloudflare account ready",
-            onError: () => "Cloudflare account resolution failed",
-          },
-        );
-    redactor.add("account", accountId);
-
-    // 2. Read-only preflight BEFORE asking setup questions
+    // 2. Read-only preflight BEFORE asking setup questions (reusing checks from pasted tokens)
     const pre = await withSpinner(
       ui,
       "Running read-only preflight checks...",
@@ -265,6 +238,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
           source: input.source,
           dockerAvailable: d.dockerAvailable,
           retry,
+          preverified,
         });
         if (result.ok) {
           spin.stop(`Preflight passed (${result.checks.length}/${result.checks.length} checks ok)`);
@@ -326,15 +300,74 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
 
     const defaultQuota = defaultQuotaBudgets(input.source, names);
 
+    // Validate explicit domain flags BEFORE asking to deploy (or running dry-run).
+    let plannedDomains: readonly PlannedDomainTarget[] | undefined;
+    const explicitDomainTargets = targetsFromConfig(input.domains);
+    if (explicitDomainTargets.length > 0) {
+      try {
+        const domainCheck = await withSpinner(
+          ui,
+          "Validating Custom Domain flags...",
+          () => preflightCustomDomains({ api, names, targets: explicitDomainTargets }),
+          {
+            onSuccess: (r) =>
+              r.zonesUnavailable
+                ? "Custom Domain ownership checked (zone lookup skipped without Zone Read)"
+                : "Custom Domains verified against active zones",
+            onError: () => "Custom Domain preflight failed",
+          },
+        );
+        plannedDomains = domainCheck.targets;
+      } catch (err) {
+        ui.error(err instanceof Error ? err.message : String(err));
+        ui.cancel("Setup stopped. Nothing was created.");
+        return EXIT_FAILED;
+      }
+    }
+
+    // Validate explicit Cloudflare Access flags BEFORE asking to deploy (or running dry-run).
+    let plannedAccess: PlannedAccessConfig | undefined;
+    if (input.access?.enabled) {
+      const accessCfg = input.access;
+      try {
+        plannedAccess = await withSpinner(
+          ui,
+          "Validating Cloudflare Access flags...",
+          () =>
+            preflightAccess({
+              api,
+              names,
+              snapshot,
+              ...(input.domains?.mcp ? { mcpDomainFlag: input.domains.mcp } : {}),
+              config: accessCfg,
+            }),
+          {
+            onSuccess: (p) =>
+              p.existingApp
+                ? `Cloudflare Access app verified (${p.domain})`
+                : `Cloudflare Access ready for ${p.domain}`,
+            onError: () => "Cloudflare Access preflight failed",
+          },
+        );
+      } catch (err) {
+        ui.error(err instanceof Error ? err.message : String(err));
+        ui.cancel("Setup stopped. Nothing was created.");
+        return EXIT_FAILED;
+      }
+    }
+
     // If the instance is already complete (and not dry-run), skip prompts and delegate to runInit
-    // so "already complete" handling lives in one place (and future D9 hooks run after applyInit).
+    // so "already complete" handling and post-deploy steps (Custom Domains, Cloudflare Access) live in one place.
     if (isComplete(snapshot) && !input.dryRun) {
       prepared = {
+        tokens,
         accountId,
         pre,
         names,
         project: input.projectFlag ?? "default",
         quota: {},
+        ...(plannedDomains ? { plannedDomains } : {}),
+        ...(plannedAccess ? { plannedAccess } : {}),
       };
     } else {
       const preserveExistingWorkers = workersComplete(snapshot, names);
@@ -373,7 +406,11 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         project,
         quota,
         defaultQuota,
-        singleToken: input.singleToken,
+        singleToken: tokens.single,
+        ...(input.domains?.ingest ? { ingestDomain: input.domains.ingest } : {}),
+        ...(input.domains?.mcp ? { mcpDomain: input.domains.mcp } : {}),
+        ...(input.domains?.keepWorkersDev ? { keepWorkersDev: true } : {}),
+        ...accessCommandFlags(input.access),
         ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
         ...(input.repoFlag !== undefined ? { repo: input.repoFlag } : {}),
         verifyTimeoutSeconds: input.verifyTimeoutSeconds,
@@ -382,17 +419,20 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         yes: true,
       });
 
+      const notes: string[] = [];
+      if (pastedTokens.length > 0) {
+        notes.push(`Set ${pastedTokens.join(", ")} in your environment for non-interactive runs`);
+      }
+      if (accountPicked) {
+        notes.push("Set CLOUDFLARE_ACCOUNT_ID first (multiple accounts are visible to your token)");
+      }
       const reproduce = {
         label:
           input.nameFlag !== undefined
             ? "Run non-interactively (CI / agents)"
             : "Create another instance non-interactively (CI / agents)",
         command: reproduceCommand,
-        ...(accountPicked
-          ? {
-              note: "Set CLOUDFLARE_ACCOUNT_ID first (multiple accounts are visible to your token)",
-            }
-          : {}),
+        ...(notes.length > 0 ? { note: notes.join("; ") } : {}),
       };
 
       // 6. Plan summary & confirmation
@@ -430,7 +470,17 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         }
       }
 
-      prepared = { accountId, pre, names, project, quota, reproduce };
+      prepared = {
+        tokens,
+        accountId,
+        pre,
+        names,
+        project,
+        quota,
+        ...(plannedDomains ? { plannedDomains } : {}),
+        ...(plannedAccess ? { plannedAccess } : {}),
+        reproduce,
+      };
     }
   } catch (err) {
     if (err instanceof CancelledError) {
@@ -440,12 +490,12 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
     throw err;
   }
 
-  // Deployment phase (outside pre-deploy CancelledError handler so post-deploy cancellation
-  // in future D9/D10 steps never misreports "Nothing was created").
+  // Deployment and post-deploy phases (outside pre-deploy CancelledError handler so post-deploy
+  // cancellation in Custom Domains or Cloudflare Access steps never misreports "Nothing was created").
   return await runInit(
     {
       names: prepared.names,
-      tokens,
+      tokens: prepared.tokens,
       accountId: prepared.accountId,
       source: input.source,
       project: prepared.project,
@@ -458,6 +508,10 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
       preflightResult: prepared.pre,
       redactor,
       ui,
+      ...(input.domains ? { domains: input.domains } : {}),
+      ...(prepared.plannedDomains ? { plannedDomains: prepared.plannedDomains } : {}),
+      ...(input.access ? { access: input.access } : {}),
+      ...(prepared.plannedAccess ? { plannedAccess: prepared.plannedAccess } : {}),
       ...(prepared.reproduce ? { reproduce: prepared.reproduce } : {}),
       ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
       ...(input.repoFlag !== undefined ? { repoFlag: input.repoFlag } : {}),

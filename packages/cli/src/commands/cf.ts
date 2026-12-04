@@ -1,5 +1,7 @@
 import { parseArgs } from "node:util";
+import { type AccessConfig, parseAccessAllowRules } from "../cf/access.ts";
 import { deps, resolveAccount, resolveTokens } from "../cf/context.ts";
+import { type CustomDomainConfig, checkHostnameFlag, targetsFromConfig } from "../cf/domains.ts";
 import { runInit } from "../cf/init.ts";
 import {
   DEFAULT_VERIFY_TIMEOUT_SECONDS,
@@ -47,25 +49,39 @@ Instance names:
   other name, so they can never touch production or hand-made resources.
 
 init:
-  In an interactive terminal (stdin and stderr TTY, without --yes, --json, or CI), runs
-  read-only preflight first, then guides you through any unspecified options (label, project,
-  spend-bound quotas) with defaults and asks to confirm before creating anything. Without a
+  In an interactive terminal (stdin and stderr TTY, without --yes, --json, or CI), guides
+  missing token creation via pre-filled Cloudflare dashboard links (hidden paste, verified
+  immediately), runs read-only preflight first, asks for any unspecified options (label,
+  project, spend-bound quotas) with defaults, confirms before creating anything, and after
+  verification optionally attaches Custom Domains and disables workers.dev. Without a
   terminal on stdin and stderr, with --json, with --yes, or when CI / HAPSU_NON_INTERACTIVE
-  is set, it never prompts and uses flags or defaults directly (every interactive choice has
-  a flag below).
+  is set, it never prompts and uses flags/env vars directly (every choice has a flag below).
 
   Creates what is missing, deploys the three Workers with the real stream IDs and their
   secrets, and verifies them (health, one event through ingest with the new write key, an
   authenticated MCP tools/list). It prints the ingest and MCP URLs and, once, the new write
-  key and MCP token with client snippets. Re-running resumes after a failure; on a complete
-  instance it changes nothing. One event named hapsu_cf_init_check is written by verification.
+  key and MCP token with client snippets. Re-running with --name resumes after a failure or
+  attaches Custom Domains on an existing complete instance. One event named
+  hapsu_cf_init_check is written by verification.
 
   --name <instance>        Instance to create or resume.
   --label <label>          Generate hapsu-<label>-<6 chars> (default label: cf).
   --project <id>           project_id the first write key maps to (default: default).
   --single-token           Reuse the deploy token as data and SQL token (stored in the
                            sinks, MCP and cleanup Workers). Without it HAPSU_DATA_TOKEN is
-                           required.
+                           required (or created interactively in a terminal).
+  --ingest-domain <host>   Attach a Worker Custom Domain to <instance>-ingest (e.g.
+                           events.example.com). Verifies /healthz then disables workers.dev
+                           unless --keep-workers-dev is set.
+  --mcp-domain <host>      Attach a Worker Custom Domain to <instance>-mcp (e.g.
+                           mcp.example.com). Must differ from --ingest-domain.
+  --keep-workers-dev       Keep workers.dev enabled after Custom Domains verify.
+  --access                 Protect the MCP Custom Domain with a Self-hosted Cloudflare Access
+                           application (Service Token policy) and set ACCESS_AUD on the MCP
+                           Worker. Requires Zero Trust enabled and an MCP Custom Domain, and
+                           disables workers.dev on the MCP Worker.
+  --access-allow <rules>   Comma-separated emails or email domains for the Access Allow policy
+                           (e.g. @example.com,alice@example.com). Implies --access.
   --teardown-on-failure    If a step fails, delete the whole instance (for CI).
   --verify-timeout <s>     Seconds to wait for new URLs to answer (default 120).
   --quota-daily <size>     Per-write-key byte budget per UTC day, decompressed (default
@@ -92,7 +108,7 @@ upgrade:
   Before any deploy, both stream schemas must match the selected repo/package assets.
   Schema lookup failures or differences also block --dry-run, --only and --skip-verify.
   New release defaults for variables must be applied explicitly in the dashboard.
-  Checks the active deployment and probes /healthz for Workers with workers.dev enabled.
+  Checks the active deployment and probes /healthz on each public Worker's Custom Domain or workers.dev URL.
   --verify-timeout <s>     Seconds to wait per check (default 120).
   --skip-verify            Skip post-deploy checks (e.g. Cloudflare Access or private ingress).
   --dry-run                Inspect the instance and print the plan.
@@ -100,17 +116,20 @@ upgrade:
 
 teardown:
   Lists everything of the instance, asks you to type its name, then deletes container
-  applications, Workers (with their Durable Object namespaces), the Workflow, registry
-  images, pipelines, sinks, streams, the
-  tables and every object in the bucket, and the bucket, and lists the account again to
-  show nothing is left. This deletes all collected events and cannot be undone.
+  applications, Cloudflare Access applications, Custom Domains, Workers (with their Durable
+  Object namespaces), the Workflow, registry images, pipelines, sinks, streams, the tables
+  and every object in the bucket, and the bucket, and lists the account again to show nothing
+  is left. (Cloudflare does not auto-delete Advanced Certificates on your zone.) This deletes
+  all collected events and cannot be undone.
   -y, --yes                Do not ask (required without a terminal).
 
-Tokens (environment only, never flags):
+Tokens (environment variables, or pasted without echo in guided \`cf init\`; never flags):
   CLOUDFLARE_API_TOKEN / CF_API_TOKEN
       Deploy token, used only by this command and Wrangler, never stored in a Worker. Account
       permissions: Workers Scripts Edit, Workers R2 Storage Edit, Workers R2 Data Catalog
-      (Basin Catalog) Edit, Pipelines Edit, Containers Edit.
+      (Basin Catalog) Edit, Pipelines Edit, Containers Edit (plus optional Zone Read for
+      interactive Custom Domain zone listing, optional Access: Apps and Policies Edit for
+      Cloudflare Access, and optional Account Analytics Read).
   HAPSU_DATA_TOKEN
       R2 Admin Read & Write token (R2 > Manage API tokens), also with Basin Catalog write.
       Stored in the sinks, the catalog maintenance settings and the cleanup Worker.
@@ -152,6 +171,11 @@ const OPTIONS = {
   "verify-timeout": { type: "string" },
   "quota-daily": { type: "string" },
   "quota-hourly": { type: "string" },
+  "ingest-domain": { type: "string" },
+  "mcp-domain": { type: "string" },
+  "keep-workers-dev": { type: "boolean" },
+  access: { type: "boolean" },
+  "access-allow": { type: "string" },
   "dry-run": { type: "boolean" },
   json: { type: "boolean" },
   repo: { type: "string" },
@@ -174,6 +198,11 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
     "verify-timeout",
     "quota-daily",
     "quota-hourly",
+    "ingest-domain",
+    "mcp-domain",
+    "keep-workers-dev",
+    "access",
+    "access-allow",
     "dry-run",
     "json",
     "yes",
@@ -287,6 +316,37 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
       ? parseSize("quota-hourly", flags["quota-hourly"])
       : undefined;
 
+  const ingestDomain =
+    flags["ingest-domain"] !== undefined
+      ? checkHostnameFlag("ingest-domain", flags["ingest-domain"])
+      : undefined;
+  const mcpDomain =
+    flags["mcp-domain"] !== undefined
+      ? checkHostnameFlag("mcp-domain", flags["mcp-domain"])
+      : undefined;
+  const domains: CustomDomainConfig | undefined =
+    ingestDomain || mcpDomain || flags["keep-workers-dev"]
+      ? {
+          ...(ingestDomain ? { ingest: ingestDomain } : {}),
+          ...(mcpDomain ? { mcp: mcpDomain } : {}),
+          ...(flags["keep-workers-dev"] ? { keepWorkersDev: true } : {}),
+        }
+      : undefined;
+  // Validates distinct ingest/mcp hostnames in one place (domains.ts).
+  targetsFromConfig(domains);
+
+  const accessAllowRules =
+    flags["access-allow"] !== undefined ? parseAccessAllowRules(flags["access-allow"]) : [];
+  const access: AccessConfig | undefined =
+    flags.access === true || accessAllowRules.length > 0
+      ? { enabled: true, allowRules: accessAllowRules }
+      : undefined;
+  if (access && flags["keep-workers-dev"]) {
+    throw new UsageError(
+      "--access / --access-allow cannot be combined with --keep-workers-dev: leaving workers.dev enabled bypasses hostname Access",
+    );
+  }
+
   let hours: number | undefined;
   if (flags.hours !== undefined) {
     hours = Number(flags.hours);
@@ -300,6 +360,22 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
     json: flags.json === true,
     yes: flags.yes === true,
   });
+  if (
+    sub === "init" &&
+    nonInteractive &&
+    flags["keep-workers-dev"] &&
+    !ingestDomain &&
+    !mcpDomain
+  ) {
+    throw new UsageError(
+      "--keep-workers-dev requires --ingest-domain or --mcp-domain in non-interactive mode",
+    );
+  }
+  if (sub === "init" && access && !mcpDomain && explicitName === undefined) {
+    throw new UsageError(
+      "--access / --access-allow requires --mcp-domain <host> (or --name <instance> with an existing MCP Custom Domain)",
+    );
+  }
 
   if (sub === "init" && !nonInteractive) {
     const source = resolveSource(flags.repo, io.env, cwd, sourceKind);
@@ -314,6 +390,8 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
         ...(explicitProject !== undefined ? { projectFlag: explicitProject } : {}),
         ...(quotaDailyBytes !== undefined ? { quotaDailyFlag: quotaDailyBytes } : {}),
         ...(quotaHourlyBytes !== undefined ? { quotaHourlyFlag: quotaHourlyBytes } : {}),
+        ...(domains ? { domains } : {}),
+        ...(access ? { access } : {}),
         singleToken: flags["single-token"] === true,
         dryRun: flags["dry-run"] === true,
         teardownOnFailure: flags["teardown-on-failure"] === true,
@@ -405,6 +483,8 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
       teardownOnFailure: flags["teardown-on-failure"] === true,
       verifyTimeoutSeconds,
       quota,
+      ...(domains ? { domains } : {}),
+      ...(access ? { access } : {}),
       ...(sourceKind !== undefined ? { sourceKind } : {}),
       ...(flags.repo !== undefined ? { repoFlag: flags.repo } : {}),
     },

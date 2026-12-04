@@ -181,6 +181,11 @@ export interface CliCommandOptions {
   readonly quota?: QuotaBudgets;
   readonly defaultQuota: { readonly dailyBytes: number; readonly hourlyBytes: number };
   readonly singleToken: boolean;
+  readonly ingestDomain?: string;
+  readonly mcpDomain?: string;
+  readonly keepWorkersDev?: boolean;
+  readonly access?: boolean;
+  readonly accessAllow?: string;
   readonly sourceKind?: "package" | "repo";
   readonly repo?: string;
   readonly verifyTimeoutSeconds: number;
@@ -209,6 +214,11 @@ export function buildInitCommand(o: CliCommandOptions): string {
     parts.push("--quota-hourly", formatFlagSize(o.quota.hourlyBytes));
   }
   if (o.singleToken) parts.push("--single-token");
+  if (o.ingestDomain) parts.push("--ingest-domain", o.ingestDomain);
+  if (o.mcpDomain) parts.push("--mcp-domain", o.mcpDomain);
+  if (o.keepWorkersDev && (o.ingestDomain || o.mcpDomain)) parts.push("--keep-workers-dev");
+  if (o.accessAllow) parts.push("--access-allow", o.accessAllow);
+  else if (o.access) parts.push("--access");
   if (o.sourceKind) parts.push("--source", o.sourceKind);
   if (o.repo) parts.push("--repo", shellQuote(o.repo));
   if (o.verifyTimeoutSeconds !== DEFAULT_VERIFY_TIMEOUT_SECONDS) {

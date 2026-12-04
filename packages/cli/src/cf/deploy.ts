@@ -72,15 +72,51 @@ export async function poll<T>(
   throw new Error(why);
 }
 
-export async function verifyHealth(io: Io, app: App, base: string, timeout: number): Promise<void> {
+/**
+ * True when a response (fetched with `redirect: "manual"`) is a Cloudflare Access edge
+ * challenge: HTTP 403 (service-auth denial), or HTTP 302 redirecting to a Cloudflare Access
+ * login URL (`.cloudflareaccess.com` host or `/cdn-cgi/access/` path). When `expectedAud` is
+ * given and the redirect URL carries a `kid` query param, it must match `expectedAud`.
+ */
+export function isAccessChallengeResponse(res: Response, expectedAud?: string): boolean {
+  if (res.status === 403) return true;
+  if (res.status === 302) {
+    const loc = res.headers.get("location") ?? "";
+    if (!loc) return false;
+    try {
+      const isAbsolute = /^[a-z][a-z0-9+.-]*:\/\//i.test(loc) || loc.startsWith("//");
+      const parsed = new URL(loc, "https://placeholder.invalid");
+      const isCfAccess = isAbsolute
+        ? parsed.hostname.endsWith(".cloudflareaccess.com")
+        : parsed.pathname.startsWith("/cdn-cgi/access/");
+      if (!isCfAccess) return false;
+      const kid = parsed.searchParams.get("kid");
+      if (expectedAud && kid && kid !== expectedAud) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export async function verifyHealth(
+  io: Io,
+  app: App,
+  base: string,
+  timeout: number,
+  options: { readonly accessProtected?: boolean } = {},
+): Promise<void> {
   await poll(io, timeout, async () => {
     const res = await io.fetch(`${base}/healthz`, {
       signal: AbortSignal.timeout(Math.max(1, Math.min(timeout, 10)) * 1000),
       redirect: "manual",
     });
     await res.body?.cancel();
-    return res.status === 200
-      ? { ok: true, value: null }
-      : { ok: false, why: `${app} /healthz: HTTP ${res.status}` };
+    if (res.status === 200) return { ok: true, value: null };
+    if (options.accessProtected && isAccessChallengeResponse(res)) {
+      return { ok: true, value: null };
+    }
+    return { ok: false, why: `${app} /healthz: HTTP ${res.status}` };
   });
 }
