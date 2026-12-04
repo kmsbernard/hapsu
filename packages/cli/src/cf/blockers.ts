@@ -341,7 +341,7 @@ export function classifyStepFailure(input: StepFailureInput): Blocker {
         ? "Cannot access local Docker daemon"
         : `Local permission error during "${input.stepLabel}"`,
       explanation: isDocker
-        ? "Wrangler could not access the Docker daemon socket to build the cleanup container image."
+        ? "Wrangler could not access the Docker daemon socket to build the jobs container image."
         : "A local filesystem or process permission error interrupted this step.",
       mode: isDocker ? "local_autopoll" : "retry",
       steps: isDocker

@@ -84,7 +84,7 @@ Because Iceberg tables in Lean Basin are unsorted, deleting one active user acro
 
 ### Step 1: Stop ingesting events for the user in your app
 
-Hapsu's collector is stateless and maintains no per-user blocklist. **Your application must stop sending events for the deleted `user_id` before or at the same time you queue deletion.** Events sent after deletion are ingested normally. If you are migrating from PostHog, also delete the user in PostHog (and remove any pre-deletion local export copies) **before** running `hapsu queue-delete-user` so a later import does not re-introduce them — see [Migrating from PostHog — GDPR deletions](./migrating-from-posthog.md#7-gdpr-deletions-during-migration-delete-in-posthog-first).
+Hapsu's collector is stateless and maintains no per-user blocklist. **Your application must stop sending events for the deleted `user_id` before or at the same time you queue deletion.** Events sent after deletion are ingested normally. If you are migrating from PostHog, also delete the user in PostHog **before** running `hapsu queue-delete-user` so a later import does not re-introduce them — see [Migrating from PostHog — GDPR deletions](./migrating-from-posthog.md#6-gdpr-deletions-during-migration-delete-in-posthog-first).
 
 ### Step 2: Queue the deletion request
 

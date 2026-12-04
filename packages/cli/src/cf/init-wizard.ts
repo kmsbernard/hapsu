@@ -291,7 +291,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
 
     if (tokens.single) {
       ui.warn(
-        "--single-token (evaluation only): the deploy token — including Billing Read and account-wide Access Edit — will be stored in the sinks, the MCP Worker, and the cleanup Worker.",
+        "--single-token (evaluation only): the deploy token — including Billing Read and account-wide Access Edit — will be stored in the sinks, the MCP Worker, and the jobs Worker.",
       );
     }
     if (!pre.ok) {

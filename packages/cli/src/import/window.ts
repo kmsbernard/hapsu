@@ -276,7 +276,7 @@ export function validateImportProjectId(raw: string, label = "--project"): strin
   return value;
 }
 
-/** Validates an explicit `--run-id` / `--load-staged` / `--attach` ID against X2's `RUN_ID_PATTERN`. */
+/** Validates an explicit `--run-id` / `--attach` ID against X2's `RUN_ID_PATTERN`. */
 export function validateImportRunId(raw: string, label = "--run-id"): string {
   const value = raw.trim();
   if (!IMPORT_RUN_ID_PATTERN.test(value) || value.includes("..")) {
@@ -298,8 +298,8 @@ export function newImportRunId(now: Date): string {
 }
 
 /**
- * Generates a unique Cloudflare Workflow instance ID for one load attempt of `runId`,
- * so `--load-staged` retries after an errored attempt and `--run-id` re-runs never collide
+ * Generates a unique Cloudflare Workflow instance ID for one import attempt of `runId`,
+ * so retries after an errored attempt and `--run-id` re-runs never collide
  * with a previous Workflow instance (N2). Replaces dots with hyphens so the ID also satisfies
  * Cloudflare Workflows instance ID and `gdpr_lease.py` owner rules (`[A-Za-z0-9_-]`).
  */

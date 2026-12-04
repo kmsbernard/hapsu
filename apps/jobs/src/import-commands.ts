@@ -116,6 +116,60 @@ export const MAX_BATCH_PLAN_DAYS = 31;
 export const DEFAULT_BATCH_DAYS = 5;
 export const DEFAULT_EXPORT_LOOKBACK_DAYS = 1;
 
+/** Canonical step-name builders shared by `ImportWorkflow` and CLI progress parsing/tests. */
+export const IMPORT_STEP_NAMES = {
+  prepareRun: "prepare-run",
+  verify: "verify",
+  cleanupRun: "cleanup-run",
+  stopContainer: "stop container",
+} as const;
+
+export function batchTag(index: number): string {
+  return `b${String(index).padStart(3, "0")}`;
+}
+
+export function exportStartStepName(tag: string, restart = 0): string {
+  return restart === 0 ? `export-start ${tag}` : `export-start ${tag} r${restart}`;
+}
+
+export function exportStatusStepName(tag: string, restart: number, poll: number): string {
+  const suffix = restart === 0 ? "" : ` r${restart}`;
+  return `export-status ${tag}${suffix} p${poll}`;
+}
+
+export function exportWaitStepName(tag: string, restart: number, poll: number): string {
+  const suffix = restart === 0 ? "" : ` r${restart}`;
+  return `export-wait ${tag}${suffix} p${poll}`;
+}
+
+export function stageStepName(tag: string, restart = 0): string {
+  return restart === 0 ? `stage ${tag}` : `stage ${tag} r${restart}`;
+}
+
+export function planStepName(tag: string, wait = 0): string {
+  return wait === 0 ? `plan ${tag}` : `plan ${tag} w${wait}`;
+}
+
+export function refreshLockStepName(tag: string, suffix: string): string {
+  return `refresh-lock ${tag} ${suffix}`;
+}
+
+export function leaseWaitStepName(tag: string, wait: number): string {
+  return `lease-wait ${tag} w${wait}`;
+}
+
+export function loadStepName(tag: string, day: string): string {
+  return `load ${tag} ${day}`;
+}
+
+export function finalizeStepName(tag: string): string {
+  return `finalize ${tag}`;
+}
+
+export function watermarkStepName(tag: string): string {
+  return `watermark ${tag}`;
+}
+
 function isRealCalendarDay(raw: unknown): raw is string {
   if (typeof raw !== "string" || !DAY.test(raw)) return false;
   const [y, m, d] = raw.split("-").map(Number) as [number, number, number];

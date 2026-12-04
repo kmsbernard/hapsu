@@ -42,7 +42,8 @@
       "name": "hapsu-jobs-import",
       "class_name": "ImportWorkflow",
       "concurrency": { "limit": 1 },
-      "limits": { "steps": 25000 }
+      "limits": { "steps": 25000 },
+      "default_retention": { "success_retention": "30 days", "error_retention": "30 days" }
     }
   ],
   // One Durable Object per Workflow instance owns that run's container (src/container.ts).
@@ -125,7 +126,8 @@
           "name": "hapsu-jobs-import-staging",
           "class_name": "ImportWorkflow",
           "concurrency": { "limit": 1 },
-          "limits": { "steps": 25000 }
+          "limits": { "steps": 25000 },
+          "default_retention": { "success_retention": "30 days", "error_retention": "30 days" }
         }
       ],
       "durable_objects": {

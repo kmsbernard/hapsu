@@ -8,18 +8,28 @@ import {
 import { NonRetryableError } from "cloudflare:workflows";
 import type { Env } from "./env.ts";
 import {
+  batchTag,
+  exportStartStepName,
+  exportStatusStepName,
+  exportWaitStepName,
+  finalizeStepName,
+  IMPORT_STEP_NAMES,
   type ImportParams,
   type ImportPlan,
   importFinalizeCommand,
   importLoadCommand,
   importPlanCommand,
   importReleaseCommand,
+  leaseWaitStepName,
+  loadStepName,
   type ParsedStageReport,
   type PreparedBatch,
   parseExportIds,
   parseImportPlan,
   parsePreparedBatches,
   parseStageReport,
+  planStepName,
+  refreshLockStepName,
   stageAdvanceWatermarkCommand,
   stageBatchCommand,
   stageCleanupRunCommand,
@@ -27,9 +37,11 @@ import {
   stageExportStatusCommand,
   stagePrepareRunCommand,
   stageRefreshLockCommand,
+  stageStepName,
   stageVerifyCommand,
   type ValidatedImportParams,
   validateImportParams,
+  watermarkStepName,
 } from "./import-commands.ts";
 import type { JobReport, JobStepResult, Json } from "./jobs.ts";
 import { log } from "./log.ts";
@@ -181,10 +193,6 @@ function summarizeDayReport(report: JobReport): JobReport {
     rows: report.rows ?? 0,
     skipped_chunks: report.skipped_chunks ?? 0,
   };
-}
-
-function batchTag(index: number): string {
-  return `b${String(index).padStart(3, "0")}`;
 }
 
 function isPreLockPrepareFailure(error: Error | undefined): boolean {
@@ -467,7 +475,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
             await runJobStep(
               step,
               runner,
-              `finalize ${tag}`,
+              finalizeStepName(tag),
               importFinalizeCommand(batch.batchRunId, event.instanceId),
               IMPORT_FINALIZE_POLICY,
             );
@@ -480,7 +488,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
                 await runJobStep(
                   step,
                   runner,
-                  `refresh-lock ${tag} d${dayIdx}`,
+                  refreshLockStepName(tag, `d${dayIdx}`),
                   stageRefreshLockCommand(event.instanceId),
                   IMPORT_SHORT_STEP_POLICY,
                 );
@@ -488,7 +496,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
               const dayStep = await runJobStep(
                 step,
                 runner,
-                `load ${tag} ${day}`,
+                loadStepName(tag, day),
                 importLoadCommand(batch.batchRunId, params, day, event.instanceId),
                 IMPORT_DAY_POLICY,
                 { summarize: summarizeDayReport },
@@ -499,7 +507,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
             await runJobStep(
               step,
               runner,
-              `finalize ${tag}`,
+              finalizeStepName(tag),
               importFinalizeCommand(batch.batchRunId, event.instanceId),
               IMPORT_FINALIZE_POLICY,
             );
@@ -511,7 +519,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
           const wmStep = await runJobStep(
             step,
             runner,
-            `watermark ${tag}`,
+            watermarkStepName(tag),
             stageAdvanceWatermarkCommand(params, runFromDay, batch.toDay, event.instanceId),
             IMPORT_SHORT_STEP_POLICY,
           );
@@ -585,7 +593,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
       await runJobStep(
         step,
         runner,
-        "cleanup-run",
+        IMPORT_STEP_NAMES.cleanupRun,
         stageCleanupRunCommand(runId, instanceId),
         IMPORT_SHORT_STEP_POLICY,
       );
@@ -619,7 +627,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
       const startStep = await runJobStep(
         step,
         runner,
-        `export-start ${tag}${suffix}`,
+        exportStartStepName(tag, restart),
         stageExportStartCommand(params, batch),
         IMPORT_SHORT_STEP_POLICY,
       );
@@ -635,7 +643,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         const statusStep = await runJobStep(
           step,
           runner,
-          `export-status ${tag}${suffix} p${poll}`,
+          exportStatusStepName(tag, restart, poll),
           stageExportStatusCommand(params, exportIds, owner),
           IMPORT_SHORT_STEP_POLICY,
           { acceptFailure: (report) => report.error_code === "export_restart_required" },
@@ -650,7 +658,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         }
         if (statusStep.report.status !== "pending") {
           throw new NonRetryableError(
-            `export-status ${tag}${suffix} p${poll}: unexpected status ${String(statusStep.report.status)}`,
+            `${exportStatusStepName(tag, restart, poll)}: unexpected status ${String(statusStep.report.status)}`,
           );
         }
         if (poll === MAX_POLLS_PER_BATCH) {
@@ -661,7 +669,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         const delay = EXPORT_POLL_DELAYS[
           Math.min(poll - 1, EXPORT_POLL_DELAYS.length - 1)
         ] as WorkflowDelayDuration;
-        await step.sleep(`export-wait ${tag}${suffix} p${poll}`, delay);
+        await step.sleep(exportWaitStepName(tag, restart, poll), delay);
       }
 
       if (!exportCompleted) {
@@ -674,7 +682,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
       const stageStep = await runJobStep(
         step,
         runner,
-        `stage ${tag}${suffix}`,
+        stageStepName(tag, restart),
         stageBatchCommand(params, batch, exportIds, owner),
         IMPORT_STAGE_POLICY,
         { acceptFailure: (report) => report.error_code === "export_restart_required" },
@@ -709,7 +717,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
     owner: string,
   ): Promise<JobStepResult> {
     for (let wait = 0; wait <= MAX_LEASE_BUSY_RETRIES; wait++) {
-      const stepName = wait === 0 ? `plan ${tag}` : `plan ${tag} w${wait}`;
+      const stepName = planStepName(tag, wait);
       const planStep = await runJobStep(
         step,
         runner,
@@ -730,11 +738,11 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
       await runJobStep(
         step,
         runner,
-        `refresh-lock ${tag} w${wait + 1}`,
+        refreshLockStepName(tag, `w${wait + 1}`),
         stageRefreshLockCommand(owner),
         IMPORT_SHORT_STEP_POLICY,
       );
-      await step.sleep(`lease-wait ${tag} w${wait + 1}`, LEASE_BUSY_RETRY_DELAY);
+      await step.sleep(leaseWaitStepName(tag, wait + 1), LEASE_BUSY_RETRY_DELAY);
     }
     throw new NonRetryableError(`plan ${tag}: [lease_busy] lease still held`);
   }

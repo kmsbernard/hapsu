@@ -240,7 +240,7 @@ export function isAllowedBrowserUrl(
   return normalizeAllowedBrowserUrl(url, options) !== null;
 }
 
-function openUrlInBrowser(
+export function openUrlInBrowser(
   url: string,
   options?: { readonly allowedOrigins?: readonly string[] },
 ): Promise<boolean> {

@@ -624,7 +624,7 @@ export async function resolveDataAndSqlTokens(
         {
           value: "single",
           label: "Reuse the deploy token (--single-token, evaluation only)",
-          hint: "stores deploy token (including Billing Read & account-wide Access Edit) in sinks, MCP & cleanup Workers",
+          hint: "stores deploy token (including Billing Read & account-wide Access Edit) in sinks, MCP & jobs Workers",
         },
       ],
     });

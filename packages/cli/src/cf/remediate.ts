@@ -375,7 +375,7 @@ export async function runAccountPreflightWithRepair(
     if (options.source.needsDocker) {
       const dockerOk = await options.dockerAvailable();
       checks.push({
-        name: "Docker is running (builds the cleanup container image)",
+        name: "Docker is running (builds the jobs container image)",
         ok: dockerOk,
         fix: "start Docker (or a Docker-compatible engine); `docker info` must succeed",
         ...(!dockerOk ? { blocker: "docker_not_running" as const } : {}),
@@ -835,7 +835,7 @@ export async function runAccountPreflightWithRepair(
       const blocker = buildPreflightBlocker("docker_not_running");
       renderBlockerNote(ui, blocker);
       const act = await ui.select<"wait" | "recheck" | "stop">({
-        message: "Docker is required to build the cleanup container image from this checkout",
+        message: "Docker is required to build the jobs container image from this checkout",
         initialValue: "wait",
         options: [
           { value: "wait", label: "Wait & auto-detect Docker (checks every 3s)" },

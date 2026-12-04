@@ -147,6 +147,7 @@ export interface WorkflowInstanceInfo {
   readonly status?: string;
   readonly output?: unknown;
   readonly error?: unknown;
+  readonly params?: Record<string, unknown>;
   readonly steps?: readonly WorkflowStepInfo[];
 }
 

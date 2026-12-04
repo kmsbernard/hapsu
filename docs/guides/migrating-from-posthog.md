@@ -1,8 +1,8 @@
 # Migrating from PostHog
 
-> **Pre-v0 Draft.** The import pipeline (`hapsu import posthog` and `hapsu-jobs` `ImportWorkflow`) is implemented and verified against unit, contract, and local PyIceberg parity tests; a full live 365-day rehearsal against a real PostHog project is still pending to confirm real export columns, PostHog API scopes, and the default `--export-lookback-days` value.
+> **Pre-v0 Draft.** The remote import pipeline (`hapsu import posthog` and `hapsu-jobs` `ImportWorkflow` + `ImportContainer`) is implemented and verified against unit, contract, container throughput, and local PyIceberg parity tests; a full live 365-day remote rehearsal against a real PostHog project is still pending to confirm real export columns, PostHog API scopes, and the default `--export-lookback-days` value.
 
-If your app already sends events to PostHog (PostHog Cloud US/EU or self-hosted), you can move to Hapsu without rewriting tracking calls: import your historical events with `hapsu import posthog`, point your SDK's `host` / `api_host` at `hapsu-ingest`, and run incremental imports until old app versions stop sending to PostHog.
+If your app already sends events to PostHog (PostHog Cloud US/EU or self-hosted over public HTTPS), you can move to Hapsu without rewriting tracking calls: run `hapsu import posthog` (which executes end-to-end on Cloudflare inside `hapsu-jobs`), point your SDK's `host` / `api_host` at `hapsu-ingest`, and run incremental imports until old app versions stop sending to PostHog.
 
 Imported rows run through the live PostHog adapter's normalization code, carry their original receive times in `received_at` and `__ingest_ts`, populate `identity_edges` with original link timestamps, and obey every SQL pruning, TTL, and GDPR rule unchanged.
 
@@ -14,15 +14,15 @@ Imported rows run through the live PostHog adapter's normalization code, carry t
 
 | Category | Migrated? | Details |
 |---|---|---|
-| **Stored PostHog events** | **Yes** | Every event in one PostHog project within your Hapsu retention window (365 days by default, up through the latest closed UTC day), including events PostHog received from third-party integrations (such as RevenueCat). |
+| **Stored PostHog events** | **Yes** | Every event in one PostHog project within your Hapsu retention window (365 days by default, up through the latest closed UTC day), including historical events PostHog received from third-party integrations (such as RevenueCat). |
 | **Identity links (`identity_edges`)** | **Yes** | Derived from imported `$identify` events with usable `$anon_distinct_id`, keeping the original `received_at` so `first_edge` attribution preserves the original first link. |
 | **Session replay (`$snapshot`)** | **No** | Discarded and counted in the import report (same as live `hapsu-ingest`). |
 | **Persons, person properties snapshots, cohorts** | **No** | Hapsu stores raw events (and per-event `$set` in `traits`), not materialized person profiles or cohorts. |
 | **Groups & group analytics** | **No** | `$group_0..4` server-enrichment keys are stripped, and group analytics are out of scope for v0. |
 | **Dashboards, insights, funnels, actions** | **No** | Query `events` and `identity_edges` directly via MCP (`run_sql`) or SQL. |
 | **Feature flags, experiments, surveys** | **No** | `hapsu-ingest` returns empty/disabled stubs for SDK flag/survey endpoints so apps keep working; keep a dedicated provider if you need those features. |
-| **Live forwarding of third-party integrations** | **No** | Integrations that push directly into PostHog (for example RevenueCat) are not automatically redirected to Hapsu; only events already stored in PostHog are imported. |
-| **Non-PostHog historical sources** | **No** | Segment replays, warehouse dumps, and other analytics tools are out of scope for v0. |
+| **Live forwarding of third-party integrations** | **Manual cutover** | Events already stored in PostHog are imported. For live RevenueCat deliveries after cutover, connect Hapsu's native webhook (`npx hapsu webhook add revenuecat --name <instance> --project <id>`); `hapsu import posthog` detects RevenueCat event names during import and prints the exact command when complete. |
+| **Local / private-network PostHog & non-PostHog sources** | **No** | Because v0 imports run inside Cloudflare Containers, self-hosted PostHog must be reachable over public `https://` (no `localhost` or RFC 1918 addresses). Segment replays, local file dumps, and other analytics tools are out of scope for v0. |
 
 ---
 
@@ -31,88 +31,86 @@ Imported rows run through the live PostHog adapter's normalization code, carry t
 Follow these four steps in order so no events are lost and no user actions are double-counted:
 
 ```text
-1. Initial import      hapsu import posthog (backfill up to 365 closed UTC days)
+1. Initial import      npx hapsu import posthog (runs remotely on Cloudflare; safe to detach)
          │
          ▼
 2. Switch SDK host     Ship web / backend / mobile updates pointing at hapsu-ingest
-         │
+         │             (+ connect RevenueCat webhook if applicable)
          ▼
-3. Repeat imports      Re-run hapsu import posthog while old mobile builds still send to PostHog
-         │             (the R2 watermark picks up newly closed days automatically)
+3. Repeat imports      Re-run npx hapsu import posthog --name <instance> --yes while old
+         │             mobile builds still send to PostHog (watermark picks up new days)
          ▼
-4. Final import        Pick a cutoff date, wait >= 48 h after that UTC day ends,
-                       run a final verified import, then retire PostHog
+4. Final verify &      Wait >= 48 h after cutoff UTC day, run final import + --verify,
+   retire PostHog      run --cleanup-secret, and revoke the Personal API Key in PostHog
 ```
 
 ### Step 1: Run the initial historical import
 
-Provision your Hapsu instance (`hapsu cf init`) if you have not already, then backfill your PostHog project's closed partitions into the same Hapsu `project_id` your write key maps to:
+Provision your Hapsu instance (`npx hapsu init`) if you have not already.
+
+In an interactive terminal, run with **zero flags** — the wizard auto-discovers your Cloudflare account, Hapsu instance, and `<instance>-ingest` privacy settings, helps you create or paste your PostHog Personal API Key once (auto-detecting US vs EU Cloud on `401`), shows the full plan before touching anything, and streams live batch progress:
 
 ```bash
-export POSTHOG_API_KEY="phx_..."
-export POSTHOG_HOST="https://us.posthog.com"   # or https://eu.posthog.com / self-hosted https://...
-export CLOUDFLARE_ACCOUNT_ID="<account-id>"
-export CLOUDFLARE_API_TOKEN="<cf-token>"
-
-hapsu import posthog \
-  --posthog-project "<posthog-project-id>" \
-  --project "<hapsu-project-id>" \
-  --instance "<hapsu-instance-name>" \
-  --run-id "initial-2026-06-15" \
-  --work-dir ./posthog-import-work \
-  --verify
+npx hapsu import posthog
 ```
 
-- Exporting `POSTHOG_HOST` (or passing `--posthog-host` on every run) keeps the host identical across runs. The R2 watermark is scoped to `(PostHog host, PostHog project, Hapsu project)`, so changing any of the three starts a separate watermark.
-- Pass `--work-dir` on large projects: it stores resume state (`state.json`, never containing `POSTHOG_API_KEY`) and compressed per-day sort spool files (~300 MB scratch space per 1M events) outside the system temp directory.
-- Pass an explicit `--run-id` on large runs so recovery commands (`--load-staged <run-id>`) are easy to invoke if anything interrupts the run.
-- If you run `hapsu import posthog` interactively in a terminal without `--yes` or `--json`, it guides you through any missing options and shows the import plan before writing anything.
+For scripts or CI (non-interactive runs detach with exit `0` after starting the Workflow; pass `--wait` to block until completion):
 
-### Step 2: Point your SDKs at Hapsu
+```bash
+export CLOUDFLARE_API_TOKEN="<cf-token-with-workers-scripts-edit>"
+export POSTHOG_API_KEY="phx_..."
 
-Update `host` (`posthog-react-native`, `posthog` Python) or `api_host` (`posthog-js`) to your Hapsu ingest URL (ideally a Custom Domain such as `https://events.example.com`). See [Connecting SDKs](./sdks.md) for pinned versions and snippets.
+npx hapsu import posthog \
+  --name "<hapsu-instance-name>" \
+  --posthog-project "<posthog-project-id>" \
+  --posthog-host "https://us.posthog.com" \
+  --project "<hapsu-project-id>" \
+  --yes
+```
+
+- **Safe to detach or close your laptop:** Once `ImportWorkflow` starts, Cloudflare runs every export, normalization, R2 staging, Iceberg load, and per-batch watermark advancement remotely. Press `d` or `Ctrl+C` anytime to detach cleanly (exit `0`), and re-attach later with `npx hapsu import posthog --name <instance> --attach`.
+- **Single-key setup:** `POSTHOG_API_KEY` is validated against PostHog and stored once as an optional Worker secret on `<instance>-jobs` (only after you confirm the plan, and only when no `hapsu-jobs` Workflow is running). Subsequent weekly incremental imports and `--verify` require **only `CLOUDFLARE_API_TOKEN`**.
+- **Privacy settings matched automatically:** The CLI reads `PRIVACY_COLLECT_IP`, `PRIVACY_COLLECT_USER_AGENT`, and `PRIVACY_STRIP_URL_QUERY` directly from `<instance>-ingest` so imported rows match live ingest automatically.
+
+### Step 2: Point your SDKs (and RevenueCat) at Hapsu
+
+Update `host` (`posthog-react-native`, `posthog` Python) or `api_host` (`posthog-js`) to your Hapsu ingest URL (ideally a Custom Domain such as `https://events.example.com`; printed in the import completion box). See [Connecting SDKs](./sdks.md) for pinned versions and snippets.
 
 - **Reusing your existing PostHog project key vs issuing a new write key:** `INGEST_WRITE_KEYS` accepts any non-empty key string, so you can register your existing PostHog project token (`phc_...`) in `INGEST_WRITE_KEYS` mapped to `<hapsu-project-id>` and change **only** `host` / `api_host`. For `posthog-js` (web), reusing the token keeps local persistence keys intact so returning anonymous visitors keep the same `distinct_id` across cutover; switching to a brand-new write key gives returning web visitors a new anonymous ID on first load (logged-in users still stitch once `identify()` runs). For `posthog-react-native`, local storage does not depend on the API key.
+- **RevenueCat webhooks:** If your app sends RevenueCat events to PostHog, connect Hapsu's RevenueCat webhook (`npx hapsu webhook add revenuecat --name <instance> --project <hapsu-project-id>`) and disable the PostHog RevenueCat integration at the same time so revenue events are never double-counted.
 
-Verify live traffic reaches Hapsu with `hapsu tool call list_events '{"days": 1}' --pretty`.
+Verify live traffic reaches Hapsu with `npx hapsu tool call list_events '{"days": 1}' --pretty`.
 
 ### Step 3: Repeat incremental imports during mobile rollout
 
-Old mobile app versions continue sending events to PostHog until users update. Re-run `hapsu import posthog` periodically (for example once a week, outside the Sunday `18:37 UTC` weekly TTL/GDPR schedule — if a long import still holds the shared lease at `18:37 UTC`, that week's GDPR run sees `refused_by_lease`, leaves all queued requests intact in `queue.json`, and skips until the next run):
+Old mobile app versions continue sending events to PostHog until users update. Re-run `hapsu import posthog` periodically (for example once a week, outside the Sunday `18:37 UTC` weekly TTL/GDPR schedule — if a long import overlaps `18:37 UTC`, the shared lease keeps both safe):
 
 ```bash
-hapsu import posthog \
-  --posthog-project "<posthog-project-id>" \
-  --posthog-host "$POSTHOG_HOST" \
-  --project "<hapsu-project-id>" \
-  --instance "<hapsu-instance-name>" \
-  --work-dir ./posthog-import-work \
-  --verify
+export CLOUDFLARE_API_TOKEN="<cf-token>"
+npx hapsu import posthog --name "<hapsu-instance-name>" --yes
 ```
 
-- Because `--from` is omitted, Hapsu reads the R2 watermark (`import/watermarks/...`) for `(PostHog host, PostHog project, Hapsu project)` and starts automatically on the UTC day after the last completed closed day.
+- **Zero extra flags or PostHog key needed:** Hapsu recovers your saved `(PostHog host, PostHog project, Hapsu project)` profile from recent `ImportWorkflow` history (retained for 30 days on `hapsu-jobs-import`) or R2 profiles, reuses the `POSTHOG_API_KEY` stored on `<instance>-jobs`, reads the R2 watermark (`import/watermarks/...`), and imports only newly closed UTC days. For automated cron jobs or gaps longer than 30 days, pass `--posthog-project` and `--project` explicitly (as shown in the CLI's plan box).
 - If your mobile app queues events offline for more than a day, pass `--export-lookback-days <n>` (up to `30`) so late-delivered events whose client `timestamp` predates the watermark boundary are still included in PostHog's export before Hapsu selects rows by `created_at` UTC day. *(The default look-back of `1` day may be adjusted after live rehearsal measurements.)*
 - Live events sent directly to Hapsu and historical events imported for closed partitions coexist safely in the same tables.
 
-### Step 4: Run the final import and retire PostHog
+### Step 4: Verify, clean up credentials, and retire PostHog
 
-Old mobile app versions may never drop completely to zero traffic; pick a cutoff date once the tail is negligible and accept any stragglers after it:
+Old mobile app versions may never drop completely to zero traffic; pick a cutoff date once the tail is negligible (when an incremental import completes with `empty` / 0 input rows, the CLI notes that PostHog traffic appears finished):
 
 1. Wait until at least **48 hours after the end of your cutoff UTC day** (so that day is on or before `eligible_through(now)`).
-2. Run a final incremental `hapsu import posthog --verify` (with the same `--posthog-host`, `--posthog-project`, and `--project`).
-3. Because `--verify` checks only the current run's `[from, to]` range (and an "Already up to date" run exits before verifying), run one whole-retention check before retiring PostHog using `--no-watermark` (without `--from`, so the run always stays within the active retention window):
+2. Run a final incremental import: `npx hapsu import posthog --name <instance> --yes --wait`.
+3. Run remote count verification across your retention window (executes inside `hapsu-jobs` using stored credentials; no local PostHog or Basin SQL token required):
    ```bash
-   hapsu import posthog \
-     --posthog-project "<posthog-project-id>" \
-     --posthog-host "$POSTHOG_HOST" \
-     --project "<hapsu-project-id>" \
-     --instance "<hapsu-instance-name>" \
-     --no-watermark \
-     --verify
+   npx hapsu import posthog --name "<hapsu-instance-name>" --verify --wait
    ```
-   Confirm human output reports `Verify (posthog-hogql): PASS` (or `"ok": true` in `--json` mode).
-4. Confirm in `hapsu tool call get_status '{}' --pretty` that `events` and `identity_edges` span your full history through live traffic.
-5. Delete any local `--work-dir` export directory (it holds raw event exports), then decommission or archive your PostHog project.
+   Confirm human output reports `Verify (posthog-hogql) [<from>..<to>]: PASS` (or `"ok": true` in `--json` mode).
+4. Confirm in `npx hapsu tool call get_status '{}' --pretty` that `events` and `identity_edges` span your full history through live traffic.
+5. Delete the temporary `POSTHOG_API_KEY` secret from `<instance>-jobs` **and** revoke the Personal API Key in PostHog (deleting the Cloudflare Worker secret does not revoke the key at PostHog):
+   ```bash
+   npx hapsu import posthog --name "<hapsu-instance-name>" --cleanup-secret
+   ```
+   Then revoke the key in PostHog under **Settings → Personal API Keys**, and archive or decommission your PostHog project.
 
 ---
 
@@ -129,16 +127,20 @@ Do **not** initialize two PostHog SDK instances in the same app (one pointing at
 
 ## 4. Credentials, Permissions & Safety Rules
 
-All tokens are read **from environment variables only** — never passed as CLI flags and never written into resume state, manifests, logs, or JSON reports.
+All tokens are read from environment variables or hidden TTY prompts — never passed as CLI flags and never written into Workflow params, manifests, logs, or JSON reports.
 
-| Environment variable | Needed for | Required permissions |
+| Mode | Required Cloudflare Token Permissions (`CLOUDFLARE_API_TOKEN`) | Other Credentials |
 |---|---|---|
-| `POSTHOG_API_KEY` | PostHog API export (not needed with `--from-files`) | PostHog Personal API Key with batch-export read/write access (and query read access for `--verify`; exact PostHog scope names — expected `batch_export:read`, `batch_export:write`, `query:read` — to be confirmed in the live rehearsal). Never forwarded on cross-origin presigned download redirects. |
-| `CLOUDFLARE_ACCOUNT_ID` / `CF_ACCOUNT_ID` | R2 staging, Workflows, `--verify` | Target Cloudflare account ID (or `--account-id`). |
-| `CLOUDFLARE_API_TOKEN` / `CF_API_TOKEN` | Triggering & polling `ImportWorkflow` (and fallback for R2 / Basin SQL) | Workflows Read & Write; R2 Object Read & Write; Basin SQL Read, Basin Catalog Read, and R2 Storage Read (if no separate tokens set). |
-| `HAPSU_DATA_TOKEN` *(optional)* | Separate R2 staging / Basin SQL token | R2 Object Read & Write; Basin SQL Read, Basin Catalog Read, and R2 Storage Read. |
-| `HAPSU_R2_ACCESS_KEY_ID` + `HAPSU_R2_SECRET_ACCESS_KEY` *(optional)* | Explicit R2 S3 keys instead of deriving from token | R2 Object Read & Write on `<instance>-data`. |
-| `BASIN_SQL_TOKEN` / `HAPSU_SQL_TOKEN` *(optional)* | Separate `--verify` SQL token | Basin SQL Read, Basin Catalog Read, and R2 Storage Read on `<instance>-data`. |
+| Initial backfill (`hapsu import posthog`) | **Account > Workers Scripts > Edit** | `POSTHOG_API_KEY` once (scopes: `batch_export:read`, `batch_export:write`, `query:read`; stored on `<instance>-jobs` after confirm) |
+| Weekly incremental (`hapsu import posthog`) | **Account > Workers Scripts > Edit** | **None** (reuses saved profile, watermark, and stored `POSTHOG_API_KEY`) |
+| Watch / re-attach (`--attach [id]`) | **Account > Workers Scripts > Read** | **None** |
+| Verify (`--verify`) | **Account > Workers Scripts > Edit** | **None** (runs inside `hapsu-jobs` using stored `POSTHOG_API_KEY` + `HAPSU_CATALOG_TOKEN`) |
+| Cancel (`--cancel [id]`) | **Account > Workers Scripts > Edit** | **None** |
+| Cleanup secret (`--cleanup-secret`) | **Account > Workers Scripts > Edit** | **None** |
+| Dry run (`--dry-run`) | **Account > Workers Scripts > Read** | **None** |
+
+- `POSTHOG_API_KEY` is injected by `ImportContainer` **only** into `node-stage` `exec()` calls (never into TTL, GDPR, or PyIceberg jobs) and is never forwarded on cross-origin presigned download redirects.
+- Updating or deleting `POSTHOG_API_KEY` deploys a new Worker version immediately, so the CLI refuses while any `hapsu-jobs` Workflow (TTL, GDPR, or import) is non-terminal (auto-polling until idle in interactive mode). Similarly, `hapsu upgrade` refuses to deploy `jobs` while an `ImportWorkflow` is active.
 
 ### Closed partitions only
 
@@ -156,7 +158,7 @@ where `eligible_through(now) = (now - 48 hours).date() - 1 day` (`today(UTC) - 3
 
 ### Matching your live privacy settings
 
-Imported rows default to Hapsu's standard privacy defaults (no IP collection, User-Agent kept, URL query strings kept). If your `hapsu-ingest` deployment overrides any `PRIVACY_*` setting, pass the matching CLI flags so imported rows match live rows:
+`hapsu import posthog` automatically reads `PRIVACY_COLLECT_IP`, `PRIVACY_COLLECT_USER_AGENT`, and `PRIVACY_STRIP_URL_QUERY` from `<instance>-ingest` before starting. In non-interactive mode, if `<instance>-ingest` settings cannot be read (or contain an invalid value), the CLI always fails closed instead of silently applying defaults. Explicit overrides remain available when needed:
 
 - `PRIVACY_COLLECT_IP=true` → `--collect-ip`
 - `PRIVACY_COLLECT_USER_AGENT=false` → `--no-user-agent`
@@ -164,33 +166,12 @@ Imported rows default to Hapsu's standard privacy defaults (no IP collection, Us
 
 ---
 
-## 5. Importing from Local Files (`--from-files`)
-
-If you already exported events from PostHog (for example via PostHog's S3 batch export in JSONLines format, plain `.jsonl` or gzipped `.jsonl.gz`), import directly from disk without a `POSTHOG_API_KEY`:
-
-```bash
-export CLOUDFLARE_ACCOUNT_ID="<account-id>"
-export CLOUDFLARE_API_TOKEN="<cf-token>"
-
-hapsu import posthog \
-  --from-files ./exports/2026-06/ \
-  --project "<hapsu-project-id>" \
-  --instance "<hapsu-instance-name>" \
-  --verify
-```
-
-- `--from-files` accepts one or more file or directory paths (repeatable). **Directories are read one level deep** (matching `.jsonl`, `.jsonl.gz`, `.ndjson`, `.ndjson.gz` only); pass each subdirectory explicitly or flatten nested export folders first so nested files are not skipped.
-- Rows outside the closed retention window (or outside optional `--from`/`--to`) are skipped and counted under `Out-of-window` (`too_old`, `open_partition`, `outside_range`) rather than failing the run.
-- `--dry-run` normalizes and prints exact counts, days, discards, and rejections without uploading anything to R2 or triggering `ImportWorkflow`.
-
----
-
-## 6. How Imported Rows Compare to Live Rows
+## 5. How Imported Rows Compare to Live Rows
 
 Imported rows are written directly as ZSTD Parquet with the tables' Iceberg field IDs and column statistics (bypassing `hapsu-ingest` and Pipelines so write-key quotas do not apply and no Pipelines sink bytes are billed):
 
 - **Timestamps**: `received_at` is PostHog's `created_at` when valid in `[2000, 2200)`, else PostHog's `timestamp` (rows where neither is valid are dropped and counted under `Rejected` as `posthog.import_timestamp_missing` / `posthog.import_timestamp_invalid`; wall-clock `now` is never substituted). `original_at = timestamp`, `sent_at = NULL`, and `occurred_at` is bounded to `[received_at - 30 days, received_at + 5 minutes]` (`client`, `reset_past`, or `reset_future`). `__ingest_ts = received_at` on both `events` and `identity_edges`, preserving standard `occurred_at` ↔ `__ingest_ts` query pruning bounds and TTL age.
-- **Server-added keys stripped**: `$ip` is read into `context.ip` only on client SDK events when `--collect-ip` is enabled and is then always dropped. PostHog server-enrichment keys (`$sent_at`, `$geoip_*` except `$geoip_disable`, `$initial_geoip_*`, `$plugins_*`, `$plugin_time_*`, `$transformations_*`, `$group_0..4`, `$os` when duplicating `$os_name` on non-server events, and server-lifted `$set`/`$set_once` keys) are removed so imported `properties` and `traits` match live rows.
+- **Server-added keys stripped**: `$ip` is read into `context.ip` only on client SDK events when IP collection is enabled and is then always dropped. PostHog server-enrichment keys (`$sent_at`, `$geoip_*` except `$geoip_disable`, `$initial_geoip_*`, `$plugins_*`, `$plugin_time_*`, `$transformations_*`, `$group_0..4`, `$os` when duplicating `$os_name` on non-server events, and server-lifted `$set`/`$set_once` keys) are removed so imported `properties` and `traits` match live rows.
 - **Geo**: Client SDK events populate `country_code` and `context.hapsu.geo` from `$geoip_country_code`, `$geoip_subdivision_1_name`, and `$geoip_city_name`; server SDK events stay `NULL` just like live ingest.
 
 ### Known irreducible differences (live vs imported)
@@ -203,44 +184,35 @@ Three shapes cannot be reconstructed unambiguously from a stored PostHog row:
 
 ---
 
-## 7. GDPR Deletions During Migration (Delete in PostHog First!)
+## 6. GDPR Deletions During Migration (Delete in PostHog First!)
 
-> **Important:** Deleting a user in Hapsu (`hapsu queue-delete-user`) does **not** delete that user from PostHog or from any local export files on disk.
+> **Important:** Deleting a user in Hapsu (`npx hapsu queue-delete-user`) does **not** delete that user from PostHog.
 
 - `ImportWorkflow` acquires the same shared lease (`hapsu-jobs/gdpr/lease.json`, `kind="import"`) used by the weekly GDPR job, so an import and a GDPR rewrite never run simultaneously.
+- Ephemeral staging chunks under `import/staging/` are deleted automatically after each batch loads and on rollback/failure — no local export copies remain on disk.
 - Once imported, rows carry the exact same `project_id`, `user_id`, `distinct_id`, and `identity_edges` structure as live rows, so subsequent weekly GDPR runs delete imported history cleanly.
 - **Operator responsibility**: If a user requests erasure while you are still migrating:
-  1. **Delete that user in PostHog first** and wait for PostHog's deletion to complete.
-  2. **Remove or do not re-import any pre-deletion local export files** (including files saved under `--work-dir` or `--from-files` directories), because re-importing pre-deletion exports or resuming an earlier cached window brings the erased user back even after PostHog deleted them.
-  3. Queue the deletion in Hapsu (`hapsu queue-delete-user`; see [Privacy, security & GDPR](./privacy-security-gdpr.md#5-gdpr-user-deletion-runbook)).
-  4. Delete your local `--work-dir` directory once the migration finishes.
+  1. **Delete that user in PostHog first** and wait for PostHog's deletion to complete (otherwise a later incremental import could re-import that user's events).
+  2. Queue the deletion in Hapsu (`npx hapsu queue-delete-user`; see [Privacy, security & GDPR](./privacy-security-gdpr.md#5-gdpr-user-deletion-runbook)).
 
 ---
 
-## 8. Verification, Recovery & Troubleshooting
+## 7. Verification, Recovery & Troubleshooting
 
 ### Verifying counts (`--verify`)
 
-`--verify` compares per-day, per-event-name counts for the current run's `[from, to]` range in PostHog (via sliced UTC HogQL queries in API mode, or tallied from the files read in `--from-files` mode) against `COUNT(DISTINCT event_id)` in Hapsu via Basin SQL:
+`npx hapsu import posthog --name <instance> --verify` runs a short `ImportWorkflow` (`action: "verify"`) inside `hapsu-jobs` that compares per-day, per-event-name counts in PostHog (sliced UTC HogQL queries) against `COUNT(DISTINCT event_id)` in Hapsu via Basin SQL, using the per-day baseline files written under `import/verify/<scope>/` during remote staging:
 
-- **Pass**: Human output prints `Verify (<source>): PASS` (JSON output has `"ok": true`). Every `(day, event_name)` in Hapsu meets or exceeds the exported distinct count (`missing_in_hapsu = 0`), every difference from PostHog is accounted for by counted discards/rejections or by PostHog's own File Download Batch Export omissions (≤ 2%), and neither PostHog nor Basin SQL hit a row truncation limit.
+- **Pass**: Human output prints `Verify (posthog-hogql) [<from>..<to>]: PASS` (JSON output has `"ok": true`, full report written to `import/reports/<run-id>-verify.json`). Every `(day, event_name)` in Hapsu meets or exceeds the exported distinct count (`missing_in_hapsu = 0`), every difference from PostHog is accounted for by counted discards/rejections or by PostHog's own File Download Batch Export omissions (≤ 2%), and neither PostHog nor Basin SQL hit a row truncation limit.
 - **PostHog export omissions (`exportOmissions`)**: On historical windows older than PostHog's recent-events window (~3 days), PostHog's `file_download_batch_exports` (`model: "events"`) enforces a server-side 7-day client-`timestamp` lookback cutoff and deduplicates cross-day retried UUIDs. Mobile events delivered > 7 days offline (~0.3% in typical mobile workloads) are omitted by PostHog's export itself even though HogQL still counts them. `--verify` reports the exact omission count and percentage transparently without failing as long as Hapsu lost 0 exported rows (`missing_in_hapsu = 0`) and the omission share stays ≤ 2%; larger gaps still fail hard.
-- **Surpluses (`surpluses`)**: If Hapsu has *more* events than the import for a day (for example, live traffic or an earlier import already wrote to that closed day), `--verify` reports them as surpluses without failing. Note that because the comparison is count-based, live Hapsu rows with the same `(day, event_name)` can mask a missing imported row on that day.
-- **Mismatches (`missing_in_hapsu` / `source_export_mismatch`)**: Exits with status `1` and prints a table of `(day, event_name)` differences. `missing_in_hapsu` means rows delivered by PostHog's export did not reach Hapsu; `source_export_mismatch` above 2% (or without a local staging baseline) indicates a wider export gap — re-run that date range with explicit `--from`/`--to` and a larger `--export-lookback-days`.
+- **Surpluses (`surpluses`)**: If Hapsu has *more* events than the import for a day (for example, live traffic or an earlier import already wrote to that closed day), `--verify` reports them as surpluses without failing.
+- **Mismatches (`missing_in_hapsu` / `source_export_mismatch`)**: Exits with status `1` and prints a table of `(day, event_name)` differences. Re-run that date range with explicit `--from`/`--to` (and a larger `--export-lookback-days` if `source_export_mismatch`), then re-run `--verify`.
 
-### Resuming or recovering a long import
+### Monitoring, detaching, cancelling & resuming
 
-Pass `--run-id <id>` on large runs so you always know the run ID ahead of time. Each load attempt creates a fresh Workflow instance ID formatted as `<run-id>-w<8-hex>` (with any `.` in `<run-id>` replaced by `-`), so if you only have a Workflow instance ID (from an error message or the Cloudflare Dashboard Workflows list), strip the trailing `-w<8-hex>` to recover the `<run-id>`.
-
-- **Interrupted PostHog download**: Re-run with the same `--work-dir`. Already-downloaded parts are reused as long as the export window boundaries are identical; failed or expired PostHog exports (`HTTP 400` expired) automatically start fresh, and any staged chunks from a failed upload are cleaned up automatically.
-  - **Crossing UTC midnight:** When `--from` is omitted on an initial full-retention run (no watermark yet), the window shifts by one day after `00:00 UTC`. To reuse `--work-dir` downloads or load a staged run on a later UTC day without shifting the retention cutoff, pass `--now <ISO-8601-UTC-timestamp-of-original-run>` (or give an explicit `--from` a few days inside the retention cutoff).
-- **Lease conflict with the weekly GDPR run (or other transient Workflow failure)**: Once the blocking job finishes, load the already-staged run without re-exporting (passing `--now` if you crossed UTC midnight since staging):
-  ```bash
-  hapsu import posthog --load-staged <run-id> --instance <hapsu-instance-name> [--now <original-iso>]
-  ```
-- **Re-attaching to a long-running Workflow**: If your terminal disconnects or the wait times out (`--workflow-timeout-minutes`, default 24 h, `0` = unlimited), re-attach without triggering a second Workflow instance:
-  ```bash
-  hapsu import posthog --attach <instance-id> --instance <hapsu-instance-name>
-  ```
-- **Two-step staging**: Pass `--stage-only` to upload chunks and `manifest.json` without starting the Workflow, inspect the staged run, and trigger loading later with `--load-staged <run-id>`.
-- **Important about `--load-staged` and `--attach`:** These two modes only run or follow the load Workflow — they do **not** advance the R2 watermark or run `--verify` (any `--verify` flag passed with them is ignored). After the Workflow completes, re-run your normal `hapsu import posthog … --verify` command for that range: unchanged chunks add 0 rows, the watermark advances cleanly, and `--verify` confirms counts.
+- **Check status:** `npx hapsu status --name <instance>` shows an `import` row with the latest run status, watermark day, and a reminder if temporary `POSTHOG_API_KEY` is still stored on `<instance>-jobs`.
+- **Re-attach anytime:** `npx hapsu import posthog --name <instance> --attach` (no ID needed — attaches to the active or most recent run). Press `Enter` to refresh now, `d` or `Ctrl+C` to detach cleanly (exit `0`), or `m` to open the action menu (refresh / detach / cancel).
+- **Cancel cleanly:** `npx hapsu import posthog --name <instance> --cancel` terminates the active Workflow with `rollback: true`, releasing locks/leases and cleaning up `import/staging/`.
+- **Resuming after an error (e.g. rotated PostHog key or transient failure):** Fix the cause (for example `npx hapsu import posthog --name <instance> --update-posthog-key`) and simply re-run `npx hapsu import posthog --name <instance>`. Because the watermark advances after each completed batch and the durable R2 import ledger skips already-committed chunks, resuming continues right where the previous run stopped.
+- **Outdated `hapsu-jobs` Worker:** If your instance predates remote import support, the CLI detects this before writing any secret and tells you to run `npx hapsu upgrade --name <instance> --only jobs`.
+- **Very high-volume projects:** Default batch size is `--batch-days 5` (one 7-day PostHog export per batch on `standard-2`). For projects with >5M events/week, pass `--batch-days 1` or `--batch-days 2` (if 365 days at `--batch-days 1` exceeds the Workflow step budget, split into two ranges with `--from`/`--to`).
