@@ -11,7 +11,7 @@ Go from zero to querying live events with an AI agent over remote MCP in about *
 
 For production hardening (Custom Domains, Cloudflare Access, disabling `workers.dev`), CI/CD upgrades, token rotation, troubleshooting, and teardown, continue to [Production operations](./operations.md).
 
-**Guides (in order):** **1. Getting started** · [2. Connecting SDKs](./sdks.md) · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · [6. Privacy, security & GDPR](./privacy-security-gdpr.md)
+**Guides (in order):** **1. Getting started** · [2. Connecting SDKs](./sdks.md) · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · [6. Privacy, security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
 ---
 

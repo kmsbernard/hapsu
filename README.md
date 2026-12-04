@@ -11,7 +11,7 @@ Hapsu receives events from existing **Segment** and **PostHog** SDKs on Cloudfla
 
 *Hapsu (합수, 合水) is Korean for the confluence where streams merge into one — multiple SDK protocols flowing into a single canonical event schema.*
 
-[Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md)
+[Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md) · [Migrating from PostHog](./docs/guides/migrating-from-posthog.md)
 
 > [!NOTE]
 > **Pre-release (v0 validation in progress).** The collector, remote MCP server, weekly TTL/GDPR cleanup job, and `hapsu` CLI are implemented and passing automated tests. Live-account validation gates (PoC 2–5, G1/G2) are underway ahead of the v0 npm and container-image release. See the [work plan](./docs/work-plan.md) for current gate status.

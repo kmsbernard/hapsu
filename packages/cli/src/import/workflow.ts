@@ -122,7 +122,7 @@ export async function followImportWorkflow(
 
     if (now() >= deadline) {
       throw new ImportWorkflowError(
-        `ImportWorkflow ${options.workflowName}/${options.instanceId} did not finish within ${Math.round(timeoutMs / 1000)}s (last status: ${status}); re-attach with: hapsu import posthog --attach ${options.instanceId}`,
+        `ImportWorkflow ${options.workflowName}/${options.instanceId} did not finish within ${Math.round(timeoutMs / 1000)}s (last status: ${status}); re-attach with: hapsu import posthog --attach ${options.instanceId} --workflow ${options.workflowName}`,
         status,
       );
     }

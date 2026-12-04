@@ -129,9 +129,9 @@ Window & Execution:
       --verify                 Compare per-day, per-event-name counts against Hapsu via Basin SQL.
       --workflow-timeout-minutes <n>
                                Max minutes to wait for ImportWorkflow (0 = unlimited; default 1440).
-      --collect-ip             Keep client SDK $ip in context.ip (matches ingest COLLECT_IP).
-      --no-user-agent          Drop User-Agent headers (matches ingest COLLECT_USER_AGENT=false).
-      --strip-query-string     Strip URL query strings (matches ingest STRIP_QUERY_STRING=true).
+      --collect-ip             Keep client SDK $ip in context.ip (matches ingest PRIVACY_COLLECT_IP=true).
+      --no-user-agent          Drop User-Agent headers (matches ingest PRIVACY_COLLECT_USER_AGENT=false).
+      --strip-query-string     Strip URL query strings (matches ingest PRIVACY_STRIP_URL_QUERY=true).
       --now <iso>              Fix the reference clock (UTC ISO 8601; cannot be in the future).
   -y, --yes                    Skip interactive prompts and confirmation (for scripts).
       --json                   Print one JSON report to stdout.
@@ -590,7 +590,13 @@ async function runImportPostHog(flags: Flags, rawIo: Io, deps: ImportCommandDeps
   let workflowResult: RunImportWorkflowResult | null = null;
   if (needsWorkflow && staging.totalChunks > 0 && cfApi) {
     const wfInstanceId = newWorkflowInstanceId(runId);
-    emitProgress(`starting workflow ${cfg.workflowName} (instance_id: ${wfInstanceId})`);
+    if (ui) {
+      ui.info(`run_id: ${runId} · workflow instance: ${wfInstanceId}`);
+    } else {
+      emitProgress(
+        `starting workflow ${cfg.workflowName} (run_id: ${runId}, instance_id: ${wfInstanceId})`,
+      );
+    }
     const runWf = () =>
       runImportWorkflow({
         api: cfApi,
