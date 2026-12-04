@@ -138,6 +138,7 @@ describe("fixture replay through the Worker", () => {
         // What the adapter makes of the same request, with the project its key maps to.
         const parsed = ingest.parse(info(replay), replay.body ?? new Uint8Array());
         if (!parsed.ok) throw new Error(parsed.error.detail);
+        if (parsed.writeKey === undefined) throw new Error("expected writeKey on SDK fixture");
         const projectId = WRITE_KEYS[parsed.writeKey];
         expect(projectId).toBeDefined();
         const expected = await ingest.normalize(parsed.payload, {
