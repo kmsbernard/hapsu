@@ -45,7 +45,7 @@ export const PERMISSION_GROUP_IDS = {
   pipelinesWrite: "e34111af393449539859485aa5ddd5bd",
   workersContainersWrite: "bdbcd690c763475a985e8641dddc09f7",
   zoneRead: "c8fed203ed3043cba015a93ad1616f1f",
-  /** Account Billing Read (pending live verification against `/tokens/permission_groups`). */
+  /** Account > Billing > Read (verified against live Account API token + Cloudflare permission catalog). */
   billingRead: "7cf72faf220841aabcfdfab81c43c4f6",
 } as const;
 

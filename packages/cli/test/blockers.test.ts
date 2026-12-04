@@ -589,7 +589,43 @@ describe("Stage 1: CloudflareApi extensions & separated preflight checks", () =>
     expect(paidCheck.ok).toBe(true);
     expect(paidCheck.skipped).toBe(true);
 
-    // 5. Live 403 code 9109 (Unauthorized to access requested resource) -> deploy_write_perm_denied.
+    // 5. Live GET /subscriptions 200 OK with Account > Billing > Read -> Paid detected (and R2-only is NOT Workers Paid).
+    const subsOk = must("subscriptions_workers_paid_ok");
+    const subsOkFetch: typeof fetch = async () =>
+      Response.json(subsOk.body, { status: subsOk.status });
+    expect(
+      await probeWorkersPaidPlan(DEPLOY_TOKEN, CF_ACCOUNT, subsOkFetch, {
+        sleep: async () => {},
+      }),
+    ).toEqual({ status: "paid" });
+    const activePaidCheck = await checkWorkersPaidPlan(DEPLOY_TOKEN, CF_ACCOUNT, subsOkFetch, {
+      sleep: async () => {},
+    });
+    expect(activePaidCheck).toMatchObject({
+      name: "Workers Paid plan",
+      ok: true,
+      detail: "active",
+    });
+    expect(activePaidCheck.skipped).toBeUndefined();
+    expect(activePaidCheck.advisory).toBeUndefined();
+
+    // Stripping `workers_paid` while keeping `r2_paid` + `observability_paid` must NOT false-positive.
+    const r2OnlyBody = {
+      ...subsOk.body,
+      result: (subsOk.body.result as { rate_plan?: { id?: string } }[]).filter(
+        (item) => item.rate_plan?.id !== "workers_paid",
+      ),
+    };
+    expect(
+      await probeWorkersPaidPlan(
+        DEPLOY_TOKEN,
+        CF_ACCOUNT,
+        async () => Response.json(r2OnlyBody, { status: 200 }),
+        { sleep: async () => {} },
+      ),
+    ).toEqual({ status: "not_detected" });
+
+    // 6. Live 403 code 9109 (Unauthorized to access requested resource) -> deploy_write_perm_denied.
     const perm9109 = must("permission_groups_missing_token_read");
     const codes9109 = extractEnvelopeErrorCodes(perm9109.body);
     expect(codes9109).toEqual([9109]);

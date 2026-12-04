@@ -1,5 +1,5 @@
 {
-  "description": "Sanitized read-only Cloudflare API probe envelopes captured live on 2026-12-05 against an active Paid account using an Account-owned API token (without Billing Read or Account API Tokens Read). All credentials, account IDs, subdomains, and resource identifiers omitted.",
+  "description": "Sanitized read-only Cloudflare API probe envelopes captured live on 2026-12-05 against an active Paid account using an Account-owned API token (both before and after granting Account > Billing > Read). All credentials, account IDs, subdomains, and resource identifiers omitted.",
   "captured_at": "2026-12-05",
   "account_token_verify_ok": {
     "endpoint": "GET /accounts/:account/tokens/verify",
@@ -108,6 +108,58 @@
       ],
       "messages": [],
       "result": null
+    }
+  },
+  "subscriptions_workers_paid_ok": {
+    "endpoint": "GET /accounts/:account/subscriptions",
+    "status": 200,
+    "body": {
+      "success": true,
+      "errors": [],
+      "messages": [],
+      "result_info": {
+        "page": 1,
+        "per_page": 25,
+        "total_pages": 1,
+        "count": 3,
+        "total_count": 3,
+        "next_page": false
+      },
+      "result": [
+        {
+          "state": "Paid",
+          "frequency": "monthly",
+          "rate_plan": {
+            "id": "observability_paid",
+            "public_name": "Observability",
+            "scope": "account",
+            "externally_managed": false,
+            "is_contract": false
+          }
+        },
+        {
+          "state": "Paid",
+          "frequency": "monthly",
+          "rate_plan": {
+            "id": "r2_paid",
+            "public_name": "R2 Paid",
+            "scope": "account",
+            "externally_managed": false,
+            "is_contract": false
+          }
+        },
+        {
+          "state": "Paid",
+          "frequency": "monthly",
+          "rate_plan": {
+            "id": "workers_paid",
+            "public_name": "Workers Paid",
+            "scope": "account",
+            "externally_managed": false,
+            "is_contract": false
+          }
+        }
+      ]
     }
   },
   "core_read_only_probes_ok": {
