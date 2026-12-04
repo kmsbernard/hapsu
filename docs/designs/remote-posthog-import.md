@@ -2,7 +2,7 @@
 
 - **Status:** Design finalized (v4, 2026-12-05) after 3 rounds of review with Claude Fable (`claude-fable-5-2`), aligned with merged `main` DX infrastructure (`6ccd8b3`) and **Brief Amendment 6** (`docs/hapsu-project-brief.md` §6.9).
 - **North Star:** Give existing PostHog users a **seamless, low-friction developer experience** — one Cloudflare token across every mode, zero memorization of IDs or privacy flags, safe detach/re-attach, and clear cutover guidance from `npx hapsu init` to PostHog retirement.
-- **Pre-Implementation Measurement Gate:** Run the container throughput benchmark (§8) before locking `ImportContainer` `instance_type`, `stage` step timeout, and default `--batch-days`. (Also verify the 3 live items in §8.2 during the benchmark / rehearsal.)
+- **Container Sizing Locked (§8.1 measured 2026-12-05):** `ImportContainer` = **`standard-2`** (`1 vCPU`, `6 GiB RAM`, `12 GB disk`), `IMPORT_STAGE_POLICY.timeoutMs` = **`30 min`**, default `--batch-days` = **`5`**. Remaining live checks (§8.2) run during implementation / X5 rehearsal.
 
 ---
 
@@ -325,12 +325,24 @@ Explicit prerequisites before building the new import CLI (all small, clean gene
 
 ## 8. Pre-Implementation Gate: Benchmark & Live Verification
 
-### 8.1 Container Throughput Benchmark
-1. Bundle a prototype `stage.mjs` and run it inside `apps/jobs/container/Dockerfile` locally under Docker constraints matching Cloudflare Container tiers:
-   - `standard-1`: `--cpus=0.5 --memory=4g` (8 GB disk)
-   - `standard-2`: `--cpus=1 --memory=6g` (12 GB disk)
-2. Feed a real 5-day slice from the preserved PoC 6 export (~260 MB `.jsonl.gz`) using part-by-part streaming.
-3. Measure wall-clock time, events/sec, peak RSS, and peak `/tmp` disk usage → lock `instance_type`, `IMPORT_STAGE_POLICY.timeoutMs`, and default `batchDays`.
+### 8.1 Container Throughput Benchmark (Completed 2026-12-05)
+
+Measured using a standalone esbuild bundle (`854 KB`, 0 externals) of the real `ImportStager` + `@hapsu/ingest/src/adapters/posthog/stored.ts` inside `python:3.12.13-slim-bookworm` + `COPY --from=node:24-bookworm-slim /usr/local/bin/node` against real PoC 6 PostHog `.jsonl.gz` export windows (365d total = 19 GB / 53 windows):
+
+- **`linux/amd64` binary & shared-lib verification:** **PASS** — `/usr/local/bin/node` (`v24.23.0`) is **122 MB**; `ldd` confirms all 6 shared libraries (`libstdc++.so.6`, `libgcc_s.so.1`, `libc.so.6`, `libm.so.6`, `libdl.so.2`, `libpthread.so.0`) are already present in `python:3.12.13-slim-bookworm` (zero extra `apt-get` packages; total image ~650 MB).
+- **Throughput, RAM & disk measurements** (native Linux container under Docker CPU/memory limits; allow ~1.5–2× wall-clock margin on Cloudflare x86_64 vCPU + network I/O):
+
+| Real PoC 6 5-day batch | Container tier | Total time (`addFile` + `finalize`) | Throughput (input / accepted) | Peak RSS | Peak `/tmp` spool | Est. peak disk (+128 MB part) |
+|---|---|---:|---:|---:|---:|---:|
+| **Typical 5d** (`2026-07-02..06`, 341.8 MB / 3 parts / 313k rows → 222k events, 15 chunks) | `standard-1` (`0.5 vCPU`, 4 GiB, 8 GB) | **72.4 s** (`61.3 + 11.1`) | 4,323 / 3,072 /s | 902 MB | 40.6 MB | **168.6 MB** |
+| **Typical 5d** (same) | `standard-2` (`1.0 vCPU`, 6 GiB, 12 GB) | **29.5 s** (`26.0 + 3.5`) | 10,591 / 7,526 /s | 1,123 MB | 40.6 MB | **168.6 MB** |
+| **Peak 5d** (`2026-11-05..09`, **1,869.1 MB** / 15 parts / 1.22M rows → 886k events, 71 chunks) | `standard-1` (`0.5 vCPU`, 4 GiB, 8 GB) | **489.1 s (8.2 min)** (`398.3 + 90.7`) | 2,488 / 1,811 /s | 1,053 MB | 348.7 MB | **476.7 MB** |
+| **Peak 5d** (same) | `standard-2` (`1.0 vCPU`, 6 GiB, 12 GB) | **207.7 s (3.5 min)** (`169.1 + 38.6`) | 5,857 / 4,264 /s | 1,006 MB | 348.7 MB | **476.7 MB** |
+
+- **Locked specifications:**
+  1. **`ImportContainer` `instance_type`: `standard-2`** (`1 vCPU`, `6 GiB RAM`, `12 GB disk`). Because Node's V8 main thread and libuv gzip/gunzip worker thread overlap cleanly on 1 full vCPU, `standard-2` is **2.35–2.45× faster** than `standard-1` while costing ~1.6–2× per second — **net cheaper or equal total billable compute**, >2× faster backfill wall-clock, and generous headroom (`12 GB` disk vs ~1.13 GB peak image+spool+part). `JobsContainer` (`basic`) and `GdprContainer` (`standard-1`) remain unchanged.
+  2. **`IMPORT_STAGE_POLICY.timeoutMs`: `30 * 60_000` (30 minutes)** — gives a 3–4× safety margin even for a 1.87 GB peak 5-day batch under 2× x86_64 vCPU variance + PostHog download / R2 upload time.
+  3. **Default `--batch-days`: `5`** (1 PostHog export of 7 days when `exportLookbackDays <= 1`; peak RSS ~1.0–1.1 GB, peak `/tmp` + active part < 500 MB even on a 1.87 GB peak week). `--batch-days 1` remains available for 5×+ larger projects.
 
 ### 8.2 Three Live Checks Before Freezing Implementation
 1. **Basin SQL with `HAPSU_CATALOG_TOKEN`:** Confirm `HAPSU_CATALOG_TOKEN` (R2 Admin Read & Write token already stored in `hapsu-jobs`) is accepted by Basin SQL inside the remote `verify` subcommand (already the default `HAPSU_SQL_TOKEN` in `hapsu init`, confirm live in container).
