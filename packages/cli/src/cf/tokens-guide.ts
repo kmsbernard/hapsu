@@ -42,6 +42,8 @@ export const PERMISSION_GROUP_IDS = {
   pipelinesWrite: "e34111af393449539859485aa5ddd5bd",
   workersContainersWrite: "bdbcd690c763475a985e8641dddc09f7",
   zoneRead: "c8fed203ed3043cba015a93ad1616f1f",
+  /** Account Billing Read (pending live verification against `/tokens/permission_groups`). */
+  billingRead: "7cf72faf220841aabcfdfab81c43c4f6",
 } as const;
 
 export interface TemplatePermission {
@@ -53,8 +55,10 @@ export interface DeployTokenTemplateOptions {
   readonly name?: string;
   /** Include Zone: Read so guided `hapsu init` can list active zones for Custom Domains (default true). */
   readonly customDomains?: boolean;
-  /** Include `Access: Apps and Policies` Edit (`access`) for Cloudflare Access setup (default false). */
+  /** Include `Access: Apps and Policies` Edit (`access`) for Cloudflare Access setup (default true). */
   readonly access?: boolean;
+  /** Include `Account > Billing > Read` so preflight can verify Workers Paid status (default true). */
+  readonly billing?: boolean;
   /** Additional Cloudflare permission keys to include in the template URL. */
   readonly extraPermissions?: readonly TemplatePermission[];
 }
@@ -92,7 +96,10 @@ export function deployTokenTemplateUrl(
     ...(opts.customDomains !== false
       ? [{ key: PERMISSION_GROUP_IDS.zoneRead, type: "read" as const }]
       : []),
-    ...(opts.access === true ? [{ key: "access", type: "edit" as const }] : []),
+    ...(opts.access !== false ? [{ key: "access", type: "edit" as const }] : []),
+    ...(opts.billing !== false
+      ? [{ key: PERMISSION_GROUP_IDS.billingRead, type: "read" as const }]
+      : []),
     { key: "account_analytics", type: "read" },
     ...(opts.extraPermissions ?? []),
   ];
@@ -119,13 +126,24 @@ export function sqlTokenTemplateUrl(name = "Hapsu SQL Read Token"): string {
   );
 }
 
-export function validateTokenInput(raw: string): string | undefined {
+export function validateTokenInput(
+  raw: string,
+  options: { readonly kind?: "deploy" | "data" | "sql" } = {},
+): string | undefined {
   const trimmed = raw.trim();
   if (trimmed.length < 16) {
     return "Paste the full Cloudflare API token (at least 16 characters)";
   }
   if (/\s/.test(trimmed)) {
     return "Token must not contain spaces or line breaks";
+  }
+  if (options.kind === "data") {
+    if (/^[0-9a-f]{32}$/.test(trimmed)) {
+      return "That looks like an R2 S3 Access Key ID (32 hex chars) — copy the 'Token value' instead";
+    }
+    if (/^[0-9a-f]{64}$/.test(trimmed)) {
+      return "That looks like an R2 S3 Secret Access Key (64 hex chars) — copy the 'Token value' instead";
+    }
   }
   return undefined;
 }
@@ -181,6 +199,7 @@ async function pasteAndVerify<T>(opts: {
   readonly io: Io;
   readonly redactor: Redactor;
   readonly secretLabel: string;
+  readonly tokenKind?: "deploy" | "data" | "sql";
   readonly promptMessage: string;
   readonly retryMessage: string;
   readonly failTitle: string;
@@ -196,7 +215,8 @@ async function pasteAndVerify<T>(opts: {
     const candidate = (
       await ui.password({
         message: opts.promptMessage,
-        validate: validateTokenInput,
+        validate: (v) =>
+          validateTokenInput(v, opts.tokenKind ? { kind: opts.tokenKind } : undefined),
       })
     ).trim();
     redactor.add(opts.secretLabel, candidate);
@@ -228,8 +248,6 @@ async function pasteAndVerify<T>(opts: {
 export interface GuidedTokensOptions {
   readonly env: Io["env"];
   readonly singleToken: boolean;
-  /** True when explicit `--access` / `--access-allow` flags were passed (pre-selects `access` edit). */
-  readonly requireAccess?: boolean;
   readonly accountIdFlag?: string;
   readonly io: Io;
   readonly ui: WizardUi;
@@ -302,15 +320,13 @@ export async function resolveGuidedTokens(opts: GuidedTokensOptions): Promise<Gu
     await offerBrowserOpen(
       ui,
       openBrowser,
-      deployTokenTemplateUrl({ ...(opts.requireAccess ? { access: true } : {}) }),
+      deployTokenTemplateUrl(),
       "Create Cloudflare deploy token (CLOUDFLARE_API_TOKEN)",
       "No deploy token was found in CLOUDFLARE_API_TOKEN or CF_API_TOKEN.\n" +
         "Open the link below to create an Account API Token with the required permissions pre-selected:\n" +
         "  • Workers Scripts, R2 Storage, R2 Data Catalog, Pipelines, Containers (Edit)\n" +
-        "  • Zone Read (for listing zones in Custom Domain setup), Account Analytics Read\n" +
-        (opts.requireAccess
-          ? "  • Access: Apps and Policies (Edit, for Cloudflare Access setup)\n"
-          : "") +
+        "  • Access: Apps and Policies (Edit, for optional Cloudflare Access setup)\n" +
+        "  • Zone Read, Billing Read (Workers Paid check), Account Analytics Read\n" +
         "This token is used only by the CLI and Wrangler — it is never stored in a Worker.",
     );
 
@@ -369,8 +385,8 @@ export async function resolveGuidedTokens(opts: GuidedTokensOptions): Promise<Gu
         },
         {
           value: "single",
-          label: "Reuse the deploy token (--single-token)",
-          hint: "fastest for evaluation; stores deploy token in sinks, MCP & cleanup Workers",
+          label: "Reuse the deploy token (--single-token, evaluation only)",
+          hint: "stores deploy token (including Billing Read & account-wide Access Edit) in sinks, MCP & cleanup Workers",
         },
       ],
     });
@@ -394,10 +410,18 @@ export async function resolveGuidedTokens(opts: GuidedTokensOptions): Promise<Gu
         io,
         redactor,
         secretLabel: "data",
+        tokenKind: "data",
         promptMessage: `Paste your R2 Admin Read & Write token (${DATA_TOKEN_ENV}, hidden)`,
         retryMessage: `Try pasting a different ${DATA_TOKEN_ENV}?`,
         failTitle: `${DATA_TOKEN_ENV} check failed`,
         verify: async (candidate) => {
+          if (candidate === deploy) {
+            return {
+              ok: false,
+              error:
+                "This is the same value as your deploy token. Paste a dedicated R2 Admin Read & Write token so your deploy token stays out of Workers, or re-run with --single-token for evaluation.",
+            };
+          }
           const checks = await withSpinner(
             ui,
             `Verifying ${DATA_TOKEN_ENV}...`,
@@ -457,10 +481,18 @@ export async function resolveGuidedTokens(opts: GuidedTokensOptions): Promise<Gu
         io,
         redactor,
         secretLabel: "sql",
+        tokenKind: "sql",
         promptMessage: `Paste your read-only SQL token (${SQL_TOKEN_ENV}, hidden)`,
         retryMessage: `Try pasting a different ${SQL_TOKEN_ENV}?`,
         failTitle: `${SQL_TOKEN_ENV} check failed`,
         verify: async (candidate) => {
+          if (candidate === deploy) {
+            return {
+              ok: false,
+              error:
+                "This is the same value as your deploy token. Paste a dedicated read-only SQL token so your deploy token stays out of the MCP Worker.",
+            };
+          }
           const checks = await withSpinner(
             ui,
             `Verifying ${SQL_TOKEN_ENV}...`,

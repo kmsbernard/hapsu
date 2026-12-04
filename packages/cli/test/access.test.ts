@@ -115,17 +115,17 @@ describe("D10 Cloudflare Access rule parsing, policies, and CLI flag validation"
     ]);
   });
 
-  it("deployTokenTemplateUrl includes access edit key only when requested", () => {
+  it("deployTokenTemplateUrl includes access edit key by default and allows opting out", () => {
     const defaultKeys = JSON.parse(
       new URL(deployTokenTemplateUrl()).searchParams.get("permissionGroupKeys") ?? "[]",
-    ) as { key: string }[];
-    expect(defaultKeys.some((k) => k.key === "access")).toBe(false);
-
-    const accessKeys = JSON.parse(
-      new URL(deployTokenTemplateUrl({ access: true })).searchParams.get("permissionGroupKeys") ??
-        "[]",
     ) as { key: string; type: string }[];
-    expect(accessKeys).toContainEqual({ key: "access", type: "edit" });
+    expect(defaultKeys).toContainEqual({ key: "access", type: "edit" });
+
+    const withoutAccess = JSON.parse(
+      new URL(deployTokenTemplateUrl({ access: false })).searchParams.get("permissionGroupKeys") ??
+        "[]",
+    ) as { key: string }[];
+    expect(withoutAccess.some((k) => k.key === "access")).toBe(false);
   });
 
   it("rejects conflicting or malformed Access CLI flags before any network call", async () => {
@@ -181,7 +181,7 @@ describe("D10 Cloudflare Access in non-interactive / agent cf init", () => {
     ]);
     expect(noZt.code).toBe(1);
     expect(noZt.stderr).toContain("Zero Trust is not enabled");
-    expect(noZt.stderr).toContain("https://one.dash.cloudflare.com/");
+    expect(noZt.stderr).toContain("https://dash.cloudflare.com/?to=/:account/one");
     expect(fake.inventory()).toEqual([]);
 
     // 2. 403 missing Access permission

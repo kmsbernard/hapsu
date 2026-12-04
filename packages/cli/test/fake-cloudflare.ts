@@ -56,8 +56,16 @@ const id = () => (nextId++).toString(16).padStart(32, "0");
 
 export class FakeCloudflare {
   readonly tokens = new Set([DEPLOY_TOKEN, DATA_TOKEN, SQL_TOKEN, ANALYTICS_TOKEN]);
+  /** Tokens verified via `/user/tokens/verify` instead of `/accounts/{id}/tokens/verify`. */
+  readonly userOwnedTokens = new Set<string>();
   /** Accounts returned by GET /accounts. Defaults to the single CF_ACCOUNT. */
   accounts: { id: string; name?: string }[] = [{ id: CF_ACCOUNT, name: "Acme Corp" }];
+  /** Whether the fake account has an active Workers Paid subscription. */
+  workersPaid = true;
+  /** Whether R2 is enabled on the fake account (false simulates HTTP 403 / code 10042). */
+  r2Enabled = true;
+  /** Subdomains rejected with 409 when registering via PUT /workers/subdomain. */
+  readonly takenSubdomains = new Set<string>();
   /** Active Cloudflare zones returned by GET /zones. Empty by default so non-domain tests skip prompts. */
   zones: { id: string; name: string; status: string }[] = [];
   /** Attached Workers Custom Domains (GET/PUT/DELETE /workers/domains). */
@@ -306,7 +314,7 @@ export class FakeCloudflare {
     const url = new URL(request.url);
     const auth = request.headers.get("authorization") ?? "";
     if (url.hostname === "api.cloudflare.com") return this.cfApi(request, url, auth);
-    if (url.hostname.endsWith(`.${SUBDOMAIN}.workers.dev`))
+    if (this.subdomain && url.hostname.endsWith(`.${this.subdomain}.workers.dev`))
       return this.workerHttp(request, url, auth);
     const customDomain = this.domains.find((d) => d.hostname === url.hostname.toLowerCase());
     if (customDomain) return this.workerHttp(request, url, auth, customDomain.service);
@@ -334,9 +342,11 @@ export class FakeCloudflare {
     if (path === "/accounts")
       return this.tokens.has(token) ? this.json(this.accounts) : this.json(null, 401);
     if (path.endsWith("/tokens/verify")) {
-      return this.tokens.has(token)
-        ? this.json({ id: `id-${token.slice(0, 6)}`, status: "active" })
-        : this.json(null, 401);
+      if (!this.tokens.has(token)) return this.json(null, 401);
+      const isUserEndpoint = path === "/user/tokens/verify";
+      if (this.userOwnedTokens.has(token) && !isUserEndpoint) return this.json(null, 401);
+      if (!this.userOwnedTokens.has(token) && isUserEndpoint) return this.json(null, 401);
+      return this.json({ id: `id-${token.slice(0, 6)}`, status: "active" });
     }
     if (!this.tokens.has(token)) return this.json(null, 401);
     if (path === "/zones" && request.method === "GET") {
@@ -375,8 +385,35 @@ export class FakeCloudflare {
     const m = request.method;
     const seg = p.split("/").filter(Boolean);
 
-    if (p === "/r2/buckets" && m === "GET")
+    if (p === "/subscriptions" && m === "GET") {
+      return this.json(
+        this.workersPaid
+          ? [
+              {
+                id: "sub-workers-paid",
+                state: "Paid",
+                rate_plan: { id: "workers_paid", public_name: "Workers Paid" },
+                component_values: [],
+              },
+            ]
+          : [],
+      );
+    }
+    if (p === "/r2/buckets" && m === "GET") {
+      if (!this.r2Enabled) {
+        return Response.json(
+          {
+            success: false,
+            result: null,
+            errors: [
+              { code: 10042, message: "Please enable R2 through the Cloudflare Dashboard." },
+            ],
+          },
+          { status: 403 },
+        );
+      }
       return this.json({ buckets: [...this.buckets.keys()].map((name) => ({ name })) });
+    }
     if (seg[0] === "r2" && seg[1] === "buckets" && seg[2] && m === "DELETE") {
       const objs = this.buckets.get(seg[2]);
       if (!objs) return this.json(null, 404);
@@ -547,8 +584,34 @@ export class FakeCloudflare {
         return this.json(null);
       }
     }
-    if (p === "/workers/subdomain")
+    if (p === "/workers/subdomain" && m === "GET")
       return this.subdomain ? this.json({ subdomain: this.subdomain }) : this.json(null, 404);
+    if (p === "/workers/subdomain" && m === "PUT") {
+      const body = (await request.json().catch(() => ({}))) as { subdomain?: string };
+      const sub = (body.subdomain ?? "").trim().toLowerCase();
+      if (!sub || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(sub)) {
+        return Response.json(
+          {
+            success: false,
+            result: null,
+            errors: [{ code: 10018, message: "Invalid subdomain format" }],
+          },
+          { status: 400 },
+        );
+      }
+      if (this.takenSubdomains.has(sub)) {
+        return Response.json(
+          {
+            success: false,
+            result: null,
+            errors: [{ code: 10036, message: "Subdomain is already taken" }],
+          },
+          { status: 409 },
+        );
+      }
+      this.subdomain = sub;
+      return this.json({ subdomain: sub });
+    }
     if (p === "/workers/domains" && m === "GET") {
       const svc = url.searchParams.get("service");
       const items = svc ? this.domains.filter((d) => d.service === svc) : this.domains;

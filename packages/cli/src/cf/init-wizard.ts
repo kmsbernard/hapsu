@@ -75,14 +75,23 @@ function formatCheckLine(
   io: Io,
   check: {
     readonly ok: boolean;
+    readonly skipped?: boolean;
+    readonly advisory?: boolean;
     readonly name: string;
     readonly detail?: string;
     readonly fix: string;
   },
 ): string {
-  const badge = check.ok ? paint(io, "green", "✓") : paint(io, "red", "✗");
+  const badge = check.skipped
+    ? paint(io, "dim", "–")
+    : check.advisory
+      ? paint(io, "yellow", "!")
+      : check.ok
+        ? paint(io, "green", "✓")
+        : paint(io, "red", "✗");
   const detail = check.detail ? paint(io, "dim", ` (${check.detail})`) : "";
-  const fix = check.ok ? "" : `\n    ${paint(io, "yellow", `fix: ${check.fix}`)}`;
+  const fix =
+    !check.ok || check.advisory ? `\n    ${paint(io, "yellow", `fix: ${check.fix}`)}` : "";
   return `${badge} ${check.name}${detail}${fix}`;
 }
 
@@ -216,7 +225,6 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
       await resolveGuidedTokens({
         env: rawIo.env,
         singleToken: input.singleToken,
-        ...(input.access?.enabled ? { requireAccess: true } : {}),
         ...(input.accountIdFlag !== undefined ? { accountIdFlag: input.accountIdFlag } : {}),
         io: safeIo,
         ui,
@@ -241,7 +249,14 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
           preverified,
         });
         if (result.ok) {
-          spin.stop(`Preflight passed (${result.checks.length}/${result.checks.length} checks ok)`);
+          const passed = result.checks.filter((c) => c.ok && !c.skipped && !c.advisory).length;
+          const extras: string[] = [];
+          const skipped = result.checks.filter((c) => c.skipped).length;
+          const advisory = result.checks.filter((c) => c.advisory).length;
+          if (advisory > 0) extras.push(`${advisory} advisory`);
+          if (skipped > 0) extras.push(`${skipped} skipped`);
+          const suffix = extras.length > 0 ? `, ${extras.join(", ")}` : "";
+          spin.stop(`Preflight passed (${passed}/${result.checks.length} checks ok${suffix})`);
         } else {
           const failedCount = result.checks.filter((c) => !c.ok).length;
           spin.error(`Preflight failed (${failedCount} of ${result.checks.length} checks failed)`);
@@ -254,7 +269,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
     ui.note(pre.checks.map((c) => formatCheckLine(safeIo, c)).join("\n"), "Preflight checks");
     if (tokens.single) {
       ui.warn(
-        "--single-token: the deploy token will be stored in the sinks, the MCP Worker, and the cleanup Worker.",
+        "--single-token (evaluation only): the deploy token — including Billing Read and account-wide Access Edit — will be stored in the sinks, the MCP Worker, and the cleanup Worker.",
       );
     }
     if (!pre.ok) {

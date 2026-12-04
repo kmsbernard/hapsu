@@ -74,9 +74,19 @@ describe("D8 token template URLs and validation", () => {
     expect(idSet.has(PERMISSION_GROUP_IDS.pipelinesWrite)).toBe(true);
     expect(idSet.has(PERMISSION_GROUP_IDS.workersContainersWrite)).toBe(true);
     expect(idSet.has(PERMISSION_GROUP_IDS.zoneRead)).toBe(true);
+    expect(idSet.has(PERMISSION_GROUP_IDS.billingRead)).toBe(true);
+    expect(idSet.has("access")).toBe(true);
     expect(idSet.has("account_analytics")).toBe(true);
     // Custom Domains attach uses Workers Scripts Write (do not request broad Workers Routes Write by default).
     expect(keys.some((k) => k.key === "28f4b596e7d643029c524985477ae49a")).toBe(false);
+    // Opting out of billing / access removes only those permissions.
+    const minimalKeys = JSON.parse(
+      new URL(deployTokenTemplateUrl({ billing: false, access: false })).searchParams.get(
+        "permissionGroupKeys",
+      ) ?? "[]",
+    ) as { key: string }[];
+    expect(minimalKeys.some((k) => k.key === PERMISSION_GROUP_IDS.billingRead)).toBe(false);
+    expect(minimalKeys.some((k) => k.key === "access")).toBe(false);
   });
 
   it("dataTokenDashboardUrl uses Cloudflare's documented :account redirect (never embeds raw account ID)", () => {
@@ -98,10 +108,17 @@ describe("D8 token template URLs and validation", () => {
     ]);
   });
 
-  it("validates pasted token format", () => {
+  it("validates pasted token format and catches R2 S3 Access/Secret keys", () => {
     expect(validateTokenInput("short")).toMatch(/at least 16/);
     expect(validateTokenInput("token with spaces 12345")).toMatch(/must not contain spaces/);
     expect(validateTokenInput(DEPLOY_TOKEN)).toBeUndefined();
+    expect(validateTokenInput("0123456789abcdef0123456789abcdef", { kind: "data" })).toMatch(
+      /Access Key ID.*Token value/i,
+    );
+    expect(validateTokenInput("a".repeat(64), { kind: "data" })).toMatch(
+      /Secret Access Key.*Token value/i,
+    );
+    expect(validateTokenInput(DATA_TOKEN, { kind: "data" })).toBeUndefined();
   });
 
   it("createClackUi password() reads masked input and throws CancelledError on Ctrl+C", async () => {
@@ -207,8 +224,49 @@ describe("D8 browser-guided token creation in cf init", () => {
     );
     expect(res.code).toBe(0);
     expect(opened).toEqual([]);
+    expect(res.stderr).toContain("Billing Read");
+    expect(res.stderr).toContain("Access Edit");
     expect(res.stdout).toContain("--single-token --yes");
     expect(fake.workers.size).toBe(3);
+  });
+
+  it("rejects pasting the deploy token into HAPSU_DATA_TOKEN or HAPSU_SQL_TOKEN", async () => {
+    const fake = new FakeCloudflare();
+    const res = await cf(
+      fake,
+      [
+        "init",
+        "--label",
+        "dup",
+        "--project",
+        "p",
+        "--quota-daily",
+        "10GB",
+        "--quota-hourly",
+        "2GB",
+      ],
+      {
+        env: { CLOUDFLARE_API_TOKEN: DEPLOY_TOKEN, CLOUDFLARE_ACCOUNT_ID: CF_ACCOUNT },
+        interactive: true,
+        answers: [
+          "create", // create dedicated data token
+          "n", // do not open browser
+          DEPLOY_TOKEN, // accidentally paste deploy token as data token
+          "y", // retry
+          DATA_TOKEN, // valid separate data token
+          "create", // create dedicated SQL token
+          "n", // do not open browser
+          DEPLOY_TOKEN, // accidentally paste deploy token as SQL token
+          "y", // retry
+          SQL_TOKEN, // valid separate SQL token
+          "y", // confirm deploy
+        ],
+      },
+    );
+    expect(res.code).toBe(0);
+    expect(res.stderr).toContain("same value as your deploy token");
+    expect(res.stderr).not.toContain(DEPLOY_TOKEN);
+    expect(res.stdout).not.toContain(DEPLOY_TOKEN);
   });
 
   it("verifies pasted deploy token and lets the operator retry on invalid token without leaking the bad token", async () => {

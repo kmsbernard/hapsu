@@ -656,7 +656,7 @@ function createPlainReporter(io: Io, elapsed: () => number): InitReporter {
       io.stderr(`${formatChecks(pre.checks)}\n`);
       if (singleToken) {
         say(
-          "warning: --single-token: the deploy token is stored in the sinks, the MCP Worker and the cleanup Worker",
+          "warning: --single-token (evaluation only): the deploy token (including Billing Read and Access Edit if granted) is stored in the sinks, the MCP Worker and the cleanup Worker",
         );
       }
       if (!pre.ok) {
