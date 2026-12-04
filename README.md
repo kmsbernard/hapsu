@@ -38,7 +38,7 @@ Hapsu receives events from existing **Segment** and **PostHog** SDKs on Cloudfla
 | **Retention & GDPR** | Weekly automated 365-day metadata-only TTL drop and batched copy-on-write GDPR user deletion (with shared-device tombstone protection). |
 | **Spend bounds** | Per-write-key Durable Object byte quota (`WriteKeyQuota`, default 100 GB/day) on ingest and per-query `EXPLAIN` scan ceiling (default 200 GB) on MCP. |
 
-**Out of scope:** web dashboards, feature flags, session replay, surveys, CDP routing, historical backfill, group analytics, and multi-tenant security isolation.
+**Out of scope:** web dashboards, feature flags, session replay, surveys, CDP routing, historical backfill from sources other than PostHog, group analytics, and multi-tenant security isolation.
 
 ---
 

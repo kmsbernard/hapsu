@@ -2,6 +2,8 @@
 
 > Status: **Draft v4.6** (2026-11-29, reflecting **Day 0 smoke 9-check live pass `GO_POC1`** and **unifying v0 deployment on `hapsu cf` with edge-only Terraform examples separated** — empirically confirmed `__ingest_ts` partition pruning, ~2-minute visibility latency, `result.metrics` actual scan bytes, `1d` minimum snapshot retention, no `MIN_BY` support, etc.)
 > **2026-12-04 amendment (human decision)**: the edge-only Terraform example (`examples/terraform-edge/`) is dropped from v0. Instead, `hapsu cf init` becomes a guided installer in the manner of a self-host installer: run in a terminal it asks its questions (every answer keeps a flag, so scripted and CI runs behave as before), sends the operator to the Cloudflare dashboard with the permissions pre-selected when a token has to be created, and offers edge hardening (custom domains, Cloudflare Access) as optional steps after the deploy (work plan D7–D10, all in v0; the command name `hapsu cf init` is kept). Until those steps exist, the manual procedure in `docs/guides/operations.md` is the supported path. Tokens were read only from environment variables; the guided flow may also read a pasted token, which relaxes that rule. Sections 4, 5, 6.6 and the references are updated; the v4.6 status line above is kept as written.
+> **2026-12-04 amendment 2 (human decision)**: importing the history of an existing PostHog project is now in v0. "Bulk historical backfills" leaves the non-goals for PostHog only; the new Section 6.9 specifies a `hapsu import posthog` command that copies the events stored in a PostHog project (the last 365 days by default) into an existing instance, so an app that moves from PostHog to Hapsu keeps its history. Live forwarding from third-party integrations that send to PostHog (for example RevenueCat) is not covered. Sections 4, 5, 6.4, 6.6, 6.9, 8 and the references are updated (work plan X0–X5).
+> **2026-12-04 amendment 3 (human decision)**: the component called `hapsu-cleanup` is to be renamed **`hapsu-jobs`**, because with the import's load step it no longer only deletes: it is the one place that holds the R2 Admin token and changes the tables directly (TTL drop, GDPR rewrite, import load). The rename is work plan task X0 and has not been made yet; until it lands, this document and the code keep the name `hapsu-cleanup` everywhere except Section 6.9 and the import bullet of Section 6.4, which already say `hapsu-jobs`.
 > Legend: **[Confirmed]** denotes finalized product/scope decisions; **[CF Change]** denotes design/goal adjustments for extreme simplicity and zero-ops serverless operation; **[Proposed]** denotes recommended choices to freeze after PoC validation.
 
 > **Lean Basin Architecture at a Glance (distilled from v3)**
@@ -51,6 +53,7 @@ An open-source, **serverless self-hosted** event collector built for AI agents t
 5. **Extreme Simplicity & Zero-Ops Self-Hosting** [CF Change]: Operate on 4 Cloudflare managed components with no custom stateful code (other than the per-write-key byte quota DO), no always-on containers, no external Cron, and no KV. Deploy, upgrade, and tear down on an existing Workers Paid account through a single `npx hapsu cf` path (~5 minutes for initial deploy after entering tokens; external edge hardening such as custom domains and Cloudflare Access is documented as a manual procedure and is to be offered through optional guided steps of `hapsu cf init` (v0; work plan D7–D10)).
 6. **Low-Cost Serverless Operation** [CF Change]: Build in **TypeScript on Cloudflare Workers** to minimize idle fixed costs (targeting ~$6/month at 10M events/month and ~$15–44/month at 100M events/month).
 7. **Incremental Scale-Up** [CF Change]: Comfortably handle **millions to tens of millions of events per month** on v0 (Lean Basin) with no server sizing, and scale beyond 100M/month by adding a separate curation module when empirical scan-cost or latency thresholds are crossed—without touching the ingest path.
+8. **Keep History When Moving Off PostHog** [Confirmed 2026-12-04]: An app that already sends to PostHog moves to Hapsu by changing its SDK `host`, and one CLI command copies the events its PostHog project already holds into the same tables, with the same schema and query rules as live rows (Section 6.9).
 
 ---
 
@@ -64,7 +67,8 @@ An open-source, **serverless self-hosted** event collector built for AI agents t
 - **Full-stack v0 Terraform templates** [CF Change]: As of Cloudflare Terraform Provider `v5.29.0`, there is no Containers Application resource and `cloudflare_r2_data_catalog.maintenance_config` is read-only. For v0, `hapsu cf` is the sole deployment path; no Terraform is shipped, not even an edge-hardening example (dropped 2026-12-04) *(full-stack Terraform: re-evaluate in v1)*.
 - **Sub-10-second real-time queries, zero physical duplicates, and daily `SORTED BY` rewrites** [CF Change]: v0 explicitly accepts **~2-minute ingest latency (60 s roll + ~60 s commit propagation)**, an `at-least-once` duplicate model, and unsorted scans (7-day default timeline) to keep cross-component contracts at zero. *(Add as a v1+ scale module if needed.)*
 - Multi-tenant security isolation (row-level security across projects). [Confirmed] Multi-project support is for organizational convenience, not a security boundary.
-- **Bulk historical backfills** (e.g., migrating historical PostHog data). [Confirmed]
+- **Bulk historical backfills from anything other than a PostHog project** (Segment replays, warehouse dumps, other analytics tools). [Confirmed] Importing a PostHog project's stored events is in v0 (Section 6.9, human decision 2026-12-04).
+- **Migrating PostHog state other than events**: persons and person properties, cohorts, insights, dashboards, feature flags, experiments, surveys and session recordings. Third-party integrations that send to PostHog (for example RevenueCat) are not redirected to Hapsu either; what they already stored in PostHog is imported like any other event. [Confirmed 2026-12-04]
 - **Materialized latest-user-properties views** (`traits`, latest `$set` state) and **group analytics** (`$groups`, `group`). [Confirmed]
 - Transitive user-to-user merging via `alias` / `$create_alias`. [Proposed]
 - Building custom client SDKs. [Proposed]
@@ -284,6 +288,7 @@ Build a protocol-agnostic adapter interface on **Cloudflare Workers (TypeScript 
     - **Preventing re-ingestion after deletion**: Because the system is stateless, stopping further ingestion after deletion is documented as the application's responsibility. Closed partitions older than 48 hours finish **physical deletion within ~3 days** after commit + snapshot expiration (`1d` confirmed). Residual rows in open partitions (<48 hours old) carry over to the next weekly run, comfortably meeting GDPR's 30-day deadline.
     - **CoW adopted as default (reflecting Day 0 check 8)**: Verified that PyIceberg lacks merge-on-read support and falls back to CoW (`added-position-deletes=False`). v0 retains the **CoW two-phase commit strategy**; revisit merge-on-read only if a Rust/Spark Iceberg writer is introduced later.
     - *(Verification gap & fallback rule)* In Day 0 check 7, no pipeline snapshot change occurred during the 65 s prepare window (`snap_changed=False`, actual cadence ~120 s). **PoC 3 validates real concurrent commit conflict tolerance with a >150 s prepare window.** Only if platform limitations block this will v3's `landing`/`curated` two-table module be introduced.
+  - **[On demand] PostHog history import load step** [Confirmed 2026-12-04]: a third job of this component, which is renamed `hapsu-jobs` for that reason (work plan X0). It is started only by `hapsu import posthog` (Section 6.9). It appends data files to closed day partitions of both tables and holds the GDPR lease while it commits, so it never overlaps a deletion batch.
 - **Query Engine & Metadata Cache** [CF Change]
   - **Single engine locked to Basin SQL**: Read-only distributed engine (10 MB minimum billing = `$0.000025/query`, `$0.0025/GB`).
   - **Metadata tools (`list_events`, `list_property_keys`, `resolve_identity`, `get_status`)**: Query Basin SQL on demand with no DO or Cron, caching results for **5–15 minutes in Workers Cache API**. *(Note: Workers Cache API is inactive on `workers.dev` and is per-colo, so it **requires a custom domain**. Even uncached, metadata queries cost well under 1 cent per call.)*
@@ -329,7 +334,7 @@ Build a protocol-agnostic adapter interface on **Cloudflare Workers (TypeScript 
 - **Simple Self-Hosting DX** [CF Change]:
   - **Prerequisites**: Cloudflare Workers Paid account ($5/month) + R2 enabled (billing method attached) + manual creation of an **R2 Admin Read & Write API token** in the dashboard. *(Cloudflare's `Deploy to Cloudflare` button cannot automatically provision Pipelines or Basin Catalog, so the CLI wizard is the standard path.)*
   - **5-minute provisioning (`npx hapsu cf init`)**: After token entry, automates R2 bucket creation, Basin Catalog activation (with `1d` snapshot expiration confirmed), creation of both Pipelines sets (`events`, `identity_edges`, sink `--type r2-data-catalog`, Wrangler v4.169+ / Node 22+), deployment of `hapsu-ingest` / `hapsu-mcp`, and Secret injection (drawing on `cliftonc/icelight`'s MIT launch/teardown pattern).
-  - **Unified deployment path · production edge IaC & cleanup job deployment**: Make `npx hapsu cf init` / `upgrade` / `status` / `teardown` the single v0 deployment path (also deploying `hapsu-cleanup`'s **Cloudflare Workflows + Containers** and weekly schedule together, with no external CI required). Production edge hardening (custom domains, Cloudflare Access) is a documented manual procedure (`docs/guides/operations.md`) and is to be offered through optional guided steps of `hapsu cf init` (v0; work plan D7–D10); the edge-only Terraform example planned earlier was dropped on 2026-12-04. Full-stack Terraform is deferred to v1 because Cloudflare Provider `v5.29.0` lacks a Containers resource and marks `cloudflare_r2_data_catalog.maintenance_config` read-only. Operators enqueue GDPR deletions with `npx hapsu queue-delete-user <id>` (writing to the R2 queue object).
+  - **Unified deployment path · production edge IaC & cleanup job deployment**: Make `npx hapsu cf init` / `upgrade` / `status` / `teardown` the single v0 deployment path (also deploying `hapsu-cleanup`'s **Cloudflare Workflows + Containers** and weekly schedule together, with no external CI required). Production edge hardening (custom domains, Cloudflare Access) is a documented manual procedure (`docs/guides/operations.md`) and is to be offered through optional guided steps of `hapsu cf init` (v0; work plan D7–D10); the edge-only Terraform example planned earlier was dropped on 2026-12-04. Full-stack Terraform is deferred to v1 because Cloudflare Provider `v5.29.0` lacks a Containers resource and marks `cloudflare_r2_data_catalog.maintenance_config` read-only. Operators enqueue GDPR deletions with `npx hapsu queue-delete-user <id>` (writing to the R2 queue object) and bring over an existing PostHog project's history with `npx hapsu import posthog` (Section 6.9).
   - **Local development & CI**: Run adapter unit and contract tests locally and in external PR CI using Miniflare (`vitest-pool-workers`) with recorded real-device/emulator RN fixtures (1 recording per SDK version). Run Basin query and `hapsu-cleanup` E2E tests against a staging Cloudflare account in nightly and release CI.
 
 ---
@@ -422,6 +427,68 @@ Detailed report: [day0-smoke-report.md](./day0-smoke-report.md) · Raw measureme
 
 ---
 
+### 6.9 PostHog History Import (`hapsu import posthog`)
+
+Scope **[Confirmed 2026-12-04]**; the rules and the way it runs are **[Proposed]** until the import rehearsal (work plan X5) passes.
+
+**Purpose**: an app that already sends to PostHog moves to Hapsu by changing its SDK `host`. The operator runs one command that copies the events the PostHog project already holds into an existing Hapsu instance, and runs it again while old app versions still send to PostHog. Imported rows must be indistinguishable in shape from rows the live PostHog adapter writes, and every query rule in `get_schema` must hold for them unchanged.
+
+**Scope** [Confirmed]
+- **Source**: the stored events of one PostHog project (Cloud or self-hosted), read through PostHog's own export. Everything that is an event in PostHog is imported, including events PostHog received from third-party integrations.
+- **Window**: the instance's retention period, 365 days by default. Older events are not imported, because the weekly TTL would drop them.
+- **Not migrated**: see Section 5 (PostHog state other than events, live forwarding of third-party integrations, sources other than PostHog).
+
+**Why the import does not replay through `hapsu-ingest`**: the ingest path is built for events that happened recently, and four of its rules are wrong for history.
+1. The time invariant resets `occurred_at` to the receive time for anything older than 30 days (Section 6.3).
+2. Pipelines sets `__ingest_ts` when it writes. Replayed history would all land in the partition of the import day, which breaks the `occurred_at` ↔ `__ingest_ts` pruning rule agents are taught and makes the TTL count from the import day.
+3. `identity_edges` picks the first link by `received_at`, which would become the import order.
+4. Client SDK events take their country from the request, which would be the importing machine's.
+
+The import therefore writes Iceberg data files itself, with the original times.
+
+**Row rules** [Proposed]
+
+| Column(s) | Rule for an imported row |
+|---|---|
+| Everything not listed below | The live PostHog adapter's mapping (Section 6.3), through the same code, with `source_protocol = 'posthog'` and the current `normalization_version`. Every row passes `eventsRowSchema` / `identityEdgesRowSchema` before it is written |
+| `project_id` | Given by the operator (`--project`): the project the app's Hapsu write key maps to |
+| `event_id` | PostHog's `uuid`, which is the value the SDK sent. An event imported twice, or one that reached both PostHog and Hapsu, collapses under the existing `(project_id, event_id)` rule |
+| `received_at` | PostHog's own server receive time (`created_at`) when the export carries it, otherwise PostHog's `timestamp` |
+| `original_at`, `occurred_at`, `time_basis`, `sent_at` | PostHog's stored `timestamp` is taken as `original_at` with no `sent_at`, and row 2 of the time decision table is applied against the `received_at` above (`client`, or `reset_past` / `reset_future`). PostHog already corrected clock skew when it stored the event, and the import does not correct it again. `sent_at` is `NULL` |
+| `__ingest_ts` | Equal to `received_at`. With the row above this keeps `received_at - 30 days <= occurred_at <= received_at + 5 minutes` and the pruning rule (`__ingest_ts >= a - 5 min AND __ingest_ts < b + 30 days + 10 min`) true for imported rows, and makes the TTL count from the day PostHog received the event |
+| `country_code`, `context.hapsu.geo` | From PostHog's `$geoip_country_code`, subdivision and city, on client SDK events only (servers stay `NULL`, as live) |
+| Keys PostHog added on its servers | `$geoip_*` (in `properties`, `$set`, `$set_once`), `$ip`, `$sent_at` and the like were not sent by the client and never appear in live rows; they are dropped after use. The exact list is fixed by row-by-row tests against a real export |
+| `identity_edges` | Derived from the imported rows by the live rule, carrying their `received_at`, so the first link per anonymous ID is the original first link |
+| Discards and quarantine | Same reasons as live (`$snapshot`, unusable IDs, size limits). Counted per reason in the import report, never silent |
+
+**How it runs** [Proposed]
+1. **Export** (operator's machine, CLI): PostHog's file download export of the `events` model, one run per window of at most 7 days, authenticated with a PostHog personal API key read from the environment and never written to disk, logs or reports. `--from-files` reads the same file format from disk (for example the output of a PostHog S3 batch export).
+2. **Normalize** (CLI): the same TypeScript normalization `hapsu-ingest` uses, producing validated rows, written as chunk objects under a private `import/` prefix of the instance's bucket.
+3. **Load** (`hapsu-jobs`, today's `hapsu-cleanup`; a Workflow with one step per day partition, in the PyIceberg container) **[Confirmed 2026-12-04: it runs in this component, not in a new one and not on the operator's machine]**: write Parquet with the tables' own field IDs and fast-append it to `events` and `identity_edges`. `hapsu-ingest` and Pipelines are not involved, so the write-key quota does not apply, no sink bytes are billed, and the R2 Admin token stays where it already is. Keeping the load next to the GDPR job means the lease between them is code in one component, not a contract between two. This is the method PoC 1 and PoC 3 used to load history into Pipelines-created tables (`poc/1/load.py`, 100M rows; `poc/3/harness/data.py`, 400 days of history on an instance that also took live traffic through Pipelines), which Basin SQL then queried, the TTL dropped and the GDPR job rewrote. What those runs did not cover is in the rehearsal below.
+4. **Verify** (`--verify`): per-day, per-event-name counts in PostHog against `COUNT(DISTINCT event_id)` in Hapsu, with the difference explained by the discard counts.
+
+**Safety rules** [Proposed]
+- **Closed partitions only**: a run imports days up to two days before today (UTC), the same line the TTL and GDPR jobs use; the newest two days wait for the next run.
+- **Repeatable**: each chunk (table, day, export window) has a deterministic ID recorded in the snapshot summary, and a re-run skips chunks already committed. Queries are safe even without that, through `event_id`.
+- **Never alongside a deletion batch**: the load step takes the GDPR lease. Imported rows fall under the same deletion predicate as live rows. Deleting a user from Hapsu does not delete them from PostHog, so a later import brings them back unless they are deleted there first; this is documented as the operator's responsibility, like stopping re-ingestion (Section 6.4).
+- **No dual sending during cutover**: two SDK instances in one app issue different `uuid`s for the same action, which cannot be collapsed. The documented sequence is: import history → release the app and servers with `host` pointing to Hapsu → repeat the import while old versions still send to PostHog → final import when that stops.
+
+**Cloudflare practice check (2026-12-04)**: the Basin Catalog docs describe a standard Iceberg REST catalog that several engines can read and write, and say nothing for or against a second writer next to a Pipelines sink, a way to set `__ingest_ts`, or a bulk-load path through Pipelines. There is no recommended practice to follow here; the evidence is PoC 1 and PoC 3.
+
+**Verification gate — import rehearsal (work plan X5)**: import the last 365 days of a real PostHog project into a temporary instance that is also receiving live traffic.
+
+| What is checked | Pass criterion |
+|---|---|
+| Completeness | Per-day, per-event-name counts match PostHog; every difference is a counted discard |
+| Identity | One `identify` edge per imported `$identify` row with a usable `$anon_distinct_id`; the first link per anonymous ID is the one PostHog received first |
+| Time and pruning | Among imported rows: 0 outside `received_at - 30 days <= occurred_at <= received_at + 5 minutes`, and 0 where `__ingest_ts <> received_at`; a query bounded by the standard pruning rule returns the same rows as one bounded only by the import window |
+| Jobs | TTL plan accepts the imported files (column statistics present); a GDPR deletion of one imported user leaves 0 rows; compaction leaves row counts unchanged |
+| Repeatability and coexistence | A second run adds 0 rows; live rows sent during the import are all present |
+
+*To verify first*: the columns PostHog's file download export actually carries (`timestamp`, and whether a server receive time is included). If there is no receive time, `received_at` is PostHog's `timestamp`, as the row rules already say.
+
+---
+
 ## 7. Alternatives Considered and Positioning
 
 | Alternative | Assessment & Rationale |
@@ -454,8 +521,9 @@ Detailed report: [day0-smoke-report.md](./day0-smoke-report.md) · Raw measureme
 5. **Pin Contract-Test SDK Versions**: Pin target versions for Segment (`@segment/analytics-react-native` 2.24.x, `segment-analytics-python`) and PostHog (`posthog-react-native` 4.x, **`posthog` Python 7.x V0 mode**), and confirm real-device/emulator RN recordings and per-status retry behavior.
 6. **OAuth MCP in v0**: Decide whether to include OAuth (required by web connectors) out of the box in v0 alongside Bearer auth (Claude Code/Cursor).
 7. **Pipelines GraphQL Drop Metrics**: Verify the GraphQL dataset name for Pipelines drop metrics using an `Analytics Read` token (fall back to Worker pre-validation quarantine counters if unavailable).
+8. **PostHog Import Rehearsal** (Section 6.9, work plan X5): import the last 365 days of a real PostHog project into a temporary instance and pass the five checks of Section 6.9. Not a condition for G2: the import changes no stream schema.
 
-*(Confirmed product & architectural decisions: name `Hapsu` + MIT license; open source for external self-hosters; **100% Cloudflare Lean Basin + weekly TTL/GDPR cleanup job (Workflows + Containers, CoW two-phase commit)**; **Remote MCP mandatory**; **2 v0 adapters: Segment + PostHog (shared across RN, web, and Python 7.x server SDKs)**; RN mobile, web (`posthog-js`, `analytics.js`), and Python backend server sources; canonical schemas `events` (30 columns + `__ingest_ts`, `day(__ingest_ts)` partitions) and `identity_edges` (9 columns); `at-least-once` duplicate model; 365-day default TTL (`events` + `identity_edges`) + `1d` snapshots + weekly GDPR batch deletion (~3-day physical deletion); multi-project for convenience only; historical backfill, latest-user-properties views, and group analytics out of v0 scope.)*
+*(Confirmed product & architectural decisions: name `Hapsu` + MIT license; open source for external self-hosters; **100% Cloudflare Lean Basin + weekly TTL/GDPR cleanup job (Workflows + Containers, CoW two-phase commit)**; **Remote MCP mandatory**; **2 v0 adapters: Segment + PostHog (shared across RN, web, and Python 7.x server SDKs)**; RN mobile, web (`posthog-js`, `analytics.js`), and Python backend server sources; canonical schemas `events` (30 columns + `__ingest_ts`, `day(__ingest_ts)` partitions) and `identity_edges` (9 columns); `at-least-once` duplicate model; 365-day default TTL (`events` + `identity_edges`) + `1d` snapshots + weekly GDPR batch deletion (~3-day physical deletion); multi-project for convenience only; **PostHog history import in v0 (events only, last 365 days by default; decided 2026-12-04)**; other historical backfills, latest-user-properties views, and group analytics out of v0 scope.)*
 
 ---
 
@@ -469,6 +537,8 @@ Detailed report: [day0-smoke-report.md](./day0-smoke-report.md) · Raw measureme
 - PostHog Capture & Batch API: https://posthog.com/docs/api/capture
 - PostHog React Native SDK: https://posthog.com/docs/libraries/react-native
 - PostHog Python SDK (`posthog-python`, MIT): https://github.com/PostHog/posthog-python
+- PostHog File Download Exports (source of `hapsu import posthog`): https://posthog.com/docs/data-pipelines/file-download-exports
+- PostHog S3 Batch Export, events model (file format read by `--from-files`): https://posthog.com/docs/data-pipelines/batch-exports/s3
 
 **Cloudflare Basin (formerly Pipelines / R2 Data Catalog / R2 SQL)**
 - Basin Pricing: https://developers.cloudflare.com/basin/platform/pricing/
