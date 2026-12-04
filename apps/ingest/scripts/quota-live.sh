@@ -3,13 +3,13 @@
 #
 #   bash apps/ingest/scripts/quota-live.sh            # from the repository root
 #
-# 1. `hapsu cf init --name hapsu-quota-<6 chars>` with a 100 MB daily / 1 GB hourly budget per key;
+# 1. `hapsu init --name hapsu-quota-<6 chars>` with a 100 MB daily / 1 GB hourly budget per key;
 # 2. a second write key added to the Worker's INGEST_WRITE_KEYS;
 # 3. `wrangler tail` captured while scripts/quota-check.ts measures latency, floods key 1
 #    past the budget, checks the refusal and that key 2 is unaffected;
 # 4. Durable Object request counts for the run from the GraphQL Analytics API (best effort;
 #    the tail's `quota_call` counts are exact for the quota's own calls);
-# 5. `hapsu cf teardown`, always (trap), then a listing that nothing named after the instance
+# 5. `hapsu teardown`, always (trap), then a listing that nothing named after the instance
 #    is left, Durable Object namespaces included.
 #
 # Cost: at most ~100 MB through the Pipelines sink (~$0.01), plus the usual init.
@@ -180,7 +180,7 @@ cleanup() {
   stop_tail
   if [ "$INSTANCE_CREATED" -eq 1 ] && [ -n "$NAME" ]; then
     echo "== teardown $NAME"
-    "${HAPSU[@]}" cf teardown --name "$NAME" --yes --json >"$WORK/teardown.json" 2>"$WORK/teardown.err" || true
+    "${HAPSU[@]}" teardown --name "$NAME" --yes --json >"$WORK/teardown.json" 2>"$WORK/teardown.err" || true
     node -e '
       const t = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
       console.log(JSON.stringify({ ok: t.ok, deleted: t.deleted, leftovers: t.leftovers, warnings: t.warnings }, null, 2));
@@ -194,7 +194,7 @@ cleanup() {
           console.log(`Durable Object namespaces named ${process.argv[1]}*: ${left.length}`);
         });
       ' "$NAME" || echo "namespace listing failed"
-    "${HAPSU[@]}" cf status --name "$NAME" --json 2>/dev/null |
+    "${HAPSU[@]}" status --name "$NAME" --json 2>/dev/null |
       node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s).resources.filter(x=>x.state!=="MISSING"&&x.state!=="-");console.log(`status: resources still present: ${JSON.stringify(r)}`)})' || true
   fi
   [ -n "$WORK" ] && rm -rf "$WORK"
@@ -215,10 +215,10 @@ trap 'on_signal TERM' TERM
 trap 'on_signal HUP' HUP
 
 NAME="hapsu-quota-$(node -e 'const a="abcdefghijklmnopqrstuvwxyz0123456789",c=require("crypto");let s="";for(let i=0;i<6;i++)s+=a[c.randomInt(a.length)];console.log(s)')"
-echo "== cf init $NAME (100 MB/day, 1 GB/hour per key)"
+echo "== init $NAME (100 MB/day, 1 GB/hour per key)"
 INSTANCE_CREATED=1
 run_fg "$WORK/init.json" "$WORK/init.err" \
-  "${HAPSU[@]}" cf init --name "$NAME" --single-token --teardown-on-failure --json --quota-daily 100MB --quota-hourly 1GB \
+  "${HAPSU[@]}" init --name "$NAME" --single-token --teardown-on-failure --json --quota-daily 100MB --quota-hourly 1GB \
   || { tail -30 "$WORK/init.err" 2>/dev/null || true; exit 1; }
 read_init() { node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(eval("j."+process.argv[2]))' "$WORK/init.json" "$1"; }
 NAME="$(read_init instance)"

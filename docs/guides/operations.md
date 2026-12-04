@@ -14,20 +14,20 @@ Apply these steps **in order** before pointing production mobile or web apps at 
 
 ### Step 1: Attach Custom Domains (strongly recommended)
 
-Attach Custom Domains to `<instance>-ingest` (e.g. `events.example.com`) and `<instance>-mcp` (e.g. `mcp.example.com`) directly with `hapsu cf init` (both during initial setup and on an existing instance):
+Attach Custom Domains to `<instance>-ingest` (e.g. `events.example.com`) and `<instance>-mcp` (e.g. `mcp.example.com`) directly with `hapsu init` (both during initial setup and on an existing instance):
 
 ```bash
 # Non-interactive (attaches both domains, verifies /healthz, and disables workers.dev)
-hapsu cf init --name <instance> \
+hapsu init --name <instance> \
   --ingest-domain events.example.com \
   --mcp-domain mcp.example.com \
   --yes
 
 # Or run interactively to pick hostnames from your active Cloudflare zones
-hapsu cf init --name <instance>
+hapsu init --name <instance>
 ```
 
-Pass `--keep-workers-dev` if you want to leave `workers.dev` enabled after attaching. (`hapsu cf status --name <instance>` shows attached Custom Domains and checks `/healthz` against them; `hapsu cf teardown --name <instance>` detaches them automatically, though Cloudflare does not automatically delete associated Advanced Certificates on your zone.)
+Pass `--keep-workers-dev` if you want to leave `workers.dev` enabled after attaching. (`hapsu status --name <instance>` shows attached Custom Domains and checks `/healthz` against them; `hapsu teardown --name <instance>` detaches them automatically, though Cloudflare does not automatically delete associated Advanced Certificates on your zone.)
 
 You can also attach them manually in **Cloudflare Dashboard > Workers & Pages > `<worker>` > Settings > Domains & Routes > Add > Custom Domain**.
 
@@ -41,24 +41,24 @@ Why this matters in production:
 
 ### Step 2: Protect `hapsu-mcp` with Cloudflare Access (recommended for teams)
 
-By default, `hapsu-mcp` authenticates callers with static Bearer tokens (`MCP_AUTH_TOKENS`). For shared team access or web connectors, put Cloudflare Access in front of `mcp.example.com` directly with `hapsu cf init` (requires Cloudflare Zero Trust enabled on your account and `Account > Access: Apps and Policies > Edit` on your deploy token):
+By default, `hapsu-mcp` authenticates callers with static Bearer tokens (`MCP_AUTH_TOKENS`). For shared team access or web connectors, put Cloudflare Access in front of `mcp.example.com` directly with `hapsu init` (requires Cloudflare Zero Trust enabled on your account and `Account > Access: Apps and Policies > Edit` on your deploy token):
 
 ```bash
 # Non-interactive (attaches domains, disables workers.dev, creates Access app + policies, sets ACCESS_AUD)
-hapsu cf init --name <instance> \
+hapsu init --name <instance> \
   --ingest-domain events.example.com \
   --mcp-domain mcp.example.com \
   --access-allow @example.com \
   --yes
 
 # Or add Access to an existing instance that already has an MCP Custom Domain
-hapsu cf init --name <instance> --access-allow @example.com --yes
+hapsu init --name <instance> --access-allow @example.com --yes
 
 # Or run interactively to configure Custom Domains and Access step by step
-hapsu cf init --name <instance>
+hapsu init --name <instance>
 ```
 
-Use `--access` without `--access-allow` to create a Service-Token-only policy (`non_identity`, `any_valid_service_token`). (`--access-allow` applies when creating the Access application; on subsequent runs against an existing app, pass `--access` to keep existing policies and manage policy edits in Zero Trust.) Note that `any_valid_service_token` accepts **any valid Service Token** in your Zero Trust account — if other internal apps share the same Zero Trust account and you want tighter scoping, narrow the policy to specific Service Tokens in **Zero Trust > Access > Applications**. (`hapsu cf status --name <instance>` shows the Access application and `ACCESS_AUD` match status; `hapsu cf upgrade` recognizes Access edge challenges on `/healthz`; `hapsu cf teardown --name <instance>` deletes the instance's Access application automatically when your token has `Access: Apps and Policies Edit`.)
+Use `--access` without `--access-allow` to create a Service-Token-only policy (`non_identity`, `any_valid_service_token`). (`--access-allow` applies when creating the Access application; on subsequent runs against an existing app, pass `--access` to keep existing policies and manage policy edits in Zero Trust.) Note that `any_valid_service_token` accepts **any valid Service Token** in your Zero Trust account — if other internal apps share the same Zero Trust account and you want tighter scoping, narrow the policy to specific Service Tokens in **Zero Trust > Access > Applications**. (`hapsu status --name <instance>` shows the Access application and `ACCESS_AUD` match status; `hapsu upgrade` recognizes Access edge challenges on `/healthz`; `hapsu teardown --name <instance>` deletes the instance's Access application automatically when your token has `Access: Apps and Policies Edit`.)
 
 You can also configure Access manually:
 
@@ -103,11 +103,11 @@ Because CLI and IDE MCP clients cannot complete an interactive browser login on 
 
 ### Step 3: Disable `workers.dev` after verifying your Custom Domains
 
-`hapsu cf init` disables `workers.dev` automatically on each Worker whose Custom Domain verifies `/healthz` (unless `--keep-workers-dev` is passed). If you attached Custom Domains manually in the dashboard, verify `https://events.example.com/healthz` and `https://mcp.example.com/mcp` work, then **disable the `workers.dev` route** on `<instance>-mcp` (and optionally `<instance>-ingest`) under **Workers & Pages > `<worker>` > Settings > Domains & Routes**.
+`hapsu init` disables `workers.dev` automatically on each Worker whose Custom Domain verifies `/healthz` (unless `--keep-workers-dev` is passed). If you attached Custom Domains manually in the dashboard, verify `https://events.example.com/healthz` and `https://mcp.example.com/mcp` work, then **disable the `workers.dev` route** on `<instance>-mcp` (and optionally `<instance>-ingest`) under **Workers & Pages > `<worker>` > Settings > Domains & Routes**.
 
 - **Why:** If Cloudflare Access protects `mcp.example.com` while `<instance>-mcp.<subdomain>.workers.dev` remains enabled, callers could still hit the `workers.dev` hostname directly.
 - **`hapsu-cleanup` is always private** (`workers_dev: false`, `preview_urls: false`) and never has a public URL.
-- **`cf upgrade` preserves your `workers.dev` setting:** Before deploying, `hapsu cf upgrade` queries each Worker's remote `workers.dev` state (failing closed if unreadable) so future upgrades never accidentally re-enable `workers.dev`.
+- **`hapsu upgrade` preserves your `workers.dev` setting:** Before deploying, `hapsu upgrade` queries each Worker's remote `workers.dev` state (failing closed if unreadable) so future upgrades never accidentally re-enable `workers.dev`.
 
 ### Step 4: Tune spend bounds, privacy variables, and project keys
 
@@ -132,22 +132,22 @@ Redeploy updated Worker code without touching R2 buckets, Basin Catalog, Pipelin
 export CLOUDFLARE_API_TOKEN="<deploy-token>"
 
 # Preview what will be redeployed (also validates remote stream schemas)
-hapsu cf upgrade --name <instance> --dry-run
+hapsu upgrade --name <instance> --dry-run
 
 # Upgrade all three Workers (ingest, mcp, cleanup)
-hapsu cf upgrade --name <instance>
+hapsu upgrade --name <instance>
 
 # Or upgrade a single Worker
-hapsu cf upgrade --name <instance> --only ingest
+hapsu upgrade --name <instance> --only ingest
 ```
 
-### What `cf upgrade` preserves and checks
+### What `hapsu upgrade` preserves and checks
 
 - **Secrets:** Preserves all existing Worker Secrets (`INGEST_WRITE_KEYS`, `MCP_AUTH_TOKENS`, `BASIN_SQL_TOKEN`, `HAPSU_CATALOG_TOKEN`, etc.).
 - **Plain variables:** Preserves all operator-configured plain variables (`QUOTA_*`, `PRIVACY_*`, `MAX_SCAN_BYTES`, `HAPSU_NAMESPACE`, `ACCESS_AUD`, `DEFAULT_PROJECT_ID`, etc.). If a new Hapsu release changes a default variable value, apply it explicitly in the Cloudflare Dashboard or via Wrangler if you want the new default.
-- **`workers.dev` setting:** Preserves each Worker's remote `workers.dev` enabled/disabled state (fails closed if Cloudflare's API cannot be read). When `workers.dev` is disabled, `cf upgrade` still verifies the active deployment and automatically skips the `workers.dev` `/healthz` probe. Pass `--skip-verify` only if `workers.dev` is still enabled behind Cloudflare Access or private ingress that blocks unauthenticated `/healthz`.
-- **Stream schema guard (no bypass):** Basin Pipelines stream schemas cannot be modified in place after creation. Before deploying any Worker, `cf upgrade` compares both remote stream schemas (`events`, `identity_edges`) against the selected checkout or npm package (column names, types, required flags). Any mismatch or unreadable schema stops the upgrade across `--dry-run`, `--only`, and `--skip-verify`.
-  - **Example:** Instances created with an older 27-column `events` schema cannot be upgraded in place to a 30-column release. Either keep deploying assets matching the existing schema, or provision a new instance with `cf init`, migrate SDK traffic, and retire the old instance with `cf teardown` once its data is no longer needed.
+- **`workers.dev` setting:** Preserves each Worker's remote `workers.dev` enabled/disabled state (fails closed if Cloudflare's API cannot be read). When `workers.dev` is disabled, `hapsu upgrade` still verifies the active deployment and automatically skips the `workers.dev` `/healthz` probe. Pass `--skip-verify` only if `workers.dev` is still enabled behind Cloudflare Access or private ingress that blocks unauthenticated `/healthz`.
+- **Stream schema guard (no bypass):** Basin Pipelines stream schemas cannot be modified in place after creation. Before deploying any Worker, `hapsu upgrade` compares both remote stream schemas (`events`, `identity_edges`) against the selected checkout or npm package (column names, types, required flags). Any mismatch or unreadable schema stops the upgrade across `--dry-run`, `--only`, and `--skip-verify`.
+  - **Example:** Instances created with an older 27-column `events` schema cannot be upgraded in place to a 30-column release. Either keep deploying assets matching the existing schema, or provision a new instance with `hapsu init`, migrate SDK traffic, and retire the old instance with `hapsu teardown` once its data is no longer needed.
 
 ### CI/CD automation example (GitHub Actions)
 
@@ -185,15 +185,15 @@ jobs:
 
       - name: Check instance status & Pipelines drops
         if: github.event_name == 'schedule' || inputs.action == 'status'
-        run: npx -y "hapsu@${{ inputs.hapsu_version || 'latest' }}" cf status --name "$HAPSU_INSTANCE" --hours 24
+        run: npx -y "hapsu@${{ inputs.hapsu_version || 'latest' }}" status --name "$HAPSU_INSTANCE" --hours 24
 
       - name: Upgrade dry-run
         if: inputs.action == 'upgrade-dry-run'
-        run: npx -y "hapsu@${{ inputs.hapsu_version }}" cf upgrade --name "$HAPSU_INSTANCE" --source package --dry-run
+        run: npx -y "hapsu@${{ inputs.hapsu_version }}" upgrade --name "$HAPSU_INSTANCE" --source package --dry-run
 
       - name: Upgrade Workers
         if: inputs.action == 'upgrade'
-        run: npx -y "hapsu@${{ inputs.hapsu_version }}" cf upgrade --name "$HAPSU_INSTANCE" --source package
+        run: npx -y "hapsu@${{ inputs.hapsu_version }}" upgrade --name "$HAPSU_INSTANCE" --source package
 ```
 
 <!-- TODO(M3): pin verified v0 release version in CI example once npm package and container image are published -->
@@ -222,9 +222,9 @@ Rotate credentials without downtime using the procedures below. Never commit tok
 
 ### 1b. Webhook source tokens & HMAC signing secrets (`INGEST_WEBHOOK_<SOURCE>`)
 
-Each webhook source has its own optional JSON-array secret on `<instance>-ingest` (for example `INGEST_WEBHOOK_REVENUECAT`, holding `[{"project":"...","token":"...","signing_secret":"..."}]`). `hapsu cf status` reports which sources have a secret configured (never values), and `hapsu cf upgrade` preserves them.
+Each webhook source has its own optional JSON-array secret on `<instance>-ingest` (for example `INGEST_WEBHOOK_REVENUECAT`, holding `[{"project":"...","token":"...","signing_secret":"..."}]`). `hapsu status` reports which sources have a secret configured (never values), and `hapsu upgrade` preserves them.
 
-- **Token rotation (zero downtime):** Worker secrets cannot be read back, so keep the token (and signing secret, if set) printed by `hapsu cf webhook add` in a secret manager. To rotate without downtime, write both the old and new `{project, token, signing_secret?}` entries with `wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest`, update the `Authorization` header in RevenueCat, then remove the old entry.
+- **Token rotation (zero downtime):** Worker secrets cannot be read back, so keep the token (and signing secret, if set) printed by `hapsu webhook add` in a secret manager. To rotate without downtime, write both the old and new `{project, token, signing_secret?}` entries with `wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest`, update the `Authorization` header in RevenueCat, then remove the old entry.
 - **HMAC signing secret rotation:** RevenueCat invalidates the previous signing secret immediately when rotated; deliveries return `401` until `INGEST_WEBHOOK_REVENUECAT` is updated and are recovered automatically by RevenueCat's retries (up to ~80 minutes).
 
 ### 2. MCP Bearer tokens (`MCP_AUTH_TOKENS`) — zero downtime
@@ -251,7 +251,7 @@ Each webhook source has its own optional JSON-array secret on `<instance>-ingest
 
 ### 4. R2 Data / Catalog token (`HAPSU_DATA_TOKEN`) — multi-location update
 
-`HAPSU_DATA_TOKEN` (R2 Admin Read & Write + Basin Catalog write) is stored in **three places** during `cf init`. When rotating it, create the new R2 API token first and update all three **before** revoking the old token:
+`HAPSU_DATA_TOKEN` (R2 Admin Read & Write + Basin Catalog write) is stored in **three places** during `hapsu init`. When rotating it, create the new R2 API token first and update all three **before** revoking the old token:
 
 1. **Cleanup Worker secret:**
    ```bash
@@ -263,31 +263,31 @@ Each webhook source has its own optional JSON-array secret on `<instance>-ingest
    wrangler basin catalog snapshot-expiration enable <instance> --older-than-days 1 --retain-last 5 --token "<new-data-token>"
    ```
 3. **Basin Pipelines sinks (`events` and `identity_edges`):**
-   Update the catalog token configured on both `<instance>_events_sink` and `<instance>_identity_edges_sink` in the Cloudflare Dashboard (*Pipelines > Sinks*) or via Wrangler. Verify with `hapsu cf status --name <instance>` that Pipelines drop metrics stay at `0` before revoking the old R2 token.
+   Update the catalog token configured on both `<instance>_events_sink` and `<instance>_identity_edges_sink` in the Cloudflare Dashboard (*Pipelines > Sinks*) or via Wrangler. Verify with `hapsu status --name <instance>` that Pipelines drop metrics stay at `0` before revoking the old R2 token.
 
-*(If you did not set a separate `HAPSU_SQL_TOKEN` during `cf init`, also update `BASIN_SQL_TOKEN` on `<instance>-mcp` as in step 3 above.)*
+*(If you did not set a separate `HAPSU_SQL_TOKEN` during `hapsu init`, also update `BASIN_SQL_TOKEN` on `<instance>-mcp` as in step 3 above.)*
 
 ### 5. Deploy & Analytics tokens (`CLOUDFLARE_API_TOKEN`, `HAPSU_ANALYTICS_TOKEN`)
 
-Neither token is stored inside any Worker. Create a replacement token with the same permissions in the Cloudflare Dashboard, update your local shell / CI secrets, verify with `hapsu cf status --name <instance>`, and revoke the old token.
+Neither token is stored inside any Worker. Create a replacement token with the same permissions in the Cloudflare Dashboard, update your local shell / CI secrets, verify with `hapsu status --name <instance>`, and revoke the old token.
 
 ---
 
 ## 4. Observability & Cleanup Monitoring
 
-### Instance health & Pipelines drop metrics (`hapsu cf status`)
+### Instance health & Pipelines drop metrics (`hapsu status`)
 
 ```bash
 export CLOUDFLARE_API_TOKEN="<deploy-token>"
 # Optional if deploy token lacks Account Analytics Read:
 export HAPSU_ANALYTICS_TOKEN="<analytics-read-token>"
 
-hapsu cf status --name <instance>                # last 24 hours (default)
-hapsu cf status --name <instance> --hours 168    # up to 720 hours (30 days)
-hapsu cf status --name <instance> --json
+hapsu status --name <instance>                # last 24 hours (default)
+hapsu status --name <instance> --hours 168    # up to 720 hours (30 days)
+hapsu status --name <instance> --json
 ```
 
-`cf status` checks:
+`hapsu status` checks:
 - R2 bucket, Basin Catalog, compaction & snapshot expiration (`1d`) settings.
 - Both streams, sinks, and pipelines (`events`, `identity_edges`).
 - All three Workers and both cleanup Workflows.
@@ -300,7 +300,7 @@ hapsu cf status --name <instance> --json
 | `GET /healthz` | `<instance>-ingest`, `<instance>-mcp` | Unauthenticated liveness probe (`{"ok":true,"service":"..."}`). `<instance>-cleanup` has no public URL. |
 | `ingest.quarantine_sample` | `<instance>-ingest` Workers Logs (`wrangler tail <instance>-ingest`) | Primary indicator for rejected/invalid events. Emitted on the first occurrence of every `(stage, stream, reason)` per isolate and at `QUARANTINE_SAMPLE_RATE` (default `0.1`, `0` disables, `1` logs every request) thereafter. Logs only stage, stream, reason, schema column/issue codes, counts, `project_id`, and non-secret `key_id` — **never** payload values, event names, user IDs, write keys, or IPs. |
 | `get_status` tool | `hapsu-mcp` / `hapsu tool call` | Data freshness (latest `__ingest_ts` / `received_at`), lag in seconds, 365-day TTL retention window, and approximate row counts. |
-| Pipelines drop metrics | `hapsu cf status` | Should stay `0` because `hapsu-ingest` pre-validates every record before `send()`. Non-zero drops indicate schema drift or sink credential issues. |
+| Pipelines drop metrics | `hapsu status` | Should stay `0` because `hapsu-ingest` pre-validates every record before `send()`. Non-zero drops indicate schema drift or sink credential issues. |
 
 ### Monitoring weekly TTL & GDPR jobs (`hapsu-cleanup`)
 
@@ -315,31 +315,31 @@ hapsu cf status --name <instance> --json
 
 | Symptom | Likely cause | How to diagnose & fix |
 |---|---|---|
-| **Events returned `200`, but do not appear in MCP / SQL** | 1. Ingestion lag (~2 min).<br>2. Query `__ingest_ts` window missed the write time.<br>3. Wrong `project_id` filter.<br>4. Event was **quarantined** (batch still returns `200`). | 1. Wait ~2 minutes and call `get_status` to check `latest_ingest_ts`.<br>2. Stream live logs with `wrangler tail <instance>-ingest` and look for `ingest.quarantine_sample` (shows exact schema column/reason).<br>3. Run `hapsu cf status --name <instance>` to verify `dropped = 0`. |
+| **Events returned `200`, but do not appear in MCP / SQL** | 1. Ingestion lag (~2 min).<br>2. Query `__ingest_ts` window missed the write time.<br>3. Wrong `project_id` filter.<br>4. Event was **quarantined** (batch still returns `200`). | 1. Wait ~2 minutes and call `get_status` to check `latest_ingest_ts`.<br>2. Stream live logs with `wrangler tail <instance>-ingest` and look for `ingest.quarantine_sample` (shows exact schema column/reason).<br>3. Run `hapsu status --name <instance>` to verify `dropped = 0`. |
 | **`401 unknown_write_key` or `missing_write_key`** | Key typo, revoked key, or Segment Web SDK missing `apiKey` inside `integrations["Segment.io"]`. | Confirm the key exists in `INGEST_WRITE_KEYS`. For `@segment/analytics-next`, ensure `integrations["Segment.io"].apiKey` is set (see [Connecting SDKs](./sdks.md#segment--web-segmentanalytics-next)). |
-| **`429 quota_exceeded` or leaked write key** | Key hit its UTC hourly (`QUOTA_HOURLY_BYTES`) or daily (`QUOTA_DAILY_BYTES`) output byte budget, or a key is under abuse. | Find the key's `key_id` (printed by `cf init`, logged in `ingest.request`, or first 32 hex chars of `SHA-256(write_key)`). Open **Dashboard > Durable Objects > `<instance>-ingest_WriteKeyQuota` > Data Studio** for that `key_id` to inspect `usage`, raise/reset the budget, or set `budget` to `0` to immediately block the key while rotating `INGEST_WRITE_KEYS`. Exact SQL in [Costs & spend bounds](./costs-and-quotas.md#how-to-tune-write-key-budgets). |
+| **`429 quota_exceeded` or leaked write key** | Key hit its UTC hourly (`QUOTA_HOURLY_BYTES`) or daily (`QUOTA_DAILY_BYTES`) output byte budget, or a key is under abuse. | Find the key's `key_id` (printed by `hapsu init`, logged in `ingest.request`, or first 32 hex chars of `SHA-256(write_key)`). Open **Dashboard > Durable Objects > `<instance>-ingest_WriteKeyQuota` > Data Studio** for that `key_id` to inspect `usage`, raise/reset the budget, or set `budget` to `0` to immediately block the key while rotating `INGEST_WRITE_KEYS`. Exact SQL in [Costs & spend bounds](./costs-and-quotas.md#how-to-tune-write-key-budgets). |
 | **`503 config_error` on ingest** | Missing `INGEST_WRITE_KEYS`, missing `WRITE_KEY_QUOTA` binding, or invalid value on `PRIVACY_COLLECT_IP` / `PRIVACY_COLLECT_USER_AGENT` / `PRIVACY_STRIP_URL_QUERY` (empty string or typo). | Check `<instance>-ingest` secrets and variables in Cloudflare Dashboard. Every `PRIVACY_*` variable must be strictly `"true"` or `"false"` (or unset). |
 | **MCP query rejected by `EXPLAIN` ceiling or `HTTP 422 (40015)`** | Query scans too many days, references a CTE over `events` multiple times, or runs `COUNT(DISTINCT ...)` over an identity-merge join. | Narrow `__ingest_ts`, avoid referencing an `events` CTE more than once (Basin SQL inlines CTEs), and replace heavy `COUNT(DISTINCT ...)` with `approx_distinct(...)`. See [Basin SQL cost optimization](./sql-guide.md#6-basin-sql-cost-optimization-poc-1). |
-| **`cf init` preflight fails** | Missing API token permission, `workers.dev` subdomain never registered, or Docker not running (repo checkout). | Fix every `FAIL` line printed by preflight (each prints the exact permission or dashboard step) and re-run `hapsu cf init --name <instance>`. |
-| **`cf upgrade` refuses with stream schema mismatch** | Remote stream columns differ from the selected checkout/package schema. | Basin Pipelines streams are immutable. Deploy matching assets, or stand up a new instance with `cf init` and migrate traffic. |
+| **`hapsu init` preflight fails** | Missing API token permission, `workers.dev` subdomain never registered, or Docker not running (repo checkout). | Fix every `FAIL` line printed by preflight (each prints the exact permission or dashboard step) and re-run `hapsu init --name <instance>`. |
+| **`hapsu upgrade` refuses with stream schema mismatch** | Remote stream columns differ from the selected checkout/package schema. | Basin Pipelines streams are immutable. Deploy matching assets, or stand up a new instance with `hapsu init` and migrate traffic. |
 
 ---
 
 ## 6. Tearing Down an Instance
 
-`hapsu cf teardown` permanently deletes every resource belonging to an instance: container applications, Workers (including their Durable Object namespaces), Workflows, registry images, pipelines, sinks, streams, Iceberg tables, **every object in the R2 bucket**, and the R2 bucket itself, then re-lists the account to confirm nothing remains.
+`hapsu teardown` permanently deletes every resource belonging to an instance: container applications, Workers (including their Durable Object namespaces), Workflows, registry images, pipelines, sinks, streams, Iceberg tables, **every object in the R2 bucket**, and the R2 bucket itself, then re-lists the account to confirm nothing remains.
 
 > **Warning:** Teardown deletes all collected event data and cannot be undone.
 
 ```bash
 # Preview everything that would be deleted
-hapsu cf teardown --name <instance> --dry-run
+hapsu teardown --name <instance> --dry-run
 
 # Interactive teardown (prompts you to type the instance name)
-hapsu cf teardown --name <instance>
+hapsu teardown --name <instance>
 
 # Non-interactive teardown (for CI / scripts)
-hapsu cf teardown --name <instance> --yes
+hapsu teardown --name <instance> --yes
 ```
 
 ---

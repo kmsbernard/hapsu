@@ -30,9 +30,9 @@ pnpm --filter @hapsu/ingest contract   # Live Python SDK contract tests (when ch
 
 # Deployment: create and tear down an entire instance at once. Do not wrangler deploy individual Workers.
 pnpm --filter hapsu build
-node packages/cli/dist/hapsu.js cf init --label <label> --single-token   # creates hapsu-<label>-<6chars>
-node packages/cli/dist/hapsu.js cf status --name <instance>
-node packages/cli/dist/hapsu.js cf teardown --name <instance>
+node packages/cli/dist/hapsu.js init --label <label> --single-token   # creates hapsu-<label>-<6chars>
+node packages/cli/dist/hapsu.js status --name <instance>
+node packages/cli/dist/hapsu.js teardown --name <instance>
 ```
 
 ## Directories and Ownership
@@ -58,7 +58,7 @@ Paths outside your track are read-only. If you need changes in another track's c
 
 ## Cloudflare Account Safety Rules
 
-- Create full instances (including Workers) with `hapsu cf init`, and temporary stacks that only need a bucket and Pipelines (without Workers) with `poc/lib/provision/provision.py`. Both tools only create and delete names matching `hapsu-<label>-<6-random-chars>`.
+- Create full instances (including Workers) with `hapsu init`, and temporary stacks that only need a bucket and Pipelines (without Workers) with `poc/lib/provision/provision.py`. Both tools only create and delete names matching `hapsu-<label>-<6-random-chars>`.
 - Store names and credentials of persistent staging instances in `poc/.state/` (gitignored). Never write them into the repo.
 - Create temporary resources exclusively through `poc/lib/provision/provision.py`. This script creates all names under a `hapsu-<taskID>-<6-random-chars>` prefix and only deletes prefixes matching that format.
 

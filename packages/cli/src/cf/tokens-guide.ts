@@ -1,7 +1,7 @@
 /**
- * Browser-guided Cloudflare API token creation for `hapsu cf init` (work plan D8).
+ * Browser-guided Cloudflare API token creation for `hapsu init` (work plan D8).
  *
- * When a required token is not set in the environment and `cf init` runs in a guided
+ * When a required token is not set in the environment and `hapsu init` runs in a guided
  * interactive terminal, this module prints an unwrapped Cloudflare dashboard URL with the
  * required permissions pre-selected (and optionally opens it in the browser), reads the pasted
  * token without echo (`ui.password`), registers every attempt in the shared value-keyed
@@ -51,7 +51,7 @@ export interface TemplatePermission {
 
 export interface DeployTokenTemplateOptions {
   readonly name?: string;
-  /** Include Zone: Read so guided `cf init` can list active zones for Custom Domains (default true). */
+  /** Include Zone: Read so guided `hapsu init` can list active zones for Custom Domains (default true). */
   readonly customDomains?: boolean;
   /** Include `Access: Apps and Policies` Edit (`access`) for Cloudflare Access setup (default false). */
   readonly access?: boolean;
@@ -150,7 +150,7 @@ function formatFailedChecks(io: Io, checks: readonly Check[]): string {
 }
 
 const SAVE_TOKEN_REMINDER =
-  "Cloudflare shows the token value once — save it in your password manager (you will need it as an environment variable for cf status, cf upgrade, and cf teardown).";
+  "Cloudflare shows the token value once — save it in your password manager (you will need it as an environment variable for hapsu status, hapsu upgrade, and hapsu teardown).";
 
 async function offerBrowserOpen(
   ui: WizardUi,
@@ -250,7 +250,7 @@ export interface GuidedTokensResult {
 
 /**
  * Ensures deploy, data, and (optionally) SQL tokens plus the Cloudflare account ID are ready
- * for guided `cf init`. Tokens present in the environment are used without prompting; missing
+ * for guided `hapsu init`. Tokens present in the environment are used without prompting; missing
  * tokens guide the operator through Cloudflare's dashboard and verify immediately on paste.
  */
 export async function resolveGuidedTokens(opts: GuidedTokensOptions): Promise<GuidedTokensResult> {

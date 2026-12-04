@@ -294,7 +294,7 @@ export async function fetchPipelineDrops(options: {
   };
 }
 
-/** One-line summary for `hapsu cf status`. */
+/** One-line summary for `hapsu status`. */
 export function formatPipelineDrops(metrics: InstanceDropMetrics): string {
   const prefix = `Pipeline drops (${metrics.windowHours}h):`;
   const parts: string[] = [];
@@ -327,7 +327,7 @@ export function formatPipelineDrops(metrics: InstanceDropMetrics): string {
   return `${prefix} ${parts.join("; ")}`;
 }
 
-/** JSON shape for `hapsu cf status --json` (snake_case, matching status.ts). */
+/** JSON shape for `hapsu status --json` (snake_case, matching status.ts). */
 export function pipelineDropsJson(
   metrics: InstanceDropMetrics | null,
 ): Record<string, unknown> | null {

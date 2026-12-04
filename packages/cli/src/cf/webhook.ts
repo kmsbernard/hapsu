@@ -1,5 +1,5 @@
 /**
- * `hapsu cf webhook add <source>`: connect a third-party webhook source to an instance's
+ * `hapsu webhook add <source>`: connect a third-party webhook source to an instance's
  * ingest Worker (brief 6.2, 6.6; work plan D11).
  *
  * Generates a fresh webhook token, prints the endpoint URL and Authorization header to paste
@@ -23,7 +23,7 @@ export const WEBHOOK_SOURCE_META = {
 
 export type WebhookSource = keyof typeof WEBHOOK_SOURCE_META;
 
-/** Webhook sources supported by `hapsu cf webhook add`. */
+/** Webhook sources supported by `hapsu webhook add`. */
 export const WEBHOOK_SOURCES = Object.keys(WEBHOOK_SOURCE_META) as readonly WebhookSource[];
 
 /** Prefix for per-source ingest Worker webhook secrets (`INGEST_WEBHOOK_<SOURCE>`). */
@@ -96,7 +96,7 @@ export async function runWebhookAdd(o: WebhookAddOptions, rawIo: Io): Promise<nu
     const [workers, subdomain] = await Promise.all([api.listWorkers(), api.workersSubdomain()]);
     if (!workers.includes(ingestWorker)) {
       throw new Error(
-        `Worker ${ingestWorker} does not exist. Check the account and instance name with hapsu cf status --name ${o.names.instance}.`,
+        `Worker ${ingestWorker} does not exist. Check the account and instance name with hapsu status --name ${o.names.instance}.`,
       );
     }
     const [existingSecrets, workersDev] = await Promise.all([
@@ -162,7 +162,7 @@ export async function runWebhookAdd(o: WebhookAddOptions, rawIo: Io): Promise<nu
 
     if (replacedExisting) {
       if (ui) {
-        ui.intro(`hapsu cf webhook add ${o.source}`);
+        ui.intro(`hapsu webhook add ${o.source}`);
         ui.warn(
           [
             `${secretName} is already set on ${ingestWorker}. Worker secrets cannot be read back, so writing replaces the entire secret:`,
@@ -192,7 +192,7 @@ export async function runWebhookAdd(o: WebhookAddOptions, rawIo: Io): Promise<nu
     const authorizationHeader = `Bearer ${token}`;
 
     if (ui) {
-      if (!replacedExisting) ui.intro(`hapsu cf webhook add ${o.source}`);
+      if (!replacedExisting) ui.intro(`hapsu webhook add ${o.source}`);
       ui.note(
         [
           `URL:           ${displayUrl}`,

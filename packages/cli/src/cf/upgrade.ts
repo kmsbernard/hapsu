@@ -40,7 +40,7 @@ function requireExisting(snapshot: Snapshot, names: InstanceNames, apps: readonl
   }
   if (missing.length)
     throw new Error(
-      `Missing ${missing.join(", ")}. Check the account and instance name, then inspect the instance with hapsu cf status --name ${names.instance}.`,
+      `Missing ${missing.join(", ")}. Check the account and instance name, then inspect the instance with hapsu status --name ${names.instance}.`,
     );
 }
 
@@ -161,7 +161,7 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
   } catch (err) {
     const cause = err instanceof Error ? err.message : String(err);
     const error = current
-      ? `${current}: ${cause}. Inspect with cf status and retry hapsu cf upgrade --name ${o.names.instance}${o.only ? ` --only ${o.only}` : ""}.`
+      ? `${current}: ${cause}. Inspect with hapsu status and retry hapsu upgrade --name ${o.names.instance}${o.only ? ` --only ${o.only}` : ""}.`
       : cause;
     if (o.json) io.stdout(`${JSON.stringify({ ...report, ok: false, error })}\n`);
     io.stderr(`Upgrade failed: ${error}\n`);

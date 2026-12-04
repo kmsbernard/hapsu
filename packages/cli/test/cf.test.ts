@@ -60,7 +60,7 @@ function cf(
   argv: string[],
   options: FakeIoOptions & { deps?: Partial<CfDeps> } = {},
 ) {
-  return run(["cf", ...argv], {
+  return run(argv, {
     env: env(),
     fetch: fake.fetch,
     ...options,
@@ -275,7 +275,7 @@ describe("deploy-time Wrangler config", () => {
 
 describe("cf init", () => {
   it("--help documents the naming rule and token separation", async () => {
-    const res = await run(["cf", "--help"]);
+    const res = await run(["init", "--help"]);
     expect(res.code).toBe(0);
     expect(res.stdout).toContain("hapsu-<label>-<6 chars>");
     expect(res.stdout).toContain("The ingest Worker never receives a token");
@@ -568,7 +568,7 @@ describe("cf init", () => {
     expect(dry.stdout).toContain("Byte quota (WriteKeyQuota Durable Object");
     expect(dry.stdout).toContain("100 GB/day and 50 MB/hour per write key");
     expect((await cf(fake, ["status", "--name", NAME, "--quota-daily", "1GB"])).stderr).toContain(
-      "--quota-daily does not apply to cf status",
+      "--quota-daily does not apply to hapsu status",
     );
   });
 
@@ -589,7 +589,7 @@ describe("cf init", () => {
     const fake = new FakeCloudflare();
     const res = await cf(fake, ["init", "--label", "ci", "--dry-run"]);
     expect(res.code).toBe(0);
-    expect(res.stderr).toMatch(/hapsu cf init hapsu-ci-[a-z0-9]{6} \(dry run\)/);
+    expect(res.stderr).toMatch(/hapsu init hapsu-ci-[a-z0-9]{6} \(dry run\)/);
   });
 });
 
@@ -678,7 +678,7 @@ describe("cf init preflight", () => {
   });
 
   it("missing deploy token is a usage error", async () => {
-    const res = await run(["cf", "status", "--name", NAME], { env: {} });
+    const res = await run(["status", "--name", NAME], { env: {} });
     expect(res.code).toBe(2);
     expect(res.stderr).toContain("missing deploy token");
   });
@@ -695,8 +695,8 @@ describe("cf init resume", () => {
       const first = await cf(fake, ["init", "--name", NAME]);
       expect(first.code).toBe(1);
       expect(first.stderr).toContain("failed:");
-      expect(first.stderr).toContain(`hapsu cf init --name ${NAME}`);
-      expect(first.stderr).toContain(`hapsu cf teardown --name ${NAME}`);
+      expect(first.stderr).toContain(`hapsu init --name ${NAME}`);
+      expect(first.stderr).toContain(`hapsu teardown --name ${NAME}`);
       // Wrangler's output is redacted, and no credential is shown for an unfinished instance.
       expect(first.stderr).not.toContain(DATA_TOKEN);
       expect(first.stderr).toContain("<data>");
@@ -1244,7 +1244,7 @@ describe("cf upgrade", () => {
       });
       for (const field of ["page_host", "page_path", "referrer_host"])
         expect(result.stderr).toContain(`missing field ${field}`);
-      expect(result.stderr).toContain("hapsu cf init");
+      expect(result.stderr).toContain("hapsu init");
       expect(fake.calls).toEqual([]);
     },
   );
@@ -1412,7 +1412,7 @@ describe("cf upgrade", () => {
       expect(JSON.parse(result.stdout)).toMatchObject({
         ok: false,
         deployed: [],
-        error: expect.stringContaining("cf status"),
+        error: expect.stringContaining("hapsu status"),
       });
       expect(fake.calls).toEqual([]);
     },

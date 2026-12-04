@@ -30,7 +30,7 @@ export interface Io {
   readonly fetch: typeof fetch;
   /** Builds the query engine for `tool call`. Default: BasinSqlClient. */
   readonly createEngine?: (config: EngineConfig) => QueryEngine;
-  /** Process, filesystem and Wrangler access for `hapsu cf`. Default: the real ones. */
+  /** Process, filesystem and Wrangler access for Cloudflare deployment commands. Default: the real ones. */
   readonly cf?: CfDeps;
 }
 
@@ -44,7 +44,7 @@ export interface CfDeps {
   readonly cwd?: string;
   /** R2 S3 endpoint override (tests). */
   readonly s3Endpoint?: string;
-  /** Interactive terminal UI factory for guided `cf` commands. */
+  /** Interactive terminal UI factory for guided commands. */
   readonly ui?: (io: Io, options?: UiOptions) => WizardUi;
   /** Opens a URL in the user's browser; returns true if launched (tests inject a stub). */
   readonly openBrowser?: (url: string) => Promise<boolean>;

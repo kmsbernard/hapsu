@@ -9,7 +9,6 @@ export async function stageTeardown(ctx: E2eContext): Promise<void> {
     const targetInstance = ctx.instanceName;
     await runStage("cf_teardown", "Tear down disposable instance", async (checks) => {
       const teardownArgs = [
-        "cf",
         "teardown",
         "--name",
         targetInstance,

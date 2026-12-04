@@ -1,5 +1,5 @@
 /**
- * Guided interactive setup for `hapsu cf init` (work plan D7/D8/D9).
+ * Guided interactive setup for `hapsu init` (work plan D7/D8/D9).
  *
  * When run in an interactive terminal (both stdin and stderr TTY) without `--json`, `--yes`,
  * or `CI` / `HAPSU_NON_INTERACTIVE`:
@@ -208,7 +208,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
   };
 
   try {
-    ui.intro("hapsu cf init");
+    ui.intro("hapsu init");
     ui.info(`Deployment source: ${input.source.description}`);
 
     // 1. Tokens (from env or browser-guided paste) & Cloudflare account resolution
@@ -258,7 +258,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
       );
     }
     if (!pre.ok) {
-      ui.error("Nothing was created. Fix the items marked ✗ and re-run `hapsu cf init`.");
+      ui.error("Nothing was created. Fix the items marked ✗ and re-run `hapsu init`.");
       ui.cancel("Setup stopped.");
       return EXIT_FAILED;
     }

@@ -62,7 +62,7 @@ function cf(
   argv: string[],
   options: FakeIoOptions & { deps?: Partial<CfDeps> } = {},
 ) {
-  return run(["cf", ...argv], {
+  return run(argv, {
     env: env(),
     fetch: fake.fetch,
     ...options,
@@ -147,7 +147,7 @@ describe("guided cf init helpers", () => {
       yes: true,
     });
     expect(cmd).toBe(
-      "hapsu cf init --label prod --project my-app --quota-daily 10GB --quota-hourly 2GB --single-token --yes",
+      "hapsu init --label prod --project my-app --quota-daily 10GB --quota-hourly 2GB --single-token --yes",
     );
     expect(cmd).not.toContain(DEPLOY_TOKEN);
     expect(cmd).not.toContain(CF_ACCOUNT);
@@ -168,7 +168,7 @@ describe("guided cf init helpers", () => {
 
     // Put the secret right across the 80-column wrap boundary inside a Clack note() box!
     const longLine = `${"a".repeat(60)}/accounts/${lateSecret}/workers`;
-    ui.intro("hapsu cf init");
+    ui.intro("hapsu init");
     ui.info(`deploy=${DEPLOY_TOKEN}`);
     ui.note(longLine, "Long line wrap test");
     ui.outro("Done");
@@ -278,7 +278,7 @@ describe("guided cf init helpers", () => {
       expect(exitSpy).toHaveBeenCalledWith(130);
       expect(res.stderr).toContain("Interrupted");
       expect(res.stderr).toContain(
-        `hapsu cf init --name ${NAME} --project billing --quota-daily 10GB --quota-hourly 2GB`,
+        `hapsu init --name ${NAME} --project billing --quota-daily 10GB --quota-hourly 2GB`,
       );
       expect(releaseStep).toBeDefined();
     } finally {
@@ -377,7 +377,7 @@ describe("guided cf init (interactive terminal)", () => {
       }
       return fake.fetch(input, init);
     };
-    const res = await run(["cf", "init"], {
+    const res = await run(["init"], {
       env: env(),
       fetch: failingFetch,
       interactive: true,
@@ -449,7 +449,7 @@ describe("guided cf init (interactive terminal)", () => {
     expect(res.stdout).toContain("Project     default");
     expect(res.stdout).toContain("Write key   hk_");
     expect(res.stdout).toContain("Create another instance non-interactively");
-    expect(res.stdout).toContain("hapsu cf init --yes");
+    expect(res.stdout).toContain("hapsu init --yes");
     for (const secret of [DEPLOY_TOKEN, DATA_TOKEN, SQL_TOKEN, CF_ACCOUNT]) {
       expect(res.stdout).not.toContain(secret);
       expect(res.stderr).not.toContain(secret);
@@ -492,7 +492,7 @@ describe("guided cf init (interactive terminal)", () => {
     >;
     expect(Object.values(keys)).toEqual(["analytics-v1"]);
     expect(res.stdout).toContain(
-      "hapsu cf init --label prod --project analytics-v1 --quota-daily 50GB --quota-hourly 6GB --yes",
+      "hapsu init --label prod --project analytics-v1 --quota-daily 50GB --quota-hourly 6GB --yes",
     );
   });
 
@@ -643,7 +643,7 @@ describe("guided cf init (interactive terminal)", () => {
     expect(res.prompts.some((p) => p.includes("Proceed"))).toBe(false);
     expect(res.stdout).toContain("Plan for hapsu-preview-");
     expect(res.stdout).toContain(
-      "hapsu cf init --label preview --project demo --quota-daily 10GB --quota-hourly 2GB --dry-run --yes",
+      "hapsu init --label preview --project demo --quota-daily 10GB --quota-hourly 2GB --dry-run --yes",
     );
     expect(fake.inventory()).toEqual([]);
   });
@@ -686,7 +686,7 @@ describe("guided cf init (interactive terminal)", () => {
     });
     expect(res.code).toBe(1);
     expect(res.stderr).toContain(
-      `hapsu cf init --name ${NAME} --project billing --quota-daily 10GB --quota-hourly 2GB`,
+      `hapsu init --name ${NAME} --project billing --quota-daily 10GB --quota-hourly 2GB`,
     );
     // Ctrl+C at failure teardown prompt keeps partial resources safely.
     expect(fake.buckets.has(NAME)).toBe(true);
@@ -764,9 +764,9 @@ describe("non-interactive & agent parity for cf init", () => {
       answers: ["repro", "billing", "light", "y"],
     });
     expect(guided.code).toBe(0);
-    const match = /^\s+(hapsu cf init [^\n]+)$/m.exec(guided.stdout);
+    const match = /^\s+(hapsu init [^\n]+)$/m.exec(guided.stdout);
     expect(match?.[1]).toBe(
-      "hapsu cf init --label repro --project billing --quota-daily 10GB --quota-hourly 2GB --yes",
+      "hapsu init --label repro --project billing --quota-daily 10GB --quota-hourly 2GB --yes",
     );
 
     const cmdLine = match?.[1] ?? "";

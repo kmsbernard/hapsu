@@ -1,5 +1,5 @@
 /**
- * `hapsu cf init`: stand up one complete instance.
+ * `hapsu init`: stand up one complete instance.
  *
  * Structured in three composable phases so guided setup (D7) and post-deploy extensions
  * (D9 custom domains, D10 Cloudflare Access) plug in without duplicating flow or mixing
@@ -486,11 +486,11 @@ async function verify(ctx: Ctx): Promise<string> {
         },
         body: JSON.stringify({
           type: "track",
-          event: "hapsu_cf_init_check",
-          anonymousId: "hapsu-cf-init",
+          event: "hapsu_init_check",
+          anonymousId: "hapsu-init",
           messageId: crypto.randomUUID(),
           timestamp: io.now().toISOString(),
-          properties: { source: "hapsu cf init" },
+          properties: { source: "hapsu init" },
         }),
       });
       const body = (await res.json().catch(() => null)) as { success?: boolean } | null;
@@ -500,7 +500,7 @@ async function verify(ctx: Ctx): Promise<string> {
     });
     // 200 means the key was accepted and the batch processed; a quarantined event also gets 200
     // (the ingest Worker's contract), so this proves the key and the route, not the row.
-    results.push("ingest answered 200 to one event (hapsu_cf_init_check) with the new write key");
+    results.push("ingest answered 200 to one event (hapsu_init_check) with the new write key");
 
     if (mcpAccessProtected) {
       results.push(
@@ -650,7 +650,7 @@ function createPlainReporter(io: Io, elapsed: () => number): InitReporter {
   const say = (line: string) => io.stderr(`[${seconds(elapsed()).padStart(7)}] ${line}\n`);
   return {
     banner(instance, dryRun, sourceDescription) {
-      say(`hapsu cf init ${instance}${dryRun ? " (dry run)" : ""} from ${sourceDescription}`);
+      say(`hapsu init ${instance}${dryRun ? " (dry run)" : ""} from ${sourceDescription}`);
     },
     preflight(pre, singleToken, elapsedMs) {
       io.stderr(`${formatChecks(pre.checks)}\n`);
@@ -697,9 +697,7 @@ function createPlainReporter(io: Io, elapsed: () => number): InitReporter {
       io.stderr(`Tearing down ${instance} ...\n`);
     },
     alreadyComplete(instance) {
-      say(
-        `${instance} is already complete; nothing to do. See: hapsu cf status --name ${instance}`,
-      );
+      say(`${instance} is already complete; nothing to do. See: hapsu status --name ${instance}`);
     },
     finished() {},
     dryRunFinished() {},
@@ -761,7 +759,7 @@ function createUiReporter(ui: WizardUi): InitReporter {
     },
     alreadyComplete(instance) {
       ui.success(`${instance} is already complete — nothing to do.`);
-      ui.info(`Inspect status: hapsu cf status --name ${instance}`);
+      ui.info(`Inspect status: hapsu status --name ${instance}`);
       ui.outro("Already up to date.");
     },
     finished(instance, totalMs) {
@@ -1054,7 +1052,7 @@ async function applyInit(
   }
 
   const resumeCmd = resumeCommandFor(o);
-  const teardownCmd = `hapsu cf teardown --name ${o.names.instance}`;
+  const teardownCmd = `hapsu teardown --name ${o.names.instance}`;
 
   for (const step of plan.steps) {
     const start = elapsed();
@@ -1590,7 +1588,7 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
   const setResumeCmd = (next: string) => {
     resumeCmd = next;
   };
-  const teardownCmd = `hapsu cf teardown --name ${o.names.instance}`;
+  const teardownCmd = `hapsu teardown --name ${o.names.instance}`;
   let activeSpin: SpinnerHandle | undefined;
   let credentialsEmitted = false;
   const setActiveSpin = (spin: SpinnerHandle | undefined) => {

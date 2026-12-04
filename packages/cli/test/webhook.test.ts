@@ -39,7 +39,7 @@ function cfDeps(fake: FakeCloudflare): CfDeps {
 }
 
 function runCf(fake: FakeCloudflare, argv: string[], options: FakeIoOptions = {}) {
-  return run(["cf", ...argv], {
+  return run(argv, {
     env: cfEnv(),
     fetch: fake.fetch,
     ...options,
@@ -52,7 +52,7 @@ async function initInstance(fake: FakeCloudflare) {
   expect(res.code, res.stderr).toBe(0);
 }
 
-describe("hapsu cf webhook add revenuecat (D11)", () => {
+describe("hapsu webhook add revenuecat (D11)", () => {
   it("keeps REQUIRED_SECRETS unchanged so webhook secrets remain optional", () => {
     expect(REQUIRED_SECRETS.ingest).toEqual(["INGEST_WRITE_KEYS"]);
   });
@@ -355,6 +355,25 @@ describe("hapsu cf webhook add revenuecat (D11)", () => {
     );
     expect(upgradeDeploys.at(-1)?.secrets).toBeUndefined();
     expect(upgradeDeploys.at(-1)?.args).toContain("--keep-vars");
+  });
+
+  it("handles bare webhook, missing source, wrong action, and extra positionals", async () => {
+    const cf = new FakeCloudflare();
+    const bare = await runCf(cf, ["webhook"]);
+    expect(bare.code).toBe(2);
+    expect(bare.stderr).toContain("hapsu webhook add <source>");
+
+    const noSource = await runCf(cf, ["webhook", "add"]);
+    expect(noSource.code).toBe(2);
+    expect(noSource.stderr).toContain("usage: hapsu webhook add <source>");
+
+    const wrongAction = await runCf(cf, ["webhook", "remove", "revenuecat", "--name", INSTANCE]);
+    expect(wrongAction.code).toBe(2);
+    expect(wrongAction.stderr).toContain("usage: hapsu webhook add <source>");
+
+    const extraArg = await runCf(cf, ["webhook", "add", "revenuecat", "extra", "--name", INSTANCE]);
+    expect(extraArg.code).toBe(2);
+    expect(extraArg.stderr).toContain('unexpected argument "extra"');
   });
 
   it("rejects unknown webhook sources and rejects passing signing secret as a CLI flag", async () => {

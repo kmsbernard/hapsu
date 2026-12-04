@@ -1,5 +1,5 @@
 /**
- * Terminal UI abstraction for guided `hapsu cf` commands (init wizard, browser-guided
+ * Terminal UI abstraction for guided `hapsu` commands (init wizard, browser-guided
  * token setup, Custom Domain setup, and future Cloudflare Access steps).
  *
  * Production interactive terminals use `@clack/prompts` for prompts/layout routed through a
@@ -140,7 +140,7 @@ export async function withSpinner<T>(
 /**
  * True when ANSI colors should be emitted for stderr.
  * Decided per-stream (stderr) rather than ambient `process.stdout` so piping stdout
- * (`hapsu cf init | tee log`) preserves stderr color, while `NO_COLOR` / `TERM=dumb` disable it.
+ * (`hapsu init | tee log`) preserves stderr color, while `NO_COLOR` / `TERM=dumb` disable it.
  */
 export function useColor(io: Io): boolean {
   if (io.env.NO_COLOR !== undefined && io.env.NO_COLOR !== "") return false;

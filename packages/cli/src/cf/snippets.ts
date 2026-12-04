@@ -1,4 +1,4 @@
-/** Copy-paste client configuration printed once at the end of `cf init`. */
+/** Copy-paste client configuration printed once at the end of `hapsu init`. */
 
 import { ACCESS_SERVICE_TOKENS_URL } from "./access.ts";
 import type { InstanceNames } from "./naming.ts";
@@ -58,6 +58,6 @@ ${mcpSnippets}
 Lost a credential? Replace it (this redeploys the Worker):
   wrangler secret put INGEST_WRITE_KEYS --name ${v.names.worker.ingest}   # {"<new key>":"<project>"}
   wrangler secret put MCP_AUTH_TOKENS --name ${v.names.worker.mcp}
-Remove this instance and all its data: hapsu cf teardown --name ${v.names.instance}
+Remove this instance and all its data: hapsu teardown --name ${v.names.instance}
 `;
 }

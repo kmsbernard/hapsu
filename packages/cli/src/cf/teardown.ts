@@ -1,5 +1,5 @@
 /**
- * `hapsu cf teardown`: delete everything of one instance, in this order (ported from
+ * `hapsu teardown`: delete everything of one instance, in this order (ported from
  * provision.py `down`, plus the Workers):
  *
  * 1. the cleanup Worker's Container applications, found through its Durable Object namespace
@@ -301,7 +301,7 @@ export async function runTeardown(
     );
   } else {
     io.stdout(
-      `Teardown of ${n.instance} left:\n${left.map((l) => `  ${l}`).join("\n")}\nRe-run hapsu cf teardown --name ${n.instance}.\n`,
+      `Teardown of ${n.instance} left:\n${left.map((l) => `  ${l}`).join("\n")}\nRe-run hapsu teardown --name ${n.instance}.\n`,
     );
   }
   for (const w of warnings) io.stderr(`warning: ${w}\n`);

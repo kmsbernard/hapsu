@@ -1,5 +1,5 @@
 /**
- * The Cloudflare REST calls `hapsu cf` makes itself: every read (preflight, discovery, status)
+ * The Cloudflare REST calls `hapsu` makes itself: every read (preflight, discovery, status)
  * and every delete (teardown). Creating resources and deploying Workers goes through Wrangler
  * (wrangler.ts), the path Cloudflare documents and the one provision.py proved.
  *

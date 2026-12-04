@@ -52,7 +52,7 @@ function cf(
   argv: string[],
   options: FakeIoOptions & { deps?: Partial<CfDeps> } = {},
 ) {
-  return run(["cf", ...argv], {
+  return run(argv, {
     env: env(),
     fetch: fake.fetch,
     ...options,
@@ -864,24 +864,21 @@ describe("D10 cf status, cf upgrade, and cf teardown with Cloudflare Access", ()
     fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
     fake.zeroTrustEnabled = true;
     const opened: string[] = [];
-    const res = await run(
-      ["cf", "init", "--name", NAME, "--mcp-domain", "mcp.example.com", "--access"],
-      {
-        env: {},
-        interactive: true,
-        fetch: fake.fetch,
-        answers: [
-          "y", // open browser for deploy token
-          CANCEL_ANSWER, // cancel at password prompt
-        ],
-        cf: deps(fake, {
-          openBrowser: async (u) => {
-            opened.push(u);
-            return true;
-          },
-        }),
-      },
-    );
+    const res = await run(["init", "--name", NAME, "--mcp-domain", "mcp.example.com", "--access"], {
+      env: {},
+      interactive: true,
+      fetch: fake.fetch,
+      answers: [
+        "y", // open browser for deploy token
+        CANCEL_ANSWER, // cancel at password prompt
+      ],
+      cf: deps(fake, {
+        openBrowser: async (u) => {
+          opened.push(u);
+          return true;
+        },
+      }),
+    });
     expect(res.code).toBe(1);
     expect(opened).toHaveLength(1);
     const keys = JSON.parse(
@@ -923,10 +920,10 @@ describe("D10 cf status, cf upgrade, and cf teardown with Cloudflare Access", ()
     );
     expect(res.code).toBe(1);
     expect(fake.accessApps).toHaveLength(1);
-    expect(res.stderr).toContain("Retry with: hapsu cf init");
+    expect(res.stderr).toContain("Retry with: hapsu init");
     expect(res.stderr).toContain("--access");
     expect(res.stderr).not.toContain(
-      "Retry with: hapsu cf init --name hapsu-d10-abc123 --mcp-domain mcp.example.com --access-allow",
+      "Retry with: hapsu init --name hapsu-d10-abc123 --mcp-domain mcp.example.com --access-allow",
     );
 
     // Re-running with `--access` succeeds!

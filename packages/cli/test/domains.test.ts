@@ -46,7 +46,7 @@ function cf(
   argv: string[],
   options: FakeIoOptions & { deps?: Partial<CfDeps> } = {},
 ) {
-  return run(["cf", ...argv], {
+  return run(argv, {
     env: env(),
     fetch: fake.fetch,
     ...options,
@@ -797,7 +797,7 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
     });
     try {
       await main(
-        ["cf", "init", "--name", NAME, "--ingest-domain", "events.example.com", "--yes"],
+        ["init", "--name", NAME, "--ingest-domain", "events.example.com", "--yes"],
         run1.io,
       );
     } finally {
@@ -866,7 +866,7 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
       },
     });
     try {
-      await main(["cf", "init", "--name", NAME, "--ingest-domain", "events.example.com"], run2.io);
+      await main(["init", "--name", NAME, "--ingest-domain", "events.example.com"], run2.io);
     } finally {
       exitSpy2.mockRestore();
     }
@@ -898,7 +898,7 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
       },
       cf: deps(fake),
     });
-    const code = await main(["cf", "init", "--name", NAME], io);
+    const code = await main(["init", "--name", NAME], io);
     expect(code).toBe(0);
     // By the time the automatic zone check runs, credentials AND summary are ALREADY on stdout!
     expect(stdoutAtZoneCheck).toContain("Write key   hk_");
@@ -936,7 +936,6 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
     fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
     const res = await run(
       [
-        "cf",
         "init",
         "--name",
         NAME,

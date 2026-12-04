@@ -1,4 +1,4 @@
-/** `hapsu cf status`: what exists of an instance, its URLs and whether its config is complete. */
+/** `hapsu status`: what exists of an instance, its URLs and whether its config is complete. */
 
 import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
 import { describeNetworkError, fetchWithRetry, type RetryDeps } from "../net.ts";
@@ -223,7 +223,7 @@ export async function runStatus(
         (urls.ingest ? `Ingest URL  ${urls.ingest}\n` : "") +
         (urls.mcp ? `MCP URL     ${urls.mcp}\n` : "") +
         (drops ? `${formatPipelineDrops(drops)}\n` : "") +
-        `Config: ${complete ? "complete" : `incomplete; run hapsu cf init --name ${n.instance} to finish it`}\n`,
+        `Config: ${complete ? "complete" : `incomplete; run hapsu init --name ${n.instance} to finish it`}\n`,
     );
   }
   return complete ? EXIT_OK : EXIT_FAILED;

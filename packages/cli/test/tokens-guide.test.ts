@@ -48,7 +48,7 @@ function cf(
   argv: string[],
   options: FakeIoOptions & { deps?: Partial<CfDeps>; openedUrls?: string[] } = {},
 ) {
-  return run(["cf", ...argv], {
+  return run(argv, {
     env: {},
     fetch: fake.fetch,
     ...options,

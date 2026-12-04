@@ -7,7 +7,7 @@
   poc3 followup-b                      Follow-up B: >= S+3 00:15 UTC; rewrite day-S Pipelines files
   poc3 report      [--out DIR]         any time; writes report.json + report.md (default poc/3)
   poc3 status                          what has run, earliest UTC times for Follow-up A and B
-  poc3 teardown                        hapsu cf teardown + listing of what is left
+  poc3 teardown                        hapsu teardown + listing of what is left
   poc3 selftest                        offline checks of verdict rules, schedule and object math
   poc3 all         [--profile rehearsal]  rehearsal: every phase back to back, always tears down
 
@@ -112,7 +112,7 @@ def main(argv: list[str]) -> int:
 
 
 def _fresh() -> State:
-    """A new run: the state moves to poc/.state/poc3/<instance>/ once cf init has named it."""
+    """A new run: the state moves to poc/.state/poc3/<instance>/ once hapsu init has named it."""
     st = State("_pending")
     st.data = {}
     return st

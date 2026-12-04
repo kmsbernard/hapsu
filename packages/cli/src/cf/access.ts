@@ -300,7 +300,7 @@ export async function preflightAccess(options: {
   if (owned && config.allowRules.length > 0) {
     const currentPolicies = owned.policies.length > 0 ? owned.policies.join(", ") : "unknown";
     throw new Error(
-      `Cloudflare Access application "${owned.name}" already exists for "${domain}" (policies: ${currentPolicies}). \`hapsu cf init\` does not overwrite existing Access policies — update policies in Zero Trust, or re-run with \`--access\` (without \`--access-allow\`) to keep them and ensure ACCESS_AUD is set.`,
+      `Cloudflare Access application "${owned.name}" already exists for "${domain}" (policies: ${currentPolicies}). \`hapsu init\` does not overwrite existing Access policies — update policies in Zero Trust, or re-run with \`--access\` (without \`--access-allow\`) to keep them and ensure ACCESS_AUD is set.`,
     );
   }
 
@@ -352,13 +352,13 @@ export async function promptAccess(options: {
   } catch (err) {
     if (err instanceof ApiError && isZeroTrustNotEnabledError(err.status, err.message)) {
       ui.info(
-        `Skipping Cloudflare Access (Zero Trust is not enabled on this account). Enable it at ${ZERO_TRUST_DASHBOARD_URL} and re-run \`hapsu cf init --name ${names.instance}\` later.`,
+        `Skipping Cloudflare Access (Zero Trust is not enabled on this account). Enable it at ${ZERO_TRUST_DASHBOARD_URL} and re-run \`hapsu init --name ${names.instance}\` later.`,
       );
       return null;
     }
     if (err instanceof ApiError && err.status === 403) {
       ui.info(
-        `Skipping Cloudflare Access (deploy token lacks Access: Apps and Policies Edit). Grant that permission and re-run \`hapsu cf init --name ${names.instance}\` later if you want team Access protection.`,
+        `Skipping Cloudflare Access (deploy token lacks Access: Apps and Policies Edit). Grant that permission and re-run \`hapsu init --name ${names.instance}\` later if you want team Access protection.`,
       );
       return null;
     }

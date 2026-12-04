@@ -1,6 +1,6 @@
 /**
  * Workers Custom Domain attachment, verification, and `workers.dev` disablement
- * for `hapsu cf init` (work plan D9).
+ * for `hapsu init` (work plan D9).
  *
  * Replaces manual Steps 1 and 3 in `docs/guides/operations.md`:
  *   1. Validates hostnames, foreign Worker ownership, and active Cloudflare zone matches
@@ -11,8 +11,8 @@
  *   4. Unless `--keep-workers-dev` is set, disables `workers.dev` (and preview URLs) on each
  *      Worker whose Custom Domain verified.
  *
- * Works both at the end of a fresh `cf init` and on an existing complete instance via
- * `hapsu cf init --name <instance>` (interactively or with `--ingest-domain`/`--mcp-domain`).
+ * Works both at the end of a fresh `hapsu init` and on an existing complete instance via
+ * `hapsu init --name <instance>` (interactively or with `--ingest-domain`/`--mcp-domain`).
  */
 
 import { type Io, UsageError } from "../io.ts";
@@ -352,7 +352,7 @@ export async function promptCustomDomains(options: {
 
   if (zones.length === 0) {
     ui.info(
-      `No active Cloudflare zones in this account — skipping Custom Domains. Add a zone later and re-run \`hapsu cf init --name ${names.instance}\`.`,
+      `No active Cloudflare zones in this account — skipping Custom Domains. Add a zone later and re-run \`hapsu init --name ${names.instance}\`.`,
     );
     return { targets: [], disableWorkersDev: false };
   }

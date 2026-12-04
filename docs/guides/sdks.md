@@ -178,7 +178,7 @@ After wiring an SDK into your app, verify the full path from device to Iceberg b
    Verify every expected property appears with a single clean type (not mixed `string` + `float`) and a high fill rate.
 4. **Confirm zero Pipelines drops:**
    ```bash
-   hapsu cf status --name <instance> --hours 1
+   hapsu status --name <instance> --hours 1
    ```
 
 ### Quick verification with `curl`
@@ -313,7 +313,7 @@ In addition to SDK protocols, `hapsu-ingest` accepts third-party service webhook
 1. Run the CLI helper against your deployed instance:
 
    ```bash
-   npx hapsu cf webhook add revenuecat --name <instance> --project app-prod
+   npx hapsu webhook add revenuecat --name <instance> --project app-prod
    ```
 
    The command generates a fresh webhook token (`hwh_...`) and prints the endpoint URL (`https://<ingest-host>/webhooks/revenuecat`) and `Authorization: Bearer <token>` header.
@@ -323,11 +323,11 @@ In addition to SDK protocols, `hapsu-ingest` accepts third-party service webhook
    - Enable HMAC webhook signing (recommended) and copy the signing secret shown once.
 3. Paste the signing secret into the CLI's hidden prompt (or press Enter to skip HMAC; in scripts/CI pass it via `HAPSU_WEBHOOK_SIGNING_SECRET`, never a flag). The CLI writes `INGEST_WEBHOOK_REVENUECAT` to `<instance>-ingest` in one step.
 4. Click **Send test event** in RevenueCat: Hapsu answers `200`, does not store the `TEST` event, and counts it as `discarded.revenuecat_test` in Workers Logs.
-5. Verify configured webhook sources at any time with `npx hapsu cf status --name <instance>` (shows source names only, never values). `npx hapsu cf upgrade` preserves optional webhook secrets.
+5. Verify configured webhook sources at any time with `npx hapsu status --name <instance>` (shows source names only, never values). `npx hapsu upgrade` preserves optional webhook secrets.
 
 ### Secret format, rotation & multiple projects
 
-Worker secrets cannot be read back, so re-running `hapsu cf webhook add revenuecat` replaces the entire `INGEST_WEBHOOK_REVENUECAT` secret. To keep multiple tokens (zero-downtime rotation, or separate production and sandbox projects), write the full JSON array directly with Wrangler:
+Worker secrets cannot be read back, so re-running `hapsu webhook add revenuecat` replaces the entire `INGEST_WEBHOOK_REVENUECAT` secret. To keep multiple tokens (zero-downtime rotation, or separate production and sandbox projects), write the full JSON array directly with Wrangler:
 
 ```bash
 wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest

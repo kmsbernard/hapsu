@@ -49,10 +49,7 @@ describe("packaged Workers", () => {
         randomBytes: (n: number) => new Uint8Array(n),
       },
     };
-    const initialized = await run(
-      ["cf", "init", "--single-token", "--name", names.instance],
-      options,
-    );
+    const initialized = await run(["init", "--single-token", "--name", names.instance], options);
     expect(initialized.code, initialized.stderr).toBe(0);
     fake.calls.length = 0;
     const selected = mkdtempSync(join(temp, "selected-"));
@@ -211,7 +208,6 @@ describe("packaged Workers", () => {
         "--import",
         preload,
         join(cliDir, "dist/hapsu.js"),
-        "cf",
         "init",
         "--dry-run",
         "--json",
@@ -230,8 +226,8 @@ describe("packaged Workers", () => {
   });
 
   it.each([
-    [["--help"], "Create, upgrade"],
-    [["cf", "--help"], "cf upgrade --name"],
+    [["--help"], "Create or resume"],
+    [["upgrade", "--help"], "hapsu upgrade --name"],
   ] as const)("runs the built CLI %j", (args, expected) => {
     expect(
       execFileSync(process.execPath, [join(cliDir, "dist/hapsu.js"), ...args], {
@@ -244,7 +240,7 @@ describe("packaged Workers", () => {
 
   it("includes README.md and an up-to-date copy of root LICENSE in the npm package files", () => {
     expect(pkg.files).toEqual(expect.arrayContaining(["dist", "README.md", "LICENSE"]));
-    expect(readFileSync(join(cliDir, "README.md"), "utf8")).toContain("npx hapsu cf init");
+    expect(readFileSync(join(cliDir, "README.md"), "utf8")).toContain("npx hapsu init");
     expect(readFileSync(join(cliDir, "LICENSE"), "utf8")).toBe(
       readFileSync(join(repo, "LICENSE"), "utf8"),
     );

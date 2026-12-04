@@ -185,7 +185,7 @@ function runCf(
   argv: string[],
   options: FakeIoOptions & { deps?: Partial<CfDeps> } = {},
 ) {
-  return run(["cf", ...argv], {
+  return run(argv, {
     env: cfEnv(),
     fetch: fake.fetch,
     ...options,
@@ -693,7 +693,7 @@ describe("cf init & teardown resilience with FakeCloudflare", () => {
     expect(first.code).toBe(1);
     // Non-idempotent stream create was NOT retried automatically.
     expect(streamCalls).toBe(1);
-    expect(first.stderr).toContain(`hapsu cf init --name ${NAME}`);
+    expect(first.stderr).toContain(`hapsu init --name ${NAME}`);
 
     // Re-running resumes cleanly from the failed step.
     fake.failWrangler = undefined;

@@ -1,9 +1,9 @@
 /**
- * Credentials, account and the read-only preflight shared by `cf init`, `status` and
+ * Credentials, account and the read-only preflight shared by `init`, `status` and
  * `teardown`.
  *
  * Three tokens, read from environment variables (or pasted without echo during guided
- * `hapsu cf init`, never stored on disk or passed as CLI flags):
+ * `hapsu init`, never stored on disk or passed as CLI flags):
  *
  *   CLOUDFLARE_API_TOKEN / CF_API_TOKEN   deploy token. Used by this CLI and Wrangler to create
  *                                         and delete resources. Never stored in a Worker.
@@ -39,7 +39,7 @@ export interface Tokens {
   readonly deploy: string;
   readonly data: string;
   readonly sql: string;
-  /** Optional Account Analytics Read token for GraphQL metrics (`cf status`); defaults to deploy. */
+  /** Optional Account Analytics Read token for GraphQL metrics (`hapsu status`); defaults to deploy. */
   readonly analytics: string;
   readonly single: boolean;
 }
@@ -59,7 +59,7 @@ export function resolveTokens(
   const deploy = envValue(env, TOKEN_ENV);
   if (!deploy) {
     throw new UsageError(
-      `missing deploy token: set ${TOKEN_ENV.join(" or ")} (an API token; see hapsu cf --help for its permissions)`,
+      `missing deploy token: set ${TOKEN_ENV.join(" or ")} (an API token; see hapsu init --help for its permissions)`,
     );
   }
   const data = envValue(env, [DATA_TOKEN_ENV]);
