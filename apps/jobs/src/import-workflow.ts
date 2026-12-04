@@ -22,7 +22,7 @@ import {
  * Nothing secret goes here: Workflows persists params.
  */
 export interface ImportParams {
-  /** Staging run ID under the bucket's `import/` prefix (`import/<runId>/manifest.json`). */
+  /** Staging run ID under the bucket's `import/staging/` prefix (`import/staging/<runId>/manifest.json`). */
   runId: string;
   /** Override retention days (default: container's `HAPSU_TTL_RETENTION_DAYS`, 365). */
   retentionDays?: number;

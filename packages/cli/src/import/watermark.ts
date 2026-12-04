@@ -11,8 +11,8 @@
  *   `fromDay <= existing.last_completed_day + 1` (never jumps over an unimported gap!).
  */
 
-import { createHash } from "node:crypto";
 import { type ObjectStore, PreconditionFailed, StoreError } from "../gdpr/store.ts";
+import { type ImportScope, scopeHash } from "./scope.ts";
 import { addUtcDays } from "./window.ts";
 
 export const WATERMARK_FORMAT = "hapsu-import-watermark";
@@ -35,18 +35,11 @@ export interface WatermarkSnapshot {
   readonly etag: string;
 }
 
-export interface WatermarkScope {
-  readonly posthogHost: string;
-  readonly posthogProjectId: string;
-  readonly hapsuProjectId: string;
-}
+export type WatermarkScope = ImportScope;
 
 /** Collision-free watermark key scoped to `(host, posthogProjectId, hapsuProjectId)`. */
 export function watermarkKey(scope: WatermarkScope): string {
-  const digest = createHash("sha256")
-    .update(`${scope.posthogHost}\0${scope.posthogProjectId}\0${scope.hapsuProjectId}`, "utf-8")
-    .digest("hex")
-    .slice(0, 20);
+  const digest = scopeHash(scope);
   const safePh = scope.posthogProjectId.replace(/[^A-Za-z0-9]/g, "_").slice(0, 24);
   const safeHapsu = scope.hapsuProjectId.replace(/[^A-Za-z0-9]/g, "_").slice(0, 24);
   return `watermarks/posthog-${safePh}-${safeHapsu}-${digest}.json`;

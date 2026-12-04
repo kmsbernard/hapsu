@@ -72,7 +72,7 @@ GDPR_ENV_HELP = (
 IMPORT_ENV_HELP = (
     GDPR_ENV_HELP
     + """\
-  HAPSU_IMPORT_STORE                  file:///dir or r2://bucket/prefix (default: r2://<catalog bucket>/import/)
+  HAPSU_IMPORT_STORE                  file:///dir or r2://bucket/prefix (default: r2://<catalog bucket>/import/staging/)
 """
 )
 
@@ -166,7 +166,7 @@ def build_parser() -> argparse.ArgumentParser:
         "import",
         help="load staged historical NDJSON chunks into closed Iceberg partitions",
         description=(
-            "Read normalized chunks under import/<run_id>/, write Parquet with Iceberg field IDs "
+            "Read normalized chunks under import/staging/<run_id>/, write Parquet with Iceberg field IDs "
             "and column statistics, and fast-append to closed day partitions of events and "
             "identity_edges under the shared GDPR/import lease."
         ),

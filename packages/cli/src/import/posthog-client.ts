@@ -12,6 +12,7 @@
 
 import { createWriteStream } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { isIP } from "node:net";
 import { join } from "node:path";
 import { UsageError } from "../io.ts";
 import { fetchWithRetry, NetworkRetryError, type RetryDeps, redactSecrets } from "../net.ts";
@@ -25,8 +26,12 @@ export const HOGQL_ROW_LIMIT = 50_000;
 const HOGQL_ASYNC_POLL_INTERVAL_MS = 2_000;
 const HOGQL_ASYNC_MAX_WAIT_MS = 5 * 60_000;
 
-const PENDING_STATUSES: ReadonlySet<string> = new Set(["Starting", "Running", "NotStarted"]);
-const TERMINAL_FAILURE_STATUSES: ReadonlySet<string> = new Set([
+export const PENDING_EXPORT_STATUSES: ReadonlySet<string> = new Set([
+  "Starting",
+  "Running",
+  "NotStarted",
+]);
+export const TERMINAL_FAILURE_EXPORT_STATUSES: ReadonlySet<string> = new Set([
   "Cancelled",
   "Failed",
   "FailedRetryable",
@@ -35,6 +40,8 @@ const TERMINAL_FAILURE_STATUSES: ReadonlySet<string> = new Set([
   "TimedOut",
   "Expired",
 ]);
+const PENDING_STATUSES = PENDING_EXPORT_STATUSES;
+const TERMINAL_FAILURE_STATUSES = TERMINAL_FAILURE_EXPORT_STATUSES;
 const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 const RETRYABLE_DOWNLOAD_STATUSES: ReadonlySet<number> = new Set([408, 429, 500, 502, 503, 504]);
 
@@ -42,12 +49,21 @@ export class PostHogExportError extends Error {
   override name = "PostHogExportError";
   readonly status: number | undefined;
   readonly exportStatus: string | undefined;
+  readonly restartRequired: boolean;
 
-  constructor(message: string, opts: { status?: number; exportStatus?: string } = {}) {
+  constructor(
+    message: string,
+    opts: { status?: number; exportStatus?: string; restartRequired?: boolean } = {},
+  ) {
     super(message);
     this.status = opts.status;
     this.exportStatus = opts.exportStatus;
+    this.restartRequired = opts.restartRequired === true;
   }
+}
+
+export class PostHogHostUnreachableError extends UsageError {
+  override name = "PostHogHostUnreachableError";
 }
 
 export interface PostHogExportRun {
@@ -111,7 +127,7 @@ export function normalizePostHogHost(raw: string | undefined): string {
   try {
     parsed = new URL(input);
   } catch {
-    throw new UsageError(`invalid --posthog-host "${raw ?? ""}": expected an https:// URL`);
+    throw new UsageError("invalid --posthog-host: expected an https:// URL");
   }
   const isLocal =
     parsed.hostname === "localhost" ||
@@ -119,13 +135,125 @@ export function normalizePostHogHost(raw: string | undefined): string {
     parsed.hostname === "[::1]";
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLocal)) {
     throw new UsageError(
-      `invalid --posthog-host "${input}": must use https:// (http:// is allowed only for localhost)`,
+      `invalid --posthog-host "${parsed.origin}": must use https:// (http:// is allowed only for localhost)`,
     );
   }
   if (parsed.username || parsed.password) {
     throw new UsageError("invalid --posthog-host: credentials must not appear in the URL");
   }
   return parsed.origin + (parsed.pathname === "/" ? "" : parsed.pathname);
+}
+
+function isPrivateIpv4Octets(a: number, b: number): boolean {
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a >= 224) return true; // multicast (224/4) & reserved/broadcast (240/4)
+  return false;
+}
+
+function parseIpv6Groups(raw: string): number[] | null {
+  const withoutZone = raw.split("%")[0] ?? raw;
+  // Convert embedded dotted-quad IPv4 tail (e.g. ::ffff:127.0.0.1) to two hex groups.
+  let normalized = withoutZone;
+  const lastColon = normalized.lastIndexOf(":");
+  if (lastColon !== -1 && normalized.slice(lastColon + 1).includes(".")) {
+    const v4Part = normalized.slice(lastColon + 1);
+    const octets = v4Part.split(".").map(Number);
+    if (octets.length !== 4 || octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) {
+      return null;
+    }
+    const hi = ((octets[0] as number) << 8) | (octets[1] as number);
+    const lo = ((octets[2] as number) << 8) | (octets[3] as number);
+    normalized = `${normalized.slice(0, lastColon + 1)}${hi.toString(16)}:${lo.toString(16)}`;
+  }
+
+  const halves = normalized.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":").filter(Boolean) : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":").filter(Boolean) : [];
+  const total = left.length + right.length;
+  if (halves.length === 1 && total !== 8) return null;
+  if (halves.length === 2 && total >= 8) return null;
+
+  const missing = halves.length === 2 ? 8 - total : 0;
+  const parts = [...left, ...Array<string>(missing).fill("0"), ...right];
+  const groups: number[] = [];
+  for (const part of parts) {
+    if (!/^[0-9a-f]{1,4}$/i.test(part)) return null;
+    groups.push(Number.parseInt(part, 16));
+  }
+  return groups.length === 8 ? groups : null;
+}
+
+/** True for loopback, RFC 1918, link-local, `.local` / `.internal`, or private IPv4/IPv6 hosts. */
+export function isPrivateOrLocalHost(hostname: string): boolean {
+  const h = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
+  if (!h) return true;
+  if (
+    h === "localhost" ||
+    h.endsWith(".localhost") ||
+    h.endsWith(".local") ||
+    h.endsWith(".internal")
+  ) {
+    return true;
+  }
+
+  const ipVersion = isIP(h);
+  if (ipVersion === 4) {
+    const octets = h.split(".").map(Number);
+    if (octets.length !== 4) return true;
+    return isPrivateIpv4Octets(octets[0] as number, octets[1] as number);
+  }
+  if (ipVersion === 6) {
+    const g = parseIpv6Groups(h);
+    if (!g) return true;
+    const g0 = g[0] as number;
+    const g1 = g[1] as number;
+    const g2 = g[2] as number;
+    const g3 = g[3] as number;
+    const g4 = g[4] as number;
+    const g5 = g[5] as number;
+    const g6 = g[6] as number;
+    const g7 = g[7] as number;
+    const prefixZero5 = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0;
+    // :: (unspecified) and ::1 (loopback)
+    if (prefixZero5 && g5 === 0 && g6 === 0 && (g7 === 0 || g7 === 1)) return true;
+    // fc00::/7 (unique local), fe80::/10 (link-local), ff00::/8 (multicast)
+    if ((g0 & 0xfe00) === 0xfc00) return true;
+    if ((g0 & 0xffc0) === 0xfe80) return true;
+    if ((g0 & 0xff00) === 0xff00) return true;
+    // ::ffff:0:0/96 (IPv4-mapped), ::0:0/96 (IPv4-compatible), 64:ff9b::/96 (NAT64)
+    const isEmbeddedV4 =
+      (prefixZero5 && (g5 === 0xffff || g5 === 0)) ||
+      (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0);
+    if (isEmbeddedV4) {
+      return isPrivateIpv4Octets((g6 >> 8) & 0xff, g6 & 0xff);
+    }
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Validates that a normalized PostHog host URL is publicly reachable over HTTPS from a
+ * Cloudflare Container (rejects `http://`, loopback, RFC 1918, and `.local` hosts).
+ */
+export function assertPublicPostHogHost(raw: string | undefined): string {
+  const normalized = normalizePostHogHost(raw);
+  const parsed = new URL(normalized);
+  if (parsed.protocol !== "https:" || isPrivateOrLocalHost(parsed.hostname)) {
+    throw new PostHogHostUnreachableError(
+      `invalid --posthog-host "${normalized}": Cloudflare Containers can only reach public https:// PostHog hosts (localhost/private addresses are not supported)`,
+    );
+  }
+  return normalized;
 }
 
 export function validatePostHogProjectId(raw: string): string {
@@ -592,6 +720,73 @@ export class PostHogClient {
     throw new PostHogExportError(
       `PostHog export for ${window.fromDay}..${window.toDay} could not be downloaded`,
     );
+  }
+
+  /**
+   * Streams a completed PostHog export part-by-part: downloads 1 part into `workDir`, passes its
+   * local path to `onPart` (which returns the number of rows read), and deletes the raw part
+   * immediately in `finally` so ephemeral container disk never holds more than one raw part.
+   */
+  async streamExportParts(
+    exportRunId: string,
+    workDir: string,
+    onPart: (
+      localPath: string,
+      meta: { readonly part: string; readonly index: number; readonly total: number },
+    ) => Promise<number>,
+  ): Promise<{
+    readonly run: PostHogExportRun;
+    readonly rowsRead: number;
+    readonly partsProcessed: number;
+  }> {
+    const run = await this.getExport(exportRunId);
+    if (run.status !== "Completed") {
+      const restartRequired =
+        run.status === "FailedRetryable" ||
+        run.status === "Expired" ||
+        run.status === "TimedOut" ||
+        PENDING_EXPORT_STATUSES.has(run.status);
+      throw new PostHogExportError(
+        `PostHog export ${exportRunId} is not Completed (status: "${run.status}")`,
+        { exportStatus: run.status, restartRequired },
+      );
+    }
+    await mkdir(workDir, { recursive: true });
+    const sortedParts = [...run.files].sort();
+    let rowsRead = 0;
+    for (let i = 0; i < sortedParts.length; i++) {
+      const part = sortedParts[i] as string;
+      const safeName = `${String(i).padStart(4, "0")}-${part.replace(/[^A-Za-z0-9_.-]/g, "_")}.jsonl.gz`;
+      const destPath = join(workDir, safeName);
+      try {
+        try {
+          await this.downloadPart(run.id, part, destPath);
+        } catch (err) {
+          const isExpired =
+            err instanceof PostHogExportError &&
+            (err.status === 404 ||
+              err.status === 410 ||
+              (err.status === 400 && /expired/i.test(err.message)));
+          if (isExpired) {
+            throw new PostHogExportError(err.message, {
+              ...(err.status !== undefined ? { status: err.status } : {}),
+              restartRequired: true,
+            });
+          }
+          throw err;
+        }
+        rowsRead += await onPart(destPath, { part, index: i, total: sortedParts.length });
+      } finally {
+        await rm(destPath, { force: true }).catch(() => {});
+      }
+    }
+    if (run.recordsCompleted !== null && rowsRead < run.recordsCompleted) {
+      throw new PostHogExportError(
+        `PostHog export ${run.id} reported ${run.recordsCompleted} rows but only ${rowsRead} were read from downloaded parts`,
+        { restartRequired: true },
+      );
+    }
+    return { run, rowsRead, partsProcessed: sortedParts.length };
   }
 
   /**

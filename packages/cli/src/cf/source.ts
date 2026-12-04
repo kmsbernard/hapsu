@@ -1,6 +1,7 @@
 /** Deployment assets come from the checkout or the npm release next to dist/hapsu.js.
  * Both use the same per-instance config and the release's pinned Wrangler version.
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { UsageError } from "../io.ts";
@@ -20,6 +21,8 @@ export interface DeploySource {
   appDir(app: App): string;
   /** The app's committed wrangler.jsonc (top level, the production shape). */
   baseConfig(app: App): Record<string, unknown>;
+  /** Optional local pre-deploy build hook (e.g. bundling `stage.mjs` before Docker build). */
+  prepareApp?(app: App): void;
 }
 
 const REPO_MARKERS = [
@@ -64,6 +67,12 @@ export function repoSource(root: string): DeploySource {
         configs.set(app, config);
       }
       return structuredClone(config);
+    },
+    prepareApp(app) {
+      if (app !== "jobs") return;
+      const script = join(root, "apps", "jobs", "container", "build-stage.mjs");
+      if (!existsSync(script)) return;
+      execFileSync(process.execPath, [script], { cwd: root, stdio: "pipe" });
     },
   };
 }

@@ -121,7 +121,7 @@ def ttl_retention_days_from_env(env: Mapping[str, str]) -> int:
 
 
 DEFAULT_GDPR_PREFIX = "hapsu-jobs/gdpr/"
-DEFAULT_IMPORT_PREFIX = "import/"
+DEFAULT_IMPORT_PREFIX = "import/staging/"
 DEFAULT_CF_API = "https://api.cloudflare.com/client/v4"
 DEFAULT_MAINTENANCE_PATH_PREFIX = "basin-catalog"
 DEFAULT_COMPACTION_WAIT_SECONDS = 900.0
@@ -207,7 +207,7 @@ def gdpr_config_from_env(env: Mapping[str, str], catalog: CatalogConfig) -> Gdpr
 
 @dataclass(frozen=True)
 class ImportConfig:
-    """Where staged import chunks live (`import/` in the catalog bucket by default) plus the
+    """Where staged import chunks live (`import/staging/` in the catalog bucket by default) plus the
     shared lease store (same as GDPR so import and deletion never overlap)."""
 
     import_store: str

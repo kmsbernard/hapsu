@@ -130,17 +130,21 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   image:
-    name: Build & smoke-test cleanup image
-    needs: [prepare, ci]
+    name: Build & smoke-test jobs image
+    needs: [prepare, ci, package]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hapsu-jobs-stage-bundle
+          path: apps/jobs/container/stage
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
-      - name: Build linux/amd64 cleanup image locally
+      - name: Build linux/amd64 jobs image locally
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: apps/jobs/container
@@ -154,15 +158,22 @@ jobs:
           cache-from: type=gha,scope=hapsu-jobs
           cache-to: type=gha,mode=max,scope=hapsu-jobs
 
-      - name: Smoke-test container user, CLI, and Python dependencies
+      - name: Smoke-test container user, CLI, Python deps, and Node stager
         run: |
           set -euo pipefail
           test "$(docker run --rm --entrypoint id hapsu-jobs:smoke -u)" = "10001"
           docker run --rm hapsu-jobs:smoke --help >/dev/null
           docker run --rm hapsu-jobs:smoke ttl --help >/dev/null
           docker run --rm hapsu-jobs:smoke gdpr --help >/dev/null
+          docker run --rm hapsu-jobs:smoke import --help >/dev/null
           docker run --rm --entrypoint python hapsu-jobs:smoke -c \
             'import pyiceberg, pyarrow, requests, hapsu_jobs; print(pyiceberg.__version__, pyarrow.__version__)'
+          docker run --rm --entrypoint /usr/local/bin/node hapsu-jobs:smoke --version
+          docker run --rm --entrypoint /usr/local/bin/node hapsu-jobs:smoke /app/stage/stage.mjs --help >/dev/null
+          docker run --rm -e HAPSU_IMPORT_BASE_DIR=/tmp/stage-smoke --entrypoint /usr/local/bin/node hapsu-jobs:smoke \
+            /app/stage/stage.mjs prepare-run --run-id smoke-1 --owner smoke-owner \
+            --posthog-host https://us.posthog.com --posthog-project 1 --project smoke \
+            --from 2026-06-10 --to 2026-06-10 --now 2026-06-15T12:00:00Z >/dev/null
 
   package:
     name: Pack & smoke-test npm tarball
@@ -183,6 +194,14 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+      - name: Build jobs container Node stager bundle once
+        run: pnpm --filter @hapsu/jobs build:stage
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hapsu-jobs-stage-bundle
+          path: apps/jobs/container/stage/stage.mjs
+          retention-days: 14
 
       - name: Pack tarball & verify clean external install
         id: pack
@@ -248,6 +267,10 @@ jobs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: hapsu-jobs-stage-bundle
+          path: apps/jobs/container/stage
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Log in to Docker Hub
@@ -256,7 +279,7 @@ jobs:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Push linux/amd64 cleanup image
+      - name: Push linux/amd64 jobs image
         id: push
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
@@ -270,7 +293,7 @@ jobs:
           tags: ${{ needs.package.outputs.jobs_image }}
           labels: |
             org.opencontainers.image.title=hapsu-jobs
-            org.opencontainers.image.description=Hapsu weekly TTL drop and GDPR batch delete container
+            org.opencontainers.image.description=Hapsu background jobs container (TTL drop, GDPR delete, remote PostHog import)
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
@@ -345,7 +368,7 @@ jobs:
           ## Artifacts
 
           - **npm package:** \`hapsu@${VERSION}\` (dist-tag: \`${NPM_DIST_TAG}\`)
-          - **Cleanup container image (\`linux/amd64\`):** \`${JOBS_IMAGE}\`
+          - **Jobs container image (\`linux/amd64\`):** \`${JOBS_IMAGE}\`
           - **Image digest:** \`${IMAGE_REPO}@${DIGEST}\`
           EOF
 

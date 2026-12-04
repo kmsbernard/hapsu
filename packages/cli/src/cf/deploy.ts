@@ -48,6 +48,7 @@ export async function deployWorker(
   io: Io,
   secrets?: Record<string, string>,
 ): Promise<void> {
+  source.prepareApp?.(app);
   const dir = mkdtempSync(join(tmpdir(), "hapsu-deploy-"));
   try {
     const configPath = join(dir, `${app}.wrangler.json`);

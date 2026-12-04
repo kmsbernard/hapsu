@@ -4,8 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "pnpm run build:stage",
     "dev": "wrangler dev",
+    "predeploy": "pnpm run build:stage",
     "deploy": "wrangler deploy",
+    "build:stage": "node container/build-stage.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:container": "uv run --project container --frozen pytest container/tests"

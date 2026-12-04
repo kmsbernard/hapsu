@@ -25,6 +25,7 @@ import {
   PostHogClient,
   validatePostHogProjectId,
 } from "../import/posthog-client.ts";
+import { IMPORT_STAGING_SUBPREFIX } from "../import/scope.ts";
 import { ImportStager, resolveInputFiles, type StagingResult } from "../import/stage.ts";
 import {
   queryHapsuEventCountsByDay,
@@ -349,6 +350,10 @@ async function runImportPostHog(flags: Flags, rawIo: Io, deps: ImportCommandDeps
   }
 
   let store: ObjectStore | null = null;
+  let stagingStore: ObjectStore | null = null;
+  const stagingPrefix = cfg.prefix.endsWith(IMPORT_STAGING_SUBPREFIX)
+    ? cfg.prefix
+    : `${cfg.prefix}${IMPORT_STAGING_SUBPREFIX}`;
   if (needsStore) {
     store = deps.createStore
       ? await deps.createStore({
@@ -359,6 +364,15 @@ async function runImportPostHog(flags: Flags, rawIo: Io, deps: ImportCommandDeps
           fetch: io.fetch,
         })
       : await openR2ImportStore(cfg.accountId as string, cfg.bucket as string, cfg.prefix, io);
+    stagingStore = deps.createStore
+      ? await deps.createStore({
+          accountId: cfg.accountId as string,
+          bucket: cfg.bucket as string,
+          prefix: stagingPrefix,
+          env: io.env,
+          fetch: io.fetch,
+        })
+      : await openR2ImportStore(cfg.accountId as string, cfg.bucket as string, stagingPrefix, io);
   }
 
   let cfApi: CloudflareApi | null = null;
@@ -475,7 +489,7 @@ async function runImportPostHog(flags: Flags, rawIo: Io, deps: ImportCommandDeps
       collectUserAgent: cfg.collectUserAgent,
       stripUrlQuery: cfg.stripQueryString,
     },
-    store,
+    store: stagingStore,
     dryRun: cfg.dryRun,
     trackVerifyCounts: cfg.verify,
     onChunkUploaded: (info) => {

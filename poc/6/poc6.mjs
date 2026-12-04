@@ -967,12 +967,11 @@ async function runRehearsal(flags) {
       const importStore = new R2Store({
         accountId,
         bucket,
-        prefix: "import/",
+        prefix: "import/staging/",
         credentials: r2Creds,
         fetch,
       });
-      const importKeys = await importStore.list();
-      const remainingStagedKeys = importKeys.filter((k) => !k.startsWith("watermarks/"));
+      const remainingStagedKeys = await importStore.list();
 
       const liveFound = await waitForLiveEvents(
         engine,

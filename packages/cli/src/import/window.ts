@@ -14,7 +14,12 @@ import { UsageError } from "../io.ts";
 export const DEFAULT_RETENTION_DAYS = 365;
 export const DEFAULT_IMPORT_PREFIX = "import/";
 export const MAX_EXPORT_WINDOW_DAYS = 7;
+export const DEFAULT_BATCH_DAYS = 5;
 export const DEFAULT_EXPORT_LOOKBACK_DAYS = 1;
+/** Maximum `export-status` poll steps per batch before timing out (~45 min at 15s→30s→60s backoff). */
+export const MAX_POLLS_PER_BATCH = 45;
+/** Conservative Workflows step budget cap (default limit 10,000; leave headroom for retries). */
+export const MAX_ESTIMATED_IMPORT_STEPS = 6_000;
 /** Matches `MAX_FUTURE_NOW_SKEW` in `apps/jobs/container/src/hapsu_jobs/import_load.py`. */
 export const MAX_FUTURE_NOW_SKEW_MS = 5 * 60 * 1000;
 
@@ -169,6 +174,94 @@ export function splitIntoExportWindows(
     cursor = exclusiveNext;
   }
   return windows;
+}
+
+export interface TargetBatch {
+  /** 1-based batch index. */
+  readonly index: number;
+  /** Deterministic sub-run ID matching `IMPORT_RUN_ID_PATTERN` (<= 100 chars). */
+  readonly batchRunId: string;
+  /** Inclusive start UTC day (YYYY-MM-DD). */
+  readonly fromDay: string;
+  /** Inclusive end UTC day (YYYY-MM-DD). */
+  readonly toDay: string;
+  /** Number of target UTC days in this batch. */
+  readonly dayCount: number;
+}
+
+/** Truncated run-ID prefix shared by `splitIntoTargetBatches` and `cleanup-run` orphan sweeps. */
+export function batchRunBase(runId: string): string {
+  const maxBase = 95; // reserves 5 chars for `-bNNN` within 100-char IMPORT_RUN_ID_PATTERN
+  return runId.length > maxBase ? runId.slice(0, maxBase) : runId;
+}
+
+/** True when a staging key belongs to a batch of `runId` (`<batchRunBase(runId)>-bNNN/...`). */
+export function isStagingKeyForRun(key: string, runId: string): boolean {
+  const prefix = `${batchRunBase(runId)}-b`;
+  if (!key.startsWith(prefix)) return false;
+  return /^\d{3}\//.test(key.slice(prefix.length));
+}
+
+/**
+ * Splits a target `[fromDay, toDay]` range into disjoint, stateless day batches for remote
+ * `ImportWorkflow` execution. Each batch gets a deterministic `<runId>-b<NNN>` sub-run ID.
+ */
+export function splitIntoTargetBatches(
+  runId: string,
+  fromDay: string,
+  toDay: string,
+  batchDays = DEFAULT_BATCH_DAYS,
+): TargetBatch[] {
+  validateImportRunId(runId, "runId");
+  if (!Number.isInteger(batchDays) || batchDays < 1 || batchDays > 30) {
+    throw new UsageError("--batch-days must be an integer between 1 and 30");
+  }
+  if (fromDay > toDay) return [];
+  const batches: TargetBatch[] = [];
+  const base = batchRunBase(runId);
+  let cursor = fromDay;
+  let index = 1;
+  while (cursor <= toDay) {
+    const candidateEnd = addUtcDays(cursor, batchDays - 1);
+    const end = minUtcDay(candidateEnd, toDay);
+    const exclusiveNext = addUtcDays(end, 1);
+    const dayCount = Math.round(
+      (Date.parse(`${exclusiveNext}T00:00:00Z`) - Date.parse(`${cursor}T00:00:00Z`)) / DAY_MS,
+    );
+    const suffix = `-b${String(index).padStart(3, "0")}`;
+    batches.push({
+      index,
+      batchRunId: `${base}${suffix}`,
+      fromDay: cursor,
+      toDay: end,
+      dayCount,
+    });
+    cursor = exclusiveNext;
+    index++;
+  }
+  return batches;
+}
+
+/**
+ * Estimates worst-case Cloudflare Workflow step count (excluding `step.sleep`, which does not
+ * count toward the step cap) for a remote import run so huge `--batch-days 1` runs fail fast
+ * with split guidance instead of hitting the 10,000-step limit mid-run.
+ *
+ * Per batch worst case:
+ *   1 (`export-start`) + `maxPollsPerBatch` (`export-status`) + 1 (`stage`)
+ *   + 1 (`plan`, excluding rare lease-busy retries) + `dayCount` (`load <day>`)
+ *   + 1 (`finalize`) + 1 (`advance-watermark`)
+ * Plus 4 fixed steps (`guard-rollback`, `prepare-run`, `cleanup-run`, `stop-container`).
+ */
+export function estimateWorstCaseImportSteps(
+  batches: readonly TargetBatch[],
+  maxPollsPerBatch = MAX_POLLS_PER_BATCH,
+): number {
+  let steps = 4;
+  for (const b of batches) {
+    steps += 1 + maxPollsPerBatch + 1 + 1 + b.dayCount + 1 + 1;
+  }
+  return steps;
 }
 
 /** Validates a Hapsu `project_id` or scope token against X2's `SCOPE_TOKEN_PATTERN`. */
