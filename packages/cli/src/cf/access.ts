@@ -26,10 +26,14 @@ import {
   isZeroTrustNotEnabledError,
   ZERO_TRUST_DASHBOARD_URL,
 } from "./api.ts";
+import { tokenEditLinks, zeroTrustLinks } from "./blockers.ts";
 import { isAccessChallengeResponse, poll } from "./deploy.ts";
 import { type StepProgressReporter, validateHostname } from "./domains.ts";
 import { discover, type Snapshot, workerDomains } from "./instance.ts";
 import type { InstanceNames } from "./naming.ts";
+import { isSshSession, launchDashboardUrl } from "./remediate.ts";
+import type { InitSession } from "./session.ts";
+import { validateTokenInput } from "./tokens-guide.ts";
 import { type SpinnerHandle, type WizardUi, withSpinner } from "./ui.ts";
 
 export { ZERO_TRUST_DASHBOARD_URL };
@@ -317,6 +321,10 @@ export async function preflightAccess(options: {
  */
 export async function promptAccess(options: {
   readonly api: CloudflareApi;
+  readonly session?: InitSession;
+  readonly openBrowser?: (url: string) => Promise<boolean>;
+  readonly env?: Io["env"];
+  readonly onInterrupt?: () => void;
   readonly ui: WizardUi;
   readonly names: InstanceNames;
   readonly snapshot: Snapshot;
@@ -324,7 +332,8 @@ export async function promptAccess(options: {
   readonly keepWorkersDev?: boolean;
   readonly onSpinner?: (spin: SpinnerHandle | undefined) => void;
 }): Promise<PlannedAccessConfig | null> {
-  const { api, ui, names, snapshot, keepWorkersDev, onSpinner } = options;
+  const { ui, names, snapshot, keepWorkersDev, onSpinner } = options;
+  const currentApi = () => options.session?.api ?? options.api;
   const mcpDomain = workerDomains(snapshot, names.worker.mcp)[0]?.hostname;
   if (!mcpDomain) return null;
 
@@ -335,14 +344,17 @@ export async function promptAccess(options: {
     return null;
   }
 
-  let allApps: AccessApp[];
+  let allApps: AccessApp[] | null = null;
+  let alreadyConfirmedAccess = false;
   try {
     allApps = await withSpinner(
       ui,
       "Checking Cloudflare Access (Zero Trust)...",
       (spin) => {
         onSpinner?.(spin);
-        return api.listAccessApps().finally(() => onSpinner?.(undefined));
+        return currentApi()
+          .listAccessApps()
+          .finally(() => onSpinner?.(undefined));
       },
       {
         onSuccess: () => "Cloudflare Access ready",
@@ -350,21 +362,207 @@ export async function promptAccess(options: {
       },
     );
   } catch (err) {
+    let needsAccess403Fix = err instanceof ApiError && err.status === 403;
     if (err instanceof ApiError && isZeroTrustNotEnabledError(err.status, err.message)) {
-      ui.info(
-        `Skipping Cloudflare Access (Zero Trust is not enabled on this account). Enable it at ${ZERO_TRUST_DASHBOARD_URL} and re-run \`hapsu init --name ${names.instance}\` later.`,
-      );
+      if (options.session && options.openBrowser) {
+        const wantEnable = await ui.confirm({
+          message: `Protect ${mcpDomain} with Cloudflare Access? (Zero Trust is not enabled yet — setup can guide you through enabling it)`,
+          initialValue: false,
+        });
+        if (wantEnable) {
+          alreadyConfirmedAccess = true;
+          const ztLinks = zeroTrustLinks(options.session.accountId);
+          if (isSshSession(options.env ?? {})) {
+            ui.link(ztLinks.displayUrl);
+          } else {
+            await launchDashboardUrl({
+              ui,
+              openBrowser: options.openBrowser,
+              displayUrl: ztLinks.displayUrl,
+              browserUrl: ztLinks.browserUrl,
+              ...(options.session.accountName ? { accountName: options.session.accountName } : {}),
+            });
+          }
+          let sawAccess403 = false;
+          const waited = await ui.waitForCondition({
+            message: "Waiting for Cloudflare Zero Trust initialization...",
+            resolvedMessage: () =>
+              sawAccess403
+                ? "Cloudflare Zero Trust enabled (deploy token now needs Access Edit permission)"
+                : "Cloudflare Zero Trust enabled",
+            ...(onSpinner ? { onSpinner } : {}),
+            ...(options.onInterrupt ? { onInterrupt: options.onInterrupt } : {}),
+            probe: async (signal) => {
+              try {
+                allApps = await currentApi().listAccessApps({ signal });
+                return { ok: true };
+              } catch (probeErr) {
+                if (probeErr instanceof ApiError && probeErr.status === 429) {
+                  return { ok: false, rateLimited: true };
+                }
+                // P2 #3: Once Zero Trust is enabled, a token lacking Access Edit starts returning
+                // 403 instead of Zero Trust not-enabled — break out into the 403 permission flow!
+                if (
+                  probeErr instanceof ApiError &&
+                  probeErr.status === 403 &&
+                  !isZeroTrustNotEnabledError(probeErr.status, probeErr.message)
+                ) {
+                  sawAccess403 = true;
+                  return { ok: true };
+                }
+                return { ok: false };
+              }
+            },
+          });
+          if (sawAccess403) {
+            needsAccess403Fix = true;
+          } else if (waited.kind !== "resolved" || allApps === null) {
+            ui.info(
+              `Skipping Cloudflare Access (Zero Trust not yet enabled). Enable it at ${ZERO_TRUST_DASHBOARD_URL} and re-run \`hapsu init --name ${names.instance}\` later.`,
+            );
+            return null;
+          }
+        }
+      }
+      if (allApps === null && !needsAccess403Fix) {
+        ui.info(
+          `Skipping Cloudflare Access (Zero Trust is not enabled on this account). Enable it at ${ZERO_TRUST_DASHBOARD_URL} and re-run \`hapsu init --name ${names.instance}\` later.`,
+        );
+        return null;
+      }
+    }
+
+    if (needsAccess403Fix) {
+      if (options.session && options.openBrowser) {
+        const wantFix = alreadyConfirmedAccess
+          ? true
+          : await ui.confirm({
+              message: `Protect ${mcpDomain} with Cloudflare Access? (deploy token lacks Access: Apps and Policies Edit — setup can wait while you add it)`,
+              initialValue: false,
+            });
+        if (wantFix) {
+          alreadyConfirmedAccess = true;
+          let defaultToSkip = false;
+          for (;;) {
+            const canSwap = options.session.canSwapDeployToken();
+            const act = await ui.select<"edit" | "swap" | "skip">({
+              message: "Grant Access: Apps and Policies Edit to configure Cloudflare Access",
+              initialValue: defaultToSkip ? "skip" : "edit",
+              options: [
+                {
+                  value: "edit",
+                  label: isSshSession(options.env ?? {})
+                    ? "Wait while I add Access Edit to the deploy token (auto-checks every 4s)"
+                    : "Open API Tokens to add Access: Apps and Policies Edit & auto-detect",
+                  hint: "Edit keeps the same token value",
+                },
+                ...(canSwap
+                  ? [
+                      {
+                        value: "swap" as const,
+                        label: "Paste a replacement deploy token with Access Edit",
+                      },
+                    ]
+                  : []),
+                { value: "skip", label: "Skip Cloudflare Access for now" },
+              ],
+            });
+            if (act === "edit") {
+              const links = tokenEditLinks(
+                options.session.deployTokenScope,
+                options.session.accountId,
+              );
+              if (isSshSession(options.env ?? {})) {
+                ui.link(links.displayUrl);
+              } else {
+                await launchDashboardUrl({
+                  ui,
+                  openBrowser: options.openBrowser,
+                  displayUrl: links.displayUrl,
+                  browserUrl: links.browserUrl,
+                  ...(options.session.accountName
+                    ? { accountName: options.session.accountName }
+                    : {}),
+                });
+              }
+              const waited = await ui.waitForCondition({
+                message: "Waiting for Access: Apps and Policies permission...",
+                resolvedMessage: () => "Cloudflare Access permission detected",
+                ...(onSpinner ? { onSpinner } : {}),
+                ...(options.onInterrupt ? { onInterrupt: options.onInterrupt } : {}),
+                probe: async (signal) => {
+                  try {
+                    allApps = await currentApi().listAccessApps({ signal });
+                    return { ok: true };
+                  } catch (probeErr) {
+                    if (probeErr instanceof ApiError && probeErr.status === 429) {
+                      return { ok: false, rateLimited: true };
+                    }
+                    return { ok: false };
+                  }
+                },
+              });
+              if (waited.kind === "resolved" && allApps !== null) break;
+              if (waited.kind === "menu" || waited.kind === "timeout") {
+                if (waited.kind === "timeout") defaultToSkip = true;
+                continue;
+              }
+              allApps = null;
+              break;
+            }
+            if (act === "swap") {
+              const candidate = (
+                await ui.password({
+                  message: "Paste your replacement Cloudflare deploy token (hidden)",
+                  validate: (v) => validateTokenInput(v, { kind: "deploy" }),
+                })
+              ).trim();
+              const sessionRef = options.session;
+              const committed = await withSpinner(
+                ui,
+                "Verifying replacement Cloudflare deploy token...",
+                () => sessionRef.verifyAndCommitToken("deploy", candidate),
+                {
+                  onSuccess: (r) =>
+                    r.ok
+                      ? "Replacement deploy token verified"
+                      : "Replacement deploy token rejected",
+                  onError: () => "Verification failed for replacement deploy token",
+                },
+              );
+              if (committed.ok) {
+                allApps = await currentApi()
+                  .listAccessApps()
+                  .catch(() => null);
+                if (allApps !== null) break;
+                ui.error("Replacement deploy token still cannot list Cloudflare Access apps.");
+              } else {
+                ui.error(committed.error);
+                const failedChecks = (committed.checks ?? []).filter((c) => !c.ok);
+                if (failedChecks.length > 0) {
+                  ui.note(
+                    failedChecks.map((c) => `- ${c.name}: ${c.detail}`).join("\n"),
+                    "Missing permissions",
+                  );
+                }
+              }
+              continue;
+            }
+            break;
+          }
+        }
+      }
+      if (allApps === null) {
+        ui.info(
+          `Skipping Cloudflare Access (deploy token lacks Access: Apps and Policies Edit). Grant that permission and re-run \`hapsu init --name ${names.instance}\` later if you want team Access protection.`,
+        );
+        return null;
+      }
+    } else if (allApps === null) {
+      const detail = err instanceof Error ? err.message : String(err);
+      ui.warn(`Skipping Cloudflare Access (${detail}).`);
       return null;
     }
-    if (err instanceof ApiError && err.status === 403) {
-      ui.info(
-        `Skipping Cloudflare Access (deploy token lacks Access: Apps and Policies Edit). Grant that permission and re-run \`hapsu init --name ${names.instance}\` later if you want team Access protection.`,
-      );
-      return null;
-    }
-    const detail = err instanceof Error ? err.message : String(err);
-    ui.warn(`Skipping Cloudflare Access (${detail}).`);
-    return null;
   }
 
   const { owned, foreign } = findConflictingAccessApp(allApps, mcpDomain, names.worker.mcp);
@@ -377,7 +575,9 @@ export async function promptAccess(options: {
 
   // If workers.dev state cannot be read, assume it may still be enabled so we offer to disable it.
   const mcpWorkersDevOn = snapshot.workers.mcp
-    ? await api.workerSubdomainEnabled(names.worker.mcp).catch(() => true)
+    ? await currentApi()
+        .workerSubdomainEnabled(names.worker.mcp)
+        .catch(() => true)
     : false;
 
   if (owned && snapshot.mcpAccessAud === owned.aud && !mcpWorkersDevOn) {
@@ -396,12 +596,20 @@ export async function promptAccess(options: {
     return finish ? { domain: mcpDomain, allowRules: [], existingApp: owned } : null;
   }
 
-  const devNotice = mcpWorkersDevOn ? `this will disable workers.dev on ${names.worker.mcp}; ` : "";
-  const enable = await ui.confirm({
-    message: `Protect ${mcpDomain} with Cloudflare Access? (${devNotice}recommended for teams; requires Zero Trust)`,
-    initialValue: options.alreadyComplete,
-  });
-  if (!enable) return null;
+  if (!alreadyConfirmedAccess) {
+    const devNotice = mcpWorkersDevOn
+      ? `this will disable workers.dev on ${names.worker.mcp}; `
+      : "";
+    const enable = await ui.confirm({
+      message: `Protect ${mcpDomain} with Cloudflare Access? (${devNotice}recommended for teams; requires Zero Trust)`,
+      initialValue: options.alreadyComplete,
+    });
+    if (!enable) return null;
+  } else if (mcpWorkersDevOn) {
+    ui.info(
+      `Note: enabling Cloudflare Access will also disable workers.dev on ${names.worker.mcp}.`,
+    );
+  }
 
   const rawAllow = await ui.text({
     message:

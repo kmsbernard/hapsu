@@ -737,8 +737,9 @@ describe("cf init resume", () => {
     fake.failWrangler = (args) => (args[0] === "deploy" ? "deploy failed" : undefined);
     const res = await cf(fake, ["init", "--name", NAME], {
       interactive: true,
-      // Accept default project, standard quota, confirm deployment, then type instance name to tear down.
-      answers: ["", "", "y", NAME],
+      // Accept default project, standard quota, confirm deployment, choose teardown in recovery menu,
+      // then type exact instance name to confirm tearing down.
+      answers: ["", "", "y", "3", NAME],
     });
     expect(res.code).toBe(1);
     expect(res.prompts.at(-1)).toContain(`Tear down ${NAME} now?`);

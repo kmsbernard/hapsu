@@ -77,11 +77,13 @@ export interface Blocker {
   readonly detail?: string;
 }
 
-export function toRemediationJson(blocker: Blocker): RemediationJson {
+export function toRemediationJson(blocker: Blocker, instanceName?: string): RemediationJson {
+  const rawFix = blocker.nonInteractiveFix ?? blocker.steps.join(" ");
+  const fix = instanceName ? rawFix.replaceAll("<instance>", instanceName) : rawFix;
   return {
     code: blocker.code,
     title: blocker.title,
-    fix: blocker.nonInteractiveFix ?? blocker.steps.join(" "),
+    fix,
     ...(blocker.displayUrl ? { url: blocker.displayUrl } : {}),
   };
 }
@@ -181,7 +183,7 @@ const RESOURCE_LIMIT_RE =
 const DATA_TOKEN_REJECTED_RE =
   /(?:catalog|r2)[\s_-]*token.*(?:invalid|unauthorized|forbidden|expired|denied)|(?:invalid|unauthorized|forbidden|expired|denied)\s+(?:catalog|r2)[\s_-]*(?:token|credential)|s3\s+credential/i;
 const LOCAL_PERMISSION_RE =
-  /\b(?:EACCES|EPERM)\b|docker\s+daemon\s+socket|got\s+permission\s+denied\s+while\s+trying\s+to\s+connect/i;
+  /\b(?:EACCES|EPERM)\b|docker\s+daemon\s+socket|got\s+permission\s+denied\s+while\s+trying\s+to\s+connect|cannot\s+connect\s+to\s+the\s+docker\s+daemon|is\s+the\s+docker\s+daemon\s+running|docker\s+daemon\s+is\s+not\s+running/i;
 const CF_AUTH_DENIED_RE =
   /\b(?:HTTP|status(?:\s+code)?)\s*:?\s*(?:401|403)\b|\b(?:Authentication error|Invalid access token)\b/i;
 const TRANSIENT_RE =

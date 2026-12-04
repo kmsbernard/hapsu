@@ -591,10 +591,11 @@ export class CloudflareApi {
   }
 
   /** Active Cloudflare zones in this account (uses root `/zones` endpoint). */
-  async listActiveZones(): Promise<ZoneInfo[]> {
+  async listActiveZones(options: RequestOptions = {}): Promise<ZoneInfo[]> {
     const items = await this.list<{ id?: string; name?: string; status?: string }>(
       `${CF_API}/zones?account.id=${encodeURIComponent(this.accountId)}&status=active`,
       50,
+      options,
     );
     return items
       .filter(
@@ -771,8 +772,8 @@ export class CloudflareApi {
   }
 
   /** Lists Cloudflare Zero Trust Access applications in the account. */
-  async listAccessApps(): Promise<AccessApp[]> {
-    const items = await this.list<RawAccessApp>("/access/apps", 50);
+  async listAccessApps(options: RequestOptions = {}): Promise<AccessApp[]> {
+    const items = await this.list<RawAccessApp>("/access/apps", 50, options);
     return items.map(parseAccessApp).filter((a): a is AccessApp => a !== null);
   }
 

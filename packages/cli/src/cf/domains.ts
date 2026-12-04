@@ -17,9 +17,12 @@
 
 import { type Io, UsageError } from "../io.ts";
 import { ApiError, type CloudflareApi, type ZoneInfo } from "./api.ts";
+import { tokenEditLinks } from "./blockers.ts";
 import { verifyHealth } from "./deploy.ts";
 import { discover, isMcpAccessProtected, type Snapshot, workerDomains } from "./instance.ts";
 import type { InstanceNames } from "./naming.ts";
+import { isSshSession, launchDashboardUrl } from "./remediate.ts";
+import type { InitSession } from "./session.ts";
 import { type SpinnerHandle, type WizardUi, withSpinner } from "./ui.ts";
 
 export type DomainApp = "ingest" | "mcp";
@@ -247,6 +250,10 @@ export async function preflightCustomDomains(options: {
  */
 export async function promptCustomDomains(options: {
   readonly api: CloudflareApi;
+  readonly session?: InitSession;
+  readonly openBrowser?: (url: string) => Promise<boolean>;
+  readonly env?: Io["env"];
+  readonly onInterrupt?: () => void;
   readonly ui: WizardUi;
   readonly names: InstanceNames;
   readonly snapshot: Snapshot;
@@ -254,7 +261,8 @@ export async function promptCustomDomains(options: {
   readonly keepWorkersDev?: boolean;
   readonly onSpinner?: (spin: SpinnerHandle | undefined) => void;
 }): Promise<{ readonly targets: PlannedDomainTarget[]; readonly disableWorkersDev: boolean }> {
-  const { api, ui, names, snapshot, keepWorkersDev, onSpinner } = options;
+  const { ui, names, snapshot, keepWorkersDev, onSpinner } = options;
+  const currentApi = () => options.session?.api ?? options.api;
 
   const existingIngest = workerDomains(snapshot, names.worker.ingest);
   const existingMcp = workerDomains(snapshot, names.worker.mcp);
@@ -263,10 +271,14 @@ export async function promptCustomDomains(options: {
   // finish verifying a half-attached domain and disable workers.dev (important for D10 Access).
   const [ingestDevOn, mcpDevOn] = await Promise.all([
     existingIngest.length > 0 && snapshot.workers.ingest
-      ? api.workerSubdomainEnabled(names.worker.ingest).catch(() => false)
+      ? currentApi()
+          .workerSubdomainEnabled(names.worker.ingest)
+          .catch(() => false)
       : Promise.resolve(false),
     existingMcp.length > 0 && snapshot.workers.mcp
-      ? api.workerSubdomainEnabled(names.worker.mcp).catch(() => false)
+      ? currentApi()
+          .workerSubdomainEnabled(names.worker.mcp)
+          .catch(() => false)
       : Promise.resolve(false),
   ]);
 
@@ -325,14 +337,17 @@ export async function promptCustomDomains(options: {
   }
 
   // Case 2: At least one Worker has no Custom Domain yet — list active zones once.
-  let zones: ZoneInfo[];
+  let zones: ZoneInfo[] | null = null;
+  let alreadyConfirmedDomains = false;
   try {
     zones = await withSpinner(
       ui,
       "Checking active Cloudflare zones for Custom Domains...",
       (spin) => {
         onSpinner?.(spin);
-        return api.listActiveZones().finally(() => onSpinner?.(undefined));
+        return currentApi()
+          .listActiveZones()
+          .finally(() => onSpinner?.(undefined));
       },
       {
         onSuccess: (z) =>
@@ -344,29 +359,130 @@ export async function promptCustomDomains(options: {
     );
   } catch (err) {
     const detail = err instanceof ApiError ? err.message : String(err);
-    ui.warn(
-      `Skipping Custom Domains (${detail}). Grant Zone > Zone > Read to pick zones interactively, or pass --ingest-domain / --mcp-domain directly.`,
-    );
-    return { targets: [], disableWorkersDev: false };
+    const isZone403 = err instanceof ApiError && err.status === 403;
+    if (isZone403 && options.session && options.openBrowser) {
+      const fixOrManual = await ui.confirm({
+        message:
+          "Could not list Cloudflare zones (Zone Read missing). Add Zone Read or enter Custom Domains manually?",
+        initialValue: false,
+      });
+      if (fixOrManual) {
+        let resolvedViaRecovery = false;
+        let defaultToSkip = false;
+        for (;;) {
+          const mode = await ui.select<"edit" | "manual" | "skip">({
+            message: "How would you like to configure Custom Domains?",
+            initialValue: defaultToSkip ? "skip" : "edit",
+            options: [
+              {
+                value: "edit",
+                label: isSshSession(options.env ?? {})
+                  ? "Wait while I add Zone Read to the deploy token (auto-checks every 4s)"
+                  : "Open API Tokens to add Zone Read & auto-detect",
+                hint: "Edit keeps the same token value",
+              },
+              {
+                value: "manual",
+                label: "Enter hostnames manually (skip zone lookup)",
+              },
+              { value: "skip", label: "Skip Custom Domains for now" },
+            ],
+          });
+          if (mode === "edit") {
+            const links = tokenEditLinks(
+              options.session.deployTokenScope,
+              options.session.accountId,
+            );
+            if (isSshSession(options.env ?? {})) {
+              ui.link(links.displayUrl);
+            } else {
+              await launchDashboardUrl({
+                ui,
+                openBrowser: options.openBrowser,
+                displayUrl: links.displayUrl,
+                browserUrl: links.browserUrl,
+                ...(options.session.accountName
+                  ? { accountName: options.session.accountName }
+                  : {}),
+              });
+            }
+            const waited = await ui.waitForCondition({
+              message: "Waiting for Zone Read permission...",
+              resolvedMessage: () => "Zone Read permission detected",
+              ...(onSpinner ? { onSpinner } : {}),
+              ...(options.onInterrupt ? { onInterrupt: options.onInterrupt } : {}),
+              probe: async (signal) => {
+                try {
+                  zones = await currentApi().listActiveZones({ signal });
+                  return { ok: true };
+                } catch (probeErr) {
+                  if (probeErr instanceof ApiError && probeErr.status === 429) {
+                    return { ok: false, rateLimited: true };
+                  }
+                  return { ok: false };
+                }
+              },
+            });
+            if (waited.kind === "resolved" && zones !== null) {
+              alreadyConfirmedDomains = true;
+              resolvedViaRecovery = true;
+              break;
+            }
+            if (waited.kind === "menu" || waited.kind === "timeout") {
+              if (waited.kind === "timeout") defaultToSkip = true;
+              continue;
+            }
+            break;
+          }
+          if (mode === "manual") {
+            zones = null; // sentinel for manual hostname entry without zone lookup
+            resolvedViaRecovery = true;
+            break;
+          }
+          break;
+        }
+        if (!resolvedViaRecovery) {
+          ui.warn(
+            `Skipping Custom Domains (${detail}). Grant Zone > Zone > Read to pick zones interactively, or pass --ingest-domain / --mcp-domain directly.`,
+          );
+          return { targets: [], disableWorkersDev: false };
+        }
+      } else {
+        ui.warn(
+          `Skipping Custom Domains (${detail}). Grant Zone > Zone > Read to pick zones interactively, or pass --ingest-domain / --mcp-domain directly.`,
+        );
+        return { targets: [], disableWorkersDev: false };
+      }
+    } else {
+      ui.warn(
+        `Skipping Custom Domains (${detail}). Grant Zone > Zone > Read to pick zones interactively, or pass --ingest-domain / --mcp-domain directly.`,
+      );
+      return { targets: [], disableWorkersDev: false };
+    }
   }
 
-  if (zones.length === 0) {
+  if (zones !== null && zones.length === 0) {
     ui.info(
       `No active Cloudflare zones in this account — skipping Custom Domains. Add a zone later and re-run \`hapsu init --name ${names.instance}\`.`,
     );
     return { targets: [], disableWorkersDev: false };
   }
 
-  const attach = await ui.confirm({
-    message:
-      "Attach Custom Domains for ingest and MCP? (recommended for production & enables MCP cache)",
-    initialValue: options.alreadyComplete,
-  });
-  if (!attach) return { targets: [], disableWorkersDev: false };
+  if (zones !== null && !alreadyConfirmedDomains) {
+    const attach = await ui.confirm({
+      message:
+        "Attach Custom Domains for ingest and MCP? (recommended for production & enables MCP cache)",
+      initialValue: options.alreadyComplete,
+    });
+    if (!attach) return { targets: [], disableWorkersDev: false };
+  }
 
-  const zoneList = zones.map((z) => z.name).join(", ");
-  const sampleZone = (zones[0] as ZoneInfo).name;
-  ui.info(`Active Cloudflare zones: ${zoneList}`);
+  const resolvedZones = zones;
+  const zoneList = resolvedZones ? resolvedZones.map((z) => z.name).join(", ") : "";
+  const sampleZone = resolvedZones?.[0]?.name ?? "example.com";
+  if (resolvedZones) {
+    ui.info(`Active Cloudflare zones: ${zoneList}`);
+  }
 
   const validateInZone = (raw: string, otherHost?: string): string | undefined => {
     const trimmed = raw.trim();
@@ -377,7 +493,7 @@ export async function promptCustomDomains(options: {
     if (otherHost && host === otherHost) {
       return "Ingest and MCP must use different hostnames";
     }
-    if (!matchZoneForHostname(host, zones)) {
+    if (resolvedZones && !matchZoneForHostname(host, resolvedZones)) {
       return `Hostname must belong to an active zone in this account (${zoneList})`;
     }
     return undefined;
@@ -395,7 +511,7 @@ export async function promptCustomDomains(options: {
     });
     if (rawIngest.trim()) {
       chosenIngest = normalizeHostname(rawIngest);
-      const zone = matchZoneForHostname(chosenIngest, zones);
+      const zone = resolvedZones ? matchZoneForHostname(chosenIngest, resolvedZones) : undefined;
       targets.push({
         app: "ingest",
         hostname: chosenIngest,
@@ -409,7 +525,7 @@ export async function promptCustomDomains(options: {
       ui.info(
         `ingest already has Custom Domain ${chosenIngest} (workers.dev still enabled — will re-verify)`,
       );
-      const zone = matchZoneForHostname(chosenIngest, zones);
+      const zone = resolvedZones ? matchZoneForHostname(chosenIngest, resolvedZones) : undefined;
       targets.push({
         app: "ingest",
         hostname: chosenIngest,
@@ -430,7 +546,7 @@ export async function promptCustomDomains(options: {
     });
     if (rawMcp.trim()) {
       const host = normalizeHostname(rawMcp);
-      const zone = matchZoneForHostname(host, zones);
+      const zone = resolvedZones ? matchZoneForHostname(host, resolvedZones) : undefined;
       targets.push({
         app: "mcp",
         hostname: host,
@@ -442,7 +558,7 @@ export async function promptCustomDomains(options: {
     const host = existingMcp[0].hostname;
     if (mcpDevOn && !keepWorkersDev) {
       ui.info(`mcp already has Custom Domain ${host} (workers.dev still enabled — will re-verify)`);
-      const zone = matchZoneForHostname(host, zones);
+      const zone = resolvedZones ? matchZoneForHostname(host, resolvedZones) : undefined;
       targets.push({
         app: "mcp",
         hostname: host,

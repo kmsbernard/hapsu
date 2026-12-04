@@ -693,15 +693,16 @@ describe("guided cf init (interactive terminal)", () => {
     expect(fake.buckets.has(NAME)).toBe(true);
   });
 
-  it("guided + --teardown-on-failure tears down automatically without asking on failure", async () => {
+  it("guided + --teardown-on-failure tears down automatically without asking for name when Stop & tear down is explicitly chosen", async () => {
     const fake = new FakeCloudflare();
     fake.failWrangler = (args) => (args[0] === "deploy" ? "deploy boom" : undefined);
     const res = await cf(fake, ["init", "--name", NAME, "--teardown-on-failure"], {
       interactive: true,
-      answers: ["", "standard", "y"],
+      // project, quota, confirm deploy, then explicitly pick "3" (Stop here and tear down (--teardown-on-failure)).
+      answers: ["", "standard", "y", "3"],
     });
     expect(res.code).toBe(1);
-    // Only project, quota, and confirm prompts — NO teardown prompt.
+    // Recovery menu ran first, and choosing Stop & tear down skipped the typed-name confirmation.
     expect(res.prompts.some((p) => p.includes("Tear down"))).toBe(false);
     expect(fake.inventory().filter((r) => r.includes("abc123"))).toEqual([]);
   });

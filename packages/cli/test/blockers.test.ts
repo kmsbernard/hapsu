@@ -196,6 +196,19 @@ describe("Stage 1: blockers & dashboard URLs", () => {
     });
     expect(dataTokenErr.code).toBe("data_token_write_denied");
 
+    const dockerNotRunning = classifyStepFailure({
+      stepId: "deploy_cleanup",
+      stepLabel: "deploy Worker cleanup",
+      output:
+        "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+    });
+    expect(dockerNotRunning.code).toBe("docker_not_running");
+    expect(dockerNotRunning.mode).toBe("local_autopoll");
+    expect(toRemediationJson(dockerNotRunning, "hapsu-t1-abc123").fix).toContain(
+      "hapsu init --name hapsu-t1-abc123",
+    );
+    expect(toRemediationJson(dockerNotRunning, "hapsu-t1-abc123").fix).not.toContain("<instance>");
+
     const unknown = classifyStepFailure({
       stepId: "deploy_cleanup",
       stepLabel: "deploy Worker cleanup",

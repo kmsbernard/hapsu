@@ -17,6 +17,29 @@ export function existingStreamIds(snapshot: Snapshot, names: InstanceNames): Rec
   return streamIds;
 }
 
+export interface DeployFailureMeta {
+  readonly exitCode?: number;
+  readonly timedOut?: boolean;
+  readonly attempts?: number;
+  readonly fullOutput: string;
+}
+
+export class DeployWorkerError extends Error {
+  override name = "DeployWorkerError";
+  readonly exitCode?: number;
+  readonly timedOut?: boolean;
+  readonly attempts?: number;
+  readonly fullOutput: string;
+
+  constructor(message: string, meta: DeployFailureMeta) {
+    super(message);
+    if (meta.exitCode !== undefined) this.exitCode = meta.exitCode;
+    if (meta.timedOut !== undefined) this.timedOut = meta.timedOut;
+    if (meta.attempts !== undefined) this.attempts = meta.attempts;
+    this.fullOutput = meta.fullOutput;
+  }
+}
+
 export async function deployWorker(
   wrangler: WranglerRunner,
   source: DeploySource,
@@ -44,7 +67,15 @@ export async function deployWorker(
     );
     if (res.code !== 0) {
       const attempts = res.attempts > 1 ? ` (after ${res.attempts} attempts)` : "";
-      throw new Error(`wrangler deploy exited ${res.code}${attempts}:\n${tail(res.output, 20)}`);
+      throw new DeployWorkerError(
+        `wrangler deploy exited ${res.code}${attempts}:\n${tail(res.output, 20)}`,
+        {
+          exitCode: res.code,
+          ...(res.timedOut ? { timedOut: true } : {}),
+          attempts: res.attempts,
+          fullOutput: res.output,
+        },
+      );
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

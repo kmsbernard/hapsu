@@ -20,11 +20,13 @@ import {
   checkDeployTokenDetailed,
   checkWorkersPaidPlan,
   checkWorkersSubdomain,
+  DATA_TOKEN_ENV,
   probeSinglePath,
   probeWorkersPaidPlan,
   probeWorkersSubdomain,
 } from "./context.ts";
 import { TABLES } from "./naming.ts";
+import type { InitSession } from "./session.ts";
 import type { DeploySource } from "./source.ts";
 import { deployTokenTemplateUrl, validateTokenInput } from "./tokens-guide.ts";
 import { CancelledError, paint, type SpinnerHandle, type WizardUi, withSpinner } from "./ui.ts";
@@ -898,4 +900,353 @@ export async function runAccountPreflightWithRepair(
     }
     cachedDeployChecks = undefined;
   }
+}
+
+export type StepRecoveryAction =
+  | { readonly kind: "retry" }
+  | { readonly kind: "stop"; readonly explicit: boolean }
+  | { readonly kind: "teardown" };
+
+export interface RemediateStepOptions {
+  readonly ui: WizardUi;
+  readonly env: Io["env"];
+  readonly openBrowser: (url: string) => Promise<boolean>;
+  readonly fetch: typeof fetch;
+  readonly retry: RetryDeps;
+  readonly dockerAvailable: () => Promise<boolean>;
+  readonly session: InitSession;
+  readonly blocker: Blocker;
+  readonly consecutiveSameCode: number;
+  /** True when `--teardown-on-failure` was passed (only an explicit Stop triggers auto-teardown). */
+  readonly teardownOnFailure?: boolean;
+  readonly onSpinner?: (spin: SpinnerHandle | undefined) => void;
+  /** Invoked on Ctrl+C during raw-mode polling so `runInit` can emit credentials cleanly. */
+  readonly onInterrupt?: () => void;
+}
+
+/**
+ * Interactive Phase 3 step-failure recovery menu (`applyInit`).
+ *
+ * Enforces:
+ * - P0-2 Option A: only offers data-token / single-token deploy swap before any token-bearing step
+ *   has succeeded; otherwise explains why and steers to teardown/restart.
+ * - P1-12: defaults to `"stop"` after 3 consecutive identical failures or on `"unclassified"`,
+ *   and treats Ctrl+C inside the menu (`CancelledError`) as `"stop"` (keep created resources).
+ */
+export async function remediateStepFailure(
+  options: RemediateStepOptions,
+): Promise<StepRecoveryAction> {
+  const { ui, env, openBrowser, fetch: fetchImpl, retry, session, blocker } = options;
+  renderBlockerNote(ui, blocker);
+
+  const defaultStop = options.consecutiveSameCode >= 3 || blocker.code === "unclassified";
+  if (options.consecutiveSameCode >= 3) {
+    ui.warn(
+      `This step has failed ${options.consecutiveSameCode} times in a row with "${blocker.code}". Defaulting to stop & keep progress.`,
+    );
+  }
+
+  const canSwapDeploy = session.canSwapDeployToken();
+  const canSwapData = session.canSwapDataToken();
+  const wantsDataSwap =
+    blocker.code === "data_token_write_denied" || blocker.ambiguousToken === true;
+  const wantsDeploySwap =
+    blocker.code === "deploy_write_perm_denied" ||
+    blocker.code === "deploy_token_invalid" ||
+    blocker.code === "env_token_missing_perm";
+
+  if (wantsDataSwap && !canSwapData) {
+    ui.warn(
+      `Earlier catalog/sink steps already stored the previous ${DATA_TOKEN_ENV}. ` +
+        "To avoid mixed credentials across sinks and Workers, tear down this partial instance and restart.",
+    );
+  }
+  if (wantsDeploySwap && !canSwapDeploy) {
+    ui.warn(
+      "Earlier steps already stored the deploy token (--single-token mode). " +
+        "Tear down this partial instance and restart to replace it safely.",
+    );
+  }
+
+  type Choice =
+    | "cli_subdomain"
+    | "browser"
+    | "wait_docker"
+    | "swap_deploy"
+    | "swap_data"
+    | "retry"
+    | "keep"
+    | "stop"
+    | "teardown";
+
+  const menuOptions: { value: Choice; label: string; hint?: string }[] = [];
+
+  if (blocker.code === "workers_dev_unregistered") {
+    menuOptions.push({
+      value: "cli_subdomain",
+      label: "Register a workers.dev subdomain & retry this step",
+    });
+  }
+  if (blocker.code === "docker_not_running") {
+    menuOptions.push({
+      value: "wait_docker",
+      label: "Wait & auto-detect Docker, then retry this step",
+    });
+  }
+  if (
+    blocker.displayUrl &&
+    blocker.browserUrl &&
+    !blocker.entitlementLag &&
+    blocker.code !== "workers_dev_unregistered"
+  ) {
+    menuOptions.push({
+      value: "browser",
+      label: isSshSession(env)
+        ? blocker.pollable
+          ? "Wait while I fix this in Cloudflare Dashboard (auto-checks every 4s)"
+          : "I've opened the link above — retry this step when ready"
+        : blocker.pollable
+          ? "Open Cloudflare Dashboard & auto-detect, then retry this step"
+          : "Open Cloudflare Dashboard to fix this, then retry this step",
+      ...(blocker.mode === "token_fix"
+        ? { hint: "Edit keeps the same token value (do not click Roll)" }
+        : {}),
+    });
+  }
+  if (wantsDeploySwap && canSwapDeploy) {
+    menuOptions.push({
+      value: "swap_deploy",
+      label: "Paste a replacement deploy token & retry this step",
+      hint: "verified against this account before replacing",
+    });
+  }
+  if (wantsDataSwap && canSwapData) {
+    menuOptions.push({
+      value: "swap_data",
+      label: `Paste a replacement ${DATA_TOKEN_ENV} & retry this step`,
+      hint: "verified against this account before replacing",
+    });
+  }
+  menuOptions.push({ value: "retry", label: "Retry this step now" });
+  if (options.teardownOnFailure) {
+    // P0-1 / P0-5: When --teardown-on-failure is set in guided mode, never let Enter-on-default
+    // or Ctrl+C tear down silently. Keep a safe "keep" option as the Stop default, and label the
+    // automatic teardown option explicitly.
+    menuOptions.push(
+      {
+        value: "keep",
+        label: "Stop here (keep created resources for later resume)",
+      },
+      {
+        value: "stop",
+        label: "Stop here and tear down (--teardown-on-failure)",
+        hint: "deletes created resources without re-prompting",
+      },
+    );
+  } else {
+    menuOptions.push(
+      { value: "stop", label: "Stop here (keep created resources for later resume)" },
+      {
+        value: "teardown",
+        label: "Tear down created resources & exit",
+        hint: "requires typing instance name",
+      },
+    );
+  }
+
+  const defaultStopChoice: Choice = options.teardownOnFailure ? "keep" : "stop";
+  const initialValue: Choice = defaultStop ? defaultStopChoice : (menuOptions[0]?.value ?? "retry");
+
+  let choice: Choice;
+  try {
+    choice = await ui.select<Choice>({
+      message: "How would you like to proceed?",
+      initialValue,
+      options: menuOptions,
+    });
+  } catch (err) {
+    if (err instanceof CancelledError) return { kind: "stop", explicit: false };
+    throw err;
+  }
+
+  if (choice === "keep") return { kind: "stop", explicit: false };
+  if (choice === "stop") return { kind: "stop", explicit: true };
+  if (choice === "teardown") return { kind: "teardown" };
+  if (choice === "retry") return { kind: "retry" };
+
+  try {
+    if (choice === "cli_subdomain") {
+      const sub = await registerSubdomainInline({
+        ui,
+        api: session.api,
+        openBrowser,
+        env,
+        fetch: fetchImpl,
+        retry,
+        token: session.tokens.deploy,
+        accountId: session.accountId,
+        ...(session.accountName ? { accountName: session.accountName } : {}),
+        ...(options.onSpinner ? { onSpinner: options.onSpinner } : {}),
+      });
+      if (sub.resolved) {
+        if (sub.registeredFresh) session.markRegisteredSubdomain();
+        return { kind: "retry" };
+      }
+      return { kind: "stop", explicit: false };
+    }
+
+    if (choice === "wait_docker") {
+      const waited = await ui.waitForCondition({
+        message: "Waiting for Docker daemon (`docker info`)...",
+        intervalMs: 3_000,
+        resolvedMessage: () => "Docker daemon detected",
+        ...(options.onSpinner ? { onSpinner: options.onSpinner } : {}),
+        ...(options.onInterrupt ? { onInterrupt: options.onInterrupt } : {}),
+        probe: async () => ({ ok: await options.dockerAvailable() }),
+      });
+      if (waited.kind === "resolved") return { kind: "retry" };
+      if (waited.kind === "cancelled") return { kind: "stop", explicit: false };
+      return await remediateStepFailure({
+        ...options,
+        consecutiveSameCode:
+          waited.kind === "timeout"
+            ? Math.max(options.consecutiveSameCode, 3)
+            : options.consecutiveSameCode,
+      });
+    }
+
+    if (choice === "browser") {
+      if (!isSshSession(env) && blocker.displayUrl && blocker.browserUrl) {
+        await launchDashboardUrl({
+          ui,
+          openBrowser,
+          displayUrl: blocker.displayUrl,
+          browserUrl: blocker.browserUrl,
+          ...(session.accountName ? { accountName: session.accountName } : {}),
+        });
+      }
+      if (blocker.pollable && blocker.code === "r2_not_enabled") {
+        const waited = await ui.waitForCondition({
+          message: "Waiting for R2 Object Storage activation...",
+          resolvedMessage: () => "R2 Object Storage enabled",
+          ...(options.onSpinner ? { onSpinner: options.onSpinner } : {}),
+          ...(options.onInterrupt ? { onInterrupt: options.onInterrupt } : {}),
+          probe: async (signal) => {
+            const p = await probeSinglePath(
+              session.tokens.deploy,
+              session.accountId,
+              "/r2/buckets?per_page=1",
+              fetchImpl,
+              retry,
+              signal,
+            );
+            if (p.status === "ok") return { ok: true };
+            if (p.status === "unknown" && p.rateLimited) return { ok: false, rateLimited: true };
+            return { ok: false };
+          },
+        });
+        if (waited.kind === "resolved") return { kind: "retry" };
+        if (waited.kind === "cancelled") return { kind: "stop", explicit: false };
+        // P1-1: 'm' or soft timeout returns to the recovery menu instead of ending init.
+        // After a soft timeout, default the reopened menu to Stop so Enter cannot loop forever.
+        return await remediateStepFailure({
+          ...options,
+          consecutiveSameCode:
+            waited.kind === "timeout"
+              ? Math.max(options.consecutiveSameCode, 3)
+              : options.consecutiveSameCode,
+        });
+      }
+      if (blocker.code === "deploy_paid_plan_required") {
+        // If Billing Read is available, allow auto-poll; otherwise fall through to Enter confirm.
+        const probeFirst = await probeWorkersPaidPlan(
+          session.tokens.deploy,
+          session.accountId,
+          fetchImpl,
+          retry,
+        );
+        if (probeFirst.status === "paid") {
+          session.markUpgradedPaid();
+          return { kind: "retry" };
+        }
+        if (probeFirst.status === "not_detected") {
+          const waited = await ui.waitForCondition({
+            message: "Waiting for Workers Paid subscription...",
+            resolvedMessage: () => "Workers Paid plan detected",
+            ...(options.onSpinner ? { onSpinner: options.onSpinner } : {}),
+            ...(options.onInterrupt ? { onInterrupt: options.onInterrupt } : {}),
+            probe: async (signal) => {
+              const p = await probeWorkersPaidPlan(
+                session.tokens.deploy,
+                session.accountId,
+                fetchImpl,
+                retry,
+                signal,
+              );
+              if (p.status === "paid") return { ok: true };
+              if (p.status === "unknown" && p.rateLimited) return { ok: false, rateLimited: true };
+              return { ok: false };
+            },
+          });
+          if (waited.kind === "resolved") {
+            session.markUpgradedPaid();
+            return { kind: "retry" };
+          }
+          if (waited.kind === "cancelled") return { kind: "stop", explicit: false };
+          return await remediateStepFailure({
+            ...options,
+            consecutiveSameCode:
+              waited.kind === "timeout"
+                ? Math.max(options.consecutiveSameCode, 3)
+                : options.consecutiveSameCode,
+          });
+        }
+      }
+      const ready = await ui.confirm({
+        message: "Ready to retry this step?",
+        initialValue: true,
+      });
+      if (!ready) return { kind: "stop", explicit: false };
+      return { kind: "retry" };
+    }
+
+    if (choice === "swap_deploy" || choice === "swap_data") {
+      const kind = choice === "swap_deploy" ? "deploy" : "data";
+      const label = kind === "deploy" ? "Cloudflare deploy token" : DATA_TOKEN_ENV;
+      const candidate = (
+        await ui.password({
+          message: `Paste your replacement ${label} (hidden)`,
+          validate: (v) => validateTokenInput(v, { kind }),
+        })
+      ).trim();
+      const committed = await withSpinner(
+        ui,
+        `Verifying replacement ${label}...`,
+        () => session.verifyAndCommitToken(kind, candidate),
+        {
+          onSuccess: (r) =>
+            r.ok ? `Replacement ${label} verified` : `Replacement ${label} rejected`,
+          onError: () => `Verification failed for replacement ${label}`,
+        },
+      );
+      if (committed.ok) return { kind: "retry" };
+      ui.error(committed.error);
+      const failedChecks = (committed.checks ?? []).filter((c) => !c.ok);
+      if (failedChecks.length > 0) {
+        ui.note(
+          failedChecks.map((c) => `- ${c.name}: ${c.detail}`).join("\n"),
+          "Missing permissions",
+        );
+      }
+      return await remediateStepFailure({
+        ...options,
+        consecutiveSameCode: options.consecutiveSameCode,
+      });
+    }
+  } catch (err) {
+    if (err instanceof CancelledError) return { kind: "stop", explicit: false };
+    throw err;
+  }
+
+  return { kind: "stop", explicit: false };
 }

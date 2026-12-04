@@ -19,9 +19,11 @@ For production hardening (Custom Domains, Cloudflare Access, disabling `workers.
 
 - A **Cloudflare Workers Paid** account ($5/month).
 - **R2** enabled on the account (requires a payment method on file).
-- A **`workers.dev` subdomain** registered on your account. If you have never deployed a Worker on this account, open **Workers & Pages** in the Cloudflare Dashboard once so Cloudflare registers your `<subdomain>.workers.dev` (`hapsu init` preflight checks this).
+- A **`workers.dev` subdomain** registered on your account.
 - **Node.js >= 22.12** (Node 24 recommended; see `.nvmrc`).
 - If deploying from a repository checkout before npm publishing: **pnpm 10** and **Docker** running locally (needed to build the `hapsu-cleanup` container image).
+
+> **Interactive guided setup:** If your account is not yet on Workers Paid, does not have R2 enabled, or does not have a `workers.dev` subdomain, interactive `hapsu init` detects each prerequisite during preflight, opens the exact Cloudflare Dashboard page (or registers `workers.dev` directly via API), waits for activation, and continues automatically without restarting.
 
 > **Pre-release CLI setup:** Until `hapsu` is published to npm in M3, build the CLI from a repository checkout and alias it for the commands below:
 >
@@ -44,7 +46,7 @@ Hapsu separates credentials by blast radius. Tokens are never passed as CLI flag
 
 | Environment variable | Required for | Stored in Workers? | Where to create & minimum permissions |
 |---|---|---|---|
-| `CLOUDFLARE_API_TOKEN` (or `CF_API_TOKEN`) | `init`, `upgrade`, `status`, `teardown` | **No** (CLI / Wrangler only) | **Manage Account > Account API Tokens** (or *My Profile > API Tokens*) → *Create Custom Token*:<br>**Account:** Workers Scripts *Edit*, Workers R2 Storage *Edit*, Workers R2 Data Catalog (Basin Catalog) *Edit*, Pipelines *Edit*, Containers *Edit*<br>**Optional:** Zone *Read* (interactive Custom Domain zone listing), Access: Apps and Policies *Edit* (Cloudflare Access setup) |
+| `CLOUDFLARE_API_TOKEN` (or `CF_API_TOKEN`) | `init`, `upgrade`, `status`, `teardown` | **No** (CLI / Wrangler only) | **Manage Account > Account API Tokens** (or *My Profile > API Tokens*) → *Create Custom Token*:<br>**Minimum (Account):** Workers Scripts *Edit*, Workers R2 Storage *Edit*, Workers R2 Data Catalog (Basin Catalog) *Edit*, Pipelines *Edit*, Containers *Edit*<br>**Included in interactive template / Recommended:** Billing *Read* (Workers Paid preflight check), Access: Apps and Policies *Edit* (optional Cloudflare Access setup)<br>**Optional:** Zone *Read* (interactive Custom Domain zone listing) |
 | `HAPSU_DATA_TOKEN` | `init` (unless `--single-token`) | Yes (`sinks`, Basin Catalog maintenance, `hapsu-cleanup`) | **R2 Object Storage > Manage R2 API Tokens** → *Create Account API token*:<br>**Admin Read & Write** (also includes Basin Catalog write and S3 credentials) |
 | `HAPSU_SQL_TOKEN` | Optional (recommended for production) | Yes (`hapsu-mcp`) | **Account API Tokens** → *Create Custom Token*:<br>**Basin SQL Read**, **Basin Catalog Read**, and **R2 Storage Read**. Defaults to `HAPSU_DATA_TOKEN` if unset. |
 | `HAPSU_ANALYTICS_TOKEN` | Optional (`status` Pipelines drop metrics) | **No** (CLI only) | **Account API Tokens** → *Create Custom Token*:<br>**Account > Account Analytics > Read**. Defaults to `CLOUDFLARE_API_TOKEN` if unset. |
@@ -54,7 +56,7 @@ Hapsu separates credentials by blast radius. Tokens are never passed as CLI flag
 
 - **`hapsu-ingest` holds zero Cloudflare API tokens.** The public collector Worker only receives `INGEST_WRITE_KEYS` and Cloudflare Pipelines bindings. Even a full compromise of `hapsu-ingest` cannot read R2 or run Basin SQL.
 - **Account Analytics Read (`hapsu status`):** If neither `HAPSU_ANALYTICS_TOKEN` nor your deploy token has `Account > Account Analytics > Read`, `hapsu status` explicitly prints `unavailable` for Pipelines drop metrics rather than misreporting `0` drops.
-- **Fast evaluation shortcut (`--single-token`):** For disposable test instances, pass `--single-token` to `hapsu init` to reuse `CLOUDFLARE_API_TOKEN` as both data and SQL token. For production, create dedicated `HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` credentials so the deploy token is never stored inside a Worker.
+- **Fast evaluation shortcut (`--single-token`):** For disposable evaluation instances only, pass `--single-token` to `hapsu init` to reuse `CLOUDFLARE_API_TOKEN` as both data and SQL token. Because the default deploy token template includes `Billing Read` and account-wide `Access: Apps and Policies Edit`, using `--single-token` stores those permissions inside sinks and Workers (`hapsu-mcp`, `hapsu-cleanup`). For production, create dedicated `HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` credentials so the deploy token is never stored inside a Worker.
 
 ---
 
@@ -99,7 +101,7 @@ hapsu init --label demo --project app-prod
 
 > **Measured end-to-end timing (PoC 4, 2026-12-01):** From a local checkout, `hapsu init` (formerly `cf init`) completed in **71.2 s** (excluding the 5 one-time prerequisites: Paid account/R2/`workers.dev`, Node 24/pnpm/Docker, dependency install & CLI build, token env setup, and optional custom domain), events became queryable in Basin SQL in **87.2 s**, and `hapsu teardown` removed all resources in **31.2 s** with **0** leftovers and **0** remaining Custom Domains.
 
-`hapsu init` is idempotent: if a network error interrupts a step, re-run with `--name <instance>` to resume without recreating existing resources.
+`hapsu init` is idempotent and resilient: if a step fails in interactive mode (for example due to missing permissions, an unactivated service, or a DNS conflict), `hapsu init` offers an inline recovery menu to fix the blocker and retry without losing your progress. If verification fails after Workers are deployed, Hapsu prints your Write key and MCP token once before opening the recovery menu so credentials are never lost. If you replace an environment-provided token mid-session, Hapsu prints a reminder to update your shell environment before running `status`, `upgrade`, or `teardown`. If a network error still interrupts a run, re-run with `--name <instance>` to resume without recreating existing resources.
 
 At the end of a successful `hapsu init`, Hapsu prints:
 - The **Ingest URL** and **MCP URL** (`https://<instance>-mcp.<subdomain>.workers.dev/mcp`).
@@ -117,14 +119,14 @@ At the end of a successful `hapsu init`, Hapsu prints:
 | `--single-token` | off | Reuse `CLOUDFLARE_API_TOKEN` as data and SQL token (staging/evaluation only). |
 | `--source package\|repo` | auto | Deploy bundled package assets (`package`) or a local checkout (`repo` / `--repo <path>`). Override the packaged cleanup container image with `HAPSU_CLEANUP_IMAGE`. |
 | `--verify-timeout <s>` | `120` | Seconds to wait for newly deployed Workers to answer verification checks (`0`–`3600`). |
-| `--teardown-on-failure` | off | Automatically delete the entire instance if any init step fails (intended for CI). |
+| `--teardown-on-failure` | off | Automatically delete the entire instance if any init step fails in non-interactive/CI runs (in guided interactive mode, the recovery menu still runs first; only explicitly choosing **Stop here and tear down** deletes resources without re-prompting). |
 | `--ingest-domain <host>` | off | Attach a Worker Custom Domain to `<instance>-ingest` (e.g. `events.example.com`), verify `/healthz`, and disable `workers.dev` unless `--keep-workers-dev` is set. |
 | `--mcp-domain <host>` | off | Attach a Worker Custom Domain to `<instance>-mcp` (e.g. `mcp.example.com`). Must differ from `--ingest-domain`. |
 | `--keep-workers-dev` | off | Keep `workers.dev` enabled after Custom Domains verify. |
 | `--access` | off | Protect the MCP Custom Domain with a Self-hosted Cloudflare Access application (Service Token policy) and set `ACCESS_AUD` on `<instance>-mcp`. |
 | `--access-allow <rules>` | off | Comma-separated emails or email domains for the Access Allow policy (e.g. `@example.com,alice@example.com`). Implies `--access`. |
 | `--yes` / `-y` | off | Skip interactive prompts and run non-interactively using flags and environment variables (also automatic with `--json`, `CI=true`, `HAPSU_NON_INTERACTIVE=1`, or non-TTY). |
-| `--dry-run` / `--json` | off | Preview changes or output machine-readable JSON on stdout (progress stays on stderr). |
+| `--dry-run` / `--json` | off | Preview changes or output machine-readable JSON on stdout (progress stays on stderr). Failed `--json` runs include a structured `remediation` object (`{ code, title, fix, url? }`) with account-ID-free dashboard links. |
 
 ---
 
