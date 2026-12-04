@@ -86,6 +86,21 @@ export interface DurableObjectNamespaceInfo {
   readonly className: string | undefined;
 }
 
+export interface ZoneInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly status: string;
+}
+
+export interface WorkerDomain {
+  readonly id: string;
+  readonly zoneId: string;
+  readonly zoneName: string;
+  readonly hostname: string;
+  readonly service: string;
+  readonly environment: string;
+}
+
 export class CloudflareApi {
   private readonly retryOptions: CloudflareApiOptions;
   private readonly token: string;
@@ -416,6 +431,128 @@ export class CloudflareApi {
     return items
       .filter((n): n is { id: string } & typeof n => typeof n.id === "string")
       .map((n) => ({ id: n.id, name: n.name ?? "", script: n.script, className: n.class }));
+  }
+
+  /** Active Cloudflare zones in this account (uses root `/zones` endpoint). */
+  async listActiveZones(): Promise<ZoneInfo[]> {
+    const items = await this.list<{ id?: string; name?: string; status?: string }>(
+      `${CF_API}/zones?account.id=${encodeURIComponent(this.accountId)}&status=active`,
+      50,
+    );
+    return items
+      .filter(
+        (z): z is { id: string; name: string } & typeof z =>
+          typeof z.id === "string" && typeof z.name === "string",
+      )
+      .map((z) => ({ id: z.id, name: z.name.toLowerCase(), status: z.status ?? "active" }));
+  }
+
+  /** Every Workers Custom Domain attached in this account. */
+  async listWorkerDomains(): Promise<WorkerDomain[]> {
+    const items = await this.list<{
+      id?: string;
+      zone_id?: string;
+      zone_name?: string;
+      hostname?: string;
+      service?: string;
+      environment?: string;
+    }>("/workers/domains");
+    return items
+      .filter(
+        (d): d is { id: string; hostname: string; service: string } & typeof d =>
+          typeof d.id === "string" &&
+          typeof d.hostname === "string" &&
+          typeof d.service === "string",
+      )
+      .map((d) => ({
+        id: d.id,
+        zoneId: d.zone_id ?? "",
+        zoneName: d.zone_name ?? "",
+        hostname: d.hostname.toLowerCase(),
+        service: d.service,
+        environment: d.environment ?? "production",
+      }));
+  }
+
+  /**
+   * Attaches a Custom Domain to a Worker (Cloudflare creates the DNS record and TLS certificate).
+   * Matches current Cloudflare Attach Worker Domain API (`zone_id` optional, no `environment` field).
+   */
+  async attachWorkerDomain(params: {
+    readonly zoneId?: string;
+    readonly hostname: string;
+    readonly service: string;
+  }): Promise<WorkerDomain> {
+    const payload: Record<string, string> = {
+      hostname: params.hostname,
+      service: params.service,
+      ...(params.zoneId ? { zone_id: params.zoneId } : {}),
+    };
+    const { status, body, attempts, retryAfterExceededSec } = await this.raw(
+      "PUT",
+      "/workers/domains",
+      payload,
+      { idempotent: true },
+    );
+    if (status >= 300 || body?.success === false) {
+      const codes = new Set((body?.errors ?? []).map((e) => e.code));
+      const cfErrors = (body?.errors ?? [])
+        .map((e) => [e.code, e.message].filter(Boolean).join(" "))
+        .filter(Boolean)
+        .join("; ");
+      const cfDetail = cfErrors ? redactSecrets(cfErrors, this.secrets) : "";
+      if (status === 409 || codes.has(100117)) {
+        throw new ApiError(
+          `cannot attach Custom Domain "${params.hostname}"${cfDetail ? ` (${cfDetail})` : ""}: check for an existing conflicting DNS record (CNAME, A, or AAAA) on this hostname, remove it in Cloudflare DNS, or choose another hostname.`,
+          status,
+        );
+      }
+      if (status === 403) {
+        throw new ApiError(
+          `permission denied attaching Custom Domain "${params.hostname}" (HTTP 403${cfDetail ? `: ${cfDetail}` : ""}): verify your deploy token has Account > Workers Scripts > Edit (and Zone > Workers Routes > Edit if your account enforces zone-level route permissions).`,
+          status,
+        );
+      }
+      throw apiError("PUT", "/workers/domains", status, body, {
+        attempts,
+        secrets: this.secrets,
+        ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
+      });
+    }
+    const r = (body?.result ?? {}) as {
+      id?: string;
+      zone_id?: string;
+      zone_name?: string;
+      hostname?: string;
+      service?: string;
+      environment?: string;
+    };
+    return {
+      id: r.id ?? "",
+      zoneId: r.zone_id ?? params.zoneId ?? "",
+      zoneName: r.zone_name ?? "",
+      hostname: (r.hostname ?? params.hostname).toLowerCase(),
+      service: r.service ?? params.service,
+      environment: r.environment ?? "production",
+    };
+  }
+
+  /** Detaches a Workers Custom Domain by ID. */
+  async deleteWorkerDomain(domainId: string): Promise<void> {
+    await this.delete(`/workers/domains/${encodeURIComponent(domainId)}`);
+  }
+
+  /** Enables or disables a Worker's `workers.dev` route (and preview URLs). */
+  async setWorkerSubdomainEnabled(
+    script: string,
+    enabled: boolean,
+    previewsEnabled = false,
+  ): Promise<void> {
+    await this.post(
+      `/workers/scripts/${script}/subdomain`,
+      { enabled, previews_enabled: previewsEnabled },
+      { idempotent: true },
+    );
   }
 }
 

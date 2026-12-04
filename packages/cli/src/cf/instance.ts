@@ -10,6 +10,7 @@ import type {
   ContainerApp,
   DurableObjectNamespaceInfo,
   PipelineResource,
+  WorkerDomain,
 } from "./api.ts";
 import { APPS, type App, belongsTo, type InstanceNames, TABLES, type Table } from "./naming.ts";
 
@@ -49,6 +50,8 @@ export interface Snapshot {
    * namespaces it implements, with their objects.
    */
   readonly durableObjects: readonly DurableObjectNamespaceInfo[];
+  /** Workers Custom Domains attached to this instance's Workers. */
+  readonly domains: readonly WorkerDomain[];
   readonly subdomain: string | null;
 }
 
@@ -65,18 +68,29 @@ function byName(
 }
 
 export async function discover(api: CloudflareApi, names: InstanceNames): Promise<Snapshot> {
-  const [buckets, streams, sinks, pipelines, workers, workflows, apps, namespaces, subdomain] =
-    await Promise.all([
-      api.listBuckets(),
-      api.listPipelineResources("streams"),
-      api.listPipelineResources("sinks"),
-      api.listPipelineResources("pipelines"),
-      api.listWorkers(),
-      api.listWorkflows(),
-      api.listContainerApps(),
-      api.listDurableObjectNamespaces(),
-      api.workersSubdomain(),
-    ]);
+  const [
+    buckets,
+    streams,
+    sinks,
+    pipelines,
+    workers,
+    workflows,
+    apps,
+    namespaces,
+    allDomains,
+    subdomain,
+  ] = await Promise.all([
+    api.listBuckets(),
+    api.listPipelineResources("streams"),
+    api.listPipelineResources("sinks"),
+    api.listPipelineResources("pipelines"),
+    api.listWorkers(),
+    api.listWorkflows(),
+    api.listContainerApps(),
+    api.listDurableObjectNamespaces(),
+    api.listWorkerDomains(),
+    api.workersSubdomain(),
+  ]);
   const bucket = buckets.includes(names.bucket);
   const catalog = bucket ? await api.catalog(names.bucket) : null;
   const workerStates: Partial<Record<App, WorkerState>> = {};
@@ -100,6 +114,7 @@ export async function discover(api: CloudflareApi, names: InstanceNames): Promis
       (a.namespaceId !== undefined && namespaceIds.has(a.namespaceId)) ||
       belongsTo(a.name, names.instance),
   );
+  const domains = allDomains.filter((d) => scripts.has(d.service));
   return {
     bucket,
     catalog,
@@ -111,8 +126,14 @@ export async function discover(api: CloudflareApi, names: InstanceNames): Promis
     existingWorkflows: names.workflows.filter((name) => workflows.some((w) => w.name === name)),
     containerApps,
     durableObjects,
+    domains,
     subdomain,
   };
+}
+
+/** Custom Domains attached to a specific Worker of this instance. */
+export function workerDomains(snapshot: Snapshot, worker: string): WorkerDomain[] {
+  return snapshot.domains.filter((d) => d.service === worker);
 }
 
 /** The ingest Worker's quota namespace, if deployed. */
@@ -133,6 +154,7 @@ export function missingSecrets(snapshot: Snapshot, app: App): string[] {
 /** Every resource of the instance that exists, as `kind name` lines (for prompts and listings). */
 export function existing(snapshot: Snapshot, names: InstanceNames): string[] {
   const out: string[] = [];
+  for (const d of snapshot.domains) out.push(`domain      ${d.hostname} (${d.service})`);
   for (const app of APPS) if (snapshot.workers[app]) out.push(`worker      ${names.worker[app]}`);
   for (const name of snapshot.existingWorkflows) out.push(`workflow    ${name}`);
   for (const a of snapshot.containerApps) out.push(`container   ${a.name}`);
@@ -169,4 +191,27 @@ export function isComplete(snapshot: Snapshot): boolean {
 
 export function workerUrl(subdomain: string | null, worker: string): string | null {
   return subdomain ? `https://${worker}.${subdomain}.workers.dev` : null;
+}
+
+/**
+ * Resolves the active HTTPS base URL for a public Worker (`ingest` or `mcp`), preferring
+ * an attached Custom Domain (prioritizing `preferredHostname` when just attached) over
+ * `workers.dev`, and returning `null` when `workers.dev` is disabled and no Custom Domain exists.
+ */
+export function workerIngressUrl(
+  snapshot: Snapshot,
+  worker: string,
+  workersDev: boolean | null,
+  preferredHostname?: string,
+): string | null {
+  const custom = workerDomains(snapshot, worker);
+  if (custom.length > 0) {
+    const preferred = preferredHostname
+      ? custom.find((d) => d.hostname === preferredHostname)
+      : undefined;
+    const chosen = preferred ?? custom[0];
+    return chosen ? `https://${chosen.hostname}` : null;
+  }
+  if (workersDev === false) return null;
+  return workerUrl(snapshot.subdomain, worker);
 }

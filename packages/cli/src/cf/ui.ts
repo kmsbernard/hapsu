@@ -1,6 +1,6 @@
 /**
- * Terminal UI abstraction for guided `hapsu cf` commands (D7 init wizard, and future
- * D8 token setup, D9 custom domains, and D10 Cloudflare Access steps).
+ * Terminal UI abstraction for guided `hapsu cf` commands (init wizard, browser-guided
+ * token setup, Custom Domain setup, and future Cloudflare Access steps).
  *
  * Production interactive terminals use `@clack/prompts` for prompts/layout routed through a
  * Writable backed by `io.stderr`, plus a lightweight non-raw-mode rail spinner (using Clack's
@@ -51,6 +51,11 @@ export interface ConfirmPromptOptions {
   readonly initialValue?: boolean;
 }
 
+export interface PasswordPromptOptions {
+  readonly message: string;
+  readonly validate?: (value: string) => string | undefined;
+}
+
 export interface SpinnerHandle {
   stop(text?: string): void;
   error(text?: string): void;
@@ -71,6 +76,8 @@ export interface WizardUi {
   outro(message: string): void;
   cancel(message: string): void;
   note(body: string, title?: string): void;
+  /** Prints an unwrapped bare URL on its own line (outside Clack boxes) so copy/click stays intact. */
+  link(url: string): void;
   info(message: string): void;
   success(message: string): void;
   step(message: string): void;
@@ -80,6 +87,11 @@ export interface WizardUi {
   text(options: TextPromptOptions): Promise<string>;
   select<T extends string>(options: SelectPromptOptions<T>): Promise<T>;
   confirm(options: ConfirmPromptOptions): Promise<boolean>;
+  /**
+   * Secret input for pasting tokens in guided mode.
+   * `createClackUi` masks characters without echo; `createPromptUi` is the non-TTY test driver.
+   */
+  password(options: PasswordPromptOptions): Promise<string>;
 }
 
 /**
@@ -227,6 +239,7 @@ function createRailSpinner(
     if (renderedFrame) output.write("\x1b[?25h");
   };
   const onSigint = () => {
+    if (!active) return;
     settle(paint(io, "yellow", clack.S_STEP_CANCEL), "Interrupted");
     if (process.listenerCount("SIGINT") === 0) {
       process.exit(130);
@@ -299,6 +312,9 @@ export function createClackUi(io: Io, options: UiOptions = {}): WizardUi {
     note(body, title) {
       clack.note(scrub(body), title !== undefined ? scrub(title) : undefined, common);
     },
+    link(url) {
+      clack.log.message(scrub(url), { ...common, withGuide: false, spacing: 0 });
+    },
     info(message) {
       clack.log.info(scrub(message), common);
     },
@@ -358,6 +374,15 @@ export function createClackUi(io: Io, options: UiOptions = {}): WizardUi {
       });
       return unwrapOrCancel(result);
     },
+    async password(opts) {
+      const result = await clack.password({
+        ...promptCommon,
+        message: scrub(opts.message),
+        clearOnError: true,
+        ...(opts.validate ? { validate: (v) => opts.validate?.(v ?? "") } : {}),
+      });
+      return unwrapOrCancel(result);
+    },
   };
 }
 
@@ -385,6 +410,9 @@ export function createPromptUi(io: Io, options: UiOptions = {}): WizardUi {
     note(body, title) {
       if (title) write(`\n${title}:`);
       for (const line of body.split("\n")) write(`  ${line}`);
+    },
+    link(url) {
+      write(url);
     },
     info(message) {
       write(message);
@@ -474,6 +502,18 @@ export function createPromptUi(io: Io, options: UiOptions = {}): WizardUi {
         if (trimmed === "y" || trimmed === "yes") return true;
         if (trimmed === "n" || trimmed === "no") return false;
         write("invalid: answer y or n");
+      }
+    },
+    async password(opts) {
+      for (;;) {
+        const raw = await io.prompt(`${scrub(opts.message)}: `);
+        if (raw === CANCEL_ANSWER) throw new CancelledError();
+        const err = opts.validate?.(raw);
+        if (err) {
+          write(`invalid: ${err}`);
+          continue;
+        }
+        return raw;
       }
     },
   };

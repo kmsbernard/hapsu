@@ -4,12 +4,14 @@
  *
  * 1. the cleanup Worker's Container applications, found through its Durable Object namespace
  *    while the Worker still exists (deleting a Worker leaves them running and billing);
- * 2. the Workers, ingest first so nothing writes to the streams any more. `force=true` also
+ * 2. Custom Domains attached to the instance's Workers (before deleting Workers; Cloudflare does
+ *    not automatically delete associated Advanced Certificates on the zone);
+ * 3. the Workers, ingest first so nothing writes to the streams any more. `force=true` also
  *    deletes the Durable Object namespaces each Worker implements, with their objects: the
  *    ingest Worker's per-key quota counters and the cleanup Worker's container objects;
- * 3. the Workflow, and the instance's images in Cloudflare's container registry;
- * 4. pipelines, then sinks, then streams;
- * 5. the bucket: drop the Iceberg tables, disable the catalog, delete every object and abort
+ * 4. the Workflow, and the instance's images in Cloudflare's container registry;
+ * 5. pipelines, then sinks, then streams;
+ * 6. the bucket: drop the Iceberg tables, disable the catalog, delete every object and abort
  *    incomplete multipart uploads, then delete the bucket (retried while R2 says not empty).
  *
  * Then a fresh listing proves nothing with the instance name is left, Durable Object
@@ -195,6 +197,11 @@ export async function runTeardown(
   await step("delete container applications", async () => {
     for (const app of before.containerApps) await api.delete(`/containers/applications/${app.id}`);
   });
+  if (before.domains.length > 0) {
+    await step("delete Custom Domains", async () => {
+      for (const domain of before.domains) await api.deleteWorkerDomain(domain.id);
+    });
+  }
   for (const app of ["ingest", "mcp", "cleanup"] as const) {
     if (before.workers[app]) {
       await step(`delete Worker ${n.worker[app]}`, () =>
@@ -269,9 +276,14 @@ export async function runTeardown(
       `${JSON.stringify({ ok: clean, instance: n.instance, deleted: doomed, leftovers: left, verificationErrors, warnings, steps: timings, total_seconds: total }, null, 2)}\n`,
     );
   } else if (clean) {
+    const certNote =
+      before.domains.length > 0
+        ? "Note: Cloudflare does not automatically delete Advanced Certificates on your zone when Custom Domains are detached.\n"
+        : "";
     io.stdout(
       `Teardown of ${n.instance} complete (${seconds(total * 1000)}). A fresh listing finds no bucket, stream, sink, ` +
-        `pipeline, Worker, Workflow, container application, Durable Object namespace${Array.isArray(imagesAfter) ? " or registry image" : ""} named ${n.instance}*.\n`,
+        `pipeline, Worker, Custom Domain, Workflow, container application, Durable Object namespace${Array.isArray(imagesAfter) ? " or registry image" : ""} named ${n.instance}*.\n` +
+        certNote,
     );
   } else {
     io.stdout(

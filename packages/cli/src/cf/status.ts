@@ -11,7 +11,8 @@ import {
   missingSecrets,
   QUOTA_CLASS,
   quotaNamespace,
-  workerUrl,
+  workerDomains,
+  workerIngressUrl,
 } from "./instance.ts";
 import { fetchPipelineDrops, formatPipelineDrops, pipelineDropsJson } from "./metrics.ts";
 import { APPS, type InstanceNames, TABLES } from "./naming.ts";
@@ -97,13 +98,15 @@ export async function runStatus(
     }),
   );
   const workers: Record<string, unknown> = {};
+  const primaryUrls: Partial<Record<(typeof APPS)[number], string | null>> = {};
   for (const app of APPS) {
     const w = s.workers[app];
     const missing = missingSecrets(s, app);
     const workersDev = w ? (workerSubdomains[app] ?? null) : null;
-    // cleanup is always private; ingest/mcp may also have workers.dev disabled behind a Custom Domain.
-    const url =
-      app === "cleanup" || workersDev === false ? null : workerUrl(s.subdomain, n.worker[app]);
+    const custom = w ? workerDomains(s, n.worker[app]) : [];
+    // cleanup is always private; ingest/mcp prefer Custom Domain, falling back to workers.dev.
+    const url = app === "cleanup" ? null : workerIngressUrl(s, n.worker[app], workersDev);
+    primaryUrls[app] = w ? url : null;
     const h = w && url ? await health(rawIo, url, retry) : "-";
     const state = !w
       ? "MISSING"
@@ -113,7 +116,7 @@ export async function runStatus(
     const ingress = !w
       ? ""
       : url
-        ? `, /healthz ${h}`
+        ? `, /healthz ${h}${app !== "cleanup" && workersDev === false ? ", workers.dev off" : ""}`
         : app !== "cleanup" && workersDev === false
           ? ", workers.dev off"
           : "";
@@ -122,10 +125,18 @@ export async function runStatus(
       name: n.worker[app],
       exists: w !== undefined,
       workers_dev: workersDev,
+      custom_domains: custom.map((d) => d.hostname),
       url: w ? url : null,
       missing_secrets: missing,
       healthz: h,
     };
+  }
+  for (const d of s.domains) {
+    rows.push([
+      "domain",
+      d.hostname,
+      `-> ${d.service}${d.zoneName ? ` (zone ${d.zoneName})` : ""}`,
+    ]);
   }
   for (const name of n.workflows) {
     rows.push(["workflow", name, yes(s.existingWorkflows.includes(name))]);
@@ -144,19 +155,21 @@ export async function runStatus(
   ]);
   const drops = await dropsPromise;
   const complete = isComplete(s);
-  const ingestUrl =
-    s.workers.ingest && workerSubdomains.ingest !== false
-      ? workerUrl(s.subdomain, n.worker.ingest)
-      : null;
-  const mcpBaseUrl =
-    s.workers.mcp && workerSubdomains.mcp !== false ? workerUrl(s.subdomain, n.worker.mcp) : null;
+  const ingestUrl = primaryUrls.ingest ?? null;
+  const mcpBaseUrl = primaryUrls.mcp ?? null;
   const urls = {
     ingest: ingestUrl,
     mcp: mcpBaseUrl ? `${mcpBaseUrl}/mcp` : null,
   };
+  const domainsJson = s.domains.map((d) => ({
+    id: d.id,
+    hostname: d.hostname,
+    service: d.service,
+    zone_name: d.zoneName,
+  }));
   if (o.json) {
     io.stdout(
-      `${JSON.stringify({ instance: n.instance, complete, urls, workers, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
+      `${JSON.stringify({ instance: n.instance, complete, urls, domains: domainsJson, workers, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
     );
   } else {
     io.stdout(

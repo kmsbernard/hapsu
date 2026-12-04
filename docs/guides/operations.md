@@ -14,7 +14,22 @@ Apply these steps **in order** before pointing production mobile or web apps at 
 
 ### Step 1: Attach Custom Domains (strongly recommended)
 
-Attach Custom Domains to `<instance>-ingest` (e.g. `events.example.com`) and `<instance>-mcp` (e.g. `mcp.example.com`) in **Cloudflare Dashboard > Workers & Pages > `<worker>` > Settings > Domains & Routes > Add > Custom Domain**.
+Attach Custom Domains to `<instance>-ingest` (e.g. `events.example.com`) and `<instance>-mcp` (e.g. `mcp.example.com`) directly with `hapsu cf init` (both during initial setup and on an existing instance):
+
+```bash
+# Non-interactive (attaches both domains, verifies /healthz, and disables workers.dev)
+hapsu cf init --name <instance> \
+  --ingest-domain events.example.com \
+  --mcp-domain mcp.example.com \
+  --yes
+
+# Or run interactively to pick hostnames from your active Cloudflare zones
+hapsu cf init --name <instance>
+```
+
+Pass `--keep-workers-dev` if you want to leave `workers.dev` enabled after attaching. (`hapsu cf status --name <instance>` shows attached Custom Domains and checks `/healthz` against them; `hapsu cf teardown --name <instance>` detaches them automatically, though Cloudflare does not automatically delete associated Advanced Certificates on your zone.)
+
+You can also attach them manually in **Cloudflare Dashboard > Workers & Pages > `<worker>` > Settings > Domains & Routes > Add > Custom Domain**.
 
 Why this matters in production:
 
@@ -69,7 +84,7 @@ Because CLI and IDE MCP clients cannot complete an interactive browser login on 
 
 ### Step 3: Disable `workers.dev` after verifying your Custom Domains
 
-Verify `https://events.example.com/healthz` and `https://mcp.example.com/mcp` work, then **disable the `workers.dev` route** on `<instance>-mcp` (and optionally `<instance>-ingest`) under **Workers & Pages > `<worker>` > Settings > Domains & Routes**.
+`hapsu cf init` disables `workers.dev` automatically on each Worker whose Custom Domain verifies `/healthz` (unless `--keep-workers-dev` is passed). If you attached Custom Domains manually in the dashboard, verify `https://events.example.com/healthz` and `https://mcp.example.com/mcp` work, then **disable the `workers.dev` route** on `<instance>-mcp` (and optionally `<instance>-ingest`) under **Workers & Pages > `<worker>` > Settings > Domains & Routes**.
 
 - **Why:** If Cloudflare Access protects `mcp.example.com` while `<instance>-mcp.<subdomain>.workers.dev` remains enabled, callers could still hit the `workers.dev` hostname directly.
 - **`hapsu-cleanup` is always private** (`workers_dev: false`, `preview_urls: false`) and never has a public URL.

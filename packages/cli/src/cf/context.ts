@@ -2,7 +2,8 @@
  * Credentials, account and the read-only preflight shared by `cf init`, `status` and
  * `teardown`.
  *
- * Three tokens, each read only from the environment:
+ * Three tokens, read from environment variables (or pasted without echo during guided
+ * `hapsu cf init`, never stored on disk or passed as CLI flags):
  *
  *   CLOUDFLARE_API_TOKEN / CF_API_TOKEN   deploy token. Used by this CLI and Wrangler to create
  *                                         and delete resources. Never stored in a Worker.
@@ -43,7 +44,7 @@ export interface Tokens {
   readonly single: boolean;
 }
 
-function envValue(env: Io["env"], names: readonly string[]): string | undefined {
+export function envValue(env: Io["env"], names: readonly string[]): string | undefined {
   for (const n of names) {
     const v = env[n]?.trim();
     if (v) return v;
@@ -84,11 +85,15 @@ export interface CloudflareAccount {
   readonly name?: string;
 }
 
-export async function listAccounts(
+export function explicitAccountId(flag: string | undefined, env: Io["env"]): string | undefined {
+  return flag?.trim() || envValue(env, ACCOUNT_ENV);
+}
+
+async function listAccountsWithStatus(
   token: string,
   fetchImpl: typeof fetch,
   retry: RetryDeps = {},
-): Promise<CloudflareAccount[]> {
+): Promise<{ readonly status: number; readonly accounts: CloudflareAccount[] }> {
   const result = await fetchWithRetry(
     (signal) =>
       fetchImpl(`${CF_API}/accounts?per_page=50`, {
@@ -98,18 +103,28 @@ export async function listAccounts(
     { idempotent: true, secrets: [token], ...retry },
   ).catch(() => null);
   const res = result?.response ?? null;
+  const status = res?.status ?? 0;
   const body =
-    res && res.status === 200
+    res && status === 200
       ? ((await res.json().catch(() => null)) as {
           result?: { id?: string; name?: string }[];
         } | null)
       : null;
-  return (body?.result ?? [])
+  const accounts = (body?.result ?? [])
     .filter((a): a is { id: string; name?: string } => typeof a.id === "string" && a.id.length > 0)
     .map((a) => ({
       id: a.id,
       ...(typeof a.name === "string" && a.name.trim() ? { name: a.name.trim() } : {}),
     }));
+  return { status, accounts };
+}
+
+export async function listAccounts(
+  token: string,
+  fetchImpl: typeof fetch,
+  retry: RetryDeps = {},
+): Promise<CloudflareAccount[]> {
+  return (await listAccountsWithStatus(token, fetchImpl, retry)).accounts;
 }
 
 export interface ResolveAccountOptions extends RetryDeps {
@@ -124,11 +139,16 @@ export async function resolveAccount(
   fetchImpl: typeof fetch,
   options: ResolveAccountOptions = {},
 ): Promise<string> {
-  const given = flag?.trim() || envValue(env, ACCOUNT_ENV);
+  const given = explicitAccountId(flag, env);
   if (given) return given;
-  const accounts = await listAccounts(token, fetchImpl, options);
+  const { status, accounts } = await listAccountsWithStatus(token, fetchImpl, options);
   if (accounts.length === 1) return (accounts[0] as CloudflareAccount).id;
   if (accounts.length > 1 && options.pick) return await options.pick(accounts);
+  if (status > 0 && status !== 200) {
+    throw new UsageError(
+      `Cloudflare rejected this token (HTTP ${status} listing accounts): check that you copied the full API token value, or pass --account-id if the token is scoped without account listing`,
+    );
+  }
   throw new UsageError(
     `cannot pick the Cloudflare account (${accounts.length} visible to the token): pass --account-id or set ${ACCOUNT_ENV.join(" / ")}`,
   );
@@ -142,8 +162,52 @@ export function deps(io: Io): Required<Omit<CfDeps, "s3Endpoint">> & Pick<CfDeps
     randomBytes: d.randomBytes ?? ((n) => new Uint8Array(randomBytes(n))),
     cwd: d.cwd ?? process.cwd(),
     ui: d.ui ?? createPromptUi,
+    openBrowser: d.openBrowser ?? openUrlInBrowser,
     ...(d.s3Endpoint ? { s3Endpoint: d.s3Endpoint } : {}),
   };
+}
+
+function isAllowedDashboardUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && parsed.hostname === "dash.cloudflare.com";
+  } catch {
+    return false;
+  }
+}
+
+function openUrlInBrowser(url: string): Promise<boolean> {
+  if (!isAllowedDashboardUrl(url)) return Promise.resolve(false);
+  // Shell-free argv on all platforms (`rundll32` avoids cmd.exe splitting `&` in query strings).
+  const [cmd, args]: [string, string[]] =
+    process.platform === "darwin"
+      ? ["open", [url]]
+      : process.platform === "win32"
+        ? ["rundll32", ["url.dll,FileProtocolHandler", url]]
+        : ["xdg-open", [url]];
+  return new Promise((resolve) => {
+    try {
+      const child = spawn(cmd, args, { stdio: "ignore", detached: true });
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (ok) child.unref();
+        resolve(ok);
+      };
+      child.once("error", () => done(false));
+      // Catch immediate launcher failures (e.g. xdg-open with no DISPLAY on headless Linux).
+      child.once("exit", (code) => done(code === 0));
+      child.once("spawn", () => {
+        timer = setTimeout(() => done(true), 300);
+        timer.unref();
+      });
+    } catch {
+      resolve(false);
+    }
+  });
 }
 
 function dockerInfo(): Promise<boolean> {
@@ -162,7 +226,7 @@ export interface Check {
   readonly detail?: string;
 }
 
-async function verifyToken(
+export async function verifyToken(
   token: string,
   accountId: string,
   fetchImpl: typeof fetch,
@@ -184,26 +248,16 @@ async function verifyToken(
   return "invalid";
 }
 
-/**
- * Read-only checks before anything is created. Each probe is a GET that needs the same
- * permission group as the writes init makes; Cloudflare offers no way to test a write
- * permission without writing, so a token with only Read on a group passes here and fails at
- * that group's first create, with Wrangler's message.
- */
-export async function preflight(options: {
-  tokens: Tokens;
-  accountId: string;
-  fetch: typeof fetch;
-  source?: DeploySource;
-  dockerAvailable?: () => Promise<boolean>;
-  retry?: RetryDeps;
-}): Promise<{ ok: boolean; checks: Check[] }> {
-  const { tokens, accountId } = options;
-  const retry = options.retry ?? {};
+/** Read-only permission probes for the deploy token. Shared by preflight and guided D8 verification. */
+export async function checkDeployToken(
+  token: string,
+  accountId: string,
+  fetchImpl: typeof fetch,
+  retry: RetryDeps = {},
+): Promise<Check[]> {
   const checks: Check[] = [];
-  const deployApi = new CloudflareApi(tokens.deploy, accountId, options.fetch, retry);
-
-  const status = await verifyToken(tokens.deploy, accountId, options.fetch, retry);
+  const deployApi = new CloudflareApi(token, accountId, fetchImpl, retry);
+  const status = await verifyToken(token, accountId, fetchImpl, retry);
   checks.push({
     name: "deploy token is valid",
     ok: status === "active",
@@ -242,43 +296,115 @@ export async function preflight(options: {
       fix: "open Workers & Pages in the dashboard once to register the account's workers.dev subdomain",
     });
   }
+  return checks;
+}
 
-  if (!tokens.single) {
-    const dataStatus = await verifyToken(tokens.data, accountId, options.fetch, retry);
-    checks.push({
-      name: `${DATA_TOKEN_ENV} is valid`,
-      ok: dataStatus === "active",
-      fix: `set ${DATA_TOKEN_ENV} to an active R2 Admin Read & Write token`,
-      detail: `status ${dataStatus}`,
-    });
-    if (dataStatus === "active") {
-      const dataApi = new CloudflareApi(tokens.data, accountId, options.fetch, retry);
-      for (const [name, path, permission] of [
-        [
-          "R2 storage",
-          "/r2/buckets?per_page=1",
-          "Workers R2 Storage > Edit (R2 Admin Read & Write)",
-        ],
-        ["Basin Catalog", "/r2-catalog", "Workers R2 Data Catalog (Basin Catalog) > Edit"],
-      ] as const) {
-        const s = (await dataApi.raw("GET", path)).status;
-        checks.push({
-          name: `${DATA_TOKEN_ENV}: ${name}`,
-          ok: s === 200,
-          fix: `grant ${permission}`,
-          detail: `HTTP ${s}`,
-        });
-      }
+/** Read-only permission probes for HAPSU_DATA_TOKEN. Shared by preflight and guided D8 verification. */
+export async function checkDataToken(
+  token: string,
+  accountId: string,
+  fetchImpl: typeof fetch,
+  retry: RetryDeps = {},
+): Promise<Check[]> {
+  const checks: Check[] = [];
+  const dataStatus = await verifyToken(token, accountId, fetchImpl, retry);
+  checks.push({
+    name: `${DATA_TOKEN_ENV} is valid`,
+    ok: dataStatus === "active",
+    fix: `set ${DATA_TOKEN_ENV} to an active R2 Admin Read & Write token`,
+    detail: `status ${dataStatus}`,
+  });
+  if (dataStatus === "active") {
+    const dataApi = new CloudflareApi(token, accountId, fetchImpl, retry);
+    for (const [name, path, permission] of [
+      ["R2 storage", "/r2/buckets?per_page=1", "Workers R2 Storage > Edit (R2 Admin Read & Write)"],
+      ["Basin Catalog", "/r2-catalog", "Workers R2 Data Catalog (Basin Catalog) > Edit"],
+    ] as const) {
+      const s = (await dataApi.raw("GET", path)).status;
+      checks.push({
+        name: `${DATA_TOKEN_ENV}: ${name}`,
+        ok: s === 200,
+        fix: `grant ${permission}`,
+        detail: `HTTP ${s}`,
+      });
     }
   }
+  return checks;
+}
+
+/** Read-only verification for HAPSU_SQL_TOKEN. Shared by preflight and guided D8 verification. */
+export async function checkSqlToken(
+  token: string,
+  accountId: string,
+  fetchImpl: typeof fetch,
+  retry: RetryDeps = {},
+): Promise<Check[]> {
+  const checks: Check[] = [];
+  const sqlStatus = await verifyToken(token, accountId, fetchImpl, retry);
+  checks.push({
+    name: `${SQL_TOKEN_ENV} is valid`,
+    ok: sqlStatus === "active",
+    fix: `set ${SQL_TOKEN_ENV} to an active token with Basin SQL Read, Basin Catalog Read and R2 storage access`,
+    detail: `status ${sqlStatus}`,
+  });
+  if (sqlStatus === "active") {
+    const sqlApi = new CloudflareApi(token, accountId, fetchImpl, retry);
+    for (const [name, path, permission] of [
+      ["R2 storage", "/r2/buckets?per_page=1", "Workers R2 Storage > Read"],
+      ["Basin Catalog", "/r2-catalog", "Workers R2 Data Catalog (Basin Catalog) > Read"],
+    ] as const) {
+      const s = (await sqlApi.raw("GET", path)).status;
+      checks.push({
+        name: `${SQL_TOKEN_ENV}: ${name}`,
+        ok: s === 200,
+        fix: `grant ${permission}`,
+        detail: `HTTP ${s}`,
+      });
+    }
+  }
+  return checks;
+}
+
+export interface PreflightTokenChecks {
+  readonly deploy?: readonly Check[];
+  readonly data?: readonly Check[];
+  readonly sql?: readonly Check[];
+}
+
+/**
+ * Read-only checks before anything is created. Each probe is a GET that needs the same
+ * permission group as the writes init makes; Cloudflare offers no way to test a write
+ * permission without writing, so a token with only Read on a group passes here and fails at
+ * that group's first create, with Wrangler's message.
+ */
+export async function preflight(options: {
+  tokens: Tokens;
+  accountId: string;
+  fetch: typeof fetch;
+  source?: DeploySource;
+  dockerAvailable?: () => Promise<boolean>;
+  retry?: RetryDeps;
+  /** Already-executed token checks (from guided D8 verification) to avoid redundant probes. */
+  preverified?: PreflightTokenChecks;
+}): Promise<{ ok: boolean; checks: Check[] }> {
+  const { tokens, accountId, preverified } = options;
+  const retry = options.retry ?? {};
+  const checks: Check[] = [];
+
+  checks.push(
+    ...(preverified?.deploy ??
+      (await checkDeployToken(tokens.deploy, accountId, options.fetch, retry))),
+  );
+  if (!tokens.single) {
+    checks.push(
+      ...(preverified?.data ??
+        (await checkDataToken(tokens.data, accountId, options.fetch, retry))),
+    );
+  }
   if (tokens.sql !== tokens.data) {
-    const sqlStatus = await verifyToken(tokens.sql, accountId, options.fetch, retry);
-    checks.push({
-      name: `${SQL_TOKEN_ENV} is valid`,
-      ok: sqlStatus === "active",
-      fix: `set ${SQL_TOKEN_ENV} to an active token with Basin SQL Read, Basin Catalog Read and R2 storage access`,
-      detail: `status ${sqlStatus}`,
-    });
+    checks.push(
+      ...(preverified?.sql ?? (await checkSqlToken(tokens.sql, accountId, options.fetch, retry))),
+    );
   }
 
   if (options.source) {

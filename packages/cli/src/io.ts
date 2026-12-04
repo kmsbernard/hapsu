@@ -46,6 +46,8 @@ export interface CfDeps {
   readonly s3Endpoint?: string;
   /** Interactive terminal UI factory for guided `cf` commands. */
   readonly ui?: (io: Io, options?: UiOptions) => WizardUi;
+  /** Opens a URL in the user's browser; returns true if launched (tests inject a stub). */
+  readonly openBrowser?: (url: string) => Promise<boolean>;
 }
 
 /** Exit codes: 0 ok; 1 the operation failed or was refused; 2 usage or configuration error. */
@@ -97,7 +99,8 @@ export function nodeIo(): Io {
  * without recreating streams or UI instances. Values shorter than 8 characters are ignored.
  */
 export class Redactor {
-  private readonly entries = new Map<string, string>();
+  /** Maps secret value -> label so registering a new value under the same label never unmasks an earlier attempt. */
+  private readonly byValue = new Map<string, string>();
   private pairs: [string, string][] = [];
 
   constructor(initial: Readonly<Record<string, string | undefined>> = {}) {
@@ -108,12 +111,14 @@ export class Redactor {
 
   add(label: string, value: string | undefined): void {
     if (typeof value !== "string" || value.length < 8) return;
-    this.entries.set(label, value);
-    this.pairs = [...this.entries.entries()].sort((a, b) => b[1].length - a[1].length);
+    if (!this.byValue.has(value)) {
+      this.byValue.set(value, label);
+      this.pairs = [...this.byValue.entries()].sort((a, b) => b[0].length - a[0].length);
+    }
   }
 
   scrub(text: string): string {
-    return this.pairs.reduce((t, [label, value]) => t.split(value).join(`<${label}>`), text);
+    return this.pairs.reduce((t, [value, label]) => t.split(value).join(`<${label}>`), text);
   }
 
   wrap(io: Io): Io {
