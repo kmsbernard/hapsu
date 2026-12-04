@@ -1,22 +1,21 @@
 # Design: Remote-Only PostHog History Import on Cloudflare (`hapsu-jobs`)
 
-- **Status:** Design finalized and aligned with merged `main` DX infrastructure (`6ccd8b3`: flattened top-level CLI commands, RevenueCat webhook, D8–D10 guided setup, and Stages 1–3 resilient `hapsu init` DX) and **Brief Amendment 6** (`docs/hapsu-project-brief.md` §6.9).
-- **Pre-Implementation Measurement Gate:** Run the container throughput benchmark (§7) before locking `ImportContainer` `instance_type`, `stage` step timeout, and default `--batch-days`.
+- **Status:** Design finalized (v4, 2026-12-05) after 3 rounds of review with Claude Fable (`claude-fable-5-2`), aligned with merged `main` DX infrastructure (`6ccd8b3`) and **Brief Amendment 6** (`docs/hapsu-project-brief.md` §6.9).
+- **North Star:** Give existing PostHog users a **seamless, low-friction developer experience** — one Cloudflare token across every mode, zero memorization of IDs or privacy flags, safe detach/re-attach, and clear cutover guidance from `npx hapsu init` to PostHog retirement.
+- **Pre-Implementation Measurement Gate:** Run the container throughput benchmark (§8) before locking `ImportContainer` `instance_type`, `stage` step timeout, and default `--batch-days`. (Also verify the 3 live items in §8.2 during the benchmark / rehearsal.)
 
 ---
 
-## 1. Motivation & Product Direction
+## 1. Motivation & Confirmed Decisions
 
-In the initial X0–X4 implementation, `hapsu import posthog` runs PostHog File Download Batch Exports, `.jsonl.gz` downloads, TypeScript normalization, local disk spooling/external merge-sort, and R2 chunk uploads **on the operator's local machine**, and only delegates Iceberg Parquet commits to Cloudflare (`ImportWorkflow`).
+A real 365-day PostHog rehearsal (PoC 6: 53 export windows, 177 `.jsonl.gz` files, ~19 GB compressed) showed local export + staging alone takes **90+ minutes**, forcing developers to keep a laptop awake and repeat manual runs during mobile rollout.
 
-A real 365-day rehearsal (PoC 6: 53 export windows, 177 `.jsonl.gz` files, ~19 GB compressed) showed that local export + staging alone takes **90+ minutes**, forcing developers to keep a laptop/terminal awake and repeat manual runs during mobile cutover.
-
-**Confirmed Decisions (Brief Amendment 6):**
-1. **Remote-only in v0:** Move PostHog export, TypeScript normalization, R2 staging, Iceberg loading, and watermark advancement **entirely onto Cloudflare (`hapsu-jobs`)**. Remove all local export/staging paths (`--from-files`, `--stage-only`, `--load-staged`, `--work-dir`, `--keep-downloads`, `--local`) from v0 to maximize simplicity.
-2. **Reuse existing Cloudflare primitives:** Zero new Cloudflare services — reuse `ImportWorkflow` (Cloudflare Workflows), `ImportContainer` (Cloudflare Containers), and the existing R2 data bucket / `HAPSU_CATALOG_TOKEN`.
-3. **One canonical normalizer:** Bundle the existing `@hapsu/ingest` TypeScript normalizer (`stored.ts`) + stager into the `hapsu-jobs` container image rather than porting/maintaining a Python copy.
-4. **Temporary migration secret:** Store `POSTHOG_API_KEY` as a single optional Worker Secret on `hapsu-jobs` during migration (never in Workflow `params`), injected only into Node stager `exec()` calls, redacted from all output, and deleted via `--cleanup-secret` when PostHog is retired.
-5. **First-class resilient DX:** Reuse the exact CLI DX primitives merged from `main` (`ui.ts`, `tokens-guide.ts`, `blockers.ts`, `remediate.ts`, `wait-controller.ts`, `api.putWorkerSecret`, `RemediationJson`, and flattened top-level commands) so `npx hapsu import posthog` has the same guided, self-healing UX as `npx hapsu init`.
+**Confirmed Decisions (Brief Amendment 6 + DX Review):**
+1. **Remote-only in v0:** Export, TypeScript normalization, R2 staging, Iceberg loading, watermark advancement, and verification all run **on Cloudflare (`hapsu-jobs`)**. Drop all local export/staging paths (`--from-files`, `--stage-only`, `--load-staged`, `--work-dir`, `--keep-downloads`, `--local`) from v0.
+2. **One Cloudflare token for every mode after initial PostHog key paste:** Move range resolution (`resolve-range`) and verification (`verify`) into `hapsu-jobs` (`stage.mjs`) so users never need `HAPSU_DATA_TOKEN`, `BASIN_SQL_TOKEN`, or a second PostHog key paste for weekly incremental runs, `--attach`, `--verify`, `--cancel`, or `--cleanup-secret`.
+3. **Zero-memorization UX:** Auto-discover account, Hapsu instance (`--name` primary, `--instance` alias), `<instance>-ingest` `PRIVACY_*` settings, and saved R2 import profiles; make `--attach` ID optional; detect US vs EU PostHog host on 401; guide cutover next steps on completion; surface import status & stored-key reminder in `hapsu status`.
+4. **Reuse existing Cloudflare primitives & `main` DX building blocks:** Reuse `ImportWorkflow`, `ImportContainer`, existing R2 data bucket / `HAPSU_CATALOG_TOKEN`, `api.putWorkerSecret`, `ui.ts`, `tokens-guide.ts`, `blockers.ts`, `remediate.ts`, and `wait-controller.ts` (with the explicit extensions documented in §5.5).
+5. **One canonical normalizer:** Bundle `@hapsu/ingest`'s `stored.ts` + stager into the `hapsu-jobs` container image (`stage.mjs`) — never port to Python.
 
 ---
 
@@ -25,237 +24,275 @@ A real 365-day rehearsal (PoC 6: 53 export windows, 177 `.jsonl.gz` files, ~19 G
 ### End-to-End Flow
 
 ```text
-Developer CLI (`npx hapsu import posthog ...`) — thin, resilient client; exits in ~2s with `--detach` or tails safely
-  │ 1. Guided auth & target discovery (TTY) / strict flag+env resolution (CI/`--yes`/`--json`):
-  │      - Resolve CF token & account (reusing `tokens-guide.ts` + auto-account / picker)
-  │      - Auto-discover Hapsu instances (`hapsu-*-jobs`) when `--instance` omitted in TTY
-  │      - Resolve target [fromDay, toDay] from closed window + R2 watermark (up-to-date short-circuit)
-  │ 2. Concurrency guard: if any non-terminal ImportWorkflow exists ->
-  │      TTY: offer `[Attach & watch progress (Recommended) / Cancel]`;
-  │      non-TTY/`--json`: fail with `remediation` (`import_already_running` + `--attach` command)
-  │ 3. Secret sync (`POSTHOG_API_KEY` on `<instance>-jobs`):
-  │      - Check `api.workerSecretNames(jobsWorker)`
-  │      - If absent or `--update-posthog-key`:
-  │          a. If missing from env in TTY -> browser-guided hidden paste (`ui.link` + `ui.password`)
-  │             + lightweight PostHog key/project validation BEFORE writing the secret
-  │          b. Guard: if ANY TTL/GDPR/import Workflow is non-terminal ->
-  │             TTY: `ui.waitForCondition()` auto-poll until idle (Enter/m/Ctrl+C);
-  │             non-TTY/`--json`: refuse with `remediation` (`jobs_workflow_busy_for_secret`)
-  │          c. Write via existing `api.putWorkerSecret(jobsWorker, "POSTHOG_API_KEY", key, [key])`
-  │             (on HTTP 403 -> blocker note with `wrangler secret put` or inline CF token swap)
-  │ 4. Show boxed Plan + reproducible non-interactive CLI command, confirm (TTY), trigger `ImportWorkflow`
-  │    with explicit [fromDay, toDay] (NO secrets in params)
+Developer CLI (`npx hapsu import posthog ...`) — thin, resilient client; needs ONLY CLOUDFLARE_API_TOKEN (+ POSTHOG_API_KEY once)
+  │ 1. Guided auth & discovery (TTY) / strict flag+env resolution (CI/`--yes`/`--json`):
+  │      - Resolve CF token & account (purpose-scoped `tokens-guide` helper: Workers Scripts Edit only)
+  │      - Auto-discover Hapsu instances (`hapsu-*-jobs`): auto-select if 1 exists (TTY AND `--yes`/`--json`),
+  │        picker in TTY if >1, remediation listing candidates in non-TTY if >1
+  │      - Inspect `<instance>-ingest` `PRIVACY_*` vars via `api.workerSettingsBindings` (fail closed in non-TTY if unreadable)
+  │      - Inspect `<instance>-jobs` secrets (`POSTHOG_API_KEY` present?) and recent `ImportWorkflow` instances:
+  │          * If active run exists -> TTY offers `[Attach & watch (Recommended) / Cancel active run / Exit]`;
+  │            non-TTY/`--json` emits `import_already_running` remediation with `--attach`
+  │          * If no active run -> display "Last run" summary (status, failed batch, `error_code`, resume point)
+  │      - Best-effort R2 read of saved import profile(s) & watermark (if token has R2 read; else "resolved on Cloudflare")
+  │ 2. Prompt only for omitted fields (TTY):
+  │      - If saved import profile exists: confirm "Continue importing PostHog <id> (<region>) → `<project>`?"
+  │      - Otherwise: PostHog host select (US Cloud / EU Cloud / self-hosted URL, or paste project URL to derive both),
+  │        PostHog project ID, Hapsu `--project` (default `"default"` matching `hapsu init`, with clear hint)
+  │      - If `POSTHOG_API_KEY` is NOT yet on `<instance>-jobs` (or `--update-posthog-key`):
+  │        guide key creation/paste (`ui.link` + `openBrowser` + masked `ui.password`) and validate read-only
+  │        using real export/query scopes (auto-probing EU/US on 401!) BEFORE mutating anything
+  │ 3. Plan box & confirmation (NO mutations before this point!):
+  │      - Show Source, Target, Privacy (matched from `<instance>-ingest`), Window (or "resolved on Cloudflare"),
+  │        PostHog key state (`already stored` vs `will store on <instance>-jobs`), equivalent non-interactive CLI command
+  │      - `--dry-run` stops here and exits 0 without storing any secret or triggering any Workflow
+  │      - TTY confirms before proceeding (cancelling leaves Cloudflare untouched!)
+  │ 4. Mutate & trigger (only AFTER confirm):
+  │      - If storing/updating `POSTHOG_API_KEY`:
+  │          * Guard: if ANY TTL/GDPR/import Workflow is non-terminal ->
+  │            TTY: `ui.waitForCondition()` auto-poll until idle; non-TTY/`--json`: `jobs_workflow_busy_for_secret`
+  │          * `api.putWorkerSecret(jobsWorker, "POSTHOG_API_KEY", key, [key])` (403 -> `cf_token_missing_workers_edit`)
+  │      - Trigger `ImportWorkflow` (NO secrets in params!)
+  │      - Default behavior:
+  │          * TTY without `--detach`: tail progress cleanly (Enter = refresh, `d` or `Ctrl+C` = detach exit 0)
+  │          * Non-TTY without `--detach` (CI/agents): detach immediately by default (pass `--wait` to block)
   ▼
 Cloudflare `ImportWorkflow` (pure orchestrator — NO PostHog/R2 code, NO `nodejs_compat`, NO R2 binding)
-  │ Step 0: Register ONE guard rollback to release `event.instanceId`'s lease on failure/termination
-  │ Pure deterministic batch split of [fromDay, toDay] into `batchDays`
-  │   (default: 5 days when `exportLookbackDays <= 1` -> 5 + 1 + 1 = 7d = 1 PostHog export/batch)
-  │   (validation rejects runs whose estimated step count exceeds ~6,000)
+  │ Step 0: Register ONE guard rollback (releases `event.instanceId` lease + sweeps `import/staging/<runId>-*`)
+  │ Step 1 [Container: node-stage] `prepare-run`:
+  │   - Acquires conditional-PUT server-side run lock (`import/locks/active-run.json`)
+  │   - Sweeps any orphaned `import/staging/*` from prior crashed runs
+  │   - Persists/updates non-secret import profile (`import/profiles/<scope-hash>.json`)
+  │   - Resolves effective `[fromDay, toDay]` from closed retention window + R2 watermark (returns `up_to_date` if empty)
+  │   - Validates worst-case step budget (rejects > ~6,000 worst-case steps, instructing operator to split `--from/--to`)
   │
-  └─ For each stateless batch [batchFrom, batchTo] (sub-run ID `<runId>-b<NN>`):
-       1. [Container: node-stage] `export-start`
-            POST PostHog `file_download_batch_exports` for `[batchFrom - lookback, batchTo + 1]`
-            Returns `{ exportRunIds }` in step output.
-            (401/403 -> terminal `error_code: "posthog_auth"` with `--update-posthog-key` hint;
-             missing secret -> exit 2 config error.)
-       2. [Container: node-stage + step.sleep] `export-status`
-            Polls until all `exportRunIds` reach `Completed`.
-            Returns exit 0 (`ok: true`, `status: "Running" | "Completed" | ...`) while pending
-            so retries never destroy the warm container.
-            Backoff: 15s -> 30s -> 60s (cap 60s, max ~60m).
-       3. [Container: node-stage] `stage`
-            Reads `exportRunIds` from Step 1 output (retries re-download without re-exporting).
-            Streams part-by-part: download 1 part -> `stager.addFile(part)` -> delete raw part.
-            Normalizes via `@hapsu/ingest` `stored.ts`, sorts per day, uploads gzipped chunks +
-            `<batchRunId>/manifest.json` (when `chunks > 0`) to R2 `import/`.
-            Writes per-day verification baseline files LAST:
-            `import/verify/<scope-hash>/<YYYY-MM-DD>.json` (for EVERY day in batch, incl. empty).
-            Wipes `/tmp` spool dir before returning compact single-line JSON report.
-       4. If `stage.chunks > 0`:
-            a. [Container: PyIceberg] `plan <batch> #n`
-                 Acquires shared GDPR/import lease. Uses `acceptFailure` on `error_code === "lease_busy"`
-                 -> `step.sleep("5 minutes")` -> re-plan under distinct step name (cap ~90 min).
-            b. [Container: PyIceberg] `load <day>` (1 step per day in batch; existing PyIceberg code)
-                 Writes ZSTD Parquet, fast-appends, records scoped chunk IDs in durable import ledger,
-                 deletes staged chunks.
-            c. [Container: PyIceberg] `finalize <batch>`
-                 Deletes `<batchRunId>/manifest.json` and releases lease.
-          (If `stage.chunks === 0`: skip `plan`/`load`/`finalize` cleanly.)
-       5. [Container: node-stage] `advance-watermark`
-            Contiguously advances R2 watermark through `batchTo` with `coveredFromDay = runFromDay`,
-            skipped ONLY while cumulative run input rows === 0.
+  │ --- If `action === "verify"`: ---
+  │   [Container: node-stage] `verify`:
+  │     Reads per-day baselines `import/verify/<scope-hash>/<YYYY-MM-DD>.json` (clamped to current retention window),
+  │     queries PostHog HogQL (stored `POSTHOG_API_KEY`) & Basin SQL (`HAPSU_CATALOG_TOKEN`),
+  │     writes full report to R2 (`import/reports/<runId>-verify.json`), returns concise summary in step output.
   │
-  └─ finally: `stopContainerStep`
+  │ --- If `action === "import"` (default): ---
+  │   For each stateless batch `[batchFrom, batchTo]` (sub-run ID `<runId>-b<NN>`):
+  │     1. [Container: node-stage] `export-start`
+  │          POST PostHog `file_download_batch_exports` for `[batchFrom - lookback, batchTo + 1]`
+  │          Returns `{ exportRunIds }`. (401/403 -> terminal `posthog_auth`; missing secret -> exit 2.)
+  │     2. [Container: node-stage + step.sleep] `export-status`
+  │          Polls until all `exportRunIds` reach `Completed` (exit 0 `ok: true` while pending so warm container survives).
+  │          Backoff: 15s -> 30s -> 60s (capped poll count per batch).
+  │     3. [Container: node-stage] `stage`
+  │          Takes `exportRunIds` from Step 1 output (retries re-download without re-exporting).
+  │          Streams part-by-part: download 1 part -> `stager.addFile(part)` -> delete raw part.
+  │          Normalizes with exact `privacy` params from `<instance>-ingest`, sorts per day,
+  │          uploads gzipped chunks + `manifest.json` under `import/staging/<batchRunId>/` (only if `chunks > 0`).
+  │          Writes per-day verify baselines LAST: `import/verify/<scope-hash>/<YYYY-MM-DD>.json` (incl. empty days).
+  │          Wipes `/tmp` spool dir; returns single-line JSON report (incl. discard/reject counts for progress display).
+  │     4. If `stage.chunks > 0`:
+  │          a. [Container: PyIceberg] `plan <batch> #n`
+  │               Acquires shared GDPR/import lease (`acceptFailure` on `lease_busy` -> `step.sleep("5m")` retry, cap 90m).
+  │          b. [Container: PyIceberg] `load <day>` (1 step/day; existing PyIceberg code)
+  │          c. [Container: PyIceberg] `finalize <batch>` (deletes `import/staging/<batchRunId>/manifest.json`, releases lease)
+  │        (If `stage.chunks === 0`: skip `plan`/`load`/`finalize` cleanly.)
+  │     5. [Container: node-stage] `advance-watermark`
+  │          Advances R2 watermark through `batchTo` (`coveredFromDay = runFromDay`), skipped only while cumulative run rows === 0.
+  │
+  └─ finally: release run lock + `stopContainerStep`
 ```
-
-### Why This Architecture (and Not Alternatives)
-
-- **vs. Worker-only (V8 isolate) streaming:** Workers have a 128 MB RAM cap and no local disk. `ImportStager` globally sorts each day by `event_id` (external merge-sort for large days) for deterministic `chunk_id`s, which would OOM on non-trivial days. `ImportContainer` already provides 4 GiB+ RAM and 8 GB+ ephemeral disk.
-- **vs. Porting normalization to Python:** `apps/ingest/src/adapters/posthog/stored.ts` + `normalize.ts` + `@hapsu/core` + `@hapsu/schema` Zod validation evolves with live ingest; duplicating it in Python invites silent drift.
-- **vs. Parent/Child Workflows per batch:** A single Workflow loop takes ~1,200–1,350 steps for 365 days at `batchDays = 5` (~4,000–5,000 at `batchDays = 1`), well within Cloudflare Workflows' 10,000-step default limit (configurable to 25,000; `step.sleep` does not count). Parent/child adds coordination and split-rollback complexity without solving the `step.sleep` concurrency gap.
-- **vs. Native R2 binding on `hapsu-jobs`:** Containers cannot access Worker R2 bindings directly, and `r2CredentialsFromToken()` (deriving S3 keys from `HAPSU_CATALOG_TOKEN`) already exists in both TypeScript and Python with conditional `If-Match`/`If-None-Match` support. Keeping S3 `R2Store` avoids per-instance bucket bindings in `init`/`upgrade`.
 
 ---
 
-## 3. Correctness & Safety Invariants
+## 3. Correctness, Privacy & Safety Invariants
 
-### 3.1 Empty Batches & Watermark Contiguity
-- **Invariant:** A batch with `0` accepted chunks emits no `manifest.json`; `ImportWorkflow` **must** check `stage.chunks === 0` and skip `plan`/`load`/`finalize` (otherwise `plan` fails terminally with `"import manifest not found"`, breaking any PostHog project younger than 365 days).
-- **Invariant:** `advance-watermark` runs after every batch with `coveredFromDay = runFromDay` (not `batchFrom`), and is skipped **only while cumulative input rows across the entire run are `0`**. This prevents a mid-range empty batch from stranding the watermark and turning all subsequent batches into `non_contiguous_gap` rejections.
+### 3.1 R2 Prefix Layout & Scope Hash
+All import objects in the instance bucket live under clearly separated prefixes so `finalize` and orphan sweeps never collide with durable metadata:
 
-### 3.2 Single Guard Saga Rollback (Never Per-Batch)
-- **Invariant:** Cloudflare Workflows runs all registered saga rollbacks in reverse step-start order on failure. Registering a rollback on every batch's `plan` would trigger N sequential destroy/cold-start/exec cycles on failure.
-- **Rule:** Register **one** guard rollback on Step 0 (`releaseOnRollback` for `event.instanceId`).
-- **Rule:** Do **not** add an explicit `release` step inside a `catch` block that rethrows. Because `release` uses `continue` mode (accepting the owner's lease in any state), a `catch` release followed by the guard rollback would re-acquire and re-release the lease with an extra fresh-container start. Success releases via `finalize`; failure/termination releases once via the Step 0 guard rollback.
+| Prefix | Purpose | Lifecycle |
+|---|---|---|
+| `import/staging/<batchRunId>/chunks/...` & `manifest.json` | Ephemeral staged NDJSON chunks & manifest (raw user events outside Iceberg) | Deleted on `load`/`finalize`; orphans from crashed runs swept by next run's `prepare-run` AND guard rollback |
+| `import/watermarks/posthog-<ph>-<hapsu>-<scope-hash>.json` | Contiguous monotonic watermark | Durable across runs |
+| `import/verify/<scope-hash>/<YYYY-MM-DD>.json` | Per-day verification baseline (`source_counts`, `explained_loss`, `expected_distinct`, `privacy`, `normalizer_version`, `run_id`, `staged_at`) | Durable; overwritten atomically per day |
+| `import/profiles/<scope-hash>.json` | Non-secret import profile (`posthog_host`, `posthog_project_id`, `project_id`, `privacy`, `batch_days`, `export_lookback_days`, `last_run_id`) | Durable; enables zero-flag weekly re-runs & future scheduled imports |
+| `import/locks/active-run.json` | Server-side conditional-PUT concurrency lock (`owner`, `started_at`, TTL) | Acquired in `prepare-run`, released in `finally` / rollback |
+| `import/reports/<runId>-verify.json` | Full `--verify` JSON report (when too large for Workflow step output) | Written by `verify` subcommand |
 
-### 3.3 Concurrency Across `step.sleep`
-- **Invariant:** Cloudflare Workflows' `concurrency: { limit: 1 }` releases a running instance's slot whenever it enters `step.sleep()` or a retry delay. Because remote import sleeps during PostHog export polling, `concurrency.limit: 1` alone does not prevent two imports from interleaving.
-- **Rule:** CLI preflight queries non-terminal `ImportWorkflow` instances (`api.listWorkflowInstances`) and never triggers a second run while one is active (offering inline attach in TTY or emitting `import_already_running` remediation in non-TTY/`--json`).
+- **`<scope-hash>` definition (single shared module):** `sha256("${posthogHost}\0${posthogProjectId}\0${hapsuProjectId}").slice(0, 20)` — identical to existing `watermarkKey()` (`packages/cli/src/import/watermark.ts:46-49`). Both CLI and container bundle import this **one shared module** so keys can never diverge.
 
-### 3.4 Per-Day Verification Baselines in R2 (`--verify`)
-- **Invariant:** `--verify` relies on `explainedLossByDayEvent` and `expectedDistinctByDayEvent` to distinguish legitimate discards/rejections and PostHog >7d batch-export omissions (`<= 2%`) from true `missing_in_hapsu`. Passing these maps through Workflow step output is unsafe (reports >256 KiB are truncated to summary fields), and storing per-batch files double-counts days if `--batch-days` changes or a subset is re-run.
-- **Rule:** `stage` writes one small JSON object **per UTC day** outside `<runId>/` (so `finalize` does not delete it):
-  `import/verify/<scope-hash>/<YYYY-MM-DD>.json`
-  containing `{ day, run_id, staged_at, normalizer_version, source_counts, explained_loss, expected_distinct }`.
-- **Three strict rules:**
-  1. Write day files **last** in `stage` (after `manifest.json`), and **never** in `--dry-run`.
-  2. Write a file for **every day in `[batchFrom, batchTo]`**, including empty days.
-  3. CLI `--verify` checks that **every day in `[from, to]`** has a file before reconciling; if any day is missing, refuse loudly (`verify_baseline_missing`) rather than falling back to an empty baseline.
-- `--verify` remains a fast, read-only CLI operation (no `BASIN_SQL_TOKEN` needed in `hapsu-jobs`).
+### 3.2 Privacy Parity with `<instance>-ingest` (Auto-Read, Fail Closed)
+- `ImportParams` explicitly carries `privacy: { collectIp: boolean; collectUserAgent: boolean; stripUrlQuery: boolean }`.
+- CLI reads `PRIVACY_COLLECT_IP`, `PRIVACY_COLLECT_USER_AGENT`, and `PRIVACY_STRIP_URL_QUERY` from `<instance>-ingest` via `api.workerSettingsBindings(names.worker.ingest)` (requires only Workers Scripts Read — same pattern as `instance.ts:127-130` reading `ACCESS_AUD`), parsed with the exact strict `booleanVar` rule (`apps/ingest/src/shell/config.ts:63-71`).
+- Plan box displays `Privacy: matches <instance>-ingest (IP off, UA on, query kept)`.
+- Keep `--collect-ip`, `--no-user-agent`, `--strip-query-string` as explicit overrides only.
+- **Fail closed:** In non-interactive mode, if `<instance>-ingest` settings cannot be read and explicit privacy flags were not passed, fail with remediation rather than silently importing with defaults.
+- Record the applied `privacy` snapshot inside each `import/verify/<scope-hash>/<YYYY-MM-DD>.json` and `import/profiles/<scope-hash>.json` so mid-migration privacy changes are visible.
 
-### 3.5 `POSTHOG_API_KEY` Secret Lifecycle & Deploy Safety
-- **Single optional secret:** `POSTHOG_API_KEY` on `hapsu-jobs` (not in `wrangler.jsonc` `secrets.required`). Never passed in Workflow `params`.
-- **Immediate-deploy guard:** Cloudflare `PUT`/`DELETE` on Worker secrets immediately creates and deploys a new Worker version, which can restart Durable Objects and cut an in-flight `runJob` RPC. Therefore:
-  - Skip `PUT` if `POSTHOG_API_KEY` already exists on `hapsu-jobs`, unless `--update-posthog-key` is explicitly passed.
-  - Refuse `PUT` and `DELETE` (`--cleanup-secret`) while **any** `hapsu-jobs` Workflow instance (TTL, GDPR, or import) is non-terminal (with interactive `ui.waitForCondition()` auto-poll in TTY), and warn if within ~15 minutes of Sunday `18:37 UTC`.
-  - Reuse `CloudflareApi.putWorkerSecret()` (already shipped in `packages/cli/src/cf/api.ts:506` with `extraSecrets` redaction); add `deleteWorkerSecret()`.
-  - On `HTTP 403` (token lacks Workers Scripts Edit), surface the `cf_token_missing_workers_edit` blocker with copy-pasteable `wrangler secret put POSTHOG_API_KEY --name <jobs-worker>` fallback.
-- **Least privilege & redaction:** `ImportContainer.jobEnv()` injects `POSTHOG_API_KEY` **only** into `node-stage` `exec()` calls (never `start()`, never TTL/GDPR/PyIceberg jobs). `redactions(env)` in `apps/jobs/src/jobs.ts` scrubs `POSTHOG_API_KEY` from all stdout/stderr.
-- **Upfront PostHog validation (when pasting/updating key):** When the CLI is about to write a new `POSTHOG_API_KEY` (first run or `--update-posthog-key`), run one cheap read-only `GET /api/projects/{project_id}/` check first so typos or wrong hosts fail before deploying a Worker secret. When reusing an already-stored secret, skip the probe and let batch 1's `export-start` fail fast on `401`/`403` (`posthog_auth`).
+### 3.3 Empty Batches, Quiet PostHog & Watermark Contiguity
+- Skip `plan`/`load`/`finalize` when `stage.chunks === 0` (empty batches emit no `manifest.json`).
+- Call `advance-watermark` after every batch with `coveredFromDay = runFromDay`, skipping advance **only while cumulative input rows across the entire run are `0`**.
+- When an entire incremental run returns `0` input rows (PostHog has gone quiet after mobile cutover), report an explicit **"PostHog returned 0 events in this window — old app traffic appears finished; run `--verify` and retire PostHog"** message instead of silently skipping.
 
-### 3.6 Container Ephemeral Disk, Memory, Timeouts & Subrequest Limits
-- **Stateless batches:** Container local disk is ephemeral (`INACTIVITY_TIMEOUT_MS = 5 min`; retries pass `freshContainer: true`). Zero state may persist on container disk across Workflow steps.
-- **Part-by-part streaming in `stage`:** Download 1 part → `stager.addFile(part)` → delete raw part immediately (tracking running `windowRowsRead` for the `recordsCompleted` check). Peak disk drops to `1 raw part (<= 128 MB) + 5d compressed spool + single-day merge-sort runs`.
-- **DO stdout buffer:** `container.exec().output()` buffers all stdout and stderr in Durable Object memory. Disable per-part/per-chunk progress logs in container mode and emit a single-line JSON report on stdout.
-- **Container env:** Set `TMPDIR` and `HOME` explicitly for the non-home `hapsu` user (`uid 10001`).
-- **Step timeouts:** Give short container steps (`export-start`, `export-status`, `advance-watermark`) a `>= 5 min` timeout to absorb up to 120 s cold-start readiness waits.
-- **Subrequest limit:** Set `limits.subrequests` explicitly on `hapsu-jobs` in `wrangler.jsonc` (Cloudflare Workflows docs describe the default 10,000 subrequest cap per instance; each `runJob` DO RPC counts as 1 subrequest).
-- **Workflow retention:** Completed Workflow instances default to 7-day state retention on Workers Paid; configure `default_retention` if longer `--attach` history is desired.
-- **Drop `export_expired` re-loop for v0:** `stage` runs immediately after `export-status` completes; if an export ever expires, re-running the same CLI command resumes cleanly from the watermark.
+### 3.4 Single Guard Saga Rollback (Never Per-Batch)
+- Register **one** guard rollback on Step 0 (`releaseOnRollback` for `event.instanceId` + release `import/locks/active-run.json` + sweep `import/staging/<runId>-*`).
+- **Never** register a rollback inside the batch loop (Workflows runs all registered rollbacks in reverse order on failure, causing N sequential container cold starts).
+- **Never** add an explicit `release` step inside a `catch` block that rethrows (`release` uses `continue` mode, so calling it before the guard rollback re-takes and re-releases the lease).
 
-### 3.7 Lease Coexistence & Version Skew
-- **Import side (`plan`):** Use `acceptFailure` on `error_code === "lease_busy"` → `step.sleep("5 minutes")` → re-plan with distinct deterministic step names (`plan <batch> #n`), capped at ~90 minutes.
-- **GDPR side (separate follow-up PR, non-blocking for v0):** `gdpr_lease.py` already includes `lease.kind` in `lease_busy` reports (`gdpr_state.py:74-76`). `GdprWorkflow` only needs a TypeScript `acceptFailure` check for `error_code === "lease_busy" && lease.kind === "import"` with a bounded wait (`1 minute × 30`) so Sunday GDPR slips into the gap between import batches.
-- **Version skew & upgrade guard:**
-  - CLI detects `"unknown params"` when targeting an older `hapsu-jobs` Worker and emits `jobs_worker_outdated` remediation pointing to `npx hapsu upgrade --name <instance> --only jobs`.
-  - `hapsu upgrade` refuses to run while any `ImportWorkflow` instance is non-terminal (prevents `--containers-rollout immediate` from disrupting an active run or replaying renamed steps).
+### 3.5 Server-Side + CLI Concurrency Guard
+- Because `concurrency: { limit: 1 }` releases its slot during `step.sleep`, enforce serialization at **two** layers:
+  1. **CLI preflight:** Check non-terminal `ImportWorkflow` instances (`api.listWorkflowInstances`) and offer inline attach / cancel (TTY) or emit `import_already_running` (non-TTY).
+  2. **Server-side lock:** `prepare-run` acquires `import/locks/active-run.json` via conditional PUT (`If-None-Match: *`, with stale-owner expiry check) so even racing CLIs or `wrangler workflows trigger` cannot interleave.
+
+### 3.6 Per-Day Verification Baselines & Remote `--verify`
+- `stage` writes `import/verify/<scope-hash>/<YYYY-MM-DD>.json` for **every day in `[batchFrom, batchTo]`** (including empty days), **last** after `manifest.json`, never in `--dry-run`.
+- Unified flag: **`--verify`** (drop `--verify-only` split; when passed with no import range mutation, `--verify` triggers a short `action: "verify"` run of `ImportWorkflow` inside `hapsu-jobs`).
+  - Default range for `--verify`: `[max(retentionCutoff, firstImportedDay), watermark.last_completed_day]`, always clamped to the active retention window so TTL-dropped days never read as `missing_in_hapsu`.
+  - Runs inside `ImportContainer` (`node-stage verify`) using the stored `POSTHOG_API_KEY` (HogQL) + `HAPSU_CATALOG_TOKEN` (Basin SQL + R2 baselines), writing full results to `import/reports/<runId>-verify.json` and returning a compact summary (`ok`, `checkedPairs`, `totalHapsuEvents`, `exportOmissions`, `surpluses`, top mismatches) in step output.
+  - Refuses loudly (`verify_baseline_missing`) if any day in `[from, to]` lacks its baseline file.
+
+### 3.7 `POSTHOG_API_KEY` Secret Lifecycle & Deploy Safety
+- Single optional secret `POSTHOG_API_KEY` on `hapsu-jobs` (not in `wrangler.jsonc` `secrets.required`); never in Workflow `params`.
+- **Confirm before mutate:** Secret `PUT` runs **only after** the operator confirms the plan box (never before).
+- **Immediate-deploy guard:** `PUT` and `DELETE` (`--cleanup-secret`) immediately deploy a new Worker version and can interrupt an in-flight DO `runJob`. Refuse while **any** `hapsu-jobs` Workflow (TTL, GDPR, or import) is non-terminal (auto-polling in TTY via `ui.waitForCondition()`); warn near Sunday `18:37 UTC`.
+- **Least privilege & redaction:** `ImportContainer.jobEnv()` injects `POSTHOG_API_KEY` **only** into `node-stage` `exec()` calls (never `start()`, never TTL/GDPR/PyIceberg). `redactions(env)` (`apps/jobs/src/jobs.ts`) scrubs it from all stdout/stderr.
+- **Key validation with real scopes & region auto-detection:**
+  - Reject local/private PostHog hosts (`localhost`, `127.0.0.1`, RFC 1918) up front — container cannot reach them (`posthog_host_unreachable`).
+  - When validating a newly pasted key before `putWorkerSecret`, probe using endpoints covered by the actually required scopes (`GET /api/projects/{id}/file_download_batch_exports/?limit=1` or batch-export list + trivial `SELECT 1` HogQL query — NOT `GET /api/projects/{id}/`, which requires `project:read`).
+  - Distinguish: `401` (bad key or wrong US/EU region → automatically probe the opposite Cloud region and tell the user if the key belongs to EU/US!), `403` (missing scope → list exact missing scope), `404` (wrong project ID).
+- **Version-skew check before secret PUT:** Check `<instance>-jobs` Worker metadata/settings before calling `putWorkerSecret` (or check a deployed capability marker set on `<instance>-jobs`, e.g., `limits.subrequests` / `version_metadata` binding) so an outdated pre-remote Worker fails fast with `jobs_worker_outdated` (`npx hapsu upgrade --name <instance> --only jobs`) before storing the secret.
+
+### 3.8 Container Disk, Memory, Timeouts & Step Budget
+- **Part-by-part streaming in `stage`:** Download 1 part → `stager.addFile(part)` → delete raw part immediately (accumulating `windowRowsRead` for `recordsCompleted`). Peak disk: `1 raw part (<= 128 MB) + 5d compressed spool + single-day merge-sort runs`.
+- **DO stdout buffer:** Silence per-part/per-chunk progress logs in container mode (`container.exec().output()` buffers full stdout/stderr in DO RAM); emit a single-line JSON report on stdout. Set `TMPDIR` and `HOME` explicitly for non-home `hapsu` user (`uid 10001`).
+- **Timeouts & poll budget:** Short container steps (`prepare-run`, `export-start`, `export-status`, `advance-watermark`) get `timeoutMs >= 5 min` (absorbs 120 s cold start). Cap polls per batch (e.g., max 45 polls at 15s→30s→60s backoff) and validate **worst-case** step count (including poll steps!) against ~6,000 before starting; if exceeded (e.g., 365 days at `--batch-days 1`), reject with guidance to split via `--from`/`--to`.
+- **Subrequest limit & retention:** Set `limits.subrequests` explicitly on `hapsu-jobs` in `wrangler.jsonc`. Note 7-day default completed-instance retention on Workers Paid (set `default_retention` if longer `--attach` history is needed).
+- **Orphaned chunks:** Dedicated `import/staging/` prefix swept on next `prepare-run` and on Step 0 guard rollback.
+- **Lease coexistence:** Import `plan <batch> #n` uses `acceptFailure` on `lease_busy` → `step.sleep("5m")` retry (cap 90m). `GdprWorkflow` bounded wait on `lease_busy && lease.kind === "import"` (`1m × 30`) lands as a separate small follow-up PR.
+- **`hapsu upgrade` guard:** Refuse `hapsu upgrade` while any `ImportWorkflow` is non-terminal.
 
 ---
 
 ## 4. Container Build & Release Pipeline
 
-All three container classes (`JobsContainer`, `GdprContainer`, `ImportContainer`) share `apps/jobs/container/Dockerfile` (single published Docker Hub image `hapsu/hapsu-jobs:<version>`).
+All three container classes (`JobsContainer`, `GdprContainer`, `ImportContainer`) share `apps/jobs/container/Dockerfile` (`hapsu/hapsu-jobs:<version>`):
 
-1. **Bundle script:** Add `apps/jobs/container/build-stage.mjs` using `esbuild` (**zero externals** — bundles `zod`, `aws4fetch`, `@hapsu/ingest`'s `stored.ts`, and stager/PostHog/R2/watermark modules into one standalone ESM file) writing to gitignored `apps/jobs/container/stage/stage.mjs`.
+1. **Bundle script:** `apps/jobs/container/build-stage.mjs` (esbuild, **zero externals**) writes gitignored `apps/jobs/container/stage/stage.mjs`, importing the single shared `scope-hash` / `watermark` / `window` / `stored.ts` modules.
 2. **Dockerfile (`apps/jobs/container/Dockerfile`):**
-   - Keep build context strictly `apps/jobs/container` (**never** widen to repo root, which contains gitignored `poc/.state/` credentials).
-   - Add multi-stage binary copy: `COPY --from=node:24-bookworm-slim /usr/local/bin/node /usr/local/bin/node` (~100 MB; no npm/headers).
+   - Keep build context strictly `apps/jobs/container` (never repo root — protects `poc/.state/`).
+   - `COPY --from=node:24-bookworm-slim /usr/local/bin/node /usr/local/bin/node` (~100 MB; no npm/headers).
    - `COPY stage/stage.mjs /app/stage/stage.mjs` (missing artifact fails Docker build loudly).
-   - Total image size: ~630 MB (from ~527 MB).
-3. **Build orchestration:** Run `build-stage.mjs` in three places:
-   - `.github/workflows/release.yml`: build once in `package` job and pass artifact to both Docker image build jobs so smoke-tested and pushed images contain identical bytes.
-   - Local checkout deploy path for `jobs` (`packages/cli/src/cf/deploy.ts` / `source.ts`).
-   - PR CI (`ci.yml`) + container smoke test (`release.yml`): verify `node --version` and `node /app/stage/stage.mjs --help` inside the built image (confirms shared libs such as `libstdc++` exist in `python:3.12-slim-bookworm`).
-4. **Container dispatch (`apps/jobs/src/container.ts`):**
-   - Keep `CLI_PATH = "/app/.venv/bin/hapsu-jobs"` for `ttl`, `gdpr`, `import`.
-   - Dispatch `node-stage` jobs to `["/usr/local/bin/node", "/app/stage/stage.mjs", ...argv]` using the exact same JSON-report-on-last-stdout-line contract, `classify()`, `fitReport()`, and `redactions()`.
+3. **CI & Release (`ci.yml`, `release.yml`, `deploy.ts`):**
+   - Build `stage.mjs` once in `release.yml` `package` job and pass to both Docker build jobs.
+   - Smoke-test `node --version` and `node /app/stage/stage.mjs --help` inside the built image (verifies `libstdc++` and runtime libs on `python:3.12-slim-bookworm`).
+   - Dispatch `node-stage` jobs in `apps/jobs/src/container.ts` to `["/usr/local/bin/node", "/app/stage/stage.mjs", ...argv]` with scoped `jobEnv()` (injecting `POSTHOG_API_KEY` only for `node-stage`).
 
 ---
 
-## 5. Developer Experience (Aligned with `main` Resilient `init` DX)
+## 5. Developer Experience (End-to-End PostHog Adoption Journey)
 
-`main` (`c1aefd2`, `a3b4f8d`, `9885459`, `23260aa`, `99a25b3`) established a cohesive CLI DX architecture across `ui.ts`, `tokens-guide.ts`, `blockers.ts`, `remediate.ts`, `wait-controller.ts`, `session.ts`, and `webhook.ts`. `hapsu import posthog` must reuse these exact primitives rather than inventing parallel UX.
+### 5.1 Credential Matrix (Per Mode)
 
-### 5.1 CLI Command Surface (Flattened Top-Level Style)
+Because `prepare-run` (watermark/profile read) and `verify` run inside `hapsu-jobs`, **every mode requires only `CLOUDFLARE_API_TOKEN` after the one-time PostHog key setup**:
+
+| Mode | Required Cloudflare Token Permissions | Other Credentials |
+|---|---|---|
+| Initial backfill (`hapsu import posthog`) | **Workers Scripts Edit** (list scripts, read ingest bindings, list/PUT secrets, list/trigger/read Workflows) | `POSTHOG_API_KEY` once (env or guided paste → stored on `<instance>-jobs`) |
+| Weekly incremental (`hapsu import posthog`) | **Workers Scripts Edit** (or Read+Trigger once secret exists) | **None** (uses saved R2 profile, watermark & stored `POSTHOG_API_KEY`) |
+| Watch / re-attach (`--attach [latest \| <id>]`) | **Workers Scripts Read** | **None** |
+| Verify (`--verify`) | **Workers Scripts Edit** (trigger short `verify` Workflow) | **None** (container uses stored `POSTHOG_API_KEY` + `HAPSU_CATALOG_TOKEN`) |
+| Cancel (`--cancel`) | **Workers Scripts Edit** (terminate active Workflow) | **None** |
+| Cleanup secret (`--cleanup-secret`) | **Workers Scripts Edit** (DELETE secret) | **None** |
+| Dry run (`--dry-run`) | **Workers Scripts Read** (+ best-effort R2 read for preview) | **None** |
+
+### 5.2 CLI Command Surface (Standardized on `--name`, Flattened Top-Level Style)
+
+Primary flag is `--name <instance>` (matching `init`, `upgrade`, `status`, `webhook`, `teardown`); `--instance` stays as a silent alias.
 
 ```bash
-# 1. Guided interactive start (zero flags required — discovers account & instance, guides missing keys)
+# 1. Guided interactive start (zero flags — discovers account, instance, privacy, saved profile)
 npx hapsu import posthog
 
-# 2. Scripted / fire-and-forget initial 365-day backfill
+# 2. Scripted / CI initial 365-day backfill (non-TTY detaches by default; add --wait to block)
 npx hapsu import posthog \
+  --name "hapsu-prod-abc123" \
   --posthog-project "12345" \
-  --project "my-app" \
-  --instance "hapsu-prod-abc123" \
-  --detach
+  --project "default" \
+  --yes
 
-# 3. Re-attach / watch progress later (Enter = refresh, d or Ctrl+C = cleanly detach without stopping)
-npx hapsu import posthog \
-  --attach "<instance-id>" \
-  --instance "hapsu-prod-abc123"
+# 3. Re-attach / watch progress (ID optional: defaults to active or most recent run)
+npx hapsu import posthog --name "hapsu-prod-abc123" --attach
+npx hapsu import posthog --name "hapsu-prod-abc123" --attach "<instance-id>"
 
-# 4. Weekly incremental import during mobile cutover (reads R2 watermark; no local POSTHOG_API_KEY needed)
-npx hapsu import posthog \
-  --posthog-project "12345" \
-  --project "my-app" \
-  --instance "hapsu-prod-abc123" \
-  --detach
+# 4. Dry run (preflight + plan only; zero secret writes, zero Workflow triggers)
+npx hapsu import posthog --name "hapsu-prod-abc123" --dry-run
 
-# 5. Fast read-only verification (PostHog HogQL vs Basin SQL using R2 per-day baselines)
-npx hapsu import posthog \
-  --verify-only \
-  --posthog-project "12345" \
-  --project "my-app" \
-  --instance "hapsu-prod-abc123"
+# 5. Weekly incremental import (reads saved R2 profile & watermark; no POSTHOG_API_KEY needed)
+npx hapsu import posthog --name "hapsu-prod-abc123" --yes
 
-# 6. Cleanup temporary PostHog secret after retiring PostHog
-npx hapsu import posthog \
-  --cleanup-secret \
-  --instance "hapsu-prod-abc123"
+# 6. Verify counts (short Workflow inside hapsu-jobs; no local PostHog/SQL keys needed)
+npx hapsu import posthog --name "hapsu-prod-abc123" --verify
+
+# 7. Cancel an active import cleanly (Workflow terminate -> triggers Step 0 rollback)
+npx hapsu import posthog --name "hapsu-prod-abc123" --cancel
+
+# 8. Delete temporary POSTHOG_API_KEY secret after retiring PostHog
+npx hapsu import posthog --name "hapsu-prod-abc123" --cleanup-secret
 ```
 
-### 5.2 Guided Interactive Flow (Mirroring `init-wizard.ts` & `tokens-guide.ts`)
+### 5.3 Five-Phase Interactive Journey (Phases A–E)
 
-When run in an interactive terminal (`io.interactive && !flags.yes && !flags.json && !isCiEnv(io.env)`), using `createClackUi(io, { scrub: (s) => redactor.scrub(s) })`:
+1. **Phase A — Auth, Account & Instance Discovery:**
+   - Resolve CF token via purpose-scoped `tokens-guide.ts` helper (Workers Scripts Edit only — never demands Pipelines/Containers/Access/Billing/Zone permissions!).
+   - Auto-select account (if 1) or show picker (`formatAccountOption`).
+   - Auto-discover `hapsu-*-jobs` instances: auto-select if 1 exists (in BOTH TTY and `--yes`/`--json`, echoing chosen instance); picker in TTY if >1; remediation listing candidates in non-TTY if >1.
+   - Read `<instance>-ingest` `PRIVACY_*` settings via `api.workerSettingsBindings()`.
+   - Inspect active & most recent `ImportWorkflow` instances: if active, offer `[Attach & watch (Recommended) / Cancel active run / Exit]`; if none active and a prior run exists, show a crisp **"Last run"** line (`status`, failed batch, `error_code`, and resume point).
+2. **Phase B — Source, Target & Key Setup:**
+   - If a saved R2 import profile exists, offer one-click confirmation: *"Continue importing PostHog 12345 (EU Cloud) → `default`?"*.
+   - Otherwise: PostHog host select (`US Cloud (us.posthog.com)`, `EU Cloud (eu.posthog.com)`, `Self-hosted URL` — or paste a PostHog project URL to auto-extract host + project ID), PostHog project ID, and Hapsu `--project` (defaulting to `"default"` with a hint that this must match your write key's project).
+   - If `POSTHOG_API_KEY` is absent on `<instance>-jobs` (or `--update-posthog-key`): show required scopes, print unwrapped `ui.link("${posthogHost}/settings/user-api-keys")`, offer SSH-aware `openBrowser()` (allowlisted for validated PostHog host), read masked `ui.password()`, and validate with real export/query scope probes (auto-detecting EU vs US on `401`).
+3. **Phase C — Plan Box & Confirmation (Zero Mutations Before Confirm):**
+   - Boxed plan: `Source`, `Target`, `Privacy` (matched from `<instance>-ingest`), `Window` (or `resolved on Cloudflare`), `PostHog key` (`already stored` vs `will store on <instance>-jobs`), equivalent non-interactive CLI command (`--yes`), and any stale-env notice.
+   - `--dry-run` exits `0` here.
+   - Confirm → only **then** run version-skew check, secret-busy guard, `putWorkerSecret`, and `triggerWorkflow`.
+4. **Phase D — Live Progress Tailing & Clean Detach:**
+   - Print `run_id`, `instance_id`, and `npx hapsu import posthog --name <instance> --attach` upfront, reassuring the user that Cloudflare continues running if they detach or close the terminal.
+   - Live progress line (`Batch 12/73 · 2026-01-25..2026-01-29 · stage: 42k rows, 180 discarded · load 3/5`) updated on every poll.
+   - Keyboard controls: `Enter` = refresh now, `d` or `Ctrl+C` = **clean detach (exit `0`)** printing the `--attach` command, `m` = menu (`Refresh now / Detach / Cancel import on Cloudflare`).
+5. **Phase E — Completion & Cutover Guidance (Also Shown on "Up to Date"):**
+   - Prints a concise **Next steps** box tailored to the instance:
+     1. Switch SDK `host` / `api_host` to the instance's actual ingest URL (derived via `workerIngressUrl`, same helper as `snippets.ts`).
+     2. If stage reports observed RevenueCat event names, print `npx hapsu webhook add revenuecat --name <instance> --project <id>`.
+     3. Exact weekly incremental command (`npx hapsu import posthog --name <instance> --yes`).
+     4. Verification command (`npx hapsu import posthog --name <instance> --verify`).
+     5. Post-cutover cleanup (`npx hapsu import posthog --name <instance> --cleanup-secret`) **plus** an explicit reminder to revoke the Personal API Key in PostHog (deleting the Worker secret does not revoke the key at PostHog).
+   - **`hapsu status` integration:** Add an `import` row in `hapsu status --name <instance>` showing the last import run status, watermark day, and a gentle reminder whenever temporary `POSTHOG_API_KEY` is still stored on `<instance>-jobs`.
 
-1. **Phase A — Cloudflare token & account resolution (reuse `tokens-guide.ts`):**
-   - If `CLOUDFLARE_API_TOKEN` is missing, guide creation/paste via unwrapped `ui.link()` + SSH-aware `openBrowser()` + masked `ui.password()` + immediate verification (registering every attempt in `Redactor`).
-   - Auto-resolve `accountId` when the token sees 1 account; present the existing account picker (`formatAccountOption`) when multiple accounts exist.
-   - Auto-discover Hapsu instances in the account (`api.listWorkers()` matching `hapsu-*-jobs`): if `--instance` was omitted, select automatically when 1 instance exists or present an interactive instance picker when multiple exist.
-2. **Phase B — Target & PostHog key resolution:**
-   - Check `api.workerSecretNames(jobsWorker)` for `POSTHOG_API_KEY`.
-   - Prompt only for omitted fields (`--posthog-host`, `--posthog-project`, `--project`).
-   - If `POSTHOG_API_KEY` is **already stored** on `<instance>-jobs` (and `--update-posthog-key` is not set): **do not prompt for it** (zero-friction weekly incremental runs).
-   - If `POSTHOG_API_KEY` is **missing** (or `--update-posthog-key` / `--verify-only`) and not in env:
-     - Show a brief note explaining required PostHog Personal API Key scopes (`batch_export:read`, `batch_export:write`, `query:read`), print unwrapped `ui.link("${posthogHost}/settings/user-api-keys")`, offer SSH-aware `openBrowser()`, read masked input via `ui.password()` (registered in `Redactor` immediately), and verify read-only (`GET /api/projects/{project_id}/`) before mutating Worker secrets (retry loop like `pasteAndVerify()` in `tokens-guide.ts:206`).
-3. **Phase C — Preflight, plan box & reproducible command (mirroring `init-wizard.ts:481-525`):**
-   - Check watermark & closed window (short-circuit cleanly if already up to date).
-   - Check non-terminal `ImportWorkflow` and (when updating secret) non-terminal TTL/GDPR Workflows.
-   - Render a boxed **Import plan** showing:
-     - `Source` (PostHog host + project), `Target` (instance + Hapsu project), `Window` (`from..to`, batch count), `PostHog key` (`already stored on <instance>-jobs` vs `will store on <instance>-jobs`), and the exact **equivalent non-interactive `CLI command`** (with `--yes --detach`, never containing tokens or raw account IDs) plus stale-env reminders if an env token was replaced inline.
-   - Ask to confirm (`Start PostHog history import on Cloudflare?`) and whether to **watch progress or detach immediately** (unless `--detach` was already passed).
-4. **Phase D — Detach-safe progress tailing (reusing `wait-controller.ts`):**
-   - Print `run_id`, `instance_id`, and exact `--attach` command **before** starting to poll.
-   - Explicitly reassure the operator: *"Running on Cloudflare. Closing this terminal or pressing `d` / `Ctrl+C` leaves the import running safely."*
-   - Use `wait-controller` raw-key handling (ignoring pasted bursts and ANSI escape sequences): `Enter` = refresh now, `d` / `Ctrl+C` = cleanly detach (exit `0`) and print the `--attach` command.
-   - Render live batch progress (`Batch 12/73 · 2026-01-25..2026-01-29 · stage / load 3/5`) from `getWorkflowInstance().steps`.
+### 5.4 Structured Blocker Catalog & `RemediationJson`
 
-### 5.3 Structured Blocker Catalog & `--json` `RemediationJson` Contract
+Extend `BlockerCode` in `packages/cli/src/cf/blockers.ts` (keeping full `Blocker` objects for `renderBlockerNote()` and `toRemediationJson()` for `--json`):
 
-Extend `packages/cli/src/cf/blockers.ts` (or a sibling `import/blockers.ts` sharing the exact `Blocker` / `RemediationJson` types `{ code, title, fix, url? }`) so interactive mode uses `renderBlockerNote()` + inline recovery while non-interactive / `--json` mode emits machine-readable `remediation` (never containing raw account IDs — `:account` URLs only):
-
-| Blocker code | Trigger | Interactive (TTY) recovery | Non-interactive / `--json` `remediation` |
+| `BlockerCode` | Trigger | Interactive (TTY) recovery | Non-interactive / `--json` `remediation` |
 |---|---|---|---|
-| `import_already_running` | Non-terminal `ImportWorkflow` exists | Offer `[Attach & watch (Recommended) / Cancel]` | Print exact `hapsu import posthog --attach <id> --instance <name>` |
-| `jobs_workflow_busy_for_secret` | Non-terminal TTL/GDPR/import blocks secret `PUT`/`DELETE` | `ui.waitForCondition()` auto-poll until idle (`Enter`/`m`/`Ctrl+C`) | Explain immediate-deploy safety guard; retry once active Workflow finishes |
-| `cf_token_missing_workers_edit` | `HTTP 403` on secret `PUT`/`DELETE` | `renderBlockerNote` with unwrapped `:account/api-tokens` link + offer `[Paste updated CF token / Print wrangler command / Cancel]` | Print exact `wrangler secret put POSTHOG_API_KEY --name <jobs-worker>` |
-| `posthog_auth_failed` | `401`/`403` during upfront check or batch 1 `export-start` (`posthog_auth`) | `renderBlockerNote` + unwrapped `${posthogHost}/settings/user-api-keys` link + inline `pasteAndVerify` retry | Point to `--update-posthog-key` and required PostHog scopes |
-| `jobs_worker_outdated` | Old `hapsu-jobs` rejects remote params (`unknown params`) | `renderBlockerNote` pointing to `npx hapsu upgrade --name <instance> --only jobs` | `fix: "Run: npx hapsu upgrade --name <instance> --only jobs"` |
-| `verify_baseline_missing` | `--verify-only` finds days in `[from, to]` missing `import/verify/<scope>/<day>.json` | List exact missing day ranges and print re-import command | `fix` with exact missing days and `hapsu import posthog --from ... --to ...` |
+| `import_already_running` | Non-terminal `ImportWorkflow` exists | `[Attach & watch (Recommended) / Cancel active run / Exit]` | Exact `npx hapsu import posthog --name <instance> --attach` |
+| `jobs_workflow_busy_for_secret` | Non-terminal TTL/GDPR/import blocks secret `PUT`/`DELETE` | `ui.waitForCondition()` auto-poll until idle (`Enter`/`m`/`Ctrl+C`) | Explain immediate-deploy guard; retry once active Workflow ends |
+| `cf_token_missing_workers_edit` | `HTTP 403` on secret `PUT`/`DELETE` | `renderBlockerNote` (`:account/api-tokens`) + `[Paste updated CF token / Print wrangler cmd / Cancel]` | Exact `wrangler secret put POSTHOG_API_KEY --name <jobs-worker>` |
+| `posthog_auth_failed` | `401`/`403`/`404` on key validation or `export-start` (`posthog_auth`) | Auto-probe US/EU on `401`; show missing scope on `403`; inline `pasteAndVerify` retry | Point to `--update-posthog-key` and required PostHog scopes |
+| `posthog_host_unreachable` | Local/private host rejected or container cannot reach self-hosted URL | Explain Cloudflare container requires public HTTPS PostHog host | `fix` naming public HTTPS requirement |
+| `jobs_worker_outdated` | Pre-remote `hapsu-jobs` detected before secret PUT or on trigger | `renderBlockerNote` pointing to upgrade | `fix: "Run: npx hapsu upgrade --name <instance> --only jobs"` |
+| `verify_baseline_missing` | `--verify` finds days in `[from, to]` missing `import/verify/<scope>/<day>.json` | List missing day ranges + re-import command | `fix` with missing days and `hapsu import posthog --from ... --to ...` |
 
-### 5.4 Cutover Guide Alignment (RevenueCat Webhook in v0)
-- `main` added `npx hapsu webhook add revenuecat --name <instance> --project <id>` (`99a25b3`).
-- Update `docs/guides/migrating-from-posthog.md` Step 2 (Cutover) so apps that previously pushed RevenueCat into PostHog connect RevenueCat directly to Hapsu via `npx hapsu webhook add revenuecat` at cutover time, while historical RevenueCat events stored in PostHog come over through `hapsu import posthog`.
+### 5.5 Required Refactors to Shared `main` DX Primitives
+
+Explicit prerequisites before building the new import CLI (all small, clean generalizations):
+1. **`packages/cli/src/cf/wait-controller.ts` & `ui.ts`:**
+   - Add optional `detach` key (`d`/`D` → `WaitKeyAction = "detach"`, `WaitOutcome = { kind: "detached" }`) and customizable hint line (instead of hardcoded `"Enter: check now · m: menu · Ctrl+C: stop"`).
+   - Allow clean-exit interrupt mode (`onInterrupt` returning `{ kind: "detached" }` → exit `0`, not `CancelledError` exit `1`).
+   - Add `message(text: string)` on `SpinnerHandle` and wire `onStatus` inside `createClackUi` so live batch progress updates in place.
+   - Pass explicit `timeoutMs` clamped under `2^31 - 1 ms` (~24.8 days) instead of the 15-minute default.
+2. **`packages/cli/src/cf/tokens-guide.ts` & `context.ts`:**
+   - Parameterize `resolveDeployTokenAndAccount` by purpose (`"init"` vs `"import"`): custom template URL, copy, and minimal probe set (Workers Scripts Edit only for `import`).
+   - Export & parameterize `pasteAndVerify` and `offerBrowserOpen` (custom token validator copy & optional save reminder; add `hapsu import` to `SAVE_TOKEN_REMINDER`).
+   - Extend `openBrowser` allowlist (`context.ts:178-188`) beyond `dash.cloudflare.com` to permit validated `https://` PostHog host URLs.
+3. **`packages/cli/src/cf/blockers.ts`:** Add the 7 new `BlockerCode` entries above.
+4. **`packages/cli/src/cf/api.ts`:** Add `deleteWorkerSecret()`, `listWorkflowInstances()`, and `terminateWorkflowInstance()` (reuse existing `putWorkerSecret()`).
 
 ---
 
@@ -263,44 +300,47 @@ Extend `packages/cli/src/cf/blockers.ts` (or a sibling `import/blockers.ts` shar
 
 | Area | Files | Summary |
 |---|---|---|
-| Container stager | `apps/jobs/container/src/stage/` (consolidated from `packages/cli/src/import/{stage,posthog-client,watermark}.ts`), `apps/jobs/container/build-stage.mjs`, `apps/jobs/container/Dockerfile` | Standalone `stage.mjs` with `export-start`, `export-status`, `stage` (part-by-part + per-day verify files), `advance-watermark`; Node binary in image |
-| Jobs Worker & Container DO | `apps/jobs/src/env.ts`, `apps/jobs/src/jobs.ts`, `apps/jobs/src/container.ts`, `apps/jobs/src/import-workflow.ts`, `apps/jobs/wrangler.jsonc` | Optional `POSTHOG_API_KEY` + redaction; `node-stage` exec runner; single-mode remote `ImportWorkflow` (Step 0 guard rollback, stateless batch loop, empty-batch branch, `lease_busy` backoff); explicit `limits.subrequests` |
-| CLI API & guards | `packages/cli/src/cf/api.ts`, `packages/cli/src/cf/upgrade.ts` | Add `deleteWorkerSecret()` and `listWorkflowInstances()` (reuse existing `putWorkerSecret()`); refuse `hapsu upgrade` while any `ImportWorkflow` is non-terminal |
-| CLI import & DX | `packages/cli/src/commands/import.ts`, `packages/cli/src/import/{wizard,blockers,verify,workflow,window,watermark}.ts` | Remove local export/staging/`--from-files`/`--load-staged`/`--stage-only`/`--work-dir`; add `--detach`, `--verify-only`, `--update-posthog-key`, `--cleanup-secret`; reuse `tokens-guide.ts`, `ui.ts`, `wait-controller.ts`, `RemediationJson` |
-| Minor post-merge copy cleanup | `packages/cli/src/cf/{blockers,init-wizard,remediate,tokens-guide}.ts` (with matching test updates) | Update remaining `"cleanup Worker"` / `"cleanup container image"` copy strings merged from `main` to `"jobs Worker"` / `"jobs container image"` |
-| CI, Release, PoC & Docs | `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `poc/6/poc6.mjs`, `docs/guides/migrating-from-posthog.md`, `docs/work-plan.md` | Build `stage.mjs` once in release + smoke test `node`/`stage.mjs`; update PoC 6 harness for remote import rehearsal; update user migration guide (incl. RevenueCat webhook cutover & flattened CLI commands) |
+| Shared import core (single source) | `packages/cli/src/import/{scope,window,watermark,verify}.ts` (or `packages/core` / shared import dir imported by both CLI & container build) | Single canonical `<scope-hash>`, watermark key/read/write, window/batch math, and verify reconciliation — never duplicated |
+| Container stager | `apps/jobs/container/src/stage/` + `apps/jobs/container/build-stage.mjs` + `apps/jobs/container/Dockerfile` | Standalone `stage.mjs` with `prepare-run`, `export-start`, `export-status`, `stage` (part-by-part + per-day verify files + `import/staging/`), `advance-watermark`, `verify`; Node binary copy |
+| Jobs Worker & Container DO | `apps/jobs/src/{env,jobs,container,import-workflow}.ts`, `apps/jobs/wrangler.jsonc` | Optional `POSTHOG_API_KEY` + redaction; `node-stage` exec runner with least-privilege env; single-mode remote `ImportWorkflow` (`import` + `verify` actions, Step 0 guard rollback, run lock, orphan sweep, empty-batch branch, `lease_busy` backoff); explicit `limits.subrequests` |
+| Shared CLI DX primitives | `packages/cli/src/cf/{wait-controller,ui,tokens-guide,context,blockers,api,upgrade,status}.ts` | Extensions in §5.5; `deleteWorkerSecret`/`listWorkflowInstances`/`terminateWorkflowInstance`; refuse `hapsu upgrade` while import active; add `import` row to `hapsu status` |
+| Import CLI | `packages/cli/src/commands/import.ts`, `packages/cli/src/import/{wizard,workflow}.ts` | Remove local export/staging/`--from-files`/`--load-staged`/`--stage-only`/`--work-dir`; implement Phases A–E, `--name` primary (`--instance` alias), auto-read `PRIVACY_*`, `--attach [latest|<id>]`, `--verify`, `--cancel`, `--dry-run`, `--wait`/`--detach`, `--update-posthog-key`, `--cleanup-secret`; clean stale `--load-staged`/`--workflow` copy in `workflow.ts` |
+| Minor post-merge copy polish | `packages/cli/src/cf/{blockers,init-wizard,remediate,tokens-guide}.ts` | Update remaining `"cleanup Worker"` / `"cleanup container image"` strings from `main` to `"jobs Worker"` / `"jobs container image"` |
+| CI, Release, PoC & Docs | `.github/workflows/{ci,release}.yml`, `poc/6/poc6.mjs`, `docs/guides/migrating-from-posthog.md`, `docs/work-plan.md` | Build `stage.mjs` once in release + `node`/`stage.mjs` smoke test; update PoC 6 harness for remote rehearsal; update migration guide (RevenueCat webhook cutover + flattened CLI) |
 | Follow-up PR (separate) | `apps/jobs/src/gdpr-workflow.ts`, `apps/jobs/test/gdpr-workflow.test.ts` | Bounded wait (`1m × 30`) on `error_code === "lease_busy" && lease.kind === "import"` |
 
 ---
 
-## 7. Pre-Implementation Gate: Container Throughput Benchmark
+## 7. Implementation Order
 
-Before locking `ImportContainer` sizing and timeouts:
-1. Build a minimal `stage.mjs` bundle and run it inside the container image locally under Docker resource constraints matching Cloudflare Container tiers:
-   - `standard-1`: `--cpus=0.5 --memory=4g` (8 GB disk)
-   - `standard-2`: `--cpus=1 --memory=6g` (12 GB disk)
-2. Feed a real 5-day slice of PostHog `.jsonl.gz` parts (~260 MB compressed, ~150–300K events/day typical from PoC 6's 19 GB / 365-day dataset) using part-by-part streaming.
-3. Measure:
-   - Wall-clock time per 5-day batch (and events/sec)
-   - Peak RSS memory (MB)
-   - Peak disk usage in `/tmp` (MB)
-4. Use the measured numbers to finalize `instance_type`, `IMPORT_STAGE_POLICY.timeoutMs`, and default `batchDays`.
+1. **Container throughput benchmark & 3 live checks (§8):** Lock `standard-1` vs `standard-2`, stage timeout, default `batchDays`, and confirm live unknowns.
+2. **Container stager (`stage.mjs`) + Docker/CI/Release plumbing:** Implement `prepare-run`, `export-start`, `export-status`, `stage`, `advance-watermark`, `verify` + unit tests + image smoke tests.
+3. **`hapsu-jobs` Worker & `ImportWorkflow`:** Add `node-stage` exec runner, least-privilege `POSTHOG_API_KEY` env + redaction, remote `ImportWorkflow` (`import` & `verify`), Step 0 rollback, run lock, orphan sweep, empty-batch handling, `lease_busy` backoff + unit tests.
+4. **Shared DX primitive extensions (§5.5):** Update `wait-controller`, `ui`, `tokens-guide`, `context`, `blockers`, `api`, `upgrade`, `status` + unit tests.
+5. **Thin, resilient Import CLI (§5):** Implement Phases A–E, auto-read `PRIVACY_*`, region auto-detection, `--attach`/`--verify`/`--cancel`/`--dry-run`/`--cleanup-secret`, `RemediationJson` + unit tests.
+6. **Live remote rehearsal (PoC 6 / X5):** Run full 365-day remote import + live ingest coexistence + `--verify` + `--cleanup-secret`, verify all 5 §6.9 acceptance criteria, update `docs/guides/migrating-from-posthog.md`.
+7. **Follow-up PR:** Add `GdprWorkflow` bounded wait when `lease.kind === "import"` (`1m × 30`).
 
 ---
 
-## 8. Implementation Order
+## 8. Pre-Implementation Gate: Benchmark & Live Verification
 
-1. **Container throughput benchmark (§7):** Lock `standard-1` vs `standard-2`, stage timeout, and default `batchDays`.
-2. **Container stager (`stage.mjs`) + Docker/CI/Release plumbing:** Implement `export-start`, `export-status`, `stage` (part-by-part + per-day verify files), `advance-watermark`, unit tests, and image smoke tests.
-3. **`hapsu-jobs` Worker & `ImportWorkflow`:** Add `node-stage` exec runner, least-privilege `POSTHOG_API_KEY` env + redaction, single-mode remote `ImportWorkflow` with Step 0 rollback, empty-batch handling, and `lease_busy` backoff + unit tests.
-4. **Thin, resilient CLI (`hapsu import posthog`) + `upgrade` guard:** Remove local processing paths; add remote trigger / `--detach` / `--attach` / `--verify-only` / `--update-posthog-key` / `--cleanup-secret`, guided token/instance/key discovery, inline blocker recovery + `RemediationJson`, detach-safe `wait-controller` tailing, and `upgrade` guard + unit tests.
-5. **Live remote rehearsal (PoC 6 / X5):** Run full 365-day remote import against a real PostHog project + live ingest coexistence, verify all 5 Section 6.9 acceptance criteria, and update `docs/guides/migrating-from-posthog.md`.
-6. **Follow-up PR:** Add `GdprWorkflow` bounded wait when `lease.kind === "import"` (`1m × 30`).
+### 8.1 Container Throughput Benchmark
+1. Bundle a prototype `stage.mjs` and run it inside `apps/jobs/container/Dockerfile` locally under Docker constraints matching Cloudflare Container tiers:
+   - `standard-1`: `--cpus=0.5 --memory=4g` (8 GB disk)
+   - `standard-2`: `--cpus=1 --memory=6g` (12 GB disk)
+2. Feed a real 5-day slice from the preserved PoC 6 export (~260 MB `.jsonl.gz`) using part-by-part streaming.
+3. Measure wall-clock time, events/sec, peak RSS, and peak `/tmp` disk usage → lock `instance_type`, `IMPORT_STAGE_POLICY.timeoutMs`, and default `batchDays`.
+
+### 8.2 Three Live Checks Before Freezing Implementation
+1. **Basin SQL with `HAPSU_CATALOG_TOKEN`:** Confirm `HAPSU_CATALOG_TOKEN` (R2 Admin Read & Write token already stored in `hapsu-jobs`) is accepted by Basin SQL inside the remote `verify` subcommand (already the default `HAPSU_SQL_TOKEN` in `hapsu init`, confirm live in container).
+2. **Exact PostHog Personal API Key scopes:** Confirm the exact PostHog scope names required for `file_download_batch_exports` (`batch_export:read`, `batch_export:write`) and HogQL (`query:read`), and confirm the read-only validation probe works without `project:read`.
+3. **`wrangler deploy --secrets-file` secret preservation:** Confirm re-running `hapsu init` resume (`deploy.ts:63`) preserves an existing `POSTHOG_API_KEY` secret not listed in `jobs.secrets.json`.
 
 ---
 
 ## 9. Deferred Hardening (P2 / Post-v0)
 
-- **Fixed epoch-grid batch alignment:** Anchoring batch boundaries to a fixed epoch grid prevents chunk-ID churn when re-running overlapping dates under different `--from` values.
+- **Fixed epoch-grid batch alignment:** Anchoring batch boundaries to a fixed epoch grid prevents chunk-ID churn across different `--from` alignments.
 - **Lookback scaling/capping in remote mode:** Cap or scale `batchDays` with `--export-lookback-days` so large lookbacks (e.g., 30 days) do not multiply PostHog export volume across every 5-day batch.
-- **Optional scheduled incremental import (v0.1):** Allow opting into a weekly Workflows schedule during mobile cutover instead of running a weekly 2-second `--detach` command.
+- **Optional scheduled weekly incremental import (v0.1):** Leverage the saved R2 import profile (`import/profiles/<scope-hash>.json`) so scheduled Workflows instances (which carry no params) can run weekly catch-up automatically during mobile rollout.
