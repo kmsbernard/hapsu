@@ -1,5 +1,5 @@
 /**
- * Runs the cleanup job's real queue reader (apps/cleanup/container gdpr_queue.py) on queue
+ * Runs the cleanup job's real queue reader (apps/jobs/container gdpr_queue.py) on queue
  * files this CLI wrote, and on a table of malformed files, so the writer and the reader cannot
  * drift apart. Prefers the job's own uv environment (offline, no network); falls back to a
  * plain python3 (the module only imports the standard library). Skipped, loudly, when neither
@@ -14,7 +14,7 @@ import { FakeR2 } from "./fake-r2.ts";
 import { runQueue } from "./helpers.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
-const CONTAINER = `${ROOT}apps/cleanup/container`;
+const CONTAINER = `${ROOT}apps/jobs/container`;
 const SCRIPT = fileURLToPath(new URL("./gdpr_queue_check.py", import.meta.url));
 
 interface PyResult {
@@ -64,7 +64,7 @@ function jsAccepts(data: string): boolean {
   }
 }
 
-const QUEUE = "hapsu-cleanup/gdpr/queue.json";
+const QUEUE = "hapsu-jobs/gdpr/queue.json";
 const req = {
   request_id: "r1",
   project_id: "p",

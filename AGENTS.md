@@ -43,7 +43,7 @@ node packages/cli/dist/hapsu.js cf teardown --name <instance>
 | `packages/core` | Pure normalization logic with no Workers API dependencies | Ingest (I). Public interface changes merged by lead |
 | `apps/ingest` | `hapsu-ingest` Worker | Ingest (I) |
 | `apps/mcp` | `hapsu-mcp` Worker | Query (M) |
-| `apps/cleanup` | `hapsu-cleanup` Worker and PyIceberg container | Cleanup (C) |
+| `apps/jobs` | `hapsu-jobs` Worker and PyIceberg container | Cleanup (C) |
 | `poc/` | PoC harnesses, synthetic data generator, provisioning scripts | PoC (P) |
 | `docs/` | Project brief, work plan, Day 0 smoke results | Lead |
 

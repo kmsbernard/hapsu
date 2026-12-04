@@ -280,7 +280,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
     ui.note(pre.checks.map((c) => formatCheckLine(safeIo, c)).join("\n"), "Preflight checks");
     if (tokens.single) {
       ui.warn(
-        "--single-token: the deploy token will be stored in the sinks, the MCP Worker, and the cleanup Worker.",
+        "--single-token: the deploy token will be stored in the sinks, the MCP Worker, and the jobs Worker.",
       );
     }
     if (!pre.ok) {

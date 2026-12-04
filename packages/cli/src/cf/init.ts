@@ -241,7 +241,7 @@ function deployStep(app: App, preserveExistingWorkers: boolean): Step {
     label: `deploy Worker ${app}`,
     kind: "deploy",
     // During an incomplete first-time init, ingest and mcp deploy with fresh credentials so the
-    // operator receives a working pair once the run finishes; cleanup is skipped when already
+    // operator receives a working pair once the run finishes; jobs is skipped when already
     // complete because its image build is slowest. Once all Workers are complete (repairing a
     // catalog drift on a live instance), every Worker deploy is skipped to preserve live keys,
     // vars and workers.dev settings.
@@ -249,9 +249,9 @@ function deployStep(app: App, preserveExistingWorkers: boolean): Step {
       (preserveExistingWorkers &&
         s.workers[app] !== undefined &&
         missingSecrets(s, app).length === 0) ||
-      (app === "cleanup" &&
-        s.workers.cleanup !== undefined &&
-        missingSecrets(s, "cleanup").length === 0 &&
+      (app === "jobs" &&
+        s.workers.jobs !== undefined &&
+        missingSecrets(s, "jobs").length === 0 &&
         s.workflow &&
         s.containerApps.length > 0),
     args: () => [
@@ -260,7 +260,7 @@ function deployStep(app: App, preserveExistingWorkers: boolean): Step {
       `<tmp>/${app}.wrangler.json`,
       "--secrets-file",
       `<tmp>/${app}.secrets.json`,
-      ...(app === "cleanup" ? ["--containers-rollout", "immediate"] : []),
+      ...(app === "jobs" ? ["--containers-rollout", "immediate"] : []),
     ],
     run: (ctx) => deploy(ctx, app),
   };
@@ -323,7 +323,7 @@ export function steps(preserveExistingWorkers = false): Step[] {
     ...TABLES.flatMap(tableSteps),
     deployStep("ingest", preserveExistingWorkers),
     deployStep("mcp", preserveExistingWorkers),
-    deployStep("cleanup", preserveExistingWorkers),
+    deployStep("jobs", preserveExistingWorkers),
     { id: "verify", label: "verify", kind: "verify", done: () => false, run: verify },
   ];
 }
@@ -340,7 +340,7 @@ function secretsFor(ctx: Ctx, app: App): Record<string, string> {
         BASIN_SQL_TOKEN: o.tokens.sql,
         MCP_AUTH_TOKENS: creds.mcpToken,
       };
-    case "cleanup": {
+    case "jobs": {
       const catalog = snapshot.catalog;
       if (!catalog?.catalogUri || !catalog.warehouse) {
         throw new StepError("the catalog has no URI or warehouse yet; re-run to resume");
@@ -369,8 +369,8 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
   }
   await deployWorker(ctx.wrangler, o.source, app, config, ctx.io, secrets);
   if (app === "ingest" || app === "mcp") ctx.deployedCredentials = true;
-  // cleanup is private (workers_dev false): it has no URL to show.
-  return app === "cleanup"
+  // jobs is private (workers_dev false): it has no URL to show.
+  return app === "jobs"
     ? undefined
     : (workerUrl(ctx.snapshot.subdomain, o.names.worker[app]) ?? undefined);
 }
@@ -513,13 +513,13 @@ async function verify(ctx: Ctx): Promise<string> {
       gaps.push(`${o.names.worker[app]} lacks ${missingSecrets(s, app).join(", ")}`);
   }
   if (!s.workflow) gaps.push(`Workflows ${o.names.workflows.join(", ")} not all present`);
-  if (s.containerApps.length === 0) gaps.push("no container application for the cleanup Worker");
+  if (s.containerApps.length === 0) gaps.push("no container application for the jobs Worker");
   if (!quotaNamespace(s, o.names))
     gaps.push(`no ${QUOTA_CLASS} Durable Object namespace for ${o.names.worker.ingest}`);
   if (gaps.length) throw new StepError(gaps.join("; "));
   results.push(`${QUOTA_CLASS} Durable Object namespace exists (per-key byte quota)`);
   results.push(
-    `cleanup Worker, Workflows ${o.names.workflows.join(", ")} and container applications exist`,
+    `jobs Worker, Workflows ${o.names.workflows.join(", ")} and container applications exist`,
   );
   return results.join("; ");
 }
@@ -585,7 +585,7 @@ function createPlainReporter(io: Io, elapsed: () => number): InitReporter {
       io.stderr(`${formatChecks(pre.checks)}\n`);
       if (singleToken) {
         say(
-          "warning: --single-token: the deploy token is stored in the sinks, the MCP Worker and the cleanup Worker",
+          "warning: --single-token: the deploy token is stored in the sinks, the MCP Worker and the jobs Worker",
         );
       }
       if (!pre.ok) {
@@ -1025,7 +1025,7 @@ function renderInitResult(
           `Plan for ${o.names.instance} (nothing is created in a dry run):\n${result.lines.join("\n")}\n\n` +
             `Workers: ${APPS.map((a) => o.names.worker[a]).join(", ")}; Workflows ${o.names.workflows.join(", ")}.\n` +
             "Secrets: ingest gets INGEST_WRITE_KEYS only; mcp gets BASIN_ACCOUNT_ID, BASIN_BUCKET, BASIN_SQL_TOKEN, " +
-            "MCP_AUTH_TOKENS; cleanup gets HAPSU_CATALOG_TOKEN, HAPSU_CATALOG_URI, HAPSU_CATALOG_WAREHOUSE.\n" +
+            "MCP_AUTH_TOKENS; jobs gets HAPSU_CATALOG_TOKEN, HAPSU_CATALOG_URI, HAPSU_CATALOG_WAREHOUSE.\n" +
             `Byte quota (${QUOTA_CLASS} Durable Object in ${o.names.worker.ingest}): ${quotaText}.\n` +
             reproBlock,
         );

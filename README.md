@@ -62,11 +62,11 @@ Four Cloudflare managed services run continuously, plus one private cleanup Work
     └─ identity_edges
         ▲                             ▲
         │ read-only                   │ weekly schedule (Sun 18:37 UTC)
-  hapsu-mcp (private Worker)     hapsu-cleanup (no public URL)
+  hapsu-mcp (private Worker)     hapsu-jobs (no public URL)
     remote MCP + Basin SQL         365-day TTL drop → GDPR batch delete
 ```
 
-- **Strict credential isolation.** `hapsu-ingest`, `hapsu-mcp`, and `hapsu-cleanup` deploy as separate Workers with separate tokens. The public ingest Worker holds **zero Cloudflare API tokens** (only `INGEST_WRITE_KEYS`).
+- **Strict credential isolation.** `hapsu-ingest`, `hapsu-mcp`, and `hapsu-jobs` deploy as separate Workers with separate tokens. The public ingest Worker holds **zero Cloudflare API tokens** (only `INGEST_WRITE_KEYS`).
 - **Two real tables, no magic views.** Agents inspect and query `events` and `identity_edges` directly with explicit SQL guardrails.
 - **Standard Apache Iceberg on R2.** Zero egress fees mean you can attach DuckDB or any Iceberg engine directly whenever you outgrow MCP queries.
 

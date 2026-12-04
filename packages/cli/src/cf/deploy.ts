@@ -38,7 +38,7 @@ export async function deployWorker(
         "-c",
         configPath,
         ...(secrets ? ["--secrets-file", secretsPath] : ["--keep-vars"]),
-        ...(app === "cleanup" ? ["--containers-rollout", "immediate"] : []),
+        ...(app === "jobs" ? ["--containers-rollout", "immediate"] : []),
       ],
       { cwd: source.appDir(app), timeoutMs: 900_000, sleep: io.sleep },
     );

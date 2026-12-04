@@ -8,14 +8,14 @@
  *                                         and delete resources. Never stored in a Worker.
  *   HAPSU_DATA_TOKEN                      R2 Admin Read & Write + Basin Catalog write. Stored in
  *                                         the two sinks, the catalog maintenance settings and
- *                                         the cleanup Worker (HAPSU_CATALOG_TOKEN).
+ *                                         the jobs Worker (HAPSU_CATALOG_TOKEN).
  *   HAPSU_SQL_TOKEN (optional)            Basin SQL read + Basin Catalog read + R2 storage, the
  *                                         narrowest token Basin SQL accepts. Stored in the MCP
  *                                         Worker (BASIN_SQL_TOKEN). Default: HAPSU_DATA_TOKEN.
  *
  * The ingest Worker receives none of them. `--single-token` reuses the deploy token as the
  * data and SQL token (what provision.py does); it is an explicit opt-in because the deploy
- * token can then be read by anyone who can run code in the MCP or cleanup Worker.
+ * token can then be read by anyone who can run code in the MCP or jobs Worker.
  */
 
 import { spawn } from "node:child_process";
@@ -64,9 +64,9 @@ export function resolveTokens(
   const data = envValue(env, [DATA_TOKEN_ENV]);
   if (!data && options.needData && !options.singleToken) {
     throw new UsageError(
-      `missing ${DATA_TOKEN_ENV}: the R2 Admin Read & Write token the sinks and the cleanup Worker use ` +
+      `missing ${DATA_TOKEN_ENV}: the R2 Admin Read & Write token the sinks and the jobs Worker use ` +
         "(dashboard: R2 > Manage API tokens). To reuse the deploy token for everything, pass " +
-        "--single-token (it is then stored in the MCP and cleanup Workers).",
+        "--single-token (it is then stored in the MCP and jobs Workers).",
     );
   }
   const dataToken = data ?? deploy;
@@ -292,7 +292,7 @@ export async function preflight(options: {
     });
     if (source.needsDocker && options.dockerAvailable) {
       checks.push({
-        name: "Docker is running (builds the cleanup container image)",
+        name: "Docker is running (builds the jobs container image)",
         ok: await options.dockerAvailable(),
         fix: "start Docker (or a Docker-compatible engine); `docker info` must succeed",
       });

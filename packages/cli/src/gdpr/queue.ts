@@ -1,6 +1,6 @@
 /**
  * GDPR deletion queue, format v1: the contract read by the weekly job
- * (apps/cleanup/container/src/hapsu_cleanup/gdpr_queue.py, README "Queue format v1").
+ * (apps/jobs/container/src/hapsu_jobs/gdpr_queue.py, README "Queue format v1").
  *
  * `parseQueue` applies the job's rules exactly, so this CLI never writes a file the job would
  * refuse: a refused file stops every deletion in it, not just the new one. `renderQueue`
@@ -15,7 +15,7 @@ export const INDEX_FORMAT = "hapsu-gdpr-index";
 export const FORMAT_VERSION = 1;
 
 /** Default location in the data bucket, as in the job (`HAPSU_GDPR_STORE` default). */
-export const DEFAULT_GDPR_PREFIX = "hapsu-cleanup/gdpr/";
+export const DEFAULT_GDPR_PREFIX = "hapsu-jobs/gdpr/";
 export const QUEUE_KEY = "queue.json";
 export const INDEX_KEY = "index.json";
 

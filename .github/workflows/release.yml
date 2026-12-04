@@ -143,26 +143,26 @@ jobs:
       - name: Build linux/amd64 cleanup image locally
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
-          context: apps/cleanup/container
-          file: apps/cleanup/container/Dockerfile
+          context: apps/jobs/container
+          file: apps/jobs/container/Dockerfile
           platforms: linux/amd64
           load: true
           push: false
           provenance: false
           sbom: false
-          tags: hapsu-cleanup:smoke
-          cache-from: type=gha,scope=hapsu-cleanup
-          cache-to: type=gha,mode=max,scope=hapsu-cleanup
+          tags: hapsu-jobs:smoke
+          cache-from: type=gha,scope=hapsu-jobs
+          cache-to: type=gha,mode=max,scope=hapsu-jobs
 
       - name: Smoke-test container user, CLI, and Python dependencies
         run: |
           set -euo pipefail
-          test "$(docker run --rm --entrypoint id hapsu-cleanup:smoke -u)" = "10001"
-          docker run --rm hapsu-cleanup:smoke --help >/dev/null
-          docker run --rm hapsu-cleanup:smoke ttl --help >/dev/null
-          docker run --rm hapsu-cleanup:smoke gdpr --help >/dev/null
-          docker run --rm --entrypoint python hapsu-cleanup:smoke -c \
-            'import pyiceberg, pyarrow, requests, hapsu_cleanup; print(pyiceberg.__version__, pyarrow.__version__)'
+          test "$(docker run --rm --entrypoint id hapsu-jobs:smoke -u)" = "10001"
+          docker run --rm hapsu-jobs:smoke --help >/dev/null
+          docker run --rm hapsu-jobs:smoke ttl --help >/dev/null
+          docker run --rm hapsu-jobs:smoke gdpr --help >/dev/null
+          docker run --rm --entrypoint python hapsu-jobs:smoke -c \
+            'import pyiceberg, pyarrow, requests, hapsu_jobs; print(pyiceberg.__version__, pyarrow.__version__)'
 
   package:
     name: Pack & smoke-test npm tarball
@@ -173,7 +173,7 @@ jobs:
       contents: read
     outputs:
       tarball_name: ${{ steps.pack.outputs.tarball_name }}
-      cleanup_image: ${{ steps.pack.outputs.cleanup_image }}
+      jobs_image: ${{ steps.pack.outputs.jobs_image }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -200,7 +200,7 @@ jobs:
           test -f "$TARBALL"
           tar -xzf "$TARBALL" -C "$INSPECT_DIR"
 
-          CLEANUP_IMAGE=$(node --input-type=module <<'EOF'
+          JOBS_IMAGE=$(node --input-type=module <<'EOF'
           import { readFileSync } from "node:fs";
           import { join } from "node:path";
           const dir = join(process.env.RUNNER_TEMP, "hapsu-inspect", "package");
@@ -208,10 +208,10 @@ jobs:
           const manifest = JSON.parse(readFileSync(join(dir, "dist", "package-manifest.json"), "utf8"));
           const expected = process.env.EXPECTED_VERSION;
           if (pkg.version !== expected) throw new Error(`version ${pkg.version} !== ${expected}`);
-          if (typeof manifest.cleanupImage !== "string" || !manifest.cleanupImage.endsWith(`:${expected}`)) {
-            throw new Error(`cleanupImage "${manifest.cleanupImage}" does not end with :${expected}`);
+          if (typeof manifest.jobsImage !== "string" || !manifest.jobsImage.endsWith(`:${expected}`)) {
+            throw new Error(`jobsImage "${manifest.jobsImage}" does not end with :${expected}`);
           }
-          process.stdout.write(manifest.cleanupImage);
+          process.stdout.write(manifest.jobsImage);
           EOF
           )
 
@@ -222,7 +222,7 @@ jobs:
           {
             echo "tarball_path=$TARBALL"
             echo "tarball_name=$(basename "$TARBALL")"
-            echo "cleanup_image=$CLEANUP_IMAGE"
+            echo "jobs_image=$JOBS_IMAGE"
           } >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -260,26 +260,26 @@ jobs:
         id: push
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
-          context: apps/cleanup/container
-          file: apps/cleanup/container/Dockerfile
+          context: apps/jobs/container
+          file: apps/jobs/container/Dockerfile
           platforms: linux/amd64
           push: true
           # Flat single-platform manifest (no OCI index attestation wrapper) for Cloudflare Containers.
           provenance: false
           sbom: false
-          tags: ${{ needs.package.outputs.cleanup_image }}
+          tags: ${{ needs.package.outputs.jobs_image }}
           labels: |
-            org.opencontainers.image.title=hapsu-cleanup
+            org.opencontainers.image.title=hapsu-jobs
             org.opencontainers.image.description=Hapsu weekly TTL drop and GDPR batch delete container
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
             org.opencontainers.image.licenses=MIT
-          cache-from: type=gha,scope=hapsu-cleanup
+          cache-from: type=gha,scope=hapsu-jobs
 
       - name: Verify image is publicly pullable (anonymous inspect)
         env:
-          IMAGE: ${{ needs.package.outputs.cleanup_image }}
+          IMAGE: ${{ needs.package.outputs.jobs_image }}
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           set -euo pipefail
@@ -325,11 +325,11 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
           NPM_DIST_TAG: ${{ needs.prepare.outputs.npm_dist_tag }}
-          CLEANUP_IMAGE: ${{ needs.package.outputs.cleanup_image }}
+          JOBS_IMAGE: ${{ needs.package.outputs.jobs_image }}
           DIGEST: ${{ needs.publish.outputs.digest }}
         run: |
           set -euo pipefail
-          IMAGE_REPO="${CLEANUP_IMAGE%:*}"
+          IMAGE_REPO="${JOBS_IMAGE%:*}"
           NOTES_FILE="$RUNNER_TEMP/release-notes.md"
           cat > "$NOTES_FILE" <<EOF
           ## Install / Upgrade
@@ -345,7 +345,7 @@ jobs:
           ## Artifacts
 
           - **npm package:** \`hapsu@${VERSION}\` (dist-tag: \`${NPM_DIST_TAG}\`)
-          - **Cleanup container image (\`linux/amd64\`):** \`${CLEANUP_IMAGE}\`
+          - **Cleanup container image (\`linux/amd64\`):** \`${JOBS_IMAGE}\`
           - **Image digest:** \`${IMAGE_REPO}@${DIGEST}\`
           EOF
 

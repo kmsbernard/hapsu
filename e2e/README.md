@@ -1,10 +1,10 @@
 # Hapsu Nightly Staging E2E (`e2e/`)
 
-Per Project Brief §6.6 ("Local development & CI") and Work Plan D4, this suite provisions an ephemeral Cloudflare instance (`hapsu-e2e-<6-random-chars>`) and validates **Ingest (Segment + PostHog) → Pipelines delivery → Remote MCP / Basin SQL queries & guardrails → `hapsu-cleanup` (TTL & GDPR workflows) → full teardown (`cf teardown`)** in a single command.
+Per Project Brief §6.6 ("Local development & CI") and Work Plan D4, this suite provisions an ephemeral Cloudflare instance (`hapsu-e2e-<6-random-chars>`) and validates **Ingest (Segment + PostHog) → Pipelines delivery → Remote MCP / Basin SQL queries & guardrails → `hapsu-jobs` (TTL & GDPR workflows) → full teardown (`cf teardown`)** in a single command.
 
 ## How to Run
 
-Prerequisites: Node 24 (`.nvmrc`), `pnpm` 10, and a running Docker daemon (`hapsu cf init` builds `apps/cleanup/container/Dockerfile` from the checkout).
+Prerequisites: Node 24 (`.nvmrc`), `pnpm` 10, and a running Docker daemon (`hapsu cf init` builds `apps/jobs/container/Dockerfile` from the checkout).
 
 ```bash
 nvm use
@@ -37,12 +37,12 @@ Because the runner invokes `hapsu cf init --label e2e --single-token` for the ep
 
 | Permission | Purpose |
 |---|---|
-| **Workers Scripts: Edit** | Deploy, trigger, inspect, and delete all 3 Workers (`ingest`, `mcp`, `cleanup`), Durable Objects, and **Workflows** |
+| **Workers Scripts: Edit** | Deploy, trigger, inspect, and delete all 3 Workers (`ingest`, `mcp`, `jobs`), Durable Objects, and **Workflows** |
 | **Workers R2 Storage: Edit** | Create, empty, and delete R2 buckets; read/write the GDPR deletion queue via S3-compatible API |
 | **Workers R2 Data Catalog (Basin Catalog): Edit** | Enable catalog, configure compaction/snapshot expiration, drop tables, and perform PyIceberg metadata reads/commits |
 | **Basin SQL: Read** (or included via R2 Admin Read & Write) | Basin SQL REST queries and `EXPLAIN` from the `hapsu-mcp` Worker |
 | **Pipelines: Edit** | Create and delete `events` / `identity_edges` streams, sinks, and pipelines |
-| **Containers: Edit** | Push `hapsu-cleanup` container images; create, run, and delete container applications |
+| **Containers: Edit** | Push `hapsu-jobs` container images; create, run, and delete container applications |
 
 > The account must have a `workers.dev` subdomain registered (checked during `cf init` preflight).
 
@@ -54,8 +54,8 @@ Because the runner invokes `hapsu cf init --label e2e --single-token` for the ep
 | `ingest` | Send Segment `/v1/batch` (2 tracks + 1 identify) and PostHog `/batch/` (2 tracks + 1 `$identify`) | Segment `200 {"success":true}`, PostHog `200 {"status":1}` |
 | `wait_visibility` | Poll via uncached MCP `run_sql` (default max 240 s) | All 6 `event_id`s and 2 `identity_edges` rows become visible in Basin SQL |
 | `mcp_checks` | Call deployed `hapsu-mcp` Worker over Bearer-authenticated Streamable HTTP | (1) `get_schema` succeeds (includes `__ingest_ts`, `partition_pruning`); (2) `get_status` returns valid row counts & freshness for both tables; (3) `run_sql` verifies all 6 mapped rows + `json_get_str`/`json_get_int` + `result.metrics.bytes_scanned`; (4) `resolve_identity` returns linked anonymous/account IDs for both Segment and PostHog; (5) an `events` query without `__ingest_ts` is blocked with `guard_rejected` / `missing_ingest_ts_range` (stage `guard`) |
-| `cleanup_ttl` | Trigger and poll `${instance}-cleanup-ttl` via REST API | Status `complete`, `exitCode: 0`, `report.ok: true`, both `hapsu.events` and `hapsu.identity_edges` report `noop` |
-| `cleanup_gdpr` | Enqueue 1 Segment user via `queue-delete-user`, then trigger and poll `${instance}-cleanup-gdpr` | Enqueue succeeds → workflow `complete` → `plan` claims 1 request (`requests: 1`) → 0 closed partitions (`units: 0`, `status: finalized`) → compaction restored on both tables (`restored: true`) → `queue-delete-user --list` shows 0 queued requests and no open batch |
+| `cleanup_ttl` | Trigger and poll `${instance}-jobs-ttl` via REST API | Status `complete`, `exitCode: 0`, `report.ok: true`, both `hapsu.events` and `hapsu.identity_edges` report `noop` |
+| `cleanup_gdpr` | Enqueue 1 Segment user via `queue-delete-user`, then trigger and poll `${instance}-jobs-gdpr` | Enqueue succeeds → workflow `complete` → `plan` claims 1 request (`requests: 1`) → 0 closed partitions (`units: 0`, `status: finalized`) → compaction restored on both tables (`restored: true`) → `queue-delete-user --list` shows 0 queued requests and no open batch |
 | `cf_teardown` | Always run `hapsu cf teardown --name <instance> --yes --json` in `finally` regardless of pass/fail | Exit code 0, `ok: true`, 0 `leftovers` |
 
 ## What Is (and Is Not) Covered
@@ -63,7 +63,7 @@ Because the runner invokes `hapsu cf init --label e2e --single-token` for the ep
 - **Covered**:
   - Full lifecycle from `cf init` → live deployment of 3 Workers, 2 Pipelines sets, Basin Catalog, Workflows, and Containers → `cf teardown` with guaranteed 0 leftovers
   - Segment/PostHog ingest adapters, ~2-minute Pipelines visibility, Remote MCP Streamable HTTP (Bearer), Basin SQL queries, JSON getters, `result.metrics`, and static SQL guardrails (mandatory `__ingest_ts`)
-  - Cold-start end-to-end execution of `hapsu-cleanup` TTL/GDPR Workflows and PyIceberg containers on a live account, including GDPR `plan` reading and claiming a queue entry written by `queue-delete-user`, toggling/restoring compaction, and finalizing
+  - Cold-start end-to-end execution of `hapsu-jobs` TTL/GDPR Workflows and PyIceberg containers on a live account, including GDPR `plan` reading and claiming a queue entry written by `queue-delete-user`, toggling/restoring compaction, and finalizing
 - **Not covered**:
   - **Actual TTL partition drops, GDPR row rewrites, concurrent commit conflicts (`snap_changed=True`), and post-expiration R2 object disappearance**: A newly provisioned instance has neither >365-day partitions nor >48-hour closed partitions, so Nightly E2E verifies clean completion with no eligible closed partitions (`noop` / `units: 0`). Actual deletion, non-resurrection, and orphan cleanup are verified by **PoC 3** (`poc/3/`).
   - **Workers Cache API hit verification**: Requires a custom domain rather than `workers.dev`; covered by `apps/mcp/scripts/staging-cache-check.mjs` and PoC 4.
@@ -75,7 +75,7 @@ Live staging account verification (2026-11-29): **PASS**, total **523 s (~8.7 mi
 
 | Stage | Measured (2026-11-29) | Expected Range | Notes |
 |---|---:|---:|---|
-| `cf_init` (incl. Docker build & push) | 244 s | ~4 – 6 min | Includes building `apps/cleanup/container/Dockerfile` (~527 MB, Python 3.12 + PyIceberg/PyArrow) and pushing to CF registry |
+| `cf_init` (incl. Docker build & push) | 244 s | ~4 – 6 min | Includes building `apps/jobs/container/Dockerfile` (~527 MB, Python 3.12 + PyIceberg/PyArrow) and pushing to CF registry |
 | `ingest` | 4 s | A few seconds | 1 call each to Segment `/v1/batch` and PostHog `/batch/` |
 | `wait_visibility` | 138 s | ~2 – 2.5 min | 60 s roll + ~60 s commit propagation (Day 0 measured 110–135 s) |
 | `mcp_checks` | 14 s | ~10 – 20 s | Small-table Basin SQL queries & guardrail checks |

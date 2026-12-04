@@ -97,18 +97,18 @@ export class FakeCloudflare {
     this.streams.set("hapsu_p2_wejnc9_events_stream", id());
     this.streams.set("events_stream", id());
     this.pipelines.set("hapsu_p2_wejnc9_events_pipeline", id());
-    for (const w of ["hapsu-ingest-staging", "hapsu-mcp-staging", "hapsu-cleanup-staging"]) {
+    for (const w of ["hapsu-ingest-staging", "hapsu-mcp-staging", "hapsu-jobs-staging"]) {
       this.workers.set(w, {
         secrets: { X: "y" },
         config: {},
-        workersDev: !w.includes("cleanup"),
+        workersDev: !w.includes("jobs"),
       });
     }
     const ns = {
       id: id(),
-      script: "hapsu-cleanup-staging",
-      class: "CleanupContainer",
-      name: "hapsu-cleanup-staging_CleanupContainer",
+      script: "hapsu-jobs-staging",
+      class: "JobsContainer",
+      name: "hapsu-jobs-staging_JobsContainer",
     };
     this.namespaces.push(ns, {
       id: id(),
@@ -118,11 +118,11 @@ export class FakeCloudflare {
     });
     this.containerApps.push({
       id: id(),
-      name: "hapsu-cleanup-staging-cleanupcontainer",
+      name: "hapsu-jobs-staging-jobscontainer",
       durable_objects: { namespace_id: ns.id },
     });
-    this.workflows.set("hapsu-cleanup-ttl-staging", "hapsu-cleanup-staging");
-    this.images.set("hapsu-cleanup-staging-cleanupcontainer", ["old"]);
+    this.workflows.set("hapsu-jobs-ttl-staging", "hapsu-jobs-staging");
+    this.images.set("hapsu-jobs-staging-jobscontainer", ["old"]);
   }
 
   /** Names of every resource, for before/after comparisons. */
@@ -241,7 +241,7 @@ export class FakeCloudflare {
         const cls = (record.config.containers[0] as { class_name: string }).class_name;
         const ns = this.namespaces.find((n) => n.script === name && n.class === cls);
         if (!ns) return { code: 1, output: `fake wrangler: no Durable Object export ${cls}` };
-        const appName = `${name}-cleanupcontainer`;
+        const appName = `${name}-jobscontainer`;
         if (!this.containerApps.some((x) => x.name === appName)) {
           this.containerApps.push({
             id: id(),

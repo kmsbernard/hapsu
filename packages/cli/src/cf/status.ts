@@ -101,9 +101,9 @@ export async function runStatus(
     const w = s.workers[app];
     const missing = missingSecrets(s, app);
     const workersDev = w ? (workerSubdomains[app] ?? null) : null;
-    // cleanup is always private; ingest/mcp may also have workers.dev disabled behind a Custom Domain.
+    // jobs is always private; ingest/mcp may also have workers.dev disabled behind a Custom Domain.
     const url =
-      app === "cleanup" || workersDev === false ? null : workerUrl(s.subdomain, n.worker[app]);
+      app === "jobs" || workersDev === false ? null : workerUrl(s.subdomain, n.worker[app]);
     const h = w && url ? await health(rawIo, url, retry) : "-";
     const state = !w
       ? "MISSING"
@@ -114,7 +114,7 @@ export async function runStatus(
       ? ""
       : url
         ? `, /healthz ${h}`
-        : app !== "cleanup" && workersDev === false
+        : app !== "jobs" && workersDev === false
           ? ", workers.dev off"
           : "";
     rows.push(["worker", n.worker[app], `${state}${ingress}`]);

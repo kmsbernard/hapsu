@@ -21,7 +21,7 @@ For production hardening (Custom Domains, Cloudflare Access, disabling `workers.
 - **R2** enabled on the account (requires a payment method on file).
 - A **`workers.dev` subdomain** registered on your account. If you have never deployed a Worker on this account, open **Workers & Pages** in the Cloudflare Dashboard once so Cloudflare registers your `<subdomain>.workers.dev` (`cf init` preflight checks this).
 - **Node.js >= 22.12** (Node 24 recommended; see `.nvmrc`).
-- If deploying from a repository checkout before npm publishing: **pnpm 10** and **Docker** running locally (needed to build the `hapsu-cleanup` container image).
+- If deploying from a repository checkout before npm publishing: **pnpm 10** and **Docker** running locally (needed to build the `hapsu-jobs` container image).
 
 > **Pre-release CLI setup:** Until `hapsu` is published to npm in M3, build the CLI from a repository checkout and alias it for the commands below:
 >
@@ -42,7 +42,7 @@ Hapsu separates credentials by blast radius. Tokens are read **only from environ
 | Environment variable | Required for | Stored in Workers? | Where to create & minimum permissions |
 |---|---|---|---|
 | `CLOUDFLARE_API_TOKEN` (or `CF_API_TOKEN`) | `cf init`, `cf upgrade`, `cf status`, `cf teardown` | **No** (CLI / Wrangler only) | **Manage Account > Account API Tokens** (or *My Profile > API Tokens*) → *Create Custom Token*:<br>**Account:** Workers Scripts *Edit*, Workers R2 Storage *Edit*, Workers R2 Data Catalog (Basin Catalog) *Edit*, Pipelines *Edit*, Containers *Edit* |
-| `HAPSU_DATA_TOKEN` | `cf init` (unless `--single-token`) | Yes (`sinks`, Basin Catalog maintenance, `hapsu-cleanup`) | **R2 Object Storage > Manage R2 API Tokens** → *Create API token*:<br>**Admin Read & Write** (also includes Basin Catalog write) |
+| `HAPSU_DATA_TOKEN` | `cf init` (unless `--single-token`) | Yes (`sinks`, Basin Catalog maintenance, `hapsu-jobs`) | **R2 Object Storage > Manage R2 API Tokens** → *Create API token*:<br>**Admin Read & Write** (also includes Basin Catalog write) |
 | `HAPSU_SQL_TOKEN` | Optional (recommended for production) | Yes (`hapsu-mcp`) | **Account API Tokens** → *Create Custom Token*:<br>**Basin SQL Read**, **Basin Catalog Read**, and **R2 Storage Read**. Defaults to `HAPSU_DATA_TOKEN` if unset. |
 | `HAPSU_ANALYTICS_TOKEN` | Optional (`cf status` Pipelines drop metrics) | **No** (CLI only) | **Account API Tokens** → *Create Custom Token*:<br>**Account > Account Analytics > Read**. Defaults to `CLOUDFLARE_API_TOKEN` if unset. |
 | `CLOUDFLARE_ACCOUNT_ID` (or `CF_ACCOUNT_ID`) | Optional | — | Only needed if your deploy token can access more than one Cloudflare account (can also be passed via `--account-id`). |
@@ -64,7 +64,7 @@ One command provisions the entire stack in your Cloudflare account:
 3. Three Workers:
    - `<instance>-ingest` (public collector + `WriteKeyQuota` Durable Object + Rate Limiting bindings)
    - `<instance>-mcp` (private remote MCP server)
-   - `<instance>-cleanup` (private Worker with no public URL; weekly TTL & GDPR Workflows + Containers)
+   - `<instance>-jobs` (private Worker with no public URL; weekly TTL & GDPR Workflows + Containers)
 4. Post-deploy verification: `/healthz` probes, one test event (`hapsu_cf_init_check`) sent through ingest with your newly generated write key, and an authenticated MCP `tools/list` check (plus verifying unauthenticated requests get `401`).
 
 ### Instance naming (pre-G2 policy)
@@ -112,7 +112,7 @@ At the end of a successful `cf init`, Hapsu prints:
 | `--quota-daily <size>` | `100GB` | Per-write-key UTC daily output byte cap (decimal `B`/`KB`/`MB`/`GB`/`TB`; worst case ~$6/day at default). See [Costs & spend bounds](./costs-and-quotas.md). |
 | `--quota-hourly <size>` | `12GB` | Per-write-key UTC hourly output byte cap. |
 | `--single-token` | off | Reuse `CLOUDFLARE_API_TOKEN` as data and SQL token (staging/evaluation only). |
-| `--source package\|repo` | auto | Deploy bundled package assets (`package`) or a local checkout (`repo` / `--repo <path>`). Override the packaged cleanup container image with `HAPSU_CLEANUP_IMAGE`. |
+| `--source package\|repo` | auto | Deploy bundled package assets (`package`) or a local checkout (`repo` / `--repo <path>`). Override the packaged cleanup container image with `HAPSU_JOBS_IMAGE`. |
 | `--verify-timeout <s>` | `120` | Seconds to wait for newly deployed Workers to answer verification checks (`0`–`3600`). |
 | `--teardown-on-failure` | off | Automatically delete the entire instance if any init step fails (intended for CI). |
 | `--dry-run` / `--json` | off | Preview changes or output machine-readable JSON on stdout (progress stays on stderr). |

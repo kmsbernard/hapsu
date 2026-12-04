@@ -30,6 +30,6 @@ jobs:
       - run: pnpm test
       - uses: astral-sh/setup-uv@v6
       - name: Cleanup job tests (Python)
-        run: pnpm --filter @hapsu/cleanup test:container
+        run: pnpm --filter @hapsu/jobs test:container
       - name: Data generator tests (Python)
         run: uv run --script poc/lib/generate/test_generate.py

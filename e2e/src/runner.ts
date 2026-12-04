@@ -7,8 +7,8 @@
  *   3. wait_visibility — Poll `run_sql` via deployed MCP Worker until rows land (~2 min)
  *   4. mcp_checks      — `get_schema`, `get_status`, `run_sql` data check, `resolve_identity`,
  *                        and SQL guard rejection when `__ingest_ts` is omitted
- *   5. cleanup_ttl     — Trigger `${instance}-cleanup-ttl` and verify clean `noop` completion
- *   6. cleanup_gdpr    — `queue-delete-user` -> trigger `${instance}-cleanup-gdpr` -> verify
+ *   5. cleanup_ttl     — Trigger `${instance}-jobs-ttl` and verify clean `noop` completion
+ *   6. cleanup_gdpr    — `queue-delete-user` -> trigger `${instance}-jobs-gdpr` -> verify
  *                        plan read queue, 0 closed partitions, compaction restored, queue drained
  *   7. cf_teardown     — Always runs in `finally` whenever an instance name exists; confirms
  *                        0 leftovers

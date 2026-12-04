@@ -21,7 +21,7 @@ export { parseSize };
 
 export const CF_HELP = `Usage:
   hapsu cf init [--name <instance> | --label <label>] [options]
-  hapsu cf upgrade --name <instance> [--only ingest|mcp|cleanup] [options]
+  hapsu cf upgrade --name <instance> [--only ingest|mcp|jobs] [options]
   hapsu cf status --name <instance> [--hours <n>] [--json]
   hapsu cf teardown --name <instance> [--yes] [--dry-run] [--json]
 
@@ -29,7 +29,7 @@ Creates, upgrades, inspects or removes one complete Hapsu deployment in your Clo
 an R2 bucket with the Basin Catalog (compaction on, snapshot expiration 1 day), two streams,
 sinks and pipelines (events, identity_edges), and the Workers <instance>-ingest (with its
 per-write-key byte quota Durable Object, the spend bound), <instance>-mcp and
-<instance>-cleanup (with its Workflow and container).
+<instance>-jobs (with its Workflows and containers).
 
 Instance names:
   Every resource name is derived from the instance name, so several instances can share an
@@ -56,7 +56,7 @@ init:
   --label <label>          Generate hapsu-<label>-<6 chars> (default label: cf).
   --project <id>           project_id the first write key maps to (default: default).
   --single-token           Reuse the deploy token as data and SQL token (stored in the
-                           sinks, MCP and cleanup Workers). Without it HAPSU_DATA_TOKEN is
+                           sinks, MCP and jobs Workers). Without it HAPSU_DATA_TOKEN is
                            required.
   --teardown-on-failure    If a step fails, delete the whole instance (for CI).
   --verify-timeout <s>     Seconds to wait for new URLs to answer (default 120).
@@ -71,8 +71,8 @@ init:
   --json                   Print one JSON object on stdout (progress stays on stderr); never prompts.
   --repo <path>            Hapsu checkout to deploy from (or HAPSU_REPO).
   --source package|repo    Select deployment assets. Default: checkout when found, else
-                           Worker bundles shipped in the npm package. HAPSU_CLEANUP_IMAGE
-                           overrides the packaged cleanup image (registry URL with tag/digest).
+                           Worker bundles shipped in the npm package. HAPSU_JOBS_IMAGE
+                           overrides the packaged jobs image (registry URL with tag/digest).
   --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID;
                            default: the only account the token sees; interactive picker when
                            multiple accounts are visible in a terminal).
@@ -105,7 +105,7 @@ Tokens (environment only, never flags):
       (Basin Catalog) Edit, Pipelines Edit, Containers Edit.
   HAPSU_DATA_TOKEN
       R2 Admin Read & Write token (R2 > Manage API tokens), also with Basin Catalog write.
-      Stored in the sinks, the catalog maintenance settings and the cleanup Worker.
+      Stored in the sinks, the catalog maintenance settings and the jobs Worker.
   HAPSU_SQL_TOKEN (optional, recommended)
       Token with Basin SQL Read, Basin Catalog Read and R2 storage access, for the MCP Worker.
       Default: HAPSU_DATA_TOKEN.
@@ -201,8 +201,8 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
   if (sourceKind !== undefined && sourceKind !== "package" && sourceKind !== "repo")
     throw new UsageError("--source must be package or repo");
   const only = flags.only;
-  if (only !== undefined && only !== "ingest" && only !== "mcp" && only !== "cleanup")
-    throw new UsageError("--only must be ingest, mcp or cleanup");
+  if (only !== undefined && only !== "ingest" && only !== "mcp" && only !== "jobs")
+    throw new UsageError("--only must be ingest, mcp or jobs");
 
   let explicitName: string | undefined;
   let explicitLabel: string | undefined;

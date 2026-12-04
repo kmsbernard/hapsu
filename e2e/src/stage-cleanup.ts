@@ -11,7 +11,7 @@ export async function stageTtl(ctx: E2eContext): Promise<void> {
   const { config, deps, runId, redactor, say, runStage } = ctx;
   const active = ctx.info as InstanceInfo;
   await runStage("cleanup_ttl", "Trigger and verify TTL workflow", async (checks) => {
-    const ttlWorkflow = `${active.instance}-cleanup-ttl`;
+    const ttlWorkflow = `${active.instance}-jobs-ttl`;
     const wfInstanceId = `e2e-ttl-${runId}`;
     const createdId = await triggerWorkflow(
       deps.fetch,
@@ -103,7 +103,7 @@ export async function stageGdpr(ctx: E2eContext): Promise<void> {
       return { queued: false };
     }
 
-    const gdprWorkflow = `${active.instance}-cleanup-gdpr`;
+    const gdprWorkflow = `${active.instance}-jobs-gdpr`;
     const wfInstanceId = `e2e-gdpr-${runId}`;
     const createdId = await triggerWorkflow(
       deps.fetch,

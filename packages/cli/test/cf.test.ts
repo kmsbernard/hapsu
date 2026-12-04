@@ -90,7 +90,7 @@ const STEP_ORDER = [
   `basin pipelines create ${N.pipeline.identity_edges}`,
   `deploy ${N.worker.ingest}`,
   `deploy ${N.worker.mcp}`,
-  `deploy ${N.worker.cleanup}`,
+  `deploy ${N.worker.jobs}`,
 ];
 
 describe("instance naming", () => {
@@ -125,10 +125,10 @@ describe("instance naming", () => {
       },
       sink: { events: "hapsu_t1_abc123_events_sink" },
       pipeline: { identity_edges: "hapsu_t1_abc123_identity_edges_pipeline" },
-      worker: { ingest: `${NAME}-ingest`, mcp: `${NAME}-mcp`, cleanup: `${NAME}-cleanup` },
-      ttlWorkflow: `${NAME}-cleanup-ttl`,
-      gdprWorkflow: `${NAME}-cleanup-gdpr`,
-      workflows: [`${NAME}-cleanup-ttl`, `${NAME}-cleanup-gdpr`],
+      worker: { ingest: `${NAME}-ingest`, mcp: `${NAME}-mcp`, jobs: `${NAME}-jobs` },
+      ttlWorkflow: `${NAME}-jobs-ttl`,
+      gdprWorkflow: `${NAME}-jobs-gdpr`,
+      workflows: [`${NAME}-jobs-ttl`, `${NAME}-jobs-gdpr`],
     });
     const ids = Object.values(N.rateLimitNamespaces).map(Number);
     expect(ids[1]).toBe((ids[0] as number) + 1);
@@ -148,7 +148,7 @@ describe("instance naming", () => {
 
   it.each([
     [`${NAME}-ingest`, true],
-    [`${NAME}-cleanup-cleanupcontainer`, true],
+    [`${NAME}-jobs-jobscontainer`, true],
     ["hapsu_t1_abc123_events_stream", true],
     [NAME, true],
     ["hapsu-t1-abc1234", false],
@@ -233,7 +233,7 @@ describe("deploy-time Wrangler config", () => {
     ]) {
       const broken = {
         ...source,
-        baseConfig: (app: "ingest" | "mcp" | "cleanup") => {
+        baseConfig: (app: "ingest" | "mcp" | "jobs") => {
           const c = source.baseConfig(app);
           strip(c);
           return c;
@@ -245,14 +245,14 @@ describe("deploy-time Wrangler config", () => {
     }
   });
 
-  it("cleanup: instance Workflow name and absolute Dockerfile path", () => {
-    const c = workerConfig("cleanup", source, N, { streamIds: ids });
+  it("jobs: instance Workflow name and absolute Dockerfile path", () => {
+    const c = workerConfig("jobs", source, N, { streamIds: ids });
     expect((c.workflows as { name: string }[]).map((w) => w.name)).toEqual([
       N.ttlWorkflow,
       N.gdprWorkflow,
     ]);
     const image = (c.containers as { image: string }[])[0]?.image as string;
-    expect(image).toBe(`${REPO}apps/cleanup/container/Dockerfile`.replace("//", "/"));
+    expect(image).toBe(`${REPO}apps/jobs/container/Dockerfile`.replace("//", "/"));
     expect(existsSync(image)).toBe(true);
     expect(c.workers_dev).toBe(false);
   });
@@ -332,7 +332,7 @@ describe("cf init", () => {
       BASIN_BUCKET: N.bucket,
       BASIN_SQL_TOKEN: SQL_TOKEN,
     });
-    expect(secrets(N.worker.cleanup)).toEqual({
+    expect(secrets(N.worker.jobs)).toEqual({
       HAPSU_CATALOG_TOKEN: DATA_TOKEN,
       HAPSU_CATALOG_URI: `https://catalog.fake.test/${CF_ACCOUNT}/${N.bucket}`,
       HAPSU_CATALOG_WAREHOUSE: `${CF_ACCOUNT}_${N.bucket}`,
@@ -629,7 +629,7 @@ describe("cf init preflight", () => {
     });
     expect(res.code).toBe(0);
     expect(res.stderr).toContain("warning: --single-token");
-    expect(fake.workers.get(N.worker.cleanup)?.secrets.HAPSU_CATALOG_TOKEN).toBe(DEPLOY_TOKEN);
+    expect(fake.workers.get(N.worker.jobs)?.secrets.HAPSU_CATALOG_TOKEN).toBe(DEPLOY_TOKEN);
     expect(Object.keys(fake.workers.get(N.worker.ingest)?.secrets ?? {})).toEqual([
       "INGEST_WRITE_KEYS",
     ]);
@@ -677,7 +677,7 @@ describe("cf init resume", () => {
     },
   );
 
-  it("a complete cleanup Worker is not redeployed on resume", async () => {
+  it("a complete jobs Worker is not redeployed on resume", async () => {
     const fake = new FakeCloudflare();
     await cf(fake, ["init", "--name", NAME]);
     // Break the instance after the fact: drop the mcp Worker.
@@ -771,7 +771,7 @@ describe("cf teardown", () => {
     const at = (pred: (p: string) => boolean) => deletes.findIndex(pred);
     const container = at((p) => p.startsWith("/containers/applications/"));
     const ingest = at((p) => p.includes(`/workers/scripts/${N.worker.ingest}`));
-    const cleanup = at((p) => p.includes(`/workers/scripts/${N.worker.cleanup}`));
+    const cleanup = at((p) => p.includes(`/workers/scripts/${N.worker.jobs}`));
     const pipeline = at((p) => p.startsWith("/pipelines/v1/pipelines/"));
     const sink = at((p) => p.startsWith("/pipelines/v1/sinks/"));
     const stream = at((p) => p.startsWith("/pipelines/v1/streams/"));
@@ -792,7 +792,7 @@ describe("cf teardown", () => {
     // The Durable Object namespaces went with their Workers; staging's are untouched.
     expect(res.stderr).toContain(`do-namespace ${N.worker.ingest}_WriteKeyQuota`);
     expect(fake.namespaces.map((n) => n.script)).toEqual([
-      "hapsu-cleanup-staging",
+      "hapsu-jobs-staging",
       "hapsu-ingest-staging",
     ]);
     // Registry image deleted through Wrangler.
@@ -1328,12 +1328,12 @@ describe("cf upgrade", () => {
   it.each(APPS)("upgrades only %s", async (app) => {
     const fake = await installed();
     const result = await cf(fake, [...args, "--only", app, "--account-id", CF_ACCOUNT], {
-      deps: { dockerAvailable: async () => app === "cleanup" },
+      deps: { dockerAvailable: async () => app === "jobs" },
     });
     expect(result.code, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ deployed: [app], verified: [app] });
     expect(verbs(fake)).toEqual([`deploy ${N.worker[app]}`]);
-    expect(fake.workerRequests).toHaveLength(app === "cleanup" ? 0 : 1);
+    expect(fake.workerRequests).toHaveLength(app === "jobs" ? 0 : 1);
   });
 
   it("dry-run validates the entire plan without any deployment or health traffic", async () => {
@@ -1346,7 +1346,7 @@ describe("cf upgrade", () => {
     expect(JSON.parse(result.stdout)).toMatchObject({
       dry_run: true,
       workers: APPS,
-      workers_dev: { ingest: true, mcp: false, cleanup: false },
+      workers_dev: { ingest: true, mcp: false, jobs: false },
       deployed: [],
       verified: [],
     });
@@ -1364,7 +1364,7 @@ describe("cf upgrade", () => {
       if (missing === "stream") fake.streams.delete(N.stream.identity_edges);
       if (missing === "sink") fake.sinks.delete(N.sink.events);
       if (missing === "pipeline") fake.pipelines.delete(N.pipeline.events);
-      if (missing === "worker") fake.workers.delete(N.worker.cleanup);
+      if (missing === "worker") fake.workers.delete(N.worker.jobs);
       if (missing === "secret") delete fake.workers.get(N.worker.mcp)?.secrets.MCP_AUTH_TOKENS;
       const result = await cf(fake, args);
       expect(result.code).toBe(1);
@@ -1397,19 +1397,19 @@ describe("cf upgrade", () => {
 
   it("checks the private cleanup deployment and supports explicitly skipping verification", async () => {
     const fake = await installed();
-    fake.deny.add(`/workers/scripts/${N.worker.cleanup}/deployments`);
-    const result = await cf(fake, [...args, "--only", "cleanup"]);
+    fake.deny.add(`/workers/scripts/${N.worker.jobs}/deployments`);
+    const result = await cf(fake, [...args, "--only", "jobs"]);
     expect(result.code).toBe(1);
     expect(JSON.parse(result.stdout)).toMatchObject({
       ok: false,
-      deployed: ["cleanup"],
+      deployed: ["jobs"],
       verified: [],
     });
-    const skip = await cf(fake, [...args, "--skip-verify", "--only", "cleanup"]);
+    const skip = await cf(fake, [...args, "--skip-verify", "--only", "jobs"]);
     expect(skip.code).toBe(0);
     expect(JSON.parse(skip.stdout)).toMatchObject({
       ok: true,
-      deployed: ["cleanup"],
+      deployed: ["jobs"],
       verified: [],
     });
   });
@@ -1441,7 +1441,7 @@ describe("cf upgrade", () => {
     expect(fake.calls.map((c) => c.config?.preview_urls)).toEqual([false, false, false]);
     expect(fake.workers.get(N.worker.ingest)?.workersDev).toBe(false);
     expect(fake.workers.get(N.worker.mcp)?.workersDev).toBe(false);
-    expect(fake.workers.get(N.worker.cleanup)?.workersDev).toBe(false);
+    expect(fake.workers.get(N.worker.jobs)?.workersDev).toBe(false);
     expect(fake.workerRequests).toEqual([]);
     expect(fake.api.filter((c) => c.path.endsWith("/deployments"))).toHaveLength(3);
   });
@@ -1453,11 +1453,11 @@ describe("cf upgrade", () => {
     const result = await cf(fake, ["upgrade", "--name", NAME, "--verify-timeout", "0"]);
     expect(result.code, result.stderr).toBe(0);
     expect(result.stdout).toContain("mcp (workers.dev off: /healthz skipped)");
-    expect(result.stdout).toContain("cleanup (private)");
+    expect(result.stdout).toContain("jobs (private)");
     expect(fake.calls.map((c) => [c.config?.name, c.config?.workers_dev])).toEqual([
       [N.worker.ingest, true],
       [N.worker.mcp, false],
-      [N.worker.cleanup, false],
+      [N.worker.jobs, false],
     ]);
     expect(fake.workerRequests.map((r) => r.url)).toEqual([
       `https://${N.worker.ingest}.${SUBDOMAIN}.workers.dev/healthz`,
@@ -1479,19 +1479,19 @@ describe("cf upgrade", () => {
 
   it("forces cleanup workers_dev to false even if remotely enabled", async () => {
     const fake = await installed();
-    (fake.workers.get(N.worker.cleanup) as { workersDev: boolean }).workersDev = true;
+    (fake.workers.get(N.worker.jobs) as { workersDev: boolean }).workersDev = true;
 
-    const result = await cf(fake, [...args, "--only", "cleanup"]);
+    const result = await cf(fake, [...args, "--only", "jobs"]);
     expect(result.code, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({
       ok: true,
-      workers_dev: { cleanup: false },
-      deployed: ["cleanup"],
-      verified: ["cleanup"],
-      health_skipped: ["cleanup"],
+      workers_dev: { jobs: false },
+      deployed: ["jobs"],
+      verified: ["jobs"],
+      health_skipped: ["jobs"],
     });
     expect(fake.calls[0]?.config?.workers_dev).toBe(false);
-    expect(fake.workers.get(N.worker.cleanup)?.workersDev).toBe(false);
+    expect(fake.workers.get(N.worker.jobs)?.workersDev).toBe(false);
   });
 
   it("requires --skip-verify when subdomain is absent and an upgraded Worker has workers.dev enabled", async () => {

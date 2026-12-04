@@ -2,7 +2,7 @@
  * The GDPR queue's object store: an R2 bucket through R2's S3 API, the path that supports the
  * conditional writes the queue contract needs (PutObject with `If-Match` / `If-None-Match: *`,
  * 412 on a failed precondition). Requests are signed with aws4fetch, the client Cloudflare's
- * R2 docs give for JavaScript; the job (apps/cleanup/container store.py) uses the same API.
+ * R2 docs give for JavaScript; the job (apps/jobs/container store.py) uses the same API.
  */
 
 import { createHash } from "node:crypto";

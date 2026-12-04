@@ -74,7 +74,7 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
     // Preserve ingest/mcp's remote workers.dev setting (fail-closed if unreadable): Wrangler
     // POSTs /subdomain on every deploy with `config.workers_dev ?? (routes.length === 0)`, which
     // would otherwise re-enable workers.dev on a Worker locked behind a Custom Domain / Access.
-    // cleanup is always private (brief 6.7), so workers_dev stays unconditionally false.
+    // jobs is always private (brief 6.7), so workers_dev stays unconditionally false.
     const plan = await Promise.all(
       apps.map(async (app) => {
         const config = workerConfig(app, o.source, o.names, { streamIds });
@@ -82,7 +82,7 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
         // still overwrite an operator's budgets, namespace, or Access configuration.
         delete config.vars;
         const workersDev =
-          app === "cleanup" ? false : await api.workerSubdomainEnabled(o.names.worker[app]);
+          app === "jobs" ? false : await api.workerSubdomainEnabled(o.names.worker[app]);
         config.workers_dev = workersDev;
         workersDevByApp[app] = workersDev;
         return { app, config, workersDev };
@@ -91,7 +91,7 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
     if (
       !o.skipVerify &&
       !snapshot.subdomain &&
-      plan.some((p) => p.app !== "cleanup" && p.workersDev)
+      plan.some((p) => p.app !== "jobs" && p.workersDev)
     ) {
       throw new Error(
         "Health verification needs a workers.dev subdomain. For private ingress use --skip-verify.",
@@ -99,10 +99,8 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
     }
     if (!o.dryRun) {
       const d = deps(io);
-      if (apps.includes("cleanup") && o.source.needsDocker && !(await d.dockerAvailable()))
-        throw new Error(
-          "Start Docker to build the checkout's cleanup image or use packaged Workers.",
-        );
+      if (apps.includes("jobs") && o.source.needsDocker && !(await d.dockerAvailable()))
+        throw new Error("Start Docker to build the checkout's jobs image or use packaged Workers.");
       const wrangler = d.wrangler(o.source.wranglerCommand, {
         token: o.tokens.deploy,
         accountId: o.accountId,
@@ -120,7 +118,7 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
             : { ok: false, why: `${app}: no active Worker deployment` };
         });
         const url = workerUrl(snapshot.subdomain, o.names.worker[app]);
-        if (app !== "cleanup" && workersDev && url) {
+        if (app !== "jobs" && workersDev && url) {
           await verifyHealth(io, app, url, o.verifyTimeoutSeconds);
         } else {
           healthSkipped.push(app);
@@ -132,7 +130,7 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
       ? `Verified: ${verified
           .map((app) => {
             if (!healthSkipped.includes(app)) return app;
-            return app === "cleanup"
+            return app === "jobs"
               ? `${app} (private)`
               : `${app} (workers.dev off: /healthz skipped)`;
           })
