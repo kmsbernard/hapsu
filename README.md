@@ -14,7 +14,7 @@ Hapsu receives events from existing **Segment** and **PostHog** SDKs on Cloudfla
 [Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md)
 
 > [!NOTE]
-> **Pre-release (v0 validation in progress).** The collector, remote MCP server, weekly TTL/GDPR cleanup job, and `hapsu` CLI are implemented and passing automated tests. Live-account validation gates (PoC 2–5, G1/G2) are underway ahead of the v0 npm and container-image release. See the [work plan](./docs/work-plan.md) for current gate status.
+> **Pre-release (G2 validation in progress).** The collector, remote MCP server, weekly TTL/GDPR cleanup job, guided `hapsu` CLI, and RevenueCat webhook source are implemented and passing automated tests. PoC 1–4 and architecture gate G1 are complete; PoC 5 (7-day billing reconciliation) and schema/policy gate G2 are underway ahead of the v0 npm and container-image release. See the [work plan](./docs/work-plan.md) for current gate status.
 
 ---
 
@@ -31,7 +31,7 @@ Hapsu receives events from existing **Segment** and **PostHog** SDKs on Cloudfla
 
 | Area | Scope |
 |---|---|
-| **Ingestion** | Protocol-compatible Segment & PostHog adapters for React Native (`@segment/analytics-react-native` 2.24.x, `posthog-react-native` 4.x), Web (`@segment/analytics-next`, `posthog-js`), and Python (`segment-analytics-python` 2.4.x, `posthog` 7.x). |
+| **Ingestion** | Protocol-compatible Segment & PostHog adapters for React Native (`@segment/analytics-react-native` 2.24.x, `posthog-react-native` 4.x), Web (`@segment/analytics-next`, `posthog-js`), and Python (`segment-analytics-python` 2.4.x, `posthog` 7.x), plus a RevenueCat webhook adapter (`POST /webhooks/revenuecat`). |
 | **Storage** | Two canonical Apache Iceberg tables on R2 + Basin Catalog: `events` (30 columns + `__ingest_ts`) and `identity_edges` (9 columns + `__ingest_ts`). |
 | **Identity merging** | Captures anonymous → account links at `identify` time in `identity_edges` for cross-login funnels, retention, and user timelines. |
 | **Agent querying** | Six read-only remote MCP (Streamable HTTP) tools: `get_schema`, `get_status`, `list_events`, `list_property_keys`, `resolve_identity`, `run_sql`. |

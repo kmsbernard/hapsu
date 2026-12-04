@@ -1,6 +1,6 @@
 # Connecting SDKs (Segment & PostHog)
 
-> **Pre-v0 Draft.** This guide documents the current implementation ahead of the v0 release gates (G1/G2). Items marked **`TODO(G2)`** will be finalized after PoC 5 and the G2 policy freeze complete.
+> **Pre-v0 Draft.** This guide documents the current implementation ahead of gate G2 and v0 release. Items marked **`TODO(G2)`** will be finalized after PoC 5 and the G2 policy freeze complete.
 
 Hapsu exposes protocol-compatible adapters on `hapsu-ingest` so existing **Segment** and **PostHog** SDKs — across **React Native mobile apps, web browsers, and Python backend servers** — can send events into one canonical Apache Iceberg schema without rewriting application tracking calls.
 

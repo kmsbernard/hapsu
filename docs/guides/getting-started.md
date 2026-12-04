@@ -97,7 +97,7 @@ hapsu cf init --label demo --dry-run
 hapsu cf init --label demo --project app-prod
 ```
 
-<!-- TODO(G2): add PoC 4 measured end-to-end provisioning time and prerequisite step count -->
+> **Measured end-to-end timing (PoC 4, 2026-12-01):** From a local checkout, `hapsu cf init` completed in **71.2 s** (excluding the 5 one-time prerequisites: Paid account/R2/`workers.dev`, Node 24/pnpm/Docker, dependency install & CLI build, token env setup, and optional custom domain), events became queryable in Basin SQL in **87.2 s**, and `hapsu cf teardown` removed all resources in **31.2 s** with **0** leftovers and **0** remaining Custom Domains.
 
 `cf init` is idempotent: if a network error interrupts a step, re-run with `--name <instance>` to resume without recreating existing resources.
 
@@ -118,6 +118,12 @@ At the end of a successful `cf init`, Hapsu prints:
 | `--source package\|repo` | auto | Deploy bundled package assets (`package`) or a local checkout (`repo` / `--repo <path>`). Override the packaged cleanup container image with `HAPSU_CLEANUP_IMAGE`. |
 | `--verify-timeout <s>` | `120` | Seconds to wait for newly deployed Workers to answer verification checks (`0`–`3600`). |
 | `--teardown-on-failure` | off | Automatically delete the entire instance if any init step fails (intended for CI). |
+| `--ingest-domain <host>` | off | Attach a Worker Custom Domain to `<instance>-ingest` (e.g. `events.example.com`), verify `/healthz`, and disable `workers.dev` unless `--keep-workers-dev` is set. |
+| `--mcp-domain <host>` | off | Attach a Worker Custom Domain to `<instance>-mcp` (e.g. `mcp.example.com`). Must differ from `--ingest-domain`. |
+| `--keep-workers-dev` | off | Keep `workers.dev` enabled after Custom Domains verify. |
+| `--access` | off | Protect the MCP Custom Domain with a Self-hosted Cloudflare Access application (Service Token policy) and set `ACCESS_AUD` on `<instance>-mcp`. |
+| `--access-allow <rules>` | off | Comma-separated emails or email domains for the Access Allow policy (e.g. `@example.com,alice@example.com`). Implies `--access`. |
+| `--yes` / `-y` | off | Skip interactive prompts and run non-interactively using flags and environment variables (also automatic with `--json`, `CI=true`, `HAPSU_NON_INTERACTIVE=1`, or non-TTY). |
 | `--dry-run` / `--json` | off | Preview changes or output machine-readable JSON on stdout (progress stays on stderr). |
 
 ---

@@ -108,17 +108,17 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
 
 ## 3. Pre-Release Checklist (G2 → M3)
 
-- [ ] **Human approval on G1 & G2 gates** (`docs/work-plan.md` §2)
+- [ ] **Human approval on G1 & G2 gates** (`docs/work-plan.md` §2 — G1 approved with exceptions 2026-12-03; awaiting G2)
 - [ ] **GitHub repository switched to Public** (prerequisite for `npm --provenance`)
-- [ ] **D7–D10 complete**: guided `cf init` (questions, browser-guided token creation, custom-domain and Access steps)
-- [ ] **D5 complete**: Resolve all `TODO(G1)` / `TODO(G2)` markers in `docs/guides/` and `README.md`
-- [ ] **Review Cloudflare Terraform Provider changelog** (`docs/work-plan.md` §8 #14)
+- [x] **D7–D10 complete**: guided `cf init` (questions, browser-guided token creation, custom-domain and Access steps)
+- [ ] **D5 complete**: Resolve all remaining `TODO(G2)` / `TODO(M3)` markers in `docs/guides/` and `README.md` (`TODO(G1)` and PoC 4 metrics resolved; remaining markers depend on PoC 5 / G2 / M3)
+- [x] **Review Cloudflare Terraform Provider changelog** (`docs/work-plan.md` §8 #14 — re-checked 2026-12-04: latest v5 release is still `v5.29.0`, no Containers Application resource and `cloudflare_r2_data_catalog.maintenance_config` remains `Computed: true` read-only)
 - [ ] **Apply production resource naming policy**: Update pre-G2 restrictions in `packages/cli/src/cf/naming.ts` to match the finalized policy
 - [ ] **Update publish metadata in `packages/cli/package.json`**:
-  - Remove `"private": true`
-  - Set `"version"` to the release version (e.g., `"0.1.0-rc.1"` or `"0.1.0"`)
-  - Add `"repository"` (`{ "type": "git", "url": "git+https://github.com/<owner>/hapsu.git", "directory": "packages/cli" }`), `"homepage"`, `"bugs"`, and `"keywords"`
-  - Confirm `packages/cli/README.md` and `LICENSE` inclusion (check `files` field)
+  - [ ] Remove `"private": true`
+  - [ ] Set `"version"` to the release version (e.g., `"0.1.0-rc.1"` or `"0.1.0"`)
+  - [ ] Add `"repository"` (`{ "type": "git", "url": "git+https://github.com/<owner>/hapsu.git", "directory": "packages/cli" }`), `"homepage"`, `"bugs"`, and `"keywords"`
+  - [x] Confirm `packages/cli/README.md` and `LICENSE` inclusion (`files`: `["dist", "README.md", "LICENSE"]`, parity-tested in `package-source.test.ts`)
 - [ ] **Confirm Docker Hub namespace**: Verify it matches `packages/cli/build.mjs`
 - [ ] **`pnpm check` + full Python test suites passing**
 
