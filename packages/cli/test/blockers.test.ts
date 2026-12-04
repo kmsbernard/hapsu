@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   ApiError,
@@ -521,5 +522,86 @@ describe("Stage 1: CloudflareApi extensions & separated preflight checks", () =>
       { singleToken: false, needData: true },
     );
     expect(resolved.single).toBe(true);
+  });
+
+  it("matches live-captured Cloudflare API probe envelopes (cloudflare-live-probes-20261205.json)", async () => {
+    const fixture = JSON.parse(
+      readFileSync(
+        new URL("./fixtures/cloudflare-live-probes-20261205.json", import.meta.url),
+        "utf8",
+      ),
+    ) as Record<string, { status: number; body: Record<string, unknown> }>;
+
+    const must = (key: string) => {
+      const entry = fixture[key];
+      if (!entry) throw new Error(`missing fixture key ${key}`);
+      return entry;
+    };
+
+    // 1. Live error_chain (6003 -> 6111) extraction on malformed Authorization header.
+    expect(extractEnvelopeErrorCodes(must("malformed_token_header_error_chain").body)).toEqual([
+      6003, 6111,
+    ]);
+
+    // 2. Live account-owned token verify (200 on /accounts/:id/tokens/verify, 401 code 1000 on /user/tokens/verify).
+    const accountFetch: typeof fetch = async (input) => {
+      const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const entry =
+        u.includes("/accounts/") && u.endsWith("/tokens/verify")
+          ? must("account_token_verify_ok")
+          : must("account_token_on_user_verify");
+      return Response.json(entry.body, { status: entry.status });
+    };
+    const verified = await verifyTokenDetailed(DEPLOY_TOKEN, CF_ACCOUNT, accountFetch, {
+      sleep: async () => {},
+    });
+    expect(verified).toEqual({ status: "active", scope: "account" });
+
+    // 3. Live 40-char invalid token (401 code 1000 on both endpoints) -> status "invalid".
+    const invalidFetch: typeof fetch = async () => {
+      const entry = must("invalid_40char_token_verify");
+      return Response.json(entry.body, { status: entry.status });
+    };
+    expect(
+      await verifyTokenDetailed(
+        "aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789_-ab",
+        CF_ACCOUNT,
+        invalidFetch,
+        {
+          sleep: async () => {},
+        },
+      ),
+    ).toEqual({ status: "invalid" });
+
+    // 4. Live GET /subscriptions without Billing Read (403 code 10000) -> graceful skip.
+    const subs403Fetch: typeof fetch = async () => {
+      const entry = must("subscriptions_missing_billing_read");
+      return Response.json(entry.body, { status: entry.status });
+    };
+    expect(
+      await probeWorkersPaidPlan(DEPLOY_TOKEN, CF_ACCOUNT, subs403Fetch, {
+        sleep: async () => {},
+      }),
+    ).toEqual({ status: "unknown", httpStatus: 403 });
+    const paidCheck = await checkWorkersPaidPlan(DEPLOY_TOKEN, CF_ACCOUNT, subs403Fetch, {
+      sleep: async () => {},
+    });
+    expect(paidCheck.ok).toBe(true);
+    expect(paidCheck.skipped).toBe(true);
+
+    // 5. Live 403 code 9109 (Unauthorized to access requested resource) -> deploy_write_perm_denied.
+    const perm9109 = must("permission_groups_missing_token_read");
+    const codes9109 = extractEnvelopeErrorCodes(perm9109.body);
+    expect(codes9109).toEqual([9109]);
+    expect(
+      classifyStepFailure({
+        stepId: "stream_events",
+        stepLabel: "create stream for events",
+        output: "Unauthorized to access requested resource",
+        status: perm9109.status,
+        codes: codes9109,
+        accountId: CF_ACCOUNT,
+      }).code,
+    ).toBe("deploy_write_perm_denied");
   });
 });
