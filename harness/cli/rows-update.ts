@@ -9,7 +9,6 @@ import {
   formatGroupedRowChanges,
   type GoldenRowDiff,
   type LoadedFixture,
-  type MultiRequestRowsFile,
   type RowsFile,
   summarizeRowChanges,
   validateRowsUpdateGuard,
@@ -28,6 +27,7 @@ interface ChangelogEntry {
   readonly reason: string;
   readonly protocol?: string | undefined;
   readonly files_written: number;
+  readonly new_fixtures: number;
   readonly summary: string;
 }
 
@@ -55,9 +55,11 @@ function resolveRowsFilePath(fixtureId: string): {
 
 function readExistingRows(filePath: string, seqKey?: string): RowsFile | undefined {
   if (!fs.existsSync(filePath)) return undefined;
-  const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as RowsFile | MultiRequestRowsFile;
+  const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as
+    | RowsFile
+    | { requests?: Record<string, RowsFile> };
   if (seqKey !== undefined) {
-    return (parsed as MultiRequestRowsFile).requests?.[seqKey];
+    return (parsed as { requests?: Record<string, RowsFile> }).requests?.[seqKey];
   }
   return parsed as RowsFile;
 }
@@ -92,17 +94,20 @@ function makeStubFixture(fixtureId: string, entry: DumpedEntry): LoadedFixture {
 /**
  * Runs `pnpm harness rows update --expect <cols> --reason <text> [--first-gen] [--protocol P]` (§7.4).
  *
- * 1. Runs the real Miniflare replay suite with `HARNESS_SKIP_GOLDEN=1` and `HARNESS_DUMP_ACTUAL_PATH`.
- *    If Layer 1 or Layer 2 fails, refuses to write anything (exit 1).
- * 2. Compares actual rows against existing `*.rows.json` files.
- * 3. Enforces `--expect` & `--reason` via `validateRowsUpdateGuard` (refuses updates outside `--expect`).
- * 4. Writes updated `*.rows.json` files and appends a committed change note to `fixtures/rows-changelog.json`.
+ * Per-fixture guard semantics (B2):
+ * 1. Runs real Miniflare Layer 1 replay with `HARNESS_SKIP_GOLDEN=1` + `HARNESS_DUMP_ACTUAL_PATH`.
+ *    Refuses to write anything if Layer 1 (or Layer 2) fails.
+ * 2. Every fixture that ALREADY has golden rows ALWAYS goes through `--expect` validation —
+ *    `--first-gen` NEVER disables `--expect` on existing fixtures!
+ * 3. Every fixture with NO existing golden rows REQUIRES `--first-gen` — without `--first-gen`,
+ *    creating new golden rows files is refused so no new fixture bypasses first-gen review.
+ * 4. Runs Biome formatting on written files and skips writing a changelog note when nothing changed (N2).
  */
 export function runRowsUpdate(args: readonly string[]): number {
   const expectRaw = parseFlag(args, "--expect") ?? "";
   const reason = parseFlag(args, "--reason") ?? "";
   const protocolFilter = parseFlag(args, "--protocol");
-  const firstGen = args.includes("--first-gen");
+  const allowFirstGen = args.includes("--first-gen");
 
   const expectColumns = expectRaw
     .split(",")
@@ -111,12 +116,6 @@ export function runRowsUpdate(args: readonly string[]): number {
 
   if (reason.trim().length === 0) {
     console.error("ERROR: rows update requires --reason <text>.");
-    return 1;
-  }
-  if (!firstGen && expectColumns.length === 0) {
-    console.error(
-      "ERROR: rows update requires --expect <col1,col2,...> (or --first-gen for initial generation).",
-    );
     return 1;
   }
 
@@ -161,17 +160,17 @@ export function runRowsUpdate(args: readonly string[]): number {
       return 1;
     }
 
-    // Compare against existing golden rows to compute changed columns and grouped summary.
+    // Separate existing fixtures (ALWAYS checked against --expect) from new fixtures (require --first-gen).
     const allDiffs: GoldenRowDiff[] = [];
     const changedColumns = new Set<string>();
-    let missingExisting = 0;
+    const newFixtureIds: string[] = [];
 
     for (const fixtureId of fixtureIds) {
       const entry = dumped[fixtureId] as DumpedEntry;
       const { filePath, seqKey } = resolveRowsFilePath(fixtureId);
       const existing = readExistingRows(filePath, seqKey);
       if (!existing) {
-        missingExisting++;
+        newFixtureIds.push(fixtureId);
         continue;
       }
       const cmp = compareGoldenRows(
@@ -186,22 +185,31 @@ export function runRowsUpdate(args: readonly string[]): number {
       for (const col of cmp.changedColumns) changedColumns.add(col);
     }
 
-    const isFirstGen = firstGen && missingExisting > 0;
-    const guard = validateRowsUpdateGuard({
-      changedColumns: [...changedColumns].sort(),
-      expectColumns,
-      reason,
-      firstGeneration: isFirstGen,
-    });
-
-    if (!guard.ok) {
-      console.error(`\nREFUSED: ${guard.reason}`);
-      console.error("\nGrouped differences:");
-      console.error(formatGroupedRowChanges(summarizeRowChanges(allDiffs)));
+    // Refuse creating new golden rows without --first-gen (B2).
+    if (newFixtureIds.length > 0 && !allowFirstGen) {
+      console.error(
+        `\nREFUSED: ${newFixtureIds.length} fixture(s) have no existing golden rows (e.g. ${newFixtureIds[0]}). Pass --first-gen to generate initial golden rows and inspect their column distribution (§7.4).`,
+      );
       return 1;
     }
 
-    // Group writes by target `.rows.json` path (multi-request web files write one combined file).
+    // Always enforce --expect on any existing fixture that changed (even when --first-gen is set, B2).
+    if (changedColumns.size > 0) {
+      const guard = validateRowsUpdateGuard({
+        changedColumns: [...changedColumns].sort(),
+        expectColumns,
+        reason,
+        firstGeneration: false,
+      });
+      if (!guard.ok) {
+        console.error(`\nREFUSED: ${guard.reason}`);
+        console.error("\nGrouped differences:");
+        console.error(formatGroupedRowChanges(summarizeRowChanges(allDiffs)));
+        return 1;
+      }
+    }
+
+    // Group writes by target `.rows.json` path (rebuild multi-request maps cleanly to prune stale keys, N7).
     const singleWrites = new Map<string, RowsFile>();
     const multiWrites = new Map<string, Record<string, RowsFile>>();
 
@@ -212,10 +220,6 @@ export function runRowsUpdate(args: readonly string[]): number {
         let map = multiWrites.get(filePath);
         if (!map) {
           map = {};
-          if (fs.existsSync(filePath)) {
-            const prev = JSON.parse(fs.readFileSync(filePath, "utf8")) as MultiRequestRowsFile;
-            Object.assign(map, prev.requests ?? {});
-          }
           multiWrites.set(filePath, map);
         }
         map[seqKey] = entry.rows;
@@ -224,31 +228,54 @@ export function runRowsUpdate(args: readonly string[]): number {
       }
     }
 
-    let filesWritten = 0;
+    const writtenPaths: string[] = [];
     for (const [filePath, rows] of singleWrites.entries()) {
-      const next = `${JSON.stringify(rows, null, 2)}\n`;
-      if (!fs.existsSync(filePath) || fs.readFileSync(filePath, "utf8") !== next) {
-        fs.mkdirSync(path.dirname(filePath), { recursive: true });
-        fs.writeFileSync(filePath, next, "utf8");
-        filesWritten++;
+      const prevParsed = fs.existsSync(filePath)
+        ? JSON.parse(fs.readFileSync(filePath, "utf8"))
+        : undefined;
+      if (prevParsed !== undefined && JSON.stringify(prevParsed) === JSON.stringify(rows)) {
+        continue;
       }
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, `${JSON.stringify(rows, null, 2)}\n`, "utf8");
+      writtenPaths.push(filePath);
     }
     for (const [filePath, requests] of multiWrites.entries()) {
       const sortedRequests: Record<string, RowsFile> = {};
       for (const k of Object.keys(requests).sort()) {
         sortedRequests[k] = requests[k] as RowsFile;
       }
-      const next = `${JSON.stringify({ requests: sortedRequests }, null, 2)}\n`;
-      if (!fs.existsSync(filePath) || fs.readFileSync(filePath, "utf8") !== next) {
-        fs.mkdirSync(path.dirname(filePath), { recursive: true });
-        fs.writeFileSync(filePath, next, "utf8");
-        filesWritten++;
+      const nextObj = { requests: sortedRequests };
+      const prevParsed = fs.existsSync(filePath)
+        ? JSON.parse(fs.readFileSync(filePath, "utf8"))
+        : undefined;
+      if (prevParsed !== undefined && JSON.stringify(prevParsed) === JSON.stringify(nextObj)) {
+        continue;
       }
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, `${JSON.stringify(nextObj, null, 2)}\n`, "utf8");
+      writtenPaths.push(filePath);
     }
 
-    const groupedSummary = isFirstGen
-      ? `First generation: ${fixtureIds.length} fixtures written across ${filesWritten} .rows.json files`
-      : formatGroupedRowChanges(summarizeRowChanges(allDiffs));
+    if (writtenPaths.length === 0) {
+      console.log("\nNo golden rows changed; nothing written and no changelog entry appended.");
+      return 0;
+    }
+
+    // Format written files with Biome so `pnpm lint` stays green (N2).
+    spawnSync("pnpm", ["exec", "biome", "check", "--write", ...writtenPaths], {
+      cwd: REPO_ROOT,
+      stdio: "ignore",
+    });
+
+    const summaryParts: string[] = [];
+    if (newFixtureIds.length > 0) {
+      summaryParts.push(`First generation: ${newFixtureIds.length} new fixture(s)`);
+    }
+    if (allDiffs.length > 0) {
+      summaryParts.push(formatGroupedRowChanges(summarizeRowChanges(allDiffs)));
+    }
+    const groupedSummary = summaryParts.join("\n") || `Updated ${writtenPaths.length} file(s)`;
 
     // Append committed change note (§7.4 item 2)
     const changelog: ChangelogEntry[] = fs.existsSync(CHANGELOG_PATH)
@@ -256,21 +283,26 @@ export function runRowsUpdate(args: readonly string[]): number {
       : [];
     changelog.push({
       timestamp: new Date().toISOString(),
-      first_generation: isFirstGen,
+      first_generation: newFixtureIds.length > 0 && allDiffs.length === 0,
       expect: expectColumns,
       reason,
       ...(protocolFilter ? { protocol: protocolFilter } : {}),
-      files_written: filesWritten,
+      files_written: writtenPaths.length,
+      new_fixtures: newFixtureIds.length,
       summary: groupedSummary,
     });
     fs.writeFileSync(CHANGELOG_PATH, `${JSON.stringify(changelog, null, 2)}\n`, "utf8");
+    spawnSync("pnpm", ["exec", "biome", "check", "--write", CHANGELOG_PATH], {
+      cwd: REPO_ROOT,
+      stdio: "ignore",
+    });
 
-    console.log(`\nUpdated ${filesWritten} golden rows file(s).`);
+    console.log(`\nUpdated ${writtenPaths.length} golden rows file(s).`);
     console.log(`Summary:\n${groupedSummary}\n`);
 
-    if (isFirstGen) {
+    if (newFixtureIds.length > 0) {
       const dist = computeColumnDistribution(
-        fixtureIds.map((id) => {
+        newFixtureIds.map((id) => {
           const e = dumped[id] as DumpedEntry;
           return {
             protocol: e.protocol,

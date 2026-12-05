@@ -332,73 +332,111 @@ export async function checkManifestConformance(
       }
     }
 
-    // Check 6: `render` output for every non-lifecycle step decodes cleanly through the manifest itself.
-    if (manifest.wire.render) {
-      const defaultKey = Object.values(manifest.wire.fakeKeys)[0] ?? "FAKE_CONFORMANCE_KEY";
-      const testedSteps = new Set<string>();
-      let stepIdx = 0;
-      for (const sender of manifest.senders) {
-        const senderKey = manifest.wire.fakeKeys[sender.id] ?? defaultKey;
-        for (const step of sender.steps) {
-          if (LIFECYCLE_STEPS.has(step)) continue;
-          const dedupKey = `${sender.id}:${step}`;
-          if (testedSteps.has(dedupKey)) continue;
-          testedSteps.add(dedupKey);
+    // Check 6: `render` is mandatory for adapted manifests (unless waived via uncovered) and
+    // must round-trip id, kind, and name through decode/events/findKeys (B5).
+    const renderWaived = (manifest.uncovered ?? []).some(
+      (u) => u.kind === "other" && u.target === "render",
+    );
+    if (!manifest.wire.render) {
+      if (manifest.adapter && !renderWaived) {
+        fail(
+          manifest.protocol,
+          "*",
+          manifest.protocol,
+          "conformance_render",
+          "conformance_render:missing",
+          `Adapted manifest "${manifest.protocol}" is missing wire.render (and not listed in uncovered)`,
+        );
+      }
+      continue;
+    }
 
-          const call = buildSampleCallForStep(step, stepIdx++);
-          const eventId = `conf-${manifest.protocol}-${sender.id}-${step}-${stepIdx}`;
-          const rendered = await manifest.wire.render([call], {
-            key: senderKey,
-            now: new Date("2026-12-05T00:00:00.000Z"),
-            eventIds: [eventId],
-            senderId: sender.id,
-          });
-          const classification = manifest.wire.classify(rendered);
-          if (classification.kind !== "ingest") {
+    const defaultKey = Object.values(manifest.wire.fakeKeys)[0] ?? "FAKE_CONFORMANCE_KEY";
+    const testedSteps = new Set<string>();
+    let stepIdx = 0;
+    for (const sender of manifest.senders) {
+      const senderKey = manifest.wire.fakeKeys[sender.id] ?? defaultKey;
+      for (const step of sender.steps) {
+        if (LIFECYCLE_STEPS.has(step)) continue;
+        const dedupKey = `${sender.id}:${step}`;
+        if (testedSteps.has(dedupKey)) continue;
+        testedSteps.add(dedupKey);
+
+        const call = buildSampleCallForStep(step, stepIdx++);
+        const eventId = `conf-${manifest.protocol}-${sender.id}-${step}-${stepIdx}`;
+        const rendered = await manifest.wire.render([call], {
+          key: senderKey,
+          now: new Date("2026-12-05T00:00:00.000Z"),
+          eventIds: [eventId],
+          senderId: sender.id,
+        });
+        const classification = manifest.wire.classify(rendered);
+        if (classification.kind !== "ingest") {
+          fail(
+            manifest.protocol,
+            sender.id,
+            `render:${dedupKey}`,
+            "conformance_render",
+            `conformance_render:classify:${step}`,
+            `Rendered request for "${step}" classified as "${classification.kind}", expected "ingest"`,
+          );
+          continue;
+        }
+        const decoded = await manifest.wire.decode(rendered);
+        if (decoded.parseError) {
+          fail(
+            manifest.protocol,
+            sender.id,
+            `render:${dedupKey}`,
+            "conformance_render",
+            `conformance_render:decode:${step}`,
+            `Rendered request for "${step}" failed decode: ${decoded.parseError}`,
+          );
+          continue;
+        }
+        const evs = manifest.wire.events(decoded, rendered);
+        const ev = evs[0];
+        if (evs.length !== 1 || !ev || (ev.id !== undefined && ev.id !== eventId)) {
+          fail(
+            manifest.protocol,
+            sender.id,
+            `render:${dedupKey}`,
+            "conformance_render",
+            `conformance_render:events:${step}`,
+            `Rendered request for "${step}" produced ${evs.length} events (id=${String(ev?.id)}), expected 1 event with id=${eventId}`,
+          );
+        } else {
+          if (ev.kind !== undefined && ev.kind !== call.kind) {
             fail(
               manifest.protocol,
               sender.id,
               `render:${dedupKey}`,
               "conformance_render",
-              `conformance_render:classify:${step}`,
-              `Rendered request for "${step}" classified as "${classification.kind}", expected "ingest"`,
+              `conformance_render:kind:${step}`,
+              `Rendered "${step}" decoded as kind="${ev.kind}", expected "${call.kind}"`,
             );
-            continue;
           }
-          const decoded = await manifest.wire.decode(rendered);
-          if (decoded.parseError) {
+          if (call.kind === "track" && call.name !== undefined && ev.name !== call.name) {
             fail(
               manifest.protocol,
               sender.id,
               `render:${dedupKey}`,
               "conformance_render",
-              `conformance_render:decode:${step}`,
-              `Rendered request for "${step}" failed decode: ${decoded.parseError}`,
-            );
-            continue;
-          }
-          const evs = manifest.wire.events(decoded, rendered);
-          if (evs.length !== 1 || (evs[0]?.id !== undefined && evs[0].id !== eventId)) {
-            fail(
-              manifest.protocol,
-              sender.id,
-              `render:${dedupKey}`,
-              "conformance_render",
-              `conformance_render:events:${step}`,
-              `Rendered request for "${step}" produced ${evs.length} events (id=${String(evs[0]?.id)}), expected 1 event with id=${eventId}`,
+              `conformance_render:name:${step}`,
+              `Rendered track "${call.name}" decoded as name="${String(ev.name)}"`,
             );
           }
-          const keys = manifest.wire.findKeys(decoded, rendered);
-          if (!keys.includes(senderKey)) {
-            fail(
-              manifest.protocol,
-              sender.id,
-              `render:${dedupKey}`,
-              "conformance_render",
-              `conformance_render:keys:${step}`,
-              `Rendered request for "${step}" did not expose key via wire.findKeys`,
-            );
-          }
+        }
+        const keys = manifest.wire.findKeys(decoded, rendered);
+        if (!keys.includes(senderKey)) {
+          fail(
+            manifest.protocol,
+            sender.id,
+            `render:${dedupKey}`,
+            "conformance_render",
+            `conformance_render:keys:${step}`,
+            `Rendered request for "${step}" did not expose key via wire.findKeys`,
+          );
         }
       }
     }

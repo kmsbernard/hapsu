@@ -56,19 +56,30 @@ function stableStringify(value: unknown): string {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(",")}}`;
 }
 
-function summarizeValueKind(value: unknown): string {
+const LITERAL_ENUM_COLUMNS = new Set([
+  "platform",
+  "event_kind",
+  "time_basis",
+  "distinct_id_kind",
+  "source_protocol",
+  "os_name",
+  "country_code",
+  "edge_type",
+]);
+
+function summarizeValueKind(column: string, value: unknown): string {
   if (value === null || value === undefined) return "NULL";
   if (typeof value === "boolean") return String(value);
   if (typeof value === "number") return "<number>";
   if (typeof value === "string") {
-    return value.length <= 24 ? JSON.stringify(value) : "<string>";
+    return LITERAL_ENUM_COLUMNS.has(column) ? JSON.stringify(value) : "<string>";
   }
   if (Array.isArray(value)) return "<array>";
   return "<object>";
 }
 
-function describeTransition(before: unknown, after: unknown): string {
-  return `${summarizeValueKind(before)} → ${summarizeValueKind(after)}`;
+function describeTransition(column: string, before: unknown, after: unknown): string {
+  return `${summarizeValueKind(column, before)} → ${summarizeValueKind(column, after)}`;
 }
 
 /**
@@ -121,7 +132,7 @@ export function compareGoldenRows(
         if (before === undefined && after === undefined) continue;
         if (stableStringify(before ?? null) === stableStringify(after ?? null)) continue;
 
-        const pattern = describeTransition(before, after);
+        const pattern = describeTransition(col, before, after);
         changedCols.add(table === "events" ? col : `${table}.${col}`);
         diffs.push({
           fixtureId: fixture.id,

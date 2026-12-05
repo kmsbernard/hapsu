@@ -46,10 +46,17 @@ interface Recording {
   pages: Record<string, { url: string; title: string; referrer: string }>;
 }
 
-const fixtures = import.meta.glob<Recording>("../fixtures/recorded-web/*.json", {
-  eager: true,
-  import: "default",
-});
+const fixtures = import.meta.glob<Recording>(
+  [
+    "../fixtures/recorded-web/*.json",
+    "!../fixtures/recorded-web/*.rows.json",
+    "!../fixtures/recorded-web/*.calls.json",
+  ],
+  {
+    eager: true,
+    import: "default",
+  },
+);
 const checkpoints = [
   "direct",
   "campaign",

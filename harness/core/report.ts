@@ -123,6 +123,8 @@ export function buildLevel1Report(args: {
   readonly manifests: readonly ProtocolHarness[];
   readonly outcomes: readonly FixtureOutcome[];
   readonly extraFailures?: readonly FailureItem[] | undefined;
+  readonly partial?: boolean | undefined;
+  readonly partialReason?: string | undefined;
   readonly now?: Date | undefined;
 }): Level1Report {
   const byKey = new Map<
@@ -230,6 +232,8 @@ export function buildLevel1Report(args: {
     version: 1,
     level: 1,
     verdict: grouped.length === 0 ? "PASS" : "FAIL",
+    ...(args.partial ? { partial: true } : {}),
+    ...(args.partialReason ? { partialReason: args.partialReason } : {}),
     timestamp: (args.now ?? new Date()).toISOString(),
     coverage,
     waivers,

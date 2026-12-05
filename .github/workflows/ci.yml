@@ -32,8 +32,10 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - name: Verification harness waiver & golden-row summary
-        if: github.event_name == 'pull_request'
-        run: pnpm harness ci-summary --base origin/${{ github.base_ref }}
+        if: always() && github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: pnpm harness ci-summary --base "origin/${BASE_REF}"
       - uses: astral-sh/setup-uv@v6
       - name: Cleanup job tests (Python)
         run: pnpm --filter @hapsu/jobs test:container

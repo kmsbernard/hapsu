@@ -194,16 +194,40 @@ describe("generic Level 1 fixture replay (H1a + H1b)", () => {
     }
 
     const privacyFailures: FailureItem[] = [];
+    const orphanFailures: FailureItem[] = [];
     if (!isFiltered) {
       for (const stat of privacyBySender.values()) {
         privacyFailures.push(...checkSenderPrivacyPresence(stat));
       }
+      if (checkGolden) {
+        const matchedIds = new Set(outcomes.map((o) => o.fixture.id));
+        for (const goldenId of goldenIndex.keys()) {
+          if (!matchedIds.has(goldenId)) {
+            orphanFailures.push({
+              fixtureId: goldenId,
+              protocol: "*",
+              senderId: "*",
+              check: "golden_rows",
+              groupKey: "golden_rows:orphan",
+              detail: `Orphan golden rows entry with no matching fixture: ${goldenId}`,
+            });
+          }
+        }
+      }
     }
+
+    const partialReasons: string[] = [];
+    if (cfg.skipGolden) partialReasons.push("skipGolden=1");
+    if (cfg.filterProtocol) partialReasons.push(`protocol=${cfg.filterProtocol}`);
+    if (cfg.filterSender) partialReasons.push(`sender=${cfg.filterSender}`);
+    if (cfg.filterFixture) partialReasons.push(`fixture=${cfg.filterFixture}`);
 
     const report = buildLevel1Report({
       manifests: MANIFESTS,
       outcomes,
-      extraFailures: privacyFailures,
+      extraFailures: [...privacyFailures, ...orphanFailures],
+      partial: partialReasons.length > 0,
+      partialReason: partialReasons.length > 0 ? partialReasons.join(", ") : undefined,
     });
     (ctx.task.meta as { harnessReport?: unknown }).harnessReport = report;
     if (cfg.dumpActual) {

@@ -15,7 +15,7 @@ import {
 } from "../../core/index.ts";
 import credentials from "../../credentials.json" with { type: "json" };
 import legacySidecars from "./legacy-sidecars.json" with { type: "json" };
-import { renderPostHogBatch } from "./render.ts";
+import { createPostHogRenderer } from "./render.ts";
 
 const INGEST_PATHS = new Set([
   "/batch/",
@@ -290,17 +290,6 @@ if (personalKeys[0]) {
   fakeKeys["python-personal"] = personalKeys[0];
 }
 
-const wire: WireSpec = {
-  classify,
-  stubResponses,
-  decode,
-  events,
-  findKeys,
-  extractUserAgents,
-  fakeKeys,
-  render: renderPostHogBatch,
-};
-
 const senders: readonly Sender[] = [
   {
     id: "python",
@@ -377,6 +366,17 @@ const senders: readonly Sender[] = [
     ],
   },
 ];
+
+const wire: WireSpec = {
+  classify,
+  stubResponses,
+  decode,
+  events,
+  findKeys,
+  extractUserAgents,
+  fakeKeys,
+  render: createPostHogRenderer(senders),
+};
 
 export const posthogManifest: ProtocolHarness = {
   protocol: "posthog",

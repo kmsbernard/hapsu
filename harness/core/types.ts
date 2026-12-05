@@ -465,6 +465,8 @@ export interface Level1Report {
   readonly version: 1;
   readonly level: 1;
   readonly verdict: "PASS" | "FAIL";
+  readonly partial?: boolean | undefined;
+  readonly partialReason?: string | undefined;
   readonly timestamp: string;
   readonly coverage: readonly SenderCoverage[];
   readonly waivers: readonly WaiverEntry[];

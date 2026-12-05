@@ -7,6 +7,7 @@ import {
   formatColumnDistributionMarkdown,
   formatGroupedRowChanges,
   type GoldenRowDiff,
+  isFormat2FixtureFile,
   type LoadedFixture,
   type MultiRequestRowsFile,
   type RowsFile,
@@ -31,17 +32,52 @@ function tryGitShow(ref: string, filePath: string): string | null {
   }
 }
 
-function inferProtocolSender(filePath: string): { protocol: string; senderId: string } {
-  const parts = filePath.split("/");
-  if (parts[0] === "fixtures" && parts.length >= 3) {
-    return { protocol: parts[1] ?? "unknown", senderId: parts[2] ?? "unknown" };
+function tryReadJson(text: string | null): unknown {
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
   }
-  const base = path.basename(filePath);
-  const dash = base.indexOf("-");
-  return {
-    protocol: dash > 0 ? base.slice(0, dash) : "unknown",
-    senderId: filePath.includes("recorded-web") ? "web" : "unknown",
-  };
+}
+
+function readWorkingJson(filePath: string): unknown {
+  const abs = path.join(REPO_ROOT, filePath);
+  if (!fs.existsSync(abs)) return undefined;
+  try {
+    return JSON.parse(fs.readFileSync(abs, "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Infers `(protocol, senderId)` from the rows themselves first (platform + sdk_name), falling
+ * back to path segments — zero hardcoded protocol or sender names (N3).
+ */
+function inferProtocolSenderFromRows(
+  filePath: string,
+  sampleEvent?: Record<string, unknown>,
+): { protocol: string; senderId: string } {
+  const protocolFromRow =
+    typeof sampleEvent?.source_protocol === "string" ? sampleEvent.source_protocol : undefined;
+  const platform = typeof sampleEvent?.platform === "string" ? sampleEvent.platform : undefined;
+  const sdkName = typeof sampleEvent?.sdk_name === "string" ? sampleEvent.sdk_name : undefined;
+
+  const parts = filePath.split("/");
+  const protocolFromPath =
+    parts[0] === "fixtures" && parts[1]
+      ? parts[1]
+      : path.basename(filePath).split("-")[0] || "unknown";
+  const protocol = protocolFromRow ?? protocolFromPath;
+
+  if (sdkName && platform) {
+    return { protocol, senderId: `${sdkName} (${platform})` };
+  }
+  if (parts[0] === "fixtures" && parts.length >= 4) {
+    return { protocol, senderId: parts.slice(2, -1).join("/") };
+  }
+  return { protocol, senderId: platform ?? "unknown" };
 }
 
 function stubFixture(id: string, protocol: string, senderId: string): LoadedFixture {
@@ -64,13 +100,67 @@ function stubFixture(id: string, protocol: string, senderId: string): LoadedFixt
   };
 }
 
+interface ParsedChange {
+  readonly status: "A" | "M" | "D" | "R";
+  readonly oldPath: string;
+  readonly newPath: string;
+}
+
+function parseNameStatus(raw: string): ParsedChange[] {
+  const changes: ParsedChange[] = [];
+  for (const line of raw.split("\n").filter(Boolean)) {
+    const parts = line.split("\t");
+    const code = parts[0] ?? "";
+    if (code.startsWith("R") && parts[1] && parts[2]) {
+      changes.push({ status: "R", oldPath: parts[1], newPath: parts[2] });
+    } else if (code.startsWith("A") && parts[1]) {
+      changes.push({ status: "A", oldPath: parts[1], newPath: parts[1] });
+    } else if (code.startsWith("D") && parts[1]) {
+      changes.push({ status: "D", oldPath: parts[1], newPath: parts[1] });
+    } else if (code.startsWith("M") && parts[1]) {
+      changes.push({ status: "M", oldPath: parts[1], newPath: parts[1] });
+    }
+  }
+  return changes;
+}
+
+interface WaiverDelta {
+  readonly kind: string;
+  readonly target: string;
+  readonly detail: string;
+}
+
+function extractManifestWaiverLines(source: string | null): readonly string[] {
+  if (!source) return [];
+  const matches: string[] = [];
+  const patterns = [
+    /target:\s*"([^"]+)"[\s\S]{0,200}?reason:\s*"([^"]+)"/g,
+    /step:\s*"([^"]+)"[\s\S]{0,200}?reason:\s*"([^"]+)"/g,
+    /noBrowserPrivacyMarkersReason:\s*"([^"]+)"/g,
+  ];
+  for (const re of patterns) {
+    let m: RegExpExecArray | null = re.exec(source);
+    while (m !== null) {
+      matches.push(m[2] ? `${m[1]} — ${m[2]}` : (m[1] ?? ""));
+      m = re.exec(source);
+    }
+  }
+  return matches.sort();
+}
+
 export interface CiSummaryOptions {
   readonly baseRef: string;
 }
 
 /**
  * Computes the CI PR summary of waivers and golden-row changes against `baseRef` (§4.2, §7.4–7.5).
- * Designed to run in GitHub Actions with `fetch-depth: 0` and write to `$GITHUB_STEP_SUMMARY`.
+ *
+ * Addresses B3 & B4:
+ * - Prints ONLY changelog entries added since `mergeBase`, and warns loudly if golden rows
+ *   changed without a new changelog entry.
+ * - Detects Format 2 `expect` changes, sidecar changes, `.calls.json` changes, manifest
+ *   `uncovered`/`unsupportedSteps`/`noBrowserPrivacyMarkersReason` entry deltas, deleted and
+ *   renamed `.rows.json` files, and added/removed request keys in multi-request `.rows.json`.
  */
 export function buildCiSummaryMarkdown(options: CiSummaryOptions): string {
   let mergeBase: string;
@@ -80,97 +170,209 @@ export function buildCiSummaryMarkdown(options: CiSummaryOptions): string {
     mergeBase = options.baseRef;
   }
 
-  const changedRaw = git(["diff", "--name-status", mergeBase, "HEAD"]);
-  const changedLines = changedRaw ? changedRaw.split("\n").filter(Boolean) : [];
+  const changedRaw = git(["diff", "--name-status", "-M", mergeBase, "HEAD"]);
+  const changes = parseNameStatus(changedRaw);
 
-  const waiverFiles: { status: string; path: string; kind: string }[] = [];
-  const addedRowsFiles: string[] = [];
-  const modifiedRowsFiles: string[] = [];
+  const waiverDeltas: WaiverDelta[] = [];
+  const addedRows: ParsedChange[] = [];
+  const modifiedOrRenamedRows: ParsedChange[] = [];
+  const deletedRows: ParsedChange[] = [];
 
-  for (const line of changedLines) {
-    const [status = "", filePath = ""] = line.split(/\t/);
-    if (!filePath) continue;
+  for (const ch of changes) {
+    const filePath = ch.newPath;
 
-    if (filePath.endsWith(".rows.json")) {
-      if (status.startsWith("A")) addedRowsFiles.push(filePath);
-      else modifiedRowsFiles.push(filePath);
-      waiverFiles.push({ status, path: filePath, kind: "golden_rows" });
-    } else if (filePath.endsWith(".calls.json")) {
-      waiverFiles.push({ status, path: filePath, kind: "calls" });
-    } else if (filePath.endsWith("legacy-sidecars.json")) {
-      waiverFiles.push({ status, path: filePath, kind: "fixture_expect" });
-    } else if (/^harness\/protocols\/[^/]+\/index\.ts$/.test(filePath)) {
-      waiverFiles.push({ status, path: filePath, kind: "manifest_or_uncovered" });
-    } else if (/^harness\/services\/[^/]+\//.test(filePath)) {
-      waiverFiles.push({ status, path: filePath, kind: "oracle_comparison" });
+    if (filePath.endsWith(".rows.json") || ch.oldPath.endsWith(".rows.json")) {
+      if (ch.status === "A") addedRows.push(ch);
+      else if (ch.status === "D") deletedRows.push(ch);
+      else modifiedOrRenamedRows.push(ch);
+      continue;
+    }
+
+    if (filePath.endsWith(".calls.json")) {
+      waiverDeltas.push({
+        kind: "calls",
+        target: filePath,
+        detail: `${ch.status === "A" ? "added" : ch.status === "D" ? "removed" : "modified"} call facts`,
+      });
+      continue;
+    }
+
+    if (filePath.endsWith("legacy-sidecars.json")) {
+      waiverDeltas.push({
+        kind: "fixture_expect",
+        target: filePath,
+        detail: `${ch.status} legacy sidecar expectations/timestamps`,
+      });
+      continue;
+    }
+
+    // Format 2 fixture files: detect any added/changed/removed `expect` field (B4).
+    if (
+      filePath.endsWith(".json") &&
+      (filePath.startsWith("fixtures/") || filePath.includes("/fixtures/"))
+    ) {
+      const beforeObj = tryReadJson(tryGitShow(mergeBase, ch.oldPath));
+      const afterObj = ch.status === "D" ? undefined : readWorkingJson(filePath);
+      const beforeF2 = isFormat2FixtureFile(beforeObj) ? beforeObj : undefined;
+      const afterF2 = isFormat2FixtureFile(afterObj) ? afterObj : undefined;
+      if (beforeF2 || afterF2) {
+        const bExp = JSON.stringify(beforeF2?.expect ?? null);
+        const aExp = JSON.stringify(afterF2?.expect ?? null);
+        if (bExp !== aExp && (beforeF2?.expect !== undefined || afterF2?.expect !== undefined)) {
+          waiverDeltas.push({
+            kind: "fixture_expect",
+            target: filePath,
+            detail: `expect: ${bExp} → ${aExp}`,
+          });
+        }
+      }
+      continue;
+    }
+
+    // Protocol manifests: diff exact uncovered / unsupportedSteps / privacy opt-out entries (B4).
+    if (/^harness\/protocols\/[^/]+\/.+\.ts$/.test(filePath)) {
+      const beforeLines = new Set(extractManifestWaiverLines(tryGitShow(mergeBase, ch.oldPath)));
+      const afterText =
+        ch.status === "D"
+          ? null
+          : fs.existsSync(path.join(REPO_ROOT, filePath))
+            ? fs.readFileSync(path.join(REPO_ROOT, filePath), "utf8")
+            : null;
+      const afterLines = new Set(extractManifestWaiverLines(afterText));
+      for (const entry of afterLines) {
+        if (!beforeLines.has(entry)) {
+          waiverDeltas.push({ kind: "uncovered", target: filePath, detail: `added: ${entry}` });
+        }
+      }
+      for (const entry of beforeLines) {
+        if (!afterLines.has(entry)) {
+          waiverDeltas.push({ kind: "uncovered", target: filePath, detail: `removed: ${entry}` });
+        }
+      }
+      continue;
+    }
+
+    if (/^harness\/services\/[^/]+\//.test(filePath)) {
+      waiverDeltas.push({
+        kind: "oracle_comparison",
+        target: filePath,
+        detail: `${ch.status} service oracle/comparison file`,
+      });
     }
   }
 
+  const totalRowsChanged = addedRows.length + modifiedOrRenamedRows.length + deletedRows.length;
+
   const sections: string[] = ["## Verification Harness — Waivers & Golden Rows Summary"];
 
-  if (waiverFiles.length === 0) {
-    sections.push("\nNo waiver files or golden rows changed relative to base.");
+  if (waiverDeltas.length === 0 && totalRowsChanged === 0) {
+    sections.push("\nNo waivers or golden rows changed relative to base.");
     return `${sections.join("\n")}\n`;
   }
 
   sections.push(
-    `\nBase: \`${mergeBase.slice(0, 8)}\` · Changed waiver/golden files: **${waiverFiles.length}**`,
+    `\nBase: \`${mergeBase.slice(0, 8)}\` · Waiver deltas: **${waiverDeltas.length}** · Golden-row files changed: **${totalRowsChanged}** (+${addedRows.length} / ~${modifiedOrRenamedRows.length} / -${deletedRows.length})`,
   );
 
-  // List non-rows waiver files explicitly
-  const nonRowsWaivers = waiverFiles.filter((w) => w.kind !== "golden_rows");
-  if (nonRowsWaivers.length > 0) {
-    sections.push("\n### Waiver-bearing files changed");
-    for (const w of nonRowsWaivers) {
-      sections.push(`- \`${w.status}\` \`${w.path}\` (${w.kind})`);
+  if (waiverDeltas.length > 0) {
+    sections.push("\n### Waivers changed relative to base");
+    for (const w of waiverDeltas) {
+      sections.push(`- **[${w.kind}]** \`${w.target}\`: ${w.detail}`);
     }
   }
 
-  // Latest committed change note from fixtures/rows-changelog.json
-  const changelogPath = path.join(REPO_ROOT, "fixtures/rows-changelog.json");
-  if (fs.existsSync(changelogPath)) {
-    const entries = JSON.parse(fs.readFileSync(changelogPath, "utf8")) as {
-      timestamp: string;
-      reason: string;
-      expect: string[];
-      first_generation: boolean;
-    }[];
-    const latest = entries.at(-1);
-    if (latest) {
-      sections.push("\n### Latest golden-rows change note");
+  // Changelog notes added strictly SINCE mergeBase (B3).
+  if (totalRowsChanged > 0) {
+    const baseLog =
+      (tryReadJson(tryGitShow(mergeBase, "fixtures/rows-changelog.json")) as unknown[]) ?? [];
+    const headLog =
+      (readWorkingJson("fixtures/rows-changelog.json") as {
+        timestamp: string;
+        reason: string;
+        expect: string[];
+        first_generation: boolean;
+      }[]) ?? [];
+    const addedNotes = headLog.slice(baseLog.length);
+
+    sections.push("\n### Golden-rows change note(s) in this PR");
+    if (addedNotes.length === 0) {
       sections.push(
-        `- **Reason:** ${latest.reason}\n- **Expected columns:** ${latest.expect.length > 0 ? latest.expect.map((c) => `\`${c}\``).join(", ") : "(first generation)"}\n- **Recorded at:** ${latest.timestamp}`,
+        "> [!WARNING]\n> Golden rows changed without a new entry in `fixtures/rows-changelog.json` (hand-edited or bypassed `pnpm harness rows update`).",
       );
+    } else {
+      for (const note of addedNotes) {
+        const cols =
+          note.expect.length > 0
+            ? note.expect.map((c) => `\`${c}\``).join(", ")
+            : note.first_generation
+              ? "(first generation)"
+              : "(none)";
+        sections.push(`- **Reason:** ${note.reason} · **Expected:** ${cols} · ${note.timestamp}`);
+      }
     }
   }
 
-  // Grouped diffs for modified golden rows files
-  if (modifiedRowsFiles.length > 0) {
+  // Deleted golden rows (B4)
+  if (deletedRows.length > 0) {
+    sections.push(`\n### Deleted golden rows (${deletedRows.length} file(s))`);
+    for (const d of deletedRows) {
+      sections.push(`- \`D\` \`${d.oldPath}\``);
+    }
+  }
+
+  // Modified or renamed golden rows, including multi-request additions/removals (B4)
+  if (modifiedOrRenamedRows.length > 0) {
     const diffs: GoldenRowDiff[] = [];
-    for (const filePath of modifiedRowsFiles) {
-      const beforeText = tryGitShow(mergeBase, filePath);
-      const absPath = path.join(REPO_ROOT, filePath);
-      if (!beforeText || !fs.existsSync(absPath)) continue;
-      const before = JSON.parse(beforeText) as RowsFile | MultiRequestRowsFile;
-      const after = JSON.parse(fs.readFileSync(absPath, "utf8")) as RowsFile | MultiRequestRowsFile;
-      const { protocol, senderId } = inferProtocolSender(filePath);
-      const baseId = filePath.slice(0, -".rows.json".length);
+    const structuralChanges: string[] = [];
+
+    for (const ch of modifiedOrRenamedRows) {
+      if (ch.status === "R") {
+        structuralChanges.push(`renamed: ${ch.oldPath} → ${ch.newPath}`);
+      }
+      const before = tryReadJson(tryGitShow(mergeBase, ch.oldPath)) as
+        | RowsFile
+        | MultiRequestRowsFile
+        | undefined;
+      const after = readWorkingJson(ch.newPath) as RowsFile | MultiRequestRowsFile | undefined;
+      if (!before || !after) continue;
+      const baseId = ch.newPath.slice(0, -".rows.json".length);
 
       if ("requests" in after && "requests" in before) {
-        for (const [seq, afterEntry] of Object.entries(after.requests)) {
-          const beforeEntry = before.requests[seq];
-          if (!beforeEntry) continue;
-          const cmp = compareGoldenRows(
-            stubFixture(`${baseId}#${seq}`, protocol, senderId),
-            {
-              events: afterEntry.events as unknown as Record<string, unknown>[],
-              identityEdges: afterEntry.identity_edges as unknown as Record<string, unknown>[],
-            },
-            beforeEntry,
-          );
-          diffs.push(...cmp.diffs);
+        const allSeqs = new Set([...Object.keys(before.requests), ...Object.keys(after.requests)]);
+        for (const seq of [...allSeqs].sort()) {
+          const bEntry = before.requests[seq];
+          const aEntry = after.requests[seq];
+          if (!bEntry && aEntry) {
+            structuralChanges.push(
+              `added request entry: ${baseId}#${seq} (${aEntry.events.length} event(s))`,
+            );
+            continue;
+          }
+          if (bEntry && !aEntry) {
+            structuralChanges.push(
+              `removed request entry: ${baseId}#${seq} (${bEntry.events.length} event(s))`,
+            );
+            continue;
+          }
+          if (bEntry && aEntry) {
+            const sample = (aEntry.events[0] ?? bEntry.events[0]) as
+              | Record<string, unknown>
+              | undefined;
+            const { protocol, senderId } = inferProtocolSenderFromRows(ch.newPath, sample);
+            const cmp = compareGoldenRows(
+              stubFixture(`${baseId}#${seq}`, protocol, senderId),
+              {
+                events: aEntry.events as unknown as Record<string, unknown>[],
+                identityEdges: aEntry.identity_edges as unknown as Record<string, unknown>[],
+              },
+              bEntry,
+            );
+            diffs.push(...cmp.diffs);
+          }
         }
       } else if ("events" in after && "events" in before) {
+        const sample = (after.events[0] ?? before.events[0]) as Record<string, unknown> | undefined;
+        const { protocol, senderId } = inferProtocolSenderFromRows(ch.newPath, sample);
         const cmp = compareGoldenRows(
           stubFixture(baseId, protocol, senderId),
           {
@@ -182,24 +384,29 @@ export function buildCiSummaryMarkdown(options: CiSummaryOptions): string {
         diffs.push(...cmp.diffs);
       }
     }
-    sections.push(`\n### Modified golden rows (${modifiedRowsFiles.length} file(s))`);
+
+    sections.push(`\n### Modified / renamed golden rows (${modifiedOrRenamedRows.length} file(s))`);
+    if (structuralChanges.length > 0) {
+      for (const s of structuralChanges) sections.push(`- ${s}`);
+    }
     sections.push("```text");
     sections.push(formatGroupedRowChanges(summarizeRowChanges(diffs)));
     sections.push("```");
   }
 
-  // First-generation column distribution for newly added golden rows files (§7.4 item 4)
-  if (addedRowsFiles.length > 0) {
+  // First-generation column distribution for newly added golden rows files (§7.4 item 4, N3)
+  if (addedRows.length > 0) {
     const entries: { protocol: string; senderId: string; events: Record<string, unknown>[] }[] = [];
-    for (const filePath of addedRowsFiles) {
-      const absPath = path.join(REPO_ROOT, filePath);
-      if (!fs.existsSync(absPath)) continue;
-      const parsed = JSON.parse(fs.readFileSync(absPath, "utf8")) as
-        | RowsFile
-        | MultiRequestRowsFile;
-      const { protocol, senderId } = inferProtocolSender(filePath);
+    let totalEdges = 0;
+
+    for (const ch of addedRows) {
+      const parsed = readWorkingJson(ch.newPath) as RowsFile | MultiRequestRowsFile | undefined;
+      if (!parsed) continue;
       if ("requests" in parsed) {
         for (const req of Object.values(parsed.requests)) {
+          totalEdges += req.identity_edges.length;
+          const sample = req.events[0] as Record<string, unknown> | undefined;
+          const { protocol, senderId } = inferProtocolSenderFromRows(ch.newPath, sample);
           entries.push({
             protocol,
             senderId,
@@ -207,6 +414,9 @@ export function buildCiSummaryMarkdown(options: CiSummaryOptions): string {
           });
         }
       } else if ("events" in parsed) {
+        totalEdges += parsed.identity_edges.length;
+        const sample = parsed.events[0] as Record<string, unknown> | undefined;
+        const { protocol, senderId } = inferProtocolSenderFromRows(ch.newPath, sample);
         entries.push({
           protocol,
           senderId,
@@ -216,7 +426,7 @@ export function buildCiSummaryMarkdown(options: CiSummaryOptions): string {
     }
     const dist = computeColumnDistribution(entries);
     sections.push(
-      `\n### First-generation golden rows column distribution (${addedRowsFiles.length} new file(s))`,
+      `\n### First-generation golden rows column distribution (${addedRows.length} new file(s), ${totalEdges} identity_edges)`,
     );
     sections.push(formatColumnDistributionMarkdown(dist));
   }

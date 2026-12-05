@@ -40,11 +40,19 @@ interface PostHogEvent {
 }
 
 const segment = import.meta.glob<Recording>(
-  "../../../../fixtures/segment/react-native/2.24.2/recorded-{android,ios}/*.json",
+  [
+    "../../../../fixtures/segment/react-native/2.24.2/recorded-{android,ios}/*.json",
+    "!../../../../fixtures/segment/react-native/2.24.2/recorded-{android,ios}/*.rows.json",
+    "!../../../../fixtures/segment/react-native/2.24.2/recorded-{android,ios}/*.calls.json",
+  ],
   { eager: true, import: "default" },
 );
 const posthog = import.meta.glob<Recording>(
-  "../../../../fixtures/posthog/react-native/4.87.3/recorded-{android,ios}/*.json",
+  [
+    "../../../../fixtures/posthog/react-native/4.87.3/recorded-{android,ios}/*.json",
+    "!../../../../fixtures/posthog/react-native/4.87.3/recorded-{android,ios}/*.rows.json",
+    "!../../../../fixtures/posthog/react-native/4.87.3/recorded-{android,ios}/*.calls.json",
+  ],
   { eager: true, import: "default" },
 );
 

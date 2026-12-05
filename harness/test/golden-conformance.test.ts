@@ -65,7 +65,7 @@ describe("Layer 3 golden rows & update guard (H1b)", () => {
     const actual = {
       events: [
         { ...baseRow, view_name: "Home" },
-        { ...baseRow, event_id: "e2", view_name: "Home" },
+        { ...baseRow, event_id: "e2", view_name: "Settings" },
       ],
       identityEdges: [],
     };
@@ -78,13 +78,13 @@ describe("Layer 3 golden rows & update guard (H1b)", () => {
     expect(grouped).toHaveLength(1);
     expect(grouped[0]).toMatchObject({
       check: "golden_rows",
-      groupKey: 'events.view_name:NULL → "Home"',
+      groupKey: "events.view_name:NULL → <string>",
       count: 4,
       senders: ["rn-android", "rn-ios"],
     });
 
     const summary = formatGroupedRowChanges(summarizeRowChanges([...c1.diffs, ...c2.diffs]));
-    expect(summary).toContain('view_name: NULL → "Home"');
+    expect(summary).toContain("view_name: NULL → <string>");
     expect(summary).toContain("4 row(s)");
     expect(summary).toContain("rn-android, rn-ios");
   });
@@ -213,5 +213,47 @@ describe("manifest conformance negative tests (H1c, §6.5)", () => {
     };
     const renderFailures = await checkManifestConformance([brokenRender], [fixture]);
     expect(renderFailures.some((f) => f.check === "conformance_render")).toBe(true);
+
+    // 6. Adapted manifest missing wire.render without waiver fails conformance (B5)
+    const missingRender: ProtocolHarness = {
+      ...segmentManifest,
+      adapter: {
+        protocol: "segment",
+        ingestRoutes: [{ method: "POST", path: "/v1/b" }],
+        auxRoutes: [],
+      },
+      wire: {
+        ...segmentManifest.wire,
+        render: undefined,
+      },
+    };
+    const missingRenderFailures = await checkManifestConformance([missingRender], [fixture]);
+    expect(missingRenderFailures.some((f) => f.groupKey === "conformance_render:missing")).toBe(
+      true,
+    );
+
+    // 7. Renderer emitting wrong kind fails conformance (B5)
+    const wrongKindRender: ProtocolHarness = {
+      ...segmentManifest,
+      wire: {
+        ...segmentManifest.wire,
+        render: (_calls, ctx) => ({
+          method: "POST",
+          path: "/v1/batch",
+          query: "",
+          headers: { "content-type": "application/json" },
+          body: utf8ToBytes(
+            JSON.stringify({
+              writeKey: ctx.key,
+              batch: [{ type: "track", event: "Wrong", messageId: ctx.eventIds[0] }],
+            }),
+          ),
+        }),
+      },
+    };
+    const wrongKindFailures = await checkManifestConformance([wrongKindRender], [fixture]);
+    expect(wrongKindFailures.some((f) => f.groupKey.startsWith("conformance_render:kind:"))).toBe(
+      true,
+    );
   });
 });

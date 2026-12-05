@@ -15,7 +15,7 @@ import {
 } from "../../core/index.ts";
 import credentials from "../../credentials.json" with { type: "json" };
 import legacySidecars from "./legacy-sidecars.json" with { type: "json" };
-import { renderSegmentBatch } from "./render.ts";
+import { createSegmentRenderer } from "./render.ts";
 
 const INGEST_PATHS = new Set([
   "/v1/b",
@@ -198,17 +198,6 @@ for (const [key, project] of Object.entries(credentials.writeKeys)) {
   }
 }
 
-const wire: WireSpec = {
-  classify,
-  stubResponses,
-  decode,
-  events,
-  findKeys,
-  extractUserAgents,
-  fakeKeys,
-  render: renderSegmentBatch,
-};
-
 const senders: readonly Sender[] = [
   {
     id: "python",
@@ -299,6 +288,17 @@ const senders: readonly Sender[] = [
     steps: ["track", "identify", "screen", "group", "alias", "flush"],
   },
 ];
+
+const wire: WireSpec = {
+  classify,
+  stubResponses,
+  decode,
+  events,
+  findKeys,
+  extractUserAgents,
+  fakeKeys,
+  render: createSegmentRenderer(senders),
+};
 
 export const segmentManifest: ProtocolHarness = {
   protocol: "segment",
