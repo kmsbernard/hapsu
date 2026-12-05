@@ -34,6 +34,13 @@ const STRING_PARAMS: [tool: string, build: (value: string) => Record<string, unk
   ["list_property_keys", (v) => ({ event_name: "ok", project_id: v })],
   ["resolve_identity", (v) => ({ id: v })],
   ["resolve_identity", (v) => ({ id: "ok", project_id: v })],
+  ["get_user_timeline", (v) => ({ id: v })],
+  ["get_user_timeline", (v) => ({ id: "ok", project_id: v })],
+  ["get_user_timeline", (v) => ({ id: "ok", event_names: [v] })],
+  ["metric_timeseries", (v) => ({ metric: "events", event_name: v })],
+  ["metric_timeseries", (v) => ({ metric: "events", project_id: v })],
+  ["funnel", (v) => ({ steps: [{ event_name: v }, { event_name: "step2" }] })],
+  ["funnel", (v) => ({ steps: [{ event_name: "step1" }, { event_name: "step2" }], project_id: v })],
 ];
 
 describe("SQL injection through string parameters", () => {
@@ -44,20 +51,22 @@ describe("SQL injection through string parameters", () => {
       const engine = fakeEngine();
       const res = await registry.call(tool, build(payload), context(engine));
       expect(res.ok).toBe(true);
-      const sql = engine.queried[0] as string;
-      // The guard (same tokenizer as the executed path) accepts it unchanged...
-      const guard = guardSql(sql);
-      expect(guard.errors).toEqual([]);
-      expect(guard.sql).toBe(sql);
-      // ...and the payload comes back as exactly one string token with the original value.
-      const literals = tokenize(sql).filter((t) => t.kind === "string" && t.value === payload);
-      expect(literals.length).toBeGreaterThanOrEqual(1);
-      expect(sql).toContain(sqlString(payload));
-      // No payload text leaks outside a literal: dropping literals leaves no DROP/UNION/OR.
-      const outside = tokenize(sql)
-        .filter((t) => t.kind === "word")
-        .map((t) => t.value);
-      expect(outside).not.toContain("drop");
+      // Multi-step tools (e.g. get_user_timeline) run more than one query; check every query built.
+      expect(engine.queried.length).toBeGreaterThanOrEqual(1);
+      const allSqls = engine.queried;
+      let sawPayload = false;
+      for (const sql of allSqls) {
+        const guard = guardSql(sql);
+        expect(guard.errors).toEqual([]);
+        expect(guard.sql).toBe(sql);
+        const literals = tokenize(sql).filter((t) => t.kind === "string" && t.value === payload);
+        if (literals.length > 0 && sql.includes(sqlString(payload))) sawPayload = true;
+        const outside = tokenize(sql)
+          .filter((t) => t.kind === "word")
+          .map((t) => t.value);
+        expect(outside).not.toContain("drop");
+      }
+      expect(sawPayload).toBe(true);
     });
 
     it.each(REFUSED_PAYLOADS)(

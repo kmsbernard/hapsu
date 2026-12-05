@@ -6,12 +6,15 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "build:ui": "node scripts/build-ui.mjs",
+    "check:ui": "node scripts/build-ui.mjs --check --verify-bytes",
+    "typecheck": "tsc --noEmit && tsc -p ui/tsconfig.json --noEmit",
+    "test": "node scripts/build-ui.mjs --check --verify-bytes && vitest run"
   },
   "dependencies": {
     "@hapsu/core": "workspace:*",
     "@hapsu/schema": "workspace:*",
+    "@modelcontextprotocol/ext-apps": "2.0.4",
     "@modelcontextprotocol/server": "2.4.0",
     "agents": "0.34.1",
     "hono": "^4.13.23",
@@ -21,6 +24,10 @@
     "@cloudflare/vitest-plugin": "latest",
     "@cloudflare/workers-types": "^5.20261128.1",
     "@modelcontextprotocol/client": "2.4.0",
+    "chart.js": "4.6.2",
+    "chartjs-chart-matrix": "3.1.0",
+    "esbuild": "0.28.2",
+    "preact": "10.26.4",
     "typescript": "^7.0.2",
     "vitest": "^4.1.0",
     "wrangler": "^4.169.0"

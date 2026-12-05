@@ -24,7 +24,7 @@ import type { ToolRegistry } from "../tools/registry.ts";
 import type { CacheTtlSeconds, ToolContext, ToolResponse } from "../tools/types.ts";
 
 /** Bump when the envelope shape or a tool's SQL changes, so old entries stop matching. */
-export const CACHE_VERSION = "v1";
+export const CACHE_VERSION = "v2";
 /** Header carrying the caller's nonce to the cached entrypoint. Not part of the cache key. */
 export const CALL_ID_HEADER = "X-Hapsu-Call-Id";
 /** Host of loopback requests. Workers Caching does not key on the host. */
@@ -127,7 +127,7 @@ export async function fillToolResult(
   now: () => number = Date.now,
 ): Promise<Response> {
   const storedAt = now();
-  const response = await registry.call(call.tool, call.input, ctx);
+  const response = await registry.call(call.tool, call.input, ctx, { includeUiMeta: true });
   const ttl = registry.get(call.tool)?.cacheTtlSeconds ?? null;
   const body: FilledResult = { stored_at: storedAt, filled_by: callId, response };
   return Response.json(body, {
@@ -193,13 +193,14 @@ export async function callToolCached(
 ): Promise<CachedCallResult> {
   const tool = registry.get(name);
   const ttl: CacheTtlSeconds = tool?.cacheTtlSeconds ?? null;
-  if (!tool || ttl === null) return { response: await registry.call(name, input, ctx) };
+  const callOpts = { includeUiMeta: true } as const;
+  if (!tool || ttl === null) return { response: await registry.call(name, input, ctx, callOpts) };
 
   const parsed = tool.input.safeParse(input ?? {});
-  if (!parsed.success) return { response: await registry.call(name, input, ctx) };
+  if (!parsed.success) return { response: await registry.call(name, input, ctx, callOpts) };
 
   const fresh = async (): Promise<CachedCallResult> => ({
-    response: await registry.call(name, input, ctx),
+    response: await registry.call(name, input, ctx, callOpts),
     cache: UNAVAILABLE,
   });
   if (!options.cache) return fresh();
@@ -241,7 +242,7 @@ export async function callToolCached(
   }
   // A stored entry the cache should not have served (expired by our clock, or an error).
   const rerunStarted = now();
-  const response = await registry.call(name, input, ctx);
+  const response = await registry.call(name, input, ctx, callOpts);
   return {
     response,
     cache: { status: "miss", ttl_seconds: ttl, lookup_ms: Math.max(0, now() - rerunStarted) },

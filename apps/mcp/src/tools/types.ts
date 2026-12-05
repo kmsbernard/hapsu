@@ -56,6 +56,20 @@ export interface Truncation {
   readonly cells?: number;
 }
 
+/** View rendered by the single-file MCP App viewer for tools that declare one. */
+export type UiViewKind = "chart" | "timeline" | "timeseries" | "funnel";
+
+/** Who may invoke a tool in an MCP Apps host (defaults to ["model"] on the server). */
+export type UiVisibility = "model" | "app";
+
+/** Transport-free UI declaration; the MCP layer maps this onto `_meta.ui`. */
+export interface ToolUiConfig {
+  /** Which view inside `ui://hapsu/viewer.<hash>.html` renders this tool's result. */
+  readonly view?: UiViewKind;
+  /** Defaults to `["model"]` when omitted, preventing iframe access to arbitrary tools. */
+  readonly visibility?: readonly UiVisibility[];
+}
+
 /** One envelope for every successful tool call. */
 export interface ToolSuccess {
   readonly ok: true;
@@ -76,6 +90,14 @@ export interface ToolSuccess {
   readonly notes?: readonly string[];
   /** The query that produced the result. null only for tools that run no SQL (get_schema). */
   readonly query: ExecutedQuery | null;
+  /** Earlier queries run before `query` in multi-step tools (e.g. identity lookup in timeline). */
+  readonly prior_queries?: readonly ExecutedQuery[];
+  /**
+   * UI-only payload for MCP Apps (`CallToolResult._meta.hapsu_ui`). Stripped by
+   * `ToolRegistry.call()` unless `includeUiMeta: true` is passed, so CLI output, model text
+   * envelopes and golden snapshots never include it.
+   */
+  readonly ui_meta?: Readonly<Record<string, unknown>>;
 }
 
 export type ToolErrorCode =
@@ -119,6 +141,8 @@ export interface ToolDefinition<Schema extends z.ZodType = z.ZodType> {
   readonly description: string;
   readonly input: Schema;
   readonly cacheTtlSeconds: CacheTtlSeconds;
+  /** Optional MCP Apps view/visibility config (transport-free). */
+  readonly ui?: ToolUiConfig;
   // Method syntax on purpose: it lets a registry hold tools with different input types.
   handler(input: z.output<Schema>, ctx: ToolContext): Promise<ToolResponse>;
 }

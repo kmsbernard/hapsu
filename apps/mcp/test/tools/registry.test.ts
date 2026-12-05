@@ -7,7 +7,7 @@ import { context, expectFailure, expectSuccess, fakeEngine } from "./helpers.ts"
 const registry = createToolRegistry();
 
 describe("ToolRegistry.list", () => {
-  it("lists the six v0 tools with their cache TTLs (brief 6.5 tool table)", () => {
+  it("lists all registered tools with their cache TTLs (brief 6.5 + 2026-12-05 amendment)", () => {
     const listed = registry.list();
     expect(listed.map((t) => [t.name, t.cacheTtlSeconds])).toEqual([
       ["get_schema", null],
@@ -16,6 +16,10 @@ describe("ToolRegistry.list", () => {
       ["list_property_keys", 900],
       ["resolve_identity", 300],
       ["run_sql", null],
+      ["render_chart", null],
+      ["get_user_timeline", 300],
+      ["metric_timeseries", 600],
+      ["funnel", 600],
     ]);
   });
 
