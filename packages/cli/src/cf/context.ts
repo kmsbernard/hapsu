@@ -2,8 +2,8 @@
  * Credentials, account and the read-only preflight shared by `init`, `status` and
  * `teardown`.
  *
- * Three tokens, read from environment variables (or pasted without echo during guided
- * `hapsu init`, never stored on disk or passed as CLI flags):
+ * Three tokens, read from environment variables (or OS keychain / guided paste for the Deploy
+ * token, never silently written to disk or passed as CLI flags):
  *
  *   CLOUDFLARE_API_TOKEN / CF_API_TOKEN   deploy token. Used by this CLI and Wrangler to create
  *                                         and delete resources. Never stored in a Worker.
@@ -163,7 +163,10 @@ export async function resolveAccount(
   );
 }
 
-export function deps(io: Io): Required<Omit<CfDeps, "s3Endpoint">> & Pick<CfDeps, "s3Endpoint"> {
+export function deps(
+  io: Io,
+): Required<Omit<CfDeps, "s3Endpoint" | "keychain" | "configDir" | "platform">> &
+  Pick<CfDeps, "s3Endpoint" | "keychain" | "configDir" | "platform"> {
   const d = io.cf ?? {};
   return {
     wrangler: d.wrangler ?? ((command, creds) => spawnWrangler(command, creds, io.env)),
@@ -173,6 +176,9 @@ export function deps(io: Io): Required<Omit<CfDeps, "s3Endpoint">> & Pick<CfDeps
     ui: d.ui ?? createPromptUi,
     openBrowser: d.openBrowser ?? openUrlInBrowser,
     ...(d.s3Endpoint ? { s3Endpoint: d.s3Endpoint } : {}),
+    ...(d.keychain ? { keychain: d.keychain } : {}),
+    ...(d.configDir !== undefined ? { configDir: d.configDir } : {}),
+    ...(d.platform !== undefined ? { platform: d.platform } : {}),
   };
 }
 
@@ -309,6 +315,8 @@ export interface TokenVerification {
   readonly status: string;
   /** Which Cloudflare verify endpoint succeeded: account-owned vs user-owned API token. */
   readonly scope?: TokenScope;
+  /** ISO-8601 expiry timestamp if the token has a TTL (`result.expires_on`). */
+  readonly expiresOn?: string;
 }
 
 export async function verifyTokenDetailed(
@@ -322,7 +330,7 @@ export async function verifyTokenDetailed(
     [`${CF_API}/accounts/${accountId}/tokens/verify`, "account"],
     [`${CF_API}/user/tokens/verify`, "user"],
   ];
-  let gotHttpResponse = false;
+  let sawAuthRejection = false;
   for (const [url, scope] of endpoints) {
     if (signal?.aborted) throw signal.reason ?? new Error("aborted");
     const result = await fetchWithRetry(
@@ -340,11 +348,27 @@ export async function verifyTokenDetailed(
     });
     const res = result?.response ?? null;
     if (!res) continue;
-    gotHttpResponse = true;
-    const body = (await res.json().catch(() => null)) as { result?: { status?: string } } | null;
-    if (res.status === 200) return { status: body?.result?.status ?? "unknown", scope };
+    const body = (await res.json().catch(() => null)) as {
+      result?: { status?: string; expires_on?: string };
+    } | null;
+    if (res.status === 200) {
+      const expiresOn =
+        typeof body?.result?.expires_on === "string" && body.result.expires_on.trim()
+          ? body.result.expires_on.trim()
+          : undefined;
+      return {
+        status: body?.result?.status ?? "unknown",
+        scope,
+        ...(expiresOn ? { expiresOn } : {}),
+      };
+    }
+    // B3: Only explicit auth rejections (401/403) prove a token is invalid; exhausted
+    // 429/5xx upstream errors must map to "unreachable" so healthy tokens are never treated as revoked.
+    if (res.status === 401 || res.status === 403) {
+      sawAuthRejection = true;
+    }
   }
-  return { status: gotHttpResponse ? "invalid" : "unreachable" };
+  return { status: sawAuthRejection ? "invalid" : "unreachable" };
 }
 
 export async function verifyToken(

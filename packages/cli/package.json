@@ -28,6 +28,9 @@
     "aws4fetch": "1.0.20",
     "zod": "^4.6.7"
   },
+  "optionalDependencies": {
+    "@napi-rs/keyring": "2.1.2"
+  },
   "devDependencies": {
     "@hapsu/core": "workspace:*",
     "@hapsu/ingest": "workspace:*",

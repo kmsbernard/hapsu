@@ -11,17 +11,22 @@ CLI for deploying, upgrading, inspecting, and querying self-hosted **Hapsu** —
 
 ```bash
 # Guided setup: creates R2 bucket, Basin Catalog, Pipelines, and Workers,
-# plus optional Custom Domains and Cloudflare Access
+# plus optional Custom Domains and Cloudflare Access (offers to save your Deploy token in your OS keychain)
 npx hapsu init
 
-# Check instance health, Custom Domains, Access, and Pipelines drop metrics
-npx hapsu status --name <instance>
+# Manage local Cloudflare Deploy token authentication (OS keychain by default)
+npx hapsu auth status
+npx hapsu auth login
+npx hapsu auth logout
+
+# Check instance health, Custom Domains, Access, and Pipelines drop metrics (--name auto-discovered)
+npx hapsu status
 
 # Upgrade Workers without touching data, secrets, variables, or workers.dev settings
-npx hapsu upgrade --name <instance> --source package
+npx hapsu upgrade --source package
 
 # Configure a RevenueCat webhook secret on <instance>-ingest
-npx hapsu webhook add revenuecat --name <instance>
+npx hapsu webhook add revenuecat
 
 # Queue a GDPR user deletion for the next weekly batch
 npx hapsu queue-delete-user --bucket <instance> --user-id <id>

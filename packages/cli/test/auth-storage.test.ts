@@ -1,0 +1,934 @@
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { CloudflareApi } from "../src/cf/api.ts";
+import {
+  formatShortAccountId,
+  isStoredAuthBlockedByCi,
+  isStoredAuthDisabled,
+  resolveDeployAuth,
+} from "../src/cf/auth-resolver.ts";
+import {
+  isInsideGitWorkTree,
+  loadConfig,
+  resolveConfigPaths,
+  saveConfig,
+  upsertAccountInConfig,
+} from "../src/cf/config-store.ts";
+import {
+  createOsKeychainBackend,
+  InsecureFileStore,
+  type KeychainBackend,
+  KeychainError,
+  type KeychainProbeResult,
+  StoredAuthManager,
+} from "../src/cf/credentials.ts";
+import {
+  discoverAccountInstances,
+  filterEligibleInstances,
+  resolveInstance,
+} from "../src/cf/discovery.ts";
+import { instanceNames } from "../src/cf/naming.ts";
+import type { WizardUi } from "../src/cf/ui.ts";
+import { Redactor, UsageError } from "../src/io.ts";
+import {
+  CF_ACCOUNT as ACCOUNT,
+  FakeCloudflare,
+  S3,
+  DEPLOY_TOKEN as TOKEN,
+} from "./fake-cloudflare.ts";
+import { fakeIo, NOW, run } from "./helpers.ts";
+
+function addBucket(cf: FakeCloudflare, name: string): void {
+  cf.buckets.set(name, new Set());
+}
+
+function addWorker(cf: FakeCloudflare, name: string, workersDev = true): void {
+  cf.workers.set(name, { secrets: {}, config: {}, workersDev });
+}
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix = "hapsu-auth-test-"): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+class MemoryKeychain implements KeychainBackend {
+  readonly name: string;
+  readonly entries = new Map<string, string>();
+  probeResult: KeychainProbeResult = { ok: true };
+  throwOnGet?: KeychainError;
+
+  constructor(name = "Test Keychain") {
+    this.name = name;
+  }
+
+  async probe(): Promise<KeychainProbeResult> {
+    return this.probeResult;
+  }
+
+  async get(accountId: string): Promise<string | null> {
+    if (this.throwOnGet) throw this.throwOnGet;
+    if (!this.probeResult.ok) {
+      throw new KeychainError(this.probeResult.kind, this.probeResult.detail);
+    }
+    return this.entries.get(accountId) ?? null;
+  }
+
+  async set(accountId: string, token: string): Promise<void> {
+    if (!this.probeResult.ok) {
+      throw new KeychainError(this.probeResult.kind, this.probeResult.detail);
+    }
+    this.entries.set(accountId, token);
+  }
+
+  async delete(accountId: string): Promise<boolean> {
+    return this.entries.delete(accountId);
+  }
+
+  async listAccounts(): Promise<readonly string[]> {
+    return [...this.entries.keys()];
+  }
+}
+
+describe("config-store", () => {
+  it("resolves XDG, Windows, and HAPSU_CONFIG_DIR paths", () => {
+    const linux = resolveConfigPaths(
+      {
+        HOME: "/home/alice",
+        XDG_CONFIG_HOME: "/home/alice/.cfg",
+        XDG_STATE_HOME: "/home/alice/.st",
+      },
+      { platform: "linux" },
+    );
+    expect(linux.configFile).toBe("/home/alice/.cfg/hapsu/config.json");
+    expect(linux.credentialsFile).toBe("/home/alice/.st/hapsu/credentials.json");
+
+    const macDefault = resolveConfigPaths({ HOME: "/Users/alice" }, { platform: "darwin" });
+    expect(macDefault.configFile).toBe("/Users/alice/.config/hapsu/config.json");
+    expect(macDefault.credentialsFile).toBe("/Users/alice/.local/state/hapsu/credentials.json");
+
+    const win = resolveConfigPaths(
+      { APPDATA: "C:\\Users\\alice\\AppData\\Roaming" },
+      { platform: "win32" },
+    );
+    expect(win.configDir).toContain("hapsu");
+
+    const pinned = resolveConfigPaths({ HAPSU_CONFIG_DIR: "/tmp/custom-hapsu" });
+    expect(pinned.configFile).toBe("/tmp/custom-hapsu/config.json");
+    expect(pinned.credentialsFile).toBe("/tmp/custom-hapsu/credentials.json");
+  });
+
+  it("treats newer schema versions as read-only and never clobbers them (B7)", () => {
+    const dir = makeTempDir();
+    const cfgPath = join(dir, "config.json");
+    const v2 = JSON.stringify({ version: 2, defaultAccountId: "acct-v2", accounts: {} });
+    writeFileSync(cfgPath, v2, { mode: 0o600 });
+
+    const loaded = loadConfig({}, { overrideDir: dir });
+    expect(loaded.readOnly).toBe(true);
+    expect(loaded.warning).toContain("schema version 2");
+
+    const next = upsertAccountInConfig(loaded.config, ACCOUNT, { name: "Acme", now: NOW });
+    const saved = saveConfig(loaded, next, { now: NOW });
+    expect(saved.written).toBe(false);
+    expect(readFileSync(cfgPath, "utf8")).toBe(v2);
+  });
+
+  it("backs up corrupt JSON before writing a fresh v1 config (B7)", () => {
+    const dir = makeTempDir();
+    const cfgPath = join(dir, "config.json");
+    writeFileSync(cfgPath, "{not valid json", { mode: 0o600 });
+
+    const loaded = loadConfig({}, { overrideDir: dir });
+    expect(loaded.corrupt).toBe(true);
+    expect(loaded.readOnly).toBe(false);
+
+    const next = upsertAccountInConfig(loaded.config, ACCOUNT, { name: "Acme", now: NOW });
+    const saved = saveConfig(loaded, next, { now: NOW });
+    expect(saved.written).toBe(true);
+    expect(saved.corruptBackupPath).toBe(`${cfgPath}.corrupt-${NOW.getTime()}`);
+    expect(existsSync(saved.corruptBackupPath as string)).toBe(true);
+    expect(readFileSync(saved.corruptBackupPath as string, "utf8")).toBe("{not valid json");
+    expect(loadConfig({}, { overrideDir: dir }).config.accounts[ACCOUNT]?.name).toBe("Acme");
+  });
+});
+
+describe("credentials backend & insecure-storage guardrails", () => {
+  it("pins Linux secret-service on AsyncEntry and wraps constructor errors in probe()", async () => {
+    const seenOpts: unknown[] = [];
+    const kc = createOsKeychainBackend({
+      platform: "linux",
+      loadModule: () => ({
+        mod: {
+          AsyncEntry: class {
+            constructor(_s: string, _u: string, opts?: unknown) {
+              seenOpts.push(opts);
+              throw new Error("D-Bus secret service not available");
+            }
+            async getPassword() {
+              return null;
+            }
+            async setPassword() {}
+            async deleteCredential() {
+              return false;
+            }
+          },
+          findCredentialsAsync: async () => [],
+        },
+      }),
+    });
+
+    const probe = await kc.probe();
+    expect(probe.ok).toBe(false);
+    if (!probe.ok) {
+      expect(probe.kind).toBe("unavailable");
+      expect(probe.detail).toContain("secret service");
+    }
+    expect(seenOpts).toEqual([{ linux: { store: "secret-service" } }]);
+  });
+
+  it("maps AsyncEntry timeout to locked_or_denied and triggers onSlow hint", async () => {
+    let slowFired = false;
+    const kc = createOsKeychainBackend({
+      platform: "darwin",
+      timeoutMs: 60,
+      slowHintMs: 10,
+      loadModule: () => ({
+        mod: {
+          AsyncEntry: class {
+            async getPassword() {
+              return await new Promise<string | null>(() => {
+                // never resolves (simulates hung ACL dialog)
+              });
+            }
+            async setPassword() {}
+            async deleteCredential() {
+              return false;
+            }
+          },
+          findCredentialsAsync: async () => [],
+        },
+      }),
+    });
+
+    await expect(
+      kc.get(ACCOUNT, {
+        onSlow: () => {
+          slowFired = true;
+        },
+      }),
+    ).rejects.toMatchObject({ kind: "locked_or_denied" });
+    expect(slowFired).toBe(true);
+  });
+
+  it("handles missing optional native binding cleanly", async () => {
+    const kc = createOsKeychainBackend({
+      loadModule: () => ({ error: "Failed to load native binding for current platform" }),
+    });
+    const probe = await kc.probe();
+    expect(probe).toEqual({
+      ok: false,
+      kind: "unavailable",
+      detail: "Failed to load native binding for current platform",
+    });
+  });
+
+  it("rejects --insecure-storage on Windows and inside a git work tree", () => {
+    const dir = makeTempDir();
+    const winStore = new InsecureFileStore(resolveConfigPaths({}, { overrideDir: dir }), "win32");
+    expect(() => winStore.assertAllowedForWrite()).toThrow(UsageError);
+
+    const gitDir = join(dir, "repo");
+    mkdirSync(join(gitDir, ".git"), { recursive: true });
+    const sub = join(gitDir, ".hapsu");
+    mkdirSync(sub, { recursive: true });
+    expect(isInsideGitWorkTree(sub)).toBe(true);
+    const gitStore = new InsecureFileStore(resolveConfigPaths({}, { overrideDir: sub }), "linux");
+    expect(() => gitStore.assertAllowedForWrite()).toThrow(/git repository/);
+  });
+
+  it("enforces 0600 permissions and rejects symlinks on POSIX credentials.json", () => {
+    if (process.platform === "win32") return;
+    const dir = makeTempDir();
+    chmodSync(dir, 0o700);
+    const store = new InsecureFileStore(resolveConfigPaths({}, { overrideDir: dir }), "darwin");
+    store.set(ACCOUNT, TOKEN, NOW);
+
+    const st = statSync(store.filePath);
+    expect(st.mode & 0o777).toBe(0o600);
+    expect(store.get(ACCOUNT)).toBe(TOKEN);
+
+    // Looser permissions must be refused
+    chmodSync(store.filePath, 0o644);
+    expect(() => store.get(ACCOUNT)).toThrow(/permissions are 0644/);
+
+    // Symlink must be refused
+    const realTarget = join(dir, "real.json");
+    writeFileSync(realTarget, "{}", { mode: 0o600 });
+    rmSync(store.filePath);
+    symlinkSync(realTarget, store.filePath);
+    expect(() => store.get(ACCOUNT)).toThrow(/symbolic links/);
+  });
+
+  it("auto-cleans stale plaintext credentials when migrating to OS keychain and sweeps orphans on logout --all", async () => {
+    if (process.platform === "win32") return;
+    const dir = makeTempDir();
+    chmodSync(dir, 0o700);
+    const kc = new MemoryKeychain("macOS Keychain");
+    const mgr = new StoredAuthManager({ env: {}, keychain: kc, configDir: dir, now: () => NOW });
+
+    const { credentialsFile } = mgr.saveToInsecureFile(ACCOUNT, TOKEN, { accountName: "Acme" });
+    expect(existsSync(credentialsFile)).toBe(true);
+
+    const migrated = await mgr.saveToKeychain(ACCOUNT, TOKEN, { accountName: "Acme" });
+    expect(migrated.removedPlaintext).toBe(true);
+    expect(existsSync(credentialsFile)).toBe(false);
+
+    // Orphan keychain entry not listed in config.json
+    kc.entries.set("orphan-account-id-1234567890", "orphan-token-secret-value");
+    const out = await mgr.logout("all");
+    expect(out.removedKeychain.sort()).toEqual([ACCOUNT, "orphan-account-id-1234567890"].sort());
+    expect(kc.entries.size).toBe(0);
+    expect(readdirSync(dir)).toContain("config.json");
+  });
+});
+
+describe("eligibility-aware instance discovery (B6)", () => {
+  it("separates complete instances, partial instances, and bucket-only PoC stacks", async () => {
+    const cf = new FakeCloudflare();
+    const complete = instanceNames("hapsu-prod-abc123");
+    const partial = instanceNames("hapsu-dev-def456");
+    addBucket(cf, complete.bucket);
+    addWorker(cf, complete.worker.ingest);
+    addWorker(cf, complete.worker.mcp);
+    addWorker(cf, complete.worker.jobs);
+    // Partial: bucket + ingest only
+    addBucket(cf, partial.bucket);
+    addWorker(cf, partial.worker.ingest);
+    // PoC bucket-only stack matching INSTANCE_RE
+    addBucket(cf, "hapsu-p2-999999");
+
+    const api = new CloudflareApi(TOKEN, ACCOUNT, cf.fetch);
+    const all = await discoverAccountInstances(api);
+    expect(all).toEqual([
+      {
+        name: "hapsu-dev-def456",
+        workers: { ingest: true, mcp: false, jobs: false },
+        bucket: true,
+        partial: true,
+      },
+      {
+        name: "hapsu-p2-999999",
+        workers: { ingest: false, mcp: false, jobs: false },
+        bucket: true,
+        partial: true,
+      },
+      {
+        name: "hapsu-prod-abc123",
+        workers: { ingest: true, mcp: true, jobs: true },
+        bucket: true,
+        partial: false,
+      },
+    ]);
+
+    expect(
+      filterEligibleInstances(all, { kind: "workers", required: ["ingest", "mcp", "jobs"] }).map(
+        (c) => c.name,
+      ),
+    ).toEqual(["hapsu-prod-abc123"]);
+    expect(
+      filterEligibleInstances(all, { kind: "workers", required: ["jobs"] }).map((c) => c.name),
+    ).toEqual(["hapsu-prod-abc123"]);
+    expect(
+      filterEligibleInstances(all, { kind: "workers", required: ["ingest"] }).map((c) => c.name),
+    ).toEqual(["hapsu-dev-def456", "hapsu-prod-abc123"]);
+  });
+
+  it("tolerates 403 and 10042 (R2 not enabled) on listBuckets()", async () => {
+    const cf = new FakeCloudflare();
+    const complete = instanceNames("hapsu-prod-abc123");
+    addWorker(cf, complete.worker.jobs, false);
+
+    const fetch10042: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/r2/buckets")) {
+        return new Response(
+          JSON.stringify({ success: false, errors: [{ code: 10042, message: "R2 not enabled" }] }),
+          { status: 403, headers: { "content-type": "application/json" } },
+        );
+      }
+      return cf.fetch(input, init);
+    };
+    const api = new CloudflareApi(TOKEN, ACCOUNT, fetch10042);
+    const all = await discoverAccountInstances(api);
+    expect(all.map((c) => c.name)).toEqual(["hapsu-prod-abc123"]);
+  });
+
+  it("refuses non-interactive auto-select on mutating commands even with 1 eligible instance", async () => {
+    const cf = new FakeCloudflare();
+    const inst = instanceNames("hapsu-prod-abc123");
+    addBucket(cf, inst.bucket);
+    addWorker(cf, inst.worker.ingest);
+    addWorker(cf, inst.worker.mcp);
+    addWorker(cf, inst.worker.jobs);
+
+    const api = new CloudflareApi(TOKEN, ACCOUNT, cf.fetch);
+    const { io } = fakeIo();
+    await expect(
+      resolveInstance({
+        command: "hapsu upgrade",
+        api,
+        eligibility: { kind: "workers", required: ["ingest", "mcp", "jobs"] },
+        allowNonInteractiveAutoSelect: false,
+        allowDefaultPreselect: true,
+        nonInteractive: true,
+        io,
+      }),
+    ).rejects.toThrow(/requires an explicit --name/);
+
+    const readOnly = await resolveInstance({
+      command: "hapsu status",
+      api,
+      eligibility: { kind: "any" },
+      allowNonInteractiveAutoSelect: true,
+      allowDefaultPreselect: true,
+      nonInteractive: true,
+      io,
+    });
+    expect(readOnly.name).toBe("hapsu-prod-abc123");
+    expect(readOnly.source).toBe("auto");
+  });
+});
+
+describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
+  it("B1: scrubs stored keychain token from top-level main() errors", async () => {
+    const dir = makeTempDir();
+    const kc = new MemoryKeychain("macOS Keychain");
+    const secretToken = "cf_secret_stored_keychain_token_999999";
+    const mgr = new StoredAuthManager({ env: {}, keychain: kc, configDir: dir, now: () => NOW });
+    await mgr.saveToKeychain(ACCOUNT, secretToken, { accountName: "Acme" });
+
+    // Fetch returns a 200 payload whose body breaks JSON parsing or triggers an error outside
+    // CloudflareApi's own error scrubber, proving main()'s root Redactor scrubs stored tokens.
+    const leakingFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/tokens/verify")) {
+        return new Response(JSON.stringify({ success: true, result: { status: "active" } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/workers/scripts")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            result: [{ id: "hapsu-prod-abc123-ingest" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      throw new Error(`upstream boom with raw token ${secretToken} and account ${ACCOUNT}`);
+    };
+
+    const res = await run(["status"], {
+      fetch: leakingFetch,
+      cf: { keychain: kc, configDir: dir },
+    });
+    expect(res.code).toBe(1);
+    expect(res.stderr).not.toContain(secretToken);
+    expect(res.stderr).not.toContain(ACCOUNT);
+  });
+
+  it("B1 (direct): error thrown outside CloudflareApi containing stored token is scrubbed to <deploy>", async () => {
+    const dir = makeTempDir();
+    const kc = new MemoryKeychain("macOS Keychain");
+    const secretToken = "cf_secret_stored_keychain_token_777777";
+    const mgr = new StoredAuthManager({ env: {}, keychain: kc, configDir: dir, now: () => NOW });
+    await mgr.saveToKeychain(ACCOUNT, secretToken, { accountName: "Acme" });
+
+    const { io, err } = fakeIo({
+      fetch: async () =>
+        new Response(JSON.stringify({ success: true, result: { status: "active" } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      cf: { keychain: kc, configDir: dir },
+    });
+    const rootRedactor = new Redactor();
+    const wrapped = rootRedactor.wrap(io);
+    const resolved = await resolveDeployAuth({
+      io: wrapped,
+      nonInteractive: true,
+      command: "hapsu status",
+    });
+    expect(resolved.tokens.deploy).toBe(secretToken);
+    // Simulate main()'s top-level catch printing an error carrying the late-loaded token
+    wrapped.stderr(`error: unexpected failure with ${secretToken} on ${ACCOUNT}\n`);
+    const output = err.join("");
+    expect(output).not.toContain(secretToken);
+    expect(output).not.toContain(ACCOUNT);
+    expect(output).toContain("<deploy>");
+    expect(output).toContain("<account>");
+  });
+
+  it("B2: auth login --with-token rejects narrow tokens missing full deploy permissions", async () => {
+    const dir = makeTempDir();
+    const kc = new MemoryKeychain("macOS Keychain");
+    const cf = new FakeCloudflare();
+    const narrowToken = "narrow_import_only_token_1234567890";
+    cf.tokens.add(narrowToken);
+    // Reject R2/Pipelines probes with 403 while Workers Scripts succeeds
+    const narrowFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/pipelines/")) {
+        return new Response(
+          JSON.stringify({ success: false, errors: [{ code: 10000, message: "Forbidden" }] }),
+          { status: 403, headers: { "content-type": "application/json" } },
+        );
+      }
+      return cf.fetch(input, init);
+    };
+
+    const res = await run(["auth", "login", "--with-token"], {
+      stdin: `${narrowToken}\n`,
+      fetch: narrowFetch,
+      cf: { keychain: kc, configDir: dir },
+    });
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain("Only a full Deploy token can be stored");
+    expect(kc.entries.size).toBe(0);
+  });
+
+  it("B3: 403 on a specific endpoint does not trigger revocation; unreachable preserves stored state", async () => {
+    const dir = makeTempDir();
+    const kc = new MemoryKeychain("macOS Keychain");
+    const mgr = new StoredAuthManager({ env: {}, keychain: kc, configDir: dir, now: () => NOW });
+    await mgr.saveToKeychain(ACCOUNT, TOKEN, { accountName: "Acme" });
+
+    // Network unreachable on verify -> must NOT delete or mark revoked
+    const offlineFetch: typeof fetch = async () => {
+      throw new TypeError("fetch failed");
+    };
+    const { io } = fakeIo({ fetch: offlineFetch, cf: { keychain: kc, configDir: dir } });
+    const resolved = await resolveDeployAuth({
+      io,
+      nonInteractive: true,
+      command: "hapsu status",
+    });
+    expect(resolved.tokens.deploy).toBe(TOKEN);
+    expect(kc.entries.get(ACCOUNT)).toBe(TOKEN);
+  });
+
+  it("B3: revoked stored token emits --single-token rotation warning when recorded", async () => {
+    const dir = makeTempDir();
+    const kc = new MemoryKeychain("macOS Keychain");
+    const mgr = new StoredAuthManager({ env: {}, keychain: kc, configDir: dir, now: () => NOW });
+    await mgr.saveToKeychain(ACCOUNT, TOKEN, {
+      accountName: "Acme",
+      addSingleTokenInstance: "hapsu-eval-123456",
+    });
+
+    const revokedFetch: typeof fetch = async () =>
+      new Response(JSON.stringify({ success: true, result: { status: "expired" } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+
+    const res = await run(["status", "--name", "hapsu-eval-123456"], {
+      fetch: revokedFetch,
+      cf: { keychain: kc, configDir: dir },
+    });
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain("--single-token");
+    expect(res.stderr).toContain("hapsu-eval-123456");
+  });
+
+  it("B4: refuses non-interactive teardown with stored credentials, allows env token", async () => {
+    const dir = makeTempDir();
+    const kc = new MemoryKeychain("macOS Keychain");
+    const cf = new FakeCloudflare();
+    const mgr = new StoredAuthManager({ env: {}, keychain: kc, configDir: dir, now: () => NOW });
+    await mgr.saveToKeychain(ACCOUNT, TOKEN, { accountName: "Acme" });
+
+    // Non-interactive teardown with stored keychain token -> refused!
+    const blocked = await run(["teardown", "--yes", "--name", "hapsu-prod-abc123"], {
+      fetch: cf.fetch,
+      cf: { keychain: kc, configDir: dir },
+    });
+    expect(blocked.code).toBe(2);
+    expect(blocked.stderr).toContain(
+      "refusing non-interactive hapsu teardown with stored credentials",
+    );
+
+    // Non-interactive --dry-run IS allowed (read-only)
+    const dryRun = await run(["teardown", "--dry-run", "--name", "hapsu-prod-abc123"], {
+      fetch: cf.fetch,
+      cf: { keychain: kc, configDir: dir, wrangler: () => cf.wrangler() },
+    });
+    expect(dryRun.code).toBe(0);
+
+    // Non-interactive teardown WITH env CLOUDFLARE_API_TOKEN is allowed
+    const withEnv = await run(["teardown", "--yes", "--name", "hapsu-prod-abc123"], {
+      env: { CLOUDFLARE_API_TOKEN: TOKEN },
+      fetch: cf.fetch,
+      cf: { keychain: kc, configDir: dir, wrangler: () => cf.wrangler() },
+    });
+    expect(withEnv.code).toBe(0);
+  });
+
+  it("env controls: HAPSU_NO_STORED_AUTH=1 and CI=true skip stored auth; HAPSU_USE_STORED_AUTH=1 opts in", async () => {
+    expect(isStoredAuthDisabled({ HAPSU_NO_STORED_AUTH: "1" })).toBe(true);
+    expect(isStoredAuthBlockedByCi({ CI: "true" })).toBe(true);
+    expect(isStoredAuthBlockedByCi({ CI: "true", HAPSU_USE_STORED_AUTH: "1" })).toBe(false);
+
+    const dir = makeTempDir();
+    const kc = new MemoryKeychain("macOS Keychain");
+    const cf = new FakeCloudflare();
+    const mgr = new StoredAuthManager({ env: {}, keychain: kc, configDir: dir, now: () => NOW });
+    await mgr.saveToKeychain(ACCOUNT, TOKEN, { accountName: "Acme" });
+
+    const inCi = await run(["status", "--name", "hapsu-prod-abc123"], {
+      env: { CI: "true" },
+      fetch: cf.fetch,
+      cf: { keychain: kc, configDir: dir },
+    });
+    expect(inCi.code).toBe(2);
+    expect(inCi.stderr).toContain("stored credentials skipped in CI");
+
+    const optedIn = await run(["status", "--name", "hapsu-prod-abc123", "--json"], {
+      env: { CI: "true", HAPSU_USE_STORED_AUTH: "1" },
+      fetch: cf.fetch,
+      cf: { keychain: kc, configDir: dir },
+    });
+    expect(optedIn.code).toBe(1); // incomplete instance, but auth succeeded!
+    const parsed = JSON.parse(optedIn.stdout) as { auth_source?: string };
+    expect(parsed.auth_source).toBe("keychain");
+  });
+
+  it("full hapsu auth login -> status --json -> hapsu status (auto-discover) -> auth logout lifecycle", async () => {
+    const dir = makeTempDir();
+    const kc = new MemoryKeychain("macOS Keychain");
+    const cf = new FakeCloudflare();
+    const inst = instanceNames("hapsu-prod-abc123");
+    addBucket(cf, inst.bucket);
+    addWorker(cf, inst.worker.ingest);
+
+    // 1. login --with-token
+    const login = await run(["auth", "login", "--with-token"], {
+      stdin: `${TOKEN}\n`,
+      fetch: cf.fetch,
+      cf: { keychain: kc, configDir: dir },
+    });
+    expect(login.code).toBe(0);
+    expect(login.stdout).toContain("Saved deploy token");
+    expect(kc.entries.get(ACCOUNT)).toBe(TOKEN);
+
+    // 2. status --json (never prints raw token or full account ID)
+    const statusAuth = await run(["auth", "status", "--json"], {
+      fetch: cf.fetch,
+      cf: { keychain: kc, configDir: dir },
+    });
+    expect(statusAuth.code).toBe(0);
+    expect(statusAuth.stdout).not.toContain(TOKEN);
+    expect(statusAuth.stdout).not.toContain(ACCOUNT);
+    const json = JSON.parse(statusAuth.stdout) as {
+      ok: boolean;
+      active_source: string;
+      account_id_short: string;
+      token_status: string;
+    };
+    expect(json.ok).toBe(true);
+    expect(json.active_source).toBe("keychain");
+    expect(json.account_id_short).toBe(formatShortAccountId(ACCOUNT));
+    expect(json.token_status).toBe("active");
+
+    // 3. hapsu status without --name or env token -> auto-discovers hapsu-prod-abc123!
+    const instStatus = await run(["status", "--json"], {
+      fetch: cf.fetch,
+      cf: { keychain: kc, configDir: dir },
+    });
+    expect(instStatus.stderr).toContain("Auth: macOS Keychain");
+    expect(instStatus.stderr).toContain("Using instance hapsu-prod-abc123");
+    const instJson = JSON.parse(instStatus.stdout) as { instance: string; auth_source: string };
+    expect(instJson.instance).toBe("hapsu-prod-abc123");
+    expect(instJson.auth_source).toBe("keychain");
+
+    // 4. auth logout --all -> removes keychain entry and prints Cloudflare revoke reminder
+    const logout = await run(["auth", "logout", "--all"], {
+      fetch: cf.fetch,
+      cf: { keychain: kc, configDir: dir },
+    });
+    expect(logout.code).toBe(0);
+    expect(logout.stdout).toContain("does not revoke the API token at Cloudflare");
+    expect(kc.entries.size).toBe(0);
+
+    // 5. auth status after logout exits 1
+    const afterLogout = await run(["auth", "status", "--json"], {
+      fetch: cf.fetch,
+      cf: { keychain: kc, configDir: dir },
+    });
+    expect(afterLogout.code).toBe(1);
+    expect(JSON.parse(afterLogout.stdout).active_source).toBe("none");
+  });
+
+  it("supports explicit --insecure-storage on POSIX and flags it in auth status", async () => {
+    if (process.platform === "win32") return;
+    const dir = makeTempDir();
+    chmodSync(dir, 0o700);
+    const kc = new MemoryKeychain("Linux Secret Service");
+    kc.probeResult = { ok: false, kind: "unavailable", detail: "no D-Bus" };
+    const cf = new FakeCloudflare();
+
+    const login = await run(["auth", "login", "--with-token", "--insecure-storage"], {
+      stdin: `${TOKEN}\n`,
+      fetch: cf.fetch,
+      cf: { keychain: kc, configDir: dir, platform: "linux" },
+    });
+    expect(login.code).toBe(0);
+    expect(login.stderr).toContain("unencrypted on disk");
+    expect(existsSync(join(dir, "credentials.json"))).toBe(true);
+
+    const st = await run(["auth", "status", "--json"], {
+      fetch: cf.fetch,
+      cf: { keychain: kc, configDir: dir, platform: "linux" },
+    });
+    expect(st.code).toBe(0);
+    const parsed = JSON.parse(st.stdout) as { active_source: string; insecure_storage: boolean };
+    expect(parsed.active_source).toBe("insecure-file");
+    expect(parsed.insecure_storage).toBe(true);
+  });
+
+  it("warns when env CLOUDFLARE_API_TOKEN resolves to a different account than saved default", async () => {
+    const dir = makeTempDir();
+    const kc = new MemoryKeychain("macOS Keychain");
+    const otherAccount = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const mgr = new StoredAuthManager({ env: {}, keychain: kc, configDir: dir, now: () => NOW });
+    await mgr.saveToKeychain(otherAccount, "other_account_token_1234567890", {
+      accountName: "Personal",
+    });
+
+    const cf = new FakeCloudflare();
+    const res = await run(["status", "--name", "hapsu-prod-abc123"], {
+      env: { CLOUDFLARE_API_TOKEN: TOKEN },
+      fetch: cf.fetch,
+      cf: { keychain: kc, configDir: dir },
+    });
+    expect(res.stderr).toContain("overrides saved token for Personal");
+    expect(res.stderr).toContain("differs from saved default account Personal");
+  });
+
+  it("Redactor unit check: scrubs stored values registered after wrap()", () => {
+    const out: string[] = [];
+    const r = new Redactor();
+    const { io } = fakeIo();
+    const wrapped = r.wrap({ ...io, stderr: (t) => out.push(t) });
+    expect(wrapped.redactor).toBe(r);
+    wrapped.redactor?.add("deploy", "late_loaded_secret_token_abc123");
+    wrapped.stderr("oops late_loaded_secret_token_abc123 leaked");
+    expect(out.join("")).toBe("oops <deploy> leaked");
+  });
+
+  it("teardown picker never pre-selects defaultInstance, whereas status picker does", async () => {
+    const cf = new FakeCloudflare();
+    for (const name of ["hapsu-alpha-111111", "hapsu-prod-222222"]) {
+      const n = instanceNames(name);
+      addBucket(cf, n.bucket);
+      addWorker(cf, n.worker.ingest);
+      addWorker(cf, n.worker.mcp);
+      addWorker(cf, n.worker.jobs);
+    }
+    const api = new CloudflareApi(TOKEN, ACCOUNT, cf.fetch);
+    const { io } = fakeIo({ interactive: true });
+
+    const seenInitials: Array<string | undefined> = [];
+    const stubUi: WizardUi = {
+      intro() {},
+      outro() {},
+      info() {},
+      step() {},
+      warn() {},
+      error() {},
+      success() {},
+      note() {},
+      link() {},
+      cancel() {},
+      spinner: () => ({ stop() {}, error() {}, cancel() {} }),
+      async waitForCondition() {
+        return { kind: "cancelled" as const };
+      },
+      async text() {
+        return "";
+      },
+      async password() {
+        return "";
+      },
+      async confirm() {
+        return true;
+      },
+      async select<T>(opts: { initialValue?: T; options: readonly { value: T }[] }): Promise<T> {
+        seenInitials.push(opts.initialValue as string | undefined);
+        return (opts.options[0] as { value: T }).value;
+      },
+    };
+
+    await resolveInstance({
+      command: "hapsu status",
+      api,
+      eligibility: { kind: "any" },
+      allowNonInteractiveAutoSelect: true,
+      allowDefaultPreselect: true,
+      defaultInstance: "hapsu-prod-222222",
+      nonInteractive: false,
+      ui: stubUi,
+      io,
+    });
+    await resolveInstance({
+      command: "hapsu teardown",
+      api,
+      eligibility: { kind: "any" },
+      allowNonInteractiveAutoSelect: false,
+      allowDefaultPreselect: false,
+      defaultInstance: "hapsu-prod-222222",
+      nonInteractive: false,
+      ui: stubUi,
+      io,
+    });
+
+    expect(seenInitials).toEqual(["hapsu-prod-222222", undefined]);
+  });
+
+  it("teardown removes deleted instance from config.json defaultInstance", async () => {
+    const dir = makeTempDir();
+    const kc = new MemoryKeychain("macOS Keychain");
+    const cf = new FakeCloudflare();
+    const inst = instanceNames("hapsu-prod-abc123");
+    addBucket(cf, inst.bucket);
+    addWorker(cf, inst.worker.ingest);
+    const mgr = new StoredAuthManager({ env: {}, keychain: kc, configDir: dir, now: () => NOW });
+    await mgr.saveToKeychain(ACCOUNT, TOKEN, {
+      accountName: "Acme",
+      defaultInstance: "hapsu-prod-abc123",
+      addSingleTokenInstance: "hapsu-prod-abc123",
+    });
+
+    const res = await run(["teardown", "--yes", "--name", "hapsu-prod-abc123"], {
+      env: { CLOUDFLARE_API_TOKEN: TOKEN },
+      fetch: cf.fetch,
+      cf: { keychain: kc, configDir: dir, wrangler: () => cf.wrangler(), s3Endpoint: S3 },
+    });
+    expect(res.code).toBe(0);
+
+    const after = loadConfig({}, { overrideDir: dir }).config.accounts[ACCOUNT];
+    expect(after?.defaultInstance).toBeUndefined();
+    expect(after?.singleTokenInstances).toBeUndefined();
+  });
+
+  it("B3 regression: HTTP 503/429 from /tokens/verify maps to unreachable, NOT revoked", async () => {
+    const dir = makeTempDir();
+    const kc = new MemoryKeychain("macOS Keychain");
+    const mgr = new StoredAuthManager({ env: {}, keychain: kc, configDir: dir, now: () => NOW });
+    await mgr.saveToKeychain(ACCOUNT, TOKEN, { accountName: "Acme" });
+
+    for (const status of [500, 503, 429]) {
+      const fetchErr: typeof fetch = async () =>
+        new Response(
+          JSON.stringify({ success: false, errors: [{ code: 1000, message: "busy" }] }),
+          {
+            status,
+            headers: { "content-type": "application/json" },
+          },
+        );
+      const { io } = fakeIo({ fetch: fetchErr, cf: { keychain: kc, configDir: dir } });
+      const resolved = await resolveDeployAuth({
+        io,
+        nonInteractive: true,
+        command: "hapsu status",
+      });
+      expect(resolved.tokens.deploy).toBe(TOKEN);
+      expect(kc.entries.get(ACCOUNT)).toBe(TOKEN);
+    }
+  });
+
+  it("enforces auth logout HAPSU_NO_STORED_AUTH, orphan-sweep guard, and --with-token TTY rejection", async () => {
+    const dir = makeTempDir();
+    const kc = new MemoryKeychain("macOS Keychain");
+
+    const disabledLogout = await run(["auth", "logout"], {
+      env: { HAPSU_NO_STORED_AUTH: "1" },
+      cf: { keychain: kc, configDir: dir },
+    });
+    expect(disabledLogout.code).toBe(2);
+    expect(disabledLogout.stderr).toContain("HAPSU_NO_STORED_AUTH=1");
+
+    // Orphaned keychain entry with empty config.json -> requires --all --yes non-interactively
+    kc.entries.set(ACCOUNT, TOKEN);
+    const orphanBlocked = await run(["auth", "logout"], {
+      cf: { keychain: kc, configDir: dir },
+    });
+    expect(orphanBlocked.code).toBe(2);
+    expect(orphanBlocked.stderr).toContain("orphaned stored credentials");
+    expect(kc.entries.get(ACCOUNT)).toBe(TOKEN);
+
+    // --with-token refused on TTY (would echo typed token)
+    const ttyWithToken = await run(["auth", "login", "--with-token"], {
+      interactive: true,
+      cf: { keychain: kc, configDir: dir },
+    });
+    expect(ttyWithToken.code).toBe(2);
+    expect(ttyWithToken.stderr).toContain("would echo");
+  });
+
+  it("isInsideGitWorkTree catches symlinks pointing into a git repository", () => {
+    if (process.platform === "win32") return;
+    const base = makeTempDir();
+    const repo = join(base, "myrepo");
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    const link = join(base, "sneaky-link");
+    symlinkSync(repo, link);
+    expect(isInsideGitWorkTree(join(link, "subdir"))).toBe(true);
+  });
+
+  it("hapsu import posthog reuses stored deploy token when env token is unset", async () => {
+    const dir = makeTempDir();
+    const kc = new MemoryKeychain("macOS Keychain");
+    const cf = new FakeCloudflare();
+    const inst = instanceNames("hapsu-prod-abc123");
+    addBucket(cf, inst.bucket);
+    addWorker(cf, inst.worker.ingest);
+    addWorker(cf, inst.worker.mcp);
+    addWorker(cf, inst.worker.jobs, false);
+    const mgr = new StoredAuthManager({ env: {}, keychain: kc, configDir: dir, now: () => NOW });
+    await mgr.saveToKeychain(ACCOUNT, TOKEN, { accountName: "Acme" });
+
+    // `hapsu import posthog --cleanup-secret --json` needs ONLY Cloudflare auth + jobs worker!
+    const res = await run(["import", "posthog", "--cleanup-secret", "--json"], {
+      fetch: cf.fetch,
+      cf: { keychain: kc, configDir: dir },
+    });
+    expect(res.code).toBe(0);
+    expect(res.stderr).toContain("Auth: macOS Keychain");
+    expect(JSON.parse(res.stdout)).toMatchObject({ ok: true, instance: "hapsu-prod-abc123" });
+  });
+});

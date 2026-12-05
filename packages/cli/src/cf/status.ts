@@ -5,6 +5,7 @@ import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
 import { describeNetworkError, fetchWithRetry, type RetryDeps } from "../net.ts";
 import { table } from "../text.ts";
 import { CloudflareApi, isWorkflowNonTerminal, type WorkflowInstanceSummary } from "./api.ts";
+import type { AuthSourceKind } from "./auth-resolver.ts";
 import type { Tokens } from "./context.ts";
 import { isAccessChallengeResponse } from "./deploy.ts";
 import {
@@ -48,7 +49,14 @@ async function health(
 }
 
 export async function runStatus(
-  o: { names: InstanceNames; tokens: Tokens; accountId: string; json: boolean; hours?: number },
+  o: {
+    names: InstanceNames;
+    tokens: Tokens;
+    accountId: string;
+    json: boolean;
+    hours?: number;
+    authSource?: AuthSourceKind;
+  },
   rawIo: Io,
 ): Promise<number> {
   const io = redacting(rawIo, {
@@ -333,7 +341,7 @@ export async function runStatus(
   };
   if (o.json) {
     io.stdout(
-      `${JSON.stringify({ instance: n.instance, complete, urls, domains: domainsJson, access: accessJson, workers, webhooks: webhookSources, import: importJson, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
+      `${JSON.stringify({ instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), complete, urls, domains: domainsJson, access: accessJson, workers, webhooks: webhookSources, import: importJson, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
     );
   } else {
     const displayRows = [...rows, importRow];

@@ -5,6 +5,7 @@
 
 import { createInterface } from "node:readline/promises";
 import type { QueryEngine } from "@hapsu/mcp/src/sql/engine.ts";
+import type { KeychainBackend } from "./cf/credentials.ts";
 import { createClackUi, createPromptUi, type UiOptions, type WizardUi } from "./cf/ui.ts";
 import type { WranglerEnv, WranglerRunner } from "./cf/wrangler.ts";
 
@@ -32,6 +33,8 @@ export interface Io {
   readonly createEngine?: (config: EngineConfig) => QueryEngine;
   /** Process, filesystem and Wrangler access for Cloudflare deployment commands. Default: the real ones. */
   readonly cf?: CfDeps;
+  /** Shared mutable secret redactor owned by `main()` so late-loaded tokens are scrubbed everywhere. */
+  readonly redactor?: Redactor;
 }
 
 export interface CfDeps {
@@ -51,6 +54,12 @@ export interface CfDeps {
     url: string,
     options?: { readonly allowedOrigins?: readonly string[] },
   ) => Promise<boolean>;
+  /** Injectable OS keychain backend (tests inject an in-memory fake). */
+  readonly keychain?: KeychainBackend;
+  /** Injectable config/state directory override (tests inject a temp dir). */
+  readonly configDir?: string;
+  /** Injectable OS platform override (tests). */
+  readonly platform?: NodeJS.Platform;
 }
 
 /** Exit codes: 0 ok; 1 the operation failed or was refused; 2 usage or configuration error. */
@@ -127,6 +136,7 @@ export class Redactor {
   wrap(io: Io): Io {
     return {
       ...io,
+      redactor: this,
       stdout: (t) => io.stdout(this.scrub(t)),
       stderr: (t) => io.stderr(this.scrub(t)),
     };

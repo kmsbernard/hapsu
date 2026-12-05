@@ -29,7 +29,10 @@ await build({
   platform: "node",
   format: "esm",
   target: "node22.12",
-  external: Object.keys(pkg.dependencies ?? {}),
+  external: [
+    ...Object.keys(pkg.dependencies ?? {}),
+    ...Object.keys(pkg.optionalDependencies ?? {}),
+  ],
   define: { HAPSU_VERSION: JSON.stringify(pkg.version) },
   banner: { js: "#!/usr/bin/env node" },
   legalComments: "none",

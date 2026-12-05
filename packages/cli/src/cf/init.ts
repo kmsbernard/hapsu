@@ -12,8 +12,10 @@
  * Every step first checks the account (instance.ts) and is skipped when its resource already
  * exists, so re-running after a failure resumes where it stopped. The write key and the MCP
  * token are generated fresh on every run that deploys, and returned even if post-deploy
- * verification fails so they cannot be lost on a transient health error. No credential
- * is ever stored on disk. A run against a complete instance changes nothing.
+ * verification fails so they cannot be lost on a transient health error. Neither generated
+ * credentials (`writeKey`, `mcpToken`) nor data/SQL tokens are ever stored locally (only the
+ * Deploy token may be stored in the OS keychain via prompted opt-in or `hapsu auth login`).
+ * A run against a complete instance changes nothing.
  */
 
 import { createHash } from "node:crypto";
@@ -32,6 +34,7 @@ import {
   promptAccess,
 } from "./access.ts";
 import { ApiError, type CloudflareApi } from "./api.ts";
+import { recordInstanceInLocalConfig } from "./auth-resolver.ts";
 import {
   buildPreflightBlocker,
   classifyStepFailure,
@@ -2053,6 +2056,15 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
       },
       [customDomainsPostDeployStep, cloudflareAccessPostDeployStep],
     );
+    if (!o.dryRun && (finalResult.kind === "applied" || finalResult.kind === "complete")) {
+      recordInstanceInLocalConfig(rawIo, {
+        accountId: o.accountId,
+        ...(o.accountName ? { accountName: o.accountName } : {}),
+        tokenScope: session.deployTokenScope,
+        instanceName: o.names.instance,
+        singleToken: session.tokens.single,
+      });
+    }
     return renderInitResult(finalResult, o, session.progressIo, session.outIo, reporter, {
       credentialsAlreadyPrinted: credentialsEmitted,
       replacedEnvTokens: session.replacedEnvTokens,

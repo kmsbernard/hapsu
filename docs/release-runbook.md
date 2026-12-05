@@ -62,7 +62,7 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
 | **Docker Buildx `provenance: false`, `sbom: false`** | Keeps a single `linux/amd64` manifest and avoids OCI Image Index wrapper compatibility issues at runtime. |
 | **Anonymous public check (`imagetools inspect` after `docker logout`)** | Checking while logged in would silently pass even if the Docker Hub repo were accidentally private, breaking user `hapsu init`. Verify anonymous public pullability before publishing to npm. |
 | **Single `publish` job + 1 approval + SHA-pinned actions** | Combining Docker push and npm publish into one `environment: release` job requires only one human approval and makes switching to digest pinning (`@sha256:`) in v1 a step-order change. All GitHub Actions are pinned by commit SHA to protect `id-token: write`. |
-| **`pnpm pack` → `npm publish <tgz> --provenance`** | Publishes the exact byte-for-byte `.tgz` that was tested, and omits `registry-url` on `actions/setup-node` so an empty `_authToken=` in `.npmrc` does not block OIDC Trusted Publishing. No `NPM_TOKEN` fallback path—OIDC only. |
+| **`pnpm pack` → `npm publish <tgz> --provenance`** | Publishes the exact byte-for-byte `.tgz` that was tested, and omits `registry-url` on `actions/setup-node` so an empty `_authToken=` in `.npmrc` does not block OIDC Trusted Publishing. No `NPM_TOKEN` fallback path—OIDC only. The `[package]` clean-install check should verify both a normal install (`@napi-rs/keyring` loads cleanly) and `--omit=optional` (`hapsu --version` and env-token commands still work). |
 | **Single publish trigger** | Only tag pushes (`v*.*.*`) publish; `workflow_dispatch` is always a `dry-run`. |
 
 ---

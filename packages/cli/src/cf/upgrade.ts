@@ -1,5 +1,6 @@
 import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
 import { ApiError, CloudflareApi, isWorkflowNonTerminal } from "./api.ts";
+import type { AuthSourceKind } from "./auth-resolver.ts";
 import { deps, type Tokens } from "./context.ts";
 import { deployWorker, existingStreamIds, poll, verifyHealth } from "./deploy.ts";
 import {
@@ -23,6 +24,7 @@ interface UpgradeOptions {
   json: boolean;
   skipVerify: boolean;
   verifyTimeoutSeconds: number;
+  authSource?: AuthSourceKind;
 }
 
 function requireExisting(snapshot: Snapshot, names: InstanceNames, apps: readonly App[]) {
@@ -64,6 +66,7 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
   const workersDevByApp: Partial<Record<App, boolean>> = {};
   const report = {
     instance: o.names.instance,
+    ...(o.authSource ? { auth_source: o.authSource } : {}),
     source: o.source.kind,
     dry_run: o.dryRun,
     workers: apps,

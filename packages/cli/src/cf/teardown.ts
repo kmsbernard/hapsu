@@ -24,7 +24,13 @@
 import { EXIT_FAILED, EXIT_OK, type Io, redacting, UsageError } from "../io.ts";
 import type { RetryDeps } from "../net.ts";
 import { CloudflareApi } from "./api.ts";
+import {
+  type AuthSourceKind,
+  createStoredAuthManager,
+  shouldSkipConfigWrite,
+} from "./auth-resolver.ts";
 import { dropTables, emptyBucket } from "./bucket.ts";
+import { removeInstanceFromConfig } from "./config-store.ts";
 import { deps, type Tokens } from "./context.ts";
 import { discover, existing, type Snapshot } from "./instance.ts";
 import { belongsTo, type InstanceNames, TABLES } from "./naming.ts";
@@ -38,6 +44,7 @@ export interface TeardownOptions {
   /** For Wrangler (registry images); without it, images are reported and left. */
   readonly source: DeploySource | undefined;
   readonly json: boolean;
+  readonly authSource?: AuthSourceKind;
 }
 
 interface Image {
@@ -146,6 +153,15 @@ export async function runTeardown(
 
   if (doomed.length === 0) {
     const verificationErrors = typeof images === "string" ? [`registry images: ${images}`] : [];
+    if (verificationErrors.length === 0 && !options.dryRun && !shouldSkipConfigWrite(rawIo.env)) {
+      try {
+        createStoredAuthManager(rawIo).updateConfig((cfg, now) =>
+          removeInstanceFromConfig(cfg, o.accountId, n.instance, now),
+        );
+      } catch {
+        // Never fail teardown due to local config cleanup.
+      }
+    }
     say(
       verificationErrors.length
         ? `cleanup of ${n.instance} could not be verified`
@@ -154,7 +170,7 @@ export async function runTeardown(
     if (typeof images === "string") say(`note: registry images not checked: ${images}`);
     if (o.json)
       io.stdout(
-        `${JSON.stringify({ ok: verificationErrors.length === 0, instance: n.instance, deleted: [], leftovers: [], verificationErrors }, null, 2)}\n`,
+        `${JSON.stringify({ ok: verificationErrors.length === 0, instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), deleted: [], leftovers: [], verificationErrors }, null, 2)}\n`,
       );
     return verificationErrors.length === 0 ? EXIT_OK : EXIT_FAILED;
   }
@@ -284,10 +300,19 @@ export async function runTeardown(
   ];
   const total = elapsed() / 1000;
   const clean = left.length === 0 && verificationErrors.length === 0;
+  if (clean && !shouldSkipConfigWrite(rawIo.env)) {
+    try {
+      createStoredAuthManager(rawIo).updateConfig((cfg, now) =>
+        removeInstanceFromConfig(cfg, o.accountId, n.instance, now),
+      );
+    } catch {
+      // Never fail a completed teardown due to local config cleanup.
+    }
+  }
   const accessChecked = after?.accessReadable === true;
   if (o.json) {
     io.stdout(
-      `${JSON.stringify({ ok: clean, instance: n.instance, deleted: doomed, leftovers: left, access_checked: accessChecked, verificationErrors, warnings, steps: timings, total_seconds: total }, null, 2)}\n`,
+      `${JSON.stringify({ ok: clean, instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), deleted: doomed, leftovers: left, access_checked: accessChecked, verificationErrors, warnings, steps: timings, total_seconds: total }, null, 2)}\n`,
     );
   } else if (clean) {
     const certNote =

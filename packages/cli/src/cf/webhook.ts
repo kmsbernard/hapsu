@@ -11,6 +11,7 @@
 
 import { EXIT_FAILED, EXIT_OK, type Io, Redactor } from "../io.ts";
 import { CloudflareApi } from "./api.ts";
+import type { AuthSourceKind } from "./auth-resolver.ts";
 import { deps, type Tokens } from "./context.ts";
 import { workerUrl } from "./instance.ts";
 import type { InstanceNames } from "./naming.ts";
@@ -73,6 +74,7 @@ export interface WebhookAddOptions {
   readonly nonInteractive: boolean;
   /** Injectable UI for unit tests. */
   readonly ui?: WizardUi;
+  readonly authSource?: AuthSourceKind;
 }
 
 export async function runWebhookAdd(o: WebhookAddOptions, rawIo: Io): Promise<number> {
@@ -230,6 +232,7 @@ export async function runWebhookAdd(o: WebhookAddOptions, rawIo: Io): Promise<nu
     const report = {
       ok: true,
       instance: o.names.instance,
+      ...(o.authSource ? { auth_source: o.authSource } : {}),
       worker: ingestWorker,
       source: o.source,
       secret_name: secretName,
