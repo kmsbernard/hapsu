@@ -1,0 +1,437 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "0b6c8f1e-6d4a-4f53-8a57-6a2a3c1d9e01",
+      "received_at": "2026-11-28T18:40:30.400000Z",
+      "sent_at": "2026-11-28T18:40:30.000000Z",
+      "occurred_at": "2026-11-28T18:40:00.520000Z",
+      "original_at": "2026-11-28T18:40:00.120000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "App Opened",
+      "distinct_id": "rn-anon-1",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "rn-anon-1",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "18.1",
+      "app_version": "1.4.0",
+      "country_code": "KR",
+      "properties": {
+        "from_background": false
+      },
+      "context": {
+        "app": {
+          "build": "42",
+          "name": "Hapsu Demo",
+          "namespace": "dev.hapsu.demo",
+          "version": "1.4.0"
+        },
+        "device": {
+          "id": "B1D0E8A4-6C1F-4E7A-9C55-0D6E3F2A1B9C",
+          "manufacturer": "Apple",
+          "model": "iPhone15,2",
+          "name": "iPhone",
+          "type": "ios"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.20.5"
+        },
+        "locale": "ko-KR",
+        "network": {
+          "cellular": false,
+          "wifi": true
+        },
+        "os": {
+          "name": "iOS",
+          "version": "18.1"
+        },
+        "screen": {
+          "width": 393,
+          "height": 852,
+          "density": 3
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "5f0c7a52-3b0e-4b8f-9a39-1f9a2b7c6d10",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.20.5",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "0b6c8f1e-6d4a-4f53-8a57-6a2a3c1d9e02",
+      "received_at": "2026-11-28T18:40:30.400000Z",
+      "sent_at": "2026-11-28T18:40:30.000000Z",
+      "occurred_at": "2026-11-28T18:40:01.650000Z",
+      "original_at": "2026-11-28T18:40:01.250000Z",
+      "time_basis": "corrected",
+      "event_kind": "screen",
+      "event_name": "$screen",
+      "view_name": "Home",
+      "distinct_id": "rn-anon-1",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "rn-anon-1",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "18.1",
+      "app_version": "1.4.0",
+      "country_code": "KR",
+      "properties": {},
+      "context": {
+        "app": {
+          "build": "42",
+          "name": "Hapsu Demo",
+          "namespace": "dev.hapsu.demo",
+          "version": "1.4.0"
+        },
+        "device": {
+          "id": "B1D0E8A4-6C1F-4E7A-9C55-0D6E3F2A1B9C",
+          "manufacturer": "Apple",
+          "model": "iPhone15,2",
+          "name": "iPhone",
+          "type": "ios"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.20.5"
+        },
+        "locale": "ko-KR",
+        "network": {
+          "cellular": false,
+          "wifi": true
+        },
+        "os": {
+          "name": "iOS",
+          "version": "18.1"
+        },
+        "screen": {
+          "width": 393,
+          "height": 852,
+          "density": 3
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "5f0c7a52-3b0e-4b8f-9a39-1f9a2b7c6d10",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.20.5",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "0b6c8f1e-6d4a-4f53-8a57-6a2a3c1d9e03",
+      "received_at": "2026-11-28T18:40:30.400000Z",
+      "sent_at": "2026-11-28T18:40:30.000000Z",
+      "occurred_at": "2026-11-28T18:40:05.400000Z",
+      "original_at": "2026-11-28T18:40:05.000000Z",
+      "time_basis": "corrected",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "user-42",
+      "distinct_id_kind": "user",
+      "user_id": "user-42",
+      "anonymous_id": "rn-anon-1",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "18.1",
+      "app_version": "1.4.0",
+      "country_code": "KR",
+      "properties": {},
+      "traits": {
+        "email": "a@example.com",
+        "plan": "pro"
+      },
+      "context": {
+        "app": {
+          "build": "42",
+          "name": "Hapsu Demo",
+          "namespace": "dev.hapsu.demo",
+          "version": "1.4.0"
+        },
+        "device": {
+          "id": "B1D0E8A4-6C1F-4E7A-9C55-0D6E3F2A1B9C",
+          "manufacturer": "Apple",
+          "model": "iPhone15,2",
+          "name": "iPhone",
+          "type": "ios"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.20.5"
+        },
+        "locale": "ko-KR",
+        "network": {
+          "cellular": false,
+          "wifi": true
+        },
+        "os": {
+          "name": "iOS",
+          "version": "18.1"
+        },
+        "screen": {
+          "width": 393,
+          "height": 852,
+          "density": 3
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "5f0c7a52-3b0e-4b8f-9a39-1f9a2b7c6d10",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.20.5",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "0b6c8f1e-6d4a-4f53-8a57-6a2a3c1d9e04",
+      "received_at": "2026-11-28T18:40:30.400000Z",
+      "sent_at": "2026-11-28T18:40:30.000000Z",
+      "occurred_at": "2026-11-28T18:40:09.900000Z",
+      "original_at": "2026-11-28T18:40:09.500000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Order Completed",
+      "distinct_id": "user-42",
+      "distinct_id_kind": "user",
+      "user_id": "user-42",
+      "anonymous_id": "rn-anon-1",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "18.1",
+      "app_version": "1.4.0",
+      "country_code": "KR",
+      "properties": {
+        "order_id": "o-1",
+        "revenue": 19.99
+      },
+      "context": {
+        "app": {
+          "build": "42",
+          "name": "Hapsu Demo",
+          "namespace": "dev.hapsu.demo",
+          "version": "1.4.0"
+        },
+        "device": {
+          "id": "B1D0E8A4-6C1F-4E7A-9C55-0D6E3F2A1B9C",
+          "manufacturer": "Apple",
+          "model": "iPhone15,2",
+          "name": "iPhone",
+          "type": "ios"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.20.5"
+        },
+        "locale": "ko-KR",
+        "network": {
+          "cellular": false,
+          "wifi": true
+        },
+        "os": {
+          "name": "iOS",
+          "version": "18.1"
+        },
+        "screen": {
+          "width": 393,
+          "height": 852,
+          "density": 3
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "5f0c7a52-3b0e-4b8f-9a39-1f9a2b7c6d10",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.20.5",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "0b6c8f1e-6d4a-4f53-8a57-6a2a3c1d9e05",
+      "received_at": "2026-11-28T18:40:30.400000Z",
+      "sent_at": "2026-11-28T18:40:30.000000Z",
+      "occurred_at": "2026-11-28T18:40:10.400000Z",
+      "original_at": "2026-11-28T18:40:10.000000Z",
+      "time_basis": "corrected",
+      "event_kind": "group",
+      "event_name": "$groupidentify",
+      "distinct_id": "user-42",
+      "distinct_id_kind": "user",
+      "user_id": "user-42",
+      "anonymous_id": "rn-anon-1",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "18.1",
+      "app_version": "1.4.0",
+      "country_code": "KR",
+      "properties": {},
+      "traits": {
+        "name": "Acme"
+      },
+      "context": {
+        "app": {
+          "build": "42",
+          "name": "Hapsu Demo",
+          "namespace": "dev.hapsu.demo",
+          "version": "1.4.0"
+        },
+        "device": {
+          "id": "B1D0E8A4-6C1F-4E7A-9C55-0D6E3F2A1B9C",
+          "manufacturer": "Apple",
+          "model": "iPhone15,2",
+          "name": "iPhone",
+          "type": "ios"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.20.5"
+        },
+        "locale": "ko-KR",
+        "network": {
+          "cellular": false,
+          "wifi": true
+        },
+        "os": {
+          "name": "iOS",
+          "version": "18.1"
+        },
+        "screen": {
+          "width": 393,
+          "height": 852,
+          "density": 3
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "5f0c7a52-3b0e-4b8f-9a39-1f9a2b7c6d10",
+        "groupId": "org-9",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.20.5",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "0b6c8f1e-6d4a-4f53-8a57-6a2a3c1d9e06",
+      "received_at": "2026-11-28T18:40:30.400000Z",
+      "sent_at": "2026-11-28T18:40:30.000000Z",
+      "occurred_at": "2026-11-28T18:40:11.400000Z",
+      "original_at": "2026-11-28T18:40:11.000000Z",
+      "time_basis": "corrected",
+      "event_kind": "alias",
+      "event_name": "$create_alias",
+      "distinct_id": "user-43",
+      "distinct_id_kind": "user",
+      "user_id": "user-43",
+      "anonymous_id": "rn-anon-1",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "18.1",
+      "app_version": "1.4.0",
+      "country_code": "KR",
+      "properties": {},
+      "context": {
+        "app": {
+          "build": "42",
+          "name": "Hapsu Demo",
+          "namespace": "dev.hapsu.demo",
+          "version": "1.4.0"
+        },
+        "device": {
+          "id": "B1D0E8A4-6C1F-4E7A-9C55-0D6E3F2A1B9C",
+          "manufacturer": "Apple",
+          "model": "iPhone15,2",
+          "name": "iPhone",
+          "type": "ios"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.20.5"
+        },
+        "locale": "ko-KR",
+        "network": {
+          "cellular": false,
+          "wifi": true
+        },
+        "os": {
+          "name": "iOS",
+          "version": "18.1"
+        },
+        "screen": {
+          "width": 393,
+          "height": 852,
+          "density": 3
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "5f0c7a52-3b0e-4b8f-9a39-1f9a2b7c6d10",
+        "previousId": "user-42",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.20.5",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_segment_rn",
+      "from_id": "rn-anon-1",
+      "to_id": "user-42",
+      "received_at": "2026-11-28T18:40:30.400000Z",
+      "occurred_at": "2026-11-28T18:40:05.400000Z",
+      "event_id": "0b6c8f1e-6d4a-4f53-8a57-6a2a3c1d9e03",
+      "edge_type": "identify",
+      "source_protocol": "segment",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_rn",
+      "from_id": "user-42",
+      "to_id": "user-43",
+      "received_at": "2026-11-28T18:40:30.400000Z",
+      "occurred_at": "2026-11-28T18:40:11.400000Z",
+      "event_id": "0b6c8f1e-6d4a-4f53-8a57-6a2a3c1d9e06",
+      "edge_type": "alias",
+      "source_protocol": "segment",
+      "normalization_version": 2
+    }
+  ]
+}

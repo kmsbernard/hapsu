@@ -4,6 +4,7 @@
     "allowImportingTsExtensions": true
   },
   "include": [
+    "cli",
     "core",
     "protocols",
     "runtimes",

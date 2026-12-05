@@ -1,0 +1,70 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "7a1e2b3c-4d5e-4f60-8172-93a4b5c6d701",
+      "received_at": "2026-11-28T18:41:02.300000Z",
+      "sent_at": "2026-11-28T18:41:02.000000Z",
+      "occurred_at": "2026-11-28T18:41:00.300000Z",
+      "original_at": "2026-11-28T18:41:00.000000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Signup Started",
+      "distinct_id": "rn-anon-2",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "rn-anon-2",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "15",
+      "app_version": "1.4.0",
+      "country_code": "KR",
+      "properties": {},
+      "context": {
+        "app": {
+          "build": "42",
+          "name": "Hapsu Demo",
+          "namespace": "dev.hapsu.demo",
+          "version": "1.4.0"
+        },
+        "device": {
+          "id": "",
+          "manufacturer": "Google",
+          "model": "Pixel 8",
+          "name": "shiba",
+          "type": "android"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.20.5"
+        },
+        "locale": "ko-KR",
+        "network": {
+          "cellular": false,
+          "wifi": true
+        },
+        "os": {
+          "name": "Android",
+          "version": "15"
+        },
+        "screen": {
+          "width": 393,
+          "height": 852,
+          "density": 3
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "5f0c7a52-3b0e-4b8f-9a39-1f9a2b7c6d10",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.20.5",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

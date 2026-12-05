@@ -7,6 +7,7 @@ import {
   attachAdapters,
   base64ToBytes,
   checkLayer1Invariants,
+  compareGoldenRows,
   extractPrivacyMarkers,
   type FailureItem,
   type FixtureOutcome,
@@ -18,6 +19,7 @@ import {
   type ProtocolHarness,
   protocolFromFixturePath,
   type ReplayPassOutput,
+  type RowsFile,
   type Sender,
 } from "@hapsu/harness/core";
 import credentials from "@hapsu/harness/credentials.json" with { type: "json" };
@@ -52,7 +54,8 @@ function isAuxiliaryJson(path: string): boolean {
   return (
     path.endsWith(".rows.json") ||
     path.endsWith(".calls.json") ||
-    path.endsWith("legacy-sidecars.json")
+    path.endsWith("legacy-sidecars.json") ||
+    path === "fixtures/rows-changelog.json"
   );
 }
 
@@ -238,11 +241,35 @@ export async function replayOnce(
   }
 }
 
+export interface HarnessTestConfig {
+  readonly skipGolden?: boolean;
+  readonly dumpActual?: boolean;
+  readonly filterProtocol?: string;
+  readonly filterSender?: string;
+  readonly filterFixture?: string;
+}
+
+export function readHarnessTestConfig(): HarnessTestConfig {
+  const raw = (env as unknown as Record<string, unknown>).HARNESS_TEST_CONFIG;
+  if (typeof raw !== "string" || raw.length === 0) return {};
+  try {
+    return JSON.parse(raw) as HarnessTestConfig;
+  } catch {
+    return {};
+  }
+}
+
 export async function runFixtureLayer1(
   fixture: LoadedFixture,
   manifest: ProtocolHarness,
+  options: {
+    readonly goldenRows?: RowsFile | undefined;
+    readonly checkGolden?: boolean | undefined;
+  } = {},
 ): Promise<{
   readonly outcome: FixtureOutcome;
+  readonly passA?: ReplayPassOutput | undefined;
+  readonly decodedText?: string | null | undefined;
   readonly privacyMarkers: {
     readonly hasClientIp: boolean;
     readonly hasUa: boolean;
@@ -309,6 +336,7 @@ export async function runFixtureLayer1(
         hasCallFacts: false,
         failures,
       },
+      decodedText: decoded.text,
       privacyMarkers: { hasClientIp: false, hasUa: false, hasUrlQuery: false },
     };
   }
@@ -336,7 +364,7 @@ export async function runFixtureLayer1(
     });
   }
 
-  const failures = checkLayer1Invariants({
+  const layer1Failures = checkLayer1Invariants({
     fixture,
     manifest,
     sender,
@@ -349,6 +377,28 @@ export async function runFixtureLayer1(
     strictPass,
   });
 
+  // Layer 3 — golden rows (§7.2, H1b): run on ingest fixtures when enabled.
+  const goldenFailures: FailureItem[] = [];
+  if (isIngest && options.checkGolden) {
+    if (!options.goldenRows) {
+      goldenFailures.push({
+        fixtureId: fixture.id,
+        protocol: manifest.protocol,
+        senderId: sender.id,
+        check: "golden_rows",
+        groupKey: "golden_rows:missing",
+        detail: `No golden rows file found for ${fixture.id}`,
+      });
+    } else {
+      const cmp = compareGoldenRows(
+        fixture,
+        { events: passA.events, identityEdges: passA.identityEdges },
+        options.goldenRows,
+      );
+      goldenFailures.push(...cmp.failures);
+    }
+  }
+
   const markers = extractPrivacyMarkers(decoded, rawReq, manifest);
   return {
     outcome: {
@@ -356,8 +406,10 @@ export async function runFixtureLayer1(
       routeKind: classification.kind,
       adapted: true,
       hasCallFacts: false,
-      failures,
+      failures: [...layer1Failures, ...goldenFailures],
     },
+    passA,
+    decodedText: decoded.text,
     privacyMarkers: {
       hasClientIp: fixture.client_ip.length > 0,
       hasUa: markers.userAgents.length > 0,

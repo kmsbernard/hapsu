@@ -409,6 +409,16 @@ export function checkLayer1Invariants(input: Layer1Input): readonly FailureItem[
         );
       }
     }
+  } else if (rowIds.length > 1) {
+    // Even when a protocol sends no wire event IDs, emitted rows must have distinct IDs.
+    const seen = new Set<string>();
+    for (const id of rowIds) {
+      if (seen.has(id)) {
+        fail("event_ids", "event_ids:duplicate", `Duplicate emitted event_id "${id}"`);
+        break;
+      }
+      seen.add(id);
+    }
   }
 
   // 5. Time basis

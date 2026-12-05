@@ -15,6 +15,7 @@ import {
 } from "../../core/index.ts";
 import credentials from "../../credentials.json" with { type: "json" };
 import legacySidecars from "./legacy-sidecars.json" with { type: "json" };
+import { renderSegmentBatch } from "./render.ts";
 
 const INGEST_PATHS = new Set([
   "/v1/b",
@@ -205,6 +206,7 @@ const wire: WireSpec = {
   findKeys,
   extractUserAgents,
   fakeKeys,
+  render: renderSegmentBatch,
 };
 
 const senders: readonly Sender[] = [
@@ -302,5 +304,58 @@ export const segmentManifest: ProtocolHarness = {
   protocol: "segment",
   wire,
   senders,
+  uncovered: [
+    {
+      kind: "route",
+      target: "POST /v1/track",
+      reason:
+        "Single-call HTTP API route; pinned SDKs use /v1/batch, /v1/b, or /v1/t (covered by routes.test.ts)",
+    },
+    {
+      kind: "route",
+      target: "POST /v1/identify",
+      reason:
+        "Single-call HTTP API route; pinned SDKs use /v1/batch, /v1/b, or /v1/i (covered by routes.test.ts)",
+    },
+    {
+      kind: "route",
+      target: "POST /v1/page",
+      reason:
+        "Single-call HTTP API route; pinned SDKs use /v1/batch, /v1/b, or /v1/p (covered by routes.test.ts)",
+    },
+    {
+      kind: "route",
+      target: "POST /v1/screen",
+      reason:
+        "Single-call HTTP API route; pinned SDKs use /v1/batch or /v1/b (covered by routes.test.ts)",
+    },
+    {
+      kind: "route",
+      target: "POST /v1/group",
+      reason:
+        "Single-call HTTP API route; pinned SDKs use /v1/batch, /v1/b, or /v1/g (covered by routes.test.ts)",
+    },
+    {
+      kind: "route",
+      target: "POST /v1/alias",
+      reason:
+        "Single-call HTTP API route; pinned SDKs use /v1/batch or /v1/b (covered by routes.test.ts)",
+    },
+    {
+      kind: "route",
+      target: "POST /v1/s",
+      reason: "Short screen route not emitted by web SDK recordings",
+    },
+    {
+      kind: "route",
+      target: "POST /v1/a",
+      reason: "Short alias route not yet included in legacy recorded-web checkpoints",
+    },
+    {
+      kind: "journey",
+      target: "web:alias",
+      reason: "Legacy PoC 5 recorded-web checkpoints did not record an alias() call",
+    },
+  ],
   legacySidecars: legacySidecars as readonly LegacyDirSidecar[],
 };

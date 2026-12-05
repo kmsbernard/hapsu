@@ -1,0 +1,75 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "689a370a-2eae-4b01-a1b1-445a9622a085",
+      "received_at": "2026-11-29T08:07:24.148000Z",
+      "sent_at": "2026-11-29T08:07:23.712000Z",
+      "occurred_at": "2026-11-29T08:07:21.032000Z",
+      "original_at": "2026-11-29T08:07:20.596000Z",
+      "time_basis": "corrected",
+      "event_kind": "group",
+      "event_name": "$groupidentify",
+      "distinct_id": "rn-seg-user-1",
+      "distinct_id_kind": "user",
+      "user_id": "rn-seg-user-1",
+      "anonymous_id": "54442244-1727-48f5-9538-e591a6a835e4",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {},
+      "traits": {
+        "name": "Acme",
+        "employees": 11
+      },
+      "context": {
+        "app": {
+          "build": "1",
+          "name": "Hapsu RN Recorder",
+          "namespace": "dev.hapsu.rnrecorder",
+          "version": "1.0.0"
+        },
+        "device": {
+          "manufacturer": "Google",
+          "model": "sdk_gphone64_arm64",
+          "name": "emu64a",
+          "type": "android"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.24.2"
+        },
+        "locale": "en-US",
+        "network": {
+          "cellular": false,
+          "wifi": true
+        },
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "screen": {
+          "width": 1080,
+          "height": 2400,
+          "density": 2.625
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "63aab057-8cf5-4aed-9231-32707fa49c49",
+        "groupId": "org-9",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.24.2",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

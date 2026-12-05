@@ -1,0 +1,134 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a22656-4009-7727-98d0-c04cad49fc29",
+      "received_at": "2026-11-29T08:12:00.000000Z",
+      "sent_at": "2026-11-29T08:05:27.210000Z",
+      "occurred_at": "2026-11-29T08:11:49.210000Z",
+      "original_at": "2026-11-29T08:05:16.420000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Application Installed",
+      "distinct_id": "01a22656-4001-7173-ab7e-a8b135c18aef",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a22656-4001-7173-ab7e-a8b135c18aef",
+      "session_id": "01a22656-4003-7db8-aa62-a5f4b60eb910",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$is_emulator": true,
+        "$react_native_version": "0.88.1",
+        "$session_id": "01a22656-4003-7db8-aa62-a5f4b60eb910",
+        "$process_person_profile": false,
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Google",
+          "name": "sdk_gphone64_arm64"
+        },
+        "locale": "en-US",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 411.42857142857144,
+          "height": 914.2857142857143
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "4.87.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "4.87.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a22656-40c9-78ea-9b2e-cb65e8ce84e1",
+      "received_at": "2026-11-29T08:12:00.000000Z",
+      "sent_at": "2026-11-29T08:05:27.210000Z",
+      "occurred_at": "2026-11-29T08:11:49.407000Z",
+      "original_at": "2026-11-29T08:05:16.617000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Application Opened",
+      "distinct_id": "01a22656-4001-7173-ab7e-a8b135c18aef",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a22656-4001-7173-ab7e-a8b135c18aef",
+      "session_id": "01a22656-4003-7db8-aa62-a5f4b60eb910",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$is_emulator": true,
+        "$session_id": "01a22656-4003-7db8-aa62-a5f4b60eb910",
+        "$process_person_profile": false,
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Google",
+          "name": "sdk_gphone64_arm64"
+        },
+        "locale": "en-US",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 411.42857142857144,
+          "height": 914.2857142857143
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "4.87.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "4.87.3",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

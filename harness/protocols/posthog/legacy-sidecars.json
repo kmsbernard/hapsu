@@ -7,7 +7,7 @@
     "version": "7.91.4",
     "origin": "recorded",
     "upstream": "stub",
-    "default_received_at": "2026-11-29T03:05:00.000Z",
+    "default_received_at": "2026-11-29T01:02:03.456Z",
     "default_client_ip": "192.0.2.10",
     "file_overrides": {
       "capture_gzip-1.json": {
@@ -36,7 +36,7 @@
     "version": "4.87.3",
     "origin": "constructed",
     "upstream": "stub",
-    "default_received_at": "2026-11-29T03:05:00.000Z",
+    "default_received_at": "2026-11-29T01:02:03.456Z",
     "default_client_ip": "192.0.2.10",
     "file_overrides": {
       "android-1.json": {

@@ -1,0 +1,10 @@
+[
+  {
+    "timestamp": "2026-12-05T12:45:11.620Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "H1b: initial golden rows for existing Segment and PostHog fixtures",
+    "files_written": 110,
+    "summary": "First generation: 221 fixtures written across 110 .rows.json files"
+  }
+]

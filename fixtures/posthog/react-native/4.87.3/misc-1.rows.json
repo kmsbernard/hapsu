@@ -1,0 +1,208 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "019ac9e2-0006-7000-8000-000000000006",
+      "received_at": "2026-11-29T01:02:03.456000Z",
+      "sent_at": "2026-11-29T03:03:04.000000Z",
+      "occurred_at": "2026-11-29T01:01:59.456000Z",
+      "original_at": "2026-11-29T03:03:00.000000Z",
+      "time_basis": "corrected",
+      "event_kind": "alias",
+      "event_name": "$create_alias",
+      "distinct_id": "user-77",
+      "distinct_id_kind": "unknown",
+      "session_id": "019ac9e2-0000-7000-8000-00000000a001",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "18.1",
+      "app_version": "1.4.0",
+      "country_code": "KR",
+      "properties": {
+        "$is_emulator": false,
+        "$session_id": "019ac9e2-0000-7000-8000-00000000a001",
+        "distinct_id": "user-77",
+        "alias": "legacy-77"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "18.1"
+        },
+        "app": {
+          "name": "Hapsu Demo",
+          "version": "1.4.0",
+          "build": "17",
+          "namespace": "dev.hapsu.demo"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "iPhone 15"
+        },
+        "locale": "ko-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 393,
+          "height": 852
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "4.87.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "4.87.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "019ac9e2-0007-7000-8000-000000000007",
+      "received_at": "2026-11-29T01:02:03.456000Z",
+      "sent_at": "2026-11-29T03:03:04.000000Z",
+      "occurred_at": "2026-11-29T01:02:00.456000Z",
+      "original_at": "2026-11-29T03:03:01.000000Z",
+      "time_basis": "corrected",
+      "event_kind": "group",
+      "event_name": "$groupidentify",
+      "distinct_id": "user-77",
+      "distinct_id_kind": "unknown",
+      "session_id": "019ac9e2-0000-7000-8000-00000000a001",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "18.1",
+      "app_version": "1.4.0",
+      "country_code": "KR",
+      "properties": {
+        "$is_emulator": false,
+        "$session_id": "019ac9e2-0000-7000-8000-00000000a001"
+      },
+      "traits": {
+        "name": "Acme"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "18.1"
+        },
+        "app": {
+          "name": "Hapsu Demo",
+          "version": "1.4.0",
+          "build": "17",
+          "namespace": "dev.hapsu.demo"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "group_type": "company",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "iPhone 15"
+        },
+        "locale": "ko-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 393,
+          "height": 852
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "4.87.3"
+        },
+        "groupId": "acme"
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "4.87.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "019ac9e2-0008-7000-8000-000000000008",
+      "received_at": "2026-11-29T01:02:03.456000Z",
+      "sent_at": "2026-11-29T03:03:04.000000Z",
+      "occurred_at": "2026-11-29T01:02:01.456000Z",
+      "original_at": "2026-11-29T03:03:02.000000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "$set",
+      "distinct_id": "user-77",
+      "distinct_id_kind": "user",
+      "user_id": "user-77",
+      "session_id": "019ac9e2-0000-7000-8000-00000000a001",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "18.1",
+      "app_version": "1.4.0",
+      "country_code": "KR",
+      "properties": {
+        "$is_emulator": false,
+        "$unset": ["plan"],
+        "$session_id": "019ac9e2-0000-7000-8000-00000000a001",
+        "$process_person_profile": true,
+        "$is_identified": true
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "18.1"
+        },
+        "app": {
+          "name": "Hapsu Demo",
+          "version": "1.4.0",
+          "build": "17",
+          "namespace": "dev.hapsu.demo"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "iPhone 15"
+        },
+        "locale": "ko-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 393,
+          "height": 852
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "4.87.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "4.87.3",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_posthog",
+      "from_id": "legacy-77",
+      "to_id": "user-77",
+      "received_at": "2026-11-29T01:02:03.456000Z",
+      "occurred_at": "2026-11-29T01:01:59.456000Z",
+      "event_id": "019ac9e2-0006-7000-8000-000000000006",
+      "edge_type": "alias",
+      "source_protocol": "posthog",
+      "normalization_version": 2
+    }
+  ]
+}

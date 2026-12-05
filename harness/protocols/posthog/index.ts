@@ -15,6 +15,7 @@ import {
 } from "../../core/index.ts";
 import credentials from "../../credentials.json" with { type: "json" };
 import legacySidecars from "./legacy-sidecars.json" with { type: "json" };
+import { renderPostHogBatch } from "./render.ts";
 
 const INGEST_PATHS = new Set([
   "/batch/",
@@ -297,6 +298,7 @@ const wire: WireSpec = {
   findKeys,
   extractUserAgents,
   fakeKeys,
+  render: renderPostHogBatch,
 };
 
 const senders: readonly Sender[] = [
@@ -380,5 +382,35 @@ export const posthogManifest: ProtocolHarness = {
   protocol: "posthog",
   wire,
   senders,
+  uncovered: [
+    {
+      kind: "route",
+      target: "POST /capture",
+      reason:
+        "Single-event HTTP capture route; pinned SDKs send /batch/ or /e/ (covered by parse.test.ts)",
+    },
+    {
+      kind: "route",
+      target: "POST /decide",
+      reason: "Legacy pre-4.x flags route; pinned SDKs call /flags/ (covered by aux.test.ts)",
+    },
+    {
+      kind: "route",
+      target: "GET /api/feature_flag/local_evaluation",
+      reason:
+        "Legacy local evaluation route; pinned posthog-python 7.91.4 calls /flags/definitions (covered by aux.test.ts)",
+    },
+    {
+      kind: "route",
+      target: "GET /api/surveys",
+      reason:
+        "Surveys disabled by remote config (surveys: false), so pinned SDKs do not call it (covered by aux.test.ts)",
+    },
+    {
+      kind: "journey",
+      target: "web:alias",
+      reason: "Legacy PoC 5 recorded-web checkpoints did not record an alias() call",
+    },
+  ],
   legacySidecars: legacySidecars as readonly LegacyDirSidecar[],
 };

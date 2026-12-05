@@ -1,0 +1,47 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "1f11642f-b23b-4d04-9dd5-abfc47b8d075",
+      "received_at": "2026-11-29T01:02:03.456000Z",
+      "sent_at": "2026-11-28T18:32:57.234119Z",
+      "occurred_at": "2026-11-29T01:02:03.455985Z",
+      "original_at": "2026-11-28T18:32:57.234104Z",
+      "time_basis": "corrected",
+      "event_kind": "alias",
+      "event_name": "$create_alias",
+      "distinct_id": "anon-7",
+      "distinct_id_kind": "unknown",
+      "platform": "server",
+      "properties": {
+        "distinct_id": "anon-7",
+        "alias": "user-42",
+        "$geoip_disable": true,
+        "$is_server": true
+      },
+      "context": {
+        "library": {
+          "name": "posthog-python",
+          "version": "7.91.4"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-python",
+      "sdk_version": "7.91.4",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_posthog",
+      "from_id": "user-42",
+      "to_id": "anon-7",
+      "received_at": "2026-11-29T01:02:03.456000Z",
+      "occurred_at": "2026-11-29T01:02:03.455985Z",
+      "event_id": "1f11642f-b23b-4d04-9dd5-abfc47b8d075",
+      "edge_type": "alias",
+      "source_protocol": "posthog",
+      "normalization_version": 2
+    }
+  ]
+}

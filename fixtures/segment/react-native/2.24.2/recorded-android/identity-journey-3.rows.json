@@ -1,0 +1,70 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "4eac7ad1-0d79-42fa-8ce6-c0cd3d7c55f9",
+      "received_at": "2026-11-29T08:09:32.020000Z",
+      "sent_at": "2026-11-29T08:09:31.582000Z",
+      "occurred_at": "2026-11-29T08:09:29.149000Z",
+      "original_at": "2026-11-29T08:09:28.711000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "after_settings",
+      "distinct_id": "rn-user-A",
+      "distinct_id_kind": "user",
+      "user_id": "rn-user-A",
+      "anonymous_id": "fdef530c-3abf-443b-ab65-816d20ca2e00",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {},
+      "context": {
+        "app": {
+          "build": "1",
+          "name": "Hapsu RN Recorder",
+          "namespace": "dev.hapsu.rnrecorder",
+          "version": "1.0.0"
+        },
+        "device": {
+          "manufacturer": "Google",
+          "model": "sdk_gphone64_arm64",
+          "name": "emu64a",
+          "type": "android"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.24.2"
+        },
+        "locale": "en-US",
+        "network": {
+          "cellular": false,
+          "wifi": true
+        },
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "screen": {
+          "width": 1080,
+          "height": 2400,
+          "density": 2.625
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "63aab057-8cf5-4aed-9231-32707fa49c49",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.24.2",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

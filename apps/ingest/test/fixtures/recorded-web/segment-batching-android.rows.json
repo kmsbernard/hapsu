@@ -1,0 +1,778 @@
+{
+  "requests": {
+    "10": {
+      "events": [
+        {
+          "project_id": "proj_segment_rn",
+          "event_id": "ajs-next-1795967387809-68d3f097-604b-4721-ba36-ee7a9a404fcd",
+          "received_at": "2026-11-29T15:50:00.000000Z",
+          "sent_at": "2026-11-29T15:49:48.067000Z",
+          "occurred_at": "2026-11-29T15:49:59.742000Z",
+          "original_at": "2026-11-29T15:49:47.809000Z",
+          "time_basis": "corrected",
+          "event_kind": "page",
+          "event_name": "$pageview",
+          "page_host": "127.0.0.1",
+          "page_path": "/landing",
+          "referrer_host": "localhost",
+          "distinct_id": "d3f09760-4bc7-41fa-b6ee-7a9a404fcd92",
+          "distinct_id_kind": "anonymous",
+          "anonymous_id": "d3f09760-4bc7-41fa-b6ee-7a9a404fcd92",
+          "platform": "web",
+          "country_code": "KR",
+          "properties": {
+            "path": "/landing",
+            "referrer": "http://localhost:18765/",
+            "search": "",
+            "title": "Fixture /landing",
+            "url": "http://127.0.0.1:18765/landing"
+          },
+          "context": {
+            "page": {
+              "path": "/landing",
+              "referrer": "http://localhost:18765/",
+              "search": "",
+              "title": "Fixture /landing",
+              "url": "http://127.0.0.1:18765/landing"
+            },
+            "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
+            "userAgentData": {
+              "brands": [
+                {
+                  "brand": "HeadlessChrome",
+                  "version": "159"
+                },
+                {
+                  "brand": "Not/A)Brand",
+                  "version": "8"
+                },
+                {
+                  "brand": "Chromium",
+                  "version": "159"
+                }
+              ],
+              "mobile": true,
+              "platform": "Android"
+            },
+            "locale": "en-US",
+            "library": {
+              "name": "analytics.js",
+              "version": "next-1.84.4"
+            },
+            "timezone": "UTC",
+            "hapsu": {
+              "geo": {
+                "region": "Seoul",
+                "city": "Seoul"
+              }
+            }
+          },
+          "source_protocol": "segment",
+          "sdk_name": "analytics.js",
+          "sdk_version": "next-1.84.4",
+          "normalization_version": 2
+        }
+      ],
+      "identity_edges": []
+    },
+    "11": {
+      "events": [
+        {
+          "project_id": "proj_segment_rn",
+          "event_id": "ajs-next-1795967388123-97604bc7-21fa-46ee-ba9a-404fcd92b31f",
+          "received_at": "2026-11-29T15:50:00.000000Z",
+          "sent_at": "2026-11-29T15:49:48.380000Z",
+          "occurred_at": "2026-11-29T15:49:59.743000Z",
+          "original_at": "2026-11-29T15:49:48.123000Z",
+          "time_basis": "corrected",
+          "event_kind": "page",
+          "event_name": "$pageview",
+          "view_name": "Synthetic SPA",
+          "page_host": "127.0.0.1",
+          "page_path": "/spa",
+          "referrer_host": "localhost",
+          "distinct_id": "d3f09760-4bc7-41fa-b6ee-7a9a404fcd92",
+          "distinct_id_kind": "anonymous",
+          "anonymous_id": "d3f09760-4bc7-41fa-b6ee-7a9a404fcd92",
+          "platform": "web",
+          "country_code": "KR",
+          "properties": {
+            "path": "/spa",
+            "referrer": "http://localhost:18765/",
+            "search": "?step=2",
+            "title": "Fixture SPA",
+            "url": "http://127.0.0.1:18765/spa?step=2",
+            "name": "Synthetic SPA"
+          },
+          "context": {
+            "page": {
+              "path": "/spa",
+              "referrer": "http://localhost:18765/",
+              "search": "?step=2",
+              "title": "Fixture SPA",
+              "url": "http://127.0.0.1:18765/spa?step=2"
+            },
+            "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
+            "userAgentData": {
+              "brands": [
+                {
+                  "brand": "HeadlessChrome",
+                  "version": "159"
+                },
+                {
+                  "brand": "Not/A)Brand",
+                  "version": "8"
+                },
+                {
+                  "brand": "Chromium",
+                  "version": "159"
+                }
+              ],
+              "mobile": true,
+              "platform": "Android"
+            },
+            "locale": "en-US",
+            "library": {
+              "name": "analytics.js",
+              "version": "next-1.84.4"
+            },
+            "campaign": {},
+            "timezone": "UTC",
+            "hapsu": {
+              "geo": {
+                "region": "Seoul",
+                "city": "Seoul"
+              }
+            }
+          },
+          "source_protocol": "segment",
+          "sdk_name": "analytics.js",
+          "sdk_version": "next-1.84.4",
+          "normalization_version": 2
+        }
+      ],
+      "identity_edges": []
+    },
+    "12": {
+      "events": [
+        {
+          "project_id": "proj_segment_rn",
+          "event_id": "ajs-next-1795967388434-4bc721fa-36ee-4a9a-804f-cd92b31fab5a",
+          "received_at": "2026-11-29T15:50:00.000000Z",
+          "sent_at": "2026-11-29T15:49:48.692000Z",
+          "occurred_at": "2026-11-29T15:49:59.742000Z",
+          "original_at": "2026-11-29T15:49:48.434000Z",
+          "time_basis": "corrected",
+          "event_kind": "track",
+          "event_name": "Synthetic Anonymous",
+          "page_host": "127.0.0.1",
+          "page_path": "/spa",
+          "referrer_host": "localhost",
+          "distinct_id": "d3f09760-4bc7-41fa-b6ee-7a9a404fcd92",
+          "distinct_id_kind": "anonymous",
+          "anonymous_id": "d3f09760-4bc7-41fa-b6ee-7a9a404fcd92",
+          "platform": "web",
+          "country_code": "KR",
+          "properties": {},
+          "context": {
+            "page": {
+              "path": "/spa",
+              "referrer": "http://localhost:18765/",
+              "search": "?step=2",
+              "title": "Fixture SPA",
+              "url": "http://127.0.0.1:18765/spa?step=2"
+            },
+            "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
+            "userAgentData": {
+              "brands": [
+                {
+                  "brand": "HeadlessChrome",
+                  "version": "159"
+                },
+                {
+                  "brand": "Not/A)Brand",
+                  "version": "8"
+                },
+                {
+                  "brand": "Chromium",
+                  "version": "159"
+                }
+              ],
+              "mobile": true,
+              "platform": "Android"
+            },
+            "locale": "en-US",
+            "library": {
+              "name": "analytics.js",
+              "version": "next-1.84.4"
+            },
+            "campaign": {},
+            "timezone": "UTC",
+            "hapsu": {
+              "geo": {
+                "region": "Seoul",
+                "city": "Seoul"
+              }
+            }
+          },
+          "source_protocol": "segment",
+          "sdk_name": "analytics.js",
+          "sdk_version": "next-1.84.4",
+          "normalization_version": 2
+        }
+      ],
+      "identity_edges": []
+    },
+    "13": {
+      "events": [
+        {
+          "project_id": "proj_segment_rn",
+          "event_id": "ajs-next-1795967388749-21fa36ee-7a9a-404f-8d92-b31fab5a0031",
+          "received_at": "2026-11-29T15:50:00.000000Z",
+          "sent_at": "2026-11-29T15:49:49.004000Z",
+          "occurred_at": "2026-11-29T15:49:59.745000Z",
+          "original_at": "2026-11-29T15:49:48.749000Z",
+          "time_basis": "corrected",
+          "event_kind": "identify",
+          "event_name": "$identify",
+          "page_host": "127.0.0.1",
+          "page_path": "/spa",
+          "referrer_host": "localhost",
+          "distinct_id": "synthetic-web-user",
+          "distinct_id_kind": "user",
+          "user_id": "synthetic-web-user",
+          "anonymous_id": "d3f09760-4bc7-41fa-b6ee-7a9a404fcd92",
+          "platform": "web",
+          "country_code": "KR",
+          "properties": {},
+          "traits": {
+            "tier": "example"
+          },
+          "context": {
+            "page": {
+              "path": "/spa",
+              "referrer": "http://localhost:18765/",
+              "search": "?step=2",
+              "title": "Fixture SPA",
+              "url": "http://127.0.0.1:18765/spa?step=2"
+            },
+            "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
+            "userAgentData": {
+              "brands": [
+                {
+                  "brand": "HeadlessChrome",
+                  "version": "159"
+                },
+                {
+                  "brand": "Not/A)Brand",
+                  "version": "8"
+                },
+                {
+                  "brand": "Chromium",
+                  "version": "159"
+                }
+              ],
+              "mobile": true,
+              "platform": "Android"
+            },
+            "locale": "en-US",
+            "library": {
+              "name": "analytics.js",
+              "version": "next-1.84.4"
+            },
+            "campaign": {},
+            "timezone": "UTC",
+            "hapsu": {
+              "geo": {
+                "region": "Seoul",
+                "city": "Seoul"
+              }
+            }
+          },
+          "source_protocol": "segment",
+          "sdk_name": "analytics.js",
+          "sdk_version": "next-1.84.4",
+          "normalization_version": 2
+        }
+      ],
+      "identity_edges": [
+        {
+          "project_id": "proj_segment_rn",
+          "from_id": "d3f09760-4bc7-41fa-b6ee-7a9a404fcd92",
+          "to_id": "synthetic-web-user",
+          "received_at": "2026-11-29T15:50:00.000000Z",
+          "occurred_at": "2026-11-29T15:49:59.745000Z",
+          "event_id": "ajs-next-1795967388749-21fa36ee-7a9a-404f-8d92-b31fab5a0031",
+          "edge_type": "identify",
+          "source_protocol": "segment",
+          "normalization_version": 2
+        }
+      ]
+    },
+    "14": {
+      "events": [
+        {
+          "project_id": "proj_segment_rn",
+          "event_id": "ajs-next-1795967389058-36ee7a9a-404f-4d92-b31f-ab5a00317070",
+          "received_at": "2026-11-29T15:50:00.000000Z",
+          "sent_at": "2026-11-29T15:49:49.315000Z",
+          "occurred_at": "2026-11-29T15:49:59.743000Z",
+          "original_at": "2026-11-29T15:49:49.058000Z",
+          "time_basis": "corrected",
+          "event_kind": "group",
+          "event_name": "$groupidentify",
+          "page_host": "127.0.0.1",
+          "page_path": "/spa",
+          "referrer_host": "localhost",
+          "distinct_id": "synthetic-web-user",
+          "distinct_id_kind": "user",
+          "user_id": "synthetic-web-user",
+          "anonymous_id": "d3f09760-4bc7-41fa-b6ee-7a9a404fcd92",
+          "platform": "web",
+          "country_code": "KR",
+          "properties": {},
+          "traits": {
+            "plan": "example"
+          },
+          "context": {
+            "page": {
+              "path": "/spa",
+              "referrer": "http://localhost:18765/",
+              "search": "?step=2",
+              "title": "Fixture SPA",
+              "url": "http://127.0.0.1:18765/spa?step=2"
+            },
+            "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
+            "userAgentData": {
+              "brands": [
+                {
+                  "brand": "HeadlessChrome",
+                  "version": "159"
+                },
+                {
+                  "brand": "Not/A)Brand",
+                  "version": "8"
+                },
+                {
+                  "brand": "Chromium",
+                  "version": "159"
+                }
+              ],
+              "mobile": true,
+              "platform": "Android"
+            },
+            "locale": "en-US",
+            "library": {
+              "name": "analytics.js",
+              "version": "next-1.84.4"
+            },
+            "campaign": {},
+            "timezone": "UTC",
+            "groupId": "synthetic-web-group",
+            "hapsu": {
+              "geo": {
+                "region": "Seoul",
+                "city": "Seoul"
+              }
+            }
+          },
+          "source_protocol": "segment",
+          "sdk_name": "analytics.js",
+          "sdk_version": "next-1.84.4",
+          "normalization_version": 2
+        }
+      ],
+      "identity_edges": []
+    },
+    "15": {
+      "events": [
+        {
+          "project_id": "proj_segment_rn",
+          "event_id": "ajs-next-1795967389367-7a9a404f-cd92-431f-ab5a-003170703fec",
+          "received_at": "2026-11-29T15:50:00.000000Z",
+          "sent_at": "2026-11-29T15:49:49.625000Z",
+          "occurred_at": "2026-11-29T15:49:59.742000Z",
+          "original_at": "2026-11-29T15:49:49.367000Z",
+          "time_basis": "corrected",
+          "event_kind": "track",
+          "event_name": "Synthetic Identified",
+          "page_host": "127.0.0.1",
+          "page_path": "/spa",
+          "referrer_host": "localhost",
+          "distinct_id": "synthetic-web-user",
+          "distinct_id_kind": "user",
+          "user_id": "synthetic-web-user",
+          "anonymous_id": "d3f09760-4bc7-41fa-b6ee-7a9a404fcd92",
+          "platform": "web",
+          "country_code": "KR",
+          "properties": {},
+          "context": {
+            "page": {
+              "path": "/spa",
+              "referrer": "http://localhost:18765/",
+              "search": "?step=2",
+              "title": "Fixture SPA",
+              "url": "http://127.0.0.1:18765/spa?step=2"
+            },
+            "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
+            "userAgentData": {
+              "brands": [
+                {
+                  "brand": "HeadlessChrome",
+                  "version": "159"
+                },
+                {
+                  "brand": "Not/A)Brand",
+                  "version": "8"
+                },
+                {
+                  "brand": "Chromium",
+                  "version": "159"
+                }
+              ],
+              "mobile": true,
+              "platform": "Android"
+            },
+            "locale": "en-US",
+            "library": {
+              "name": "analytics.js",
+              "version": "next-1.84.4"
+            },
+            "campaign": {},
+            "timezone": "UTC",
+            "hapsu": {
+              "geo": {
+                "region": "Seoul",
+                "city": "Seoul"
+              }
+            }
+          },
+          "source_protocol": "segment",
+          "sdk_name": "analytics.js",
+          "sdk_version": "next-1.84.4",
+          "normalization_version": 2
+        }
+      ],
+      "identity_edges": []
+    },
+    "17": {
+      "events": [
+        {
+          "project_id": "proj_segment_rn",
+          "event_id": "ajs-next-1795967389745-8d96b427-b796-478a-bf06-45f721b8061e",
+          "received_at": "2026-11-29T15:50:00.000000Z",
+          "sent_at": "2026-11-29T15:49:49.998000Z",
+          "occurred_at": "2026-11-29T15:49:59.747000Z",
+          "original_at": "2026-11-29T15:49:49.745000Z",
+          "time_basis": "corrected",
+          "event_kind": "page",
+          "event_name": "$pageview",
+          "page_host": "127.0.0.1",
+          "page_path": "/second",
+          "referrer_host": "127.0.0.1",
+          "distinct_id": "synthetic-web-user",
+          "distinct_id_kind": "user",
+          "user_id": "synthetic-web-user",
+          "anonymous_id": "d3f09760-4bc7-41fa-b6ee-7a9a404fcd92",
+          "platform": "web",
+          "country_code": "KR",
+          "properties": {
+            "path": "/second",
+            "referrer": "http://127.0.0.1:18765/spa?step=2",
+            "search": "",
+            "title": "Fixture /second",
+            "url": "http://127.0.0.1:18765/second"
+          },
+          "context": {
+            "page": {
+              "path": "/second",
+              "referrer": "http://127.0.0.1:18765/spa?step=2",
+              "search": "",
+              "title": "Fixture /second",
+              "url": "http://127.0.0.1:18765/second"
+            },
+            "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
+            "userAgentData": {
+              "brands": [
+                {
+                  "brand": "HeadlessChrome",
+                  "version": "159"
+                },
+                {
+                  "brand": "Not/A)Brand",
+                  "version": "8"
+                },
+                {
+                  "brand": "Chromium",
+                  "version": "159"
+                }
+              ],
+              "mobile": true,
+              "platform": "Android"
+            },
+            "locale": "en-US",
+            "library": {
+              "name": "analytics.js",
+              "version": "next-1.84.4"
+            },
+            "timezone": "UTC",
+            "hapsu": {
+              "geo": {
+                "region": "Seoul",
+                "city": "Seoul"
+              }
+            }
+          },
+          "source_protocol": "segment",
+          "sdk_name": "analytics.js",
+          "sdk_version": "next-1.84.4",
+          "normalization_version": 2
+        }
+      ],
+      "identity_edges": []
+    },
+    "03": {
+      "events": [
+        {
+          "project_id": "proj_segment_rn",
+          "event_id": "ajs-next-1795967386744-e7f2dec7-df00-49bc-8376-eb6119038e7c",
+          "received_at": "2026-11-29T15:50:00.000000Z",
+          "sent_at": "2026-11-29T15:49:47.003000Z",
+          "occurred_at": "2026-11-29T15:49:59.741000Z",
+          "original_at": "2026-11-29T15:49:46.744000Z",
+          "time_basis": "corrected",
+          "event_kind": "page",
+          "event_name": "$pageview",
+          "page_host": "127.0.0.1",
+          "page_path": "/direct",
+          "distinct_id": "f2dec7df-00c9-4c83-b6eb-6119038e7c42",
+          "distinct_id_kind": "anonymous",
+          "anonymous_id": "f2dec7df-00c9-4c83-b6eb-6119038e7c42",
+          "platform": "web",
+          "country_code": "KR",
+          "properties": {
+            "path": "/direct",
+            "referrer": "",
+            "search": "",
+            "title": "Fixture /direct",
+            "url": "http://127.0.0.1:18765/direct"
+          },
+          "context": {
+            "page": {
+              "path": "/direct",
+              "search": "",
+              "title": "Fixture /direct",
+              "url": "http://127.0.0.1:18765/direct"
+            },
+            "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
+            "userAgentData": {
+              "brands": [
+                {
+                  "brand": "HeadlessChrome",
+                  "version": "159"
+                },
+                {
+                  "brand": "Not/A)Brand",
+                  "version": "8"
+                },
+                {
+                  "brand": "Chromium",
+                  "version": "159"
+                }
+              ],
+              "mobile": true,
+              "platform": "Android"
+            },
+            "locale": "en-US",
+            "library": {
+              "name": "analytics.js",
+              "version": "next-1.84.4"
+            },
+            "timezone": "UTC",
+            "hapsu": {
+              "geo": {
+                "region": "Seoul",
+                "city": "Seoul"
+              }
+            }
+          },
+          "source_protocol": "segment",
+          "sdk_name": "analytics.js",
+          "sdk_version": "next-1.84.4",
+          "normalization_version": 2
+        }
+      ],
+      "identity_edges": []
+    },
+    "06": {
+      "events": [
+        {
+          "project_id": "proj_segment_rn",
+          "event_id": "ajs-next-1795967387129-77716587-cdcf-47ff-bb89-1ba613a2d484",
+          "received_at": "2026-11-29T15:50:00.000000Z",
+          "sent_at": "2026-11-29T15:49:47.392000Z",
+          "occurred_at": "2026-11-29T15:49:59.737000Z",
+          "original_at": "2026-11-29T15:49:47.129000Z",
+          "time_basis": "corrected",
+          "event_kind": "page",
+          "event_name": "$pageview",
+          "page_host": "127.0.0.1",
+          "page_path": "/campaign",
+          "distinct_id": "716587cd-cf27-4f7b-891b-a613a2d4841b",
+          "distinct_id_kind": "anonymous",
+          "anonymous_id": "716587cd-cf27-4f7b-891b-a613a2d4841b",
+          "platform": "web",
+          "country_code": "KR",
+          "properties": {
+            "path": "/campaign",
+            "referrer": "",
+            "search": "?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep",
+            "title": "Fixture /campaign",
+            "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep"
+          },
+          "context": {
+            "page": {
+              "path": "/campaign",
+              "search": "?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep",
+              "title": "Fixture /campaign",
+              "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep"
+            },
+            "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
+            "userAgentData": {
+              "brands": [
+                {
+                  "brand": "HeadlessChrome",
+                  "version": "159"
+                },
+                {
+                  "brand": "Not/A)Brand",
+                  "version": "8"
+                },
+                {
+                  "brand": "Chromium",
+                  "version": "159"
+                }
+              ],
+              "mobile": true,
+              "platform": "Android"
+            },
+            "locale": "en-US",
+            "library": {
+              "name": "analytics.js",
+              "version": "next-1.84.4"
+            },
+            "campaign": {
+              "source": "example-source",
+              "medium": "example-medium",
+              "name": "example-name",
+              "term": "example-term",
+              "content": "example-content"
+            },
+            "timezone": "UTC",
+            "hapsu": {
+              "geo": {
+                "region": "Seoul",
+                "city": "Seoul"
+              }
+            }
+          },
+          "source_protocol": "segment",
+          "sdk_name": "analytics.js",
+          "sdk_version": "next-1.84.4",
+          "normalization_version": 2
+        }
+      ],
+      "identity_edges": []
+    },
+    "07": {
+      "events": [
+        {
+          "project_id": "proj_segment_rn",
+          "event_id": "ajs-next-1795967387444-87cdcf27-ff7b-491b-a613-a2d4841b0e0a",
+          "received_at": "2026-11-29T15:50:00.000000Z",
+          "sent_at": "2026-11-29T15:49:47.699000Z",
+          "occurred_at": "2026-11-29T15:49:59.745000Z",
+          "original_at": "2026-11-29T15:49:47.444000Z",
+          "time_basis": "corrected",
+          "event_kind": "identify",
+          "event_name": "$identify",
+          "page_host": "127.0.0.1",
+          "page_path": "/campaign",
+          "distinct_id": "synthetic-web-user",
+          "distinct_id_kind": "user",
+          "user_id": "synthetic-web-user",
+          "anonymous_id": "716587cd-cf27-4f7b-891b-a613a2d4841b",
+          "platform": "web",
+          "country_code": "KR",
+          "properties": {},
+          "traits": {
+            "tier": "example"
+          },
+          "context": {
+            "page": {
+              "path": "/campaign",
+              "search": "?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep",
+              "title": "Fixture /campaign",
+              "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep"
+            },
+            "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
+            "userAgentData": {
+              "brands": [
+                {
+                  "brand": "HeadlessChrome",
+                  "version": "159"
+                },
+                {
+                  "brand": "Not/A)Brand",
+                  "version": "8"
+                },
+                {
+                  "brand": "Chromium",
+                  "version": "159"
+                }
+              ],
+              "mobile": true,
+              "platform": "Android"
+            },
+            "locale": "en-US",
+            "library": {
+              "name": "analytics.js",
+              "version": "next-1.84.4"
+            },
+            "campaign": {
+              "source": "example-source",
+              "medium": "example-medium",
+              "name": "example-name",
+              "term": "example-term",
+              "content": "example-content"
+            },
+            "timezone": "UTC",
+            "hapsu": {
+              "geo": {
+                "region": "Seoul",
+                "city": "Seoul"
+              }
+            }
+          },
+          "source_protocol": "segment",
+          "sdk_name": "analytics.js",
+          "sdk_version": "next-1.84.4",
+          "normalization_version": 2
+        }
+      ],
+      "identity_edges": [
+        {
+          "project_id": "proj_segment_rn",
+          "from_id": "716587cd-cf27-4f7b-891b-a613a2d4841b",
+          "to_id": "synthetic-web-user",
+          "received_at": "2026-11-29T15:50:00.000000Z",
+          "occurred_at": "2026-11-29T15:49:59.745000Z",
+          "event_id": "ajs-next-1795967387444-87cdcf27-ff7b-491b-a613-a2d4841b0e0a",
+          "edge_type": "identify",
+          "source_protocol": "segment",
+          "normalization_version": 2
+        }
+      ]
+    }
+  }
+}

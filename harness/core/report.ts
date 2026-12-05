@@ -89,6 +89,14 @@ export function collectDeclaredWaivers(
           reason: u.reason,
         });
       }
+      if (sender.noBrowserPrivacyMarkersReason) {
+        waivers.push({
+          kind: "uncovered",
+          protocol: manifest.protocol,
+          target: `privacy_markers:${sender.id}`,
+          reason: sender.noBrowserPrivacyMarkersReason,
+        });
+      }
     }
   }
   for (const fixture of fixtures) {
