@@ -6,5 +6,15 @@
     "reason": "H1b: initial golden rows for existing Segment and PostHog fixtures",
     "files_written": 110,
     "summary": "First generation: 221 fixtures written across 110 .rows.json files"
+  },
+  {
+    "timestamp": "2026-12-05T13:05:30.056Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "H12: initial golden rows for RevenueCat constructed webhook fixtures",
+    "protocol": "revenuecat",
+    "files_written": 6,
+    "new_fixtures": 6,
+    "summary": "First generation: 6 new fixture(s)"
   }
 ]

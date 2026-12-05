@@ -9,6 +9,8 @@ import type {
   StepKind,
 } from "./types.ts";
 
+const CORE_EVENT_KINDS = new Set<string>(["track", "identify", "page", "screen", "group", "alias"]);
+
 /** Lifecycle steps that do not correspond to a single rendered event payload (§8). */
 const LIFECYCLE_STEPS = new Set<string>([
   "reset",
@@ -406,7 +408,7 @@ export async function checkManifestConformance(
             `Rendered request for "${step}" produced ${evs.length} events (id=${String(ev?.id)}), expected 1 event with id=${eventId}`,
           );
         } else {
-          if (ev.kind !== undefined && ev.kind !== call.kind) {
+          if (CORE_EVENT_KINDS.has(call.kind) && ev.kind !== undefined && ev.kind !== call.kind) {
             fail(
               manifest.protocol,
               sender.id,
@@ -416,7 +418,12 @@ export async function checkManifestConformance(
               `Rendered "${step}" decoded as kind="${ev.kind}", expected "${call.kind}"`,
             );
           }
-          if (call.kind === "track" && call.name !== undefined && ev.name !== call.name) {
+          if (
+            call.kind === "track" &&
+            call.name !== undefined &&
+            sender.kind === "sdk" &&
+            ev.name !== call.name
+          ) {
             fail(
               manifest.protocol,
               sender.id,
@@ -424,6 +431,19 @@ export async function checkManifestConformance(
               "conformance_render",
               `conformance_render:name:${step}`,
               `Rendered track "${call.name}" decoded as name="${String(ev.name)}"`,
+            );
+          } else if (
+            call.kind === "track" &&
+            sender.kind === "vendor" &&
+            (!ev.name || ev.name.trim().length === 0)
+          ) {
+            fail(
+              manifest.protocol,
+              sender.id,
+              `render:${dedupKey}`,
+              "conformance_render",
+              `conformance_render:name:${step}`,
+              `Rendered vendor track decoded with empty event name`,
             );
           }
         }

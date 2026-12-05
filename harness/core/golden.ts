@@ -1,4 +1,4 @@
-import type { EventsRow, IdentityEdgesRow } from "@hapsu/schema";
+import { type EventsRow, type IdentityEdgesRow, TABLES } from "@hapsu/schema";
 import type { FailureItem, LoadedFixture, RowsFile } from "./types.ts";
 
 /** Golden rows layout for multi-request legacy files (keyed by 2-digit 1-based seq, §7.6). */
@@ -56,16 +56,14 @@ function stableStringify(value: unknown): string {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(",")}}`;
 }
 
-const LITERAL_ENUM_COLUMNS = new Set([
-  "platform",
-  "event_kind",
-  "time_basis",
-  "distinct_id_kind",
-  "source_protocol",
-  "os_name",
-  "country_code",
-  "edge_type",
-]);
+// Derive closed enum columns directly from `@hapsu/schema` `TABLES` (AGENTS.md Schema Rules).
+const ALL_SCHEMA_FIELDS: readonly { readonly name: string; readonly values?: readonly string[] }[] =
+  [...TABLES.events.fields, ...TABLES.identity_edges.fields];
+const LITERAL_ENUM_COLUMNS: ReadonlySet<string> = new Set(
+  ALL_SCHEMA_FIELDS.filter((f) => Array.isArray(f.values) && f.values.length > 0).map(
+    (f) => f.name,
+  ),
+);
 
 function summarizeValueKind(column: string, value: unknown): string {
   if (value === null || value === undefined) return "NULL";

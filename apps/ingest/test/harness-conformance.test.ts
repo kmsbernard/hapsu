@@ -104,14 +104,15 @@ describe("manifest conformance and rendered batches (H1c)", () => {
       if (!render) throw new Error(`${manifest.protocol} must define wire.render`);
 
       for (const sender of manifest.senders) {
+        const senderCalls = calls.filter((c) => sender.steps.includes(c.kind));
         const key = manifest.wire.fakeKeys[sender.id] ?? Object.values(manifest.wire.fakeKeys)[0];
         if (!key) throw new Error(`No fake key for ${manifest.protocol}/${sender.id}`);
 
-        const eventIds = calls.map(
+        const eventIds = senderCalls.map(
           (_, i) =>
             `019ac9e2-0000-7000-8000-${manifest.protocol.length}${sender.id.length}${String(i + 1).padStart(10, "0")}`,
         );
-        const rendered = await render(calls, {
+        const rendered = await render(senderCalls, {
           key,
           now,
           eventIds,
@@ -157,8 +158,8 @@ describe("manifest conformance and rendered batches (H1c)", () => {
 
         // Verify alias edge direction matches the real SDK recordings (B6):
         // Segment alias: previousId → userId; PostHog $create_alias: properties.alias (user) → distinct_id (previousId).
-        const aliasEdge = passA?.identityEdges.find((e) => e.edge_type === "alias");
-        if (sender.class === "server") {
+        if (sender.class === "server" && sender.steps.includes("alias")) {
+          const aliasEdge = passA?.identityEdges.find((e) => e.edge_type === "alias");
           expect(aliasEdge, `${manifest.protocol}/${sender.id} alias edge`).toBeDefined();
           if (manifest.protocol === "posthog") {
             expect(aliasEdge).toMatchObject({ from_id: "render-user-1", to_id: "render-anon-1" });

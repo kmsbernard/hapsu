@@ -71,7 +71,7 @@ describe("harness/core unit tests", () => {
     registerBuiltinProtocols(registry);
 
     expect(registry.listRuntimes().length).toBe(4);
-    expect(registry.listProtocols().length).toBe(2);
+    expect(registry.listProtocols().length).toBe(3);
 
     for (const manifest of registry.listProtocols()) {
       for (const sender of manifest.senders) {

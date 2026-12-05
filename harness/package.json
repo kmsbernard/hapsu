@@ -8,6 +8,7 @@
     "./core": "./core/index.ts",
     "./protocols": "./protocols/index.ts",
     "./runtimes": "./runtimes/index.ts",
+    "./services": "./services/index.ts",
     "./reporters/level1": "./reporters/level1-reporter.ts",
     "./credentials.json": "./credentials.json"
   },

@@ -1,7 +1,10 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { runCiSummary } from "./ci-summary.ts";
+import { runInventory } from "./inventory.ts";
+import { runPreflight } from "./preflight.ts";
 import { runRowsUpdate } from "./rows-update.ts";
+import { runVerify } from "./verify.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
@@ -47,22 +50,29 @@ function printUsage(): void {
       "Usage: pnpm harness <command> [options]",
       "",
       "Commands:",
+      "  preflight [--json] [--templates]                  Check tools, state dir, credentials, and 6-cell grid readiness",
+      "  verify <service> ingest|import [--level 1|2|3]    Uniform verification entry point (§1)",
       "  check [--protocol P] [--sender S] [--fixture F]   Run Level 1 replay, conformance & self-test",
+      "  inventory <protocol> [--json]                     Show wire JSON key paths & normalized column fill rates",
       "  rows update --expect <cols> --reason <text>       Regenerate golden rows under guard (§7.4)",
       "  ci-summary --base <ref>                           Print PR waivers & golden-row change summary",
     ].join("\n"),
   );
 }
 
-const [, , cmd, sub, ...rest] = process.argv;
+async function main(): Promise<number> {
+  const [, , cmd, sub, ...rest] = process.argv;
+  const subAndRest = [sub, ...rest].filter((v): v is string => v !== undefined);
 
-if (cmd === "check") {
-  process.exit(runCheck([sub, ...rest].filter((v): v is string => v !== undefined)));
-} else if (cmd === "rows" && sub === "update") {
-  process.exit(runRowsUpdate(rest));
-} else if (cmd === "ci-summary") {
-  process.exit(runCiSummary([sub, ...rest].filter((v): v is string => v !== undefined)));
-} else {
+  if (cmd === "preflight") return runPreflight(subAndRest);
+  if (cmd === "verify") return runVerify(subAndRest);
+  if (cmd === "check") return runCheck(subAndRest);
+  if (cmd === "inventory") return await runInventory(subAndRest);
+  if (cmd === "rows" && sub === "update") return runRowsUpdate(rest);
+  if (cmd === "ci-summary") return runCiSummary(subAndRest);
+
   printUsage();
-  process.exit(cmd ? 1 : 0);
+  return cmd ? 1 : 0;
 }
+
+process.exit(await main());
