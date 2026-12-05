@@ -55,7 +55,7 @@ function printUsage(): void {
       "  verify <service> ingest|import [--level 1|2|3]    Uniform verification entry point (§1)",
       "  check [--protocol P] [--sender S] [--fixture F]   Run Level 1 replay, conformance & self-test",
       "  inventory <protocol> [--json]                     Show wire JSON key paths & normalized column fill rates",
-      "  record <protocol> [--port N] [--out DIR]          Record vendor webhook deliveries to Format 2 fixtures",
+      "  record <protocol> [sender] [--mode payloads|faults] [--upstream stub|worker]  Record SDK or webhook traffic to Format 2",
       "  rows update --expect <cols> --reason <text>       Regenerate golden rows under guard (§7.4)",
       "  ci-summary --base <ref>                           Print PR waivers & golden-row change summary",
     ].join("\n"),

@@ -3,6 +3,7 @@
     {
       "kind": "track",
       "name": "CANCELLATION",
+      "expectedEventName": "rc_cancellation_event",
       "user": "user_12345",
       "properties": {
         "price": -4.99,

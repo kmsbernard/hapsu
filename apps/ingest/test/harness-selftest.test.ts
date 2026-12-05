@@ -4,7 +4,9 @@
 //    missing-pass, and duplicate-ID checks) fails the expected invariant.
 // 2. Real Worker replay wiring feeds request.cf and toggles all three privacy vars.
 import {
+  type Call,
   checkLayer1Invariants,
+  checkLayer2CallFacts,
   fixtureToRawRequest,
   type LoadedFixture,
   loadFixtureFile,
@@ -14,6 +16,8 @@ import {
 } from "@hapsu/harness/core";
 import credentials from "@hapsu/harness/credentials.json" with { type: "json" };
 import { afterEach, describe, expect, it, vi } from "vitest";
+import rcPurchaseCalls from "../../../fixtures/revenuecat/webhook/1.0/constructed/initial-purchase.calls.json";
+import rcPurchaseFixture from "../../../fixtures/revenuecat/webhook/1.0/constructed/initial-purchase-01.json";
 import segPythonFixture from "../../../fixtures/segment/python/2.4.0/batch-numeric-ids-plain.json";
 import segWebFixture from "./fixtures/recorded-web/segment-desktop.json";
 import {
@@ -325,5 +329,116 @@ describe("harness Layer 1 self-test (§12)", () => {
     // 4. IP switch: PRIVACY_COLLECT_IP=true keeps client_ip, strict pass removes it.
     expect(JSON.stringify(passWithIp.events)).toContain(webCtx.fixture.client_ip);
     expect(JSON.stringify(passStrict.events)).not.toContain(webCtx.fixture.client_ip);
+  });
+
+  it("Layer 2 self-test (§12 rows 3 & 4): catches removed identity edges and altered event_name / event_kind", async () => {
+    // 1. Real client web identify fixture -> emits an identity edge + identify row.
+    const webIdentifyCtx = await loadTestFixture(
+      "segment",
+      "apps/ingest/test/fixtures/recorded-web/segment-desktop.json",
+      segWebFixture,
+      (f) => f.scenario.endsWith("/identify") && f.request.method === "POST",
+    );
+    const idPass = await replayOnce(webIdentifyCtx.fixture, {
+      cf: SEOUL_CF,
+      clientIp: webIdentifyCtx.fixture.client_ip,
+      expectRequestLog: true,
+    });
+    expect(idPass.events.length).toBeGreaterThan(0);
+    expect(idPass.identityEdges.length).toBeGreaterThan(0);
+
+    const identifyUser = String(idPass.events[0]?.user_id ?? idPass.events[0]?.distinct_id);
+    const markedTrackRow = {
+      ...(idPass.events[0] as Record<string, unknown>),
+      event_id: "selftest-marked-track-1",
+      event_kind: "track",
+      event_name: "Order Completed",
+      properties: { hapsu_step: "selftest#1" },
+    };
+    const scenarioEvents = [...idPass.events, markedTrackRow];
+    const scenarioCalls: readonly Call[] = [
+      { kind: "identify", user: identifyUser, edge: true },
+      { marker: "selftest#1", kind: "track", name: "Order Completed", user: identifyUser },
+    ];
+
+    // Baseline passes Layer 2 cleanly.
+    const baseline = checkLayer2CallFacts({
+      scenarioId: "selftest-identity-journey",
+      protocol: webIdentifyCtx.manifest.protocol,
+      sender: webIdentifyCtx.sender,
+      calls: scenarioCalls,
+      events: scenarioEvents,
+      identityEdges: idPass.identityEdges,
+    });
+    expect(baseline.failures).toEqual([]);
+    expect(baseline.matchedCalls).toBe(2);
+
+    // §12 row 3: Identity edges removed -> caught by Layer 2 edge_fact
+    const edgesRemoved = checkLayer2CallFacts({
+      scenarioId: "selftest-identity-journey",
+      protocol: webIdentifyCtx.manifest.protocol,
+      sender: webIdentifyCtx.sender,
+      calls: scenarioCalls,
+      events: scenarioEvents,
+      identityEdges: [],
+    });
+    expect(edgesRemoved.failures.some((f) => f.check === "edge_fact")).toBe(true);
+
+    // §12 row 4a: A row's event_name changed -> caught by Layer 2 call_fact
+    const badName = checkLayer2CallFacts({
+      scenarioId: "selftest-identity-journey",
+      protocol: webIdentifyCtx.manifest.protocol,
+      sender: webIdentifyCtx.sender,
+      calls: scenarioCalls,
+      events: scenarioEvents.map((r) =>
+        r.event_id === "selftest-marked-track-1" ? { ...r, event_name: "Wrong Name" } : r,
+      ),
+      identityEdges: idPass.identityEdges,
+    });
+    expect(badName.failures.some((f) => f.groupKey === "call_fact:event_name")).toBe(true);
+
+    // §12 row 4b: A row's event_kind changed -> caught by Layer 2 call_fact
+    const badKind = checkLayer2CallFacts({
+      scenarioId: "selftest-identity-journey",
+      protocol: webIdentifyCtx.manifest.protocol,
+      sender: webIdentifyCtx.sender,
+      calls: scenarioCalls,
+      events: scenarioEvents.map((r) =>
+        r.event_id === "selftest-marked-track-1" ? { ...r, event_kind: "page" } : r,
+      ),
+      identityEdges: idPass.identityEdges,
+    });
+    expect(badKind.failures.some((f) => f.groupKey === "call_fact:event_kind")).toBe(true);
+
+    // Also verify vendor webhook call facts on a real RevenueCat replay (no marker).
+    const rcCtx = await loadTestFixture(
+      "revenuecat",
+      "fixtures/revenuecat/webhook/1.0/constructed/initial-purchase-01.json",
+      rcPurchaseFixture,
+    );
+    const rcPass = await replayOnce(rcCtx.fixture, {
+      cf: SEOUL_CF,
+      clientIp: rcCtx.fixture.client_ip,
+      expectRequestLog: true,
+    });
+    const rcBase = checkLayer2CallFacts({
+      scenarioId: "fixtures/revenuecat/webhook/1.0/constructed/initial-purchase",
+      protocol: rcCtx.manifest.protocol,
+      sender: rcCtx.sender,
+      calls: rcPurchaseCalls.calls,
+      events: rcPass.events,
+      identityEdges: rcPass.identityEdges,
+    });
+    expect(rcBase.failures).toEqual([]);
+
+    const rcBadName = checkLayer2CallFacts({
+      scenarioId: "fixtures/revenuecat/webhook/1.0/constructed/initial-purchase",
+      protocol: rcCtx.manifest.protocol,
+      sender: rcCtx.sender,
+      calls: rcPurchaseCalls.calls,
+      events: rcPass.events.map((r) => ({ ...r, event_name: "wrong_vendor_event" })),
+      identityEdges: rcPass.identityEdges,
+    });
+    expect(rcBadName.failures.some((f) => f.check === "call_fact")).toBe(true);
   });
 });

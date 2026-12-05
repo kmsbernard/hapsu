@@ -3,6 +3,7 @@
     {
       "kind": "track",
       "name": "RENEWAL",
+      "expectedEventName": "rc_renewal_event",
       "user": "user_12345",
       "properties": {
         "price": 9.99,

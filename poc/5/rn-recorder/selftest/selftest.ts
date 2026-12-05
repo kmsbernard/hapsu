@@ -116,7 +116,7 @@ function segmentBatch(platform: "ios" | "android"): Json {
 
 function posthogFixtures(): { name: string; f: Json }[] {
   return readdirSync(PH_DIR)
-    .filter((n) => n.endsWith(".json"))
+    .filter((n) => n.endsWith(".json") && !n.endsWith(".rows.json") && !n.endsWith(".calls.json"))
     .sort()
     .map((name) => ({ name, f: readJson(join(PH_DIR, name)) }));
 }
@@ -227,7 +227,9 @@ function unitChecks(): void {
     "classifyPath",
     classifyPath("POST", "/v1/b").sdk === "segment" &&
       classifyPath("POST", "/batch/").kind === "ingest" &&
-      classifyPath("GET", "/array/x/config").kind === "aux",
+      classifyPath("GET", "/array/x/config").kind === "aux" &&
+      classifyPath("POST", "/track").sdk === null &&
+      classifyPath("POST", "/engage").sdk === null,
   );
   const plan: PlanStep[] = [{ status: 503, times: 2, sdk: "segment", routes: "ingest" }];
   const a = takeStep(plan, "posthog", "ingest");
@@ -779,6 +781,70 @@ async function liveChecks(tmp: string): Promise<void> {
       ok === total && total > 0,
       `${ok}/${total}`,
     );
+
+    // H2b manifest-driven stub upstream + fail-closed keys + Format 2 output.
+    console.log("stub upstream + fail-closed keys + format 2 (H2b)");
+    const f2Out = join(tmp, "format2-out");
+    const stubRec = await startRecorder(
+      {
+        ...defaultOptions(),
+        port: 0,
+        host: "127.0.0.1",
+        session: "selftest-stub",
+        sessionsDir: sessions,
+        upstream: "stub",
+        format2OutDir: f2Out,
+        failClosedKeys: true,
+        adb: false,
+      },
+      () => {},
+    );
+    try {
+      const refusedReal = await send(
+        stubRec.url,
+        "POST",
+        "/v1/b",
+        SEG_HEADERS,
+        segBody([segEvent("refused-1", "hapsu_probe", "iOS")]),
+      );
+      check(
+        "fail-closed stub recorder refuses non-fake key (403) and writes no Format 2 file",
+        refusedReal.status === 403 && !existsSync(f2Out),
+        `status=${refusedReal.status}`,
+      );
+      const okStub = await send(
+        stubRec.url,
+        "POST",
+        "/v1/b",
+        SEG_HEADERS,
+        Buffer.from(
+          JSON.stringify({
+            batch: [segEvent("stub-1", "hapsu_probe", "iOS")],
+            sentAt: new Date().toISOString(),
+            writeKey: FAKE_KEYS.segment,
+          }),
+        ),
+      );
+      const stubFixturePath = join(
+        f2Out,
+        "segment",
+        "rn-ios",
+        "2.24.2",
+        "recorded-ios",
+        "unscoped-01.json",
+      );
+      const stubFixture = existsSync(stubFixturePath) ? readJson(stubFixturePath) : null;
+      check(
+        "stub recorder answers from manifest and writes Format 2 fixture",
+        okStub.status === 200 &&
+          stubFixture?.format === 2 &&
+          stubFixture?.upstream === "stub" &&
+          (stubFixture?.response as Json)?.status === 200,
+        `status=${okStub.status} exists=${existsSync(stubFixturePath)}`,
+      );
+    } finally {
+      await stubRec.close();
+    }
   } finally {
     await recorder.close();
   }

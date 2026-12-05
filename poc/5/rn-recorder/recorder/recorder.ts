@@ -24,11 +24,14 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { networkInterfaces } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { bytesToBase64, type Format2FixtureFile } from "../../../../harness/core/index.ts";
 import {
+  ADAPTER_FIXTURE_HEADERS,
   AttemptCounter,
   CONTROL_PREFIX,
-  classifyPath,
-  inspectBody,
+  classifyRequest,
+  findUnlistedKeys,
+  inspectRequestWithManifest,
   type PlanStep,
   type Platform,
   platformFromOs,
@@ -41,6 +44,7 @@ import {
 import { KIT_DIR, loadScenarios, type Scenario, type Step } from "./scenarios.ts";
 import {
   startWorkerUpstream,
+  stubUpstream,
   type Upstream,
   urlUpstream,
   type WorkerObservation,
@@ -143,6 +147,10 @@ export interface RecorderOptions {
   upstream: string;
   adb: boolean;
   sessionsDir: string;
+  /** Optional directory to also emit Format 2 fixtures per recorded request (§7.1, H2b). */
+  format2OutDir?: string | undefined;
+  /** Refuse requests carrying any key not listed in manifest fakeKeys / credentials (§6.1). */
+  failClosedKeys?: boolean | undefined;
 }
 
 export function defaultOptions(): RecorderOptions {
@@ -172,6 +180,8 @@ function parseArgs(argv: string[]): RecorderOptions {
     else if (arg === "--session") options.session = value();
     else if (arg === "--upstream") options.upstream = value();
     else if (arg === "--sessions-dir") options.sessionsDir = value();
+    else if (arg === "--format2-out") options.format2OutDir = resolve(value());
+    else if (arg === "--fail-closed-keys") options.failClosedKeys = true;
     else if (arg === "--no-adb") options.adb = false;
     else if (arg === "--") continue;
     else throw new Error(`unknown option ${arg}`);
@@ -217,7 +227,14 @@ export async function startRecorder(
   const sessionDir = join(options.sessionsDir, options.session);
   mkdirSync(sessionDir, { recursive: true });
   const upstream: Upstream =
-    options.upstream === "worker" ? await startWorkerUpstream() : urlUpstream(options.upstream);
+    options.upstream === "worker"
+      ? await startWorkerUpstream()
+      : options.upstream === "stub"
+        ? stubUpstream()
+        : urlUpstream(options.upstream);
+  const failClosedKeys =
+    options.failClosedKeys ?? (options.format2OutDir !== undefined || options.upstream === "stub");
+  const format2SeqByScenario = new Map<string, number>();
 
   let runSeq = 0;
   let plan: PlanStep[] = [];
@@ -383,18 +400,48 @@ export async function startRecorder(
     const url = new URL(req.url ?? "/", "http://recorder.invalid");
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(req.headers)) {
-      if (typeof v === "string") headers[k] = v;
-      else if (Array.isArray(v)) headers[k] = v.join(", ");
+      if (typeof v === "string") headers[k.toLowerCase()] = v;
+      else if (Array.isArray(v)) headers[k.toLowerCase()] = v.join(", ");
     }
-    const rewritten = rewriteKeys({
-      method: req.method ?? "GET",
+    const rawInput = {
+      method: (req.method ?? "GET").toUpperCase(),
       path: url.pathname,
       query: url.search.replace(/^\?/, ""),
       headers,
       wire,
-    });
-    const { sdk, kind } = classifyPath(rewritten.method, url.pathname);
-    const { info } = inspectBody(rewritten.bodyText);
+    };
+    const { sdk, kind, manifest } = classifyRequest(
+      rawInput.method,
+      rawInput.path,
+      rawInput.query,
+      rawInput.headers,
+    );
+
+    if (failClosedKeys) {
+      const keyCheck = await findUnlistedKeys(rawInput, manifest);
+      if (keyCheck.unlistedKeys.length > 0) {
+        return sendJson(res, 403, {
+          error: "refused_non_fake_key",
+          detail:
+            "Recorder refused request carrying a key not listed in manifest fakeKeys / harness/credentials.json.",
+        });
+      }
+    }
+
+    const rewritten = failClosedKeys
+      ? {
+          ...rawInput,
+          bodyText: null as string | null,
+          gzip:
+            headers["content-encoding"]?.toLowerCase() === "gzip" ||
+            (wire.length >= 2 && wire[0] === 0x1f && wire[1] === 0x8b),
+          wireRewritten: false,
+          keys: { replacedCount: 0, locations: [] as string[] },
+        }
+      : rewriteKeys(rawInput);
+
+    const { decoded, info } = await inspectRequestWithManifest(rewritten, manifest, kind);
+    const bodyText = decoded.text ?? rewritten.bodyText;
     const attempt = run.counter.next(sdk, rewritten.method, url.pathname, info.eventIds);
     let platform: Platform | null = platformFromOs(info.osName);
     let platformSource: RecordedRequest["platform_source"] = platform ? "payload" : null;
@@ -466,8 +513,8 @@ export async function startRecorder(
       key_rewrite: { replaced: rewritten.keys.replacedCount, locations: rewritten.keys.locations },
       gzip: rewritten.gzip,
       wire_bytes: wire.length,
-      body_bytes: rewritten.bodyText === null ? 0 : Buffer.byteLength(rewritten.bodyText),
-      body_text: rewritten.bodyText,
+      body_bytes: bodyText === null ? 0 : Buffer.byteLength(bodyText),
+      body_text: bodyText,
       raw_body_base64: rewritten.gzip ? rewritten.wire.toString("base64") : null,
       events: info.events,
       event_ids: info.eventIds,
@@ -489,6 +536,72 @@ export async function startRecorder(
       worker: observed,
     };
     appendFileSync(join(run.dir, "requests.jsonl"), `${JSON.stringify(record)}\n`);
+    if (options.format2OutDir && manifest && answeredBy !== "drop" && step === null) {
+      const senderId = platform === "android" ? "rn-android" : "rn-ios";
+      const senderMeta =
+        manifest.senders.find((s) => s.id === senderId) ??
+        manifest.senders.find((s) => s.runtime === "rn-expo") ??
+        manifest.senders[0];
+      const f2Dir = join(
+        options.format2OutDir,
+        manifest.protocol,
+        senderMeta?.id ?? senderId,
+        senderMeta?.version ?? "0.0.0",
+        `recorded-${platform ?? "ios"}`,
+      );
+      mkdirSync(f2Dir, { recursive: true });
+      const seqKey = `${f2Dir}:${record.scenario}`;
+      const f2Seq = (format2SeqByScenario.get(seqKey) ?? 0) + 1;
+      format2SeqByScenario.set(seqKey, f2Seq);
+      const allowedHeaders = new Set([
+        ...ADAPTER_FIXTURE_HEADERS,
+        "x-retry-count",
+        ...(manifest.wire.recordedHeaders ?? []),
+      ]);
+      const f2Headers: Record<string, string> = {};
+      for (const [hk, hv] of Object.entries(recordedHeaders)) {
+        if (allowedHeaders.has(hk.toLowerCase())) f2Headers[hk.toLowerCase()] = hv;
+      }
+      let parsedRespBody: unknown = null;
+      if (responseBody.length > 0) {
+        try {
+          parsedRespBody = JSON.parse(responseBody);
+        } catch {
+          parsedRespBody = responseBody;
+        }
+      }
+      const f2Fixture: Format2FixtureFile = {
+        format: 2,
+        scenario: record.scenario,
+        seq: f2Seq,
+        origin: "recorded",
+        upstream: options.upstream === "stub" ? "stub" : "worker",
+        sender: {
+          id: senderMeta?.id ?? senderId,
+          ...(senderMeta?.package ? { package: senderMeta.package } : {}),
+          version: senderMeta?.version ?? "0.0.0",
+        },
+        received_at: record.received_at,
+        client_ip: "192.0.2.10",
+        request: {
+          method: record.method,
+          path: record.path,
+          query: record.query,
+          headers: f2Headers,
+          body_base64: bytesToBase64(new Uint8Array(rewritten.wire)),
+          body_text: bodyText,
+        },
+        response: {
+          status,
+          headers: responseHeaders,
+          body: parsedRespBody,
+        },
+      };
+      writeFileSync(
+        join(f2Dir, `${record.scenario}-${String(f2Seq).padStart(2, "0")}.json`),
+        `${JSON.stringify(f2Fixture, null, 2)}\n`,
+      );
+    }
     run.requests += 1;
     run.byStatus[String(status)] = (run.byStatus[String(status)] ?? 0) + 1;
     const key = sdk ?? "other";

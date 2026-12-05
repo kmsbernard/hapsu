@@ -139,10 +139,30 @@ export function runVerify(args: readonly string[]): number {
       );
       return 2;
     }
-    console.log(
-      `BLOCKED_ENV: ${service.service} ingest level 2 [planned] — manifest-driven SDK recorder CLI is built in H2a/H2b.`,
+    const pythonSender = automated.find((s) => s.runtime === "python-uv" && s.driverScript);
+    const uvCheck = spawnSync("uv", ["--version"], { encoding: "utf8" });
+    if (!pythonSender || uvCheck.error || uvCheck.status !== 0) {
+      console.log(
+        `BLOCKED_ENV: ${service.service} ingest level 2 — \`uv\` is required for automated Python SDK recording.`,
+      );
+      return 2;
+    }
+    const res = spawnSync(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        path.join(REPO_ROOT, "apps/ingest/contract/run.ts"),
+        service.protocol,
+        "--mode",
+        "payloads",
+        "--upstream",
+        "worker",
+      ],
+      { cwd: REPO_ROOT, stdio: "inherit" },
     );
-    return 2;
+    const code = res.status ?? 1;
+    console.log(`${code === 0 ? "PASS" : "FAIL"} ${service.service} ingest level 2`);
+    return code;
   }
 
   if (axis === "ingest" && level === 3) {

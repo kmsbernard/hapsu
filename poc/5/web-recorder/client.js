@@ -15,8 +15,9 @@ window.startRecorder = async ({ protocol, capture, key, batching, automatic }) =
     );
     await sdk.ready();
     window.actions = {
-      page: (name) => sdk.page(name),
-      track: (name) => sdk.track(name),
+      page: (name, marker) =>
+        sdk.page(undefined, name ?? undefined, marker ? { hapsu_step: marker } : undefined),
+      track: (name, marker) => sdk.track(name, marker ? { hapsu_step: marker } : undefined),
       identify: () => sdk.identify("synthetic-web-user", { tier: "example" }),
       group: () => sdk.group("synthetic-web-group", { plan: "example" }),
     };
@@ -38,8 +39,9 @@ window.startRecorder = async ({ protocol, capture, key, batching, automatic }) =
     // A public class field in this pinned SDK, set before the first capture.
     if (batching) sdk.analyticsDefaultEndpoint = "/batch/";
     window.actions = {
-      page: () => sdk.capture("$pageview"),
-      track: (name) => sdk.capture(name),
+      page: (_name, marker) =>
+        sdk.capture("$pageview", marker ? { hapsu_step: marker } : undefined),
+      track: (name, marker) => sdk.capture(name, marker ? { hapsu_step: marker } : undefined),
       identify: () => sdk.identify("synthetic-web-user", { tier: "example" }),
       group: () => sdk.group("company", "synthetic-web-group", { plan: "example" }),
     };

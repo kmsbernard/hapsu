@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
 import sys
 import time
 import uuid as uuidlib
@@ -24,13 +25,25 @@ from posthog import Posthog
 
 SDK = "posthog"
 VERSION = posthog.VERSION
-KEY = "phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00"
-REVOKED_KEY = "phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEREVOKED"
+INFO = h.info("posthog")
+KEY = INFO.get("fake_keys", {}).get("python", "phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00")
+REVOKED_KEY = (
+    INFO.get("revoked_keys", {}).get("posthog")
+    or ["phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEREVOKED"]
+)[0]
 FAULT_KEY = "phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAULT503"
 FAULT_ONCE_KEY = "phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAULTONE"
-PERSONAL_KEY = "phx_FAKEPERSONALKEYFAKEPERSONALKEYFAKE000000"
-PROJECT = "contract_posthog"
+PERSONAL_KEY = INFO.get("fake_keys", {}).get(
+    "python-personal", "phx_FAKEPERSONALKEYFAKEPERSONALKEYFAKE000000"
+)
+PROJECT = INFO.get("write_keys", {}).get(KEY, "proj_posthog")
+MODE = h.run_mode()
+UPSTREAM = h.run_upstream()
+SENDER_META = INFO.get("sender") or {"id": "python", "package": SDK, "version": VERSION}
 FIXTURE_DIR = h.FIXTURES_DIR / "posthog" / "python" / f"{VERSION}-contract"
+FORMAT2_DIR = h.out_dir() / "fixtures" / "posthog" / "python" / VERSION / "recorded"
+CA_CERT = INFO.get("ca_cert_path") or os.environ.get("HAPSU_CONTRACT_CA_CERT")
+SSL_CTX = ssl.create_default_context(cafile=CA_CERT) if CA_CERT else None
 
 # The SDK reads these from the environment; the suite measures the defaults.
 for var in ("POSTHOG_CAPTURE_MODE", "POSTHOG_CAPTURE_COMPRESSION"):
@@ -38,6 +51,7 @@ for var in ("POSTHOG_CAPTURE_MODE", "POSTHOG_CAPTURE_COMPRESSION"):
 
 report = h.Report(SDK, VERSION)
 logs = h.LogCapture("posthog")
+unknown_reqs: list[dict] = []
 
 
 def make_client(url: str, key: str, on_error, overrides: dict, sync: bool) -> Posthog:
@@ -168,9 +182,10 @@ def happy_path() -> dict:
             expected.append((call, event_id, expect))
         client.flush()
         client.shutdown()
-        items = cap.take(PROJECT)
+        items = cap.take(PROJECT) if UPSTREAM == "worker" else []
         reqs = proxy.requests(ingest_only=True)
-        aux = [r for r in proxy.requests() if r not in reqs]
+        aux = [r for r in proxy.requests() if r.get("route_kind") != "ingest"]
+        unknown_reqs.extend(proxy.unknown_requests())
         report.check(f"{name}: SDK reported no error", not errors, errors)
         report.check(f"{name}: SDK logged no warning", not logs.since(t0), logs.since(t0))
         report.check(f"{name}: every request answered 200", all(r["status"] == 200 for r in reqs),
@@ -183,20 +198,57 @@ def happy_path() -> dict:
             all((r["headers"].get("content-encoding") == "gzip") == gzip for r in reqs),
         )
         report.check(f"{name}: no side call", not aux, [f"{r['method']} {r['path']}" for r in aux])
-        check_clean_window(name, items, len(calls))
-        check_rows(name, expected, items)
-        edges = h.rows(items, "identity_edges")
-        report.check(
-            f"{name}: $identify edge {a} -> {u}",
-            any(e["from_id"] == a and e["to_id"] == u for e in edges),
-            edges,
-        )
+        if UPSTREAM == "worker":
+            check_clean_window(name, items, len(calls))
+            check_rows(name, expected, items)
+            edges = h.rows(items, "identity_edges")
+            report.check(
+                f"{name}: $identify edge {a} -> {u}",
+                any(e["from_id"] == a and e["to_id"] == u for e in edges),
+                edges,
+            )
+        else:
+            edges = []
         out[name] = {"requests": [f"{r['path']} ({r['events']} events)" for r in reqs], "edges": edges}
-        if not gzip:
+        if not gzip and os.environ.get("HAPSU_CONTRACT_WRITE_LEGACY_FIXTURES") == "1":
             for r in reqs:
                 kind = "ai-batch" if r["path"].startswith("/i/v0/ai") else "batch"
                 write_posthog_fixture(f"{kind}-all-call-types-plain", r,
                                       "plain; every capture-side call incl. non-ASCII, numeric ID, context API")
+
+    # Format 2 journey with `hapsu_step` markers + call facts (§7.1, §7.2).
+    f2_proxy = h.open_proxy()
+    f2_errors: list = []
+    f2_client = make_client(f2_proxy.url, KEY, lambda e, b: f2_errors.append(repr(e)), {"gzip": False}, False)
+    f2_u, f2_a = "ph-f2-user", "ph-f2-anon"
+    f2_calls_spec = [
+        {"marker": "all-call-types#1", "kind": "track", "name": "order_completed", "user": f2_u},
+        {"kind": "identify", "user": f2_u, "edge": True},
+        {"marker": "all-call-types#3", "kind": "screen", "name": "홈", "user": f2_u},
+        {"marker": "all-call-types#4", "kind": "group"},
+        {"kind": "alias", "user": f2_a, "edge": True},
+    ]
+    f2_client.capture("order_completed", distinct_id=f2_u, uuid=uid("f2", "tr"),
+                      properties={"hapsu_step": "all-call-types#1", "amount": 12000})
+    f2_client.capture("$identify", distinct_id=f2_u, uuid=uid("f2", "id"),
+                      properties={"$anon_distinct_id": f2_a, "$set": {"plan": "pro"}})
+    f2_client.capture("$screen", distinct_id=f2_u, uuid=uid("f2", "sc"),
+                      properties={"hapsu_step": "all-call-types#3", "$screen_name": "홈"})
+    f2_client.group_identify("company", "acme", {"hapsu_step": "all-call-types#4", "name": "Acme"},
+                             uuid=uid("f2", "gr"))
+    f2_client.alias(previous_id=f2_a, distinct_id=f2_u, uuid=uid("f2", "al"))
+    f2_client.flush()
+    f2_client.shutdown()
+    f2_reqs = f2_proxy.requests(ingest_only=True)
+    unknown_reqs.extend(f2_proxy.unknown_requests())
+    report.check("format2 journey: SDK reported no error", not f2_errors, f2_errors)
+    report.check("format2 journey: every request answered 200",
+                 len(f2_reqs) > 0 and all(r["status"] == 200 for r in f2_reqs),
+                 [r["status"] for r in f2_reqs])
+    for idx, req in enumerate(f2_reqs, start=1):
+        h.write_format2_fixture(FORMAT2_DIR, "all-call-types", idx, req, SENDER_META, UPSTREAM)
+    h.write_calls_file(FORMAT2_DIR, "all-call-types", f2_calls_spec)
+    out["format2_journey"] = {"requests": len(f2_reqs), "dir": str(FORMAT2_DIR)}
 
     name = "batch split (250 events, gzip)"
     proxy = h.open_proxy()
@@ -207,12 +259,14 @@ def happy_path() -> dict:
         client.capture("bulk_imported", distinct_id=f"split-{i}", properties={"i": i})
     client.flush()
     client.shutdown()
-    items = cap.take(PROJECT)
+    items = cap.take(PROJECT) if UPSTREAM == "worker" else []
     reqs = proxy.requests(ingest_only=True)
+    unknown_reqs.extend(proxy.unknown_requests())
     sizes = [r["events"] for r in reqs]
     report.check(f"{name}: SDK split into >= 3 requests of <= 100", len(reqs) >= 3 and max(sizes) <= 100, sizes)
     report.check(f"{name}: SDK reported no error", not errors, errors)
-    check_clean_window(name, items, 250)
+    if UPSTREAM == "worker":
+        check_clean_window(name, items, 250)
     out[name] = {"request_sizes": sizes}
 
     name = "sync_mode"
@@ -221,10 +275,12 @@ def happy_path() -> dict:
     client = make_client(proxy.url, KEY, None, {}, True)
     client.capture("sync_captured", distinct_id="sync-1")
     client.shutdown()
-    items = cap.take(PROJECT)
+    items = cap.take(PROJECT) if UPSTREAM == "worker" else []
     reqs = proxy.requests(ingest_only=True)
+    unknown_reqs.extend(proxy.unknown_requests())
     report.check(f"{name}: one request, 200", [r["status"] for r in reqs] == [200], [r["status"] for r in reqs])
-    check_clean_window(name, items, 1)
+    if UPSTREAM == "worker":
+        check_clean_window(name, items, 1)
     out[name] = {"requests": len(reqs)}
     return out
 
@@ -259,12 +315,13 @@ def aux_calls() -> dict:
     report.check("remote flags: SDK logged no warning", not logs.since(t0), logs.since(t0))
     report.check("remote flags: one /flags call per flag read, no retry loop", len(flag_reqs) <= 7,
                  [f"{r['method']} {r['path']}?{r['query']}" for r in flag_reqs])
-    items = cap.take(PROJECT)
-    check_clean_window("remote flags", items, len(h.rows(items)))
+    items = cap.take(PROJECT) if UPSTREAM == "worker" else []
+    if UPSTREAM == "worker":
+        check_clean_window("remote flags", items, len(h.rows(items)))
     out["remote_evaluation"] = {
         "results": {k: repr(v) for k, v in results.items()},
         "side_calls": [f"{r['method']} {r['path']}?{r['query']} -> {r['status']}" for r in reqs
-                       if not r["path"].startswith("/batch")],
+                       if r.get("route_kind") != "ingest"],
         "events_sent": sorted({r["event_name"] for r in h.rows(items)}),
     }
 
@@ -280,7 +337,7 @@ def aux_calls() -> dict:
     time.sleep(2)
     client.shutdown()
     reqs = proxy.requests()
-    side = [r for r in reqs if not r["path"].startswith("/batch")]
+    side = [r for r in reqs if r.get("route_kind") != "ingest"]
     report.check("local evaluation: every side call answered 200", all(r["status"] == 200 for r in side),
                  [(r["path"], r["status"]) for r in side])
     report.check("local evaluation: SDK logged no warning", not logs.since(t0), logs.since(t0))
@@ -291,10 +348,11 @@ def aux_calls() -> dict:
         "results": {k: repr(v) for k, v in local.items()},
         "side_calls": [f"{r['method']} {r['path']} -> {r['status']}" for r in side],
     }
-    for r in side:
-        if "remote_config" in r["path"]:
-            r = {**r, "headers": {**r["headers"], "authorization": "Bearer " + PERSONAL_KEY}}
-            write_posthog_fixture("remote_config", r, "get_remote_config_payload() with a personal key")
+    if os.environ.get("HAPSU_CONTRACT_WRITE_LEGACY_FIXTURES") == "1":
+        for r in side:
+            if "remote_config" in r["path"]:
+                r = {**r, "headers": {**r["headers"], "authorization": "Bearer " + PERSONAL_KEY}}
+                write_posthog_fixture("remote_config", r, "get_remote_config_payload() with a personal key")
     return out
 
 
@@ -333,7 +391,7 @@ def geo_control() -> dict:
     }]}).encode()
     req = urllib.request.Request(proxy.url + "/batch/", data=body, method="POST",
                                  headers={"content-type": "application/json"})
-    urllib.request.urlopen(req, timeout=10).read()
+    urllib.request.urlopen(req, timeout=10, context=SSL_CTX).read()
     row = next((r for r in h.rows(cap.take(PROJECT)) if r["event_id"] == uid("geo", "rn")), {})
     report.check("geo control: a client-library event gets country_code locally",
                  row.get("country_code") is not None, row)
@@ -502,23 +560,37 @@ def markdown(table: dict, diffs: list[str], results: list[dict], sections: dict)
 
 
 def main() -> int:
-    print(f"{SDK} {VERSION}: happy path", flush=True)
+    print(f"{SDK} {VERSION}: happy path (mode={MODE}, upstream={UPSTREAM})", flush=True)
     report.sections["happy_path"] = happy_path()
-    report.sections["geo_control"] = geo_control()
+    if UPSTREAM == "worker":
+        report.sections["geo_control"] = geo_control()
     report.sections["aux_calls"] = aux_calls()
-    report.sections["out_of_scope"] = out_of_scope_probes()
-    print(f"{SDK} {VERSION}: error statuses (parallel)", flush=True)
-    results = h.run_parallel(lambda c: h.run_fault(DRIVER, c, logs), h.select_cases(fault_cases()))
-    check_faults(results)
-    for r in results:
-        r.pop("_sample", None)
+    if MODE == "faults":
+        report.sections["out_of_scope"] = out_of_scope_probes()
+    results: list[dict] = []
+    if MODE == "faults":
+        print(f"{SDK} {VERSION}: error statuses (parallel)", flush=True)
+        cases = h.select_cases(fault_cases())
+        if UPSTREAM == "stub":
+            cases = [c for c in cases if c.source == "proxy"]
+        results = h.run_parallel(lambda c: h.run_fault(DRIVER, c, logs), cases)
+        check_faults(results)
+        for r in results:
+            r.pop("_sample", None)
     table = summarize(results)
     diffs = differences(table)
+    report.sections["unknown_requests"] = [f"{r['method']} {r['path']}" for r in unknown_reqs]
     report.sections["retry_table"] = table
     report.sections["differences_from_responses_ts"] = diffs
     report.sections["fault_scenarios"] = results
+    report.sections["coverage"] = {
+        "mode": MODE,
+        "upstream": UPSTREAM,
+        "format2_dir": str(FORMAT2_DIR),
+        "fault_cases_run": len(results),
+    }
     path = report.write(markdown(table, diffs, results, report.sections))
-    print(f"wrote {path.relative_to(h.REPO_ROOT)}", flush=True)
+    print(f"wrote {path}", flush=True)
     if report.failed:
         print(f"{len(report.failed)} check(s) failed", file=sys.stderr)
         return 1

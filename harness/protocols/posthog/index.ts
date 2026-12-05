@@ -301,6 +301,7 @@ const senders: readonly Sender[] = [
     reportsAs: ["posthog-python"],
     automated: true,
     transport: "http",
+    driverScript: "apps/ingest/contract/sdk/posthog_contract.py",
     steps: ["track", "identify", "screen", "group", "alias", "flush"],
   },
   {
@@ -313,6 +314,15 @@ const senders: readonly Sender[] = [
     reportsAs: ["web"],
     automated: true,
     transport: "http",
+    webDriver: {
+      assets: {
+        "/posthog.mjs": "./node_modules/posthog-js/dist/module.mjs",
+      },
+      variants: [
+        { id: "posthog", batching: false, automaticArrival: true },
+        { id: "posthog-batching", batching: true },
+      ],
+    },
     steps: ["track", "identify", "page", "group", "alias", "reset", "flush"],
   },
   {

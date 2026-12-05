@@ -102,7 +102,7 @@ Run `pnpm harness preflight` first in any session touching ingest adapters or hi
 
 | Task | Inner loop (seconds to minutes) | Before review | Needs a person |
 |---|---|---|---|
-| **Record a new protocol before its adapter exists** | Write the wire part of the manifest and a driver; record `--mode payloads` against stub upstream *(SDK CLI wired in H2a/H2b)*; read unknown requests | Record `--mode faults` | Native senders (device or emulator) |
+| **Record a new protocol before its adapter exists** | Write the wire part of the manifest and a driver; `pnpm harness record <protocol> --mode payloads --upstream stub`; read unknown requests | `pnpm harness record <protocol> --mode faults` | Native senders (device or emulator) |
 | **Implement an adapter from recordings** | `pnpm harness inventory <protocol>`; write brief mapping-table tests; `pnpm harness check` until layers 1–2 pass | First `pnpm harness rows update --first-gen --reason "..."`; record against real Worker; `verify <service> ingest --level 3` | Mapping questions the brief does not answer |
 | **Change a mapping rule** | Edit; `pnpm harness check` prints grouped diff; confirm groups are intended; `pnpm harness rows update --expect <cols> --reason "..."` | `verify <service> ingest --level 3` if changing time, duplicates, or identity | — |
 | **React to a new SDK version** | Bump pin in manifest `senders`; record `--mode payloads`; review normalized diff | Record `--mode faults`; commit new fixture dir | Native senders |

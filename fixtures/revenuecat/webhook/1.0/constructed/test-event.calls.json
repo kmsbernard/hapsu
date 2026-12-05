@@ -3,6 +3,7 @@
     {
       "kind": "track",
       "name": "TEST",
+      "discarded": true,
       "user": "test_user",
       "properties": {
         "price": 0,

@@ -105,8 +105,13 @@ describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
       );
       expect(rcL1?.readiness).toBe("RUNNABLE");
       expect(rcL2?.readiness).toBe("BLOCKED_NEEDS_HUMAN");
-      expect(segL2?.state).toBe("planned");
-      expect(segL2?.readiness).toBe("BLOCKED_ENV");
+      expect(segL2?.state).toBe("ready");
+      expect(
+        segL2?.readiness ===
+          (report.tools.uv?.available || report.tools.playwright?.available
+            ? "RUNNABLE"
+            : "BLOCKED_ENV"),
+      ).toBe(true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
@@ -129,9 +134,9 @@ describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
     expect(parseVerifyArgs(["revenuecat", "ingest", "--bogus"]).ok).toBe(false);
     expect(parseVerifyArgs(["revenuecat", "ingest", "--level=9"]).ok).toBe(false);
 
-    // Blocked cells exit 2 with BOTH `--level=2` and `--level 2`.
+    // Blocked / unavailable cells exit 2 with BOTH `--level=2` and `--level 2`.
     expect(runVerify(["revenuecat", "ingest", "--level=2"])).toBe(2);
-    expect(runVerify(["segment", "ingest", "--level=2"])).toBe(2);
+    expect(runVerify(["mixpanel", "ingest", "--level=2"])).toBe(2);
     expect(runVerify(["segment", "import", "--level=1"])).toBe(2);
     expect(runVerify(["revenuecat", "ingest", "--level"])).toBe(1);
   });

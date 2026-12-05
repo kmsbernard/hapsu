@@ -5,6 +5,8 @@
 // `harness-runner.ts`, checks per-sender privacy marker presence, and emits the Level 1 report.
 import {
   buildLevel1Report,
+  type CallsFile,
+  checkLayer2CallFacts,
   checkSenderPrivacyPresence,
   type FailureItem,
   type FixtureOutcome,
@@ -70,14 +72,35 @@ function buildGoldenRowsIndex(globMaps: readonly Record<string, unknown>[]): Map
   return index;
 }
 
+function buildCallsIndex(globMaps: readonly Record<string, unknown>[]): Map<string, CallsFile> {
+  const index = new Map<string, CallsFile>();
+  for (const map of globMaps) {
+    for (const [globPath, raw] of Object.entries(map)) {
+      const rel = toRepoRelative(globPath);
+      if (!rel.endsWith(".calls.json")) continue;
+      const scenarioKey = rel.slice(0, -".calls.json".length);
+      index.set(scenarioKey, raw as CallsFile);
+    }
+  }
+  return index;
+}
+
+function scenarioKeyForFixture(fixture: LoadedFixture): string {
+  const filePart = fixture.id.split("#")[0] as string;
+  const slash = filePart.lastIndexOf("/");
+  const dir = slash === -1 ? "" : filePart.slice(0, slash);
+  return dir ? `${dir}/${fixture.scenario}` : fixture.scenario;
+}
+
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
-describe("generic Level 1 fixture replay (H1a + H1b)", () => {
+describe("generic Level 1 fixture replay (H1a + H1b + H2a Layer 2)", () => {
   const discovered = discoverCorpus([REPO_FIXTURE_FILES, WEB_FIXTURE_FILES], MANIFESTS);
   const goldenIndex = buildGoldenRowsIndex([REPO_FIXTURE_FILES, WEB_FIXTURE_FILES]);
+  const callsIndex = buildCallsIndex([REPO_FIXTURE_FILES, WEB_FIXTURE_FILES]);
 
   it("discovers every committed fixture file (including *-contract/ and recorded-web/)", () => {
     expect(discovered.length).toBeGreaterThanOrEqual(129);
@@ -146,6 +169,18 @@ describe("generic Level 1 fixture replay (H1a + H1b)", () => {
     }
     loaded.sort((a, b) => a.ts - b.ts || a.fixture.id.localeCompare(b.fixture.id));
 
+    const scenarioAccum = new Map<
+      string,
+      {
+        protocol: string;
+        sender: Sender;
+        adapted: boolean;
+        events: Record<string, unknown>[];
+        identityEdges: Record<string, unknown>[];
+        outcomeIndices: number[];
+      }
+    >();
+
     for (const { fixture, manifest } of loaded) {
       const goldenRows = goldenIndex.get(fixture.id);
       const { outcome, passA, decodedText, privacyMarkers } = await runFixtureLayer1(
@@ -153,7 +188,29 @@ describe("generic Level 1 fixture replay (H1a + H1b)", () => {
         manifest,
         { goldenRows, checkGolden },
       );
-      outcomes.push(outcome);
+      const outcomeIdx = outcomes.push(outcome) - 1;
+
+      const sKey = scenarioKeyForFixture(fixture);
+      const senderObj = manifest.senders.find((s) => s.id === fixture.sender.id);
+      if (senderObj) {
+        let acc = scenarioAccum.get(sKey);
+        if (!acc) {
+          acc = {
+            protocol: manifest.protocol,
+            sender: senderObj,
+            adapted: outcome.adapted,
+            events: [],
+            identityEdges: [],
+            outcomeIndices: [],
+          };
+          scenarioAccum.set(sKey, acc);
+        }
+        acc.outcomeIndices.push(outcomeIdx);
+        if (passA) {
+          acc.events.push(...passA.events);
+          acc.identityEdges.push(...passA.identityEdges);
+        }
+      }
 
       if (cfg.filterFixture) {
         // Diagnostic output for `pnpm harness check --fixture F` (§4.1)
@@ -193,11 +250,46 @@ describe("generic Level 1 fixture replay (H1a + H1b)", () => {
       }
     }
 
+    // Layer 2 — Call facts (§7.2): verify every scenario that has a sibling `*.calls.json`.
+    const layer2Failures: FailureItem[] = [];
+    const matchedCallKeys = new Set<string>();
+    for (const [sKey, acc] of scenarioAccum.entries()) {
+      const callsFile = callsIndex.get(sKey);
+      if (!callsFile) continue;
+      matchedCallKeys.add(sKey);
+      for (const idx of acc.outcomeIndices) {
+        const prev = outcomes[idx];
+        if (prev) outcomes[idx] = { ...prev, hasCallFacts: true };
+      }
+      if (!acc.adapted) continue;
+      const l2 = checkLayer2CallFacts({
+        scenarioId: sKey,
+        protocol: acc.protocol,
+        sender: acc.sender,
+        calls: callsFile.calls,
+        events: acc.events,
+        identityEdges: acc.identityEdges,
+      });
+      layer2Failures.push(...l2.failures);
+    }
+
     const privacyFailures: FailureItem[] = [];
     const orphanFailures: FailureItem[] = [];
     if (!isFiltered) {
       for (const stat of privacyBySender.values()) {
         privacyFailures.push(...checkSenderPrivacyPresence(stat));
+      }
+      for (const callKey of callsIndex.keys()) {
+        if (!matchedCallKeys.has(callKey)) {
+          orphanFailures.push({
+            fixtureId: `${callKey}.calls.json`,
+            protocol: "*",
+            senderId: "*",
+            check: "call_fact",
+            groupKey: "call_fact:orphan",
+            detail: `Orphan calls.json with no matching scenario fixtures: ${callKey}.calls.json`,
+          });
+        }
       }
       if (checkGolden) {
         const matchedIds = new Set(outcomes.map((o) => o.fixture.id));
@@ -225,7 +317,7 @@ describe("generic Level 1 fixture replay (H1a + H1b)", () => {
     const report = buildLevel1Report({
       manifests: MANIFESTS,
       outcomes,
-      extraFailures: [...privacyFailures, ...orphanFailures],
+      extraFailures: [...layer2Failures, ...privacyFailures, ...orphanFailures],
       partial: partialReasons.length > 0,
       partialReason: partialReasons.length > 0 ? partialReasons.join(", ") : undefined,
     });

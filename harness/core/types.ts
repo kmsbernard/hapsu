@@ -58,6 +58,13 @@ export interface Call {
   readonly marker?: string | undefined;
   readonly kind: StepKind;
   readonly name?: string | undefined;
+  /**
+   * Optional normalized `event_name` when a protocol adapter maps a vendor event type name to a
+   * different canonical name (defaults to `name` when omitted).
+   */
+  readonly expectedEventName?: string | undefined;
+  /** True when the call is intentionally discarded by the adapter (Layer 2 asserts 0 matching rows). */
+  readonly discarded?: boolean | undefined;
   readonly user?: string | undefined;
   readonly anonymousId?: string | undefined;
   readonly previousId?: string | undefined;
@@ -104,6 +111,8 @@ export interface WireSpec {
   extractUserAgents?(decoded: DecodedRequest, request: RawRequest): readonly string[];
   /** Allowed fake keys (by sender or role). Any other key fails recording closed. */
   readonly fakeKeys: Readonly<Record<string, string>>;
+  /** Extra protocol-specific request headers to preserve in Format 2 fixtures (lowercase names). */
+  readonly recordedHeaders?: readonly string[] | undefined;
   /**
    * Calls in wire form built without an SDK (§6.4).
    * Optional during H1a (added per protocol in H1c / H12 / H5).
@@ -129,6 +138,22 @@ export interface UnsupportedStep {
   readonly reason: string;
 }
 
+/** Protocol-neutral descriptor used by the Playwright web recorder so it names no protocol (§8). */
+export interface WebRecorderVariant {
+  readonly id: string;
+  readonly batching: boolean;
+  readonly automaticArrival?: boolean | undefined;
+}
+
+export interface WebDriverSpec {
+  /** Static JS assets to serve from the web recorder's page server (URL path -> path relative to web-recorder dir). */
+  readonly assets: Readonly<Record<string, string>>;
+  /** Optional classic `<script src="...">` URL paths to inject before `/client.js`. */
+  readonly scriptTags?: readonly string[] | undefined;
+  /** Browser recording variants (e.g. default vs batching). */
+  readonly variants: readonly WebRecorderVariant[];
+}
+
 export interface Sender {
   readonly id: string;
   readonly kind: "sdk" | "vendor";
@@ -144,6 +169,10 @@ export interface Sender {
   readonly transport: "http" | "https-required";
   readonly steps: readonly StepKind[];
   readonly unsupportedSteps?: readonly UnsupportedStep[] | undefined;
+  /** Optional repo-relative path to this sender's recording driver script (e.g. `python-uv`). */
+  readonly driverScript?: string | undefined;
+  /** Optional Playwright web-recorder descriptor for `web-playwright` senders. */
+  readonly webDriver?: WebDriverSpec | undefined;
   /**
    * Opt-out reason for client senders that never carry browser User-Agent / URL query markers
    * (e.g., native mobile apps without page URLs). Omitting this on a `client` sender requires

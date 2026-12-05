@@ -1,9 +1,10 @@
-"""Shared helpers for the live contract scripts (segment_contract.py, posthog_contract.py).
+"""Protocol-neutral shared helpers for Python SDK recording & contract scripts (H2a).
 
-Talks to the control server started by contract/run.ts (HAPSU_CONTRACT_CONTROL): opens one
-proxy per scenario in front of the local hapsu-ingest Worker, reads back what the SDK sent
-(proxy request log) and what the Worker did with it (captured stream rows and `ingest.*` log
-lines). Standard library only, so it works in every SDK's uv environment.
+Talks to the manifest-driven control server started by `contract/run.ts`
+(`HAPSU_CONTRACT_CONTROL`): opens one proxy per scenario (HTTP or TLS, worker or stub
+upstream), relies on the server's manifest `classify`/`decode`/`events`/`findKeys`, writes
+Format 2 fixtures + `*.calls.json` into the scratch output directory, and emits the unified
+result schema (design §8). Standard library only, zero protocol names.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import sys
 import threading
 import time
 import traceback
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -28,8 +30,20 @@ RESULTS_DIR = CONTRACT_DIR / "results"
 REPO_ROOT = CONTRACT_DIR.parents[2]
 FIXTURES_DIR = REPO_ROOT / "fixtures"
 
-# Every ingest path the Worker serves; auxiliary calls are told apart from these.
-INGEST_PATH_PATTERN = r"^/(v1/(batch|b|track|identify|page|screen|group|alias)|batch/?|capture/?|i/v0/ai/batch/?)$"
+# Allowlisted request headers stored in Format 2 fixtures (never cookies, §7.1).
+FIXTURE_HEADER_ALLOWLIST = frozenset(
+    {
+        "content-type",
+        "content-encoding",
+        "user-agent",
+        "authorization",
+        "x-retry-count",
+        "if-none-match",
+        "origin",
+        "access-control-request-method",
+        "access-control-request-headers",
+    }
+)
 
 
 def control_url() -> str:
@@ -37,9 +51,28 @@ def control_url() -> str:
     if not url:
         sys.exit(
             "HAPSU_CONTRACT_CONTROL is not set: run this through `pnpm --filter @hapsu/ingest "
-            "contract`, which starts the local Worker and the control server."
+            "contract` or `pnpm harness record <protocol>`, which starts the control server."
         )
     return url
+
+
+def current_protocol() -> Optional[str]:
+    return os.environ.get("HAPSU_CONTRACT_PROTOCOL") or None
+
+
+def run_mode() -> str:
+    return os.environ.get("HAPSU_CONTRACT_MODE", "faults")
+
+
+def run_upstream() -> str:
+    return os.environ.get("HAPSU_CONTRACT_UPSTREAM", "worker")
+
+
+def out_dir() -> pathlib.Path:
+    raw = os.environ.get("HAPSU_CONTRACT_OUT_DIR")
+    if raw:
+        return pathlib.Path(raw)
+    return CONTRACT_DIR / "results"
 
 
 def _call(method: str, path: str, body: Any = None) -> Any:
@@ -50,8 +83,10 @@ def _call(method: str, path: str, body: Any = None) -> Any:
         return json.loads(res.read())
 
 
-def info() -> dict:
-    return _call("GET", "/info")
+def info(protocol: Optional[str] = None) -> dict:
+    proto = protocol or current_protocol()
+    qs = f"?{urllib.parse.urlencode({'protocol': proto})}" if proto else ""
+    return _call("GET", f"/info{qs}")
 
 
 @dataclass
@@ -59,25 +94,37 @@ class Proxy:
     id: str
     url: str
     opened: int
+    tls: bool = False
 
     def requests(self, ingest_only: bool = False) -> list[dict]:
         reqs = _call("GET", f"/proxies/{self.id}")["requests"]
         if ingest_only:
-            import re
-
-            pattern = re.compile(INGEST_PATH_PATTERN)
-            reqs = [r for r in reqs if pattern.match(r["path"])]
+            reqs = [r for r in reqs if r.get("route_kind") == "ingest"]
         return reqs
+
+    def unknown_requests(self) -> list[dict]:
+        return [r for r in self.requests(ingest_only=False) if r.get("route_kind") == "unknown"]
 
 
 def open_proxy(
-    target: str = "main", plan: Optional[list[dict]] = None, ingest_only_plan: bool = True
+    target: str = "main",
+    plan: Optional[list[dict]] = None,
+    ingest_only_plan: bool = True,
+    protocol: Optional[str] = None,
+    tls: Optional[bool] = None,
 ) -> Proxy:
-    body: dict[str, Any] = {"target": target, "plan": plan or []}
-    if ingest_only_plan:
-        body["path_pattern"] = INGEST_PATH_PATTERN
+    body: dict[str, Any] = {
+        "target": target,
+        "plan": plan or [],
+        "ingest_only_plan": ingest_only_plan,
+    }
+    proto = protocol or current_protocol()
+    if proto:
+        body["protocol"] = proto
+    if tls is not None:
+        body["tls"] = tls
     res = _call("POST", "/proxies", body)
-    return Proxy(res["id"], res["url"], res["opened"])
+    return Proxy(res["id"], res["url"], res["opened"], bool(res.get("tls", False)))
 
 
 class Captured:
@@ -141,7 +188,7 @@ class LogCapture(logging.Handler):
 
 
 # ---------------------------------------------------------------------------------------------
-# Checks.
+# Checks & Unified Results Schema (§8).
 
 
 @dataclass
@@ -165,23 +212,61 @@ class Report:
         return [c for c in self.checks if not c["ok"]]
 
     def write(self, markdown: str) -> pathlib.Path:
-        RESULTS_DIR.mkdir(parents=True, exist_ok=True)
         stem = f"{self.sdk}-{self.version}"
+        partial = os.environ.get("HAPSU_CONTRACT_CASES") or None
         out = {
             "sdk": self.sdk,
             "version": self.version,
             "python": platform.python_version(),
+            "mode": run_mode(),
+            "upstream": run_upstream(),
             "ran_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "verdict": "PASS" if not self.failed else "FAIL",
-            "partial_run": os.environ.get("HAPSU_CONTRACT_CASES") or None,
+            "partial_run": partial,
             "checks_passed": len(self.checks) - len(self.failed),
             "checks_failed": len(self.failed),
-            **self.sections,
+            "happy_path": self.sections.get("happy_path", {}),
+            "aux_calls": self.sections.get("aux_calls", {}),
+            "unknown_requests": self.sections.get("unknown_requests", []),
+            "retry_table": self.sections.get("retry_table", {}),
+            "fault_scenarios": self.sections.get("fault_scenarios", []),
+            "differences_from_responses_ts": self.sections.get("differences_from_responses_ts", []),
+            "coverage": self.sections.get(
+                "coverage",
+                {
+                    "mode": run_mode(),
+                    "upstream": run_upstream(),
+                    "partial_run": bool(partial),
+                },
+            ),
+            **{
+                k: v
+                for k, v in self.sections.items()
+                if k
+                not in {
+                    "happy_path",
+                    "aux_calls",
+                    "unknown_requests",
+                    "retry_table",
+                    "fault_scenarios",
+                    "differences_from_responses_ts",
+                    "coverage",
+                }
+            },
             "checks": self.checks,
         }
-        path = RESULTS_DIR / f"{stem}.json"
+        scratch_results = out_dir() / "results"
+        scratch_results.mkdir(parents=True, exist_ok=True)
+        path = scratch_results / f"{stem}.json"
         path.write_text(json.dumps(out, indent=2, ensure_ascii=False, default=str) + "\n")
-        (RESULTS_DIR / f"{stem}.md").write_text(markdown)
+        (scratch_results / f"{stem}.md").write_text(markdown)
+
+        if os.environ.get("HAPSU_CONTRACT_WRITE_RESULTS") == "1" and not partial:
+            RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+            committed_path = RESULTS_DIR / f"{stem}.json"
+            committed_path.write_text(json.dumps(out, indent=2, ensure_ascii=False, default=str) + "\n")
+            (RESULTS_DIR / f"{stem}.md").write_text(markdown)
+            return committed_path
         return path
 
 
@@ -205,19 +290,16 @@ class FaultCase:
     id: str
     status: int
     retry_after: Optional[str] = None
-    # persistent: every attempt gets the status; transient: only the first, then the Worker.
     mode: str = "persistent"
-    # proxy: the proxy answers the status; worker: the real Worker does (key or limit setup).
     source: str = "proxy"
     target: str = "main"
     write_key: Optional[str] = None
     events: int = 3
     sync: bool = False
+    drop: bool = False
     overrides: dict = field(default_factory=dict)
     overrides_reason: Optional[str] = None
-    # How long to keep watching for more attempts after the SDK reported the batch dropped.
     quiet_s: float = 15.0
-    # Upper bound on the whole scenario.
     cap_s: float = 420.0
 
 
@@ -238,18 +320,27 @@ class SdkDriver:
 def run_fault(driver: SdkDriver, case: FaultCase, logs: LogCapture) -> dict:
     plan = []
     if case.source == "proxy":
-        headers = {"retry-after": case.retry_after} if case.retry_after is not None else {}
-        plan.append(
-            {
-                "status": case.status,
-                "headers": headers,
-                "body": driver.error_body(case.status),
-                "times": -1 if case.mode == "persistent" else 1,
-            }
-        )
+        if case.drop:
+            plan.append(
+                {
+                    "action": "drop",
+                    "times": -1 if case.mode == "persistent" else 1,
+                }
+            )
+        else:
+            headers = {"retry-after": case.retry_after} if case.retry_after is not None else {}
+            plan.append(
+                {
+                    "status": case.status,
+                    "headers": headers,
+                    "body": driver.error_body(case.status),
+                    "times": -1 if case.mode == "persistent" else 1,
+                }
+            )
     proxy = open_proxy(case.target, plan)
     errors: list[dict] = []
     errors_lock = threading.Lock()
+    upstream = run_upstream()
 
     def on_error(exc: Exception, batch: list) -> None:
         with errors_lock:
@@ -271,7 +362,7 @@ def run_fault(driver: SdkDriver, case: FaultCase, logs: LogCapture) -> dict:
     raised: Optional[dict] = None
     try:
         driver.send_events(client, ids, case.id)
-    except Exception as exc:  # sync mode surfaces errors here, if at all
+    except Exception as exc:
         raised = {"exception": type(exc).__name__, "message": str(exc)[:200]}
     flush_started = time.time()
     flush_raised: Optional[dict] = None
@@ -282,6 +373,10 @@ def run_fault(driver: SdkDriver, case: FaultCase, logs: LogCapture) -> dict:
     flush_s = round(time.time() - flush_started, 2)
 
     def delivered() -> int:
+        if upstream == "stub":
+            reqs_now = proxy.requests(ingest_only=True)
+            ok_events = sum(r.get("events") or 0 for r in reqs_now if 200 <= r["status"] < 300)
+            return min(len(ids), ok_events)
         found = {r["distinct_id"] for r in rows(all_captured()) if r["distinct_id"] in ids}
         return len(found)
 
@@ -290,8 +385,6 @@ def run_fault(driver: SdkDriver, case: FaultCase, logs: LogCapture) -> dict:
         last = reqs[-1]["at"] / 1000 if reqs else started
         return time.time() - last
 
-    # Settle: the batch was delivered, or the SDK reported it dropped (on_error) and then sent
-    # nothing for `quiet_s`, or (sync mode / no callback) nothing was sent for `quiet_s`.
     deadline = started + case.cap_s
     settled_by = "cap"
     while time.time() < deadline:
@@ -304,7 +397,6 @@ def run_fault(driver: SdkDriver, case: FaultCase, logs: LogCapture) -> dict:
             settled_by = "dropped_and_quiet" if reported else "quiet"
             break
         time.sleep(0.5)
-    # A delivered batch might still be resent (duplicates): watch a little longer.
     if settled_by == "delivered":
         time.sleep(3)
     try:
@@ -312,19 +404,26 @@ def run_fault(driver: SdkDriver, case: FaultCase, logs: LogCapture) -> dict:
     except Exception as exc:
         flush_raised = flush_raised or {"exception": type(exc).__name__, "message": str(exc)[:200]}
 
-    reqs = proxy.requests(ingest_only=True)
-    aux = [r for r in proxy.requests() if r not in reqs]
-    found_rows = [r for r in rows(all_captured()) if r["distinct_id"] in ids]
+    all_reqs = proxy.requests(ingest_only=False)
+    reqs = [r for r in all_reqs if r.get("route_kind") == "ingest"]
+    aux = [r for r in all_reqs if r.get("route_kind") != "ingest"]
+    found_rows = [r for r in rows(all_captured()) if r["distinct_id"] in ids] if upstream == "worker" else []
     times = [r["at"] / 1000 for r in reqs]
     delays = [round(b - a, 2) for a, b in zip(times, times[1:])]
     same_batch = len({tuple(sorted(r["event_ids"])) for r in reqs}) <= 1
     idents = driver.threads(client) | {runner_ident}
     sdk_logs = logs.for_threads(idents, since=started)
-    per_id = {}
+    per_id: dict[str, int] = {}
     for r in found_rows:
         per_id[r["distinct_id"]] = per_id.get(r["distinct_id"], 0) + 1
     statuses = [r["status"] for r in reqs]
-    if len(found_rows) == 0:
+    if upstream == "stub":
+        ok_count = sum(1 for s in statuses if 200 <= s < 300)
+        if ok_count == 0:
+            outcome = "dropped" if (errors or case.sync or settled_by != "cap") else "unknown"
+        else:
+            outcome = "delivered"
+    elif len(found_rows) == 0:
         outcome = "dropped" if (errors or case.sync or settled_by != "cap") else "unknown"
     elif len(per_id) == len(ids):
         outcome = "delivered"
@@ -356,14 +455,12 @@ def run_fault(driver: SdkDriver, case: FaultCase, logs: LogCapture) -> dict:
         "sdk_log_lines": sdk_logs,
         "aux_requests": [f"{r['method']} {r['path']}" for r in aux],
         "settled_by": settled_by,
-        # Raw requests for fixtures; the caller pops this before writing results.
         "_sample": reqs[:2],
     }
 
 
 def select_cases(cases: list[FaultCase]) -> list[FaultCase]:
-    """HAPSU_CONTRACT_CASES=<regex> keeps only matching scenario IDs (for debugging the suite;
-    results written from a partial run say so in `partial_run`)."""
+    """HAPSU_CONTRACT_CASES=<regex> keeps only matching scenario IDs (partial_run)."""
     import re
 
     pattern = os.environ.get("HAPSU_CONTRACT_CASES")
@@ -390,29 +487,78 @@ def run_parallel(fn: Callable[[Any], dict], items: list[Any]) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------------------------
-# Fixtures.
+# Format 2 fixtures & call facts (§7.1, §8).
 
 
-def write_fixture(directory: pathlib.Path, name: str, request: dict, extra: dict) -> pathlib.Path:
-    """Writes one proxy-recorded request in the PostHog/Segment fixture shape."""
+def _parse_response_body(raw: str) -> Any:
+    if not raw:
+        return None
+    try:
+        return json.loads(raw)
+    except Exception:
+        return raw
+
+
+def write_format2_fixture(
+    directory: pathlib.Path,
+    scenario: str,
+    seq: int,
+    request: dict,
+    sender: dict[str, Any],
+    upstream: str,
+    expect: Optional[dict[str, Any]] = None,
+) -> pathlib.Path:
+    """Writes one proxy-recorded request in Format 2 (§7.1) with intact wire bytes."""
     directory.mkdir(parents=True, exist_ok=True)
     headers = {
-        k: v
+        k.lower(): v
         for k, v in request["headers"].items()
-        if k in ("content-type", "content-encoding", "user-agent", "authorization", "x-retry-count", "if-none-match")
+        if k.lower() in FIXTURE_HEADER_ALLOWLIST
     }
-    entry = {
-        **extra,
-        "method": request["method"],
-        "path": request["path"],
-        "query": request["query"],
-        "headers": headers,
-        "body": request["body_text"],
+    received_at = (
+        datetime.fromtimestamp(request["at"] / 1000, tz=timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
+    entry: dict[str, Any] = {
+        "format": 2,
+        "scenario": scenario,
+        "seq": seq,
+        "origin": "recorded",
+        "upstream": upstream,
+        "sender": {
+            "id": sender.get("id", "python"),
+            **({"package": sender["package"]} if sender.get("package") else {}),
+            "version": sender.get("version", ""),
+        },
+        "received_at": received_at,
+        "client_ip": "192.0.2.10",
+        "request": {
+            "method": request["method"],
+            "path": request["path"],
+            "query": request["query"],
+            "headers": headers,
+            "body_base64": request.get("body_base64") or "",
+            "body_text": scrub(request.get("body_text")),
+        },
+        "response": {
+            "status": request["status"],
+            "headers": request.get("response_headers") or {},
+            "body": _parse_response_body(request.get("response_body") or ""),
+        },
     }
-    if request.get("raw_body_base64"):
-        entry["raw_body_base64"] = request["raw_body_base64"]
-    path = directory / f"{name}.json"
+    if expect is not None:
+        entry["expect"] = expect
+    path = directory / f"{scenario}-{seq:02d}.json"
     path.write_text(json.dumps(entry, indent=2, ensure_ascii=False) + "\n")
+    return path
+
+
+def write_calls_file(directory: pathlib.Path, scenario: str, calls: list[dict[str, Any]]) -> pathlib.Path:
+    """Writes `<scenario>.calls.json` for Layer 2 call-fact verification (§7.2)."""
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{scenario}.calls.json"
+    path.write_text(json.dumps({"calls": calls}, indent=2, ensure_ascii=False) + "\n")
     return path
 
 

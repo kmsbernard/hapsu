@@ -209,6 +209,7 @@ const senders: readonly Sender[] = [
     reportsAs: ["analytics-python"],
     automated: true,
     transport: "http",
+    driverScript: "apps/ingest/contract/sdk/segment_contract.py",
     steps: ["track", "identify", "page", "screen", "group", "alias", "flush"],
   },
   {
@@ -221,6 +222,16 @@ const senders: readonly Sender[] = [
     reportsAs: ["analytics.js"],
     automated: true,
     transport: "http",
+    webDriver: {
+      assets: {
+        "/segment.js": "./node_modules/@segment/analytics-next/dist/umd/index.js",
+      },
+      scriptTags: ["/segment.js"],
+      variants: [
+        { id: "segment", batching: false },
+        { id: "segment-batching", batching: true },
+      ],
+    },
     steps: ["track", "identify", "page", "group", "alias", "reset", "flush"],
   },
   {

@@ -3,6 +3,7 @@
     {
       "kind": "track",
       "name": "INITIAL_PURCHASE",
+      "expectedEventName": "rc_trial_started_event",
       "user": "user_trial_1",
       "properties": {
         "period_type": "TRIAL",

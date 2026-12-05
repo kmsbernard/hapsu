@@ -1,3 +1,4 @@
+export * from "./call-facts.ts";
 export * from "./conformance.ts";
 export * from "./credentials.ts";
 export * from "./encoding.ts";

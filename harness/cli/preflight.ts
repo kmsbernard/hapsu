@@ -105,26 +105,43 @@ function evaluateServiceGrid(
     });
   } else {
     const hasVendorSender = manifest.senders.some((s) => s.kind === "vendor");
-    const hasAutomated = manifest.senders.some((s) => s.automated);
-    if (hasVendorSender && !hasAutomated) {
+    const automatedSenders = manifest.senders.filter((s) => s.automated);
+    if (hasVendorSender && automatedSenders.length === 0) {
       cells.push({
         service: service.service,
         axis: "ingest",
         level: 2,
         state: "ready",
         readiness: "BLOCKED_NEEDS_HUMAN",
-        reason:
-          "Local webhook recorder is ready (`pnpm harness record revenuecat`); a person must trigger deliveries in the vendor dashboard/sandbox through a tunnel",
+        reason: `Local webhook recorder is ready (\`pnpm harness record ${service.protocol}\`); a person must trigger deliveries in the vendor dashboard/sandbox through a tunnel`,
       });
     } else {
-      cells.push({
-        service: service.service,
-        axis: "ingest",
-        level: 2,
-        state: "planned",
-        readiness: "BLOCKED_ENV",
-        reason: "SDK manifest-driven recorder CLI is built in H2a/H2b",
+      const runnableSenders = automatedSenders.filter((s) => {
+        if (s.runtime === "python-uv") return Boolean(s.driverScript && tools.uv?.available);
+        if (s.runtime === "web-playwright") {
+          return Boolean(s.webDriver && tools.playwright?.available);
+        }
+        return false;
       });
+      if (runnableSenders.length > 0) {
+        cells.push({
+          service: service.service,
+          axis: "ingest",
+          level: 2,
+          state: "ready",
+          readiness: "RUNNABLE",
+          reason: `Automated recorder ready for ${runnableSenders.map((s) => s.id).join(", ")} (\`pnpm harness record ${service.protocol} --mode payloads\`); native senders need a person`,
+        });
+      } else {
+        cells.push({
+          service: service.service,
+          axis: "ingest",
+          level: 2,
+          state: "ready",
+          readiness: "BLOCKED_ENV",
+          reason: `Missing required local recording tools (uv / playwright) for ${service.protocol}`,
+        });
+      }
     }
   }
 

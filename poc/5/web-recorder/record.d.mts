@@ -1,0 +1,40 @@
+import type { ProtocolHarness, Sender, WebDriverSpec } from "../../../harness/core/index.ts";
+
+export interface ParsedWebRecorderArgs {
+  readonly protocolFilter: string | null;
+  readonly mode: "payloads" | "faults";
+  readonly outDir: string | null;
+  readonly profiles: readonly string[] | null;
+  readonly writeCommitted: boolean;
+}
+
+export interface DiscoveredWebSender {
+  readonly manifest: ProtocolHarness;
+  readonly sender: Sender;
+  readonly driver: WebDriverSpec;
+}
+
+export interface WebPlannedFault {
+  status?: number;
+  retryAfter?: number;
+  body?: unknown;
+  times: number;
+  action?: "answer" | "drop";
+  routes: "ingest" | "all";
+}
+
+export function parseWebRecorderArgs(argv: readonly string[]): ParsedWebRecorderArgs;
+export function discoverWebSenders(
+  manifests?: readonly ProtocolHarness[],
+): readonly DiscoveredWebSender[];
+export function takePlannedFault(
+  planQueue: WebPlannedFault[],
+  routeKind: "ingest" | "aux" | "unknown",
+): WebPlannedFault | null;
+export function runWebRecorder(options?: {
+  readonly protocolFilter?: string | null;
+  readonly mode?: "payloads" | "faults";
+  readonly outDir?: string | null;
+  readonly profiles?: readonly string[] | null;
+  readonly writeCommitted?: boolean;
+}): Promise<{ readonly outDir: string; readonly reportPath: string; readonly report: unknown }>;

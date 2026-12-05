@@ -1,0 +1,325 @@
+import fs from "node:fs";
+import https from "node:https";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  createLocalTlsCert,
+  discoverPythonDrivers,
+  startControlServer,
+} from "../../apps/ingest/contract/run.ts";
+import {
+  discoverWebSenders,
+  parseWebRecorderArgs,
+  takePlannedFault,
+  type WebPlannedFault,
+} from "../../poc/5/web-recorder/record.mjs";
+import {
+  type Call,
+  checkLayer2CallFacts,
+  type ProtocolHarness,
+  type Sender,
+} from "../core/index.ts";
+import { segmentManifest } from "../protocols/index.ts";
+
+const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
+
+const CLIENT_SENDER: Sender = {
+  id: "web",
+  kind: "sdk",
+  class: "client",
+  runtime: "web-playwright",
+  version: "1.0.0",
+  reportsAs: ["web"],
+  automated: true,
+  transport: "http",
+  steps: ["track", "identify", "page", "alias"],
+};
+
+describe("H2a Layer 2 call facts (§7.2)", () => {
+  it("matches marked calls in properties/traits, collapses duplicate event_id, counts unclaimed rows, and checks edges", () => {
+    const calls: readonly Call[] = [
+      { marker: "step#1", kind: "track", name: "Order Completed", user: "u-1" },
+      { marker: "step#2", kind: "group", user: "u-1" },
+      { kind: "identify", user: "u-1", edge: true },
+      { kind: "flush" }, // lifecycle verb ignored
+    ];
+    const events = [
+      {
+        event_id: "e-1",
+        event_kind: "track",
+        event_name: "Order Completed",
+        distinct_id: "u-1",
+        properties: { hapsu_step: "step#1" },
+      },
+      // Duplicate event_id should collapse to 1 row.
+      {
+        event_id: "e-1",
+        event_kind: "track",
+        event_name: "Order Completed",
+        distinct_id: "u-1",
+        properties: { hapsu_step: "step#1" },
+      },
+      {
+        event_id: "e-2",
+        event_kind: "group",
+        event_name: "$groupidentify",
+        distinct_id: "u-1",
+        traits: { hapsu_step: "step#2" },
+      },
+      {
+        event_id: "e-3",
+        event_kind: "identify",
+        event_name: "$identify",
+        distinct_id: "u-1",
+        user_id: "u-1",
+      },
+      // Unclaimed SDK lifecycle event is allowed.
+      {
+        event_id: "e-lifecycle",
+        event_kind: "track",
+        event_name: "Application Opened",
+        distinct_id: "u-1",
+      },
+    ];
+    const edges = [{ from_id: "anon-1", to_id: "u-1", edge_type: "identify" }];
+
+    const res = checkLayer2CallFacts({
+      scenarioId: "journey",
+      protocol: "test",
+      sender: CLIENT_SENDER,
+      calls,
+      events,
+      identityEdges: edges,
+    });
+    expect(res.failures).toEqual([]);
+    expect(res.matchedCalls).toBe(3);
+    expect(res.unclaimedRows).toBe(1);
+  });
+
+  it("catches duplicate markers, wrong event_name/event_kind/user, missing edges, and unexpected discarded rows", () => {
+    const res = checkLayer2CallFacts({
+      scenarioId: "broken",
+      protocol: "test",
+      sender: CLIENT_SENDER,
+      calls: [
+        { marker: "dup#1", kind: "track", name: "Buy" },
+        { marker: "bad#2", kind: "track", name: "Expected Name", user: "u-expected" },
+        { kind: "identify", user: "u-missing-edge", edge: true },
+        { kind: "track", name: "TEST", discarded: true },
+      ],
+      events: [
+        {
+          event_id: "a",
+          event_kind: "track",
+          event_name: "Buy",
+          properties: { hapsu_step: "dup#1" },
+        },
+        {
+          event_id: "b",
+          event_kind: "track",
+          event_name: "Buy",
+          properties: { hapsu_step: "dup#1" },
+        },
+        {
+          event_id: "c",
+          event_kind: "page",
+          event_name: "Wrong Name",
+          distinct_id: "u-wrong",
+          properties: { hapsu_step: "bad#2" },
+        },
+        {
+          event_id: "d",
+          event_kind: "identify",
+          event_name: "$identify",
+          distinct_id: "u-missing-edge",
+        },
+        { event_id: "e", event_kind: "track", event_name: "TEST", distinct_id: "x" },
+      ],
+      identityEdges: [],
+    });
+
+    const keys = res.failures.map((f) => f.groupKey);
+    expect(keys).toContain("call_fact:duplicate_marker");
+    expect(keys).toContain("call_fact:event_kind");
+    expect(keys).toContain("call_fact:event_name");
+    expect(keys).toContain("call_fact:user_mismatch");
+    expect(keys).toContain("edge_fact:missing_edge");
+    expect(keys).toContain("call_fact:unexpected_discarded_row");
+  });
+});
+
+describe("H2a & H2b protocol-agnostic recorders", () => {
+  it("keeps recorders and shared CLI files free of hardcoded protocol names (§15 H2a/H2b)", () => {
+    const filesToCheck = [
+      "apps/ingest/contract/run.ts",
+      "apps/ingest/contract/sdk/harness.py",
+      "poc/5/web-recorder/record.mjs",
+      "poc/5/rn-recorder/recorder/upstream.ts",
+      "poc/5/rn-recorder/recorder/recorder.ts",
+      "harness/cli/record-webhook.ts",
+      "harness/cli/preflight.ts",
+    ];
+    const forbidden = /\b(segment|posthog|mixpanel|revenuecat)\b/i;
+
+    for (const rel of filesToCheck) {
+      const content = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+      const codeOnly = content
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/\/\/.*$/gm, "")
+        .replace(/#.*$/gm, "");
+      expect(codeOnly, `${rel} must not hardcode protocol names`).not.toMatch(forbidden);
+    }
+
+    // Also verify poc/5/rn-recorder/recorder/lib.ts has no protocol names outside the
+    // single backward-compat export alias for untouched PoC 5 postprocess.ts.
+    const libContent = fs
+      .readFileSync(path.join(REPO_ROOT, "poc/5/rn-recorder/recorder/lib.ts"), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/.*$/gm, "")
+      .replace(/export const POSTHOG_FIXTURE_HEADERS = ADAPTER_FIXTURE_HEADERS;/g, "");
+    expect(libContent, "poc/5/rn-recorder/recorder/lib.ts must not name protocols").not.toMatch(
+      forbidden,
+    );
+  });
+
+  it("runs manifest-driven Python control server over TLS in stub mode, enforces fail-closed keys, and blocks plain http for https-required senders", async () => {
+    const tls = createLocalTlsCert();
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-h2a-ctrl-"));
+    const httpsManifest: ProtocolHarness = {
+      ...segmentManifest,
+      senders: segmentManifest.senders.map((s) =>
+        s.id === "python" ? { ...s, transport: "https-required" as const } : s,
+      ),
+    };
+    const drivers = discoverPythonDrivers([httpsManifest]);
+    expect(drivers.length).toBe(1);
+
+    const ctrl = await startControlServer({
+      drivers,
+      targets: {},
+      mode: "payloads",
+      upstream: "stub",
+      outDir,
+      tls,
+    });
+    try {
+      // Plain http request for an https-required sender must be refused.
+      const refusedHttp = await fetch(`${ctrl.url}/proxies`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ protocol: httpsManifest.protocol, tls: false }),
+      });
+      expect(refusedHttp.status).toBe(400);
+
+      // Open TLS proxy with one planned 429+Retry-After step before forwarding to stub.
+      const openedRes = await fetch(`${ctrl.url}/proxies`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          protocol: httpsManifest.protocol,
+          plan: [{ status: 429, headers: { "retry-after": "5" }, times: 1 }],
+        }),
+      });
+      expect(openedRes.status).toBe(200);
+      const opened = (await openedRes.json()) as { id: string; url: string; tls: boolean };
+      expect(opened.tls).toBe(true);
+      expect(opened.url.startsWith("https://127.0.0.1:")).toBe(true);
+
+      const httpsPost = (payload: string) =>
+        new Promise<{ status: number; retryAfter?: string | undefined; body: string }>(
+          (resolvePromise, reject) => {
+            const req = https.request(
+              `${opened.url}/v1/b`,
+              {
+                method: "POST",
+                ca: tls.cert,
+                headers: {
+                  "content-type": "application/json",
+                  "content-length": String(Buffer.byteLength(payload)),
+                },
+              },
+              (res) => {
+                const chunks: Buffer[] = [];
+                res.on("data", (c: Buffer) => chunks.push(c));
+                res.on("end", () =>
+                  resolvePromise({
+                    status: res.statusCode ?? 0,
+                    retryAfter:
+                      typeof res.headers["retry-after"] === "string"
+                        ? res.headers["retry-after"]
+                        : undefined,
+                    body: Buffer.concat(chunks).toString("utf8"),
+                  }),
+                );
+              },
+            );
+            req.on("error", reject);
+            req.write(payload);
+            req.end();
+          },
+        );
+
+      // 1. Real/unlisted key fails closed with 403 and is NOT recorded.
+      const realKeyRes = await httpsPost(
+        JSON.stringify({ writeKey: "REAL_LEAKED_KEY_12345", batch: [] }),
+      );
+      expect(realKeyRes.status).toBe(403);
+
+      // 2. First fake-key ingest hits planned 429 + Retry-After: 5.
+      const fakeKey = httpsManifest.wire.fakeKeys.python;
+      const plannedRes = await httpsPost(
+        JSON.stringify({
+          writeKey: fakeKey,
+          batch: [{ type: "track", event: "A", messageId: "m1" }],
+        }),
+      );
+      expect(plannedRes.status).toBe(429);
+      expect(plannedRes.retryAfter).toBe("5");
+
+      // 3. Second fake-key ingest hits stub upstream -> 200 { success: true }.
+      const stubRes = await httpsPost(
+        JSON.stringify({
+          writeKey: fakeKey,
+          batch: [{ type: "track", event: "A", messageId: "m1" }],
+        }),
+      );
+      expect(stubRes.status).toBe(200);
+      expect(JSON.parse(stubRes.body)).toEqual({ success: true });
+
+      const logRes = (await (await fetch(`${ctrl.url}/proxies/${opened.id}`)).json()) as {
+        requests: { status: number; answered_by: string; route_kind: string }[];
+      };
+      // Only the 2 fake-key requests were recorded; the refused real-key request was NOT.
+      expect(logRes.requests.length).toBe(2);
+      expect(logRes.requests[0]?.answered_by).toBe("plan");
+      expect(logRes.requests[1]?.answered_by).toBe("stub");
+      expect(logRes.requests[1]?.route_kind).toBe("ingest");
+    } finally {
+      await ctrl.close();
+      tls.cleanup();
+      fs.rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+
+  it("discovers web senders from manifests and applies planned fault steps in web recorder", () => {
+    const webSenders = discoverWebSenders();
+    expect(webSenders.length).toBeGreaterThanOrEqual(2);
+    expect(parseWebRecorderArgs(["--mode=faults", "--profiles", "desktop"])).toMatchObject({
+      mode: "faults",
+      profiles: ["desktop"],
+    });
+
+    const queue: WebPlannedFault[] = [
+      { status: 429, retryAfter: 2, times: 2, routes: "ingest" },
+      { action: "drop", times: 1, routes: "ingest" },
+    ];
+    // Aux request does not consume ingest-only step.
+    expect(takePlannedFault(queue, "aux")).toBeNull();
+    expect(takePlannedFault(queue, "ingest")?.status).toBe(429);
+    expect(takePlannedFault(queue, "ingest")?.status).toBe(429);
+    expect(takePlannedFault(queue, "ingest")?.action).toBe("drop");
+    expect(takePlannedFault(queue, "ingest")).toBeNull();
+    expect(queue).toEqual([]);
+  });
+});

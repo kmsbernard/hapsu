@@ -113,6 +113,7 @@ const wire: WireSpec = {
   events,
   findKeys,
   fakeKeys,
+  recordedHeaders: ["x-revenuecat-webhook-signature"],
   render: renderRevenueCatWebhook,
 };
 

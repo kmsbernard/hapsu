@@ -3,6 +3,7 @@
     {
       "kind": "track",
       "name": "INITIAL_PURCHASE",
+      "expectedEventName": "rc_initial_purchase_event",
       "user": "user_12345",
       "traits": {
         "$posthogUserId": "ph_user_12345",
