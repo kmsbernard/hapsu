@@ -62,6 +62,12 @@ const METRIC_LABELS: Record<TimeseriesViewPayload["metric"], string> = {
   revenue: "Revenue (USD)",
 };
 
+const INTERVAL_ADVERBS: Record<TimeseriesViewPayload["interval"], string> = {
+  hour: "hourly",
+  day: "daily",
+  week: "weekly",
+};
+
 export function TimeseriesView({
   payload,
   loading,
@@ -148,7 +154,7 @@ export function TimeseriesView({
           <h1 class="title">{title}</h1>
           <p class="subtitle">
             {payload.projectId ? `Project: ${payload.projectId} · ` : ""}
-            Last {payload.days}d · {payload.interval}ly (UTC)
+            Last {payload.days}d · {INTERVAL_ADVERBS[payload.interval]} (UTC)
             {payload.breakdownBy ? ` · by ${payload.breakdownBy}` : ""}
             {payload.mergeIdentity ? " · identity merged" : ""}
           </p>
