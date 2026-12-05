@@ -1,0 +1,186 @@
+import fs from "node:fs";
+import path from "node:path";
+
+export interface LedgerEntry {
+  readonly at: string;
+  readonly op: string;
+}
+
+export interface ProjectLedger {
+  readonly version: 1;
+  readonly service: string;
+  readonly role: string;
+  readonly requests: readonly LedgerEntry[];
+}
+
+export interface BudgetCheckResult {
+  readonly ok: boolean;
+  readonly usedInLastHour: number;
+  readonly limitPerHour: number;
+  readonly remaining: number;
+}
+
+const ONE_HOUR_MS = 60 * 60 * 1000;
+
+function ledgerFilePath(stateDir: string, service: string, role: string): string {
+  return path.join(stateDir, "ledger", `${service}-${role}.json`);
+}
+
+function lockFilePath(stateDir: string, service: string, role: string): string {
+  return path.join(stateDir, "ledger", `${service}-${role}.lock`);
+}
+
+function withLedgerLock<T>(stateDir: string, service: string, role: string, fn: () => T): T {
+  const dir = path.join(stateDir, "ledger");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const lockPath = lockFilePath(stateDir, service, role);
+
+  let fd: number | undefined;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      fd = fs.openSync(lockPath, "wx", 0o600);
+      break;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "EEXIST") throw err;
+      // Clear stale lock older than 30 s.
+      try {
+        const stat = fs.statSync(lockPath);
+        if (Date.now() - stat.mtimeMs > 30_000) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      const waitUntil = Date.now() + 50;
+      while (Date.now() < waitUntil) {
+        // brief synchronous spin for local lock contention
+      }
+    }
+  }
+  if (fd === undefined) {
+    throw new Error(`Timed out acquiring ledger lock: ${lockPath}`);
+  }
+  try {
+    fs.writeFileSync(fd, `${process.pid}\n`, "utf8");
+    return fn();
+  } finally {
+    try {
+      fs.closeSync(fd);
+    } finally {
+      try {
+        fs.unlinkSync(lockPath);
+      } catch {
+        // ignore already removed
+      }
+    }
+  }
+}
+
+function readLedgerUnlocked(filePath: string, service: string, role: string): ProjectLedger {
+  if (!fs.existsSync(filePath)) {
+    return { version: 1, service, role, requests: [] };
+  }
+  const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as Partial<ProjectLedger>;
+  return {
+    version: 1,
+    service: raw.service ?? service,
+    role: raw.role ?? role,
+    requests: Array.isArray(raw.requests) ? raw.requests : [],
+  };
+}
+
+/**
+ * Checks and records one request against the per-project hourly request budget (§9.5).
+ * Never retries on budget exhaustion: returns `{ ok: false }` so callers stop with `BLOCKED_RATE_LIMIT`.
+ */
+export function consumeProjectBudget(options: {
+  readonly stateDir: string;
+  readonly service: string;
+  readonly role: string;
+  readonly limitPerHour: number;
+  readonly op: string;
+  readonly now?: Date | undefined;
+}): BudgetCheckResult {
+  const now = options.now ?? new Date();
+  const cutoff = now.getTime() - ONE_HOUR_MS;
+  const filePath = ledgerFilePath(options.stateDir, options.service, options.role);
+
+  return withLedgerLock(options.stateDir, options.service, options.role, () => {
+    const ledger = readLedgerUnlocked(filePath, options.service, options.role);
+    const recent = ledger.requests.filter((r) => Date.parse(r.at) >= cutoff);
+    if (recent.length >= options.limitPerHour) {
+      return {
+        ok: false,
+        usedInLastHour: recent.length,
+        limitPerHour: options.limitPerHour,
+        remaining: 0,
+      };
+    }
+    const updated: ProjectLedger = {
+      version: 1,
+      service: options.service,
+      role: options.role,
+      requests: [...recent, { at: now.toISOString(), op: options.op }],
+    };
+    fs.writeFileSync(filePath, `${JSON.stringify(updated, null, 2)}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    return {
+      ok: true,
+      usedInLastHour: updated.requests.length,
+      limitPerHour: options.limitPerHour,
+      remaining: Math.max(0, options.limitPerHour - updated.requests.length),
+    };
+  });
+}
+
+export interface SeedLedgerRecord {
+  readonly day: string;
+  readonly generator_version: string;
+  readonly seed: string;
+  readonly event_count: number;
+  readonly seeded_at: string;
+  readonly marker_event_id: string;
+}
+
+export interface SeedLedger {
+  readonly version: 1;
+  readonly service: string;
+  readonly days: Record<string, SeedLedgerRecord>;
+}
+
+export function readSeedLedger(stateDir: string, service: string): SeedLedger {
+  const filePath = path.join(stateDir, "ledger", `seed-${service}.json`);
+  if (!fs.existsSync(filePath)) {
+    return { version: 1, service, days: {} };
+  }
+  const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as Partial<SeedLedger>;
+  return {
+    version: 1,
+    service: raw.service ?? service,
+    days: raw.days && typeof raw.days === "object" ? raw.days : {},
+  };
+}
+
+export function writeSeedLedgerRecord(
+  stateDir: string,
+  service: string,
+  record: SeedLedgerRecord,
+): void {
+  const dir = path.join(stateDir, "ledger");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const filePath = path.join(dir, `seed-${service}.json`);
+  const current = readSeedLedger(stateDir, service);
+  const updated: SeedLedger = {
+    version: 1,
+    service,
+    days: { ...current.days, [record.day]: record },
+  };
+  fs.writeFileSync(filePath, `${JSON.stringify(updated, null, 2)}\n`, {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+}
