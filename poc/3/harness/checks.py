@@ -283,7 +283,7 @@ def classify_data_file_origin(
     """Classify who wrote a data file from its path, creating snapshot summary, and day-S baseline.
 
     Returns one of:
-      gdpr_job               written by hapsu-cleanup GDPR job (`hapsu-gdpr-*` or snapshot job tag)
+      gdpr_job               written by hapsu-jobs GDPR job (`hapsu-gdpr-*` or snapshot job tag)
       poc3_loader            written by PoC 3 bulk loader (`poc3-load-*` or snapshot loader tag)
       pipelines_compacted    Basin Catalog compaction of Pipelines files (`compacted-*` or `replace` snapshot)
       pipelines_direct       directly written by Pipelines (non-loader/non-gdpr path confirmed by

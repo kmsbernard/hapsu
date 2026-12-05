@@ -4,7 +4,7 @@
 
 Hapsu runs on Cloudflare's pay-as-you-go serverless primitives with minimal idle cost, **but Cloudflare does not provide an account-wide hard spending cap**. This guide explains what drives your monthly bill, the exact spend-bound formulas built into Hapsu to prevent denial-of-wallet attacks, and when to scale beyond v0.
 
-**Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · **5. Costs & spend bounds** · [6. Privacy, security & GDPR](./privacy-security-gdpr.md)
+**Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · **5. Costs & spend bounds** · [6. Privacy, security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
 ---
 
@@ -20,8 +20,8 @@ Hapsu runs on Cloudflare's pay-as-you-go serverless primitives with minimal idle
 | R2 storage (incl. `1d` snapshots) | `~$0.20` | `~$0.80` | `$1.50 – $2.00` | `$0.015 / GB-mo`, 10 GB free, **$0 egress** |
 | Basin Catalog operations | `~$0` | `~$0.30+` | TBD (PoC 5) | 1M ops/mo free, then `$9 / 1M ops` |
 | Basin SQL queries (w/ metadata cache) | `~$0.50` | `$1 – $4` | `$2.50 – $10+` | `$0.0025 / GB scanned` (10 GB free, 10 MB min). Proportional to agent query volume. |
-| Weekly TTL (`hapsu-cleanup`) | `~$0` | `~$0` | `~$0` | Metadata-only drop (`basic` container; `39.3 s` measured at 365-day scale pre-optimization) |
-| Weekly GDPR delete (`hapsu-cleanup`) | `~$0` | Low | Request-dependent | Uses CF Containers free allowance (`25 GiB-hr` & `375 vCPU-min/mo`). Deleting a 365-day user at 100M/mo extrapolates to `~188 GB` rewritten (`standard-1` container). |
+| Weekly TTL (`hapsu-jobs`) | `~$0` | `~$0` | `~$0` | Metadata-only drop (`basic` container; `39.3 s` measured at 365-day scale pre-optimization) |
+| Weekly GDPR delete (`hapsu-jobs`) | `~$0` | Low | Request-dependent | Uses CF Containers free allowance (`25 GiB-hr` & `375 vCPU-min/mo`). Deleting a 365-day user at 100M/mo extrapolates to `~188 GB` rewritten (`standard-1` container). |
 | **Estimated total** | **`~$6 / mo`** | **`~$7 – $18 / mo`** | **`~$15 – $44 / mo`** | *No platform spending cap; large GDPR rewrites billed separately.* |
 
 > **PoC 3 365-day GDPR benchmark (`standard-1`, 1/2 vCPU · 4 GiB RAM):** On the mixed-density `scaled` profile (363 closed partitions, 1,443 `events` files + 3 `identity_edges` files, 11 full-density days + 352 light days), deleting a 365-day active user rewrote **`14.50 GB`** in **`7,809.8 s`** (~2.17 h) of active unit execution (`13,403.8 s` total Workflow elapsed including a `2,464.8 s` manual pause; `events` commit `516.7 s`). Extrapolating linearly to worst-case full 100M events/month density across all 365 days yields **`~187.9 GB` rewritten** and **`~6.96 h` total** (`~27.8 GiB-hr` memory and `~209 vCPU-min`, roughly near the monthly included Containers allowance for one worst-case weekly run; actual invoice reconciliation is part of PoC 5).

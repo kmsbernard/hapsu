@@ -30,6 +30,7 @@
   },
   "devDependencies": {
     "@hapsu/core": "workspace:*",
+    "@hapsu/ingest": "workspace:*",
     "@hapsu/mcp": "workspace:*",
     "@hapsu/schema": "workspace:*",
     "@types/node": "^22.0.0",

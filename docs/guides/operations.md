@@ -4,7 +4,7 @@
 
 Use this guide to take a working Hapsu instance from [Getting started](./getting-started.md) to a hardened production deployment and operate it day to day.
 
-**Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · [3. Agent & analyst SQL guide](./sql-guide.md) · **4. Production operations** · [5. Costs & spend bounds](./costs-and-quotas.md) · [6. Privacy, security & GDPR](./privacy-security-gdpr.md)
+**Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · [3. Agent & analyst SQL guide](./sql-guide.md) · **4. Production operations** · [5. Costs & spend bounds](./costs-and-quotas.md) · [6. Privacy, security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
 ---
 
@@ -106,8 +106,8 @@ Because CLI and IDE MCP clients cannot complete an interactive browser login on 
 `hapsu init` disables `workers.dev` automatically on each Worker whose Custom Domain verifies `/healthz` (unless `--keep-workers-dev` is passed). If you attached Custom Domains manually in the dashboard, verify `https://events.example.com/healthz` and `https://mcp.example.com/mcp` work, then **disable the `workers.dev` route** on `<instance>-mcp` (and optionally `<instance>-ingest`) under **Workers & Pages > `<worker>` > Settings > Domains & Routes**.
 
 - **Why:** If Cloudflare Access protects `mcp.example.com` while `<instance>-mcp.<subdomain>.workers.dev` remains enabled, callers could still hit the `workers.dev` hostname directly.
-- **`hapsu-cleanup` is always private** (`workers_dev: false`, `preview_urls: false`) and never has a public URL.
-- **`hapsu upgrade` preserves your `workers.dev` setting:** Before deploying, `hapsu upgrade` queries each Worker's remote `workers.dev` state (failing closed if unreadable) so future upgrades never accidentally re-enable `workers.dev`.
+- **`hapsu-jobs` is always private** (`workers_dev: false`, `preview_urls: false`) and never has a public URL.
+- **`upgrade` preserves your `workers.dev` setting:** Before deploying, `hapsu upgrade` queries each Worker's remote `workers.dev` state (failing closed if unreadable) so future upgrades never accidentally re-enable `workers.dev`.
 
 ### Step 4: Tune spend bounds, privacy variables, and project keys
 
@@ -134,7 +134,7 @@ export CLOUDFLARE_API_TOKEN="<deploy-token>"
 # Preview what will be redeployed (also validates remote stream schemas)
 hapsu upgrade --name <instance> --dry-run
 
-# Upgrade all three Workers (ingest, mcp, cleanup)
+# Upgrade all three Workers (ingest, mcp, jobs)
 hapsu upgrade --name <instance>
 
 # Or upgrade a single Worker
@@ -255,7 +255,7 @@ Each webhook source has its own optional JSON-array secret on `<instance>-ingest
 
 1. **Cleanup Worker secret:**
    ```bash
-   wrangler secret put HAPSU_CATALOG_TOKEN --name <instance>-cleanup
+   wrangler secret put HAPSU_CATALOG_TOKEN --name <instance>-jobs
    ```
 2. **Basin Catalog maintenance credentials** (re-register compaction and snapshot-expiration with the new token):
    ```bash
@@ -297,16 +297,16 @@ hapsu status --name <instance> --json
 
 | Signal | Where | What to watch |
 |---|---|---|
-| `GET /healthz` | `<instance>-ingest`, `<instance>-mcp` | Unauthenticated liveness probe (`{"ok":true,"service":"..."}`). `<instance>-cleanup` has no public URL. |
+| `GET /healthz` | `<instance>-ingest`, `<instance>-mcp` | Unauthenticated liveness probe (`{"ok":true,"service":"..."}`). `<instance>-jobs` has no public URL. |
 | `ingest.quarantine_sample` | `<instance>-ingest` Workers Logs (`wrangler tail <instance>-ingest`) | Primary indicator for rejected/invalid events. Emitted on the first occurrence of every `(stage, stream, reason)` per isolate and at `QUARANTINE_SAMPLE_RATE` (default `0.1`, `0` disables, `1` logs every request) thereafter. Logs only stage, stream, reason, schema column/issue codes, counts, `project_id`, and non-secret `key_id` — **never** payload values, event names, user IDs, write keys, or IPs. |
 | `get_status` tool | `hapsu-mcp` / `hapsu tool call` | Data freshness (latest `__ingest_ts` / `received_at`), lag in seconds, 365-day TTL retention window, and approximate row counts. |
 | Pipelines drop metrics | `hapsu status` | Should stay `0` because `hapsu-ingest` pre-validates every record before `send()`. Non-zero drops indicate schema drift or sink credential issues. |
 
-### Monitoring weekly TTL & GDPR jobs (`hapsu-cleanup`)
+### Monitoring weekly TTL & GDPR jobs (`hapsu-jobs`)
 
 - **Schedule:** `TtlWorkflow` runs every **Sunday at 18:37 UTC** and chains `GdprWorkflow` as its final step.
-- **Workflow execution history:** Inspect `<instance>-cleanup-ttl` and `<instance>-cleanup-gdpr` runs in **Cloudflare Dashboard > Workflows** (or `wrangler workflows instances list <instance>-cleanup-ttl`).
-- **GDPR batch audit reports:** Every completed GDPR batch writes an identifier-free report to `r2://<instance>/hapsu-cleanup/gdpr/batches/<batch_id>/report.json` with counts of deleted rows, tombstones, rewritten files, `deferred` partitions, `reingested_after_deletion`, `duration_ms`, and `peak_memory_mb`.
+- **Workflow execution history:** Inspect `<instance>-jobs-ttl` and `<instance>-jobs-gdpr` runs in **Cloudflare Dashboard > Workflows** (or `wrangler workflows instances list <instance>-jobs-ttl`).
+- **GDPR batch audit reports:** Every completed GDPR batch writes an identifier-free report to `r2://<instance>/hapsu-jobs/gdpr/batches/<batch_id>/report.json` with counts of deleted rows, tombstones, rewritten files, `deferred` partitions, `reingested_after_deletion`, `duration_ms`, and `peak_memory_mb`.
 - **Self-healing compaction:** If a GDPR batch crashes while Basin Catalog compaction is paused, the next `GdprWorkflow` `plan` step automatically detects and restores the saved compaction setting before proceeding.
 
 ---

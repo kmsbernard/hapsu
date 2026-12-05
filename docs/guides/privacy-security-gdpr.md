@@ -2,7 +2,7 @@
 
 > **Pre-v0 Draft.** This guide documents the current privacy, security, TTL, and GDPR deletion behavior after G1 architecture approval and ahead of gate G2 (production stream schema & policy freeze).
 
-**Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · **6. Privacy, security & GDPR**
+**Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · **6. Privacy, security & GDPR** · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
 ---
 
@@ -58,7 +58,7 @@ Hapsu isolates its three Workers by role, hostname, and credential scope:
 |---|---|---|---|
 | `<instance>-ingest` | Public HTTPS | `INGEST_WRITE_KEYS` + optional per-source `INGEST_WEBHOOK_<SOURCE>` secrets (**zero Cloudflare API tokens**) | Write keys and webhook tokens are strictly separated (write keys never work on `/webhooks/*`; webhook tokens are scoped to one source + optional HMAC), `WriteKeyQuota` DO spend bound, Rate Limiting (IP limit on failed webhook tokens only), streaming gzip & size caps |
 | `<instance>-mcp` | Private / restricted HTTPS (separate host) | `BASIN_SQL_TOKEN` (read-only Basin SQL + Catalog), `MCP_AUTH_TOKENS` | Bearer tokens (≥ 32 chars, fail-closed) and/or Cloudflare Access (`ACCESS_AUD` via runtime `ctx.access.aud`); read-only SQL static guard + `EXPLAIN` ceiling |
-| `<instance>-cleanup` | **No public URL** (`workers_dev: false`, `preview_urls: false`) | `HAPSU_CATALOG_TOKEN` (R2 Admin Read & Write Secret) | Triggered only by the weekly Workflow schedule (`37 18 * * SUN`) or authenticated `wrangler workflows trigger` |
+| `<instance>-jobs` | **No public URL** (`workers_dev: false`, `preview_urls: false`) | `HAPSU_CATALOG_TOKEN` (R2 Admin Read & Write Secret) | Triggered only by the weekly Workflow schedule (`37 18 * * SUN`) or authenticated `wrangler workflows trigger` |
 
 ### Multi-project is NOT a security boundary
 
@@ -71,7 +71,7 @@ Hapsu isolates its three Workers by role, hostname, and credential scope:
 
 ## 4. Data Retention (365-Day TTL)
 
-- **Retention:** **365 days** on the scheduled weekly `TtlWorkflow`, applied to both `events` and `identity_edges` based on `day(__ingest_ts)` (also reported by `get_status` and `get_schema`). The `hapsu-cleanup` Worker forwards only `HAPSU_CATALOG_URI`, `HAPSU_CATALOG_WAREHOUSE`, `HAPSU_CATALOG_TOKEN`, and `HAPSU_NAMESPACE` to the container, so setting `HAPSU_TTL_RETENTION_DAYS` as a Worker variable has no effect; to run a one-off TTL drop with a different cutoff, pass `retentionDays` in a manual Workflow trigger (see [Manual trigger](#manual-trigger-advanced)).
+- **Retention:** **365 days** on the scheduled weekly `TtlWorkflow`, applied to both `events` and `identity_edges` based on `day(__ingest_ts)` (also reported by `get_status` and `get_schema`). The `hapsu-jobs` Worker forwards only `HAPSU_CATALOG_URI`, `HAPSU_CATALOG_WAREHOUSE`, `HAPSU_CATALOG_TOKEN`, and `HAPSU_NAMESPACE` to the container, so setting `HAPSU_TTL_RETENTION_DAYS` as a Worker variable has no effect; to run a one-off TTL drop with a different cutoff, pass `retentionDays` in a manual Workflow trigger (see [Manual trigger](#manual-trigger-advanced)).
 - **Schedule:** `TtlWorkflow` runs every **Sunday at 18:37 UTC** (`37 18 * * SUN`) inside a `basic` Cloudflare Container (1/4 vCPU, 1 GiB RAM).
 - **Metadata-only drop:** Partitions strictly older than `as_of - 365 days` (always closed partitions) are removed via Iceberg metadata-only deletes — zero Parquet files are rewritten (`39.3 s` measured at 365-day scale in PoC 3 prior to parallel manifest/cache optimization; `~$0` cost). The job refuses to commit if PyIceberg indicates a file rewrite would be required.
 - **Chained GDPR execution:** Once `TtlWorkflow` completes, it triggers `GdprWorkflow` as its final step so TTL and GDPR never compete to commit against the same tables.
@@ -84,7 +84,7 @@ Because Iceberg tables in Lean Basin are unsorted, deleting one active user acro
 
 ### Step 1: Stop ingesting events for the user in your app
 
-Hapsu's collector is stateless and maintains no per-user blocklist. **Your application must stop sending events for the deleted `user_id` before or at the same time you queue deletion.** Events sent after deletion are ingested normally.
+Hapsu's collector is stateless and maintains no per-user blocklist. **Your application must stop sending events for the deleted `user_id` before or at the same time you queue deletion.** Events sent after deletion are ingested normally. If you are migrating from PostHog, also delete the user in PostHog **before** running `hapsu queue-delete-user` so a later import does not re-introduce them — see [Migrating from PostHog — GDPR deletions](./migrating-from-posthog.md#6-gdpr-deletions-during-migration-delete-in-posthog-first).
 
 ### Step 2: Queue the deletion request
 
@@ -123,11 +123,11 @@ hapsu queue-delete-user --list --project app-prod --json
 hapsu queue-delete-user --cancel req_01J...
 ```
 
-Requests are stored in `r2://<bucket>/hapsu-cleanup/gdpr/queue.json` using strongly consistent R2 conditional PUTs (`If-None-Match: *` / strong `If-Match` ETag) so concurrent CLI invocations and the cleanup job never overwrite each other.
+Requests are stored in `r2://<bucket>/hapsu-jobs/gdpr/queue.json` using strongly consistent R2 conditional PUTs (`If-None-Match: *` / strong `If-Match` ETag) so concurrent CLI invocations and the cleanup job never overwrite each other.
 
 ### Step 3: How the weekly GDPR batch runs
 
-`GdprWorkflow` runs inside a `standard-1` Cloudflare Container (1/2 vCPU, 4 GiB RAM) with `concurrency: { limit: 1 }` and an R2 compare-and-swap lease (`hapsu-cleanup/gdpr/lease.json`, 900 s TTL, renewed every 300 s) so no two runs can overlap:
+`GdprWorkflow` runs inside a `standard-1` Cloudflare Container (1/2 vCPU, 4 GiB RAM) with `concurrency: { limit: 1 }` and an R2 compare-and-swap lease (`hapsu-jobs/gdpr/lease.json`, 900 s TTL, renewed every 300 s) so no two runs can overlap:
 
 1. **`plan`:** Claims pending requests from `queue.json` into `index.json` and `batches/<batch_id>/state.json`, resolving all linked anonymous IDs from every partition of `identity_edges`.
 2. **`pause`:** Saves each table's current compaction config, temporarily disables Basin Catalog auto-compaction on `events` and `identity_edges`, and waits for any in-flight compaction to finish (prevents compaction races or row resurrection).
@@ -174,15 +174,15 @@ Operators can run TTL or GDPR outside the Sunday 18:37 UTC schedule via Wrangler
 
 ```bash
 # Preview TTL drops (or override retentionDays / asOf / tables for a one-off run)
-wrangler workflows trigger <instance>-cleanup-ttl '{"dryRun":true}'
-wrangler workflows trigger <instance>-cleanup-ttl '{"dryRun":true,"retentionDays":90}'
+wrangler workflows trigger <instance>-jobs-ttl '{"dryRun":true}'
+wrangler workflows trigger <instance>-jobs-ttl '{"dryRun":true,"retentionDays":90}'
 
 # Execute TTL or GDPR immediately
-wrangler workflows trigger <instance>-cleanup-ttl '{}'
-wrangler workflows trigger <instance>-cleanup-gdpr '{}'
+wrangler workflows trigger <instance>-jobs-ttl '{}'
+wrangler workflows trigger <instance>-jobs-gdpr '{}'
 ```
 
-> **Note:** A manually triggered `TtlWorkflow` does **not** chain into `GdprWorkflow` (only the weekly scheduled run chains TTL → GDPR). Trigger `<instance>-cleanup-gdpr` separately when running GDPR ad hoc.
+> **Note:** A manually triggered `TtlWorkflow` does **not** chain into `GdprWorkflow` (only the weekly scheduled run chains TTL → GDPR). Trigger `<instance>-jobs-gdpr` separately when running GDPR ad hoc.
 
 ---
 

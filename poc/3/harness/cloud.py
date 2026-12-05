@@ -175,7 +175,7 @@ def load(cat: RestCatalog, table: str) -> Table | None:
 def s3_client():
     import boto3
     from botocore.config import Config
-    from hapsu_cleanup.store import r2_credentials_from_token
+    from hapsu_jobs.store import r2_credentials_from_token
 
     key_id, secret = r2_credentials_from_token(token(), account_id())
     from harness.env import redactor
@@ -275,7 +275,7 @@ def snapshots(tbl: Table) -> list[dict[str, Any]]:
         out.append({
             "id": s.snapshot_id, "parent": s.parent_snapshot_id, "ts_ms": s.timestamp_ms,
             "operation": s.summary.operation.value if s.summary else None,
-            "job": props.get("hapsu.cleanup.job"), "batch": props.get("hapsu.cleanup.gdpr-batch"),
+            "job": props.get("hapsu.jobs.job"), "batch": props.get("hapsu.jobs.gdpr-batch"),
             "loader": props.get("hapsu.poc3.load"),
             "added_files": int(props.get("added-data-files", 0) or 0),
             "deleted_files": int(props.get("deleted-data-files", 0) or 0),
@@ -284,12 +284,12 @@ def snapshots(tbl: Table) -> list[dict[str, Any]]:
 
 
 def compaction(bucket: str, table: str) -> dict[str, Any]:
-    from hapsu_cleanup.maintenance import CloudflareMaintenance
+    from hapsu_jobs.maintenance import CloudflareMaintenance
 
     return CloudflareMaintenance(account_id(), bucket, token()).get_compaction(NAMESPACE, table).as_dict()
 
 
 def set_compaction_enabled(bucket: str, table: str) -> None:
-    from hapsu_cleanup.maintenance import CloudflareMaintenance
+    from hapsu_jobs.maintenance import CloudflareMaintenance
 
     CloudflareMaintenance(account_id(), bucket, token()).set_compaction(NAMESPACE, table, "enabled", "128")

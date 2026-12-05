@@ -8,6 +8,7 @@ import {
   resolveTime,
   type TimeInput,
 } from "../src/index.ts";
+import { MAX_TIMESTAMP_US, MIN_TIMESTAMP_US } from "../src/time.ts";
 
 const MS = 1_000;
 const SEC = 1_000_000;
@@ -530,5 +531,40 @@ describe("resolveTime invariant (property-style)", () => {
       normalization_version: 1,
     };
     expect(eventsRowSchema.safeParse(row).success).toBe(true);
+  });
+
+  it("preserves exact microsecond precision when receivedAtMicros is supplied", () => {
+    const micros = R + 123_456; // 2026-11-29T00:00:00.123456Z
+    const { columns } = resolveTime({
+      receivedAt: new Date(0), // overridden by receivedAtMicros
+      receivedAtMicros: micros,
+      originalAt: "2026-11-29T00:05:00.123456Z", // exact +5 min boundary at microsecond resolution
+      sentAt: undefined,
+    });
+    expect(columns.received_at).toBe("2026-11-29T00:00:00.123456Z");
+    expect(columns.occurred_at).toBe("2026-11-29T00:05:00.123456Z");
+    expect(columns.time_basis).toBe("client");
+
+    const future = resolveTime({
+      receivedAt: new Date(0),
+      receivedAtMicros: micros,
+      originalAt: "2026-11-29T00:05:00.123457Z", // 1µs over +5 min
+      sentAt: undefined,
+    });
+    expect(future.columns.occurred_at).toBe("2026-11-29T00:00:00.123456Z");
+    expect(future.columns.time_basis).toBe("reset_future");
+  });
+
+  it("rejects out-of-range or non-integer receivedAtMicros", () => {
+    for (const bad of [Number.NaN, 1.5, MIN_TIMESTAMP_US - 1, MAX_TIMESTAMP_US]) {
+      expect(() =>
+        resolveTime({
+          receivedAt: RECEIVED,
+          receivedAtMicros: bad,
+          originalAt: "2026-11-28T12:00:00Z",
+          sentAt: undefined,
+        }),
+      ).toThrow(RangeError);
+    }
   });
 });

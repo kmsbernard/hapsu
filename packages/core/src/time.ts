@@ -87,6 +87,12 @@ export function formatTimestamp(epochMicros: number): string {
 export interface TimeInput {
   /** When the Worker received the request. Must be a valid Date (throws otherwise). */
   readonly receivedAt: Date;
+  /**
+   * Optional exact server receive time in epoch microseconds (used by historical imports whose
+   * source carries microsecond timestamps). Overrides `receivedAt.getTime() * 1000` when set.
+   * Must be a safe integer in `[MIN_TIMESTAMP_US, MAX_TIMESTAMP_US)`.
+   */
+  readonly receivedAtMicros?: number | undefined;
   /** Raw event time (Segment `originalTimestamp` ?? `timestamp`, PostHog `timestamp`). */
   readonly originalAt: unknown;
   /** Raw send time, already chosen event level over batch level by the caller. */
@@ -136,9 +142,21 @@ export interface TimeResult {
  * client input.
  */
 export function resolveTime(input: TimeInput): TimeResult {
-  const receivedMs = input.receivedAt.getTime();
-  if (!Number.isFinite(receivedMs)) throw new RangeError("resolveTime: invalid receivedAt");
-  const received = receivedMs * US_PER_MS;
+  let received: number;
+  if (input.receivedAtMicros !== undefined) {
+    if (
+      !Number.isSafeInteger(input.receivedAtMicros) ||
+      input.receivedAtMicros < MIN_TIMESTAMP_US ||
+      input.receivedAtMicros >= MAX_TIMESTAMP_US
+    ) {
+      throw new RangeError("resolveTime: invalid receivedAtMicros");
+    }
+    received = input.receivedAtMicros;
+  } else {
+    const receivedMs = input.receivedAt.getTime();
+    if (!Number.isFinite(receivedMs)) throw new RangeError("resolveTime: invalid receivedAt");
+    received = receivedMs * US_PER_MS;
+  }
 
   const sentParsed = parseTimestamp(input.sentAt);
   const sent = sentParsed.status === "ok" ? sentParsed.epochMicros : null;

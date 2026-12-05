@@ -65,6 +65,8 @@ export interface PasswordPromptOptions {
 }
 
 export interface SpinnerHandle {
+  /** Updates the active spinner label in place (no-op once settled). */
+  message?(text: string): void;
   stop(text?: string): void;
   error(text?: string): void;
   cancel(text?: string): void;
@@ -84,13 +86,24 @@ export interface WaitForConditionOptions {
   readonly message: string;
   /** Optional success label when the probe resolves. */
   readonly resolvedMessage?: (detail?: string) => string;
+  /** Optional dim hint line printed above the spinner instead of the default key hints. */
+  readonly hintLine?: string;
+  /** Enable `d` key to detach cleanly (`{ kind: "detached" }`). */
+  readonly allowDetach?: boolean;
+  /** Treat Ctrl+C as a clean detach (`{ kind: "detached" }`) rather than throwing `CancelledError`. */
+  readonly cancelAsDetach?: boolean;
+  /** Spinner label printed when detaching cleanly. */
+  readonly detachedMessage?: string;
   readonly intervalMs?: number;
   readonly timeoutMs?: number;
   readonly probe: (signal: AbortSignal) => Promise<WaitProbeResult>;
+  /** Optional status callback invoked whenever live progress detail or rate-limit notice arrives. */
+  readonly onStatus?: (message: string) => void;
   /**
    * Optional interrupt callback invoked on Ctrl+C after synchronously restoring the terminal
    * (used inside `runInit` so the credential-saving interrupt handler runs cleanly on all platforms,
-   * including Windows, without racing `CancelledError`). When omitted, throws `CancelledError`.
+   * including Windows, without racing `CancelledError`). When omitted (and `cancelAsDetach` is
+   * false), throws `CancelledError`.
    */
   readonly onInterrupt?: () => void;
   /** Registers the active spinner handle for SIGTERM/SIGHUP cursor cleanup. */
@@ -141,6 +154,9 @@ export async function withSpinner<T>(
   const spin = ui.spinner(label);
   let settled = false;
   const wrapped: SpinnerHandle = {
+    message(text) {
+      if (!settled) spin.message?.(text);
+    },
     stop(text) {
       settled = true;
       spin.stop(text);
@@ -246,7 +262,7 @@ function createRailSpinner(
   const delay = clack.unicode ? 80 : 120;
   const bar = paint(io, "gray", clack.S_BAR);
   const startedAt = io.now().getTime();
-  const label = scrub(initialMessage).replace(/\.+$/, "");
+  let label = scrub(initialMessage).replace(/\.+$/, "");
   let frameIndex = 0;
   let active = true;
   let renderedFrame = false;
@@ -304,6 +320,17 @@ function createRailSpinner(
   };
 
   return {
+    message(text) {
+      if (!active) return;
+      const next = scrub(text).replace(/\.+$/, "");
+      if (next === label) return;
+      label = next;
+      if (output.isTTY) {
+        drawFrame();
+      } else {
+        output.write(`${paint(io, "magenta", clack.S_STEP_ACTIVE)}  ${label}\n`);
+      }
+    },
     stop(text) {
       settle(paint(io, "green", clack.S_STEP_SUBMIT), text);
     },
@@ -416,15 +443,11 @@ export function createClackUi(io: Io, options: UiOptions = {}): WizardUi {
     },
     async waitForCondition(opts) {
       const intervalSec = Math.max(1, Math.round((opts.intervalMs ?? 4_000) / 1000));
+      const defaultHint = opts.allowDetach
+        ? `Auto-checking every ${intervalSec}s · Enter: refresh · d / Ctrl+C: detach · m: menu`
+        : `Auto-checking every ${intervalSec}s · Enter: check now · m: menu · Ctrl+C: stop`;
       // Print key hints on a static line above the spinner so `fitSpinnerLine` never truncates them.
-      clack.log.info(
-        paint(
-          io,
-          "dim",
-          `Auto-checking every ${intervalSec}s · Enter: check now · m: menu · Ctrl+C: stop`,
-        ),
-        common,
-      );
+      clack.log.info(paint(io, "dim", scrub(opts.hintLine ?? defaultHint)), common);
       const input = options.input ?? process.stdin;
       const rawStream = input as Readable & {
         isTTY?: boolean;
@@ -476,14 +499,21 @@ export function createClackUi(io: Io, options: UiOptions = {}): WizardUi {
         outcome = await runWaitController({
           ...(opts.intervalMs !== undefined ? { intervalMs: opts.intervalMs } : {}),
           ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+          ...(opts.cancelAsDetach ? { cancelAsDetach: true } : {}),
           probe: opts.probe,
+          onStatus: (msg) => {
+            spin.message?.(msg || opts.message);
+            if (msg) opts.onStatus?.(msg);
+          },
           subscribeKey: (onKey) => {
             process.once("exit", cleanup);
             if (supportsRaw) {
               rawStream.setRawMode?.(true);
               input.resume();
               dataListener = (chunk: Buffer | string) => {
-                onKey(classifyRawKeyChunk(chunk));
+                onKey(
+                  classifyRawKeyChunk(chunk, opts.allowDetach ? { allowDetach: true } : undefined),
+                );
               };
               input.on("data", dataListener);
               // After an external Ctrl+Z (`SIGTSTP`) + `fg`, the shell resets terminal mode;
@@ -503,7 +533,9 @@ export function createClackUi(io: Io, options: UiOptions = {}): WizardUi {
                 }
                 const trimmed = text.trim().toLowerCase();
                 if (trimmed === "m" || trimmed === "menu") onKey("menu");
-                else if (text.includes("\r") || text.includes("\n")) onKey("check");
+                else if (opts.allowDetach && (trimmed === "d" || trimmed === "detach")) {
+                  onKey("detach");
+                } else if (text.includes("\r") || text.includes("\n")) onKey("check");
               };
               input.on("data", dataListener);
             }
@@ -523,6 +555,10 @@ export function createClackUi(io: Io, options: UiOptions = {}): WizardUi {
             ? opts.resolvedMessage(outcome.detail)
             : `${opts.message.replace(/\.+$/, "")}: ready`,
         );
+        return outcome;
+      }
+      if (outcome.kind === "detached") {
+        spin.stop(opts.detachedMessage ?? "Detached — still running on Cloudflare");
         return outcome;
       }
       if (outcome.kind === "cancelled") {
@@ -589,7 +625,13 @@ export function createPromptUi(io: Io, options: UiOptions = {}): WizardUi {
     spinner(initialMessage) {
       write(initialMessage);
       let settled = false;
+      let last = initialMessage;
       return {
+        message: (text) => {
+          if (settled || text === last) return;
+          last = text;
+          write(text);
+        },
         stop: (text) => {
           if (settled) return;
           settled = true;
@@ -676,9 +718,12 @@ export function createPromptUi(io: Io, options: UiOptions = {}): WizardUi {
     async waitForCondition(opts) {
       const MAX_PROMPT_TICKS = 50;
       write(opts.message);
+      let lastDetail: string | undefined;
       for (let tick = 0; tick < MAX_PROMPT_TICKS; tick++) {
         const ac = new AbortController();
-        const res = await opts.probe(ac.signal).catch(() => ({ ok: false as const }));
+        const res: WaitProbeResult = await opts
+          .probe(ac.signal)
+          .catch(() => ({ ok: false as const }));
         if (res.ok) {
           const doneMsg = opts.resolvedMessage
             ? opts.resolvedMessage(res.detail)
@@ -689,10 +734,24 @@ export function createPromptUi(io: Io, options: UiOptions = {}): WizardUi {
             ...(res.detail !== undefined ? { detail: res.detail } : {}),
           };
         }
-        const raw = await io.prompt("Waiting (Enter: check now, m: menu): ");
-        if (raw === CANCEL_ANSWER) throw new CancelledError();
+        if (res.detail && res.detail !== lastDetail) {
+          lastDetail = res.detail;
+          write(res.detail);
+          opts.onStatus?.(res.detail);
+        }
+        const promptLabel = opts.allowDetach
+          ? "Waiting (Enter: refresh, d: detach, m: menu): "
+          : "Waiting (Enter: check now, m: menu): ";
+        const raw = await io.prompt(promptLabel);
+        if (raw === CANCEL_ANSWER) {
+          if (opts.cancelAsDetach) return { kind: "detached" };
+          throw new CancelledError();
+        }
         const trimmed = raw.trim().toLowerCase();
         if (trimmed === "m" || trimmed === "menu") return { kind: "menu" };
+        if (opts.allowDetach && (trimmed === "d" || trimmed === "detach")) {
+          return { kind: "detached" };
+        }
       }
       return { kind: "timeout" };
     },

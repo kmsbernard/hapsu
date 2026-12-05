@@ -203,10 +203,10 @@ function makeHarness(overrides: HarnessOverrides = {}) {
             stdout: JSON.stringify({
               ok: false,
               instance: INSTANCE,
-              failed_step: "deploy_cleanup",
+              failed_step: "deploy_jobs",
               total_seconds: 12.3,
             }),
-            stderr: `error: step "deploy Worker cleanup" failed:${leak}\n`,
+            stderr: `error: step "deploy Worker jobs" failed:${leak}\n`,
           };
         }
         return {
@@ -433,7 +433,7 @@ function makeHarness(overrides: HarnessOverrides = {}) {
         const body = JSON.parse(String(init?.body ?? "{}")) as { instance_id?: string };
         return jsonRes({ success: true, result: { id: body.instance_id ?? "wf-id" } });
       }
-      if (url.includes("-cleanup-ttl/instances/") && method === "GET") {
+      if (url.includes("-jobs-ttl/instances/") && method === "GET") {
         const ttlStatus = overrides.ttlTableStatus ?? "noop";
         return jsonRes({
           success: true,
@@ -456,7 +456,7 @@ function makeHarness(overrides: HarnessOverrides = {}) {
           },
         });
       }
-      if (url.includes("-cleanup-gdpr/instances/") && method === "GET") {
+      if (url.includes("-jobs-gdpr/instances/") && method === "GET") {
         workflowPolls++;
         if (workflowPolls === 1) {
           return jsonRes({
@@ -778,7 +778,7 @@ describe("runE2e", () => {
         teardownExitCode: 1,
         teardownEmptyStdout: true,
         imageListFail: mode === "denied",
-        images: mode === "leftover" ? [`${INSTANCE}-cleanupcontainer`] : [],
+        images: mode === "leftover" ? [`${INSTANCE}-jobscontainer`] : [],
       });
       const report = await runE2e(h.config, h.deps);
       expect(report.teardown_ok).toBe(false);
@@ -789,7 +789,7 @@ describe("runE2e", () => {
         expect(teardown?.metrics?.verificationErrors).toEqual([
           expect.stringContaining("registry images"),
         ]);
-      else expect(report.leftovers).toEqual([`image       ${INSTANCE}-cleanupcontainer:latest`]);
+      else expect(report.leftovers).toEqual([`image       ${INSTANCE}-jobscontainer:latest`]);
     },
   );
 
@@ -887,14 +887,14 @@ describe("belongsToInstance & listInstanceResources", () => {
         return ok([{ id: `${INSTANCE}-ingest` }, { id: "hapsu-ingest-staging" }]);
       }
       if (url.includes("/workflows")) {
-        return ok([{ name: `${INSTANCE}-cleanup-ttl` }, { name: "hapsu-cleanup-ttl-staging" }]);
+        return ok([{ name: `${INSTANCE}-jobs-ttl` }, { name: "hapsu-jobs-ttl-staging" }]);
       }
       if (url.includes("/workers/durable_objects/namespaces")) {
         return ok([
           {
             id: "ns-1",
-            name: `${INSTANCE}-cleanup_CleanupContainer`,
-            script: `${INSTANCE}-cleanup`,
+            name: `${INSTANCE}-jobs_JobsContainer`,
+            script: `${INSTANCE}-jobs`,
           },
           {
             id: "ns-2",
@@ -924,8 +924,8 @@ describe("belongsToInstance & listInstanceResources", () => {
       `bucket      ${INSTANCE}`,
       "stream      hapsu_e2e_abc123_events_stream",
       `worker      ${INSTANCE}-ingest`,
-      `workflow    ${INSTANCE}-cleanup-ttl`,
-      `do-namespace ${INSTANCE}-cleanup_CleanupContainer`,
+      `workflow    ${INSTANCE}-jobs-ttl`,
+      `do-namespace ${INSTANCE}-jobs_JobsContainer`,
       "container   cleanup-app",
     ]);
   });

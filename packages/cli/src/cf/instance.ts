@@ -21,7 +21,7 @@ export const REQUIRED_SECRETS: Readonly<Record<App, readonly string[]>> = {
   // The public Worker gets its write keys and nothing else: no R2 or catalog token (brief 6.7).
   ingest: ["INGEST_WRITE_KEYS"],
   mcp: ["BASIN_ACCOUNT_ID", "BASIN_BUCKET", "BASIN_SQL_TOKEN", "MCP_AUTH_TOKENS"],
-  cleanup: ["HAPSU_CATALOG_TOKEN", "HAPSU_CATALOG_URI", "HAPSU_CATALOG_WAREHOUSE"],
+  jobs: ["HAPSU_CATALOG_TOKEN", "HAPSU_CATALOG_URI", "HAPSU_CATALOG_WAREHOUSE"],
 };
 
 /**
@@ -41,7 +41,7 @@ export interface Snapshot {
   readonly sinks: Partial<Record<Table, PipelineResource>>;
   readonly pipelines: Partial<Record<Table, PipelineResource>>;
   readonly workers: Partial<Record<App, WorkerState>>;
-  /** True when every Workflow of the cleanup Worker exists. */
+  /** True when every Workflow of the jobs Worker exists. */
   readonly workflow: boolean;
   /** The instance's Workflows that exist. */
   readonly existingWorkflows: readonly string[];
@@ -130,7 +130,7 @@ export async function discover(api: CloudflareApi, names: InstanceNames): Promis
     );
     mcpAccessAud = audBinding?.text?.trim() || null;
   }
-  // Container applications Wrangler created for the cleanup Worker are tied to it through its
+  // Container applications Wrangler created for the jobs Worker are tied to it through its
   // Durable Object namespace (wrangler's own lookup in `wrangler delete`); the name check also
   // finds an application whose Worker is already gone.
   const scripts = new Set<string>(APPS.map((a) => names.worker[a]));
@@ -138,7 +138,7 @@ export async function discover(api: CloudflareApi, names: InstanceNames): Promis
     (n) => (n.script !== undefined && scripts.has(n.script)) || belongsTo(n.name, names.instance),
   );
   const namespaceIds = new Set(
-    durableObjects.filter((n) => n.script === names.worker.cleanup).map((n) => n.id),
+    durableObjects.filter((n) => n.script === names.worker.jobs).map((n) => n.id),
   );
   const containerApps = apps.filter(
     (a) =>

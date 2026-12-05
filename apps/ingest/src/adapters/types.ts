@@ -35,6 +35,8 @@ export interface NormalizeContext {
   readonly projectId: string;
   /** When the Worker received the request. */
   readonly receivedAt: Date;
+  /** Optional microsecond-precision receive time (historical import). */
+  readonly receivedAtMicros?: number | undefined;
   readonly geo: Geo | null;
   /**
    * Address the request came from. Like `geo`, the adapter applies it to client SDK events

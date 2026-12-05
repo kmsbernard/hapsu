@@ -11,7 +11,7 @@
  *      the session. `accountId` never changes mid-session.
  *   2. Data-token swap guard (P0-2 Option A): inline swap of `HAPSU_DATA_TOKEN` (and deploy
  *      token in `--single-token` mode) is permitted ONLY before any token-bearing step
- *      (`compaction`, `snapshot_expiration`, `sink_*`, `deploy_mcp`, `deploy_cleanup`) has
+ *      (`compaction`, `snapshot_expiration`, `sink_*`, `deploy_mcp`, `deploy_jobs`) has
  *      succeeded. Once a resource already holds the old token, callers must tear down and
  *      restart rather than leaving mixed tokens across sinks/catalog/Workers.
  */
@@ -39,7 +39,7 @@ export const TOKEN_BEARING_STEPS: ReadonlySet<string> = new Set([
   "sink_events",
   "sink_identity_edges",
   "deploy_mcp",
-  "deploy_cleanup",
+  "deploy_jobs",
 ]);
 
 export type TokenKind = "deploy" | "data" | "sql";
@@ -173,7 +173,7 @@ export class InitSession {
       snapshot.sinks.events !== undefined ||
       snapshot.sinks.identity_edges !== undefined ||
       snapshot.workers.mcp !== undefined ||
-      snapshot.workers.cleanup !== undefined
+      snapshot.workers.jobs !== undefined
     ) {
       this._tokenBearingStepCompleted = true;
     }

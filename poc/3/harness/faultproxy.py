@@ -4,7 +4,7 @@ No product code changes: the job is pointed at `https://127.0.0.1:<port>/<accoun
 (HAPSU_CATALOG_URI; the job accepts any host) with REQUESTS_CA_BUNDLE = certifi + a throwaway
 self-signed certificate. Every request is forwarded unchanged to catalog.cloudflarestorage.com,
 except the one that matters: the POST that commits a table update carrying the job's
-snapshot property `hapsu.cleanup.gdpr-batch`, i.e. phase 2 after phase 1 wrote its
+snapshot property `hapsu.jobs.gdpr-batch`, i.e. phase 2 after phase 1 wrote its
 replacement files. Modes:
 
   reject  answer 409 without forwarding  -> PyIceberg CommitFailedException (commit refused)
@@ -101,7 +101,7 @@ class FaultProxy:
                 path = self.path
                 m = COMMIT_PATH.match(path.split("?")[0])
                 is_job_commit = (self.command == "POST" and m is not None and m.group("table") in proxy.tables
-                                 and b"hapsu.cleanup.gdpr-batch" in body)  # fmt: skip
+                                 and b"hapsu.jobs.gdpr-batch" in body)  # fmt: skip
                 mode = proxy.mode if is_job_commit else "pass"
                 if mode in ("reject", "unknown"):
                     proxy.intercepted.append({"mode": mode, "table": m.group("table"), "forwarded": False})

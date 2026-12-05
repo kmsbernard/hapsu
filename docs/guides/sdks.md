@@ -4,7 +4,7 @@
 
 Hapsu exposes protocol-compatible adapters on `hapsu-ingest` so existing **Segment** and **PostHog** SDKs — across **React Native mobile apps, web browsers, and Python backend servers** — can send events into one canonical Apache Iceberg schema without rewriting application tracking calls.
 
-**Guides (in order):** [1. Getting started](./getting-started.md) · **2. Connecting SDKs** · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · [6. Privacy, security & GDPR](./privacy-security-gdpr.md)
+**Guides (in order):** [1. Getting started](./getting-started.md) · **2. Connecting SDKs** · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · [6. Privacy, security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
 ---
 
@@ -149,9 +149,10 @@ Because Hapsu stores events directly in Apache Iceberg and queries them with Bas
   - PostHog server SDKs do not generate `session_id` automatically unless you pass `$session_id` explicitly.
 - **Stop tracking deleted users on GDPR erasure:** `hapsu-ingest` is stateless and keeps no user blocklist; stop sending events for a deleted `user_id` in your app at the same time you run `hapsu queue-delete-user`.
 
-### Migrating from PostHog Cloud or Segment
+### Migrating from PostHog or Segment
 
-- **Out-of-scope product features are safely stubbed:** Hapsu returns `200` with disabled/empty payloads for PostHog feature flags (`/flags/`, `/decide/`), remote config (`/array/:token/config`), surveys (`/api/surveys/`), and Segment settings (`/v1/projects/:writeKey/settings`), and silently discards PostHog `$snapshot` session-replay events. If your app depends on feature flags or session replay, keep a dedicated provider for those features.
+- **Moving an existing PostHog project (history + cutover):** See **[7. Migrating from PostHog](./migrating-from-posthog.md)** for the full zero-loss cutover sequence (`hapsu import posthog` → switch SDK `host` → incremental imports → final verified import), why not to dual-send, what is not migrated, and GDPR deletion ordering.
+- **Out-of-scope product features are safely stubbed:** Hapsu returns `200` with disabled/empty payloads for PostHog feature flags (`/flags/`, `/decide/`), remote config (`/array/:token/config`), surveys (`/api/surveys/`), and Segment settings (`/v1/projects/:writeKey/settings`), and discards PostHog `$snapshot` session-replay events. If your app depends on feature flags or session replay, keep a dedicated provider for those features.
 - **PostHog `$` context keys move to `context`:** Do not query `properties` for `$os`, `$app_version`, `$device_model`, `$current_url`, or `utm_*` — Hapsu moves them into Segment-style paths in `context` and into promoted top-level columns (`os_name`, `app_version`, `page_host`, `page_path`, `referrer_host`).
 - **Use a Custom Domain (`events.example.com`) for web and mobile:** Pointing SDKs at your own hostname lets you switch or upgrade Hapsu instances without shipping a new mobile release, and improves first-party reliability in browsers.
 

@@ -2,14 +2,14 @@
  * `hapsu teardown`: delete everything of one instance, in this order (ported from
  * provision.py `down`, plus the Workers):
  *
- * 1. the cleanup Worker's Container applications, found through its Durable Object namespace
+ * 1. the jobs Worker's Container applications, found through its Durable Object namespace
  *    while the Worker still exists (deleting a Worker leaves them running and billing);
  * 2. Cloudflare Access applications owned by the instance (`name === <instance>-mcp`),
  *    then Custom Domains attached to the instance's Workers (before deleting Workers;
  *    Cloudflare does not automatically delete associated Advanced Certificates on the zone);
  * 3. the Workers, ingest first so nothing writes to the streams any more. `force=true` also
  *    deletes the Durable Object namespaces each Worker implements, with their objects: the
- *    ingest Worker's per-key quota counters and the cleanup Worker's container objects;
+ *    ingest Worker's per-key quota counters and the jobs Worker's container objects;
  * 4. the Workflow, and the instance's images in Cloudflare's container registry;
  * 5. pipelines, then sinks, then streams;
  * 6. the bucket: drop the Iceberg tables, disable the catalog, delete every object and abort
@@ -215,7 +215,7 @@ export async function runTeardown(
       for (const domain of before.domains) await api.deleteWorkerDomain(domain.id);
     });
   }
-  for (const app of ["ingest", "mcp", "cleanup"] as const) {
+  for (const app of ["ingest", "mcp", "jobs"] as const) {
     if (before.workers[app]) {
       await step(`delete Worker ${n.worker[app]}`, () =>
         api.delete(`/workers/scripts/${n.worker[app]}?force=true`),

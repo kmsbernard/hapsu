@@ -1,7 +1,7 @@
 # Hapsu v0 Work Plan — Agent Team
 
 > Source document: [hapsu-project-brief.md](./hapsu-project-brief.md) Draft v4.6 (reflecting Day 0 `GO_POC1` and unified v0 `hapsu cf` deployment path)
-> Updated: 2026-12-04. The project brief is always the source of truth for requirements; this document covers only **who does what in what order**, **gate decision criteria**, and **current handoff state**. If the two conflict, the brief takes precedence.
+> Updated: 2026-12-05 (PostHog history import added to v0: tasks X0–X5, brief 6.9; X0 renamed `hapsu-cleanup` to `hapsu-jobs`; merged `main` with top-level CLI commands, RevenueCat webhook, and resilient `hapsu init` DX). The project brief is always the source of truth for requirements; this document covers only **who does what in what order**, **gate decision criteria**, and **current handoff state**. If the two conflict, the brief takes precedence.
 
 ---
 
@@ -21,7 +21,7 @@
 | **M0 Foundation** | done | Monorepo, schema single source of truth, CI, provisioning scripts | F1–F5 done | Lead |
 | **M1 Parallel Impl + PoC 1–3** | done | Core Ingest, MCP, and Cleanup implementation (done); PoC 1 & 2 (`PASS`), PoC 3 (main run `NO_GO_POC3` on TTL only; Follow-ups A & B `PASS`; scaled rerun waived). **G1 approved with exceptions (2026-12-03)** — see [Checkpoint 2](./checkpoints/2026-12-03-checkpoint-2-g1.md) | PoC 1–3 report verdicts (`poc/N/report.json`) | **G1: Human** — Approved with exceptions (2026-12-03) |
 | **M2 Integration + PoC 4–5** | in progress | CLI provisioning/upgrade (done), Remote MCP & cache (done), I8 iOS (done), PoC 4 (done), PoC 5 (in progress) | PoC 4–5 report verdicts (I8 done) | **G2: Human** — Freeze production stream schema & error-response policy |
-| **M3 v0 Release** | pending | Guided `hapsu init` with token, custom-domain and Access steps (D7–D10), CLI top-level command flattening (`init`/`upgrade`/`status`/`webhook`/`teardown`), RevenueCat webhook source (F6, I9, I10, M7, D11; brief amendment 2 of 2026-12-04), official docs (D5), cleanup image & npm publish, final check | On a fresh account: `hapsu init` → 4 SDKs ingest → a signed RevenueCat delivery is stored → MCP queries → `hapsu upgrade` → `hapsu teardown` passes | Human |
+| **M3 v0 Release** | pending | Guided `hapsu init` with token, custom-domain and Access steps (D7–D10), CLI top-level command flattening (`init`/`upgrade`/`status`/`webhook`/`teardown`), RevenueCat webhook source (F6, I9, I10, M7, D11), PostHog history import and the rename to `hapsu-jobs` (X0–X5), official docs (D5), jobs image & npm publish, final check | On a fresh account: `hapsu init` → 4 SDKs ingest → a signed RevenueCat delivery is stored → MCP queries → `hapsu upgrade` → `hapsu teardown` passes; import rehearsal (X5) passes the five checks of brief 6.9 | Human |
 
 Status values are `pending`, `in progress`, `done`, `blocked`, and `dropped` (removed from scope by a human decision), used consistently here and in Section 4. The agent starting or finishing a task updates its own row directly; the lead updates milestone rows and `blocked` statuses.
 
@@ -69,8 +69,8 @@ packages/schema          Single source of truth for stream schemas (JSON) → ge
 packages/core            Pure normalization logic (time decision table, event_id, hygiene rules, limits) — no Workers API deps
 apps/ingest              hapsu-ingest Worker (Hono, adapters, pre-validation, WriteKeyQuota DO, Pipelines send)
 apps/mcp                 hapsu-mcp Worker (McpHandler, ToolRegistry, BasinSqlClient, SQL guard, cache)
-apps/cleanup             hapsu-cleanup (Cron + Workflows Worker, PyIceberg container image)
-packages/cli             npx hapsu (init / upgrade / status / webhook / teardown / queue-delete-user / tool call)
+apps/jobs                hapsu-jobs (Cron + Workflows Worker, PyIceberg + Node stager container image; import job from X2)
+packages/cli             npx hapsu (init / upgrade / status / webhook / teardown / import posthog / queue-delete-user / tool call)
 fixtures/                Recorded SDK fixtures (by sdk/version/scenario)
 poc/                     PoC 1–5 harnesses, synthetic data generator, reports
 e2e/                     Nightly staging E2E (ephemeral init → ingest → MCP query → TTL & GDPR → teardown)
@@ -176,6 +176,37 @@ Added by the brief's 2026-12-04 amendment 2 (human decision). No stream schema c
 | M7 | in progress (guide, SQL & golden tests done; awaiting Basin SQL live verification) | `get_schema`: RevenueCat revenue guide (event names, `price` in USD with negative refunds, `source_protocol = 'revenuecat'` filter, one row per `event_id` before summing, sandbox in `properties.environment`); update golden tests and `docs/guides/sql-guide.md` | 6.5 | F6 | Added `revenuecat` guide topic + copy-paste SQL templates (passing `guardSql`), regenerated `apps/mcp/test/fixtures/get-schema-response.json`, and updated `docs/guides/sql-guide.md`. **Remaining:** run both templates live on Basin SQL against negative-price (refund), `price: 0` (trial), and whole-number-price rows to confirm `json_get_float` behavior before marking `done` |
 | D11 | in progress (CLI, tests & docs done; live `upgrade` check pending) | `hapsu webhook add revenuecat` (token generation, signing-secret prompt, one write of `INGEST_WEBHOOK_REVENUECAT`), `hapsu status` shows which sources have a secret, `hapsu upgrade` keeps them; setup and privacy sections in `docs/guides/` | 6.6, 6.7 | I9 | `REQUIRED_SECRETS` unchanged (`INGEST_WRITE_KEYS` only). Writes `INGEST_WEBHOOK_REVENUECAT` in one `PUT /workers/scripts/:script/secrets` call (hidden prompt or `HAPSU_WEBHOOK_SIGNING_SECRET`, never a flag; requires `ui.confirm` interactively or `--yes` non-interactively to replace an existing secret; `--dry-run` omits unused tokens); `hapsu status` lists configured webhook sources; docs updated in `docs/guides/{sdks,privacy-security-gdpr,operations}.md`. **Remaining:** verify live on a temporary `hapsu-d11-*` instance that `hapsu upgrade` leaves `INGEST_WEBHOOK_REVENUECAT` intact |
 
+### M3 — Import Track (X): PostHog History Import
+
+Added 2026-12-04 (human decision; brief 6.9). The track crosses the Ingest, Cleanup and CLI paths, so each task names the paths it may write and the lead merges. Human decisions on the same day: only the last 365 days need to be imported; RevenueCat and other integrations that send to PostHog are not redirected, and the goal is to bring over what PostHog already holds.
+
+| ID | Status | Task | Brief | Prereqs | Notes |
+|---|---|---|---|---|---|
+| X0 | done | **Rename `hapsu-cleanup` to `hapsu-jobs`** (human decision 2026-12-04). Names only, no behavior change, in its own PR. See "X0 rename plan" below | 6.4, 6.9 | — | Crosses every track; the lead merges. Completed 2026-12-04 (`pnpm check`, container `pytest` 194, `poc3 selftest`, `poc4 selftest` 24/24, `provision` 12, `build:package` PASS; cross-reviewed `Approve`, Claude Fable). Live `cf init`→Workflows→`teardown` covered by nightly E2E after merge |
+| X1 | done | **Stored-event normalization**: turn one stored PostHog event (`uuid`, `event`, `distinct_id`, `timestamp`, receive time if present, `properties`) into an `events` row and its edge through the live PostHog adapter's code, with the import row rules (time against PostHog's receive time with quarantine when neither timestamp is valid, `__ingest_ts = received_at` on both tables, geo from `$geoip_*`, PostHog's server-added keys dropped). Row-by-row tests for every line of the 6.9 rule table | 6.9, 6.3 | — | Writes `apps/ingest/src/adapters/posthog/` (and `packages/core` only through the lead). Must not change what the live routes produce: the recorded-fixture tests stay byte-identical. Core time/`__ingest_ts` rules confirmed 2026-12-04. Implemented against PostHog's ingestion source & cross-reviewed (`Approve`, Claude Fable). Verified against real PostHog project `127331` export (`2026-12-01`: 39,106 rows, 0 malformed/discarded/rejected, 306 identify edges, 100% `created_at`, RN 3.x/4.x + Python 7.x normalized cleanly) |
+| X2 | done | **Load & remote staging in `hapsu-jobs`**: dedicated `ImportContainer` (`standard-2`, PyIceberg + Node 24 binary + `stage.mjs`), `ImportWorkflow` (`action: "import" | "verify"`), per-batch stateless export→stage→load→watermark loop, Step 0 saga rollback, run lock with heartbeat fencing, `import/staging/` orphan sweep, `lease_busy` 5m×18 backoff, `limits.subrequests = 50000`, `limits.steps = 25000`, and least-privilege `POSTHOG_API_KEY` injection (`node-stage` only) | 6.9, 6.4 | X0, X1 (row format) | Writes `apps/jobs/` (+ CLI `naming.ts`/`source.ts` wiring). Local load step completed 2026-12-04; remote-only stager & `ImportWorkflow` cutover (brief amendment 6, Steps 1–3 of `docs/designs/remote-posthog-import.md`) completed 2026-12-05 and cross-reviewed (Claude Code LGTM) |
+| X3 | done | **Remote-only `hapsu import posthog` CLI**: guided Phases A–E (`--name` primary, auto-discovery, `PRIVACY_*` auto-read from ingest, saved-profile reuse with single CF token, PostHog scope/US↔EU region probes, confirm-before-secret-PUT, version-skew & 3-Workflow secret-busy guards, live progress + clean `d`/`Ctrl+C` detach, `--attach`, `--verify`, `--cancel`, `--dry-run`, `--cleanup-secret`, Phase E cutover & RevenueCat guidance) + `hapsu upgrade` guard & `hapsu status` import row | 6.9, 6.6 | X1, X2 | Writes `packages/cli/`. Remote-only CLI & shared DX primitive extensions (Steps 4–5 of `docs/designs/remote-posthog-import.md`) completed 2026-12-05; default `--export-lookback-days` to be finalized with X5 real-project data |
+| X4 | done | **Migration guide**: remote-only cutover sequence (import → switch `host`/RevenueCat → repeat while old versions send to PostHog → final verify & `--cleanup-secret` + PostHog key revocation), why not to send to both, what is not migrated, deletion in PostHog before deletion in Hapsu | 6.9 | X3 | Writes `docs/guides/` (`migrating-from-posthog.md`, updated `sdks.md`, GDPR runbook cross-link, guide nav bars, `README.md`). Updated for remote-only CLI on 2026-12-05 |
+| X5 | in progress | **Import rehearsal** (brief 6.9 gate): the last 365 days of a real PostHog project into a temporary instance that also receives live traffic; `poc/6/report.md` + `report.json` with the five checks | 6.9, 8-8 | X3 | Harness `poc/6/` (`poc6.mjs`, `checks.mjs`, `sample.mjs`, `report.mjs`, offline `selftest` 16/16) was built against the pre-remote CLI and must be updated for remote-only `hapsu import posthog` (Step 6 of `docs/designs/remote-posthog-import.md`) before the live 365-day rehearsal (est. cost < $0.50). X1 real PostHog sample (project 127331) already verified |
+
+**X0 rename plan** (completed 2026-12-04). `hapsu-cleanup` / `hapsu_cleanup` appeared 285 times in about 120 tracked files, mostly `apps/cleanup` (47 files) and `packages/cli` (26).
+
+| What | From | To |
+|---|---|---|
+| Worker, and the CLI's app name (`APPS` in `packages/cli/src/cf/naming.ts`, `--only`) | `hapsu-cleanup`, `<instance>-cleanup`, `cleanup` | `hapsu-jobs`, `<instance>-jobs`, `jobs` |
+| Workflows | `hapsu-cleanup-ttl`, `hapsu-cleanup-gdpr` | `hapsu-jobs-ttl`, `hapsu-jobs-gdpr` |
+| Directory and packages | `apps/cleanup`, `@hapsu/cleanup`, Python `hapsu_cleanup`, console script `hapsu-cleanup` | `apps/jobs`, `@hapsu/jobs`, `hapsu_jobs`, `hapsu-jobs` |
+| Container class and binding | `CleanupContainer`, `CLEANUP_CONTAINER` (`GdprContainer` keeps its name; X2 adds a separate `ImportContainer`, decided 2026-12-04) | `JobsContainer`, `JOBS_CONTAINER` |
+| Image | `HAPSU_CLEANUP_IMAGE`, manifest key `cleanupImage`, `docker.io/hapsu/hapsu-cleanup` | the `jobs` equivalents |
+| Log event keys | `cleanup.workflow.*`, `cleanup.step.*`, `cleanup.gdpr.*`, `cleanup.container.*` | `jobs.*` |
+| Names stored in an instance | R2 prefix `hapsu-cleanup/gdpr/` (queue, lease, index, batches); snapshot summary keys `hapsu.cleanup.job`, `hapsu.cleanup.gdpr-batch`, `hapsu.cleanup.ttl-cutoff-day` | `hapsu-jobs/gdpr/`, `hapsu.jobs.*` |
+| Docs | brief (all sections), `AGENTS.md` directory table, the six guides, runbooks, `README.md`, `e2e/README.md` | new name |
+
+- **Leave alone**: the ordinary word "cleanup" (orphan cleanup, `commit_cleanup`, `fail_on_cleanup`, test names, PoC 4's `cleanup.measured.*` report keys, the verdict code `GO_LEAN_BASIN_CLEANUP`); PoC reports and checkpoint records, which are history; the track letter C in task IDs.
+- **No legacy `-cleanup` compatibility branch (human decision 2026-12-04)**: nothing is released yet and every pre-G2 instance (including PoC 5's `hapsu-p6-q1upzm`) is ignored for X0. Do a clean rename with no old-name fallback in `cf upgrade`, `cf status`, `cf teardown`, or `provision.py`. (Any pre-rename instance still in the account can be torn down from a pre-X0 checkout if needed.)
+- **Also touched**: `.github/workflows` (3 files: CI paths, nightly E2E, the release job that names the image), `e2e/`, `poc/3` and `poc/4` harnesses and `poc/lib/provision`, `uv.lock` and `pnpm-lock.yaml` (regenerated, not edited).
+- **Done when**: `pnpm check`, the container `pytest`, `poc/3/poc3 selftest`, `poc/4/test/selftest.mjs` and the `provision` tests pass; a search for `hapsu-cleanup`, `hapsu_cleanup`, `CleanupContainer` and `CLEANUP_` finds only the history files; one live `cf init` → both Workflows complete → `cf teardown` with 0 leftovers (the nightly E2E after merge counts).
+
 ---
 
 ## 5. Execution Order
@@ -188,8 +219,9 @@ M1   ├─ Impl    I1–I8 · M1–M6 · C1–C4 (done)
       ══ G1: PoC 1–3 Verdict (Human — Approved w/ Exceptions 2026-12-03) ══
 M2   D1 · D2 · D4 · D6 (done) ─→ P5 (PoC 4 PASS)    I7 · I8 (done) ─→ P6 (PoC 5, in progress, 1 wk)
       ══ G2: Production Stream Schema & Error-Response Freeze (Human) ══
-M3   D7 → D8 · D9 → D10 (guided hapsu init; may start before G2) · D5 (docs) · cleanup image/npm publish ─→ Fresh-account final release check
+M3   D7 → D8 · D9 → D10 (guided hapsu init; may start before G2) · D5 (docs) · jobs image/npm publish ─→ Fresh-account final release check
       F6 → I9 → I10 · D11    F6 → M7    (RevenueCat webhook source; not gated on G2)
+      X0 (rename to hapsu-jobs) · X1 ─→ X2 → X3 → X4 · X5 (PostHog history import; not gated on G2, changes no stream schema)
 ```
 
 ---
@@ -208,7 +240,8 @@ M3   D7 → D8 · D9 → D10 (guided hapsu init; may start before G2) · D5 (doc
 |---|---|
 | I10 (any time) | Record RevenueCat deliveries for the adapter's fixtures: the dashboard test event, a sandbox purchase and a trial, plus one signed delivery from a throwaway webhook (brief §8 #8) |
 | G2 | Approve freeze of 7 promoted columns, production stream schemas, error-response policy (`401`, `429` 60 s), and cost table |
-| M3 | Approve publishing `hapsu-cleanup` container image, npm `hapsu` package, and v0 release |
+| M3 | Approve publishing `hapsu-jobs` container image, npm `hapsu` package, and v0 release |
+| X1 / X5 | Provide a PostHog personal API key (environment variable only) for one sample export file (X1) and the rehearsal (X5); approve the rehearsal run on the Cloudflare account, and exclude its usage from PoC 5's bill reconciliation if the two overlap |
 
 ---
 
@@ -248,7 +281,7 @@ Keep only essential state here so a new session can pick up by reading this sect
    - ~~**PoC 4 (`P5`) live run**~~ **done (`PASS`, 2026-12-01)** (`poc/4/report.md`)
    - ~~**One live `hapsu cf upgrade` check**~~ **done (`PASS`, 2026-12-01)** (`hapsu-upg-7yd6ks`: custom domains & `workers.dev`/`previews_enabled` disablement preserved across all 3 Workers)
    - ~~**Cleanup DO hardening (G1 Decision 2)**: Restore `setInactivityTimeout` inside `apps/cleanup/src/container.ts` `constructor` (for DO restarts)~~ **done (2026-12-03, unit-tested; not yet run on a live instance)** — follows the constructor pattern in Cloudflare's container API reference (set again inside `blockConcurrencyWhile` when the container is already running); a failure there is logged as `cleanup.container.inactivity_timeout_failed` rather than thrown, since `runJob()` sets the timeout again
-   - **(Deferred — human decision 2026-12-03) Parallelize the Parquet footer reads in the GDPR commit** (`parquet_file_to_data_file` loop in `apps/cleanup/container/src/hapsu_cleanup/gdpr_iceberg.py`): the post-fix rehearsal attributes 92% of the `events` commit to it. Not promoted into v0; it stays deferred under G1 Decision 3 and is revisited only if real workloads approach the 30-minute commit cap.
+   - **(Deferred — human decision 2026-12-03) Parallelize the Parquet footer reads in the GDPR commit** (`parquet_file_to_data_file` loop in `apps/jobs/container/src/hapsu_jobs/gdpr_iceberg.py`): the post-fix rehearsal attributes 92% of the `events` commit to it. Not promoted into v0; it stays deferred under G1 Decision 3 and is revisited only if real workloads approach the 30-minute commit cap.
    - **(Kept as is — human decision 2026-12-03) TTL `< 30 s` brief exception**: the exception stays open and no TTL work is scheduled. For whoever revisits it: the rehearsal shows the TTL job's time is mostly in its commit phase, not the plan phase `6ec9ddf` parallelized, and no scaled measurement exists.
    - ~~**Ingest preview URLs**: Add `"preview_urls": false` to `apps/ingest/wrangler.jsonc` so initial `cf init` disables preview URLs consistently across all 3 Workers~~ **done (2026-12-04, config and CLI tests; not yet deployed to a live instance)** — existing instances pick it up on their next `cf upgrade`
    - ~~**Investigate Ingest Worker server latency p50 ~370 ms** (`timings_ms` instrumentation already merged)~~ **cause found (2026-12-04): the time is the awaited Pipelines `send()`. Accepted as is (human decision 2026-12-04); no change to the ingest path.** Measured read-only from the PoC 5 instance's Workers Logs (`hapsu-p6-q1upzm-ingest`, 2026-12-01 16:35 → 12-03 16:35 UTC, ~24,000 sampled `200` request lines at 1-in-10 sampling, almost all served from one location):
@@ -263,7 +296,8 @@ Keep only essential state here so a new session can pick up by reading this sect
      - **The schedule does not fire at 19:17 UTC.** The three runs started at 01:24, 08:59 and 15:39 UTC, 6 to 20 hours after the cron time and later each day. No run has yet covered `15a5291` (inactivity timeout) or `3cfb59a` (ingest `preview_urls`).
    - **(Optional) One-off PoC 2 `send_failure` check** (confirm `send()` on a deleted stream throws and returns 503) & `release.yml` dry-run rehearsal
 3. **PoC 5 (`P6`, in progress) → G2 freeze**: Complete live PoC 5 run (4-SDK fill rates, attack simulation, 1-week bill reconciliation) → evaluate Section 2 G2 cues and freeze production stream schemas, error-response policy (`401`, `429` 60 s), cost table, and production naming policy.
-4. **M3 v0 Release**: ~~guided `hapsu init` D7–D10~~ **done (2026-12-04)**, CLI top-level command flattening (`init`/`upgrade`/`status`/`webhook`/`teardown`, brief amendment 3), RevenueCat webhook source F6 · I9 (done) & I10 · M7 · D11 (code merged in PR #10 `99a25b3`; remaining: I10 real recordings, M7 live Basin SQL check, D11 live `upgrade` check), D5 (PoC 4 metrics & D7–D10 flags folded in; remaining `TODO(G2)`/`TODO(M3)` post-G2), CLI `verify` transient-404 retry + `packages/cli/{README.md,LICENSE}` prep done, post-G2 production naming policy, publish cleanup container image & npm `hapsu` package, final fresh-account verification.
+4. **M3 v0 Release**: ~~guided `hapsu init` D7–D10~~ **done (2026-12-04)**, resilient `hapsu init` DX (Stages 1–3) **done**, CLI top-level command flattening (`init`/`upgrade`/`status`/`webhook`/`teardown`), RevenueCat webhook source F6 · I9 (done) & I10 · M7 · D11 (code merged in PR #10 `99a25b3`; remaining: I10 real recordings, M7 live Basin SQL check, D11 live `upgrade` check), D5 (PoC 4 metrics & D7–D10 flags folded in; remaining `TODO(G2)`/`TODO(M3)` post-G2), CLI `verify` transient-404 retry + `packages/cli/{README.md,LICENSE}` prep done, post-G2 production naming policy, publish jobs container image & npm `hapsu` package, final fresh-account verification.
+5. **PostHog history import X0–X5** (added 2026-12-04, brief 6.9 & amendment 6 remote-only; not gated on G2): X0 (`hapsu-jobs` rename) **done**, X1 (stored-event normalization) **done**, X2 (`hapsu-jobs` remote stager & `ImportWorkflow`) **done**, X3 (remote-only `hapsu import posthog` CLI & shared DX primitives) **done**, X4 (migration guide) **done**; next: live remote X5 rehearsal (PoC 6) + follow-up PR for `GdprWorkflow` bounded wait when `lease.kind === "import"`.
 
 **Operational & Working Notes**
 - **Commit/push vs. approval**: After review and tests pass, the lead commits and pushes at their discretion and notifies afterward (user instruction, 2026-11-29). Deleting Cloudflare instances and running cost-incurring executions still require prior approval.

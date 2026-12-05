@@ -12,7 +12,7 @@ on:
         default: "240"
         type: string
       workflow_timeout:
-        description: "Seconds to wait for each hapsu-cleanup Workflow (default: 600)"
+        description: "Seconds to wait for each hapsu-jobs Workflow (default: 600)"
         required: false
         default: "600"
         type: string

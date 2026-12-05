@@ -139,16 +139,18 @@ describe("packaged Workers", () => {
         expect(config.exports).toHaveProperty("WriteKeyQuota");
       }
       if (app === "mcp") expect(config.exports).toHaveProperty("ToolResultCache");
-      if (app === "cleanup") {
+      if (app === "jobs") {
         expect(config.workflows).toMatchObject([
           { name: names.ttlWorkflow },
           { name: names.gdprWorkflow },
+          { name: names.importWorkflow },
         ]);
-        expect(config.exports).toHaveProperty("CleanupContainer");
+        expect(config.exports).toHaveProperty("JobsContainer");
+        expect(config.exports).toHaveProperty("ImportContainer");
         expect(config.containers).toMatchObject(
-          ["CleanupContainer", "GdprContainer"].map((class_name) => ({
+          ["JobsContainer", "GdprContainer", "ImportContainer"].map((class_name) => ({
             class_name,
-            image: `docker.io/hapsu/hapsu-cleanup:${pkg.version}`,
+            image: `docker.io/hapsu/hapsu-jobs:${pkg.version}`,
           })),
         );
         expect(JSON.stringify(config)).not.toContain("Dockerfile");
@@ -169,10 +171,11 @@ describe("packaged Workers", () => {
     30000,
   );
 
-  it("uses an operator-selected registry image for both cleanup classes", () => {
-    const image = "registry.cloudflare.com/acme/cleanup:tag";
-    const source = resolveSource(undefined, { HAPSU_CLEANUP_IMAGE: image }, temp, "package", dist);
-    expect(workerConfig("cleanup", source, names, { streamIds }).containers).toMatchObject([
+  it("uses an operator-selected registry image for all jobs container classes", () => {
+    const image = "registry.cloudflare.com/acme/jobs:tag";
+    const source = resolveSource(undefined, { HAPSU_JOBS_IMAGE: image }, temp, "package", dist);
+    expect(workerConfig("jobs", source, names, { streamIds }).containers).toMatchObject([
+      { image },
       { image },
       { image },
     ]);
@@ -186,7 +189,7 @@ describe("packaged Workers", () => {
     ["streams/identity_edges.schema.json", '{"fields":[]}'],
     ["workers/ingest/wrangler.jsonc", "{}"],
     ["workers/mcp/bundle/index.js", null],
-    ["workers/cleanup/bundle/index.js", ""],
+    ["workers/jobs/bundle/index.js", ""],
   ] as const)("identifies an unusable release asset %s before any deployment", (file, contents) => {
     const broken = mkdtempSync(join(temp, "broken-"));
     cpSync(dist, broken, { recursive: true });

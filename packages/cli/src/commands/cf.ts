@@ -44,7 +44,7 @@ const TOKENS_HELP = `Tokens (environment variables, or pasted without echo in gu
       Cloudflare Access, and optional Account Analytics Read).
   HAPSU_DATA_TOKEN
       R2 Admin Read & Write token (R2 > Manage API tokens), also with Basin Catalog write.
-      Stored in the sinks, the catalog maintenance settings and the cleanup Worker.
+      Stored in the sinks, the catalog maintenance settings and the jobs Worker.
   HAPSU_SQL_TOKEN (optional, recommended)
       Token with Basin SQL Read, Basin Catalog Read and R2 storage access, for the MCP Worker.
       Default: HAPSU_DATA_TOKEN.
@@ -63,7 +63,7 @@ Creates or resumes one complete Hapsu deployment in your Cloudflare account:
 an R2 bucket with the Basin Catalog (compaction on, snapshot expiration 1 day), two streams,
 sinks and pipelines (events, identity_edges), and the Workers <instance>-ingest (with its
 per-write-key byte quota Durable Object, the spend bound), <instance>-mcp and
-<instance>-cleanup (with its Workflow and container).
+<instance>-jobs (with its Workflows and containers).
 
 In an interactive terminal (stdin and stderr TTY, without --yes, --json, or CI), guides
 missing token creation via pre-filled Cloudflare dashboard links (hidden paste, verified
@@ -77,15 +77,15 @@ Creates what is missing, deploys the three Workers with the real stream IDs and 
 secrets, and verifies them (health, one event through ingest with the new write key, an
 authenticated MCP tools/list). It prints the ingest and MCP URLs and, once, the new write
 key and MCP token with client snippets. Re-running with --name resumes after a failure or
-attaches Custom Domains on an existing complete instance. One event named
-hapsu_init_check is written by verification.
+attaches Custom Domains on an existing complete instance. One track event (hapsu_init_check)
+and one $identify event (initializing identity_edges) are written by verification.
 
 Options:
   --name <instance>        Instance to create or resume.
   --label <label>          Generate hapsu-<label>-<6 chars> (default label: cf).
   --project <id>           project_id the first write key maps to (default: default).
   --single-token           Reuse the deploy token as data and SQL token (stored in the
-                           sinks, MCP and cleanup Workers). Without it HAPSU_DATA_TOKEN is
+                           sinks, MCP and jobs Workers). Without it HAPSU_DATA_TOKEN is
                            required (or created interactively in a terminal).
   --ingest-domain <host>   Attach a Worker Custom Domain to <instance>-ingest (e.g.
                            events.example.com). Verifies /healthz then disables workers.dev
@@ -112,8 +112,8 @@ Options:
   --json                   Print one JSON object on stdout (progress stays on stderr); never prompts.
   --repo <path>            Hapsu checkout to deploy from (or HAPSU_REPO).
   --source package|repo    Select deployment assets. Default: checkout when found, else
-                           Worker bundles shipped in the npm package. HAPSU_CLEANUP_IMAGE
-                           overrides the packaged cleanup image (registry URL with tag/digest).
+                           Worker bundles shipped in the npm package. HAPSU_JOBS_IMAGE
+                           overrides the packaged jobs image (registry URL with tag/digest).
   --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID;
                            default: the only account the token sees; interactive picker when
                            multiple accounts are visible in a terminal).
@@ -126,7 +126,7 @@ ${EXIT_STATUS_HELP}
 `;
 
 export const UPGRADE_HELP = `Usage:
-  hapsu upgrade --name <instance> [--only ingest|mcp|cleanup] [options]
+  hapsu upgrade --name <instance> [--only ingest|mcp|jobs] [options]
 
 Redeploys all three existing Workers, or just --only <app>. Requires the deploy token.
 Preserves existing secrets, plain variables (including quotas, namespace and Access config),
@@ -138,7 +138,7 @@ Checks the active deployment and probes /healthz on each public Worker's Custom 
 
 Options:
   --name <instance>        Instance to upgrade (hapsu-<label>-<6 chars>).
-  --only <app>             Redeploy only one Worker: ingest, mcp, or cleanup.
+  --only <app>             Redeploy only one Worker: ingest, mcp, or jobs.
   --verify-timeout <s>     Seconds to wait per check (default 120).
   --skip-verify            Skip post-deploy checks (e.g. Cloudflare Access or private ingress).
   --dry-run                Inspect the instance and print the plan.
@@ -354,8 +354,8 @@ async function runDeployCommand(
   if (sourceKind !== undefined && sourceKind !== "package" && sourceKind !== "repo")
     throw new UsageError("--source must be package or repo");
   const only = flags.only;
-  if (only !== undefined && only !== "ingest" && only !== "mcp" && only !== "cleanup")
-    throw new UsageError("--only must be ingest, mcp or cleanup");
+  if (only !== undefined && only !== "ingest" && only !== "mcp" && only !== "jobs")
+    throw new UsageError("--only must be ingest, mcp or jobs");
 
   let explicitName: string | undefined;
   let explicitLabel: string | undefined;

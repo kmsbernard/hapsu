@@ -212,9 +212,9 @@ def _check_local_gdpr_cli(tmp: Path, check) -> None:
     `HarnessError` on a non-zero `pause`, then advance `state.json["phase"]` to `"paused"` so
     `rewrite`, `abort`, `commit`, and `finalize` all run end-to-end as real CLI processes.
     """
-    from hapsu_cleanup.gdpr_lease import LEASE_KEY
-    from hapsu_cleanup.gdpr_queue import QUEUE_KEY, DeleteRequest, render_queue
-    from hapsu_cleanup.store import LocalStore
+    from hapsu_jobs.gdpr_lease import LEASE_KEY
+    from hapsu_jobs.gdpr_queue import QUEUE_KEY, DeleteRequest, render_queue
+    from hapsu_jobs.store import LocalStore
     from pyiceberg.catalog.sql import SqlCatalog
     from pyiceberg.io.pyarrow import schema_to_pyarrow
     from pyiceberg.partitioning import PartitionField, PartitionSpec
@@ -388,12 +388,12 @@ def main() -> int:
             with httpx.Client(verify=str(proxy.bundle), trust_env=False) as client:
                 for status in (409, 503):
                     response = client.post(proxy.base_uri_for("https://catalog.cloudflarestorage.com") + path,
-                                           json={"hapsu.cleanup.gdpr-batch": "batch"})
+                                           json={"hapsu.jobs.gdpr-batch": "batch"})
                     check(f"TLS lost proxy: upstream {status} body/header preserved",
                           response.status_code == status and response.json() == {"original": status}
                           and response.headers["X-Upstream"] == str(status))
                 response = client.post(proxy.base_uri_for("https://catalog.cloudflarestorage.com") + path,
-                                       json={"hapsu.cleanup.gdpr-batch": "batch"})
+                                       json={"hapsu.jobs.gdpr-batch": "batch"})
                 check("TLS lost proxy: only successful commit response is lost", response.status_code == 502
                       and response.json()["error"]["type"] == "ServiceFailure")
             check("TLS lost proxy: original errors and actual loss recorded separately",
@@ -696,7 +696,7 @@ def main() -> int:
         check("G1 flips to FAIL when Follow-up B fails", g1_fb_fail[0] == "FAIL" and g1_fb_fail[1] is False)
 
         # schedule calculations cross-checked against gdpr.eligible_through
-        from hapsu_cleanup.gdpr import eligible_through
+        from hapsu_jobs.gdpr import eligible_through
 
         d0_sched = date(2026, 11, 29)
         fb_earliest = report.earliest_followup_b(d0_sched)
@@ -779,7 +779,7 @@ def main() -> int:
         check("followup_b: before running on --early -> PENDING", fb_pend["verdict"] == "PENDING")
 
         # ground truth vs the job's own predicate (both T and Follow-up B user F)
-        from hapsu_cleanup.gdpr_predicate import (
+        from hapsu_jobs.gdpr_predicate import (
             Edge,
             events_match,
             project_sets,

@@ -27,7 +27,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from hapsu_cleanup.gdpr_lease import validate_owner
+from hapsu_jobs.gdpr_lease import validate_owner
 from pyiceberg.expressions import In
 
 from harness import checks, cloud, data
@@ -52,7 +52,7 @@ from harness.env import (
 from harness.faultproxy import FaultProxy
 from harness.traffic import LiveTraffic, send_scenario_day
 
-GDPR_PREFIX = "hapsu-cleanup/gdpr/"
+GDPR_PREFIX = "hapsu-jobs/gdpr/"
 
 
 def day0(st: State) -> date:
@@ -135,7 +135,7 @@ def run_gdpr_cli(
     check: bool = False,
     secret_to_check: str | None = None,
 ) -> tuple[int, dict[str, Any], float]:
-    """Run `python -m hapsu_cleanup gdpr <args>` as a local process."""
+    """Run `python -m hapsu_jobs gdpr <args>` as a local process."""
     cmd_args = list(args)
     action = cmd_args[0] if cmd_args else ""
     if action in _GDPR_READ_ONLY_ACTIONS:
@@ -146,7 +146,7 @@ def run_gdpr_cli(
             raise ValueError(f"gdpr {action} requires an explicit --owner")
         cmd_args.extend(["--owner", validate_owner(owner)])
     t0 = time.monotonic()
-    proc = subprocess.run([sys.executable, "-m", "hapsu_cleanup", "gdpr", *cmd_args], env=env, capture_output=True,
+    proc = subprocess.run([sys.executable, "-m", "hapsu_jobs", "gdpr", *cmd_args], env=env, capture_output=True,
                           text=True, check=False, cwd=REPO)  # fmt: skip
     secs = round(time.monotonic() - t0, 2)
     if secret_to_check and (secret_to_check in proc.stdout or secret_to_check in proc.stderr):
@@ -169,7 +169,7 @@ def job(
     extra_env: dict[str, str] | None = None,
     check: bool = False,
 ) -> tuple[int, dict[str, Any], float]:
-    """`hapsu-cleanup gdpr <args>` as a local process (same code as the container image)."""
+    """`hapsu-jobs gdpr <args>` as a local process (same code as the container image)."""
     tok = token()
     env = {**os.environ, "HAPSU_CATALOG_URI": catalog_uri(bucket(st)), "HAPSU_CATALOG_WAREHOUSE": warehouse(bucket(st)),
            "HAPSU_CATALOG_TOKEN": tok, "HAPSU_NAMESPACE": NAMESPACE, "HAPSU_COMPACTION_POLL_SECONDS": "5",
@@ -261,7 +261,7 @@ def setup(st: State, profile_name: str, label: str) -> None:
         st.__init__(inst)  # re-home the state under the instance directory
         st.data.update(profile=profile_name, setup_day=setup_day, instance=inst,
                        urls=res["urls"], project=res["project"],
-                       workflows={"ttl": f"{inst}-cleanup-ttl", "gdpr": f"{inst}-cleanup-gdpr"})  # fmt: skip
+                       workflows={"ttl": f"{inst}-jobs-ttl", "gdpr": f"{inst}-jobs-gdpr"})  # fmt: skip
         st.save_secrets({"write_key": res["credentials"]["write_key"], "mcp_token": res["credentials"]["mcp_token"]})
         ph = st.phase("setup")
         ph["cf_init"] = {"seconds": round(time.monotonic() - t0, 1), "cli_total_seconds": res.get("total_seconds"),
@@ -426,7 +426,7 @@ def fault_injection(st: State, cat, s3) -> dict[str, Any]:
                 raise HarnessError("injection seed exists without a checkpoint; verify existing rows before resuming (do not reseed)")
         for table, rows in (("events", ev_rows), ("identity_edges", ed_rows)):
             for _o, rs in sorted(rows.items()):
-                from hapsu_cleanup.retry import with_commit_retries
+                from hapsu_jobs.retry import with_commit_retries
                 from pyiceberg.io.pyarrow import schema_to_pyarrow
 
                 tbl = cat.load_table((NAMESPACE, table))

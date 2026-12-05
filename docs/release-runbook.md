@@ -3,7 +3,7 @@
 > **Status:** Pre-release draft (written ahead while G1/G2 are in progress). Actual publishing happens only after **G2 (stream schema & error-response policy freeze) and M3 human approval**.
 > **Workflow:** [`.github/workflows/release.yml`](../.github/workflows/release.yml) · **Master plan:** [work-plan.md](./work-plan.md)
 
-This runbook defines how to validate and publish the two Hapsu v0 release artifacts (**`hapsu-cleanup` container image** and **npm `hapsu` CLI package**) and run the final fresh-account verification.
+This runbook defines how to validate and publish the two Hapsu v0 release artifacts (**`hapsu-jobs` container image** and **npm `hapsu` CLI package**) and run the final fresh-account verification.
 
 ---
 
@@ -15,7 +15,7 @@ This runbook defines how to validate and publish the two Hapsu v0 release artifa
   ```
 - **One-time setup (details in Section 2):**
   1. Make the GitHub repository **Public** (required by `npm --provenance`)
-  2. Create the public Docker Hub repository (`hapsu/hapsu-cleanup`), enable immutable tags, and issue a PAT
+  2. Create the public Docker Hub repository (`hapsu/hapsu-jobs`), enable immutable tags, and issue a PAT
   3. Create the GitHub `release` Environment (required reviewers, tag pattern `v*.*.*`, `vars.DOCKERHUB_USERNAME`, `secrets.DOCKERHUB_TOKEN`)
   4. Locally bootstrap-publish the first RC once → link **Trusted Publisher (OIDC)** on npmjs.com (`release.yml` / `release` environment)
 - **Every release (details in Section 5):**
@@ -43,7 +43,7 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
 [ci] ──────── reuse .github/workflows/ci.yml (workflow_call)
    │
    ├──► [image]    local linux/amd64 build · uid=10001 · CLI/PyIceberg smoke test
-   └──► [package]  pnpm pack → read cleanupImage from package-manifest.json → clean out-of-repo install check
+   └──► [package]  pnpm pack → read jobsImage from package-manifest.json → clean out-of-repo install check
            │ (tag push && 1 human approval on GitHub Environment `release`)
            ▼
 [publish] ─── push linux/amd64 to Docker Hub → docker logout & anonymous public pull check
@@ -58,7 +58,7 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
 | Decision | Rationale |
 |---|---|
 | **Docker Hub (`docker.io`) over GHCR** | Among external registries, Cloudflare Containers natively supports pulling only from **Docker Hub (`docker.io`)**, Amazon ECR, and GAR—direct pulls from `ghcr.io` are unsupported (verified in `wrangler` `ExternalRegistryKind`). |
-| **Single source of truth** | Version lives solely in `packages/cli/package.json` and the image name solely in `packages/cli/build.mjs`. The workflow reads `cleanupImage` from `dist/package-manifest.json` produced by `pnpm pack`, avoiding naming drift or duplicate regexes. `apps/cleanup/container/pyproject.toml` is not synced separately since the image tag is the version (avoiding `uv.lock` churn). |
+| **Single source of truth** | Version lives solely in `packages/cli/package.json` and the image name solely in `packages/cli/build.mjs`. The workflow reads `jobsImage` from `dist/package-manifest.json` produced by `pnpm pack`, avoiding naming drift or duplicate regexes. `apps/jobs/container/pyproject.toml` is not synced separately since the image tag is the version (avoiding `uv.lock` churn). |
 | **Docker Buildx `provenance: false`, `sbom: false`** | Keeps a single `linux/amd64` manifest and avoids OCI Image Index wrapper compatibility issues at runtime. |
 | **Anonymous public check (`imagetools inspect` after `docker logout`)** | Checking while logged in would silently pass even if the Docker Hub repo were accidentally private, breaking user `hapsu init`. Verify anonymous public pullability before publishing to npm. |
 | **Single `publish` job + 1 approval + SHA-pinned actions** | Combining Docker push and npm publish into one `environment: release` job requires only one human approval and makes switching to digest pinning (`@sha256:`) in v1 a step-order change. All GitHub Actions are pinned by commit SHA to protect `id-token: write`. |
@@ -73,10 +73,10 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
 - If the repository is **Private**, `npm --provenance` will be rejected. Switch the repository to **Public** before the first M3 publish (the `prepare` job automatically blocks private repos).
 
 ### 2.2 Docker Hub Setup
-1. Create the publishing namespace on Docker Hub (default: `hapsu`) and a **public** repository named `hapsu-cleanup`.
+1. Create the publishing namespace on Docker Hub (default: `hapsu`) and a **public** repository named `hapsu-jobs`.
 2. **Enable Immutable Tags (recommended)**: Because npm packages reference `:<version>` tags, enable immutable tags (or enforce a team rule) in Docker Hub repo settings to prevent overwriting published version tags.
-3. If the namespace is not `hapsu`, update the default `docker.io/<namespace>/hapsu-cleanup` in `packages/cli/build.mjs` (and `packages/cli/test/package-source.test.ts`) first.
-4. Create a Docker Hub Access Token (PAT) scoped only to write `hapsu-cleanup`, and add it to the GitHub **`release` Environment**:
+3. If the namespace is not `hapsu`, update the default `docker.io/<namespace>/hapsu-jobs` in `packages/cli/build.mjs` (and `packages/cli/test/package-source.test.ts`) first.
+4. Create a Docker Hub Access Token (PAT) scoped only to write `hapsu-jobs`, and add it to the GitHub **`release` Environment**:
    - **Environment Variable (`vars`):** `DOCKERHUB_USERNAME` *(must be in `vars`, not `secrets`, so matching namespace strings do not mask job outputs)*
    - **Environment Secret (`secrets`):** `DOCKERHUB_TOKEN`
 
@@ -137,7 +137,7 @@ Check:
 1. `prepare` Job Summary accurately flags any unmet prerequisites (private repo, `private: true`, `0.0.0`, missing `repository.url`)
 2. Reusable `ci` workflow passes independently without cancelling `main` push CI
 3. `image` passes `linux/amd64`, `uid=10001`, CLI `--help`, and `pyiceberg` import checks
-4. `package` validates `cleanupImage` and version in `dist/package-manifest.json`, installs cleanly outside the repo via `npm install`, and runs `hapsu --version` and `init --help`
+4. `package` validates `jobsImage` and version in `dist/package-manifest.json`, installs cleanly outside the repo via `npm install`, and runs `hapsu --version` and `init --help`
 5. Uploaded `hapsu-npm-tarball` artifact contains no unintended files
 
 ---
@@ -172,12 +172,12 @@ Check:
 - **Critical defect discovered after publishing**:
   - Rather than unpublishing on npm, run `npm deprecate hapsu@<ver> "<reason and replacement version>"`.
   - Fix and publish a patch version (`v0.1.1`). Never overwrite an existing Docker tag.
-  - Operators needing an immediate workaround can pin a known-good container image via `HAPSU_CLEANUP_IMAGE=docker.io/<ns>/hapsu-cleanup:<good-ver>`.
+  - Operators needing an immediate workaround can pin a known-good container image via `HAPSU_JOBS_IMAGE=docker.io/<ns>/hapsu-jobs:<good-ver>`.
 
 ---
 
 ## 7. Pre-M3 / v1 Extension Notes
 
 - **Pre-publish E2E integration (evaluate right before M3):** Adding a CLI-path argument to `e2e/src/run.ts` and `workflow_call` to `nightly-e2e.yml` lets the release pipeline run full staging E2E directly against `hapsu-npm-tarball` **before** publishing.
-- **Image digest pinning (v1):** `packages/cli/src/cf/source.ts` already accepts `@sha256:`. In v1, reorder steps inside `publish` to push image → capture digest → `pnpm pack` with `HAPSU_CLEANUP_IMAGE=<repo>@<digest>` → `npm publish`.
+- **Image digest pinning (v1):** `packages/cli/src/cf/source.ts` already accepts `@sha256:`. In v1, reorder steps inside `publish` to push image → capture digest → `pnpm pack` with `HAPSU_JOBS_IMAGE=<repo>@<digest>` → `npm publish`.
 - **Multi-package / automated changelogs (v1):** The `package` → artifact → `npm publish <tgz>` pattern extends cleanly to a matrix, and tag triggers remain compatible with release-please / changesets (note that tags created by `GITHUB_TOKEN` do not trigger workflows, so a separate GitHub App token is required).

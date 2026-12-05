@@ -614,8 +614,8 @@ describe("D10 cf status, cf upgrade, and cf teardown with Cloudflare Access", ()
       health_skipped: string[];
     };
     expect(upJson.ok).toBe(true);
-    expect(upJson.verified).toEqual(["ingest", "mcp", "cleanup"]);
-    expect(upJson.health_skipped).toEqual(["cleanup"]);
+    expect(upJson.verified).toEqual(["ingest", "mcp", "jobs"]);
+    expect(upJson.health_skipped).toEqual(["jobs"]);
   });
 
   it("cf teardown deletes instance Access app while preserving foreign Access apps, and warns if Access is unreadable", async () => {

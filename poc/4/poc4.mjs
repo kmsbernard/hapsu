@@ -39,7 +39,7 @@ function endpoint(value, path) {
 function timings(steps) {
   return (Array.isArray(steps) ? steps : []).map((step, i) => ({
     stage:
-      /^(bucket|catalog|compaction|snapshot_expiration|verify|(stream|sink|pipeline)_(events|identity_edges)|deploy_(ingest|cleanup|mcp))$/.test(
+      /^(bucket|catalog|compaction|snapshot_expiration|verify|(stream|sink|pipeline)_(events|identity_edges)|deploy_(ingest|jobs|mcp))$/.test(
         step.id,
       )
         ? step.id

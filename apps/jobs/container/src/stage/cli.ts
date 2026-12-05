@@ -1,0 +1,1396 @@
+/**
+ * Container-side Node stager CLI (`stage.mjs`) executed inside `ImportContainer` by
+ * `ImportWorkflow` (brief 6.9, docs/designs/remote-posthog-import.md).
+ *
+ * Contract (identical to Python `hapsu-jobs` in `apps/jobs/src/jobs.ts`):
+ * - Prints exactly ONE single-line JSON report on stdout (`{ ok: boolean, ... }`).
+ * - Exits 0 on success (`ok: true`), 1 on job failure (`ok: false, error_code`), or
+ *   2 on configuration / usage errors.
+ * - Keeps stdout/stderr compact (no per-part or per-chunk progress spam) because
+ *   `container.exec().output()` buffers both streams in Durable Object memory.
+ * - Scrubs all secrets (`POSTHOG_API_KEY`, `HAPSU_CATALOG_TOKEN`, R2 keys, URIs, account ID)
+ *   before writing stdout.
+ */
+
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { NORMALIZATION_VERSION } from "@hapsu/core";
+import {
+  type ObjectStore,
+  R2Store,
+  r2CredentialsFromToken,
+  StoreError,
+} from "../../../../../packages/cli/src/gdpr/store.ts";
+import {
+  assertPublicPostHogHost,
+  normalizePostHogHost,
+  PENDING_EXPORT_STATUSES,
+  PostHogClient,
+  PostHogExportError,
+  PostHogHostUnreachableError,
+  validatePostHogProjectId,
+} from "../../../../../packages/cli/src/import/posthog-client.ts";
+import {
+  acquireRunLock,
+  IMPORT_STAGING_SUBPREFIX,
+  type ImportPrivacySnapshot,
+  type ImportScope,
+  isRevenueCatEventName,
+  readVerifyDayBaseline,
+  refreshRunLock,
+  releaseRunLock,
+  scopeHash,
+  verifyReportKey,
+  writeImportProfile,
+  writeVerifyDayBaseline,
+} from "../../../../../packages/cli/src/import/scope.ts";
+import { ImportStager } from "../../../../../packages/cli/src/import/stage.ts";
+import {
+  queryHapsuEventCountsByDay,
+  reconcileCounts,
+} from "../../../../../packages/cli/src/import/verify.ts";
+import {
+  advanceWatermark,
+  readWatermark,
+} from "../../../../../packages/cli/src/import/watermark.ts";
+import {
+  addUtcDays,
+  allowedDayWindow,
+  DEFAULT_BATCH_DAYS,
+  DEFAULT_EXPORT_LOOKBACK_DAYS,
+  DEFAULT_IMPORT_PREFIX,
+  DEFAULT_RETENTION_DAYS,
+  estimateWorstCaseImportSteps,
+  exportSupersetRange,
+  isStagingKeyForRun,
+  MAX_ESTIMATED_IMPORT_STEPS,
+  MAX_EXPORT_WINDOW_DAYS,
+  MAX_FUTURE_NOW_SKEW_MS,
+  MAX_POLLS_PER_BATCH,
+  maxUtcDay,
+  minUtcDay,
+  parseUtcDay,
+  splitIntoExportWindows,
+  splitIntoTargetBatches,
+  validateImportProjectId,
+  validateImportRunId,
+  validateRequestedRange,
+} from "../../../../../packages/cli/src/import/window.ts";
+import { UsageError } from "../../../../../packages/cli/src/io.ts";
+import { NetworkRetryError, redactSecrets } from "../../../../../packages/cli/src/net.ts";
+import { BasinSqlClient } from "../../../../mcp/src/sql/basin.ts";
+import type { QueryEngine } from "../../../../mcp/src/sql/engine.ts";
+import { FileObjectStore } from "./file-store.ts";
+
+export const EXIT_OK = 0;
+export const EXIT_FAILED = 1;
+export const EXIT_CONFIG = 2;
+
+const BASIN_CATALOG_URI_RE =
+  /^https:\/\/[^/]+\/([0-9a-f]{32})\/([a-z0-9][a-z0-9-]{1,61}[a-z0-9])\/?$/;
+const BASIN_WAREHOUSE_RE = /^([0-9a-f]{32})_([a-z0-9][a-z0-9-]{1,61}[a-z0-9])$/;
+const TRANSIENT_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+const AUTH_HTTP_STATUSES = new Set([401, 403]);
+
+export const STAGE_HELP = `Usage:
+  stage <subcommand> [options]
+
+Subcommands:
+  prepare-run        Validate args, acquire run lock, sweep stale staging orphans, save profile
+  refresh-lock       Verify lock ownership and extend the server-side run lock TTL
+  cleanup-run        Sweep staged objects for a run and release its run lock
+  export-start       Start PostHog file download batch export(s) for one target batch
+  export-status      Check status of PostHog export run ID(s) (exit 0 while pending)
+  stage              Stream export parts, normalize/sort, upload staging chunks & per-day verify files
+  advance-watermark  Contiguously advance the R2 import watermark
+  verify             Compare PostHog HogQL counts vs Basin SQL using per-day R2 baselines
+`;
+
+export interface StageStores {
+  readonly root: ObjectStore;
+  readonly staging: ObjectStore;
+  readonly accountId: string;
+  readonly bucket: string;
+}
+
+export interface StageCliDeps {
+  readonly fetch?: typeof fetch;
+  readonly sleep?: (ms: number) => Promise<void>;
+  readonly now?: () => Date;
+  readonly openStores?: (env: Record<string, string | undefined>) => Promise<StageStores>;
+  readonly createPostHogClient?: (cfg: {
+    host: string;
+    projectId: string;
+    apiKey: string;
+    fetch: typeof fetch;
+    sleep: (ms: number) => Promise<void>;
+  }) => PostHogClient;
+  readonly createQueryEngine?: (cfg: {
+    accountId: string;
+    bucket: string;
+    token: string;
+    fetch: typeof fetch;
+  }) => QueryEngine;
+  readonly stdout?: (text: string) => void;
+}
+
+class StageJobError extends Error {
+  override name = "StageJobError";
+  readonly errorCode: string;
+  readonly exitCode: number;
+  readonly extra: Record<string, unknown>;
+
+  constructor(
+    message: string,
+    errorCode: string,
+    options: { readonly exitCode?: number; readonly extra?: Record<string, unknown> } = {},
+  ) {
+    super(message);
+    this.errorCode = errorCode;
+    this.exitCode = options.exitCode ?? EXIT_FAILED;
+    this.extra = options.extra ?? {};
+  }
+}
+
+export function collectEnvSecrets(env: Record<string, string | undefined>): string[] {
+  const secrets: string[] = [];
+  for (const name of [
+    "POSTHOG_API_KEY",
+    "HAPSU_CATALOG_TOKEN",
+    "HAPSU_CATALOG_URI",
+    "HAPSU_CATALOG_WAREHOUSE",
+    "HAPSU_R2_ACCESS_KEY_ID",
+    "HAPSU_R2_SECRET_ACCESS_KEY",
+  ]) {
+    const v = env[name]?.trim();
+    if (v) secrets.push(v);
+  }
+  const warehouse = env.HAPSU_CATALOG_WAREHOUSE?.trim() ?? "";
+  const acctFromWarehouse = /^([0-9a-f]{32})_/.exec(warehouse)?.[1];
+  if (acctFromWarehouse) secrets.push(acctFromWarehouse);
+  const uri = env.HAPSU_CATALOG_URI?.trim() ?? "";
+  const acctFromUri = BASIN_CATALOG_URI_RE.exec(uri)?.[1];
+  if (acctFromUri) secrets.push(acctFromUri);
+  return secrets;
+}
+
+export function parseCatalogCoords(env: Record<string, string | undefined>): {
+  readonly accountId: string;
+  readonly bucket: string;
+} {
+  const uri = (env.HAPSU_CATALOG_URI ?? "").trim();
+  const uriMatch = BASIN_CATALOG_URI_RE.exec(uri);
+  if (uriMatch?.[1] && uriMatch[2]) {
+    return { accountId: uriMatch[1], bucket: uriMatch[2] };
+  }
+  const warehouse = (env.HAPSU_CATALOG_WAREHOUSE ?? "").trim();
+  const whMatch = BASIN_WAREHOUSE_RE.exec(warehouse);
+  if (whMatch?.[1] && whMatch[2]) {
+    return { accountId: whMatch[1], bucket: whMatch[2] };
+  }
+  throw new StageJobError(
+    "HAPSU_CATALOG_URI (https://<host>/<account>/<bucket>) or HAPSU_CATALOG_WAREHOUSE (<account>_<bucket>) is required",
+    "config_error",
+    { exitCode: EXIT_CONFIG },
+  );
+}
+
+async function defaultOpenStores(
+  env: Record<string, string | undefined>,
+  fetchImpl: typeof fetch,
+  sleepFn: (ms: number) => Promise<void>,
+  secrets: string[],
+): Promise<StageStores> {
+  const baseDir = env.HAPSU_IMPORT_BASE_DIR?.trim();
+  if (baseDir) {
+    return {
+      root: new FileObjectStore(baseDir),
+      staging: new FileObjectStore(join(baseDir, "staging")),
+      accountId: "00000000000000000000000000000000",
+      bucket: "local-test-bucket",
+    };
+  }
+
+  const { accountId, bucket } = parseCatalogCoords(env);
+  const explicitKeyId = env.HAPSU_R2_ACCESS_KEY_ID?.trim();
+  const explicitSecret = env.HAPSU_R2_SECRET_ACCESS_KEY?.trim();
+  if (Boolean(explicitKeyId) !== Boolean(explicitSecret)) {
+    throw new StageJobError(
+      "set both HAPSU_R2_ACCESS_KEY_ID and HAPSU_R2_SECRET_ACCESS_KEY, or neither",
+      "config_error",
+      { exitCode: EXIT_CONFIG },
+    );
+  }
+  let credentials: { readonly accessKeyId: string; readonly secretAccessKey: string };
+  if (explicitKeyId && explicitSecret) {
+    credentials = { accessKeyId: explicitKeyId, secretAccessKey: explicitSecret };
+  } else {
+    const token = env.HAPSU_CATALOG_TOKEN?.trim();
+    if (!token) {
+      throw new StageJobError("HAPSU_CATALOG_TOKEN is not set", "config_error", {
+        exitCode: EXIT_CONFIG,
+      });
+    }
+    credentials = await r2CredentialsFromToken(token, accountId, fetchImpl, { sleep: sleepFn });
+    secrets.push(credentials.accessKeyId, credentials.secretAccessKey);
+  }
+
+  const retry = { sleep: sleepFn };
+  const root = new R2Store({
+    accountId,
+    bucket,
+    prefix: DEFAULT_IMPORT_PREFIX,
+    credentials,
+    fetch: fetchImpl,
+    retry,
+  });
+  const staging = new R2Store({
+    accountId,
+    bucket,
+    prefix: `${DEFAULT_IMPORT_PREFIX}${IMPORT_STAGING_SUBPREFIX}`,
+    credentials,
+    fetch: fetchImpl,
+    retry,
+  });
+  return { root, staging, accountId, bucket };
+}
+
+function resolvePostHogHost(
+  raw: string | undefined,
+  env: Record<string, string | undefined>,
+): string {
+  const allowLocal = env.HAPSU_ALLOW_LOCAL_POSTHOG === "1";
+  return allowLocal ? normalizePostHogHost(raw) : assertPublicPostHogHost(raw);
+}
+
+async function assertRunLockHeld(root: ObjectStore, owner: string, nowFn: () => Date) {
+  const res = await refreshRunLock(root, { owner, now: nowFn() });
+  if (!res.refreshed) {
+    const detail = res.holder
+      ? `now held by ${res.holder.run_id} (owner ${res.holder.owner}) until ${res.holder.expires_at}`
+      : `reason: ${res.reason}`;
+    throw new StageJobError(
+      `import run lock for owner "${owner}" was lost (${detail})`,
+      "run_lock_lost",
+      {
+        extra: {
+          lock_reason: res.reason,
+          ...(res.holder ? { lock: res.holder } : {}),
+        },
+      },
+    );
+  }
+  return res.lock;
+}
+
+function requirePostHogApiKey(env: Record<string, string | undefined>): string {
+  const key = env.POSTHOG_API_KEY?.trim();
+  if (!key) {
+    throw new StageJobError(
+      "POSTHOG_API_KEY secret is not configured on hapsu-jobs",
+      "config_error",
+      { exitCode: EXIT_CONFIG },
+    );
+  }
+  return key;
+}
+
+function parseReferenceNow(raw: string | undefined, nowFn: () => Date): Date {
+  const wallNow = nowFn();
+  if (!raw) return wallNow;
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new StageJobError(
+      `invalid --now "${raw}": expected ISO 8601 UTC timestamp`,
+      "config_error",
+      {
+        exitCode: EXIT_CONFIG,
+      },
+    );
+  }
+  if (parsed.getTime() > wallNow.getTime() + MAX_FUTURE_NOW_SKEW_MS) {
+    throw new StageJobError(
+      `--now (${raw}) is in the future; reference clock cannot be ahead of current UTC time`,
+      "config_error",
+      { exitCode: EXIT_CONFIG },
+    );
+  }
+  return parsed;
+}
+
+function parsePositiveIntFlag(raw: string | undefined, fallback: number, name: string): number {
+  if (raw === undefined) return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) {
+    throw new StageJobError(`invalid ${name} "${raw}": expected positive integer`, "config_error", {
+      exitCode: EXIT_CONFIG,
+    });
+  }
+  return n;
+}
+
+function parseNonNegativeIntFlag(raw: string | undefined, fallback: number, name: string): number {
+  if (raw === undefined) return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0) {
+    throw new StageJobError(
+      `invalid ${name} "${raw}": expected non-negative integer`,
+      "config_error",
+      { exitCode: EXIT_CONFIG },
+    );
+  }
+  return n;
+}
+
+function requireStringFlag(raw: string | undefined, name: string): string {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    throw new StageJobError(`missing required flag ${name}`, "config_error", {
+      exitCode: EXIT_CONFIG,
+    });
+  }
+  return trimmed;
+}
+
+function parseExportIds(raw: string | undefined): string[] {
+  const value = requireStringFlag(raw, "--export-ids");
+  const ids = value
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (ids.length === 0) {
+    throw new StageJobError("--export-ids must contain at least one export ID", "config_error", {
+      exitCode: EXIT_CONFIG,
+    });
+  }
+  return ids;
+}
+
+function parsePrivacyFlags(flags: {
+  readonly "collect-ip"?: boolean;
+  readonly "no-user-agent"?: boolean;
+  readonly "strip-query-string"?: boolean;
+}): ImportPrivacySnapshot {
+  return {
+    collectIp: flags["collect-ip"] === true,
+    collectUserAgent: flags["no-user-agent"] !== true,
+    stripUrlQuery: flags["strip-query-string"] === true,
+  };
+}
+
+function extractDayCounts(
+  dayEventMap: ReadonlyMap<string, number>,
+  day: string,
+): Record<string, number> {
+  const prefix = `${day}\0`;
+  const out: Record<string, number> = {};
+  for (const [k, v] of dayEventMap) {
+    if (k.startsWith(prefix)) {
+      out[k.slice(prefix.length)] = v;
+    }
+  }
+  return out;
+}
+
+function enumerateDays(fromDay: string, toDay: string): string[] {
+  const days: string[] = [];
+  let cursor = fromDay;
+  while (cursor <= toDay) {
+    days.push(cursor);
+    cursor = addUtcDays(cursor, 1);
+  }
+  return days;
+}
+
+function classifyThrownError(err: unknown): {
+  readonly exitCode: number;
+  readonly errorCode: string;
+  readonly message: string;
+  readonly extra: Record<string, unknown>;
+} {
+  if (err instanceof StageJobError) {
+    return {
+      exitCode: err.exitCode,
+      errorCode: err.errorCode,
+      message: err.message,
+      extra: err.extra,
+    };
+  }
+  if (err instanceof PostHogHostUnreachableError) {
+    return {
+      exitCode: EXIT_FAILED,
+      errorCode: "posthog_host_unreachable",
+      message: err.message,
+      extra: {},
+    };
+  }
+  if (
+    err instanceof TypeError &&
+    "code" in err &&
+    typeof (err as { code?: unknown }).code === "string" &&
+    (err as { code: string }).code.startsWith("ERR_PARSE_ARGS_")
+  ) {
+    return { exitCode: EXIT_CONFIG, errorCode: "config_error", message: err.message, extra: {} };
+  }
+  if (err instanceof UsageError) {
+    return { exitCode: EXIT_CONFIG, errorCode: "config_error", message: err.message, extra: {} };
+  }
+  if (err instanceof PostHogExportError) {
+    if (err.status !== undefined && AUTH_HTTP_STATUSES.has(err.status)) {
+      return {
+        exitCode: EXIT_FAILED,
+        errorCode: "posthog_auth",
+        message: err.message,
+        extra: { http_status: err.status },
+      };
+    }
+    if (err.restartRequired) {
+      return {
+        exitCode: EXIT_FAILED,
+        errorCode: "export_restart_required",
+        message: err.message,
+        extra: {
+          ...(err.status !== undefined ? { http_status: err.status } : {}),
+          ...(err.exportStatus ? { export_status: err.exportStatus } : {}),
+        },
+      };
+    }
+    if (err.exportStatus) {
+      return {
+        exitCode: EXIT_FAILED,
+        errorCode: "export_failed",
+        message: err.message,
+        extra: {
+          ...(err.status !== undefined ? { http_status: err.status } : {}),
+          export_status: err.exportStatus,
+        },
+      };
+    }
+    if (
+      (err.status !== undefined && TRANSIENT_HTTP_STATUSES.has(err.status)) ||
+      err.status === undefined
+    ) {
+      const unreachable = /ENOTFOUND|ECONNREFUSED|EHOSTUNREACH|ERR_TLS|certificate/i.test(
+        err.message,
+      );
+      return {
+        exitCode: EXIT_FAILED,
+        errorCode: unreachable ? "posthog_host_unreachable" : "transient",
+        message: err.message,
+        extra: {
+          ...(err.status !== undefined ? { http_status: err.status } : {}),
+        },
+      };
+    }
+    return {
+      exitCode: EXIT_FAILED,
+      errorCode: "export_failed",
+      message: err.message,
+      extra: { http_status: err.status },
+    };
+  }
+  if (err instanceof NetworkRetryError) {
+    return { exitCode: EXIT_FAILED, errorCode: "transient", message: err.message, extra: {} };
+  }
+  if (err instanceof StoreError) {
+    const transient = /HTTP (408|429|5\d\d)|network|timeout|ECONNRESET|ETIMEDOUT/i.test(
+      err.message,
+    );
+    return {
+      exitCode: EXIT_FAILED,
+      errorCode: transient ? "transient" : "store_error",
+      message: err.message,
+      extra: {},
+    };
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  const code =
+    typeof err === "object" && err !== null && "code" in err
+      ? String((err as { code?: unknown }).code ?? "")
+      : "";
+  if (
+    code === "Z_DATA_ERROR" ||
+    code === "Z_BUF_ERROR" ||
+    /incorrect header check|unexpected end of file|invalid block type/i.test(message)
+  ) {
+    return { exitCode: EXIT_FAILED, errorCode: "transient", message, extra: {} };
+  }
+  return { exitCode: EXIT_FAILED, errorCode: "error", message, extra: {} };
+}
+
+async function sweepStagingPrefix(
+  stagingStore: ObjectStore,
+  filter: (key: string) => boolean,
+): Promise<number> {
+  if (!stagingStore.list || !stagingStore.delete) return 0;
+  const keys = await stagingStore.list("");
+  let deleted = 0;
+  for (const key of keys) {
+    if (!filter(key)) continue;
+    try {
+      await stagingStore.delete(key);
+      deleted++;
+    } catch {
+      // Best-effort orphan sweep
+    }
+  }
+  return deleted;
+}
+
+export async function runStageCli(
+  argv: readonly string[],
+  env: Record<string, string | undefined>,
+  deps: StageCliDeps = {},
+): Promise<number> {
+  const fetchImpl = deps.fetch ?? ((input, init) => fetch(input, init));
+  const sleepFn =
+    deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const nowFn = deps.now ?? (() => new Date());
+  const writeStdout = deps.stdout ?? ((text: string) => process.stdout.write(text));
+  const secrets = collectEnvSecrets(env);
+
+  const emitJson = (payload: Record<string, unknown>) => {
+    const raw = JSON.stringify(payload);
+    writeStdout(`${redactSecrets(raw, secrets)}\n`);
+  };
+
+  const [sub, ...rest] = argv;
+  if (!sub || sub === "-h" || sub === "--help") {
+    writeStdout(STAGE_HELP);
+    return EXIT_OK;
+  }
+
+  const openStores = () =>
+    deps.openStores ? deps.openStores(env) : defaultOpenStores(env, fetchImpl, sleepFn, secrets);
+
+  const makePostHogClient = (host: string, projectId: string): PostHogClient => {
+    const apiKey = requirePostHogApiKey(env);
+    return deps.createPostHogClient
+      ? deps.createPostHogClient({ host, projectId, apiKey, fetch: fetchImpl, sleep: sleepFn })
+      : new PostHogClient({ host, projectId, apiKey, fetch: fetchImpl, sleep: sleepFn });
+  };
+
+  try {
+    switch (sub) {
+      case "prepare-run": {
+        const { values: flags } = parseArgs({
+          args: rest,
+          strict: true,
+          options: {
+            mode: { type: "string" },
+            "run-id": { type: "string" },
+            owner: { type: "string" },
+            "posthog-host": { type: "string" },
+            "posthog-project": { type: "string" },
+            project: { type: "string" },
+            from: { type: "string" },
+            to: { type: "string" },
+            "retention-days": { type: "string" },
+            "batch-days": { type: "string" },
+            "export-lookback-days": { type: "string" },
+            "no-watermark": { type: "boolean" },
+            now: { type: "string" },
+            "collect-ip": { type: "boolean" },
+            "no-user-agent": { type: "boolean" },
+            "strip-query-string": { type: "boolean" },
+          },
+        });
+        const mode = (flags.mode ?? "import").trim();
+        if (mode !== "import" && mode !== "verify") {
+          throw new UsageError(`invalid --mode "${mode}": expected "import" or "verify"`);
+        }
+        const runId = validateImportRunId(
+          requireStringFlag(flags["run-id"], "--run-id"),
+          "--run-id",
+        );
+        const owner = requireStringFlag(flags.owner, "--owner");
+        const posthogHost = resolvePostHogHost(flags["posthog-host"], env);
+        const posthogProjectId = validatePostHogProjectId(
+          requireStringFlag(flags["posthog-project"], "--posthog-project"),
+        );
+        const projectId = validateImportProjectId(requireStringFlag(flags.project, "--project"));
+        const retentionDays = parsePositiveIntFlag(
+          flags["retention-days"],
+          DEFAULT_RETENTION_DAYS,
+          "--retention-days",
+        );
+        const batchDays = parsePositiveIntFlag(
+          flags["batch-days"],
+          DEFAULT_BATCH_DAYS,
+          "--batch-days",
+        );
+        if (mode === "import" && batchDays > 30) {
+          throw new UsageError("--batch-days must be an integer between 1 and 30");
+        }
+        const exportLookbackDays = parseNonNegativeIntFlag(
+          flags["export-lookback-days"],
+          DEFAULT_EXPORT_LOOKBACK_DAYS,
+          "--export-lookback-days",
+        );
+        if (exportLookbackDays > 30) {
+          throw new UsageError("--export-lookback-days must be between 0 and 30");
+        }
+        const wallNow = nowFn();
+        const refNow = parseReferenceNow(flags.now, () => wallNow);
+        const window = allowedDayWindow(refNow, retentionDays);
+        const privacy = parsePrivacyFlags(flags);
+        const explicitFrom = flags.from ? parseUtcDay(flags.from, "--from") : undefined;
+        const explicitTo = flags.to ? parseUtcDay(flags.to, "--to") : undefined;
+        const scope: ImportScope = {
+          posthogHost,
+          posthogProjectId,
+          hapsuProjectId: projectId,
+        };
+
+        const stores = await openStores();
+        const useWatermark = flags["no-watermark"] !== true;
+        const wmSnap =
+          useWatermark || mode === "verify" ? await readWatermark(stores.root, scope) : null;
+        const existingWatermark = wmSnap?.watermark ?? null;
+
+        if (mode === "verify") {
+          if (explicitFrom && explicitTo) {
+            validateRequestedRange(explicitFrom, explicitTo, window);
+          } else if (explicitFrom) {
+            validateRequestedRange(explicitFrom, window.latestClosedDay, window);
+          } else if (explicitTo) {
+            validateRequestedRange(window.earliestDay, explicitTo, window);
+          }
+          const lockResult = await acquireRunLock(stores.root, { owner, runId, now: wallNow });
+          if (!lockResult.acquired) {
+            throw new StageJobError(
+              `another import run (${lockResult.holder.run_id}, owner ${lockResult.holder.owner}) holds the active run lock until ${lockResult.holder.expires_at}`,
+              "run_locked",
+              { extra: { lock: lockResult.holder } },
+            );
+          }
+          emitJson({
+            ok: true,
+            job: "prepare-run",
+            mode: "verify",
+            status: "ready",
+            run_id: runId,
+            scope_hash: scopeHash(scope),
+            window,
+            watermark: existingWatermark,
+          });
+          return EXIT_OK;
+        }
+
+        // Validate range, batch plan, and step budget BEFORE acquiring lock or mutating R2.
+        let fromDay = explicitFrom;
+        let toDay = explicitTo;
+        if (!fromDay) {
+          if (existingWatermark) {
+            fromDay = maxUtcDay(
+              addUtcDays(existingWatermark.last_completed_day, 1),
+              window.earliestDay,
+            );
+          } else {
+            fromDay = window.earliestDay;
+          }
+        }
+        if (!toDay) toDay = window.latestClosedDay;
+
+        if (!explicitFrom && existingWatermark && fromDay > toDay) {
+          emitJson({
+            ok: true,
+            job: "prepare-run",
+            mode: "import",
+            status: "up_to_date",
+            run_id: runId,
+            scope_hash: scopeHash(scope),
+            swept_orphans: 0,
+            window,
+            watermark: existingWatermark,
+            batches: [],
+          });
+          return EXIT_OK;
+        }
+
+        validateRequestedRange(fromDay, toDay, window);
+        const batches = splitIntoTargetBatches(runId, fromDay, toDay, batchDays);
+        const estimatedSteps = estimateWorstCaseImportSteps(batches, MAX_POLLS_PER_BATCH);
+        if (estimatedSteps > MAX_ESTIMATED_IMPORT_STEPS) {
+          throw new StageJobError(
+            `estimated worst-case step count (${estimatedSteps}) exceeds ${MAX_ESTIMATED_IMPORT_STEPS} for ${batches.length} batches (${fromDay}..${toDay} at --batch-days ${batchDays}); increase --batch-days or split the range with --from/--to`,
+            "step_budget_exceeded",
+            {
+              extra: {
+                estimated_steps: estimatedSteps,
+                max_steps: MAX_ESTIMATED_IMPORT_STEPS,
+                batch_count: batches.length,
+              },
+            },
+          );
+        }
+
+        const lockResult = await acquireRunLock(stores.root, { owner, runId, now: wallNow });
+        if (!lockResult.acquired) {
+          throw new StageJobError(
+            `another import run (${lockResult.holder.run_id}, owner ${lockResult.holder.owner}) holds the active run lock until ${lockResult.holder.expires_at}`,
+            "run_locked",
+            { extra: { lock: lockResult.holder } },
+          );
+        }
+
+        let sweptOrphans = 0;
+        try {
+          sweptOrphans = await sweepStagingPrefix(
+            stores.staging,
+            (key) => !isStagingKeyForRun(key, runId),
+          );
+
+          await writeImportProfile(stores.root, scope, {
+            privacy,
+            batch_days: batchDays,
+            export_lookback_days: exportLookbackDays,
+            last_run_id: runId,
+            updated_at: wallNow.toISOString(),
+          });
+        } catch (err) {
+          await releaseRunLock(stores.root, owner).catch(() => {});
+          throw err;
+        }
+
+        emitJson({
+          ok: true,
+          job: "prepare-run",
+          mode: "import",
+          status: "ready",
+          run_id: runId,
+          batch_count: batches.length,
+          from_day: fromDay,
+          to_day: toDay,
+          scope_hash: scopeHash(scope),
+          swept_orphans: sweptOrphans,
+          estimated_worst_case_steps: estimatedSteps,
+          window,
+          watermark: existingWatermark,
+          batches: batches.map((b) => ({
+            index: b.index,
+            batch_run_id: b.batchRunId,
+            from_day: b.fromDay,
+            to_day: b.toDay,
+            day_count: b.dayCount,
+          })),
+        });
+        return EXIT_OK;
+      }
+
+      case "refresh-lock": {
+        const { values: flags } = parseArgs({
+          args: rest,
+          strict: true,
+          options: {
+            owner: { type: "string" },
+          },
+        });
+        const owner = requireStringFlag(flags.owner, "--owner");
+        const stores = await openStores();
+        const lock = await assertRunLockHeld(stores.root, owner, nowFn);
+        emitJson({
+          ok: true,
+          job: "refresh-lock",
+          status: "refreshed",
+          lock,
+        });
+        return EXIT_OK;
+      }
+
+      case "cleanup-run": {
+        const { values: flags } = parseArgs({
+          args: rest,
+          strict: true,
+          options: {
+            "run-id": { type: "string" },
+            owner: { type: "string" },
+            "lock-only": { type: "boolean" },
+          },
+        });
+        const runId = validateImportRunId(
+          requireStringFlag(flags["run-id"], "--run-id"),
+          "--run-id",
+        );
+        const owner = requireStringFlag(flags.owner, "--owner");
+        const lockOnly = flags["lock-only"] === true;
+        const stores = await openStores();
+        const sweptObjects = lockOnly
+          ? 0
+          : await sweepStagingPrefix(stores.staging, (key) => isStagingKeyForRun(key, runId));
+        const lock = await releaseRunLock(stores.root, owner);
+        emitJson({
+          ok: true,
+          job: "cleanup-run",
+          status: "cleaned",
+          run_id: runId,
+          lock_only: lockOnly,
+          swept_objects: sweptObjects,
+          lock_released: lock.released,
+          lock_reason: lock.reason,
+        });
+        return EXIT_OK;
+      }
+
+      case "export-start": {
+        const { values: flags } = parseArgs({
+          args: rest,
+          strict: true,
+          options: {
+            "posthog-host": { type: "string" },
+            "posthog-project": { type: "string" },
+            from: { type: "string" },
+            to: { type: "string" },
+            "export-lookback-days": { type: "string" },
+            "window-days": { type: "string" },
+          },
+        });
+        const posthogHost = resolvePostHogHost(flags["posthog-host"], env);
+        const posthogProjectId = validatePostHogProjectId(
+          requireStringFlag(flags["posthog-project"], "--posthog-project"),
+        );
+        const fromDay = parseUtcDay(requireStringFlag(flags.from, "--from"), "--from");
+        const toDay = parseUtcDay(requireStringFlag(flags.to, "--to"), "--to");
+        const lookback = parseNonNegativeIntFlag(
+          flags["export-lookback-days"],
+          DEFAULT_EXPORT_LOOKBACK_DAYS,
+          "--export-lookback-days",
+        );
+        const windowDays = parsePositiveIntFlag(
+          flags["window-days"],
+          MAX_EXPORT_WINDOW_DAYS,
+          "--window-days",
+        );
+        const { exportFromDay, exportToDay } = exportSupersetRange(fromDay, toDay, lookback, 1);
+        const windows = splitIntoExportWindows(exportFromDay, exportToDay, windowDays);
+        const client = makePostHogClient(posthogHost, posthogProjectId);
+
+        const exportRuns: {
+          readonly id: string;
+          readonly from_day: string;
+          readonly to_day: string;
+          readonly status: string;
+        }[] = [];
+        for (const win of windows) {
+          const started = await client.startExport(win);
+          exportRuns.push({
+            id: started.id,
+            from_day: win.fromDay,
+            to_day: win.toDay,
+            status: started.status,
+          });
+        }
+
+        emitJson({
+          ok: true,
+          job: "export-start",
+          status: "started",
+          from_day: fromDay,
+          to_day: toDay,
+          export_ids: exportRuns.map((r) => r.id),
+          export_runs: exportRuns,
+        });
+        return EXIT_OK;
+      }
+
+      case "export-status": {
+        const { values: flags } = parseArgs({
+          args: rest,
+          strict: true,
+          options: {
+            "posthog-host": { type: "string" },
+            "posthog-project": { type: "string" },
+            "export-ids": { type: "string" },
+            owner: { type: "string" },
+          },
+        });
+        const posthogHost = resolvePostHogHost(flags["posthog-host"], env);
+        const posthogProjectId = validatePostHogProjectId(
+          requireStringFlag(flags["posthog-project"], "--posthog-project"),
+        );
+        const exportIds = parseExportIds(flags["export-ids"]);
+        const owner = flags.owner?.trim();
+        if (owner) {
+          const stores = await openStores();
+          await assertRunLockHeld(stores.root, owner, nowFn);
+        }
+        const client = makePostHogClient(posthogHost, posthogProjectId);
+
+        const runs: {
+          readonly id: string;
+          readonly status: string;
+          readonly files: number;
+          readonly records_completed: number | null;
+        }[] = [];
+        let anyPending = false;
+
+        for (const id of exportIds) {
+          const run = await client.getExport(id);
+          runs.push({
+            id: run.id,
+            status: run.status,
+            files: run.files.length,
+            records_completed: run.recordsCompleted,
+          });
+          if (run.status === "Completed") continue;
+          if (PENDING_EXPORT_STATUSES.has(run.status)) {
+            anyPending = true;
+            continue;
+          }
+          const detail = run.errorDetail ? `: ${run.errorDetail}` : "";
+          const restartable =
+            run.status === "FailedRetryable" ||
+            run.status === "Expired" ||
+            run.status === "TimedOut";
+          throw new StageJobError(
+            `PostHog export ${run.id} ended with status "${run.status}"${detail}`,
+            restartable ? "export_restart_required" : "export_failed",
+            { extra: { export_id: run.id, export_status: run.status } },
+          );
+        }
+
+        emitJson({
+          ok: true,
+          job: "export-status",
+          status: anyPending ? "pending" : "completed",
+          runs,
+        });
+        return EXIT_OK;
+      }
+
+      case "stage": {
+        const { values: flags } = parseArgs({
+          args: rest,
+          strict: true,
+          options: {
+            "run-id": { type: "string" },
+            owner: { type: "string" },
+            "posthog-host": { type: "string" },
+            "posthog-project": { type: "string" },
+            project: { type: "string" },
+            from: { type: "string" },
+            to: { type: "string" },
+            "export-ids": { type: "string" },
+            now: { type: "string" },
+            "retention-days": { type: "string" },
+            "collect-ip": { type: "boolean" },
+            "no-user-agent": { type: "boolean" },
+            "strip-query-string": { type: "boolean" },
+          },
+        });
+        const batchRunId = validateImportRunId(
+          requireStringFlag(flags["run-id"], "--run-id"),
+          "--run-id",
+        );
+        const owner = requireStringFlag(flags.owner, "--owner");
+        const posthogHost = resolvePostHogHost(flags["posthog-host"], env);
+        const posthogProjectId = validatePostHogProjectId(
+          requireStringFlag(flags["posthog-project"], "--posthog-project"),
+        );
+        const projectId = validateImportProjectId(requireStringFlag(flags.project, "--project"));
+        const fromDay = parseUtcDay(requireStringFlag(flags.from, "--from"), "--from");
+        const toDay = parseUtcDay(requireStringFlag(flags.to, "--to"), "--to");
+        const exportIds = parseExportIds(flags["export-ids"]);
+        const retentionDays = parsePositiveIntFlag(
+          flags["retention-days"],
+          DEFAULT_RETENTION_DAYS,
+          "--retention-days",
+        );
+        const now = parseReferenceNow(flags.now, nowFn);
+        const window = allowedDayWindow(now, retentionDays);
+        validateRequestedRange(fromDay, toDay, window);
+        const privacy = parsePrivacyFlags(flags);
+        const scope: ImportScope = {
+          posthogHost,
+          posthogProjectId,
+          hapsuProjectId: projectId,
+        };
+
+        const stores = await openStores();
+        await assertRunLockHeld(stores.root, owner, nowFn);
+        const client = makePostHogClient(posthogHost, posthogProjectId);
+        const workDir = await mkdtemp(join(tmpdir(), "hapsu-stage-"));
+
+        const stager = new ImportStager({
+          runId: batchRunId,
+          projectId,
+          allowedWindow: window,
+          filterRange: { fromDay, toDay },
+          spoolParentDir: workDir,
+          privacy,
+          store: stores.staging,
+          dryRun: false,
+          trackVerifyCounts: true,
+        });
+
+        let totalParts = 0;
+        let totalStreamedRows = 0;
+        let stagingResult: Awaited<ReturnType<ImportStager["finalize"]>>;
+        try {
+          for (const exportId of exportIds) {
+            const streamed = await client.streamExportParts(
+              exportId,
+              join(workDir, "parts"),
+              async (localPath) => {
+                const rows = await stager.addFile(localPath);
+                await stager.flushSpoolBuffers();
+                return rows;
+              },
+            );
+            totalParts += streamed.partsProcessed;
+            totalStreamedRows += streamed.rowsRead;
+          }
+          // Re-verify and extend lock right before finalizing manifest & verify baselines.
+          await assertRunLockHeld(stores.root, owner, nowFn);
+          stagingResult = await stager.finalize();
+        } catch (err) {
+          await stager.disposeSpool();
+          await stager.cleanupUploaded().catch(() => {});
+          throw err;
+        } finally {
+          await rm(workDir, { recursive: true, force: true }).catch(() => {});
+        }
+
+        // Write per-day verification baselines LAST (after manifest.json), for EVERY day in
+        // `[fromDay, toDay]` including empty days so `--verify` coverage is unambiguous.
+        let hasRevenueCatEvents = false;
+        for (const key of stagingResult.acceptedCountsByDayEvent.keys()) {
+          const sep = key.indexOf("\0");
+          const evName = sep === -1 ? key : key.slice(sep + 1);
+          if (isRevenueCatEventName(evName)) {
+            hasRevenueCatEvents = true;
+            break;
+          }
+        }
+
+        const stagedAt = nowFn().toISOString();
+        const targetDays = enumerateDays(fromDay, toDay);
+        for (const day of targetDays) {
+          await writeVerifyDayBaseline(stores.root, scope, {
+            day,
+            run_id: batchRunId,
+            staged_at: stagedAt,
+            normalizer_version: NORMALIZATION_VERSION,
+            privacy,
+            source_counts: extractDayCounts(stagingResult.sourceCountsByDayEvent, day),
+            explained_loss: extractDayCounts(stagingResult.explainedLossByDayEvent, day),
+            expected_distinct: extractDayCounts(stagingResult.expectedDistinctByDayEvent, day),
+          });
+        }
+
+        const discardedTotal = Object.values(stagingResult.counts.discarded).reduce(
+          (a, b) => a + b,
+          0,
+        );
+        const rejectedTotal = Object.values(stagingResult.counts.rejected).reduce(
+          (a, b) => a + b,
+          0,
+        );
+
+        emitJson({
+          ok: true,
+          job: "stage",
+          status: stagingResult.totalChunks > 0 ? "staged" : "empty",
+          run_id: batchRunId,
+          from_day: fromDay,
+          to_day: toDay,
+          parts_processed: totalParts,
+          rows_streamed: totalStreamedRows,
+          days: stagingResult.days,
+          chunks: stagingResult.totalChunks,
+          uploaded_bytes: stagingResult.uploadedBytes,
+          total_input_rows: stagingResult.counts.totalInputRows,
+          accepted_events: stagingResult.counts.acceptedEvents,
+          accepted_edges: stagingResult.counts.acceptedEdges,
+          discarded_total: discardedTotal,
+          rejected_total: rejectedTotal,
+          verify_days_written: targetDays.length,
+          has_revenuecat_events: hasRevenueCatEvents,
+          normalizer_version: NORMALIZATION_VERSION,
+        });
+        return EXIT_OK;
+      }
+
+      case "advance-watermark": {
+        const { values: flags } = parseArgs({
+          args: rest,
+          strict: true,
+          options: {
+            "run-id": { type: "string" },
+            owner: { type: "string" },
+            "posthog-host": { type: "string" },
+            "posthog-project": { type: "string" },
+            project: { type: "string" },
+            "covered-from": { type: "string" },
+            "completed-through": { type: "string" },
+            now: { type: "string" },
+          },
+        });
+        const runId = validateImportRunId(
+          requireStringFlag(flags["run-id"], "--run-id"),
+          "--run-id",
+        );
+        const owner = requireStringFlag(flags.owner, "--owner");
+        const posthogHost = resolvePostHogHost(flags["posthog-host"], env);
+        const posthogProjectId = validatePostHogProjectId(
+          requireStringFlag(flags["posthog-project"], "--posthog-project"),
+        );
+        const projectId = validateImportProjectId(requireStringFlag(flags.project, "--project"));
+        const coveredFromDay = parseUtcDay(
+          requireStringFlag(flags["covered-from"], "--covered-from"),
+          "--covered-from",
+        );
+        const completedThroughDay = parseUtcDay(
+          requireStringFlag(flags["completed-through"], "--completed-through"),
+          "--completed-through",
+        );
+        const now = parseReferenceNow(flags.now, nowFn);
+        const stores = await openStores();
+        await assertRunLockHeld(stores.root, owner, nowFn);
+        const adv = await advanceWatermark(stores.root, {
+          posthogHost,
+          posthogProjectId,
+          hapsuProjectId: projectId,
+          coveredFromDay,
+          completedThroughDay,
+          runId,
+          now,
+        });
+        emitJson({
+          ok: true,
+          job: "advance-watermark",
+          status: adv.advanced ? "advanced" : "unchanged",
+          advanced: adv.advanced,
+          ...(adv.skippedReason ? { skipped_reason: adv.skippedReason } : {}),
+          watermark: adv.watermark,
+        });
+        return EXIT_OK;
+      }
+
+      case "verify": {
+        const { values: flags } = parseArgs({
+          args: rest,
+          strict: true,
+          options: {
+            "run-id": { type: "string" },
+            owner: { type: "string" },
+            "posthog-host": { type: "string" },
+            "posthog-project": { type: "string" },
+            project: { type: "string" },
+            from: { type: "string" },
+            to: { type: "string" },
+            "retention-days": { type: "string" },
+            namespace: { type: "string" },
+            now: { type: "string" },
+          },
+        });
+        const runId = validateImportRunId(
+          requireStringFlag(flags["run-id"], "--run-id"),
+          "--run-id",
+        );
+        const owner = flags.owner?.trim();
+        const posthogHost = resolvePostHogHost(flags["posthog-host"], env);
+        const posthogProjectId = validatePostHogProjectId(
+          requireStringFlag(flags["posthog-project"], "--posthog-project"),
+        );
+        const projectId = validateImportProjectId(requireStringFlag(flags.project, "--project"));
+        const retentionDays = parsePositiveIntFlag(
+          flags["retention-days"],
+          DEFAULT_RETENTION_DAYS,
+          "--retention-days",
+        );
+        const namespace = flags.namespace?.trim() || env.HAPSU_NAMESPACE?.trim() || "hapsu";
+        const now = parseReferenceNow(flags.now, nowFn);
+        const window = allowedDayWindow(now, retentionDays);
+        const scope: ImportScope = {
+          posthogHost,
+          posthogProjectId,
+          hapsuProjectId: projectId,
+        };
+
+        const stores = await openStores();
+        if (owner) {
+          await assertRunLockHeld(stores.root, owner, nowFn);
+        }
+        const wmSnap = await readWatermark(stores.root, scope);
+        const hash = scopeHash(scope);
+
+        let fromDay = flags.from ? parseUtcDay(flags.from, "--from") : undefined;
+        let toDay = flags.to ? parseUtcDay(flags.to, "--to") : undefined;
+
+        const existingKeys =
+          !fromDay || !toDay
+            ? stores.root.list
+              ? await stores.root.list(`verify/${hash}/`)
+              : []
+            : [];
+        const existingDays = existingKeys
+          .map((k) => /\/(\d{4}-\d{2}-\d{2})\.json$/.exec(k)?.[1])
+          .filter((d): d is string => Boolean(d))
+          .filter((d) => d >= window.earliestDay && d <= window.latestClosedDay)
+          .sort();
+
+        if (!flags.from && !flags.to && !wmSnap?.watermark && existingDays.length === 0) {
+          throw new StageJobError(
+            "nothing imported yet for this project scope (no watermark or per-day verify baselines found in the current retention window)",
+            "nothing_imported",
+            { extra: { scope_hash: hash, window } },
+          );
+        }
+
+        if (!toDay) {
+          if (wmSnap?.watermark) {
+            toDay = minUtcDay(wmSnap.watermark.last_completed_day, window.latestClosedDay);
+          } else if (existingDays.length > 0) {
+            toDay = existingDays[existingDays.length - 1] as string;
+          } else {
+            toDay = window.latestClosedDay;
+          }
+        }
+        if (!fromDay) {
+          const eligibleDays = existingDays.filter((d) => d <= (toDay as string));
+          fromDay = eligibleDays[0] ?? window.earliestDay;
+        }
+
+        // Clamp default range to active closed retention window so TTL-dropped days do not fail.
+        if (!flags.from) fromDay = maxUtcDay(fromDay, window.earliestDay);
+        if (!flags.to) toDay = minUtcDay(toDay, window.latestClosedDay);
+        if (!flags.from && !flags.to && (toDay < window.earliestDay || fromDay > toDay)) {
+          throw new StageJobError(
+            "nothing imported within the active closed retention window to verify",
+            "nothing_imported",
+            { extra: { scope_hash: hash, window, watermark: wmSnap?.watermark ?? null } },
+          );
+        }
+        validateRequestedRange(fromDay, toDay, window);
+
+        const targetDays = enumerateDays(fromDay, toDay);
+        const missingDays: string[] = [];
+        const explainedLoss = new Map<string, number>();
+        const expectedDistinct = new Map<string, number>();
+
+        for (const day of targetDays) {
+          const baseline = await readVerifyDayBaseline(stores.root, scope, day);
+          if (!baseline) {
+            missingDays.push(day);
+            continue;
+          }
+          for (const [ev, cnt] of Object.entries(baseline.explained_loss)) {
+            const k = `${day}\0${ev}`;
+            explainedLoss.set(k, (explainedLoss.get(k) ?? 0) + cnt);
+          }
+          for (const [ev, cnt] of Object.entries(baseline.expected_distinct)) {
+            const k = `${day}\0${ev}`;
+            expectedDistinct.set(k, (expectedDistinct.get(k) ?? 0) + cnt);
+          }
+        }
+
+        if (missingDays.length > 0) {
+          throw new StageJobError(
+            `missing per-day verify baseline(s) for ${missingDays.length} day(s) in ${fromDay}..${toDay} (first missing: ${missingDays[0]})`,
+            "verify_baseline_missing",
+            {
+              extra: {
+                from_day: fromDay,
+                to_day: toDay,
+                missing_days_count: missingDays.length,
+                missing_days_sample: missingDays.slice(0, 30),
+              },
+            },
+          );
+        }
+
+        const client = makePostHogClient(posthogHost, posthogProjectId);
+        const sqlToken = (env.HAPSU_CATALOG_TOKEN ?? "").trim();
+        if (!deps.createQueryEngine && !sqlToken) {
+          throw new StageJobError("HAPSU_CATALOG_TOKEN is not set", "config_error", {
+            exitCode: EXIT_CONFIG,
+          });
+        }
+        const engine = deps.createQueryEngine
+          ? deps.createQueryEngine({
+              accountId: stores.accountId,
+              bucket: stores.bucket,
+              token: sqlToken,
+              fetch: fetchImpl,
+            })
+          : new BasinSqlClient({
+              accountId: stores.accountId,
+              bucket: stores.bucket,
+              token: sqlToken,
+              fetch: fetchImpl,
+            });
+
+        const ph = await client.queryEventCountsByDay(fromDay, toDay);
+        const basin = await queryHapsuEventCountsByDay({
+          engine,
+          namespace,
+          projectId,
+          fromDay,
+          toDay,
+        });
+        const report = reconcileCounts({
+          sourceKind: "posthog-hogql",
+          fromDay,
+          toDay,
+          sourceCounts: ph.counts,
+          explainedLoss,
+          expectedDistinct,
+          hapsuCounts: basin.counts,
+          truncatedSlices: [...ph.truncatedSlices, ...basin.truncatedSlices],
+        });
+
+        const reportKey = verifyReportKey(runId);
+        await stores.root.put(reportKey, `${JSON.stringify(report, null, 2)}\n`, {
+          contentType: "application/json",
+        });
+
+        const summary = {
+          ok: report.ok,
+          job: "verify",
+          status: report.ok ? "verified" : "verify_failed",
+          ...(report.ok
+            ? {}
+            : {
+                error_code: "verify_failed",
+                error: `${report.mismatches.length} mismatch(es) found`,
+              }),
+          run_id: runId,
+          report_key: reportKey,
+          from_day: fromDay,
+          to_day: toDay,
+          checked_pairs: report.checkedPairs,
+          total_source_events: report.totalSourceEvents,
+          total_explained_loss: report.totalExplainedLoss,
+          total_exported_distinct: report.totalExportedDistinct,
+          total_hapsu_events: report.totalHapsuEvents,
+          total_export_omissions: report.totalExportOmissions,
+          export_omission_ratio: report.exportOmissionRatio,
+          mismatch_count: report.mismatches.length,
+          mismatches_sample: report.mismatches.slice(0, 20),
+          surplus_count: report.surpluses.length,
+          truncated_slices: report.truncatedSlices,
+        };
+        emitJson(summary);
+        return report.ok ? EXIT_OK : EXIT_FAILED;
+      }
+
+      default:
+        throw new StageJobError(`unknown stage subcommand "${sub}"`, "config_error", {
+          exitCode: EXIT_CONFIG,
+        });
+    }
+  } catch (err) {
+    const classified = classifyThrownError(err);
+    emitJson({
+      ok: false,
+      job: sub,
+      error: classified.message,
+      error_code: classified.errorCode,
+      ...classified.extra,
+    });
+    return classified.exitCode;
+  }
+}

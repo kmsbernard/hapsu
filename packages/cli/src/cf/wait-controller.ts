@@ -18,10 +18,14 @@ export type WaitProbeResult =
 export type WaitOutcome =
   | { readonly kind: "resolved"; readonly detail?: string }
   | { readonly kind: "menu" }
+  | { readonly kind: "detached" }
   | { readonly kind: "cancelled" }
   | { readonly kind: "timeout" };
 
-export type WaitKeyAction = "check" | "menu" | "cancel" | "ignore";
+export type WaitKeyAction = "check" | "menu" | "detach" | "cancel" | "ignore";
+
+/** Node's max signed 32-bit `setTimeout` delay (~24.8 days); prevents 32-bit overflow to 1 ms. */
+export const MAX_WAIT_TIMEOUT_MS = 2_147_483_647;
 
 /**
  * Classifies one raw stdin chunk while waiting in raw mode.
@@ -30,12 +34,16 @@ export type WaitKeyAction = "check" | "menu" | "cancel" | "ignore";
  * sequence (`\x1b...`, arrow keys, function keys) is ignored so accidentally pasting a token
  * during a wait screen can NEVER trigger the `m` menu or drive subsequent Clack prompts.
  */
-export function classifyRawKeyChunk(chunk: string | Buffer): WaitKeyAction {
+export function classifyRawKeyChunk(
+  chunk: string | Buffer,
+  options: { readonly allowDetach?: boolean } = {},
+): WaitKeyAction {
   const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
   if (text.length !== 1) return "ignore";
   if (text === "\x03") return "cancel";
   if (text === "\r" || text === "\n") return "check";
   if (text === "m" || text === "M") return "menu";
+  if (options.allowDetach && (text === "d" || text === "D")) return "detach";
   return "ignore";
 }
 
@@ -50,10 +58,12 @@ export interface WaitControllerOptions extends WaitTimerDeps {
   readonly timeoutMs?: number;
   /** Rate-limit pause duration when a probe signals `rateLimited` without `retryAfterMs`. */
   readonly rateLimitBackoffMs?: number;
+  /** When true, Ctrl+C resolves `{ kind: "detached" }` instead of `{ kind: "cancelled" }`. */
+  readonly cancelAsDetach?: boolean;
   readonly probe: (signal: AbortSignal) => Promise<WaitProbeResult>;
   /** Registers a key-action callback and returns an unsubscribe function. */
   readonly subscribeKey?: (onKey: (action: WaitKeyAction) => void) => () => void;
-  /** Optional status callback (e.g. rate-limit pause notice). */
+  /** Optional status callback (live progress detail or rate-limit pause notice). */
   readonly onStatus?: (message: string) => void;
 }
 
@@ -67,7 +77,8 @@ export interface WaitControllerOptions extends WaitTimerDeps {
  */
 export function runWaitController(options: WaitControllerOptions): Promise<WaitOutcome> {
   const intervalMs = Math.max(50, options.intervalMs ?? 4_000);
-  const timeoutMs = Math.max(1_000, options.timeoutMs ?? 900_000);
+  const rawTimeout = Number.isFinite(options.timeoutMs) ? (options.timeoutMs as number) : 900_000;
+  const timeoutMs = Math.min(MAX_WAIT_TIMEOUT_MS, Math.max(1_000, rawTimeout));
   const rateLimitBackoffMs = Math.max(intervalMs, options.rateLimitBackoffMs ?? 10_000);
   const setTimer = options.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const clearTimer =
@@ -78,6 +89,7 @@ export function runWaitController(options: WaitControllerOptions): Promise<WaitO
     let settled = false;
     let inFlight = false;
     let rateLimitUntilMs = 0;
+    let hadTransientStatus = false;
     let pollTimer: unknown;
     let timeoutTimer: unknown;
     let activeAbort: AbortController | undefined;
@@ -138,6 +150,7 @@ export function runWaitController(options: WaitControllerOptions): Promise<WaitO
         if (result.rateLimited) {
           const pauseMs = Math.max(result.retryAfterMs ?? rateLimitBackoffMs, intervalMs);
           rateLimitUntilMs = now() + pauseMs;
+          hadTransientStatus = true;
           options.onStatus?.(
             `Rate limited by Cloudflare — pausing checks for ${Math.ceil(pauseMs / 1000)}s`,
           );
@@ -145,6 +158,14 @@ export function runWaitController(options: WaitControllerOptions): Promise<WaitO
           return;
         }
         rateLimitUntilMs = 0;
+        if (result.detail) {
+          hadTransientStatus = false;
+          options.onStatus?.(result.detail);
+        } else if (hadTransientStatus) {
+          hadTransientStatus = false;
+          // Empty string signals callers (e.g. createClackUi) to restore the original spinner label.
+          options.onStatus?.("");
+        }
         scheduleNext(intervalMs);
       } catch {
         // Probe threw (e.g. aborted or transient network error): continue polling unless settled.
@@ -161,7 +182,9 @@ export function runWaitController(options: WaitControllerOptions): Promise<WaitO
       unsubscribeKey = options.subscribeKey((action) => {
         if (settled) return;
         if (action === "cancel") {
-          finish({ kind: "cancelled" });
+          finish(options.cancelAsDetach ? { kind: "detached" } : { kind: "cancelled" });
+        } else if (action === "detach") {
+          finish({ kind: "detached" });
         } else if (action === "menu") {
           finish({ kind: "menu" });
         } else if (action === "check") {

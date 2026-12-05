@@ -133,6 +133,69 @@ export interface DurableObjectNamespaceInfo {
   readonly className: string | undefined;
 }
 
+export interface WorkflowStepInfo {
+  readonly type?: string;
+  readonly name?: string;
+  readonly success?: boolean | null;
+  readonly output?: unknown;
+  readonly start?: string;
+  readonly end?: string;
+}
+
+export interface WorkflowInstanceInfo {
+  readonly id?: string;
+  readonly status?: string;
+  readonly output?: unknown;
+  readonly error?: unknown;
+  readonly params?: Record<string, unknown>;
+  readonly steps?: readonly WorkflowStepInfo[];
+}
+
+export interface WorkflowInstanceSummary {
+  readonly id: string;
+  readonly status: string;
+  readonly createdOn?: string;
+  readonly versionId?: string;
+}
+
+export interface WorkerSettings {
+  readonly bindings: WorkerBinding[];
+  readonly limits?: {
+    readonly cpu_ms?: number;
+    readonly subrequests?: number;
+  };
+}
+
+/** Cloudflare Workflow terminal statuses (run is no longer executing or rolling back). */
+export const TERMINAL_WORKFLOW_STATUSES: ReadonlySet<string> = new Set([
+  "complete",
+  "errored",
+  "terminated",
+]);
+
+/** Known non-terminal Cloudflare Workflow statuses (including `rollingBack` and `"unknown"`). */
+export const NON_TERMINAL_WORKFLOW_STATUSES: ReadonlySet<string> = new Set([
+  "queued",
+  "running",
+  "paused",
+  "waiting",
+  "waitingForPause",
+  "rollingBack",
+  "unknown",
+]);
+
+/**
+ * True while a Cloudflare Workflow instance may still be executing or rolling back.
+ * Fails closed on any non-empty status outside `TERMINAL_WORKFLOW_STATUSES` (e.g. `rollingBack`,
+ * `unknown`, or future Cloudflare active statuses) so upgrade/secret guards never interrupt work.
+ */
+export function isWorkflowNonTerminal(status: string | undefined): boolean {
+  if (typeof status !== "string") return false;
+  const trimmed = status.trim();
+  if (trimmed === "") return false;
+  return !TERMINAL_WORKFLOW_STATUSES.has(trimmed);
+}
+
 export interface ZoneInfo {
   readonly id: string;
   readonly name: string;
@@ -510,6 +573,13 @@ export class CloudflareApi {
     }
   }
 
+  /** Deletes a secret from a deployed Worker (`DELETE /workers/scripts/{script}/secrets/{name}`). */
+  async deleteWorkerSecret(script: string, name: string): Promise<void> {
+    await this.delete(
+      `/workers/scripts/${encodeURIComponent(script)}/secrets/${encodeURIComponent(name)}?url_encoded=true`,
+    );
+  }
+
   async workersSubdomain(options: RequestOptions = {}): Promise<string | null> {
     const { status, body, attempts, retryAfterExceededSec } = await this.raw(
       "GET",
@@ -588,6 +658,88 @@ export class CloudflareApi {
     return items
       .filter((n): n is { id: string } & typeof n => typeof n.id === "string")
       .map((n) => ({ id: n.id, name: n.name ?? "", script: n.script, className: n.class }));
+  }
+
+  /** Checks whether a Cloudflare Workflow exists (`GET /workflows/{workflow_name}`). */
+  async getWorkflow(workflowName: string): Promise<{ readonly name?: string }> {
+    return this.get<{ readonly name?: string }>(`/workflows/${encodeURIComponent(workflowName)}`);
+  }
+
+  /**
+   * Starts a Cloudflare Workflow instance (`POST /workflows/{workflow_name}/instances`).
+   * Returns the instance ID assigned/confirmed by Cloudflare.
+   */
+  async triggerWorkflow(
+    workflowName: string,
+    instanceId: string,
+    params: Record<string, unknown>,
+  ): Promise<string> {
+    const result = await this.request<{ id?: string }>(
+      "POST",
+      `/workflows/${encodeURIComponent(workflowName)}/instances`,
+      { instance_id: instanceId, params },
+    );
+    return typeof result?.id === "string" && result.id.length > 0 ? result.id : instanceId;
+  }
+
+  /** Fetches the status, steps and output of a Workflow instance. */
+  async getWorkflowInstance(
+    workflowName: string,
+    instanceId: string,
+  ): Promise<WorkflowInstanceInfo> {
+    return this.get<WorkflowInstanceInfo>(
+      `/workflows/${encodeURIComponent(workflowName)}/instances/${encodeURIComponent(instanceId)}`,
+    );
+  }
+
+  /**
+   * Lists instances of a Cloudflare Workflow (`GET /workflows/{workflow_name}/instances`),
+   * sorted newest-first by `created_on`.
+   */
+  async listWorkflowInstances(
+    workflowName: string,
+    options: RequestOptions & { readonly status?: string } = {},
+  ): Promise<WorkflowInstanceSummary[]> {
+    const query = options.status ? `?status=${encodeURIComponent(options.status)}` : "";
+    const items = await this.list<{
+      id?: string;
+      status?: string;
+      created_on?: string;
+      version_id?: string;
+    }>(`/workflows/${encodeURIComponent(workflowName)}/instances${query}`, 50, options);
+    return items
+      .filter(
+        (item): item is { id: string; status?: string; created_on?: string; version_id?: string } =>
+          typeof item.id === "string" && item.id.length > 0,
+      )
+      .map((item) => ({
+        id: item.id,
+        status: item.status ?? "unknown",
+        ...(typeof item.created_on === "string" ? { createdOn: item.created_on } : {}),
+        ...(typeof item.version_id === "string" ? { versionId: item.version_id } : {}),
+      }))
+      .sort((a, b) => (b.createdOn ?? "").localeCompare(a.createdOn ?? ""));
+  }
+
+  /**
+   * Terminates an active Workflow instance (`PATCH /workflows/{workflow_name}/instances/{id}/status`).
+   * Passes `rollback: true` by default so Step 0's saga rollback releases locks/leases and cleans staging.
+   */
+  async terminateWorkflowInstance(
+    workflowName: string,
+    instanceId: string,
+    options: { readonly rollback?: boolean } = {},
+  ): Promise<void> {
+    const rollback = options.rollback !== false;
+    await this.request(
+      "PATCH",
+      `/workflows/${encodeURIComponent(workflowName)}/instances/${encodeURIComponent(instanceId)}/status`,
+      {
+        status: "terminate",
+        ...(rollback ? { rollback: true } : {}),
+      },
+      { idempotent: true },
+    );
   }
 
   /** Active Cloudflare zones in this account (uses root `/zones` endpoint). */
@@ -716,12 +868,21 @@ export class CloudflareApi {
     );
   }
 
+  /** Reads a Worker's current settings (`bindings` and `limits`) from `/workers/scripts/{script}/settings`. */
+  async workerSettings(script: string): Promise<WorkerSettings> {
+    const result = await this.get<{
+      bindings?: WorkerBinding[];
+      limits?: { cpu_ms?: number; subrequests?: number };
+    }>(`/workers/scripts/${script}/settings`);
+    return {
+      bindings: Array.isArray(result?.bindings) ? result.bindings : [],
+      ...(result?.limits ? { limits: result.limits } : {}),
+    };
+  }
+
   /** Reads a Worker's current bindings from `/workers/scripts/{script}/settings`. */
   async workerSettingsBindings(script: string): Promise<WorkerBinding[]> {
-    const result = await this.get<{ bindings?: WorkerBinding[] }>(
-      `/workers/scripts/${script}/settings`,
-    );
-    return Array.isArray(result?.bindings) ? result.bindings : [];
+    return (await this.workerSettings(script)).bindings;
   }
 
   /**

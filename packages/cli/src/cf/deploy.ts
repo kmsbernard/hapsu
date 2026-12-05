@@ -48,6 +48,7 @@ export async function deployWorker(
   io: Io,
   secrets?: Record<string, string>,
 ): Promise<void> {
+  source.prepareApp?.(app);
   const dir = mkdtempSync(join(tmpdir(), "hapsu-deploy-"));
   try {
     const configPath = join(dir, `${app}.wrangler.json`);
@@ -61,7 +62,7 @@ export async function deployWorker(
         "-c",
         configPath,
         ...(secrets ? ["--secrets-file", secretsPath] : ["--keep-vars"]),
-        ...(app === "cleanup" ? ["--containers-rollout", "immediate"] : []),
+        ...(app === "jobs" ? ["--containers-rollout", "immediate"] : []),
       ],
       { cwd: source.appDir(app), timeoutMs: 900_000, sleep: io.sleep },
     );

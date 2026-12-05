@@ -11,7 +11,7 @@ Hapsu receives events from existing **Segment** and **PostHog** SDKs on Cloudfla
 
 *Hapsu (합수, 合水) is Korean for the confluence where streams merge into one — multiple SDK protocols flowing into a single canonical event schema.*
 
-[Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md)
+[Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md) · [Migrating from PostHog](./docs/guides/migrating-from-posthog.md)
 
 > [!NOTE]
 > **Pre-release (G2 validation in progress).** The collector, remote MCP server, weekly TTL/GDPR cleanup job, guided `hapsu` CLI, and RevenueCat webhook source are implemented and passing automated tests. PoC 1–4 and architecture gate G1 are complete; PoC 5 (7-day billing reconciliation) and schema/policy gate G2 are underway ahead of the v0 npm and container-image release. See the [work plan](./docs/work-plan.md) for current gate status.
@@ -38,7 +38,7 @@ Hapsu receives events from existing **Segment** and **PostHog** SDKs on Cloudfla
 | **Retention & GDPR** | Weekly automated 365-day metadata-only TTL drop and batched copy-on-write GDPR user deletion (with shared-device tombstone protection). |
 | **Spend bounds** | Per-write-key Durable Object byte quota (`WriteKeyQuota`, default 100 GB/day) on ingest and per-query `EXPLAIN` scan ceiling (default 200 GB) on MCP. |
 
-**Out of scope:** web dashboards, feature flags, session replay, surveys, CDP routing, historical backfill, group analytics, and multi-tenant security isolation.
+**Out of scope:** web dashboards, feature flags, session replay, surveys, CDP routing, historical backfill from sources other than PostHog, group analytics, and multi-tenant security isolation.
 
 ---
 
@@ -62,11 +62,11 @@ Four Cloudflare managed services run continuously, plus one private cleanup Work
     └─ identity_edges
         ▲                             ▲
         │ read-only                   │ weekly schedule (Sun 18:37 UTC)
-  hapsu-mcp (private Worker)     hapsu-cleanup (no public URL)
+  hapsu-mcp (private Worker)     hapsu-jobs (no public URL)
     remote MCP + Basin SQL         365-day TTL drop → GDPR batch delete
 ```
 
-- **Strict credential isolation.** `hapsu-ingest`, `hapsu-mcp`, and `hapsu-cleanup` deploy as separate Workers with separate tokens. The public ingest Worker holds **zero Cloudflare API tokens** (only `INGEST_WRITE_KEYS`).
+- **Strict credential isolation.** `hapsu-ingest`, `hapsu-mcp`, and `hapsu-jobs` deploy as separate Workers with separate tokens. The public ingest Worker holds **zero Cloudflare API tokens** (only `INGEST_WRITE_KEYS`).
 - **Two real tables, no magic views.** Agents inspect and query `events` and `identity_edges` directly with explicit SQL guardrails.
 - **Standard Apache Iceberg on R2.** Zero egress fees mean you can attach DuckDB or any Iceberg engine directly whenever you outgrow MCP queries.
 

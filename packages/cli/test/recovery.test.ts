@@ -109,9 +109,9 @@ describe("Stage 3: mid-deploy recovery & InitSession token propagation", () => {
     expect(fake.streams.has(N.stream.events)).toBe(true);
     expect(fake.workers.has(N.worker.ingest)).toBe(true);
     expect(fake.workers.has(N.worker.mcp)).toBe(true);
-    expect(fake.workers.has(N.worker.cleanup)).toBe(true);
+    expect(fake.workers.has(N.worker.jobs)).toBe(true);
 
-    // Every Wrangler call after the swap (including deploy_ingest/mcp/cleanup) used NEW_DEPLOY.
+    // Every Wrangler call after the swap (including deploy_ingest/mcp/jobs) used NEW_DEPLOY.
     const postSwapWrangler = wranglerTokens.filter((w) => w.args[0] === "deploy");
     expect(postSwapWrangler).toHaveLength(3);
     expect(postSwapWrangler.every((w) => w.token === NEW_DEPLOY)).toBe(true);
@@ -184,7 +184,7 @@ describe("Stage 3: mid-deploy recovery & InitSession token propagation", () => {
     const opened: string[] = [];
     let failedOnce = false;
     fake.failWrangler = (args) => {
-      if (!failedOnce && args[0] === "deploy" && args.some((a) => a.includes("cleanup"))) {
+      if (!failedOnce && args[0] === "deploy" && args.some((a) => a.includes("jobs"))) {
         failedOnce = true;
         fake.workersPaid = false;
         return "Workers Paid plan is required to deploy Containers";
@@ -219,7 +219,7 @@ describe("Stage 3: mid-deploy recovery & InitSession token propagation", () => {
 
     expect(res.code).toBe(0);
     expect(opened).toEqual([`https://dash.cloudflare.com/${CF_ACCOUNT}/workers/plans`]);
-    expect(fake.workers.has(N.worker.cleanup)).toBe(true);
+    expect(fake.workers.has(N.worker.jobs)).toBe(true);
     // Bucket was created once, not duplicated on retry.
     const bucketCreates = fake.calls.filter(
       (c) => c.args[0] === "r2" && c.args[1] === "bucket" && c.args[2] === "create",
@@ -305,7 +305,7 @@ describe("Stage 3: mid-deploy recovery & InitSession token propagation", () => {
     expect(res.code).toBe(0);
     expect(fake.catalogs.get(N.bucket)?.compaction).toBe("enabled");
     // Cleanup Worker received the NEW_DATA token, never the rejected DATA_TOKEN.
-    expect(fake.workers.get(N.worker.cleanup)?.secrets.HAPSU_CATALOG_TOKEN).toBe(NEW_DATA);
+    expect(fake.workers.get(N.worker.jobs)?.secrets.HAPSU_CATALOG_TOKEN).toBe(NEW_DATA);
     expect(res.stdout).toContain(
       "Note: your shell environment still holds the old HAPSU_DATA_TOKEN",
     );
@@ -346,7 +346,7 @@ describe("Stage 3: mid-deploy recovery & InitSession token propagation", () => {
     expect(res.stdout).toContain("Run non-interactively");
     expect(res.stdout).not.toContain("--single-token --yes");
     expect(res.stdout).toContain("Set HAPSU_DATA_TOKEN in your environment");
-    expect(fake.workers.get(N.worker.cleanup)?.secrets.HAPSU_CATALOG_TOKEN).toBe(NEW_DATA);
+    expect(fake.workers.get(N.worker.jobs)?.secrets.HAPSU_CATALOG_TOKEN).toBe(NEW_DATA);
   });
 
   it("P0-2 Option A: blocks HAPSU_DATA_TOKEN swap once compaction/sink_events already succeeded (fresh and on resume)", async () => {

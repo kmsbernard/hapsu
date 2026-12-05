@@ -101,6 +101,20 @@ export class FakeCloudflare {
   readonly pipelines = new Map<string, string>();
   readonly workers = new Map<string, Worker>();
   readonly workflows = new Map<string, string>();
+  /** Workflow instances keyed by workflow name (GET/POST/PATCH `/workflows/:name/instances`). */
+  readonly workflowInstances = new Map<
+    string,
+    {
+      id: string;
+      status: string;
+      created_on: string;
+      params?: Record<string, unknown>;
+      output?: unknown;
+      error?: unknown;
+      steps?: unknown[];
+      rollbackRequested?: boolean;
+    }[]
+  >();
   /** Durable Object namespaces, created by a deploy from the config's `exports`. */
   readonly namespaces: { id: string; script: string; class: string; name: string }[] = [];
   readonly containerApps: {
@@ -132,18 +146,18 @@ export class FakeCloudflare {
     this.streams.set("hapsu_p2_wejnc9_events_stream", id());
     this.streams.set("events_stream", id());
     this.pipelines.set("hapsu_p2_wejnc9_events_pipeline", id());
-    for (const w of ["hapsu-ingest-staging", "hapsu-mcp-staging", "hapsu-cleanup-staging"]) {
+    for (const w of ["hapsu-ingest-staging", "hapsu-mcp-staging", "hapsu-jobs-staging"]) {
       this.workers.set(w, {
         secrets: { X: "y" },
         config: {},
-        workersDev: !w.includes("cleanup"),
+        workersDev: !w.includes("jobs"),
       });
     }
     const ns = {
       id: id(),
-      script: "hapsu-cleanup-staging",
-      class: "CleanupContainer",
-      name: "hapsu-cleanup-staging_CleanupContainer",
+      script: "hapsu-jobs-staging",
+      class: "JobsContainer",
+      name: "hapsu-jobs-staging_JobsContainer",
     };
     this.namespaces.push(ns, {
       id: id(),
@@ -153,11 +167,11 @@ export class FakeCloudflare {
     });
     this.containerApps.push({
       id: id(),
-      name: "hapsu-cleanup-staging-cleanupcontainer",
+      name: "hapsu-jobs-staging-jobscontainer",
       durable_objects: { namespace_id: ns.id },
     });
-    this.workflows.set("hapsu-cleanup-ttl-staging", "hapsu-cleanup-staging");
-    this.images.set("hapsu-cleanup-staging-cleanupcontainer", ["old"]);
+    this.workflows.set("hapsu-jobs-ttl-staging", "hapsu-jobs-staging");
+    this.images.set("hapsu-jobs-staging-jobscontainer", ["old"]);
   }
 
   /** Names of every resource, for before/after comparisons. */
@@ -279,7 +293,7 @@ export class FakeCloudflare {
         const cls = (record.config.containers[0] as { class_name: string }).class_name;
         const ns = this.namespaces.find((n) => n.script === name && n.class === cls);
         if (!ns) return { code: 1, output: `fake wrangler: no Durable Object export ${cls}` };
-        const appName = `${name}-cleanupcontainer`;
+        const appName = `${name}-jobscontainer`;
         if (!this.containerApps.some((x) => x.name === appName)) {
           this.containerApps.push({
             id: id(),
@@ -501,6 +515,12 @@ export class FakeCloudflare {
       }
       if (seg[3] === "secrets") {
         if (!w) return this.json(null, 404);
+        if (m === "DELETE" && seg[4]) {
+          const name = decodeURIComponent(seg[4]);
+          if (!(name in w.secrets)) return this.json(null, 404);
+          delete w.secrets[name];
+          return this.json(null);
+        }
         if (m === "PUT") {
           const payload = (await request.json()) as {
             name?: string;
@@ -522,7 +542,8 @@ export class FakeCloudflare {
           ...Object.entries(vars).map(([name, text]) => ({ type: "plain_text", name, text })),
           ...Object.keys(w.secrets).map((name) => ({ type: "secret_text", name })),
         ];
-        return this.json({ bindings });
+        const limits = w.config.limits as { cpu_ms?: number; subrequests?: number } | undefined;
+        return this.json({ bindings, ...(limits ? { limits } : {}) });
       }
       if (seg[3] === "settings" && m === "PATCH") {
         if (!w) return this.json(null, 404);
@@ -672,8 +693,59 @@ export class FakeCloudflare {
         { result_info: { page: 1, total_pages: 1 } },
       );
     }
-    if (seg[0] === "workflows" && seg[1] && m === "DELETE") {
+    if (seg[0] === "workflows" && seg[1] && seg[2] === "instances") {
+      const wfName = decodeURIComponent(seg[1]);
+      if (!this.workflows.has(wfName)) return this.json(null, 404);
+      const list = this.workflowInstances.get(wfName) ?? [];
+      if (m === "GET" && !seg[3]) {
+        const statusFilter = url.searchParams.get("status");
+        const filtered = statusFilter ? list.filter((i) => i.status === statusFilter) : list;
+        return this.json(
+          filtered.map((i) => ({ id: i.id, status: i.status, created_on: i.created_on })),
+          200,
+          { result_info: { page: 1, total_pages: 1 } },
+        );
+      }
+      if (m === "POST" && !seg[3]) {
+        const body = (await request.json()) as {
+          instance_id?: string;
+          params?: Record<string, unknown>;
+        };
+        const instId = body.instance_id || id();
+        const entry = {
+          id: instId,
+          status: "queued",
+          created_on: new Date().toISOString(),
+          ...(body.params ? { params: body.params } : {}),
+          steps: [],
+        };
+        this.workflowInstances.set(wfName, [...list, entry]);
+        return this.json({ id: instId });
+      }
+      if (seg[3] && !seg[4] && m === "GET") {
+        const instId = decodeURIComponent(seg[3]);
+        const found = list.find((i) => i.id === instId);
+        return found ? this.json(found) : this.json(null, 404);
+      }
+      if (seg[3] && seg[4] === "status" && m === "PATCH") {
+        const instId = decodeURIComponent(seg[3]);
+        const found = list.find((i) => i.id === instId);
+        if (!found) return this.json(null, 404);
+        const body = (await request.json()) as { status?: string; rollback?: boolean };
+        if (body.status === "terminate") {
+          found.status = "terminated";
+          found.rollbackRequested = body.rollback === true;
+        }
+        return this.json({ id: found.id, status: found.status });
+      }
+    }
+    if (seg[0] === "workflows" && seg[1] && !seg[2] && m === "GET") {
+      const wfName = decodeURIComponent(seg[1]);
+      return this.workflows.has(wfName) ? this.json({ name: wfName }) : this.json(null, 404);
+    }
+    if (seg[0] === "workflows" && seg[1] && !seg[2] && m === "DELETE") {
       if (!this.workflows.delete(seg[1])) return this.json(null, 404);
+      this.workflowInstances.delete(seg[1]);
       return this.json(null);
     }
     if (p === "/containers/applications" && m === "GET") return this.json(this.containerApps);
@@ -761,6 +833,14 @@ export class FakeCloudflare {
       if (!keys[key]) return Response.json({ error: "unauthorized" }, { status: 401 });
       this.ingestEvents.push(await request.json());
       return Response.json({ success: true });
+    }
+    if (name.endsWith("-ingest") && url.pathname === "/capture/") {
+      const keys = JSON.parse(w.secrets.INGEST_WRITE_KEYS ?? "{}") as Record<string, string>;
+      const body = (await request.json()) as Record<string, unknown>;
+      const key = typeof body.api_key === "string" ? body.api_key : "";
+      if (!keys[key]) return Response.json({ error: "unauthorized" }, { status: 401 });
+      this.ingestEvents.push(body);
+      return Response.json({ status: 1 });
     }
     if (name.endsWith("-mcp") && url.pathname === "/mcp") {
       const tokens = (w.secrets.MCP_AUTH_TOKENS ?? "").split(",");

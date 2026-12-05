@@ -31,6 +31,13 @@ export type BlockerCode =
   | "transient_or_verify_timeout"
   | "custom_domain_blocked"
   | "access_blocked"
+  | "import_already_running"
+  | "jobs_workflow_busy_for_secret"
+  | "cf_token_missing_workers_edit"
+  | "posthog_auth_failed"
+  | "posthog_host_unreachable"
+  | "jobs_worker_outdated"
+  | "verify_baseline_missing"
   | "unclassified";
 
 export type ResolutionMode =
@@ -334,7 +341,7 @@ export function classifyStepFailure(input: StepFailureInput): Blocker {
         ? "Cannot access local Docker daemon"
         : `Local permission error during "${input.stepLabel}"`,
       explanation: isDocker
-        ? "Wrangler could not access the Docker daemon socket to build the cleanup container image."
+        ? "Wrangler could not access the Docker daemon socket to build the jobs container image."
         : "A local filesystem or process permission error interrupted this step.",
       mode: isDocker ? "local_autopoll" : "retry",
       steps: isDocker
@@ -554,13 +561,17 @@ export function buildPreflightBlocker(
   options: {
     readonly accountId?: string;
     readonly accountName?: string;
+    readonly instanceName?: string;
     readonly tokenScope?: TokenScope;
     readonly detail?: string;
+    readonly fixOverride?: string;
     readonly missingPermissions?: readonly string[];
     readonly tokenInactive?: boolean;
   } = {},
 ): Blocker {
   const acctLabel = options.accountName ? ` on "${options.accountName}"` : "";
+  const inst = options.instanceName ?? "<instance>";
+  const fix = (fallback: string) => options.fixOverride ?? fallback;
   switch (code) {
     case "account_mismatch":
       return {
@@ -654,7 +665,7 @@ export function buildPreflightBlocker(
     case "docker_not_running":
       return {
         code,
-        title: "Start Docker (builds the cleanup container image)",
+        title: "Start Docker (builds the jobs container image)",
         explanation:
           "Deploying from a local repository checkout requires a running Docker engine (`docker info` must succeed).",
         mode: "local_autopoll",
@@ -745,6 +756,114 @@ export function buildPreflightBlocker(
         ...(options.detail ? { detail: options.detail } : {}),
       };
     }
+    case "import_already_running":
+      return {
+        code,
+        title: "A PostHog import is already running",
+        explanation:
+          "Another ImportWorkflow instance is still active on Cloudflare. Attach to watch it or cancel it before starting a new import.",
+        mode: "cli_direct",
+        steps: [
+          `Run \`npx hapsu import posthog --name ${inst} --attach\` to watch progress, or \`--cancel\` to terminate it cleanly.`,
+        ],
+        nonInteractiveFix: fix(
+          `Attach with \`npx hapsu import posthog --name ${inst} --attach\` or cancel with \`--cancel\`.`,
+        ),
+        pollable: false,
+        ...(options.detail ? { detail: options.detail } : {}),
+      };
+    case "jobs_workflow_busy_for_secret":
+      return {
+        code,
+        title: "A hapsu-jobs Workflow is currently running",
+        explanation:
+          "Updating or deleting POSTHOG_API_KEY deploys a new Worker version immediately, which can interrupt an in-flight container job. Waiting for active Workflows to finish keeps the run safe.",
+        mode: "local_autopoll",
+        steps: ["Wait for the active Workflow (TTL, GDPR, or import) to complete, then retry."],
+        nonInteractiveFix: fix(
+          "Wait until all hapsu-jobs Workflows (TTL, GDPR, import) finish, then re-run this command.",
+        ),
+        pollable: true,
+        ...(options.detail ? { detail: options.detail } : {}),
+      };
+    case "cf_token_missing_workers_edit": {
+      const links = tokenEditLinks(options.tokenScope ?? "account", options.accountId);
+      return {
+        code,
+        title: `Cloudflare token lacks Workers Scripts Edit${acctLabel}`,
+        explanation:
+          "Storing or deleting POSTHOG_API_KEY and triggering ImportWorkflow require Account > Workers Scripts > Edit on CLOUDFLARE_API_TOKEN.",
+        mode: "token_fix",
+        steps: [
+          `Grant Account > Workers Scripts > Edit on your Cloudflare API token (or store the key manually with \`wrangler secret put POSTHOG_API_KEY --name ${inst}-jobs\`).`,
+        ],
+        nonInteractiveFix: fix(
+          `Grant Account > Workers Scripts > Edit on CLOUDFLARE_API_TOKEN, or run \`wrangler secret put POSTHOG_API_KEY --name ${inst}-jobs\`.`,
+        ),
+        ...links,
+        pollable: false,
+        ...(options.detail ? { detail: options.detail } : {}),
+      };
+    }
+    case "posthog_auth_failed":
+      return {
+        code,
+        title: "PostHog API key rejected or missing required scopes",
+        explanation:
+          "PostHog rejected the Personal API Key (wrong US/EU Cloud region, revoked key, wrong project ID, or missing `batch_export:read`, `batch_export:write`, or `query:read` scope).",
+        mode: "token_fix",
+        steps: [
+          `Check your PostHog region (US vs EU), project ID, and Personal API Key scopes (\`batch_export:read\`, \`batch_export:write\`, \`query:read\`), then re-run \`npx hapsu import posthog --name ${inst} --update-posthog-key\`.`,
+        ],
+        nonInteractiveFix: fix(
+          `Verify your PostHog host/project ID and update the key with \`npx hapsu import posthog --name ${inst} --update-posthog-key\` (scopes: batch_export:read, batch_export:write, query:read).`,
+        ),
+        pollable: false,
+        ...(options.detail ? { detail: options.detail } : {}),
+      };
+    case "posthog_host_unreachable":
+      return {
+        code,
+        title: "PostHog host is not reachable from Cloudflare Containers",
+        explanation:
+          "Remote PostHog imports run inside a Cloudflare Container, which can only connect to publicly reachable https:// PostHog hosts (localhost, RFC 1918, and .local/.internal addresses are not supported).",
+        mode: "retry",
+        steps: [
+          "Expose your self-hosted PostHog instance over public HTTPS (or use US/EU PostHog Cloud) and pass `--posthog-host https://...`.",
+        ],
+        nonInteractiveFix: fix(
+          "Pass a publicly reachable https:// PostHog URL via `--posthog-host` (Cloudflare Containers cannot reach localhost or private networks).",
+        ),
+        pollable: false,
+        ...(options.detail ? { detail: options.detail } : {}),
+      };
+    case "jobs_worker_outdated":
+      return {
+        code,
+        title: "hapsu-jobs Worker must be upgraded before remote import",
+        explanation: `The deployed ${inst}-jobs Worker predates remote PostHog import support. Upgrade it before storing POSTHOG_API_KEY or triggering ImportWorkflow.`,
+        mode: "cli_direct",
+        steps: [`Run \`npx hapsu upgrade --name ${inst} --only jobs\` and then retry.`],
+        nonInteractiveFix: fix(`Run: npx hapsu upgrade --name ${inst} --only jobs`),
+        pollable: false,
+        ...(options.detail ? { detail: options.detail } : {}),
+      };
+    case "verify_baseline_missing":
+      return {
+        code,
+        title: "Verification baselines missing for one or more days",
+        explanation:
+          "Remote `--verify` requires per-day verification baseline files written during remote staging. Days imported before remote staging or never imported have no baseline file.",
+        mode: "cli_direct",
+        steps: [
+          `Re-import the missing day range with \`npx hapsu import posthog --name ${inst} --from <YYYY-MM-DD> --to <YYYY-MM-DD>\` (safe & idempotent), then re-run \`--verify\`.`,
+        ],
+        nonInteractiveFix: fix(
+          `Re-import the missing day range with \`npx hapsu import posthog --name ${inst} --from <YYYY-MM-DD> --to <YYYY-MM-DD>\` and re-run \`--verify\`.`,
+        ),
+        pollable: false,
+        ...(options.detail ? { detail: options.detail } : {}),
+      };
     default:
       return {
         code,

@@ -740,9 +740,9 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
       health_skipped: string[];
     };
     expect(upJson.ok).toBe(true);
-    expect(upJson.verified).toEqual(["ingest", "mcp", "cleanup"]);
-    // Only cleanup (private) skipped /healthz; ingest and mcp were probed via their Custom Domains!
-    expect(upJson.health_skipped).toEqual(["cleanup"]);
+    expect(upJson.verified).toEqual(["ingest", "mcp", "jobs"]);
+    // Only jobs (private) skipped /healthz; ingest and mcp were probed via their Custom Domains!
+    expect(upJson.health_skipped).toEqual(["jobs"]);
 
     const td = await cf(fake, ["teardown", "--name", NAME, "--yes"]);
     expect(td.code).toBe(0);

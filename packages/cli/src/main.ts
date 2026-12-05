@@ -10,6 +10,7 @@ import {
   WEBHOOK_HELP,
   webhookCommand,
 } from "./commands/cf.ts";
+import { IMPORT_HELP, importCommand } from "./commands/import.ts";
 import { QUEUE_HELP, queueDeleteUser } from "./commands/queue-delete-user.ts";
 import { TOOL_HELP, tool } from "./commands/tool.ts";
 import { TOKEN_ENV } from "./config.ts";
@@ -55,6 +56,11 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     help: TEARDOWN_HELP,
     run: teardownCommand,
   },
+  import: {
+    summary: "Import historical events (e.g. from PostHog) into an existing Hapsu instance",
+    help: IMPORT_HELP,
+    run: importCommand,
+  },
   "queue-delete-user": {
     summary: "Queue, list or cancel a GDPR user deletion for the weekly cleanup",
     help: QUEUE_HELP,
@@ -90,6 +96,7 @@ export async function main(argv: readonly string[], rawIo: Io): Promise<number> 
   // Belt and braces: whatever a command prints, a token from the environment never appears.
   const secretNames = [
     ...TOKEN_ENV,
+    "POSTHOG_API_KEY",
     "BASIN_SQL_TOKEN",
     "HAPSU_R2_SECRET_ACCESS_KEY",
     "HAPSU_DATA_TOKEN",
