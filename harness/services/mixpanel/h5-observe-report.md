@@ -12,20 +12,24 @@
 
 ## 1. Measured Probe Results
 
-| Probe ID | Request / Edge Case | HTTP Status | Response Body | Exported Rows | Observed Stored Behavior |
-|---|---|---:|---|---:|---|
-| `baseline-seconds` | Valid event, integer Unix seconds (`now - 10s`) | `200` | `{"error":null,"status":1}` | `1` | Stored with integer Unix seconds `time` |
-| `time-float-seconds` | Float Unix seconds (`now - 9.456s`, Web/Python SDK shape) | `200` | `{"error":null,"status":1}` | `1` | Accepted; exported `time` is integer Unix seconds (fractional seconds dropped/rounded) |
-| `time-milliseconds` | Integer Unix milliseconds (`now*1000 - 8000`, RN SDK shape) | `200` | `{"error":null,"status":1}` | `1` | Accepted; auto-converted from ms to integer Unix seconds |
-| `time-iso-string` | ISO-8601 string (`2026-12-05T...Z`) | `200` | `{"error":null,"status":1}` | `1` | Accepted; parsed and stored as integer Unix seconds |
-| `time-old-6-days` | Timestamp 6 days in the past (outside `/track` 5-day window) | `200` | `{"error":"time, 6.0 days in the past (max 5.0)","status":0}` | `0` | Rejected in body (`status: 0`), **not** HTTP 400; 0 rows stored |
-| `time-future-1-hour` | Timestamp 1 hour in the future (`now + 3600s`) | `200` | `{"error":null,"status":1}` | `1` | Accepted and **clamped to server receive time** (`time ≈ nowSec`, not `nowSec + 3600`) |
-| `duplicate-insert-id` | Batch of 2 events with identical `$insert_id` (`seq: 1`, `seq: 2`) | `200` | `{"error":null,"status":1}` | `1` | Deduplicated to 1 exported row (`seq: 2` retained in this run) |
-| `unknown-token-verbose` | `POST /track?verbose=1` with unknown 32-hex token | `200` | `{"error":null,"status":1}` | `0` | **HTTP 200 `{error: null, status: 1}`**; silently dropped (0 rows stored) |
-| `unknown-token-quiet` | `POST /track` (no `verbose=1`) with unknown 32-hex token | `200` | `1` | `0` | **HTTP 200 `1`**; silently dropped (0 rows stored) |
-| `malformed-json-verbose` | `POST /track?verbose=1` with `{not-valid-json` | `200` | `{"error":"data, missing or empty","status":0}` | `0` | **HTTP 200 `{error: "data, missing or empty", status: 0}`** (not HTTP 400) |
-| `empty-distinct-id` | `distinct_id: ""` with `$user_id` set | `200` | `{"error":null,"status":1}` | `1` | Accepted; `$user_id` promoted into exported `distinct_id` |
-| `identify-event` | `$identify` with `$identified_id` + `$anon_id` | `200` | `{"error":null,"status":1}` | `0` | Accepted (`status: 1`), **not** emitted as a raw event in `/api/2.0/export` |
+Run base timestamp (`nowSec`): `1796488643` (`2026-12-05T16:37:23Z`).
+
+| Probe ID | Request / Edge Case | Sent `time` | Exported `time` | HTTP Status | Response Body | Exported Rows | Observed Stored Behavior |
+|---|---|---:|---:|---:|---|---:|---|
+| `baseline-seconds` | Valid event, integer Unix seconds (`now - 10s`) | `1796488633` | `1796488633` | `200` | `{"error":null,"status":1}` | `1` | Stored with exact integer Unix seconds `time` (0 s delta; `mp_processing_time_ms` was +15.7 s later) |
+| `time-float-seconds` | Float Unix seconds (`now - 9.456s`, Web/Python SDK shape) | `1796488634.139` | `1796488634` | `200` | `{"error":null,"status":1}` | `1` | Accepted; exported `time` truncated to integer Unix seconds (`1796488634`, ~14 s before `mp_processing_time_ms`) |
+| `time-milliseconds` | Integer Unix milliseconds (`now*1000 - 8000`, RN SDK shape) | `1796488635595` | `1796488635` | `200` | `{"error":null,"status":1}` | `1` | Accepted; converted from ms to integer Unix seconds (`1796488635`, ~14 s before `mp_processing_time_ms`) |
+| `time-iso-string` | ISO-8601 string (`now - 7s`) | `2026-12-05T16:37:16.595Z` | `1796488636` | `200` | `{"error":null,"status":1}` | `1` | Accepted; parsed to integer Unix seconds (`1796488636`, ~14 s before `mp_processing_time_ms`) |
+| `time-old-6-days` | Timestamp 6 days in the past (outside `/track` 5-day window) | `1795970243` | — | `200` | `{"error":"time, 6.0 days in the past (max 5.0)","status":0}` | `0` | Rejected in body (`status: 0`), **not** HTTP 400; 0 rows stored |
+| `time-future-1-hour` | Timestamp 1 hour in the future (`now + 3600s`) | `1796492243` | `1796488644` | `200` | `{"error":null,"status":1}` | `1` | Accepted and **clamped to server receive time** (`1796488644` ≈ `nowSec + 1`, not `1796492243`) |
+| `duplicate-insert-id` | Batch of 2 events with identical `$insert_id` (`seq: 1`, `seq: 2`) | `1796488643` | `1796488643` | `200` | `{"error":null,"status":1}` | `1` | Deduplicated to 1 exported row (`seq: 2` retained in this run) |
+| `unknown-token-verbose` | `POST /track?verbose=1` with unknown 32-hex token | `1796488643` | — | `200` | `{"error":null,"status":1}` | `0` | **HTTP 200 `{error: null, status: 1}`**; silently dropped (0 rows stored) |
+| `unknown-token-quiet` | `POST /track` (no `verbose=1`) with unknown 32-hex token | `1796488643` | — | `200` | `1` | `0` | **HTTP 200 `1`**; silently dropped (0 rows stored) |
+| `malformed-json-verbose` | `POST /track?verbose=1` with `{not-valid-json` | — | — | `200` | `{"error":"data, missing or empty","status":0}` | `0` | **HTTP 200 `{error: "data, missing or empty", status: 0}`** (not HTTP 400) |
+| `empty-distinct-id` | `distinct_id: ""` with `$user_id` set | `1796488643` | `1796488643` | `200` | `{"error":null,"status":1}` | `1` | Accepted; `$user_id` promoted into exported `distinct_id` |
+| `identify-event` | `$identify` with `$identified_id` + `$anon_id` | `1796488643` | — | `200` | `{"error":null,"status":1}` | `0` | Accepted (`status: 1`), **not** emitted as a raw event in `/api/2.0/export` |
+
+Note on evidence: all results above are from one live run (`l3-mxamycy3`). The four valid time probes (`baseline-seconds`, `time-float-seconds`, `time-milliseconds`, `time-iso-string`) each landed 14–16 s earlier than `mp_processing_time_ms` and matched their exact staggered 1-second offsets (`...633`, `...634`, `...635`, `...636`), confirming they were parsed rather than replaced by receive time; note also that `unknown-token-verbose` returned `status: 1` (not `status: 0`).
 
 ---
 

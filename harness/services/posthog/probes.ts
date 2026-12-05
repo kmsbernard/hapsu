@@ -68,6 +68,8 @@ export const POSTHOG_COMPARISON_TABLE: readonly ComparisonTableRow[] = [
   {
     probeId: "duplicate-uuid",
     dimension: "kept_count",
+    expectedVendor: 1,
+    expectedHapsu: 2,
     reason:
       "PostHog deduplicates identical event UUIDs on storage/query (kept 1); Hapsu streams both rows with identical event_id for query-time dedup (emits 2)",
     briefRef: "brief §6.2",
@@ -75,20 +77,35 @@ export const POSTHOG_COMPARISON_TABLE: readonly ComparisonTableRow[] = [
   {
     probeId: "unknown-write-key",
     dimension: "status_class",
+    expectedVendor: 200,
+    expectedHapsu: 401,
     reason:
       "PostHog Cloud returns 200 { status: 'Ok' } and silently drops unknown phc_ keys; Hapsu fails closed with 401 unknown_write_key (common rule 1)",
     briefRef: "brief §6.2",
   },
+  {
+    probeId: "unknown-write-key",
+    dimension: "body_acceptance",
+    expectedVendor: "accepted",
+    expectedHapsu: "rejected",
+    reason:
+      "PostHog Cloud answers 200 { status: 'Ok' } (accepted) on unknown phc_ keys while Hapsu fails closed with 401 (rejected)",
+    briefRef: "brief §6.2",
+  },
 ];
 
-export function createPostHogOracle(): CheckAOracleExtension {
+export function createPostHogOracle(options?: {
+  readonly pollDelaysMs?: readonly number[] | undefined;
+}): CheckAOracleExtension {
   const render = posthogManifest.wire.render;
   if (!render) {
     throw new Error("posthogManifest.wire.render is required for PostHog L3 probes");
   }
+  const pollDelaysMs = options?.pollDelaysMs ?? [35_000, 15_000, 15_000, 15_000];
 
   return {
     comparisonTable: POSTHOG_COMPARISON_TABLE,
+    canaryProbeId: "baseline-track",
 
     async preflight(): Promise<OraclePreflight> {
       const { state, credentials } = inspectStateDir();
@@ -316,11 +333,22 @@ export function createPostHogOracle(): CheckAOracleExtension {
         const rawText = req.body ? bytesToUtf8(req.body) : "";
         const outgoingText = rawText.split(PLACEHOLDER_WRITE_KEY).join(realKey);
         const query = req.query ? `?${req.query}` : "";
-        const res = await fetch(`${host}${req.path}${query}`, {
-          method: req.method,
-          headers: req.headers,
-          ...(outgoingText.length > 0 ? { body: outgoingText } : {}),
-        });
+        let res: Response;
+        try {
+          res = await fetch(`${host}${req.path}${query}`, {
+            method: req.method,
+            headers: req.headers,
+            ...(outgoingText.length > 0 ? { body: outgoingText } : {}),
+          });
+        } catch (err) {
+          throw new OracleBlockedError(
+            "BLOCKED_ENV",
+            `PostHog capture network error: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        if (res.status === 429) {
+          throw new OracleBlockedError("BLOCKED_RATE_LIMIT", "PostHog capture returned HTTP 429");
+        }
         const respText = await res.text();
         const safeText = respText.split(realKey).join("<REDACTED>");
         results.push({ status: res.status, body: parseJsonOrText(safeText) });
@@ -344,33 +372,70 @@ export function createPostHogOracle(): CheckAOracleExtension {
 
       let rows: unknown[][] = [];
       let prevCount = -1;
+      let succeededPolls = 0;
+      let serverErrors = 0;
       // Wait 35s on the first poll so PostHog ClickHouse ingestion finishes before stabilization checks.
-      for (const waitMs of [35_000, 15_000, 15_000, 15_000]) {
-        await sleep(waitMs);
-        const res = await fetch(
-          `${exportHost}/api/projects/${encodeURIComponent(scratch.project_id)}/query/`,
-          {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${apiKey}`,
-              "Content-Type": "application/json",
+      for (const waitMs of pollDelaysMs) {
+        if (waitMs > 0) await sleep(waitMs);
+        let res: Response;
+        try {
+          res = await fetch(
+            `${exportHost}/api/projects/${encodeURIComponent(scratch.project_id)}/query/`,
+            {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${apiKey}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ query: { kind: "HogQLQuery", query } }),
             },
-            body: JSON.stringify({ query: { kind: "HogQLQuery", query } }),
-          },
-        );
+          );
+        } catch (err) {
+          throw new OracleBlockedError(
+            "BLOCKED_ENV",
+            `PostHog HogQL network error: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        if (res.status === 401 || res.status === 403) {
+          throw new OracleBlockedError(
+            "BLOCKED_CREDENTIALS",
+            `PostHog HogQL rejected credentials with HTTP ${res.status}`,
+          );
+        }
         if (res.status === 429) {
           throw new OracleBlockedError(
             "BLOCKED_RATE_LIMIT",
             "PostHog returned HTTP 429 during HogQL query",
           );
         }
-        if (!res.ok) {
-          throw new Error(`PostHog HogQL query failed with HTTP ${res.status}`);
+        if (res.status >= 500) {
+          serverErrors++;
+          if (serverErrors > 1) {
+            throw new OracleBlockedError(
+              "BLOCKED_ENV",
+              `PostHog HogQL returned HTTP ${res.status} (${serverErrors} server errors)`,
+            );
+          }
+          continue;
         }
+        if (!res.ok) {
+          throw new OracleBlockedError(
+            "BLOCKED_ENV",
+            `PostHog HogQL query failed with HTTP ${res.status}`,
+          );
+        }
+        succeededPolls++;
         const json = (await res.json()) as { results?: unknown[][] };
         rows = Array.isArray(json.results) ? json.results : [];
         if (rows.length > 0 && rows.length === prevCount) break;
         prevCount = rows.length;
+      }
+
+      if (succeededPolls === 0) {
+        throw new OracleBlockedError(
+          "BLOCKED_ENV",
+          "PostHog HogQL query did not succeed on any poll attempt",
+        );
       }
 
       for (const row of rows) {

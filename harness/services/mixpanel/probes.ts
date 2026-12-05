@@ -17,7 +17,7 @@
  *   - Real project tokens are substituted only inside the outgoing HTTP request body and never
  *     returned or logged.
  */
-import { consumeProjectBudget } from "../../cli/ledger.ts";
+import { consumeProjectBudget, peekProjectBudget } from "../../cli/ledger.ts";
 import { inspectStateDir } from "../../cli/state-dir.ts";
 import {
   bytesToUtf8,
@@ -78,57 +78,30 @@ function mutateSingleEvent(
 }
 
 /**
- * Planned comparison table for Mixpanel `diff` mode once the Mixpanel adapter lands (I13).
- * Every intended difference carries a reason and brief/plan reference; unlisted differences fail.
+ * Comparison table for Mixpanel `diff` mode (empty until the Mixpanel adapter lands in I13).
+ * Measured vendor responses for Decision 1 live in `harness/services/mixpanel/h5-observe-report.md`.
  */
-export const MIXPANEL_COMPARISON_TABLE: readonly ComparisonTableRow[] = [
-  {
-    probeId: "time-old-6-days",
-    dimension: "kept_count",
-    reason:
-      "Mixpanel /track rejects events older than 5 days (HTTP 200 {status: 0}, kept 0); Hapsu keeps within 30 days (brief §6.3)",
-    briefRef: "brief §6.3, mixpanel-plan §4",
-  },
-  {
-    probeId: "duplicate-insert-id",
-    dimension: "kept_count",
-    reason:
-      "Mixpanel deduplicates repeated $insert_id on export (kept 1); Hapsu streams both rows with identical event_id for query-time dedup (brief §6.2)",
-    briefRef: "brief §6.2",
-  },
-  {
-    probeId: "unknown-token-verbose",
-    dimension: "status_class",
-    reason:
-      "Mixpanel /track?verbose=1 returns HTTP 200 {error: null, status: 1} and drops silently; Hapsu fails closed with 401 (pending Decision 1 confirmation after H3 fault tests)",
-    briefRef: "brief §6.2, mixpanel-plan Decision 1",
-  },
-  {
-    probeId: "unknown-token-quiet",
-    dimension: "status_class",
-    reason:
-      "Mixpanel /track returns HTTP 200 '1' and drops silently; Hapsu fails closed with 401 (pending Decision 1 confirmation after H3 fault tests)",
-    briefRef: "brief §6.2, mixpanel-plan Decision 1",
-  },
-  {
-    probeId: "malformed-json-verbose",
-    dimension: "status_class",
-    reason:
-      "Mixpanel /track?verbose=1 returns HTTP 200 {error: 'data, missing or empty', status: 0}; Hapsu returns HTTP 400 malformed_body (pending Decision 1)",
-    briefRef: "brief §6.2, mixpanel-plan Decision 1",
-  },
-  {
-    probeId: "identify-event",
-    dimension: "kept_count",
-    reason:
-      "Mixpanel does not emit $identify in /api/2.0/export (kept 0); Hapsu stores the identify event and emits an identity_edges row (mixpanel-plan §2.2)",
-    briefRef: "mixpanel-plan §2.2",
-  },
-];
+export const MIXPANEL_COMPARISON_TABLE: readonly ComparisonTableRow[] = [];
 
-export function createMixpanelOracle(): CheckAOracleExtension {
+export function createMixpanelOracle(options?: {
+  readonly pollDelaysMs?: readonly number[] | undefined;
+}): CheckAOracleExtension {
+  const pollDelaysMs = options?.pollDelaysMs ?? [20_000, 30_000, 30_000, 30_000];
   return {
     comparisonTable: MIXPANEL_COMPARISON_TABLE,
+    canaryProbeId: "baseline-seconds",
+
+    classifyVendorAcceptance(sent: SendResult): "accepted" | "rejected" | "unknown" {
+      if (sent.status < 200 || sent.status >= 300) return "rejected";
+      if (sent.body === 1 || sent.body === "1") return "accepted";
+      if (sent.body === 0 || sent.body === "0") return "rejected";
+      if (typeof sent.body === "object" && sent.body !== null && "status" in sent.body) {
+        const s = (sent.body as { status?: unknown }).status;
+        if (s === 1) return "accepted";
+        if (s === 0) return "rejected";
+      }
+      return "unknown";
+    },
 
     async preflight(): Promise<OraclePreflight> {
       const { state, credentials } = inspectStateDir();
@@ -171,6 +144,20 @@ export function createMixpanelOracle(): CheckAOracleExtension {
           ok: false,
           verdict: "BLOCKED_CREDENTIALS",
           detail: `Missing Mixpanel scratch credentials: ${missing.join(", ")}`,
+        };
+      }
+      const budget = peekProjectBudget({
+        stateDir: state.stateDir,
+        service: "mixpanel",
+        role: "scratch",
+        limitPerHour: MIXPANEL_HOURLY_LIMIT,
+        needed: pollDelaysMs.length,
+      });
+      if (!budget.ok) {
+        return {
+          ok: false,
+          verdict: "BLOCKED_RATE_LIMIT",
+          detail: `Mixpanel scratch export budget insufficient (${budget.remaining}/${budget.limitPerHour} remaining, need ${pollDelaysMs.length})`,
         };
       }
       return { ok: true, verdict: "PASS", detail: "Mixpanel scratch project & credentials ready" };
@@ -379,11 +366,22 @@ export function createMixpanelOracle(): CheckAOracleExtension {
         // Substitute ONLY our placeholder token (leave DELIBERATE_UNKNOWN_TOKEN untouched!).
         const outgoingText = rawText.split(PLACEHOLDER_TOKEN).join(realToken);
         const query = req.query ? `?${req.query}` : "";
-        const res = await fetch(`${host}${req.path}${query}`, {
-          method: req.method,
-          headers: req.headers,
-          ...(outgoingText.length > 0 ? { body: outgoingText } : {}),
-        });
+        let res: Response;
+        try {
+          res = await fetch(`${host}${req.path}${query}`, {
+            method: req.method,
+            headers: req.headers,
+            ...(outgoingText.length > 0 ? { body: outgoingText } : {}),
+          });
+        } catch (err) {
+          throw new OracleBlockedError(
+            "BLOCKED_ENV",
+            `Mixpanel ingest request failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        if (res.status === 429) {
+          throw new OracleBlockedError("BLOCKED_RATE_LIMIT", "Mixpanel ingest returned HTTP 429");
+        }
         const respText = await res.text();
         const safeText = respText.split(realToken).join("<REDACTED>");
         results.push({
@@ -412,9 +410,11 @@ export function createMixpanelOracle(): CheckAOracleExtension {
 
       let matched: Record<string, unknown>[] = [];
       let prevCount = -1;
-      // Bounded poll schedule (~15s, +30s, +30s, +30s -> max 4 queries; stops immediately on 429 or budget).
-      for (const waitMs of [20_000, 30_000, 30_000, 30_000]) {
-        await sleep(waitMs);
+      let succeededPolls = 0;
+      let serverErrors = 0;
+      // Bounded poll schedule (stops immediately on 401/403/429/budget or >1 transient 5xx).
+      for (const waitMs of pollDelaysMs) {
+        if (waitMs > 0) await sleep(waitMs);
         const budget = consumeProjectBudget({
           stateDir: state.stateDir,
           service: "mixpanel",
@@ -433,20 +433,47 @@ export function createMixpanelOracle(): CheckAOracleExtension {
           from_date: fromDate,
           to_date: toDate,
         });
-        const res = await fetch(`${exportHost}/api/2.0/export?${params.toString()}`, {
-          method: "GET",
-          headers: { Authorization: basicAuth(user, secret), Accept: "text/plain" },
-        });
+        let res: Response;
+        try {
+          res = await fetch(`${exportHost}/api/2.0/export?${params.toString()}`, {
+            method: "GET",
+            headers: { Authorization: basicAuth(user, secret), Accept: "text/plain" },
+          });
+        } catch (err) {
+          throw new OracleBlockedError(
+            "BLOCKED_ENV",
+            `Mixpanel export network error: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        if (res.status === 401 || res.status === 403) {
+          throw new OracleBlockedError(
+            "BLOCKED_CREDENTIALS",
+            `Mixpanel export rejected credentials with HTTP ${res.status}`,
+          );
+        }
         if (res.status === 429) {
           throw new OracleBlockedError(
             "BLOCKED_RATE_LIMIT",
             "Mixpanel returned HTTP 429 during H5 export",
           );
         }
-        if (res.status >= 500) continue; // tolerate one transient LB 5xx
-        if (!res.ok) {
-          throw new Error(`Mixpanel export failed with HTTP ${res.status}`);
+        if (res.status >= 500) {
+          serverErrors++;
+          if (serverErrors > 1) {
+            throw new OracleBlockedError(
+              "BLOCKED_ENV",
+              `Mixpanel export returned HTTP ${res.status} (${serverErrors} server errors)`,
+            );
+          }
+          continue; // tolerate at most one transient LB 5xx
         }
+        if (!res.ok) {
+          throw new OracleBlockedError(
+            "BLOCKED_ENV",
+            `Mixpanel export failed with HTTP ${res.status}`,
+          );
+        }
+        succeededPolls++;
         const text = await res.text();
         const current: Record<string, unknown>[] = [];
         for (const line of text.split("\n")) {
@@ -467,6 +494,13 @@ export function createMixpanelOracle(): CheckAOracleExtension {
         // Stop early once events arrived and stabilized across two consecutive polls.
         if (matched.length > 0 && matched.length === prevCount) break;
         prevCount = matched.length;
+      }
+
+      if (succeededPolls === 0) {
+        throw new OracleBlockedError(
+          "BLOCKED_ENV",
+          "Mixpanel export did not succeed on any poll attempt",
+        );
       }
 
       for (const raw of matched) {

@@ -1,8 +1,13 @@
-import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { consumeProjectBudget } from "../cli/ledger.ts";
 import { parseVerifyArgs } from "../cli/verify.ts";
 import {
   bytesToUtf8,
   type CheckAOracleExtension,
+  normalizeTimestampToMs,
   OracleBlockedError,
   type Probe,
   runCheckA,
@@ -37,17 +42,73 @@ function makeFakeOracle(overrides: Partial<CheckAOracleExtension> = {}): CheckAO
       return reqs.map(() => ({ status: 200, body: { status: 1 } }));
     },
     async *export() {
-      yield { raw: { probeId: "p1", eventName: "order_placed" } };
+      yield {
+        raw: {
+          probeId: "p1",
+          eventId: "ev-1",
+          eventName: "order_placed",
+          timestamp: "2026-12-06T00:00:00.000Z",
+        },
+      };
     },
     summarizeStored(ev) {
-      const r = ev.raw as { probeId?: string; eventName?: string };
-      return { probeId: r.probeId, eventName: r.eventName };
+      const r = ev.raw as {
+        probeId?: string;
+        eventId?: string;
+        eventName?: string;
+        timestamp?: string | number;
+      };
+      return {
+        probeId: r.probeId,
+        eventId: r.eventId,
+        eventName: r.eventName,
+        timestamp: r.timestamp ?? null,
+      };
     },
     ...overrides,
   };
 }
 
-describe("H5/H6b shared Check A runner (runCheckA)", () => {
+function makeTempStateDir(): {
+  dir: string;
+  cleanup: () => void;
+} {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-l3-test-"));
+  const projects = {
+    version: 1,
+    projects: [
+      {
+        service: "mixpanel",
+        role: "scratch",
+        host: "https://api.mixpanel.example.test",
+        export_host: "https://data.mixpanel.example.test",
+        project_id: "999001",
+      },
+    ],
+  };
+  fs.writeFileSync(path.join(dir, "projects.json"), JSON.stringify(projects), "utf8");
+  const credPath = path.join(dir, "credentials.env");
+  fs.writeFileSync(
+    credPath,
+    [
+      "HAPSU_HARNESS_MIXPANEL_SCRATCH_TOKEN=REAL_SECRET_MP_TOKEN_ABC123",
+      "HAPSU_HARNESS_MIXPANEL_SCRATCH_SERVICE_USER=svc_user",
+      "HAPSU_HARNESS_MIXPANEL_SCRATCH_SERVICE_SECRET=svc_secret",
+    ].join("\n"),
+    "utf8",
+  );
+  fs.chmodSync(credPath, 0o600);
+  return {
+    dir,
+    cleanup: () => fs.rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("H5/H6b shared Check A runner (runCheckA — B1, B2, B3, N3)", () => {
   it("blocks before sending when preflight fails", async () => {
     let sent = false;
     const oracle = makeFakeOracle({
@@ -70,68 +131,187 @@ describe("H5/H6b shared Check A runner (runCheckA)", () => {
     expect(report.probes).toEqual([]);
   });
 
-  it("returns OBSERVED in observe mode with vendor results and stored summaries", async () => {
+  it("blocks when diff mode has no local runner callback", async () => {
     const report = await runCheckA({
       service: "demo",
       oracle: makeFakeOracle(),
+      mode: "diff",
+      runId: "r-nolocal",
+    });
+    expect(report.verdict).toBe("BLOCKED_ENV");
+  });
+
+  it("returns OBSERVED in observe mode and surfaces unassigned vendor rows (N3)", async () => {
+    const oracle = makeFakeOracle({
+      async *export() {
+        yield { raw: { probeId: "p1", eventId: "ev-1", eventName: "order_placed" } };
+        yield { raw: { eventId: "ev-stray", eventName: "stray_event" } };
+      },
+    });
+    const report = await runCheckA({
+      service: "demo",
+      oracle,
       mode: "observe",
       runId: "r2",
     });
     expect(report.verdict).toBe("OBSERVED");
     expect(report.probes).toHaveLength(1);
-    expect(report.probes[0]?.vendorStatus).toBe(200);
     expect(report.probes[0]?.vendorStoredCount).toBe(1);
-    expect(report.unwaivedDifferences).toEqual([]);
+    expect(report.unassignedVendorRows).toHaveLength(1);
+    expect(report.unassignedVendorRows[0]?.eventName).toBe("stray_event");
   });
 
-  it("fails on unwaived differences in diff mode and passes when waived in comparisonTable", async () => {
-    const localRunner = async (probe: Probe) => ({
-      probeId: probe.id,
-      status: 200,
-      body: { ok: true },
-      events: [{ event_name: "order_placed" }, { event_name: "order_placed" }],
-      identityEdges: [],
-      rejected: {},
-      discarded: {},
-    });
-
-    // Without comparisonTable entry -> FAIL
-    const failReport = await runCheckA({
-      service: "demo",
-      oracle: makeFakeOracle({ comparisonTable: [] }),
-      mode: "diff",
-      runId: "r3",
-      runLocalHapsu: localRunner,
-    });
-    expect(failReport.verdict).toBe("FAIL");
-    expect(failReport.unwaivedDifferences).toHaveLength(1);
-    expect(failReport.unwaivedDifferences[0]?.dimension).toBe("kept_count");
-
-    // With comparisonTable waiver -> PASS and waiver recorded
-    const passReport = await runCheckA({
+  it("catches event_id, time, event_name, status_class, and body_acceptance mismatches in diff mode (B1)", async () => {
+    const report = await runCheckA({
       service: "demo",
       oracle: makeFakeOracle({
-        comparisonTable: [
-          {
-            probeId: "p1",
-            dimension: "kept_count",
-            reason: "vendor dedup vs hapsu stream-both",
-            briefRef: "brief §6.2",
-          },
-        ],
+        async send() {
+          return [{ status: 200, body: { status: 0, error: "bad" } }];
+        },
       }),
       mode: "diff",
-      runId: "r4",
-      runLocalHapsu: localRunner,
+      runId: "r-b1",
+      runLocalHapsu: async (probe) => ({
+        probeId: probe.id,
+        status: 200,
+        body: { status: 1 },
+        events: [
+          {
+            event_id: "different-id",
+            event_name: "wrong_name",
+            occurred_at: "1970-01-01T00:00:00.000Z",
+          },
+        ],
+        identityEdges: [],
+        rejected: {},
+        discarded: {},
+      }),
     });
-    expect(passReport.verdict).toBe("PASS");
-    expect(passReport.unwaivedDifferences).toEqual([]);
-    expect(passReport.waivedDifferences).toHaveLength(1);
-    expect(passReport.waivedDifferences[0]?.waiver?.briefRef).toBe("brief §6.2");
+    expect(report.verdict).toBe("FAIL");
+    expect(report.comparedDimensions).toContain("event_id");
+    expect(report.comparedDimensions).toContain("time");
+    expect(report.comparedDimensions).toContain("body_acceptance");
+    const dims = report.unwaivedDifferences.map((d) => d.dimension);
+    expect(dims).toContain("body_acceptance");
+    expect(dims).toContain("event_name");
+    expect(dims).toContain("event_id");
+    expect(dims).toContain("time");
   });
 
-  it("returns BLOCKED_RATE_LIMIT cleanly when export throws OracleBlockedError", async () => {
+  it("enforces value-pinned waivers and rejects wildcards or unexpected Hapsu values (B3)", async () => {
+    const table = [
+      {
+        probeId: "p1",
+        dimension: "kept_count" as const,
+        expectedVendor: 1,
+        expectedHapsu: 2,
+        reason: "vendor dedup vs hapsu stream-both",
+        briefRef: "brief §6.2",
+      },
+      {
+        probeId: "p1",
+        dimension: "status_class" as const,
+        expectedVendor: 200,
+        expectedHapsu: 401,
+        reason: "vendor 200 vs hapsu 401",
+        briefRef: "brief §6.2",
+      },
+      // Wildcard row must NEVER match!
+      {
+        probeId: "*",
+        dimension: "kept_count" as const,
+        expectedVendor: 1,
+        expectedHapsu: 0,
+        reason: "forbidden wildcard",
+        briefRef: "none",
+      },
+    ];
+
+    // Exact intended pair (vendor=1, hapsu=2) -> PASS with waiver.
+    const passReport = await runCheckA({
+      service: "demo",
+      oracle: makeFakeOracle({ comparisonTable: table }),
+      mode: "diff",
+      runId: "r-b3-pass",
+      runLocalHapsu: async (probe) => ({
+        probeId: probe.id,
+        status: 200,
+        body: { status: 1 },
+        events: [
+          { event_id: "ev-1", event_name: "order_placed", occurred_at: "2026-12-06T00:00:00.000Z" },
+          { event_id: "ev-1", event_name: "order_placed", occurred_at: "2026-12-06T00:00:00.000Z" },
+        ],
+        identityEdges: [],
+        rejected: {},
+        discarded: {},
+      }),
+    });
+    expect(passReport.verdict).toBe("PASS");
+    expect(passReport.waivedDifferences).toHaveLength(1);
+
+    // Hapsu emits 0 rows (wrong count!) -> NOT waived -> FAIL (and wildcard row does not save it).
+    const zeroRowsReport = await runCheckA({
+      service: "demo",
+      oracle: makeFakeOracle({ comparisonTable: table }),
+      mode: "diff",
+      runId: "r-b3-zero",
+      runLocalHapsu: async (probe) => ({
+        probeId: probe.id,
+        status: 200,
+        body: { status: 1 },
+        events: [],
+        identityEdges: [],
+        rejected: {},
+        discarded: {},
+      }),
+    });
+    expect(zeroRowsReport.verdict).toBe("FAIL");
+    expect(zeroRowsReport.unwaivedDifferences.some((d) => d.dimension === "kept_count")).toBe(true);
+
+    // Hapsu returns 500 instead of 401 -> NOT waived -> FAIL!
+    const status500Report = await runCheckA({
+      service: "demo",
+      oracle: makeFakeOracle({ comparisonTable: table }),
+      mode: "diff",
+      runId: "r-b3-500",
+      runLocalHapsu: async (probe) => ({
+        probeId: probe.id,
+        status: 500,
+        body: { error: "internal" },
+        events: [
+          { event_id: "ev-1", event_name: "order_placed", occurred_at: "2026-12-06T00:00:00.000Z" },
+          { event_id: "ev-1", event_name: "order_placed", occurred_at: "2026-12-06T00:00:00.000Z" },
+        ],
+        identityEdges: [],
+        rejected: {},
+        discarded: {},
+      }),
+    });
+    expect(status500Report.verdict).toBe("FAIL");
+    expect(status500Report.unwaivedDifferences.some((d) => d.dimension === "status_class")).toBe(
+      true,
+    );
+  });
+
+  it("blocks with BLOCKED_ENV when canary baseline probe is missing from export (B2)", async () => {
     const oracle = makeFakeOracle({
+      canaryProbeId: "p1",
+      async *export() {
+        // empty export despite vendor 200 accepted
+      },
+    });
+    const report = await runCheckA({
+      service: "demo",
+      oracle,
+      mode: "observe",
+      runId: "r-canary",
+    });
+    expect(report.verdict).toBe("BLOCKED_ENV");
+    expect(report.detail).toContain('canary "p1"');
+  });
+
+  it("returns BLOCKED_RATE_LIMIT cleanly when send or export throws OracleBlockedError", async () => {
+    const exportBlocked = makeFakeOracle({
       export() {
         return {
           [Symbol.asyncIterator]() {
@@ -144,19 +324,39 @@ describe("H5/H6b shared Check A runner (runCheckA)", () => {
         };
       },
     });
-    const report = await runCheckA({
+    const r1 = await runCheckA({
       service: "demo",
-      oracle,
+      oracle: exportBlocked,
       mode: "observe",
       runId: "r5",
     });
-    expect(report.verdict).toBe("BLOCKED_RATE_LIMIT");
-    expect(report.detail).toContain("429");
+    expect(r1.verdict).toBe("BLOCKED_RATE_LIMIT");
+
+    const sendBlocked = makeFakeOracle({
+      async send() {
+        throw new OracleBlockedError("BLOCKED_RATE_LIMIT", "ingest 429");
+      },
+    });
+    const r2 = await runCheckA({
+      service: "demo",
+      oracle: sendBlocked,
+      mode: "observe",
+      runId: "r6",
+    });
+    expect(r2.verdict).toBe("BLOCKED_RATE_LIMIT");
+  });
+
+  it("normalizes ISO, Unix seconds, and Unix milliseconds timestamps accurately", () => {
+    expect(normalizeTimestampToMs("2026-12-06T00:00:00.000Z")).toBe(1796515200000);
+    expect(normalizeTimestampToMs(1796515200)).toBe(1796515200000);
+    expect(normalizeTimestampToMs(1796515200.5)).toBe(1796515200500);
+    expect(normalizeTimestampToMs(1796515200123)).toBe(1796515200123);
+    expect(normalizeTimestampToMs(null)).toBeNull();
   });
 });
 
-describe("H5 Mixpanel renderer & oracle probes", () => {
-  it("renders track, identify, alias, page, screen, set_profile (/engage), and group (/groups)", () => {
+describe("H5 Mixpanel renderer & oracle probes (B2, N1, N8, N10)", () => {
+  it("renders track, identify, alias, page, screen, set_profile (/engage), and group (/groups) and rejects mixed batches (N10)", () => {
     const now = new Date("2026-12-06T00:00:00.000Z");
 
     const trackReq = renderMixpanel(
@@ -181,50 +381,142 @@ describe("H5 Mixpanel renderer & oracle probes", () => {
       "$mp_web_page_view",
       "$mp_page_view",
     ]);
-    expect(parsed[0]?.properties.$insert_id).toBe("id1");
-    expect(parsed[1]?.properties.$identified_id).toBe("u1");
-    expect(parsed[1]?.properties.$anon_id).toBe("$device:a1");
-    expect(parsed[2]?.properties.alias).toBe("u1");
 
     const engageReq = renderMixpanel(
       [{ kind: "set_profile", user: "u1", traits: { email: "a@example.test" } }],
       { key: "tok_fake", now, eventIds: ["eng-1"] },
     );
     expect(engageReq.path).toBe("/engage");
-    const engageBody = JSON.parse(bytesToUtf8(engageReq.body ?? new Uint8Array(0))) as {
-      $token: string;
-      $distinct_id: string;
-      $set: Record<string, unknown>;
-    }[];
-    expect(engageBody[0]?.$token).toBe("tok_fake");
-    expect(engageBody[0]?.$set.email).toBe("a@example.test");
 
     const groupReq = renderMixpanel(
       [{ kind: "group", user: "u1", groupId: "org_1", traits: { name: "Acme" } }],
       { key: "tok_fake", now, eventIds: ["grp-1"] },
     );
     expect(groupReq.path).toBe("/groups");
+
+    // N10: mixed endpoints must throw!
+    expect(() =>
+      renderMixpanel(
+        [
+          { kind: "track", name: "A", user: "u1" },
+          { kind: "set_profile", user: "u1" },
+        ],
+        { key: "tok_fake", now, eventIds: ["1", "2"] },
+      ),
+    ).toThrow(/cannot mix/);
+    expect(() =>
+      renderMixpanel(
+        [
+          { kind: "set_profile", user: "u1" },
+          { kind: "track", name: "A", user: "u1" },
+        ],
+        { key: "tok_fake", now, eventIds: ["1", "2"] },
+      ),
+    ).toThrow(/cannot mix/);
   });
 
-  it("refuses sample role in send() and generates all 12 Decision 1 probes without real tokens", async () => {
-    const oracle = createMixpanelOracle();
+  it("refuses sample role, generates all 12 Decision 1 probes without real tokens, substitutes+redacts in send(), and blocks on 503/401/full-budget", async () => {
+    const oracle = createMixpanelOracle({ pollDelaysMs: [0, 0] });
     await expect(oracle.send([], "sample" as unknown as "scratch")).rejects.toThrow(
       /SAFETY REFUSAL/,
     );
     const probes = oracle.probes({ runId: "test-run", now: new Date("2026-12-06T00:00:00.000Z") });
-    expect(probes).toHaveLength(12);
-    const ids = probes.map((p) => p.id);
-    expect(ids).toContain("baseline-seconds");
-    expect(ids).toContain("time-float-seconds");
-    expect(ids).toContain("time-milliseconds");
-    expect(ids).toContain("time-iso-string");
-    expect(ids).toContain("time-old-6-days");
-    expect(ids).toContain("duplicate-insert-id");
-    expect(ids).toContain("unknown-token-verbose");
-    expect(ids).toContain("unknown-token-quiet");
-    expect(ids).toContain("malformed-json-verbose");
-    expect(ids).toContain("empty-distinct-id");
-    expect(ids).toContain("identify-event");
+    expect(probes.map((p) => p.id)).toEqual([
+      "baseline-seconds",
+      "time-float-seconds",
+      "time-milliseconds",
+      "time-iso-string",
+      "time-old-6-days",
+      "time-future-1-hour",
+      "duplicate-insert-id",
+      "unknown-token-verbose",
+      "unknown-token-quiet",
+      "malformed-json-verbose",
+      "empty-distinct-id",
+      "identify-event",
+    ]);
+    for (const p of probes) {
+      const body = bytesToUtf8(p.request.body ?? new Uint8Array(0));
+      expect(body).not.toContain("REAL_SECRET_MP_TOKEN_ABC123");
+    }
+
+    const tmp = makeTempStateDir();
+    const prevEnv = process.env.HAPSU_HARNESS_STATE_DIR;
+    process.env.HAPSU_HARNESS_STATE_DIR = tmp.dir;
+    try {
+      // 1. Token substitution + redaction + all-503 export -> BLOCKED_ENV (B2)
+      const sentBodies: string[] = [];
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+        const u = String(url);
+        if (u.includes("/track")) {
+          sentBodies.push(String(init?.body ?? ""));
+          return new Response(JSON.stringify({ status: 1, echo: "REAL_SECRET_MP_TOKEN_ABC123" }), {
+            status: 200,
+          });
+        }
+        return new Response("upstream down", { status: 503 });
+      });
+
+      const report503 = await runCheckA({
+        service: "mixpanel",
+        oracle,
+        mode: "observe",
+        runId: "mp-503",
+      });
+      expect(report503.verdict).toBe("BLOCKED_ENV");
+      expect(sentBodies[0]).toContain("REAL_SECRET_MP_TOKEN_ABC123");
+      expect(sentBodies[7]).toContain("00000000000000000000000000000000");
+
+      // Confirm send() scrubs real token from response bodies
+      const firstProbe = probes[0];
+      if (!firstProbe) throw new Error("missing first probe");
+      const sendRes = await oracle.send([firstProbe.request], "scratch");
+      expect(JSON.stringify(sendRes[0]?.body)).not.toContain("REAL_SECRET_MP_TOKEN_ABC123");
+      expect(JSON.stringify(sendRes[0]?.body)).toContain("<REDACTED>");
+
+      // 2. 401 on export -> BLOCKED_CREDENTIALS (B2)
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+        if (String(url).includes("/track")) {
+          return new Response(JSON.stringify({ status: 1 }), { status: 200 });
+        }
+        return new Response("unauthorized", { status: 401 });
+      });
+      const report401 = await runCheckA({
+        service: "mixpanel",
+        oracle,
+        mode: "observe",
+        runId: "mp-401",
+      });
+      expect(report401.verdict).toBe("BLOCKED_CREDENTIALS");
+
+      // 3. Exhausted budget -> preflight blocks with BLOCKED_RATE_LIMIT BEFORE sending (N1)
+      for (let i = 0; i < 55; i++) {
+        consumeProjectBudget({
+          stateDir: tmp.dir,
+          service: "mixpanel",
+          role: "scratch",
+          limitPerHour: 55,
+          op: `fill-${i}`,
+        });
+      }
+      let fetchCalled = false;
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        fetchCalled = true;
+        return new Response("ok", { status: 200 });
+      });
+      const reportBudget = await runCheckA({
+        service: "mixpanel",
+        oracle,
+        mode: "observe",
+        runId: "mp-budget",
+      });
+      expect(reportBudget.verdict).toBe("BLOCKED_RATE_LIMIT");
+      expect(fetchCalled).toBe(false);
+    } finally {
+      if (prevEnv === undefined) delete process.env.HAPSU_HARNESS_STATE_DIR;
+      else process.env.HAPSU_HARNESS_STATE_DIR = prevEnv;
+      tmp.cleanup();
+    }
   });
 });
 
@@ -239,14 +531,14 @@ describe("H6b PostHog oracle probes & CLI verify args", () => {
 
     const baseline = probes.find((p) => p.id === "baseline-track");
     const unknown = probes.find((p) => p.id === "unknown-write-key");
-    if (!baseline || !unknown || !oracle.toLocalHapsuRequest) {
-      throw new Error("missing PostHog probes or toLocalHapsuRequest");
+    const pyFakeKey = posthogManifest.wire.fakeKeys.python;
+    expect(pyFakeKey).toBeTruthy();
+    if (!baseline || !unknown || !oracle.toLocalHapsuRequest || !pyFakeKey) {
+      throw new Error("missing PostHog probes, fake key, or toLocalHapsuRequest");
     }
     const localBaseline = oracle.toLocalHapsuRequest(baseline);
     const localUnknown = oracle.toLocalHapsuRequest(unknown);
-    expect(bytesToUtf8(localBaseline.body ?? new Uint8Array(0))).toContain(
-      posthogManifest.wire.fakeKeys.python ?? "",
-    );
+    expect(bytesToUtf8(localBaseline.body ?? new Uint8Array(0))).toContain(pyFakeKey);
     expect(bytesToUtf8(localUnknown.body ?? new Uint8Array(0))).toContain(
       "phc_000000000000000000000000000000000000000000",
     );

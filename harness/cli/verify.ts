@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import type { CheckAOracleExtension, NotAvailable } from "../core/index.ts";
 import { BUILTIN_PROTOCOLS } from "../protocols/index.ts";
@@ -215,9 +216,12 @@ export async function runVerify(args: readonly string[]): Promise<number> {
       return 2;
     }
     const manifest = BUILTIN_PROTOCOLS.find((p) => p.protocol === service.protocol);
-    const defaultMode: "observe" | "diff" = manifest ? "diff" : "observe";
+    const hasAdapter =
+      Boolean(manifest?.adapter) ||
+      fs.existsSync(path.join(REPO_ROOT, "apps/ingest/src/adapters", service.protocol, "index.ts"));
+    const defaultMode: "observe" | "diff" = hasAdapter ? "diff" : "observe";
     const mode = parsed.mode ?? defaultMode;
-    if (mode === "diff" && !manifest) {
+    if (mode === "diff" && !hasAdapter) {
       console.log(
         `BLOCKED_ENV: ${service.service} ingest level 3 diff mode requires a registered protocol adapter; run with --mode observe.`,
       );

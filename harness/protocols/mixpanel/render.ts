@@ -12,6 +12,11 @@ export function renderMixpanel(calls: readonly Call[], ctx: RenderContext): RawR
 
   const first = calls[0] as Call;
   if (first.kind === "set_profile") {
+    if (calls.some((c) => c.kind !== "set_profile")) {
+      throw new Error(
+        "renderMixpanel cannot mix set_profile (/engage) with other call kinds in one request",
+      );
+    }
     const records = calls.map((call) => {
       const setObj: Record<string, unknown> = { ...(call.traits ?? call.properties ?? {}) };
       if (call.marker !== undefined) setObj.hapsu_step = call.marker;
@@ -31,6 +36,11 @@ export function renderMixpanel(calls: readonly Call[], ctx: RenderContext): RawR
   }
 
   if (first.kind === "group") {
+    if (calls.some((c) => c.kind !== "group")) {
+      throw new Error(
+        "renderMixpanel cannot mix group (/groups) with other call kinds in one request",
+      );
+    }
     const records = calls.map((call) => {
       const setObj: Record<string, unknown> = { ...(call.traits ?? call.properties ?? {}) };
       if (call.marker !== undefined) setObj.hapsu_step = call.marker;
@@ -48,6 +58,12 @@ export function renderMixpanel(calls: readonly Call[], ctx: RenderContext): RawR
       headers: { "content-type": "application/json", accept: "text/plain" },
       body: utf8ToBytes(JSON.stringify(records)),
     };
+  }
+
+  if (calls.some((c) => c.kind === "set_profile" || c.kind === "group")) {
+    throw new Error(
+      "renderMixpanel cannot mix /track calls with set_profile (/engage) or group (/groups) in one request",
+    );
   }
 
   const baseSec = Math.floor(ctx.now.getTime() / 1000);

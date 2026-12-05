@@ -98,6 +98,36 @@ function writeAtomicMode600(filePath: string, content: string): void {
 }
 
 /**
+ * Read-only check of whether `needed` requests fit inside the per-project hourly budget (§9.5).
+ * Used by `preflight()` so a full ledger returns `BLOCKED_RATE_LIMIT` before sending any probes.
+ */
+export function peekProjectBudget(options: {
+  readonly stateDir: string;
+  readonly service: string;
+  readonly role: string;
+  readonly limitPerHour: number;
+  readonly needed?: number | undefined;
+  readonly now?: Date | undefined;
+}): BudgetCheckResult {
+  const now = options.now ?? new Date();
+  const needed = options.needed ?? 1;
+  const cutoff = now.getTime() - ONE_HOUR_MS;
+  const filePath = ledgerFilePath(options.stateDir, options.service, options.role);
+  const ledger = readLedgerUnlocked(filePath, options.service, options.role);
+  const recent = ledger.requests.filter((r) => {
+    const parsed = Date.parse(r.at);
+    return Number.isNaN(parsed) || parsed > cutoff;
+  });
+  const remaining = Math.max(0, options.limitPerHour - recent.length);
+  return {
+    ok: remaining >= needed,
+    usedInLastHour: recent.length,
+    limitPerHour: options.limitPerHour,
+    remaining,
+  };
+}
+
+/**
  * Checks and records one request against the per-project hourly request budget (§9.5).
  * Never retries on budget exhaustion: returns `{ ok: false }` so callers stop with `BLOCKED_RATE_LIMIT`.
  */

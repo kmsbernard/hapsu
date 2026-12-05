@@ -131,34 +131,22 @@ export async function executeIngestLevel3(options: {
   readonly outJsonPath?: string | undefined;
 }): Promise<CheckAReport> {
   const runId = `l3-${Date.now().toString(36)}`;
-  let localRunner: Awaited<ReturnType<typeof createLocalWorkerProbeRunner>> | null = null;
-  try {
-    if (options.mode === "diff") {
-      // Only boot Wrangler after oracle preflight passes!
-      const pre = await options.oracle.preflight();
-      if (!pre.ok) {
-        return {
-          service: options.service,
-          mode: options.mode,
-          runId,
-          ranAt: new Date().toISOString(),
-          verdict: pre.verdict === "PASS" ? "BLOCKED_ENV" : pre.verdict,
-          detail: pre.detail,
-          probes: [],
-          unwaivedDifferences: [],
-          waivedDifferences: [],
-        };
-      }
-      localRunner = await createLocalWorkerProbeRunner();
+  const holder: { current: Awaited<ReturnType<typeof createLocalWorkerProbeRunner>> | null } = {
+    current: null,
+  };
+  const runLocalLazy = async (probe: Probe, req: RawRequest): Promise<HapsuProbeResponse> => {
+    if (!holder.current) {
+      holder.current = await createLocalWorkerProbeRunner();
     }
-
-    const activeRunner = localRunner;
+    return holder.current.run(probe, req);
+  };
+  try {
     const report = await runCheckA({
       service: options.service,
       oracle: options.oracle,
       mode: options.mode,
       runId,
-      ...(activeRunner ? { runLocalHapsu: (p, r) => activeRunner.run(p, r) } : {}),
+      ...(options.mode === "diff" ? { runLocalHapsu: runLocalLazy } : {}),
     });
 
     if (options.outJsonPath) {
@@ -166,6 +154,6 @@ export async function executeIngestLevel3(options: {
     }
     return report;
   } finally {
-    await localRunner?.close();
+    await holder.current?.close();
   }
 }
