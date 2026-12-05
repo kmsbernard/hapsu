@@ -124,7 +124,7 @@ async function main(): Promise<number> {
       log: (line) => process.stderr.write(`${line}\n`),
       stateStore: defaultStateStore(),
       writeReport: defaultWriteReport,
-      env: process.env,
+      env: { ...process.env, HAPSU_NO_STORED_AUTH: "1" },
     },
   );
 

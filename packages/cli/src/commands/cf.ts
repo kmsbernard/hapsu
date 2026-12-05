@@ -1,6 +1,9 @@
 import { parseArgs } from "node:util";
 import { type AccessConfig, parseAccessAllowRules } from "../cf/access.ts";
-import { deps, resolveAccount, resolveTokens } from "../cf/context.ts";
+import { CloudflareApi } from "../cf/api.ts";
+import { resolveDeployAuth } from "../cf/auth-resolver.ts";
+import { deps } from "../cf/context.ts";
+import { type InstanceEligibility, resolveInstance } from "../cf/discovery.ts";
 import { type CustomDomainConfig, checkHostnameFlag, targetsFromConfig } from "../cf/domains.ts";
 import { runInit } from "../cf/init.ts";
 import {
@@ -16,6 +19,7 @@ import { checkInstanceName, checkLabel, instanceNames, NAMING_RULE } from "../cf
 import { type DeploySource, resolveSource } from "../cf/source.ts";
 import { runStatus } from "../cf/status.ts";
 import { runTeardown } from "../cf/teardown.ts";
+import { CancelledError } from "../cf/ui.ts";
 import { runUpgrade } from "../cf/upgrade.ts";
 import {
   isWebhookSource,
@@ -24,7 +28,7 @@ import {
   WEBHOOK_SOURCES,
   type WebhookSource,
 } from "../cf/webhook.ts";
-import { EXIT_OK, EXIT_USAGE, type Io, UsageError } from "../io.ts";
+import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, type Io, UsageError } from "../io.ts";
 
 export { parseSize };
 
@@ -35,19 +39,21 @@ const INSTANCE_NAMING_HELP = `Instance names:
   init generates one from --label when --name is not given. teardown and status refuse any
   other name, so they can never touch production or hand-made resources.`;
 
-const TOKENS_HELP = `Tokens (environment variables, or pasted without echo in guided \`hapsu init\`; never flags):
+const TOKENS_HELP = `Tokens (environment variables, OS keychain via \`hapsu auth login\`, or guided paste; never flags):
   CLOUDFLARE_API_TOKEN / CF_API_TOKEN
       Deploy token, used only by this command and Wrangler, never stored in a Worker. Account
       permissions: Workers Scripts Edit, Workers R2 Storage Edit, Workers R2 Data Catalog
       (Basin Catalog) Edit, Pipelines Edit, Containers Edit (plus optional Zone Read for
       interactive Custom Domain zone listing, optional Access: Apps and Policies Edit for
       Cloudflare Access, and optional Account Analytics Read).
+      Environment variables always override stored credentials; set HAPSU_NO_STORED_AUTH=1
+      to disable stored credentials completely.
   HAPSU_DATA_TOKEN
       R2 Admin Read & Write token (R2 > Manage API tokens), also with Basin Catalog write.
-      Stored in the sinks, the catalog maintenance settings and the jobs Worker.
+      Stored in the sinks, the catalog maintenance settings and the jobs Worker. Never stored locally.
   HAPSU_SQL_TOKEN (optional, recommended)
       Token with Basin SQL Read, Basin Catalog Read and R2 storage access, for the MCP Worker.
-      Default: HAPSU_DATA_TOKEN.
+      Default: HAPSU_DATA_TOKEN. Never stored locally.
   HAPSU_ANALYTICS_TOKEN (optional)
       Token with Account Analytics Read for Pipelines drop metrics in \`hapsu status\`.
       Default: CLOUDFLARE_API_TOKEN. Never stored in a Worker.
@@ -126,9 +132,11 @@ ${EXIT_STATUS_HELP}
 `;
 
 export const UPGRADE_HELP = `Usage:
-  hapsu upgrade --name <instance> [--only ingest|mcp|jobs] [options]
+  hapsu upgrade [--name <instance>] [--only ingest|mcp|jobs] [options]
 
 Redeploys all three existing Workers, or just --only <app>. Requires the deploy token.
+When --name is omitted in a terminal, auto-discovers eligible instances in your account
+(non-interactive mutations require --name).
 Preserves existing secrets, plain variables (including quotas, namespace and Access config),
 and each Worker's remote workers.dev setting (fails closed if unreadable).
 Before any deploy, both stream schemas must match the selected repo/package assets.
@@ -137,7 +145,7 @@ New release defaults for variables must be applied explicitly in the dashboard.
 Checks the active deployment and probes /healthz on each public Worker's Custom Domain or workers.dev URL.
 
 Options:
-  --name <instance>        Instance to upgrade (hapsu-<label>-<6 chars>).
+  --name <instance>        Instance to upgrade (hapsu-<label>-<6 chars>; optional in TTY).
   --only <app>             Redeploy only one Worker: ingest, mcp, or jobs.
   --verify-timeout <s>     Seconds to wait per check (default 120).
   --skip-verify            Skip post-deploy checks (e.g. Cloudflare Access or private ingress).
@@ -153,13 +161,14 @@ ${EXIT_STATUS_HELP}
 `;
 
 export const STATUS_HELP = `Usage:
-  hapsu status --name <instance> [--hours <n>] [--json] [--account-id <id>]
+  hapsu status [--name <instance>] [--hours <n>] [--json] [--account-id <id>]
 
 Inspects an existing Hapsu deployment: bucket, catalog, streams/sinks/pipelines, Workers,
 Custom Domains, Cloudflare Access, configured webhook sources, and Pipelines drop metrics.
+When --name is omitted, auto-discovers Hapsu instances in your account.
 
 Options:
-  --name <instance>        Instance to inspect (hapsu-<label>-<6 chars>).
+  --name <instance>        Instance to inspect (hapsu-<label>-<6 chars>; optional when unambiguous).
   --hours <n>              Lookback window in hours for Pipelines drop metrics
                            (1-${MAX_METRICS_HOURS}, default ${DEFAULT_METRICS_HOURS}).
   --json                   Print one JSON object on stdout.
@@ -171,7 +180,7 @@ ${EXIT_STATUS_HELP}
 `;
 
 export const WEBHOOK_HELP = `Usage:
-  hapsu webhook add <source> --name <instance> [--project <id>] [--yes] [--dry-run] [--json]
+  hapsu webhook add <source> [--name <instance>] [--project <id>] [--yes] [--dry-run] [--json]
 
 Connects a webhook source (${WEBHOOK_SOURCES.join(", ")}) to <instance>-ingest.
 Generates a fresh webhook token, prints the endpoint URL and Authorization header to paste
@@ -180,7 +189,7 @@ ${WEBHOOK_SIGNING_SECRET_ENV}, never a flag), and writes INGEST_WEBHOOK_<SOURCE>
 Worker secrets cannot be read back, so running this command again replaces the whole secret.
 
 Options:
-  --name <instance>        Instance to configure (hapsu-<label>-<6 chars>).
+  --name <instance>        Instance to configure (hapsu-<label>-<6 chars>; optional in TTY).
   --project <id>           project_id events from this webhook map to (default: default).
   -y, --yes                Do not prompt (uses ${WEBHOOK_SIGNING_SECRET_ENV} if set, else skips HMAC);
                            required in non-interactive runs to replace an existing secret.
@@ -188,13 +197,13 @@ Options:
   --json                   Print one JSON object on stdout; never prompts.
   --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
 
-Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN); see \`hapsu init --help\`.
+Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or \`hapsu auth login\`); see \`hapsu init --help\`.
 
 ${EXIT_STATUS_HELP}
 `;
 
 export const TEARDOWN_HELP = `Usage:
-  hapsu teardown --name <instance> [--yes] [--dry-run] [--json] [--account-id <id>]
+  hapsu teardown [--name <instance>] [--yes] [--dry-run] [--json] [--account-id <id>]
 
 Lists everything of the instance, asks you to type its name, then deletes container
 applications, Cloudflare Access applications, Custom Domains, Workers (with their Durable
@@ -203,15 +212,19 @@ and every object in the bucket, and the bucket, and lists the account again to s
 is left. (Cloudflare does not auto-delete Advanced Certificates on your zone.) This deletes
 all collected events and cannot be undone.
 
+Safety: non-interactive teardown (--yes / non-TTY, without --dry-run) always requires both
+an explicit --name <instance> AND CLOUDFLARE_API_TOKEN in the environment (stored credentials
+cannot be used for non-interactive destructive deletion).
+
 Options:
-  --name <instance>        Instance to remove (hapsu-<label>-<6 chars>).
+  --name <instance>        Instance to remove (hapsu-<label>-<6 chars>; required with --yes).
   -y, --yes                Do not ask (required without a terminal).
   --dry-run                List what would be removed; delete nothing.
   --json                   Print one JSON object on stdout.
   --repo <path>            Hapsu checkout to use for Wrangler (or HAPSU_REPO).
   --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
 
-Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN); see \`hapsu init --help\`.
+Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or interactive \`hapsu auth login\`); see \`hapsu init --help\`.
 
 ${INSTANCE_NAMING_HELP}
 
@@ -366,9 +379,6 @@ async function runDeployCommand(
     if (flags.label !== undefined) {
       explicitLabel = checkLabel(flags.label);
     }
-  } else {
-    const label = sub === "webhook" ? "hapsu webhook add" : `hapsu ${sub}`;
-    throw new UsageError(`${label} needs --name <instance> (${NAMING_RULE})`);
   }
 
   let verifyTimeoutSeconds = DEFAULT_VERIFY_TIMEOUT_SECONDS;
@@ -483,16 +493,87 @@ async function runDeployCommand(
     );
   }
 
-  const tokens = resolveTokens(io.env, {
-    singleToken: flags["single-token"] === true,
-    needData: sub === "init",
-  });
-  const name = explicitName ?? generateInstanceName(explicitLabel ?? "cf", deps(io).randomBytes);
+  const commandLabel = sub === "webhook" ? "hapsu webhook add" : `hapsu ${sub}`;
+  const isDryRun = flags["dry-run"] === true;
+  const ui = !nonInteractive
+    ? deps(io).ui(io, { scrub: (t) => io.redactor?.scrub(t) ?? t })
+    : undefined;
+
+  // Non-interactive mutating commands always require an explicit --name before touching the API.
+  if (
+    (sub === "teardown" || sub === "upgrade" || sub === "webhook") &&
+    nonInteractive &&
+    !isDryRun &&
+    explicitName === undefined
+  ) {
+    throw new UsageError(
+      `${commandLabel} requires an explicit --name <instance> in non-interactive mode (${NAMING_RULE}).`,
+    );
+  }
+
+  let auth: Awaited<ReturnType<typeof resolveDeployAuth>>;
+  try {
+    auth = await resolveDeployAuth({
+      io,
+      ...(flags["account-id"] !== undefined ? { accountIdFlag: flags["account-id"] } : {}),
+      singleToken: flags["single-token"] === true,
+      needData: sub === "init",
+      irreversible: sub === "teardown" && !isDryRun,
+      nonInteractive,
+      command: commandLabel,
+      ...(ui ? { ui } : {}),
+    });
+  } catch (err) {
+    if (err instanceof CancelledError) {
+      io.stderr("Cancelled.\n");
+      return EXIT_FAILED;
+    }
+    throw err;
+  }
+
+  const { tokens, accountId, authSource } = auth;
+
+  let name: string;
+  if (sub === "init") {
+    name = explicitName ?? generateInstanceName(explicitLabel ?? "cf", deps(io).randomBytes);
+  } else if (explicitName !== undefined) {
+    name = explicitName;
+  } else {
+    const api = new CloudflareApi(tokens.deploy, accountId, io.fetch, {
+      sleep: io.sleep,
+      now: () => io.now().getTime(),
+    });
+    const eligibility: InstanceEligibility =
+      sub === "upgrade"
+        ? { kind: "workers", required: only ? [only] : ["ingest", "mcp", "jobs"] }
+        : sub === "webhook"
+          ? { kind: "workers", required: ["ingest"] }
+          : { kind: "any" };
+    const allowNonInteractiveAutoSelect = sub === "status" || isDryRun;
+    const allowDefaultPreselect = sub !== "teardown";
+    try {
+      const resolvedInst = await resolveInstance({
+        command: commandLabel,
+        api,
+        eligibility,
+        allowNonInteractiveAutoSelect,
+        allowDefaultPreselect,
+        ...(auth.defaultInstance ? { defaultInstance: auth.defaultInstance } : {}),
+        otherStoredAccountCount: auth.otherStoredAccountCount,
+        nonInteractive,
+        ...(ui ? { ui } : {}),
+        io,
+      });
+      name = resolvedInst.name;
+    } catch (err) {
+      if (err instanceof CancelledError) {
+        io.stderr("Cancelled.\n");
+        return EXIT_FAILED;
+      }
+      throw err;
+    }
+  }
   const names = instanceNames(name);
-  const accountId = await resolveAccount(flags["account-id"], io.env, tokens.deploy, io.fetch, {
-    sleep: io.sleep,
-    now: () => io.now().getTime(),
-  });
 
   if (sub === "status")
     return runStatus(
@@ -502,6 +583,7 @@ async function runDeployCommand(
         accountId,
         json: flags.json === true,
         ...(hours !== undefined ? { hours } : {}),
+        authSource,
       },
       io,
     );
@@ -513,10 +595,11 @@ async function runDeployCommand(
         tokens,
         accountId,
         project: explicitProject ?? "default",
-        dryRun: flags["dry-run"] === true,
+        dryRun: isDryRun,
         json: flags.json === true,
         yes: flags.yes === true,
         nonInteractive,
+        authSource,
       },
       io,
     );
@@ -527,10 +610,15 @@ async function runDeployCommand(
     } catch {
       source = undefined;
     }
-    return runTeardown({ names, tokens, accountId, source, json: flags.json === true }, io, false, {
-      yes: flags.yes === true,
-      dryRun: flags["dry-run"] === true,
-    });
+    return runTeardown(
+      { names, tokens, accountId, source, json: flags.json === true, authSource },
+      io,
+      false,
+      {
+        yes: flags.yes === true,
+        dryRun: isDryRun,
+      },
+    );
   }
   const source = resolveSource(flags.repo, io.env, cwd, sourceKind);
   if (sub === "upgrade")
@@ -543,8 +631,9 @@ async function runDeployCommand(
         verifyTimeoutSeconds,
         ...(only !== undefined ? { only } : {}),
         skipVerify: flags["skip-verify"] === true,
-        dryRun: flags["dry-run"] === true,
+        dryRun: isDryRun,
         json: flags.json === true,
+        authSource,
       },
       io,
     );
@@ -557,9 +646,11 @@ async function runDeployCommand(
       names,
       tokens,
       accountId,
+      ...(auth.accountName ? { accountName: auth.accountName } : {}),
+      ...(auth.tokenScope ? { deployTokenScope: auth.tokenScope } : {}),
       source,
       project: explicitProject ?? "default",
-      dryRun: flags["dry-run"] === true,
+      dryRun: isDryRun,
       json: flags.json === true,
       nonInteractive,
       teardownOnFailure: flags["teardown-on-failure"] === true,

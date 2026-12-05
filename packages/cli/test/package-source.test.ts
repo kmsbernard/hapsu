@@ -230,7 +230,8 @@ describe("packaged Workers", () => {
 
   it.each([
     [["--help"], "Create or resume"],
-    [["upgrade", "--help"], "hapsu upgrade --name"],
+    [["upgrade", "--help"], "hapsu upgrade [--name"],
+    [["auth", "--help"], "hapsu auth login"],
   ] as const)("runs the built CLI %j", (args, expected) => {
     expect(
       execFileSync(process.execPath, [join(cliDir, "dist/hapsu.js"), ...args], {

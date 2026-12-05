@@ -29,8 +29,18 @@ export function fakeIo(options: FakeIoOptions = {}) {
   const err: string[] = [];
   const prompts: string[] = [];
   const answers = [...(options.answers ?? [])];
+  // Isolate tests from the developer's host OS keychain / ~/.config/hapsu unless the test
+  // explicitly injects a fake keychain, configDir, or HAPSU_NO_STORED_AUTH override.
+  const usesExplicitStoredAuth =
+    options.cf?.keychain !== undefined ||
+    options.cf?.configDir !== undefined ||
+    options.env?.HAPSU_CONFIG_DIR !== undefined ||
+    (options.env !== undefined && "HAPSU_NO_STORED_AUTH" in options.env);
+  const env: Record<string, string | undefined> = usesExplicitStoredAuth
+    ? { ...(options.env ?? {}) }
+    : { HAPSU_NO_STORED_AUTH: "1", ...(options.env ?? {}) };
   const io: Io = {
-    env: options.env ?? {},
+    env,
     stdout: (t) => out.push(t),
     stderr: (t) => err.push(t),
     interactive: options.interactive ?? false,

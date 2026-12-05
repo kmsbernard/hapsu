@@ -30,15 +30,17 @@ describe("hapsu (top level)", () => {
   });
 
   it.each([
+    [["help", "auth"], "hapsu auth login"],
+    [["auth", "--help"], "OS keychain"],
     [["help", "init"], "hapsu init [--name <instance>"],
     [["init", "--help"], "The ingest Worker never receives a token"],
-    [["help", "upgrade"], "hapsu upgrade --name <instance>"],
+    [["help", "upgrade"], "hapsu upgrade [--name <instance>]"],
     [["upgrade", "--help"], "--only <app>"],
-    [["help", "status"], "hapsu status --name <instance>"],
+    [["help", "status"], "hapsu status [--name <instance>]"],
     [["status", "--help"], "--hours <n>"],
     [["help", "webhook"], "hapsu webhook add <source>"],
     [["webhook", "--help"], "INGEST_WEBHOOK_<SOURCE>"],
-    [["help", "teardown"], "hapsu teardown --name <instance>"],
+    [["help", "teardown"], "hapsu teardown [--name <instance>]"],
     [["teardown", "--help"], "cannot be undone"],
     [["help", "queue-delete-user"], "hapsu queue-delete-user <user-id> --project"],
     [["queue-delete-user", "--help"], "hapsu queue-delete-user --cancel"],
@@ -87,14 +89,19 @@ describe("hapsu (top level)", () => {
   });
 
   it.each([
-    [["status"], "hapsu status needs --name <instance>"],
-    [["upgrade"], "hapsu upgrade needs --name <instance>"],
-    [["teardown"], "hapsu teardown needs --name <instance>"],
-    [["webhook", "add", "revenuecat"], "hapsu webhook add needs --name <instance>"],
-  ])("requires --name for %j", async (argv, expected) => {
+    [["upgrade"], "hapsu upgrade requires an explicit --name <instance>"],
+    [["teardown"], "hapsu teardown requires an explicit --name <instance>"],
+    [["webhook", "add", "revenuecat"], "hapsu webhook add requires an explicit --name <instance>"],
+  ])("requires --name in non-interactive mode for %j", async (argv, expected) => {
     const res = await run(argv);
     expect(res.code).toBe(2);
     expect(res.stderr).toContain(expected);
+  });
+
+  it("checks deploy token before auto-discovering instance on status without --name", async () => {
+    const res = await run(["status"]);
+    expect(res.code).toBe(2);
+    expect(res.stderr).toContain("missing deploy token");
   });
 });
 
@@ -113,7 +120,11 @@ describe("published bundle", () => {
     expect(specifiers.size).toBeGreaterThan(0);
     expect(bundle).not.toMatch(/\bimport\(\s*["'`]/);
     expect(bundle).not.toMatch(/\brequire\(\s*["'`]/);
-    const allowed = new Set(Object.keys(pkg.dependencies));
+    const allowed = new Set([
+      ...Object.keys(pkg.dependencies),
+      ...Object.keys(pkg.optionalDependencies ?? {}),
+    ]);
+    expect(pkg.optionalDependencies?.["@napi-rs/keyring"]).toBe("2.1.2");
     const bad = [...specifiers].filter((s) => !s.startsWith("node:") && !allowed.has(s));
     expect(bad).toEqual([]);
     expect(bundle).not.toContain("workspace:");

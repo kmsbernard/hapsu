@@ -1,3 +1,4 @@
+import { AUTH_HELP, authCommand } from "./commands/auth.ts";
 import {
   INIT_HELP,
   initCommand,
@@ -14,7 +15,7 @@ import { IMPORT_HELP, importCommand } from "./commands/import.ts";
 import { QUEUE_HELP, queueDeleteUser } from "./commands/queue-delete-user.ts";
 import { TOOL_HELP, tool } from "./commands/tool.ts";
 import { TOKEN_ENV } from "./config.ts";
-import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, type Io, redacting, UsageError } from "./io.ts";
+import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, type Io, Redactor, UsageError } from "./io.ts";
 
 /** package.json version, set at build time (build.mjs) and in tests (vitest.config.ts). */
 declare const HAPSU_VERSION: string;
@@ -31,6 +32,11 @@ interface Command {
  * argv and dispatch themselves.
  */
 const COMMANDS: Readonly<Record<string, Command>> = {
+  auth: {
+    summary: "Manage local Cloudflare deploy-token authentication (login, status, logout)",
+    help: AUTH_HELP,
+    run: authCommand,
+  },
   init: {
     summary: "Create or resume a Hapsu deployment in your Cloudflare account",
     help: INIT_HELP,
@@ -102,7 +108,10 @@ export async function main(argv: readonly string[], rawIo: Io): Promise<number> 
     "HAPSU_DATA_TOKEN",
     "HAPSU_SQL_TOKEN",
   ];
-  const io = redacting(rawIo, Object.fromEntries(secretNames.map((n) => [n, rawIo.env[n]])));
+  const rootRedactor =
+    rawIo.redactor ?? new Redactor(Object.fromEntries(secretNames.map((n) => [n, rawIo.env[n]])));
+  for (const n of secretNames) rootRedactor.add(n, rawIo.env[n]);
+  const io = rawIo.redactor ? rawIo : rootRedactor.wrap(rawIo);
   const [first, ...rest] = argv;
   try {
     if (first === undefined) {

@@ -16,6 +16,7 @@
  * deterministic and flag-driven.
  */
 
+import { TOKEN_ENV } from "../config.ts";
 import { EXIT_FAILED, type Io, Redactor } from "../io.ts";
 import type { RetryDeps } from "../net.ts";
 import {
@@ -25,8 +26,16 @@ import {
   preflightAccess,
 } from "./access.ts";
 import { CloudflareApi } from "./api.ts";
+import {
+  createStoredAuthManager,
+  formatShortAccountId,
+  isStoredAuthBlockedByCi,
+  isStoredAuthDisabled,
+  offerSaveDeployTokenToKeychain,
+} from "./auth-resolver.ts";
 import type { TokenScope } from "./blockers.ts";
-import { type Check, deps, type Tokens } from "./context.ts";
+import { type Check, deps, envValue, explicitAccountId, type Tokens } from "./context.ts";
+import { discoverAccountInstances } from "./discovery.ts";
 import {
   type CustomDomainConfig,
   type PlannedDomainTarget,
@@ -51,7 +60,11 @@ import { discover, isComplete } from "./instance.ts";
 import { instanceNames } from "./naming.ts";
 import { runAccountPreflightWithRepair } from "./remediate.ts";
 import type { DeploySource, QuotaBudgets } from "./source.ts";
-import { resolveDataAndSqlTokens, resolveDeployTokenAndAccount } from "./tokens-guide.ts";
+import {
+  type DeployTokenPhaseResult,
+  resolveDataAndSqlTokens,
+  resolveDeployTokenAndAccount,
+} from "./tokens-guide.ts";
 import { CancelledError, type WizardUi, withSpinner } from "./ui.ts";
 
 type QuotaPresetId = "standard" | "light" | "high" | "custom";
@@ -173,9 +186,13 @@ export interface GuidedInitInput {
 export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<number> {
   const d = deps(rawIo);
   const retry: RetryDeps = { sleep: rawIo.sleep, now: () => rawIo.now().getTime() };
+  // Dedicated progress redactor (runInit adds new write-key/mcp-token to it so they stay off
+  // stderr while still printing once on stdout). Deploy/data/sql/account are also mirrored to
+  // `rawIo.redactor` so main()'s top-level catch always scrubs stored/pasted tokens (B1).
   const redactor = new Redactor();
   const safeIo = redactor.wrap(rawIo);
   const ui = d.ui(safeIo, { scrub: (text) => redactor.scrub(text) });
+  const authManager = createStoredAuthManager(safeIo);
 
   // Pre-deploy wizard phase: track whether account-level state changed (Paid/R2/workers.dev)
   // so cancellation copy never falsely claims "Nothing was created."
@@ -206,16 +223,102 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
     ui.info(`Deployment source: ${input.source.description}`);
 
     // Phase 1A: Deploy token & Cloudflare account resolution
-    const phase1a = await resolveDeployTokenAndAccount({
-      env: rawIo.env,
-      ...(input.accountIdFlag !== undefined ? { accountIdFlag: input.accountIdFlag } : {}),
-      io: safeIo,
-      ui,
-      redactor,
-      openBrowser: d.openBrowser,
-      fetch: rawIo.fetch,
-      retry,
-    });
+    // Check stored credentials first when no env deploy token is set (and not disabled by CI/env).
+    let storedPhase1a: DeployTokenPhaseResult | undefined;
+
+    if (
+      !envValue(rawIo.env, TOKEN_ENV) &&
+      !isStoredAuthDisabled(rawIo.env) &&
+      !isStoredAuthBlockedByCi(rawIo.env)
+    ) {
+      const loadedCfg = authManager.loadConfig();
+      const storedAccounts = loadedCfg.config.accounts;
+      const storedIds = Object.keys(storedAccounts);
+      const explicitAcct = explicitAccountId(input.accountIdFlag, rawIo.env);
+
+      let chosenAccountId: string | undefined;
+      if (explicitAcct) {
+        // Explicit --account-id: use stored token if present, otherwise fall through to paste flow.
+        if (storedAccounts[explicitAcct]) chosenAccountId = explicitAcct;
+      } else if (storedIds.length > 0) {
+        const NEW_ACCT = "__new__";
+        const defaultId =
+          loadedCfg.config.defaultAccountId && storedAccounts[loadedCfg.config.defaultAccountId]
+            ? loadedCfg.config.defaultAccountId
+            : storedIds[0];
+        const choice = await ui.select<string>({
+          message: "Cloudflare deploy authentication",
+          ...(defaultId ? { initialValue: defaultId } : {}),
+          options: [
+            ...storedIds.map((id) => {
+              const a = storedAccounts[id];
+              const backend =
+                a?.credentialBackend === "insecure-file"
+                  ? "plaintext file"
+                  : authManager.keychain.name;
+              const labelName = a?.name
+                ? `${a.name} (${formatShortAccountId(id)})`
+                : formatShortAccountId(id);
+              return {
+                value: id,
+                label: `Use saved deploy token for ${labelName}`,
+                hint: `${backend}${id === loadedCfg.config.defaultAccountId ? ", default" : ""}`,
+              };
+            }),
+            {
+              value: NEW_ACCT,
+              label: "Use a different account / paste a new token",
+            },
+          ],
+        });
+        if (choice !== NEW_ACCT) chosenAccountId = choice;
+      }
+
+      if (chosenAccountId) {
+        try {
+          const loaded = await authManager.loadToken(chosenAccountId);
+          if (loaded) {
+            const acctMeta = storedAccounts[chosenAccountId];
+            redactor.add("account", chosenAccountId);
+            redactor.add("deploy", loaded.token);
+            rawIo.redactor?.add("account", chosenAccountId);
+            rawIo.redactor?.add("deploy", loaded.token);
+            const acctLabel = acctMeta?.name
+              ? `${acctMeta.name} (${formatShortAccountId(chosenAccountId)})`
+              : formatShortAccountId(chosenAccountId);
+            ui.info(`Auth: ${loaded.backendLabel} · ${acctLabel}`);
+            storedPhase1a = {
+              deploy: loaded.token,
+              accountId: chosenAccountId,
+              ...(acctMeta?.name ? { accountName: acctMeta.name } : {}),
+              accountPicked: storedIds.length > 1,
+              deployScope: acctMeta?.tokenScope ?? "account",
+              pastedDeploy: false,
+              deployTokenFromEnv: false,
+            };
+          }
+        } catch (err) {
+          ui.warn(
+            `Could not read saved deploy token (${err instanceof Error ? err.message : String(err)}); falling back to interactive token setup.`,
+          );
+        }
+      }
+    }
+
+    const phase1a =
+      storedPhase1a ??
+      (await resolveDeployTokenAndAccount({
+        env: rawIo.env,
+        ...(input.accountIdFlag !== undefined ? { accountIdFlag: input.accountIdFlag } : {}),
+        io: safeIo,
+        ui,
+        redactor,
+        openBrowser: d.openBrowser,
+        fetch: rawIo.fetch,
+        retry,
+      }));
+    rawIo.redactor?.add("account", phase1a.accountId);
+    rawIo.redactor?.add("deploy", phase1a.deploy);
 
     // Phase 1B: Account-state & local preflight (Paid / R2 / workers.dev / Docker / Wrangler)
     // Runs BEFORE Phase 1C (HAPSU_DATA_TOKEN) so R2 is enabled before asking for an R2 token.
@@ -253,6 +356,20 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
       return EXIT_FAILED;
     }
 
+    // Prompt to save a freshly pasted full deploy token to OS keychain (never saves env tokens).
+    if (!input.dryRun && (phase1a.pastedDeploy || phase1b.pastedDeployToken)) {
+      await offerSaveDeployTokenToKeychain({
+        io: safeIo,
+        ui,
+        manager: authManager,
+        accountId: phase1a.accountId,
+        ...(phase1a.accountName ? { accountName: phase1a.accountName } : {}),
+        token: phase1b.deployToken,
+        tokenScope: phase1b.deployScope,
+        singleToken: input.singleToken,
+      });
+    }
+
     // Phase 1C: Data (HAPSU_DATA_TOKEN) & optional SQL token (now that R2 is enabled)
     const phase1c = await resolveDataAndSqlTokens({
       env: rawIo.env,
@@ -270,6 +387,10 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
     });
 
     const tokens = phase1c.tokens;
+    rawIo.redactor?.add("deploy", tokens.deploy);
+    rawIo.redactor?.add("data", tokens.data);
+    rawIo.redactor?.add("sql", tokens.sql);
+    rawIo.redactor?.add("analytics", tokens.analytics);
     const accountId = phase1a.accountId;
     const accountPicked = phase1a.accountPicked;
     const pastedTokens = [
@@ -320,6 +441,18 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
       instanceName = generateInstanceName(input.labelFlag, d.randomBytes);
       ui.info(`Instance name: ${instanceName} (from --label ${input.labelFlag})`);
     } else {
+      // Surface an informational notice if partial instances exist, without auto-resuming.
+      const existingCandidates = await discoverAccountInstances(api).catch(() => []);
+      const partials = existingCandidates.filter((c) => c.partial);
+      if (partials.length > 0) {
+        const first = partials[0];
+        if (first) {
+          ui.info(
+            `Note: found ${partials.length} partial instance${partials.length === 1 ? "" : "s"} in this account (${partials.map((p) => p.name).join(", ")}). ` +
+              `To resume or remove instead of creating a new one: \`hapsu init --name ${first.name}\` or \`hapsu teardown --name ${first.name}\`.`,
+          );
+        }
+      }
       const answeredLabel = await ui.text({
         message: "Instance label (generates hapsu-<label>-<6chars>)",
         placeholder: "cf",

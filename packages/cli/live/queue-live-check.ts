@@ -21,7 +21,7 @@ if (!bucket || !accountId || !token)
   throw new Error("run under provision.py with CF_API_TOKEN set");
 
 const scrub = (s: string) => s.split(token).join("<token>").split(accountId).join("<account>");
-const cliEnv = { ...env, HAPSU_BUCKET: bucket };
+const cliEnv = { ...env, HAPSU_BUCKET: bucket, HAPSU_NO_STORED_AUTH: "1" };
 const P = "c4_live";
 
 execFileSync(process.execPath, ["build.mjs"], { cwd: CLI_DIR });

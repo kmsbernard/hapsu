@@ -41,6 +41,7 @@ node packages/cli/dist/hapsu.js teardown --name <instance>
 |---|---|---|
 | `packages/schema` | Single source of truth for stream schemas (`tables/*.json`), generated Pipelines schemas (`streams/`) and TS types, Zod validators | **Lead only** |
 | `packages/core` | Pure normalization logic with no Workers API dependencies | Ingest (I). Public interface changes merged by lead |
+| `packages/cli` | `hapsu` CLI (`auth`, `init`, `status`, `upgrade`, `webhook`, `teardown`, `import`, `queue-delete-user`, `tool`) | Deploy DX (D) |
 | `apps/ingest` | `hapsu-ingest` Worker | Ingest (I) |
 | `apps/mcp` | `hapsu-mcp` Worker | Query (M) |
 | `apps/jobs` | `hapsu-jobs` Worker and PyIceberg container | Cleanup (C) |
@@ -70,6 +71,7 @@ Paths outside your track are read-only. If you need changes in another track's c
 
 - Unprefixed resources or production-named streams (`events_stream`, `identity_edges_stream`) may only be created or deleted after G2 with human approval.
 - Pass tokens only via the `CF_API_TOKEN` environment variable. Never leave tokens in the repo, logs, reports, or PR descriptions. Do not write account IDs into reports either.
+- Set `HAPSU_NO_STORED_AUTH=1` when running agents, `e2e/`, `poc/`, or `packages/cli/live/` harnesses on a developer machine so automated runs never accidentally read or mutate a developer's personal OS keychain / `~/.config/hapsu` credentials.
 - Do not grant R2 Admin tokens to the Ingest track. `hapsu-ingest` uses only Pipelines bindings.
 - Public HTTP endpoints on streams are open without authentication, so keep them disabled by default. Only harnesses that run without Workers may pass `--http-ingest`.
 - Cost-incurring runs (PoC 1 bulk load, PoC 2 soak, PoC 5 attack simulation) require documenting the estimated cost and obtaining human approval before starting.

@@ -20,6 +20,12 @@ import {
   type WorkflowInstanceSummary,
 } from "../cf/api.ts";
 import {
+  createStoredAuthManager,
+  formatShortAccountId,
+  isStoredAuthBlockedByCi,
+  isStoredAuthDisabled,
+} from "../cf/auth-resolver.ts";
+import {
   type Blocker,
   type BlockerCode,
   buildPreflightBlocker,
@@ -789,7 +795,66 @@ async function runImportPostHog(
     let accountName: string | undefined;
     let cfTokenScope: "account" | "user" = "account";
 
-    if (ui) {
+    // Check stored deploy credentials when env token is unset (B2: import reads stored deploy
+    // tokens, but NEVER saves a narrow import-only token under cf-deploy:<accountId>).
+    let storedImportAuth:
+      | {
+          readonly token: string;
+          readonly accountId: string;
+          readonly accountName?: string;
+          readonly scope: "account" | "user";
+          readonly backendLabel: string;
+        }
+      | undefined;
+
+    if (
+      !envValue(io.env, TOKEN_ENV) &&
+      !isStoredAuthDisabled(io.env) &&
+      !isStoredAuthBlockedByCi(io.env)
+    ) {
+      const authManager = createStoredAuthManager(io);
+      const loadedCfg = authManager.loadConfig();
+      const storedAccounts = loadedCfg.config.accounts;
+      const storedIds = Object.keys(storedAccounts);
+      const explicitAcct =
+        accountFlag || io.env.CLOUDFLARE_ACCOUNT_ID?.trim() || io.env.CF_ACCOUNT_ID?.trim();
+      const targetAcct =
+        explicitAcct ??
+        (loadedCfg.config.defaultAccountId && storedAccounts[loadedCfg.config.defaultAccountId]
+          ? loadedCfg.config.defaultAccountId
+          : storedIds.length === 1
+            ? storedIds[0]
+            : undefined);
+      if (targetAcct && storedAccounts[targetAcct]) {
+        const loaded = await authManager.loadToken(targetAcct).catch(() => null);
+        if (loaded) {
+          const acctMeta = storedAccounts[targetAcct];
+          storedImportAuth = {
+            token: loaded.token,
+            accountId: targetAcct,
+            ...(acctMeta?.name ? { accountName: acctMeta.name } : {}),
+            scope: acctMeta?.tokenScope ?? "account",
+            backendLabel: loaded.backendLabel,
+          };
+        }
+      }
+    }
+
+    if (storedImportAuth) {
+      cfToken = storedImportAuth.token;
+      accountId = storedImportAuth.accountId;
+      accountName = storedImportAuth.accountName;
+      cfTokenScope = storedImportAuth.scope;
+      redactor.add("cf-token", cfToken);
+      redactor.add("account", accountId);
+      io.redactor?.add("cf-token", cfToken);
+      io.redactor?.add("account", accountId);
+      const acctLabel = accountName
+        ? `${accountName} (${formatShortAccountId(accountId)})`
+        : formatShortAccountId(accountId);
+      if (ui) ui.info(`Auth: ${storedImportAuth.backendLabel} · ${acctLabel}`);
+      else io.stderr(`Auth: ${storedImportAuth.backendLabel} · ${acctLabel}\n`);
+    } else if (ui) {
       const resolved = await resolveDeployTokenAndAccount({
         env: io.env,
         ...(accountFlag ? { accountIdFlag: accountFlag } : {}),
@@ -807,6 +872,8 @@ async function runImportPostHog(
       cfTokenScope = resolved.deployScope;
       redactor.add("cf-token", cfToken);
       redactor.add("account", accountId);
+      io.redactor?.add("cf-token", cfToken);
+      io.redactor?.add("account", accountId);
 
       // Env tokens bypass paste-time probing in resolveDeployTokenAndAccount — verify read access now.
       if (resolved.deployTokenFromEnv) {
@@ -826,12 +893,16 @@ async function runImportPostHog(
     } else {
       const envToken = envValue(io.env, TOKEN_ENV);
       if (!envToken) {
-        throw missingError([`Cloudflare API token: ${TOKEN_ENV.join(" / ")} (env only)`]);
+        throw missingError([
+          `Cloudflare API token: ${TOKEN_ENV.join(" / ")} (or run \`hapsu auth login\` locally)`,
+        ]);
       }
       cfToken = envToken;
       redactor.add("cf-token", cfToken);
+      io.redactor?.add("cf-token", cfToken);
       accountId = await resolveAccount(accountFlag, io.env, cfToken, io.fetch, retry);
       redactor.add("account", accountId);
+      io.redactor?.add("account", accountId);
     }
 
     let api = makeApi(cfToken, accountId);
