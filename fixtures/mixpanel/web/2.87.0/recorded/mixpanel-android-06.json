@@ -1,0 +1,42 @@
+{
+  "format": 2,
+  "scenario": "mixpanel-android",
+  "seq": 6,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "mixpanel-browser",
+    "version": "2.87.0",
+    "device": "Pixel 7 (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-05T17:09:05.266Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/engage/",
+    "query": "ip=1&_=1796490545266",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "origin": "http://127.0.0.1:52777",
+      "referer": "http://127.0.0.1:52777/",
+      "user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36"
+    },
+    "body_base64": "ZGF0YT1leUlrYzJWMElqcDdJaVJ2Y3lJNklrRnVaSEp2YVdRaUxDSWtZbkp2ZDNObGNpSTZJa05vY205dFpTSXNJaVJpY205M2MyVnlYM1psY25OcGIyNGlPakUxT1N3aWRHbGxjaUk2SW1WNFlXMXdiR1VpZlN3aUpIUnZhMlZ1SWpvaVJrRkxSVjlOU1ZoUVFVNUZURjlVVDB0RlRsOTNaV0l3TURBd01EQXdNREVpTENJa1pHbHpkR2x1WTNSZmFXUWlPaUp6ZVc1MGFHVjBhV010ZDJWaUxYVnpaWElpTENJa1pHVjJhV05sWDJsa0lqb2lOR1F6WWpNMk5XSXROek01WVMwME5UVTJMVGd5TURrdE1EQmlPR0k0WTJRM01EZzBJaXdpSkhWelpYSmZhV1FpT2lKemVXNTBhR1YwYVdNdGQyVmlMWFZ6WlhJaWZRJTNEJTNE",
+    "body_text": "data=eyIkc2V0Ijp7IiRvcyI6IkFuZHJvaWQiLCIkYnJvd3NlciI6IkNocm9tZSIsIiRicm93c2VyX3ZlcnNpb24iOjE1OSwidGllciI6ImV4YW1wbGUifSwiJHRva2VuIjoiRkFLRV9NSVhQQU5FTF9UT0tFTl93ZWIwMDAwMDAwMDEiLCIkZGlzdGluY3RfaWQiOiJzeW50aGV0aWMtd2ViLXVzZXIiLCIkZGV2aWNlX2lkIjoiNGQzYjM2NWItNzM5YS00NTU2LTgyMDktMDBiOGI4Y2Q3MDg0IiwiJHVzZXJfaWQiOiJzeW50aGV0aWMtd2ViLXVzZXIifQ%3D%3D"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:52777",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

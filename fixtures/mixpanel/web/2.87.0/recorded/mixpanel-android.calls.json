@@ -1,0 +1,48 @@
+{
+  "calls": [
+    {
+      "marker": "mixpanel-android#2",
+      "kind": "page"
+    },
+    {
+      "marker": "mixpanel-android#3",
+      "kind": "page"
+    },
+    {
+      "kind": "identify",
+      "user": "synthetic-web-user",
+      "edge": true
+    },
+    {
+      "marker": "mixpanel-android#4",
+      "kind": "page"
+    },
+    {
+      "marker": "mixpanel-android#5",
+      "kind": "page"
+    },
+    {
+      "marker": "mixpanel-android#6",
+      "kind": "track",
+      "name": "Synthetic Anonymous"
+    },
+    {
+      "kind": "identify",
+      "user": "synthetic-web-user",
+      "edge": true
+    },
+    {
+      "kind": "group"
+    },
+    {
+      "marker": "mixpanel-android#7",
+      "kind": "track",
+      "name": "Synthetic Identified",
+      "user": "synthetic-web-user"
+    },
+    {
+      "marker": "mixpanel-android#8",
+      "kind": "page"
+    }
+  ]
+}

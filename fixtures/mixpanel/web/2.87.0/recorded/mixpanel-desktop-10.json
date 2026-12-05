@@ -1,0 +1,42 @@
+{
+  "format": 2,
+  "scenario": "mixpanel-desktop",
+  "seq": 10,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "mixpanel-browser",
+    "version": "2.87.0",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-05T17:08:56.269Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/engage/",
+    "query": "ip=1&_=1796490536268",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "origin": "http://127.0.0.1:52777",
+      "referer": "http://127.0.0.1:52777/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36"
+    },
+    "body_base64": "ZGF0YT1leUlrYzJWMFgyOXVZMlVpT25zaUpHbHVhWFJwWVd4ZmNtVm1aWEp5WlhJaU9pSm9kSFJ3T2k4dmJHOWpZV3hvYjNOME9qVXlOemMzTHlJc0lpUnBibWwwYVdGc1gzSmxabVZ5Y21sdVoxOWtiMjFoYVc0aU9pSnNiMk5oYkdodmMzUTZOVEkzTnpjaWZTd2lKSFJ2YTJWdUlqb2lSa0ZMUlY5TlNWaFFRVTVGVEY5VVQwdEZUbDkzWldJd01EQXdNREF3TURFaUxDSWtaR2x6ZEdsdVkzUmZhV1FpT2lKemVXNTBhR1YwYVdNdGQyVmlMWFZ6WlhJaUxDSWtaR1YyYVdObFgybGtJam9pWkRjNE5EVm1NR0l0WVRkallTMDBabUk1TFRnMk1HWXROVFZoT1dJMk9XVmtZVGc1SWl3aUpIVnpaWEpmYVdRaU9pSnplVzUwYUdWMGFXTXRkMlZpTFhWelpYSWlmUSUzRCUzRA==",
+    "body_text": "data=eyIkc2V0X29uY2UiOnsiJGluaXRpYWxfcmVmZXJyZXIiOiJodHRwOi8vbG9jYWxob3N0OjUyNzc3LyIsIiRpbml0aWFsX3JlZmVycmluZ19kb21haW4iOiJsb2NhbGhvc3Q6NTI3NzcifSwiJHRva2VuIjoiRkFLRV9NSVhQQU5FTF9UT0tFTl93ZWIwMDAwMDAwMDEiLCIkZGlzdGluY3RfaWQiOiJzeW50aGV0aWMtd2ViLXVzZXIiLCIkZGV2aWNlX2lkIjoiZDc4NDVmMGItYTdjYS00ZmI5LTg2MGYtNTVhOWI2OWVkYTg5IiwiJHVzZXJfaWQiOiJzeW50aGV0aWMtd2ViLXVzZXIifQ%3D%3D"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:52777",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

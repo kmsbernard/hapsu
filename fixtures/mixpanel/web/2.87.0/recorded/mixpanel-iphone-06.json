@@ -1,0 +1,42 @@
+{
+  "format": 2,
+  "scenario": "mixpanel-iphone",
+  "seq": 6,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "mixpanel-browser",
+    "version": "2.87.0",
+    "device": "iPhone 15 (webkit 27.2)"
+  },
+  "received_at": "2026-12-05T17:09:00.887Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/engage/",
+    "query": "ip=1&_=1796490540886",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "origin": "http://127.0.0.1:52777",
+      "referer": "http://127.0.0.1:52777/",
+      "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1"
+    },
+    "body_base64": "ZGF0YT1leUlrYzJWMElqcDdJaVJ2Y3lJNkltbFBVeUlzSWlSaWNtOTNjMlZ5SWpvaVRXOWlhV3hsSUZOaFptRnlhU0lzSWlSaWNtOTNjMlZ5WDNabGNuTnBiMjRpT2pJM0xqSXNJblJwWlhJaU9pSmxlR0Z0Y0d4bEluMHNJaVIwYjJ0bGJpSTZJa1pCUzBWZlRVbFlVRUZPUlV4ZlZFOUxSVTVmZDJWaU1EQXdNREF3TURBeElpd2lKR1JwYzNScGJtTjBYMmxrSWpvaWMzbHVkR2hsZEdsakxYZGxZaTExYzJWeUlpd2lKR1JsZG1salpWOXBaQ0k2SW1Nd05tSXdNRE0zTFRrNU56TXRORGRrWVMxaU5qSXpMVGs0WVRZeE5UbGxPVEpsT1NJc0lpUjFjMlZ5WDJsa0lqb2ljM2x1ZEdobGRHbGpMWGRsWWkxMWMyVnlJbjAlM0Q=",
+    "body_text": "data=eyIkc2V0Ijp7IiRvcyI6ImlPUyIsIiRicm93c2VyIjoiTW9iaWxlIFNhZmFyaSIsIiRicm93c2VyX3ZlcnNpb24iOjI3LjIsInRpZXIiOiJleGFtcGxlIn0sIiR0b2tlbiI6IkZBS0VfTUlYUEFORUxfVE9LRU5fd2ViMDAwMDAwMDAxIiwiJGRpc3RpbmN0X2lkIjoic3ludGhldGljLXdlYi11c2VyIiwiJGRldmljZV9pZCI6ImMwNmIwMDM3LTk5NzMtNDdkYS1iNjIzLTk4YTYxNTllOTJlOSIsIiR1c2VyX2lkIjoic3ludGhldGljLXdlYi11c2VyIn0%3D"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:52777",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

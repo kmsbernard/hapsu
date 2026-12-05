@@ -352,7 +352,13 @@ describe("generic Level 1 fixture replay (H1a + H1b + H2a Layer 2)", () => {
 
       for (const cov of report.coverage) {
         expect(cov.skipped, `${cov.protocol}/${cov.senderId} skipped`).toBe(0);
-        expect(cov.total, `${cov.protocol}/${cov.senderId} has fixtures`).toBeGreaterThan(0);
+        const manifest = MANIFESTS.find((m) => m.protocol === cov.protocol);
+        const isDeclaredUncoveredSender = Boolean(
+          manifest?.uncovered?.some((u) => u.kind === "sender" && u.target === cov.senderId),
+        );
+        if (!isDeclaredUncoveredSender) {
+          expect(cov.total, `${cov.protocol}/${cov.senderId} has fixtures`).toBeGreaterThan(0);
+        }
       }
     }
 

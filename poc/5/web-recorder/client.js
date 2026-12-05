@@ -45,6 +45,29 @@ window.startRecorder = async ({ protocol, capture, key, batching, automatic }) =
       identify: () => sdk.identify("synthetic-web-user", { tier: "example" }),
       group: () => sdk.group("company", "synthetic-web-group", { plan: "example" }),
     };
+  } else if (protocol === "mixpanel") {
+    const { default: mixpanel } = await import("/mixpanel.mjs");
+    mixpanel.init(key, {
+      api_host: capture,
+      batch_requests: Boolean(batching),
+      batch_flush_interval_ms: 250,
+      track_pageview: Boolean(automatic),
+      persistence: "localStorage",
+      autocapture: false,
+      ignore_dnt: true,
+    });
+    window.actions = {
+      page: (_name, marker) => mixpanel.track_pageview(marker ? { hapsu_step: marker } : undefined),
+      track: (name, marker) => mixpanel.track(name, marker ? { hapsu_step: marker } : undefined),
+      identify: () => {
+        mixpanel.identify("synthetic-web-user");
+        mixpanel.people.set({ tier: "example" });
+      },
+      group: () => {
+        mixpanel.set_group("company", "synthetic-web-group");
+        mixpanel.get_group("company", "synthetic-web-group").set({ plan: "example" });
+      },
+    };
   } else {
     throw new Error(`Unsupported web recorder protocol in client.js: ${String(protocol)}`);
   }

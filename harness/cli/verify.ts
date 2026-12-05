@@ -178,6 +178,10 @@ export async function runVerify(args: readonly string[]): Promise<number> {
       );
       return 2;
     }
+    const hasAdapter =
+      Boolean(manifest.adapter) ||
+      fs.existsSync(path.join(REPO_ROOT, "apps/ingest/src/adapters", service.protocol, "index.ts"));
+    const upstream = hasAdapter ? "worker" : "stub";
     const res = spawnSync(
       process.execPath,
       [
@@ -187,7 +191,7 @@ export async function runVerify(args: readonly string[]): Promise<number> {
         "--mode",
         "payloads",
         "--upstream",
-        "worker",
+        upstream,
       ],
       { cwd: REPO_ROOT, stdio: "inherit" },
     );

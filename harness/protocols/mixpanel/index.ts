@@ -1,0 +1,452 @@
+import {
+  base64ToBytes,
+  bytesToUtf8,
+  type DecodedRequest,
+  gunzipBytes,
+  isGzipMagic,
+  type ProtocolHarness,
+  type RawRequest,
+  type RequestClassification,
+  type Sender,
+  type StubResponse,
+  type WireEvent,
+  type WireSpec,
+} from "../../core/index.ts";
+import credentials from "../../credentials.json" with { type: "json" };
+import { renderMixpanel } from "./render.ts";
+
+const INGEST_PATHS = new Set(["/track", "/track/", "/engage", "/engage/", "/groups", "/groups/"]);
+const FLAGS_PATHS = new Set(["/flags", "/flags/"]);
+const FLAG_DEFS_PATHS = new Set(["/flags/definitions", "/flags/definitions/"]);
+const RECORD_PATHS = new Set(["/record", "/record/"]);
+const SETTINGS_PATHS = new Set(["/settings", "/settings/"]);
+
+const SUCCESS_BODY = { status: 1, error: null };
+
+function headerCI(headers: Readonly<Record<string, string>>, name: string): string | undefined {
+  const lower = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lower) return v;
+  }
+  return undefined;
+}
+
+function isMixpanelFlagDefinitions(request: RawRequest): boolean {
+  if (!FLAG_DEFS_PATHS.has(request.path)) return false;
+  const ua = headerCI(request.headers, "user-agent")?.toLowerCase() ?? "";
+  if (ua.includes("posthog")) return false;
+  const params = new URLSearchParams(request.query);
+  const token = params.get("token") ?? "";
+  if (token.startsWith("phc_")) return false;
+  const auth = headerCI(request.headers, "authorization") ?? "";
+  if (auth.startsWith("Bearer phx_")) return false;
+  return true;
+}
+
+function classify(request: RawRequest): RequestClassification {
+  const method = request.method.toUpperCase();
+  if (method === "POST" && INGEST_PATHS.has(request.path)) {
+    return { kind: "ingest" };
+  }
+  if (method === "GET" && (FLAGS_PATHS.has(request.path) || SETTINGS_PATHS.has(request.path))) {
+    return { kind: "aux" };
+  }
+  if (method === "GET" && isMixpanelFlagDefinitions(request)) {
+    return { kind: "aux" };
+  }
+  if (method === "POST" && RECORD_PATHS.has(request.path)) {
+    return { kind: "aux" };
+  }
+  if (method === "OPTIONS") {
+    if (FLAGS_PATHS.has(request.path)) {
+      // PostHog uses POST /flags/ (CORS preflight Access-Control-Request-Method: POST);
+      // Mixpanel uses GET /flags/.
+      const reqMethod = headerCI(request.headers, "access-control-request-method")?.toUpperCase();
+      if (reqMethod === "POST") return { kind: "unknown" };
+      return { kind: "aux" };
+    }
+    if (
+      INGEST_PATHS.has(request.path) ||
+      isMixpanelFlagDefinitions(request) ||
+      RECORD_PATHS.has(request.path) ||
+      SETTINGS_PATHS.has(request.path)
+    ) {
+      return { kind: "aux" };
+    }
+  }
+  return { kind: "unknown" };
+}
+
+function tryParseJson(text: string): unknown | null {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function tryParseDataParam(rawData: string): unknown | null {
+  const trimmed = rawData.trim();
+  if (!trimmed) return null;
+  // 1. Plain JSON array/object (Python SDK & RN JS mode)
+  if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+    return tryParseJson(trimmed);
+  }
+  // 2. Base64-encoded JSON (Web SDK & RN Android)
+  try {
+    const decoded = bytesToUtf8(base64ToBytes(trimmed));
+    return tryParseJson(decoded);
+  } catch {
+    return null;
+  }
+}
+
+async function decode(request: RawRequest): Promise<DecodedRequest> {
+  if (!request.body || request.body.length === 0) {
+    return { text: null, json: null };
+  }
+  const ce = headerCI(request.headers, "content-encoding")?.toLowerCase() ?? "";
+  const gzip = ce.includes("gzip") || isGzipMagic(request.body);
+  let bytes = request.body;
+  if (gzip) {
+    try {
+      bytes = await gunzipBytes(request.body);
+    } catch {
+      return { text: null, json: null, parseError: "invalid gzip stream" };
+    }
+  }
+  const text = bytesToUtf8(bytes);
+  const trimmed = text.trim();
+
+  // Direct JSON body (RN iOS Swift & direct HTTP API / probes)
+  if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+    const parsed = tryParseJson(trimmed);
+    return {
+      text,
+      json: parsed,
+      ...(parsed === null ? { parseError: "invalid JSON body" } : {}),
+    };
+  }
+
+  // Form-encoded `data=<json or base64>` (Web XHR/sendBeacon, Python Consumer/BufferedConsumer, RN JS/Android)
+  const params = new URLSearchParams(text);
+  const dataField = params.get("data");
+  if (dataField !== null) {
+    const parsed = tryParseDataParam(dataField);
+    return {
+      text,
+      json: parsed,
+      ...(parsed === null ? { parseError: "invalid form data= payload" } : {}),
+    };
+  }
+
+  return { text, json: null, parseError: "unrecognized Mixpanel body encoding" };
+}
+
+function asArray(json: unknown): Record<string, unknown>[] {
+  if (Array.isArray(json)) {
+    return json.filter(
+      (item): item is Record<string, unknown> =>
+        typeof item === "object" && item !== null && !Array.isArray(item),
+    );
+  }
+  if (typeof json === "object" && json !== null) {
+    return [json as Record<string, unknown>];
+  }
+  return [];
+}
+
+function events(decoded: DecodedRequest, request: RawRequest): readonly WireEvent[] {
+  const records = asArray(decoded.json);
+  const path = request.path.replace(/\/$/, "");
+  const out: WireEvent[] = [];
+
+  if (path === "/engage") {
+    for (const _rec of records) {
+      out.push({
+        kind: "set_profile",
+        name: "$engage",
+      });
+    }
+    return out;
+  }
+
+  if (path === "/groups") {
+    for (const _rec of records) {
+      out.push({
+        kind: "group",
+        name: "$groups",
+      });
+    }
+    return out;
+  }
+
+  // `/track` events
+  for (const rec of records) {
+    const eventName = typeof rec.event === "string" ? rec.event : undefined;
+    const props =
+      typeof rec.properties === "object" && rec.properties !== null
+        ? (rec.properties as Record<string, unknown>)
+        : {};
+    const meta =
+      typeof rec.$mp_metadata === "object" && rec.$mp_metadata !== null
+        ? (rec.$mp_metadata as Record<string, unknown>)
+        : {};
+    const kind =
+      eventName === "$identify"
+        ? "identify"
+        : eventName === "$create_alias"
+          ? "alias"
+          : eventName === "$mp_web_page_view"
+            ? "page"
+            : eventName === "$mp_page_view"
+              ? "screen"
+              : "track";
+    const id =
+      typeof props.$insert_id === "string"
+        ? props.$insert_id
+        : typeof meta.$mp_event_id === "string"
+          ? meta.$mp_event_id
+          : undefined;
+    out.push({
+      id,
+      kind,
+      name: eventName,
+    });
+  }
+  return out;
+}
+
+function findKeys(decoded: DecodedRequest, request: RawRequest): readonly string[] {
+  const keys = new Set<string>();
+  const params = new URLSearchParams(request.query);
+  const qToken = params.get("token");
+  if (qToken) keys.add(qToken);
+
+  for (const rec of asArray(decoded.json)) {
+    if (typeof rec.$token === "string" && rec.$token.length > 0) {
+      keys.add(rec.$token);
+    }
+    if (typeof rec.properties === "object" && rec.properties !== null) {
+      const tok = (rec.properties as Record<string, unknown>).token;
+      if (typeof tok === "string" && tok.length > 0) keys.add(tok);
+    }
+  }
+  return [...keys];
+}
+
+function extractUserAgents(decoded: DecodedRequest, request: RawRequest): readonly string[] {
+  const uas = new Set<string>();
+  const ua = headerCI(request.headers, "user-agent");
+  if (ua) uas.add(ua);
+  for (const rec of asArray(decoded.json)) {
+    if (typeof rec.properties === "object" && rec.properties !== null) {
+      const props = rec.properties as Record<string, unknown>;
+      const lib = typeof props.mp_lib === "string" ? props.mp_lib : undefined;
+      const ver = typeof props.$lib_version === "string" ? props.$lib_version : undefined;
+      if (lib && ver) uas.add(`${lib}/${ver}`);
+      else if (lib) uas.add(lib);
+    }
+  }
+  return [...uas];
+}
+
+const stubResponses: readonly StubResponse[] = [
+  ...["/track", "/track/", "/engage", "/engage/", "/groups", "/groups/"].map((p) => ({
+    method: "POST",
+    path: p,
+    status: 200,
+    headers: { "content-type": "application/json" },
+    body: SUCCESS_BODY,
+  })),
+  ...["/flags", "/flags/"].map((p) => ({
+    method: "GET",
+    path: p,
+    status: 200,
+    headers: { "content-type": "application/json" },
+    body: { code: 200, flags: {} },
+  })),
+  ...["/flags/definitions", "/flags/definitions/"].map((p) => ({
+    method: "GET",
+    path: p,
+    status: 200,
+    headers: { "content-type": "application/json" },
+    body: { flags: [] },
+  })),
+  ...["/record", "/record/"].map((p) => ({
+    method: "POST",
+    path: p,
+    status: 200,
+    headers: { "content-type": "application/json" },
+    body: {},
+  })),
+  ...["/settings", "/settings/"].map((p) => ({
+    method: "GET",
+    path: p,
+    status: 200,
+    headers: { "content-type": "application/json" },
+    body: { sdk_config: { config: {} } },
+  })),
+  ...[
+    "/track",
+    "/track/",
+    "/engage",
+    "/engage/",
+    "/groups",
+    "/groups/",
+    "/flags",
+    "/flags/",
+    "/flags/definitions",
+    "/flags/definitions/",
+    "/record",
+    "/record/",
+    "/settings",
+    "/settings/",
+  ].map((p) => ({
+    method: "OPTIONS",
+    path: p,
+    status: 204,
+    body: null,
+  })),
+];
+
+function findWriteKeyForProject(projectId: string): string {
+  for (const [k, proj] of Object.entries(credentials.writeKeys)) {
+    if (proj === projectId) return k;
+  }
+  throw new Error(`Missing writeKey in harness/credentials.json for project "${projectId}"`);
+}
+
+const fakeKeys: Record<string, string> = {
+  python: findWriteKeyForProject("proj_mixpanel_py"),
+  web: findWriteKeyForProject("proj_mixpanel_web"),
+  "rn-ios": findWriteKeyForProject("proj_mixpanel_rn"),
+  "rn-android": findWriteKeyForProject("proj_mixpanel_rn"),
+  "rn-js": findWriteKeyForProject("proj_mixpanel_rn"),
+};
+
+const senders: readonly Sender[] = [
+  {
+    id: "python",
+    kind: "sdk",
+    class: "server",
+    runtime: "python-uv",
+    package: "mixpanel",
+    version: "5.6.0",
+    reportsAs: ["python"],
+    automated: true,
+    transport: "https-required",
+    driverScript: "apps/ingest/contract/sdk/mixpanel_contract.py",
+    steps: ["track", "identify", "alias", "set_profile", "group", "flush"],
+  },
+  {
+    id: "web",
+    kind: "sdk",
+    class: "client",
+    runtime: "web-playwright",
+    package: "mixpanel-browser",
+    version: "2.87.0",
+    reportsAs: ["web"],
+    automated: true,
+    transport: "http",
+    webDriver: {
+      assets: {
+        "/mixpanel.mjs": "./node_modules/mixpanel-browser/dist/mixpanel.module.js",
+      },
+      variants: [
+        { id: "mixpanel", batching: false, automaticArrival: true },
+        { id: "mixpanel-batching", batching: true },
+      ],
+    },
+    steps: ["track", "identify", "page", "group", "set_profile", "alias", "reset", "flush"],
+  },
+  {
+    id: "rn-ios",
+    kind: "sdk",
+    class: "client",
+    runtime: "rn-expo",
+    package: "mixpanel-react-native",
+    version: "4.1.0",
+    reportsAs: ["react-native", "swift", "iphone"],
+    automated: false,
+    transport: "http",
+    noBrowserPrivacyMarkersReason:
+      "Native iOS React Native app does not emit browser page URLs or browser User-Agent",
+    steps: ["track", "identify", "screen", "set_profile", "group", "alias", "reset", "flush"],
+  },
+  {
+    id: "rn-android",
+    kind: "sdk",
+    class: "client",
+    runtime: "rn-expo",
+    package: "mixpanel-react-native",
+    version: "4.1.0",
+    reportsAs: ["react-native", "android"],
+    automated: false,
+    transport: "http",
+    noBrowserPrivacyMarkersReason:
+      "Native Android React Native app does not emit browser page URLs or browser User-Agent",
+    steps: ["track", "identify", "screen", "set_profile", "group", "alias", "reset", "flush"],
+  },
+  {
+    id: "rn-js",
+    kind: "sdk",
+    class: "client",
+    runtime: "rn-expo",
+    package: "mixpanel-react-native",
+    version: "4.1.0",
+    reportsAs: ["react-native"],
+    automated: false,
+    transport: "http",
+    noBrowserPrivacyMarkersReason:
+      "React Native JS mode does not emit browser page URLs or browser User-Agent",
+    steps: ["track", "identify", "screen", "set_profile", "group", "alias", "reset", "flush"],
+  },
+];
+
+const wire: WireSpec = {
+  classify,
+  stubResponses,
+  decode,
+  events,
+  findKeys,
+  extractUserAgents,
+  fakeKeys,
+  render: renderMixpanel,
+};
+
+export const mixpanelManifest: ProtocolHarness = {
+  protocol: "mixpanel",
+  wire,
+  senders,
+  uncovered: [
+    {
+      kind: "journey",
+      target: "python:alias",
+      reason:
+        "mixpanel-python 5.6.0 hardcodes api.mixpanel.com for alias() regardless of Consumer api_host (mixpanel-plan §6)",
+    },
+    {
+      kind: "journey",
+      target: "web:alias",
+      reason: "Playwright web recorder journey does not invoke alias() yet",
+    },
+    {
+      kind: "sender",
+      target: "rn-ios",
+      reason:
+        "BLOCKED_NEEDS_HUMAN: requires physical iOS device or Simulator recording session (H3)",
+    },
+    {
+      kind: "sender",
+      target: "rn-android",
+      reason:
+        "BLOCKED_NEEDS_HUMAN: requires Android emulator/device recording session over LAN/10.0.2.2 (H3)",
+    },
+    {
+      kind: "sender",
+      target: "rn-js",
+      reason: "BLOCKED_NEEDS_HUMAN: requires RN JS-mode recording session (H3)",
+    },
+  ],
+};

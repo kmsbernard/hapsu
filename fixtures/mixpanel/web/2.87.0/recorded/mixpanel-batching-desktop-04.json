@@ -1,0 +1,42 @@
+{
+  "format": 2,
+  "scenario": "mixpanel-batching-desktop",
+  "seq": 4,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "mixpanel-browser",
+    "version": "2.87.0",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-05T17:08:57.294Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/track/",
+    "query": "verbose=1&ip=1&_=1796490537294",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "origin": "http://127.0.0.1:52777",
+      "referer": "http://127.0.0.1:52777/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36"
+    },
+    "body_base64": "ZGF0YT1XM3NpWlhabGJuUWlPaUlrYVdSbGJuUnBabmtpTENKd2NtOXdaWEowYVdWeklqcDdJaVJ2Y3lJNklsZHBibVJ2ZDNNaUxDSWtZbkp2ZDNObGNpSTZJa05vY205dFpTSXNJaVJqZFhKeVpXNTBYM1Z5YkNJNkltaDBkSEE2THk4eE1qY3VNQzR3TGpFNk5USTNOemN2WTJGdGNHRnBaMjQlMkZkWFJ0WDNOdmRYSmpaVDFsZUdGdGNHeGxMWE52ZFhKalpTWjFkRzFmYldWa2FYVnRQV1Y0WVcxd2JHVXRiV1ZrYVhWdEpuVjBiVjlqWVcxd1lXbG5iajFsZUdGdGNHeGxMVzVoYldVbWRYUnRYM1JsY20wOVpYaGhiWEJzWlMxMFpYSnRKblYwYlY5amIyNTBaVzUwUFdWNFlXMXdiR1V0WTI5dWRHVnVkQ1psZUhSeVlUMXJaV1Z3STJaeVlXZHRaVzUwSWl3aUpHSnliM2R6WlhKZmRtVnljMmx2YmlJNk1UVTVMQ0lrYzJOeVpXVnVYMmhsYVdkb2RDSTZNVEE0TUN3aUpITmpjbVZsYmw5M2FXUjBhQ0k2TVRreU1Dd2liWEJmYkdsaUlqb2lkMlZpSWl3aUpHeHBZbDkyWlhKemFXOXVJam9pTWk0NE55NHdJaXdpSkdsdWMyVnlkRjlwWkNJNklqWjVhekp4ZW1seGVEWnJjelIxYnpZaUxDSjBhVzFsSWpveE56azJORGt3TlRNM0xqQTVNaXdpZFhSdFgzTnZkWEpqWlNJNkltVjRZVzF3YkdVdGMyOTFjbU5sSWl3aWRYUnRYMjFsWkdsMWJTSTZJbVY0WVcxd2JHVXRiV1ZrYVhWdElpd2lkWFJ0WDJOaGJYQmhhV2R1SWpvaVpYaGhiWEJzWlMxdVlXMWxJaXdpZFhSdFgyTnZiblJsYm5RaU9pSmxlR0Z0Y0d4bExXTnZiblJsYm5RaUxDSjFkRzFmZEdWeWJTSTZJbVY0WVcxd2JHVXRkR1Z5YlNJc0ltUnBjM1JwYm1OMFgybGtJam9pYzNsdWRHaGxkR2xqTFhkbFlpMTFjMlZ5SWl3aUpHUmxkbWxqWlY5cFpDSTZJamMzT1RreE9HUXpMV1EzWTJRdE5EUmhaaTA1TWpGbUxUa3dNakJqTUdJME56Z3haU0lzSWlScGJtbDBhV0ZzWDNKbFptVnljbVZ5SWpvaUpHUnBjbVZqZENJc0lpUnBibWwwYVdGc1gzSmxabVZ5Y21sdVoxOWtiMjFoYVc0aU9pSWtaR2x5WldOMElpd2lKSFZ6WlhKZmFXUWlPaUp6ZVc1MGFHVjBhV010ZDJWaUxYVnpaWElpTENJa1lXNXZibDlrYVhOMGFXNWpkRjlwWkNJNklpUmtaWFpwWTJVNk56YzVPVEU0WkRNdFpEZGpaQzAwTkdGbUxUa3lNV1l0T1RBeU1HTXdZalEzT0RGbElpd2lkRzlyWlc0aU9pSkdRVXRGWDAxSldGQkJUa1ZNWDFSUFMwVk9YM2RsWWpBd01EQXdNREF3TVNJc0ltMXdYM05sYm5SZllubGZiR2xpWDNabGNuTnBiMjRpT2lJeUxqZzNMakFpZlgxZA==",
+    "body_text": "data=W3siZXZlbnQiOiIkaWRlbnRpZnkiLCJwcm9wZXJ0aWVzIjp7IiRvcyI6IldpbmRvd3MiLCIkYnJvd3NlciI6IkNocm9tZSIsIiRjdXJyZW50X3VybCI6Imh0dHA6Ly8xMjcuMC4wLjE6NTI3NzcvY2FtcGFpZ24%2FdXRtX3NvdXJjZT1leGFtcGxlLXNvdXJjZSZ1dG1fbWVkaXVtPWV4YW1wbGUtbWVkaXVtJnV0bV9jYW1wYWlnbj1leGFtcGxlLW5hbWUmdXRtX3Rlcm09ZXhhbXBsZS10ZXJtJnV0bV9jb250ZW50PWV4YW1wbGUtY29udGVudCZleHRyYT1rZWVwI2ZyYWdtZW50IiwiJGJyb3dzZXJfdmVyc2lvbiI6MTU5LCIkc2NyZWVuX2hlaWdodCI6MTA4MCwiJHNjcmVlbl93aWR0aCI6MTkyMCwibXBfbGliIjoid2ViIiwiJGxpYl92ZXJzaW9uIjoiMi44Ny4wIiwiJGluc2VydF9pZCI6IjZ5azJxemlxeDZrczR1bzYiLCJ0aW1lIjoxNzk2NDkwNTM3LjA5MiwidXRtX3NvdXJjZSI6ImV4YW1wbGUtc291cmNlIiwidXRtX21lZGl1bSI6ImV4YW1wbGUtbWVkaXVtIiwidXRtX2NhbXBhaWduIjoiZXhhbXBsZS1uYW1lIiwidXRtX2NvbnRlbnQiOiJleGFtcGxlLWNvbnRlbnQiLCJ1dG1fdGVybSI6ImV4YW1wbGUtdGVybSIsImRpc3RpbmN0X2lkIjoic3ludGhldGljLXdlYi11c2VyIiwiJGRldmljZV9pZCI6Ijc3OTkxOGQzLWQ3Y2QtNDRhZi05MjFmLTkwMjBjMGI0NzgxZSIsIiRpbml0aWFsX3JlZmVycmVyIjoiJGRpcmVjdCIsIiRpbml0aWFsX3JlZmVycmluZ19kb21haW4iOiIkZGlyZWN0IiwiJHVzZXJfaWQiOiJzeW50aGV0aWMtd2ViLXVzZXIiLCIkYW5vbl9kaXN0aW5jdF9pZCI6IiRkZXZpY2U6Nzc5OTE4ZDMtZDdjZC00NGFmLTkyMWYtOTAyMGMwYjQ3ODFlIiwidG9rZW4iOiJGQUtFX01JWFBBTkVMX1RPS0VOX3dlYjAwMDAwMDAwMSIsIm1wX3NlbnRfYnlfbGliX3ZlcnNpb24iOiIyLjg3LjAifX1d"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:52777",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

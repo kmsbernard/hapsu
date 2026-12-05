@@ -136,7 +136,7 @@ describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
 
     // Blocked / unavailable cells exit 2 with BOTH `--level=2` and `--level 2`.
     expect(await runVerify(["revenuecat", "ingest", "--level=2"])).toBe(2);
-    expect(await runVerify(["mixpanel", "ingest", "--level=2"])).toBe(2);
+    expect(await runVerify(["mixpanel", "import", "--level=2"])).toBe(2);
     expect(await runVerify(["segment", "import", "--level=1"])).toBe(2);
     expect(await runVerify(["revenuecat", "ingest", "--level"])).toBe(1);
   });
