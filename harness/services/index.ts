@@ -1,5 +1,9 @@
 import type { HarnessRegistry, ServiceHarness } from "../core/index.ts";
 import { createMixpanelOracle } from "./mixpanel/probes.ts";
+import {
+  type RefreshSampleResult,
+  refreshMixpanelSampleInventory,
+} from "./mixpanel/sample-inventory.ts";
 import { createPostHogOracle } from "./posthog/probes.ts";
 
 /**
@@ -61,6 +65,17 @@ export const BUILTIN_SERVICES: readonly ServiceHarness[] = [
   mixpanelService,
   revenuecatService,
 ];
+
+export type SampleInventoryRefresher = (options?: {
+  readonly fromDate?: string | undefined;
+  readonly toDate?: string | undefined;
+  readonly limit?: number | undefined;
+  readonly keepRaw?: boolean | undefined;
+}) => Promise<RefreshSampleResult>;
+
+export const SAMPLE_INVENTORY_REFRESHERS: Readonly<Record<string, SampleInventoryRefresher>> = {
+  mixpanel: refreshMixpanelSampleInventory,
+};
 
 export function registerBuiltinServices(registry: HarnessRegistry): HarnessRegistry {
   for (const service of BUILTIN_SERVICES) {

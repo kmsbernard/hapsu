@@ -225,6 +225,7 @@ describe("H2a & H2b protocol-agnostic recorders", () => {
       "poc/5/rn-recorder/recorder/recorder.ts",
       "harness/cli/record-webhook.ts",
       "harness/cli/preflight.ts",
+      "harness/cli/inventory.ts",
       "harness/cli/verify.ts",
       "harness/cli/verify-level3.ts",
       "harness/cli/index.ts",
