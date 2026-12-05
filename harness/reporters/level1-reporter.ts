@@ -1,0 +1,26 @@
+import fs from "node:fs";
+import path from "node:path";
+import type { Reporter, TestCase } from "vitest/node";
+import type { Level1Report } from "../core/types.ts";
+
+/**
+ * Vitest reporter that extracts the Level 1 report stored on `task.meta.harnessReport`
+ * and writes it to `HARNESS_REPORT_PATH` when set (§4.2).
+ */
+export class HarnessLevel1Reporter implements Reporter {
+  private latestReport: Level1Report | undefined;
+
+  onTestCaseResult(testCase: TestCase): void {
+    const meta = testCase.meta() as { harnessReport?: Level1Report } | undefined;
+    if (meta?.harnessReport && meta.harnessReport.level === 1) {
+      this.latestReport = meta.harnessReport;
+    }
+  }
+
+  onTestRunEnd(): void {
+    const outPath = process.env.HARNESS_REPORT_PATH;
+    if (!outPath || !this.latestReport) return;
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, `${JSON.stringify(this.latestReport, null, 2)}\n`, "utf8");
+  }
+}

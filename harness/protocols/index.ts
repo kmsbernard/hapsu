@@ -1,0 +1,15 @@
+import type { HarnessRegistry, ProtocolHarness } from "../core/index.ts";
+import { posthogManifest } from "./posthog/index.ts";
+import { segmentManifest } from "./segment/index.ts";
+
+export { posthogManifest } from "./posthog/index.ts";
+export { segmentManifest } from "./segment/index.ts";
+
+export const BUILTIN_PROTOCOLS: readonly ProtocolHarness[] = [segmentManifest, posthogManifest];
+
+export function registerBuiltinProtocols(registry: HarnessRegistry): HarnessRegistry {
+  for (const manifest of BUILTIN_PROTOCOLS) {
+    registry.registerProtocol(manifest);
+  }
+  return registry;
+}

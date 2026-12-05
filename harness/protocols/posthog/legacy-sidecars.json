@@ -1,0 +1,88 @@
+[
+  {
+    "dir": "fixtures/posthog/python/7.91.4/",
+    "protocol": "posthog",
+    "shape": "text-body",
+    "default_sender_id": "python",
+    "version": "7.91.4",
+    "origin": "recorded",
+    "upstream": "stub",
+    "default_received_at": "2026-11-29T03:05:00.000Z",
+    "default_client_ip": "192.0.2.10",
+    "file_overrides": {
+      "capture_gzip-1.json": {
+        "expect": {
+          "time_basis": ["reset_future"]
+        }
+      }
+    }
+  },
+  {
+    "dir": "fixtures/posthog/python/7.91.4-contract/",
+    "protocol": "posthog",
+    "shape": "text-body",
+    "default_sender_id": "python",
+    "version": "7.91.4",
+    "origin": "recorded",
+    "upstream": "worker",
+    "default_received_at": "2026-11-29T03:07:15.000Z",
+    "default_client_ip": "192.0.2.10"
+  },
+  {
+    "dir": "fixtures/posthog/react-native/4.87.3/",
+    "protocol": "posthog",
+    "shape": "text-body",
+    "default_sender_id": "rn-ios",
+    "version": "4.87.3",
+    "origin": "constructed",
+    "upstream": "stub",
+    "default_received_at": "2026-11-29T03:05:00.000Z",
+    "default_client_ip": "192.0.2.10",
+    "file_overrides": {
+      "android-1.json": {
+        "sender_id": "rn-android"
+      },
+      "misc-1.json": {
+        "expect": {
+          "discarded": {
+            "posthog.snapshot": 1
+          }
+        }
+      }
+    }
+  },
+  {
+    "dir": "fixtures/posthog/react-native/4.87.3/recorded-android/",
+    "protocol": "posthog",
+    "shape": "rn-recorded",
+    "default_sender_id": "rn-android",
+    "version": "4.87.3",
+    "origin": "recorded",
+    "upstream": "worker",
+    "default_received_at": "2026-11-29T08:12:00.000Z",
+    "default_client_ip": "192.0.2.10"
+  },
+  {
+    "dir": "fixtures/posthog/react-native/4.87.3/recorded-ios/",
+    "protocol": "posthog",
+    "shape": "rn-recorded",
+    "default_sender_id": "rn-ios",
+    "version": "4.87.3",
+    "origin": "recorded",
+    "upstream": "worker",
+    "default_received_at": "2026-11-29T09:47:00.000Z",
+    "default_client_ip": "192.0.2.10"
+  },
+  {
+    "dir": "apps/ingest/test/fixtures/recorded-web/",
+    "file_prefix": "posthog-",
+    "protocol": "posthog",
+    "shape": "web-multi",
+    "default_sender_id": "web",
+    "version": "1.455.4",
+    "origin": "recorded",
+    "upstream": "stub",
+    "default_received_at": "2026-11-29T15:50:00.000Z",
+    "default_client_ip": "192.0.2.10"
+  }
+]
