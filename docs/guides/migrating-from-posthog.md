@@ -1,6 +1,6 @@
 # Migrating from PostHog
 
-> **Pre-v0 Draft.** The remote import pipeline (`hapsu import posthog` and `hapsu-jobs` `ImportWorkflow` + `ImportContainer`) is implemented and verified against unit, contract, container throughput, and local PyIceberg parity tests; a full live 365-day remote rehearsal against a real PostHog project is still pending to confirm real export columns, PostHog API scopes, and the default `--export-lookback-days` value.
+> **Pre-v0 Draft.** The remote import pipeline (`hapsu import posthog` and `hapsu-jobs` `ImportWorkflow` + `ImportContainer`) is implemented and verified against unit, contract, container throughput, local PyIceberg parity tests, and live remote end-to-end rehearsals against a real PostHog project (confirming real export columns, `batch_export:read/write` + `query:read` scopes, remote staging/load, `--verify`, repeat idempotency, TTL/GDPR coexistence, and `--cleanup-secret`). A full 365-day end-to-end soak benchmark is still pending to finalize the default `--export-lookback-days` value.
 
 If your app already sends events to PostHog (PostHog Cloud US/EU or self-hosted over public HTTPS), you can move to Hapsu without rewriting tracking calls: run `hapsu import posthog` (which executes end-to-end on Cloudflare inside `hapsu-jobs`), point your SDK's `host` / `api_host` at `hapsu-ingest`, and run incremental imports until old app versions stop sending to PostHog.
 
@@ -68,7 +68,7 @@ npx hapsu import posthog \
   --yes
 ```
 
-- **Safe to detach or close your laptop:** Once `ImportWorkflow` starts, Cloudflare runs every export, normalization, R2 staging, Iceberg load, and per-batch watermark advancement remotely. Press `d` or `Ctrl+C` anytime to detach cleanly (exit `0`), and re-attach later with `npx hapsu import posthog --name <instance> --attach`.
+- **Safe to detach or close your laptop:** Once `ImportWorkflow` starts, Cloudflare runs every export, normalization, R2 staging, Iceberg load, and per-batch watermark advancement remotely. Press `d` or `Ctrl+C` anytime to detach cleanly (exit `0`). Check batch progress anytime with `npx hapsu status --name <instance>` or re-attach live with `npx hapsu import posthog --name <instance> --attach`.
 - **Single-key setup:** `POSTHOG_API_KEY` is validated against PostHog and stored once as an optional Worker secret on `<instance>-jobs` (only after you confirm the plan, and only when no `hapsu-jobs` Workflow is running). Subsequent weekly incremental imports and `--verify` require **only `CLOUDFLARE_API_TOKEN`**.
 - **Privacy settings matched automatically:** The CLI reads `PRIVACY_COLLECT_IP`, `PRIVACY_COLLECT_USER_AGENT`, and `PRIVACY_STRIP_URL_QUERY` directly from `<instance>-ingest` so imported rows match live ingest automatically.
 

@@ -141,6 +141,7 @@ v0 accepts these constraints to stay lean and serverless:
 | **4** | [Production operations](./docs/guides/operations.md) | Production hardening (Custom Domains → Cloudflare Access + Service Token / MCP Portal → disabling `workers.dev`), `hapsu upgrade` & CI/CD, credential rotation runbook, `hapsu status` & cleanup monitoring, troubleshooting FAQ, and `hapsu teardown`. |
 | **5** | [Costs, spend bounds & scaling](./docs/guides/costs-and-quotas.md) | Monthly cost model, `WriteKeyQuota` DO formulas & Data Studio SQL, `EXPLAIN` ceiling, and v1+ scale triggers. |
 | **6** | [Privacy, security, TTL & GDPR](./docs/guides/privacy-security-gdpr.md) | Privacy variables (`PRIVACY_*`), IP/Geo policy, PII hygiene, Worker isolation, 365-day TTL, and the `queue-delete-user` GDPR runbook. |
+| **7** | [Migrating from PostHog](./docs/guides/migrating-from-posthog.md) | Remote historical backfill (`hapsu import posthog`), zero-loss SDK cutover, weekly incremental imports, remote `--verify`, and `--cleanup-secret`. |
 
 ### Project design & validation (Korean)
 

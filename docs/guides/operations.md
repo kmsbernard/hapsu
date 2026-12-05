@@ -290,7 +290,7 @@ hapsu status --name <instance> --json
 `hapsu status` checks:
 - R2 bucket, Basin Catalog, compaction & snapshot expiration (`1d`) settings.
 - Both streams, sinks, and pipelines (`events`, `identity_edges`).
-- All three Workers and both cleanup Workflows.
+- All three Workers and all `hapsu-jobs` Workflows (TTL, GDPR, and `ImportWorkflow` — including live batch progress while a PostHog import is running, the latest watermark day when complete, and a reminder if temporary `POSTHOG_API_KEY` is still stored on `<instance>-jobs`).
 - **Pipelines drop metrics** (`pipelinesOperatorAdaptiveGroups` + `pipelinesUserErrorsAdaptiveGroups`): `records_in`, `decode_errors`, `dropped`, and per-`errorFamily/errorType` breakdown.
 
 ### Runtime signals
