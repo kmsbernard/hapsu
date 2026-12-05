@@ -35,7 +35,12 @@ export async function renderRevenueCatWebhook(
   calls: readonly Call[],
   ctx: RenderContext,
 ): Promise<RawRequest> {
-  const call = calls[0] ?? { kind: "track", name: "INITIAL_PURCHASE" };
+  if (calls.length !== 1) {
+    throw new Error(
+      `RevenueCat webhook delivers exactly 1 event per request (received ${calls.length} calls)`,
+    );
+  }
+  const call = calls[0] as Call;
   const eventId = ctx.eventIds[0] ?? "rc-render-0001";
   const nowMs = ctx.now.getTime();
   const eventTsMs = call.timestamp ? Date.parse(call.timestamp) : nowMs - 10_000;

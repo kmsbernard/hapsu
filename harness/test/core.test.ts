@@ -26,8 +26,13 @@ import {
   validateProjectsConfig,
 } from "../core/index.ts";
 import credentials from "../credentials.json" with { type: "json" };
-import { posthogManifest, registerBuiltinProtocols, segmentManifest } from "../protocols/index.ts";
-import { registerBuiltinRuntimes } from "../runtimes/index.ts";
+import {
+  BUILTIN_PROTOCOLS,
+  posthogManifest,
+  registerBuiltinProtocols,
+  segmentManifest,
+} from "../protocols/index.ts";
+import { BUILTIN_RUNTIMES, registerBuiltinRuntimes } from "../runtimes/index.ts";
 
 describe("harness/core unit tests", () => {
   it("keeps harness/credentials.json writeKeys bidirectionally identical to apps/ingest/test/write-keys.json", () => {
@@ -70,8 +75,8 @@ describe("harness/core unit tests", () => {
     registerBuiltinRuntimes(registry);
     registerBuiltinProtocols(registry);
 
-    expect(registry.listRuntimes().length).toBe(4);
-    expect(registry.listProtocols().length).toBe(3);
+    expect(registry.listRuntimes().length).toBe(BUILTIN_RUNTIMES.length);
+    expect(registry.listProtocols().length).toBe(BUILTIN_PROTOCOLS.length);
 
     for (const manifest of registry.listProtocols()) {
       for (const sender of manifest.senders) {

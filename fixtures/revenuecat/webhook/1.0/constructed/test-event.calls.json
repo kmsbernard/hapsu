@@ -1,0 +1,13 @@
+{
+  "calls": [
+    {
+      "kind": "track",
+      "name": "TEST",
+      "user": "test_user",
+      "properties": {
+        "price": 0,
+        "environment": "SANDBOX"
+      }
+    }
+  ]
+}

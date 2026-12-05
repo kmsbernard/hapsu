@@ -10,10 +10,61 @@ function isNotAvailable(v: unknown): v is NotAvailable {
   return typeof v === "object" && v !== null && "state" in v && "reason" in v;
 }
 
-function parseFlag(args: readonly string[], name: string): string | undefined {
-  const idx = args.indexOf(name);
-  if (idx === -1) return undefined;
-  return args[idx + 1];
+export interface ParsedVerifyArgs {
+  readonly ok: true;
+  readonly service: string;
+  readonly axis: "ingest" | "import";
+  readonly level: 1 | 2 | 3;
+}
+
+export interface VerifyArgsError {
+  readonly ok: false;
+  readonly error: string;
+}
+
+/**
+ * Strictly parses `verify <service> ingest|import [--level 1|2|3 | --level=1|2|3]` (B1).
+ * Rejects unknown flags, bare `--level` with no value, or invalid levels.
+ */
+export function parseVerifyArgs(args: readonly string[]): ParsedVerifyArgs | VerifyArgsError {
+  const positional: string[] = [];
+  let levelRaw: string | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === "--level") {
+      const next = args[i + 1];
+      if (!next || next.startsWith("-")) {
+        return { ok: false, error: "--level requires a value (1, 2, or 3)" };
+      }
+      levelRaw = next;
+      i++;
+    } else if (arg.startsWith("--level=")) {
+      levelRaw = arg.slice("--level=".length);
+      if (levelRaw.length === 0) {
+        return { ok: false, error: "--level= requires a value (1, 2, or 3)" };
+      }
+    } else if (arg.startsWith("-")) {
+      return { ok: false, error: `Unknown flag: ${arg}` };
+    } else {
+      positional.push(arg);
+    }
+  }
+
+  const [service, axis] = positional;
+  if (!service || (axis !== "ingest" && axis !== "import") || positional.length > 2) {
+    return {
+      ok: false,
+      error: `Usage: pnpm harness verify <service> ingest|import [--level 1|2|3]\nServices: ${BUILTIN_SERVICES.map((s) => s.service).join(", ")}`,
+    };
+  }
+
+  const level = levelRaw === undefined ? 1 : Number(levelRaw);
+  if (level !== 1 && level !== 2 && level !== 3) {
+    return { ok: false, error: `Invalid --level "${levelRaw ?? ""}" (expected 1, 2, or 3)` };
+  }
+
+  return { ok: true, service, axis, level };
 }
 
 /**
@@ -22,25 +73,17 @@ function parseFlag(args: readonly string[], name: string): string | undefined {
  *
  * Exit codes:
  *   0 = PASS
- *   1 = FAIL
+ *   1 = FAIL / invalid arguments
  *   2 = BLOCKED_* / cell unavailable (never reported as passed)
  */
 export function runVerify(args: readonly string[]): number {
-  const positional = args.filter((a, i) => !a.startsWith("-") && args[i - 1] !== "--level");
-  const [serviceName, axis] = positional;
-  const levelRaw = parseFlag(args, "--level") ?? "1";
-  const level = Number(levelRaw);
-
-  if (!serviceName || (axis !== "ingest" && axis !== "import") || ![1, 2, 3].includes(level)) {
-    console.error(
-      [
-        "Usage: pnpm harness verify <service> ingest|import [--level 1|2|3]",
-        `Services: ${BUILTIN_SERVICES.map((s) => s.service).join(", ")}`,
-      ].join("\n"),
-    );
+  const parsed = parseVerifyArgs(args);
+  if (!parsed.ok) {
+    console.error(parsed.error);
     return 1;
   }
 
+  const { service: serviceName, axis, level } = parsed;
   const service = BUILTIN_SERVICES.find((s) => s.service === serviceName);
   if (!service) {
     console.error(
@@ -53,7 +96,7 @@ export function runVerify(args: readonly string[]): number {
     const manifest = BUILTIN_PROTOCOLS.find((p) => p.protocol === service.protocol);
     if (!manifest) {
       console.log(
-        `BLOCKED_ENV: ${service.service} ingest level 1 is [planned] — protocol manifest "${service.protocol}" not built yet.`,
+        `UNAVAILABLE[planned]: ${service.service} ingest level 1 — protocol manifest "${service.protocol}" not built yet.`,
       );
       return 2;
     }
@@ -75,26 +118,29 @@ export function runVerify(args: readonly string[]): number {
         env: { ...process.env, HARNESS_FILTER_PROTOCOL: service.protocol },
       },
     );
-    return res.status ?? 1;
+    const code = res.status ?? 1;
+    console.log(`${code === 0 ? "PASS" : "FAIL"} ${service.service} ingest level 1`);
+    return code;
   }
 
   if (axis === "ingest" && level === 2) {
     const manifest = BUILTIN_PROTOCOLS.find((p) => p.protocol === service.protocol);
     if (!manifest) {
       console.log(
-        `BLOCKED_ENV: ${service.service} ingest level 2 is [planned] — protocol manifest "${service.protocol}" not built yet.`,
+        `UNAVAILABLE[planned]: ${service.service} ingest level 2 — protocol manifest "${service.protocol}" not built yet.`,
       );
       return 2;
     }
+    const hasVendor = manifest.senders.some((s) => s.kind === "vendor");
     const automated = manifest.senders.filter((s) => s.automated);
-    if (automated.length === 0) {
+    if (hasVendor && automated.length === 0) {
       console.log(
-        `BLOCKED_NEEDS_HUMAN: ${service.service} ingest level 2 has no automated senders (must be triggered by a person in the vendor dashboard or on a device).`,
+        `BLOCKED_NEEDS_HUMAN: ${service.service} ingest level 2 — start \`pnpm harness record ${service.protocol}\`, expose via tunnel, and trigger deliveries in the vendor dashboard/sandbox.`,
       );
       return 2;
     }
     console.log(
-      `BLOCKED_ENV: ${service.service} ingest level 2 live recording CLI is wired in H2a/H2b (run \`pnpm harness record ${service.protocol} --mode payloads\`).`,
+      `BLOCKED_ENV: ${service.service} ingest level 2 [planned] — manifest-driven SDK recorder CLI is built in H2a/H2b.`,
     );
     return 2;
   }
@@ -102,21 +148,25 @@ export function runVerify(args: readonly string[]): number {
   if (axis === "ingest" && level === 3) {
     if (isNotAvailable(service.oracle)) {
       console.log(
-        `BLOCKED_ENV: ${service.service} ingest level 3 is [${service.oracle.state}] — ${service.oracle.reason}`,
+        `UNAVAILABLE[${service.oracle.state}]: ${service.service} ingest level 3 — ${service.oracle.reason}`,
       );
       return 2;
     }
-    console.log(`BLOCKED_ENV: Oracle runner built in H5.`);
+    console.log(
+      `UNAVAILABLE[planned]: ${service.service} ingest level 3 — oracle runner built in H5.`,
+    );
     return 2;
   }
 
   // Import levels 1..3
   if (isNotAvailable(service.import)) {
     console.log(
-      `BLOCKED_ENV: ${service.service} import level ${level} is [${service.import.state}] — ${service.import.reason}`,
+      `UNAVAILABLE[${service.import.state}]: ${service.service} import level ${level} — ${service.import.reason}`,
     );
     return 2;
   }
-  console.log(`BLOCKED_ENV: Import checks built in H6a/H9.`);
+  console.log(
+    `UNAVAILABLE[planned]: ${service.service} import level ${level} — import checks built in H6a/H9.`,
+  );
   return 2;
 }

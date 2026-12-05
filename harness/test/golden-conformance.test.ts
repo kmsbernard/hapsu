@@ -89,6 +89,23 @@ describe("Layer 3 golden rows & update guard (H1b)", () => {
     expect(summary).toContain("rn-android, rn-ios");
   });
 
+  it("preserves literal enum values derived from @hapsu/schema TABLES (`enum`) in grouped diffs (B2)", () => {
+    const f = makeLoadedFixture();
+    const expected = {
+      events: [{ event_id: "e1", platform: "web", time_basis: "client", country_code: "US" }],
+      identity_edges: [],
+    };
+    const actual = {
+      events: [{ event_id: "e1", platform: "ios", time_basis: "invalid", country_code: "KR" }],
+      identityEdges: [],
+    };
+    const cmp = compareGoldenRows(f, actual, expected as never);
+    const keys = cmp.failures.map((item) => item.groupKey);
+    expect(keys).toContain('events.platform:"web" → "ios"');
+    expect(keys).toContain('events.time_basis:"client" → "invalid"');
+    expect(keys).toContain('events.country_code:"US" → "KR"');
+  });
+
   it("refuses rows update when changed columns fall outside --expect or --reason is empty (§7.4)", () => {
     const noReason = validateRowsUpdateGuard({
       changedColumns: ["view_name"],

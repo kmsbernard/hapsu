@@ -4,14 +4,27 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProtocolInventory } from "../cli/inventory.ts";
 import { collectPreflight } from "../cli/preflight.ts";
+import { startWebhookRecorder } from "../cli/record-webhook.ts";
 import {
   inspectStateDir,
   renderStateDirTemplates,
   resolveHarnessStateDir,
 } from "../cli/state-dir.ts";
-import { revenuecatManifest } from "../protocols/index.ts";
+import { parseVerifyArgs, runVerify } from "../cli/verify.ts";
+import {
+  bytesToBase64,
+  type CallsFile,
+  type Format2FixtureFile,
+  loadFixtureFile,
+  validateApprovalsConfig,
+  validateProjectsConfig,
+} from "../core/index.ts";
+import credentials from "../credentials.json" with { type: "json" };
+import { revenuecatManifest, segmentManifest } from "../protocols/index.ts";
+import { renderRevenueCatWebhook } from "../protocols/revenuecat/render.ts";
+import { BUILTIN_SERVICES } from "../services/index.ts";
 
-describe("H10 agent tooling: state dir, preflight, inventory", () => {
+describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
   it("resolves state directory precedence: HAPSU_HARNESS_STATE_DIR > XDG_STATE_HOME > default", () => {
     expect(resolveHarnessStateDir({ HAPSU_HARNESS_STATE_DIR: "/tmp/custom-dir" })).toBe(
       path.resolve("/tmp/custom-dir"),
@@ -24,19 +37,39 @@ describe("H10 agent tooling: state dir, preflight, inventory", () => {
     );
   });
 
-  it("refuses credentials.env wider than 0600 and validates projects.json cleanly", () => {
+  it("rejects unedited placeholder templates in projects.json and approvals.json (N6)", () => {
+    const templates = renderStateDirTemplates();
+    const projRes = validateProjectsConfig(JSON.parse(templates.projectsJson));
+    expect(projRes.ok).toBe(false);
+    expect(projRes.errors.some((e) => e.includes("placeholder"))).toBe(true);
+
+    const appRes = validateApprovalsConfig(JSON.parse(templates.approvalsJson));
+    expect(appRes.ok).toBe(false);
+  });
+
+  it("refuses credentials.env wider than 0600, ignores HAPSU_HARNESS_STATE_DIR as credential, and enforces env precedence", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-state-test-"));
     try {
-      const templates = renderStateDirTemplates();
-      fs.writeFileSync(path.join(tmp, "projects.json"), templates.projectsJson, "utf8");
+      const validProjects = {
+        version: 1,
+        projects: [
+          {
+            service: "posthog",
+            role: "scratch",
+            host: "https://us.i.posthog.com",
+            project_id: "123",
+          },
+        ],
+      };
+      fs.writeFileSync(path.join(tmp, "projects.json"), JSON.stringify(validProjects), "utf8");
       const credPath = path.join(tmp, "credentials.env");
       fs.writeFileSync(credPath, "HAPSU_HARNESS_POSTHOG_SCRATCH_WRITE_KEY=phc_test\n", "utf8");
       fs.chmodSync(credPath, 0o644);
 
       const wide = inspectStateDir({ HAPSU_HARNESS_STATE_DIR: tmp });
-      expect(wide.state.projects?.projects.length).toBe(8);
+      expect(wide.state.projects?.projects.length).toBe(1);
       expect(wide.state.credentialsModeError).toContain("wider than 0600");
-      expect(wide.credentials.HAPSU_HARNESS_POSTHOG_SCRATCH_WRITE_KEY).toBeUndefined();
+      expect(wide.state.credentialNames).toEqual([]);
 
       fs.chmodSync(credPath, 0o600);
       const tight = inspectStateDir({
@@ -44,46 +77,187 @@ describe("H10 agent tooling: state dir, preflight, inventory", () => {
         HAPSU_HARNESS_POSTHOG_SCRATCH_WRITE_KEY: "env_wins",
       });
       expect(tight.state.credentialsModeError).toBeUndefined();
-      // Environment variable overrides credentials.env (§9.5)
+      expect(tight.state.credentialNames).toEqual(["HAPSU_HARNESS_POSTHOG_SCRATCH_WRITE_KEY"]);
       expect(tight.credentials.HAPSU_HARNESS_POSTHOG_SCRATCH_WRITE_KEY).toBe("env_wins");
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 
-  it("collectPreflight returns the full 6-cell grid for every service", () => {
+  it("collectPreflight uses RUNNABLE (never PASS), agrees with verify on L2, and derives grid size dynamically (B4, N2)", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-preflight-test-"));
     try {
       const report = collectPreflight({ HAPSU_HARNESS_STATE_DIR: path.join(tmp, "missing") });
       expect(report.stateDir.exists).toBe(false);
-      // 4 services × 6 cells = 24 cells
-      expect(report.grid).toHaveLength(24);
+      expect(report.stateDir.stateVerdict).toBe("BLOCKED_ENV");
+      expect(report.grid).toHaveLength(BUILTIN_SERVICES.length * 6);
+      // Unrun readiness cells must never report "PASS".
+      expect(report.grid.every((c) => (c.readiness as string) !== "PASS")).toBe(true);
+
       const rcL1 = report.grid.find(
         (c) => c.service === "revenuecat" && c.axis === "ingest" && c.level === 1,
       );
       const rcL2 = report.grid.find(
         (c) => c.service === "revenuecat" && c.axis === "ingest" && c.level === 2,
       );
-      const rcL3 = report.grid.find(
-        (c) => c.service === "revenuecat" && c.axis === "ingest" && c.level === 3,
+      const segL2 = report.grid.find(
+        (c) => c.service === "segment" && c.axis === "ingest" && c.level === 2,
       );
-      expect(rcL1?.verdict).toBe("PASS");
-      expect(rcL2?.verdict).toBe("BLOCKED_NEEDS_HUMAN");
-      expect(rcL3?.state).toBe("n/a");
+      expect(rcL1?.readiness).toBe("RUNNABLE");
+      expect(rcL2?.readiness).toBe("BLOCKED_NEEDS_HUMAN");
+      expect(segL2?.state).toBe("planned");
+      expect(segL2?.readiness).toBe("BLOCKED_ENV");
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 
-  it("buildProtocolInventory inspects RevenueCat wire key paths and golden row fill rates", async () => {
-    const inv = await buildProtocolInventory(revenuecatManifest);
-    expect(inv.protocol).toBe("revenuecat");
-    expect(inv.senders).toHaveLength(1);
-    const webhook = inv.senders[0];
-    expect(webhook?.ingestFixtures).toBe(6);
-    expect(webhook?.rowCount).toBe(5); // TEST event discarded
-    expect(webhook?.wireKeyPaths.some((p) => p.path === "event.type")).toBe(true);
-    const countryCol = webhook?.columnFillRates.find((c) => c.column === "country_code");
-    expect(countryCol?.fillRatePct).toBe(100);
+  it("parseVerifyArgs handles --level=N, --level N, rejects bare/unknown flags, and exits 2 on blocked cells (B1)", () => {
+    expect(parseVerifyArgs(["revenuecat", "ingest", "--level=2"])).toEqual({
+      ok: true,
+      service: "revenuecat",
+      axis: "ingest",
+      level: 2,
+    });
+    expect(parseVerifyArgs(["posthog", "import", "--level", "3"])).toEqual({
+      ok: true,
+      service: "posthog",
+      axis: "import",
+      level: 3,
+    });
+    expect(parseVerifyArgs(["revenuecat", "ingest", "--level"]).ok).toBe(false);
+    expect(parseVerifyArgs(["revenuecat", "ingest", "--bogus"]).ok).toBe(false);
+    expect(parseVerifyArgs(["revenuecat", "ingest", "--level=9"]).ok).toBe(false);
+
+    // Blocked cells exit 2 with BOTH `--level=2` and `--level 2`.
+    expect(runVerify(["revenuecat", "ingest", "--level=2"])).toBe(2);
+    expect(runVerify(["segment", "ingest", "--level=2"])).toBe(2);
+    expect(runVerify(["segment", "import", "--level=1"])).toBe(2);
+    expect(runVerify(["revenuecat", "ingest", "--level"])).toBe(1);
+  });
+
+  it("buildProtocolInventory walks ALL elements of batched arrays (B3) and inspects RevenueCat", async () => {
+    const segInv = await buildProtocolInventory(segmentManifest);
+    const segPy = segInv.senders.find((s) => s.senderId === "python");
+    expect(segPy?.wireKeyPaths.some((p) => p.path === "batch[].properties.revenue")).toBe(true);
+    expect(segPy?.wireKeyPaths.some((p) => p.path === "batch[].traits.email")).toBe(true);
+
+    const rcInv = await buildProtocolInventory(revenuecatManifest);
+    expect(rcInv.senders[0]?.ingestFixtures).toBe(6);
+    expect(rcInv.senders[0]?.rowCount).toBe(5);
+    expect(
+      rcInv.senders[0]?.columnFillRates.find((c) => c.column === "country_code")?.fillRatePct,
+    ).toBe(100);
+  });
+});
+
+describe("H12 RevenueCat webhook recorder & constructed fixture parity (B5, N4)", () => {
+  it("throws when renderRevenueCatWebhook receives != 1 call", async () => {
+    const rcEntry = credentials.webhooks.revenuecat[0];
+    if (!rcEntry) throw new Error("missing revenuecat webhook entry");
+    await expect(
+      renderRevenueCatWebhook([], {
+        key: rcEntry.token,
+        now: new Date("2026-12-04T02:00:00.000Z"),
+        eventIds: [],
+      }),
+    ).rejects.toThrow(/exactly 1 event/);
+  });
+
+  it("matches every committed constructed RevenueCat fixture against renderRevenueCatWebhook(calls.json)", async () => {
+    const dir = path.resolve(
+      import.meta.dirname,
+      "../../fixtures/revenuecat/webhook/1.0/constructed",
+    );
+    const rcEntry = credentials.webhooks.revenuecat[0];
+    if (!rcEntry) throw new Error("missing revenuecat webhook entry");
+    const fixtureFiles = fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith(".json") && !f.endsWith(".rows.json") && !f.endsWith(".calls.json"))
+      .sort();
+    expect(fixtureFiles).toHaveLength(6);
+
+    for (const file of fixtureFiles) {
+      const f2 = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8")) as Format2FixtureFile;
+      const callsPath = path.join(dir, `${f2.scenario}.calls.json`);
+      expect(fs.existsSync(callsPath), `missing ${callsPath}`).toBe(true);
+      const callsFile = JSON.parse(fs.readFileSync(callsPath, "utf8")) as CallsFile;
+      const parsedBody = JSON.parse(f2.request.body_text ?? "{}") as { event: { id: string } };
+
+      const rendered = await renderRevenueCatWebhook(callsFile.calls, {
+        key: rcEntry.token,
+        signingSecret: rcEntry.signing_secret,
+        now: new Date(f2.received_at),
+        eventIds: [parsedBody.event.id],
+      });
+      expect(bytesToBase64(rendered.body ?? new Uint8Array())).toBe(f2.request.body_base64);
+      expect(rendered.headers["x-revenuecat-webhook-signature"]).toBe(
+        f2.request.headers["x-revenuecat-webhook-signature"],
+      );
+    }
+  });
+
+  it("records real HTTP webhook deliveries to Format 2 files and refuses non-fake keys (B5)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-rc-recorder-"));
+    const rcEntry = credentials.webhooks.revenuecat[0];
+    const vendorSender = revenuecatManifest.senders[0];
+    if (!rcEntry || !vendorSender) throw new Error("missing revenuecat config");
+    const recorder = await startWebhookRecorder({
+      manifest: revenuecatManifest,
+      sender: vendorSender,
+      outDir: tmp,
+      scenario: "sandbox-purchase",
+    });
+
+    try {
+      // 1. Real/unlisted token is refused fail-closed (403, nothing written).
+      const badRes = await fetch(`${recorder.url}/webhooks/revenuecat`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer REAL_PRODUCTION_TOKEN_DO_NOT_RECORD",
+        },
+        body: JSON.stringify({ api_version: "1.0", event: { id: "bad", type: "TEST" } }),
+      });
+      expect(badRes.status).toBe(403);
+      expect(recorder.recordedFiles).toHaveLength(0);
+
+      // 2. Signed delivery with fake token is answered 200 { ok: true } and written as Format 2.
+      const rendered = await renderRevenueCatWebhook(
+        [{ kind: "track", name: "INITIAL_PURCHASE", user: "sandbox_u1" }],
+        {
+          key: rcEntry.token,
+          signingSecret: rcEntry.signing_secret,
+          now: new Date(),
+          eventIds: ["rc-rec-001"],
+        },
+      );
+      const okRes = await fetch(`${recorder.url}${rendered.path}`, {
+        method: rendered.method,
+        headers: rendered.headers,
+        body: Buffer.from(rendered.body ?? new Uint8Array()),
+      });
+      expect(okRes.status).toBe(200);
+      expect(await okRes.json()).toEqual({ ok: true });
+      expect(recorder.recordedFiles).toHaveLength(1);
+
+      const savedPath = recorder.recordedFiles[0];
+      if (!savedPath) throw new Error("missing recorded file");
+      const savedRaw = JSON.parse(fs.readFileSync(savedPath, "utf8"));
+      const [loaded] = await loadFixtureFile(
+        "fixtures/revenuecat/webhook/1.0/recorded/sandbox-purchase-01.json",
+        savedRaw,
+        revenuecatManifest,
+      );
+      expect(loaded?.format).toBe(2);
+      expect(loaded?.origin).toBe("recorded");
+      expect(loaded?.wire).toBe("original");
+      expect(loaded?.request.headers["x-revenuecat-webhook-signature"]).toBe(
+        rendered.headers["x-revenuecat-webhook-signature"],
+      );
+    } finally {
+      await recorder.close();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

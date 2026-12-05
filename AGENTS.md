@@ -102,7 +102,7 @@ Run `pnpm harness preflight` first in any session touching ingest adapters or hi
 
 | Task | Inner loop (seconds to minutes) | Before review | Needs a person |
 |---|---|---|---|
-| **Record a new protocol before its adapter exists** | Write the wire part of the manifest and a driver; record `--mode payloads` against stub upstream; read unknown requests | Record `--mode faults` | Native senders (device or emulator) |
+| **Record a new protocol before its adapter exists** | Write the wire part of the manifest and a driver; record `--mode payloads` against stub upstream *(SDK CLI wired in H2a/H2b)*; read unknown requests | Record `--mode faults` | Native senders (device or emulator) |
 | **Implement an adapter from recordings** | `pnpm harness inventory <protocol>`; write brief mapping-table tests; `pnpm harness check` until layers 1–2 pass | First `pnpm harness rows update --first-gen --reason "..."`; record against real Worker; `verify <service> ingest --level 3` | Mapping questions the brief does not answer |
 | **Change a mapping rule** | Edit; `pnpm harness check` prints grouped diff; confirm groups are intended; `pnpm harness rows update --expect <cols> --reason "..."` | `verify <service> ingest --level 3` if changing time, duplicates, or identity | — |
 | **React to a new SDK version** | Bump pin in manifest `senders`; record `--mode payloads`; review normalized diff | Record `--mode faults`; commit new fixture dir | Native senders |
@@ -116,7 +116,7 @@ Run `pnpm harness preflight` first in any session touching ingest adapters or hi
 - **New webhook source**: add `harness/protocols/<source>/` with a `kind: "vendor"` sender and `render` (signing with Web Crypto when signed), add throwaway credentials in `harness/credentials.json`, commit constructed Format 2 fixtures under `fixtures/<source>/webhook/<version>/constructed/`, and run `pnpm harness rows update --first-gen`.
 - **New vendor on an existing protocol**: add senders to that protocol's manifest and add a service module under `harness/services/`.
 - **New sender runtime**: add a runtime module in `harness/runtimes/`.
-- **Oracle comparison / history import**: add `oracle` / `import` (`ImportSpec`) in `harness/services/<service>/` without naming any service inside `harness/core/` or `harness/import/`.
+- **Oracle comparison / history import**: add `oracle` / `import` (`ImportSpec`) in `harness/services/` without naming any service inside `harness/core/` or `harness/import/`.
 
 ### What a Pull Request Must Show
 

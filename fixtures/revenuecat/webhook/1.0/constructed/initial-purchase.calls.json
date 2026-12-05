@@ -1,0 +1,18 @@
+{
+  "calls": [
+    {
+      "kind": "track",
+      "name": "INITIAL_PURCHASE",
+      "user": "user_12345",
+      "traits": {
+        "$posthogUserId": "ph_user_12345",
+        "plan_tier": "pro"
+      },
+      "properties": {
+        "price": 4.99,
+        "price_in_purchased_currency": 4.99,
+        "country_code": "US"
+      }
+    }
+  ]
+}

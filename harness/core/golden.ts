@@ -56,14 +56,17 @@ function stableStringify(value: unknown): string {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(",")}}`;
 }
 
-// Derive closed enum columns directly from `@hapsu/schema` `TABLES` (AGENTS.md Schema Rules).
-const ALL_SCHEMA_FIELDS: readonly { readonly name: string; readonly values?: readonly string[] }[] =
-  [...TABLES.events.fields, ...TABLES.identity_edges.fields];
-const LITERAL_ENUM_COLUMNS: ReadonlySet<string> = new Set(
-  ALL_SCHEMA_FIELDS.filter((f) => Array.isArray(f.values) && f.values.length > 0).map(
-    (f) => f.name,
-  ),
-);
+// Derive closed enum columns directly from `@hapsu/schema` `TABLES` (`enum` property, AGENTS.md Schema Rules),
+// plus low-cardinality geo/OS columns whose literal values matter in grouped diffs (B2).
+const ALL_SCHEMA_FIELDS: readonly { readonly name: string; readonly enum?: readonly string[] }[] = [
+  ...TABLES.events.fields,
+  ...TABLES.identity_edges.fields,
+];
+const LITERAL_ENUM_COLUMNS: ReadonlySet<string> = new Set([
+  ...ALL_SCHEMA_FIELDS.filter((f) => Array.isArray(f.enum) && f.enum.length > 0).map((f) => f.name),
+  "country_code",
+  "os_name",
+]);
 
 function summarizeValueKind(column: string, value: unknown): string {
   if (value === null || value === undefined) return "NULL";

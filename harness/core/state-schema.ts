@@ -41,6 +41,11 @@ export interface ValidationResult {
 }
 
 const VALID_ROLES = new Set<string>(["scratch", "seeded", "sample"]);
+const PLACEHOLDER_RE = /^<[^>]+>$/;
+
+export function isPlaceholderValue(value: string): boolean {
+  return PLACEHOLDER_RE.test(value.trim());
+}
 
 /**
  * Validates `projects.json` (§9.5):
@@ -83,7 +88,9 @@ export function validateProjectsConfig(raw: unknown): ValidationResult {
     if (!host || !/^https?:\/\//i.test(host)) {
       errors.push(`projects[${i}].host must be an http(s) URL`);
     }
-    if (!projectId) errors.push(`projects[${i}].project_id must be a non-empty string`);
+    if (!projectId || isPlaceholderValue(projectId)) {
+      errors.push(`projects[${i}].project_id must be a real non-placeholder string`);
+    }
 
     if (service && projectId) {
       const pidKey = `${service}:${projectId}`;
@@ -107,6 +114,38 @@ export function validateProjectsConfig(raw: unknown): ValidationResult {
     }
   }
 
+  return { ok: errors.length === 0, errors };
+}
+
+/** Validates `approvals.json`, rejecting placeholders or non-numeric ceilings. */
+export function validateApprovalsConfig(raw: unknown): ValidationResult {
+  const errors: string[] = [];
+  if (typeof raw !== "object" || raw === null) {
+    return { ok: false, errors: ["approvals.json must be a JSON object"] };
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj.version !== 1) {
+    errors.push(`approvals.json version must be 1, got ${String(obj.version)}`);
+  }
+  if (obj.import_level_3 !== undefined) {
+    if (typeof obj.import_level_3 !== "object" || obj.import_level_3 === null) {
+      errors.push("approvals.json import_level_3 must be an object");
+    } else {
+      const imp = obj.import_level_3 as Record<string, unknown>;
+      const by = typeof imp.approved_by === "string" ? imp.approved_by.trim() : "";
+      const at = typeof imp.approved_at === "string" ? imp.approved_at.trim() : "";
+      const cap = imp.max_cost_usd_per_run;
+      if (!by || isPlaceholderValue(by)) {
+        errors.push("approvals.json import_level_3.approved_by must be a non-placeholder string");
+      }
+      if (!at || isPlaceholderValue(at) || Number.isNaN(Date.parse(at))) {
+        errors.push("approvals.json import_level_3.approved_at must be a valid date string");
+      }
+      if (typeof cap !== "number" || !Number.isFinite(cap) || cap <= 0) {
+        errors.push("approvals.json import_level_3.max_cost_usd_per_run must be a positive number");
+      }
+    }
+  }
   return { ok: errors.length === 0, errors };
 }
 

@@ -5,6 +5,7 @@ import {
   type ApprovalsConfig,
   type ProjectsConfig,
   parseCredentialsEnv,
+  validateApprovalsConfig,
   validateProjectsConfig,
 } from "../core/index.ts";
 
@@ -22,12 +23,18 @@ export function resolveHarnessStateDir(env: NodeJS.ProcessEnv = process.env): st
   return path.join(os.homedir(), ".local", "state", "hapsu-harness");
 }
 
+/** Matches only actual harness vendor credential variable names (never HAPSU_HARNESS_STATE_DIR). */
+const HARNESS_CREDENTIAL_ENV_RE =
+  /^HAPSU_HARNESS_(POSTHOG|MIXPANEL|SEGMENT)_[A-Z0-9_]+_(KEY|TOKEN|SECRET|USER)$/;
+
 export interface LoadedStateDir {
   readonly stateDir: string;
   readonly exists: boolean;
   readonly projectsPath: string;
   readonly credentialsPath: string;
   readonly approvalsPath: string;
+  readonly ledgerDir: string;
+  readonly samplesDir: string;
   readonly projects: ProjectsConfig | null;
   readonly projectsErrors: readonly string[];
   /** Present credential variable names only (values kept separate and never logged). */
@@ -35,7 +42,8 @@ export interface LoadedStateDir {
   readonly credentialsFilePresent: boolean;
   readonly credentialsModeError?: string | undefined;
   readonly approvals: ApprovalsConfig | null;
-  readonly approvalsError?: string | undefined;
+  readonly approvalsErrors: readonly string[];
+  readonly ledgerFiles: readonly string[];
 }
 
 /**
@@ -51,6 +59,8 @@ export function inspectStateDir(env: NodeJS.ProcessEnv = process.env): {
   const projectsPath = path.join(stateDir, "projects.json");
   const credentialsPath = path.join(stateDir, "credentials.env");
   const approvalsPath = path.join(stateDir, "approvals.json");
+  const ledgerDir = path.join(stateDir, "ledger");
+  const samplesDir = path.join(stateDir, "samples");
   const exists = fs.existsSync(stateDir);
 
   let projects: ProjectsConfig | null = null;
@@ -93,32 +103,38 @@ export function inspectStateDir(env: NodeJS.ProcessEnv = process.env): {
     }
   }
 
-  // Env vars always override credentials.env (§9.5).
+  // Env vars always override credentials.env (§9.5), restricted to known harness credential names.
   const mergedCredentials: Record<string, string> = { ...fromFile };
   for (const [k, v] of Object.entries(env)) {
-    if (
-      typeof v === "string" &&
-      v.length > 0 &&
-      /^(HAPSU_HARNESS_|POSTHOG_|MIXPANEL_|SEGMENT_|CF_API_TOKEN|CLOUDFLARE_API_TOKEN)/.test(k)
-    ) {
+    if (typeof v === "string" && v.length > 0 && HARNESS_CREDENTIAL_ENV_RE.test(k)) {
       mergedCredentials[k] = v;
     }
   }
 
   let approvals: ApprovalsConfig | null = null;
-  let approvalsError: string | undefined;
+  let approvalsErrors: string[] = [];
   if (fs.existsSync(approvalsPath)) {
     try {
-      const parsed = JSON.parse(fs.readFileSync(approvalsPath, "utf8")) as ApprovalsConfig;
-      if (parsed.version !== 1) {
-        approvalsError = `approvals.json version must be 1`;
+      const parsed = JSON.parse(fs.readFileSync(approvalsPath, "utf8")) as unknown;
+      const validation = validateApprovalsConfig(parsed);
+      if (validation.ok) {
+        approvals = parsed as ApprovalsConfig;
       } else {
-        approvals = parsed;
+        approvalsErrors = [...validation.errors];
       }
     } catch (err) {
-      approvalsError = `Failed to parse ${approvalsPath}: ${err instanceof Error ? err.message : String(err)}`;
+      approvalsErrors.push(
+        `Failed to parse ${approvalsPath}: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
+
+  const ledgerFiles = fs.existsSync(ledgerDir)
+    ? fs
+        .readdirSync(ledgerDir)
+        .filter((f) => f.endsWith(".json"))
+        .sort()
+    : [];
 
   return {
     state: {
@@ -127,19 +143,25 @@ export function inspectStateDir(env: NodeJS.ProcessEnv = process.env): {
       projectsPath,
       credentialsPath,
       approvalsPath,
+      ledgerDir,
+      samplesDir,
       projects,
       projectsErrors,
       credentialNames: Object.keys(mergedCredentials).sort(),
       credentialsFilePresent,
       ...(credentialsModeError !== undefined ? { credentialsModeError } : {}),
       approvals,
-      ...(approvalsError !== undefined ? { approvalsError } : {}),
+      approvalsErrors,
+      ledgerFiles,
     },
     credentials: mergedCredentials,
   };
 }
 
-/** Returns the exact expected `projects.json`, `credentials.env`, and `approvals.json` templates for H0. */
+/**
+ * Returns the exact expected `projects.json`, `credentials.env`, and `approvals.json` templates
+ * for H0. Placeholders and empty values fail validation until replaced by a human.
+ */
 export function renderStateDirTemplates(): {
   readonly projectsJson: string;
   readonly credentialsEnv: string;
@@ -220,43 +242,43 @@ export function renderStateDirTemplates(): {
 # NEVER put a write-capable token for any \`sample\` project here.
 
 # PostHog — scratch (ingest probes + read/export)
-HAPSU_HARNESS_POSTHOG_SCRATCH_WRITE_KEY=phc_...
-HAPSU_HARNESS_POSTHOG_SCRATCH_API_KEY=phx_...
+HAPSU_HARNESS_POSTHOG_SCRATCH_WRITE_KEY=
+HAPSU_HARNESS_POSTHOG_SCRATCH_API_KEY=
 
 # PostHog — seeded (seed job write key + read-only export key for import checks)
-HAPSU_HARNESS_POSTHOG_SEEDED_WRITE_KEY=phc_...
-HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY=phx_...
+HAPSU_HARNESS_POSTHOG_SEEDED_WRITE_KEY=
+HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY=
 
 # PostHog — sample (READ-ONLY export key; NO write key!)
-HAPSU_HARNESS_POSTHOG_SAMPLE_API_KEY=phx_...
+HAPSU_HARNESS_POSTHOG_SAMPLE_API_KEY=
 
 # Mixpanel — scratch (project token + service account for export)
-HAPSU_HARNESS_MIXPANEL_SCRATCH_TOKEN=...
-HAPSU_HARNESS_MIXPANEL_SCRATCH_SERVICE_USER=...
-HAPSU_HARNESS_MIXPANEL_SCRATCH_SERVICE_SECRET=...
+HAPSU_HARNESS_MIXPANEL_SCRATCH_TOKEN=
+HAPSU_HARNESS_MIXPANEL_SCRATCH_SERVICE_USER=
+HAPSU_HARNESS_MIXPANEL_SCRATCH_SERVICE_SECRET=
 
 # Mixpanel — seeded (project token + service account for export)
-HAPSU_HARNESS_MIXPANEL_SEEDED_TOKEN=...
-HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_USER=...
-HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_SECRET=...
+HAPSU_HARNESS_MIXPANEL_SEEDED_TOKEN=
+HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_USER=
+HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_SECRET=
 
 # Mixpanel — sample (READ-ONLY export credential; NO project ingest token!)
-HAPSU_HARNESS_MIXPANEL_SAMPLE_SERVICE_USER=...
-HAPSU_HARNESS_MIXPANEL_SAMPLE_SERVICE_SECRET=...
+HAPSU_HARNESS_MIXPANEL_SAMPLE_SERVICE_USER=
+HAPSU_HARNESS_MIXPANEL_SAMPLE_SERVICE_SECRET=
 
 # Segment — scratch & seeded source write keys
-HAPSU_HARNESS_SEGMENT_SCRATCH_WRITE_KEY=...
-HAPSU_HARNESS_SEGMENT_SEEDED_WRITE_KEY=...
+HAPSU_HARNESS_SEGMENT_SCRATCH_WRITE_KEY=
+HAPSU_HARNESS_SEGMENT_SEEDED_WRITE_KEY=
 `;
 
   const approvalsJson = `${JSON.stringify(
     {
       version: 1,
       import_level_3: {
-        approved_by: "<human-name>",
-        approved_at: "2026-12-05",
-        max_cost_usd_per_run: 0.5,
-        note: "Recorded human approval for Check D temporary Cloudflare instance runs (H9)",
+        approved_by: "",
+        approved_at: "",
+        max_cost_usd_per_run: 0,
+        note: "Fill in after the first measured Check D run (H9)",
       },
     },
     null,

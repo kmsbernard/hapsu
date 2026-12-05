@@ -19,18 +19,20 @@ function isNotAvailable(v: unknown): v is NotAvailable {
   return typeof v === "object" && v !== null && "state" in v && "reason" in v;
 }
 
+export type CellReadiness =
+  | "RUNNABLE"
+  | "BLOCKED_ENV"
+  | "BLOCKED_CREDENTIALS"
+  | "BLOCKED_APPROVAL"
+  | "BLOCKED_NEEDS_HUMAN"
+  | "UNAVAILABLE";
+
 export interface CellStatus {
   readonly service: string;
   readonly axis: "ingest" | "import";
   readonly level: 1 | 2 | 3;
   readonly state: "ready" | "no tool" | "n/a" | "unverified" | "planned";
-  readonly verdict:
-    | "PASS"
-    | "BLOCKED_ENV"
-    | "BLOCKED_CREDENTIALS"
-    | "BLOCKED_APPROVAL"
-    | "BLOCKED_NEEDS_HUMAN"
-    | "UNAVAILABLE";
+  readonly readiness: CellReadiness;
   readonly reason: string;
 }
 
@@ -46,8 +48,20 @@ export interface PreflightReport {
     readonly credentialsModeError?: string | undefined;
     readonly credentialCount: number;
     readonly importLevel3Approved: boolean;
+    readonly approvalsErrors: readonly string[];
+    readonly ledgerEntries: number;
+    readonly stateVerdict: "READY" | "BLOCKED_ENV" | "BLOCKED_CREDENTIALS";
   };
   readonly grid: readonly CellStatus[];
+}
+
+function hasServiceRoleCredential(
+  credentialNames: readonly string[],
+  service: string,
+  role: "scratch" | "seeded",
+): boolean {
+  const prefix = `HAPSU_HARNESS_${service.toUpperCase()}_${role.toUpperCase()}_`;
+  return credentialNames.some((n) => n.startsWith(prefix));
 }
 
 function evaluateServiceGrid(
@@ -58,15 +72,15 @@ function evaluateServiceGrid(
   const manifest = BUILTIN_PROTOCOLS.find((p) => p.protocol === service.protocol);
   const cells: CellStatus[] = [];
 
-  // Ingest level 1
+  // Ingest level 1 (recorded replay)
   if (manifest) {
     cells.push({
       service: service.service,
       axis: "ingest",
       level: 1,
       state: "ready",
-      verdict: "PASS",
-      reason: `Recorded replay ready (${manifest.senders.length} sender(s))`,
+      readiness: "RUNNABLE",
+      reason: `Recorded replay runnable (${manifest.senders.length} sender(s))`,
     });
   } else {
     cells.push({
@@ -74,61 +88,54 @@ function evaluateServiceGrid(
       axis: "ingest",
       level: 1,
       state: "planned",
-      verdict: "UNAVAILABLE",
+      readiness: "UNAVAILABLE",
       reason: `Protocol manifest "${service.protocol}" not registered yet`,
     });
   }
 
-  // Ingest level 2
+  // Ingest level 2 (live recording) — agrees with `verify` (B4)
   if (!manifest) {
     cells.push({
       service: service.service,
       axis: "ingest",
       level: 2,
       state: "planned",
-      verdict: "UNAVAILABLE",
+      readiness: "UNAVAILABLE",
       reason: `Protocol manifest "${service.protocol}" not registered yet`,
     });
   } else {
+    const hasVendorSender = manifest.senders.some((s) => s.kind === "vendor");
     const hasAutomated = manifest.senders.some((s) => s.automated);
-    if (!hasAutomated) {
+    if (hasVendorSender && !hasAutomated) {
       cells.push({
         service: service.service,
         axis: "ingest",
         level: 2,
         state: "ready",
-        verdict: "BLOCKED_NEEDS_HUMAN",
-        reason: "All senders require human action (device/emulator or vendor dashboard)",
-      });
-    } else if (!tools.uv?.available) {
-      cells.push({
-        service: service.service,
-        axis: "ingest",
-        level: 2,
-        state: "ready",
-        verdict: "BLOCKED_ENV",
-        reason: "`uv` not found on PATH for automated Python SDK recording",
+        readiness: "BLOCKED_NEEDS_HUMAN",
+        reason:
+          "Local webhook recorder is ready (`pnpm harness record revenuecat`); a person must trigger deliveries in the vendor dashboard/sandbox through a tunnel",
       });
     } else {
       cells.push({
         service: service.service,
         axis: "ingest",
         level: 2,
-        state: "ready",
-        verdict: "PASS",
-        reason: "Automated senders can record locally (native/vendor senders still need a person)",
+        state: "planned",
+        readiness: "BLOCKED_ENV",
+        reason: "SDK manifest-driven recorder CLI is built in H2a/H2b",
       });
     }
   }
 
-  // Ingest level 3
+  // Ingest level 3 (oracle probes)
   if (isNotAvailable(service.oracle)) {
     cells.push({
       service: service.service,
       axis: "ingest",
       level: 3,
       state: service.oracle.state,
-      verdict: "UNAVAILABLE",
+      readiness: "UNAVAILABLE",
       reason: service.oracle.reason,
     });
   } else {
@@ -141,17 +148,22 @@ function evaluateServiceGrid(
         axis: "ingest",
         level: 3,
         state: "ready",
-        verdict: "BLOCKED_ENV",
+        readiness: "BLOCKED_ENV",
         reason: `Missing valid scratch project for "${service.service}" in ${state.projectsPath}`,
       });
-    } else if (state.credentialsModeError) {
+    } else if (
+      state.credentialsModeError ||
+      !hasServiceRoleCredential(state.credentialNames, service.service, "scratch")
+    ) {
       cells.push({
         service: service.service,
         axis: "ingest",
         level: 3,
         state: "ready",
-        verdict: "BLOCKED_CREDENTIALS",
-        reason: state.credentialsModeError,
+        readiness: "BLOCKED_CREDENTIALS",
+        reason:
+          state.credentialsModeError ??
+          `Missing scratch credentials for "${service.service}" in env or ${state.credentialsPath}`,
       });
     } else {
       cells.push({
@@ -159,8 +171,8 @@ function evaluateServiceGrid(
         axis: "ingest",
         level: 3,
         state: "ready",
-        verdict: "PASS",
-        reason: "Oracle client and scratch project configured",
+        readiness: "RUNNABLE",
+        reason: "Oracle client, scratch project, and credentials configured",
       });
     }
   }
@@ -173,7 +185,7 @@ function evaluateServiceGrid(
         axis: "import",
         level,
         state: service.import.state,
-        verdict: "UNAVAILABLE",
+        readiness: "UNAVAILABLE",
         reason: service.import.reason,
       });
     } else if (level === 1) {
@@ -182,35 +194,63 @@ function evaluateServiceGrid(
         axis: "import",
         level,
         state: "ready",
-        verdict: "PASS",
+        readiness: "RUNNABLE",
         reason: "Recorded export fixtures replay locally",
       });
     } else if (level === 2) {
       const hasSeeded = state.projects?.projects.some(
         (p) => p.service === service.service && p.role === "seeded",
       );
-      cells.push({
-        service: service.service,
-        axis: "import",
-        level,
-        state: "ready",
-        verdict: hasSeeded && !state.credentialsModeError ? "PASS" : "BLOCKED_ENV",
-        reason: hasSeeded
-          ? "Seeded project listed; run verify to check export readiness"
-          : `Missing seeded project for "${service.service}" in ${state.projectsPath}`,
-      });
+      if (!state.exists || state.projectsErrors.length > 0 || !hasSeeded) {
+        cells.push({
+          service: service.service,
+          axis: "import",
+          level,
+          state: "ready",
+          readiness: "BLOCKED_ENV",
+          reason: `Missing valid seeded project for "${service.service}" in ${state.projectsPath}`,
+        });
+      } else if (
+        state.credentialsModeError ||
+        !hasServiceRoleCredential(state.credentialNames, service.service, "seeded")
+      ) {
+        cells.push({
+          service: service.service,
+          axis: "import",
+          level,
+          state: "ready",
+          readiness: "BLOCKED_CREDENTIALS",
+          reason:
+            state.credentialsModeError ??
+            `Missing seeded credentials for "${service.service}" in env or ${state.credentialsPath}`,
+        });
+      } else {
+        cells.push({
+          service: service.service,
+          axis: "import",
+          level,
+          state: "ready",
+          readiness: "RUNNABLE",
+          reason: "Seeded project and credentials configured",
+        });
+      }
     } else {
-      const approved = Boolean(state.approvals?.import_level_3);
+      const approved =
+        Boolean(state.approvals?.import_level_3) && state.approvalsErrors.length === 0;
       cells.push({
         service: service.service,
         axis: "import",
         level,
         state: "ready",
-        verdict: !tools.docker?.available ? "BLOCKED_ENV" : !approved ? "BLOCKED_APPROVAL" : "PASS",
+        readiness: !tools.docker?.available
+          ? "BLOCKED_ENV"
+          : !approved
+            ? "BLOCKED_APPROVAL"
+            : "RUNNABLE",
         reason: !tools.docker?.available
           ? "Docker not available for temporary instance check"
           : !approved
-            ? `Missing cost approval in ${state.approvalsPath}`
+            ? `Missing valid cost approval in ${state.approvalsPath}`
             : "Approved and ready for temporary instance check",
       });
     }
@@ -239,6 +279,13 @@ export function collectPreflight(env: NodeJS.ProcessEnv = process.env): Prefligh
   };
 
   const { state } = inspectStateDir(env);
+  const projectsValid = state.projects !== null && state.projectsErrors.length === 0;
+  const stateVerdict: "READY" | "BLOCKED_ENV" | "BLOCKED_CREDENTIALS" = !projectsValid
+    ? "BLOCKED_ENV"
+    : state.credentialsModeError || state.credentialNames.length === 0
+      ? "BLOCKED_CREDENTIALS"
+      : "READY";
+
   const grid: CellStatus[] = [];
   for (const service of BUILTIN_SERVICES) {
     grid.push(...evaluateServiceGrid(service, tools, state));
@@ -250,12 +297,16 @@ export function collectPreflight(env: NodeJS.ProcessEnv = process.env): Prefligh
     stateDir: {
       path: state.stateDir,
       exists: state.exists,
-      projectsValid: state.projects !== null && state.projectsErrors.length === 0,
+      projectsValid,
       projectsErrors: state.projectsErrors,
       credentialsFilePresent: state.credentialsFilePresent,
       ...(state.credentialsModeError ? { credentialsModeError: state.credentialsModeError } : {}),
       credentialCount: state.credentialNames.length,
-      importLevel3Approved: Boolean(state.approvals?.import_level_3),
+      importLevel3Approved:
+        Boolean(state.approvals?.import_level_3) && state.approvalsErrors.length === 0,
+      approvalsErrors: state.approvalsErrors,
+      ledgerEntries: state.ledgerFiles.length,
+      stateVerdict,
     },
     grid,
   };
@@ -279,7 +330,7 @@ export function runPreflight(args: readonly string[]): number {
     );
   }
 
-  console.log(`\nState directory: ${report.stateDir.path}`);
+  console.log(`\nState directory: ${report.stateDir.path} [${report.stateDir.stateVerdict}]`);
   console.log(`  exists: ${report.stateDir.exists ? "yes" : "no"}`);
   console.log(
     `  projects.json: ${report.stateDir.projectsValid ? "valid" : `invalid/missing (${report.stateDir.projectsErrors.join("; ")})`}`,
@@ -288,29 +339,43 @@ export function runPreflight(args: readonly string[]): number {
     `  credentials.env: ${report.stateDir.credentialsFilePresent ? "present" : "missing"}${report.stateDir.credentialsModeError ? ` [ERROR: ${report.stateDir.credentialsModeError}]` : ""}`,
   );
   console.log(`  loaded credentials (env + file): ${report.stateDir.credentialCount} name(s)`);
+  console.log(`  request ledger files (ledger/): ${report.stateDir.ledgerEntries}`);
   console.log(
-    `  import level 3 approval: ${report.stateDir.importLevel3Approved ? "recorded" : "not recorded"}`,
+    `  import level 3 approval (approvals.json): ${report.stateDir.importLevel3Approved ? "recorded" : report.stateDir.approvalsErrors.length > 0 ? `invalid (${report.stateDir.approvalsErrors.join("; ")})` : "not recorded"}`,
   );
 
-  console.log("\nVerification Grid (§1):");
+  console.log("\nVerification Grid (§1 — readiness only, not a test run):");
   for (const cell of report.grid) {
     console.log(
-      `  ${cell.service.padEnd(11)} ${cell.axis.padEnd(6)} L${cell.level}  [${cell.state.padEnd(10)}] ${cell.verdict.padEnd(20)} ${cell.reason}`,
+      `  ${cell.service.padEnd(11)} ${cell.axis.padEnd(6)} L${cell.level}  [${cell.state.padEnd(10)}] ${cell.readiness.padEnd(20)} ${cell.reason}`,
     );
   }
 
-  if (!report.stateDir.projectsValid || showTemplates) {
+  if (report.stateDir.stateVerdict !== "READY" || showTemplates) {
     const templates = renderStateDirTemplates();
-    console.log("\nExpected state directory layout (§9.5):");
-    console.log(`  mkdir -p -m 700 "${report.stateDir.path}"`);
+    console.log(
+      `\nReal-service cells (Ingest L3 / Import L2-L3) status: ${report.stateDir.stateVerdict}`,
+    );
+    console.log("Expected state directory layout (§9.5):");
+    console.log(`  ${report.stateDir.path}/`);
+    console.log("    projects.json      # vendor projects & roles (scratch | seeded | sample)");
+    console.log(
+      "    credentials.env    # mode 0600; vendor credentials (never write tokens for sample)",
+    );
+    console.log("    approvals.json     # recorded human cost approval for Import L3 (H9)");
+    console.log(
+      "    ledger/            # per-project hourly request budget counters (harness-managed)",
+    );
+    console.log(
+      "    samples/           # ephemeral raw sample exports, deleted after inventory (§9.6)",
+    );
+    console.log(`\n  mkdir -p -m 700 "${report.stateDir.path}"`);
     console.log(`  # 1. ${path.join(report.stateDir.path, "projects.json")}`);
     console.log(templates.projectsJson);
     console.log(`  # 2. ${path.join(report.stateDir.path, "credentials.env")} (chmod 600)`);
     console.log(templates.credentialsEnv);
-    if (showTemplates) {
-      console.log(`  # 3. ${path.join(report.stateDir.path, "approvals.json")} (for H9)`);
-      console.log(templates.approvalsJson);
-    }
+    console.log(`  # 3. ${path.join(report.stateDir.path, "approvals.json")} (for H9)`);
+    console.log(templates.approvalsJson);
   }
 
   return 0;

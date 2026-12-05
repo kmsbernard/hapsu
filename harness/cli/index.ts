@@ -3,6 +3,7 @@ import path from "node:path";
 import { runCiSummary } from "./ci-summary.ts";
 import { runInventory } from "./inventory.ts";
 import { runPreflight } from "./preflight.ts";
+import { runRecordCommand } from "./record-webhook.ts";
 import { runRowsUpdate } from "./rows-update.ts";
 import { runVerify } from "./verify.ts";
 
@@ -54,6 +55,7 @@ function printUsage(): void {
       "  verify <service> ingest|import [--level 1|2|3]    Uniform verification entry point (§1)",
       "  check [--protocol P] [--sender S] [--fixture F]   Run Level 1 replay, conformance & self-test",
       "  inventory <protocol> [--json]                     Show wire JSON key paths & normalized column fill rates",
+      "  record <protocol> [--port N] [--out DIR]          Record vendor webhook deliveries to Format 2 fixtures",
       "  rows update --expect <cols> --reason <text>       Regenerate golden rows under guard (§7.4)",
       "  ci-summary --base <ref>                           Print PR waivers & golden-row change summary",
     ].join("\n"),
@@ -68,6 +70,7 @@ async function main(): Promise<number> {
   if (cmd === "verify") return runVerify(subAndRest);
   if (cmd === "check") return runCheck(subAndRest);
   if (cmd === "inventory") return await runInventory(subAndRest);
+  if (cmd === "record") return await runRecordCommand(subAndRest);
   if (cmd === "rows" && sub === "update") return runRowsUpdate(rest);
   if (cmd === "ci-summary") return runCiSummary(subAndRest);
 

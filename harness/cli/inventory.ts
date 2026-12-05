@@ -40,15 +40,16 @@ function collectJsonKeyPaths(
   redactValues: ReadonlySet<string>,
   depth = 0,
 ): void {
-  if (depth > 8) return;
+  if (depth > 12) return;
   if (value === null) {
     addStat(out, prefix || "$", "null", "null");
     return;
   }
   if (Array.isArray(value)) {
     addStat(out, prefix || "$", "array", `[len=${value.length}]`);
-    if (value.length > 0) {
-      collectJsonKeyPaths(value[0], `${prefix}[]`, out, redactValues, depth + 1);
+    // Inspect EVERY element of batched arrays so no event type's key paths are dropped (B3).
+    for (const item of value) {
+      collectJsonKeyPaths(item, `${prefix}[]`, out, redactValues, depth + 1);
     }
     return;
   }
