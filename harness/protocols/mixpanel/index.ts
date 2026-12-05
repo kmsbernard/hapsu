@@ -39,7 +39,7 @@ function isMixpanelFlagDefinitions(request: RawRequest): boolean {
   const token = params.get("token") ?? "";
   if (token.startsWith("phc_")) return false;
   const auth = headerCI(request.headers, "authorization") ?? "";
-  if (auth.startsWith("Bearer phx_")) return false;
+  if (/^bearer\s+phx_/i.test(auth)) return false;
   return true;
 }
 
@@ -59,11 +59,10 @@ function classify(request: RawRequest): RequestClassification {
   }
   if (method === "OPTIONS") {
     if (FLAGS_PATHS.has(request.path)) {
-      // PostHog uses POST /flags/ (CORS preflight Access-Control-Request-Method: POST);
-      // Mixpanel uses GET /flags/.
+      // Mixpanel uses GET /flags/ (ACRM=GET); PostHog owns POST /flags/ and unmarked preflights.
       const reqMethod = headerCI(request.headers, "access-control-request-method")?.toUpperCase();
-      if (reqMethod === "POST") return { kind: "unknown" };
-      return { kind: "aux" };
+      if (reqMethod === "GET") return { kind: "aux" };
+      return { kind: "unknown" };
     }
     if (
       INGEST_PATHS.has(request.path) ||
@@ -222,6 +221,19 @@ function findKeys(decoded: DecodedRequest, request: RawRequest): readonly string
   const params = new URLSearchParams(request.query);
   const qToken = params.get("token");
   if (qToken) keys.add(qToken);
+
+  const auth = headerCI(request.headers, "authorization") ?? "";
+  const basicMatch = /^basic\s+([A-Za-z0-9+/=]+)$/i.exec(auth.trim());
+  if (basicMatch?.[1]) {
+    try {
+      const userPass = bytesToUtf8(base64ToBytes(basicMatch[1]));
+      const colon = userPass.indexOf(":");
+      const user = colon === -1 ? userPass : userPass.slice(0, colon);
+      if (user) keys.add(user);
+    } catch {
+      // ignore malformed basic auth
+    }
+  }
 
   for (const rec of asArray(decoded.json)) {
     if (typeof rec.$token === "string" && rec.$token.length > 0) {
@@ -430,6 +442,12 @@ export const mixpanelManifest: ProtocolHarness = {
       kind: "journey",
       target: "web:alias",
       reason: "Playwright web recorder journey does not invoke alias() yet",
+    },
+    {
+      kind: "other",
+      target: "web:sendBeacon",
+      reason:
+        "Playwright web recorder does not trigger a page-hide sendBeacon flush yet; only XHR unbatched and batched are recorded (I12)",
     },
     {
       kind: "sender",

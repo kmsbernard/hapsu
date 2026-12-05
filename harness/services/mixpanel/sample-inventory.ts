@@ -24,9 +24,32 @@ import { consumeProjectBudget, peekProjectBudget } from "../../cli/ledger.ts";
 import { inspectStateDir } from "../../cli/state-dir.ts";
 
 const MIXPANEL_HOURLY_LIMIT = 55;
+const MAX_SAMPLE_LIMIT = 5_000;
+const MAX_SAMPLE_WINDOW_DAYS = 366;
+const ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SAFE_DOLLAR_KEY_RE = /^\$[a-z][a-z0-9_]{1,40}$/;
-const SAFE_MP_LIB_RE = /^[a-z][a-z0-9_-]{0,24}$/;
-const SAFE_LIB_VERSION_RE = /^\d+\.\d+(?:\.\d+)?(?:[+-][0-9A-Za-z.-]{1,16})?$/;
+// Closed allowlist of official Mixpanel SDK library identifiers (§9.6, B1).
+// Custom/project-specific `mp_lib` values collapse to `<other>`.
+const ALLOWLISTED_MP_LIBS = new Set([
+  "web",
+  "python",
+  "react-native",
+  "swift",
+  "iphone",
+  "android",
+  "java",
+  "node",
+  "ruby",
+  "php",
+  "go",
+  "flutter",
+  "unity",
+  "csharp",
+  "elixir",
+  "segment",
+]);
+// Strict numeric semver only (no pre-release or build-metadata text suffixes, B1).
+const SAFE_LIB_VERSION_RE = /^\d+\.\d+(?:\.\d+)?$/;
 
 const ALLOWLISTED_NON_DOLLAR_KEYS = new Set([
   "mp_lib",
@@ -129,8 +152,13 @@ function sanitizeEventName(name: unknown): string {
 }
 
 function sanitizeMpLib(val: unknown): string {
-  if (typeof val === "string" && SAFE_MP_LIB_RE.test(val)) return val;
-  if (val === undefined || val === null || val === "") return "<absent>";
+  if (typeof val === "string") {
+    const normalized = val.trim().toLowerCase();
+    if (ALLOWLISTED_MP_LIBS.has(normalized)) return normalized;
+    if (normalized === "") return "<absent>";
+    return "<other>";
+  }
+  if (val === undefined || val === null) return "<absent>";
   return "<other>";
 }
 
@@ -365,6 +393,51 @@ export async function refreshMixpanelSampleInventory(options?: {
     };
   }
 
+  const today = utcDay(now);
+  const toDate = options?.toDate ?? today;
+  const fromDate = options?.fromDate ?? utcDay(new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000));
+  const limit = options?.limit ?? 1000;
+
+  // B2: Validate window & row bound strictly BEFORE consuming ledger budget or calling fetch.
+  if (!ISO_DAY_RE.test(fromDate) || Number.isNaN(Date.parse(`${fromDate}T00:00:00.000Z`))) {
+    return {
+      verdict: "BLOCKED_ENV",
+      detail: `Invalid --from date "${String(fromDate)}" (expected YYYY-MM-DD)`,
+    };
+  }
+  if (!ISO_DAY_RE.test(toDate) || Number.isNaN(Date.parse(`${toDate}T00:00:00.000Z`))) {
+    return {
+      verdict: "BLOCKED_ENV",
+      detail: `Invalid --to date "${String(toDate)}" (expected YYYY-MM-DD)`,
+    };
+  }
+  if (fromDate > toDate) {
+    return {
+      verdict: "BLOCKED_ENV",
+      detail: `Invalid date window: --from (${fromDate}) is after --to (${toDate})`,
+    };
+  }
+  if (toDate > today) {
+    return {
+      verdict: "BLOCKED_ENV",
+      detail: `Invalid --to date "${toDate}": cannot exceed today (${today} UTC)`,
+    };
+  }
+  const spanDays =
+    (Date.parse(`${toDate}T00:00:00.000Z`) - Date.parse(`${fromDate}T00:00:00.000Z`)) / 86_400_000;
+  if (spanDays > MAX_SAMPLE_WINDOW_DAYS) {
+    return {
+      verdict: "BLOCKED_ENV",
+      detail: `Window ${fromDate}..${toDate} (${Math.round(spanDays)} days) exceeds max ${MAX_SAMPLE_WINDOW_DAYS} days`,
+    };
+  }
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_SAMPLE_LIMIT) {
+    return {
+      verdict: "BLOCKED_ENV",
+      detail: `Invalid --limit "${String(limit)}" (expected integer in 1..${MAX_SAMPLE_LIMIT})`,
+    };
+  }
+
   const budgetPeek = peekProjectBudget({
     stateDir: state.stateDir,
     service: "mixpanel",
@@ -380,9 +453,6 @@ export async function refreshMixpanelSampleInventory(options?: {
     };
   }
 
-  const toDate = options?.toDate ?? utcDay(now);
-  const fromDate = options?.fromDate ?? utcDay(new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000));
-  const limit = options?.limit ?? 1000;
   const exportHost = (sample.export_host ?? "https://data.mixpanel.com").replace(/\/$/, "");
 
   const samplesDir = path.join(state.stateDir, "samples");
@@ -460,7 +530,12 @@ export async function refreshMixpanelSampleInventory(options?: {
     }
 
     const rawText = await res.text();
-    fs.writeFileSync(rawFile, rawText, { encoding: "utf8", mode: 0o600 });
+    // Enforce row bound client-side as well as server-side (B2).
+    const boundedLines = rawText
+      .split("\n")
+      .filter((line) => line.trim().length > 0)
+      .slice(0, limit);
+    fs.writeFileSync(rawFile, `${boundedLines.join("\n")}\n`, { encoding: "utf8", mode: 0o600 });
 
     const lines = fs.readFileSync(rawFile, "utf8").split("\n");
     const inventory = buildAllowlistedMixpanelSampleInventory(lines, {

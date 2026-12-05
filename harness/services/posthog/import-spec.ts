@@ -477,11 +477,13 @@ export function buildSyntheticPostHogExportLines(options: {
     for (const ev of body.batch) {
       const storedProps = {
         ...(ev.properties ?? {}),
+        // Server-added keys observed in H0 PostHog File Download Export (brief §6.9):
         $ip: "198.51.100.42",
         $sent_at: body.sent_at ?? createdAt,
         $plugins_succeeded: ["GeoIP"],
         $group_0: "synthetic-group-slot",
       };
+      // Mirrors the exact 10-column export shape measured in H0 (`h0-report.md` row 7).
       lines.push(
         JSON.stringify({
           uuid: ev.uuid,
@@ -490,7 +492,9 @@ export function buildSyntheticPostHogExportLines(options: {
           timestamp: ev.timestamp,
           created_at: createdAt,
           properties: JSON.stringify(storedProps),
-          team_id: 999999,
+          elements_chain: "",
+          person_id: deterministicUuidPure("person", options.seed, options.day, ev.distinct_id),
+          person_properties: "{}",
           _inserted_at: createdAt,
         }),
       );
@@ -555,22 +559,72 @@ export function createPurePostHogImportSpec(): Omit<
     },
 
     checkTimes(row: ImportedRow): string | null {
-      if (Number.isNaN(Date.parse(row.received_at))) {
+      const MAX_PAST_MS = 30 * 24 * 60 * 60 * 1000;
+      const MAX_FUTURE_MS = 5 * 60 * 1000;
+
+      const receivedMs = Date.parse(row.received_at);
+      if (Number.isNaN(receivedMs)) {
         return `received_at is not a valid ISO timestamp: "${row.received_at}"`;
       }
-      if (Number.isNaN(Date.parse(row.occurred_at))) {
+      const occurredMs = Date.parse(row.occurred_at);
+      if (Number.isNaN(occurredMs)) {
         return `occurred_at is not a valid ISO timestamp: "${row.occurred_at}"`;
+      }
+      if (row.__ingest_ts !== undefined && row.__ingest_ts !== row.received_at) {
+        return `imported PostHog row must have __ingest_ts === received_at (got "${row.__ingest_ts}" vs "${row.received_at}")`;
       }
       if (row.sent_at !== null && row.sent_at !== undefined) {
         return `imported PostHog row must have sent_at=null (got "${row.sent_at}")`;
       }
-      if (row.time_basis !== "client" && row.time_basis !== "received") {
-        return `imported PostHog row must have time_basis="client"|"received" (got "${row.time_basis}")`;
+
+      const origMs =
+        typeof row.original_at === "string" && row.original_at.length > 0
+          ? Date.parse(row.original_at)
+          : null;
+
+      switch (row.time_basis) {
+        case "client": {
+          if (row.original_at !== row.occurred_at) {
+            return `client time_basis requires original_at === occurred_at (got ${String(row.original_at)} vs ${row.occurred_at})`;
+          }
+          if (occurredMs < receivedMs - MAX_PAST_MS) {
+            return `client time_basis violates received_at - 30d <= occurred_at (occurred_at=${row.occurred_at}, received_at=${row.received_at})`;
+          }
+          if (occurredMs > receivedMs + MAX_FUTURE_MS) {
+            return `client time_basis violates occurred_at <= received_at + 5min (occurred_at=${row.occurred_at}, received_at=${row.received_at})`;
+          }
+          return null;
+        }
+        case "reset_past": {
+          if (row.occurred_at !== row.received_at) {
+            return `reset_past requires occurred_at === received_at (got ${row.occurred_at} vs ${row.received_at})`;
+          }
+          if (origMs === null || Number.isNaN(origMs) || origMs >= receivedMs - MAX_PAST_MS) {
+            return `reset_past requires original_at < received_at - 30d (got ${String(row.original_at)})`;
+          }
+          return null;
+        }
+        case "reset_future": {
+          if (row.occurred_at !== row.received_at) {
+            return `reset_future requires occurred_at === received_at (got ${row.occurred_at} vs ${row.received_at})`;
+          }
+          if (origMs === null || Number.isNaN(origMs) || origMs <= receivedMs + MAX_FUTURE_MS) {
+            return `reset_future requires original_at > received_at + 5min (got ${String(row.original_at)})`;
+          }
+          return null;
+        }
+        case "received": {
+          if (row.occurred_at !== row.received_at) {
+            return `received time_basis requires occurred_at === received_at (got ${row.occurred_at} vs ${row.received_at})`;
+          }
+          if (row.original_at !== null && row.original_at !== undefined) {
+            return `received time_basis requires original_at=null (got ${String(row.original_at)})`;
+          }
+          return null;
+        }
+        default:
+          return `imported PostHog row has disallowed time_basis="${row.time_basis}" (brief §6.9 allows client|reset_past|reset_future|received)`;
       }
-      if (row.time_basis === "client" && row.original_at !== row.occurred_at) {
-        return `client time_basis requires original_at === occurred_at (got ${String(row.original_at)} vs ${row.occurred_at})`;
-      }
-      return null;
     },
 
     computeExpectedSlice(args): ExpectedSeedSlice {

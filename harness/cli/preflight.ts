@@ -213,7 +213,8 @@ function evaluateServiceGrid(
         level,
         state: "ready",
         readiness: "RUNNABLE",
-        reason: "Recorded export fixtures replay locally",
+        reason:
+          "Export fixtures replay locally (check seed.json origin: constructed until real Day 1 export lands)",
       });
     } else if (level === 2) {
       const hasSeeded = state.projects?.projects.some(

@@ -4,7 +4,7 @@
   "python": "3.12.13",
   "mode": "faults",
   "upstream": "stub",
-  "ran_at": "2026-12-05T17:07:55+00:00",
+  "ran_at": "2026-12-05T17:37:54+00:00",
   "verdict": "PASS",
   "partial_run": null,
   "checks_passed": 9,
@@ -34,13 +34,13 @@
       "attempts": 1,
       "delivered": false,
       "exception_type": "MixpanelException",
-      "elapsed_ms": 2
+      "elapsed_ms": 1
     },
     "200-missing-status-key": {
       "attempts": 1,
       "delivered": false,
       "exception_type": "KeyError",
-      "elapsed_ms": 2
+      "elapsed_ms": 1
     },
     "400-hapsu-body": {
       "attempts": 1,
@@ -64,7 +64,7 @@
       "attempts": 1,
       "delivered": false,
       "exception_type": "MixpanelException",
-      "elapsed_ms": 1
+      "elapsed_ms": 2
     },
     "413-hapsu-body": {
       "attempts": 1,
@@ -82,19 +82,31 @@
       "attempts": 2,
       "delivered": true,
       "exception_type": null,
-      "elapsed_ms": 1011
+      "elapsed_ms": 1014
     },
     "503-transient-1x": {
       "attempts": 2,
       "delivered": true,
       "exception_type": null,
-      "elapsed_ms": 9
+      "elapsed_ms": 6
     },
     "503-persistent": {
       "attempts": 5,
       "delivered": false,
       "exception_type": "MixpanelException",
-      "elapsed_ms": 1422
+      "elapsed_ms": 1431
+    },
+    "drop-transient-1x": {
+      "attempts": 2,
+      "delivered": true,
+      "exception_type": null,
+      "elapsed_ms": 11
+    },
+    "drop-persistent": {
+      "attempts": 5,
+      "delivered": false,
+      "exception_type": "MixpanelException",
+      "elapsed_ms": 1450
     }
   },
   "fault_scenarios": [
@@ -113,7 +125,7 @@
       "description": "Decision 1 recommended 200 {status: 0, error: 'invalid token'}",
       "attempts": 1,
       "statuses": [200],
-      "elapsed_ms": 2,
+      "elapsed_ms": 1,
       "delivered": false,
       "exception_type": "MixpanelException",
       "exception_message": "Mixpanel error: invalid token"
@@ -123,7 +135,7 @@
       "description": "Hapsu-style 200 {error: 'unknown_write_key'} (without 'status' key)",
       "attempts": 1,
       "statuses": [200],
-      "elapsed_ms": 2,
+      "elapsed_ms": 1,
       "delivered": false,
       "exception_type": "KeyError",
       "exception_message": "'status'"
@@ -163,7 +175,7 @@
       "description": "HTTP 401 {status: 0, error: 'unknown_write_key'}",
       "attempts": 1,
       "statuses": [401],
-      "elapsed_ms": 1,
+      "elapsed_ms": 2,
       "delivered": false,
       "exception_type": "MixpanelException",
       "exception_message": "Mixpanel error: unknown_write_key"
@@ -193,7 +205,7 @@
       "description": "HTTP 429 with Retry-After: 1 (1x) then 200",
       "attempts": 2,
       "statuses": [429, 200],
-      "elapsed_ms": 1011,
+      "elapsed_ms": 1014,
       "delivered": true,
       "exception_type": null,
       "exception_message": null
@@ -203,7 +215,7 @@
       "description": "HTTP 503 (1x) then 200",
       "attempts": 2,
       "statuses": [503, 200],
-      "elapsed_ms": 9,
+      "elapsed_ms": 6,
       "delivered": true,
       "exception_type": null,
       "exception_message": null
@@ -213,10 +225,30 @@
       "description": "HTTP 503 persistent (retry_limit=4)",
       "attempts": 5,
       "statuses": [503, 503, 503, 503, 503],
-      "elapsed_ms": 1422,
+      "elapsed_ms": 1431,
       "delivered": false,
       "exception_type": "MixpanelException",
-      "exception_message": "HTTPSConnectionPool(host='127.0.0.1', port=52665): Max retries exceeded with url: /track (Caused by ResponseError('too many 503 error responses'))"
+      "exception_message": "HTTPSConnectionPool(host='127.0.0.1', port=56224): Max retries exceeded with url: /track (Caused by ResponseError('too many 503 error responses'))"
+    },
+    {
+      "id": "drop-transient-1x",
+      "description": "Dropped TCP connection (1x) then 200 (design §8)",
+      "attempts": 2,
+      "statuses": [0, 200],
+      "elapsed_ms": 11,
+      "delivered": true,
+      "exception_type": null,
+      "exception_message": null
+    },
+    {
+      "id": "drop-persistent",
+      "description": "Dropped TCP connection persistent (retry_limit=4, design §8)",
+      "attempts": 5,
+      "statuses": [0, 0, 0, 0, 0],
+      "elapsed_ms": 1450,
+      "delivered": false,
+      "exception_type": "MixpanelException",
+      "exception_message": "HTTPSConnectionPool(host='127.0.0.1', port=56233): Max retries exceeded with url: /track (Caused by ProtocolError('Connection aborted.', RemoteDisconnected('Remote end closed connection without respon"
     }
   ],
   "differences_from_responses_ts": [],
@@ -230,7 +262,7 @@
       "name": "consumer-journey:tls-enabled",
       "ok": true,
       "detail": {
-        "url": "https://127.0.0.1:52609"
+        "url": "https://127.0.0.1:56170"
       }
     },
     {
@@ -274,7 +306,7 @@
         "description": "Decision 1 recommended 200 {status: 0, error: 'invalid token'}",
         "attempts": 1,
         "statuses": [200],
-        "elapsed_ms": 2,
+        "elapsed_ms": 1,
         "delivered": false,
         "exception_type": "MixpanelException",
         "exception_message": "Mixpanel error: invalid token"
@@ -288,7 +320,7 @@
         "description": "HTTP 503 (1x) then 200",
         "attempts": 2,
         "statuses": [503, 200],
-        "elapsed_ms": 9,
+        "elapsed_ms": 6,
         "delivered": true,
         "exception_type": null,
         "exception_message": null
@@ -302,10 +334,10 @@
         "description": "HTTP 503 persistent (retry_limit=4)",
         "attempts": 5,
         "statuses": [503, 503, 503, 503, 503],
-        "elapsed_ms": 1422,
+        "elapsed_ms": 1431,
         "delivered": false,
         "exception_type": "MixpanelException",
-        "exception_message": "HTTPSConnectionPool(host='127.0.0.1', port=52665): Max retries exceeded with url: /track (Caused by ResponseError('too many 503 error responses'))"
+        "exception_message": "HTTPSConnectionPool(host='127.0.0.1', port=56224): Max retries exceeded with url: /track (Caused by ResponseError('too many 503 error responses'))"
       }
     }
   ]

@@ -115,6 +115,7 @@ export function verifyImportedRowsAgainstSlice(options: {
       original_at: row.original_at,
       sent_at: row.sent_at,
       time_basis: row.time_basis,
+      ...(typeof ingestTs === "string" ? { __ingest_ts: ingestTs } : {}),
     });
     if (timeErr) {
       failures.push({
@@ -137,10 +138,23 @@ export function verifyImportedRowsAgainstSlice(options: {
     }
   }
 
-  // 2. Exact event_id set equality: 0 missing, 0 extra (§9.2, §9.4).
+  // 2. Exact event_id set equality (0 missing, 0 extra, 0 duplicates; §9.2, §9.4, N14).
   const expectedSet = new Set(expected.expectedEventIds);
   const importedIds = events.map((e) => e.event_id);
   const importedSet = new Set(importedIds);
+
+  if (importedIds.length !== importedSet.size) {
+    const seen = new Set<string>();
+    const dupes = new Set<string>();
+    for (const id of importedIds) {
+      if (seen.has(id)) dupes.add(id);
+      seen.add(id);
+    }
+    failures.push({
+      check: "duplicate_event_ids",
+      detail: `Found ${importedIds.length - importedSet.size} duplicate imported event_id(s): ${[...dupes].sort().join(", ")}`,
+    });
+  }
 
   const missingEventIds = [...expectedSet].filter((id) => !importedSet.has(id)).sort();
   const extraEventIds = [...importedSet].filter((id) => !expectedSet.has(id)).sort();

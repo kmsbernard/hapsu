@@ -169,7 +169,70 @@ describe("H6a generic Import Level 1 (Check C) export fixture replay & live pari
     });
     expect(withoutMarker.verdict).toBe("BLOCKED_STALE_SEED");
 
-    // 4. checkTimes rejects adjusted / invalid time_basis and non-null sent_at
+    // 4. checkTimes enforces EVERY brief §6.9 rule (B5):
+    //    - valid client, reset_past, reset_future, received -> null
+    //    - client > 30d past or > 5m future -> violation
+    //    - received with mismatched occurred_at -> violation
+    //    - corrected/adjusted -> violation
+    //    - non-null sent_at -> violation
+    //    - __ingest_ts !== received_at -> violation
+    expect(
+      spec.checkTimes({
+        received_at: "2026-12-05T12:00:00.000Z",
+        occurred_at: "2026-12-05T11:59:55.000Z",
+        original_at: "2026-12-05T11:59:55.000Z",
+        sent_at: null,
+        time_basis: "client",
+        __ingest_ts: "2026-12-05T12:00:00.000Z",
+      }),
+    ).toBeNull();
+    expect(
+      spec.checkTimes({
+        received_at: "2026-12-05T12:00:00.000Z",
+        occurred_at: "2025-10-01T00:00:00.000Z", // 400+ days before received_at
+        original_at: "2025-10-01T00:00:00.000Z",
+        sent_at: null,
+        time_basis: "client",
+      }),
+    ).toContain("30d");
+    expect(
+      spec.checkTimes({
+        received_at: "2026-12-05T12:00:00.000Z",
+        occurred_at: "2026-12-06T12:00:00.000Z", // +1d in future
+        original_at: "2026-12-06T12:00:00.000Z",
+        sent_at: null,
+        time_basis: "client",
+      }),
+    ).toContain("5min");
+    expect(
+      spec.checkTimes({
+        received_at: "2026-12-05T12:00:00.000Z",
+        occurred_at: "2026-12-05T12:00:00.000Z",
+        original_at: "2025-10-01T00:00:00.000Z",
+        sent_at: null,
+        time_basis: "reset_past",
+        __ingest_ts: "2026-12-05T12:00:00.000Z",
+      }),
+    ).toBeNull();
+    expect(
+      spec.checkTimes({
+        received_at: "2026-12-05T12:00:00.000Z",
+        occurred_at: "2026-12-05T12:00:00.000Z",
+        original_at: "2026-12-06T12:00:00.000Z",
+        sent_at: null,
+        time_basis: "reset_future",
+        __ingest_ts: "2026-12-05T12:00:00.000Z",
+      }),
+    ).toBeNull();
+    expect(
+      spec.checkTimes({
+        received_at: "2026-12-05T12:00:00.000Z",
+        occurred_at: "2026-12-05T11:55:00.000Z",
+        original_at: null,
+        sent_at: null,
+        time_basis: "received",
+      }),
+    ).toContain("occurred_at === received_at");
     expect(
       spec.checkTimes({
         received_at: "2026-12-05T12:00:00.000Z",
@@ -185,9 +248,44 @@ describe("H6a generic Import Level 1 (Check C) export fixture replay & live pari
         occurred_at: "2026-12-05T11:59:55.000Z",
         original_at: "2026-12-05T11:59:55.000Z",
         sent_at: null,
-        time_basis: "adjusted",
+        time_basis: "corrected",
       }),
     ).toContain("time_basis");
+    expect(
+      spec.checkTimes({
+        received_at: "2026-12-05T12:00:00.000Z",
+        occurred_at: "2026-12-05T11:59:55.000Z",
+        original_at: "2026-12-05T11:59:55.000Z",
+        sent_at: null,
+        time_basis: "client",
+        __ingest_ts: "2026-12-04T00:00:00.000Z",
+      }),
+    ).toContain("__ingest_ts === received_at");
+
+    // 4b. Duplicate exported lines must fail (N14) and mismatched marker metadata must fail (N17).
+    const doubled = await runCheckC({
+      spec,
+      lines: [...lines, lines[nonMarkerIdx] as string],
+      generatorVersion: meta.generatorVersion,
+      seed: meta.seed,
+      day: meta.day,
+      projectId: meta.projectId,
+      now: new Date(meta.now),
+    });
+    expect(doubled.verdict).toBe("FAIL");
+    expect(doubled.failures.some((f) => f.check === "duplicate_event_ids")).toBe(true);
+
+    const wrongSeed = await runCheckC({
+      spec,
+      lines,
+      generatorVersion: meta.generatorVersion,
+      seed: "wrong-seed-name",
+      day: meta.day,
+      projectId: meta.projectId,
+      now: new Date(meta.now),
+    });
+    expect(wrongSeed.verdict).toBe("FAIL");
+    expect(wrongSeed.failures.some((f) => f.check === "marker_metadata_mismatch")).toBe(true);
 
     // 5. Live parity drift -> FAIL on unwaived field difference
     const mutatedLines = [...lines];

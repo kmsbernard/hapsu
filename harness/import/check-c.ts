@@ -18,11 +18,21 @@ const PARITY_FIELDS = [
   "distinct_id_kind",
   "user_id",
   "anonymous_id",
+  "session_id",
   "page_host",
   "page_path",
   "referrer_host",
   "view_name",
   "platform",
+  "os_name",
+  "os_version",
+  "app_version",
+  "country_code",
+  "sdk_name",
+  "sdk_version",
+  "source_protocol",
+  "normalization_version",
+  "context",
   "properties",
   "traits",
 ] as const;
@@ -119,6 +129,31 @@ export async function runCheckC(options: {
       waivedParityDiffs: [],
     };
   }
+  // N17: Verify marker metadata agrees with the fixture's seed parameters.
+  if (marker.generatorVersion !== generatorVersion || marker.seed !== seed || marker.day !== day) {
+    return {
+      service: spec.service,
+      check: "check_c",
+      day,
+      generatorVersion,
+      seed,
+      verdict: "FAIL",
+      detail: `Check C marker mismatch: marker has (${marker.generatorVersion}, ${marker.seed}, ${marker.day}) vs seed metadata (${generatorVersion}, ${seed}, ${day})`,
+      expectedEventCount: 0,
+      importedEventCount: events.length,
+      importedEdgeCount: identityEdges.length,
+      missingEventIds: [],
+      extraEventIds: [],
+      failures: [
+        {
+          check: "marker_metadata_mismatch",
+          detail: `Marker (${marker.generatorVersion}, ${marker.seed}, ${marker.day}) != expected (${generatorVersion}, ${seed}, ${day})`,
+        },
+      ],
+      parityDiffs: [],
+      waivedParityDiffs: [],
+    };
+  }
 
   const expected = spec.computeExpectedSlice({ generatorVersion, seed, day, now });
   const baseReport = verifyImportedRowsAgainstSlice({
@@ -136,10 +171,21 @@ export async function runCheckC(options: {
 
   const live = await runLiveRequests(expected.liveRequests);
   const liveById = new Map(live.events.map((e) => [e.event_id, e]));
+  const importedById = new Map(events.map((e) => [e.event_id, e]));
   const waivers = spec.liveParityWaivers ?? [];
   const parityDiffs: LiveParityDiff[] = [];
   const waivedParityDiffs: LiveParityDiff[] = [];
   const extraFailures = [...baseReport.failures];
+
+  // N16: Bidirectional parity — catch rows present ONLY on the live side too!
+  for (const liveRow of live.events) {
+    if (!importedById.has(liveRow.event_id)) {
+      extraFailures.push({
+        check: "live_parity_extra_live_event",
+        detail: `Live Worker emitted event ${liveRow.event_id} (${liveRow.event_name}) that was absent from imported rows`,
+      });
+    }
+  }
 
   for (const imp of events) {
     const liveRow = liveById.get(imp.event_id);
@@ -155,7 +201,7 @@ export async function runCheckC(options: {
       const impVal = imp[field];
       const liveVal = liveRow[field];
       const equal =
-        field === "properties" || field === "traits"
+        field === "properties" || field === "traits" || field === "context"
           ? canonicalJson(impVal) === canonicalJson(liveVal)
           : Object.is(impVal, liveVal);
       if (!equal) {

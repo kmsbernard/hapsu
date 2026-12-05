@@ -309,6 +309,7 @@ export interface ImportedRow {
   readonly original_at?: string | null | undefined;
   readonly sent_at?: string | null | undefined;
   readonly time_basis: string;
+  readonly __ingest_ts?: string | undefined;
 }
 
 export interface ImportSpec {

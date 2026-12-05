@@ -124,6 +124,13 @@ function classify(request: RawRequest): RequestClassification {
     return { kind: "aux" };
   }
   if (method === "OPTIONS" && isKnownPostHogPath(request)) {
+    // Mixpanel uses GET /flags/ (ACRM=GET); PostHog uses POST /flags/.
+    if (
+      FLAGS_PATHS.has(request.path) &&
+      headerCI(request.headers, "access-control-request-method")?.toUpperCase() === "GET"
+    ) {
+      return { kind: "unknown" };
+    }
     return { kind: "aux" };
   }
   return { kind: "unknown" };

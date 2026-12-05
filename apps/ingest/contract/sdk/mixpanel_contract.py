@@ -267,6 +267,16 @@ def measure_faults() -> list[dict[str, Any]]:
             "HTTP 503 persistent (retry_limit=4)",
             [{"status": 503, "body": {"status": 0, "error": "send_failed"}, "times": 10}],
         ),
+        (
+            "drop-transient-1x",
+            "Dropped TCP connection (1x) then 200 (design §8)",
+            [{"action": "drop", "times": 1}],
+        ),
+        (
+            "drop-persistent",
+            "Dropped TCP connection persistent (retry_limit=4, design §8)",
+            [{"action": "drop", "times": 10}],
+        ),
     ]
 
     results: list[dict[str, Any]] = []

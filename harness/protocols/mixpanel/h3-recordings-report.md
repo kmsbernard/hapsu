@@ -5,10 +5,12 @@
 - **Automated senders recorded**:
   - **Python** (`mixpanel==5.6.0` via `uv`, `transport: "https-required"` over per-run localhost TLS): 10 Format 2 fixtures + 2 `.calls.json` in `fixtures/mixpanel/python/5.6.0/recorded/`, plus `apps/ingest/contract/results/mixpanel-5.6.0.{json,md}`.
   - **Web** (`mixpanel-browser==2.87.0` via Playwright Chromium + WebKit + Pixel 7): 87 Format 2 fixtures + 6 `.calls.json` (`mixpanel` unbatched + `mixpanel-batching` across Desktop Chrome, iPhone 15, Pixel 7) in `fixtures/mixpanel/web/2.87.0/recorded/`.
-- **Manual senders (`BLOCKED_NEEDS_HUMAN`)**:
-  - `rn-ios` (`mixpanel-react-native==4.1.0` / `mixpanel-swift 7.1.0`) — requires iOS Simulator / physical device session.
-  - `rn-android` (`mixpanel-react-native==4.1.0` / `mixpanel-android 8.12.0`) — requires Android emulator (`10.0.2.2`) / physical device session over LAN (Android drops loopback hosts).
-  - `rn-js` (`mixpanel-react-native==4.1.0` pure-JS mode) — requires RN Expo app session without native module.
+- **Manual & still-open senders / paths**:
+  - `web:sendBeacon` — not yet recorded (Playwright web recorder has no page-hide flush step; declared in `mixpanelManifest.uncovered`).
+  - `poc/5/rn-recorder/app/` Mixpanel app actions & native build check — still open (not yet wired into the Expo RN app).
+  - `rn-ios` (`mixpanel-react-native==4.1.0` / `mixpanel-swift 7.1.0`) — `BLOCKED_NEEDS_HUMAN` (iOS Simulator / device session).
+  - `rn-android` (`mixpanel-react-native==4.1.0` / `mixpanel-android 8.12.0`) — `BLOCKED_NEEDS_HUMAN` (Android emulator `10.0.2.2` / device over LAN).
+  - `rn-js` (`mixpanel-react-native==4.1.0` pure-JS mode) — `BLOCKED_NEEDS_HUMAN` (RN Expo session without native module).
 
 ---
 
@@ -17,17 +19,19 @@
 | Case | Attempts | Delivered | Exception | Elapsed (ms) | Decision 1 Implication |
 |---|---:|---|---|---:|---|
 | `200 {status: 1, error: null}` | 1 | yes | `none` | 2 | Healthy baseline |
-| `200 {status: 0, error: "invalid token"}` | 1 | no | `MixpanelException` | 2 | **Confirms Decision 1**: clean `MixpanelException`, 0 retries |
-| `200 {error: "unknown_write_key"}` (no `status` key) | 1 | no | `KeyError` | 2 | **Confirms Decision 1**: omitting `"status"` crashes Python with `KeyError` |
+| `200 {status: 0, error: "invalid token"}` | 1 | no | `MixpanelException` | 1 | **Confirms Decision 1**: clean `MixpanelException`, 0 retries |
+| `200 {error: "unknown_write_key"}` (no `status` key) | 1 | no | `KeyError` | 1 | **Confirms Decision 1**: omitting `"status"` crashes Python with `KeyError` |
 | `400 {error: "malformed_body"}` | 1 | no | `KeyError` | 2 | Omitting `"status"` crashes Python with `KeyError` |
 | `400 {status: 0, error: "malformed_body"}` | 1 | no | `MixpanelException` | 1 | Including `"status": 0` raises clean `MixpanelException` |
 | `401 {error: "unknown_write_key"}` | 1 | no | `KeyError` | 2 | Omitting `"status"` crashes Python with `KeyError` |
-| `401 {status: 0, error: "unknown_write_key"}` | 1 | no | `MixpanelException` | 1 | Including `"status": 0` raises clean `MixpanelException` |
+| `401 {status: 0, error: "unknown_write_key"}` | 1 | no | `MixpanelException` | 2 | Including `"status": 0` raises clean `MixpanelException` |
 | `413 {error: "too_many_events"}` | 1 | no | `KeyError` | 1 | Omitting `"status"` crashes Python with `KeyError` |
 | `429` without `Retry-After` | 1 | no | `MixpanelException` | 1 | No retry without `Retry-After` |
-| `429` with `Retry-After: 1` (1x → 200) | 2 | yes | `none` | 1011 | **Honours `Retry-After`** and recovers |
-| `503` transient (1x → 200) | 2 | yes | `none` | 9 | Retries and recovers |
-| `503` persistent | 5 | no | `MixpanelException` | 1422 | Retries `retry_limit=4` times (5 total attempts) |
+| `429` with `Retry-After: 1` (1x → 200) | 2 | yes | `none` | 1014 | **Honours `Retry-After`** and recovers |
+| `503` transient (1x → 200) | 2 | yes | `none` | 6 | Retries and recovers |
+| `503` persistent | 5 | no | `MixpanelException` | 1431 | Retries `retry_limit=4` times (5 total attempts) |
+| `drop` transient (1x → 200) | 2 | yes | `none` | 11 | Retries dropped connection and recovers |
+| `drop` persistent | 5 | no | `MixpanelException` | 1450 | Retries `retry_limit=4` times (5 total attempts) |
 
 ---
 

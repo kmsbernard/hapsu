@@ -91,8 +91,8 @@ describe("H11 Mixpanel sample allowlist shape inventory (§9.6)", () => {
         properties: {
           distinct_id: "charlie@secret-corp.example",
           time: 1767225601,
-          mp_lib: "evil@leak.com",
-          $lib_version: "v1-secret-build-name",
+          mp_lib: "secretcorp-etl",
+          $lib_version: "1.2.3-secretcorp.build",
           feature_x: "secret_value",
         },
       }),
@@ -123,8 +123,8 @@ describe("H11 Mixpanel sample allowlist shape inventory (§9.6)", () => {
       "secret_partner_campaign",
       "EAIaIQobChMI_SECRET_CLICK",
       "evt_secret_123",
-      "evil@leak.com",
-      "v1-secret-build-name",
+      "secretcorp-etl",
+      "1.2.3-secretcorp.build",
       "Chrome",
       "Mac OS X",
     ]) {
@@ -240,6 +240,71 @@ describe("H11 Mixpanel sample allowlist shape inventory (§9.6)", () => {
       const exhausted = await refreshMixpanelSampleInventory({ outPath });
       expect(exhausted.verdict).toBe("BLOCKED_RATE_LIMIT");
       expect(fetchAfterFull).toBe(false);
+    } finally {
+      if (prevEnv === undefined) delete process.env.HAPSU_HARNESS_STATE_DIR;
+      else process.env.HAPSU_HARNESS_STATE_DIR = prevEnv;
+      tmp.cleanup();
+    }
+  });
+
+  it("rejects invalid --limit / --from / --to before spending ledger or calling fetch, and truncates client-side (B2)", async () => {
+    const tmp = makeSampleStateDir();
+    const prevEnv = process.env.HAPSU_HARNESS_STATE_DIR;
+    process.env.HAPSU_HARNESS_STATE_DIR = tmp.dir;
+    const outPath = path.join(tmp.dir, "bounded-out.json");
+    let fetchCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      fetchCalls++;
+      // Return 5 lines even though limit=2 to prove client-side truncation!
+      const lines = Array.from({ length: 5 }, (_, i) =>
+        JSON.stringify({
+          event: "Custom",
+          properties: {
+            time: 1767225600 + i,
+            mp_lib: i < 2 ? "web" : "python",
+            $lib_version: "2.87.0",
+          },
+        }),
+      );
+      return new Response(`${lines.join("\n")}\n`, { status: 200 });
+    });
+    try {
+      const now = new Date("2026-12-06T00:00:00.000Z");
+      expect(
+        (await refreshMixpanelSampleInventory({ limit: Number.NaN, outPath, now })).verdict,
+      ).toBe("BLOCKED_ENV");
+      expect(
+        (await refreshMixpanelSampleInventory({ limit: 100_000_000, outPath, now })).verdict,
+      ).toBe("BLOCKED_ENV");
+      expect(
+        (await refreshMixpanelSampleInventory({ fromDate: "not-a-date", outPath, now })).verdict,
+      ).toBe("BLOCKED_ENV");
+      expect(
+        (
+          await refreshMixpanelSampleInventory({
+            fromDate: "2026-12-05",
+            toDate: "2026-12-01",
+            outPath,
+            now,
+          })
+        ).verdict,
+      ).toBe("BLOCKED_ENV");
+      // None of the invalid calls should have called fetch OR created a ledger file!
+      expect(fetchCalls).toBe(0);
+      expect(fs.existsSync(path.join(tmp.dir, "ledger", "mixpanel-sample.json"))).toBe(false);
+
+      // Valid bounded call with limit=2 must truncate the 5-line response to 2 lines (only "web", never "python").
+      const bounded = await refreshMixpanelSampleInventory({
+        fromDate: "2026-12-01",
+        toDate: "2026-12-05",
+        limit: 2,
+        outPath,
+        now,
+      });
+      expect(bounded.verdict).toBe("PASS");
+      expect(bounded.inventory?.sdkGroups).toHaveLength(1);
+      expect(bounded.inventory?.sdkGroups[0]?.mp_lib).toBe("web");
+      expect(fs.readdirSync(path.join(tmp.dir, "samples"))).toEqual([]);
     } finally {
       if (prevEnv === undefined) delete process.env.HAPSU_HARNESS_STATE_DIR;
       else process.env.HAPSU_HARNESS_STATE_DIR = prevEnv;

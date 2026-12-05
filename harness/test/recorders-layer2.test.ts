@@ -233,7 +233,8 @@ describe("H2a & H2b protocol-agnostic recorders", () => {
       "harness/cli/verify-level3.ts",
       "harness/cli/index.ts",
     ];
-    const forbidden = /\b(segment|posthog|mixpanel|revenuecat)\b/i;
+    // Boundary-free match catches camelCase protocol identifiers too (N21).
+    const forbidden = /(segment|posthog|mixpanel|revenuecat)/i;
 
     for (const rel of filesToCheck) {
       const content = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
