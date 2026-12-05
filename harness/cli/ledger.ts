@@ -91,6 +91,12 @@ function readLedgerUnlocked(filePath: string, service: string, role: string): Pr
   };
 }
 
+function writeAtomicMode600(filePath: string, content: string): void {
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  fs.writeFileSync(tmpPath, content, { encoding: "utf8", mode: 0o600 });
+  fs.renameSync(tmpPath, filePath);
+}
+
 /**
  * Checks and records one request against the per-project hourly request budget (§9.5).
  * Never retries on budget exhaustion: returns `{ ok: false }` so callers stop with `BLOCKED_RATE_LIMIT`.
@@ -109,7 +115,11 @@ export function consumeProjectBudget(options: {
 
   return withLedgerLock(options.stateDir, options.service, options.role, () => {
     const ledger = readLedgerUnlocked(filePath, options.service, options.role);
-    const recent = ledger.requests.filter((r) => Date.parse(r.at) >= cutoff);
+    // Keep entries within the rolling 1-hour window AND conservatively keep any unparseable timestamp.
+    const recent = ledger.requests.filter((r) => {
+      const parsed = Date.parse(r.at);
+      return Number.isNaN(parsed) || parsed >= cutoff;
+    });
     if (recent.length >= options.limitPerHour) {
       return {
         ok: false,
@@ -124,10 +134,7 @@ export function consumeProjectBudget(options: {
       role: options.role,
       requests: [...recent, { at: now.toISOString(), op: options.op }],
     };
-    fs.writeFileSync(filePath, `${JSON.stringify(updated, null, 2)}\n`, {
-      encoding: "utf8",
-      mode: 0o600,
-    });
+    writeAtomicMode600(filePath, `${JSON.stringify(updated, null, 2)}\n`);
     return {
       ok: true,
       usedInLastHour: updated.requests.length,
@@ -173,14 +180,13 @@ export function writeSeedLedgerRecord(
   const dir = path.join(stateDir, "ledger");
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const filePath = path.join(dir, `seed-${service}.json`);
-  const current = readSeedLedger(stateDir, service);
-  const updated: SeedLedger = {
-    version: 1,
-    service,
-    days: { ...current.days, [record.day]: record },
-  };
-  fs.writeFileSync(filePath, `${JSON.stringify(updated, null, 2)}\n`, {
-    encoding: "utf8",
-    mode: 0o600,
+  withLedgerLock(stateDir, service, "seed", () => {
+    const current = readSeedLedger(stateDir, service);
+    const updated: SeedLedger = {
+      version: 1,
+      service,
+      days: { ...current.days, [record.day]: record },
+    };
+    writeAtomicMode600(filePath, `${JSON.stringify(updated, null, 2)}\n`);
   });
 }

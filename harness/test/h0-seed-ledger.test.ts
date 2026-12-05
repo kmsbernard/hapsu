@@ -110,7 +110,7 @@ describe("H0 request ledger & PostHog v1 seed generator", () => {
     );
   });
 
-  it("refuses phx_ personal key in HAPSU_HARNESS_POSTHOG_SEEDED_WRITE_KEY and handles non-posthog services honestly", async () => {
+  it("refuses phx_ personal key, enforces midnight & ALREADY_SEEDED guards, and never leaks secrets", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-seed-guard-"));
     const prevStateDir = process.env.HAPSU_HARNESS_STATE_DIR;
     const prevWriteKey = process.env.HAPSU_HARNESS_POSTHOG_SEEDED_WRITE_KEY;
@@ -123,7 +123,8 @@ describe("H0 request ledger & PostHog v1 seed generator", () => {
             {
               service: "posthog",
               role: "seeded",
-              host: "https://us.i.posthog.com",
+              // Loopback unreachable port so a regression can NEVER hit a live vendor host (N8).
+              host: "http://127.0.0.1:1",
               project_id: "123",
             },
           ],
@@ -135,16 +136,42 @@ describe("H0 request ledger & PostHog v1 seed generator", () => {
 
       // Non-posthog service returns exit 2 (no tool).
       expect(await runPostHogSeedCommand(["segment"])).toBe(2);
-      // Personal API key in WRITE_KEY slot returns exit 2 (BLOCKED_CREDENTIALS) without network call.
-      expect(await runPostHogSeedCommand(["posthog", "--force"])).toBe(2);
+
+      // Midnight guard blocks at 23:50:00Z and 00:05:00Z without --allow-midnight.
+      expect(
+        await runPostHogSeedCommand(["posthog"], { now: new Date("2026-12-05T23:50:00.000Z") }),
+      ).toBe(2);
+      expect(
+        await runPostHogSeedCommand(["posthog"], { now: new Date("2026-12-06T00:05:00.000Z") }),
+      ).toBe(2);
+
+      // Personal API key in WRITE_KEY slot returns exit 2 without network call.
+      expect(
+        await runPostHogSeedCommand(["posthog"], { now: new Date("2026-12-05T12:00:00.000Z") }),
+      ).toBe(2);
+
+      // Idempotency guard returns 0 (ALREADY_SEEDED) without network call when day is already in ledger.
+      process.env.HAPSU_HARNESS_POSTHOG_SEEDED_WRITE_KEY = "phc_FAKE_TEST_KEY";
+      writeSeedLedgerRecord(tmp, "posthog", {
+        day: "2026-12-05",
+        generator_version: "v1",
+        seed: "hapsu-seed-v1",
+        event_count: 10,
+        seeded_at: "2026-12-05T12:00:00.000Z",
+        marker_event_id: "8e9617b7-359d-5cb7-9705-f2a1c63a9307",
+      });
+      expect(
+        await runPostHogSeedCommand(["posthog"], { now: new Date("2026-12-05T14:00:00.000Z") }),
+      ).toBe(0);
 
       // Dry-run works offline.
       expect(await runPostHogSeedCommand(["posthog", "--dry-run"])).toBe(0);
 
-      // launchd plist renders valid XML containing HAPSU_NO_STORED_AUTH.
-      const plist = renderMacLaunchdPlist("/repo");
+      // launchd plist renders valid XML pointing logs under private state dir (not /tmp).
+      const plist = renderMacLaunchdPlist("/repo", tmp);
       expect(plist).toContain("dev.hapsu.harness.seed-posthog");
       expect(plist).toContain("HAPSU_NO_STORED_AUTH");
+      expect(plist).not.toContain("/tmp/hapsu-seed-posthog");
     } finally {
       if (prevStateDir === undefined) delete process.env.HAPSU_HARNESS_STATE_DIR;
       else process.env.HAPSU_HARNESS_STATE_DIR = prevStateDir;

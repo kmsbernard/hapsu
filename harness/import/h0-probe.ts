@@ -24,9 +24,33 @@ import type { HarnessProjectEntry as ProjectEntry } from "../core/index.ts";
 
 const MIXPANEL_HOURLY_LIMIT = 55; // Leave headroom under Mixpanel's 60/hr limit
 
-function assertWritableRole(role: string): void {
-  if (role !== "scratch" && role !== "seeded") {
-    throw new Error(`SAFETY REFUSAL: write attempted on non-writable role "${role}"`);
+function assertScratchRole(role: string): void {
+  if (role !== "scratch") {
+    throw new Error(`SAFETY REFUSAL: H0 probe may write ONLY to role "scratch" (got "${role}")`);
+  }
+}
+
+/** Tracks any active ephemeral sample file so signal/exit handlers always delete it (B1). */
+const ACTIVE_SAMPLE_FILES = new Set<string>();
+
+function cleanupActiveSampleFiles(): void {
+  for (const filePath of ACTIVE_SAMPLE_FILES) {
+    try {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    } catch {
+      // best effort on exit/signal
+    }
+    ACTIVE_SAMPLE_FILES.delete(filePath);
+  }
+}
+
+function registerSampleCleanupHandlers(): void {
+  process.once("exit", cleanupActiveSampleFiles);
+  for (const sig of ["SIGINT", "SIGTERM"] as const) {
+    process.once(sig, () => {
+      cleanupActiveSampleFiles();
+      process.exit(130);
+    });
   }
 }
 
@@ -55,11 +79,12 @@ function findProject(
 }
 
 function sanitizeErrorSnippet(text: string, secrets: readonly string[]): string {
-  let out = text.slice(0, 400);
+  // Redact EVERY secret/project ID BEFORE truncating so a secret crossing char 400 cannot leak a prefix (N6).
+  let out = text;
   for (const s of secrets) {
-    if (s && s.length >= 6) out = out.split(s).join("<REDACTED>");
+    if (s && s.length >= 4) out = out.split(s).join("<REDACTED>");
   }
-  return out;
+  return out.slice(0, 400);
 }
 
 // ---------------------------------------------------------------------------
@@ -137,7 +162,7 @@ async function probePostHog(
 
   // 1. PostHog scratch: write synthetic probe events -> HogQL -> File Download Batch Export -> Concurrency
   if (scratch) {
-    assertWritableRole(scratch.role);
+    assertScratchRole(scratch.role);
     const writeKey = creds.HAPSU_HARNESS_POSTHOG_SCRATCH_WRITE_KEY;
     const apiKey = creds.HAPSU_HARNESS_POSTHOG_SCRATCH_API_KEY;
     const ingestHost = scratch.host.replace(/\/$/, "");
@@ -422,11 +447,16 @@ async function probePostHog(
     }
   }
 
-  // 3. PostHog sample: STRICT READ-ONLY check + verify no write key is present.
+  // 3. PostHog sample: STRICT READ-ONLY check + refuse if a sample write key is present (N7).
   if (sample) {
     const apiKey = creds.HAPSU_HARNESS_POSTHOG_SAMPLE_API_KEY;
     const exportHost = (sample.export_host ?? sample.host).replace(/\/$/, "");
     const hasWriteKey = Boolean(creds.HAPSU_HARNESS_POSTHOG_SAMPLE_WRITE_KEY);
+    if (hasWriteKey) {
+      throw new Error(
+        "SAFETY REFUSAL: HAPSU_HARNESS_POSTHOG_SAMPLE_WRITE_KEY must never be set in credentials.env or env",
+      );
+    }
     if (apiKey) {
       const listExp = await posthogJson(
         `${exportHost}/api/projects/${encodeURIComponent(sample.project_id)}/file_download_batch_exports/?limit=1`,
@@ -538,7 +568,7 @@ async function probeMixpanel(
 
   // 1. Mixpanel scratch: send synthetic probe -> poll Raw Event Export to measure availability & lag
   if (scratch) {
-    assertWritableRole(scratch.role);
+    assertScratchRole(scratch.role);
     const token = creds.HAPSU_HARNESS_MIXPANEL_SCRATCH_TOKEN;
     const user = creds.HAPSU_HARNESS_MIXPANEL_SCRATCH_SERVICE_USER;
     const secret = creds.HAPSU_HARNESS_MIXPANEL_SCRATCH_SERVICE_SECRET;
@@ -662,9 +692,14 @@ async function probeMixpanel(
     }
   }
 
-  // 3. Mixpanel sample: STRICT READ-ONLY bounded export into <stateDir>/samples/ (deleted in finally!)
+  // 3. Mixpanel sample: STRICT READ-ONLY bounded export into <stateDir>/samples/ (deleted per window + in finally + on signal, B1).
   if (sample) {
     const hasToken = Boolean(creds.HAPSU_HARNESS_MIXPANEL_SAMPLE_TOKEN);
+    if (hasToken) {
+      throw new Error(
+        "SAFETY REFUSAL: HAPSU_HARNESS_MIXPANEL_SAMPLE_TOKEN must never be set in credentials.env or env",
+      );
+    }
     const user = creds.HAPSU_HARNESS_MIXPANEL_SAMPLE_SERVICE_USER;
     const secret = creds.HAPSU_HARNESS_MIXPANEL_SAMPLE_SERVICE_SECRET;
     const samplesDir = path.join(stateDir, "samples");
@@ -739,12 +774,19 @@ async function probeMixpanel(
             continue;
           }
           exportAllowed = true;
-          // Write raw response ONLY into <stateDir>/samples/ while inspecting (never repo).
-          fs.writeFileSync(tempSamplePath, exp.body, { encoding: "utf8", mode: 0o600 });
-          const lines = fs
-            .readFileSync(tempSamplePath, "utf8")
-            .split("\n")
-            .filter((l) => l.trim().length > 0);
+          // Write raw response ONLY into <stateDir>/samples/ while parsing this single window, then delete immediately (B1).
+          let lines: string[] = [];
+          ACTIVE_SAMPLE_FILES.add(tempSamplePath);
+          try {
+            fs.writeFileSync(tempSamplePath, exp.body, { encoding: "utf8", mode: 0o600 });
+            lines = fs
+              .readFileSync(tempSamplePath, "utf8")
+              .split("\n")
+              .filter((l) => l.trim().length > 0);
+          } finally {
+            if (fs.existsSync(tempSamplePath)) fs.unlinkSync(tempSamplePath);
+            ACTIVE_SAMPLE_FILES.delete(tempSamplePath);
+          }
           windowResults.push({
             window: `${fromDate}..${toDate}`,
             status: exp.status,
@@ -841,7 +883,7 @@ async function probeSegment(
   };
 
   if (scratch) {
-    assertWritableRole(scratch.role);
+    assertScratchRole(scratch.role);
     const writeKey = creds.HAPSU_HARNESS_SEGMENT_SCRATCH_WRITE_KEY;
     const ingestHost = scratch.host.replace(/\/$/, "");
     if (writeKey) {
@@ -905,7 +947,11 @@ async function main() {
     process.exit(2);
   }
 
-  const secrets = Object.values(credentials).filter((v) => v.length > 0);
+  registerSampleCleanupHandlers();
+  const secrets = [
+    ...Object.values(credentials).filter((v) => v.length > 0),
+    ...state.projects.projects.map((p) => p.project_id).filter((v) => v.length > 0),
+  ];
   const runId = `h0-${Date.now().toString(36)}`;
   console.log(`=== H0 Vendor Probe (run_id=${runId}) ===`);
 
@@ -914,11 +960,21 @@ async function main() {
     ? state.projects.projects.filter((p) => p.role !== "sample")
     : state.projects.projects;
 
-  const [posthog, mixpanel, segment] = await Promise.all([
-    probePostHog(filteredProjects, credentials, secrets, runId),
-    probeMixpanel(state.stateDir, filteredProjects, credentials, secrets, runId),
-    probeSegment(filteredProjects, credentials, secrets, runId),
-  ]);
+  // Use Promise.allSettled + finally cleanup so a sibling probe error never leaves a sample file behind (B1).
+  let settled: PromiseSettledResult<unknown>[];
+  try {
+    settled = await Promise.allSettled([
+      probePostHog(filteredProjects, credentials, secrets, runId),
+      probeMixpanel(state.stateDir, filteredProjects, credentials, secrets, runId),
+      probeSegment(filteredProjects, credentials, secrets, runId),
+    ]);
+  } finally {
+    cleanupActiveSampleFiles();
+  }
+
+  const unwrap = (r: PromiseSettledResult<unknown>) =>
+    r.status === "fulfilled" ? r.value : { error: sanitizeErrorSnippet(String(r.reason), secrets) };
+  const [posthog, mixpanel, segment] = settled.map(unwrap);
 
   const result = {
     run_id: runId,

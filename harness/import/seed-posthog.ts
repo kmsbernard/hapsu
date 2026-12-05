@@ -65,7 +65,8 @@ export function generatePostHogSeedSlice(options: {
   const seed = options.seed ?? DEFAULT_SEED;
   const day = options.day;
   const baseMs = (options.now ?? new Date(`${day}T12:00:00.000Z`)).getTime();
-  const ts = (offsetSec: number) => new Date(baseMs + offsetSec * 1000).toISOString();
+  // Timestamps precede `sent_at` (`now`) by 10..1 seconds, matching real SDK batch semantics (N10).
+  const ts = (offsetSec: number) => new Date(baseMs - (10 - offsetSec) * 1000).toISOString();
   const id = (label: string) => deterministicUuid(SEED_GENERATOR_VERSION, seed, day, label);
 
   const anonId = `seed-anon-${day}`;
@@ -86,7 +87,7 @@ export function generatePostHogSeedSlice(options: {
 
   const markerEventId = id("seed_marker");
 
-  const rawEvents: PostHogSeedEvent[] = [
+  const nonMarkerEvents: PostHogSeedEvent[] = [
     {
       event: "product_viewed",
       distinct_id: anonId,
@@ -192,6 +193,10 @@ export function generatePostHogSeedSlice(options: {
         $set: { locale: "ko-KR" },
       },
     },
+  ];
+
+  const rawEvents: PostHogSeedEvent[] = [
+    ...nonMarkerEvents,
     {
       event: "$hapsu_seed_marker",
       distinct_id: `hapsu-seed-marker-${day}`,
@@ -205,7 +210,7 @@ export function generatePostHogSeedSlice(options: {
           generator_version: SEED_GENERATOR_VERSION,
           seed,
           day,
-          expected_event_count: 10,
+          expected_event_count: nonMarkerEvents.length + 1,
         },
       },
     },
@@ -234,9 +239,25 @@ export function generatePostHogSeedSlice(options: {
   };
 }
 
-export function renderMacLaunchdPlist(repoRoot: string): string {
-  const nodeBin = process.execPath;
-  const cliPath = path.join(repoRoot, "harness/cli/index.ts");
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+export function renderMacLaunchdPlist(repoRoot: string, stateDir?: string): string {
+  const nodeBin = escapeXml(process.execPath);
+  const cliPath = escapeXml(path.join(repoRoot, "harness/cli/index.ts"));
+  const safeRepo = escapeXml(repoRoot);
+  const logDir = escapeXml(
+    path.join(
+      stateDir ?? path.join(process.env.HOME ?? "/tmp", ".local/state/hapsu-harness"),
+      "logs",
+    ),
+  );
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -252,7 +273,7 @@ export function renderMacLaunchdPlist(repoRoot: string): string {
     <string>posthog</string>
   </array>
   <key>WorkingDirectory</key>
-  <string>${repoRoot}</string>
+  <string>${safeRepo}</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>HAPSU_NO_STORED_AUTH</key>
@@ -267,19 +288,27 @@ export function renderMacLaunchdPlist(repoRoot: string): string {
     <integer>0</integer>
   </dict>
   <key>StandardOutPath</key>
-  <string>/tmp/hapsu-seed-posthog.log</string>
+  <string>${logDir}/seed-posthog.log</string>
   <key>StandardErrorPath</key>
-  <string>/tmp/hapsu-seed-posthog.err.log</string>
+  <string>${logDir}/seed-posthog.err.log</string>
 </dict>
 </plist>
 `;
 }
 
-export async function runPostHogSeedCommand(args: readonly string[]): Promise<number> {
+function redactSecret(text: string, secret: string): string {
+  const redacted = secret.length >= 4 ? text.split(secret).join("<REDACTED>") : text;
+  return redacted.slice(0, 300);
+}
+
+export async function runPostHogSeedCommand(
+  args: readonly string[],
+  options: { readonly now?: Date | undefined } = {},
+): Promise<number> {
   const service = args.find((a) => !a.startsWith("-"));
   if (!service) {
     console.error(
-      "Usage: pnpm harness seed <service> [--dry-run] [--force] [--print-launchd]\nCurrently implemented: posthog",
+      "Usage: pnpm harness seed <service> [--dry-run] [--allow-midnight] [--force] [--print-launchd]\nCurrently implemented: posthog",
     );
     return 1;
   }
@@ -297,15 +326,16 @@ export async function runPostHogSeedCommand(args: readonly string[]): Promise<nu
   }
 
   const dryRun = args.includes("--dry-run");
+  const allowMidnight = args.includes("--allow-midnight");
   const force = args.includes("--force");
-  const now = new Date();
+  const now = options.now ?? new Date();
   const day = now.toISOString().slice(0, 10);
 
-  // Warn if within 10 minutes of UTC midnight because PostHog partitions by created_at day (§9.2).
+  // Block within 10 minutes of UTC midnight (00:00..00:09 or 23:50..23:59) because PostHog partitions by created_at day (§9.2).
   const minsOfDay = now.getUTCHours() * 60 + now.getUTCMinutes();
-  if ((minsOfDay < 10 || minsOfDay > 1430) && !force && !dryRun) {
+  if ((minsOfDay < 10 || minsOfDay >= 1430) && !allowMidnight && !dryRun) {
     console.error(
-      `BLOCKED_ENV: current UTC time (${now.toISOString()}) is within 10 minutes of UTC midnight; run away from midnight or pass --force.`,
+      `BLOCKED_ENV: current UTC time (${now.toISOString()}) is within 10 minutes of UTC midnight; run away from midnight or pass --allow-midnight.`,
     );
     return 2;
   }
@@ -385,7 +415,7 @@ export async function runPostHogSeedCommand(args: readonly string[]): Promise<nu
   }
   if (!res.ok) {
     console.error(
-      `FAIL: PostHog seed POST /batch/ returned HTTP ${res.status}: ${text.slice(0, 300)}`,
+      `FAIL: PostHog seed POST /batch/ returned HTTP ${res.status}: ${redactSecret(text, writeKey)}`,
     );
     return 1;
   }
