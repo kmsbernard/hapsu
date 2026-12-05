@@ -137,7 +137,11 @@ export function buildUtcBuckets(
   now: Date,
   days: number,
   interval: TimeseriesInterval,
-): { readonly start: Date; readonly labels: readonly string[] } {
+): {
+  readonly start: Date;
+  readonly labels: readonly string[];
+  readonly lastBucketPartial: boolean;
+} {
   const stepMs = interval === "hour" ? HOUR_MS : interval === "day" ? DAY_MS : WEEK_MS;
   const endBucket = startOfUtcBucket(now, interval);
   const rawStart =
@@ -149,7 +153,8 @@ export function buildUtcBuckets(
   for (let t = rawStart.getTime(); t <= endBucket.getTime(); t += stepMs) {
     labels.push(formatBucketLabel(new Date(t), interval));
   }
-  return { start: rawStart, labels };
+  const lastBucketPartial = now.getTime() < endBucket.getTime() + stepMs;
+  return { start: rawStart, labels, lastBucketPartial };
 }
 
 function buildBaseGroupedSql(
@@ -315,7 +320,11 @@ export const metricTimeseriesTool = defineTool({
       );
     }
 
-    const { start, labels } = buildUtcBuckets(ctx.now(), input.days, input.interval);
+    const { start, labels, lastBucketPartial } = buildUtcBuckets(
+      ctx.now(),
+      input.days,
+      input.interval,
+    );
     const labelSet = new Set(labels);
     const maxSeriesSlots = input.breakdown_by ? MAX_BREAKDOWN_SERIES + 1 : 1;
     const rawLimit = Math.min(MAX_LIMIT, labels.length * maxSeriesSlots + 25);
@@ -446,7 +455,7 @@ export const metricTimeseriesTool = defineTool({
     }
 
     // Honest KPI summary (never sum non-additive active_users across buckets or series).
-    const completedCount = Math.max(0, labels.length - 1);
+    const completedCount = lastBucketPartial ? Math.max(0, labels.length - 1) : labels.length;
     const primaryValues =
       !input.breakdown_by && seriesList[0]
         ? seriesList[0].values
@@ -518,7 +527,7 @@ export const metricTimeseriesTool = defineTool({
       additive,
       y_format: input.metric === "revenue" ? "currency" : "number",
       buckets: labels,
-      last_bucket_partial: true,
+      last_bucket_partial: lastBucketPartial,
       series: slice,
       omitted_series: omittedSeriesCount,
       summary,
@@ -536,7 +545,7 @@ export const metricTimeseriesTool = defineTool({
         project_id: effectiveProject(input, ctx) ?? null,
         breakdown_by: input.breakdown_by ?? null,
         bucket_count: labels.length,
-        last_bucket_partial: true,
+        last_bucket_partial: lastBucketPartial,
         summary,
       },
       warnings,

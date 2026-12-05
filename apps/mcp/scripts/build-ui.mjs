@@ -40,7 +40,6 @@ function computeSourceHash() {
     extApps: pkg.dependencies?.["@modelcontextprotocol/ext-apps"] ?? "",
     preact: pkg.devDependencies?.preact ?? "",
     chartjs: pkg.devDependencies?.["chart.js"] ?? "",
-    matrix: pkg.devDependencies?.["chartjs-chart-matrix"] ?? "",
     esbuild: pkg.devDependencies?.esbuild ?? "",
   };
   const files = [

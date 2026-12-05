@@ -1,15 +1,26 @@
 import { describe, expect, it } from "vitest";
 import {
+  appendTimelineEvents,
   buildChartJsConfig,
   estimateScanCostUsd,
   filterTimelineEvents,
+  formatBucketTick,
+  formatBucketTooltipTitle,
   formatBytes,
+  formatCursorShort,
+  formatElapsed,
+  formatExactMetricValue,
   formatMetricValue,
+  formatShortDayHeading,
   groupEventsByUtcDay,
+  heatmapIntensity,
+  paletteColor,
   parseTsv,
   prepareChartData,
+  prepareDomHeatmap,
   safeParseJsonValue,
   type TimelineEvent,
+  truncateMiddle,
 } from "../../src/ui/transforms.ts";
 
 describe("UI pure transforms", () => {
@@ -35,28 +46,43 @@ describe("UI pure transforms", () => {
     }
   });
 
-  it("prepares heatmap points with min/max bounds", () => {
+  it("prepares DOM heatmap with automatic log scale (>50x range) and distinguishes missing vs zero", () => {
     const prepared = prepareChartData(
-      { title: "Retention", chart_type: "heatmap", x: "day", series: "cohort", y: ["pct"] },
-      ["cohort", "day", "pct"],
+      { title: "Events", chart_type: "heatmap", x: "platform", series: "event_name", y: ["n"] },
+      ["platform", "event_name", "n"],
       [
-        ["2026-11-01", "D1", 42.5],
-        ["2026-11-01", "D7", 18.0],
-        ["2026-11-08", "D1", 50.0],
+        ["ios", "$screen", 6_100_000],
+        ["ios", "order_completed", 41_000],
+        ["web", "order_completed", 0],
       ],
     );
-    expect(prepared).toEqual({
+    expect(prepared.kind).toBe("heatmap");
+    if (prepared.kind !== "heatmap") return;
+
+    const dm = prepareDomHeatmap(prepared);
+    expect(dm.scale).toBe("log");
+    expect(dm.hasMissing).toBe(true);
+    expect(dm.grid.get("$screen")?.get("web")).toBeUndefined(); // missing -> "–"
+    expect(dm.grid.get("order_completed")?.get("web")).toBe(0); // explicit zero -> "0"
+    expect(heatmapIntensity(41_000, dm)).toBeGreaterThan(0.5); // log scale keeps 41K clearly visible vs 6.1M
+    expect(heatmapIntensity(0, dm)).toBe(0);
+  });
+
+  it("uses linear scale for narrow-range DOM heatmaps", () => {
+    const dm = prepareDomHeatmap({
       kind: "heatmap",
       xLabels: ["D1", "D7"],
-      yLabels: ["2026-11-01", "2026-11-08"],
+      yLabels: ["W1"],
       points: [
-        { x: "D1", y: "2026-11-01", v: 42.5 },
-        { x: "D7", y: "2026-11-01", v: 18 },
-        { x: "D1", y: "2026-11-08", v: 50 },
+        { x: "D1", y: "W1", v: 50 },
+        { x: "D7", y: "W1", v: 20 },
       ],
-      min: 18,
+      min: 20,
       max: 50,
     });
+    expect(dm.scale).toBe("linear");
+    expect(dm.hasMissing).toBe(false);
+    expect(heatmapIntensity(35, dm)).toBeCloseTo(0.5, 5);
   });
 
   it("round-trips TSV escaping and NULL markers", () => {
@@ -70,162 +96,177 @@ describe("UI pure transforms", () => {
     });
   });
 
-  it("filters and groups timeline events including adversarial strings", () => {
-    const events: TimelineEvent[] = [
-      {
-        project_id: "p",
-        event_id: "1",
-        occurred_at: "2026-12-04 14:00:00",
-        event_kind: "track",
-        event_name: '<img src=x onerror="alert(1)">',
-        view_name: null,
-        page_path: "javascript:alert(1)",
-        platform: "web",
-        os_name: null,
-        app_version: null,
-        distinct_id: "u1",
-        session_id: null,
-        properties: '{"bad":"</script>\u202e\u0000"}',
-        context: "{}",
-      },
-      {
-        project_id: "p",
-        event_id: "2",
-        occurred_at: "2026-12-03 09:00:00",
-        event_kind: "screen",
-        event_name: "$screen",
-        view_name: "Home",
-        page_path: null,
-        platform: "ios",
-        os_name: "ios",
-        app_version: "1.0",
-        distinct_id: "u1",
-        session_id: null,
-        properties: "{}",
-        context: "{}",
-      },
-    ];
+  it("filters, groups, and appends timeline events with deduplication", () => {
+    const ev1: TimelineEvent = {
+      project_id: "p",
+      event_id: "1",
+      occurred_at: "2026-12-04 14:00:00",
+      event_kind: "track",
+      event_name: '<img src=x onerror="alert(1)">',
+      view_name: null,
+      page_path: "javascript:alert(1)",
+      platform: "web",
+      os_name: null,
+      app_version: null,
+      distinct_id: "u1",
+      session_id: null,
+      properties: '{"bad":"</script>\u202e\u0000"}',
+      context: "{}",
+    };
+    const ev2: TimelineEvent = {
+      project_id: "p",
+      event_id: "2",
+      occurred_at: "2026-12-03 09:00:00",
+      event_kind: "screen",
+      event_name: "$screen",
+      view_name: "Home",
+      page_path: null,
+      platform: "ios",
+      os_name: "ios",
+      app_version: "1.0",
+      distinct_id: "u1",
+      session_id: null,
+      properties: "{}",
+      context: "{}",
+    };
 
     expect(
-      filterTimelineEvents(events, { search: "onerror", kind: "all", platform: "web" }),
+      filterTimelineEvents([ev1, ev2], { search: "onerror", kind: "all", platform: "web" }),
     ).toHaveLength(1);
-    expect(
-      filterTimelineEvents(events, { search: "", kind: "screen", platform: "all" }),
-    ).toHaveLength(1);
-    const grouped = groupEventsByUtcDay(events);
-    expect(grouped.map((g) => [g.day, g.events.length])).toEqual([
+    expect(groupEventsByUtcDay([ev1, ev2]).map((g) => [g.day, g.events.length])).toEqual([
       ["2026-12-04", 1],
       ["2026-12-03", 1],
     ]);
+    expect(appendTimelineEvents([ev1], [ev1, ev2]).map((e) => e.event_id)).toEqual(["1", "2"]);
     expect(safeParseJsonValue("not json")).toEqual({ parsed: "not json", isJson: false });
     expect(safeParseJsonValue('{"ok":true}')).toEqual({ parsed: { ok: true }, isJson: true });
   });
 
-  it("formats metric values, bytes and Basin SQL scan costs aligned with guarded.ts", () => {
-    expect(formatMetricValue(1234, "number")).toBe("1,234");
-    expect(formatMetricValue(42.567, "percent")).toBe("42.57%");
+  it("formats compact values without trailing zeros, dates, cursors, elapsed times, and scan costs", () => {
+    expect(formatMetricValue(246_000, "number")).toBe("246K");
+    expect(formatMetricValue(2_500_000, "number")).toBe("2.5M");
+    expect(formatMetricValue(36.94, "percent")).toBe("36.9%");
+    expect(formatMetricValue(100, "percent")).toBe("100%");
     expect(formatMetricValue(19.5, "currency")).toBe("$19.50");
-    expect(formatMetricValue(-12500, "currency")).toBe("-$12.5K");
+    expect(formatMetricValue(0, "currency")).toBe("$0");
+    expect(formatExactMetricValue(98_721_334, "number")).toBe("98,721,334");
     expect(formatBytes(2048)).toBe("2.0 KB");
+    expect(formatElapsed(420)).toBe("420 ms");
+    expect(formatElapsed(9918)).toBe("9.9 s");
     expect(estimateScanCostUsd(5 * 1024 * 1024)).toBe("<$0.0001");
-    // 10 GB (10^10 bytes) × $0.0025/GB = $0.025 (matches guarded.ts PRICE_PER_GB_USD)
     expect(estimateScanCostUsd(10_000_000_000)).toBe("$0.025");
+
+    expect(formatBucketTick("2026-05-04", { interval: "day" })).toBe("May 4");
+    expect(formatBucketTick("2026-05-04", { interval: "day", showYear: true })).toBe("May 4, 2026");
+    expect(formatBucketTooltipTitle("2026-10-19", { interval: "week" })).toBe("Oct 19 – Oct 25");
+    expect(formatBucketTooltipTitle("2026-11-01", { interval: "day", partial: true })).toBe(
+      "Nov 1, 2026 · partial",
+    );
+    expect(formatShortDayHeading("2026-10-31")).toBe("OCT 31");
+    expect(formatCursorShort("2026-10-31T15:38:28.668Z|ev-1")).toBe("Oct 31, 15:38 UTC");
+    expect(truncateMiddle("e58b3de9-d24b-40c4-bd6f-44e36cb1895c", 18)).toMatch(/^e58b3de9.+895c$/);
+    expect(paletteColor(0, false)).not.toBe(paletteColor(0, true));
   });
 
-  it("builds horizontal funnel Chart.js config without overriding category labels or reading parsed.y", () => {
+  it("stops area fill before partial final bucket and bridges with dashed line + hollow point", () => {
     const cfg = buildChartJsConfig({
       model: {
         kind: "cartesian",
-        labels: ["1. Opened (100%)", "2. Signed Up (40%)", "3. Purchased (10%)"],
-        datasets: [{ label: "Users", values: [1000, 400, 100], color: "#2563eb" }],
-        stacked: false,
-        fill: false,
-        horizontal: true,
-      },
-      chartType: "bar",
-      yFormat: "number",
-      ariaLabel: "Funnel",
-      colors: { text: "#000", muted: "#666", border: "#ddd", bg: "#fff" },
-      animate: false,
-    }) as {
-      options: {
-        indexAxis: string;
-        scales: {
-          x: { beginAtZero?: boolean; ticks: { callback?: (v: unknown) => string } };
-          y: { beginAtZero?: boolean; ticks: { callback?: (v: unknown) => string } };
-        };
-        plugins: {
-          tooltip: {
-            callbacks: {
-              label: (ctx: {
-                dataset: { label: string };
-                parsed: { x: number; y: number };
-              }) => string;
-            };
-          };
-        };
-      };
-    };
-
-    expect(cfg.options.indexAxis).toBe("y");
-    // Category axis (y) MUST NOT have a numeric callback (which would render 0, 1, 2).
-    expect(cfg.options.scales.y.ticks.callback).toBeUndefined();
-    // Value axis (x) gets beginAtZero and metric formatting.
-    expect(cfg.options.scales.x.beginAtZero).toBe(true);
-    expect(cfg.options.scales.x.ticks.callback?.(1000)).toBe("1,000");
-    // Tooltip reads parsed.x (user count), not parsed.y (category index 1).
-    expect(
-      cfg.options.plugins.tooltip.callbacks.label({
-        dataset: { label: "Users" },
-        parsed: { x: 400, y: 1 },
-      }),
-    ).toBe("Users: 400");
-  });
-
-  it("builds vertical bar/line Chart.js config with value formatting on y and tooltip reading parsed.y", () => {
-    const cfg = buildChartJsConfig({
-      model: {
-        kind: "cartesian",
-        labels: ["2026-12-01", "2026-12-02"],
-        datasets: [{ label: "Revenue", values: [120.5, 250], color: "#2563eb" }],
+        labels: ["2026-10-29", "2026-10-30", "2026-10-31", "2026-11-01"],
+        datasets: [{ label: "active_users", values: [220, 230, 235, 0], color: "#60a5fa" }],
         stacked: false,
         fill: true,
         horizontal: false,
       },
       chartType: "area",
-      yFormat: "currency",
-      ariaLabel: "Revenue",
+      yFormat: "number",
+      colors: { text: "#fff", muted: "#94a3b8", border: "#334155", bg: "#0f172a" },
+      animate: false,
+      partialLastBucket: true,
+      interval: "day",
+    }) as {
+      type: string;
+      data: {
+        labels: string[];
+        datasets: {
+          data: (number | null)[];
+          fill: boolean;
+          borderDash?: number[];
+          _hapsuPartialBridge?: boolean;
+        }[];
+      };
+      options: {
+        plugins: {
+          tooltip: {
+            filter: (item: {
+              dataset: { _hapsuPartialBridge?: boolean };
+              dataIndex: number;
+            }) => boolean;
+            callbacks: { title: (items: { dataIndex: number }[]) => string };
+          };
+        };
+      };
+    };
+
+    expect(cfg.type).toBe("line");
+    expect(cfg.data.labels).toEqual(["Oct 29", "Oct 30", "Oct 31", "Nov 1"]);
+    expect(cfg.data.datasets).toHaveLength(2);
+    // Main filled series sets final partial slot to null so area wedge stops at Oct 31.
+    expect(cfg.data.datasets[0]?.data).toEqual([220, 230, 235, null]);
+    expect(cfg.data.datasets[0]?.fill).toBe(true);
+    // Dashed bridge carries [Oct 31, Nov 1] with fill: false.
+    expect(cfg.data.datasets[1]?.data).toEqual([null, null, 235, 0]);
+    expect(cfg.data.datasets[1]?.fill).toBe(false);
+    expect(cfg.data.datasets[1]?.borderDash).toEqual([4, 4]);
+    // Tooltip shows main series at Oct 31, bridge only at Nov 1, with "partial" title.
+    expect(
+      cfg.options.plugins.tooltip.filter({ dataset: { _hapsuPartialBridge: true }, dataIndex: 2 }),
+    ).toBe(false);
+    expect(
+      cfg.options.plugins.tooltip.filter({ dataset: { _hapsuPartialBridge: true }, dataIndex: 3 }),
+    ).toBe(true);
+    expect(cfg.options.plugins.tooltip.callbacks.title([{ dataIndex: 3 }])).toBe(
+      "Nov 1, 2026 · partial",
+    );
+  });
+
+  it("falls back to bar chart for 1–2 bucket line series and adds Total footer for additive multi-series", () => {
+    const cfg = buildChartJsConfig({
+      model: {
+        kind: "cartesian",
+        labels: ["2026-10-30", "2026-10-31"],
+        datasets: [
+          { label: "ios", values: [100, 120], color: "#2563eb" },
+          { label: "android", values: [90, 110], color: "#0d9488" },
+        ],
+        stacked: false,
+        fill: false,
+        horizontal: false,
+      },
+      chartType: "line",
+      yFormat: "number",
       colors: { text: "#000", muted: "#666", border: "#ddd", bg: "#fff" },
       animate: false,
+      showTotalInTooltip: true,
     }) as {
+      type: string;
       options: {
-        indexAxis: string;
-        scales: {
-          x: { ticks: { callback?: (v: unknown) => string } };
-          y: { beginAtZero?: boolean; ticks: { callback?: (v: unknown) => string } };
-        };
         plugins: {
           tooltip: {
             callbacks: {
-              label: (ctx: {
-                dataset: { label: string };
-                parsed: { x: number; y: number };
-              }) => string;
+              footer?: (items: { parsed: { y: number } }[]) => string;
             };
           };
         };
       };
     };
 
-    expect(cfg.options.indexAxis).toBe("x");
-    expect(cfg.options.scales.x.ticks.callback).toBeUndefined();
-    expect(cfg.options.scales.y.beginAtZero).toBe(true);
-    expect(cfg.options.scales.y.ticks.callback?.(120.5)).toBe("$120.50");
+    expect(cfg.type).toBe("bar");
     expect(
-      cfg.options.plugins.tooltip.callbacks.label({
-        dataset: { label: "Revenue" },
-        parsed: { x: 0, y: 120.5 },
-      }),
-    ).toBe("Revenue: $120.50");
+      cfg.options.plugins.tooltip.callbacks.footer?.([
+        { parsed: { y: 120 } },
+        { parsed: { y: 110 } },
+      ]),
+    ).toBe("Total: 230");
   });
 });

@@ -10,11 +10,17 @@ import {
   App,
   applyDocumentTheme,
   applyHostStyleVariables,
+  getDocumentTheme,
   type McpUiHostContext,
 } from "@modelcontextprotocol/ext-apps";
 import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { type ChartSpec, parseTsv, type TimelineEvent } from "../../src/ui/transforms.ts";
+import {
+  appendTimelineEvents,
+  type ChartSpec,
+  parseTsv,
+  type TimelineEvent,
+} from "../../src/ui/transforms.ts";
 import type { CacheSummary, QuerySummary } from "./components/MetaFooter.tsx";
 import "./styles.css";
 import { ChartView, type ChartViewPayload } from "./views/ChartView.tsx";
@@ -462,7 +468,10 @@ function parseResultToState(
   };
 }
 
-function applyHostContext(ctx: McpUiHostContext | undefined, bumpTheme: () => void) {
+function applyHostContext(
+  ctx: McpUiHostContext | undefined,
+  onThemeChange: (dark: boolean) => void,
+) {
   if (!ctx) return;
   let themeChanged = false;
   if (ctx.theme) {
@@ -473,13 +482,15 @@ function applyHostContext(ctx: McpUiHostContext | undefined, bumpTheme: () => vo
     applyHostStyleVariables(ctx.styles.variables);
     themeChanged = true;
   }
-  if (themeChanged) bumpTheme();
+  if (themeChanged) onThemeChange(getDocumentTheme() === "dark");
 }
 
 function ViewerApp() {
   const [state, setState] = useState<ViewState>({ kind: "waiting" });
   const [loading, setLoading] = useState(false);
+  const [loadingLabel, setLoadingLabel] = useState<string | null>(null);
   const [reloadError, setReloadError] = useState<string | null>(null);
+  const [isDark, setIsDark] = useState(false);
   const [themeVersion, setThemeVersion] = useState(0);
   const appRef = useRef<App | null>(null);
   const lastInputRef = useRef<Record<string, unknown> | null>(null);
@@ -487,7 +498,10 @@ function ViewerApp() {
   useEffect(() => {
     const app = new App({ name: "hapsu-viewer", version: "0.1.0" });
     appRef.current = app;
-    const bumpTheme = () => setThemeVersion((v) => v + 1);
+    const onThemeChange = (dark: boolean) => {
+      setIsDark(dark);
+      setThemeVersion((v) => v + 1);
+    };
 
     // Register all handlers BEFORE app.connect() per MCP Apps spec.
     app.ontoolinput = (params) => {
@@ -498,6 +512,7 @@ function ViewerApp() {
 
     app.ontoolresult = (params) => {
       setLoading(false);
+      setLoadingLabel(null);
       setReloadError(null);
       setState(
         parseResultToState(
@@ -513,6 +528,7 @@ function ViewerApp() {
 
     app.ontoolcancelled = (params) => {
       setLoading(false);
+      setLoadingLabel(null);
       setState((prev) =>
         prev.kind === "waiting"
           ? {
@@ -525,7 +541,7 @@ function ViewerApp() {
     };
 
     app.onhostcontextchanged = (ctx) => {
-      applyHostContext(ctx, bumpTheme);
+      applyHostContext(ctx, onThemeChange);
     };
 
     app.onteardown = async () => ({});
@@ -533,7 +549,7 @@ function ViewerApp() {
     void app
       .connect()
       .then(() => {
-        applyHostContext(app.getHostContext(), bumpTheme);
+        applyHostContext(app.getHostContext(), onThemeChange);
       })
       .catch((err) => {
         setState({
@@ -554,7 +570,9 @@ function ViewerApp() {
   }) => {
     const app = appRef.current;
     if (!app || state.kind !== "timeline" || loading) return;
+    const isPaging = Boolean(next.before);
     setLoading(true);
+    setLoadingLabel(isPaging ? "Loading older events…" : `Loading ${next.days}d…`);
     setReloadError(null);
     try {
       const p = state.payload;
@@ -575,12 +593,35 @@ function ViewerApp() {
         },
         args,
       );
-      if (parsed.kind === "error") setReloadError(parsed.message);
-      else setState(parsed);
+      if (parsed.kind === "error") {
+        setReloadError(parsed.message);
+      } else if (isPaging && parsed.kind === "timeline") {
+        // Append older page below existing events instead of replacing what the user was reading.
+        const mergedEvents = appendTimelineEvents(p.events, parsed.payload.events);
+        const accumulatedPrior: QuerySummary[] = [
+          ...(p.priorQueries ?? []),
+          ...(p.query ? [p.query] : []),
+          ...(parsed.payload.priorQueries ?? []),
+        ];
+        setState({
+          kind: "timeline",
+          payload: {
+            ...parsed.payload,
+            events: mergedEvents,
+            totalEvents: mergedEvents.length,
+            before: null,
+            duplicatesRemoved: p.duplicatesRemoved + parsed.payload.duplicatesRemoved,
+            priorQueries: accumulatedPrior,
+          },
+        });
+      } else {
+        setState(parsed);
+      }
     } catch (err) {
       setReloadError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
+      setLoadingLabel(null);
     }
   };
 
@@ -591,6 +632,7 @@ function ViewerApp() {
     const app = appRef.current;
     if (!app || state.kind !== "timeseries" || loading) return;
     setLoading(true);
+    setLoadingLabel(`Loading ${next.days}d (${next.interval})…`);
     setReloadError(null);
     try {
       const p = state.payload;
@@ -620,6 +662,7 @@ function ViewerApp() {
       setReloadError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
+      setLoadingLabel(null);
     }
   };
 
@@ -627,6 +670,7 @@ function ViewerApp() {
     const app = appRef.current;
     if (!app || state.kind !== "funnel" || loading) return;
     setLoading(true);
+    setLoadingLabel(`Loading ${days}d funnel…`);
     setReloadError(null);
     try {
       const p = state.payload;
@@ -654,6 +698,7 @@ function ViewerApp() {
       setReloadError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
+      setLoadingLabel(null);
     }
   };
 
@@ -682,14 +727,16 @@ function ViewerApp() {
     );
   }
   if (state.kind === "chart") {
-    return <ChartView payload={state.payload} themeVersion={themeVersion} />;
+    return <ChartView payload={state.payload} isDark={isDark} themeVersion={themeVersion} />;
   }
   if (state.kind === "timeseries") {
     return (
       <TimeseriesView
         payload={state.payload}
         loading={loading}
+        loadingLabel={loadingLabel}
         reloadError={reloadError}
+        isDark={isDark}
         themeVersion={themeVersion}
         onReload={reloadTimeseries}
       />
@@ -700,8 +747,8 @@ function ViewerApp() {
       <FunnelView
         payload={state.payload}
         loading={loading}
+        loadingLabel={loadingLabel}
         reloadError={reloadError}
-        themeVersion={themeVersion}
         onReload={reloadFunnel}
       />
     );
@@ -710,6 +757,7 @@ function ViewerApp() {
     <TimelineView
       payload={state.payload}
       loading={loading}
+      loadingLabel={loadingLabel}
       reloadError={reloadError}
       onReload={reloadTimeline}
     />

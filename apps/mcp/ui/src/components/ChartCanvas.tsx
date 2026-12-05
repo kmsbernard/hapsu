@@ -1,12 +1,10 @@
 /**
- * Tree-shaken Chart.js 4 + chartjs-chart-matrix wrapper.
+ * Tree-shaken Chart.js 4 wrapper for cartesian charts (line, area, bar, stacked bar).
  *
- * - Always renders inside a fixed-height container with `maintainAspectRatio: false` to prevent
- *   feedback resize loops between Chart.js responsive mode and MCP Apps iframe auto-resize.
- * - Delegates all scale/tooltip configuration to the pure DOM-free `buildChartJsConfig` in
- *   `src/ui/transforms.ts` so axis roles and formatting are unit-tested in Vitest.
- * - Reads resolved host CSS variables via `getComputedStyle` and refreshes on `themeVersion`.
- * - Tooltips render on Canvas (no HTML injection surface from untrusted event/series strings).
+ * - Heatmap and Funnel now render as pure DOM components (no chartjs-chart-matrix or Legend plugin).
+ * - Fixed-height container with `maintainAspectRatio: false` prevents iframe resize feedback loops.
+ * - Inline 14-line crosshair plugin draws a subtle vertical guide on hover.
+ * - Delegates all scale/partial-bucket/tooltip configuration to pure `buildChartJsConfig`.
  */
 
 import {
@@ -16,20 +14,18 @@ import {
   Chart,
   type ChartConfiguration,
   Filler,
-  Legend,
   LinearScale,
   LineController,
   LineElement,
+  type Plugin,
   PointElement,
   Tooltip,
 } from "chart.js";
-import { MatrixController, MatrixElement } from "chartjs-chart-matrix";
 import { useEffect, useRef } from "preact/hooks";
 import {
   buildChartJsConfig,
   type CartesianModel,
   type ChartThemeColors,
-  type HeatmapModel,
   type ValueFormat,
 } from "../../../src/ui/transforms.ts";
 
@@ -38,15 +34,35 @@ Chart.register(
   BarElement,
   CategoryScale,
   Filler,
-  Legend,
   LinearScale,
   LineController,
   LineElement,
-  MatrixController,
-  MatrixElement,
   PointElement,
   Tooltip,
 );
+
+function createCrosshairPlugin(lineColor: string): Plugin {
+  return {
+    id: "hapsuCrosshair",
+    afterDatasetsDraw(chart) {
+      const active = chart.tooltip?.getActiveElements?.();
+      if (!active || active.length === 0) return;
+      const x = active[0]?.element?.x;
+      const area = chart.chartArea;
+      if (typeof x !== "number" || !area) return;
+      const ctx = chart.ctx;
+      ctx.save();
+      ctx.beginPath();
+      ctx.setLineDash([3, 3]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = lineColor;
+      ctx.moveTo(x, area.top);
+      ctx.lineTo(x, area.bottom);
+      ctx.stroke();
+      ctx.restore();
+    },
+  };
+}
 
 function readThemeColors(): ChartThemeColors {
   const style = getComputedStyle(document.documentElement);
@@ -67,11 +83,14 @@ function reducedMotion(): boolean {
 }
 
 export interface ChartCanvasProps {
-  readonly model: CartesianModel | HeatmapModel;
-  readonly chartType: "line" | "bar" | "stacked_bar" | "area" | "heatmap";
+  readonly model: CartesianModel;
+  readonly chartType: "line" | "bar" | "stacked_bar" | "area";
   readonly yFormat: ValueFormat;
   readonly ariaLabel: string;
   readonly themeVersion: number;
+  readonly partialLastBucket?: boolean | undefined;
+  readonly interval?: "hour" | "day" | "week" | undefined;
+  readonly showTotalInTooltip?: boolean | undefined;
 }
 
 export function ChartCanvas({
@@ -80,6 +99,9 @@ export function ChartCanvas({
   yFormat,
   ariaLabel,
   themeVersion,
+  partialLastBucket,
+  interval,
+  showTotalInTooltip,
 }: ChartCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
@@ -90,21 +112,29 @@ export function ChartCanvas({
     chartRef.current?.destroy();
     chartRef.current = null;
 
+    const colors = readThemeColors();
     const config = buildChartJsConfig({
       model,
       chartType,
       yFormat,
-      ariaLabel,
-      colors: readThemeColors(),
+      colors,
       animate: !reducedMotion(),
+      partialLastBucket,
+      interval,
+      showTotalInTooltip,
+      hideLegend: true,
     }) as unknown as ChartConfiguration;
+
+    if (!model.horizontal) {
+      config.plugins = [createCrosshairPlugin(colors.border)];
+    }
 
     chartRef.current = new Chart(canvas, config);
     return () => {
       chartRef.current?.destroy();
       chartRef.current = null;
     };
-  }, [model, chartType, yFormat, ariaLabel, themeVersion]);
+  }, [model, chartType, yFormat, themeVersion, partialLastBucket, interval, showTotalInTooltip]);
 
   return (
     <div class="chart-box">
