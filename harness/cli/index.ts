@@ -69,7 +69,7 @@ async function main(): Promise<number> {
   const subAndRest = [sub, ...rest].filter((v): v is string => v !== undefined);
 
   if (cmd === "preflight") return runPreflight(subAndRest);
-  if (cmd === "verify") return runVerify(subAndRest);
+  if (cmd === "verify") return await runVerify(subAndRest);
   if (cmd === "check") return runCheck(subAndRest);
   if (cmd === "inventory") return await runInventory(subAndRest);
   if (cmd === "record") return await runRecordCommand(subAndRest);

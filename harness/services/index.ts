@@ -1,9 +1,11 @@
 import type { HarnessRegistry, ServiceHarness } from "../core/index.ts";
+import { createMixpanelOracle } from "./mixpanel/probes.ts";
+import { createPostHogOracle } from "./posthog/probes.ts";
 
 /**
  * Uniform service modules (§1, §6.2).
  * Every service has the same two members (`oracle` and `import`); anything not yet built or
- * awaiting H0 is an explicit `NotAvailable` with state and reason.
+ * awaiting a human decision is an explicit `NotAvailable` with state and reason.
  */
 export const segmentService: ServiceHarness = {
   service: "segment",
@@ -11,7 +13,7 @@ export const segmentService: ServiceHarness = {
   oracle: {
     state: "unverified",
     reason:
-      "Awaiting H0 probe to determine how to read back what a Segment source kept (built in H13)",
+      "Segment free plan has no Export API (H0); awaits human decision on read-back receiver for H13",
   },
   import: {
     state: "no tool",
@@ -22,23 +24,18 @@ export const segmentService: ServiceHarness = {
 export const posthogService: ServiceHarness = {
   service: "posthog",
   protocol: "posthog",
-  oracle: {
-    state: "unverified",
-    reason: "Awaiting H0 vendor probe (built in H6b)",
-  },
+  oracle: createPostHogOracle(),
   import: {
     state: "unverified",
-    reason: "Awaiting H0 free-plan File Download Batch Export verification (built in H6a/H9)",
+    reason:
+      "PostHog ImportSpec & Check B/C built in H6a (Day 1 seeded 2026-12-05, readable 2026-12-08 UTC)",
   },
 };
 
 export const mixpanelService: ServiceHarness = {
   service: "mixpanel",
   protocol: "mixpanel",
-  oracle: {
-    state: "unverified",
-    reason: "Awaiting H0 free-plan Raw Event Export verification (built in H5)",
-  },
+  oracle: createMixpanelOracle(),
   import: {
     state: "no tool",
     reason: "`hapsu import mixpanel` is a planned product feature not built yet",

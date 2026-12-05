@@ -5,6 +5,7 @@ export * from "./encoding.ts";
 export * from "./fixture.ts";
 export * from "./golden.ts";
 export * from "./invariants.ts";
+export * from "./oracle-runner.ts";
 export * from "./registry.ts";
 export * from "./report.ts";
 export * from "./state-schema.ts";

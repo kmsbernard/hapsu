@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import type { NotAvailable } from "../core/index.ts";
+import type { CheckAOracleExtension, NotAvailable } from "../core/index.ts";
 import { BUILTIN_PROTOCOLS } from "../protocols/index.ts";
 import { BUILTIN_SERVICES } from "../services/index.ts";
+import { executeIngestLevel3 } from "./verify-level3.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
@@ -15,6 +16,8 @@ export interface ParsedVerifyArgs {
   readonly service: string;
   readonly axis: "ingest" | "import";
   readonly level: 1 | 2 | 3;
+  readonly mode?: "observe" | "diff" | undefined;
+  readonly outJson?: string | undefined;
 }
 
 export interface VerifyArgsError {
@@ -23,12 +26,14 @@ export interface VerifyArgsError {
 }
 
 /**
- * Strictly parses `verify <service> ingest|import [--level 1|2|3 | --level=1|2|3]` (B1).
- * Rejects unknown flags, bare `--level` with no value, or invalid levels.
+ * Strictly parses `verify <service> ingest|import [--level 1|2|3 | --level=1|2|3] [--mode observe|diff] [--out-json PATH]` (B1).
+ * Rejects unknown flags, bare flags with no value, or invalid levels.
  */
 export function parseVerifyArgs(args: readonly string[]): ParsedVerifyArgs | VerifyArgsError {
   const positional: string[] = [];
   let levelRaw: string | undefined;
+  let modeRaw: "observe" | "diff" | undefined;
+  let outJson: string | undefined;
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] as string;
@@ -44,6 +49,16 @@ export function parseVerifyArgs(args: readonly string[]): ParsedVerifyArgs | Ver
       if (levelRaw.length === 0) {
         return { ok: false, error: "--level= requires a value (1, 2, or 3)" };
       }
+    } else if (arg === "--mode" || arg.startsWith("--mode=")) {
+      const val = arg === "--mode" ? args[++i] : arg.slice("--mode=".length);
+      if (val !== "observe" && val !== "diff") {
+        return { ok: false, error: `Invalid --mode "${val ?? ""}" (expected observe or diff)` };
+      }
+      modeRaw = val;
+    } else if (arg === "--out-json" || arg.startsWith("--out-json=")) {
+      const val = arg === "--out-json" ? args[++i] : arg.slice("--out-json=".length);
+      if (!val) return { ok: false, error: "--out-json requires a file path" };
+      outJson = val;
     } else if (arg.startsWith("-")) {
       return { ok: false, error: `Unknown flag: ${arg}` };
     } else {
@@ -64,19 +79,26 @@ export function parseVerifyArgs(args: readonly string[]): ParsedVerifyArgs | Ver
     return { ok: false, error: `Invalid --level "${levelRaw ?? ""}" (expected 1, 2, or 3)` };
   }
 
-  return { ok: true, service, axis, level };
+  return {
+    ok: true,
+    service,
+    axis,
+    level,
+    ...(modeRaw ? { mode: modeRaw } : {}),
+    ...(outJson ? { outJson } : {}),
+  };
 }
 
 /**
  * Uniform entry point (§1, §4.1, §4.2):
- *   pnpm harness verify <service> ingest|import [--level 1|2|3]
+ *   pnpm harness verify <service> ingest|import [--level 1|2|3] [--mode observe|diff]
  *
  * Exit codes:
- *   0 = PASS
+ *   0 = PASS / OBSERVED
  *   1 = FAIL / invalid arguments
  *   2 = BLOCKED_* / cell unavailable (never reported as passed)
  */
-export function runVerify(args: readonly string[]): number {
+export async function runVerify(args: readonly string[]): Promise<number> {
   const parsed = parseVerifyArgs(args);
   if (!parsed.ok) {
     console.error(parsed.error);
@@ -192,10 +214,26 @@ export function runVerify(args: readonly string[]): number {
       );
       return 2;
     }
-    console.log(
-      `UNAVAILABLE[planned]: ${service.service} ingest level 3 — oracle runner built in H5.`,
-    );
-    return 2;
+    const manifest = BUILTIN_PROTOCOLS.find((p) => p.protocol === service.protocol);
+    const defaultMode: "observe" | "diff" = manifest ? "diff" : "observe";
+    const mode = parsed.mode ?? defaultMode;
+    if (mode === "diff" && !manifest) {
+      console.log(
+        `BLOCKED_ENV: ${service.service} ingest level 3 diff mode requires a registered protocol adapter; run with --mode observe.`,
+      );
+      return 2;
+    }
+    const report = await executeIngestLevel3({
+      service: service.service,
+      oracle: service.oracle as CheckAOracleExtension,
+      mode,
+      outJsonPath: parsed.outJson,
+    });
+    console.log(JSON.stringify(report, null, 2));
+    console.log(`${report.verdict} ${service.service} ingest level 3 (${mode}): ${report.detail}`);
+    if (report.verdict === "PASS" || report.verdict === "OBSERVED") return 0;
+    if (report.verdict.startsWith("BLOCKED_")) return 2;
+    return 1;
   }
 
   // Import levels 1..3

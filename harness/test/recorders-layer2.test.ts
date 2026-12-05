@@ -217,6 +217,7 @@ describe("H2a & H2b protocol-agnostic recorders", () => {
   it("keeps recorders and shared CLI files free of hardcoded protocol names (§15 H2a/H2b)", () => {
     const filesToCheck = [
       "harness/core/call-facts.ts",
+      "harness/core/oracle-runner.ts",
       "apps/ingest/contract/run.ts",
       "apps/ingest/contract/sdk/harness.py",
       "poc/5/web-recorder/record.mjs",
@@ -225,6 +226,7 @@ describe("H2a & H2b protocol-agnostic recorders", () => {
       "harness/cli/record-webhook.ts",
       "harness/cli/preflight.ts",
       "harness/cli/verify.ts",
+      "harness/cli/verify-level3.ts",
       "harness/cli/index.ts",
     ];
     const forbidden = /\b(segment|posthog|mixpanel|revenuecat)\b/i;

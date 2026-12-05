@@ -117,7 +117,7 @@ describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
     }
   });
 
-  it("parseVerifyArgs handles --level=N, --level N, rejects bare/unknown flags, and exits 2 on blocked cells (B1)", () => {
+  it("parseVerifyArgs handles --level=N, --level N, rejects bare/unknown flags, and exits 2 on blocked cells (B1)", async () => {
     expect(parseVerifyArgs(["revenuecat", "ingest", "--level=2"])).toEqual({
       ok: true,
       service: "revenuecat",
@@ -135,10 +135,10 @@ describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
     expect(parseVerifyArgs(["revenuecat", "ingest", "--level=9"]).ok).toBe(false);
 
     // Blocked / unavailable cells exit 2 with BOTH `--level=2` and `--level 2`.
-    expect(runVerify(["revenuecat", "ingest", "--level=2"])).toBe(2);
-    expect(runVerify(["mixpanel", "ingest", "--level=2"])).toBe(2);
-    expect(runVerify(["segment", "import", "--level=1"])).toBe(2);
-    expect(runVerify(["revenuecat", "ingest", "--level"])).toBe(1);
+    expect(await runVerify(["revenuecat", "ingest", "--level=2"])).toBe(2);
+    expect(await runVerify(["mixpanel", "ingest", "--level=2"])).toBe(2);
+    expect(await runVerify(["segment", "import", "--level=1"])).toBe(2);
+    expect(await runVerify(["revenuecat", "ingest", "--level"])).toBe(1);
   });
 
   it("buildProtocolInventory walks ALL elements of batched arrays (B3) and inspects RevenueCat", async () => {
