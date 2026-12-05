@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { CheckAOracleExtension, NotAvailable } from "../core/index.ts";
+import { type CheckableImportSpec, runCheckB } from "../import/index.ts";
 import { BUILTIN_PROTOCOLS } from "../protocols/index.ts";
 import { BUILTIN_SERVICES } from "../services/index.ts";
 import { executeIngestLevel3 } from "./verify-level3.ts";
@@ -251,8 +252,34 @@ export async function runVerify(args: readonly string[]): Promise<number> {
     );
     return 2;
   }
+
+  if (level === 1) {
+    const res = spawnSync(
+      "pnpm",
+      ["--filter", "@hapsu/ingest", "test", "--", "test/harness-import-replay.test.ts"],
+      {
+        cwd: REPO_ROOT,
+        stdio: "inherit",
+        env: { ...process.env, HAPSU_HARNESS_IMPORT_SERVICE: service.service },
+      },
+    );
+    return res.status ?? 1;
+  }
+
+  if (level === 2) {
+    const report = await runCheckB(service.import as CheckableImportSpec);
+    if (parsed.outJson) {
+      fs.writeFileSync(parsed.outJson, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+    }
+    console.log(JSON.stringify(report, null, 2));
+    console.log(`${report.verdict} ${service.service} import level 2 (check B): ${report.detail}`);
+    if (report.verdict === "PASS") return 0;
+    if (report.verdict.startsWith("BLOCKED_")) return 2;
+    return 1;
+  }
+
   console.log(
-    `UNAVAILABLE[planned]: ${service.service} import level ${level} — import checks built in H6a/H9.`,
+    `UNAVAILABLE[planned]: ${service.service} import level 3 — Check D temporary-instance runner built in H9.`,
   );
   return 2;
 }

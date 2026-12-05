@@ -4,6 +4,7 @@ import {
   type RefreshSampleResult,
   refreshMixpanelSampleInventory,
 } from "./mixpanel/sample-inventory.ts";
+import { createPostHogImportSpec } from "./posthog/import.ts";
 import { createPostHogOracle } from "./posthog/probes.ts";
 
 /**
@@ -29,11 +30,7 @@ export const posthogService: ServiceHarness = {
   service: "posthog",
   protocol: "posthog",
   oracle: createPostHogOracle(),
-  import: {
-    state: "unverified",
-    reason:
-      "PostHog ImportSpec & Check B/C built in H6a (Day 1 seeded 2026-12-05, readable 2026-12-08 UTC)",
-  },
+  import: createPostHogImportSpec(),
 };
 
 export const mixpanelService: ServiceHarness = {

@@ -9,6 +9,8 @@
     "./protocols": "./protocols/index.ts",
     "./runtimes": "./runtimes/index.ts",
     "./services": "./services/index.ts",
+    "./import-specs": "./services/import-specs.ts",
+    "./import": "./import/index.ts",
     "./reporters/level1": "./reporters/level1-reporter.ts",
     "./credentials.json": "./credentials.json"
   },

@@ -23,6 +23,7 @@ export type CellReadiness =
   | "RUNNABLE"
   | "BLOCKED_ENV"
   | "BLOCKED_CREDENTIALS"
+  | "BLOCKED_STALE_SEED"
   | "BLOCKED_APPROVAL"
   | "BLOCKED_NEEDS_HUMAN"
   | "UNAVAILABLE";
@@ -242,14 +243,27 @@ function evaluateServiceGrid(
             `Missing seeded credentials for "${service.service}" in env or ${state.credentialsPath}`,
         });
       } else {
-        cells.push({
-          service: service.service,
-          axis: "import",
-          level,
-          state: "ready",
-          readiness: "RUNNABLE",
-          reason: "Seeded project and credentials configured",
-        });
+        const readable = service.import.readableDays(new Date());
+        if (!readable.from) {
+          cells.push({
+            service: service.service,
+            axis: "import",
+            level,
+            state: "ready",
+            readiness: "BLOCKED_STALE_SEED",
+            reason:
+              "Seeded project & credentials configured, but no closed readable seeded day exists yet (wait 48h after UTC day close)",
+          });
+        } else {
+          cells.push({
+            service: service.service,
+            axis: "import",
+            level,
+            state: "ready",
+            readiness: "RUNNABLE",
+            reason: `Seeded project, credentials, and closed day ${readable.from} ready`,
+          });
+        }
       }
     } else {
       const approved =

@@ -1,0 +1,8 @@
+{
+  "service": "posthog",
+  "generatorVersion": "v2",
+  "seed": "hapsu-seed-v2",
+  "day": "2026-12-05",
+  "now": "2026-12-05T12:00:00.000Z",
+  "projectId": "proj_posthog"
+}

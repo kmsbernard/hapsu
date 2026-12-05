@@ -218,6 +218,9 @@ describe("H2a & H2b protocol-agnostic recorders", () => {
     const filesToCheck = [
       "harness/core/call-facts.ts",
       "harness/core/oracle-runner.ts",
+      "harness/import/check-types.ts",
+      "harness/import/check-b.ts",
+      "harness/import/check-c.ts",
       "apps/ingest/contract/run.ts",
       "apps/ingest/contract/sdk/harness.py",
       "poc/5/web-recorder/record.mjs",

@@ -1,0 +1,191 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import zlib from "node:zlib";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { writeSeedLedgerRecord } from "../cli/ledger.ts";
+import { runCheckB } from "../import/check-b.ts";
+import {
+  DEFAULT_SEED as DEFAULT_V1_SEED,
+  generatePostHogSeedSlice,
+  deterministicUuid as nodeDeterministicUuid,
+} from "../import/seed-posthog.ts";
+import {
+  buildSyntheticPostHogExportLines,
+  createPostHogImportSpec,
+  POSTHOG_DEFAULT_SEED_V2,
+} from "../services/posthog/import.ts";
+import { deterministicUuidPure } from "../services/posthog/import-spec.ts";
+
+function makeSeededStateDir(): {
+  dir: string;
+  cleanup: () => void;
+} {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-h6a-test-"));
+  fs.writeFileSync(
+    path.join(dir, "projects.json"),
+    JSON.stringify({
+      version: 1,
+      projects: [
+        {
+          service: "posthog",
+          role: "seeded",
+          host: "https://us.i.posthog.example.test",
+          export_host: "https://us.posthog.example.test",
+          project_id: "777001",
+        },
+      ],
+    }),
+    "utf8",
+  );
+  const credPath = path.join(dir, "credentials.env");
+  fs.writeFileSync(
+    credPath,
+    [
+      "HAPSU_HARNESS_POSTHOG_SEEDED_WRITE_KEY=phc_FAKE_SEEDED_KEY",
+      "HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY=phx_FAKE_SEEDED_API_KEY",
+    ].join("\n"),
+    "utf8",
+  );
+  fs.chmodSync(credPath, 0o600);
+  return {
+    dir,
+    cleanup: () => fs.rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("H6a PostHog ImportSpec & Check B (§9.2, §9.4)", () => {
+  it("keeps pure SHA-256 deterministicUuidPure bit-identical to Node crypto deterministicUuid", () => {
+    for (const [ver, seed, day, label] of [
+      ["v1", "hapsu-seed-v1", "2026-12-05", "seed_marker"],
+      ["v1", "hapsu-seed-v1", "2026-12-05", "anon_track"],
+      ["v2", POSTHOG_DEFAULT_SEED_V2, "2026-12-05", "unicode_track"],
+    ] as const) {
+      expect(deterministicUuidPure(ver, seed, day, label)).toBe(
+        nodeDeterministicUuid(ver, seed, day, label),
+      );
+    }
+
+    // Pure v1 slice matches H0's generatePostHogSeedSlice UUID-for-UUID.
+    const spec = createPostHogImportSpec();
+    const h0 = generatePostHogSeedSlice({ day: "2026-12-05", seed: DEFAULT_V1_SEED });
+    const pureV1 = spec.computeExpectedSlice({
+      generatorVersion: "v1",
+      seed: DEFAULT_V1_SEED,
+      day: "2026-12-05",
+    });
+    expect(pureV1.expectedEventIds).toEqual(h0.events.map((e) => e.uuid));
+    expect(pureV1.markerEventId).toBe(h0.markerEventId);
+  });
+
+  it("exposes exact PostHog CLI command templates and stagingPrefix", () => {
+    const spec = createPostHogImportSpec();
+    expect(spec.cli.run({ from: "2026-12-05", to: "2026-12-05" })).toEqual([
+      "import",
+      "posthog",
+      "--from",
+      "2026-12-05",
+      "--to",
+      "2026-12-05",
+    ]);
+    expect(spec.cli.verify()).toEqual(["import", "posthog", "--verify"]);
+    expect(spec.cli.rerun({ from: "2026-12-05", to: "2026-12-05" })).toEqual([
+      "import",
+      "posthog",
+      "--from",
+      "2026-12-05",
+      "--to",
+      "2026-12-05",
+      "--no-watermark",
+    ]);
+    expect(spec.stagingPrefix).toBe("import/");
+  });
+
+  it("returns BLOCKED_STALE_SEED before Day 1 closes and PASSES full Check B round-trip once closed", async () => {
+    const tmp = makeSeededStateDir();
+    const prevEnv = process.env.HAPSU_HARNESS_STATE_DIR;
+    process.env.HAPSU_HARNESS_STATE_DIR = tmp.dir;
+
+    try {
+      // Seeded Day 1 = 2026-12-05
+      writeSeedLedgerRecord(tmp.dir, "posthog", {
+        day: "2026-12-05",
+        generator_version: "v2",
+        seed: POSTHOG_DEFAULT_SEED_V2,
+        seeded_at: "2026-12-05T12:00:00.000Z",
+        event_count: 9,
+        marker_event_id: deterministicUuidPure(
+          "v2",
+          POSTHOG_DEFAULT_SEED_V2,
+          "2026-12-05",
+          "seed_marker",
+        ),
+      });
+
+      const spec = createPostHogImportSpec({ pollIntervalMs: 0 });
+
+      // 1. On 2026-12-06 (only 1 day later): BLOCKED_STALE_SEED, zero network calls!
+      let fetchCalled = false;
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        fetchCalled = true;
+        return new Response("", { status: 200 });
+      });
+      const early = await runCheckB(spec, { now: new Date("2026-12-06T12:00:00.000Z") });
+      expect(early.verdict).toBe("BLOCKED_STALE_SEED");
+      expect(early.detail).toContain("2026-12-08");
+      expect(fetchCalled).toBe(false);
+
+      // 2. On 2026-12-08 (closed day readable!): full File Download Batch Export gzipped JSONL round-trip -> PASS!
+      const exportLines = buildSyntheticPostHogExportLines({
+        generatorVersion: "v2",
+        seed: POSTHOG_DEFAULT_SEED_V2,
+        day: "2026-12-05",
+        now: new Date("2026-12-05T12:00:00.000Z"),
+      });
+      const gzBody = zlib.gzipSync(Buffer.from(`${exportLines.join("\n")}\n`, "utf8"));
+
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+        const u = String(url);
+        if (init?.method === "POST" && u.endsWith("/file_download_batch_exports/")) {
+          return new Response(JSON.stringify({ id: "exp-run-1" }), { status: 202 });
+        }
+        if (u.endsWith("/file_download_batch_exports/exp-run-1/")) {
+          return new Response(JSON.stringify({ status: "Completed", files: ["part-0.jsonl.gz"] }), {
+            status: 200,
+          });
+        }
+        if (u.includes("/download/?file=part-0.jsonl.gz")) {
+          return new Response(gzBody, { status: 200 });
+        }
+        return new Response("not found", { status: 404 });
+      });
+
+      const ok = await runCheckB(spec, { now: new Date("2026-12-08T12:00:00.000Z") });
+      expect(ok.verdict).toBe("PASS");
+      expect(ok.expectedEventCount).toBe(9);
+      expect(ok.importedEventCount).toBe(9);
+      expect(ok.importedEdgeCount).toBe(2); // identify + alias
+      expect(ok.missingEventIds).toEqual([]);
+      expect(ok.extraEventIds).toEqual([]);
+
+      // 3. 401 -> BLOCKED_CREDENTIALS, 429 -> BLOCKED_RATE_LIMIT
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("no auth", { status: 401 }));
+      const authBlocked = await runCheckB(spec, { now: new Date("2026-12-08T12:00:00.000Z") });
+      expect(authBlocked.verdict).toBe("BLOCKED_CREDENTIALS");
+
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        new Response("slow down", { status: 429 }),
+      );
+      const rateBlocked = await runCheckB(spec, { now: new Date("2026-12-08T12:00:00.000Z") });
+      expect(rateBlocked.verdict).toBe("BLOCKED_RATE_LIMIT");
+    } finally {
+      if (prevEnv === undefined) delete process.env.HAPSU_HARNESS_STATE_DIR;
+      else process.env.HAPSU_HARNESS_STATE_DIR = prevEnv;
+      tmp.cleanup();
+    }
+  });
+});
