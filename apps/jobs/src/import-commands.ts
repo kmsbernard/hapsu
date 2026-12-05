@@ -80,6 +80,7 @@ export interface ParsedStageReport {
   status: "staged" | "empty";
   chunks: number;
   totalInputRows: number;
+  acceptedEdges: number;
   hasRevenueCatEvents: boolean;
 }
 
@@ -624,10 +625,21 @@ export function parseStageReport(
   ) {
     throw new Error("stage report has invalid has_revenuecat_events flag");
   }
+  if (
+    report.accepted_edges !== undefined &&
+    (typeof report.accepted_edges !== "number" ||
+      !Number.isInteger(report.accepted_edges) ||
+      report.accepted_edges < 0)
+  ) {
+    throw new Error(
+      `stage report has invalid accepted_edges count: ${String(report.accepted_edges)}`,
+    );
+  }
   return {
     status,
     chunks,
     totalInputRows,
+    acceptedEdges: typeof report.accepted_edges === "number" ? report.accepted_edges : 0,
     hasRevenueCatEvents: report.has_revenuecat_events === true,
   };
 }

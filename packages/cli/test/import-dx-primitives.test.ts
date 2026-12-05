@@ -681,5 +681,51 @@ describe("Step 4: blockers, workflow statuses, API endpoints, upgrade guard & st
       watermark_day: "2026-06-17",
       posthog_api_key_stored: true,
     });
+
+    // Active running import -> status shows live Batch X/Y progress + Import run --attach hint!
+    fake.workflowInstances.set(N.importWorkflow, [
+      {
+        id: "imp-active-3",
+        status: "running",
+        created_on: "2026-06-20T12:00:00Z",
+        params: { action: "import" },
+        steps: [
+          {
+            name: "prepare-run-1",
+            success: true,
+            output:
+              '{"job":"prepare-run","report":{"batch_count":73,"batches":[{"index":1[truncated output]',
+          },
+          { name: "load b010 2026-01-18-1", success: null },
+        ],
+      },
+    ]);
+    const stRunningText = await runCf(["status", "--name", NAME]);
+    expect(stRunningText.code, stRunningText.stderr).toBe(0);
+    expect(stRunningText.stdout).toContain("running · Batch 10/73 · loading 2026-01-18");
+    expect(stRunningText.stdout).toContain("Import run");
+    expect(stRunningText.stdout).toContain(`--name ${NAME} --attach`);
+
+    const stRunningJson = await runCf(["status", "--name", NAME, "--json"]);
+    expect(JSON.parse(stRunningJson.stdout).import.latest_run).toMatchObject({
+      id: "imp-active-3",
+      status: "running",
+      action: "import",
+      progress: "Batch 10/73 · loading 2026-01-18",
+    });
+
+    // If getWorkflowInstance fails (HTTP 500) on an active run, `hapsu status` falls back cleanly!
+    const stRunningErr = await runCf(["status", "--name", NAME], async (input, init) => {
+      if (String(input).includes(`/workflows/${N.importWorkflow}/instances/imp-active-3`)) {
+        return Response.json(
+          { success: false, errors: [{ code: 5000, message: "transient error" }] },
+          { status: 500 },
+        );
+      }
+      return fake.fetch(input, init);
+    });
+    expect(stRunningErr.code, stRunningErr.stderr).toBe(0);
+    expect(stRunningErr.stdout).toContain("running (imp-active-3)");
+    expect(stRunningErr.stdout).not.toContain("Running on Cloudflare");
   });
 });

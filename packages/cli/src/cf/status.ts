@@ -1,5 +1,6 @@
 /** `hapsu status`: what exists of an instance, its URLs and whether its config is complete. */
 
+import { formatWorkflowProgress } from "../import/workflow.ts";
 import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
 import { describeNetworkError, fetchWithRetry, type RetryDeps } from "../net.ts";
 import { table } from "../text.ts";
@@ -74,20 +75,55 @@ export async function runStatus(
     readonly readable: boolean;
     readonly latestImport: WorkflowInstanceSummary | null;
     readonly latestAction: string | null;
+    readonly activeProgress: string | null;
     readonly watermarkDay: string | null;
   }> => {
     if (!s.existingWorkflows.includes(n.importWorkflow)) {
-      return { readable: true, latestImport: null, latestAction: null, watermarkDay: null };
+      return {
+        readable: true,
+        latestImport: null,
+        latestAction: null,
+        activeProgress: null,
+        watermarkDay: null,
+      };
     }
     let instances: WorkflowInstanceSummary[];
     try {
       instances = await api.listWorkflowInstances(n.importWorkflow);
     } catch {
-      return { readable: false, latestImport: null, latestAction: null, watermarkDay: null };
+      return {
+        readable: false,
+        latestImport: null,
+        latestAction: null,
+        activeProgress: null,
+        watermarkDay: null,
+      };
     }
     const latestImport = instances[0] ?? null;
     let latestAction: string | null = null;
+    let activeProgress: string | null = null;
     let watermarkDay: string | null = null;
+    if (latestImport && isWorkflowNonTerminal(latestImport.status)) {
+      const activeDetail = await api
+        .getWorkflowInstance(n.importWorkflow, latestImport.id)
+        .catch(() => null);
+      if (activeDetail) {
+        const action = activeDetail.params?.action;
+        if (typeof action === "string") latestAction = action;
+        try {
+          const steps = Array.isArray(activeDetail.steps) ? activeDetail.steps : [];
+          if (
+            steps.length > 0 ||
+            latestImport.status === "rollingBack" ||
+            latestImport.status === "queued"
+          ) {
+            activeProgress = formatWorkflowProgress(activeDetail);
+          }
+        } catch {
+          activeProgress = null;
+        }
+      }
+    }
     // Walk up to 5 recent completed instances so a trailing --verify or errored run does not hide
     // the latest import watermark day.
     const candidates = instances.filter((inst) => !isWorkflowNonTerminal(inst.status)).slice(0, 5);
@@ -112,7 +148,7 @@ export async function runStatus(
         }
       }
     }
-    return { readable: true, latestImport, latestAction, watermarkDay };
+    return { readable: true, latestImport, latestAction, activeProgress, watermarkDay };
   })();
   const yes = (b: boolean) => (b ? "yes" : "MISSING");
   const rows: string[][] = [["RESOURCE", "NAME", "STATE"]];
@@ -235,13 +271,22 @@ export async function runStatus(
   ]);
   const [drops, importStatus] = await Promise.all([dropsPromise, importStatusPromise]);
   const posthogKeyStored = (s.workers.jobs?.secrets ?? []).includes("POSTHOG_API_KEY");
-  const { readable: importReadable, latestImport, latestAction, watermarkDay } = importStatus;
+  const {
+    readable: importReadable,
+    latestImport,
+    latestAction,
+    activeProgress,
+    watermarkDay,
+  } = importStatus;
+  const importActive = Boolean(latestImport && isWorkflowNonTerminal(latestImport.status));
   const importRunPart = !importReadable
     ? "unknown (could not list workflow instances)"
     : !latestImport
       ? "none"
-      : isWorkflowNonTerminal(latestImport.status)
-        ? `${latestImport.status} (${latestImport.id})`
+      : importActive
+        ? activeProgress
+          ? `${latestImport.status} · ${activeProgress}`
+          : `${latestImport.status} (${latestImport.id})`
         : latestAction === "verify"
           ? `verify ${latestImport.status}${watermarkDay ? ` (watermark ${watermarkDay})` : ""}`
           : watermarkDay
@@ -256,6 +301,7 @@ export async function runStatus(
           id: latestImport.id,
           status: latestImport.status,
           ...(latestAction ? { action: latestAction } : {}),
+          ...(activeProgress ? { progress: activeProgress } : {}),
           ...(latestImport.createdOn ? { created_on: latestImport.createdOn } : {}),
         }
       : null,
@@ -295,6 +341,9 @@ export async function runStatus(
       `${table(displayRows)}\n\n` +
         (urls.ingest ? `Ingest URL  ${urls.ingest}\n` : "") +
         (urls.mcp ? `MCP URL     ${urls.mcp}\n` : "") +
+        (importActive
+          ? `Import run  watch live progress with \`npx hapsu import posthog --name ${n.instance} --attach\`\n`
+          : "") +
         (posthogKeyStored
           ? `Import key  temporary POSTHOG_API_KEY is stored on ${n.worker.jobs} (remove with \`npx hapsu import posthog --name ${n.instance} --cleanup-secret\` after cutover)\n`
           : "") +

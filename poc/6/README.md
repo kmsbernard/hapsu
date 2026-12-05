@@ -24,16 +24,17 @@ node --experimental-transform-types poc/6/poc6.mjs sample \
   --posthog-project "<project-id>" \
   --posthog-host "https://us.posthog.com"
 
-# 3. Full 365-day disposable rehearsal (requires human approval via --approve-cost)
+# 3. Full 365-day disposable remote rehearsal (requires human approval via --approve-cost)
 export POSTHOG_API_KEY="phx_..."
 export CLOUDFLARE_ACCOUNT_ID="<account-id>"
-export CF_API_TOKEN="<cf-token>" # or CLOUDFLARE_API_TOKEN
+export CLOUDFLARE_API_TOKEN="<cf-token>"
+pnpm --filter @hapsu/jobs build:stage
 pnpm --filter hapsu build
 node --experimental-transform-types poc/6/poc6.mjs run \
   --approve-cost \
   --posthog-project "<project-id>" \
   --posthog-host "https://us.posthog.com" \
-  --work-dir ./poc6-work \
+  --batch-days 5 \
   --single-token
 ```
 

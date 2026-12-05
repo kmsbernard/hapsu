@@ -210,7 +210,7 @@ Three shapes cannot be reconstructed unambiguously from a stored PostHog row:
 
 ### Monitoring, detaching, cancelling & resuming
 
-- **Check status:** `npx hapsu status --name <instance>` shows an `import` row with the latest run status, watermark day, and a reminder if temporary `POSTHOG_API_KEY` is still stored on `<instance>-jobs`.
+- **Check status:** `npx hapsu status --name <instance>` shows an `import` row with live batch progress while running (e.g. `running · Batch 10/73 · loading 2026-01-18`) or the watermark day when complete, plus a reminder if temporary `POSTHOG_API_KEY` is still stored on `<instance>-jobs`.
 - **Re-attach anytime:** `npx hapsu import posthog --name <instance> --attach` (no ID needed — attaches to the active or most recent run). Press `Enter` to refresh now, `d` or `Ctrl+C` to detach cleanly (exit `0`), or `m` to open the action menu (refresh / detach / cancel).
 - **Cancel cleanly:** `npx hapsu import posthog --name <instance> --cancel` terminates the active Workflow with `rollback: true`, releasing locks/leases and cleaning up `import/staging/`.
 - **Resuming after an error (e.g. rotated PostHog key or transient failure):** Fix the cause (for example `npx hapsu import posthog --name <instance> --update-posthog-key`) and simply re-run `npx hapsu import posthog --name <instance>`. Because the watermark advances after each completed batch and the durable R2 import ledger skips already-committed chunks, resuming continues right where the previous run stopped.

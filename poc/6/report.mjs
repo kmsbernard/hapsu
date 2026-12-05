@@ -3,7 +3,7 @@
  * scrubbing all secrets and Cloudflare account IDs so none ever touch disk.
  */
 
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /**
@@ -41,7 +41,7 @@ export function renderMarkdown(report) {
     "",
     `- **Verdict:** \`${report.verdict}\``,
     `- **Run time (UTC):** ${report.started_at} → ${report.finished_at}`,
-    `- **Instance (disposable):** \`${report.instance_label}\` (torn down: ${report.teardown?.ok ? (report.teardown?.verified_zero_leftovers ? "yes, 0 leftovers verified" : "yes (cf teardown exited 0)") : "CHECK REQUIRED"})`,
+    `- **Instance (disposable):** \`${report.instance_label}\` (torn down: ${report.teardown?.ok ? (report.teardown?.verified_zero_leftovers ? "yes, 0 leftovers verified" : "yes (hapsu teardown exited 0)") : "CHECK REQUIRED"})`,
     `- **Window:** \`${report.window?.from ?? "?"}\` .. \`${report.window?.to ?? "?"}\` (${report.window?.days ?? 0} day(s))`,
     ...(report.error ? [`- **Error:** ${report.error}`] : []),
     "",
@@ -81,6 +81,23 @@ export function renderMarkdown(report) {
     }
   }
 
+  if (Array.isArray(report.commands_executed) && report.commands_executed.length > 0) {
+    lines.push("", "## User CLI Commands Executed", "", "```bash");
+    for (const cmd of report.commands_executed) {
+      lines.push(cmd);
+    }
+    lines.push("```");
+  }
+
+  if (report.cleanup_secret) {
+    lines.push(
+      "",
+      "## Post-Cutover Secret Cleanup",
+      "",
+      `- \`POSTHOG_API_KEY\` cleanup status: \`${report.cleanup_secret.status ?? "unknown"}\` (ok=${Boolean(report.cleanup_secret.ok)})`,
+    );
+  }
+
   if (report.timings_s) {
     lines.push("", "## Timings (seconds)", "");
     for (const [k, v] of Object.entries(report.timings_s)) {
@@ -99,6 +116,7 @@ export function renderMarkdown(report) {
  * @param {readonly (string | undefined)[]} secrets
  */
 export async function writeReports(outDir, rawReport, secrets) {
+  await mkdir(outDir, { recursive: true });
   const safeReport = redactValue(rawReport, secrets);
   const md = redactText(renderMarkdown(safeReport), secrets);
   await writeFile(join(outDir, "report.json"), `${JSON.stringify(safeReport, null, 2)}\n`, "utf-8");
