@@ -66,6 +66,9 @@ export interface SuccessParts {
   readonly warnings?: readonly Issue[];
   readonly notes?: readonly string[];
   readonly query: ExecutedQuery | null;
+  readonly priorQueries?: readonly ExecutedQuery[];
+  /** UI-only payload delivered via CallToolResult._meta.hapsu_ui (never in model text). */
+  readonly uiMeta?: Readonly<Record<string, unknown>>;
 }
 
 export function success(tool: string, parts: SuccessParts): ToolSuccess {
@@ -98,6 +101,10 @@ export function success(tool: string, parts: SuccessParts): ToolSuccess {
     warnings: parts.warnings ?? [],
     ...(parts.notes && parts.notes.length > 0 ? { notes: parts.notes } : {}),
     query: parts.query,
+    ...(parts.priorQueries && parts.priorQueries.length > 0
+      ? { prior_queries: parts.priorQueries }
+      : {}),
+    ...(parts.uiMeta ? { ui_meta: parts.uiMeta } : {}),
   };
 }
 

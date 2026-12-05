@@ -6,7 +6,14 @@
 import { z } from "zod";
 import { failure } from "./respond.ts";
 import { IDENTIFIER, isSqlSafe } from "./sql-text.ts";
-import type { CacheTtlSeconds, Issue, ToolContext, ToolDefinition, ToolResponse } from "./types.ts";
+import type {
+  CacheTtlSeconds,
+  Issue,
+  ToolContext,
+  ToolDefinition,
+  ToolResponse,
+  ToolUiConfig,
+} from "./types.ts";
 
 /** What a client needs to offer a tool: name, description and JSON Schema of the input. */
 export interface ToolListing {
@@ -15,6 +22,15 @@ export interface ToolListing {
   /** JSON Schema (draft 2020-12) of the input as the caller sends it (defaults optional). */
   readonly inputSchema: Record<string, unknown>;
   readonly cacheTtlSeconds: CacheTtlSeconds;
+  readonly ui?: ToolUiConfig;
+}
+
+export interface ToolCallOptions {
+  /**
+   * Preserve `ui_meta` on successful responses for the MCP Apps transport. Defaults to false so
+   * CLI callers (`hapsu tool call`) and golden snapshots never print or store UI-only data.
+   */
+  readonly includeUiMeta?: boolean;
 }
 
 export class ToolRegistry {
@@ -41,6 +57,7 @@ export class ToolRegistry {
       description: tool.description,
       inputSchema: z.toJSONSchema(tool.input, { io: "input" }) as Record<string, unknown>,
       cacheTtlSeconds: tool.cacheTtlSeconds,
+      ...(tool.ui ? { ui: tool.ui } : {}),
     }));
   }
 
@@ -48,7 +65,12 @@ export class ToolRegistry {
    * Validates `input` against the tool's schema and runs it. Never throws: unknown tools,
    * invalid input, a misconfigured context and handler exceptions all become error envelopes.
    */
-  async call(name: string, input: unknown, ctx: ToolContext): Promise<ToolResponse> {
+  async call(
+    name: string,
+    input: unknown,
+    ctx: ToolContext,
+    options: ToolCallOptions = {},
+  ): Promise<ToolResponse> {
     const tool = this.tools.get(name);
     if (!tool) {
       return failure(
@@ -98,7 +120,12 @@ export class ToolRegistry {
     }
 
     try {
-      return await tool.handler(parsed.data, ctx);
+      const response = await tool.handler(parsed.data, ctx);
+      if (response.ok && response.ui_meta !== undefined && !options.includeUiMeta) {
+        const { ui_meta: _omitted, ...clean } = response;
+        return clean;
+      }
+      return response;
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       return failure(

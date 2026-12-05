@@ -27,7 +27,7 @@ import type {
   QueryResult,
   Result,
 } from "../../src/sql/engine.ts";
-import { createToolRegistry } from "../../src/tools/index.ts";
+import { createToolRegistry, V0_TOOLS } from "../../src/tools/index.ts";
 import type { ToolContext } from "../../src/tools/types.ts";
 import getSchemaResponse from "../fixtures/get-schema-response.json";
 
@@ -151,8 +151,8 @@ function stable(response: unknown): unknown {
 const registry = createToolRegistry();
 
 describe("goldens cover every v0 tool", () => {
-  it("has a golden file per registered tool", () => {
-    expect(FILES.map((f) => f.tool).sort()).toEqual(registry.names().sort());
+  it("has a golden file per baseline v0 tool", () => {
+    expect(FILES.map((f) => f.tool).sort()).toEqual(V0_TOOLS.map((t) => t.name).sort());
   });
 
   it("covers the identity hard cases", () => {
