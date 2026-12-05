@@ -46,6 +46,11 @@ node packages/cli/dist/hapsu.js teardown --name <instance>
 | `apps/mcp` | `hapsu-mcp` Worker | Query (M) |
 | `apps/jobs` | `hapsu-jobs` Worker and PyIceberg container | Cleanup (C) |
 | `poc/` | PoC harnesses, synthetic data generator, provisioning scripts | PoC (P) |
+| `harness/core` | Verification harness: shared library and its public interface (created by task H1a) | Interface changes merged by lead, like `packages/core` |
+| `harness/protocols`, `harness/runtimes` | Harness manifest per adapter (SDK protocol or webhook source) and the modules that drive each kind of sender | Ingest (I) |
+| `harness/services` | Per-vendor module: how to send to it and export from it, its probes, its import spec | Ingest (I) for probes and comparison tables · Deploy DX (D) · Cleanup (C) for the import spec |
+| `harness/import` | Seed job and the import checks, written against the import spec | Deploy DX (D) · Cleanup (C) |
+| `e2e/` | Nightly staging E2E | Deploy DX (D). The import stage also Cleanup (C) |
 | `docs/` | Project brief, work plan, Day 0 smoke results | Lead |
 
 Paths outside your track are read-only. If you need changes in another track's code, do not edit it directly—request it from the lead.
@@ -76,12 +81,26 @@ Paths outside your track are read-only. If you need changes in another track's c
 - Public HTTP endpoints on streams are open without authentication, so keep them disabled by default. Only harnesses that run without Workers may pass `--http-ingest`.
 - Cost-incurring runs (PoC 1 bulk load, PoC 2 soak, PoC 5 attack simulation) require documenting the estimated cost and obtaining human approval before starting.
 
+## Vendor Account Safety Rules (Verification Harness)
+
+These apply to every run that talks to a vendor (Segment, Mixpanel, PostHog) on behalf of the verification harness (work plan track H; design in `docs/designs/protocol-verification-harness.md` §9).
+
+- Every service has the same roles: a `scratch` project for ingest checks, a `seeded` project for import checks, and a `sample` project where an existing one with real data is listed. Write only to a vendor project that a human listed under the role `seeded` or `scratch`. The lists, the request ledger and the cost-approval record live in the harness state directory, outside the repository, because `poc/.state/` is empty in every new worktree: `~/.local/state/hapsu-harness/` (under `$XDG_STATE_HOME` when set), or the directory `HAPSU_HARNESS_STATE_DIR` names. If the directory or its `projects.json` is missing, stop and report; do not guess a location or a project.
+- A project listed as `sample` holds real user data. Never write to it. A raw export from it exists only in the state directory, only while its inventory is being built, and is deleted afterwards; it never enters the repository, a worktree, a fixture, a report, a log or a PR description. Only the allowlisted shape inventory (design §9.6) may be committed.
+- Send only synthetic data to a vendor.
+- A signing secret committed so that a recorded webhook delivery verifies must belong to a throwaway vendor project, and its webhook must be deleted or rotated right after the recording.
+- Vendor credentials come from environment variables or from `credentials.env` in the harness state directory (mode `0600`; human decision 2026-12-05). Never copy them into the repository, a worktree, a `.env` there, a log, a report or a PR description. Do not make a credential that can write to a `sample` project available in either place. This file is separate from the personal deploy credentials `hapsu auth` stores, which stay off for agents (`HAPSU_NO_STORED_AUTH=1`).
+- The `seeded` project is written by the seed job alone. Do not send probes or test traffic to it: the import checks compare it with an exact expected set.
+- The seeded import check on a temporary instance is a cost-incurring run. It needs the recorded human approval and its ceiling; without one, stop.
+- When a vendor rate limit or a missing seed day blocks a check, stop and report it as blocked. Do not retry in a loop.
+
 ## Definition of Done
 
 - `pnpm check` passes.
 - Every applicable rule in the brief has a corresponding test. Decision tables and mapping tables are tested row by row.
 - Document in the PR description anything implemented differently from the brief or any decision the brief did not specify. If you believe the brief is wrong, do not quietly conform—escalate to the lead.
 - Update your task row's status in `docs/work-plan.md`.
+- A check that could not run (missing credentials, tools, approval, or a person) is reported as not run, never as passed. Say in the PR description what was verified and what was not.
 - Reviewed by a session other than the implementer.
 
 ## PoC Report Contract
