@@ -11,9 +11,10 @@ import { matchRoutePattern } from "./registry.ts";
 import type {
   FixtureExpect,
   FixtureResponse,
-  Format2Fixture,
+  Format2FixtureFile,
   LegacyDirSidecar,
   LegacyFileOverride,
+  LoadedFixture,
   ProtocolHarness,
   RawRequest,
   Sender,
@@ -73,8 +74,8 @@ export function findStubResponse(
   return undefined;
 }
 
-/** Converts a Format2Fixture's request into a RawRequest for `WireSpec` methods. */
-export function fixtureToRawRequest(fixture: Format2Fixture): RawRequest {
+/** Converts a LoadedFixture's request into a RawRequest for `WireSpec` methods. */
+export function fixtureToRawRequest(fixture: LoadedFixture): RawRequest {
   const body =
     fixture.request.body_base64.length > 0 ? base64ToBytes(fixture.request.body_base64) : null;
   return {
@@ -84,6 +85,19 @@ export function fixtureToRawRequest(fixture: Format2Fixture): RawRequest {
     headers: fixture.request.headers,
     body,
   };
+}
+
+/**
+ * Infers the protocol name from a standard fixture path `fixtures/<protocol>/...` (§7.1).
+ * Returns undefined if the path does not start with `fixtures/<protocol>/`.
+ */
+export function protocolFromFixturePath(relativePath: string): string | undefined {
+  const normalized = relativePath.replace(/^\.?\//, "");
+  const parts = normalized.split("/");
+  if (parts[0] === "fixtures" && parts.length >= 3 && parts[1]) {
+    return parts[1];
+  }
+  return undefined;
 }
 
 function isGzipHeader(headers: Readonly<Record<string, string>>): boolean {
@@ -108,33 +122,39 @@ function findSender(manifest: ProtocolHarness, senderId: string): Sender | undef
   return manifest.senders.find((s) => s.id === senderId);
 }
 
-/** Checks whether a parsed JSON object is already a native Format 2 fixture. */
-export function isFormat2Fixture(raw: unknown): raw is Format2Fixture {
+/** Checks whether a parsed JSON object is a native Format 2 fixture file (§7.1). */
+export function isFormat2FixtureFile(raw: unknown): raw is Format2FixtureFile {
   return (
     typeof raw === "object" &&
     raw !== null &&
     (raw as { format?: unknown }).format === 2 &&
-    typeof (raw as { request?: unknown }).request === "object"
+    typeof (raw as { request?: unknown }).request === "object" &&
+    (raw as { request?: unknown }).request !== null
   );
 }
 
-/** Finds the matching legacy directory sidecar for a repo-relative file path. */
+/**
+ * Finds the matching legacy directory sidecar for a repo-relative file path.
+ * Matches only direct children of `sidecar.dir` (optional `file_prefix` disambiguates shared dirs).
+ */
 export function matchLegacySidecar(
   relativePath: string,
   sidecars: readonly LegacyDirSidecar[],
 ): LegacyDirSidecar | undefined {
   const normalized = relativePath.replace(/^\.?\//, "");
   const fileName = filenameOf(normalized);
-  // Longest directory prefix match wins (so nested recorded-android/ beats its parent dir).
-  const matches = sidecars
-    .filter((s) => {
-      if (!normalized.startsWith(s.dir)) return false;
-      const rest = normalized.slice(s.dir.length);
-      if (rest.includes("/")) return false;
-      if (s.file_prefix && !fileName.startsWith(s.file_prefix)) return false;
-      return true;
-    })
-    .sort((a, b) => b.dir.length - a.dir.length);
+  const matches = sidecars.filter((s) => {
+    if (!normalized.startsWith(s.dir)) return false;
+    const rest = normalized.slice(s.dir.length);
+    if (rest.includes("/")) return false;
+    if (s.file_prefix && !fileName.startsWith(s.file_prefix)) return false;
+    return true;
+  });
+  if (matches.length > 1) {
+    throw new Error(
+      `Multiple legacy sidecars match ${relativePath}: ${matches.map((m) => m.protocol).join(", ")}`,
+    );
+  }
   return matches[0];
 }
 
@@ -165,7 +185,7 @@ interface LegacyTextBodyFile {
   recorded?: { platform?: string; seq?: number };
 }
 
-interface LegacyWebRequest {
+interface LegacyMultiRequestEntry {
   scenario: string;
   method: string;
   path: string;
@@ -175,7 +195,7 @@ interface LegacyWebRequest {
   decoded: unknown;
 }
 
-interface LegacyWebMultiFile {
+interface LegacyMultiRequestFile {
   recorded: {
     sdk: string;
     version: string;
@@ -183,7 +203,7 @@ interface LegacyWebMultiFile {
     profile: string;
     device?: string;
   };
-  requests: LegacyWebRequest[];
+  requests: LegacyMultiRequestEntry[];
 }
 
 function resolveExpectedResponse(
@@ -201,23 +221,36 @@ function resolveExpectedResponse(
 }
 
 /**
- * Loads one fixture file (native Format 2 or any of the 4 legacy shapes) into one or more
- * in-memory Format 2 fixtures (§7.1, §7.6). Never modifies files on disk.
+ * Loads one fixture file (native Format 2 or any legacy shape) into one or more
+ * in-memory `LoadedFixture` records (§7.1, §7.6). Never modifies files on disk.
  */
 export async function loadFixtureFile(
   relativePath: string,
   raw: unknown,
   manifest: ProtocolHarness,
   sidecar?: LegacyDirSidecar,
-): Promise<readonly Format2Fixture[]> {
-  if (isFormat2Fixture(raw)) {
+): Promise<readonly LoadedFixture[]> {
+  if (isFormat2FixtureFile(raw)) {
+    const sender = findSender(manifest, raw.sender.id);
+    const expect = mergeExpect(sender?.expect, raw.expect);
+    const protocol = raw.protocol ?? protocolFromFixturePath(relativePath) ?? manifest.protocol;
     return [
       {
-        ...raw,
-        id: raw.id || stripExt(relativePath),
-        protocol: raw.protocol || manifest.protocol,
-        wire: raw.wire ?? "original",
+        format: 2,
+        id: stripExt(relativePath),
+        protocol,
+        scenario: raw.scenario,
+        seq: raw.seq,
+        origin: raw.origin,
+        upstream: raw.upstream,
+        wire: "original",
         legacy: false,
+        sender: raw.sender,
+        received_at: raw.received_at,
+        client_ip: raw.client_ip,
+        request: raw.request,
+        response: raw.response,
+        expect,
       },
     ];
   }
@@ -227,16 +260,29 @@ export async function loadFixtureFile(
   }
 
   const fileName = filenameOf(relativePath);
-  const override = sidecar.file_overrides?.[fileName];
-  const senderId = override?.sender_id ?? sidecar.default_sender_id;
+  const fileOverride = sidecar.file_overrides?.[fileName];
+  const senderId = fileOverride?.sender_id ?? sidecar.default_sender_id;
   const sender = findSender(manifest, senderId);
-  const expect = mergeExpect(sender?.expect, sidecar.default_expect, override?.expect);
 
-  if (sidecar.shape === "web-multi") {
-    const file = raw as LegacyWebMultiFile;
-    const results: Format2Fixture[] = [];
+  if (sidecar.shape === "multi-request") {
+    const file = raw as LegacyMultiRequestFile;
+    const results: LoadedFixture[] = [];
     for (let i = 0; i < file.requests.length; i++) {
-      const req = file.requests[i] as LegacyWebRequest;
+      const req = file.requests[i] as LegacyMultiRequestEntry;
+      const seq = i + 1;
+      const paddedSeq = String(seq).padStart(2, "0");
+      const reqOverride =
+        sidecar.request_overrides?.[`${fileName}#${paddedSeq}`] ??
+        sidecar.request_overrides?.[`${fileName}#${seq}`];
+      const reqSenderId = reqOverride?.sender_id ?? senderId;
+      const reqSender = findSender(manifest, reqSenderId);
+      const expect = mergeExpect(
+        reqSender?.expect,
+        sidecar.default_expect,
+        fileOverride?.expect,
+        reqOverride?.expect,
+      );
+
       const wireBytes = req.raw_body_base64
         ? base64ToBytes(req.raw_body_base64)
         : new Uint8Array(0);
@@ -245,25 +291,26 @@ export async function loadFixtureFile(
         const plain = isGzipMagic(wireBytes) ? await gunzipBytes(wireBytes) : wireBytes;
         bodyText = bytesToUtf8(plain);
       }
-      const seq = i + 1;
+
       results.push({
         format: 2,
-        id: `${stripExt(relativePath)}#${String(seq).padStart(2, "0")}`,
+        id: `${stripExt(relativePath)}#${paddedSeq}`,
         protocol: manifest.protocol,
         scenario: `${file.recorded.mode}/${file.recorded.profile}/${req.scenario}`,
         seq,
-        origin: override?.origin ?? sidecar.origin,
+        origin: reqOverride?.origin ?? fileOverride?.origin ?? sidecar.origin,
         upstream: sidecar.upstream,
         wire: "original",
         legacy: true,
         sender: {
-          id: senderId,
-          ...(sender?.package !== undefined ? { package: sender.package } : {}),
+          id: reqSenderId,
+          ...(reqSender?.package !== undefined ? { package: reqSender.package } : {}),
           version: file.recorded.version || sidecar.version,
           ...(file.recorded.device !== undefined ? { device: file.recorded.device } : {}),
         },
-        received_at: override?.received_at ?? sidecar.default_received_at,
-        client_ip: override?.client_ip ?? sidecar.default_client_ip,
+        received_at:
+          reqOverride?.received_at ?? fileOverride?.received_at ?? sidecar.default_received_at,
+        client_ip: reqOverride?.client_ip ?? fileOverride?.client_ip ?? sidecar.default_client_ip,
         request: {
           method: req.method,
           path: req.path,
@@ -272,19 +319,21 @@ export async function loadFixtureFile(
           body_base64: req.raw_body_base64 ?? "",
           body_text: bodyText,
         },
-        response: resolveExpectedResponse(manifest, req.method, req.path, override),
+        response: resolveExpectedResponse(
+          manifest,
+          req.method,
+          req.path,
+          reqOverride ?? fileOverride,
+        ),
         expect,
       });
     }
     return results;
   }
 
-  if (
-    sidecar.shape === "object-body" ||
-    (sidecar.shape === "rn-recorded" &&
-      typeof (raw as LegacyObjectBodyFile).body === "object" &&
-      (raw as LegacyObjectBodyFile).body !== null)
-  ) {
+  const expect = mergeExpect(sender?.expect, sidecar.default_expect, fileOverride?.expect);
+
+  if (sidecar.shape === "object-body") {
     const file = raw as LegacyObjectBodyFile;
     const bodyText =
       file.body === null || file.body === undefined ? null : JSON.stringify(file.body);
@@ -295,7 +344,7 @@ export async function loadFixtureFile(
       const plain = utf8ToBytes(bodyText);
       wireBytes = isGzipHeader(file.headers) ? await gzipBytes(plain) : plain;
     }
-    const receivedAt = override?.received_at ?? file.receivedAt ?? sidecar.default_received_at;
+    const receivedAt = fileOverride?.received_at ?? file.receivedAt ?? sidecar.default_received_at;
     return [
       {
         format: 2,
@@ -303,7 +352,7 @@ export async function loadFixtureFile(
         protocol: manifest.protocol,
         scenario: file.scenario ?? stripExt(fileName),
         seq: 1,
-        origin: override?.origin ?? (file.constructed ? "constructed" : sidecar.origin),
+        origin: fileOverride?.origin ?? (file.constructed ? "constructed" : sidecar.origin),
         upstream: sidecar.upstream,
         wire: bodyText === null ? "original" : "reencoded",
         legacy: true,
@@ -318,7 +367,7 @@ export async function loadFixtureFile(
           ...(file.recorded?.platform !== undefined ? { device: file.recorded.platform } : {}),
         },
         received_at: receivedAt,
-        client_ip: override?.client_ip ?? sidecar.default_client_ip,
+        client_ip: fileOverride?.client_ip ?? sidecar.default_client_ip,
         request: {
           method: file.method,
           path: file.path,
@@ -327,16 +376,16 @@ export async function loadFixtureFile(
           body_base64: bytesToBase64(wireBytes),
           body_text: bodyText,
         },
-        response: resolveExpectedResponse(manifest, file.method, file.path, override),
+        response: resolveExpectedResponse(manifest, file.method, file.path, fileOverride),
         expect,
       },
     ];
   }
 
-  // "text-body" and string-body "rn-recorded" shapes
+  // "text-body" legacy shape: only requests with `raw_body_base64` (or no body) stored wire bytes (§7.6).
   const file = raw as LegacyTextBodyFile;
   let wireBase64: string;
-  let wireKind: "original" | "reencoded" = "original";
+  let wireKind: "original" | "reencoded";
   if (file.raw_body_base64 !== undefined) {
     wireBase64 = file.raw_body_base64;
     wireKind = "original";
@@ -348,7 +397,7 @@ export async function loadFixtureFile(
     wireKind = "reencoded";
   } else {
     wireBase64 = bytesToBase64(utf8ToBytes(file.body));
-    wireKind = "original";
+    wireKind = "reencoded";
   }
 
   return [
@@ -358,7 +407,7 @@ export async function loadFixtureFile(
       protocol: manifest.protocol,
       scenario: file.scenario ?? stripExt(fileName),
       seq: file.recorded?.seq ?? 1,
-      origin: override?.origin ?? (file.constructed ? "constructed" : sidecar.origin),
+      origin: fileOverride?.origin ?? (file.constructed ? "constructed" : sidecar.origin),
       upstream: sidecar.upstream,
       wire: wireKind,
       legacy: true,
@@ -368,8 +417,8 @@ export async function loadFixtureFile(
         version: sidecar.version,
         ...(file.recorded?.platform !== undefined ? { device: file.recorded.platform } : {}),
       },
-      received_at: override?.received_at ?? file.receivedAt ?? sidecar.default_received_at,
-      client_ip: override?.client_ip ?? sidecar.default_client_ip,
+      received_at: fileOverride?.received_at ?? file.receivedAt ?? sidecar.default_received_at,
+      client_ip: fileOverride?.client_ip ?? sidecar.default_client_ip,
       request: {
         method: file.method,
         path: file.path,
@@ -378,7 +427,7 @@ export async function loadFixtureFile(
         body_base64: wireBase64,
         body_text: file.body ?? null,
       },
-      response: resolveExpectedResponse(manifest, file.method, file.path, override),
+      response: resolveExpectedResponse(manifest, file.method, file.path, fileOverride),
       expect,
     },
   ];

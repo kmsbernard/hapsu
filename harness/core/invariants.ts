@@ -3,8 +3,9 @@ import { fixtureToRawRequest } from "./fixture.ts";
 import type {
   DecodedRequest,
   FailureItem,
-  Format2Fixture,
+  LoadedFixture,
   ProtocolHarness,
+  RawRequest,
   Sender,
   WireEvent,
 } from "./types.ts";
@@ -23,7 +24,7 @@ export interface ReplayPassOutput {
 }
 
 export interface Layer1Input {
-  readonly fixture: Format2Fixture;
+  readonly fixture: LoadedFixture;
   readonly manifest: ProtocolHarness;
   readonly sender: Sender;
   readonly routeKind: "ingest" | "aux" | "unknown";
@@ -31,9 +32,9 @@ export interface Layer1Input {
   readonly wireEvents: readonly WireEvent[];
   readonly credentialValues: readonly string[];
   readonly passA: ReplayPassOutput;
-  /** Second pass under a different `request.cf` location & client IP (ingest routes). */
+  /** Second pass under a different `request.cf` location & client IP (required on ingest routes). */
   readonly passB?: ReplayPassOutput | undefined;
-  /** Third pass under strict privacy settings (ingest routes). */
+  /** Third pass under strict privacy settings (required on ingest routes). */
   readonly strictPass?: ReplayPassOutput | undefined;
 }
 
@@ -90,62 +91,65 @@ function sumCounts(counts: Readonly<Record<string, number>>): number {
   return total;
 }
 
-const URL_KEYS = new Set([
-  "url",
-  "referrer",
-  "$current_url",
-  "$referrer",
-  "$initial_current_url",
-  "$initial_referrer",
-  "$session_entry_url",
-  "$session_entry_referrer",
-]);
-
-const UA_KEYS = new Set(["userAgent", "$raw_user_agent"]);
+function multisetCounts(items: readonly string[]): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const item of items) {
+    map.set(item, (map.get(item) ?? 0) + 1);
+  }
+  return map;
+}
 
 /**
- * Extracts User-Agent strings and URL query/fragment tokens from a decoded JSON payload so the
- * strict privacy pass can assert they were stripped (and corpus presence checks can prove they
- * existed in the input). Protocol-neutral: inspects standard object keys recursively.
+ * Protocol-neutral URL query/fragment scanner: inspects every string value in the decoded JSON
+ * for absolute `http(s)://` URLs that carry a query string or fragment. Zero protocol field names.
  */
-export function extractPrivacyMarkers(decodedJson: unknown): PrivacyMarkers {
-  const userAgents = new Set<string>();
+export function extractUrlQueryTokens(decodedJson: unknown): readonly string[] {
   const urlTokens = new Set<string>();
 
   const visit = (value: unknown, depth: number): void => {
-    if (depth > 12 || value === null || value === undefined || typeof value !== "object") return;
+    if (depth > 12 || value === null || value === undefined) return;
+    if (typeof value === "string") {
+      if (/^https?:\/\//i.test(value)) {
+        try {
+          const parsed = new URL(value);
+          if (parsed.search.length > 1) {
+            for (const [pk, pv] of parsed.searchParams.entries()) {
+              urlTokens.add(pv.length > 0 ? `${pk}=${pv}` : `${pk}=`);
+            }
+          }
+          if (parsed.hash.length > 1) {
+            urlTokens.add(parsed.hash);
+          }
+        } catch {
+          // ignore unparseable URL
+        }
+      }
+      return;
+    }
     if (Array.isArray(value)) {
       for (const item of value) visit(item, depth + 1);
       return;
     }
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (typeof v === "string") {
-        if (UA_KEYS.has(k) && v.trim().length > 0) {
-          userAgents.add(v);
-        }
-        if (URL_KEYS.has(k) && /^https?:\/\//i.test(v)) {
-          try {
-            const parsed = new URL(v);
-            if (parsed.search.length > 1) {
-              for (const [pk, pv] of parsed.searchParams.entries()) {
-                urlTokens.add(pv.length > 0 ? `${pk}=${pv}` : `${pk}=`);
-              }
-            }
-            if (parsed.hash.length > 1) {
-              urlTokens.add(parsed.hash);
-            }
-          } catch {
-            // ignore unparseable URL
-          }
-        }
-      } else if (typeof v === "object" && v !== null) {
+    if (typeof value === "object") {
+      for (const v of Object.values(value as Record<string, unknown>)) {
         visit(v, depth + 1);
       }
     }
   };
 
   visit(decodedJson, 0);
-  return { userAgents: [...userAgents], urlTokens: [...urlTokens] };
+  return [...urlTokens];
+}
+
+/** Extracts privacy markers for a fixture: protocol-neutral URL tokens + manifest-reported UAs. */
+export function extractPrivacyMarkers(
+  decoded: DecodedRequest,
+  rawRequest: RawRequest,
+  manifest: ProtocolHarness,
+): PrivacyMarkers {
+  const urlTokens = extractUrlQueryTokens(decoded.json);
+  const userAgents = manifest.wire.extractUserAgents?.(decoded, rawRequest) ?? [];
+  return { userAgents, urlTokens };
 }
 
 /**
@@ -168,13 +172,16 @@ export function checkLayer1Invariants(input: Layer1Input): readonly FailureItem[
     });
   };
 
-  // 0. Fixture integrity: body_text matches decoded wire bytes (when both present, §7.1)
+  // 0. Fixture integrity: body_text matches decoded wire bytes, and non-empty body decoded cleanly (§7.1)
+  if (decoded.parseError) {
+    fail("fixture_decode", "fixture_decode:parse_error", decoded.parseError);
+  }
   if (fixture.request.body_text !== null && decoded.text !== null) {
     if (decoded.text !== fixture.request.body_text) {
       fail(
         "fixture_body_integrity",
         "fixture_body_integrity:mismatch",
-        `Decoded body_base64 does not match body_text`,
+        "Decoded body_base64 does not match body_text",
       );
     }
   }
@@ -195,22 +202,23 @@ export function checkLayer1Invariants(input: Layer1Input): readonly FailureItem[
     );
   }
 
+  // CORS (§7.2): when the request carries Origin, the response must echo that origin and allow credentials.
   const reqOrigin = getHeaderCI(fixture.request.headers, "origin");
   if (reqOrigin) {
     const allowOrigin = getHeaderCI(passA.headers, "access-control-allow-origin");
     const allowCreds = getHeaderCI(passA.headers, "access-control-allow-credentials");
-    if (allowOrigin !== reqOrigin && allowOrigin !== "*") {
+    if (allowOrigin !== reqOrigin) {
       fail(
         "response_cors",
         "response_cors:allow_origin",
-        `Expected Access-Control-Allow-Origin to echo "${reqOrigin}" (or "*"), got "${allowOrigin ?? ""}"`,
+        `Expected Access-Control-Allow-Origin to echo "${reqOrigin}", got "${allowOrigin ?? ""}"`,
       );
     }
-    if (allowOrigin === reqOrigin && allowCreds?.toLowerCase() !== "true") {
+    if (allowCreds?.toLowerCase() !== "true") {
       fail(
         "response_cors",
         "response_cors:allow_credentials",
-        `Expected Access-Control-Allow-Credentials "true" for echoed origin, got "${allowCreds ?? ""}"`,
+        `Expected Access-Control-Allow-Credentials "true", got "${allowCreds ?? ""}"`,
       );
     }
     if (fixture.request.method.toUpperCase() === "OPTIONS") {
@@ -297,29 +305,32 @@ export function checkLayer1Invariants(input: Layer1Input): readonly FailureItem[
     return failures;
   }
 
-  // 2. Stream schema validity (events + identity_edges)
-  for (let i = 0; i < passA.events.length; i++) {
-    const parsed = eventsRowSchema.safeParse(passA.events[i]);
-    if (!parsed.success) {
-      const issue = parsed.error.issues[0];
-      fail(
-        "schema_events",
-        `schema_events:${issue?.path.join(".") ?? "root"}`,
-        `Event row ${i} failed eventsRowSchema: ${issue?.message ?? "invalid"}`,
-      );
+  // 2. Stream schema validity (events + identity_edges on passA and strictPass)
+  const validateRows = (passName: string, pass: ReplayPassOutput): void => {
+    for (let i = 0; i < pass.events.length; i++) {
+      const parsed = eventsRowSchema.safeParse(pass.events[i]);
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        fail(
+          "schema_events",
+          `schema_events:${passName}:${issue?.path.join(".") ?? "root"}`,
+          `${passName} event row ${i} failed eventsRowSchema: ${issue?.message ?? "invalid"}`,
+        );
+      }
     }
-  }
-  for (let i = 0; i < passA.identityEdges.length; i++) {
-    const parsed = identityEdgesRowSchema.safeParse(passA.identityEdges[i]);
-    if (!parsed.success) {
-      const issue = parsed.error.issues[0];
-      fail(
-        "schema_edges",
-        `schema_edges:${issue?.path.join(".") ?? "root"}`,
-        `Edge row ${i} failed identityEdgesRowSchema: ${issue?.message ?? "invalid"}`,
-      );
+    for (let i = 0; i < pass.identityEdges.length; i++) {
+      const parsed = identityEdgesRowSchema.safeParse(pass.identityEdges[i]);
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        fail(
+          "schema_edges",
+          `schema_edges:${passName}:${issue?.path.join(".") ?? "root"}`,
+          `${passName} edge row ${i} failed identityEdgesRowSchema: ${issue?.message ?? "invalid"}`,
+        );
+      }
     }
-  }
+  };
+  validateRows("passA", passA);
 
   // 3. Declared rejections & discards
   const expectedRejected = countReasons(fixture.expect.rejected);
@@ -338,10 +349,11 @@ export function checkLayer1Invariants(input: Layer1Input): readonly FailureItem[
     );
   }
 
-  // 4. Row count & event_id preservation
+  // 4. Row count & event_id preservation (multiset-accurate, works even with partial IDs or discards)
   const rejectedTotal = sumCounts(expectedRejected);
   const discardedTotal = sumCounts(fixture.expect.discarded);
-  const expectedRowCount = wireEvents.length - rejectedTotal - discardedTotal;
+  const droppedTotal = rejectedTotal + discardedTotal;
+  const expectedRowCount = wireEvents.length - droppedTotal;
   if (passA.events.length !== expectedRowCount) {
     fail(
       "row_count",
@@ -350,26 +362,45 @@ export function checkLayer1Invariants(input: Layer1Input): readonly FailureItem[
     );
   }
 
-  const wireIds = wireEvents
+  const preservableWireIds = wireEvents
     .map((e) => e.id)
-    .filter((id): id is string => typeof id === "string" && id.length > 0);
-  const allWireIdsPreservable =
-    wireIds.length === wireEvents.length && wireIds.every((id) => id.length <= 128);
-  if (wireEvents.length > 0 && allWireIdsPreservable) {
-    const rowIds = passA.events.map((r) => String(r.event_id ?? ""));
-    if (rejectedTotal === 0 && discardedTotal === 0) {
-      const sortedWire = [...wireIds].sort();
-      const sortedRow = [...rowIds].sort();
-      if (!deepEqual(sortedRow, sortedWire)) {
+    .filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 128);
+  const rowIds = passA.events.map((r) => String(r.event_id ?? ""));
+
+  if (preservableWireIds.length > 0) {
+    const wireCounts = multisetCounts(preservableWireIds);
+    const rowCounts = multisetCounts(rowIds);
+
+    // Every emitted row ID that came from a wire ID must not exceed the wire ID's multiplicity
+    // (catches `[a, a]` replacing `[a, b]` even when a discard is declared).
+    for (const [id, count] of rowCounts.entries()) {
+      const allowedCount = wireCounts.get(id);
+      if (allowedCount !== undefined && count > allowedCount) {
         fail(
           "event_ids",
-          "event_ids:mismatch",
-          `Emitted event_ids do not match input wire event IDs`,
+          "event_ids:duplicate",
+          `Emitted event_id "${id}" appeared ${count} times (wire input had ${allowedCount})`,
         );
       }
-    } else {
-      const wireIdSet = new Set(wireIds);
-      const unexpected = rowIds.filter((id) => !wireIdSet.has(id));
+    }
+
+    // Count how many preservable wire IDs survived in rowIds (capped per ID by wire multiplicity).
+    let matchedPreservable = 0;
+    for (const [id, wCount] of wireCounts.entries()) {
+      matchedPreservable += Math.min(wCount, rowCounts.get(id) ?? 0);
+    }
+    const minExpectedPreservable = Math.max(0, preservableWireIds.length - droppedTotal);
+    if (matchedPreservable < minExpectedPreservable) {
+      fail(
+        "event_ids",
+        "event_ids:missing",
+        `Expected at least ${minExpectedPreservable} preserved wire event_ids, matched ${matchedPreservable}`,
+      );
+    }
+
+    // If every input wire event had a preservable ID, every emitted row ID must belong to wireCounts.
+    if (preservableWireIds.length === wireEvents.length) {
+      const unexpected = rowIds.filter((id) => !wireCounts.has(id));
       if (unexpected.length > 0) {
         fail(
           "event_ids",
@@ -422,8 +453,14 @@ export function checkLayer1Invariants(input: Layer1Input): readonly FailureItem[
     }
   }
 
-  // 7. Geo independence / application (two-location replay)
-  if (passB) {
+  // 7. Geo independence / application (two-location replay, mandatory on ingest routes)
+  if (!passB) {
+    fail(
+      "geo",
+      "geo:missing_passB",
+      "Ingest replay must provide a second pass (passB) under a different request.cf location and IP",
+    );
+  } else {
     const expectGeo = sender.class === "client" && fixture.expect.geo !== false;
     if (!expectGeo) {
       if (
@@ -433,13 +470,19 @@ export function checkLayer1Invariants(input: Layer1Input): readonly FailureItem[
         fail(
           "geo",
           `geo:unexpected_dependence:${sender.class}`,
-          `Rows differed between two request.cf locations / client IPs despite geo disabled or server sender`,
+          "Rows differed between two request.cf locations / client IPs despite geo disabled or server sender",
         );
       }
+    } else if (!passA.geoCountry || !passB.geoCountry) {
+      fail(
+        "geo",
+        "geo:missing_country",
+        "Client-sender geo check requires non-empty geoCountry on both passA and passB",
+      );
     } else {
       for (let i = 0; i < passA.events.length; i++) {
         const cA = passA.events[i]?.country_code;
-        if (passA.geoCountry && cA !== passA.geoCountry) {
+        if (cA !== passA.geoCountry) {
           fail(
             "geo",
             `geo:expected_${passA.geoCountry}_got_${String(cA)}`,
@@ -449,7 +492,7 @@ export function checkLayer1Invariants(input: Layer1Input): readonly FailureItem[
       }
       for (let i = 0; i < passB.events.length; i++) {
         const cB = passB.events[i]?.country_code;
-        if (passB.geoCountry && cB !== passB.geoCountry) {
+        if (cB !== passB.geoCountry) {
           fail(
             "geo",
             `geo:expected_${passB.geoCountry}_got_${String(cB)}`,
@@ -460,8 +503,16 @@ export function checkLayer1Invariants(input: Layer1Input): readonly FailureItem[
     }
   }
 
-  // 9. Strict privacy pass
-  if (strictPass) {
+  // 9. Strict privacy pass (mandatory on ingest routes)
+  if (!strictPass) {
+    fail(
+      "privacy",
+      "privacy:missing_strict_pass",
+      "Ingest replay must provide strictPass under strict privacy settings",
+    );
+  } else {
+    validateRows("strictPass", strictPass);
+
     const baseIds = passA.events.map((r) => r.event_id);
     const strictIds = strictPass.events.map((r) => r.event_id);
     if (!deepEqual(baseIds, strictIds)) {
@@ -493,7 +544,7 @@ export function checkLayer1Invariants(input: Layer1Input): readonly FailureItem[
       );
     }
 
-    const markers = extractPrivacyMarkers(decoded.json);
+    const markers = extractPrivacyMarkers(decoded, rawReq, manifest);
     for (const ua of markers.userAgents) {
       if (strictSerialized.includes(ua)) {
         fail(
@@ -530,7 +581,9 @@ export interface SenderPrivacyCorpusStats {
 
 /**
  * Per-sender presence check for the strict privacy pass (§7.2 row 9).
- * Prevents vacuously passing privacy checks when a sender's corpus lacks markers.
+ * - Every ingest fixture of a `client` sender must carry `client_ip`.
+ * - Every `client` sender must have at least one UA and URL query marker in its corpus,
+ *   unless explicitly opted out with `noBrowserPrivacyMarkersReason`.
  */
 export function checkSenderPrivacyPresence(
   stats: SenderPrivacyCorpusStats,
@@ -538,18 +591,18 @@ export function checkSenderPrivacyPresence(
   const failures: FailureItem[] = [];
   if (stats.ingestCount === 0) return failures;
 
-  if (stats.sender.class === "client" && stats.fixturesWithClientIp === 0) {
+  if (stats.sender.class === "client" && stats.fixturesWithClientIp < stats.ingestCount) {
     failures.push({
       fixtureId: `${stats.protocol}/${stats.sender.id}`,
       protocol: stats.protocol,
       senderId: stats.sender.id,
       check: "privacy_presence",
       groupKey: "privacy_presence:client_ip",
-      detail: `Client sender "${stats.sender.id}" corpus has no fixture with client_ip`,
+      detail: `Client sender "${stats.sender.id}" has ${stats.ingestCount - stats.fixturesWithClientIp}/${stats.ingestCount} ingest fixtures missing client_ip`,
     });
   }
 
-  if (stats.sender.expectsBrowserPrivacyMarkers) {
+  if (stats.sender.class === "client" && !stats.sender.noBrowserPrivacyMarkersReason) {
     if (stats.fixturesWithUserAgent === 0) {
       failures.push({
         fixtureId: `${stats.protocol}/${stats.sender.id}`,
@@ -557,7 +610,7 @@ export function checkSenderPrivacyPresence(
         senderId: stats.sender.id,
         check: "privacy_presence",
         groupKey: "privacy_presence:user_agent",
-        detail: `Sender "${stats.sender.id}" corpus has no fixture carrying a User-Agent marker`,
+        detail: `Client sender "${stats.sender.id}" corpus has no fixture carrying a User-Agent marker (set noBrowserPrivacyMarkersReason if N/A)`,
       });
     }
     if (stats.fixturesWithUrlQuery === 0) {
@@ -567,7 +620,7 @@ export function checkSenderPrivacyPresence(
         senderId: stats.sender.id,
         check: "privacy_presence",
         groupKey: "privacy_presence:url_query",
-        detail: `Sender "${stats.sender.id}" corpus has no fixture carrying a URL query marker`,
+        detail: `Client sender "${stats.sender.id}" corpus has no fixture carrying a URL query marker (set noBrowserPrivacyMarkersReason if N/A)`,
       });
     }
   }

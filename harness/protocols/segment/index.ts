@@ -83,19 +83,36 @@ function classify(request: RawRequest): RequestClassification {
 
 async function decode(request: RawRequest): Promise<DecodedRequest> {
   if (!request.body || request.body.length === 0) {
-    return { text: null, json: null, gzip: false };
+    return { text: null, json: null };
   }
   const ce = headerCI(request.headers, "content-encoding")?.toLowerCase() ?? "";
   const gzip = ce.includes("gzip") || isGzipMagic(request.body);
   const plain = gzip ? await gunzipBytes(request.body) : request.body;
   const text = bytesToUtf8(plain);
   let json: unknown = null;
+  let parseError: string | undefined;
   try {
     json = JSON.parse(text);
-  } catch {
+  } catch (err) {
     json = null;
+    parseError = `Failed to parse JSON body: ${err instanceof Error ? err.message : String(err)}`;
   }
-  return { text, json, gzip };
+  return { text, json, ...(parseError !== undefined ? { parseError } : {}) };
+}
+
+function extractUserAgents(decoded: DecodedRequest): readonly string[] {
+  if (typeof decoded.json !== "object" || decoded.json === null) return [];
+  const obj = decoded.json as Record<string, unknown>;
+  const list = Array.isArray(obj.batch) ? obj.batch : [obj];
+  const uas = new Set<string>();
+  for (const item of list) {
+    if (typeof item !== "object" || item === null) continue;
+    const ctx = (item as { context?: unknown }).context;
+    if (typeof ctx !== "object" || ctx === null) continue;
+    const ua = (ctx as { userAgent?: unknown }).userAgent;
+    if (typeof ua === "string" && ua.trim().length > 0) uas.add(ua);
+  }
+  return [...uas];
 }
 
 function events(decoded: DecodedRequest, request?: RawRequest): readonly WireEvent[] {
@@ -186,6 +203,7 @@ const wire: WireSpec = {
   decode,
   events,
   findKeys,
+  extractUserAgents,
   fakeKeys,
 };
 
@@ -213,7 +231,6 @@ const senders: readonly Sender[] = [
     automated: true,
     transport: "http",
     steps: ["track", "identify", "page", "group", "alias", "reset", "flush"],
-    expectsBrowserPrivacyMarkers: true,
   },
   {
     id: "rn-android",
@@ -225,6 +242,8 @@ const senders: readonly Sender[] = [
     reportsAs: ["analytics-react-native"],
     automated: false,
     transport: "http",
+    noBrowserPrivacyMarkersReason:
+      "Native React Native app does not emit browser page URLs or browser User-Agent",
     steps: [
       "track",
       "identify",
@@ -248,6 +267,8 @@ const senders: readonly Sender[] = [
     reportsAs: ["analytics-react-native"],
     automated: false,
     transport: "http",
+    noBrowserPrivacyMarkersReason:
+      "Native React Native app does not emit browser page URLs or browser User-Agent",
     steps: [
       "track",
       "identify",
@@ -271,6 +292,8 @@ const senders: readonly Sender[] = [
     reportsAs: ["analytics-react-native"],
     automated: false,
     transport: "http",
+    noBrowserPrivacyMarkersReason:
+      "Native React Native app does not emit browser page URLs or browser User-Agent",
     steps: ["track", "identify", "screen", "group", "alias", "flush"],
   },
 ];

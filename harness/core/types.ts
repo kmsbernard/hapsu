@@ -28,12 +28,12 @@ export interface RawRequest {
 
 /** Result of decoding a wire request via `WireSpec.decode`. */
 export interface DecodedRequest {
-  /** UTF-8 text of the decompressed body, or null if the request has no body. */
+  /** UTF-8 text of the decoded body, or null if the request has no body. */
   readonly text: string | null;
-  /** Parsed JSON body (or null if no body or non-JSON). */
+  /** Parsed JSON body (or null if no body or parse failed). */
   readonly json: unknown;
-  /** Whether the wire body was gzip-compressed. */
-  readonly gzip: boolean;
+  /** Non-empty error message when a non-empty body failed to decode or parse. */
+  readonly parseError?: string | undefined;
 }
 
 /** Minimal event summary extracted from a decoded wire request before normalization. */
@@ -97,6 +97,11 @@ export interface WireSpec {
   events(decoded: DecodedRequest, request?: RawRequest): readonly WireEvent[];
   /** Every credential value carried in the request, wherever it sits. */
   findKeys(decoded: DecodedRequest, request: RawRequest): readonly string[];
+  /**
+   * User-Agent strings carried inside the request payload for strict privacy checks (§7.2).
+   * Lives on the manifest so shared Layer 1 code carries zero protocol-specific field names.
+   */
+  extractUserAgents?(decoded: DecodedRequest, request: RawRequest): readonly string[];
   /** Allowed fake keys (by sender or role). Any other key fails recording closed. */
   readonly fakeKeys: Readonly<Record<string, string>>;
   /**
@@ -113,7 +118,7 @@ export interface FixtureExpect {
   readonly rejected: readonly string[];
   readonly discarded: Readonly<Record<string, number>>;
   readonly time_basis: readonly string[];
-  /** Override client-class geo expectation (e.g. false for `$geoip_disable`). */
+  /** Override client-class geo expectation (e.g. false for opt-out events). */
   readonly geo?: boolean | undefined;
   /** Allow `sdk_name` to be NULL/undefined on rows from this fixture. */
   readonly sdk_name_nullable?: boolean | undefined;
@@ -139,8 +144,12 @@ export interface Sender {
   readonly transport: "http" | "https-required";
   readonly steps: readonly StepKind[];
   readonly unsupportedSteps?: readonly UnsupportedStep[] | undefined;
-  /** Whether this sender's corpus must prove URL query + User-Agent presence in strict privacy checks. */
-  readonly expectsBrowserPrivacyMarkers?: boolean | undefined;
+  /**
+   * Opt-out reason for client senders that never carry browser User-Agent / URL query markers
+   * (e.g., native mobile apps without page URLs). Omitting this on a `client` sender requires
+   * both markers to appear in its corpus (§7.2 row 9).
+   */
+  readonly noBrowserPrivacyMarkersReason?: string | undefined;
 }
 
 export interface Scenario {
@@ -247,9 +256,16 @@ export interface StoredContext {
   readonly projectId: string;
 }
 
+export interface ImportRejectedEvent {
+  readonly index: number;
+  readonly reason: string;
+}
+
 export interface ImportNormalizeResult {
   readonly events: readonly EventsRow[];
   readonly identityEdges: readonly IdentityEdgesRow[];
+  readonly rejected: readonly ImportRejectedEvent[];
+  readonly discarded: Readonly<Record<string, number>>;
 }
 
 export interface SeedReceipt {
@@ -287,7 +303,7 @@ export interface ServiceHarness {
 }
 
 // ---------------------------------------------------------------------------
-// Fixture Format 2, Sidecars, Call Facts & Rows (§7.1, §7.6)
+// Fixture Format 2 (on disk) vs LoadedFixture (in memory) (§7.1, §7.6)
 // ---------------------------------------------------------------------------
 
 export interface FixtureSenderMeta {
@@ -312,7 +328,25 @@ export interface FixtureResponse {
   readonly body: unknown;
 }
 
-export interface Format2Fixture {
+/** Exact JSON shape stored on disk for a Format 2 fixture (§7.1). */
+export interface Format2FixtureFile {
+  readonly format: 2;
+  readonly protocol?: string | undefined;
+  readonly scenario: string;
+  readonly seq: number;
+  readonly origin: "recorded" | "constructed";
+  readonly upstream: "stub" | "worker";
+  readonly sender: FixtureSenderMeta;
+  readonly received_at: string;
+  readonly client_ip: string;
+  readonly request: FixtureRequest;
+  readonly response: FixtureResponse;
+  /** Partial override over sender defaults (`DEFAULT_EXPECT` + `sender.expect`). */
+  readonly expect?: Partial<FixtureExpect> | undefined;
+}
+
+/** In-memory loaded fixture produced by `loadFixtureFile` from Format 2 or legacy shapes. */
+export interface LoadedFixture {
   readonly format: 2;
   /** Unique identifier within the corpus (relative path + optional `#seq` for multi-request files). */
   readonly id: string;
@@ -321,14 +355,15 @@ export interface Format2Fixture {
   readonly seq: number;
   readonly origin: "recorded" | "constructed";
   readonly upstream: "stub" | "worker";
-  /** Whether `body_base64` holds original wire bytes or was re-encoded from a legacy parsed shape. */
+  /** Whether `body_base64` holds original wire bytes or was re-encoded from a legacy decoded body. */
   readonly wire: "original" | "reencoded";
-  readonly legacy?: boolean | undefined;
+  readonly legacy: boolean;
   readonly sender: FixtureSenderMeta;
   readonly received_at: string;
   readonly client_ip: string;
   readonly request: FixtureRequest;
   readonly response: FixtureResponse;
+  /** Fully resolved expectation (defaults + sender + sidecar + fixture overrides). */
   readonly expect: FixtureExpect;
 }
 
@@ -341,7 +376,7 @@ export interface RowsFile {
   readonly identity_edges: readonly IdentityEdgesRow[];
 }
 
-/** Per-file override inside a legacy directory sidecar (§7.6). */
+/** Per-file or per-request override inside a legacy directory sidecar (§7.6). */
 export interface LegacyFileOverride {
   readonly sender_id?: string | undefined;
   readonly received_at?: string | undefined;
@@ -353,12 +388,13 @@ export interface LegacyFileOverride {
 
 /** Committed sidecar describing missing metadata for a legacy fixture directory (§7.6). */
 export interface LegacyDirSidecar {
-  /** Repo-relative directory prefix ending with "/" (e.g. "fixtures/posthog/python/7.91.4/"). */
+  /** Repo-relative directory prefix ending with "/". */
   readonly dir: string;
   /** Optional filename prefix filter when multiple protocols share a legacy directory. */
   readonly file_prefix?: string | undefined;
   readonly protocol: string;
-  readonly shape: "object-body" | "text-body" | "rn-recorded" | "web-multi";
+  /** Protocol-neutral & sender-neutral legacy file shape. */
+  readonly shape: "object-body" | "text-body" | "multi-request";
   readonly default_sender_id: string;
   readonly version: string;
   readonly origin: "recorded" | "constructed";
@@ -367,6 +403,8 @@ export interface LegacyDirSidecar {
   readonly default_client_ip: string;
   readonly default_expect?: Partial<FixtureExpect> | undefined;
   readonly file_overrides?: Readonly<Record<string, LegacyFileOverride>> | undefined;
+  /** Per-request overrides for `multi-request` files, keyed by `"<filename>#<seq>"` (1-based). */
+  readonly request_overrides?: Readonly<Record<string, LegacyFileOverride>> | undefined;
 }
 
 // ---------------------------------------------------------------------------

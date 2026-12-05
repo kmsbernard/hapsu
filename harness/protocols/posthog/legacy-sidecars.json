@@ -54,7 +54,7 @@
   {
     "dir": "fixtures/posthog/react-native/4.87.3/recorded-android/",
     "protocol": "posthog",
-    "shape": "rn-recorded",
+    "shape": "text-body",
     "default_sender_id": "rn-android",
     "version": "4.87.3",
     "origin": "recorded",
@@ -65,7 +65,7 @@
   {
     "dir": "fixtures/posthog/react-native/4.87.3/recorded-ios/",
     "protocol": "posthog",
-    "shape": "rn-recorded",
+    "shape": "text-body",
     "default_sender_id": "rn-ios",
     "version": "4.87.3",
     "origin": "recorded",
@@ -77,7 +77,7 @@
     "dir": "apps/ingest/test/fixtures/recorded-web/",
     "file_prefix": "posthog-",
     "protocol": "posthog",
-    "shape": "web-multi",
+    "shape": "multi-request",
     "default_sender_id": "web",
     "version": "1.455.4",
     "origin": "recorded",

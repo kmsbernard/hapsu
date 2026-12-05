@@ -5,7 +5,8 @@ import type { Level1Report } from "../core/types.ts";
 
 /**
  * Vitest reporter that extracts the Level 1 report stored on `task.meta.harnessReport`
- * and writes it to `HARNESS_REPORT_PATH` when set (§4.2).
+ * and writes it on every run (to `HARNESS_REPORT_PATH` if set, else `.harness-report.json`
+ * in the current package directory, gitignored) (§4.2).
  */
 export class HarnessLevel1Reporter implements Reporter {
   private latestReport: Level1Report | undefined;
@@ -18,8 +19,8 @@ export class HarnessLevel1Reporter implements Reporter {
   }
 
   onTestRunEnd(): void {
-    const outPath = process.env.HARNESS_REPORT_PATH;
-    if (!outPath || !this.latestReport) return;
+    if (!this.latestReport) return;
+    const outPath = process.env.HARNESS_REPORT_PATH || path.resolve(".harness-report.json");
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, `${JSON.stringify(this.latestReport, null, 2)}\n`, "utf8");
   }

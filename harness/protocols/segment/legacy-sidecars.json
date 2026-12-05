@@ -35,7 +35,7 @@
   {
     "dir": "fixtures/segment/react-native/2.24.2/recorded-android/",
     "protocol": "segment",
-    "shape": "rn-recorded",
+    "shape": "object-body",
     "default_sender_id": "rn-android",
     "version": "2.24.2",
     "origin": "recorded",
@@ -46,7 +46,7 @@
   {
     "dir": "fixtures/segment/react-native/2.24.2/recorded-ios/",
     "protocol": "segment",
-    "shape": "rn-recorded",
+    "shape": "object-body",
     "default_sender_id": "rn-ios",
     "version": "2.24.2",
     "origin": "recorded",
@@ -58,7 +58,7 @@
     "dir": "apps/ingest/test/fixtures/recorded-web/",
     "file_prefix": "segment-",
     "protocol": "segment",
-    "shape": "web-multi",
+    "shape": "multi-request",
     "default_sender_id": "web",
     "version": "1.84.4",
     "origin": "recorded",

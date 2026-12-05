@@ -15,6 +15,8 @@ export default defineConfig({
     }),
   ],
   test: {
-    reporters: ["default", new HarnessLevel1Reporter()],
+    reporters: process.env.GITHUB_ACTIONS
+      ? ["default", "github-actions", new HarnessLevel1Reporter()]
+      : ["default", new HarnessLevel1Reporter()],
   },
 });

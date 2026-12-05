@@ -1,112 +1,36 @@
 // Self-test of the Layer 1 harness checks (§12).
-// Verifies two things:
-// 1. Every Layer 1 bug alteration from §12 fails the expected invariant (with golden rows left out).
-// 2. Real Worker replay wiring actually feeds request.cf and switches strict privacy vars.
-import { SELF } from "cloudflare:test";
-import { env } from "cloudflare:workers";
+// Verifies two things using the EXACT `replayOnce` imported from `harness-runner.ts` (B1):
+// 1. Every Layer 1 bug alteration from §12 (plus CORS, schema, attribution, response, aux,
+//    missing-pass, and duplicate-ID checks) fails the expected invariant.
+// 2. Real Worker replay wiring feeds request.cf and toggles all three privacy vars.
 import {
-  allCredentialValues,
-  attachAdapters,
-  base64ToBytes,
   checkLayer1Invariants,
-  type Format2Fixture,
   fixtureToRawRequest,
+  type LoadedFixture,
   loadFixtureFile,
   matchLegacySidecar,
   type ProtocolHarness,
-  type ReplayPassOutput,
   type Sender,
 } from "@hapsu/harness/core";
 import credentials from "@hapsu/harness/credentials.json" with { type: "json" };
-import { BUILTIN_PROTOCOLS } from "@hapsu/harness/protocols";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import segPythonFixture from "../../../fixtures/segment/python/2.4.0/batch-numeric-ids-plain.json";
-import { ADAPTERS } from "../src/index.ts";
 import segWebFixture from "./fixtures/recorded-web/segment-desktop.json";
-import { captureLogs, fakeStreams, ORIGIN, SEOUL_CF } from "./shell/helpers.ts";
-
-const US_CF = { country: "US", region: "California", city: "San Francisco" };
-const SECOND_IP = "198.51.100.20";
-const CREDENTIAL_VALUES = allCredentialValues(credentials);
-const MANIFESTS = attachAdapters(BUILTIN_PROTOCOLS, ADAPTERS);
-
-async function replayLive(
-  fixture: Format2Fixture,
-  options: {
-    readonly cf: { readonly country: string; readonly region: string; readonly city: string };
-    readonly clientIp: string;
-    readonly strictPrivacy?: boolean | undefined;
-  },
-): Promise<ReplayPassOutput> {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date(fixture.received_at));
-
-  const strictVars = {
-    PRIVACY_COLLECT_IP: "false",
-    PRIVACY_COLLECT_USER_AGENT: "false",
-    PRIVACY_STRIP_URL_QUERY: "true",
-  } as const;
-  const originalEnv: Record<string, unknown> = {};
-  if (options.strictPrivacy) {
-    for (const [k, v] of Object.entries(strictVars)) {
-      originalEnv[k] = (env as unknown as Record<string, unknown>)[k];
-      (env as unknown as Record<string, unknown>)[k] = v;
-    }
-  }
-
-  try {
-    const streams = fakeStreams();
-    const logs = captureLogs();
-    const headers: Record<string, string> = {};
-    for (const [k, v] of Object.entries(fixture.request.headers)) {
-      if (!["host", "content-length", "connection"].includes(k.toLowerCase())) {
-        headers[k] = v;
-      }
-    }
-    headers["cf-connecting-ip"] = options.clientIp;
-    const wire =
-      fixture.request.body_base64.length > 0 ? base64ToBytes(fixture.request.body_base64) : null;
-    const query = fixture.request.query ? `?${fixture.request.query}` : "";
-    const res = await SELF.fetch(`${ORIGIN}${fixture.request.path}${query}`, {
-      method: fixture.request.method,
-      headers,
-      ...(wire ? { body: wire } : {}),
-      cf: options.cf,
-    } as RequestInit);
-    const text = await res.text();
-    const outHeaders: Record<string, string> = {};
-    res.headers.forEach((v, k) => {
-      outHeaders[k.toLowerCase()] = v;
-    });
-    const reqLine = logs.requestLines()[0];
-    return {
-      status: res.status,
-      headers: outHeaders,
-      body: text ? JSON.parse(text) : null,
-      events: streams.eventRows as Record<string, unknown>[],
-      identityEdges: streams.edgeRows as Record<string, unknown>[],
-      rejected: reqLine?.rejected ?? {},
-      discarded: reqLine?.discarded ?? {},
-      logsText: logs.text(),
-      geoCountry: options.cf.country,
-    };
-  } finally {
-    if (options.strictPrivacy) {
-      for (const [k, v] of Object.entries(originalEnv)) {
-        (env as unknown as Record<string, unknown>)[k] = v;
-      }
-    }
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-  }
-}
+import {
+  CREDENTIAL_VALUES,
+  MANIFESTS,
+  replayOnce,
+  SECOND_CLIENT_IP,
+  US_CF,
+} from "./harness-runner.ts";
+import { SEOUL_CF } from "./shell/helpers.ts";
 
 async function loadTestFixture(
   protocol: string,
   relativePath: string,
   raw: unknown,
-  predicate?: (f: Format2Fixture) => boolean,
-): Promise<{ manifest: ProtocolHarness; sender: Sender; fixture: Format2Fixture }> {
+  predicate?: (f: LoadedFixture) => boolean,
+): Promise<{ manifest: ProtocolHarness; sender: Sender; fixture: LoadedFixture }> {
   const manifest = MANIFESTS.find((m) => m.protocol === protocol);
   if (!manifest) throw new Error(`Missing manifest ${protocol}`);
   const sidecar = matchLegacySidecar(relativePath, manifest.legacySidecars ?? []);
@@ -134,44 +58,42 @@ describe("harness Layer 1 self-test (§12)", () => {
     const serverDecoded = await serverCtx.manifest.wire.decode(serverRaw);
     const serverWireEvents = serverCtx.manifest.wire.events(serverDecoded, serverRaw);
 
-    const basePassA = await replayLive(serverCtx.fixture, {
+    const basePassA = await replayOnce(serverCtx.fixture, {
       cf: SEOUL_CF,
       clientIp: serverCtx.fixture.client_ip,
+      expectRequestLog: true,
     });
-    const basePassB = await replayLive(serverCtx.fixture, {
+    const basePassB = await replayOnce(serverCtx.fixture, {
       cf: US_CF,
-      clientIp: SECOND_IP,
+      clientIp: SECOND_CLIENT_IP,
+      expectRequestLog: true,
     });
-    const baseStrict = await replayLive(serverCtx.fixture, {
+    const baseStrict = await replayOnce(serverCtx.fixture, {
       cf: SEOUL_CF,
       clientIp: serverCtx.fixture.client_ip,
       strictPrivacy: true,
+      expectRequestLog: true,
     });
 
-    // Sanity: unaltered real output passes every check.
-    const clean = checkLayer1Invariants({
+    const baseInput = {
       fixture: serverCtx.fixture,
       manifest: serverCtx.manifest,
       sender: serverCtx.sender,
-      routeKind: "ingest",
+      routeKind: "ingest" as const,
       decoded: serverDecoded,
       wireEvents: serverWireEvents,
       credentialValues: CREDENTIAL_VALUES,
       passA: basePassA,
       passB: basePassB,
       strictPass: baseStrict,
-    });
-    expect(clean).toEqual([]);
+    };
+
+    // Sanity: unaltered real output passes every check.
+    expect(checkLayer1Invariants(baseInput)).toEqual([]);
 
     // 1. Time rows altered to time_basis='invalid', occurred_at=received_at → caught by time_basis
     const badTime = checkLayer1Invariants({
-      fixture: serverCtx.fixture,
-      manifest: serverCtx.manifest,
-      sender: serverCtx.sender,
-      routeKind: "ingest",
-      decoded: serverDecoded,
-      wireEvents: serverWireEvents,
-      credentialValues: CREDENTIAL_VALUES,
+      ...baseInput,
       passA: {
         ...basePassA,
         events: basePassA.events.map((r) => ({
@@ -185,13 +107,7 @@ describe("harness Layer 1 self-test (§12)", () => {
 
     // 2. All rows removed and listed as rejected → caught by declared_rejections
     const allRejected = checkLayer1Invariants({
-      fixture: serverCtx.fixture,
-      manifest: serverCtx.manifest,
-      sender: serverCtx.sender,
-      routeKind: "ingest",
-      decoded: serverDecoded,
-      wireEvents: serverWireEvents,
-      credentialValues: CREDENTIAL_VALUES,
+      ...baseInput,
       passA: {
         ...basePassA,
         events: [],
@@ -203,13 +119,7 @@ describe("harness Layer 1 self-test (§12)", () => {
     // 3. A key copied into properties → caught by key_leak
     const leakedKey = Object.keys(credentials.writeKeys)[0] as string;
     const keyLeaked = checkLayer1Invariants({
-      fixture: serverCtx.fixture,
-      manifest: serverCtx.manifest,
-      sender: serverCtx.sender,
-      routeKind: "ingest",
-      decoded: serverDecoded,
-      wireEvents: serverWireEvents,
-      credentialValues: CREDENTIAL_VALUES,
+      ...baseInput,
       passA: {
         ...basePassA,
         events: basePassA.events.map((r, i) =>
@@ -221,13 +131,7 @@ describe("harness Layer 1 self-test (§12)", () => {
 
     // 4. A server sender's country_code made to follow request.cf → caught by geo
     const serverGeoLeak = checkLayer1Invariants({
-      fixture: serverCtx.fixture,
-      manifest: serverCtx.manifest,
-      sender: serverCtx.sender,
-      routeKind: "ingest",
-      decoded: serverDecoded,
-      wireEvents: serverWireEvents,
-      credentialValues: CREDENTIAL_VALUES,
+      ...baseInput,
       passA: {
         ...basePassA,
         events: basePassA.events.map((r) => ({ ...r, country_code: "KR" })),
@@ -241,13 +145,7 @@ describe("harness Layer 1 self-test (§12)", () => {
 
     // 5. A row duplicated under a new event_id → caught by row_count
     const duplicated = checkLayer1Invariants({
-      fixture: serverCtx.fixture,
-      manifest: serverCtx.manifest,
-      sender: serverCtx.sender,
-      routeKind: "ingest",
-      decoded: serverDecoded,
-      wireEvents: serverWireEvents,
-      credentialValues: CREDENTIAL_VALUES,
+      ...baseInput,
       passA: {
         ...basePassA,
         events: [
@@ -258,7 +156,7 @@ describe("harness Layer 1 self-test (§12)", () => {
     });
     expect(duplicated.some((f) => f.check === "row_count")).toBe(true);
 
-    // 6. A URL query left in place under strict privacy → caught by privacy
+    // 6. A URL query left in place under strict privacy (isolated from User-Agent, B2)
     const webCtx = await loadTestFixture(
       "segment",
       "apps/ingest/test/fixtures/recorded-web/segment-desktop.json",
@@ -269,15 +167,41 @@ describe("harness Layer 1 self-test (§12)", () => {
     const webDecoded = await webCtx.manifest.wire.decode(webRaw);
     const webWireEvents = webCtx.manifest.wire.events(webDecoded, webRaw);
 
-    const webPassA = await replayLive(webCtx.fixture, {
+    const webPassA = await replayOnce(webCtx.fixture, {
       cf: SEOUL_CF,
       clientIp: webCtx.fixture.client_ip,
+      expectRequestLog: true,
     });
-    const webPassB = await replayLive(webCtx.fixture, {
+    const webPassB = await replayOnce(webCtx.fixture, {
       cf: US_CF,
-      clientIp: SECOND_IP,
+      clientIp: SECOND_CLIENT_IP,
+      expectRequestLog: true,
     });
-    // Pass the non-strict output as strictPass so the URL query `extra=keep` stays in place!
+    const webStrict = await replayOnce(webCtx.fixture, {
+      cf: SEOUL_CF,
+      clientIp: webCtx.fixture.client_ip,
+      strictPrivacy: true,
+      expectRequestLog: true,
+    });
+
+    // Start from the real strict output (UA already stripped!) and put ONLY the URL query back.
+    const webStrictWithUrlQuery = {
+      ...webStrict,
+      events: webStrict.events.map((r, i) =>
+        i === 0
+          ? {
+              ...r,
+              context: {
+                ...(r.context as Record<string, unknown>),
+                page: {
+                  ...((r.context as { page?: Record<string, unknown> }).page ?? {}),
+                  url: "http://127.0.0.1:18765/campaign?extra=keep#fragment",
+                },
+              },
+            }
+          : r,
+      ),
+    };
     const queryLeaked = checkLayer1Invariants({
       fixture: webCtx.fixture,
       manifest: webCtx.manifest,
@@ -288,12 +212,73 @@ describe("harness Layer 1 self-test (§12)", () => {
       credentialValues: CREDENTIAL_VALUES,
       passA: webPassA,
       passB: webPassB,
-      strictPass: webPassA,
+      strictPass: webStrictWithUrlQuery,
     });
-    expect(queryLeaked.some((f) => f.check === "privacy")).toBe(true);
+    expect(queryLeaked.some((f) => f.groupKey.startsWith("privacy:url_query_leaked:"))).toBe(true);
+    expect(queryLeaked.some((f) => f.groupKey === "privacy:user_agent_leaked")).toBe(false);
+
+    // Additional Layer 1 negative checks (N1, N2, N3):
+    // 7. Wildcard CORS `*` without credentials fails response_cors
+    const badCors = checkLayer1Invariants({
+      fixture: webCtx.fixture,
+      manifest: webCtx.manifest,
+      sender: webCtx.sender,
+      routeKind: "ingest",
+      decoded: webDecoded,
+      wireEvents: webWireEvents,
+      credentialValues: CREDENTIAL_VALUES,
+      passA: {
+        ...webPassA,
+        headers: { "access-control-allow-origin": "*" },
+      },
+      passB: webPassB,
+      strictPass: webStrict,
+    });
+    expect(badCors.some((f) => f.groupKey === "response_cors:allow_origin")).toBe(true);
+    expect(badCors.some((f) => f.groupKey === "response_cors:allow_credentials")).toBe(true);
+
+    // 8. Missing passB / strictPass on ingest fails loudly (never silently skips)
+    const missingPasses = checkLayer1Invariants({
+      ...baseInput,
+      passB: undefined,
+      strictPass: undefined,
+    });
+    expect(missingPasses.some((f) => f.groupKey === "geo:missing_passB")).toBe(true);
+    expect(missingPasses.some((f) => f.groupKey === "privacy:missing_strict_pass")).toBe(true);
+
+    // 9. Schema invalid row, wrong attribution, wrong response body, and aux emitting a row
+    const badSchema = checkLayer1Invariants({
+      ...baseInput,
+      passA: {
+        ...basePassA,
+        events: basePassA.events.map((r, i) => (i === 0 ? { ...r, event_kind: "bogus" } : r)),
+      },
+    });
+    expect(badSchema.some((f) => f.check === "schema_events")).toBe(true);
+
+    const badAttr = checkLayer1Invariants({
+      ...baseInput,
+      passA: {
+        ...basePassA,
+        events: basePassA.events.map((r, i) => (i === 0 ? { ...r, sdk_name: "wrong-sdk" } : r)),
+      },
+    });
+    expect(badAttr.some((f) => f.check === "sdk_name")).toBe(true);
+
+    const badBody = checkLayer1Invariants({
+      ...baseInput,
+      passA: { ...basePassA, body: { wrong: true } },
+    });
+    expect(badBody.some((f) => f.check === "response_body")).toBe(true);
+
+    const auxWithRow = checkLayer1Invariants({
+      ...baseInput,
+      routeKind: "aux",
+    });
+    expect(auxWithRow.some((f) => f.check === "aux_zero_rows")).toBe(true);
   });
 
-  it("wiring assertion (§12): live Worker replay applies request.cf and toggles strict privacy", async () => {
+  it("wiring assertion (§12): shared replayOnce applies request.cf and toggles all privacy vars", async () => {
     const webCtx = await loadTestFixture(
       "segment",
       "apps/ingest/test/fixtures/recorded-web/segment-desktop.json",
@@ -301,27 +286,44 @@ describe("harness Layer 1 self-test (§12)", () => {
       (f) => f.scenario.includes("/campaign") && f.request.method === "POST",
     );
 
-    const passKR = await replayLive(webCtx.fixture, {
+    const passKR = await replayOnce(webCtx.fixture, {
       cf: SEOUL_CF,
       clientIp: webCtx.fixture.client_ip,
+      expectRequestLog: true,
     });
-    const passUS = await replayLive(webCtx.fixture, {
+    const passUS = await replayOnce(webCtx.fixture, {
       cf: US_CF,
-      clientIp: SECOND_IP,
+      clientIp: SECOND_CLIENT_IP,
+      expectRequestLog: true,
     });
-    const passStrict = await replayLive(webCtx.fixture, {
+    const passWithIp = await replayOnce(webCtx.fixture, {
+      cf: SEOUL_CF,
+      clientIp: webCtx.fixture.client_ip,
+      privacyOverrides: { PRIVACY_COLLECT_IP: "true" },
+      expectRequestLog: true,
+    });
+    const passStrict = await replayOnce(webCtx.fixture, {
       cf: SEOUL_CF,
       clientIp: webCtx.fixture.client_ip,
       strictPrivacy: true,
+      expectRequestLog: true,
     });
 
-    // Fixed request.cf actually flows into the Worker and sets country_code.
+    // 1. Fixed request.cf actually flows through replayOnce into the Worker.
     expect(passKR.events.length).toBeGreaterThan(0);
     expect(passKR.events.every((r) => r.country_code === "KR")).toBe(true);
     expect(passUS.events.every((r) => r.country_code === "US")).toBe(true);
 
-    // Default pass keeps the URL query `extra=keep`; strict privacy pass removes it.
+    // 2. URL query switch: default pass keeps `extra=keep`, strict pass removes it.
     expect(JSON.stringify(passKR.events)).toContain("extra=keep");
     expect(JSON.stringify(passStrict.events)).not.toContain("extra=keep");
+
+    // 3. User-Agent switch: default pass keeps `Mozilla/`, strict pass removes it.
+    expect(JSON.stringify(passKR.events)).toContain("Mozilla/");
+    expect(JSON.stringify(passStrict.events)).not.toContain("Mozilla/");
+
+    // 4. IP switch: PRIVACY_COLLECT_IP=true keeps client_ip, strict pass removes it.
+    expect(JSON.stringify(passWithIp.events)).toContain(webCtx.fixture.client_ip);
+    expect(JSON.stringify(passStrict.events)).not.toContain(webCtx.fixture.client_ip);
   });
 });

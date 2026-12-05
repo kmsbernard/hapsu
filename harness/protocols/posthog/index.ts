@@ -130,7 +130,7 @@ function classify(request: RawRequest): RequestClassification {
 
 async function decode(request: RawRequest): Promise<DecodedRequest> {
   if (!request.body || request.body.length === 0) {
-    return { text: null, json: null, gzip: false };
+    return { text: null, json: null };
   }
   const ce = headerCI(request.headers, "content-encoding")?.toLowerCase() ?? "";
   // posthog-js sends raw gzip bytes without Content-Encoding, so always check gzip magic.
@@ -138,12 +138,29 @@ async function decode(request: RawRequest): Promise<DecodedRequest> {
   const plain = gzip ? await gunzipBytes(request.body) : request.body;
   const text = bytesToUtf8(plain);
   let json: unknown = null;
+  let parseError: string | undefined;
   try {
     json = JSON.parse(text);
-  } catch {
+  } catch (err) {
     json = null;
+    parseError = `Failed to parse JSON body: ${err instanceof Error ? err.message : String(err)}`;
   }
-  return { text, json, gzip };
+  return { text, json, ...(parseError !== undefined ? { parseError } : {}) };
+}
+
+function extractUserAgents(decoded: DecodedRequest): readonly string[] {
+  if (typeof decoded.json !== "object" || decoded.json === null) return [];
+  const obj = decoded.json as Record<string, unknown>;
+  const list = Array.isArray(obj.batch) ? obj.batch : typeof obj.event === "string" ? [obj] : [];
+  const uas = new Set<string>();
+  for (const item of list) {
+    if (typeof item !== "object" || item === null) continue;
+    const props = (item as { properties?: unknown }).properties;
+    if (typeof props !== "object" || props === null) continue;
+    const ua = (props as { $raw_user_agent?: unknown }).$raw_user_agent;
+    if (typeof ua === "string" && ua.trim().length > 0) uas.add(ua);
+  }
+  return [...uas];
 }
 
 const POSTHOG_EVENT_TO_KIND: Readonly<Record<string, string>> = {
@@ -278,6 +295,7 @@ const wire: WireSpec = {
   decode,
   events,
   findKeys,
+  extractUserAgents,
   fakeKeys,
 };
 
@@ -305,7 +323,6 @@ const senders: readonly Sender[] = [
     automated: true,
     transport: "http",
     steps: ["track", "identify", "page", "group", "alias", "reset", "flush"],
-    expectsBrowserPrivacyMarkers: true,
   },
   {
     id: "rn-android",
@@ -317,6 +334,8 @@ const senders: readonly Sender[] = [
     reportsAs: ["posthog-react-native"],
     automated: false,
     transport: "http",
+    noBrowserPrivacyMarkersReason:
+      "Native React Native app does not emit browser page URLs or browser User-Agent",
     steps: [
       "track",
       "identify",
@@ -340,6 +359,8 @@ const senders: readonly Sender[] = [
     reportsAs: ["posthog-react-native"],
     automated: false,
     transport: "http",
+    noBrowserPrivacyMarkersReason:
+      "Native React Native app does not emit browser page URLs or browser User-Agent",
     steps: [
       "track",
       "identify",

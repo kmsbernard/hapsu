@@ -1,8 +1,8 @@
 import type {
   FailureItem,
-  Format2Fixture,
   GroupedFailure,
   Level1Report,
+  LoadedFixture,
   ProtocolHarness,
   SenderCoverage,
   WaiverEntry,
@@ -56,7 +56,7 @@ export function groupFailures(items: readonly FailureItem[]): readonly GroupedFa
 }
 
 export interface FixtureOutcome {
-  readonly fixture: Format2Fixture;
+  readonly fixture: LoadedFixture;
   readonly routeKind: "ingest" | "aux" | "unknown";
   readonly adapted: boolean;
   readonly hasCallFacts: boolean;
@@ -68,7 +68,7 @@ export interface FixtureOutcome {
 /** Collects static waivers declared on manifests and fixtures (§7.5). */
 export function collectDeclaredWaivers(
   manifests: readonly ProtocolHarness[],
-  fixtures: readonly Format2Fixture[],
+  fixtures: readonly LoadedFixture[],
 ): readonly WaiverEntry[] {
   const waivers: WaiverEntry[] = [];
   for (const manifest of manifests) {
