@@ -147,11 +147,76 @@ describe("H2a Layer 2 call facts (§7.2)", () => {
     expect(keys).toContain("edge_fact:missing_edge");
     expect(keys).toContain("call_fact:unexpected_discarded_row");
   });
+
+  it("matches custom steps (e.g. set_profile) by marker alone (§6.3, B2) and rejects degenerate calls (N4)", () => {
+    const customOk = checkLayer2CallFacts({
+      scenarioId: "custom-step",
+      protocol: "test",
+      sender: CLIENT_SENDER,
+      calls: [{ marker: "custom#1", kind: "set_profile", user: "u-1" }],
+      events: [
+        {
+          event_id: "e-custom",
+          event_kind: "identify",
+          event_name: "$set",
+          distinct_id: "u-1",
+          traits: { hapsu_step: "custom#1" },
+        },
+      ],
+      identityEdges: [],
+    });
+    expect(customOk.failures).toEqual([]);
+    expect(customOk.matchedCalls).toBe(1);
+
+    // Empty calls file fails.
+    const emptyRes = checkLayer2CallFacts({
+      scenarioId: "empty",
+      protocol: "test",
+      sender: CLIENT_SENDER,
+      calls: [],
+      events: [],
+      identityEdges: [],
+    });
+    expect(emptyRes.failures.some((f) => f.groupKey === "call_fact:empty_calls")).toBe(true);
+
+    // Unmarked identify without user, duplicate call markers, unmarked custom step, and 1-to-1 unmarked matching.
+    const degenerate = checkLayer2CallFacts({
+      scenarioId: "degenerate",
+      protocol: "test",
+      sender: CLIENT_SENDER,
+      calls: [
+        { kind: "identify" },
+        { kind: "track" },
+        { kind: "set_profile" },
+        { marker: "same#1", kind: "track", name: "A" },
+        { marker: "same#1", kind: "track", name: "A" },
+        { kind: "identify", user: "u-once" },
+        { kind: "identify", user: "u-once" },
+      ],
+      events: [
+        {
+          event_id: "a",
+          event_kind: "track",
+          event_name: "A",
+          properties: { hapsu_step: "same#1" },
+        },
+        { event_id: "b", event_kind: "identify", event_name: "$identify", distinct_id: "u-once" },
+      ],
+      identityEdges: [],
+    });
+    const dKeys = degenerate.failures.map((f) => f.groupKey);
+    expect(dKeys).toContain("call_fact:missing_user_on_identity_call");
+    expect(dKeys).toContain("call_fact:underspecified_call");
+    expect(dKeys).toContain("call_fact:unmarked_custom_step");
+    expect(dKeys).toContain("call_fact:duplicate_call_marker");
+    expect(dKeys).toContain("call_fact:missing_identity_call");
+  });
 });
 
 describe("H2a & H2b protocol-agnostic recorders", () => {
   it("keeps recorders and shared CLI files free of hardcoded protocol names (§15 H2a/H2b)", () => {
     const filesToCheck = [
+      "harness/core/call-facts.ts",
       "apps/ingest/contract/run.ts",
       "apps/ingest/contract/sdk/harness.py",
       "poc/5/web-recorder/record.mjs",
@@ -159,15 +224,16 @@ describe("H2a & H2b protocol-agnostic recorders", () => {
       "poc/5/rn-recorder/recorder/recorder.ts",
       "harness/cli/record-webhook.ts",
       "harness/cli/preflight.ts",
+      "harness/cli/verify.ts",
+      "harness/cli/index.ts",
     ];
     const forbidden = /\b(segment|posthog|mixpanel|revenuecat)\b/i;
 
     for (const rel of filesToCheck) {
       const content = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
-      const codeOnly = content
-        .replace(/\/\*[\s\S]*?\*\//g, "")
-        .replace(/\/\/.*$/gm, "")
-        .replace(/#.*$/gm, "");
+      const codeOnly = rel.endsWith(".py")
+        ? content.replace(/#.*$/gm, "")
+        : content.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
       expect(codeOnly, `${rel} must not hardcode protocol names`).not.toMatch(forbidden);
     }
 
@@ -260,11 +326,12 @@ describe("H2a & H2b protocol-agnostic recorders", () => {
           },
         );
 
-      // 1. Real/unlisted key fails closed with 403 and is NOT recorded.
+      // 1. Real/unlisted key fails closed with 403, is NOT recorded, and increments refused counter (N5).
       const realKeyRes = await httpsPost(
         JSON.stringify({ writeKey: "REAL_LEAKED_KEY_12345", batch: [] }),
       );
       expect(realKeyRes.status).toBe(403);
+      expect(ctrl.getRefusedKeyCount()).toBe(1);
 
       // 2. First fake-key ingest hits planned 429 + Retry-After: 5.
       const fakeKey = httpsManifest.wire.fakeKeys.python;

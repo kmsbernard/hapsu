@@ -148,6 +148,7 @@ describe("generic Level 1 fixture replay (H1a + H1b + H2a Layer 2)", () => {
 
     // Load every fixture first, validating `received_at`, then replay in chronological order so
     // fake clocks never move backwards across QuotaGate leases within a single Worker isolate.
+    const totalFixturesPerScenario = new Map<string, number>();
     const loaded: { fixture: LoadedFixture; manifest: ProtocolHarness; ts: number }[] = [];
     for (const item of discovered) {
       if (cfg.filterProtocol && item.manifest.protocol !== cfg.filterProtocol) continue;
@@ -159,6 +160,8 @@ describe("generic Level 1 fixture replay (H1a + H1b + H2a Layer 2)", () => {
       );
       for (const fixture of fixtures) {
         if (cfg.filterSender && fixture.sender.id !== cfg.filterSender) continue;
+        const sKey = scenarioKeyForFixture(fixture);
+        totalFixturesPerScenario.set(sKey, (totalFixturesPerScenario.get(sKey) ?? 0) + 1);
         if (cfg.filterFixture && !fixture.id.includes(cfg.filterFixture)) continue;
         const ts = Date.parse(fixture.received_at);
         if (Number.isNaN(ts)) {
@@ -251,12 +254,22 @@ describe("generic Level 1 fixture replay (H1a + H1b + H2a Layer 2)", () => {
     }
 
     // Layer 2 — Call facts (§7.2): verify every scenario that has a sibling `*.calls.json`.
+    // In a `--fixture` filtered run, skip Layer 2 for scenarios that were only partially loaded (B1)
+    // and surface the skip in `partialReason`; unfiltered runs always verify every scenario.
     const layer2Failures: FailureItem[] = [];
     const matchedCallKeys = new Set<string>();
+    const unclaimedBySender: Record<string, number> = {};
+    let skippedIncompleteLayer2 = 0;
+
     for (const [sKey, acc] of scenarioAccum.entries()) {
       const callsFile = callsIndex.get(sKey);
       if (!callsFile) continue;
       matchedCallKeys.add(sKey);
+      const expectedCount = totalFixturesPerScenario.get(sKey) ?? acc.outcomeIndices.length;
+      if (cfg.filterFixture && acc.outcomeIndices.length < expectedCount) {
+        skippedIncompleteLayer2++;
+        continue;
+      }
       for (const idx of acc.outcomeIndices) {
         const prev = outcomes[idx];
         if (prev) outcomes[idx] = { ...prev, hasCallFacts: true };
@@ -271,6 +284,8 @@ describe("generic Level 1 fixture replay (H1a + H1b + H2a Layer 2)", () => {
         identityEdges: acc.identityEdges,
       });
       layer2Failures.push(...l2.failures);
+      const senderKey = `${acc.protocol}:${acc.sender.id}`;
+      unclaimedBySender[senderKey] = (unclaimedBySender[senderKey] ?? 0) + l2.unclaimedRows;
     }
 
     const privacyFailures: FailureItem[] = [];
@@ -313,11 +328,15 @@ describe("generic Level 1 fixture replay (H1a + H1b + H2a Layer 2)", () => {
     if (cfg.filterProtocol) partialReasons.push(`protocol=${cfg.filterProtocol}`);
     if (cfg.filterSender) partialReasons.push(`sender=${cfg.filterSender}`);
     if (cfg.filterFixture) partialReasons.push(`fixture=${cfg.filterFixture}`);
+    if (skippedIncompleteLayer2 > 0) {
+      partialReasons.push(`layer2_skipped_incomplete_scenarios=${skippedIncompleteLayer2}`);
+    }
 
     const report = buildLevel1Report({
       manifests: MANIFESTS,
       outcomes,
       extraFailures: [...layer2Failures, ...privacyFailures, ...orphanFailures],
+      unclaimedBySender,
       partial: partialReasons.length > 0,
       partialReason: partialReasons.length > 0 ? partialReasons.join(", ") : undefined,
     });

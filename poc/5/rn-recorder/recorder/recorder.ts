@@ -420,6 +420,9 @@ export async function startRecorder(
     if (failClosedKeys) {
       const keyCheck = await findUnlistedKeys(rawInput, manifest);
       if (keyCheck.unlistedKeys.length > 0) {
+        log(
+          `[${run.id}] REFUSED non-fake key on ${rawInput.method} ${rawInput.path} (fail-closed; nothing written)`,
+        );
         return sendJson(res, 403, {
           error: "refused_non_fake_key",
           detail:

@@ -124,6 +124,10 @@ export function parseContractArgs(argv: readonly string[]): ParsedContractArgs {
     }
   }
 
+  if (forceTls && noTls) {
+    fail("conflicting options: --tls and --no-tls cannot be used together");
+  }
+
   return {
     protocols,
     mode,
@@ -400,6 +404,7 @@ async function handleProxied(
   proxy: Proxy,
   upstreamMode: "worker" | "stub",
   target: Target | undefined,
+  onRefusedKey: () => void,
   req: IncomingMessage,
   res: ServerResponse,
 ) {
@@ -431,6 +436,10 @@ async function handleProxied(
   const foundKeys = proxy.manifest.wire.findKeys(decoded, rawReq);
   const unknownKeys = foundKeys.filter((k) => !allowedKeys.has(k));
   if (unknownKeys.length > 0) {
+    onRefusedKey();
+    console.error(
+      `contract: REFUSED non-fake key on ${proxy.protocol} ${method} ${url.pathname} (fail-closed; nothing recorded)`,
+    );
     const body = JSON.stringify({
       error: "refused_non_fake_key",
       detail:
@@ -560,6 +569,7 @@ export async function startControlServer(options: {
   const proxies = new Map<string, Proxy>();
   const captured: Captured[] = [];
   const read: Record<string, number> = {};
+  let refusedKeyCount = 0;
   const refresh = () => {
     for (const [name, target] of Object.entries(options.targets)) {
       read[name] = collect(name, target.harness, captured, read[name] ?? 0);
@@ -653,7 +663,16 @@ export async function startControlServer(options: {
           requests: [],
         };
         proxy.server.on("request", (preq, pres) => {
-          handleProxied(proxy, options.upstream, target, preq, pres).catch((error: unknown) => {
+          handleProxied(
+            proxy,
+            options.upstream,
+            target,
+            () => {
+              refusedKeyCount++;
+            },
+            preq,
+            pres,
+          ).catch((error: unknown) => {
             console.error(`contract: proxy ${id} failed`, error);
             if (!pres.headersSent) pres.writeHead(502);
             pres.end();
@@ -686,6 +705,7 @@ export async function startControlServer(options: {
   const port = await listen(control);
   return {
     url: `http://127.0.0.1:${port}`,
+    getRefusedKeyCount: () => refusedKeyCount,
     close: async () => {
       for (const proxy of proxies.values()) proxy.server.close();
       control.close();
@@ -818,7 +838,13 @@ async function main() {
       formatOutputs(toFormat);
     }
     const failed = selected.filter((_, i) => codes[i] !== 0).map((d) => d.manifest.protocol);
-    if (failed.length > 0) {
+    const refusedKeys = control.getRefusedKeyCount();
+    if (refusedKeys > 0) {
+      console.error(
+        `\ncontract: FAILED — refused ${refusedKeys} request(s) carrying a non-fake key (fail-closed §6.1)`,
+      );
+      process.exitCode = 1;
+    } else if (failed.length > 0) {
       console.error(`\ncontract: FAILED for ${failed.join(", ")}`);
       process.exitCode = 1;
     } else {

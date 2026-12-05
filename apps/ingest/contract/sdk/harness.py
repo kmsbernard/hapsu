@@ -261,7 +261,12 @@ class Report:
         path.write_text(json.dumps(out, indent=2, ensure_ascii=False, default=str) + "\n")
         (scratch_results / f"{stem}.md").write_text(markdown)
 
-        if os.environ.get("HAPSU_CONTRACT_WRITE_RESULTS") == "1" and not partial:
+        if (
+            os.environ.get("HAPSU_CONTRACT_WRITE_RESULTS") == "1"
+            and not partial
+            and run_mode() == "faults"
+            and run_upstream() == "worker"
+        ):
             RESULTS_DIR.mkdir(parents=True, exist_ok=True)
             committed_path = RESULTS_DIR / f"{stem}.json"
             committed_path.write_text(json.dumps(out, indent=2, ensure_ascii=False, default=str) + "\n")
@@ -508,7 +513,9 @@ def write_format2_fixture(
     upstream: str,
     expect: Optional[dict[str, Any]] = None,
 ) -> pathlib.Path:
-    """Writes one proxy-recorded request in Format 2 (§7.1) with intact wire bytes."""
+    """Writes one proxy-recorded request in Format 2 (§7.1) with consistent scrubbed bytes."""
+    import gzip as gzip_mod
+
     directory.mkdir(parents=True, exist_ok=True)
     headers = {
         k.lower(): v
@@ -520,6 +527,15 @@ def write_format2_fixture(
         .isoformat(timespec="milliseconds")
         .replace("+00:00", "Z")
     )
+    raw_text = request.get("body_text")
+    scrubbed_text = scrub(raw_text)
+    body_b64 = request.get("body_base64") or ""
+    if raw_text is not None and scrubbed_text is not None and scrubbed_text != raw_text:
+        plain_bytes = scrubbed_text.encode("utf-8")
+        if headers.get("content-encoding", "").lower() == "gzip":
+            body_b64 = base64.b64encode(gzip_mod.compress(plain_bytes)).decode("ascii")
+        else:
+            body_b64 = base64.b64encode(plain_bytes).decode("ascii")
     entry: dict[str, Any] = {
         "format": 2,
         "scenario": scenario,
@@ -538,8 +554,8 @@ def write_format2_fixture(
             "path": request["path"],
             "query": request["query"],
             "headers": headers,
-            "body_base64": request.get("body_base64") or "",
-            "body_text": scrub(request.get("body_text")),
+            "body_base64": body_b64,
+            "body_text": scrubbed_text,
         },
         "response": {
             "status": request["status"],

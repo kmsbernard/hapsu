@@ -244,7 +244,7 @@ def happy_path() -> dict:
     for idx, req in enumerate(f2_reqs, start=1):
         h.write_format2_fixture(FORMAT2_DIR, "all-call-types", idx, req, SENDER_META, UPSTREAM)
     h.write_calls_file(FORMAT2_DIR, "all-call-types", f2_calls_spec)
-    out["format2_journey"] = {"requests": len(f2_reqs), "dir": str(FORMAT2_DIR)}
+    out["format2_journey"] = {"requests": len(f2_reqs), "scenario": "all-call-types"}
 
     # A batch the SDK has to split: upload_size is 100 events per request.
     name = "batch split (250 events, gzip)"
@@ -511,7 +511,7 @@ def main() -> int:
     report.sections["coverage"] = {
         "mode": MODE,
         "upstream": UPSTREAM,
-        "format2_dir": str(FORMAT2_DIR),
+        "format2_scenarios": ["all-call-types"],
         "fault_cases_run": len(results),
     }
     path = report.write(markdown(table, diffs, results))

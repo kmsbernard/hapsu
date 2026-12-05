@@ -21,7 +21,7 @@ window.startRecorder = async ({ protocol, capture, key, batching, automatic }) =
       identify: () => sdk.identify("synthetic-web-user", { tier: "example" }),
       group: () => sdk.group("synthetic-web-group", { plan: "example" }),
     };
-  } else {
+  } else if (protocol === "posthog") {
     const { default: sdk } = await import("/posthog.mjs");
     sdk.init(key, {
       api_host: capture,
@@ -45,5 +45,7 @@ window.startRecorder = async ({ protocol, capture, key, batching, automatic }) =
       identify: () => sdk.identify("synthetic-web-user", { tier: "example" }),
       group: () => sdk.group("company", "synthetic-web-group", { plan: "example" }),
     };
+  } else {
+    throw new Error(`Unsupported web recorder protocol in client.js: ${String(protocol)}`);
   }
 };

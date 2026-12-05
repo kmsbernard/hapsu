@@ -470,6 +470,7 @@ export interface SenderCoverage {
   readonly legacy: number;
   readonly format2: number;
   readonly withCallFacts: number;
+  readonly unclaimedRows?: number | undefined;
   readonly unadapted: number;
   readonly passed: number;
   readonly failed: number;

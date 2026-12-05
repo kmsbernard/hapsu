@@ -123,6 +123,7 @@ export function buildLevel1Report(args: {
   readonly manifests: readonly ProtocolHarness[];
   readonly outcomes: readonly FixtureOutcome[];
   readonly extraFailures?: readonly FailureItem[] | undefined;
+  readonly unclaimedBySender?: Readonly<Record<string, number>> | undefined;
   readonly partial?: boolean | undefined;
   readonly partialReason?: string | undefined;
   readonly now?: Date | undefined;
@@ -219,9 +220,12 @@ export function buildLevel1Report(args: {
     allFailures.push(...o.failures);
   }
 
-  const coverage: SenderCoverage[] = [...byKey.values()].sort(
-    (a, b) => a.protocol.localeCompare(b.protocol) || a.senderId.localeCompare(b.senderId),
-  );
+  const coverage: SenderCoverage[] = [...byKey.values()]
+    .map((entry) => {
+      const unclaimed = args.unclaimedBySender?.[`${entry.protocol}:${entry.senderId}`];
+      return unclaimed !== undefined ? { ...entry, unclaimedRows: unclaimed } : entry;
+    })
+    .sort((a, b) => a.protocol.localeCompare(b.protocol) || a.senderId.localeCompare(b.senderId));
   const grouped = groupFailures(allFailures);
   const waivers = collectDeclaredWaivers(
     args.manifests,

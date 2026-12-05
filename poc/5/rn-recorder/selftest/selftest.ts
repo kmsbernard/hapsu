@@ -807,10 +807,28 @@ async function liveChecks(tmp: string): Promise<void> {
         SEG_HEADERS,
         segBody([segEvent("refused-1", "hapsu_probe", "iOS")]),
       );
+      const refusedUnclassified = await send(
+        stubRec.url,
+        "POST",
+        "/track",
+        {
+          ...SEG_HEADERS,
+          authorization: `Basic ${Buffer.from(`${REAL_SEGMENT}:`).toString("base64")}`,
+        },
+        segBody([segEvent("refused-2", "hapsu_probe", "iOS")]),
+      );
+      const stubSessionFiles = readdirSync(join(sessions, "selftest-stub"), { recursive: true })
+        .map(String)
+        .filter((p) => p.endsWith(".jsonl") || p.endsWith(".json"))
+        .map((p) => readFileSync(join(sessions, "selftest-stub", p), "utf8"))
+        .join("\n");
       check(
-        "fail-closed stub recorder refuses non-fake key (403) and writes no Format 2 file",
-        refusedReal.status === 403 && !existsSync(f2Out),
-        `status=${refusedReal.status}`,
+        "fail-closed stub recorder refuses non-fake key on known & unclassified routes (403) and writes nothing",
+        refusedReal.status === 403 &&
+          refusedUnclassified.status === 403 &&
+          !existsSync(f2Out) &&
+          !stubSessionFiles.includes(REAL_SEGMENT),
+        `known=${refusedReal.status} unclassified=${refusedUnclassified.status}`,
       );
       const okStub = await send(
         stubRec.url,

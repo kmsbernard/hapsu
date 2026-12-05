@@ -186,13 +186,35 @@ export async function findUnlistedKeys(
   readonly unlistedKeys: readonly string[];
 }> {
   const wireReq = toWireRequest(raw);
-  if (!manifest) {
+  const found = new Set<string>();
+  let decoded: DecodedRequest;
+
+  if (manifest) {
+    decoded = await manifest.wire.decode(wireReq);
+    for (const k of manifest.wire.findKeys(decoded, wireReq)) found.add(k);
+  } else {
+    // Unclassified route (B3): fail closed by scanning through every registered manifest's
+    // decoder/findKeys plus generic Basic/Bearer Authorization credentials.
     const bodyText = decodeBody(raw.wire, raw.headers["content-encoding"]);
-    return { decoded: syncDecodedRequest(bodyText), foundKeys: [], unlistedKeys: [] };
+    decoded = syncDecodedRequest(bodyText);
+    for (const m of BUILTIN_PROTOCOLS) {
+      const mDecoded = await m.wire.decode(wireReq);
+      for (const k of m.wire.findKeys(mDecoded, wireReq)) found.add(k);
+    }
+    const auth = raw.headers.authorization;
+    if (auth) {
+      const basicUser = decodeBasicUser(auth);
+      if (basicUser) found.add(basicUser);
+      const bearer = /^Bearer\s+(.+)$/i.exec(auth.trim())?.[1];
+      if (bearer) found.add(bearer);
+    }
   }
-  const decoded = await manifest.wire.decode(wireReq);
-  const foundKeys = manifest.wire.findKeys(decoded, wireReq);
-  const allowed = new Set<string>([...ALL_FAKES, ...Object.values(manifest.wire.fakeKeys)]);
+
+  const allowed = new Set<string>([
+    ...ALL_FAKES,
+    ...(manifest ? Object.values(manifest.wire.fakeKeys) : []),
+  ]);
+  const foundKeys = [...found];
   const unlistedKeys = foundKeys.filter((k) => !allowed.has(k));
   return { decoded, foundKeys, unlistedKeys };
 }

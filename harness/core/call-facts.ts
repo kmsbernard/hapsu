@@ -1,8 +1,17 @@
-// Layer 2 — Call facts verification (§7.2).
+// Layer 2 — Call facts verification (§7.2, §6.3).
 // Pure Web-Standard TypeScript with zero protocol, vendor, or SDK names (§3 rule 4).
 // Verifies that every call recorded in `*.calls.json` produced the expected row(s) and
 // identity edges, collapsing scenario rows by `event_id` and counting unclaimed rows.
+import { TABLES } from "@hapsu/schema";
 import type { Call, FailureItem, Sender } from "./types.ts";
+
+/** Canonical `event_kind` values derived from `@hapsu/schema` (not duplicated here). */
+const EVENT_KIND_FIELD = TABLES.events.fields.find((f) => f.name === "event_kind");
+const CANONICAL_EVENT_KINDS = new Set<string>(
+  EVENT_KIND_FIELD && "enum" in EVENT_KIND_FIELD && Array.isArray(EVENT_KIND_FIELD.enum)
+    ? EVENT_KIND_FIELD.enum
+    : [],
+);
 
 /** Lifecycle verbs that do not themselves emit an event row (§8). */
 const LIFECYCLE_ONLY_KINDS = new Set([
@@ -67,22 +76,27 @@ function rowMatchesUser(row: Record<string, unknown>, user: string): boolean {
 }
 
 /**
- * Runs every Layer 2 call-fact check (§7.2) for one scenario:
- * 1. Marked call (`call.marker`): exactly 1 collapsed row carries `hapsu_step === call.marker` in
- *    `properties` or `traits`; `event_kind === call.kind`; for `track`, `event_name` matches;
- *    when `call.user` is set, `distinct_id` or `user_id` equals `call.user`.
- * 2. Unmarked `identify` or `alias` call: at least 1 row of that `event_kind` whose `distinct_id`
- *    or `user_id` equals `call.user` (when specified).
- * 3. Unmarked vendor/event call (`sender.kind === "vendor"` or non-lifecycle call without marker):
- *    when `call.discarded` is true, asserts 0 rows match; otherwise at least 1 row matches
- *    `event_kind`, `event_name` (when defined), and `user` (when defined).
- * 4. `call.edge === true`: at least 1 `identity_edges` row has `to_id === call.user`.
- * 5. Rows claimed by no call are allowed and returned in `unclaimedRows`.
+ * Runs every Layer 2 call-fact check (§7.2, §6.3) for one scenario:
+ * 1. Validates calls file is non-empty and markers are unique.
+ * 2. Marked call (`call.marker`):
+ *    - Exactly 1 collapsed row carries `hapsu_step === call.marker` in `properties` or `traits`.
+ *    - If `call.kind` is a canonical `event_kind`, asserts `row.event_kind === call.kind` (and
+ *      `event_name` for `track`). If `call.kind` is a custom step (§6.3, e.g. `set_profile`),
+ *      matches by marker alone without demanding `event_kind === call.kind`.
+ *    - When `call.user` is set, asserts `distinct_id` or `user_id` equals `call.user`.
+ * 3. Unmarked `identify` or `alias` call: requires `call.user` and matches an unclaimed row of
+ *    that `event_kind` whose `distinct_id` or `user_id` equals `call.user` (1-to-1).
+ * 4. Unmarked vendor/event call: when `call.discarded` is true, asserts 0 rows match; otherwise
+ *    requires at least `name` or `user` and matches an unclaimed row by `event_kind`, `event_name`
+ *    (when specified), and `user` (when specified) (1-to-1).
+ * 5. `call.edge === true`: at least 1 `identity_edges` row has `to_id === call.user`.
+ * 6. Rows claimed by no call are allowed and returned in `unclaimedRows`.
  */
 export function checkLayer2CallFacts(input: Layer2Input): Layer2Result {
   const failures: FailureItem[] = [];
   const collapsed = collapseByEventId(input.events);
   const claimedIndices = new Set<number>();
+  const seenMarkers = new Set<string>();
   let matchedCalls = 0;
 
   const push = (check: string, groupKey: string, detail: string) => {
@@ -96,14 +110,30 @@ export function checkLayer2CallFacts(input: Layer2Input): Layer2Result {
     });
   };
 
+  if (input.calls.length === 0) {
+    push("call_fact", "call_fact:empty_calls", "calls.json must declare at least one call");
+    return { failures, matchedCalls: 0, unclaimedRows: collapsed.length };
+  }
+
   for (let callIdx = 0; callIdx < input.calls.length; callIdx++) {
     const call = input.calls[callIdx] as Call;
     if (LIFECYCLE_ONLY_KINDS.has(call.kind)) continue;
 
     const label = call.marker ?? `${call.kind}:${call.name ?? call.user ?? `#${callIdx + 1}`}`;
     const expectedName = call.expectedEventName ?? call.name;
+    const isCanonicalKind = CANONICAL_EVENT_KINDS.has(call.kind);
 
     if (call.marker !== undefined) {
+      if (seenMarkers.has(call.marker)) {
+        push(
+          "call_fact",
+          "call_fact:duplicate_call_marker",
+          `Duplicate marker "${call.marker}" declared in calls.json`,
+        );
+        continue;
+      }
+      seenMarkers.add(call.marker);
+
       const matches: number[] = [];
       for (let i = 0; i < collapsed.length; i++) {
         if (rowHasMarker(collapsed[i] as Record<string, unknown>, call.marker)) {
@@ -139,25 +169,28 @@ export function checkLayer2CallFacts(input: Layer2Input): Layer2Result {
         claimedIndices.add(rowIdx);
         let callOk = true;
 
-        if (row.event_kind !== call.kind) {
-          callOk = false;
-          push(
-            "call_fact",
-            "call_fact:event_kind",
-            `Call "${label}": expected event_kind="${call.kind}", got "${String(row.event_kind)}"`,
-          );
-        }
-        if (
-          call.kind === "track" &&
-          expectedName !== undefined &&
-          row.event_name !== expectedName
-        ) {
-          callOk = false;
-          push(
-            "call_fact",
-            "call_fact:event_name",
-            `Call "${label}": expected event_name="${expectedName}", got "${String(row.event_name)}"`,
-          );
+        // Custom steps (§6.3) are matched by marker alone; canonical steps verify event_kind/name.
+        if (isCanonicalKind) {
+          if (row.event_kind !== call.kind) {
+            callOk = false;
+            push(
+              "call_fact",
+              "call_fact:event_kind",
+              `Call "${label}": expected event_kind="${call.kind}", got "${String(row.event_kind)}"`,
+            );
+          }
+          if (
+            call.kind === "track" &&
+            expectedName !== undefined &&
+            row.event_name !== expectedName
+          ) {
+            callOk = false;
+            push(
+              "call_fact",
+              "call_fact:event_name",
+              `Call "${label}": expected event_name="${expectedName}", got "${String(row.event_name)}"`,
+            );
+          }
         }
         if (call.user !== undefined && !rowMatchesUser(row, call.user)) {
           callOk = false;
@@ -170,67 +203,83 @@ export function checkLayer2CallFacts(input: Layer2Input): Layer2Result {
         if (callOk) matchedCalls++;
       }
     } else if (call.kind === "identify" || call.kind === "alias") {
-      const matches: number[] = [];
-      for (let i = 0; i < collapsed.length; i++) {
-        const row = collapsed[i] as Record<string, unknown>;
-        if (row.event_kind !== call.kind) continue;
-        if (call.user !== undefined && !rowMatchesUser(row, call.user)) continue;
-        matches.push(i);
+      if (!call.user) {
+        push(
+          "call_fact",
+          "call_fact:missing_user_on_identity_call",
+          `Unmarked ${call.kind} call "${label}" must specify "user"`,
+        );
+        continue;
       }
+      const matchIdx = collapsed.findIndex(
+        (row, i) =>
+          !claimedIndices.has(i) &&
+          row.event_kind === call.kind &&
+          rowMatchesUser(row, call.user as string),
+      );
       if (call.discarded) {
-        if (matches.length > 0) {
+        if (matchIdx !== -1) {
           push(
             "call_fact",
             "call_fact:unexpected_discarded_row",
-            `Discarded ${call.kind} call "${label}" unexpectedly produced ${matches.length} row(s)`,
+            `Discarded ${call.kind} call "${label}" unexpectedly produced a row`,
           );
         } else {
           matchedCalls++;
         }
-      } else if (matches.length === 0) {
+      } else if (matchIdx === -1) {
         push(
           "call_fact",
           "call_fact:missing_identity_call",
-          `No ${call.kind} row found for call "${label}" (user="${call.user ?? "*"}")`,
+          `No unclaimed ${call.kind} row found for call "${label}" (user="${call.user}")`,
         );
       } else {
-        for (const idx of matches) claimedIndices.add(idx);
+        claimedIndices.add(matchIdx);
         matchedCalls++;
       }
     } else {
-      // Unmarked event call (e.g. vendor webhook delivery or unmarked track/page/screen/group).
-      const matches: number[] = [];
-      for (let i = 0; i < collapsed.length; i++) {
-        const row = collapsed[i] as Record<string, unknown>;
-        if (row.event_kind !== call.kind) continue;
-        if (
-          call.kind === "track" &&
-          expectedName !== undefined &&
-          row.event_name !== expectedName
-        ) {
-          continue;
-        }
-        if (call.user !== undefined && !rowMatchesUser(row, call.user)) continue;
-        matches.push(i);
+      // Unmarked non-lifecycle call (e.g. vendor webhook delivery or unmarked group/page/track).
+      if (!isCanonicalKind) {
+        push(
+          "call_fact",
+          "call_fact:unmarked_custom_step",
+          `Custom step "${call.kind}" must carry a marker (§6.3)`,
+        );
+        continue;
       }
+      if (call.kind === "track" && expectedName === undefined && call.user === undefined) {
+        push(
+          "call_fact",
+          "call_fact:underspecified_call",
+          `Unmarked track call "${label}" must specify "name" or "user"`,
+        );
+        continue;
+      }
+      const matchIdx = collapsed.findIndex((row, i) => {
+        if (claimedIndices.has(i)) return false;
+        if (row.event_kind !== call.kind) return false;
+        if (expectedName !== undefined && row.event_name !== expectedName) return false;
+        if (call.user !== undefined && !rowMatchesUser(row, call.user)) return false;
+        return true;
+      });
       if (call.discarded) {
-        if (matches.length > 0) {
+        if (matchIdx !== -1) {
           push(
             "call_fact",
             "call_fact:unexpected_discarded_row",
-            `Discarded call "${label}" unexpectedly produced ${matches.length} row(s)`,
+            `Discarded call "${label}" unexpectedly produced a row`,
           );
         } else {
           matchedCalls++;
         }
-      } else if (matches.length === 0) {
+      } else if (matchIdx === -1) {
         push(
           "call_fact",
           "call_fact:missing_unmarked_call",
-          `No row found matching call "${label}" (kind="${call.kind}", name="${expectedName ?? "*"}", user="${call.user ?? "*"}")`,
+          `No unclaimed row found matching call "${label}" (kind="${call.kind}", name="${expectedName ?? "*"}", user="${call.user ?? "*"}")`,
         );
       } else {
-        for (const idx of matches) claimedIndices.add(idx);
+        claimedIndices.add(matchIdx);
         matchedCalls++;
       }
     }

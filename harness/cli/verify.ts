@@ -140,8 +140,16 @@ export function runVerify(args: readonly string[]): number {
       return 2;
     }
     const pythonSender = automated.find((s) => s.runtime === "python-uv" && s.driverScript);
+    const manualSenders = manifest.senders.filter((s) => !s.automated);
+    const otherAutomated = automated.filter((s) => s !== pythonSender);
     const uvCheck = spawnSync("uv", ["--version"], { encoding: "utf8" });
-    if (!pythonSender || uvCheck.error || uvCheck.status !== 0) {
+    if (!pythonSender) {
+      console.log(
+        `BLOCKED_ENV: ${service.service} ingest level 2 — no python-uv driver registered (use \`pnpm harness record ${service.protocol} <sender>\`).`,
+      );
+      return 2;
+    }
+    if (uvCheck.error || uvCheck.status !== 0) {
       console.log(
         `BLOCKED_ENV: ${service.service} ingest level 2 — \`uv\` is required for automated Python SDK recording.`,
       );
@@ -161,7 +169,19 @@ export function runVerify(args: readonly string[]): number {
       { cwd: REPO_ROOT, stdio: "inherit" },
     );
     const code = res.status ?? 1;
-    console.log(`${code === 0 ? "PASS" : "FAIL"} ${service.service} ingest level 2`);
+    const notRunNotes: string[] = [];
+    if (otherAutomated.length > 0) {
+      notRunNotes.push(
+        `not run here: ${otherAutomated.map((s) => s.id).join(", ")} (run \`pnpm harness record ${service.protocol} <sender>\`)`,
+      );
+    }
+    if (manualSenders.length > 0) {
+      notRunNotes.push(`BLOCKED_NEEDS_HUMAN: ${manualSenders.map((s) => s.id).join(", ")}`);
+    }
+    const suffix = notRunNotes.length > 0 ? ` (${notRunNotes.join("; ")})` : "";
+    console.log(
+      `${code === 0 ? "PASS" : "FAIL"} ${service.service} ingest level 2 [sender=${pythonSender.id}, mode=payloads]${suffix}`,
+    );
     return code;
   }
 
