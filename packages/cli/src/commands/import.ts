@@ -946,6 +946,7 @@ async function runImportPostHog(
       },
     ): Promise<number> => {
       const attachCmd = `npx hapsu import posthog --name ${instanceName} --attach ${wfInstanceId}`;
+      const statusCmd = `npx hapsu status --name ${instanceName}`;
       const shouldDetachNow = flags.detach === true || (!ui && flags.wait !== true);
 
       if (!opts.reattached) {
@@ -953,9 +954,13 @@ async function runImportPostHog(
           ui.info(
             `Started remote ${opts.expectedAction ?? "import"} (${opts.runId ? `run_id: ${opts.runId} · ` : ""}instance_id: ${wfInstanceId})`,
           );
-          ui.info(`Safe to detach or close your terminal — re-attach anytime with: ${attachCmd}`);
+          ui.info(
+            `Safe to detach or close your terminal — check anytime with \`${statusCmd}\` or \`${attachCmd}\``,
+          );
         } else {
-          emitProgress(`started ${names.importWorkflow}/${wfInstanceId} (re-attach: ${attachCmd})`);
+          emitProgress(
+            `started ${names.importWorkflow}/${wfInstanceId} (status: ${statusCmd}; re-attach: ${attachCmd})`,
+          );
         }
       } else if (ui) {
         ui.info(`Attached to ${names.importWorkflow}/${wfInstanceId}`);
@@ -972,6 +977,7 @@ async function runImportPostHog(
           ...(opts.runId ? { run_id: opts.runId } : {}),
           workflow: names.importWorkflow,
           instance_id: wfInstanceId,
+          status_command: statusCmd,
           attach_command: attachCmd,
         };
         emitOutput(
@@ -980,7 +986,8 @@ async function runImportPostHog(
           detachedReport,
           () =>
             `Started remote ${opts.expectedAction ?? "import"} on Cloudflare (${wfInstanceId}).\n` +
-            `  Watch progress: ${attachCmd}\n`,
+            `  Quick status:   ${statusCmd}\n` +
+            `  Watch live:     ${attachCmd}\n`,
         );
         return EXIT_OK;
       }
@@ -1050,7 +1057,7 @@ async function runImportPostHog(
             if (waited.kind === "resolved") break;
             if (waited.kind === "detached" || waited.kind === "cancelled") {
               ui.note(
-                `Import continues running on Cloudflare.\nRe-attach: ${attachCmd}`,
+                `Import continues running on Cloudflare.\nQuick status: ${statusCmd}\nWatch live:   ${attachCmd}`,
                 "Detached",
               );
               return EXIT_OK;
@@ -1080,7 +1087,7 @@ async function runImportPostHog(
             });
             if (choice === "detach") {
               ui.note(
-                `Import continues running on Cloudflare.\nRe-attach: ${attachCmd}`,
+                `Import continues running on Cloudflare.\nQuick status: ${statusCmd}\nWatch live:   ${attachCmd}`,
                 "Detached",
               );
               return EXIT_OK;
@@ -2367,22 +2374,27 @@ async function waitForInstanceTerminal(
   workflowName: string,
   instanceId: string,
   sleep: (ms: number) => Promise<void>,
-  ui: WizardUi | null,
+  ui: WizardUi,
   pollIntervalMs = 2_000,
 ): Promise<void> {
-  const poll = async () => {
+  const poll = async (): Promise<boolean> => {
     for (let attempt = 0; attempt < 30; attempt++) {
       const info = await api.getWorkflowInstance(workflowName, instanceId).catch(() => null);
-      if (!info || TERMINAL_WORKFLOW_STATUSES.has(String(info.status ?? ""))) return;
+      if (!info || TERMINAL_WORKFLOW_STATUSES.has(String(info.status ?? ""))) return true;
       await sleep(pollIntervalMs);
     }
+    return false;
   };
-  if (ui) {
-    await withSpinner(ui, `Waiting for ${instanceId} rollback to finish...`, poll, {
-      onSuccess: () => `Previous run ${instanceId} stopped`,
-    });
-  } else {
-    await poll();
+  const settled = await withSpinner(ui, `Waiting for ${instanceId} rollback to finish...`, poll, {
+    onSuccess: (done) =>
+      done
+        ? `Previous run ${instanceId} stopped`
+        : `Previous run ${instanceId} is still rolling back`,
+  });
+  if (!settled) {
+    ui.warn(
+      `Previous run ${instanceId} is still rolling back on Cloudflare; if the new run reports run_locked, retry in a moment.`,
+    );
   }
 }
 

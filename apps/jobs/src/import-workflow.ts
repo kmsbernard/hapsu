@@ -93,6 +93,7 @@ export interface ImportRunSummary {
   daysLoaded: number;
   rowsLoaded: number;
   totalInputRows: number;
+  exportedEdges: number;
   skippedChunks: number;
   hasRevenueCatEvents: boolean;
   watermark: Json | null;
@@ -419,6 +420,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
           daysLoaded: 0,
           rowsLoaded: 0,
           totalInputRows: 0,
+          exportedEdges: 0,
           skippedChunks: 0,
           hasRevenueCatEvents: false,
           watermark: prepared.watermark,
@@ -433,6 +435,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
       let daysLoaded = 0;
       let rowsLoaded = 0;
       let totalInputRows = 0;
+      let exportedEdges = 0;
       let skippedChunks = 0;
       let hasRevenueCatEvents = false;
       let lastWatermark: Json | null = prepared.watermark;
@@ -449,6 +452,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         );
 
         totalInputRows += staged.totalInputRows;
+        exportedEdges += staged.acceptedEdges;
         if (staged.hasRevenueCatEvents) hasRevenueCatEvents = true;
 
         // Empty batch (0 chunks, no manifest.json) skips plan/load/finalize cleanly.
@@ -545,6 +549,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         daysLoaded,
         rowsLoaded,
         totalInputRows,
+        exportedEdges,
         skippedChunks,
         hasRevenueCatEvents,
       });
@@ -560,6 +565,7 @@ export class ImportWorkflow extends WorkflowEntrypoint<Env, ImportParams> {
         daysLoaded,
         rowsLoaded,
         totalInputRows,
+        exportedEdges,
         skippedChunks,
         hasRevenueCatEvents,
         watermark: lastWatermark,

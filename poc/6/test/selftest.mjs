@@ -121,6 +121,35 @@ export async function runSelftest() {
       }).pass,
       false,
     );
+    // Remote container snake_case verify report shape:
+    const snakeOk = evaluateCompleteness({
+      ok: true,
+      checked_pairs: 42,
+      total_hogql_events: 10_000,
+      total_explained_loss: 200,
+      total_exported_distinct: 9_800,
+      total_hapsu_events: 9_800,
+      total_export_omissions: 0,
+      export_omission_ratio: 0,
+      mismatch_count: 0,
+      truncated_slices: [],
+    });
+    assert.equal(snakeOk.pass, true);
+    assert.equal(snakeOk.measured.hapsu_events, 9_800);
+    assert.equal(snakeOk.measured.expected_imported, 9_800);
+    assert.equal(
+      evaluateCompleteness({
+        ok: false,
+        checked_pairs: 42,
+        total_hogql_events: 10_000,
+        total_explained_loss: 0,
+        total_exported_distinct: 10_000,
+        total_hapsu_events: 9_999,
+        mismatch_count: 1,
+        truncated_slices: [],
+      }).pass,
+      false,
+    );
   });
 
   await test("Check 2 (identity): requires 100% lossless export->Hapsu edges, <=10% PostHog omission, verified first-links (F1)", () => {
@@ -289,6 +318,27 @@ export async function runSelftest() {
       liveFoundCount: 12,
     };
     assert.equal(evaluateRepeatabilityAndCoexistence(base).pass, true);
+    assert.equal(
+      evaluateRepeatabilityAndCoexistence({
+        ...base,
+        secondRunStatus: "loaded",
+        secondRunRowsLoaded: 0,
+      }).pass,
+      true,
+    );
+    // `loaded` with missing or positive secondRunRowsLoaded must NOT pass vacuously!
+    assert.equal(
+      evaluateRepeatabilityAndCoexistence({ ...base, secondRunStatus: "loaded" }).pass,
+      false,
+    );
+    assert.equal(
+      evaluateRepeatabilityAndCoexistence({
+        ...base,
+        secondRunStatus: "loaded",
+        secondRunRowsLoaded: 5,
+      }).pass,
+      false,
+    );
     assert.equal(evaluateRepeatabilityAndCoexistence({ ...base, eventsRowsAdded: 1 }).pass, false);
     assert.equal(evaluateRepeatabilityAndCoexistence({ ...base, edgesRowsAdded: 1 }).pass, false);
     assert.equal(
@@ -561,8 +611,9 @@ export async function runSelftest() {
       const secretAccount = "0123456789abcdef0123456789abcdef";
       const secretPhKey = "phx_very_secret_personal_key";
       const secretCfTok = "cf_very_secret_api_token";
+      const nestedDir = join(dir, "nested", "sub");
       await writeReports(
-        dir,
+        nestedDir,
         {
           verdict: VERDICT_PASS,
           ok: true,
@@ -570,9 +621,10 @@ export async function runSelftest() {
           total: 5,
           started_at: "2026-12-04T00:00:00Z",
           finished_at: "2026-12-04T00:10:00Z",
-          instance_label: "hapsu-p6-test01",
+          instance_label: "hapsu-p6-<disposable>",
           window: { from: "2025-12-04", to: "2026-12-01", days: 363 },
           teardown: { ok: true, verified_zero_leftovers: true, note: `cleaned ${secretAccount}` },
+          commands_executed: ["hapsu init --name hapsu-p6-<disposable>  # provision"],
           checks: [
             {
               id: "completeness",
@@ -585,14 +637,16 @@ export async function runSelftest() {
         },
         [secretAccount, secretPhKey, secretCfTok],
       );
-      const rawJson = await readFile(join(dir, "report.json"), "utf-8");
-      const rawMd = await readFile(join(dir, "report.md"), "utf-8");
+      const rawJson = await readFile(join(nestedDir, "report.json"), "utf-8");
+      const rawMd = await readFile(join(nestedDir, "report.md"), "utf-8");
       for (const secret of [secretAccount, secretPhKey, secretCfTok]) {
         assert.equal(rawJson.includes(secret), false, `report.json leaked ${secret}`);
         assert.equal(rawMd.includes(secret), false, `report.md leaked ${secret}`);
       }
       assert.ok(rawMd.includes("PASS_POSTHOG_IMPORT"));
       assert.ok(rawMd.includes("0 leftovers verified"));
+      assert.ok(rawMd.includes("## User CLI Commands Executed"));
+      assert.ok(rawMd.includes("hapsu init --name hapsu-p6-<disposable>"));
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -233,6 +233,7 @@ describe("ImportWorkflow param validation, parsers & command builders", () => {
           status: "staged",
           chunks: 2,
           total_input_rows: 100,
+          accepted_edges: 12,
           has_revenuecat_events: true,
         },
       }),
@@ -240,6 +241,7 @@ describe("ImportWorkflow param validation, parsers & command builders", () => {
       status: "staged",
       chunks: 2,
       totalInputRows: 100,
+      acceptedEdges: 12,
       hasRevenueCatEvents: true,
     });
     for (const badStage of [
@@ -269,6 +271,16 @@ describe("ImportWorkflow param validation, parsers & command builders", () => {
           chunks: 1,
           total_input_rows: 1,
           has_revenuecat_events: "yes",
+        },
+      },
+      {
+        reportTruncated: false,
+        report: {
+          ok: true,
+          status: "staged",
+          chunks: 1,
+          total_input_rows: 1,
+          accepted_edges: -1,
         },
       },
     ]) {
@@ -390,6 +402,7 @@ describe("ImportWorkflow remote execution", () => {
           status: "staged",
           chunks: 3,
           total_input_rows: 500,
+          accepted_edges: 25,
           has_revenuecat_events: true,
         }),
       },
@@ -456,6 +469,7 @@ describe("ImportWorkflow remote execution", () => {
       daysLoaded: 2,
       rowsLoaded: 500,
       totalInputRows: 500,
+      exportedEdges: 25,
       skippedChunks: 1,
       hasRevenueCatEvents: true,
       watermark: { last_completed_day: "2026-06-13" },

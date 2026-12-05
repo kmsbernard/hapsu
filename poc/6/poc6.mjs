@@ -56,7 +56,6 @@ const HAPSU_BIN = join(ROOT, "packages/cli/dist/hapsu.js");
 const PRIME_TIMEOUT_MS = 10 * 60_000;
 const TTL_POLL_TIMEOUT_MS = 30 * 60_000;
 const GDPR_POLL_TIMEOUT_MS = 60 * 60_000;
-const SAMPLE_MAX_ROWS = 100_000;
 
 const HELP = `Usage:
   node --experimental-transform-types poc/6/poc6.mjs selftest
@@ -76,17 +75,17 @@ Options:
   --approve-cost           Required for 'run': confirms human approval of estimated rehearsal cost.
   --posthog-project <id>   PostHog project ID (API mode; reads POSTHOG_API_KEY from env).
   --posthog-host <url>     PostHog host (default https://us.posthog.com).
-  --from-files <path>      Local .jsonl / .jsonl.gz file or directory (for sample or offline run).
+  --from-files <path>      Local .jsonl / .jsonl.gz file or directory (for 'sample' only).
   --project <id>           Hapsu project_id on the disposable instance (default p6-rehearsal).
   --days <n>               Number of closed UTC days to import (default 365; clamped to retention).
+  --batch-days <n>         Target UTC days per remote batch, 1-30 (default 5).
   --sample-day <YYYY-MM-DD>
                            Specific closed UTC day for 'sample' (default latest closed day).
   --lookback-days <n>      Value for --export-lookback-days (default 1).
-  --work-dir <dir>         Directory for PostHog export cache & compressed spool (reused on repeat).
   --live-events <n>        Minimum live synthetic events trickled during import (default 12).
   --compaction-wait-minutes <n>
                            Minutes to wait for a post-baseline Iceberg replace compaction snapshot (default 120).
-  --single-token           Pass --single-token to 'hapsu cf init'.
+  --single-token           Pass --single-token to 'hapsu init'.
   --out-dir <dir>          Where to write report.json and report.md (default poc/6).
   -h, --help               Show this help.
 
@@ -615,8 +614,10 @@ async function waitForLiveEvents(
   return found;
 }
 
-async function teardownInstance(instanceName) {
-  const res = await execHapsuCli(["cf", "teardown", "--name", instanceName, "--yes", "--json"]);
+async function teardownInstance(instanceName, recordCmd) {
+  const args = ["teardown", "--name", instanceName, "--yes", "--json"];
+  recordCmd?.(args);
+  const res = await execHapsuCli(args);
   const parsed = tryParseJson(res.stdout);
   const leftovers = Array.isArray(parsed?.leftovers) ? parsed.leftovers : [];
   const verificationErrors = Array.isArray(parsed?.verificationErrors)
@@ -665,8 +666,16 @@ async function runRehearsal(flags) {
     return 2;
   }
 
+  if (flags["from-files"]?.length) {
+    process.stderr.write(
+      "--from-files is only supported by 'poc6.mjs sample'; 'run' executes remote-only PostHog imports via --posthog-project.\n",
+    );
+    return 2;
+  }
+
   // R9: Validate numeric flags upfront before touching Cloudflare.
   const daysParsed = parseIntFlag("days", flags.days, 365, { min: 1 });
+  const batchDaysParsed = parseIntFlag("batch-days", flags["batch-days"], 5, { min: 1 });
   const lookbackParsed = parseIntFlag("lookback-days", flags["lookback-days"], 1, { min: 0 });
   const liveParsed = parseIntFlag("live-events", flags["live-events"], 12, { min: 1 });
   const compWaitParsed = parseIntFlag(
@@ -675,7 +684,7 @@ async function runRehearsal(flags) {
     120,
     { min: 0 },
   );
-  for (const p of [daysParsed, lookbackParsed, liveParsed, compWaitParsed]) {
+  for (const p of [daysParsed, batchDaysParsed, lookbackParsed, liveParsed, compWaitParsed]) {
     if (!p.ok) {
       process.stderr.write(`invalid argument: ${p.error}\n`);
       return 2;
@@ -696,15 +705,15 @@ async function runRehearsal(flags) {
   if (!accountId || !cfToken) {
     throw new Error("CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN must be set in env");
   }
-  const filesFlag = flags["from-files"] ?? [];
   const phProject = flags["posthog-project"]?.trim();
   const phHost = flags["posthog-host"] || process.env.POSTHOG_HOST || "https://us.posthog.com";
-  if (filesFlag.length === 0 && (!phProject || !posthogKey)) {
-    throw new Error("set --posthog-project + POSTHOG_API_KEY (or --from-files)");
+  if (!phProject || !posthogKey) {
+    throw new Error("set --posthog-project + POSTHOG_API_KEY (remote-only import)");
   }
 
   const projectId = flags.project?.trim() || "p6-rehearsal";
   const daysCount = daysParsed.value;
+  const batchDays = Math.min(30, batchDaysParsed.value);
   const lookbackDays = lookbackParsed.value;
   const liveCount = liveParsed.value;
   const compactionWaitMinutes = compWaitParsed.value;
@@ -714,27 +723,45 @@ async function runRehearsal(flags) {
   const slices = splitDateSlices(win.fromDay, win.toDay, 30);
   const fixedNowIso = startedAt.toISOString();
 
-  // R4: Generate the disposable instance name upfront so SIGINT or partial cf init always knows what to tear down.
+  // R4: Generate the disposable instance name upfront so SIGINT or partial init always knows what to tear down.
   const plannedInstanceName = `hapsu-p6-${randomBytes(3).toString("hex")}`;
   let instanceName = null;
+  const knownInstanceNames = new Set([plannedInstanceName]);
+  const maskInstanceName = (text) => {
+    let out = text;
+    for (const name of knownInstanceNames) {
+      if (name) out = out.replaceAll(name, "hapsu-p6-<disposable>");
+    }
+    return out;
+  };
   let teardownPromise = null;
   let teardownResult = { ok: false, verified_zero_leftovers: false, note: "not started" };
   let trickle = null;
   let compTrickle = null;
-  let ownedTempWorkDir = null;
   let reportPromise = null;
   let reportWritten = false;
   let fatalError = null;
   const checksById = new Map();
-  let sampleSummary = null;
-  let importCounts = null;
+  let importOutput = null;
+  let statusCheck = null;
+  let cleanupSecretResult = null;
+  const executedCommands = [];
+  const recordCmd = (args, label) => {
+    const cmdLine = `hapsu ${args.join(" ")}`;
+    executedCommands.push(label ? `${cmdLine}  # ${label}` : cmdLine);
+    process.stderr.write(`[poc6] $ ${cmdLine}\n`);
+  };
   const timings = {};
+
+  // Env without POSTHOG_API_KEY for post-setup runs (proves single-CF-token DX!).
+  const cfOnlyEnv = { ...process.env };
+  delete cfOnlyEnv.POSTHOG_API_KEY;
 
   async function ensureTeardown() {
     if (!instanceName) return teardownResult;
     if (!teardownPromise) {
       const target = instanceName;
-      teardownPromise = teardownInstance(target)
+      teardownPromise = teardownInstance(target, (args) => recordCmd(args, "teardown"))
         .then((r) => {
           teardownResult = r;
           instanceName = null;
@@ -779,8 +806,12 @@ async function runRehearsal(flags) {
           window: { from: win.fromDay, to: win.toDay, days: win.actualDays, mid_day: win.midDay },
           teardown: teardownResult,
           timings_s: timings,
-          ...(importCounts ? { import_counts: importCounts } : {}),
-          ...(sampleSummary ? { sample: sampleSummary } : {}),
+          commands_executed: executedCommands.map((c) =>
+            maskInstanceName(redactText(c, [...secrets, ...piiIds])),
+          ),
+          ...(importOutput ? { import_output: importOutput } : {}),
+          ...(statusCheck ? { status_check: statusCheck } : {}),
+          ...(cleanupSecretResult ? { cleanup_secret: cleanupSecretResult } : {}),
         },
         secrets,
       );
@@ -802,11 +833,6 @@ async function runRehearsal(flags) {
       .then(() => trickle?.stop().catch(() => {}))
       .then(() => compTrickle?.stop().catch(() => {}))
       .then(() => ensureTeardown())
-      .then(() =>
-        ownedTempWorkDir
-          ? rm(ownedTempWorkDir, { recursive: true, force: true }).catch(() => {})
-          : undefined,
-      )
       .then(() => persistReportOnce(`interrupted by ${sig}`).catch(() => {}))
       .finally(() => {
         process.exit(sig === "SIGINT" ? 130 : 143);
@@ -816,17 +842,10 @@ async function runRehearsal(flags) {
   process.on("SIGTERM", onSignal);
 
   try {
-    let workDir = flags["work-dir"] ? resolve(flags["work-dir"]) : null;
-    if (!workDir && filesFlag.length === 0) {
-      ownedTempWorkDir = await mkdtemp(join(tmpdir(), "hapsu-poc6-work-"));
-      workDir = ownedTempWorkDir;
-    }
-
-    // 1. Provision disposable instance with pre-generated name (R4)
+    // 1. Provision disposable instance using the exact user command: `hapsu init ...`
     const tInit = Date.now();
     instanceName = plannedInstanceName;
     const initArgs = [
-      "cf",
       "init",
       "--name",
       plannedInstanceName,
@@ -837,17 +856,20 @@ async function runRehearsal(flags) {
       "--json",
     ];
     if (flags["single-token"]) initArgs.push("--single-token");
+    recordCmd(initArgs, "provision disposable instance");
     const initRes = await execHapsuCli(initArgs);
     if (initRes.code !== 0) {
       throw new Error(
-        `hapsu cf init exited ${initRes.code}: ${redactText(initRes.stderr.slice(-500), secrets)}`,
+        `hapsu init exited ${initRes.code}: ${redactText(initRes.stderr.slice(-500), secrets)}`,
       );
     }
     const initInfo = parseCfInitOutput(initRes.stdout);
     instanceName = initInfo.instance;
+    knownInstanceNames.add(instanceName);
     const { bucket, ingestUrl, writeKey, mcpToken } = initInfo;
     secrets.push(writeKey, mcpToken);
-    timings.cf_init_s = Math.round((Date.now() - tInit) / 1000);
+    timings.init_s = Math.round((Date.now() - tInit) / 1000);
+    process.stderr.write(`[poc6] init done in ${timings.init_s}s\n`);
 
     const engine = new BasinSqlClient({ accountId, bucket, token: dataToken, fetch });
     const cfApi = new CloudflareApi(cfToken, accountId, fetch);
@@ -856,77 +878,115 @@ async function runRehearsal(flags) {
       .replace(/[^0-9]/g, "")
       .slice(0, 14);
 
-    // 1b. Wait for `hapsu.events` and `hapsu.identity_edges` (from `cf init`'s verification track + $identify) to flush.
+    // 1b. Wait for `hapsu.events` and `hapsu.identity_edges` (from `init`'s verification track + $identify) to flush.
     const tPrime = Date.now();
     await waitForTablesReady(engine, projectId, startedAt);
     timings.tables_ready_s = Math.round((Date.now() - tPrime) / 1000);
+    process.stderr.write(`[poc6] tables ready in ${timings.tables_ready_s}s\n`);
 
     // 2. Start live event trickle throughout the entire historical import (Check 5, H2 + F4)
     trickle = startLiveTrickle(ingestUrl, writeKey, runTag, liveCount);
 
-    // 3. First import + --verify (Check 1 Completeness, fixed --now for H4)
+    // 3. First remote import using the exact user command (`hapsu import posthog ... --wait`)
     const tImp1 = Date.now();
-    const impArgs = [
+    const imp1Args = [
       "import",
       "posthog",
+      "--name",
+      instanceName,
+      "--posthog-project",
+      phProject,
+      "--posthog-host",
+      phHost,
       "--project",
       projectId,
-      "--instance",
+      "--from",
+      win.fromDay,
+      "--to",
+      win.toDay,
+      "--batch-days",
+      String(batchDays),
+      "--export-lookback-days",
+      String(lookbackDays),
+      "--now",
+      fixedNowIso,
+      "--wait",
+      "--yes",
+      "--json",
+    ];
+    recordCmd(imp1Args, "initial remote import (stores POSTHOG_API_KEY once)");
+    const imp1Res = await execHapsuCli(imp1Args);
+    const imp1 = tryParseJson(imp1Res.stdout);
+    timings.import_first_run_s = Math.round((Date.now() - tImp1) / 1000);
+    if (!imp1 || imp1Res.code !== 0) {
+      throw new Error(
+        `first remote import exited ${imp1Res.code}: ${redactText((imp1Res.stdout || imp1Res.stderr).slice(-800), secrets)}`,
+      );
+    }
+    importOutput = imp1.output ?? imp1;
+    process.stderr.write(
+      `[poc6] first import done in ${timings.import_first_run_s}s (status=${importOutput?.status ?? "?"}, rows=${importOutput?.rowsLoaded ?? "?"}, days=${importOutput?.daysLoaded ?? "?"})\n`,
+    );
+
+    const liveSummary = await trickle.stop();
+    trickle = null;
+
+    // 3b. Verify `hapsu status --name <instance> --json` shows import status & stored key
+    const statusArgs = ["status", "--name", instanceName, "--json"];
+    recordCmd(statusArgs, "inspect instance + import status");
+    const statusRes = await execHapsuCli(statusArgs, cfOnlyEnv);
+    const statusParsed = tryParseJson(statusRes.stdout);
+    statusCheck = {
+      ok:
+        statusRes.code === 0 &&
+        statusParsed?.import?.readable === true &&
+        statusParsed?.import?.posthog_api_key_stored === true,
+      exit_code: statusRes.code,
+      readable: statusParsed?.import?.readable ?? null,
+      posthog_api_key_stored: statusParsed?.import?.posthog_api_key_stored ?? null,
+      watermark_day: statusParsed?.import?.watermark_day ?? null,
+      latest_run_status: statusParsed?.import?.latest_run?.status ?? null,
+    };
+    if (!statusCheck.ok) {
+      throw new Error(
+        `hapsu status post-import check failed (exit=${statusRes.code}, readable=${statusCheck.readable}, key_stored=${statusCheck.posthog_api_key_stored})`,
+      );
+    }
+
+    // 4. Remote `--verify` using ONLY CLOUDFLARE_API_TOKEN (no POSTHOG_API_KEY in env, reuses saved profile!)
+    const tVer = Date.now();
+    const verifyArgs = [
+      "import",
+      "posthog",
+      "--name",
       instanceName,
+      "--verify",
       "--from",
       win.fromDay,
       "--to",
       win.toDay,
       "--now",
       fixedNowIso,
-      "--export-lookback-days",
-      String(lookbackDays),
-      "--verify",
+      "--wait",
       "--yes",
       "--json",
     ];
-    if (filesFlag.length > 0) {
-      for (const f of filesFlag) impArgs.push("--from-files", f);
-    } else {
-      impArgs.push("--posthog-project", phProject, "--posthog-host", phHost);
-    }
-    if (workDir) impArgs.push("--work-dir", workDir);
-
-    const imp1Res = await execHapsuCli(impArgs);
-    const imp1 = tryParseJson(imp1Res.stdout);
-    timings.import_first_run_s = Math.round((Date.now() - tImp1) / 1000);
-    if (!imp1) {
+    recordCmd(verifyArgs, "remote --verify (single CF token, saved profile & stored PostHog key)");
+    const verRes = await execHapsuCli(verifyArgs, cfOnlyEnv);
+    const verJson = tryParseJson(verRes.stdout);
+    timings.verify_s = Math.round((Date.now() - tVer) / 1000);
+    if (!verJson) {
       throw new Error(
-        `first import exited ${imp1Res.code} with non-JSON stdout: ${redactText(imp1Res.stderr.slice(-500), secrets)}`,
+        `remote --verify exited ${verRes.code} with non-JSON stdout: ${redactText(verRes.stderr.slice(-500), secrets)}`,
       );
     }
-    importCounts = imp1.staging?.counts ?? null;
 
     // Record Check 1 immediately so later check errors never lose it (R3).
-    checksById.set("completeness", evaluateCompleteness(imp1.verify));
-
-    const liveSummary = await trickle.stop();
-    trickle = null;
-
-    // 4. Persist real-export sample (F8)
-    try {
-      const sampleFiles =
-        filesFlag.length > 0
-          ? await resolveInputFiles(filesFlag)
-          : workDir
-            ? await findExportFilesRecursive(workDir)
-            : [];
-      if (sampleFiles.length > 0) {
-        sampleSummary = await inspectExportFiles(sampleFiles.slice(0, 5), {
-          projectId,
-          maxRows: SAMPLE_MAX_ROWS,
-        });
-      }
-    } catch (err) {
-      process.stderr.write(
-        `[poc6] sample inspection warning: ${redactText(err instanceof Error ? err.message : String(err), secrets)}\n`,
-      );
-    }
+    const c1 = evaluateCompleteness(verJson.verify ?? verJson);
+    checksById.set("completeness", c1);
+    process.stderr.write(
+      `[poc6] verify done in ${timings.verify_s}s (pass=${c1.pass}, hapsu=${c1.measured.hapsu_events}, mismatches=${c1.measured.mismatch_count}, omissions=${c1.measured.export_omission_pct}%)\n`,
+    );
 
     // 5. Check 5 (Repeatability & Coexistence) BEFORE GDPR/TTL mutate counts (F5, H6, R3)
     try {
@@ -943,10 +1003,30 @@ async function runRehearsal(flags) {
           `SELECT COUNT(*) AS n FROM hapsu.identity_edges WHERE project_id = ${sqlLit(projectId)} AND __ingest_ts >= TIMESTAMP '${s.from} 00:00:00' AND __ingest_ts < TIMESTAMP '${s.exclusiveEnd} 00:00:00'`,
       );
 
+      // Single-token repeat run (`--no-watermark`, no POSTHOG_API_KEY in env, reuses saved profile!)
       const tImp2 = Date.now();
-      const imp2Args = impArgs.filter((a) => a !== "--verify");
-      imp2Args.push("--no-watermark");
-      const imp2Res = await execHapsuCli(imp2Args);
+      const imp2Args = [
+        "import",
+        "posthog",
+        "--name",
+        instanceName,
+        "--from",
+        win.fromDay,
+        "--to",
+        win.toDay,
+        "--batch-days",
+        String(batchDays),
+        "--export-lookback-days",
+        String(lookbackDays),
+        "--now",
+        fixedNowIso,
+        "--no-watermark",
+        "--wait",
+        "--yes",
+        "--json",
+      ];
+      recordCmd(imp2Args, "repeat --no-watermark import (single CF token, idempotency check)");
+      const imp2Res = await execHapsuCli(imp2Args, cfOnlyEnv);
       const imp2 = tryParseJson(imp2Res.stdout);
       timings.import_repeat_run_s = Math.round((Date.now() - tImp2) / 1000);
 
@@ -981,17 +1061,22 @@ async function runRehearsal(flags) {
         startedAt,
       );
 
-      checksById.set(
-        "repeatability_and_coexistence",
-        evaluateRepeatabilityAndCoexistence({
-          secondRunStatus: imp2?.workflow?.output?.status ?? imp2?.status ?? `exit_${imp2Res.code}`,
-          eventsRowsAdded: afterRepeatEvents - beforeRepeatEvents,
-          edgesRowsAdded: afterRepeatEdges - beforeRepeatEdges,
-          remainingStagedObjects: remainingStagedKeys.length,
-          liveSentCount: liveSummary.sentCount,
-          liveSendErrors: liveSummary.errors.length,
-          liveFoundCount: liveFound,
-        }),
+      const c5 = evaluateRepeatabilityAndCoexistence({
+        secondRunStatus: imp2?.output?.status ?? imp2?.status ?? `exit_${imp2Res.code}`,
+        secondRunRowsLoaded:
+          typeof imp2?.output?.rowsLoaded === "number" ? imp2.output.rowsLoaded : undefined,
+        secondRunSkippedChunks:
+          typeof imp2?.output?.skippedChunks === "number" ? imp2.output.skippedChunks : undefined,
+        eventsRowsAdded: afterRepeatEvents - beforeRepeatEvents,
+        edgesRowsAdded: afterRepeatEdges - beforeRepeatEdges,
+        remainingStagedObjects: remainingStagedKeys.length,
+        liveSentCount: liveSummary.sentCount,
+        liveSendErrors: liveSummary.errors.length,
+        liveFoundCount: liveFound,
+      });
+      checksById.set("repeatability_and_coexistence", c5);
+      process.stderr.write(
+        `[poc6] repeat+coexistence done in ${timings.import_repeat_run_s}s (pass=${c5.pass}, events_added=${c5.measured.events_rows_added}, edges_added=${c5.measured.edges_rows_added}, staged_left=${c5.measured.remaining_staged_objects}, live=${liveFound}/${liveSummary.sentCount})\n`,
       );
     } catch (err) {
       checksById.set("repeatability_and_coexistence", {
@@ -1001,7 +1086,7 @@ async function runRehearsal(flags) {
         error: redactErr(err),
         measured: {},
         criterion:
-          "Repeat run adds 0 physical rows to events and identity_edges and leaves 0 staged objects under import/; all live events trickled during import are present",
+          "Repeat run adds 0 physical rows to events and identity_edges and leaves 0 staged objects under import/staging/; all live events trickled during import are present",
       });
     }
 
@@ -1013,11 +1098,16 @@ async function runRehearsal(flags) {
         (s) =>
           `SELECT COUNT(*) AS n FROM hapsu.identity_edges WHERE project_id = ${sqlLit(projectId)} AND edge_type = 'identify' AND __ingest_ts >= TIMESTAMP '${s.from} 00:00:00' AND __ingest_ts < TIMESTAMP '${s.exclusiveEnd} 00:00:00'`,
       );
-      const exportedIdentifyEdges = Number(imp1.staging?.counts?.acceptedEdges ?? 0);
-      const hogqlIdentifyEdges =
-        filesFlag.length === 0 && phProject && posthogKey
-          ? await queryPostHogIdentifyEdgeCount(phHost, phProject, posthogKey, slices)
-          : exportedIdentifyEdges;
+      const hogqlIdentifyEdges = await queryPostHogIdentifyEdgeCount(
+        phHost,
+        phProject,
+        posthogKey,
+        slices,
+      );
+      // Compare Hapsu's imported $identify edges against the real edge count staged by ImportWorkflow
+      // (exportedEdges summed from container `stage` reports) — never fabricate exported === imported!
+      const exportedIdentifyEdges =
+        typeof importOutput?.exportedEdges === "number" ? importOutput.exportedEdges : -1;
 
       const sampledAnonSet = new Set();
       for (let i = slices.length - 1; i >= 0 && sampledAnonSet.size < 100; i--) {
@@ -1046,7 +1136,7 @@ async function runRehearsal(flags) {
       let checkedAnonIds = 0;
       let firstLinkCutoffOmitted = 0;
       let firstLinkMismatches = 0;
-      if (filesFlag.length === 0 && phProject && posthogKey && sampledAnonIds.length > 0) {
+      if (sampledAnonIds.length > 0) {
         const { earliestAll, earliestWithin7dLag } = await queryPostHogFirstLinksForIds(
           phHost,
           phProject,
@@ -1097,10 +1187,21 @@ async function runRehearsal(flags) {
     }
 
     // 7. Check 3: Time & pruning invariants (F6 mid-window probe + F7 sliced queries, R3)
-    const importedDays = Array.isArray(imp1.staging?.days) ? [...imp1.staging.days].sort() : [];
+    let oldestImportedDay = win.fromDay;
     try {
-      const probeDay =
-        importedDays.length > 0 ? importedDays[Math.floor(importedDays.length / 2)] : win.midDay;
+      const firstRow = await sqlOneRow(
+        engine,
+        `SELECT MIN(__ingest_ts) AS first_ts FROM hapsu.events WHERE project_id = ${sqlLit(projectId)} AND __ingest_ts >= TIMESTAMP '${win.fromDay} 00:00:00' AND __ingest_ts < TIMESTAMP '${win.exclusiveEnd} 00:00:00'`,
+      );
+      if (firstRow?.first_ts) {
+        const isoDay = String(firstRow.first_ts).slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(isoDay)) oldestImportedDay = isoDay;
+      }
+    } catch {
+      // Fall back to win.fromDay
+    }
+    try {
+      const probeDay = win.midDay;
       const probeFrom = `${probeDay} 00:00:00`;
       const probeTo = `${addUtcDays(probeDay, 1)} 00:00:00`;
       const probeIngestFrom = `${addUtcDays(probeDay, -1)} 23:55:00`;
@@ -1217,7 +1318,7 @@ async function runRehearsal(flags) {
 
         const tGdpr = Date.now();
         // R6: Pass `--` before victimUserId so IDs starting with `-` are never parsed as flags.
-        const qRes = await execHapsuCli([
+        const qArgs = [
           "queue-delete-user",
           "--project",
           projectId,
@@ -1226,7 +1327,21 @@ async function runRehearsal(flags) {
           "--yes",
           "--",
           victimUserId,
-        ]);
+        ];
+        recordCmd(
+          [
+            "queue-delete-user",
+            "--project",
+            projectId,
+            "--bucket",
+            bucket,
+            "--yes",
+            "--",
+            "<victim-user-id>",
+          ],
+          "queue GDPR deletion of 1 small-footprint imported user",
+        );
+        const qRes = await execHapsuCli(qArgs);
         if (qRes.code === 0) {
           const gdprId = await cfApi.triggerWorkflow(
             `${instanceName}-jobs-gdpr`,
@@ -1335,7 +1450,6 @@ async function runRehearsal(flags) {
       // (c) Real TTL drop on the oldest actually-imported day partition (F2)
       const tTtl = Date.now();
       const todayUtc = startedAt.toISOString().slice(0, 10);
-      const oldestImportedDay = importedDays[0] ?? win.fromDay;
       const ttlRetentionDays = Math.max(1, daysBetweenUtc(todayUtc, oldestImportedDay) - 1);
       const ttlId = await cfApi.triggerWorkflow(`${instanceName}-jobs-ttl`, `p6-ttl-${runTag}`, {
         dryRun: false,
@@ -1379,6 +1493,29 @@ async function runRehearsal(flags) {
       });
     }
 
+    // 9. Post-cutover secret cleanup (`hapsu import posthog --cleanup-secret`, single CF token!)
+    try {
+      const cleanArgs = [
+        "import",
+        "posthog",
+        "--name",
+        instanceName,
+        "--cleanup-secret",
+        "--yes",
+        "--json",
+      ];
+      recordCmd(cleanArgs, "delete temporary POSTHOG_API_KEY secret from <instance>-jobs");
+      const cleanRes = await execHapsuCli(cleanArgs, cfOnlyEnv);
+      const cleanParsed = tryParseJson(cleanRes.stdout);
+      cleanupSecretResult = {
+        ok: cleanRes.code === 0 && cleanParsed?.ok === true,
+        exit_code: cleanRes.code,
+        status: cleanParsed?.status ?? null,
+      };
+    } catch (err) {
+      cleanupSecretResult = { ok: false, error: redactErr(err) };
+    }
+
     // Teardown BEFORE writing report so report records real teardown verification.
     await ensureTeardown();
     const verdict = await persistReportOnce(null);
@@ -1402,9 +1539,6 @@ async function runRehearsal(flags) {
       compTrickle = null;
     }
     await ensureTeardown();
-    if (ownedTempWorkDir) {
-      await rm(ownedTempWorkDir, { recursive: true, force: true }).catch(() => {});
-    }
     if (!reportWritten || reportPromise) {
       try {
         await persistReportOnce(fatalError ?? "aborted before completing all checks");
@@ -1425,9 +1559,9 @@ async function main() {
       "from-files": { type: "string", multiple: true },
       project: { type: "string" },
       days: { type: "string" },
+      "batch-days": { type: "string" },
       "sample-day": { type: "string" },
       "lookback-days": { type: "string" },
-      "work-dir": { type: "string" },
       "live-events": { type: "string" },
       "compaction-wait-minutes": { type: "string" },
       "single-token": { type: "boolean" },

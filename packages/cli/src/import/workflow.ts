@@ -225,19 +225,60 @@ function stripWorkflowStepCounter(rawName: string): string {
   return trimmed.replace(/-\d+$/, "");
 }
 
+/**
+ * Extracts a non-negative integer field from a Cloudflare Workflows step `output`.
+ * Cloudflare's `GET /workflows/{name}/instances/{id}` returns each step's `output` as a
+ * ~1 KiB truncated JSON string preview (e.g. `{"job":"prepare-run",...,"batch_count":73,...[truncated output]`),
+ * whereas unit tests may pass a parsed object. Handles both safely.
+ */
+function extractPreviewInt(output: unknown, key: string): number | null {
+  if (output && typeof output === "object" && !Array.isArray(output)) {
+    const out = output as Record<string, unknown>;
+    const report =
+      out.report && typeof out.report === "object" && !Array.isArray(out.report)
+        ? (out.report as Record<string, unknown>)
+        : out;
+    const val = report[key] ?? out[key];
+    if (typeof val === "number" && Number.isSafeInteger(val) && val >= 0) return val;
+    return null;
+  }
+  if (typeof output === "string" && output.length > 0) {
+    if (!output.endsWith("[truncated output]")) {
+      try {
+        const parsed = JSON.parse(output) as unknown;
+        const fromParsed = extractPreviewInt(parsed, key);
+        if (fromParsed !== null) return fromParsed;
+      } catch {
+        // Fall through to truncated-preview regex match
+      }
+    }
+    const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // Require a JSON value delimiter after the digits so mid-number truncation or floats never match.
+    const re = new RegExp(`"${escapedKey}"\\s*:\\s*(\\d+)(?=\\s*[,}\\]])`);
+    const match = re.exec(output);
+    if (match?.[1]) {
+      const n = Number.parseInt(match[1], 10);
+      if (Number.isSafeInteger(n) && n >= 0) return n;
+    }
+  }
+  return null;
+}
+
 function extractTotalBatches(steps: readonly WorkflowStepInfo[]): number | null {
   for (const step of steps) {
     if (!step.name || stripWorkflowStepCounter(step.name) !== "prepare-run") continue;
-    if (!step.output || typeof step.output !== "object") continue;
-    const out = step.output as Record<string, unknown>;
-    const report =
-      out.report && typeof out.report === "object" ? (out.report as Record<string, unknown>) : out;
     // Prefer scalar `batch_count` (placed near the start of prepare-run JSON so it survives ~1 KiB
     // Workflows output preview truncation) before falling back to `batches.length`.
-    if (typeof report.batch_count === "number" && Number.isInteger(report.batch_count)) {
-      return report.batch_count;
+    const batchCount = extractPreviewInt(step.output, "batch_count");
+    if (batchCount !== null) return batchCount;
+    if (step.output && typeof step.output === "object" && !Array.isArray(step.output)) {
+      const out = step.output as Record<string, unknown>;
+      const report =
+        out.report && typeof out.report === "object"
+          ? (out.report as Record<string, unknown>)
+          : out;
+      if (Array.isArray(report.batches)) return report.batches.length;
     }
-    if (Array.isArray(report.batches)) return report.batches.length;
   }
   return null;
 }
@@ -311,9 +352,8 @@ export function formatWorkflowProgress(info: WorkflowInstanceInfo): string {
           : `${prefix} · waiting for PostHog export`;
       }
       case "stage": {
-        const out = latest?.output as { report?: Record<string, unknown> } | undefined;
-        const rows = out?.report?.total_input_rows;
-        if (typeof rows === "number") {
+        const rows = extractPreviewInt(latest?.output, "total_input_rows");
+        if (rows !== null) {
           return `${prefix} · staged (${formatCompactCount(rows)} rows)`;
         }
         return `${prefix} · downloading & normalizing`;

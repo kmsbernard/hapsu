@@ -431,6 +431,65 @@ describe("Workflow progress, error-code & saved-profile helpers", () => {
       }),
     ).toBe("Stopping import container...");
 
+    // Real Cloudflare Workflows REST JSON-string truncated preview fixture (captured live from X5):
+    const liveTruncatedPrepare =
+      '{"job":"prepare-run","exitCode":0,"durationMs":3397,"report":{"ok":true,"job":"prepare-run","status":"ready","batch_count":73,"from_day":"2025-12-05","to_day":"2026-12-02","batches":[{"index":1,"batch_run_id":"r-b001[truncated output]';
+    const liveStageJsonString = JSON.stringify({
+      job: "stage",
+      exitCode: 0,
+      report: {
+        ok: true,
+        status: "staged",
+        total_input_rows: 148_184,
+        accepted_events: 107_666,
+      },
+    });
+    expect(
+      formatWorkflowProgress({
+        status: "running",
+        steps: [
+          { name: "prepare-run-1", success: true, output: liveTruncatedPrepare },
+          { name: "stage b001-1", success: true, output: liveStageJsonString },
+        ],
+      }),
+    ).toBe("Batch 1/73 · staged (148k rows)");
+    // Truncated mid-digit or float preview must NOT produce a fabricated row count!
+    expect(
+      formatWorkflowProgress({
+        status: "running",
+        steps: [
+          { name: "prepare-run-1", success: true, output: liveTruncatedPrepare },
+          {
+            name: "stage b001-1",
+            success: true,
+            output: '{"job":"stage","report":{"total_input_rows":148[truncated output]',
+          },
+        ],
+      }),
+    ).toBe("Batch 1/73 · downloading & normalizing");
+    expect(
+      formatWorkflowProgress({
+        status: "running",
+        steps: [
+          { name: "prepare-run-1", success: true, output: liveTruncatedPrepare },
+          {
+            name: "stage b001-1",
+            success: true,
+            output: '{"job":"stage","report":{"total_input_rows":1.5}}',
+          },
+        ],
+      }),
+    ).toBe("Batch 1/73 · downloading & normalizing");
+    expect(
+      formatWorkflowProgress({
+        status: "running",
+        steps: [
+          { name: "prepare-run-1", success: true, output: liveTruncatedPrepare },
+          { name: "export-wait b010 p4-1", success: null },
+        ],
+      }),
+    ).toBe("Batch 10/73 · waiting for PostHog export (poll 4)");
+
     // Real apps/jobs/src/run-job.ts error format: `<step>: exit <n>: [<code>] <reason>`
     expect(
       extractWorkflowErrorCode({

@@ -96,30 +96,55 @@ export function splitDateSlices(fromDay, toDay, sliceDays = 30) {
   return slices;
 }
 
-/** Check 1: Completeness. */
+/** Check 1: Completeness (accepts both camelCase and remote snake_case verify reports). */
 export function evaluateCompleteness(verify) {
+  const mismatches = Array.isArray(verify?.mismatches)
+    ? verify.mismatches
+    : Array.isArray(verify?.mismatches_sample)
+      ? verify.mismatches_sample
+      : null;
+  const mismatchCount =
+    typeof verify?.mismatch_count === "number"
+      ? verify.mismatch_count
+      : Array.isArray(mismatches)
+        ? mismatches.length
+        : -1;
+  const truncatedSlices = Array.isArray(verify?.truncatedSlices)
+    ? verify.truncatedSlices
+    : Array.isArray(verify?.truncated_slices)
+      ? verify.truncated_slices
+      : null;
+  const checkedPairs = Number(verify?.checkedPairs ?? verify?.checked_pairs ?? 0);
+  const sourceEvents = Number(verify?.totalSourceEvents ?? verify?.total_source_events ?? 0);
+  const explainedLoss = Number(verify?.totalExplainedLoss ?? verify?.total_explained_loss ?? 0);
+  const expectedImported = Number(
+    verify?.totalExpectedImported ?? verify?.total_exported_distinct ?? 0,
+  );
+  const hapsuEvents = Number(verify?.totalHapsuEvents ?? verify?.total_hapsu_events ?? 0);
+  const exportOmissions = Number(
+    verify?.totalExportOmissions ?? verify?.total_export_omissions ?? 0,
+  );
+  const omissionRatio = Number(verify?.exportOmissionRatio ?? verify?.export_omission_ratio ?? 0);
   const pass =
     Boolean(verify?.ok) &&
-    Array.isArray(verify?.mismatches) &&
-    verify.mismatches.length === 0 &&
-    Array.isArray(verify?.truncatedSlices) &&
-    verify.truncatedSlices.length === 0 &&
-    Number(verify?.totalHapsuEvents ?? 0) > 0;
-  const omissionRatio = Number(verify?.exportOmissionRatio ?? 0);
+    mismatchCount === 0 &&
+    Array.isArray(truncatedSlices) &&
+    truncatedSlices.length === 0 &&
+    hapsuEvents > 0;
   return {
     id: "completeness",
     name: "Completeness",
     pass,
     measured: {
-      checked_pairs: verify?.checkedPairs ?? 0,
-      source_events: verify?.totalSourceEvents ?? 0,
-      explained_loss: verify?.totalExplainedLoss ?? 0,
-      expected_imported: verify?.totalExpectedImported ?? 0,
-      hapsu_events: verify?.totalHapsuEvents ?? 0,
-      export_omissions: verify?.totalExportOmissions ?? 0,
+      checked_pairs: checkedPairs,
+      source_events: sourceEvents,
+      explained_loss: explainedLoss,
+      expected_imported: expectedImported,
+      hapsu_events: hapsuEvents,
+      export_omissions: exportOmissions,
       export_omission_pct: Number((omissionRatio * 100).toFixed(3)),
-      mismatch_count: verify?.mismatches?.length ?? 0,
-      truncated_slices: verify?.truncatedSlices?.length ?? 0,
+      mismatch_count: Math.max(mismatchCount, 0),
+      truncated_slices: truncatedSlices?.length ?? 0,
     },
     criterion:
       "Per-day, per-event-name Hapsu counts match PostHog export with 0 Hapsu loss (missing_in_hapsu=0), <=2% PostHog server-side >7d offline-lag export omissions, and 0 truncated slices",
@@ -243,10 +268,16 @@ export function findNewCompactionSnapshot(snapshots, baselineReplaceIds, baselin
 
 /** Check 5: Repeatability and coexistence. */
 export function evaluateRepeatabilityAndCoexistence(m) {
+  const validSecondStatus =
+    m.secondRunStatus === "noop" ||
+    m.secondRunStatus === "up_to_date" ||
+    (m.secondRunStatus === "loaded" &&
+      typeof m.secondRunRowsLoaded === "number" &&
+      m.secondRunRowsLoaded === 0);
   const pass =
     m.eventsRowsAdded === 0 &&
     m.edgesRowsAdded === 0 &&
-    (m.secondRunStatus === "noop" || m.secondRunStatus === "up_to_date") &&
+    validSecondStatus &&
     m.remainingStagedObjects === 0 &&
     m.liveSendErrors === 0 &&
     m.liveSentCount > 0 &&
@@ -257,6 +288,12 @@ export function evaluateRepeatabilityAndCoexistence(m) {
     pass,
     measured: {
       second_run_status: m.secondRunStatus,
+      ...(m.secondRunRowsLoaded !== undefined
+        ? { second_run_rows_loaded: m.secondRunRowsLoaded }
+        : {}),
+      ...(m.secondRunSkippedChunks !== undefined
+        ? { second_run_skipped_chunks: m.secondRunSkippedChunks }
+        : {}),
       events_rows_added: m.eventsRowsAdded,
       edges_rows_added: m.edgesRowsAdded,
       remaining_staged_objects: m.remainingStagedObjects,
@@ -265,7 +302,7 @@ export function evaluateRepeatabilityAndCoexistence(m) {
       live_found_count: m.liveFoundCount,
     },
     criterion:
-      "Repeat run adds 0 physical rows to events and identity_edges and leaves 0 staged objects under import/; all live events trickled during import are present",
+      "Repeat run adds 0 physical rows to events and identity_edges and leaves 0 staged objects under import/staging/; all live events trickled during import are present",
   };
 }
 
