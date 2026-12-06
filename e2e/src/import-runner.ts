@@ -104,7 +104,7 @@ export interface ImportE2eDeps {
   readonly env: Readonly<Record<string, string | undefined>>;
   /** Overrideable approval reader for offline unit tests (defaults to `inspectStateDir`). */
   readonly checkApproval?: () => ApprovalCheckResult;
-  /** Overrideable R2 staging object lister for offline tests (defaults to `R2Store.list`). */
+  /** Overrideable R2 staging object lister for offline tests (defaults to SigV4 ListObjectsV2 on R2). */
   readonly listStagingObjects?: (bucket: string, prefix: string) => Promise<readonly string[]>;
 }
 
@@ -819,6 +819,7 @@ export async function runImportE2e(
           skipRemaining("verify_rows", "skipped because import_run failed");
         } else {
           // --- Stage 4: verify_rows ---
+          const ROW_QUERY_LIMIT = 10_000;
           const eventCols = [...TABLES.events.fields.map((f) => f.name), "__ingest_ts"];
           const edgeCols = [...TABLES.identity_edges.fields.map((f) => f.name), "__ingest_ts"];
           const windowStart = `${addDaysUtc(normalizedRange.from, -1)}T00:00:00Z`;
@@ -831,12 +832,13 @@ export async function runImportE2e(
                 `WHERE __ingest_ts >= TIMESTAMP ${sqlString(windowStart)} ` +
                 `AND __ingest_ts < TIMESTAMP ${sqlString(windowEnd)} ` +
                 `AND project_id = ${sqlString(config.project)} ` +
-                `ORDER BY event_id`,
+                `ORDER BY event_id LIMIT ${ROW_QUERY_LIMIT}`,
             });
             const edRes = await callMcpTool(deps.fetch, activeMcpUrl, activeMcpToken, "run_sql", {
               sql:
                 `SELECT ${edgeCols.join(", ")} FROM hapsu.identity_edges ` +
-                `WHERE project_id = ${sqlString(config.project)}`,
+                `WHERE project_id = ${sqlString(config.project)} ` +
+                `LIMIT ${ROW_QUERY_LIMIT}`,
             });
 
             const queryOk =
@@ -851,7 +853,15 @@ export async function runImportE2e(
             });
             if (!queryOk) return undefined;
 
-            const events = (evRes.envelope?.rows ?? []).map((row) =>
+            const rawEvRows = evRes.envelope?.rows ?? [];
+            const rawEdRows = edRes.envelope?.rows ?? [];
+            checks.push({
+              name: "rows_not_truncated",
+              ok: rawEvRows.length < ROW_QUERY_LIMIT && rawEdRows.length < ROW_QUERY_LIMIT,
+              detail: `events=${rawEvRows.length}/${ROW_QUERY_LIMIT}, edges=${rawEdRows.length}/${ROW_QUERY_LIMIT}`,
+            });
+
+            const events = rawEvRows.map((row) =>
               mapSqlRowToTableRow<EventsRow>(
                 evRes.envelope?.columns ?? eventCols,
                 row,

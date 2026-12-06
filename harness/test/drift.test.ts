@@ -1,5 +1,11 @@
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { evaluateSdkDrift, fetchLatestRegistryVersion, parseDriftArgs } from "../cli/drift.ts";
+import {
+  buildSnapshotFromFixtureDir,
+  evaluateSdkDrift,
+  fetchLatestRegistryVersion,
+  parseDriftArgs,
+} from "../cli/drift.ts";
 import {
   classifyRetryAttempts,
   compareRecordingsNormalized,
@@ -8,6 +14,7 @@ import {
   type NormalizedRecordingSnapshot,
   type ProtocolHarness,
 } from "../core/index.ts";
+import { revenuecatManifest } from "../protocols/index.ts";
 import { BUILTIN_RUNTIMES } from "../runtimes/index.ts";
 
 function baseSnapshot(
@@ -252,6 +259,29 @@ describe("H7 normalized SDK drift comparison (§11)", () => {
     });
     expect(compareRecordingsNormalized(committed, badType).verdict).toBe("BROKEN");
 
+    // Faults snapshot compared with itself must stay COMPATIBLE (B1).
+    const faultsSnap = baseSnapshot({
+      requests: [...committed.requests, { ...firstReq, status: 429 }],
+    });
+    expect(compareRecordingsNormalized(faultsSnap, faultsSnap).verdict).toBe("COMPATIBLE");
+
+    // Semantic header value change (`content-type` or `content-encoding`) -> NEEDS_REVIEW (N20).
+    const changedCt = baseSnapshot({
+      requests: [{ ...firstReq, headers: { ...firstReq.headers, "content-type": "text/plain" } }],
+    });
+    expect(compareRecordingsNormalized(committed, changedCt).verdict).toBe("NEEDS_REVIEW");
+
+    const addedGzip = baseSnapshot({
+      requests: [{ ...firstReq, headers: { ...firstReq.headers, "content-encoding": "gzip" } }],
+    });
+    expect(compareRecordingsNormalized(committed, addedGzip).verdict).toBe("NEEDS_REVIEW");
+
+    // Inflated row count -> NEEDS_REVIEW (N20).
+    const firstRow = committed.rows[0];
+    if (!firstRow) throw new Error("expected row");
+    const inflatedRows = baseSnapshot({ rows: [firstRow, firstRow, firstRow] });
+    expect(compareRecordingsNormalized(committed, inflatedRows).verdict).toBe("NEEDS_REVIEW");
+
     // Delivered fault regressed to dropped
     const faultDropped = baseSnapshot({
       faults: [
@@ -398,9 +428,49 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
       async () => new Response("", { status: 503 }),
     );
     expect(reg.ok).toBe(false);
-    expect(parseDriftArgs(["--protocol", "p", "--check-versions-only", "--json"])).toEqual({
+
+    // Version-only update -> UPDATE_AVAILABLE (non-issue) and registry outage -> CHECK_ERROR (non-issue, B1/N19).
+    const versionOnly = await evaluateSdkDrift({
+      protocols: [fakeManifest],
+      runtimes: BUILTIN_RUNTIMES,
+      checkVersionsOnly: true,
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes("pkg-py")) return new Response("", { status: 503 });
+        if (url.includes("pkg-web")) {
+          return new Response(JSON.stringify({ version: "2.1.0" }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ version: "3.0.0" }), { status: 200 });
+      },
+    });
+    const voBySender = Object.fromEntries(versionOnly.results.map((r) => [r.sender, r.verdict]));
+    expect(voBySender.python).toBe("CHECK_ERROR");
+    expect(voBySender.web).toBe("UPDATE_AVAILABLE");
+    expect(versionOnly.needsIssue).toBe(false);
+
+    // Real Format 2 fixture directory snapshot builds cleanly and compares COMPATIBLE with itself (B1).
+    const rcFixturesDir = path.resolve(
+      import.meta.dirname,
+      "../../fixtures/revenuecat/webhook/1.0/constructed",
+    );
+    const rcSnap = await buildSnapshotFromFixtureDir(revenuecatManifest, rcFixturesDir);
+    expect(rcSnap.requests.length).toBeGreaterThan(0);
+    expect(rcSnap.rows.length).toBeGreaterThan(0);
+    expect(compareRecordingsNormalized(rcSnap, rcSnap).verdict).toBe("COMPATIBLE");
+
+    expect(
+      parseDriftArgs([
+        "--protocol",
+        "p",
+        "--candidate-dir",
+        "/tmp/cand",
+        "--check-versions-only",
+        "--json",
+      ]),
+    ).toEqual({
       ok: true,
       protocol: "p",
+      candidateDir: "/tmp/cand",
       checkVersionsOnly: true,
       json: true,
       markdown: false,

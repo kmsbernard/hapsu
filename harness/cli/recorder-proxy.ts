@@ -7,6 +7,7 @@ import https from "node:https";
 import path from "node:path";
 import {
   bytesToBase64,
+  type DecodedRequest,
   type Format2FixtureFile,
   findStubResponse,
   type ProtocolHarness,
@@ -23,6 +24,19 @@ export const DEFAULT_RECORDED_HEADER_ALLOWLIST = new Set([
   "origin",
   "access-control-request-method",
   "access-control-request-headers",
+]);
+
+const FORWARDED_RESPONSE_HEADERS = new Set([
+  "content-type",
+  "retry-after",
+  "cache-control",
+  "vary",
+  "access-control-allow-origin",
+  "access-control-allow-methods",
+  "access-control-allow-headers",
+  "access-control-allow-credentials",
+  "access-control-expose-headers",
+  "access-control-max-age",
 ]);
 
 export interface PlannedFaultStep {
@@ -56,6 +70,8 @@ export interface RecorderProxyOptions {
   readonly tls?: { readonly key: string | Buffer; readonly cert: string | Buffer } | undefined;
   readonly allowAnyKey?: boolean | undefined;
   readonly initialPlan?: readonly PlannedFaultStep[] | undefined;
+  /** Whether planned fault responses are persisted as Format 2 fixtures (default: false, B2). */
+  readonly recordPlannedFaults?: boolean | undefined;
 }
 
 export interface RecorderProxyHandle {
@@ -106,7 +122,7 @@ function takeFault(
 /**
  * Starts one unified manifest-driven recorder proxy (HTTP or HTTPS, port 0 by default)
  * supporting stub or forwarded upstreams, planned fault injection, fail-closed key guards,
- * unknown-request capture, and Format 2 fixture persistence (§5, §6.1, §8).
+ * unknown-request capture with redaction, and Format 2 fixture persistence (§5, §6.1, §8).
  */
 export async function createRecorderProxy(
   options: RecorderProxyOptions,
@@ -129,181 +145,239 @@ export async function createRecorderProxy(
   }
 
   const handler = async (req: http.IncomingMessage, res: http.ServerResponse) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) {
-      chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
-    }
-    const rawBody = Buffer.concat(chunks);
-    const parsedUrl = new URL(req.url ?? "/", `http://${host}`);
-    const method = (req.method ?? "POST").toUpperCase();
-    const headers = filterRecordedHeaders(req.headers, extraAllowedHeaders);
-
-    const rawReq: RawRequest = {
-      method,
-      path: parsedUrl.pathname,
-      query: parsedUrl.search.startsWith("?") ? parsedUrl.search.slice(1) : "",
-      headers,
-      body: rawBody.length > 0 ? new Uint8Array(rawBody) : null,
-    };
-
-    let matchedManifest: ProtocolHarness | null = null;
-    let routeKind: "ingest" | "aux" | "unknown" = "unknown";
-    let classifiedSenderId: string | undefined;
-
-    for (const manifest of options.manifests) {
-      const cls = manifest.wire.classify(rawReq);
-      if (cls.kind !== "unknown") {
-        matchedManifest = manifest;
-        routeKind = cls.kind;
-        classifiedSenderId = cls.sender;
-        break;
+    try {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) {
+        chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
       }
-    }
+      const rawBody = Buffer.concat(chunks);
+      const parsedUrl = new URL(req.url ?? "/", `http://${host}`);
+      const method = (req.method ?? "POST").toUpperCase();
+      const headers = filterRecordedHeaders(req.headers, extraAllowedHeaders);
 
-    const activeManifest = matchedManifest ?? options.manifests[0] ?? null;
-    const decoded = activeManifest
-      ? await activeManifest.wire.decode(rawReq)
-      : { text: rawBody.length > 0 ? rawBody.toString("utf8") : null, json: null };
+      const rawReq: RawRequest = {
+        method,
+        path: parsedUrl.pathname,
+        query: parsedUrl.search.startsWith("?") ? parsedUrl.search.slice(1) : "",
+        headers,
+        body: rawBody.length > 0 ? new Uint8Array(rawBody) : null,
+      };
 
-    // Fail-closed key check across all registered manifests (§6.1).
-    if (!options.allowAnyKey) {
-      const foundKeys = new Set<string>();
-      for (const m of options.manifests) {
-        const d = m === activeManifest ? decoded : await m.wire.decode(rawReq);
-        for (const k of m.wire.findKeys(d, rawReq)) {
-          if (k) foundKeys.add(k);
+      let matchedManifest: ProtocolHarness | null = null;
+      let routeKind: "ingest" | "aux" | "unknown" = "unknown";
+      let classifiedSenderId: string | undefined;
+
+      for (const manifest of options.manifests) {
+        const cls = manifest.wire.classify(rawReq);
+        if (cls.kind !== "unknown") {
+          matchedManifest = manifest;
+          routeKind = cls.kind;
+          classifiedSenderId = cls.sender;
+          break;
         }
       }
-      const unknownKeys = [...foundKeys].filter((k) => !allowedFakeKeys.has(k));
-      if (unknownKeys.length > 0) {
-        refusedKeyCount++;
-        res.writeHead(403, { "content-type": "application/json" });
+
+      const activeManifest = matchedManifest ?? options.manifests[0] ?? null;
+      let decoded: DecodedRequest;
+      try {
+        decoded = activeManifest
+          ? await activeManifest.wire.decode(rawReq)
+          : { text: rawBody.length > 0 ? rawBody.toString("utf8") : null, json: null };
+      } catch (err) {
+        res.writeHead(400, { "content-type": "application/json" });
         res.end(
           JSON.stringify({
-            error: "refused_non_fake_key",
-            detail:
-              "Recorder refused to write a request carrying a key not listed in manifest fakeKeys.",
+            error: "decode_failed",
+            detail: err instanceof Error ? err.message : String(err),
           }),
         );
         return;
       }
-    }
 
-    // Apply planned fault step if active for this route kind.
-    const fault = takeFault(plan, routeKind);
-    let respStatus = 200;
-    let respHeaders: Record<string, string> = { "content-type": "application/json" };
-    let respBody: unknown = { ok: true };
-    let answeredBy: "plan" | "stub" | "forward" = "stub";
+      // Fail-closed key check across all registered manifests (§6.1).
+      const foundKeys = new Set<string>();
+      if (!options.allowAnyKey) {
+        for (const m of options.manifests) {
+          let d = decoded;
+          if (m !== activeManifest) {
+            try {
+              d = await m.wire.decode(rawReq);
+            } catch {
+              continue;
+            }
+          }
+          for (const k of m.wire.findKeys(d, rawReq)) {
+            if (k) foundKeys.add(k);
+          }
+        }
+        const unknownKeys = [...foundKeys].filter((k) => !allowedFakeKeys.has(k));
+        if (unknownKeys.length > 0) {
+          refusedKeyCount++;
+          res.writeHead(403, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              error: "refused_non_fake_key",
+              detail:
+                "Recorder refused to write a request carrying a key not listed in manifest fakeKeys.",
+            }),
+          );
+          return;
+        }
+      }
 
-    if (fault) {
-      answeredBy = "plan";
-      if (fault.action === "drop") {
-        seq++;
-        exchanges.push({
-          seq,
-          protocol: matchedManifest?.protocol ?? null,
-          routeKind,
-          method,
-          path: rawReq.path,
-          status: 0,
-          answeredBy: "plan",
-          fixturePath: null,
+      // Apply planned fault step if active for this route kind.
+      const fault = takeFault(plan, routeKind);
+      let respStatus = 200;
+      let respHeaders: Record<string, string> = { "content-type": "application/json" };
+      let respBody: unknown = { ok: true };
+      let answeredBy: "plan" | "stub" | "forward" = "stub";
+
+      if (fault) {
+        answeredBy = "plan";
+        if (fault.action === "drop") {
+          seq++;
+          exchanges.push({
+            seq,
+            protocol: matchedManifest?.protocol ?? null,
+            routeKind,
+            method,
+            path: rawReq.path,
+            status: 0,
+            answeredBy: "plan",
+            fixturePath: null,
+          });
+          req.socket.destroy();
+          return;
+        }
+        respStatus = fault.status ?? 503;
+        respHeaders = { "content-type": "application/json", ...(fault.headers ?? {}) };
+        respBody = fault.body ?? { error: "planned_fault", status: respStatus };
+      } else if (options.upstream === "stub") {
+        answeredBy = "stub";
+        const stub = (matchedManifest
+          ? findStubResponse(matchedManifest.wire, method, rawReq.path)
+          : null) ?? {
+          status: routeKind === "unknown" ? 404 : 200,
+          body: routeKind === "unknown" ? { error: "unknown_route" } : { ok: true },
+        };
+        respStatus = stub.status;
+        respHeaders = { "content-type": "application/json", ...(stub.headers ?? {}) };
+        respBody = stub.body;
+      } else {
+        answeredBy = "forward";
+        const base = options.upstream.forwardUrl.replace(/\/$/, "");
+        const targetUrl = `${base}${rawReq.path}${rawReq.query ? `?${rawReq.query}` : ""}`;
+        let fwdRes: Response;
+        try {
+          fwdRes = await fetch(targetUrl, {
+            method,
+            headers,
+            ...(rawBody.length > 0 ? { body: rawBody } : {}),
+          });
+        } catch (err) {
+          res.writeHead(502, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              error: "upstream_unreachable",
+              detail: err instanceof Error ? err.message : String(err),
+            }),
+          );
+          return;
+        }
+        respStatus = fwdRes.status;
+        respHeaders = {};
+        fwdRes.headers.forEach((v, k) => {
+          if (FORWARDED_RESPONSE_HEADERS.has(k.toLowerCase())) {
+            respHeaders[k.toLowerCase()] = v;
+          }
         });
-        req.socket.destroy();
-        return;
+        if (!respHeaders["content-type"]) respHeaders["content-type"] = "application/json";
+        const text = await fwdRes.text();
+        try {
+          respBody = text ? JSON.parse(text) : null;
+        } catch {
+          respBody = text;
+        }
       }
-      respStatus = fault.status ?? 503;
-      respHeaders = { "content-type": "application/json", ...(fault.headers ?? {}) };
-      respBody = fault.body ?? { error: "planned_fault", status: respStatus };
-    } else if (options.upstream === "stub") {
-      answeredBy = "stub";
-      const stub = (activeManifest
-        ? findStubResponse(activeManifest.wire, method, rawReq.path)
-        : null) ?? {
-        status: routeKind === "unknown" ? 404 : 200,
-        body: routeKind === "unknown" ? { error: "unknown_route" } : { ok: true },
-      };
-      respStatus = stub.status;
-      respHeaders = { "content-type": "application/json", ...(stub.headers ?? {}) };
-      respBody = stub.body;
-    } else {
-      answeredBy = "forward";
-      const base = options.upstream.forwardUrl.replace(/\/$/, "");
-      const targetUrl = `${base}${rawReq.path}${rawReq.query ? `?${rawReq.query}` : ""}`;
-      const fwdRes = await fetch(targetUrl, {
-        method,
-        headers,
-        ...(rawBody.length > 0 ? { body: rawBody } : {}),
-      });
-      respStatus = fwdRes.status;
-      const ct = fwdRes.headers.get("content-type") ?? "application/json";
-      respHeaders = { "content-type": ct };
-      const text = await fwdRes.text();
-      try {
-        respBody = text ? JSON.parse(text) : null;
-      } catch {
-        respBody = text;
-      }
-    }
 
-    seq++;
-    let fixturePath: string | null = null;
-    if (options.outDir) {
-      const sender = options.defaultSender ??
-        (classifiedSenderId
-          ? activeManifest?.senders.find((s) => s.id === classifiedSenderId)
-          : undefined) ??
-        activeManifest?.senders[0] ?? { id: "unknown", version: "0.0.0" };
-      const scenario =
-        options.scenario ?? (routeKind === "unknown" ? "unknown" : "recorded-delivery");
-      const fixture: Format2FixtureFile = {
-        format: 2,
-        scenario,
+      seq++;
+      let fixturePath: string | null = null;
+      const shouldWriteFixture =
+        Boolean(options.outDir) && (answeredBy !== "plan" || options.recordPlannedFaults === true);
+      if (shouldWriteFixture && options.outDir) {
+        const sender =
+          options.defaultSender ??
+          (routeKind === "unknown"
+            ? { id: "unknown", version: "0.0.0" }
+            : ((classifiedSenderId
+                ? matchedManifest?.senders.find((s) => s.id === classifiedSenderId)
+                : undefined) ??
+              matchedManifest?.senders[0] ?? { id: "unknown", version: "0.0.0" }));
+        const scenario =
+          options.scenario ?? (routeKind === "unknown" ? "unknown" : "recorded-delivery");
+        // Fail-closed on unknown routes (N24): do not persist query/body unless a fake key was verified.
+        const redactUnknownPayload =
+          routeKind === "unknown" && !options.allowAnyKey && foundKeys.size === 0;
+        const fixture: Format2FixtureFile = {
+          format: 2,
+          scenario,
+          seq,
+          origin: "recorded",
+          upstream: options.upstream === "stub" ? "stub" : "worker",
+          sender: { id: sender.id, version: sender.version },
+          received_at: new Date().toISOString(),
+          client_ip: "192.0.2.10",
+          request: {
+            method,
+            path: rawReq.path,
+            query: redactUnknownPayload ? "" : rawReq.query,
+            headers,
+            body_base64: redactUnknownPayload ? "" : bytesToBase64(new Uint8Array(rawBody)),
+            body_text: redactUnknownPayload ? null : decoded.text,
+          },
+          response: {
+            status: respStatus,
+            ...(Object.keys(respHeaders).length > 0 ? { headers: respHeaders } : {}),
+            body: respBody,
+          },
+        };
+        const fileName = `${scenario}-${String(seq).padStart(2, "0")}.json`;
+        fixturePath = path.join(options.outDir, fileName);
+        fs.writeFileSync(fixturePath, `${JSON.stringify(fixture, null, 2)}\n`, "utf8");
+        recordedFiles.push(fixturePath);
+      }
+
+      exchanges.push({
         seq,
-        origin: "recorded",
-        upstream: options.upstream === "stub" ? "stub" : "worker",
-        sender: { id: sender.id, version: sender.version },
-        received_at: new Date().toISOString(),
-        client_ip: "192.0.2.10",
-        request: {
-          method,
-          path: rawReq.path,
-          query: rawReq.query,
-          headers,
-          body_base64: bytesToBase64(new Uint8Array(rawBody)),
-          body_text: decoded.text,
-        },
-        response: {
-          status: respStatus,
-          ...(Object.keys(respHeaders).length > 0 ? { headers: respHeaders } : {}),
-          body: respBody,
-        },
-      };
-      const fileName = `${scenario}-${String(seq).padStart(2, "0")}.json`;
-      fixturePath = path.join(options.outDir, fileName);
-      fs.writeFileSync(fixturePath, `${JSON.stringify(fixture, null, 2)}\n`, "utf8");
-      recordedFiles.push(fixturePath);
-    }
+        protocol: matchedManifest?.protocol ?? null,
+        routeKind,
+        method,
+        path: rawReq.path,
+        status: respStatus,
+        answeredBy,
+        fixturePath,
+      });
 
-    exchanges.push({
-      seq,
-      protocol: matchedManifest?.protocol ?? null,
-      routeKind,
-      method,
-      path: rawReq.path,
-      status: respStatus,
-      answeredBy,
-      fixturePath,
-    });
-
-    res.writeHead(respStatus, respHeaders);
-    if (respStatus === 204 || respBody === null || respBody === undefined) {
-      res.end();
-    } else if (typeof respBody === "string") {
-      res.end(respBody);
-    } else {
-      res.end(JSON.stringify(respBody));
+      res.writeHead(respStatus, respHeaders);
+      if (respStatus === 204 || respBody === null || respBody === undefined) {
+        res.end();
+      } else if (typeof respBody === "string") {
+        res.end(respBody);
+      } else {
+        res.end(JSON.stringify(respBody));
+      }
+    } catch (err) {
+      if (!res.headersSent) {
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            error: "recorder_internal_error",
+            detail: err instanceof Error ? err.message : String(err),
+          }),
+        );
+      } else {
+        res.end();
+      }
     }
   };
 

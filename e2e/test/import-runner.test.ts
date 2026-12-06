@@ -380,4 +380,33 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
     expect(report.teardown_ok).toBe(true);
     expect(rig.cliCalls.some((c) => c.args[0] === "teardown")).toBe(true);
   });
+
+  it("returns BLOCKED_CREDENTIALS and BLOCKED_ENV (missing CF token) with zero Cloudflare calls, and fails when teardown leaves leftovers (N9)", async () => {
+    const credRig = await createRig();
+    const credSpec = makeFakeSpec({
+      preflightCheckB: async () => ({
+        ok: false,
+        verdict: "BLOCKED_CREDENTIALS",
+        detail: "Missing seeded export API key",
+      }),
+    });
+    const credReport = await runImportE2e(credSpec, credRig.config, credRig.deps);
+    expect(credReport.verdict).toBe("BLOCKED_CREDENTIALS");
+    expect(credRig.cliCalls).toEqual([]);
+
+    const envRig = await createRig();
+    const envReport = await runImportE2e(
+      makeFakeSpec(),
+      { ...envRig.config, apiToken: "" },
+      envRig.deps,
+    );
+    expect(envReport.verdict).toBe("BLOCKED_ENV");
+    expect(envRig.cliCalls).toEqual([]);
+
+    const leftoverRig = await createRig({ teardownLeftovers: ["bucket hapsu-import-abc123"] });
+    const leftoverReport = await runImportE2e(makeFakeSpec(), leftoverRig.config, leftoverRig.deps);
+    expect(leftoverReport.verdict).toBe("FAIL");
+    expect(leftoverReport.teardown_ok).toBe(false);
+    expect(leftoverReport.leftovers).toEqual(["bucket hapsu-import-abc123"]);
+  });
 });

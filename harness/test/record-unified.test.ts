@@ -68,34 +68,56 @@ describe("H4 unified manifest-driven recorder proxy (§5)", () => {
       expect(await ok.json()).toEqual({ success: true });
       expect(proxy.exchanges.at(-1)?.answeredBy).toBe("stub");
 
-      // 5. Unknown request is still recorded (never silently dropped).
-      const unk = await fetch(`${proxy.url}/unmapped/telemetry/ping`, {
+      // 5. Unknown request is still recorded (never silently dropped) with sender="unknown"
+      //    and query/body redacted because no fake key was verified (B2, N24).
+      const unk = await fetch(`${proxy.url}/unmapped/telemetry/ping?api_key=UNLISTED_SECRET_999`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ok: true }),
+        body: JSON.stringify({ secret: "should-not-hit-disk" }),
       });
       expect(unk.status).toBe(404);
       expect(proxy.exchanges.at(-1)?.routeKind).toBe("unknown");
-      expect(proxy.recordedFiles).toHaveLength(4);
+      // Planned 429 fault is NOT written to recordedFiles by default (B2): 3 files (aux, ok ingest, unknown).
+      expect(proxy.recordedFiles).toHaveLength(3);
 
-      const lastFixturePath = proxy.recordedFiles[2];
-      if (!lastFixturePath) throw new Error("expected recorded fixture");
-      const saved = JSON.parse(fs.readFileSync(lastFixturePath, "utf8")) as Format2FixtureFile;
+      const okFixturePath = proxy.recordedFiles[1];
+      if (!okFixturePath) throw new Error("expected recorded ingest fixture");
+      const saved = JSON.parse(fs.readFileSync(okFixturePath, "utf8")) as Format2FixtureFile;
       expect(saved.format).toBe(2);
       expect(saved.origin).toBe("recorded");
       expect(saved.upstream).toBe("stub");
       expect(saved.request.path).toBe("/v1/batch");
+
+      const unkFixturePath = proxy.recordedFiles[2];
+      if (!unkFixturePath) throw new Error("expected unknown fixture");
+      const savedUnk = JSON.parse(fs.readFileSync(unkFixturePath, "utf8")) as Format2FixtureFile;
+      expect(savedUnk.sender.id).toBe("unknown");
+      expect(savedUnk.request.query).toBe("");
+      expect(savedUnk.request.body_text).toBeNull();
+      expect(savedUnk.request.body_base64).toBe("");
+
+      // 6. Malformed gzip body returns clean HTTP 400 without hanging/crashing (B2).
+      const badGzip = await fetch(`${proxy.url}/batch/`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "content-encoding": "gzip" },
+        body: "not-a-gzip-stream",
+      });
+      expect(badGzip.status).toBe(400);
     } finally {
       await proxy.close();
       fs.rmSync(outDir, { recursive: true, force: true });
     }
   });
 
-  it("forwards requests to a live upstream server when upstream.forwardUrl is configured", async () => {
+  it("forwards requests preserving Retry-After/CORS headers and returns 502 when upstream is unreachable (B2)", async () => {
     const received: string[] = [];
     const upstream = http.createServer((req, res) => {
       received.push(`${req.method ?? ""} ${req.url ?? ""}`);
-      res.writeHead(200, { "content-type": "application/json" });
+      res.writeHead(200, {
+        "content-type": "application/json",
+        "retry-after": "7",
+        "access-control-allow-origin": "*",
+      });
       res.end(JSON.stringify({ status: 1, forwarded: true }));
     });
     await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", () => r()));
@@ -121,13 +143,28 @@ describe("H4 unified manifest-driven recorder proxy (§5)", () => {
         }),
       });
       expect(res.status).toBe(200);
+      expect(res.headers.get("retry-after")).toBe("7");
+      expect(res.headers.get("access-control-allow-origin")).toBe("*");
       expect(await res.json()).toEqual({ status: 1, forwarded: true });
       expect(received).toEqual(["POST /batch/"]);
       expect(proxy.exchanges[0]?.answeredBy).toBe("forward");
       expect(proxy.recordedFiles).toHaveLength(1);
+
+      // Shut down upstream -> proxy must respond cleanly with 502 instead of hanging/crashing.
+      await new Promise<void>((r) => upstream.close(() => r()));
+      const downRes = await fetch(`${proxy.url}/batch/`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          api_key: fakeKey,
+          batch: [
+            { event: "view2", distinct_id: "u1", uuid: "019ac9e2-0000-7000-8000-000000000002" },
+          ],
+        }),
+      });
+      expect(downRes.status).toBe(502);
     } finally {
       await proxy.close();
-      await new Promise<void>((r) => upstream.close(() => r()));
       fs.rmSync(outDir, { recursive: true, force: true });
     }
   });

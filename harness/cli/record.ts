@@ -240,6 +240,10 @@ export function buildRecordDispatchPlan(
       path.join(repoRoot, "poc/5/rn-recorder/recorder/recorder.ts"),
       "--upstream",
       parsed.upstream,
+      "--protocol",
+      manifest.protocol,
+      "--sender",
+      sender.id,
       ...(parsed.outDir ? ["--format2-out", parsed.outDir] : []),
     ];
     if (parsed.interactive) {
@@ -258,7 +262,7 @@ export function buildRecordDispatchPlan(
       runtime: sender.runtime,
       protocol: manifest.protocol,
       sender: sender.id,
-      message: `BLOCKED_NEEDS_HUMAN: ${manifest.protocol}/${sender.id} (${sender.runtime}) requires a person with a device or emulator. Re-run with \`--interactive\` or start \`node --experimental-strip-types poc/5/rn-recorder/recorder/recorder.ts --upstream ${parsed.upstream}\`.`,
+      message: `BLOCKED_NEEDS_HUMAN: ${manifest.protocol}/${sender.id} (${sender.runtime}) requires a person with a device or emulator. Re-run with \`--interactive\` or start \`node --experimental-strip-types poc/5/rn-recorder/recorder/recorder.ts --upstream ${parsed.upstream} --protocol ${manifest.protocol} --sender ${sender.id} --format2-out ${parsed.outDir ?? "fixtures"}\`.`,
     };
   }
 

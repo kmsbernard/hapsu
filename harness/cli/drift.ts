@@ -4,18 +4,122 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  base64ToBytes,
   compareRecordingsNormalized,
   type DriftReport,
   driftNeedsIssue,
+  type Format2FixtureFile,
   formatDriftMarkdown,
+  type NormalizedCanonicalRow,
   type NormalizedRecordingSnapshot,
+  type NormalizedWireRequest,
   type ProtocolHarness,
+  type RawRequest,
   type Runtime,
   type Sender,
   type SenderDriftResult,
+  utf8ToBytes,
 } from "../core/index.ts";
 import { BUILTIN_PROTOCOLS } from "../protocols/index.ts";
 import { BUILTIN_RUNTIMES } from "../runtimes/index.ts";
+
+const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
+
+function collectJsonFiles(dir: string): string[] {
+  if (!fs.existsSync(dir)) return [];
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...collectJsonFiles(full));
+    else if (
+      entry.isFile() &&
+      entry.name.endsWith(".json") &&
+      !entry.name.endsWith(".rows.json") &&
+      !entry.name.endsWith(".calls.json") &&
+      entry.name !== "meta.json"
+    ) {
+      out.push(full);
+    }
+  }
+  return out.sort();
+}
+
+/**
+ * Builds a `NormalizedRecordingSnapshot` from a directory of Format 2 fixture files (and any
+ * companion `.rows.json` golden snapshots) using `manifest.wire.{classify,decode}` (B1).
+ */
+export async function buildSnapshotFromFixtureDir(
+  manifest: ProtocolHarness,
+  dir: string,
+): Promise<NormalizedRecordingSnapshot> {
+  const requests: NormalizedWireRequest[] = [];
+  const rows: NormalizedCanonicalRow[] = [];
+
+  for (const filePath of collectJsonFiles(dir)) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+    } catch {
+      continue;
+    }
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      (parsed as { format?: unknown }).format !== 2
+    ) {
+      continue;
+    }
+    const f2 = parsed as Format2FixtureFile;
+    const bodyBytes = f2.request.body_base64
+      ? base64ToBytes(f2.request.body_base64)
+      : f2.request.body_text
+        ? utf8ToBytes(f2.request.body_text)
+        : null;
+    const rawReq: RawRequest = {
+      method: f2.request.method,
+      path: f2.request.path,
+      query: f2.request.query ?? "",
+      headers: f2.request.headers ?? {},
+      body: bodyBytes,
+    };
+    const cls = manifest.wire.classify(rawReq);
+    const decoded = await manifest.wire.decode(rawReq);
+    requests.push({
+      method: rawReq.method,
+      path: rawReq.path,
+      routeKind: cls.kind,
+      status: f2.response?.status ?? 200,
+      headers: rawReq.headers,
+      callType: f2.scenario,
+      json: decoded.json,
+    });
+
+    const rowsFile = filePath.replace(/\.json$/, ".rows.json");
+    if (fs.existsSync(rowsFile)) {
+      try {
+        const golden = JSON.parse(fs.readFileSync(rowsFile, "utf8")) as {
+          events?: readonly Record<string, unknown>[];
+        };
+        for (const ev of golden.events ?? []) {
+          rows.push({
+            callType: f2.scenario,
+            event_kind: String(ev.event_kind ?? ""),
+            platform: String(ev.platform ?? ""),
+            time_basis: String(ev.time_basis ?? ""),
+            distinct_id_kind: String(ev.distinct_id_kind ?? ""),
+            ...(ev.context && typeof ev.context === "object"
+              ? { context: ev.context as Record<string, unknown> }
+              : {}),
+          });
+        }
+      } catch {
+        // ignore unreadable golden companion
+      }
+    }
+  }
+
+  return { requests, rows, rejectedCount: 0 };
+}
 
 export interface RegistryVersionResult {
   readonly ok: boolean;
@@ -132,7 +236,7 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
           package: sender.package,
           pinnedVersion: sender.version,
           latestVersion: null,
-          verdict: "NEEDS_REVIEW",
+          verdict: "CHECK_ERROR",
           detail: `Registry check failed for ${sender.package}: ${reg.error ?? "unknown error"}`,
           diffs: [],
         });
@@ -202,8 +306,8 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
         package: sender.package,
         pinnedVersion: sender.version,
         latestVersion: reg.latestVersion,
-        verdict: "NEEDS_REVIEW",
-        detail: `New version ${sender.package}@${reg.latestVersion} available (pinned ${sender.version}); scratch recording comparison required before bumping pin`,
+        verdict: "UPDATE_AVAILABLE",
+        detail: `New version ${sender.package}@${reg.latestVersion} available (pinned ${sender.version}); version-only check — run scratch recording comparison (--candidate-dir) before bumping pin`,
         diffs: [],
       });
     }
@@ -221,6 +325,7 @@ export interface ParsedDriftArgs {
   readonly ok: true;
   readonly protocol?: string | undefined;
   readonly sender?: string | undefined;
+  readonly candidateDir?: string | undefined;
   readonly checkVersionsOnly: boolean;
   readonly json: boolean;
   readonly markdown: boolean;
@@ -232,6 +337,7 @@ export function parseDriftArgs(
 ): ParsedDriftArgs | { readonly ok: false; readonly error: string } {
   let protocol: string | undefined;
   let sender: string | undefined;
+  let candidateDir: string | undefined;
   let checkVersionsOnly = false;
   let json = false;
   let markdown = false;
@@ -247,6 +353,10 @@ export function parseDriftArgs(
       const v = arg === "--sender" ? args[++i] : arg.slice("--sender=".length);
       if (!v) return { ok: false, error: "--sender requires a value" };
       sender = v;
+    } else if (arg === "--candidate-dir" || arg.startsWith("--candidate-dir=")) {
+      const v = arg === "--candidate-dir" ? args[++i] : arg.slice("--candidate-dir=".length);
+      if (!v) return { ok: false, error: "--candidate-dir requires a directory path" };
+      candidateDir = v;
     } else if (arg === "--out-json" || arg.startsWith("--out-json=")) {
       const v = arg === "--out-json" ? args[++i] : arg.slice("--out-json=".length);
       if (!v) return { ok: false, error: "--out-json requires a file path" };
@@ -266,6 +376,7 @@ export function parseDriftArgs(
     ok: true,
     ...(protocol ? { protocol } : {}),
     ...(sender ? { sender } : {}),
+    ...(candidateDir ? { candidateDir } : {}),
     checkVersionsOnly,
     json,
     markdown,
@@ -284,6 +395,25 @@ export async function runDrift(args: readonly string[]): Promise<number> {
     filterProtocol: parsed.protocol,
     filterSender: parsed.sender,
     checkVersionsOnly: parsed.checkVersionsOnly,
+    ...(parsed.candidateDir
+      ? {
+          recordAndSnapshot: async ({ protocol, sender }) => {
+            const committedDir = path.join(
+              REPO_ROOT,
+              "fixtures",
+              protocol.protocol,
+              sender.id,
+              sender.version,
+            );
+            const committed = await buildSnapshotFromFixtureDir(protocol, committedDir);
+            const candidate = await buildSnapshotFromFixtureDir(
+              protocol,
+              path.resolve(parsed.candidateDir as string),
+            );
+            return { committed, candidate };
+          },
+        }
+      : {}),
   });
 
   if (parsed.outJson) {

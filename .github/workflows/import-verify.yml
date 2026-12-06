@@ -74,6 +74,7 @@ jobs:
       - name: Prepare ephemeral harness state directory
         if: steps.creds.outputs.configured == 'true'
         env:
+          IMPORT_SERVICE: ${{ inputs.service || 'posthog' }}
           HARNESS_PROJECTS_JSON: ${{ vars.HARNESS_PROJECTS_JSON }}
           HARNESS_APPROVALS_JSON: ${{ vars.HARNESS_APPROVALS_JSON }}
           HARNESS_SEED_LEDGER_JSON: ${{ vars.HARNESS_SEED_LEDGER_JSON }}
@@ -85,7 +86,7 @@ jobs:
           printf '%s\n' "$HARNESS_PROJECTS_JSON" > "$STATE_DIR/projects.json"
           printf '%s\n' "$HARNESS_APPROVALS_JSON" > "$STATE_DIR/approvals.json"
           if [ -n "$HARNESS_SEED_LEDGER_JSON" ]; then
-            printf '%s\n' "$HARNESS_SEED_LEDGER_JSON" > "$STATE_DIR/ledger/seed-${{ inputs.service || 'posthog' }}.json"
+            printf '%s\n' "$HARNESS_SEED_LEDGER_JSON" > "$STATE_DIR/ledger/seed-${IMPORT_SERVICE}.json"
           fi
           umask 077
           printf 'HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY=%s\n' "$HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY" > "$STATE_DIR/credentials.env"

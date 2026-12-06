@@ -236,7 +236,7 @@
         { "do": "mp.track", "args": { "event": "after_reset" }, "ko": "reset 뒤 track" },
         { "do": "mp.flush", "ko": "flush" }
       ],
-      "expect_ko": "레코더를 `--upstream stub --format2-out fixtures/mixpanel/rn-<platform>/4.1.0/recorded`로 띄운 상태에서 POST /track/, POST /engage/, POST /groups/ 요청이 200으로 기록됩니다.",
+      "expect_ko": "레코더를 `--upstream stub --protocol mixpanel --sender rn-<ios|android|js> --format2-out fixtures`로 띄운 상태에서 POST /track/, POST /engage/, POST /groups/ 요청이 200으로 `fixtures/mixpanel/<sender>/4.1.0/recorded-<ios|android|js>/`에 기록됩니다.",
       "records": "Mixpanel RN native/JS payloads across /track, /engage, /groups against stub upstream (H3)."
     },
     {

@@ -1,4 +1,3 @@
-import { bytesToUtf8 } from "@hapsu/harness/core";
 import { fetchWithDeadline } from "./clients.ts";
 import { type E2eContext, type InstanceInfo, skipFrom } from "./context.ts";
 
@@ -16,7 +15,7 @@ export async function stageIngest(ctx: E2eContext): Promise<boolean> {
       const res = await fetchWithDeadline(deps.fetch, url, {
         method: request.method,
         headers: request.headers,
-        ...(request.body ? { body: bytesToUtf8(request.body) } : {}),
+        ...(request.body ? { body: Buffer.from(request.body) } : {}),
       });
       const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
       checks.push({

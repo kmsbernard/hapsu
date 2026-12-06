@@ -8,6 +8,8 @@ export type DriftVerdict =
   | "NEEDS_REVIEW"
   | "BROKEN"
   | "NATIVE_UPDATE_DUE"
+  | "UPDATE_AVAILABLE"
+  | "CHECK_ERROR"
   | "NOT_MONITORED";
 
 export type JsonValueType = "string" | "number" | "boolean" | "object" | "array" | "null";
@@ -177,15 +179,19 @@ export function compareRecordingsNormalized(
 ): NormalizedDriftComparison {
   const diffs: DriftDiffItem[] = [];
 
-  // 1. Rejected ingest requests or lost rows -> BROKEN.
-  const rejectedRequests = candidate.requests.filter(
+  // 1. New/increased rejected ingest requests or lost/inflated rows (comparing a faults
+  //    snapshot with itself must remain COMPATIBLE, B1 & N20).
+  const committedRejectedReqs = committed.requests.filter(
     (r) => r.routeKind === "ingest" && r.status >= 400,
   );
-  if (rejectedRequests.length > 0) {
+  const candidateRejectedReqs = candidate.requests.filter(
+    (r) => r.routeKind === "ingest" && r.status >= 400,
+  );
+  if (candidateRejectedReqs.length > committedRejectedReqs.length) {
     diffs.push({
       category: "rejected_or_lost",
       severity: "breaking",
-      detail: `${rejectedRequests.length} candidate ingest request(s) rejected with HTTP >= 400`,
+      detail: `Candidate ingest rejections increased (${committedRejectedReqs.length} -> ${candidateRejectedReqs.length})`,
     });
   }
   if (candidate.rejectedCount > committed.rejectedCount) {
@@ -200,6 +206,12 @@ export function compareRecordingsNormalized(
       category: "rejected_or_lost",
       severity: "breaking",
       detail: `Normalized row count dropped (${committed.rows.length} -> ${candidate.rows.length})`,
+    });
+  } else if (candidate.rows.length > committed.rows.length) {
+    diffs.push({
+      category: "canonical_row",
+      severity: "review",
+      detail: `Normalized row count increased (${committed.rows.length} -> ${candidate.rows.length})`,
     });
   }
 
@@ -238,7 +250,8 @@ export function compareRecordingsNormalized(
     }
   }
 
-  // 4. Headers (normalized lowercase key sets).
+  // 4. Headers (normalized lowercase key sets + semantic values for content-type/encoding, N20).
+  const SEMANTIC_VALUE_HEADERS = new Set(["content-type", "content-encoding"]);
   const headerKeys = (reqs: readonly NormalizedWireRequest[]) => {
     const out = new Set<string>();
     for (const r of reqs) {
@@ -248,6 +261,18 @@ export function compareRecordingsNormalized(
       }
     }
     return out;
+  };
+  const headerValues = (reqs: readonly NormalizedWireRequest[], headerName: string) => {
+    const vals = new Set<string>();
+    for (const r of reqs) {
+      if (r.routeKind !== "ingest") continue;
+      for (const [k, v] of Object.entries(r.headers)) {
+        if (k.toLowerCase() === headerName) {
+          vals.add(v.split(";")[0]?.trim().toLowerCase() ?? "");
+        }
+      }
+    }
+    return [...vals].sort().join("|");
   };
   const committedHeaders = headerKeys(committed.requests);
   const candidateHeaders = headerKeys(candidate.requests);
@@ -264,8 +289,19 @@ export function compareRecordingsNormalized(
     if (!committedHeaders.has(h)) {
       diffs.push({
         category: "header",
-        severity: "addition",
+        severity: SEMANTIC_VALUE_HEADERS.has(h) ? "review" : "addition",
         detail: `New header observed: ${h}`,
+      });
+    }
+  }
+  for (const sh of SEMANTIC_VALUE_HEADERS) {
+    const baseVal = headerValues(committed.requests, sh);
+    const candVal = headerValues(candidate.requests, sh);
+    if (baseVal && candVal && baseVal !== candVal) {
+      diffs.push({
+        category: "header",
+        severity: "review",
+        detail: `Header value changed for ${sh}: "${baseVal}" -> "${candVal}"`,
       });
     }
   }

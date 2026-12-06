@@ -149,6 +149,10 @@ export interface RecorderOptions {
   sessionsDir: string;
   /** Optional directory to also emit Format 2 fixtures per recorded request (§7.1, H2b). */
   format2OutDir?: string | undefined;
+  /** Optional protocol filter for Format 2 output (prevents scattering unrelated SDKs). */
+  format2Protocol?: string | undefined;
+  /** Optional explicit sender ID override for Format 2 output (e.g. `rn-js`, `rn-ios`, `rn-android`). */
+  format2Sender?: string | undefined;
   /** Refuse requests carrying any key not listed in manifest fakeKeys / credentials (§6.1). */
   failClosedKeys?: boolean | undefined;
 }
@@ -181,6 +185,8 @@ function parseArgs(argv: string[]): RecorderOptions {
     else if (arg === "--upstream") options.upstream = value();
     else if (arg === "--sessions-dir") options.sessionsDir = value();
     else if (arg === "--format2-out") options.format2OutDir = resolve(value());
+    else if (arg === "--protocol") options.format2Protocol = value();
+    else if (arg === "--sender") options.format2Sender = value();
     else if (arg === "--fail-closed-keys") options.failClosedKeys = true;
     else if (arg === "--no-adb") options.adb = false;
     else if (arg === "--") continue;
@@ -539,18 +545,28 @@ export async function startRecorder(
       worker: observed,
     };
     appendFileSync(join(run.dir, "requests.jsonl"), `${JSON.stringify(record)}\n`);
-    if (options.format2OutDir && manifest && answeredBy !== "drop" && step === null) {
-      const senderId = platform === "android" ? "rn-android" : "rn-ios";
+    if (
+      options.format2OutDir &&
+      manifest &&
+      answeredBy !== "drop" &&
+      step === null &&
+      (!options.format2Protocol || manifest.protocol === options.format2Protocol)
+    ) {
+      const senderId = options.format2Sender ?? (platform === "android" ? "rn-android" : "rn-ios");
       const senderMeta =
         manifest.senders.find((s) => s.id === senderId) ??
         manifest.senders.find((s) => s.runtime === "rn-expo") ??
         manifest.senders[0];
+      const resolvedSenderId = senderMeta?.id ?? senderId;
+      const variant = options.format2Sender
+        ? resolvedSenderId.replace(/^rn-/, "")
+        : (platform ?? "ios");
       const f2Dir = join(
         options.format2OutDir,
         manifest.protocol,
-        senderMeta?.id ?? senderId,
+        resolvedSenderId,
         senderMeta?.version ?? "0.0.0",
-        `recorded-${platform ?? "ios"}`,
+        `recorded-${variant}`,
       );
       mkdirSync(f2Dir, { recursive: true });
       const seqKey = `${f2Dir}:${record.scenario}`;

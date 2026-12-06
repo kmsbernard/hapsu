@@ -290,6 +290,15 @@ function dataChecks(): void {
       config.includes(`"${info.package}": "${info.version}"`),
     );
   }
+  check(
+    `mixpanel-react-native pinned to 4.1.0 in app/package.json`,
+    deps["mixpanel-react-native"] === "4.1.0",
+    deps["mixpanel-react-native"],
+  );
+  check(
+    `mixpanel-react-native 4.1.0 in app/src/config.ts SDK_VERSIONS`,
+    config.includes(`"mixpanel-react-native": "4.1.0"`),
+  );
   const exact = Object.entries(deps).filter(([, v]) => !/^\d+\.\d+\.\d+$/.test(v));
   check(
     "every app dependency is an exact version",
@@ -863,6 +872,69 @@ async function liveChecks(tmp: string): Promise<void> {
       );
     } finally {
       await stubRec.close();
+    }
+    const jsOut = join(tmp, "format2-js-out");
+    const jsRec = await startRecorder(
+      {
+        ...defaultOptions(),
+        port: 0,
+        host: "127.0.0.1",
+        session: "selftest-js-sender",
+        upstream: "stub",
+        adb: false,
+        sessionsDir: sessions,
+        format2OutDir: jsOut,
+        format2Protocol: "mixpanel",
+        format2Sender: "rn-js",
+        failClosedKeys: true,
+      },
+      () => {},
+    );
+    try {
+      // Unrelated protocol (segment) is skipped by format2Protocol="mixpanel"
+      await send(
+        jsRec.url,
+        "POST",
+        "/v1/b",
+        SEG_HEADERS,
+        Buffer.from(
+          JSON.stringify({
+            batch: [segEvent("seg-ignored", "hapsu_probe", "iOS")],
+            sentAt: new Date().toISOString(),
+            writeKey: FAKE_KEYS.segment,
+          }),
+        ),
+      );
+      const mpToken = "FAKE_MIXPANEL_TOKEN_rn0000000001";
+      const mpBody = JSON.stringify([
+        { event: "js_mode_test", properties: { token: mpToken, distinct_id: "u-js" } },
+      ]);
+      const mpRes = await send(
+        jsRec.url,
+        "POST",
+        "/track/",
+        { "content-type": "application/json" },
+        Buffer.from(mpBody),
+      );
+      const jsFixturePath = join(
+        jsOut,
+        "mixpanel",
+        "rn-js",
+        "4.1.0",
+        "recorded-js",
+        "unscoped-01.json",
+      );
+      const jsFixture = existsSync(jsFixturePath) ? readJson(jsFixturePath) : null;
+      check(
+        "--protocol + --sender rn-js writes mixpanel/rn-js/4.1.0/recorded-js with sender.id=rn-js and skips other protocols",
+        mpRes.status === 200 &&
+          jsFixture?.format === 2 &&
+          (jsFixture?.sender as Json)?.id === "rn-js" &&
+          !existsSync(join(jsOut, "segment")),
+        `status=${mpRes.status} exists=${existsSync(jsFixturePath)}`,
+      );
+    } finally {
+      await jsRec.close();
     }
   } finally {
     await recorder.close();

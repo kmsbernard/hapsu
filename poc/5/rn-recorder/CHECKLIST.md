@@ -225,7 +225,7 @@ Re-running post-processing for the same platform requires `--force` (deletes and
 
 ### Scenario `baseline-mixpanel` (H3 / Mixpanel RN 4.1.0)
 
-Start the recorder with `--upstream stub --format2-out fixtures/mixpanel/rn-<ios|android|js>/4.1.0/recorded` (Android must use `10.0.2.2` or LAN IP, never loopback; set `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` when recording JS mode). Run the `baseline-mixpanel` scenario button in the app to capture `/track/`, `/engage/`, and `/groups/` payloads.
+Start the recorder with `--upstream stub --protocol mixpanel --sender rn-<ios|android|js> --format2-out fixtures` (or pass a scratch directory and move into `fixtures/`; `--format2-out` appends `mixpanel/<sender>/4.1.0/recorded-<ios|android|js>/` automatically and `--protocol mixpanel` avoids emitting Segment/PostHog fixtures during the session). Android must use `10.0.2.2` or LAN IP, never loopback; set `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` when recording `rn-js`. Run the `baseline-mixpanel` scenario button in the app to capture `/track/`, `/engage/`, and `/groups/` payloads.
 
 | Symptom | Fix |
 |---|---|
