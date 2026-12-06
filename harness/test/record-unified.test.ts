@@ -4,9 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildRecordDispatchPlan, parseRecordArgs, resolveRecordSender } from "../cli/record.ts";
-import { createRecorderProxy } from "../cli/recorder-proxy.ts";
+import { createRecorderProxy, takePlannedFaultStep } from "../cli/recorder-proxy.ts";
 import type { Format2FixtureFile } from "../core/index.ts";
 import {
+  BUILTIN_PROTOCOLS,
   mixpanelManifest,
   posthogManifest,
   revenuecatManifest,
@@ -167,6 +168,242 @@ describe("H4 unified manifest-driven recorder proxy (§5)", () => {
       await proxy.close();
       fs.rmSync(outDir, { recursive: true, force: true });
     }
+  });
+
+  it("supports intercept, custom upstream, responseHeaders, dynamic manifests, unlimited/protocol/path fault filters, drop, and unknown-route Basic/Bearer refusal", async () => {
+    const exchangesSeen: string[] = [];
+    let shouldFailUpstream = false;
+    const proxy = await createRecorderProxy({
+      manifests: [segmentManifest],
+      upstream: {
+        handle: async (req) => {
+          if (shouldFailUpstream) throw new Error("boom");
+          return {
+            status: 201,
+            headers: { "content-type": "application/json", "x-custom": "1" },
+            body: { handled: req.path },
+            answeredBy: "worker",
+            meta: { tag: "custom-meta" },
+          };
+        },
+      },
+      responseHeaders: (req) => ({
+        "access-control-allow-origin": req.headers.origin ?? "http://fallback.invalid",
+      }),
+      intercept: (req, res) => {
+        if ((req.url ?? "").startsWith("/_ctrl/ping")) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ pong: true }));
+          return true;
+        }
+        return false;
+      },
+      onExchange: (ex) => {
+        exchangesSeen.push(`${ex.answeredBy}:${ex.status}:${ex.path}`);
+      },
+    });
+
+    try {
+      // 1. Intercept bypasses SDK proxy completely.
+      const ping = await fetch(`${proxy.url}/_ctrl/ping`);
+      expect(ping.status).toBe(200);
+      expect(await ping.json()).toEqual({ pong: true });
+      expect(exchangesSeen).toHaveLength(0);
+
+      // 2. Generic Bearer token on unknown route fails closed (403) with base CORS headers.
+      const badBearer = await fetch(`${proxy.url}/unmapped/secret`, {
+        method: "POST",
+        headers: {
+          authorization: "Bearer REAL_UNLISTED_TOKEN_XYZ",
+          origin: "http://app.local",
+        },
+      });
+      expect(badBearer.status).toBe(403);
+      expect(badBearer.headers.get("access-control-allow-origin")).toBe("http://app.local");
+      expect(proxy.getRefusedKeyCount()).toBe(1);
+
+      // 3. Dynamic setManifests + protocol & pathPattern fault filtering with times: -1.
+      proxy.setManifests([segmentManifest, posthogManifest]);
+      proxy.setPlan([
+        {
+          status: 503,
+          headers: { "retry-after": "4" },
+          protocol: "posthog",
+          pathPattern: /^\/batch\/?$/,
+          routes: "ingest",
+          times: -1,
+        },
+      ]);
+
+      const fakeSegKey = segmentManifest.wire.fakeKeys.python ?? "";
+      const fakePhKey = posthogManifest.wire.fakeKeys.python ?? "";
+
+      // Segment ingest bypasses posthog-only fault and hits custom upstream.
+      const segOk = await fetch(`${proxy.url}/v1/batch`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "http://web.local" },
+        body: JSON.stringify({
+          writeKey: fakeSegKey,
+          batch: [{ type: "track", event: "A", messageId: "m1" }],
+        }),
+      });
+      expect(segOk.status).toBe(201);
+      expect(segOk.headers.get("access-control-allow-origin")).toBe("http://web.local");
+      expect(await segOk.json()).toEqual({ handled: "/v1/batch" });
+
+      // PostHog /batch/ hits unlimited (-1) fault twice in a row until cleared.
+      for (let i = 0; i < 2; i++) {
+        const phFail = await fetch(`${proxy.url}/batch/`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            api_key: fakePhKey,
+            batch: [
+              { event: "e", distinct_id: "u1", uuid: "019ac9e2-0000-7000-8000-000000000010" },
+            ],
+          }),
+        });
+        expect(phFail.status).toBe(503);
+        expect(phFail.headers.get("retry-after")).toBe("4");
+      }
+      expect(proxy.getPlan()).toHaveLength(1);
+
+      // Clearing plan restores custom upstream; custom upstream error yields clean 502.
+      proxy.setPlan([]);
+      shouldFailUpstream = true;
+      const errRes = await fetch(`${proxy.url}/v1/batch`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          writeKey: fakeSegKey,
+          batch: [{ type: "track", event: "B", messageId: "m2" }],
+        }),
+      });
+      expect(errRes.status).toBe(502);
+      shouldFailUpstream = false;
+
+      // Planned drop closes the socket and records answeredBy="drop".
+      proxy.pushPlan({ action: "drop", times: 1, routes: "ingest" });
+      await expect(
+        fetch(`${proxy.url}/v1/batch`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            writeKey: fakeSegKey,
+            batch: [{ type: "track", event: "C", messageId: "m3" }],
+          }),
+        }),
+      ).rejects.toThrow();
+
+      expect(exchangesSeen).toEqual([
+        "worker:201:/v1/batch",
+        "plan:503:/batch/",
+        "plan:503:/batch/",
+        "upstream-error:502:/v1/batch",
+        "drop:0:/v1/batch",
+      ]);
+    } finally {
+      await proxy.close();
+    }
+  });
+
+  it("allows listed Basic auth fake keys across BUILTIN_PROTOCOLS (B1), notifies onError on decode failure (B2), and enforces routes=known (N1)", async () => {
+    const errorsSeen: unknown[] = [];
+    const proxy = await createRecorderProxy({
+      manifests: BUILTIN_PROTOCOLS,
+      upstream: "stub",
+      responseHeaders: () => ({ "access-control-allow-origin": "http://origin.local" }),
+      onError: (err) => {
+        errorsSeen.push(err);
+      },
+    });
+    try {
+      const segKey = segmentManifest.wire.fakeKeys.python ?? "";
+      const segBasic = `Basic ${Buffer.from(`${segKey}:`).toString("base64")}`;
+      const segRes = await fetch(`${proxy.url}/v1/batch`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: segBasic,
+        },
+        body: JSON.stringify({
+          writeKey: segKey,
+          batch: [{ type: "track", event: "BasicAuthCheck", messageId: "m-basic-1" }],
+        }),
+      });
+      expect(segRes.status).toBe(200);
+
+      const mpKey = mixpanelManifest.wire.fakeKeys.python ?? "";
+      const mpBasic = `Basic ${Buffer.from(`${mpKey}:`).toString("base64")}`;
+      const mpFlagsRes = await fetch(`${proxy.url}/flags/?mp_lib=swift`, {
+        method: "GET",
+        headers: { authorization: mpBasic },
+      });
+      expect(mpFlagsRes.status).toBe(200);
+
+      // Unlisted Basic key on a classified route still fails closed with 403.
+      const badBasic = `Basic ${Buffer.from("REAL_SECRET_KEY:").toString("base64")}`;
+      const refusedRes = await fetch(`${proxy.url}/v1/batch`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: badBasic,
+        },
+        body: JSON.stringify({ batch: [] }),
+      });
+      expect(refusedRes.status).toBe(403);
+
+      // Corrupt gzip calls onError, includes base CORS headers, and returns non-empty detail (B2).
+      const badGzip = await fetch(`${proxy.url}/v1/batch`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "content-encoding": "gzip" },
+        body: "not-valid-gzip",
+      });
+      expect(badGzip.status).toBe(400);
+      expect(badGzip.headers.get("access-control-allow-origin")).toBe("http://origin.local");
+      const badBody = (await badGzip.json()) as { error: string; detail: string };
+      expect(badBody.error).toBe("decode_failed");
+      expect(badBody.detail.length).toBeGreaterThan(0);
+      expect(errorsSeen.length).toBe(1);
+
+      // Unit checks for takePlannedFaultStep (N1, N5, N6):
+      const plan = [
+        { times: 1, routes: "all" as const }, // no status & not drop -> ignored (N5)
+        { status: 503, times: 1, routes: "known" as const },
+      ];
+      expect(takePlannedFaultStep(plan, "unknown", null, "/unknown")).toBeNull();
+      expect(takePlannedFaultStep(plan, "aux", "segment", "/v1/projects/x/settings")?.status).toBe(
+        503,
+      );
+      expect(takePlannedFaultStep(plan, "ingest", "segment", "/v1/batch")).toBeNull();
+    } finally {
+      await proxy.close();
+    }
+  });
+
+  it("folds all four recorders onto the shared createRecorderProxy (§5)", () => {
+    const repoRoot = path.resolve(import.meta.dirname, "../..");
+    const webhookSrc = fs.readFileSync(
+      path.join(repoRoot, "harness/cli/record-webhook.ts"),
+      "utf8",
+    );
+    const pySrc = fs.readFileSync(path.join(repoRoot, "apps/ingest/contract/run.ts"), "utf8");
+    const webSrc = fs.readFileSync(path.join(repoRoot, "poc/5/web-recorder/record.mjs"), "utf8");
+    const rnSrc = fs.readFileSync(
+      path.join(repoRoot, "poc/5/rn-recorder/recorder/recorder.ts"),
+      "utf8",
+    );
+
+    for (const [label, src] of [
+      ["record-webhook.ts", webhookSrc],
+      ["contract/run.ts", pySrc],
+      ["web-recorder/record.mjs", webSrc],
+      ["rn-recorder/recorder.ts", rnSrc],
+    ] as const) {
+      expect(src, `${label} must use createRecorderProxy`).toContain("createRecorderProxy");
+    }
+    expect(pySrc).not.toContain("createHttpsServer");
+    expect(rnSrc).not.toContain("createServer(");
   });
 });
 

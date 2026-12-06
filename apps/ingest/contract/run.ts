@@ -8,9 +8,9 @@
  * - Discovers every protocol manifest in `@hapsu/harness/protocols` with a `python-uv` sender
  *   and `driverScript`.
  * - Reads write keys and fault-injection keys from `harness/credentials.json`.
- * - Classifies, decodes, counts wire events, and enforces fail-closed key verification via
- *   `manifest.wire.{classify,decode,events,findKeys}` on every proxied request.
- * - Answers stub requests via `findStubResponse(manifest.wire, ...)` when `--upstream stub`.
+ * - Delegates every per-scenario HTTP/HTTPS proxy to `@hapsu/harness/recorder-proxy`
+ *   (`createRecorderProxy`), which handles manifest classification, decoding, event counting,
+ *   fail-closed key verification, planned faults, and stub/worker forwarding.
  * - Binds port 0 everywhere and writes outputs to a per-run scratch directory (`--out` or
  *   `os.tmpdir()`), so multiple runs execute concurrently on one machine without colliding.
  * - Generates a per-run self-signed localhost TLS cert for `transport: "https-required"`
@@ -19,7 +19,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -29,13 +28,17 @@ import {
   allCredentialValues,
   bytesToBase64,
   contractWriteKeysFromCredentials,
-  findStubResponse,
   type ProtocolHarness,
-  type RawRequest,
   type Sender,
 } from "@hapsu/harness/core";
 import credentials from "@hapsu/harness/credentials.json" with { type: "json" };
 import { BUILTIN_PROTOCOLS } from "@hapsu/harness/protocols";
+import {
+  createRecorderProxy,
+  type PlannedFaultStep,
+  type RecorderProxyHandle,
+  type RecorderUpstream,
+} from "@hapsu/harness/recorder-proxy";
 import { createTestHarness, type TestHarness } from "wrangler";
 
 const CONTRACT_DIR = dirname(fileURLToPath(import.meta.url));
@@ -347,7 +350,7 @@ export interface ProxyRequest {
   raw_body_base64: string | null;
   events: number | null;
   event_ids: string[];
-  answered_by: "plan" | "drop" | "worker" | "stub";
+  answered_by: "plan" | "drop" | "worker" | "stub" | "upstream-error";
   status: number;
   response_headers: Record<string, string>;
   response_body: string;
@@ -356,14 +359,9 @@ export interface ProxyRequest {
 interface Proxy {
   id: string;
   protocol: string;
-  manifest: ProtocolHarness;
-  target: string;
-  server: Server;
+  handle: RecorderProxyHandle;
   url: string;
   opened: number;
-  plan: PlanStep[];
-  ingestOnlyPlan: boolean;
-  pathPattern: RegExp | null;
   requests: ProxyRequest[];
 }
 
@@ -376,169 +374,35 @@ function readAll(req: IncomingMessage): Promise<Buffer> {
   });
 }
 
-function takeStep(
-  proxy: Proxy,
-  path: string,
-  routeKind: "ingest" | "aux" | "unknown",
-): PlanStep | null {
-  if (proxy.ingestOnlyPlan && routeKind !== "ingest") return null;
-  if (proxy.pathPattern !== null && !proxy.pathPattern.test(path)) return null;
-  for (const step of proxy.plan) {
-    const times = step.times ?? 1;
-    if (times === 0) continue;
-    if (times > 0) step.times = times - 1;
-    return step;
-  }
-  return null;
-}
-
-function buildAllowedFakeKeys(manifest: ProtocolHarness): Set<string> {
-  const allowed = new Set<string>(allCredentialValues(credentials));
-  for (const v of Object.values(manifest.wire.fakeKeys)) {
-    if (v.length > 0) allowed.add(v);
-  }
-  return allowed;
-}
-
-async function handleProxied(
-  proxy: Proxy,
-  upstreamMode: "worker" | "stub",
-  target: Target | undefined,
-  onRefusedKey: () => void,
-  req: IncomingMessage,
-  res: ServerResponse,
-) {
-  const raw = await readAll(req);
-  const at = Date.now();
-  const url = new URL(req.url ?? "/", "http://proxy.invalid");
-  const method = (req.method ?? "GET").toUpperCase();
-  const headers: Record<string, string> = {};
-  for (const [k, v] of Object.entries(req.headers)) {
-    if (typeof v === "string") headers[k.toLowerCase()] = v;
-    else if (Array.isArray(v)) headers[k.toLowerCase()] = v.join(", ");
-  }
-
-  const rawReq: RawRequest = {
-    method,
-    path: url.pathname,
-    query: url.search.replace(/^\?/, ""),
-    headers,
-    body: raw.length > 0 ? new Uint8Array(raw) : null,
+function buildWorkerUpstream(target: Target): RecorderUpstream {
+  return {
+    handle: async (req) => {
+      const forward: Record<string, string> = { ...req.rawHeaders };
+      delete forward.host;
+      delete forward.connection;
+      delete forward["content-length"];
+      const queryPart = req.query ? `?${req.query}` : "";
+      const upstream = await target.harness.fetch(new URL(req.path + queryPart, target.url), {
+        method: req.method,
+        headers: forward,
+        ...(req.rawBody.length > 0 &&
+          req.method !== "GET" &&
+          req.method !== "HEAD" && { body: req.rawBody }),
+      });
+      const responseBody = await upstream.text();
+      const responseHeaders: Record<string, string> = {};
+      for (const name of KEPT_RESPONSE_HEADERS) {
+        const value = upstream.headers.get(name);
+        if (value !== null) responseHeaders[name] = value;
+      }
+      return {
+        status: upstream.status,
+        headers: responseHeaders,
+        body: responseBody,
+        answeredBy: "worker",
+      };
+    },
   };
-
-  const classification = proxy.manifest.wire.classify(rawReq);
-  const decoded = await proxy.manifest.wire.decode(rawReq);
-  const wireEvents =
-    classification.kind === "ingest" ? proxy.manifest.wire.events(decoded, rawReq) : [];
-
-  // Fail-closed key check (§6.1): refuse to forward or record any real/unlisted credential.
-  const allowedKeys = buildAllowedFakeKeys(proxy.manifest);
-  const foundKeys = proxy.manifest.wire.findKeys(decoded, rawReq);
-  const unknownKeys = foundKeys.filter((k) => !allowedKeys.has(k));
-  if (unknownKeys.length > 0) {
-    onRefusedKey();
-    console.error(
-      `contract: REFUSED non-fake key on ${proxy.protocol} ${method} ${url.pathname} (fail-closed; nothing recorded)`,
-    );
-    const body = JSON.stringify({
-      error: "refused_non_fake_key",
-      detail:
-        "Recorder refused request carrying a key not listed in manifest fakeKeys / harness/credentials.json.",
-    });
-    res.writeHead(403, {
-      "content-type": "application/json",
-      "content-length": String(body.length),
-    });
-    res.end(body);
-    return;
-  }
-
-  const step = takeStep(proxy, url.pathname, classification.kind);
-  let status: number;
-  let responseHeaders: Record<string, string>;
-  let responseBody: string;
-  let answeredBy: ProxyRequest["answered_by"];
-
-  if (step !== null && step.action === "drop") {
-    answeredBy = "drop";
-    status = 0;
-    responseHeaders = {};
-    responseBody = "";
-  } else if (step !== null && step.status !== undefined) {
-    answeredBy = "plan";
-    status = step.status;
-    responseHeaders = { "content-type": "application/json", ...step.headers };
-    responseBody = JSON.stringify(step.body ?? { error: "contract_fault" });
-  } else if (upstreamMode === "stub") {
-    answeredBy = "stub";
-    const stub = findStubResponse(proxy.manifest.wire, method, url.pathname);
-    if (stub) {
-      status = stub.status;
-      responseHeaders = { "content-type": "application/json", ...(stub.headers ?? {}) };
-      responseBody =
-        stub.status === 204
-          ? ""
-          : typeof stub.body === "string"
-            ? stub.body
-            : JSON.stringify(stub.body);
-    } else {
-      status = 404;
-      responseHeaders = { "content-type": "application/json" };
-      responseBody = JSON.stringify({ error: "stub_unknown_route" });
-    }
-  } else {
-    if (!target) {
-      throw new Error(`No Worker target "${proxy.target}" available`);
-    }
-    answeredBy = "worker";
-    const forward: Record<string, string> = { ...headers };
-    delete forward.host;
-    delete forward.connection;
-    delete forward["content-length"];
-    const upstream = await target.harness.fetch(new URL(url.pathname + url.search, target.url), {
-      method,
-      headers: forward,
-      ...(raw.length > 0 && method !== "GET" && method !== "HEAD" && { body: raw }),
-    });
-    status = upstream.status;
-    responseBody = await upstream.text();
-    responseHeaders = {};
-    for (const name of KEPT_RESPONSE_HEADERS) {
-      const value = upstream.headers.get(name);
-      if (value !== null) responseHeaders[name] = value;
-    }
-  }
-
-  const eventIds = wireEvents.map((e) => e.id).filter((id): id is string => typeof id === "string");
-  proxy.requests.push({
-    seq: proxy.requests.length + 1,
-    at,
-    t_ms: at - proxy.opened,
-    protocol: proxy.protocol,
-    route_kind: classification.kind,
-    method,
-    path: url.pathname,
-    query: url.search.replace(/^\?/, ""),
-    headers,
-    wire_bytes: raw.length,
-    body_base64: bytesToBase64(new Uint8Array(raw)),
-    body_text: decoded.text,
-    raw_body_base64: headers["content-encoding"] === "gzip" ? raw.toString("base64") : null,
-    events: classification.kind === "ingest" ? wireEvents.length : null,
-    event_ids: eventIds,
-    answered_by: answeredBy,
-    status,
-    response_headers: responseHeaders,
-    response_body: responseBody,
-  });
-
-  if (answeredBy === "drop") {
-    req.socket.destroy();
-    return;
-  }
-  const out = Buffer.from(responseBody);
-  res.writeHead(status, { ...responseHeaders, "content-length": String(out.length) });
-  res.end(out);
 }
 
 function listen(server: Server): Promise<number> {
@@ -643,44 +507,82 @@ export async function startControlServer(options: {
         }
 
         const id = `p${proxies.size + 1}`;
-        const server: Server = useTls
-          ? createHttpsServer({
-              key: options.tls?.key,
-              cert: options.tls?.cert,
-            })
-          : createServer();
+        const ingestOnly = input.ingest_only_plan ?? true;
+        const pathPattern = input.path_pattern ? new RegExp(input.path_pattern) : undefined;
+        const initialPlan: PlannedFaultStep[] = (input.plan ?? []).map((step) => ({
+          ...(step.status !== undefined ? { status: step.status } : {}),
+          ...(step.headers !== undefined ? { headers: step.headers } : {}),
+          body: step.body ?? { error: "contract_fault" },
+          ...(step.action !== undefined ? { action: step.action } : {}),
+          routes: ingestOnly ? "ingest" : "all",
+          ...(pathPattern ? { pathPattern } : {}),
+          times: step.times ?? 1,
+        }));
+        const requests: ProxyRequest[] = [];
+        let opened = Date.now();
+        const handle = await createRecorderProxy({
+          manifests: [manifest],
+          upstream: options.upstream === "stub" ? "stub" : buildWorkerUpstream(target as Target),
+          extraAllowedKeys: allCredentialValues(credentials),
+          initialPlan,
+          ...(useTls && options.tls
+            ? { tls: { key: options.tls.key, cert: options.tls.cert } }
+            : {}),
+          onRefusedKey: ({ method, path }) => {
+            refusedKeyCount++;
+            console.error(
+              `contract: REFUSED non-fake key on ${protocol} ${method} ${path} (fail-closed; nothing recorded)`,
+            );
+          },
+          onError: (err) => {
+            console.error(`contract: proxy ${id} failed`, err);
+          },
+          onExchange: (ex) => {
+            // Do not record upstream transport errors as valid Worker/stub exchanges (B2).
+            if (ex.answeredBy === "upstream-error") return;
+            const eventIds = ex.wireEvents
+              .map((e) => e.id)
+              .filter((eid): eid is string => typeof eid === "string");
+            const answeredBy: ProxyRequest["answered_by"] =
+              ex.answeredBy === "plan" ||
+              ex.answeredBy === "drop" ||
+              ex.answeredBy === "stub" ||
+              ex.answeredBy === "worker"
+                ? ex.answeredBy
+                : "upstream-error";
+            requests.push({
+              seq: requests.length + 1,
+              at: ex.startedAt,
+              t_ms: ex.startedAt - opened,
+              protocol,
+              route_kind: ex.routeKind,
+              method: ex.method,
+              path: ex.path,
+              query: ex.query,
+              headers: { ...ex.rawHeaders },
+              wire_bytes: ex.rawBody.length,
+              body_base64: bytesToBase64(new Uint8Array(ex.rawBody)),
+              body_text: ex.decoded.text,
+              raw_body_base64:
+                ex.rawHeaders["content-encoding"] === "gzip" ? ex.rawBody.toString("base64") : null,
+              events: ex.routeKind === "ingest" ? ex.wireEvents.length : null,
+              event_ids: eventIds,
+              answered_by: answeredBy,
+              status: ex.status,
+              response_headers: { ...ex.responseHeaders },
+              response_body: ex.responseBodyText,
+            });
+          },
+        });
+        opened = Date.now();
         const proxy: Proxy = {
           id,
           protocol,
-          manifest,
-          target: targetName,
-          server,
-          url: "",
-          opened: Date.now(),
-          plan: input.plan ?? [],
-          ingestOnlyPlan: input.ingest_only_plan ?? true,
-          pathPattern: input.path_pattern ? new RegExp(input.path_pattern) : null,
-          requests: [],
+          handle,
+          url: handle.url,
+          opened,
+          requests,
         };
-        proxy.server.on("request", (preq, pres) => {
-          handleProxied(
-            proxy,
-            options.upstream,
-            target,
-            () => {
-              refusedKeyCount++;
-            },
-            preq,
-            pres,
-          ).catch((error: unknown) => {
-            console.error(`contract: proxy ${id} failed`, error);
-            if (!pres.headersSent) pres.writeHead(502);
-            pres.end();
-          });
-        });
-        const port = await listen(proxy.server);
-        proxy.url = `${useTls ? "https" : "http"}://127.0.0.1:${port}`;
-        proxy.opened = Date.now();
         proxies.set(id, proxy);
         return sendJson(res, 200, { id, url: proxy.url, opened: proxy.opened, tls: useTls });
       }
@@ -707,7 +609,7 @@ export async function startControlServer(options: {
     url: `http://127.0.0.1:${port}`,
     getRefusedKeyCount: () => refusedKeyCount,
     close: async () => {
-      for (const proxy of proxies.values()) proxy.server.close();
+      await Promise.all([...proxies.values()].map((proxy) => proxy.handle.close()));
       control.close();
     },
   };

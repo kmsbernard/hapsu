@@ -20,26 +20,37 @@
  */
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { networkInterfaces } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { bytesToBase64, type Format2FixtureFile } from "../../../../harness/core/index.ts";
+import {
+  createRecorderProxy,
+  type PlannedFaultStep,
+  type ProxyExchangeDetail,
+  type RecorderProxyHandle,
+} from "../../../../harness/cli/recorder-proxy.ts";
+import {
+  allCredentialValues,
+  bytesToBase64,
+  type Format2FixtureFile,
+} from "../../../../harness/core/index.ts";
+import credentials from "../../../../harness/credentials.json" with { type: "json" };
+import { BUILTIN_PROTOCOLS } from "../../../../harness/protocols/index.ts";
 import {
   ADAPTER_FIXTURE_HEADERS,
   AttemptCounter,
   CONTROL_PREFIX,
-  classifyRequest,
-  findUnlistedKeys,
+  FAKE_KEYS,
   inspectRequestWithManifest,
   type PlanStep,
   type Platform,
   platformFromOs,
   platformFromUserAgent,
+  type RewrittenRequest,
   rewriteKeys,
   type Sdk,
   scriptedResponse,
-  takeStep,
 } from "./lib.ts";
 import { KIT_DIR, loadScenarios, type Scenario, type Step } from "./scenarios.ts";
 import {
@@ -197,19 +208,33 @@ function parseArgs(argv: string[]): RecorderOptions {
   return options;
 }
 
-function readAll(req: IncomingMessage): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (c: Buffer) => chunks.push(c));
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
-  });
-}
-
 function sendJson(res: ServerResponse, status: number, value: unknown): void {
   const out = Buffer.from(JSON.stringify(value));
   res.writeHead(status, { "content-type": "application/json", "content-length": out.length });
   res.end(out);
+}
+
+function toProxyFaultStep(step: PlanStep): PlannedFaultStep {
+  const protocol = step.sdk === "both" ? undefined : step.sdk;
+  // RN legacy `routes: "all"` targets classified ingest+aux routes only, never unknown routes (N1).
+  const routes = step.routes === "all" ? "known" : "ingest";
+  if (step.action === "drop") {
+    return {
+      action: "drop",
+      times: step.times,
+      ...(protocol ? { protocol } : {}),
+      routes,
+    };
+  }
+  const scripted = scriptedResponse(step);
+  return {
+    status: scripted.status,
+    headers: scripted.headers,
+    body: scripted.body,
+    times: step.times,
+    ...(protocol ? { protocol } : {}),
+    routes,
+  };
 }
 
 function isLoopback(address: string | undefined): boolean {
@@ -243,7 +268,7 @@ export async function startRecorder(
   const format2SeqByScenario = new Map<string, number>();
 
   let runSeq = 0;
-  let plan: PlanStep[] = [];
+  let proxyRef: RecorderProxyHandle | null = null;
   let current: Run | null = null;
   let unscoped: Run | null = null;
   const devices: DeviceInfo[] = [];
@@ -344,13 +369,13 @@ export async function startRecorder(
     if (entry) entry.stopped_at = new Date(run.stopped).toISOString();
     writeSession();
     current = null;
-    plan = [];
+    proxyRef?.setPlan([]);
     log(`recorder: stopped ${run.id} (${run.requests} requests) → ${run.dir}`);
     return run;
   };
 
   const applyPlan = (run: Run, step: PlanStep, source: string) => {
-    plan.push(step);
+    proxyRef?.pushPlan(toProxyFaultStep(step));
     const entry = { ...step, source };
     run.planLog.push(entry);
     timeline(run, { type: "plan", step: entry });
@@ -362,7 +387,7 @@ export async function startRecorder(
   };
 
   const recover = (run: Run, source: string) => {
-    plan = [];
+    proxyRef?.setPlan([]);
     timeline(run, { type: "recover", source });
     log("recorder: recovered (forwarding everything)");
   };
@@ -398,64 +423,33 @@ export async function startRecorder(
   };
 
   // -------------------------------------------------------------------------------------------
-  // SDK traffic.
+  // SDK traffic persistence (driven by shared `createRecorderProxy`).
 
-  const handleSdk = async (req: IncomingMessage, res: ServerResponse, wire: Buffer) => {
-    const started = Date.now();
+  const recordSdkExchange = async (ex: ProxyExchangeDetail): Promise<void> => {
     const run = activeRun();
-    const url = new URL(req.url ?? "/", "http://recorder.invalid");
-    const headers: Record<string, string> = {};
-    for (const [k, v] of Object.entries(req.headers)) {
-      if (typeof v === "string") headers[k.toLowerCase()] = v;
-      else if (Array.isArray(v)) headers[k.toLowerCase()] = v.join(", ");
-    }
-    const rawInput = {
-      method: (req.method ?? "GET").toUpperCase(),
-      path: url.pathname,
-      query: url.search.replace(/^\?/, ""),
-      headers,
-      wire,
+    const kind = ex.routeKind === "unknown" ? "other" : ex.routeKind;
+    const sdk: Sdk | null = ex.protocol;
+    const rewritten: RewrittenRequest = (ex.transformMeta as RewrittenRequest | undefined) ?? {
+      method: ex.method,
+      path: ex.path,
+      query: ex.query,
+      headers: { ...ex.rawHeaders },
+      wire: ex.rawBody,
+      bodyText: ex.decoded.text,
+      gzip:
+        ex.rawHeaders["content-encoding"]?.toLowerCase() === "gzip" ||
+        (ex.rawBody.length >= 2 && ex.rawBody[0] === 0x1f && ex.rawBody[1] === 0x8b),
+      wireRewritten: false,
+      keys: { replacedCount: 0, locations: [] },
     };
-    const { sdk, kind, manifest } = classifyRequest(
-      rawInput.method,
-      rawInput.path,
-      rawInput.query,
-      rawInput.headers,
-    );
 
-    if (failClosedKeys) {
-      const keyCheck = await findUnlistedKeys(rawInput, manifest);
-      if (keyCheck.unlistedKeys.length > 0) {
-        log(
-          `[${run.id}] REFUSED non-fake key on ${rawInput.method} ${rawInput.path} (fail-closed; nothing written)`,
-        );
-        return sendJson(res, 403, {
-          error: "refused_non_fake_key",
-          detail:
-            "Recorder refused request carrying a key not listed in manifest fakeKeys / harness/credentials.json.",
-        });
-      }
-    }
-
-    const rewritten = failClosedKeys
-      ? {
-          ...rawInput,
-          bodyText: null as string | null,
-          gzip:
-            headers["content-encoding"]?.toLowerCase() === "gzip" ||
-            (wire.length >= 2 && wire[0] === 0x1f && wire[1] === 0x8b),
-          wireRewritten: false,
-          keys: { replacedCount: 0, locations: [] as string[] },
-        }
-      : rewriteKeys(rawInput);
-
-    const { decoded, info } = await inspectRequestWithManifest(rewritten, manifest, kind);
+    const { decoded, info } = await inspectRequestWithManifest(rewritten, ex.manifest, kind);
     const bodyText = decoded.text ?? rewritten.bodyText;
-    const attempt = run.counter.next(sdk, rewritten.method, url.pathname, info.eventIds);
+    const attempt = run.counter.next(sdk, rewritten.method, ex.path, info.eventIds);
     let platform: Platform | null = platformFromOs(info.osName);
     let platformSource: RecordedRequest["platform_source"] = platform ? "payload" : null;
     if (!platform) {
-      platform = platformFromUserAgent(headers["user-agent"]);
+      platform = platformFromUserAgent(ex.rawHeaders["user-agent"]);
       if (platform) platformSource = "user-agent";
     }
     if (!platform && lastPlatform) {
@@ -463,54 +457,30 @@ export async function startRecorder(
       platformSource = "device";
     }
 
-    const step = takeStep(plan, sdk, kind);
-    let status: number;
-    let responseHeaders: Record<string, string> = {};
-    let responseBody = "";
-    let answeredBy: RecordedRequest["answered_by"];
-    let observed: WorkerObservation | null = null;
-    if (step?.action === "drop") {
-      answeredBy = "drop";
-      status = 0;
-    } else if (step !== null) {
-      answeredBy = "plan";
-      const scripted = scriptedResponse(step);
-      status = scripted.status;
-      responseHeaders = scripted.headers;
-      responseBody = scripted.body;
-    } else {
-      try {
-        const up = await upstream.forward({
-          method: rewritten.method,
-          path: rewritten.path,
-          query: rewritten.query,
-          headers: rewritten.headers,
-          body: rewritten.wire,
-        });
-        answeredBy = "worker";
-        status = up.status;
-        responseHeaders = up.headers;
-        responseBody = up.body;
-        observed = up.observed;
-      } catch (error) {
-        answeredBy = "upstream-error";
-        status = 502;
-        responseBody = JSON.stringify({ error: "recorder_upstream_error" });
-        log(`recorder: upstream failed: ${String(error)}`);
-      }
-    }
+    const status = ex.status;
+    const responseHeaders = { ...ex.responseHeaders };
+    const responseBody = ex.responseBodyText;
+    const answeredBy: RecordedRequest["answered_by"] =
+      ex.answeredBy === "drop" ||
+      ex.answeredBy === "plan" ||
+      ex.answeredBy === "upstream-error" ||
+      ex.answeredBy === "worker"
+        ? ex.answeredBy
+        : "worker";
+    const observed = (ex.upstreamMeta as WorkerObservation | null | undefined) ?? null;
 
     const recordedHeaders = { ...rewritten.headers };
     delete recordedHeaders.host;
+    const retryAfterHeader = ex.faultStep?.headers?.["retry-after"];
     const record: RecordedRequest = {
       v: RECORDER_VERSION,
       seq: ++globalSeq,
       run: run.id,
       scenario: run.scenario?.id ?? "unscoped",
-      received_at: new Date(started).toISOString(),
-      t_ms: started - run.started,
-      latency_ms: Date.now() - started,
-      remote: isLoopback(req.socket.remoteAddress) ? "loopback" : "lan",
+      received_at: new Date(ex.startedAt).toISOString(),
+      t_ms: ex.startedAt - run.started,
+      latency_ms: ex.finishedAt - ex.startedAt,
+      remote: isLoopback(ex.remoteAddress) ? "loopback" : "lan",
       platform,
       platform_source: platformSource,
       sdk,
@@ -521,7 +491,7 @@ export async function startRecorder(
       headers: recordedHeaders,
       key_rewrite: { replaced: rewritten.keys.replacedCount, locations: rewritten.keys.locations },
       gzip: rewritten.gzip,
-      wire_bytes: wire.length,
+      wire_bytes: rewritten.wire.length,
       body_bytes: bodyText === null ? 0 : Buffer.byteLength(bodyText),
       body_text: bodyText,
       raw_body_base64: rewritten.gzip ? rewritten.wire.toString("base64") : null,
@@ -532,12 +502,12 @@ export async function startRecorder(
       attempt,
       answered_by: answeredBy,
       plan:
-        step === null
+        ex.faultStep === null
           ? null
           : {
-              ...(step.status !== undefined && { status: step.status }),
-              ...(step.retryAfter !== undefined && { retry_after: step.retryAfter }),
-              ...(step.action !== undefined && { action: step.action }),
+              ...(ex.faultStep.status !== undefined && { status: ex.faultStep.status }),
+              ...(retryAfterHeader !== undefined && { retry_after: Number(retryAfterHeader) }),
+              ...(ex.faultStep.action !== undefined && { action: ex.faultStep.action }),
             },
       status,
       response_headers: responseHeaders,
@@ -547,23 +517,23 @@ export async function startRecorder(
     appendFileSync(join(run.dir, "requests.jsonl"), `${JSON.stringify(record)}\n`);
     if (
       options.format2OutDir &&
-      manifest &&
+      ex.manifest &&
       answeredBy !== "drop" &&
-      step === null &&
-      (!options.format2Protocol || manifest.protocol === options.format2Protocol)
+      ex.faultStep === null &&
+      (!options.format2Protocol || ex.manifest.protocol === options.format2Protocol)
     ) {
       const senderId = options.format2Sender ?? (platform === "android" ? "rn-android" : "rn-ios");
       const senderMeta =
-        manifest.senders.find((s) => s.id === senderId) ??
-        manifest.senders.find((s) => s.runtime === "rn-expo") ??
-        manifest.senders[0];
+        ex.manifest.senders.find((s) => s.id === senderId) ??
+        ex.manifest.senders.find((s) => s.runtime === "rn-expo") ??
+        ex.manifest.senders[0];
       const resolvedSenderId = senderMeta?.id ?? senderId;
       const variant = options.format2Sender
         ? resolvedSenderId.replace(/^rn-/, "")
         : (platform ?? "ios");
       const f2Dir = join(
         options.format2OutDir,
-        manifest.protocol,
+        ex.manifest.protocol,
         resolvedSenderId,
         senderMeta?.version ?? "0.0.0",
         `recorded-${variant}`,
@@ -575,7 +545,7 @@ export async function startRecorder(
       const allowedHeaders = new Set([
         ...ADAPTER_FIXTURE_HEADERS,
         "x-retry-count",
-        ...(manifest.wire.recordedHeaders ?? []),
+        ...(ex.manifest.wire.recordedHeaders ?? []),
       ]);
       const f2Headers: Record<string, string> = {};
       for (const [hk, hv] of Object.entries(recordedHeaders)) {
@@ -650,14 +620,6 @@ export async function startRecorder(
         `${record.events === null ? "" : `${record.events} ev `}attempt ${attempt} → ` +
         `${answeredBy === "drop" ? "dropped" : status} (${answeredBy})`,
     );
-
-    if (answeredBy === "drop") {
-      req.socket.destroy();
-      return;
-    }
-    const out = Buffer.from(responseBody);
-    res.writeHead(status, { ...responseHeaders, "content-length": String(out.length) });
-    res.end(out);
   };
 
   // -------------------------------------------------------------------------------------------
@@ -686,7 +648,7 @@ export async function startRecorder(
               by_sdk: run.bySdk,
               recent: run.recent,
             },
-      plan,
+      plan: proxyRef?.getPlan() ?? [],
       devices: devices.slice(-3),
     };
   };
@@ -713,7 +675,7 @@ export async function startRecorder(
           const scenario = loadScenarios().scenarios.find((s) => s.id === id);
           if (!scenario) return sendJson(res, 404, { error: `unknown scenario ${id}` });
           stopCurrent();
-          plan = [];
+          proxyRef?.setPlan([]);
           current = newRun(scenario);
           if (lastPlatform !== null) current.devices.push(...devices.slice(-1));
           timeline(current, { type: "start", scenario: id });
@@ -796,26 +758,83 @@ export async function startRecorder(
     }
   };
 
-  const server = createServer((req, res) => {
-    readAll(req)
-      .then((body) => {
-        const path = (req.url ?? "/").split("?")[0] ?? "/";
-        if (path.startsWith(CONTROL_PREFIX)) return handleControl(req, res, body);
-        return handleSdk(req, res, body);
-      })
-      .catch((error: unknown) => {
-        log(`recorder: request failed: ${String(error)}`);
-        if (!res.headersSent) res.writeHead(500);
-        res.end();
-      });
+  proxyRef = await createRecorderProxy({
+    manifests: BUILTIN_PROTOCOLS,
+    port: options.port,
+    host: options.host,
+    allowAnyKey: !failClosedKeys,
+    retainExchanges: false,
+    extraAllowedKeys: [...Object.values(FAKE_KEYS), ...allCredentialValues(credentials)],
+    intercept: async (req, res, rawBody) => {
+      const pathname = (req.url ?? "/").split("?")[0] ?? "/";
+      if (!pathname.startsWith(CONTROL_PREFIX)) return false;
+      await handleControl(req, res, rawBody);
+      return true;
+    },
+    ...(failClosedKeys
+      ? {}
+      : {
+          transformRequest: (incoming) => {
+            const rewritten = rewriteKeys({
+              method: incoming.method,
+              path: incoming.path,
+              query: incoming.query,
+              headers: incoming.rawHeaders,
+              wire: incoming.rawBody,
+            });
+            return {
+              method: rewritten.method,
+              path: rewritten.path,
+              query: rewritten.query,
+              rawHeaders: rewritten.headers,
+              rawBody: rewritten.wire,
+              meta: rewritten,
+            };
+          },
+        }),
+    upstream: {
+      handle: async (uReq) => {
+        try {
+          const up = await upstream.forward({
+            method: uReq.method,
+            path: uReq.path,
+            query: uReq.query,
+            headers: { ...uReq.rawHeaders },
+            body: uReq.rawBody,
+          });
+          return {
+            status: up.status,
+            headers: up.headers,
+            body: up.body,
+            answeredBy: "worker",
+            meta: up.observed,
+          };
+        } catch (error) {
+          log(`recorder: upstream failed: ${String(error)}`);
+          return {
+            status: 502,
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ error: "recorder_upstream_error" }),
+            answeredBy: "upstream-error",
+            meta: null,
+          };
+        }
+      },
+    },
+    onRefusedKey: ({ method, path }) => {
+      const runId = (current ?? unscoped)?.id ?? "unscoped";
+      log(`[${runId}] REFUSED non-fake key on ${method} ${path} (fail-closed; nothing written)`);
+    },
+    onExchange: recordSdkExchange,
+    onError: (error) => {
+      log(`recorder: request failed: ${String(error)}`);
+    },
   });
-  await new Promise<void>((resolve) => server.listen(options.port, options.host, resolve));
-  const address = server.address();
-  const port = typeof address === "object" && address !== null ? address.port : options.port;
 
+  const activeProxy = proxyRef;
   return {
-    url: `http://127.0.0.1:${port}`,
-    port,
+    url: `http://127.0.0.1:${activeProxy.port}`,
+    port: activeProxy.port,
     sessionDir,
     close: async () => {
       stopCurrent();
@@ -824,8 +843,7 @@ export async function startRecorder(
         u.stopped = Date.now();
         writeRunMeta(u);
       }
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-      server.closeAllConnections?.();
+      await activeProxy.close();
       await upstream.close();
     },
   };

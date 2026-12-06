@@ -13,6 +13,7 @@ import {
   type ProtocolHarness,
   type RawRequest,
   type Sender,
+  type WireEvent,
 } from "../core/index.ts";
 
 /** Allowlisted headers persisted in Format 2 fixtures (never cookies or personal auth outside fake keys, §7.1). */
@@ -43,10 +44,19 @@ export interface PlannedFaultStep {
   readonly status?: number | undefined;
   readonly headers?: Readonly<Record<string, string>> | undefined;
   readonly body?: unknown;
-  readonly action?: "respond" | "drop" | undefined;
-  readonly routes?: "ingest" | "all" | undefined;
-  times: number;
+  /** `"drop"` destroys the socket; `"respond"` / `"answer"` / omitted sends the planned HTTP status. */
+  readonly action?: "respond" | "answer" | "drop" | undefined;
+  /** `"ingest"` = ingest only, `"known"` = classified ingest/aux only, `"all"` = every route incl. unknown. */
+  readonly routes?: "ingest" | "known" | "all" | undefined;
+  /** Optional exact protocol filter (omitted matches every protocol). */
+  readonly protocol?: string | undefined;
+  /** Optional path regex filter. */
+  readonly pathPattern?: RegExp | undefined;
+  /** Remaining applications: `> 0` counts down, `-1` applies until cleared, `0` is exhausted (default `1`). */
+  times?: number | undefined;
 }
+
+export type ProxyAnsweredBy = "plan" | "drop" | "stub" | "forward" | "worker" | "upstream-error";
 
 export interface RecordedProxyExchange {
   readonly seq: number;
@@ -55,8 +65,62 @@ export interface RecordedProxyExchange {
   readonly method: string;
   readonly path: string;
   readonly status: number;
-  readonly answeredBy: "plan" | "stub" | "forward";
+  readonly answeredBy: ProxyAnsweredBy;
   readonly fixturePath: string | null;
+}
+
+export interface ProxyExchangeDetail extends RecordedProxyExchange {
+  readonly startedAt: number;
+  readonly finishedAt: number;
+  readonly remoteAddress: string | undefined;
+  readonly manifest: ProtocolHarness | null;
+  readonly query: string;
+  readonly rawHeaders: Readonly<Record<string, string>>;
+  readonly filteredHeaders: Readonly<Record<string, string>>;
+  readonly rawBody: Buffer;
+  readonly decoded: DecodedRequest;
+  readonly wireEvents: readonly WireEvent[];
+  readonly faultStep: PlannedFaultStep | null;
+  readonly responseHeaders: Readonly<Record<string, string>>;
+  readonly responseBody: unknown;
+  readonly responseBodyText: string;
+  readonly upstreamMeta?: unknown;
+  readonly transformMeta?: unknown;
+}
+
+export interface CustomUpstreamRequest {
+  readonly method: string;
+  readonly path: string;
+  readonly query: string;
+  readonly rawHeaders: Readonly<Record<string, string>>;
+  readonly rawBody: Buffer;
+  readonly manifest: ProtocolHarness | null;
+  readonly routeKind: "ingest" | "aux" | "unknown";
+}
+
+export interface CustomUpstreamResponse {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: unknown;
+  readonly answeredBy?: "forward" | "worker" | "stub" | "upstream-error" | undefined;
+  readonly meta?: unknown;
+}
+
+export type RecorderUpstream =
+  | "stub"
+  | { readonly forwardUrl: string }
+  | { readonly handle: (req: CustomUpstreamRequest) => Promise<CustomUpstreamResponse> };
+
+export interface ProxyIncomingRequest {
+  readonly method: string;
+  readonly path: string;
+  readonly query: string;
+  readonly rawHeaders: Record<string, string>;
+  readonly rawBody: Buffer;
+}
+
+export interface ProxyTransformedRequest extends ProxyIncomingRequest {
+  readonly meta?: unknown;
 }
 
 export interface RecorderProxyOptions {
@@ -66,12 +130,41 @@ export interface RecorderProxyOptions {
   readonly port?: number | undefined;
   readonly host?: string | undefined;
   readonly scenario?: string | undefined;
-  readonly upstream: "stub" | { readonly forwardUrl: string };
+  readonly upstream: RecorderUpstream;
   readonly tls?: { readonly key: string | Buffer; readonly cert: string | Buffer } | undefined;
   readonly allowAnyKey?: boolean | undefined;
+  /** Additional known-fake key values permitted alongside manifest `fakeKeys` (e.g. `harness/credentials.json`). */
+  readonly extraAllowedKeys?: Iterable<string> | undefined;
   readonly initialPlan?: readonly PlannedFaultStep[] | undefined;
   /** Whether planned fault responses are persisted as Format 2 fixtures (default: false, B2). */
   readonly recordPlannedFaults?: boolean | undefined;
+  /** Whether to retain summary entries in `handle.exchanges` (default: true; set false for long-running sessions). */
+  readonly retainExchanges?: boolean | undefined;
+  /** Optional base response headers merged into every response (e.g. CORS headers for browser SDKs). */
+  readonly responseHeaders?: ((req: http.IncomingMessage) => Record<string, string>) | undefined;
+  /** Optional interceptor called before SDK proxy processing (return `true` if request was handled). */
+  readonly intercept?:
+    | ((
+        req: http.IncomingMessage,
+        res: http.ServerResponse,
+        rawBody: Buffer,
+      ) => Promise<boolean> | boolean)
+    | undefined;
+  /** Optional pre-classification request transform (used for legacy key-rewriting compatibility). */
+  readonly transformRequest?:
+    | ((
+        incoming: ProxyIncomingRequest,
+      ) => Promise<ProxyTransformedRequest> | ProxyTransformedRequest)
+    | undefined;
+  readonly onRefusedKey?:
+    | ((info: {
+        readonly method: string;
+        readonly path: string;
+        readonly protocol: string | null;
+      }) => void)
+    | undefined;
+  readonly onExchange?: ((exchange: ProxyExchangeDetail) => Promise<void> | void) | undefined;
+  readonly onError?: ((err: unknown) => void) | undefined;
 }
 
 export interface RecorderProxyHandle {
@@ -81,12 +174,15 @@ export interface RecorderProxyHandle {
   readonly recordedFiles: readonly string[];
   readonly exchanges: readonly RecordedProxyExchange[];
   getRefusedKeyCount(): number;
+  getPlan(): readonly PlannedFaultStep[];
   setPlan(steps: readonly PlannedFaultStep[]): void;
+  pushPlan(step: PlannedFaultStep): void;
+  setManifests(manifests: readonly ProtocolHarness[]): void;
   close(): Promise<void>;
 }
 
 export function filterRecordedHeaders(
-  raw: http.IncomingHttpHeaders,
+  raw: http.IncomingHttpHeaders | Readonly<Record<string, string>>,
   extraAllowed?: readonly string[],
 ): Record<string, string> {
   const allowed =
@@ -103,26 +199,69 @@ export function filterRecordedHeaders(
   return out;
 }
 
-function takeFault(
+function normalizeIncomingHeaders(raw: http.IncomingHttpHeaders): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const lower = k.toLowerCase();
+    if (typeof v === "string") out[lower] = v;
+    else if (Array.isArray(v)) out[lower] = v.join(", ");
+  }
+  return out;
+}
+
+function extractGenericAuthTokens(authHeader: string | undefined): string[] {
+  if (!authHeader) return [];
+  const out: string[] = [];
+  const trimmed = authHeader.trim();
+  const basic = /^Basic\s+(.+)$/i.exec(trimmed)?.[1];
+  if (basic) {
+    try {
+      const user = Buffer.from(basic, "base64").toString("utf8").split(":")[0] ?? "";
+      if (user) out.push(user);
+    } catch {
+      // Ignore invalid base64
+    }
+  }
+  const bearer = /^Bearer\s+(.+)$/i.exec(trimmed)?.[1];
+  if (bearer) out.push(bearer);
+  return out;
+}
+
+export function takePlannedFaultStep(
   plan: PlannedFaultStep[],
   routeKind: "ingest" | "aux" | "unknown",
+  protocol: string | null = null,
+  reqPath = "",
 ): PlannedFaultStep | null {
   for (let i = 0; i < plan.length; i++) {
     const step = plan[i];
-    if (!step || step.times <= 0) continue;
+    if (!step) continue;
+    if (step.action !== "drop" && step.status === undefined) continue;
+    const remaining = step.times ?? 1;
+    if (remaining === 0) continue;
     const scope = step.routes ?? "ingest";
     if (scope === "ingest" && routeKind !== "ingest") continue;
-    step.times--;
-    if (step.times <= 0) plan.splice(i, 1);
-    return step;
+    if (scope === "known" && routeKind === "unknown") continue;
+    if (step.protocol && step.protocol !== protocol) continue;
+    if (step.pathPattern && !step.pathPattern.test(reqPath)) continue;
+    if (remaining > 0) {
+      step.times = remaining - 1;
+      if (step.times === 0) plan.splice(i, 1);
+    }
+    return { ...step };
   }
   return null;
 }
 
+function serializeResponseBody(status: number, body: unknown): string {
+  if (status === 204 || body === null || body === undefined) return "";
+  return typeof body === "string" ? body : JSON.stringify(body);
+}
+
 /**
  * Starts one unified manifest-driven recorder proxy (HTTP or HTTPS, port 0 by default)
- * supporting stub or forwarded upstreams, planned fault injection, fail-closed key guards,
- * unknown-request capture with redaction, and Format 2 fixture persistence (§5, §6.1, §8).
+ * supporting stub, URL-forwarded, or custom upstreams, planned fault injection, fail-closed
+ * key guards, unknown-request capture with redaction, and Format 2 fixture persistence (§5, §6.1, §8).
  */
 export async function createRecorderProxy(
   options: RecorderProxyOptions,
@@ -134,32 +273,67 @@ export async function createRecorderProxy(
   const recordedFiles: string[] = [];
   const exchanges: RecordedProxyExchange[] = [];
   const plan: PlannedFaultStep[] = (options.initialPlan ?? []).map((s) => ({ ...s }));
+  const extraAllowedKeys = new Set<string>();
+  if (options.extraAllowedKeys) {
+    for (const k of options.extraAllowedKeys) {
+      if (k) extraAllowedKeys.add(k);
+    }
+  }
+  let activeManifests: readonly ProtocolHarness[] = [...options.manifests];
   let refusedKeyCount = 0;
   let seq = 0;
 
-  const allowedFakeKeys = new Set<string>();
-  const extraAllowedHeaders: string[] = [];
-  for (const m of options.manifests) {
-    for (const k of Object.values(m.wire.fakeKeys)) allowedFakeKeys.add(k);
-    for (const h of m.wire.recordedHeaders ?? []) extraAllowedHeaders.push(h);
-  }
+  const computeManifestMetadata = () => {
+    const allowedFakeKeys = new Set<string>(extraAllowedKeys);
+    const extraAllowedHeaders: string[] = [];
+    for (const m of activeManifests) {
+      for (const k of Object.values(m.wire.fakeKeys)) {
+        if (k) allowedFakeKeys.add(k);
+      }
+      for (const h of m.wire.recordedHeaders ?? []) extraAllowedHeaders.push(h);
+    }
+    return { allowedFakeKeys, extraAllowedHeaders };
+  };
+
+  let { allowedFakeKeys, extraAllowedHeaders } = computeManifestMetadata();
 
   const handler = async (req: http.IncomingMessage, res: http.ServerResponse) => {
+    const startedAt = Date.now();
+    let baseRespHeaders: Record<string, string> = {};
     try {
       const chunks: Buffer[] = [];
       for await (const chunk of req) {
         chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
       }
-      const rawBody = Buffer.concat(chunks);
+      const incomingBody = Buffer.concat(chunks);
+
+      if (options.intercept) {
+        const handled = await options.intercept(req, res, incomingBody);
+        if (handled) return;
+      }
+
+      baseRespHeaders = options.responseHeaders ? options.responseHeaders(req) : {};
       const parsedUrl = new URL(req.url ?? "/", `http://${host}`);
-      const method = (req.method ?? "POST").toUpperCase();
-      const headers = filterRecordedHeaders(req.headers, extraAllowedHeaders);
+      const incomingReq: ProxyIncomingRequest = {
+        method: (req.method ?? "POST").toUpperCase(),
+        path: parsedUrl.pathname,
+        query: parsedUrl.search.startsWith("?") ? parsedUrl.search.slice(1) : "",
+        rawHeaders: normalizeIncomingHeaders(req.headers),
+        rawBody: incomingBody,
+      };
+
+      const transformed: ProxyTransformedRequest = options.transformRequest
+        ? await options.transformRequest(incomingReq)
+        : incomingReq;
+
+      const { method, path: reqPath, query, rawHeaders, rawBody } = transformed;
+      const filteredHeaders = filterRecordedHeaders(rawHeaders, extraAllowedHeaders);
 
       const rawReq: RawRequest = {
         method,
-        path: parsedUrl.pathname,
-        query: parsedUrl.search.startsWith("?") ? parsedUrl.search.slice(1) : "",
-        headers,
+        path: reqPath,
+        query,
+        headers: rawHeaders,
         body: rawBody.length > 0 ? new Uint8Array(rawBody) : null,
       };
 
@@ -167,7 +341,7 @@ export async function createRecorderProxy(
       let routeKind: "ingest" | "aux" | "unknown" = "unknown";
       let classifiedSenderId: string | undefined;
 
-      for (const manifest of options.manifests) {
+      for (const manifest of activeManifests) {
         const cls = manifest.wire.classify(rawReq);
         if (cls.kind !== "unknown") {
           matchedManifest = manifest;
@@ -177,115 +351,229 @@ export async function createRecorderProxy(
         }
       }
 
-      const activeManifest = matchedManifest ?? options.manifests[0] ?? null;
+      const activeManifest = matchedManifest ?? activeManifests[0] ?? null;
       let decoded: DecodedRequest;
       try {
         decoded = activeManifest
           ? await activeManifest.wire.decode(rawReq)
           : { text: rawBody.length > 0 ? rawBody.toString("utf8") : null, json: null };
       } catch (err) {
-        res.writeHead(400, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            error: "decode_failed",
-            detail: err instanceof Error ? err.message : String(err),
-          }),
-        );
+        options.onError?.(err);
+        const detail = err instanceof Error && err.message ? err.message : String(err);
+        const errBody = JSON.stringify({
+          error: "decode_failed",
+          detail,
+        });
+        res.writeHead(400, {
+          ...baseRespHeaders,
+          "content-type": "application/json",
+          "content-length": String(Buffer.byteLength(errBody)),
+        });
+        res.end(errBody);
         return;
       }
 
-      // Fail-closed key check across all registered manifests (§6.1).
+      // Fail-closed key check (§6.1):
+      // - Classified routes: check matched manifest + protocol-neutral Basic/Bearer tokens
+      //   (avoids cross-manifest false positives like raw non-Bearer Authorization parsers).
+      // - Unknown routes: scan every registered manifest (falling back to empty decoded body
+      //   if a manifest's decoder throws so header/query keys are still checked) + Basic/Bearer.
       const foundKeys = new Set<string>();
       if (!options.allowAnyKey) {
-        for (const m of options.manifests) {
-          let d = decoded;
-          if (m !== activeManifest) {
-            try {
-              d = await m.wire.decode(rawReq);
-            } catch {
-              continue;
+        if (matchedManifest) {
+          for (const k of matchedManifest.wire.findKeys(decoded, rawReq)) {
+            if (k) foundKeys.add(k);
+          }
+          for (const token of extractGenericAuthTokens(rawHeaders.authorization)) {
+            foundKeys.add(token);
+          }
+        } else {
+          for (const m of activeManifests) {
+            let d: DecodedRequest = decoded;
+            if (m !== activeManifest) {
+              try {
+                d = await m.wire.decode(rawReq);
+              } catch {
+                d = { text: null, json: null };
+              }
+            }
+            for (const k of m.wire.findKeys(d, rawReq)) {
+              if (k) foundKeys.add(k);
             }
           }
-          for (const k of m.wire.findKeys(d, rawReq)) {
-            if (k) foundKeys.add(k);
+          for (const token of extractGenericAuthTokens(rawHeaders.authorization)) {
+            foundKeys.add(token);
           }
         }
         const unknownKeys = [...foundKeys].filter((k) => !allowedFakeKeys.has(k));
         if (unknownKeys.length > 0) {
           refusedKeyCount++;
-          res.writeHead(403, { "content-type": "application/json" });
-          res.end(
-            JSON.stringify({
-              error: "refused_non_fake_key",
-              detail:
-                "Recorder refused to write a request carrying a key not listed in manifest fakeKeys.",
-            }),
-          );
+          options.onRefusedKey?.({
+            method,
+            path: reqPath,
+            protocol: matchedManifest?.protocol ?? null,
+          });
+          const errBody = JSON.stringify({
+            error: "refused_non_fake_key",
+            detail:
+              "Recorder refused to write a request carrying a key not listed in manifest fakeKeys.",
+          });
+          res.writeHead(403, {
+            ...baseRespHeaders,
+            "content-type": "application/json",
+            "content-length": String(Buffer.byteLength(errBody)),
+          });
+          res.end(errBody);
           return;
         }
       }
 
-      // Apply planned fault step if active for this route kind.
-      const fault = takeFault(plan, routeKind);
+      const wireEvents: readonly WireEvent[] =
+        matchedManifest && routeKind === "ingest"
+          ? matchedManifest.wire.events(decoded, rawReq)
+          : [];
+
+      // Apply planned fault step if active for this route kind / protocol / path.
+      const fault = takePlannedFaultStep(
+        plan,
+        routeKind,
+        matchedManifest?.protocol ?? null,
+        reqPath,
+      );
       let respStatus = 200;
-      let respHeaders: Record<string, string> = { "content-type": "application/json" };
+      let respHeaders: Record<string, string> = {
+        ...baseRespHeaders,
+        "content-type": "application/json",
+      };
       let respBody: unknown = { ok: true };
-      let answeredBy: "plan" | "stub" | "forward" = "stub";
+      let answeredBy: ProxyAnsweredBy = "stub";
+      let upstreamMeta: unknown;
 
       if (fault) {
-        answeredBy = "plan";
         if (fault.action === "drop") {
+          answeredBy = "drop";
+          respStatus = 0;
+          respHeaders = {};
+          respBody = null;
           seq++;
-          exchanges.push({
+          const detail: ProxyExchangeDetail = {
             seq,
+            startedAt,
+            finishedAt: Date.now(),
+            remoteAddress: req.socket.remoteAddress,
             protocol: matchedManifest?.protocol ?? null,
+            manifest: matchedManifest,
             routeKind,
             method,
-            path: rawReq.path,
+            path: reqPath,
+            query,
+            rawHeaders,
+            filteredHeaders,
+            rawBody,
+            decoded,
+            wireEvents,
+            faultStep: fault,
             status: 0,
-            answeredBy: "plan",
+            answeredBy: "drop",
+            responseHeaders: {},
+            responseBody: null,
+            responseBodyText: "",
             fixturePath: null,
-          });
+            transformMeta: transformed.meta,
+          };
+          if (options.retainExchanges !== false) {
+            exchanges.push({
+              seq,
+              protocol: detail.protocol,
+              routeKind,
+              method,
+              path: reqPath,
+              status: 0,
+              answeredBy: "drop",
+              fixturePath: null,
+            });
+          }
+          await options.onExchange?.(detail);
           req.socket.destroy();
           return;
         }
+        answeredBy = "plan";
         respStatus = fault.status ?? 503;
-        respHeaders = { "content-type": "application/json", ...(fault.headers ?? {}) };
+        respHeaders = {
+          ...baseRespHeaders,
+          "content-type": "application/json",
+          ...(fault.headers ?? {}),
+        };
         respBody = fault.body ?? { error: "planned_fault", status: respStatus };
       } else if (options.upstream === "stub") {
         answeredBy = "stub";
         const stub = (matchedManifest
-          ? findStubResponse(matchedManifest.wire, method, rawReq.path)
+          ? findStubResponse(matchedManifest.wire, method, reqPath)
           : null) ?? {
-          status: routeKind === "unknown" ? 404 : 200,
-          body: routeKind === "unknown" ? { error: "unknown_route" } : { ok: true },
+          status: 404,
+          body: { error: "stub_unknown_route" },
         };
         respStatus = stub.status;
-        respHeaders = { "content-type": "application/json", ...(stub.headers ?? {}) };
+        respHeaders = {
+          ...baseRespHeaders,
+          "content-type": "application/json",
+          ...(stub.headers ?? {}),
+        };
         respBody = stub.body;
+      } else if ("handle" in options.upstream) {
+        try {
+          const up = await options.upstream.handle({
+            method,
+            path: reqPath,
+            query,
+            rawHeaders,
+            rawBody,
+            manifest: matchedManifest,
+            routeKind,
+          });
+          answeredBy = up.answeredBy ?? "forward";
+          respStatus = up.status;
+          respHeaders = { ...baseRespHeaders, ...up.headers };
+          respBody = up.body;
+          upstreamMeta = up.meta;
+        } catch (err) {
+          options.onError?.(err);
+          answeredBy = "upstream-error";
+          respStatus = 502;
+          respHeaders = { ...baseRespHeaders, "content-type": "application/json" };
+          respBody = {
+            error: "recorder_upstream_error",
+            detail: err instanceof Error ? err.message : String(err),
+          };
+        }
       } else {
         answeredBy = "forward";
         const base = options.upstream.forwardUrl.replace(/\/$/, "");
-        const targetUrl = `${base}${rawReq.path}${rawReq.query ? `?${rawReq.query}` : ""}`;
+        const targetUrl = `${base}${reqPath}${query ? `?${query}` : ""}`;
         let fwdRes: Response;
         try {
           fwdRes = await fetch(targetUrl, {
             method,
-            headers,
-            ...(rawBody.length > 0 ? { body: rawBody } : {}),
+            headers: filteredHeaders,
+            ...(rawBody.length > 0 && method !== "GET" && method !== "HEAD"
+              ? { body: new Uint8Array(rawBody) }
+              : {}),
           });
         } catch (err) {
-          res.writeHead(502, { "content-type": "application/json" });
-          res.end(
-            JSON.stringify({
-              error: "upstream_unreachable",
-              detail: err instanceof Error ? err.message : String(err),
-            }),
-          );
+          const errBody = JSON.stringify({
+            error: "upstream_unreachable",
+            detail: err instanceof Error ? err.message : String(err),
+          });
+          res.writeHead(502, {
+            ...baseRespHeaders,
+            "content-type": "application/json",
+            "content-length": String(Buffer.byteLength(errBody)),
+          });
+          res.end(errBody);
           return;
         }
         respStatus = fwdRes.status;
-        respHeaders = {};
+        respHeaders = { ...baseRespHeaders };
         fwdRes.headers.forEach((v, k) => {
           if (FORWARDED_RESPONSE_HEADERS.has(k.toLowerCase())) {
             respHeaders[k.toLowerCase()] = v;
@@ -320,9 +608,9 @@ export async function createRecorderProxy(
           routeKind === "unknown" && !options.allowAnyKey && foundKeys.size === 0;
         const savedHeaders = redactUnknownPayload
           ? Object.fromEntries(
-              Object.entries(headers).filter(([k]) => k.toLowerCase() !== "authorization"),
+              Object.entries(filteredHeaders).filter(([k]) => k.toLowerCase() !== "authorization"),
             )
-          : headers;
+          : filteredHeaders;
         const fixture: Format2FixtureFile = {
           format: 2,
           scenario,
@@ -330,12 +618,12 @@ export async function createRecorderProxy(
           origin: "recorded",
           upstream: options.upstream === "stub" ? "stub" : "worker",
           sender: { id: sender.id, version: sender.version },
-          received_at: new Date().toISOString(),
+          received_at: new Date(startedAt).toISOString(),
           client_ip: "192.0.2.10",
           request: {
             method,
-            path: rawReq.path,
-            query: redactUnknownPayload ? "" : rawReq.query,
+            path: reqPath,
+            query: redactUnknownPayload ? "" : query,
             headers: savedHeaders,
             body_base64: redactUnknownPayload ? "" : bytesToBase64(new Uint8Array(rawBody)),
             body_text: redactUnknownPayload ? null : decoded.text,
@@ -352,34 +640,69 @@ export async function createRecorderProxy(
         recordedFiles.push(fixturePath);
       }
 
-      exchanges.push({
+      const responseBodyText = serializeResponseBody(respStatus, respBody);
+      const exchangeDetail: ProxyExchangeDetail = {
         seq,
+        startedAt,
+        finishedAt: Date.now(),
+        remoteAddress: req.socket.remoteAddress,
         protocol: matchedManifest?.protocol ?? null,
+        manifest: matchedManifest,
         routeKind,
         method,
-        path: rawReq.path,
+        path: reqPath,
+        query,
+        rawHeaders,
+        filteredHeaders,
+        rawBody,
+        decoded,
+        wireEvents,
+        faultStep: fault,
         status: respStatus,
         answeredBy,
+        responseHeaders: respHeaders,
+        responseBody: respBody,
+        responseBodyText,
         fixturePath,
-      });
+        upstreamMeta,
+        transformMeta: transformed.meta,
+      };
+      if (options.retainExchanges !== false) {
+        exchanges.push({
+          seq,
+          protocol: exchangeDetail.protocol,
+          routeKind,
+          method,
+          path: reqPath,
+          status: respStatus,
+          answeredBy,
+          fixturePath,
+        });
+      }
+      await options.onExchange?.(exchangeDetail);
 
-      res.writeHead(respStatus, respHeaders);
       if (respStatus === 204 || respBody === null || respBody === undefined) {
+        res.writeHead(respStatus, respHeaders);
         res.end();
-      } else if (typeof respBody === "string") {
-        res.end(respBody);
       } else {
-        res.end(JSON.stringify(respBody));
+        const outBuf = Buffer.from(responseBodyText);
+        res.writeHead(respStatus, { ...respHeaders, "content-length": String(outBuf.length) });
+        res.end(outBuf);
       }
     } catch (err) {
+      options.onError?.(err);
       if (!res.headersSent) {
-        res.writeHead(500, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            error: "recorder_internal_error",
-            detail: err instanceof Error ? err.message : String(err),
-          }),
-        );
+        const detail = err instanceof Error && err.message ? err.message : String(err);
+        const errBody = JSON.stringify({
+          error: "recorder_internal_error",
+          detail,
+        });
+        res.writeHead(500, {
+          ...baseRespHeaders,
+          "content-type": "application/json",
+          "content-length": String(Buffer.byteLength(errBody)),
+        });
+        res.end(errBody);
       } else {
         res.end();
       }
@@ -407,13 +730,22 @@ export async function createRecorderProxy(
     recordedFiles,
     exchanges,
     getRefusedKeyCount: () => refusedKeyCount,
+    getPlan: () => plan.map((s) => ({ ...s })),
     setPlan(steps) {
       plan.length = 0;
       for (const s of steps) plan.push({ ...s });
     },
+    pushPlan(step) {
+      plan.push({ ...step });
+    },
+    setManifests(manifests) {
+      activeManifests = [...manifests];
+      ({ allowedFakeKeys, extraAllowedHeaders } = computeManifestMetadata());
+    },
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
+        server.closeAllConnections?.();
       }),
   };
 }

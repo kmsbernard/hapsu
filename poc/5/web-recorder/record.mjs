@@ -9,8 +9,9 @@
  * - Discovers every `web-playwright` sender with `webDriver` from `@hapsu/harness/protocols`.
  * - Binds port 0 for the synthetic page server, collector, and external-network guard so
  *   concurrent runs on one machine never collide.
- * - Uses `manifest.wire.{classify,decode,events,findKeys}` and `findStubResponse` (fail-closed
- *   on any key outside `manifest.wire.fakeKeys` / `harness/credentials.json`).
+ * - Delegates collection to the unified `createRecorderProxy` (`harness/cli/recorder-proxy.ts`),
+ *   which enforces fail-closed keys, manifest classification/decoding, CORS headers, planned
+ *   faults, and stub responses.
  * - Supports planned fault statuses (400, 401, 413, 429, 429+Retry-After, 503, drop) for
  *   browser SDK retry tables (`--mode faults`).
  * - Writes Format 2 fixtures, `*.calls.json`, legacy-compatible web recordings, and a unified
@@ -26,11 +27,8 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { chromium, devices, webkit } from "playwright";
-import {
-  allCredentialValues,
-  bytesToBase64,
-  findStubResponse,
-} from "../../../harness/core/index.ts";
+import { createRecorderProxy } from "../../../harness/cli/recorder-proxy.ts";
+import { allCredentialValues, bytesToBase64 } from "../../../harness/core/index.ts";
 import credentials from "../../../harness/credentials.json" with { type: "json" };
 import { discoverWebSenders, parseWebRecorderArgs, takePlannedFault } from "./helpers.mjs";
 import pins from "./package.json" with { type: "json" };
@@ -127,10 +125,8 @@ export async function runWebRecorder(options = {}) {
   let activeDriver = null;
   let activeScenario = "";
   let activeRecording = null;
-  let activeFaultPlan = [];
   let fatal = null;
-
-  const allowedKeysBase = new Set(allCredentialValues(credentials));
+  let collectorProxy = null;
 
   const pages = makeServer(
     (req, res) => {
@@ -173,123 +169,6 @@ export async function runWebRecorder(options = {}) {
     },
   );
 
-  const collector = makeServer(
-    async (req, res) => {
-      const manifest = activeManifest;
-      const url = new URL(req.url ?? "/", capture);
-      const chunks = [];
-      for await (const chunk of req) chunks.push(chunk);
-      const raw = Buffer.concat(chunks);
-      const method = (req.method ?? "GET").toUpperCase();
-      const headers = Object.fromEntries(
-        RELEVANT_HEADERS.filter((k) => req.headers[k] !== undefined).map((k) => [
-          k,
-          Array.isArray(req.headers[k]) ? req.headers[k].join(", ") : String(req.headers[k]),
-        ]),
-      );
-
-      const rawReq = {
-        method,
-        path: url.pathname,
-        query: url.search.slice(1),
-        headers,
-        body: raw.length > 0 ? new Uint8Array(raw) : null,
-      };
-      const classification = manifest.wire.classify(rawReq);
-      const decoded = await manifest.wire.decode(rawReq);
-      const wireEvents =
-        classification.kind === "ingest" ? manifest.wire.events(decoded, rawReq) : [];
-
-      // Fail-closed key check (§6.1): refuse any key not listed in manifest fakeKeys / credentials.
-      const allowedKeys = new Set([...allowedKeysBase, ...Object.values(manifest.wire.fakeKeys)]);
-      const foundKeys = manifest.wire.findKeys(decoded, rawReq);
-      const unknownKeys = foundKeys.filter((k) => !allowedKeys.has(k));
-      if (unknownKeys.length > 0) {
-        fatal = new Error(
-          `Refused non-fake key in web recording for ${manifest.protocol} on ${method} ${url.pathname}`,
-        );
-        res.writeHead(403, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: "refused_non_fake_key" }));
-        return;
-      }
-
-      const corsOrigin = req.headers.origin || site;
-      const corsHeaders = {
-        "access-control-allow-origin": corsOrigin,
-        "access-control-allow-credentials": "true",
-        "access-control-allow-methods": "GET, POST, OPTIONS",
-        "access-control-allow-headers":
-          req.headers["access-control-request-headers"] || "Content-Type, Authorization",
-      };
-
-      const planned = takePlannedFault(activeFaultPlan, classification.kind);
-      let status;
-      let respBody;
-      let respHeaders = { ...corsHeaders, "content-type": "application/json" };
-      let answeredBy = "stub";
-
-      if (planned?.action === "drop") {
-        answeredBy = "drop";
-        status = 0;
-        respBody = null;
-      } else if (planned) {
-        answeredBy = "plan";
-        status = planned.status ?? 503;
-        if (planned.retryAfter !== undefined) {
-          respHeaders["retry-after"] = String(planned.retryAfter);
-        }
-        respBody = planned.body ?? { error: ERROR_CODE_FOR_STATUS[status] ?? "error" };
-      } else {
-        const stub = findStubResponse(manifest.wire, method, url.pathname);
-        if (stub) {
-          status = stub.status;
-          respBody = stub.body;
-          if (stub.headers) {
-            respHeaders = { ...respHeaders, ...stub.headers };
-          }
-        } else {
-          status = 404;
-          respBody = { error: "stub_unknown_route" };
-        }
-      }
-
-      activeRecording?.requests.push({
-        scenario: activeScenario,
-        received_at: new Date().toISOString(),
-        t_ms: Date.now() - (activeRecording.started_ms ?? Date.now()),
-        route_kind: classification.kind,
-        method,
-        path: url.pathname,
-        query: url.search.slice(1),
-        headers,
-        raw_body_base64: raw.toString("base64"),
-        body_text: decoded.text,
-        decoded: decoded.json,
-        wire_events: wireEvents,
-        answered_by: answeredBy,
-        response: { status, headers: respHeaders, body: respBody },
-      });
-
-      if (answeredBy === "drop") {
-        req.socket.destroy();
-        return;
-      }
-
-      for (const [k, v] of Object.entries(respHeaders)) {
-        res.setHeader(k, v);
-      }
-      res.writeHead(status);
-      if (status === 204) {
-        res.end();
-      } else {
-        res.end(typeof respBody === "string" ? respBody : JSON.stringify(respBody));
-      }
-    },
-    (err) => {
-      fatal = err;
-    },
-  );
-
   const guard = makeServer(
     (_req, res) => {
       fatal = new Error("Blocked a non-local HTTP request");
@@ -307,7 +186,8 @@ export async function runWebRecorder(options = {}) {
   async function runVariant(browser, profile, device, entry, variant) {
     activeManifest = entry.manifest;
     activeDriver = entry.driver;
-    activeFaultPlan = [];
+    collectorProxy.setManifests([entry.manifest]);
+    collectorProxy.setPlan([]);
     const key = entry.manifest.wire.fakeKeys[entry.sender.id];
     if (!key) {
       throw new Error(`Missing fakeKey for ${entry.manifest.protocol}/${entry.sender.id}`);
@@ -528,6 +408,7 @@ export async function runWebRecorder(options = {}) {
   async function runFaultProbes(browser, entry, variant) {
     activeManifest = entry.manifest;
     activeDriver = entry.driver;
+    collectorProxy.setManifests([entry.manifest]);
     const key = entry.manifest.wire.fakeKeys[entry.sender.id];
     const faultCases = [
       { id: `${variant.id}-400`, status: 400, times: -1 },
@@ -542,14 +423,17 @@ export async function runWebRecorder(options = {}) {
     for (const fc of faultCases) {
       activeScenario = fc.id;
       activeRecording = { started_ms: Date.now(), requests: [] };
-      activeFaultPlan = [
+      collectorProxy.setPlan([
         {
           ...(fc.action === "drop" ? { action: "drop" } : { status: fc.status }),
-          ...(fc.retryAfter !== undefined ? { retryAfter: fc.retryAfter } : {}),
+          ...(fc.retryAfter !== undefined
+            ? { headers: { "retry-after": String(fc.retryAfter) } }
+            : {}),
+          body: { error: ERROR_CODE_FOR_STATUS[fc.status] ?? "error" },
           times: fc.times,
           routes: "ingest",
         },
-      ];
+      ]);
       const ctx = await browser.newContext({
         ...devices["Desktop Chrome"],
         locale: "en-US",
@@ -596,11 +480,58 @@ export async function runWebRecorder(options = {}) {
   const faultScenarios = [];
   try {
     const pagesPort = await listenPort0(pages);
-    const collectorPort = await listenPort0(collector);
     const guardPort = await listenPort0(guard);
     site = `http://127.0.0.1:${pagesPort}`;
     referringSite = `http://localhost:${pagesPort}`;
-    capture = `http://127.0.0.1:${collectorPort}`;
+    collectorProxy = await createRecorderProxy({
+      manifests: selectedEntries[0] ? [selectedEntries[0].manifest] : [],
+      upstream: "stub",
+      extraAllowedKeys: allCredentialValues(credentials),
+      responseHeaders: (req) => ({
+        "access-control-allow-origin": req.headers.origin || site,
+        "access-control-allow-credentials": "true",
+        "access-control-allow-methods": "GET, POST, OPTIONS",
+        "access-control-allow-headers":
+          req.headers["access-control-request-headers"] || "Content-Type, Authorization",
+      }),
+      onRefusedKey: ({ method, path, protocol }) => {
+        fatal = new Error(
+          `Refused non-fake key in web recording for ${protocol ?? activeManifest?.protocol ?? "unknown"} on ${method} ${path}`,
+        );
+      },
+      onError: (err) => {
+        fatal = err;
+      },
+      onExchange: (ex) => {
+        const headers = Object.fromEntries(
+          RELEVANT_HEADERS.filter((k) => ex.rawHeaders[k] !== undefined).map((k) => [
+            k,
+            ex.rawHeaders[k],
+          ]),
+        );
+        activeRecording?.requests.push({
+          scenario: activeScenario,
+          received_at: new Date(ex.startedAt).toISOString(),
+          t_ms: ex.startedAt - (activeRecording.started_ms ?? ex.startedAt),
+          route_kind: ex.routeKind,
+          method: ex.method,
+          path: ex.path,
+          query: ex.query,
+          headers,
+          raw_body_base64: ex.rawBody.toString("base64"),
+          body_text: ex.decoded.text,
+          decoded: ex.decoded.json,
+          wire_events: ex.wireEvents,
+          answered_by: ex.answeredBy,
+          response: {
+            status: ex.status,
+            headers: ex.responseHeaders,
+            body: ex.responseBody,
+          },
+        });
+      },
+    });
+    capture = collectorProxy.url;
     allowed = new Set([site, referringSite, capture]);
 
     for (const [profile, engine, device] of selectedProfiles) {
@@ -666,30 +597,39 @@ export async function runWebRecorder(options = {}) {
       const scenarioSlug = `${variant.id}-${profile}`;
       for (let i = 0; i < data.requests.length; i++) {
         const r = data.requests[i];
-        if (r.route_kind === "unknown") {
+        const isUnknown = r.route_kind === "unknown";
+        if (isUnknown) {
           unknownRequests.push(`${entry.manifest.protocol}:${r.method} ${r.path}`);
         }
+        // Fail-closed redaction for unknown routes (N3, N24): drop authorization, query & body.
+        const savedHeaders = isUnknown
+          ? Object.fromEntries(
+              Object.entries(r.headers).filter(([k]) => k.toLowerCase() !== "authorization"),
+            )
+          : r.headers;
         const f2 = {
           format: 2,
           scenario: scenarioSlug,
           seq: i + 1,
           origin: "recorded",
           upstream: "stub",
-          sender: {
-            id: entry.sender.id,
-            package: entry.sender.package,
-            version: data.recorded.version,
-            device: `${data.recorded.device} (${data.recorded.engine} ${data.recorded.browser_version})`,
-          },
+          sender: isUnknown
+            ? { id: "unknown", version: "0.0.0" }
+            : {
+                id: entry.sender.id,
+                package: entry.sender.package,
+                version: data.recorded.version,
+                device: `${data.recorded.device} (${data.recorded.engine} ${data.recorded.browser_version})`,
+              },
           received_at: r.received_at,
           client_ip: "192.0.2.10",
           request: {
             method: r.method,
             path: r.path,
-            query: r.query,
-            headers: r.headers,
-            body_base64: r.raw_body_base64 ?? bytesToBase64(new Uint8Array(0)),
-            body_text: r.body_text,
+            query: isUnknown ? "" : r.query,
+            headers: savedHeaders,
+            body_base64: isUnknown ? "" : (r.raw_body_base64 ?? bytesToBase64(new Uint8Array(0))),
+            body_text: isUnknown ? null : r.body_text,
           },
           response: r.response,
         };
@@ -756,7 +696,11 @@ export async function runWebRecorder(options = {}) {
     console.log(`web-recorder: wrote ${summaries.length} recording(s) to ${outDir}`);
     return { outDir, reportPath, report };
   } finally {
-    for (const srv of [pages, collector, guard]) srv.close();
+    try {
+      await collectorProxy?.close();
+    } finally {
+      for (const srv of [pages, guard]) srv.close();
+    }
   }
 }
 
