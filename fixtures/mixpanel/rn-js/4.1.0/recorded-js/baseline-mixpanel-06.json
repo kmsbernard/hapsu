@@ -1,0 +1,35 @@
+{
+  "format": 2,
+  "scenario": "baseline-mixpanel",
+  "seq": 6,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-js",
+    "package": "mixpanel-react-native",
+    "version": "4.1.0"
+  },
+  "received_at": "2026-12-06T13:57:24.652Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/groups/",
+    "query": "ip=1",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "user-agent": "okhttp/4.9.2"
+    },
+    "body_base64": "ZGF0YT0lNUIlN0IlMjIlMjRtcF9tZXRhZGF0YSUyMiUzQSU3QiUyMiUyNG1wX2V2ZW50X2lkJTIyJTNBJTIyMDEyYTRkZWExNDRmYmU3ZSUyMiUyQyUyMiUyNG1wX3Nlc3Npb25faWQlMjIlM0ElMjIwMTVlMDcxZWYxZmZiMjNmJTIyJTJDJTIyJTI0bXBfc2Vzc2lvbl9zZXFfaWQlMjIlM0EwJTJDJTIyJTI0bXBfc2Vzc2lvbl9zdGFydF9zZWMlMjIlM0ExNzk2NTY1NDQ0JTdEJTJDJTIyJTI0dG9rZW4lMjIlM0ElMjJGQUtFX01JWFBBTkVMX1RPS0VOX3JuMDAwMDAwMDAwMSUyMiUyQyUyMiUyNHRpbWUlMjIlM0ExNzk2NTY1NDQ0MTMzJTJDJTIyJTI0Z3JvdXBfa2V5JTIyJTNBJTIyY29tcGFueSUyMiUyQyUyMiUyNGdyb3VwX2lkJTIyJTNBJTIyYWNtZSUyMiUyQyUyMiUyNHNldCUyMiUzQSU3QiUyMm5hbWUlMjIlM0ElMjJBY21lJTIyJTdEJTdEJTJDJTdCJTIyJTI0bXBfbWV0YWRhdGElMjIlM0ElN0IlMjIlMjRtcF9ldmVudF9pZCUyMiUzQSUyMjAwYTAyMGNjZDk0ZmM3MzQlMjIlMkMlMjIlMjRtcF9zZXNzaW9uX2lkJTIyJTNBJTIyMzUwNWFlYTYzODY5MTc3YSUyMiUyQyUyMiUyNG1wX3Nlc3Npb25fc2VxX2lkJTIyJTNBMCUyQyUyMiUyNG1wX3Nlc3Npb25fc3RhcnRfc2VjJTIyJTNBMTc5NjU2NTQ0NCU3RCUyQyUyMiUyNHRva2VuJTIyJTNBJTIyRkFLRV9NSVhQQU5FTF9UT0tFTl9ybjAwMDAwMDAwMDElMjIlMkMlMjIlMjR0aW1lJTIyJTNBMTc5NjU2NTQ0NDEzNiUyQyUyMiUyNGdyb3VwX2tleSUyMiUzQSUyMmNvbXBhbnklMjIlMkMlMjIlMjRncm91cF9pZCUyMiUzQSUyMmFjbWUlMjIlMkMlMjIlMjRzZXQlMjIlM0ElN0IlMjJoYXBzdV9zdGVwJTIyJTNBJTIybXAtcm4lMjM0JTIyJTdEJTdEJTVE",
+    "body_text": "data=%5B%7B%22%24mp_metadata%22%3A%7B%22%24mp_event_id%22%3A%22012a4dea144fbe7e%22%2C%22%24mp_session_id%22%3A%22015e071ef1ffb23f%22%2C%22%24mp_session_seq_id%22%3A0%2C%22%24mp_session_start_sec%22%3A1796565444%7D%2C%22%24token%22%3A%22FAKE_MIXPANEL_TOKEN_rn0000000001%22%2C%22%24time%22%3A1796565444133%2C%22%24group_key%22%3A%22company%22%2C%22%24group_id%22%3A%22acme%22%2C%22%24set%22%3A%7B%22name%22%3A%22Acme%22%7D%7D%2C%7B%22%24mp_metadata%22%3A%7B%22%24mp_event_id%22%3A%2200a020ccd94fc734%22%2C%22%24mp_session_id%22%3A%223505aea63869177a%22%2C%22%24mp_session_seq_id%22%3A0%2C%22%24mp_session_start_sec%22%3A1796565444%7D%2C%22%24token%22%3A%22FAKE_MIXPANEL_TOKEN_rn0000000001%22%2C%22%24time%22%3A1796565444136%2C%22%24group_key%22%3A%22company%22%2C%22%24group_id%22%3A%22acme%22%2C%22%24set%22%3A%7B%22hapsu_step%22%3A%22mp-rn%234%22%7D%7D%5D"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

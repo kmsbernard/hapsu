@@ -106,7 +106,7 @@ export function renderMixpanel(calls: readonly Call[], ctx: RenderContext): RawR
         properties: {
           ...props,
           distinct_id: call.previousId ?? call.anonymousId ?? "mp-prev-1",
-          alias: call.user ?? "mp-user-1",
+          alias: typeof props.alias === "string" ? props.alias : (call.user ?? "mp-user-1"),
         },
       };
     }

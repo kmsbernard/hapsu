@@ -438,33 +438,5 @@ export const mixpanelManifest: ProtocolHarness = {
       reason:
         "mixpanel-python 5.6.0 hardcodes api.mixpanel.com for alias() regardless of Consumer api_host (mixpanel-plan §6)",
     },
-    {
-      kind: "journey",
-      target: "web:alias",
-      reason: "Playwright web recorder journey does not invoke alias() yet",
-    },
-    {
-      kind: "other",
-      target: "web:sendBeacon",
-      reason:
-        "Playwright web recorder does not trigger a page-hide sendBeacon flush yet; only XHR unbatched and batched are recorded (I12)",
-    },
-    {
-      kind: "sender",
-      target: "rn-ios",
-      reason:
-        "BLOCKED_NEEDS_HUMAN: requires physical iOS device or Simulator recording session (H3)",
-    },
-    {
-      kind: "sender",
-      target: "rn-android",
-      reason:
-        "BLOCKED_NEEDS_HUMAN: requires Android emulator/device recording session over LAN/10.0.2.2 (H3)",
-    },
-    {
-      kind: "sender",
-      target: "rn-js",
-      reason: "BLOCKED_NEEDS_HUMAN: requires RN JS-mode recording session (H3)",
-    },
   ],
 };

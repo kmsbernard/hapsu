@@ -1,47 +1,42 @@
-# H3 (I12) Mixpanel Stub Recordings & Measured Retry Tables
+# H3 · Mixpanel SDK recordings
 
-- **Date (UTC)**: 2026-12-05
-- **Upstream**: `stub` (no Mixpanel adapter yet; Layer 1 runs decode, `body_text` integrity, fake-keys-only, and reports `unadapted` cleanly per design §7.3)
-- **Automated senders recorded**:
-  - **Python** (`mixpanel==5.6.0` via `uv`, `transport: "https-required"` over per-run localhost TLS): 10 Format 2 fixtures + 2 `.calls.json` in `fixtures/mixpanel/python/5.6.0/recorded/`, plus `apps/ingest/contract/results/mixpanel-5.6.0.{json,md}`.
-  - **Web** (`mixpanel-browser==2.87.0` via Playwright Chromium + WebKit + Pixel 7): 87 Format 2 fixtures + 6 `.calls.json` (`mixpanel` unbatched + `mixpanel-batching` across Desktop Chrome, iPhone 15, Pixel 7) in `fixtures/mixpanel/web/2.87.0/recorded/`.
-- **RN app actions & bundle build check**:
-  - Wired `mixpanel-react-native@4.1.0` into `poc/5/rn-recorder/app/` (`package.json`, `src/config.ts`, `src/sdks.ts`, `src/actions.ts`, `App.tsx`, `scenarios/scenarios.json`, `CHECKLIST.md`) supporting both native mode and `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` JS mode.
-  - Verified `npm run typecheck` (`tsc --noEmit`: 0 errors), `expo export --platform ios` (886 modules, 2.7 MB `.hbc`), `expo export --platform android` (884 modules, 2.7 MB `.hbc`), and `poc/5/rn-recorder/selftest/selftest.ts` (56/56 PASS).
-- **Still open / `BLOCKED_NEEDS_HUMAN`**:
-  - `web:sendBeacon` — not yet recorded (declared in `mixpanelManifest.uncovered`).
-  - Native Xcode/Gradle compilation + device/emulator sessions for `rn-ios`, `rn-android` (`10.0.2.2` / LAN), and `rn-js` (`BLOCKED_NEEDS_HUMAN`).
+Recorded on December 5–6, 2026. All SDKs used synthetic credentials and a local stub. The corpus contains 138 Format 2 requests across five senders and eleven scenario call files. Level 1 verifies that the captured bytes decode and contain only fixture keys. The harness reports these requests as `unadapted` until the Mixpanel Worker adapter exists.
 
----
+| Sender | Environment | Requests | Evidence |
+|---|---|---:|---|
+| Python 5.6.0 | Consumer and BufferedConsumer over localhost TLS | 10 | [Fixtures](../../../fixtures/mixpanel/python/5.6.0/recorded) |
+| Web 2.87.0 | Desktop Chromium, iPhone 15 WebKit and Pixel 7 Chromium profiles, each with batching on and off | 105 | [Fixtures](../../../fixtures/mixpanel/web/2.87.0/recorded) |
+| RN 4.1.0, iOS native | Xcode 27.2, iOS 27.2 simulator, Mixpanel-swift 7.1.0 | 7 | [Fixtures](../../../fixtures/mixpanel/rn-ios/4.1.0/recorded-ios) |
+| RN 4.1.0, Android native | Gradle debug APK, Android 16 arm64 emulator, Mixpanel Android 8.12.0 | 8 | [Fixtures](../../../fixtures/mixpanel/rn-android/4.1.0/recorded-android) |
+| RN 4.1.0, JS mode | Same Android app with the JS implementation and AsyncStorage | 8 | [Fixtures](../../../fixtures/mixpanel/rn-js/4.1.0/recorded-js) |
 
-## 1. Python (`mixpanel==5.6.0`, HTTPS TLS, `retry_limit=4`, `backoff=0.1`)
+All three RN runs sent requests to `/track/`, `/engage/` and `/groups/`. The iOS body was a JSON array. Android native encoded Base64 JSON in a form field. JS mode URL-encoded JSON in that field. Each journey covered anonymous track, screen, identify, profile, group, alias and a new anonymous ID after reset. The sidecars name the original distinct ID on each alias row and preserve the alias argument. I13 must define the alias edge direction before replay can assert it. Identify calls already declare their expected edge target. The three original call files use the 14 executed steps and their arguments from the scenario file at commit `0624387`. New sessions snapshot arguments in the recorder timeline. The web driver exercised alias in all six journeys. In the three batched journeys it observed the browser accept a beacon on navigation and captured the marked event as `text/plain`. Python alias remains waived because the pinned SDK bypasses its configured host.
 
-| Case | Attempts | Delivered | Exception | Elapsed (ms) | Decision 1 Implication |
-|---|---:|---|---|---:|---|
-| `200 {status: 1, error: null}` | 1 | yes | `none` | 2 | Healthy baseline |
-| `200 {status: 0, error: "invalid token"}` | 1 | no | `MixpanelException` | 1 | **Confirms Decision 1**: clean `MixpanelException`, 0 retries |
-| `200 {error: "unknown_write_key"}` (no `status` key) | 1 | no | `KeyError` | 1 | **Confirms Decision 1**: omitting `"status"` crashes Python with `KeyError` |
-| `400 {error: "malformed_body"}` | 1 | no | `KeyError` | 2 | Omitting `"status"` crashes Python with `KeyError` |
-| `400 {status: 0, error: "malformed_body"}` | 1 | no | `MixpanelException` | 1 | Including `"status": 0` raises clean `MixpanelException` |
-| `401 {error: "unknown_write_key"}` | 1 | no | `KeyError` | 2 | Omitting `"status"` crashes Python with `KeyError` |
-| `401 {status: 0, error: "unknown_write_key"}` | 1 | no | `MixpanelException` | 2 | Including `"status": 0` raises clean `MixpanelException` |
-| `413 {error: "too_many_events"}` | 1 | no | `KeyError` | 1 | Omitting `"status"` crashes Python with `KeyError` |
-| `429` without `Retry-After` | 1 | no | `MixpanelException` | 1 | No retry without `Retry-After` |
-| `429` with `Retry-After: 1` (1x → 200) | 2 | yes | `none` | 1014 | **Honours `Retry-After`** and recovers |
-| `503` transient (1x → 200) | 2 | yes | `none` | 6 | Retries and recovers |
-| `503` persistent | 5 | no | `MixpanelException` | 1431 | Retries `retry_limit=4` times (5 total attempts) |
-| `drop` transient (1x → 200) | 2 | yes | `none` | 11 | Retries dropped connection and recovers |
-| `drop` persistent | 5 | no | `MixpanelException` | 1450 | Retries `retry_limit=4` times (5 total attempts) |
+## Fault observations
 
----
+Each sender saw 400, 401, 413, 429 with and without Retry-After, 503, and a socket drop. Each condition was measured twice, first with one planned failure followed by a healthy stub and then with a persistent failure.
 
-## 2. Web (`mixpanel-browser==2.87.0`, Desktop Chrome fault matrix)
+- Python completed 19 cases including response-body variants. Omitting the JSON `status` field raised `KeyError` for the tested 400 and 401 responses. A 429 with `Retry-After: 1` recovered on attempt two in the transient case and reached five attempts in the persistent case. [Python results](../../../apps/ingest/contract/results/mixpanel-5.6.0.md)
+- The web fault runs used Desktop Chromium and a five-second observation. Unbatched calls made one attempt per case. Batched calls recovered from a single 429 or 503 on attempt two and made four attempts during the persistent cases. With `Retry-After: 2`, the first retry still occurred after about half a second. [Web results](results/web-2.87.0.json)
 
-| Variant | `400` | `401` | `413` | `429` | `429 + Retry-After: 2` | `503` | `drop` |
-|---|---|---|---|---|---|---|---|
-| `mixpanel` (`batch_requests: false`) | 1 (drop) | 1 (drop) | 1 (drop) | 1 (drop) | 1 (drop) | 1 (drop) | 1 (drop) |
-| `mixpanel-batching` (`batch_requests: true`) | 1 (drop) | 1 (drop) | 1 (drop) | 4 (`0.51s, 1.01s, 2.01s`) | 4 (`0.51s, 1.01s, 2.00s`) | 4 (`0.51s, 1.01s, 2.00s`) | 1 (drop) |
+### React Native
 
-- Routes observed: `POST /track/`, `POST /engage/`, `POST /groups/`.
-- Unknown requests: `0` across all 6 payload recordings (Desktop Chrome, iPhone 15, Pixel 7 × unbatched + batching).
-- Note: `mixpanel-browser` in batching mode retries `429` and `503` with exponential backoff (`0.5s, 1s, 2s`) and does **not** lengthen backoff to match `Retry-After: 2`.
+Each case started with a fresh recorder app data container. The driver issued one marked-by-name track call and one flush, then left the app in the foreground. Counts include every HTTP attempt carrying that probe. The window ends 66 seconds after the first attempt, or at the first HTTP 200 in a transient trial. A single attempt describes only that window. The JSON results preserve the planned HTTP status, exact body string, application headers and measured timing of each attempt. A socket drop has no HTTP response.
+
+First and persistent columns give request counts. A check mark means the transient case received a subsequent HTTP 200 inside the window.
+
+| Fault | iOS first / persistent | Android native first / persistent | RN JS first / persistent |
+|---|---:|---:|---:|
+| 400 | 2 ✓ / 2 | 2 ✓ / 2 | 1 / 1 |
+| 401 | 2 ✓ / 2 | 2 ✓ / 2 | 2 ✓ / 32 |
+| 413 | 2 ✓ / 2 | 2 ✓ / 2 | 2 ✓ / 32 |
+| 429 | 2 ✓ / 2 | 2 ✓ / 2 | 2 ✓ / 32 |
+| 429 with Retry-After: 2 | 2 ✓ / 2 | 2 ✓ / 2 | 2 ✓ / 32 |
+| 503 | 2 ✓ / 2 | 2 ✓ / 6 | 2 ✓ / 32 |
+| Socket drop | 2 ✓ / 2 | 2 ✓ / 6 | 2 ✓ / 57 |
+
+The JSON files include per-request timing and response bodies. [iOS native](results/rn-ios-4.1.0.json) · [Android native](results/rn-android-4.1.0.json) · [RN JS](results/rn-js-4.1.0.json)
+
+## Reproduction
+
+Run `pnpm harness record mixpanel python --mode faults --upstream stub --out <scratch>` and the equivalent command with `web`. For virtual devices, build the pinned recorder app, run one sender at a time, and use the unattended baseline and fault commands in the recorder checklist. Commit the baseline fixtures and generated call facts from a completed run. [RN recorder checklist](../../../poc/5/rn-recorder/CHECKLIST.md#unattended-mixpanel-recording-on-a-disposable-simulator)

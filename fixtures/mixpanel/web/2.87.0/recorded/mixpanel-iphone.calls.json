@@ -5,6 +5,14 @@
       "kind": "page"
     },
     {
+      "kind": "alias",
+      "user": "synthetic-web-original",
+      "previousId": "synthetic-web-original",
+      "properties": {
+        "alias": "synthetic-web-alias"
+      }
+    },
+    {
       "marker": "mixpanel-iphone#3",
       "kind": "page"
     },

@@ -4,7 +4,7 @@
   "python": "3.12.13",
   "mode": "faults",
   "upstream": "stub",
-  "ran_at": "2026-12-05T17:37:54+00:00",
+  "ran_at": "2026-12-06T14:02:45+00:00",
   "verdict": "PASS",
   "partial_run": null,
   "checks_passed": 9,
@@ -28,19 +28,19 @@
       "attempts": 1,
       "delivered": true,
       "exception_type": null,
-      "elapsed_ms": 2
+      "elapsed_ms": 4
     },
     "200-status-0-invalid-token": {
       "attempts": 1,
       "delivered": false,
       "exception_type": "MixpanelException",
-      "elapsed_ms": 1
+      "elapsed_ms": 4
     },
     "200-missing-status-key": {
       "attempts": 1,
       "delivered": false,
       "exception_type": "KeyError",
-      "elapsed_ms": 1
+      "elapsed_ms": 3
     },
     "400-hapsu-body": {
       "attempts": 1,
@@ -52,7 +52,7 @@
       "attempts": 1,
       "delivered": false,
       "exception_type": "MixpanelException",
-      "elapsed_ms": 1
+      "elapsed_ms": 2
     },
     "401-hapsu-body": {
       "attempts": 1,
@@ -64,25 +64,25 @@
       "attempts": 1,
       "delivered": false,
       "exception_type": "MixpanelException",
-      "elapsed_ms": 2
+      "elapsed_ms": 3
     },
     "413-hapsu-body": {
       "attempts": 1,
       "delivered": false,
       "exception_type": "KeyError",
-      "elapsed_ms": 1
+      "elapsed_ms": 3
     },
     "429-no-retry-after": {
       "attempts": 1,
       "delivered": false,
       "exception_type": "MixpanelException",
-      "elapsed_ms": 1
+      "elapsed_ms": 2
     },
     "429-with-retry-after-1s": {
       "attempts": 2,
       "delivered": true,
       "exception_type": null,
-      "elapsed_ms": 1014
+      "elapsed_ms": 1008
     },
     "503-transient-1x": {
       "attempts": 2,
@@ -94,19 +94,49 @@
       "attempts": 5,
       "delivered": false,
       "exception_type": "MixpanelException",
-      "elapsed_ms": 1431
+      "elapsed_ms": 1420
     },
     "drop-transient-1x": {
       "attempts": 2,
       "delivered": true,
       "exception_type": null,
-      "elapsed_ms": 11
+      "elapsed_ms": 6
     },
     "drop-persistent": {
       "attempts": 5,
       "delivered": false,
       "exception_type": "MixpanelException",
-      "elapsed_ms": 1450
+      "elapsed_ms": 1429
+    },
+    "400-hapsu-body-first-only": {
+      "attempts": 1,
+      "delivered": false,
+      "exception_type": "KeyError",
+      "elapsed_ms": 9
+    },
+    "401-hapsu-body-first-only": {
+      "attempts": 1,
+      "delivered": false,
+      "exception_type": "KeyError",
+      "elapsed_ms": 5
+    },
+    "413-hapsu-body-first-only": {
+      "attempts": 1,
+      "delivered": false,
+      "exception_type": "KeyError",
+      "elapsed_ms": 4
+    },
+    "429-no-retry-after-first-only": {
+      "attempts": 1,
+      "delivered": false,
+      "exception_type": "MixpanelException",
+      "elapsed_ms": 3
+    },
+    "429-persistent-retry-after-1s": {
+      "attempts": 5,
+      "delivered": false,
+      "exception_type": "MixpanelException",
+      "elapsed_ms": 4027
     }
   },
   "fault_scenarios": [
@@ -115,7 +145,7 @@
       "description": "Healthy 200 {status: 1, error: null}",
       "attempts": 1,
       "statuses": [200],
-      "elapsed_ms": 2,
+      "elapsed_ms": 4,
       "delivered": true,
       "exception_type": null,
       "exception_message": null
@@ -125,7 +155,7 @@
       "description": "Decision 1 recommended 200 {status: 0, error: 'invalid token'}",
       "attempts": 1,
       "statuses": [200],
-      "elapsed_ms": 1,
+      "elapsed_ms": 4,
       "delivered": false,
       "exception_type": "MixpanelException",
       "exception_message": "Mixpanel error: invalid token"
@@ -135,7 +165,7 @@
       "description": "Hapsu-style 200 {error: 'unknown_write_key'} (without 'status' key)",
       "attempts": 1,
       "statuses": [200],
-      "elapsed_ms": 1,
+      "elapsed_ms": 3,
       "delivered": false,
       "exception_type": "KeyError",
       "exception_message": "'status'"
@@ -155,7 +185,7 @@
       "description": "HTTP 400 {status: 0, error: 'malformed_body'}",
       "attempts": 1,
       "statuses": [400],
-      "elapsed_ms": 1,
+      "elapsed_ms": 2,
       "delivered": false,
       "exception_type": "MixpanelException",
       "exception_message": "Mixpanel error: malformed_body"
@@ -175,7 +205,7 @@
       "description": "HTTP 401 {status: 0, error: 'unknown_write_key'}",
       "attempts": 1,
       "statuses": [401],
-      "elapsed_ms": 2,
+      "elapsed_ms": 3,
       "delivered": false,
       "exception_type": "MixpanelException",
       "exception_message": "Mixpanel error: unknown_write_key"
@@ -185,7 +215,7 @@
       "description": "HTTP 413 {error: 'too_many_events'}",
       "attempts": 1,
       "statuses": [413],
-      "elapsed_ms": 1,
+      "elapsed_ms": 3,
       "delivered": false,
       "exception_type": "KeyError",
       "exception_message": "'status'"
@@ -195,7 +225,7 @@
       "description": "HTTP 429 without Retry-After header",
       "attempts": 1,
       "statuses": [429],
-      "elapsed_ms": 1,
+      "elapsed_ms": 2,
       "delivered": false,
       "exception_type": "MixpanelException",
       "exception_message": "Mixpanel error: rate_limited"
@@ -205,7 +235,7 @@
       "description": "HTTP 429 with Retry-After: 1 (1x) then 200",
       "attempts": 2,
       "statuses": [429, 200],
-      "elapsed_ms": 1014,
+      "elapsed_ms": 1008,
       "delivered": true,
       "exception_type": null,
       "exception_message": null
@@ -225,17 +255,17 @@
       "description": "HTTP 503 persistent (retry_limit=4)",
       "attempts": 5,
       "statuses": [503, 503, 503, 503, 503],
-      "elapsed_ms": 1431,
+      "elapsed_ms": 1420,
       "delivered": false,
       "exception_type": "MixpanelException",
-      "exception_message": "HTTPSConnectionPool(host='127.0.0.1', port=56224): Max retries exceeded with url: /track (Caused by ResponseError('too many 503 error responses'))"
+      "exception_message": "HTTPSConnectionPool(host='127.0.0.1', port=60063): Max retries exceeded with url: /track (Caused by ResponseError('too many 503 error responses'))"
     },
     {
       "id": "drop-transient-1x",
       "description": "Dropped TCP connection (1x) then 200 (design §8)",
       "attempts": 2,
       "statuses": [0, 200],
-      "elapsed_ms": 11,
+      "elapsed_ms": 6,
       "delivered": true,
       "exception_type": null,
       "exception_message": null
@@ -245,10 +275,60 @@
       "description": "Dropped TCP connection persistent (retry_limit=4, design §8)",
       "attempts": 5,
       "statuses": [0, 0, 0, 0, 0],
-      "elapsed_ms": 1450,
+      "elapsed_ms": 1429,
       "delivered": false,
       "exception_type": "MixpanelException",
-      "exception_message": "HTTPSConnectionPool(host='127.0.0.1', port=56233): Max retries exceeded with url: /track (Caused by ProtocolError('Connection aborted.', RemoteDisconnected('Remote end closed connection without respon"
+      "exception_message": "HTTPSConnectionPool(host='127.0.0.1', port=60081): Max retries exceeded with url: /track (Caused by ProtocolError('Connection aborted.', RemoteDisconnected('Remote end closed connection without respon"
+    },
+    {
+      "id": "400-hapsu-body-first-only",
+      "description": "HTTP 400 {error: 'malformed_body'} (1x)",
+      "attempts": 1,
+      "statuses": [400],
+      "elapsed_ms": 9,
+      "delivered": false,
+      "exception_type": "KeyError",
+      "exception_message": "'status'"
+    },
+    {
+      "id": "401-hapsu-body-first-only",
+      "description": "HTTP 401 {error: 'unknown_write_key'} (1x)",
+      "attempts": 1,
+      "statuses": [401],
+      "elapsed_ms": 5,
+      "delivered": false,
+      "exception_type": "KeyError",
+      "exception_message": "'status'"
+    },
+    {
+      "id": "413-hapsu-body-first-only",
+      "description": "HTTP 413 {error: 'too_many_events'} (1x)",
+      "attempts": 1,
+      "statuses": [413],
+      "elapsed_ms": 4,
+      "delivered": false,
+      "exception_type": "KeyError",
+      "exception_message": "'status'"
+    },
+    {
+      "id": "429-no-retry-after-first-only",
+      "description": "HTTP 429 without Retry-After header (1x)",
+      "attempts": 1,
+      "statuses": [429],
+      "elapsed_ms": 3,
+      "delivered": false,
+      "exception_type": "MixpanelException",
+      "exception_message": "Mixpanel error: rate_limited"
+    },
+    {
+      "id": "429-persistent-retry-after-1s",
+      "description": "HTTP 429, Retry-After: 1 persistent",
+      "attempts": 5,
+      "statuses": [429, 429, 429, 429, 429],
+      "elapsed_ms": 4027,
+      "delivered": false,
+      "exception_type": "MixpanelException",
+      "exception_message": "Mixpanel error: rate_limited"
     }
   ],
   "differences_from_responses_ts": [],
@@ -262,7 +342,7 @@
       "name": "consumer-journey:tls-enabled",
       "ok": true,
       "detail": {
-        "url": "https://127.0.0.1:56170"
+        "url": "https://127.0.0.1:59972"
       }
     },
     {
@@ -306,7 +386,7 @@
         "description": "Decision 1 recommended 200 {status: 0, error: 'invalid token'}",
         "attempts": 1,
         "statuses": [200],
-        "elapsed_ms": 1,
+        "elapsed_ms": 4,
         "delivered": false,
         "exception_type": "MixpanelException",
         "exception_message": "Mixpanel error: invalid token"
@@ -334,10 +414,10 @@
         "description": "HTTP 503 persistent (retry_limit=4)",
         "attempts": 5,
         "statuses": [503, 503, 503, 503, 503],
-        "elapsed_ms": 1431,
+        "elapsed_ms": 1420,
         "delivered": false,
         "exception_type": "MixpanelException",
-        "exception_message": "HTTPSConnectionPool(host='127.0.0.1', port=56224): Max retries exceeded with url: /track (Caused by ResponseError('too many 503 error responses'))"
+        "exception_message": "HTTPSConnectionPool(host='127.0.0.1', port=60063): Max retries exceeded with url: /track (Caused by ResponseError('too many 503 error responses'))"
       }
     }
   ]

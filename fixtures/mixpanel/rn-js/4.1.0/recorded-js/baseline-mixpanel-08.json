@@ -1,0 +1,35 @@
+{
+  "format": 2,
+  "scenario": "baseline-mixpanel",
+  "seq": 8,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-js",
+    "package": "mixpanel-react-native",
+    "version": "4.1.0"
+  },
+  "received_at": "2026-12-06T13:57:27.884Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/track/",
+    "query": "ip=1",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "user-agent": "okhttp/4.9.2"
+    },
+    "body_base64": "ZGF0YT0lNUIlN0IlMjIlMjRtcF9tZXRhZGF0YSUyMiUzQSU3QiUyMiUyNG1wX2V2ZW50X2lkJTIyJTNBJTIyMTdkYjk1NWEzZThmNWU0NiUyMiUyQyUyMiUyNG1wX3Nlc3Npb25faWQlMjIlM0ElMjIwMTNiMTkyMzhhNTkzNDYzJTIyJTJDJTIyJTI0bXBfc2Vzc2lvbl9zZXFfaWQlMjIlM0EwJTJDJTIyJTI0bXBfc2Vzc2lvbl9zdGFydF9zZWMlMjIlM0ExNzk2NTY1NDQ3JTdEJTJDJTIyZXZlbnQlMjIlM0ElMjJhZnRlcl9yZXNldCUyMiUyQyUyMnByb3BlcnRpZXMlMjIlM0ElN0IlMjJ0b2tlbiUyMiUzQSUyMkZBS0VfTUlYUEFORUxfVE9LRU5fcm4wMDAwMDAwMDAxJTIyJTJDJTIydGltZSUyMiUzQTE3OTY1NjU0NDczOTMlMkMlMjIlMjRvcyUyMiUzQSUyMmFuZHJvaWQlMjIlMkMlMjIlMjRvc192ZXJzaW9uJTIyJTNBMzYlMkMlMjJtcF9saWIlMjIlM0ElMjJyZWFjdC1uYXRpdmUlMjIlMkMlMjIlMjRsaWJfdmVyc2lvbiUyMiUzQSUyMjQuMS4wJTIyJTJDJTIyJTI0YW5kcm9pZF9icmFuZCUyMiUzQSUyMmdvb2dsZSUyMiUyQyUyMiUyNGFuZHJvaWRfbWFudWZhY3R1cmVyJTIyJTNBJTIyR29vZ2xlJTIyJTJDJTIyJTI0YW5kcm9pZF9tb2RlbCUyMiUzQSUyMnNka19ncGhvbmU2NF9hcm02NCUyMiUyQyUyMmRpc3RpbmN0X2lkJTIyJTNBJTIyJTI0ZGV2aWNlJTNBMjMzNDJjNWYtZWNiMi00NTQ3LWJiZDctMGMzZjViNDE3ZjZkJTIyJTJDJTIyJTI0ZGV2aWNlX2lkJTIyJTNBJTIyMjMzNDJjNWYtZWNiMi00NTQ3LWJiZDctMGMzZjViNDE3ZjZkJTIyJTJDJTIyJTI0dXNlcl9pZCUyMiUzQW51bGwlN0QlN0QlNUQ=",
+    "body_text": "data=%5B%7B%22%24mp_metadata%22%3A%7B%22%24mp_event_id%22%3A%2217db955a3e8f5e46%22%2C%22%24mp_session_id%22%3A%22013b19238a593463%22%2C%22%24mp_session_seq_id%22%3A0%2C%22%24mp_session_start_sec%22%3A1796565447%7D%2C%22event%22%3A%22after_reset%22%2C%22properties%22%3A%7B%22token%22%3A%22FAKE_MIXPANEL_TOKEN_rn0000000001%22%2C%22time%22%3A1796565447393%2C%22%24os%22%3A%22android%22%2C%22%24os_version%22%3A36%2C%22mp_lib%22%3A%22react-native%22%2C%22%24lib_version%22%3A%224.1.0%22%2C%22%24android_brand%22%3A%22google%22%2C%22%24android_manufacturer%22%3A%22Google%22%2C%22%24android_model%22%3A%22sdk_gphone64_arm64%22%2C%22distinct_id%22%3A%22%24device%3A23342c5f-ecb2-4547-bbd7-0c3f5b417f6d%22%2C%22%24device_id%22%3A%2223342c5f-ecb2-4547-bbd7-0c3f5b417f6d%22%2C%22%24user_id%22%3Anull%7D%7D%5D"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

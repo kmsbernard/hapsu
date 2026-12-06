@@ -16,7 +16,7 @@ export interface Sdks {
  * Mixpanel: 50 events / 60 s), because the retry recordings must show what an app with default
  * settings does.
  */
-export function createSdks(base: string): Sdks {
+export async function createSdks(base: string): Promise<Sdks> {
   const segment = createClient({
     writeKey: SEGMENT_WRITE_KEY,
     // brief 6.2: `proxy` + `useSegmentEndpoints` → POST <base>/v1/b; `cdnProxy` → GET
@@ -42,6 +42,6 @@ export function createSdks(base: string): Sdks {
   const mixpanel = jsMode
     ? new Mixpanel(MIXPANEL_TOKEN, true, false, AsyncStorage)
     : new Mixpanel(MIXPANEL_TOKEN, true, true);
-  void mixpanel.init(false, {}, base.replace(/\/$/, ""), false);
+  await mixpanel.init(false, {}, base.replace(/\/$/, ""), false);
   return { segment, posthog, mixpanel };
 }

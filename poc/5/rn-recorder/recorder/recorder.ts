@@ -411,7 +411,13 @@ export async function startRecorder(
   const runStep = (run: Run, index: number): Step | null => {
     const step = run.scenario?.steps[index] ?? null;
     run.step = index;
-    timeline(run, { type: "step", index, ko: step?.ko ?? null, do: step?.do ?? null });
+    timeline(run, {
+      type: "step",
+      index,
+      ko: step?.ko ?? null,
+      do: step?.do ?? null,
+      args: step?.args ?? {},
+    });
     if (step?.phase) {
       run.phase = step.phase;
       timeline(run, { type: "phase", phase: step.phase });

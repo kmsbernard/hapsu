@@ -1,0 +1,35 @@
+{
+  "format": 2,
+  "scenario": "baseline-mixpanel",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-ios",
+    "package": "mixpanel-react-native",
+    "version": "4.1.0"
+  },
+  "received_at": "2026-12-06T13:57:00.909Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/track/",
+    "query": "ip=1",
+    "headers": {
+      "content-type": "application/json",
+      "user-agent": "HapsuRNRecorder/1 CFNetwork/3896.200.61 Darwin/27.2.0"
+    },
+    "body_base64": "W3siZXZlbnQiOiIkYWVfZmlyc3Rfb3BlbiIsIiRtcF9tZXRhZGF0YSI6eyIkbXBfc2Vzc2lvbl9zdGFydF9zZWMiOjAsIiRtcF9zZXNzaW9uX3NlcV9pZCI6MCwiJG1wX3Nlc3Npb25faWQiOiI1NTg1YzZlZGRhZTY3Y2ZmIiwiJG1wX2V2ZW50X2lkIjoiYzVhMWFhMjY5NGQxMGJkNiJ9LCJwcm9wZXJ0aWVzIjp7IiRzY3JlZW5faGVpZ2h0Ijo4NzQsIiRhcHBfdmVyc2lvbl9zdHJpbmciOiIxLjAuMCIsImRpc3RpbmN0X2lkIjoiJGRldmljZTpBMEJFNUFCRC05QzIyLTQxQTItOTQ0RC0yMzVEM0Q0N0Y4MjIiLCJ0b2tlbiI6IkZBS0VfTUlYUEFORUxfVE9LRU5fcm4wMDAwMDAwMDAxIiwiJG1hbnVmYWN0dXJlciI6IkFwcGxlIiwiJGxpYl92ZXJzaW9uIjoiNC4xLjAiLCIkcmFkaW8iOiJOb25lIiwiJGFlX2ZpcnN0X2FwcF9vcGVuX2RhdGUiOiIyMDI2LTEyLTA2VDEzOjU2OjU4Ljg1MVoiLCIkbW9kZWwiOiJhcm02NCIsIiRzY3JlZW5fd2lkdGgiOjQwMiwiJGhhZF9wZXJzaXN0ZWRfZGlzdGluY3RfaWQiOnRydWUsIiRkZXZpY2VfaWQiOiJBMEJFNUFCRC05QzIyLTQxQTItOTQ0RC0yMzVEM0Q0N0Y4MjIiLCIkY2FycmllciI6IiIsIiRvc192ZXJzaW9uIjoiMjcuMiIsIiRhcHBfYnVpbGRfbnVtYmVyIjoiMSIsIm1wX2xpYiI6InJlYWN0LW5hdGl2ZSIsInRpbWUiOjE3OTY1NjU0MTg4NTEsIiRvcyI6ImlPUyJ9LCJpZCI6MX0seyJldmVudCI6Im9yZGVyX2NvbXBsZXRlZCIsImlkIjoyLCIkbXBfbWV0YWRhdGEiOnsiJG1wX2V2ZW50X2lkIjoiMGZkMDIyNTA0NDI0YjI0ZiIsIiRtcF9zZXNzaW9uX3NlcV9pZCI6MSwiJG1wX3Nlc3Npb25faWQiOiI1NTg1YzZlZGRhZTY3Y2ZmIiwiJG1wX3Nlc3Npb25fc3RhcnRfc2VjIjowfSwicHJvcGVydGllcyI6eyJjdXJyZW5jeSI6IktSVyIsIiRzY3JlZW5faGVpZ2h0Ijo4NzQsIiRtb2RlbCI6ImFybTY0Iiwibm90ZSI6Iu2VnOq4gCDwn5iAIiwiJG1hbnVmYWN0dXJlciI6IkFwcGxlIiwiJGhhZF9wZXJzaXN0ZWRfZGlzdGluY3RfaWQiOnRydWUsIiRyYWRpbyI6Ik5vbmUiLCIkYXBwX3ZlcnNpb25fc3RyaW5nIjoiMS4wLjAiLCJ0aW1lIjoxNzk2NTY1NDE5MDk4LCIkZGV2aWNlX2lkIjoiQTBCRTVBQkQtOUMyMi00MUEyLTk0NEQtMjM1RDNENDdGODIyIiwiaGFwc3Vfc3RlcCI6Im1wLXJuIzEiLCJkaXN0aW5jdF9pZCI6IiRkZXZpY2U6QTBCRTVBQkQtOUMyMi00MUEyLTk0NEQtMjM1RDNENDdGODIyIiwiYW1vdW50IjoxMjAwMCwiJHNjcmVlbl93aWR0aCI6NDAyLCIkb3NfdmVyc2lvbiI6IjI3LjIiLCJ0b2tlbiI6IkZBS0VfTUlYUEFORUxfVE9LRU5fcm4wMDAwMDAwMDAxIiwiJG9zIjoiaU9TIiwibXBfbGliIjoicmVhY3QtbmF0aXZlIiwiJGFwcF9idWlsZF9udW1iZXIiOiIxIiwib3JkZXJfaWQiOiJvLTEiLCIkY2FycmllciI6IiIsIiRsaWJfdmVyc2lvbiI6IjQuMS4wIn19XQ==",
+    "body_text": "[{\"event\":\"$ae_first_open\",\"$mp_metadata\":{\"$mp_session_start_sec\":0,\"$mp_session_seq_id\":0,\"$mp_session_id\":\"5585c6eddae67cff\",\"$mp_event_id\":\"c5a1aa2694d10bd6\"},\"properties\":{\"$screen_height\":874,\"$app_version_string\":\"1.0.0\",\"distinct_id\":\"$device:A0BE5ABD-9C22-41A2-944D-235D3D47F822\",\"token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"$manufacturer\":\"Apple\",\"$lib_version\":\"4.1.0\",\"$radio\":\"None\",\"$ae_first_app_open_date\":\"2026-12-06T13:56:58.851Z\",\"$model\":\"arm64\",\"$screen_width\":402,\"$had_persisted_distinct_id\":true,\"$device_id\":\"A0BE5ABD-9C22-41A2-944D-235D3D47F822\",\"$carrier\":\"\",\"$os_version\":\"27.2\",\"$app_build_number\":\"1\",\"mp_lib\":\"react-native\",\"time\":1796565418851,\"$os\":\"iOS\"},\"id\":1},{\"event\":\"order_completed\",\"id\":2,\"$mp_metadata\":{\"$mp_event_id\":\"0fd022504424b24f\",\"$mp_session_seq_id\":1,\"$mp_session_id\":\"5585c6eddae67cff\",\"$mp_session_start_sec\":0},\"properties\":{\"currency\":\"KRW\",\"$screen_height\":874,\"$model\":\"arm64\",\"note\":\"한글 😀\",\"$manufacturer\":\"Apple\",\"$had_persisted_distinct_id\":true,\"$radio\":\"None\",\"$app_version_string\":\"1.0.0\",\"time\":1796565419098,\"$device_id\":\"A0BE5ABD-9C22-41A2-944D-235D3D47F822\",\"hapsu_step\":\"mp-rn#1\",\"distinct_id\":\"$device:A0BE5ABD-9C22-41A2-944D-235D3D47F822\",\"amount\":12000,\"$screen_width\":402,\"$os_version\":\"27.2\",\"token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"$os\":\"iOS\",\"mp_lib\":\"react-native\",\"$app_build_number\":\"1\",\"order_id\":\"o-1\",\"$carrier\":\"\",\"$lib_version\":\"4.1.0\"}}]"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

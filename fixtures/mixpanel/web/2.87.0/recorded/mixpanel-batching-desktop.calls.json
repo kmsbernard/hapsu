@@ -5,6 +5,14 @@
       "kind": "page"
     },
     {
+      "kind": "alias",
+      "user": "synthetic-web-original",
+      "previousId": "synthetic-web-original",
+      "properties": {
+        "alias": "synthetic-web-alias"
+      }
+    },
+    {
       "marker": "mixpanel-batching-desktop#2",
       "kind": "page"
     },
@@ -43,6 +51,12 @@
     {
       "marker": "mixpanel-batching-desktop#7",
       "kind": "page"
+    },
+    {
+      "marker": "mixpanel-batching-desktop#8",
+      "kind": "track",
+      "name": "Synthetic Page Hide",
+      "user": "synthetic-web-user"
     }
   ]
 }

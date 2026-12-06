@@ -14,6 +14,7 @@ import {
 } from "react-native";
 import { type ActionId, isActionId, runAction, trafficRunning } from "./src/actions";
 import { resolveRecorderUrl, saveRecorderUrl } from "./src/config";
+import { driveH3 } from "./src/h3-driver";
 import { RecorderClient, type Scenario, type Status } from "./src/recorder";
 import { createSdks, type Sdks } from "./src/sdks";
 
@@ -94,15 +95,20 @@ export default function App() {
       setRecorder(client);
       setUrlSource(source);
       setUrlDraft(url);
-      setSdks(createSdks(url));
       try {
+        const clients = await createSdks(url);
+        if (cancelled) return;
+        setSdks(clients);
         await client.device("app_start");
         const file = await client.scenarios();
         setScenarios(file.scenarios);
         setOnline(true);
         say(`recorder ${url} (${source})`);
+        if (__DEV__ && process.env.EXPO_PUBLIC_HAPSU_DRIVE_H3 === "1") {
+          await driveH3(client, clients, file.scenarios);
+        }
       } catch (error) {
-        say(`recorder ${url} unreachable: ${String(error)}`);
+        say(`recorder setup failed at ${url}: ${String(error)}`);
       }
     })();
     return () => {

@@ -279,6 +279,27 @@ def measure_faults() -> list[dict[str, Any]]:
         ),
     ]
 
+    # Pair each remaining status with the opposite persistence setting. Keep the
+    # response body identical so only the duration of the fault changes.
+    for case_id, desc, plan in list(cases):
+        if case_id in {
+            "400-hapsu-body",
+            "401-hapsu-body",
+            "413-hapsu-body",
+            "429-no-retry-after",
+        }:
+            cases.append(
+                (f"{case_id}-first-only", f"{desc} (1x)", [{**plan[0], "times": 1}])
+            )
+        elif case_id == "429-with-retry-after-1s":
+            cases.append(
+                (
+                    "429-persistent-retry-after-1s",
+                    "HTTP 429, Retry-After: 1 persistent",
+                    [{**plan[0], "times": 10}],
+                )
+            )
+
     results: list[dict[str, Any]] = []
     for case_id, desc, plan in cases:
         proxy = h.open_proxy(protocol="mixpanel", plan=plan, tls=True)

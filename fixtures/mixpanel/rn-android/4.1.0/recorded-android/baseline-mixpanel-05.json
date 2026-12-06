@@ -1,0 +1,35 @@
+{
+  "format": 2,
+  "scenario": "baseline-mixpanel",
+  "seq": 5,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-android",
+    "package": "mixpanel-react-native",
+    "version": "4.1.0"
+  },
+  "received_at": "2026-12-06T13:55:45.926Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/engage/",
+    "query": "ip=1",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+      "user-agent": "Dalvik/2.1.0 (Linux; U; Android 16; sdk_gphone64_arm64 Build/BE4B.251210.005)"
+    },
+    "body_base64": "ZGF0YT1XM3NpSkhObGRDSTZleUlrWVc1a2NtOXBaRjlpY21GdVpDSTZJbWR2YjJkc1pTSXNJaVJoYm1SeWIybGtYMkZ3Y0Y5MlpYSnphVzl1WDJOdlpHVWlPaUl4SWl3aUpHRnVaSEp2YVdSZllYQndYM1psY25OcGIyNGlPaUl4TGpBdU1DSXNJaVJoYm1SeWIybGtYMjl6SWpvaVFXNWtjbTlwWkNJc0lpUmhibVJ5YjJsa1gyMXZaR1ZzSWpvaWMyUnJYMmR3YUc5dVpUWTBYMkZ5YlRZMElpd2lKR0Z1WkhKdmFXUmZiR2xpWDNabGNuTnBiMjRpT2lJNExqRXlMakFpTENJa1lXNWtjbTlwWkY5dmMxOTJaWEp6YVc5dUlqb2lNVFlpTENJa1lXNWtjbTlwWkY5dFlXNTFabUZqZEhWeVpYSWlPaUpIYjI5bmJHVWlMQ0pqYjIxd1lXNTVJanBiSW1GamJXVWlYWDBzSWlSMGIydGxiaUk2SWtaQlMwVmZUVWxZVUVGT1JVeGZWRTlMUlU1ZmNtNHdNREF3TURBd01EQXhJaXdpSkhScGJXVWlPakUzT1RZMU5qVXpOREU0TXpBc0lpUm9ZV1JmY0dWeWMybHpkR1ZrWDJScGMzUnBibU4wWDJsa0lqcG1ZV3h6WlN3aUpHUmxkbWxqWlY5cFpDSTZJamMwTkdKbE56bGpMVEppWkRrdE5ESmpPUzA1TkRRNExUZ3pOV015TjJOallqRmpNeUlzSWlSa2FYTjBhVzVqZEY5cFpDSTZJbkp1TFcxd0xYVnpaWEl0TVNJc0lpUjFjMlZ5WDJsa0lqb2ljbTR0YlhBdGRYTmxjaTB4SWl3aUpHMXdYMjFsZEdGa1lYUmhJanA3SWlSdGNGOWxkbVZ1ZEY5cFpDSTZJbVJrTW1FeVpETm1NREJqWkdGbVlUUWlMQ0lrYlhCZmMyVnpjMmx2Ymw5cFpDSTZJalkwWlRJeFpHRTRZVEprTkdKaVpHUWlMQ0lrYlhCZmMyVnpjMmx2Ymw5elpYRmZhV1FpT2pFc0lpUnRjRjl6WlhOemFXOXVYM04wWVhKMFgzTmxZeUk2TVRjNU5qVTJOVEUxTkgxOVhRJTNEJTNE",
+    "body_text": "data=W3siJHNldCI6eyIkYW5kcm9pZF9icmFuZCI6Imdvb2dsZSIsIiRhbmRyb2lkX2FwcF92ZXJzaW9uX2NvZGUiOiIxIiwiJGFuZHJvaWRfYXBwX3ZlcnNpb24iOiIxLjAuMCIsIiRhbmRyb2lkX29zIjoiQW5kcm9pZCIsIiRhbmRyb2lkX21vZGVsIjoic2RrX2dwaG9uZTY0X2FybTY0IiwiJGFuZHJvaWRfbGliX3ZlcnNpb24iOiI4LjEyLjAiLCIkYW5kcm9pZF9vc192ZXJzaW9uIjoiMTYiLCIkYW5kcm9pZF9tYW51ZmFjdHVyZXIiOiJHb29nbGUiLCJjb21wYW55IjpbImFjbWUiXX0sIiR0b2tlbiI6IkZBS0VfTUlYUEFORUxfVE9LRU5fcm4wMDAwMDAwMDAxIiwiJHRpbWUiOjE3OTY1NjUzNDE4MzAsIiRoYWRfcGVyc2lzdGVkX2Rpc3RpbmN0X2lkIjpmYWxzZSwiJGRldmljZV9pZCI6Ijc0NGJlNzljLTJiZDktNDJjOS05NDQ4LTgzNWMyN2NjYjFjMyIsIiRkaXN0aW5jdF9pZCI6InJuLW1wLXVzZXItMSIsIiR1c2VyX2lkIjoicm4tbXAtdXNlci0xIiwiJG1wX21ldGFkYXRhIjp7IiRtcF9ldmVudF9pZCI6ImRkMmEyZDNmMDBjZGFmYTQiLCIkbXBfc2Vzc2lvbl9pZCI6IjY0ZTIxZGE4YTJkNGJiZGQiLCIkbXBfc2Vzc2lvbl9zZXFfaWQiOjEsIiRtcF9zZXNzaW9uX3N0YXJ0X3NlYyI6MTc5NjU2NTE1NH19XQ%3D%3D"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

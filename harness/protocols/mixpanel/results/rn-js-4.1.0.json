@@ -1,0 +1,263 @@
+{
+  "sender": "rn-js",
+  "sdk": "mixpanel-react-native",
+  "version": "4.1.0",
+  "mode": "faults",
+  "upstream": "stub",
+  "verdict": "PASS",
+  "happy_path": {
+    "scenario": "baseline-mixpanel",
+    "platform": "android",
+    "os_version": "16",
+    "model": "sdk_gphone64_arm64",
+    "requests": 8,
+    "calls": 14,
+    "routes": {
+      "/track/": 5,
+      "/engage/": 2,
+      "/groups/": 1
+    }
+  },
+  "aux_calls": {},
+  "unknown_requests": [],
+  "planned_responses": {
+    "400": {
+      "status": 400,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"malformed_body\"}"
+    },
+    "401": {
+      "status": 401,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unknown_write_key\"}"
+    },
+    "413": {
+      "status": 413,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"too_many_events\"}"
+    },
+    "429": {
+      "status": 429,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"rate_limited\"}"
+    },
+    "429-retry-after": {
+      "status": 429,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": "2"
+      },
+      "body": "{\"error\":\"rate_limited\"}"
+    },
+    "503": {
+      "status": 503,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"send_failed\"}"
+    },
+    "network": null
+  },
+  "retry_table": {
+    "400:first-only": {
+      "attempts": 1
+    },
+    "400:persistent": {
+      "attempts": 1
+    },
+    "401:first-only": {
+      "attempts": 2
+    },
+    "401:persistent": {
+      "attempts": 32
+    },
+    "413:first-only": {
+      "attempts": 2
+    },
+    "413:persistent": {
+      "attempts": 32
+    },
+    "429:first-only": {
+      "attempts": 2
+    },
+    "429:persistent": {
+      "attempts": 32
+    },
+    "429-retry-after:first-only": {
+      "attempts": 2
+    },
+    "429-retry-after:persistent": {
+      "attempts": 32
+    },
+    "503:first-only": {
+      "attempts": 2
+    },
+    "503:persistent": {
+      "attempts": 32
+    },
+    "network:first-only": {
+      "attempts": 2
+    },
+    "network:persistent": {
+      "attempts": 57
+    }
+  },
+  "fault_scenarios": [
+    {
+      "case": "400",
+      "planned_attempts": 1,
+      "statuses": [400],
+      "attempt_offsets_ms": [0],
+      "observation_ms": 66000
+    },
+    {
+      "case": "400",
+      "planned_attempts": -1,
+      "statuses": [400],
+      "attempt_offsets_ms": [0],
+      "observation_ms": 66000
+    },
+    {
+      "case": "401",
+      "planned_attempts": 1,
+      "statuses": [401, 200],
+      "attempt_offsets_ms": [0, 2047],
+      "observation_ms": 2047
+    },
+    {
+      "case": "401",
+      "planned_attempts": -1,
+      "statuses": [
+        401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 401,
+        401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 401
+      ],
+      "attempt_offsets_ms": [
+        0, 2116, 6151, 9018, 11047, 14180, 15081, 19048, 21081, 23122, 25118, 29084, 30216, 31119,
+        33147, 35169, 39116, 39166, 41152, 43202, 45183, 49151, 49182, 51185, 53213, 55219, 59184,
+        59248, 61218, 62251, 63247, 65247
+      ],
+      "observation_ms": 66000
+    },
+    {
+      "case": "413",
+      "planned_attempts": 1,
+      "statuses": [413, 200],
+      "attempt_offsets_ms": [0, 2020],
+      "observation_ms": 2020
+    },
+    {
+      "case": "413",
+      "planned_attempts": -1,
+      "statuses": [
+        413, 413, 413, 413, 413, 413, 413, 413, 413, 413, 413, 413, 413, 413, 413, 413, 413, 413,
+        413, 413, 413, 413, 413, 413, 413, 413, 413, 413, 413, 413, 413, 413
+      ],
+      "attempt_offsets_ms": [
+        0, 2032, 6069, 8851, 10885, 14082, 14899, 18885, 20902, 22914, 24913, 28901, 30104, 30920,
+        32934, 34937, 38918, 38934, 40938, 42982, 44969, 48940, 48953, 50976, 52986, 55006, 58954,
+        59003, 60986, 62138, 63039, 65001
+      ],
+      "observation_ms": 66000
+    },
+    {
+      "case": "429",
+      "planned_attempts": 1,
+      "statuses": [429, 200],
+      "attempt_offsets_ms": [0, 2031],
+      "observation_ms": 2031
+    },
+    {
+      "case": "429",
+      "planned_attempts": -1,
+      "statuses": [
+        429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429,
+        429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429
+      ],
+      "attempt_offsets_ms": [
+        0, 2050, 6098, 9151, 11197, 14129, 15233, 19178, 21213, 23282, 25249, 29219, 30161, 31262,
+        33279, 35298, 39253, 39330, 41297, 43330, 45333, 49281, 49312, 51308, 53382, 55357, 59321,
+        59362, 61360, 62191, 63395, 65400
+      ],
+      "observation_ms": 66000
+    },
+    {
+      "case": "429-retry-after",
+      "planned_attempts": 1,
+      "statuses": [429, 200],
+      "attempt_offsets_ms": [0, 2032],
+      "observation_ms": 2032
+    },
+    {
+      "case": "429-retry-after",
+      "planned_attempts": -1,
+      "statuses": [
+        429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429,
+        429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429, 429
+      ],
+      "attempt_offsets_ms": [
+        0, 2048, 6095, 9138, 11180, 14129, 15212, 19161, 21195, 23253, 25235, 29192, 30164, 31231,
+        33279, 35267, 39232, 39294, 41261, 43315, 45295, 49263, 49310, 51299, 53327, 55351, 59295,
+        59345, 61331, 62192, 63392, 65365
+      ],
+      "observation_ms": 66000
+    },
+    {
+      "case": "503",
+      "planned_attempts": 1,
+      "statuses": [503, 200],
+      "attempt_offsets_ms": [0, 2041],
+      "observation_ms": 2041
+    },
+    {
+      "case": "503",
+      "planned_attempts": -1,
+      "statuses": [
+        503, 503, 503, 503, 503, 503, 503, 503, 503, 503, 503, 503, 503, 503, 503, 503, 503, 503,
+        503, 503, 503, 503, 503, 503, 503, 503, 503, 503, 503, 503, 503, 503
+      ],
+      "attempt_offsets_ms": [
+        0, 2045, 6093, 9157, 11193, 14139, 15241, 19193, 21245, 23296, 25298, 29227, 30175, 31283,
+        33337, 35327, 39258, 39340, 41296, 43373, 45340, 49296, 49381, 51340, 53378, 55382, 59323,
+        59407, 61378, 62202, 63422, 65412
+      ],
+      "observation_ms": 66000
+    },
+    {
+      "case": "network",
+      "planned_attempts": 1,
+      "statuses": [0, 200],
+      "attempt_offsets_ms": [0, 43],
+      "observation_ms": 43
+    },
+    {
+      "case": "network",
+      "planned_attempts": -1,
+      "statuses": [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+      ],
+      "attempt_offsets_ms": [
+        0, 2353, 2363, 6893, 6914, 9072, 9084, 11142, 11146, 15347, 15349, 15353, 19084, 19089,
+        21142, 21145, 23580, 23588, 25360, 25366, 29094, 29099, 31302, 31311, 31364, 33661, 33666,
+        35378, 35384, 39111, 39117, 39659, 41162, 41167, 43743, 43746, 45397, 45403, 49130, 49137,
+        49736, 51162, 51167, 53832, 53837, 55410, 55415, 59142, 59146, 59813, 61183, 61191, 63377,
+        63383, 63951, 65429, 65435
+      ],
+      "observation_ms": 66000
+    }
+  ],
+  "differences_from_responses_ts": [],
+  "coverage": {
+    "adapter": "unadapted",
+    "fault_scenarios": 14,
+    "observation_window_s": 66
+  }
+}

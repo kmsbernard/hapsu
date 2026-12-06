@@ -59,6 +59,16 @@ window.startRecorder = async ({ protocol, capture, key, batching, automatic }) =
     window.actions = {
       page: (_name, marker) => mixpanel.track_pageview(marker ? { hapsu_step: marker } : undefined),
       track: (name, marker) => mixpanel.track(name, marker ? { hapsu_step: marker } : undefined),
+      // The batched track callback fires once the event is in the SDK's queue.
+      ...(batching && {
+        trackBeforePageHide: (name, marker) =>
+          new Promise((resolve, reject) =>
+            mixpanel.track(name, { hapsu_step: marker }, (ok) =>
+              ok ? resolve() : reject(new Error("Mixpanel enqueue failed")),
+            ),
+          ),
+      }),
+      alias: (alias, original) => mixpanel.alias(alias, original),
       identify: () => {
         mixpanel.identify("synthetic-web-user");
         mixpanel.people.set({ tier: "example" });

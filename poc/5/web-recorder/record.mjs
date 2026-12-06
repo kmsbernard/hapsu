@@ -305,6 +305,21 @@ export async function runWebRecorder(options = {}) {
         if (arrival !== "automatic") {
           activeRecording.calls.push({ marker: arrivalMarker, kind: "page" });
         }
+        if (arrival === "direct" && (await page.evaluate(() => Boolean(window.actions.alias)))) {
+          const alias = "synthetic-web-alias";
+          const previousId = "synthetic-web-original";
+          await checkpoint(
+            "direct-alias",
+            () => page.evaluate(([a, p]) => window.actions.alias(a, p), [alias, previousId]),
+            "alias",
+          );
+          activeRecording.calls.push({
+            kind: "alias",
+            user: previousId,
+            previousId,
+            properties: { alias },
+          });
+        }
         if (arrival === "campaign") {
           await checkpoint(
             "campaign-identify",
@@ -394,6 +409,47 @@ export async function runWebRecorder(options = {}) {
         );
         activeRecording.calls.push({ marker: sameSiteMarker, kind: "page" });
         assert.equal(new URL(activeRecording.pages["same-site"].referrer).pathname, "/spa");
+        if (await page.evaluate(() => Boolean(window.actions.trackBeforePageHide))) {
+          const name = "Synthetic Page Hide";
+          const marker = `${variant.id}-${profile}#${++stepNum}`;
+          const first = activeRecording.requests.length;
+          await checkpoint(
+            "page-hide",
+            async () => {
+              await page.evaluate(
+                async ([n, m]) => {
+                  const sendBeacon = navigator.sendBeacon.bind(navigator);
+                  navigator.sendBeacon = (url, data) => {
+                    const queued = sendBeacon(url, data);
+                    if (queued) sessionStorage.setItem("hapsu:queued-beacon", String(url));
+                    return queued;
+                  };
+                  await window.actions.trackBeforePageHide(n, m);
+                  location.assign("/direct");
+                },
+                [name, marker],
+              );
+              await page.waitForURL(`${site}/direct`);
+            },
+            "track",
+            name,
+          );
+          assert.ok(
+            activeRecording.requests
+              .slice(first)
+              .some(
+                (r) =>
+                  r.headers["content-type"]?.startsWith("text/plain") &&
+                  r.wire_events.some((e) => e.name === name),
+              ),
+            "missing page-hide beacon with a text/plain body",
+          );
+          const queuedUrl = await page.evaluate(() =>
+            sessionStorage.getItem("hapsu:queued-beacon"),
+          );
+          assert.equal(new URL(queuedUrl).origin, capture);
+          activeRecording.calls.push({ marker, kind: "track", name, user: "synthetic-web-user" });
+        }
       } finally {
         await ctx.close();
       }
@@ -420,7 +476,8 @@ export async function runWebRecorder(options = {}) {
       { id: `${variant.id}-drop`, action: "drop", status: 0, times: -1 },
     ];
     const scenarios = [];
-    for (const fc of faultCases) {
+    const plans = faultCases.flatMap((fc) => [fc, { ...fc, id: `${fc.id}-first-only`, times: 1 }]);
+    for (const fc of plans) {
       activeScenario = fc.id;
       activeRecording = { started_ms: Date.now(), requests: [] };
       collectorProxy.setPlan([
@@ -459,12 +516,18 @@ export async function runWebRecorder(options = {}) {
         await ctx.close();
       }
       const ingestReqs = activeRecording.requests.filter((r) => r.route_kind === "ingest");
+      assert.equal(
+        ingestReqs[0]?.response.status,
+        fc.status,
+        `Missing fault response for ${fc.id}`,
+      );
       const times = ingestReqs.map((r) => r.t_ms / 1000);
       const delays = times.slice(1).map((t, i) => Number((t - times[i]).toFixed(2)));
       scenarios.push({
         id: fc.id,
         protocol: entry.manifest.protocol,
         variant: variant.id,
+        planned_attempts: fc.times,
         status: fc.status,
         retry_after: fc.retryAfter ?? null,
         action: fc.action ?? "answer",
@@ -664,7 +727,7 @@ export async function runWebRecorder(options = {}) {
     for (const f of faultScenarios) {
       const key =
         f.action === "drop" ? "drop" : `${f.status}${f.retry_after ? "+Retry-After" : ""}`;
-      retryTable[`${f.variant}:${key}`] = {
+      retryTable[`${f.variant}:${key}${f.planned_attempts === 1 ? ":first-only" : ""}`] = {
         attempts: f.attempts,
         statuses: f.statuses,
         delays_s: f.delays_s,

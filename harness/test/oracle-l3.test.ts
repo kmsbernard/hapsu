@@ -382,6 +382,16 @@ describe("H5 Mixpanel renderer & oracle probes (B2, N1, N8, N10)", () => {
       "$mp_page_view",
     ]);
 
+    expect(parsed[2]?.properties).toMatchObject({ distinct_id: "a1", alias: "u1" });
+    // Call facts identify the row by its original distinct ID while preserving the SDK alias argument.
+    const observedAlias = renderMixpanel(
+      [{ kind: "alias", user: "a1", previousId: "a1", properties: { alias: "new-alias" } }],
+      { key: "tok_fake", now, eventIds: ["alias-1"] },
+    );
+    expect(
+      JSON.parse(bytesToUtf8(observedAlias.body ?? new Uint8Array(0)))[0].properties,
+    ).toMatchObject({ distinct_id: "a1", alias: "new-alias" });
+
     const engageReq = renderMixpanel(
       [{ kind: "set_profile", user: "u1", traits: { email: "a@example.test" } }],
       { key: "tok_fake", now, eventIds: ["eng-1"] },
