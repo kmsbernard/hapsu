@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { runSeedCommand } from "../import/seed.ts";
 import { runCiSummary } from "./ci-summary.ts";
+import { runDrift } from "./drift.ts";
 import { runInventory } from "./inventory.ts";
 import { runPreflight } from "./preflight.ts";
 import { runRecordCommand } from "./record-webhook.ts";
@@ -58,6 +59,7 @@ function printUsage(): void {
       "  inventory <protocol> [--json]                     Show wire JSON key paths & normalized column fill rates",
       "  record <protocol> [sender] [--mode payloads|faults] [--upstream stub|worker]  Record SDK or webhook traffic to Format 2",
       "  seed <service> [--dry-run] [--force] [--print-launchd]  Deliver one deterministic UTC day slice to the seeded project (§9.2)",
+      "  drift [--protocol P] [--sender S] [--check-versions-only] [--json] [--out-json PATH]  Check SDK versions & normalized drift (§11)",
       "  rows update --expect <cols> --reason <text>       Regenerate golden rows under guard (§7.4)",
       "  ci-summary --base <ref>                           Print PR waivers & golden-row change summary",
     ].join("\n"),
@@ -74,6 +76,7 @@ async function main(): Promise<number> {
   if (cmd === "inventory") return await runInventory(subAndRest);
   if (cmd === "record") return await runRecordCommand(subAndRest);
   if (cmd === "seed") return await runSeedCommand(subAndRest);
+  if (cmd === "drift") return await runDrift(subAndRest);
   if (cmd === "rows" && sub === "update") return runRowsUpdate(rest);
   if (cmd === "ci-summary") return runCiSummary(subAndRest);
 

@@ -1,0 +1,129 @@
+name: Weekly SDK Drift Check
+
+on:
+  schedule:
+    # Mondays at 06:23 UTC (15:23 KST), off the hour.
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      protocol:
+        description: "Optional protocol filter (leave blank for all manifests)"
+        required: false
+        default: ""
+        type: string
+      check_versions_only:
+        description: "Check registry versions only without scratch re-recording"
+        required: false
+        default: true
+        type: boolean
+
+# Decision 5: opens an issue ONLY on NEEDS_REVIEW or BROKEN; NEVER opens pull requests.
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: harness-sdk-drift
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run SDK drift check
+        id: drift
+        env:
+          DRIFT_PROTOCOL: ${{ inputs.protocol || '' }}
+          CHECK_VERSIONS_ONLY: ${{ inputs.check_versions_only }}
+        run: |
+          ARGS=(--out-json "$RUNNER_TEMP/harness-drift-report.json" --markdown)
+          if [ -n "$DRIFT_PROTOCOL" ]; then
+            ARGS+=(--protocol "$DRIFT_PROTOCOL")
+          fi
+          if [ "$CHECK_VERSIONS_ONLY" = "true" ] || [ "${{ github.event_name }}" = "schedule" ]; then
+            ARGS+=(--check-versions-only)
+          fi
+          pnpm harness drift "${ARGS[@]}" | tee "$RUNNER_TEMP/harness-drift-summary.md"
+          cat "$RUNNER_TEMP/harness-drift-summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload drift report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-sdk-drift-report
+          path: |
+            ${{ runner.temp }}/harness-drift-report.json
+            ${{ runner.temp }}/harness-drift-summary.md
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Open or update GitHub issue on NEEDS_REVIEW or BROKEN
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require("node:fs");
+            const reportPath = `${process.env.RUNNER_TEMP}/harness-drift-report.json`;
+            const summaryPath = `${process.env.RUNNER_TEMP}/harness-drift-summary.md`;
+            if (!fs.existsSync(reportPath)) return;
+            const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+            if (!report.needsIssue) {
+              core.info("No NEEDS_REVIEW or BROKEN verdicts; skipping issue creation (Decision 5).");
+              return;
+            }
+            const summary = fs.existsSync(summaryPath)
+              ? fs.readFileSync(summaryPath, "utf8")
+              : "See uploaded drift report artifact.";
+            const affected = report.results
+              .filter((r) => r.verdict === "NEEDS_REVIEW" || r.verdict === "BROKEN")
+              .map((r) => `${r.protocol}:${r.sender} (${r.verdict})`)
+              .join(", ");
+            const body = [
+              summary,
+              "",
+              `Workflow run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+              "",
+              "_Automated weekly SDK drift notice (Decision 5). This job never commits fixtures, bumps pins, or opens pull requests._",
+            ].join("\n");
+
+            const { data: openIssues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: "open",
+              labels: "sdk-drift",
+              per_page: 20,
+            });
+            const existing = openIssues.find((i) => !i.pull_request);
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body,
+              });
+              core.info(`Updated existing sdk-drift issue #${existing.number}.`);
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: `SDK Drift Detected: ${affected}`.slice(0, 120),
+                body,
+                labels: ["sdk-drift"],
+              });
+              core.info("Opened new sdk-drift issue.");
+            }

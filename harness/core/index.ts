@@ -1,6 +1,7 @@
 export * from "./call-facts.ts";
 export * from "./conformance.ts";
 export * from "./credentials.ts";
+export * from "./drift.ts";
 export * from "./encoding.ts";
 export * from "./fixture.ts";
 export * from "./golden.ts";

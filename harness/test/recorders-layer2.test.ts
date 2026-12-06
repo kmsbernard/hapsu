@@ -217,6 +217,7 @@ describe("H2a & H2b protocol-agnostic recorders", () => {
   it("keeps recorders and shared CLI files free of hardcoded protocol names (§15 H2a/H2b)", () => {
     const filesToCheck = [
       "harness/core/call-facts.ts",
+      "harness/core/drift.ts",
       "harness/core/oracle-runner.ts",
       "harness/import/check-types.ts",
       "harness/import/check-b.ts",
@@ -228,6 +229,7 @@ describe("H2a & H2b protocol-agnostic recorders", () => {
       "poc/5/rn-recorder/recorder/recorder.ts",
       "harness/cli/record-webhook.ts",
       "harness/cli/preflight.ts",
+      "harness/cli/drift.ts",
       "harness/cli/inventory.ts",
       "harness/cli/verify.ts",
       "harness/cli/verify-level3.ts",
