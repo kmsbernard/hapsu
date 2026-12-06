@@ -5,7 +5,7 @@ import { runCiSummary } from "./ci-summary.ts";
 import { runDrift } from "./drift.ts";
 import { runInventory } from "./inventory.ts";
 import { runPreflight } from "./preflight.ts";
-import { runRecordCommand } from "./record-webhook.ts";
+import { runRecordCommand } from "./record.ts";
 import { runRowsUpdate } from "./rows-update.ts";
 import { runVerify } from "./verify.ts";
 

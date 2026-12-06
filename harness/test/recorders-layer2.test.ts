@@ -227,6 +227,8 @@ describe("H2a & H2b protocol-agnostic recorders", () => {
       "poc/5/web-recorder/record.mjs",
       "poc/5/rn-recorder/recorder/upstream.ts",
       "poc/5/rn-recorder/recorder/recorder.ts",
+      "harness/cli/record.ts",
+      "harness/cli/recorder-proxy.ts",
       "harness/cli/record-webhook.ts",
       "harness/cli/preflight.ts",
       "harness/cli/drift.ts",
