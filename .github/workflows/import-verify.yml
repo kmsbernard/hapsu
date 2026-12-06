@@ -1,0 +1,156 @@
+name: Nightly Import Verification (Check D)
+
+on:
+  schedule:
+    # Nightly at 19:47 UTC (04:47 KST), 30 minutes after Nightly Staging E2E so runs never compete.
+    - cron: "47 19 * * *"
+  workflow_dispatch:
+    inputs:
+      service:
+        description: "Service to run Check D against (e.g. posthog)"
+        required: false
+        default: "posthog"
+        type: string
+      visibility_timeout:
+        description: "Seconds to wait for Basin SQL tables (default: 240)"
+        required: false
+        default: "240"
+        type: string
+      workflow_timeout:
+        description: "Seconds to wait for each import workflow (default: 600)"
+        required: false
+        default: "600"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-import-verify
+  # Never cancel an active run mid-provision/teardown; wait for teardown to finish cleanly.
+  cancel-in-progress: false
+
+jobs:
+  import-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check staging & harness configuration
+        id: creds
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          HARNESS_PROJECTS_JSON: ${{ vars.HARNESS_PROJECTS_JSON }}
+          HARNESS_APPROVALS_JSON: ${{ vars.HARNESS_APPROVALS_JSON }}
+          HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY: ${{ secrets.HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY }}
+        run: |
+          if [ -n "$CF_API_TOKEN" ] && [ -n "$CF_ACCOUNT_ID" ] && [ -n "$HARNESS_PROJECTS_JSON" ] && [ -n "$HARNESS_APPROVALS_JSON" ] && [ -n "$HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping Check D import verification: staging Cloudflare secrets, HARNESS_PROJECTS_JSON, HARNESS_APPROVALS_JSON, or seeded export key not configured."
+            echo "Skipped Check D import verification: required staging secrets or harness variables are not configured." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Checkout repository
+        if: steps.creds.outputs.configured == 'true'
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        if: steps.creds.outputs.configured == 'true'
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        if: steps.creds.outputs.configured == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Verify Docker daemon (required by hapsu init for import container)
+        if: steps.creds.outputs.configured == 'true'
+        run: docker info >/dev/null
+
+      - name: Prepare ephemeral harness state directory
+        if: steps.creds.outputs.configured == 'true'
+        env:
+          HARNESS_PROJECTS_JSON: ${{ vars.HARNESS_PROJECTS_JSON }}
+          HARNESS_APPROVALS_JSON: ${{ vars.HARNESS_APPROVALS_JSON }}
+          HARNESS_SEED_LEDGER_JSON: ${{ vars.HARNESS_SEED_LEDGER_JSON }}
+          HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY: ${{ secrets.HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY }}
+        run: |
+          STATE_DIR="$RUNNER_TEMP/hapsu-harness-state"
+          mkdir -p "$STATE_DIR/ledger"
+          chmod 700 "$STATE_DIR"
+          printf '%s\n' "$HARNESS_PROJECTS_JSON" > "$STATE_DIR/projects.json"
+          printf '%s\n' "$HARNESS_APPROVALS_JSON" > "$STATE_DIR/approvals.json"
+          if [ -n "$HARNESS_SEED_LEDGER_JSON" ]; then
+            printf '%s\n' "$HARNESS_SEED_LEDGER_JSON" > "$STATE_DIR/ledger/seed-${{ inputs.service || 'posthog' }}.json"
+          fi
+          umask 077
+          printf 'HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY=%s\n' "$HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY" > "$STATE_DIR/credentials.env"
+          chmod 600 "$STATE_DIR/credentials.env"
+
+      - name: Install dependencies and build CLI
+        if: steps.creds.outputs.configured == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter hapsu build
+
+      - name: Run Check D seeded import verification
+        if: steps.creds.outputs.configured == 'true'
+        timeout-minutes: 25
+        env:
+          HAPSU_NO_STORED_AUTH: "1"
+          HAPSU_HARNESS_STATE_DIR: ${{ runner.temp }}/hapsu-harness-state
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          IMPORT_SERVICE: ${{ inputs.service || 'posthog' }}
+          VISIBILITY_TIMEOUT: ${{ inputs.visibility_timeout || '240' }}
+          WORKFLOW_TIMEOUT: ${{ inputs.workflow_timeout || '600' }}
+        run: |
+          node e2e/src/run.ts \
+            --only import \
+            --service "$IMPORT_SERVICE" \
+            --report "$RUNNER_TEMP/hapsu-import-report.json" \
+            --state-file "$RUNNER_TEMP/hapsu-import-state.json" \
+            --visibility-timeout "$VISIBILITY_TIMEOUT" \
+            --workflow-timeout "$WORKFLOW_TIMEOUT"
+
+      - name: Fallback teardown if import state file remains
+        if: always() && steps.creds.outputs.configured == 'true'
+        timeout-minutes: 5
+        env:
+          HAPSU_NO_STORED_AUTH: "1"
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+        run: |
+          STATE_FILE="$RUNNER_TEMP/hapsu-import-state.json"
+          if [ ! -f "$STATE_FILE" ]; then
+            echo "No leftover state file; primary teardown already completed cleanly."
+            exit 0
+          fi
+          INSTANCE=$(node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (typeof data.instance === "string" && /^hapsu-import-[a-z0-9]{6}$/.test(data.instance)) {
+              process.stdout.write(data.instance);
+            }
+          ' "$STATE_FILE")
+          if [ -z "$INSTANCE" ]; then
+            echo "::warning::State file existed without a valid hapsu-import-* instance name."
+            rm -f "$STATE_FILE"
+            exit 0
+          fi
+          echo "Running fallback teardown for $INSTANCE ..."
+          node packages/cli/dist/hapsu.js teardown --name "$INSTANCE" --account-id "$CF_ACCOUNT_ID" --yes --json
+          rm -f "$STATE_FILE"
+
+      - name: Upload redacted Check D report
+        if: always() && steps.creds.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-import-verify-report
+          path: ${{ runner.temp }}/hapsu-import-report.json
+          if-no-files-found: ignore
+          retention-days: 14

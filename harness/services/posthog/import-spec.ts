@@ -512,7 +512,7 @@ export function createPurePostHogImportSpec(): Omit<
   return {
     service: "posthog",
     protocol: "posthog",
-    stagingPrefix: "import/",
+    stagingPrefix: "import/staging/",
     currentGeneratorVersion: POSTHOG_IMPORT_GENERATOR_V2,
     supportedGeneratorVersions: ["v1", POSTHOG_IMPORT_GENERATOR_V2],
     liveParityWaivers: POSTHOG_IMPORT_PARITY_WAIVERS,

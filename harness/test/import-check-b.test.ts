@@ -102,7 +102,7 @@ describe("H6a PostHog ImportSpec & Check B (§9.2, §9.4)", () => {
       "2026-12-05",
       "--no-watermark",
     ]);
-    expect(spec.stagingPrefix).toBe("import/");
+    expect(spec.stagingPrefix).toBe("import/staging/");
   });
 
   it("returns BLOCKED_STALE_SEED before Day 1 closes and PASSES full Check B round-trip once closed", async () => {

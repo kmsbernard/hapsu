@@ -23,6 +23,12 @@ export interface ImportParityWaiver {
   readonly eventName?: string | undefined;
 }
 
+export interface SeededCliTarget {
+  readonly extraArgs: readonly string[];
+  readonly extraEnv: Readonly<Record<string, string>>;
+  readonly redactValues: readonly string[];
+}
+
 export interface CheckableImportSpec extends ImportSpec {
   readonly service: string;
   readonly protocol: string;
@@ -36,6 +42,11 @@ export interface CheckableImportSpec extends ImportSpec {
   }): ExpectedSeedSlice;
   preflightCheckB(now?: Date): Promise<OraclePreflight>;
   exportDay(day: string): AsyncIterable<unknown>;
+  /**
+   * Resolves service-specific CLI flags and read-only credentials for Check D (`e2e/`).
+   * Must NEVER return write-capable credentials or target a `sample` project (§9.4, §9.5).
+   */
+  resolveSeededCliTarget?(env?: NodeJS.ProcessEnv): SeededCliTarget;
   /** Exact documented differences between live ingest and stored-event import (brief §6.9). */
   readonly liveParityWaivers?: readonly ImportParityWaiver[] | undefined;
 }

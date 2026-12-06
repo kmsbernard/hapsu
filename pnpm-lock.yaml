@@ -131,6 +131,12 @@ importers:
 
   e2e:
     devDependencies:
+      '@hapsu/harness':
+        specifier: workspace:*
+        version: link:../harness
+      '@hapsu/schema':
+        specifier: workspace:*
+        version: link:../packages/schema
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.7

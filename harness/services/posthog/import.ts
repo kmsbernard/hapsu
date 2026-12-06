@@ -113,6 +113,29 @@ export function createPostHogImportSpec(options?: {
       };
     },
 
+    resolveSeededCliTarget(env: NodeJS.ProcessEnv = process.env) {
+      const { state, credentials } = inspectStateDir(env);
+      const seeded = state.projects?.projects.find(
+        (p) => p.service === "posthog" && p.role === "seeded",
+      );
+      if (!seeded) {
+        throw new OracleBlockedError("BLOCKED_ENV", 'No posthog project with role "seeded"');
+      }
+      const apiKey = credentials.HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY;
+      if (!apiKey) {
+        throw new OracleBlockedError(
+          "BLOCKED_CREDENTIALS",
+          "Missing HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY",
+        );
+      }
+      const host = (seeded.export_host ?? seeded.host).replace(/\/$/, "");
+      return {
+        extraArgs: ["--posthog-project", seeded.project_id, "--posthog-host", host],
+        extraEnv: { POSTHOG_API_KEY: apiKey },
+        redactValues: [apiKey, seeded.project_id],
+      };
+    },
+
     async seed(slice: readonly RawRequest[], day: string): Promise<SeedReceipt> {
       const { state, credentials } = inspectStateDir();
       const seeded = state.projects?.projects.find(

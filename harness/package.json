@@ -11,6 +11,8 @@
     "./services": "./services/index.ts",
     "./import-specs": "./services/import-specs.ts",
     "./import": "./import/index.ts",
+    "./state-dir": "./cli/state-dir.ts",
+    "./ledger": "./cli/ledger.ts",
     "./reporters/level1": "./reporters/level1-reporter.ts",
     "./credentials.json": "./credentials.json"
   },

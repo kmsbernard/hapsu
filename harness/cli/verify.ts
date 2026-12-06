@@ -278,8 +278,18 @@ export async function runVerify(args: readonly string[]): Promise<number> {
     return 1;
   }
 
-  console.log(
-    `UNAVAILABLE[planned]: ${service.service} import level 3 — Check D temporary-instance runner built in H9.`,
-  );
-  return 2;
+  const e2eArgs = [
+    path.join(REPO_ROOT, "e2e/src/run.ts"),
+    "--only",
+    "import",
+    "--service",
+    service.service,
+    ...(parsed.outJson ? ["--report", parsed.outJson] : []),
+  ];
+  const res = spawnSync(process.execPath, e2eArgs, {
+    cwd: REPO_ROOT,
+    stdio: "inherit",
+    env: { ...process.env, HAPSU_NO_STORED_AUTH: "1" },
+  });
+  return res.status ?? 1;
 }

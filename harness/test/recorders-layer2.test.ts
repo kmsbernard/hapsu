@@ -232,6 +232,8 @@ describe("H2a & H2b protocol-agnostic recorders", () => {
       "harness/cli/verify.ts",
       "harness/cli/verify-level3.ts",
       "harness/cli/index.ts",
+      "e2e/src/import-runner.ts",
+      "e2e/src/run.ts",
     ];
     // Boundary-free match catches camelCase protocol identifiers too (N21).
     const forbidden = /(segment|posthog|mixpanel|revenuecat)/i;
