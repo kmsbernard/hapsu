@@ -1,16 +1,20 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createClient, type SegmentClient } from "@segment/analytics-react-native";
+import { Mixpanel } from "mixpanel-react-native";
 import PostHog from "posthog-react-native";
-import { POSTHOG_API_KEY, SEGMENT_WRITE_KEY } from "./config";
+import { MIXPANEL_TOKEN, POSTHOG_API_KEY, SEGMENT_WRITE_KEY } from "./config";
 
 export interface Sdks {
   segment: SegmentClient;
   posthog: PostHog;
+  mixpanel: Mixpanel;
 }
 
 /**
- * Both SDKs pointed at the recorder, configured only through documented options. Flush
- * settings stay at the SDK defaults (Segment: 20 events / 30 s; PostHog: 20 events / 10 s),
- * because the retry recordings must show what an app with default settings does.
+ * All three SDKs pointed at the recorder, configured only through documented options. Flush
+ * settings stay at the SDK defaults (Segment: 20 events / 30 s; PostHog: 20 events / 10 s;
+ * Mixpanel: 50 events / 60 s), because the retry recordings must show what an app with default
+ * settings does.
  */
 export function createSdks(base: string): Sdks {
   const segment = createClient({
@@ -33,5 +37,11 @@ export function createSdks(base: string): Sdks {
     captureAppLifecycleEvents: true,
     enableSessionReplay: false,
   });
-  return { segment, posthog };
+  const jsMode = process.env.EXPO_PUBLIC_MIXPANEL_JS_MODE === "1";
+  // mixpanel-plan §6: pass serverURL at init without trailing slash (avoids `//track/`).
+  const mixpanel = jsMode
+    ? new Mixpanel(MIXPANEL_TOKEN, true, false, AsyncStorage)
+    : new Mixpanel(MIXPANEL_TOKEN, true, true);
+  void mixpanel.init(false, {}, base.replace(/\/$/, ""), false);
+  return { segment, posthog, mixpanel };
 }

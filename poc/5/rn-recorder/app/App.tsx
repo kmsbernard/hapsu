@@ -33,7 +33,15 @@ const FREE_PLAY: { label: string; id: ActionId }[] = [
   { label: "P alias", id: "ph.alias" },
   { label: "P reset", id: "ph.reset" },
   { label: "P flush", id: "ph.flush" },
-  { label: "both flush", id: "both.flush" },
+  { label: "M track", id: "mp.track" },
+  { label: "M screen", id: "mp.screen" },
+  { label: "M identify", id: "mp.identify" },
+  { label: "M profile", id: "mp.set_profile" },
+  { label: "M group", id: "mp.group" },
+  { label: "M alias", id: "mp.alias" },
+  { label: "M reset", id: "mp.reset" },
+  { label: "M flush", id: "mp.flush" },
+  { label: "all flush", id: "both.flush" },
   { label: "probe", id: "probe" },
 ];
 

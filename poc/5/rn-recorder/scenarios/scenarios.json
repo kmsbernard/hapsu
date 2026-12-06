@@ -177,6 +177,69 @@
       "records": "One /batch/ request per call type, with the native $ properties of the device."
     },
     {
+      "id": "baseline-mixpanel",
+      "group": "payload",
+      "fixtures": true,
+      "minutes": 4,
+      "sdks": ["mixpanel"],
+      "title_ko": "Mixpanel 호출 종류별 기본 페이로드 (stub 업스트림, H3)",
+      "steps": [
+        {
+          "do": "mp.track",
+          "args": {
+            "event": "order_completed",
+            "properties": {
+              "order_id": "o-1",
+              "amount": 12000,
+              "currency": "KRW",
+              "note": "한글 😀",
+              "hapsu_step": "mp-rn#1"
+            }
+          },
+          "ko": "Mixpanel track 호출"
+        },
+        { "do": "mp.flush", "ko": "flush" },
+        {
+          "do": "mp.screen",
+          "args": { "name": "Home", "properties": { "hapsu_step": "mp-rn#2" } },
+          "ko": "Mixpanel screen view 호출"
+        },
+        { "do": "mp.flush", "ko": "flush" },
+        {
+          "do": "mp.identify",
+          "args": { "distinctId": "rn-mp-user-1" },
+          "ko": "Mixpanel identify 호출"
+        },
+        {
+          "do": "mp.set_profile",
+          "args": { "properties": { "plan": "pro", "hapsu_step": "mp-rn#3" } },
+          "ko": "Mixpanel people.set (/engage) 호출"
+        },
+        { "do": "mp.flush", "ko": "flush" },
+        {
+          "do": "mp.group",
+          "args": {
+            "groupKey": "company",
+            "groupId": "acme",
+            "properties": { "name": "Acme", "hapsu_step": "mp-rn#4" }
+          },
+          "ko": "Mixpanel group (/groups) 호출"
+        },
+        { "do": "mp.flush", "ko": "flush" },
+        {
+          "do": "mp.alias",
+          "args": { "alias": "rn-mp-user-1-alias", "distinctId": "rn-mp-user-1" },
+          "ko": "Mixpanel alias 호출"
+        },
+        { "do": "mp.flush", "ko": "flush" },
+        { "do": "mp.reset", "ko": "Mixpanel reset 호출" },
+        { "do": "mp.track", "args": { "event": "after_reset" }, "ko": "reset 뒤 track" },
+        { "do": "mp.flush", "ko": "flush" }
+      ],
+      "expect_ko": "레코더를 `--upstream stub --format2-out fixtures/mixpanel/rn-<platform>/4.1.0/recorded`로 띄운 상태에서 POST /track/, POST /engage/, POST /groups/ 요청이 200으로 기록됩니다.",
+      "records": "Mixpanel RN native/JS payloads across /track, /engage, /groups against stub upstream (H3)."
+    },
+    {
       "id": "identity-journey",
       "group": "identity",
       "fixtures": true,

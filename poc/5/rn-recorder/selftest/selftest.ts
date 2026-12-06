@@ -228,8 +228,9 @@ function unitChecks(): void {
     classifyPath("POST", "/v1/b").sdk === "segment" &&
       classifyPath("POST", "/batch/").kind === "ingest" &&
       classifyPath("GET", "/array/x/config").kind === "aux" &&
-      classifyPath("POST", "/track").sdk === null &&
-      classifyPath("POST", "/engage").sdk === null,
+      classifyPath("POST", "/track").sdk === "mixpanel" &&
+      classifyPath("POST", "/engage").sdk === "mixpanel" &&
+      classifyPath("POST", "/unregistered-path").sdk === null,
   );
   const plan: PlanStep[] = [{ status: 503, times: 2, sdk: "segment", routes: "ingest" }];
   const a = takeStep(plan, "posthog", "ingest");

@@ -223,6 +223,10 @@ Re-running post-processing for the same platform requires `--force` (deletes and
 
 ## 10. Troubleshooting
 
+### Scenario `baseline-mixpanel` (H3 / Mixpanel RN 4.1.0)
+
+Start the recorder with `--upstream stub --format2-out fixtures/mixpanel/rn-<ios|android|js>/4.1.0/recorded` (Android must use `10.0.2.2` or LAN IP, never loopback; set `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` when recording JS mode). Run the `baseline-mixpanel` scenario button in the app to capture `/track/`, `/engage/`, and `/groups/` payloads.
+
 | Symptom | Fix |
 |---|---|
 | App shows disconnected from recorder | Verify the recorder is running. Emulator uses `10.0.2.2`, simulator uses `127.0.0.1`. On physical devices, enter your Mac's Wi-Fi IP in the app's Recorder URL, save, and restart the app. Allow incoming Node connections in macOS Firewall |

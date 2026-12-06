@@ -23,16 +23,20 @@ function obj(args: Args, key: string): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function sdksArg(args: Args, scenario: Scenario | null): ("segment" | "posthog")[] {
+type SdkTarget = "segment" | "posthog" | "mixpanel";
+
+function sdksArg(args: Args, scenario: Scenario | null): SdkTarget[] {
   const v = args.sdks;
-  if (Array.isArray(v))
-    return v.filter((s): s is "segment" | "posthog" => s === "segment" || s === "posthog");
+  if (Array.isArray(v)) {
+    return v.filter((s): s is SdkTarget => s === "segment" || s === "posthog" || s === "mixpanel");
+  }
   const only = scenario?.retry?.sdk;
-  if (only === "segment" || only === "posthog") return [only];
-  return ["segment", "posthog"];
+  if (only === "segment" || only === "posthog" || only === "mixpanel") return [only];
+  return ["segment", "posthog", "mixpanel"];
 }
 
 async function flushBoth(sdks: Sdks): Promise<void> {
+  sdks.mixpanel.flush();
   await Promise.allSettled([sdks.segment.flush(), sdks.posthog.flush()]);
 }
 
@@ -53,6 +57,14 @@ export const ACTION_IDS = [
   "ph.register",
   "ph.reset",
   "ph.flush",
+  "mp.track",
+  "mp.screen",
+  "mp.identify",
+  "mp.set_profile",
+  "mp.group",
+  "mp.alias",
+  "mp.reset",
+  "mp.flush",
   "both.track",
   "both.reset",
   "both.flush",
@@ -73,7 +85,7 @@ export async function runAction(
   args: Args = {},
   scenario: Scenario | null = null,
 ): Promise<string> {
-  const { segment, posthog } = sdks;
+  const { segment, posthog, mixpanel } = sdks;
   switch (id) {
     case "seg.track": {
       const event = str(args, "event", "Button Tapped");
@@ -151,20 +163,65 @@ export async function runAction(
     case "ph.flush":
       await posthog.flush().catch(() => undefined);
       return "PostHog flush";
+    case "mp.track": {
+      const event = str(args, "event", "order_completed");
+      mixpanel.track(event, obj(args, "properties"));
+      return `Mixpanel track ${event}`;
+    }
+    case "mp.screen": {
+      const name = str(args, "name", "Home");
+      mixpanel.autocapture.trackScreenView(name, obj(args, "properties"));
+      return `Mixpanel screen ${name}`;
+    }
+    case "mp.identify": {
+      const distinctId = str(args, "distinctId", "rn-mp-user-1");
+      await mixpanel.identify(distinctId);
+      return `Mixpanel identify ${distinctId}`;
+    }
+    case "mp.set_profile": {
+      const props = obj(args, "properties") ?? { plan: "pro" };
+      mixpanel.getPeople().set(props);
+      return "Mixpanel people.set";
+    }
+    case "mp.group": {
+      const groupKey = str(args, "groupKey", "company");
+      const groupId = str(args, "groupId", "acme");
+      mixpanel.setGroup(groupKey, groupId);
+      const props = obj(args, "properties");
+      if (props) {
+        const grp = mixpanel.getGroup(groupKey, groupId);
+        for (const [k, v] of Object.entries(props)) grp.set(k, v);
+      }
+      return `Mixpanel group ${groupKey}/${groupId}`;
+    }
+    case "mp.alias": {
+      const alias = str(args, "alias", "rn-mp-user-1-alias");
+      const distinctId = str(args, "distinctId", "rn-mp-user-1");
+      mixpanel.alias(alias, distinctId);
+      return `Mixpanel alias ${alias}`;
+    }
+    case "mp.reset":
+      mixpanel.reset();
+      return "Mixpanel reset";
+    case "mp.flush":
+      mixpanel.flush();
+      return "Mixpanel flush";
     case "both.track": {
       const event = str(args, "event", "both_event");
       const properties = obj(args, "properties");
       await segment.track(event, properties as JsonMap | undefined);
       posthog.capture(event, properties as PostHogProps);
-      return `both track ${event}`;
+      mixpanel.track(event, properties);
+      return `all track ${event}`;
     }
     case "both.reset":
       await segment.reset();
       posthog.reset();
-      return "both reset";
+      mixpanel.reset();
+      return "all reset";
     case "both.flush":
       await flushBoth(sdks);
-      return "both flush";
+      return "all flush";
     case "probe": {
       // Events the analysis follows across attempts: name `hapsu_probe`, one probe_id each.
       const count = Number(scenario?.retry?.probe_events ?? args.count ?? 3);
@@ -178,7 +235,9 @@ export async function runAction(
         };
         if (targets.includes("segment")) await segment.track("hapsu_probe", properties);
         if (targets.includes("posthog")) posthog.capture("hapsu_probe", properties);
+        if (targets.includes("mixpanel")) mixpanel.track("hapsu_probe", properties);
       }
+      if (targets.includes("mixpanel")) mixpanel.flush();
       await Promise.allSettled([
         targets.includes("segment") ? segment.flush() : Promise.resolve(),
         targets.includes("posthog") ? posthog.flush() : Promise.resolve(),
@@ -194,6 +253,7 @@ export async function runAction(
         const properties = { n: trafficSeq };
         if (targets.includes("segment")) void segment.track("traffic_tick", properties);
         if (targets.includes("posthog")) posthog.capture("traffic_tick", properties);
+        if (targets.includes("mixpanel")) mixpanel.track("traffic_tick", properties);
       }, every * 1000);
       return `traffic on: 1 event / ${every} s → ${targets.join(", ")}`;
     }

@@ -5,12 +5,12 @@
 - **Automated senders recorded**:
   - **Python** (`mixpanel==5.6.0` via `uv`, `transport: "https-required"` over per-run localhost TLS): 10 Format 2 fixtures + 2 `.calls.json` in `fixtures/mixpanel/python/5.6.0/recorded/`, plus `apps/ingest/contract/results/mixpanel-5.6.0.{json,md}`.
   - **Web** (`mixpanel-browser==2.87.0` via Playwright Chromium + WebKit + Pixel 7): 87 Format 2 fixtures + 6 `.calls.json` (`mixpanel` unbatched + `mixpanel-batching` across Desktop Chrome, iPhone 15, Pixel 7) in `fixtures/mixpanel/web/2.87.0/recorded/`.
-- **Manual & still-open senders / paths**:
-  - `web:sendBeacon` — not yet recorded (Playwright web recorder has no page-hide flush step; declared in `mixpanelManifest.uncovered`).
-  - `poc/5/rn-recorder/app/` Mixpanel app actions & native build check — still open (not yet wired into the Expo RN app).
-  - `rn-ios` (`mixpanel-react-native==4.1.0` / `mixpanel-swift 7.1.0`) — `BLOCKED_NEEDS_HUMAN` (iOS Simulator / device session).
-  - `rn-android` (`mixpanel-react-native==4.1.0` / `mixpanel-android 8.12.0`) — `BLOCKED_NEEDS_HUMAN` (Android emulator `10.0.2.2` / device over LAN).
-  - `rn-js` (`mixpanel-react-native==4.1.0` pure-JS mode) — `BLOCKED_NEEDS_HUMAN` (RN Expo session without native module).
+- **RN app actions & bundle build check**:
+  - Wired `mixpanel-react-native@4.1.0` into `poc/5/rn-recorder/app/` (`package.json`, `src/config.ts`, `src/sdks.ts`, `src/actions.ts`, `App.tsx`, `scenarios/scenarios.json`, `CHECKLIST.md`) supporting both native mode and `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` JS mode.
+  - Verified `npm run typecheck` (`tsc --noEmit`: 0 errors), `expo export --platform ios` (886 modules, 2.7 MB `.hbc`), `expo export --platform android` (884 modules, 2.7 MB `.hbc`), and `poc/5/rn-recorder/selftest/selftest.ts` (56/56 PASS).
+- **Still open / `BLOCKED_NEEDS_HUMAN`**:
+  - `web:sendBeacon` — not yet recorded (declared in `mixpanelManifest.uncovered`).
+  - Native Xcode/Gradle compilation + device/emulator sessions for `rn-ios`, `rn-android` (`10.0.2.2` / LAN), and `rn-js` (`BLOCKED_NEEDS_HUMAN`).
 
 ---
 
