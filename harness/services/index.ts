@@ -6,6 +6,7 @@ import {
 } from "./mixpanel/sample-inventory.ts";
 import { createPostHogImportSpec } from "./posthog/import.ts";
 import { createPostHogOracle } from "./posthog/probes.ts";
+import { createSegmentOracle } from "./segment/probes.ts";
 
 /**
  * Uniform service modules (§1, §6.2).
@@ -15,11 +16,7 @@ import { createPostHogOracle } from "./posthog/probes.ts";
 export const segmentService: ServiceHarness = {
   service: "segment",
   protocol: "segment",
-  oracle: {
-    state: "unverified",
-    reason:
-      "Segment free plan has no Export API (H0); awaits human decision on read-back receiver for H13",
-  },
+  oracle: createSegmentOracle(),
   import: {
     state: "no tool",
     reason: "`hapsu import segment` is a planned product feature not built yet",

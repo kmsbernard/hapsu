@@ -221,8 +221,9 @@ export function renderStateDirTemplates(): {
           service: "segment",
           role: "scratch",
           host: "https://api.segment.io",
+          export_host: "https://<SEGMENT_RECEIVER_WORKER_HOST>",
           project_id: "<SEGMENT_SCRATCH_SOURCE_ID>",
-          note: "Disposable Segment source for ingest level 3 probes",
+          note: "Disposable Segment source for ingest level 3 probes (export_host points to standing H13 receiver Worker)",
         },
         {
           service: "segment",
@@ -266,8 +267,9 @@ HAPSU_HARNESS_MIXPANEL_SEEDED_SERVICE_SECRET=
 HAPSU_HARNESS_MIXPANEL_SAMPLE_SERVICE_USER=
 HAPSU_HARNESS_MIXPANEL_SAMPLE_SERVICE_SECRET=
 
-# Segment — scratch & seeded source write keys
+# Segment — scratch (write key + H13 standing receiver read token) & seeded source write key
 HAPSU_HARNESS_SEGMENT_SCRATCH_WRITE_KEY=
+HAPSU_HARNESS_SEGMENT_SCRATCH_RECEIVER_TOKEN=
 HAPSU_HARNESS_SEGMENT_SEEDED_WRITE_KEY=
 `;
 

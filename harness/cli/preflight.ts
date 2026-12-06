@@ -69,6 +69,7 @@ function evaluateServiceGrid(
   service: ServiceHarness,
   tools: Readonly<Record<string, { available: boolean }>>,
   state: ReturnType<typeof inspectStateDir>["state"],
+  env: NodeJS.ProcessEnv,
 ): readonly CellStatus[] {
   const manifest = BUILTIN_PROTOCOLS.find((p) => p.protocol === service.protocol);
   const cells: CellStatus[] = [];
@@ -162,41 +163,66 @@ function evaluateServiceGrid(
       reason: service.oracle.reason,
     });
   } else {
-    const hasScratch = state.projects?.projects.some(
-      (p) => p.service === service.service && p.role === "scratch",
-    );
-    if (!state.exists || state.projectsErrors.length > 0 || !hasScratch) {
+    const syncPre =
+      "preflightSync" in service.oracle && typeof service.oracle.preflightSync === "function"
+        ? (
+            service.oracle as {
+              preflightSync(e?: NodeJS.ProcessEnv): {
+                readonly ok: boolean;
+                readonly verdict: string;
+                readonly detail: string;
+              };
+            }
+          ).preflightSync(env)
+        : null;
+    if (syncPre) {
       cells.push({
         service: service.service,
         axis: "ingest",
         level: 3,
         state: "ready",
-        readiness: "BLOCKED_ENV",
-        reason: `Missing valid scratch project for "${service.service}" in ${state.projectsPath}`,
-      });
-    } else if (
-      state.credentialsModeError ||
-      !hasServiceRoleCredential(state.credentialNames, service.service, "scratch")
-    ) {
-      cells.push({
-        service: service.service,
-        axis: "ingest",
-        level: 3,
-        state: "ready",
-        readiness: "BLOCKED_CREDENTIALS",
-        reason:
-          state.credentialsModeError ??
-          `Missing scratch credentials for "${service.service}" in env or ${state.credentialsPath}`,
+        readiness: syncPre.ok
+          ? "RUNNABLE"
+          : (syncPre.verdict as Exclude<CellReadiness, "RUNNABLE" | "UNAVAILABLE">),
+        reason: syncPre.detail,
       });
     } else {
-      cells.push({
-        service: service.service,
-        axis: "ingest",
-        level: 3,
-        state: "ready",
-        readiness: "RUNNABLE",
-        reason: "Oracle client, scratch project, and credentials configured",
-      });
+      const hasScratch = state.projects?.projects.some(
+        (p) => p.service === service.service && p.role === "scratch",
+      );
+      if (!state.exists || state.projectsErrors.length > 0 || !hasScratch) {
+        cells.push({
+          service: service.service,
+          axis: "ingest",
+          level: 3,
+          state: "ready",
+          readiness: "BLOCKED_ENV",
+          reason: `Missing valid scratch project for "${service.service}" in ${state.projectsPath}`,
+        });
+      } else if (
+        state.credentialsModeError ||
+        !hasServiceRoleCredential(state.credentialNames, service.service, "scratch")
+      ) {
+        cells.push({
+          service: service.service,
+          axis: "ingest",
+          level: 3,
+          state: "ready",
+          readiness: "BLOCKED_CREDENTIALS",
+          reason:
+            state.credentialsModeError ??
+            `Missing scratch credentials for "${service.service}" in env or ${state.credentialsPath}`,
+        });
+      } else {
+        cells.push({
+          service: service.service,
+          axis: "ingest",
+          level: 3,
+          state: "ready",
+          readiness: "RUNNABLE",
+          reason: "Oracle client, scratch project, and credentials configured",
+        });
+      }
     }
   }
 
@@ -325,7 +351,7 @@ export function collectPreflight(env: NodeJS.ProcessEnv = process.env): Prefligh
 
   const grid: CellStatus[] = [];
   for (const service of BUILTIN_SERVICES) {
-    grid.push(...evaluateServiceGrid(service, tools, state));
+    grid.push(...evaluateServiceGrid(service, tools, state, env));
   }
 
   return {

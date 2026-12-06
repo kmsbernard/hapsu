@@ -46,7 +46,6 @@ Evidence already in (PoC 4, the RN retry recordings of I8, PoC 3 follow-ups): [c
 | H12 | RevenueCat on the verification harness | 6.2 · [harness](./designs/protocol-verification-harness.md) §6.1, §6.4 | Manifest, signed renderer, 6 constructed Format 2 fixtures (+ golden rows), and local webhook recorder done. **Human**: trigger real RevenueCat deliveries (shared with I10, Section 5) and record them in Format 2 |
 | H6a | PostHog import checks, local (Checks B & C) | 6.2, 6.9 · [harness](./designs/protocol-verification-harness.md) §6.2, §9.2–9.4 | `ImportSpec`, Check B/C runners, and constructed Check C fixtures + live-Worker parity tests done. Blocked (`BLOCKED_STALE_SEED`) until `2026-12-08` UTC when seeded Day 1 (`2026-12-05`) closes its 48 h window: run live Check B (`verify posthog import --level 2`) and replace constructed Check C fixtures with real export lines |
 | H9 | Seeded import on a temporary instance (Check D) | 6.9 · [harness](./designs/protocol-verification-harness.md) §9.4 | Protocol-agnostic runner (`e2e/src/import-runner.ts`), `.github/workflows/import-verify.yml`, and offline unit tests done. Blocked on human cost approval in `approvals.json` (Section 5) and `2026-12-08` UTC closed seed day for the first measured live run (runtime + cost) |
-| H13 | Segment service module and ingest level 3 | 6.2 · [harness](./designs/protocol-verification-harness.md) §6.2, §9.1 | Pending. Segment Free has no Export API; awaits human decision on the read-back channel (Section 5) before implementing `harness/services/segment`. Import member stays `no tool` until `hapsu import segment` exists |
 | H7 | Weekly SDK drift checker | [harness](./designs/protocol-verification-harness.md) §11 | Version check, normalized comparison engine, Format 2 snapshot builder, and weekly workflow (`.github/workflows/harness-drift.yml`) done. Remaining: automated CI scratch re-recording of unpinned latest SDK versions, legacy Segment/PostHog fixture snapshot loading, and candidate Worker row/fault replay |
 
 What each open task has already verified: [completed-work.md §5](./completed-work.md#5-progress-detail-of-tasks-still-open-as-of-2026-12-07).
@@ -76,7 +75,7 @@ What each open task has already verified: [completed-work.md §5](./completed-wo
 ```text
 P6 (PoC 5, one week of billing) ──→ G2 (human) ──→ D5 final · naming policy · publish · fresh-account check ──→ v0
 I10 · M7 · D11 · M8 · X5          not gated on G2: none of them changes a stream schema
-H12 · H6a ──→ H9 · H13 · H7       verification harness (not gated on G2; H6a/H9 wait for 2026-12-08 UTC closed seed day)
+H12 · H6a ──→ H9 · H7             verification harness (not gated on G2; H6a/H9 wait for 2026-12-08 UTC closed seed day)
 ```
 
 Do not deploy other work to the PoC 5 instance while its bill reconciliation is running.
@@ -88,7 +87,6 @@ Do not deploy other work to the PoC 5 instance while its bill reconciliation is 
 | I10 / H12 | Record RevenueCat deliveries for the adapter's fixtures (via `pnpm harness record revenuecat`): the dashboard test event, a sandbox purchase and a trial, plus one signed delivery from a throwaway webhook |
 | X5 | Provide a PostHog personal API key (environment variable only) for the rehearsal; approve the run on the Cloudflare account, and exclude its usage from PoC 5's bill reconciliation if the two overlap |
 | H9 | Record cost approval in `approvals.json` for the first measured live seeded-import check (from `2026-12-08` UTC) and a standing ceiling thereafter; add vendor secrets / project list variable to GitHub Actions if running `import-verify.yml` in CI; exclude its usage from PoC 5's bill reconciliation if the two overlap |
-| H13 | Decide on the Segment Free source read-back channel (e.g., Webhook Destination forwarding to a temporary `hapsu-` Worker receiver vs. Storage Destination) before starting Segment ingest level 3 |
 | G2 | Approve the freeze of the promoted columns, production stream schemas, error-response policy and cost table |
 | M3 | Approve publishing the `hapsu-jobs` container image, the npm `hapsu` package and the v0 release |
 
@@ -111,7 +109,8 @@ Last confirmed in the account on 2026-12-03. Check with `uv run --script poc/lib
 
 - **PoC 5 live instance `hapsu-p6-q1upzm`**: running and receiving traffic for the 1-week bill reconciliation. Do not modify, upgrade or delete it. The PoC 6 harness also names its instances `hapsu-p6-<6 chars>`; they are different instances.
 - **PoC 1 stack `hapsu-p2-wejnc9`** (`poc/1/STACK`): bucket and tables with 100M rows, about 18 GB. Do not purge-drop `events_x6`; it shares data files with `events`.
-- **For the PoC 5 bill**: exclude the usage of `hapsu-p4-d5jw20` (PoC 3 rehearsal, 2026-12-03 01:56–02:50 UTC: three Workers, Pipelines, R2 and about 24 minutes of `standard-1` container time). Any later run on the same account during the PoC 5 week has to be excluded the same way.
+- **H13 standing Segment webhook receiver `hapsu-seg-rx-f62435`** (`harness/services/segment/receiver/`): approved standing exception (2026-12-07) because Segment Free has no Export API or Public API to rotate webhook URLs. Lightweight serverless Worker + SQLite Durable Object (`SegmentReceiverInbox`, 24h TTL auto-pruning; $0 idle). Do not delete unless retiring Segment ingest L3.
+- **For the PoC 5 bill**: exclude the usage of `hapsu-p4-d5jw20` (PoC 3 rehearsal, 2026-12-03 01:56–02:50 UTC: three Workers, Pipelines, R2 and about 24 minutes of `standard-1` container time) and `hapsu-seg-rx-f62435` (deployed 2026-12-06 15:54 UTC, negligible Worker/DO smoke requests). Any later run on the same account during the PoC 5 week has to be excluded the same way.
 
 ## 8. Working Notes
 

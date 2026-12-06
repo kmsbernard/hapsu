@@ -43,7 +43,7 @@ Every service shares the same two axes (`ingest` and `import`) across three leve
 
 | Service | `ingest` L1 | `ingest` L2 | `ingest` L3 | `import` L1–L3 |
 |---|---|---|---|---|
-| `segment` | Full Worker replay | Automated (`python`, `web`); RN needs a person | `unverified` (Free plan has no Export API; H13 awaits read-back decision) | `no tool` (planned) |
+| `segment` | Full Worker replay | Automated (`python`, `web`); RN needs a person | `diff` mode vs `segment/scratch` via standing H13 webhook receiver Worker (`harness/services/segment/receiver/README.md`) | `no tool` (planned) |
 | `posthog` | Full Worker replay | Automated (`python`, `web`); RN needs a person | `diff` mode vs `posthog/scratch` | L1 ready · L2/L3 wait for closed seeded day (`2026-12-08` UTC) & L3 cost approval |
 | `mixpanel` | Wire-only (no adapter yet) | Automated (`python`, `web`, stub); RN needs a person | `observe` mode vs `mixpanel/scratch` | `no tool` (planned) |
 | `revenuecat` | Full Worker replay (constructed fixtures) | Local webhook recorder (`BLOCKED_NEEDS_HUMAN` to trigger dashboard/sandbox deliveries) | `n/a` (vendor is the sender) | `n/a` (non-goal) |
