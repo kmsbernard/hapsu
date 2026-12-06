@@ -467,13 +467,20 @@ describe("H5 Mixpanel renderer & oracle probes (B2, N1, N8, N10)", () => {
         return new Response("upstream down", { status: 503 });
       });
 
+      const progressLog: string[] = [];
       const report503 = await runCheckA({
         service: "mixpanel",
         oracle,
         mode: "observe",
         runId: "mp-503",
+        onProgress: (msg) => {
+          progressLog.push(msg);
+        },
       });
       expect(report503.verdict).toBe("BLOCKED_ENV");
+      expect(progressLog.some((m) => m.includes("preflight"))).toBe(true);
+      expect(progressLog.some((m) => m.includes("sending"))).toBe(true);
+      expect(progressLog.some((m) => m.includes("read-back export"))).toBe(true);
       expect(sentBodies[0]).toContain("REAL_SECRET_MP_TOKEN_ABC123");
       expect(sentBodies[7]).toContain("00000000000000000000000000000000");
 

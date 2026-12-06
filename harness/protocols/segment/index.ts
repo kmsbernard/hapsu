@@ -296,6 +296,8 @@ const senders: readonly Sender[] = [
     transport: "http",
     noBrowserPrivacyMarkersReason:
       "Native React Native app does not emit browser page URLs or browser User-Agent",
+    pinnedLegacyReason:
+      "Intentionally pinned to Segment RN 2.20.x for pre-2.24 wire and retry regression coverage",
     steps: ["track", "identify", "screen", "group", "alias", "flush"],
   },
 ];

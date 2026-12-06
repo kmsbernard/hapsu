@@ -80,8 +80,13 @@ async function main(): Promise<number> {
   if (cmd === "rows" && sub === "update") return runRowsUpdate(rest);
   if (cmd === "ci-summary") return runCiSummary(subAndRest);
 
+  if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
+    printUsage();
+    return 0;
+  }
+
   printUsage();
-  return cmd ? 1 : 0;
+  return 1;
 }
 
 process.exit(await main());

@@ -13,6 +13,17 @@ function isNotAvailable(v: unknown): v is NotAvailable {
   return typeof v === "object" && v !== null && "state" in v && "reason" in v;
 }
 
+export function hasProtocolAdapter(
+  manifest: { readonly adapter?: unknown } | undefined,
+  protocol: string,
+  repoRoot: string = REPO_ROOT,
+): boolean {
+  return (
+    Boolean(manifest?.adapter) ||
+    fs.existsSync(path.join(repoRoot, "apps/ingest/src/adapters", protocol, "index.ts"))
+  );
+}
+
 export interface ParsedVerifyArgs {
   readonly ok: true;
   readonly service: string;
@@ -142,8 +153,10 @@ export async function runVerify(args: readonly string[]): Promise<number> {
         env: { ...process.env, HARNESS_FILTER_PROTOCOL: service.protocol },
       },
     );
+    const hasAdapter = hasProtocolAdapter(manifest, service.protocol);
     const code = res.status ?? 1;
-    console.log(`${code === 0 ? "PASS" : "FAIL"} ${service.service} ingest level 1`);
+    const scopeNote = hasAdapter ? "" : " (wire-only; no adapter registered yet)";
+    console.log(`${code === 0 ? "PASS" : "FAIL"} ${service.service} ingest level 1${scopeNote}`);
     return code;
   }
 
@@ -179,9 +192,7 @@ export async function runVerify(args: readonly string[]): Promise<number> {
       );
       return 2;
     }
-    const hasAdapter =
-      Boolean(manifest.adapter) ||
-      fs.existsSync(path.join(REPO_ROOT, "apps/ingest/src/adapters", service.protocol, "index.ts"));
+    const hasAdapter = hasProtocolAdapter(manifest, service.protocol);
     const upstream = hasAdapter ? "worker" : "stub";
     const res = spawnSync(
       process.execPath,
@@ -221,9 +232,7 @@ export async function runVerify(args: readonly string[]): Promise<number> {
       return 2;
     }
     const manifest = BUILTIN_PROTOCOLS.find((p) => p.protocol === service.protocol);
-    const hasAdapter =
-      Boolean(manifest?.adapter) ||
-      fs.existsSync(path.join(REPO_ROOT, "apps/ingest/src/adapters", service.protocol, "index.ts"));
+    const hasAdapter = hasProtocolAdapter(manifest, service.protocol);
     const defaultMode: "observe" | "diff" = hasAdapter ? "diff" : "observe";
     const mode = parsed.mode ?? defaultMode;
     if (mode === "diff" && !hasAdapter) {
@@ -256,14 +265,16 @@ export async function runVerify(args: readonly string[]): Promise<number> {
   if (level === 1) {
     const res = spawnSync(
       "pnpm",
-      ["--filter", "@hapsu/ingest", "test", "--", "test/harness-import-replay.test.ts"],
+      ["--filter", "@hapsu/ingest", "exec", "vitest", "run", "test/harness-import-replay.test.ts"],
       {
         cwd: REPO_ROOT,
         stdio: "inherit",
         env: { ...process.env, HAPSU_HARNESS_IMPORT_SERVICE: service.service },
       },
     );
-    return res.status ?? 1;
+    const code = res.status ?? 1;
+    console.log(`${code === 0 ? "PASS" : "FAIL"} ${service.service} import level 1`);
+    return code;
   }
 
   if (level === 2) {

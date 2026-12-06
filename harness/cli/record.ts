@@ -16,6 +16,7 @@ export interface ParsedRecordArgs {
   readonly sender?: string | undefined;
   readonly mode: "payloads" | "faults";
   readonly upstream: "stub" | "worker";
+  readonly upstreamExplicit?: boolean | undefined;
   readonly outDir?: string | undefined;
   readonly port: number;
   readonly scenario?: string | undefined;
@@ -58,6 +59,7 @@ export function parseRecordArgs(
   const positionals: string[] = [];
   let mode: "payloads" | "faults" = "payloads";
   let upstream: "stub" | "worker" = "worker";
+  let upstreamExplicit = false;
   let outDir: string | undefined;
   let port = 0;
   let scenario: string | undefined;
@@ -88,6 +90,7 @@ export function parseRecordArgs(
         return { ok: false, error: `Invalid --upstream "${val ?? ""}" (expected stub or worker)` };
       }
       upstream = val;
+      upstreamExplicit = true;
     } else if (arg === "--out" || arg.startsWith("--out=")) {
       const val = takeValue(arg, "--out", idxRef);
       i = idxRef.i;
@@ -138,6 +141,7 @@ export function parseRecordArgs(
     ...(sender ? { sender } : {}),
     mode,
     upstream,
+    ...(upstreamExplicit ? { upstreamExplicit: true } : {}),
     ...(outDir ? { outDir } : {}),
     port,
     ...(scenario ? { scenario } : {}),
@@ -213,6 +217,16 @@ export function buildRecordDispatchPlan(
         protocol: manifest.protocol,
         sender: sender.id,
         message: `BLOCKED_ENV: ${manifest.protocol}/${sender.id} has no webDriver registered.`,
+      };
+    }
+    if (parsed.upstreamExplicit && parsed.upstream !== "stub") {
+      return {
+        kind: "blocked",
+        verdict: "BLOCKED_ENV",
+        runtime: sender.runtime,
+        protocol: manifest.protocol,
+        sender: sender.id,
+        message: `BLOCKED_ENV: ${manifest.protocol}/${sender.id} (${sender.runtime}) only supports --upstream stub (got --upstream ${parsed.upstream}).`,
       };
     }
     return {

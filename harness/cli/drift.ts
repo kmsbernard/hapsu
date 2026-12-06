@@ -210,6 +210,21 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
     for (const sender of manifest.senders) {
       if (options.filterSender && sender.id !== options.filterSender) continue;
 
+      if (sender.pinnedLegacyReason) {
+        results.push({
+          protocol: manifest.protocol,
+          sender: sender.id,
+          runtime: sender.runtime,
+          ...(sender.package ? { package: sender.package } : {}),
+          pinnedVersion: sender.version,
+          latestVersion: null,
+          verdict: "NOT_MONITORED",
+          detail: `Pinned legacy sender (drift check skipped): ${sender.pinnedLegacyReason}`,
+          diffs: [],
+        });
+        continue;
+      }
+
       const runtime = runtimeById.get(sender.runtime);
       const registry =
         runtime?.registry === "pypi" || runtime?.registry === "npm" ? runtime.registry : null;

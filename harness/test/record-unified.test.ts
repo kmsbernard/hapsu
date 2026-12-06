@@ -450,6 +450,29 @@ describe("H4 unified `pnpm harness record` CLI dispatcher (§5)", () => {
       expect(webPlan.args).toContain("/repo/poc/5/web-recorder/record.mjs");
       expect(webPlan.args).toContain("desktop");
     }
+    // Explicit `--upstream worker` on web-playwright fails closed instead of silently using stub.
+    const webWorkerParsed = parseRecordArgs(["posthog", "web", "--upstream", "worker"]);
+    expect(webWorkerParsed.ok).toBe(true);
+    if (webWorkerParsed.ok) {
+      const webBlocked = buildRecordDispatchPlan(
+        posthogManifest,
+        webSender,
+        webWorkerParsed,
+        "/repo",
+      );
+      expect(webBlocked.kind).toBe("blocked");
+      if (webBlocked.kind === "blocked") {
+        expect(webBlocked.verdict).toBe("BLOCKED_ENV");
+        expect(webBlocked.message).toContain("--upstream stub");
+      }
+    }
+    const webStubParsed = parseRecordArgs(["posthog", "web", "--upstream=stub"]);
+    expect(webStubParsed.ok).toBe(true);
+    if (webStubParsed.ok) {
+      expect(buildRecordDispatchPlan(posthogManifest, webSender, webStubParsed, "/repo").kind).toBe(
+        "spawn",
+      );
+    }
 
     // 3. rn-expo (default BLOCKED_NEEDS_HUMAN; --interactive spawns recorder)
     const rnParsed = parseRecordArgs(["mixpanel", "rn-ios", "--upstream", "stub"]);

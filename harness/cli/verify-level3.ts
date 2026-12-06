@@ -147,6 +147,9 @@ export async function executeIngestLevel3(options: {
       mode: options.mode,
       runId,
       ...(options.mode === "diff" ? { runLocalHapsu: runLocalLazy } : {}),
+      onProgress: (message) => {
+        process.stderr.write(`[l3] ${message}\n`);
+      },
     });
 
     if (options.outJsonPath) {

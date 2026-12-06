@@ -75,13 +75,18 @@ function evaluateServiceGrid(
 
   // Ingest level 1 (recorded replay)
   if (manifest) {
+    const hasAdapter =
+      Boolean(manifest.adapter) ||
+      fs.existsSync(path.join(REPO_ROOT, "apps/ingest/src/adapters", service.protocol, "index.ts"));
     cells.push({
       service: service.service,
       axis: "ingest",
       level: 1,
       state: "ready",
       readiness: "RUNNABLE",
-      reason: `Recorded replay runnable (${manifest.senders.length} sender(s))`,
+      reason: hasAdapter
+        ? `Recorded replay runnable (${manifest.senders.length} sender(s))`
+        : `Wire-only replay runnable (${manifest.senders.length} sender(s); no Worker adapter yet)`,
     });
   } else {
     cells.push({

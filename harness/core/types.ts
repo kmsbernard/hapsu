@@ -179,6 +179,12 @@ export interface Sender {
    * both markers to appear in its corpus (§7.2 row 9).
    */
   readonly noBrowserPrivacyMarkersReason?: string | undefined;
+  /**
+   * Opt-out reason when a sender is intentionally pinned to an older SDK version for backward-
+   * compatibility regression coverage, so the weekly drift job reports `NOT_MONITORED` instead
+   * of raising update noise (§11).
+   */
+  readonly pinnedLegacyReason?: string | undefined;
 }
 
 export interface Scenario {

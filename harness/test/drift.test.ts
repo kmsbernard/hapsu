@@ -14,7 +14,7 @@ import {
   type NormalizedRecordingSnapshot,
   type ProtocolHarness,
 } from "../core/index.ts";
-import { revenuecatManifest } from "../protocols/index.ts";
+import { revenuecatManifest, segmentManifest } from "../protocols/index.ts";
 import { BUILTIN_RUNTIMES } from "../runtimes/index.ts";
 
 function baseSnapshot(
@@ -499,5 +499,23 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
     expect(parseDriftArgs(["--candidate-dir", "/tmp/cand"]).ok).toBe(false);
     expect(parseDriftArgs(["--protocol", "p", "--candidate-dir", "/tmp/cand"]).ok).toBe(false);
     expect(parseDriftArgs(["--bogus"]).ok).toBe(false);
+
+    // Intentionally pinned legacy senders report NOT_MONITORED without hitting any registry.
+    let legacyFetchCalled = false;
+    const legacyReport = await evaluateSdkDrift({
+      protocols: [segmentManifest],
+      runtimes: BUILTIN_RUNTIMES,
+      filterSender: "rn-legacy",
+      checkVersionsOnly: true,
+      fetchImpl: async () => {
+        legacyFetchCalled = true;
+        return new Response("unexpected", { status: 500 });
+      },
+    });
+    expect(legacyFetchCalled).toBe(false);
+    expect(legacyReport.results).toHaveLength(1);
+    expect(legacyReport.results[0]?.verdict).toBe("NOT_MONITORED");
+    expect(legacyReport.results[0]?.detail).toContain("Pinned legacy sender");
+    expect(legacyReport.needsIssue).toBe(false);
   });
 });

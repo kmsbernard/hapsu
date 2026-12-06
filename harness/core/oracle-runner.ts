@@ -223,6 +223,7 @@ export async function runCheckA(options: {
   readonly runLocalHapsu?:
     | ((probe: Probe, request: RawRequest) => Promise<HapsuProbeResponse>)
     | undefined;
+  readonly onProgress?: ((message: string) => void) | undefined;
 }): Promise<CheckAReport> {
   const now = options.now ?? new Date();
   const comparedDimensions = options.mode === "diff" ? ALL_CHECK_A_DIMENSIONS : [];
@@ -243,6 +244,7 @@ export async function runCheckA(options: {
     waivedDifferences: [],
   });
 
+  options.onProgress?.(`checking ${options.service}/scratch preflight (runId=${options.runId})...`);
   const pre = await options.oracle.preflight();
   if (!pre.ok) {
     return makeBlocked(pre.verdict === "PASS" ? "BLOCKED_ENV" : pre.verdict, pre.detail);
@@ -253,6 +255,7 @@ export async function runCheckA(options: {
   }
 
   const probes = options.oracle.probes({ runId: options.runId, now });
+  options.onProgress?.(`sending ${probes.length} probe(s) to ${options.service}/scratch...`);
   const sendStarted = new Date();
   const requests = probes.map((p) => p.request);
   let sendResults: readonly SendResult[];
@@ -271,6 +274,9 @@ export async function runCheckA(options: {
   // Run local Hapsu immediately after vendor send when in diff mode.
   const hapsuByProbeId = new Map<string, HapsuProbeResponse>();
   if (options.mode === "diff" && options.runLocalHapsu) {
+    options.onProgress?.(
+      `replaying ${probes.length} probe(s) against local hapsu-ingest Worker...`,
+    );
     for (const probe of probes) {
       const localReq = options.oracle.toLocalHapsuRequest
         ? options.oracle.toLocalHapsuRequest(probe)
@@ -281,18 +287,21 @@ export async function runCheckA(options: {
   }
 
   // Export what the vendor actually kept for this `runId`.
+  options.onProgress?.(`waiting for ${options.service}/scratch read-back export...`);
   const storedByProbeId = new Map<string, NormalizedStoredSummary[]>();
   const unassignedVendorRows: NormalizedStoredSummary[] = [];
   const window = {
     from: new Date(sendStarted.getTime() - 24 * 60 * 60 * 1000),
     to: new Date(),
   };
+  let storedCount = 0;
   try {
     for await (const stored of options.oracle.export(window, options.runId)) {
       const summary = options.oracle.summarizeStored
         ? options.oracle.summarizeStored(stored)
         : ({ extra: { raw: stored.raw } } as NormalizedStoredSummary);
       if (!summary) continue;
+      storedCount++;
       if (!summary.probeId) {
         unassignedVendorRows.push(summary);
         continue;
@@ -310,6 +319,9 @@ export async function runCheckA(options: {
       `Vendor export failed: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
+  options.onProgress?.(
+    `received ${storedCount} stored row(s) from ${options.service}/scratch; evaluating...`,
+  );
 
   // B2 canary check: if the baseline probe was accepted by the vendor yet missing from export,
   // read-back is incomplete or lagged — never report zeros as OBSERVED or FAIL.

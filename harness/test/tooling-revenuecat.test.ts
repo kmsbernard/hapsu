@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,7 +11,7 @@ import {
   renderStateDirTemplates,
   resolveHarnessStateDir,
 } from "../cli/state-dir.ts";
-import { parseVerifyArgs, runVerify } from "../cli/verify.ts";
+import { hasProtocolAdapter, parseVerifyArgs, runVerify } from "../cli/verify.ts";
 import {
   bytesToBase64,
   type CallsFile,
@@ -97,6 +98,9 @@ describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
       const rcL1 = report.grid.find(
         (c) => c.service === "revenuecat" && c.axis === "ingest" && c.level === 1,
       );
+      const mpL1 = report.grid.find(
+        (c) => c.service === "mixpanel" && c.axis === "ingest" && c.level === 1,
+      );
       const rcL2 = report.grid.find(
         (c) => c.service === "revenuecat" && c.axis === "ingest" && c.level === 2,
       );
@@ -104,6 +108,11 @@ describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
         (c) => c.service === "segment" && c.axis === "ingest" && c.level === 2,
       );
       expect(rcL1?.readiness).toBe("RUNNABLE");
+      expect(rcL1?.reason).toContain("Recorded replay runnable");
+      expect(mpL1?.readiness).toBe("RUNNABLE");
+      expect(mpL1?.reason).toContain("Wire-only replay runnable");
+      expect(hasProtocolAdapter(segmentManifest, "segment")).toBe(true);
+      expect(hasProtocolAdapter(undefined, "mixpanel")).toBe(false);
       expect(rcL2?.readiness).toBe("BLOCKED_NEEDS_HUMAN");
       expect(segL2?.state).toBe("ready");
       expect(
@@ -139,6 +148,24 @@ describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
     expect(await runVerify(["mixpanel", "import", "--level=2"])).toBe(2);
     expect(await runVerify(["segment", "import", "--level=1"])).toBe(2);
     expect(await runVerify(["revenuecat", "ingest", "--level"])).toBe(1);
+
+    // Top-level CLI `--help` / `-h` exits 0; unknown command exits 1.
+    const cliEntry = path.resolve(import.meta.dirname, "../cli/index.ts");
+    const helpRes = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", cliEntry, "--help"],
+      {
+        encoding: "utf8",
+      },
+    );
+    expect(helpRes.status).toBe(0);
+    expect(helpRes.stdout).toContain("Usage: pnpm harness");
+    const badRes = spawnSync(
+      process.execPath,
+      ["--experimental-strip-types", cliEntry, "not-a-command"],
+      { encoding: "utf8" },
+    );
+    expect(badRes.status).toBe(1);
   });
 
   it("buildProtocolInventory walks ALL elements of batched arrays (B3) and inspects RevenueCat", async () => {
