@@ -315,9 +315,14 @@ export async function createRecorderProxy(
               matchedManifest?.senders[0] ?? { id: "unknown", version: "0.0.0" }));
         const scenario =
           options.scenario ?? (routeKind === "unknown" ? "unknown" : "recorded-delivery");
-        // Fail-closed on unknown routes (N24): do not persist query/body unless a fake key was verified.
+        // Fail-closed on unknown routes (N24, N-a): drop authorization, query & body unless a fake key was verified.
         const redactUnknownPayload =
           routeKind === "unknown" && !options.allowAnyKey && foundKeys.size === 0;
+        const savedHeaders = redactUnknownPayload
+          ? Object.fromEntries(
+              Object.entries(headers).filter(([k]) => k.toLowerCase() !== "authorization"),
+            )
+          : headers;
         const fixture: Format2FixtureFile = {
           format: 2,
           scenario,
@@ -331,7 +336,7 @@ export async function createRecorderProxy(
             method,
             path: rawReq.path,
             query: redactUnknownPayload ? "" : rawReq.query,
-            headers,
+            headers: savedHeaders,
             body_base64: redactUnknownPayload ? "" : bytesToBase64(new Uint8Array(rawBody)),
             body_text: redactUnknownPayload ? null : decoded.text,
           },

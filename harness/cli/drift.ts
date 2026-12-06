@@ -188,6 +188,8 @@ export interface DriftEvaluationOptions {
   }) => Promise<{
     readonly committed: NormalizedRecordingSnapshot;
     readonly candidate: NormalizedRecordingSnapshot;
+    readonly committedLabel?: string | undefined;
+    readonly candidateLabel?: string | undefined;
   } | null>;
 }
 
@@ -280,6 +282,30 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
           latestVersion: reg.latestVersion,
         });
         if (snapshots) {
+          if (
+            snapshots.committed.requests.length === 0 ||
+            snapshots.candidate.requests.length === 0
+          ) {
+            const emptySides: string[] = [];
+            if (snapshots.committed.requests.length === 0) {
+              emptySides.push(`committed (${snapshots.committedLabel ?? "0 Format 2 requests"})`);
+            }
+            if (snapshots.candidate.requests.length === 0) {
+              emptySides.push(`candidate (${snapshots.candidateLabel ?? "0 Format 2 requests"})`);
+            }
+            results.push({
+              protocol: manifest.protocol,
+              sender: sender.id,
+              runtime: sender.runtime,
+              package: sender.package,
+              pinnedVersion: sender.version,
+              latestVersion: reg.latestVersion,
+              verdict: "CHECK_ERROR",
+              detail: `Cannot compare empty recording snapshot(s): ${emptySides.join("; ")}`,
+              diffs: [],
+            });
+            continue;
+          }
           const cmp = compareRecordingsNormalized(snapshots.committed, snapshots.candidate);
           results.push({
             protocol: manifest.protocol,
@@ -372,6 +398,13 @@ export function parseDriftArgs(
     }
   }
 
+  if (candidateDir && (!protocol || !sender)) {
+    return {
+      ok: false,
+      error: "--candidate-dir requires both --protocol and --sender",
+    };
+  }
+
   return {
     ok: true,
     ...(protocol ? { protocol } : {}),
@@ -405,12 +438,15 @@ export async function runDrift(args: readonly string[]): Promise<number> {
               sender.id,
               sender.version,
             );
+            const candidateResolved = path.resolve(parsed.candidateDir as string);
             const committed = await buildSnapshotFromFixtureDir(protocol, committedDir);
-            const candidate = await buildSnapshotFromFixtureDir(
-              protocol,
-              path.resolve(parsed.candidateDir as string),
-            );
-            return { committed, candidate };
+            const candidate = await buildSnapshotFromFixtureDir(protocol, candidateResolved);
+            return {
+              committed,
+              candidate,
+              committedLabel: committedDir,
+              candidateLabel: candidateResolved,
+            };
           },
         }
       : {}),

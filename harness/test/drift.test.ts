@@ -458,10 +458,29 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
     expect(rcSnap.rows.length).toBeGreaterThan(0);
     expect(compareRecordingsNormalized(rcSnap, rcSnap).verdict).toBe("COMPATIBLE");
 
+    // Empty/missing snapshots must return CHECK_ERROR, NEVER COMPATIBLE (B4).
+    const emptyCompare = await evaluateSdkDrift({
+      protocols: [fakeManifest],
+      runtimes: BUILTIN_RUNTIMES,
+      filterSender: "web",
+      fetchImpl: async () => new Response(JSON.stringify({ version: "2.1.0" }), { status: 200 }),
+      recordAndSnapshot: async () => ({
+        committed: { requests: [], rows: [], rejectedCount: 0 },
+        candidate: { requests: [], rows: [], rejectedCount: 0 },
+        committedLabel: "/missing/committed",
+        candidateLabel: "/missing/candidate",
+      }),
+    });
+    expect(emptyCompare.results[0]?.verdict).toBe("CHECK_ERROR");
+    expect(emptyCompare.results[0]?.detail).toContain("/missing/candidate");
+    expect(emptyCompare.needsIssue).toBe(false);
+
     expect(
       parseDriftArgs([
         "--protocol",
         "p",
+        "--sender",
+        "web",
         "--candidate-dir",
         "/tmp/cand",
         "--check-versions-only",
@@ -470,11 +489,15 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
     ).toEqual({
       ok: true,
       protocol: "p",
+      sender: "web",
       candidateDir: "/tmp/cand",
       checkVersionsOnly: true,
       json: true,
       markdown: false,
     });
+    // --candidate-dir without both --protocol and --sender is rejected (B4).
+    expect(parseDriftArgs(["--candidate-dir", "/tmp/cand"]).ok).toBe(false);
+    expect(parseDriftArgs(["--protocol", "p", "--candidate-dir", "/tmp/cand"]).ok).toBe(false);
     expect(parseDriftArgs(["--bogus"]).ok).toBe(false);
   });
 });
