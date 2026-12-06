@@ -143,10 +143,12 @@ v0 accepts these constraints to stay lean and serverless:
 | **6** | [Privacy, security, TTL & GDPR](./docs/guides/privacy-security-gdpr.md) | Privacy variables (`PRIVACY_*`), IP/Geo policy, PII hygiene, Worker isolation, 365-day TTL, and the `queue-delete-user` GDPR runbook. |
 | **7** | [Migrating from PostHog](./docs/guides/migrating-from-posthog.md) | Remote historical backfill (`hapsu import posthog`), zero-loss SDK cutover, weekly incremental imports, remote `--verify`, and `--cleanup-secret`. |
 
-### Project design & validation (Korean)
+### Project design & validation
 
-- [docs/hapsu-project-brief.md](./docs/hapsu-project-brief.md) — full architecture brief, canonical schema, adapter specs, cost simulation, and validation gates.
-- [docs/work-plan.md](./docs/work-plan.md) — task breakdown, dependencies, and G1/G2 gate status.
+- [docs/hapsu-project-brief.md](./docs/hapsu-project-brief.md) — what Hapsu is, goals and non-goals, architecture, and the decisions made so far.
+- [docs/spec/](./docs/spec/) — the detailed contracts: adapters, canonical schema, storage and jobs, MCP tools, deployment, cost and validation gates, PostHog import.
+- [docs/work-plan.md](./docs/work-plan.md) — open tasks, the G2 gate, and open decisions.
+- [docs/completed-work.md](./docs/completed-work.md) — finished tasks, gate records, and PoC measurements.
 
 ---
 

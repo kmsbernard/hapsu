@@ -3,8 +3,8 @@
 Protocol-agnostic verification harness for Hapsu's ingest adapters (SDK protocols and webhook sources) and history imports.
 
 - **Design & guarantees:** [docs/designs/protocol-verification-harness.md](../docs/designs/protocol-verification-harness.md)
-- **Agent rules & task matrix:** [AGENTS.md](../AGENTS.md)
-- **Task status:** [docs/work-plan.md](../docs/work-plan.md) (Track H)
+- **Agent invariants & safety rules:** [AGENTS.md](../AGENTS.md)
+- **Task status:** [docs/work-plan.md](../docs/work-plan.md) (open Track H) · [docs/completed-work.md](../docs/completed-work.md) (completed Track H)
 
 ---
 
@@ -47,6 +47,34 @@ Every service shares the same two axes (`ingest` and `import`) across three leve
 | `posthog` | Full Worker replay | Automated (`python`, `web`); RN needs a person | `diff` mode vs `posthog/scratch` | L1 ready · L2/L3 wait for closed seeded day (`2026-12-08` UTC) & L3 cost approval |
 | `mixpanel` | Wire-only (no adapter yet) | Automated (`python`, `web`, stub); RN needs a person | `observe` mode vs `mixpanel/scratch` | `no tool` (planned) |
 | `revenuecat` | Full Worker replay (constructed fixtures) | Local webhook recorder (`BLOCKED_NEEDS_HUMAN` to trigger dashboard/sandbox deliveries) | `n/a` (vendor is the sender) | `n/a` (non-goal) |
+
+---
+
+## Which Check Belongs to Which Change
+
+| Task | Inner loop (seconds to minutes) | Before review | Needs a person |
+|---|---|---|---|
+| **Record a new protocol before its adapter exists** | Write the wire part of the manifest and a driver; `pnpm harness record <protocol> --mode payloads --upstream stub`; read unknown requests | `pnpm harness record <protocol> --mode faults` | Native senders (device or emulator) |
+| **Implement an adapter from recordings** | `pnpm harness inventory <protocol>`; write brief mapping-table tests; `pnpm harness check` until layers 1–2 pass | First `pnpm harness rows update --first-gen --reason "..."`; record against real Worker; `verify <service> ingest --level 3` | Mapping questions the brief does not answer |
+| **Change a mapping rule** | Edit; `pnpm harness check` prints grouped diff; confirm groups are intended; `pnpm harness rows update --expect <cols> --reason "..."` | `verify <service> ingest --level 3` if changing time, duplicates, or identity | — |
+| **React to a new SDK version** | Bump pin in manifest `senders`; record `--mode payloads`; review normalized diff | Record `--mode faults`; commit new fixture dir | Native senders |
+| **Change the import** (`packages/cli/src/import/`, `apps/jobs`) | Local suites (incl. stager → loader parity) and `verify <service> import --level 1` | `verify <service> import --level 2`, then `--level 3` | Recorded cost approval for level 3 |
+| **Add a protocol** | First two rows in order; `pnpm harness check` also enforces §6.5 manifest conformance | — | Mapping decision |
+| **Add a webhook source** | Manifest with vendor sender; `render` from published samples → constructed fixtures; mapping-table tests; `pnpm harness check` | First `rows update --first-gen --reason "..."` | Real deliveries triggered in vendor dashboard/sandbox |
+
+### Adding a Service (Zero Shared-Code Edits)
+
+- **New SDK protocol**: add `harness/protocols/<protocol>/` (`classify`, `decode`, `events`, `findKeys`, `extractUserAgents`, `render`, `stubResponses`, `senders`), register in `harness/protocols/index.ts`, add drivers + brief mapping-table tests. Do not edit `harness/core/`, replay tests, or other manifests.
+- **New webhook source**: add `harness/protocols/<source>/` with a `kind: "vendor"` sender and `render` (signing with Web Crypto when signed), add throwaway credentials in `harness/credentials.json`, commit constructed Format 2 fixtures under `fixtures/<source>/webhook/<version>/constructed/`, and run `pnpm harness rows update --first-gen`.
+- **New vendor on an existing protocol**: add senders to that protocol's manifest and add a service module under `harness/services/`.
+- **New sender runtime**: add a runtime module in `harness/runtimes/`.
+- **Oracle comparison / history import**: add `oracle` / `import` (`ImportSpec`) in `harness/services/` without naming any service inside `harness/core/` or `harness/import/`.
+
+### What a Pull Request Must Show
+
+- `pnpm check` passes (including generic Level 1 replay, Layer 3 golden rows, manifest conformance, and §12 self-test).
+- Every check that could not run (missing credentials, tools, approval, or human device/dashboard step) is reported honestly as not run / `BLOCKED_*`, never as passed.
+- CI automatically posts the waiver delta and grouped golden-row changes (or first-generation column distribution) in the job summary; reviewers must inspect it whenever waivers or `.rows.json` files change.
 
 ---
 
