@@ -13,7 +13,7 @@ import {
   parseWebRecorderArgs,
   takePlannedFault,
   type WebPlannedFault,
-} from "../../poc/5/web-recorder/record.mjs";
+} from "../../poc/5/web-recorder/helpers.mjs";
 import {
   type Call,
   checkLayer2CallFacts,
@@ -225,6 +225,7 @@ describe("H2a & H2b protocol-agnostic recorders", () => {
       "apps/ingest/contract/run.ts",
       "apps/ingest/contract/sdk/harness.py",
       "poc/5/web-recorder/record.mjs",
+      "poc/5/web-recorder/helpers.mjs",
       "poc/5/rn-recorder/recorder/upstream.ts",
       "poc/5/rn-recorder/recorder/recorder.ts",
       "harness/cli/record.ts",
