@@ -36,13 +36,13 @@ Evidence already in (PoC 4, the RN retry recordings of I8, PoC 3 follow-ups): [c
 
 | ID | Task | Spec | Remaining |
 |---|---|---|---|
-| P6 | **PoC 5**: live traffic from 4 SDKs, retries, promoted-column fill rates, leaked-key quota attack, 1-week bill reconciliation | 6.8 | Running since 2026-12-03 on `hapsu-p6-q1upzm` (harness in open PR #8). Finish the week, reconcile the bill, write `poc/5/report.md` and `report.json`. Feeds G2 |
+| P6 | **PoC 5**: live traffic from 4 SDKs, retries, promoted-column fill rates, leaked-key quota attack, 1-week bill reconciliation | 6.8 | Running since 2026-12-03 on `hapsu-p6-q1upzm` (harness in open PR #8, last pushed 2026-12-04; it conflicts with `main` since PR #11 rewrote the `poc/5` recorders and has to be rebased before it merges). Finish the week, reconcile the bill, write `poc/5/report.md` and `report.json`. Feeds G2 |
 | D5 | Official docs in `docs/guides/` and `README.md` | 6.7 | Drafts are written. Resolve the remaining `TODO(G2)` and `TODO(M3)` markers once PoC 5, G2 and M3 supply the values |
 | I10 | RevenueCat adapter (`POST /webhooks/revenuecat`) | 6.2, 6.3 | Implemented and tested against published sample events. **Human**: record real deliveries (Section 5). Then commit scrubbed fixtures and confirm or correct the three inferred trial rows of §6.3, which stay Proposed until then |
 | M7 | `get_schema` RevenueCat revenue guide | 6.5 | Guide, SQL templates and golden tests are done. Run both templates on live Basin SQL against a refund (negative `price`), a trial (`price: 0`) and a whole-number price, to confirm `json_get_float` |
 | D11 | `hapsu webhook add revenuecat` | 6.6, 6.7 | CLI, tests and docs are done. On a temporary instance, verify that `hapsu upgrade` leaves `INGEST_WEBHOOK_REVENUECAT` intact |
 | M8 | MCP Apps: viewer and 4 UI-bound tools | 5, 6.5, 6.6 | Verified over Bearer on a live instance and in a claude.ai web connector. Open: the OAuth path for web connectors through Cloudflare Access (Managed OAuth / MCP portal on a custom domain), including whether the portal passes `_meta` and `resources/read` through. Claude Desktop has not been tried separately |
-| X5 | **PostHog import rehearsal** (`poc/6/`), the gate of §6.9 | 6.9 | The harness predates the remote-only CLI: update it (Step 6 of [remote-posthog-import.md](./designs/remote-posthog-import.md)). Then import the last 365 days of a real PostHog project into a temporary instance that also receives live traffic (estimated under $0.50, needs approval) and report the five checks. Use the result to fix the default of `--export-lookback-days` |
+| X5 | **PostHog import rehearsal** (`poc/6/`), the gate of §6.9 | 6.9 | The harness runs the remote-only CLI since `d086537` (2026-12-05, offline self-test 16/16). Live runs made while building it (2026-12-04 and 12-05) produced no committed report. Remaining (Step 6 of [remote-posthog-import.md](./designs/remote-posthog-import.md)): import the last 365 days of a real PostHog project into a temporary instance that also receives live traffic (estimated under $0.50, needs approval) and report the five checks. Use the result to fix the default of `--export-lookback-days` |
 | H12 | RevenueCat on the verification harness | 6.2 · [harness](./designs/protocol-verification-harness.md) §6.1, §6.4 | Manifest, signed renderer, 6 constructed Format 2 fixtures (+ golden rows), and local webhook recorder done. **Human**: trigger real RevenueCat deliveries (shared with I10, Section 5) and record them in Format 2 |
 | H6a | PostHog import checks, local (Checks B & C) | 6.2, 6.9 · [harness](./designs/protocol-verification-harness.md) §6.2, §9.2–9.4 | `ImportSpec`, protocol-agnostic `seed` CLI (`v2` on `render`), Check B/C runners, and constructed Check C fixtures + live-Worker parity tests done; `2026-12-07` UTC `v2` slice (9/9 UUIDs) seeded & HogQL-verified alongside `2026-12-05` `v1` (10/10). Blocked (`BLOCKED_STALE_SEED`) until `2026-12-08` UTC when Day 1 (`2026-12-05`, `v1`) closes its 48 h window (`2026-12-07` `v2` closes `2026-12-10` UTC): run live Check B (`verify posthog import --level 2`) and replace constructed Check C fixtures with real export lines |
 | H9 | Seeded import on a temporary instance (Check D) | 6.9 · [harness](./designs/protocol-verification-harness.md) §9.4 | Protocol-agnostic runner (`e2e/src/import-runner.ts`), `.github/workflows/import-verify.yml`, and offline unit tests done. Blocked on human cost approval in `approvals.json` (Section 5) and `2026-12-08` UTC closed seed day for the first measured live run (runtime + cost) |
@@ -68,7 +68,7 @@ What each open task has already verified: [completed-work.md §5](./completed-wo
 - A scaled rerun of PoC 3 is waived (2026-12-03).
 - Full-stack Terraform waits for v1 (Open Decision #14).
 
-**Proposed, not yet in this plan**: a Mixpanel adapter ([draft](./designs/mixpanel-adapter-work-plan.md), unapproved).
+**Proposed, not yet in this plan**: a Mixpanel adapter ([draft](./designs/mixpanel-adapter-work-plan.md), unapproved). The measurements its Decision 1 was waiting for are in (harness tasks H3 and H5, [completed-work.md](./completed-work.md)); the next step is the human answer to the draft's three decisions (Section 5).
 
 ## 4. Order
 
@@ -85,7 +85,8 @@ Do not deploy other work to the PoC 5 instance while its bill reconciliation is 
 | For | Action |
 |---|---|
 | I10 / H12 | Record RevenueCat deliveries for the adapter's fixtures (via `pnpm harness record revenuecat`): the dashboard test event, a sandbox purchase and a trial, plus one signed delivery from a throwaway webhook |
-| X5 | Provide a PostHog personal API key (environment variable only) for the rehearsal; approve the run on the Cloudflare account, and exclude its usage from PoC 5's bill reconciliation if the two overlap |
+| X5 | Provide a PostHog personal API key (environment variable only) for the rehearsal; approve the run on the Cloudflare account, and exclude its usage from PoC 5's bill reconciliation if the two overlap. Also state the instances and time windows of the live runs already made on 2026-12-04 and 12-05, so Section 7 can list them for the same exclusion |
+| Mixpanel | Answer Decisions 1–3 of the [adapter draft](./designs/mixpanel-adapter-work-plan.md) §3 (error responses, profile and group updates, `/import`), or leave the adapter out of v0. The brief amendment and tasks follow only from that answer |
 | H9 | Record cost approval in `approvals.json` for the first measured live seeded-import check (from `2026-12-08` UTC) and a standing ceiling thereafter; add vendor secrets / project list variable to GitHub Actions if running `import-verify.yml` in CI; exclude its usage from PoC 5's bill reconciliation if the two overlap |
 | G2 | Approve the freeze of the promoted columns, production stream schemas, error-response policy and cost table |
 | M3 | Approve publishing the `hapsu-jobs` container image, the npm `hapsu` package and the v0 release |
@@ -105,12 +106,12 @@ Evidence behind each stance: [completed-work.md §6](./completed-work.md#6-decis
 
 ## 7. Account Resources — Do Not Touch
 
-Last confirmed in the account on 2026-12-03. Check with `uv run --script poc/lib/provision/provision.py list`.
+Last confirmed by listing the account on 2026-12-03. Entries added since then (`hapsu-seg-rx-f62435`) are recorded from their deployment and have not been re-listed. Check with `uv run --script poc/lib/provision/provision.py list`.
 
 - **PoC 5 live instance `hapsu-p6-q1upzm`**: running and receiving traffic for the 1-week bill reconciliation. Do not modify, upgrade or delete it. The PoC 6 harness also names its instances `hapsu-p6-<6 chars>`; they are different instances.
 - **PoC 1 stack `hapsu-p2-wejnc9`** (`poc/1/STACK`): bucket and tables with 100M rows, about 18 GB. Do not purge-drop `events_x6`; it shares data files with `events`.
 - **H13 standing Segment webhook receiver `hapsu-seg-rx-f62435`** (`harness/services/segment/receiver/`): approved standing exception (2026-12-07) because Segment Free has no Export API or Public API to rotate webhook URLs. Lightweight serverless Worker + SQLite Durable Object (`SegmentReceiverInbox`, 24h TTL auto-pruning; $0 idle). Do not delete unless retiring Segment ingest L3.
-- **For the PoC 5 bill**: exclude the usage of `hapsu-p4-d5jw20` (PoC 3 rehearsal, 2026-12-03 01:56–02:50 UTC: three Workers, Pipelines, R2 and about 24 minutes of `standard-1` container time) and `hapsu-seg-rx-f62435` (deployed 2026-12-06 15:54 UTC, negligible Worker/DO smoke requests). Any later run on the same account during the PoC 5 week has to be excluded the same way.
+- **For the PoC 5 bill**: exclude the usage of `hapsu-p4-d5jw20` (PoC 3 rehearsal, 2026-12-03 01:56–02:50 UTC: three Workers, Pipelines, R2 and about 24 minutes of `standard-1` container time) and `hapsu-seg-rx-f62435` (deployed 2026-12-06 15:54 UTC, negligible Worker/DO smoke requests). Any later run on the same account during the PoC 5 week has to be excluded the same way; the X5 live runs of 2026-12-04 and 12-05 are not listed yet (Section 5).
 
 ## 8. Working Notes
 

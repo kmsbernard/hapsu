@@ -210,7 +210,7 @@ The work plan keeps one line per open task. The full notes on what each has alre
 
 | ID | Status | Task | Brief | Prereqs | Notes |
 |---|---|---|---|---|---|
-| X5 | in progress | **Import rehearsal** (brief 6.9 gate): the last 365 days of a real PostHog project into a temporary instance that also receives live traffic; `poc/6/report.md` + `report.json` with the five checks | 6.9, 8-8 | X3 | Harness `poc/6/` (`poc6.mjs`, `checks.mjs`, `sample.mjs`, `report.mjs`, offline `selftest` 16/16) was built against the pre-remote CLI and must be updated for remote-only `hapsu import posthog` (Step 6 of `docs/designs/remote-posthog-import.md`) before the live 365-day rehearsal (est. cost < $0.50). X1 real PostHog sample (project 127331) already verified |
+| X5 | in progress | **Import rehearsal** (brief 6.9 gate): the last 365 days of a real PostHog project into a temporary instance that also receives live traffic; `poc/6/report.md` + `report.json` with the five checks | 6.9, 8-8 | X3 | Harness `poc/6/` (`poc6.mjs`, `checks.mjs`, `sample.mjs`, `report.mjs`, offline `selftest` 16/16) was built against the pre-remote CLI and moved to the remote-only `hapsu import posthog` commands in `d086537` (2026-12-05), which also masks instance names in reports and asserts the post-import `status_check`. Live runs during that work (2026-12-04 and 12-05) drove CLI fixes but left no committed report. Open: the full live 365-day rehearsal (Step 6 of `docs/designs/remote-posthog-import.md`, est. cost < $0.50) with `poc/6/report.md` and `report.json`. X1 real PostHog sample (project 127331) already verified |
 
 | ID | Status | Task | Brief · Design | Prereqs | Notes |
 |---|---|---|---|---|---|

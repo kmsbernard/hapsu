@@ -1,6 +1,6 @@
 # Design Draft: Protocol Verification Harness
 
-- **Status:** Draft 7, approved in principle (2026-12-05). The five decisions of §14 were confirmed by human decision on 2026-12-05 and are reflected in `docs/hapsu-project-brief.md` (amendment 2 of that date), `docs/work-plan.md` (track H) and `AGENTS.md`. Nothing has been built or run: every task of §15 is pending, and §16 lists what is still unverified.
+- **Status:** Draft 7, approved in principle (2026-12-05). The five decisions of §14 were confirmed by human decision on 2026-12-05 and are reflected in `docs/hapsu-project-brief.md` (amendment 2 of that date), `docs/work-plan.md` (track H) and `AGENTS.md`. Built and merged in PR #11 (2026-12-07): the tasks of §15 are done except H12, H6a, H9 and H7, whose remaining work is in `docs/work-plan.md` §3; results are in `docs/completed-work.md` (track H). The text below is the design as approved and still speaks of the tasks as pending; §16 lists what was unverified at that time.
 - **Goal:** An agent working unattended on a protocol adapter or on the import tool produces better work because of this harness. Concretely, the agent:
   1. finds out early, and by itself, when its change is wrong;
   2. can tell a wrong change from an unavailable environment;
