@@ -248,6 +248,7 @@ export interface HarnessTestConfig {
   readonly filterProtocol?: string;
   readonly filterSender?: string;
   readonly filterFixture?: string;
+  readonly importService?: string;
 }
 
 export function readHarnessTestConfig(): HarnessTestConfig {

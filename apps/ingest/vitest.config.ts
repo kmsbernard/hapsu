@@ -10,6 +10,7 @@ const harnessTestConfig = {
   filterProtocol: process.env.HARNESS_FILTER_PROTOCOL || undefined,
   filterSender: process.env.HARNESS_FILTER_SENDER || undefined,
   filterFixture: process.env.HARNESS_FILTER_FIXTURE || undefined,
+  importService: process.env.HAPSU_HARNESS_IMPORT_SERVICE || undefined,
 };
 
 export default defineConfig({

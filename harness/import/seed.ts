@@ -7,7 +7,7 @@
  * `spec.seed(slice, day)`.
  */
 import path from "node:path";
-import { readSeedLedger, writeSeedLedgerRecord } from "../cli/ledger.ts";
+import { acquireSeedDayLock, readSeedLedger, writeSeedLedgerRecord } from "../cli/ledger.ts";
 import { inspectStateDir } from "../cli/state-dir.ts";
 import { type NotAvailable, OracleBlockedError } from "../core/index.ts";
 import { BUILTIN_SERVICES } from "../services/index.ts";
@@ -79,22 +79,77 @@ export function renderServiceSeedLaunchdPlist(
 `;
 }
 
+export interface ParsedSeedArgs {
+  readonly ok: true;
+  readonly service: string;
+  readonly dryRun: boolean;
+  readonly allowMidnight: boolean;
+  readonly force: boolean;
+  readonly printLaunchd: boolean;
+}
+
+export interface SeedArgsError {
+  readonly ok: false;
+  readonly error: string;
+}
+
+export function parseSeedArgs(args: readonly string[]): ParsedSeedArgs | SeedArgsError {
+  const positionals: string[] = [];
+  let dryRun = false;
+  let allowMidnight = false;
+  let force = false;
+  let printLaunchd = false;
+
+  for (const arg of args) {
+    if (arg === "--dry-run") {
+      dryRun = true;
+    } else if (arg === "--allow-midnight") {
+      allowMidnight = true;
+    } else if (arg === "--force") {
+      force = true;
+    } else if (arg === "--print-launchd") {
+      printLaunchd = true;
+    } else if (arg.startsWith("-")) {
+      return { ok: false, error: `Unknown flag: ${arg}` };
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  if (positionals.length !== 1) {
+    return {
+      ok: false,
+      error:
+        positionals.length === 0
+          ? `Usage: pnpm harness seed <service> [--dry-run] [--allow-midnight] [--force] [--print-launchd]\nRegistered services: ${BUILTIN_SERVICES.map((s) => s.service).join(", ")}`
+          : `Unexpected positional argument "${positionals[1]}". Expected exactly one <service> argument.`,
+    };
+  }
+
+  return {
+    ok: true,
+    service: positionals[0] as string,
+    dryRun,
+    allowMidnight,
+    force,
+    printLaunchd,
+  };
+}
+
 export async function runSeedCommand(
   args: readonly string[],
   options: { readonly now?: Date | undefined } = {},
 ): Promise<number> {
-  const serviceName = args.find((a) => !a.startsWith("-"));
-  if (!serviceName) {
-    console.error(
-      `Usage: pnpm harness seed <service> [--dry-run] [--allow-midnight] [--force] [--print-launchd]\nRegistered services: ${BUILTIN_SERVICES.map((s) => s.service).join(", ")}`,
-    );
+  const parsed = parseSeedArgs(args);
+  if (!parsed.ok) {
+    console.error(parsed.error);
     return 1;
   }
 
-  const service = BUILTIN_SERVICES.find((s) => s.service === serviceName);
+  const service = BUILTIN_SERVICES.find((s) => s.service === parsed.service);
   if (!service) {
     console.error(
-      `Unknown service "${serviceName}". Available: ${BUILTIN_SERVICES.map((s) => s.service).join(", ")}`,
+      `Unknown service "${parsed.service}". Available: ${BUILTIN_SERVICES.map((s) => s.service).join(", ")}`,
     );
     return 1;
   }
@@ -108,14 +163,12 @@ export async function runSeedCommand(
 
   const spec = service.import as CheckableImportSpec;
   const repoRoot = path.resolve(import.meta.dirname, "../..");
-  if (args.includes("--print-launchd")) {
+  if (parsed.printLaunchd) {
     console.log(renderServiceSeedLaunchdPlist(spec.service, repoRoot));
     return 0;
   }
 
-  const dryRun = args.includes("--dry-run");
-  const allowMidnight = args.includes("--allow-midnight");
-  const force = args.includes("--force");
+  const { dryRun, allowMidnight, force } = parsed;
   const now = options.now ?? new Date();
   const day = now.toISOString().slice(0, 10);
 
@@ -166,16 +219,34 @@ export async function runSeedCommand(
     return 2;
   }
 
-  const ledger = readSeedLedger(state.stateDir, spec.service);
-  const existing = ledger.days[day];
-  if (existing && !force) {
-    console.log(
-      `ALREADY_SEEDED: ${spec.service}/seeded day ${day} was already seeded at ${existing.seeded_at} (${existing.event_count} events, generator=${existing.generator_version}). Pass --force to re-send.`,
+  const dayLock = acquireSeedDayLock(state.stateDir, spec.service, day);
+  if (!dayLock) {
+    console.error(
+      `BLOCKED_ENV: another seed run for ${spec.service}/seeded day ${day} is already in progress.`,
     );
-    return 0;
+    return 2;
   }
 
   try {
+    const ledger = readSeedLedger(state.stateDir, spec.service);
+    const existing = ledger.days[day];
+    if (existing && !force) {
+      console.log(
+        `ALREADY_SEEDED: ${spec.service}/seeded day ${day} was already seeded at ${existing.seeded_at} (${existing.event_count} events, generator=${existing.generator_version}). Pass --force to re-send.`,
+      );
+      return 0;
+    }
+    if (
+      existing &&
+      force &&
+      (existing.generator_version !== expected.generatorVersion || existing.seed !== expected.seed)
+    ) {
+      console.error(
+        `BLOCKED_ENV: ${spec.service}/seeded day ${day} was already seeded with generator=${existing.generator_version} (seed=${existing.seed}); refusing --force with incompatible generator=${expected.generatorVersion} (seed=${expected.seed}) because mixing slices invalidates exact day set equality. Run on a new UTC day instead.`,
+      );
+      return 2;
+    }
+
     const receipt = await spec.seed(expected.liveRequests, day);
     writeSeedLedgerRecord(state.stateDir, spec.service, {
       day: receipt.day,
@@ -198,5 +269,7 @@ export async function runSeedCommand(
       `FAIL: seed failed for ${spec.service}: ${err instanceof Error ? err.message : String(err)}`,
     );
     return 1;
+  } finally {
+    dayLock.release();
   }
 }

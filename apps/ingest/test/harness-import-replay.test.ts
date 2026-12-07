@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Vite } from "vitest/node";
 import { observedEdgeCache } from "../src/pipeline/edges.ts";
 import { quarantineSampler } from "../src/shell/quarantine.ts";
+import { readHarnessTestConfig } from "./harness-runner.ts";
 import { fakeStreams, ORIGIN } from "./shell/helpers.ts";
 
 declare global {
@@ -75,11 +76,32 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function serviceFromExportPath(globPath: string): string | undefined {
+  const match = /fixtures\/([^/]+)\/export\//.exec(globPath);
+  return match?.[1];
+}
+
 describe("H6a generic Import Level 1 (Check C) export fixture replay & live parity (§9.3)", () => {
-  const entries = Object.entries(EXPORT_JSONL_FILES).sort(([a], [b]) => a.localeCompare(b));
+  const testConfig = readHarnessTestConfig();
+  const filterService = testConfig.importService;
+  const allEntries = Object.entries(EXPORT_JSONL_FILES).sort(([a], [b]) => a.localeCompare(b));
+  const entries = filterService
+    ? allEntries.filter(([jsonlPath]) => {
+        const meta = EXPORT_SEED_FILES[jsonlPath.replace(/\.jsonl$/, ".seed.json")];
+        const entryService = meta?.service ?? serviceFromExportPath(jsonlPath);
+        return entryService === filterService;
+      })
+    : allEntries;
 
   it("discovers committed export fixtures", () => {
-    expect(entries.length).toBeGreaterThanOrEqual(2);
+    if (filterService) {
+      expect(
+        entries.length,
+        `expected at least one committed export fixture for service "${filterService}"`,
+      ).toBeGreaterThanOrEqual(1);
+    } else {
+      expect(entries.length).toBeGreaterThanOrEqual(2);
+    }
   });
 
   for (const [jsonlPath, rawContent] of entries) {

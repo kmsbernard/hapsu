@@ -19,7 +19,7 @@ export HAPSU_NO_STORED_AUTH=1
 # 1. Inspect local tools, state directory, and which cells can run here
 pnpm harness preflight
 
-# 2. Run all offline Level 1 checks (replay, golden rows, conformance, self-test)
+# 2. Run all offline Level 1 ingest checks (replay, golden rows, conformance, self-test)
 pnpm harness check
 
 # 3. Verify one service cell through the uniform entry point
@@ -142,7 +142,7 @@ pnpm harness verify <service> ingest|import [--level 1|2|3] [--mode observe|diff
 Uniform entry point for every registered service (`segment`, `posthog`, `mixpanel`, `revenuecat`):
 - `ingest --level 1` — runs filtered Level 1 replay, manifest conformance, and §12 self-test (labels unadapted protocols explicitly as `wire-only`).
 - `ingest --level 2` — runs the automated Python SDK contract recorder (`--mode payloads`, `--upstream worker` if adapted else `stub`) and reports which other senders (`web`, RN) were not run or need a person.
-- `ingest --level 3` — runs Check A live against `<service>/scratch` (defaults to `diff` when an adapter exists, `observe` otherwise). Writes step progress to `stderr` and the full JSON report to `stdout` (and `--out-json` if given).
+- `ingest --level 3` — runs Check A live against `<service>/scratch` (defaults to `diff` when an adapter exists, `observe` otherwise). Writes step progress to `stderr`, prints the JSON report followed by a one-line verdict summary to `stdout`, and writes pure JSON to `--out-json` when given.
 - `import --level 1` — runs `apps/ingest/test/harness-import-replay.test.ts` (Check C export replay + live-Worker parity).
 - `import --level 2` — runs Check B against the latest closed seeded day in `ledger/seed-<service>.json`.
 - `import --level 3` — runs Check D (`e2e/src/run.ts --only import --service <service>`) on a temporary Cloudflare instance after verifying `approvals.json`.
@@ -202,7 +202,7 @@ pnpm harness seed <service> [--dry-run] [--allow-midnight] [--force] [--print-la
 ```
 
 Delivers one deterministic UTC day slice to `<service>/seeded` and records it in `<stateDir>/ledger/seed-<service>.json`. Refuses personal API keys (`phx_`), blocks within 10 minutes of UTC midnight unless `--allow-midnight` is passed, and is idempotent per UTC day unless `--force` is set.
-- **Note (Decision B4, 2026-12-06):** Rather than running a daily cron job, import Checks B/C/D select the latest closed seeded day from `seed-posthog.json` (readable 48 hours after UTC day close). Re-run `seed` manually when changing the generator version or adding a fresh day.
+- **Note (Decision B4, 2026-12-06):** Rather than running a daily cron job, import Checks B and D select the latest closed seeded day from `seed-<service>.json` (readable 48 hours after UTC day close; Check C replays committed export fixtures offline). Re-run `seed` manually when changing the generator version or adding a fresh day.
 
 ### `pnpm harness drift`
 

@@ -252,6 +252,147 @@ describe("H6a PostHog ImportSpec & Check B (§9.2, §9.4)", () => {
       });
       expect(secondCode).toBe(0);
       expect(capturedBodies).toHaveLength(1);
+
+      // Same-version --force re-sends the identical deterministic slice.
+      const sameVersionForce = await runSeedCommand(["posthog", "--force"], {
+        now: new Date("2026-12-07T04:05:00.000Z"),
+      });
+      expect(sameVersionForce).toBe(0);
+      expect(capturedBodies).toHaveLength(2);
+    } finally {
+      for (const [k, v] of saved) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      tmp.cleanup();
+    }
+  });
+
+  it("blocks flag typos, incompatible cross-version --force, overlapping sends, personal keys, bad origins, redirects, and preserves status on body-drain errors", async () => {
+    const tmp = makeSeededStateDir();
+    const saved = new Map<string, string | undefined>();
+    saved.set("HAPSU_HARNESS_STATE_DIR", process.env.HAPSU_HARNESS_STATE_DIR);
+    for (const k of Object.keys(process.env)) {
+      if (k.startsWith("HAPSU_HARNESS_POSTHOG_")) {
+        saved.set(k, process.env[k]);
+        delete process.env[k];
+      }
+    }
+    process.env.HAPSU_HARNESS_STATE_DIR = tmp.dir;
+    const noon = new Date("2026-12-07T12:00:00.000Z");
+
+    try {
+      let fetchCalls = 0;
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        fetchCalls++;
+        return new Response(JSON.stringify({ status: "Ok" }), { status: 200 });
+      });
+
+      // 1. Unknown flag typo (`--dryrun`) & extra positional fail with exit 1, 0 sends, 0 ledger writes.
+      expect(await runSeedCommand(["posthog", "--dryrun"], { now: noon })).toBe(1);
+      expect(await runSeedCommand(["posthog", "extra"], { now: noon })).toBe(1);
+      expect(fetchCalls).toBe(0);
+      expect(readSeedLedger(tmp.dir, "posthog").days["2026-12-07"]).toBeUndefined();
+
+      // 2. Personal API key (`phx_...`) is refused with exit 2 and 0 sends.
+      process.env.HAPSU_HARNESS_POSTHOG_SEEDED_WRITE_KEY = "phx_PERSONAL_KEY_MUST_FAIL";
+      expect(await runSeedCommand(["posthog"], { now: noon })).toBe(2);
+      expect(fetchCalls).toBe(0);
+      delete process.env.HAPSU_HARNESS_POSTHOG_SEEDED_WRITE_KEY;
+
+      // 3. Incompatible cross-version --force (v1 recorded, CLI runs v2) is blocked (exit 2, 0 sends, v1 receipt intact).
+      const v1Record = {
+        day: "2026-12-05",
+        generator_version: "v1",
+        seed: DEFAULT_V1_SEED,
+        event_count: 10,
+        seeded_at: "2026-12-05T12:00:00.000Z",
+        marker_event_id: deterministicUuidPure("v1", DEFAULT_V1_SEED, "2026-12-05", "seed_marker"),
+      };
+      writeSeedLedgerRecord(tmp.dir, "posthog", v1Record);
+      expect(
+        await runSeedCommand(["posthog", "--force"], { now: new Date("2026-12-05T13:00:00.000Z") }),
+      ).toBe(2);
+      expect(fetchCalls).toBe(0);
+      expect(readSeedLedger(tmp.dir, "posthog").days["2026-12-05"]).toEqual(v1Record);
+
+      // 4. Overlapping concurrent invocations for the same day only allow 1 send; the second is BLOCKED_ENV (exit 2).
+      let releaseFetch!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        releaseFetch = resolve;
+      });
+      const seenRedirectModes: (string | undefined)[] = [];
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+        fetchCalls++;
+        seenRedirectModes.push(init?.redirect);
+        await gate;
+        return new Response(JSON.stringify({ status: "Ok" }), { status: 200 });
+      });
+      const p1 = runSeedCommand(["posthog"], { now: noon });
+      const p2 = runSeedCommand(["posthog"], { now: noon });
+      releaseFetch();
+      const [c1, c2] = await Promise.all([p1, p2]);
+      expect([c1, c2].sort()).toEqual([0, 2]);
+      expect(fetchCalls).toBe(1);
+      expect(seenRedirectModes).toEqual(["manual"]);
+
+      // 5. Redirect responses (302) are rejected with BLOCKED_ENV (exit 2).
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+        new Response("", { status: 302, headers: { location: "https://evil.invalid/" } }),
+      );
+      expect(await runSeedCommand(["posthog"], { now: new Date("2026-12-08T12:00:00.000Z") })).toBe(
+        2,
+      );
+
+      // 6. Body-read failure on HTTP 429 or 403 preserves BLOCKED_* (exit 2, not FAIL/1).
+      for (const status of [429, 403] as const) {
+        const brokenRes = {
+          status,
+          ok: false,
+          type: "basic",
+          text: async () => {
+            throw new Error("simulated stream disconnect");
+          },
+        } as unknown as Response;
+        vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(brokenRes);
+        expect(
+          await runSeedCommand(["posthog"], { now: new Date("2026-12-09T12:00:00.000Z") }),
+        ).toBe(2);
+      }
+
+      // 7. Malformed non-origin hosts (query, path, http, credentials) are rejected with exit 2 and 0 sends.
+      let badOriginFetches = 0;
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        badOriginFetches++;
+        return new Response("ok", { status: 200 });
+      });
+      for (const badHost of [
+        "https://unit.invalid?region=us",
+        "https://unit.invalid/subpath",
+        "https://unit.invalid#frag",
+        "http://unit.invalid",
+        "https://user:pass@unit.invalid",
+      ]) {
+        fs.writeFileSync(
+          path.join(tmp.dir, "projects.json"),
+          JSON.stringify({
+            version: 1,
+            projects: [
+              {
+                service: "posthog",
+                role: "seeded",
+                host: badHost,
+                project_id: "777001",
+              },
+            ],
+          }),
+          "utf8",
+        );
+        expect(
+          await runSeedCommand(["posthog"], { now: new Date("2026-12-10T12:00:00.000Z") }),
+        ).toBe(2);
+      }
+      expect(badOriginFetches).toBe(0);
     } finally {
       for (const [k, v] of saved) {
         if (v === undefined) delete process.env[k];

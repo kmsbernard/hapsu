@@ -28,6 +28,37 @@ export { buildSyntheticPostHogExportLines, POSTHOG_DEFAULT_SEED_V2, POSTHOG_IMPO
 
 const CLOSED_WINDOW_HOURS = 72; // 48h after end of UTC day = day + 3 UTC days
 
+function parseHttpsOrigin(raw: string, label: string): string {
+  if (raw.trim() !== raw || raw.length === 0) {
+    throw new OracleBlockedError("BLOCKED_ENV", `${label} must be a valid HTTPS origin`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new OracleBlockedError("BLOCKED_ENV", `${label} must be a valid HTTPS origin`);
+  }
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    parsed.search !== "" ||
+    parsed.hash !== "" ||
+    (parsed.pathname !== "/" && parsed.pathname !== "")
+  ) {
+    throw new OracleBlockedError("BLOCKED_ENV", `${label} must be a valid HTTPS origin`);
+  }
+  return parsed.origin;
+}
+
+async function drainQuietly(res: Response): Promise<void> {
+  try {
+    await res.text();
+  } catch {
+    // Ignore body drain failure so classified HTTP status verdicts are preserved.
+  }
+}
+
 function utcDay(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
@@ -151,13 +182,7 @@ export function createPostHogImportSpec(options?: {
           "HAPSU_HARNESS_POSTHOG_SEEDED_WRITE_KEY missing or is a Personal API Key (expected phc_...)",
         );
       }
-      const host = seeded.host.replace(/\/$/, "");
-      if (!/^https:\/\/[^/\s]+$/i.test(host)) {
-        throw new OracleBlockedError(
-          "BLOCKED_ENV",
-          "posthog/seeded host must be a valid HTTPS origin",
-        );
-      }
+      const host = parseHttpsOrigin(seeded.host, "posthog/seeded host");
       const fakeKey = posthogManifest.wire.fakeKeys.python ?? "";
       let eventCount = 0;
 
@@ -176,6 +201,7 @@ export function createPostHogImportSpec(options?: {
             method: req.method,
             headers: req.headers,
             body: outgoing,
+            redirect: "manual",
           });
         } catch (err) {
           throw new OracleBlockedError(
@@ -183,23 +209,40 @@ export function createPostHogImportSpec(options?: {
             `PostHog seeded capture network error: ${err instanceof Error ? err.message : String(err)}`,
           );
         }
-        await res.text();
+        if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
+          await drainQuietly(res);
+          throw new OracleBlockedError(
+            "BLOCKED_ENV",
+            `PostHog seeded capture rejected redirect (HTTP ${res.status})`,
+          );
+        }
         if (res.status === 401 || res.status === 403) {
+          await drainQuietly(res);
           throw new OracleBlockedError(
             "BLOCKED_CREDENTIALS",
             `PostHog seeded capture returned HTTP ${res.status}`,
           );
         }
         if (res.status === 429) {
+          await drainQuietly(res);
           throw new OracleBlockedError(
             "BLOCKED_RATE_LIMIT",
             "PostHog seeded capture returned HTTP 429",
           );
         }
         if (!res.ok) {
+          await drainQuietly(res);
           throw new OracleBlockedError(
             "BLOCKED_ENV",
             `PostHog seeded capture failed with HTTP ${res.status}`,
+          );
+        }
+        try {
+          await res.text();
+        } catch (err) {
+          throw new OracleBlockedError(
+            "BLOCKED_ENV",
+            `PostHog seeded capture response body read error: ${err instanceof Error ? err.message : String(err)}`,
           );
         }
       }

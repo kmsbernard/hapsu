@@ -202,6 +202,66 @@ export function readSeedLedger(stateDir: string, service: string): SeedLedger {
   };
 }
 
+const SEED_DAY_LOCK_STALE_MS = 5 * 60 * 1000;
+
+export interface SeedDayLockHandle {
+  readonly lockPath: string;
+  release(): void;
+}
+
+/**
+ * Reserves `(service, day)` exclusively before sending a seed slice so concurrent invocations
+ * cannot deliver overlapping writes to the same UTC day. Fail-fast: returns `null` if an active
+ * lock is already held.
+ */
+export function acquireSeedDayLock(
+  stateDir: string,
+  service: string,
+  day: string,
+): SeedDayLockHandle | null {
+  const dir = path.join(stateDir, "ledger");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const lockPath = path.join(dir, `seed-${service}-${day}.lock`);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(lockPath, "wx", 0o600);
+      try {
+        fs.writeFileSync(fd, `${process.pid}\n${new Date().toISOString()}\n`, "utf8");
+      } finally {
+        fs.closeSync(fd);
+      }
+      let released = false;
+      return {
+        lockPath,
+        release() {
+          if (released) return;
+          released = true;
+          try {
+            fs.unlinkSync(lockPath);
+          } catch {
+            // ignore already removed
+          }
+        },
+      };
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "EEXIST") throw err;
+      try {
+        const stat = fs.statSync(lockPath);
+        if (Date.now() - stat.mtimeMs > SEED_DAY_LOCK_STALE_MS) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
 export function writeSeedLedgerRecord(
   stateDir: string,
   service: string,
