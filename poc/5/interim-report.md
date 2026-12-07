@@ -1,7 +1,7 @@
-# Hapsu PoC 5 Interim Report (48-Hour Checkpoint)
+# Hapsu PoC 5 Interim Report (134-Hour / ~80% Checkpoint)
 
-> **Status: `IN_PROGRESS` (Day 2 / 7 — 28.5% complete)**
-> **Checkpoint time**: 2026-12-04 10:40 KST (01:40 UTC) · **Active instance**: `hapsu-p6-q1upzm`
+> **Status: `IN_PROGRESS` (Day 5.6 / 7 — 79.8% complete)**
+> **Checkpoint time**: 2026-12-08 00:48 KST (2026-12-07 15:48 UTC) · **Active instance**: `hapsu-p6-q1upzm`
 > **Target completion**: 2026-12-09 10:45 KST (01:45 UTC, 168 h)
 > **Scope**: Real 4-SDK (+ 2 Web SDK) contracts, 10 promoted columns, Python no-Geo isolation, empirical §6.8 cost table, leaked-key DO byte-quota defense, and 1-week billing reconciliation (`P6`). Final machine-readable `poc/5/report.json` and `poc/5/report.md` will be generated upon completion, invoice reconciliation, and clean teardown.
 
@@ -9,7 +9,7 @@
 
 ## 1. Executive Summary & Criteria Scorecard
 
-All **non-duration criteria (C1, C2, C3, C4, C6)** are already empirically **PASS** on live Cloudflare infrastructure (`hapsu-p6-q1upzm`), and **C7 (clean teardown)** was verified in the preceding live rehearsal (`hapsu-p6-cjl7kb`). The 7-day soak (**C5**) is running smoothly on schedule at **47.9 h / 168 h (28.5%)** with **0 lost events**, **0.000% duplicates**, and **0 Pipelines drops**.
+All **non-duration criteria (C1, C2, C3, C4, C6)** are empirically **PASS** on live Cloudflare infrastructure (`hapsu-p6-q1upzm`), **C7 (clean teardown)** was verified in the preceding live rehearsal (`hapsu-p6-cjl7kb`), and **C5 (7-day soak & billing reconciliation)** has reached **134.05 h / 168 h (79.8% · 1.12M events)** with **0.000% duplicates**, **0 Pipelines drops**, **`0` Workers errors across 94,954 requests**, and a live read-only `reconcile` dry-run already passing within tolerance (**`pipelines_bytes_ratio = 0.944`**, **`workers_requests_ratio = 1.030`**).
 
 | # | Criterion | Status | Evidence Summary |
 |---|---|---|---|
@@ -17,7 +17,7 @@ All **non-duration criteria (C1, C2, C3, C4, C6)** are already empirically **PAS
 | **C2** | PostHog RN & Python contract details | **PASS** | RN `$is_identified`, `$screen_name` persistence/reset, re-identify `$anon_distinct_id` (original anon ID, Android & iOS), and Python top-level `sent_at` key confirmed |
 | **C3** | 10 promoted columns (7 core + 3 web) & live `request.cf` Geo | **PASS** | Local v2 replay across 8 SDK profiles (0 rejected) + live `hapsu-p6-q1upzm` Basin SQL: **153/153** rows in **40.14 s**, **26** identity edges, real `request.cf` Geo **144/144 (`KR`)** |
 | **C4** | No Geo on Python server events | **PASS** | Live `segment-analytics-python 2.4.0` (5 rows) + `posthog 7.91.4` (4 rows) = **9/9** `platform='server'`, `country_code=NULL`, no `context.hapsu.geo`, `os_*`/`app_version` `NULL` |
-| **C5** | Empirical §6.8 cost table & 1-week billing reconciliation | **IN PROGRESS** | Empirical payload sizing & monthly cost table computed (**10M `$5.54` · 50M `$8.25–$14.89` · 100M `$18.21–$33.00`**); 7-day soak at **399,050 / 1,400,000** ledger (**399,336** Basin SQL distinct rows, **0%** dupes/loss), 2 UTC daily GraphQL snapshots collected |
+| **C5** | Empirical §6.8 cost table & 1-week billing reconciliation | **IN PROGRESS (79.8%)** | §6.8 monthly cost table computed (**10M `$5.54` · 50M `$8.25–$14.89` · 100M `$18.21–$33.00`**); 7-day soak at **1,117,220 / 1,400,000** ledger (**1,116,961** Basin SQL distinct rows, **0%** dupes, **0** Pipelines drops); live dry-run `reconcile` **`within_tolerance: true`** (`bytes_ratio: 0.944`); R2 storage **155.46 MB** (**~7.5×** empirical compression) |
 | **C6** | Leaked-key abuse attack simulation (`WriteKeyQuota` DO + Rate Limiting) | **PASS** | Live `hapsu-p6-q1upzm`: **194 req / 19.78 s** flood → **55** `quota_exceeded` 429s + **77** `byte_limited` 429s · `wrangler tail` accepted **309,336,776 / 400,000,000 B** (**0 B overshoot**, max `Retry-After` **60 s**) · +21 s post-window check **429 `quota_exceeded` (`Retry-After: 60`)** · healthy key 2 **20/20 HTTP 200** |
 | **C7** | Clean teardown (0 leftovers, 0 DO namespaces) | **PASS (rehearsal)** | Verified on `hapsu-p6-cjl7kb` (**36.52 s**, **0** leftovers, **0** DO namespaces); final `hapsu-p6-q1upzm` teardown scheduled after Day 7 reconciliation |
 
@@ -81,7 +81,7 @@ Measured by replaying recorded fixtures through the production `normalization_ve
 | `segment-web` | 60 | 1.00 | 0.400 | 1,111.4 | 1,462.1 (1,381 / 2,074) | **1,531.9** |
 | `posthog-web` | 63 | 1.00 | 0.635 | 1,808.8 | 3,152.2 (2,655 / 5,208) | **3,214.3** |
 
-Projected monthly pay-as-you-go cost (**750–3,214.3 B/event**, 7× Parquet compression, batch=10, aux ratio 0.15):
+Projected monthly pay-as-you-go cost (**750–3,214.3 B/event**, 7× Parquet compression — empirically confirmed at **~7.5×** on live R2 at 1.12M rows — batch=10, aux ratio 0.15):
 
 | Scale | Uncompressed GB/mo | Workers | Pipelines Sink | R2 Storage | Catalog | Basin SQL | Projected Total | Brief §6.8 Estimate |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -109,45 +109,59 @@ Verified twice on independent live Cloudflare instances (rehearsal `hapsu-p6-cjl
 
 ---
 
-## 6. 7-Day Soak 48-Hour Checkpoint & Day 7 Projection (`hapsu-p6-q1upzm`)
+## 6. 7-Day Soak 134-Hour Checkpoint & Day 7 Projection (`hapsu-p6-q1upzm`)
 
-### Observed Through 2026-12-04 10:40 KST (47.9 h / 168 h)
+### Observed Through 2026-12-08 00:48 KST (134.05 h / 168 h — 79.8%)
 
-- **Ledger (`soak-state.json`)**: **399,050 / 1,400,000** events (**28.5%**, matching 47.9/168 h wall-clock pace), `event_requests: 29,929`, `aux_requests: 2,991`.
-  - Failures: `2,456` total, **all** during the Day 1 `2 GB/day` quota-exhaustion window (`06:19–13:24 UTC`); **0 failures across the last 36.2 consecutive hours** since raising `hapsu-p6-q1upzm-ingest` to production defaults (`100 GB/day · 12 GB/hr`).
-- **Basin SQL ground truth (since soak start `2026-12-02 01:45:10 UTC`, `project_id='p6'`)**:
-  - `total_rows`: **399,336** · `distinct_events`: **399,336** → **0.000% duplicates, 0 lost events**.
-- **24-hour `cf status` Pipelines drop check**: `events` **205,520**, `identity_edges` **42,292**, **`dropped: 0`**, **`decode_errors: 0`**.
+- **Ledger (`soak-state.json`)**: **1,117,220 / 1,400,000** events (**79.80%**, exact match to `134.05 / 168 h = 79.79%`), `event_requests: 83,792`, `aux_requests: 8,378`.
+  - Failures: `2,459` cumulative (`2,456` during the Day 1 `2 GB/day` quota-exhaustion window; only **3** transient client-side retries across **122.4 consecutive hours / 80,850+ requests** since raising quota to production defaults — 99.996% first-attempt success).
+- **Basin SQL ground truth (`__ingest_ts >= 2026-12-02 01:45:10 UTC`, `project_id = 'p6'`)**:
+  - `hapsu.events`: **`1,116,961` total rows / `1,116,961` distinct `event_id`** (**0.000% duplicates**; delta of 259 events is strictly the in-flight 2-minute Pipelines flush tail, `last_ts = 2026-12-07T15:46:19Z`).
+  - `hapsu.identity_edges`: **`244,890` rows** (matches the deterministic adapter expectation of `0.2231 edges/event` including implicit `track` edges).
+- **Live R2 Storage, Parquet Compression & Catalog Compaction**:
+  - R2 bucket usage (`2026-12-07T15:00Z`): **`155.46 MB`** payload (`6,570` objects) vs **`~1.17 GB`** cumulative Pipelines `bytes_in` (soak + Day 1 `p6_attack` 61,988 rows + `identity_edges`) → **~7.5× empirical R2 storage ratio** (including Iceberg metadata and 1-day unexpired snapshots, validating the brief's `7×` modeling assumption).
+  - R2 Data Catalog automatic compaction (`128 MB` target + 1-day snapshot expiration) actively verified: scanning all `1,116,961` rows reads only **`123` active files (`15.71 MB` scanned)**, down from `201` files (`16.29 MB`) two hours earlier even as 21,000 new events arrived.
+- **Bonus Verification — Weekly TTL Cleanup Cron (`hapsu-cleanup`)**:
+  - `hapsu-p6-q1upzm-cleanup-ttl` triggered automatically on schedule (`37 18 * * SUN`, `2026-12-06T18:37Z` = `12/07 03:37 KST`) and exited **`complete`** in **16 seconds**.
+- **Live Read-Only `reconcile` Dry-Run (`134.05 h`)**:
+  - Combined normalized Worker output (`computeSyntheticSoakOutputBytes` + Day 1 attack): **`1,247.08 MB`** vs Cloudflare GraphQL `pipelines_bytes_in`: **`1,176.91 MB`** → **`pipelines_bytes_ratio = 0.944`** (centered in `[0.85, 1.25]`), **`workers_requests_ratio = 1.030`**, **`pipelines_drops = 0`**, **`within_tolerance = true`**.
 
-### Collected UTC Daily GraphQL Analytics Snapshots
+### Collected UTC Daily GraphQL Analytics Snapshots (Days 1–6)
 
 | UTC Date | Workers Reqs | Workers Errors | DO Reqs | `events` Records / Bytes In | `identity_edges` Records / Bytes In | Pipelines Drops / Decode Errs | Notes |
 |---|---:|---:|---:|---:|---:|---:|---|
 | `2026-12-02` | 18,171 | **0** | 1,294 | 228,225 / 368.60 MB | 36,839 / 9.87 MB | **0 / 0** | Partial day (22.25 h); includes `309.3 MB` attack flood + `live-sdk` |
-| `2026-12-03` | 16,526 | **0** | 1,229 | 208,950 / 164.90 MB | 42,588 / 11.44 MB | **0 / 0** | Clean full 24 h soak (~789 B/event, ~269 B/edge, ~51.2 DO calls/hr) |
+| `2026-12-03` | 16,526 | **0** | 1,229 | 208,950 / 164.90 MB | 42,588 / 11.44 MB | **0 / 0** | Full 24 h soak (`~789 B/ev`, `~269 B/edge`) |
+| `2026-12-04` | 16,424 | **0** | 1,108 | 202,020 / 159.09 MB | 47,095 / 12.65 MB | **0 / 0** | Full 24 h soak |
+| `2026-12-05` | 16,526 | **0** | 1,067 | 204,085 / 160.79 MB | 46,701 / 12.54 MB | **0 / 0** | Full 24 h soak |
+| `2026-12-06` | 16,467 | **0** | 1,083 | 197,545 / 155.60 MB | 46,614 / 12.52 MB | **0 / 0** | Full 24 h soak (Workers/DO backfilled cleanly via `reconcile`) + Sunday TTL Cron |
+| `2026-12-07` | 10,840 | **0** | 741 | 127,550 / 100.58 MB | 30,860 / 8.32 MB | **0 / 0** | Partial day through `15:48 UTC` (15.8 h) |
+| **Total (134 h)** | **94,954** | **0** | **6,522** | **1,168,375 / 1,109.56 MB** | **250,697 / 67.34 MB** | **0 / 0** | **4-day steady-state avg: `16,486` Workers · `1,122` DO · `172.4 MB/day`** |
 
 ### Projected Day 7 Completion Totals (`2026-12-09 10:45 KST`)
 
 | Resource | Projected 7-Day Total | Free Tier Allowance | Projected Incremental Cost |
 |---|---:|---:|---:|
-| Events ingested | **1,400,000** (0% loss, 0% dupes) | — | — |
-| Workers requests | **~117,000** (0 errors) | 10,000,000 / mo | **$0.00** |
-| `WriteKeyQuota` DO requests | **~8,700** (~1,230 / day) | 1,000,000 / mo | **$0.00** |
-| Pipelines `bytes_in` (both sets) | **~1.45 GB** (309 MB attack + ~1.14 GB soak) | 50 GB / mo (`$0.06/GB`) | **$0.00** *(~$0.09 if paid)* |
-| R2 storage (Parquet) | **~0.25–0.35 GB** | 10 GB / mo | **$0.00** |
-| Basin Catalog / SQL | ~15k ops / < 1 GB scanned | 1M ops / 10 GB | **$0.00** |
+| Events ingested (`p6`) | **1,400,000** (0% loss, 0% dupes) | — | — |
+| Workers requests | **~118,000** (**0** errors) | 10,000,000 / mo | **$0.00** |
+| `WriteKeyQuota` DO requests | **~8,100** (~1,122 / steady day) | 1,000,000 / mo | **$0.00** |
+| Pipelines `bytes_in` (events + edges) | **~1.42 GB** (Day 1 attack + 7d soak) | 50 GB / mo (`$0.06/GB`) | **$0.00** *(~$0.09 if paid)* |
+| R2 storage (Parquet, post-compaction) | **~0.19–0.21 GB** (`~7.5×` ratio) | 10 GB / mo | **$0.00** |
+| Basin Catalog / SQL | ~20k ops / < 0.2 GB scanned | 1M ops / 10 GB | **$0.00** |
+| Weekly TTL cleanup (`hapsu-cleanup`) | 1 Cron run (16 s) | Included | **$0.00** |
 | **Projected 1-week incremental bill** | — | — | **$0.00** *(well under $1 cap)* |
 
 ---
 
-## 7. Operational Findings & Pre-Reconcile Action Items
+## 7. Operational Findings & Completed Pre-Reconcile Hardening
 
-1. **G2 Finding — `8 MB` DO Chunk Amplification on Low-Volume Traffic (Confirmed Across 2 Days)**:
+1. **G2 Finding — `8 MB` DO Chunk Amplification on Low-Volume Traffic (Confirmed Across 5 Full Days)**:
    - On `2026-12-02`, `2 GB/day` (`250` × `8 MB` chunks) was exhausted in **4.57 hours** on only **46.8 MB** of actual payload (~55 isolates/hr ≈ **~43× chunk amplification**).
-   - On clean full day `2026-12-03`, `do_requests` was **1,229/day** (**51.2 isolates/hr** ≈ **~9.83 GB/day** reserved for **176.3 MB/day** real bytes), confirming the exact same turnover rate.
+   - Across the 4 steady-state full days (`12-03` through `12-06`), `do_requests` averaged **1,122/day** (**46.7 isolates/hr** ≈ **~8.98 GB/day** reserved for **172.4 MB/day** real bytes, **~52×** reservation-to-payload ratio).
    - **Recommendation for G2**: Production defaults (`100 GB/day · 12 GB/hr` = 12,500 isolates/day headroom) are safe for single-region/moderate workloads, but when operators configure lower budgets (e.g., `20 GB/day · 3 GB/hr` in `docs/guides/costs-and-quotas.md`), `QUOTA_CHUNK_BYTES` should scale down proportionally (or default lower, e.g. `1–2 MB`) to avoid false `429`s on multi-colo low-volume traffic.
 2. **CLI Note — `cf init` `verify` Transient `404`**:
    - Observed two transient `verify` failures on newly deployed `workers.dev` routes before edge propagation completed; retrying `404` inside `cf init`'s `verify` step is recommended.
-3. **Pre-Day-7 `reconcile` Harness Improvements (Non-Disruptive, Before 12/09)**:
-   - Update `buildSoakReconciliation` in `poc/5/lib/soak.ts` to scope Basin SQL counts by `project_id` + `__ingest_ts` instead of `json_get_str(properties, 'poc5_run_tag')` (which misses ~2% Segment `identify` rows that have empty `properties`).
-   - Record both actual synthetic soak bytes/event (~844 B/ev incl. edges) and fixture-based bytes/event (750–3,214 B/ev) clearly during Day 7 reconciliation so `pipelines_bytes_ratio` reflects an exact apples-to-apples comparison alongside Day 1's 309 MB attack traffic.
+3. **Day-7 `reconcile` Harness Hardening — Completed (`674c85e`)**:
+   - Switched Basin SQL soak reconciliation in `poc/5/lib/soak.ts` to `project_id + __ingest_ts` so Segment `identify` events without a `properties` object are counted accurately.
+   - Added deterministic `computeSyntheticSoakOutputBytes` (measuring the exact normalized adapter output of `DEFAULT_SOAK_TRAFFIC_MIX`: `839.3 B/event` vs live Pipelines `849.0 B/event` = `+1.2%` envelope) plus same-instance Day 1 attack bytes.
+   - Added non-destructive GraphQL backfill for `null` fields in previously captured daily snapshots (e.g. `2026-12-06`) and automatic inclusion of the final partial UTC day (`12-09 00:00–01:45 UTC`), verified by unit test #10 (`10/10 PASS`) and live read-only dry-run (`within_tolerance: true`).
