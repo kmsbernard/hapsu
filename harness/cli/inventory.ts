@@ -6,8 +6,6 @@ import {
   isFormat2FixtureFile,
   type LoadedFixture,
   loadFixtureFile,
-  type MultiRequestRowsFile,
-  matchLegacySidecar,
   type ProtocolHarness,
   protocolFromFixturePath,
   type RowsFile,
@@ -101,15 +99,6 @@ export interface ProtocolInventory {
 }
 
 function readGoldenRowsForFixture(fixtureId: string): RowsFile | undefined {
-  const hashIdx = fixtureId.indexOf("#");
-  if (hashIdx !== -1) {
-    const base = fixtureId.slice(0, hashIdx);
-    const seq = fixtureId.slice(hashIdx + 1);
-    const filePath = path.join(REPO_ROOT, `${base}.rows.json`);
-    if (!fs.existsSync(filePath)) return undefined;
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as MultiRequestRowsFile;
-    return parsed.requests?.[seq];
-  }
   const filePath = path.join(REPO_ROOT, `${fixtureId}.rows.json`);
   if (!fs.existsSync(filePath)) return undefined;
   return JSON.parse(fs.readFileSync(filePath, "utf8")) as RowsFile;
@@ -119,10 +108,7 @@ function readGoldenRowsForFixture(fixtureId: string): RowsFile | undefined {
 export async function buildProtocolInventory(
   manifest: ProtocolHarness,
 ): Promise<ProtocolInventory> {
-  const candidateFiles = [
-    ...walkJsonFiles(path.join(REPO_ROOT, "fixtures")),
-    ...walkJsonFiles(path.join(REPO_ROOT, "apps/ingest/test/fixtures/recorded-web")),
-  ];
+  const candidateFiles = walkJsonFiles(path.join(REPO_ROOT, "fixtures"));
 
   const loadedFixtures: LoadedFixture[] = [];
   for (const absPath of candidateFiles) {
@@ -130,22 +116,19 @@ export async function buildProtocolInventory(
     if (
       rel.endsWith(".rows.json") ||
       rel.endsWith(".calls.json") ||
-      rel.endsWith("legacy-sidecars.json") ||
+      rel.endsWith(".meta.json") ||
       rel.includes("/export/") ||
       rel === "fixtures/rows-changelog.json"
     ) {
       continue;
     }
     const raw = JSON.parse(fs.readFileSync(absPath, "utf8")) as unknown;
-    if (isFormat2FixtureFile(raw)) {
-      const proto = raw.protocol ?? protocolFromFixturePath(rel);
-      if (proto !== manifest.protocol) continue;
-      loadedFixtures.push(...(await loadFixtureFile(rel, raw, manifest)));
-    } else {
-      const sidecar = matchLegacySidecar(rel, manifest.legacySidecars ?? []);
-      if (!sidecar) continue;
-      loadedFixtures.push(...(await loadFixtureFile(rel, raw, manifest, sidecar)));
+    if (!isFormat2FixtureFile(raw)) {
+      throw new Error(`Non-Format-2 fixture file encountered in inventory: ${rel}`);
     }
+    const proto = raw.protocol ?? protocolFromFixturePath(rel);
+    if (proto !== manifest.protocol) continue;
+    loadedFixtures.push(loadFixtureFile(rel, raw, manifest));
   }
 
   const eventColumns = TABLES.events.fields.map((c) => c.name);

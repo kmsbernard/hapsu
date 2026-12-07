@@ -11,6 +11,7 @@ import {
 import {
   discoverWebSenders,
   parseWebRecorderArgs,
+  reconcileWebJourneyFiles,
   takePlannedFault,
   type WebPlannedFault,
 } from "../../poc/5/web-recorder/helpers.mjs";
@@ -403,5 +404,75 @@ describe("H2a & H2b protocol-agnostic recorders", () => {
     expect(takePlannedFault(queue, "ingest")?.action).toBe("drop");
     expect(takePlannedFault(queue, "ingest")).toBeNull();
     expect(queue).toEqual([]);
+  });
+
+  it("reconciles a shorter second web recording by pruning stale tail fixtures while preserving sibling profiles", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-web-reconcile-"));
+    try {
+      // Seed an earlier 4-request desktop run (+ golden rows) and an unrelated iphone profile.
+      for (const n of ["01", "02", "03", "04"]) {
+        fs.writeFileSync(path.join(dir, `segment-desktop-${n}.json`), `{"old":${Number(n)}}\n`);
+        fs.writeFileSync(
+          path.join(dir, `segment-desktop-${n}.rows.json`),
+          `{"events":[],"identity_edges":[]}\n`,
+        );
+      }
+      fs.writeFileSync(path.join(dir, "segment-iphone-01.json"), `{"keep":"iphone"}\n`);
+      fs.writeFileSync(path.join(dir, "segment-iphone.meta.json"), `{"profile":"iphone"}\n`);
+
+      // Re-record segment-desktop with only 2 requests.
+      const res = await reconcileWebJourneyFiles(dir, "segment-desktop", {
+        "segment-desktop-01.json": `{"format":2,"seq":1}\n`,
+        "segment-desktop-02.json": `{"format":2,"seq":2}\n`,
+        "segment-desktop.calls.json": `{"calls":[]}\n`,
+        "segment-desktop.meta.json": `{"mode":"segment","profile":"desktop"}\n`,
+      });
+
+      expect(res.writtenFiles).toHaveLength(4);
+      expect(res.removedStaleFixtures.map((p) => path.basename(p)).sort()).toEqual([
+        "segment-desktop-03.json",
+        "segment-desktop-04.json",
+      ]);
+      expect(res.staleRowsFiles.map((p) => path.basename(p)).sort()).toEqual([
+        "segment-desktop-03.rows.json",
+        "segment-desktop-04.rows.json",
+      ]);
+
+      // Tail fixtures removed, new fixtures + meta written, sibling iphone untouched.
+      expect(fs.existsSync(path.join(dir, "segment-desktop-03.json"))).toBe(false);
+      expect(fs.existsSync(path.join(dir, "segment-desktop-04.json"))).toBe(false);
+      expect(fs.existsSync(path.join(dir, "segment-desktop-02.json"))).toBe(true);
+      expect(fs.existsSync(path.join(dir, "segment-desktop.meta.json"))).toBe(true);
+      expect(fs.readFileSync(path.join(dir, "segment-iphone-01.json"), "utf8")).toContain("iphone");
+      expect(fs.existsSync(path.join(dir, "segment-iphone.meta.json"))).toBe(true);
+
+      // Mid-publication failure (e.g. a directory occupying a destination filename) rolls back
+      // previously replaced files so the existing journey stays intact.
+      const blockerDir = path.join(dir, "segment-desktop-02.json");
+      fs.unlinkSync(blockerDir);
+      fs.mkdirSync(blockerDir);
+      await expect(
+        reconcileWebJourneyFiles(dir, "segment-desktop", {
+          "segment-desktop-01.json": `{"format":2,"seq":1,"corrupted":true}\n`,
+          "segment-desktop-02.json": `{"format":2,"seq":2}\n`,
+        }),
+      ).rejects.toThrow();
+      expect(fs.readFileSync(path.join(dir, "segment-desktop-01.json"), "utf8")).toBe(
+        `{"format":2,"seq":1}\n`,
+      );
+
+      // Pruning failure on a stale tail (directory occupying stale segment-desktop-02.json during
+      // a 1-request shorter run) ALSO rolls back segment-desktop-01.json cleanly.
+      await expect(
+        reconcileWebJourneyFiles(dir, "segment-desktop", {
+          "segment-desktop-01.json": `{"format":2,"seq":1,"shorter":true}\n`,
+        }),
+      ).rejects.toThrow();
+      expect(fs.readFileSync(path.join(dir, "segment-desktop-01.json"), "utf8")).toBe(
+        `{"format":2,"seq":1}\n`,
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

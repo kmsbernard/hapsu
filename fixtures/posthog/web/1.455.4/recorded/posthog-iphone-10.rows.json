@@ -1,0 +1,98 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a227ff-4799-78e2-bf29-eb64ae02e5e1",
+      "received_at": "2026-11-29T15:50:00.000000Z",
+      "sent_at": "2026-11-29T15:49:31.410000Z",
+      "occurred_at": "2026-11-29T15:49:59.751000Z",
+      "original_at": "2026-11-29T15:49:31.161000Z",
+      "time_basis": "corrected",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_host": "127.0.0.1",
+      "page_path": "/landing",
+      "referrer_host": "localhost",
+      "distinct_id": "01a227ff-4796-7121-87f4-cadf939ca604",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a227ff-4796-7121-87f4-cadf939ca604",
+      "session_id": "01a227ff-479b-74fd-863b-b6fbd511d106",
+      "platform": "web",
+      "os_name": "ios",
+      "os_version": "17.5.0",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Mobile Safari",
+        "$device": "iPhone",
+        "$timezone_offset": 0,
+        "$host": "127.0.0.1:18765",
+        "$browser_version": 27.2,
+        "$browser_language": "en-US",
+        "$browser_language_prefix": "en",
+        "$viewport_height": 1644,
+        "$viewport_width": 980,
+        "$insert_id": "e0wgjmhy0u7mxi3b",
+        "$time": 1795967371.163,
+        "$sdk_dist_channel": "npm",
+        "$initialization_time": "2026-11-29T15:49:31.156Z",
+        "$configured_session_timeout_ms": 1800000,
+        "distinct_id": "01a227ff-4796-7121-87f4-cadf939ca604",
+        "$sdk_debug_extensions_init_method": "synchronous",
+        "$sdk_debug_extensions_init_time_ms": 1,
+        "$referring_domain": "localhost:18765",
+        "$config_defaults": "unset",
+        "$session_id": "01a227ff-479b-74fd-863b-b6fbd511d106",
+        "$window_id": "01a227ff-479b-74fd-863b-b6fc5291b976",
+        "$session_entry_referrer": "http://localhost:18765/",
+        "$session_entry_referring_domain": "localhost:18765",
+        "$session_entry_url": "http://127.0.0.1:18765/landing",
+        "$session_entry_host": "127.0.0.1:18765",
+        "$session_entry_pathname": "/landing",
+        "$recording_status": "disabled",
+        "$lib_custom_api_host": "http://127.0.0.1:18766",
+        "$pageview_id": "01a227ff-4799-78e2-bf29-eb64ae02e5e1",
+        "$browser_type": "bot",
+        "$is_identified": false,
+        "$process_person_profile": false,
+        "$lib_rate_limit_remaining_tokens": 99
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "17.5.0"
+        },
+        "device": {
+          "id": "01a227ff-4796-7121-87f4-cadf939ca604"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "timezone": "UTC",
+        "screen": {
+          "width": 393,
+          "height": 852
+        },
+        "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+        "library": {
+          "name": "web",
+          "version": "1.455.4"
+        },
+        "page": {
+          "url": "http://127.0.0.1:18765/landing",
+          "path": "/landing",
+          "referrer": "http://localhost:18765/",
+          "title": "Fixture /landing"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "web",
+      "sdk_version": "1.455.4",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

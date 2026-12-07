@@ -1,5 +1,6 @@
 import { SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import type { Format2FixtureFile } from "@hapsu/harness/core";
 import { type EventsRow, eventsRowSchema } from "@hapsu/schema";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_LIMITS } from "../../src/pipeline/limits.ts";
@@ -33,10 +34,11 @@ interface PostHogEvent {
 }
 interface WireRequest {
   scenario: string;
+  seq: number;
   method: string;
   path: string;
   query: string;
-  headers: Record<string, string>;
+  headers: Readonly<Record<string, string>>;
   raw_body_base64: string;
   decoded: unknown;
 }
@@ -46,17 +48,93 @@ interface Recording {
   pages: Record<string, { url: string; title: string; referrer: string }>;
 }
 
-const fixtures = import.meta.glob<Recording>(
+interface JourneyMeta {
+  readonly mode: string;
+  readonly profile: string;
+  readonly sdk: string;
+  readonly version: string;
+  readonly pages: Record<string, { url: string; title: string; referrer: string }>;
+  readonly checkpoints: Readonly<Record<string, string>>;
+}
+
+const rawMetaFiles = import.meta.glob<JourneyMeta>(
   [
-    "../fixtures/recorded-web/*.json",
-    "!../fixtures/recorded-web/*.rows.json",
-    "!../fixtures/recorded-web/*.calls.json",
+    "../../../../fixtures/posthog/web/*/recorded/*.meta.json",
+    "../../../../fixtures/segment/web/*/recorded/*.meta.json",
   ],
   {
     eager: true,
     import: "default",
   },
 );
+
+const rawFormat2Files = import.meta.glob<Format2FixtureFile>(
+  [
+    "../../../../fixtures/posthog/web/*/recorded/*.json",
+    "../../../../fixtures/segment/web/*/recorded/*.json",
+    "!../../../../fixtures/posthog/web/*/recorded/*.rows.json",
+    "!../../../../fixtures/posthog/web/*/recorded/*.calls.json",
+    "!../../../../fixtures/posthog/web/*/recorded/*.meta.json",
+    "!../../../../fixtures/segment/web/*/recorded/*.rows.json",
+    "!../../../../fixtures/segment/web/*/recorded/*.calls.json",
+    "!../../../../fixtures/segment/web/*/recorded/*.meta.json",
+  ],
+  {
+    eager: true,
+    import: "default",
+  },
+);
+
+const fixtures: Record<string, Recording> = (() => {
+  const metaByScenario = new Map<string, JourneyMeta>();
+  for (const [metaPath, meta] of Object.entries(rawMetaFiles)) {
+    const fileName = metaPath.slice(metaPath.lastIndexOf("/") + 1);
+    const slug = fileName.slice(0, -".meta.json".length);
+    metaByScenario.set(slug, meta);
+  }
+
+  const grouped = new Map<string, Recording>();
+  for (const [slug, meta] of metaByScenario.entries()) {
+    grouped.set(slug, {
+      recorded: {
+        mode: meta.mode,
+        profile: meta.profile,
+        version: meta.version,
+        sdk: meta.sdk,
+      },
+      requests: [],
+      pages: meta.pages,
+    });
+  }
+
+  for (const f2 of Object.values(rawFormat2Files)) {
+    const slug = f2.scenario;
+    const meta = metaByScenario.get(slug);
+    const rec = grouped.get(slug);
+    if (!meta || !rec) {
+      throw new Error(`Missing companion ${slug}.meta.json for web Format 2 fixture ${slug}`);
+    }
+    const seqPadded = String(f2.seq).padStart(2, "0");
+    const checkpoint = meta.checkpoints[seqPadded] ?? meta.checkpoints[String(f2.seq)];
+    if (!checkpoint) {
+      throw new Error(`Missing checkpoint entry for ${slug}#${seqPadded} in ${slug}.meta.json`);
+    }
+    rec.requests.push({
+      scenario: checkpoint,
+      seq: f2.seq,
+      method: f2.request.method,
+      path: f2.request.path,
+      query: f2.request.query,
+      headers: f2.request.headers,
+      raw_body_base64: f2.request.body_base64,
+      decoded: f2.request.body_text !== null ? JSON.parse(f2.request.body_text) : null,
+    });
+  }
+  for (const rec of grouped.values()) {
+    rec.requests.sort((a, b) => a.seq - b.seq);
+  }
+  return Object.fromEntries(grouped.entries());
+})();
 const checkpoints = [
   "direct",
   "campaign",
@@ -86,6 +164,7 @@ const posthogKinds: Record<string, string> = {
   $pageview: "page",
   $identify: "identify",
   $groupidentify: "group",
+  $create_alias: "alias",
 };
 
 afterEach(() => vi.restoreAllMocks());
@@ -198,13 +277,20 @@ for (const f of Object.values(fixtures)) {
   const uploads = f.requests.filter(isUpload);
   describe(`${f.recorded.mode} / ${f.recorded.profile}`, () => {
     it("has every checkpoint and its independently captured browser location", () => {
-      expect(uploads.map((r) => r.scenario)).toEqual(
-        f.recorded.mode === "posthog" ? ["automatic", ...checkpoints] : checkpoints,
-      );
+      const directUrl = new URL(f.pages.direct?.url ?? "");
+      const recordedOrigin = directUrl.origin;
+      const crossOriginHost = `http://localhost:${directUrl.port}/`;
+      const baseExpected =
+        f.recorded.mode === "posthog" ? ["automatic", ...checkpoints] : [...checkpoints];
+      const actualCheckpoints = uploads.map((r) => r.scenario);
+      const expected = actualCheckpoints.includes("direct-alias")
+        ? baseExpected.flatMap((c) => (c === "direct" ? ["direct", "direct-alias"] : [c]))
+        : baseExpected;
+      expect(actualCheckpoints).toEqual(expected);
       expect(f.pages.direct?.referrer).toBe("");
       expect(f.pages.campaign?.url).toMatch(/extra=keep#fragment$/);
-      expect(f.pages["cross-origin"]?.referrer).toBe("http://localhost:18765/");
-      expect(f.pages["same-site"]?.referrer).toBe("http://127.0.0.1:18765/spa?step=2");
+      expect(f.pages["cross-origin"]?.referrer).toBe(crossOriginHost);
+      expect(f.pages["same-site"]?.referrer).toBe(`${recordedOrigin}/spa?step=2`);
     });
     it("ties the SDK page, identity and session evidence to the browser checkpoints", () => {
       const visitSessions = new Set();
@@ -359,9 +445,8 @@ for (const f of Object.values(fixtures)) {
     it("allows the site's origin to read the SDK settings", async () => {
       const req = f.requests.find((r) => r.method === "GET") as WireRequest;
       const res = await replay(req);
-      expect(res.headers.get("access-control-allow-origin")).toMatch(
-        /^(\*|http:\/\/127\.0\.0\.1:18765)$/,
-      );
+      const recordedOrigin = new URL(f.pages.direct?.url ?? "").origin;
+      expect(["*", recordedOrigin]).toContain(res.headers.get("access-control-allow-origin"));
     });
     const preflights = f.requests.filter((r) => r.method === "OPTIONS");
     if (preflights.length) {

@@ -16,8 +16,9 @@ The command stops with a message naming what is missing. No Cloudflare account i
 
 Exit code 0 means every check passed. Results land in `results/<sdk>-<version>.json` (every
 measurement and check) and `results/<sdk>-<version>.md` (the retry table and the differences
-from `src/shell/responses.ts`). New request shapes are written to
-`fixtures/<protocol>/python/<version>-contract/` for the per-commit replay tests.
+from `src/shell/responses.ts`). Format 2 fixtures and `*.calls.json` are written into the run's
+scratch output directory (`<out>/fixtures/<protocol>/python/<version>/recorded/`) for review and
+promotion into `fixtures/` (pass `--out <dir>` to pick a destination).
 
 To bump an SDK: change the version pin in the `# /// script` header of `sdk/<sdk>_contract.py`,
 run the suite, review the diff of `results/` and the new fixture folder, and update the retry

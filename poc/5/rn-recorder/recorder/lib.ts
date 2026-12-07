@@ -8,6 +8,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import {
   allCredentialValues,
   type DecodedRequest,
+  type Format2FixtureFile,
   type ProtocolHarness,
   type RawRequest as WireRawRequest,
 } from "../../../../harness/core/index.ts";
@@ -493,3 +494,97 @@ export const ADAPTER_FIXTURE_HEADERS = [
 
 /** Backwards-compat export for untouched PoC 5 postprocess.ts. */
 export const POSTHOG_FIXTURE_HEADERS = ADAPTER_FIXTURE_HEADERS;
+
+/** Filters request headers to the §7.1 allowlist (+ manifest recordedHeaders; never cookies). */
+export function filterFixtureRequestHeaders(
+  headers: Readonly<Record<string, string>>,
+  manifest?: ProtocolHarness | null,
+): Record<string, string> {
+  const allowed = new Set<string>([
+    ...ADAPTER_FIXTURE_HEADERS,
+    "x-retry-count",
+    ...(manifest?.wire.recordedHeaders ?? []).map((h) => h.toLowerCase()),
+  ]);
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    const lower = k.toLowerCase();
+    if (allowed.has(lower)) out[lower] = v;
+  }
+  return out;
+}
+
+/** Filters observed response headers by dropping hop-by-hop connection headers. */
+export function filterFixtureResponseHeaders(
+  headers: Readonly<Record<string, string>> | undefined,
+): Record<string, string> | undefined {
+  if (!headers) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    const lower = k.toLowerCase();
+    if (!HOP_BY_HOP.has(lower)) out[lower] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Shared Format 2 fixture builder for BOTH live RN `recorder.ts` and `postprocess.ts` (§7.1).
+ * Guarantees identical allowlisted request headers (no cookies), upstream labeling, and observed
+ * response headers across both writers.
+ */
+export function buildRnFormat2Fixture(args: {
+  readonly scenario: string;
+  readonly seq: number;
+  readonly upstream: "stub" | "worker";
+  readonly sender: Format2FixtureFile["sender"];
+  readonly receivedAt: string;
+  readonly clientIp?: string | undefined;
+  readonly method: string;
+  readonly path: string;
+  readonly query: string;
+  readonly requestHeaders: Readonly<Record<string, string>>;
+  readonly bodyBase64: string;
+  readonly bodyText: string | null;
+  readonly status: number;
+  readonly responseHeaders?: Readonly<Record<string, string>> | undefined;
+  readonly responseBodyText: string;
+  readonly manifest?: ProtocolHarness | null | undefined;
+}): Format2FixtureFile {
+  const manifest =
+    args.manifest ??
+    BUILTIN_PROTOCOLS.find((m) =>
+      m.senders.some((s) => s.id === args.sender.id || s.package === args.sender.package),
+    );
+  const f2Headers = filterFixtureRequestHeaders(args.requestHeaders, manifest);
+  const respHeaders = filterFixtureResponseHeaders(args.responseHeaders);
+  let parsedRespBody: unknown = null;
+  if (args.responseBodyText.length > 0) {
+    try {
+      parsedRespBody = JSON.parse(args.responseBodyText);
+    } catch {
+      parsedRespBody = args.responseBodyText;
+    }
+  }
+  return {
+    format: 2,
+    scenario: args.scenario,
+    seq: args.seq,
+    origin: "recorded",
+    upstream: args.upstream,
+    sender: args.sender,
+    received_at: args.receivedAt,
+    client_ip: args.clientIp ?? "192.0.2.10",
+    request: {
+      method: args.method,
+      path: args.path,
+      query: args.query,
+      headers: f2Headers,
+      body_base64: args.bodyBase64,
+      body_text: args.bodyText,
+    },
+    response: {
+      status: args.status,
+      ...(respHeaders !== undefined ? { headers: respHeaders } : {}),
+      body: parsedRespBody,
+    },
+  };
+}

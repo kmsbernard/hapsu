@@ -1,0 +1,29 @@
+{
+  "format": 2,
+  "scenario": "get_remote_config_payload() with a personal key",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "worker",
+  "sender": {
+    "id": "python",
+    "package": "posthog",
+    "version": "7.91.4"
+  },
+  "received_at": "2026-11-29T03:07:15.000Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "GET",
+    "path": "/api/projects/@current/feature_flags/new-checkout/remote_config",
+    "query": "token=phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00",
+    "headers": {
+      "user-agent": "posthog-python/7.91.4",
+      "authorization": "Bearer phx_FAKEPERSONALKEYFAKEPERSONALKEYFAKE000000"
+    },
+    "body_base64": "",
+    "body_text": null
+  },
+  "response": {
+    "status": 200,
+    "body": null
+  }
+}

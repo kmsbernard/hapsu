@@ -1,0 +1,34 @@
+{
+  "format": 2,
+  "scenario": "segment-batching-iphone",
+  "seq": 6,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "@segment/analytics-next",
+    "version": "1.84.4",
+    "device": "iPhone 15"
+  },
+  "received_at": "2026-11-29T15:50:00.000Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/v1/b",
+    "query": "",
+    "headers": {
+      "content-type": "text/plain",
+      "authorization": "Basic RkFLRV9XUklURV9LRVlfcm46",
+      "origin": "http://127.0.0.1:18765",
+      "referer": "http://127.0.0.1:18765/"
+    },
+    "body_base64": "eyJ3cml0ZUtleSI6IkZBS0VfV1JJVEVfS0VZX3JuIiwiYmF0Y2giOlt7InRpbWVzdGFtcCI6IjIwMjYtMTEtMjlUMTU6NDk6MzcuNzcxWiIsImludGVncmF0aW9ucyI6eyJTZWdtZW50LmlvIjp0cnVlfSwidHlwZSI6InBhZ2UiLCJwcm9wZXJ0aWVzIjp7InBhdGgiOiIvY2FtcGFpZ24iLCJyZWZlcnJlciI6IiIsInNlYXJjaCI6Ij91dG1fc291cmNlPWV4YW1wbGUtc291cmNlJnV0bV9tZWRpdW09ZXhhbXBsZS1tZWRpdW0mdXRtX2NhbXBhaWduPWV4YW1wbGUtbmFtZSZ1dG1fdGVybT1leGFtcGxlLXRlcm0mdXRtX2NvbnRlbnQ9ZXhhbXBsZS1jb250ZW50JmV4dHJhPWtlZXAiLCJ0aXRsZSI6IkZpeHR1cmUgL2NhbXBhaWduIiwidXJsIjoiaHR0cDovLzEyNy4wLjAuMToxODc2NS9jYW1wYWlnbj91dG1fc291cmNlPWV4YW1wbGUtc291cmNlJnV0bV9tZWRpdW09ZXhhbXBsZS1tZWRpdW0mdXRtX2NhbXBhaWduPWV4YW1wbGUtbmFtZSZ1dG1fdGVybT1leGFtcGxlLXRlcm0mdXRtX2NvbnRlbnQ9ZXhhbXBsZS1jb250ZW50JmV4dHJhPWtlZXAifSwiY29udGV4dCI6eyJwYWdlIjp7InBhdGgiOiIvY2FtcGFpZ24iLCJyZWZlcnJlciI6IiIsInNlYXJjaCI6Ij91dG1fc291cmNlPWV4YW1wbGUtc291cmNlJnV0bV9tZWRpdW09ZXhhbXBsZS1tZWRpdW0mdXRtX2NhbXBhaWduPWV4YW1wbGUtbmFtZSZ1dG1fdGVybT1leGFtcGxlLXRlcm0mdXRtX2NvbnRlbnQ9ZXhhbXBsZS1jb250ZW50JmV4dHJhPWtlZXAiLCJ0aXRsZSI6IkZpeHR1cmUgL2NhbXBhaWduIiwidXJsIjoiaHR0cDovLzEyNy4wLjAuMToxODc2NS9jYW1wYWlnbj91dG1fc291cmNlPWV4YW1wbGUtc291cmNlJnV0bV9tZWRpdW09ZXhhbXBsZS1tZWRpdW0mdXRtX2NhbXBhaWduPWV4YW1wbGUtbmFtZSZ1dG1fdGVybT1leGFtcGxlLXRlcm0mdXRtX2NvbnRlbnQ9ZXhhbXBsZS1jb250ZW50JmV4dHJhPWtlZXAifSwidXNlckFnZW50IjoiTW96aWxsYS81LjAgKGlQaG9uZTsgQ1BVIGlQaG9uZSBPUyAxN181IGxpa2UgTWFjIE9TIFgpIEFwcGxlV2ViS2l0LzYwNS4xLjE1IChLSFRNTCwgbGlrZSBHZWNrbykgVmVyc2lvbi8yNy4yIE1vYmlsZS8xNUUxNDggU2FmYXJpLzYwNC4xIiwibG9jYWxlIjoiZW4tVVMiLCJsaWJyYXJ5Ijp7Im5hbWUiOiJhbmFseXRpY3MuanMiLCJ2ZXJzaW9uIjoibmV4dC0xLjg0LjQifSwiY2FtcGFpZ24iOnsic291cmNlIjoiZXhhbXBsZS1zb3VyY2UiLCJtZWRpdW0iOiJleGFtcGxlLW1lZGl1bSIsIm5hbWUiOiJleGFtcGxlLW5hbWUiLCJ0ZXJtIjoiZXhhbXBsZS10ZXJtIiwiY29udGVudCI6ImV4YW1wbGUtY29udGVudCJ9LCJ0aW1lem9uZSI6IlVUQyJ9LCJtZXNzYWdlSWQiOiJhanMtbmV4dC0xNzk1OTY3Mzc3NzcxLWFjODJiYjA5LTNkMjAtNDQ3ZS05ZDQzLWQ2ZjMwODdjNTI0YyIsImFub255bW91c0lkIjoiODJiYjA5M2QtMjA4NC00ZTFkLTgzZDYtZjMwODdjNTI0Y2UwIiwid3JpdGVLZXkiOiJGQUtFX1dSSVRFX0tFWV9ybiIsInVzZXJJZCI6bnVsbCwiX21ldGFkYXRhIjp7ImJ1bmRsZWQiOlsiU2VnbWVudC5pbyJdLCJ1bmJ1bmRsZWQiOltdLCJidW5kbGVkSWRzIjpbXX19XSwic2VudEF0IjoiMjAyNi0xMS0yOVQxNTo0OTozOC4wMjVaIn0=",
+    "body_text": "{\"writeKey\":\"FAKE_WRITE_KEY_rn\",\"batch\":[{\"timestamp\":\"2026-11-29T15:49:37.771Z\",\"integrations\":{\"Segment.io\":true},\"type\":\"page\",\"properties\":{\"path\":\"/campaign\",\"referrer\":\"\",\"search\":\"?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep\",\"title\":\"Fixture /campaign\",\"url\":\"http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep\"},\"context\":{\"page\":{\"path\":\"/campaign\",\"referrer\":\"\",\"search\":\"?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep\",\"title\":\"Fixture /campaign\",\"url\":\"http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep\"},\"userAgent\":\"Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1\",\"locale\":\"en-US\",\"library\":{\"name\":\"analytics.js\",\"version\":\"next-1.84.4\"},\"campaign\":{\"source\":\"example-source\",\"medium\":\"example-medium\",\"name\":\"example-name\",\"term\":\"example-term\",\"content\":\"example-content\"},\"timezone\":\"UTC\"},\"messageId\":\"ajs-next-1795967377771-ac82bb09-3d20-447e-9d43-d6f3087c524c\",\"anonymousId\":\"82bb093d-2084-4e1d-83d6-f3087c524ce0\",\"writeKey\":\"FAKE_WRITE_KEY_rn\",\"userId\":null,\"_metadata\":{\"bundled\":[\"Segment.io\"],\"unbundled\":[],\"bundledIds\":[]}}],\"sentAt\":\"2026-11-29T15:49:38.025Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "success": true
+    }
+  }
+}

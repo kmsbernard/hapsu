@@ -210,7 +210,7 @@ node --experimental-strip-types poc/5/rn-recorder/postprocess/postprocess.ts poc
 
 Outputs:
 
-- `fixtures/segment/react-native/2.24.2/recorded-android/` and `fixtures/posthog/react-native/4.87.3/recorded-android/`: one JSON per request + `README.md` (device, OS version, SDK version, date)
+- `fixtures/segment/rn-android/2.24.2/recorded-android/` and `fixtures/posthog/rn-android/4.87.3/recorded-android/`: one Format 2 JSON per request + `README.md` (device, OS version, SDK version, date)
 - `poc/5/rn-recorder/results/segment-analytics-react-native-2.24.2-android.{json,md}` and `posthog-react-native-4.87.3-android.{json,md}`: observed retry table, diff against `responses.ts` (`MISMATCH` on Segment 400/401/413 is expected when `responses.ts` still reflects 2.20.5), identity answers, promoted-column fill rates, and diffs against hand-built fixtures
 
 Re-running post-processing for the same platform requires `--force` (deletes and rewrites only the existing `recorded-<platform>` folder).
@@ -218,7 +218,7 @@ Re-running post-processing for the same platform requires `--force` (deletes and
 ## 9. What to Send
 
 1. The full `poc/5/rn-recorder/sessions/<session>` folder (one per platform, compressed is fine—contains fake keys only).
-2. The `fixtures/*/react-native/*/recorded-*` folders and `poc/5/rn-recorder/results/` files generated in Section 8.
+2. The `fixtures/*/rn-*/*/recorded-*` folders and `poc/5/rn-recorder/results/` files generated in Section 8.
 3. Short notes: device details (emulator image name, iOS runtime), anything unexpected during steps, any skipped scenarios and why, and optional `battery.txt`.
 
 ## 10. Troubleshooting

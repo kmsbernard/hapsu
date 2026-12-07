@@ -26,5 +26,14 @@
     "files_written": 5,
     "new_fixtures": 5,
     "summary": "First generation: 5 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-07T13:50:00.000Z",
+    "first_generation": false,
+    "expect": [],
+    "reason": "Migrate all legacy Segment and PostHog fixtures and golden rows to Format 2 (1:1 structural move/split; zero normalized row value changes)",
+    "files_written": 221,
+    "new_fixtures": 0,
+    "summary": "Structural Format 2 migration: 221 golden rows files moved/split from legacy paths with identical row contents"
   }
 ]

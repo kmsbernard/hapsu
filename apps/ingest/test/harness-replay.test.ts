@@ -1,8 +1,8 @@
-// Generic Level 1 fixture replay suite (§7.1–7.4, §7.6).
+// Generic Level 1 fixture replay suite (§7.1–7.4).
 // Protocol-agnostic: reads all registered manifests from @hapsu/harness/protocols, attaches
-// Worker adapters by protocol name, loads every Format 2 and legacy fixture (including
-// *-contract/ and recorded-web/), runs Layer 1 invariants + Layer 3 golden rows via
-// `harness-runner.ts`, checks per-sender privacy marker presence, and emits the Level 1 report.
+// Worker adapters by protocol name, loads every Format 2 fixture under fixtures/, runs Layer 1
+// invariants + Layer 2 call facts + Layer 3 golden rows via `harness-runner.ts`, checks
+// per-sender privacy marker presence, and emits the Level 1 report.
 import {
   buildLevel1Report,
   type CallsFile,
@@ -12,7 +12,6 @@ import {
   type FixtureOutcome,
   type LoadedFixture,
   loadFixtureFile,
-  type MultiRequestRowsFile,
   type ProtocolHarness,
   type RowsFile,
   type Sender,
@@ -37,14 +36,9 @@ const REPO_FIXTURE_FILES = import.meta.glob<unknown>("../../../fixtures/**/*.jso
   eager: true,
   import: "default",
 });
-const WEB_FIXTURE_FILES = import.meta.glob<unknown>("./fixtures/recorded-web/*.json", {
-  eager: true,
-  import: "default",
-});
 
 function toRepoRelative(globPath: string): string {
   if (globPath.startsWith("../../../")) return globPath.slice("../../../".length);
-  if (globPath.startsWith("./")) return `apps/ingest/test/${globPath.slice(2)}`;
   return globPath;
 }
 
@@ -55,18 +49,7 @@ function buildGoldenRowsIndex(globMaps: readonly Record<string, unknown>[]): Map
       const rel = toRepoRelative(globPath);
       if (!rel.endsWith(".rows.json")) continue;
       const baseId = rel.slice(0, -".rows.json".length);
-      if (
-        typeof raw === "object" &&
-        raw !== null &&
-        "requests" in raw &&
-        typeof (raw as MultiRequestRowsFile).requests === "object"
-      ) {
-        for (const [seqKey, entry] of Object.entries((raw as MultiRequestRowsFile).requests)) {
-          index.set(`${baseId}#${seqKey}`, entry);
-        }
-      } else {
-        index.set(baseId, raw as RowsFile);
-      }
+      index.set(baseId, raw as RowsFile);
     }
   }
   return index;
@@ -86,9 +69,8 @@ function buildCallsIndex(globMaps: readonly Record<string, unknown>[]): Map<stri
 }
 
 function scenarioKeyForFixture(fixture: LoadedFixture): string {
-  const filePart = fixture.id.split("#")[0] as string;
-  const slash = filePart.lastIndexOf("/");
-  const dir = slash === -1 ? "" : filePart.slice(0, slash);
+  const slash = fixture.id.lastIndexOf("/");
+  const dir = slash === -1 ? "" : fixture.id.slice(0, slash);
   return dir ? `${dir}/${fixture.scenario}` : fixture.scenario;
 }
 
@@ -98,12 +80,12 @@ afterEach(() => {
 });
 
 describe("generic Level 1 fixture replay (H1a + H1b + H2a Layer 2)", () => {
-  const discovered = discoverCorpus([REPO_FIXTURE_FILES, WEB_FIXTURE_FILES], MANIFESTS);
-  const goldenIndex = buildGoldenRowsIndex([REPO_FIXTURE_FILES, WEB_FIXTURE_FILES]);
-  const callsIndex = buildCallsIndex([REPO_FIXTURE_FILES, WEB_FIXTURE_FILES]);
+  const discovered = discoverCorpus([REPO_FIXTURE_FILES], MANIFESTS);
+  const goldenIndex = buildGoldenRowsIndex([REPO_FIXTURE_FILES]);
+  const callsIndex = buildCallsIndex([REPO_FIXTURE_FILES]);
 
-  it("discovers every committed fixture file (including *-contract/ and recorded-web/)", () => {
-    expect(discovered.length).toBeGreaterThanOrEqual(129);
+  it("discovers every committed Format 2 fixture file", () => {
+    expect(discovered.length).toBeGreaterThanOrEqual(490);
   });
 
   it("replays every fixture through Layer 1 invariants and Layer 3 golden rows and produces a PASS Level 1 report", async (ctx) => {
@@ -152,23 +134,16 @@ describe("generic Level 1 fixture replay (H1a + H1b + H2a Layer 2)", () => {
     const loaded: { fixture: LoadedFixture; manifest: ProtocolHarness; ts: number }[] = [];
     for (const item of discovered) {
       if (cfg.filterProtocol && item.manifest.protocol !== cfg.filterProtocol) continue;
-      const fixtures = await loadFixtureFile(
-        item.relativePath,
-        item.raw,
-        item.manifest,
-        item.sidecar,
-      );
-      for (const fixture of fixtures) {
-        if (cfg.filterSender && fixture.sender.id !== cfg.filterSender) continue;
-        const sKey = scenarioKeyForFixture(fixture);
-        totalFixturesPerScenario.set(sKey, (totalFixturesPerScenario.get(sKey) ?? 0) + 1);
-        if (cfg.filterFixture && !fixture.id.includes(cfg.filterFixture)) continue;
-        const ts = Date.parse(fixture.received_at);
-        if (Number.isNaN(ts)) {
-          throw new Error(`Invalid received_at on ${fixture.id}: "${fixture.received_at}"`);
-        }
-        loaded.push({ fixture, manifest: item.manifest, ts });
+      const fixture = loadFixtureFile(item.relativePath, item.raw, item.manifest);
+      if (cfg.filterSender && fixture.sender.id !== cfg.filterSender) continue;
+      const sKey = scenarioKeyForFixture(fixture);
+      totalFixturesPerScenario.set(sKey, (totalFixturesPerScenario.get(sKey) ?? 0) + 1);
+      if (cfg.filterFixture && !fixture.id.includes(cfg.filterFixture)) continue;
+      const ts = Date.parse(fixture.received_at);
+      if (Number.isNaN(ts)) {
+        throw new Error(`Invalid received_at on ${fixture.id}: "${fixture.received_at}"`);
       }
+      loaded.push({ fixture, manifest: item.manifest, ts });
     }
     loaded.sort((a, b) => a.ts - b.ts || a.fixture.id.localeCompare(b.fixture.id));
 

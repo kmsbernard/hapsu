@@ -1,0 +1,72 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "ajs-next-1795967376800-793e97d9-4221-4422-bc98-cbcc5ffd3a58",
+      "received_at": "2026-11-29T15:50:00.000000Z",
+      "sent_at": "2026-11-29T15:49:36.800000Z",
+      "occurred_at": "2026-11-29T15:50:00.000000Z",
+      "original_at": "2026-11-29T15:49:36.800000Z",
+      "time_basis": "corrected",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "page_host": "127.0.0.1",
+      "page_path": "/campaign",
+      "distinct_id": "synthetic-web-user",
+      "distinct_id_kind": "user",
+      "user_id": "synthetic-web-user",
+      "anonymous_id": "9fdf793e-97d9-4221-b422-bc98cbcc5ffd",
+      "platform": "web",
+      "country_code": "KR",
+      "properties": {},
+      "traits": {
+        "tier": "example"
+      },
+      "context": {
+        "page": {
+          "path": "/campaign",
+          "search": "?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep",
+          "title": "Fixture /campaign",
+          "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep"
+        },
+        "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+        "locale": "en-US",
+        "library": {
+          "name": "analytics.js",
+          "version": "next-1.84.4"
+        },
+        "campaign": {
+          "source": "example-source",
+          "medium": "example-medium",
+          "name": "example-name",
+          "term": "example-term",
+          "content": "example-content"
+        },
+        "timezone": "UTC",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics.js",
+      "sdk_version": "next-1.84.4",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_segment_rn",
+      "from_id": "9fdf793e-97d9-4221-b422-bc98cbcc5ffd",
+      "to_id": "synthetic-web-user",
+      "received_at": "2026-11-29T15:50:00.000000Z",
+      "occurred_at": "2026-11-29T15:50:00.000000Z",
+      "event_id": "ajs-next-1795967376800-793e97d9-4221-4422-bc98-cbcc5ffd3a58",
+      "edge_type": "identify",
+      "source_protocol": "segment",
+      "normalization_version": 2
+    }
+  ]
+}

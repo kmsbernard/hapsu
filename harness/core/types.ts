@@ -220,7 +220,6 @@ export interface ProtocolHarness {
   readonly adapter?: AdapterRef | undefined;
   readonly scenarios?: readonly Scenario[] | undefined;
   readonly uncovered?: readonly Uncovered[] | undefined;
-  readonly legacySidecars?: readonly LegacyDirSidecar[] | undefined;
 }
 
 /** Runtime module: one per way of installing, driving, and version-checking a sender (§6.3). */
@@ -339,7 +338,7 @@ export interface ServiceHarness {
 }
 
 // ---------------------------------------------------------------------------
-// Fixture Format 2 (on disk) vs LoadedFixture (in memory) (§7.1, §7.6)
+// Fixture Format 2 (on disk) vs LoadedFixture (in memory) (§7.1)
 // ---------------------------------------------------------------------------
 
 export interface FixtureSenderMeta {
@@ -372,6 +371,12 @@ export interface Format2FixtureFile {
   readonly seq: number;
   readonly origin: "recorded" | "constructed";
   readonly upstream: "stub" | "worker";
+  /**
+   * Wire-byte provenance. Omitted (defaults to `"original"`) for native Format 2 captures and
+   * constructed fixtures; `"reencoded"` only for pre-Format-2 recordings migrated from decoded
+   * payloads whose original wire bytes were never saved.
+   */
+  readonly wire?: "original" | "reencoded" | undefined;
   readonly sender: FixtureSenderMeta;
   readonly received_at: string;
   readonly client_ip: string;
@@ -381,25 +386,24 @@ export interface Format2FixtureFile {
   readonly expect?: Partial<FixtureExpect> | undefined;
 }
 
-/** In-memory loaded fixture produced by `loadFixtureFile` from Format 2 or legacy shapes. */
+/** In-memory loaded fixture produced by `loadFixtureFile` from a Format 2 file. */
 export interface LoadedFixture {
   readonly format: 2;
-  /** Unique identifier within the corpus (relative path + optional `#seq` for multi-request files). */
+  /** Unique identifier within the corpus (repo-relative path without `.json`). */
   readonly id: string;
   readonly protocol: string;
   readonly scenario: string;
   readonly seq: number;
   readonly origin: "recorded" | "constructed";
   readonly upstream: "stub" | "worker";
-  /** Whether `body_base64` holds original wire bytes or was re-encoded from a legacy decoded body. */
+  /** Whether `body_base64` holds original wire bytes or was re-encoded during Format 2 migration. */
   readonly wire: "original" | "reencoded";
-  readonly legacy: boolean;
   readonly sender: FixtureSenderMeta;
   readonly received_at: string;
   readonly client_ip: string;
   readonly request: FixtureRequest;
   readonly response: FixtureResponse;
-  /** Fully resolved expectation (defaults + sender + sidecar + fixture overrides). */
+  /** Fully resolved expectation (defaults + sender + fixture overrides). */
   readonly expect: FixtureExpect;
 }
 
@@ -410,37 +414,6 @@ export interface CallsFile {
 export interface RowsFile {
   readonly events: readonly EventsRow[];
   readonly identity_edges: readonly IdentityEdgesRow[];
-}
-
-/** Per-file or per-request override inside a legacy directory sidecar (§7.6). */
-export interface LegacyFileOverride {
-  readonly sender_id?: string | undefined;
-  readonly received_at?: string | undefined;
-  readonly client_ip?: string | undefined;
-  readonly origin?: "recorded" | "constructed" | undefined;
-  readonly expect?: Partial<FixtureExpect> | undefined;
-  readonly response?: FixtureResponse | undefined;
-}
-
-/** Committed sidecar describing missing metadata for a legacy fixture directory (§7.6). */
-export interface LegacyDirSidecar {
-  /** Repo-relative directory prefix ending with "/". */
-  readonly dir: string;
-  /** Optional filename prefix filter when multiple protocols share a legacy directory. */
-  readonly file_prefix?: string | undefined;
-  readonly protocol: string;
-  /** Protocol-neutral & sender-neutral legacy file shape. */
-  readonly shape: "object-body" | "text-body" | "multi-request";
-  readonly default_sender_id: string;
-  readonly version: string;
-  readonly origin: "recorded" | "constructed";
-  readonly upstream: "stub" | "worker";
-  readonly default_received_at: string;
-  readonly default_client_ip: string;
-  readonly default_expect?: Partial<FixtureExpect> | undefined;
-  readonly file_overrides?: Readonly<Record<string, LegacyFileOverride>> | undefined;
-  /** Per-request overrides for `multi-request` files, keyed by `"<filename>#<seq>"` (1-based). */
-  readonly request_overrides?: Readonly<Record<string, LegacyFileOverride>> | undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -474,7 +447,6 @@ export interface SenderCoverage {
   readonly aux: number;
   readonly recorded: number;
   readonly constructed: number;
-  readonly legacy: number;
   readonly format2: number;
   readonly withCallFacts: number;
   readonly unclaimedRows?: number | undefined;

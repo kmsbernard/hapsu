@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "feature_enabled",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "wire": "reencoded",
+  "sender": {
+    "id": "python",
+    "package": "posthog",
+    "version": "7.91.4"
+  },
+  "received_at": "2026-11-29T01:02:03.456Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/batch/",
+    "query": "",
+    "headers": {
+      "user-agent": "posthog-python/7.91.4",
+      "content-type": "application/json"
+    },
+    "body_base64": "eyJiYXRjaCI6IFt7InByb3BlcnRpZXMiOiB7IiRmZWF0dXJlX2ZsYWciOiAibmV3LWNoZWNrb3V0IiwgIiRmZWF0dXJlX2ZsYWdfcmVzcG9uc2UiOiBudWxsLCAibG9jYWxseV9ldmFsdWF0ZWQiOiBmYWxzZSwgIiRmZWF0dXJlL25ldy1jaGVja291dCI6IG51bGwsICIkZmVhdHVyZV9mbGFnX2Vycm9yIjogImZsYWdfbWlzc2luZyIsICIkcHl0aG9uX3J1bnRpbWUiOiAiQ1B5dGhvbiIsICIkcHl0aG9uX3ZlcnNpb24iOiAiMy4xMi4xMyIsICIkb3MiOiAiTWFjIE9TIFgiLCAiJG9zX3ZlcnNpb24iOiAiMjcuMi4xIiwgIiRsaWIiOiAicG9zdGhvZy1weXRob24iLCAiJGxpYl92ZXJzaW9uIjogIjcuOTEuNCIsICIkZ2VvaXBfZGlzYWJsZSI6IHRydWUsICIkaXNfc2VydmVyIjogdHJ1ZX0sICJ0aW1lc3RhbXAiOiAiMjAyNi0xMS0yOFQxODozMjo1Ny4yMzY0OTcrMDA6MDAiLCAiZGlzdGluY3RfaWQiOiAidXNlci00MiIsICJldmVudCI6ICIkZmVhdHVyZV9mbGFnX2NhbGxlZCIsICJ1dWlkIjogImQ3NDA3NDFlLTlhNjgtNGE5Ni1hMzIyLTMyYTU3MThlMzNhNyJ9XSwgImhpc3RvcmljYWxfbWlncmF0aW9uIjogZmFsc2UsICJzZW50X2F0IjogIjIwMjYtMTEtMjhUMTg6MzI6NTcuMjM2NTEzKzAwOjAwIiwgImFwaV9rZXkiOiAicGhjX0ZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0UwMCJ9",
+    "body_text": "{\"batch\": [{\"properties\": {\"$feature_flag\": \"new-checkout\", \"$feature_flag_response\": null, \"locally_evaluated\": false, \"$feature/new-checkout\": null, \"$feature_flag_error\": \"flag_missing\", \"$python_runtime\": \"CPython\", \"$python_version\": \"3.12.13\", \"$os\": \"Mac OS X\", \"$os_version\": \"27.2.1\", \"$lib\": \"posthog-python\", \"$lib_version\": \"7.91.4\", \"$geoip_disable\": true, \"$is_server\": true}, \"timestamp\": \"2026-11-28T18:32:57.236497+00:00\", \"distinct_id\": \"user-42\", \"event\": \"$feature_flag_called\", \"uuid\": \"d740741e-9a68-4a96-a322-32a5718e33a7\"}], \"historical_migration\": false, \"sent_at\": \"2026-11-28T18:32:57.236513+00:00\", \"api_key\": \"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\"}"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "status": 1
+    }
+  }
+}

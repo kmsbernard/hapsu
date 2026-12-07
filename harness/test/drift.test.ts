@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -14,7 +16,7 @@ import {
   type NormalizedRecordingSnapshot,
   type ProtocolHarness,
 } from "../core/index.ts";
-import { revenuecatManifest, segmentManifest } from "../protocols/index.ts";
+import { posthogManifest, revenuecatManifest, segmentManifest } from "../protocols/index.ts";
 import { BUILTIN_RUNTIMES } from "../runtimes/index.ts";
 
 function baseSnapshot(
@@ -448,7 +450,7 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
     expect(voBySender.web).toBe("UPDATE_AVAILABLE");
     expect(versionOnly.needsIssue).toBe(false);
 
-    // Real Format 2 fixture directory snapshot builds cleanly and compares COMPATIBLE with itself (B1).
+    // Real Format 2 fixture directory snapshots build cleanly and compare COMPATIBLE with themselves (B1).
     const rcFixturesDir = path.resolve(
       import.meta.dirname,
       "../../fixtures/revenuecat/webhook/1.0/constructed",
@@ -457,6 +459,234 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
     expect(rcSnap.requests.length).toBeGreaterThan(0);
     expect(rcSnap.rows.length).toBeGreaterThan(0);
     expect(compareRecordingsNormalized(rcSnap, rcSnap).verdict).toBe("COMPATIBLE");
+
+    // Migrated Segment & PostHog web Format 2 directories ignore *.meta.json and compare COMPATIBLE
+    // with canonical journey scenario slugs (matching poc/5/web-recorder/record.mjs).
+    const segWebDir = path.resolve(
+      import.meta.dirname,
+      "../../fixtures/segment/web/1.84.4/recorded",
+    );
+    const segWebSnap = await buildSnapshotFromFixtureDir(segmentManifest, segWebDir);
+    expect(segWebSnap.requests.length).toBe(114);
+    expect(
+      segWebSnap.requests.every((r) => typeof r.callType === "string" && !r.callType.includes("/")),
+    ).toBe(true);
+    expect(compareRecordingsNormalized(segWebSnap, segWebSnap).verdict).toBe("COMPATIBLE");
+
+    // Per-call-type regression (§11): removing `context.page.url` from Segment desktop track calls
+    // while retaining it on page/identify/group calls in the same journey MUST report BROKEN.
+    const tmpMut = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-drift-per-call-"));
+    try {
+      for (const name of fs.readdirSync(segWebDir)) {
+        const src = path.join(segWebDir, name);
+        const dst = path.join(tmpMut, name);
+        if (
+          name.startsWith("segment-desktop-") &&
+          name.endsWith(".json") &&
+          !name.endsWith(".rows.json")
+        ) {
+          const f2 = JSON.parse(fs.readFileSync(src, "utf8")) as {
+            request: {
+              path: string;
+              method: string;
+              body_text: string | null;
+              body_base64: string;
+            };
+          };
+          if (f2.request.method === "POST" && f2.request.path === "/v1/t" && f2.request.body_text) {
+            const payload = JSON.parse(f2.request.body_text) as {
+              context?: { page?: Record<string, unknown> };
+            };
+            if (payload.context?.page) delete payload.context.page.url;
+            const nextText = JSON.stringify(payload);
+            f2.request.body_text = nextText;
+            f2.request.body_base64 = Buffer.from(nextText, "utf8").toString("base64");
+          }
+          fs.writeFileSync(dst, `${JSON.stringify(f2, null, 2)}\n`);
+        } else {
+          fs.copyFileSync(src, dst);
+        }
+      }
+      const mutatedSnap = await buildSnapshotFromFixtureDir(segmentManifest, tmpMut);
+      const mutCmp = compareRecordingsNormalized(segWebSnap, mutatedSnap);
+      expect(mutCmp.verdict).toBe("BROKEN");
+      expect(
+        mutCmp.diffs.some(
+          (d) =>
+            d.category === "json_key" &&
+            d.severity === "breaking" &&
+            d.detail.includes("segment-desktop:track") &&
+            d.detail.includes("context.page.url"),
+        ),
+      ).toBe(true);
+    } finally {
+      fs.rmSync(tmpMut, { recursive: true, force: true });
+    }
+
+    // Mixed-batch regressions (§11):
+    // 1. Losing `context.library.name` on `track` alone inside a mixed `[identify, track]` batch
+    //    must report BROKEN on `batch-numeric-ids-plain:track`.
+    // 2. Splitting the same `[identify, track]` batch into two separate 1-event batch requests
+    //    must report COMPATIBLE (0 diffs).
+    const segPyFile = path.resolve(
+      import.meta.dirname,
+      "../../fixtures/segment/python/2.4.0/recorded/batch-numeric-ids-plain.json",
+    );
+    const tmpBasePy = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-drift-py-base-"));
+    const tmpLossPy = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-drift-py-loss-"));
+    const tmpSplitPy = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-drift-py-split-"));
+    try {
+      const origRaw = JSON.parse(fs.readFileSync(segPyFile, "utf8")) as {
+        scenario: string;
+        seq: number;
+        request: { body_text: string; body_base64: string };
+      };
+      fs.writeFileSync(
+        path.join(tmpBasePy, "batch-numeric-ids-plain.json"),
+        `${JSON.stringify(origRaw, null, 2)}\n`,
+      );
+
+      const origBody = JSON.parse(origRaw.request.body_text) as {
+        batch: { type: string; context?: { library?: Record<string, unknown> } }[];
+      };
+
+      // Case 1: drop context.library.name on track ONLY.
+      const lossBody = JSON.parse(origRaw.request.body_text) as typeof origBody;
+      for (const ev of lossBody.batch) {
+        if (ev.type === "track" && ev.context?.library) {
+          delete ev.context.library.name;
+        }
+      }
+      const lossText = JSON.stringify(lossBody);
+      fs.writeFileSync(
+        path.join(tmpLossPy, "batch-numeric-ids-plain.json"),
+        `${JSON.stringify(
+          {
+            ...origRaw,
+            request: {
+              ...origRaw.request,
+              body_text: lossText,
+              body_base64: Buffer.from(lossText, "utf8").toString("base64"),
+            },
+          },
+          null,
+          2,
+        )}\n`,
+      );
+
+      // Case 2: split the single 2-event batch into two 1-event batches (same scenario).
+      for (let i = 0; i < origBody.batch.length; i++) {
+        const splitBody = { ...origBody, batch: [origBody.batch[i]] };
+        const splitText = JSON.stringify(splitBody);
+        fs.writeFileSync(
+          path.join(tmpSplitPy, `batch-numeric-ids-plain-0${i + 1}.json`),
+          `${JSON.stringify(
+            {
+              ...origRaw,
+              seq: i + 1,
+              request: {
+                ...origRaw.request,
+                body_text: splitText,
+                body_base64: Buffer.from(splitText, "utf8").toString("base64"),
+              },
+            },
+            null,
+            2,
+          )}\n`,
+        );
+      }
+
+      const pyBaseSnap = await buildSnapshotFromFixtureDir(segmentManifest, tmpBasePy);
+      const pyLossSnap = await buildSnapshotFromFixtureDir(segmentManifest, tmpLossPy);
+      const pySplitSnap = await buildSnapshotFromFixtureDir(segmentManifest, tmpSplitPy);
+
+      const lossCmp = compareRecordingsNormalized(pyBaseSnap, pyLossSnap);
+      expect(lossCmp.verdict).toBe("BROKEN");
+      expect(
+        lossCmp.diffs.some(
+          (d) =>
+            d.category === "json_key" &&
+            d.severity === "breaking" &&
+            d.detail.includes("batch-numeric-ids-plain:track") &&
+            d.detail.includes("context.library.name"),
+        ),
+      ).toBe(true);
+
+      const splitCmp = compareRecordingsNormalized(pyBaseSnap, pySplitSnap);
+      expect(splitCmp.verdict).toBe("COMPATIBLE");
+      expect(splitCmp.diffs).toEqual([]);
+
+      // Case 3: HTTP rejection counting must count actual requests (1 failed 3-event batch ->
+      // 2 failed 1-event batches must report BROKEN even though total logical events match).
+      const tmpRejBase = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-drift-rej-base-"));
+      const tmpRejCand = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-drift-rej-cand-"));
+      try {
+        const ev0 = origBody.batch[0];
+        const ev1 = origBody.batch[1];
+        const writeBatch = (dir: string, name: string, status: number, items: unknown[]) => {
+          const text = JSON.stringify({ ...origBody, batch: items });
+          fs.writeFileSync(
+            path.join(dir, name),
+            `${JSON.stringify(
+              {
+                ...origRaw,
+                request: {
+                  ...origRaw.request,
+                  body_text: text,
+                  body_base64: Buffer.from(text, "utf8").toString("base64"),
+                },
+                response: {
+                  status,
+                  body: status >= 400 ? { error: "unavailable" } : { success: true },
+                },
+              },
+              null,
+              2,
+            )}\n`,
+          );
+        };
+        // Baseline: 1 failed 503 batch (3 events) + 1 ok 200 batch (2 events)
+        writeBatch(tmpRejBase, "batch-01.json", 503, [ev0, ev1, ev1]);
+        writeBatch(tmpRejBase, "batch-02.json", 200, [ev0, ev1]);
+        // Candidate: 2 failed 503 batches (1 event each) + 1 ok 200 batch (3 events)
+        writeBatch(tmpRejCand, "batch-01.json", 503, [ev0]);
+        writeBatch(tmpRejCand, "batch-02.json", 503, [ev1]);
+        writeBatch(tmpRejCand, "batch-03.json", 200, [ev0, ev1, ev1]);
+
+        const rejBaseSnap = await buildSnapshotFromFixtureDir(segmentManifest, tmpRejBase);
+        const rejCandSnap = await buildSnapshotFromFixtureDir(segmentManifest, tmpRejCand);
+        expect(rejBaseSnap.requests).toHaveLength(2);
+        expect(rejCandSnap.requests).toHaveLength(3);
+        const rejCmp = compareRecordingsNormalized(rejBaseSnap, rejCandSnap);
+        expect(rejCmp.verdict).toBe("BROKEN");
+        expect(
+          rejCmp.diffs.some(
+            (d) =>
+              d.category === "rejected_or_lost" &&
+              d.severity === "breaking" &&
+              d.detail.includes("1 -> 2"),
+          ),
+        ).toBe(true);
+      } finally {
+        fs.rmSync(tmpRejBase, { recursive: true, force: true });
+        fs.rmSync(tmpRejCand, { recursive: true, force: true });
+      }
+    } finally {
+      fs.rmSync(tmpBasePy, { recursive: true, force: true });
+      fs.rmSync(tmpLossPy, { recursive: true, force: true });
+      fs.rmSync(tmpSplitPy, { recursive: true, force: true });
+    }
+
+    const phWebDir = path.resolve(
+      import.meta.dirname,
+      "../../fixtures/posthog/web/1.455.4/recorded",
+    );
+    const phWebSnap = await buildSnapshotFromFixtureDir(posthogManifest, phWebDir);
+    expect(phWebSnap.requests.length).toBe(116);
+    expect(
+      phWebSnap.requests.every((r) => typeof r.callType === "string" && !r.callType.includes("/")),
+    ).toBe(true);
+    expect(compareRecordingsNormalized(phWebSnap, phWebSnap).verdict).toBe("COMPATIBLE");
 
     // Empty/missing snapshots must return CHECK_ERROR, NEVER COMPATIBLE (B4).
     const emptyCompare = await evaluateSdkDrift({

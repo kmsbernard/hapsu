@@ -1,0 +1,86 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "ajs-next-1795967388749-21fa36ee-7a9a-404f-8d92-b31fab5a0031",
+      "received_at": "2026-11-29T15:50:00.000000Z",
+      "sent_at": "2026-11-29T15:49:49.004000Z",
+      "occurred_at": "2026-11-29T15:49:59.745000Z",
+      "original_at": "2026-11-29T15:49:48.749000Z",
+      "time_basis": "corrected",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "page_host": "127.0.0.1",
+      "page_path": "/spa",
+      "referrer_host": "localhost",
+      "distinct_id": "synthetic-web-user",
+      "distinct_id_kind": "user",
+      "user_id": "synthetic-web-user",
+      "anonymous_id": "d3f09760-4bc7-41fa-b6ee-7a9a404fcd92",
+      "platform": "web",
+      "country_code": "KR",
+      "properties": {},
+      "traits": {
+        "tier": "example"
+      },
+      "context": {
+        "page": {
+          "path": "/spa",
+          "referrer": "http://localhost:18765/",
+          "search": "?step=2",
+          "title": "Fixture SPA",
+          "url": "http://127.0.0.1:18765/spa?step=2"
+        },
+        "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
+        "userAgentData": {
+          "brands": [
+            {
+              "brand": "HeadlessChrome",
+              "version": "159"
+            },
+            {
+              "brand": "Not/A)Brand",
+              "version": "8"
+            },
+            {
+              "brand": "Chromium",
+              "version": "159"
+            }
+          ],
+          "mobile": true,
+          "platform": "Android"
+        },
+        "locale": "en-US",
+        "library": {
+          "name": "analytics.js",
+          "version": "next-1.84.4"
+        },
+        "campaign": {},
+        "timezone": "UTC",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics.js",
+      "sdk_version": "next-1.84.4",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_segment_rn",
+      "from_id": "d3f09760-4bc7-41fa-b6ee-7a9a404fcd92",
+      "to_id": "synthetic-web-user",
+      "received_at": "2026-11-29T15:50:00.000000Z",
+      "occurred_at": "2026-11-29T15:49:59.745000Z",
+      "event_id": "ajs-next-1795967388749-21fa36ee-7a9a-404f-8d92-b31fab5a0031",
+      "edge_type": "identify",
+      "source_protocol": "segment",
+      "normalization_version": 2
+    }
+  ]
+}

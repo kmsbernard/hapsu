@@ -1,0 +1,39 @@
+{
+  "format": 2,
+  "scenario": "posthog-iphone",
+  "seq": 15,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.455.4",
+    "device": "iPhone 15"
+  },
+  "received_at": "2026-11-29T15:50:00.000Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/flags/",
+    "query": "v=4",
+    "headers": {
+      "content-type": "text/plain",
+      "origin": "http://127.0.0.1:18765",
+      "referer": "http://127.0.0.1:18765/"
+    },
+    "body_base64": "H4sIAAAAAAAAE42UQW+cMBCF/4vVY9jFhF0Ct6pKL72ml14sr21gtMZ2bJNNutr/3vEmbVfgShVCgjdvPmOYx5lEe1SGdMSNgn39/O3xf86yJHdEQohgRGQgsT28mTiqCKI4qUMxB+XRMng7u0C6MxF2cty8rYxXB7ncEad8sIY5b/Eqgrp2fQIDEbhmXvXKe2R2ZIzRdduttoLr0YbY0Ydmv9viags3mIFJO3FIu1vYb91iRrKJbPb6L55WzabEg37gNTcSgbd9iYYNC+etw/E4Gj4pdOUAc5xYsLMXaDCz1ovSpCTMU7YkOL5NGEy+aE3E/WRrUfk1ceDyX88xCSbS5112CJ1XgxcrWebNB88z8ikv94csZApCHzN6PGXtGljP3+d1UYEhjDlOzHK8jNnXohwcV+JzFhFEDmCdw9ldyYc+ZwafJbPj628NY5QSo15xXLRKo6fhgAIG7+OGvWDswKaE0E29223qlMVrKBdR/BPgM3E4yzfYyyWtNKmf1qRJ//70JcGlegGh3v8NJeVV1fR9UTftvmhoRYuHpq8LwWXf3reC78sae0JKIU+ZqspqX1BaVO0T3XV1291XG9qUP8jlF7mhpsewBAAA",
+    "body_text": "{\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"distinct_id\":\"synthetic-web-user\",\"groups\":{\"company\":\"synthetic-web-group\"},\"person_properties\":{\"$initial_referrer\":\"http://localhost:18765/\",\"$initial_referring_domain\":\"localhost:18765\",\"$initial_current_url\":\"http://127.0.0.1:18765/landing\",\"$initial_host\":\"127.0.0.1:18765\",\"$initial_pathname\":\"/landing\",\"$initial_utm_source\":null,\"$initial_utm_medium\":null,\"$initial_utm_campaign\":null,\"$initial_utm_content\":null,\"$initial_utm_term\":null,\"$initial_gad_source\":null,\"$initial_mc_cid\":null,\"$initial_gclid\":null,\"$initial_gclsrc\":null,\"$initial_dclid\":null,\"$initial_gbraid\":null,\"$initial_wbraid\":null,\"$initial_fbclid\":null,\"$initial_msclkid\":null,\"$initial_twclid\":null,\"$initial_li_fat_id\":null,\"$initial_igshid\":null,\"$initial_ttclid\":null,\"$initial_rdt_cid\":null,\"$initial_epik\":null,\"$initial_qclid\":null,\"$initial_sccid\":null,\"$initial_oppref\":null,\"$initial_bfcid\":null,\"$initial_irclid\":null,\"$initial__kx\":null,\"tier\":\"example\",\"$lib\":\"web\",\"$lib_version\":\"1.455.4\"},\"group_properties\":{\"company\":{\"plan\":\"example\"}},\"timezone\":\"UTC\",\"$device_id\":\"01a227ff-4796-7121-87f4-cadf939ca604\",\"sent_at\":\"2026-11-29T15:49:32.170Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "flags": {},
+      "errorsWhileComputingFlags": false,
+      "quotaLimited": [],
+      "supportedCompression": ["gzip", "gzip-js"],
+      "hasFeatureFlags": false,
+      "sessionRecording": false,
+      "surveys": false
+    }
+  }
+}

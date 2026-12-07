@@ -138,7 +138,6 @@ export function buildLevel1Report(args: {
       aux: number;
       recorded: number;
       constructed: number;
-      legacy: number;
       format2: number;
       withCallFacts: number;
       unadapted: number;
@@ -161,7 +160,6 @@ export function buildLevel1Report(args: {
         aux: 0,
         recorded: 0,
         constructed: 0,
-        legacy: 0,
         format2: 0,
         withCallFacts: 0,
         unadapted: 0,
@@ -186,7 +184,6 @@ export function buildLevel1Report(args: {
         aux: 0,
         recorded: 0,
         constructed: 0,
-        legacy: 0,
         format2: 0,
         withCallFacts: 0,
         unadapted: 0,
@@ -202,8 +199,7 @@ export function buildLevel1Report(args: {
     if (o.routeKind === "aux") entry.aux++;
     if (o.fixture.origin === "recorded") entry.recorded++;
     else entry.constructed++;
-    if (o.fixture.legacy) entry.legacy++;
-    else entry.format2++;
+    entry.format2++;
     if (o.hasCallFacts) entry.withCallFacts++;
 
     if (!o.adapted) {

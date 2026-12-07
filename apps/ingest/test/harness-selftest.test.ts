@@ -10,7 +10,6 @@ import {
   fixtureToRawRequest,
   type LoadedFixture,
   loadFixtureFile,
-  matchLegacySidecar,
   type ProtocolHarness,
   type Sender,
 } from "@hapsu/harness/core";
@@ -18,8 +17,9 @@ import credentials from "@hapsu/harness/credentials.json" with { type: "json" };
 import { afterEach, describe, expect, it, vi } from "vitest";
 import rcPurchaseCalls from "../../../fixtures/revenuecat/webhook/1.0/constructed/initial-purchase.calls.json";
 import rcPurchaseFixture from "../../../fixtures/revenuecat/webhook/1.0/constructed/initial-purchase-01.json";
-import segPythonFixture from "../../../fixtures/segment/python/2.4.0/batch-numeric-ids-plain.json";
-import segWebFixture from "./fixtures/recorded-web/segment-desktop.json";
+import segPythonFixture from "../../../fixtures/segment/python/2.4.0/recorded/batch-numeric-ids-plain.json";
+import segWebCampaignFixture from "../../../fixtures/segment/web/1.84.4/recorded/segment-desktop-06.json";
+import segWebIdentifyFixture from "../../../fixtures/segment/web/1.84.4/recorded/segment-desktop-16.json";
 import {
   CREDENTIAL_VALUES,
   MANIFESTS,
@@ -29,18 +29,14 @@ import {
 } from "./harness-runner.ts";
 import { SEOUL_CF } from "./shell/helpers.ts";
 
-async function loadTestFixture(
+function loadTestFixture(
   protocol: string,
   relativePath: string,
   raw: unknown,
-  predicate?: (f: LoadedFixture) => boolean,
-): Promise<{ manifest: ProtocolHarness; sender: Sender; fixture: LoadedFixture }> {
+): { manifest: ProtocolHarness; sender: Sender; fixture: LoadedFixture } {
   const manifest = MANIFESTS.find((m) => m.protocol === protocol);
   if (!manifest) throw new Error(`Missing manifest ${protocol}`);
-  const sidecar = matchLegacySidecar(relativePath, manifest.legacySidecars ?? []);
-  const fixtures = await loadFixtureFile(relativePath, raw, manifest, sidecar);
-  const fixture = predicate ? fixtures.find(predicate) : fixtures[0];
-  if (!fixture) throw new Error(`No matching fixture in ${relativePath}`);
+  const fixture = loadFixtureFile(relativePath, raw, manifest);
   const sender = manifest.senders.find((s) => s.id === fixture.sender.id);
   if (!sender) throw new Error(`Missing sender ${fixture.sender.id}`);
   return { manifest, sender, fixture };
@@ -53,9 +49,9 @@ afterEach(() => {
 
 describe("harness Layer 1 self-test (§12)", () => {
   it("catches every Layer 1 alteration when applied to real Worker output", async () => {
-    const serverCtx = await loadTestFixture(
+    const serverCtx = loadTestFixture(
       "segment",
-      "fixtures/segment/python/2.4.0/batch-numeric-ids-plain.json",
+      "fixtures/segment/python/2.4.0/recorded/batch-numeric-ids-plain.json",
       segPythonFixture,
     );
     const serverRaw = fixtureToRawRequest(serverCtx.fixture);
@@ -161,11 +157,10 @@ describe("harness Layer 1 self-test (§12)", () => {
     expect(duplicated.some((f) => f.check === "row_count")).toBe(true);
 
     // 6. A URL query left in place under strict privacy (isolated from User-Agent, B2)
-    const webCtx = await loadTestFixture(
+    const webCtx = loadTestFixture(
       "segment",
-      "apps/ingest/test/fixtures/recorded-web/segment-desktop.json",
-      segWebFixture,
-      (f) => f.scenario.includes("/campaign") && f.request.method === "POST",
+      "fixtures/segment/web/1.84.4/recorded/segment-desktop-06.json",
+      segWebCampaignFixture,
     );
     const webRaw = fixtureToRawRequest(webCtx.fixture);
     const webDecoded = await webCtx.manifest.wire.decode(webRaw);
@@ -283,11 +278,10 @@ describe("harness Layer 1 self-test (§12)", () => {
   });
 
   it("wiring assertion (§12): shared replayOnce applies request.cf and toggles all privacy vars", async () => {
-    const webCtx = await loadTestFixture(
+    const webCtx = loadTestFixture(
       "segment",
-      "apps/ingest/test/fixtures/recorded-web/segment-desktop.json",
-      segWebFixture,
-      (f) => f.scenario.includes("/campaign") && f.request.method === "POST",
+      "fixtures/segment/web/1.84.4/recorded/segment-desktop-06.json",
+      segWebCampaignFixture,
     );
 
     const passKR = await replayOnce(webCtx.fixture, {
@@ -333,11 +327,10 @@ describe("harness Layer 1 self-test (§12)", () => {
 
   it("Layer 2 self-test (§12 rows 3 & 4): catches removed identity edges and altered event_name / event_kind", async () => {
     // 1. Real client web identify fixture -> emits an identity edge + identify row.
-    const webIdentifyCtx = await loadTestFixture(
+    const webIdentifyCtx = loadTestFixture(
       "segment",
-      "apps/ingest/test/fixtures/recorded-web/segment-desktop.json",
-      segWebFixture,
-      (f) => f.scenario.endsWith("/identify") && f.request.method === "POST",
+      "fixtures/segment/web/1.84.4/recorded/segment-desktop-16.json",
+      segWebIdentifyFixture,
     );
     const idPass = await replayOnce(webIdentifyCtx.fixture, {
       cf: SEOUL_CF,
@@ -411,7 +404,7 @@ describe("harness Layer 1 self-test (§12)", () => {
     expect(badKind.failures.some((f) => f.groupKey === "call_fact:event_kind")).toBe(true);
 
     // Also verify vendor webhook call facts on a real RevenueCat replay (no marker).
-    const rcCtx = await loadTestFixture(
+    const rcCtx = loadTestFixture(
       "revenuecat",
       "fixtures/revenuecat/webhook/1.0/constructed/initial-purchase-01.json",
       rcPurchaseFixture,

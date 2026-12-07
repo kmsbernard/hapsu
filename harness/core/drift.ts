@@ -14,6 +14,11 @@ export type DriftVerdict =
 
 export type JsonValueType = "string" | "number" | "boolean" | "object" | "array" | "null";
 
+export interface NormalizedEventPayload {
+  readonly callType: string;
+  readonly json: unknown;
+}
+
 export interface NormalizedWireRequest {
   readonly method: string;
   readonly path: string;
@@ -22,6 +27,8 @@ export interface NormalizedWireRequest {
   readonly headers: Readonly<Record<string, string>>;
   readonly callType?: string | undefined;
   readonly json?: unknown;
+  /** Optional per-event payload projections for batched requests (kept separate from HTTP request counts). */
+  readonly eventPayloads?: readonly NormalizedEventPayload[] | undefined;
 }
 
 export interface NormalizedCanonicalRow {
@@ -309,15 +316,20 @@ export function compareRecordingsNormalized(
   // 5. JSON key paths and value types per call type.
   const collectByCallType = (reqs: readonly NormalizedWireRequest[]) => {
     const byType = new Map<string, Map<string, Set<JsonValueType>>>();
-    for (const r of reqs) {
-      if (r.json === undefined || r.json === null) continue;
-      const key = r.callType ?? `${r.method.toUpperCase()} ${r.path}`;
-      let map = byType.get(key);
+    const record = (callType: string, json: unknown) => {
+      if (json === undefined || json === null) return;
+      let map = byType.get(callType);
       if (!map) {
         map = new Map();
-        byType.set(key, map);
+        byType.set(callType, map);
       }
-      collectJsonKeyTypes(r.json, "", map);
+      collectJsonKeyTypes(json, "", map);
+    };
+    for (const r of reqs) {
+      record(r.callType ?? `${r.method.toUpperCase()} ${r.path}`, r.json);
+      for (const ep of r.eventPayloads ?? []) {
+        record(ep.callType, ep.json);
+      }
     }
     return byType;
   };

@@ -1,0 +1,105 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a227ff-2f4c-7a9e-8ef6-acc76c4d6a04",
+      "received_at": "2026-11-29T15:50:00.000000Z",
+      "sent_at": "2026-11-29T15:49:25.195000Z",
+      "occurred_at": "2026-11-29T15:49:59.745000Z",
+      "original_at": "2026-11-29T15:49:24.940000Z",
+      "time_basis": "corrected",
+      "event_kind": "group",
+      "event_name": "$groupidentify",
+      "page_host": "127.0.0.1",
+      "page_path": "/spa",
+      "referrer_host": "localhost",
+      "distinct_id": "synthetic-web-user",
+      "distinct_id_kind": "user",
+      "user_id": "synthetic-web-user",
+      "session_id": "01a227ff-2c09-749f-b9b3-c6863a58376c",
+      "platform": "web",
+      "os_name": "windows",
+      "os_version": "10",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Chrome",
+        "$timezone_offset": 0,
+        "$host": "127.0.0.1:18765",
+        "$browser_version": 159,
+        "$browser_language": "en-US",
+        "$browser_language_prefix": "en",
+        "$viewport_height": 720,
+        "$viewport_width": 1280,
+        "$insert_id": "n97igmc61d7gvp8f",
+        "$time": 1795967364.94,
+        "$sdk_dist_channel": "npm",
+        "$initialization_time": "2026-11-29T15:49:24.093Z",
+        "$configured_session_timeout_ms": 1800000,
+        "distinct_id": "synthetic-web-user",
+        "$user_id": "synthetic-web-user",
+        "$sdk_debug_extensions_init_method": "synchronous",
+        "$sdk_debug_extensions_init_time_ms": 1,
+        "$referring_domain": "localhost:18765",
+        "$config_defaults": "unset",
+        "$session_id": "01a227ff-2c09-749f-b9b3-c6863a58376c",
+        "$window_id": "01a227ff-2c09-749f-b9b3-c6876cc12458",
+        "$session_entry_referrer": "http://localhost:18765/",
+        "$session_entry_referring_domain": "localhost:18765",
+        "$session_entry_url": "http://127.0.0.1:18765/landing",
+        "$session_entry_host": "127.0.0.1:18765",
+        "$session_entry_pathname": "/landing",
+        "$recording_status": "disabled",
+        "$lib_custom_api_host": "http://127.0.0.1:18766",
+        "$pageview_id": "01a227ff-2d0c-7465-ac67-16ad864363a2",
+        "$browser_type": "bot",
+        "$is_identified": true,
+        "$process_person_profile": true,
+        "$lib_rate_limit_remaining_tokens": 98.06
+      },
+      "traits": {
+        "plan": "example"
+      },
+      "context": {
+        "os": {
+          "name": "Windows",
+          "version": "10"
+        },
+        "device": {
+          "id": "01a227ff-2bff-7b0b-9310-6ce034a15483"
+        },
+        "hapsu": {
+          "device_class": "Desktop",
+          "groups": {
+            "company": "synthetic-web-group"
+          },
+          "group_type": "company",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "timezone": "UTC",
+        "screen": {
+          "width": 1920,
+          "height": 1080
+        },
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36",
+        "library": {
+          "name": "web",
+          "version": "1.455.4"
+        },
+        "page": {
+          "url": "http://127.0.0.1:18765/spa?step=2#details",
+          "path": "/spa",
+          "referrer": "http://localhost:18765/"
+        },
+        "groupId": "synthetic-web-group"
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "web",
+      "sdk_version": "1.455.4",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

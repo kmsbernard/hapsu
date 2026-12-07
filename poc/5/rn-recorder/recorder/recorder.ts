@@ -38,8 +38,8 @@ import {
 import credentials from "../../../../harness/credentials.json" with { type: "json" };
 import { BUILTIN_PROTOCOLS } from "../../../../harness/protocols/index.ts";
 import {
-  ADAPTER_FIXTURE_HEADERS,
   AttemptCounter,
+  buildRnFormat2Fixture,
   CONTROL_PREFIX,
   FAKE_KEYS,
   inspectRequestWithManifest,
@@ -94,7 +94,7 @@ export interface RecordedRequest {
   probe_ids: string[];
   /** 1 = first time any of these events was sent; n = n-th send. */
   attempt: number;
-  answered_by: "worker" | "plan" | "drop" | "upstream-error";
+  answered_by: "worker" | "stub" | "plan" | "drop" | "upstream-error";
   plan: { status?: number; retry_after?: number; action?: string } | null;
   status: number;
   response_headers: Record<string, string>;
@@ -469,10 +469,13 @@ export async function startRecorder(
     const answeredBy: RecordedRequest["answered_by"] =
       ex.answeredBy === "drop" ||
       ex.answeredBy === "plan" ||
+      ex.answeredBy === "stub" ||
       ex.answeredBy === "upstream-error" ||
       ex.answeredBy === "worker"
         ? ex.answeredBy
-        : "worker";
+        : options.upstream === "stub"
+          ? "stub"
+          : "worker";
     const observed = (ex.upstreamMeta as WorkerObservation | null | undefined) ?? null;
 
     const recordedHeaders = { ...rewritten.headers };
@@ -548,50 +551,27 @@ export async function startRecorder(
       const seqKey = `${f2Dir}:${record.scenario}`;
       const f2Seq = (format2SeqByScenario.get(seqKey) ?? 0) + 1;
       format2SeqByScenario.set(seqKey, f2Seq);
-      const allowedHeaders = new Set([
-        ...ADAPTER_FIXTURE_HEADERS,
-        "x-retry-count",
-        ...(ex.manifest.wire.recordedHeaders ?? []),
-      ]);
-      const f2Headers: Record<string, string> = {};
-      for (const [hk, hv] of Object.entries(recordedHeaders)) {
-        if (allowedHeaders.has(hk.toLowerCase())) f2Headers[hk.toLowerCase()] = hv;
-      }
-      let parsedRespBody: unknown = null;
-      if (responseBody.length > 0) {
-        try {
-          parsedRespBody = JSON.parse(responseBody);
-        } catch {
-          parsedRespBody = responseBody;
-        }
-      }
-      const f2Fixture: Format2FixtureFile = {
-        format: 2,
+      const f2Fixture: Format2FixtureFile = buildRnFormat2Fixture({
         scenario: record.scenario,
         seq: f2Seq,
-        origin: "recorded",
-        upstream: options.upstream === "stub" ? "stub" : "worker",
+        upstream: answeredBy === "stub" || options.upstream === "stub" ? "stub" : "worker",
         sender: {
           id: senderMeta?.id ?? senderId,
           ...(senderMeta?.package ? { package: senderMeta.package } : {}),
           version: senderMeta?.version ?? "0.0.0",
         },
-        received_at: record.received_at,
-        client_ip: "192.0.2.10",
-        request: {
-          method: record.method,
-          path: record.path,
-          query: record.query,
-          headers: f2Headers,
-          body_base64: bytesToBase64(new Uint8Array(rewritten.wire)),
-          body_text: bodyText,
-        },
-        response: {
-          status,
-          headers: responseHeaders,
-          body: parsedRespBody,
-        },
-      };
+        receivedAt: record.received_at,
+        method: record.method,
+        path: record.path,
+        query: record.query,
+        requestHeaders: recordedHeaders,
+        bodyBase64: bytesToBase64(new Uint8Array(rewritten.wire)),
+        bodyText,
+        status,
+        responseHeaders,
+        responseBodyText: responseBody,
+        manifest: ex.manifest,
+      });
       writeFileSync(
         join(f2Dir, `${record.scenario}-${String(f2Seq).padStart(2, "0")}.json`),
         `${JSON.stringify(f2Fixture, null, 2)}\n`,
@@ -812,7 +792,7 @@ export async function startRecorder(
             status: up.status,
             headers: up.headers,
             body: up.body,
-            answeredBy: "worker",
+            answeredBy: options.upstream === "stub" ? "stub" : "worker",
             meta: up.observed,
           };
         } catch (error) {

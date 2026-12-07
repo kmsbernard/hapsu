@@ -1,0 +1,81 @@
+{
+  "mode": "segment",
+  "profile": "iphone",
+  "sdk": "@segment/analytics-next",
+  "version": "1.84.4",
+  "pages": {
+    "direct": {
+      "url": "http://127.0.0.1:18765/direct",
+      "referrer": "",
+      "title": "Fixture /direct"
+    },
+    "campaign": {
+      "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment",
+      "referrer": "",
+      "title": "Fixture /campaign"
+    },
+    "campaign-identify": {
+      "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment",
+      "referrer": "",
+      "title": "Fixture /campaign"
+    },
+    "cross-origin": {
+      "url": "http://127.0.0.1:18765/landing",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture /landing"
+    },
+    "spa": {
+      "url": "http://127.0.0.1:18765/spa?step=2#details",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture SPA"
+    },
+    "anonymous-track": {
+      "url": "http://127.0.0.1:18765/spa?step=2#details",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture SPA"
+    },
+    "identify": {
+      "url": "http://127.0.0.1:18765/spa?step=2#details",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture SPA"
+    },
+    "group": {
+      "url": "http://127.0.0.1:18765/spa?step=2#details",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture SPA"
+    },
+    "identified-track": {
+      "url": "http://127.0.0.1:18765/spa?step=2#details",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture SPA"
+    },
+    "same-site": {
+      "url": "http://127.0.0.1:18765/second",
+      "referrer": "http://127.0.0.1:18765/spa?step=2",
+      "title": "Fixture /second"
+    }
+  },
+  "checkpoints": {
+    "10": "cross-origin",
+    "11": "cross-origin",
+    "12": "spa",
+    "13": "anonymous-track",
+    "14": "anonymous-track",
+    "15": "identify",
+    "16": "identify",
+    "17": "group",
+    "18": "group",
+    "19": "identified-track",
+    "20": "same-site",
+    "21": "same-site",
+    "01": "direct",
+    "02": "direct",
+    "03": "direct",
+    "04": "campaign",
+    "05": "campaign",
+    "06": "campaign",
+    "07": "campaign-identify",
+    "08": "campaign-identify",
+    "09": "cross-origin"
+  }
+}

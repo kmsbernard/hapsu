@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "group_identify",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "wire": "reencoded",
+  "sender": {
+    "id": "python",
+    "package": "posthog",
+    "version": "7.91.4"
+  },
+  "received_at": "2026-11-29T01:02:03.456Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/batch/",
+    "query": "",
+    "headers": {
+      "user-agent": "posthog-python/7.91.4",
+      "content-type": "application/json"
+    },
+    "body_base64": "eyJiYXRjaCI6IFt7ImV2ZW50IjogIiRncm91cGlkZW50aWZ5IiwgInByb3BlcnRpZXMiOiB7IiRncm91cF90eXBlIjogImNvbXBhbnkiLCAiJGdyb3VwX2tleSI6ICJhY21lIiwgIiRncm91cF9zZXQiOiB7Im5hbWUiOiAiQWNtZSIsICJlbXBsb3llZXMiOiAxMX0sICIkbGliIjogInBvc3Rob2ctcHl0aG9uIiwgIiRsaWJfdmVyc2lvbiI6ICI3LjkxLjQiLCAiJGdlb2lwX2Rpc2FibGUiOiB0cnVlLCAiJGlzX3NlcnZlciI6IHRydWV9LCAiZGlzdGluY3RfaWQiOiAiNGYyMjJiNmQtNWE5OS00NzhjLWI1MzYtN2I1MDg4OWY1YWVjIiwgInRpbWVzdGFtcCI6ICIyMDI2LTExLTI4VDE4OjMyOjU3LjIzMzU4MyswMDowMCIsICJ1dWlkIjogIjllMzc1Y2I0LWVlYjUtNDU5YS1iNzNkLWMxNmFiOTAyZWMyMiJ9XSwgImhpc3RvcmljYWxfbWlncmF0aW9uIjogZmFsc2UsICJzZW50X2F0IjogIjIwMjYtMTEtMjhUMTg6MzI6NTcuMjMzNjAwKzAwOjAwIiwgImFwaV9rZXkiOiAicGhjX0ZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0UwMCJ9",
+    "body_text": "{\"batch\": [{\"event\": \"$groupidentify\", \"properties\": {\"$group_type\": \"company\", \"$group_key\": \"acme\", \"$group_set\": {\"name\": \"Acme\", \"employees\": 11}, \"$lib\": \"posthog-python\", \"$lib_version\": \"7.91.4\", \"$geoip_disable\": true, \"$is_server\": true}, \"distinct_id\": \"4f222b6d-5a99-478c-b536-7b50889f5aec\", \"timestamp\": \"2026-11-28T18:32:57.233583+00:00\", \"uuid\": \"9e375cb4-eeb5-459a-b73d-c16ab902ec22\"}], \"historical_migration\": false, \"sent_at\": \"2026-11-28T18:32:57.233600+00:00\", \"api_key\": \"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\"}"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "status": 1
+    }
+  }
+}

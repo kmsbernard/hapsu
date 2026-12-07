@@ -40,28 +40,13 @@ function parseFlag(args: readonly string[], name: string): string | undefined {
   return args[idx + 1];
 }
 
-function resolveRowsFilePath(fixtureId: string): {
-  readonly filePath: string;
-  readonly seqKey?: string | undefined;
-} {
-  const hashIdx = fixtureId.indexOf("#");
-  if (hashIdx !== -1) {
-    const base = fixtureId.slice(0, hashIdx);
-    const seqKey = fixtureId.slice(hashIdx + 1);
-    return { filePath: path.join(REPO_ROOT, `${base}.rows.json`), seqKey };
-  }
-  return { filePath: path.join(REPO_ROOT, `${fixtureId}.rows.json`) };
+function resolveRowsFilePath(fixtureId: string): string {
+  return path.join(REPO_ROOT, `${fixtureId}.rows.json`);
 }
 
-function readExistingRows(filePath: string, seqKey?: string): RowsFile | undefined {
+function readExistingRows(filePath: string): RowsFile | undefined {
   if (!fs.existsSync(filePath)) return undefined;
-  const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as
-    | RowsFile
-    | { requests?: Record<string, RowsFile> };
-  if (seqKey !== undefined) {
-    return (parsed as { requests?: Record<string, RowsFile> }).requests?.[seqKey];
-  }
-  return parsed as RowsFile;
+  return JSON.parse(fs.readFileSync(filePath, "utf8")) as RowsFile;
 }
 
 function makeStubFixture(fixtureId: string, entry: DumpedEntry): LoadedFixture {
@@ -74,7 +59,6 @@ function makeStubFixture(fixtureId: string, entry: DumpedEntry): LoadedFixture {
     origin: "recorded",
     upstream: "stub",
     wire: "original",
-    legacy: false,
     sender: { id: entry.senderId, version: "" },
     received_at: "",
     client_ip: "",
@@ -167,8 +151,8 @@ export function runRowsUpdate(args: readonly string[]): number {
 
     for (const fixtureId of fixtureIds) {
       const entry = dumped[fixtureId] as DumpedEntry;
-      const { filePath, seqKey } = resolveRowsFilePath(fixtureId);
-      const existing = readExistingRows(filePath, seqKey);
+      const filePath = resolveRowsFilePath(fixtureId);
+      const existing = readExistingRows(filePath);
       if (!existing) {
         newFixtureIds.push(fixtureId);
         continue;
@@ -209,51 +193,18 @@ export function runRowsUpdate(args: readonly string[]): number {
       }
     }
 
-    // Group writes by target `.rows.json` path (rebuild multi-request maps cleanly to prune stale keys, N7).
-    const singleWrites = new Map<string, RowsFile>();
-    const multiWrites = new Map<string, Record<string, RowsFile>>();
-
+    const writtenPaths: string[] = [];
     for (const fixtureId of fixtureIds) {
       const entry = dumped[fixtureId] as DumpedEntry;
-      const { filePath, seqKey } = resolveRowsFilePath(fixtureId);
-      if (seqKey !== undefined) {
-        let map = multiWrites.get(filePath);
-        if (!map) {
-          map = {};
-          multiWrites.set(filePath, map);
-        }
-        map[seqKey] = entry.rows;
-      } else {
-        singleWrites.set(filePath, entry.rows);
-      }
-    }
-
-    const writtenPaths: string[] = [];
-    for (const [filePath, rows] of singleWrites.entries()) {
+      const filePath = resolveRowsFilePath(fixtureId);
       const prevParsed = fs.existsSync(filePath)
         ? JSON.parse(fs.readFileSync(filePath, "utf8"))
         : undefined;
-      if (prevParsed !== undefined && JSON.stringify(prevParsed) === JSON.stringify(rows)) {
+      if (prevParsed !== undefined && JSON.stringify(prevParsed) === JSON.stringify(entry.rows)) {
         continue;
       }
       fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      fs.writeFileSync(filePath, `${JSON.stringify(rows, null, 2)}\n`, "utf8");
-      writtenPaths.push(filePath);
-    }
-    for (const [filePath, requests] of multiWrites.entries()) {
-      const sortedRequests: Record<string, RowsFile> = {};
-      for (const k of Object.keys(requests).sort()) {
-        sortedRequests[k] = requests[k] as RowsFile;
-      }
-      const nextObj = { requests: sortedRequests };
-      const prevParsed = fs.existsSync(filePath)
-        ? JSON.parse(fs.readFileSync(filePath, "utf8"))
-        : undefined;
-      if (prevParsed !== undefined && JSON.stringify(prevParsed) === JSON.stringify(nextObj)) {
-        continue;
-      }
-      fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      fs.writeFileSync(filePath, `${JSON.stringify(nextObj, null, 2)}\n`, "utf8");
+      fs.writeFileSync(filePath, `${JSON.stringify(entry.rows, null, 2)}\n`, "utf8");
       writtenPaths.push(filePath);
     }
 

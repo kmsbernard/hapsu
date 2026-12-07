@@ -7,7 +7,7 @@
       "version": "2.24.2",
       "protocol": "segment",
       "results_name": "segment-analytics-react-native",
-      "constructed_fixtures": "fixtures/segment/react-native/2.20.5",
+      "constructed_fixtures": "fixtures/segment/rn-legacy/2.20.5/constructed",
       "responses_ts_column": 1
     },
     "posthog": {
@@ -15,7 +15,7 @@
       "version": "4.87.3",
       "protocol": "posthog",
       "results_name": "posthog-react-native",
-      "constructed_fixtures": "fixtures/posthog/react-native/4.87.3",
+      "constructed_fixtures": "fixtures/posthog/rn-{platform}/4.87.3/constructed",
       "responses_ts_column": 3
     }
   },

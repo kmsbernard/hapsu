@@ -6,7 +6,7 @@
 
 Run through `pnpm --filter @hapsu/ingest contract posthog` (contract/run.ts starts the Worker
 and the control server this script talks to). Writes contract/results/posthog-<version>.{json,md}
-and new request shapes to fixtures/posthog/python/<version>-contract/.
+and Format 2 fixtures to `<out_dir>/fixtures/posthog/python/<version>/recorded/`.
 """
 
 from __future__ import annotations
@@ -40,7 +40,6 @@ PROJECT = INFO.get("write_keys", {}).get(KEY, "proj_posthog")
 MODE = h.run_mode()
 UPSTREAM = h.run_upstream()
 SENDER_META = INFO.get("sender") or {"id": "python", "package": SDK, "version": VERSION}
-FIXTURE_DIR = h.FIXTURES_DIR / "posthog" / "python" / f"{VERSION}-contract"
 FORMAT2_DIR = h.out_dir() / "fixtures" / "posthog" / "python" / VERSION / "recorded"
 CA_CERT = INFO.get("ca_cert_path") or os.environ.get("HAPSU_CONTRACT_CA_CERT")
 SSL_CTX = ssl.create_default_context(cafile=CA_CERT) if CA_CERT else None
@@ -210,11 +209,12 @@ def happy_path() -> dict:
         else:
             edges = []
         out[name] = {"requests": [f"{r['path']} ({r['events']} events)" for r in reqs], "edges": edges}
-        if not gzip and os.environ.get("HAPSU_CONTRACT_WRITE_LEGACY_FIXTURES") == "1":
+        if not gzip:
             for r in reqs:
                 kind = "ai-batch" if r["path"].startswith("/i/v0/ai") else "batch"
-                write_posthog_fixture(f"{kind}-all-call-types-plain", r,
-                                      "plain; every capture-side call incl. non-ASCII, numeric ID, context API")
+                h.write_format2_fixture(
+                    FORMAT2_DIR, f"{kind}-all-call-types-plain", 1, r, SENDER_META, UPSTREAM
+                )
 
     # Format 2 journey with `hapsu_step` markers + call facts (§7.1, §7.2).
     f2_proxy = h.open_proxy()
@@ -348,11 +348,10 @@ def aux_calls() -> dict:
         "results": {k: repr(v) for k, v in local.items()},
         "side_calls": [f"{r['method']} {r['path']} -> {r['status']}" for r in side],
     }
-    if os.environ.get("HAPSU_CONTRACT_WRITE_LEGACY_FIXTURES") == "1":
-        for r in side:
-            if "remote_config" in r["path"]:
-                r = {**r, "headers": {**r["headers"], "authorization": "Bearer " + PERSONAL_KEY}}
-                write_posthog_fixture("remote_config", r, "get_remote_config_payload() with a personal key")
+    for r in side:
+        if "remote_config" in r["path"]:
+            scrubbed = {**r, "headers": {**r["headers"], "authorization": "Bearer " + PERSONAL_KEY}}
+            h.write_format2_fixture(FORMAT2_DIR, "remote-config", 1, scrubbed, SENDER_META, UPSTREAM)
     return out
 
 
@@ -498,23 +497,6 @@ def check_faults(results: list[dict]) -> None:
         report.check(f"{r['id']}: settled (not stopped by the cap)", r["settled_by"] != "cap", r["settled_by"])
 
 
-def write_posthog_fixture(name: str, req: dict, scenario: str) -> None:
-    FIXTURE_DIR.mkdir(parents=True, exist_ok=True)
-    kept = ("content-type", "content-encoding", "user-agent", "authorization", "if-none-match")
-    entry = {
-        "scenario": scenario,
-        "method": req["method"],
-        "path": req["path"],
-        "query": req["query"],
-        "headers": {k: v for k, v in req["headers"].items() if k in kept},
-        "body": h.scrub(req["body_text"]),
-    }
-    if req.get("raw_body_base64"):
-        entry["raw_body_base64"] = req["raw_body_base64"]
-    (FIXTURE_DIR / f"{name}.json").write_text(json.dumps(entry, indent=2, ensure_ascii=False) + "\n")
-    print(f"wrote fixture {FIXTURE_DIR.name}/{name}.json", flush=True)
-
-
 def markdown(table: dict, diffs: list[str], results: list[dict], sections: dict) -> str:
     lines = [
         f"# {SDK} {VERSION} (Python): live contract results",
@@ -586,7 +568,12 @@ def main() -> int:
     report.sections["coverage"] = {
         "mode": MODE,
         "upstream": UPSTREAM,
-        "format2_scenarios": ["all-call-types"],
+        "format2_scenarios": [
+            "all-call-types",
+            "batch-all-call-types-plain",
+            "ai-batch-all-call-types-plain",
+            "remote-config",
+        ],
         "fault_cases_run": len(results),
     }
     path = report.write(markdown(table, diffs, results, report.sections))

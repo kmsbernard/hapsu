@@ -25,7 +25,6 @@ function makeLoadedFixture(overrides: Partial<LoadedFixture> = {}): LoadedFixtur
     origin: "recorded",
     upstream: "worker",
     wire: "original",
-    legacy: false,
     sender: { id: "rn-ios", version: "2.24.2" },
     received_at: "2026-12-05T00:00:00.000Z",
     client_ip: "192.0.2.10",

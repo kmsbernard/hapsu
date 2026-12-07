@@ -3,7 +3,6 @@ import {
   type DecodedRequest,
   gunzipBytes,
   isGzipMagic,
-  type LegacyDirSidecar,
   matchRoutePattern,
   type ProtocolHarness,
   type RawRequest,
@@ -14,7 +13,6 @@ import {
   type WireSpec,
 } from "../../core/index.ts";
 import credentials from "../../credentials.json" with { type: "json" };
-import legacySidecars from "./legacy-sidecars.json" with { type: "json" };
 import { createSegmentRenderer } from "./render.ts";
 
 const INGEST_PATHS = new Set([
@@ -370,5 +368,4 @@ export const segmentManifest: ProtocolHarness = {
       reason: "Legacy PoC 5 recorded-web checkpoints did not record an alias() call",
     },
   ],
-  legacySidecars: legacySidecars as readonly LegacyDirSidecar[],
 };

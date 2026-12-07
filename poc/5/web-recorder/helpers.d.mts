@@ -27,7 +27,18 @@ export function parseWebRecorderArgs(argv: readonly string[]): ParsedWebRecorder
 export function discoverWebSenders(
   manifests?: readonly ProtocolHarness[],
 ): readonly DiscoveredWebSender[];
+export interface ReconcileWebJourneyResult {
+  readonly writtenFiles: readonly string[];
+  readonly removedStaleFixtures: readonly string[];
+  readonly staleRowsFiles: readonly string[];
+}
+
 export function takePlannedFault(
   planQueue: WebPlannedFault[],
   routeKind: "ingest" | "aux" | "unknown",
 ): WebPlannedFault | null;
+export function reconcileWebJourneyFiles(
+  targetDir: string,
+  scenarioSlug: string,
+  files: Readonly<Record<string, string>>,
+): Promise<ReconcileWebJourneyResult>;
