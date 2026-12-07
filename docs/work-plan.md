@@ -43,6 +43,10 @@ Evidence already in (PoC 4, the RN retry recordings of I8, PoC 3 follow-ups): [c
 | D11 | `hapsu webhook add revenuecat` | 6.6, 6.7 | CLI, tests and docs are done. On a temporary instance, verify that `hapsu upgrade` leaves `INGEST_WEBHOOK_REVENUECAT` intact |
 | M8 | MCP Apps: viewer and 4 UI-bound tools | 5, 6.5, 6.6 | Verified over Bearer on a live instance and in a claude.ai web connector. Open: the OAuth path for web connectors through Cloudflare Access (Managed OAuth / MCP portal on a custom domain), including whether the portal passes `_meta` and `resources/read` through. Claude Desktop has not been tried separately |
 | X5 | **PostHog import rehearsal** (`poc/6/`), the gate of §6.9 | 6.9 | The harness predates the remote-only CLI: update it (Step 6 of [remote-posthog-import.md](./designs/remote-posthog-import.md)). Then import the last 365 days of a real PostHog project into a temporary instance that also receives live traffic (estimated under $0.50, needs approval) and report the five checks. Use the result to fix the default of `--export-lookback-days` |
+| H12 | RevenueCat on the verification harness | 6.2 · [harness](./designs/protocol-verification-harness.md) §6.1, §6.4 | Manifest, signed renderer, 6 constructed Format 2 fixtures (+ golden rows), and local webhook recorder done. **Human**: trigger real RevenueCat deliveries (shared with I10, Section 5) and record them in Format 2 |
+| H6a | PostHog import checks, local (Checks B & C) | 6.2, 6.9 · [harness](./designs/protocol-verification-harness.md) §6.2, §9.2–9.4 | `ImportSpec`, protocol-agnostic `seed` CLI (`v2` on `render`), Check B/C runners, and constructed Check C fixtures + live-Worker parity tests done; `2026-12-07` UTC `v2` slice (9/9 UUIDs) seeded & HogQL-verified alongside `2026-12-05` `v1` (10/10). Blocked (`BLOCKED_STALE_SEED`) until `2026-12-08` UTC when Day 1 (`2026-12-05`, `v1`) closes its 48 h window (`2026-12-07` `v2` closes `2026-12-10` UTC): run live Check B (`verify posthog import --level 2`) and replace constructed Check C fixtures with real export lines |
+| H9 | Seeded import on a temporary instance (Check D) | 6.9 · [harness](./designs/protocol-verification-harness.md) §9.4 | Protocol-agnostic runner (`e2e/src/import-runner.ts`), `.github/workflows/import-verify.yml`, and offline unit tests done. Blocked on human cost approval in `approvals.json` (Section 5) and `2026-12-08` UTC closed seed day for the first measured live run (runtime + cost) |
+| H7 | Weekly SDK drift checker | [harness](./designs/protocol-verification-harness.md) §11 | Version check, normalized comparison engine, Format 2 snapshot builder, and weekly workflow (`.github/workflows/harness-drift.yml`) done. Remaining: automated CI scratch re-recording of unpinned latest SDK versions, legacy Segment/PostHog fixture snapshot loading, and candidate Worker row/fault replay |
 
 What each open task has already verified: [completed-work.md §5](./completed-work.md#5-progress-detail-of-tasks-still-open-as-of-2026-12-07).
 
@@ -64,13 +68,14 @@ What each open task has already verified: [completed-work.md §5](./completed-wo
 - A scaled rerun of PoC 3 is waived (2026-12-03).
 - Full-stack Terraform waits for v1 (Open Decision #14).
 
-**Proposed, not yet in this plan**: a Mixpanel adapter ([draft](./designs/mixpanel-adapter-work-plan.md), unapproved) and a protocol verification harness (H track, open PR #11).
+**Proposed, not yet in this plan**: a Mixpanel adapter ([draft](./designs/mixpanel-adapter-work-plan.md), unapproved).
 
 ## 4. Order
 
 ```text
 P6 (PoC 5, one week of billing) ──→ G2 (human) ──→ D5 final · naming policy · publish · fresh-account check ──→ v0
 I10 · M7 · D11 · M8 · X5          not gated on G2: none of them changes a stream schema
+H12 · H6a ──→ H9 · H7             verification harness (not gated on G2; H6a/H9 wait for 2026-12-08 UTC closed seed day)
 ```
 
 Do not deploy other work to the PoC 5 instance while its bill reconciliation is running.
@@ -79,8 +84,9 @@ Do not deploy other work to the PoC 5 instance while its bill reconciliation is 
 
 | For | Action |
 |---|---|
-| I10 | Record RevenueCat deliveries for the adapter's fixtures: the dashboard test event, a sandbox purchase and a trial, plus one signed delivery from a throwaway webhook |
+| I10 / H12 | Record RevenueCat deliveries for the adapter's fixtures (via `pnpm harness record revenuecat`): the dashboard test event, a sandbox purchase and a trial, plus one signed delivery from a throwaway webhook |
 | X5 | Provide a PostHog personal API key (environment variable only) for the rehearsal; approve the run on the Cloudflare account, and exclude its usage from PoC 5's bill reconciliation if the two overlap |
+| H9 | Record cost approval in `approvals.json` for the first measured live seeded-import check (from `2026-12-08` UTC) and a standing ceiling thereafter; add vendor secrets / project list variable to GitHub Actions if running `import-verify.yml` in CI; exclude its usage from PoC 5's bill reconciliation if the two overlap |
 | G2 | Approve the freeze of the promoted columns, production stream schemas, error-response policy and cost table |
 | M3 | Approve publishing the `hapsu-jobs` container image, the npm `hapsu` package and the v0 release |
 
@@ -93,6 +99,7 @@ The numbers are fixed IDs. Checkpoints and runbooks cite them as "work-plan §8 
 | 8 | Response to a revoked or unregistered write key | G2 | Keep `401`. Recordings show Segment RN 2.24.2 and PostHog RN 4.87.3 both discard after one attempt on `400` and `401` (older Segment ≤ 2.22.x keeps retrying). Awaits the final freeze |
 | 13 | Prolonged `429 quota_exceeded` | G2 | Keep the current behavior (`Retry-After` capped at 60 s). Segment RN survives restarts and delivers on recovery; PostHog RN ignores `Retry-After` and discards after 4 attempts. Choice at G2: document as is, extend `Retry-After`, or drop overflow with `200` |
 | 14 | Full-stack Terraform | v1 | Not in v0: provider `v5.29.0` has no Containers Application resource and `cloudflare_r2_data_catalog.maintenance_config` is read-only. Re-evaluate when both change, or when enough external requests are blocked by a mandatory Terraform policy |
+| 15 | History imports from Mixpanel and Segment | — | Planned (2026-12-05), not designed or scheduled. Each needs a brief amendment (§5 lists non-PostHog backfills as a non-goal) and its own design. The verification harness already provides import cells for both; the implementing task adds its `ImportSpec` and starts seeding |
 
 Evidence behind each stance: [completed-work.md §6](./completed-work.md#6-decisions).
 
@@ -102,11 +109,12 @@ Last confirmed in the account on 2026-12-03. Check with `uv run --script poc/lib
 
 - **PoC 5 live instance `hapsu-p6-q1upzm`**: running and receiving traffic for the 1-week bill reconciliation. Do not modify, upgrade or delete it. The PoC 6 harness also names its instances `hapsu-p6-<6 chars>`; they are different instances.
 - **PoC 1 stack `hapsu-p2-wejnc9`** (`poc/1/STACK`): bucket and tables with 100M rows, about 18 GB. Do not purge-drop `events_x6`; it shares data files with `events`.
-- **For the PoC 5 bill**: exclude the usage of `hapsu-p4-d5jw20` (PoC 3 rehearsal, 2026-12-03 01:56–02:50 UTC: three Workers, Pipelines, R2 and about 24 minutes of `standard-1` container time). Any later run on the same account during the PoC 5 week has to be excluded the same way.
+- **H13 standing Segment webhook receiver `hapsu-seg-rx-f62435`** (`harness/services/segment/receiver/`): approved standing exception (2026-12-07) because Segment Free has no Export API or Public API to rotate webhook URLs. Lightweight serverless Worker + SQLite Durable Object (`SegmentReceiverInbox`, 24h TTL auto-pruning; $0 idle). Do not delete unless retiring Segment ingest L3.
+- **For the PoC 5 bill**: exclude the usage of `hapsu-p4-d5jw20` (PoC 3 rehearsal, 2026-12-03 01:56–02:50 UTC: three Workers, Pipelines, R2 and about 24 minutes of `standard-1` container time) and `hapsu-seg-rx-f62435` (deployed 2026-12-06 15:54 UTC, negligible Worker/DO smoke requests). Any later run on the same account during the PoC 5 week has to be excluded the same way.
 
 ## 8. Working Notes
 
-- **Roles**: the lead assigns tasks, merges changes to `packages/schema` and `packages/core`, reviews, and prepares gate decisions. Review by a different model than the implementer is kept.
+- **Roles**: the lead assigns tasks, merges changes to `packages/schema`, `packages/core`, and `harness/core`, reviews, and prepares gate decisions. Review by a different model than the implementer is kept.
 - **Commit and push**: after review and tests pass, the lead commits and pushes at their discretion and reports afterward (user instruction, 2026-11-29). Deleting Cloudflare instances and runs that cost money still need approval first.
 - **One deployment at a time**: concurrent instance deployments collide on the account.
 - **Cloudflare API from Python**: `urllib` is blocked as a bot (403, code 1010). Use `curl` or Node `fetch`.

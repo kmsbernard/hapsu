@@ -1,0 +1,81 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "019ac9e2-0005-7000-8000-000000000005",
+      "received_at": "2026-11-29T01:02:03.456000Z",
+      "sent_at": "2026-11-29T03:02:00.500000Z",
+      "occurred_at": "2026-11-29T01:02:02.956000Z",
+      "original_at": "2026-11-29T03:02:00.000000Z",
+      "time_basis": "corrected",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "user-77",
+      "distinct_id_kind": "user",
+      "user_id": "user-77",
+      "anonymous_id": "user-42",
+      "session_id": "019ac9e2-0000-7000-8000-00000000a001",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "18.1",
+      "app_version": "1.4.0",
+      "country_code": "KR",
+      "properties": {
+        "$is_emulator": false,
+        "$anon_distinct_id": "user-42",
+        "$session_id": "019ac9e2-0000-7000-8000-00000000a001"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "18.1"
+        },
+        "app": {
+          "name": "Hapsu Demo",
+          "version": "1.4.0",
+          "build": "17",
+          "namespace": "dev.hapsu.demo"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "current_view_name": "Home",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "iPhone 15"
+        },
+        "locale": "ko-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 393,
+          "height": 852
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "4.87.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "4.87.3",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_posthog",
+      "from_id": "user-42",
+      "to_id": "user-77",
+      "received_at": "2026-11-29T01:02:03.456000Z",
+      "occurred_at": "2026-11-29T01:02:02.956000Z",
+      "event_id": "019ac9e2-0005-7000-8000-000000000005",
+      "edge_type": "identify",
+      "source_protocol": "posthog",
+      "normalization_version": 2
+    }
+  ]
+}

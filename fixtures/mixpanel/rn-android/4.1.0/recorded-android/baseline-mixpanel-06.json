@@ -1,0 +1,35 @@
+{
+  "format": 2,
+  "scenario": "baseline-mixpanel",
+  "seq": 6,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-android",
+    "package": "mixpanel-react-native",
+    "version": "4.1.0"
+  },
+  "received_at": "2026-12-06T13:55:45.944Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/groups/",
+    "query": "ip=1",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+      "user-agent": "Dalvik/2.1.0 (Linux; U; Android 16; sdk_gphone64_arm64 Build/BE4B.251210.005)"
+    },
+    "body_base64": "ZGF0YT1XM3NpSkhObGRDSTZleUp1WVcxbElqb2lRV050WlNKOUxDSWtkRzlyWlc0aU9pSkdRVXRGWDAxSldGQkJUa1ZNWDFSUFMwVk9YM0p1TURBd01EQXdNREF3TVNJc0lpUjBhVzFsSWpveE56azJOVFkxTXpReE9ETXdMQ0lrWjNKdmRYQmZhMlY1SWpvaVkyOXRjR0Z1ZVNJc0lpUm5jbTkxY0Y5cFpDSTZJbUZqYldVaUxDSWtiWEJmYldWMFlXUmhkR0VpT25zaUpHMXdYMlYyWlc1MFgybGtJam9pT0dVMk1UQmtNMk0wWmpZMk1XUXlOaUlzSWlSdGNGOXpaWE56YVc5dVgybGtJam9pTmpSbE1qRmtZVGhoTW1RMFltSmtaQ0lzSWlSdGNGOXpaWE56YVc5dVgzTmxjVjlwWkNJNk1pd2lKRzF3WDNObGMzTnBiMjVmYzNSaGNuUmZjMlZqSWpveE56azJOVFkxTVRVMGZYMHNleUlrYzJWMElqcDdJbWhoY0hOMVgzTjBaWEFpT2lKdGNDMXliaU0wSW4wc0lpUjBiMnRsYmlJNklrWkJTMFZmVFVsWVVFRk9SVXhmVkU5TFJVNWZjbTR3TURBd01EQXdNREF4SWl3aUpIUnBiV1VpT2pFM09UWTFOalV6TkRFNE16RXNJaVJuY205MWNGOXJaWGtpT2lKamIyMXdZVzU1SWl3aUpHZHliM1Z3WDJsa0lqb2lZV050WlNJc0lpUnRjRjl0WlhSaFpHRjBZU0k2ZXlJa2JYQmZaWFpsYm5SZmFXUWlPaUprWVRNNVpEZzJOR05rWXpFeE5USTFJaXdpSkcxd1gzTmxjM05wYjI1ZmFXUWlPaUkyTkdVeU1XUmhPR0V5WkRSaVltUmtJaXdpSkcxd1gzTmxjM05wYjI1ZmMyVnhYMmxrSWpvekxDSWtiWEJmYzJWemMybHZibDl6ZEdGeWRGOXpaV01pT2pFM09UWTFOalV4TlRSOWZWMCUzRA==",
+    "body_text": "data=W3siJHNldCI6eyJuYW1lIjoiQWNtZSJ9LCIkdG9rZW4iOiJGQUtFX01JWFBBTkVMX1RPS0VOX3JuMDAwMDAwMDAwMSIsIiR0aW1lIjoxNzk2NTY1MzQxODMwLCIkZ3JvdXBfa2V5IjoiY29tcGFueSIsIiRncm91cF9pZCI6ImFjbWUiLCIkbXBfbWV0YWRhdGEiOnsiJG1wX2V2ZW50X2lkIjoiOGU2MTBkM2M0ZjY2MWQyNiIsIiRtcF9zZXNzaW9uX2lkIjoiNjRlMjFkYThhMmQ0YmJkZCIsIiRtcF9zZXNzaW9uX3NlcV9pZCI6MiwiJG1wX3Nlc3Npb25fc3RhcnRfc2VjIjoxNzk2NTY1MTU0fX0seyIkc2V0Ijp7ImhhcHN1X3N0ZXAiOiJtcC1ybiM0In0sIiR0b2tlbiI6IkZBS0VfTUlYUEFORUxfVE9LRU5fcm4wMDAwMDAwMDAxIiwiJHRpbWUiOjE3OTY1NjUzNDE4MzEsIiRncm91cF9rZXkiOiJjb21wYW55IiwiJGdyb3VwX2lkIjoiYWNtZSIsIiRtcF9tZXRhZGF0YSI6eyIkbXBfZXZlbnRfaWQiOiJkYTM5ZDg2NGNkYzExNTI1IiwiJG1wX3Nlc3Npb25faWQiOiI2NGUyMWRhOGEyZDRiYmRkIiwiJG1wX3Nlc3Npb25fc2VxX2lkIjozLCIkbXBfc2Vzc2lvbl9zdGFydF9zZWMiOjE3OTY1NjUxNTR9fV0%3D"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

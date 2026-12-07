@@ -7,11 +7,13 @@ import { NativeModules, Platform } from "react-native";
 export const SDK_VERSIONS = {
   "@segment/analytics-react-native": "2.24.2",
   "posthog-react-native": "4.87.3",
+  "mixpanel-react-native": "4.1.0",
 } as const;
 
 /** The fixture keys (fixtures/*\/README.md). The recorder replaces any other key with these. */
 export const SEGMENT_WRITE_KEY = "FAKE_WRITE_KEY_rn";
 export const POSTHOG_API_KEY = "phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00";
+export const MIXPANEL_TOKEN = "FAKE_MIXPANEL_TOKEN_rn0000000001";
 
 const OVERRIDE_KEY = "hapsu.recorderUrl";
 const DEFAULT_PORT = process.env.EXPO_PUBLIC_HAPSU_RECORDER_PORT ?? "8787";

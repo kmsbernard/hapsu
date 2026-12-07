@@ -15,6 +15,7 @@ If they conflict: brief and spec > work plan > this file. If you think the brief
 
 - Every spec rule your change touches has a test. Decision tables and mapping tables are tested row by row.
 - `pnpm check` passes on Node 24 with pnpm 10, and so does everything CI runs (`.github/workflows/ci.yml` runs more than `pnpm check`).
+- A check that could not run (missing credentials, tools, approval, or a person) is reported as not run, never as passed.
 - Whatever you built differently from the spec, and every decision the spec did not cover, is written down where the reviewer will see it.
 - Someone other than the implementer has reviewed it.
 - The work plan matches reality when you finish.
@@ -25,7 +26,7 @@ If they conflict: brief and spec > work plan > this file. If you think the brief
 - **Generated files are never edited by hand** (`packages/schema/streams/`, any `src/generated/`).
 - **Nothing reaches a stream unvalidated.** Pipelines silently drops a record that violates the stream schema, so every record passes the row validators before `send()`.
 - **Stream schemas cannot change once created.** Everything created before gate G2 is disposable.
-- **`packages/schema` and the public interface of `packages/core` are the contracts between components.** A change to either is the lead's decision.
+- **`packages/schema`, the public interface of `packages/core`, and the public interface of `harness/core` are the contracts between components.** A change to any of them is the lead's decision.
 - **`hapsu-ingest` never holds an R2 token.** It writes through Pipelines bindings only.
 - **Cloudflare's current recommended practice wins** over the brief's wording and over a custom design. These products change often, so check current docs instead of relying on memory. If following the recommendation would give up something that matters (a guarantee, cost), raise it instead of deciding alone.
 
@@ -39,6 +40,21 @@ If they conflict: brief and spec > work plan > this file. If you think the brief
 - Tokens come from the environment. Tokens and account IDs never appear in the repo, logs, reports or PR descriptions.
 - Automated runs set `HAPSU_NO_STORED_AUTH=1` so they never read or change a developer's stored credentials.
 - The HTTP endpoint of a stream is unauthenticated. It stays off unless a harness has no Worker in front of it.
+
+## Vendor Account Safety
+
+Applies to every verification harness run that talks to a vendor (Segment, Mixpanel, PostHog; design in [docs/designs/protocol-verification-harness.md](./docs/designs/protocol-verification-harness.md) §9).
+
+- Every service defines three project roles (`scratch`, `seeded`, `sample`) in the external harness state directory (`~/.local/state/hapsu-harness/`, `$XDG_STATE_HOME/hapsu-harness`, or `$HAPSU_HARNESS_STATE_DIR`). Write only to projects listed under `scratch` or `seeded`. If the state directory or `projects.json` is missing, stop and report; never guess a project.
+- `sample` holds real user data and is strictly read-only. Raw exports stay only in the state directory while building the allowlisted shape inventory and are deleted immediately afterwards; never commit, log, or report raw sample data.
+- Send only synthetic data to vendors. `seeded` is written exclusively by the seed job—never send probes or test traffic to it.
+- Vendor credentials come from environment variables or `credentials.env` (mode `0600`) in the state directory—never in the repo, worktrees, logs, reports, or PRs, and never a write credential for a `sample` project. Committed webhook signing secrets must belong to a throwaway project whose webhook is deleted or rotated right after recording.
+- Seeded import checks on a temporary Cloudflare instance require a recorded human cost approval and ceiling.
+- When a vendor rate limit or missing seed day blocks a check, stop and report it as blocked; do not retry in a loop.
+
+## Verification Harness
+
+In any session touching ingest adapters or history imports, start with `pnpm harness preflight` and use `pnpm harness verify <service> ingest|import [--level 1|2|3]`. See [harness/README.md](./harness/README.md) for the task-to-check matrix, adding a service without editing `harness/core/`, and PR review expectations.
 
 ## PoCs
 

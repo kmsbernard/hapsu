@@ -116,7 +116,7 @@ function segmentBatch(platform: "ios" | "android"): Json {
 
 function posthogFixtures(): { name: string; f: Json }[] {
   return readdirSync(PH_DIR)
-    .filter((n) => n.endsWith(".json"))
+    .filter((n) => n.endsWith(".json") && !n.endsWith(".rows.json") && !n.endsWith(".calls.json"))
     .sort()
     .map((name) => ({ name, f: readJson(join(PH_DIR, name)) }));
 }
@@ -227,7 +227,10 @@ function unitChecks(): void {
     "classifyPath",
     classifyPath("POST", "/v1/b").sdk === "segment" &&
       classifyPath("POST", "/batch/").kind === "ingest" &&
-      classifyPath("GET", "/array/x/config").kind === "aux",
+      classifyPath("GET", "/array/x/config").kind === "aux" &&
+      classifyPath("POST", "/track").sdk === "mixpanel" &&
+      classifyPath("POST", "/engage").sdk === "mixpanel" &&
+      classifyPath("POST", "/unregistered-path").sdk === null,
   );
   const plan: PlanStep[] = [{ status: 503, times: 2, sdk: "segment", routes: "ingest" }];
   const a = takeStep(plan, "posthog", "ingest");
@@ -287,6 +290,15 @@ function dataChecks(): void {
       config.includes(`"${info.package}": "${info.version}"`),
     );
   }
+  check(
+    `mixpanel-react-native pinned to 4.1.0 in app/package.json`,
+    deps["mixpanel-react-native"] === "4.1.0",
+    deps["mixpanel-react-native"],
+  );
+  check(
+    `mixpanel-react-native 4.1.0 in app/src/config.ts SDK_VERSIONS`,
+    config.includes(`"mixpanel-react-native": "4.1.0"`),
+  );
   const exact = Object.entries(deps).filter(([, v]) => !/^\d+\.\d+\.\d+$/.test(v));
   check(
     "every app dependency is an exact version",
@@ -779,6 +791,151 @@ async function liveChecks(tmp: string): Promise<void> {
       ok === total && total > 0,
       `${ok}/${total}`,
     );
+
+    // H2b manifest-driven stub upstream + fail-closed keys + Format 2 output.
+    console.log("stub upstream + fail-closed keys + format 2 (H2b)");
+    const f2Out = join(tmp, "format2-out");
+    const stubRec = await startRecorder(
+      {
+        ...defaultOptions(),
+        port: 0,
+        host: "127.0.0.1",
+        session: "selftest-stub",
+        sessionsDir: sessions,
+        upstream: "stub",
+        format2OutDir: f2Out,
+        failClosedKeys: true,
+        adb: false,
+      },
+      () => {},
+    );
+    try {
+      const refusedReal = await send(
+        stubRec.url,
+        "POST",
+        "/v1/b",
+        SEG_HEADERS,
+        segBody([segEvent("refused-1", "hapsu_probe", "iOS")]),
+      );
+      const refusedUnclassified = await send(
+        stubRec.url,
+        "POST",
+        "/track",
+        {
+          ...SEG_HEADERS,
+          authorization: `Basic ${Buffer.from(`${REAL_SEGMENT}:`).toString("base64")}`,
+        },
+        segBody([segEvent("refused-2", "hapsu_probe", "iOS")]),
+      );
+      const stubSessionFiles = readdirSync(join(sessions, "selftest-stub"), { recursive: true })
+        .map(String)
+        .filter((p) => p.endsWith(".jsonl") || p.endsWith(".json"))
+        .map((p) => readFileSync(join(sessions, "selftest-stub", p), "utf8"))
+        .join("\n");
+      check(
+        "fail-closed stub recorder refuses non-fake key on known & unclassified routes (403) and writes nothing",
+        refusedReal.status === 403 &&
+          refusedUnclassified.status === 403 &&
+          !existsSync(f2Out) &&
+          !stubSessionFiles.includes(REAL_SEGMENT),
+        `known=${refusedReal.status} unclassified=${refusedUnclassified.status}`,
+      );
+      const okStub = await send(
+        stubRec.url,
+        "POST",
+        "/v1/b",
+        SEG_HEADERS,
+        Buffer.from(
+          JSON.stringify({
+            batch: [segEvent("stub-1", "hapsu_probe", "iOS")],
+            sentAt: new Date().toISOString(),
+            writeKey: FAKE_KEYS.segment,
+          }),
+        ),
+      );
+      const stubFixturePath = join(
+        f2Out,
+        "segment",
+        "rn-ios",
+        "2.24.2",
+        "recorded-ios",
+        "unscoped-01.json",
+      );
+      const stubFixture = existsSync(stubFixturePath) ? readJson(stubFixturePath) : null;
+      check(
+        "stub recorder answers from manifest and writes Format 2 fixture",
+        okStub.status === 200 &&
+          stubFixture?.format === 2 &&
+          stubFixture?.upstream === "stub" &&
+          (stubFixture?.response as Json)?.status === 200,
+        `status=${okStub.status} exists=${existsSync(stubFixturePath)}`,
+      );
+    } finally {
+      await stubRec.close();
+    }
+    const jsOut = join(tmp, "format2-js-out");
+    const jsRec = await startRecorder(
+      {
+        ...defaultOptions(),
+        port: 0,
+        host: "127.0.0.1",
+        session: "selftest-js-sender",
+        upstream: "stub",
+        adb: false,
+        sessionsDir: sessions,
+        format2OutDir: jsOut,
+        format2Protocol: "mixpanel",
+        format2Sender: "rn-js",
+        failClosedKeys: true,
+      },
+      () => {},
+    );
+    try {
+      // Unrelated protocol (segment) is skipped by format2Protocol="mixpanel"
+      await send(
+        jsRec.url,
+        "POST",
+        "/v1/b",
+        SEG_HEADERS,
+        Buffer.from(
+          JSON.stringify({
+            batch: [segEvent("seg-ignored", "hapsu_probe", "iOS")],
+            sentAt: new Date().toISOString(),
+            writeKey: FAKE_KEYS.segment,
+          }),
+        ),
+      );
+      const mpToken = "FAKE_MIXPANEL_TOKEN_rn0000000001";
+      const mpBody = JSON.stringify([
+        { event: "js_mode_test", properties: { token: mpToken, distinct_id: "u-js" } },
+      ]);
+      const mpRes = await send(
+        jsRec.url,
+        "POST",
+        "/track/",
+        { "content-type": "application/json" },
+        Buffer.from(mpBody),
+      );
+      const jsFixturePath = join(
+        jsOut,
+        "mixpanel",
+        "rn-js",
+        "4.1.0",
+        "recorded-js",
+        "unscoped-01.json",
+      );
+      const jsFixture = existsSync(jsFixturePath) ? readJson(jsFixturePath) : null;
+      check(
+        "--protocol + --sender rn-js writes mixpanel/rn-js/4.1.0/recorded-js with sender.id=rn-js and skips other protocols",
+        mpRes.status === 200 &&
+          jsFixture?.format === 2 &&
+          (jsFixture?.sender as Json)?.id === "rn-js" &&
+          !existsSync(join(jsOut, "segment")),
+        `status=${mpRes.status} exists=${existsSync(jsFixturePath)}`,
+      );
+    } finally {
+      await jsRec.close();
+    }
   } finally {
     await recorder.close();
   }

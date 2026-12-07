@@ -1,6 +1,7 @@
 packages:
   - apps/*
   - packages/*
+  - harness
   - e2e
 
 onlyBuiltDependencies:

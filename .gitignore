@@ -16,3 +16,4 @@ __pycache__/
 .ruff_cache/
 poc/**/live-result.json
 apps/jobs/container/stage/
+.harness-report.json

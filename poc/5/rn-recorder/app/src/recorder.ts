@@ -20,7 +20,7 @@ export interface Scenario {
   id: string;
   group: string;
   minutes: number;
-  sdks: ("segment" | "posthog")[];
+  sdks: ("segment" | "posthog" | "mixpanel")[];
   title_ko: string;
   start_ko?: string;
   expect_ko: string;
@@ -65,7 +65,14 @@ export interface Status {
     by_sdk: Record<string, { requests: number; failed: number; last_status: number | null }>;
     recent: RecentRequest[];
   } | null;
-  plan: { status?: number; times: number; sdk: string; action?: string; retryAfter?: number }[];
+  plan: {
+    status?: number;
+    times: number;
+    sdk?: string;
+    protocol?: string;
+    action?: string;
+    retryAfter?: number;
+  }[];
 }
 
 export class RecorderClient {

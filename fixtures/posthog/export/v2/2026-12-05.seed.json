@@ -1,0 +1,10 @@
+{
+  "origin": "constructed",
+  "note": "Constructed from deterministic seed slice mirroring the H0-measured 10-column PostHog File Download Export shape; replace with real PostHog export lines once Day 1 (2026-12-05) closes on 2026-12-08 UTC.",
+  "service": "posthog",
+  "generatorVersion": "v2",
+  "seed": "hapsu-seed-v2",
+  "day": "2026-12-05",
+  "now": "2026-12-05T12:00:00.000Z",
+  "projectId": "proj_posthog"
+}

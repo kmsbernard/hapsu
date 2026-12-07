@@ -1,0 +1,42 @@
+{
+  "format": 2,
+  "scenario": "mixpanel-android",
+  "seq": 17,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "mixpanel-browser",
+    "version": "2.87.0",
+    "device": "Pixel 7 (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-06T14:16:26.941Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/groups/",
+    "query": "ip=1&_=1796566586940",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "origin": "http://127.0.0.1:62036",
+      "referer": "http://127.0.0.1:62036/",
+      "user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36"
+    },
+    "body_base64": "ZGF0YT1leUlrYzJWMElqcDdJbkJzWVc0aU9pSmxlR0Z0Y0d4bEluMHNJaVJuY205MWNGOXJaWGtpT2lKamIyMXdZVzU1SWl3aUpHZHliM1Z3WDJsa0lqb2ljM2x1ZEdobGRHbGpMWGRsWWkxbmNtOTFjQ0lzSWlSMGIydGxiaUk2SWtaQlMwVmZUVWxZVUVGT1JVeGZWRTlMUlU1ZmQyVmlNREF3TURBd01EQXhJbjAlM0Q=",
+    "body_text": "data=eyIkc2V0Ijp7InBsYW4iOiJleGFtcGxlIn0sIiRncm91cF9rZXkiOiJjb21wYW55IiwiJGdyb3VwX2lkIjoic3ludGhldGljLXdlYi1ncm91cCIsIiR0b2tlbiI6IkZBS0VfTUlYUEFORUxfVE9LRU5fd2ViMDAwMDAwMDAxIn0%3D"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:62036",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

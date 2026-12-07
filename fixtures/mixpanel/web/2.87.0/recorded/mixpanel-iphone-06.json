@@ -1,0 +1,42 @@
+{
+  "format": 2,
+  "scenario": "mixpanel-iphone",
+  "seq": 6,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "mixpanel-browser",
+    "version": "2.87.0",
+    "device": "iPhone 15 (webkit 27.2)"
+  },
+  "received_at": "2026-12-06T14:16:21.950Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/track/",
+    "query": "ip=1&_=1796566581948",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "origin": "http://127.0.0.1:62036",
+      "referer": "http://127.0.0.1:62036/",
+      "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1"
+    },
+    "body_base64": "ZGF0YT1leUpsZG1WdWRDSTZJaVJ0Y0Y5M1pXSmZjR0ZuWlY5MmFXVjNJaXdpY0hKdmNHVnlkR2xsY3lJNmV5SWtiM01pT2lKcFQxTWlMQ0lrWW5KdmQzTmxjaUk2SWsxdlltbHNaU0JUWVdaaGNta2lMQ0lrWkdWMmFXTmxJam9pYVZCb2IyNWxJaXdpSkdOMWNuSmxiblJmZFhKc0lqb2lhSFIwY0Rvdkx6RXlOeTR3TGpBdU1UbzJNakF6Tmk5allXMXdZV2xuYmo5MWRHMWZjMjkxY21ObFBXVjRZVzF3YkdVdGMyOTFjbU5sSm5WMGJWOXRaV1JwZFcwOVpYaGhiWEJzWlMxdFpXUnBkVzBtZFhSdFgyTmhiWEJoYVdkdVBXVjRZVzF3YkdVdGJtRnRaU1oxZEcxZmRHVnliVDFsZUdGdGNHeGxMWFJsY20wbWRYUnRYMk52Ym5SbGJuUTlaWGhoYlhCc1pTMWpiMjUwWlc1MEptVjRkSEpoUFd0bFpYQWpabkpoWjIxbGJuUWlMQ0lrWW5KdmQzTmxjbDkyWlhKemFXOXVJam95Tnk0eUxDSWtjMk55WldWdVgyaGxhV2RvZENJNk9EVXlMQ0lrYzJOeVpXVnVYM2RwWkhSb0lqb3pPVE1zSW0xd1gyeHBZaUk2SW5kbFlpSXNJaVJzYVdKZmRtVnljMmx2YmlJNklqSXVPRGN1TUNJc0lpUnBibk5sY25SZmFXUWlPaUk1Y21ScFkyZG1NWEIyZVdOaWNHbHBJaXdpZEdsdFpTSTZNVGM1TmpVMk5qVTRNUzQ1TkRnc0luVjBiVjl6YjNWeVkyVWlPaUpsZUdGdGNHeGxMWE52ZFhKalpTSXNJblYwYlY5dFpXUnBkVzBpT2lKbGVHRnRjR3hsTFcxbFpHbDFiU0lzSW5WMGJWOWpZVzF3WVdsbmJpSTZJbVY0WVcxd2JHVXRibUZ0WlNJc0luVjBiVjlqYjI1MFpXNTBJam9pWlhoaGJYQnNaUzFqYjI1MFpXNTBJaXdpZFhSdFgzUmxjbTBpT2lKbGVHRnRjR3hsTFhSbGNtMGlMQ0prYVhOMGFXNWpkRjlwWkNJNklpUmtaWFpwWTJVNk1UVmtZV1l4WkRrdFlUUTJaaTAwWlRkakxXRTFZalF0WmpJNU4yTmhObVZoT0RRMUlpd2lKR1JsZG1salpWOXBaQ0k2SWpFMVpHRm1NV1E1TFdFME5tWXROR1UzWXkxaE5XSTBMV1l5T1RkallUWmxZVGcwTlNJc0lpUnBibWwwYVdGc1gzSmxabVZ5Y21WeUlqb2lKR1JwY21WamRDSXNJaVJwYm1sMGFXRnNYM0psWm1WeWNtbHVaMTlrYjIxaGFXNGlPaUlrWkdseVpXTjBJaXdpWTNWeWNtVnVkRjl3WVdkbFgzUnBkR3hsSWpvaVJtbDRkSFZ5WlNBdlkyRnRjR0ZwWjI0aUxDSmpkWEp5Wlc1MFgyUnZiV0ZwYmlJNklqRXlOeTR3TGpBdU1TSXNJbU4xY25KbGJuUmZkWEpzWDNCaGRHZ2lPaUl2WTJGdGNHRnBaMjRpTENKamRYSnlaVzUwWDNWeWJGOXdjbTkwYjJOdmJDSTZJbWgwZEhBNklpd2lZM1Z5Y21WdWRGOTFjbXhmYzJWaGNtTm9Jam9pUDNWMGJWOXpiM1Z5WTJVOVpYaGhiWEJzWlMxemIzVnlZMlVtZFhSdFgyMWxaR2wxYlQxbGVHRnRjR3hsTFcxbFpHbDFiU1oxZEcxZlkyRnRjR0ZwWjI0OVpYaGhiWEJzWlMxdVlXMWxKblYwYlY5MFpYSnRQV1Y0WVcxd2JHVXRkR1Z5YlNaMWRHMWZZMjl1ZEdWdWREMWxlR0Z0Y0d4bExXTnZiblJsYm5RbVpYaDBjbUU5YTJWbGNDSXNJbWhoY0hOMVgzTjBaWEFpT2lKdGFYaHdZVzVsYkMxcGNHaHZibVVqTXlJc0luUnZhMlZ1SWpvaVJrRkxSVjlOU1ZoUVFVNUZURjlVVDB0RlRsOTNaV0l3TURBd01EQXdNREVpZlgwJTNE",
+    "body_text": "data=eyJldmVudCI6IiRtcF93ZWJfcGFnZV92aWV3IiwicHJvcGVydGllcyI6eyIkb3MiOiJpT1MiLCIkYnJvd3NlciI6Ik1vYmlsZSBTYWZhcmkiLCIkZGV2aWNlIjoiaVBob25lIiwiJGN1cnJlbnRfdXJsIjoiaHR0cDovLzEyNy4wLjAuMTo2MjAzNi9jYW1wYWlnbj91dG1fc291cmNlPWV4YW1wbGUtc291cmNlJnV0bV9tZWRpdW09ZXhhbXBsZS1tZWRpdW0mdXRtX2NhbXBhaWduPWV4YW1wbGUtbmFtZSZ1dG1fdGVybT1leGFtcGxlLXRlcm0mdXRtX2NvbnRlbnQ9ZXhhbXBsZS1jb250ZW50JmV4dHJhPWtlZXAjZnJhZ21lbnQiLCIkYnJvd3Nlcl92ZXJzaW9uIjoyNy4yLCIkc2NyZWVuX2hlaWdodCI6ODUyLCIkc2NyZWVuX3dpZHRoIjozOTMsIm1wX2xpYiI6IndlYiIsIiRsaWJfdmVyc2lvbiI6IjIuODcuMCIsIiRpbnNlcnRfaWQiOiI5cmRpY2dmMXB2eWNicGlpIiwidGltZSI6MTc5NjU2NjU4MS45NDgsInV0bV9zb3VyY2UiOiJleGFtcGxlLXNvdXJjZSIsInV0bV9tZWRpdW0iOiJleGFtcGxlLW1lZGl1bSIsInV0bV9jYW1wYWlnbiI6ImV4YW1wbGUtbmFtZSIsInV0bV9jb250ZW50IjoiZXhhbXBsZS1jb250ZW50IiwidXRtX3Rlcm0iOiJleGFtcGxlLXRlcm0iLCJkaXN0aW5jdF9pZCI6IiRkZXZpY2U6MTVkYWYxZDktYTQ2Zi00ZTdjLWE1YjQtZjI5N2NhNmVhODQ1IiwiJGRldmljZV9pZCI6IjE1ZGFmMWQ5LWE0NmYtNGU3Yy1hNWI0LWYyOTdjYTZlYTg0NSIsIiRpbml0aWFsX3JlZmVycmVyIjoiJGRpcmVjdCIsIiRpbml0aWFsX3JlZmVycmluZ19kb21haW4iOiIkZGlyZWN0IiwiY3VycmVudF9wYWdlX3RpdGxlIjoiRml4dHVyZSAvY2FtcGFpZ24iLCJjdXJyZW50X2RvbWFpbiI6IjEyNy4wLjAuMSIsImN1cnJlbnRfdXJsX3BhdGgiOiIvY2FtcGFpZ24iLCJjdXJyZW50X3VybF9wcm90b2NvbCI6Imh0dHA6IiwiY3VycmVudF91cmxfc2VhcmNoIjoiP3V0bV9zb3VyY2U9ZXhhbXBsZS1zb3VyY2UmdXRtX21lZGl1bT1leGFtcGxlLW1lZGl1bSZ1dG1fY2FtcGFpZ249ZXhhbXBsZS1uYW1lJnV0bV90ZXJtPWV4YW1wbGUtdGVybSZ1dG1fY29udGVudD1leGFtcGxlLWNvbnRlbnQmZXh0cmE9a2VlcCIsImhhcHN1X3N0ZXAiOiJtaXhwYW5lbC1pcGhvbmUjMyIsInRva2VuIjoiRkFLRV9NSVhQQU5FTF9UT0tFTl93ZWIwMDAwMDAwMDEifX0%3D"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:62036",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

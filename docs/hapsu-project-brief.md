@@ -1,6 +1,6 @@
 # Hapsu Project Brief
 
-> **Status:** v5 (2026-12-07). Condensed from Draft v4.6 and its seven amendments, which are merged into the text below. The detailed contracts (§6.2–6.9, §7, §9) moved to [`docs/spec/`](./spec/) under the same section numbers, so `brief §6.3` in code, tests and reports still resolves. Earlier wording: `git show bf49732:docs/hapsu-project-brief.md`.
+> **Status:** v5 (2026-12-07). Condensed from Draft v4.6 and its amendments, which are merged into the text below. The detailed contracts (§6.2–6.9, §7, §9) moved to [`docs/spec/`](./spec/) under the same section numbers, so `brief §6.3` in code, tests and reports still resolves. Earlier wording: `git show bf49732:docs/hapsu-project-brief.md`.
 > **Reading order:** this brief says what Hapsu is and what was decided. The spec files say exactly how each part must behave. [work-plan.md](./work-plan.md) says what is left to do.
 
 ## 1. Name and License
@@ -128,5 +128,6 @@ They live in the [work plan](./work-plan.md): the G2 freeze of the production st
 | 2026-12-04 (amendment 5) | `hapsu-cleanup` is renamed `hapsu-jobs` |
 | 2026-12-04 (amendment 6) | The import runs only on Cloudflare, inside `hapsu-jobs`. The PostHog key is kept as a temporary Worker secret |
 | 2026-12-05 (amendment 7) | MCP Apps: four UI-bound tools and one self-contained viewer served through `resources/read` |
+| 2026-12-05 (amendment 8) | Three-tier contract testing and one verification harness for all adapters and history imports ([design](./designs/protocol-verification-harness.md)); the real-service tier writes only synthetic data to dedicated projects and reads real-data samples read-only without committing exports |
 | 2026-12-05 | `hapsu auth` may store the deploy token in the OS keychain. No other credential is stored locally |
 | 2026-12-07 | Brief condensed; contracts moved to `docs/spec/` |

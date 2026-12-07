@@ -14,6 +14,7 @@ import {
 } from "react-native";
 import { type ActionId, isActionId, runAction, trafficRunning } from "./src/actions";
 import { resolveRecorderUrl, saveRecorderUrl } from "./src/config";
+import { driveH3 } from "./src/h3-driver";
 import { RecorderClient, type Scenario, type Status } from "./src/recorder";
 import { createSdks, type Sdks } from "./src/sdks";
 
@@ -33,7 +34,15 @@ const FREE_PLAY: { label: string; id: ActionId }[] = [
   { label: "P alias", id: "ph.alias" },
   { label: "P reset", id: "ph.reset" },
   { label: "P flush", id: "ph.flush" },
-  { label: "both flush", id: "both.flush" },
+  { label: "M track", id: "mp.track" },
+  { label: "M screen", id: "mp.screen" },
+  { label: "M identify", id: "mp.identify" },
+  { label: "M profile", id: "mp.set_profile" },
+  { label: "M group", id: "mp.group" },
+  { label: "M alias", id: "mp.alias" },
+  { label: "M reset", id: "mp.reset" },
+  { label: "M flush", id: "mp.flush" },
+  { label: "all flush", id: "both.flush" },
   { label: "probe", id: "probe" },
 ];
 
@@ -86,15 +95,20 @@ export default function App() {
       setRecorder(client);
       setUrlSource(source);
       setUrlDraft(url);
-      setSdks(createSdks(url));
       try {
+        const clients = await createSdks(url);
+        if (cancelled) return;
+        setSdks(clients);
         await client.device("app_start");
         const file = await client.scenarios();
         setScenarios(file.scenarios);
         setOnline(true);
         say(`recorder ${url} (${source})`);
+        if (__DEV__ && process.env.EXPO_PUBLIC_HAPSU_DRIVE_H3 === "1") {
+          await driveH3(client, clients, file.scenarios);
+        }
       } catch (error) {
-        say(`recorder ${url} unreachable: ${String(error)}`);
+        say(`recorder setup failed at ${url}: ${String(error)}`);
       }
     })();
     return () => {

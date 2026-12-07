@@ -157,7 +157,8 @@ IDs are provisional and follow the RevenueCat sequence (F6 → I9/I10 → M7 →
 | M9 | Query | `get_schema`: a `mixpanel` guide topic (SDK-generated event names, `$device:` IDs, no clock correction, duplicates from the web SDK); golden tests; `docs/guides/sql-guide.md` | F7 |
 | D13 | Docs | `docs/guides/sdks.md`: setup for the three SDKs and the cautions in §6 | I13 |
 
-- **I12 has no prerequisite** and can start now. Its measurements are the evidence for Decision 1. The device and emulator recordings are the longest step.
+- **I12 is carried out as task H3 of the verification harness** (2026-12-05; `docs/work-plan.md` track H, `docs/designs/protocol-verification-harness.md`). It follows H1a, H2a and H2b there, and records against a stub upstream because no Mixpanel adapter exists yet. If those tasks stall, I12 falls back to adding Mixpanel to the existing recorders as first written here. The device and emulator recordings are the longest step.
+- **The evidence for Decision 1 comes from two places.** How each SDK reacts to a status is measured by I12. What Mixpanel itself answers and keeps (an unknown token, time units, duplicates) is measured against a real project by harness task H5, which does not wait for I12.
 - Do not deploy any of this to the PoC 5 instance while its bill reconciliation is running.
 
 ---

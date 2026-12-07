@@ -1,0 +1,35 @@
+{
+  "format": 2,
+  "scenario": "consumer-journey",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "python",
+    "package": "mixpanel",
+    "version": "5.6.0"
+  },
+  "received_at": "2026-12-05T17:07:53.330Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/track",
+    "query": "",
+    "headers": {
+      "user-agent": "python-requests/2.34.2",
+      "content-type": "application/x-www-form-urlencoded"
+    },
+    "body_base64": "ZGF0YT0lN0IlMjJldmVudCUyMiUzQSUyMm9yZGVyX2NvbXBsZXRlZCUyMiUyQyUyMnByb3BlcnRpZXMlMjIlM0ElN0IlMjJ0b2tlbiUyMiUzQSUyMkZBS0VfTUlYUEFORUxfVE9LRU5fcHl0aG9uMDAwMDAxJTIyJTJDJTIyZGlzdGluY3RfaWQlMjIlM0ElMjJtcC1weS11c2VyLTElMjIlMkMlMjJ0aW1lJTIyJTNBMTc5NjQ5MDQ3My4zMjUzNzglMkMlMjIlMjRpbnNlcnRfaWQlMjIlM0ElMjIyOTEwMDY3NC1iMDQwLTUwZTAtYjk3Yi04NDdjNTlhMDRlMTMlMjIlMkMlMjJtcF9saWIlMjIlM0ElMjJweXRob24lMjIlMkMlMjIlMjRsaWJfdmVyc2lvbiUyMiUzQSUyMjUuNi4wJTIyJTJDJTIyYW1vdW50JTIyJTNBMTIwMDAlMkMlMjJjdXJyZW5jeSUyMiUzQSUyMktSVyUyMiUyQyUyMmhhcHN1X3N0ZXAlMjIlM0ElMjJtcC1weSUyMzElMjIlN0QlN0QmdmVyYm9zZT0xJmlwPTA=",
+    "body_text": "data=%7B%22event%22%3A%22order_completed%22%2C%22properties%22%3A%7B%22token%22%3A%22FAKE_MIXPANEL_TOKEN_python000001%22%2C%22distinct_id%22%3A%22mp-py-user-1%22%2C%22time%22%3A1796490473.325378%2C%22%24insert_id%22%3A%2229100674-b040-50e0-b97b-847c59a04e13%22%2C%22mp_lib%22%3A%22python%22%2C%22%24lib_version%22%3A%225.6.0%22%2C%22amount%22%3A12000%2C%22currency%22%3A%22KRW%22%2C%22hapsu_step%22%3A%22mp-py%231%22%7D%7D&verbose=1&ip=0"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

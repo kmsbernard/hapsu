@@ -223,6 +223,10 @@ Re-running post-processing for the same platform requires `--force` (deletes and
 
 ## 10. Troubleshooting
 
+### Scenario `baseline-mixpanel` (H3 / Mixpanel RN 4.1.0)
+
+Start the recorder with `--upstream stub --protocol mixpanel --sender rn-<ios|android|js> --format2-out fixtures` (or pass a scratch directory and move into `fixtures/`; `--format2-out` appends `mixpanel/<sender>/4.1.0/recorded-<ios|android|js>/` automatically and `--protocol mixpanel` avoids emitting Segment/PostHog fixtures during the session). Android must use `10.0.2.2` or LAN IP, never loopback; set `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` when recording `rn-js`. Run the `baseline-mixpanel` scenario button in the app to capture `/track/`, `/engage/`, and `/groups/` payloads.
+
 | Symptom | Fix |
 |---|---|
 | App shows disconnected from recorder | Verify the recorder is running. Emulator uses `10.0.2.2`, simulator uses `127.0.0.1`. On physical devices, enter your Mac's Wi-Fi IP in the app's Recorder URL, save, and restart the app. Allow incoming Node connections in macOS Firewall |
@@ -231,3 +235,34 @@ Re-running post-processing for the same platform requires `--force` (deletes and
 | Signing error on `npx expo run:ios` | Simulators need no signing. For physical devices, open `ios/HapsuRNRecorder.xcworkspace` in Xcode and set a Team |
 | Tapped the wrong step | Tap that scenario button again to restart from step 1. Prior runs stay in the folder, and post-processing uses the last run |
 | Recorder logs `upstream failed` | Confirm `pnpm install` was run at the repo root, and send the full console output |
+
+### Unattended Mixpanel recording on a disposable simulator
+
+Use a fresh recorder session for each sender and mode. Start Metro in the recorder app directory
+with `EXPO_PUBLIC_HAPSU_DRIVE_H3=1`. Set `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` only for `rn-js`.
+Set `EXPO_PUBLIC_HAPSU_RECORDER` to the emulator or simulator URL in section 3.
+The driver runs in a debug bundle and awaits SDK initialization before invoking the app actions.
+
+- **Payloads.** Stop the recorder app, start a fresh stub recorder with the sender and a scratch
+  `--format2-out` directory, then run `ctl.ts start baseline-mixpanel` before launching the app.
+  The driver runs the 14 checklist actions. Wait for the `h3-driver-finished` timeline mark and
+  the `after_reset` upload, terminate the app and run `ctl.ts stop`. Generate
+  `baseline-mixpanel.calls.json` with
+  `uv run --script harness/protocols/mixpanel/rn-results.py calls <baseline-run-dir>`.
+  Use the same scenario revision used to record the run when generating call facts.
+  Package only the completed baseline's numbered fixtures and its calls file.
+- **Faults.** Use a fresh stub recorder session without a fixture output directory. The host
+  driver clears only the recorder app's data between cases. Use a disposable virtual device
+  with the recorder app installed. From the repository root run one of the commands below.
+  `HAPSU_RECORDER` selects the host-side control URL (default `http://127.0.0.1:8787`).
+
+```sh
+uv run --script poc/5/rn-recorder/h3-faults.py android <emulator-serial>
+uv run --script poc/5/rn-recorder/h3-faults.py ios <simulator-udid> --ios-app <built-simulator.app>
+uv run --script harness/protocols/mixpanel/rn-results.py faults <fault-session-dir> --baseline <baseline-run-dir>
+```
+
+Each trial submits one named track call and flushes once. The driver follows that event across
+requests for 66 seconds from first receipt, ending earlier when a first-only fault recovers
+with HTTP 200. A dropped connection has recorder status 0. The output includes the exact
+planned response bodies, application headers and attempt timings.

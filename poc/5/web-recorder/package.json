@@ -8,6 +8,7 @@
   },
   "devDependencies": {
     "@segment/analytics-next": "1.84.4",
+    "mixpanel-browser": "2.87.0",
     "posthog-js": "1.455.4",
     "playwright": "1.65.1"
   }

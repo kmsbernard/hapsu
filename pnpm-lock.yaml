@@ -36,6 +36,9 @@ importers:
       '@cloudflare/workers-types':
         specifier: ^5.20261128.1
         version: 5.20261128.1
+      '@hapsu/harness':
+        specifier: workspace:*
+        version: link:../../harness
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -128,12 +131,37 @@ importers:
 
   e2e:
     devDependencies:
+      '@hapsu/harness':
+        specifier: workspace:*
+        version: link:../harness
+      '@hapsu/schema':
+        specifier: workspace:*
+        version: link:../packages/schema
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.7
       hapsu:
         specifier: workspace:*
         version: link:../packages/cli
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^4.1.0
+        version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(esbuild@0.28.2)(yaml@2.9.1))
+
+  harness:
+    dependencies:
+      '@hapsu/core':
+        specifier: workspace:*
+        version: link:../packages/core
+      '@hapsu/schema':
+        specifier: workspace:*
+        version: link:../packages/schema
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.7
       typescript:
         specifier: ^7.0.2
         version: 7.0.2

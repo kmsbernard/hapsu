@@ -1,0 +1,69 @@
+[
+  {
+    "dir": "fixtures/segment/python/2.4.0/",
+    "protocol": "segment",
+    "shape": "object-body",
+    "default_sender_id": "python",
+    "version": "2.4.0",
+    "origin": "recorded",
+    "upstream": "stub",
+    "default_received_at": "2026-11-28T18:37:03.000Z",
+    "default_client_ip": "192.0.2.10"
+  },
+  {
+    "dir": "fixtures/segment/python/2.4.0-contract/",
+    "protocol": "segment",
+    "shape": "object-body",
+    "default_sender_id": "python",
+    "version": "2.4.0",
+    "origin": "recorded",
+    "upstream": "worker",
+    "default_received_at": "2026-11-29T03:07:15.000Z",
+    "default_client_ip": "192.0.2.10"
+  },
+  {
+    "dir": "fixtures/segment/react-native/2.20.5/",
+    "protocol": "segment",
+    "shape": "object-body",
+    "default_sender_id": "rn-legacy",
+    "version": "2.20.5",
+    "origin": "constructed",
+    "upstream": "stub",
+    "default_received_at": "2026-11-28T18:41:03.000Z",
+    "default_client_ip": "192.0.2.10"
+  },
+  {
+    "dir": "fixtures/segment/react-native/2.24.2/recorded-android/",
+    "protocol": "segment",
+    "shape": "object-body",
+    "default_sender_id": "rn-android",
+    "version": "2.24.2",
+    "origin": "recorded",
+    "upstream": "worker",
+    "default_received_at": "2026-11-29T08:12:00.000Z",
+    "default_client_ip": "192.0.2.10"
+  },
+  {
+    "dir": "fixtures/segment/react-native/2.24.2/recorded-ios/",
+    "protocol": "segment",
+    "shape": "object-body",
+    "default_sender_id": "rn-ios",
+    "version": "2.24.2",
+    "origin": "recorded",
+    "upstream": "worker",
+    "default_received_at": "2026-11-29T09:47:00.000Z",
+    "default_client_ip": "192.0.2.10"
+  },
+  {
+    "dir": "apps/ingest/test/fixtures/recorded-web/",
+    "file_prefix": "segment-",
+    "protocol": "segment",
+    "shape": "multi-request",
+    "default_sender_id": "web",
+    "version": "1.84.4",
+    "origin": "recorded",
+    "upstream": "stub",
+    "default_received_at": "2026-11-29T15:50:00.000Z",
+    "default_client_ip": "192.0.2.10"
+  }
+]

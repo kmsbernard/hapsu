@@ -1,21 +1,17 @@
 /**
- * Where the recorder forwards SDK requests it does not answer itself.
+ * Where the RN recorder forwards SDK requests it does not answer with a planned fault (H2b, §8).
  *
- * - `worker` (default): `hapsu-ingest` from apps/ingest/wrangler.jsonc, started locally the
- *   way the live contract suite starts it (apps/ingest/contract/run.ts): wrangler's
- *   `createTestHarness()`, a test `INGEST_WRITE_KEYS` secret with the sample app's fake keys,
- *   and both Pipelines bindings overridden by service bindings to
- *   apps/ingest/contract/capture/worker.ts, whose `send()` logs the records. That makes the rows
- *   the Worker produced for every recorded request observable without a Cloudflare account.
- * - an `http(s)://` base URL: plain forwarding, e.g. to `wrangler dev` or a staging Worker.
- *   No rows are observed then.
- *
- * Requests to the harness are serialized, so the log lines read after each one belong to it.
+ * - `worker` (default): local `hapsu-ingest` via wrangler `createTestHarness()`, bound with
+ *   `harness/credentials.json` (`writeKeys`), observing rows and logs.
+ * - `stub`: manifest-driven stub upstream (`findStubResponse(manifest.wire, ...)`) for recording
+ *   protocols before an adapter exists.
+ * - an `http(s)://` base URL: plain forwarding.
  */
-
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
-import { FAKE_KEYS } from "./lib.ts";
+import { findStubResponse } from "../../../../harness/core/index.ts";
+import credentials from "../../../../harness/credentials.json" with { type: "json" };
+import { classifyRequest } from "./lib.ts";
 import { REPO_DIR } from "./scenarios.ts";
 
 export interface UpstreamRequest {
@@ -55,10 +51,8 @@ const CAPTURE_WORKER = join(APP_DIR, "contract", "capture", "worker.ts");
 const KEPT_RESPONSE_HEADERS = ["content-type", "retry-after"];
 const FORWARD_DROPPED = new Set(["host", "connection", "content-length", "transfer-encoding"]);
 
-export const WRITE_KEYS: Record<string, string> = {
-  [FAKE_KEYS.segment]: "rn_segment",
-  [FAKE_KEYS.posthog]: "rn_posthog",
-};
+/** Single source of truth for write keys (`harness/credentials.json`, §6.1). */
+export const WRITE_KEYS: Record<string, string> = { ...credentials.writeKeys };
 
 function forwardHeaders(headers: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
@@ -75,7 +69,6 @@ function keptResponseHeaders(headers: Headers): Record<string, string> {
   return out;
 }
 
-/** `console.log(object)` arrives `util.inspect`-formatted; see apps/ingest/contract/run.ts. */
 function parseInspected(message: string): Record<string, unknown> | null {
   try {
     return runInNewContext(`(${message})`, Object.create(null), { timeout: 50 }) as Record<
@@ -99,8 +92,42 @@ class Mutex {
   }
 }
 
+/** Manifest-driven stub upstream (`--upstream stub`, §6.1 / §8). */
+export function stubUpstream(): Upstream {
+  return {
+    label: "stub (manifest)",
+    projects: { ...WRITE_KEYS },
+    forward: async (req) => {
+      const { manifest } = classifyRequest(req.method, req.path, req.query, req.headers);
+      const stub = manifest
+        ? findStubResponse(manifest.wire, req.method.toUpperCase(), req.path)
+        : undefined;
+      if (!stub) {
+        return {
+          status: 404,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ error: "stub_unknown_route" }),
+          observed: null,
+        };
+      }
+      const body =
+        stub.status === 204
+          ? ""
+          : typeof stub.body === "string"
+            ? stub.body
+            : JSON.stringify(stub.body);
+      return {
+        status: stub.status,
+        headers: { "content-type": "application/json", ...(stub.headers ?? {}) },
+        body,
+        observed: null,
+      };
+    },
+    close: async () => {},
+  };
+}
+
 export async function startWorkerUpstream(): Promise<Upstream> {
-  // Resolved from the repository's root node_modules (pnpm install).
   const { createTestHarness } = await import("wrangler");
   const harness = createTestHarness({
     root: APP_DIR,
@@ -166,17 +193,13 @@ export async function startWorkerUpstream(): Promise<Upstream> {
           rows: [],
           edges: [],
         };
-        // Log lines reach the harness shortly after the response; wait for the request line.
         const isIngest =
-          /^\/(v1\/(b|batch|track|identify|screen|page|group|alias)|batch\/?|capture\/?)$/.test(
-            req.path,
-          );
+          classifyRequest(req.method, req.path, req.query, req.headers).kind === "ingest";
         for (let waited = 0; waited <= 1000; waited += 50) {
           collect(observed);
           if (!isIngest || observed.request_log !== null) break;
           await new Promise((r) => setTimeout(r, 50));
         }
-        // One more short read for rows that trail the request line.
         if (isIngest && res.status < 300) {
           await new Promise((r) => setTimeout(r, 50));
           collect(observed);

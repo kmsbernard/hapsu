@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "initial-purchase",
+  "seq": 1,
+  "origin": "constructed",
+  "upstream": "stub",
+  "sender": {
+    "id": "webhook",
+    "version": "1.0"
+  },
+  "received_at": "2026-12-04T02:00:00.000Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/webhooks/revenuecat",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "authorization": "Bearer FAKE_WEBHOOK_TOKEN_revenuecat",
+      "user-agent": "RevenueCat-Webhook/1.0",
+      "x-revenuecat-webhook-signature": "t=1796349600,v1=63b07115aa1be65254b9243f90781de462890c3c55af7f81ad99120fe574b8cb"
+    },
+    "body_base64": "eyJhcGlfdmVyc2lvbiI6IjEuMCIsImV2ZW50Ijp7ImlkIjoiMTIzNDU2NzgtMTIzNC0xMjM0LTEyMzQtMTIzNDU2Nzg5MDAxIiwiYXBwX2lkIjoiYXBwX2hhcHN1X3N5bnRoZXRpYyIsInR5cGUiOiJJTklUSUFMX1BVUkNIQVNFIiwiZXZlbnRfdGltZXN0YW1wX21zIjoxNzk2MzQ5NTkwMDAwLCJwcm9kdWN0X2lkIjoiY29tLmhhcHN1LnByby5tb250aGx5IiwicGVyaW9kX3R5cGUiOiJOT1JNQUwiLCJwdXJjaGFzZWRfYXRfbXMiOjE3OTYzNDk1ODYwMDAsImV4cGlyYXRpb25fYXRfbXMiOjE3OTg5NDE1OTAwMDAsImVudmlyb25tZW50IjoiUFJPRFVDVElPTiIsImVudGl0bGVtZW50X2lkIjoicHJvIiwiZW50aXRsZW1lbnRfaWRzIjpbInBybyJdLCJwcmVzZW50ZWRfb2ZmZXJpbmdfaWQiOiJkZWZhdWx0X29mZmVyaW5nIiwidHJhbnNhY3Rpb25faWQiOiJ0eF8xMjM0NTY3OC0xMjM0LTEyMzQtMTIzNC0xMjM0NTY3ODkwMDEiLCJvcmlnaW5hbF90cmFuc2FjdGlvbl9pZCI6InR4XzEyMzQ1Njc4LTEyMzQtMTIzNC0xMjM0LTEyMzQ1Njc4OTAwMSIsImlzX2ZhbWlseV9zaGFyZSI6ZmFsc2UsImNvdW50cnlfY29kZSI6IlVTIiwiYXBwX3VzZXJfaWQiOiJ1c2VyXzEyMzQ1Iiwib3JpZ2luYWxfYXBwX3VzZXJfaWQiOiIkUkNBbm9ueW1vdXNJRDo4N2M2MDQ5YzU4MDY5MjM4ZGNlMjk4NTM5MTZkNjI0YyIsImFsaWFzZXMiOlsiJFJDQW5vbnltb3VzSUQ6ODdjNjA0OWM1ODA2OTIzOGRjZTI5ODUzOTE2ZDYyNGMiXSwiY3VycmVuY3kiOiJVU0QiLCJwcmljZSI6NC45OSwicHJpY2VfaW5fcHVyY2hhc2VkX2N1cnJlbmN5Ijo0Ljk5LCJzdG9yZSI6IkFQUF9TVE9SRSIsInRha2Vob21lX3BlcmNlbnRhZ2UiOjAuNywidGF4X3BlcmNlbnRhZ2UiOjAsImNvbW1pc3Npb25fcGVyY2VudGFnZSI6MC4zLCJvZmZlcl9jb2RlIjpudWxsLCJzdWJzY3JpYmVyX2F0dHJpYnV0ZXMiOnsiJGVtYWlsIjp7InZhbHVlIjoic3ludGhldGljQGV4YW1wbGUudGVzdCIsInVwZGF0ZWRfYXRfbXMiOjE3OTYzNDk1NDAwMDB9LCIkaXAiOnsidmFsdWUiOiIyMDMuMC4xMTMuNDIiLCJ1cGRhdGVkX2F0X21zIjoxNzk2MzQ5NTQwMDAwfSwiJGFwbnNUb2tlbnMiOnsidmFsdWUiOiJzeW50aGV0aWMtYXBucy10b2tlbiIsInVwZGF0ZWRfYXRfbXMiOjE3OTYzNDk1NDAwMDB9LCIkZmNtVG9rZW5zIjp7InZhbHVlIjoic3ludGhldGljLWZjbS10b2tlbiIsInVwZGF0ZWRfYXRfbXMiOjE3OTYzNDk1NDAwMDB9LCIkcG9zdGhvZ1VzZXJJZCI6eyJ2YWx1ZSI6InBoX3VzZXJfMTIzNDUiLCJ1cGRhdGVkX2F0X21zIjoxNzk2MzQ5NTQwMDAwfSwicGxhbl90aWVyIjp7InZhbHVlIjoicHJvIiwidXBkYXRlZF9hdF9tcyI6MTc5NjM0OTU0MDAwMH19fX0=",
+    "body_text": "{\"api_version\":\"1.0\",\"event\":{\"id\":\"12345678-1234-1234-1234-123456789001\",\"app_id\":\"app_hapsu_synthetic\",\"type\":\"INITIAL_PURCHASE\",\"event_timestamp_ms\":1796349590000,\"product_id\":\"com.hapsu.pro.monthly\",\"period_type\":\"NORMAL\",\"purchased_at_ms\":1796349586000,\"expiration_at_ms\":1798941590000,\"environment\":\"PRODUCTION\",\"entitlement_id\":\"pro\",\"entitlement_ids\":[\"pro\"],\"presented_offering_id\":\"default_offering\",\"transaction_id\":\"tx_12345678-1234-1234-1234-123456789001\",\"original_transaction_id\":\"tx_12345678-1234-1234-1234-123456789001\",\"is_family_share\":false,\"country_code\":\"US\",\"app_user_id\":\"user_12345\",\"original_app_user_id\":\"$RCAnonymousID:87c6049c58069238dce29853916d624c\",\"aliases\":[\"$RCAnonymousID:87c6049c58069238dce29853916d624c\"],\"currency\":\"USD\",\"price\":4.99,\"price_in_purchased_currency\":4.99,\"store\":\"APP_STORE\",\"takehome_percentage\":0.7,\"tax_percentage\":0,\"commission_percentage\":0.3,\"offer_code\":null,\"subscriber_attributes\":{\"$email\":{\"value\":\"synthetic@example.test\",\"updated_at_ms\":1796349540000},\"$ip\":{\"value\":\"203.0.113.42\",\"updated_at_ms\":1796349540000},\"$apnsTokens\":{\"value\":\"synthetic-apns-token\",\"updated_at_ms\":1796349540000},\"$fcmTokens\":{\"value\":\"synthetic-fcm-token\",\"updated_at_ms\":1796349540000},\"$posthogUserId\":{\"value\":\"ph_user_12345\",\"updated_at_ms\":1796349540000},\"plan_tier\":{\"value\":\"pro\",\"updated_at_ms\":1796349540000}}}}"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  }
+}

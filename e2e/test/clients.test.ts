@@ -1,5 +1,11 @@
+import { posthogManifest, segmentManifest } from "@hapsu/harness/protocols";
 import { describe, expect, it } from "vitest";
-import { listInstanceResources, triggerWorkflow, waitWorkflowInstance } from "../src/clients.ts";
+import {
+  buildIngestFixture,
+  listInstanceResources,
+  triggerWorkflow,
+  waitWorkflowInstance,
+} from "../src/clients.ts";
 import { Redactor } from "../src/redact.ts";
 
 const INSTANCE = "hapsu-e2e-abc123";
@@ -127,4 +133,31 @@ describe("independent prefix inventory", () => {
       ).rejects.toThrow();
     },
   );
+});
+
+describe("H8 manifest-rendered E2E fixtures (§6.4, §10)", () => {
+  it("renders Segment and PostHog batches through protocol manifests and decodes cleanly to expected events", async () => {
+    const fixture = buildIngestFixture("run-h8-test", new Date("2026-12-06T12:00:00.000Z"));
+    const batches = fixture.renderRequests("wk_test_key_h8");
+    expect(batches).toHaveLength(2);
+
+    const byProto = new Map(batches.map((b) => [b.protocol, b]));
+    const seg = byProto.get("segment");
+    const ph = byProto.get("posthog");
+    if (!seg || !ph) throw new Error("expected segment and posthog batches");
+    expect(seg.request.path).toBe("/v1/batch");
+    expect(ph.request.path).toBe("/batch/");
+
+    const segDecoded = await segmentManifest.wire.decode(seg.request);
+    const segEvents = segmentManifest.wire.events(segDecoded, seg.request);
+    const phDecoded = await posthogManifest.wire.decode(ph.request);
+    const phEvents = posthogManifest.wire.events(phDecoded, ph.request);
+
+    const renderedIds = [...segEvents, ...phEvents].map((e) => e.id);
+    expect(renderedIds).toEqual(fixture.expectedEvents.map((e) => e.event_id));
+    expect(fixture.expectedEdgeEventIds).toEqual(["e2e-run-h8-test-seg-2", "e2e-run-h8-test-ph-2"]);
+    // Manifest-pinned SDK versions propagate automatically without duplication in e2e/src/fixture.ts.
+    expect(segmentManifest.wire.findKeys(segDecoded, seg.request)).toContain("wk_test_key_h8");
+    expect(posthogManifest.wire.findKeys(phDecoded, ph.request)).toContain("wk_test_key_h8");
+  });
 });

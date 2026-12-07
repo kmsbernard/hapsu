@@ -1,0 +1,44 @@
+{
+  "calls": [
+    {
+      "marker": "mp-py#1",
+      "kind": "track",
+      "name": "order_completed",
+      "user": "mp-py-user-1"
+    },
+    {
+      "marker": "mp-py#2",
+      "kind": "track",
+      "name": "결제_완료 🎉",
+      "user": "mp-py-user-1"
+    },
+    {
+      "marker": "mp-py#3",
+      "kind": "track",
+      "name": "server_user_id_only",
+      "user": "mp-py-user-1"
+    },
+    {
+      "marker": "mp-py#4",
+      "kind": "identify",
+      "user": "mp-py-user-1",
+      "edge": true
+    },
+    {
+      "marker": "mp-py#5",
+      "kind": "set_profile",
+      "user": "mp-py-user-1"
+    },
+    {
+      "marker": "mp-py#6",
+      "kind": "set_profile",
+      "user": "mp-py-user-1"
+    },
+    {
+      "marker": "mp-py#7",
+      "kind": "group",
+      "groupType": "company",
+      "groupId": "acme"
+    }
+  ]
+}

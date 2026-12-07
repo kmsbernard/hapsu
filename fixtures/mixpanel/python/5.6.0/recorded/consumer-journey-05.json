@@ -1,0 +1,35 @@
+{
+  "format": 2,
+  "scenario": "consumer-journey",
+  "seq": 5,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "python",
+    "package": "mixpanel",
+    "version": "5.6.0"
+  },
+  "received_at": "2026-12-05T17:07:53.333Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/engage",
+    "query": "",
+    "headers": {
+      "user-agent": "python-requests/2.34.2",
+      "content-type": "application/x-www-form-urlencoded"
+    },
+    "body_base64": "ZGF0YT0lN0IlMjIlMjR0b2tlbiUyMiUzQSUyMkZBS0VfTUlYUEFORUxfVE9LRU5fcHl0aG9uMDAwMDAxJTIyJTJDJTIyJTI0dGltZSUyMiUzQTE3OTY0OTA0NzMuMzMyOTkyJTJDJTIyJTI0ZGlzdGluY3RfaWQlMjIlM0ElMjJtcC1weS11c2VyLTElMjIlMkMlMjIlMjRzZXQlMjIlM0ElN0IlMjJwbGFuJTIyJTNBJTIycHJvJTIyJTJDJTIyaGFwc3Vfc3RlcCUyMiUzQSUyMm1wLXB5JTIzNSUyMiU3RCU3RCZ2ZXJib3NlPTEmaXA9MA==",
+    "body_text": "data=%7B%22%24token%22%3A%22FAKE_MIXPANEL_TOKEN_python000001%22%2C%22%24time%22%3A1796490473.332992%2C%22%24distinct_id%22%3A%22mp-py-user-1%22%2C%22%24set%22%3A%7B%22plan%22%3A%22pro%22%2C%22hapsu_step%22%3A%22mp-py%235%22%7D%7D&verbose=1&ip=0"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}
