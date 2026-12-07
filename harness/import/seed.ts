@@ -220,10 +220,8 @@ export async function runSeedCommand(
   }
 
   const dayLock = acquireSeedDayLock(state.stateDir, spec.service, day);
-  if (!dayLock) {
-    console.error(
-      `BLOCKED_ENV: another seed run for ${spec.service}/seeded day ${day} is already in progress.`,
-    );
+  if (!dayLock.acquired) {
+    console.error(`BLOCKED_ENV: ${dayLock.detail}`);
     return 2;
   }
 

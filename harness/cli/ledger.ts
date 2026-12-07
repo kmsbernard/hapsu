@@ -203,8 +203,6 @@ export function readSeedLedger(stateDir: string, service: string): SeedLedger {
   };
 }
 
-const SEED_DAY_LOCK_STALE_MS = 5 * 60 * 1000;
-
 interface SeedDayLockPayload {
   readonly pid: number;
   readonly token: string;
@@ -230,32 +228,31 @@ function parseSeedDayLock(raw: string): SeedDayLockPayload | null {
   }
 }
 
-function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code !== "ESRCH";
-  }
-}
-
-export interface SeedDayLockHandle {
-  readonly lockPath: string;
-  release(): void;
-}
+export type SeedDayLockResult =
+  | {
+      readonly acquired: true;
+      readonly lockPath: string;
+      release(): void;
+    }
+  | {
+      readonly acquired: false;
+      readonly lockPath: string;
+      readonly detail: string;
+    };
 
 /**
- * Reserves `(service, day)` exclusively before sending a seed slice so concurrent invocations
- * cannot deliver overlapping writes to the same UTC day. Fail-fast: returns `null` if an active
- * lock is already held. Live owners stay exclusive across delays/suspension (never evicted by
- * mtime while their PID is alive), and `release()` only unlinks if the lock file still matches
- * this handle's unique ownership token.
+ * Reserves `(service, day)` exclusively via a single atomic `O_CREAT | O_EXCL` (`"wx"`) open so
+ * overlapping invocations cannot send duplicate slices to the same UTC day.
+ *
+ * Fail-closed: NEVER auto-unlinks an existing reservation (even if abandoned or corrupt), avoiding
+ * TOCTOU races between concurrent reclaimers and preventing accidental re-sends after a mid-send
+ * crash. `release()` verifies the handle's unique ownership token before unlinking.
  */
 export function acquireSeedDayLock(
   stateDir: string,
   service: string,
   day: string,
-): SeedDayLockHandle | null {
+): SeedDayLockResult {
   const dir = path.join(stateDir, "ledger");
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const lockPath = path.join(dir, `seed-${service}-${day}.lock`);
@@ -266,62 +263,48 @@ export function acquireSeedDayLock(
     acquired_at: new Date().toISOString(),
   })}\n`;
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  try {
+    const fd = fs.openSync(lockPath, "wx", 0o600);
     try {
-      const fd = fs.openSync(lockPath, "wx", 0o600);
-      try {
-        fs.writeFileSync(fd, payload, "utf8");
-      } finally {
-        fs.closeSync(fd);
-      }
-      let released = false;
-      return {
-        lockPath,
-        release() {
-          if (released) return;
-          released = true;
-          try {
-            const current = parseSeedDayLock(fs.readFileSync(lockPath, "utf8"));
-            if (current?.token !== token) return;
-            fs.unlinkSync(lockPath);
-          } catch {
-            // ignore already removed
-          }
-        },
-      };
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code !== "EEXIST") throw err;
-      try {
-        const stat = fs.statSync(lockPath);
-        const existing = parseSeedDayLock(fs.readFileSync(lockPath, "utf8"));
-        if (existing) {
-          if (isProcessAlive(existing.pid)) {
-            return null;
-          }
-          // Owner process is confirmed dead (ESRCH): evict dead lock only if still the same token.
-          const reread = parseSeedDayLock(fs.readFileSync(lockPath, "utf8"));
-          if (reread?.token === existing.token) {
-            fs.unlinkSync(lockPath);
-            continue;
-          }
-          return null;
-        }
-        // Unparseable/corrupt lock file: evict only after stale grace window.
-        if (Date.now() - stat.mtimeMs > SEED_DAY_LOCK_STALE_MS) {
-          fs.unlinkSync(lockPath);
-          continue;
-        }
-      } catch (readErr) {
-        if ((readErr as NodeJS.ErrnoException).code === "ENOENT") {
-          continue;
-        }
-        return null;
-      }
-      return null;
+      fs.writeFileSync(fd, payload, "utf8");
+    } finally {
+      fs.closeSync(fd);
     }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== "EEXIST") throw err;
+    let holderInfo = "active or abandoned/unreadable reservation";
+    try {
+      const existing = parseSeedDayLock(fs.readFileSync(lockPath, "utf8"));
+      if (existing) {
+        holderInfo = `pid=${existing.pid}, acquired_at=${existing.acquired_at}`;
+      }
+    } catch {
+      // keep fallback holderInfo
+    }
+    return {
+      acquired: false,
+      lockPath,
+      detail: `seed reservation lock already exists (${holderInfo}): ${lockPath}. Wait for the running seed to finish, or inspect vendor state and remove the lock file manually if a prior run crashed.`,
+    };
   }
-  return null;
+
+  let released = false;
+  return {
+    acquired: true,
+    lockPath,
+    release() {
+      if (released) return;
+      released = true;
+      try {
+        const current = parseSeedDayLock(fs.readFileSync(lockPath, "utf8"));
+        if (current?.token !== token) return;
+        fs.unlinkSync(lockPath);
+      } catch {
+        // ignore already removed
+      }
+    },
+  };
 }
 
 export function writeSeedLedgerRecord(

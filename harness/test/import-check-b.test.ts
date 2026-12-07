@@ -402,48 +402,77 @@ describe("H6a PostHog ImportSpec & Check B (§9.2, §9.4)", () => {
     }
   });
 
-  it("keeps live seed-day locks exclusive past stale threshold, enforces ownership-safe release, and reclaims dead-PID locks", () => {
+  it("keeps seed-day locks fail-closed across delays, ownership-safe on release, and blocks concurrent reclaimers on abandoned/corrupt reservations", async () => {
     const tmp = makeSeededStateDir();
+    const saved = new Map<string, string | undefined>();
+    saved.set("HAPSU_HARNESS_STATE_DIR", process.env.HAPSU_HARNESS_STATE_DIR);
+    for (const k of Object.keys(process.env)) {
+      if (k.startsWith("HAPSU_HARNESS_POSTHOG_")) {
+        saved.set(k, process.env[k]);
+        delete process.env[k];
+      }
+    }
+    process.env.HAPSU_HARNESS_STATE_DIR = tmp.dir;
+
     try {
       // 1. Live owner stays exclusive even after mtime exceeds 5 minutes (e.g. delay or suspension).
       const lock1 = acquireSeedDayLock(tmp.dir, "posthog", "2026-12-11");
-      if (!lock1) throw new Error("expected lock1 to succeed");
+      if (!lock1.acquired) throw new Error("expected lock1 to succeed");
       const tenMinAgo = new Date(Date.now() - 10 * 60 * 1000);
       fs.utimesSync(lock1.lockPath, tenMinAgo, tenMinAgo);
-      expect(acquireSeedDayLock(tmp.dir, "posthog", "2026-12-11")).toBeNull();
+      expect(acquireSeedDayLock(tmp.dir, "posthog", "2026-12-11").acquired).toBe(false);
 
       // 2. Ownership-safe release: if another owner holds the lock path, releasing lock1 must NOT
       // delete lock2 or allow a third caller in.
       fs.unlinkSync(lock1.lockPath);
       const lock2 = acquireSeedDayLock(tmp.dir, "posthog", "2026-12-11");
-      if (!lock2) throw new Error("expected lock2 to succeed");
+      if (!lock2.acquired) throw new Error("expected lock2 to succeed");
       lock1.release();
       expect(fs.existsSync(lock2.lockPath)).toBe(true);
-      expect(acquireSeedDayLock(tmp.dir, "posthog", "2026-12-11")).toBeNull();
+      expect(acquireSeedDayLock(tmp.dir, "posthog", "2026-12-11").acquired).toBe(false);
       lock2.release();
       expect(fs.existsSync(lock2.lockPath)).toBe(false);
 
-      // 3. Dead-PID lock (ESRCH) is reclaimed cleanly.
+      // 3. Abandoned dead-PID reservation & corrupt reservation: NEVER auto-unlinked; two concurrent
+      // callers both fail closed with BLOCKED_ENV (exit 2) and 0 fetches.
+      let fetchCalls = 0;
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        fetchCalls++;
+        return new Response(JSON.stringify({ status: "Ok" }), { status: 200 });
+      });
+
       const deadLockPath = path.join(tmp.dir, "ledger", "seed-posthog-2026-12-12.lock");
       fs.mkdirSync(path.dirname(deadLockPath), { recursive: true, mode: 0o700 });
       fs.writeFileSync(
         deadLockPath,
-        `${JSON.stringify({ pid: 999_999, token: "dead-owner", acquired_at: new Date().toISOString() })}\n`,
+        `${JSON.stringify({ pid: 999_999, token: "dead-owner", acquired_at: "2026-12-12T01:00:00.000Z" })}\n`,
         { encoding: "utf8", mode: 0o600 },
       );
-      const killSpy = vi.spyOn(process, "kill").mockImplementation((pid: number) => {
-        if (pid === 999_999) {
-          const err = new Error("ESRCH") as NodeJS.ErrnoException;
-          err.code = "ESRCH";
-          throw err;
-        }
-        return true;
-      });
-      const reclaimed = acquireSeedDayLock(tmp.dir, "posthog", "2026-12-12");
-      if (!reclaimed) throw new Error("expected dead-PID lock reclaim to succeed");
-      killSpy.mockRestore();
-      reclaimed.release();
+      fs.utimesSync(deadLockPath, tenMinAgo, tenMinAgo);
+
+      const [r1, r2] = await Promise.all([
+        runSeedCommand(["posthog"], { now: new Date("2026-12-12T12:00:00.000Z") }),
+        runSeedCommand(["posthog"], { now: new Date("2026-12-12T12:00:00.000Z") }),
+      ]);
+      expect([r1, r2]).toEqual([2, 2]);
+      expect(fetchCalls).toBe(0);
+      expect(fs.existsSync(deadLockPath)).toBe(true);
+
+      const corruptLockPath = path.join(tmp.dir, "ledger", "seed-posthog-2026-12-13.lock");
+      fs.writeFileSync(corruptLockPath, "not-valid-json", { encoding: "utf8", mode: 0o600 });
+      fs.utimesSync(corruptLockPath, tenMinAgo, tenMinAgo);
+      const [c1, c2] = await Promise.all([
+        runSeedCommand(["posthog"], { now: new Date("2026-12-13T12:00:00.000Z") }),
+        runSeedCommand(["posthog"], { now: new Date("2026-12-13T12:00:00.000Z") }),
+      ]);
+      expect([c1, c2]).toEqual([2, 2]);
+      expect(fetchCalls).toBe(0);
+      expect(fs.existsSync(corruptLockPath)).toBe(true);
     } finally {
+      for (const [k, v] of saved) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
       tmp.cleanup();
     }
   });
