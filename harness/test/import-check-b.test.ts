@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readSeedLedger, writeSeedLedgerRecord } from "../cli/ledger.ts";
+import { acquireSeedDayLock, readSeedLedger, writeSeedLedgerRecord } from "../cli/ledger.ts";
 import { runCheckB } from "../import/check-b.ts";
 import { runSeedCommand } from "../import/seed.ts";
 import {
@@ -398,6 +398,52 @@ describe("H6a PostHog ImportSpec & Check B (§9.2, §9.4)", () => {
         if (v === undefined) delete process.env[k];
         else process.env[k] = v;
       }
+      tmp.cleanup();
+    }
+  });
+
+  it("keeps live seed-day locks exclusive past stale threshold, enforces ownership-safe release, and reclaims dead-PID locks", () => {
+    const tmp = makeSeededStateDir();
+    try {
+      // 1. Live owner stays exclusive even after mtime exceeds 5 minutes (e.g. delay or suspension).
+      const lock1 = acquireSeedDayLock(tmp.dir, "posthog", "2026-12-11");
+      if (!lock1) throw new Error("expected lock1 to succeed");
+      const tenMinAgo = new Date(Date.now() - 10 * 60 * 1000);
+      fs.utimesSync(lock1.lockPath, tenMinAgo, tenMinAgo);
+      expect(acquireSeedDayLock(tmp.dir, "posthog", "2026-12-11")).toBeNull();
+
+      // 2. Ownership-safe release: if another owner holds the lock path, releasing lock1 must NOT
+      // delete lock2 or allow a third caller in.
+      fs.unlinkSync(lock1.lockPath);
+      const lock2 = acquireSeedDayLock(tmp.dir, "posthog", "2026-12-11");
+      if (!lock2) throw new Error("expected lock2 to succeed");
+      lock1.release();
+      expect(fs.existsSync(lock2.lockPath)).toBe(true);
+      expect(acquireSeedDayLock(tmp.dir, "posthog", "2026-12-11")).toBeNull();
+      lock2.release();
+      expect(fs.existsSync(lock2.lockPath)).toBe(false);
+
+      // 3. Dead-PID lock (ESRCH) is reclaimed cleanly.
+      const deadLockPath = path.join(tmp.dir, "ledger", "seed-posthog-2026-12-12.lock");
+      fs.mkdirSync(path.dirname(deadLockPath), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(
+        deadLockPath,
+        `${JSON.stringify({ pid: 999_999, token: "dead-owner", acquired_at: new Date().toISOString() })}\n`,
+        { encoding: "utf8", mode: 0o600 },
+      );
+      const killSpy = vi.spyOn(process, "kill").mockImplementation((pid: number) => {
+        if (pid === 999_999) {
+          const err = new Error("ESRCH") as NodeJS.ErrnoException;
+          err.code = "ESRCH";
+          throw err;
+        }
+        return true;
+      });
+      const reclaimed = acquireSeedDayLock(tmp.dir, "posthog", "2026-12-12");
+      if (!reclaimed) throw new Error("expected dead-PID lock reclaim to succeed");
+      killSpy.mockRestore();
+      reclaimed.release();
+    } finally {
       tmp.cleanup();
     }
   });
