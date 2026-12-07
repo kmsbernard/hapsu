@@ -152,6 +152,12 @@ export function createPostHogImportSpec(options?: {
         );
       }
       const host = seeded.host.replace(/\/$/, "");
+      if (!/^https:\/\/[^/\s]+$/i.test(host)) {
+        throw new OracleBlockedError(
+          "BLOCKED_ENV",
+          "posthog/seeded host must be a valid HTTPS origin",
+        );
+      }
       const fakeKey = posthogManifest.wire.fakeKeys.python ?? "";
       let eventCount = 0;
 
@@ -164,11 +170,20 @@ export function createPostHogImportSpec(options?: {
         } catch {
           // ignore
         }
-        const res = await fetch(`${host}${req.path}${req.query ? `?${req.query}` : ""}`, {
-          method: req.method,
-          headers: req.headers,
-          body: outgoing,
-        });
+        let res: Response;
+        try {
+          res = await fetch(`${host}${req.path}${req.query ? `?${req.query}` : ""}`, {
+            method: req.method,
+            headers: req.headers,
+            body: outgoing,
+          });
+        } catch (err) {
+          throw new OracleBlockedError(
+            "BLOCKED_ENV",
+            `PostHog seeded capture network error: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        await res.text();
         if (res.status === 401 || res.status === 403) {
           throw new OracleBlockedError(
             "BLOCKED_CREDENTIALS",

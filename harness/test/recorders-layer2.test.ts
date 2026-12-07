@@ -222,6 +222,7 @@ describe("H2a & H2b protocol-agnostic recorders", () => {
       "harness/import/check-types.ts",
       "harness/import/check-b.ts",
       "harness/import/check-c.ts",
+      "harness/import/seed.ts",
       "apps/ingest/contract/run.ts",
       "apps/ingest/contract/sdk/harness.py",
       "poc/5/web-recorder/record.mjs",

@@ -3,8 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { writeSeedLedgerRecord } from "../cli/ledger.ts";
+import { readSeedLedger, writeSeedLedgerRecord } from "../cli/ledger.ts";
 import { runCheckB } from "../import/check-b.ts";
+import { runSeedCommand } from "../import/seed.ts";
 import {
   DEFAULT_SEED as DEFAULT_V1_SEED,
   generatePostHogSeedSlice,
@@ -185,6 +186,77 @@ describe("H6a PostHog ImportSpec & Check B (§9.2, §9.4)", () => {
     } finally {
       if (prevEnv === undefined) delete process.env.HAPSU_HARNESS_STATE_DIR;
       else process.env.HAPSU_HARNESS_STATE_DIR = prevEnv;
+      tmp.cleanup();
+    }
+  });
+
+  it("dispatches `pnpm harness seed` through CheckableImportSpec (v2 on render) with midnight, phx_, and idempotency guards", async () => {
+    const tmp = makeSeededStateDir();
+    const saved = new Map<string, string | undefined>();
+    saved.set("HAPSU_HARNESS_STATE_DIR", process.env.HAPSU_HARNESS_STATE_DIR);
+    for (const k of Object.keys(process.env)) {
+      if (k.startsWith("HAPSU_HARNESS_POSTHOG_")) {
+        saved.set(k, process.env[k]);
+        delete process.env[k];
+      }
+    }
+    process.env.HAPSU_HARNESS_STATE_DIR = tmp.dir;
+
+    try {
+      // Unknown service -> exit 1; UNAVAILABLE service -> exit 2.
+      expect(await runSeedCommand(["unknown-svc"])).toBe(1);
+      expect(await runSeedCommand(["segment"])).toBe(2);
+
+      // Midnight guard blocks within 10 min of UTC midnight.
+      expect(await runSeedCommand(["posthog"], { now: new Date("2026-12-07T00:05:00.000Z") })).toBe(
+        2,
+      );
+
+      // Dry-run works offline with v2.
+      expect(
+        await runSeedCommand(["posthog", "--dry-run"], {
+          now: new Date("2026-12-07T03:30:00.000Z"),
+        }),
+      ).toBe(0);
+
+      // Live mocked delivery uses v2 (`posthogManifest.wire.render`, 9 events) and substitutes real write key.
+      const capturedBodies: string[] = [];
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+        capturedBodies.push(String(init?.body ?? ""));
+        return new Response(JSON.stringify({ status: "Ok" }), { status: 200 });
+      });
+
+      const code = await runSeedCommand(["posthog"], {
+        now: new Date("2026-12-07T03:30:00.000Z"),
+      });
+      expect(code).toBe(0);
+      expect(capturedBodies).toHaveLength(1);
+      const sent = JSON.parse(capturedBodies[0] as string) as {
+        api_key: string;
+        batch: { uuid: string; properties: { $lib?: string } }[];
+      };
+      expect(sent.api_key).toBe("phc_FAKE_SEEDED_KEY");
+      expect(sent.batch).toHaveLength(9);
+      expect(sent.batch[0]?.properties.$lib).toBe("posthog-python");
+
+      // Ledger records v2 receipt and second run is idempotent (ALREADY_SEEDED, 0 extra network calls).
+      const ledger = readSeedLedger(tmp.dir, "posthog");
+      expect(ledger.days["2026-12-07"]).toMatchObject({
+        day: "2026-12-07",
+        generator_version: "v2",
+        seed: POSTHOG_DEFAULT_SEED_V2,
+        event_count: 9,
+      });
+      const secondCode = await runSeedCommand(["posthog"], {
+        now: new Date("2026-12-07T04:00:00.000Z"),
+      });
+      expect(secondCode).toBe(0);
+      expect(capturedBodies).toHaveLength(1);
+    } finally {
+      for (const [k, v] of saved) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
       tmp.cleanup();
     }
   });

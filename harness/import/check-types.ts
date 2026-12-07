@@ -33,6 +33,7 @@ export interface CheckableImportSpec extends ImportSpec {
   readonly service: string;
   readonly protocol: string;
   readonly currentGeneratorVersion: string;
+  readonly defaultSeed: string;
   readonly supportedGeneratorVersions: readonly string[];
   computeExpectedSlice(args: {
     readonly generatorVersion: string;
