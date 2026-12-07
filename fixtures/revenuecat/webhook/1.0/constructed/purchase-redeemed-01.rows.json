@@ -1,0 +1,44 @@
+{
+  "events": [
+    {
+      "project_id": "proj_revenuecat",
+      "event_id": "12345678-1234-1234-1234-123456789010",
+      "received_at": "2026-12-04T02:09:00.000000Z",
+      "occurred_at": "2026-12-04T02:08:50.000000Z",
+      "original_at": "2026-12-04T02:08:50.000000Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "rc_purchase_redeemed_event",
+      "distinct_id": "user_redeemer_1",
+      "distinct_id_kind": "user",
+      "user_id": "user_redeemer_1",
+      "platform": "server",
+      "properties": {
+        "app_id": "app_hapsu_synthetic",
+        "type": "PURCHASE_REDEEMED",
+        "store": "RC_BILLING",
+        "environment": "PRODUCTION",
+        "redeemed_from": ["$RCAnonymousID:abc123def4564789ab12345fedcba321"],
+        "redeemed_by": ["user_redeemer_1"],
+        "redemption_outcome": "alias",
+        "redemption_platform": "ios",
+        "product_id": "com.hapsu.pro.monthly",
+        "entitlement_ids": ["pro"],
+        "workflow_id": "wf_synthetic_1",
+        "workflow_step_id": "step_synthetic_1",
+        "trace_id": "trace_synthetic_1"
+      },
+      "context": {
+        "library": {
+          "name": "revenuecat-webhook",
+          "version": "1.0"
+        }
+      },
+      "source_protocol": "revenuecat",
+      "sdk_name": "revenuecat-webhook",
+      "sdk_version": "1.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

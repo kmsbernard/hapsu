@@ -16,5 +16,15 @@
     "files_written": 6,
     "new_fixtures": 6,
     "summary": "First generation: 6 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-07T13:43:04.795Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "Add RevenueCat constructed fixtures for trial-converted, trial-cancelled, transfer, purchase-redeemed, and invoice-issuance cross-checked against official RevenueCat docs (Option A)",
+    "protocol": "revenuecat",
+    "files_written": 5,
+    "new_fixtures": 5,
+    "summary": "First generation: 5 new fixture(s)"
   }
 ]

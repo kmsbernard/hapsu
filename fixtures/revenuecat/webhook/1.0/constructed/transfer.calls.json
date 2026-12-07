@@ -1,0 +1,10 @@
+{
+  "calls": [
+    {
+      "kind": "track",
+      "name": "TRANSFER",
+      "expectedEventName": "rc_transfer_event",
+      "user": "user_transfer_dest_1"
+    }
+  ]
+}

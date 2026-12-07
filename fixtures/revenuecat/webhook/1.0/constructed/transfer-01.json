@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "transfer",
+  "seq": 1,
+  "origin": "constructed",
+  "upstream": "stub",
+  "sender": {
+    "id": "webhook",
+    "version": "1.0"
+  },
+  "received_at": "2026-12-04T02:08:00.000Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/webhooks/revenuecat",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "authorization": "Bearer FAKE_WEBHOOK_TOKEN_revenuecat",
+      "user-agent": "RevenueCat-Webhook/1.0",
+      "x-revenuecat-webhook-signature": "t=1796350080,v1=ef3d8b7a071e24ab27d9e31b9c6f8a93f7da54ae5737fde38dfed581569290b8"
+    },
+    "body_base64": "eyJhcGlfdmVyc2lvbiI6IjEuMCIsImV2ZW50Ijp7ImlkIjoiMTIzNDU2NzgtMTIzNC0xMjM0LTEyMzQtMTIzNDU2Nzg5MDA5IiwiYXBwX2lkIjoiYXBwX2hhcHN1X3N5bnRoZXRpYyIsInR5cGUiOiJUUkFOU0ZFUiIsImV2ZW50X3RpbWVzdGFtcF9tcyI6MTc5NjM1MDA3MDAwMCwic3RvcmUiOiJBUFBfU1RPUkUiLCJlbnZpcm9ubWVudCI6IlBST0RVQ1RJT04iLCJ0cmFuc2ZlcnJlZF9mcm9tIjpbIiRSQ0Fub255bW91c0lEOjAwMDA1YTFjNjA5MTRmODFiZTc3ZjBhODNhMjcxYWI2Il0sInRyYW5zZmVycmVkX3RvIjpbInVzZXJfdHJhbnNmZXJfZGVzdF8xIl19fQ==",
+    "body_text": "{\"api_version\":\"1.0\",\"event\":{\"id\":\"12345678-1234-1234-1234-123456789009\",\"app_id\":\"app_hapsu_synthetic\",\"type\":\"TRANSFER\",\"event_timestamp_ms\":1796350070000,\"store\":\"APP_STORE\",\"environment\":\"PRODUCTION\",\"transferred_from\":[\"$RCAnonymousID:00005a1c60914f81be77f0a83a271ab6\"],\"transferred_to\":[\"user_transfer_dest_1\"]}}"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "calls": [
+    {
+      "kind": "track",
+      "name": "INVOICE_ISSUANCE",
+      "expectedEventName": "rc_invoice_issuance_event",
+      "user": "user_invoice_1"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "calls": [
+    {
+      "kind": "track",
+      "name": "PURCHASE_REDEEMED",
+      "expectedEventName": "rc_purchase_redeemed_event",
+      "user": "user_redeemer_1",
+      "properties": {
+        "workflow_id": "wf_synthetic_1",
+        "workflow_step_id": "step_synthetic_1",
+        "trace_id": "trace_synthetic_1"
+      }
+    }
+  ]
+}

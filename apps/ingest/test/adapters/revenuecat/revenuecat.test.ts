@@ -163,6 +163,24 @@ describe("RevenueCat HMAC signature verification (brief 6.2)", () => {
     expect(res).toEqual({ ok: true });
   });
 
+  it("matches an independent HMAC-SHA256 vector from RevenueCat's official Python docs (UTF-8 + whitespace)", async () => {
+    // Generated with RevenueCat's published Python snippet (webhooks.md):
+    // hmac.new(secret.encode("utf-8"), f"{ts}.".encode("utf-8") + payload, hashlib.sha256).hexdigest()
+    const refSecret = "rc_whsec_official_ref_secret_2026";
+    const refTs = 1796349600; // 2026-12-04T02:00:00Z
+    const refBody = new TextEncoder().encode(
+      '{\n  "api_version": "1.0",\n  "event": {\n    "id": "ref-py-01",\n    "type": "INITIAL_PURCHASE",\n    "subscriber_attributes": {"$displayName": {"value": "민식 🚀"}}\n  }\n}\n',
+    );
+    const refHeader = `t=${refTs},v1=6a940e786c37106c58daf6233e8c5822010def59ef1a413c05986e71c930bdbb`;
+    const res = await verifyRevenueCatSignature(
+      makeReq({ [REVENUECAT_SIGNATURE_HEADER]: refHeader }),
+      refBody,
+      refSecret,
+      new Date(refTs * 1000),
+    );
+    expect(res).toEqual({ ok: true });
+  });
+
   it("accepts timestamps at the exact ±300 s boundary and rejects ±301 s", async () => {
     for (const delta of [-300, 0, 300]) {
       const header = await signRevenueCatPayload(RAW_BYTES, SECRET, NOW_SEC + delta);
