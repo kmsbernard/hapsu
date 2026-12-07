@@ -4,10 +4,10 @@
  *   node --experimental-strip-types poc/5/rn-recorder/postprocess/postprocess.ts <session-dir>
  *        [--fixtures-out <dir>] [--results-out <dir>] [--force]
  *
- * (a) fixtures/<protocol>/react-native/<version>/recorded-<platform>/<scenario>-<n>.json, in the
- *     format of the existing fixtures (Segment: decoded JSON `body`; PostHog: `body` text and
- *     `raw_body_base64` for gzip), with a README naming device, OS, SDK version and date. Only
- *     first attempts the Worker answered 2xx, from scenarios marked `fixtures: true`.
+ * (a) fixtures/<protocol>/rn-<platform>/<version>/recorded-<platform>/<scenario>-<n>.json, in
+ *     Format 2 (§7.1: `format: 2`, `request.body_base64`, `request.body_text`, `response`), with
+ *     a README naming device, OS, SDK version and date. Only first attempts the Worker answered
+ *     2xx, from scenarios marked `fixtures: true`.
  * (b) results/<sdk>-<version>-<platform>.{json,md} in the shape of apps/ingest/contract/results/:
  *     the observed retry table, the Segment 401 long run, the PostHog identity answers (PoC 5 ②),
  *     the fill rate of the promoted columns (PoC 5 ③), and two diffs: against the constructed
@@ -19,11 +19,12 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { BUILTIN_PROTOCOLS } from "../../../../harness/protocols/index.ts";
 import {
+  buildRnFormat2Fixture,
   FAKE_KEYS,
   HOP_BY_HOP,
   type Platform,
-  POSTHOG_FIXTURE_HEADERS,
   type Sdk,
 } from "../recorder/lib.ts";
 import type { DeviceInfo, RecordedRequest, TimelineEntry } from "../recorder/recorder.ts";
@@ -166,53 +167,71 @@ function deviceFor(runs: Run[], platform: Platform): DeviceInfo | null {
 
 function fixtureRequests(run: Run, sdk: Sdk): RecordedRequest[] {
   return run.requests.filter(
-    (r) => r.sdk === sdk && r.answered_by === "worker" && isOk(r.status) && r.attempt === 1,
+    (r) =>
+      r.sdk === sdk &&
+      (r.answered_by === "worker" || r.answered_by === "stub") &&
+      isOk(r.status) &&
+      r.attempt === 1,
   );
 }
 
-function fixtureOf(sdk: Sdk, info: ScenarioFile["sdks"][Sdk], run: Run, r: RecordedRequest): Json {
-  const recorded = {
-    platform: r.platform,
-    session: run.meta.session ?? null,
-    run: run.id,
-    seq: r.seq,
-  };
-  if (sdk === "segment") {
-    const headers: Record<string, string> = {};
-    for (const [k, v] of Object.entries(r.headers)) if (!HOP_BY_HOP.has(k)) headers[k] = v;
-    return {
-      scenario: run.scenario?.id,
-      method: r.method,
-      path: r.path,
-      query: r.query,
-      headers,
-      receivedAt: r.received_at,
-      body: r.body_text === null ? null : (parseBody(r) ?? r.body_text),
-      sdk: { name: info.package, version: info.version, gzip: r.gzip },
-      recorded,
-    };
-  }
-  const headers: Record<string, string> = {};
-  for (const name of POSTHOG_FIXTURE_HEADERS) {
-    const v = r.headers[name];
-    if (v !== undefined) headers[name] = v;
-  }
-  return {
-    scenario: run.scenario?.id,
+function fixtureOf(
+  sdk: Sdk,
+  info: ScenarioFile["sdks"][Sdk],
+  run: Run,
+  r: RecordedRequest,
+  seq: number,
+  platform: Platform,
+  sessionMeta: Json,
+): Json {
+  const bodyBase64 =
+    r.gzip && r.raw_body_base64 !== null
+      ? r.raw_body_base64
+      : r.body_text !== null
+        ? Buffer.from(r.body_text, "utf8").toString("base64")
+        : "";
+  const upstream: "stub" | "worker" =
+    r.answered_by === "stub" || String(sessionMeta.upstream ?? "").startsWith("stub")
+      ? "stub"
+      : "worker";
+  const manifest = BUILTIN_PROTOCOLS.find((m) => m.protocol === info.protocol) ?? null;
+  void sdk;
+  return buildRnFormat2Fixture({
+    scenario: run.scenario?.id ?? "unscoped",
+    seq,
+    upstream,
+    sender: {
+      id: `rn-${platform}`,
+      package: info.package,
+      version: info.version,
+      device: platform,
+    },
+    receivedAt: r.received_at,
     method: r.method,
     path: r.path,
     query: r.query,
-    headers,
-    body: r.body_text,
-    ...(r.gzip && r.raw_body_base64 !== null && { raw_body_base64: r.raw_body_base64 }),
-    recorded,
-  };
+    requestHeaders: r.headers,
+    bodyBase64,
+    bodyText: r.body_text,
+    status: r.status,
+    responseHeaders: r.response_headers,
+    responseBodyText: r.response_body,
+    manifest,
+  }) as unknown as Json;
 }
 
 function assertFakeKeysOnly(sdk: Sdk, fixture: Json, name: string): void {
   const text = JSON.stringify(fixture);
-  const body = (fixture.body ?? null) as Json | string | null;
-  const parsed = typeof body === "string" ? (JSON.parse(body) as Json) : body;
+  const req = fixture.request as Json | undefined;
+  const bodyText = (req?.body_text ?? null) as string | null;
+  let parsed: Json | null = null;
+  if (typeof bodyText === "string" && bodyText.length > 0) {
+    try {
+      parsed = JSON.parse(bodyText) as Json;
+    } catch {
+      parsed = null;
+    }
+  }
   if (
     sdk === "segment" &&
     parsed &&
@@ -254,9 +273,10 @@ function writeFixtures(
     for (const r of fixtureRequests(run, sdk)) {
       if (r.platform !== platform) continue;
       const id = run.scenario.id;
-      counts[id] = (counts[id] ?? 0) + 1;
-      const name = `${id}-${counts[id]}.json`;
-      const fixture = fixtureOf(sdk, info, run, r);
+      const seq = (counts[id] ?? 0) + 1;
+      counts[id] = seq;
+      const name = `${id}-${seq}.json`;
+      const fixture = fixtureOf(sdk, info, run, r, seq, platform, sessionMeta);
       assertFakeKeysOnly(sdk, fixture, name);
       items.push({ name, fixture, r, run });
     }
@@ -265,7 +285,7 @@ function writeFixtures(
   const dir = join(
     opts.fixturesOut,
     info.protocol,
-    "react-native",
+    `rn-${platform}`,
     info.version,
     `recorded-${platform}`,
   );
@@ -928,21 +948,24 @@ function constructedEvents(
   dir: string,
   platform: Platform,
 ): { events: Json[]; headers: Json[] } {
-  const full = join(root, "..", dir);
+  const resolvedDir = dir.replace("{platform}", platform);
+  const full = join(root, "..", resolvedDir);
   if (!existsSync(full)) return { events: [], headers: [] };
   const events: Json[] = [];
   const headers: Json[] = [];
   for (const name of readdirSync(full)) {
-    if (!name.endsWith(".json")) continue;
+    if (!name.endsWith(".json") || name.endsWith(".rows.json") || name.endsWith(".calls.json"))
+      continue;
     const f = JSON.parse(readFileSync(join(full, name), "utf8")) as Json;
-    const body =
-      typeof f.body === "string" ? (JSON.parse(f.body) as Json) : (f.body as Json | null);
+    const req = f.request as Json | undefined;
+    const bodyText = (req?.body_text ?? null) as string | null;
+    const body = typeof bodyText === "string" ? (JSON.parse(bodyText) as Json) : null;
     const batch = Array.isArray(body?.batch) ? (body.batch as Json[]) : [];
     const mine = batch.filter((e) => {
       const os = String(pick(e, "context.os.name") ?? pick(e, "properties.$os_name") ?? "");
       return platform === "android" ? /android/i.test(os) : /ios/i.test(os);
     });
-    if (mine.length > 0) headers.push((f.headers ?? {}) as Json);
+    if (mine.length > 0) headers.push((req?.headers ?? {}) as Json);
     events.push(...mine);
   }
   void sdk;

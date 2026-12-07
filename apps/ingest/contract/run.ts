@@ -80,7 +80,6 @@ export interface ParsedContractArgs {
   readonly forceTls: boolean;
   readonly noTls: boolean;
   readonly writeCommittedResults: boolean;
-  readonly writeLegacyFixtures: boolean;
 }
 
 export function parseContractArgs(argv: readonly string[]): ParsedContractArgs {
@@ -91,7 +90,6 @@ export function parseContractArgs(argv: readonly string[]): ParsedContractArgs {
   let forceTls = false;
   let noTls = false;
   let writeCommittedResults = false;
-  let writeLegacyFixtures = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string;
@@ -118,8 +116,6 @@ export function parseContractArgs(argv: readonly string[]): ParsedContractArgs {
       noTls = true;
     } else if (arg === "--write-results") {
       writeCommittedResults = true;
-    } else if (arg === "--write-legacy-fixtures") {
-      writeLegacyFixtures = true;
     } else if (arg.startsWith("-")) {
       fail(`unknown option "${arg}"`);
     } else {
@@ -139,7 +135,6 @@ export function parseContractArgs(argv: readonly string[]): ParsedContractArgs {
     forceTls,
     noTls,
     writeCommittedResults,
-    writeLegacyFixtures,
   };
 }
 
@@ -633,7 +628,6 @@ function runSdkDriver(
       HAPSU_CONTRACT_UPSTREAM: opts.upstream,
       HAPSU_CONTRACT_OUT_DIR: outDir,
       ...(opts.writeCommittedResults ? { HAPSU_CONTRACT_WRITE_RESULTS: "1" } : {}),
-      ...(opts.writeLegacyFixtures ? { HAPSU_CONTRACT_WRITE_LEGACY_FIXTURES: "1" } : {}),
       ...(tls
         ? {
             HAPSU_CONTRACT_CA_CERT: tls.certPath,
@@ -729,15 +723,8 @@ async function main() {
     const codes = await Promise.all(
       selected.map((entry) => runSdkDriver(entry, control?.url as string, opts, outDir, tls)),
     );
-    if (opts.writeCommittedResults || opts.writeLegacyFixtures) {
-      const toFormat: string[] = [];
-      if (opts.writeCommittedResults) toFormat.push(join(CONTRACT_DIR, "results"));
-      if (opts.writeLegacyFixtures) {
-        for (const d of selected) {
-          toFormat.push(join(REPO_ROOT, "fixtures", d.manifest.protocol, d.sender.id));
-        }
-      }
-      formatOutputs(toFormat);
+    if (opts.writeCommittedResults) {
+      formatOutputs([join(CONTRACT_DIR, "results")]);
     }
     const failed = selected.filter((_, i) => codes[i] !== 0).map((d) => d.manifest.protocol);
     const refusedKeys = control.getRefusedKeyCount();

@@ -105,13 +105,14 @@ const control = async (base: string, path: string, input?: unknown) => {
 // ---------------------------------------------------------------------------------------------
 // Inputs: the constructed fixtures with real-looking keys put back in.
 
-// Existing constructed fixtures until real device recordings (task I8) replace them.
-const SEG_DIR = join(REPO_DIR, "fixtures", "segment", "react-native", "2.20.5");
-const PH_DIR = join(REPO_DIR, "fixtures", "posthog", "react-native", "4.87.3");
+// Existing constructed Format 2 fixtures.
+const SEG_DIR = join(REPO_DIR, "fixtures", "segment", "rn-legacy", "2.20.5", "constructed");
+const PH_DIR = join(REPO_DIR, "fixtures", "posthog", "rn-ios", "4.87.3", "constructed");
 
 function segmentBatch(platform: "ios" | "android"): Json {
   const f = readJson(join(SEG_DIR, `batch-${platform}.json`));
-  return { ...(f.body as Json), writeKey: REAL_SEGMENT };
+  const req = f.request as Json;
+  return { ...(JSON.parse(String(req.body_text)) as Json), writeKey: REAL_SEGMENT };
 }
 
 function posthogFixtures(): { name: string; f: Json }[] {
@@ -368,17 +369,17 @@ async function liveChecks(tmp: string): Promise<void> {
     let phOk = 0;
     let phTotal = 0;
     for (const { name, f } of posthogFixtures()) {
-      if (name.startsWith("android")) continue;
-      const text = f.body === null ? null : withRealPosthogKey(String(f.body));
+      const req = f.request as Json;
+      const text = req.body_text === null ? null : withRealPosthogKey(String(req.body_text));
       const gz = name.startsWith("identify");
       const body = text === null ? undefined : gz ? gzipSync(Buffer.from(text)) : Buffer.from(text);
-      const headers: Record<string, string> = { ...(f.headers as Record<string, string>) };
+      const headers: Record<string, string> = { ...(req.headers as Record<string, string>) };
       if (gz) headers["content-encoding"] = "gzip";
-      const path = String(f.path).split(FAKE_KEYS.posthog).join(REAL_POSTHOG);
+      const path = String(req.path).split(FAKE_KEYS.posthog).join(REAL_POSTHOG);
       const r = await send(
         base,
-        String(f.method),
-        `${path}${f.query ? `?${f.query}` : ""}`,
+        String(req.method),
+        `${path}${req.query ? `?${req.query}` : ""}`,
         headers,
         body,
       );
@@ -394,13 +395,14 @@ async function liveChecks(tmp: string): Promise<void> {
     // Identity journey with phases from steps.
     await control(base, "/start", { scenario: "identity-journey" });
     const journey = readJson(join(PH_DIR, "reidentify-1.json"));
+    const journeyReq = journey.request as Json;
     await control(base, "/step", { index: 16 });
     const j = await send(
       base,
       "POST",
       "/batch/",
       PH_HEADERS,
-      Buffer.from(withRealPosthogKey(String(journey.body))),
+      Buffer.from(withRealPosthogKey(String(journeyReq.body_text))),
     );
     check("identity-journey request recorded under its scenario", j.status === 200);
     const status = await control(base, "/status");
@@ -636,8 +638,8 @@ async function liveChecks(tmp: string): Promise<void> {
       fixturesRoot: join(REPO_DIR, "fixtures"),
     };
     const summary = runPostprocess(opts);
-    const segDir = join(fixturesOut, "segment", "react-native", "2.24.2", "recorded-ios");
-    const phDir = join(fixturesOut, "posthog", "react-native", "4.87.3", "recorded-ios");
+    const segDir = join(fixturesOut, "segment", "rn-ios", "2.24.2", "recorded-ios");
+    const phDir = join(fixturesOut, "posthog", "rn-ios", "4.87.3", "recorded-ios");
     check(
       "fixture folders recorded-ios written for both SDKs",
       existsSync(segDir) && existsSync(phDir),
@@ -653,23 +655,27 @@ async function liveChecks(tmp: string): Promise<void> {
         /\d{4}-\d{2}-\d{2}/.test(readme),
     );
     const segFix = readJson(join(segDir, "baseline-segment-1.json"));
+    const segReq = segFix.request as Json;
     check(
-      "Segment fixture has the replay format (method, path, headers, receivedAt, body object, fake writeKey)",
-      segFix.method === "POST" &&
-        segFix.path === "/v1/b" &&
-        typeof segFix.receivedAt === "string" &&
-        (segFix.body as Json).writeKey === FAKE_KEYS.segment &&
-        !("host" in (segFix.headers as Json)),
+      "Segment fixture has Format 2 layout (format: 2, method, path, headers, received_at, fake writeKey)",
+      segFix.format === 2 &&
+        segReq.method === "POST" &&
+        segReq.path === "/v1/b" &&
+        typeof segFix.received_at === "string" &&
+        (JSON.parse(String(segReq.body_text)) as Json).writeKey === FAKE_KEYS.segment &&
+        !("host" in (segReq.headers as Json)),
     );
     const phFiles = readdirSync(phDir).filter((n) => n.endsWith(".json"));
     const phGz = phFiles
       .map((n) => readJson(join(phDir, n)))
-      .find((f) => f.raw_body_base64 !== undefined);
+      .find((f) => ((f.request as Json).headers as Json)?.["content-encoding"] === "gzip");
+    const phGzReq = phGz?.request as Json | undefined;
     check(
-      "PostHog fixture has body text and raw_body_base64 for gzip",
+      "PostHog fixture has Format 2 gzip body_base64 matching body_text",
       phGz !== undefined &&
-        gunzipSync(Buffer.from(String(phGz.raw_body_base64), "base64")).toString("utf8") ===
-          phGz.body,
+        phGz.format === 2 &&
+        gunzipSync(Buffer.from(String(phGzReq?.body_base64), "base64")).toString("utf8") ===
+          phGzReq?.body_text,
     );
     check(
       "retry scenarios produce no fixtures",
@@ -767,20 +773,16 @@ async function liveChecks(tmp: string): Promise<void> {
     for (const dir of [segDir, phDir]) {
       for (const name of readdirSync(dir).filter((n) => n.endsWith(".json"))) {
         const f = readJson(join(dir, name));
-        const isSeg = dir === segDir;
-        const text = f.body === null ? null : isSeg ? JSON.stringify(f.body) : String(f.body);
-        const headers = { ...(f.headers as Record<string, string>) };
-        const wire = f.raw_body_base64
-          ? Buffer.from(String(f.raw_body_base64), "base64")
-          : text === null
-            ? undefined
-            : Buffer.from(text);
+        const req = f.request as Json;
+        const headers = { ...(req.headers as Record<string, string>) };
+        const b64 = String(req.body_base64 ?? "");
+        const wire = b64.length > 0 ? Buffer.from(b64, "base64") : undefined;
         const r = await send(
           base,
-          String(f.method),
-          `${f.path}${f.query ? `?${f.query}` : ""}`,
+          String(req.method),
+          `${req.path}${req.query ? `?${req.query}` : ""}`,
           headers,
-          f.method === "GET" ? undefined : wire,
+          req.method === "GET" ? undefined : wire,
         );
         total += 1;
         if (r.status === 200) ok += 1;
@@ -840,11 +842,16 @@ async function liveChecks(tmp: string): Promise<void> {
           !stubSessionFiles.includes(REAL_SEGMENT),
         `known=${refusedReal.status} unclassified=${refusedUnclassified.status}`,
       );
+      await control(stubRec.url, "/start", { scenario: "baseline-segment" });
       const okStub = await send(
         stubRec.url,
         "POST",
         "/v1/b",
-        SEG_HEADERS,
+        {
+          ...SEG_HEADERS,
+          cookie: "session_id=do-not-persist",
+          "x-custom-secret": "strip-me",
+        },
         Buffer.from(
           JSON.stringify({
             batch: [segEvent("stub-1", "hapsu_probe", "iOS")],
@@ -859,16 +866,55 @@ async function liveChecks(tmp: string): Promise<void> {
         "rn-ios",
         "2.24.2",
         "recorded-ios",
-        "unscoped-01.json",
+        "baseline-segment-01.json",
       );
       const stubFixture = existsSync(stubFixturePath) ? readJson(stubFixturePath) : null;
+      const stubReqHeaders = ((stubFixture?.request as Json | undefined)?.headers ?? {}) as Json;
+      const stubRespHeaders = ((stubFixture?.response as Json | undefined)?.headers ?? {}) as Json;
       check(
-        "stub recorder answers from manifest and writes Format 2 fixture",
+        "stub recorder answers from manifest, strips cookies/custom headers, and writes Format 2 fixture",
         okStub.status === 200 &&
           stubFixture?.format === 2 &&
           stubFixture?.upstream === "stub" &&
-          (stubFixture?.response as Json)?.status === 200,
-        `status=${okStub.status} exists=${existsSync(stubFixturePath)}`,
+          (stubFixture?.response as Json)?.status === 200 &&
+          !("cookie" in stubReqHeaders) &&
+          !("x-custom-secret" in stubReqHeaders) &&
+          typeof stubRespHeaders["content-type"] === "string",
+        `status=${okStub.status} exists=${existsSync(stubFixturePath)} reqHeaders=${JSON.stringify(stubReqHeaders)}`,
+      );
+
+      // Postprocess the same stub session and verify identical allowlisting, upstream, and response headers.
+      const stubPostFixtures = join(tmp, "stub-post-fixtures");
+      const stubPostResults = join(tmp, "stub-post-results");
+      runPostprocess({
+        session: join(sessions, "selftest-stub"),
+        fixturesOut: stubPostFixtures,
+        resultsOut: stubPostResults,
+        force: true,
+        responsesTs: join(REPO_DIR, "apps", "ingest", "src", "shell", "responses.ts"),
+        fixturesRoot: join(REPO_DIR, "fixtures"),
+      });
+      const postStubPath = join(
+        stubPostFixtures,
+        "segment",
+        "rn-ios",
+        "2.24.2",
+        "recorded-ios",
+        "baseline-segment-1.json",
+      );
+      const postStubFixture = existsSync(postStubPath) ? readJson(postStubPath) : null;
+      const postReqHeaders = ((postStubFixture?.request as Json | undefined)?.headers ??
+        {}) as Json;
+      const postRespHeaders = ((postStubFixture?.response as Json | undefined)?.headers ??
+        {}) as Json;
+      check(
+        "postprocess on stub session preserves upstream=stub, response.headers, and strips cookies/custom headers",
+        postStubFixture?.format === 2 &&
+          postStubFixture?.upstream === "stub" &&
+          !("cookie" in postReqHeaders) &&
+          !("x-custom-secret" in postReqHeaders) &&
+          typeof postRespHeaders["content-type"] === "string",
+        `exists=${existsSync(postStubPath)} upstream=${String(postStubFixture?.upstream)} reqHeaders=${JSON.stringify(postReqHeaders)} respHeaders=${JSON.stringify(postRespHeaders)}`,
       );
     } finally {
       await stubRec.close();

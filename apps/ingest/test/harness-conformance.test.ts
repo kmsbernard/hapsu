@@ -23,10 +23,6 @@ const REPO_FIXTURE_FILES = import.meta.glob<unknown>("../../../fixtures/**/*.jso
   eager: true,
   import: "default",
 });
-const WEB_FIXTURE_FILES = import.meta.glob<unknown>("./fixtures/recorded-web/*.json", {
-  eager: true,
-  import: "default",
-});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -35,17 +31,10 @@ afterEach(() => {
 
 describe("manifest conformance and rendered batches (H1c)", () => {
   it("passes all 6 manifest conformance checks (§6.5) across the entire corpus", async () => {
-    const discovered = discoverCorpus([REPO_FIXTURE_FILES, WEB_FIXTURE_FILES], MANIFESTS);
-    const loaded: LoadedFixture[] = [];
-    for (const item of discovered) {
-      const fixtures = await loadFixtureFile(
-        item.relativePath,
-        item.raw,
-        item.manifest,
-        item.sidecar,
-      );
-      loaded.push(...fixtures);
-    }
+    const discovered = discoverCorpus([REPO_FIXTURE_FILES], MANIFESTS);
+    const loaded: LoadedFixture[] = discovered.map((item) =>
+      loadFixtureFile(item.relativePath, item.raw, item.manifest),
+    );
 
     const failures = await checkManifestConformance(MANIFESTS, loaded);
     expect(failures, JSON.stringify(failures, null, 2)).toEqual([]);
@@ -130,7 +119,6 @@ describe("manifest conformance and rendered batches (H1c)", () => {
           origin: "constructed",
           upstream: "stub",
           wire: "original",
-          legacy: false,
           sender: {
             id: sender.id,
             ...(sender.package !== undefined ? { package: sender.package } : {}),

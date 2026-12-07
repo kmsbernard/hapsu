@@ -1,0 +1,97 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a227ff-56e7-7ba4-a1a4-48fadc9ddce5",
+      "received_at": "2026-11-29T15:50:00.000000Z",
+      "sent_at": "2026-11-29T15:49:35.332000Z",
+      "occurred_at": "2026-11-29T15:49:59.747000Z",
+      "original_at": "2026-11-29T15:49:35.079000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Synthetic Anonymous",
+      "page_host": "127.0.0.1",
+      "page_path": "/spa",
+      "referrer_host": "localhost",
+      "distinct_id": "01a227ff-54a7-722d-83e1-7a99e3838abd",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a227ff-54a7-722d-83e1-7a99e3838abd",
+      "session_id": "01a227ff-54ac-7bd0-b7a0-3d6345dd9955",
+      "platform": "web",
+      "os_name": "ios",
+      "os_version": "17.5.0",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Mobile Safari",
+        "$device": "iPhone",
+        "$timezone_offset": 0,
+        "$host": "127.0.0.1:18765",
+        "$browser_version": 27.2,
+        "$browser_language": "en-US",
+        "$browser_language_prefix": "en",
+        "$viewport_height": 1644,
+        "$viewport_width": 980,
+        "$insert_id": "zyqk7wpz8aqt7wf5",
+        "$time": 1795967375.08,
+        "$sdk_dist_channel": "npm",
+        "$initialization_time": "2026-11-29T15:49:34.502Z",
+        "$configured_session_timeout_ms": 1800000,
+        "distinct_id": "01a227ff-54a7-722d-83e1-7a99e3838abd",
+        "$sdk_debug_extensions_init_method": "synchronous",
+        "$sdk_debug_extensions_init_time_ms": 1,
+        "$referring_domain": "localhost:18765",
+        "$config_defaults": "unset",
+        "$session_id": "01a227ff-54ac-7bd0-b7a0-3d6345dd9955",
+        "$window_id": "01a227ff-54ac-7bd0-b7a0-3d64ebb2da93",
+        "$session_entry_referrer": "http://localhost:18765/",
+        "$session_entry_referring_domain": "localhost:18765",
+        "$session_entry_url": "http://127.0.0.1:18765/landing",
+        "$session_entry_host": "127.0.0.1:18765",
+        "$session_entry_pathname": "/landing",
+        "$recording_status": "disabled",
+        "$lib_custom_api_host": "http://127.0.0.1:18766",
+        "$pageview_id": "01a227ff-55b1-77e5-ab66-0ae50fda9815",
+        "$browser_type": "bot",
+        "$is_identified": false,
+        "$process_person_profile": false,
+        "$lib_rate_limit_remaining_tokens": 99
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "17.5.0"
+        },
+        "device": {
+          "id": "01a227ff-54a7-722d-83e1-7a99e3838abd"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "timezone": "UTC",
+        "screen": {
+          "width": 393,
+          "height": 852
+        },
+        "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+        "library": {
+          "name": "web",
+          "version": "1.455.4"
+        },
+        "page": {
+          "url": "http://127.0.0.1:18765/spa?step=2#details",
+          "path": "/spa",
+          "referrer": "http://localhost:18765/"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "web",
+      "sdk_version": "1.455.4",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

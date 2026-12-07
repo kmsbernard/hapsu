@@ -1,11 +1,6 @@
 import { type EventsRow, type IdentityEdgesRow, TABLES } from "@hapsu/schema";
 import type { FailureItem, LoadedFixture, RowsFile } from "./types.ts";
 
-/** Golden rows layout for multi-request legacy files (keyed by 2-digit 1-based seq, §7.6). */
-export interface MultiRequestRowsFile {
-  readonly requests: Readonly<Record<string, RowsFile>>;
-}
-
 export interface GoldenRowDiff {
   readonly fixtureId: string;
   readonly protocol: string;

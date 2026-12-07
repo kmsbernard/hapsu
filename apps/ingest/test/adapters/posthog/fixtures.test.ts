@@ -20,9 +20,10 @@ const GEO = { country: "kr", region: "Seoul", city: "Seoul" };
 async function replay(fixture: Fixture, receivedAt: string): Promise<NormalizeResult> {
   const request = requestOf(fixture);
   const route = posthogAdapter.ingestRoutes.find(
-    (r) => r.method === fixture.method && r.path === fixture.path,
+    (r) => r.method === fixture.request.method && r.path === fixture.request.path,
   );
-  if (!route) throw new Error(`no ingest route for ${fixture.method} ${fixture.path}`);
+  if (!route)
+    throw new Error(`no ingest route for ${fixture.request.method} ${fixture.request.path}`);
   const parsed = route.parse(request, bodyBytes(fixture));
   if (!parsed.ok) throw new Error(`parse failed: ${parsed.error.kind}`);
   expect(parsed.writeKey).toBe(FAKE_KEY);
@@ -39,7 +40,9 @@ async function replay(fixture: Fixture, receivedAt: string): Promise<NormalizeRe
 }
 
 function firstEvent(fixture: Fixture): Record<string, unknown> {
-  const body = JSON.parse(fixture.body ?? "null") as { batch: Record<string, unknown>[] };
+  const body = JSON.parse(fixture.request.body_text ?? "null") as {
+    batch: Record<string, unknown>[];
+  };
   return body.batch[0] as Record<string, unknown>;
 }
 
@@ -82,9 +85,11 @@ describe("posthog-python 7.91.4 fixture replay", () => {
   it("routes every recorded request to an ingest or aux route", () => {
     for (const fixture of Object.values(PYTHON_FIXTURES) as Fixture[]) {
       const routes =
-        fixture.path === "/batch/" ? posthogAdapter.ingestRoutes : posthogAdapter.auxRoutes;
-      const known = routes.some((r) => r.method === fixture.method && r.path === fixture.path);
-      expect(known, `${fixture.method} ${fixture.path}`).toBe(true);
+        fixture.request.path === "/batch/" ? posthogAdapter.ingestRoutes : posthogAdapter.auxRoutes;
+      const known = routes.some(
+        (r) => r.method === fixture.request.method && r.path === fixture.request.path,
+      );
+      expect(known, `${fixture.request.method} ${fixture.request.path}`).toBe(true);
     }
   });
 
@@ -114,11 +119,11 @@ describe("posthog-python 7.91.4 fixture replay", () => {
     const route = posthogAdapter.ingestRoutes.find((r) => r.path === "/batch/");
     expect(route?.bodyEncoding(requestOf(fixture))).toBe("gzip");
     // The recorded wire bytes really are the gzip of the stored body.
-    const raw = Uint8Array.from(atob(fixture.raw_body_base64), (c) => c.charCodeAt(0));
+    const raw = Uint8Array.from(atob(fixture.request.body_base64), (c) => c.charCodeAt(0));
     const inflated = await new Response(
       new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip")),
     ).text();
-    expect(inflated).toBe(fixture.body);
+    expect(inflated).toBe(fixture.request.body_text);
 
     const result = await replay(fixture, PY_RECEIVED);
     expect(result.events).toEqual([
@@ -432,13 +437,13 @@ describe("posthog-react-native 4.87.3 constructed sample replay", () => {
   it("routes every sample to an ingest or aux route", () => {
     for (const fixture of Object.values(RN_FIXTURES) as Fixture[]) {
       const routes =
-        fixture.path === "/batch/" ? posthogAdapter.ingestRoutes : posthogAdapter.auxRoutes;
+        fixture.request.path === "/batch/" ? posthogAdapter.ingestRoutes : posthogAdapter.auxRoutes;
       const known = routes.some((r) => {
-        if (r.method !== fixture.method) return false;
+        if (r.method !== fixture.request.method) return false;
         const pattern = new RegExp(`^${r.path.replace(/:[^/]+/g, "[^/]+")}$`);
-        return pattern.test(fixture.path);
+        return pattern.test(fixture.request.path);
       });
-      expect(known, `${fixture.method} ${fixture.path}`).toBe(true);
+      expect(known, `${fixture.request.method} ${fixture.request.path}`).toBe(true);
     }
   });
 

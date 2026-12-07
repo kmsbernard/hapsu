@@ -1,4 +1,6 @@
-import { resolve } from "node:path";
+import { mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { BUILTIN_PROTOCOLS } from "../../../harness/protocols/index.ts";
 
 export function parseWebRecorderArgs(argv) {
@@ -66,4 +68,105 @@ export function takePlannedFault(planQueue, routeKind) {
     return { ...step };
   }
   return null;
+}
+
+/**
+ * Stages a single web journey's files (`<slug>-NN.json`, `<slug>.calls.json`, `<slug>.meta.json`)
+ * in a temporary directory first, then reconciles ONLY that journey into `targetDir`:
+ * - Writes all newly staged files into `targetDir`.
+ * - Removes stale numbered `<slug>-NN.json` tail files from an earlier longer recording.
+ * - Never touches files belonging to other profiles or scenarios in `targetDir`.
+ * - Reports any stale `<slug>-NN.rows.json` whose companion fixture was removed so golden-row
+ *   cleanup stays explicit for review (§7.4–7.5).
+ */
+export async function reconcileWebJourneyFiles(targetDir, scenarioSlug, files) {
+  const stageDir = await mkdtemp(join(tmpdir(), "hapsu-web-stage-"));
+  const writtenFiles = [];
+  const removedStaleFixtures = [];
+  const staleRowsFiles = [];
+  const escapedSlug = scenarioSlug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const fixturePattern = new RegExp(`^${escapedSlug}-(\\d+)\\.json$`);
+  const rowsPattern = new RegExp(`^${escapedSlug}-(\\d+)\\.rows\\.json$`);
+
+  try {
+    // 1. Write the complete journey into stageDir first so partial failures never corrupt targetDir.
+    const stagedNames = new Set();
+    for (const [name, content] of Object.entries(files)) {
+      stagedNames.add(name);
+      await writeFile(join(stageDir, name), content, "utf8");
+    }
+
+    // 2. Back up any existing files that will be replaced or pruned, then publish staged files
+    //    and prune stale tails. If ANY step fails (e.g. EISDIR/EACCES), roll back everything so
+    //    the existing journey stays intact.
+    const backups = new Map();
+    const created = [];
+    try {
+      for (const name of stagedNames) {
+        const src = join(stageDir, name);
+        const dst = join(targetDir, name);
+        try {
+          const prev = await readFile(dst);
+          backups.set(dst, prev);
+        } catch (err) {
+          if (!(err && typeof err === "object" && "code" in err && err.code === "ENOENT")) {
+            throw err;
+          }
+        }
+        try {
+          await rename(src, dst);
+        } catch (err) {
+          if (err && typeof err === "object" && "code" in err && err.code === "EXDEV") {
+            await writeFile(dst, files[name], "utf8");
+            await rm(src, { force: true });
+          } else {
+            throw err;
+          }
+        }
+        if (!backups.has(dst)) created.push(dst);
+        writtenFiles.push(dst);
+      }
+
+      // 3. Prune stale tail fixtures for THIS journey only; flag stale golden rows explicitly.
+      const entries = await readdir(targetDir);
+      for (const name of entries) {
+        if (fixturePattern.test(name) && !stagedNames.has(name)) {
+          const full = join(targetDir, name);
+          // Read before unlinking so directories fail loudly (EISDIR) and removed files can roll back.
+          const prev = await readFile(full);
+          backups.set(full, prev);
+          await rm(full, { force: true });
+          removedStaleFixtures.push(full);
+        } else {
+          const rowsMatch = rowsPattern.exec(name);
+          if (rowsMatch) {
+            const companionFixture = `${scenarioSlug}-${rowsMatch[1]}.json`;
+            if (!stagedNames.has(companionFixture)) {
+              staleRowsFiles.push(join(targetDir, name));
+            }
+          }
+        }
+      }
+    } catch (publishErr) {
+      for (const [dst, prev] of backups.entries()) {
+        try {
+          await writeFile(dst, prev);
+        } catch {
+          // best-effort rollback
+        }
+      }
+      for (const dst of created) {
+        try {
+          await rm(dst, { force: true });
+        } catch {
+          // best-effort rollback
+        }
+      }
+      throw publishErr;
+    }
+
+    return { writtenFiles, removedStaleFixtures, staleRowsFiles };
+  } finally {
+    await rm(stageDir, { recursive: true, force: true });
+  }
 }

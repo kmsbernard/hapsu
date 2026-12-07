@@ -9,7 +9,6 @@ import {
   type GoldenRowDiff,
   isFormat2FixtureFile,
   type LoadedFixture,
-  type MultiRequestRowsFile,
   type RowsFile,
   summarizeRowChanges,
 } from "../core/index.ts";
@@ -90,7 +89,6 @@ function stubFixture(id: string, protocol: string, senderId: string): LoadedFixt
     origin: "recorded",
     upstream: "stub",
     wire: "original",
-    legacy: false,
     sender: { id: senderId, version: "" },
     received_at: "",
     client_ip: "",
@@ -158,9 +156,9 @@ export interface CiSummaryOptions {
  * Addresses B3 & B4:
  * - Prints ONLY changelog entries added since `mergeBase`, and warns loudly if golden rows
  *   changed without a new changelog entry.
- * - Detects Format 2 `expect` changes, sidecar changes, `.calls.json` changes, manifest
- *   `uncovered`/`unsupportedSteps`/`noBrowserPrivacyMarkersReason` entry deltas, deleted and
- *   renamed `.rows.json` files, and added/removed request keys in multi-request `.rows.json`.
+ * - Detects Format 2 `expect` changes, `.calls.json` changes, manifest
+ *   `uncovered`/`unsupportedSteps`/`noBrowserPrivacyMarkersReason` entry deltas, and deleted or
+ *   renamed `.rows.json` files.
  */
 export function buildCiSummaryMarkdown(options: CiSummaryOptions): string {
   let mergeBase: string;
@@ -193,15 +191,6 @@ export function buildCiSummaryMarkdown(options: CiSummaryOptions): string {
         kind: "calls",
         target: filePath,
         detail: `${ch.status === "A" ? "added" : ch.status === "D" ? "removed" : "modified"} call facts`,
-      });
-      continue;
-    }
-
-    if (filePath.endsWith("legacy-sidecars.json")) {
-      waiverDeltas.push({
-        kind: "fixture_expect",
-        target: filePath,
-        detail: `${ch.status} legacy sidecar expectations/timestamps`,
       });
       continue;
     }
@@ -312,65 +301,84 @@ export function buildCiSummaryMarkdown(options: CiSummaryOptions): string {
     }
   }
 
+  // Match deleted base multi-request bundles (`{ requests: { "01": RowsFile } }`) against newly
+  // added split per-request `*-<seq>.rows.json` files so structural splits report exact row diffs.
+  const addedByBase = new Map<string, ParsedChange>();
+  for (const a of addedRows) addedByBase.set(path.basename(a.newPath), a);
+
+  const splitDiffs: GoldenRowDiff[] = [];
+  const splitComparisons: string[] = [];
+  const consumedDeleted = new Set<string>();
+  const consumedAdded = new Set<string>();
+
+  for (const d of deletedRows) {
+    const beforeRaw = tryReadJson(tryGitShow(mergeBase, d.oldPath)) as
+      | { requests?: Record<string, RowsFile> }
+      | undefined;
+    if (!beforeRaw || typeof beforeRaw !== "object" || !beforeRaw.requests) continue;
+    const slug = path.basename(d.oldPath, ".rows.json");
+    const matchedEntries: { seq: string; added: ParsedChange; before: RowsFile }[] = [];
+    for (const [seq, beforeEntry] of Object.entries(beforeRaw.requests)) {
+      const targetName = `${slug}-${seq}.rows.json`;
+      const addedMatch = addedByBase.get(targetName);
+      if (addedMatch) {
+        matchedEntries.push({ seq, added: addedMatch, before: beforeEntry });
+      }
+    }
+    if (
+      matchedEntries.length === Object.keys(beforeRaw.requests).length &&
+      matchedEntries.length > 0
+    ) {
+      consumedDeleted.add(d.oldPath);
+      for (const m of matchedEntries) {
+        consumedAdded.add(m.added.newPath);
+        const after = readWorkingJson(m.added.newPath) as RowsFile | undefined;
+        if (!after || !("events" in after)) continue;
+        const baseId = m.added.newPath.slice(0, -".rows.json".length);
+        const sample = (after.events[0] ?? m.before.events[0]) as
+          | Record<string, unknown>
+          | undefined;
+        const { protocol, senderId } = inferProtocolSenderFromRows(m.added.newPath, sample);
+        const cmp = compareGoldenRows(
+          stubFixture(baseId, protocol, senderId),
+          {
+            events: after.events as unknown as Record<string, unknown>[],
+            identityEdges: after.identity_edges as unknown as Record<string, unknown>[],
+          },
+          m.before,
+        );
+        splitDiffs.push(...cmp.diffs);
+      }
+      splitComparisons.push(`split: ${d.oldPath} → ${matchedEntries.length} per-request file(s)`);
+    }
+  }
+
+  const remainingDeletedRows = deletedRows.filter((d) => !consumedDeleted.has(d.oldPath));
+  const remainingAddedRows = addedRows.filter((a) => !consumedAdded.has(a.newPath));
+
   // Deleted golden rows (B4)
-  if (deletedRows.length > 0) {
-    sections.push(`\n### Deleted golden rows (${deletedRows.length} file(s))`);
-    for (const d of deletedRows) {
+  if (remainingDeletedRows.length > 0) {
+    sections.push(`\n### Deleted golden rows (${remainingDeletedRows.length} file(s))`);
+    for (const d of remainingDeletedRows) {
       sections.push(`- \`D\` \`${d.oldPath}\``);
     }
   }
 
-  // Modified or renamed golden rows, including multi-request additions/removals (B4)
-  if (modifiedOrRenamedRows.length > 0) {
-    const diffs: GoldenRowDiff[] = [];
-    const structuralChanges: string[] = [];
+  // Modified, renamed, or split golden rows (B4)
+  if (modifiedOrRenamedRows.length > 0 || splitComparisons.length > 0) {
+    const diffs: GoldenRowDiff[] = [...splitDiffs];
+    const structuralChanges: string[] = [...splitComparisons];
 
     for (const ch of modifiedOrRenamedRows) {
       if (ch.status === "R") {
         structuralChanges.push(`renamed: ${ch.oldPath} → ${ch.newPath}`);
       }
-      const before = tryReadJson(tryGitShow(mergeBase, ch.oldPath)) as
-        | RowsFile
-        | MultiRequestRowsFile
-        | undefined;
-      const after = readWorkingJson(ch.newPath) as RowsFile | MultiRequestRowsFile | undefined;
+      const before = tryReadJson(tryGitShow(mergeBase, ch.oldPath)) as RowsFile | undefined;
+      const after = readWorkingJson(ch.newPath) as RowsFile | undefined;
       if (!before || !after) continue;
       const baseId = ch.newPath.slice(0, -".rows.json".length);
 
-      if ("requests" in after && "requests" in before) {
-        const allSeqs = new Set([...Object.keys(before.requests), ...Object.keys(after.requests)]);
-        for (const seq of [...allSeqs].sort()) {
-          const bEntry = before.requests[seq];
-          const aEntry = after.requests[seq];
-          if (!bEntry && aEntry) {
-            structuralChanges.push(
-              `added request entry: ${baseId}#${seq} (${aEntry.events.length} event(s))`,
-            );
-            continue;
-          }
-          if (bEntry && !aEntry) {
-            structuralChanges.push(
-              `removed request entry: ${baseId}#${seq} (${bEntry.events.length} event(s))`,
-            );
-            continue;
-          }
-          if (bEntry && aEntry) {
-            const sample = (aEntry.events[0] ?? bEntry.events[0]) as
-              | Record<string, unknown>
-              | undefined;
-            const { protocol, senderId } = inferProtocolSenderFromRows(ch.newPath, sample);
-            const cmp = compareGoldenRows(
-              stubFixture(`${baseId}#${seq}`, protocol, senderId),
-              {
-                events: aEntry.events as unknown as Record<string, unknown>[],
-                identityEdges: aEntry.identity_edges as unknown as Record<string, unknown>[],
-              },
-              bEntry,
-            );
-            diffs.push(...cmp.diffs);
-          }
-        }
-      } else if ("events" in after && "events" in before) {
+      if ("events" in after && "events" in before) {
         const sample = (after.events[0] ?? before.events[0]) as Record<string, unknown> | undefined;
         const { protocol, senderId } = inferProtocolSenderFromRows(ch.newPath, sample);
         const cmp = compareGoldenRows(
@@ -385,7 +393,9 @@ export function buildCiSummaryMarkdown(options: CiSummaryOptions): string {
       }
     }
 
-    sections.push(`\n### Modified / renamed golden rows (${modifiedOrRenamedRows.length} file(s))`);
+    sections.push(
+      `\n### Modified / renamed / split golden rows (${modifiedOrRenamedRows.length + splitComparisons.length} entry/entries)`,
+    );
     if (structuralChanges.length > 0) {
       for (const s of structuralChanges) sections.push(`- ${s}`);
     }
@@ -395,38 +405,25 @@ export function buildCiSummaryMarkdown(options: CiSummaryOptions): string {
   }
 
   // First-generation column distribution for newly added golden rows files (§7.4 item 4, N3)
-  if (addedRows.length > 0) {
+  if (remainingAddedRows.length > 0) {
     const entries: { protocol: string; senderId: string; events: Record<string, unknown>[] }[] = [];
     let totalEdges = 0;
 
-    for (const ch of addedRows) {
-      const parsed = readWorkingJson(ch.newPath) as RowsFile | MultiRequestRowsFile | undefined;
-      if (!parsed) continue;
-      if ("requests" in parsed) {
-        for (const req of Object.values(parsed.requests)) {
-          totalEdges += req.identity_edges.length;
-          const sample = req.events[0] as Record<string, unknown> | undefined;
-          const { protocol, senderId } = inferProtocolSenderFromRows(ch.newPath, sample);
-          entries.push({
-            protocol,
-            senderId,
-            events: req.events as unknown as Record<string, unknown>[],
-          });
-        }
-      } else if ("events" in parsed) {
-        totalEdges += parsed.identity_edges.length;
-        const sample = parsed.events[0] as Record<string, unknown> | undefined;
-        const { protocol, senderId } = inferProtocolSenderFromRows(ch.newPath, sample);
-        entries.push({
-          protocol,
-          senderId,
-          events: parsed.events as unknown as Record<string, unknown>[],
-        });
-      }
+    for (const ch of remainingAddedRows) {
+      const parsed = readWorkingJson(ch.newPath) as RowsFile | undefined;
+      if (!parsed || !("events" in parsed)) continue;
+      totalEdges += parsed.identity_edges.length;
+      const sample = parsed.events[0] as Record<string, unknown> | undefined;
+      const { protocol, senderId } = inferProtocolSenderFromRows(ch.newPath, sample);
+      entries.push({
+        protocol,
+        senderId,
+        events: parsed.events as unknown as Record<string, unknown>[],
+      });
     }
     const dist = computeColumnDistribution(entries);
     sections.push(
-      `\n### First-generation golden rows column distribution (${addedRows.length} new file(s), ${totalEdges} identity_edges)`,
+      `\n### First-generation golden rows column distribution (${remainingAddedRows.length} new file(s), ${totalEdges} identity_edges)`,
     );
     sections.push(formatColumnDistributionMarkdown(dist));
   }

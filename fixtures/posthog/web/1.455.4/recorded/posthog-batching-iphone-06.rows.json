@@ -1,0 +1,130 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a227ff-5234-7ad0-a118-38dce2d1e4bd",
+      "received_at": "2026-11-29T15:50:00.000000Z",
+      "sent_at": "2026-11-29T15:49:34.126000Z",
+      "occurred_at": "2026-11-29T15:49:59.750000Z",
+      "original_at": "2026-11-29T15:49:33.876000Z",
+      "time_basis": "corrected",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_host": "127.0.0.1",
+      "page_path": "/campaign",
+      "distinct_id": "01a227ff-5231-7a67-a379-b9f5f1c0441e",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a227ff-5231-7a67-a379-b9f5f1c0441e",
+      "session_id": "01a227ff-5235-797b-b324-8d985d543fc5",
+      "platform": "web",
+      "os_name": "ios",
+      "os_version": "17.5.0",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Mobile Safari",
+        "$device": "iPhone",
+        "$timezone_offset": 0,
+        "$host": "127.0.0.1:18765",
+        "$browser_version": 27.2,
+        "$browser_language": "en-US",
+        "$browser_language_prefix": "en",
+        "$viewport_height": 1644,
+        "$viewport_width": 980,
+        "$insert_id": "x9mkkhdixa63ycio",
+        "$time": 1795967373.877,
+        "$sdk_dist_channel": "npm",
+        "$initialization_time": "2026-11-29T15:49:33.871Z",
+        "$configured_session_timeout_ms": 1800000,
+        "distinct_id": "01a227ff-5231-7a67-a379-b9f5f1c0441e",
+        "$sdk_debug_extensions_init_method": "synchronous",
+        "$sdk_debug_extensions_init_time_ms": 1,
+        "li_fat_id": null,
+        "gad_source": null,
+        "mc_cid": null,
+        "gclid": null,
+        "gclsrc": null,
+        "dclid": null,
+        "gbraid": null,
+        "wbraid": null,
+        "fbclid": null,
+        "msclkid": null,
+        "twclid": null,
+        "igshid": null,
+        "ttclid": null,
+        "rdt_cid": null,
+        "epik": null,
+        "qclid": null,
+        "sccid": null,
+        "oppref": null,
+        "bfcid": null,
+        "irclid": null,
+        "_kx": null,
+        "$referrer": "$direct",
+        "$referring_domain": "$direct",
+        "$config_defaults": "unset",
+        "$session_id": "01a227ff-5235-797b-b324-8d985d543fc5",
+        "$window_id": "01a227ff-5235-797b-b324-8d99fc08f6b7",
+        "$session_entry_referrer": "$direct",
+        "$session_entry_referring_domain": "$direct",
+        "$session_entry_url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment",
+        "$session_entry_host": "127.0.0.1:18765",
+        "$session_entry_pathname": "/campaign",
+        "$session_entry_utm_source": "example-source",
+        "$session_entry_utm_medium": "example-medium",
+        "$session_entry_utm_campaign": "example-name",
+        "$session_entry_utm_content": "example-content",
+        "$session_entry_utm_term": "example-term",
+        "$recording_status": "disabled",
+        "$lib_custom_api_host": "http://127.0.0.1:18766",
+        "$pageview_id": "01a227ff-5234-7ad0-a118-38dce2d1e4bd",
+        "$browser_type": "bot",
+        "$is_identified": false,
+        "$process_person_profile": false,
+        "$lib_rate_limit_remaining_tokens": 99
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "17.5.0"
+        },
+        "device": {
+          "id": "01a227ff-5231-7a67-a379-b9f5f1c0441e"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "timezone": "UTC",
+        "screen": {
+          "width": 393,
+          "height": 852
+        },
+        "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+        "library": {
+          "name": "web",
+          "version": "1.455.4"
+        },
+        "page": {
+          "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment",
+          "path": "/campaign",
+          "title": "Fixture /campaign"
+        },
+        "campaign": {
+          "source": "example-source",
+          "medium": "example-medium",
+          "name": "example-name",
+          "term": "example-term",
+          "content": "example-content"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "web",
+      "sdk_version": "1.455.4",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

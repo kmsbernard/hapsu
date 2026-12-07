@@ -1,34 +1,32 @@
 # PostHog SDK request fixtures
 
-One JSON file per HTTP request an SDK makes. The PostHog adapter tests replay them
-in `apps/ingest/test/adapters/posthog/` and `apps/ingest/test/shell/`.
-
-| Field | Meaning |
-|---|---|
-| `scenario` | What the SDK was asked to do |
-| `method`, `path`, `query` | Request line, query string without `?` |
-| `headers` | The headers an adapter reads (`content-type`, `content-encoding`, `user-agent`, `authorization`) |
-| `body` | The body as UTF-8 text after decompression, or `null` |
-| `raw_body_base64` | Only for gzip requests: the bytes on the wire |
-| `constructed` | `true` when the sample was built by hand rather than recorded |
+One Format 2 JSON file per HTTP request an SDK makes (`format: 2`, `sender`, `received_at`,
+`client_ip`, `request`, `response`; see
+[docs/designs/protocol-verification-harness.md](../../docs/designs/protocol-verification-harness.md#71-format-2))
+under `fixtures/posthog/<sender>/<version>/<origin>/`. Replayed by
+`apps/ingest/test/harness-replay.test.ts`, `apps/ingest/test/adapters/posthog/`, and
+`apps/ingest/test/shell/`.
 
 Every key is fake: `phc_FAKE…` for project keys, `phx_FAKE…` for the personal key.
 
-## `python/7.91.4/`: recorded
+## `python/7.91.4/recorded/`: recorded
 
 Recorded from the real `posthog` Python package, version 7.91.4 (the latest 7.x; V0 capture
-mode, the default), on CPython 3.12. Reproduce with:
+mode, the default), on CPython 3.12.
+The server answered `/batch/` with `{"status": 1}` and `/flags` with an empty flag set, the same
+fixed answers the adapter gives. Absolute paths in `$exception` stack frames are rewritten to
+`/repo/...`. Host values (`$os`, `$os_version`, `$python_version`) are those of the machine that
+recorded them.
 
-```bash
-uv run --script fixtures/posthog/python/record.py
-```
-
-The script starts a capture server on `127.0.0.1`, points the SDK at it (`sync_mode=True`,
-one client with `gzip=True`), runs the scenarios in the script, and writes what arrived.
-The server answers `/batch/` with `{"status": 1}` and `/flags` with an empty flag set,
-the same fixed answers the adapter gives. Absolute paths in `$exception` stack frames are
-rewritten to `/repo/...`. Host values (`$os`, `$os_version`, `$python_version`) are those of the
-machine that recorded them.
+- **Regenerable via `pnpm harness record posthog python`** (`apps/ingest/contract/sdk/posthog_contract.py`, emits Format 2 into scratch):
+  `all-call-types` (with `*.calls.json`), `batch-all-call-types-plain`, `ai-batch-all-call-types-plain`,
+  and `remote-config`.
+- **Archived 7.91.4 captures** (migrated to Format 2 on disk; frozen for existing adapter unit tests
+  in `apps/ingest/test/adapters/posthog/fixtures.test.ts` until replaced on a future SDK version bump):
+  `alias-1.json`, `capture-1.json`, `capture_exception-1.json`, `capture_groups_session-1.json`,
+  `capture_gzip-1.json`, `capture_personless-1.json`, `capture_send_feature_flags-*.json`,
+  `feature_enabled-*.json`, `group_identify-1.json`, `identify_manual-1.json`,
+  `local_evaluation-*.json`, `set-1.json`, `set_once-1.json`.
 
 What the recording shows:
 
@@ -49,8 +47,8 @@ What the recording shows:
 
 | Directory | Device | Requests |
 |---|---|---:|
-| [react-native/4.87.3/recorded-android/](react-native/4.87.3/recorded-android/) | Android 16 emulator | 24 |
-| [react-native/4.87.3/recorded-ios/](react-native/4.87.3/recorded-ios/) | iPhone 17 simulator, iOS 27.2 | 25 |
+| [rn-android/4.87.3/recorded-android/](rn-android/4.87.3/recorded-android/) | Android 16 emulator | 24 |
+| [rn-ios/4.87.3/recorded-ios/](rn-ios/4.87.3/recorded-ios/) | iPhone 17 simulator, iOS 27.2 | 25 |
 
 These first-attempt successes cover startup, baseline, identity and lifecycle requests,
 including `GET /array/<token>/config` and `POST /flags/?v=2`. The Android recorder finished
@@ -64,14 +62,10 @@ starts at that UUID and ends at B. The original claim that `$anon_distinct_id = 
 the verdict `CONTRADICTED` (`is_previous_user: false`).
 [Android identity journey](../../poc/5/rn-recorder/results/posthog-react-native-4.87.3-android.md#identity-journey) · [iOS identity journey](../../poc/5/rn-recorder/results/posthog-react-native-4.87.3-ios.md#identity-journey)
 
-## Constructed samples in the root of `react-native/4.87.3/`
+## Constructed samples in `rn-ios/4.87.3/constructed/` and `rn-android/4.87.3/constructed/`
 
 `posthog-react-native` 4.87.3 (the latest 4.x) with `@posthog/core` 1.69.2 was read from the
-npm tarballs (TypeScript sources recovered from the published source maps). Regenerate with:
-
-```bash
-uv run --script fixtures/posthog/react-native/construct.py
-```
+npm tarballs (TypeScript sources recovered from the published source maps).
 
 These hand-built payloads use illustrative native values. They also exercise inputs absent
 from the recordings, including a `$snapshot` in `misc-1.json` and a user-valued

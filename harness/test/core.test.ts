@@ -16,7 +16,6 @@ import {
   isGzipMagic,
   type LoadedFixture,
   loadFixtureFile,
-  matchLegacySidecar,
   matchRoutePattern,
   miniflareBindingsFromCredentials,
   type ProtocolHarness,
@@ -103,7 +102,7 @@ describe("harness/core unit tests", () => {
     }
   });
 
-  it("loads native Format 2 files with omitted protocol and partial expect merged over sender defaults (B3)", async () => {
+  it("loads Format 2 files with omitted protocol, partial expect merged over sender defaults, and optional wire provenance (B3)", () => {
     const manifestWithSenderDefault: ProtocolHarness = {
       ...segmentManifest,
       senders: segmentManifest.senders.map((s) =>
@@ -131,89 +130,38 @@ describe("harness/core unit tests", () => {
       expect: { geo: false },
     };
 
-    const loaded = await loadFixtureFile(
+    const f = loadFixtureFile(
       "fixtures/segment/web/1.84.4/recorded/opt-out-geo-01.json",
       file,
       manifestWithSenderDefault,
     );
-    expect(loaded).toHaveLength(1);
-    const f = loaded[0] as LoadedFixture;
     expect(f.protocol).toBe("segment");
     expect(f.wire).toBe("original");
-    expect(f.legacy).toBe(false);
     expect(f.expect).toEqual({
       rejected: [],
       discarded: {},
       time_basis: ["client", "corrected", "received"],
       geo: false,
     });
-  });
 
-  it("marks legacy text-body without raw_body_base64 as wire=reencoded and supports request_overrides (N6)", async () => {
-    const phSidecar = matchLegacySidecar(
-      "fixtures/posthog/python/7.91.4/capture-1.json",
-      posthogManifest.legacySidecars ?? [],
-    );
-    expect(phSidecar).toBeDefined();
-    const [textLoaded] = await loadFixtureFile(
-      "fixtures/posthog/python/7.91.4/capture-1.json",
+    const reencoded = loadFixtureFile(
+      "fixtures/posthog/python/7.91.4/recorded/capture-1.json",
       {
-        scenario: "capture",
-        method: "POST",
-        path: "/batch/",
-        query: "",
-        headers: { "content-type": "application/json" },
-        body: '{"batch":[]}',
+        ...file,
+        wire: "reencoded",
+        sender: { id: "python", package: "posthog", version: "7.91.4" },
       },
       posthogManifest,
-      phSidecar,
     );
-    expect(textLoaded?.wire).toBe("reencoded");
+    expect(reencoded.wire).toBe("reencoded");
 
-    const webSidecar = {
-      ...(matchLegacySidecar(
-        "apps/ingest/test/fixtures/recorded-web/segment-desktop.json",
-        segmentManifest.legacySidecars ?? [],
-      ) as NonNullable<ReturnType<typeof matchLegacySidecar>>),
-      request_overrides: {
-        "segment-desktop.json#02": { expect: { geo: false } },
-      },
-    };
-    const multi = await loadFixtureFile(
-      "apps/ingest/test/fixtures/recorded-web/segment-desktop.json",
-      {
-        recorded: {
-          sdk: "@segment/analytics-next",
-          version: "1.84.4",
-          mode: "segment",
-          profile: "desktop",
-        },
-        requests: [
-          {
-            scenario: "s1",
-            method: "POST",
-            path: "/v1/t",
-            query: "",
-            headers: {},
-            raw_body_base64: bytesToBase64(utf8ToBytes('{"type":"track"}')),
-            decoded: { type: "track" },
-          },
-          {
-            scenario: "s2",
-            method: "POST",
-            path: "/v1/t",
-            query: "",
-            headers: {},
-            raw_body_base64: bytesToBase64(utf8ToBytes('{"type":"track"}')),
-            decoded: { type: "track" },
-          },
-        ],
-      },
-      segmentManifest,
-      webSidecar,
-    );
-    expect(multi[0]?.expect.geo).toBeUndefined();
-    expect(multi[1]?.expect.geo).toBe(false);
+    expect(() =>
+      loadFixtureFile(
+        "fixtures/posthog/python/7.91.4/recorded/invalid.json",
+        { method: "POST", path: "/batch/" },
+        posthogManifest,
+      ),
+    ).toThrow(/Format 2/);
   });
 
   it("catches duplicate event_ids under declared discards (N2)", () => {
@@ -228,7 +176,6 @@ describe("harness/core unit tests", () => {
       origin: "constructed",
       upstream: "stub",
       wire: "original",
-      legacy: false,
       sender: { id: sender.id, version: sender.version },
       received_at: "2026-12-05T00:00:00.000Z",
       client_ip: "192.0.2.10",
@@ -353,7 +300,6 @@ describe("harness/core unit tests", () => {
       origin: "recorded",
       upstream: "stub",
       wire: "original",
-      legacy: false,
       sender: { id: "py", version: "1.0.0" },
       received_at: "2026-12-05T00:00:00.000Z",
       client_ip: "192.0.2.10",

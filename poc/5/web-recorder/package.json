@@ -3,8 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "record": "playwright install chromium webkit && node record.mjs",
-    "postrecord": "cd ../../.. && pnpm exec biome format --write apps/ingest/test/fixtures/recorded-web"
+    "record": "playwright install chromium webkit && node --experimental-strip-types record.mjs"
   },
   "devDependencies": {
     "@segment/analytics-next": "1.84.4",

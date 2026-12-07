@@ -6,7 +6,7 @@
 
 Run through `pnpm --filter @hapsu/ingest contract segment` (contract/run.ts starts the Worker
 and the control server this script talks to). Writes contract/results/segment-analytics-
-python-<version>.{json,md} and new request shapes to fixtures/segment/python/<version>-contract/.
+python-<version>.{json,md} and Format 2 fixtures to `<out_dir>/fixtures/segment/python/<version>/recorded/`.
 """
 
 from __future__ import annotations
@@ -34,7 +34,6 @@ PROJECT = INFO.get("write_keys", {}).get(KEY, "proj_segment_py")
 MODE = h.run_mode()
 UPSTREAM = h.run_upstream()
 SENDER_META = INFO.get("sender") or {"id": "python", "package": SDK, "version": VERSION}
-FIXTURE_DIR = h.FIXTURES_DIR / "segment" / "python" / f"{VERSION}-contract"
 FORMAT2_DIR = h.out_dir() / "fixtures" / "segment" / "python" / VERSION / "recorded"
 CA_CERT = INFO.get("ca_cert_path") or os.environ.get("HAPSU_CONTRACT_CA_CERT")
 SSL_CTX = ssl.create_default_context(cafile=CA_CERT) if CA_CERT else None
@@ -206,9 +205,10 @@ def happy_path() -> dict:
         else:
             edges = []
         out[name] = {"requests": len(reqs), "rows": len(h.rows(items)), "edges": edges}
-        if not gzip and os.environ.get("HAPSU_CONTRACT_WRITE_LEGACY_FIXTURES") == "1":
-            write_segment_fixture("batch-all-types-non-ascii-plain", reqs[0],
-                                  "plain; all call types incl. non-ASCII event and property text, numeric IDs")
+        if not gzip and reqs:
+            h.write_format2_fixture(
+                FORMAT2_DIR, "batch-all-types-non-ascii-plain", 1, reqs[0], SENDER_META, UPSTREAM
+            )
 
     # Format 2 journey with `hapsu_step` markers + call facts (§7.1, §7.2).
     f2_proxy = h.open_proxy()
@@ -426,22 +426,6 @@ def check_faults(results: list[dict]) -> None:
         report.check(f"{r['id']}: settled (not stopped by the cap)", r["settled_by"] != "cap", r["settled_by"])
 
 
-def write_segment_fixture(name: str, req: dict, note: str) -> None:
-    FIXTURE_DIR.mkdir(parents=True, exist_ok=True)
-    headers = {k: v for k, v in req["headers"].items() if k not in ("host", "content-length", "connection")}
-    entry = {
-        "method": req["method"],
-        "path": req["path"],
-        "headers": headers,
-        "receivedAt": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(req["at"] / 1000)) + "Z",
-        "body": json.loads(req["body_text"]),
-        "sdk": {"name": SDK, "version": VERSION, "gzip": headers.get("content-encoding") == "gzip"},
-        "note": note,
-    }
-    (FIXTURE_DIR / f"{name}.json").write_text(json.dumps(entry, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
-    print(f"wrote fixture {FIXTURE_DIR.name}/{name}.json", flush=True)
-
-
 def markdown(table: dict, diffs: list[str], results: list[dict]) -> str:
     lines = [
         f"# {SDK} {VERSION}: live contract results",
@@ -493,15 +477,16 @@ def main() -> int:
             cases = [c for c in cases if c.source == "proxy"]
         results = h.run_parallel(lambda c: h.run_fault(DRIVER, c, logs), cases)
         check_faults(results)
+        f2_scenarios = ["all-call-types", "batch-all-types-non-ascii-plain"]
         for r in results:
             sample = r.pop("_sample", [])
-            if (
-                r.get("id") == "seg-503-transient"
-                and len(sample) >= 2
-                and os.environ.get("HAPSU_CONTRACT_WRITE_LEGACY_FIXTURES") == "1"
-            ):
-                write_segment_fixture("batch-retry-after-503-plain", sample[1],
-                                      "second attempt after a 503: same batch, X-Retry-Count: 1")
+            if r.get("id") == "seg-503-transient" and len(sample) >= 2:
+                h.write_format2_fixture(
+                    FORMAT2_DIR, "batch-retry-after-503-plain", 1, sample[1], SENDER_META, UPSTREAM
+                )
+                f2_scenarios.append("batch-retry-after-503-plain")
+    else:
+        f2_scenarios = ["all-call-types", "batch-all-types-non-ascii-plain"]
     table = summarize(results)
     diffs = differences(table)
     report.sections["unknown_requests"] = [f"{r['method']} {r['path']}" for r in unknown_reqs]
@@ -511,7 +496,7 @@ def main() -> int:
     report.sections["coverage"] = {
         "mode": MODE,
         "upstream": UPSTREAM,
-        "format2_scenarios": ["all-call-types"],
+        "format2_scenarios": f2_scenarios,
         "fault_cases_run": len(results),
     }
     path = report.write(markdown(table, diffs, results))

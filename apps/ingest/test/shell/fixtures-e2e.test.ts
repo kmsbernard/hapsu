@@ -4,16 +4,17 @@
 // streams. The rows are compared with what the route's adapter produces for the same request,
 // whose exact columns the adapter fixture tests pin down.
 import { SELF } from "cloudflare:test";
+import { base64ToBytes, type Format2FixtureFile } from "@hapsu/harness/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import pyAllTypes from "../../../../fixtures/segment/python/2.4.0/batch-all-types-gzip.json";
-import pyNumericIds from "../../../../fixtures/segment/python/2.4.0/batch-numeric-ids-plain.json";
-import rnAndroid from "../../../../fixtures/segment/react-native/2.20.5/batch-android.json";
-import rnIos from "../../../../fixtures/segment/react-native/2.20.5/batch-ios.json";
+import pyAllTypes from "../../../../fixtures/segment/python/2.4.0/recorded/batch-all-types-gzip.json";
+import pyNumericIds from "../../../../fixtures/segment/python/2.4.0/recorded/batch-numeric-ids-plain.json";
+import rnAndroid from "../../../../fixtures/segment/rn-legacy/2.20.5/constructed/batch-android.json";
+import rnIos from "../../../../fixtures/segment/rn-legacy/2.20.5/constructed/batch-ios.json";
 import { posthogAdapter } from "../../src/adapters/posthog/index.ts";
 import { segmentAdapter } from "../../src/adapters/segment/index.ts";
 import type { Geo, ProtocolAdapter, RequestInfo } from "../../src/adapters/types.ts";
-import { type Fixture, PYTHON_FIXTURES, RN_FIXTURES } from "../adapters/posthog/helpers.ts";
-import { captureLogs, fakeStreams, gzip, ORIGIN, SEOUL_CF, WRITE_KEYS } from "./helpers.ts";
+import { PYTHON_FIXTURES, RN_FIXTURES } from "../adapters/posthog/helpers.ts";
+import { captureLogs, fakeStreams, ORIGIN, SEOUL_CF, WRITE_KEYS } from "./helpers.ts";
 
 const GEO: Geo = { country: "KR", region: "Seoul", city: "Seoul" };
 const RECEIVED_AT = new Date("2026-11-29T01:02:03.456Z");
@@ -26,64 +27,57 @@ interface Replay {
   method: string;
   path: string;
   query: string;
-  headers: Record<string, string>;
+  headers: Readonly<Record<string, string>>;
   /** Decompressed body bytes, or null for no body. */
   body: Uint8Array | null;
   /** Bytes on the wire. */
-  wire: () => Promise<Uint8Array | null>;
+  wire: Uint8Array | null;
 }
 
-function base64(text: string): Uint8Array {
-  return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-}
-
-function isGzip(headers: Record<string, string>): boolean {
+function isGzip(headers: Readonly<Record<string, string>>): boolean {
   return headers["content-encoding"]?.toLowerCase() === "gzip";
 }
 
-interface SegmentCapture {
-  method: string;
-  path: string;
-  headers: Record<string, string>;
-  body: unknown;
-}
-
-function segmentReplay(name: string, capture: SegmentCapture): Replay {
-  const body = new TextEncoder().encode(JSON.stringify(capture.body));
+function format2Replay(
+  name: string,
+  adapter: ProtocolAdapter,
+  fixture: Format2FixtureFile,
+): Replay {
+  const body =
+    fixture.request.body_text === null ? null : new TextEncoder().encode(fixture.request.body_text);
+  const wire =
+    fixture.request.body_base64.length > 0 ? base64ToBytes(fixture.request.body_base64) : null;
   return {
     name,
-    adapter: segmentAdapter,
-    method: capture.method,
-    path: capture.path,
-    query: "",
-    headers: capture.headers,
+    adapter,
+    method: fixture.request.method,
+    path: fixture.request.path,
+    query: fixture.request.query,
+    headers: fixture.request.headers,
     body,
-    // The Segment captures store the decompressed body only, so gzip requests are re-encoded.
-    wire: async () => (isGzip(capture.headers) ? gzip(body) : body),
-  };
-}
-
-function posthogReplay(name: string, fixture: Fixture): Replay {
-  const body = fixture.body === null ? null : new TextEncoder().encode(fixture.body);
-  return {
-    name,
-    adapter: posthogAdapter,
-    method: fixture.method,
-    path: fixture.path,
-    query: fixture.query,
-    headers: fixture.headers,
-    body,
-    wire: async () => (fixture.raw_body_base64 ? base64(fixture.raw_body_base64) : body),
+    wire,
   };
 }
 
 const REPLAYS: Replay[] = [
-  segmentReplay("segment python batch-all-types-gzip", pyAllTypes as SegmentCapture),
-  segmentReplay("segment python batch-numeric-ids-plain", pyNumericIds as SegmentCapture),
-  segmentReplay("segment rn batch-ios", rnIos as SegmentCapture),
-  segmentReplay("segment rn batch-android", rnAndroid as SegmentCapture),
-  ...Object.entries(PYTHON_FIXTURES).map(([n, f]) => posthogReplay(`posthog python ${n}`, f)),
-  ...Object.entries(RN_FIXTURES).map(([n, f]) => posthogReplay(`posthog rn ${n}`, f)),
+  format2Replay(
+    "segment python batch-all-types-gzip",
+    segmentAdapter,
+    pyAllTypes as Format2FixtureFile,
+  ),
+  format2Replay(
+    "segment python batch-numeric-ids-plain",
+    segmentAdapter,
+    pyNumericIds as Format2FixtureFile,
+  ),
+  format2Replay("segment rn batch-ios", segmentAdapter, rnIos as Format2FixtureFile),
+  format2Replay("segment rn batch-android", segmentAdapter, rnAndroid as Format2FixtureFile),
+  ...Object.entries(PYTHON_FIXTURES).map(([n, f]) =>
+    format2Replay(`posthog python ${n}`, posthogAdapter, f),
+  ),
+  ...Object.entries(RN_FIXTURES).map(([n, f]) =>
+    format2Replay(`posthog rn ${n}`, posthogAdapter, f),
+  ),
 ];
 
 async function send(replay: Replay): Promise<Response> {
@@ -91,11 +85,10 @@ async function send(replay: Replay): Promise<Response> {
     Object.entries(replay.headers).filter(([name]) => !DROPPED_HEADERS.has(name.toLowerCase())),
   );
   const query = replay.query ? `?${replay.query}` : "";
-  const wire = await replay.wire();
   return SELF.fetch(`${ORIGIN}${replay.path}${query}`, {
     method: replay.method,
     headers: { ...headers, "cf-connecting-ip": "192.0.2.10" },
-    ...(wire !== null && replay.method !== "GET" && { body: wire }),
+    ...(replay.wire !== null && replay.method !== "GET" && { body: replay.wire }),
     cf: SEOUL_CF,
   } as RequestInit);
 }

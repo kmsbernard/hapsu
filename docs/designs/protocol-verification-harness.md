@@ -356,7 +356,7 @@ With three protocols a thin manifest is noticed. With ten it is not, and every c
 
 ### 7.1 Format 2
 
-`fixtures/<protocol>/<sender>/<version>/<origin>/`, where `<origin>` is `recorded`, `recorded-<platform>` or `constructed`. One file per request, a sibling rows file once an adapter exists, and one calls file per scenario.
+`fixtures/<protocol>/<sender>/<version>/<origin>/`, where `<origin>` is `recorded`, `recorded-<platform>` or `constructed`. One file per request, a sibling rows file once an adapter exists, one calls file per scenario, and — for browser recordings driven by `poc/5/web-recorder/record.mjs` — one sibling `<scenario>.meta.json` holding the independently observed browser DOM locations (`pages`) and per-sequence checkpoint names (`checkpoints`) consumed by `apps/ingest/test/shell/recorded-web.test.ts` (ignored as auxiliary metadata by the generic replay, inventory, and drift loaders).
 
 ```jsonc
 // identity-journey-03.json
@@ -366,6 +366,7 @@ With three protocols a thin manifest is noticed. With ten it is not, and every c
   "seq": 3,
   "origin": "recorded",                        // or "constructed"
   "upstream": "stub",                          // or "worker"
+  "wire": "original",                          // optional; omitted when "original", "reencoded" only for migrated pre-Format-2 captures lacking wire bytes
   "sender": { "id": "rn-android", "package": "…", "version": "…", "device": "Android 16 emulator" },
   "received_at": "2026-12-05T01:02:03.456Z",
   "client_ip": "192.0.2.10",                   // replayed as cf-connecting-ip
@@ -463,18 +464,11 @@ Anything that can make a failure disappear without a code fix is a waiver:
 
 CI lists every one that differs from the pull request's base (which needs the full history, not the default shallow checkout). Adding a waiver is legitimate; adding one unseen is not.
 
-### 7.6 Existing fixtures
+### 7.6 Existing fixtures (migrated to Format 2)
 
-They are read through loaders that present the four old shapes as format 2 in memory, and are not converted on disk, because two of the shapes never stored the wire bytes; the loader marks those `wire: "reencoded"`. Each legacy directory gets one small committed sidecar holding what the old shape lacks:
-
-- the receive time its current test uses (`RECEIVED_AT` in `fixtures-e2e.test.ts`, for example);
-- the response its current test asserts, since no old shape stored one;
-- `expect` entries for fixtures that legitimately discard (`misc-1.json` carries a `$snapshot`);
-- for web files, rows keyed by request index.
-
-The `*-contract/` directories are included, which gives them their first replay. Legacy fixtures have no call facts, and `coverage` says so; the existing hand-written replay tests keep covering them and stay in place (Decision 2).
-
-A directory moves to format 2 on disk when its SDK is next recorded. Retention: the latest recording per sender, plus any directory tagged `legacy` because that version is still in use and behaves differently (Segment RN 2.20.5).
+> **Updated 2026-12-07:** All pre-existing Segment and PostHog fixtures (Python, React Native, `*-contract/`, and `recorded-web/`) were migrated on disk to Format 2 under `fixtures/<protocol>/<sender>/<version>/<origin>/`, with multi-request web golden rows split into per-request `*.rows.json` files. The legacy in-memory loaders, `legacy-sidecars.json`, `MultiRequestRowsFile`, and recorder legacy output modes have been removed; `loadFixtureFile` accepts Format 2 exclusively.
+>
+> Migrated `recorded` files whose pre-Format-2 captures did not store original wire bytes carry `"wire": "reencoded"` (omitted on native Format 2 captures and `constructed` fixtures). Those files stay replayed identically through Layer 1 and Layer 3, and lose `"wire": "reencoded"` + gain `*.calls.json` when their SDK is next recorded. Retention: the latest recording per sender, plus any pinned backward-compatibility sender (`segment/rn-legacy` 2.20.5).
 
 ---
 

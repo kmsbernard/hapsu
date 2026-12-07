@@ -1,0 +1,84 @@
+{
+  "mode": "posthog",
+  "profile": "iphone",
+  "sdk": "posthog-js",
+  "version": "1.455.4",
+  "pages": {
+    "automatic": {
+      "url": "http://127.0.0.1:18765/automatic",
+      "referrer": "",
+      "title": "Fixture /automatic"
+    },
+    "direct": {
+      "url": "http://127.0.0.1:18765/direct",
+      "referrer": "",
+      "title": "Fixture /direct"
+    },
+    "campaign": {
+      "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment",
+      "referrer": "",
+      "title": "Fixture /campaign"
+    },
+    "campaign-identify": {
+      "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment",
+      "referrer": "",
+      "title": "Fixture /campaign"
+    },
+    "cross-origin": {
+      "url": "http://127.0.0.1:18765/landing",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture /landing"
+    },
+    "spa": {
+      "url": "http://127.0.0.1:18765/spa?step=2#details",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture SPA"
+    },
+    "anonymous-track": {
+      "url": "http://127.0.0.1:18765/spa?step=2#details",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture SPA"
+    },
+    "identify": {
+      "url": "http://127.0.0.1:18765/spa?step=2#details",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture SPA"
+    },
+    "group": {
+      "url": "http://127.0.0.1:18765/spa?step=2#details",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture SPA"
+    },
+    "identified-track": {
+      "url": "http://127.0.0.1:18765/spa?step=2#details",
+      "referrer": "http://localhost:18765/",
+      "title": "Fixture SPA"
+    },
+    "same-site": {
+      "url": "http://127.0.0.1:18765/second",
+      "referrer": "http://127.0.0.1:18765/spa?step=2",
+      "title": "Fixture /second"
+    }
+  },
+  "checkpoints": {
+    "10": "cross-origin",
+    "11": "spa",
+    "12": "anonymous-track",
+    "13": "identify",
+    "14": "identify",
+    "15": "group",
+    "16": "group",
+    "17": "identified-track",
+    "18": "same-site",
+    "19": "same-site",
+    "01": "automatic",
+    "02": "automatic",
+    "03": "direct",
+    "04": "direct",
+    "05": "campaign",
+    "06": "campaign",
+    "07": "campaign-identify",
+    "08": "campaign-identify",
+    "09": "cross-origin"
+  }
+}

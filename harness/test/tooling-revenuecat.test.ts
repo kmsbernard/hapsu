@@ -276,15 +276,15 @@ describe("H12 RevenueCat webhook recorder & constructed fixture parity (B5, N4)"
       const savedPath = recorder.recordedFiles[0];
       if (!savedPath) throw new Error("missing recorded file");
       const savedRaw = JSON.parse(fs.readFileSync(savedPath, "utf8"));
-      const [loaded] = await loadFixtureFile(
+      const loaded = loadFixtureFile(
         "fixtures/revenuecat/webhook/1.0/recorded/sandbox-purchase-01.json",
         savedRaw,
         revenuecatManifest,
       );
-      expect(loaded?.format).toBe(2);
-      expect(loaded?.origin).toBe("recorded");
-      expect(loaded?.wire).toBe("original");
-      expect(loaded?.request.headers["x-revenuecat-webhook-signature"]).toBe(
+      expect(loaded.format).toBe(2);
+      expect(loaded.origin).toBe("recorded");
+      expect(loaded.wire).toBe("original");
+      expect(loaded.request.headers["x-revenuecat-webhook-signature"]).toBe(
         rendered.headers["x-revenuecat-webhook-signature"],
       );
     } finally {

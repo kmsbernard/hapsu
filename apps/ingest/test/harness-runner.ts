@@ -13,9 +13,7 @@ import {
   type FixtureOutcome,
   fixtureToRawRequest,
   isFormat2FixtureFile,
-  type LegacyDirSidecar,
   type LoadedFixture,
-  matchLegacySidecar,
   type ProtocolHarness,
   protocolFromFixturePath,
   type ReplayPassOutput,
@@ -41,7 +39,6 @@ export interface DiscoveredFile {
   readonly relativePath: string;
   readonly raw: unknown;
   readonly manifest: ProtocolHarness;
-  readonly sidecar?: LegacyDirSidecar | undefined;
 }
 
 function toRepoRelative(globPath: string): string {
@@ -54,27 +51,21 @@ function isAuxiliaryJson(path: string): boolean {
   return (
     path.endsWith(".rows.json") ||
     path.endsWith(".calls.json") ||
-    path.endsWith("legacy-sidecars.json") ||
+    path.endsWith(".meta.json") ||
     path.includes("/export/") ||
     path === "fixtures/rows-changelog.json"
   );
 }
 
 /**
- * Discovers every fixture file from Vite `import.meta.glob` maps, mapping native Format 2
- * files via `raw.protocol ?? protocolFromFixturePath(path)` and legacy files via committed
- * sidecars. Fails loudly on any unknown protocol or unmapped file (B3).
+ * Discovers every Format 2 fixture file from Vite `import.meta.glob` maps, mapping files
+ * via `raw.protocol ?? protocolFromFixturePath(path)`. Fails loudly on any non-Format-2
+ * file or unregistered protocol (B3).
  */
 export function discoverCorpus(
   globMaps: readonly Record<string, unknown>[],
   manifests: readonly ProtocolHarness[] = MANIFESTS,
 ): readonly DiscoveredFile[] {
-  const allSidecars: LegacyDirSidecar[] = [];
-  for (const manifest of manifests) {
-    for (const sidecar of manifest.legacySidecars ?? []) {
-      allSidecars.push(sidecar);
-    }
-  }
   const manifestByProtocol = new Map(manifests.map((m) => [m.protocol, m]));
   const discovered: DiscoveredFile[] = [];
 
@@ -83,34 +74,22 @@ export function discoverCorpus(
       const relativePath = toRepoRelative(globPath);
       if (isAuxiliaryJson(relativePath)) continue;
 
-      if (isFormat2FixtureFile(raw)) {
-        const protocol = raw.protocol ?? protocolFromFixturePath(relativePath);
-        if (!protocol) {
-          throw new Error(
-            `Format 2 fixture has no protocol field and is not under fixtures/<protocol>/: ${relativePath}`,
-          );
-        }
-        const manifest = manifestByProtocol.get(protocol);
-        if (!manifest) {
-          throw new Error(
-            `Format 2 fixture references unregistered protocol "${protocol}": ${relativePath}`,
-          );
-        }
-        discovered.push({ relativePath, raw, manifest });
-        continue;
+      if (!isFormat2FixtureFile(raw)) {
+        throw new Error(`Non-Format-2 fixture file discovered: ${relativePath}`);
       }
-
-      const sidecar = matchLegacySidecar(relativePath, allSidecars);
-      if (!sidecar) {
-        throw new Error(`Unmapped fixture file (no format: 2 and no sidecar): ${relativePath}`);
-      }
-      const manifest = manifestByProtocol.get(sidecar.protocol);
-      if (!manifest) {
+      const protocol = raw.protocol ?? protocolFromFixturePath(relativePath);
+      if (!protocol) {
         throw new Error(
-          `Sidecar references unknown protocol "${sidecar.protocol}": ${relativePath}`,
+          `Format 2 fixture has no protocol field and is not under fixtures/<protocol>/: ${relativePath}`,
         );
       }
-      discovered.push({ relativePath, raw, manifest, sidecar });
+      const manifest = manifestByProtocol.get(protocol);
+      if (!manifest) {
+        throw new Error(
+          `Format 2 fixture references unregistered protocol "${protocol}": ${relativePath}`,
+        );
+      }
+      discovered.push({ relativePath, raw, manifest });
     }
   }
 

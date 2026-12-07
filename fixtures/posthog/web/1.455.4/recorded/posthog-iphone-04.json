@@ -1,0 +1,33 @@
+{
+  "format": 2,
+  "scenario": "posthog-iphone",
+  "seq": 4,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.455.4",
+    "device": "iPhone 15"
+  },
+  "received_at": "2026-11-29T15:50:00.000Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/e/",
+    "query": "",
+    "headers": {
+      "content-type": "text/plain",
+      "origin": "http://127.0.0.1:18765",
+      "referer": "http://127.0.0.1:18765/"
+    },
+    "body_base64": "H4sIAAAAAAAAE51VbW/bNhD+K4KQDy0Q2XqX5X0qinYDsqAFkqxFh4GgqJNFWCI1korzgv733VlOorRx182GYelen+d4d7z3+SDZFm79tT+0gr1/c/buZ35h6J/6FXei9dd/3vvjKGuMEEY8joumCdIkF0FRQBpUeSaCpBFxluVhKOIc/eAalEPzk4Fv4FrCDmWD0QMYJ8H663v/ROOfLz9coAaf2TUYK7VCWVQssgUlP6mM3lkwKDvXlezAu+ANN5JUNUYVQBE+tlrBk4i52wEePUjuZA93ZLP2ry7fziVMN40FxBmiUIzGIGg2mg4tW+eG9XIZxcUixG+0jlZFni1raUA4itFqSwS/MSDNwF2reE/5ZvaG79iIZBgWZF+ac30nu44vkav3amLxi/f245U3PXsfLryoYJnXyS1451yQ4PNr780wdPAJqjPplnmYLaJFlHmvzn67PP/9dLL9FcRWv/b+mAq6RICxN1VjGWXvonR1KCO6p4toVuenMyCfmbzjajMibkQNKri68F/QscFAI2/2JqS3wgAo1oLctEh3lcVPwp2sHXZVUiYoo+4YtHGPplGepnP5wbpc0Sl1ssIUO6j86WXeN4s0yxYpKaRCaI7tO9YotVJ/K0hklQ9JkT00ACYqyqzMi6TAA9xDsfWW1dI6JlquFFAfqKGfAkoneSfvuMNkbPL34zDOgygK4vIyytZpuU4w0ir/Qh5Cq0ZuRgM1s2Dtg5ceHeux86NVSJ9Tn/JJJQ5g5+NVBEXO44BDmQVNleblKhFxHKazXv9PPnt2UI0bBjcOFEGyjIixHlyrKZS9VaI1WunR/tiDqEw8qLWhAZwdmtOTWcPvpVJtWK17LtUzrdNbUP9nIR3qirAaPnaOdsioaIYJ7qHO31UFcFFVVVDFRR5kZR1BiaNalDU57aSq9e5ffeIyFnmyiut5Ihxkc8tepv+SzZFifGP7kwvoudPxdfTc7shyAqFNTfCs426kqmJf8qqD+mHOxGid7hndJYdcLyLMpw04Lf3vq/qDK8NJ1xGs9/LG4dh4M3gPu+aw2iu9l0rsxRpZyUYizHXDOwuU3GiBlBneNRZp42tDF8GjnsgY7oB1ssdONkDnQdT3PYnUy/IroekBa9EPx8a8jL/4X/869S3dGdwdMUuSEs3+Abdx9/6DBwAA",
+    "body_text": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"uuid\":\"01a227ff-436c-77e4-b65c-3fc255600c26\",\"event\":\"$pageview\",\"properties\":{\"$os\":\"iOS\",\"$os_version\":\"17.5.0\",\"$browser\":\"Mobile Safari\",\"$device\":\"iPhone\",\"$device_type\":\"Mobile\",\"$timezone\":\"UTC\",\"$timezone_offset\":0,\"$current_url\":\"http://127.0.0.1:18765/direct\",\"$host\":\"127.0.0.1:18765\",\"$pathname\":\"/direct\",\"$raw_user_agent\":\"Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1\",\"$browser_version\":27.2,\"$browser_language\":\"en-US\",\"$browser_language_prefix\":\"en\",\"$screen_height\":852,\"$screen_width\":393,\"$viewport_height\":1644,\"$viewport_width\":980,\"$lib\":\"web\",\"$lib_version\":\"1.455.4\",\"$insert_id\":\"rnn8nqne3ib6p375\",\"$time\":1795967370.093,\"$sdk_dist_channel\":\"npm\",\"$initialization_time\":\"2026-11-29T15:49:30.086Z\",\"$configured_session_timeout_ms\":1800000,\"distinct_id\":\"01a227ff-4367-76a2-ae95-fb46983c2204\",\"$device_id\":\"01a227ff-4367-76a2-ae95-fb46983c2204\",\"$sdk_debug_extensions_init_method\":\"synchronous\",\"$sdk_debug_extensions_init_time_ms\":1,\"$referrer\":\"$direct\",\"$referring_domain\":\"$direct\",\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"$config_defaults\":\"unset\",\"$session_id\":\"01a227ff-436e-77bb-b276-59d1e976579d\",\"$window_id\":\"01a227ff-436e-77bb-b276-59d292c6382d\",\"$session_entry_referrer\":\"$direct\",\"$session_entry_referring_domain\":\"$direct\",\"$session_entry_url\":\"http://127.0.0.1:18765/direct\",\"$session_entry_host\":\"127.0.0.1:18765\",\"$session_entry_pathname\":\"/direct\",\"$recording_status\":\"disabled\",\"$lib_custom_api_host\":\"http://127.0.0.1:18766\",\"$pageview_id\":\"01a227ff-436c-77e4-b65c-3fc255600c26\",\"title\":\"Fixture /direct\",\"$browser_type\":\"bot\",\"$is_identified\":false,\"$process_person_profile\":false,\"$lib_rate_limit_remaining_tokens\":99},\"timestamp\":\"2026-11-29T15:49:30.092Z\"}],\"sent_at\":\"2026-11-29T15:49:30.339Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "status": 1
+    }
+  }
+}

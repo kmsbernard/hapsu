@@ -112,10 +112,10 @@ describe("aux routes", () => {
     for (const fixture of sideCalls) {
       const route = posthogAdapter.auxRoutes.find(
         (r) =>
-          r.method === fixture.method &&
-          new RegExp(`^${r.path.replace(/:[^/]+/g, "[^/]+")}$`).test(fixture.path),
+          r.method === fixture.request.method &&
+          new RegExp(`^${r.path.replace(/:[^/]+/g, "[^/]+")}$`).test(fixture.request.path),
       );
-      expect(route, `${fixture.method} ${fixture.path}`).toBeDefined();
+      expect(route, `${fixture.request.method} ${fixture.request.path}`).toBeDefined();
       expect(route?.respond(requestOf(fixture), {}).status).toBe(200);
     }
   });

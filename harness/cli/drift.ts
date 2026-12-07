@@ -36,6 +36,7 @@ function collectJsonFiles(dir: string): string[] {
       entry.name.endsWith(".json") &&
       !entry.name.endsWith(".rows.json") &&
       !entry.name.endsWith(".calls.json") &&
+      !entry.name.endsWith(".meta.json") &&
       entry.name !== "meta.json"
     ) {
       out.push(full);
@@ -84,15 +85,72 @@ export async function buildSnapshotFromFixtureDir(
     };
     const cls = manifest.wire.classify(rawReq);
     const decoded = await manifest.wire.decode(rawReq);
-    requests.push({
+    // Derive per-event call-type entries (§11) so mixed-kind batches never union JSON schemas
+    // across distinct SDK call kinds and splitting/merging batches of identical events stays
+    // drift-equivalent. Purely structural (zero protocol or field names hardcoded).
+    const wireEvents = cls.kind === "ingest" ? manifest.wire.events(decoded, rawReq) : [];
+    const baseReq = {
       method: rawReq.method,
       path: rawReq.path,
       routeKind: cls.kind,
       status: f2.response?.status ?? 200,
       headers: rawReq.headers,
-      callType: f2.scenario,
-      json: decoded.json,
-    });
+    };
+
+    const isObjArray = (v: unknown): v is readonly Record<string, unknown>[] =>
+      Array.isArray(v) &&
+      v.length > 0 &&
+      v.every((item) => item !== null && typeof item === "object" && !Array.isArray(item));
+
+    let batched: {
+      readonly envelopeJson: unknown;
+      readonly items: readonly Record<string, unknown>[];
+    } | null = null;
+
+    if (wireEvents.length > 0 && decoded.json !== null && decoded.json !== undefined) {
+      if (isObjArray(decoded.json) && decoded.json.length === wireEvents.length) {
+        batched = { envelopeJson: [], items: decoded.json };
+      } else if (typeof decoded.json === "object" && !Array.isArray(decoded.json)) {
+        const obj = decoded.json as Record<string, unknown>;
+        const matchingArrayKeys = Object.entries(obj).filter(
+          ([, v]) => isObjArray(v) && v.length === wireEvents.length,
+        );
+        if (matchingArrayKeys.length === 1) {
+          const [arrKey, arrVal] = matchingArrayKeys[0] as [
+            string,
+            readonly Record<string, unknown>[],
+          ];
+          batched = {
+            envelopeJson: { ...obj, [arrKey]: [] },
+            items: arrVal,
+          };
+        }
+      }
+    }
+
+    if (batched) {
+      requests.push({
+        ...baseReq,
+        callType: `${f2.scenario}:envelope`,
+        json: batched.envelopeJson,
+        eventPayloads: batched.items.map((item, i) => ({
+          callType: `${f2.scenario}:${wireEvents[i]?.kind || "event"}`,
+          json: item,
+        })),
+      });
+    } else if (wireEvents.length === 1 && wireEvents[0]?.kind) {
+      requests.push({
+        ...baseReq,
+        callType: `${f2.scenario}:${wireEvents[0].kind}`,
+        json: decoded.json,
+      });
+    } else {
+      requests.push({
+        ...baseReq,
+        callType: `${f2.scenario}:${cls.kind}`,
+        json: decoded.json,
+      });
+    }
 
     const rowsFile = filePath.replace(/\.json$/, ".rows.json");
     if (fs.existsSync(rowsFile)) {
@@ -101,9 +159,10 @@ export async function buildSnapshotFromFixtureDir(
           events?: readonly Record<string, unknown>[];
         };
         for (const ev of golden.events ?? []) {
+          const evKind = String(ev.event_kind ?? "");
           rows.push({
-            callType: f2.scenario,
-            event_kind: String(ev.event_kind ?? ""),
+            callType: evKind ? `${f2.scenario}:${evKind}` : f2.scenario,
+            event_kind: evKind,
             platform: String(ev.platform ?? ""),
             time_basis: String(ev.time_basis ?? ""),
             distinct_id_kind: String(ev.distinct_id_kind ?? ""),

@@ -14,12 +14,13 @@
  *   faults, and stub responses.
  * - Supports planned fault statuses (400, 401, 413, 429, 429+Retry-After, 503, drop) for
  *   browser SDK retry tables (`--mode faults`).
- * - Writes Format 2 fixtures, `*.calls.json`, legacy-compatible web recordings, and a unified
- *   report into `--out` (default: per-run temp scratch dir).
+ * - Writes Format 2 fixtures, `*.calls.json`, and a unified report into `--out` (default: per-run
+ *   temp scratch dir; pass `--write-committed` to write Format 2 fixtures under `fixtures/`).
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -30,16 +31,19 @@ import { chromium, devices, webkit } from "playwright";
 import { createRecorderProxy } from "../../../harness/cli/recorder-proxy.ts";
 import { allCredentialValues, bytesToBase64 } from "../../../harness/core/index.ts";
 import credentials from "../../../harness/credentials.json" with { type: "json" };
-import { discoverWebSenders, parseWebRecorderArgs, takePlannedFault } from "./helpers.mjs";
+import {
+  discoverWebSenders,
+  parseWebRecorderArgs,
+  reconcileWebJourneyFiles,
+  takePlannedFault,
+} from "./helpers.mjs";
 import pins from "./package.json" with { type: "json" };
 
-export { discoverWebSenders, parseWebRecorderArgs, takePlannedFault };
+export { discoverWebSenders, parseWebRecorderArgs, reconcileWebJourneyFiles, takePlannedFault };
 
 const RECORDER_DIR = fileURLToPath(new URL(".", import.meta.url));
-const COMMITTED_WEB_OUTPUT = resolve(
-  RECORDER_DIR,
-  "../../../apps/ingest/test/fixtures/recorded-web",
-);
+const REPO_ROOT = resolve(RECORDER_DIR, "../../..");
+const COMMITTED_FIXTURES_ROOT = resolve(REPO_ROOT, "fixtures");
 
 const CAMPAIGN_QUERY =
   "?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment";
@@ -621,36 +625,18 @@ export async function runWebRecorder(options = {}) {
     }
     if (fatal) throw fatal;
 
-    // Write Format 2 fixtures + calls.json + legacy-compatible web JSONs into scratch outDir.
-    const legacyOutDir = options.writeCommitted ? COMMITTED_WEB_OUTPUT : join(outDir, "legacy-web");
-    await mkdir(legacyOutDir, { recursive: true });
+    // Write Format 2 fixtures + calls.json + meta.json into scratch outDir (or committed fixtures/).
+    const fixturesRoot = options.writeCommitted
+      ? COMMITTED_FIXTURES_ROOT
+      : join(outDir, "fixtures");
 
     const summaries = [];
     const unknownRequests = [];
+    const allWrittenFiles = [];
+    const allStaleRows = [];
     for (const { entry, variant, profile, data } of recordings) {
-      const legacyFile = `${variant.id}-${profile}.json`;
-      const legacyPayload = {
-        recorded: data.recorded,
-        pages: data.pages,
-        requests: data.requests.map((r) => ({
-          scenario: r.scenario,
-          method: r.method,
-          path: r.path,
-          query: r.query,
-          headers: r.headers,
-          raw_body_base64: r.raw_body_base64,
-          decoded: r.decoded,
-        })),
-      };
-      await writeFile(
-        join(legacyOutDir, legacyFile),
-        `${JSON.stringify(legacyPayload, null, 2)}\n`,
-      );
-
-      // Write Format 2 files per request + sibling .calls.json in scratch dir.
       const f2Dir = join(
-        outDir,
-        "fixtures",
+        fixturesRoot,
         entry.manifest.protocol,
         entry.sender.id,
         entry.sender.version,
@@ -658,8 +644,12 @@ export async function runWebRecorder(options = {}) {
       );
       await mkdir(f2Dir, { recursive: true });
       const scenarioSlug = `${variant.id}-${profile}`;
+      const journeyFiles = {};
+      const checkpoints = {};
       for (let i = 0; i < data.requests.length; i++) {
         const r = data.requests[i];
+        const seqPadded = String(i + 1).padStart(2, "0");
+        checkpoints[seqPadded] = r.scenario;
         const isUnknown = r.route_kind === "unknown";
         if (isUnknown) {
           unknownRequests.push(`${entry.manifest.protocol}:${r.method} ${r.path}`);
@@ -696,15 +686,26 @@ export async function runWebRecorder(options = {}) {
           },
           response: r.response,
         };
-        await writeFile(
-          join(f2Dir, `${scenarioSlug}-${String(i + 1).padStart(2, "0")}.json`),
-          `${JSON.stringify(f2, null, 2)}\n`,
-        );
+        journeyFiles[`${scenarioSlug}-${seqPadded}.json`] = `${JSON.stringify(f2, null, 2)}\n`;
       }
-      await writeFile(
-        join(f2Dir, `${scenarioSlug}.calls.json`),
-        `${JSON.stringify({ calls: data.calls }, null, 2)}\n`,
-      );
+      journeyFiles[`${scenarioSlug}.calls.json`] =
+        `${JSON.stringify({ calls: data.calls }, null, 2)}\n`;
+      journeyFiles[`${scenarioSlug}.meta.json`] = `${JSON.stringify(
+        {
+          mode: variant.id,
+          profile,
+          sdk: data.recorded.sdk,
+          version: data.recorded.version,
+          pages: data.pages,
+          checkpoints,
+        },
+        null,
+        2,
+      )}\n`;
+
+      const reconciled = await reconcileWebJourneyFiles(f2Dir, scenarioSlug, journeyFiles);
+      allWrittenFiles.push(...reconciled.writtenFiles);
+      allStaleRows.push(...reconciled.staleRowsFiles);
 
       const routes = {};
       for (const req of data.requests) {
@@ -712,7 +713,7 @@ export async function runWebRecorder(options = {}) {
         routes[route] = (routes[route] ?? 0) + 1;
       }
       summaries.push({
-        fixture: legacyFile,
+        scenario: scenarioSlug,
         ...data.recorded,
         requests: data.requests.length,
         routes,
@@ -721,6 +722,18 @@ export async function runWebRecorder(options = {}) {
           data.requests.filter((r) => (r.wire_events?.length ?? 0) > 0).map((r) => r.scenario),
         ).size,
       });
+    }
+
+    if (allStaleRows.length > 0) {
+      console.warn(
+        `web-recorder: ${allStaleRows.length} stale golden .rows.json file(s) remain after shorter recording (review & update via \`pnpm harness rows update\`):\n${allStaleRows.map((p) => `  - ${p}`).join("\n")}`,
+      );
+    }
+
+    // Format ONLY the files written by this run (never mutate unrelated committed fixtures).
+    const biomeBin = join(REPO_ROOT, "node_modules", ".bin", "biome");
+    if (allWrittenFiles.length > 0 && existsSync(biomeBin)) {
+      spawnSync(biomeBin, ["format", "--write", ...allWrittenFiles], { stdio: "ignore" });
     }
 
     const retryTable = {};
