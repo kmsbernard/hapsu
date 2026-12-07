@@ -23,7 +23,13 @@ import {
   scanForLeaks,
   writePoc5Reports,
 } from "../lib/report.ts";
-import { buildSoakReconciliation, loadSoakState, runBillingSoak } from "../lib/soak.ts";
+import {
+  buildSoakReconciliation,
+  computeSyntheticSoakOutputBytes,
+  loadSoakState,
+  runBillingSoak,
+  type SoakState,
+} from "../lib/soak.ts";
 import { ALL_PROMOTED_COLUMNS, type InvoiceReconciliationInput } from "../lib/types.ts";
 import { main as poc5Main } from "../poc5.ts";
 
@@ -714,4 +720,177 @@ test("9. poc5.ts CLI evidence subcommand runs offline and emits clean reports", 
     assert.equal(json.criteria.posthog_sdk_details.status, "PASS");
     assert.ok(existsSync(join(dir, "report.md")));
   });
+});
+
+test("10. buildSoakReconciliation backfills null daily snapshots, covers final partial UTC day, includes identify rows, and accounts for exact synthetic + attack bytes", async () => {
+  const state: SoakState = {
+    version: 1,
+    instance: "hapsu-p6-recon1",
+    project_id: "p6",
+    run_tag: "p6soak-recon1",
+    started_at: "2026-12-02T01:45:10.000Z",
+    target_days: 7,
+    target_events_per_day: 200_000,
+    target_total_events: 1_400_000,
+    updated_at: "2026-12-04T01:45:10.000Z",
+    completed: false,
+    events_sent: 400_000,
+    edges_expected: 8_000,
+    output_bytes_estimated: 999_999_999, // intentionally stale old fixture estimate
+    event_requests: 30_000,
+    aux_requests: 3_000,
+    failed_requests: 0,
+    by_sdk_events: {
+      "segment-rn": 50_000,
+      "posthog-rn": 50_000,
+      "segment-python": 125_000,
+      "posthog-python": 125_000,
+      "segment-web": 25_000,
+      "posthog-web": 25_000,
+    },
+    daily_snapshots: [
+      {
+        date: "2026-12-02",
+        start_iso: "2026-12-02T00:00:00Z",
+        end_iso: "2026-12-02T23:59:59Z",
+        workers_requests: 18_000,
+        workers_errors: 0,
+        do_requests: 1_200,
+        pipelines_events_bytes_in: 350_000_000,
+        pipelines_events_records_in: 220_000,
+        pipelines_events_decode_errors: 0,
+        pipelines_events_user_errors: 0,
+        pipelines_edges_bytes_in: 10_000_000,
+        pipelines_edges_records_in: 40_000,
+        pipelines_edges_decode_errors: 0,
+        pipelines_edges_user_errors: 0,
+      },
+      {
+        // Simulates transient midnight GraphQL glitch with null workers/DO fields
+        date: "2026-12-03",
+        start_iso: "2026-12-03T00:00:00Z",
+        end_iso: "2026-12-03T23:59:59Z",
+        workers_requests: null,
+        workers_errors: null,
+        do_requests: null,
+        pipelines_events_bytes_in: 160_000_000,
+        pipelines_events_records_in: 200_000,
+        pipelines_events_decode_errors: 0,
+        pipelines_events_user_errors: 0,
+        pipelines_edges_bytes_in: 12_000_000,
+        pipelines_edges_records_in: 45_000,
+        pipelines_edges_decode_errors: 0,
+        pipelines_edges_user_errors: 0,
+      },
+      // 2026-12-04 partial day (00:00..01:45:10Z) intentionally absent
+    ],
+  };
+
+  const queriedWindows: string[] = [];
+  let observedSql = "";
+
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (url.includes("/basin-sql/query/")) {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { query: string };
+      observedSql = body.query;
+      return jsonResponse({
+        success: true,
+        result: {
+          schema: [{ name: "n" }],
+          rows: [{ n: 400_000 }],
+          metrics: { bytes_scanned: 4096, files_scanned: 2, r2_requests_count: 2, cache_hits: 0 },
+        },
+        errors: [],
+      });
+    }
+    if (url.includes("/graphql")) {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        variables?: { start?: string; end?: string };
+      };
+      const start = body.variables?.start ?? "";
+      const end = body.variables?.end ?? "";
+      queriedWindows.push(`${start}..${end}`);
+      const isPartialFinal = start.startsWith("2026-12-04");
+      return jsonResponse({
+        data: {
+          viewer: {
+            accounts: [
+              {
+                workersInvocationsAdaptive: [
+                  { sum: { requests: isPartialFinal ? 1_200 : 16_500, errors: 0 } },
+                ],
+                durableObjectsInvocationsAdaptiveGroups: [
+                  {
+                    sum: { requests: isPartialFinal ? 90 : 1_100 },
+                    dimensions: { namespaceId: "ns" },
+                  },
+                ],
+                pipelinesOperatorAdaptiveGroups: [
+                  {
+                    sum: {
+                      bytesIn: isPartialFinal ? 12_000_000 : 160_000_000,
+                      recordsIn: isPartialFinal ? 15_000 : 200_000,
+                      decodeErrors: 0,
+                    },
+                  },
+                ],
+                pipelinesUserErrorsAdaptiveGroups: [],
+              },
+            ],
+          },
+        },
+      });
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const synth = await computeSyntheticSoakOutputBytes(
+    state.by_sdk_events,
+    state.project_id,
+    state.run_tag,
+  );
+  assert.ok(synth.totalBytes > 300_000_000 && synth.totalBytes < 380_000_000);
+
+  const recon = await buildSoakReconciliation({
+    state,
+    accountId: "11111111111111111111111111111111",
+    apiToken: "tok_test",
+    sqlToken: "tok_test",
+    bucket: "hapsu-p6-recon1",
+    doNamespaceId: "ns",
+    eventsPipelineId: "pipe-ev",
+    edgesPipelineId: "pipe-ed",
+    extraAcceptedOutputBytes: 200_000_000,
+    invoice: {
+      billing_period_start: "2026-12-02",
+      billing_period_end: "2026-12-04",
+      source: "cf-dashboard",
+      total_incremental_usd: 0,
+    },
+    fetchImpl: mockFetch,
+  });
+
+  // 1. Basin SQL filters by project_id + __ingest_ts without excluding Segment identify rows
+  assert.ok(
+    !observedSql.includes("poc5_run_tag"),
+    "SQL should not filter out properties-less identify rows",
+  );
+  assert.ok(observedSql.includes("project_id = 'p6'"));
+  assert.equal(recon.basin_sql_events_observed, 400_000);
+
+  // 2. 2026-12-03 null workers/DO backfilled + 2026-12-04 partial day appended (2026-12-02 untouched)
+  assert.equal(recon.daily_snapshots.length, 3);
+  assert.equal(recon.daily_snapshots[1]?.workers_requests, 16_500);
+  assert.equal(recon.daily_snapshots[1]?.do_requests, 1_100);
+  assert.equal(recon.daily_snapshots[2]?.date, "2026-12-04");
+  assert.equal(recon.daily_snapshots[2]?.end_iso, state.updated_at);
+  assert.ok(
+    !queriedWindows.some((w) => w.startsWith("2026-12-02")),
+    "complete 12-02 snapshot should not be re-queried",
+  );
+
+  // 3. Exact synthetic bytes + attack bytes bring ratio squarely inside [0.85, 1.25]
+  assert.equal(recon.ledger_output_bytes, synth.totalBytes + 200_000_000);
+  assert.equal(recon.variance.within_tolerance, true);
 });

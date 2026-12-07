@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { posthogAdapter } from "../../../apps/ingest/src/adapters/posthog/index.ts";
+import { segmentAdapter } from "../../../apps/ingest/src/adapters/segment/index.ts";
 import {
   collectAnalyticsSnapshot,
   runGuardedBasinSql,
@@ -52,15 +54,17 @@ export interface SoakTrafficProfile {
 
 /**
  * Realistic 6-SDK traffic blend for the 7-day billing reconciliation run
- * (default 200,000 events/day = 1.4M events/week, ~2.1 GB uncompressed, < $1 incremental).
+ * (default 200,000 events/day = 1.4M events/week, ~1.2 GB normalized output, < $1 incremental).
+ * `estimatedOutputBytesPerEvent` matches the actual normalized Worker output (events + edges)
+ * produced by `buildSyntheticBatchRequest`.
  */
 export const DEFAULT_SOAK_TRAFFIC_MIX: readonly SoakTrafficProfile[] = Object.freeze([
-  { sdk: "segment-rn", weight: 0.2, batchSize: 10, estimatedOutputBytesPerEvent: 1330 },
-  { sdk: "posthog-rn", weight: 0.2, batchSize: 10, estimatedOutputBytesPerEvent: 1425 },
-  { sdk: "segment-python", weight: 0.2, batchSize: 25, estimatedOutputBytesPerEvent: 750 },
-  { sdk: "posthog-python", weight: 0.2, batchSize: 25, estimatedOutputBytesPerEvent: 1015 },
-  { sdk: "segment-web", weight: 0.1, batchSize: 5, estimatedOutputBytesPerEvent: 1530 },
-  { sdk: "posthog-web", weight: 0.1, batchSize: 5, estimatedOutputBytesPerEvent: 3215 },
+  { sdk: "segment-rn", weight: 0.2, batchSize: 10, estimatedOutputBytesPerEvent: 894 },
+  { sdk: "posthog-rn", weight: 0.2, batchSize: 10, estimatedOutputBytesPerEvent: 963 },
+  { sdk: "segment-python", weight: 0.2, batchSize: 25, estimatedOutputBytesPerEvent: 869 },
+  { sdk: "posthog-python", weight: 0.2, batchSize: 25, estimatedOutputBytesPerEvent: 673 },
+  { sdk: "segment-web", weight: 0.1, batchSize: 5, estimatedOutputBytesPerEvent: 959 },
+  { sdk: "posthog-web", weight: 0.1, batchSize: 5, estimatedOutputBytesPerEvent: 1047 },
 ]);
 
 function saveStateAtomic(path: string, state: SoakState): void {
@@ -406,8 +410,100 @@ export async function runBillingSoak(options: RunSoakOptions): Promise<SoakState
 }
 
 /**
+ * Deterministically measures the exact normalized Worker output JSON byte size per event
+ * (events + identity_edges) for the synthetic soak payloads in `DEFAULT_SOAK_TRAFFIC_MIX`
+ * by running a full 100-event %50 cycle per SDK through the real Segment/PostHog adapters.
+ */
+export async function computeSyntheticSoakOutputBytes(
+  bySdkEvents: Readonly<Record<string, number>>,
+  projectId: string,
+  runTag: string,
+): Promise<{
+  readonly totalBytes: number;
+  readonly perSdkBytesPerEvent: Readonly<Record<string, number>>;
+}> {
+  const sampleNowIso = "2026-12-05T12:00:00.000Z";
+  const receivedAt = new Date(sampleNowIso);
+  const sampleGeo = { country: "KR", region: "Seoul", city: "Seoul" };
+  const perSdkBytesPerEvent: Record<string, number> = {};
+
+  for (const profile of DEFAULT_SOAK_TRAFFIC_MIX) {
+    const sampleProfile: SoakTrafficProfile = { ...profile, batchSize: 100 };
+    const req = buildSyntheticBatchRequest(sampleProfile, "hk_sample_key", runTag, 0, sampleNowIso);
+    const rawBody = new Uint8Array(gunzipSync(req.body));
+    const adapter = profile.sdk.startsWith("segment") ? segmentAdapter : posthogAdapter;
+    const route = adapter.ingestRoutes.find((r) => r.path === req.path);
+    if (!route) {
+      perSdkBytesPerEvent[profile.sdk] = profile.estimatedOutputBytesPerEvent;
+      continue;
+    }
+    const parsed = route.parse(
+      {
+        method: "POST",
+        path: req.path,
+        query: new URLSearchParams(),
+        headers: new Headers(req.headers),
+      },
+      rawBody,
+    );
+    if (!parsed.ok) {
+      perSdkBytesPerEvent[profile.sdk] = profile.estimatedOutputBytesPerEvent;
+      continue;
+    }
+    const norm = await route.normalize(parsed.payload, {
+      projectId,
+      receivedAt,
+      geo: sampleGeo,
+    });
+    let bytes = 0;
+    for (const ev of norm.events) bytes += Buffer.byteLength(JSON.stringify(ev), "utf8");
+    for (const edge of norm.identityEdges) bytes += Buffer.byteLength(JSON.stringify(edge), "utf8");
+    perSdkBytesPerEvent[profile.sdk] =
+      norm.events.length > 0 ? bytes / norm.events.length : profile.estimatedOutputBytesPerEvent;
+  }
+
+  let totalBytes = 0;
+  for (const [sdk, count] of Object.entries(bySdkEvents)) {
+    if (!Number.isFinite(count) || count <= 0) continue;
+    const rate = perSdkBytesPerEvent[sdk];
+    if (rate !== undefined) {
+      totalBytes += count * rate;
+    }
+  }
+  return { totalBytes: Math.round(totalBytes), perSdkBytesPerEvent };
+}
+
+function listUtcDatesInclusive(startIso: string, endIso: string): string[] {
+  const startDay = startIso.slice(0, 10);
+  const endDay = endIso.slice(0, 10);
+  const startMs = Date.parse(`${startDay}T00:00:00Z`);
+  const endMs = Date.parse(`${endDay}T00:00:00Z`);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
+    return [];
+  }
+  const days: string[] = [];
+  for (let ms = startMs; ms <= endMs; ms += 86_400_000) {
+    days.push(new Date(ms).toISOString().slice(0, 10));
+  }
+  return days;
+}
+
+function snapshotHasNullMetric(snap: DailyAnalyticsSnapshot): boolean {
+  return (
+    snap.workers_requests === null ||
+    snap.workers_errors === null ||
+    snap.do_requests === null ||
+    snap.pipelines_events_bytes_in === null ||
+    snap.pipelines_edges_bytes_in === null
+  );
+}
+
+/**
  * Reconciles a finished (or in-progress) soak state file against Basin SQL row counts,
  * Cloudflare GraphQL Analytics snapshots, and an optional actual Cloudflare invoice JSON.
+ *
+ * Non-destructively backfills any `null` fields in previously captured daily snapshots and
+ * appends any missing UTC days (including the final partial UTC day up to `windowEnd`).
  */
 export async function buildSoakReconciliation(options: {
   state: SoakState;
@@ -419,6 +515,8 @@ export async function buildSoakReconciliation(options: {
   doNamespaceId?: string | null;
   eventsPipelineId?: string | null;
   edgesPipelineId?: string | null;
+  /** Additional Worker output bytes accepted on the same instance during the snapshot window (e.g. Day 1 attack). */
+  extraAcceptedOutputBytes?: number;
   invoice?: InvoiceReconciliationInput | null;
   fetchImpl?: typeof fetch;
 }): Promise<BillingReconciliationSummary> {
@@ -426,15 +524,17 @@ export async function buildSoakReconciliation(options: {
   const windowStart = options.state.started_at;
   const windowEnd = options.state.updated_at;
 
-  // Query Basin SQL total distinct events for this soak run_tag
+  // Query Basin SQL total distinct events for this soak window (by project_id + __ingest_ts so
+  // Segment identify events without a `properties` object are included cleanly).
   let observedEvents: number | null = null;
   try {
-    const startDate = new Date(Date.parse(windowStart) - 60_000);
+    const startDate = new Date(Date.parse(windowStart));
+    const endDate = new Date(Date.parse(windowEnd) + 300_000);
     const sql = `SELECT COUNT(DISTINCT event_id) AS n
 FROM ${namespace}.events
 WHERE __ingest_ts >= ${sqlTimestamp(startDate)}
+  AND __ingest_ts <= ${sqlTimestamp(endDate)}
   AND project_id = ${sqlQuote(options.state.project_id)}
-  AND json_get_str(properties, 'poc5_run_tag') = ${sqlQuote(options.state.run_tag)}
 LIMIT 10`;
     const res = await runGuardedBasinSql({
       accountId: options.accountId,
@@ -448,8 +548,72 @@ LIMIT 10`;
     observedEvents = null;
   }
 
-  // Ensure we have at least one full-window GraphQL snapshot if daily_snapshots is empty
-  let snapshots = [...options.state.daily_snapshots];
+  // Backfill any daily snapshot with null metrics (e.g. transient midnight GraphQL glitch)
+  // and cover any missing UTC days up through `windowEnd` (including the final partial day).
+  const byDate = new Map<string, DailyAnalyticsSnapshot>();
+  for (const snap of options.state.daily_snapshots) {
+    byDate.set(snap.date, snap);
+  }
+
+  const endDay = windowEnd.slice(0, 10);
+  const targetDates = listUtcDatesInclusive(windowStart, windowEnd);
+  for (const date of targetDates) {
+    const existing = byDate.get(date);
+    const isFinalPartialDay = date === endDay;
+    const dayStartIso = `${date}T00:00:00Z`;
+    const dayEndIso = isFinalPartialDay ? windowEnd : `${date}T23:59:59Z`;
+
+    if (isFinalPartialDay && Date.parse(dayEndIso) <= Date.parse(dayStartIso)) {
+      continue;
+    }
+
+    if (!existing || snapshotHasNullMetric(existing)) {
+      try {
+        const fresh = await collectAnalyticsSnapshot({
+          accountId: options.accountId,
+          apiToken: options.apiToken,
+          ingestScriptName: `${options.state.instance}-ingest`,
+          doNamespaceId: options.doNamespaceId ?? null,
+          eventsPipelineId: options.eventsPipelineId ?? null,
+          edgesPipelineId: options.edgesPipelineId ?? null,
+          dateLabel: date,
+          startIso: existing?.start_iso ?? dayStartIso,
+          endIso: existing?.end_iso ?? dayEndIso,
+          fetchImpl: options.fetchImpl,
+        });
+        if (existing) {
+          byDate.set(date, {
+            ...existing,
+            workers_requests: existing.workers_requests ?? fresh.workers_requests,
+            workers_errors: existing.workers_errors ?? fresh.workers_errors,
+            do_requests: existing.do_requests ?? fresh.do_requests,
+            pipelines_events_bytes_in:
+              existing.pipelines_events_bytes_in ?? fresh.pipelines_events_bytes_in,
+            pipelines_events_records_in:
+              existing.pipelines_events_records_in ?? fresh.pipelines_events_records_in,
+            pipelines_events_decode_errors:
+              existing.pipelines_events_decode_errors ?? fresh.pipelines_events_decode_errors,
+            pipelines_events_user_errors:
+              existing.pipelines_events_user_errors ?? fresh.pipelines_events_user_errors,
+            pipelines_edges_bytes_in:
+              existing.pipelines_edges_bytes_in ?? fresh.pipelines_edges_bytes_in,
+            pipelines_edges_records_in:
+              existing.pipelines_edges_records_in ?? fresh.pipelines_edges_records_in,
+            pipelines_edges_decode_errors:
+              existing.pipelines_edges_decode_errors ?? fresh.pipelines_edges_decode_errors,
+            pipelines_edges_user_errors:
+              existing.pipelines_edges_user_errors ?? fresh.pipelines_edges_user_errors,
+          });
+        } else {
+          byDate.set(date, fresh);
+        }
+      } catch {
+        // Keep existing snapshot (if any) if live GraphQL backfill fails transiently
+      }
+    }
+  }
+
+  let snapshots = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
   if (snapshots.length === 0) {
     const whole = await collectAnalyticsSnapshot({
       accountId: options.accountId,
@@ -466,12 +630,25 @@ LIMIT 10`;
     snapshots = [whole];
   }
 
+  // Compute exact normalized Worker output bytes for the synthetic soak mix (+ any extra
+  // same-instance accepted bytes such as Day 1 attack simulation inside the same UTC window).
+  const syntheticMeasured = await computeSyntheticSoakOutputBytes(
+    options.state.by_sdk_events,
+    options.state.project_id,
+    options.state.run_tag,
+  );
+  const soakOutputBytes =
+    syntheticMeasured.totalBytes > 0
+      ? syntheticMeasured.totalBytes
+      : options.state.output_bytes_estimated;
+  const ledgerOutputBytes = soakOutputBytes + Math.max(0, options.extraAcceptedOutputBytes ?? 0);
+
   return reconcileBillingWindow({
     windowStart,
     windowEnd,
     ledgerEventsSent: options.state.events_sent,
     ledgerEdgesExpected: options.state.edges_expected,
-    ledgerOutputBytes: options.state.output_bytes_estimated,
+    ledgerOutputBytes,
     ledgerEventRequests: options.state.event_requests,
     ledgerAuxRequests: options.state.aux_requests,
     basinSqlEventsObserved: observedEvents,

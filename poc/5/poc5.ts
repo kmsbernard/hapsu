@@ -275,6 +275,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       doNamespaceId: doNs,
       eventsPipelineId: pipes.eventsPipelineId,
       edgesPipelineId: pipes.edgesPipelineId,
+      extraAcceptedOutputBytes:
+        attack && attack.instance === soakState.instance ? attack.flood.accepted_output_bytes : 0,
       invoice: loadInvoiceFile(values["invoice-file"]),
     });
 
@@ -582,6 +584,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         doNamespaceId: doNs,
         eventsPipelineId: pipes.eventsPipelineId,
         edgesPipelineId: pipes.edgesPipelineId,
+        extraAcceptedOutputBytes:
+          attack && attack.instance === soakState.instance ? attack.flood.accepted_output_bytes : 0,
         invoice: loadInvoiceFile(values["invoice-file"]),
       });
     }
