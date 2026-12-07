@@ -1,0 +1,18 @@
+{
+  "calls": [
+    {
+      "kind": "track",
+      "name": "CANCELLATION",
+      "expectedEventName": "rc_trial_cancelled_event",
+      "user": "user_trial_cancel_1",
+      "properties": {
+        "period_type": "TRIAL",
+        "cancel_reason": "UNSUBSCRIBE",
+        "country_code": "KR",
+        "currency": "KRW",
+        "price": 0,
+        "price_in_purchased_currency": 0
+      }
+    }
+  ]
+}

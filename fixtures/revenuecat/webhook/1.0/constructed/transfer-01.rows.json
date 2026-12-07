@@ -1,0 +1,37 @@
+{
+  "events": [
+    {
+      "project_id": "proj_revenuecat",
+      "event_id": "12345678-1234-1234-1234-123456789009",
+      "received_at": "2026-12-04T02:08:00.000000Z",
+      "occurred_at": "2026-12-04T02:07:50.000000Z",
+      "original_at": "2026-12-04T02:07:50.000000Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "rc_transfer_event",
+      "distinct_id": "user_transfer_dest_1",
+      "distinct_id_kind": "user",
+      "user_id": "user_transfer_dest_1",
+      "platform": "server",
+      "properties": {
+        "app_id": "app_hapsu_synthetic",
+        "type": "TRANSFER",
+        "store": "APP_STORE",
+        "environment": "PRODUCTION",
+        "transferred_from": ["$RCAnonymousID:00005a1c60914f81be77f0a83a271ab6"],
+        "transferred_to": ["user_transfer_dest_1"]
+      },
+      "context": {
+        "library": {
+          "name": "revenuecat-webhook",
+          "version": "1.0"
+        }
+      },
+      "source_protocol": "revenuecat",
+      "sdk_name": "revenuecat-webhook",
+      "sdk_version": "1.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

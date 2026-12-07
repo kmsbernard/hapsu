@@ -126,7 +126,7 @@ export const revenuecatManifest: ProtocolHarness = {
       kind: "other",
       target: "recorded-deliveries",
       reason:
-        "Awaiting human-triggered real RevenueCat deliveries from dashboard/sandbox (task I10 / brief §8 #8)",
+        "Live RevenueCat deliveries unrecorded (deferred by human decision 2026-12-07, Option A). Cross-checked against official RevenueCat docs (webhooks.md HMAC examples, sample-events.md, event-types-and-fields.md, posthog.md, customer-attributes.md) and covered by 11 constructed Format 2 fixtures + independent Python HMAC vector.",
     },
   ],
 };

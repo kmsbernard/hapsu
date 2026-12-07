@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "purchase-redeemed",
+  "seq": 1,
+  "origin": "constructed",
+  "upstream": "stub",
+  "sender": {
+    "id": "webhook",
+    "version": "1.0"
+  },
+  "received_at": "2026-12-04T02:09:00.000Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/webhooks/revenuecat",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "authorization": "Bearer FAKE_WEBHOOK_TOKEN_revenuecat",
+      "user-agent": "RevenueCat-Webhook/1.0",
+      "x-revenuecat-webhook-signature": "t=1796350140,v1=1a5986d3f9a933cfee425b7e90b0f8035874ddbba58f7076038e46f76a7af206"
+    },
+    "body_base64": "eyJhcGlfdmVyc2lvbiI6IjEuMCIsImV2ZW50Ijp7ImlkIjoiMTIzNDU2NzgtMTIzNC0xMjM0LTEyMzQtMTIzNDU2Nzg5MDEwIiwiYXBwX2lkIjoiYXBwX2hhcHN1X3N5bnRoZXRpYyIsInR5cGUiOiJQVVJDSEFTRV9SRURFRU1FRCIsImV2ZW50X3RpbWVzdGFtcF9tcyI6MTc5NjM1MDEzMDAwMCwic3RvcmUiOiJSQ19CSUxMSU5HIiwiZW52aXJvbm1lbnQiOiJQUk9EVUNUSU9OIiwicmVkZWVtZWRfZnJvbSI6WyIkUkNBbm9ueW1vdXNJRDphYmMxMjNkZWY0NTY0Nzg5YWIxMjM0NWZlZGNiYTMyMSJdLCJyZWRlZW1lZF9ieSI6WyJ1c2VyX3JlZGVlbWVyXzEiXSwicmVkZW1wdGlvbl9vdXRjb21lIjoiYWxpYXMiLCJyZWRlbXB0aW9uX3BsYXRmb3JtIjoiaW9zIiwicHJvZHVjdF9pZCI6ImNvbS5oYXBzdS5wcm8ubW9udGhseSIsImVudGl0bGVtZW50X2lkcyI6WyJwcm8iXSwid29ya2Zsb3dfaWQiOiJ3Zl9zeW50aGV0aWNfMSIsIndvcmtmbG93X3N0ZXBfaWQiOiJzdGVwX3N5bnRoZXRpY18xIiwidHJhY2VfaWQiOiJ0cmFjZV9zeW50aGV0aWNfMSJ9fQ==",
+    "body_text": "{\"api_version\":\"1.0\",\"event\":{\"id\":\"12345678-1234-1234-1234-123456789010\",\"app_id\":\"app_hapsu_synthetic\",\"type\":\"PURCHASE_REDEEMED\",\"event_timestamp_ms\":1796350130000,\"store\":\"RC_BILLING\",\"environment\":\"PRODUCTION\",\"redeemed_from\":[\"$RCAnonymousID:abc123def4564789ab12345fedcba321\"],\"redeemed_by\":[\"user_redeemer_1\"],\"redemption_outcome\":\"alias\",\"redemption_platform\":\"ios\",\"product_id\":\"com.hapsu.pro.monthly\",\"entitlement_ids\":[\"pro\"],\"workflow_id\":\"wf_synthetic_1\",\"workflow_step_id\":\"step_synthetic_1\",\"trace_id\":\"trace_synthetic_1\"}}"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  }
+}

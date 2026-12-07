@@ -175,11 +175,11 @@ describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
     expect(segPy?.wireKeyPaths.some((p) => p.path === "batch[].traits.email")).toBe(true);
 
     const rcInv = await buildProtocolInventory(revenuecatManifest);
-    expect(rcInv.senders[0]?.ingestFixtures).toBe(6);
-    expect(rcInv.senders[0]?.rowCount).toBe(5);
+    expect(rcInv.senders[0]?.ingestFixtures).toBe(11);
+    expect(rcInv.senders[0]?.rowCount).toBe(10);
     expect(
       rcInv.senders[0]?.columnFillRates.find((c) => c.column === "country_code")?.fillRatePct,
-    ).toBe(100);
+    ).toBe(80);
   });
 });
 
@@ -187,6 +187,7 @@ describe("H12 RevenueCat webhook recorder & constructed fixture parity (B5, N4)"
   it("throws when renderRevenueCatWebhook receives != 1 call", async () => {
     const rcEntry = credentials.webhooks.revenuecat[0];
     if (!rcEntry) throw new Error("missing revenuecat webhook entry");
+    expect(rcEntry).toBeDefined();
     await expect(
       renderRevenueCatWebhook([], {
         key: rcEntry.token,
@@ -194,6 +195,45 @@ describe("H12 RevenueCat webhook recorder & constructed fixture parity (B5, N4)"
         eventIds: [],
       }),
     ).rejects.toThrow(/exactly 1 event/);
+  });
+
+  it("renders a bare INVOICE_ISSUANCE call with documented RC_BILLING defaults (no APP_STORE/price)", async () => {
+    const rcEntry = credentials.webhooks.revenuecat[0];
+    if (!rcEntry) throw new Error("missing revenuecat webhook entry");
+    const rendered = await renderRevenueCatWebhook(
+      [{ kind: "track", name: "INVOICE_ISSUANCE", user: "invoice_bare_user" }],
+      {
+        key: rcEntry.token,
+        signingSecret: rcEntry.signing_secret,
+        now: new Date("2026-12-04T02:10:00.000Z"),
+        eventIds: ["rc-invoice-bare-1"],
+      },
+    );
+    const parsed = JSON.parse(new TextDecoder().decode(rendered.body ?? new Uint8Array())) as {
+      api_version: string;
+      event: Record<string, unknown>;
+    };
+    expect(parsed.api_version).toBe("1.0");
+    expect(parsed.event).toMatchObject({
+      type: "INVOICE_ISSUANCE",
+      store: "RC_BILLING",
+      period_type: null,
+      expiration_at_ms: null,
+      entitlement_id: null,
+      entitlement_ids: null,
+      presented_offering_id: null,
+      transaction_id: null,
+      original_transaction_id: null,
+      takehome_percentage: null,
+      tax_percentage: null,
+      commission_percentage: null,
+      metadata: null,
+      renewal_number: null,
+      app_user_id: "invoice_bare_user",
+      original_app_user_id: "invoice_bare_user",
+    });
+    expect(parsed.event).not.toHaveProperty("price");
+    expect(parsed.event.price_in_purchased_currency).toBe(9);
   });
 
   it("matches every committed constructed RevenueCat fixture against renderRevenueCatWebhook(calls.json)", async () => {
@@ -207,7 +247,7 @@ describe("H12 RevenueCat webhook recorder & constructed fixture parity (B5, N4)"
       .readdirSync(dir)
       .filter((f) => f.endsWith(".json") && !f.endsWith(".rows.json") && !f.endsWith(".calls.json"))
       .sort();
-    expect(fixtureFiles).toHaveLength(6);
+    expect(fixtureFiles).toHaveLength(11);
 
     for (const file of fixtureFiles) {
       const f2 = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8")) as Format2FixtureFile;

@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "trial-cancelled",
+  "seq": 1,
+  "origin": "constructed",
+  "upstream": "stub",
+  "sender": {
+    "id": "webhook",
+    "version": "1.0"
+  },
+  "received_at": "2026-12-04T02:07:00.000Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/webhooks/revenuecat",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "authorization": "Bearer FAKE_WEBHOOK_TOKEN_revenuecat",
+      "user-agent": "RevenueCat-Webhook/1.0",
+      "x-revenuecat-webhook-signature": "t=1796350020,v1=871816aa67ca75c6cbf82f23421e01062dd94220c0ca91f487cfd2257d6f0f24"
+    },
+    "body_base64": "eyJhcGlfdmVyc2lvbiI6IjEuMCIsImV2ZW50Ijp7ImlkIjoiMTIzNDU2NzgtMTIzNC0xMjM0LTEyMzQtMTIzNDU2Nzg5MDA4IiwiYXBwX2lkIjoiYXBwX2hhcHN1X3N5bnRoZXRpYyIsInR5cGUiOiJDQU5DRUxMQVRJT04iLCJldmVudF90aW1lc3RhbXBfbXMiOjE3OTYzNTAwMTAwMDAsInByb2R1Y3RfaWQiOiJjb20uaGFwc3UucHJvLm1vbnRobHkiLCJwZXJpb2RfdHlwZSI6IlRSSUFMIiwicHVyY2hhc2VkX2F0X21zIjoxNzk2MzUwMDA2MDAwLCJleHBpcmF0aW9uX2F0X21zIjoxNzk4OTQyMDEwMDAwLCJlbnZpcm9ubWVudCI6IlBST0RVQ1RJT04iLCJlbnRpdGxlbWVudF9pZCI6InBybyIsImVudGl0bGVtZW50X2lkcyI6WyJwcm8iXSwicHJlc2VudGVkX29mZmVyaW5nX2lkIjoiZGVmYXVsdF9vZmZlcmluZyIsInRyYW5zYWN0aW9uX2lkIjoidHhfMTIzNDU2NzgtMTIzNC0xMjM0LTEyMzQtMTIzNDU2Nzg5MDA4Iiwib3JpZ2luYWxfdHJhbnNhY3Rpb25faWQiOiJ0eF8xMjM0NTY3OC0xMjM0LTEyMzQtMTIzNC0xMjM0NTY3ODkwMDgiLCJpc19mYW1pbHlfc2hhcmUiOmZhbHNlLCJjb3VudHJ5X2NvZGUiOiJLUiIsImFwcF91c2VyX2lkIjoidXNlcl90cmlhbF9jYW5jZWxfMSIsIm9yaWdpbmFsX2FwcF91c2VyX2lkIjoiJFJDQW5vbnltb3VzSUQ6ODdjNjA0OWM1ODA2OTIzOGRjZTI5ODUzOTE2ZDYyNGMiLCJhbGlhc2VzIjpbIiRSQ0Fub255bW91c0lEOjg3YzYwNDljNTgwNjkyMzhkY2UyOTg1MzkxNmQ2MjRjIl0sImN1cnJlbmN5IjoiS1JXIiwicHJpY2UiOjAsInByaWNlX2luX3B1cmNoYXNlZF9jdXJyZW5jeSI6MCwic3RvcmUiOiJBUFBfU1RPUkUiLCJ0YWtlaG9tZV9wZXJjZW50YWdlIjowLjcsInRheF9wZXJjZW50YWdlIjowLCJjb21taXNzaW9uX3BlcmNlbnRhZ2UiOjAuMywib2ZmZXJfY29kZSI6bnVsbCwic3Vic2NyaWJlcl9hdHRyaWJ1dGVzIjp7IiRlbWFpbCI6eyJ2YWx1ZSI6InN5bnRoZXRpY0BleGFtcGxlLnRlc3QiLCJ1cGRhdGVkX2F0X21zIjoxNzk2MzQ5OTYwMDAwfSwiJGlwIjp7InZhbHVlIjoiMjAzLjAuMTEzLjQyIiwidXBkYXRlZF9hdF9tcyI6MTc5NjM0OTk2MDAwMH0sIiRhcG5zVG9rZW5zIjp7InZhbHVlIjoic3ludGhldGljLWFwbnMtdG9rZW4iLCJ1cGRhdGVkX2F0X21zIjoxNzk2MzQ5OTYwMDAwfSwiJGZjbVRva2VucyI6eyJ2YWx1ZSI6InN5bnRoZXRpYy1mY20tdG9rZW4iLCJ1cGRhdGVkX2F0X21zIjoxNzk2MzQ5OTYwMDAwfX0sImNhbmNlbF9yZWFzb24iOiJVTlNVQlNDUklCRSJ9fQ==",
+    "body_text": "{\"api_version\":\"1.0\",\"event\":{\"id\":\"12345678-1234-1234-1234-123456789008\",\"app_id\":\"app_hapsu_synthetic\",\"type\":\"CANCELLATION\",\"event_timestamp_ms\":1796350010000,\"product_id\":\"com.hapsu.pro.monthly\",\"period_type\":\"TRIAL\",\"purchased_at_ms\":1796350006000,\"expiration_at_ms\":1798942010000,\"environment\":\"PRODUCTION\",\"entitlement_id\":\"pro\",\"entitlement_ids\":[\"pro\"],\"presented_offering_id\":\"default_offering\",\"transaction_id\":\"tx_12345678-1234-1234-1234-123456789008\",\"original_transaction_id\":\"tx_12345678-1234-1234-1234-123456789008\",\"is_family_share\":false,\"country_code\":\"KR\",\"app_user_id\":\"user_trial_cancel_1\",\"original_app_user_id\":\"$RCAnonymousID:87c6049c58069238dce29853916d624c\",\"aliases\":[\"$RCAnonymousID:87c6049c58069238dce29853916d624c\"],\"currency\":\"KRW\",\"price\":0,\"price_in_purchased_currency\":0,\"store\":\"APP_STORE\",\"takehome_percentage\":0.7,\"tax_percentage\":0,\"commission_percentage\":0.3,\"offer_code\":null,\"subscriber_attributes\":{\"$email\":{\"value\":\"synthetic@example.test\",\"updated_at_ms\":1796349960000},\"$ip\":{\"value\":\"203.0.113.42\",\"updated_at_ms\":1796349960000},\"$apnsTokens\":{\"value\":\"synthetic-apns-token\",\"updated_at_ms\":1796349960000},\"$fcmTokens\":{\"value\":\"synthetic-fcm-token\",\"updated_at_ms\":1796349960000}},\"cancel_reason\":\"UNSUBSCRIBE\"}}"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  }
+}
