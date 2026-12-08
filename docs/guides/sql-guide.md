@@ -95,10 +95,10 @@ Both tables live in the `hapsu` Iceberg namespace by default (`HAPSU_NAMESPACE`)
 | `os_version` | `string` | `NULL` | Device OS version (`NULL` for server events). *(Promoted column)* |
 | `app_version` | `string` | `NULL` | Device app version (`NULL` for server events). *(Promoted column)* |
 | `country_code` | `string` | `NULL` | Uppercase ISO 3166-1 alpha-2 from client `request.cf.country` only (`NULL` for server events and `T1`/`XX`). *(Promoted column)* |
-| `properties` | `string` (JSON) | `NOT NULL` | Business event properties JSON object (`{}` when absent). |
-| `traits` | `string` (JSON) | `NULL` | Attribute updates: the group's on `group` events (Segment group traits, PostHog `$group_set`), the user's elsewhere (Segment identify traits, PostHog `$set`). |
-| `context` | `string` (JSON) | `NOT NULL` | Device/OS/app/locale/library/page/campaign metadata on Segment's paths (`{}` when absent). Values Hapsu defines or adds live under `hapsu.*`. `get_schema` lists every documented path. |
-| `source_protocol` | `string` | `NOT NULL` | `segment` \| `posthog`. |
+| `properties` | `json` | `NOT NULL` | Business event properties JSON object (`{}` when absent). |
+| `traits` | `json` | `NULL` | Attribute updates: the group's on `group` events (Segment group traits, PostHog `$group_set`), the user's elsewhere (Segment identify traits, PostHog `$set`). |
+| `context` | `json` | `NOT NULL` | Device/OS/app/locale/library/page/campaign metadata on Segment's paths (`{}` when absent). Values Hapsu defines or adds live under `hapsu.*`. `get_schema` lists every documented path. |
+| `source_protocol` | `string` | `NOT NULL` | `segment` \| `posthog` \| `revenuecat`. |
 | `sdk_name` | `string` | `NULL` | Sending SDK library name (`NULL` for direct HTTP calls). |
 | `sdk_version` | `string` | `NULL` | Sending SDK version. |
 | `normalization_version` | `int32` | `NOT NULL` | Adapter normalization rule version. |

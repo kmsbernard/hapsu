@@ -92,7 +92,7 @@ Live staging account verification (2026-11-29): **PASS**, total **523 s (~8.7 mi
 
 ## Human Setup (Enabling GitHub Actions)
 
-The workflow file is `.github/workflows/nightly-e2e.yml`. It skips cleanly without failing before secrets are configured or on forks.
+The workflow file is `.github/workflows/nightly-e2e.yml`. It fails when `CF_API_TOKEN` or `CF_ACCOUNT_ID` is empty: an empty secret is not a green skip.
 
 1. Issue an API token with the permissions above on a staging Cloudflare account (separate from production recommended).
 2. Add two secrets in GitHub under **Settings → Secrets and variables → Actions → Repository secrets**:

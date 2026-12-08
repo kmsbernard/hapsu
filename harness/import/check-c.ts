@@ -11,7 +11,8 @@ import type {
   LiveReplayResult,
 } from "./check-types.ts";
 
-const PARITY_FIELDS = [
+/** Events columns compared value-for-value between an imported row and the live Worker row. */
+export const PARITY_FIELDS = [
   "project_id",
   "event_kind",
   "event_name",
@@ -37,6 +38,26 @@ const PARITY_FIELDS = [
   "properties",
   "traits",
 ] as const;
+
+/**
+ * Events columns whose relationship is checked by `ImportSpec.checkTimes`
+ * (clock invariant), not by live-vs-import parity.
+ */
+export const IMPORT_CHECK_TIME_FIELDS = [
+  "__ingest_ts",
+  "received_at",
+  "occurred_at",
+  "original_at",
+  "sent_at",
+  "time_basis",
+] as const;
+
+/** Join key for live-vs-import parity. The value itself is not a parity field. */
+export const IMPORT_PARITY_JOIN_KEY = "event_id" as const;
+
+/** Events columns intentionally absent from parity, checkTimes, and the join key. */
+export const IMPORT_COLUMN_WAIVERS: readonly { readonly field: string; readonly reason: string }[] =
+  [];
 
 function canonicalJson(val: unknown): string {
   if (typeof val === "string") {
@@ -198,8 +219,8 @@ export async function runCheckC(options: {
   }
 
   const live = await runLiveRequests(expected.liveRequests);
-  const liveById = new Map(live.events.map((e) => [e.event_id, e]));
-  const importedById = new Map(events.map((e) => [e.event_id, e]));
+  const liveById = new Map(live.events.map((e) => [e[IMPORT_PARITY_JOIN_KEY], e]));
+  const importedById = new Map(events.map((e) => [e[IMPORT_PARITY_JOIN_KEY], e]));
   const waivers = spec.liveParityWaivers ?? [];
   const parityDiffs: LiveParityDiff[] = [];
   const waivedParityDiffs: LiveParityDiff[] = [];

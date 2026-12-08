@@ -185,7 +185,7 @@ export function renderStateDirTemplates(): {
           host: "https://us.i.posthog.com",
           export_host: "https://us.posthog.com",
           project_id: "<POSTHOG_SEEDED_PROJECT_ID>",
-          note: "Disposable PostHog project written ONLY by the daily seed job",
+          note: "Disposable PostHog project written ONLY by pnpm harness seed",
         },
         {
           service: "posthog",
@@ -208,7 +208,7 @@ export function renderStateDirTemplates(): {
           host: "https://api.mixpanel.com",
           export_host: "https://data.mixpanel.com",
           project_id: "<MIXPANEL_SEEDED_PROJECT_ID>",
-          note: "Disposable free-plan Mixpanel project written ONLY by the seed job",
+          note: "Disposable free-plan Mixpanel project written ONLY by pnpm harness seed",
         },
         {
           service: "mixpanel",
@@ -246,7 +246,7 @@ export function renderStateDirTemplates(): {
 HAPSU_HARNESS_POSTHOG_SCRATCH_WRITE_KEY=
 HAPSU_HARNESS_POSTHOG_SCRATCH_API_KEY=
 
-# PostHog — seeded (seed job write key + read-only export key for import checks)
+# PostHog — seeded (pnpm harness seed write key + read-only export key for import checks)
 HAPSU_HARNESS_POSTHOG_SEEDED_WRITE_KEY=
 HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY=
 

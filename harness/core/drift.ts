@@ -486,17 +486,21 @@ export function compareRecordingsNormalized(
 }
 
 /**
- * Decision 5: open a GitHub issue ONLY on `NEEDS_REVIEW` or `BROKEN` (never open PRs).
+ * Brief amendment 14: open a GitHub issue on `UPDATE_AVAILABLE`, `NEEDS_REVIEW`, or `BROKEN`
+ * (never open a pull request). Until scratch re-recording exists the weekly job is version-only,
+ * so a newer SDK is `UPDATE_AVAILABLE` and that still opens the issue. `CHECK_ERROR` stays quiet.
  */
+export const DRIFT_ISSUE_VERDICTS = ["UPDATE_AVAILABLE", "NEEDS_REVIEW", "BROKEN"] as const;
+
 export function driftNeedsIssue(results: readonly SenderDriftResult[]): boolean {
-  return results.some((r) => r.verdict === "NEEDS_REVIEW" || r.verdict === "BROKEN");
+  return results.some((r) => (DRIFT_ISSUE_VERDICTS as readonly string[]).includes(r.verdict));
 }
 
 export function formatDriftMarkdown(report: DriftReport): string {
   const lines: string[] = [
     `## Weekly SDK Drift Report (${report.checked_at.slice(0, 10)})`,
     "",
-    `- **Issue Required:** ${report.needsIssue ? "YES (`NEEDS_REVIEW` or `BROKEN`)" : "No"}`,
+    `- **Issue Required:** ${report.needsIssue ? "YES (`UPDATE_AVAILABLE`, `NEEDS_REVIEW`, or `BROKEN`)" : "No"}`,
     "",
     "| Protocol | Sender | Package | Pinned | Latest | Verdict | Detail |",
     "|---|---|---|---|---|---|---|",

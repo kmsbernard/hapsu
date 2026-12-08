@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { type EventsRow, type IdentityEdgesRow, TABLES } from "@hapsu/schema";
 import type { FailureItem, LoadedFixture, RowsFile } from "./types.ts";
 
@@ -74,8 +75,28 @@ function summarizeValueKind(column: string, value: unknown): string {
   return "<object>";
 }
 
+/** 8-hex SHA-256 of a before/after pair, so distinct non-enum strings do not share a group. */
+function hashTransition(before: unknown, after: unknown): string {
+  return createHash("sha256")
+    .update(stableStringify(before))
+    .update("\0")
+    .update(stableStringify(after))
+    .digest("hex")
+    .slice(0, 8);
+}
+
+function isNonEnumString(column: string, value: unknown): boolean {
+  return typeof value === "string" && !LITERAL_ENUM_COLUMNS.has(column);
+}
+
 function describeTransition(column: string, before: unknown, after: unknown): string {
-  return `${summarizeValueKind(column, before)} → ${summarizeValueKind(column, after)}`;
+  const beforeVal = before ?? null;
+  const afterVal = after ?? null;
+  const base = `${summarizeValueKind(column, beforeVal)} → ${summarizeValueKind(column, afterVal)}`;
+  if (isNonEnumString(column, beforeVal) || isNonEnumString(column, afterVal)) {
+    return `${base} #${hashTransition(beforeVal, afterVal)}`;
+  }
+  return base;
 }
 
 /**

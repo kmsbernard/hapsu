@@ -40,16 +40,17 @@ jobs:
         env:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          HARNESS_PROJECTS_JSON: ${{ vars.HARNESS_PROJECTS_JSON }}
-          HARNESS_APPROVALS_JSON: ${{ vars.HARNESS_APPROVALS_JSON }}
+          HARNESS_PROJECTS_JSON: ${{ secrets.HARNESS_PROJECTS_JSON }}
+          HARNESS_APPROVALS_JSON: ${{ secrets.HARNESS_APPROVALS_JSON }}
           HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY: ${{ secrets.HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY }}
         run: |
           if [ -n "$CF_API_TOKEN" ] && [ -n "$CF_ACCOUNT_ID" ] && [ -n "$HARNESS_PROJECTS_JSON" ] && [ -n "$HARNESS_APPROVALS_JSON" ] && [ -n "$HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping Check D import verification: staging Cloudflare secrets, HARNESS_PROJECTS_JSON, HARNESS_APPROVALS_JSON, or seeded export key not configured."
-            echo "Skipped Check D import verification: required staging secrets or harness variables are not configured." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Check D import verification failed: staging Cloudflare secrets, HARNESS_PROJECTS_JSON, HARNESS_APPROVALS_JSON, or the seeded export key are empty."
+            echo "Check D import verification failed: required secrets are empty. An empty secret is a failure, not a green skip." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
 
       - name: Checkout repository
@@ -75,9 +76,9 @@ jobs:
         if: steps.creds.outputs.configured == 'true'
         env:
           IMPORT_SERVICE: ${{ inputs.service || 'posthog' }}
-          HARNESS_PROJECTS_JSON: ${{ vars.HARNESS_PROJECTS_JSON }}
-          HARNESS_APPROVALS_JSON: ${{ vars.HARNESS_APPROVALS_JSON }}
-          HARNESS_SEED_LEDGER_JSON: ${{ vars.HARNESS_SEED_LEDGER_JSON }}
+          HARNESS_PROJECTS_JSON: ${{ secrets.HARNESS_PROJECTS_JSON }}
+          HARNESS_APPROVALS_JSON: ${{ secrets.HARNESS_APPROVALS_JSON }}
+          HARNESS_SEED_LEDGER_JSON: ${{ secrets.HARNESS_SEED_LEDGER_JSON }}
           HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY: ${{ secrets.HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY }}
         run: |
           STATE_DIR="$RUNNER_TEMP/hapsu-harness-state"

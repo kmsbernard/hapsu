@@ -157,6 +157,7 @@ Check:
    In an environment without local Docker (or outside the repo directory), run the full flow using the published package:
    - `npx hapsu@0.1.0-rc.1 init` (confirm public Docker Hub image pull without local Docker)
    - Ingest from each v0 source, and verify it is visible:
+     <!-- hapsu:m3-sources:start -->
      - Segment, React Native, iOS: `@segment/analytics-react-native` (pinned to 2.24.x)
      - Segment, React Native, Android: `@segment/analytics-react-native` (pinned to 2.24.x)
      - Segment, web: `analytics.js` (`@segment/analytics-next`)
@@ -172,6 +173,7 @@ Check:
      - Mixpanel, React Native, Android native: `mixpanel-react-native` 4.1.0 (`mixpanel-android` 8.12.0)
      - Mixpanel, React Native, pure-JS mode (Expo Go): `mixpanel-react-native` 4.1.0
      - RevenueCat webhook: a signed delivery on `POST /webhooks/revenuecat` is stored
+     <!-- hapsu:m3-sources:end -->
    - Query all 10 Remote MCP tools
    - `npx hapsu@0.1.0-rc.1 upgrade --name <instance> --source package`
    - `npx hapsu@0.1.0-rc.1 teardown --name <instance>` (confirm 0 leftovers)

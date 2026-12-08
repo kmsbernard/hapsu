@@ -17,7 +17,8 @@ on:
         default: true
         type: boolean
 
-# Decision 5: opens an issue ONLY on NEEDS_REVIEW or BROKEN; NEVER opens pull requests.
+# Brief amendment 14: opens an issue on UPDATE_AVAILABLE, NEEDS_REVIEW, or BROKEN; never opens pull requests.
+# The schedule stays --check-versions-only until scratch re-recording exists, so a newer SDK is UPDATE_AVAILABLE.
 permissions:
   contents: read
   issues: write
@@ -56,6 +57,7 @@ jobs:
           if [ -n "$DRIFT_PROTOCOL" ]; then
             ARGS+=(--protocol "$DRIFT_PROTOCOL")
           fi
+          # Version-only until scratch re-recording exists (amendment 14). UPDATE_AVAILABLE still opens the issue.
           if [ "$CHECK_VERSIONS_ONLY" = "true" ] || [ "${{ github.event_name }}" = "schedule" ]; then
             ARGS+=(--check-versions-only)
           fi
@@ -73,7 +75,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-      - name: Open or update GitHub issue on NEEDS_REVIEW or BROKEN
+      - name: Open or update GitHub issue on UPDATE_AVAILABLE, NEEDS_REVIEW, or BROKEN
         uses: actions/github-script@v7
         with:
           script: |
@@ -82,15 +84,16 @@ jobs:
             const summaryPath = `${process.env.RUNNER_TEMP}/harness-drift-summary.md`;
             if (!fs.existsSync(reportPath)) return;
             const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+            const ISSUE_VERDICTS = ["UPDATE_AVAILABLE", "NEEDS_REVIEW", "BROKEN"];
             if (!report.needsIssue) {
-              core.info("No NEEDS_REVIEW or BROKEN verdicts; skipping issue creation (Decision 5).");
+              core.info(`No ${ISSUE_VERDICTS.join(" / ")} verdicts; skipping issue creation (brief amendment 14).`);
               return;
             }
             const summary = fs.existsSync(summaryPath)
               ? fs.readFileSync(summaryPath, "utf8")
               : "See uploaded drift report artifact.";
             const affected = report.results
-              .filter((r) => r.verdict === "NEEDS_REVIEW" || r.verdict === "BROKEN")
+              .filter((r) => ISSUE_VERDICTS.includes(r.verdict))
               .map((r) => `${r.protocol}:${r.sender} (${r.verdict})`)
               .join(", ");
             const body = [
@@ -98,7 +101,7 @@ jobs:
               "",
               `Workflow run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
               "",
-              "_Automated weekly SDK drift notice (Decision 5). This job never commits fixtures, bumps pins, or opens pull requests._",
+              "_Automated weekly SDK drift notice (brief amendment 14). Until scratch re-recording exists, `UPDATE_AVAILABLE` opens this issue. This job never commits fixtures, bumps pins, or opens pull requests._",
             ].join("\n");
 
             const { data: openIssues } = await github.rest.issues.listForRepo({
