@@ -10,6 +10,11 @@ name: Merge Gate
 # review by another login stays in the check. There is no second GitHub
 # identity; that gap is on the G-07 row in docs/work-plan.md. The PM applies
 # or approves contract-approved for contract paths.
+#
+# G2 status on the base branch is docs/work-plan.md at the pull request base
+# SHA. HAPSU_BASE_SHA is an environment variable. The run script does not
+# interpolate it, and merge-gate.ts fetches that file through the contents
+# API. The checkout is the head and is not the source of the work plan.
 
 on:
   pull_request:
@@ -44,4 +49,5 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_API_URL: ${{ github.api_url }}
           GITHUB_EVENT_PATH: ${{ github.event_path }}
+          HAPSU_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node --experimental-strip-types packages/checks/src/merge-gate.ts

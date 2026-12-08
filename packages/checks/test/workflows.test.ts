@@ -315,4 +315,23 @@ describe("workflow fail-closed secrets and drift issues", () => {
     expect(uses.length).toBeGreaterThan(0);
     for (const use of uses) expect(use).toMatch(/@[0-9a-f]{40}$/);
   });
+
+  it("reads the G2 work plan from the pull request base SHA", () => {
+    const { steps, raw } = workflow("merge-gate.yml");
+    const step = steps.find((item) => (item.run ?? "").includes("merge-gate.ts"));
+    expect(step).toBeTruthy();
+    const baseExpr = "$" + "{{ github.event.pull_request.base.sha }}";
+    expect(step?.env?.HAPSU_BASE_SHA).toBe(baseExpr);
+    expect(step?.run ?? "").not.toContain("$" + "{{");
+    expect(step?.run ?? "").not.toContain("git show");
+    expect(raw).toContain("docs/work-plan.md");
+    expect(raw).not.toMatch(/git show[^\n]*\$\{\{/);
+
+    const script = readFileSync(path.join(repoRoot, "packages/checks/src/merge-gate.ts"), "utf8");
+    expect(script).toContain("HAPSU_BASE_SHA");
+    expect(script).toContain("fullBaseSha");
+    expect(script).toContain("/contents/$" + "{WORK_PLAN_REL}?ref=");
+    expect(script).toContain("minsikApprovalFromBase");
+    expect(script).not.toMatch(/readFileSync\(path\.join\(root, WORK_PLAN_REL\)/);
+  });
 });

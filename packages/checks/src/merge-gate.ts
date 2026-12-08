@@ -40,18 +40,21 @@
  *   (packages/schema/; brief stream-schema decision, work plan §2) and the M3
  *   publish files (.github/workflows/release.yml, packages/cli/package.json,
  *   packages/cli/build.mjs; work plan §3 and §5). packages/schema/ is on the
- *   active list only once the G2 row in docs/work-plan.md is done, read by
- *   readTaskRow (the task_done waiver parse). Until then it stays a contract
- *   path and needs contract-approved. The three M3 paths are unconditional.
- *   A missing, unparseable, or unreadable G2 row is treated as done, and the
- *   reason is included in the gate output. There is no separate flag.
+ *   active list only once G2 status on the base branch is done. That status
+ *   is readTaskRow on docs/work-plan.md at the pull request base SHA
+ *   (HAPSU_BASE_SHA, fetched through the contents API). The head checkout is
+ *   not consulted, and the SHA is never passed to a shell. Until then schema
+ *   stays a contract path and needs contract-approved. The three M3 paths
+ *   are unconditional. A missing, unparseable, or unreadable base row is
+ *   treated as done, and the reason is included in the gate output. There
+ *   is no separate flag.
  * - Template sections are ATX headings with the required names. HTML comments
  *   are not content. The word None is content.
  */
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { parseTemplateSections } from "./pr-template.ts";
 import { readTaskRow, WORK_PLAN_REL } from "./spec-trace.ts";
 
@@ -74,7 +77,8 @@ const MINSIK_LABEL = /^minsik-approved:([0-9a-f]{7,64})$/i;
  * Paths that can need Minsik's own approval (the G2 schema freeze or the M3 publish).
  * An entry that ends with / matches that directory and everything under it.
  * Any other entry is one exact path. This is the full catalog. The active list
- * drops packages/schema/ until the G2 row is done; see minsikApprovalForWorkPlan.
+ * drops packages/schema/ until G2 status on the base branch is done; see
+ * minsikApprovalFromBase.
  *
  * G2: packages/schema/ — production stream schemas freeze at G2 (brief,
  * "Stream schemas"); the column source is packages/schema/tables/*.json
@@ -100,6 +104,17 @@ export interface MinsikApproval {
   readonly reason: string | null;
 }
 
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
+/**
+ * A pull-request base SHA: 40 hex digits. Anything else is refused so a
+ * PR-controlled string cannot be placed in a URL path or a shell.
+ */
+export function fullBaseSha(value: string | undefined): string | null {
+  const sha = (value ?? "").trim().toLowerCase();
+  return FULL_SHA.test(sha) ? sha : null;
+}
+
 /**
  * Active Minsik paths for a work-plan document. G2's status is readTaskRow
  * on the G2 row (the task_done parse): done when a cell is exactly "done".
@@ -115,6 +130,24 @@ export function minsikApprovalForWorkPlan(markdown: string): MinsikApproval {
       ? `No G2 task row in ${WORK_PLAN_REL}`
       : `${row.detail} (${WORK_PLAN_REL})`;
   return { paths: MINSIK_APPROVAL_PATHS, reason: treatedAsDone(why) };
+}
+
+/**
+ * G2 status on the base branch. `head` is the pull request's copy of the work
+ * plan and is ignored: a head that un-marks G2, or marks it done, does not
+ * change the list. A null base means the base content could not be obtained.
+ */
+export function minsikApprovalFromBase(source: {
+  readonly base: string | null;
+  readonly head: string | null;
+}): MinsikApproval {
+  if (source.base === null) {
+    return {
+      paths: MINSIK_APPROVAL_PATHS,
+      reason: treatedAsDone(`base ${WORK_PLAN_REL} is unavailable`),
+    };
+  }
+  return minsikApprovalForWorkPlan(source.base);
 }
 
 /** Fail closed when the work plan cannot be read. reason is the gate output. */
@@ -788,7 +821,7 @@ async function run(env: Env): Promise<number> {
     recorded !== null && !shaEqual(recorded, pull.headSha)
       ? await diffSince(env, repo, recorded, pull.headSha)
       : null;
-  const approval = loadMinsikApproval();
+  const approval = await loadMinsikApproval(env, repo, readPullBaseSha(pullResponse.body));
   const result = evaluateMergeGate(
     {
       number: pull.number,
@@ -817,13 +850,45 @@ async function run(env: Env): Promise<number> {
   return 1;
 }
 
-function loadMinsikApproval(): MinsikApproval {
+async function loadMinsikApproval(
+  env: Env,
+  repo: string,
+  pullBaseSha: string | null,
+): Promise<MinsikApproval> {
+  const fromEnv = fullBaseSha(env.HAPSU_BASE_SHA);
+  const fromPull = fullBaseSha(pullBaseSha ?? undefined);
+  if (fromEnv === null) {
+    return minsikApprovalWhenUnreadable(new Error("HAPSU_BASE_SHA is missing or not a full SHA"));
+  }
+  if (fromPull !== null && fromPull !== fromEnv) {
+    return minsikApprovalWhenUnreadable(
+      new Error("HAPSU_BASE_SHA does not match the pull request base SHA"),
+    );
+  }
   try {
-    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-    return minsikApprovalForWorkPlan(readFileSync(path.join(root, WORK_PLAN_REL), "utf8"));
+    const markdown = await loadBaseWorkPlan(env, repo, fromEnv);
+    return minsikApprovalFromBase({ base: markdown, head: null });
   } catch (error: unknown) {
     return minsikApprovalWhenUnreadable(error);
   }
+}
+
+function readPullBaseSha(value: unknown): string | null {
+  if (!isRecord(value)) return null;
+  const base = value.base;
+  if (!isRecord(base) || typeof base.sha !== "string") return null;
+  return base.sha;
+}
+
+async function loadBaseWorkPlan(env: Env, repo: string, sha: string): Promise<string | null> {
+  const ref = encodeURIComponent(sha);
+  const response = await githubGet(
+    env,
+    `/repos/${repo}/contents/${WORK_PLAN_REL}?ref=${ref}`,
+    true,
+  );
+  if (response.status === 404) return null;
+  return decodeContents(response.body);
 }
 
 function isDirectRun(): boolean {

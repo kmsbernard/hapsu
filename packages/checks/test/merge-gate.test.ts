@@ -4,12 +4,14 @@ import { describe, expect, it } from "vitest";
 import {
   CORE_PUBLIC_FILES,
   evaluateMergeGate,
+  fullBaseSha,
   inputFromFixture,
   isContractPath,
   labelApproves,
   type MergeGateResult,
   MINSIK_APPROVAL_PATHS,
   minsikApprovalForWorkPlan,
+  minsikApprovalFromBase,
   minsikApprovalWhenUnreadable,
   pullNumberFromEvent,
   reviewRecordPath,
@@ -384,6 +386,12 @@ function withSchema(labels: readonly string[]): (fixture: LooseFixture) => void 
   };
 }
 
+function schemaFixture(labels: readonly string[]): LooseFixture {
+  const fixture = JSON.parse(JSON.stringify(load("pass-via-review.json"))) as LooseFixture;
+  withSchema(labels)(fixture);
+  return fixture;
+}
+
 describe("G2 status", () => {
   it("leaves schema off the Minsik list until the G2 row is done", () => {
     const open = minsikApprovalForWorkPlan(G2_OPEN);
@@ -472,6 +480,68 @@ describe("G2 status", () => {
       fixture.files = [{ filename: ".github/workflows/release.yml" }];
     });
     expect(result.failures.map((failure) => failure.code)).toEqual(["minsik-unapproved"]);
+  });
+
+  it("requires minsik-approved when the base has G2 done and the head un-marks it", () => {
+    const approval = minsikApprovalFromBase({ base: G2_DONE, head: G2_OPEN });
+    expect(approval.reason).toBeNull();
+    expect(approval.paths).toContain("packages/schema/");
+    const result = evaluateMergeGate(
+      inputFromFixture(schemaFixture(["contract-approved:0123456"])),
+      {
+        minsikPaths: approval.paths,
+        g2Reason: approval.reason,
+      },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.failures.map((failure) => failure.code)).toEqual(["minsik-unapproved"]);
+  });
+
+  it("accepts contract-approved when the base has G2 open and the head marks it done", () => {
+    const approval = minsikApprovalFromBase({ base: G2_OPEN, head: G2_DONE });
+    expect(approval.reason).toBeNull();
+    expect(approval.paths).not.toContain("packages/schema/");
+    const result = evaluateMergeGate(
+      inputFromFixture(schemaFixture(["contract-approved:0123456"])),
+      {
+        minsikPaths: approval.paths,
+        g2Reason: approval.reason,
+      },
+    );
+    expect(result.ok).toBe(true);
+    expect(result.failures).toEqual([]);
+  });
+
+  it("fails closed when the base work plan is unavailable", () => {
+    const approval = minsikApprovalFromBase({ base: null, head: G2_OPEN });
+    expect(approval.paths).toContain("packages/schema/");
+    expect(approval.reason).toContain("base");
+    expect(approval.reason).toContain(WORK_PLAN_REL);
+    expect(approval.reason).toContain("unavailable");
+    expect(approval.reason).toContain("treating G2 as done");
+    const result = evaluateMergeGate(
+      inputFromFixture(schemaFixture(["contract-approved:0123456"])),
+      {
+        minsikPaths: approval.paths,
+        g2Reason: approval.reason,
+      },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.failures.map((failure) => failure.code)).toEqual(["minsik-unapproved"]);
+    expect(result.failures[0]?.detail).toContain("unavailable");
+    expect(result.notes).toEqual([approval.reason]);
+  });
+
+  it("refuses a base SHA that is not 40 hex digits", () => {
+    const full = "0123456789abcdef0123456789abcdef01234567";
+    expect(fullBaseSha(full)).toBe(full);
+    expect(fullBaseSha(`  ${full.toUpperCase()}  `)).toBe(full);
+    expect(fullBaseSha(full.slice(0, 7))).toBeNull();
+    expect(fullBaseSha("")).toBeNull();
+    expect(fullBaseSha(undefined)).toBeNull();
+    expect(fullBaseSha("$(rm -rf /)")).toBeNull();
+    expect(fullBaseSha("abc; cat /etc/passwd")).toBeNull();
+    expect(fullBaseSha(`${full};touch /tmp/x`)).toBeNull();
   });
 
   it("parses the repository G2 row as open or done", () => {
