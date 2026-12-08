@@ -21,6 +21,7 @@ import {
   invocationFromEnv,
   planForInvocation,
   planOpsAlert,
+  RELEASE_WORKFLOW_NAME,
   type ReportInspection,
   readReportTree,
   shouldHandle,
@@ -399,6 +400,18 @@ describe("who is watched", () => {
   it("handles workflow runs on main and the drill on any branch", () => {
     expect(shouldHandle(runInvocation({ workflowName: "CI", headBranch: "main" }))).toBe(true);
     expect(shouldHandle(runInvocation({ workflowName: "CI", headBranch: "feature" }))).toBe(false);
+    expect(shouldHandle(runInvocation({ workflowName: "CI", headBranch: "v1.2.3" }))).toBe(false);
+    expect(
+      shouldHandle(runInvocation({ workflowName: RELEASE_WORKFLOW_NAME, headBranch: "v1.2.3" })),
+    ).toBe(true);
+    expect(
+      shouldHandle(
+        runInvocation({ workflowName: RELEASE_WORKFLOW_NAME, headBranch: "v1.2.3-rc.1" }),
+      ),
+    ).toBe(true);
+    expect(
+      shouldHandle(runInvocation({ workflowName: RELEASE_WORKFLOW_NAME, headBranch: "feature" })),
+    ).toBe(false);
     expect(
       shouldHandle(runInvocation({ workflowName: "Nightly Staging E2E", headBranch: "feature" })),
     ).toBe(false);
@@ -415,6 +428,24 @@ describe("who is watched", () => {
         runAt: AT,
       }),
     ).toBe(true);
+  });
+
+  it("opens for Release on a version tag", () => {
+    const plan = planForInvocation({
+      invocation: runInvocation({
+        workflowName: RELEASE_WORKFLOW_NAME,
+        headBranch: "v1.2.3",
+        conclusion: "failure",
+      }),
+      inspection: inspectReportFiles([]),
+      jobs: [],
+      openIssues: [],
+      closedIssues: [],
+    });
+    const action = only(plan);
+    expect(action.type).toBe("open");
+    if (action.type !== "open") return;
+    expect(action.title).toBe(`CI failure: ${RELEASE_WORKFLOW_NAME}`);
   });
 
   it("does not open or close for CI on a pull-request branch", () => {

@@ -2,7 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { CI_FAILURE_LABEL, MAIN_BRANCH } from "../src/ops-alert.ts";
+import { OPS_ALERT_WORKFLOW_NAME } from "../src/main-health.ts";
+import { CI_FAILURE_LABEL, MAIN_BRANCH, RELEASE_WORKFLOW_NAME } from "../src/ops-alert.ts";
 import { workflowOverrideHits } from "../src/overrides.ts";
 import { repoRoot } from "./repo.ts";
 
@@ -144,7 +145,7 @@ describe("workflow fail-closed secrets and drift issues", () => {
     expect(steps[guard]?.run).toContain("--log");
   });
 
-  it("watches every scheduled workflow plus CI, on main, with the ci-failure label", () => {
+  it("watches every scheduled workflow plus CI, main-health, and Release", () => {
     const workflowDir = path.join(repoRoot, ".github/workflows");
     const files = readdirSync(workflowDir).filter(
       (name) => name.endsWith(".yml") || name.endsWith(".yaml"),
@@ -156,7 +157,9 @@ describe("workflow fail-closed secrets and drift issues", () => {
       if (typeof name !== "string" || name.length === 0) throw new Error(`${file} has no name`);
       const on = asRecord(doc.on, `${file} on`);
       if (on.schedule != null) expected.add(name);
-      if (file === "ci.yml") expected.add(name);
+      if (file === "ci.yml" || file === "main-health.yml" || file === "release.yml") {
+        expected.add(name);
+      }
     }
 
     const opsPath = path.join(workflowDir, "ops-alert.yml");
@@ -167,9 +170,13 @@ describe("workflow fail-closed secrets and drift issues", () => {
     const listed = stringList(trigger.workflows, "ops-alert workflows");
     // A new scheduled workflow that is not listed here fails this comparison.
     expect([...listed].sort()).toEqual([...expected].sort());
+    expect(listed).toContain("Main Health");
+    expect(listed).toContain(RELEASE_WORKFLOW_NAME);
+    expect(listed).not.toContain(OPS_ALERT_WORKFLOW_NAME);
     expect(stringList(trigger.types, "ops-alert types")).toEqual(["completed"]);
-    expect(stringList(trigger.branches, "ops-alert branches")).toEqual([MAIN_BRANCH]);
+    expect(stringList(trigger.branches, "ops-alert branches")).toEqual([MAIN_BRANCH, "v*.*.*"]);
     expect(MAIN_BRANCH).toBe("main");
+    expect(RELEASE_WORKFLOW_NAME).toBe("Release (M3 Draft)");
 
     expect(CI_FAILURE_LABEL).toBe("ci-failure");
     expect(opsRaw).toContain(CI_FAILURE_LABEL);
@@ -198,6 +205,60 @@ describe("workflow fail-closed secrets and drift issues", () => {
     const uses = [...opsRaw.matchAll(/uses:\s*(\S+)/g)].map((match) => match[1] ?? "");
     expect(uses.length).toBeGreaterThan(0);
     for (const use of uses) expect(use).toMatch(/@[0-9a-f]{40}$/);
+  });
+
+  it("does not cancel an in-progress CI run for a push, and keeps the check job name", () => {
+    const raw = readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8");
+    const doc = asRecord(parse(raw), "ci.yml");
+    expect(doc.name).toBe("CI");
+    const jobs = asRecord(doc.jobs, "ci jobs");
+    const check = asRecord(jobs.check, "check job");
+    expect(check.name ?? "check").toBe("check");
+    const concurrency = asRecord(doc.concurrency, "ci concurrency");
+    // GitHub Actions expressions, not template placeholders.
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: workflow expression
+    expect(concurrency["cancel-in-progress"]).toBe("${{ github.event_name == 'pull_request' }}");
+    expect(concurrency.group).toBe(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: workflow expression
+      "${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.ref) || github.sha }}",
+    );
+    expect(raw).not.toMatch(/cancel-in-progress:\s*true\b/);
+    expect(String(concurrency.group)).toContain("github.sha");
+  });
+
+  it("runs main-health on a main push, after CI, and daily, and watches Ops Alert", () => {
+    const raw = readFileSync(path.join(repoRoot, ".github/workflows/main-health.yml"), "utf8");
+    const doc = asRecord(parse(raw), "main-health.yml");
+    expect(doc.name).toBe("Main Health");
+    const on = asRecord(doc.on, "main-health on");
+    const push = asRecord(on.push, "main-health push");
+    expect(stringList(push.branches, "main-health push branches")).toEqual(["main"]);
+    const follow = asRecord(on.workflow_run, "main-health workflow_run");
+    expect(stringList(follow.workflows, "main-health workflows")).toEqual(["CI"]);
+    expect(stringList(follow.types, "main-health types")).toEqual(["completed"]);
+    expect(stringList(follow.branches, "main-health branches")).toEqual(["main"]);
+    if (!Array.isArray(on.schedule) || on.schedule.length === 0) {
+      throw new Error("main-health schedule is empty");
+    }
+    const cron = asRecord(on.schedule[0], "main-health cron");
+    expect(cron.cron).toBe("17 6 * * *");
+    expect(doc.permissions).toEqual({ contents: "read", checks: "read", actions: "read" });
+
+    const jobs = asRecord(doc.jobs, "main-health jobs");
+    const commits = asRecord(jobs.commits, "commits job");
+    expect(commits.permissions).toBeUndefined();
+    expect(raw).toContain("packages/checks/src/main-health.ts commits");
+    const watch = asRecord(jobs["watch-ops-alert"], "watch-ops-alert job");
+    expect(watch.permissions).toEqual({
+      contents: "read",
+      actions: "read",
+      issues: "write",
+    });
+    expect(raw).toContain("packages/checks/src/main-health.ts ops-alert");
+    const uses = [...raw.matchAll(/uses:\s*(\S+)/g)].map((match) => match[1] ?? "");
+    expect(uses.length).toBeGreaterThan(0);
+    for (const use of uses) expect(use).toMatch(/@[0-9a-f]{40}$/);
+    expect(raw).not.toMatch(/CF_API_TOKEN|CF_ACCOUNT_ID/);
   });
 
   it("sets HAPSU_NO_STORED_AUTH=1 on every nightly step that runs hapsu or e2e", () => {

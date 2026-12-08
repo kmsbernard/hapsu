@@ -2,8 +2,10 @@
  * One open `ci-failure` issue per watched workflow (G-02).
  *
  * Decisions the spec does not spell out:
- * - `workflow_run` is limited to `main`. A pull-request CI run has a different head branch,
+ * - `workflow_run` is limited to `main`, and to Release on a `v*` tag (a tag push's head
+ *   branch is the tag name, not `main`). A pull-request CI run has a different head branch,
  *   so it must not open or close the main issue. The drill (`workflow_dispatch`) is the exception.
+ *   This workflow does not watch itself; `main-health` opens or closes the Ops Alert issue.
  * - `failure`, `timed_out`, and `startup_failure` open or update the issue. `cancelled`, `skipped`,
  *   and the other non-success conclusions do not open or close one.
  * - A report verdict of `BLOCKED_*` is a failure even when the Actions conclusion is `success`.
@@ -30,6 +32,9 @@ import { pathToFileURL } from "node:url";
 export const CI_FAILURE_LABEL = "ci-failure";
 export const DRILL_WORKFLOW_NAME = "Ops Alert Drill";
 export const MAIN_BRANCH = "main";
+export const RELEASE_WORKFLOW_NAME = "Release (M3 Draft)";
+
+const VERSION_TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 const FAILURE_CONCLUSIONS = new Set(["failure", "timed_out", "startup_failure"]);
 const BLOCKED_VERDICT = /^BLOCKED_[A-Z0-9_]+$/;
@@ -142,7 +147,14 @@ export function recordedRunAt(body: string): string | null {
 
 export function shouldHandle(invocation: Invocation): boolean {
   if (invocation.event === "workflow_dispatch") return true;
-  return invocation.headBranch === MAIN_BRANCH;
+  if (invocation.headBranch === MAIN_BRANCH) return true;
+  // A tag push is not branch `main`. Release is the workflow that runs on
+  // `v*.*.*` tags, so that run is still watched. CI on the same tag is not.
+  return (
+    invocation.workflowName === RELEASE_WORKFLOW_NAME &&
+    invocation.headBranch !== null &&
+    VERSION_TAG.test(invocation.headBranch)
+  );
 }
 
 export function artifactDownloadOutcome(
@@ -791,6 +803,28 @@ async function execute(
     });
     console.log(`ops-alert: closed #${String(action.number)}`);
   }
+}
+
+export async function loadCiFailureIssues(
+  env: Readonly<Record<string, string | undefined>>,
+  repository: string,
+  workflowName: string,
+): Promise<{ readonly open: ExistingIssue[]; readonly closed: ExistingIssue[] }> {
+  const [labeledOpen, searchedOpen, closed] = await Promise.all([
+    listIssues(env, repository, "open"),
+    searchOpen(env, repository, workflowName),
+    listIssues(env, repository, "closed"),
+  ]);
+  return { open: mergeIssues([labeledOpen, searchedOpen]), closed };
+}
+
+export async function applyAlertPlan(
+  env: Readonly<Record<string, string | undefined>>,
+  repository: string,
+  actions: readonly AlertAction[],
+): Promise<void> {
+  if (actions.length === 0) return;
+  await execute(env, repository, actions);
 }
 
 async function main(env: Readonly<Record<string, string | undefined>>): Promise<number> {

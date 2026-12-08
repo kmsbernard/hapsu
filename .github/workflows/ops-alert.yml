@@ -1,6 +1,7 @@
 name: Ops Alert
 
 # One open ci-failure issue per watched workflow. A later success closes it.
+# This workflow does not watch itself. main-health opens or closes the Ops Alert issue.
 # BLOCKED_* in a report artifact counts as a failure. Checkout stays on this
 # default-branch file; the triggering head SHA is recorded and is not checked out.
 # Drill, after this file is on the default branch:
@@ -14,10 +15,16 @@ on:
       - "Nightly Import Verification (Check D)"
       - "Weekly SDK Drift Check"
       - "CI"
+      - "Main Health"
+      - "Release (M3 Draft)"
     types:
       - completed
+    # `v*.*.*` matches a tag-triggered Release run: workflow_run has no tags
+    # filter, and that run's head branch is the tag name. Other workflows on a
+    # tag are still ignored by shouldHandle.
     branches:
       - main
+      - "v*.*.*"
   workflow_dispatch:
     inputs:
       simulate_failure:
