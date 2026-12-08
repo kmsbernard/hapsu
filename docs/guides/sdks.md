@@ -17,9 +17,9 @@ Pin your SDKs to the tested major/minor ranges below. Protocol and retry behavio
 | **Segment** | React Native | `@segment/analytics-react-native` (MIT) | **`2.24.x`** (tested `2.24.2`) | Native modules required (**Expo Go not supported**). **Do not use `<= 2.22.x`**: older versions retry `401` indefinitely on revoked write keys. |
 | **Segment** | Web | `@segment/analytics-next` (MIT) | recorded with `1.84.4` | Default one-call-per-event transport and the batching strategy both work. Sends no session ID. <!-- TODO(G2): verified by replaying recorded browser requests through the Worker; not yet run end to end from a real browser against a deployed Worker, nor on physical phones --> |
 | **Segment** | Python server | `segment-analytics-python` (MIT) | **`2.4.x`** (tested `2.4.0`) | Supports `gzip=True`. Numeric `user_id` values are converted to strings losslessly. |
-| **PostHog** | React Native | `posthog-react-native` (MIT) | **`4.x`** (tested `4.87.3`) | Works in **Expo Go** and bare/dev builds (`host` only). Capture v1 (`5.x`) is planned post-v0. |
+| **PostHog** | React Native | `posthog-react-native` (MIT) | **`4.x`** (tested `4.87.3`) | Works in **Expo Go** and bare/dev builds (`host` only). `5.x` sends Capture v1 only (per its source; not run here), which Hapsu does not accept yet (in v0 scope, not implemented): such events are answered `404`. |
 | **PostHog** | Web | `posthog-js` (MIT) | recorded with `1.455.4` | Default transport (`/e/`, gzip) works as is. Feature flags, session replay and surveys are answered as "off". <!-- TODO(G2): same verification limit as the Segment web row --> |
-| **PostHog** | Python server | `posthog` (MIT) | **`7.x` (V0 mode, tested `7.91.4`)** | **Do not upgrade to `posthog` `8.x` yet**: `8.x` sends Capture v1 only (planned post-v0). |
+| **PostHog** | Python server | `posthog` (MIT) | **`7.x` (V0 mode, tested `7.91.4`)** | **Do not install or upgrade to `posthog` `8.x` yet** (`pip install posthog` gives 8.x; pin `posthog<8`): `8.x` sends Capture v1 only, which Hapsu does not accept yet (in v0 scope, not implemented), so every event is answered `404`. The same holds for the current `posthog-node` (checked with 6.8.2). |
 
 ---
 
