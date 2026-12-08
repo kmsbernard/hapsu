@@ -6,6 +6,11 @@
  *   branch's own commits are not pushes to `main`, and a pull-request check is recorded
  *   on a different SHA. A newer green commit does not hide an older red commit inside
  *   that window.
+ * - `MAIN_HEALTH_BASELINE_SHA` is the merge of #27, where this check started. Commits at
+ *   or before it had cancelled or missing `check` runs from the old cancel-in-progress
+ *   behavior and are not judged. Walking stops at that SHA. If it is not in the window,
+ *   the whole window is judged: the log is newest-first from the branch tip, so once the
+ *   baseline has scrolled out every remaining commit is strictly newer.
  * - The commit counts when its newest `check` run, from GitHub Actions, completed with
  *   `success`. `failure`, `timed_out`, `startup_failure`, `skipped`, and any other
  *   completed non-success conclusion are red. `cancelled` is its own red result.
@@ -44,6 +49,9 @@ import {
 export const CHECK_CONTEXT = "check";
 export const MAIN_HEALTH_WINDOW = 20;
 export const IN_PROGRESS_GRACE_MS = 15 * 60 * 1000;
+// Merge of #27. The `check` backstop starts here. Earlier first-parent commits had
+// cancelled or missing `check` runs from the old cancel-in-progress behavior.
+export const MAIN_HEALTH_BASELINE_SHA = "0837ee055c7f42bd20fdba4c38eaee6c2a80d28c";
 export const OPS_ALERT_WORKFLOW_NAME = "Ops Alert";
 export const OPS_ALERT_WORKFLOW_FILE = "ops-alert.yml";
 const GITHUB_ACTIONS_APP = "github-actions";
@@ -102,6 +110,7 @@ export function evaluateMainChecks(input: {
   readonly now: Date;
   readonly window?: number;
   readonly graceMs?: number;
+  readonly baselineSha?: string;
 }): MainHealthResult {
   const window = input.window ?? MAIN_HEALTH_WINDOW;
   const graceMs = input.graceMs ?? IN_PROGRESS_GRACE_MS;
@@ -114,12 +123,17 @@ export function evaluateMainChecks(input: {
       pending: [],
     };
   }
+  const baseline = (input.baselineSha ?? MAIN_HEALTH_BASELINE_SHA).toLowerCase();
+  const baselineAt = commits.findIndex((commit) => commit.sha.toLowerCase() === baseline);
+  // Absent baseline: this window is entirely newer than it. Present: stop there,
+  // and do not judge the baseline commit itself.
+  const judged = baselineAt === -1 ? commits : commits.slice(0, baselineAt);
   const findings: MainFinding[] = [];
   const pending: MainPending[] = [];
-  for (const commit of commits) {
-    const judged = judgeCommit(commit, input.checksBySha.get(commit.sha) ?? [], nowMs, graceMs);
-    if (judged.state === "red") findings.push(judged.finding);
-    else if (judged.state === "pending") pending.push({ sha: commit.sha, detail: judged.detail });
+  for (const commit of judged) {
+    const outcome = judgeCommit(commit, input.checksBySha.get(commit.sha) ?? [], nowMs, graceMs);
+    if (outcome.state === "red") findings.push(outcome.finding);
+    else if (outcome.state === "pending") pending.push({ sha: commit.sha, detail: outcome.detail });
   }
   return { ok: findings.length === 0, findings, pending };
 }
