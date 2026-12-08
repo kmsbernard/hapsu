@@ -13,6 +13,7 @@ from gdpr_support import (
     ALIAS,
     EDGE_CASES,
     EVENT_CASES,
+    OLD,
     OTHER,
     SHARED,
     SOLE,
@@ -50,6 +51,31 @@ def test_resolution_of_the_target():
     assert target.conflicts == {SHARED: f"{TOMBSTONE_PREFIX}0000"}  # also linked to OTHER
     assert ALIAS not in target.anonymous_ids  # alias edges do not attribute (brief 6.3)
     assert target.skipped_user_ids == 1  # OTHER -> TARGET: OTHER is itself a user ID (cycle)
+
+
+def test_alias_edge_targeting_an_anonymous_id_does_not_shield_it():
+    # posthog-js alias("u") while anonymous stores the alias edge u -> anon. The anonymous ID
+    # is still the target's, whichever edge came first, as in the MCP first_edge reading.
+    for alias_hour, identify_hour in ((1, 2), (2, 1)):
+        edges = [
+            Edge("p1", TARGET, "anon-x", "alias", at(OLD, alias_hour)),
+            Edge("p1", "anon-x", TARGET, "identify", at(OLD, identify_hour)),
+        ]
+        (target,) = resolve([("req-1", "p1", TARGET)], edges=edges)
+        assert target.anonymous_ids == ["anon-x"]
+        assert target.skipped_user_ids == 0 and target.conflicts == {}
+
+
+@pytest.mark.parametrize("alias", [("anon-x", OTHER), (OTHER, "anon-x")], ids=["anon->other", "other->anon"])
+def test_alias_edge_with_someone_else_protects_a_shared_id_in_either_direction(alias):
+    # The first direction is the existing rule (test_conflict_needs_any_edge_type). The second is
+    # the same alias as PostHog stores it, and must not change what is deleted.
+    edges = [
+        Edge("p1", "anon-x", TARGET, "identify", at(OLD, 1)),
+        Edge("p1", alias[0], alias[1], "alias", at(OLD, 2)),
+    ]
+    (target,) = resolve([("req-1", "p1", TARGET)], edges=edges)
+    assert target.anonymous_ids == [] and list(target.conflicts) == ["anon-x"]
 
 
 def test_cycle_does_not_pull_in_the_other_user():

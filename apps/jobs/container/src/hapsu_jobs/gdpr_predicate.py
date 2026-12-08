@@ -9,8 +9,11 @@ Brief 6.4 ("삭제 술어 & 공용 기기 보호"), per request (project P, user
 
 `sole_anonymous_ids(P, U)` follows the standard identity interpretation of brief 6.3:
 an anonymous ID (identity_edges.from_id) whose identify/observed edges point to U, that
-is not itself a user ID in P (`from_id NOT IN (SELECT to_id ...)`, the user→user cycle
-defence), and that has no edge of any type to anyone other than U. An anonymous ID that is
+is not itself a user ID in P (`from_id NOT IN (SELECT to_id ... WHERE edge_type IN
+('identify', 'observed'))`, the user→user cycle defence; being the target of an alias
+edge does not make an ID a user ID, exactly as in the MCP `first_edge` reading), and that
+has no edge of any type to anyone other than U, nor an alias edge from anyone other than U
+(an alias is stored in either direction depending on the protocol, so both ends count). An anonymous ID that is
 also linked to another account keeps its `user_id IS NULL` rows (shared-device protection).
 Only when U is the first attributing owner are its edges rewritten to a per-ID tombstone
 (`to_id = event_id = "hapsu:erased:<random>"`); later owners' edges are deleted. The
@@ -112,9 +115,11 @@ def resolve_targets(
         carried_by_key[key] = old
 
     projects = {p for p, _ in by_key}
-    owners: dict[tuple[str, str], set[str]] = defaultdict(set)  # (P, from_id) -> every to_id, any type
+    # (P, id) -> everyone the ID is linked to: every to_id of its own edges, any type, and the
+    # from_id of every alias edge that targets it (PostHog stores account -> anonymous ID).
+    owners: dict[tuple[str, str], set[str]] = defaultdict(set)
     attributed: dict[tuple[str, str], set[str]] = defaultdict(set)  # (P, to_id) -> from_ids via identify/observed
-    user_ids: dict[str, set[str]] = defaultdict(set)  # P -> every to_id
+    user_ids: dict[str, set[str]] = defaultdict(set)  # P -> every to_id of an identify/observed edge
     first: dict[tuple[str, str], Edge] = {}
 
     def order(e: Edge) -> tuple[datetime, int, str]:
@@ -124,8 +129,10 @@ def resolve_targets(
         if e.project_id not in projects:
             continue
         owners[(e.project_id, e.from_id)].add(e.to_id)
-        user_ids[e.project_id].add(e.to_id)
+        if e.edge_type not in ATTRIBUTING_EDGE_TYPES:
+            owners[(e.project_id, e.to_id)].add(e.from_id)
         if e.edge_type in ATTRIBUTING_EDGE_TYPES:
+            user_ids[e.project_id].add(e.to_id)
             attributed[(e.project_id, e.to_id)].add(e.from_id)
             key = (e.project_id, e.from_id)
             if key not in first or order(e) < order(first[key]):

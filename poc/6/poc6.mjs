@@ -1307,7 +1307,7 @@ async function runRehearsal(flags) {
             }
             const asTarget = await sqlAllRows(
               engine,
-              `SELECT DISTINCT to_id FROM hapsu.identity_edges WHERE project_id = ${sqlLit(projectId)} AND to_id IN (${inList}) AND __ingest_ts >= TIMESTAMP '${s.from} 00:00:00' AND __ingest_ts < TIMESTAMP '${s.exclusiveEnd} 00:00:00'`,
+              `SELECT DISTINCT to_id FROM hapsu.identity_edges WHERE project_id = ${sqlLit(projectId)} AND to_id IN (${inList}) AND (edge_type IN ('identify', 'observed') OR from_id <> ${sqlLit(victimUserId)}) AND __ingest_ts >= TIMESTAMP '${s.from} 00:00:00' AND __ingest_ts < TIMESTAMP '${s.exclusiveEnd} 00:00:00'`,
             );
             for (const r of asTarget) {
               if (r.to_id != null) sharedOrUserAnons.add(String(r.to_id));

@@ -40,7 +40,8 @@ export type ResolveIdentityInput = z.output<typeof resolveIdentityInput>;
  * Same result as the standard reading in get_schema's identity_merge topic:
  *  - `node` keys every edge twice, once by from_id (side 1) and once by to_id (side 2), through a
  *    CROSS JOIN with a two-row constant, so one window over (project_id, node) sees both roles.
- *    `is_target` replaces NOT EXISTS (the from_id appears as some to_id, any edge_type), and
+ *    `is_target` replaces NOT EXISTS (the from_id appears as the to_id of some identify or
+ *    observed edge; an alias edge neither merges nor blocks), and
  *    `rn` ranks the node's own identify/observed edges first, by received_at, tombstone priority,
  *    then to_id. Tombstones are excluded after ranking so later users cannot inherit the ID.
  *  - `hit` replaces the person CTE: a first edge belongs to the answer when its to_id is the
@@ -70,7 +71,8 @@ first_edge AS (
            OVER (PARTITION BY project_id, to_id) AS hit
   FROM (
     SELECT project_id, from_id, to_id, received_at, side, edge_type,
-           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,
+           MAX(CASE WHEN side = 2 AND edge_type IN ('identify', 'observed') THEN 1 ELSE 0 END)
+             OVER (PARTITION BY project_id, node) AS is_target,
            ROW_NUMBER() OVER (
              PARTITION BY project_id, node
              ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,
