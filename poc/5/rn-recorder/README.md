@@ -40,6 +40,8 @@ From the repository root, after `pnpm install` and `(cd poc/5/rn-recorder/app &&
 
 ```bash
 node --experimental-strip-types poc/5/rn-recorder/selftest/selftest.ts       # ~15 s, no device
+# Segment/PostHog steps, no taps: Metro with EXPO_PUBLIC_HAPSU_DRIVE=1 after `ctl start <id>`.
+# EXPO_PUBLIC_HAPSU_DRIVE_H3=1 stays the Mixpanel-only driver.
 node --experimental-strip-types poc/5/rn-recorder/recorder/recorder.ts --session android-20261130
 (cd poc/5/rn-recorder/app && npx expo run:android)                            # or run:ios
 node --experimental-strip-types poc/5/rn-recorder/postprocess/postprocess.ts poc/5/rn-recorder/sessions/android-20261130

@@ -417,6 +417,7 @@ export async function startRecorder(
       ko: step?.ko ?? null,
       do: step?.do ?? null,
       args: step?.args ?? {},
+      ...(step?.marker !== undefined && { marker: step.marker }),
     });
     if (step?.phase) {
       run.phase = step.phase;

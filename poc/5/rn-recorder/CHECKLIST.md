@@ -266,3 +266,21 @@ Each trial submits one named track call and flushes once. The driver follows tha
 requests for 66 seconds from first receipt, ending earlier when a first-only fault recovers
 with HTTP 200. A dropped connection has recorder status 0. The output includes the exact
 planned response bodies, application headers and attempt timings.
+
+### Unattended Segment and PostHog recording
+
+Start the scenario with `ctl.ts start <id>` before launching the app. Start Metro with
+`EXPO_PUBLIC_HAPSU_DRIVE=1`. Leave `EXPO_PUBLIC_HAPSU_DRIVE_H3` unset. When that variable is
+`1`, only the Mixpanel driver runs.
+
+The driver runs every remaining step of the started scenario. It performs `seg.*`, `ph.*`,
+`both.*`, `probe`, and `traffic` actions, waits out `wait_s`, and lets the recorder apply proxy
+steps. On a background step it records the step and waits until the app has left the foreground
+and become active again. The host backgrounds it; the driver does not tap. On
+`kill_and_relaunch` it records the step, writes `driver-awaiting-manual`, and returns.
+Relaunching the app continues at the next step. A finished run writes `driver-finished`.
+
+Each event-emitting Segment or PostHog step that can carry a property sends `hapsu_step` from
+its `marker`. Alias calls cannot carry one. `ph.register` does not emit an event. `probe` and
+`traffic.start` emit many events from one step, so they have no marker. The static self-test
+does not prove the marker is on the vendor wire. The first simulator or emulator run does.
