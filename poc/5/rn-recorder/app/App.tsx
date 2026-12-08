@@ -12,9 +12,9 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { type ActionId, isActionId, runAction, trafficRunning } from "./src/actions";
+import { type ActionId, actionArgs, isActionId, runAction, trafficRunning } from "./src/actions";
 import { resolveRecorderUrl, saveRecorderUrl } from "./src/config";
-import { driveH3 } from "./src/h3-driver";
+import { driveH3, driveScenario } from "./src/h3-driver";
 import { RecorderClient, type Scenario, type Status } from "./src/recorder";
 import { createSdks, type Sdks } from "./src/sdks";
 
@@ -106,6 +106,8 @@ export default function App() {
         say(`recorder ${url} (${source})`);
         if (__DEV__ && process.env.EXPO_PUBLIC_HAPSU_DRIVE_H3 === "1") {
           await driveH3(client, clients, file.scenarios);
+        } else if (__DEV__ && process.env.EXPO_PUBLIC_HAPSU_DRIVE === "1") {
+          await driveScenario(client, clients, file.scenarios);
         }
       } catch (error) {
         say(`recorder setup failed at ${url}: ${String(error)}`);
@@ -162,7 +164,7 @@ export default function App() {
       await recorder.step(nextIndex);
       if (nextStep.do) {
         if (!isActionId(nextStep.do)) throw new Error(`unknown action ${nextStep.do}`);
-        say(await runAction(sdks, nextStep.do, nextStep.args ?? {}, scenario));
+        say(await runAction(sdks, nextStep.do, actionArgs(nextStep), scenario));
       } else if (nextStep.proxy) {
         say(`recorder: ${nextStep.proxy}`);
       } else {

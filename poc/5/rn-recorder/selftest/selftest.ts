@@ -28,6 +28,7 @@ import {
 } from "../recorder/lib.ts";
 import { defaultOptions, type RecordedRequest, startRecorder } from "../recorder/recorder.ts";
 import { KIT_DIR, loadScenarios, REPO_DIR } from "../recorder/scenarios.ts";
+import { markerChecks } from "./markers.test.ts";
 
 const REAL_SEGMENT = "SEGMENT_REAL_WRITE_KEY_9f8e7d";
 const REAL_POSTHOG = "phc_REALREALREALREALREALREALREALREALREAL42";
@@ -312,6 +313,7 @@ function dataChecks(): void {
     const core = lock.packages?.["node_modules/@posthog/core"]?.version;
     check("package-lock pins @posthog/core 1.69.2", core === "1.69.2", core);
   }
+  markerChecks(check);
 }
 
 async function liveChecks(tmp: string): Promise<void> {

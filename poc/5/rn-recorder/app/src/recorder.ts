@@ -9,6 +9,8 @@ import { SDK_VERSIONS } from "./config";
 export interface Step {
   ko: string;
   do?: string;
+  /** `hapsu_step` value this step sends. Copied onto the SDK call by `actionArgs`. */
+  marker?: string;
   args?: Record<string, unknown>;
   proxy?: "fail" | "recover" | "mark";
   manual?: "background" | "kill_and_relaunch" | "wait";

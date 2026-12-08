@@ -23,6 +23,46 @@ function obj(args: Args, key: string): Record<string, unknown> | undefined {
     : undefined;
 }
 
+const MARKER_KEY = "hapsu_step";
+
+/**
+ * Copies `args.hapsu_step` onto the bag the SDK sends (`properties`, `traits`, or `set`).
+ * A marker already on that bag is left as it is. Mixpanel steps put the marker in the bag
+ * directly; Segment and PostHog steps set it with `actionArgs`.
+ */
+function marked(
+  args: Args,
+  bagKey: "properties" | "traits" | "set",
+): Record<string, unknown> | undefined {
+  const bag = obj(args, bagKey);
+  const marker = args[MARKER_KEY];
+  if (typeof marker !== "string") return bag;
+  const already = bag?.[MARKER_KEY];
+  if (already === marker) return bag;
+  if (already !== undefined) {
+    throw new Error(`hapsu_step in ${bagKey} does not match the step marker`);
+  }
+  return { ...bag, [MARKER_KEY]: marker };
+}
+
+/** Step args plus `marker` as `hapsu_step`, for both the buttons and the unattended driver. */
+export function actionArgs(step: { args?: Args; marker?: string }): Args {
+  const args: Args = { ...(step.args ?? {}) };
+  if (step.marker === undefined) return args;
+  const top = args[MARKER_KEY];
+  if (typeof top === "string" && top !== step.marker) {
+    throw new Error(`step marker ${step.marker} does not match args.hapsu_step`);
+  }
+  for (const key of ["properties", "traits", "set"] as const) {
+    const nested = obj(args, key)?.[MARKER_KEY];
+    if (typeof nested === "string" && nested !== step.marker) {
+      throw new Error(`step marker ${step.marker} does not match ${key}.hapsu_step`);
+    }
+  }
+  args[MARKER_KEY] = step.marker;
+  return args;
+}
+
 type SdkTarget = "segment" | "posthog" | "mixpanel";
 
 function sdksArg(args: Args, scenario: Scenario | null): SdkTarget[] {
@@ -89,25 +129,26 @@ export async function runAction(
   switch (id) {
     case "seg.track": {
       const event = str(args, "event", "Button Tapped");
-      await segment.track(event, obj(args, "properties") as JsonMap | undefined);
+      await segment.track(event, marked(args, "properties") as JsonMap | undefined);
       return `Segment track ${event}`;
     }
     case "seg.screen": {
       const name = str(args, "name", "Home");
-      await segment.screen(name, obj(args, "properties") as JsonMap | undefined);
+      await segment.screen(name, marked(args, "properties") as JsonMap | undefined);
       return `Segment screen ${name}`;
     }
     case "seg.identify": {
       const userId = str(args, "userId", "rn-seg-user-1");
-      await segment.identify(userId, obj(args, "traits") as JsonMap | undefined);
+      await segment.identify(userId, marked(args, "traits") as JsonMap | undefined);
       return `Segment identify ${userId}`;
     }
     case "seg.group": {
       const groupId = str(args, "groupId", "org-9");
-      await segment.group(groupId, obj(args, "traits") as JsonMap | undefined);
+      await segment.group(groupId, marked(args, "traits") as JsonMap | undefined);
       return `Segment group ${groupId}`;
     }
     case "seg.alias": {
+      // AliasEvent has no properties field, so this call cannot carry hapsu_step.
       const newUserId = str(args, "newUserId", "rn-seg-user-1-alias");
       await segment.alias(newUserId);
       return `Segment alias ${newUserId}`;
@@ -120,32 +161,36 @@ export async function runAction(
       return "Segment flush";
     case "ph.capture": {
       const event = str(args, "event", "button_tapped");
-      posthog.capture(event, obj(args, "properties") as PostHogProps);
+      posthog.capture(event, marked(args, "properties") as PostHogProps);
       return `PostHog capture ${event}`;
     }
     case "ph.screen": {
       const name = str(args, "name", "Home");
-      await posthog.screen(name, obj(args, "properties") as PostHogProps);
+      await posthog.screen(name, marked(args, "properties") as PostHogProps);
       return `PostHog screen ${name}`;
     }
     case "ph.identify": {
       const distinctId = str(args, "distinctId", "rn-ph-user-1");
-      posthog.identify(distinctId, obj(args, "properties") as PostHogProps);
+      posthog.identify(distinctId, marked(args, "properties") as PostHogProps);
       return `PostHog identify ${distinctId}`;
     }
     case "ph.set_person":
+      // The SDK sends `set` as `$set` on a `$set` event. The marker rides in that object
+      // (traits after normalization), the same place Mixpanel `people.set` puts `hapsu_step`.
       posthog.setPersonProperties(
-        obj(args, "set") as Parameters<typeof posthog.setPersonProperties>[0],
+        marked(args, "set") as Parameters<typeof posthog.setPersonProperties>[0],
         obj(args, "set_once") as Parameters<typeof posthog.setPersonProperties>[1],
       );
       return "PostHog setPersonProperties";
     case "ph.group": {
       const groupType = str(args, "groupType", "company");
       const groupKey = str(args, "groupKey", "acme");
-      posthog.group(groupType, groupKey, obj(args, "properties") as PostHogProps);
+      // posthog-react-native 4.87.3 stores this argument as `$group_set`, not beside it.
+      posthog.group(groupType, groupKey, marked(args, "properties") as PostHogProps);
       return `PostHog group ${groupType}/${groupKey}`;
     }
     case "ph.alias": {
+      // posthog-react-native 4.87.3 alias() takes only the new id, so it cannot carry hapsu_step.
       const alias = str(args, "alias", "rn-ph-user-1-alias");
       posthog.alias(alias);
       return `PostHog alias ${alias}`;
@@ -208,7 +253,7 @@ export async function runAction(
       return "Mixpanel flush";
     case "both.track": {
       const event = str(args, "event", "both_event");
-      const properties = obj(args, "properties");
+      const properties = marked(args, "properties");
       await segment.track(event, properties as JsonMap | undefined);
       posthog.capture(event, properties as PostHogProps);
       mixpanel.track(event, properties);

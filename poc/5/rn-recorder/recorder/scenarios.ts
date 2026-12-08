@@ -11,6 +11,8 @@ export const SCENARIOS_PATH = join(KIT_DIR, "scenarios", "scenarios.json");
 export interface Step {
   ko: string;
   do?: string;
+  /** `hapsu_step` value this step sends. Absent when the step emits no single markable event. */
+  marker?: string;
   args?: Record<string, unknown>;
   proxy?: "fail" | "recover" | "mark";
   manual?: "background" | "kill_and_relaunch" | "wait";
