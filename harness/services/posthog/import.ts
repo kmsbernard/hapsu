@@ -16,6 +16,7 @@ import {
   type SeedReceipt,
 } from "../../core/index.ts";
 import type { CheckableImportSpec } from "../../import/check-types.ts";
+import { loadSeedAge, POSTHOG_SEED_CLOSED_WINDOW_HOURS } from "../../import/seed-age.ts";
 import { posthogManifest } from "../../protocols/index.ts";
 import {
   buildSyntheticPostHogExportLines,
@@ -25,8 +26,6 @@ import {
 } from "./import-spec.ts";
 
 export { buildSyntheticPostHogExportLines, POSTHOG_DEFAULT_SEED_V2, POSTHOG_IMPORT_GENERATOR_V2 };
-
-const CLOSED_WINDOW_HOURS = 72; // 48h after end of UTC day = day + 3 UTC days
 
 function parseHttpsOrigin(raw: string, label: string): string {
   if (raw.trim() !== raw || raw.length === 0) {
@@ -86,7 +85,9 @@ export function createPostHogImportSpec(options?: {
       const { state } = inspectStateDir();
       if (!state.exists) return { from: "", to: "" };
       const ledger = readSeedLedger(state.stateDir, "posthog");
-      const cutoffDay = utcDay(new Date(now.getTime() - CLOSED_WINDOW_HOURS * 3600 * 1000));
+      const cutoffDay = utcDay(
+        new Date(now.getTime() - POSTHOG_SEED_CLOSED_WINDOW_HOURS * 3600 * 1000),
+      );
       const closed = Object.keys(ledger.days)
         .filter((d) => d <= cutoffDay)
         .sort();
@@ -128,20 +129,11 @@ export function createPostHogImportSpec(options?: {
           detail: "Missing HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY",
         };
       }
-      const range = this.readableDays(now);
-      if (!range.from) {
-        const ledger = readSeedLedger(state.stateDir, "posthog");
-        const newest = Object.keys(ledger.days).sort().at(-1);
-        const detail = newest
-          ? `No closed readable seeded day yet (latest seeded day is ${newest}; readable starting ${addDays(newest, 3)} UTC)`
-          : "No seeded day recorded in seed-posthog.json; run `pnpm harness seed posthog` first";
-        return { ok: false, verdict: "BLOCKED_STALE_SEED", detail };
+      const age = loadSeedAge({ service: "posthog", now });
+      if (!age.ok) {
+        return { ok: false, verdict: "BLOCKED_STALE_SEED", detail: age.detail };
       }
-      return {
-        ok: true,
-        verdict: "PASS",
-        detail: `PostHog seeded project & closed day ${range.from} ready`,
-      };
+      return { ok: true, verdict: "PASS", detail: age.detail };
     },
 
     resolveSeededCliTarget(env: NodeJS.ProcessEnv = process.env) {

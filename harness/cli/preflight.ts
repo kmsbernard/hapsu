@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { NotAvailable, ServiceHarness } from "../core/index.ts";
+import { loadSeedAge, type SeedAgeResult, seedMirrorPath } from "../import/seed-age.ts";
 import { BUILTIN_PROTOCOLS } from "../protocols/index.ts";
 import { BUILTIN_SERVICES } from "../services/index.ts";
 import { inspectStateDir, renderStateDirTemplates } from "./state-dir.ts";
@@ -54,6 +55,7 @@ export interface PreflightReport {
     readonly stateVerdict: "READY" | "BLOCKED_ENV" | "BLOCKED_CREDENTIALS";
   };
   readonly grid: readonly CellStatus[];
+  readonly seedAges: readonly SeedAgeResult[];
 }
 
 function isValidSeedMeta(
@@ -178,6 +180,7 @@ function evaluateServiceGrid(
   tools: Readonly<Record<string, { available: boolean }>>,
   state: ReturnType<typeof inspectStateDir>["state"],
   env: NodeJS.ProcessEnv,
+  seedAge: SeedAgeResult | null,
 ): readonly CellStatus[] {
   const manifest = BUILTIN_PROTOCOLS.find((p) => p.protocol === service.protocol);
   const cells: CellStatus[] = [];
@@ -382,6 +385,15 @@ function evaluateServiceGrid(
             state.credentialsModeError ??
             `Missing seeded credentials for "${service.service}" in env or ${state.credentialsPath}`,
         });
+      } else if (seedAge) {
+        cells.push({
+          service: service.service,
+          axis: "import",
+          level,
+          state: "ready",
+          readiness: seedAge.ok ? "RUNNABLE" : "BLOCKED_STALE_SEED",
+          reason: seedAge.detail,
+        });
       } else {
         const readable = service.import.readableDays(new Date());
         if (!readable.from) {
@@ -408,21 +420,30 @@ function evaluateServiceGrid(
     } else {
       const approved =
         Boolean(state.approvals?.import_level_3) && state.approvalsErrors.length === 0;
+      const dockerReady = Boolean(tools.docker?.available);
+      let readiness: CellReadiness = !dockerReady
+        ? "BLOCKED_ENV"
+        : !approved
+          ? "BLOCKED_APPROVAL"
+          : "RUNNABLE";
+      let reason = !dockerReady
+        ? "Docker not available for temporary instance check"
+        : !approved
+          ? `Missing valid cost approval in ${state.approvalsPath}`
+          : "Approved and ready for temporary instance check";
+      if (seedAge && readiness === "RUNNABLE") {
+        readiness = seedAge.ok ? "RUNNABLE" : "BLOCKED_STALE_SEED";
+        reason = seedAge.ok
+          ? `Approved and ready for temporary instance check. ${seedAge.line}`
+          : seedAge.detail;
+      }
       cells.push({
         service: service.service,
         axis: "import",
         level,
         state: "ready",
-        readiness: !tools.docker?.available
-          ? "BLOCKED_ENV"
-          : !approved
-            ? "BLOCKED_APPROVAL"
-            : "RUNNABLE",
-        reason: !tools.docker?.available
-          ? "Docker not available for temporary instance check"
-          : !approved
-            ? `Missing valid cost approval in ${state.approvalsPath}`
-            : "Approved and ready for temporary instance check",
+        readiness,
+        reason,
       });
     }
   }
@@ -450,6 +471,7 @@ export function collectPreflight(env: NodeJS.ProcessEnv = process.env): Prefligh
   };
 
   const { state } = inspectStateDir(env);
+  const now = new Date();
   const projectsValid = state.projects !== null && state.projectsErrors.length === 0;
   const stateVerdict: "READY" | "BLOCKED_ENV" | "BLOCKED_CREDENTIALS" = !projectsValid
     ? "BLOCKED_ENV"
@@ -458,8 +480,13 @@ export function collectPreflight(env: NodeJS.ProcessEnv = process.env): Prefligh
       : "READY";
 
   const grid: CellStatus[] = [];
+  const seedAges: SeedAgeResult[] = [];
   for (const service of BUILTIN_SERVICES) {
-    grid.push(...evaluateServiceGrid(service, tools, state, env));
+    const seedAge = fs.existsSync(seedMirrorPath(REPO_ROOT, service.service))
+      ? loadSeedAge({ env, service: service.service, now, repoRoot: REPO_ROOT })
+      : null;
+    if (seedAge) seedAges.push(seedAge);
+    grid.push(...evaluateServiceGrid(service, tools, state, env, seedAge));
   }
 
   return {
@@ -480,6 +507,7 @@ export function collectPreflight(env: NodeJS.ProcessEnv = process.env): Prefligh
       stateVerdict,
     },
     grid,
+    seedAges,
   };
 }
 
@@ -514,6 +542,15 @@ export function runPreflight(args: readonly string[]): number {
   console.log(
     `  import level 3 approval (approvals.json): ${report.stateDir.importLevel3Approved ? "recorded" : report.stateDir.approvalsErrors.length > 0 ? `invalid (${report.stateDir.approvalsErrors.join("; ")})` : "not recorded"}`,
   );
+
+  console.log("\nSeed age:");
+  if (report.seedAges.length === 0) {
+    console.log("  no committed seed mirror");
+  } else {
+    for (const age of report.seedAges) {
+      console.log(`  ${age.line}`);
+    }
+  }
 
   console.log("\nVerification Grid (§1 — readiness only, not a test run):");
   for (const cell of report.grid) {

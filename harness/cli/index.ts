@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { runSeedCommand } from "../import/seed.ts";
+import { runSeedAge } from "../import/seed-age.ts";
 import { runCiSummary } from "./ci-summary.ts";
 import { runDrift } from "./drift.ts";
 import { runInventory } from "./inventory.ts";
@@ -67,6 +68,8 @@ function printUsage(): void {
       "      Record SDK or webhook traffic to Format 2 fixtures",
       "  seed <service> [--dry-run] [--allow-midnight] [--force] [--print-launchd]",
       "      Deliver one deterministic UTC day slice to the seeded project (§9.2)",
+      "  seed-age [--service NAME] [--json]",
+      "      Print seed age and days remaining. Exit: 0=PASS, 2=BLOCKED_STALE_SEED",
       "  drift [--protocol P] [--sender S] [--candidate-dir DIR] [--check-versions-only]",
       "        [--json] [--markdown] [--out-json PATH]",
       "      Check SDK versions & normalized recording drift (§11)",
@@ -93,6 +96,7 @@ async function main(): Promise<number> {
   if (cmd === "inventory") return await runInventory(subAndRest);
   if (cmd === "record") return await runRecordCommand(subAndRest);
   if (cmd === "seed") return await runSeedCommand(subAndRest);
+  if (cmd === "seed-age") return runSeedAge(subAndRest);
   if (cmd === "drift") return await runDrift(subAndRest);
   if (cmd === "rows" && sub === "update") return runRowsUpdate(rest);
   if (cmd === "quality") return runQuality(subAndRest);

@@ -486,6 +486,7 @@ export async function runImportE2e(
 
   // --- Gate 0b: Seeded project & closed day preflight BEFORE any Cloudflare call ---
   const pre = await spec.preflightCheckB(startedAt);
+  deps.log(pre.detail);
   if (!pre.ok) {
     return finalizeReport({
       verdict: blockedVerdictFromPreflight(pre.verdict),
@@ -1222,7 +1223,7 @@ export async function runImportE2e(
     verdict: ok ? "PASS" : "FAIL",
     ok,
     detail: ok
-      ? `PASS: Check D (${spec.service}, ${normalizedRange.from}..${normalizedRange.to}) completed with 0 leftovers`
+      ? `PASS: Check D (${spec.service}, ${normalizedRange.from}..${normalizedRange.to}) completed with 0 leftovers. ${pre.detail}`
       : `FAIL: Check D failed stages=[${failedStages.join(", ")}] skipped=[${skippedStages.join(", ")}] leftovers=${leftovers.length}`,
     dayRange: normalizedRange,
     approvalCeilingUsd,

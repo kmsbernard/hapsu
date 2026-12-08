@@ -42,13 +42,14 @@ jobs:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           HARNESS_PROJECTS_JSON: ${{ secrets.HARNESS_PROJECTS_JSON }}
           HARNESS_APPROVALS_JSON: ${{ secrets.HARNESS_APPROVALS_JSON }}
+          HARNESS_SEED_LEDGER_JSON: ${{ secrets.HARNESS_SEED_LEDGER_JSON }}
           HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY: ${{ secrets.HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY }}
         run: |
-          if [ -n "$CF_API_TOKEN" ] && [ -n "$CF_ACCOUNT_ID" ] && [ -n "$HARNESS_PROJECTS_JSON" ] && [ -n "$HARNESS_APPROVALS_JSON" ] && [ -n "$HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY" ]; then
+          if [ -n "$CF_API_TOKEN" ] && [ -n "$CF_ACCOUNT_ID" ] && [ -n "$HARNESS_PROJECTS_JSON" ] && [ -n "$HARNESS_APPROVALS_JSON" ] && [ -n "$HARNESS_SEED_LEDGER_JSON" ] && [ -n "$HAPSU_HARNESS_POSTHOG_SEEDED_API_KEY" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::error::Check D import verification failed: staging Cloudflare secrets, HARNESS_PROJECTS_JSON, HARNESS_APPROVALS_JSON, or the seeded export key are empty."
+            echo "::error::Check D import verification failed: staging Cloudflare secrets, HARNESS_PROJECTS_JSON, HARNESS_APPROVALS_JSON, HARNESS_SEED_LEDGER_JSON, or the seeded export key are empty."
             echo "Check D import verification failed: required secrets are empty. An empty secret is a failure, not a green skip." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
@@ -98,6 +99,15 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter hapsu build
+
+      - name: Check seed age
+        if: steps.creds.outputs.configured == 'true'
+        env:
+          HAPSU_NO_STORED_AUTH: "1"
+          HAPSU_HARNESS_STATE_DIR: ${{ runner.temp }}/hapsu-harness-state
+          IMPORT_SERVICE: ${{ inputs.service || 'posthog' }}
+        run: |
+          pnpm harness seed-age --service "$IMPORT_SERVICE"
 
       - name: Run Check D seeded import verification
         if: steps.creds.outputs.configured == 'true'
