@@ -43,10 +43,10 @@ Every service shares the same two axes (`ingest` and `import`) across three leve
 
 | Service | `ingest` L1 | `ingest` L2 | `ingest` L3 | `import` L1–L3 |
 |---|---|---|---|---|
-| `segment` | Full Worker replay | Automated (`python`, `web`); RN needs a person | `diff` mode vs `segment/scratch` via standing H13 webhook receiver Worker (`harness/services/segment/receiver/README.md`) | `no tool` (planned) |
-| `posthog` | Full Worker replay | Automated (`python`, `web`); RN needs a person | `diff` mode vs `posthog/scratch` | L1 ready (`v1` recorded, `v2` constructed until `2026-12-10` UTC) · L2 verified on `2026-12-08` against seed day `2026-12-05` (`v1`) · L3 waits for `approvals.json` & PoC 5 end |
-| `mixpanel` | Wire-only (no adapter yet) | Automated (`python`, `web`, stub); RN needs a person | `observe` mode vs `mixpanel/scratch` | `no tool` (planned) |
-| `revenuecat` | Full Worker replay (constructed fixtures) | Local webhook recorder (`BLOCKED_NEEDS_HUMAN` to trigger dashboard/sandbox deliveries) | `n/a` (vendor is the sender) | `n/a` (non-goal) |
+| `segment` | Full Worker replay | Automated (`python`, `web`); RN runs on the Mac agent | `diff` mode vs `segment/scratch` via standing H13 webhook receiver Worker (`harness/services/segment/receiver/README.md`) | `no tool` (planned) |
+| `posthog` | Full Worker replay | Automated (`python`, `web`); RN runs on the Mac agent | `diff` mode vs `posthog/scratch` | L1 ready (`v1` recorded, `v2` constructed until `2026-12-10` UTC) · L2 verified on `2026-12-08` against seed day `2026-12-05` (`v1`) · L3 waits for `approvals.json` & PoC 5 end |
+| `mixpanel` | Wire-only (no adapter yet) | Automated (`python`, `web`, stub); RN runs on the Mac agent | `observe` mode vs `mixpanel/scratch` | `no tool` (planned) |
+| `revenuecat` | Full Worker replay (constructed fixtures) | Local webhook recorder on a throwaway project: test-environment deliveries, starting with the dashboard control that sends a test event. The PM approves the project and any tunnel under the $100/month rule. `BLOCKED_NEEDS_HUMAN` only for a step with no agent path | `n/a` (vendor is the sender) | `n/a` (non-goal) |
 
 ---
 
@@ -54,13 +54,13 @@ Every service shares the same two axes (`ingest` and `import`) across three leve
 
 | Task | Inner loop (seconds to minutes) | Before review | Needs a person |
 |---|---|---|---|
-| **Record a new protocol before its adapter exists** | Write the wire part of the manifest and a driver; `pnpm harness record <protocol> --mode payloads --upstream stub`; read unknown requests | `pnpm harness record <protocol> --mode faults` | Native senders (device or emulator) |
+| **Record a new protocol before its adapter exists** | Write the wire part of the manifest and a driver; `pnpm harness record <protocol> --mode payloads --upstream stub`; read unknown requests | `pnpm harness record <protocol> --mode faults` | Native senders: the dev Mac (simulator or emulator), not a person |
 | **Implement an adapter from recordings** | `pnpm harness inventory <protocol>`; write brief mapping-table tests; `pnpm harness check` until layers 1–2 pass | First `pnpm harness rows update --first-gen --reason "..."`; record against real Worker; `verify <service> ingest --level 3` | Mapping questions the brief does not answer |
 | **Change a mapping rule** | Edit; `pnpm harness check` prints grouped diff; confirm groups are intended; `pnpm harness rows update --expect <cols> --reason "..."` | `verify <service> ingest --level 3` if changing time, duplicates, or identity | — |
-| **React to a new SDK version** | Bump pin in manifest `senders`; record `--mode payloads`; review normalized diff | Record `--mode faults`; commit new fixture dir | Native senders |
+| **React to a new SDK version** | Bump pin in manifest `senders`; record `--mode payloads`; review normalized diff | Record `--mode faults`; commit new fixture dir | The Mac: native senders |
 | **Change the import** (`packages/cli/src/import/`, `apps/jobs`) | Local suites (incl. stager → loader parity) and `verify <service> import --level 1` | `verify <service> import --level 2`, then `--level 3` | Recorded cost approval for level 3 |
 | **Add a protocol** | First two rows in order; `pnpm harness check` also enforces §6.5 manifest conformance | — | Mapping decision |
-| **Add a webhook source** | Manifest with vendor sender; `render` from published samples → constructed fixtures; mapping-table tests; `pnpm harness check` | First `rows update --first-gen --reason "..."` | Real deliveries triggered in vendor dashboard/sandbox |
+| **Add a webhook source** | Manifest with vendor sender; `render` from published samples → constructed fixtures; mapping-table tests; `pnpm harness check` | First `rows update --first-gen --reason "..."` | Test-environment deliveries on a throwaway project |
 
 ### Analysis Quality (`pnpm harness quality`)
 
@@ -77,7 +77,7 @@ The grid above checks that the Worker stores what the spec says. A separate chec
 ### What a Pull Request Must Show
 
 - `pnpm check` passes (including generic Level 1 replay, Layer 3 golden rows, manifest conformance, and §12 self-test).
-- Every check that could not run (missing credentials, tools, approval, or human device/dashboard step) is reported honestly as not run / `BLOCKED_*`, never as passed.
+- Every check that could not run (missing credentials, tools, approval, or a device or dashboard step with no agent path) is reported honestly as not run / `BLOCKED_*`, never as passed.
 - CI automatically posts the waiver delta and grouped golden-row changes (or first-generation column distribution) in the job summary; reviewers must inspect it whenever waivers or `.rows.json` files change.
 
 ---
@@ -185,7 +185,7 @@ pnpm harness record <protocol> [sender] \
 Unified manifest-driven recorder backed by `createRecorderProxy` (port 0, fail-closed fake-key check, Format 2 output):
 - `python-uv` senders: supports `--mode payloads|faults`, `--upstream stub|worker`, `--tls`/`--no-tls`.
 - `web-playwright` senders: drives Chromium/WebKit (`--profiles`, `--mode payloads|faults`) against the stub proxy (explicit `--upstream worker` fails closed with `BLOCKED_ENV`).
-- `rn-expo` senders: returns `BLOCKED_NEEDS_HUMAN` by default; pass `--interactive` when driving a real device or emulator (see [poc/5/rn-recorder/CHECKLIST.md](../poc/5/rn-recorder/CHECKLIST.md)).
+- `rn-expo` senders: returns `BLOCKED_NEEDS_HUMAN` by default (unchanged). `--interactive` drives a simulator, emulator, or device with a person present (see [poc/5/rn-recorder/CHECKLIST.md](../poc/5/rn-recorder/CHECKLIST.md)). `--unattended` is planned and is not accepted by the CLI yet: it is how the Mac agent will run the simulator or emulator with no person present. A simulator or emulator recording counts as a device recording (brief amendment 15).
 - `vendor` webhook senders (e.g., `revenuecat`): starts a local Format 2 webhook receiver and prints the tunnel + throwaway-secret human checklist.
 
 ### `pnpm harness rows update`
@@ -218,7 +218,7 @@ pnpm harness drift [--protocol P] [--sender S] [--candidate-dir DIR] \
 
 Checks PyPI/npm for newer SDK versions against pinned manifest versions and compares normalized recordings when `--candidate-dir` is supplied.
 - Senders marked with `pinnedLegacyReason` (e.g., `segment/rn-legacy`) report `NOT_MONITORED` without querying registries.
-- Never commits fixtures, bumps version pins, or opens PRs; CI (`.github/workflows/harness-drift.yml`) opens/updates an issue on `UPDATE_AVAILABLE`, `NEEDS_REVIEW`, or `BROKEN` (brief amendment 14). The schedule stays version-only until scratch re-recording exists.
+- Never commits fixtures, bumps version pins, or opens PRs; CI (`.github/workflows/harness-drift.yml`) opens/updates an issue on `UPDATE_AVAILABLE`, `NEEDS_REVIEW`, or `BROKEN` (brief amendment 14). The weekly schedule stays version-only. For a React Native sender, candidate comparison is a local run with `--candidate-dir`: the Mac records the candidate when the weekly job reports a new version. Without a candidate the verdict is `NATIVE_UPDATE_DUE`, which is decided to open the `sdk-drift` issue; that code change is a later pull request, so the workflow does not open on `NATIVE_UPDATE_DUE` yet (brief amendment 15).
 
 ### `pnpm harness ci-summary`
 
