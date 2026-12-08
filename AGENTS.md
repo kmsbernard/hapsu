@@ -18,6 +18,7 @@ If they conflict: brief and spec > work plan > this file. If you think the brief
 - A check that could not run is reported as not run, never as passed. Empty secrets fail the job: `packages/checks/test/workflows.test.ts`.
 - Every `test` script and every `test_*.py` / `*_test.py` runs in `.github/workflows/ci.yml`, or is listed in `packages/checks/ci-allowlist.json` with a reason and `expires_when` (`packages/checks/test/ci-coverage.test.ts`).
 - A Vitest skip fails CI unless it is listed in `packages/checks/skip-allowlist.json` with a reason and `expires_when`. Workflows do not set `HARNESS_SKIP_GOLDEN`, `HARNESS_FILTER_*`, or `QUALITY_*` (`packages/checks/test/workflows.test.ts`). In GitHub Actions, python-parity fails when neither `uv` nor `python3` can run; a local run without Python may still skip.
+- A run on `main` of CI, Nightly Staging E2E, Nightly Import Verification (Check D), or Weekly SDK Drift Check that fails, times out, or reports `BLOCKED_*` opens or updates one open `ci-failure` issue. The next success on `main` closes it (`.github/workflows/ops-alert.yml`). After that file is on the default branch, the drill is `gh workflow run ops-alert.yml -f simulate_failure=failure` and then `-f simulate_failure=success`.
 - Whatever you built differently from the spec, and every decision the spec did not cover, is written down where the reviewer will see it.
 - Someone other than the implementer has reviewed it.
 - The work plan matches reality when you finish.
