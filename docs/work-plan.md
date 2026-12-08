@@ -63,18 +63,22 @@ What each open task has already verified: [completed-work.md §5](./completed-wo
 
 - **Spec text for the 2026-12-08 decisions**: spec 6.2 common rule 2 states the frozen `401` and `429 quota_exceeded` policy, and spec 6.8 states that the cost table is a model (list prices on measured inputs; the PoC 5 week bills $0). The instance name (6.6) changes with N1.
 - **v0 release (M3, after G2)**: after N1 lands, publish the `hapsu-jobs` container image and the npm `hapsu` package ([release-runbook.md](./release-runbook.md)); final check on a fresh account: `hapsu init` → ingest from each v0 source below, and confirm it is visible to a query → MCP queries → `hapsu upgrade` → `hapsu teardown`.
-  - Segment, React Native: `@segment/analytics-react-native` (pinned to 2.24.x)
+  - Segment, React Native, iOS: `@segment/analytics-react-native` (pinned to 2.24.x)
+  - Segment, React Native, Android: `@segment/analytics-react-native` (pinned to 2.24.x)
   - Segment, web: `analytics.js` (`@segment/analytics-next`)
   - Segment, Python server: `segment-analytics-python`
-  - PostHog, React Native: `posthog-react-native` (pinned to 4.x)
+  - PostHog, React Native, iOS: `posthog-react-native` (pinned to 4.x)
+  - PostHog, React Native, Android: `posthog-react-native` (pinned to 4.x)
   - PostHog, web: `posthog-js`
   - PostHog, Python server: `posthog` (7.x, V0 mode)
+  - PostHog, Expo Go: out of v0
   - Mixpanel, web: `mixpanel-browser` 2.87.0
   - Mixpanel, Python server: `mixpanel` 5.6.0
   - Mixpanel, React Native, iOS native: `mixpanel-react-native` 4.1.0 (`mixpanel-swift` 7.1.0)
   - Mixpanel, React Native, Android native: `mixpanel-react-native` 4.1.0 (`mixpanel-android` 8.12.0)
   - Mixpanel, React Native, pure-JS mode (Expo Go): `mixpanel-react-native` 4.1.0
   - RevenueCat webhook: a signed delivery on `POST /webhooks/revenuecat` is stored
+- **Mixpanel `mp_lib` for standalone native apps** (amendment 12): spec 6.2's sender-class rule and spec 6.3's platform row already classify `mp_lib` values `swift`, `iphone`, and `android` as clients. No code under `packages/` or `apps/ingest/src/adapters/` does: there is no Mixpanel adapter yet (I11 · I13 · I14). Those tasks must classify those values as clients. No separate sender, fixture, or recording.
 - **Mixpanel group actors and accounts of the same text** (spec 6.3, before the adapter is enabled): the GDPR event predicate, the `resolve_identity` timeline and `active_users` select by `distinct_id` alone, so a `/groups` row's made-up actor and an account spelled the same are one ID to them. Decide the rule (by `source_protocol` and `event_kind`) and test it. The PostHog Python SDK's `$<type>_<key>` group actor has the same exposure today.
 - **GDPR erasure of a shared anonymous ID depends on the order of the requests** (found in the second B1 review, 2026-12-09; on `main` too): with `d → A` then `d → B`, erasing A first leaves a tombstone and keeps `d`'s `user_id IS NULL` events for good, while erasing B first deletes B's edge without a trace, so a later erasure of A finds `d` solely A's and deletes them. Likewise an ID carried from an earlier batch whose edges are gone, and which a new account links before the open partition closes, is neither deleted nor tombstoned and its remaining events pass to the new account. Both need a human decision on what the shared-device guarantee is meant to promise.
 - **`GdprWorkflow` bounded wait** when the lease is held by an import (`lease.kind === "import"`): follow-up PR to the import track.

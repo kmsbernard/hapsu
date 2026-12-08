@@ -4,7 +4,7 @@
 
 Hapsu exposes protocol-compatible adapters on `hapsu-ingest` so existing **Segment** and **PostHog** SDKs — across **React Native mobile apps, web browsers, and Python backend servers** — can send events into one canonical Apache Iceberg schema without rewriting application tracking calls.
 
-**Mixpanel is planned for v0 and is not available yet.** The contract (Mixpanel-shaped bodies, `200` for an unknown token, `/engage` and `/groups` stored as rows, `/import` refused) is in spec 6.2 and 6.3 (brief amendment 9, written in task B1 on 2026-12-09). The adapter itself is still open (work plan F7, I11–I14). This guide has no Mixpanel setup until that lands.
+**Mixpanel is planned for v0 and is not available yet.** The contract (Mixpanel-shaped bodies, `200` for an unknown token, `/engage` and `/groups` stored as rows, `/import` refused) is in spec 6.2 and 6.3 (brief amendment 9, written in task B1 on 2026-12-09). Standalone `mixpanel-swift` and `mixpanel-android` apps are supported and covered by the React Native native-mode checks, with no separate sender, fixture, or version pin (brief amendment 12). The adapter itself is still open (work plan F7, I11–I14). This guide has no Mixpanel setup until that lands.
 
 **Guides (in order):** [1. Getting started](./getting-started.md) · **2. Connecting SDKs** · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · [6. Privacy, security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
@@ -16,10 +16,10 @@ Pin your SDKs to the tested major/minor ranges below. Protocol and retry behavio
 
 | Protocol | Platform | Package | Supported v0 version | Notes |
 |---|---|---|---|---|
-| **Segment** | React Native | `@segment/analytics-react-native` (MIT) | **`2.24.x`** (tested `2.24.2`) | Native modules required (**Expo Go not supported**). **Do not use `<= 2.22.x`**: older versions retry `401` indefinitely on revoked write keys. |
+| **Segment** | React Native | `@segment/analytics-react-native` (MIT) | **`2.24.x`** (tested `2.24.2`) | Native modules required (**Expo Go not supported**). The v0 check covers both iOS and Android (brief amendment 12). **Do not use `<= 2.22.x`**: older versions retry `401` indefinitely on revoked write keys. |
 | **Segment** | Web | `@segment/analytics-next` (MIT) | recorded with `1.84.4` | Default one-call-per-event transport and the batching strategy both work. Sends no session ID. <!-- TODO(G2): verified by replaying recorded browser requests through the Worker; not yet run end to end from a real browser against a deployed Worker, nor on physical phones --> |
 | **Segment** | Python server | `segment-analytics-python` (MIT) | **`2.4.x`** (tested `2.4.0`) | Supports `gzip=True`. Numeric `user_id` values are converted to strings losslessly. |
-| **PostHog** | React Native | `posthog-react-native` (MIT) | **`4.x`** (tested `4.87.3`) | Works in **Expo Go** and bare/dev builds (`host` only). Capture v1 (`5.x`) is planned post-v0. |
+| **PostHog** | React Native | `posthog-react-native` (MIT) | **`4.x`** (tested `4.87.3`) | Bare/dev builds on iOS and Android (`host` only). **Expo Go is out of v0** (brief amendment 12). Capture v1 (`5.x`) is planned post-v0. |
 | **PostHog** | Web | `posthog-js` (MIT) | recorded with `1.455.4` | Default transport (`/e/`, gzip) works as is. Feature flags, session replay and surveys are answered as "off". <!-- TODO(G2): same verification limit as the Segment web row --> |
 | **PostHog** | Python server | `posthog` (MIT) | **`7.x` (V0 mode, tested `7.91.4`)** | **Do not upgrade to `posthog` `8.x` yet**: `8.x` sends Capture v1 only (planned post-v0). |
 
