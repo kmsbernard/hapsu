@@ -83,6 +83,7 @@ function operationsCache(): Map<string, number | null> {
   return found;
 }
 
+// spec: 6.5.tools
 describe("MCP tool names and cache TTLs", () => {
   it("matches spec 6.5 and the operations guide to ALL_TOOLS", () => {
     const code = toolsFromCode();

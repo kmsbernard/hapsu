@@ -1,3 +1,4 @@
+// spec: 6.2.common.4
 // Per-event quarantine (brief 6.2 common rules 1 and 4): each bad event is rejected with a
 // stable `segment.` reason while the rest of the batch still produces rows.
 import { ID_MAX_LENGTH, JSON_MAX_BYTES, JSON_MAX_DEPTH } from "@hapsu/core";

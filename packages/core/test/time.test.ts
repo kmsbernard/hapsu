@@ -103,6 +103,7 @@ interface Row {
   sent: number | null;
 }
 
+// spec: 6.3.time
 // One case per row and per parenthetical branch of the brief's decision table (6.3).
 const decisionTable: Row[] = [
   // Row 1: original_at and sent_at, $ignore_sent_at false.

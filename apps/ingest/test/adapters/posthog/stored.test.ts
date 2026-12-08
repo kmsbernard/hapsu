@@ -155,6 +155,7 @@ function simulatePostHogIngestion(
   return props;
 }
 
+// spec: 6.9.rows
 describe("PostHog stored-event normalization (brief 6.9)", () => {
   describe("row 1: live PostHog adapter parity under realistic PostHog ingestion", () => {
     it("matches the live PostHog adapter on RN 4.x after full PostHog server enrichment", async () => {
