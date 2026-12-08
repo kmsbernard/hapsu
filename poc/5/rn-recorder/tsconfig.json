@@ -7,7 +7,7 @@
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
     "types": ["node"],
-    "typeRoots": ["./app/node_modules/@types"]
+    "typeRoots": ["../../../node_modules/.pnpm/@types+node@22.20.7/node_modules/@types"]
   },
   "include": ["recorder", "postprocess", "selftest"]
 }

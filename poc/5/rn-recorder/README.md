@@ -48,11 +48,14 @@ node --experimental-strip-types poc/5/rn-recorder/recorder/recorder.ts --session
 node --experimental-strip-types poc/5/rn-recorder/postprocess/postprocess.ts poc/5/rn-recorder/sessions/android-20261130
 ```
 
-Typecheck and lint (not part of `pnpm check`, which covers only the pnpm workspace; Biome does
-lint these files as part of `pnpm lint`):
+Typecheck and lint. `pnpm check` lints these files with Biome and typechecks `recorder/`,
+`postprocess/`, and `selftest/` (`tsc -p poc/5/rn-recorder/tsconfig.json` in the root `typecheck`
+script). Node types come from the workspace `@types/node` already installed by `pnpm install`
+(the same pnpm path `poc/2/tsconfig.json` uses). The sample app under `app/` is not a workspace
+package; its `tsc` stays a separate command.
 
 ```bash
-node_modules/.bin/tsc -p poc/5/rn-recorder/tsconfig.json        # needs app/node_modules for @types/node
+pnpm typecheck                                                  # includes the recorder kit
 (cd poc/5/rn-recorder/app && npx tsc --noEmit && npx expo install --check)
 (cd poc/5/rn-recorder/app && npm run bundle:android && npm run bundle:ios)   # Metro bundles into app/dist
 ```
