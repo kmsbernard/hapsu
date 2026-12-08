@@ -1,6 +1,6 @@
 # Costs, Spend Bounds & Scaling
 
-> **Pre-v0 Draft.** The monthly cost simulation below will be reconciled against a 1-week live Cloudflare billing run in PoC 5 (`TODO(G2)`). Spend-bound formulas and defaults reflect the current implementation.
+> **Pre-v0 Draft.** The monthly cost table is a model (decided 2026-12-08): dollar amounts are list prices applied to measured inputs (bytes per event, batch sizes, compression, usage counts). A week of PoC 5 traffic stays inside the free allowances and bills $0, so that week does not confirm the amounts against an invoice. Final inputs still come from `poc/5/report.json`, and G2 confirms the final numbers (`TODO(G2)`). Spend-bound formulas and defaults reflect the current implementation.
 
 Hapsu runs on Cloudflare's pay-as-you-go serverless primitives with minimal idle cost, **but Cloudflare does not provide an account-wide hard spending cap**. This guide explains what drives your monthly bill, the exact spend-bound formulas built into Hapsu to prevent denial-of-wallet attacks, and when to scale beyond v0.
 
@@ -24,9 +24,9 @@ Hapsu runs on Cloudflare's pay-as-you-go serverless primitives with minimal idle
 | Weekly GDPR delete (`hapsu-jobs`) | `~$0` | Low | Request-dependent | Uses CF Containers free allowance (`25 GiB-hr` & `375 vCPU-min/mo`). Deleting a 365-day user at 100M/mo extrapolates to `~188 GB` rewritten (`standard-1` container). |
 | **Estimated total** | **`~$6 / mo`** | **`~$7 – $18 / mo`** | **`~$15 – $44 / mo`** | *No platform spending cap; large GDPR rewrites billed separately.* |
 
-> **PoC 3 365-day GDPR benchmark (`standard-1`, 1/2 vCPU · 4 GiB RAM):** On the mixed-density `scaled` profile (363 closed partitions, 1,443 `events` files + 3 `identity_edges` files, 11 full-density days + 352 light days), deleting a 365-day active user rewrote **`14.50 GB`** in **`7,809.8 s`** (~2.17 h) of active unit execution (`13,403.8 s` total Workflow elapsed including a `2,464.8 s` manual pause; `events` commit `516.7 s`). Extrapolating linearly to worst-case full 100M events/month density across all 365 days yields **`~187.9 GB` rewritten** and **`~6.96 h` total** (`~27.8 GiB-hr` memory and `~209 vCPU-min`, roughly near the monthly included Containers allowance for one worst-case weekly run; actual invoice reconciliation is part of PoC 5).
+> **PoC 3 365-day GDPR benchmark (`standard-1`, 1/2 vCPU · 4 GiB RAM):** On the mixed-density `scaled` profile (363 closed partitions, 1,443 `events` files + 3 `identity_edges` files, 11 full-density days + 352 light days), deleting a 365-day active user rewrote **`14.50 GB`** in **`7,809.8 s`** (~2.17 h) of active unit execution (`13,403.8 s` total Workflow elapsed including a `2,464.8 s` manual pause; `events` commit `516.7 s`). Extrapolating linearly to worst-case full 100M events/month density across all 365 days yields **`~187.9 GB` rewritten** and **`~6.96 h` total** (`~27.8 GiB-hr` memory and `~209 vCPU-min`, roughly near the monthly included Containers allowance for one worst-case weekly run). The PoC 5 week stays inside the free allowances and bills $0, so it does not confirm this extrapolation against an invoice.
 
-<!-- TODO(G2): replace simulated ranges with PoC 5 measured bytes/event, batch sizes, auxiliary call rates, and 1-week live Cloudflare invoice reconciliation -->
+<!-- TODO(G2): confirm the final table inputs from poc/5/report.json (measured bytes/event, batch sizes, auxiliary call rates). Dollar amounts stay list prices: the PoC 5 week bills $0 inside the free allowances. -->
 
 ---
 
@@ -98,7 +98,7 @@ How many isolates can each reserve once for a key before its budget is used up b
 
 #### Over-budget & DO outage behavior
 
-- **Over budget:** `hapsu-ingest` rejects requests with **HTTP `429`** (`{"error":"quota_exceeded"}`) and `Retry-After` set to seconds until the exhausted UTC hour/day resets, capped at **60 seconds**. <!-- TODO(G2): freeze 60 s Retry-After cap at gate G2 (Android & iOS I8 retry recordings complete) -->
+- **Over budget:** `hapsu-ingest` rejects requests with **HTTP `429`** (`{"error":"quota_exceeded"}`) and `Retry-After` set to seconds until the exhausted UTC hour/day resets, capped at **60 seconds**. That cap was frozen on 2026-12-08, ahead of G2. PostHog React Native and PostHog Python discard after 4 attempts, so a reset later than that loses those events. Segment React Native `2.24.x` keeps retrying up to its own cap; Segment Python re-queues for up to 30 minutes. The per-status matrix is in the [SDK guide](./sdks.md).
 - **DO unreachable (bounded fail-open):** If `WriteKeyQuota` is temporarily unreachable, an isolate allows at most **one chunk (8 MB with the default budgets, smaller with lowered ones; a request larger than the chunk is not let through) per UTC hour** **only for keys that previously completed a normal reservation in that isolate**, then returns **`503 quota_unavailable`** so SDKs retry.
   ```text
   Fail-open worst-case allowance during a DO outage:

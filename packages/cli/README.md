@@ -31,7 +31,7 @@ npx hapsu webhook add revenuecat
 # Queue a GDPR user deletion for the next weekly batch
 npx hapsu queue-delete-user --bucket <instance> --user-id <id>
 
-# Invoke any of the 6 MCP tools directly from your terminal
+# Invoke any of the 10 MCP tools directly from your terminal
 npx hapsu tool list
 npx hapsu tool call get_schema --pretty
 
