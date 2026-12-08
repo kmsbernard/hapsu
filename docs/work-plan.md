@@ -20,7 +20,7 @@ Every stream and table created before G2 is disposable (`hapsu-<label>-<6 chars>
 **Decided ahead of the gate (human, 2026-12-08).** The evidence for these did not depend on the rest of PoC 5.
 
 - **Error responses** (Open Decisions #8 and #13): keep `401` for revoked or unregistered write keys. Keep `429 quota_exceeded` with `Retry-After` capped at 60 s, and document what each SDK does with it.
-- **Default byte quota**: 100 GB/day and 12 GB/hour stay (about $6/day worst case). The chunk an isolate reserves follows the budgets: `min(QUOTA_CHUNK_BYTES, hourly / 1,500, daily / 12,500)`, 8 MB with the defaults (task Q1, done). Still not measured: traffic from many locations at once. The defaults hold 1,500 chunks an hour and 12,500 a day, which is about 520 new isolates an hour sustained all day; PoC 5 saw about 47 from one location.
+- **Default byte quota**: 100 GB/day and 12 GB/hour stay (about $6/day worst case). Isolates reserve in proportion to what they spend (64 KB first, doubling), up to a chunk of `min(QUOTA_CHUNK_BYTES, hourly / 1,500, daily / 12,500)`, 8 MB with the defaults (task Q1, done). The defaults now hold 187,500 first reservations an hour and 1,562,500 a day. Verified against the real quota object in tests only: no live run yet, and traffic from many locations at once has not been measured.
 - **Monthly cost table**: adopted as a model. Bytes per event, batch sizes, compression and usage counts are measured. The dollar amounts are list prices applied to them, because the PoC 5 week stays inside the free allowances and bills $0, and the docs must say so. The final inputs come from `poc/5/report.json`.
 - **Instance names**: one form, `hapsu-<label>`, for every instance (task N1).
 

@@ -67,29 +67,34 @@ Maximum burst across a UTC hour boundary (fixed windows):
 |---|---|---|---|
 | Daily budget (UTC day) | **`100 GB`** (`100,000,000,000` B) | `QUOTA_DAILY_BYTES` | **`$6.00 / day`** (~`$180 / month`) per key at `$0.06/GB` |
 | Hourly budget (UTC hour) | **`12 GB`** (`12,000,000,000` B) | `QUOTA_HOURLY_BYTES` | Takes ≥ **8.3 hours** of sustained abuse to hit daily cap; ≤ 24 GB across an hour boundary |
-| Largest isolate reservation chunk | **`8 MB`** (`8,000,000` B) | `QUOTA_CHUNK_BYTES` | Worker isolates reserve a chunk at a time and deduct locally (with 8 MB: ~1,600 5 KB requests per DO RPC; ~3,750 DO calls/day at 30 GB/day). Lowered budgets use a smaller chunk, see below |
+| Largest isolate reservation (chunk) | **`8 MB`** (`8,000,000` B) | `QUOTA_CHUNK_BYTES` | Worker isolates reserve from the budget and deduct locally, starting at 64 KB and growing to the chunk as they spend. Lowered budgets use a smaller chunk, see below |
 
-#### Chunk size follows the budgets
+#### How much an isolate reserves
 
-A chunk that an isolate reserves and does not spend before the UTC hour ends is lost to the key. A key whose traffic is spread over many isolates can therefore be refused before it has sent its budget, if the budget holds only a few chunks. To prevent that, the chunk shrinks with the budgets:
+Each Worker isolate reserves part of a key's budget from the quota Durable Object and spends it locally. What it reserves and does not spend before the UTC hour ends is lost to the key, so a key whose traffic is spread over many isolates could be refused before it has sent its budget. Two rules keep that loss small.
+
+**1. An isolate reserves in proportion to what it spends.** It first asks for 64 KB. When it comes back within the hour with at least half of its last reservation spent, it asks for twice as much, up to the chunk below. When an hour ends, its next reservation is at most twice what it spent in that hour (never below 64 KB). A new isolate sending small requests therefore reserves less than twice what it sends, plus 64 KB, in its first hour.
+
+**2. The largest reservation (the chunk) follows the budgets.**
 
 ```text
 chunk = min(QUOTA_CHUNK_BYTES, QUOTA_HOURLY_BYTES / 1,500, QUOTA_DAILY_BYTES / 12,500)
 ```
 
-Every hourly budget holds at least 1,500 chunks and every daily budget at least 12,500, the same counts as the defaults. (The chunk is never below 1 byte, so this does not hold for budgets smaller than 1,500 B an hour or 12,500 B a day.)
+How many isolates can each reserve once for a key before its budget is used up by reservations alone (budget / 64 KB):
 
-| Daily / hourly budget | Chunk |
-|---|---|
-| `100 GB` / `12 GB` (default) | `8 MB` |
-| `20 GB` / `3 GB` | `1.6 MB` |
-| `2 GB` / `400 MB` | `160 KB` |
+| Daily / hourly budget | Chunk | Isolates in one hour | Isolates in one day |
+|---|---|---|---|
+| `100 GB` / `12 GB` (default) | `8 MB` | 187,500 | 1,562,500 |
+| `20 GB` / `3 GB` | `1.6 MB` | 46,875 | 312,500 |
+| `2 GB` / `400 MB` | `160 KB` | 6,250 | 31,250 |
 
-- A smaller chunk means more calls to the quota Durable Object: one per chunk a key spends, so `hourly budget / chunk` an hour at most for a key at its budget (1,500 with the defaults, 2,500 with `2 GB` / `400 MB`).
-- **How many isolates fit.** A key is refused early once more isolates have reserved a chunk for it than its budget holds chunks: more than 1,500 in one hour, or more than 12,500 in a day, which is about 520 new isolates an hour sustained all day. If a key's traffic comes from very many locations at low volume each, lower `QUOTA_CHUNK_BYTES`.
+- **A busy isolate** reaches the full chunk after seven more calls to the Durable Object and from then on calls it once per chunk (with 8 MB: ~1,600 5 KB requests per call; ~3,750 calls/day at 30 GB/day).
+- **A burst on a new isolate** usually takes two calls instead of one: the first knows only its own request, the second reserves for everything waiting.
+- **What can still be lost**: an isolate whose traffic falls sharply loses the unspent part of its last large reservation and, in its next active hour, up to one more chunk; after that it is back to what it spends. So a key at its budget can be refused somewhat before the budget is fully sent. A legitimate key with the default headroom does not get there.
 - `QUOTA_CHUNK_BYTES` only sets the largest chunk; raising it above the budgets' chunk has no effect. A deployment that had set it higher, or lowered its budgets while keeping 8 MB, gets the smaller chunk after `hapsu upgrade`.
-- A per-key budget set in Data Studio (below) does not change the chunk. If you lower one key far below the deployment's budgets, also lower `QUOTA_CHUNK_BYTES`, or that key can be refused early.
-- Measured in PoC 5 with a fixed 8 MB chunk: a `2 GB/day` budget was used up in 4.57 hours by 46.8 MB of traffic that arrived through about 55 isolates an hour from one location. Traffic from many locations at once has not been measured.
+- A per-key budget set in Data Studio (below) does not change the chunk. If you lower one key far below the deployment's budgets, also lower `QUOTA_CHUNK_BYTES`: busy isolates still grow to the deployment's chunk.
+- Measured in PoC 5 with a fixed 8 MB reservation: a `2 GB/day` budget was used up in 4.57 hours by 46.8 MB of traffic (about 10 MB an hour) that arrived through about 55 isolates an hour from one location, which reserved 440 MB an hour. With the two rules above that pattern reserves at most about twice what it sends. This has been tested against the real quota object in the test suite, not yet on a live deployment, and traffic from many locations at once has not been measured.
 
 #### Over-budget & DO outage behavior
 

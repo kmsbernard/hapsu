@@ -20,15 +20,16 @@ import { ConfigError, positiveInteger } from "../shell/config.ts";
  *   (~$180 a month), plus the bounded fail-open allowance described in gate.ts.
  * - hourly 12 GB: 3.3x the assumed peak hour, ~10x an average hour. Spending the daily budget
  *   takes at least 8.3 hours of sustained abuse.
- * - chunk 8 MB: what an isolate reserves from the key's Durable Object at a time (gate.ts).
- *   ~1,600 requests of 5 KB per call; at 30 GB a day ~3,750 object calls a day per key.
+ * - chunk 8 MB: the most an isolate reserves from the key's Durable Object at a time. It
+ *   starts at 64 KB and grows to the chunk as it spends (gate.ts). At the full chunk, ~1,600
+ *   requests of 5 KB per call; at 30 GB a day ~3,750 object calls a day per key.
  *
- * The chunk follows the budgets (`chunkBytesFor`). A chunk an isolate reserves and does not
- * spend is lost to the key for that hour, so the number of chunks in a budget is what bounds
- * how many isolates a key's traffic may be spread over. The defaults hold 1,500 chunks an hour
+ * The chunk follows the budgets (`chunkBytesFor`). What an isolate reserves and does not
+ * spend is lost to the key for that hour, so the number of chunks in a budget bounds how many
+ * busy isolates a key's traffic may be spread over. The defaults hold 1,500 chunks an hour
  * and 12,500 a day; a lowered budget keeps those counts by shrinking the chunk instead of
- * keeping 8 MB. PoC 5 measured why: a 2 GB/day budget with 8 MB chunks (250 chunks) was spent
- * in 4.57 hours by 46.8 MB of traffic from about 55 isolates an hour.
+ * keeping 8 MB. PoC 5 measured why: a 2 GB/day budget with fixed 8 MB reservations (250 of
+ * them) was spent in 4.57 hours by 46.8 MB of traffic from about 55 isolates an hour.
  *
  * Per deployment through `vars` (QUOTA_DAILY_BYTES, QUOTA_HOURLY_BYTES, and QUOTA_CHUNK_BYTES
  * for the largest chunk), changeable in the dashboard or `wrangler deploy` without a code
@@ -42,8 +43,9 @@ export interface QuotaConfig {
   /** Bytes per key per UTC hour. */
   readonly hourlyBytes: number;
   /**
-   * Bytes an isolate asks for at a time; also its fail-open allowance per key per hour.
-   * Derived from the two budgets and the largest chunk allowed (`chunkBytesFor`).
+   * The most an isolate asks for at a time (it starts lower: gate.ts); also its fail-open
+   * allowance per key per hour. Derived from the two budgets and the largest chunk allowed
+   * (`chunkBytesFor`).
    */
   readonly chunkBytes: number;
 }

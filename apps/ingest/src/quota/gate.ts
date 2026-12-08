@@ -4,23 +4,37 @@ import type { ReserveReply, ReserveRequest } from "./object.ts";
 /**
  * The isolate's side of the per-key byte quota (config.ts, object.ts).
  *
- * The object is not called per request. Each isolate reserves a chunk of a key's budget (8 MB
- * with the default budgets, smaller with lowered ones: config.ts) and spends it locally; it
- * calls the object again only when a request does not fit in what is left. Concurrent requests of one key in one isolate
- * share one call. With 5 KB requests that is one call per ~1,600 requests, so the added
- * latency is one object round trip on a fraction of a percent of requests.
+ * The object is not called per request. Each isolate reserves part of a key's budget and
+ * spends it locally; it calls the object again only when a request does not fit in what is
+ * left. Concurrent requests of one key in one isolate share one call.
+ *
+ * How much it reserves adapts to what the isolate spends:
+ *
+ * - it first asks for FIRST_CHUNK_BYTES (64 KB);
+ * - when it comes back within the hour with at least half of its newest grant spent, it asks
+ *   for twice as much, up to the chunk of the budgets (config.ts: 8 MB with the defaults);
+ * - when an hour ends, the next request is at most twice what the isolate spent in that hour
+ *   (never below the first size);
+ * - requests already waiting for the answer are asked for in full, and a request larger than
+ *   the current size is asked for exactly.
+ *
+ * So a busy isolate reaches the full chunk after seven more calls and then calls once per
+ * chunk (with 5 KB requests, one call per ~1,600 requests). A burst on a new isolate usually
+ * takes two round trips instead of one: the first call knows only its own request. A new isolate sending
+ * small requests reserves less than twice what it sends plus 64 KB in its first hour; later
+ * hours start from the size the previous one justified.
  *
  * Bound. The object counts bytes when it grants them, and a grant expires at the end of the
  * UTC hour it was counted in, so bytes let through on grants never exceed the daily or hourly
- * budget: the chunking itself allows no overshoot, whatever the number of isolates, locations
- * or the request rate. The price is the other way: a grant an isolate does not spend before
- * it expires or is evicted is lost to the key, at most one chunk per isolate per hour. So a
- * key is refused without having sent its budget once more isolates have reserved for it than
- * the budget holds chunks. The chunk is sized so that every hourly budget holds 1,500 chunks
- * and every daily one 12,500 (config.ts): a burst over up to 1,500 isolates in one hour fits,
- * and so does traffic sustained all day over about 520 new isolates an hour (12,500 / 24).
- * PoC 5 saw about 55 an hour from one sending location; traffic from many locations at once
- * has not been measured.
+ * budget: reserving ahead allows no overshoot, whatever the number of isolates, locations or
+ * the request rate. The price is the other way: what an isolate does not spend before its
+ * grants expire or it is evicted is lost to the key. Because grants follow what the isolate
+ * spends, that loss is small for an isolate with little traffic (at most 64 KB for one that
+ * sends less than that), which is the case that used to exhaust a budget: with a fixed 8 MB
+ * chunk, PoC 5 saw a 2 GB/day budget spent in 4.57 hours by 46.8 MB of traffic from about 55
+ * isolates an hour. The default budgets hold 187,500 first grants an hour and 1,562,500 a day.
+ * An isolate whose traffic falls sharply can still lose the unspent part of its last large
+ * grant and, in its next active hour, up to one more chunk.
  *
  * Failure (the object errors, is unreachable or takes longer than RESERVE_TIMEOUT_MS). The
  * existing limiters fail open because they are not the bound; this one is, and either pure
@@ -48,6 +62,8 @@ import type { ReserveReply, ReserveRequest } from "./object.ts";
  * and a raised or reset budget applies within that.
  */
 export const RESERVE_TIMEOUT_MS = 2_000;
+/** What an isolate asks for first, for a key it has not spent a grant of yet. */
+export const FIRST_CHUNK_BYTES = 64_000;
 export const RECHECK_MS = 10_000;
 export const UNAVAILABLE_BACKOFF_MS = 5_000;
 
@@ -89,6 +105,14 @@ interface KeyState {
   /** Granted bytes not yet spent, valid until `expiresAt`. */
   bytes: number;
   expiresAt: number;
+  /** What to ask for next: grows while grants are spent, shrinks to what an hour spent. */
+  chunk: number;
+  /** Bytes granted in the hour ending at `expiresAt`, to know what that hour spent. */
+  grantedThisHour: number;
+  /** Size of the newest grant applied, 0 once a call fails, is refused or the hour ends. */
+  lastGrant: number;
+  /** Bytes of the requests of this key being decided right now, the one asking included. */
+  demand: number;
   last: "none" | "granted" | "refused";
   /** `expiresAt` of the last grant (the end of the hour it counted in). */
   lastGrantExpiresAt: number;
@@ -113,45 +137,57 @@ const MAX_RETRY_AFTER_SECONDS = 60;
 export class QuotaGate {
   private readonly keys = new Map<string, KeyState>();
 
+  private readonly firstChunk: number;
+
   constructor(
     private readonly config: QuotaConfig,
     private readonly now: () => number = Date.now,
-  ) {}
+    firstChunkBytes: number = FIRST_CHUNK_BYTES,
+  ) {
+    this.firstChunk = Math.max(1, Math.min(firstChunkBytes, config.chunkBytes));
+  }
 
   /** Lets `bytes` through for the key or says why not. Never throws. */
   async admit(keyId: string, bytes: number, reserve: Reserver): Promise<QuotaDecision> {
     const s = this.state(keyId);
-    let call: QuotaCall | undefined;
-    let source: QuotaDecision["source"] = "local";
-    for (;;) {
-      const now = this.now();
-      if (s.expiresAt <= now) s.bytes = 0;
-      if (s.bytes >= bytes) {
-        s.bytes -= bytes;
-        return { allowed: true, source, ...(call && { call }) };
+    // Counted while this request is being decided. `finally` runs in the same turn as the
+    // return, so a request that was just let through is not asked for by the next one.
+    s.demand += bytes;
+    try {
+      let call: QuotaCall | undefined;
+      let source: QuotaDecision["source"] = "local";
+      for (;;) {
+        const now = this.now();
+        if (s.expiresAt <= now) this.expire(s);
+        if (s.bytes >= bytes) {
+          s.bytes -= bytes;
+          return { allowed: true, source, ...(call && { call }) };
+        }
+        if (s.refusal !== null && s.refusedUntil > now) {
+          return {
+            allowed: false,
+            source,
+            reason: "exceeded",
+            period: s.refusal.period,
+            retryAfterSeconds: Math.min(
+              MAX_RETRY_AFTER_SECONDS,
+              Math.max(1, Math.ceil((s.refusal.resetAt - now) / 1000)),
+            ),
+            ...(call && { call }),
+          };
+        }
+        if (s.unavailableUntil > now) return { ...this.emergency(s, bytes, now, call), source };
+        if (s.inflight !== null) {
+          // Another request of this isolate is asking; its answer may cover this one too.
+          if (source === "local") source = "waited";
+          await s.inflight;
+          continue;
+        }
+        source = "rpc";
+        call = await this.reserve(keyId, s, bytes - s.bytes, reserve);
       }
-      if (s.refusal !== null && s.refusedUntil > now) {
-        return {
-          allowed: false,
-          source,
-          reason: "exceeded",
-          period: s.refusal.period,
-          retryAfterSeconds: Math.min(
-            MAX_RETRY_AFTER_SECONDS,
-            Math.max(1, Math.ceil((s.refusal.resetAt - now) / 1000)),
-          ),
-          ...(call && { call }),
-        };
-      }
-      if (s.unavailableUntil > now) return { ...this.emergency(s, bytes, now, call), source };
-      if (s.inflight !== null) {
-        // Another request of this isolate is asking; its answer may cover this one too.
-        if (source === "local") source = "waited";
-        await s.inflight;
-        continue;
-      }
-      source = "rpc";
-      call = await this.reserve(keyId, s, bytes - s.bytes, reserve);
+    } finally {
+      s.demand -= bytes;
     }
   }
 
@@ -161,6 +197,10 @@ export class QuotaGate {
       s = {
         bytes: 0,
         expiresAt: 0,
+        chunk: this.firstChunk,
+        grantedThisHour: 0,
+        lastGrant: 0,
+        demand: 0,
         last: "none",
         lastGrantExpiresAt: 0,
         refusal: null,
@@ -177,6 +217,24 @@ export class QuotaGate {
       this.keys.set(keyId, s);
     }
     return s;
+  }
+
+  /**
+   * The hour of the held grants is over: what is left of them is lost to the key. The next
+   * request is at most twice what the isolate spent in that hour, so an isolate whose traffic
+   * fell stops reserving what it no longer spends. It never grows here, nor falls below the
+   * first size. Bytes let through on the emergency allowance are not grants and do not count
+   * as spent, so after an hour that was mostly an object fault a busy isolate starts smaller
+   * than its traffic and grows back, at the cost of a few more calls.
+   */
+  private expire(s: KeyState): void {
+    if (s.grantedThisHour > 0) {
+      const spent = s.grantedThisHour - s.bytes;
+      s.chunk = Math.max(this.firstChunk, Math.min(s.chunk, 2 * spent));
+    }
+    s.bytes = 0;
+    s.grantedThisHour = 0;
+    s.lastGrant = 0;
   }
 
   private emergency(
@@ -214,9 +272,17 @@ export class QuotaGate {
     const debt = s.debt;
     s.debt = 0;
     const sequence = ++s.reservationSequence;
+    // Back for more with at least half of the newest grant spent: ask for twice as much, up
+    // to the chunk of the budgets (config.ts). Not after a failed or refused call, and not
+    // when the grant is mostly unspent and the request is simply larger than it.
+    if (s.lastGrant > 0 && s.expiresAt > started && s.bytes * 2 <= s.lastGrant) {
+      s.chunk = Math.min(this.config.chunkBytes, s.chunk * 2);
+    }
+    // Requests already waiting for this answer are known demand, not a guess: ask for them
+    // too, so a burst on a new isolate is not served one small grant at a time.
     const request: ReserveRequest = {
       min: need,
-      want: Math.max(this.config.chunkBytes, need),
+      want: Math.max(s.chunk, need, s.demand - s.bytes),
       debt,
     };
     // The answer is applied whenever it arrives, even after the timeout: a late grant is
@@ -237,6 +303,7 @@ export class QuotaGate {
         if (newestReply) s.replySequence = sequence;
         if (reply.refused !== undefined) {
           if (newestReply) {
+            s.lastGrant = 0;
             s.last = "refused";
             s.refusal = { period: reply.refused.period, resetAt: reply.refused.resetAt };
             s.refusedUntil = Math.min(now + RECHECK_MS, reply.refused.resetAt);
@@ -245,9 +312,11 @@ export class QuotaGate {
         }
         // Expired late grants must not resurrect an earlier hour or replace newer credit.
         if (reply.expiresAt > now && reply.expiresAt >= s.expiresAt) {
-          if (s.expiresAt !== reply.expiresAt) s.bytes = 0;
+          if (s.expiresAt !== reply.expiresAt) this.expire(s);
           s.expiresAt = reply.expiresAt;
           s.bytes += reply.granted;
+          s.grantedThisHour += reply.granted;
+          if (newestReply) s.lastGrant = reply.granted;
         }
         if (newestReply) {
           s.last = "granted";
@@ -263,6 +332,7 @@ export class QuotaGate {
         if (sequence === s.reservationSequence) {
           s.lastError = name;
           s.unavailableUntil = this.now() + UNAVAILABLE_BACKOFF_MS;
+          s.lastGrant = 0;
         }
         return { result: "failed", ms: this.now() - started, grantedBytes: 0, error: name };
       }
@@ -273,6 +343,7 @@ export class QuotaGate {
         if (sequence === s.reservationSequence) {
           s.lastError = "QuotaTimeout";
           s.unavailableUntil = this.now() + UNAVAILABLE_BACKOFF_MS;
+          s.lastGrant = 0;
         }
         resolve({
           result: "failed",
