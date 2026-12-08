@@ -7,7 +7,8 @@
  * (a) fixtures/<protocol>/rn-<platform>/<version>/recorded-<platform>/<scenario>-<n>.json, in
  *     Format 2 (§7.1: `format: 2`, `request.body_base64`, `request.body_text`, `response`), with
  *     a README naming device, OS, SDK version and date. Only first attempts the Worker answered
- *     2xx, from scenarios marked `fixtures: true`.
+ *     2xx, from scenarios marked `fixtures: true`. A complete run also gets `<scenario>.calls.json`
+ *     for each protocol that scenario records (Segment, PostHog, Mixpanel).
  * (b) results/<sdk>-<version>-<platform>.{json,md} in the shape of apps/ingest/contract/results/:
  *     the observed retry table, the Segment 401 long run, the PostHog identity answers (PoC 5 ②),
  *     the fill rate of the promoted columns (PoC 5 ③), and two diffs: against the constructed
@@ -35,6 +36,7 @@ import {
   type Scenario,
   type ScenarioFile,
 } from "../recorder/scenarios.ts";
+import { callsForScenarioRun } from "./calls.ts";
 
 type Json = Record<string, unknown>;
 const SDKS: Sdk[] = ["segment", "posthog"];
@@ -253,6 +255,73 @@ interface FixtureWrite {
   platform: Platform;
   dir: string;
   files: { name: string; scenario: string; method: string; path: string; events: string }[];
+  calls: string[];
+}
+
+function callsText(run: Run, protocol: string): string | null {
+  if (run.scenario === null || !run.scenario.fixtures) return null;
+  const stepsTotal =
+    typeof run.meta.steps_total === "number" ? run.meta.steps_total : run.scenario.steps.length;
+  const produced = callsForScenarioRun(run.scenario, run.timeline, {
+    requireComplete: false,
+    stepsTotal,
+  });
+  return produced.find((item) => item.protocol === protocol)?.text ?? null;
+}
+
+/** Mixpanel request fixtures are written by the recorder. This adds only the calls file. */
+function writeMixpanelCalls(opts: PostprocessOptions, runs: Run[], platform: Platform): string[] {
+  const written: string[] = [];
+  for (const run of latestRuns(runs, platform).values()) {
+    if (run.scenario === null || !run.scenario.sdks.includes("mixpanel")) continue;
+    const text = callsText(run, "mixpanel");
+    if (text === null) continue;
+    const sender = mixpanelSenderId(run);
+    if (sender === null) continue;
+    const variant = sender.startsWith("rn-") ? sender.slice("rn-".length) : sender;
+    const dir = join(
+      opts.fixturesOut,
+      "mixpanel",
+      sender,
+      mixpanelVersion(run),
+      `recorded-${variant}`,
+    );
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, `${run.scenario.id}.calls.json`);
+    writeFileSync(path, text);
+    written.push(path);
+  }
+  return written;
+}
+
+function mixpanelVersion(run: Run): string {
+  const devices = run.meta.devices;
+  if (Array.isArray(devices)) {
+    for (const device of devices) {
+      if (typeof device !== "object" || device === null || Array.isArray(device)) continue;
+      const versions = (device as Json).sdk_versions;
+      if (typeof versions !== "object" || versions === null || Array.isArray(versions)) continue;
+      const version = (versions as Json)["mixpanel-react-native"];
+      if (typeof version === "string" && version.length > 0) return version;
+    }
+  }
+  return "4.1.0";
+}
+
+/** Same body shapes as harness/protocols/mixpanel/rn-results.py sender_for. */
+function mixpanelSenderId(run: Run): string | null {
+  const request = run.requests.find(
+    (item) => item.sdk === "mixpanel" && item.body_text !== null && item.body_text.length > 0,
+  );
+  const body = request?.body_text?.trimStart() ?? "";
+  if (body.startsWith("[")) return "rn-ios";
+  if (body.length > 0) {
+    const data = new URLSearchParams(body).get("data");
+    if (data !== null) return data.startsWith("[") ? "rn-js" : "rn-android";
+  }
+  if (run.platform === "ios") return "rn-ios";
+  if (run.platform === "android") return "rn-android";
+  return null;
 }
 
 function writeFixtures(
@@ -299,6 +368,20 @@ function writeFixtures(
   for (const item of items) {
     writeFileSync(join(dir, item.name), `${JSON.stringify(item.fixture, null, 2)}\n`);
   }
+  const calls: string[] = [];
+  const scenariosWritten = new Set(
+    items.flatMap((item) => (item.run.scenario === null ? [] : [item.run.scenario.id])),
+  );
+  for (const run of latest.values()) {
+    if (run.scenario === null || !scenariosWritten.has(run.scenario.id)) continue;
+    const protocol = info?.protocol;
+    if (protocol === undefined) continue;
+    const text = callsText(run, protocol);
+    if (text === null) continue;
+    const path = join(dir, `${run.scenario.id}.calls.json`);
+    writeFileSync(path, text);
+    calls.push(path);
+  }
   const files = items.map((i) => ({
     name: i.name,
     scenario: i.run.scenario?.id ?? "",
@@ -335,7 +418,7 @@ function writeFixtures(
     "",
   ];
   writeFileSync(join(dir, "README.md"), lines.join("\n"));
-  return { sdk, platform, dir, files };
+  return { sdk, platform, dir, files, calls };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1307,6 +1390,7 @@ function renderMd(result: Json): string {
 export interface PostprocessSummary {
   fixtures: FixtureWrite[];
   results: string[];
+  calls: string[];
   platforms: Platform[];
 }
 
@@ -1318,7 +1402,7 @@ export function runPostprocess(opts: PostprocessOptions): PostprocessSummary {
   const platforms = PLATFORMS.filter((p) =>
     runs.some((r) => r.platform === p && r.scenario !== null),
   );
-  const summary: PostprocessSummary = { fixtures: [], results: [], platforms };
+  const summary: PostprocessSummary = { fixtures: [], results: [], calls: [], platforms };
   mkdirSync(opts.resultsOut, { recursive: true });
   for (const platform of platforms) {
     const device = deviceFor(runs, platform);
@@ -1328,7 +1412,10 @@ export function runPostprocess(opts: PostprocessOptions): PostprocessSummary {
       const relevant = file.scenarios.filter((s) => s.sdks.includes(sdk));
       if (!relevant.some((s) => latest.has(s.id))) continue;
       const written = writeFixtures(opts, file, runs, platform, sdk, device, sessionMeta);
-      if (written) summary.fixtures.push(written);
+      if (written) {
+        summary.fixtures.push(written);
+        summary.calls.push(...written.calls);
+      }
 
       const expected = readResponsesTable(
         opts.responsesTs,
@@ -1444,6 +1531,7 @@ export function runPostprocess(opts: PostprocessOptions): PostprocessSummary {
       writeFileSync(`${base}.md`, `${renderMd(result)}\n`);
       summary.results.push(`${base}.json`, `${base}.md`);
     }
+    summary.calls.push(...writeMixpanelCalls(opts, runs, platform));
   }
   return summary;
 }
@@ -1480,6 +1568,7 @@ if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(
     for (const f of summary.fixtures) {
       console.log(`fixtures: ${relative(REPO_DIR, f.dir)} (${f.files.length} files)`);
     }
+    for (const c of summary.calls) console.log(`calls:    ${relative(REPO_DIR, c)}`);
     for (const r of summary.results) console.log(`results:  ${relative(REPO_DIR, r)}`);
     if (summary.platforms.length === 0)
       console.log("no scenario runs with a known platform in this session");

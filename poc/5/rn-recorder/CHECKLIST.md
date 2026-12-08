@@ -211,6 +211,7 @@ node --experimental-strip-types poc/5/rn-recorder/postprocess/postprocess.ts poc
 Outputs:
 
 - `fixtures/segment/rn-android/2.24.2/recorded-android/` and `fixtures/posthog/rn-android/4.87.3/recorded-android/`: one Format 2 JSON per request + `README.md` (device, OS version, SDK version, date)
+- `<scenario>.calls.json` in that folder, one file per scenario and protocol, from the run timeline and `hapsu_step`. A run that did not execute every step does not get a calls file. Mixpanel is written the same way when the session contains `baseline-mixpanel`.
 - `poc/5/rn-recorder/results/segment-analytics-react-native-2.24.2-android.{json,md}` and `posthog-react-native-4.87.3-android.{json,md}`: observed retry table, diff against `responses.ts` (`MISMATCH` on Segment 400/401/413 is expected when `responses.ts` still reflects 2.20.5), identity answers, promoted-column fill rates, and diffs against hand-built fixtures
 
 Re-running post-processing for the same platform requires `--force` (deletes and rewrites only the existing `recorded-<platform>` folder).
@@ -249,6 +250,8 @@ The driver runs in a debug bundle and awaits SDK initialization before invoking 
   the `after_reset` upload, terminate the app and run `ctl.ts stop`. Generate
   `baseline-mixpanel.calls.json` with
   `uv run --script harness/protocols/mixpanel/rn-results.py calls <baseline-run-dir>`.
+  That command runs `poc/5/rn-recorder/postprocess/calls.ts`, the same generator postprocess
+  uses for Segment, PostHog and Mixpanel. It is not limited to `baseline-mixpanel`.
   Use the same scenario revision used to record the run when generating call facts.
   Package only the completed baseline's numbered fixtures and its calls file.
 - **Faults.** Use a fresh stub recorder session without a fixture output directory. The host

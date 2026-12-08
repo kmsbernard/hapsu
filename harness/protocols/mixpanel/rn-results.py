@@ -1,7 +1,13 @@
-"""Read completed local RN recorder sessions. Write only synthetic call facts or retry evidence."""
+"""Read completed local RN recorder sessions. Write only synthetic call facts or retry evidence.
+
+Call facts come from poc/5/rn-recorder/postprocess/calls.ts for every scenario. This file
+still summarizes a Mixpanel fault session.
+"""
 
 import argparse
 import json
+import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -11,55 +17,25 @@ def read_lines(path):
     return [json.loads(line) for line in path.read_text().splitlines()]
 
 
-def baseline(run):
-    # Call facts come from the scenario the driver executed, independently of wire events.
-    meta = json.loads((run / "run.json").read_text())
-    if meta["scenario"] != "baseline-mixpanel" or meta["upstream"] != "stub (manifest)":
-        raise ValueError("Expected the Mixpanel stub baseline")
-    timeline = read_lines(run / "timeline.jsonl")
-    executed = [r for r in timeline if r["type"] == "step"]
-    if [r["index"] for r in executed] != list(range(meta["steps_total"])) or timeline[
-        -1
-    ]["type"] != "stop":
-        raise ValueError("Expected a complete baseline-mixpanel run")
-    if all("args" in r for r in executed):
-        steps = executed
-    else:
-        scenarios = (
-            Path(__file__).resolve().parents[3]
-            / "poc/5/rn-recorder/scenarios/scenarios.json"
-        )
-        steps = next(
-            s["steps"]
-            for s in json.loads(scenarios.read_text())["scenarios"]
-            if s["id"] == "baseline-mixpanel"
-        )
-        if [r["do"] for r in executed] != [s["do"] for s in steps]:
-            raise ValueError(
-                "Use the original recording checkout for legacy step arguments"
-            )
-    calls = []
-    for step in steps:
-        args = step.get("args", {})
-        kind = step["do"].removeprefix("mp.")
-        call = {"kind": kind}
-        props = args.get("properties", {})
-        if "hapsu_step" in props:
-            call["marker"] = props["hapsu_step"]
-        if kind == "track":
-            call["name"] = args["event"]
-        if kind == "identify":
-            call.update(user=args["distinctId"], edge=True)
-        if kind == "alias":
-            call.update(
-                user=args["distinctId"],
-                previousId=args["distinctId"],
-                properties={"alias": args["alias"]},
-            )
-        if kind == "group":
-            call.update(groupType=args["groupKey"], groupId=args["groupId"])
-        calls.append(call)
-    return {"calls": calls}
+def scenario_calls_text(run):
+    """Bytes of the generic calls file for one completed run. One protocol is `{"calls": ...}`."""
+    repo = Path(__file__).resolve().parents[3]
+    script = repo / "poc/5/rn-recorder/postprocess/calls.ts"
+    proc = subprocess.run(
+        ["node", "--experimental-strip-types", str(script), str(run)],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()
+        raise ValueError(detail or "calls generator failed")
+    return proc.stdout
+
+
+def scenario_calls(run):
+    return json.loads(scenario_calls_text(run))
 
 
 # Confirm the implementation from the known pinned SDK's wire encoding, independently of the recorder label.
@@ -138,7 +114,7 @@ def trial_result(run, sender):
 
 
 def fault_results(session, baseline_dir):
-    calls = baseline(baseline_dir)["calls"]
+    calls = scenario_calls(baseline_dir)["calls"]
     meta = json.loads((baseline_dir / "run.json").read_text())
     device = meta["devices"][-1]
     wire = mixpanel_requests(baseline_dir)
@@ -224,9 +200,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.mode == "faults" and args.baseline is None:
         parser.error("faults requires --baseline <completed-baseline-run-dir>")
-    result = (
-        baseline(args.directory)
-        if args.mode == "calls"
-        else fault_results(args.directory, args.baseline)
-    )
-    print(json.dumps(result, indent=2, ensure_ascii=False))
+    if args.mode == "calls":
+        sys.stdout.write(scenario_calls_text(args.directory))
+    else:
+        result = fault_results(args.directory, args.baseline)
+        print(json.dumps(result, indent=2, ensure_ascii=False))

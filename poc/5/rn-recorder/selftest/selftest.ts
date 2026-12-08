@@ -28,6 +28,7 @@ import {
 } from "../recorder/lib.ts";
 import { defaultOptions, type RecordedRequest, startRecorder } from "../recorder/recorder.ts";
 import { KIT_DIR, loadScenarios, REPO_DIR } from "../recorder/scenarios.ts";
+import { callsChecks } from "./calls.test.ts";
 import { markerChecks } from "./markers.test.ts";
 
 const REAL_SEGMENT = "SEGMENT_REAL_WRITE_KEY_9f8e7d";
@@ -994,6 +995,7 @@ async function main() {
   try {
     unitChecks();
     dataChecks();
+    callsChecks(check);
     await liveChecks(tmp);
   } finally {
     if (keepTemp) console.log(`kept ${tmp}`);
