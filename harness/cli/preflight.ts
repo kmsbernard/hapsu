@@ -549,6 +549,7 @@ export function runPreflight(args: readonly string[]): number {
   } else {
     for (const age of report.seedAges) {
       console.log(`  ${age.line}`);
+      if (age.unverifiedLine) console.log(`  ${age.unverifiedLine}`);
     }
   }
 
