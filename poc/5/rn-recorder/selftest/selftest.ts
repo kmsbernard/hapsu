@@ -33,6 +33,13 @@ import { markerChecks } from "./markers.test.ts";
 
 const REAL_SEGMENT = "SEGMENT_REAL_WRITE_KEY_9f8e7d";
 const REAL_POSTHOG = "phc_REALREALREALREALREALREALREALREALREAL42";
+
+function fakeKey(protocol: string): string {
+  const key = FAKE_KEYS[protocol];
+  if (key === undefined) throw new Error(`no fake key for ${protocol}`);
+  return key;
+}
+
 const keepTemp = process.argv.includes("--keep");
 
 let passed = 0;
@@ -125,7 +132,7 @@ function posthogFixtures(): { name: string; f: Json }[] {
 }
 
 function withRealPosthogKey(text: string): string {
-  return text.split(FAKE_KEYS.posthog).join(REAL_POSTHOG);
+  return text.split(fakeKey("posthog")).join(REAL_POSTHOG);
 }
 
 function segEvent(id: string, name: string, os: string): Json {
@@ -196,7 +203,7 @@ function unitChecks(): void {
   const decoded = gunzipSync(rw2.wire).toString("utf8");
   check(
     "rewriteKeys replaces body, nested value and Basic auth",
-    !decoded.includes(REAL_SEGMENT) && decoded.includes(FAKE_KEYS.segment),
+    !decoded.includes(REAL_SEGMENT) && decoded.includes(fakeKey("segment")),
   );
   check(
     "rewriteKeys rewrites Basic auth to the fake key",
@@ -283,10 +290,12 @@ function dataChecks(): void {
   const config = readFileSync(join(KIT_DIR, "app", "src", "config.ts"), "utf8");
   for (const sdk of ["segment", "posthog"] as const) {
     const info = file.sdks[sdk];
+    if (info === undefined) throw new Error(`scenarios.json has no sdk ${sdk}`);
+    const pinned = deps[info.package];
     check(
       `${info.package} pinned to ${info.version} in app/package.json`,
-      deps[info.package] === info.version,
-      deps[info.package],
+      pinned === info.version,
+      pinned ?? "",
     );
     check(
       `${info.package} ${info.version} in app/src/config.ts SDK_VERSIONS`,
@@ -378,7 +387,7 @@ async function liveChecks(tmp: string): Promise<void> {
       const body = text === null ? undefined : gz ? gzipSync(Buffer.from(text)) : Buffer.from(text);
       const headers: Record<string, string> = { ...(req.headers as Record<string, string>) };
       if (gz) headers["content-encoding"] = "gzip";
-      const path = String(req.path).split(FAKE_KEYS.posthog).join(REAL_POSTHOG);
+      const path = String(req.path).split(fakeKey("posthog")).join(REAL_POSTHOG);
       const r = await send(
         base,
         String(req.method),
