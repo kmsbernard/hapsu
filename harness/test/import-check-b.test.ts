@@ -112,7 +112,8 @@ describe("H6a PostHog ImportSpec & Check B (§9.2, §9.4)", () => {
     process.env.HAPSU_HARNESS_STATE_DIR = tmp.dir;
 
     try {
-      // Seeded Day 1 = 2026-12-05
+      // The committed mirror's day set is 2026-12-05 and 2026-12-07. seed-age
+      // compares that set, then ages the latest closed day.
       writeSeedLedgerRecord(tmp.dir, "posthog", {
         day: "2026-12-05",
         generator_version: "v2",
@@ -123,6 +124,19 @@ describe("H6a PostHog ImportSpec & Check B (§9.2, §9.4)", () => {
           "v2",
           POSTHOG_DEFAULT_SEED_V2,
           "2026-12-05",
+          "seed_marker",
+        ),
+      });
+      writeSeedLedgerRecord(tmp.dir, "posthog", {
+        day: "2026-12-07",
+        generator_version: "v2",
+        seed: POSTHOG_DEFAULT_SEED_V2,
+        seeded_at: "2026-12-07T03:30:00.000Z",
+        event_count: 9,
+        marker_event_id: deterministicUuidPure(
+          "v2",
+          POSTHOG_DEFAULT_SEED_V2,
+          "2026-12-07",
           "seed_marker",
         ),
       });
@@ -137,7 +151,8 @@ describe("H6a PostHog ImportSpec & Check B (§9.2, §9.4)", () => {
       });
       const early = await runCheckB(spec, { now: new Date("2026-12-06T12:00:00.000Z") });
       expect(early.verdict).toBe("BLOCKED_STALE_SEED");
-      expect(early.detail).toContain("2026-12-08");
+      // Newest seeded day is 2026-12-07, readable 72h after that day starts.
+      expect(early.detail).toContain("2026-12-10");
       expect(fetchCalled).toBe(false);
 
       // 2. On 2026-12-08 (closed day readable!): full File Download Batch Export gzipped JSONL round-trip -> PASS!

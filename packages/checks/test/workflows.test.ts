@@ -68,6 +68,17 @@ describe("workflow fail-closed secrets and drift issues", () => {
     }
   });
 
+  it("runs seed-age before Check D and requires the ledger secret", () => {
+    const { steps } = workflow("import-verify.yml");
+    const creds = steps.find((step) => step.id === "creds");
+    expect(creds?.env).toHaveProperty("HARNESS_SEED_LEDGER_JSON");
+    expect(creds?.run).toContain('"$HARNESS_SEED_LEDGER_JSON"');
+    const age = steps.findIndex((step) => (step.run ?? "").includes("pnpm harness seed-age"));
+    const checkD = steps.findIndex((step) => (step.run ?? "").includes("e2e/src/run.ts"));
+    expect(age).toBeGreaterThanOrEqual(0);
+    expect(checkD).toBeGreaterThan(age);
+  });
+
   it("reads harness JSON only from secrets", () => {
     const workflowDir = path.join(repoRoot, ".github/workflows");
     for (const name of readdirSync(workflowDir)) {

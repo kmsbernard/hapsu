@@ -209,6 +209,24 @@ pnpm harness seed <service> [--dry-run] [--allow-midnight] [--force] [--print-la
 Delivers one deterministic UTC day slice to `<service>/seeded` and records it in `<stateDir>/ledger/seed-<service>.json`. Refuses personal API keys (`phx_`), blocks within 10 minutes of UTC midnight unless `--allow-midnight` is passed, and is idempotent per UTC day unless `--force` is set.
 - **Note (Decision B4, 2026-12-06):** Rather than running a daily cron job, import Checks B and D select the latest closed seeded day from `seed-<service>.json` (readable 48 hours after UTC day close; Check C replays committed export fixtures offline). Re-run `seed` manually when changing the generator version or adding a fresh day.
 
+Refresh a PostHog seed day (manual; B4 is unchanged):
+
+```bash
+pnpm harness seed posthog
+```
+
+That writes the new day into the state-directory ledger. Then update the committed day-set mirror `ledger/seed-posthog.json` and the repository secret `HARNESS_SEED_LEDGER_JSON` together, so the secret's UTC day keys equal the mirror. Copy the state-directory file into the secret. Do not print the secret, and do not commit it. The mirror records the public day, generator version, and seed name only. `pnpm harness seed-age` compares the sorted day keys (and their sha256), not the rest of the file.
+
+The freshness horizon is `POSTHOG_SEED_READABLE_HORIZON_DAYS` in `harness/import/seed-age.ts` (365 days, inferred from PostHog free-plan retention; the 72-hour close delay is measured and is not the expiry). The check returns `BLOCKED_STALE_SEED` when `now >= seed_day + horizon - 1 day`, and when the ledger is missing, unparseable, or a different day set. Ops Alert already treats `BLOCKED_*` as a failure.
+
+### `pnpm harness seed-age`
+
+```bash
+pnpm harness seed-age [--service posthog] [--json]
+```
+
+Prints one line: `seed-age: service=… day=… age_days=… days_remaining=… horizon_days=… verdict=…`. Exit `0` on `PASS` and `2` on `BLOCKED_STALE_SEED`. Preflight prints the same line and folds it into PostHog import Level 2, and into Level 3 once Docker and the cost approval are present. Nightly Import Verification runs this command before Check D and appends the line to the job summary. Check D's report detail includes the same age on a pass.
+
 ### `pnpm harness drift`
 
 ```bash

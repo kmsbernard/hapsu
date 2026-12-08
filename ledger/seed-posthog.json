@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "service": "posthog",
+  "days": {
+    "2026-12-05": {
+      "day": "2026-12-05",
+      "generator_version": "v1",
+      "seed": "hapsu-seed-v1"
+    },
+    "2026-12-07": {
+      "day": "2026-12-07",
+      "generator_version": "v2",
+      "seed": "hapsu-seed-v2"
+    }
+  }
+}
