@@ -615,7 +615,7 @@ The check is the same for every service:
 - **The import reads the whole project for the chosen days.** That is why the seeded project is kept for the seed job alone.
 - **A separate entry of `e2e/`** (init → wait → import stage → teardown, without the MCP, TTL and GDPR stages) and its own workflow job. The nightly job's limits (24-minute step, 30-minute job) leave no room for two imports.
 - **What stays in PoC 6:** scale, coexistence with live traffic, and the TTL, GDPR and compaction checks.
-- **Cost and runtime** are not measured. `AGENTS.md` requires an estimate and human approval; the approval and its ceiling are kept on record so that preflight can end in `BLOCKED_APPROVAL` instead of asking each time (Decision 3).
+- **Cost and runtime** are not measured. `AGENTS.md` requires an estimate and a recorded approval with a ceiling, so preflight can end in `BLOCKED_APPROVAL` instead of asking each time (Decision 3). The PM approves that cost while the hapsu total stays at or under $100/month; anything above that needs Minsik Kim first (brief amendment 15).
 
 ### 9.5 Safety and shared state
 
@@ -782,11 +782,13 @@ All five were confirmed by human decision on 2026-12-05 as recommended. Decision
 
 | Path | Writable by |
 |---|---|
-| `harness/core` (public interface) | Merged by the lead, like `packages/core` |
+| `harness/core` (public interface) | Reviewed and merged by the PM, as are `packages/schema` and `packages/core` (brief amendment 15) |
 | `harness/protocols/*`, `harness/runtimes/*` | Ingest |
 | `harness/services/*` | Ingest for the acceptance parts (probes, comparison table); Deploy DX and Cleanup for the `ImportSpec` |
 | `harness/import/` (the import checks and the seed job) and the import stage of `e2e/` | Deploy DX and Cleanup, who own the import code (`packages/cli`, `apps/jobs`) |
 | `e2e/` otherwise | Deploy DX, whose task D4 built it. It was not listed in `AGENTS.md` before |
+
+The 2026-12-05 row named the lead for `harness/core`. Brief amendment 15 gives the review and the merge to the PM, including changes to `packages/schema` and `packages/core`.
 
 ### Decision 2 — Golden rows and the existing replay tests
 

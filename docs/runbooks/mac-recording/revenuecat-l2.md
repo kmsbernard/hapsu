@@ -1,16 +1,16 @@
 # RevenueCat L2
 
-Live delivery is in scope on a throwaway RevenueCat project. Nothing in this session runs until the approvals in [approvals.md](./approvals.md) are in the prompt. The agent does not contact Hangang or Minsik. It writes `BLOCKED_APPROVAL` and stops.
+Live delivery is in scope on a throwaway RevenueCat project. Nothing in this session runs until the approvals in [approvals.md](./approvals.md) are in the prompt. The agent does not contact the PM or Minsik. It writes `BLOCKED_APPROVAL` and stops.
 
 This page does not create the project, mint a key, or open a tunnel. A later change adds the purchase script and the webhook API script. Until those exist, do not write a client and do not call RevenueCat's API from an ad-hoc command.
 
 ## What needs approval first
 
-Each of these is its own request, with `expected_cost_usd_per_month` filled in. Hangang may approve while the running total stays under 100 USD/month. At 100 or above, the approver is Minsik. A tunnel is on this list even when the expected cost is 0.
+Each of these is its own request, with `expected_cost_usd_per_month` filled in. The PM may approve while the hapsu total stays at or under $100/month. Above that, Minsik Kim approves first (brief amendment 15). A tunnel is on this list even when the expected cost is 0.
 
 | Action | Expected cost to state |
 |---|---|
-| Create the throwaway project | The plan's monthly price, or `unknown` if the dashboard has not shown one. Unknown is not under 100. |
+| Create the throwaway project | The plan's monthly price, or `unknown` if the dashboard has not shown one. Unknown is not at or under $100. |
 | Confirm or buy Pro, because webhooks require Pro | The upgrade's monthly price. If the account is already on Pro, the expected cost is 0 and the report says how that was read. |
 | Create a Test Store API key and a secret API key limited to the webhook-integration scope | 0, unless the dashboard shows a charge. |
 | Open a tunnel for this session | 0 for a quick tunnel, plus the fact that it exposes a local port. |

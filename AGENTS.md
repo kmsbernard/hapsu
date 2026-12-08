@@ -28,7 +28,7 @@ If they conflict: brief and spec > work plan > this file. If you think the brief
 - **Generated files are never edited by hand.** Paths: `packages/schema/streams/`, `packages/schema/src/generated/tables.ts` (`packages/schema/test/schema.test.ts`, `generate --check`), and `apps/mcp/src/generated/viewer-html.ts` (`apps/mcp` `build:ui --check`, run by `pnpm test`).
 - **Nothing reaches a stream unvalidated.** Pipelines silently drops a record that violates the stream schema, so every record passes the row validators before `send()`.
 - **Stream schemas cannot change once created.** Everything created before gate G2 is disposable.
-- **`packages/schema`, the public interface of `packages/core`, and the public interface of `harness/core` are the contracts between components.** A change to any of them is the lead's decision.
+- **`packages/schema`, the public interface of `packages/core`, and the public interface of `harness/core` are the contracts between components.** The PM reviews and merges a pull request that changes any of them (brief amendment 15).
 - **`hapsu-ingest` never holds an R2 token.** It writes through Pipelines bindings only.
 - **Cloudflare's current recommended practice wins** over the brief's wording and over a custom design. These products change often, so check current docs instead of relying on memory. If following the recommendation would give up something that matters (a guarantee, cost), raise it instead of deciding alone.
 
@@ -37,7 +37,7 @@ If they conflict: brief and spec > work plan > this file. If you think the brief
 - Create and delete only resources named `hapsu-<label>-<6 chars>`, and delete only what you created. Everything else in the account belongs to someone else's run; the work plan lists what is protected.
 - An instance is created, upgraded and torn down as a whole through the `hapsu` CLI, never one Worker at a time.
 - Every run removes what it created, also when it fails.
-- Anything that costs money or cannot be undone needs human approval first, with the estimated cost stated.
+- Cost-bearing work needs approval first, with the estimated cost stated. The PM approves it while the hapsu total stays at or under $100/month (the RevenueCat throwaway project, tunnels, and vendor costs). Anything above that needs Minsik Kim first (brief amendment 15). Anything that cannot be undone needs approval first.
 - Production resource names exist only after G2, with human approval.
 - Tokens come from the environment. Tokens and account IDs never appear in the repo, logs, reports or PR descriptions.
 - Automated runs set `HAPSU_NO_STORED_AUTH=1`. Enforced on `nightly-e2e.yml` by `packages/checks/test/workflows.test.ts`.
@@ -52,12 +52,12 @@ Applies to every verification harness run that talks to a vendor (Segment, Mixpa
 - `sample` holds real user data and is strictly read-only. Raw exports stay only in the state directory while building the allowlisted shape inventory and are deleted immediately afterwards; never commit, log, or report raw sample data.
 - Send only synthetic data to vendors. `seeded` is written exclusively by the seed job—never send probes or test traffic to it.
 - Vendor credentials come from environment variables or `credentials.env` (mode `0600`) in the state directory—never in the repo, worktrees, logs, reports, or PRs, and never a write credential for a `sample` project. Committed webhook signing secrets must belong to a throwaway project whose webhook is deleted or rotated right after recording.
-- Seeded import checks on a temporary Cloudflare instance require a recorded human cost approval and ceiling.
+- Seeded import checks on a temporary Cloudflare instance require a recorded cost approval and ceiling. The PM approves that cost while the hapsu total stays at or under $100/month; anything above that needs Minsik Kim first (brief amendment 15).
 - When a vendor rate limit or missing seed day blocks a check, stop and report it as blocked; do not retry in a loop.
 
 ## Verification Harness
 
-In any session touching ingest adapters or history imports, start with `pnpm harness preflight` and use `pnpm harness verify <service> ingest|import [--level 1|2|3]`. See [harness/README.md](./harness/README.md) for the task-to-check matrix, adding a service without editing `harness/core/`, and PR review expectations.
+In any session touching ingest adapters or history imports, start with `pnpm harness preflight` and use `pnpm harness verify <service> ingest|import [--level 1|2|3]`. See [harness/README.md](./harness/README.md) for the task-to-check matrix, adding a service without editing `harness/core/`, and PR review expectations. The PM approves the tools installed on the Mac and the Mac agent's command allowlist (brief amendment 15).
 
 ## PoCs
 

@@ -2,7 +2,7 @@
 
 This directory is the procedure for the local coding agent on Minsik's always-on dev Mac. The agent is a Claude Code-style process run headless as `claude -p`. It is not a Grok bot. It runs iOS Simulator and Android Emulator recordings. It does not use a physical device.
 
-Amendment 15 puts those recordings, drift candidates, and RevenueCat live-delivery recording in scope for this Mac. The brief row and the design edits for that amendment land in a separate change. Until that change is on main, this directory is the procedure the Mac agent follows. If a later brief sentence disagrees with this directory, the brief wins and this directory must be updated; do not quietly keep the old sentence.
+Amendment 15 puts those recordings, drift candidates, and RevenueCat live-delivery recording in scope for this Mac. That brief row is on main. Where this directory disagrees with it, the brief wins and this directory is updated.
 
 The deterministic work is `pnpm harness`. The flag `--unattended` on `pnpm harness record` is not in the CLI yet. It lands in a later change. Until the CLI accepts it, the agent stops. It does not pass `--interactive` and it does not assemble its own recorder session to get around the missing flag.
 
@@ -17,11 +17,11 @@ It commits only:
 - deletions of lines in [harness/reencoded-wire.json](../../../harness/reencoded-wire.json) that name fixtures this session replaced
 - the run report under `poc/5/rn-recorder/results/runs/<run-id>/report.md`
 
-It does not open a pull request. The engineer bot Mul opens it. It does not merge. Hangang merges when CI is green and the diff stays inside that commit scope.
+It does not open a pull request. The engineer bot Mul opens it. It does not merge. The PM merges when CI is green and the diff stays inside that commit scope (brief amendment 15).
 
 It does not edit fixtures by hand. It does not pass `--reason` to `pnpm harness rows update`. It does not edit [harness/core](../../../harness/core) or any other harness file besides the reencoded-wire deletions above.
 
-It does not message Minsik or Hangang. When it needs a person or an approval, it stops and writes the request in the run report. Mul relays the report and brings the answer back in a later prompt. The way to stop is in [approvals.md](./approvals.md).
+It does not message the PM or Minsik. When it needs a person or an approval, it stops and writes the request in the run report. Mul relays the report and brings the answer back in a later prompt. The way to stop is in [approvals.md](./approvals.md).
 
 ## Decisions the agent follows
 
@@ -30,14 +30,14 @@ It does not message Minsik or Hangang. When it needs a person or an approval, it
 | Q1 retention | A simulator or emulator recording is a device recording. Keep only the latest recording for that sender. |
 | Q2 simulator fields | IDFA and other ad IDs, push tokens, StoreKit purchases, Play Billing purchases, real network-type changes, and OS-level background timing stay constructed, with a waiver. The agent does not invent those fields. |
 | Q3 session replay | Waived. Do not record PostHog session replay or a `$snapshot` payload, and do not install a replay plugin. |
-| Q4 Segment 2.20.5 | If the legacy sender will not build, waive it. Do not drop the pin and do not delete the fixtures. Waiver text belongs to Minsik. |
+| Q4 Segment 2.20.5 | If the legacy sender will not build, waive it. Do not drop the pin and do not delete the fixtures. Waiver text belongs to the PM (brief amendment 15). |
 | Q6 drift candidates | Record a candidate when the weekly drift job reports a new SDK version. Do not keep a private weekly schedule and do not decide that a version is new by querying the registry yourself. |
 | Q7 git | Worktree, branch name above, commit scope above, secret scan, push with existing `gh`. Mul opens the PR. The agent never merges. |
 | Q8 and Q9 RevenueCat | Throwaway project. Start from the dashboard "send test event". Confirm the account is on Pro before relying on webhooks. Project creation, API keys, the tunnel, and anything that costs money wait for approval. |
-| Cost approval | Hangang, while the running total stays under 100 USD/month. At 100 USD/month or more, Minsik. The request states the expected cost. |
-| Tool installs and the `claude -p` allowlist | Hangang, including the first real run of Node and pnpm bootstrap. |
-| Golden-row reasons, waivers, harness/core review | Minsik. |
-| Merges | Hangang, when CI is green and the scope matches. |
+| Cost approval | The PM, while the hapsu total stays at or under $100/month. Above $100/month, Minsik Kim first (brief amendment 15). The request states the expected cost. |
+| Tool installs and the `claude -p` allowlist | The PM, including the first real run of Node and pnpm bootstrap (brief amendment 15). |
+| Golden-row reasons, waivers, harness/core review | The PM reviews and merges them (brief amendment 15). |
+| Merges | The PM, when CI is green and the scope matches (brief amendment 15). |
 
 Q5 (whether `NATIVE_UPDATE_DUE` opens an issue) and Q10 (a `host` field on senders) are not this agent's decision.
 
@@ -82,9 +82,9 @@ The Mac already has a logged-in GUI session. Simulators need one. The agent does
 
 These are the choices the procedure needed that amendment 15 did not spell out.
 
-- A missing required tool that is fixed by installing software stops as `BLOCKED_APPROVAL` (Hangang), with the env-check JSON attached. `BLOCKED_ENV` is for a failure that is not an install request: the host is not macOS, `--unattended` is rejected, a simulator is still hung after two repairs, or the backgrounding check failed.
-- "Under 100 USD/month" means the running total is strictly below 100. At 100 or above, the approver is Minsik.
-- An approval counts only when the prompt contains the approval block from [approvals.md](./approvals.md). The block includes a numeric running total. The agent does not treat an unknown total as under 100.
+- A missing required tool that is fixed by installing software stops as `BLOCKED_APPROVAL` (the PM, brief amendment 15), with the env-check JSON attached. `BLOCKED_ENV` is for a failure that is not an install request: the host is not macOS, `--unattended` is rejected, a simulator is still hung after two repairs, or the backgrounding check failed.
+- "At or under $100/month" is the brief's line (brief amendment 15). The PM approves at that total. Above $100/month, Minsik Kim approves first. An unknown total is not treated as at or under $100.
+- An approval counts only when the prompt contains the approval block from [approvals.md](./approvals.md). The block includes a numeric running total. The agent does not treat an unknown total as at or under $100.
 - Environment repair without an install may be retried twice. That bound is the whole retry budget for one session.
 - The read-only check compares the Node major (and any minor and patch the `.nvmrc` pin includes) with `.nvmrc`, and also requires `engines.node`. It accepts a single bound (`>=`, `>`, or an exact version). `pnpm -v` must print exactly the `packageManager` version. A non-zero exit, including a corepack cache miss, is `missing`.
 - The check sets `COREPACK_ENABLE_NETWORK=0` for its own process so a pnpm probe cannot download a package. It records git remote names, not URLs, and redacts token-shaped text before writing JSON.

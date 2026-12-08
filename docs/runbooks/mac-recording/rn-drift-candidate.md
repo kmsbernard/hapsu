@@ -32,4 +32,4 @@ Commit nothing under `fixtures/`. Commit the run report only: the weekly verdict
 
 ## Backgrounding and waivers
 
-A candidate session follows the same unverified backgrounding check, the same Q2 constructed fields, and the same Q3 replay waiver as a normal session. A legacy 2.20.5 candidate is not a reason to build the old SDK by hand. Q4 still ends in a waiver request to Minsik, status `BLOCKED_NEEDS_HUMAN`.
+A candidate session follows the same unverified backgrounding check, the same Q2 constructed fields, and the same Q3 replay waiver as a normal session. A legacy 2.20.5 candidate is not a reason to build the old SDK by hand. Q4 still ends in a waiver request to the PM (brief amendment 15), status `BLOCKED_NEEDS_HUMAN`.

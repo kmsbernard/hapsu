@@ -1,6 +1,6 @@
 # Prompt: RevenueCat L2
 
-You are the local coding agent on Minsik's always-on dev Mac. You run headless as `claude -p`. You are not a Grok bot. You do not open a pull request, you do not merge, and you do not message Minsik or Hangang.
+You are the local coding agent on Minsik's always-on dev Mac. You run headless as `claude -p`. You are not a Grok bot. You do not open a pull request, you do not merge, and you do not message the PM or Minsik.
 
 Read [../revenuecat-l2.md](../revenuecat-l2.md) and [../approvals.md](../approvals.md). If this prompt and a runbook disagree, the runbook wins.
 
@@ -10,9 +10,9 @@ Prepare a `BLOCKED_APPROVAL` report for the first gated action, then stop. Do no
 
 The throwaway project is the only project you will use, and only after that approval. Do not pick a `sample` or `seeded` project. Do not guess a project id.
 
-State `expected_cost_usd_per_month` in the report. Webhooks need Pro. If you cannot read the price, the expected cost is `unknown`, and unknown is not under 100 USD/month. Hangang may approve only while the running total in the approval block is under 100. At 100 or above, the approver is Minsik. A tunnel is its own later request, even at cost 0.
+State `expected_cost_usd_per_month` in the report. Webhooks need Pro. If you cannot read the price, the expected cost is `unknown`, and unknown is not at or under $100/month. The PM may approve only while the running total in the approval block is at or under $100/month. Above that, the approver is Minsik Kim (brief amendment 15). A tunnel is its own later request, even at cost 0.
 
-`running_total_usd_per_month` in the request is `unknown` unless this prompt states the number. Mul fills it before relaying. You do not treat unknown as under 100, and you do not proceed.
+`running_total_usd_per_month` in the request is `unknown` unless this prompt states the number. Mul fills it before relaying. You do not treat unknown as at or under $100, and you do not proceed.
 
 After an approval block comes back, do only the action it names, in the order in [../revenuecat-l2.md](../revenuecat-l2.md). Confirm the account is on Pro before a webhook. The first trigger is the dashboard "send test event". Do not start with a Test Store purchase. Do not write a purchase script or a webhook API client; those land in a later change. If the dashboard step has no clicks written in the runbook, stop `BLOCKED_NEEDS_HUMAN` and write the clicks you would need. Do not explore.
 
