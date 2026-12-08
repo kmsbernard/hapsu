@@ -25,6 +25,15 @@ def cf():
     return client
 
 
+def test_stack_refuses_protected_prefixes():
+    names = p.protected_instance_names()
+    assert names == {"hapsu-p6-q1upzm", "hapsu-p2-wejnc9", "hapsu-seg-rx-f62435"}
+    for prefix in names:
+        with pytest.raises(SystemExit, match="work-plan"):
+            p.Stack(prefix, "test-account")
+    p.Stack("hapsu-p2-abc123", "test-account")
+
+
 def test_empty_bucket_keeps_hostile_keys_inside_bucket(cf, monkeypatch):
     stack = p.Stack("hapsu-p2-abc123", cf.account_id)
     keys = ["../../production-bucket", "?foo=1", "#frag", "%2e%2e"]

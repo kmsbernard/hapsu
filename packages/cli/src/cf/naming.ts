@@ -8,15 +8,25 @@
  *
  * `<label>` is 1-12 lowercase letters or digits; the suffix is 6. Teardown refuses any name of
  * another shape, so it can never reach production names (`events_stream`, `hapsu-ingest`) or
- * the hand-deployed `hapsu-*-staging` Workers. Every resource of an instance starts with the
- * instance name (with `_` for `-` where Pipelines forbids hyphens), so `provision.py list`
- * also reports what an instance left behind.
+ * the hand-deployed `hapsu-*-staging` Workers, and it refuses the work-plan section 7 names
+ * (`assertTeardownAllowed`). The pattern and that list live in instance-guard.ts.
+ * TODO(N1): work-plan row N1 replaces the pattern; move the guard with it.
+ * Every resource of an instance starts with the instance name (with `_` for `-` where
+ * Pipelines forbids hyphens), so `provision.py list` also reports what an instance left behind.
  */
 
 import { randomInt } from "node:crypto";
 import { UsageError } from "../io.ts";
+import { INSTANCE_RE, teardownNameDecision } from "./instance-guard.ts";
 
-export const INSTANCE_RE = /^hapsu-[a-z0-9]{1,12}-[a-z0-9]{6}$/;
+export {
+  E2E_FALLBACK_RE,
+  fallbackTeardownTarget,
+  IMPORT_FALLBACK_RE,
+  INSTANCE_RE,
+  PROTECTED_INSTANCE_NAMES,
+  teardownNameDecision,
+} from "./instance-guard.ts";
 export const LABEL_RE = /^[a-z0-9]{1,12}$/;
 export const NAMING_RULE =
   "hapsu-<label>-<6 chars>: <label> is 1-12 lowercase letters or digits, then 6 lowercase " +
@@ -60,6 +70,20 @@ export function checkInstanceName(name: string): string {
     );
   }
   return n;
+}
+
+/**
+ * The name `hapsu teardown` may delete. Refuses a work-plan section 7 instance and any
+ * name outside the instance pattern, before a request is made.
+ */
+export function assertTeardownAllowed(name: string): string {
+  const decision = teardownNameDecision(name);
+  if (!decision.ok && decision.reason === "protected") {
+    throw new UsageError(
+      `refusing to tear down "${decision.name}": it is listed in work-plan section 7 and must not be deleted`,
+    );
+  }
+  return checkInstanceName(name);
 }
 
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";

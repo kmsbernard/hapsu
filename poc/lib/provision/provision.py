@@ -46,8 +46,31 @@ WRANGLER = REPO_ROOT / "node_modules" / ".bin" / "wrangler"
 
 # hapsu-<task>-<random>. Teardown refuses anything else, so it can never reach
 # production names or resources that belong to something other than a PoC run.
+# TODO(N1): work-plan row N1 ("One instance name form, hapsu-<label>") replaces this
+# pattern. Move the refusal onto the single naming-rule source that row introduces
+# (docs/work-plan.md task N1, docs/designs/instance-naming.md). Until N1 lands, the
+# current rule stays: hapsu-<label>-<6 chars>.
 PREFIX_RE = re.compile(r"^hapsu-[a-z0-9]{1,12}-[a-z0-9]{6}$")
 TASK_RE = re.compile(r"^[a-z0-9]{1,12}$")
+
+
+def protected_instance_names() -> frozenset[str]:
+    """Work-plan section 7, the same list as PROTECTED_INSTANCE_NAMES in instance-guard.ts."""
+    text = (REPO_ROOT / "packages/cli/src/cf/instance-guard.ts").read_text(encoding="utf-8")
+    match = re.search(
+        r"export const PROTECTED_INSTANCE_NAMES: readonly string\[\] = \[(.*?)\];",
+        text,
+        re.DOTALL,
+    )
+    if match is None:
+        raise SystemExit("protected instance list is missing from instance-guard.ts")
+    names = tuple(re.findall(r'"([^"]+)"', match.group(1)))
+    if not names:
+        raise SystemExit("protected instance list is empty")
+    return frozenset(names)
+
+
+PROTECTED_INSTANCE_NAMES = protected_instance_names()
 
 NAMESPACE = "hapsu"
 TABLES = ("events", "identity_edges")
@@ -61,6 +84,10 @@ class Stack:
     account_id: str
 
     def __post_init__(self) -> None:
+        if self.prefix in PROTECTED_INSTANCE_NAMES:
+            raise SystemExit(
+                f"refusing prefix {self.prefix!r}: listed in work-plan section 7 and must not be deleted"
+            )
         if not PREFIX_RE.fullmatch(self.prefix):
             raise SystemExit(f"refusing prefix {self.prefix!r}: expected hapsu-<task>-<6 chars>")
 

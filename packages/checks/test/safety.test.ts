@@ -1,0 +1,198 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  fallbackTeardownTarget,
+  PROTECTED_INSTANCE_NAMES,
+  teardownNameDecision,
+} from "../../cli/src/cf/instance-guard.ts";
+import {
+  allowlistProblems,
+  cacheTtlProblems,
+  fallbackScriptWired,
+  fallbackWorkflowWired,
+  isTokenShaped,
+  maskSecret,
+  privacyDefaultProblems,
+  protectedListProblems,
+  r2TokenBindings,
+  type SecretAllowEntry,
+  scanSecrets,
+  streamHttpProblems,
+  teardownGuardWired,
+  trackedTextFiles,
+} from "../src/safety.ts";
+import { repoRoot } from "./repo.ts";
+
+function read(rel: string): string {
+  return readFileSync(path.join(repoRoot, rel), "utf8");
+}
+
+/** Built at runtime so the test source does not itself contain a token-shaped literal. */
+function shapedToken(prefix: string): string {
+  const alphabet = "AaBbCcDdEeFfGgHhIiJjKkLlMmNnOoPpQqRrSsTtUuVvWwXxYyZz0123456789";
+  let body = "";
+  for (let i = 0; i < 36; i++) body += alphabet[i] ?? "";
+  return prefix + body;
+}
+
+function fallbackPrinted(kind: "e2e" | "import", instance: string): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "hapsu-fallback-"));
+  const file = path.join(dir, "state.json");
+  writeFileSync(file, JSON.stringify({ instance }));
+  try {
+    return execFileSync(process.execPath, ["e2e/src/print-fallback-instance.ts", kind, file], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("G-13 autonomous-operation safety", () => {
+  it("ingest wrangler has no R2 token binding", () => {
+    const wrangler = read("apps/ingest/wrangler.jsonc");
+    expect(r2TokenBindings(wrangler)).toEqual([]);
+    const withBucket = wrangler.replace(
+      '"pipelines": [',
+      '"r2_buckets": [{ "binding": "EVENTS_BUCKET", "bucket_name": "example" }],\n  "pipelines": [',
+    );
+    expect(r2TokenBindings(withBucket).length).toBeGreaterThan(0);
+    const withToken = wrangler.replace(
+      '"INGEST_WRITE_KEYS"',
+      '"INGEST_WRITE_KEYS", "HAPSU_CATALOG_TOKEN"',
+    );
+    expect(r2TokenBindings(withToken).join("\n")).toContain("HAPSU_CATALOG_TOKEN");
+  });
+
+  it("stream HTTP endpoint stays off", () => {
+    const init = read("packages/cli/src/cf/init.ts");
+    const provision = read("poc/lib/provision/provision.py");
+    expect(streamHttpProblems(init, provision)).toEqual([]);
+    const enabled = init.replace(/"--http-enabled",\s*"false"/, '"--http-enabled", "true"');
+    expect(streamHttpProblems(enabled, provision).length).toBeGreaterThan(0);
+    const provisionOn = provision.replace(
+      '"true" if http_ingest else "false"',
+      '"true" if http_ingest else "true"',
+    );
+    expect(streamHttpProblems(init, provisionOn).length).toBeGreaterThan(0);
+  });
+
+  it("teardown and the e2e fallback refuse protected and invalid names", () => {
+    const plan = read("docs/work-plan.md");
+    const guard = read("packages/cli/src/cf/instance-guard.ts");
+    expect(guard).toContain("TODO(N1)");
+    expect(guard).toContain("work-plan row N1");
+    expect(protectedListProblems(plan, PROTECTED_INSTANCE_NAMES)).toEqual([]);
+    const added = plan.replace(
+      "\n## 8. Working Notes",
+      "\n- **Spare `hapsu-zz-abcdef`**: Do not delete it.\n\n## 8. Working Notes",
+    );
+    expect(protectedListProblems(added, PROTECTED_INSTANCE_NAMES).length).toBeGreaterThan(0);
+
+    for (const name of PROTECTED_INSTANCE_NAMES) {
+      expect(teardownNameDecision(name)).toMatchObject({ ok: false, reason: "protected" });
+      expect(fallbackTeardownTarget(name, "e2e")).toBeNull();
+      expect(fallbackTeardownTarget(name, "import")).toBeNull();
+      expect(fallbackPrinted("e2e", name)).toBe("");
+      expect(fallbackPrinted("import", name)).toBe("");
+    }
+    expect(teardownNameDecision("events_stream").ok).toBe(false);
+    expect(teardownNameDecision("hapsu-ingest").ok).toBe(false);
+    expect(fallbackPrinted("e2e", "events_stream")).toBe("");
+    expect(fallbackPrinted("e2e", "hapsu-e2e-abc123")).toBe("hapsu-e2e-abc123");
+    expect(fallbackPrinted("import", "hapsu-import-abc123")).toBe("hapsu-import-abc123");
+    expect(fallbackPrinted("e2e", "hapsu-d1-k3x9qa")).toBe("");
+    expect(fallbackTeardownTarget("hapsu-d1-k3x9qa", "e2e")).toBeNull();
+
+    const teardown = read("packages/cli/src/cf/teardown.ts");
+    const command = read("packages/cli/src/commands/cf.ts");
+    const script = read("e2e/src/print-fallback-instance.ts");
+    const nightly = read(".github/workflows/nightly-e2e.yml");
+    const checkD = read(".github/workflows/import-verify.yml");
+    expect(teardownGuardWired(teardown)).toBe(true);
+    expect(teardownGuardWired(command)).toBe(true);
+    expect(fallbackScriptWired(script)).toBe(true);
+    expect(fallbackWorkflowWired(nightly, "e2e")).toBe(true);
+    expect(fallbackWorkflowWired(checkD, "import")).toBe(true);
+    expect(teardownGuardWired(teardown.replaceAll("assertTeardownAllowed(", "note("))).toBe(false);
+    expect(fallbackScriptWired(script.replaceAll("fallbackTeardownTarget(", "note("))).toBe(false);
+    expect(
+      fallbackWorkflowWired(
+        nightly.replaceAll(
+          "e2e/src/print-fallback-instance.ts e2e",
+          "node -e 'process.stdout.write(data.instance)'",
+        ),
+        "e2e",
+      ),
+    ).toBe(false);
+  });
+
+  it("tracked files have no token-shaped secret outside the allowlist", () => {
+    const files = trackedTextFiles(repoRoot);
+    const allowlist = JSON.parse(
+      read("packages/checks/secret-allowlist.json"),
+    ) as SecretAllowEntry[];
+    expect(allowlistProblems(allowlist, files)).toEqual([]);
+    expect(scanSecrets(files, allowlist)).toEqual([]);
+    const fixture = allowlist.find((entry) => entry.file === "apps/mcp/test/mcp/helpers.ts");
+    expect(fixture).toBeDefined();
+    const withoutFixture = allowlist.filter((entry) => entry !== fixture);
+    const unlisted = scanSecrets(files, withoutFixture);
+    expect(unlisted.some((hit) => hit.file === "apps/mcp/test/mcp/helpers.ts")).toBe(true);
+    expect(JSON.stringify(unlisted)).not.toContain(fixture?.text ?? "");
+
+    const labeled = new Map(files);
+    labeled.set("README.md", 'export const WEBHOOK_TOKEN = "wh_tok_secret_value_001";\n');
+    expect(scanSecrets(labeled, allowlist).some((hit) => hit.file === "README.md")).toBe(false);
+
+    const token = shapedToken("phc_");
+    expect(isTokenShaped(token)).toBe(true);
+    const mutated = new Map(files);
+    mutated.set("README.md", `${files.get("README.md") ?? ""}\n${token}\n`);
+    const hits = scanSecrets(mutated, allowlist);
+    expect(hits.some((hit) => hit.file === "README.md" && hit.rule === "posthog")).toBe(true);
+    expect(JSON.stringify(hits)).not.toContain(token);
+    expect(hits.every((hit) => hit.masked === maskSecret(token) || hit.file !== "README.md")).toBe(
+      true,
+    );
+
+    const suppressed = scanSecrets(mutated, [
+      ...allowlist,
+      { file: "README.md", text: token, reason: "in-memory fixture" },
+    ]);
+    expect(suppressed.some((hit) => hit.file === "README.md")).toBe(false);
+    const wrongFile = scanSecrets(mutated, [
+      ...allowlist,
+      { file: "docs/guides/sdks.md", text: token, reason: "wrong file" },
+    ]);
+    expect(wrongFile.some((hit) => hit.file === "README.md")).toBe(true);
+
+    const assigned = shapedToken("");
+    mutated.set("README.md", `${files.get("README.md") ?? ""}\nCF_API_TOKEN=${assigned}\n`);
+    const cloudflare = scanSecrets(mutated, allowlist);
+    expect(cloudflare.some((hit) => hit.rule === "cloudflare-assigned")).toBe(true);
+    expect(JSON.stringify(cloudflare)).not.toContain(assigned);
+  });
+
+  it("guide privacy defaults and cache TTLs match the parser constants", () => {
+    const hygiene = read("apps/ingest/src/adapters/hygiene.ts");
+    const config = read("apps/ingest/src/shell/config.ts");
+    const privacy = read("docs/guides/privacy-security-gdpr.md");
+    const operations = read("docs/guides/operations.md");
+    expect(privacyDefaultProblems(hygiene, config, privacy, operations)).toEqual([]);
+    const flipped = hygiene.replace("collectIp: false", "collectIp: true");
+    expect(privacyDefaultProblems(flipped, config, privacy, operations).length).toBeGreaterThan(0);
+
+    const toolDir = path.join(repoRoot, "apps/mcp/src/tools");
+    const sources = readdirSync(toolDir)
+      .filter((name) => name.endsWith(".ts"))
+      .map((name) => readFileSync(path.join(toolDir, name), "utf8"));
+    expect(cacheTtlProblems(operations, sources)).toEqual([]);
+    const slower = operations.replace("`get_status` (5 min)", "`get_status` (6 min)");
+    expect(cacheTtlProblems(slower, sources).length).toBeGreaterThan(0);
+  });
+});

@@ -35,7 +35,7 @@ Why this matters in production:
 
 - **Stable SDK endpoint:** Mobile apps keep sending to `events.example.com` even if you later rotate to a new Hapsu instance.
 - **First-party web collection:** Serving `events.example.com` under your own domain reduces ad-blocker interference compared to third-party endpoints.
-- **Activates MCP metadata caching:** `hapsu-mcp` caches `get_status` (5 min), `resolve_identity` (5 min), `get_user_timeline` (5 min), `list_events` (10 min), `metric_timeseries` (10 min), `funnel` (10 min), and `list_property_keys` (15 min) via the Cloudflare Workers Cache API. `run_sql` and `render_chart` are not cached. **The Workers Cache API is inactive on `*.workers.dev` hostnames** and only caches per Cloudflare data center on custom domains. (Without a custom domain, tools still work normally; each of the original metadata queries scans ~10 MB, under $0.0001.)
+- **Activates MCP metadata caching:** `hapsu-mcp` caches `get_status` (5 min), `resolve_identity` (5 min), `get_user_timeline` (5 min), `list_events` (10 min), `metric_timeseries` (10 min), `funnel` (10 min), and `list_property_keys` (15 min) via the Cloudflare Workers Cache API. `get_schema`, `run_sql`, and `render_chart` are not cached. **The Workers Cache API is inactive on `*.workers.dev` hostnames** and only caches per Cloudflare data center on custom domains. (Without a custom domain, tools still work normally; each of the original metadata queries scans ~10 MB, under $0.0001.)
 
 > **Measured cache latency (PoC 4, 2026-12-01):** On a Custom Domain, warm MCP metadata cache hits measured **p50 4 ms / p95 34 ms** inside Worker `ToolResultCache.fetch` (`cache.lookup_ms`, target p95 < 50 ms) versus **2,165 ms** on a cold Basin SQL miss.
 

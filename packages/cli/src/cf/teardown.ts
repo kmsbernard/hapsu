@@ -33,7 +33,7 @@ import { dropTables, emptyBucket } from "./bucket.ts";
 import { removeInstanceFromConfig } from "./config-store.ts";
 import { deps, type Tokens } from "./context.ts";
 import { discover, existing, type Snapshot } from "./instance.ts";
-import { belongsTo, type InstanceNames, TABLES } from "./naming.ts";
+import { assertTeardownAllowed, belongsTo, type InstanceNames, TABLES } from "./naming.ts";
 import type { DeploySource } from "./source.ts";
 import { runWranglerWithRetry, tail, type WranglerRunner } from "./wrangler.ts";
 
@@ -114,6 +114,8 @@ export async function runTeardown(
   confirmed: boolean,
   options: { yes?: boolean; dryRun?: boolean } = {},
 ): Promise<number> {
+  // Before any account call, including a dry run. Init's failure path comes through here too.
+  assertTeardownAllowed(o.names.instance);
   const d = deps(rawIo);
   const io = redacting(rawIo, {
     deploy: o.tokens.deploy,

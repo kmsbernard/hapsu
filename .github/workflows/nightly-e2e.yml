@@ -104,13 +104,7 @@ jobs:
             echo "No leftover state file; primary teardown already completed cleanly."
             exit 0
           fi
-          INSTANCE=$(node -e '
-            const fs = require("node:fs");
-            const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-            if (typeof data.instance === "string" && /^hapsu-e2e-[a-z0-9]{6}$/.test(data.instance)) {
-              process.stdout.write(data.instance);
-            }
-          ' "$STATE_FILE")
+          INSTANCE=$(node e2e/src/print-fallback-instance.ts e2e "$STATE_FILE" || true)
           if [ -z "$INSTANCE" ]; then
             echo "::warning::State file existed without a valid hapsu-e2e-* instance name."
             rm -f "$STATE_FILE"
