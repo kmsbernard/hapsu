@@ -37,6 +37,8 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: pnpm harness ci-summary --base "origin/${BASE_REF}"
       - uses: astral-sh/setup-uv@v6
+      - name: Analysis quality (simulated app, documented SQL)
+        run: pnpm harness quality --persons 120
       - name: Cleanup job tests (Python)
         run: pnpm --filter @hapsu/jobs test:container
       - name: Data generator tests (Python)

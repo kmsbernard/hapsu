@@ -2,6 +2,7 @@ import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { miniflareBindingsFromCredentials } from "@hapsu/harness/core";
 import credentials from "@hapsu/harness/credentials.json" with { type: "json" };
 import { HarnessLevel1Reporter } from "@hapsu/harness/reporters/level1";
+import { QualityReporter } from "@hapsu/harness/reporters/quality";
 import { defineConfig } from "vitest/config";
 
 const harnessTestConfig = {
@@ -11,6 +12,11 @@ const harnessTestConfig = {
   filterSender: process.env.HARNESS_FILTER_SENDER || undefined,
   filterFixture: process.env.HARNESS_FILTER_FIXTURE || undefined,
   importService: process.env.HAPSU_HARNESS_IMPORT_SERVICE || undefined,
+  // Analysis quality check (harness/quality/README.md), set by `pnpm harness quality`.
+  qualityPersons: process.env.QUALITY_PERSONS ? Number(process.env.QUALITY_PERSONS) : undefined,
+  qualitySeed: process.env.QUALITY_SEED ? Number(process.env.QUALITY_SEED) : undefined,
+  qualityProtocol: process.env.QUALITY_PROTOCOL || undefined,
+  qualityDump: Boolean(process.env.QUALITY_OUT_DIR),
 };
 
 export default defineConfig({
@@ -28,7 +34,7 @@ export default defineConfig({
   ],
   test: {
     reporters: process.env.GITHUB_ACTIONS
-      ? ["default", "github-actions", new HarnessLevel1Reporter()]
-      : ["default", new HarnessLevel1Reporter()],
+      ? ["default", "github-actions", new HarnessLevel1Reporter(), new QualityReporter()]
+      : ["default", new HarnessLevel1Reporter(), new QualityReporter()],
   },
 });

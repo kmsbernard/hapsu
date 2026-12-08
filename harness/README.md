@@ -62,6 +62,10 @@ Every service shares the same two axes (`ingest` and `import`) across three leve
 | **Add a protocol** | First two rows in order; `pnpm harness check` also enforces §6.5 manifest conformance | — | Mapping decision |
 | **Add a webhook source** | Manifest with vendor sender; `render` from published samples → constructed fixtures; mapping-table tests; `pnpm harness check` | First `rows update --first-gen --reason "..."` | Real deliveries triggered in vendor dashboard/sandbox |
 
+### Analysis Quality (`pnpm harness quality`)
+
+The grid above checks that the Worker stores what the spec says. A separate check asks whether the stored rows answer product questions correctly: it simulates an app, replays it through the real Worker for each protocol, and compares what the documented SQL answers with what the simulation knows happened. Run it when you add an adapter, add a route or SDK generation to one, change a mapping rule that touches identity, time or the promoted columns, or change a recipe in `docs/guides/sql-guide.md`. It is not a cell of the grid and uses nothing from `harness/core/` but two encoding helpers. See [quality/README.md](./quality/README.md).
+
 ### Adding a Service (Zero Shared-Code Edits)
 
 - **New SDK protocol**: add `harness/protocols/<protocol>/` (`classify`, `decode`, `events`, `findKeys`, `extractUserAgents`, `render`, `stubResponses`, `senders`), register in `harness/protocols/index.ts`, add drivers + brief mapping-table tests. Do not edit `harness/core/`, replay tests, or other manifests.
