@@ -3,7 +3,9 @@
  * the PoC 1 dataset by poc/1/golden/record.ts, without network.
  *
  * A fake engine answers only the exact (kind, SQL) pairs the recording saw, in order. So a
- * change to any tool's SQL fails here until the goldens are re-recorded on Basin SQL, and a
+ * change to any tool's SQL fails here until the goldens are re-recorded on Basin SQL or the
+ * change is written out in `revisedSql` below (which replays the old rows against the new SQL
+ * text and is therefore no evidence that the new SQL ran on Basin), and a
  * change to how a tool turns the engine's answer into its envelope fails the output comparison.
  * Ground-truth checks the recorder stored (PoC 1 ground_truth.json / local_truth.json) must hold.
  *
@@ -71,6 +73,10 @@ function revisedSql(sql: string): string {
     .replace(
       "received_at, to_id\n",
       "received_at, CASE WHEN to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, to_id\n",
+    )
+    .replace(
+      "MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,",
+      "MAX(CASE WHEN side = 2 AND edge_type IN ('identify', 'observed') THEN 1 ELSE 0 END)\n             OVER (PARTITION BY project_id, node) AS is_target,",
     )
     .replace(
       "AND is_target = 0 AND rn = 1\n",

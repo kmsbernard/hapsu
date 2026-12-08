@@ -47,6 +47,9 @@ export const eventKindField = z.enum(EVENT_KINDS);
 
 /**
  * Single-scan cycle-safe, tombstone-safe `first_edge` CTE over `identity_edges` (brief 6.3, PoC 1).
+ * `is_target` counts identify/observed edges only: an `alias` edge takes no part in the merge,
+ * so it must not block one either (an alias that names an anonymous ID as its target would
+ * otherwise cancel that ID's identify edge).
  * Shared by `metric_timeseries` and `funnel` so identity-merge rules never drift.
  */
 export function firstEdgeCte(namespace: string, project: string | undefined): string {
@@ -55,7 +58,8 @@ export function firstEdgeCte(namespace: string, project: string | undefined): st
   SELECT project_id, from_id, to_id
   FROM (
     SELECT project_id, from_id, to_id, side, edge_type,
-           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,
+           MAX(CASE WHEN side = 2 AND edge_type IN ('identify', 'observed') THEN 1 ELSE 0 END)
+             OVER (PARTITION BY project_id, node) AS is_target,
            ROW_NUMBER() OVER (
              PARTITION BY project_id, node
              ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,

@@ -269,12 +269,16 @@ of `identity_edges` (every partition, open or closed):
 
 ```sql
 -- anonymous IDs the target solely and first owns (brief 6.3 standard interpretation)
-sole(P, U) = SELECT from_id FROM identity_edges
-             WHERE project_id = P AND to_id = U AND edge_type IN ('identify', 'observed')
-               AND from_id NOT IN (SELECT to_id FROM identity_edges WHERE project_id = P)  -- cycle defence
+sole(P, U) = SELECT e.from_id FROM identity_edges e
+             WHERE e.project_id = P AND e.to_id = U AND e.edge_type IN ('identify', 'observed')
+               AND e.from_id NOT IN (SELECT to_id FROM identity_edges WHERE project_id = P
+                                   AND edge_type IN ('identify', 'observed'))             -- cycle defence
                AND NOT EXISTS (SELECT 1 FROM identity_edges e2                          -- no other owner,
-                               WHERE e2.project_id = P AND e2.from_id = from_id        -- any edge type
+                               WHERE e2.project_id = P AND e2.from_id = e.from_id      -- any edge type
                                  AND e2.to_id <> U)
+               AND NOT EXISTS (SELECT 1 FROM identity_edges e3                          -- nor an alias from
+                               WHERE e3.project_id = P AND e3.to_id = e.from_id        -- anyone else
+                                 AND e3.edge_type = 'alias' AND e3.from_id <> U)
 conflicts(P, U) = shared candidates whose first attributing owner is U,
                   or a conflict tombstone carried from an earlier batch
 
@@ -289,7 +293,7 @@ UPDATE identity_edges SET to_id = <tombstone>, event_id = <tombstone>
 ```
 
 **Shared devices.** An anonymous ID linked to multiple owners (any edge type, including
-`alias`) keeps its `user_id IS NULL` rows. Only erasing its first identify/observed owner
+`alias` in either direction) keeps its `user_id IS NULL` rows. Only erasing its first identify/observed owner
 rewrites that owner's edge to `hapsu:erased:<16 hex>`; later owners' edges are deleted.
 The shared MCP/cleanup ordering is `(received_at, tombstone-first, to_id)`, where the middle
 key is 0 for `hapsu:erased:` and 1 otherwise. MCP removes tombstone winners only after
