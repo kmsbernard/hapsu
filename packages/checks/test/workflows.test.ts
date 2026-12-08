@@ -271,4 +271,37 @@ describe("workflow fail-closed secrets and drift issues", () => {
       expect(String(step.env?.HAPSU_NO_STORED_AUTH)).toBe("1");
     }
   });
+
+  it("runs merge-gate on pull requests and reviews, read-only", () => {
+    const raw = readFileSync(path.join(repoRoot, ".github/workflows/merge-gate.yml"), "utf8");
+    const doc = asRecord(parse(raw), "merge-gate.yml");
+    expect(doc.name).toBe("Merge Gate");
+    const on = asRecord(doc.on, "merge-gate on");
+    const pull = asRecord(on.pull_request, "merge-gate pull_request");
+    expect(stringList(pull.types, "merge-gate pull_request types")).toEqual([
+      "opened",
+      "synchronize",
+      "edited",
+      "reopened",
+      "labeled",
+      "unlabeled",
+    ]);
+    expect(on).toHaveProperty("pull_request_review");
+    expect(on.pull_request_review).toBeNull();
+    expect(doc.permissions).toEqual({ contents: "read", "pull-requests": "read" });
+    expect(raw).not.toMatch(/:\s*write\b/);
+    expect(raw).not.toMatch(/secrets\./);
+    expect(raw).toContain("github.token");
+    expect(raw).toContain("GITHUB_TOKEN");
+    expect(raw).not.toMatch(/CF_API_TOKEN|CF_ACCOUNT_ID|HARNESS_/);
+    expect(raw).toContain("packages/checks/src/merge-gate.ts");
+
+    const jobs = asRecord(doc.jobs, "merge-gate jobs");
+    const job = asRecord(jobs["merge-gate"], "merge-gate job");
+    expect(job.name).toBe("merge-gate");
+    expect(job.permissions).toBeUndefined();
+    const uses = [...raw.matchAll(/uses:\s*(\S+)/g)].map((match) => match[1] ?? "");
+    expect(uses.length).toBeGreaterThan(0);
+    for (const use of uses) expect(use).toMatch(/@[0-9a-f]{40}$/);
+  });
 });
