@@ -287,13 +287,17 @@ describe("workflow fail-closed secrets and drift issues", () => {
     }
   });
 
-  it("runs merge-gate on pull requests and reviews, read-only", () => {
+  it("runs merge-gate from the base checkout, read-only", () => {
     const raw = readFileSync(path.join(repoRoot, ".github/workflows/merge-gate.yml"), "utf8");
     const doc = asRecord(parse(raw), "merge-gate.yml");
     expect(doc.name).toBe("Merge Gate");
     const on = asRecord(doc.on, "merge-gate on");
-    const pull = asRecord(on.pull_request, "merge-gate pull_request");
-    expect(stringList(pull.types, "merge-gate pull_request types")).toEqual([
+    // pull_request and pull_request_review load the workflow from the merge
+    // branch, so a head could replace this file. pull_request_target loads it
+    // from the default branch.
+    expect(Object.keys(on).sort()).toEqual(["pull_request_target"]);
+    const pull = asRecord(on.pull_request_target, "merge-gate pull_request_target");
+    expect(stringList(pull.types, "merge-gate pull_request_target types")).toEqual([
       "opened",
       "synchronize",
       "edited",
@@ -301,20 +305,57 @@ describe("workflow fail-closed secrets and drift issues", () => {
       "labeled",
       "unlabeled",
     ]);
-    expect(on).toHaveProperty("pull_request_review");
-    expect(on.pull_request_review).toBeNull();
     expect(doc.permissions).toEqual({ contents: "read", "pull-requests": "read" });
     expect(raw).not.toMatch(/:\s*write\b/);
     expect(raw).not.toMatch(/secrets\./);
     expect(raw).toContain("github.token");
     expect(raw).toContain("GITHUB_TOKEN");
     expect(raw).not.toMatch(/CF_API_TOKEN|CF_ACCOUNT_ID|HARNESS_/);
-    expect(raw).toContain("packages/checks/src/merge-gate.ts");
+    expect(raw).not.toContain("head.sha");
+    expect(raw).not.toContain("head.ref");
+    expect(raw).not.toMatch(/refs\/pull/);
+    expect(raw).not.toMatch(/\b(pnpm|npm|yarn|npx|bun)\b/);
 
     const jobs = asRecord(doc.jobs, "merge-gate jobs");
     const job = asRecord(jobs["merge-gate"], "merge-gate job");
     expect(job.name).toBe("merge-gate");
     expect(job.permissions).toBeUndefined();
+    if (!Array.isArray(job.steps)) throw new Error("merge-gate steps are not a list");
+    const steps = job.steps.map((step, index) => asRecord(step, `steps[${String(index)}]`));
+    const checkouts = steps.filter(
+      (step) => typeof step.uses === "string" && step.uses.startsWith("actions/checkout@"),
+    );
+    expect(checkouts).toHaveLength(1);
+    const checkout = checkouts[0];
+    if (checkout === undefined) throw new Error("missing checkout");
+    const checkoutWith = asRecord(checkout.with, "checkout with");
+    const baseSha = "$" + "{{ github.event.pull_request.base.sha }}";
+    expect(checkoutWith.ref).toBe(baseSha);
+    expect(checkoutWith["fetch-depth"]).toBe(1);
+    expect(checkoutWith["persist-credentials"]).toBe(false);
+
+    const setup = steps.find(
+      (step) => typeof step.uses === "string" && step.uses.startsWith("actions/setup-node@"),
+    );
+    const setupWith = asRecord(setup?.with, "setup-node with");
+    expect(setupWith["node-version-file"]).toBe(".nvmrc");
+
+    const runs = steps
+      .map((step) => step.run)
+      .filter((run): run is string => typeof run === "string");
+    expect(runs).toEqual(["node --experimental-strip-types packages/checks/src/merge-gate.ts"]);
+    for (const run of runs) expect(run).not.toContain("${{");
+    const gate = steps.find((step) => step.run === runs[0]);
+    const env = asRecord(gate?.env, "merge-gate env");
+    expect(Object.keys(env).sort()).toEqual([
+      "GITHUB_API_URL",
+      "GITHUB_EVENT_PATH",
+      "GITHUB_REPOSITORY",
+      "GITHUB_TOKEN",
+      "HAPSU_BASE_SHA",
+    ]);
+    expect(env.HAPSU_BASE_SHA).toBe(baseSha);
+
     const uses = [...raw.matchAll(/uses:\s*(\S+)/g)].map((match) => match[1] ?? "");
     expect(uses.length).toBeGreaterThan(0);
     for (const use of uses) expect(use).toMatch(/@[0-9a-f]{40}$/);

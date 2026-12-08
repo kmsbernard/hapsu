@@ -1,6 +1,6 @@
 # Review records
 
-The `merge-gate` job (`.github/workflows/merge-gate.yml`) is the independent-review check. It is advisory until branch protection or a ruleset is available. The workflow does not change protection. Until then, main-health remains the safety net for the CI `check` job.
+The `merge-gate` job (`.github/workflows/merge-gate.yml`) is the independent-review check. It runs on `pull_request_target`. GitHub loads that workflow file from the default branch. The job checks out only the pull request base SHA and runs that copy of `packages/checks/src/merge-gate.ts`. The head is not checked out, and its code is not run. Changed files, the review record at the head, labels, and the body are read through the GitHub API. It is advisory until branch protection or a ruleset is available. The workflow does not change protection. Until then, main-health remains the safety net for the CI `check` job.
 
 A pull request passes the review part of the check in either of these ways. The review record is the working path. The GitHub review stays in the check.
 
@@ -9,6 +9,8 @@ A pull request passes the review part of the check in either of these ways. The 
 An APPROVED review whose `commit_id` is the pull request head SHA, from a login other than the author. The comparison is case-insensitive after trimming. A review on an older SHA does not count. An approval by the author does not count.
 
 There is no second GitHub identity, so this path cannot pass today. That gap is on the G-07 row in `docs/work-plan.md`.
+
+Submitting a review does not by itself start this job. `pull_request_review` runs from the merge branch, so the workflow does not use that event. The approval is read the next time `pull_request_target` runs (a push, an edit, or a label change).
 
 ## Review record
 
@@ -38,7 +40,12 @@ If the pull request diff touches a contract path, the pull request also needs a 
 
 Adding a review record does not approve a contract change. The label or trailer has to match the current head.
 
-Contract paths are listed in `.github/CODEOWNERS`: `packages/schema/`, the public `@hapsu/core` modules (`packages/core/src/index.ts` and the modules it re-exports; `packages/core/src/webcrypto.ts` is not exported), and `harness/core/` (every module is re-exported from `harness/core/index.ts`).
+Contract paths are listed in `.github/CODEOWNERS` and enforced by `isContractPath` in `packages/checks/src/merge-gate.ts`:
+
+- `packages/schema/`
+- the public `@hapsu/core` modules (`packages/core/src/index.ts` and the modules it re-exports; `packages/core/src/webcrypto.ts` is not exported)
+- `harness/core/` (every module is re-exported from `harness/core/index.ts`)
+- the gate's own files, in `GATE_CONTRACT_FILES`: `packages/checks/src/merge-gate.ts` (the checker, including `isContractPath`, `GATE_CONTRACT_FILES`, and `MINSIK_APPROVAL_PATHS`), `.github/workflows/merge-gate.yml`, `.github/CODEOWNERS`, and every module the gate imports (`packages/checks/src/pr-template.ts` for the template, `packages/checks/src/spec-trace.ts` for the G2 `readTaskRow` read). Each entry is one exact path. A pull request that edits one of these needs `contract-approved`. The job still runs the base copy; the label is what lets that edit become the next base.
 
 ## Minsik approval
 

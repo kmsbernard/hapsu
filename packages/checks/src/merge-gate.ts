@@ -20,11 +20,23 @@
  *   file (an empty diff counts). A compare of 300 files, or a missing compare,
  *   does not pass. Front matter is flat scalars, parsed here so the workflow
  *   does not install packages.
+ * - The workflow event is pull_request_target, so GitHub loads
+ *   .github/workflows/merge-gate.yml from the default branch. The job checks
+ *   out only the pull request base SHA and runs this file from that checkout.
+ *   The head is not checked out, and its code is not executed. Changed files,
+ *   the review record, labels, and the body come from the GitHub API.
+ *   pull_request_review is not a trigger: that event's ref is the merge
+ *   branch, so the head's copy of the workflow would run. An APPROVED review
+ *   is still read on the next pull_request_target run.
  * - Contract paths are packages/schema/, the public @hapsu/core files
  *   (src/index.ts and the modules it re-exports; src/webcrypto.ts is not
- *   exported), and harness/core/ (index.ts re-exports every module there).
- *   Approval looks at the pull request file list, including a rename's old
- *   path. The review-record follow-up diff does not waive that.
+ *   exported), harness/core/ (index.ts re-exports every module there), and
+ *   GATE_CONTRACT_FILES. That list is this file (isContractPath,
+ *   GATE_CONTRACT_FILES, and MINSIK_APPROVAL_PATHS), the workflow, CODEOWNERS,
+ *   and every module this file imports (pr-template.ts for the template,
+ *   spec-trace.ts for the G2 readTaskRow read). Approval looks at the pull
+ *   request file list, including a rename's old path. The review-record
+ *   follow-up diff does not waive that.
  * - A label contract-approved:<prefix> or a trailer Contract-Approved: <sha>
  *   matches when the value is a hex prefix of the head at least 7 characters
  *   long. The label has no space after the colon. The trailer key is read
@@ -67,6 +79,21 @@ export const CORE_PUBLIC_FILES = [
   "packages/core/src/json.ts",
   "packages/core/src/strings.ts",
   "packages/core/src/time.ts",
+] as const;
+
+/**
+ * Exact paths that need contract-approved because they are the gate.
+ * This file defines isContractPath, this list, and MINSIK_APPROVAL_PATHS.
+ * The workflow is the job that runs the gate. CODEOWNERS is the other copy
+ * of the contract set. The remaining entries are the local modules this file
+ * imports. An entry is one path, not a directory.
+ */
+export const GATE_CONTRACT_FILES = [
+  ".github/CODEOWNERS",
+  ".github/workflows/merge-gate.yml",
+  "packages/checks/src/merge-gate.ts",
+  "packages/checks/src/pr-template.ts",
+  "packages/checks/src/spec-trace.ts",
 ] as const;
 
 const HEX_SHA = /^[0-9a-f]{7,64}$/i;
@@ -236,7 +263,8 @@ export function isContractPath(file: string): boolean {
   const rel = normalizeRepoPath(file);
   if (rel === "packages/schema" || rel.startsWith("packages/schema/")) return true;
   if (rel === "harness/core" || rel.startsWith("harness/core/")) return true;
-  return (CORE_PUBLIC_FILES as readonly string[]).includes(rel);
+  if ((CORE_PUBLIC_FILES as readonly string[]).includes(rel)) return true;
+  return (GATE_CONTRACT_FILES as readonly string[]).includes(rel);
 }
 
 export function shaPrefixMatches(token: string, head: string): boolean {
