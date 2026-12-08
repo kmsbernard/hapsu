@@ -11,12 +11,17 @@ import type { ReserveReply, ReserveRequest } from "./object.ts";
  * How much it reserves adapts to what the isolate spends:
  *
  * - it first asks for FIRST_CHUNK_BYTES (64 KB);
- * - when it comes back within the hour with at least half of its newest grant spent, it asks
- *   for twice as much, up to the chunk of the budgets (config.ts: 8 MB with the defaults);
+ * - when it comes back within the hour having spent at least half as much as its newest
+ *   grant since that grant, its size doubles, up to the chunk of the budgets (config.ts: 8 MB
+ *   with the defaults). The size is what it asks for by default; a larger single request or
+ *   burst is asked for as below and does not change the size;
  * - when an hour ends, the next request is at most twice what the isolate spent in that hour
  *   (never below the first size);
- * - requests already waiting for the answer are asked for in full, and a request larger than
- *   the current size is asked for exactly.
+ * - requests already waiting for the answer are asked for too, up to one chunk, and a request
+ *   larger than the current size is asked for exactly.
+ *
+ * The first size is the chunk itself when the chunk is below 64 KB (budgets under 800 MB a
+ * day or 96 MB an hour, or a lower QUOTA_CHUNK_BYTES).
  *
  * So a busy isolate reaches the full chunk after seven more calls and then calls once per
  * chunk (with 5 KB requests, one call per ~1,600 requests). A burst on a new isolate usually
@@ -111,6 +116,8 @@ interface KeyState {
   grantedThisHour: number;
   /** Size of the newest grant applied, 0 once a call fails, is refused or the hour ends. */
   lastGrant: number;
+  /** Bytes let through on grants since `lastGrant` was applied. */
+  spentSinceGrant: number;
   /** Bytes of the requests of this key being decided right now, the one asking included. */
   demand: number;
   last: "none" | "granted" | "refused";
@@ -161,6 +168,7 @@ export class QuotaGate {
         if (s.expiresAt <= now) this.expire(s);
         if (s.bytes >= bytes) {
           s.bytes -= bytes;
+          s.spentSinceGrant += bytes;
           return { allowed: true, source, ...(call && { call }) };
         }
         if (s.refusal !== null && s.refusedUntil > now) {
@@ -200,6 +208,7 @@ export class QuotaGate {
         chunk: this.firstChunk,
         grantedThisHour: 0,
         lastGrant: 0,
+        spentSinceGrant: 0,
         demand: 0,
         last: "none",
         lastGrantExpiresAt: 0,
@@ -235,6 +244,7 @@ export class QuotaGate {
     s.bytes = 0;
     s.grantedThisHour = 0;
     s.lastGrant = 0;
+    s.spentSinceGrant = 0;
   }
 
   private emergency(
@@ -272,17 +282,22 @@ export class QuotaGate {
     const debt = s.debt;
     s.debt = 0;
     const sequence = ++s.reservationSequence;
-    // Back for more with at least half of the newest grant spent: ask for twice as much, up
-    // to the chunk of the budgets (config.ts). Not after a failed or refused call, and not
-    // when the grant is mostly unspent and the request is simply larger than it.
-    if (s.lastGrant > 0 && s.expiresAt > started && s.bytes * 2 <= s.lastGrant) {
+    // Back for more having spent at least half as much as the newest grant since it came: ask
+    // for twice as much, up to the chunk of the budgets (config.ts). Not after a failed or
+    // refused call, and not when little was spent and the request is simply larger than what
+    // is left. What was spent is counted, not what is left: bytes carried over from earlier
+    // grants would otherwise keep an isolate at a small size for good.
+    if (s.lastGrant > 0 && s.expiresAt > started && s.spentSinceGrant * 2 >= s.lastGrant) {
       s.chunk = Math.min(this.config.chunkBytes, s.chunk * 2);
     }
     // Requests already waiting for this answer are known demand, not a guess: ask for them
-    // too, so a burst on a new isolate is not served one small grant at a time.
+    // too, so a burst on a new isolate is not served one small grant at a time. Up to one
+    // chunk: a waiting request may still be refused, and its bytes would then sit here
+    // unspent while other isolates of the key go without.
+    const waiting = Math.min(s.demand - s.bytes, this.config.chunkBytes);
     const request: ReserveRequest = {
       min: need,
-      want: Math.max(s.chunk, need, s.demand - s.bytes),
+      want: Math.max(s.chunk, need, waiting),
       debt,
     };
     // The answer is applied whenever it arrives, even after the timeout: a late grant is
@@ -316,7 +331,10 @@ export class QuotaGate {
           s.expiresAt = reply.expiresAt;
           s.bytes += reply.granted;
           s.grantedThisHour += reply.granted;
-          if (newestReply) s.lastGrant = reply.granted;
+          if (newestReply) {
+            s.lastGrant = reply.granted;
+            s.spentSinceGrant = 0;
+          }
         }
         if (newestReply) {
           s.last = "granted";

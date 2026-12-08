@@ -10,7 +10,7 @@ Hapsu runs on Cloudflare's pay-as-you-go serverless primitives with minimal idle
 
 ## 1. Monthly Cost Estimate (Pay-as-You-Go)
 
-*Simulation assumptions: 0.8–3 KB uncompressed JSON per event (Segment ~1 KB; PostHog RN with `$` keys 2–3 KB), average 3–20 events/request, ~7× Parquet compression, 365-day retention (steady state at 6 months). `WriteKeyQuota` DO (8 MB chunk reservations) and weekly TTL add ~$0.*
+*Simulation assumptions: 0.8–3 KB uncompressed JSON per event (Segment ~1 KB; PostHog RN with `$` keys 2–3 KB), average 3–20 events/request, ~7× Parquet compression, 365-day retention (steady state at 6 months). `WriteKeyQuota` DO (reservations of up to 8 MB) and weekly TTL add ~$0.*
 
 | Component | 10M events / mo | 50M events / mo | 100M events / mo | Unit pricing & sensitivity |
 |---|---|---|---|---|
@@ -73,7 +73,7 @@ Maximum burst across a UTC hour boundary (fixed windows):
 
 Each Worker isolate reserves part of a key's budget from the quota Durable Object and spends it locally. What it reserves and does not spend before the UTC hour ends is lost to the key, so a key whose traffic is spread over many isolates could be refused before it has sent its budget. Two rules keep that loss small.
 
-**1. An isolate reserves in proportion to what it spends.** It first asks for 64 KB. When it comes back within the hour with at least half of its last reservation spent, it asks for twice as much, up to the chunk below. When an hour ends, its next reservation is at most twice what it spent in that hour (never below 64 KB). A new isolate sending small requests therefore reserves less than twice what it sends, plus 64 KB, in its first hour.
+**1. An isolate reserves in proportion to what it spends.** Its reservation size starts at 64 KB (or at the chunk below, if that is smaller). When it comes back within the hour having spent at least half as much as its last reservation, the size doubles, up to the chunk. When an hour ends, the size becomes at most twice what it spent in that hour (never below the starting size). A single request larger than the size is reserved for exactly, without changing the size. A new isolate sending small requests therefore reserves less than twice what it sends, plus 64 KB, in its first hour.
 
 **2. The largest reservation (the chunk) follows the budgets.**
 
@@ -90,7 +90,7 @@ How many isolates can each reserve once for a key before its budget is used up b
 | `2 GB` / `400 MB` | `160 KB` | 6,250 | 31,250 |
 
 - **A busy isolate** reaches the full chunk after seven more calls to the Durable Object and from then on calls it once per chunk (with 8 MB: ~1,600 5 KB requests per call; ~3,750 calls/day at 30 GB/day).
-- **A burst on a new isolate** usually takes two calls instead of one: the first knows only its own request, the second reserves for everything waiting.
+- **A burst on a new isolate** usually takes two calls instead of one: the first knows only its own request, the second reserves for what is waiting, up to one chunk per call.
 - **What can still be lost**: an isolate whose traffic falls sharply loses the unspent part of its last large reservation and, in its next active hour, up to one more chunk; after that it is back to what it spends. So a key at its budget can be refused somewhat before the budget is fully sent. A legitimate key with the default headroom does not get there.
 - `QUOTA_CHUNK_BYTES` only sets the largest chunk; raising it above the budgets' chunk has no effect. A deployment that had set it higher, or lowered its budgets while keeping 8 MB, gets the smaller chunk after `hapsu upgrade`.
 - A per-key budget set in Data Studio (below) does not change the chunk. If you lower one key far below the deployment's budgets, also lower `QUOTA_CHUNK_BYTES`: busy isolates still grow to the deployment's chunk.

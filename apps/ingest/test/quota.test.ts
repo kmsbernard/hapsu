@@ -120,7 +120,8 @@ describe("chunk size follows the budgets (config.ts)", () => {
     ],
     [12_499, 12 * GB, MAX, 1, "never below one byte (daily)"],
     [100 * GB, 1_499, MAX, 1, "never below one byte (hourly)"],
-    [25_000, 3_001, MAX, 2, "rounds down"],
+    [37_499, 12 * GB, MAX, 2, "rounds down (daily: 37,499 / 12,500 = 2.99...)"],
+    [100 * GB, 4_499, MAX, 2, "rounds down (hourly: 4,499 / 1,500 = 2.99...)"],
   ];
   it.each(rows)("daily %i, hourly %i, largest %i -> %i (%s)", (daily, hourly, max, expected) => {
     const chunk = chunkBytesFor(daily, hourly, max);
@@ -630,6 +631,35 @@ describe("adaptive reservations (gate.ts)", () => {
     expect(wants).toEqual([64 * KB, 64 * KB, 64 * KB, 128 * KB, 64 * KB, 64 * KB]);
   });
 
+  it("bytes carried over do not keep it small: requests as large as the size still double it", async () => {
+    const { wants, reserve } = recorder();
+    const gate = new QuotaGate(config({ chunkBytes: 8 * MB }), () => T0);
+    const id = keyId();
+    await gate.admit(id, 1, reserve); // 64 KB granted, 63,999 carried from here on
+    await gate.admit(id, 64 * KB, reserve); // 1 B spent since the grant: same size
+    await gate.admit(id, 64 * KB, reserve); // 64 KB spent since the grant: doubles
+    await gate.admit(id, 64 * KB, reserve); // fits in what is left
+    await gate.admit(id, 64 * KB, reserve);
+    expect(wants).toEqual([64 * KB, 64 * KB, 128 * KB, 256 * KB]);
+  });
+
+  it("waiting requests are asked for up to one chunk, not beyond", async () => {
+    const wants: number[] = [];
+    const reserve: Reserver = async (_k, req) => {
+      wants.push(req.want);
+      await new Promise((r) => setTimeout(r, 5));
+      return { granted: req.want, expiresAt: T0 + HOUR };
+    };
+    const gate = new QuotaGate(config({ chunkBytes: 160 * KB }), () => T0);
+    const id = keyId();
+    const results = await Promise.all(
+      Array.from({ length: 50 }, () => gate.admit(id, 10 * KB, reserve)),
+    );
+    expect(results.every(allowed)).toBe(true);
+    // 64 KB for the first; then the 44 still waiting (436 KB) are asked for one chunk at a time.
+    expect(wants).toEqual([64 * KB, 160 * KB, 160 * KB, 160 * KB]);
+  });
+
   // The next hour asks for at most twice what the hour spent, never more than before and
   // never less than 64 KB. Each row: what the isolate sends in hour 1 in 4 KB requests, the
   // size it reached in that hour, and what it asks for first in hour 2.
@@ -1015,9 +1045,11 @@ describe("isolate gate failure modes", () => {
 
   it("a slow object times out after 2 s; its late grant is still used", async () => {
     let release: (reply: ReserveReply) => void = () => {};
-    let calls = 0;
-    const slow: Reserver = () => {
-      calls++;
+    const wants: number[] = [];
+    // The first call hangs until released; later ones answer at once.
+    const slow: Reserver = async (_k, req) => {
+      wants.push(req.want);
+      if (wants.length > 1) return { granted: req.want, expiresAt: periods(Date.now()).hourEnd };
       return new Promise((resolve) => {
         release = resolve;
       });
@@ -1030,12 +1062,15 @@ describe("isolate gate failure modes", () => {
     // No earlier grant: both fail closed, after one shared call.
     expect(a).toMatchObject({ allowed: false, reason: "unavailable", error: "QuotaTimeout" });
     expect(b).toMatchObject({ allowed: false, reason: "unavailable" });
-    expect(calls).toBe(1);
-    release({ granted: MB, expiresAt: periods(Date.now()).hourEnd });
+    expect(wants).toEqual([FIRST_CHUNK_BYTES]);
+    release({ granted: FIRST_CHUNK_BYTES, expiresAt: periods(Date.now()).hourEnd });
     await new Promise((r) => setTimeout(r, 0));
     // The late grant cleared the fault and is spent without another call.
-    expect((await gate.admit(id, 100, slow)).allowed).toBe(true);
-    expect(calls).toBe(1);
+    expect((await gate.admit(id, 40_000, slow)).allowed).toBe(true);
+    expect(wants).toHaveLength(1);
+    // It counts as the newest grant: with more than half of it spent, the next call doubles.
+    expect((await gate.admit(id, 40_000, slow)).allowed).toBe(true);
+    expect(wants).toEqual([FIRST_CHUNK_BYTES, 2 * FIRST_CHUNK_BYTES]);
   });
 
   it("a reply that grants less than asked without refusing is treated as a fault", async () => {
