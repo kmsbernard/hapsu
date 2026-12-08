@@ -1,6 +1,9 @@
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
+// CI sets HAPSU_VITEST_REPORT_DIR so the skip guard can see skipped tests.
+const reportDir = process.env.HAPSU_VITEST_REPORT_DIR;
+
 export default defineConfig({
   plugins: [
     cloudflareTest({
@@ -19,4 +22,12 @@ export default defineConfig({
       },
     }),
   ],
+  ...(reportDir
+    ? {
+        test: {
+          reporters: ["default", "json"],
+          outputFile: { json: `${reportDir}/hapsu-mcp.json` },
+        },
+      }
+    : {}),
 });

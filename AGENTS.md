@@ -16,6 +16,8 @@ If they conflict: brief and spec > work plan > this file. If you think the brief
 - Every spec rule your change touches has a test. Decision tables and mapping tables are tested row by row.
 - `pnpm check` passes on Node 24 with pnpm 10, and so does everything CI runs (`.github/workflows/ci.yml` runs more than `pnpm check`).
 - A check that could not run is reported as not run, never as passed. Empty secrets fail the job: `packages/checks/test/workflows.test.ts`.
+- Every `test` script and every `test_*.py` / `*_test.py` runs in `.github/workflows/ci.yml`, or is listed in `packages/checks/ci-allowlist.json` with a reason and `expires_when` (`packages/checks/test/ci-coverage.test.ts`).
+- A Vitest skip fails CI unless it is listed in `packages/checks/skip-allowlist.json` with a reason and `expires_when`. Workflows do not set `HARNESS_SKIP_GOLDEN`, `HARNESS_FILTER_*`, or `QUALITY_*` (`packages/checks/test/workflows.test.ts`). In GitHub Actions, python-parity fails when neither `uv` nor `python3` can run; a local run without Python may still skip.
 - Whatever you built differently from the spec, and every decision the spec did not cover, is written down where the reviewer will see it.
 - Someone other than the implementer has reviewed it.
 - The work plan matches reality when you finish.
