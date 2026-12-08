@@ -2,7 +2,7 @@
 # Point Node at .nvmrc and pnpm at packageManager. Installs nothing else:
 # no Xcode, no Android SDK, no nvm, no fnm, no Maestro.
 # Default is dry-run. --apply runs the printed commands.
-# The first real run is a tool install and needs Hangang's approval.
+# The first real run is a tool install and needs the PM's approval (brief amendment 15).
 # This script does not ask for that approval and does not record it.
 # Bash 3.2 and newer.
 
@@ -127,7 +127,7 @@ echo "bootstrap: pnpm=$PNPM_STATUS ($(field "$PNPM_LINE" 3))"
 echo "bootstrap: version_manager=$MANAGER"
 if [ "$MODE" = "dry-run" ]; then
   echo "bootstrap: dry-run is the default. No command will be executed."
-  echo "bootstrap: --apply changes Node and pnpm only. The first real run needs Hangang's approval (tool install). This script does not ask."
+  echo "bootstrap: --apply changes Node and pnpm only. The first real run needs the PM's approval (tool install, brief amendment 15). This script does not ask."
 else
   echo "bootstrap: APPLY. Changing Node and pnpm. Nothing else will be installed."
 fi

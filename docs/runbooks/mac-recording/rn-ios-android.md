@@ -17,11 +17,11 @@ The human tap list in [poc/5/rn-recorder/CHECKLIST.md](../../../poc/5/rn-recorde
 | mixpanel | `rn-android` | Android Emulator |
 | mixpanel | `rn-js` | Simulator or emulator, with `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` |
 
-`rn-legacy` is Segment React Native 2.20.5. The current sample app is pinned to 2.24.2. There is no legacy app variant in this kit. Do not change the pin in the sample app. Stop `BLOCKED_NEEDS_HUMAN`. The report asks Minsik for a waiver because the legacy sender will not build in this app (Q4). Do not delete fixtures.
+`rn-legacy` is Segment React Native 2.20.5. The current sample app is pinned to 2.24.2. There is no legacy app variant in this kit. Do not change the pin in the sample app. Stop `BLOCKED_NEEDS_HUMAN`. The report asks the PM for a waiver because the legacy sender will not build in this app (Q4, brief amendment 15). Do not delete fixtures.
 
 ## What a device recording does not include
 
-Do not construct these into a device recording. They stay constructed, and the waiver text is Minsik's (Q2). Stop `BLOCKED_NEEDS_HUMAN` if a scenario needs one of them and no waiver is already recorded. Do not edit a manifest.
+Do not construct these into a device recording. They stay constructed, and the waiver text is the PM's (Q2, brief amendment 15). Stop `BLOCKED_NEEDS_HUMAN` if a scenario needs one of them and no waiver is already recorded. Do not edit a manifest.
 
 - IDFA and other ad IDs
 - push tokens
@@ -121,7 +121,7 @@ Then:
 git push -u origin HEAD
 ```
 
-That uses the Mac's existing `gh` login. Do not pass a token. Do not run `gh pr create`. Do not merge. Mul opens the pull request. Hangang merges when CI is green and the diff stays inside the list above.
+That uses the Mac's existing `gh` login. Do not pass a token. Do not run `gh pr create`. Do not merge. Mul opens the pull request. The PM merges when CI is green and the diff stays inside the list above (brief amendment 15).
 
 The report lists the branch, the sender, verify's one-line result, the files committed, and any reencoded-wire line left for Mul. No raw request bodies.
 

@@ -2,7 +2,7 @@
 
 Read-only check, then repair. The check is [env-check.sh](../../../poc/5/rn-recorder/agent/env-check.sh). It prints one JSON report and does not install, boot, or write the repo. The exit code is 1 when a required item is `missing` or `mismatch`. `--self-test` is for CI. A passing self-test does not mean this Mac is ready. Read `required_ok` in a normal run.
 
-Repair of Node and pnpm is [bootstrap.sh](../../../poc/5/rn-recorder/agent/bootstrap.sh). Dry-run is the default. `--apply` is a tool install. The first real run needs the approval block in [approvals.md](./approvals.md) with approver Hangang. The script does not install nvm, fnm, Xcode, Android packages, Maestro, or cloudflared.
+Repair of Node and pnpm is [bootstrap.sh](../../../poc/5/rn-recorder/agent/bootstrap.sh). Dry-run is the default. `--apply` is a tool install. The first real run needs the approval block in [approvals.md](./approvals.md) with approver the PM (brief amendment 15). The script does not install nvm, fnm, Xcode, Android packages, Maestro, or cloudflared.
 
 Every harness command in a session sets `HAPSU_NO_STORED_AUTH=1`.
 
@@ -62,9 +62,9 @@ An arm64 Mac (`uname -m`) needs an arm64 Android system image. The check does no
 
 ## When the check fails
 
-If Node or pnpm is not `ok`, run bootstrap in dry-run (the default) and attach that output to the report. Do not pass `--apply` unless this prompt already contains Hangang's approval block for that action.
+If Node or pnpm is not `ok`, run bootstrap in dry-run (the default) and attach that output to the report. Do not pass `--apply` unless this prompt already contains the PM's approval block for that action (brief amendment 15).
 
-If some other required item is `missing` or `mismatch` and the fix is an install or a download (Xcode runtime, system image, CocoaPods, JDK, Maestro, cloudflared), stop `BLOCKED_APPROVAL`. Approver Hangang. Expected cost 0 unless you know a purchase is required. List each item id and the command that failed. Do not install it yourself.
+If some other required item is `missing` or `mismatch` and the fix is an install or a download (Xcode runtime, system image, CocoaPods, JDK, Maestro, cloudflared), stop `BLOCKED_APPROVAL`. Approver: the PM (brief amendment 15). Expected cost 0 unless you know a purchase is required. List each item id and the command that failed. Do not install it yourself.
 
 If `android_sdk` is `missing` or `mismatch` and `$HOME/Library/Android/sdk` already exists, export `ANDROID_HOME` to that directory for the session and re-run the check. That is not an install.
 
@@ -80,7 +80,7 @@ At most two repairs in one session, then `BLOCKED_ENV`.
 - Mac sleep: `caffeinate -dimsu` for the session, stopped at the end.
 - SDK path: export `ANDROID_HOME` when the directory is already there.
 
-Do not run `sdkmanager`, `xcodebuild -downloadPlatform`, or a package manager as a repair. Those are installs and wait for Hangang.
+Do not run `sdkmanager`, `xcodebuild -downloadPlatform`, or a package manager as a repair. Those are installs and wait for the PM (brief amendment 15).
 
 ## Headless notes
 
@@ -91,7 +91,7 @@ Do not run `sdkmanager`, `xcodebuild -downloadPlatform`, or a package manager as
 - App: Expo dev build, not Expo Go. From [poc/5/rn-recorder/app](../../../poc/5/rn-recorder/app), `npx expo prebuild`, then `npx expo run:ios --device <simulator>` or `npx expo run:android`.
 - Android traffic to the recorder uses `adb reverse tcp:8787 tcp:8787`.
 - A Debug simulator build is expected to need no Apple Developer account. That is an inference. If the build asks for a team or a signing identity, stop `BLOCKED_NEEDS_HUMAN`. Do not create an Apple ID or a Play Console account.
-- Allowlist for `claude -p`: `xcrun simctl`, `adb`, `emulator`, `npx expo`, `pnpm`, `git`, and read-only shell. A wider allowlist is `BLOCKED_APPROVAL`, approver Hangang.
+- Allowlist for `claude -p`: `xcrun simctl`, `adb`, `emulator`, `npx expo`, `pnpm`, `git`, and read-only shell. A wider allowlist is `BLOCKED_APPROVAL`, approver the PM (brief amendment 15).
 
 ## Observed on 2026-12-09
 

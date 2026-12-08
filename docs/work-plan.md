@@ -114,7 +114,7 @@ These sit with H1–H15. They record the 2026-12-09 plan under brief amendment 1
 
 | ID | Scope | Deps | Gate | Status |
 |---|---|---|---|---|
-| H16 | Mac agent kit: runbooks for the recording agent, the prompts handed to it, and a read-only environment check that prints a JSON report of the machine checks and changes nothing | none | PM approves the Mac tools and the command allowlist before the first Mac run (brief amendment 15). The merge of the kit is a separate step | planned |
+| H16 | Mac agent kit: runbooks for the recording agent, the prompts handed to it, and a read-only environment check that prints a JSON report of the machine checks and changes nothing. The runbooks and the check landed in PR #19. The first Mac run still waits on the PM's approval of the tools and the command allowlist | none | PM approves the Mac tools and the command allowlist before the first Mac run (brief amendment 15). The merge of the kit is a separate step | planned |
 | H17 | Request-aware stub and response-body control on the `harness/core` contract. A stub entry can match more than method and path, so Mixpanel can answer an object when verbose is 1 and 1 otherwise, and can return a status 0 body. The three-argument lookup stays a wrapper. A response delay is added on the proxy only if it cannot already delay a response; the recorder side is H19 | none | PM reviews and merges the contract change (brief amendment 15) | planned |
 | H18 | Segment and PostHog React Native scenario steps gain step markers, and an in-app driver covers those actions as well as Mixpanel, behind an environment flag, while the existing Mixpanel drive flag keeps working. The check is static; a Mac run is what shows the markers on the wire | H16 | PM reviews and merges (brief amendment 15) | planned |
 | H19 | The RN recorder adopts the request-aware stub, and gains Mixpanel scenarios for status 0, verbose, and a resent record, on iOS, Android, and JS mode. The resent-record delay is added here if the recorder cannot already delay a response | H17, H18 | PM reviews and merges (brief amendment 15) | planned |
@@ -127,6 +127,14 @@ These sit with H1–H15. They record the 2026-12-09 plan under brief amendment 1
 | H26 | When a candidate directory is supplied for a non-automated React Native sender, compare the two snapshots instead of returning `NATIVE_UPDATE_DUE`. With no candidate, keep today's verdict. If that verdict is added to the issue list, the workflow's pinned verdict list changes in the same pull request. This is the harness side of the candidate comparison H7 still lists as remaining | none | PM reviews and merges the verdict semantics and the issue rule (brief amendment 15) | planned |
 | H27 | Manifest uncovered entries, each with a written reason, for the scenarios that stay waived, and a check that every constructed fixture is either listed with a reason or absent | H25 | PM reviews and merges, including the written waiver reasons (brief amendment 15) | planned |
 | H28 | A Mac script copies the sample app to a scratch directory, installs the latest published React Native SDK there, records with the unattended flag, and runs the candidate comparison. It commits nothing into fixtures. A version bump stays a separate step. The unattended flag stays planned until H20 | H20, H26 | PM reviews and merges (brief amendment 15). Mac recording | planned |
+
+### Harness completion
+
+The work plan had no G-series section. This list is that series. Finished items stay here as `done` and the record is in [completed-work.md](./completed-work.md).
+
+| ID | Item | Status |
+|---|---|---|
+| G-05 | Skip and flake guard (2026-12-09, PR #20). A Vitest skip fails CI unless `packages/checks/skip-allowlist.json` names it (`packages/checks/src/skip-guard.ts`). Every `test` script and every `test_*.py` / `*_test.py` runs in `.github/workflows/ci.yml`, or is listed in `packages/checks/ci-allowlist.json` with a reason and `expires_when` (`packages/checks/test/ci-coverage.test.ts`). python-parity fails when `GITHUB_ACTIONS` is set and neither `uv` nor `python3` can run (`packages/cli/test/python-parity.test.ts`); a local run without Python may still skip. Workflows do not set `HARNESS_SKIP_GOLDEN`, `HARNESS_FILTER_*`, or `QUALITY_*` (`packages/checks/test/workflows.test.ts`). `poc/lib/provision/test_provision.py` runs in the CI workflow. | done |
 
 ## 4. Order
 
