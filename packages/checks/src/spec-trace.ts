@@ -61,7 +61,8 @@
  *   { "kind": "task_done", "task": "<work-plan task id>" }
  *     True when docs/work-plan.md has a task row whose first cell contains that id
  *     and another cell is exactly "done". A task row's first cell is only task ids
- *     (F7, I11, G-05), separated by punctuation.
+ *     (F7, I11, G-05), separated by punctuation. readTaskRow is that parse: done,
+ *     open, missing, or unparseable. taskMarkedDone is true only for done.
  * - A condition that is already true fails. Add a test that cites the id, or renew
  *   the waiver with a reason (and a condition that is not yet true).
  */
@@ -177,9 +178,25 @@ export function conditionLabel(condition: ExpiresWhen): string {
   return `work-plan task ${condition.task} is marked done`;
 }
 
-export function taskMarkedDone(markdown: string, task: string): boolean {
-  if (!TASK_RE.test(task)) return false;
+export type TaskRowRead =
+  | { readonly state: "done" }
+  | { readonly state: "open" }
+  | { readonly state: "missing" }
+  | { readonly state: "unparseable"; readonly detail: string };
+
+/**
+ * The task_done row parse. A row counts when its first cell is only task ids
+ * and includes `task`. It is done when another cell is exactly "done". A table
+ * line whose first cell mentions `task` but is not that shape is unparseable.
+ * A fenced line is ignored. Missing and unparseable are not done.
+ */
+export function readTaskRow(markdown: string, task: string): TaskRowRead {
+  if (!TASK_RE.test(task)) {
+    return { state: "unparseable", detail: `work-plan task ${task} is not a task id` };
+  }
   let fence = false;
+  let sawOpen = false;
+  let unparsed: string | null = null;
   for (const line of markdown.split("\n")) {
     if (/^(?:`{3,}|~{3,})/.test(line.trim())) {
       fence = !fence;
@@ -187,12 +204,23 @@ export function taskMarkedDone(markdown: string, task: string): boolean {
     }
     if (fence || !line.trim().startsWith("|")) continue;
     const cells = splitRow(line);
-    if (cells.length < 2) continue;
-    const ids = taskIds(cells[0] ?? "");
-    if (ids === null || !ids.includes(task)) continue;
-    if (cells.some((cell) => plainCell(cell) === "done")) return true;
+    const first = cells[0] ?? "";
+    if (!cellTokens(first).includes(task)) continue;
+    const ids = taskIds(first);
+    if (cells.length < 2 || ids === null || !ids.includes(task)) {
+      unparsed = `work-plan task ${task} row could not be parsed`;
+      continue;
+    }
+    if (cells.some((cell) => plainCell(cell) === "done")) return { state: "done" };
+    sawOpen = true;
   }
-  return false;
+  if (sawOpen) return { state: "open" };
+  if (unparsed !== null) return { state: "unparseable", detail: unparsed };
+  return { state: "missing" };
+}
+
+export function taskMarkedDone(markdown: string, task: string): boolean {
+  return readTaskRow(markdown, task).state === "done";
 }
 
 export function conditionHolds(condition: ExpiresWhen, ctx: ExpiresContext): boolean {
@@ -1125,11 +1153,15 @@ function matchDelim(source: string, openIndex: number, open: string, close: stri
   return source.length;
 }
 
-/** The first cell of a task row is only task ids. A prose cell is not one. */
-function taskIds(cell: string): string[] | null {
-  const tokens = plainCell(cell)
+function cellTokens(cell: string): string[] {
+  return plainCell(cell)
     .split(/[^A-Za-z0-9-]+/)
     .filter((token) => token !== "");
+}
+
+/** The first cell of a task row is only task ids. A prose cell is not one. */
+function taskIds(cell: string): string[] | null {
+  const tokens = cellTokens(cell);
   if (tokens.length === 0 || !tokens.every((token) => TASK_RE.test(token))) return null;
   return tokens;
 }

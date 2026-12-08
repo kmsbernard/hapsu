@@ -11,6 +11,7 @@ import {
   type ExpiresWhen,
   loadAudit,
   parseSpecFile,
+  readTaskRow,
   tagsInSource,
   taskMarkedDone,
 } from "../src/spec-trace.ts";
@@ -130,9 +131,19 @@ describe("condition evaluator fixtures", () => {
 
   it("reads a done task row and ignores a prose row that says done", () => {
     expect(taskMarkedDone(plan, "G-05")).toBe(true);
+    expect(readTaskRow(plan, "G-05")).toEqual({ state: "done" });
     expect(taskMarkedDone(plan, "F7")).toBe(false);
+    expect(readTaskRow(plan, "F7")).toEqual({ state: "open" });
     expect(taskMarkedDone(plan, "I13")).toBe(false);
+    expect(readTaskRow(plan, "I13")).toEqual({ state: "open" });
     expect(taskMarkedDone(plan, "M1")).toBe(false);
+    expect(readTaskRow(plan, "M1").state).toBe("unparseable");
+    expect(readTaskRow(plan, "Z9")).toEqual({ state: "missing" });
+    expect(taskMarkedDone(plan, "nope")).toBe(false);
+    expect(readTaskRow(plan, "nope").state).toBe("unparseable");
+    const fenced = ["```", "| G-05 | skip guard | done |", "```"].join("\n");
+    expect(taskMarkedDone(fenced, "G-05")).toBe(false);
+    expect(readTaskRow(fenced, "G-05")).toEqual({ state: "missing" });
     const closed = plan.replace(
       "| I11 · I13 · I14 | adapter | |",
       "| I11 · I13 · I14 | adapter | done |",
