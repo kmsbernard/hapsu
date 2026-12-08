@@ -6,8 +6,10 @@ name: Merge Gate
 # main-health remains the safety net for the CI check job.
 #
 # labeled and unlabeled are included so a contract-approved label is judged
-# without another push. Today every agent pushes as kmsbernard, so contract
-# approval records intent, not a second GitHub identity (backlog §5 item 4).
+# without another push. The review record is the working path. An APPROVED
+# review by another login stays in the check. There is no second GitHub
+# identity; that gap is on the G-07 row in docs/work-plan.md. The PM applies
+# or approves contract-approved for contract paths.
 
 on:
   pull_request:

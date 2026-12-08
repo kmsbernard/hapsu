@@ -7,6 +7,7 @@ import {
   inputFromFixture,
   isContractPath,
   labelApproves,
+  MINSIK_APPROVAL_PATHS,
   pullNumberFromEvent,
   reviewRecordPath,
   shaPrefixMatches,
@@ -164,6 +165,126 @@ describe("contract paths", () => {
     expect(harnessExports["."]).toBe("./core/index.ts");
     expect(harnessExports["./core"]).toBe("./core/index.ts");
     expect(reviewRecordPath(70)).toBe("docs/reviews/70.md");
+  });
+});
+
+const STAND_IN = ["stand-in/g2.txt"] as const;
+
+interface LooseFixture {
+  pull_request: { labels: { name: string }[] };
+  files: { filename: string; previous_filename?: string }[];
+  review_record: string | null;
+}
+
+function codesWith(
+  patch: (fixture: LooseFixture) => void,
+  minsikPaths?: readonly string[],
+): string[] {
+  const fixture = JSON.parse(JSON.stringify(load("pass-via-review.json"))) as LooseFixture;
+  patch(fixture);
+  const result = evaluateMergeGate(
+    inputFromFixture(fixture),
+    minsikPaths === undefined ? {} : { minsikPaths },
+  );
+  return result.failures.map((failure) => failure.code);
+}
+
+describe("minsik approval", () => {
+  it("ships an empty path list", () => {
+    expect([...MINSIK_APPROVAL_PATHS]).toEqual([]);
+  });
+
+  it("does not treat release, schema, or work-plan files as G2 or M3 paths", () => {
+    const codes = codesWith((fixture) => {
+      fixture.files = [
+        { filename: ".github/workflows/release.yml" },
+        { filename: "packages/cli/package.json" },
+        { filename: "packages/cli/build.mjs" },
+        { filename: "packages/schema/tables/events.json" },
+        { filename: "docs/release-runbook.md" },
+        { filename: "docs/work-plan.md" },
+      ];
+    });
+    expect(codes).not.toContain("minsik-unapproved");
+    expect(codes).toContain("contract-unapproved");
+  });
+
+  it("fails a stand-in path without approval and passes with a label or a quote", () => {
+    expect(
+      codesWith((fixture) => {
+        fixture.files = [{ filename: "stand-in/g2.txt" }];
+      }, STAND_IN),
+    ).toEqual(["minsik-unapproved"]);
+
+    expect(
+      codesWith((fixture) => {
+        fixture.files = [{ filename: "stand-in/g2.txt" }];
+        fixture.pull_request.labels = [{ name: "minsik-approved:0123456" }];
+      }, STAND_IN),
+    ).toEqual([]);
+
+    expect(
+      codesWith((fixture) => {
+        fixture.files = [{ filename: "stand-in/g2.txt" }];
+        fixture.review_record =
+          '---\nminsik_approved: "Minsik: go, https://example.com/approval"\n---\n';
+      }, STAND_IN),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["minsik-approved:012345", ["minsik-unapproved"]],
+    ["minsik-approved:fedcba9", ["minsik-unapproved"]],
+    ["MINSIK-APPROVED:0123456", []],
+    ["contract-approved:0123456", ["minsik-unapproved"]],
+  ] as const)("label %j -> %j", (label, expected) => {
+    expect(
+      codesWith((fixture) => {
+        fixture.files = [{ filename: "stand-in/g2.txt" }];
+        fixture.pull_request.labels = [{ name: label }];
+      }, STAND_IN),
+    ).toEqual([...expected]);
+  });
+
+  it("ignores a blank quote and a path outside the list", () => {
+    expect(
+      codesWith((fixture) => {
+        fixture.files = [{ filename: "stand-in/g2.txt" }];
+        fixture.review_record = '---\nminsik_approved: "   "\n---\n';
+      }, STAND_IN),
+    ).toEqual(["minsik-unapproved"]);
+
+    expect(
+      codesWith((fixture) => {
+        fixture.files = [{ filename: "stand-in/other.txt" }];
+      }, STAND_IN),
+    ).toEqual([]);
+  });
+
+  it("counts a rename's old path and a directory entry", () => {
+    expect(
+      codesWith((fixture) => {
+        fixture.files = [{ filename: "docs/elsewhere.txt", previous_filename: "stand-in/g2.txt" }];
+      }, STAND_IN),
+    ).toEqual(["minsik-unapproved"]);
+
+    expect(
+      codesWith(
+        (fixture) => {
+          fixture.files = [{ filename: "stand-in/nested/file.txt" }];
+        },
+        ["stand-in/"],
+      ),
+    ).toEqual(["minsik-unapproved"]);
+
+    expect(
+      codesWith(
+        (fixture) => {
+          fixture.files = [{ filename: "stand-in-other/file.txt" }];
+        },
+        ["stand-in/"],
+      ),
+    ).toEqual([]);
   });
 });
 

@@ -6,9 +6,12 @@
  * remains the safety net for the CI `check` job.
  *
  * Decisions the spec does not spell out:
- * - Either path satisfies independent review: an APPROVED review whose
- *   commit_id is the head SHA from a login other than the author, or a review
- *   record. A bad record does not veto a qualifying review.
+ * - Either path satisfies independent review. The working path is the review
+ *   record, written by any agent or model other than the implementer. An
+ *   APPROVED review whose commit_id is the head SHA from another login stays
+ *   in the check. There is no second GitHub identity, so that login path
+ *   cannot pass today; the gap is on the G-07 row in docs/work-plan.md. A bad
+ *   record does not veto a qualifying review.
  * - Logins, reviewer, and implementer are trimmed and compared without case.
  *   An APPROVED review counts by its presence. A later CHANGES_REQUESTED on
  *   the same SHA is not treated as revoking it.
@@ -29,9 +32,12 @@
  *   the colon. The label is how approval is attached to an existing head. A
  *   trailer inside the head commit cannot name that commit's full SHA,
  *   because the SHA covers the message.
- * - Today every agent pushes as kmsbernard, so this approval proves intent
- *   was recorded, not identity. True identity separation needs a second
- *   GitHub identity (backlog §5 item 4).
+ * - The PM applies or approves contract-approved when a contract path changes.
+ *   Today every agent pushes as kmsbernard, so the label or trailer proves
+ *   intent was recorded, not a second identity. The same gap is on the G-07 row.
+ * - Minsik approval is a minsik-approved label or a minsik_approved quote on
+ *   the review record. MINSIK_APPROVAL_PATHS is empty: the repo does not
+ *   define file paths for the G2 schema freeze or the M3 publish.
  * - Template sections are ATX headings with the required names. HTML comments
  *   are not content. The word None is content.
  */
@@ -54,6 +60,14 @@ export const CORE_PUBLIC_FILES = [
 
 const HEX_SHA = /^[0-9a-f]{7,64}$/i;
 const LABEL = /^contract-approved:([0-9a-f]{7,64})$/i;
+const MINSIK_LABEL = /^minsik-approved:([0-9a-f]{7,64})$/i;
+
+/**
+ * Paths that need Minsik's own approval (the G2 schema freeze or the M3 publish).
+ * TODO(G2/M3): empty on purpose. The work plan describes those gates as decisions,
+ * not as a file list, so this check does not guess paths.
+ */
+export const MINSIK_APPROVAL_PATHS: readonly string[] = [];
 const TRAILER_LINE = /^([A-Za-z0-9-]+):\s*(.*)$/;
 const COMPARE_FILE_CAP = 300;
 
@@ -137,7 +151,20 @@ export function labelApproves(label: string, head: string): boolean {
   return shaPrefixMatches(token, head);
 }
 
-export function evaluateMergeGate(input: MergeGateInput): MergeGateResult {
+export function minsikLabelApproves(label: string, head: string): boolean {
+  const token = MINSIK_LABEL.exec(label.trim())?.[1];
+  if (token === undefined) return false;
+  return shaPrefixMatches(token, head);
+}
+
+export interface MergeGateOptions {
+  readonly minsikPaths?: readonly string[];
+}
+
+export function evaluateMergeGate(
+  input: MergeGateInput,
+  options: MergeGateOptions = {},
+): MergeGateResult {
   const failures: MergeGateFailure[] = [];
   for (const problem of parseTemplateSections(input.body).problems) {
     failures.push({ code: problem.code, detail: problem.section });
@@ -145,6 +172,8 @@ export function evaluateMergeGate(input: MergeGateInput): MergeGateResult {
   failures.push(...independentReviewFailures(input));
   const contract = contractFailure(input);
   if (contract) failures.push(contract);
+  const minsik = minsikFailure(input, options.minsikPaths ?? MINSIK_APPROVAL_PATHS);
+  if (minsik) failures.push(minsik);
   return { ok: failures.length === 0, failures };
 }
 
@@ -336,9 +365,9 @@ function recordedHeadSha(markdown: string): string | null {
   return headSha;
 }
 
-// Today every agent pushes as `kmsbernard`, so a label or trailer proves the
-// approval was recorded, not that a second person pushed it. True identity
-// separation needs a second GitHub identity (backlog §5 item 4).
+// The PM applies or approves this. Today every agent pushes as `kmsbernard`,
+// so a label or trailer proves the approval was recorded, not a second identity.
+// That gap is on the G-07 row in docs/work-plan.md.
 function contractFailure(input: MergeGateInput): MergeGateFailure | null {
   const touched = input.files.some(
     (file) =>
@@ -355,6 +384,44 @@ function contractFailure(input: MergeGateInput): MergeGateFailure | null {
     detail:
       "the diff touches a contract path without a contract-approved label or Contract-Approved trailer for this head",
   };
+}
+
+// Minsik's own approval for the G2 schema freeze or the M3 publish. The shipped
+// path list is empty (MINSIK_APPROVAL_PATHS). An entry that ends with / matches
+// that directory and everything under it; any other entry is one exact path.
+function minsikFailure(input: MergeGateInput, paths: readonly string[]): MergeGateFailure | null {
+  const touched = input.files.some(
+    (file) =>
+      pathListed(file.filename, paths) ||
+      (file.previousFilename !== null && pathListed(file.previousFilename, paths)),
+  );
+  if (!touched) return null;
+  if (input.labels.some((label) => minsikLabelApproves(label, input.headSha))) return null;
+  if (minsikApprovedQuote(input.reviewRecord) !== null) return null;
+  return {
+    code: "minsik-unapproved",
+    detail:
+      "the diff touches a G2 or M3 path without a minsik-approved label or a minsik_approved quote on the review record",
+  };
+}
+
+function pathListed(file: string, paths: readonly string[]): boolean {
+  const rel = normalizeRepoPath(file);
+  return paths.some((entry) => {
+    const directory = entry.trim().replaceAll("\\", "/").endsWith("/");
+    const rule = normalizeRepoPath(entry);
+    if (rule.length === 0) return false;
+    if (directory) return rel === rule || rel.startsWith(`${rule}/`);
+    return rel === rule;
+  });
+}
+
+function minsikApprovedQuote(markdown: string | null): string | null {
+  if (markdown === null) return null;
+  const fields = parseFlatFrontMatter(markdown);
+  if (!fields) return null;
+  const value = (fields.minsik_approved ?? "").trim();
+  return value.length > 0 ? value : null;
 }
 
 function messageApproves(message: string, head: string): boolean {
