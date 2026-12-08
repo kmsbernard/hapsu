@@ -9,6 +9,7 @@ import {
   evaluateMainChecks,
   IN_PROGRESS_GRACE_MS,
   isOpsAlertDrill,
+  MAIN_HEALTH_BASELINE_SHA,
   MAIN_HEALTH_WINDOW,
   type MainCheckRun,
   type MainCommit,
@@ -145,6 +146,46 @@ describe("main commit checks", () => {
     const visible = judge(commits, rows);
     expect(visible.ok).toBe(false);
     expect(visible.findings.map((finding) => finding.sha)).toEqual(["sha-0"]);
+  });
+
+  it("ignores a red commit at or before the baseline", () => {
+    const result = judge(
+      [commit(MAIN_HEALTH_BASELINE_SHA), commit("older")],
+      [
+        [MAIN_HEALTH_BASELINE_SHA, [run("completed", "failure")]],
+        ["older", [run("completed", "cancelled")]],
+      ],
+    );
+    expect(result.ok).toBe(true);
+    expect(result.findings).toEqual([]);
+    expect(result.pending).toEqual([]);
+  });
+
+  it("still fails when a commit newer than the baseline is red", () => {
+    const result = judge(
+      [commit("newer"), commit(MAIN_HEALTH_BASELINE_SHA), commit("older")],
+      [
+        ["newer", [run("completed", "failure")]],
+        [MAIN_HEALTH_BASELINE_SHA, [run("completed", "failure")]],
+        ["older", [run("completed", "cancelled")]],
+      ],
+    );
+    expect(result.ok).toBe(false);
+    expect(result.findings.map((finding) => finding.sha)).toEqual(["newer"]);
+  });
+
+  it("judges the whole window when the baseline is not in it", () => {
+    // The log is newest-first from the branch tip. Once the baseline is older
+    // than the window it is absent, and every commit that remains is newer.
+    const result = judge(
+      [commit("newest"), commit("still-new")],
+      [
+        ["newest", [run("completed", "success")]],
+        ["still-new", [run("completed", "cancelled")]],
+      ],
+    );
+    expect(result.ok).toBe(false);
+    expect(result.findings.map((finding) => finding.sha)).toEqual(["still-new"]);
   });
 
   it("fails closed when there are no commits", () => {
