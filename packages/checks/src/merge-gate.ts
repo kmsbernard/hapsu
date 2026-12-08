@@ -36,8 +36,10 @@
  *   Today every agent pushes as kmsbernard, so the label or trailer proves
  *   intent was recorded, not a second identity. The same gap is on the G-07 row.
  * - Minsik approval is a minsik-approved label or a minsik_approved quote on
- *   the review record. MINSIK_APPROVAL_PATHS is empty: the repo does not
- *   define file paths for the G2 schema freeze or the M3 publish.
+ *   the review record. MINSIK_APPROVAL_PATHS is the G2 schema tree
+ *   (packages/schema/; brief stream-schema decision, work plan §2) and the M3
+ *   publish files (.github/workflows/release.yml, packages/cli/package.json,
+ *   packages/cli/build.mjs; work plan §3 and §5).
  * - Template sections are ATX headings with the required names. HTML comments
  *   are not content. The word None is content.
  */
@@ -64,10 +66,24 @@ const MINSIK_LABEL = /^minsik-approved:([0-9a-f]{7,64})$/i;
 
 /**
  * Paths that need Minsik's own approval (the G2 schema freeze or the M3 publish).
- * TODO(G2/M3): empty on purpose. The work plan describes those gates as decisions,
- * not as a file list, so this check does not guess paths.
+ * An entry that ends with / matches that directory and everything under it.
+ * Any other entry is one exact path.
+ *
+ * G2: packages/schema/ — production stream schemas freeze at G2 (brief,
+ * "Stream schemas"); the column source is packages/schema/tables/*.json
+ * (brief §6). Work plan §2 freezes events, identity_edges, the promoted
+ * columns, and the web columns.
+ * M3: .github/workflows/release.yml is Release (M3 Draft), the v* tag publish.
+ * packages/cli/package.json is the npm package `hapsu` (version, files,
+ * prepack). packages/cli/build.mjs is that prepack script and the published
+ * jobs image name. Work plan §3 (v0 release) and §5 (M3).
  */
-export const MINSIK_APPROVAL_PATHS: readonly string[] = [];
+export const MINSIK_APPROVAL_PATHS: readonly string[] = [
+  "packages/schema/",
+  ".github/workflows/release.yml",
+  "packages/cli/package.json",
+  "packages/cli/build.mjs",
+];
 const TRAILER_LINE = /^([A-Za-z0-9-]+):\s*(.*)$/;
 const COMPARE_FILE_CAP = 300;
 
@@ -386,9 +402,9 @@ function contractFailure(input: MergeGateInput): MergeGateFailure | null {
   };
 }
 
-// Minsik's own approval for the G2 schema freeze or the M3 publish. The shipped
-// path list is empty (MINSIK_APPROVAL_PATHS). An entry that ends with / matches
-// that directory and everything under it; any other entry is one exact path.
+// Minsik's own approval for the G2 schema freeze or the M3 publish
+// (MINSIK_APPROVAL_PATHS). An entry that ends with / matches that directory
+// and everything under it; any other entry is one exact path.
 function minsikFailure(input: MergeGateInput, paths: readonly string[]): MergeGateFailure | null {
   const touched = input.files.some(
     (file) =>

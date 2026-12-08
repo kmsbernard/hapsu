@@ -28,14 +28,23 @@ const EXPECTED: Readonly<
   "self-review.json": { ok: false, codes: ["self-review"] },
   "same-person-record.json": { ok: false, codes: ["reviewer-is-implementer"] },
   "stale-review.json": { ok: false, codes: ["stale-review"] },
-  "contract-without-approval.json": { ok: false, codes: ["contract-unapproved"] },
+  // Schema paths are also Minsik paths. The three contract fixtures that are
+  // only about the contract gate use packages/core/src/index.ts. A schema file
+  // without minsik-approved fails both gates, including after a record follow-up.
+  "contract-without-approval.json": {
+    ok: false,
+    codes: ["contract-unapproved", "minsik-unapproved"],
+  },
   "contract-with-approval.json": { ok: true, codes: [] },
   "contract-with-trailer.json": { ok: true, codes: [] },
   "contract-rename.json": { ok: false, codes: ["contract-unapproved"] },
   "trailer-outside-block.json": { ok: false, codes: ["contract-unapproved"] },
   "empty-template-section.json": { ok: false, codes: ["empty-template-section"] },
   "record-diverged.json": { ok: false, codes: ["review-record-diverged"] },
-  "record-followup-needs-contract.json": { ok: false, codes: ["contract-unapproved"] },
+  "record-followup-needs-contract.json": {
+    ok: false,
+    codes: ["contract-unapproved", "minsik-unapproved"],
+  },
   "review-overrides-bad-record.json": { ok: true, codes: [] },
 };
 
@@ -190,23 +199,56 @@ function codesWith(
 }
 
 describe("minsik approval", () => {
-  it("ships an empty path list", () => {
-    expect([...MINSIK_APPROVAL_PATHS]).toEqual([]);
+  it("lists the G2 schema tree and the M3 publish files", () => {
+    expect([...MINSIK_APPROVAL_PATHS]).toEqual([
+      "packages/schema/",
+      ".github/workflows/release.yml",
+      "packages/cli/package.json",
+      "packages/cli/build.mjs",
+    ]);
   });
 
-  it("does not treat release, schema, or work-plan files as G2 or M3 paths", () => {
-    const codes = codesWith((fixture) => {
-      fixture.files = [
-        { filename: ".github/workflows/release.yml" },
-        { filename: "packages/cli/package.json" },
-        { filename: "packages/cli/build.mjs" },
-        { filename: "packages/schema/tables/events.json" },
-        { filename: "docs/release-runbook.md" },
-        { filename: "docs/work-plan.md" },
-      ];
-    });
-    expect(codes).not.toContain("minsik-unapproved");
-    expect(codes).toContain("contract-unapproved");
+  it.each([
+    ["packages/schema/tables/events.json", ["contract-unapproved", "minsik-unapproved"]],
+    ["packages/schema/streams/events.schema.json", ["contract-unapproved", "minsik-unapproved"]],
+    ["packages/schema/src/index.ts", ["contract-unapproved", "minsik-unapproved"]],
+    [".github/workflows/release.yml", ["minsik-unapproved"]],
+    ["packages/cli/package.json", ["minsik-unapproved"]],
+    ["packages/cli/build.mjs", ["minsik-unapproved"]],
+    ["docs/work-plan.md", []],
+    ["docs/release-runbook.md", []],
+    [".npmrc", []],
+    ["package.json", []],
+    ["apps/jobs/container/Dockerfile", []],
+    ["packages/core/package.json", []],
+    ["packages/cli/src/bin.ts", []],
+    ["packages/schema-other/tables/events.json", []],
+    [".github/workflows/ci.yml", []],
+  ] as const)("%s without minsik-approved -> %j", (filename, expected) => {
+    expect(
+      codesWith((fixture) => {
+        fixture.files = [{ filename }];
+      }),
+    ).toEqual([...expected]);
+  });
+
+  it("passes a schema path when minsik-approved and the other conditions are met", () => {
+    expect(
+      codesWith((fixture) => {
+        fixture.files = [{ filename: "packages/schema/tables/events.json" }];
+        fixture.pull_request.labels = [{ name: "minsik-approved:0123456" }];
+      }),
+    ).toEqual(["contract-unapproved"]);
+
+    expect(
+      codesWith((fixture) => {
+        fixture.files = [{ filename: "packages/schema/tables/events.json" }];
+        fixture.pull_request.labels = [
+          { name: "minsik-approved:0123456" },
+          { name: "contract-approved:0123456" },
+        ];
+      }),
+    ).toEqual([]);
   });
 
   it("fails a stand-in path without approval and passes with a label or a quote", () => {
