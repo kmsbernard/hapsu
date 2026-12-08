@@ -1,6 +1,6 @@
 # Getting Started (Quickstart)
 
-> **Pre-v0 Draft.** This guide documents the current implementation ahead of the remaining v0 release gates (G2/M3). Items marked **`TODO(G2)`** or **`TODO(M3)`** will be finalized once validation gates and npm publishing complete.
+> **Pre-v0 Draft.** This guide documents the current implementation ahead of the remaining v0 release gates (G2/M3). The item marked **`TODO(M3)`** will be finalized once the npm package and container image are published.
 
 Go from zero to querying live events with an AI agent over remote MCP in about **10 minutes**:
 
@@ -56,7 +56,7 @@ Hapsu separates credentials by blast radius. Tokens are never passed as CLI flag
 
 - **`hapsu-ingest` holds zero Cloudflare API tokens.** The public collector Worker only receives `INGEST_WRITE_KEYS` and Cloudflare Pipelines bindings. Even a full compromise of `hapsu-ingest` cannot read R2 or run Basin SQL.
 - **Account Analytics Read (`hapsu status`):** If neither `HAPSU_ANALYTICS_TOKEN` nor your deploy token has `Account > Account Analytics > Read`, `hapsu status` explicitly prints `unavailable` for Pipelines drop metrics rather than misreporting `0` drops.
-- **Fast evaluation shortcut (`--single-token`):** For disposable evaluation instances only, pass `--single-token` to `hapsu init` to reuse `CLOUDFLARE_API_TOKEN` as both data and SQL token. Because the default deploy token template includes `Billing Read` and account-wide `Access: Apps and Policies Edit`, using `--single-token` stores those permissions inside sinks and Workers (`hapsu-mcp`, `hapsu-cleanup`). For production, create dedicated `HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` credentials so the deploy token is never stored inside a Worker.
+- **Fast evaluation shortcut (`--single-token`):** For disposable evaluation instances only, pass `--single-token` to `hapsu init` to reuse `CLOUDFLARE_API_TOKEN` as both data and SQL token. Because the default deploy token template includes `Billing Read` and account-wide `Access: Apps and Policies Edit`, using `--single-token` stores those permissions inside sinks and Workers (`hapsu-mcp`, `hapsu-jobs`). For production, create dedicated `HAPSU_DATA_TOKEN` and `HAPSU_SQL_TOKEN` credentials so the deploy token is never stored inside a Worker.
 
 ---
 
@@ -72,9 +72,9 @@ One command provisions the entire stack in your Cloudflare account:
    - `<instance>-jobs` (private Worker with no public URL; weekly TTL & GDPR and PostHog import Workflows + Containers)
 4. Post-deploy verification: `/healthz` probes, one test `track` event (`hapsu_init_check`) and one `$identify` event (so both `events` and `identity_edges` tables are created on first flush) sent through ingest with your newly generated write key, and an authenticated MCP `tools/list` check (plus verifying unauthenticated requests get `401`).
 
-### Instance naming (pre-G2 policy)
+### Instance naming
 
-Until the operational stream schema freeze (gate G2), `hapsu` only creates and deletes instances matching:
+`hapsu` creates and deletes only instances matching:
 
 ```text
 hapsu-<label>-<6 random lowercase alphanumeric chars>   # e.g. hapsu-prod-k3x9qa
@@ -82,7 +82,7 @@ hapsu-<label>-<6 random lowercase alphanumeric chars>   # e.g. hapsu-prod-k3x9qa
 
 `<label>` is 1–12 lowercase letters or digits. Every resource created by `hapsu init` derives from the instance name so multiple instances can safely coexist in one account, and `hapsu teardown` refuses any non-matching name.
 
-<!-- TODO(G2): document production instance naming policy once operational streams are frozen at G2 -->
+A later form, `hapsu-<label>` with no suffix, was approved on 2026-12-08. It is not in force until work-plan task N1 lands. Do not create instances under that form yet.
 
 ### Preview and deploy
 
@@ -208,7 +208,7 @@ Your agent will call `get_status` and `list_events` and report `hapsu_init_check
 
 ### Or verify from your terminal (`hapsu tool`)
 
-You can also invoke all six MCP tools directly from a shell through the exact same `ToolRegistry`, SQL guard, and `EXPLAIN` scan ceiling used by the Worker:
+You can also invoke all ten MCP tools directly from a shell through the exact same `ToolRegistry`, SQL guard, and `EXPLAIN` scan ceiling used by the Worker:
 
 ```bash
 export BASIN_SQL_TOKEN="<basin-sql-read-token>"   # or CLOUDFLARE_API_TOKEN
@@ -227,6 +227,6 @@ hapsu tool call list_events '{"days": 1}' --pretty
 
 Now that events are flowing end-to-end from ingest to MCP:
 
-1. **Connect your apps:** [Connecting SDKs (Segment & PostHog)](./sdks.md) — pinned React Native, Web, and Python SDK setup, instrumentation best practices, and live verification.
+1. **Connect your apps:** [Connecting SDKs (Segment, PostHog, and Mixpanel)](./sdks.md) — pinned React Native, Web, and Python setup for Segment and PostHog (Mixpanel is planned for v0 and not available yet), instrumentation best practices, and live verification.
 2. **Analyze data effectively:** [Agent & analyst SQL guide](./sql-guide.md) — configuring your agent (`CLAUDE.md` template), ready-to-run SQL recipes (DAU/MAU, funnels, retention, web traffic, sessions), and cost rules.
 3. **Harden before going live:** [Production operations](./operations.md) — attaching Custom Domains, enabling Cloudflare Access, disabling `workers.dev`, setting up CI/CD upgrades, rotating credentials, and troubleshooting.

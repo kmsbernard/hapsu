@@ -12,7 +12,7 @@ Hapsu exposes two physical Apache Iceberg tables directly to agents over **Basin
 
 ### How an agent investigates a question
 
-Hapsu's six MCP tools are designed around a 4-step exploration loop that keeps query costs low and avoids schema guessing:
+Six core MCP tools cover a 4-step exploration loop that keeps query costs low and avoids schema guessing. Four more tools (`render_chart`, `get_user_timeline`, `metric_timeseries`, `funnel`) draw those results in MCP Apps hosts. All ten are read-only.
 
 1. **`get_schema`** (free, static) — loads table columns, enum meanings, `context` paths, and Basin SQL rules.
 2. **`get_status`** (5 min cache) — checks data freshness (`latest_ingest_ts`) and retained window.
@@ -44,7 +44,7 @@ Hapsu's six MCP tools are designed around a 4-step exploration loop that keeps q
 
 ## 2. MCP Tools Reference
 
-`hapsu-mcp` (and `hapsu tool call`) provides six read-only tools:
+`hapsu-mcp` (and `hapsu tool call`) provides ten read-only tools. The first six are the core query tools. The last four are MCP Apps views (spec 6.5, added 2026-12-05).
 
 | Tool | Key parameters | Cache TTL (custom domain) | Role |
 |---|---|---|---|
@@ -53,7 +53,11 @@ Hapsu's six MCP tools are designed around a 4-step exploration loop that keeps q
 | `list_events` | `days?` (1–365, def `30`), `event_kind?`, `limit?` (1–1000, def `200`), `project_id?` | 10 min | Approximate deduplicated counts (`approx_distinct(event_id)`) and first/last `occurred_at` grouped by `event_kind` and `event_name`. |
 | `list_property_keys` | `event_name` (req), `column?` (`properties`\|`traits`\|`context`, def `properties`), `event_kind?`, `sample_size?` (1–1000, def `200`), `days?` (1–30, def `7`), `project_id?` | 15 min | Samples recent rows in the Worker and reports key paths, observed types, **recommended typed JSON getter**, fill rate, and PII-redacted example values. |
 | `resolve_identity` | `id` (req), `project_id?` | 5 min | Returns all `distinct_id` values linked to a given `user_id` or `anonymous_id` via `identity_edges`, plus a ready-to-run 7-day `data.timeline_sql` query. |
-| `run_sql` | `sql` (req, ≤ 20,000 chars), `format?` (`rows`\|`tsv`, def `rows`) | None | Runs one read-only `SELECT` through the static guard, `EXPLAIN` scan-byte ceiling, 30 s timeout, and row limit, returning rows plus `query.sql`, `query.elapsed_ms`, `query.estimated_bytes`, `query.bytes_scanned`, and `query.files_scanned`. |
+| `run_sql` | `sql` (req, ≤ 20,000 chars), `format?` (`rows`\|`tsv`, def `rows`) | None | Runs one read-only `SELECT` through the static guard, `EXPLAIN` scan-byte ceiling, 30 s timeout, and row limit, returning rows plus `query.sql`, `query.elapsed_ms`, `query.estimated_bytes`, `query.bytes_scanned`, and `query.files_scanned`. Text-only. |
+| `render_chart` | `title`, `chart_type` (`line`\|`bar`\|`stacked_bar`\|`area`\|`heatmap`\|`table`\|`kpi`), `sql?` or inline `columns`+`rows` (≤ 200 rows / 64 KB), `x?`, `y?`, `series?` | None | Interactive chart. Preferred mode runs read-only `sql` through the same guard and `EXPLAIN` ceiling as `run_sql`. Inline rows are labeled assistant-provided. Text-only hosts still get the result. |
+| `get_user_timeline` | `id` (req), `days?` (1–30, def `7`), `limit?` (1–500, def `200`), `before?`, `event_names?`, `include_properties?`, `project_id?` | 5 min | One person's events, newest first: resolves linked `distinct_id`s, then queries `events`, deduplicated by `(project_id, event_id)`. Interactive timeline in MCP Apps hosts. |
+| `metric_timeseries` | `metric` (`active_users`\|`events`\|`revenue`), `interval?` (`hour`\|`day`\|`week`, def `day`), `days?` (1–180, def `30`; hour max 14), `breakdown_by?`, `merge_identity?`, `project_id?` | 10 min | UTC time series with empty buckets filled as zero. `revenue` is RevenueCat (`source_protocol = 'revenuecat'`), production by default. Interactive chart in MCP Apps hosts. |
+| `funnel` | `steps` (2 or 3, each `event_name` + optional `event_kind`), `days?` (1–180, def `30`), `conversion_window_hours?` (1–720), `merge_identity?` (def `true`), `project_id?` | 10 min | Ordered conversion funnel on the verified 2-scan template. Interactive funnel view in MCP Apps hosts. |
 
 > **Freshness:** Data becomes queryable roughly **2 minutes** after ingestion (60 s Pipelines roll + commit propagation). All timestamps are **UTC**.
 

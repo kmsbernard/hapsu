@@ -1,8 +1,10 @@
-# Connecting SDKs (Segment & PostHog)
+# Connecting SDKs (Segment, PostHog, and Mixpanel)
 
-> **Pre-v0 Draft.** This guide documents the current implementation ahead of gate G2 and v0 release. Items marked **`TODO(G2)`** will be finalized after PoC 5 and the G2 policy freeze complete.
+> **Pre-v0 Draft.** This guide documents the current implementation ahead of gate G2 and the v0 release. Items marked **`TODO(G2)`** wait on PoC 5 or the production stream-schema freeze. The `401` and `429 quota_exceeded` response policy was frozen on 2026-12-08, ahead of G2.
 
 Hapsu exposes protocol-compatible adapters on `hapsu-ingest` so existing **Segment** and **PostHog** SDKs — across **React Native mobile apps, web browsers, and Python backend servers** — can send events into one canonical Apache Iceberg schema without rewriting application tracking calls.
+
+**Mixpanel is planned for v0 and is not available yet.** The contract (Mixpanel-shaped bodies, `200` for an unknown token, `/engage` and `/groups` stored as rows, `/import` refused) is in spec 6.2 and 6.3 (brief amendment 9, written in task B1 on 2026-12-09). The adapter itself is still open (work plan F7, I11–I14). This guide has no Mixpanel setup until that lands.
 
 **Guides (in order):** [1. Getting started](./getting-started.md) · **2. Connecting SDKs** · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · [6. Privacy, security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
@@ -299,9 +301,7 @@ All error responses return a stable JSON code `{"error":"<code>"}` with no echoe
 | `503` | `send_failed`, `quota_unavailable`, `config_error` | Pipelines transient failure, DO outage past fail-open allowance, missing secret | Retried across restarts; 0 duplicates | Retried (exp. backoff, 10 retries / 12 h) | 3 retries ~3 s apart, then dropped | 3 retries w/ backoff, then dropped |
 | `500` | `internal_error` | Unexpected Worker exception | Retried per SDK policy | Retried per SDK policy | Retried per SDK policy | Retried per SDK policy |
 
-<!-- TODO(G2): finalize the 401 and persistent 429 Retry-After policy at gate G2 (Android 13/13 and iOS required 12/12 I8 recordings complete; optional iOS long 401 not run) -->
-
-> **Draft note (`TODO(G2)`):** Android (13/13), iOS required scenarios (12/12), and both Python SDKs are contract-verified above. On connection loss (distinct from HTTP `429`/`503`), both RN SDKs retained recorded events across app restarts and delivered them once after recovery. The `401` and `429 quota_exceeded` (`Retry-After` ≤ 60 s) policies will be frozen at gate G2 alongside PoC 5.
+> **Frozen on 2026-12-08, ahead of G2.** A revoked or unregistered write key stays `401`. A key over its byte quota stays `429` `quota_exceeded` with `Retry-After` capped at 60 s. Android (13/13), iOS required scenarios (12/12), and both Python SDKs are the measurements behind that decision; the optional iOS long-401 run was not done. PostHog RN and PostHog Python discard a prolonged `429` after 4 attempts (one try plus 3 retries), so they lose those events when the window has not reset yet. Segment RN `2.24.2` keeps retrying (up to its own cap); Segment Python re-queues for up to 30 minutes. Older Segment RN (`<= 2.22.x`) retries `401` indefinitely — do not use it. On connection loss (distinct from HTTP `429`/`503`), both RN SDKs retained recorded events across app restarts and delivered them once after recovery.
 
 ---
 

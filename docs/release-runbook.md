@@ -157,7 +157,7 @@ Check:
    In an environment without local Docker (or outside the repo directory), run the full flow using the published package:
    - `npx hapsu@0.1.0-rc.1 init` (confirm public Docker Hub image pull without local Docker)
    - Ingest from all 4 SDKs (RN/Web/Python Segment & PostHog) → verify visibility
-   - Query all 6 Remote MCP tools
+   - Query all 10 Remote MCP tools
    - `npx hapsu@0.1.0-rc.1 upgrade --name <instance> --source package`
    - `npx hapsu@0.1.0-rc.1 teardown --name <instance>` (confirm 0 leftovers)
 4. **Publish stable `v0.1.0` tag**:
