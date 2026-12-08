@@ -5,6 +5,7 @@ import {
   CORE_PUBLIC_FILES,
   evaluateMergeGate,
   fullBaseSha,
+  GATE_CONTRACT_FILES,
   inputFromFixture,
   isContractPath,
   labelApproves,
@@ -13,6 +14,7 @@ import {
   minsikApprovalForWorkPlan,
   minsikApprovalFromBase,
   minsikApprovalWhenUnreadable,
+  normalizeRepoPath,
   pullNumberFromEvent,
   reviewRecordPath,
   shaPrefixMatches,
@@ -130,7 +132,16 @@ describe("contract paths", () => {
     ["harness/cli/drift.ts", false],
     ["harness/protocols/index.ts", false],
     ["docs/reviews/1.md", false],
-    [".github/CODEOWNERS", false],
+    [".github/CODEOWNERS", true],
+    [".github/workflows/merge-gate.yml", true],
+    ["packages/checks/src/merge-gate.ts", true],
+    ["./packages/checks/src/pr-template.ts", true],
+    ["packages/checks/src/spec-trace.ts", true],
+    ["packages/checks/src/main-health.ts", false],
+    ["packages/checks/test/merge-gate.test.ts", false],
+    [".github/workflows/ci.yml", false],
+    [".github/workflows/release.yml", false],
+    ["packages/checks/src/merge-gate.ts.bak", false],
   ])("%s contract=%s", (file, expected) => {
     expect(isContractPath(file)).toBe(expected);
   });
@@ -152,6 +163,17 @@ describe("contract paths", () => {
       expect(codeowners).toContain(`/${file} @kmsbernard`);
       expect(isContractPath(file)).toBe(true);
     }
+    for (const file of GATE_CONTRACT_FILES) {
+      expect(codeowners).toContain(`/${file} @kmsbernard`);
+      expect(isContractPath(file)).toBe(true);
+    }
+    const gateSource = readFileSync(
+      path.join(repoRoot, "packages/checks/src/merge-gate.ts"),
+      "utf8",
+    );
+    expect(gateSource).toContain("export const MINSIK_APPROVAL_PATHS");
+    expect(gateSource).toContain("export const GATE_CONTRACT_FILES");
+    expect(gateSource).toContain("export function isContractPath");
 
     const index = readFileSync(path.join(repoRoot, "packages/core/src/index.ts"), "utf8");
     const sources = [...index.matchAll(/from\s+"(\.\/[^"]+\.ts)"/g)].map((hit) => {
@@ -183,6 +205,83 @@ describe("contract paths", () => {
     expect(harnessExports["."]).toBe("./core/index.ts");
     expect(harnessExports["./core"]).toBe("./core/index.ts");
     expect(reviewRecordPath(70)).toBe("docs/reviews/70.md");
+  });
+
+  it("lists every local module the gate imports", () => {
+    const seen = new Set<string>();
+    const pending = ["packages/checks/src/merge-gate.ts"];
+    while (pending.length > 0) {
+      const rel = pending.pop();
+      if (rel === undefined || seen.has(rel)) continue;
+      seen.add(rel);
+      for (const child of localImports(rel)) {
+        expect(GATE_CONTRACT_FILES, child).toContain(child);
+        expect(isContractPath(child)).toBe(true);
+        pending.push(child);
+      }
+    }
+    expect([...seen].sort()).toEqual([
+      "packages/checks/src/merge-gate.ts",
+      "packages/checks/src/pr-template.ts",
+      "packages/checks/src/spec-trace.ts",
+    ]);
+  });
+});
+
+describe("a head that rewrites the gate", () => {
+  it("is still judged by this module, which requires contract-approved", () => {
+    const input = inputFromFixture(load("pass-via-review.json"));
+    const edited = {
+      ...input,
+      files: [{ filename: "packages/checks/src/merge-gate.ts", previousFilename: null }],
+    };
+    // A head copy that returns false from isContractPath for its own file is
+    // the same as evaluating the diff with that path removed. This module, the
+    // one the base checkout runs, still sees the path and requires the label.
+    const head = evaluateMergeGate({
+      ...edited,
+      files: edited.files.filter(
+        (file) => normalizeRepoPath(file.filename) !== "packages/checks/src/merge-gate.ts",
+      ),
+    });
+    expect(head.ok).toBe(true);
+    expect(head.failures).toEqual([]);
+
+    const base = evaluateMergeGate(edited);
+    expect(base.ok).toBe(false);
+    expect(base.failures.map((failure) => failure.code)).toEqual(["contract-unapproved"]);
+  });
+
+  it.each(GATE_CONTRACT_FILES)("%s unlabeled fails and labeled passes", (filename) => {
+    expect(
+      codesWith((fixture) => {
+        fixture.files = [{ filename }];
+      }),
+    ).toEqual(["contract-unapproved"]);
+    expect(
+      codesWith((fixture) => {
+        fixture.files = [{ filename }];
+        fixture.pull_request.labels = [{ name: "contract-approved:0123456" }];
+      }),
+    ).toEqual([]);
+  });
+
+  it("counts a rename away from the gate file", () => {
+    expect(
+      codesWith((fixture) => {
+        fixture.files = [
+          { filename: "docs/elsewhere.ts", previous_filename: "packages/checks/src/merge-gate.ts" },
+        ];
+      }),
+    ).toEqual(["contract-unapproved"]);
+    expect(
+      codesWith((fixture) => {
+        fixture.files = [
+          { filename: "docs/elsewhere.ts", previous_filename: "packages/checks/src/merge-gate.ts" },
+        ];
+        fixture.pull_request.labels = [{ name: "contract-approved:0123456" }];
+      }),
+    ).toEqual([]);
   });
 });
 
@@ -566,6 +665,16 @@ describe("pull request event", () => {
     expect(codesOf("pass-via-review.json")).toEqual([]);
   });
 });
+
+function localImports(rel: string): string[] {
+  const source = readFileSync(path.join(repoRoot, rel), "utf8");
+  const dir = path.posix.dirname(rel);
+  return [...source.matchAll(/from ["'](\.\/[^"']+)["']/g)].map((hit) => {
+    const spec = hit[1];
+    if (spec === undefined) throw new Error(`missing import in ${rel}`);
+    return path.posix.normalize(`${dir}/${spec}`);
+  });
+}
 
 function packageExportMap(rel: string): Record<string, string> {
   const parsed = JSON.parse(readFileSync(path.join(repoRoot, rel), "utf8")) as unknown;

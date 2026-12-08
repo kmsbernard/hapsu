@@ -11,6 +11,12 @@
 # The public harness/core API is the directory. harness/core/index.ts
 # re-exports every module there, and @hapsu/harness exports "." and "./core"
 # from that file.
+#
+# The gate's own files. merge-gate.ts holds isContractPath, GATE_CONTRACT_FILES,
+# and MINSIK_APPROVAL_PATHS. The workflow is the job that runs that script.
+# This file is the other copy of the contract set. pr-template.ts and
+# spec-trace.ts are the modules the gate imports (the template, and readTaskRow
+# for the G2 status read). Each entry is one file.
 
 /packages/schema/ @kmsbernard
 
@@ -24,3 +30,9 @@
 /packages/core/src/time.ts @kmsbernard
 
 /harness/core/ @kmsbernard
+
+/packages/checks/src/merge-gate.ts @kmsbernard
+/packages/checks/src/pr-template.ts @kmsbernard
+/packages/checks/src/spec-trace.ts @kmsbernard
+/.github/workflows/merge-gate.yml @kmsbernard
+/.github/CODEOWNERS @kmsbernard
