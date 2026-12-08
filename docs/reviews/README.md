@@ -44,7 +44,14 @@ Contract paths are listed in `.github/CODEOWNERS`: `packages/schema/`, the publi
 
 A change that touches the G2 schema freeze or the M3 publish needs Minsik's own approval. The check looks for a label `minsik-approved:<prefix>` (the same 7-character hex prefix of the head as contract approval) or a front-matter field `minsik_approved` on the review record, set to a quote or a link. The field is read even when the rest of the record does not pass as a review. A whitespace-only value does not count.
 
-`MINSIK_APPROVAL_PATHS` in `packages/checks/src/merge-gate.ts` is empty. The work plan describes G2 as a decision about the events and identity_edges columns and the cost table, and M3 as publishing the jobs image and the npm package. Neither is a file list, so the check does not guess paths. Until that list is filled, this part of the check does not fail a pull request.
+`MINSIK_APPROVAL_PATHS` in `packages/checks/src/merge-gate.ts`:
+
+- `packages/schema/` — G2 schema freeze. A trailing slash matches that directory and everything under it. The brief freezes production stream schemas at G2, and names `packages/schema/tables/*.json` as the one source of column names, types, nullability, and allowed values. Work plan §2 freezes the `events` and `identity_edges` stream schemas, including the promoted columns and the web columns. These paths are also contract paths, so they still need `contract-approved`.
+- `.github/workflows/release.yml` — the M3 publish workflow, named Release (M3 Draft). A `v*.*.*` tag push publishes the jobs image and the npm package. Work plan §3 (v0 release) and §5 (M3).
+- `packages/cli/package.json` — the published npm package `hapsu`. It holds `version` (the release version), `private`, `files`, `bin`, and the `prepack` script that `pnpm pack` runs before `npm publish`. The same file also holds dependencies, engines, and the typecheck and test scripts; the check matches the whole file.
+- `packages/cli/build.mjs` — that `prepack` script, and the source of the jobs image name embedded in the published package. Work plan §3 publishes that image with the npm package. The release workflow reads the image name from the packed manifest this script writes.
+
+An entry that ends with `/` matches that directory and everything under it. Any other entry is one exact path.
 
 ## Pull request body
 

@@ -25,7 +25,7 @@
   ],
   "files": [
     {
-      "filename": "packages/schema/tables/events.json"
+      "filename": "packages/core/src/index.ts"
     }
   ],
   "commits": [],
