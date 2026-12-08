@@ -25,6 +25,9 @@ import { revenuecatManifest, segmentManifest } from "../protocols/index.ts";
 import { renderRevenueCatWebhook } from "../protocols/revenuecat/render.ts";
 import { BUILTIN_SERVICES } from "../services/index.ts";
 
+// biome-ignore lint/suspicious/noExportsInTest: the row checker reads this literal; no test file imports it
+export const COVERED_ROWS = ["6.2.webhooks#contract-tests-proposed"] as const;
+
 describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
   it("resolves state directory precedence: HAPSU_HARNESS_STATE_DIR > XDG_STATE_HOME > default", () => {
     expect(resolveHarnessStateDir({ HAPSU_HARNESS_STATE_DIR: "/tmp/custom-dir" })).toBe(
@@ -335,6 +338,11 @@ describe("H12 RevenueCat webhook recorder & constructed fixture parity (B5, N4)"
         f2.request.headers["x-revenuecat-webhook-signature"],
       );
     }
+  });
+
+  it("6.2.webhooks#contract-tests-proposed recorded-deliveries stays unverified until a live recording lands", () => {
+    const uncovered = revenuecatManifest.uncovered ?? [];
+    expect(uncovered.some((entry) => entry.target === "recorded-deliveries")).toBe(true);
   });
 
   it("records real HTTP webhook deliveries to Format 2 files and refuses non-fake keys (B5)", async () => {

@@ -105,6 +105,32 @@ interface Row {
 
 // spec: 6.3.time
 // One case per row and per parenthetical branch of the brief's decision table (6.3).
+// biome-ignore lint/suspicious/noExportsInTest: the row checker reads this literal; no test file imports it
+export const COVERED_ROWS = [
+  "6.3.time#present",
+  "6.3.time#present-2",
+  "6.3.time#absent-parse-failure-out-of-range",
+] as const;
+
+/** Map a case name onto the decision-table row it asserts. Offset cases follow the row they enter. */
+function rowOf(name: string): (typeof COVERED_ROWS)[number] {
+  if (
+    name.startsWith("row 1") ||
+    name === "offset: derived original_at goes through row 1" ||
+    name === "offset: fractional milliseconds round to microseconds"
+  ) {
+    return "6.3.time#present";
+  }
+  if (
+    name.startsWith("row 2") ||
+    name === "offset: with $ignore_sent_at=true goes through row 2" ||
+    name === "offset: ignored when timestamp is present"
+  ) {
+    return "6.3.time#present-2";
+  }
+  return "6.3.time#absent-parse-failure-out-of-range";
+}
+
 const decisionTable: Row[] = [
   // Row 1: original_at and sent_at, $ignore_sent_at false.
   {
@@ -378,15 +404,19 @@ const decisionTable: Row[] = [
 ];
 
 describe("resolveTime decision table", () => {
-  it.each(decisionTable)("$name", ({ input, occurred, basis, original, sent }) => {
-    const { columns } = resolveTime({ receivedAt: RECEIVED, ...input });
-    expect(columns).toEqual({
-      received_at: "2026-11-29T00:00:00.000000Z",
-      occurred_at: at(occurred),
-      time_basis: basis,
-      original_at: original === null ? null : at(original),
-      sent_at: sent === null ? null : at(sent),
-    });
+  it.each(COVERED_ROWS)("%s", (rowId) => {
+    const cases = decisionTable.filter((row) => rowOf(row.name) === rowId);
+    expect(cases.length, rowId).toBeGreaterThan(0);
+    for (const { input, occurred, basis, original, sent } of cases) {
+      const { columns } = resolveTime({ receivedAt: RECEIVED, ...input });
+      expect(columns).toEqual({
+        received_at: "2026-11-29T00:00:00.000000Z",
+        occurred_at: at(occurred),
+        time_basis: basis,
+        original_at: original === null ? null : at(original),
+        sent_at: sent === null ? null : at(sent),
+      });
+    }
   });
 
   it("throws on an invalid receivedAt (a caller bug, not client input)", () => {

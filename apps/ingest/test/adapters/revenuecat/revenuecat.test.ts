@@ -15,6 +15,41 @@ import {
 import type { NormalizeContext, RequestInfo } from "../../../src/adapters/types.ts";
 import { captureLogs, fakeStreams, gzip, post, SEOUL_CF } from "../../shell/helpers.ts";
 
+// biome-ignore lint/suspicious/noExportsInTest: the row checker reads this literal; no test file imports it
+export const COVERED_ROWS = [
+  "6.2.webhooks#route",
+  "6.2.webhooks#authentication",
+  "6.2.webhooks#sender-class",
+  "6.2.webhooks#responses",
+  "6.2.webhooks#discarded-on-purpose",
+  "6.2.webhooks#forward-compatibility",
+  "6.2.webhooks#environment",
+  "6.2.webhooks#no-outbound-calls",
+  "6.2.webhooks#contract-tests-proposed",
+  "6.3.revenuecat#event-id",
+  "6.3.revenuecat#event-kind-event-name",
+  "6.3.revenuecat#original-at-sent-at",
+  "6.3.revenuecat#distinct-id",
+  "6.3.revenuecat#distinct-id-kind",
+  "6.3.revenuecat#user-id-anonymous-id",
+  "6.3.revenuecat#platform-os-app-version-session-id-view-name-page-referrer-host",
+  "6.3.revenuecat#country-code",
+  "6.3.revenuecat#properties",
+  "6.3.revenuecat#traits",
+  "6.3.revenuecat#context",
+  "6.3.revenuecat#source-protocol-normalization-version",
+  "6.3.revenuecat#dropped",
+  "6.3.revenuecat-names#initial-purchase",
+  "6.3.revenuecat-names#initial-purchase-2",
+  "6.3.revenuecat-names#renewal",
+  "6.3.revenuecat-names#renewal-2",
+  "6.3.revenuecat-names#cancellation",
+  "6.3.revenuecat-names#cancellation-2",
+  "6.3.revenuecat-names#non-renewing-purchase",
+  "6.3.revenuecat-names#test",
+  "6.3.revenuecat-names#any-other-type-known-or-not",
+] as const;
+
 /** Test-only helper mirroring RevenueCat's `t=<ts>,v1=<hex>` HMAC-SHA256 header. */
 async function signRevenueCatPayload(
   rawBody: Uint8Array | string,
@@ -163,7 +198,7 @@ describe("RevenueCat HMAC signature verification (brief 6.2)", () => {
     expect(res).toEqual({ ok: true });
   });
 
-  it("matches an independent HMAC-SHA256 vector from RevenueCat's official Python docs (UTF-8 + whitespace)", async () => {
+  it("6.2.webhooks#authentication 6.2.webhooks#contract-tests-proposed matches an independent HMAC-SHA256 vector from RevenueCat's official Python docs (UTF-8 + whitespace)", async () => {
     // Generated with RevenueCat's published Python snippet (webhooks.md):
     // hmac.new(secret.encode("utf-8"), f"{ts}.".encode("utf-8") + payload, hashlib.sha256).hexdigest()
     const refSecret = "rc_whsec_official_ref_secret_2026";
@@ -239,7 +274,7 @@ describe("RevenueCat HMAC signature verification (brief 6.2)", () => {
     ["short v1", `t=${NOW_SEC},v1=deadbeef`],
     ["non-numeric t", `t=abc,v1=${"a".repeat(64)}`],
     ["wrong secret", "WRONG_SECRET"],
-  ] as const)("rejects %s", async (_label, headerOrFlag) => {
+  ] as const)("6.2.webhooks#authentication rejects %s", async (_label, headerOrFlag) => {
     const header =
       headerOrFlag === "WRONG_SECRET"
         ? await signRevenueCatPayload(RAW_BYTES, "other-secret", NOW_SEC)
@@ -254,40 +289,141 @@ describe("RevenueCat HMAC signature verification (brief 6.2)", () => {
 // spec: 6.3.revenuecat-names
 describe("RevenueCat event name mapping table (brief 6.3, row by row)", () => {
   it.each([
-    ["INITIAL_PURCHASE", { period_type: "TRIAL" }, "rc_trial_started_event"],
-    ["INITIAL_PURCHASE", { period_type: "NORMAL" }, "rc_initial_purchase_event"],
-    ["INITIAL_PURCHASE", { period_type: "INTRO" }, "rc_initial_purchase_event"],
-    ["INITIAL_PURCHASE", {}, "rc_initial_purchase_event"],
-    ["RENEWAL", { is_trial_conversion: true }, "rc_trial_converted_event"],
-    ["RENEWAL", { is_trial_conversion: false }, "rc_renewal_event"],
-    ["RENEWAL", {}, "rc_renewal_event"],
-    ["CANCELLATION", { period_type: "TRIAL" }, "rc_trial_cancelled_event"],
-    ["CANCELLATION", { period_type: "NORMAL" }, "rc_cancellation_event"],
     [
+      "6.3.revenuecat-names#initial-purchase",
+      "INITIAL_PURCHASE",
+      { period_type: "TRIAL" },
+      "rc_trial_started_event",
+    ],
+    [
+      "6.3.revenuecat-names#initial-purchase-2",
+      "INITIAL_PURCHASE",
+      { period_type: "NORMAL" },
+      "rc_initial_purchase_event",
+    ],
+    [
+      "6.3.revenuecat-names#initial-purchase-2",
+      "INITIAL_PURCHASE",
+      { period_type: "INTRO" },
+      "rc_initial_purchase_event",
+    ],
+    [
+      "6.3.revenuecat-names#initial-purchase-2",
+      "INITIAL_PURCHASE",
+      {},
+      "rc_initial_purchase_event",
+    ],
+    [
+      "6.3.revenuecat-names#renewal",
+      "RENEWAL",
+      { is_trial_conversion: true },
+      "rc_trial_converted_event",
+    ],
+    [
+      "6.3.revenuecat-names#renewal-2",
+      "RENEWAL",
+      { is_trial_conversion: false },
+      "rc_renewal_event",
+    ],
+    ["6.3.revenuecat-names#renewal-2", "RENEWAL", {}, "rc_renewal_event"],
+    [
+      "6.3.revenuecat-names#cancellation",
+      "CANCELLATION",
+      { period_type: "TRIAL" },
+      "rc_trial_cancelled_event",
+    ],
+    [
+      "6.3.revenuecat-names#cancellation-2",
+      "CANCELLATION",
+      { period_type: "NORMAL" },
+      "rc_cancellation_event",
+    ],
+    [
+      "6.3.revenuecat-names#cancellation-2",
       "CANCELLATION",
       { period_type: "NORMAL", cancel_reason: "CUSTOMER_SUPPORT", price: -4.99 },
       "rc_cancellation_event",
     ],
-    ["NON_RENEWING_PURCHASE", {}, "rc_non_subscription_purchase_event"],
-    ["EXPIRATION", {}, "rc_expiration_event"],
-    ["BILLING_ISSUE", {}, "rc_billing_issue_event"],
-    ["PRODUCT_CHANGE", {}, "rc_product_change_event"],
-    ["UNCANCELLATION", {}, "rc_uncancellation_event"],
-    ["SUBSCRIPTION_PAUSED", {}, "rc_subscription_paused_event"],
-    ["TRANSFER", {}, "rc_transfer_event"],
-    ["SUBSCRIPTION_EXTENDED", {}, "rc_subscription_extended_event"],
-    ["REFUND_REVERSED", {}, "rc_refund_reversed_event"],
-    ["INVOICE_ISSUANCE", {}, "rc_invoice_issuance_event"],
-    ["VIRTUAL_CURRENCY_TRANSACTION", {}, "rc_virtual_currency_transaction_event"],
-    ["EXPERIMENT_ENROLLMENT", {}, "rc_experiment_enrollment_event"],
-    ["PURCHASE_REDEEMED", {}, "rc_purchase_redeemed_event"],
-    ["FUTURE_V2_EVENT_2027", {}, "rc_future_v2_event_2027_event"],
-  ] as const)("%s with %j → %s", (type, extra, expected) => {
-    expect(mapRevenueCatEventName({ type, ...extra }, type)).toBe(expected);
+    [
+      "6.3.revenuecat-names#non-renewing-purchase",
+      "NON_RENEWING_PURCHASE",
+      {},
+      "rc_non_subscription_purchase_event",
+    ],
+    ["6.3.revenuecat-names#any-other-type-known-or-not", "EXPIRATION", {}, "rc_expiration_event"],
+    [
+      "6.3.revenuecat-names#any-other-type-known-or-not",
+      "BILLING_ISSUE",
+      {},
+      "rc_billing_issue_event",
+    ],
+    [
+      "6.3.revenuecat-names#any-other-type-known-or-not",
+      "PRODUCT_CHANGE",
+      {},
+      "rc_product_change_event",
+    ],
+    [
+      "6.3.revenuecat-names#any-other-type-known-or-not",
+      "UNCANCELLATION",
+      {},
+      "rc_uncancellation_event",
+    ],
+    [
+      "6.3.revenuecat-names#any-other-type-known-or-not",
+      "SUBSCRIPTION_PAUSED",
+      {},
+      "rc_subscription_paused_event",
+    ],
+    ["6.3.revenuecat-names#any-other-type-known-or-not", "TRANSFER", {}, "rc_transfer_event"],
+    [
+      "6.3.revenuecat-names#any-other-type-known-or-not",
+      "SUBSCRIPTION_EXTENDED",
+      {},
+      "rc_subscription_extended_event",
+    ],
+    [
+      "6.3.revenuecat-names#any-other-type-known-or-not",
+      "REFUND_REVERSED",
+      {},
+      "rc_refund_reversed_event",
+    ],
+    [
+      "6.3.revenuecat-names#any-other-type-known-or-not",
+      "INVOICE_ISSUANCE",
+      {},
+      "rc_invoice_issuance_event",
+    ],
+    [
+      "6.3.revenuecat-names#any-other-type-known-or-not",
+      "VIRTUAL_CURRENCY_TRANSACTION",
+      {},
+      "rc_virtual_currency_transaction_event",
+    ],
+    [
+      "6.3.revenuecat-names#any-other-type-known-or-not",
+      "EXPERIMENT_ENROLLMENT",
+      {},
+      "rc_experiment_enrollment_event",
+    ],
+    [
+      "6.3.revenuecat-names#any-other-type-known-or-not",
+      "PURCHASE_REDEEMED",
+      {},
+      "rc_purchase_redeemed_event",
+    ],
+    [
+      "6.3.revenuecat-names#any-other-type-known-or-not",
+      "FUTURE_V2_EVENT_2027",
+      {},
+      "rc_future_v2_event_2027_event",
+    ],
+  ] as const)("%s %s with %j → %s", (row, type, extra, expected) => {
+    expect(mapRevenueCatEventName({ type, ...extra }, type), row).toBe(expected);
   });
 
   it.each(["lowercase", "HAS-DASH", "HAS SPACE", "BAD.TYPE", "TYPE$1"])(
-    "rejects invalid type %j",
+    "6.3.revenuecat-names#any-other-type-known-or-not rejects invalid type %j",
     (bad) => {
       expect(mapRevenueCatEventName({ type: bad }, bad)).toBeNull();
     },
@@ -296,7 +432,24 @@ describe("RevenueCat event name mapping table (brief 6.3, row by row)", () => {
 
 // spec: 6.3.revenuecat
 describe("RevenueCat row-level mapping table (brief 6.3)", () => {
-  it("maps a full INITIAL_PURCHASE sample event into a schema-valid EventsRow", async () => {
+  it(`${[
+    "6.3.revenuecat#event-id",
+    "6.3.revenuecat#event-kind-event-name",
+    "6.3.revenuecat#original-at-sent-at",
+    "6.3.revenuecat#distinct-id",
+    "6.3.revenuecat#distinct-id-kind",
+    "6.3.revenuecat#user-id-anonymous-id",
+    "6.3.revenuecat#platform-os-app-version-session-id-view-name-page-referrer-host",
+    "6.3.revenuecat#country-code",
+    "6.3.revenuecat#properties",
+    "6.3.revenuecat#traits",
+    "6.3.revenuecat#context",
+    "6.3.revenuecat#source-protocol-normalization-version",
+    "6.3.revenuecat#dropped",
+    "6.2.webhooks#environment",
+  ].join(
+    " ",
+  )} maps a full INITIAL_PURCHASE sample event into a schema-valid EventsRow`, async () => {
     const sample = sampleInitialPurchase();
     const res = await normalizeRevenueCat(
       { apiVersion: sample.api_version, event: sample.event },
@@ -371,9 +524,31 @@ describe("RevenueCat row-level mapping table (brief 6.3)", () => {
     expect(row.context).toEqual({
       library: { name: "revenuecat-webhook", version: "1.0" },
     });
+    expect(row.properties).toMatchObject({ environment: "PRODUCTION" });
+
+    const sandbox = await normalizeRevenueCat(
+      { apiVersion: "1.0", event: sampleInitialPurchase({ environment: "SANDBOX" }).event },
+      baseCtx(),
+    );
+    expect(sandbox.events[0]?.properties).toMatchObject({ environment: "SANDBOX" });
   });
 
-  it("discards TEST events without storing and counts discarded.revenuecat_test", async () => {
+  it("6.2.webhooks#no-outbound-calls does not call fetch while normalizing", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("outbound"));
+    try {
+      const sample = sampleInitialPurchase();
+      const res = await normalizeRevenueCat(
+        { apiVersion: sample.api_version, event: sample.event },
+        baseCtx(),
+      );
+      expect(res.events).toHaveLength(1);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("6.3.revenuecat-names#test 6.2.webhooks#discarded-on-purpose 6.3.revenuecat#dropped discards TEST events without storing and counts discarded.revenuecat_test", async () => {
     const res = await normalizeRevenueCat(
       {
         apiVersion: "1.0",
@@ -392,7 +567,7 @@ describe("RevenueCat row-level mapping table (brief 6.3)", () => {
     expect(res.discarded).toEqual({ [REVENUECAT_TEST_DISCARD_REASON]: 1 });
   });
 
-  it("prefers $posthogUserId for distinct_id (kind=unknown) while keeping RC ID in user_id / anonymous_id", async () => {
+  it("6.3.revenuecat#distinct-id 6.3.revenuecat#distinct-id-kind 6.3.revenuecat#user-id-anonymous-id prefers $posthogUserId for distinct_id (kind=unknown) while keeping RC ID in user_id / anonymous_id", async () => {
     // 1. $posthogUserId + named app_user_id → distinct_id = ph id (unknown), user_id = app_user_id
     const named = sampleInitialPurchase({
       app_user_id: "rc-account-42",
@@ -440,7 +615,7 @@ describe("RevenueCat row-level mapping table (brief 6.3)", () => {
     expect(r3.events[0]?.user_id).toBeUndefined();
   });
 
-  it("uses transferred_to[0] for TRANSFER and redeemed_by[0] for PURCHASE_REDEEMED when app_user_id is absent", async () => {
+  it("6.3.revenuecat#distinct-id 6.3.revenuecat#user-id-anonymous-id uses transferred_to[0] for TRANSFER and redeemed_by[0] for PURCHASE_REDEEMED when app_user_id is absent", async () => {
     const transfer = await normalizeRevenueCat(
       {
         apiVersion: "1.0",
@@ -484,7 +659,7 @@ describe("RevenueCat row-level mapping table (brief 6.3)", () => {
     });
   });
 
-  it("stores $ip in context.ip only when PRIVACY_COLLECT_IP is true, never in traits", async () => {
+  it("6.3.revenuecat#dropped stores $ip in context.ip only when PRIVACY_COLLECT_IP is true, never in traits", async () => {
     const sample = sampleInitialPurchase();
     const res = await normalizeRevenueCat(
       { apiVersion: "1.0", event: sample.event },
@@ -499,7 +674,7 @@ describe("RevenueCat row-level mapping table (brief 6.3)", () => {
     expect(res.events[0]?.traits).not.toHaveProperty("$ip");
   });
 
-  it("normalizes country_code to two uppercase letters or NULL", async () => {
+  it("6.3.revenuecat#country-code normalizes country_code to two uppercase letters or NULL", async () => {
     const lower = await normalizeRevenueCat(
       { apiVersion: "1.0", event: sampleInitialPurchase({ country_code: "kr" }).event },
       baseCtx(),
@@ -515,7 +690,7 @@ describe("RevenueCat row-level mapping table (brief 6.3)", () => {
     }
   });
 
-  it("applies the time invariant to event_timestamp_ms (including >30d manual resends)", async () => {
+  it("6.3.revenuecat#original-at-sent-at applies the time invariant to event_timestamp_ms (including >30d manual resends)", async () => {
     // Manual resend of an event 45 days old → reset_past, original_at preserved
     const oldMs = RECEIVED_AT.getTime() - 45 * 86_400_000;
     const oldRes = await normalizeRevenueCat(
@@ -545,7 +720,7 @@ describe("RevenueCat row-level mapping table (brief 6.3)", () => {
     expect(invalidRes.events[0]?.original_at).toBeUndefined();
   });
 
-  it("keeps unknown forward-compatible fields in properties and hashes event.id > 128 chars with c1:", async () => {
+  it("6.2.webhooks#forward-compatibility 6.3.revenuecat#event-id 6.3.revenuecat-names#any-other-type-known-or-not keeps unknown forward-compatible fields in properties and hashes event.id > 128 chars with c1:", async () => {
     const longId = "a".repeat(150);
     const sample = sampleInitialPurchase({
       id: longId,
@@ -558,7 +733,7 @@ describe("RevenueCat row-level mapping table (brief 6.3)", () => {
     expect(res.events[0]?.properties).toMatchObject({ brand_new_field: { nested: 42 } });
   });
 
-  it("quarantines missing/invalid id, type, and actor", async () => {
+  it("6.3.revenuecat#event-id quarantines missing/invalid id, type, and actor", async () => {
     const cases: [string, Record<string, unknown>, string][] = [
       ["missing id", { id: undefined }, REVENUECAT_REJECT_REASONS.missingEventId],
       ["numeric id", { id: 12345 }, REVENUECAT_REJECT_REASONS.invalidEventId],
@@ -721,7 +896,7 @@ describe("POST /webhooks/revenuecat end-to-end through hapsu-ingest Worker", () 
   const RC_TOKEN = "rc_live_webhook_tok_999";
   const RC_SECRET = "rc_hmac_signing_secret_999";
 
-  it("verifies token + HMAC signature, stores the row, ignores request.cf Geo, and returns 200", async () => {
+  it("6.2.webhooks#route 6.2.webhooks#sender-class 6.2.webhooks#responses verifies token + HMAC signature, stores the row, ignores request.cf Geo, and returns 200", async () => {
     const streams = fakeStreams();
     const logs = captureLogs();
     const original = env.INGEST_WEBHOOK_REVENUECAT;
@@ -772,7 +947,7 @@ describe("POST /webhooks/revenuecat end-to-end through hapsu-ingest Worker", () 
     }
   });
 
-  it("answers 200 for TEST event without writing to Pipelines and logs discarded.revenuecat_test", async () => {
+  it("6.2.webhooks#discarded-on-purpose 6.2.webhooks#responses answers 200 for TEST event without writing to Pipelines and logs discarded.revenuecat_test", async () => {
     const streams = fakeStreams();
     const logs = captureLogs();
     const original = env.INGEST_WEBHOOK_REVENUECAT;
@@ -794,7 +969,7 @@ describe("POST /webhooks/revenuecat end-to-end through hapsu-ingest Worker", () 
     }
   });
 
-  it("returns 200 and quarantines invalid event payloads, 400 for non-envelope JSON, 401 for bad signature, 415 for gzip", async () => {
+  it("6.2.webhooks#responses returns 200 and quarantines invalid event payloads, 400 for non-envelope JSON, 401 for bad signature, 415 for gzip", async () => {
     const streams = fakeStreams();
     captureLogs();
     const original = env.INGEST_WEBHOOK_REVENUECAT;

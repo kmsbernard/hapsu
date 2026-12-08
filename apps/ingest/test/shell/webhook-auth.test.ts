@@ -21,6 +21,14 @@ import {
   segmentBatch,
 } from "./helpers.ts";
 
+// biome-ignore lint/suspicious/noExportsInTest: the row checker reads this literal; no test file imports it
+export const COVERED_ROWS = [
+  "6.2.webhooks#credentials",
+  "6.2.webhooks#authentication",
+  "6.2.webhooks#limits-and-quota",
+  "6.2.webhooks#responses",
+] as const;
+
 const WEBHOOK_TOKEN = "wh_tok_secret_value_001";
 const ROTATED_TOKEN = "wh_tok_secret_value_002";
 const SIGNING_SECRET = "rc_signing_secret_001";
@@ -125,7 +133,7 @@ describe("SecretWebhookResolver", () => {
     expect(await empty3.resolve(WEBHOOK_TOKEN)).toBeNull();
   });
 
-  it("resolves multiple tokens for rotation and preserves optional signing_secret", async () => {
+  it("6.2.webhooks#credentials resolves multiple tokens for rotation and preserves optional signing_secret", async () => {
     const raw = JSON.stringify([
       { project: "proj-a", token: WEBHOOK_TOKEN, signing_secret: SIGNING_SECRET },
       { project: "proj-a", token: ROTATED_TOKEN },
@@ -206,7 +214,7 @@ describe("SecretWebhookResolver", () => {
 });
 
 describe("handleIngest webhook credential flow (I9)", () => {
-  it("returns 401 without reading the body when secret is unset, and SDK routes still work", async () => {
+  it("6.2.webhooks#credentials 6.2.webhooks#authentication returns 401 without reading the body when secret is unset, and SDK routes still work", async () => {
     const streams = fakeStreams();
     const logs = captureLogs();
     const ipSpy = vi.spyOn(env.IP_RATE_LIMITER, "limit");
@@ -241,7 +249,7 @@ describe("handleIngest webhook credential flow (I9)", () => {
     expect(streams.eventRows).toHaveLength(1);
   });
 
-  it("rejects missing Authorization header with 401 before body read and charges IP limiter", async () => {
+  it("6.2.webhooks#authentication rejects missing Authorization header with 401 before body read and charges IP limiter", async () => {
     fakeStreams();
     captureLogs();
     const ipSpy = vi.spyOn(env.IP_RATE_LIMITER, "limit");
@@ -261,7 +269,7 @@ describe("handleIngest webhook credential flow (I9)", () => {
     expect(ipSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("returns 429 with Retry-After when failed token auth trips IP rate limit", async () => {
+  it("6.2.webhooks#limits-and-quota 6.2.webhooks#responses returns 429 with Retry-After when failed token auth trips IP rate limit", async () => {
     fakeStreams();
     captureLogs();
     vi.spyOn(env.IP_RATE_LIMITER, "limit").mockResolvedValue({ success: false });
@@ -281,7 +289,7 @@ describe("handleIngest webhook credential flow (I9)", () => {
     expect(await res.json()).toEqual({ error: "rate_limited" });
   });
 
-  it("never invokes IP limiter on authenticated webhook deliveries, and enforces per-token limits and quota", async () => {
+  it("6.2.webhooks#limits-and-quota never invokes IP limiter on authenticated webhook deliveries, and enforces per-token limits and quota", async () => {
     const streams = fakeStreams();
     const logs = captureLogs();
     const ipSpy = vi.spyOn(env.IP_RATE_LIMITER, "limit");
@@ -320,7 +328,7 @@ describe("handleIngest webhook credential flow (I9)", () => {
     expect(logs.text()).not.toContain(WEBHOOK_TOKEN);
   });
 
-  it("rejects a public write key on a webhook route and a webhook token on an SDK route", async () => {
+  it("6.2.webhooks#credentials rejects a public write key on a webhook route and a webhook token on an SDK route", async () => {
     fakeStreams();
     captureLogs();
     const testEnv: Env = {
@@ -344,7 +352,7 @@ describe("handleIngest webhook credential flow (I9)", () => {
     expect(res2.status).toBe(401);
   });
 
-  it("verifies signature over raw body bytes before parse when signing_secret is set", async () => {
+  it("6.2.webhooks#authentication verifies signature over raw body bytes before parse when signing_secret is set", async () => {
     const streams = fakeStreams();
     const logs = captureLogs();
     const rawText = '{"text":  "signed"}';
@@ -401,7 +409,7 @@ describe("handleIngest webhook credential flow (I9)", () => {
     expect(streams.eventRows).toHaveLength(1);
   });
 
-  it("returns 503 config_error when INGEST_WEBHOOK_REVENUECAT is malformed JSON without leaking it", async () => {
+  it("6.2.webhooks#responses returns 503 config_error when INGEST_WEBHOOK_REVENUECAT is malformed JSON without leaking it", async () => {
     fakeStreams();
     const logs = captureLogs();
     const testEnv: Env = {
@@ -420,7 +428,7 @@ describe("handleIngest webhook credential flow (I9)", () => {
     expect(logs.text()).not.toContain("super-leaky-webhook-token");
   });
 
-  it("enforces per-token rate limit (429) before body read and per-token byte limit (429) after", async () => {
+  it("6.2.webhooks#limits-and-quota 6.2.webhooks#responses enforces per-token rate limit (429) before body read and per-token byte limit (429) after", async () => {
     fakeStreams();
     captureLogs();
     const testEnv: Env = {
@@ -449,7 +457,7 @@ describe("handleIngest webhook credential flow (I9)", () => {
     expect(await r2.json()).toEqual({ error: "byte_limited" });
   });
 
-  it("enforces WriteKeyQuota (429 quota_exceeded) keyed by the domain-separated webhook token hash", async () => {
+  it("6.2.webhooks#limits-and-quota 6.2.webhooks#responses enforces WriteKeyQuota (429 quota_exceeded) keyed by the domain-separated webhook token hash", async () => {
     const streams = fakeStreams();
     const logs = captureLogs();
     const quotaToken = "wh_quota_exhausted_token_unique";
@@ -486,7 +494,7 @@ describe("handleIngest webhook credential flow (I9)", () => {
     expect(logs.requestLines()[0]?.key_id).toBe(limiterKey);
   });
 
-  it("returns 503 config_error when signing_secret is configured on a route without verifySignature", async () => {
+  it("6.2.webhooks#responses returns 503 config_error when signing_secret is configured on a route without verifySignature", async () => {
     fakeStreams();
     const logs = captureLogs();
     const testEnv: Env = {
