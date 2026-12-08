@@ -10,8 +10,8 @@ The Mac agent never contacts the PM or Minsik. It stops, writes a run report, an
 | First real run of [bootstrap.sh](../../../poc/5/rn-recorder/agent/bootstrap.sh) (`--apply`) | The PM (brief amendment 15) | 0. Downloads the pinned Node and pnpm only. |
 | Changing the `claude -p` tool allowlist | The PM (brief amendment 15) | 0 |
 | RevenueCat throwaway project, plan or Pro upgrade, API keys, tunnel, any other vendor cost | The PM while the hapsu total stays at or under $100/month. Minsik Kim when the total would be above $100/month (brief amendment 15). | State the expected USD per month. |
-| Golden-row `--reason` text | The PM (brief amendment 15) | The agent still does not pass `--reason`. |
-| A waiver for a constructed scenario, session replay, or Segment 2.20.5 | The PM (brief amendment 15) | The agent does not write the waiver into a manifest. |
+| Golden-row `--reason` text | Minsik | The agent still does not pass `--reason`. |
+| A waiver for a constructed scenario, session replay, or Segment 2.20.5 | Minsik | The agent does not write the waiver into a manifest. |
 | A change under harness/core | The PM reviews and merges it (brief amendment 15). The agent does not make the change. | |
 | Merge | The PM, when CI is green and the diff stays inside the commit scope in [README.md](./README.md) (brief amendment 15) | The agent does not merge. |
 
@@ -82,6 +82,6 @@ Then do only that action. A bootstrap approval is not a RevenueCat approval. A R
 
 ## Golden rows and waivers
 
-The agent never runs `pnpm harness rows update` and never passes `--reason`. If verify fails because rows differ, status `FAIL`, and the report says the PM owns the reason text (brief amendment 15). Mul runs the update after the PM writes it.
+The agent never runs `pnpm harness rows update` and never passes `--reason`. If verify fails because rows differ, status `FAIL`, and the report says Minsik owns the reason text. Mul runs the update after Minsik writes it.
 
-The agent never writes a waiver. Q3 (session replay) is already waived: do not record it, and do not ask again. Q2 fields and Q4 (Segment 2.20.5 if it will not build) stop `BLOCKED_NEEDS_HUMAN` with the scenario named, and the PM writes the reason (brief amendment 15). Do not delete fixtures and do not drop a pin.
+The agent never writes a waiver. Q3 (session replay) is already waived: do not record it, and do not ask again. Q2 fields and Q4 (Segment 2.20.5 if it will not build) stop `BLOCKED_NEEDS_HUMAN` with the scenario named, and Minsik writes the reason. Do not delete fixtures and do not drop a pin.
