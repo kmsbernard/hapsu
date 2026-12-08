@@ -4,9 +4,9 @@ import type { ReserveReply, ReserveRequest } from "./object.ts";
 /**
  * The isolate's side of the per-key byte quota (config.ts, object.ts).
  *
- * The object is not called per request. Each isolate reserves a chunk of a key's budget
- * (QUOTA_CHUNK_BYTES, 8 MB by default) and spends it locally; it calls the object again only
- * when a request does not fit in what is left. Concurrent requests of one key in one isolate
+ * The object is not called per request. Each isolate reserves a chunk of a key's budget (8 MB
+ * with the default budgets, smaller with lowered ones: config.ts) and spends it locally; it
+ * calls the object again only when a request does not fit in what is left. Concurrent requests of one key in one isolate
  * share one call. With 5 KB requests that is one call per ~1,600 requests, so the added
  * latency is one object round trip on a fraction of a percent of requests.
  *
@@ -14,9 +14,13 @@ import type { ReserveReply, ReserveRequest } from "./object.ts";
  * UTC hour it was counted in, so bytes let through on grants never exceed the daily or hourly
  * budget: the chunking itself allows no overshoot, whatever the number of isolates, locations
  * or the request rate. The price is the other way: a grant an isolate does not spend before
- * it expires or is evicted is lost to the key, at most one chunk per isolate per hour. That
- * only matters for a key at its budget, which a legitimate key with the default headroom
- * does not reach.
+ * it expires or is evicted is lost to the key, at most one chunk per isolate per hour. So a
+ * key is refused without having sent its budget once more isolates have reserved for it than
+ * the budget holds chunks. The chunk is sized so that every hourly budget holds 1,500 chunks
+ * and every daily one 12,500 (config.ts): a burst over up to 1,500 isolates in one hour fits,
+ * and so does traffic sustained all day over about 520 new isolates an hour (12,500 / 24).
+ * PoC 5 saw about 55 an hour from one sending location; traffic from many locations at once
+ * has not been measured.
  *
  * Failure (the object errors, is unreachable or takes longer than RESERVE_TIMEOUT_MS). The
  * existing limiters fail open because they are not the bound; this one is, and either pure
@@ -27,7 +31,9 @@ import type { ReserveReply, ReserveRequest } from "./object.ts";
  * - an isolate keeps spending what it already holds (counted, so free of risk);
  * - if its last answer for the key was a grant from this or the previous hour, it may let
  *   through one more chunk per key per UTC hour on its own (the emergency allowance), and
- *   reports those bytes as debt on its next successful call, where they are counted;
+ *   reports those bytes as debt on its next successful call, where they are counted. The
+ *   allowance is the derived chunk, so with lowered budgets it is smaller too, and a request
+ *   larger than the chunk is not let through on it;
  * - otherwise, and once that allowance is spent, it answers 503 `quota_unavailable` (SDKs
  *   retry) and does not call the object again for UNAVAILABLE_BACKOFF_MS.
  *

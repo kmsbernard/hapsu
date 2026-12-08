@@ -36,7 +36,8 @@
     { "name": "IP_RATE_LIMITER", "namespace_id": "4102", "simple": { "limit": 500, "period": 10 } }
   ],
   // Per-write-key byte quota (src/quota/): the spend bound. One SQLite-backed object per key
-  // hash holds bytes granted per UTC day and hour; isolates reserve 8 MB chunks from it, so it
+  // hash holds bytes granted per UTC day and hour; isolates reserve chunks from it (8 MB with the
+  // default budgets), so it
   // is not called per request. The Worker refuses to serve (503) without this binding.
   "durable_objects": {
     "bindings": [{ "name": "WRITE_KEY_QUOTA", "class_name": "WriteKeyQuota" }]
@@ -48,6 +49,8 @@
   // exceed 5,000,000 (brief 6.2).
   // Quota budgets per write key, decompressed bytes (src/quota/config.ts): 100 GB a day
   // ($6.00/day at $0.06/GB) and 12 GB an hour, from ~30 GB/day assumed for one app's key.
+  // QUOTA_CHUNK_BYTES is the largest chunk an isolate reserves at a time; with lowered budgets
+  // the chunk shrinks to hourly / 1,500 or daily / 12,500, whichever is smaller.
   // Per-key overrides live in the object (Data Studio; src/quota/object.ts).
   "vars": {
     "MAX_BODY_BYTES": "5000000",

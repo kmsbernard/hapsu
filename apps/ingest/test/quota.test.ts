@@ -4,7 +4,15 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_QUOTA, periods, type QuotaConfig } from "../src/quota/config.ts";
+import {
+  CHUNKS_PER_DAY,
+  CHUNKS_PER_HOUR,
+  chunkBytesFor,
+  DEFAULT_QUOTA,
+  periods,
+  type QuotaConfig,
+  quotaConfig,
+} from "../src/quota/config.ts";
 import {
   type QuotaDecision,
   QuotaGate,
@@ -75,6 +83,116 @@ function config(overrides: Partial<QuotaConfig> = {}): QuotaConfig {
 }
 
 const allowed = (d: QuotaDecision) => d.allowed;
+
+describe("chunk size follows the budgets (config.ts)", () => {
+  const GB = 1_000 * MB;
+  const MAX = DEFAULT_QUOTA.chunkBytes;
+
+  // [daily, hourly, largest chunk, expected chunk, what the row shows]
+  const rows: [number, number, number, number, string][] = [
+    [100 * GB, 12 * GB, MAX, 8 * MB, "the defaults keep 8 MB"],
+    [300 * GB, 36 * GB, MAX, 8 * MB, "raised budgets do not raise the chunk above the largest"],
+    [
+      20 * GB,
+      3 * GB,
+      MAX,
+      1_600_000,
+      "the guide's example: the daily budget binds (20 GB / 12,500)",
+    ],
+    [100 * GB, 3 * GB, MAX, 2 * MB, "only the hourly budget lowered: hourly / 1,500"],
+    [2 * GB, 12 * GB, MAX, 160_000, "only the daily budget lowered: daily / 12,500"],
+    [2 * GB, 400 * MB, MAX, 160_000, "PoC 5's budgets: 160 KB instead of 8 MB"],
+    [2 * GB, 150 * MB, MAX, 100_000, "PoC 5's daily budget with a lower hourly one: hourly binds"],
+    [100 * GB, 12 * GB, 1 * MB, 1 * MB, "a lower QUOTA_CHUNK_BYTES is honored"],
+    [20 * GB, 3 * GB, 1 * MB, 1 * MB, "the largest chunk still binds when it is the smallest"],
+    [
+      100 * GB,
+      12 * GB,
+      64 * MB,
+      8 * MB,
+      "a higher QUOTA_CHUNK_BYTES cannot exceed the budgets' chunk",
+    ],
+    [12_499, 12 * GB, MAX, 1, "never below one byte (daily)"],
+    [100 * GB, 1_499, MAX, 1, "never below one byte (hourly)"],
+    [25_000, 3_001, MAX, 2, "rounds down"],
+  ];
+  it.each(rows)("daily %i, hourly %i, largest %i -> %i (%s)", (daily, hourly, max, expected) => {
+    const chunk = chunkBytesFor(daily, hourly, max);
+    expect(chunk).toBe(expected);
+    // The property the size exists for, wherever the budgets allow it.
+    if (hourly >= CHUNKS_PER_HOUR) expect(chunk * CHUNKS_PER_HOUR).toBeLessThanOrEqual(hourly);
+    if (daily >= CHUNKS_PER_DAY) expect(chunk * CHUNKS_PER_DAY).toBeLessThanOrEqual(daily);
+  });
+
+  it("the default budgets hold exactly the chunk counts the rule keeps", () => {
+    expect(DEFAULT_QUOTA.hourlyBytes / DEFAULT_QUOTA.chunkBytes).toBe(CHUNKS_PER_HOUR);
+    expect(DEFAULT_QUOTA.dailyBytes / DEFAULT_QUOTA.chunkBytes).toBe(CHUNKS_PER_DAY);
+  });
+
+  it("quotaConfig derives the chunk from the vars; QUOTA_CHUNK_BYTES is only the largest", () => {
+    expect(quotaConfig(env)).toEqual(DEFAULT_QUOTA);
+    expect(
+      quotaConfig({ ...env, QUOTA_DAILY_BYTES: "20000000000", QUOTA_HOURLY_BYTES: "3000000000" }),
+    ).toEqual({ dailyBytes: 20 * GB, hourlyBytes: 3 * GB, chunkBytes: 1_600_000 });
+    // The committed config sets QUOTA_CHUNK_BYTES to 8 MB; without it the default is the same.
+    expect(
+      quotaConfig({ ...env, QUOTA_HOURLY_BYTES: 3 * GB, QUOTA_CHUNK_BYTES: undefined }).chunkBytes,
+    ).toBe(2 * MB);
+    expect(quotaConfig({ ...env, QUOTA_CHUNK_BYTES: "1000000" }).chunkBytes).toBe(MB);
+    expect(() => quotaConfig({ ...env, QUOTA_CHUNK_BYTES: "0" })).toThrow(/QUOTA_CHUNK_BYTES/);
+  });
+
+  // PoC 5 (2026-12-02): 2 GB/day and 400 MB/hour with 8 MB chunks. About 55 isolates an hour
+  // each reserved a chunk for well under 1 MB of traffic, and the daily budget (250 chunks)
+  // was gone in 4.57 hours with 46.8 MB sent. Here: six hours, 55 new isolates an hour, each
+  // sending eight 5 KB requests (40 KB, far less than any chunk tried).
+  const ISOLATES = 6 * 55;
+  async function lowVolumeDay(hourlyBudget: number | null, chunkBytes: number) {
+    const id = keyId();
+    await setBudget(id, 2 * GB, hourlyBudget);
+    let sent = 0;
+    let refused = 0;
+    for (let hour = 0; hour < 6; hour++) {
+      at(T0 + hour * HOUR + 60_000);
+      for (let isolate = 0; isolate < 55; isolate++) {
+        const gate = new QuotaGate(config({ chunkBytes }));
+        for (let request = 0; request < 8; request++) {
+          if ((await gate.admit(id, 5_000, realReserver)).allowed) sent += 5_000;
+          else refused++;
+        }
+      }
+    }
+    const reserved = (await usage(id))[periods(T0).day]?.bytes ?? 0;
+    return { sent, refused, reserved };
+  }
+
+  it("PoC 5's traffic is refused with 8 MB chunks: the daily budget goes to unspent chunks", async () => {
+    const fixed = await lowVolumeDay(400 * MB, 8 * MB);
+    // 250 isolates got a chunk and sent their 40 KB; the other 80 were refused.
+    expect(fixed).toEqual({ sent: 250 * 40_000, refused: 80 * 8, reserved: 2 * GB });
+  }, 60_000);
+
+  it("the same traffic passes with the derived chunk, one chunk reserved per isolate", async () => {
+    const chunk = chunkBytesFor(2 * GB, 400 * MB, MAX);
+    expect(await lowVolumeDay(400 * MB, chunk)).toEqual({
+      sent: ISOLATES * 40_000,
+      refused: 0,
+      reserved: ISOLATES * 160_000,
+    });
+  }, 60_000);
+
+  it("only the daily budget lowered: the daily term is what keeps the chunk from staying 8 MB", async () => {
+    // Hourly stays at the deployment's 12 GB, so hourly / 1,500 alone is still 8 MB, the
+    // chunk of the failing case above.
+    expect(Math.floor(DEFAULT_QUOTA.hourlyBytes / CHUNKS_PER_HOUR)).toBe(8 * MB);
+    const chunk = chunkBytesFor(2 * GB, DEFAULT_QUOTA.hourlyBytes, MAX);
+    expect(await lowVolumeDay(null, chunk)).toEqual({
+      sent: ISOLATES * 40_000,
+      refused: 0,
+      reserved: ISOLATES * 160_000,
+    });
+  }, 60_000);
+});
 
 describe("quota object accounting", () => {
   it("grants up to `want`, counts grants in the day and the hour, refuses what does not fit", async () => {
@@ -584,6 +702,29 @@ describe("isolate gate failure modes", () => {
     expect((await usage(id))[periods(now).day]).toMatchObject({
       bytes: 3 * MB,
       debt_bytes: MB,
+    });
+  });
+
+  it("the emergency allowance is one derived chunk: a lowered budget lowers what fails open", async () => {
+    const now = T0 + 60_000;
+    const id = keyId();
+    const chunkBytes = chunkBytesFor(2_000 * MB, 400 * MB, DEFAULT_QUOTA.chunkBytes);
+    expect(chunkBytes).toBe(160_000);
+    const gate = new QuotaGate(config({ chunkBytes }), () => now);
+    const granting: Reserver = async (_k, req) => ({ granted: req.want, expiresAt: T0 + HOUR });
+    expect((await gate.admit(id, chunkBytes, granting)).allowed).toBe(true); // spends the chunk
+
+    // A request larger than the chunk cannot fail open at all.
+    expect(await gate.admit(id, 180_000, failing)).toMatchObject({
+      allowed: false,
+      reason: "unavailable",
+    });
+    // Smaller ones do, up to one chunk in the hour.
+    expect(await gate.admit(id, 100_000, failing)).toMatchObject({ allowed: true });
+    expect(await gate.admit(id, 60_000, failing)).toMatchObject({ allowed: true });
+    expect(await gate.admit(id, 1, failing)).toMatchObject({
+      allowed: false,
+      reason: "unavailable",
     });
   });
 

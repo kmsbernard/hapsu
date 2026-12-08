@@ -67,15 +67,37 @@ Maximum burst across a UTC hour boundary (fixed windows):
 |---|---|---|---|
 | Daily budget (UTC day) | **`100 GB`** (`100,000,000,000` B) | `QUOTA_DAILY_BYTES` | **`$6.00 / day`** (~`$180 / month`) per key at `$0.06/GB` |
 | Hourly budget (UTC hour) | **`12 GB`** (`12,000,000,000` B) | `QUOTA_HOURLY_BYTES` | Takes ≥ **8.3 hours** of sustained abuse to hit daily cap; ≤ 24 GB across an hour boundary |
-| Isolate reservation chunk | **`8 MB`** (`8,000,000` B) | `QUOTA_CHUNK_BYTES` | Worker isolates reserve 8 MB at a time and deduct locally (~1,600 5 KB requests per DO RPC; ~3,750 DO calls/day at 30 GB/day) |
+| Largest isolate reservation chunk | **`8 MB`** (`8,000,000` B) | `QUOTA_CHUNK_BYTES` | Worker isolates reserve a chunk at a time and deduct locally (with 8 MB: ~1,600 5 KB requests per DO RPC; ~3,750 DO calls/day at 30 GB/day). Lowered budgets use a smaller chunk, see below |
+
+#### Chunk size follows the budgets
+
+A chunk that an isolate reserves and does not spend before the UTC hour ends is lost to the key. A key whose traffic is spread over many isolates can therefore be refused before it has sent its budget, if the budget holds only a few chunks. To prevent that, the chunk shrinks with the budgets:
+
+```text
+chunk = min(QUOTA_CHUNK_BYTES, QUOTA_HOURLY_BYTES / 1,500, QUOTA_DAILY_BYTES / 12,500)
+```
+
+Every hourly budget holds at least 1,500 chunks and every daily budget at least 12,500, the same counts as the defaults. (The chunk is never below 1 byte, so this does not hold for budgets smaller than 1,500 B an hour or 12,500 B a day.)
+
+| Daily / hourly budget | Chunk |
+|---|---|
+| `100 GB` / `12 GB` (default) | `8 MB` |
+| `20 GB` / `3 GB` | `1.6 MB` |
+| `2 GB` / `400 MB` | `160 KB` |
+
+- A smaller chunk means more calls to the quota Durable Object: one per chunk a key spends, so `hourly budget / chunk` an hour at most for a key at its budget (1,500 with the defaults, 2,500 with `2 GB` / `400 MB`).
+- **How many isolates fit.** A key is refused early once more isolates have reserved a chunk for it than its budget holds chunks: more than 1,500 in one hour, or more than 12,500 in a day, which is about 520 new isolates an hour sustained all day. If a key's traffic comes from very many locations at low volume each, lower `QUOTA_CHUNK_BYTES`.
+- `QUOTA_CHUNK_BYTES` only sets the largest chunk; raising it above the budgets' chunk has no effect. A deployment that had set it higher, or lowered its budgets while keeping 8 MB, gets the smaller chunk after `hapsu upgrade`.
+- A per-key budget set in Data Studio (below) does not change the chunk. If you lower one key far below the deployment's budgets, also lower `QUOTA_CHUNK_BYTES`, or that key can be refused early.
+- Measured in PoC 5 with a fixed 8 MB chunk: a `2 GB/day` budget was used up in 4.57 hours by 46.8 MB of traffic that arrived through about 55 isolates an hour from one location. Traffic from many locations at once has not been measured.
 
 #### Over-budget & DO outage behavior
 
 - **Over budget:** `hapsu-ingest` rejects requests with **HTTP `429`** (`{"error":"quota_exceeded"}`) and `Retry-After` set to seconds until the exhausted UTC hour/day resets, capped at **60 seconds**. <!-- TODO(G2): freeze 60 s Retry-After cap at gate G2 (Android & iOS I8 retry recordings complete) -->
-- **DO unreachable (bounded fail-open):** If `WriteKeyQuota` is temporarily unreachable, an isolate allows at most **`1 × QUOTA_CHUNK_BYTES` (8 MB) per UTC hour** **only for keys that previously completed a normal reservation in that isolate**, then returns **`503 quota_unavailable`** so SDKs retry.
+- **DO unreachable (bounded fail-open):** If `WriteKeyQuota` is temporarily unreachable, an isolate allows at most **one chunk (8 MB with the default budgets, smaller with lowered ones; a request larger than the chunk is not let through) per UTC hour** **only for keys that previously completed a normal reservation in that isolate**, then returns **`503 quota_unavailable`** so SDKs retry.
   ```text
   Fail-open worst-case allowance during a DO outage:
-    fail_open_bytes ≤ active_isolates_with_key × QUOTA_CHUNK_BYTES  (per UTC hour)
+    fail_open_bytes ≤ active_isolates_with_key × chunk  (per UTC hour)
   ```
 - **Missing DO binding (fail closed):** If `WRITE_KEY_QUOTA` is missing from deployment bindings, `hapsu-ingest` refuses all ingestion with **`503 config_error`** rather than serving unbounded.
 

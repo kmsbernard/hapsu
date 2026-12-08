@@ -20,7 +20,7 @@ Every stream and table created before G2 is disposable (`hapsu-<label>-<6 chars>
 **Decided ahead of the gate (human, 2026-12-08).** The evidence for these did not depend on the rest of PoC 5.
 
 - **Error responses** (Open Decisions #8 and #13): keep `401` for revoked or unregistered write keys. Keep `429 quota_exceeded` with `Retry-After` capped at 60 s, and document what each SDK does with it.
-- **Default byte quota**: 100 GB/day and 12 GB/hour stay (about $6/day worst case). The chunk an isolate reserves becomes the hourly budget / 1,500, capped at 8 MB (task Q1).
+- **Default byte quota**: 100 GB/day and 12 GB/hour stay (about $6/day worst case). The chunk an isolate reserves follows the budgets: `min(QUOTA_CHUNK_BYTES, hourly / 1,500, daily / 12,500)`, 8 MB with the defaults (task Q1, done). Still not measured: traffic from many locations at once. The defaults hold 1,500 chunks an hour and 12,500 a day, which is about 520 new isolates an hour sustained all day; PoC 5 saw about 47 from one location.
 - **Monthly cost table**: adopted as a model. Bytes per event, batch sizes, compression and usage counts are measured. The dollar amounts are list prices applied to them, because the PoC 5 week stays inside the free allowances and bills $0, and the docs must say so. The final inputs come from `poc/5/report.json`.
 - **Instance names**: one form, `hapsu-<label>`, for every instance (task N1).
 
@@ -43,7 +43,6 @@ Evidence already in (PoC 4, the RN retry recordings of I8, PoC 3 follow-ups): [c
 | ID | Task | Spec | Remaining |
 |---|---|---|---|
 | P6 | **PoC 5**: live traffic from 4 SDKs, retries, promoted-column fill rates, leaked-key quota attack, 1-week bill reconciliation | 6.8 | Running since 2026-12-02 01:45 UTC on `hapsu-p6-q1upzm`; the week ends 2026-12-09 01:45 UTC. Harness in open draft PR #8 (last pushed 2026-12-07 UTC, interim report at 134 h; no review and no CI run yet). Its only merge conflict with `main` is this file, but `poc/5/lib/evidence.ts` reads six fixture directories that `main` has since removed (`recorded-android` and `recorded-ios` of both RN SDKs, both Python `*-contract` directories, `apps/ingest/test/fixtures/recorded-web`), so the fill rates and bytes per event have to be regenerated on `main`'s Format 2 fixtures. Finish the week, reconcile the usage, tear the instance down, write `poc/5/report.md` and `report.json`. The final report also has to explain why the attack's bytes differ between the Worker's count (309.3 MB) and Pipelines `bytes_in`. Feeds G2 |
-| Q1 | Derive the quota chunk from the hourly budget | 6.2, 6.8 | Human decision 2026-12-08. The chunk becomes the hourly budget / 1,500, capped at 8 MB, so a lowered budget no longer answers false `429`s (PoC 5: a 2 GB/day budget was spent in 4.57 h by 46.8 MB of traffic, because a reserved chunk that is not used is lost). The defaults keep 8 MB, so the PoC 5 attack result stands. How an explicit `QUOTA_CHUNK_BYTES` interacts is for the task to propose. Update spec 6.2 common rule 5, `docs/guides/costs-and-quotas.md` and the tests. Not measured: whether 1,500 chunks an hour is enough for traffic spread over many locations (PoC 5 sent from one, about 47 isolates an hour) |
 | N1 | One instance name form, `hapsu-<label>` | 6.6 | Human decision 2026-12-08: every instance is named `hapsu-<label>`, and a disposable instance puts a random string in its label. **Until this task lands, the current rule (`hapsu-<label>-<6 chars>`, `AGENTS.md`) stays in force.** [Design](./designs/instance-naming.md): ownership by exact name instead of by prefix, an instance marker in the bucket and on the Workers in place of the name shape, a refusal when `init --label` hits an existing instance, and `--disposable` for automated runs. The human approved it and answered its four choices on 2026-12-08 (bucket object plus Worker var; `--allow-non-disposable` for a teardown without a terminal; label up to 18 characters; no default label). Next: the check of its §6 step 2 on a temporary instance, that an object under `_hapsu/` in the bucket does not disturb the Data Catalog or the jobs (estimated at a few cents; the run was approved by the human on 2026-12-08 and starts after the PoC 5 week ends), then code together with `AGENTS.md`, spec 6.6, `docs/guides/getting-started.md` and the release runbook |
 | B1 | **Mixpanel adapter**: spec amendment | 6.2, 6.3 | In v0 by human decision 2026-12-08 (brief amendment 9). Write the Mixpanel section and the exception to common rule 2 into spec 6.2 and the mapping table into spec 6.3, from the [design](./designs/mixpanel-adapter-work-plan.md) §3–4 and the three decisions recorded there. Lead |
 | F7 | Mixpanel: `source_protocol = 'mixpanel'` | 6.3 | After B1. Add the value to both table files, `pnpm generate`, and verify both generated stream schemas stay byte-identical. Lead |
@@ -64,7 +63,7 @@ What each open task has already verified: [completed-work.md §5](./completed-wo
 
 **Remaining work without a task ID**
 
-- **Spec text for the 2026-12-08 decisions**: spec 6.2 common rule 2 still carries the caution to record retry behavior "before freezing policy"; replace it with the frozen policy. Spec 6.8 has to state the basis of the cost table. The chunk wording (6.2 rule 5) and the instance name (6.6) change with Q1 and N1.
+- **Spec text for the 2026-12-08 decisions**: spec 6.2 common rule 2 still carries the caution to record retry behavior "before freezing policy"; replace it with the frozen policy. Spec 6.8 has to state the basis of the cost table. The instance name (6.6) changes with N1.
 - **v0 release (M3, after G2)**: N1 has landed; publish the `hapsu-jobs` container image and the npm `hapsu` package ([release-runbook.md](./release-runbook.md)); final check on a fresh account: `hapsu init` → 4 SDKs ingest → a signed RevenueCat delivery is stored → MCP queries → `hapsu upgrade` → `hapsu teardown`.
 - **`GdprWorkflow` bounded wait** when the lease is held by an import (`lease.kind === "import"`): follow-up PR to the import track.
 - **Live checks that finished tasks left for the next real run**:
@@ -86,7 +85,7 @@ What each open task has already verified: [completed-work.md §5](./completed-wo
 
 ```text
 P6 (PoC 5, one week of billing) ──→ G2 (human) ──→ D5 final · publish · fresh-account check ──→ v0
-I10 · M7 · D11 · M8 · X5 · Q1 · N1   not gated on G2: none of them changes a stream schema (X5 runs after the PoC 5 week)
+I10 · M7 · D11 · M8 · X5 · N1   not gated on G2: none of them changes a stream schema (X5 runs after the PoC 5 week)
 B1 ──→ F7 ──→ I11 · I13 · I14 ──→ M9 · D13   Mixpanel adapter (not gated on G2; needed for v0)
 H12 · H6a ──→ H9 · H7             verification harness (not gated on G2; H6a/H9 wait for 2026-12-08 UTC closed seed day)
 ```

@@ -21,6 +21,7 @@ export interface Env {
   /** Quota budgets from `vars` (src/quota/config.ts). Absent means the default. */
   QUOTA_DAILY_BYTES?: string | number | undefined;
   QUOTA_HOURLY_BYTES?: string | number | undefined;
+  /** The largest chunk an isolate reserves; lowered budgets use a smaller one. */
   QUOTA_CHUNK_BYTES?: string | number | undefined;
   /**
    * Worker secret: JSON object mapping each write key to its project ID (src/shell/keys.ts).
