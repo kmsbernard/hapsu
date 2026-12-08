@@ -1,6 +1,6 @@
 # Hapsu Project Brief
 
-> **Status:** v5 (2026-12-07). Condensed from Draft v4.6 and its amendments, which are merged into the text below. The detailed contracts (§6.2–6.9, §7, §9) moved to [`docs/spec/`](./spec/) under the same section numbers, so `brief §6.3` in code, tests and reports still resolves. Earlier wording: `git show bf49732:docs/hapsu-project-brief.md`.
+> **Status:** v5 (2026-12-07), amended 2026-12-08 (Decision History). Condensed from Draft v4.6 and its amendments, which are merged into the text below. The detailed contracts (§6.2–6.9, §7, §9) moved to [`docs/spec/`](./spec/) under the same section numbers, so `brief §6.3` in code, tests and reports still resolves. Earlier wording: `git show bf49732:docs/hapsu-project-brief.md`.
 > **Reading order:** this brief says what Hapsu is and what was decided. The spec files say exactly how each part must behave. [work-plan.md](./work-plan.md) says what is left to do.
 
 ## 1. Name and License
@@ -21,7 +21,7 @@ An open-source, serverless, self-hosted event collector built for AI agents to a
 
 1. **Agent-first, Remote MCP.** Remote MCP (Streamable HTTP) is the primary interface. Agents can trace one user's timeline (7 days by default) and run multi-month funnels, retention and segment aggregations over arbitrary JSON properties, with identity merging.
 2. **One canonical event schema** for every source.
-3. **Multi-SDK adapter layer.** Segment and PostHog protocols in v0, for React Native, web and Python server SDKs, plus webhooks from third-party services (RevenueCat first). Adding an adapter must stay easy.
+3. **Multi-SDK adapter layer.** Segment, PostHog and Mixpanel protocols in v0, for React Native, web and Python server SDKs, plus webhooks from third-party services (RevenueCat first). Adding an adapter must stay easy.
 4. **One query engine, open format.** Basin SQL only. Data is standard Apache Iceberg on R2, with zero egress and no lock-in.
 5. **Zero-ops self-hosting.** Cloudflare managed components only: no custom stateful code except the per-write-key byte quota Durable Object, no always-on containers, no external cron, no KV. One `npx hapsu` path deploys, upgrades and tears down.
 6. **Low cost.** About $6/month at 10M events/month and $15–44/month at 100M.
@@ -48,7 +48,7 @@ An open-source, serverless, self-hosted event collector built for AI agents to a
 ### 6.1 Architecture
 
 ```text
-SDKs (Segment · PostHog)  /  service webhooks (RevenueCat)
+SDKs (Segment · PostHog · Mixpanel)  /  service webhooks (RevenueCat)
         │ HTTPS
         ▼
 hapsu-ingest   public Worker    adapters → canonical row → pre-validation → send()
@@ -80,7 +80,11 @@ hapsu-mcp   private Worker          hapsu-jobs   Cron → Workflows → Containe
 | Stream schemas | Immutable once created, so production streams are frozen at gate G2. Allowed values of a column are checked by the Worker and are not part of a stream schema |
 | Silent drops | Pipelines drops a schema-violating record after reporting success, so the Worker validates every record before `send()` |
 | Identity | `distinct_id` is the one column for user filters, aggregation and joins. `identity_edges` holds anonymous-to-user links |
-| Spend | Cloudflare has no hard spend cap. The per-key byte quota (default 100 GB/day, 12 GB/hour) bounds what a leaked write key can cost |
+| Spend | Cloudflare has no hard spend cap. The per-key byte quota (default 100 GB/day, 12 GB/hour) bounds what a leaked write key can cost. An isolate reserves the hourly budget / 1,500 at a time, at most 8 MB, so a lowered budget does not refuse legitimate traffic |
+| Error responses | A revoked or unregistered write key gets `401`. A key over its quota gets `429 quota_exceeded` with `Retry-After` capped at 60 s; SDKs that give up before the window resets (PostHog RN and Python, after 4 attempts) lose those events, and the docs say so. Mixpanel routes are the exception: an unknown token gets `200` with `{"status": 0, "error": "invalid token"}` and every non-5xx error body has that shape, because Mixpanel's mobile SDKs resend on `401` and its Python SDK fails on any other body |
+| Mixpanel scope | Live ingestion from the web, Python and React Native SDKs. Profile and group updates (`/engage`, `/groups`) are stored as `identify` and `group` rows. `/import` is refused with a clear error; history comes later through an import |
+| Cost table | A model: bytes per event, batch sizes, compression and usage counts are measured (PoC 5), and the dollar amounts are list prices applied to them. A week of PoC 5 traffic stays inside the free allowances, so no invoice confirms the amounts |
+| Instance names | One form for every instance, `hapsu-<label>`. A disposable instance puts a random string in its label |
 | MCP auth | v0 ships Bearer tokens with an optional Cloudflare Access check. No OAuth server inside the Worker |
 | Webhooks | Authenticated by their own secret, never by a public write key, so `source_protocol = 'revenuecat'` marks rows only the token holder can write |
 | Engine | Basin SQL only. Container DuckDB, a VPS design and the two-table split were all rejected for v0 at G1 |
@@ -107,7 +111,7 @@ Column names, types, nullability and allowed values have one source: `packages/s
 
 ## 8. Open Questions and Gates
 
-They live in the [work plan](./work-plan.md): the G2 freeze of the production stream schemas and the error-response policy, the RevenueCat mapping rows that wait for recorded deliveries, the PostHog import rehearsal, and the OAuth path for web MCP connectors.
+They live in the [work plan](./work-plan.md): the G2 freeze of the production stream schemas, the Mixpanel adapter, the RevenueCat mapping rows that wait for recorded deliveries, the PostHog import rehearsal, and the OAuth path for web MCP connectors.
 
 ## 9. References
 
@@ -131,3 +135,7 @@ They live in the [work plan](./work-plan.md): the G2 freeze of the production st
 | 2026-12-05 (amendment 8) | Three-tier contract testing and one verification harness for all adapters and history imports ([design](./designs/protocol-verification-harness.md)); the real-service tier writes only synthetic data to dedicated projects and reads real-data samples read-only without committing exports |
 | 2026-12-05 | `hapsu auth` may store the deploy token in the OS keychain. No other credential is stored locally |
 | 2026-12-07 | Brief condensed; contracts moved to `docs/spec/` |
+| 2026-12-08 | Decided ahead of G2: `401` for revoked or unregistered write keys and `429 quota_exceeded` with `Retry-After` capped at 60 s are frozen as they are (work-plan Open Decisions #8 and #13) |
+| 2026-12-08 | The quota chunk is derived from the hourly budget (hourly / 1,500, at most 8 MB) after PoC 5 showed a lowered budget refusing legitimate traffic. The cost table is adopted as a model with measured inputs |
+| 2026-12-08 (amendment 9) | A Mixpanel adapter is in v0: Mixpanel-shaped error bodies and `200` for an unknown token (an exception to §6.2 common rule 2), `/engage` and `/groups` stored as rows, `/import` refused ([design](./designs/mixpanel-adapter-work-plan.md)). The spec text follows in work-plan task B1 |
+| 2026-12-08 (amendment 10) | Every instance is named `hapsu-<label>`; the 6-character suffix goes, and disposable instances carry a random label. The current naming rule stays in force until work-plan task N1 replaces it and the safeguard built on it |

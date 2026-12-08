@@ -1,6 +1,6 @@
 # Work Plan Draft: Mixpanel Protocol Adapter
 
-- **Status:** Draft (2026-12-05). Not yet reflected in `docs/hapsu-project-brief.md` or `docs/work-plan.md`. Nothing here is approved; the three decisions in §3 need a lead/human answer before the brief is amended.
+- **Status:** Approved for v0 (human, 2026-12-08; brief amendment 9). The three decisions in §3 were answered as recommended: (1) an unknown token gets `200` with `{"status": 0, "error": "invalid token"}`, every non-5xx error body has that shape, `429` and `503` stay; (2) `/engage` and `/groups` are stored as rows; (3) `/import` is left out and answers `{"status": 0, "error": "..."}`. The tasks are in `docs/work-plan.md` §3; the spec text follows in task B1. The rest of this document is the 2026-12-05 draft as written.
 - **Goal:** An app that sends to Mixpanel moves to Hapsu by changing its SDK host, the same way Segment and PostHog apps do today.
 - **Scope:** Live ingestion from the Mixpanel **web, Python and React Native** SDKs. History import from a Mixpanel project is wanted later and is **out of scope** here (§7).
 - **Stream schemas:** unchanged. The only schema edit is a new `source_protocol` value, which is enforced by the Worker's pre-validation and is not part of a stream schema (brief §6.3, "What the freeze does not cover"). Nothing here is gated on G2.

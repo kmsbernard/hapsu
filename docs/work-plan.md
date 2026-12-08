@@ -1,7 +1,7 @@
 # Hapsu v0 Work Plan
 
 > What is left to do, in what order, and what must not be touched meanwhile. Requirements live in the [brief](./hapsu-project-brief.md) and [`docs/spec/`](./spec/), which win over this document. Finished tasks, gate evidence and measurements are in [completed-work.md](./completed-work.md).
-> Updated: 2026-12-07.
+> Updated: 2026-12-08.
 
 ## 1. Where We Are
 
@@ -15,13 +15,19 @@ Status values: `pending`, `in progress`, `done`, `blocked`, `dropped`. When a ta
 
 Every stream and table created before G2 is disposable (`hapsu-<label>-<6 chars>`). Production names are created only after G2, with human approval.
 
-## 2. Gate G2 — Freeze Production Stream Schemas and Error Responses (Human)
+## 2. Gate G2 — Freeze Production Stream Schemas (Human)
 
-**Decisions required**
+**Decided ahead of the gate (human, 2026-12-08).** The evidence for these did not depend on the rest of PoC 5.
+
+- **Error responses** (Open Decisions #8 and #13): keep `401` for revoked or unregistered write keys. Keep `429 quota_exceeded` with `Retry-After` capped at 60 s, and document what each SDK does with it.
+- **Default byte quota**: 100 GB/day and 12 GB/hour stay (about $6/day worst case). The chunk an isolate reserves becomes the hourly budget / 1,500, capped at 8 MB (task Q1).
+- **Monthly cost table**: adopted as a model. Bytes per event, batch sizes, compression and usage counts are measured. The dollar amounts are list prices applied to them, because the PoC 5 week stays inside the free allowances and bills $0, and the docs must say so. The final inputs come from `poc/5/report.json`.
+- **Instance names**: one form, `hapsu-<label>`, for every instance (task N1).
+
+**Still to decide at G2**
 
 1. Freeze the production stream schemas: `events` (30 columns + `__ingest_ts`) and `identity_edges` (9 columns). Keep or adjust the 7 promoted columns (`session_id`, `view_name`, `platform`, `os_name`, `os_version`, `app_version`, `country_code`), and freeze the 3 web columns (`page_host`, `page_path`, `referrer_host`).
-2. Freeze the error-response policy: `401` for revoked or unregistered write keys (Open Decision #8), and `429 quota_exceeded` with `Retry-After` capped at 60 s (Open Decision #13).
-3. Settle the monthly cost table, the default byte quota (100 GB/day, 12 GB/hour, about $6/day worst case), and the production resource naming policy.
+2. Confirm the final numbers of the cost table.
 
 **Evidence still missing: PoC 5** (`poc/5/report.json`)
 
@@ -36,8 +42,14 @@ Evidence already in (PoC 4, the RN retry recordings of I8, PoC 3 follow-ups): [c
 
 | ID | Task | Spec | Remaining |
 |---|---|---|---|
-| P6 | **PoC 5**: live traffic from 4 SDKs, retries, promoted-column fill rates, leaked-key quota attack, 1-week bill reconciliation | 6.8 | Running since 2026-12-03 on `hapsu-p6-q1upzm` (harness in open PR #8, last pushed 2026-12-04; it conflicts with `main` since PR #11 rewrote the `poc/5` recorders and has to be rebased before it merges). Finish the week, reconcile the bill, write `poc/5/report.md` and `report.json`. Feeds G2 |
-| D5 | Official docs in `docs/guides/` and `README.md` | 6.7 | Drafts are written. Resolve the remaining `TODO(G2)` and `TODO(M3)` markers once PoC 5, G2 and M3 supply the values |
+| P6 | **PoC 5**: live traffic from 4 SDKs, retries, promoted-column fill rates, leaked-key quota attack, 1-week bill reconciliation | 6.8 | Running since 2026-12-02 01:45 UTC on `hapsu-p6-q1upzm`; the week ends 2026-12-09 01:45 UTC. Harness in open draft PR #8 (last pushed 2026-12-07 UTC, interim report at 134 h; no review and no CI run yet). Its only merge conflict with `main` is this file, but `poc/5/lib/evidence.ts` reads six fixture directories that `main` has since removed (`recorded-android` and `recorded-ios` of both RN SDKs, both Python `*-contract` directories, `apps/ingest/test/fixtures/recorded-web`), so the fill rates and bytes per event have to be regenerated on `main`'s Format 2 fixtures. Finish the week, reconcile the usage, tear the instance down, write `poc/5/report.md` and `report.json`. The final report also has to explain why the attack's bytes differ between the Worker's count (309.3 MB) and Pipelines `bytes_in`. Feeds G2 |
+| Q1 | Derive the quota chunk from the hourly budget | 6.2, 6.8 | Human decision 2026-12-08. The chunk becomes the hourly budget / 1,500, capped at 8 MB, so a lowered budget no longer answers false `429`s (PoC 5: a 2 GB/day budget was spent in 4.57 h by 46.8 MB of traffic, because a reserved chunk that is not used is lost). The defaults keep 8 MB, so the PoC 5 attack result stands. How an explicit `QUOTA_CHUNK_BYTES` interacts is for the task to propose. Update spec 6.2 common rule 5, `docs/guides/costs-and-quotas.md` and the tests. Not measured: whether 1,500 chunks an hour is enough for traffic spread over many locations (PoC 5 sent from one, about 47 isolates an hour) |
+| N1 | One instance name form, `hapsu-<label>` | 6.6 | Human decision 2026-12-08: every instance is named `hapsu-<label>`, and a disposable instance puts a random string in its label. **Until this task lands, the current rule (`hapsu-<label>-<6 chars>`, `AGENTS.md`) stays in force.** [Design](./designs/instance-naming.md): ownership by exact name instead of by prefix, an instance marker in the bucket and on the Workers in place of the name shape, a refusal when `init --label` hits an existing instance, and `--disposable` for automated runs. The human approved it and answered its four choices on 2026-12-08 (bucket object plus Worker var; `--allow-non-disposable` for a teardown without a terminal; label up to 18 characters; no default label). Next: the check of its §6 step 2 on a temporary instance, that an object under `_hapsu/` in the bucket does not disturb the Data Catalog or the jobs (estimated at a few cents; the run was approved by the human on 2026-12-08 and starts after the PoC 5 week ends), then code together with `AGENTS.md`, spec 6.6, `docs/guides/getting-started.md` and the release runbook |
+| B1 | **Mixpanel adapter**: spec amendment | 6.2, 6.3 | In v0 by human decision 2026-12-08 (brief amendment 9). Write the Mixpanel section and the exception to common rule 2 into spec 6.2 and the mapping table into spec 6.3, from the [design](./designs/mixpanel-adapter-work-plan.md) §3–4 and the three decisions recorded there. Lead |
+| F7 | Mixpanel: `source_protocol = 'mixpanel'` | 6.3 | After B1. Add the value to both table files, `pnpm generate`, and verify both generated stream schemas stay byte-identical. Lead |
+| I11 · I13 · I14 | Mixpanel: shell changes, adapter, auxiliary routes | 6.2, 6.3 | After F7. Per-route error bodies and the unknown-token answer; `apps/ingest/src/adapters/mixpanel/` with row-by-row tests of the mapping table and replay of the H3 recordings in every-commit CI; `/flags`, `/flags/definitions`, `/record/`, `/settings/` without breaking the PostHog routes on the same paths. Then `pnpm harness verify mixpanel ingest` in `diff` mode |
+| M9 · D13 | Mixpanel: `get_schema` guide topic and SDK setup guide | 6.5, 6.7 | After F7 (M9) and I13 (D13) |
+| D5 | Official docs in `docs/guides/` and `README.md` | 6.7 | Drafts are written. Resolve the remaining `TODO(G2)` and `TODO(M3)` markers once PoC 5, G2 and M3 supply the values. From the 2026-12-08 decisions (Section 2), these can be written now: the frozen `401` and `429` policy with each SDK's behavior on a prolonged `429` (PostHog RN and Python discard after 4 attempts), and the statement that the cost table's amounts are modeled from measured inputs. The matching spec text is listed under "Remaining work without a task ID" |
 | I10 | RevenueCat adapter (`POST /webhooks/revenuecat`) | 6.2, 6.3 | Implemented, 66 unit/Worker tests (incl. independent Python reference HMAC vector), and cross-checked on 2026-12-07 against official RevenueCat docs (`webhooks.md`, `sample-events.md`, `event-types-and-fields.md`, `posthog.md`, `customer-attributes.md`). **Live delivery recording deferred as an explicit `unverified` exception (human decision 2026-12-07, Option A)**; trial rows remain unverified on live wire until a real project is recorded |
 | M7 | `get_schema` RevenueCat revenue guide | 6.5 | Guide, SQL templates and golden tests are done. Run both templates on live Basin SQL against a refund (negative `price`), a trial (`price: 0`) and a whole-number price, to confirm `json_get_float` |
 | D11 | `hapsu webhook add revenuecat` | 6.6, 6.7 | CLI, tests and docs are done. On a temporary instance, verify that `hapsu upgrade` leaves `INGEST_WEBHOOK_REVENUECAT` intact |
@@ -52,7 +64,8 @@ What each open task has already verified: [completed-work.md §5](./completed-wo
 
 **Remaining work without a task ID**
 
-- **v0 release (M3, after G2)**: decide the production naming policy; publish the `hapsu-jobs` container image and the npm `hapsu` package ([release-runbook.md](./release-runbook.md)); final check on a fresh account: `hapsu init` → 4 SDKs ingest → a signed RevenueCat delivery is stored → MCP queries → `hapsu upgrade` → `hapsu teardown`.
+- **Spec text for the 2026-12-08 decisions**: spec 6.2 common rule 2 still carries the caution to record retry behavior "before freezing policy"; replace it with the frozen policy. Spec 6.8 has to state the basis of the cost table. The chunk wording (6.2 rule 5) and the instance name (6.6) change with Q1 and N1.
+- **v0 release (M3, after G2)**: N1 has landed; publish the `hapsu-jobs` container image and the npm `hapsu` package ([release-runbook.md](./release-runbook.md)); final check on a fresh account: `hapsu init` → 4 SDKs ingest → a signed RevenueCat delivery is stored → MCP queries → `hapsu upgrade` → `hapsu teardown`.
 - **`GdprWorkflow` bounded wait** when the lease is held by an import (`lease.kind === "import"`): follow-up PR to the import track.
 - **Live checks that finished tasks left for the next real run**:
   - D8: the SQL token created from the pre-filled dashboard link queries Basin SQL end to end.
@@ -69,13 +82,12 @@ What each open task has already verified: [completed-work.md §5](./completed-wo
 - Full-stack Terraform waits for v1 (Open Decision #14).
 - Live RevenueCat webhook recording (`I10` / `H12`) is deferred for now (human decision 2026-12-07, Option A): cross-verified against official RevenueCat docs + 11 constructed Format 2 fixtures + independent Python HMAC vector, while `recorded-deliveries` stays explicitly `unverified` in `revenuecatManifest.uncovered` until a real RevenueCat project is recorded.
 
-**Proposed, not yet in this plan**: a Mixpanel adapter ([draft](./designs/mixpanel-adapter-work-plan.md), unapproved). The measurements its Decision 1 was waiting for are in (harness tasks H3 and H5, [completed-work.md](./completed-work.md)); the next step is the human answer to the draft's three decisions (Section 5).
-
 ## 4. Order
 
 ```text
-P6 (PoC 5, one week of billing) ──→ G2 (human) ──→ D5 final · naming policy · publish · fresh-account check ──→ v0
-I10 · M7 · D11 · M8 · X5          not gated on G2: none of them changes a stream schema
+P6 (PoC 5, one week of billing) ──→ G2 (human) ──→ D5 final · publish · fresh-account check ──→ v0
+I10 · M7 · D11 · M8 · X5 · Q1 · N1   not gated on G2: none of them changes a stream schema (X5 runs after the PoC 5 week)
+B1 ──→ F7 ──→ I11 · I13 · I14 ──→ M9 · D13   Mixpanel adapter (not gated on G2; needed for v0)
 H12 · H6a ──→ H9 · H7             verification harness (not gated on G2; H6a/H9 wait for 2026-12-08 UTC closed seed day)
 ```
 
@@ -86,10 +98,9 @@ Do not deploy other work to the PoC 5 instance while its bill reconciliation is 
 | For | Action |
 |---|---|
 | I10 / H12 | *(Live fixture recording deferred 2026-12-07, Option A)* Optional when a real RevenueCat project is available: record live deliveries via `pnpm harness record revenuecat` to close the `unverified` `recorded-deliveries` exception (the M3 release check in Section 3 still requires a signed RevenueCat delivery unless separately waived at M3) |
-| X5 | Provide a PostHog personal API key (environment variable only) for the rehearsal; approve the run on the Cloudflare account, and exclude its usage from PoC 5's bill reconciliation if the two overlap. Also state the instances and time windows of the live runs already made on 2026-12-04 and 12-05, so Section 7 can list them for the same exclusion |
-| Mixpanel | Answer Decisions 1–3 of the [adapter draft](./designs/mixpanel-adapter-work-plan.md) §3 (error responses, profile and group updates, `/import`), or leave the adapter out of v0. The brief amendment and tasks follow only from that answer |
-| H9 | Record cost approval in `approvals.json` for the first measured live seeded-import check (from `2026-12-08` UTC) and a standing ceiling thereafter; add vendor secrets / project list variable to GitHub Actions if running `import-verify.yml` in CI; exclude its usage from PoC 5's bill reconciliation if the two overlap |
-| G2 | Approve the freeze of the promoted columns, production stream schemas, error-response policy and cost table |
+| X5 | The run is approved (2026-12-08) with a $0.50 ceiling, to start after the PoC 5 week ends (2026-12-09 01:45 UTC) so nothing has to be excluded from its reconciliation. Still needed: a PostHog personal API key (environment variable only), and the instances and time windows of the live runs already made on 2026-12-04 and 12-05, so Section 7 can list them for exclusion |
+| H9 | Approved on 2026-12-08 at $1 per run, for the first measured run and as the standing ceiling, to start after the PoC 5 week ends. The approval takes effect only once a person writes it into `approvals.json` in the harness state directory. Add vendor secrets / project list variable to GitHub Actions if running `import-verify.yml` in CI |
+| G2 | Approve the freeze of the promoted columns and production stream schemas, and confirm the cost table's final numbers (the rest was decided on 2026-12-08, Section 2) |
 | M3 | Approve publishing the `hapsu-jobs` container image, the npm `hapsu` package and the v0 release |
 
 ## 6. Open Decisions
@@ -98,12 +109,10 @@ The numbers are fixed IDs. Checkpoints and runbooks cite them as "work-plan §8 
 
 | # | Topic | Gate | Stance |
 |---|---|---|---|
-| 8 | Response to a revoked or unregistered write key | G2 | Keep `401`. Recordings show Segment RN 2.24.2 and PostHog RN 4.87.3 both discard after one attempt on `400` and `401` (older Segment ≤ 2.22.x keeps retrying). Awaits the final freeze |
-| 13 | Prolonged `429 quota_exceeded` | G2 | Keep the current behavior (`Retry-After` capped at 60 s). Segment RN survives restarts and delivers on recovery; PostHog RN ignores `Retry-After` and discards after 4 attempts. Choice at G2: document as is, extend `Retry-After`, or drop overflow with `200` |
 | 14 | Full-stack Terraform | v1 | Not in v0: provider `v5.29.0` has no Containers Application resource and `cloudflare_r2_data_catalog.maintenance_config` is read-only. Re-evaluate when both change, or when enough external requests are blocked by a mandatory Terraform policy |
 | 15 | History imports from Mixpanel and Segment | — | Planned (2026-12-05), not designed or scheduled. Each needs a brief amendment (§5 lists non-PostHog backfills as a non-goal) and its own design. The verification harness already provides import cells for both; the implementing task adds its `ImportSpec` and starts seeding |
 
-Evidence behind each stance: [completed-work.md §6](./completed-work.md#6-decisions).
+#8 and #13 were decided on 2026-12-08 (Section 2). Evidence behind each stance: [completed-work.md §6](./completed-work.md#6-decisions).
 
 ## 7. Account Resources — Do Not Touch
 
