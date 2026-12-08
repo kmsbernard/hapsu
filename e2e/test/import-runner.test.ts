@@ -267,6 +267,26 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
     expect(rig.cliCalls).toEqual([]);
   });
 
+  it("returns BLOCKED_STALE_SEED_SUSPECTED when Check D fails after seed-age said fresh", async () => {
+    const rig = await createRig({
+      mutateEvents: (rows) => {
+        rows.length = 0;
+      },
+    });
+    const spec = makeFakeSpec({
+      preflightCheckB: async () => ({
+        ok: true,
+        verdict: "PASS",
+        detail:
+          "seed-age: service=example day=2026-12-05 age_days=3 days_remaining=none horizon_days=3 verdict=PASS",
+      }),
+    });
+    const report = await runImportE2e(spec, rig.config, rig.deps);
+    expect(report.verdict).toBe("BLOCKED_STALE_SEED_SUSPECTED");
+    expect(report.detail).toContain("BLOCKED_STALE_SEED_SUSPECTED");
+    expect(report.detail).not.toContain("horizon unverified");
+  });
+
   it("passes full Check D happy path with 0 leftovers, clean state removal, and redacted secrets", async () => {
     const rig = await createRig();
     const report = await runImportE2e(makeFakeSpec(), rig.config, rig.deps);

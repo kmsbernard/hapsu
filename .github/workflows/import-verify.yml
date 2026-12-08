@@ -24,6 +24,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: nightly-import-verify
@@ -107,9 +108,42 @@ jobs:
           HAPSU_HARNESS_STATE_DIR: ${{ runner.temp }}/hapsu-harness-state
           IMPORT_SERVICE: ${{ inputs.service || 'posthog' }}
         run: |
-          pnpm harness seed-age --service "$IMPORT_SERVICE"
+          pnpm harness seed-age --service "$IMPORT_SERVICE" --out "$RUNNER_TEMP/seed-age.json"
+
+      - name: Restore seed observation log
+        if: steps.creds.outputs.configured == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          dest="$RUNNER_TEMP/seed-age-observations.jsonl"
+          runs="$RUNNER_TEMP/seed-observation-runs.json"
+          restore="$RUNNER_TEMP/seed-observation-restore"
+          mkdir -p "$restore"
+          gh run list --workflow import-verify.yml --limit 30 --json databaseId,status > "$runs"
+          run_id=$(node -e '
+            const fs = require("node:fs");
+            let runs = [];
+            try { runs = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); } catch { runs = []; }
+            if (!Array.isArray(runs)) process.exit(0);
+            const self = process.env.GITHUB_RUN_ID;
+            const prior = runs.find((run) => run && String(run.databaseId) !== self && run.status === "completed");
+            if (prior) process.stdout.write(String(prior.databaseId));
+          ' "$runs")
+          if [ -n "$run_id" ]; then
+            gh run download "$run_id" --name seed-age-observations --dir "$restore"
+            if [ -f "$restore/seed-age-observations.jsonl" ]; then
+              cp "$restore/seed-age-observations.jsonl" "$dest"
+            else
+              echo "seed-observation: previous log not restored"
+            fi
+          else
+            echo "seed-observation: no previous completed run"
+          fi
+          exit 0
 
       - name: Run Check D seeded import verification
+        id: checkd
         if: steps.creds.outputs.configured == 'true'
         timeout-minutes: 25
         env:
@@ -128,6 +162,16 @@ jobs:
             --state-file "$RUNNER_TEMP/hapsu-import-state.json" \
             --visibility-timeout "$VISIBILITY_TIMEOUT" \
             --workflow-timeout "$WORKFLOW_TIMEOUT"
+
+      - name: Record seed observation
+        if: always() && steps.creds.outputs.configured == 'true' && steps.checkd.outcome != 'skipped'
+        env:
+          HAPSU_NO_STORED_AUTH: "1"
+        run: |
+          pnpm harness seed-age observe \
+            --seed-age-json "$RUNNER_TEMP/seed-age.json" \
+            --report "$RUNNER_TEMP/hapsu-import-report.json" \
+            --log "$RUNNER_TEMP/seed-age-observations.jsonl"
 
       - name: Fallback teardown if import state file remains
         if: always() && steps.creds.outputs.configured == 'true'
@@ -166,3 +210,12 @@ jobs:
           path: ${{ runner.temp }}/hapsu-import-report.json
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Upload seed observation log
+        if: always() && steps.creds.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: seed-age-observations
+          path: ${{ runner.temp }}/seed-age-observations.jsonl
+          if-no-files-found: ignore
+          retention-days: 90

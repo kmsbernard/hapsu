@@ -3,14 +3,26 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  addUtcDays,
+  appendSeedObservation,
+  BLOCKED_STALE_SEED_SUSPECTED,
+  effectiveObservedHorizon,
   evaluateSeedAge,
   loadSeedAge,
-  POSTHOG_SEED_READABLE_HORIZON_DAYS,
+  observedHorizonDays,
+  POSTHOG_SEED_HORIZON_ASSUMPTION,
+  POSTHOG_SEED_MEASURED_READS,
+  parseSeedObservations,
+  type SeedHorizonAssumption,
   seedMirrorPath,
+  verdictWhenCheckDFails,
 } from "../import/seed-age.ts";
 
-const HORIZON = POSTHOG_SEED_READABLE_HORIZON_DAYS;
+const MEASURED: SeedHorizonAssumption = {
+  days: 365,
+  measured: true,
+  source: "injected measured horizon",
+};
+const HORIZON = MEASURED.days;
 const DAY = "2026-12-05";
 const SECRET = "SECRET_MARKER_DO_NOT_PRINT";
 
@@ -31,17 +43,38 @@ function dayEntry(day: string, seed = "hapsu-seed-v1"): object {
 const oneDay = ledger({ [DAY]: dayEntry(DAY) });
 
 describe("seed age", () => {
-  it("locks the provisional horizon at the documented free-plan retention", () => {
-    expect(POSTHOG_SEED_READABLE_HORIZON_DAYS).toBe(365);
-    expect(addUtcDays(DAY, HORIZON - 1)).toBe("2027-12-04");
-    expect(addUtcDays("2026-12-07", HORIZON - 1)).toBe("2027-12-06");
+  it("keeps 365 as an unverified retention assumption, not the readable horizon", () => {
+    expect(POSTHOG_SEED_HORIZON_ASSUMPTION.days).toBe(365);
+    expect(POSTHOG_SEED_HORIZON_ASSUMPTION.measured).toBe(false);
+    expect(POSTHOG_SEED_HORIZON_ASSUMPTION.source).toContain(
+      "https://posthog.com/docs/data/events-retention",
+    );
+    expect(POSTHOG_SEED_HORIZON_ASSUMPTION.source).toContain("not the readableDays window");
+    expect(observedHorizonDays(POSTHOG_SEED_MEASURED_READS)).toBe(3);
+    expect(effectiveObservedHorizon()).toBe(3);
   });
 
-  it("passes at horizon - 2 days", () => {
+  it("does not block at the unverified assumption, and prints horizon unverified", () => {
+    const result = evaluateSeedAge({
+      now: shift(DAY, POSTHOG_SEED_HORIZON_ASSUMPTION.days - 1),
+      ledgerText: oneDay,
+      mirrorText: oneDay,
+    });
+    expect(result.verdict).toBe("PASS");
+    expect(result.horizonMeasured).toBe(false);
+    expect(result.daysRemaining).toBeNull();
+    expect(result.observedHorizonDays).toBe(3);
+    expect(result.unverifiedLine).toContain("horizon unverified");
+    expect(result.detail).toContain("horizon unverified");
+    expect(result.line).toContain("days_remaining=none");
+  });
+
+  it("passes at a measured horizon - 2 days", () => {
     const result = evaluateSeedAge({
       now: shift(DAY, HORIZON - 2),
       ledgerText: oneDay,
       mirrorText: oneDay,
+      horizon: MEASURED,
     });
     expect(result.ok).toBe(true);
     expect(result.verdict).toBe("PASS");
@@ -53,13 +86,15 @@ describe("seed age", () => {
     expect(result.line).toContain("days_remaining=1");
     expect(result.line).toContain("verdict=PASS");
     expect(result.line).not.toContain("reason=");
+    expect(result.unverifiedLine).toBeNull();
   });
 
-  it("returns BLOCKED_STALE_SEED at horizon - 1 day", () => {
+  it("returns BLOCKED_STALE_SEED at a measured horizon - 1 day", () => {
     const result = evaluateSeedAge({
       now: shift(DAY, HORIZON - 1),
       ledgerText: oneDay,
       mirrorText: oneDay,
+      horizon: MEASURED,
     });
     expect(result.ok).toBe(false);
     expect(result.verdict).toBe("BLOCKED_STALE_SEED");
@@ -138,7 +173,8 @@ describe("seed age", () => {
     expect(result.verdict).toBe("PASS");
     expect(result.day).toBe(DAY);
     expect(result.ageDays).toBe(3);
-    expect(result.daysRemaining).toBe(HORIZON - 1 - 3);
+    expect(result.daysRemaining).toBeNull();
+    expect(result.unverifiedLine).toContain("horizon unverified");
     expect(result.line).not.toContain(SECRET);
     expect(result.detail).not.toContain(SECRET);
   });
@@ -156,7 +192,9 @@ describe("seed age", () => {
     expect(measured.verdict).toBe("PASS");
     expect(measured.day).toBe("2026-12-05");
     expect(measured.ageDays).toBe(3);
-    expect(measured.daysRemaining).toBe(HORIZON - 1 - 3);
+    expect(measured.daysRemaining).toBeNull();
+    expect(measured.observedHorizonDays).toBe(3);
+    expect(measured.unverifiedLine).toContain("horizon unverified");
 
     const closed = evaluateSeedAge({
       now: new Date("2026-12-10T00:00:00.000Z"),
@@ -207,7 +245,9 @@ describe("seed age", () => {
       expect(result.verdict).toBe("PASS");
       expect(result.day).toBe("2026-12-05");
       expect(result.ageDays).toBe(3);
-      expect(result.daysRemaining).toBe(361);
+      expect(result.daysRemaining).toBeNull();
+      expect(result.unverifiedLine).toContain("horizon unverified");
+      expect(result.observedHorizonDays).toBe(3);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -224,8 +264,70 @@ describe("seed age", () => {
       });
       expect(result.verdict).toBe("BLOCKED_STALE_SEED");
       expect(result.reason).toBe("missing_ledger");
+      expect(result.unverifiedLine).toContain("horizon unverified");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("uses the oldest PASS age as the observed horizon", () => {
+    expect(
+      observedHorizonDays([
+        { day: "2026-12-05", ageDays: 3, verdict: "PASS" },
+        { day: "2026-12-05", ageDays: 5, verdict: "PASS" },
+        { day: "2026-12-05", ageDays: 10, verdict: "FAIL" },
+      ]),
+    ).toBe(5);
+    expect(observedHorizonDays([{ day: "2026-12-05", ageDays: 9, verdict: "FAIL" }])).toBeNull();
+    const log = appendSeedObservation(
+      appendSeedObservation("", { day: "2026-12-05", ageDays: 4, verdict: "PASS" }),
+      { day: "2026-12-07", ageDays: 8, verdict: "FAIL" },
+    );
+    expect(log).not.toContain(SECRET);
+    const parsed = parseSeedObservations(`${log}not-json\n`);
+    expect(parsed.skippedLines).toBe(1);
+    expect(parsed.observations).toEqual([
+      { day: "2026-12-05", ageDays: 4, verdict: "PASS" },
+      { day: "2026-12-07", ageDays: 8, verdict: "FAIL" },
+    ]);
+    expect(effectiveObservedHorizon(parsed.observations)).toBe(4);
+  });
+
+  it("labels a fresh seed whose Check D failed, and leaves an already-stale seed alone", () => {
+    const fresh = evaluateSeedAge({
+      now: new Date("2026-12-08T18:30:54.000Z"),
+      ledgerText: oneDay,
+      mirrorText: oneDay,
+    });
+    expect(fresh.verdict).toBe("PASS");
+    expect(
+      verdictWhenCheckDFails({
+        seedAgeOk: fresh.ok,
+        seedAgeDetail: fresh.detail,
+        checkVerdict: "FAIL",
+      }),
+    ).toBe(BLOCKED_STALE_SEED_SUSPECTED);
+
+    const stale = evaluateSeedAge({
+      now: shift(DAY, HORIZON - 1),
+      ledgerText: oneDay,
+      mirrorText: oneDay,
+      horizon: MEASURED,
+    });
+    expect(stale.verdict).toBe("BLOCKED_STALE_SEED");
+    expect(
+      verdictWhenCheckDFails({
+        seedAgeOk: stale.ok,
+        seedAgeDetail: stale.detail,
+        checkVerdict: "FAIL",
+      }),
+    ).toBe("FAIL");
+    expect(
+      verdictWhenCheckDFails({
+        seedAgeOk: stale.ok,
+        seedAgeDetail: stale.detail,
+        checkVerdict: "BLOCKED_STALE_SEED",
+      }),
+    ).toBe("BLOCKED_STALE_SEED");
   });
 });

@@ -75,8 +75,12 @@ describe("workflow fail-closed secrets and drift issues", () => {
     expect(creds?.run).toContain('"$HARNESS_SEED_LEDGER_JSON"');
     const age = steps.findIndex((step) => (step.run ?? "").includes("pnpm harness seed-age"));
     const checkD = steps.findIndex((step) => (step.run ?? "").includes("e2e/src/run.ts"));
+    const observe = steps.findIndex((step) => (step.run ?? "").includes("seed-age observe"));
     expect(age).toBeGreaterThanOrEqual(0);
     expect(checkD).toBeGreaterThan(age);
+    expect(observe).toBeGreaterThan(checkD);
+    expect(workflow("import-verify.yml").raw).toContain("name: seed-age-observations");
+    expect(workflow("import-verify.yml").raw).not.toContain("contents: write");
   });
 
   it("reads harness JSON only from secrets", () => {

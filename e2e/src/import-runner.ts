@@ -20,7 +20,11 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type { CheckableImportSpec, SeededCliTarget } from "@hapsu/harness/import";
-import { findSeedMarker, verifyImportedRowsAgainstSlice } from "@hapsu/harness/import";
+import {
+  findSeedMarker,
+  seedAgeSaysFresh,
+  verifyImportedRowsAgainstSlice,
+} from "@hapsu/harness/import";
 import { inspectStateDir } from "@hapsu/harness/state-dir";
 import { type EventsRow, type IdentityEdgesRow, TABLES } from "@hapsu/schema";
 import { instanceNames } from "hapsu/src/cf/naming.ts";
@@ -57,6 +61,7 @@ export type ImportE2eVerdict =
   | "FAIL"
   | "BLOCKED_APPROVAL"
   | "BLOCKED_STALE_SEED"
+  | "BLOCKED_STALE_SEED_SUSPECTED"
   | "BLOCKED_CREDENTIALS"
   | "BLOCKED_RATE_LIMIT"
   | "BLOCKED_ENV";
@@ -1218,13 +1223,16 @@ export async function runImportE2e(
     ? teardownStage?.status === "pass" && leftovers.length === 0
     : leftovers.length === 0 && teardownStage?.status !== "fail";
   const ok = failedStages.length === 0 && skippedStages.length === 0 && teardownOk;
+  const suspected = !ok && pre.ok && seedAgeSaysFresh(pre.detail);
 
   return finalizeReport({
-    verdict: ok ? "PASS" : "FAIL",
+    verdict: ok ? "PASS" : suspected ? "BLOCKED_STALE_SEED_SUSPECTED" : "FAIL",
     ok,
     detail: ok
       ? `PASS: Check D (${spec.service}, ${normalizedRange.from}..${normalizedRange.to}) completed with 0 leftovers. ${pre.detail}`
-      : `FAIL: Check D failed stages=[${failedStages.join(", ")}] skipped=[${skippedStages.join(", ")}] leftovers=${leftovers.length}`,
+      : suspected
+        ? `BLOCKED_STALE_SEED_SUSPECTED: Check D failed on seed day ${normalizedRange.from} while seed-age said fresh. ${pre.detail}`
+        : `FAIL: Check D failed stages=[${failedStages.join(", ")}] skipped=[${skippedStages.join(", ")}] leftovers=${leftovers.length}`,
     dayRange: normalizedRange,
     approvalCeilingUsd,
     instance: instanceName,

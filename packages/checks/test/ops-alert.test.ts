@@ -39,6 +39,7 @@ const BLOCKED = [
   "BLOCKED_CREDENTIALS",
   "BLOCKED_RATE_LIMIT",
   "BLOCKED_STALE_SEED",
+  "BLOCKED_STALE_SEED_SUSPECTED",
   "BLOCKED_APPROVAL",
   "BLOCKED_NEEDS_HUMAN",
 ] as const;
@@ -264,6 +265,45 @@ describe("BLOCKED_* verdicts", () => {
     expect(action.body).toContain("`BLOCKED_APPROVAL`");
     expect(action.body).toContain(RUN);
     expect(action.body).toContain(`\`${SHA}\``);
+  });
+
+  it("names BLOCKED_STALE_SEED_SUSPECTED and leaves a generic FAIL unnamed as that", () => {
+    const suspected = report("BLOCKED_STALE_SEED_SUSPECTED");
+    expect(suspected.blocked).toEqual(["BLOCKED_STALE_SEED_SUSPECTED"]);
+    expect(suspected.verdict).toBe("BLOCKED_STALE_SEED_SUSPECTED");
+    const suspectedPlan = planForInvocation({
+      invocation: runInvocation({
+        workflowName: "Nightly Import Verification (Check D)",
+        conclusion: "failure",
+      }),
+      inspection: suspected,
+      jobs: [{ name: "import-verify", conclusion: "failure", steps: [] }],
+      openIssues: [],
+      closedIssues: [],
+    });
+    const suspectedAction = only(suspectedPlan);
+    expect(suspectedAction.type).toBe("open");
+    if (suspectedAction.type !== "open") return;
+    expect(suspectedAction.body).toContain("`BLOCKED_STALE_SEED_SUSPECTED`");
+
+    const generic = report("FAIL");
+    expect(generic.blocked).toEqual([]);
+    expect(generic.verdict).toBe("FAIL");
+    const genericPlan = planForInvocation({
+      invocation: runInvocation({
+        workflowName: "Nightly Import Verification (Check D)",
+        conclusion: "failure",
+      }),
+      inspection: generic,
+      jobs: [{ name: "import-verify", conclusion: "failure", steps: [] }],
+      openIssues: [],
+      closedIssues: [],
+    });
+    const genericAction = only(genericPlan);
+    expect(genericAction.type).toBe("open");
+    if (genericAction.type !== "open") return;
+    expect(genericAction.body).toContain("`FAIL`");
+    expect(genericAction.body).not.toContain("BLOCKED_STALE_SEED_SUSPECTED");
   });
 
   it("reads BLOCKED_* from a markdown summary artifact", () => {
