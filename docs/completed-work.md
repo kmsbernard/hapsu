@@ -206,6 +206,7 @@ The work plan had no G-series. The list is in [work-plan.md](./work-plan.md) und
 
 | ID | Status | When | Notes |
 |---|---|---|---|
+| G-02 | done | 2026-12-09, [PR #23](https://github.com/kmsbernard/hapsu/pull/23) (`0d8aadae`) | **Failure surfacing.** `.github/workflows/ops-alert.yml` opens or updates one `ci-failure` issue per watched workflow (CI, Nightly Staging E2E, Check D, Weekly SDK Drift Check on main) and closes it on the next success. A `BLOCKED_*` verdict counts as failure. |
 | G-05 | done | 2026-12-09, [PR #20](https://github.com/kmsbernard/hapsu/pull/20) (`62f62d85`) | **Skip and flake guard.** CI fails a Vitest skip unless `packages/checks/skip-allowlist.json` names it, with a reason and `expires_when` (`packages/checks/src/skip-guard.ts`; the allowlist is empty). The A2 inventory (`packages/checks/test/ci-coverage.test.ts`, `packages/checks/ci-allowlist.json`, also empty) requires every `test` script and every `test_*.py` / `*_test.py` to run in `.github/workflows/ci.yml` or to carry an allowlist reason and `expires_when`. python-parity throws when `GITHUB_ACTIONS` is set and neither `uv` nor `python3` can run `gdpr_queue.py` (`packages/cli/test/python-parity.test.ts`); a local run without Python may still skip. Workflows must not set `HARNESS_SKIP_GOLDEN`, `HARNESS_FILTER_*`, or `QUALITY_*` (`packages/checks/src/overrides.ts`, `packages/checks/test/workflows.test.ts`). `poc/lib/provision/test_provision.py` is a CI step. |
 
 ## 5. Progress Detail of Tasks Still Open (as of 2026-12-07)

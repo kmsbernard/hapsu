@@ -251,6 +251,7 @@ describe("RevenueCat HMAC signature verification (brief 6.2)", () => {
   });
 });
 
+// spec: 6.3.revenuecat-names
 describe("RevenueCat event name mapping table (brief 6.3, row by row)", () => {
   it.each([
     ["INITIAL_PURCHASE", { period_type: "TRIAL" }, "rc_trial_started_event"],
@@ -293,6 +294,7 @@ describe("RevenueCat event name mapping table (brief 6.3, row by row)", () => {
   );
 });
 
+// spec: 6.3.revenuecat
 describe("RevenueCat row-level mapping table (brief 6.3)", () => {
   it("maps a full INITIAL_PURCHASE sample event into a schema-valid EventsRow", async () => {
     const sample = sampleInitialPurchase();
