@@ -12,6 +12,23 @@ import {
 import type { Geo, NormalizeResult, PrivacySettings } from "../../../src/adapters/types.ts";
 import { expectSendable } from "./helpers.ts";
 
+// biome-ignore lint/suspicious/noExportsInTest: the row checker reads this literal; no test file imports it
+export const COVERED_ROWS = [
+  "6.3.segment-posthog#event-id",
+  "6.3.segment-posthog#event-kind-event-name",
+  "6.3.segment-posthog#view-name",
+  "6.3.segment-posthog#page-host-page-path-referrer-host",
+  "6.3.segment-posthog#distinct-id-distinct-id-kind",
+  "6.3.segment-posthog#user-id-anonymous-id",
+  "6.3.segment-posthog#original-at-sent-at",
+  "6.3.segment-posthog#session-id",
+  "6.3.segment-posthog#platform-os-name-os-version-app-version",
+  "6.3.segment-posthog#country-code",
+  "6.3.segment-posthog#properties-traits",
+  "6.3.segment-posthog#context",
+  "6.3.segment-posthog#dropped-fields",
+] as const;
+
 const RECEIVED = "2026-11-29T12:00:00.000Z";
 const SEOUL: Geo = { country: "KR", region: "Seoul", city: "Seoul" };
 const RN_LIB = { $lib: "posthog-react-native", $lib_version: "4.87.3" };
@@ -101,7 +118,7 @@ async function rejection(event: unknown): Promise<string | undefined> {
 }
 
 describe("event_id ← uuid", () => {
-  it("uses the client uuid", async () => {
+  it("6.3.segment-posthog#event-id uses the client uuid", async () => {
     expect((await one({ event: "e", uuid: "abc" })).event_id).toBe("abc");
   });
   it("without uuid: h1: when there is a timestamp, r1: when there is none", async () => {
@@ -123,14 +140,14 @@ describe("event_kind / event_name", () => {
     ["$identify", "identify", "$identify"],
     ["$groupidentify", "group", "$groupidentify"],
     ["$create_alias", "alias", "$create_alias"],
-  ])("%s → %s / %s", async (event, kind, name) => {
+  ])("6.3.segment-posthog#event-kind-event-name %s → %s / %s", async (event, kind, name) => {
     const row = await one({ event });
     expect([row.event_kind, row.event_name]).toEqual([kind, name]);
   });
 });
 
 describe("view_name ← $screen_name", () => {
-  it("$screen: view_name, removed from properties", async () => {
+  it("6.3.segment-posthog#view-name $screen: view_name, removed from properties", async () => {
     const row = await one({ event: "$screen", properties: { $screen_name: "Home", tab: 1 } });
     expect(row.view_name).toBe("Home");
     expect(row.properties).toEqual({ tab: 1 });
@@ -158,7 +175,7 @@ describe("view_name ← $screen_name", () => {
 });
 
 describe("distinct_id", () => {
-  it("top-level distinct_id", async () => {
+  it("6.3.segment-posthog#distinct-id-distinct-id-kind top-level distinct_id", async () => {
     expect((await one({ event: "e", distinct_id: "top" })).distinct_id).toBe("top");
   });
   it("falls back to properties.distinct_id", async () => {
@@ -190,7 +207,7 @@ describe("distinct_id", () => {
 });
 
 describe("distinct_id_kind / user_id / anonymous_id", () => {
-  it("$identify: user, user_id = distinct_id, anonymous_id = $anon_distinct_id", async () => {
+  it("6.3.segment-posthog#user-id-anonymous-id $identify: user, user_id = distinct_id, anonymous_id = $anon_distinct_id", async () => {
     const row = await one({
       event: "$identify",
       distinct_id: "user-1",
@@ -284,7 +301,7 @@ describe("identity_edges", () => {
 });
 
 describe("time: timestamp, batch sent_at, offset, $ignore_sent_at", () => {
-  it("timestamp + batch sent_at → corrected", async () => {
+  it("6.3.segment-posthog#original-at-sent-at timestamp + batch sent_at → corrected", async () => {
     const row = await one(
       { event: "e", timestamp: "2026-11-29T11:59:00Z" },
       { sentAt: "2026-11-29T11:59:30Z" },
@@ -372,7 +389,7 @@ describe("session_id ← properties.$session_id", () => {
     ["", undefined],
     [123, undefined],
     [undefined, undefined],
-  ])("%j → %j (kept in properties)", async (value, expected) => {
+  ])("6.3.segment-posthog#session-id %j → %j (kept in properties)", async (value, expected) => {
     const row = await one({ event: "e", properties: { $session_id: value } });
     expect(row.session_id).toBe(expected);
   });
@@ -426,10 +443,13 @@ describe("platform / os_name / os_version / app_version / sdk", () => {
       ["ios", "ios", undefined, undefined],
     ],
     ["no $lib, no OS", {}, ["unknown", undefined, undefined, undefined]],
-  ])("%s", async (_name, properties, expected) => {
-    const row = await one({ event: "e", properties });
-    expect([row.platform, row.os_name, row.os_version, row.app_version]).toEqual(expected);
-  });
+  ])(
+    "6.3.segment-posthog#platform-os-name-os-version-app-version %s",
+    async (_name, properties, expected) => {
+      const row = await one({ event: "e", properties });
+      expect([row.platform, row.os_name, row.os_version, row.app_version]).toEqual(expected);
+    },
+  );
   it("sdk_name / sdk_version from $lib / $lib_version", async () => {
     const row = await one({ event: "e", properties: RN_LIB });
     expect([row.sdk_name, row.sdk_version]).toEqual(["posthog-react-native", "4.87.3"]);
@@ -475,7 +495,7 @@ describe("country_code / context.hapsu.geo: client SDK requests only", () => {
       undefined,
       undefined,
     ],
-  ])("%s", async (_name, properties, geo, country, contextGeo) => {
+  ])("6.3.segment-posthog#country-code %s", async (_name, properties, geo, country, contextGeo) => {
     const row = await one({ event: "e", properties }, { geo });
     expect(row.country_code).toBe(country);
     expect(row.context.hapsu).toEqual(contextGeo && { geo: contextGeo });
@@ -497,7 +517,7 @@ const WEB = {
 };
 
 describe("page_host / page_path / referrer_host and context.page", () => {
-  it("a page view: host and path without port, query or fragment; URLs move to context.page", async () => {
+  it("6.3.segment-posthog#page-host-page-path-referrer-host a page view: host and path without port, query or fragment; URLs move to context.page", async () => {
     const row = await one({ event: "$pageview", properties: { ...WEB, title: "Pricing" } });
     expect(row).toMatchObject({
       event_kind: "page",
@@ -701,7 +721,7 @@ describe("groups", () => {
 });
 
 describe("privacy: IP addresses (PRIVACY_COLLECT_IP, off by default)", () => {
-  it("off: neither properties.$ip nor the request's address is stored", async () => {
+  it("6.3.segment-posthog#dropped-fields off: neither properties.$ip nor the request's address is stored", async () => {
     const row = await one(
       { event: "e", properties: { ...RN_LIB, $ip: "203.0.113.7", keep: 1 } },
       { clientIp: "198.51.100.9" },
@@ -993,7 +1013,7 @@ describe("privacy: URL query strings (PRIVACY_STRIP_URL_QUERY, off by default)",
 });
 
 describe("properties / traits", () => {
-  it("$set moves to traits; $set_once and $unset stay", async () => {
+  it("6.3.segment-posthog#properties-traits $set moves to traits; $set_once and $unset stay", async () => {
     const row = await one({
       event: "$set",
       properties: { $set: { plan: "pro" }, $set_once: { first: 1 }, $unset: ["old"], keep: true },
@@ -1063,7 +1083,7 @@ describe("context: allowlisted $ keys move to Segment paths", () => {
       ALLOWLIST.map(([key]) => key).sort(),
     );
   });
-  it.each(ALLOWLIST)("%s", async (key, context) => {
+  it.each(ALLOWLIST)("6.3.segment-posthog#context %s", async (key, context) => {
     const row = await one({ event: "e", properties: { [key]: "v", other: 1 } });
     expect(row.context).toEqual(context);
     expect(row.properties).toEqual({ other: 1 });
@@ -1101,7 +1121,7 @@ describe("context: allowlisted $ keys move to Segment paths", () => {
 });
 
 describe("$snapshot", () => {
-  it("is discarded on receipt and counted, without touching the rest", async () => {
+  it("6.3.segment-posthog#dropped-fields is discarded on receipt and counted, without touching the rest", async () => {
     const result = await run([
       { event: "$snapshot", distinct_id: "d", properties: { $snapshot_data: [1] } },
       { event: "tap", distinct_id: "d" },

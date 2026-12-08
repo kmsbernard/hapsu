@@ -13,6 +13,20 @@ import {
 } from "../../../src/adapters/posthog/index.ts";
 import { normalizePostHog } from "../../../src/adapters/posthog/normalize.ts";
 
+// biome-ignore lint/suspicious/noExportsInTest: the row checker reads this literal; no test file imports it
+export const COVERED_ROWS = [
+  "6.9.rows#everything-not-listed-below",
+  "6.9.rows#project-id",
+  "6.9.rows#event-id",
+  "6.9.rows#received-at-confirmed",
+  "6.9.rows#original-at-occurred-at-time-basis-sent-at-confirmed",
+  "6.9.rows#ingest-ts-confirmed",
+  "6.9.rows#country-code-context-hapsu-geo",
+  "6.9.rows#keys-posthog-added-on-its-servers",
+  "6.9.rows#identity-edges",
+  "6.9.rows#discards-and-quarantine",
+] as const;
+
 const PROJECT = "my-app";
 
 function stripIngestTs<T extends { __ingest_ts: string }>(row: T): Omit<T, "__ingest_ts"> {
@@ -158,7 +172,7 @@ function simulatePostHogIngestion(
 // spec: 6.9.rows
 describe("PostHog stored-event normalization (brief 6.9)", () => {
   describe("row 1: live PostHog adapter parity under realistic PostHog ingestion", () => {
-    it("matches the live PostHog adapter on RN 4.x after full PostHog server enrichment", async () => {
+    it("6.9.rows#everything-not-listed-below matches the live PostHog adapter on RN 4.x after full PostHog server enrichment", async () => {
       const receivedAt = new Date("2026-06-15T10:00:05.000Z");
       const timestamp = "2026-06-15T10:00:01.000000Z";
       const clientProps = {
@@ -412,7 +426,7 @@ describe("PostHog stored-event normalization (brief 6.9)", () => {
   });
 
   describe("row 2 & 3: project_id and event_id", () => {
-    it("sets operator project_id, preserves PostHog uuid, hashes >128-char uuid, and rejects missing uuid", async () => {
+    it("6.9.rows#project-id 6.9.rows#event-id sets operator project_id, preserves PostHog uuid, hashes >128-char uuid, and rejects missing uuid", async () => {
       const res = await normalizeStoredPostHogEvent(
         {
           uuid: "019ac2f4-aaaa-7bbb-8ccc-111111111111",
@@ -460,7 +474,7 @@ describe("PostHog stored-event normalization (brief 6.9)", () => {
   });
 
   describe("rows 4, 5 & 6: received_at, time decision table row 2, sent_at=NULL, __ingest_ts=received_at", () => {
-    it("uses created_at when valid and applies decision table row 2 (client)", async () => {
+    it("6.9.rows#received-at-confirmed 6.9.rows#original-at-occurred-at-time-basis-sent-at-confirmed 6.9.rows#ingest-ts-confirmed uses created_at when valid and applies decision table row 2 (client)", async () => {
       const res = await normalizeStoredPostHogEvent(
         {
           uuid: "t-1",
@@ -617,7 +631,7 @@ describe("PostHog stored-event normalization (brief 6.9)", () => {
   });
 
   describe("row 7: country_code and context.hapsu.geo from $geoip_* (client SDKs only)", () => {
-    it("extracts country, region name (no code fallback), and city for client SDKs", async () => {
+    it("6.9.rows#country-code-context-hapsu-geo extracts country, region name (no code fallback), and city for client SDKs", async () => {
       expect(
         extractPostHogGeo({
           $geoip_country_code: "kr",
@@ -710,7 +724,7 @@ describe("PostHog stored-event normalization (brief 6.9)", () => {
   });
 
   describe("row 8: PostHog server-added keys and enriched $set/$set_once dropped after use", () => {
-    it("classifies server-added keys accurately while preserving client keys", () => {
+    it("6.9.rows#keys-posthog-added-on-its-servers classifies server-added keys accurately while preserving client keys", () => {
       for (const k of [
         "$ip",
         "$sent_at",
@@ -882,7 +896,7 @@ describe("PostHog stored-event normalization (brief 6.9)", () => {
   });
 
   describe("row 9: identity_edges derived with original received_at and __ingest_ts", () => {
-    it("emits identify and alias edges carrying received_at and __ingest_ts", async () => {
+    it("6.9.rows#identity-edges emits identify and alias edges carrying received_at and __ingest_ts", async () => {
       const idRes = await normalizeStoredPostHogEvent(
         {
           uuid: "id-1",
@@ -979,7 +993,7 @@ describe("PostHog stored-event normalization (brief 6.9)", () => {
   });
 
   describe("row 10: discards and quarantine counted per reason, never silent", () => {
-    it("counts $snapshot discards, missing uuid, invalid IDs, malformed JSON, missing timestamps, and size limits with details", async () => {
+    it("6.9.rows#discards-and-quarantine counts $snapshot discards, missing uuid, invalid IDs, malformed JSON, missing timestamps, and size limits with details", async () => {
       const batch = await normalizeStoredPostHogBatch(
         [
           {

@@ -9,10 +9,43 @@
  * - An id is <section>.<slug>. The section is the number in the filename (6.2, 6.3).
  *   The slug is lowercase words of [a-z0-9] separated by "." or "-".
  *   Example: 6.3.time. A Common rule N is <section>.common.<n>, for example 6.2.common.2.
- * - "#" is reserved for a later row suffix <id>#<row>. A marker id must not contain "#".
+ * - "#" is reserved for a row suffix <id>#<row>. A marker id must not contain "#".
  * - The marker is an HTML comment on its own line: <!-- spec-id: <id> -->
  *   Only blank lines may sit between the marker and its table header or Common rule line.
  * - Ids are unique across those files and start with that file's section number.
+ *
+ * Row ids (work-plan G-04)
+ * - A row id is <spec-id>#<row>. <spec-id> is the table's marker. <row> is the slug of that
+ *   table's first cell, in source order. The header and the delimiter are not rows.
+ * - Slug of a cell:
+ *   1. Replace <br> (any capitalization, optional slash) with a space, then drop other HTML tags.
+ *   2. Replace a markdown link or image with its label.
+ *   3. Drop backtick and asterisk characters. Decode &amp; &lt; &gt;.
+ *   4. Lowercase. Replace each run of characters outside [a-z0-9] with one "-". Trim "-".
+ *   5. An empty slug is "row".
+ * - The first time a slug appears in a table it is used as-is. The next time is <slug>-2,
+ *   then <slug>-3, counting in source order. Example: two cells "Present" are
+ *   6.3.time#present and 6.3.time#present-2.
+ * - Only the decision tables in ROW_COVERAGE_IDS are checked. Mixpanel's tables
+ *   (6.2.mixpanel, 6.2.mixpanel-responses, 6.3.mixpanel) stay out of that set: they are
+ *   waived at the id level until F7, so their rows are not parsed and get no per-row waiver.
+ *   6.2.mixpanel-responses is the 6.2 response table. 6.3.revenuecat-names is the event-name
+ *   table; event_kind / event_name rows of the mapping tables are rows of those tables.
+ *   6.2.webhooks is the RevenueCat rule table. 6.9.rows is the import rule table.
+ * - A test file that asserts rows exports COVERED_ROWS, an array of row-id string literals
+ *   (`export const COVERED_ROWS = ["6.3.time#present"] as const`). The same shape in Python
+ *   is COVERED_ROWS = ["6.3.time#present"]. An id counts only when that file exercises it:
+ *   it.each(COVERED_ROWS), test.each(COVERED_ROWS), or describe.each(COVERED_ROWS) whose
+ *   callback contains expect(, or the row id appears inside an it / test / it.each / test.each
+ *   call (a Python test function) that also contains expect( or assert. A bare export is not
+ *   coverage. it.skip and test.skip do not count.
+ * - For each checked table, parsed doc rows equal the union of exercised COVERED_ROWS entries
+ *   and the row waivers, exactly. A doc row with neither fails. A COVERED_ROWS entry with no
+ *   doc row fails. A waiver for a row that is also listed, or for a row that does not exist,
+ *   fails. A condition that is already true fails.
+ * - Row waivers are docs/spec-row-waivers.json, the sibling of docs/spec-waivers.json, with
+ *   the same object shape (id, reason, task, expires_when). The id is a row id. expires_when
+ *   is the same file_exists or task_done condition as an id waiver.
  *
  * Tracing
  * - A test cites an id with a whole-line comment: slash-slash spec: <id> in
@@ -37,9 +70,27 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 export const WAIVERS_REL = "docs/spec-waivers.json";
+export const ROW_WAIVERS_REL = "docs/spec-row-waivers.json";
 export const WORK_PLAN_REL = "docs/work-plan.md";
 
+/**
+ * Decision tables checked row by row (G-04).
+ * Mixpanel, including its response table, is absent on purpose (id-level waiver until F7).
+ */
+export const ROW_COVERAGE_IDS = [
+  "6.2.webhooks",
+  "6.3.time",
+  "6.3.segment-posthog",
+  "6.3.revenuecat",
+  "6.3.revenuecat-names",
+  "6.9.rows",
+] as const;
+
+export type RowCoverageId = (typeof ROW_COVERAGE_IDS)[number];
+
 const ID_RE = /^6\.\d+\.[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
+const ROW_ID_RE = /^6\.\d+\.[a-z0-9]+(?:[.-][a-z0-9]+)*#[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const COVERAGE_SET = new Set<string>(ROW_COVERAGE_IDS);
 const TASK_RE = /^[A-Z]+-?\d+$/;
 const MARKER_RE = /^\s*<!--\s*spec-id:\s*([^>\s]+)\s*-->\s*$/;
 const SPEC_HINT_RE = /spec-id\s*:/;
@@ -576,6 +627,502 @@ function splitRow(line: string): string[] {
 
 function plainCell(cell: string): string {
   return cell.replace(/[`*_]/g, "").trim();
+}
+
+export interface RowHit {
+  readonly id: string;
+  readonly specId: string;
+  readonly slug: string;
+  readonly file: string;
+  readonly line: number;
+}
+
+export interface RowTableSummary {
+  readonly id: string;
+  readonly rows: readonly string[];
+  readonly covered: readonly string[];
+  readonly waived: readonly string[];
+}
+
+export interface RowAudit {
+  readonly rows: readonly string[];
+  readonly covered: readonly string[];
+  readonly waiverIds: readonly string[];
+  readonly tables: readonly RowTableSummary[];
+  readonly problems: readonly TraceProblem[];
+}
+
+export interface RowAuditInput {
+  readonly specs: readonly { readonly file: string; readonly markdown: string }[];
+  readonly sources: readonly { readonly file: string; readonly source: string }[];
+  readonly rowWaiversBody: unknown;
+  readonly workPlan: string;
+  readonly exists: (rel: string) => boolean;
+  /** When set, every id in ROW_COVERAGE_IDS must mark a table in specs. */
+  readonly expectCoverageSet?: boolean;
+}
+
+/** Slug of a decision-table first cell. See the file header for the rule. */
+export function rowSlug(cell: string): string {
+  let text = cell.replace(/<br\s*\/?>/gi, " ");
+  text = text.replace(/<[^>]*>/g, "");
+  text = text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
+  text = text.replace(/[`*]/g, "");
+  text = text.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+  const slug = text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug === "" ? "row" : slug;
+}
+
+export function decisionRows(
+  file: string,
+  markdown: string,
+): { readonly rows: RowHit[]; readonly tables: string[]; readonly problems: TraceProblem[] } {
+  const lines = markdown.split("\n");
+  const parsed = parseSpecFile(file, markdown);
+  const rows: RowHit[] = [];
+  const tables: string[] = [];
+  const problems: TraceProblem[] = [];
+  const seenTable = new Set<string>();
+  for (const hit of parsed.ids) {
+    if (hit.target !== "table" || !COVERAGE_SET.has(hit.id)) continue;
+    if (seenTable.has(hit.id)) {
+      problems.push({
+        kind: "duplicate-table",
+        detail: `${hit.id} marks more than one decision table in ${file}`,
+      });
+      continue;
+    }
+    seenTable.add(hit.id);
+    tables.push(hit.id);
+    const slugs = new Map<string, number>();
+    const header = hit.targetLine - 1;
+    for (let i = header + 2; i < lines.length; i++) {
+      const line = lines[i] ?? "";
+      if (!/^\s*\|/.test(line)) break;
+      const base = rowSlug(firstCell(line));
+      const n = (slugs.get(base) ?? 0) + 1;
+      slugs.set(base, n);
+      const slug = n === 1 ? base : `${base}-${n}`;
+      rows.push({
+        id: `${hit.id}#${slug}`,
+        specId: hit.id,
+        slug,
+        file,
+        line: i + 1,
+      });
+    }
+  }
+  return { rows, tables, problems };
+}
+
+export function coveredRowsInSource(
+  file: string,
+  source: string,
+): {
+  readonly declared: readonly string[];
+  readonly exercised: readonly string[];
+  readonly problems: TraceProblem[];
+} {
+  const problems: TraceProblem[] = [];
+  const parsed = parseCoveredExport(file, source);
+  problems.push(...parsed.problems);
+  const declared = parsed.ids;
+  const exercised = new Set<string>();
+  if (parsed.eachExercisesAll) {
+    for (const id of declared) exercised.add(id);
+  }
+  const spans = testCallSpans(file, source);
+  for (const id of declared) {
+    if (!ROW_ID_RE.test(id)) {
+      problems.push({
+        kind: "invalid-row-id",
+        detail: `${file} COVERED_ROWS entry ${JSON.stringify(id)} is not a row id`,
+      });
+      continue;
+    }
+    if (spans.some((span) => spanHasRow(span, id))) exercised.add(id);
+  }
+  const unexercised = declared.filter((id) => ROW_ID_RE.test(id) && !exercised.has(id));
+  for (const id of unexercised) {
+    problems.push({
+      kind: "unexercised-row",
+      detail: `${file} lists ${id} in COVERED_ROWS but no test asserts it`,
+    });
+  }
+  return { declared, exercised: [...exercised], problems };
+}
+
+export function auditRows(input: RowAuditInput): RowAudit {
+  const problems: TraceProblem[] = [];
+  const hits: RowHit[] = [];
+  const found = new Set<string>();
+  for (const spec of input.specs) {
+    const parsed = decisionRows(spec.file, spec.markdown);
+    hits.push(...parsed.rows);
+    problems.push(...parsed.problems);
+    for (const id of parsed.tables) found.add(id);
+  }
+  if (input.expectCoverageSet) {
+    for (const id of ROW_COVERAGE_IDS) {
+      if (!found.has(id)) {
+        problems.push({
+          kind: "missing-table",
+          detail: `${id} is a decision table but no spec marker for it was found`,
+        });
+      }
+    }
+  }
+
+  const docRows = new Set(hits.map((hit) => hit.id));
+  const exercised = new Set<string>();
+  const declared = new Set<string>();
+  for (const source of input.sources) {
+    const parsed = coveredRowsInSource(source.file, source.source);
+    problems.push(...parsed.problems);
+    for (const id of parsed.declared) declared.add(id);
+    for (const id of parsed.exercised) exercised.add(id);
+  }
+
+  const waiverParse = parseRowWaivers(input.rowWaiversBody);
+  problems.push(...waiverParse.problems);
+  const waiverSeen = new Map<string, Waiver>();
+  for (const waiver of waiverParse.waivers) {
+    if (waiverSeen.has(waiver.id)) {
+      problems.push({
+        kind: "duplicate-row-waiver",
+        detail: `${waiver.id} is waived more than once`,
+      });
+    } else {
+      waiverSeen.set(waiver.id, waiver);
+    }
+    if (!docRows.has(waiver.id)) {
+      problems.push({
+        kind: "unknown-row-waiver",
+        detail: `${waiver.id} is not a decision-table row`,
+      });
+    }
+    if (declared.has(waiver.id)) {
+      problems.push({
+        kind: "waived-and-covered",
+        detail: `${waiver.id} is listed in COVERED_ROWS and also waived`,
+      });
+    }
+  }
+
+  const ctx: ExpiresContext = { workPlan: input.workPlan, exists: input.exists };
+  for (const waiver of waiverParse.waivers) {
+    if (!conditionHolds(waiver.expires_when, ctx)) continue;
+    problems.push({
+      kind: "expired-waiver",
+      detail: `waiver ${waiver.id} has expired (${conditionLabel(waiver.expires_when)}): add tests or renew with a reason`,
+    });
+  }
+
+  for (const id of declared) {
+    if (!ROW_ID_RE.test(id)) continue;
+    if (!docRows.has(id)) {
+      problems.push({
+        kind: "orphan-row",
+        detail: `${id} is in COVERED_ROWS but not a decision-table row`,
+      });
+    }
+  }
+
+  for (const id of docRows) {
+    if (exercised.has(id) || waiverSeen.has(id)) continue;
+    problems.push({
+      kind: "uncovered-row",
+      detail: `${id} has no test and no waiver`,
+    });
+  }
+
+  const tables: RowTableSummary[] = ROW_COVERAGE_IDS.map((id) => ({
+    id,
+    rows: hits.filter((hit) => hit.specId === id).map((hit) => hit.id),
+    covered: [...exercised].filter((row) => row.startsWith(`${id}#`)).sort(),
+    waived: [...waiverSeen.keys()].filter((row) => row.startsWith(`${id}#`)).sort(),
+  }));
+
+  return {
+    rows: [...docRows].sort(),
+    covered: [...exercised].sort(),
+    waiverIds: [...waiverSeen.keys()].sort(),
+    tables,
+    problems: uniqueProblems(problems),
+  };
+}
+
+export function loadRowAudit(repoRoot: string): RowAudit {
+  const waiversPath = path.join(repoRoot, ROW_WAIVERS_REL);
+  const rowWaiversBody = existsSync(waiversPath)
+    ? (JSON.parse(readFileSync(waiversPath, "utf8")) as unknown)
+    : undefined;
+  const workPlan = readFileSync(path.join(repoRoot, WORK_PLAN_REL), "utf8");
+  return auditRows({
+    specs: specMarkdown(repoRoot),
+    sources: rowTestSources(repoRoot),
+    rowWaiversBody,
+    workPlan,
+    exists: (rel) => existsSync(path.join(repoRoot, rel)),
+    expectCoverageSet: true,
+  });
+}
+
+function parseRowWaivers(body: unknown): {
+  readonly waivers: Waiver[];
+  readonly problems: TraceProblem[];
+} {
+  if (body === undefined) {
+    return {
+      waivers: [],
+      problems: [
+        {
+          kind: "invalid-row-waiver",
+          detail: `${ROW_WAIVERS_REL} is missing (an empty array waives nothing)`,
+        },
+      ],
+    };
+  }
+  const problems: TraceProblem[] = [];
+  if (!Array.isArray(body)) {
+    return {
+      waivers: [],
+      problems: [{ kind: "invalid-row-waiver", detail: "spec-row-waivers.json must be an array" }],
+    };
+  }
+  const waivers: Waiver[] = [];
+  for (const [index, entry] of body.entries()) {
+    const parsed = parseRowWaiver(entry, index);
+    if ("detail" in parsed) problems.push({ kind: "invalid-row-waiver", detail: parsed.detail });
+    else waivers.push(parsed);
+  }
+  return { waivers, problems };
+}
+
+function parseRowWaiver(entry: unknown, index: number): Waiver | { detail: string } {
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+    return { detail: `row waiver ${index} is not an object` };
+  }
+  const record = entry as Record<string, unknown>;
+  const id = record.id;
+  const reason = record.reason;
+  const task = record.task;
+  if (typeof id !== "string" || !ROW_ID_RE.test(id)) {
+    return { detail: `row waiver ${index} has an invalid id` };
+  }
+  if (typeof reason !== "string" || reason.trim() === "") {
+    return { detail: `row waiver ${id} needs a reason` };
+  }
+  if (typeof task !== "string" || !TASK_RE.test(task)) {
+    return { detail: `row waiver ${id} needs a work-plan task id` };
+  }
+  const expires = parseExpires(record.expires_when, id);
+  if ("detail" in expires) return expires;
+  return { id, reason, task, expires_when: expires };
+}
+
+function parseCoveredExport(
+  file: string,
+  source: string,
+): {
+  readonly ids: string[];
+  readonly eachExercisesAll: boolean;
+  readonly problems: TraceProblem[];
+} {
+  const problems: TraceProblem[] = [];
+  const ids: string[] = [];
+  const python = file.endsWith(".py");
+  const re = python
+    ? /^COVERED_ROWS\s*=\s*\[/gm
+    : /export\s+const\s+COVERED_ROWS\s*(?::[^=]+)?=\s*\[/g;
+  const matches = [...source.matchAll(re)];
+  for (const match of matches) {
+    const start = (match.index ?? 0) + match[0].length - 1;
+    const end = matchDelim(source, start, "[", "]");
+    const body = source.slice(start + 1, Math.max(start + 1, end - 1));
+    const withoutLiterals = body
+      .replace(/"(?:\\.|[^"\\])*"/g, "")
+      .replace(/'(?:\\.|[^'\\])*'/g, "");
+    if (/[A-Za-z_]/.test(withoutLiterals)) {
+      problems.push({
+        kind: "dynamic-covered-rows",
+        detail: `${file} COVERED_ROWS must be an array of string literals`,
+      });
+    }
+    for (const lit of body.matchAll(/["']([^"']+)["']/g)) {
+      if (lit[1]) ids.push(lit[1]);
+    }
+  }
+  return { ids, eachExercisesAll: eachCoversAll(file, source), problems };
+}
+
+function eachCoversAll(file: string, source: string): boolean {
+  if (file.endsWith(".py")) return false;
+  for (const span of testCallSpans(file, source)) {
+    if (/\.(?:each)\(\s*COVERED_ROWS\b/.test(span) && span.includes("expect(")) return true;
+  }
+  return false;
+}
+
+function spanHasRow(span: string, id: string): boolean {
+  if (!span.includes("expect(") && !/\bassert\b/.test(span)) return false;
+  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`${escaped}(?![a-z0-9-])`).test(span);
+}
+
+function testCallSpans(file: string, source: string): string[] {
+  if (file.endsWith(".py")) return pythonTestSpans(source);
+  const spans: string[] = [];
+  let i = 0;
+  while (i < source.length) {
+    const skipped = skipTrivia(source, i);
+    if (skipped !== i) {
+      i = skipped;
+      continue;
+    }
+    const name = callNameAt(source, i);
+    if (!name) {
+      i++;
+      continue;
+    }
+    const open = source.indexOf("(", i + name.length);
+    if (open < 0 || source.slice(i + name.length, open).trim() !== "") {
+      i++;
+      continue;
+    }
+    let end = matchDelim(source, open, "(", ")");
+    let j = end;
+    while (j < source.length && /\s/.test(source[j] ?? "")) j++;
+    if (source[j] === "(") end = matchDelim(source, j, "(", ")");
+    spans.push(source.slice(i, end));
+    i = Math.max(end, i + name.length);
+  }
+  return spans;
+}
+
+function callNameAt(source: string, index: number): string | null {
+  const prev = index === 0 ? "" : (source[index - 1] ?? "");
+  if (/[A-Za-z0-9_$]/.test(prev)) return null;
+  const names = ["describe.each", "it.each", "test.each", "it", "test"] as const;
+  for (const name of names) {
+    if (!source.startsWith(name, index)) continue;
+    const next = source[index + name.length] ?? "";
+    if (next === "(" || /\s/.test(next)) return name;
+  }
+  return null;
+}
+
+function pythonTestSpans(source: string): string[] {
+  const lines = source.split("\n");
+  const spans: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^def\s+test_/.test(lines[i] ?? "")) continue;
+    const body: string[] = [lines[i] ?? ""];
+    for (let j = i + 1; j < lines.length; j++) {
+      const line = lines[j] ?? "";
+      if (/^(?:def\s|class\s)/.test(line)) break;
+      body.push(line);
+    }
+    spans.push(body.join("\n"));
+  }
+  return spans;
+}
+
+function rowTestSources(repoRoot: string): { file: string; source: string }[] {
+  return sourceFiles(repoRoot).filter((source) => isRowTestFile(source.file));
+}
+
+function isRowTestFile(file: string): boolean {
+  if (file.startsWith("packages/checks/test/")) return false;
+  const base = file.split("/").pop() ?? "";
+  if (base.endsWith(".test.ts") || base.endsWith(".test.tsx")) return true;
+  return base.endsWith(".py") && (base.startsWith("test_") || base.endsWith("_test.py"));
+}
+
+function uniqueProblems(problems: TraceProblem[]): TraceProblem[] {
+  problems.sort((a, b) => a.kind.localeCompare(b.kind) || a.detail.localeCompare(b.detail));
+  const unique: TraceProblem[] = [];
+  for (const problem of problems) {
+    const last = unique.at(-1);
+    if (last && last.kind === problem.kind && last.detail === problem.detail) continue;
+    unique.push(problem);
+  }
+  return unique;
+}
+
+function firstCell(line: string): string {
+  let body = line.trim();
+  if (body.startsWith("|")) body = body.slice(1);
+  if (body.endsWith("|")) body = body.slice(0, -1);
+  let cell = "";
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i] ?? "";
+    const next = body[i + 1];
+    if (ch === "\\" && next === "|") {
+      cell += "|";
+      i++;
+      continue;
+    }
+    if (ch === "|") break;
+    cell += ch;
+  }
+  return cell.trim();
+}
+
+function skipTrivia(source: string, index: number): number {
+  const ch = source[index] ?? "";
+  if (ch === "/" && source[index + 1] === "/") {
+    const nl = source.indexOf("\n", index);
+    return nl < 0 ? source.length : nl + 1;
+  }
+  if (ch === "/" && source[index + 1] === "*") {
+    const end = source.indexOf("*/", index + 2);
+    return end < 0 ? source.length : end + 2;
+  }
+  if (ch === '"' || ch === "'" || ch === "`") return skipString(source, index);
+  return index;
+}
+
+function skipString(source: string, index: number): number {
+  const quote = source[index];
+  if (quote !== '"' && quote !== "'" && quote !== "`") return index + 1;
+  let i = index + 1;
+  while (i < source.length) {
+    if (source[i] === "\\") {
+      i += 2;
+      continue;
+    }
+    if (quote === "`" && source[i] === "$" && source[i + 1] === "{") {
+      i = matchDelim(source, i + 1, "{", "}");
+      continue;
+    }
+    if (source[i] === quote) return i + 1;
+    i++;
+  }
+  return i;
+}
+
+function matchDelim(source: string, openIndex: number, open: string, close: string): number {
+  let depth = 0;
+  let i = openIndex;
+  while (i < source.length) {
+    const skipped = skipTrivia(source, i);
+    if (skipped !== i) {
+      i = skipped;
+      continue;
+    }
+    const ch = source[i] ?? "";
+    if (ch === open) depth++;
+    else if (ch === close) {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+    i++;
+  }
+  return source.length;
 }
 
 /** The first cell of a task row is only task ids. A prose cell is not one. */
