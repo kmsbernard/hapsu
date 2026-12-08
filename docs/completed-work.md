@@ -152,7 +152,7 @@ Added by the brief's 2026-12-08 amendment 9 (human decision). No stream schema c
 
 | ID | Status | Task | Brief | Prereqs | Notes |
 |---|---|---|---|---|---|
-| B6 | done | Repeated Segment `context.traits` is always dropped, with no setting | 6.2, 6.3 | — | PM 2026-12-09: spec aligned to code; always dropped. The brief does not promise a setting or opt-in that keeps repeated `context.traits`. Spec 6.2 (adapter notes and common rule 1) and spec 6.3 (the `traits` column and the Segment dropped-fields cell) no longer say "by default". `apps/ingest/src/adapters/segment/normalize.ts` already deletes `merged.traits` and no setting exists. `docs/guides/privacy-security-gdpr.md` and `docs/guides/sdks.md` still say "dropped by default"; this task changes only spec 6.2 and 6.3 |
+| B6 | done | Repeated Segment `context.traits` is always dropped, with no setting | 6.2, 6.3, 6.7 | — | PM 2026-12-09: spec aligned to code; always dropped. The brief does not promise a setting or opt-in that keeps repeated `context.traits`. Spec 6.2 (adapter notes and common rule 1), spec 6.3 (the `traits` column and the Segment dropped-fields cell), `docs/guides/privacy-security-gdpr.md`, and `docs/guides/sdks.md` say always dropped, with no setting. `apps/ingest/src/adapters/segment/normalize.ts` already deletes `merged.traits` and no setting exists |
 
 ### M3 — Import Track (X): PostHog History Import
 
