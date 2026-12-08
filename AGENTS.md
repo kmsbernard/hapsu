@@ -15,15 +15,15 @@ If they conflict: brief and spec > work plan > this file. If you think the brief
 
 - Every spec rule your change touches has a test. Decision tables and mapping tables are tested row by row.
 - `pnpm check` passes on Node 24 with pnpm 10, and so does everything CI runs (`.github/workflows/ci.yml` runs more than `pnpm check`).
-- A check that could not run (missing credentials, tools, approval, or a person) is reported as not run, never as passed.
+- A check that could not run is reported as not run, never as passed. Empty secrets fail the job: `packages/checks/test/workflows.test.ts`.
 - Whatever you built differently from the spec, and every decision the spec did not cover, is written down where the reviewer will see it.
 - Someone other than the implementer has reviewed it.
 - The work plan matches reality when you finish.
 
 ## Invariants
 
-- **One source for the schema.** Column names, types, nullability and allowed values live only in `packages/schema/tables/*.json`. Everything else imports from `@hapsu/schema` or is generated from it.
-- **Generated files are never edited by hand** (`packages/schema/streams/`, any `src/generated/`).
+- **One source for the schema** (`packages/schema/tables/*.json`). Doc column tables are checked by `packages/checks/test/doc-columns.test.ts`.
+- **Generated files are never edited by hand.** Paths: `packages/schema/streams/`, `packages/schema/src/generated/tables.ts` (`packages/schema/test/schema.test.ts`, `generate --check`), and `apps/mcp/src/generated/viewer-html.ts` (`apps/mcp` `build:ui --check`, run by `pnpm test`).
 - **Nothing reaches a stream unvalidated.** Pipelines silently drops a record that violates the stream schema, so every record passes the row validators before `send()`.
 - **Stream schemas cannot change once created.** Everything created before gate G2 is disposable.
 - **`packages/schema`, the public interface of `packages/core`, and the public interface of `harness/core` are the contracts between components.** A change to any of them is the lead's decision.
@@ -38,7 +38,7 @@ If they conflict: brief and spec > work plan > this file. If you think the brief
 - Anything that costs money or cannot be undone needs human approval first, with the estimated cost stated.
 - Production resource names exist only after G2, with human approval.
 - Tokens come from the environment. Tokens and account IDs never appear in the repo, logs, reports or PR descriptions.
-- Automated runs set `HAPSU_NO_STORED_AUTH=1` so they never read or change a developer's stored credentials.
+- Automated runs set `HAPSU_NO_STORED_AUTH=1`. Enforced on `nightly-e2e.yml` by `packages/checks/test/workflows.test.ts`.
 - The HTTP endpoint of a stream is unauthenticated. It stays off unless a harness has no Worker in front of it.
 
 ## Vendor Account Safety
@@ -46,6 +46,7 @@ If they conflict: brief and spec > work plan > this file. If you think the brief
 Applies to every verification harness run that talks to a vendor (Segment, Mixpanel, PostHog; design in [docs/designs/protocol-verification-harness.md](./docs/designs/protocol-verification-harness.md) §9).
 
 - Every service defines three project roles (`scratch`, `seeded`, `sample`) in the external harness state directory (`~/.local/state/hapsu-harness/`, `$XDG_STATE_HOME/hapsu-harness`, or `$HAPSU_HARNESS_STATE_DIR`). Write only to projects listed under `scratch` or `seeded`. If the state directory or `projects.json` is missing, stop and report; never guess a project.
+- In GitHub Actions, `HARNESS_PROJECTS_JSON`, `HARNESS_APPROVALS_JSON`, and `HARNESS_SEED_LEDGER_JSON` are repository secrets, not variables. Enforced by `packages/checks/test/workflows.test.ts`.
 - `sample` holds real user data and is strictly read-only. Raw exports stay only in the state directory while building the allowlisted shape inventory and are deleted immediately afterwards; never commit, log, or report raw sample data.
 - Send only synthetic data to vendors. `seeded` is written exclusively by the seed job—never send probes or test traffic to it.
 - Vendor credentials come from environment variables or `credentials.env` (mode `0600`) in the state directory—never in the repo, worktrees, logs, reports, or PRs, and never a write credential for a `sample` project. Committed webhook signing secrets must belong to a throwaway project whose webhook is deleted or rotated right after recording.

@@ -64,7 +64,7 @@ describe("Layer 3 golden rows & update guard (H1b)", () => {
     const actual = {
       events: [
         { ...baseRow, view_name: "Home" },
-        { ...baseRow, event_id: "e2", view_name: "Settings" },
+        { ...baseRow, event_id: "e2", view_name: "Home" },
       ],
       identityEdges: [],
     };
@@ -77,13 +77,13 @@ describe("Layer 3 golden rows & update guard (H1b)", () => {
     expect(grouped).toHaveLength(1);
     expect(grouped[0]).toMatchObject({
       check: "golden_rows",
-      groupKey: "events.view_name:NULL → <string>",
+      groupKey: "events.view_name:NULL → <string> #e5465c8c",
       count: 4,
       senders: ["rn-android", "rn-ios"],
     });
 
     const summary = formatGroupedRowChanges(summarizeRowChanges([...c1.diffs, ...c2.diffs]));
-    expect(summary).toContain("view_name: NULL → <string>");
+    expect(summary).toContain("view_name: NULL → <string> #e5465c8c");
     expect(summary).toContain("4 row(s)");
     expect(summary).toContain("rn-android, rn-ios");
   });
@@ -103,6 +103,24 @@ describe("Layer 3 golden rows & update guard (H1b)", () => {
     expect(keys).toContain('events.platform:"web" → "ios"');
     expect(keys).toContain('events.time_basis:"client" → "invalid"');
     expect(keys).toContain('events.country_code:"US" → "KR"');
+    expect(keys.some((key) => key.includes("#"))).toBe(false);
+  });
+
+  it("puts an 8-hex hash of the before/after values on non-enum string group keys", () => {
+    const f = makeLoadedFixture();
+    const home = compareGoldenRows(
+      f,
+      { events: [{ event_id: "e1", view_name: "Home" }], identityEdges: [] },
+      { events: [{ event_id: "e1", view_name: null }], identity_edges: [] } as never,
+    );
+    const settings = compareGoldenRows(
+      f,
+      { events: [{ event_id: "e1", view_name: "Settings" }], identityEdges: [] },
+      { events: [{ event_id: "e1", view_name: null }], identity_edges: [] } as never,
+    );
+    expect(home.failures[0]?.groupKey).toBe("events.view_name:NULL → <string> #e5465c8c");
+    expect(settings.failures[0]?.groupKey).toBe("events.view_name:NULL → <string> #b0514862");
+    expect(groupFailures([...home.failures, ...settings.failures])).toHaveLength(2);
   });
 
   it("refuses rows update when changed columns fall outside --expect or --reason is empty (§7.4)", () => {

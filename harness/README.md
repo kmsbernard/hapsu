@@ -44,7 +44,7 @@ Every service shares the same two axes (`ingest` and `import`) across three leve
 | Service | `ingest` L1 | `ingest` L2 | `ingest` L3 | `import` L1–L3 |
 |---|---|---|---|---|
 | `segment` | Full Worker replay | Automated (`python`, `web`); RN needs a person | `diff` mode vs `segment/scratch` via standing H13 webhook receiver Worker (`harness/services/segment/receiver/README.md`) | `no tool` (planned) |
-| `posthog` | Full Worker replay | Automated (`python`, `web`); RN needs a person | `diff` mode vs `posthog/scratch` | L1 ready (`v1` recorded, `v2` constructed until `2026-12-10` UTC) · L2 verified on `2026-12-05` (`v1`) · L3 waits for `approvals.json` & PoC 5 end |
+| `posthog` | Full Worker replay | Automated (`python`, `web`); RN needs a person | `diff` mode vs `posthog/scratch` | L1 ready (`v1` recorded, `v2` constructed until `2026-12-10` UTC) · L2 verified on `2026-12-08` against seed day `2026-12-05` (`v1`) · L3 waits for `approvals.json` & PoC 5 end |
 | `mixpanel` | Wire-only (no adapter yet) | Automated (`python`, `web`, stub); RN needs a person | `observe` mode vs `mixpanel/scratch` | `no tool` (planned) |
 | `revenuecat` | Full Worker replay (constructed fixtures) | Local webhook recorder (`BLOCKED_NEEDS_HUMAN` to trigger dashboard/sandbox deliveries) | `n/a` (vendor is the sender) | `n/a` (non-goal) |
 
@@ -116,6 +116,7 @@ Files inside the state directory:
 - `credentials.env` — vendor credentials (POSIX mode **must** be `0600` or narrower; wider permissions are refused). Matching environment variables override file values. Never store a write credential for a `sample` project.
 - `approvals.json` — human cost approval record (with USD ceiling) required before `verify <service> import --level 3` touches Cloudflare.
 - `ledger/` — hourly request-budget counters and seed idempotency records (`seed-posthog.json`).
+- In GitHub Actions, `import-verify.yml` reads `HARNESS_PROJECTS_JSON`, `HARNESS_APPROVALS_JSON`, and `HARNESS_SEED_LEDGER_JSON` from repository secrets, not variables.
 - `samples/` — transient staging directory for bounded `sample` exports; deleted immediately after building the allowlisted shape inventory.
 
 ### Vendor Safety Rules
@@ -217,7 +218,7 @@ pnpm harness drift [--protocol P] [--sender S] [--candidate-dir DIR] \
 
 Checks PyPI/npm for newer SDK versions against pinned manifest versions and compares normalized recordings when `--candidate-dir` is supplied.
 - Senders marked with `pinnedLegacyReason` (e.g., `segment/rn-legacy`) report `NOT_MONITORED` without querying registries.
-- Never commits fixtures, bumps version pins, or opens PRs; CI (`.github/workflows/harness-drift.yml`) opens/updates an issue only on `NEEDS_REVIEW` or `BROKEN`.
+- Never commits fixtures, bumps version pins, or opens PRs; CI (`.github/workflows/harness-drift.yml`) opens/updates an issue on `UPDATE_AVAILABLE`, `NEEDS_REVIEW`, or `BROKEN` (brief amendment 14). The schedule stays version-only until scratch re-recording exists.
 
 ### `pnpm harness ci-summary`
 

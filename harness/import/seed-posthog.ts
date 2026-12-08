@@ -1,5 +1,5 @@
 /**
- * Deterministic PostHog seed generator (v1) and local daily seed runner (H0, design §9.2).
+ * Deterministic PostHog seed generator (v1) and manual seed runner (H0, design §9.2, decision B4).
  *
  * - Pure deterministic slice: `generatePostHogSeedSlice(day, seed, now)` is a function of
  *   `(generatorVersion, seed, utcDay)` so Checks B/C/D compute expected `event_id`s and calls

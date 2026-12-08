@@ -30,8 +30,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      # GitHub Actions disallows `secrets` in job-level `if:` expressions. Check availability here
-      # so forks and repositories without staging secrets skip cleanly instead of failing.
+      # GitHub Actions disallows `secrets` in job-level `if:` expressions. Check availability here.
+      # Empty secrets fail the job (they are not a green skip).
       - name: Check Cloudflare credentials
         id: creds
         env:
@@ -42,8 +42,9 @@ jobs:
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping nightly staging E2E: CF_API_TOKEN and/or CF_ACCOUNT_ID secrets are not configured."
-            echo "Skipped nightly staging E2E: \`CF_API_TOKEN\` and/or \`CF_ACCOUNT_ID\` secrets are not configured." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Nightly staging E2E failed: CF_API_TOKEN and/or CF_ACCOUNT_ID are empty."
+            echo "Nightly staging E2E failed: \`CF_API_TOKEN\` and/or \`CF_ACCOUNT_ID\` are empty. An empty secret is a failure, not a green skip." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
 
       - name: Checkout repository
@@ -75,6 +76,7 @@ jobs:
         if: steps.creds.outputs.configured == 'true'
         timeout-minutes: 24
         env:
+          HAPSU_NO_STORED_AUTH: "1"
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           VISIBILITY_TIMEOUT: ${{ inputs.visibility_timeout || '240' }}
@@ -93,6 +95,7 @@ jobs:
         if: always() && steps.creds.outputs.configured == 'true'
         timeout-minutes: 5
         env:
+          HAPSU_NO_STORED_AUTH: "1"
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
         run: |

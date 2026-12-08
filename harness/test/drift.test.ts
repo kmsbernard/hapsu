@@ -403,12 +403,12 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
       "rn-ios": "NATIVE_UPDATE_DUE",
       webhook: "NOT_MONITORED",
     });
-    // Decision 5: only NEEDS_REVIEW or BROKEN triggers a GitHub issue.
+    // Amendment 14: these verdicts are not issue verdicts.
     expect(report.needsIssue).toBe(false);
     expect(formatDriftMarkdown(report)).toContain("COMPATIBLE_WITH_ADDITIONS");
   });
 
-  it("sets needsIssue=true on NEEDS_REVIEW or BROKEN and parses CLI flags strictly", async () => {
+  it("sets needsIssue=true on UPDATE_AVAILABLE, NEEDS_REVIEW, or BROKEN and parses CLI flags strictly", async () => {
     expect(
       driftNeedsIssue([
         {
@@ -431,7 +431,7 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
     );
     expect(reg.ok).toBe(false);
 
-    // Version-only update -> UPDATE_AVAILABLE (non-issue) and registry outage -> CHECK_ERROR (non-issue, B1/N19).
+    // Version-only update -> UPDATE_AVAILABLE (opens an issue, amendment 14). Registry outage -> CHECK_ERROR (non-issue).
     const versionOnly = await evaluateSdkDrift({
       protocols: [fakeManifest],
       runtimes: BUILTIN_RUNTIMES,
@@ -448,7 +448,35 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
     const voBySender = Object.fromEntries(versionOnly.results.map((r) => [r.sender, r.verdict]));
     expect(voBySender.python).toBe("CHECK_ERROR");
     expect(voBySender.web).toBe("UPDATE_AVAILABLE");
-    expect(versionOnly.needsIssue).toBe(false);
+    expect(versionOnly.needsIssue).toBe(true);
+    expect(
+      driftNeedsIssue([
+        {
+          protocol: "p",
+          sender: "web",
+          runtime: "web-playwright",
+          pinnedVersion: "1.0.0",
+          latestVersion: "2.0.0",
+          verdict: "UPDATE_AVAILABLE",
+          detail: "update",
+          diffs: [],
+        },
+      ]),
+    ).toBe(true);
+    expect(
+      driftNeedsIssue([
+        {
+          protocol: "p",
+          sender: "python",
+          runtime: "python-uv",
+          pinnedVersion: "1.0.0",
+          latestVersion: null,
+          verdict: "CHECK_ERROR",
+          detail: "registry",
+          diffs: [],
+        },
+      ]),
+    ).toBe(false);
 
     // Real Format 2 fixture directory snapshots build cleanly and compare COMPATIBLE with themselves (B1).
     const rcFixturesDir = path.resolve(

@@ -83,7 +83,7 @@ The differences in this table are differences of state, not of structure. Segmen
 | What | Where |
 |---|---|
 | Three recorders. Two can answer a planned status; the web one cannot, so there is no retry table for any web SDK | `apps/ingest/contract/run.ts` (499 lines); `poc/5/rn-recorder/recorder/` (1,353); `poc/5/web-recorder/record.mjs` (361) |
-| Four fixture shapes (below) | `fixtures/` (132 files), `apps/ingest/test/fixtures/recorded-web/` (12 files) |
+| Four fixture shapes (below) | `fixtures/`; web recordings now live under `fixtures/segment/web/` and `fixtures/posthog/web/` |
 | Five replay test files with per-protocol expectations written by hand | `apps/ingest/test/adapters/{segment,posthog}/fixtures.test.ts`, `apps/ingest/test/shell/{fixtures-e2e,recorded-rn,recorded-web}.test.ts` (1,965 lines) |
 | Protocol names in harness code | `SDK_SCRIPTS`, `WRITE_KEYS` in `contract/run.ts`; `Sdk`, `classifyPath`, `rewriteKeys`, `FAKE_KEYS` in `rn-recorder/recorder/lib.ts`; `sdks` in `scenarios.json`; both batches in `e2e/src/fixture.ts`, `stage-ingest.ts`, `stage-mcp.ts`, `stage-cleanup.ts` |
 | Three maps from fake key to project ID that do not agree | `apps/ingest/test/write-keys.json` (`proj_segment_py`, …), `contract/run.ts` (`contract_segment`, …), `rn-recorder/recorder/upstream.ts` (`rn_segment`, …) |
@@ -97,7 +97,7 @@ The four fixture shapes:
 | Segment Python (`fixtures/segment/python/`) | Parsed JSON | No. Gzip requests are re-compressed at replay | `receivedAt` |
 | PostHog Python and constructed RN (`fixtures/posthog/`) | UTF-8 text | Only for gzip requests | None; the tests use a constant |
 | RN recorded (`recorded-android/`, `recorded-ios/`) | Parsed JSON (Segment) or text (PostHog) | As above | Segment only |
-| Web (`apps/ingest/test/fixtures/recorded-web/`) | One file per mode and profile holding 17 to 22 requests | Yes | None |
+| Web (`fixtures/segment/web/`, `fixtures/posthog/web/`) | One request per file (Format 2). The old multi-request files in the removed recorded-web directory were split | Yes | None |
 
 ---
 
@@ -128,7 +128,7 @@ The four fixture shapes:
 | `pnpm harness inventory <protocol>` | What the corpus contains: every JSON key path by sender, with value types and examples; and the fill rate of every row column by sender. Input for writing a mapping, and where a column that is NULL for a whole sender shows |
 | `pnpm harness rows update --expect <columns> --reason <text>` | Regenerates golden rows under the guard of §7.4 |
 | `pnpm harness record <protocol> [sender] --mode payloads\|faults` | Tier 1 (§8) |
-| `pnpm harness seed <service>` | Writes the day's slice to the service's seeded project. Run by the scheduled job, not by agents (§9.2) |
+| `pnpm harness seed <service>` | Writes the day's slice to the service's seeded project. Run by hand for a new generator version or a new seeded day, not as a daily job (decision B4, §9.2) |
 
 Which check belongs to which change is a static table in `AGENTS.md` (the content of §4.3), readable before the first edit. Deriving it from a diff was considered and dropped: a fresh branch has no diff, and path rules miss changes in shared code such as `packages/core`.
 
@@ -145,7 +145,7 @@ Every run writes `report.json` (tier 0 through a vitest reporter) with:
 - `waivers`: every escape hatch that differs from the merge base (§7.5).
 - `failures`: grouped (§7.4), never one entry per fixture.
 
-A blocked check is never reported as passed. In CI, exit 2 is a warning with the report attached, not a red build; a `BLOCKED_STALE_SEED` that lasts more than two days raises a separate alert.
+A blocked check is never reported as passed. In CI, exit 2 is a warning with the report attached, not a red build, except when the secrets for import verification or the nightly staging E2E are empty: those jobs exit non-zero and stay red until the secrets exist (human decision 2026-12-09, Minsik Kim; this replaces the exit-2 warning for the empty-secrets case). A `BLOCKED_STALE_SEED` that lasts more than two days raises a separate alert.
 
 CI computes `waivers` and the golden-row change summary against the pull request's base and publishes them in the job summary. The reviewing session reads them there, so they do not depend on the agent copying them into the description.
 
@@ -552,7 +552,7 @@ A PostHog import cannot read what was seeded a moment ago:
 - It selects rows by PostHog's receive time (`created_at`), so back-dated timestamps do not create earlier days. A project gains one day of history per day it is seeded.
 - It accepts only closed days: `latestClosedDay = (now − 48 h).date() − 1 day` (`packages/cli/src/import/window.ts`), about three days back.
 
-So seeding is a scheduled daily job and checking is a separate command.
+So seeding is not a daily job (human decision 2026-12-06, B4, recorded in `harness/import/h0-report.md`): checks reuse the latest closed seeded day, and `pnpm harness seed <service>` is run by hand only for a new generator version or a new seeded day. Checking stays a separate command.
 
 - **A slice is a list of calls, a function of `(generator version, seed, UTC day)`.** The generator is in the repository, so the expected contents of a day are computed locally and never derived from what the export returns. The calls are the same neutral calls scenarios use; `render` turns them into requests for whichever service is being seeded.
 - **Seeding leaves a marker.** Each run also sends a marker event with the generator version and seed. A check requires the marker of every day it reads. A missing marker, or a version the checker cannot reproduce, ends in `BLOCKED_STALE_SEED`.
@@ -661,7 +661,7 @@ The check is the same for every service:
   The directory is created with mode `0700`. A person writes `projects.json`, `approvals.json` and `credentials.env`; the harness writes the rest.
 - **Credentials.** A credential is read from the environment variable of its name and, when that is unset, from `credentials.env`. The file is refused if its mode is wider than `0600`. A plaintext file was accepted by human decision (2026-12-05): a credential that exists only in one shell's environment does not reach the next worktree's session, and an OS keychain can stop an unattended agent at an access prompt. These are credentials of disposable vendor projects that hold synthetic data, and of an export-only credential for the sample project; the personal deploy credentials that `hapsu auth` stores are a different thing, are not read by the harness, and stay switched off for agents by `HAPSU_NO_STORED_AUTH=1`. No credential ever reaches the repository, a fixture, a report or a log.
 - **When something is missing,** preflight ends in `BLOCKED_ENV` or `BLOCKED_CREDENTIALS` and prints the path it looked at and the layout it expects. It never guesses a project.
-- **In CI** there is no disk that lasts. Credentials come from repository secrets, as the Cloudflare token does today, and the project list and the approval come from repository variables; the job writes them into a temporary state directory when it starts. The ledger does not persist there, so CI runs the real-service cells at a scheduled hour, apart from the hours agents work.
+- **In CI** there is no disk that lasts. Credentials come from repository secrets, as the Cloudflare token does today. The project list, the approval, and the seed ledger also come from repository secrets (`HARNESS_PROJECTS_JSON`, `HARNESS_APPROVALS_JSON`, `HARNESS_SEED_LEDGER_JSON`), not repository variables (human decision 2026-12-09, Minsik Kim). The job writes them into a temporary state directory when it starts. CI runs the real-service cells at a scheduled hour, apart from the hours agents work.
 - **Request budget.** Mixpanel's Raw Event Export allows 60 queries per hour per project. A ledger and a lock in the state directory share it between the agents on one machine; preflight ends in `BLOCKED_RATE_LIMIT` when the run's budget is not available. The ledger does not span machines: CI uses the project at a scheduled hour.
 
 ### 9.6 Read-only sample projects
@@ -706,7 +706,7 @@ It is not a source of truth for any check. Its contents are unknown, so nothing 
 | Import 2 | Before review; weekly | Vendor credentials, the state directory, readable seeded days | `pnpm harness verify <service> import --level 2` |
 | Import 3 | Before review of import changes; nightly as its own job | The staging Cloudflare account, vendor credentials, Docker, cost approval on record | `pnpm --filter @hapsu/e2e e2e --only import` |
 
-Two scheduled jobs sit beside the grid: the daily seed job (`pnpm harness seed <service>`), and the existing nightly `e2e/` run on a temporary instance, which covers the deployed stack and is not per service.
+Two jobs sit beside the grid: seeding, which is manual under decision B4 (reuse the latest closed seeded day; `pnpm harness seed <service>` only for a new generator version or a new day, not a daily cron), and the existing nightly `e2e/` run on a temporary instance, which covers the deployed stack and is not per service.
 
 Levels 1 and 2 of ingest are brief §6.2 common rule 6 as it stood. Ingest level 3 and the import column are new.
 
@@ -803,7 +803,7 @@ Check D runs on the staging Cloudflare account. It needs a cost estimate from a 
 
 ### Decision 5 — What the drift job may do
 
-**Decided:** GitHub Actions on a weekly schedule, writing the report as an artifact and opening an issue only on `NEEDS_REVIEW` or `BROKEN`. It opens no pull requests.
+**Decided, as amended 2026-12-09 (brief amendment 14, human decision by Minsik Kim):** GitHub Actions on a weekly schedule, writing the report as an artifact and opening an issue on `UPDATE_AVAILABLE`, `NEEDS_REVIEW`, or `BROKEN`. Until scratch re-recording exists the schedule checks versions only, so a newer SDK is `UPDATE_AVAILABLE` and that opens the issue. It opens no pull requests.
 
 ---
 
