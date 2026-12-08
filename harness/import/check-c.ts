@@ -12,6 +12,7 @@ import type {
 } from "./check-types.ts";
 
 const PARITY_FIELDS = [
+  "project_id",
   "event_kind",
   "event_name",
   "distinct_id",
@@ -165,8 +166,35 @@ export async function runCheckC(options: {
     check: "check_c",
   });
 
+  const projectIdFailures = [...baseReport.failures];
+  for (const row of events) {
+    if (row.project_id !== projectId) {
+      projectIdFailures.push({
+        check: "project_id_mismatch",
+        detail: `Event ${row.event_id} (${row.event_name}) had project_id=${JSON.stringify(row.project_id)} instead of ${JSON.stringify(projectId)}`,
+      });
+    }
+  }
+  for (const edge of identityEdges) {
+    if (edge.project_id !== projectId) {
+      projectIdFailures.push({
+        check: "project_id_mismatch",
+        detail: `Identity edge ${edge.edge_type}:${edge.from_id}->${edge.to_id} had project_id=${JSON.stringify(edge.project_id)} instead of ${JSON.stringify(projectId)}`,
+      });
+    }
+  }
+
   if (!runLiveRequests) {
-    return baseReport;
+    const verdict = projectIdFailures.length === 0 ? "PASS" : "FAIL";
+    return {
+      ...baseReport,
+      verdict,
+      detail:
+        verdict === "PASS"
+          ? baseReport.detail
+          : `FAIL: Check C (${generatorVersion}/${day}) had ${projectIdFailures.length} failure(s)`,
+      failures: projectIdFailures,
+    };
   }
 
   const live = await runLiveRequests(expected.liveRequests);
@@ -175,7 +203,7 @@ export async function runCheckC(options: {
   const waivers = spec.liveParityWaivers ?? [];
   const parityDiffs: LiveParityDiff[] = [];
   const waivedParityDiffs: LiveParityDiff[] = [];
-  const extraFailures = [...baseReport.failures];
+  const extraFailures = [...projectIdFailures];
 
   // N16: Bidirectional parity — catch rows present ONLY on the live side too!
   for (const liveRow of live.events) {
@@ -228,9 +256,9 @@ export async function runCheckC(options: {
     }
   }
 
-  // Compare identity edge tuples (from_id, to_id, edge_type).
+  // Compare identity edge tuples (project_id, edge_type, from_id, to_id).
   const edgeSig = (edges: readonly IdentityEdgesRow[]) =>
-    edges.map((e) => `${e.edge_type}:${e.from_id}->${e.to_id}`).sort();
+    edges.map((e) => `${e.project_id}:${e.edge_type}:${e.from_id}->${e.to_id}`).sort();
   const impEdges = edgeSig(identityEdges);
   const liveEdges = edgeSig(live.identityEdges);
   if (JSON.stringify(impEdges) !== JSON.stringify(liveEdges)) {

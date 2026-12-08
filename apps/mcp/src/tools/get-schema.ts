@@ -115,6 +115,7 @@ export function schemaGuide(namespace: string): GuideTopic[] {
       AND NOT EXISTS (
         SELECT 1 FROM ${ed} e2
         WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
       )
   ) ranked
   WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
@@ -222,7 +223,8 @@ FROM (
         `${ed} links an anonymous from_id to an account to_id. Standard reading: keep only the first link per ` +
         "from_id within project_id, ordered by received_at, then tombstones before real accounts, then to_id. " +
         "Use edge_type identify and observed only (alias is recorded but not merged), and drop " +
-        "any from_id that also appears as a to_id: this blocks user -> user cycles (A -> B and B -> A). Then LEFT " +
+        "any from_id that also appears as the to_id of an identify or observed edge: this blocks user -> user cycles (A -> B and B -> A)." +
+        " An alias edge neither merges nor blocks. Then LEFT " +
         "JOIN events on distinct_id = from_id and use COALESCE(to_id, distinct_id) as the person. MIN_BY is not " +
         "supported by Basin SQL; use ROW_NUMBER as below. Known limit: on a shared device whose app never resets " +
         "the SDK on logout, anonymous events before the next login go to the first user. After a GDPR deletion on " +

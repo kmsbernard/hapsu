@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProtocolInventory } from "../cli/inventory.ts";
-import { collectPreflight } from "../cli/preflight.ts";
+import { collectPreflight, summarizeExportFixtures } from "../cli/preflight.ts";
 import { startWebhookRecorder } from "../cli/record-webhook.ts";
 import {
   inspectStateDir,
@@ -107,10 +107,17 @@ describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
       const segL2 = report.grid.find(
         (c) => c.service === "segment" && c.axis === "ingest" && c.level === 2,
       );
+      const phImportL1 = report.grid.find(
+        (c) => c.service === "posthog" && c.axis === "import" && c.level === 1,
+      );
       expect(rcL1?.readiness).toBe("RUNNABLE");
       expect(rcL1?.reason).toContain("Recorded replay runnable");
       expect(mpL1?.readiness).toBe("RUNNABLE");
       expect(mpL1?.reason).toContain("Wire-only replay runnable");
+      expect(phImportL1?.readiness).toBe("RUNNABLE");
+      expect(phImportL1?.reason).toMatch(
+        /^Export fixtures replay locally \(\d+ fixture\(s\): .*\b[1-9]\d* recorded\b/,
+      );
       expect(hasProtocolAdapter(segmentManifest, "segment")).toBe(true);
       expect(hasProtocolAdapter(undefined, "mixpanel")).toBe(false);
       expect(rcL2?.readiness).toBe("BLOCKED_NEEDS_HUMAN");
@@ -121,6 +128,67 @@ describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
             ? "RUNNABLE"
             : "BLOCKED_ENV"),
       ).toBe(true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("summarizeExportFixtures requires valid replayable JSONL + seed.json pairs and rejects orphans or malformed metadata", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-export-preflight-"));
+    try {
+      const validMeta = {
+        origin: "recorded",
+        service: "posthog",
+        generatorVersion: "v1",
+        seed: "hapsu-seed-v1",
+        day: "2026-12-05",
+        now: "2026-12-05T16:00:04.916Z",
+        projectId: "proj_posthog",
+      };
+
+      // 1. Missing export directory -> blocked
+      expect(summarizeExportFixtures("posthog", tmp).hasFixtures).toBe(false);
+
+      // 2. Empty version directory -> blocked
+      const v1Dir = path.join(tmp, "fixtures", "posthog", "export", "v1");
+      fs.mkdirSync(v1Dir, { recursive: true });
+      expect(summarizeExportFixtures("posthog", tmp).hasFixtures).toBe(false);
+
+      // 3. Orphan .seed.json without sibling .jsonl -> blocked
+      fs.writeFileSync(path.join(v1Dir, "2026-12-05.seed.json"), JSON.stringify(validMeta), "utf8");
+      const orphanSeed = summarizeExportFixtures("posthog", tmp);
+      expect(orphanSeed.hasFixtures).toBe(false);
+      expect(orphanSeed.reason).toContain("missing sibling .jsonl");
+
+      // 4. Malformed JSON .seed.json with sibling .jsonl -> blocked
+      fs.writeFileSync(path.join(v1Dir, "2026-12-05.jsonl"), "{}\n", "utf8");
+      fs.writeFileSync(path.join(v1Dir, "2026-12-05.seed.json"), "{broken", "utf8");
+      const badJson = summarizeExportFixtures("posthog", tmp);
+      expect(badJson.hasFixtures).toBe(false);
+      expect(badJson.reason).toContain("not valid JSON");
+
+      // 5. Wrong-service, invalid-timestamp, or missing-field .seed.json -> blocked
+      for (const badMeta of [
+        { ...validMeta, service: "other" },
+        { ...validMeta, now: "not-a-timestamp" },
+        { ...validMeta, projectId: "" },
+      ]) {
+        fs.writeFileSync(path.join(v1Dir, "2026-12-05.seed.json"), JSON.stringify(badMeta), "utf8");
+        const bad = summarizeExportFixtures("posthog", tmp);
+        expect(bad.hasFixtures).toBe(false);
+        expect(bad.reason).toContain("invalid or incomplete metadata");
+      }
+
+      // 6. Valid pair -> runnable, unless an orphan .jsonl is also present
+      fs.writeFileSync(path.join(v1Dir, "2026-12-05.seed.json"), JSON.stringify(validMeta), "utf8");
+      const ok = summarizeExportFixtures("posthog", tmp);
+      expect(ok.hasFixtures).toBe(true);
+      expect(ok.reason).toBe("Export fixtures replay locally (1 fixture(s): 1 recorded)");
+
+      fs.writeFileSync(path.join(v1Dir, "2026-12-06.jsonl"), "{}\n", "utf8");
+      const orphanJsonl = summarizeExportFixtures("posthog", tmp);
+      expect(orphanJsonl.hasFixtures).toBe(false);
+      expect(orphanJsonl.reason).toContain("missing sibling .seed.json");
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

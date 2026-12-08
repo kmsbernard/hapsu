@@ -56,6 +56,114 @@ export interface PreflightReport {
   readonly grid: readonly CellStatus[];
 }
 
+function isValidSeedMeta(
+  raw: unknown,
+  expectedService: string,
+): raw is { readonly origin: string } {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
+  const obj = raw as Record<string, unknown>;
+  const reqStrings = [
+    "origin",
+    "service",
+    "generatorVersion",
+    "seed",
+    "day",
+    "now",
+    "projectId",
+  ] as const;
+  for (const key of reqStrings) {
+    const val = obj[key];
+    if (typeof val !== "string" || val.trim().length === 0) return false;
+  }
+  if (obj.service !== expectedService) return false;
+  if (Number.isNaN(Date.parse(obj.now as string))) return false;
+  return true;
+}
+
+export function summarizeExportFixtures(
+  serviceName: string,
+  repoRoot: string = REPO_ROOT,
+): {
+  readonly hasFixtures: boolean;
+  readonly reason: string;
+} {
+  const exportDir = path.join(repoRoot, "fixtures", serviceName, "export");
+  if (!fs.existsSync(exportDir)) {
+    return {
+      hasFixtures: false,
+      reason: `No committed export fixtures found under fixtures/${serviceName}/export/`,
+    };
+  }
+  const counts = new Map<string, number>();
+  const issues: string[] = [];
+  let validPairs = 0;
+
+  for (const versionEntry of fs
+    .readdirSync(exportDir, { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!versionEntry.isDirectory()) continue;
+    const versionDir = path.join(exportDir, versionEntry.name);
+    const jsonlStems = new Set<string>();
+    const seedStems = new Set<string>();
+
+    for (const fileEntry of fs.readdirSync(versionDir, { withFileTypes: true })) {
+      if (!fileEntry.isFile()) continue;
+      if (fileEntry.name.endsWith(".jsonl")) {
+        jsonlStems.add(fileEntry.name.slice(0, -".jsonl".length));
+      } else if (fileEntry.name.endsWith(".seed.json")) {
+        seedStems.add(fileEntry.name.slice(0, -".seed.json".length));
+      }
+    }
+
+    const allStems = [...new Set([...jsonlStems, ...seedStems])].sort();
+    for (const stem of allStems) {
+      const label = `${versionEntry.name}/${stem}`;
+      if (!seedStems.has(stem)) {
+        issues.push(`${label}.jsonl missing sibling .seed.json`);
+        continue;
+      }
+      if (!jsonlStems.has(stem)) {
+        issues.push(`${label}.seed.json missing sibling .jsonl`);
+        continue;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(fs.readFileSync(path.join(versionDir, `${stem}.seed.json`), "utf8"));
+      } catch {
+        issues.push(`${label}.seed.json is not valid JSON`);
+        continue;
+      }
+      if (!isValidSeedMeta(parsed, serviceName)) {
+        issues.push(`${label}.seed.json has invalid or incomplete metadata`);
+        continue;
+      }
+      validPairs++;
+      counts.set(parsed.origin, (counts.get(parsed.origin) ?? 0) + 1);
+    }
+  }
+
+  if (issues.length > 0) {
+    return {
+      hasFixtures: false,
+      reason: `Invalid export fixture(s) under fixtures/${serviceName}/export/: ${issues.join("; ")}`,
+    };
+  }
+  if (validPairs === 0) {
+    return {
+      hasFixtures: false,
+      reason: `No committed export fixtures found under fixtures/${serviceName}/export/`,
+    };
+  }
+  const breakdown = [...counts.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([origin, count]) => `${count} ${origin}`)
+    .join(", ");
+  return {
+    hasFixtures: true,
+    reason: `Export fixtures replay locally (${validPairs} fixture(s): ${breakdown})`,
+  };
+}
+
 function hasServiceRoleCredential(
   credentialNames: readonly string[],
   service: string,
@@ -238,14 +346,14 @@ function evaluateServiceGrid(
         reason: service.import.reason,
       });
     } else if (level === 1) {
+      const summary = summarizeExportFixtures(service.service);
       cells.push({
         service: service.service,
         axis: "import",
         level,
         state: "ready",
-        readiness: "RUNNABLE",
-        reason:
-          "Export fixtures replay locally (check seed.json origin: constructed until real Day 1 export lands)",
+        readiness: summary.hasFixtures ? "RUNNABLE" : "BLOCKED_ENV",
+        reason: summary.reason,
       });
     } else if (level === 2) {
       const hasSeeded = state.projects?.projects.some(

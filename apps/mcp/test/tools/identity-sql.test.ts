@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { QueryEngine } from "../../src/sql/engine.ts";
 import { guardSql } from "../../src/sql/guard.ts";
+import { firstEdgeCte } from "../../src/tools/common.ts";
 import { schemaGuide } from "../../src/tools/get-schema.ts";
 import { createToolRegistry } from "../../src/tools/index.ts";
 import { listEventsSql } from "../../src/tools/list-events.ts";
@@ -129,6 +130,44 @@ describe("GDPR tombstones in executable SQL", () => {
     await edge("p", "alias", "a", "2026-11-01", "alias");
     expect(await query(resolveIdentitySql(ctx, { id: "a" }))).toEqual([]);
     expect((await resolve("alias")).data?.person_ids).toEqual([]);
+  });
+
+  // posthog-js `alias("u")` while anonymous: `$create_alias` with distinct_id = the anonymous
+  // ID, stored as an alias edge u -> anon. The identify edge anon -> u may come before or after.
+  it.each([
+    ["before", "2026-11-01", "2026-11-02"],
+    ["after", "2026-11-02", "2026-11-01"],
+  ])(
+    "an alias edge that targets an anonymous ID does not cancel its identify edge (alias %s)",
+    async (_order, aliasTime, identifyTime) => {
+      await edge("p", "u", "anon", aliasTime, "alias");
+      await edge("p", "anon", "u", identifyTime);
+      await event("p", "e1", "anon");
+      await event("p", "e2", "u");
+      const linked = [{ project_id: "p", from_id: "anon", to_id: "u" }];
+      for (const topic of ["identity_merge", "funnels", "unique_counts"]) {
+        const sql = example(topic);
+        const first = sql.slice(0, sql.indexOf("\n)") + 2);
+        expect(await query(`${first} SELECT * FROM first_edge`)).toEqual(linked);
+      }
+      expect(
+        await query(`WITH ${firstEdgeCte("hapsu", undefined)} SELECT * FROM first_edge`),
+      ).toEqual(linked);
+      expect((await resolve("anon")).data).toMatchObject({
+        person_ids: ["u"],
+        distinct_ids: ["u", "anon"],
+      });
+      expect(await query(example("unique_counts"))).toEqual([{ project_id: "p", persons: 1 }]);
+    },
+  );
+
+  it("an alias edge alone still merges nothing, in either direction", async () => {
+    await edge("p", "u", "anon", "2026-11-01", "alias");
+    expect((await resolve("anon")).data?.person_ids).toEqual([]);
+    expect((await resolve("u")).data?.person_ids).toEqual([]);
+    expect(
+      await query(`WITH ${firstEdgeCte("hapsu", undefined)} SELECT * FROM first_edge`),
+    ).toEqual([]);
   });
 });
 

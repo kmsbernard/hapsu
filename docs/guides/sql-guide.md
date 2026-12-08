@@ -178,7 +178,7 @@ GROUP BY project_id
 To attribute pre-login anonymous events to a user's account ID:
 
 - Keep only `edge_type IN ('identify', 'observed')` (`alias` is stored for audit only, not merged in v0).
-- Drop any `from_id` that also appears as a `to_id` (`NOT EXISTS`) to block user-to-user cycles (`A → B`, `B → A`).
+- Drop any `from_id` that also appears as the `to_id` of an `identify` or `observed` edge (`NOT EXISTS`) to block user-to-user cycles (`A → B`, `B → A`). An `alias` edge neither merges nor blocks.
 - Pick the **first** link per `(project_id, from_id)` by `received_at`, ranking GDPR tombstones (`hapsu:erased:%`) first on ties, then `to_id`.
 - **Critical tombstone rule:** Filter `to_id NOT LIKE 'hapsu:erased:%'` **only after** `rn = 1`. Filtering tombstones before ranking would transfer a shared device's anonymous events to another user after a GDPR deletion.
 - **Basin SQL note:** `MIN_BY` is **not supported** (`HTTP 400`). Always use `ROW_NUMBER()` as shown below.
@@ -203,6 +203,7 @@ WITH first_edge AS (
         FROM hapsu.identity_edges e2
         WHERE e2.project_id = e1.project_id
           AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
       )
   ) ranked
   WHERE rn = 1
@@ -354,6 +355,7 @@ WITH first_edge AS (
       AND NOT EXISTS (
         SELECT 1 FROM hapsu.identity_edges e2
         WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
       )
   ) ranked
   WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
@@ -493,6 +495,7 @@ WITH first_edge AS (
       AND NOT EXISTS (
         SELECT 1 FROM hapsu.identity_edges e2
         WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
       )
   ) ranked
   WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
@@ -553,6 +556,7 @@ WITH first_edge AS (
       AND NOT EXISTS (
         SELECT 1 FROM hapsu.identity_edges e2
         WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
       )
   ) ranked
   WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
@@ -663,6 +667,7 @@ WITH first_edge AS (
       AND NOT EXISTS (
         SELECT 1 FROM hapsu.identity_edges e2
         WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
       )
   ) ranked
   WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
