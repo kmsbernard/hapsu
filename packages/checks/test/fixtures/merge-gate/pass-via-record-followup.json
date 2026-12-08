@@ -1,0 +1,26 @@
+{
+  "pull_request": {
+    "number": 70,
+    "body": "## Summary\n\nAdds merge-gate.\n\n## Spec deviations\n\nNone\n\n## Work-plan rows\n\nG-07\n\n## Checks not run\n\nNone\n\n## Review record\n\nNone\n",
+    "user": {
+      "login": "kmsbernard"
+    },
+    "head": {
+      "sha": "0123456789abcdef0123456789abcdef01234567"
+    },
+    "labels": []
+  },
+  "reviews": [],
+  "files": [
+    {
+      "filename": "docs/reviews/70.md"
+    }
+  ],
+  "commits": [],
+  "review_record": "---\npr: 70\nhead_sha: fedcba9876543210fedcba9876543210fedcba98\nreviewer: claude-opus\nimplementer: grok-4.7\nverdict: approve\n---\n\nReviewed the head.\n",
+  "compare_files": [
+    {
+      "filename": "docs/reviews/70.md"
+    }
+  ]
+}

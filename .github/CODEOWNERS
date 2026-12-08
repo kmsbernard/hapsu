@@ -1,0 +1,26 @@
+# Component contracts. @kmsbernard is the owner the PM reviews as.
+# merge-gate treats these paths as contract paths (packages/checks/src/merge-gate.ts).
+#
+# packages/schema is the schema source, the whole tree.
+#
+# The public @hapsu/core API is the package export "." -> src/index.ts and the
+# modules that file re-exports. src/webcrypto.ts is not exported, and tests are
+# not the API. CODEOWNERS cannot name symbols, so those files are listed.
+# packages/core/package.json is not listed: its only export is that index.
+#
+# The public harness/core API is the directory. harness/core/index.ts
+# re-exports every module there, and @hapsu/harness exports "." and "./core"
+# from that file.
+
+/packages/schema/ @kmsbernard
+
+/packages/core/src/index.ts @kmsbernard
+/packages/core/src/canonical-json.ts @kmsbernard
+/packages/core/src/event-id.ts @kmsbernard
+/packages/core/src/identity-edges.ts @kmsbernard
+/packages/core/src/ids.ts @kmsbernard
+/packages/core/src/json.ts @kmsbernard
+/packages/core/src/strings.ts @kmsbernard
+/packages/core/src/time.ts @kmsbernard
+
+/harness/core/ @kmsbernard

@@ -1,0 +1,47 @@
+name: Merge Gate
+
+# Independent review, contract approval, and the pull request template (G-07).
+# Logic: packages/checks/src/merge-gate.ts. This job is advisory until branch
+# protection or a ruleset is available. It does not change protection.
+# main-health remains the safety net for the CI check job.
+#
+# labeled and unlabeled are included so a contract-approved label is judged
+# without another push. The review record is the working path. An APPROVED
+# review by another login stays in the check. There is no second GitHub
+# identity; that gap is on the G-07 row in docs/work-plan.md. The PM applies
+# or approves contract-approved for contract paths.
+
+on:
+  pull_request:
+    types: [opened, synchronize, edited, reopened, labeled, unlabeled]
+  pull_request_review:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: merge-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  merge-gate:
+    name: merge-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Require independent review, contract approval, and the PR template
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+        run: node --experimental-strip-types packages/checks/src/merge-gate.ts
