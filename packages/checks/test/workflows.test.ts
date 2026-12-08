@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { CI_FAILURE_LABEL, MAIN_BRANCH } from "../src/ops-alert.ts";
 import { workflowOverrideHits } from "../src/overrides.ts";
 import { repoRoot } from "./repo.ts";
 
@@ -31,6 +32,20 @@ function elseBranch(script: string): string {
   const idx = script.search(/\n\s*else\b/);
   expect(idx).toBeGreaterThan(0);
   return script.slice(idx);
+}
+
+function asRecord(value: unknown, label: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`${label} is not an object`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function stringList(value: unknown, label: string): string[] {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+    throw new Error(`${label} is not a list of strings`);
+  }
+  return value.map((item) => item as string);
 }
 
 function issueVerdicts(src: string): string[] {
@@ -127,6 +142,62 @@ describe("workflow fail-closed secrets and drift issues", () => {
     expect(String(testStep?.env?.HAPSU_VITEST_REPORT_DIR)).toContain(".vitest-reports");
     expect(steps[guard]?.run).toContain("--reports");
     expect(steps[guard]?.run).toContain("--log");
+  });
+
+  it("watches every scheduled workflow plus CI, on main, with the ci-failure label", () => {
+    const workflowDir = path.join(repoRoot, ".github/workflows");
+    const files = readdirSync(workflowDir).filter(
+      (name) => name.endsWith(".yml") || name.endsWith(".yaml"),
+    );
+    const expected = new Set<string>();
+    for (const file of files) {
+      const doc = asRecord(parse(readFileSync(path.join(workflowDir, file), "utf8")), file);
+      const name = doc.name;
+      if (typeof name !== "string" || name.length === 0) throw new Error(`${file} has no name`);
+      const on = asRecord(doc.on, `${file} on`);
+      if (on.schedule != null) expected.add(name);
+      if (file === "ci.yml") expected.add(name);
+    }
+
+    const opsPath = path.join(workflowDir, "ops-alert.yml");
+    const opsRaw = readFileSync(opsPath, "utf8");
+    const ops = asRecord(parse(opsRaw), "ops-alert.yml");
+    const on = asRecord(ops.on, "ops-alert on");
+    const trigger = asRecord(on.workflow_run, "ops-alert workflow_run");
+    const listed = stringList(trigger.workflows, "ops-alert workflows");
+    // A new scheduled workflow that is not listed here fails this comparison.
+    expect([...listed].sort()).toEqual([...expected].sort());
+    expect(stringList(trigger.types, "ops-alert types")).toEqual(["completed"]);
+    expect(stringList(trigger.branches, "ops-alert branches")).toEqual([MAIN_BRANCH]);
+    expect(MAIN_BRANCH).toBe("main");
+
+    expect(CI_FAILURE_LABEL).toBe("ci-failure");
+    expect(opsRaw).toContain(CI_FAILURE_LABEL);
+    expect(readFileSync(path.join(repoRoot, "packages/checks/src/ops-alert.ts"), "utf8")).toContain(
+      'export const CI_FAILURE_LABEL = "ci-failure"',
+    );
+
+    const dispatch = asRecord(on.workflow_dispatch, "ops-alert workflow_dispatch");
+    const inputs = asRecord(dispatch.inputs, "ops-alert inputs");
+    const simulate = asRecord(inputs.simulate_failure, "simulate_failure");
+    expect(stringList(simulate.options, "simulate_failure options")).toEqual([
+      "failure",
+      "success",
+    ]);
+    expect(simulate.required).toBe(true);
+
+    expect(ops.permissions).toEqual({ issues: "write", actions: "read", contents: "read" });
+    expect(opsRaw).not.toMatch(/secrets\./);
+    expect(opsRaw).toContain("github.token");
+    expect(opsRaw).not.toMatch(/CF_API_TOKEN|CF_ACCOUNT_ID|HARNESS_/);
+    expect(opsRaw).toContain("packages/checks/src/ops-alert.ts");
+    expect(opsRaw).not.toMatch(/ref:\s*\$\{\{\s*github\.event\.workflow_run\.head_sha/);
+    const runs = [...opsRaw.matchAll(/^\s*run:.*$/gm)].map((match) => match[0] ?? "");
+    expect(runs.length).toBeGreaterThan(0);
+    for (const run of runs) expect(run).not.toContain("${{");
+    const uses = [...opsRaw.matchAll(/uses:\s*(\S+)/g)].map((match) => match[1] ?? "");
+    expect(uses.length).toBeGreaterThan(0);
+    for (const use of uses) expect(use).toMatch(/@[0-9a-f]{40}$/);
   });
 
   it("sets HAPSU_NO_STORED_AUTH=1 on every nightly step that runs hapsu or e2e", () => {
