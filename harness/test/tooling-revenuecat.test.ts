@@ -341,9 +341,8 @@ describe("H12 RevenueCat webhook recorder & constructed fixture parity (B5, N4)"
   });
 
   it("6.2.webhooks#contract-tests-proposed recorded-deliveries stays unverified until a live recording lands", () => {
-    expect(
-      revenuecatManifest.uncovered.some((entry) => entry.target === "recorded-deliveries"),
-    ).toBe(true);
+    const uncovered = revenuecatManifest.uncovered ?? [];
+    expect(uncovered.some((entry) => entry.target === "recorded-deliveries")).toBe(true);
   });
 
   it("records real HTTP webhook deliveries to Format 2 files and refuses non-fake keys (B5)", async () => {
