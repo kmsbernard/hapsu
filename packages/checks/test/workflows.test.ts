@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { workflowOverrideHits } from "../src/overrides.ts";
 import { repoRoot } from "./repo.ts";
 
 const HARNESS_JSON_SECRETS = [
@@ -78,6 +79,54 @@ describe("workflow fail-closed secrets and drift issues", () => {
     expect(issueVerdicts(driftTs)).toEqual(["UPDATE_AVAILABLE", "NEEDS_REVIEW", "BROKEN"]);
     expect(script).toContain("report.needsIssue");
     expect(script).toContain("ISSUE_VERDICTS.includes");
+  });
+
+  it.each([
+    ['HARNESS_SKIP_GOLDEN: "1"', ["HARNESS_SKIP_GOLDEN"]],
+    ["HARNESS_FILTER_PROTOCOL: segment", ["HARNESS_FILTER_*"]],
+    ["HARNESS_FILTER_SENDER: web", ["HARNESS_FILTER_*"]],
+    ["HARNESS_FILTER_FIXTURE: journey", ["HARNESS_FILTER_*"]],
+    ['QUALITY_PERSONS: "120"', ["QUALITY_*"]],
+    ['QUALITY_SEED: "1"', ["QUALITY_*"]],
+    ["QUALITY_PROTOCOL: segment", ["QUALITY_*"]],
+    ["QUALITY_OUT_DIR: /tmp/out", ["QUALITY_*"]],
+    ["HARNESS_SKIP_GOLDEN=1\nQUALITY_SEED=1", ["HARNESS_SKIP_GOLDEN", "QUALITY_*"]],
+    ["pnpm harness quality --persons 120", []],
+    ['HAPSU_NO_STORED_AUTH: "1"', []],
+    ['HARNESS_FILTER: "1"', []],
+  ])("override text %j -> %j", (text, expected) => {
+    expect(workflowOverrideHits(text)).toEqual(expected);
+  });
+
+  it("does not set skip, filter, or quality overrides in any workflow", () => {
+    const workflowDir = path.join(repoRoot, ".github/workflows");
+    for (const name of readdirSync(workflowDir)) {
+      const text = readFileSync(path.join(workflowDir, name), "utf8");
+      expect(workflowOverrideHits(text), name).toEqual([]);
+    }
+  });
+
+  it("installs uv before the tests and then runs the skip guard", () => {
+    const steps = workflow("ci.yml").steps;
+    const uv = steps.findIndex((step) => step.uses?.startsWith("astral-sh/setup-uv"));
+    const sync = steps.findIndex(
+      (step) => typeof step.run === "string" && step.run.includes("uv sync"),
+    );
+    const tests = steps.findIndex(
+      (step) => typeof step.run === "string" && step.run.includes("pnpm test"),
+    );
+    const guard = steps.findIndex(
+      (step) => typeof step.run === "string" && step.run.includes("skip-guard.ts"),
+    );
+    expect(uv).toBeGreaterThanOrEqual(0);
+    expect(sync).toBeGreaterThan(uv);
+    expect(tests).toBeGreaterThan(sync);
+    expect(guard).toBeGreaterThan(tests);
+    const testStep = steps[tests];
+    expect(testStep?.run).toContain("pipefail");
+    expect(String(testStep?.env?.HAPSU_VITEST_REPORT_DIR)).toContain(".vitest-reports");
+    expect(steps[guard]?.run).toContain("--reports");
+    expect(steps[guard]?.run).toContain("--log");
   });
 
   it("sets HAPSU_NO_STORED_AUTH=1 on every nightly step that runs hapsu or e2e", () => {

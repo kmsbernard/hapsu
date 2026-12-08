@@ -17,3 +17,5 @@ __pycache__/
 poc/**/live-result.json
 apps/jobs/container/stage/
 .harness-report.json
+.vitest-reports/
+packages/checks/.skip-guard-fixture-*/

@@ -19,6 +19,12 @@ const harnessTestConfig = {
   qualityDump: Boolean(process.env.QUALITY_OUT_DIR),
 };
 
+// CI sets HAPSU_VITEST_REPORT_DIR so the skip guard can see skipped tests.
+const reportDir = process.env.HAPSU_VITEST_REPORT_DIR;
+const reporters = process.env.GITHUB_ACTIONS
+  ? ["default", "github-actions", new HarnessLevel1Reporter(), new QualityReporter()]
+  : ["default", new HarnessLevel1Reporter(), new QualityReporter()];
+
 export default defineConfig({
   plugins: [
     cloudflareTest({
@@ -33,8 +39,7 @@ export default defineConfig({
     }),
   ],
   test: {
-    reporters: process.env.GITHUB_ACTIONS
-      ? ["default", "github-actions", new HarnessLevel1Reporter(), new QualityReporter()]
-      : ["default", new HarnessLevel1Reporter(), new QualityReporter()],
+    reporters: reportDir ? [...reporters, "json"] : reporters,
+    ...(reportDir ? { outputFile: { json: `${reportDir}/hapsu-ingest.json` } } : {}),
   },
 });
