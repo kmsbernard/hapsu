@@ -7,6 +7,7 @@
   3. cannot make a failing check pass without fixing the cause, unless it leaves a visible trace;
   4. can state truthfully what it did and did not verify.
 - **Second goal:** Adding a service costs a manifest and thin drivers, not another set of hand-written replay tests, and touches no shared code (§13).
+- **Recording (brief amendment 15, 2026-12-09):** Unattended simulator and emulator recording on Minsik's dev Mac (iOS Simulator and Android Emulator; no physical device, no store account, no real purchase), and vendor deliveries triggered on a throwaway project. A local coding agent runs every step that can be code; the rest are instruction docs for that agent.
 - **One structure:** The harness is the same for every service: the same two verifications (ingest and import) at the same three levels, the same module, the same command, the same project roles (§1). What a service cannot do yet is a stated state of a cell, never a missing part of the structure.
 - **Scope:** Every ingest source that has an adapter, which today means the SDK protocols (Segment, PostHog, and Mixpanel next) and the webhook sources (RevenueCat); and the history import.
 - **Stream schemas:** untouched. Nothing here is gated on G2.
@@ -54,7 +55,7 @@ A service never lacks a cell. A cell that cannot run has a state that says why:
 | Cell | Segment | PostHog | Mixpanel | RevenueCat |
 |---|---|---|---|---|
 | Ingest 1 | `planned` H1a (fixtures exist) | `planned` H1a (fixtures exist) | `planned` H3, then the adapter task | `planned` H12 |
-| Ingest 2 | `planned` H2a, H2b (recorders exist) | `planned` H2a, H2b (recorders exist) | `planned` H3 | `planned` H12; a person triggers the deliveries |
+| Ingest 2 | `planned` H2a, H2b (recorders exist) | `planned` H2a, H2b (recorders exist) | `planned` H3 | `planned` H12; the Mac agent triggers test-environment deliveries on a throwaway project |
 | Ingest 3 | `planned` H13; `unverified`: how to read back what Segment kept | `planned` H6b | `planned` H5; `unverified`: export on the free plan | `n/a`: the vendor is the sender, so level 2 already is the real service |
 | Import 1 | `no tool`: `hapsu import segment` is planned | `planned` H6a; `unverified`: export on the free plan | `no tool`: `hapsu import mixpanel` is planned | `n/a`: a webhook source's own history is a non-goal (brief §5) |
 | Import 2 | `no tool` | `planned` H6a; `unverified` as above | `no tool` | `n/a` |
@@ -153,13 +154,13 @@ CI computes `waivers` and the golden-row change summary against the pull request
 
 | Task | Inner loop (seconds to a few minutes) | Before review | Needs a person |
 |---|---|---|---|
-| **Record a new protocol before its adapter exists** (Mixpanel I12) | Write the wire part of the manifest and a driver; `record --mode payloads` against the stub upstream; read the unknown-request list | `record --mode faults` | Native senders (device or emulator) |
+| **Record a new protocol before its adapter exists** (Mixpanel I12) | Write the wire part of the manifest and a driver; `record --mode payloads` against the stub upstream; read the unknown-request list | `record --mode faults` | Native senders: the dev Mac (simulator or emulator), not a person |
 | **Implement an adapter from recordings** (I13) | `inventory`; write the brief's mapping-table tests; `check` until layers 1 and 2 pass | First `rows update` (column distribution published by CI); `record` against the real Worker; `verify <service> ingest --level 3` | Mapping questions the brief does not answer |
 | **Change a mapping rule** | Edit; `check` fails with a grouped summary; confirm the groups are the intended ones; `rows update --expect … --reason …` | `verify <service> ingest --level 3` if the rule touches what the service also decides (time, duplicates, identity) | — |
-| **React to a new SDK version** | Bump the pin in the manifest; `record --mode payloads`; read the normalized difference (§11) | `record --mode faults`; commit the new fixture directory | Native senders |
+| **React to a new SDK version** | Bump the pin in the manifest; `record --mode payloads`; read the normalized difference (§11) | `record --mode faults`; commit the new fixture directory | The dev Mac: native senders |
 | **Change the import** (`packages/cli/src/import/`, `apps/jobs`) | The existing local suites, the stager → loader parity test included, and `verify <service> import --level 1` | `verify <service> import --level 2`, then `--level 3` | Approval on record for level 3 |
 | **Add a protocol** | The first two rows, in that order; `check` also runs the manifest conformance checks (§6.5) | — | The mapping decision |
-| **Add a webhook source** | Manifest with a vendor sender; `render` from the vendor's published samples gives constructed fixtures; mapping-table tests; `check` | First `rows update` | Real deliveries triggered in the vendor's dashboard or sandbox |
+| **Add a webhook source** | Manifest with a vendor sender; `render` from the vendor's published samples gives constructed fixtures; mapping-table tests; `check` | First `rows update` | Test-environment deliveries on a throwaway project (PM approval under the $100/month rule) |
 
 ### 4.4 Across sessions
 
@@ -272,7 +273,8 @@ export interface Sender {
   readonly reportsAs: readonly string[];
   /** Default `expect` for this sender's fixtures (§7.1), stated once instead of in every fixture. */
   readonly expect?: Partial<Expect>;
-  readonly automated: boolean;         // false = needs a person: a device, an emulator, or a vendor dashboard
+  readonly automated: boolean;         // false = needs the dev Mac or a vendor test environment; a person need not be present
+  readonly host: string;               // where the recording runs (brief amendment 15). Not in the code yet
   readonly transport: "http" | "https-required";
   readonly steps: readonly StepKind[]; // scenario steps this sender can perform
 }
@@ -284,12 +286,13 @@ export interface Sender {
 - **Keys fail closed.** Drivers are configured with fake keys, so nothing is rewritten. If `findKeys` returns a value that is not in `fakeKeys`, the recording stops and nothing is written.
 - **One credentials file.** A single file holds every test credential in the two forms the Worker reads them: write keys mapped to project IDs (`INGEST_WRITE_KEYS`, the fault-injection keys included), and per webhook source its entries of project, token and optional signing secret (`INGEST_WEBHOOK_<SOURCE>`). `apps/ingest/vitest.config.ts` binds both, which it does not do for webhook sources today, and the recorders and the manifests read the same file.
 - **One pin.** `Sender.version` is the pin. Drivers that must repeat it (a PEP 723 script header, the RN app's `package.json`) are checked against it in tier 0.
+- **`automated` and `host` (brief amendment 15).** `automated: false` means the sender needs the dev Mac or a vendor test environment. It does not mean a person is present. Senders also have a `host` field naming where the recording runs. The field is decided here; the type does not have it yet, and adding it is a later contract change.
 
 **Webhook sources.** A webhook source is a protocol whose sender is the vendor (`kind: "vendor"`). Everything from the fixture format to layers 1 and 3 applies unchanged. What differs:
 
 | Topic | SDK sender | Vendor sender |
 |---|---|---|
-| Who triggers a recording | A driver running scenario steps | A person in the vendor's dashboard or sandbox, with the recorder reachable through a tunnel that person opens. The agent's part ends in `BLOCKED_NEEDS_HUMAN`, as for a device |
+| Who triggers a recording | A driver running scenario steps | A driver (the local Mac agent) triggers deliveries in the vendor's test environment on a throwaway project. Start with the dashboard control that sends a test event; a sandbox purchase comes later. A tunnel is opened for that session only, and the webhook is deleted or rotated right after. `BLOCKED_NEEDS_HUMAN` is only for a step with no agent path. Creating the project, opening a tunnel, and vendor cost are approved by the PM while the hapsu total stays at or under $100/month; above that, Minsik approves first, and the check stays `BLOCKED_APPROVAL` until that approval is recorded. The RevenueCat account is believed to be on Pro; that has not been verified |
 | Keys | A fake write key | The token is one Hapsu generates, so a fake one is used and listed in `fakeKeys`. The signing secret is the vendor's: a recorded delivery only verifies with the secret it was signed with, so that secret is committed in the credentials file. It must belong to a throwaway vendor project whose webhook was deleted or rotated right after the recording. It never travels in a request, so `findKeys` and the key-location check (§6.5) do not concern it. Replay fixes `Date` at `received_at`, so a time-limited signature still verifies |
 | Call facts (layer 2) | Marked calls | The events the person triggered, matched by kind, name and user; a vendor's payload cannot carry a marker |
 | Acceptance check against the service | Check A | None: the service is the sender |
@@ -468,7 +471,7 @@ CI lists every one that differs from the pull request's base (which needs the fu
 
 > **Updated 2026-12-07:** All pre-existing Segment and PostHog fixtures (Python, React Native, `*-contract/`, and `recorded-web/`) were migrated on disk to Format 2 under `fixtures/<protocol>/<sender>/<version>/<origin>/`, with multi-request web golden rows split into per-request `*.rows.json` files. The legacy in-memory loaders, `legacy-sidecars.json`, `MultiRequestRowsFile`, and recorder legacy output modes have been removed; `loadFixtureFile` accepts Format 2 exclusively.
 >
-> Migrated `recorded` files whose pre-Format-2 captures did not store original wire bytes carry `"wire": "reencoded"` (omitted on native Format 2 captures and `constructed` fixtures). Those files stay replayed identically through Layer 1 and Layer 3, and lose `"wire": "reencoded"` + gain `*.calls.json` when their SDK is next recorded. Retention: the latest recording per sender, plus any pinned backward-compatibility sender (`segment/rn-legacy` 2.20.5).
+> Migrated `recorded` files whose pre-Format-2 captures did not store original wire bytes carry `"wire": "reencoded"` (omitted on native Format 2 captures and `constructed` fixtures). Those files stay replayed identically through Layer 1 and Layer 3, and lose `"wire": "reencoded"` + gain `*.calls.json` when their SDK is next recorded. Retention: only the latest recording per sender is kept, plus any pinned backward-compatibility sender (`segment/rn-legacy` 2.20.5). Brief amendment 15: the archived Python captures are replaced now by the `all-call-types` journey; the React Native ones are replaced when they are next recorded. `harness/reencoded-wire.json` is edited in that same pull request (the ratchet in `harness/test/reencoded-wire.test.ts` fails if the set grows or shrinks) and is not changed merely by this decision. If `segment/rn-legacy` 2.20.5 will not build, that pin is waived with a written reason. Fields a simulator cannot produce stay `constructed`, with a waiver. Session replay (the `misc` scenario) is waived.
 
 ---
 
@@ -494,7 +497,7 @@ A run limited by a case filter is marked `partial_run` and its results cannot be
 
 **TLS.** The Mixpanel Python SDK mounts its retry adapter only for `https` (from the Mixpanel plan's reading of the SDK source). Measured over plain HTTP it would show no retries, and that false table would be the evidence for a response-policy decision. A sender marked `https-required` is recorded through a proxy with a per-run self-signed certificate. Preflight ends in `BLOCKED_ENV` if such a sender is pointed at `http://`.
 
-**No shared local state.** The Python and web recorders bind port 0. Recordings go to a scratch directory; moving them into `fixtures/` is a separate explicit step. The RN recorder stays one session per machine (it uses `adb reverse` and is run by a person).
+**No shared local state.** The Python and web recorders bind port 0. Recordings go to a scratch directory; moving them into `fixtures/` is a separate explicit step. The RN recorder stays one session per machine (it uses `adb reverse`). The Mac agent runs it.
 
 **Unsupported steps.** A step a sender cannot perform is `n/a` with a reason (the Mixpanel Python SDK sends `alias()` to `api.mixpanel.com` regardless of configuration) and counts as a waiver.
 
@@ -701,7 +704,7 @@ It is not a source of truth for any check. Its contents are unknown, so nothing 
 | Cell | Runs | Needs | Underlying command |
 |---|---|---|---|
 | Ingest 1, Import 1 | Every commit, in `pnpm check` | Nothing | `pnpm harness check` |
-| Ingest 2 | Journeys only (`payloads`) in the inner loop; the fault matrix (`faults`) before a version bump and in the drift job; once per version for senders that need a person | A local machine and registry access; for some senders a person with a device, an emulator or a vendor dashboard | `pnpm harness record <protocol> --mode payloads\|faults` |
+| Ingest 2 | Journeys only (`payloads`) in the inner loop; the fault matrix (`faults`) before a version bump and in the drift job; once per version for native senders | A local machine and registry access; for some senders the dev Mac (simulator or emulator) or a vendor test environment | `pnpm harness record <protocol> --mode payloads\|faults` |
 | Ingest 3 | Before review; weekly | Vendor credentials, the state directory, the `scratch` project | `pnpm harness verify <service> ingest --level 3` |
 | Import 2 | Before review; weekly | Vendor credentials, the state directory, readable seeded days | `pnpm harness verify <service> import --level 2` |
 | Import 3 | Before review of import changes; nightly as its own job | The staging Cloudflare account, vendor credentials, Docker, cost approval on record | `pnpm --filter @hapsu/e2e e2e --only import` |
@@ -721,9 +724,9 @@ Levels 1 and 2 of ingest are brief §6.2 common rule 6 as it stood. Ingest level
    - Compared: paths, methods and unknown requests; headers; the set of JSON key paths per call type, with value types; canonical columns of the rows (`event_kind`, `platform`, `time_basis`, `distinct_id_kind`) and the key paths of `context`; retry outcomes per fault (attempt-count class, delivered or dropped, whether `Retry-After` was honoured).
    - Not compared: UUIDs, timestamps, version strings, session and anonymous IDs, and delays inside a tolerance band.
 3. One verdict per sender: `NO_NEW_VERSION`, `COMPATIBLE`, `COMPATIBLE_WITH_ADDITIONS` (new key paths only, same rows otherwise), `NEEDS_REVIEW` or `BROKEN` (requests rejected or rows lost).
-4. For native senders, report that a new version exists and a recording is due.
+4. For native senders, compare a candidate recording when one is supplied from the Mac; otherwise report `NATIVE_UPDATE_DUE`. `NATIVE_UPDATE_DUE` opens the `sdk-drift` issue. That issue-opening change is a later pull request: the workflow today opens an issue only on `UPDATE_AVAILABLE`, `NEEDS_REVIEW`, and `BROKEN`. The Mac records the candidate when the weekly drift job reports a new version.
 
-The job never commits fixtures or bumps a pin.
+The job never commits fixtures or bumps a pin, and it opens no pull request. The Mac agent pushes a branch whose name starts with `rec/`, and the engineer bot opens the pull request.
 
 **Service side.** The weekly run of ingest level 3. A service that starts answering or storing differently fails it.
 
@@ -805,6 +808,8 @@ Check D runs on the staging Cloudflare account. It needs a cost estimate from a 
 
 **Decided, as amended 2026-12-09 (brief amendment 14, human decision by Minsik Kim):** GitHub Actions on a weekly schedule, writing the report as an artifact and opening an issue on `UPDATE_AVAILABLE`, `NEEDS_REVIEW`, or `BROKEN`. Until scratch re-recording exists the schedule checks versions only, so a newer SDK is `UPDATE_AVAILABLE` and that opens the issue. It opens no pull requests.
 
+**Amended again the same day (brief amendment 15, human decision by Minsik Kim):** For a React Native sender the job compares a candidate recording when one is supplied, and otherwise the verdict is `NATIVE_UPDATE_DUE`, which opens the `sdk-drift` issue. The code that adds `NATIVE_UPDATE_DUE` to the issue verdicts is a later pull request; the workflow still opens an issue only on `UPDATE_AVAILABLE`, `NEEDS_REVIEW`, and `BROKEN`. The weekly CI schedule stays version-only (amendment 14). The Mac records a candidate when that weekly job reports a new version, and the comparison is a local run that passes the candidate directory. The Mac agent pushes the recording branch and the engineer bot opens the pull request. The job still opens no pull request and never commits fixtures.
+
 ---
 
 ## 15. Tasks
@@ -820,7 +825,7 @@ IDs are provisional (a new track `H`). Phase 1 is what the Mixpanel work needs. 
 | H1b | Layer 3: golden rows for the existing fixtures, the guarded `rows update`, grouped failure output, the CI summary of waivers and row changes | H1a | A deliberate mapping change shows as a grouped summary; an update outside `--expect` is refused |
 | H2a | The Python recorder (`contract/run.ts`, `harness.py`) reads the manifest and writes format 2; stub upstream; TLS; `payloads` and `faults` modes; call facts and layer 2 with its self-test rows | H1a | The Python contract suite produces the same results apart from timestamps; two runs at once on one machine; neither file names a protocol |
 | H2b | The web recorder: port 0, the manifest, stub responses from it, and planned statuses (it has none today, and the Mixpanel web retry table needs them). The RN recorder's `recorder/`: classification, decoding, key check and stub responses from the manifest, format 2 output. PoC 5's `postprocess.ts` report sections are left as they are | H1a | The 12 web fixtures re-record; the RN self-test passes; neither recorder names a protocol |
-| H3 | Mixpanel recordings on the stub upstream: wire manifest, Python and web drivers with call facts, RN app actions and a build check for each native SDK. **This is I12 of the Mixpanel plan.** The agent's part ends in `BLOCKED_NEEDS_HUMAN` for the device sessions; a person then records iOS and Android with the checklist | H2a, H2b | The I12 deliverables as format 2 fixtures with call facts and generated retry tables; Python retries measured over TLS |
+| H3 | Mixpanel recordings on the stub upstream: wire manifest, Python and web drivers with call facts, RN app actions and a build check for each native SDK. **This is I12 of the Mixpanel plan.** The agent runs the device sessions on the Mac (a simulator or emulator recording counts as a device recording, brief amendment 15); the checklist is that agent's runbook. `BLOCKED_NEEDS_HUMAN` remains only for a step with no agent path | H2a, H2b | The I12 deliverables as format 2 fixtures with call facts and generated retry tables; Python retries measured over TLS |
 | H10 | `preflight`, with the resolution of the state directory and the loading of credentials (§9.5); `inventory`; the `AGENTS.md` table of §4.3, the steps for adding a service (§13) and what a pull request must show | H1a | An agent given only `AGENTS.md` and a task names the checks that apply and learns from `preflight` which of them it cannot run |
 | H12 | RevenueCat on the harness: protocol manifest with a vendor sender; the published samples the adapter tests build inline today become constructed fixtures through `render`; the real deliveries task I10 is waiting for are recorded in format 2 | H1b, H1c | RevenueCat passes layers 1 and 3 and conformance; I10's deliveries need no test code of their own |
 
@@ -844,7 +849,7 @@ No oracle code is written before H0 answers whether the exports the design depen
 
 | ID | Task | Prereqs |
 |---|---|---|
-| H7 | Drift job with normalized comparison | H2a, H2b, Decision 5 |
+| H7 | Drift job with normalized comparison, including a React Native candidate from the Mac (brief amendment 15; the weekly schedule stays version-only) | H2a, H2b, Decision 5 |
 | H8 | `e2e/` ingest, MCP and cleanup stages built from each manifest's `render` | H1c |
 | H4 | The three recorders folded into one | H2a, H2b |
 
@@ -887,7 +892,7 @@ No oracle code is written before H0 answers whether the exports the design depen
 **Others**
 
 - The runtime and cost of check D.
-- Whether Mixpanel's RN JS mode can be recorded unattended, which decides if that sender is `automated`.
+- Whether the Mac agent can drive Mixpanel's RN JS mode. A step that cannot be code is an instruction for that agent (brief amendment 15); `automated: false` means the sender needs the Mac, not that a person is present.
 - Whether the Mixpanel native SDKs build in the existing recorder app (Expo SDK 58, RN 0.88.1).
 - Whether `createTestHarness()` works unchanged when started from a package other than `apps/ingest`.
 - That the Mixpanel Python SDK skips its retry adapter over plain HTTP, and which variable makes it trust a local certificate (`REQUESTS_CA_BUNDLE` if it uses `requests`). Both come from reading, not from a run.
@@ -895,15 +900,15 @@ No oracle code is written before H0 answers whether the exports the design depen
 - What the existing local import suites leave uncovered beyond the stager → loader parity test.
 - Whether `ImportSpec` fits a second import. It is drawn from PostHog's alone.
 - Whether `render` can stand in for each of its four uses without growing options for each. If a probe or a seed needs what a constructed fixture does not, the split comes back.
-- How RevenueCat deliveries are best pointed at a local recorder (a tunnel, or a deployed temporary instance that records). Task I10 has not recorded any yet.
+- Settled by brief amendment 15. RevenueCat live deliveries are in scope on a throwaway project. Start with the dashboard control that sends a test event; a sandbox purchase is later. A tunnel is for that session only, then the webhook is deleted or rotated. The PM approves creating the project, opening the tunnel, and vendor cost while the hapsu total stays at or under $100/month; above that, Minsik approves first. The account is believed to be on Pro; that is not verified. Task I10 has not recorded a delivery yet, and recorded deliveries stay unverified until that recording lands.
 
 ---
 
 ## 17. Out of Scope
 
-- **Triggering a vendor's webhooks automatically,** and opening tunnels for them. A person triggers deliveries, as a person runs a device.
 - **A plugin system.** Manifests, service modules and runtimes are ordinary modules in this repository, imported by name.
 - **Building the Mixpanel and Segment imports.** Both are planned product features (human statement, 2026-12-05). Each needs a brief amendment, since brief §5 lists backfills from anything but PostHog as a non-goal, and its own design. The harness's import cells are ready for them.
 - **Dual-sending a real app's traffic to Mixpanel** to collect organic data. It is an app release and a decision about sending user data to another processor, and the existing sample project (§9.6) covers most of the need: it lacks only traffic from current SDK versions, which the recordings supply.
 - **Load, soak and cost measurements.** PoC 1, 2 and 5 cover them.
-- **Automating device and emulator recordings.**
+
+**No longer out of scope (brief amendment 15, human decision by Minsik Kim, 2026-12-09).** Unattended recording on Minsik's dev Mac is in scope: iOS Simulator and Android Emulator, no physical device, no store account, and no real purchase. A local coding agent runs every step that can be code. Steps that cannot be code are written as instruction docs for that agent. Vendor deliveries are triggered on a throwaway project, starting with the dashboard control that sends a test event; a sandbox purchase is later. A tunnel is opened for that session only, and the webhook is deleted or rotated right after. The PM approves creating the throwaway project, opening a tunnel, and vendor cost while the hapsu total stays at or under $100/month. Anything above $100/month needs Minsik's approval first. The RevenueCat account is believed to be on Pro; that is not verified.
