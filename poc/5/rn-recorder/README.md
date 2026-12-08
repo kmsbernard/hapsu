@@ -29,7 +29,8 @@ sample app (Expo dev build) ──▶ recorder :8787 ──▶ hapsu-ingest (loc
 | `recorder/lib.ts` | Key replacement, body inspection, scripted answers, attempt counting |
 | `scenarios/scenarios.json` | The scenarios as data: steps, retry spec, expected screen, what gets recorded |
 | `app/` | Sample app: one screen, both SDKs, a step runner for the scenarios |
-| `postprocess/postprocess.ts` | Session → fixtures + results + diffs |
+| `postprocess/postprocess.ts` | Session → fixtures, `*.calls.json`, results, diffs |
+| `postprocess/calls.ts` | Timeline + `hapsu_step` → one calls file per scenario and protocol |
 | `selftest/selftest.ts` | Device-free test of recorder, scenario switching, key replacement, post-processing |
 | `results/` | Post-processing output (empty until a recording is processed) |
 | `sessions/` | Raw recordings (git-ignored) |
