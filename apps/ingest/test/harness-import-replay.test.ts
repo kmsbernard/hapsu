@@ -309,20 +309,53 @@ describe("H6a generic Import Level 1 (Check C) export fixture replay & live pari
     expect(wrongSeed.verdict).toBe("FAIL");
     expect(wrongSeed.failures.some((f) => f.check === "marker_metadata_mismatch")).toBe(true);
 
-    // 5. Live parity drift -> FAIL on unwaived field difference
-    const mutatedLines = [...lines];
-    const firstObj = JSON.parse(mutatedLines[0] as string) as {
-      properties: string;
-      [k: string]: unknown;
-    };
-    const firstProps = JSON.parse(firstObj.properties) as Record<string, unknown>;
-    firstProps.sku = "drifted-sku";
-    firstObj.properties = JSON.stringify(firstProps);
-    mutatedLines[0] = JSON.stringify(firstObj);
+    // 5. Live parity drift -> FAIL on unwaived field difference under BOTH JSON-object
+    //    (real PostHog File Download JSONLines) and JSON-string `properties` encodings,
+    //    independent of how the committed fixtures encode `properties`.
+    for (const encoding of ["object", "string"] as const) {
+      const mutatedLines = [...lines];
+      const targetObj = JSON.parse(mutatedLines[nonMarkerIdx] as string) as {
+        properties: string | Record<string, unknown>;
+        [k: string]: unknown;
+      };
+      const baseProps = (
+        typeof targetObj.properties === "string"
+          ? JSON.parse(targetObj.properties)
+          : { ...(targetObj.properties as Record<string, unknown>) }
+      ) as Record<string, unknown>;
+      baseProps.hapsu_parity_drift = `drifted-${encoding}`;
+      targetObj.properties = encoding === "string" ? JSON.stringify(baseProps) : baseProps;
+      mutatedLines[nonMarkerIdx] = JSON.stringify(targetObj);
 
-    const drifted = await runCheckC({
-      spec,
-      lines: mutatedLines,
+      const drifted = await runCheckC({
+        spec,
+        lines: mutatedLines,
+        generatorVersion: meta.generatorVersion,
+        seed: meta.seed,
+        day: meta.day,
+        projectId: meta.projectId,
+        now: new Date(meta.now),
+        runLiveRequests: (reqs) => replayLiveThroughWorker(reqs, meta.now),
+      });
+      expect(drifted.verdict).toBe("FAIL");
+      expect(drifted.parityDiffs.some((d) => d.field === "properties")).toBe(true);
+    }
+
+    // 6. project_id drift on normalized rows/edges -> FAIL even if all other columns match
+    const wrongProjectSpec: CheckableImportSpec = {
+      ...spec,
+      async normalizeStored(record, ctx) {
+        const res = await spec.normalizeStored(record, ctx);
+        return {
+          ...res,
+          events: res.events.map((e) => ({ ...e, project_id: "wrong_project" })),
+          identityEdges: res.identityEdges.map((e) => ({ ...e, project_id: "wrong_project" })),
+        };
+      },
+    };
+    const wrongProject = await runCheckC({
+      spec: wrongProjectSpec,
+      lines,
       generatorVersion: meta.generatorVersion,
       seed: meta.seed,
       day: meta.day,
@@ -330,7 +363,8 @@ describe("H6a generic Import Level 1 (Check C) export fixture replay & live pari
       now: new Date(meta.now),
       runLiveRequests: (reqs) => replayLiveThroughWorker(reqs, meta.now),
     });
-    expect(drifted.verdict).toBe("FAIL");
-    expect(drifted.parityDiffs.some((d) => d.field === "properties")).toBe(true);
+    expect(wrongProject.verdict).toBe("FAIL");
+    expect(wrongProject.failures.some((f) => f.check === "project_id_mismatch")).toBe(true);
+    expect(wrongProject.parityDiffs.some((d) => d.field === "project_id")).toBe(true);
   });
 });
