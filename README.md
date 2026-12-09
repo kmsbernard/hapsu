@@ -14,7 +14,7 @@ Hapsu receives events from existing **Segment** and **PostHog** SDKs on Cloudfla
 [Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md) · [Migrating from PostHog](./docs/guides/migrating-from-posthog.md)
 
 > [!NOTE]
-> **Pre-release (G2 validation in progress).** The collector, remote MCP server, weekly TTL/GDPR cleanup job, guided `hapsu` CLI, and RevenueCat webhook source are implemented and passing automated tests. PoC 1–5 and architecture gate G1 are complete; schema/policy gate G2 remains open ahead of the v0 npm and container-image release. See the [issue tracker](https://github.com/kmsbernard/hapsu/issues) for current gate status.
+> **Pre-release (G2 complete; preparing v0 M3 release).** The collector, remote MCP server, weekly TTL/GDPR cleanup job, guided `hapsu` CLI, and RevenueCat webhook source are implemented and passing automated tests. PoC 1–5, architecture gate G1, and schema/cost gate G2 (2026-12-09) are complete; Mixpanel ingest, PostHog Capture v1, single-form instance naming (`#57`), and the v0 npm/container-image release (`#107`) remain ahead of M3. See the [issue tracker](https://github.com/kmsbernard/hapsu/issues) for current status.
 
 ---
 
@@ -90,6 +90,8 @@ export HAPSU_DATA_TOKEN="<r2-admin-token>"
 node packages/cli/dist/hapsu.js init --label demo --project app-prod
 ```
 
+*(Once M3 `#107` publishes the `hapsu` npm package and `hapsu-jobs` container image, replace the local checkout/build steps with `npx hapsu init --label demo --project app-prod`.)*
+
 `hapsu init` prints your **Ingest URL**, **MCP URL**, and one-time **Write key** + **MCP token**, and sends one verification event (`hapsu_init_check`).
 
 ### 2. Point your SDK at Hapsu
@@ -126,7 +128,7 @@ v0 accepts these constraints to stay lean and serverless:
 - **`at-least-once` delivery.** Unique-user metrics (DAU, funnels, retention) stay accurate; use `COUNT(DISTINCT event_id)` for event counts and deduplicate per `(project_id, event_id)` before summing revenue.
 - **Always key users by `distinct_id`.** Filtering by `user_id` or `anonymous_id` alone can miss PostHog rows.
 - **Cloudflare-native.** Built specifically on Workers, Durable Objects, Workflows, Containers, and Basin; vendor-neutral on-prem deployment is not a goal.
-- **Pay-as-you-go with no Cloudflare platform spending cap.** Hapsu bounds spend per write key (`WriteKeyQuota` DO, default 100 GB/day ≈ `$6/day` worst case) and per query (`EXPLAIN` ceiling, default 200 GB ≈ `$0.50` worst case). Estimated steady-state cost is **~$6/month** at 10M events and **$15–$44/month** at 100M events. Those dollar amounts are list prices on measured inputs (decided 2026-12-08). The PoC 5 week stays inside the free allowances and bills $0, so it does not confirm the amounts; the final inputs still come from `poc/5/report.json`.
+- **Pay-as-you-go with no Cloudflare platform spending cap.** Hapsu bounds spend per write key (`WriteKeyQuota` DO, default 100 GB/day ≈ `$6/day` worst case) and per query (`EXPLAIN` ceiling, default 200 GB ≈ `$0.50` worst case). Confirmed G2 modeled steady-state cost is **$5.51/month** at 10M events, **$8.07–$14.71/month** at 50M events, and **$17.86–$32.65/month** at 100M events. Those dollar amounts are Cloudflare list prices applied to measured inputs from `poc/5/report.json` (adopted 2026-12-08, confirmed at G2 on 2026-12-09); the 1-week PoC 5 run stayed inside the free allowances and billed `$0`, so no invoice confirms the amounts.
 
 ---
 

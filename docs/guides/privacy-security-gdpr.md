@@ -1,6 +1,6 @@
 # Privacy, Security, Retention (TTL) & GDPR Deletion
 
-> **Pre-v0 Draft.** This guide documents the current privacy, security, TTL, and GDPR deletion behavior after G1 architecture approval and ahead of gate G2 (production stream schema & policy freeze).
+> **G2 Confirmed (2026-12-09).** This guide documents the current privacy, security, TTL, and GDPR deletion behavior for the G2-frozen stream schema and policies.
 
 **Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · **6. Privacy, security & GDPR** · [7. Migrating from PostHog](./migrating-from-posthog.md)
 

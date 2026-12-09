@@ -1,6 +1,6 @@
 # Getting Started (Quickstart)
 
-> **Pre-v0 Draft.** This guide documents the current implementation ahead of the remaining v0 release gates (G2/M3). The item marked **`TODO(M3)`** will be finalized once the npm package and container image are published.
+> **Pre-M3 Release Guide (G2 Frozen).** Stream schemas and error/cost policies are frozen at Gate G2 (2026-12-09). Until the `hapsu` npm package and `hapsu-jobs` container image are published in M3 (`#107`), build the CLI from a repository checkout as shown below; single-form instance naming (`hapsu-<label>`) lands separately in N1 (`#57`).
 
 Go from zero to querying live events with an AI agent over remote MCP in about **10 minutes**:
 
@@ -25,15 +25,15 @@ For production hardening (Custom Domains, Cloudflare Access, disabling `workers.
 
 > **Interactive guided setup:** If your account is not yet on Workers Paid, does not have R2 enabled, or does not have a `workers.dev` subdomain, interactive `hapsu init` detects each prerequisite during preflight, opens the exact Cloudflare Dashboard page (or registers `workers.dev` directly via API), waits for activation, and continues automatically without restarting.
 
-> **Pre-release CLI setup:** Until `hapsu` is published to npm in M3, build the CLI from a repository checkout and alias it for the commands below:
+> **CLI invocation (`hapsu`):** The npm package name is **`hapsu`** (`packages/cli/package.json`), so once M3 (`#107`) publishes the v0 npm package and `hapsu-jobs` container image, run any command below directly via **`npx hapsu <command>`** with no repository checkout or local Docker required (for example, `npx hapsu init --label demo --project app-prod`).
+>
+> **Until M3 (`#107`) publishes**, build the CLI from a repository checkout and alias `hapsu` for the commands below:
 >
 > ```bash
 > pnpm install
 > pnpm --filter hapsu build
 > alias hapsu="node packages/cli/dist/hapsu.js"
 > ```
->
-> After the v0 npm release, replace `hapsu` with `npx hapsu`. <!-- TODO(M3): switch examples to `npx hapsu` after npm publish and container image registry release -->
 
 ---
 
