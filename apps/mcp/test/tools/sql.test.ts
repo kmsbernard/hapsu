@@ -31,7 +31,7 @@ describe("generated SQL", () => {
   MAX(__ingest_ts) AS latest_ingest_ts,
   MAX(received_at) AS latest_received_at,
   COUNT(CASE WHEN time_basis = 'reset_past' THEN 1 END) AS reset_past_rows,
-  COUNT(CASE WHEN time_basis = 'reset_past' AND __ingest_ts >= TIMESTAMP '2026-11-22 00:00:00' THEN 1 END) AS reset_past_rows_7d
+  COUNT(CASE WHEN time_basis = 'reset_past' AND __ingest_ts >= TIMESTAMP '2026-11-23 00:00:00' THEN 1 END) AS reset_past_rows_7d
 FROM hapsu.events
 WHERE __ingest_ts >= TIMESTAMP '2025-11-22 00:00:00'
 UNION ALL

@@ -146,6 +146,33 @@ describe("parse /batch/", () => {
       writeKey: KEY,
       payload: { events: [{ event: "e" }], sentAt: undefined },
     });
+
+    for (const nonBoolean of ["true", 1, null, "false", 0]) {
+      const parsed = route.parse(
+        requestInfo(),
+        utf8Body({ api_key: KEY, historical_migration: nonBoolean, batch: [{ event: "e" }] }),
+      );
+      expect(parsed, `historical_migration=${JSON.stringify(nonBoolean)}`).toEqual({
+        ok: true,
+        writeKey: KEY,
+        payload: { events: [{ event: "e" }], sentAt: undefined },
+      });
+    }
+
+    const nestedMember = route.parse(
+      requestInfo(),
+      utf8Body({
+        api_key: KEY,
+        batch: [
+          {
+            event: "e",
+            historical_migration: true,
+            properties: { historical_migration: true },
+          },
+        ],
+      }),
+    );
+    expect(nestedMember.ok && nestedMember.payload.historicalMigration).toBeUndefined();
   });
 
   it.each([

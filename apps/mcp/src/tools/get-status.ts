@@ -26,16 +26,23 @@ import {
 } from "./sql-text.ts";
 import { defineTool, type Issue, type ToolContext } from "./types.ts";
 
-/** Trailing UTC day window for surfacing recent `reset_past` arrival-time resets. */
+/** Number of UTC calendar days (including today) covered by `reset_past_rows_7d`. */
 export const RESET_PAST_RECENT_DAYS = 7;
+
+/** Start of the inclusive UTC calendar-day window for recent `reset_past` counts (today + preceding 6 UTC days). */
+export function resetPastRecentSince(now: Date): Date {
+  return new Date(startOfUtcDay(now).getTime() - (RESET_PAST_RECENT_DAYS - 1) * DAY_MS);
+}
 
 export const getStatusInput = z.strictObject({ project_id: projectIdField });
 
 export function getStatusSql(ctx: ToolContext, project: string | undefined): string {
   // Whole UTC days back to the oldest partition the weekly TTL job may not have dropped yet.
-  const todayUtc = startOfUtcDay(ctx.now()).getTime();
-  const since = sqlTimestamp(new Date(todayUtc - (TTL_DAYS + TTL_JOB_INTERVAL_DAYS) * DAY_MS));
-  const recentSince = sqlTimestamp(new Date(todayUtc - RESET_PAST_RECENT_DAYS * DAY_MS));
+  const now = ctx.now();
+  const since = sqlTimestamp(
+    new Date(startOfUtcDay(now).getTime() - (TTL_DAYS + TTL_JOB_INTERVAL_DAYS) * DAY_MS),
+  );
+  const recentSince = sqlTimestamp(resetPastRecentSince(now));
   const filter = projectFilter(project);
   const events = `SELECT '${EVENTS_TABLE}' AS table_name,
   COUNT(*) AS approx_rows,
@@ -64,9 +71,10 @@ export const getStatusTool = defineTool({
     "Checks whether data is arriving and what range is queryable: per table (events, identity_edges) the " +
     "latest __ingest_ts and received_at, the lag behind now, the oldest retained __ingest_ts, an approximate " +
     "row count (COUNT(*), so at-least-once duplicates are included), and counts of events rows with " +
-    `time_basis = 'reset_past' (retained and last ${RESET_PAST_RECENT_DAYS} UTC days, flagging >30-day events ` +
-    "clamped to arrival time). Use it before analysis when results look empty, stale, or unexpectedly spiked; " +
-    `new events take about ${EXPECTED_VISIBILITY_SECONDS} s to become queryable.`,
+    `time_basis = 'reset_past' (retained and the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, ` +
+    "i.e. __ingest_ts >= UTC midnight 6 days ago, flagging >30-day events clamped to arrival time). Use it " +
+    "before analysis when results look empty, stale, or unexpectedly spiked; new events take about " +
+    `${EXPECTED_VISIBILITY_SECONDS} s to become queryable.`,
   input: getStatusInput,
   cacheTtlSeconds: 300,
   async handler(input, ctx) {
@@ -76,6 +84,7 @@ export const getStatusTool = defineTool({
     const { result } = run;
     const columns = columnNames(result);
     const now = ctx.now();
+    const recentSinceIso = resetPastRecentSince(now).toISOString();
 
     const at = (name: string) => columns.indexOf(name);
     const freshness: Record<string, unknown> = {};
@@ -104,7 +113,7 @@ export const getStatusTool = defineTool({
       warnings.push({
         code: "reset_past_events_present",
         message:
-          `${resetPastRows ?? 0} retained event row(s) (${resetPastRows7d ?? 0} in the last ${RESET_PAST_RECENT_DAYS} UTC days) ` +
+          `${resetPastRows ?? 0} retained event row(s) (${resetPastRows7d ?? 0} in the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, since ${recentSinceIso}) ` +
           "have time_basis = 'reset_past' (events older than 30 days clamped to arrival time; original_at is preserved). " +
           "If this is an unintended historical replay, use `hapsu import posthog` for PostHog history (Segment has no historical importer in v0).",
       });
@@ -120,6 +129,7 @@ export const getStatusTool = defineTool({
           retained_rows: resetPastRows,
           recent_7d_rows: resetPastRows7d,
           recent_window_days: RESET_PAST_RECENT_DAYS,
+          recent_since: recentSinceIso,
         },
         retention: {
           ttl_days: TTL_DAYS,
@@ -132,7 +142,7 @@ export const getStatusTool = defineTool({
       notes: [
         "approx_rows counts rows, including at-least-once duplicates; count events with COUNT(DISTINCT event_id).",
         "A NULL latest_ingest_ts means no rows in the retained range (for the selected project).",
-        `reset_past_rows (and reset_past_rows_7d for the last ${RESET_PAST_RECENT_DAYS} UTC days) counts events older than 30 days whose occurred_at was clamped to received_at (original_at preserved).`,
+        `reset_past_rows (and reset_past_rows_7d for the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, __ingest_ts >= ${recentSinceIso}) counts events older than 30 days whose occurred_at was clamped to received_at (original_at preserved).`,
       ],
       query: executedQuery(result),
     });

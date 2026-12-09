@@ -29,9 +29,9 @@ import type {
   QueryResult,
   Result,
 } from "../../src/sql/engine.ts";
-import { RESET_PAST_RECENT_DAYS } from "../../src/tools/get-status.ts";
+import { RESET_PAST_RECENT_DAYS, resetPastRecentSince } from "../../src/tools/get-status.ts";
 import { createToolRegistry, V0_TOOLS } from "../../src/tools/index.ts";
-import { DAY_MS, sqlTimestamp, startOfUtcDay } from "../../src/tools/sql-text.ts";
+import { sqlTimestamp } from "../../src/tools/sql-text.ts";
 import type { ToolContext } from "../../src/tools/types.ts";
 import getSchemaResponse from "../fixtures/get-schema-response.json";
 
@@ -88,9 +88,7 @@ function revisedSql(sql: string): string {
 }
 
 function revisedGetStatusSql(sql: string, nowIso: string): string {
-  const recentSince = sqlTimestamp(
-    new Date(startOfUtcDay(new Date(nowIso)).getTime() - RESET_PAST_RECENT_DAYS * DAY_MS),
-  );
+  const recentSince = sqlTimestamp(resetPastRecentSince(new Date(nowIso)));
   return sql
     .replace(
       "  MAX(received_at) AS latest_received_at\nFROM hapsu.events",
@@ -118,17 +116,19 @@ function expectedResponse(file: GoldenFile, c: GoldenCase): unknown {
     }
     if (file.tool === "resolve_identity") expected.query.sql = revisedSql(expected.query.sql);
     if (file.tool === "get_status") {
+      const recentSinceIso = resetPastRecentSince(new Date(file.now)).toISOString();
       expected.query.sql = revisedGetStatusSql(expected.query.sql, file.now);
       if (expected.data) {
         expected.data.reset_past = {
           retained_rows: null,
           recent_7d_rows: null,
           recent_window_days: RESET_PAST_RECENT_DAYS,
+          recent_since: recentSinceIso,
         };
       }
       expected.notes = [
         ...(expected.notes ?? []),
-        `reset_past_rows (and reset_past_rows_7d for the last ${RESET_PAST_RECENT_DAYS} UTC days) counts events older than 30 days whose occurred_at was clamped to received_at (original_at preserved).`,
+        `reset_past_rows (and reset_past_rows_7d for the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, __ingest_ts >= ${recentSinceIso}) counts events older than 30 days whose occurred_at was clamped to received_at (original_at preserved).`,
       ];
     }
   }
