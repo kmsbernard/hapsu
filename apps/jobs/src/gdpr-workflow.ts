@@ -1,4 +1,5 @@
 import {
+  type WorkflowDelayDuration,
   WorkflowEntrypoint,
   type WorkflowEvent,
   type WorkflowStep,
@@ -63,14 +64,25 @@ export const TABLE_ORDER = ["events", "identity_edges"] as const;
 /** As `gdpr.run` does: after this many StalePrepare rounds for one table the run fails. */
 export const MAX_STALE_ROUNDS = 3;
 /**
+ * Bounded wait when a history import holds the shared lease (`lease.kind === "import"`):
+ * 1 min × 30 = 30 min (brief 6.4 / 6.9, remote-posthog-import design §3.8).
+ * Non-import lease conflicts (e.g. another GDPR run) stay terminal immediately.
+ */
+export const IMPORT_LEASE_WAIT_DELAY: WorkflowDelayDuration = "1 minute";
+export const MAX_IMPORT_LEASE_WAITS = 30;
+/**
  * Most units one instance takes on. Workflows allows 10,000 steps per instance by default
  * (Workers Paid; `limits.steps` raises it to 25,000); a run uses one step per unit plus about
- * a dozen (plan, pause, commits, finalize, stop) and up to MAX_STALE_ROUNDS re-rewrites of
- * the units a commit lists as stale. A year of daily partitions over both tables is ~732.
+ * a dozen (plan, pause, commits, finalize, stop), up to MAX_IMPORT_LEASE_WAITS wait+plan pairs
+ * when an import holds the lease, and up to MAX_STALE_ROUNDS re-rewrites of the units a commit
+ * lists as stale. A year of daily partitions over both tables is ~732.
  */
-// Retries of the same step do not consume new steps; stale rewrites do. Reserve
-// all four rewrite rounds, two tables' four commit rounds, and fixed/cleanup steps.
-export const MAX_UNITS = Math.floor((10_000 - 16) / (1 + MAX_STALE_ROUNDS));
+// Retries of the same step do not consume new steps; stale rewrites and import-lease waits do.
+// Reserve all four rewrite rounds, two tables' four commit rounds, import-lease wait/plan pairs,
+// and fixed/cleanup steps.
+export const MAX_UNITS = Math.floor(
+  (10_000 - 16 - 2 * MAX_IMPORT_LEASE_WAITS) / (1 + MAX_STALE_ROUNDS),
+);
 
 // Timeouts per attempt. None are measured on real data yet.
 /** Reads all of identity_edges and lists the files of both tables. */
@@ -176,6 +188,20 @@ export function isStalePrepare(report: JobReport): boolean {
   return report.ok === false && report.status === "stale" && Array.isArray(report.stale_units);
 }
 
+/**
+ * A `plan` refused because a history import holds the shared lease: `ok: false`,
+ * `error_code: "lease_busy"`, and `lease.kind === "import"`. Other lease conflicts (another
+ * GDPR run, `lease_lost`, missing/unknown lease metadata) stay terminal immediately.
+ */
+export function isImportLeaseBusy(report: JobReport): boolean {
+  return (
+    report.ok === false &&
+    report.error_code === "lease_busy" &&
+    isObject(report.lease) &&
+    report.lease.kind === "import"
+  );
+}
+
 /** The units the report's `stale_units` lists, restricted to `table`. Rejects malformed entries. */
 export function staleUnits(report: JobReport, table: string): string[] {
   const units = Array.isArray(report.stale_units) ? report.stale_units : [];
@@ -226,6 +252,7 @@ const PLAN_LOG_KEYS = [
   "tables",
   "stale_requests_removed",
   "carry_over_waiting",
+  "lease",
 ];
 
 /** The plan step's persisted output: what later steps need, plus counts. */
@@ -457,10 +484,14 @@ export interface GdprOutput {
  * runs `gdpr abort --rollback`. The batch stays open after an abort; the next plan resumes it.
  *
  * Mutual exclusion is the job's lease, owned by this instance's ID (`--owner`), not the
- * Workflow's concurrency limit: plan takes it (another live holder: plan fails, terminal),
- * every later unit continues it (taken by another instance meanwhile: that unit fails,
- * terminal, and the rollback's abort finds `not_owner` and touches nothing), finalize and
- * abort release it. Paths that end after plan without either release it with `gdpr release`.
+ * Workflow's concurrency limit: plan takes it — waiting up to `MAX_IMPORT_LEASE_WAITS ×
+ * IMPORT_LEASE_WAIT_DELAY` via durable `step.sleep` if a history import holds the lease
+ * (`lease.kind === "import"`), and failing immediately for any other live holder (such as
+ * another GDPR run). Manual operator actions (`abort`, `restore-compaction`) also fail
+ * immediately while any run holds the lease. Every later unit continues the lease (taken by
+ * another instance meanwhile: that unit fails, terminal, and the rollback's abort finds
+ * `not_owner` and touches nothing); finalize and abort release it. Paths that end after plan
+ * without either release it with `gdpr release`.
  */
 export class GdprWorkflow extends WorkflowEntrypoint<Env, GdprParams> {
   async run(event: Readonly<WorkflowEvent<GdprParams>>, step: WorkflowStep): Promise<GdprOutput> {
@@ -549,17 +580,7 @@ async function runGdpr(
     };
   }
 
-  const planned = await runJobStep(
-    step,
-    runner,
-    "plan",
-    gdprCommand("plan", ...lease),
-    PLAN_POLICY,
-    {
-      summarize: summarizePlan,
-      summarizeLog: summarizePlanForLog,
-    },
-  );
+  const planned = await planWithImportLeaseWait(step, runner, lease);
   let plan: GdprPlan;
   try {
     plan = readPlan(planned.report);
@@ -617,6 +638,51 @@ async function runGdpr(
     { summarize: summarizeFinalize },
   );
   return { ...base, status: "finalized", finalize: finalized.report };
+}
+
+/**
+ * Runs `gdpr plan`, waiting via durable `step.sleep` (bounded by `MAX_IMPORT_LEASE_WAITS ×
+ * IMPORT_LEASE_WAIT_DELAY`) when a history import currently holds the shared lease
+ * (`error_code === "lease_busy"` and `lease.kind === "import"`).
+ *
+ * Non-import lease conflicts (another GDPR run, missing/unknown lease metadata) are not
+ * accepted and fail immediately as `NonRetryableError`. When the bound is exhausted, this
+ * throws `NonRetryableError` without calling `gdpr release` (nothing was acquired) or
+ * triggering `abort` rollback (`pause` has not started).
+ */
+async function planWithImportLeaseWait(
+  step: WorkflowStep,
+  runner: JobRunner,
+  lease: string[],
+): Promise<JobStepResult> {
+  for (let wait = 0; ; wait++) {
+    const stepName = wait === 0 ? "plan" : `plan (wait ${wait})`;
+    const planned = await runJobStep(
+      step,
+      runner,
+      stepName,
+      gdprCommand("plan", ...lease),
+      PLAN_POLICY,
+      {
+        acceptFailure: isImportLeaseBusy,
+        summarize: summarizePlan,
+        summarizeLog: summarizePlanForLog,
+      },
+    );
+    if (planned.report.ok) return planned;
+    if (wait >= MAX_IMPORT_LEASE_WAITS) {
+      throw new NonRetryableError(
+        `plan: [lease_busy] ${String(planned.report.error ?? "import holds the lease")} (waited ${MAX_IMPORT_LEASE_WAITS} × ${IMPORT_LEASE_WAIT_DELAY})`,
+      );
+    }
+    log("jobs.gdpr.import_lease_wait", {
+      wait: wait + 1,
+      maxWaits: MAX_IMPORT_LEASE_WAITS,
+      delay: IMPORT_LEASE_WAIT_DELAY,
+      lease: planned.report.lease,
+    });
+    await step.sleep(`wait for import lease (${wait + 1})`, IMPORT_LEASE_WAIT_DELAY);
+  }
 }
 
 /**
