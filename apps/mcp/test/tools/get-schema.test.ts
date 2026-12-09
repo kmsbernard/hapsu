@@ -206,6 +206,8 @@ describe("get_schema", () => {
     expect(text("mixpanel")).toContain("no wire sent_at");
     expect(text("mixpanel")).toContain("time_basis = 'client'");
     expect(text("mixpanel")).toContain("r1:");
+    expect(text("mixpanel")).toContain("occurred_at = received_at");
+    expect(text("mixpanel")).toContain("delayed untimed web retries");
     expect(text("mixpanel")).toContain("sendBeacon");
     expect(text("sessions")).toContain("Mixpanel rows always have session_id NULL");
     // D14 (#66): fixed traits/traffic recipes, four missing recipes, and PostHog backend notes.

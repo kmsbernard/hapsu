@@ -897,7 +897,7 @@ ORDER BY net_usd DESC`,
         "user accounts; group keys attached to /track events stay as ordinary keys in properties (not " +
         "context.hapsu.groups). Anonymous client events use distinct_id = '$device:<uuid>' (distinct_id_kind = " +
         "'anonymous'); post-identify events carry the account ID (distinct_id_kind = 'user' when matching $user_id " +
-        "or on $identify, else 'unknown' on server calls with only distinct_id) and merge via first_edge (topic " +
+        "or on /track $identify, else 'unknown' on server calls with only distinct_id) and merge via first_edge (topic " +
         "identity_merge). On /engage and /groups, overwrite $set moves into traits (on /engage, including " +
         "SDK-attached $os/$browser keys), while every other operation ($set_once, $add, $append, $union, $remove, " +
         "$unset, $delete) stays in properties under its operation name; $delete is recorded only and does not erase " +
@@ -907,9 +907,12 @@ ORDER BY net_usd DESC`,
         "send $insert_id (used as event_id), while React Native /track and timed Python/RN /engage and /groups get " +
         "deterministic h1: hashes so unchanged resends (including web sendBeacon page-hide resends and RN JS-mode " +
         "retries) collapse under standard (project_id, event_id) deduplication. Web /engage and /groups omit both " +
-        "$insert_id and $time, so each delivery gets time_basis = 'received' and a fresh random r1: event_id: " +
-        "retried web profile or group updates produce distinct r1: rows, so read latest attributes with QUALIFY " +
-        "ROW_NUMBER() rather than counting /engage or /groups rows.",
+        "$insert_id and $time, so each delivery gets time_basis = 'received' (occurred_at = received_at) and a " +
+        "fresh random r1: event_id: retried web profile or group updates produce distinct r1: rows rather than " +
+        "deduplicating by event_id. Read attributes with QUALIFY ROW_NUMBER() rather than counting /engage or " +
+        "/groups rows, and note that selecting the latest received matching $set value is still sensitive to " +
+        "delayed untimed web retries (a late retry of an older update gets a later received_at and sorts ahead " +
+        "of a newer update).",
       sql: [
         `WITH ${firstEdge}
 SELECT e.project_id,
