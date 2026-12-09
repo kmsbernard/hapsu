@@ -18,8 +18,9 @@
  *
  * Nightly Check D appends `(seed day, age, PASS|FAIL)` to an uncommitted
  * observation log. The effective horizon is the max PASS age across the measured
- * floor and that log. If Check D fails while seed-age said fresh, the verdict is
- * `BLOCKED_STALE_SEED_SUSPECTED` so Ops Alert names that verdict.
+ * floor and that log. If Check D fails in a stage that reads the seeded export while seed-age
+ * said fresh, the verdict is `BLOCKED_STALE_SEED_SUSPECTED` so Ops Alert names that verdict
+ * (`IMPORT_SEED_READ_STAGES` in `e2e/src/import-runner.ts`).
  *
  * Reads only the state-directory seed ledger (`<stateDir>/ledger/seed-<service>.json`).
  * The ledger body is never printed.
@@ -205,13 +206,20 @@ export function seedAgeSaysFresh(detail: string): boolean {
   return detail.includes("seed-age:") && /\bverdict=PASS\b/.test(detail);
 }
 
-/** Check D failed on a seed that seed-age still called fresh. Otherwise leave the verdict. */
+/**
+ * Check D failed in a stage that reads the seeded export (`seedReadFailed`) on a seed that
+ * seed-age still called fresh. Otherwise leave the verdict. A failure in a stage that never
+ * reads the vendor (provisioning, table wait, teardown) cannot be a stale seed (issue #114).
+ * The Check D runner (`e2e/src/import-runner.ts`) calls this; it is the only copy of the rule.
+ */
 export function verdictWhenCheckDFails(input: {
   readonly seedAgeOk: boolean;
   readonly seedAgeDetail: string;
   readonly checkVerdict: string;
+  readonly seedReadFailed: boolean;
 }): string {
   if (input.checkVerdict !== "FAIL") return input.checkVerdict;
+  if (!input.seedReadFailed) return input.checkVerdict;
   if (input.seedAgeOk && seedAgeSaysFresh(input.seedAgeDetail)) return BLOCKED_STALE_SEED_SUSPECTED;
   return input.checkVerdict;
 }
