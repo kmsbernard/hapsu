@@ -25,6 +25,8 @@ describe("funnel SQL & execution", () => {
     expect(sql3Merged).toContain("INTERVAL '48 hours'");
     expect(sql3Merged).toContain("SUM(CASE WHEN last3 >= t2 THEN 1 ELSE 0 END) AS step3");
     expect(sql3Merged).not.toContain("COUNT(DISTINCT");
+    expect(sql3Merged.match(/AND e\.distinct_id_kind <> 'group'/g)).toHaveLength(2);
+    expect(sql3Merged).not.toContain("event_kind <> 'group'");
 
     const sql2Raw = funnelSql(ctx, {
       steps: [{ event_name: "signup" }, { event_name: "purchase" }],
@@ -34,6 +36,8 @@ describe("funnel SQL & execution", () => {
     expect(guardSql(sql2Raw).ok).toBe(true);
     expect(sql2Raw).not.toContain("first_edge");
     expect(sql2Raw).not.toContain("last3");
+    expect(sql2Raw.match(/AND e\.distinct_id_kind <> 'group'/g)).toHaveLength(2);
+    expect(sql2Raw).not.toContain("event_kind <> 'group'");
   });
 
   it("computes exact conversion rates, drop-offs, and ui_meta for 3 steps", async () => {

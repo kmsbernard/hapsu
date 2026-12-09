@@ -119,6 +119,7 @@ def test_carried_resolution_survives_deleted_edges_and_new_links():
         {
             "project_id": ["p1", "p1", "p1"],
             "distinct_id": ["anon-gone", THIRD, THIRD],
+            "distinct_id_kind": ["anonymous", "user", "unknown"],
             "user_id": pa.array([None, THIRD, None], type=pa.string()),
         }
     )
@@ -130,6 +131,10 @@ def events_table(cases=EVENT_CASES) -> pa.Table:
         {
             "project_id": [c[1] for c in cases],
             "distinct_id": [c[2] for c in cases],
+            "distinct_id_kind": [
+                "user" if c[3] is not None else "anonymous" if c[4] is not None else "unknown"
+                for c in cases
+            ],
             "user_id": pa.array([c[3] for c in cases], type=pa.string()),
         }
     )
@@ -220,7 +225,14 @@ def test_same_batch_multiple_owners_protect_shared_null_events(surviving):
     targets = resolve([("r-a", "p", "a"), ("r-b", "p", "b")], edges)
     assert [t.user_id for t in targets if t.conflicts] == ["a", "b"]
     sets = project_sets(targets)
-    events = pa.table({"project_id": ["p"], "distinct_id": ["shared"], "user_id": pa.array([None], type=pa.string())})
+    events = pa.table(
+        {
+            "project_id": ["p"],
+            "distinct_id": ["shared"],
+            "distinct_id_kind": ["anonymous"],
+            "user_id": pa.array([None], type=pa.string()),
+        }
+    )
     assert events_match(events, sets).to_pylist() == [False]
     rows = pa.Table.from_pylist([{**asdict(e), "event_id": e.to_id} for e in edges])
     actions = edges_actions(rows, sets)
@@ -259,6 +271,7 @@ def _apply_predicate_batches(
         {
             "project_id": ["p", "p", "p"],
             "distinct_id": ["d", "a", "b"],
+            "distinct_id_kind": ["anonymous", "user", "user"],
             "user_id": pa.array([None, "a", "b"], type=pa.string()),
         }
     )
@@ -377,6 +390,7 @@ def test_explicit_anonymous_id_target_erases_shared_null_rows_and_tombstones():
         {
             "project_id": ["p", "p", "p"],
             "distinct_id": ["shared", "b", "other-anon"],
+            "distinct_id_kind": ["anonymous", "user", "anonymous"],
             "user_id": pa.array([None, "b", None], type=pa.string()),
         }
     )
@@ -396,7 +410,14 @@ def test_explicit_anonymous_id_target_wins_over_same_batch_and_carried_reverse_a
     carried_b = Target("p", "b", ["req-old"], conflicts={"shared": f"{TOMBSTONE_PREFIX}deadbeef"})
     targets = resolve([("req-anon", "p", "shared")], edges, carried=[carried_b])
     sets = project_sets(targets)
-    events = pa.table({"project_id": ["p"], "distinct_id": ["shared"], "user_id": pa.array([None], type=pa.string())})
+    events = pa.table(
+        {
+            "project_id": ["p"],
+            "distinct_id": ["shared"],
+            "distinct_id_kind": ["anonymous"],
+            "user_id": pa.array([None], type=pa.string()),
+        }
+    )
     assert events_match(events, sets).to_pylist() == [True]
     rows = pa.Table.from_pylist([{**asdict(e), "event_id": f"e-{i}"} for i, e in enumerate(edges)])
     actions = edges_actions(rows, sets)
@@ -428,6 +449,7 @@ def test_carried_sole_anon_survives_incoming_identify_while_fresh_cycle_defense_
         {
             "project_id": ["p", "p", "p", "p"],
             "distinct_id": ["d", "d", "fresh-user", "shared"],
+            "distinct_id_kind": ["anonymous", "user", "anonymous", "anonymous"],
             "user_id": pa.array([None, "b", None, None], type=pa.string()),
         }
     )
@@ -438,3 +460,50 @@ def test_carried_sole_anon_survives_incoming_identify_while_fresh_cycle_defense_
     assert fresh_target.anonymous_ids == []
     assert fresh_target.conflicts == {}
     assert fresh_target.skipped_user_ids == 1
+
+
+@pytest.mark.parametrize(
+    "colliding_id",
+    ["$company_acme", '$group:["company","acme"]'],
+    ids=["posthog-synthetic-group", "mixpanel-synthetic-group"],
+)
+def test_group_actor_rows_are_excluded_from_user_erasure_even_on_id_collision(colliding_id):
+    """Decision #20 (#77): synthetic group actors (`distinct_id_kind = 'group'`) are never
+    deleted when erasing a user whose ID collides with the group actor, while real person rows
+    (including Segment `group` and PostHog JS/RN `$groupidentify` carrying a person's distinct_id)
+    ARE deleted."""
+    sole_anon = "anon-sole-group-collision"
+    edges = [Edge("p1", sole_anon, colliding_id, "identify", at(OLD, 1))]
+    (target,) = resolve([("req-g", "p1", colliding_id)], edges)
+    sets = project_sets([target])
+
+    events = pa.table(
+        {
+            "project_id": ["p1"] * 7,
+            "distinct_id": [
+                colliding_id,  # 0: synthetic group row colliding with target user ID -> KEEP
+                sole_anon,  # 1: synthetic group row colliding with sole anon ID -> KEEP
+                colliding_id,  # 2: user's own track/identify row (distinct_id_kind='user') -> DELETE
+                colliding_id,  # 3: PostHog RN $groupidentify with real person distinct_id ('unknown') -> DELETE
+                colliding_id,  # 4: PostHog JS $groupidentify with real person distinct_id ('anonymous') -> DELETE
+                colliding_id,  # 5: Segment group row with real person user_id ('user') -> DELETE
+                sole_anon,  # 6: sole anon row with real person distinct_id_kind ('anonymous') -> DELETE
+            ],
+            "distinct_id_kind": [
+                "group",
+                "group",
+                "user",
+                "unknown",
+                "anonymous",
+                "user",
+                "anonymous",
+            ],
+            "user_id": pa.array(
+                [None, None, colliding_id, None, None, colliding_id, None],
+                type=pa.string(),
+            ),
+        }
+    )
+    mask = events_match(events, sets)
+    assert mask.null_count == 0
+    assert mask.to_pylist() == [False, False, True, True, True, True, True]

@@ -208,6 +208,15 @@ describe("eventsRowSchema", () => {
     );
   });
 
+  it("accepts group as distinct_id_kind on events and rejects unknown values", () => {
+    for (const kind of ["user", "anonymous", "unknown", "group"] as const) {
+      expect(eventsRowSchema.safeParse({ ...event, distinct_id_kind: kind }).success).toBe(true);
+    }
+    expect(eventsRowSchema.safeParse({ ...event, distinct_id_kind: "company" }).success).toBe(
+      false,
+    );
+  });
+
   it.each([
     ["missing required column", { ...event, distinct_id: undefined }],
     ["null in a required column", { ...event, properties: null }],

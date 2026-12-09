@@ -132,6 +132,13 @@ function expectedResponse(file: GoldenFile, c: GoldenCase): unknown {
       ];
     }
   }
+  // Decision #20 (#77): resolve_identity timeline_sql excludes synthetic group actors.
+  if (file.tool === "resolve_identity" && typeof expected.data?.timeline_sql === "string") {
+    expected.data.timeline_sql = expected.data.timeline_sql.replace(
+      "\nORDER BY occurred_at",
+      "\n  AND distinct_id_kind <> 'group'\nORDER BY occurred_at",
+    );
+  }
   // get_schema is static (no engine calls), so its documentation can change without a new
   // recording: the expected envelope is a local snapshot, regenerated with
   //   node --experimental-transform-types --no-warnings apps/mcp/test/fixtures/snapshot-get-schema.ts

@@ -141,13 +141,17 @@ For each queued `(project_id = P, user_id = U)`:
 
 - **`events`:** Deletes rows where:
   ```sql
-  project_id = P AND (
+  project_id = P AND distinct_id_kind <> 'group' AND (
     distinct_id = U
     OR user_id = U
     OR (distinct_id IN sole(P, U) AND user_id IS NULL)
   )
   ```
   Including `user_id IS NULL` for solely owned anonymous IDs ensures PostHog events captured after identification (which frequently omit `user_id`) are completely removed.
+- **Group actors (`distinct_id_kind = 'group'`):**
+  - **Synthetic group actors are excluded from individual user erasure:** Mixpanel `/groups` rows (synthetic `$group:["<$group_key>","<$group_id>"]` actor) and PostHog `$groupidentify` rows whose `distinct_id` is `$<group_type>_<group_key>` (such as PostHog server SDK `group_identify` calls) are marked `distinct_id_kind = 'group'` at write time. Excluding `distinct_id_kind = 'group'` ensures that erasing a user account whose `distinct_id` happens to match a synthetic group actor never deletes the group's row.
+  - **Real-person group calls ARE erased:** Segment `group` rows and PostHog JS/RN `$groupidentify` rows carry a real person's `distinct_id`, keep a person `distinct_id_kind` (`user`, `anonymous`, or `unknown`), and are deleted alongside the user's other events.
+  - **Single-person company / group profile traits:** Because synthetic group actors (`distinct_id_kind = 'group'`) represent organizations or workspaces rather than individuals, group profile traits stored on synthetic group rows are **outside individual user erasure** — including for single-person companies or solo workspaces. Do not store regulated personal data in synthetic group profile traits if it must be removed by per-user GDPR deletion.
 - **Shared devices (order-independent conflict tombstones):** If an anonymous ID is linked to multiple accounts (e.g. two people shared a device without calling SDK `reset()` on logout) or already has a tombstone, its `user_id IS NULL` events are **preserved** while each erased user's own `user_id = U` / `distinct_id = U` rows are deleted.
   - When erasing **any** owner of a shared anonymous ID (whether the first owner, a later owner, or multiple owners in the same batch), Hapsu rewrites that owner's `identity_edges` row to a random tombstone `hapsu:erased:<16 hex>` instead of deleting it (`to_id` and `event_id` on `anon → user` rows; `from_id` and `event_id` on reverse `user → anon` `alias` rows).
   - Because every erased owner leaves a tombstone, erasure is **order-independent**: erasing A then B, erasing B then A, and erasing A and B together produce the same deterministic outcome — shared `user_id IS NULL` rows remain protected and removing one owner never reinterprets another as the sole owner.

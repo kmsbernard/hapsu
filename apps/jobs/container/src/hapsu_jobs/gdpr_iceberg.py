@@ -146,7 +146,7 @@ WRITE_ROW_GROUP_ROWS = 131_072
 WRITE_ROW_GROUP_MAX_BYTES = 64 * 1024 * 1024
 _PARQUET_PREBUFFER_BYTES = 8 * 1024 * 1024
 _PREDICATE_COLUMNS: dict[str, tuple[str, ...]] = {
-    EVENTS: ("project_id", "distinct_id", "user_id"),
+    EVENTS: ("project_id", "distinct_id", "distinct_id_kind", "user_id"),
     EDGES: ("project_id", "from_id", "to_id", "edge_type", "event_id"),
 }
 

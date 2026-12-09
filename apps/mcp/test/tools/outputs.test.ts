@@ -370,6 +370,7 @@ describe("resolve_identity", () => {
     const timeline = res.data?.timeline_sql as string;
     expect(timeline).toContain("AND project_id = 'app'");
     expect(timeline).toContain("AND distinct_id IN ('user-42', 'anon-1', 'anon-2')");
+    expect(timeline).toContain("AND distinct_id_kind <> 'group'");
     const guard = guardSql(timeline);
     expect(guard.errors).toEqual([]);
     expect(guard.warnings).toEqual([]);

@@ -52,12 +52,12 @@ Six core MCP tools cover a 4-step exploration loop that keeps query costs low an
 | `get_status` | `project_id?` | 5 min | Data freshness (`latest_ingest_ts`, `latest_received_at`, lag in seconds), 365-day TTL retention window, and approximate row counts (`COUNT(*)`, includes duplicates). |
 | `list_events` | `days?` (1–365, def `30`), `event_kind?`, `limit?` (1–1000, def `200`), `project_id?` | 10 min | Approximate deduplicated counts (`approx_distinct(event_id)`) and first/last `occurred_at` grouped by `event_kind` and `event_name`. |
 | `list_property_keys` | `event_name` (req), `column?` (`properties`\|`traits`\|`context`, def `properties`), `event_kind?`, `sample_size?` (1–1000, def `200`), `days?` (1–30, def `7`), `project_id?` | 15 min | Samples recent rows in the Worker and reports key paths, observed types, **recommended typed JSON getter**, fill rate, and PII-redacted example values. |
-| `resolve_identity` | `id` (req), `project_id?` | 5 min | Returns all `distinct_id` values linked to a given `user_id` or `anonymous_id` via `identity_edges`, plus a ready-to-run 7-day `data.timeline_sql` query. |
+| `resolve_identity` | `id` (req), `project_id?` | 5 min | Returns all `distinct_id` values linked to a given `user_id` or `anonymous_id` via `identity_edges`, plus a ready-to-run 7-day `data.timeline_sql` query (excluding `distinct_id_kind = 'group'`). |
 | `run_sql` | `sql` (req, ≤ 20,000 chars), `format?` (`rows`\|`tsv`, def `rows`) | None | Runs one read-only `SELECT` through the static guard, `EXPLAIN` scan-byte ceiling, 30 s timeout, and row limit, returning rows plus `query.sql`, `query.elapsed_ms`, `query.estimated_bytes`, `query.bytes_scanned`, and `query.files_scanned`. Text-only. |
 | `render_chart` | `title`, `chart_type` (`line`\|`bar`\|`stacked_bar`\|`area`\|`heatmap`\|`table`\|`kpi`), `sql?` or inline `columns`+`rows` (≤ 200 rows / 64 KB), `x?`, `y?`, `series?` | None | Interactive chart. Preferred mode runs read-only `sql` through the same guard and `EXPLAIN` ceiling as `run_sql`. Inline rows are labeled assistant-provided. Text-only hosts still get the result. |
-| `get_user_timeline` | `id` (req), `days?` (1–30, def `7`), `limit?` (1–500, def `200`), `before?`, `event_names?`, `include_properties?`, `project_id?` | 5 min | One person's events, newest first: resolves linked `distinct_id`s, then queries `events`, deduplicated by `(project_id, event_id)`. Interactive timeline in MCP Apps hosts. |
-| `metric_timeseries` | `metric` (`active_users`\|`events`\|`revenue`), `interval?` (`hour`\|`day`\|`week`, def `day`), `days?` (1–180, def `30`; hour max 14), `breakdown_by?`, `merge_identity?`, `project_id?` | 10 min | UTC time series with empty buckets filled as zero. `revenue` is RevenueCat (`source_protocol = 'revenuecat'`), production by default. Interactive chart in MCP Apps hosts. |
-| `funnel` | `steps` (2 or 3, each `event_name` + optional `event_kind`), `days?` (1–180, def `30`), `conversion_window_hours?` (1–720), `merge_identity?` (def `true`), `project_id?` | 10 min | Ordered conversion funnel on the verified 2-scan template. Interactive funnel view in MCP Apps hosts. |
+| `get_user_timeline` | `id` (req), `days?` (1–30, def `7`), `limit?` (1–500, def `200`), `before?`, `event_names?`, `include_properties?`, `project_id?` | 5 min | One person's events, newest first: resolves linked `distinct_id`s, then queries `events` (`distinct_id_kind <> 'group'`), deduplicated by `(project_id, event_id)`. Interactive timeline in MCP Apps hosts. |
+| `metric_timeseries` | `metric` (`active_users`\|`events`\|`revenue`), `interval?` (`hour`\|`day`\|`week`, def `day`), `days?` (1–180, def `30`; hour max 14), `breakdown_by?`, `merge_identity?`, `project_id?` | 10 min | UTC time series with empty buckets filled as zero. `active_users` excludes `distinct_id_kind = 'group'` and defaults to `event_kind IN ('track', 'screen', 'page')`. `revenue` is RevenueCat (`source_protocol = 'revenuecat'`), production by default. Interactive chart in MCP Apps hosts. |
+| `funnel` | `steps` (2 or 3, each `event_name` + optional `event_kind`), `days?` (1–180, def `30`), `conversion_window_hours?` (1–720), `merge_identity?` (def `true`), `project_id?` | 10 min | Ordered conversion funnel on the verified 2-scan template (excluding `distinct_id_kind = 'group'` on both scans). Interactive funnel view in MCP Apps hosts. |
 
 > **Freshness:** Data becomes queryable roughly **2 minutes** after ingestion (60 s Pipelines roll + commit propagation). All timestamps are **UTC**.
 
@@ -86,7 +86,7 @@ Both tables live in the `hapsu` Iceberg namespace by default (`HAPSU_NAMESPACE`)
 | `page_path` | `string` | `NULL` | Path of that page, without query string or fragment. Group by `page_host` and `page_path` together. *(Promoted column)* |
 | `referrer_host` | `string` | `NULL` | Host of the referrer as the SDK reports it (`NULL` when there is none). Segment reports the previous document; PostHog repeats the referrer the visit arrived with on every event. *(Promoted column)* |
 | `distinct_id` | `string` | `NOT NULL` | **Primary actor key.** The only column to use for user filters, grouping, and joins. |
-| `distinct_id_kind` | `string` | `NOT NULL` | `user` \| `anonymous` \| `unknown`. |
+| `distinct_id_kind` | `string` | `NOT NULL` | `user` \| `anonymous` \| `unknown` \| `group` (`group` marks synthetic group actors from Mixpanel `/groups` and PostHog `$groupidentify` with `$<group_type>_<group_key>`). |
 | `user_id` | `string` | `NULL` | Account ID only when explicitly stated in the payload. **Do not filter on this alone** (PostHog rows are often `NULL`). |
 | `anonymous_id` | `string` | `NULL` | Anonymous ID only when explicitly stated. **Do not filter on this alone.** |
 | `session_id` | `string` | `NULL` | Session ID the client states (PostHog `$session_id`, Segment `context.sessionId`; Segment SDKs send none by default). *(Promoted column)* |
@@ -145,9 +145,11 @@ WHERE __ingest_ts >= TIMESTAMP '2026-10-31 23:55:00'
 GROUP BY project_id
 ```
 
-### Rule 2: Always key users by `(project_id, distinct_id)`
+### Rule 2: Always key users by `(project_id, distinct_id)` and exclude synthetic group actors
 
 Within a project, `distinct_id` is the only universal user identifier. Filtering or joining on `user_id` or `anonymous_id` alone silently drops PostHog events (which frequently leave both columns `NULL`); `run_sql` attaches a static warning whenever you do. Always include `project_id` in `WHERE`, `GROUP BY`, and `JOIN` keys when multiple projects share a deployment.
+
+Synthetic group actors (Mixpanel `/groups` rows and PostHog `$groupidentify` rows whose `distinct_id` is `$<group_type>_<group_key>`) are marked **`distinct_id_kind = 'group'`** at write time. Always add **`distinct_id_kind <> 'group'`** when filtering, counting, or building timelines for users so synthetic group actors never collide with user accounts. (Segment `group` rows and PostHog JS/RN `$groupidentify` rows carry a real person's `distinct_id` and keep their person `distinct_id_kind`.)
 
 ### Rule 3: Handle `at-least-once` delivery correctly
 
@@ -222,6 +224,7 @@ LEFT JOIN first_edge fe
  AND fe.from_id = e.distinct_id
 WHERE e.__ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
   AND e.occurred_at >= now() - INTERVAL '7 days'
+  AND e.distinct_id_kind <> 'group'
 GROUP BY 1, 2
 ORDER BY events DESC
 ```
@@ -240,6 +243,7 @@ WHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
   AND occurred_at >= now() - INTERVAL '7 days'
   AND project_id = 'app-prod'
   AND distinct_id IN ('anon-123', 'user-42')
+  AND distinct_id_kind <> 'group'
 ORDER BY occurred_at
 LIMIT 200
 ```
@@ -373,6 +377,7 @@ LEFT JOIN first_edge fe
   ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
 WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
   AND e.occurred_at >= now() - INTERVAL '30 days'
+  AND e.distinct_id_kind <> 'group'
   AND e.event_kind IN ('track', 'screen', 'page')
   AND e.event_name IN ('Order Completed', 'Product Viewed', '$screen', '$pageview')
 GROUP BY 1, 2
@@ -512,6 +517,7 @@ step1 AS (
     ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
   WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
     AND e.occurred_at >= now() - INTERVAL '30 days'
+    AND e.distinct_id_kind <> 'group'
     AND e.event_name = 'product_viewed'
     AND json_get_str(e.properties, 'category') = 'electronics'
   GROUP BY 1, 2
@@ -530,6 +536,7 @@ per_person AS (
       ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
     WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
       AND e.occurred_at >= now() - INTERVAL '30 days'
+      AND e.distinct_id_kind <> 'group'
       AND e.event_name IN ('product_added', 'order_completed')
   ) x ON x.project_id = s.project_id AND x.person_id = s.person_id
   GROUP BY s.project_id, s.person_id
@@ -575,6 +582,7 @@ cohort AS (
   WHERE e.__ingest_ts >= now() - INTERVAL '21 days' - INTERVAL '5 minutes'
     AND e.occurred_at >= now() - INTERVAL '21 days'
     AND e.occurred_at < now() - INTERVAL '7 days'
+    AND e.distinct_id_kind <> 'group'
     AND e.event_name = 'Signed Up'
   GROUP BY 1, 2
 ),
@@ -594,6 +602,7 @@ per_person AS (
       ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
     WHERE e.__ingest_ts >= now() - INTERVAL '21 days' - INTERVAL '5 minutes'
       AND e.occurred_at >= now() - INTERVAL '21 days'
+      AND e.distinct_id_kind <> 'group'
       AND e.event_kind IN ('track', 'screen', 'page')
       AND e.event_name IN ('Order Completed', 'Product Viewed', '$screen', '$pageview')
   ) r ON r.project_id = c.project_id AND r.person_id = c.person_id
@@ -683,6 +692,7 @@ LEFT JOIN first_edge fe
   ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
 WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
   AND e.occurred_at >= now() - INTERVAL '30 days'
+  AND e.distinct_id_kind <> 'group'
 GROUP BY e.project_id
 ```
 

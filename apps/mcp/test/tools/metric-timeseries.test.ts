@@ -87,8 +87,38 @@ describe("metric_timeseries SQL & bucket alignment", () => {
       } else {
         expect(sql).toContain("approx_distinct(");
         expect(sql).not.toContain("COUNT(DISTINCT");
+        if (input.metric === "active_users") {
+          const q = input.merge_identity ? "e." : "";
+          expect(sql).toContain(`${q}distinct_id_kind <> 'group'`);
+          expect(sql).toContain(`${q}event_kind IN ('track', 'screen', 'page')`);
+        } else {
+          expect(sql).not.toContain("distinct_id_kind <> 'group'");
+          expect(sql).not.toContain("event_kind IN ('track', 'screen', 'page')");
+        }
       }
     }
+  });
+
+  it("allows explicit event_kind override on active_users while still excluding distinct_id_kind = 'group'", () => {
+    const ctx = context(fakeEngine());
+    const start = startOfUtcBucket(NOW, "day");
+    const sql = metricTimeseriesSql(
+      ctx,
+      {
+        metric: "active_users",
+        interval: "day",
+        days: 7,
+        event_kind: "group",
+        merge_identity: true,
+        include_sandbox: false,
+      },
+      start,
+      500,
+    );
+    expect(guardSql(sql).ok).toBe(true);
+    expect(sql).toContain("e.distinct_id_kind <> 'group'");
+    expect(sql).toContain("e.event_kind = 'group'");
+    expect(sql).not.toContain("event_kind IN ('track', 'screen', 'page')");
   });
 });
 

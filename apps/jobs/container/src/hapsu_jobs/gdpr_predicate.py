@@ -2,10 +2,16 @@
 
 Brief 6.4 ("Deletion predicate & shared-device protection"), per request (project P, user U):
 
-    events:  project_id = P AND (
+    events:  project_id = P AND distinct_id_kind <> 'group' AND (
                  distinct_id = U
               OR user_id = U
               OR (distinct_id IN sole_anonymous_ids(P, U) AND user_id IS NULL))
+
+Synthetic group actors (`distinct_id_kind = 'group'`, i.e., Mixpanel `/groups` rows and PostHog
+`$groupidentify` rows whose `distinct_id` is `$<group_type>_<group_key>`) are excluded so
+erasing a user account spelled identically to a group actor never deletes the group's row.
+Segment `group` rows and PostHog JS/RN `$groupidentify` rows carrying a real person's
+`distinct_id` keep a person `distinct_id_kind` (`user`/`anonymous`/`unknown`) and ARE deleted.
 
 `sole_anonymous_ids(P, U)` follows the standard identity interpretation of brief 6.3:
 an anonymous ID (identity_edges.from_id) whose identify/observed edges point to U, that
@@ -239,6 +245,10 @@ def _false(n: int) -> pa.ChunkedArray:
 def events_match(table: pa.Table, sets: dict[str, ProjectSets]) -> pa.ChunkedArray:
     """Boolean mask of the `events` rows to delete. Never null."""
     mask = _false(table.num_rows)
+    not_group = pc.fill_null(
+        pc.not_equal(table["distinct_id_kind"].cast(pa.string()), "group"),
+        True,
+    )
     for project_id, s in sets.items():
         in_project = pc.fill_null(pc.equal(table["project_id"], project_id), False)
         user_null = pc.is_null(table["user_id"])
@@ -246,7 +256,7 @@ def events_match(table: pa.Table, sets: dict[str, ProjectSets]) -> pa.ChunkedArr
             pc.or_(_is_in(table["distinct_id"], s.user_ids), _is_in(table["user_id"], s.user_ids)),
             pc.and_(_is_in(table["distinct_id"], s.anonymous_ids), user_null),
         )
-        mask = pc.or_(mask, pc.and_(in_project, row))
+        mask = pc.or_(mask, pc.and_(pc.and_(in_project, not_group), row))
     return mask
 
 
