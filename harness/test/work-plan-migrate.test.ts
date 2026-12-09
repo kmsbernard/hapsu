@@ -269,8 +269,9 @@ describe("work-plan migration plan", () => {
     expect(issue("P6").state).toBe("closed");
     expect(issue("P6").labels).toContain("status:done");
     expect(issue("P6").sections.find((item) => item.heading === "Remaining")?.body).toBe("done");
-    expect(issue("P6").sections.find((item) => item.heading === "Task")?.body).toContain(
-      "fab23a80",
+    const p6Task = issue("P6").sections.find((item) => item.heading === "Task")?.body ?? "";
+    expect(p6Task).toContain(
+      "(`PASS`) across all 7 criteria on `hapsu-p6-q1upzm` (2026-12-02 01:45 UTC → 12-09 01:45 UTC; decision evidence in Section 2). Torn down in 63.91 s (0 leftovers, 0 DO namespaces); offline `selftest.test.ts` 10/10 PASS. The committed report is unchanged. The harness reads the Format 2 fixture directories so that self-test runs. #8 merged as fab23a80.",
     );
     expect(issue("D15").found).toBe(false);
     expect(issue("D15").status).toBeNull();
