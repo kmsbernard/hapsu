@@ -17,13 +17,13 @@ A numbered file, YAML front matter, exact head SHA, approval label or commit tra
 
 ## Decisions that still require approval
 
-Component contracts remain subject to PM review (brief amendment 15). G2 production schema freeze, M3 publication, cost-bearing work, production resource changes, and maintainer decisions on recording-waiver and golden-row reasons keep their existing approval requirements. Record those decisions in the relevant issue or PR. G2 remains recorded in `docs/gates.json` and mirrored by its issue; the schema, fixture, waiver and issue-snapshot checks still run in CI.
+Component contracts remain subject to PM review (brief amendment 15). G2 production schema freeze, M3 publication, cost-bearing work, production resource changes, and maintainer decisions on recording-waiver and golden-row reasons keep their existing approval requirements. Record those decisions in the relevant issue or PR. G2 remains recorded in `docs/gates.json` (with issue `#52` as a mirror); the schema, fixture, waiver, and live issue-staleness checks still run in CI.
 
 Approval is about the proposed decision or action. Routine edits to a formerly gated file do not require a separate label or a renewed approval just because their commit SHA changes. A user authorization already covering the action remains valid.
 
 ## CI and ownership
 
-The CI workflow, skip guard, specification and row-coverage checks, issue drift check, Main Health and Ops Alert remain in place. CODEOWNERS still identifies component and state-file owners. Where repository settings support required checks, require `check`; until then the PM verifies its successful result before merging. Independent review is an operating requirement; no replacement approval-bot workflow is introduced.
+The CI workflow, skip guard, specification and row-coverage checks, live waiver/pin staleness check (`issue-audit.ts`), queue reconciliation (`issue-unblock.yml`), Main Health, and Ops Alert remain in place. CODEOWNERS still identifies component and state-file owners. Where repository settings support required checks, require `check`; until then the PM verifies its successful result before merging. Independent review is an operating requirement; no replacement approval-bot workflow is introduced.
 
 ## Retired gate
 

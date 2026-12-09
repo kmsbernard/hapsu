@@ -29,21 +29,51 @@ function sourcesOf(pins: readonly KnownDefectPin[]): Map<string, string> {
 describe("known-defect registry (offline)", () => {
   it("parses every pin and confirms its test file and test name exist", () => {
     expect(registry.problems).toEqual([]);
-    expect(registry.pins.length).toBeGreaterThan(0);
     expect(defectPinTestProblems(registry.pins, sourcesOf(registry.pins))).toEqual([]);
   });
 });
 
-describe("known-defect pin mutations", () => {
-  const pins = registry.pins;
-  const tests = sourcesOf(pins);
+describe("known-defect pin mutations (synthetic fixtures)", () => {
+  const syntheticPins: readonly KnownDefectPin[] = [
+    {
+      id: "sample-defect-pin",
+      kind: "defect",
+      issue: 101,
+      description: "sample defect description",
+      layer: "sample layer",
+      test: "tests/sample-defect.test.ts",
+      note: "sample one-line reminder",
+    },
+    {
+      id: "sample-undecided-pin",
+      kind: "undecided",
+      issue: 102,
+      description: "sample undecided description",
+      layer: "sample layer",
+      test: "tests/sample-undecided.test.ts",
+    },
+  ];
+  const syntheticTests = new Map<string, string>([
+    ["tests/sample-defect.test.ts", 'it.fails("sample-defect-pin", () => {});\n'],
+    ["tests/sample-undecided.test.ts", 'it("sample-undecided-pin", () => {});\n'],
+  ]);
+
+  it("accepts clean synthetic pins with or without an optional note", () => {
+    expect(defectPinTestProblems(syntheticPins, syntheticTests)).toEqual([]);
+    const withoutNote = syntheticPins.map(({ note: _note, ...rest }) => rest);
+    expect(defectPinTestProblems(withoutNote, syntheticTests)).toEqual([]);
+  });
 
   it("fails when a pin's test file or it.fails title is missing", () => {
-    const first = pins[0];
-    if (!first) throw new Error("registry is empty");
-    const missing: KnownDefectPin = { ...first, id: "missing-file", test: "no/such.test.ts" };
+    const first = syntheticPins[0];
+    if (!first) throw new Error("missing synthetic pin");
+    const missing: KnownDefectPin = {
+      ...first,
+      id: "missing-file",
+      test: "no/such.test.ts",
+    };
     const renamed: KnownDefectPin = { ...first, id: "renamed-pin" };
-    const problems = defectPinTestProblems([...pins, missing, renamed], tests);
+    const problems = defectPinTestProblems([...syntheticPins, missing, renamed], syntheticTests);
     expect(
       problems.some(
         (problem) => problem.includes("no/such.test.ts") && problem.includes("does not exist"),
@@ -53,35 +83,25 @@ describe("known-defect pin mutations", () => {
   });
 
   it("fails when an undecided entry points at it.fails", () => {
-    const pin = pins.find((item) => item.kind === "undecided");
-    if (!pin) throw new Error("undecided entry missing");
-    const replaced = new Map(tests);
-    replaced.set(pin.test, `it.fails(${JSON.stringify(pin.id)}, () => {});\n`);
-    const problems = defectPinTestProblems(pins, replaced);
-    expect(problems.some((problem) => problem.includes(`plain it("${pin.id}")`))).toBe(true);
+    const replaced = new Map(syntheticTests);
+    replaced.set("tests/sample-undecided.test.ts", 'it.fails("sample-undecided-pin", () => {});\n');
+    const problems = defectPinTestProblems(syntheticPins, replaced);
+    expect(problems.some((problem) => problem.includes('plain it("sample-undecided-pin")'))).toBe(
+      true,
+    );
   });
 
   it("fails when a defect entry points at a plain it", () => {
-    const pin = pins.find((item) => item.id === "m10-quarantine-not-visible");
-    if (!pin) throw new Error("m10 entry missing");
-    const replaced = new Map(tests);
-    replaced.set(pin.test, `it(${JSON.stringify(pin.id)}, () => {});\n`);
-    const problems = defectPinTestProblems(pins, replaced);
-    expect(problems.some((problem) => problem.includes(`it.fails("${pin.id}")`))).toBe(true);
+    const replaced = new Map(syntheticTests);
+    replaced.set("tests/sample-defect.test.ts", 'it("sample-defect-pin", () => {});\n');
+    const problems = defectPinTestProblems(syntheticPins, replaced);
+    expect(problems.some((problem) => problem.includes('it.fails("sample-defect-pin")'))).toBe(
+      true,
+    );
   });
 
-  it("keeps an optional note without changing the pin mapping", () => {
-    const pin = registry.pins.find((item) => item.id === "gdpr-carried-anon-relink");
-    expect(pin?.note).toBe(
-      "fixing this also requires updating pytest test_carried_resolution_survives_deleted_edges_but_not_new_links",
-    );
-    const without = registry.pins.map((item) => {
-      if (item.id !== "gdpr-carried-anon-relink") return item;
-      const { note: _note, ...rest } = item;
-      return rest;
-    });
-    expect(defectPinTestProblems(without, tests)).toEqual([]);
-    const parsed = parsePins({
+  it("rejects malformed notes, missing kind, or invalid issue number", () => {
+    const badNote = parsePins({
       pins: [
         {
           id: "x",
@@ -95,12 +115,9 @@ describe("known-defect pin mutations", () => {
       ],
     });
     expect(
-      parsed.problems.some((problem) => problem.includes("note must be one non-empty line")),
+      badNote.problems.some((problem) => problem.includes("note must be one non-empty line")),
     ).toBe(true);
-    expect(parsed.pins[0]?.note).toBeUndefined();
-  });
 
-  it("rejects a registry entry with no kind or invalid issue number", () => {
     const noKind = parsePins({
       pins: [{ id: "x", issue: 65, description: "d", layer: "l", test: "t.ts" }],
     });

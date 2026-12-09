@@ -56,20 +56,35 @@ function issueVerdicts(src: string): string[] {
 }
 
 describe("workflow fail-closed secrets and drift issues", () => {
-  it("audits live GitHub issues fail-closed in CI and auto-unblocks downstream issues safely", () => {
+  it("audits live GitHub issue staleness fail-closed in CI, matches release caller permissions, and reconciles queue safely", () => {
     const ci = workflow("ci.yml");
     const ciDoc = parse(ci.raw);
-    expect(ciDoc.permissions).toEqual({ contents: "read", issues: "read" });
+    expect(ciDoc.permissions).toEqual({
+      contents: "read",
+      issues: "read",
+      "pull-requests": "read",
+    });
+    expect(ciDoc.on.pull_request.types).toContain("edited");
     const audit = ci.steps.find(
       (step) => step.run === "node --experimental-strip-types packages/checks/src/issue-audit.ts",
     );
     expect(audit?.env?.GITHUB_TOKEN).toBe(`\${{ github.token }}`);
+    expect(String(audit?.env?.GITHUB_PR_NUMBER ?? "")).toContain("pull_request.number");
     expect(audit).not.toHaveProperty("continue-on-error");
+
+    // Reusable workflow caller in release.yml must grant every permission ci.yml requires
+    const releaseRaw = readFileSync(path.join(repoRoot, ".github/workflows/release.yml"), "utf8");
+    const releaseDoc = parse(releaseRaw);
+    expect(releaseDoc.jobs.ci.uses).toBe("./.github/workflows/ci.yml");
+    for (const [perm, level] of Object.entries(ciDoc.permissions as Record<string, string>)) {
+      expect(releaseDoc.jobs.ci.permissions?.[perm], `release.jobs.ci.${perm}`).toBe(level);
+    }
 
     const unblock = workflow("issue-unblock.yml");
     const unblockDoc = parse(unblock.raw);
     expect(unblockDoc.permissions).toEqual({ contents: "read", issues: "write" });
-    expect(unblockDoc.on.issues.types).toEqual(["closed"]);
+    expect(unblockDoc.on.issues.types).toEqual(["closed", "reopened"]);
+    expect(unblockDoc.on.schedule.length).toBeGreaterThan(0);
     expect(unblock.raw).toContain("packages/checks/src/issue-unblock.ts");
     const runs = [...unblock.raw.matchAll(/^\s*run:.*$/gm)].map((match) => match[0] ?? "");
     expect(runs.length).toBeGreaterThan(0);

@@ -2,31 +2,28 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  auditIssuesAgainstRepo,
-  G2_MIRROR_ISSUE,
+  auditReferencedIssues,
+  fetchPrClosingIssues,
   GATES_REL,
-  type LiveGraphIssue,
+  type GraphQLRunner,
+  type LiveIssueSummary,
+  paginateConnection,
   parseGates,
 } from "../src/issue-audit.ts";
 import type { KnownDefectPin } from "../src/known-defects.ts";
 import type { Waiver } from "../src/spec-trace.ts";
 import { repoRoot } from "./repo.ts";
 
-function makeIssue(number: number, overrides: Partial<LiveGraphIssue> = {}): LiveGraphIssue {
+function makeIssue(number: number, overrides: Partial<LiveIssueSummary> = {}): LiveIssueSummary {
   return {
     number,
     state: "OPEN",
     labels: ["kind:task", "state:ready", "actor:implementer"],
-    blockedBy: [],
     ...overrides,
   };
 }
 
-const G2_OPEN = makeIssue(G2_MIRROR_ISSUE, {
-  labels: ["kind:task", "state:needs-human", "actor:human", "gate"],
-});
-
-function issueMap(list: readonly LiveGraphIssue[]): Map<number, LiveGraphIssue> {
+function issueMap(list: readonly LiveIssueSummary[]): Map<number, LiveIssueSummary> {
   return new Map(list.map((item) => [item.number, item]));
 }
 
@@ -48,12 +45,12 @@ describe("docs/gates.json parser", () => {
   );
 });
 
-describe("auditIssuesAgainstRepo", () => {
+describe("auditReferencedIssues", () => {
   const sampleWaiver: Waiver = {
-    id: "6.2.adapters",
+    id: "6.8.cost",
     reason: "not yet traced",
-    issue: 62,
-    expires_when: { kind: "issue_closed", issue: 62 },
+    issue: 56,
+    expires_when: { kind: "issue_closed", issue: 56 },
   };
 
   const sampleDefectPin: KnownDefectPin = {
@@ -75,151 +72,184 @@ describe("auditIssuesAgainstRepo", () => {
   };
 
   const healthyIssues = [
-    G2_OPEN,
-    makeIssue(62),
+    makeIssue(56),
     makeIssue(65, { labels: ["kind:defect", "state:ready", "actor:implementer"] }),
     makeIssue(110, { labels: ["kind:decision", "state:needs-human", "actor:human"] }),
-    makeIssue(114, { labels: ["ci-failure"] }),
-    makeIssue(115, { labels: ["sdk-drift"] }),
   ];
 
-  it("passes on a clean issue graph with automated alert issues ignored", () => {
-    const problems = auditIssuesAgainstRepo({
-      waivers: [sampleWaiver],
-      rowWaivers: [],
-      pins: [sampleDefectPin, sampleDecisionPin],
-      gates: { G2: "open" },
-      issues: issueMap(healthyIssues),
-    });
-    expect(problems).toEqual([]);
-  });
-
-  it("flags G2 mirror mismatch or missing gate label", () => {
-    const closedG2 = { ...G2_OPEN, state: "CLOSED" as const };
+  it("passes when all referenced waivers and pins point to open issues", () => {
     expect(
-      auditIssuesAgainstRepo({
-        waivers: [],
+      auditReferencedIssues({
+        waivers: [sampleWaiver],
         rowWaivers: [],
-        pins: [],
-        gates: { G2: "open" },
-        issues: issueMap([closedG2]),
-      }),
-    ).toEqual([expect.stringContaining("disagreeing with docs/gates.json")]);
-
-    expect(
-      auditIssuesAgainstRepo({
-        waivers: [],
-        rowWaivers: [],
-        pins: [],
-        gates: { G2: "done" },
-        issues: issueMap([closedG2]),
+        pins: [sampleDefectPin, sampleDecisionPin],
+        issues: issueMap(healthyIssues),
       }),
     ).toEqual([]);
+  });
 
+  it("allows a fix PR that removes the pin and closes #65 on merge", () => {
     expect(
-      auditIssuesAgainstRepo({
+      auditReferencedIssues({
         waivers: [],
         rowWaivers: [],
         pins: [],
-        gates: { G2: "open" },
-        issues: issueMap([makeIssue(G2_MIRROR_ISSUE)]),
+        issues: issueMap(healthyIssues),
+        closingIssues: new Set([65]),
       }),
-    ).toEqual([expect.stringContaining('lacks the "gate" label')]);
+    ).toEqual([]);
   });
 
-  it("fails when an issue_closed waiver target is closed or unknown", () => {
-    const closedProblems = auditIssuesAgainstRepo({
+  it("fails when a PR closes #56 while retaining #56's waiver (inverse waiver check)", () => {
+    const problems = auditReferencedIssues({
       waivers: [sampleWaiver],
       rowWaivers: [],
       pins: [],
-      gates: { G2: "open" },
-      issues: issueMap([G2_OPEN, makeIssue(62, { state: "CLOSED" })]),
+      issues: issueMap(healthyIssues),
+      closingIssues: new Set([56]),
     });
-    expect(closedProblems).toEqual([
-      expect.stringContaining("waiver 6.2.adapters has expired (GitHub issue #62 is closed)"),
+    expect(problems).toEqual([
+      expect.stringContaining("waiver 6.8.cost has expired (this PR closes GitHub issue #56)"),
     ]);
-
-    const missingProblems = auditIssuesAgainstRepo({
-      waivers: [sampleWaiver],
-      rowWaivers: [],
-      pins: [],
-      gates: { G2: "open" },
-      issues: issueMap([G2_OPEN]),
-    });
-    expect(missingProblems.some((p) => p.includes("unknown GitHub issue #62"))).toBe(true);
   });
 
-  it("fails when a known-defect pin points to a closed issue or an undecided pin is resolved", () => {
-    const closedPin = auditIssuesAgainstRepo({
+  it("fails when a PR closes #65 while retaining #65's pin", () => {
+    const problems = auditReferencedIssues({
       waivers: [],
       rowWaivers: [],
       pins: [sampleDefectPin],
-      gates: { G2: "open" },
-      issues: issueMap([G2_OPEN, makeIssue(65, { state: "CLOSED" })]),
-    });
-    expect(closedPin).toEqual([expect.stringContaining("references closed issue #65")]);
-
-    const decidedPin = auditIssuesAgainstRepo({
-      waivers: [],
-      rowWaivers: [],
-      pins: [sampleDecisionPin],
-      gates: { G2: "open" },
-      issues: issueMap([
-        G2_OPEN,
-        makeIssue(110, { labels: ["kind:decision", "state:ready", "actor:implementer"] }),
-      ]),
-    });
-    expect(decidedPin).toEqual([
-      expect.stringContaining("is not an open kind:decision + state:needs-human issue"),
-    ]);
-  });
-
-  it("fails when an open kind:defect issue has no pin in known-defects.json", () => {
-    const problems = auditIssuesAgainstRepo({
-      waivers: [],
-      rowWaivers: [],
-      pins: [],
-      gates: { G2: "open" },
-      issues: issueMap([
-        G2_OPEN,
-        makeIssue(78, { labels: ["kind:defect", "state:needs-human", "actor:human"] }),
-      ]),
-    });
-    expect(problems).toEqual([expect.stringContaining("open kind:defect issue #78 has no pin")]);
-  });
-
-  it("enforces agent queue labels and blockedBy consistency on open work issues", () => {
-    const problems = auditIssuesAgainstRepo({
-      waivers: [],
-      rowWaivers: [],
-      pins: [],
-      gates: { G2: "open" },
-      issues: issueMap([
-        G2_OPEN,
-        // Missing state and actor
-        makeIssue(200, { labels: ["kind:task"] }),
-        // Stale state:blocked (all blockers closed)
-        makeIssue(201, {
-          labels: ["kind:task", "state:blocked", "actor:implementer"],
-          blockedBy: [{ number: 55, state: "CLOSED" }],
-        }),
-        // Invalid state:ready with open blocker
-        makeIssue(202, {
-          labels: ["kind:task", "state:ready", "actor:implementer"],
-          blockedBy: [{ number: 52, state: "OPEN" }],
-        }),
-        // Valid state:blocked with open blocker
-        makeIssue(203, {
-          labels: ["kind:task", "state:blocked", "actor:implementer"],
-          blockedBy: [{ number: 52, state: "OPEN" }],
-        }),
-      ]),
+      issues: issueMap(healthyIssues),
+      closingIssues: new Set([65]),
     });
     expect(problems).toEqual([
-      expect.stringContaining("#200 must have exactly one actor:* label"),
-      expect.stringContaining("#200 must have exactly one state:* label"),
-      expect.stringContaining("#201 is labelled state:blocked but has no open GitHub blockedBy"),
-      expect.stringContaining("#202 is labelled state:ready but is blocked by open issue(s): #52"),
+      expect.stringContaining(
+        "known-defect pin m10-quarantine-not-visible is stale (this PR closes #65)",
+      ),
     ]);
+  });
+
+  it("fails when an issue_closed waiver target is already closed or unknown", () => {
+    expect(
+      auditReferencedIssues({
+        waivers: [sampleWaiver],
+        rowWaivers: [],
+        pins: [],
+        issues: issueMap([makeIssue(56, { state: "CLOSED" })]),
+      }),
+    ).toEqual([expect.stringContaining("GitHub issue #56 is closed")]);
+
+    expect(
+      auditReferencedIssues({
+        waivers: [sampleWaiver],
+        rowWaivers: [],
+        pins: [],
+        issues: issueMap([]),
+      }).some((p) => p.includes("unknown GitHub issue #56")),
+    ).toBe(true);
+  });
+
+  it("fails when a pinned issue is closed or an undecided decision is no longer undecided", () => {
+    expect(
+      auditReferencedIssues({
+        waivers: [],
+        rowWaivers: [],
+        pins: [sampleDefectPin],
+        issues: issueMap([makeIssue(65, { state: "CLOSED" })]),
+      }),
+    ).toEqual([expect.stringContaining("issue #65 is closed")]);
+
+    expect(
+      auditReferencedIssues({
+        waivers: [],
+        rowWaivers: [],
+        pins: [sampleDecisionPin],
+        issues: issueMap([
+          makeIssue(110, { labels: ["kind:decision", "state:ready", "actor:implementer"] }),
+        ]),
+      }),
+    ).toEqual([expect.stringContaining("is not an open kind:decision + state:needs-human issue")]);
+  });
+
+  it("does not fail on unrelated unlabelled or newly filed defect issues", () => {
+    expect(
+      auditReferencedIssues({
+        waivers: [],
+        rowWaivers: [],
+        pins: [],
+        issues: issueMap([
+          makeIssue(300, { labels: [] }),
+          makeIssue(301, { labels: ["kind:defect"] }),
+        ]),
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("pagination and PR closing-issue transport", () => {
+  it("follows cursors to exhaustion and fails on ceiling, missing cursor, or cursor loop", async () => {
+    const pages = [
+      { pageInfo: { hasNextPage: true, endCursor: "c1" }, nodes: [1, 2] },
+      { pageInfo: { hasNextPage: false, endCursor: "c2" }, nodes: [3] },
+    ];
+    let i = 0;
+    expect(
+      await paginateConnection(async () => {
+        const page = pages[i++];
+        if (!page) throw new Error("unexpected page");
+        return page;
+      }, "test"),
+    ).toEqual([1, 2, 3]);
+
+    await expect(
+      paginateConnection(
+        async () => ({ pageInfo: { hasNextPage: true, endCursor: null }, nodes: [1] }),
+        "missing-cursor",
+      ),
+    ).rejects.toThrow(/missing or repeated cursor/);
+
+    await expect(
+      paginateConnection(
+        async () => ({ pageInfo: { hasNextPage: true, endCursor: "same" }, nodes: [1] }),
+        "loop",
+      ),
+    ).rejects.toThrow(/missing or repeated cursor/);
+
+    let n = 0;
+    await expect(
+      paginateConnection(
+        async () => ({ pageInfo: { hasNextPage: true, endCursor: `c${++n}` }, nodes: [n] }),
+        "ceiling",
+        2,
+      ),
+    ).rejects.toThrow(/exceeded 2-page ceiling/);
+  });
+
+  it("reads same-repo closingIssuesReferences and rejects missing PR", async () => {
+    const runner: GraphQLRunner = async <T>(
+      _q: string,
+      vars?: Record<string, unknown>,
+    ): Promise<T> => {
+      if (vars?.pr === 999) {
+        return { repository: { pullRequest: null } } as T;
+      }
+      return {
+        repository: {
+          pullRequest: {
+            closingIssuesReferences: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [
+                { number: 65, repository: { nameWithOwner: "kmsbernard/hapsu" } },
+                { number: 12, repository: { nameWithOwner: "other/repo" } },
+              ],
+            },
+          },
+        },
+      } as T;
+    };
+
+    expect([...(await fetchPrClosingIssues("kmsbernard", "hapsu", 126, runner))]).toEqual([65]);
+    await expect(fetchPrClosingIssues("kmsbernard", "hapsu", 999, runner)).rejects.toThrow(
+      /Pull request #999 not found/,
+    );
   });
 });

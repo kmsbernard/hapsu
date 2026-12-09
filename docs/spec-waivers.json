@@ -32,25 +32,25 @@
   {
     "id": "6.2.mixpanel",
     "reason": "not yet traced",
-    "issue": 58,
+    "issue": 124,
     "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel" }
   },
   {
     "id": "6.2.mixpanel-responses",
     "reason": "not yet traced",
-    "issue": 58,
+    "issue": 124,
     "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel" }
   },
   {
     "id": "6.2.webhooks",
     "reason": "not yet traced",
-    "issue": 74,
-    "expires_when": { "kind": "issue_closed", "issue": 74 }
+    "issue": 129,
+    "expires_when": { "kind": "issue_closed", "issue": 129 }
   },
   {
     "id": "6.3.mixpanel",
     "reason": "not yet traced",
-    "issue": 58,
+    "issue": 124,
     "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel" }
   },
   {
