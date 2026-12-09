@@ -7,6 +7,7 @@ Read-only environment check and a Node/pnpm bootstrap for the Mac recording agen
 | `env-check.sh` | Read-only. Prints one JSON report. Exit 1 when a required item is missing or mismatched. |
 | `bootstrap.sh` | Fixes Node to `.nvmrc` and pnpm to `packageManager`. Dry-run is the default. |
 | `lib.sh` | Pin parsing shared by the two scripts. Sourcing it runs nothing. |
+| `rn-drift-candidate.ts` | Copies the sample RN app into an isolated scratch directory, installs the target RN SDK version, records with `pnpm harness record --unattended`, and runs `pnpm harness drift --candidate-dir` without mutating `fixtures/`. |
 
 Both scripts locate the repo from their own path. Run them from anywhere.
 
@@ -46,3 +47,13 @@ A Node switch always prepares pnpm afterwards, because the new Node's corepack h
 It will not install nvm, fnm, Xcode, an Android image, Maestro, cloudflared, or CocoaPods. If neither version manager is installed, dry-run prints both command lists and says `--apply` would stop. `--apply` then exits 1 without running `corepack`. If `.nvmrc` cannot satisfy `engines.node`, the script exits 1 and installs nothing.
 
 `--apply` is a tool install. The Mac agent runs it only after the PM's approval block is in the prompt (brief amendment 15). See [docs/runbooks/mac-recording/approvals.md](../../../../docs/runbooks/mac-recording/approvals.md). The script does not check that block and does not record it.
+
+## rn-drift-candidate.ts
+
+```bash
+HAPSU_NO_STORED_AUTH=1 node --experimental-strip-types \
+  poc/5/rn-recorder/agent/rn-drift-candidate.ts \
+  --protocol segment --sender rn-ios --sdk-version 2.25.0 --dry-run
+```
+
+See [docs/runbooks/mac-recording/rn-drift-candidate.md](../../../../docs/runbooks/mac-recording/rn-drift-candidate.md) for the full flag reference, prerequisites, safety guarantees, and troubleshooting. Offline Vitest unit and integration tests live in `harness/test/rn-drift-candidate.test.ts` and run under `pnpm test` and CI.
