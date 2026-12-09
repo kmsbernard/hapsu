@@ -95,7 +95,7 @@ export interface RecordedRequest {
   /** 1 = first time any of these events was sent; n = n-th send. */
   attempt: number;
   answered_by: "worker" | "stub" | "plan" | "drop" | "upstream-error";
-  plan: { status?: number; retry_after?: number; action?: string } | null;
+  plan: { status?: number; retry_after?: number; action?: string; delay_ms?: number } | null;
   status: number;
   response_headers: Record<string, string>;
   response_body: string;
@@ -218,11 +218,16 @@ function toProxyFaultStep(step: PlanStep): PlannedFaultStep {
   const protocol = step.sdk === "both" ? undefined : step.sdk;
   // RN legacy `routes: "all"` targets classified ingest+aux routes only, never unknown routes (N1).
   const routes = step.routes === "all" ? "known" : "ingest";
+  const delay =
+    typeof step.delayMs === "number" && Number.isFinite(step.delayMs) && step.delayMs > 0
+      ? { delayMs: step.delayMs }
+      : {};
   if (step.action === "drop") {
     return {
       action: "drop",
       times: step.times,
       ...(protocol ? { protocol } : {}),
+      ...delay,
       routes,
     };
   }
@@ -233,6 +238,7 @@ function toProxyFaultStep(step: PlanStep): PlannedFaultStep {
     body: scripted.body,
     times: step.times,
     ...(protocol ? { protocol } : {}),
+    ...delay,
     routes,
   };
 }
@@ -382,7 +388,8 @@ export async function startRecorder(
     log(
       `recorder: plan ${step.action === "drop" ? "drop connection" : step.status} ` +
         `for ${step.sdk} ${step.routes} ${step.times === -1 ? "until recovered" : `× ${step.times}`}` +
-        (step.retryAfter !== undefined ? `, Retry-After ${step.retryAfter}` : ""),
+        (step.retryAfter !== undefined ? `, Retry-After ${step.retryAfter}` : "") +
+        (step.delayMs !== undefined ? `, delay ${step.delayMs}ms` : ""),
     );
   };
 
@@ -400,7 +407,9 @@ export async function startRecorder(
       {
         ...(spec.drop ? { action: "drop" as const } : { status: spec.status ?? 503 }),
         ...(spec.retry_after !== undefined && { retryAfter: spec.retry_after }),
-        times: -1,
+        ...(spec.body !== undefined && { body: spec.body }),
+        ...(spec.delay_ms !== undefined && { delayMs: spec.delay_ms }),
+        times: spec.times ?? -1,
         sdk: spec.sdk ?? "both",
         routes: "ingest",
       },
@@ -518,6 +527,7 @@ export async function startRecorder(
               ...(ex.faultStep.status !== undefined && { status: ex.faultStep.status }),
               ...(retryAfterHeader !== undefined && { retry_after: Number(retryAfterHeader) }),
               ...(ex.faultStep.action !== undefined && { action: ex.faultStep.action }),
+              ...(ex.faultStep.delayMs !== undefined && { delay_ms: ex.faultStep.delayMs }),
             },
       status,
       response_headers: responseHeaders,
@@ -684,6 +694,16 @@ export async function startRecorder(
           const run = activeRun();
           const times = input.times === undefined ? -1 : Number(input.times);
           const sdk = (input.sdk as Sdk | "both" | undefined) ?? "both";
+          const delayRaw = input.delay_ms ?? input.delayMs;
+          let delayMs: number | undefined;
+          if (delayRaw !== undefined) {
+            if (typeof delayRaw !== "number" || !Number.isFinite(delayRaw) || delayRaw < 0) {
+              return sendJson(res, 400, {
+                error: "delay_ms must be a non-negative finite number",
+              });
+            }
+            delayMs = delayRaw;
+          }
           applyPlan(
             run,
             {
@@ -691,6 +711,8 @@ export async function startRecorder(
                 ? { action: "drop" as const }
                 : { status: Number(input.status ?? 503) }),
               ...(input.retry_after !== undefined && { retryAfter: Number(input.retry_after) }),
+              ...(input.body !== undefined && { body: input.body }),
+              ...(delayMs !== undefined && { delayMs }),
               times,
               sdk,
               routes: input.routes === "all" ? "all" : "ingest",

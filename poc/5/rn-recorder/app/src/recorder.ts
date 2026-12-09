@@ -30,6 +30,9 @@ export interface Scenario {
     status?: number;
     retry_after?: number;
     drop?: boolean;
+    body?: unknown;
+    delay_ms?: number;
+    times?: number;
     probe_events: number;
     sdk?: string;
   };
@@ -74,6 +77,8 @@ export interface Status {
     protocol?: string;
     action?: string;
     retryAfter?: number;
+    delayMs?: number;
+    body?: unknown;
   }[];
 }
 

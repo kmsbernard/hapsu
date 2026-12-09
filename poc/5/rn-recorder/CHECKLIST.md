@@ -226,7 +226,15 @@ Re-running post-processing for the same platform requires `--force` (deletes and
 
 ### Scenario `baseline-mixpanel` (H3 / Mixpanel RN 4.1.0)
 
-Start the recorder with `--upstream stub --protocol mixpanel --sender rn-<ios|android|js> --format2-out fixtures` (or pass a scratch directory and move into `fixtures/`; `--format2-out` appends `mixpanel/<sender>/4.1.0/recorded-<ios|android|js>/` automatically and `--protocol mixpanel` avoids emitting Segment/PostHog fixtures during the session). Android must use `10.0.2.2` or LAN IP, never loopback; set `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` when recording `rn-js`. Run the `baseline-mixpanel` scenario button in the app to capture `/track/`, `/engage/`, and `/groups/` payloads.
+Start the recorder with `--upstream stub --protocol mixpanel --sender rn-<ios|android|js> --format2-out fixtures` (or pass a scratch directory and move into `fixtures/`; `--format2-out` appends `mixpanel/<sender>/4.1.0/recorded-<ios|android|js>/` automatically and `--protocol mixpanel` avoids emitting Segment/PostHog fixtures during the session). Android must use `10.0.2.2` or LAN IP, never loopback; set `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` when recording `rn-js`. Run the `baseline-mixpanel` scenario button in the app to capture `/track/`, `/engage/`, and `/groups/` payloads against the request-aware stub (bare `1` when `verbose=1` is absent, `{"status": 1, "error": null}` when `verbose=1` is present).
+
+### Mixpanel H19 scenarios (`mixpanel-status-0`, `mixpanel-verbose`, `mixpanel-resent`)
+
+Run each scenario across iOS native (`rn-ios`), Android native (`rn-android`), and JS mode (`rn-js` with `EXPO_PUBLIC_MIXPANEL_JS_MODE=1`) against `--upstream stub` using `EXPO_PUBLIC_HAPSU_DRIVE=1` (after `ctl.ts start <scenario>`) or the on-screen step runner:
+
+- `mixpanel-status-0` (2 min): plans HTTP `200` with `{"status": 0, "error": "invalid token"}` on Mixpanel ingest, sends `status_0_probe` + flush, waits 65 s to confirm no retry, recovers, and sends `status_0_after_recover` to confirm the SDK stays healthy.
+- `mixpanel-verbose` (2 min): enables Mixpanel logging (`setLoggingEnabled(true)`), sends `verbose_logging_on` + flush, disables logging (`setLoggingEnabled(false)`), and sends `verbose_logging_off` + flush against the request-aware stub (`{"status": 1, "error": null}` when `verbose=1` is sent in query or form body, `1` otherwise).
+- `mixpanel-resent` (2 min): plans a 4000 ms delayed `503` for the first Mixpanel ingest request (`times: 1`, `delay_ms: 4000`), sends `resent_probe` + flush, triggers an overlapping flush 1 s later while the first request is still delayed (causing JS mode to resend immediately), and waits 68 s so Android and iOS native also resend after the transient `503` and receive `200` (`1`).
 
 | Symptom | Fix |
 |---|---|
