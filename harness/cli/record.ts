@@ -5,8 +5,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ProtocolHarness, Sender } from "../core/index.ts";
-import { BUILTIN_PROTOCOLS } from "../protocols/index.ts";
+import { BUILTIN_PROTOCOLS, LIVE_WEBHOOK_PROFILES } from "../protocols/index.ts";
 import { startWebhookRecorder } from "./record-webhook.ts";
+import {
+  DEFAULT_LIVE_MAX_DELIVERIES,
+  type LiveSessionHandle,
+  type LiveWebhookProfile,
+  MAX_LIVE_MAX_DELIVERIES,
+  startLiveWebhookSession,
+} from "./record-webhook-live.ts";
+import { resolveHarnessStateDir } from "./state-dir.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
@@ -34,6 +42,13 @@ export interface ParsedRecordArgs {
   readonly interactive: boolean;
   readonly unattended: boolean;
   readonly timeoutSeconds?: number | undefined;
+  /** Live webhook guard: `--unattended` on a vendor webhook binds a port only with this flag. */
+  readonly confirmLive?: boolean | undefined;
+  /** Prints the live webhook plan without reading the state directory or binding a port. */
+  readonly dryRun?: boolean | undefined;
+  readonly maxDeliveries?: number | undefined;
+  readonly untilTypes?: readonly string[] | undefined;
+  readonly requireSignature?: boolean | undefined;
 }
 
 export interface EnvCheckItem {
@@ -93,8 +108,22 @@ export type RecordDispatchPlan =
       readonly scenario?: string | undefined;
     }
   | {
+      readonly kind: "webhook-live";
+      readonly runtime: string;
+      readonly protocol: string;
+      readonly sender: string;
+      readonly profile: LiveWebhookProfile;
+      readonly port: number;
+      readonly outDir: string;
+      readonly timeoutMs: number;
+      readonly maxDeliveries: number;
+      readonly untilTypes: readonly string[];
+      readonly requireSignature: boolean;
+      readonly dryRun: boolean;
+    }
+  | {
       readonly kind: "blocked";
-      readonly verdict: "BLOCKED_ENV" | "BLOCKED_NEEDS_HUMAN";
+      readonly verdict: "BLOCKED_ENV" | "BLOCKED_NEEDS_HUMAN" | "BLOCKED_APPROVAL";
       readonly runtime: string;
       readonly protocol: string;
       readonly sender: string;
@@ -135,6 +164,17 @@ export interface RunRecordDeps {
   readonly killGraceMs?: number | undefined;
   readonly log?: ((line: string) => void) | undefined;
   readonly errorLog?: ((line: string) => void) | undefined;
+  /** Environment used to resolve the harness state directory (defaults to `process.env`). */
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  /** Signal source for SIGINT/SIGTERM (defaults to `process`). */
+  readonly signals?: SignalSource | undefined;
+  /** Called once the live webhook session is listening (tests deliver to `handle.webhookUrl`). */
+  readonly onLiveReady?: ((handle: LiveSessionHandle) => void) | undefined;
+}
+
+export interface SignalSource {
+  on(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
+  off(signal: "SIGINT" | "SIGTERM", listener: () => void): unknown;
 }
 
 export function parseRecordArgs(
@@ -154,6 +194,11 @@ export function parseRecordArgs(
   let interactive = false;
   let unattended = false;
   let timeoutSeconds: number | undefined;
+  let confirmLive = false;
+  let dryRun = false;
+  let maxDeliveries: number | undefined;
+  let untilTypes: string[] | undefined;
+  let requireSignature = false;
 
   const takeValue = (arg: string, flag: string, idxRef: { i: number }): string | null => {
     const val = arg === flag ? args[++idxRef.i] : arg.slice(flag.length + 1);
@@ -226,6 +271,38 @@ export function parseRecordArgs(
       interactive = true;
     } else if (arg === "--unattended") {
       unattended = true;
+    } else if (arg === "--confirm-live") {
+      confirmLive = true;
+    } else if (arg === "--dry-run") {
+      dryRun = true;
+    } else if (arg === "--require-signature") {
+      requireSignature = true;
+    } else if (arg === "--max-deliveries" || arg.startsWith("--max-deliveries=")) {
+      const rawVal =
+        arg === "--max-deliveries" ? args[++idxRef.i] : arg.slice("--max-deliveries=".length);
+      i = idxRef.i;
+      const n = Number(rawVal);
+      if (!rawVal || !/^[1-9]\d*$/.test(rawVal) || n > MAX_LIVE_MAX_DELIVERIES) {
+        return {
+          ok: false,
+          error: `Invalid --max-deliveries "${rawVal ?? ""}" (expected an integer between 1 and ${MAX_LIVE_MAX_DELIVERIES})`,
+        };
+      }
+      maxDeliveries = n;
+    } else if (arg === "--until-types" || arg.startsWith("--until-types=")) {
+      const val = takeValue(arg, "--until-types", idxRef);
+      i = idxRef.i;
+      const types = (val ?? "")
+        .split(",")
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0);
+      if (types.length === 0 || !types.every((t) => /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(t))) {
+        return {
+          ok: false,
+          error: `Invalid --until-types "${val ?? ""}" (expected comma-separated event types)`,
+        };
+      }
+      untilTypes = types.map((t) => t.toUpperCase());
     } else if (arg.startsWith("-")) {
       return { ok: false, error: `Unknown flag: ${arg}` };
     } else {
@@ -236,12 +313,25 @@ export function parseRecordArgs(
   if (interactive && unattended) {
     return { ok: false, error: "Cannot combine --interactive and --unattended" };
   }
+  const liveFlags = [
+    ...(confirmLive ? ["--confirm-live"] : []),
+    ...(dryRun ? ["--dry-run"] : []),
+    ...(requireSignature ? ["--require-signature"] : []),
+    ...(maxDeliveries !== undefined ? ["--max-deliveries"] : []),
+    ...(untilTypes !== undefined ? ["--until-types"] : []),
+  ];
+  if (liveFlags.length > 0 && !unattended) {
+    return { ok: false, error: `${liveFlags.join(", ")} requires --unattended` };
+  }
+  if (confirmLive && dryRun) {
+    return { ok: false, error: "Cannot combine --confirm-live and --dry-run" };
+  }
 
   const [protocol, sender] = positionals;
   if (!protocol || positionals.length > 2) {
     return {
       ok: false,
-      error: `Usage: pnpm harness record <protocol> [sender] [--mode payloads|faults] [--upstream stub|worker] [--out DIR] [--port N] [--tls|--no-tls] [--interactive|--unattended] [--timeout SEC]`,
+      error: `Usage: pnpm harness record <protocol> [sender] [--mode payloads|faults] [--upstream stub|worker] [--out DIR] [--port N] [--tls|--no-tls] [--interactive|--unattended] [--timeout SEC] [--confirm-live|--dry-run] [--max-deliveries N] [--until-types A,B] [--require-signature]`,
     };
   }
 
@@ -262,6 +352,11 @@ export function parseRecordArgs(
     interactive,
     unattended,
     ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
+    ...(confirmLive ? { confirmLive: true } : {}),
+    ...(dryRun ? { dryRun: true } : {}),
+    ...(maxDeliveries !== undefined ? { maxDeliveries } : {}),
+    ...(untilTypes !== undefined ? { untilTypes } : {}),
+    ...(requireSignature ? { requireSignature: true } : {}),
   };
 }
 
@@ -892,14 +987,7 @@ export function buildRecordDispatchPlan(
 
   if (sender.kind === "vendor") {
     if (parsed.unattended) {
-      return {
-        kind: "blocked",
-        verdict: "BLOCKED_ENV",
-        runtime: sender.runtime,
-        protocol: manifest.protocol,
-        sender: sender.id,
-        message: `BLOCKED_ENV: --unattended is not supported for ${manifest.protocol}/${sender.id} (${sender.runtime}).`,
-      };
+      return buildLiveWebhookPlan(manifest, sender, parsed, repoRoot);
     }
     return {
       kind: "webhook-server",
@@ -920,6 +1008,175 @@ export function buildRecordDispatchPlan(
     sender: sender.id,
     message: `BLOCKED_ENV: unsupported recorder runtime "${sender.runtime}" for ${manifest.protocol}/${sender.id}.`,
   };
+}
+
+function isInsideDir(child: string, parent: string): boolean {
+  const c = path.resolve(child);
+  const p = path.resolve(parent);
+  return c === p || c.startsWith(p + path.sep);
+}
+
+/**
+ * Plans `--unattended` for a vendor webhook sender (H12, #129). The live guard: without
+ * `--confirm-live` nothing binds; `--dry-run` prints the plan only. A live run needs an
+ * explicit `--port` (the tunnel points at it) and an `--out` directory outside the repo.
+ */
+function buildLiveWebhookPlan(
+  manifest: ProtocolHarness,
+  sender: Sender,
+  parsed: ParsedRecordArgs,
+  repoRoot: string,
+): RecordDispatchPlan {
+  const blocked = (
+    verdict: "BLOCKED_ENV" | "BLOCKED_APPROVAL",
+    detail: string,
+  ): RecordDispatchPlan => ({
+    kind: "blocked",
+    verdict,
+    runtime: sender.runtime,
+    protocol: manifest.protocol,
+    sender: sender.id,
+    message: `${verdict}: ${manifest.protocol}/${sender.id} (${sender.runtime}) --unattended ${detail}`,
+  });
+  const profile = LIVE_WEBHOOK_PROFILES.find(
+    (p) => p.protocol === manifest.protocol && p.senderId === sender.id,
+  );
+  if (!profile) return blocked("BLOCKED_ENV", "is not supported: no live webhook profile.");
+  if (!parsed.portExplicit) {
+    return blocked("BLOCKED_ENV", "requires an explicit --port for the tunnel to target.");
+  }
+  if (!parsed.outDir) {
+    return blocked("BLOCKED_ENV", "requires --out DIR in the harness state directory.");
+  }
+  if (isInsideDir(parsed.outDir, repoRoot)) {
+    return blocked(
+      "BLOCKED_ENV",
+      "requires --out outside the repository (raw deliveries stay in the state directory).",
+    );
+  }
+  const plan: RecordDispatchPlan = {
+    kind: "webhook-live",
+    runtime: sender.runtime,
+    protocol: manifest.protocol,
+    sender: sender.id,
+    profile,
+    port: parsed.port,
+    outDir: path.resolve(parsed.outDir),
+    timeoutMs: (parsed.timeoutSeconds ?? DEFAULT_UNATTENDED_TIMEOUT_SECONDS) * 1000,
+    maxDeliveries: parsed.maxDeliveries ?? DEFAULT_LIVE_MAX_DELIVERIES,
+    untilTypes: parsed.untilTypes ?? [],
+    requireSignature: parsed.requireSignature === true,
+    dryRun: parsed.dryRun === true,
+  };
+  if (!plan.dryRun && !parsed.confirmLive) {
+    return blocked(
+      "BLOCKED_APPROVAL",
+      "binds a port meant for a public tunnel; pass --confirm-live after the tunnel approval, or --dry-run to print the plan.",
+    );
+  }
+  return plan;
+}
+
+function describeLivePlan(
+  plan: Extract<RecordDispatchPlan, { kind: "webhook-live" }>,
+  fakeToken: string,
+): string[] {
+  return [
+    `protocol: ${plan.protocol}/${plan.sender}`,
+    `listen: http://127.0.0.1:${plan.port}${plan.profile.ingestPath}`,
+    `out: ${plan.outDir}`,
+    `authorization: Bearer ${fakeToken}`,
+    `timeout_seconds: ${Math.round(plan.timeoutMs / 1000)}`,
+    `max_deliveries: ${plan.maxDeliveries}`,
+    `until_types: ${plan.untilTypes.length > 0 ? plan.untilTypes.join(",") : "(none; ends on timeout or signal)"}`,
+    `require_signature: ${plan.requireSignature ? "yes" : "no"}`,
+    `approval_action: ${plan.profile.approvalAction}`,
+  ];
+}
+
+async function runLiveWebhookPlan(
+  plan: Extract<RecordDispatchPlan, { kind: "webhook-live" }>,
+  manifest: ProtocolHarness,
+  sender: Sender,
+  deps: RunRecordDeps | undefined,
+  log: (line: string) => void,
+): Promise<number> {
+  const fakeToken = manifest.wire.fakeKeys[sender.id] ?? "<fake-token>";
+  if (plan.dryRun) {
+    log("DRY_RUN: unattended live webhook plan (no state directory read, no port bound)");
+    for (const line of describeLivePlan(plan, fakeToken)) log(`  ${line}`);
+    return 0;
+  }
+
+  const stateDir = resolveHarnessStateDir(deps?.env ?? process.env);
+  const live = plan.profile.loadLive(stateDir);
+  if (!live.ok) {
+    log(`${live.verdict}: ${plan.protocol}/${plan.sender} ${live.reason}`);
+    return 2;
+  }
+  if (plan.requireSignature && !live.signingSecret) {
+    log(
+      `BLOCKED_CREDENTIALS: ${plan.protocol}/${plan.sender} --require-signature set but no signing secret is stored in the state directory.`,
+    );
+    return 2;
+  }
+
+  const timeoutMs = deps?.timeoutMsOverride ?? plan.timeoutMs;
+  let handle: LiveSessionHandle;
+  try {
+    handle = await startLiveWebhookSession({
+      manifest,
+      sender,
+      profile: plan.profile,
+      outDir: plan.outDir,
+      port: plan.port,
+      timeoutMs,
+      maxDeliveries: plan.maxDeliveries,
+      untilTypes: plan.untilTypes,
+      signingSecret: live.signingSecret,
+      sensitiveValues: live.sensitiveValues,
+    });
+  } catch (err) {
+    log(
+      `BLOCKED_ENV: ${plan.protocol}/${plan.sender} failed to start live webhook recorder: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return 2;
+  }
+
+  const signals = deps?.signals ?? process;
+  const onSignal = () => handle.stop("signal");
+  signals.on("SIGINT", onSignal);
+  signals.on("SIGTERM", onSignal);
+  try {
+    log(`=== Unattended Webhook Recorder Ready: ${plan.protocol} ===`);
+    for (const line of describeLivePlan({ ...plan, port: handle.port, timeoutMs }, fakeToken)) {
+      log(`  ${line}`);
+    }
+    log(
+      `  signature_verification: ${live.signingSecret ? "hmac" : "none (deliveries stay unverified)"}`,
+    );
+    deps?.onLiveReady?.(handle);
+    const result = await handle.done;
+    log(`VERDICT: ${result.verdict}`);
+    log(`  end_reason: ${result.endReason}`);
+    log(`  deliveries: ${result.deliveries.length}`);
+    log(
+      `  types: ${[...new Set(result.deliveries.map((d) => d.event_type))].sort().join(",") || "(none)"}`,
+    );
+    if (result.missingTypes.length > 0) log(`  missing_types: ${result.missingTypes.join(",")}`);
+    const rejected = Object.entries(result.rejected).filter(([, n]) => n > 0);
+    log(
+      `  rejected: ${rejected.length > 0 ? rejected.map(([k, n]) => `${k}=${n}`).join(",") : "0"}`,
+    );
+    const review = result.deliveries.filter((d) => d.needs_review !== undefined).length;
+    if (review > 0) log(`  needs_review: ${review}`);
+    if (result.failure) log(`  failure: ${result.failure}`);
+    log(`  provenance: ${result.provenancePath}`);
+    return result.exitCode;
+  } finally {
+    signals.off("SIGINT", onSignal);
+    signals.off("SIGTERM", onSignal);
+  }
 }
 
 export async function runRecordCommand(
@@ -975,6 +1232,9 @@ export async function runRecordCommand(
   if (plan.kind === "blocked") {
     log(plan.message);
     return 2;
+  }
+  if (plan.kind === "webhook-live") {
+    return runLiveWebhookPlan(plan, manifest, sender, deps, log);
   }
   if (plan.kind === "spawn") {
     const effectiveTimeoutMs =

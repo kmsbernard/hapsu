@@ -8,7 +8,7 @@ Nothing in this session is created until Preflight 0 has a confirmed plan and th
 
 `pnpm harness preflight` checks the shared vendor state directory. It is not this session's plan check, and a PostHog or Mixpanel cell in that report does not gate this page. The scripts check `credentials.env` and `revenuecat_l2` themselves.
 
-The listener this page starts is the existing `pnpm harness record revenuecat webhook` process. The unattended webhook recorder is a later change. Do not pass `--unattended`. Do not pass `--interactive`. Do not edit the manifest, fixtures, or `recorded-deliveries`.
+The listener this page starts is the unattended webhook recorder, `pnpm harness record revenuecat webhook --unattended --confirm-live` (#129). Do not pass `--interactive`. Do not edit the manifest, fixtures, or `recorded-deliveries`; the implementer integrates the recorded deliveries in a later pull request.
 
 ## Preflight 0 — plan and cost
 
@@ -154,12 +154,22 @@ The command prints `stored`, the name, the byte count, and `mode: 600`. If the m
 
 `cloudflared` on `PATH` is required. It is not part of the default `claude -p` command allowlist (`xcrun simctl`, `adb`, `emulator`, `npx expo`, `pnpm`, `git`, read-only shell). If `cloudflared` is missing, stop `BLOCKED_APPROVAL` for the tool install. Do not download it in the same turn. Do not use `npx`. Invoking `cloudflared` also requires an allowlist approval and a `tunnel` approval per [approvals.md](./approvals.md).
 
-After `tunnel` is approved, start the listener in the background with a fixed port and an output directory inside the state directory, not the repo:
+After `tunnel` is approved, print the recorder plan, then start the listener in the background with a fixed port and a fresh output directory inside the state directory, not the repo:
 
 ```bash
 node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts check-approval --action tunnel
-pnpm harness record revenuecat webhook --port 8787 --out "$HAPSU_HARNESS_STATE_DIR/revenuecat-l2/$RUN_ID"
+pnpm harness record revenuecat webhook --unattended --dry-run \
+  --port 8787 --out "$STATE_DIR/revenuecat-l2/$RUN_ID"
+pnpm harness record revenuecat webhook --unattended --confirm-live \
+  --port 8787 --out "$STATE_DIR/revenuecat-l2/$RUN_ID" \
+  --timeout 1800 --until-types TEST,INITIAL_PURCHASE
 ```
+
+The recorder binds `127.0.0.1` only and opens no tunnel. Without `--confirm-live` it binds nothing and exits `BLOCKED_APPROVAL`; `--dry-run` prints the plan and reads nothing. A live run refuses with exit 2 before binding when the state directory is missing, `tunnel` is not in the approvals record, `credentials.env` is missing or wider than `0600`, the project is not the registered `scratch` project, or `HAPSU_HARNESS_REVENUECAT_WEBHOOK_AUTHORIZATION` is not the recorder fake. It also refuses an `--out` inside the repo or one that is not empty (any file or subdirectory, including an earlier `needs-review/`), and it never overwrites a fixture file.
+
+While it runs, the recorder answers `401` to a delivery without the fake bearer, `403` to a different bearer, and `401` to a missing or wrong signature when `HAPSU_HARNESS_REVENUECAT_SIGNING_SECRET` is stored (add `--require-signature` to refuse to start without it). A body over 1 MiB, on the wire or after gzip decompression, gets `413` before it is buffered or decoded, on every route and before authentication. A body that is not the JSON envelope gets `400`; a retried event id gets `200` and is not written twice. Each accepted delivery becomes a Format 2 `origin: "recorded"` file named after its scenario (`test-event-01.json`, `initial-purchase-01.json`, `trial-01.json`, …), a draft `<scenario>.calls.json`, and a line in `provenance.json` (event type, event id, body SHA-256, signature `valid` or `unverified`; no secret, no URL). A delivery that carries any stored credential value or an `sk_`/`dk_` key (also when hidden behind JSON `\uXXXX` escapes or gzip) is not written, and the session ends `FAIL`. A delivery whose `$email`, `$ip`, `$phoneNumber`, `$displayName`, push token, or app user id looks real is written under `needs-review/`, with its own `needs-review/<scenario>.calls.json`, and named by path in `provenance.json`; root call drafts only hold clean deliveries.
+
+The session ends when every `--until-types` type has arrived, at `--max-deliveries` (default 50), at `--timeout` (default 600 s), or on `SIGINT`/`SIGTERM`. It prints `VERDICT: PASS` (exit 0), `INCOMPLETE` (exit 2: nothing arrived, or a listed type did not), or `FAIL` (exit 1). Without `--until-types`, stop it with `SIGTERM` in teardown Phase A; that is a normal end.
 
 Then the quick tunnel, for this process only:
 
@@ -268,7 +278,7 @@ Run teardown as a `finally`-style two-phase procedure whenever the session finis
 Always execute Phase A before reporting any error or `BLOCKED_*` status, even when webhook deletion fails/429s or key revocation needs a person:
 
 1. Stop the `cloudflared` process immediately so the public quick tunnel is closed and local port 8787 is no longer exposed. Confirm the process has exited.
-2. Stop the local webhook listener (`pnpm harness record revenuecat webhook`). Leave its output in the state directory. Do not copy it into the repo.
+2. Stop the local webhook listener (`pnpm harness record revenuecat webhook --unattended`) with `SIGTERM` if it has not already ended. Leave its output in the state directory. Do not copy it into the repo.
 
 ### Phase B — Remote cleanup (only after Phase A confirms local processes are stopped)
 
@@ -292,4 +302,4 @@ A signing secret that gets committed has to belong to this throwaway project, an
 
 Write `poc/5/rn-recorder/results/runs/<run-id>/report.md` as in [approvals.md](./approvals.md). Status is `BLOCKED_APPROVAL`, `BLOCKED_ENV`, `BLOCKED_NEEDS_HUMAN`, `BLOCKED_CREDENTIALS`, `BLOCKED_RATE_LIMIT`, `FAIL`, or `PASS`.
 
-The report may include the plan name you read, the MTR figure, `expected_cost_usd_per_month`, `signing_secret_present` (`yes` or `no`), which trigger was sent, and which event types arrived. It must not include an API key, a signing secret, the webhook authorization value, a raw webhook body, or a tunnel credential. `TEST` arrived or did not. Test Store webhooks arrived or did not, by type. That measurement is the point of the first run.
+The report may include the plan name you read, the MTR figure, `expected_cost_usd_per_month`, `signing_secret_present` (`yes` or `no`), which trigger was sent, the recorder's `VERDICT` and `end_reason`, the `rejected` counts, and which event types arrived. It must not include an API key, a signing secret, the webhook authorization value, a raw webhook body, or a tunnel credential. `TEST` arrived or did not. Test Store webhooks arrived or did not, by type. That measurement is the point of the first run.

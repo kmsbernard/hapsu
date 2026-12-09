@@ -172,7 +172,7 @@ export async function runVerify(args: readonly string[]): Promise<number> {
     const automated = manifest.senders.filter((s) => s.automated);
     if (hasVendor && automated.length === 0) {
       console.log(
-        `BLOCKED_NEEDS_HUMAN: ${service.service} ingest level 2 — start \`pnpm harness record ${service.protocol}\`, expose via tunnel, and trigger deliveries in the vendor dashboard/sandbox.`,
+        `BLOCKED_NEEDS_HUMAN: ${service.service} ingest level 2 — start \`pnpm harness record ${service.protocol} --unattended --confirm-live --port N --out DIR\` (after the tunnel approval; \`--dry-run\` prints the plan), expose it via tunnel, and trigger deliveries in the vendor dashboard/sandbox.`,
       );
       return 2;
     }
