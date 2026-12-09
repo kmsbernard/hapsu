@@ -258,6 +258,12 @@ export interface DriftEvaluationOptions {
   /** When true, run `recordAndSnapshot` even if `latestVersion === sender.version` (same-pin coverage check). */
   readonly samePin?: boolean | undefined;
   /**
+   * Optional explicit candidate version to compare against (e.g. from `--candidate-version`
+   * alongside `--candidate-dir`). When set, avoids querying the package registry for `latest`
+   * and enforces strict Format 2 provenance matching `sender.version === candidateVersion`.
+   */
+  readonly candidateVersion?: string | undefined;
+  /**
    * When true, invoke `recordAndSnapshot` for non-automated senders (e.g. React Native senders
    * compared against a supplied `--candidate-dir`) instead of short-circuiting to
    * `NATIVE_UPDATE_DUE`. Leave false/unset for automated scratch runs so non-automated senders
@@ -338,27 +344,45 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
         continue;
       }
 
-      const reg = await fetchLatestRegistryVersion(registry, sender.package, fetchImpl);
-      if (!reg.ok || !reg.latestVersion) {
-        if (!options.samePin) {
+      let effectiveLatest: string;
+      if (options.candidateVersion) {
+        if (options.samePin && options.candidateVersion !== sender.version) {
           results.push({
             protocol: manifest.protocol,
             sender: sender.id,
             runtime: sender.runtime,
             package: sender.package,
             pinnedVersion: sender.version,
-            latestVersion: null,
+            latestVersion: options.candidateVersion,
             verdict: "CHECK_ERROR",
-            detail: `Registry check failed for ${sender.package}: ${reg.error ?? "unknown error"}`,
+            detail: `--same-pin requires --candidate-version to match pinned version ${sender.version} (got ${options.candidateVersion})`,
             diffs: [],
           });
           continue;
         }
+        effectiveLatest = options.candidateVersion;
+      } else {
+        const reg = await fetchLatestRegistryVersion(registry, sender.package, fetchImpl);
+        if (!reg.ok || !reg.latestVersion) {
+          if (!options.samePin) {
+            results.push({
+              protocol: manifest.protocol,
+              sender: sender.id,
+              runtime: sender.runtime,
+              package: sender.package,
+              pinnedVersion: sender.version,
+              latestVersion: null,
+              verdict: "CHECK_ERROR",
+              detail: `Registry check failed for ${sender.package}: ${reg.error ?? "unknown error"}`,
+              diffs: [],
+            });
+            continue;
+          }
+        }
+        effectiveLatest = options.samePin ? sender.version : (reg.latestVersion as string);
       }
 
-      const effectiveLatest = options.samePin ? sender.version : (reg.latestVersion as string);
-
-      if (!options.samePin && effectiveLatest === sender.version) {
+      if (!options.samePin && !options.candidateVersion && effectiveLatest === sender.version) {
         results.push({
           protocol: manifest.protocol,
           sender: sender.id,
@@ -548,6 +572,7 @@ export interface ParsedDriftArgs {
   readonly protocol?: string | undefined;
   readonly sender?: string | undefined;
   readonly candidateDir?: string | undefined;
+  readonly candidateVersion?: string | undefined;
   readonly baselineDir?: string | undefined;
   readonly checkVersionsOnly: boolean;
   readonly recordScratch?: boolean | undefined;
@@ -566,6 +591,7 @@ export function parseDriftArgs(
   let protocol: string | undefined;
   let sender: string | undefined;
   let candidateDir: string | undefined;
+  let candidateVersion: string | undefined;
   let baselineDir: string | undefined;
   let checkVersionsOnly = false;
   let recordScratch = false;
@@ -591,6 +617,13 @@ export function parseDriftArgs(
       const v = arg === "--candidate-dir" ? args[++i] : arg.slice("--candidate-dir=".length);
       if (!v) return { ok: false, error: "--candidate-dir requires a directory path" };
       candidateDir = v;
+    } else if (arg === "--candidate-version" || arg.startsWith("--candidate-version=")) {
+      const v =
+        arg === "--candidate-version" ? args[++i] : arg.slice("--candidate-version=".length);
+      if (!v || v.startsWith("-")) {
+        return { ok: false, error: "--candidate-version requires a version string" };
+      }
+      candidateVersion = v;
     } else if (arg === "--baseline-dir" || arg.startsWith("--baseline-dir=")) {
       const v = arg === "--baseline-dir" ? args[++i] : arg.slice("--baseline-dir=".length);
       if (!v) return { ok: false, error: "--baseline-dir requires a directory path" };
@@ -638,6 +671,12 @@ export function parseDriftArgs(
       error: "--candidate-dir requires both --protocol and --sender",
     };
   }
+  if (candidateVersion && !candidateDir) {
+    return {
+      ok: false,
+      error: "--candidate-version requires --candidate-dir",
+    };
+  }
   if (baselineDir && !candidateDir) {
     return {
       ok: false,
@@ -662,6 +701,7 @@ export function parseDriftArgs(
     ...(protocol ? { protocol } : {}),
     ...(sender ? { sender } : {}),
     ...(candidateDir ? { candidateDir } : {}),
+    ...(candidateVersion ? { candidateVersion } : {}),
     ...(baselineDir ? { baselineDir } : {}),
     checkVersionsOnly,
     ...(recordScratch ? { recordScratch: true } : {}),
@@ -699,6 +739,7 @@ export async function runDrift(
     filterSender: parsed.sender,
     checkVersionsOnly: parsed.checkVersionsOnly,
     samePin: parsed.samePin,
+    ...(parsed.candidateVersion ? { candidateVersion: parsed.candidateVersion } : {}),
     ...(parsed.candidateDir
       ? {
           compareNonAutomated: true,

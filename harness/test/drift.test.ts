@@ -2842,4 +2842,142 @@ describe("H26 non-automated RN candidate snapshot comparison (#95)", () => {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   }, 30_000);
+
+  it("supports explicit --candidate-version with --candidate-dir without redundant registry fetches and enforces provenance & --same-pin checks", async () => {
+    // parseDriftArgs validation
+    expect(parseDriftArgs(["--candidate-version", "2.25.0"]).ok).toBe(false);
+    expect(
+      parseDriftArgs([
+        "--protocol",
+        "segment",
+        "--sender",
+        "rn-ios",
+        "--candidate-dir",
+        "/tmp/cand",
+        "--candidate-version",
+      ]).ok,
+    ).toBe(false);
+    const parsedOk = parseDriftArgs([
+      "--protocol",
+      "segment",
+      "--sender",
+      "rn-ios",
+      "--candidate-dir",
+      "/tmp/cand",
+      "--candidate-version=2.25.0",
+    ]);
+    expect(parsedOk.ok).toBe(true);
+    if (parsedOk.ok) expect(parsedOk.candidateVersion).toBe("2.25.0");
+
+    const segRnCommittedDir = path.join(REPO_ROOT, "fixtures/segment/rn-ios/2.24.2/recorded-ios");
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-drift-cand-ver-"));
+    const candDir = path.join(tmpRoot, "cand-2.25.0");
+    const outJson = path.join(tmpRoot, "report.json");
+    try {
+      fs.mkdirSync(candDir, { recursive: true });
+      for (const name of fs.readdirSync(segRnCommittedDir)) {
+        if (!name.endsWith(".json")) continue;
+        const src = path.join(segRnCommittedDir, name);
+        const dst = path.join(candDir, name);
+        if (name.endsWith(".rows.json")) {
+          fs.copyFileSync(src, dst);
+          continue;
+        }
+        const f2 = JSON.parse(fs.readFileSync(src, "utf8")) as {
+          sender: Record<string, unknown>;
+        };
+        f2.sender = { ...f2.sender, version: "2.25.0" };
+        fs.writeFileSync(dst, `${JSON.stringify(f2, null, 2)}\n`, "utf8");
+      }
+
+      let fetchCount = 0;
+      const failIfFetched: typeof fetch = async () => {
+        fetchCount += 1;
+        throw new Error("registry should not be queried when --candidate-version is passed");
+      };
+
+      // 1. Explicit --candidate-version 2.25.0 compares offline with 0 fetches.
+      const okCode = await runDrift(
+        [
+          "--protocol",
+          "segment",
+          "--sender",
+          "rn-ios",
+          "--candidate-dir",
+          candDir,
+          "--candidate-version",
+          "2.25.0",
+          "--no-worker-replay",
+          "--out-json",
+          outJson,
+          "--json",
+        ],
+        { fetchImpl: failIfFetched },
+      );
+      expect(okCode).toBe(0);
+      expect(fetchCount).toBe(0);
+      const okReport = JSON.parse(fs.readFileSync(outJson, "utf8")) as {
+        results: { verdict: string; latestVersion: string; detail: string }[];
+      };
+      expect(okReport.results[0]?.verdict).toBe("COMPATIBLE");
+      expect(okReport.results[0]?.latestVersion).toBe("2.25.0");
+
+      // 2. Provenance mismatch (--candidate-version 2.26.0 vs fixtures labeled 2.25.0) -> CHECK_ERROR (exit 1).
+      const mismatchCode = await runDrift(
+        [
+          "--protocol",
+          "segment",
+          "--sender",
+          "rn-ios",
+          "--candidate-dir",
+          candDir,
+          "--candidate-version",
+          "2.26.0",
+          "--no-worker-replay",
+          "--out-json",
+          outJson,
+          "--json",
+        ],
+        { fetchImpl: failIfFetched },
+      );
+      expect(mismatchCode).toBe(1);
+      expect(fetchCount).toBe(0);
+      const mismatchReport = JSON.parse(fs.readFileSync(outJson, "utf8")) as {
+        results: { verdict: string; detail: string }[];
+      };
+      expect(mismatchReport.results[0]?.verdict).toBe("CHECK_ERROR");
+      expect(mismatchReport.results[0]?.detail).toContain('expected sender.version="2.26.0"');
+
+      // 3. --same-pin with non-pinned --candidate-version -> CHECK_ERROR (exit 1).
+      const badSamePinCode = await runDrift(
+        [
+          "--protocol",
+          "segment",
+          "--sender",
+          "rn-ios",
+          "--candidate-dir",
+          candDir,
+          "--candidate-version",
+          "2.25.0",
+          "--same-pin",
+          "--no-worker-replay",
+          "--out-json",
+          outJson,
+          "--json",
+        ],
+        { fetchImpl: failIfFetched },
+      );
+      expect(badSamePinCode).toBe(1);
+      expect(fetchCount).toBe(0);
+      const badSamePinReport = JSON.parse(fs.readFileSync(outJson, "utf8")) as {
+        results: { verdict: string; detail: string }[];
+      };
+      expect(badSamePinReport.results[0]?.verdict).toBe("CHECK_ERROR");
+      expect(badSamePinReport.results[0]?.detail).toContain(
+        "--same-pin requires --candidate-version",
+      );
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });
