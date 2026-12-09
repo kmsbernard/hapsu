@@ -211,17 +211,22 @@ describe("G-13 autonomous-operation safety", () => {
     const fixture = allowlist.find((entry) => entry.file === "apps/mcp/test/mcp/helpers.ts");
     expect(fixture).toBeDefined();
     const withoutFixture = allowlist.filter((entry) => entry !== fixture);
-    const unlisted = scanSecrets(files, withoutFixture);
+    // The full corpus is checked above. Mutations only need the affected files;
+    // rescanning every fixture for each mutation exceeds CI's per-test timeout.
+    const unlisted = scanSecrets(
+      new Map([["apps/mcp/test/mcp/helpers.ts", files.get("apps/mcp/test/mcp/helpers.ts") ?? ""]]),
+      withoutFixture,
+    );
     expect(unlisted.some((hit) => hit.file === "apps/mcp/test/mcp/helpers.ts")).toBe(true);
     expect(JSON.stringify(unlisted)).not.toContain(fixture?.text ?? "");
 
-    const labeled = new Map(files);
+    const labeled = new Map<string, string>();
     labeled.set("README.md", 'export const WEBHOOK_TOKEN = "wh_tok_secret_value_001";\n');
     expect(scanSecrets(labeled, allowlist).some((hit) => hit.file === "README.md")).toBe(false);
 
     const token = shapedToken("phc_");
     expect(isTokenShaped(token)).toBe(true);
-    const mutated = new Map(files);
+    const mutated = new Map<string, string>();
     mutated.set("README.md", `${files.get("README.md") ?? ""}\n${token}\n`);
     const hits = scanSecrets(mutated, allowlist);
     expect(hits.some((hit) => hit.file === "README.md" && hit.rule === "posthog")).toBe(true);

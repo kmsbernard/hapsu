@@ -36,3 +36,5 @@ On Node 24.11.1 / pnpm 10.33.0:
 - Independent agent review found and verified fixes for G2 refresh ordering, nested Markdown fences, and document-to-runtime protected-resource consistency; 96 targeted tests passed independently.
 
 An existing proxy fake-timer test timed out once during an intermediate full run; it passed in the final full run without changing that test. Preflight reported existing live-environment blockers (including absent local seed ledger/cost approval); no live Cloudflare/vendor verification was claimed or performed. Those runs are outside this tracking migration. Formal independent review and hosted CI results are recorded in the pull request.
+
+The first hosted CI run of the final review commit exceeded the existing 5-second secret-scan test limit (5.929 s); it did not report a secret. The test now scans all tracked files once, then checks mutation cases only on their affected files. The scanner, allowlist, assertions and timeout are unchanged. The local checks package passed after this optimization; hosted CI was rerun.
