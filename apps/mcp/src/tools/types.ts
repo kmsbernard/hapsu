@@ -4,6 +4,7 @@
  */
 
 import type { z } from "zod";
+import type { QuarantineStore } from "../quarantine/index.ts";
 import type { QueryEngine } from "../sql/engine.ts";
 
 /** What every tool handler receives besides its validated input. */
@@ -23,6 +24,8 @@ export interface ToolContext {
   /** Per-query timeout; the engine clamps it to 30 s. */
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
+  /** Optional read-only handle to `hapsu-ingest`'s `QuarantineCounters` DO for `get_status`. */
+  readonly quarantineStore?: QuarantineStore;
 }
 
 /**

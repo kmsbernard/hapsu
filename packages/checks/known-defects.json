@@ -1,12 +1,3 @@
 {
-  "pins": [
-    {
-      "id": "m10-quarantine-not-visible",
-      "kind": "defect",
-      "issue": 65,
-      "description": "get_status does not report quarantined events per reason and day",
-      "layer": "MCP get_status. There is no quarantine store yet, so the pin is the tool result, not a live count.",
-      "test": "apps/mcp/test/known-defects/m10-quarantine.test.ts"
-    }
-  ]
+  "pins": []
 }

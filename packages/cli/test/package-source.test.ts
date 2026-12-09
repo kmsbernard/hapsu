@@ -137,8 +137,20 @@ describe("packaged Workers", () => {
           { binding: "IDENTITY_EDGES_STREAM", stream: streamIds.identity_edges },
         ]);
         expect(config.exports).toHaveProperty("WriteKeyQuota");
+        expect(config.exports).toHaveProperty("QuarantineCounters");
       }
-      if (app === "mcp") expect(config.exports).toHaveProperty("ToolResultCache");
+      if (app === "mcp") {
+        expect(config.exports).toHaveProperty("ToolResultCache");
+        expect(config.durable_objects).toEqual({
+          bindings: [
+            {
+              name: "QUARANTINE_COUNTERS",
+              class_name: "QuarantineCounters",
+              script_name: names.worker.ingest,
+            },
+          ],
+        });
+      }
       if (app === "jobs") {
         expect(config.workflows).toMatchObject([
           { name: names.ttlWorkflow },

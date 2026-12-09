@@ -6,6 +6,14 @@
 
 import { z } from "zod";
 import {
+  QUARANTINE_RECENT_DAYS,
+  QUARANTINE_RETENTION_DAYS,
+  type QuarantineStatus,
+  summarizeQuarantineRows,
+  unavailableQuarantineStatus,
+  windowSinceDay,
+} from "../quarantine/index.ts";
+import {
   EDGES_TABLE,
   EVENTS_TABLE,
   EXPECTED_VISIBILITY_SECONDS,
@@ -70,20 +78,26 @@ export const getStatusTool = defineTool({
   description:
     "Checks whether data is arriving and what range is queryable: per table (events, identity_edges) the " +
     "latest __ingest_ts and received_at, the lag behind now, the oldest retained __ingest_ts, an approximate " +
-    "row count (COUNT(*), so at-least-once duplicates are included), and counts of events rows with " +
+    "row count (COUNT(*), so at-least-once duplicates are included), counts of events rows with " +
     `time_basis = 'reset_past' (retained and the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, ` +
-    "i.e. __ingest_ts >= UTC midnight 6 days ago, flagging >30-day events clamped to arrival time). Use it " +
-    "before analysis when results look empty, stale, or unexpectedly spiked; new events take about " +
+    "i.e. __ingest_ts >= UTC midnight 6 days ago, flagging >30-day events clamped to arrival time), and " +
+    `quarantined/discarded ingest event counts per reason and UTC day (last ${QUARANTINE_RETENTION_DAYS} UTC ` +
+    `days and recent ${QUARANTINE_RECENT_DAYS} UTC days). Use it before analysis when results look empty, ` +
+    "stale, missing a class of events, or unexpectedly spiked; new events take about " +
     `${EXPECTED_VISIBILITY_SECONDS} s to become queryable.`,
   input: getStatusInput,
   cacheTtlSeconds: 300,
   async handler(input, ctx) {
-    const sql = getStatusSql(ctx, effectiveProject(input, ctx));
-    const run = await runToolQuery("get_status", ctx, sql);
+    const project = effectiveProject(input, ctx);
+    const now = ctx.now();
+    const sql = getStatusSql(ctx, project);
+    const [run, quarantineResult] = await Promise.all([
+      runToolQuery("get_status", ctx, sql),
+      readQuarantineStatus(ctx, project, now),
+    ]);
     if (!run.ok) return run.failure;
     const { result } = run;
     const columns = columnNames(result);
-    const now = ctx.now();
     const recentSinceIso = resetPastRecentSince(now).toISOString();
 
     const at = (name: string) => columns.indexOf(name);
@@ -119,6 +133,24 @@ export const getStatusTool = defineTool({
       });
     }
 
+    const quarantine = quarantineResult.status;
+    if (quarantineResult.errorWarning) {
+      warnings.push(quarantineResult.errorWarning);
+    } else if (quarantine.available && (quarantine.quarantined_total ?? 0) > 0) {
+      const topReasons = Object.entries(quarantine.by_reason)
+        .slice(0, 5)
+        .map(([reason, count]) => `${reason}=${count}`)
+        .join(", ");
+      warnings.push({
+        code: "quarantined_events_present",
+        message:
+          `${quarantine.quarantined_total} event(s) were quarantined in the last ${quarantine.retention_days} UTC days ` +
+          `(${quarantine.recent_7d_quarantined ?? 0} in the ${quarantine.recent_window_days} UTC calendar days including today, since ${quarantine.recent_since_day}; ` +
+          `top reasons: ${topReasons}). ` +
+          "Quarantined events are answered HTTP 200 by ingest and not stored in Basin; inspect data.quarantine.by_reason and data.quarantine.by_day.",
+      });
+    }
+
     return success("get_status", {
       columns,
       rows: result.rows,
@@ -131,6 +163,7 @@ export const getStatusTool = defineTool({
           recent_window_days: RESET_PAST_RECENT_DAYS,
           recent_since: recentSinceIso,
         },
+        quarantine,
         retention: {
           ttl_days: TTL_DAYS,
           cutoff: `${formatUtcMinute(new Date(now.getTime() - TTL_DAYS * DAY_MS))} UTC`,
@@ -143,11 +176,58 @@ export const getStatusTool = defineTool({
         "approx_rows counts rows, including at-least-once duplicates; count events with COUNT(DISTINCT event_id).",
         "A NULL latest_ingest_ts means no rows in the retained range (for the selected project).",
         `reset_past_rows (and reset_past_rows_7d for the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, __ingest_ts >= ${recentSinceIso}) counts events older than 30 days whose occurred_at was clamped to received_at (original_at preserved).`,
+        `data.quarantine reports per-reason and per-UTC-day quarantined and intentionally discarded ingest counts over the last ${quarantine.retention_days} UTC days (recent ${quarantine.recent_window_days}d since ${quarantine.recent_since_day}); quarantined events return HTTP 200 and are not stored in Basin.`,
       ],
       query: executedQuery(result),
     });
   },
 });
+
+async function readQuarantineStatus(
+  ctx: ToolContext,
+  project: string | undefined,
+  now: Date,
+): Promise<{ readonly status: QuarantineStatus; readonly errorWarning?: Issue }> {
+  if (!ctx.quarantineStore) {
+    return {
+      status: unavailableQuarantineStatus(
+        "quarantine counter store is not configured in this environment",
+        { now },
+      ),
+    };
+  }
+  try {
+    const sinceDay = windowSinceDay(now, QUARANTINE_RETENTION_DAYS);
+    const reply = await ctx.quarantineStore.query({
+      ...(project !== undefined ? { project_id: project } : {}),
+      since_day: sinceDay,
+    });
+    return {
+      status: summarizeQuarantineRows(reply.rows, {
+        now,
+        retentionDays: reply.retention_days,
+        recentWindowDays: QUARANTINE_RECENT_DAYS,
+      }),
+    };
+  } catch (err) {
+    const label =
+      err instanceof Error && err.name === "QuarantineStoreTimeout"
+        ? "timeout"
+        : err instanceof Error && err.message === "malformed_reply"
+          ? "malformed_reply"
+          : err instanceof Error
+            ? err.name
+            : typeof err;
+    const reason = `quarantine counter store read failed (${label})`;
+    return {
+      status: unavailableQuarantineStatus(reason, { now }),
+      errorWarning: {
+        code: "quarantine_counts_unavailable",
+        message: `Quarantine and discarded event counters could not be read (${label}); quarantined events may be present.`,
+      },
+    };
+  }
+}
 
 function parseRowCount(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;

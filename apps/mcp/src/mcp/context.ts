@@ -1,4 +1,5 @@
 import type { Env } from "../env.ts";
+import { quarantineStoreFromNamespace } from "../quarantine/index.ts";
 import { basinSqlClientFromEnv } from "../sql/basin.ts";
 import type { QueryEngine, QueryError, Result } from "../sql/engine.ts";
 import { maxScanBytesFromEnv } from "../sql/guarded.ts";
@@ -28,6 +29,9 @@ export function toolContextFromEnv(env: Env, signal?: AbortSignal): ToolContext 
     engine = unconfiguredEngine(err instanceof Error ? err.message : String(err));
   }
   const defaultProjectId = env.DEFAULT_PROJECT_ID?.trim();
+  const quarantineStore = env.QUARANTINE_COUNTERS
+    ? quarantineStoreFromNamespace(env.QUARANTINE_COUNTERS)
+    : undefined;
   return {
     engine,
     namespace: env.HAPSU_NAMESPACE?.trim() || DEFAULT_NAMESPACE,
@@ -35,5 +39,6 @@ export function toolContextFromEnv(env: Env, signal?: AbortSignal): ToolContext 
     maxScanBytes: maxScanBytesFromEnv(env),
     now: () => new Date(),
     ...(signal ? { signal } : {}),
+    ...(quarantineStore ? { quarantineStore } : {}),
   };
 }

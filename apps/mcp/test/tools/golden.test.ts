@@ -23,6 +23,7 @@ import listPropertyKeys from "../../../../poc/1/golden/tools/list_property_keys.
 import resolveIdentity from "../../../../poc/1/golden/tools/resolve_identity.json";
 import runSql from "../../../../poc/1/golden/tools/run_sql.json";
 import { toolContextFromEnv } from "../../src/mcp/context.ts";
+import { unavailableQuarantineStatus } from "../../src/quarantine/index.ts";
 import type {
   ExplainResult,
   QueryEngine,
@@ -117,7 +118,12 @@ function expectedResponse(file: GoldenFile, c: GoldenCase): unknown {
     }
     if (file.tool === "resolve_identity") expected.query.sql = revisedSql(expected.query.sql);
     if (file.tool === "get_status") {
-      const recentSinceIso = resetPastRecentSince(new Date(file.now)).toISOString();
+      const now = new Date(file.now);
+      const recentSinceIso = resetPastRecentSince(now).toISOString();
+      const quarantine = unavailableQuarantineStatus(
+        "quarantine counter store is not configured in this environment",
+        { now },
+      );
       expected.query.sql = revisedGetStatusSql(expected.query.sql, file.now);
       if (expected.data) {
         expected.data.reset_past = {
@@ -126,10 +132,12 @@ function expectedResponse(file: GoldenFile, c: GoldenCase): unknown {
           recent_window_days: RESET_PAST_RECENT_DAYS,
           recent_since: recentSinceIso,
         };
+        expected.data.quarantine = quarantine;
       }
       expected.notes = [
         ...(expected.notes ?? []),
         `reset_past_rows (and reset_past_rows_7d for the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, __ingest_ts >= ${recentSinceIso}) counts events older than 30 days whose occurred_at was clamped to received_at (original_at preserved).`,
+        `data.quarantine reports per-reason and per-UTC-day quarantined and intentionally discarded ingest counts over the last ${quarantine.retention_days} UTC days (recent ${quarantine.recent_window_days}d since ${quarantine.recent_since_day}); quarantined events return HTTP 200 and are not stored in Basin.`,
       ];
     }
   }
