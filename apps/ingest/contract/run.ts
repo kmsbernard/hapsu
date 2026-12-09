@@ -17,11 +17,11 @@
  *   senders (or `--tls`), failing closed with `BLOCKED_ENV` if TLS is unavailable or disabled.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import {
@@ -52,6 +52,62 @@ export interface PythonDriverEntry {
   readonly manifest: ProtocolHarness;
   readonly sender: Sender;
   readonly scriptPath: string;
+  readonly extraPythonPath?: string | undefined;
+}
+
+function normalizePep503Name(name: string): string {
+  return name.toLowerCase().replace(/[-_.]+/g, "-");
+}
+
+/**
+ * Rewrites a PEP 723 inline-script dependency pin for `packageName` in a scratch copy of a
+ * Python driver script without touching the committed file. Throws if the PEP 723 block or
+ * target dependency cannot be found so a scratch run can never silently reuse the old pin.
+ */
+export function rewritePep723PackagePin(
+  scriptSource: string,
+  packageName: string,
+  targetVersion: string,
+): string {
+  const trimmedVersion = targetVersion.trim();
+  if (!trimmedVersion) {
+    throw new Error("rewritePep723PackagePin requires a non-empty targetVersion");
+  }
+  const lines = scriptSource.split("\n");
+  const startIdx = lines.findIndex((l) => /^#\s*\/\/\/\s*script\s*$/.test(l));
+  if (startIdx === -1) {
+    throw new Error("Missing PEP 723 `# /// script` header");
+  }
+  const endIdx = lines.findIndex((l, idx) => idx > startIdx && /^#\s*\/\/\/\s*$/.test(l));
+  if (endIdx === -1) {
+    throw new Error("Unterminated PEP 723 `# ///` header");
+  }
+
+  const wantedNorm = normalizePep503Name(packageName);
+  let replaced = false;
+  const specRe = /^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]+\])?(.*)$/;
+
+  for (let i = startIdx + 1; i < endIdx; i++) {
+    const line = lines[i] as string;
+    if (!line.includes("dependencies") && !line.trimStart().startsWith('# "')) continue;
+    lines[i] = line.replace(/"([^"]+)"/g, (full, inner: string) => {
+      const m = specRe.exec(inner.trim());
+      if (!m?.[1]) return full;
+      if (normalizePep503Name(m[1]) !== wantedNorm) return full;
+      replaced = true;
+      const extras = m[2] ?? "";
+      const nextSpec =
+        trimmedVersion === "latest" ? `${m[1]}${extras}` : `${m[1]}${extras}==${trimmedVersion}`;
+      return `"${nextSpec}"`;
+    });
+  }
+
+  if (!replaced) {
+    throw new Error(
+      `PEP 723 header does not declare a dependency matching package "${packageName}"`,
+    );
+  }
+  return lines.join("\n");
 }
 
 export function discoverPythonDrivers(
@@ -78,6 +134,7 @@ export interface ParsedContractArgs {
   readonly mode: "payloads" | "faults";
   readonly upstream: "worker" | "stub";
   readonly outDir?: string | undefined;
+  readonly sdkVersion?: string | undefined;
   readonly forceTls: boolean;
   readonly noTls: boolean;
   readonly writeCommittedResults: boolean;
@@ -89,6 +146,7 @@ export function parseContractArgs(argv: readonly string[]): ParsedContractArgs {
   let mode: "payloads" | "faults" = "faults";
   let upstream: "worker" | "stub" = "worker";
   let outDir: string | undefined;
+  let sdkVersion: string | undefined;
   let forceTls = false;
   let noTls = false;
   let writeCommittedResults = false;
@@ -116,6 +174,10 @@ export function parseContractArgs(argv: readonly string[]): ParsedContractArgs {
       const val = arg === "--out" ? argv[++i] : arg.slice("--out=".length);
       if (!val) fail("--out requires a directory path");
       outDir = resolve(val);
+    } else if (arg === "--sdk-version" || arg.startsWith("--sdk-version=")) {
+      const val = arg === "--sdk-version" ? argv[++i] : arg.slice("--sdk-version=".length);
+      if (!val) fail("--sdk-version requires a version string");
+      sdkVersion = val.trim();
     } else if (arg === "--tls") {
       forceTls = true;
     } else if (arg === "--no-tls") {
@@ -139,6 +201,7 @@ export function parseContractArgs(argv: readonly string[]): ParsedContractArgs {
     mode,
     upstream,
     outDir,
+    ...(sdkVersion ? { sdkVersion } : {}),
     forceTls,
     noTls,
     writeCommittedResults,
@@ -650,8 +713,15 @@ function runSdkDriver(
   tls: LocalTlsMaterial | null,
 ): Promise<number> {
   return new Promise((resolvePromise) => {
+    const existingPythonPath = process.env.PYTHONPATH;
+    const pythonPath = entry.extraPythonPath
+      ? existingPythonPath
+        ? `${entry.extraPythonPath}${delimiter}${existingPythonPath}`
+        : entry.extraPythonPath
+      : existingPythonPath;
     const childEnv: NodeJS.ProcessEnv = {
       ...process.env,
+      ...(pythonPath ? { PYTHONPATH: pythonPath } : {}),
       HAPSU_CONTRACT_CONTROL: controlUrl,
       HAPSU_CONTRACT_PROTOCOL: entry.manifest.protocol,
       HAPSU_CONTRACT_SENDER: entry.sender.id,
@@ -733,7 +803,42 @@ async function main() {
     fail(err instanceof Error ? err.message : String(err));
   }
 
-  const tls = preflight(selected, opts);
+  let scratchScriptDir: string | null = null;
+  if (opts.sdkVersion) {
+    if (selected.length !== 1) {
+      fail(`--sdk-version requires exactly one selected driver (matched ${selected.length})`);
+    }
+    const target = selected[0] as PythonDriverEntry;
+    if (!target.sender.package) {
+      fail(
+        `--sdk-version requires sender ${target.manifest.protocol}/${target.sender.id} to declare a package name`,
+      );
+    }
+    scratchScriptDir = mkdtempSync(join(tmpdir(), "hapsu-contract-sdk-ver-"));
+    const scratchScriptPath = join(scratchScriptDir, basename(target.scriptPath));
+    const rewritten = rewritePep723PackagePin(
+      readFileSync(target.scriptPath, "utf8"),
+      target.sender.package,
+      opts.sdkVersion,
+    );
+    writeFileSync(scratchScriptPath, rewritten, "utf8");
+    selected = [
+      {
+        ...target,
+        sender: { ...target.sender, version: opts.sdkVersion },
+        scriptPath: scratchScriptPath,
+        extraPythonPath: dirname(target.scriptPath),
+      },
+    ];
+  }
+
+  let tls: LocalTlsMaterial | null = null;
+  try {
+    tls = preflight(selected, opts);
+  } catch (err) {
+    if (scratchScriptDir) rmSync(scratchScriptDir, { recursive: true, force: true });
+    throw err;
+  }
   const outDir = opts.outDir ?? mkdtempSync(join(tmpdir(), "hapsu-python-record-"));
   console.log(
     `contract: mode=${opts.mode} upstream=${opts.upstream} protocols=${selected.map((d) => d.manifest.protocol).join(",")} out=${outDir}`,
@@ -752,6 +857,7 @@ async function main() {
     await control?.close();
     await Promise.allSettled(Object.values(harnesses).map((h) => h.close()));
     tls?.cleanup();
+    if (scratchScriptDir) rmSync(scratchScriptDir, { recursive: true, force: true });
   };
   process.on("SIGINT", () => {
     shutdown().finally(() => process.exit(130));

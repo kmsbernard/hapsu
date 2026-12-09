@@ -9,6 +9,8 @@ export function parseWebRecorderArgs(argv) {
   let outDir = null;
   let profiles = null;
   let writeCommitted = false;
+  let assetsRoot = null;
+  let sdkVersion = null;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -31,6 +33,14 @@ export function parseWebRecorderArgs(argv) {
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
+    } else if (arg === "--assets-root" || arg.startsWith("--assets-root=")) {
+      const val = arg === "--assets-root" ? argv[++i] : arg.slice("--assets-root=".length);
+      if (!val) throw new Error("--assets-root requires a directory path");
+      assetsRoot = resolve(val);
+    } else if (arg === "--sdk-version" || arg.startsWith("--sdk-version=")) {
+      const val = arg === "--sdk-version" ? argv[++i] : arg.slice("--sdk-version=".length);
+      if (!val) throw new Error("--sdk-version requires a version string");
+      sdkVersion = val.trim();
     } else if (arg === "--write-committed") {
       writeCommitted = true;
     } else if (arg.startsWith("-")) {
@@ -39,7 +49,15 @@ export function parseWebRecorderArgs(argv) {
       protocolFilter = arg;
     }
   }
-  return { protocolFilter, mode, outDir, profiles, writeCommitted };
+  return {
+    protocolFilter,
+    mode,
+    outDir,
+    profiles,
+    writeCommitted,
+    ...(assetsRoot ? { assetsRoot } : {}),
+    ...(sdkVersion ? { sdkVersion } : {}),
+  };
 }
 
 export function discoverWebSenders(manifests = BUILTIN_PROTOCOLS) {

@@ -111,12 +111,13 @@ export async function runWebRecorder(options = {}) {
     : ALL_PROFILES;
 
   // Preload static JS assets declared by manifests + shared client.js.
+  const assetsBaseDir = options.assetsRoot ? resolve(options.assetsRoot) : RECORDER_DIR;
   const files = new Map();
   files.set("/client.js", await readFile(new URL("./client.js", import.meta.url)));
   for (const entry of selectedEntries) {
     for (const [urlPath, relFile] of Object.entries(entry.driver.assets)) {
       if (!files.has(urlPath)) {
-        files.set(urlPath, await readFile(new URL(relFile, import.meta.url)));
+        files.set(urlPath, await readFile(resolve(assetsBaseDir, relFile)));
       }
     }
   }
@@ -198,11 +199,13 @@ export async function runWebRecorder(options = {}) {
     }
 
     const sdkPkg = entry.sender.package ?? entry.manifest.protocol;
+    const effectiveVersion =
+      options.sdkVersion ?? pins.devDependencies?.[sdkPkg] ?? entry.sender.version;
     activeRecording = {
       started_ms: Date.now(),
       recorded: {
         sdk: sdkPkg,
-        version: pins.devDependencies?.[sdkPkg] ?? entry.sender.version,
+        version: effectiveVersion,
         mode: variant.id,
         profile,
         device,
@@ -639,7 +642,7 @@ export async function runWebRecorder(options = {}) {
         fixturesRoot,
         entry.manifest.protocol,
         entry.sender.id,
-        entry.sender.version,
+        options.sdkVersion ?? entry.sender.version,
         "recorded",
       );
       await mkdir(f2Dir, { recursive: true });

@@ -25,6 +25,7 @@ export interface NormalizedWireRequest {
   readonly routeKind: "ingest" | "aux" | "unknown";
   readonly status: number;
   readonly headers: Readonly<Record<string, string>>;
+  readonly scenario?: string | undefined;
   readonly callType?: string | undefined;
   readonly json?: unknown;
   /** Optional per-event payload projections for batched requests (kept separate from HTTP request counts). */
@@ -55,6 +56,26 @@ export interface NormalizedRecordingSnapshot {
   readonly rows: readonly NormalizedCanonicalRow[];
   readonly rejectedCount: number;
   readonly faults?: readonly NormalizedFaultOutcome[] | undefined;
+  /** Optional explicit list of recorded scenario names for scenario-coverage alignment checks. */
+  readonly scenarios?: readonly string[] | undefined;
+}
+
+export interface ScenarioCoverageAlignment {
+  readonly aligned: boolean;
+  readonly baselineScenarios: readonly string[];
+  readonly candidateScenarios: readonly string[];
+  readonly sharedScenarios: readonly string[];
+  readonly missingInCandidate: readonly string[];
+  readonly extraInCandidate: readonly string[];
+  readonly baselineCoverageRatio: number;
+}
+
+export interface WorkerReplaySummary {
+  readonly replayedFixtures: number;
+  readonly adaptedFixtures: number;
+  readonly unadaptedFixtures: number;
+  readonly rowsProduced: number;
+  readonly rejectedCount: number;
 }
 
 export interface DriftDiffItem {
@@ -67,6 +88,7 @@ export interface DriftDiffItem {
     | "canonical_row"
     | "context_key"
     | "fault"
+    | "scenario_coverage"
     | "rejected_or_lost";
   readonly severity: "addition" | "review" | "breaking";
   readonly detail: string;
@@ -75,6 +97,7 @@ export interface DriftDiffItem {
 export interface NormalizedDriftComparison {
   readonly verdict: "COMPATIBLE" | "COMPATIBLE_WITH_ADDITIONS" | "NEEDS_REVIEW" | "BROKEN";
   readonly diffs: readonly DriftDiffItem[];
+  readonly scenarioAlignment: ScenarioCoverageAlignment;
 }
 
 export interface SenderDriftResult {
@@ -87,6 +110,10 @@ export interface SenderDriftResult {
   readonly verdict: DriftVerdict;
   readonly detail: string;
   readonly diffs: readonly DriftDiffItem[];
+  readonly baselineSource?: "committed" | "same-pin-fresh" | "custom-dir" | undefined;
+  readonly scenarioAlignment?: ScenarioCoverageAlignment | undefined;
+  readonly committedSamePinAlignment?: ScenarioCoverageAlignment | undefined;
+  readonly workerReplay?: WorkerReplaySummary | undefined;
 }
 
 export interface DriftReport {
@@ -176,6 +203,146 @@ export function classifyRetryAttempts(attempts: number, delivered: boolean): Ret
 }
 
 /**
+ * Extracts sorted unique scenario names from a snapshot (using `snapshot.scenarios` when
+ * supplied, otherwise collecting non-empty `req.scenario` fields).
+ */
+export function extractSnapshotScenarios(snapshot: NormalizedRecordingSnapshot): readonly string[] {
+  const out = new Set<string>();
+  if (snapshot.scenarios && snapshot.scenarios.length > 0) {
+    for (const s of snapshot.scenarios) {
+      const trimmed = s.trim();
+      if (trimmed.length > 0) out.add(trimmed);
+    }
+  } else {
+    for (const req of snapshot.requests) {
+      const trimmed = req.scenario?.trim();
+      if (trimmed && trimmed.length > 0) out.add(trimmed);
+    }
+  }
+  return [...out].sort();
+}
+
+/**
+ * Checks scenario-coverage alignment between a baseline snapshot and a candidate snapshot.
+ * Used both on same-pin fresh recordings (to verify recorder coverage against baseline)
+ * and on pinned-vs-candidate comparisons (to catch dropped or unaligned scenarios).
+ */
+export function checkScenarioCoverageAlignment(
+  baseline: NormalizedRecordingSnapshot,
+  candidate: NormalizedRecordingSnapshot,
+): ScenarioCoverageAlignment {
+  const baselineScenarios = extractSnapshotScenarios(baseline);
+  const candidateScenarios = extractSnapshotScenarios(candidate);
+  const baseSet = new Set(baselineScenarios);
+  const candSet = new Set(candidateScenarios);
+
+  const sharedScenarios = baselineScenarios.filter((s) => candSet.has(s));
+  const missingInCandidate = baselineScenarios.filter((s) => !candSet.has(s));
+  const extraInCandidate = candidateScenarios.filter((s) => !baseSet.has(s));
+  const baselineCoverageRatio =
+    baselineScenarios.length === 0 ? 1 : sharedScenarios.length / baselineScenarios.length;
+  const aligned = missingInCandidate.length === 0 && extraInCandidate.length === 0;
+
+  return {
+    aligned,
+    baselineScenarios,
+    candidateScenarios,
+    sharedScenarios,
+    missingInCandidate,
+    extraInCandidate,
+    baselineCoverageRatio,
+  };
+}
+
+function parseRetryAfterSeconds(raw: unknown, faultId: string): number | null {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return raw;
+  if (typeof raw === "string") {
+    const parsed = Number(raw.trim());
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  const idMatch = /retry-after-(\d+(?:\.\d+)?)s\b/i.exec(faultId);
+  if (idMatch?.[1]) {
+    const parsed = Number(idMatch[1]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return null;
+}
+
+/**
+ * Normalizes fault/retry scenario entries from a recorder or contract JSON report
+ * (`fault_scenarios` array or flat `retry_table` map) into protocol-agnostic
+ * `NormalizedFaultOutcome` items (§11). Delays are checked inside a tolerance band (>= 80%).
+ */
+export function normalizeFaultScenarios(report: unknown): readonly NormalizedFaultOutcome[] {
+  if (typeof report !== "object" || report === null || Array.isArray(report)) return [];
+  const obj = report as Record<string, unknown>;
+  const byId = new Map<string, NormalizedFaultOutcome>();
+
+  const ingestScenario = (faultId: string, raw: Record<string, unknown>) => {
+    const attempts =
+      typeof raw.attempts === "number" && Number.isFinite(raw.attempts) ? raw.attempts : 0;
+    const statuses = Array.isArray(raw.statuses)
+      ? raw.statuses.filter((s): s is number => typeof s === "number")
+      : [];
+    const delivered =
+      typeof raw.delivered === "boolean"
+        ? raw.delivered
+        : typeof raw.outcome === "string"
+          ? raw.outcome === "delivered"
+          : statuses.some((s) => s >= 200 && s < 300);
+
+    const retryAfterSec = parseRetryAfterSeconds(raw.retry_after, faultId);
+    let retryAfterHonored: boolean | null = null;
+    if (retryAfterSec !== null) {
+      if (attempts <= 1) {
+        retryAfterHonored = false;
+      } else if (Array.isArray(raw.delays_s)) {
+        const numericDelays = raw.delays_s.filter(
+          (d): d is number => typeof d === "number" && Number.isFinite(d),
+        );
+        retryAfterHonored =
+          numericDelays.length > 0 && (numericDelays[0] as number) >= retryAfterSec * 0.8;
+      } else if (typeof raw.elapsed_ms === "number" && Number.isFinite(raw.elapsed_ms)) {
+        retryAfterHonored = raw.elapsed_ms >= retryAfterSec * 800;
+      } else {
+        retryAfterHonored = false;
+      }
+    }
+
+    byId.set(faultId, {
+      faultId,
+      attemptClass: classifyRetryAttempts(attempts, delivered),
+      delivered,
+      retryAfterHonored,
+    });
+  };
+
+  if (Array.isArray(obj.fault_scenarios) && obj.fault_scenarios.length > 0) {
+    for (const item of obj.fault_scenarios) {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+      const rec = item as Record<string, unknown>;
+      const id = typeof rec.id === "string" ? rec.id.trim() : "";
+      if (!id) continue;
+      ingestScenario(id, rec);
+    }
+  } else if (
+    typeof obj.retry_table === "object" &&
+    obj.retry_table !== null &&
+    !Array.isArray(obj.retry_table)
+  ) {
+    for (const [key, val] of Object.entries(obj.retry_table as Record<string, unknown>)) {
+      if (typeof val !== "object" || val === null || Array.isArray(val)) continue;
+      const rec = val as Record<string, unknown>;
+      if (typeof rec.attempts === "number") {
+        ingestScenario(key, rec);
+      }
+    }
+  }
+
+  return [...byId.values()].sort((a, b) => a.faultId.localeCompare(b.faultId));
+}
+
+/**
  * Compares a committed fixture snapshot against a candidate SDK version snapshot after
  * normalization (§11). Ignores UUIDs, timestamps, version strings, session/anonymous IDs,
  * and timing jitter.
@@ -185,6 +352,28 @@ export function compareRecordingsNormalized(
   candidate: NormalizedRecordingSnapshot,
 ): NormalizedDriftComparison {
   const diffs: DriftDiffItem[] = [];
+
+  // 0. Scenario-coverage alignment (baseline vs candidate scenarios).
+  const scenarioAlignment = checkScenarioCoverageAlignment(committed, candidate);
+  if (
+    scenarioAlignment.baselineScenarios.length > 0 ||
+    scenarioAlignment.candidateScenarios.length > 0
+  ) {
+    for (const missing of scenarioAlignment.missingInCandidate) {
+      diffs.push({
+        category: "scenario_coverage",
+        severity: "breaking",
+        detail: `Baseline scenario missing in candidate: ${missing}`,
+      });
+    }
+    for (const extra of scenarioAlignment.extraInCandidate) {
+      diffs.push({
+        category: "scenario_coverage",
+        severity: "review",
+        detail: `Extra scenario in candidate not in baseline: ${extra}`,
+      });
+    }
+  }
 
   // 1. New/increased rejected ingest requests or lost/inflated rows (comparing a faults
   //    snapshot with itself must remain COMPATIBLE, B1 & N20).
@@ -469,6 +658,17 @@ export function compareRecordingsNormalized(
       });
     }
   }
+  if (baseFaults.size > 0) {
+    for (const faultId of candFaults.keys()) {
+      if (!baseFaults.has(faultId)) {
+        diffs.push({
+          category: "fault",
+          severity: "review",
+          detail: `New fault case in candidate: ${faultId}`,
+        });
+      }
+    }
+  }
 
   const hasBreaking = diffs.some((d) => d.severity === "breaking");
   const hasReview = diffs.some((d) => d.severity === "review");
@@ -482,7 +682,7 @@ export function compareRecordingsNormalized(
         ? "COMPATIBLE_WITH_ADDITIONS"
         : "COMPATIBLE";
 
-  return { verdict, diffs };
+  return { verdict, diffs, scenarioAlignment };
 }
 
 /**
@@ -510,13 +710,38 @@ export function formatDriftMarkdown(report: DriftReport): string {
       `| \`${r.protocol}\` | \`${r.sender}\` | ${r.package ? `\`${r.package}\`` : "_none_"} | \`${r.pinnedVersion}\` | ${r.latestVersion ? `\`${r.latestVersion}\`` : "_n/a_"} | **${r.verdict}** | ${r.detail.replaceAll("|", "\\|")} |`,
     );
   }
-  const notable = report.results.filter((r) => r.diffs.length > 0);
+  const notable = report.results.filter(
+    (r) =>
+      r.diffs.length > 0 ||
+      r.workerReplay !== undefined ||
+      (r.committedSamePinAlignment !== undefined && !r.committedSamePinAlignment.aligned),
+  );
   if (notable.length > 0) {
     lines.push("", "### Normalized Diff Details", "");
     for (const r of notable) {
       lines.push(
         `#### \`${r.protocol}:${r.sender}\` (${r.pinnedVersion} -> ${r.latestVersion ?? "?"}) — ${r.verdict}`,
       );
+      if (r.baselineSource) {
+        lines.push(`- Baseline source: \`${r.baselineSource}\``);
+      }
+      if (r.scenarioAlignment && r.scenarioAlignment.baselineScenarios.length > 0) {
+        const pct = Math.round(r.scenarioAlignment.baselineCoverageRatio * 100);
+        lines.push(
+          `- Scenario coverage: ${r.scenarioAlignment.sharedScenarios.length}/${r.scenarioAlignment.baselineScenarios.length} baseline scenarios (${pct}%, aligned=${String(r.scenarioAlignment.aligned)})`,
+        );
+      }
+      if (r.committedSamePinAlignment && !r.committedSamePinAlignment.aligned) {
+        const pct = Math.round(r.committedSamePinAlignment.baselineCoverageRatio * 100);
+        lines.push(
+          `- Same-pin fresh vs committed coverage: ${r.committedSamePinAlignment.sharedScenarios.length}/${r.committedSamePinAlignment.baselineScenarios.length} (${pct}%; missing=[${r.committedSamePinAlignment.missingInCandidate.join(", ")}], extra=[${r.committedSamePinAlignment.extraInCandidate.join(", ")}])`,
+        );
+      }
+      if (r.workerReplay) {
+        lines.push(
+          `- Worker replay: ${r.workerReplay.adaptedFixtures}/${r.workerReplay.replayedFixtures} adapted fixture(s), ${r.workerReplay.rowsProduced} row(s), ${r.workerReplay.rejectedCount} rejected`,
+        );
+      }
       for (const d of r.diffs.slice(0, 25)) {
         lines.push(`- [${d.severity}/${d.category}] ${d.detail}`);
       }

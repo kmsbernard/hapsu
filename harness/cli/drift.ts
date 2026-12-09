@@ -11,52 +11,54 @@ import {
   type Format2FixtureFile,
   formatDriftMarkdown,
   type NormalizedCanonicalRow,
+  type NormalizedFaultOutcome,
   type NormalizedRecordingSnapshot,
   type NormalizedWireRequest,
   type ProtocolHarness,
   type RawRequest,
   type Runtime,
+  type ScenarioCoverageAlignment,
   type Sender,
   type SenderDriftResult,
   utf8ToBytes,
+  type WorkerReplaySummary,
 } from "../core/index.ts";
 import { BUILTIN_PROTOCOLS } from "../protocols/index.ts";
 import { BUILTIN_RUNTIMES } from "../runtimes/index.ts";
+import {
+  collectFormat2FixtureFiles,
+  committedContractResultsPath,
+  loadFaultOutcomesFromPaths,
+  recordScratchAndBuildSnapshots,
+  replayFixtureDirThroughWorker,
+  type ScratchRecordMode,
+  type WorkerReplayResult,
+} from "./drift-scratch.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
-function collectJsonFiles(dir: string): string[] {
-  if (!fs.existsSync(dir)) return [];
-  const out: string[] = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...collectJsonFiles(full));
-    else if (
-      entry.isFile() &&
-      entry.name.endsWith(".json") &&
-      !entry.name.endsWith(".rows.json") &&
-      !entry.name.endsWith(".calls.json") &&
-      !entry.name.endsWith(".meta.json") &&
-      entry.name !== "meta.json"
-    ) {
-      out.push(full);
-    }
-  }
-  return out.sort();
+export interface BuildSnapshotOptions {
+  /** Optional offline Worker replay result for candidate/fresh fixtures without `.rows.json`. */
+  readonly workerReplay?: WorkerReplayResult | undefined;
+  /** Optional normalized fault/retry outcomes loaded from a contract/recorder report. */
+  readonly faults?: readonly NormalizedFaultOutcome[] | undefined;
 }
 
 /**
  * Builds a `NormalizedRecordingSnapshot` from a directory of Format 2 fixture files (and any
- * companion `.rows.json` golden snapshots) using `manifest.wire.{classify,decode}` (B1).
+ * companion `.rows.json` golden snapshots, or an offline Worker replay result) using
+ * `manifest.wire.{classify,decode}` (B1).
  */
 export async function buildSnapshotFromFixtureDir(
   manifest: ProtocolHarness,
   dir: string,
+  options: BuildSnapshotOptions = {},
 ): Promise<NormalizedRecordingSnapshot> {
   const requests: NormalizedWireRequest[] = [];
   const rows: NormalizedCanonicalRow[] = [];
+  const scenarios = new Set<string>();
 
-  for (const filePath of collectJsonFiles(dir)) {
+  for (const filePath of collectFormat2FixtureFiles(dir)) {
     let parsed: unknown;
     try {
       parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
@@ -71,6 +73,9 @@ export async function buildSnapshotFromFixtureDir(
       continue;
     }
     const f2 = parsed as Format2FixtureFile;
+    if (f2.scenario && f2.scenario.trim().length > 0) {
+      scenarios.add(f2.scenario.trim());
+    }
     const bodyBytes = f2.request.body_base64
       ? base64ToBytes(f2.request.body_base64)
       : f2.request.body_text
@@ -89,12 +94,14 @@ export async function buildSnapshotFromFixtureDir(
     // across distinct SDK call kinds and splitting/merging batches of identical events stays
     // drift-equivalent. Purely structural (zero protocol or field names hardcoded).
     const wireEvents = cls.kind === "ingest" ? manifest.wire.events(decoded, rawReq) : [];
+    const replayedStatus = options.workerReplay?.statusByFilePath.get(filePath);
     const baseReq = {
       method: rawReq.method,
       path: rawReq.path,
       routeKind: cls.kind,
-      status: f2.response?.status ?? 200,
+      status: replayedStatus ?? f2.response?.status ?? 200,
       headers: rawReq.headers,
+      ...(f2.scenario ? { scenario: f2.scenario } : {}),
     };
 
     const isObjArray = (v: unknown): v is readonly Record<string, unknown>[] =>
@@ -152,32 +159,43 @@ export async function buildSnapshotFromFixtureDir(
       });
     }
 
-    const rowsFile = filePath.replace(/\.json$/, ".rows.json");
-    if (fs.existsSync(rowsFile)) {
-      try {
-        const golden = JSON.parse(fs.readFileSync(rowsFile, "utf8")) as {
-          events?: readonly Record<string, unknown>[];
-        };
-        for (const ev of golden.events ?? []) {
-          const evKind = String(ev.event_kind ?? "");
-          rows.push({
-            callType: evKind ? `${f2.scenario}:${evKind}` : f2.scenario,
-            event_kind: evKind,
-            platform: String(ev.platform ?? ""),
-            time_basis: String(ev.time_basis ?? ""),
-            distinct_id_kind: String(ev.distinct_id_kind ?? ""),
-            ...(ev.context && typeof ev.context === "object"
-              ? { context: ev.context as Record<string, unknown> }
-              : {}),
-          });
+    if (!options.workerReplay) {
+      const rowsFile = filePath.replace(/\.json$/, ".rows.json");
+      if (fs.existsSync(rowsFile)) {
+        try {
+          const golden = JSON.parse(fs.readFileSync(rowsFile, "utf8")) as {
+            events?: readonly Record<string, unknown>[];
+          };
+          for (const ev of golden.events ?? []) {
+            const evKind = String(ev.event_kind ?? "");
+            rows.push({
+              callType: evKind ? `${f2.scenario}:${evKind}` : f2.scenario,
+              event_kind: evKind,
+              platform: String(ev.platform ?? ""),
+              time_basis: String(ev.time_basis ?? ""),
+              distinct_id_kind: String(ev.distinct_id_kind ?? ""),
+              ...(ev.context && typeof ev.context === "object"
+                ? { context: ev.context as Record<string, unknown> }
+                : {}),
+            });
+          }
+        } catch {
+          // ignore unreadable golden companion
         }
-      } catch {
-        // ignore unreadable golden companion
       }
     }
   }
 
-  return { requests, rows, rejectedCount: 0 };
+  const finalRows = options.workerReplay ? [...options.workerReplay.rows] : rows;
+  const rejectedCount = options.workerReplay ? options.workerReplay.rejectedCount : 0;
+
+  return {
+    requests,
+    rows: finalRows,
+    rejectedCount,
+    ...(options.faults && options.faults.length > 0 ? { faults: options.faults } : {}),
+    ...(scenarios.size > 0 ? { scenarios: [...scenarios].sort() } : {}),
+  };
 }
 
 export interface RegistryVersionResult {
@@ -234,11 +252,14 @@ export interface DriftEvaluationOptions {
   readonly filterProtocol?: string | undefined;
   readonly filterSender?: string | undefined;
   readonly checkVersionsOnly?: boolean | undefined;
+  /** When true, run `recordAndSnapshot` even if `latestVersion === sender.version` (same-pin coverage check). */
+  readonly samePin?: boolean | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
   readonly now?: () => Date | undefined;
   /**
    * Optional hook that records an automated sender at `latestVersion` into a scratch directory
-   * and returns both committed and candidate normalized snapshots for `compareRecordingsNormalized`.
+   * (or loads a candidate directory) and returns both baseline and candidate normalized snapshots
+   * for `compareRecordingsNormalized`.
    */
   readonly recordAndSnapshot?: (args: {
     readonly protocol: ProtocolHarness;
@@ -249,6 +270,9 @@ export interface DriftEvaluationOptions {
     readonly candidate: NormalizedRecordingSnapshot;
     readonly committedLabel?: string | undefined;
     readonly candidateLabel?: string | undefined;
+    readonly baselineSource?: "committed" | "same-pin-fresh" | "custom-dir" | undefined;
+    readonly committedSamePinAlignment?: ScenarioCoverageAlignment | undefined;
+    readonly workerReplay?: WorkerReplaySummary | undefined;
   } | null>;
 }
 
@@ -305,28 +329,32 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
 
       const reg = await fetchLatestRegistryVersion(registry, sender.package, fetchImpl);
       if (!reg.ok || !reg.latestVersion) {
-        results.push({
-          protocol: manifest.protocol,
-          sender: sender.id,
-          runtime: sender.runtime,
-          package: sender.package,
-          pinnedVersion: sender.version,
-          latestVersion: null,
-          verdict: "CHECK_ERROR",
-          detail: `Registry check failed for ${sender.package}: ${reg.error ?? "unknown error"}`,
-          diffs: [],
-        });
-        continue;
+        if (!options.samePin) {
+          results.push({
+            protocol: manifest.protocol,
+            sender: sender.id,
+            runtime: sender.runtime,
+            package: sender.package,
+            pinnedVersion: sender.version,
+            latestVersion: null,
+            verdict: "CHECK_ERROR",
+            detail: `Registry check failed for ${sender.package}: ${reg.error ?? "unknown error"}`,
+            diffs: [],
+          });
+          continue;
+        }
       }
 
-      if (reg.latestVersion === sender.version) {
+      const effectiveLatest = options.samePin ? sender.version : (reg.latestVersion as string);
+
+      if (!options.samePin && effectiveLatest === sender.version) {
         results.push({
           protocol: manifest.protocol,
           sender: sender.id,
           runtime: sender.runtime,
           package: sender.package,
           pinnedVersion: sender.version,
-          latestVersion: reg.latestVersion,
+          latestVersion: effectiveLatest,
           verdict: "NO_NEW_VERSION",
           detail: `Pinned ${sender.package}@${sender.version} matches latest registry version`,
           diffs: [],
@@ -341,20 +369,39 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
           runtime: sender.runtime,
           package: sender.package,
           pinnedVersion: sender.version,
-          latestVersion: reg.latestVersion,
+          latestVersion: effectiveLatest,
           verdict: "NATIVE_UPDATE_DUE",
-          detail: `New version ${sender.package}@${reg.latestVersion} available (pinned ${sender.version}); manual device/emulator recording is due`,
+          detail: `New version ${sender.package}@${effectiveLatest} available (pinned ${sender.version}); manual device/emulator recording is due`,
           diffs: [],
         });
         continue;
       }
 
       if (!options.checkVersionsOnly && options.recordAndSnapshot) {
-        const snapshots = await options.recordAndSnapshot({
-          protocol: manifest,
-          sender,
-          latestVersion: reg.latestVersion,
-        });
+        let snapshots: Awaited<
+          ReturnType<NonNullable<DriftEvaluationOptions["recordAndSnapshot"]>>
+        >;
+        try {
+          snapshots = await options.recordAndSnapshot({
+            protocol: manifest,
+            sender,
+            latestVersion: effectiveLatest,
+          });
+        } catch (err) {
+          // A check that could not run is reported as CHECK_ERROR (never as COMPATIBLE, 6.2.common.6).
+          results.push({
+            protocol: manifest.protocol,
+            sender: sender.id,
+            runtime: sender.runtime,
+            package: sender.package,
+            pinnedVersion: sender.version,
+            latestVersion: effectiveLatest,
+            verdict: "CHECK_ERROR",
+            detail: `Scratch recording/replay failed for ${sender.package}@${effectiveLatest}: ${err instanceof Error ? err.message : String(err)}`,
+            diffs: [],
+          });
+          continue;
+        }
         if (snapshots) {
           if (
             snapshots.committed.requests.length === 0 ||
@@ -373,7 +420,7 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
               runtime: sender.runtime,
               package: sender.package,
               pinnedVersion: sender.version,
-              latestVersion: reg.latestVersion,
+              latestVersion: effectiveLatest,
               verdict: "CHECK_ERROR",
               detail: `Cannot compare empty recording snapshot(s): ${emptySides.join("; ")}`,
               diffs: [],
@@ -387,13 +434,19 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
             runtime: sender.runtime,
             package: sender.package,
             pinnedVersion: sender.version,
-            latestVersion: reg.latestVersion,
+            latestVersion: effectiveLatest,
             verdict: cmp.verdict,
             detail:
               cmp.diffs.length === 0
-                ? `${sender.package} ${sender.version} -> ${reg.latestVersion}: normalized recording identical`
-                : `${sender.package} ${sender.version} -> ${reg.latestVersion}: ${cmp.diffs.length} normalized diff(s)`,
+                ? `${sender.package} ${sender.version} -> ${effectiveLatest}: normalized recording identical`
+                : `${sender.package} ${sender.version} -> ${effectiveLatest}: ${cmp.diffs.length} normalized diff(s)`,
             diffs: cmp.diffs,
+            scenarioAlignment: cmp.scenarioAlignment,
+            ...(snapshots.baselineSource ? { baselineSource: snapshots.baselineSource } : {}),
+            ...(snapshots.committedSamePinAlignment
+              ? { committedSamePinAlignment: snapshots.committedSamePinAlignment }
+              : {}),
+            ...(snapshots.workerReplay ? { workerReplay: snapshots.workerReplay } : {}),
           });
           continue;
         }
@@ -405,9 +458,9 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
         runtime: sender.runtime,
         package: sender.package,
         pinnedVersion: sender.version,
-        latestVersion: reg.latestVersion,
+        latestVersion: effectiveLatest,
         verdict: "UPDATE_AVAILABLE",
-        detail: `New version ${sender.package}@${reg.latestVersion} available (pinned ${sender.version}); version-only check — run scratch recording comparison (--candidate-dir) before bumping pin`,
+        detail: `New version ${sender.package}@${effectiveLatest} available (pinned ${sender.version}); version-only check — run scratch recording comparison (--record-scratch or --candidate-dir) before bumping pin`,
         diffs: [],
       });
     }
@@ -426,7 +479,13 @@ export interface ParsedDriftArgs {
   readonly protocol?: string | undefined;
   readonly sender?: string | undefined;
   readonly candidateDir?: string | undefined;
+  readonly baselineDir?: string | undefined;
   readonly checkVersionsOnly: boolean;
+  readonly recordScratch?: boolean | undefined;
+  readonly samePin?: boolean | undefined;
+  readonly mode?: ScratchRecordMode | undefined;
+  readonly profiles?: readonly string[] | undefined;
+  readonly noWorkerReplay?: boolean | undefined;
   readonly json: boolean;
   readonly markdown: boolean;
   readonly outJson?: string | undefined;
@@ -438,7 +497,13 @@ export function parseDriftArgs(
   let protocol: string | undefined;
   let sender: string | undefined;
   let candidateDir: string | undefined;
+  let baselineDir: string | undefined;
   let checkVersionsOnly = false;
+  let recordScratch = false;
+  let samePin = false;
+  let mode: ScratchRecordMode | undefined;
+  let profiles: string[] | undefined;
+  let noWorkerReplay = false;
   let json = false;
   let markdown = false;
   let outJson: string | undefined;
@@ -457,12 +522,38 @@ export function parseDriftArgs(
       const v = arg === "--candidate-dir" ? args[++i] : arg.slice("--candidate-dir=".length);
       if (!v) return { ok: false, error: "--candidate-dir requires a directory path" };
       candidateDir = v;
+    } else if (arg === "--baseline-dir" || arg.startsWith("--baseline-dir=")) {
+      const v = arg === "--baseline-dir" ? args[++i] : arg.slice("--baseline-dir=".length);
+      if (!v) return { ok: false, error: "--baseline-dir requires a directory path" };
+      baselineDir = v;
+    } else if (arg === "--mode" || arg.startsWith("--mode=")) {
+      const v = arg === "--mode" ? args[++i] : arg.slice("--mode=".length);
+      if (v !== "payloads" && v !== "faults") {
+        return { ok: false, error: `--mode must be "payloads" or "faults" (got "${v ?? ""}")` };
+      }
+      mode = v;
+    } else if (arg === "--profiles" || arg.startsWith("--profiles=")) {
+      const v = arg === "--profiles" ? args[++i] : arg.slice("--profiles=".length);
+      const list = (v ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (list.length === 0) {
+        return { ok: false, error: "--profiles requires a comma-separated list of profile names" };
+      }
+      profiles = list;
     } else if (arg === "--out-json" || arg.startsWith("--out-json=")) {
       const v = arg === "--out-json" ? args[++i] : arg.slice("--out-json=".length);
       if (!v) return { ok: false, error: "--out-json requires a file path" };
       outJson = v;
     } else if (arg === "--check-versions-only") {
       checkVersionsOnly = true;
+    } else if (arg === "--record-scratch") {
+      recordScratch = true;
+    } else if (arg === "--same-pin") {
+      samePin = true;
+    } else if (arg === "--no-worker-replay") {
+      noWorkerReplay = true;
     } else if (arg === "--json") {
       json = true;
     } else if (arg === "--markdown") {
@@ -478,13 +569,37 @@ export function parseDriftArgs(
       error: "--candidate-dir requires both --protocol and --sender",
     };
   }
+  if (baselineDir && !candidateDir) {
+    return {
+      ok: false,
+      error: "--baseline-dir requires --candidate-dir",
+    };
+  }
+  if (recordScratch && checkVersionsOnly) {
+    return {
+      ok: false,
+      error: "Cannot combine --record-scratch with --check-versions-only",
+    };
+  }
+  if (recordScratch && candidateDir) {
+    return {
+      ok: false,
+      error: "Cannot combine --record-scratch with --candidate-dir",
+    };
+  }
 
   return {
     ok: true,
     ...(protocol ? { protocol } : {}),
     ...(sender ? { sender } : {}),
     ...(candidateDir ? { candidateDir } : {}),
+    ...(baselineDir ? { baselineDir } : {}),
     checkVersionsOnly,
+    ...(recordScratch ? { recordScratch: true } : {}),
+    ...(samePin ? { samePin: true } : {}),
+    ...(mode ? { mode } : {}),
+    ...(profiles ? { profiles } : {}),
+    ...(noWorkerReplay ? { noWorkerReplay: true } : {}),
     json,
     markdown,
     ...(outJson ? { outJson } : {}),
@@ -502,28 +617,77 @@ export async function runDrift(args: readonly string[]): Promise<number> {
     filterProtocol: parsed.protocol,
     filterSender: parsed.sender,
     checkVersionsOnly: parsed.checkVersionsOnly,
+    samePin: parsed.samePin,
     ...(parsed.candidateDir
       ? {
           recordAndSnapshot: async ({ protocol, sender }) => {
-            const committedDir = path.join(
-              REPO_ROOT,
-              "fixtures",
-              protocol.protocol,
-              sender.id,
-              sender.version,
-            );
+            const baselineResolved = parsed.baselineDir
+              ? path.resolve(parsed.baselineDir)
+              : path.join(REPO_ROOT, "fixtures", protocol.protocol, sender.id, sender.version);
             const candidateResolved = path.resolve(parsed.candidateDir as string);
-            const committed = await buildSnapshotFromFixtureDir(protocol, committedDir);
-            const candidate = await buildSnapshotFromFixtureDir(protocol, candidateResolved);
+            const useWorkerReplay = !parsed.noWorkerReplay;
+
+            const baselineWorker =
+              useWorkerReplay && parsed.baselineDir
+                ? replayFixtureDirThroughWorker({
+                    manifest: protocol,
+                    fixtureDir: baselineResolved,
+                    repoRoot: REPO_ROOT,
+                  })
+                : undefined;
+            const candidateWorker = useWorkerReplay
+              ? replayFixtureDirThroughWorker({
+                  manifest: protocol,
+                  fixtureDir: candidateResolved,
+                  repoRoot: REPO_ROOT,
+                })
+              : undefined;
+
+            const committedFaultPath = committedContractResultsPath(REPO_ROOT, sender);
+            const baselineFaults = loadFaultOutcomesFromPaths([
+              baselineResolved,
+              path.dirname(baselineResolved),
+              ...(committedFaultPath ? [committedFaultPath] : []),
+            ]);
+            const candidateFaults = loadFaultOutcomesFromPaths([
+              candidateResolved,
+              path.dirname(candidateResolved),
+            ]);
+
+            const committed = await buildSnapshotFromFixtureDir(protocol, baselineResolved, {
+              ...(baselineWorker ? { workerReplay: baselineWorker } : {}),
+              ...(baselineFaults.length > 0 ? { faults: baselineFaults } : {}),
+            });
+            const candidate = await buildSnapshotFromFixtureDir(protocol, candidateResolved, {
+              ...(candidateWorker ? { workerReplay: candidateWorker } : {}),
+              ...(candidateFaults.length > 0 ? { faults: candidateFaults } : {}),
+            });
             return {
               committed,
               candidate,
-              committedLabel: committedDir,
+              committedLabel: baselineResolved,
               candidateLabel: candidateResolved,
+              baselineSource: parsed.baselineDir ? "custom-dir" : "committed",
+              ...(candidateWorker ? { workerReplay: candidateWorker.summary } : {}),
             };
           },
         }
-      : {}),
+      : parsed.recordScratch
+        ? {
+            recordAndSnapshot: async ({ protocol, sender, latestVersion }) =>
+              recordScratchAndBuildSnapshots({
+                protocol,
+                sender,
+                latestVersion,
+                mode: parsed.mode ?? "payloads",
+                profiles: parsed.profiles,
+                samePin: Boolean(parsed.samePin),
+                noWorkerReplay: Boolean(parsed.noWorkerReplay),
+                repoRoot: REPO_ROOT,
+                buildSnapshot: buildSnapshotFromFixtureDir,
+              }),
+          }
+        : {}),
   });
 
   if (parsed.outJson) {

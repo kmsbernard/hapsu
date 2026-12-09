@@ -6,6 +6,8 @@ export interface ParsedWebRecorderArgs {
   readonly outDir: string | null;
   readonly profiles: readonly string[] | null;
   readonly writeCommitted: boolean;
+  readonly assetsRoot?: string | undefined;
+  readonly sdkVersion?: string | undefined;
 }
 
 export interface DiscoveredWebSender {
