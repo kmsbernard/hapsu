@@ -14,6 +14,7 @@ import {
   type ImportE2eReport,
   runImportE2e,
 } from "../src/import-runner.ts";
+import { CLI_TAIL_MAX_CHARS, Redactor, scrubCliTail } from "../src/redact.ts";
 import type { InstanceStateFile } from "../src/types.ts";
 
 const FAKE_TOKEN = "cf_secret_import_token_12345";
@@ -87,6 +88,7 @@ interface HarnessRigOptions {
   readonly mutateEdges?: (rows: (Record<string, unknown> & { __ingest_ts: string })[]) => void;
   readonly importRunFail?: boolean;
   readonly initFail?: boolean;
+  readonly initStderr?: string;
   readonly verifyFail?: boolean;
   readonly rerunAddsEvents?: number;
   readonly rerunAddsEdges?: number;
@@ -130,7 +132,11 @@ async function createRig(opts: HarnessRigOptions = {}) {
       if (cmd === "init") {
         runOpts.onStderrChunk?.(`hapsu init ${FAKE_INSTANCE}\n`);
         if (opts.initFail) {
-          return { code: 1, stdout: JSON.stringify({ ok: false }), stderr: "init failed" };
+          return {
+            code: 1,
+            stdout: JSON.stringify({ ok: false }),
+            stderr: opts.initStderr ?? "init failed",
+          };
         }
         return {
           code: 0,
@@ -314,6 +320,77 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
       estimateCheckDCostUsd(report.total_duration_ms / 1000, true),
     );
     expect(report.estimated_cost_usd).toBeGreaterThan(0);
+  });
+
+  it("keeps a bounded, redacted cf_init stderr tail in the report on failure (#114)", async () => {
+    const cfLikeToken = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AB";
+    const hexSecret = "0123456789abcdef0123456789abcdef0123";
+    const noisy = Array.from({ length: 80 }, (_, i) => `progress line ${i}`).join("\n");
+    const rig = await createRig({
+      initFail: true,
+      initStderr: [
+        `hapsu init ${FAKE_INSTANCE}`,
+        noisy,
+        `\u001b[31mError:\u001b[0m deploy failed for accounts/${"f".repeat(32)}/workers`,
+        `Authorization: Bearer ${cfLikeToken}`,
+        `CF_API_TOKEN=${FAKE_TOKEN} POSTHOG_API_KEY=${FAKE_VENDOR_KEY}`,
+        `token phc_abcdefghijklmnop leaked, secret ${hexSecret}`,
+        "container image push failed: 503 Service Unavailable",
+      ].join("\n"),
+    });
+    const report = await runImportE2e(makeFakeSpec(), rig.config, rig.deps);
+    const init = report.stages.find((s) => s.id === "cf_init");
+    const tail = String(init?.metrics?.stderr_tail ?? "");
+    expect(report.verdict).toBe("FAIL");
+    expect(tail).toContain("container image push failed: 503 Service Unavailable");
+    expect(tail).toContain("Error: deploy failed for accounts/<account-id>/workers");
+    expect(tail).not.toContain("progress line 0\n");
+    expect(tail.split("\n").length).toBeLessThanOrEqual(30);
+    expect(tail.length).toBeLessThanOrEqual(CLI_TAIL_MAX_CHARS);
+    const serialized = JSON.stringify(report);
+    for (const secret of [
+      cfLikeToken,
+      hexSecret,
+      FAKE_TOKEN,
+      FAKE_VENDOR_KEY,
+      "phc_abcdefghijklmnop",
+      "\u001b[",
+    ]) {
+      expect(serialized).not.toContain(secret);
+    }
+  });
+
+  it("scrubs every credential form from a CLI tail and redacts before truncating", () => {
+    const redactor = new Redactor({ "cf-api-token": "literal_secret_value_42" });
+    const out = scrubCliTail(
+      [
+        "uses literal_secret_value_42 here",
+        "X-Auth-Key: 1234567890abcdef",
+        'HAPSU_DATA_TOKEN="short1" R2_SECRET_ACCESS_KEY: abc12345',
+        "header Bearer abcdefghijklmnopqrstuvwxyz",
+        "phx_readonlykey123 and phs_another_key_99",
+        `id ${"a1".repeat(20)} end`,
+        "plain diagnostic stays",
+      ].join("\n"),
+      redactor,
+    );
+    expect(out).toBe(
+      [
+        "uses <cf-api-token> here",
+        "X-Auth-Key: <redacted>",
+        'HAPSU_DATA_TOKEN="<redacted>" R2_SECRET_ACCESS_KEY: <redacted>',
+        "header Bearer <redacted>",
+        "<posthog-key> and <posthog-key>",
+        "id <redacted-secret> end",
+        "plain diagnostic stays",
+      ].join("\n"),
+    );
+    // A secret straddling the cut is redacted first, so no fragment survives truncation.
+    const long = `${"x ".repeat(50)}${"Z".repeat(40)} tail`;
+    const cut = scrubCliTail(long, new Redactor(), 30, 40);
+    expect(cut.length).toBeLessThanOrEqual(40);
+    expect(cut).not.toMatch(/Z{2,}/);
+    expect(scrubCliTail("", new Redactor())).toBe("");
   });
 
   it("estimates the Check D cost upper bound row by row (#75)", () => {

@@ -71,3 +71,43 @@ export class Redactor {
     return value;
   }
 }
+
+// Extra patterns for raw CLI diagnostics only (not applied to report data, where a long
+// identifier such as an event_id must survive). Order matters: specific forms first.
+const ANSI_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[A-Za-z]`, "g");
+const AUTH_HEADER_RE = /\b(Authorization|X-Auth-Key|X-Auth-Email|Cookie)\s*[:=]\s*[^\r\n]*/gi;
+const SECRET_ASSIGN_RE =
+  /\b([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|ACCESS_KEY|WRITE_KEY|_KEY)[A-Za-z0-9_]*)(["']?\s*[:=]\s*["']?)[^\s"',}]+/gi;
+const POSTHOG_KEY_RE = /\bph[a-z]_[A-Za-z0-9_-]{8,}/g;
+const LONG_SECRET_RE = /\b[A-Za-z0-9_-]{32,}\b/g;
+
+/** Default bound of a kept CLI stderr tail: last 30 lines, at most 2,000 characters. */
+export const CLI_TAIL_MAX_LINES = 30;
+export const CLI_TAIL_MAX_CHARS = 2000;
+
+/**
+ * Bounded, strictly redacted tail of a CLI's stderr, for a failure report (issue #114).
+ * Redacts the whole text first and truncates afterwards, so a cut can never expose part of a
+ * secret. Beyond `Redactor.scrubText` it removes auth headers, `NAME=value` assignments whose
+ * name looks like a credential, PostHog keys (`phc_`/`phx_`/...), and any run of 32 or more
+ * token characters (Cloudflare API tokens, hex secrets, account IDs).
+ */
+export function scrubCliTail(
+  text: string,
+  redactor: Redactor,
+  maxLines: number = CLI_TAIL_MAX_LINES,
+  maxChars: number = CLI_TAIL_MAX_CHARS,
+): string {
+  const scrubbed = redactor
+    .scrubText(text.replace(ANSI_RE, ""))
+    .replace(AUTH_HEADER_RE, "$1: <redacted>")
+    .replace(SECRET_ASSIGN_RE, "$1$2<redacted>")
+    .replace(POSTHOG_KEY_RE, "<posthog-key>")
+    .replace(LONG_SECRET_RE, "<redacted-secret>");
+  const lines = scrubbed
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.length > 0);
+  const tail = lines.slice(-maxLines).join("\n");
+  return tail.length > maxChars ? `…${tail.slice(tail.length - maxChars + 1)}` : tail;
+}

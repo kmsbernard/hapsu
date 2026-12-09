@@ -341,8 +341,26 @@ describe("seed age", () => {
         seedAgeOk: fresh.ok,
         seedAgeDetail: fresh.detail,
         checkVerdict: "FAIL",
+        seedReadFailed: true,
       }),
     ).toBe(BLOCKED_STALE_SEED_SUSPECTED);
+    // A failure before any seed read (cf_init, wait_tables, teardown) stays FAIL (#114).
+    expect(
+      verdictWhenCheckDFails({
+        seedAgeOk: fresh.ok,
+        seedAgeDetail: fresh.detail,
+        checkVerdict: "FAIL",
+        seedReadFailed: false,
+      }),
+    ).toBe("FAIL");
+    expect(
+      verdictWhenCheckDFails({
+        seedAgeOk: fresh.ok,
+        seedAgeDetail: fresh.detail,
+        checkVerdict: "PASS",
+        seedReadFailed: true,
+      }),
+    ).toBe("PASS");
 
     const stale = evaluateSeedAge({
       now: shift(DAY, HORIZON - 1),
@@ -355,6 +373,7 @@ describe("seed age", () => {
         seedAgeOk: stale.ok,
         seedAgeDetail: stale.detail,
         checkVerdict: "FAIL",
+        seedReadFailed: true,
       }),
     ).toBe("FAIL");
     expect(
@@ -362,6 +381,7 @@ describe("seed age", () => {
         seedAgeOk: stale.ok,
         seedAgeDetail: stale.detail,
         checkVerdict: "BLOCKED_STALE_SEED",
+        seedReadFailed: true,
       }),
     ).toBe("BLOCKED_STALE_SEED");
   });

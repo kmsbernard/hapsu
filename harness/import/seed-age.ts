@@ -206,13 +206,20 @@ export function seedAgeSaysFresh(detail: string): boolean {
   return detail.includes("seed-age:") && /\bverdict=PASS\b/.test(detail);
 }
 
-/** Check D failed on a seed that seed-age still called fresh. Otherwise leave the verdict. */
+/**
+ * Check D failed in a stage that reads the seeded export (`seedReadFailed`) on a seed that
+ * seed-age still called fresh. Otherwise leave the verdict. A failure in a stage that never
+ * reads the vendor (provisioning, table wait, teardown) cannot be a stale seed (issue #114).
+ * The Check D runner (`e2e/src/import-runner.ts`) calls this; it is the only copy of the rule.
+ */
 export function verdictWhenCheckDFails(input: {
   readonly seedAgeOk: boolean;
   readonly seedAgeDetail: string;
   readonly checkVerdict: string;
+  readonly seedReadFailed: boolean;
 }): string {
   if (input.checkVerdict !== "FAIL") return input.checkVerdict;
+  if (!input.seedReadFailed) return input.checkVerdict;
   if (input.seedAgeOk && seedAgeSaysFresh(input.seedAgeDetail)) return BLOCKED_STALE_SEED_SUSPECTED;
   return input.checkVerdict;
 }

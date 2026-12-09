@@ -21,8 +21,9 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type { CheckableImportSpec, SeededCliTarget } from "@hapsu/harness/import";
 import {
+  BLOCKED_STALE_SEED_SUSPECTED,
   findSeedMarker,
-  seedAgeSaysFresh,
+  verdictWhenCheckDFails,
   verifyImportedRowsAgainstSlice,
 } from "@hapsu/harness/import";
 import { inspectStateDir } from "@hapsu/harness/state-dir";
@@ -37,7 +38,7 @@ import {
   listRegistryImages,
 } from "./clients.ts";
 import type { StateStore } from "./context.ts";
-import { Redactor } from "./redact.ts";
+import { Redactor, scrubCliTail } from "./redact.ts";
 import { parseJsonObject, sqlString, toNumber } from "./stage-utils.ts";
 import type { CheckRecord, InstanceStateFile, StageStatus } from "./types.ts";
 
@@ -785,8 +786,12 @@ export async function runImportE2e(
       if (res.code === 0 && parsed?.ok === true && resolvedInstance && hasMcp) {
         mcpUrl = urls.mcp as string;
         mcpToken = creds.mcp_token as string;
+        return { instance: resolvedInstance };
       }
-      return { instance: resolvedInstance };
+      // Keep a bounded, redacted stderr tail so a provisioning failure is diagnosable (#114).
+      const stderrTail = scrubCliTail(res.stderr || stderrBuf, redactor);
+      if (stderrTail) say(`cf_init stderr tail:\n${stderrTail}`);
+      return { instance: resolvedInstance, stderr_tail: stderrTail };
     });
 
     if (!initOk || !instanceName || !mcpUrl || !mcpToken) {
@@ -1282,10 +1287,16 @@ export async function runImportE2e(
     : leftovers.length === 0 && teardownStage?.status !== "fail";
   const ok = failedStages.length === 0 && skippedStages.length === 0 && teardownOk;
   const seedReadFailed = failedStages.some((id) => IMPORT_SEED_READ_STAGES.includes(id));
-  const suspected = !ok && seedReadFailed && pre.ok && seedAgeSaysFresh(pre.detail);
+  const verdict = verdictWhenCheckDFails({
+    seedAgeOk: pre.ok,
+    seedAgeDetail: pre.detail,
+    checkVerdict: ok ? "PASS" : "FAIL",
+    seedReadFailed,
+  }) as ImportE2eVerdict;
+  const suspected = verdict === BLOCKED_STALE_SEED_SUSPECTED;
 
   return finalizeReport({
-    verdict: ok ? "PASS" : suspected ? "BLOCKED_STALE_SEED_SUSPECTED" : "FAIL",
+    verdict,
     ok,
     detail: ok
       ? `PASS: Check D (${spec.service}, ${normalizedRange.from}..${normalizedRange.to}) completed with 0 leftovers. ${pre.detail}`
