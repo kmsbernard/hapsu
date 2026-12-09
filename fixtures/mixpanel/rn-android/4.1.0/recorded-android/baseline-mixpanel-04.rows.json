@@ -1,0 +1,43 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_rn",
+      "event_id": "h1:dcd7d49b10f6d54a3ce84dbb00f4cfcddebeaafe30e4e1ddbe98b47a8881ac93",
+      "received_at": "2026-12-09T12:49:36.705000Z",
+      "occurred_at": "2026-12-09T12:49:36.104000Z",
+      "original_at": "2026-12-09T12:49:36.104000Z",
+      "time_basis": "client",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "rn-mp-user-1",
+      "distinct_id_kind": "user",
+      "user_id": "rn-mp-user-1",
+      "platform": "unknown",
+      "properties": {
+        "$had_persisted_distinct_id": false
+      },
+      "traits": {
+        "$android_brand": "google",
+        "$android_app_version_code": "1",
+        "$android_app_version": "1.0.0",
+        "$android_os": "Android",
+        "$android_model": "sdk_gphone64_arm64",
+        "$android_lib_version": "8.12.0",
+        "$android_os_version": "16",
+        "$android_manufacturer": "Google",
+        "hapsu_step": "mp-rn#3",
+        "plan": "pro",
+        "$lib_version": "4.1.0",
+        "mp_lib": "react-native"
+      },
+      "context": {
+        "device": {
+          "id": "779b374f-de13-4488-b80a-eed0f5e20302"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

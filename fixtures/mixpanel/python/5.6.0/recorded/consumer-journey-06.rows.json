@@ -1,0 +1,27 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_py",
+      "event_id": "h1:d24a236fd93f64a5ac484a1135505afd6abcb01d4c0be32d476f1f9563c09617",
+      "received_at": "2026-12-05T17:07:53.334000Z",
+      "occurred_at": "2026-12-05T17:07:53.333627Z",
+      "original_at": "2026-12-05T17:07:53.333627Z",
+      "time_basis": "client",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "mp-py-user-1",
+      "distinct_id_kind": "unknown",
+      "platform": "unknown",
+      "properties": {
+        "$set_once": {
+          "first_seen": "2026-12-05",
+          "hapsu_step": "mp-py#6"
+        }
+      },
+      "context": {},
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { mixpanelAdapter } from "./adapters/mixpanel/index.ts";
 import { posthogAdapter } from "./adapters/posthog/index.ts";
 import { revenuecatAdapter } from "./adapters/revenuecat/index.ts";
 import { segmentAdapter } from "./adapters/segment/index.ts";
@@ -15,6 +16,7 @@ export { WriteKeyQuota } from "./quota/object.ts";
 export const ADAPTERS: readonly ProtocolAdapter[] = [
   segmentAdapter,
   posthogAdapter,
+  mixpanelAdapter,
   revenuecatAdapter,
 ];
 

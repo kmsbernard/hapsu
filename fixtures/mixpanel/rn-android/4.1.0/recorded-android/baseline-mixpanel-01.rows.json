@@ -1,0 +1,136 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_rn",
+      "event_id": "h1:363ffff6d7d3c81829063308846d864c0dd05645bc92bd3f81e9e05f98e8196d",
+      "received_at": "2026-12-09T12:49:33.564000Z",
+      "occurred_at": "2026-12-09T12:49:32.607000Z",
+      "original_at": "2026-12-09T12:49:32.607000Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "$ae_first_open",
+      "distinct_id": "$device:779b374f-de13-4488-b80a-eed0f5e20302",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "$device:779b374f-de13-4488-b80a-eed0f5e20302",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$brand": "google",
+        "$screen_dpi": 420,
+        "$app_version": "1.0.0",
+        "$app_release": "1",
+        "$has_nfc": false,
+        "$has_telephone": true,
+        "$carrier": "T-Mobile",
+        "$wifi": false,
+        "$bluetooth_version": "ble",
+        "$had_persisted_distinct_id": false
+      },
+      "context": {
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "app": {
+          "version": "1.0.0",
+          "build": "1"
+        },
+        "device": {
+          "id": "779b374f-de13-4488-b80a-eed0f5e20302",
+          "manufacturer": "Google",
+          "model": "sdk_gphone64_arm64"
+        },
+        "screen": {
+          "width": 1080,
+          "height": 2400
+        },
+        "library": {
+          "name": "react-native",
+          "version": "4.1.0"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "react-native",
+      "sdk_version": "4.1.0",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_mixpanel_rn",
+      "event_id": "h1:8e5114f9742d3a5cfcf2f02346e2f021a3b1e0eca5686f46e5017ab7da571a91",
+      "received_at": "2026-12-09T12:49:33.564000Z",
+      "occurred_at": "2026-12-09T12:49:32.957000Z",
+      "original_at": "2026-12-09T12:49:32.957000Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "order_completed",
+      "distinct_id": "$device:779b374f-de13-4488-b80a-eed0f5e20302",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "$device:779b374f-de13-4488-b80a-eed0f5e20302",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$brand": "google",
+        "$screen_dpi": 420,
+        "$app_version": "1.0.0",
+        "$app_release": "1",
+        "$has_nfc": false,
+        "$has_telephone": true,
+        "$carrier": "T-Mobile",
+        "$wifi": false,
+        "$bluetooth_version": "ble",
+        "$had_persisted_distinct_id": false,
+        "note": "한글 😀",
+        "hapsu_step": "mp-rn#1",
+        "currency": "KRW",
+        "order_id": "o-1",
+        "amount": 12000
+      },
+      "context": {
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "app": {
+          "version": "1.0.0",
+          "build": "1"
+        },
+        "device": {
+          "id": "779b374f-de13-4488-b80a-eed0f5e20302",
+          "manufacturer": "Google",
+          "model": "sdk_gphone64_arm64"
+        },
+        "screen": {
+          "width": 1080,
+          "height": 2400
+        },
+        "library": {
+          "name": "react-native",
+          "version": "4.1.0"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "react-native",
+      "sdk_version": "4.1.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

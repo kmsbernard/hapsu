@@ -1,0 +1,32 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "r1:ef94898e-c7d4-40e8-af71-d8b1f13c8501",
+      "received_at": "2026-12-06T14:16:25.740000Z",
+      "occurred_at": "2026-12-06T14:16:25.740000Z",
+      "time_basis": "received",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "synthetic-web-user",
+      "distinct_id_kind": "user",
+      "user_id": "synthetic-web-user",
+      "platform": "unknown",
+      "properties": {},
+      "traits": {
+        "$os": "iOS",
+        "$browser": "Mobile Safari",
+        "$browser_version": 27.2,
+        "company": ["synthetic-web-group"]
+      },
+      "context": {
+        "device": {
+          "id": "e769139f-6d12-451c-9869-d74095d56ab5"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

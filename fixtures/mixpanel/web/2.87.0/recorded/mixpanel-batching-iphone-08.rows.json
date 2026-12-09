@@ -1,0 +1,70 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "um4ubo5w8sp5kb23",
+      "received_at": "2026-12-06T14:16:24.981000Z",
+      "occurred_at": "2026-12-06T14:16:24.730000Z",
+      "original_at": "2026-12-06T14:16:24.730000Z",
+      "time_basis": "client",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_host": "127.0.0.1",
+      "page_path": "/spa",
+      "referrer_host": "localhost",
+      "distinct_id": "$device:e769139f-6d12-451c-9869-d74095d56ab5",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "$device:e769139f-6d12-451c-9869-d74095d56ab5",
+      "platform": "web",
+      "os_name": "ios",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Mobile Safari",
+        "$referring_domain": "localhost:62036",
+        "$device": "iPhone",
+        "$browser_version": 27.2,
+        "$insert_id": "um4ubo5w8sp5kb23",
+        "$initial_referrer": "http://localhost:62036/",
+        "$initial_referring_domain": "localhost:62036",
+        "current_domain": "127.0.0.1",
+        "current_url_protocol": "http:",
+        "hapsu_step": "mixpanel-batching-iphone#4",
+        "mp_sent_by_lib_version": "2.87.0"
+      },
+      "context": {
+        "os": {
+          "name": "iOS"
+        },
+        "device": {
+          "id": "e769139f-6d12-451c-9869-d74095d56ab5"
+        },
+        "screen": {
+          "width": 393,
+          "height": 852
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:62036/spa?step=2#details",
+          "path": "/spa",
+          "search": "?step=2",
+          "referrer": "http://localhost:62036/",
+          "title": "Fixture SPA"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

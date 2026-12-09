@@ -1,0 +1,70 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "5l24d0e95r7d4d6h",
+      "received_at": "2026-12-06T14:16:28.922000Z",
+      "occurred_at": "2026-12-06T14:16:28.671000Z",
+      "original_at": "2026-12-06T14:16:28.671000Z",
+      "time_basis": "client",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_host": "127.0.0.1",
+      "page_path": "/spa",
+      "referrer_host": "localhost",
+      "distinct_id": "$device:58244701-4b06-4639-ac72-259bffda78fc",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "$device:58244701-4b06-4639-ac72-259bffda78fc",
+      "platform": "web",
+      "os_name": "android",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Chrome",
+        "$referring_domain": "localhost:62036",
+        "$device": "Android",
+        "$browser_version": 159,
+        "$insert_id": "5l24d0e95r7d4d6h",
+        "$initial_referrer": "http://localhost:62036/",
+        "$initial_referring_domain": "localhost:62036",
+        "current_domain": "127.0.0.1",
+        "current_url_protocol": "http:",
+        "hapsu_step": "mixpanel-batching-android#4",
+        "mp_sent_by_lib_version": "2.87.0"
+      },
+      "context": {
+        "os": {
+          "name": "Android"
+        },
+        "device": {
+          "id": "58244701-4b06-4639-ac72-259bffda78fc"
+        },
+        "screen": {
+          "width": 412,
+          "height": 915
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:62036/spa?step=2#details",
+          "path": "/spa",
+          "search": "?step=2",
+          "referrer": "http://localhost:62036/",
+          "title": "Fixture SPA"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

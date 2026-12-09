@@ -1,0 +1,49 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_py",
+      "event_id": "f25615a3-1189-544c-8608-b543e6845be3",
+      "received_at": "2026-12-05T17:07:53.332000Z",
+      "occurred_at": "2026-12-05T17:07:53.332263Z",
+      "original_at": "2026-12-05T17:07:53.332263Z",
+      "time_basis": "client",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "mp-py-user-1",
+      "distinct_id_kind": "user",
+      "user_id": "mp-py-user-1",
+      "anonymous_id": "$device:mp-py-anon-1",
+      "platform": "server",
+      "properties": {
+        "$insert_id": "f25615a3-1189-544c-8608-b543e6845be3",
+        "$identified_id": "mp-py-user-1",
+        "$anon_id": "$device:mp-py-anon-1",
+        "$anon_distinct_id": "$device:mp-py-anon-1",
+        "hapsu_step": "mp-py#4"
+      },
+      "context": {
+        "library": {
+          "name": "python",
+          "version": "5.6.0"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "python",
+      "sdk_version": "5.6.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_mixpanel_py",
+      "from_id": "$device:mp-py-anon-1",
+      "to_id": "mp-py-user-1",
+      "received_at": "2026-12-05T17:07:53.332000Z",
+      "occurred_at": "2026-12-05T17:07:53.332263Z",
+      "event_id": "f25615a3-1189-544c-8608-b543e6845be3",
+      "edge_type": "identify",
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ]
+}

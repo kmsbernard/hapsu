@@ -1,0 +1,32 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "r1:fae577c2-e061-4eaa-9cb6-cebc8339734a",
+      "received_at": "2026-12-09T12:43:23.984000Z",
+      "occurred_at": "2026-12-09T12:43:23.984000Z",
+      "time_basis": "received",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "synthetic-web-user",
+      "distinct_id_kind": "user",
+      "user_id": "synthetic-web-user",
+      "platform": "unknown",
+      "properties": {},
+      "traits": {
+        "$os": "Android",
+        "$browser": "Chrome",
+        "$browser_version": 159,
+        "company": ["synthetic-web-group"]
+      },
+      "context": {
+        "device": {
+          "id": "a3441241-303b-44d6-a12a-daccbdcd68c5"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

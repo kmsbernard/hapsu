@@ -1,0 +1,72 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_rn",
+      "event_id": "h1:e6d119b64f6d5faff601dc34222792025783e3fdc7bd77e7950be349c0c0f8f3",
+      "received_at": "2026-12-09T12:49:34.838000Z",
+      "occurred_at": "2026-12-09T12:49:34.212000Z",
+      "original_at": "2026-12-09T12:49:34.212000Z",
+      "time_basis": "client",
+      "event_kind": "screen",
+      "event_name": "$screen",
+      "view_name": "Home",
+      "distinct_id": "$device:779b374f-de13-4488-b80a-eed0f5e20302",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "$device:779b374f-de13-4488-b80a-eed0f5e20302",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$brand": "google",
+        "$screen_dpi": 420,
+        "$app_version": "1.0.0",
+        "$app_release": "1",
+        "$has_nfc": false,
+        "$has_telephone": true,
+        "$carrier": "T-Mobile",
+        "$wifi": false,
+        "$bluetooth_version": "ble",
+        "$had_persisted_distinct_id": false,
+        "current_page_title": "Home",
+        "hapsu_step": "mp-rn#2",
+        "$mp_autocapture": true
+      },
+      "context": {
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "app": {
+          "version": "1.0.0",
+          "build": "1"
+        },
+        "device": {
+          "id": "779b374f-de13-4488-b80a-eed0f5e20302",
+          "manufacturer": "Google",
+          "model": "sdk_gphone64_arm64"
+        },
+        "screen": {
+          "width": 1080,
+          "height": 2400
+        },
+        "library": {
+          "name": "react-native",
+          "version": "4.1.0"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "react-native",
+      "sdk_version": "4.1.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

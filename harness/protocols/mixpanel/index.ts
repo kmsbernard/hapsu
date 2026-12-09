@@ -355,20 +355,9 @@ function findKeys(decoded: DecodedRequest, request: RawRequest): readonly string
   return [...keys];
 }
 
-function extractUserAgents(decoded: DecodedRequest, request: RawRequest): readonly string[] {
-  const uas = new Set<string>();
+function extractUserAgents(_decoded: DecodedRequest, request: RawRequest): readonly string[] {
   const ua = headerCI(request.headers, "user-agent");
-  if (ua) uas.add(ua);
-  for (const rec of asArray(decoded.json)) {
-    if (typeof rec.properties === "object" && rec.properties !== null) {
-      const props = rec.properties as Record<string, unknown>;
-      const lib = typeof props.mp_lib === "string" ? props.mp_lib : undefined;
-      const ver = typeof props.$lib_version === "string" ? props.$lib_version : undefined;
-      if (lib && ver) uas.add(`${lib}/${ver}`);
-      else if (lib) uas.add(lib);
-    }
-  }
-  return [...uas];
+  return ua && ua.trim().length > 0 ? [ua] : [];
 }
 
 const INGEST_STUB_PATHS = [

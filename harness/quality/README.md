@@ -47,8 +47,8 @@ uv run --script harness/quality/evaluate.py /tmp/q/posthog --sql "SELECT event_n
 |---|---|
 | `PASS` | The answer equals the simulation's |
 | `FAIL` | It does not. Either the mapping lost or changed something, or the documented SQL is wrong |
-| `KNOWN_GAP` | The question is known to be answered wrongly today, for all protocols or for the ones named. `questions.ts` names the work plan task that fixes it. A query that does not run is a `FAIL` even then |
-| `GAP_CLOSED` | A known gap now answers correctly. The run fails until the `knownGap` marker is removed |
+| `KNOWN_GAP` | The check or question is known to disagree with simulation truth today, for all protocols or for the ones named — either because of an open work-plan task (which fails with `GAP_CLOSED` once fixed) or an inherent wire-protocol limitation such as Mixpanel lacking `sent_at` and omitting `$time`/`$insert_id` on Web `/engage` & `/groups` (§6.3). A query that does not run is a `FAIL` even then |
+| `GAP_CLOSED` | A fixable known gap now answers correctly. The run fails until the `knownGap` marker is removed |
 | `NOT_RUN` | No SQL engine. Not a pass |
 
 A failing row check (`r01`–`r11`) points at the adapter. A failing question whose row checks pass points at the SQL guide, or at something the row checks do not look at (`context`, `traits`, the promoted web columns).

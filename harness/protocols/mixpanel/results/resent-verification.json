@@ -1,0 +1,228 @@
+{
+  "recorded_at": "2026-12-09",
+  "issue": 124,
+  "upstream": "stub",
+  "summary": "Both Mixpanel RN JS mode (4.1.0, overlapping flush during delayed 503) and Web SDK (2.87.0, sendBeacon orphan resend on next page load and batched 503 retry) resend each record completely unchanged (byte-identical decoded JSON, identical properties.time, identical $insert_id on web, and identical $mp_metadata.$mp_event_id on RN JS). Only transport framing changes on web sendBeacon resends (Content-Type text/plain -> application/x-www-form-urlencoded and cache-buster query _=).",
+  "captures": [
+    {
+      "id": "rn-js-overlap-flush",
+      "sender": "rn-js",
+      "package": "mixpanel-react-native",
+      "version": "4.1.0",
+      "environment": "iOS 27.2 simulator (JS mode, EXPO_PUBLIC_MIXPANEL_JS_MODE=1)",
+      "scenario": "mixpanel-resent",
+      "mechanism": "First flush delayed 4000ms then answered 503; overlapping second flush 1s later resent the same queued record and received 200 (1)",
+      "record_json_identical": true,
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": 503,
+          "answered_by": "plan",
+          "path": "/track/",
+          "query": "ip=1",
+          "content_type": "application/x-www-form-urlencoded",
+          "record": {
+            "$mp_metadata": {
+              "$mp_event_id": "1630ac3d308334f5",
+              "$mp_session_id": "23f78336341be234",
+              "$mp_session_seq_id": 0,
+              "$mp_session_start_sec": 1796822990
+            },
+            "event": "resent_probe",
+            "properties": {
+              "token": "FAKE_MIXPANEL_TOKEN_rn0000000001",
+              "time": 1796822989826,
+              "$os": "ios",
+              "$os_version": "27.2",
+              "mp_lib": "react-native",
+              "$lib_version": "4.1.0",
+              "$manufacturer": "Apple",
+              "hapsu_step": "mixpanel-resent#1",
+              "distinct_id": "$device:085ac139-21c0-4d38-acac-f1cf810994c8",
+              "$device_id": "085ac139-21c0-4d38-acac-f1cf810994c8",
+              "$user_id": null
+            }
+          }
+        },
+        {
+          "attempt": 2,
+          "status": 200,
+          "answered_by": "stub",
+          "path": "/track/",
+          "query": "ip=1",
+          "content_type": "application/x-www-form-urlencoded",
+          "record": {
+            "$mp_metadata": {
+              "$mp_event_id": "1630ac3d308334f5",
+              "$mp_session_id": "23f78336341be234",
+              "$mp_session_seq_id": 0,
+              "$mp_session_start_sec": 1796822990
+            },
+            "event": "resent_probe",
+            "properties": {
+              "token": "FAKE_MIXPANEL_TOKEN_rn0000000001",
+              "time": 1796822989826,
+              "$os": "ios",
+              "$os_version": "27.2",
+              "mp_lib": "react-native",
+              "$lib_version": "4.1.0",
+              "$manufacturer": "Apple",
+              "hapsu_step": "mixpanel-resent#1",
+              "distinct_id": "$device:085ac139-21c0-4d38-acac-f1cf810994c8",
+              "$device_id": "085ac139-21c0-4d38-acac-f1cf810994c8",
+              "$user_id": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "web-sendbeacon-orphan-resend",
+      "sender": "web",
+      "package": "mixpanel-browser",
+      "version": "2.87.0",
+      "environment": "Desktop Chromium (Playwright)",
+      "scenario": "web-resent-beacon",
+      "mechanism": "sendBeacon flush on pagehide followed by orphaned localStorage queue resend on next page load",
+      "record_json_identical": true,
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": 200,
+          "answered_by": "stub",
+          "path": "/track/",
+          "query": "verbose=1&ip=1&_=1796822946514",
+          "content_type": "text/plain;charset=UTF-8",
+          "record": {
+            "event": "web_resent_beacon_probe",
+            "properties": {
+              "$os": "Mac OS X",
+              "$browser": "Chrome",
+              "$current_url": "http://127.0.0.1:64256/page1",
+              "$browser_version": 159,
+              "$screen_height": 720,
+              "$screen_width": 1280,
+              "mp_lib": "web",
+              "$lib_version": "2.87.0",
+              "$insert_id": "92nj6qtmyfrp6pjd",
+              "time": 1796822946.509,
+              "distinct_id": "$device:291424d2-473c-40cf-b9d4-704b0d5774cd",
+              "$device_id": "291424d2-473c-40cf-b9d4-704b0d5774cd",
+              "$initial_referrer": "$direct",
+              "$initial_referring_domain": "$direct",
+              "hapsu_step": "web-resent-beacon#1",
+              "amount": 42,
+              "token": "FAKE_MIXPANEL_TOKEN_web000000001",
+              "mp_sent_by_lib_version": "2.87.0"
+            }
+          }
+        },
+        {
+          "attempt": 2,
+          "status": 200,
+          "answered_by": "stub",
+          "path": "/track/",
+          "query": "verbose=1&ip=1&_=1796822949562",
+          "content_type": "application/x-www-form-urlencoded",
+          "record": {
+            "event": "web_resent_beacon_probe",
+            "properties": {
+              "$os": "Mac OS X",
+              "$browser": "Chrome",
+              "$current_url": "http://127.0.0.1:64256/page1",
+              "$browser_version": 159,
+              "$screen_height": 720,
+              "$screen_width": 1280,
+              "mp_lib": "web",
+              "$lib_version": "2.87.0",
+              "$insert_id": "92nj6qtmyfrp6pjd",
+              "time": 1796822946.509,
+              "distinct_id": "$device:291424d2-473c-40cf-b9d4-704b0d5774cd",
+              "$device_id": "291424d2-473c-40cf-b9d4-704b0d5774cd",
+              "$initial_referrer": "$direct",
+              "$initial_referring_domain": "$direct",
+              "hapsu_step": "web-resent-beacon#1",
+              "amount": 42,
+              "token": "FAKE_MIXPANEL_TOKEN_web000000001",
+              "mp_sent_by_lib_version": "2.87.0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "web-batched-503-retry",
+      "sender": "web",
+      "package": "mixpanel-browser",
+      "version": "2.87.0",
+      "environment": "Desktop Chromium (Playwright)",
+      "scenario": "web-resent-503",
+      "mechanism": "Transient 503 on batched XHR followed by automatic backoff retry receiving 200",
+      "record_json_identical": true,
+      "attempts": [
+        {
+          "attempt": 1,
+          "status": 503,
+          "answered_by": "plan",
+          "path": "/track/",
+          "query": "verbose=1&ip=1&_=1796822950976",
+          "content_type": "application/x-www-form-urlencoded",
+          "record": {
+            "event": "web_resent_503_probe",
+            "properties": {
+              "$os": "Mac OS X",
+              "$browser": "Chrome",
+              "$current_url": "http://127.0.0.1:64256/page1",
+              "$browser_version": 159,
+              "$screen_height": 720,
+              "$screen_width": 1280,
+              "mp_lib": "web",
+              "$lib_version": "2.87.0",
+              "$insert_id": "9alzqmnd7sgjloq5",
+              "time": 1796822950.67,
+              "distinct_id": "$device:5bbcc143-f03b-46a5-9e8c-0c7e66790c51",
+              "$device_id": "5bbcc143-f03b-46a5-9e8c-0c7e66790c51",
+              "$initial_referrer": "$direct",
+              "$initial_referring_domain": "$direct",
+              "hapsu_step": "web-resent-503#1",
+              "amount": 99,
+              "token": "FAKE_MIXPANEL_TOKEN_web000000001",
+              "mp_sent_by_lib_version": "2.87.0"
+            }
+          }
+        },
+        {
+          "attempt": 2,
+          "status": 200,
+          "answered_by": "stub",
+          "path": "/track/",
+          "query": "verbose=1&ip=1&_=1796822951579",
+          "content_type": "application/x-www-form-urlencoded",
+          "record": {
+            "event": "web_resent_503_probe",
+            "properties": {
+              "$os": "Mac OS X",
+              "$browser": "Chrome",
+              "$current_url": "http://127.0.0.1:64256/page1",
+              "$browser_version": 159,
+              "$screen_height": 720,
+              "$screen_width": 1280,
+              "mp_lib": "web",
+              "$lib_version": "2.87.0",
+              "$insert_id": "9alzqmnd7sgjloq5",
+              "time": 1796822950.67,
+              "distinct_id": "$device:5bbcc143-f03b-46a5-9e8c-0c7e66790c51",
+              "$device_id": "5bbcc143-f03b-46a5-9e8c-0c7e66790c51",
+              "$initial_referrer": "$direct",
+              "$initial_referring_domain": "$direct",
+              "hapsu_step": "web-resent-503#1",
+              "amount": 99,
+              "token": "FAKE_MIXPANEL_TOKEN_web000000001",
+              "mp_sent_by_lib_version": "2.87.0"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

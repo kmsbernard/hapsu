@@ -1,0 +1,66 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "pcs9vacvj5tz8kvi",
+      "received_at": "2026-12-06T14:16:27.307000Z",
+      "occurred_at": "2026-12-06T14:16:27.049000Z",
+      "original_at": "2026-12-06T14:16:27.049000Z",
+      "time_basis": "client",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_host": "127.0.0.1",
+      "page_path": "/direct",
+      "distinct_id": "$device:1a30c58a-89c5-4a2b-b0cc-655782ef8576",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "$device:1a30c58a-89c5-4a2b-b0cc-655782ef8576",
+      "platform": "web",
+      "os_name": "android",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Chrome",
+        "$device": "Android",
+        "$browser_version": 159,
+        "$insert_id": "pcs9vacvj5tz8kvi",
+        "$initial_referrer": "$direct",
+        "$initial_referring_domain": "$direct",
+        "current_domain": "127.0.0.1",
+        "current_url_protocol": "http:",
+        "hapsu_step": "mixpanel-batching-android#1",
+        "mp_sent_by_lib_version": "2.87.0"
+      },
+      "context": {
+        "os": {
+          "name": "Android"
+        },
+        "device": {
+          "id": "1a30c58a-89c5-4a2b-b0cc-655782ef8576"
+        },
+        "screen": {
+          "width": 412,
+          "height": 915
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:62036/direct",
+          "path": "/direct",
+          "title": "Fixture /direct"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}
