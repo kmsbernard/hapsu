@@ -1,3 +1,4 @@
+import type { Env } from "../env.ts";
 import { ConfigError } from "./config.ts";
 
 /**
@@ -113,4 +114,162 @@ export function keyResolverFromSecret(raw: string | undefined): Promise<KeyResol
     });
   }
   return cached.resolver;
+}
+
+/**
+ * Per-source webhook credential lookup (brief 6.2 Webhook Source Adapters, 6.7).
+ *
+ * Each webhook source has its own optional Worker secret `INGEST_WEBHOOK_<SOURCE>`, holding a
+ * JSON array of `{project, token, signing_secret?}` entries. Absent or empty means no token
+ * matches (webhook routes answer 401; SDK routes are unaffected). Malformed JSON or invalid
+ * entries throw `ConfigError` (503) without echoing secret content.
+ */
+export interface ResolvedWebhookToken {
+  readonly projectId: string;
+  /**
+   * Non-secret, stable identifier of the token for rate limiters and the quota DO
+   * (32 hex chars of SHA-256 over `"webhook:<source>:<token>"`, domain-separated from write keys).
+   */
+  readonly limiterKey: string;
+  /** Optional HMAC signing secret paired with this token entry. */
+  readonly signingSecret?: string;
+}
+
+export interface WebhookTokenResolver {
+  /** The project and optional signing secret for a webhook token, or null when unknown. */
+  resolve(token: string): Promise<ResolvedWebhookToken | null>;
+}
+
+interface WebhookEntry {
+  readonly digest: Uint8Array;
+  readonly resolved: ResolvedWebhookToken;
+}
+
+/** Name of the Worker secret for a webhook source (e.g. `"revenuecat"` -> `"INGEST_WEBHOOK_REVENUECAT"`). */
+export function webhookSecretName(source: string): string {
+  return `INGEST_WEBHOOK_${source.toUpperCase()}`;
+}
+
+/** Reads `INGEST_WEBHOOK_<SOURCE>` from the Worker env. Throws ConfigError if bound as a non-string. */
+export function webhookSecretFromEnv(env: Env, source: string): string | undefined {
+  const name = webhookSecretName(source);
+  const raw = (env as unknown as Record<string, unknown>)[name];
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string") {
+    throw new ConfigError(`secret ${name} must be a string`);
+  }
+  return raw;
+}
+
+/**
+ * Extracts the webhook token from the `Authorization` header, removing an optional `Bearer `
+ * prefix (case-insensitive). Returns null when the header is missing or empty.
+ */
+export function extractWebhookToken(headers: Headers): string | null {
+  const raw = headers.get("authorization");
+  if (raw === null) return null;
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  const stripped = trimmed.replace(/^bearer(?:\s+|$)/i, "").trim();
+  return stripped === "" ? null : stripped;
+}
+
+/** Resolves webhook tokens from a per-source `INGEST_WEBHOOK_<SOURCE>` JSON array secret. */
+export class SecretWebhookResolver implements WebhookTokenResolver {
+  private constructor(private readonly entries: readonly WebhookEntry[]) {}
+
+  static async fromSecret(source: string, raw: string | undefined): Promise<SecretWebhookResolver> {
+    if (raw === undefined || raw.trim() === "") {
+      return new SecretWebhookResolver([]);
+    }
+    const name = webhookSecretName(source);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new ConfigError(`secret ${name} is not valid JSON`);
+    }
+    if (!Array.isArray(parsed)) {
+      throw new ConfigError(`secret ${name} must be a JSON array`);
+    }
+    const entries: WebhookEntry[] = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < parsed.length; i++) {
+      const item: unknown = parsed[i];
+      const pos = i + 1;
+      if (!isRecord(item)) {
+        throw new ConfigError(`secret ${name} entry ${pos} must be a JSON object`);
+      }
+      const { project, token, signing_secret: signingSecret } = item;
+      if (typeof project !== "string" || project.trim() === "") {
+        throw new ConfigError(`secret ${name} entry ${pos} needs a non-empty project`);
+      }
+      if (typeof token !== "string" || token.trim() === "") {
+        throw new ConfigError(`secret ${name} entry ${pos} needs a non-empty token`);
+      }
+      if (token !== token.trim() || /^bearer(?:\s+|$)/i.test(token)) {
+        throw new ConfigError(
+          `secret ${name} entry ${pos} token must not have surrounding whitespace or a Bearer prefix`,
+        );
+      }
+      if (
+        signingSecret !== undefined &&
+        (typeof signingSecret !== "string" || signingSecret.trim() === "")
+      ) {
+        throw new ConfigError(
+          `secret ${name} entry ${pos} signing_secret must be a non-empty string`,
+        );
+      }
+      const digest = await sha256(token);
+      const digestHex = hex(digest);
+      if (seen.has(digestHex)) {
+        throw new ConfigError(`secret ${name} entry ${pos} duplicates an earlier token`);
+      }
+      seen.add(digestHex);
+      const limiterDigest = await sha256(`webhook:${source}:${token}`);
+      entries.push({
+        digest,
+        resolved: {
+          projectId: project,
+          limiterKey: hex(limiterDigest.slice(0, 16)),
+          ...(signingSecret !== undefined ? { signingSecret } : {}),
+        },
+      });
+    }
+    return new SecretWebhookResolver(entries);
+  }
+
+  async resolve(token: string): Promise<ResolvedWebhookToken | null> {
+    if (this.entries.length === 0) return null;
+    const digest = await sha256(token);
+    let match: ResolvedWebhookToken | null = null;
+    // No early exit: every entry is compared whatever matched.
+    for (const entry of this.entries) {
+      if (crypto.subtle.timingSafeEqual(digest, entry.digest)) match = entry.resolved;
+    }
+    return match;
+  }
+}
+
+const webhookCache = new Map<
+  string,
+  { raw: string | undefined; resolver: Promise<SecretWebhookResolver> }
+>();
+
+/** Per-source webhook resolver for the current secret value, built once per isolate. */
+export function webhookResolverFromSecret(
+  source: string,
+  raw: string | undefined,
+): Promise<WebhookTokenResolver> {
+  const entry = webhookCache.get(source);
+  if (entry === undefined || entry.raw !== raw) {
+    const resolver = SecretWebhookResolver.fromSecret(source, raw);
+    webhookCache.set(source, { raw, resolver });
+    // A bad secret is retried on the next request rather than cached as a failure.
+    resolver.catch(() => {
+      if (webhookCache.get(source)?.resolver === resolver) webhookCache.delete(source);
+    });
+    return resolver;
+  }
+  return entry.resolver;
 }

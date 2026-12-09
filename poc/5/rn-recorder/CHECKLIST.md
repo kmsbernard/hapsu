@@ -210,7 +210,8 @@ node --experimental-strip-types poc/5/rn-recorder/postprocess/postprocess.ts poc
 
 Outputs:
 
-- `fixtures/segment/react-native/2.24.2/recorded-android/` and `fixtures/posthog/react-native/4.87.3/recorded-android/`: one JSON per request + `README.md` (device, OS version, SDK version, date)
+- `fixtures/segment/rn-android/2.24.2/recorded-android/` and `fixtures/posthog/rn-android/4.87.3/recorded-android/`: one Format 2 JSON per request + `README.md` (device, OS version, SDK version, date)
+- `<scenario>.calls.json` in that folder, one file per scenario and protocol, from the run timeline and `hapsu_step`. A run that did not execute every step does not get a calls file. Mixpanel is written the same way when the session contains `baseline-mixpanel`.
 - `poc/5/rn-recorder/results/segment-analytics-react-native-2.24.2-android.{json,md}` and `posthog-react-native-4.87.3-android.{json,md}`: observed retry table, diff against `responses.ts` (`MISMATCH` on Segment 400/401/413 is expected when `responses.ts` still reflects 2.20.5), identity answers, promoted-column fill rates, and diffs against hand-built fixtures
 
 Re-running post-processing for the same platform requires `--force` (deletes and rewrites only the existing `recorded-<platform>` folder).
@@ -218,10 +219,14 @@ Re-running post-processing for the same platform requires `--force` (deletes and
 ## 9. What to Send
 
 1. The full `poc/5/rn-recorder/sessions/<session>` folder (one per platform, compressed is fine—contains fake keys only).
-2. The `fixtures/*/react-native/*/recorded-*` folders and `poc/5/rn-recorder/results/` files generated in Section 8.
+2. The `fixtures/*/rn-*/*/recorded-*` folders and `poc/5/rn-recorder/results/` files generated in Section 8.
 3. Short notes: device details (emulator image name, iOS runtime), anything unexpected during steps, any skipped scenarios and why, and optional `battery.txt`.
 
 ## 10. Troubleshooting
+
+### Scenario `baseline-mixpanel` (H3 / Mixpanel RN 4.1.0)
+
+Start the recorder with `--upstream stub --protocol mixpanel --sender rn-<ios|android|js> --format2-out fixtures` (or pass a scratch directory and move into `fixtures/`; `--format2-out` appends `mixpanel/<sender>/4.1.0/recorded-<ios|android|js>/` automatically and `--protocol mixpanel` avoids emitting Segment/PostHog fixtures during the session). Android must use `10.0.2.2` or LAN IP, never loopback; set `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` when recording `rn-js`. Run the `baseline-mixpanel` scenario button in the app to capture `/track/`, `/engage/`, and `/groups/` payloads.
 
 | Symptom | Fix |
 |---|---|
@@ -231,3 +236,54 @@ Re-running post-processing for the same platform requires `--force` (deletes and
 | Signing error on `npx expo run:ios` | Simulators need no signing. For physical devices, open `ios/HapsuRNRecorder.xcworkspace` in Xcode and set a Team |
 | Tapped the wrong step | Tap that scenario button again to restart from step 1. Prior runs stay in the folder, and post-processing uses the last run |
 | Recorder logs `upstream failed` | Confirm `pnpm install` was run at the repo root, and send the full console output |
+
+### Unattended Mixpanel recording on a disposable simulator
+
+Use a fresh recorder session for each sender and mode. Start Metro in the recorder app directory
+with `EXPO_PUBLIC_HAPSU_DRIVE_H3=1`. Set `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` only for `rn-js`.
+Set `EXPO_PUBLIC_HAPSU_RECORDER` to the emulator or simulator URL in section 3.
+The driver runs in a debug bundle and awaits SDK initialization before invoking the app actions.
+
+- **Payloads.** Stop the recorder app, start a fresh stub recorder with the sender and a scratch
+  `--format2-out` directory, then run `ctl.ts start baseline-mixpanel` before launching the app.
+  The driver runs the 14 checklist actions. Wait for the `h3-driver-finished` timeline mark and
+  the `after_reset` upload, terminate the app and run `ctl.ts stop`. Generate
+  `baseline-mixpanel.calls.json` with
+  `uv run --script harness/protocols/mixpanel/rn-results.py calls <baseline-run-dir>`.
+  That command runs `poc/5/rn-recorder/postprocess/calls.ts`, the same generator postprocess
+  uses for Segment, PostHog and Mixpanel. It is not limited to `baseline-mixpanel`.
+  Use the same scenario revision used to record the run when generating call facts.
+  Package only the completed baseline's numbered fixtures and its calls file.
+- **Faults.** Use a fresh stub recorder session without a fixture output directory. The host
+  driver clears only the recorder app's data between cases. Use a disposable virtual device
+  with the recorder app installed. From the repository root run one of the commands below.
+  `HAPSU_RECORDER` selects the host-side control URL (default `http://127.0.0.1:8787`).
+
+```sh
+uv run --script poc/5/rn-recorder/h3-faults.py android <emulator-serial>
+uv run --script poc/5/rn-recorder/h3-faults.py ios <simulator-udid> --ios-app <built-simulator.app>
+uv run --script harness/protocols/mixpanel/rn-results.py faults <fault-session-dir> --baseline <baseline-run-dir>
+```
+
+Each trial submits one named track call and flushes once. The driver follows that event across
+requests for 66 seconds from first receipt, ending earlier when a first-only fault recovers
+with HTTP 200. A dropped connection has recorder status 0. The output includes the exact
+planned response bodies, application headers and attempt timings.
+
+### Unattended Segment and PostHog recording
+
+Start the scenario with `ctl.ts start <id>` before launching the app. Start Metro with
+`EXPO_PUBLIC_HAPSU_DRIVE=1`. Leave `EXPO_PUBLIC_HAPSU_DRIVE_H3` unset. When that variable is
+`1`, only the Mixpanel driver runs.
+
+The driver runs every remaining step of the started scenario. It performs `seg.*`, `ph.*`,
+`both.*`, `probe`, and `traffic` actions, waits out `wait_s`, and lets the recorder apply proxy
+steps. On a background step it records the step and waits until the app has left the foreground
+and become active again. The host backgrounds it; the driver does not tap. On
+`kill_and_relaunch` it records the step, writes `driver-awaiting-manual`, and returns.
+Relaunching the app continues at the next step. A finished run writes `driver-finished`.
+
+Each event-emitting Segment or PostHog step that can carry a property sends `hapsu_step` from
+its `marker`. Alias calls cannot carry one. `ph.register` does not emit an event. `probe` and
+`traffic.start` emit many events from one step, so they have no marker. The static self-test
+does not prove the marker is on the vendor wire. The first simulator or emulator run does.

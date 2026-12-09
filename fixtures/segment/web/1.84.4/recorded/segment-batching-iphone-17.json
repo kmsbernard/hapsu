@@ -1,0 +1,34 @@
+{
+  "format": 2,
+  "scenario": "segment-batching-iphone",
+  "seq": 17,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "@segment/analytics-next",
+    "version": "1.84.4",
+    "device": "iPhone 15"
+  },
+  "received_at": "2026-11-29T15:50:00.000Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/v1/b",
+    "query": "",
+    "headers": {
+      "content-type": "text/plain",
+      "authorization": "Basic RkFLRV9XUklURV9LRVlfcm46",
+      "origin": "http://127.0.0.1:18765",
+      "referer": "http://127.0.0.1:18765/"
+    },
+    "body_base64": "eyJ3cml0ZUtleSI6IkZBS0VfV1JJVEVfS0VZX3JuIiwiYmF0Y2giOlt7InRpbWVzdGFtcCI6IjIwMjYtMTEtMjlUMTU6NDk6NDAuNTc3WiIsImludGVncmF0aW9ucyI6eyJTZWdtZW50LmlvIjp0cnVlfSwidHlwZSI6InBhZ2UiLCJwcm9wZXJ0aWVzIjp7InBhdGgiOiIvc2Vjb25kIiwicmVmZXJyZXIiOiJodHRwOi8vMTI3LjAuMC4xOjE4NzY1L3NwYT9zdGVwPTIiLCJzZWFyY2giOiIiLCJ0aXRsZSI6IkZpeHR1cmUgL3NlY29uZCIsInVybCI6Imh0dHA6Ly8xMjcuMC4wLjE6MTg3NjUvc2Vjb25kIn0sImNvbnRleHQiOnsicGFnZSI6eyJwYXRoIjoiL3NlY29uZCIsInJlZmVycmVyIjoiaHR0cDovLzEyNy4wLjAuMToxODc2NS9zcGE/c3RlcD0yIiwic2VhcmNoIjoiIiwidGl0bGUiOiJGaXh0dXJlIC9zZWNvbmQiLCJ1cmwiOiJodHRwOi8vMTI3LjAuMC4xOjE4NzY1L3NlY29uZCJ9LCJ1c2VyQWdlbnQiOiJNb3ppbGxhLzUuMCAoaVBob25lOyBDUFUgaVBob25lIE9TIDE3XzUgbGlrZSBNYWMgT1MgWCkgQXBwbGVXZWJLaXQvNjA1LjEuMTUgKEtIVE1MLCBsaWtlIEdlY2tvKSBWZXJzaW9uLzI3LjIgTW9iaWxlLzE1RTE0OCBTYWZhcmkvNjA0LjEiLCJsb2NhbGUiOiJlbi1VUyIsImxpYnJhcnkiOnsibmFtZSI6ImFuYWx5dGljcy5qcyIsInZlcnNpb24iOiJuZXh0LTEuODQuNCJ9LCJ0aW1lem9uZSI6IlVUQyJ9LCJtZXNzYWdlSWQiOiJhanMtbmV4dC0xNzk1OTY3MzgwNTc3LWRmNDhiYTM2LWYwOTAtNGE4OC1hNWZmLTliZGM1MzYxOTRjZCIsInVzZXJJZCI6InN5bnRoZXRpYy13ZWItdXNlciIsImFub255bW91c0lkIjoiM2E4NmUwZWYtZWI2Zi00NzQ2LThhOTUtMGM5OWUzMTk4ZWNhIiwid3JpdGVLZXkiOiJGQUtFX1dSSVRFX0tFWV9ybiIsIl9tZXRhZGF0YSI6eyJidW5kbGVkIjpbIlNlZ21lbnQuaW8iXSwidW5idW5kbGVkIjpbXSwiYnVuZGxlZElkcyI6W119fV0sInNlbnRBdCI6IjIwMjYtMTEtMjlUMTU6NDk6NDAuODMwWiJ9",
+    "body_text": "{\"writeKey\":\"FAKE_WRITE_KEY_rn\",\"batch\":[{\"timestamp\":\"2026-11-29T15:49:40.577Z\",\"integrations\":{\"Segment.io\":true},\"type\":\"page\",\"properties\":{\"path\":\"/second\",\"referrer\":\"http://127.0.0.1:18765/spa?step=2\",\"search\":\"\",\"title\":\"Fixture /second\",\"url\":\"http://127.0.0.1:18765/second\"},\"context\":{\"page\":{\"path\":\"/second\",\"referrer\":\"http://127.0.0.1:18765/spa?step=2\",\"search\":\"\",\"title\":\"Fixture /second\",\"url\":\"http://127.0.0.1:18765/second\"},\"userAgent\":\"Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1\",\"locale\":\"en-US\",\"library\":{\"name\":\"analytics.js\",\"version\":\"next-1.84.4\"},\"timezone\":\"UTC\"},\"messageId\":\"ajs-next-1795967380577-df48ba36-f090-4a88-a5ff-9bdc536194cd\",\"userId\":\"synthetic-web-user\",\"anonymousId\":\"3a86e0ef-eb6f-4746-8a95-0c99e3198eca\",\"writeKey\":\"FAKE_WRITE_KEY_rn\",\"_metadata\":{\"bundled\":[\"Segment.io\"],\"unbundled\":[],\"bundledIds\":[]}}],\"sentAt\":\"2026-11-29T15:49:40.830Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "success": true
+    }
+  }
+}

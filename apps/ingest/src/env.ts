@@ -21,12 +21,18 @@ export interface Env {
   /** Quota budgets from `vars` (src/quota/config.ts). Absent means the default. */
   QUOTA_DAILY_BYTES?: string | number | undefined;
   QUOTA_HOURLY_BYTES?: string | number | undefined;
+  /** The largest chunk an isolate reserves; lowered budgets use a smaller one. */
   QUOTA_CHUNK_BYTES?: string | number | undefined;
   /**
    * Worker secret: JSON object mapping each write key to its project ID (src/shell/keys.ts).
    * Optional in the type so a missing secret is handled (503) instead of crashing.
    */
   INGEST_WRITE_KEYS?: string | undefined;
+  /**
+   * Optional per-source webhook secret: JSON array of `{project, token, signing_secret?}`
+   * (src/shell/keys.ts, brief 6.2). Absent means no token matches (401 on webhook routes).
+   */
+  INGEST_WEBHOOK_REVENUECAT?: string | undefined;
   /** Limits from `vars` (src/shell/config.ts). Absent means the default. */
   MAX_BODY_BYTES?: string | number | undefined;
   MAX_WIRE_BYTES?: string | number | undefined;

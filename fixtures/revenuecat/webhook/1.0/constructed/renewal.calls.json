@@ -1,0 +1,15 @@
+{
+  "calls": [
+    {
+      "kind": "track",
+      "name": "RENEWAL",
+      "expectedEventName": "rc_renewal_event",
+      "user": "user_12345",
+      "properties": {
+        "price": 9.99,
+        "price_in_purchased_currency": 9.99,
+        "country_code": "KR"
+      }
+    }
+  ]
+}

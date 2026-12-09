@@ -79,6 +79,13 @@ export function formatUtcMinute(date: Date): string {
   return `${iso.slice(0, 10)} ${iso.slice(11, 16)}:00`;
 }
 
+/** Exact UTC timestamp preserving milliseconds, for cursor pagination (`before`). */
+export function sqlTimestampExact(date: Date): string {
+  if (Number.isNaN(date.getTime())) throw new SqlValueError("invalid date");
+  const iso = date.toISOString(); // YYYY-MM-DDTHH:MM:SS.sssZ
+  return `TIMESTAMP '${iso.slice(0, 10)} ${iso.slice(11, 23)}'`;
+}
+
 export const MINUTE_MS = 60_000;
 export const DAY_MS = 86_400_000;
 

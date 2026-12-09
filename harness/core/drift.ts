@@ -1,0 +1,527 @@
+// Pure Web-Standard normalized SDK drift comparison engine (H7, design §11, Decision 5).
+// ZERO `node:*` imports and ZERO hardcoded protocol/vendor/SDK names.
+
+export type DriftVerdict =
+  | "NO_NEW_VERSION"
+  | "COMPATIBLE"
+  | "COMPATIBLE_WITH_ADDITIONS"
+  | "NEEDS_REVIEW"
+  | "BROKEN"
+  | "NATIVE_UPDATE_DUE"
+  | "UPDATE_AVAILABLE"
+  | "CHECK_ERROR"
+  | "NOT_MONITORED";
+
+export type JsonValueType = "string" | "number" | "boolean" | "object" | "array" | "null";
+
+export interface NormalizedEventPayload {
+  readonly callType: string;
+  readonly json: unknown;
+}
+
+export interface NormalizedWireRequest {
+  readonly method: string;
+  readonly path: string;
+  readonly routeKind: "ingest" | "aux" | "unknown";
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly callType?: string | undefined;
+  readonly json?: unknown;
+  /** Optional per-event payload projections for batched requests (kept separate from HTTP request counts). */
+  readonly eventPayloads?: readonly NormalizedEventPayload[] | undefined;
+}
+
+export interface NormalizedCanonicalRow {
+  readonly callType: string;
+  readonly event_kind: string;
+  readonly platform: string;
+  readonly time_basis: string;
+  readonly distinct_id_kind: string;
+  readonly context?: Readonly<Record<string, unknown>> | undefined;
+}
+
+export type RetryAttemptClass = "single" | "retried" | "exhausted";
+
+export interface NormalizedFaultOutcome {
+  readonly faultId: string;
+  readonly attemptClass: RetryAttemptClass;
+  readonly delivered: boolean;
+  /** Whether a server-supplied Retry-After header was honored (null if not applicable). */
+  readonly retryAfterHonored: boolean | null;
+}
+
+export interface NormalizedRecordingSnapshot {
+  readonly requests: readonly NormalizedWireRequest[];
+  readonly rows: readonly NormalizedCanonicalRow[];
+  readonly rejectedCount: number;
+  readonly faults?: readonly NormalizedFaultOutcome[] | undefined;
+}
+
+export interface DriftDiffItem {
+  readonly category:
+    | "route"
+    | "unknown_request"
+    | "header"
+    | "json_key"
+    | "json_type"
+    | "canonical_row"
+    | "context_key"
+    | "fault"
+    | "rejected_or_lost";
+  readonly severity: "addition" | "review" | "breaking";
+  readonly detail: string;
+}
+
+export interface NormalizedDriftComparison {
+  readonly verdict: "COMPATIBLE" | "COMPATIBLE_WITH_ADDITIONS" | "NEEDS_REVIEW" | "BROKEN";
+  readonly diffs: readonly DriftDiffItem[];
+}
+
+export interface SenderDriftResult {
+  readonly protocol: string;
+  readonly sender: string;
+  readonly runtime: string;
+  readonly package?: string | undefined;
+  readonly pinnedVersion: string;
+  readonly latestVersion: string | null;
+  readonly verdict: DriftVerdict;
+  readonly detail: string;
+  readonly diffs: readonly DriftDiffItem[];
+}
+
+export interface DriftReport {
+  readonly schema_version: 1;
+  readonly checked_at: string;
+  readonly needsIssue: boolean;
+  readonly results: readonly SenderDriftResult[];
+}
+
+/** Headers that naturally vary between runs and must never trigger drift. */
+const IGNORED_HEADERS = new Set([
+  "date",
+  "content-length",
+  "etag",
+  "host",
+  "connection",
+  "keep-alive",
+  "x-request-id",
+  "x-correlation-id",
+  "x-amzn-trace-id",
+  "cf-ray",
+]);
+
+function jsonTypeOf(value: unknown): JsonValueType {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  const t = typeof value;
+  if (t === "string" || t === "number" || t === "boolean") return t;
+  return "object";
+}
+
+/**
+ * Collects JSON key paths and their observed value types, ignoring all leaf values so
+ * UUIDs, timestamps, version strings, session IDs, and anonymous IDs never cause noise (§11).
+ */
+export function collectJsonKeyTypes(
+  value: unknown,
+  prefix = "",
+  out: Map<string, Set<JsonValueType>> = new Map(),
+): Map<string, Set<JsonValueType>> {
+  if (value === null || typeof value !== "object") {
+    if (prefix) {
+      let set = out.get(prefix);
+      if (!set) {
+        set = new Set();
+        out.set(prefix, set);
+      }
+      set.add(jsonTypeOf(value));
+    }
+    return out;
+  }
+
+  if (Array.isArray(value)) {
+    if (prefix) {
+      let set = out.get(prefix);
+      if (!set) {
+        set = new Set();
+        out.set(prefix, set);
+      }
+      set.add("array");
+    }
+    const itemPrefix = prefix ? `${prefix}[]` : "[]";
+    for (const item of value) {
+      collectJsonKeyTypes(item, itemPrefix, out);
+    }
+    return out;
+  }
+
+  if (prefix) {
+    let set = out.get(prefix);
+    if (!set) {
+      set = new Set();
+      out.set(prefix, set);
+    }
+    set.add("object");
+  }
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    const next = prefix ? `${prefix}.${k}` : k;
+    collectJsonKeyTypes(v, next, out);
+  }
+  return out;
+}
+
+export function classifyRetryAttempts(attempts: number, delivered: boolean): RetryAttemptClass {
+  if (attempts <= 1) return "single";
+  return delivered ? "retried" : "exhausted";
+}
+
+/**
+ * Compares a committed fixture snapshot against a candidate SDK version snapshot after
+ * normalization (§11). Ignores UUIDs, timestamps, version strings, session/anonymous IDs,
+ * and timing jitter.
+ */
+export function compareRecordingsNormalized(
+  committed: NormalizedRecordingSnapshot,
+  candidate: NormalizedRecordingSnapshot,
+): NormalizedDriftComparison {
+  const diffs: DriftDiffItem[] = [];
+
+  // 1. New/increased rejected ingest requests or lost/inflated rows (comparing a faults
+  //    snapshot with itself must remain COMPATIBLE, B1 & N20).
+  const committedRejectedReqs = committed.requests.filter(
+    (r) => r.routeKind === "ingest" && r.status >= 400,
+  );
+  const candidateRejectedReqs = candidate.requests.filter(
+    (r) => r.routeKind === "ingest" && r.status >= 400,
+  );
+  if (candidateRejectedReqs.length > committedRejectedReqs.length) {
+    diffs.push({
+      category: "rejected_or_lost",
+      severity: "breaking",
+      detail: `Candidate ingest rejections increased (${committedRejectedReqs.length} -> ${candidateRejectedReqs.length})`,
+    });
+  }
+  if (candidate.rejectedCount > committed.rejectedCount) {
+    diffs.push({
+      category: "rejected_or_lost",
+      severity: "breaking",
+      detail: `Rejected row count increased (${committed.rejectedCount} -> ${candidate.rejectedCount})`,
+    });
+  }
+  if (candidate.rows.length < committed.rows.length) {
+    diffs.push({
+      category: "rejected_or_lost",
+      severity: "breaking",
+      detail: `Normalized row count dropped (${committed.rows.length} -> ${candidate.rows.length})`,
+    });
+  } else if (candidate.rows.length > committed.rows.length) {
+    diffs.push({
+      category: "canonical_row",
+      severity: "review",
+      detail: `Normalized row count increased (${committed.rows.length} -> ${candidate.rows.length})`,
+    });
+  }
+
+  // 2. Unknown requests -> NEEDS_REVIEW (or BROKEN if ingest also failed above).
+  const committedUnknown = committed.requests.filter((r) => r.routeKind === "unknown");
+  const candidateUnknown = candidate.requests.filter((r) => r.routeKind === "unknown");
+  if (candidateUnknown.length > committedUnknown.length) {
+    const paths = [...new Set(candidateUnknown.map((r) => `${r.method.toUpperCase()} ${r.path}`))];
+    diffs.push({
+      category: "unknown_request",
+      severity: "review",
+      detail: `New unknown request(s): ${paths.sort().join(", ")}`,
+    });
+  }
+
+  // 3. Routes (method + path).
+  const routeKey = (r: NormalizedWireRequest) => `${r.method.toUpperCase()} ${r.path}`;
+  const committedRoutes = new Set(committed.requests.map(routeKey));
+  const candidateRoutes = new Set(candidate.requests.map(routeKey));
+  for (const r of committedRoutes) {
+    if (!candidateRoutes.has(r)) {
+      diffs.push({
+        category: "route",
+        severity: "breaking",
+        detail: `Route disappeared: ${r}`,
+      });
+    }
+  }
+  for (const r of candidateRoutes) {
+    if (!committedRoutes.has(r)) {
+      diffs.push({
+        category: "route",
+        severity: "review",
+        detail: `New route observed: ${r}`,
+      });
+    }
+  }
+
+  // 4. Headers (normalized lowercase key sets + semantic values for content-type/encoding, N20).
+  const SEMANTIC_VALUE_HEADERS = new Set(["content-type", "content-encoding"]);
+  const headerKeys = (reqs: readonly NormalizedWireRequest[]) => {
+    const out = new Set<string>();
+    for (const r of reqs) {
+      for (const k of Object.keys(r.headers)) {
+        const lower = k.toLowerCase();
+        if (!IGNORED_HEADERS.has(lower)) out.add(lower);
+      }
+    }
+    return out;
+  };
+  const headerValues = (reqs: readonly NormalizedWireRequest[], headerName: string) => {
+    const vals = new Set<string>();
+    for (const r of reqs) {
+      if (r.routeKind !== "ingest") continue;
+      for (const [k, v] of Object.entries(r.headers)) {
+        if (k.toLowerCase() === headerName) {
+          vals.add(v.split(";")[0]?.trim().toLowerCase() ?? "");
+        }
+      }
+    }
+    return [...vals].sort().join("|");
+  };
+  const committedHeaders = headerKeys(committed.requests);
+  const candidateHeaders = headerKeys(candidate.requests);
+  for (const h of committedHeaders) {
+    if (!candidateHeaders.has(h)) {
+      diffs.push({
+        category: "header",
+        severity: "review",
+        detail: `Header removed: ${h}`,
+      });
+    }
+  }
+  for (const h of candidateHeaders) {
+    if (!committedHeaders.has(h)) {
+      diffs.push({
+        category: "header",
+        severity: SEMANTIC_VALUE_HEADERS.has(h) ? "review" : "addition",
+        detail: `New header observed: ${h}`,
+      });
+    }
+  }
+  for (const sh of SEMANTIC_VALUE_HEADERS) {
+    const baseVal = headerValues(committed.requests, sh);
+    const candVal = headerValues(candidate.requests, sh);
+    if (baseVal && candVal && baseVal !== candVal) {
+      diffs.push({
+        category: "header",
+        severity: "review",
+        detail: `Header value changed for ${sh}: "${baseVal}" -> "${candVal}"`,
+      });
+    }
+  }
+
+  // 5. JSON key paths and value types per call type.
+  const collectByCallType = (reqs: readonly NormalizedWireRequest[]) => {
+    const byType = new Map<string, Map<string, Set<JsonValueType>>>();
+    const record = (callType: string, json: unknown) => {
+      if (json === undefined || json === null) return;
+      let map = byType.get(callType);
+      if (!map) {
+        map = new Map();
+        byType.set(callType, map);
+      }
+      collectJsonKeyTypes(json, "", map);
+    };
+    for (const r of reqs) {
+      record(r.callType ?? `${r.method.toUpperCase()} ${r.path}`, r.json);
+      for (const ep of r.eventPayloads ?? []) {
+        record(ep.callType, ep.json);
+      }
+    }
+    return byType;
+  };
+  const committedJson = collectByCallType(committed.requests);
+  const candidateJson = collectByCallType(candidate.requests);
+
+  for (const [callType, baseKeys] of committedJson) {
+    const candKeys = candidateJson.get(callType) ?? new Map<string, Set<JsonValueType>>();
+    for (const [keyPath, baseTypes] of baseKeys) {
+      const candTypes = candKeys.get(keyPath);
+      if (!candTypes) {
+        diffs.push({
+          category: "json_key",
+          severity: "breaking",
+          detail: `[${callType}] JSON key path removed: ${keyPath}`,
+        });
+        continue;
+      }
+      const baseSorted = [...baseTypes].sort().join("|");
+      const candSorted = [...candTypes].sort().join("|");
+      if (baseSorted !== candSorted) {
+        diffs.push({
+          category: "json_type",
+          severity: "breaking",
+          detail: `[${callType}] JSON value type changed at ${keyPath}: ${baseSorted} -> ${candSorted}`,
+        });
+      }
+    }
+  }
+  for (const [callType, candKeys] of candidateJson) {
+    const baseKeys = committedJson.get(callType) ?? new Map<string, Set<JsonValueType>>();
+    for (const keyPath of candKeys.keys()) {
+      if (!baseKeys.has(keyPath)) {
+        diffs.push({
+          category: "json_key",
+          severity: "addition",
+          detail: `[${callType}] New JSON key path: ${keyPath}`,
+        });
+      }
+    }
+  }
+
+  // 6. Canonical row columns (`event_kind`, `platform`, `time_basis`, `distinct_id_kind`)
+  //    and `context` key paths (§11).
+  const rowSignature = (row: NormalizedCanonicalRow) =>
+    `${row.callType}|${row.event_kind}|${row.platform}|${row.time_basis}|${row.distinct_id_kind}`;
+  const committedRowSigs = new Set(committed.rows.map(rowSignature));
+  const candidateRowSigs = new Set(candidate.rows.map(rowSignature));
+  for (const sig of committedRowSigs) {
+    if (!candidateRowSigs.has(sig)) {
+      diffs.push({
+        category: "canonical_row",
+        severity: "review",
+        detail: `Canonical row signature disappeared: ${sig}`,
+      });
+    }
+  }
+  for (const sig of candidateRowSigs) {
+    if (!committedRowSigs.has(sig)) {
+      diffs.push({
+        category: "canonical_row",
+        severity: "review",
+        detail: `New canonical row signature: ${sig}`,
+      });
+    }
+  }
+
+  const contextKeySet = (rows: readonly NormalizedCanonicalRow[]) => {
+    const keys = new Set<string>();
+    for (const row of rows) {
+      if (!row.context) continue;
+      for (const pathKey of collectJsonKeyTypes(row.context).keys()) {
+        keys.add(`${row.callType}:${pathKey}`);
+      }
+    }
+    return keys;
+  };
+  const committedCtxKeys = contextKeySet(committed.rows);
+  const candidateCtxKeys = contextKeySet(candidate.rows);
+  for (const ck of committedCtxKeys) {
+    if (!candidateCtxKeys.has(ck)) {
+      diffs.push({
+        category: "context_key",
+        severity: "review",
+        detail: `Context key path disappeared: ${ck}`,
+      });
+    }
+  }
+  for (const ck of candidateCtxKeys) {
+    if (!committedCtxKeys.has(ck)) {
+      diffs.push({
+        category: "context_key",
+        severity: "review",
+        detail: `New context key path: ${ck}`,
+      });
+    }
+  }
+
+  // 7. Retry outcomes per fault (attempt-count class, delivered/dropped, Retry-After honored).
+  const baseFaults = new Map((committed.faults ?? []).map((f) => [f.faultId, f]));
+  const candFaults = new Map((candidate.faults ?? []).map((f) => [f.faultId, f]));
+  for (const [faultId, base] of baseFaults) {
+    const cand = candFaults.get(faultId);
+    if (!cand) {
+      diffs.push({
+        category: "fault",
+        severity: "review",
+        detail: `Fault case missing in candidate: ${faultId}`,
+      });
+      continue;
+    }
+    if (base.delivered && !cand.delivered) {
+      diffs.push({
+        category: "fault",
+        severity: "breaking",
+        detail: `Fault "${faultId}" regressed from delivered to dropped`,
+      });
+    } else if (base.delivered !== cand.delivered) {
+      diffs.push({
+        category: "fault",
+        severity: "review",
+        detail: `Fault "${faultId}" delivery changed (${base.delivered} -> ${cand.delivered})`,
+      });
+    }
+    if (base.attemptClass !== cand.attemptClass) {
+      diffs.push({
+        category: "fault",
+        severity: "review",
+        detail: `Fault "${faultId}" attempt class changed (${base.attemptClass} -> ${cand.attemptClass})`,
+      });
+    }
+    if (base.retryAfterHonored !== cand.retryAfterHonored) {
+      diffs.push({
+        category: "fault",
+        severity: "review",
+        detail: `Fault "${faultId}" Retry-After behavior changed (${String(base.retryAfterHonored)} -> ${String(cand.retryAfterHonored)})`,
+      });
+    }
+  }
+
+  const hasBreaking = diffs.some((d) => d.severity === "breaking");
+  const hasReview = diffs.some((d) => d.severity === "review");
+  const hasAddition = diffs.some((d) => d.severity === "addition");
+
+  const verdict = hasBreaking
+    ? "BROKEN"
+    : hasReview
+      ? "NEEDS_REVIEW"
+      : hasAddition
+        ? "COMPATIBLE_WITH_ADDITIONS"
+        : "COMPATIBLE";
+
+  return { verdict, diffs };
+}
+
+/**
+ * Brief amendment 14: open a GitHub issue on `UPDATE_AVAILABLE`, `NEEDS_REVIEW`, or `BROKEN`
+ * (never open a pull request). Until scratch re-recording exists the weekly job is version-only,
+ * so a newer SDK is `UPDATE_AVAILABLE` and that still opens the issue. `CHECK_ERROR` stays quiet.
+ */
+export const DRIFT_ISSUE_VERDICTS = ["UPDATE_AVAILABLE", "NEEDS_REVIEW", "BROKEN"] as const;
+
+export function driftNeedsIssue(results: readonly SenderDriftResult[]): boolean {
+  return results.some((r) => (DRIFT_ISSUE_VERDICTS as readonly string[]).includes(r.verdict));
+}
+
+export function formatDriftMarkdown(report: DriftReport): string {
+  const lines: string[] = [
+    `## Weekly SDK Drift Report (${report.checked_at.slice(0, 10)})`,
+    "",
+    `- **Issue Required:** ${report.needsIssue ? "YES (`UPDATE_AVAILABLE`, `NEEDS_REVIEW`, or `BROKEN`)" : "No"}`,
+    "",
+    "| Protocol | Sender | Package | Pinned | Latest | Verdict | Detail |",
+    "|---|---|---|---|---|---|---|",
+  ];
+  for (const r of report.results) {
+    lines.push(
+      `| \`${r.protocol}\` | \`${r.sender}\` | ${r.package ? `\`${r.package}\`` : "_none_"} | \`${r.pinnedVersion}\` | ${r.latestVersion ? `\`${r.latestVersion}\`` : "_n/a_"} | **${r.verdict}** | ${r.detail.replaceAll("|", "\\|")} |`,
+    );
+  }
+  const notable = report.results.filter((r) => r.diffs.length > 0);
+  if (notable.length > 0) {
+    lines.push("", "### Normalized Diff Details", "");
+    for (const r of notable) {
+      lines.push(
+        `#### \`${r.protocol}:${r.sender}\` (${r.pinnedVersion} -> ${r.latestVersion ?? "?"}) — ${r.verdict}`,
+      );
+      for (const d of r.diffs.slice(0, 25)) {
+        lines.push(`- [${d.severity}/${d.category}] ${d.detail}`);
+      }
+      lines.push("");
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}

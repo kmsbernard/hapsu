@@ -1,0 +1,35 @@
+{
+  "format": 2,
+  "scenario": "consumer-journey",
+  "seq": 8,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "python",
+    "package": "mixpanel",
+    "version": "5.6.0"
+  },
+  "received_at": "2026-12-05T17:07:53.335Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/groups",
+    "query": "",
+    "headers": {
+      "user-agent": "python-requests/2.34.2",
+      "content-type": "application/x-www-form-urlencoded"
+    },
+    "body_base64": "ZGF0YT0lN0IlMjIlMjR0b2tlbiUyMiUzQSUyMkZBS0VfTUlYUEFORUxfVE9LRU5fcHl0aG9uMDAwMDAxJTIyJTJDJTIyJTI0dGltZSUyMiUzQTE3OTY0OTA0NzMuMzM0NzU1MiUyQyUyMiUyNGdyb3VwX2tleSUyMiUzQSUyMmNvbXBhbnklMjIlMkMlMjIlMjRncm91cF9pZCUyMiUzQSUyMmFjbWUlMjIlMkMlMjIlMjRzZXQlMjIlM0ElN0IlMjJuYW1lJTIyJTNBJTIyQWNtZSUyMiUyQyUyMmhhcHN1X3N0ZXAlMjIlM0ElMjJtcC1weSUyMzclMjIlN0QlN0QmdmVyYm9zZT0xJmlwPTA=",
+    "body_text": "data=%7B%22%24token%22%3A%22FAKE_MIXPANEL_TOKEN_python000001%22%2C%22%24time%22%3A1796490473.3347552%2C%22%24group_key%22%3A%22company%22%2C%22%24group_id%22%3A%22acme%22%2C%22%24set%22%3A%7B%22name%22%3A%22Acme%22%2C%22hapsu_step%22%3A%22mp-py%237%22%7D%7D&verbose=1&ip=0"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

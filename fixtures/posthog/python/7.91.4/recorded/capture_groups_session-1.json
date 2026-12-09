@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "capture_groups_session",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "wire": "reencoded",
+  "sender": {
+    "id": "python",
+    "package": "posthog",
+    "version": "7.91.4"
+  },
+  "received_at": "2026-11-29T01:02:03.456Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/batch/",
+    "query": "",
+    "headers": {
+      "user-agent": "posthog-python/7.91.4",
+      "content-type": "application/json"
+    },
+    "body_base64": "eyJiYXRjaCI6IFt7InByb3BlcnRpZXMiOiB7IiRzZXNzaW9uX2lkIjogInNlc3MtMSIsICJmb3JtYXQiOiAiY3N2IiwgIiRweXRob25fcnVudGltZSI6ICJDUHl0aG9uIiwgIiRweXRob25fdmVyc2lvbiI6ICIzLjEyLjEzIiwgIiRvcyI6ICJNYWMgT1MgWCIsICIkb3NfdmVyc2lvbiI6ICIyNy4yLjEiLCAiJGdyb3VwcyI6IHsiY29tcGFueSI6ICJhY21lIn0sICIkbGliIjogInBvc3Rob2ctcHl0aG9uIiwgIiRsaWJfdmVyc2lvbiI6ICI3LjkxLjQiLCAiJGdlb2lwX2Rpc2FibGUiOiB0cnVlLCAiJGlzX3NlcnZlciI6IHRydWV9LCAidGltZXN0YW1wIjogIjIwMjYtMTEtMjhUMTg6MzI6NTcuMjMxNDc3KzAwOjAwIiwgImRpc3RpbmN0X2lkIjogInVzZXItNDIiLCAiZXZlbnQiOiAicmVwb3J0X2V4cG9ydGVkIiwgInV1aWQiOiAiZjcyMjQ2OWUtZmY0Yy00MzBlLThjMTMtMmU3NTZlZWZkYWNiIn1dLCAiaGlzdG9yaWNhbF9taWdyYXRpb24iOiBmYWxzZSwgInNlbnRfYXQiOiAiMjAyNi0xMS0yOFQxODozMjo1Ny4yMzE0OTYrMDA6MDAiLCAiYXBpX2tleSI6ICJwaGNfRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRTAwIn0=",
+    "body_text": "{\"batch\": [{\"properties\": {\"$session_id\": \"sess-1\", \"format\": \"csv\", \"$python_runtime\": \"CPython\", \"$python_version\": \"3.12.13\", \"$os\": \"Mac OS X\", \"$os_version\": \"27.2.1\", \"$groups\": {\"company\": \"acme\"}, \"$lib\": \"posthog-python\", \"$lib_version\": \"7.91.4\", \"$geoip_disable\": true, \"$is_server\": true}, \"timestamp\": \"2026-11-28T18:32:57.231477+00:00\", \"distinct_id\": \"user-42\", \"event\": \"report_exported\", \"uuid\": \"f722469e-ff4c-430e-8c13-2e756eefdacb\"}], \"historical_migration\": false, \"sent_at\": \"2026-11-28T18:32:57.231496+00:00\", \"api_key\": \"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\"}"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "status": 1
+    }
+  }
+}

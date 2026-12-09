@@ -2,7 +2,7 @@
  * Live check of the per-write-key byte quota (src/quota/) on a deployed ingest Worker. Deploy
  * an instance with a small budget first, so the flood is cheap:
  *
- *   hapsu cf init --label quota --quota-daily 100MB --quota-hourly 1GB ...
+ *   hapsu init --label quota --quota-daily 100MB --quota-hourly 1GB ...
  *   HAPSU_WRITE_KEY=<key> HAPSU_WRITE_KEY_2=<second key> node --experimental-strip-types \
  *     apps/ingest/scripts/quota-check.ts --url https://<instance>-ingest.<sub>.workers.dev \
  *     --daily-budget 100000000 --tail-file <wrangler-tail.jsonl>
@@ -15,7 +15,7 @@
  *
  * 1. `latency`: `--latency-requests` sequential one-event PostHog batches with key 1, timed
  *    on the client (p50, p99). Most are spent from the isolate's chunk; the first of each
- *    isolate and every 8 MB call the quota object.
+ *    isolate and every reservation after it (64 KB, doubling up to 8 MB) call the quota object.
  * 2. `flood`: key 1, gzip bodies that inflate to ~4.99 MB of 999 events (under the batch cap,
  *    so they are sent), `--concurrency` in parallel, until `--seconds` pass or 5 s after the
  *    first 429 `quota_exceeded`. Accepted output bytes come from complete request logs,

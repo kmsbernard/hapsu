@@ -1,0 +1,61 @@
+{
+  "events": [
+    {
+      "project_id": "proj_revenuecat",
+      "event_id": "12345678-1234-1234-1234-123456789011",
+      "received_at": "2026-12-04T02:10:00.000000Z",
+      "occurred_at": "2026-12-04T02:09:50.000000Z",
+      "original_at": "2026-12-04T02:09:50.000000Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "rc_invoice_issuance_event",
+      "distinct_id": "user_invoice_1",
+      "distinct_id_kind": "user",
+      "user_id": "user_invoice_1",
+      "platform": "server",
+      "country_code": "US",
+      "properties": {
+        "app_id": "app_hapsu_synthetic",
+        "type": "INVOICE_ISSUANCE",
+        "product_id": "com.hapsu.pro.monthly",
+        "period_type": null,
+        "purchased_at_ms": 1796350189000,
+        "expiration_at_ms": null,
+        "environment": "PRODUCTION",
+        "entitlement_id": null,
+        "entitlement_ids": null,
+        "presented_offering_id": null,
+        "transaction_id": null,
+        "original_transaction_id": null,
+        "is_family_share": false,
+        "country_code": "US",
+        "app_user_id": "user_invoice_1",
+        "original_app_user_id": "user_invoice_1",
+        "aliases": ["$RCAnonymousID:87c6049c58069238dce29853916d624c"],
+        "currency": "USD",
+        "price_in_purchased_currency": 9,
+        "store": "RC_BILLING",
+        "takehome_percentage": null,
+        "tax_percentage": null,
+        "commission_percentage": null,
+        "offer_code": null,
+        "metadata": null,
+        "renewal_number": null
+      },
+      "traits": {
+        "$email": "synthetic@example.test"
+      },
+      "context": {
+        "library": {
+          "name": "revenuecat-webhook",
+          "version": "1.0"
+        }
+      },
+      "source_protocol": "revenuecat",
+      "sdk_name": "revenuecat-webhook",
+      "sdk_version": "1.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

@@ -1,3 +1,4 @@
+// spec: 6.3.segment-posthog
 // One case per cell of the Segment column of the brief's 6.3 mapping table, plus the Segment
 // items of 6.2 "common adapter rules" and the identity_edges send conditions.
 import { NORMALIZATION_VERSION } from "@hapsu/core";
@@ -12,6 +13,23 @@ import {
   RN_LIBRARY,
   SEOUL,
 } from "./helpers.ts";
+
+// biome-ignore lint/suspicious/noExportsInTest: the row checker reads this literal; no test file imports it
+export const COVERED_ROWS = [
+  "6.3.segment-posthog#event-id",
+  "6.3.segment-posthog#event-kind-event-name",
+  "6.3.segment-posthog#view-name",
+  "6.3.segment-posthog#page-host-page-path-referrer-host",
+  "6.3.segment-posthog#distinct-id-distinct-id-kind",
+  "6.3.segment-posthog#user-id-anonymous-id",
+  "6.3.segment-posthog#original-at-sent-at",
+  "6.3.segment-posthog#session-id",
+  "6.3.segment-posthog#platform-os-name-os-version-app-version",
+  "6.3.segment-posthog#country-code",
+  "6.3.segment-posthog#properties-traits",
+  "6.3.segment-posthog#context",
+  "6.3.segment-posthog#dropped-fields",
+] as const;
 
 /** Expected columns; `undefined` means absent (NULL). */
 type Columns = { [K in keyof EventsRow]?: EventsRow[K] | undefined };
@@ -28,7 +46,7 @@ const track = (extra: Record<string, unknown> = {}) => ({
 });
 
 describe("event_id", () => {
-  it("messageId → event_id", async () => {
+  it("6.3.segment-posthog#event-id messageId → event_id", async () => {
     expect((await one(track({ messageId: "msg-123" }))).row.event_id).toBe("msg-123");
   });
   it("no messageId but an original time → deterministic h1:", async () => {
@@ -63,11 +81,14 @@ describe("event_kind / event_name", () => {
     [{ type: "alias", previousId: "a0", userId: "u1" }, "alias", "$create_alias"],
     [{ type: "Track", event: "Mixed Case" }, "track", "Mixed Case"],
   ];
-  it.each(cases)("%j → %s / %s", async (message, kind, name) => {
-    const { row } = await one({ ...anon, ...message });
-    expect(row.event_kind).toBe(kind);
-    expect(row.event_name).toBe(name);
-  });
+  it.each(cases)(
+    "6.3.segment-posthog#event-kind-event-name %j → %s / %s",
+    async (message, kind, name) => {
+      const { row } = await one({ ...anon, ...message });
+      expect(row.event_kind).toBe(kind);
+      expect(row.event_name).toBe(name);
+    },
+  );
 });
 
 describe("view_name", () => {
@@ -77,7 +98,7 @@ describe("view_name", () => {
     ["unnamed page → NULL", { type: "page", name: null }, undefined],
     ["track → NULL", { type: "track", event: "E", name: "Ignored" }, undefined],
   ];
-  it.each(cases)("%s", async (_, message, expected) => {
+  it.each(cases)("6.3.segment-posthog#view-name %s", async (_, message, expected) => {
     expect((await one({ ...anon, ...message })).row.view_name).toBe(expected);
   });
 });
@@ -115,10 +136,15 @@ describe("distinct_id / distinct_id_kind / user_id / anonymous_id", () => {
       { distinct_id: "a1", distinct_id_kind: "anonymous", user_id: undefined },
     ],
   ];
-  it.each(cases)("%s", async (_, ids, expected) => {
-    const { row } = await one({ type: "track", event: "E", ...ids });
-    expectColumns(row, expected);
-  });
+  it.each(cases)(
+    "6.3.segment-posthog#distinct-id-distinct-id-kind 6.3.segment-posthog#user-id-anonymous-id %s",
+    async (_, ids, expected) => {
+      const { row } = await one({ type: "track", event: "E", ...ids });
+      expectColumns(row, expected);
+      expect(row.distinct_id).toBe(expected.distinct_id);
+      expect(row.user_id).toBe(expected.user_id);
+    },
+  );
 });
 
 describe("original_at / sent_at", () => {
@@ -174,10 +200,13 @@ describe("original_at / sent_at", () => {
       { occurred_at: "2026-11-29T00:00:10.000000Z", time_basis: "invalid" },
     ],
   ];
-  it.each(cases)("%s", async (_, times, batchSentAt, expected) => {
-    const { row } = await one({ ...base, ...times }, { batchSentAt });
-    expect(row).toMatchObject({ received_at: "2026-11-29T00:00:10.000000Z", ...expected });
-  });
+  it.each(cases)(
+    "6.3.segment-posthog#original-at-sent-at %s",
+    async (_, times, batchSentAt, expected) => {
+      const { row } = await one({ ...base, ...times }, { batchSentAt });
+      expect(row).toMatchObject({ received_at: "2026-11-29T00:00:10.000000Z", ...expected });
+    },
+  );
 });
 
 describe("page_host / page_path / referrer_host", () => {
@@ -190,7 +219,7 @@ describe("page_host / page_path / referrer_host", () => {
     title: "Pricing",
   };
 
-  it("any event with context.page: host and path without port, query or fragment", async () => {
+  it("6.3.segment-posthog#page-host-page-path-referrer-host any event with context.page: host and path without port, query or fragment", async () => {
     const { row } = await one(track({ context: { library: JS_LIBRARY, page } }));
     expectColumns(row, {
       platform: "web",
@@ -628,7 +657,7 @@ describe("page_host / page_path / referrer_host", () => {
 });
 
 describe("session_id", () => {
-  it("is NULL by default: no property or other context key is read", async () => {
+  it("6.3.segment-posthog#session-id is NULL by default: no property or other context key is read", async () => {
     const { row } = await one(
       track({ properties: { session_id: "s1", sessionId: "s2" }, context: { session_id: "s3" } }),
     );
@@ -687,10 +716,14 @@ describe("platform / os_name / os_version / app_version", () => {
     ],
     ["no library, no os → unknown", {}, { platform: "unknown" }],
   ];
-  it.each(cases)("%s", async (_, ctx, expected) => {
-    const { row } = await one(track({ context: ctx }));
-    expectColumns(row, expected);
-  });
+  it.each(cases)(
+    "6.3.segment-posthog#platform-os-name-os-version-app-version %s",
+    async (_, ctx, expected) => {
+      const { row } = await one(track({ context: ctx }));
+      expectColumns(row, expected);
+      expect(row.platform).toBe(expected.platform);
+    },
+  );
 });
 
 describe("country_code and context.hapsu.geo (client SDK requests only)", () => {
@@ -727,11 +760,14 @@ describe("country_code and context.hapsu.geo (client SDK requests only)", () => 
     ["Python server → no geo", { library: PYTHON_LIBRARY }, SEOUL, undefined, undefined],
     ["no library → no geo", {}, SEOUL, undefined, undefined],
   ];
-  it.each(cases)("%s", async (_, ctx, geo, country, contextGeo) => {
-    const { row } = await one(track({ context: ctx }), { geo });
-    expect(row.country_code).toBe(country);
-    expect(row.context.hapsu).toEqual(contextGeo && { geo: contextGeo });
-  });
+  it.each(cases)(
+    "6.3.segment-posthog#country-code %s",
+    async (_, ctx, geo, country, contextGeo) => {
+      const { row } = await one(track({ context: ctx }), { geo });
+      expect(row.country_code).toBe(country);
+      expect(row.context.hapsu).toEqual(contextGeo && { geo: contextGeo });
+    },
+  );
 
   it("server events keep a context.geo the sender supplied, untouched", async () => {
     const { row } = await one(track({ context: { library: PYTHON_LIBRARY, geo: { city: "X" } } }), {
@@ -764,7 +800,7 @@ describe("country_code and context.hapsu.geo (client SDK requests only)", () => 
 });
 
 describe("privacy: IP addresses (PRIVACY_COLLECT_IP, off by default)", () => {
-  it("off: context.ip is never stored, from the event, the batch or the request", async () => {
+  it("6.3.segment-posthog#dropped-fields off: context.ip is never stored, from the event, the batch or the request", async () => {
     const { row } = await one(track({ context: { library: RN_LIBRARY, ip: "203.0.113.7" } }), {
       batchContext: { ip: "203.0.113.8" },
       clientIp: "198.51.100.9",
@@ -875,7 +911,7 @@ describe("privacy: URL query strings (PRIVACY_STRIP_URL_QUERY, off by default)",
 });
 
 describe("properties / traits", () => {
-  it("properties pass through", async () => {
+  it("6.3.segment-posthog#properties-traits properties pass through", async () => {
     expect((await one(track({ properties: { a: 1 } }))).row.properties).toEqual({ a: 1 });
   });
   it("missing properties → {}", async () => {
@@ -906,7 +942,7 @@ describe("properties / traits", () => {
 });
 
 describe("context", () => {
-  it("repeated context.traits is dropped (every event kind)", async () => {
+  it("6.3.segment-posthog#context 6.3.segment-posthog#dropped-fields repeated context.traits is dropped (every event kind)", async () => {
     for (const message of [
       track({ context: { traits: { email: "e" }, locale: "ko-KR" } }),
       { type: "identify", userId: "u1", traits: { t: 1 }, context: { traits: { t: 1 } } },
@@ -946,7 +982,7 @@ describe("context", () => {
 });
 
 describe("discarded fields", () => {
-  it("_metadata, per-event integrations and body writeKey never reach the row", async () => {
+  it("6.3.segment-posthog#dropped-fields _metadata, per-event integrations and body writeKey never reach the row", async () => {
     const { row } = await one(
       track({
         _metadata: { bundled: ["X"] },

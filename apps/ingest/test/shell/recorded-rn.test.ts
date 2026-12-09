@@ -1,4 +1,5 @@
 import { SELF } from "cloudflare:test";
+import { base64ToBytes, type Format2FixtureFile } from "@hapsu/harness/core";
 import { type EventsRow, eventsRowSchema, identityEdgesRowSchema } from "@hapsu/schema";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Vite } from "vitest/node";
@@ -13,14 +14,7 @@ declare global {
   }
 }
 
-interface Recording {
-  recorded: { platform: "android" | "ios" };
-  method: string;
-  path: string;
-  query: string;
-  headers: Record<string, string>;
-  body: string | { batch: SegmentEvent[] } | null;
-}
+type Recording = Format2FixtureFile;
 
 interface SegmentEvent {
   messageId: string;
@@ -40,11 +34,19 @@ interface PostHogEvent {
 }
 
 const segment = import.meta.glob<Recording>(
-  "../../../../fixtures/segment/react-native/2.24.2/recorded-{android,ios}/*.json",
+  [
+    "../../../../fixtures/segment/rn-{android,ios}/2.24.2/recorded-{android,ios}/*.json",
+    "!../../../../fixtures/segment/rn-{android,ios}/2.24.2/recorded-{android,ios}/*.rows.json",
+    "!../../../../fixtures/segment/rn-{android,ios}/2.24.2/recorded-{android,ios}/*.calls.json",
+  ],
   { eager: true, import: "default" },
 );
 const posthog = import.meta.glob<Recording>(
-  "../../../../fixtures/posthog/react-native/4.87.3/recorded-{android,ios}/*.json",
+  [
+    "../../../../fixtures/posthog/rn-{android,ios}/4.87.3/recorded-{android,ios}/*.json",
+    "!../../../../fixtures/posthog/rn-{android,ios}/4.87.3/recorded-{android,ios}/*.rows.json",
+    "!../../../../fixtures/posthog/rn-{android,ios}/4.87.3/recorded-{android,ios}/*.calls.json",
+  ],
   { eager: true, import: "default" },
 );
 
@@ -142,11 +144,12 @@ function expectPostHogRow(row: EventsRow, event: PostHogEvent) {
   expect(row.properties).toEqual(retained);
 }
 
-function expectSegmentBatch(body: Recording["body"], rows: unknown[]) {
+function expectSegmentBatch(bodyText: string | null, rows: unknown[]) {
   const expectedEdges = [];
-  if (!body || typeof body !== "object") throw new Error("Expected Segment batch");
-  expect(rows).toHaveLength(body.batch.length);
-  for (const [i, event] of body.batch.entries()) {
+  if (typeof bodyText !== "string") throw new Error("Expected Segment JSON text");
+  const { batch } = JSON.parse(bodyText) as { batch: SegmentEvent[] };
+  expect(rows).toHaveLength(batch.length);
+  for (const [i, event] of batch.entries()) {
     expectSegmentRow(eventsRowSchema.parse(rows[i]), event);
     if (event.type === "identify")
       expectedEdges.push([event.messageId, "identify", event.anonymousId, event.userId]);
@@ -156,10 +159,10 @@ function expectSegmentBatch(body: Recording["body"], rows: unknown[]) {
   return expectedEdges;
 }
 
-function expectPostHogBatch(body: Recording["body"], rows: unknown[]) {
+function expectPostHogBatch(bodyText: string | null, rows: unknown[]) {
   const expectedEdges = [];
-  if (typeof body !== "string") throw new Error("Expected PostHog JSON text");
-  const { batch } = JSON.parse(body) as { batch: PostHogEvent[] };
+  if (typeof bodyText !== "string") throw new Error("Expected PostHog JSON text");
+  const { batch } = JSON.parse(bodyText) as { batch: PostHogEvent[] };
   expect(rows).toHaveLength(batch.length);
   for (const [i, event] of batch.entries()) {
     expectPostHogRow(eventsRowSchema.parse(rows[i]), event);
@@ -182,27 +185,26 @@ const auxResponses: Record<string, unknown> = {
 
 async function replay(
   protocol: "posthog" | "segment",
-  platform: Recording["recorded"]["platform"],
+  platform: "android" | "ios",
   capture: Recording,
 ) {
-  expect(capture.recorded.platform).toBe(platform);
+  expect(capture.sender.device).toBe(platform);
   const streams = fakeStreams();
   const logs = captureLogs();
-  const url = capture.path + (capture.query ? `?${capture.query}` : "");
+  const req = capture.request;
+  const url = req.path + (req.query ? `?${req.query}` : "");
+  const wire = req.body_base64.length > 0 ? base64ToBytes(req.body_base64) : null;
   const response = await SELF.fetch(ORIGIN + url, {
-    method: capture.method,
-    headers: capture.headers,
-    body:
-      typeof capture.body === "object" && capture.body !== null
-        ? JSON.stringify(capture.body)
-        : capture.body,
+    method: req.method,
+    headers: req.headers,
+    ...(wire !== null && req.method !== "GET" ? { body: wire } : {}),
     cf: SEOUL_CF,
   } as RequestInit);
   expect(response.status).toBe(200);
   const output = JSON.stringify([streams.eventRows, streams.edgeRows, logs.text()]);
   for (const key of Object.keys(WRITE_KEYS)) expect(output).not.toContain(key);
 
-  const route = `${capture.method} ${url}`;
+  const route = `${req.method} ${url}`;
   if (Object.hasOwn(auxResponses, route)) {
     expect(await response.json()).toEqual(auxResponses[route]);
     expect(streams.eventRows).toEqual([]);
@@ -232,8 +234,8 @@ async function replay(
   expect(route).toBe(isSegment ? "POST /v1/b" : "POST /batch/");
   expect(await response.json()).toEqual(isSegment ? { success: true } : { status: 1 });
   const expectedEdges = isSegment
-    ? expectSegmentBatch(capture.body, rows)
-    : expectPostHogBatch(capture.body, rows);
+    ? expectSegmentBatch(req.body_text, rows)
+    : expectPostHogBatch(req.body_text, rows);
   expect(edges).toEqual(expectedEdges);
   const [request] = logs.requestLines();
   expect(request?.rejected).toEqual({});

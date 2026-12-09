@@ -1,0 +1,21 @@
+{
+  "$schema": "../../../../node_modules/wrangler/config-schema.json",
+  // Pinned to the approved standing instance recorded in docs/work-plan.md §7 so an accidental
+  // `wrangler deploy` without `--name` can never create an unapproved Worker name.
+  // Override with `--name hapsu-seg-rx-<6chars>` only if retiring and replacing this instance.
+  "name": "hapsu-seg-rx-f62435",
+  "main": "worker.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "durable_objects": {
+    "bindings": [{ "name": "SEGMENT_INBOX", "class_name": "SegmentReceiverInbox" }]
+  },
+  "exports": {
+    "SegmentReceiverInbox": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "secrets": {
+    "required": ["SEGMENT_WEBHOOK_SECRET", "RECEIVER_READ_TOKEN"]
+  }
+}

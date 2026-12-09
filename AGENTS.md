@@ -1,88 +1,66 @@
-# Hapsu Agent Working Guidelines
+# Hapsu — Agent Guide
 
-These rules apply to all agents working in this repository. The source of truth for requirements is [docs/hapsu-project-brief.md](./docs/hapsu-project-brief.md), and task breakdown and ordering live in [docs/work-plan.md](./docs/work-plan.md). If the three documents conflict, precedence is: project brief > work plan > this document.
+Hapsu is a serverless, self-hosted event collector on Cloudflare that AI agents query over Remote MCP.
 
-## Before You Start
+## Where Things Are Decided
 
-1. Read the row for your assigned task ID in Section 4 of `docs/work-plan.md` and confirm all prerequisite tasks are `done`.
-2. Read the sections listed in that row's "Brief" column **directly** in the project brief. Do not implement based solely on a task prompt's summary.
-3. Create branches in the format `task/<ID>-<short-summary>` (e.g., `task/I3-segment-adapter`).
+- **What Hapsu is and what was decided**: [docs/hapsu-project-brief.md](./docs/hapsu-project-brief.md)
+- **How each part must behave**: [docs/spec/](./docs/spec/), one file per brief section
+- **What is left to do, and which account resources are off limits**: [docs/work-plan.md](./docs/work-plan.md)
+- **What was already done and measured**: [docs/completed-work.md](./docs/completed-work.md)
 
-## Prefer Cloudflare-Recommended Practices
+If they conflict: brief and spec > work plan > this file. If you think the brief or spec is wrong, or the code already contradicts it, say so. Do not quietly follow either one.
 
-When using Cloudflare products, follow Cloudflare's current recommended approach whenever one exists. Recommended practices take precedence over wording in the brief or custom designs.
+## What Good Work Means Here
 
-- Check current official documentation and `wrangler` warnings/recommendations before implementing. Newer products (Workflows, Containers, Pipelines, Basin) change APIs frequently—do not rely on memory.
-- If the recommended approach differs from the brief, implement the recommended approach and document what changed in the PR description.
-- If following the recommended approach gives up something important (guarantees, cost, etc.), do not silently deviate—escalate to the lead.
+- Every spec rule your change touches has a test. Decision tables and mapping tables are tested row by row.
+- `pnpm check` passes on Node 24 with pnpm 10, and so does everything CI runs (`.github/workflows/ci.yml` runs more than `pnpm check`).
+- A check that could not run is reported as not run, never as passed. Empty secrets fail the job: `packages/checks/test/workflows.test.ts`.
+- Every `test` script and every `test_*.py` / `*_test.py` runs in `.github/workflows/ci.yml`, or is listed in `packages/checks/ci-allowlist.json` with a reason and `expires_when` (`packages/checks/test/ci-coverage.test.ts`).
+- A Vitest skip fails CI unless it is listed in `packages/checks/skip-allowlist.json` with a reason and `expires_when`. Workflows do not set `HARNESS_SKIP_GOLDEN`, `HARNESS_FILTER_*`, or `QUALITY_*` (`packages/checks/test/workflows.test.ts`). In GitHub Actions, python-parity fails when neither `uv` nor `python3` can run; a local run without Python may still skip.
+- A run on `main` of CI, Nightly Staging E2E, Nightly Import Verification (Check D), Weekly SDK Drift Check, Main Health, or Release (M3 Draft) that fails, times out, or reports `BLOCKED_*` opens or updates one open `ci-failure` issue. Release on a `v*` tag is watched too. The next success closes it (`.github/workflows/ops-alert.yml`). After that file is on the default branch, the drill is `gh workflow run ops-alert.yml -f simulate_failure=failure` and then `-f simulate_failure=success`. Ops Alert does not watch itself.
+- `main-health` is the backstop for commits on `main`. It runs on each push to `main`, after CI completes on `main`, and daily. The alarm follows the latest completed `check` among the latest 20 first-parent commits. A red commit followed by a green `check` on a newer main commit counts as recovered, and the alarm stays red while the latest completed commit is red. A run still in progress for under 15 minutes keeps that last completed state. A commit with no completed run yet is not red until it is older than that. A push to `main` does not cancel an in-progress CI run. Because Ops Alert cannot watch itself, `main-health` opens or closes the `Ops Alert` `ci-failure` issue from Ops Alert's latest completed non-drill run on `main`. Branch protection that requires the `check` context is applied by the PM.
+- Whatever you built differently from the spec, and every decision the spec did not cover, is written down where the reviewer will see it.
+- Independent review is the `merge-gate` job (`.github/workflows/merge-gate.yml`). The job is `pull_request_target`: GitHub loads the workflow from the default branch, the runner checks out only the pull request base SHA, and it runs that copy of the gate. The head's code is not executed. The working path is a review record `docs/reviews/<pr-number>.md` written by any agent or model other than the implementer; an APPROVED review of the head SHA by a different login also passes. The PM applies or approves `contract-approved` when a contract path changes. The gate's own files are contract paths, including the workflow, the gate script, CODEOWNERS, and the helpers the gate imports. `packages/schema/` needs `maintainer-approved` only once G2 status on the base branch is done (the G2 row in `docs/work-plan.md` at the pull request base SHA); until then contract approval is enough, and a missing, unreadable, or unparseable row is treated as done. `.github/workflows/release.yml`, `packages/cli/package.json`, `packages/cli/build.mjs`, `fixtures/rows-changelog.json`, and `harness/recording-waivers.json` always need `maintainer-approved`. A `minsik-approved` label or a `minsik_approved` review field is a deprecated alias that still passes, with a deprecation notice (`packages/checks/approval-aliases.json`) ([format](./docs/reviews/README.md)).
+- The work plan matches reality when you finish.
 
-## Commands
+## Invariants
 
-Use the Node version in `.nvmrc` (24) and pnpm 10. The minimum supported Node version is 22.12 as required by wrangler; lower versions are rejected by `pnpm` (`engine-strict` in `.npmrc`). If your shell's default Node differs, run `nvm use` before working. Run Python scripts with `uv run --script`.
+- **One source for the schema** (`packages/schema/tables/*.json`). Doc column tables are checked by `packages/checks/test/doc-columns.test.ts`.
+- **Generated files are never edited by hand.** Paths: `packages/schema/streams/`, `packages/schema/src/generated/tables.ts` (`packages/schema/test/schema.test.ts`, `generate --check`), and `apps/mcp/src/generated/viewer-html.ts` (`apps/mcp` `build:ui --check`, run by `pnpm test`).
+- **Nothing reaches a stream unvalidated.** Pipelines silently drops a record that violates the stream schema, so every record passes the row validators before `send()`.
+- **Stream schemas cannot change once created.** Everything created before gate G2 is disposable.
+- **`packages/schema`, the public interface of `packages/core`, and the public interface of `harness/core` are the contracts between components.** The PM reviews and merges a pull request that changes any of them (brief amendment 15).
+- **`hapsu-ingest` never holds an R2 token.** It writes through Pipelines bindings only.
+- **Cloudflare's current recommended practice wins** over the brief's wording and over a custom design. These products change often, so check current docs instead of relying on memory. If following the recommendation would give up something that matters (a guarantee, cost), raise it instead of deciding alone.
 
-```bash
-pnpm install
-pnpm check        # lint + typecheck + test. Must pass before opening a PR.
-pnpm format       # Biome auto-fix
-pnpm generate     # Regenerate artifacts after editing packages/schema/tables/*.json
-pnpm --filter @hapsu/ingest test   # Run tests for a single package
-pnpm --filter @hapsu/ingest contract   # Live Python SDK contract tests (when changing SDK versions, ~5 min)
+## Cloudflare Account Safety
 
-# Deployment: create and tear down an entire instance at once. Do not wrangler deploy individual Workers.
-pnpm --filter hapsu build
-node packages/cli/dist/hapsu.js cf init --label <label> --single-token   # creates hapsu-<label>-<6chars>
-node packages/cli/dist/hapsu.js cf status --name <instance>
-node packages/cli/dist/hapsu.js cf teardown --name <instance>
-```
+- Create and delete only resources named `hapsu-<label>-<6 chars>`, and delete only what you created. Everything else in the account belongs to someone else's run; the work plan lists what is protected.
+- An instance is created, upgraded and torn down as a whole through the `hapsu` CLI, never one Worker at a time.
+- Every run removes what it created, also when it fails.
+- Cost-bearing work needs approval first, with the estimated cost stated. The PM approves it while the hapsu total stays at or under $100/month (the RevenueCat throwaway project, tunnels, and vendor costs). Anything above that needs Minsik Kim first (brief amendment 15). Anything that cannot be undone needs approval first.
+- Production resource names exist only after G2, with human approval.
+- Tokens come from the environment. Tokens and account IDs never appear in the repo, logs, reports or PR descriptions.
+- Automated runs set `HAPSU_NO_STORED_AUTH=1`. Enforced on `nightly-e2e.yml` by `packages/checks/test/workflows.test.ts`.
+- The HTTP endpoint of a stream is unauthenticated. It stays off unless a harness has no Worker in front of it.
 
-## Directories and Ownership
+## Vendor Account Safety
 
-| Path | Contents | Writable Track |
-|---|---|---|
-| `packages/schema` | Single source of truth for stream schemas (`tables/*.json`), generated Pipelines schemas (`streams/`) and TS types, Zod validators | **Lead only** |
-| `packages/core` | Pure normalization logic with no Workers API dependencies | Ingest (I). Public interface changes merged by lead |
-| `apps/ingest` | `hapsu-ingest` Worker | Ingest (I) |
-| `apps/mcp` | `hapsu-mcp` Worker | Query (M) |
-| `apps/cleanup` | `hapsu-cleanup` Worker and PyIceberg container | Cleanup (C) |
-| `poc/` | PoC harnesses, synthetic data generator, provisioning scripts | PoC (P) |
-| `examples/` | Production edge-hardening examples (`terraform-edge/`, etc.) | Deploy DX (D) / Lead |
-| `docs/` | Project brief, work plan, Day 0 smoke results | Lead |
+Applies to every verification harness run that talks to a vendor (Segment, Mixpanel, PostHog; design in [docs/designs/protocol-verification-harness.md](./docs/designs/protocol-verification-harness.md) §9).
 
-Paths outside your track are read-only. If you need changes in another track's code, do not edit it directly—request it from the lead.
+- Every service defines three project roles (`scratch`, `seeded`, `sample`) in the external harness state directory (`~/.local/state/hapsu-harness/`, `$XDG_STATE_HOME/hapsu-harness`, or `$HAPSU_HARNESS_STATE_DIR`). Write only to projects listed under `scratch` or `seeded`. If the state directory or `projects.json` is missing, stop and report; never guess a project.
+- In GitHub Actions, `HARNESS_PROJECTS_JSON`, `HARNESS_APPROVALS_JSON`, and `HARNESS_SEED_LEDGER_JSON` are repository secrets, not variables. Enforced by `packages/checks/test/workflows.test.ts`.
+- `sample` holds real user data and is strictly read-only. Raw exports stay only in the state directory while building the allowlisted shape inventory and are deleted immediately afterwards; never commit, log, or report raw sample data.
+- Send only synthetic data to vendors. `seeded` is written exclusively by the seed job—never send probes or test traffic to it.
+- Vendor credentials come from environment variables or `credentials.env` (mode `0600`) in the state directory—never in the repo, worktrees, logs, reports, or PRs, and never a write credential for a `sample` project. Committed webhook signing secrets must belong to a throwaway project whose webhook is deleted or rotated right after recording.
+- Seeded import checks on a temporary Cloudflare instance require a recorded cost approval and ceiling. The PM approves that cost while the hapsu total stays at or under $100/month; anything above that needs Minsik Kim first (brief amendment 15).
+- When a vendor rate limit or missing seed day blocks a check, stop and report it as blocked; do not retry in a loop.
 
-## Schema Rules
+## Verification Harness
 
-- Column names, types, nullability, and enum values belong **only** in `packages/schema/tables/*.json`. Do not duplicate column lists elsewhere; import `TABLES` and row types from `@hapsu/schema`.
-- `streams/*.schema.json` and `src/generated/` are generated artifacts. Do not edit them by hand—run `pnpm generate`. Tests fail if generated files are stale.
-- Pipelines silently drops records that violate the stream schema. Every record sent to a stream must pass `eventsRowSchema` / `identityEdgesRowSchema` before `send()`.
-- Stream schemas are immutable after creation. All streams created before G2 (production stream freeze) are disposable.
+In any session touching ingest adapters or history imports, start with `pnpm harness preflight` and use `pnpm harness verify <service> ingest|import [--level 1|2|3]`. See [harness/README.md](./harness/README.md) for the task-to-check matrix, adding a service without editing `harness/core/`, and PR review expectations. The PM approves the tools installed on the Mac and the Mac agent's command allowlist (brief amendment 15).
 
-## Cloudflare Account Safety Rules
+## PoCs
 
-- Create full instances (including Workers) with `hapsu cf init`, and temporary stacks that only need a bucket and Pipelines (without Workers) with `poc/lib/provision/provision.py`. Both tools only create and delete names matching `hapsu-<label>-<6-random-chars>`.
-- Store names and credentials of persistent staging instances in `poc/.state/` (gitignored). Never write them into the repo.
-- Create temporary resources exclusively through `poc/lib/provision/provision.py`. This script creates all names under a `hapsu-<taskID>-<6-random-chars>` prefix and only deletes prefixes matching that format.
-
-  ```bash
-  uv run --script poc/lib/provision/provision.py preflight            # Permission check (read-only)
-  uv run --script poc/lib/provision/provision.py run --task p2 -- <cmd>   # Create → run command → always clean up
-  uv run --script poc/lib/provision/provision.py list                 # Remaining hapsu-* resources in the account
-  ```
-
-- Unprefixed resources or production-named streams (`events_stream`, `identity_edges_stream`) may only be created or deleted after G2 with human approval.
-- Pass tokens only via the `CF_API_TOKEN` environment variable. Never leave tokens in the repo, logs, reports, or PR descriptions. Do not write account IDs into reports either.
-- Do not grant R2 Admin tokens to the Ingest track. `hapsu-ingest` uses only Pipelines bindings.
-- Public HTTP endpoints on streams are open without authentication, so keep them disabled by default. Only harnesses that run without Workers may pass `--http-ingest`.
-- Cost-incurring runs (PoC 1 bulk load, PoC 2 soak, PoC 5 attack simulation) require documenting the estimated cost and obtaining human approval before starting.
-
-## Definition of Done
-
-- `pnpm check` passes.
-- Every applicable rule in the brief has a corresponding test. Decision tables and mapping tables are tested row by row.
-- Document in the PR description anything implemented differently from the brief or any decision the brief did not specify. If you believe the brief is wrong, do not quietly conform—escalate to the lead.
-- Update your task row's status in `docs/work-plan.md`.
-- Reviewed by a session other than the implementer.
-
-## PoC Report Contract
-
-Every PoC follows the same format as Day 0: runs with a single command, cleans up resources even on failure, and writes `poc/<number>/report.md` plus machine-readable `report.json` (measured values per acceptance criterion and verdict code).
+A PoC runs with one command, cleans up even on failure, and writes `poc/<n>/report.md` plus a machine-readable `report.json` with the measured value and verdict for each acceptance criterion.

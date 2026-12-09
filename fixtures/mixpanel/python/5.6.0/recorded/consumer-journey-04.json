@@ -1,0 +1,35 @@
+{
+  "format": 2,
+  "scenario": "consumer-journey",
+  "seq": 4,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "python",
+    "package": "mixpanel",
+    "version": "5.6.0"
+  },
+  "received_at": "2026-12-05T17:07:53.332Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/track",
+    "query": "",
+    "headers": {
+      "user-agent": "python-requests/2.34.2",
+      "content-type": "application/x-www-form-urlencoded"
+    },
+    "body_base64": "ZGF0YT0lN0IlMjJldmVudCUyMiUzQSUyMiUyNGlkZW50aWZ5JTIyJTJDJTIycHJvcGVydGllcyUyMiUzQSU3QiUyMnRva2VuJTIyJTNBJTIyRkFLRV9NSVhQQU5FTF9UT0tFTl9weXRob24wMDAwMDElMjIlMkMlMjJkaXN0aW5jdF9pZCUyMiUzQSUyMm1wLXB5LXVzZXItMSUyMiUyQyUyMnRpbWUlMjIlM0ExNzk2NDkwNDczLjMzMjI2MyUyQyUyMiUyNGluc2VydF9pZCUyMiUzQSUyMmYyNTYxNWEzLTExODktNTQ0Yy04NjA4LWI1NDNlNjg0NWJlMyUyMiUyQyUyMm1wX2xpYiUyMiUzQSUyMnB5dGhvbiUyMiUyQyUyMiUyNGxpYl92ZXJzaW9uJTIyJTNBJTIyNS42LjAlMjIlMkMlMjIlMjRpZGVudGlmaWVkX2lkJTIyJTNBJTIybXAtcHktdXNlci0xJTIyJTJDJTIyJTI0YW5vbl9pZCUyMiUzQSUyMiUyNGRldmljZSUzQW1wLXB5LWFub24tMSUyMiUyQyUyMiUyNGFub25fZGlzdGluY3RfaWQlMjIlM0ElMjIlMjRkZXZpY2UlM0FtcC1weS1hbm9uLTElMjIlMkMlMjJoYXBzdV9zdGVwJTIyJTNBJTIybXAtcHklMjM0JTIyJTdEJTdEJnZlcmJvc2U9MSZpcD0w",
+    "body_text": "data=%7B%22event%22%3A%22%24identify%22%2C%22properties%22%3A%7B%22token%22%3A%22FAKE_MIXPANEL_TOKEN_python000001%22%2C%22distinct_id%22%3A%22mp-py-user-1%22%2C%22time%22%3A1796490473.332263%2C%22%24insert_id%22%3A%22f25615a3-1189-544c-8608-b543e6845be3%22%2C%22mp_lib%22%3A%22python%22%2C%22%24lib_version%22%3A%225.6.0%22%2C%22%24identified_id%22%3A%22mp-py-user-1%22%2C%22%24anon_id%22%3A%22%24device%3Amp-py-anon-1%22%2C%22%24anon_distinct_id%22%3A%22%24device%3Amp-py-anon-1%22%2C%22hapsu_step%22%3A%22mp-py%234%22%7D%7D&verbose=1&ip=0"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

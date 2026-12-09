@@ -1,0 +1,24 @@
+{
+  "calls": [
+    {
+      "marker": "mp-batch#1",
+      "kind": "track",
+      "name": "batch_event_1",
+      "user": "mp-py-batch-user"
+    },
+    {
+      "marker": "mp-batch#2",
+      "kind": "track",
+      "name": "batch_event_2",
+      "user": "mp-py-batch-user"
+    },
+    {
+      "marker": "mp-batch#3",
+      "kind": "set_profile",
+      "user": "mp-py-batch-user"
+    },
+    {
+      "kind": "flush"
+    }
+  ]
+}

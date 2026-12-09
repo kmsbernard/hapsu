@@ -8,25 +8,37 @@
  *
  * `<label>` is 1-12 lowercase letters or digits; the suffix is 6. Teardown refuses any name of
  * another shape, so it can never reach production names (`events_stream`, `hapsu-ingest`) or
- * the hand-deployed `hapsu-*-staging` Workers. Every resource of an instance starts with the
- * instance name (with `_` for `-` where Pipelines forbids hyphens), so `provision.py list`
- * also reports what an instance left behind.
+ * the hand-deployed `hapsu-*-staging` Workers, and it refuses the work-plan section 7 names
+ * (`assertTeardownAllowed`). Init and upgrade use the same decision (`assertInstanceOperationAllowed`)
+ * for a flag, a generated name, a config preselect, and an interactive answer. The pattern and
+ * that list live in instance-guard.ts.
+ * TODO(N1): work-plan row N1 replaces the pattern; move the guard with it.
+ * Every resource of an instance starts with the instance name (with `_` for `-` where
+ * Pipelines forbids hyphens), so `provision.py list` also reports what an instance left behind.
  */
 
 import { randomInt } from "node:crypto";
 import { UsageError } from "../io.ts";
+import { INSTANCE_RE, teardownNameDecision } from "./instance-guard.ts";
 
-export const INSTANCE_RE = /^hapsu-[a-z0-9]{1,12}-[a-z0-9]{6}$/;
+export {
+  E2E_FALLBACK_RE,
+  fallbackTeardownTarget,
+  IMPORT_FALLBACK_RE,
+  INSTANCE_RE,
+  PROTECTED_INSTANCE_NAMES,
+  teardownNameDecision,
+} from "./instance-guard.ts";
 export const LABEL_RE = /^[a-z0-9]{1,12}$/;
 export const NAMING_RULE =
   "hapsu-<label>-<6 chars>: <label> is 1-12 lowercase letters or digits, then 6 lowercase " +
   "letters or digits (for example hapsu-d1-k3x9qa)";
 
-/** Iceberg namespace of both tables; the MCP and cleanup Workers default to it too. */
+/** Iceberg namespace of both tables; the MCP and jobs Workers default to it too. */
 export const NAMESPACE = "hapsu";
 export const TABLES = ["events", "identity_edges"] as const;
 export type Table = (typeof TABLES)[number];
-export const APPS = ["ingest", "mcp", "cleanup"] as const;
+export const APPS = ["ingest", "mcp", "jobs"] as const;
 export type App = (typeof APPS)[number];
 
 export interface InstanceNames {
@@ -36,10 +48,11 @@ export interface InstanceNames {
   readonly sink: Readonly<Record<Table, string>>;
   readonly pipeline: Readonly<Record<Table, string>>;
   readonly worker: Readonly<Record<App, string>>;
-  /** Workflows of the cleanup Worker (account-wide namespace, so they carry the instance). */
+  /** Workflows of the jobs Worker (account-wide namespace, so they carry the instance). */
   readonly ttlWorkflow: string;
   readonly gdprWorkflow: string;
-  /** Every Workflow the cleanup Worker declares. */
+  readonly importWorkflow: string;
+  /** Every Workflow the jobs Worker declares. */
   readonly workflows: readonly string[];
   /** Workers Rate Limiting namespace IDs of the ingest Worker, unique per instance. */
   readonly rateLimitNamespaces: {
@@ -61,17 +74,54 @@ export function checkInstanceName(name: string): string {
   return n;
 }
 
+/**
+ * The name `hapsu teardown` may delete. Refuses a work-plan section 7 instance and any
+ * name outside the instance pattern, before a request is made.
+ */
+export function assertTeardownAllowed(name: string): string {
+  const decision = teardownNameDecision(name);
+  if (!decision.ok && decision.reason === "protected") {
+    throw new UsageError(
+      `refusing to tear down "${decision.name}": it is listed in work-plan section 7 and must not be deleted`,
+    );
+  }
+  return checkInstanceName(name);
+}
+
+/**
+ * The name `hapsu init` or `hapsu upgrade` may target. Same decision as teardown:
+ * a section 7 name is refused even when it also fails the instance pattern.
+ */
+export function assertInstanceOperationAllowed(
+  name: string,
+  operation: "init" | "upgrade",
+): string {
+  const decision = teardownNameDecision(name);
+  if (!decision.ok && decision.reason === "protected") {
+    throw new UsageError(
+      `refusing to ${operation} "${decision.name}": it is listed in work-plan section 7 and must not be modified`,
+    );
+  }
+  return checkInstanceName(name);
+}
+
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 
-export function newInstanceName(
-  label: string,
-  random: (max: number) => number = randomInt,
-): string {
+/** Throws a UsageError unless `label` matches the instance label rule. */
+export function checkLabel(label: string): string {
   if (!LABEL_RE.test(label)) {
     throw new UsageError(
       `--label "${label}": use 1-12 lowercase letters or digits, for example d1`,
     );
   }
+  return label;
+}
+
+export function newInstanceName(
+  label: string,
+  random: (max: number) => number = randomInt,
+): string {
+  checkLabel(label);
   let suffix = "";
   for (let i = 0; i < 6; i++) suffix += ALPHABET[random(ALPHABET.length)];
   return `hapsu-${label}-${suffix}`;
@@ -104,11 +154,12 @@ export function instanceNames(name: string): InstanceNames {
     worker: {
       ingest: `${instance}-ingest`,
       mcp: `${instance}-mcp`,
-      cleanup: `${instance}-cleanup`,
+      jobs: `${instance}-jobs`,
     },
-    ttlWorkflow: `${instance}-cleanup-ttl`,
-    gdprWorkflow: `${instance}-cleanup-gdpr`,
-    workflows: [`${instance}-cleanup-ttl`, `${instance}-cleanup-gdpr`],
+    ttlWorkflow: `${instance}-jobs-ttl`,
+    gdprWorkflow: `${instance}-jobs-gdpr`,
+    importWorkflow: `${instance}-jobs-import`,
+    workflows: [`${instance}-jobs-ttl`, `${instance}-jobs-gdpr`, `${instance}-jobs-import`],
     rateLimitNamespaces: { key: String(base), ip: String(base + 1), bytes: String(base + 2) },
   };
 }

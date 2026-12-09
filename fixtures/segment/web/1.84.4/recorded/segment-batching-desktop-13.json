@@ -1,0 +1,34 @@
+{
+  "format": 2,
+  "scenario": "segment-batching-desktop",
+  "seq": 13,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "@segment/analytics-next",
+    "version": "1.84.4",
+    "device": "Desktop Chrome"
+  },
+  "received_at": "2026-11-29T15:50:00.000Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/v1/b",
+    "query": "",
+    "headers": {
+      "content-type": "text/plain",
+      "authorization": "Basic RkFLRV9XUklURV9LRVlfcm46",
+      "origin": "http://127.0.0.1:18765",
+      "referer": "http://127.0.0.1:18765/"
+    },
+    "body_base64": "eyJ3cml0ZUtleSI6IkZBS0VfV1JJVEVfS0VZX3JuIiwiYmF0Y2giOlt7InRpbWVzdGFtcCI6IjIwMjYtMTEtMjlUMTU6NDk6MjguMjAxWiIsImludGVncmF0aW9ucyI6eyJTZWdtZW50LmlvIjp0cnVlfSwidHlwZSI6ImlkZW50aWZ5IiwidXNlcklkIjoic3ludGhldGljLXdlYi11c2VyIiwidHJhaXRzIjp7InRpZXIiOiJleGFtcGxlIn0sImNvbnRleHQiOnsicGFnZSI6eyJwYXRoIjoiL3NwYSIsInJlZmVycmVyIjoiaHR0cDovL2xvY2FsaG9zdDoxODc2NS8iLCJzZWFyY2giOiI/c3RlcD0yIiwidGl0bGUiOiJGaXh0dXJlIFNQQSIsInVybCI6Imh0dHA6Ly8xMjcuMC4wLjE6MTg3NjUvc3BhP3N0ZXA9MiJ9LCJ1c2VyQWdlbnQiOiJNb3ppbGxhLzUuMCAoV2luZG93cyBOVCAxMC4wOyBXaW42NDsgeDY0KSBBcHBsZVdlYktpdC81MzcuMzYgKEtIVE1MLCBsaWtlIEdlY2tvKSBDaHJvbWUvMTU5LjAuODE1NC42IFNhZmFyaS81MzcuMzYiLCJ1c2VyQWdlbnREYXRhIjp7ImJyYW5kcyI6W3siYnJhbmQiOiJIZWFkbGVzc0Nocm9tZSIsInZlcnNpb24iOiIxNTkifSx7ImJyYW5kIjoiTm90L0EpQnJhbmQiLCJ2ZXJzaW9uIjoiOCJ9LHsiYnJhbmQiOiJDaHJvbWl1bSIsInZlcnNpb24iOiIxNTkifV0sIm1vYmlsZSI6ZmFsc2UsInBsYXRmb3JtIjoiV2luZG93cyJ9LCJsb2NhbGUiOiJlbi1VUyIsImxpYnJhcnkiOnsibmFtZSI6ImFuYWx5dGljcy5qcyIsInZlcnNpb24iOiJuZXh0LTEuODQuNCJ9LCJjYW1wYWlnbiI6e30sInRpbWV6b25lIjoiVVRDIn0sIm1lc3NhZ2VJZCI6ImFqcy1uZXh0LTE3OTU5NjczNjgyMDEtYzA0NjRhNWQtMzU0Zi00ZGJjLTllNjYtMGU1MWFmOWI2ODJkIiwiYW5vbnltb3VzSWQiOiIyYzQxN2RjYy1jZjY4LTQwNDYtOGE1ZC0zNTRmNmRiYzFlNjYiLCJ3cml0ZUtleSI6IkZBS0VfV1JJVEVfS0VZX3JuIiwiX21ldGFkYXRhIjp7ImJ1bmRsZWQiOlsiU2VnbWVudC5pbyJdLCJ1bmJ1bmRsZWQiOltdLCJidW5kbGVkSWRzIjpbXX19XSwic2VudEF0IjoiMjAyNi0xMS0yOVQxNTo0OToyOC40NThaIn0=",
+    "body_text": "{\"writeKey\":\"FAKE_WRITE_KEY_rn\",\"batch\":[{\"timestamp\":\"2026-11-29T15:49:28.201Z\",\"integrations\":{\"Segment.io\":true},\"type\":\"identify\",\"userId\":\"synthetic-web-user\",\"traits\":{\"tier\":\"example\"},\"context\":{\"page\":{\"path\":\"/spa\",\"referrer\":\"http://localhost:18765/\",\"search\":\"?step=2\",\"title\":\"Fixture SPA\",\"url\":\"http://127.0.0.1:18765/spa?step=2\"},\"userAgent\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36\",\"userAgentData\":{\"brands\":[{\"brand\":\"HeadlessChrome\",\"version\":\"159\"},{\"brand\":\"Not/A)Brand\",\"version\":\"8\"},{\"brand\":\"Chromium\",\"version\":\"159\"}],\"mobile\":false,\"platform\":\"Windows\"},\"locale\":\"en-US\",\"library\":{\"name\":\"analytics.js\",\"version\":\"next-1.84.4\"},\"campaign\":{},\"timezone\":\"UTC\"},\"messageId\":\"ajs-next-1795967368201-c0464a5d-354f-4dbc-9e66-0e51af9b682d\",\"anonymousId\":\"2c417dcc-cf68-4046-8a5d-354f6dbc1e66\",\"writeKey\":\"FAKE_WRITE_KEY_rn\",\"_metadata\":{\"bundled\":[\"Segment.io\"],\"unbundled\":[],\"bundledIds\":[]}}],\"sentAt\":\"2026-11-29T15:49:28.458Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "success": true
+    }
+  }
+}

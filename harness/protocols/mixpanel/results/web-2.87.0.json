@@ -1,0 +1,715 @@
+{
+  "verdict": "PASS",
+  "mode": "faults",
+  "happy_path": {
+    "recordings": [
+      {
+        "fixture": "mixpanel-desktop.json",
+        "sdk": "mixpanel-browser",
+        "version": "2.87.0",
+        "mode": "mixpanel",
+        "profile": "desktop",
+        "device": "Desktop Chrome",
+        "engine": "chromium",
+        "browser_version": "159.0.8154.6",
+        "requests": 19,
+        "routes": {
+          "POST /track/": 12,
+          "POST /engage/": 6,
+          "POST /groups/": 1
+        },
+        "events": 19,
+        "scenarios_with_events": 12
+      },
+      {
+        "fixture": "mixpanel-batching-desktop.json",
+        "sdk": "mixpanel-browser",
+        "version": "2.87.0",
+        "mode": "mixpanel-batching",
+        "profile": "desktop",
+        "device": "Desktop Chrome",
+        "engine": "chromium",
+        "browser_version": "159.0.8154.6",
+        "requests": 16,
+        "routes": {
+          "POST /track/": 11,
+          "POST /engage/": 4,
+          "POST /groups/": 1
+        },
+        "events": 19,
+        "scenarios_with_events": 12
+      },
+      {
+        "fixture": "mixpanel-iphone.json",
+        "sdk": "mixpanel-browser",
+        "version": "2.87.0",
+        "mode": "mixpanel",
+        "profile": "iphone",
+        "device": "iPhone 15",
+        "engine": "webkit",
+        "browser_version": "27.2",
+        "requests": 19,
+        "routes": {
+          "POST /track/": 12,
+          "POST /engage/": 6,
+          "POST /groups/": 1
+        },
+        "events": 19,
+        "scenarios_with_events": 12
+      },
+      {
+        "fixture": "mixpanel-batching-iphone.json",
+        "sdk": "mixpanel-browser",
+        "version": "2.87.0",
+        "mode": "mixpanel-batching",
+        "profile": "iphone",
+        "device": "iPhone 15",
+        "engine": "webkit",
+        "browser_version": "27.2",
+        "requests": 16,
+        "routes": {
+          "POST /track/": 11,
+          "POST /engage/": 4,
+          "POST /groups/": 1
+        },
+        "events": 19,
+        "scenarios_with_events": 12
+      },
+      {
+        "fixture": "mixpanel-android.json",
+        "sdk": "mixpanel-browser",
+        "version": "2.87.0",
+        "mode": "mixpanel",
+        "profile": "android",
+        "device": "Pixel 7",
+        "engine": "chromium",
+        "browser_version": "159.0.8154.6",
+        "requests": 19,
+        "routes": {
+          "POST /track/": 12,
+          "POST /engage/": 6,
+          "POST /groups/": 1
+        },
+        "events": 19,
+        "scenarios_with_events": 12
+      },
+      {
+        "fixture": "mixpanel-batching-android.json",
+        "sdk": "mixpanel-browser",
+        "version": "2.87.0",
+        "mode": "mixpanel-batching",
+        "profile": "android",
+        "device": "Pixel 7",
+        "engine": "chromium",
+        "browser_version": "159.0.8154.6",
+        "requests": 16,
+        "routes": {
+          "POST /track/": 11,
+          "POST /engage/": 4,
+          "POST /groups/": 1
+        },
+        "events": 19,
+        "scenarios_with_events": 12
+      }
+    ]
+  },
+  "aux_calls": {},
+  "unknown_requests": [],
+  "retry_table": {
+    "mixpanel:400": {
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": []
+    },
+    "mixpanel:400:first-only": {
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": []
+    },
+    "mixpanel:401": {
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": []
+    },
+    "mixpanel:401:first-only": {
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": []
+    },
+    "mixpanel:413": {
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": []
+    },
+    "mixpanel:413:first-only": {
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": []
+    },
+    "mixpanel:429": {
+      "attempts": 1,
+      "statuses": [429],
+      "delays_s": []
+    },
+    "mixpanel:429:first-only": {
+      "attempts": 1,
+      "statuses": [429],
+      "delays_s": []
+    },
+    "mixpanel:429+Retry-After": {
+      "attempts": 1,
+      "statuses": [429],
+      "delays_s": []
+    },
+    "mixpanel:429+Retry-After:first-only": {
+      "attempts": 1,
+      "statuses": [429],
+      "delays_s": []
+    },
+    "mixpanel:503": {
+      "attempts": 1,
+      "statuses": [503],
+      "delays_s": []
+    },
+    "mixpanel:503:first-only": {
+      "attempts": 1,
+      "statuses": [503],
+      "delays_s": []
+    },
+    "mixpanel:drop": {
+      "attempts": 1,
+      "statuses": [0],
+      "delays_s": []
+    },
+    "mixpanel:drop:first-only": {
+      "attempts": 1,
+      "statuses": [0],
+      "delays_s": []
+    },
+    "mixpanel-batching:400": {
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": []
+    },
+    "mixpanel-batching:400:first-only": {
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": []
+    },
+    "mixpanel-batching:401": {
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": []
+    },
+    "mixpanel-batching:401:first-only": {
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": []
+    },
+    "mixpanel-batching:413": {
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": []
+    },
+    "mixpanel-batching:413:first-only": {
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": []
+    },
+    "mixpanel-batching:429": {
+      "attempts": 4,
+      "statuses": [429, 429, 429, 429],
+      "delays_s": [0.51, 1.02, 2.02]
+    },
+    "mixpanel-batching:429:first-only": {
+      "attempts": 2,
+      "statuses": [429, 200],
+      "delays_s": [0.51]
+    },
+    "mixpanel-batching:429+Retry-After": {
+      "attempts": 4,
+      "statuses": [429, 429, 429, 429],
+      "delays_s": [0.51, 1.01, 2.01]
+    },
+    "mixpanel-batching:429+Retry-After:first-only": {
+      "attempts": 2,
+      "statuses": [429, 200],
+      "delays_s": [0.51]
+    },
+    "mixpanel-batching:503": {
+      "attempts": 4,
+      "statuses": [503, 503, 503, 503],
+      "delays_s": [0.51, 1, 2]
+    },
+    "mixpanel-batching:503:first-only": {
+      "attempts": 2,
+      "statuses": [503, 200],
+      "delays_s": [0.51]
+    },
+    "mixpanel-batching:drop": {
+      "attempts": 1,
+      "statuses": [0],
+      "delays_s": []
+    },
+    "mixpanel-batching:drop:first-only": {
+      "attempts": 1,
+      "statuses": [0],
+      "delays_s": []
+    }
+  },
+  "fault_scenarios": [
+    {
+      "id": "mixpanel-400",
+      "protocol": "mixpanel",
+      "variant": "mixpanel",
+      "planned_attempts": -1,
+      "status": 400,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-400-first-only",
+      "protocol": "mixpanel",
+      "variant": "mixpanel",
+      "planned_attempts": 1,
+      "status": 400,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-401",
+      "protocol": "mixpanel",
+      "variant": "mixpanel",
+      "planned_attempts": -1,
+      "status": 401,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-401-first-only",
+      "protocol": "mixpanel",
+      "variant": "mixpanel",
+      "planned_attempts": 1,
+      "status": 401,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-413",
+      "protocol": "mixpanel",
+      "variant": "mixpanel",
+      "planned_attempts": -1,
+      "status": 413,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-413-first-only",
+      "protocol": "mixpanel",
+      "variant": "mixpanel",
+      "planned_attempts": 1,
+      "status": 413,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-429",
+      "protocol": "mixpanel",
+      "variant": "mixpanel",
+      "planned_attempts": -1,
+      "status": 429,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [429],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-429-first-only",
+      "protocol": "mixpanel",
+      "variant": "mixpanel",
+      "planned_attempts": 1,
+      "status": 429,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [429],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-429-ra",
+      "protocol": "mixpanel",
+      "variant": "mixpanel",
+      "planned_attempts": -1,
+      "status": 429,
+      "retry_after": 2,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [429],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-429-ra-first-only",
+      "protocol": "mixpanel",
+      "variant": "mixpanel",
+      "planned_attempts": 1,
+      "status": 429,
+      "retry_after": 2,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [429],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-503",
+      "protocol": "mixpanel",
+      "variant": "mixpanel",
+      "planned_attempts": -1,
+      "status": 503,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [503],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-503-first-only",
+      "protocol": "mixpanel",
+      "variant": "mixpanel",
+      "planned_attempts": 1,
+      "status": 503,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [503],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-drop",
+      "protocol": "mixpanel",
+      "variant": "mixpanel",
+      "planned_attempts": -1,
+      "status": 0,
+      "retry_after": null,
+      "action": "drop",
+      "attempts": 1,
+      "statuses": [0],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-drop-first-only",
+      "protocol": "mixpanel",
+      "variant": "mixpanel",
+      "planned_attempts": 1,
+      "status": 0,
+      "retry_after": null,
+      "action": "drop",
+      "attempts": 1,
+      "statuses": [0],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-batching-400",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": -1,
+      "status": 400,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-batching-400-first-only",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": 1,
+      "status": 400,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-batching-401",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": -1,
+      "status": 401,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-batching-401-first-only",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": 1,
+      "status": 401,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-batching-413",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": -1,
+      "status": 413,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-batching-413-first-only",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": 1,
+      "status": 413,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-batching-429",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": -1,
+      "status": 429,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 4,
+      "statuses": [429, 429, 429, 429],
+      "delays_s": [0.51, 1.02, 2.02]
+    },
+    {
+      "id": "mixpanel-batching-429-first-only",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": 1,
+      "status": 429,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 2,
+      "statuses": [429, 200],
+      "delays_s": [0.51]
+    },
+    {
+      "id": "mixpanel-batching-429-ra",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": -1,
+      "status": 429,
+      "retry_after": 2,
+      "action": "answer",
+      "attempts": 4,
+      "statuses": [429, 429, 429, 429],
+      "delays_s": [0.51, 1.01, 2.01]
+    },
+    {
+      "id": "mixpanel-batching-429-ra-first-only",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": 1,
+      "status": 429,
+      "retry_after": 2,
+      "action": "answer",
+      "attempts": 2,
+      "statuses": [429, 200],
+      "delays_s": [0.51]
+    },
+    {
+      "id": "mixpanel-batching-503",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": -1,
+      "status": 503,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 4,
+      "statuses": [503, 503, 503, 503],
+      "delays_s": [0.51, 1, 2]
+    },
+    {
+      "id": "mixpanel-batching-503-first-only",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": 1,
+      "status": 503,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 2,
+      "statuses": [503, 200],
+      "delays_s": [0.51]
+    },
+    {
+      "id": "mixpanel-batching-drop",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": -1,
+      "status": 0,
+      "retry_after": null,
+      "action": "drop",
+      "attempts": 1,
+      "statuses": [0],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-batching-drop-first-only",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": 1,
+      "status": 0,
+      "retry_after": null,
+      "action": "drop",
+      "attempts": 1,
+      "statuses": [0],
+      "delays_s": []
+    }
+  ],
+  "differences_from_responses_ts": [],
+  "coverage": {
+    "protocols": ["mixpanel"],
+    "profiles": ["desktop", "iphone", "android"],
+    "recordings": 6,
+    "fault_scenarios": 28
+  },
+  "recordings": [
+    {
+      "fixture": "mixpanel-desktop.json",
+      "sdk": "mixpanel-browser",
+      "version": "2.87.0",
+      "mode": "mixpanel",
+      "profile": "desktop",
+      "device": "Desktop Chrome",
+      "engine": "chromium",
+      "browser_version": "159.0.8154.6",
+      "requests": 19,
+      "routes": {
+        "POST /track/": 12,
+        "POST /engage/": 6,
+        "POST /groups/": 1
+      },
+      "events": 19,
+      "scenarios_with_events": 12
+    },
+    {
+      "fixture": "mixpanel-batching-desktop.json",
+      "sdk": "mixpanel-browser",
+      "version": "2.87.0",
+      "mode": "mixpanel-batching",
+      "profile": "desktop",
+      "device": "Desktop Chrome",
+      "engine": "chromium",
+      "browser_version": "159.0.8154.6",
+      "requests": 16,
+      "routes": {
+        "POST /track/": 11,
+        "POST /engage/": 4,
+        "POST /groups/": 1
+      },
+      "events": 19,
+      "scenarios_with_events": 12
+    },
+    {
+      "fixture": "mixpanel-iphone.json",
+      "sdk": "mixpanel-browser",
+      "version": "2.87.0",
+      "mode": "mixpanel",
+      "profile": "iphone",
+      "device": "iPhone 15",
+      "engine": "webkit",
+      "browser_version": "27.2",
+      "requests": 19,
+      "routes": {
+        "POST /track/": 12,
+        "POST /engage/": 6,
+        "POST /groups/": 1
+      },
+      "events": 19,
+      "scenarios_with_events": 12
+    },
+    {
+      "fixture": "mixpanel-batching-iphone.json",
+      "sdk": "mixpanel-browser",
+      "version": "2.87.0",
+      "mode": "mixpanel-batching",
+      "profile": "iphone",
+      "device": "iPhone 15",
+      "engine": "webkit",
+      "browser_version": "27.2",
+      "requests": 16,
+      "routes": {
+        "POST /track/": 11,
+        "POST /engage/": 4,
+        "POST /groups/": 1
+      },
+      "events": 19,
+      "scenarios_with_events": 12
+    },
+    {
+      "fixture": "mixpanel-android.json",
+      "sdk": "mixpanel-browser",
+      "version": "2.87.0",
+      "mode": "mixpanel",
+      "profile": "android",
+      "device": "Pixel 7",
+      "engine": "chromium",
+      "browser_version": "159.0.8154.6",
+      "requests": 19,
+      "routes": {
+        "POST /track/": 12,
+        "POST /engage/": 6,
+        "POST /groups/": 1
+      },
+      "events": 19,
+      "scenarios_with_events": 12
+    },
+    {
+      "fixture": "mixpanel-batching-android.json",
+      "sdk": "mixpanel-browser",
+      "version": "2.87.0",
+      "mode": "mixpanel-batching",
+      "profile": "android",
+      "device": "Pixel 7",
+      "engine": "chromium",
+      "browser_version": "159.0.8154.6",
+      "requests": 16,
+      "routes": {
+        "POST /track/": 11,
+        "POST /engage/": 4,
+        "POST /groups/": 1
+      },
+      "events": 19,
+      "scenarios_with_events": 12
+    }
+  ]
+}

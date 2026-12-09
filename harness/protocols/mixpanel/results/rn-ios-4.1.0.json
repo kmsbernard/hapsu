@@ -1,0 +1,219 @@
+{
+  "sender": "rn-ios",
+  "sdk": "mixpanel-react-native",
+  "version": "4.1.0",
+  "mode": "faults",
+  "upstream": "stub",
+  "verdict": "PASS",
+  "happy_path": {
+    "scenario": "baseline-mixpanel",
+    "platform": "ios",
+    "os_version": "27.2",
+    "model": "Simulator iOS",
+    "requests": 7,
+    "calls": 14,
+    "routes": {
+      "/track/": 4,
+      "/engage/": 2,
+      "/groups/": 1
+    }
+  },
+  "aux_calls": {},
+  "unknown_requests": [],
+  "planned_responses": {
+    "400": {
+      "status": 400,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"malformed_body\"}"
+    },
+    "401": {
+      "status": 401,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unknown_write_key\"}"
+    },
+    "413": {
+      "status": 413,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"too_many_events\"}"
+    },
+    "429": {
+      "status": 429,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"rate_limited\"}"
+    },
+    "429-retry-after": {
+      "status": 429,
+      "headers": {
+        "content-type": "application/json",
+        "retry-after": "2"
+      },
+      "body": "{\"error\":\"rate_limited\"}"
+    },
+    "503": {
+      "status": 503,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"send_failed\"}"
+    },
+    "network": null
+  },
+  "retry_table": {
+    "400:first-only": {
+      "attempts": 2
+    },
+    "400:persistent": {
+      "attempts": 2
+    },
+    "401:first-only": {
+      "attempts": 2
+    },
+    "401:persistent": {
+      "attempts": 2
+    },
+    "413:first-only": {
+      "attempts": 2
+    },
+    "413:persistent": {
+      "attempts": 2
+    },
+    "429:first-only": {
+      "attempts": 2
+    },
+    "429:persistent": {
+      "attempts": 2
+    },
+    "429-retry-after:first-only": {
+      "attempts": 2
+    },
+    "429-retry-after:persistent": {
+      "attempts": 2
+    },
+    "503:first-only": {
+      "attempts": 2
+    },
+    "503:persistent": {
+      "attempts": 2
+    },
+    "network:first-only": {
+      "attempts": 2
+    },
+    "network:persistent": {
+      "attempts": 2
+    }
+  },
+  "fault_scenarios": [
+    {
+      "case": "400",
+      "planned_attempts": 1,
+      "statuses": [400, 200],
+      "attempt_offsets_ms": [0, 58995],
+      "observation_ms": 58995
+    },
+    {
+      "case": "400",
+      "planned_attempts": -1,
+      "statuses": [400, 400],
+      "attempt_offsets_ms": [0, 59312],
+      "observation_ms": 66000
+    },
+    {
+      "case": "401",
+      "planned_attempts": 1,
+      "statuses": [401, 200],
+      "attempt_offsets_ms": [0, 59287],
+      "observation_ms": 59287
+    },
+    {
+      "case": "401",
+      "planned_attempts": -1,
+      "statuses": [401, 401],
+      "attempt_offsets_ms": [0, 59322],
+      "observation_ms": 66000
+    },
+    {
+      "case": "413",
+      "planned_attempts": 1,
+      "statuses": [413, 200],
+      "attempt_offsets_ms": [0, 59291],
+      "observation_ms": 59291
+    },
+    {
+      "case": "413",
+      "planned_attempts": -1,
+      "statuses": [413, 413],
+      "attempt_offsets_ms": [0, 59316],
+      "observation_ms": 66000
+    },
+    {
+      "case": "429",
+      "planned_attempts": 1,
+      "statuses": [429, 200],
+      "attempt_offsets_ms": [0, 59304],
+      "observation_ms": 59304
+    },
+    {
+      "case": "429",
+      "planned_attempts": -1,
+      "statuses": [429, 429],
+      "attempt_offsets_ms": [0, 59309],
+      "observation_ms": 66000
+    },
+    {
+      "case": "429-retry-after",
+      "planned_attempts": 1,
+      "statuses": [429, 200],
+      "attempt_offsets_ms": [0, 59230],
+      "observation_ms": 59230
+    },
+    {
+      "case": "429-retry-after",
+      "planned_attempts": -1,
+      "statuses": [429, 429],
+      "attempt_offsets_ms": [0, 59297],
+      "observation_ms": 66000
+    },
+    {
+      "case": "503",
+      "planned_attempts": 1,
+      "statuses": [503, 200],
+      "attempt_offsets_ms": [0, 59292],
+      "observation_ms": 59292
+    },
+    {
+      "case": "503",
+      "planned_attempts": -1,
+      "statuses": [503, 503],
+      "attempt_offsets_ms": [0, 59290],
+      "observation_ms": 66000
+    },
+    {
+      "case": "network",
+      "planned_attempts": 1,
+      "statuses": [0, 200],
+      "attempt_offsets_ms": [0, 59076],
+      "observation_ms": 59076
+    },
+    {
+      "case": "network",
+      "planned_attempts": -1,
+      "statuses": [0, 0],
+      "attempt_offsets_ms": [0, 59433],
+      "observation_ms": 66000
+    }
+  ],
+  "differences_from_responses_ts": [],
+  "coverage": {
+    "adapter": "unadapted",
+    "fault_scenarios": 14,
+    "observation_window_s": 66
+  }
+}

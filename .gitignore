@@ -15,3 +15,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 poc/**/live-result.json
+apps/jobs/container/stage/
+.harness-report.json
+.vitest-reports/
+packages/checks/.skip-guard-fixture-*/

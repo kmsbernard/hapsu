@@ -1,0 +1,42 @@
+{
+  "format": 2,
+  "scenario": "mixpanel-batching-desktop",
+  "seq": 5,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "mixpanel-browser",
+    "version": "2.87.0",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-06T14:15:06.869Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/engage/",
+    "query": "verbose=1&ip=1&_=1796566506867",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "origin": "http://127.0.0.1:62036",
+      "referer": "http://127.0.0.1:62036/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36"
+    },
+    "body_base64": "ZGF0YT1XM3NpSkhObGRGOXZibU5sSWpwN0ltbHVhWFJwWVd4ZmRYUnRYM052ZFhKalpTSTZJbVY0WVcxd2JHVXRjMjkxY21ObElpd2lhVzVwZEdsaGJGOTFkRzFmYldWa2FYVnRJam9pWlhoaGJYQnNaUzF0WldScGRXMGlMQ0pwYm1sMGFXRnNYM1YwYlY5allXMXdZV2xuYmlJNkltVjRZVzF3YkdVdGJtRnRaU0lzSW1sdWFYUnBZV3hmZFhSdFgyTnZiblJsYm5RaU9pSmxlR0Z0Y0d4bExXTnZiblJsYm5RaUxDSnBibWwwYVdGc1gzVjBiVjkwWlhKdElqb2laWGhoYlhCc1pTMTBaWEp0SWl3aWFXNXBkR2xoYkY5MWRHMWZhV1FpT201MWJHd3NJbWx1YVhScFlXeGZkWFJ0WDNOdmRYSmpaVjl3YkdGMFptOXliU0k2Ym5Wc2JDd2lhVzVwZEdsaGJGOTFkRzFmWTJGdGNHRnBaMjVmYVdRaU9tNTFiR3dzSW1sdWFYUnBZV3hmZFhSdFgyTnlaV0YwYVhabFgyWnZjbTFoZENJNmJuVnNiQ3dpYVc1cGRHbGhiRjkxZEcxZmJXRnlhMlYwYVc1blgzUmhZM1JwWXlJNmJuVnNiQ3dpSkdsdWFYUnBZV3hmY21WbVpYSnlaWElpT2lJa1pHbHlaV04wSWl3aUpHbHVhWFJwWVd4ZmNtVm1aWEp5YVc1blgyUnZiV0ZwYmlJNklpUmthWEpsWTNRaWZTd2lKSFJ2YTJWdUlqb2lSa0ZMUlY5TlNWaFFRVTVGVEY5VVQwdEZUbDkzWldJd01EQXdNREF3TURFaUxDSWtaR2x6ZEdsdVkzUmZhV1FpT2lKemVXNTBhR1YwYVdNdGQyVmlMWFZ6WlhJaUxDSWtaR1YyYVdObFgybGtJam9pWW1VMk9UVTJaVE10WTJFellpMDBPV00wTFdFMU5UUXRPVGczTldRd05UYzFOekpsSWl3aUpIVnpaWEpmYVdRaU9pSnplVzUwYUdWMGFXTXRkMlZpTFhWelpYSWlmU3g3SWlSelpYUWlPbnNpSkc5eklqb2lWMmx1Wkc5M2N5SXNJaVJpY205M2MyVnlJam9pUTJoeWIyMWxJaXdpSkdKeWIzZHpaWEpmZG1WeWMybHZiaUk2TVRVNUxDSjBhV1Z5SWpvaVpYaGhiWEJzWlNKOUxDSWtkRzlyWlc0aU9pSkdRVXRGWDAxSldGQkJUa1ZNWDFSUFMwVk9YM2RsWWpBd01EQXdNREF3TVNJc0lpUmthWE4wYVc1amRGOXBaQ0k2SW5ONWJuUm9aWFJwWXkxM1pXSXRkWE5sY2lJc0lpUmtaWFpwWTJWZmFXUWlPaUppWlRZNU5UWmxNeTFqWVROaUxUUTVZelF0WVRVMU5DMDVPRGMxWkRBMU56VTNNbVVpTENJa2RYTmxjbDlwWkNJNkluTjViblJvWlhScFl5MTNaV0l0ZFhObGNpSjlYUSUzRCUzRA==",
+    "body_text": "data=W3siJHNldF9vbmNlIjp7ImluaXRpYWxfdXRtX3NvdXJjZSI6ImV4YW1wbGUtc291cmNlIiwiaW5pdGlhbF91dG1fbWVkaXVtIjoiZXhhbXBsZS1tZWRpdW0iLCJpbml0aWFsX3V0bV9jYW1wYWlnbiI6ImV4YW1wbGUtbmFtZSIsImluaXRpYWxfdXRtX2NvbnRlbnQiOiJleGFtcGxlLWNvbnRlbnQiLCJpbml0aWFsX3V0bV90ZXJtIjoiZXhhbXBsZS10ZXJtIiwiaW5pdGlhbF91dG1faWQiOm51bGwsImluaXRpYWxfdXRtX3NvdXJjZV9wbGF0Zm9ybSI6bnVsbCwiaW5pdGlhbF91dG1fY2FtcGFpZ25faWQiOm51bGwsImluaXRpYWxfdXRtX2NyZWF0aXZlX2Zvcm1hdCI6bnVsbCwiaW5pdGlhbF91dG1fbWFya2V0aW5nX3RhY3RpYyI6bnVsbCwiJGluaXRpYWxfcmVmZXJyZXIiOiIkZGlyZWN0IiwiJGluaXRpYWxfcmVmZXJyaW5nX2RvbWFpbiI6IiRkaXJlY3QifSwiJHRva2VuIjoiRkFLRV9NSVhQQU5FTF9UT0tFTl93ZWIwMDAwMDAwMDEiLCIkZGlzdGluY3RfaWQiOiJzeW50aGV0aWMtd2ViLXVzZXIiLCIkZGV2aWNlX2lkIjoiYmU2OTU2ZTMtY2EzYi00OWM0LWE1NTQtOTg3NWQwNTc1NzJlIiwiJHVzZXJfaWQiOiJzeW50aGV0aWMtd2ViLXVzZXIifSx7IiRzZXQiOnsiJG9zIjoiV2luZG93cyIsIiRicm93c2VyIjoiQ2hyb21lIiwiJGJyb3dzZXJfdmVyc2lvbiI6MTU5LCJ0aWVyIjoiZXhhbXBsZSJ9LCIkdG9rZW4iOiJGQUtFX01JWFBBTkVMX1RPS0VOX3dlYjAwMDAwMDAwMSIsIiRkaXN0aW5jdF9pZCI6InN5bnRoZXRpYy13ZWItdXNlciIsIiRkZXZpY2VfaWQiOiJiZTY5NTZlMy1jYTNiLTQ5YzQtYTU1NC05ODc1ZDA1NzU3MmUiLCIkdXNlcl9pZCI6InN5bnRoZXRpYy13ZWItdXNlciJ9XQ%3D%3D"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:62036",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

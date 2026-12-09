@@ -1,8 +1,15 @@
 import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
-import { CloudflareApi } from "./api.ts";
+import { ApiError, CloudflareApi, isWorkflowNonTerminal } from "./api.ts";
+import type { AuthSourceKind } from "./auth-resolver.ts";
 import { deps, type Tokens } from "./context.ts";
 import { deployWorker, existingStreamIds, poll, verifyHealth } from "./deploy.ts";
-import { discover, missingSecrets, type Snapshot, workerUrl } from "./instance.ts";
+import {
+  discover,
+  isMcpAccessProtected,
+  missingSecrets,
+  type Snapshot,
+  workerIngressUrl,
+} from "./instance.ts";
 import { APPS, type App, type InstanceNames, TABLES } from "./naming.ts";
 import { type DeploySource, workerConfig } from "./source.ts";
 import { requireMatchingStreamSchemas } from "./stream-schema.ts";
@@ -17,6 +24,7 @@ interface UpgradeOptions {
   json: boolean;
   skipVerify: boolean;
   verifyTimeoutSeconds: number;
+  authSource?: AuthSourceKind;
 }
 
 function requireExisting(snapshot: Snapshot, names: InstanceNames, apps: readonly App[]) {
@@ -34,7 +42,7 @@ function requireExisting(snapshot: Snapshot, names: InstanceNames, apps: readonl
   }
   if (missing.length)
     throw new Error(
-      `Missing ${missing.join(", ")}. Check the account and instance name, then inspect the instance with hapsu cf status --name ${names.instance}.`,
+      `Missing ${missing.join(", ")}. Check the account and instance name, then inspect the instance with hapsu status --name ${names.instance}.`,
     );
 }
 
@@ -54,9 +62,11 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
   const deployed: App[] = [];
   const verified: App[] = [];
   const healthSkipped: App[] = [];
+  const accessEdgeOnly: App[] = [];
   const workersDevByApp: Partial<Record<App, boolean>> = {};
   const report = {
     instance: o.names.instance,
+    ...(o.authSource ? { auth_source: o.authSource } : {}),
     source: o.source.kind,
     dry_run: o.dryRun,
     workers: apps,
@@ -74,7 +84,7 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
     // Preserve ingest/mcp's remote workers.dev setting (fail-closed if unreadable): Wrangler
     // POSTs /subdomain on every deploy with `config.workers_dev ?? (routes.length === 0)`, which
     // would otherwise re-enable workers.dev on a Worker locked behind a Custom Domain / Access.
-    // cleanup is always private (brief 6.7), so workers_dev stays unconditionally false.
+    // jobs is always private (brief 6.7), so workers_dev stays unconditionally false.
     const plan = await Promise.all(
       apps.map(async (app) => {
         const config = workerConfig(app, o.source, o.names, { streamIds });
@@ -82,7 +92,7 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
         // still overwrite an operator's budgets, namespace, or Access configuration.
         delete config.vars;
         const workersDev =
-          app === "cleanup" ? false : await api.workerSubdomainEnabled(o.names.worker[app]);
+          app === "jobs" ? false : await api.workerSubdomainEnabled(o.names.worker[app]);
         config.workers_dev = workersDev;
         workersDevByApp[app] = workersDev;
         return { app, config, workersDev };
@@ -91,18 +101,39 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
     if (
       !o.skipVerify &&
       !snapshot.subdomain &&
-      plan.some((p) => p.app !== "cleanup" && p.workersDev)
+      plan.some((p) => p.app !== "jobs" && p.workersDev)
     ) {
       throw new Error(
         "Health verification needs a workers.dev subdomain. For private ingress use --skip-verify.",
       );
     }
+    // Refuse upgrading jobs while any PostHog import Workflow is non-terminal (including dry-run,
+    // since the check is read-only and avoids misleading "Would deploy" output).
+    if (apps.includes("jobs") && snapshot.existingWorkflows.includes(o.names.importWorkflow)) {
+      let instances: Awaited<ReturnType<CloudflareApi["listWorkflowInstances"]>>;
+      try {
+        instances = await api.listWorkflowInstances(o.names.importWorkflow);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          instances = [];
+        } else {
+          const msg = err instanceof Error ? err.message : String(err);
+          throw new Error(`could not check for an active PostHog import: ${msg}`);
+        }
+      }
+      const active = instances.find((inst) => isWorkflowNonTerminal(inst.status));
+      if (active) {
+        throw new Error(
+          `cannot upgrade ${o.names.worker.jobs} while PostHog import Workflow "${active.id}" is ${active.status}; ` +
+            `wait for it to finish (\`npx hapsu import posthog --name ${o.names.instance} --attach\`) ` +
+            `or cancel it first (\`npx hapsu import posthog --name ${o.names.instance} --cancel\`).`,
+        );
+      }
+    }
     if (!o.dryRun) {
       const d = deps(io);
-      if (apps.includes("cleanup") && o.source.needsDocker && !(await d.dockerAvailable()))
-        throw new Error(
-          "Start Docker to build the checkout's cleanup image or use packaged Workers.",
-        );
+      if (apps.includes("jobs") && o.source.needsDocker && !(await d.dockerAvailable()))
+        throw new Error("Start Docker to build the checkout's jobs image or use packaged Workers.");
       const wrangler = d.wrangler(o.source.wranglerCommand, {
         token: o.tokens.deploy,
         accountId: o.accountId,
@@ -119,9 +150,13 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
             ? { ok: true, value: true }
             : { ok: false, why: `${app}: no active Worker deployment` };
         });
-        const url = workerUrl(snapshot.subdomain, o.names.worker[app]);
-        if (app !== "cleanup" && workersDev && url) {
-          await verifyHealth(io, app, url, o.verifyTimeoutSeconds);
+        const url =
+          app === "jobs" ? null : workerIngressUrl(snapshot, o.names.worker[app], workersDev);
+        if (app !== "jobs" && url) {
+          const accessProtected =
+            app === "mcp" && isMcpAccessProtected(snapshot) && !url.endsWith(".workers.dev");
+          await verifyHealth(io, app, url, o.verifyTimeoutSeconds, { accessProtected });
+          if (accessProtected) accessEdgeOnly.push(app);
         } else {
           healthSkipped.push(app);
         }
@@ -131,8 +166,11 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
     const verifiedLine = verified.length
       ? `Verified: ${verified
           .map((app) => {
+            if (accessEdgeOnly.includes(app)) {
+              return `${app} (Access-protected: edge challenge only)`;
+            }
             if (!healthSkipped.includes(app)) return app;
-            return app === "cleanup"
+            return app === "jobs"
               ? `${app} (private)`
               : `${app} (workers.dev off: /healthz skipped)`;
           })
@@ -147,7 +185,7 @@ export async function runUpgrade(o: UpgradeOptions, rawIo: Io): Promise<number> 
   } catch (err) {
     const cause = err instanceof Error ? err.message : String(err);
     const error = current
-      ? `${current}: ${cause}. Inspect with cf status and retry hapsu cf upgrade --name ${o.names.instance}${o.only ? ` --only ${o.only}` : ""}.`
+      ? `${current}: ${cause}. Inspect with hapsu status and retry hapsu upgrade --name ${o.names.instance}${o.only ? ` --only ${o.only}` : ""}.`
       : cause;
     if (o.json) io.stdout(`${JSON.stringify({ ...report, ok: false, error })}\n`);
     io.stderr(`Upgrade failed: ${error}\n`);

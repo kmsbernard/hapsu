@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { posthogAdapter } from "./adapters/posthog/index.ts";
+import { revenuecatAdapter } from "./adapters/revenuecat/index.ts";
 import { segmentAdapter } from "./adapters/segment/index.ts";
 import type { ProtocolAdapter, RequestInfo } from "./adapters/types.ts";
 import type { Env } from "./env.ts";
@@ -10,7 +11,11 @@ import { errorBody } from "./shell/responses.ts";
 // The per-key byte quota's Durable Object class (wrangler.jsonc `exports`).
 export { WriteKeyQuota } from "./quota/object.ts";
 
-export const ADAPTERS: readonly ProtocolAdapter[] = [segmentAdapter, posthogAdapter];
+export const ADAPTERS: readonly ProtocolAdapter[] = [
+  segmentAdapter,
+  posthogAdapter,
+  revenuecatAdapter,
+];
 
 const app = new Hono<{ Bindings: Env }>();
 

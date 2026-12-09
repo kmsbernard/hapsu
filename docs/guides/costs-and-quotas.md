@@ -1,16 +1,16 @@
 # Costs, Spend Bounds & Scaling
 
-> **Pre-v0 Draft.** The monthly cost simulation below will be reconciled against a 1-week live Cloudflare billing run in PoC 5 (`TODO(G2)`). Spend-bound formulas and defaults reflect the current implementation.
+> **Pre-v0 Draft.** The monthly cost table is a model (decided 2026-12-08): dollar amounts are list prices applied to measured inputs (bytes per event, batch sizes, compression, usage counts). A week of PoC 5 traffic stays inside the free allowances and bills $0, so that week does not confirm the amounts against an invoice. Final inputs still come from `poc/5/report.json`, and G2 confirms the final numbers (`TODO(G2)`). Spend-bound formulas and defaults reflect the current implementation.
 
 Hapsu runs on Cloudflare's pay-as-you-go serverless primitives with minimal idle cost, **but Cloudflare does not provide an account-wide hard spending cap**. This guide explains what drives your monthly bill, the exact spend-bound formulas built into Hapsu to prevent denial-of-wallet attacks, and when to scale beyond v0.
 
-**Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · **5. Costs & spend bounds** · [6. Privacy, security & GDPR](./privacy-security-gdpr.md)
+**Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · **5. Costs & spend bounds** · [6. Privacy, security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
 ---
 
 ## 1. Monthly Cost Estimate (Pay-as-You-Go)
 
-*Simulation assumptions: 0.8–3 KB uncompressed JSON per event (Segment ~1 KB; PostHog RN with `$` keys 2–3 KB), average 3–20 events/request, ~7× Parquet compression, 365-day retention (steady state at 6 months). `WriteKeyQuota` DO (8 MB chunk reservations) and weekly TTL add ~$0.*
+*Simulation assumptions: 0.8–3 KB uncompressed JSON per event (Segment ~1 KB; PostHog RN with `$` keys 2–3 KB), average 3–20 events/request, ~7× Parquet compression, 365-day retention (steady state at 6 months). `WriteKeyQuota` DO (reservations of up to 8 MB) and weekly TTL add ~$0.*
 
 | Component | 10M events / mo | 50M events / mo | 100M events / mo | Unit pricing & sensitivity |
 |---|---|---|---|---|
@@ -20,12 +20,13 @@ Hapsu runs on Cloudflare's pay-as-you-go serverless primitives with minimal idle
 | R2 storage (incl. `1d` snapshots) | `~$0.20` | `~$0.80` | `$1.50 – $2.00` | `$0.015 / GB-mo`, 10 GB free, **$0 egress** |
 | Basin Catalog operations | `~$0` | `~$0.30+` | TBD (PoC 5) | 1M ops/mo free, then `$9 / 1M ops` |
 | Basin SQL queries (w/ metadata cache) | `~$0.50` | `$1 – $4` | `$2.50 – $10+` | `$0.0025 / GB scanned` (10 GB free, 10 MB min). Proportional to agent query volume. |
-| Weekly TTL (`hapsu-cleanup`) | `~$0` | `~$0` | `~$0` | ~10 s metadata-only drop (`basic` container) |
-| Weekly GDPR delete (`hapsu-cleanup`) | `~$0` | Low | Request-dependent | Uses CF Containers free allowance (25 GiB-hr & 375 vCPU-min/mo). Deleting a 365-day user at 100M/mo can rewrite 90–280 GB (`standard-1` container). |
+| Weekly TTL (`hapsu-jobs`) | `~$0` | `~$0` | `~$0` | Metadata-only drop (`basic` container; `39.3 s` measured at 365-day scale pre-optimization) |
+| Weekly GDPR delete (`hapsu-jobs`) | `~$0` | Low | Request-dependent | Uses CF Containers free allowance (`25 GiB-hr` & `375 vCPU-min/mo`). Deleting a 365-day user at 100M/mo extrapolates to `~188 GB` rewritten (`standard-1` container). |
 | **Estimated total** | **`~$6 / mo`** | **`~$7 – $18 / mo`** | **`~$15 – $44 / mo`** | *No platform spending cap; large GDPR rewrites billed separately.* |
 
-<!-- TODO(G2): replace simulated ranges with PoC 5 measured bytes/event, batch sizes, auxiliary call rates, and 1-week live Cloudflare invoice reconciliation -->
-<!-- TODO(G1): add PoC 3 365-day GDPR rewrite volume, duration, and container cost measurement -->
+> **PoC 3 365-day GDPR benchmark (`standard-1`, 1/2 vCPU · 4 GiB RAM):** On the mixed-density `scaled` profile (363 closed partitions, 1,443 `events` files + 3 `identity_edges` files, 11 full-density days + 352 light days), deleting a 365-day active user rewrote **`14.50 GB`** in **`7,809.8 s`** (~2.17 h) of active unit execution (`13,403.8 s` total Workflow elapsed including a `2,464.8 s` manual pause; `events` commit `516.7 s`). Extrapolating linearly to worst-case full 100M events/month density across all 365 days yields **`~187.9 GB` rewritten** and **`~6.96 h` total** (`~27.8 GiB-hr` memory and `~209 vCPU-min`, roughly near the monthly included Containers allowance for one worst-case weekly run). The PoC 5 week stays inside the free allowances and bills $0, so it does not confirm this extrapolation against an invoice.
+
+<!-- TODO(G2): confirm the final table inputs from poc/5/report.json (measured bytes/event, batch sizes, auxiliary call rates). Dollar amounts stay list prices: the PoC 5 week bills $0 inside the free allowances. -->
 
 ---
 
@@ -66,15 +67,42 @@ Maximum burst across a UTC hour boundary (fixed windows):
 |---|---|---|---|
 | Daily budget (UTC day) | **`100 GB`** (`100,000,000,000` B) | `QUOTA_DAILY_BYTES` | **`$6.00 / day`** (~`$180 / month`) per key at `$0.06/GB` |
 | Hourly budget (UTC hour) | **`12 GB`** (`12,000,000,000` B) | `QUOTA_HOURLY_BYTES` | Takes ≥ **8.3 hours** of sustained abuse to hit daily cap; ≤ 24 GB across an hour boundary |
-| Isolate reservation chunk | **`8 MB`** (`8,000,000` B) | `QUOTA_CHUNK_BYTES` | Worker isolates reserve 8 MB at a time and deduct locally (~1,600 5 KB requests per DO RPC; ~3,750 DO calls/day at 30 GB/day) |
+| Largest isolate reservation (chunk) | **`8 MB`** (`8,000,000` B) | `QUOTA_CHUNK_BYTES` | Worker isolates reserve from the budget and deduct locally, starting at 64 KB and growing to the chunk as they spend. Lowered budgets use a smaller chunk, see below |
+
+#### How much an isolate reserves
+
+Each Worker isolate reserves part of a key's budget from the quota Durable Object and spends it locally. What it reserves and does not spend before the UTC hour ends is lost to the key, so a key whose traffic is spread over many isolates could be refused before it has sent its budget. Two rules keep that loss small.
+
+**1. An isolate reserves in proportion to what it spends.** Its reservation size starts at 64 KB (or at the chunk below, if that is smaller). When it comes back within the hour having spent at least half as much as its last reservation, the size doubles, up to the chunk. When an hour ends, the size becomes at most twice what it spent in that hour (never below the starting size). A single request larger than the size is reserved for exactly, without changing the size. A new isolate sending small requests therefore reserves less than twice what it sends, plus 64 KB, in its first hour.
+
+**2. The largest reservation (the chunk) follows the budgets.**
+
+```text
+chunk = min(QUOTA_CHUNK_BYTES, QUOTA_HOURLY_BYTES / 1,500, QUOTA_DAILY_BYTES / 12,500)
+```
+
+How many isolates can each reserve once for a key before its budget is used up by reservations alone (budget / 64 KB):
+
+| Daily / hourly budget | Chunk | Isolates in one hour | Isolates in one day |
+|---|---|---|---|
+| `100 GB` / `12 GB` (default) | `8 MB` | 187,500 | 1,562,500 |
+| `20 GB` / `3 GB` | `1.6 MB` | 46,875 | 312,500 |
+| `2 GB` / `400 MB` | `160 KB` | 6,250 | 31,250 |
+
+- **A busy isolate** reaches the full chunk after seven more calls to the Durable Object and from then on calls it once per chunk (with 8 MB: ~1,600 5 KB requests per call; ~3,750 calls/day at 30 GB/day).
+- **A burst on a new isolate** usually takes two calls instead of one: the first knows only its own request, the second reserves for what is waiting, up to one chunk per call.
+- **What can still be lost**: an isolate whose traffic falls sharply loses the unspent part of its last large reservation and, in its next active hour, up to one more chunk; after that it is back to what it spends. So a key at its budget can be refused somewhat before the budget is fully sent. A legitimate key with the default headroom does not get there.
+- `QUOTA_CHUNK_BYTES` only sets the largest chunk; raising it above the budgets' chunk has no effect. A deployment that had set it higher, or lowered its budgets while keeping 8 MB, gets the smaller chunk after `hapsu upgrade`.
+- A per-key budget set in Data Studio (below) does not change the chunk. If you lower one key far below the deployment's budgets, also lower `QUOTA_CHUNK_BYTES`: busy isolates still grow to the deployment's chunk.
+- Measured in PoC 5 with a fixed 8 MB reservation: a `2 GB/day` budget was used up in 4.57 hours by 46.8 MB of traffic (about 10 MB an hour) that arrived through about 55 isolates an hour from one location, which reserved 440 MB an hour. With the two rules above that pattern reserves at most about twice what it sends. This has been tested against the real quota object in the test suite, not yet on a live deployment, and traffic from many locations at once has not been measured.
 
 #### Over-budget & DO outage behavior
 
-- **Over budget:** `hapsu-ingest` rejects requests with **HTTP `429`** (`{"error":"quota_exceeded"}`) and `Retry-After` set to seconds until the exhausted UTC hour/day resets, capped at **60 seconds**. <!-- TODO(G2): freeze 60 s Retry-After cap at gate G2 (Android & iOS I8 retry recordings complete) -->
-- **DO unreachable (bounded fail-open):** If `WriteKeyQuota` is temporarily unreachable, an isolate allows at most **`1 × QUOTA_CHUNK_BYTES` (8 MB) per UTC hour** **only for keys that previously completed a normal reservation in that isolate**, then returns **`503 quota_unavailable`** so SDKs retry.
+- **Over budget:** `hapsu-ingest` rejects requests with **HTTP `429`** (`{"error":"quota_exceeded"}`) and `Retry-After` set to seconds until the exhausted UTC hour/day resets, capped at **60 seconds**. That cap was frozen on 2026-12-08, ahead of G2. PostHog React Native and PostHog Python discard after 4 attempts, so a reset later than that loses those events. Segment React Native `2.24.x` keeps retrying up to its own cap; Segment Python re-queues for up to 30 minutes. The per-status matrix is in the [SDK guide](./sdks.md).
+- **DO unreachable (bounded fail-open):** If `WriteKeyQuota` is temporarily unreachable, an isolate allows at most **one chunk (8 MB with the default budgets, smaller with lowered ones; a request larger than the chunk is not let through) per UTC hour** **only for keys that previously completed a normal reservation in that isolate**, then returns **`503 quota_unavailable`** so SDKs retry.
   ```text
   Fail-open worst-case allowance during a DO outage:
-    fail_open_bytes ≤ active_isolates_with_key × QUOTA_CHUNK_BYTES  (per UTC hour)
+    fail_open_bytes ≤ active_isolates_with_key × chunk  (per UTC hour)
   ```
 - **Missing DO binding (fail closed):** If `WRITE_KEY_QUOTA` is missing from deployment bindings, `hapsu-ingest` refuses all ingestion with **`503 config_error`** rather than serving unbounded.
 
@@ -84,12 +112,12 @@ Maximum burst across a UTC hour boundary (fixed windows):
 
 ```bash
 # Example: cap each key at 20 GB/day (~$1.20/day worst case) and 3 GB/hour
-hapsu cf init --label prod --quota-daily 20GB --quota-hourly 3GB
+hapsu init --label prod --quota-daily 20GB --quota-hourly 3GB
 ```
 
-**Deployment-wide after init:** Update `QUOTA_DAILY_BYTES`, `QUOTA_HOURLY_BYTES`, or `QUOTA_CHUNK_BYTES` (integer bytes) on `<instance>-ingest` in the Cloudflare Dashboard or via Wrangler (`cf upgrade` preserves your custom values).
+**Deployment-wide after init:** Update `QUOTA_DAILY_BYTES`, `QUOTA_HOURLY_BYTES`, or `QUOTA_CHUNK_BYTES` (integer bytes) on `<instance>-ingest` in the Cloudflare Dashboard or via Wrangler (`hapsu upgrade` preserves your custom values).
 
-**Per-key override & incident control (without redeploying):** Each write key's `WriteKeyQuota` Durable Object is addressed by its non-secret `key_id` (first 32 hex chars of `SHA-256(write_key)`, printed by `cf init` and logged in `ingest.request`). Open **Cloudflare Dashboard > Durable Objects > `<instance>-ingest_WriteKeyQuota` > Data Studio**, select that `key_id`, and run SQL directly (edits take effect within 10 seconds):
+**Per-key override & incident control (without redeploying):** Each write key's `WriteKeyQuota` Durable Object is addressed by its non-secret `key_id` (first 32 hex chars of `SHA-256(write_key)`, printed by `hapsu init` and logged in `ingest.request`). Open **Cloudflare Dashboard > Durable Objects > `<instance>-ingest_WriteKeyQuota` > Data Studio**, select that `key_id`, and run SQL directly (edits take effect within 10 seconds):
 
 ```sql
 -- Inspect recent UTC day (kept 35 days) and hour (kept 2 days) usage

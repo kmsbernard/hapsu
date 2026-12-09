@@ -1,0 +1,79 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "841d2809-db33-4822-9abd-cabdbaedd56d",
+      "received_at": "2026-11-29T09:44:10.362000Z",
+      "sent_at": "2026-11-29T09:44:10.361000Z",
+      "occurred_at": "2026-11-29T09:44:09.612000Z",
+      "original_at": "2026-11-29T09:44:09.611000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Order Completed",
+      "distinct_id": "8296bf22-6551-4de2-8429-959bea4ea6ca",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "8296bf22-6551-4de2-8429-959bea4ea6ca",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "order_id": "o-1",
+        "revenue": 19.99,
+        "currency": "KRW",
+        "items": [
+          {
+            "sku": "s-1"
+          }
+        ],
+        "note": "한글 😀"
+      },
+      "context": {
+        "app": {
+          "build": "1",
+          "name": "Hapsu RN Recorder",
+          "namespace": "dev.hapsu.rnrecorder",
+          "version": "1.0.0"
+        },
+        "device": {
+          "id": "F645E544-9CE1-4DD9-8631-7928C516B150",
+          "manufacturer": "Apple",
+          "model": "arm64",
+          "name": "iPhone",
+          "type": "ios"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.24.2"
+        },
+        "locale": "en-KR",
+        "network": {
+          "cellular": false,
+          "wifi": true
+        },
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "6d4557cb-a45c-4571-a816-9601102d0941",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.24.2",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

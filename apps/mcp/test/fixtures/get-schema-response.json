@@ -30,7 +30,7 @@
       "project_id",
       "string",
       true,
-      "Project resolved from the write key. A convenience label, not a security boundary. Every other ID (event_id, distinct_id, session_id) is unique only within a project.",
+      "Project resolved from the authenticated write key or webhook token. A convenience label, not a security boundary. Every other ID (event_id, distinct_id, session_id) is unique only within a project.",
       null,
       null,
       "none",
@@ -41,7 +41,7 @@
       "event_id",
       "string",
       true,
-      "The only deduplication key, unique per project_id. The client's ID (Segment messageId, PostHog uuid) as sent, or a generated one with a prefix: 'c1:' SHA-256 of a client ID longer than 128 characters, 'h1:' deterministic hash of the event content when the client sent an event time but no ID, 'r1:' random UUID when it sent neither. A client-issued ID is stored exactly as sent, so it holds whatever the client put in it.",
+      "The only deduplication key, unique per project_id. The client or webhook source's ID (Segment messageId, PostHog uuid, or a webhook event ID) as sent, or a generated one with a prefix: 'c1:' SHA-256 of an ID longer than 128 characters, 'h1:' deterministic hash of the event content when an event time was sent with no ID, 'r1:' random UUID when neither was sent. A client-issued ID is stored exactly as sent, so it holds whatever the sender put in it.",
       null,
       128,
       "free_form",
@@ -74,7 +74,7 @@
       "original_at",
       "timestamp",
       false,
-      "Event time exactly as the client's clock reported it (Segment originalTimestamp or timestamp, PostHog timestamp), uncorrected. NULL when the client sent none or it was unparseable. Kept for audit; analyse with occurred_at.",
+      "Event time as the sender reported it (Segment originalTimestamp or timestamp, PostHog timestamp, or a webhook source's event timestamp), uncorrected. NULL when none was sent or it was unparseable. Kept for audit; analyse with occurred_at.",
       null,
       null,
       "none",
@@ -107,7 +107,7 @@
       "event_kind",
       "string",
       true,
-      "Event category, the same six values for both protocols.",
+      "Event category, the same six values across all protocols.",
       "track|screen|page|identify|group|alias",
       null,
       "none",
@@ -118,7 +118,7 @@
       "event_name",
       "string",
       true,
-      "For track events, the name the client sent, case preserved. For the other kinds a fixed constant, never NULL: $screen, $pageview, $identify, $groupidentify, $create_alias. PostHog's SDKs name the events they generate themselves with a leading '$', but an app can use that prefix too, so it is a hint, not a guarantee.",
+      "For track events, the name the client sent (case preserved) or the webhook adapter's mapped name (see the source's guide topic). For the other kinds a fixed constant, never NULL: $screen, $pageview, $identify, $groupidentify, $create_alias. PostHog's SDKs name the events they generate themselves with a leading '$', but an app can use that prefix too, so it is a hint, not a guarantee.",
       null,
       null,
       "none",
@@ -173,7 +173,7 @@
       "distinct_id",
       "string",
       true,
-      "Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges.",
+      "Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. Webhook sources: see the source's guide topic. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges.",
       null,
       200,
       "identifier",
@@ -195,7 +195,7 @@
       "user_id",
       "string",
       false,
-      "Account ID, only when the payload states it: Segment userId; PostHog distinct_id on $identify or when $is_identified = true. Do not filter on this column alone: PostHog rows are often NULL. Use distinct_id.",
+      "Account ID, only when the payload states it: Segment userId; PostHog distinct_id on $identify or when $is_identified = true; or a webhook source's account ID (see the source's guide topic). Do not filter on this column alone: PostHog rows are often NULL. Use distinct_id.",
       null,
       200,
       "identifier",
@@ -206,7 +206,7 @@
       "anonymous_id",
       "string",
       false,
-      "Anonymous ID, only when the payload states it: Segment anonymousId; PostHog $anon_distinct_id on $identify, or distinct_id when $is_identified = false. Do not filter on this column alone. Use distinct_id.",
+      "Anonymous ID, only when the payload states it: Segment anonymousId; PostHog $anon_distinct_id on $identify, or distinct_id when $is_identified = false; or a webhook source's anonymous ID (see the source's guide topic). Do not filter on this column alone. Use distinct_id.",
       null,
       200,
       "identifier",
@@ -272,7 +272,7 @@
       "country_code",
       "string",
       false,
-      "ISO 3166-1 alpha-2, uppercase, from the network location of the client's request. Set only for events from known client SDKs: NULL for server events, unrecognised senders, Tor and unknown locations, and PostHog events with $geoip_disable = true. Region and city are in context.hapsu.geo.",
+      "ISO 3166-1 alpha-2, uppercase. On SDK rows, taken from the network location of the client's request and set only for known client SDKs (NULL for server SDKs, unrecognised senders, Tor and unknown locations, and PostHog events with $geoip_disable = true; region and city are in context.hapsu.geo). On webhook rows, never taken from the request location; filled only when the delivery itself states a country (see the source's guide topic).",
       null,
       2,
       "quasi_identifier",
@@ -283,7 +283,7 @@
       "properties",
       "json",
       true,
-      "Event properties as a JSON object ({} when absent), as the client sent them. Stored as a string: use json_get_str / json_get_int / json_get_float / json_get_bool by value type; json_get_str returns NULL for numeric values. PostHog keys that have a documented context path (device, OS, app, library, page, campaign, groups) are moved there and are not here (when two keys map to one path, as $os_name and $os do, the first is moved and the other stays); $set is moved to traits, except on a group event, where it stays. PostHog's $ip is never kept here. Hapsu does not inspect an app's own properties, on either protocol.",
+      "Event properties as a JSON object ({} when absent), as the client or webhook source sent them. Stored as a string: use json_get_str / json_get_int / json_get_float / json_get_bool by value type; json_get_str returns NULL for numeric values. PostHog keys that have a documented context path (device, OS, app, library, page, campaign, groups) are moved there and are not here (when two keys map to one path, as $os_name and $os do, the first is moved and the other stays); $set is moved to traits, except on a group event, where it stays. PostHog's $ip is never kept here. Webhook sources keep the event payload fields not promoted to columns or traits (see the source's guide topic). Hapsu does not inspect an app's own properties.",
       null,
       null,
       "free_form",
@@ -294,7 +294,7 @@
       "traits",
       "json",
       false,
-      "Attributes the event sets on the user or group, as a change, not the current state. On a group event they are the group's attributes (Segment group traits, PostHog $group_set); on every other event the user's (Segment identify traits, PostHog $set). PostHog $set_once and $unset stay in properties. Commonly holds names and e-mail addresses.",
+      "Attributes the event sets on the user or group, as a change, not the current state. On a group event they are the group's attributes (Segment group traits, PostHog $group_set); on every other event the user's (Segment identify traits, PostHog $set, or a webhook source's customer attributes — see the source's guide topic). PostHog $set_once and $unset stay in properties. Commonly holds names and e-mail addresses.",
       null,
       null,
       "free_form",
@@ -305,7 +305,7 @@
       "context",
       "json",
       true,
-      "Where and how the event was sent, as a JSON object ({} when absent). Both protocols use Segment's paths, listed under paths; hapsu.* holds what Hapsu defines or adds itself and cannot be set by a client. Values are as the SDK sent them and are not validated. A null segment or posthog source means that protocol's SDKs do not fill the path. PostHog rows hold only the listed paths; Segment rows hold the client's whole context object except traits, so other keys, and listed paths the SDK does not fill, may be present. Three deployment settings decide what personal data is kept: an IP address is stored only when the deployment turns collection on (off by default), the User-Agent unless it turns that off, and URLs with their query strings unless it strips them.",
+      "Where and how the event was sent, as a JSON object ({} when absent). All adapters use Segment's paths, listed under paths; hapsu.* holds what Hapsu defines or adds itself and cannot be set by a client. Values are as the SDK or source sent them and are not validated. A null segment or posthog source means that protocol's SDKs do not fill the path. PostHog rows hold only the listed paths; webhook rows set library.* (and ip when IP collection is on); Segment rows hold the client's whole context object except traits, so other keys, and listed paths the SDK does not fill, may be present. Three deployment settings decide what personal data is kept: an IP address is stored only when the deployment turns collection on (off by default), the User-Agent unless it turns that off, and URLs with their query strings unless it strips them.",
       null,
       null,
       "free_form",
@@ -316,8 +316,8 @@
       "source_protocol",
       "string",
       true,
-      "Protocol the event arrived on. Decides which source fields the other columns were mapped from.",
-      "segment|posthog",
+      "Protocol or webhook source the event arrived on. Decides which source fields the other columns were mapped from. SDK protocols accept public write keys; webhook sources such as 'revenuecat' accept only their dedicated webhook token.",
+      "segment|posthog|revenuecat",
       null,
       "none",
       "posthog"
@@ -327,7 +327,7 @@
       "sdk_name",
       "string",
       false,
-      "Sending library name as it reports itself (Segment context.library.name, PostHog $lib). NULL for direct HTTP calls.",
+      "Sending library or webhook adapter name (Segment context.library.name, PostHog $lib, or '<source>-webhook' for webhook sources). NULL for direct HTTP calls.",
       null,
       null,
       "none",
@@ -338,7 +338,7 @@
       "sdk_version",
       "string",
       false,
-      "Sending library version. NULL for direct HTTP calls.",
+      "Sending library version (or webhook API version). NULL for direct HTTP calls.",
       null,
       null,
       "none",
@@ -516,7 +516,7 @@
           "hapsu.events",
           "event_kind",
           "track",
-          "A named action. Segment track calls and every PostHog event that is not one of the five kinds below, which includes PostHog's own $-prefixed events."
+          "A named action. Segment track calls, every PostHog event that is not one of the five kinds below (which includes PostHog's own $-prefixed events), and webhook source events."
         ],
         [
           "hapsu.events",
@@ -552,19 +552,19 @@
           "hapsu.events",
           "distinct_id_kind",
           "user",
-          "distinct_id is an account ID: Segment userId was present, or the PostHog event is $identify or carries $is_identified = true."
+          "distinct_id is an account ID: Segment userId was present, the PostHog event is $identify or carries $is_identified = true, or a webhook source identified an account ID."
         ],
         [
           "hapsu.events",
           "distinct_id_kind",
           "anonymous",
-          "distinct_id is an anonymous (device or browser) ID: Segment anonymousId without userId, or PostHog $is_identified = false."
+          "distinct_id is an anonymous (device, browser, or service-generated anonymous) ID: Segment anonymousId without userId, PostHog $is_identified = false, or a webhook source's anonymous ID."
         ],
         [
           "hapsu.events",
           "distinct_id_kind",
           "unknown",
-          "A PostHog event without $is_identified, so the role cannot be told. Never occurs on Segment rows."
+          "A PostHog event without $is_identified, or a webhook event whose actor came from an external ID whose role cannot be told. Never occurs on Segment rows."
         ],
         [
           "hapsu.events",
@@ -588,7 +588,7 @@
           "hapsu.events",
           "platform",
           "server",
-          "A known server SDK (for example analytics-python, posthog-python). Device columns and country_code are NULL."
+          "A known server SDK (for example analytics-python, posthog-python) or a webhook source. Device columns are NULL; country_code is NULL for server SDKs, while a webhook source may fill it from the delivery itself."
         ],
         [
           "hapsu.events",
@@ -600,13 +600,19 @@
           "hapsu.events",
           "source_protocol",
           "segment",
-          "Sent with a Segment-compatible SDK or the Segment HTTP API."
+          "Sent with a Segment-compatible SDK or the Segment HTTP API (public write key)."
         ],
         [
           "hapsu.events",
           "source_protocol",
           "posthog",
-          "Sent with a PostHog-compatible SDK or the PostHog capture API."
+          "Sent with a PostHog-compatible SDK or the PostHog capture API (public write key)."
+        ],
+        [
+          "hapsu.events",
+          "source_protocol",
+          "revenuecat",
+          "Delivered by RevenueCat webhooks, authenticated by its own webhook token (never a public write key). Filter on source_protocol = 'revenuecat' for trusted revenue queries."
         ],
         [
           "hapsu.identity_edges",
@@ -1005,9 +1011,9 @@
       },
       {
         "topic": "identity_merge",
-        "text": "hapsu.identity_edges links an anonymous from_id to an account to_id. Standard reading: keep only the first link per from_id within project_id, ordered by received_at, then tombstones before real accounts, then to_id. Use edge_type identify and observed only (alias is recorded but not merged), and drop any from_id that also appears as a to_id: this blocks user -> user cycles (A -> B and B -> A). Then LEFT JOIN events on distinct_id = from_id and use COALESCE(to_id, distinct_id) as the person. MIN_BY is not supported by Basin SQL; use ROW_NUMBER as below. Known limit: on a shared device whose app never resets the SDK on logout, anonymous events before the next login go to the first user. After a GDPR deletion on a shared device, to_id may hold a placeholder 'hapsu:erased:<random>': an erased user, not a person; keep tombstones during ROW_NUMBER ranking, with CASE WHEN to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END before to_id to preserve ownership on equal received_at. Only AFTER rn = 1, apply to_id NOT LIKE 'hapsu:erased:%'. Never filter them before ranking: that would transfer a shared device to another account. The LEFT JOIN then leaves the anonymous distinct_id unattributed.",
+        "text": "hapsu.identity_edges links an anonymous from_id to an account to_id. Standard reading: keep only the first link per from_id within project_id, ordered by received_at, then tombstones before real accounts, then to_id. Use edge_type identify and observed only (alias is recorded but not merged), and drop any from_id that also appears as the to_id of an identify or observed edge: this blocks user -> user cycles (A -> B and B -> A). An alias edge neither merges nor blocks. Then LEFT JOIN events on distinct_id = from_id and use COALESCE(to_id, distinct_id) as the person. MIN_BY is not supported by Basin SQL; use ROW_NUMBER as below. Known limit: on a shared device whose app never resets the SDK on logout, anonymous events before the next login go to the first user. After a GDPR deletion on a shared device, to_id may hold a placeholder 'hapsu:erased:<random>': an erased user, not a person; keep tombstones during ROW_NUMBER ranking, with CASE WHEN to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END before to_id to preserve ownership on equal received_at. Only AFTER rn = 1, apply to_id NOT LIKE 'hapsu:erased:%'. Never filter them before ranking: that would transfer a shared device to another account. The LEFT JOIN then leaves the anonymous distinct_id unattributed.",
         "sql": [
-          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n)\nSELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id,\n       COUNT(DISTINCT e.event_id) AS events\nFROM hapsu.events e\nLEFT JOIN first_edge fe\n  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\nWHERE e.__ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND e.occurred_at >= now() - INTERVAL '7 days'\nGROUP BY 1, 2\nORDER BY events DESC"
+          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n          AND e2.edge_type IN ('identify', 'observed')\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n)\nSELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id,\n       COUNT(DISTINCT e.event_id) AS events\nFROM hapsu.events e\nLEFT JOIN first_edge fe\n  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\nWHERE e.__ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n  AND e.occurred_at >= now() - INTERVAL '7 days'\nGROUP BY 1, 2\nORDER BY events DESC"
         ]
       },
       {
@@ -1021,14 +1027,14 @@
         "topic": "funnels",
         "text": "Ordered funnel (step 1, then step 2 at or after it, then step 3 at or after step 2) in two scans of events, with no window functions and no DISTINCT, the form PoC 1 verified exact against ground truth: one scan for step 1 (the only one reading properties) gives each person's first step-1 time t1; one narrow scan for steps 2 and 3 together gives t2 = the first step-2 time at or after t1 and the latest step-3 time; a person reached step 3 when that latest time is at or after t2. Six months at 600M rows: 47.5 GB, $0.12, 6 s. The first_edge CTE is referenced twice but reads only the small identity_edges table. For a distinct_id funnel without merging, drop first_edge and use e.distinct_id. Do not run the funnel per month and add the months up (see topic unique_counts).",
         "sql": [
-          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n),\nstep1 AS (\n  SELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id, MIN(e.occurred_at) AS t1\n  FROM hapsu.events e\n  LEFT JOIN first_edge fe\n    ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n    AND e.occurred_at >= now() - INTERVAL '30 days'\n    AND e.event_name = 'product_viewed'\n    AND json_get_str(e.properties, 'category') = 'electronics'\n  GROUP BY 1, 2\n),\nper_person AS (\n  SELECT s.project_id, s.person_id,\n         MIN(CASE WHEN x.event_name = 'product_added' AND x.occurred_at >= s.t1 THEN x.occurred_at END) AS t2,\n         MAX(CASE WHEN x.event_name = 'order_completed' THEN x.occurred_at END) AS last3\n  FROM step1 s\n  LEFT JOIN (\n    SELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id, e.event_name, e.occurred_at\n    FROM hapsu.events e\n    LEFT JOIN first_edge fe\n      ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\n    WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n      AND e.occurred_at >= now() - INTERVAL '30 days'\n      AND e.event_name IN ('product_added', 'order_completed')\n  ) x ON x.project_id = s.project_id AND x.person_id = s.person_id\n  GROUP BY s.project_id, s.person_id\n)\nSELECT COUNT(*) AS step1,\n       COUNT(t2) AS step2,\n       SUM(CASE WHEN last3 >= t2 THEN 1 ELSE 0 END) AS step3\nFROM per_person"
+          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n          AND e2.edge_type IN ('identify', 'observed')\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n),\nstep1 AS (\n  SELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id, MIN(e.occurred_at) AS t1\n  FROM hapsu.events e\n  LEFT JOIN first_edge fe\n    ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\n  WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n    AND e.occurred_at >= now() - INTERVAL '30 days'\n    AND e.event_name = 'product_viewed'\n    AND json_get_str(e.properties, 'category') = 'electronics'\n  GROUP BY 1, 2\n),\nper_person AS (\n  SELECT s.project_id, s.person_id,\n         MIN(CASE WHEN x.event_name = 'product_added' AND x.occurred_at >= s.t1 THEN x.occurred_at END) AS t2,\n         MAX(CASE WHEN x.event_name = 'order_completed' THEN x.occurred_at END) AS last3\n  FROM step1 s\n  LEFT JOIN (\n    SELECT e.project_id, COALESCE(fe.to_id, e.distinct_id) AS person_id, e.event_name, e.occurred_at\n    FROM hapsu.events e\n    LEFT JOIN first_edge fe\n      ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\n    WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n      AND e.occurred_at >= now() - INTERVAL '30 days'\n      AND e.event_name IN ('product_added', 'order_completed')\n  ) x ON x.project_id = s.project_id AND x.person_id = s.person_id\n  GROUP BY s.project_id, s.person_id\n)\nSELECT COUNT(*) AS step1,\n       COUNT(t2) AS step2,\n       SUM(CASE WHEN last3 >= t2 THEN 1 ELSE 0 END) AS step3\nFROM per_person"
         ]
       },
       {
         "topic": "unique_counts",
         "text": "A single COUNT(DISTINCT distinct_id) or COUNT(DISTINCT event_id) over six months runs. The engine refuses with budget_rejected (HTTP 422, 'scan budget exceeded') before running: COUNT(DISTINCT) over the identity-merge join, several COUNT(DISTINCT) in one SELECT, and unbounded window functions over long ranges. Use approx_distinct for those (PoC 1: 0.3 to 1.0% error, never refused), or add a GROUP BY. Unique users from separate time ranges cannot be added together: a person active in two months is counted twice, and a funnel split by month misses steps that cross a month boundary (PoC 1: the summed monthly funnel was +43% at step 1 and -30% at step 3). Query the whole range at once.",
         "sql": [
-          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n)\nSELECT e.project_id, approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS persons\nFROM hapsu.events e\nLEFT JOIN first_edge fe\n  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\nWHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n  AND e.occurred_at >= now() - INTERVAL '30 days'\nGROUP BY e.project_id"
+          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n          AND e2.edge_type IN ('identify', 'observed')\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n)\nSELECT e.project_id, approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS persons\nFROM hapsu.events e\nLEFT JOIN first_edge fe\n  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\nWHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n  AND e.occurred_at >= now() - INTERVAL '30 days'\nGROUP BY e.project_id"
         ]
       },
       {
@@ -1073,7 +1079,15 @@
         "topic": "active_users",
         "text": "An active user is a person who did something the project counts as use, so the list of qualifying events belongs to the project: ask for it or propose one from list_events. Counting every row overstates activity, because SDKs send events of their own (PostHog names its own with a leading '$', for example '$feature_flag_called'; lifecycle events such as 'Application Opened' have no prefix), and identify, group and alias rows are bookkeeping. The '$' prefix is a hint, not a rule: an app may use it too. Count merged people (topic identity_merge), per project, over the whole range at once (topic unique_counts).",
         "sql": [
-          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n)\nSELECT e.project_id, approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS active_persons\nFROM hapsu.events e\nLEFT JOIN first_edge fe\n  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\nWHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n  AND e.occurred_at >= now() - INTERVAL '30 days'\n  AND e.event_kind IN ('track', 'screen', 'page')\n  AND e.event_name IN ('Order Completed', 'Product Viewed', '$screen', '$pageview')\nGROUP BY e.project_id"
+          "WITH first_edge AS (\n  SELECT project_id, from_id, to_id\n  FROM (\n    SELECT e1.project_id, e1.from_id, e1.to_id,\n           ROW_NUMBER() OVER (PARTITION BY e1.project_id, e1.from_id ORDER BY e1.received_at, CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, e1.to_id) AS rn\n    FROM hapsu.identity_edges e1\n    WHERE e1.edge_type IN ('identify', 'observed')\n      AND NOT EXISTS (\n        SELECT 1 FROM hapsu.identity_edges e2\n        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id\n          AND e2.edge_type IN ('identify', 'observed')\n      )\n  ) ranked\n  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'\n)\nSELECT e.project_id, approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS active_persons\nFROM hapsu.events e\nLEFT JOIN first_edge fe\n  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id\nWHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n  AND e.occurred_at >= now() - INTERVAL '30 days'\n  AND e.event_kind IN ('track', 'screen', 'page')\n  AND e.event_name IN ('Order Completed', 'Product Viewed', '$screen', '$pageview')\nGROUP BY e.project_id"
+        ]
+      },
+      {
+        "topic": "revenuecat",
+        "text": "RevenueCat webhook rows carry source_protocol = 'revenuecat' and can only be written with the dedicated webhook token (never a public SDK write key). Always filter on source_protocol = 'revenuecat' for trusted revenue queries: a public write key can still send an event named rc_initial_purchase_event through an SDK route. Event names follow the defaults of RevenueCat's PostHog integration (raw type is always in properties.type): rc_initial_purchase_event, rc_trial_started_event, rc_renewal_event, rc_trial_converted_event, rc_cancellation_event, rc_trial_cancelled_event, rc_non_subscription_purchase_event, and rc_<type in lowercase>_event for other types (rc_expiration_event, rc_billing_issue_event, rc_product_change_event, rc_uncancellation_event, rc_subscription_paused_event, rc_transfer_event, ...); TEST events are discarded and not stored. json_get_float(properties, 'price') is USD before store commission and tax (0 for trials, negative for refunds on rc_cancellation_event with cancel_reason = 'CUSTOMER_SUPPORT', NULL when unknown); price_in_purchased_currency and currency hold the local charge, and commission_percentage / tax_percentage are estimates. Always reduce to one row per (project_id, event_id) before summing price (topic at_least_once). Filter sandbox rows with json_get_str(properties, 'environment') = 'PRODUCTION' unless inspecting sandbox purchases. distinct_id is subscriber_attributes.$posthogUserId when set and usable (distinct_id_kind = 'unknown'), else app_user_id (or transferred_to[0] / redeemed_by[0]; distinct_id_kind is 'anonymous' if it starts with '$RCAnonymousID:', else 'user'). Regardless of which value became distinct_id, the RevenueCat ID is always stored in anonymous_id (when '$RCAnonymousID:') or user_id (otherwise); no identity_edges are emitted for RevenueCat in v0. traits holds flattened subscriber_attributes ({name: value}) without $ip (context.ip only when IP collection is on) or push tokens ($apnsTokens, $fcmTokens); country_code is the store account's country.",
+        "sql": [
+          "WITH rc_events AS (\n  SELECT project_id, event_id, event_name, occurred_at, properties\n  FROM hapsu.events\n  WHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n    AND occurred_at >= now() - INTERVAL '30 days'\n    AND source_protocol = 'revenuecat'\n    AND json_get_str(properties, 'environment') = 'PRODUCTION'\n  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id ORDER BY received_at) = 1\n)\nSELECT project_id,\n       COUNT(*) AS events,\n       SUM(CASE WHEN json_get_float(properties, 'price') > 0 THEN json_get_float(properties, 'price') ELSE 0 END) AS gross_usd,\n       SUM(CASE WHEN json_get_float(properties, 'price') < 0 THEN json_get_float(properties, 'price') ELSE 0 END) AS refunds_usd,\n       SUM(COALESCE(json_get_float(properties, 'price'), 0)) AS net_usd\nFROM rc_events\nGROUP BY project_id",
+          "SELECT project_id,\n       event_name,\n       store,\n       COUNT(*) AS events,\n       SUM(COALESCE(price_usd, 0)) AS net_usd\nFROM (\n  SELECT project_id,\n         event_id,\n         MAX(event_name) AS event_name,\n         MAX(json_get_str(properties, 'store')) AS store,\n         MAX(json_get_float(properties, 'price')) AS price_usd\n  FROM hapsu.events\n  WHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n    AND occurred_at >= now() - INTERVAL '30 days'\n    AND source_protocol = 'revenuecat'\n    AND json_get_str(properties, 'environment') = 'PRODUCTION'\n  GROUP BY project_id, event_id\n) per_event\nGROUP BY project_id, event_name, store\nORDER BY net_usd DESC"
         ]
       },
       {

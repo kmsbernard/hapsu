@@ -9,9 +9,13 @@ on:
 permissions:
   contents: read
 
+# A push, including every commit on main, gets its own group so an in-progress
+# run is never cancelled. Pull requests share a group per ref and cancel the
+# previous run. `&&` yields the ref for a pull request; otherwise the group is
+# the commit SHA.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.ref) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -19,17 +23,39 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @hapsu/jobs build:stage
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test
       - uses: astral-sh/setup-uv@v6
+      - name: Jobs container environment
+        run: uv sync --project apps/jobs/container --frozen
+      - name: Tests
+        shell: bash
+        env:
+          HAPSU_VITEST_REPORT_DIR: ${{ github.workspace }}/.vitest-reports
+        run: |
+          set -o pipefail
+          pnpm test 2>&1 | tee "$RUNNER_TEMP/pnpm-test.log"
+      - name: Skip guard
+        run: node --experimental-strip-types packages/checks/src/skip-guard.ts --reports .vitest-reports --log "$RUNNER_TEMP/pnpm-test.log"
+      - name: Verification harness waiver & golden-row summary
+        if: always() && github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: pnpm harness ci-summary --base "origin/${BASE_REF}"
+      - name: Analysis quality (simulated app, documented SQL)
+        run: pnpm harness quality --persons 120
       - name: Cleanup job tests (Python)
-        run: pnpm --filter @hapsu/cleanup test:container
+        run: pnpm --filter @hapsu/jobs test:container
+      - name: Provision safety tests (Python)
+        run: uv run --project apps/jobs/container --frozen pytest -q -p no:cacheprovider poc/lib/provision/test_provision.py
       - name: Data generator tests (Python)
         run: uv run --script poc/lib/generate/test_generate.py

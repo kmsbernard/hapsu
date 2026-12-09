@@ -1,8 +1,8 @@
 # Privacy, Security, Retention (TTL) & GDPR Deletion
 
-> **Pre-v0 Draft.** This guide documents the current privacy, security, TTL, and GDPR deletion behavior ahead of gates G1 and G2. Items marked **`TODO(G1)`** or **`TODO(G2)`** will be updated once PoC 3 (365-day scale + snapshot-expiration follow-up) completes.
+> **Pre-v0 Draft.** This guide documents the current privacy, security, TTL, and GDPR deletion behavior after G1 architecture approval and ahead of gate G2 (production stream schema & policy freeze).
 
-**Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · **6. Privacy, security & GDPR**
+**Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · **6. Privacy, security & GDPR** · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
 ---
 
@@ -39,9 +39,10 @@ Hapsu minimizes incidental PII collection and exposure across ingestion, logging
 | Layer | Built-in hygiene |
 |---|---|
 | **No raw payload storage** | There is no `raw` JSON column in `events`, preventing unparsed PII duplication and avoiding 2× Pipelines sink costs. |
-| **Segment RN `context.traits` dropped by default** | Segment React Native SDKs attach cached user `traits` onto every subsequent `track`/`screen` event under `context.traits`. Hapsu drops `context.traits` by default so profile PII (email, name, phone) is stored only on explicit `identify`/`group` calls in the `traits` column. |
+| **Segment RN `context.traits` always dropped, with no setting** | Segment React Native SDKs attach cached user `traits` onto every subsequent `track`/`screen` event under `context.traits`. Hapsu always drops `context.traits`, with no setting, so profile PII (email, name, phone) is stored only on explicit `identify`/`group` calls in the `traits` column. |
 | **PostHog `$snapshot` discarded** | Session replay events (`$snapshot`) are dropped immediately at ingestion and never written to R2. |
-| **Credential stripping** | Body `writeKey` / `api_key` fields are stripped before normalization. Logs record only a non-secret 32-hex SHA-256 prefix (`key_id`). |
+| **RevenueCat webhook hygiene** | Dashboard `TEST` events are discarded (`200`, never stored). Push-token subscriber attributes (`$apnsTokens`, `$fcmTokens`) are stripped and never stored. `$ip` is removed from `traits` and stored in `context.ip` only when `PRIVACY_COLLECT_IP=true`. Other subscriber attributes (`$email`, `$phoneNumber`, `$idfa`, custom keys) are stored in `traits` as sent by RevenueCat — if you do not want them in Hapsu, stop setting them in RevenueCat. |
+| **Credential stripping** | Body `writeKey` / `api_key` fields are stripped before normalization, and neither write keys nor `Authorization` webhook headers are logged. Logs record only a non-secret 32-hex SHA-256 prefix (`key_id`). |
 | **Quarantine logs contain no user data** | `ingest.quarantine_sample` logs record only `(stage, stream, reason)`, schema column/issue codes, counts, `project_id`, and `key_id` — never event payloads, event names, user IDs, write keys, or IPs. |
 | **MCP `list_property_keys` PII redaction** | When sampling rows to infer JSON schemas for agents, `list_property_keys` reports types, getters, and fill rates while over-redacting example values: (1) sensitive key names (`email`, `phone`, `address`, `ip`, `password`, `token`, `id`, `user`, `device`, `name`, etc. — excluding non-personal context paths like `device.model`, `os.name`, `app.name`, `library.name`) emit no examples (`examples_redacted: "key"`); (2) all string examples in `traits` become `"<redacted:traits>"`; (3) values matching email, JWT, UUID, IPv4/IPv6, phone/card/account numbers (9+ digits), or 24+ char opaque tokens become `"<redacted:<kind>>"`; URLs strip query strings and fragments. |
 
@@ -55,9 +56,9 @@ Hapsu isolates its three Workers by role, hostname, and credential scope:
 
 | Worker | Network exposure | Credentials held | Access control |
 |---|---|---|---|
-| `<instance>-ingest` | Public HTTPS | `INGEST_WRITE_KEYS` only (**zero Cloudflare API tokens**) | Per-key authentication (`401`), `WriteKeyQuota` DO spend bound, Rate Limiting, streaming gzip & size caps |
+| `<instance>-ingest` | Public HTTPS | `INGEST_WRITE_KEYS` + optional per-source `INGEST_WEBHOOK_<SOURCE>` secrets (**zero Cloudflare API tokens**) | Write keys and webhook tokens are strictly separated (write keys never work on `/webhooks/*`; webhook tokens are scoped to one source + optional HMAC), `WriteKeyQuota` DO spend bound, Rate Limiting (IP limit on failed webhook tokens only), streaming gzip & size caps |
 | `<instance>-mcp` | Private / restricted HTTPS (separate host) | `BASIN_SQL_TOKEN` (read-only Basin SQL + Catalog), `MCP_AUTH_TOKENS` | Bearer tokens (≥ 32 chars, fail-closed) and/or Cloudflare Access (`ACCESS_AUD` via runtime `ctx.access.aud`); read-only SQL static guard + `EXPLAIN` ceiling |
-| `<instance>-cleanup` | **No public URL** (`workers_dev: false`, `preview_urls: false`) | `HAPSU_CATALOG_TOKEN` (R2 Admin Read & Write Secret) | Triggered only by the weekly Workflow schedule (`37 18 * * SUN`) or authenticated `wrangler workflows trigger` |
+| `<instance>-jobs` | **No public URL** (`workers_dev: false`, `preview_urls: false`) | `HAPSU_CATALOG_TOKEN` (R2 Admin Read & Write Secret) | Triggered only by the weekly Workflow schedule (`37 18 * * SUN`) or authenticated `wrangler workflows trigger` |
 
 ### Multi-project is NOT a security boundary
 
@@ -70,9 +71,9 @@ Hapsu isolates its three Workers by role, hostname, and credential scope:
 
 ## 4. Data Retention (365-Day TTL)
 
-- **Retention:** **365 days** on the scheduled weekly `TtlWorkflow`, applied to both `events` and `identity_edges` based on `day(__ingest_ts)` (also reported by `get_status` and `get_schema`). The `hapsu-cleanup` Worker forwards only `HAPSU_CATALOG_URI`, `HAPSU_CATALOG_WAREHOUSE`, `HAPSU_CATALOG_TOKEN`, and `HAPSU_NAMESPACE` to the container, so setting `HAPSU_TTL_RETENTION_DAYS` as a Worker variable has no effect; to run a one-off TTL drop with a different cutoff, pass `retentionDays` in a manual Workflow trigger (see [Manual trigger](#manual-trigger-advanced)).
+- **Retention:** **365 days** on the scheduled weekly `TtlWorkflow`, applied to both `events` and `identity_edges` based on `day(__ingest_ts)` (also reported by `get_status` and `get_schema`). The `hapsu-jobs` Worker forwards only `HAPSU_CATALOG_URI`, `HAPSU_CATALOG_WAREHOUSE`, `HAPSU_CATALOG_TOKEN`, and `HAPSU_NAMESPACE` to the container, so setting `HAPSU_TTL_RETENTION_DAYS` as a Worker variable has no effect; to run a one-off TTL drop with a different cutoff, pass `retentionDays` in a manual Workflow trigger (see [Manual trigger](#manual-trigger-advanced)).
 - **Schedule:** `TtlWorkflow` runs every **Sunday at 18:37 UTC** (`37 18 * * SUN`) inside a `basic` Cloudflare Container (1/4 vCPU, 1 GiB RAM).
-- **Metadata-only drop:** Partitions strictly older than `as_of - 365 days` (always closed partitions) are removed via Iceberg metadata-only deletes — zero Parquet files are rewritten (~10 s runtime, ~$0 cost). The job refuses to commit if PyIceberg indicates a file rewrite would be required.
+- **Metadata-only drop:** Partitions strictly older than `as_of - 365 days` (always closed partitions) are removed via Iceberg metadata-only deletes — zero Parquet files are rewritten (`39.3 s` measured at 365-day scale in PoC 3 prior to parallel manifest/cache optimization; `~$0` cost). The job refuses to commit if PyIceberg indicates a file rewrite would be required.
 - **Chained GDPR execution:** Once `TtlWorkflow` completes, it triggers `GdprWorkflow` as its final step so TTL and GDPR never compete to commit against the same tables.
 
 ---
@@ -83,7 +84,7 @@ Because Iceberg tables in Lean Basin are unsorted, deleting one active user acro
 
 ### Step 1: Stop ingesting events for the user in your app
 
-Hapsu's collector is stateless and maintains no per-user blocklist. **Your application must stop sending events for the deleted `user_id` before or at the same time you queue deletion.** Events sent after deletion are ingested normally.
+Hapsu's collector is stateless and maintains no per-user blocklist. **Your application must stop sending events for the deleted `user_id` before or at the same time you queue deletion.** Events sent after deletion are ingested normally. If you are migrating from PostHog, also delete the user in PostHog **before** running `hapsu queue-delete-user` so a later import does not re-introduce them — see [Migrating from PostHog — GDPR deletions](./migrating-from-posthog.md#6-gdpr-deletions-during-migration-delete-in-posthog-first).
 
 ### Step 2: Queue the deletion request
 
@@ -122,11 +123,11 @@ hapsu queue-delete-user --list --project app-prod --json
 hapsu queue-delete-user --cancel req_01J...
 ```
 
-Requests are stored in `r2://<bucket>/hapsu-cleanup/gdpr/queue.json` using strongly consistent R2 conditional PUTs (`If-None-Match: *` / strong `If-Match` ETag) so concurrent CLI invocations and the cleanup job never overwrite each other.
+Requests are stored in `r2://<bucket>/hapsu-jobs/gdpr/queue.json` using strongly consistent R2 conditional PUTs (`If-None-Match: *` / strong `If-Match` ETag) so concurrent CLI invocations and the cleanup job never overwrite each other.
 
 ### Step 3: How the weekly GDPR batch runs
 
-`GdprWorkflow` runs inside a `standard-1` Cloudflare Container (1/2 vCPU, 4 GiB RAM) with `concurrency: { limit: 1 }` and an R2 compare-and-swap lease (`hapsu-cleanup/gdpr/lease.json`, 900 s TTL, renewed every 300 s) so no two runs can overlap:
+`GdprWorkflow` runs inside a `standard-1` Cloudflare Container (1/2 vCPU, 4 GiB RAM) with `concurrency: { limit: 1 }` and an R2 compare-and-swap lease (`hapsu-jobs/gdpr/lease.json`, 900 s TTL, renewed every 300 s) so no two runs can overlap:
 
 1. **`plan`:** Claims pending requests from `queue.json` into `index.json` and `batches/<batch_id>/state.json`, resolving all linked anonymous IDs from every partition of `identity_edges`.
 2. **`pause`:** Saves each table's current compaction config, temporarily disables Basin Catalog auto-compaction on `events` and `identity_edges`, and waits for any in-flight compaction to finish (prevents compaction races or row resurrection).
@@ -161,8 +162,11 @@ For each queued `(project_id = P, user_id = U)`:
 | **Recent (< 48 h) rows (`carry_over`)** | Next weekly run (~7 days later) | Matching rows in open partitions are automatically recorded as `deferred` / `carry_over` and rewritten once those partitions close, well inside the 30-day GDPR window. A user is carried over at most once; rows arriving later are logged as `reingested_after_deletion`. |
 | **Queue / state identifier scrubbing** | At `finalize` (≤ 2 weekly runs if carried over) | `state.json` is overwritten to scrub user and anonymous IDs while retaining `request_id`, counts, and tombstones. `index.json` and `report.json` never store user IDs. |
 
-<!-- TODO(G1): add PoC 3 365-day scale GDPR duration, rewrite GB, and peak memory benchmark -->
-<!-- TODO(G2): confirm PoC 3 follow-up check A (physical R2 file disappearance after 1d snapshot expiry & zero resurrection) and check B (rewriting Pipelines-authored partitions) -->
+### Observed 365-day scale & erasure verification (PoC 3)
+
+- **365-day GDPR rewrite (`scaled` profile, `standard-1` 4 GiB container):** Deleting 1 user active across 363 closed partitions (`1,443` `events` files + `3` `identity_edges` files, including `1,745` PostHog `user_id IS NULL` rows) rewrote **`14.50 GB`** in **`7,809.8 s`** (~2.17 h) of active unit execution (`13,403.8 s` total Workflow elapsed including a `2,464.8 s` manual pause). The `events` atomic overwrite committed in **`516.7 s`** (`526.0 s` step wall) across `151` concurrent live Pipelines commits with `0` orphans and `0` lost kept rows. Linear extrapolation to worst-case full 100M events/month density across all 365 days is **`~187.9 GB` rewritten** and **`~6.96 h` total**.
+- **Memory profile:** Dense-day rewrites peaked at **`4,083.9 / 4,096 MiB` (`99.7%`)** during the PoC 3 `scaled` run. A subsequent streaming Parquet rewrite (`c6598aa`) reduced peak RSS `4.9×` in a local 800K-row benchmark (`1,867.6 → 381.1 MiB`, `9.3%` of `standard-1`) and passed end-to-end on a live sparse `rehearsal` run (`199.1 MiB` peak RSS, `0` target rows, exact kept rows across `75` days), though dense 365-day scale has not been re-measured live.
+- **Physical erasure & Pipelines-origin verification:** Follow-up Check A confirmed all **`1,601` removed files disappeared from R2** after `1d` snapshot expiration (`38.4 h` post-commit) with `0` target rows remaining and `0` row-count drift across `360` verified days. Follow-up Check B confirmed rewriting a Pipelines-origin compacted partition (`2,230 → 2,210` rows exact). *(Both checks ran on the pre-`c6598aa` rewrite code.)*
 
 ### Manual trigger (advanced)
 
@@ -170,15 +174,15 @@ Operators can run TTL or GDPR outside the Sunday 18:37 UTC schedule via Wrangler
 
 ```bash
 # Preview TTL drops (or override retentionDays / asOf / tables for a one-off run)
-wrangler workflows trigger <instance>-cleanup-ttl '{"dryRun":true}'
-wrangler workflows trigger <instance>-cleanup-ttl '{"dryRun":true,"retentionDays":90}'
+wrangler workflows trigger <instance>-jobs-ttl '{"dryRun":true}'
+wrangler workflows trigger <instance>-jobs-ttl '{"dryRun":true,"retentionDays":90}'
 
 # Execute TTL or GDPR immediately
-wrangler workflows trigger <instance>-cleanup-ttl '{}'
-wrangler workflows trigger <instance>-cleanup-gdpr '{}'
+wrangler workflows trigger <instance>-jobs-ttl '{}'
+wrangler workflows trigger <instance>-jobs-gdpr '{}'
 ```
 
-> **Note:** A manually triggered `TtlWorkflow` does **not** chain into `GdprWorkflow` (only the weekly scheduled run chains TTL → GDPR). Trigger `<instance>-cleanup-gdpr` separately when running GDPR ad hoc.
+> **Note:** A manually triggered `TtlWorkflow` does **not** chain into `GdprWorkflow` (only the weekly scheduled run chains TTL → GDPR). Trigger `<instance>-jobs-gdpr` separately when running GDPR ad hoc.
 
 ---
 

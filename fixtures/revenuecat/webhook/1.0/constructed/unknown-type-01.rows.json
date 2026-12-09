@@ -1,0 +1,61 @@
+{
+  "events": [
+    {
+      "project_id": "proj_revenuecat",
+      "event_id": "12345678-1234-1234-1234-123456789006",
+      "received_at": "2026-12-04T02:05:00.000000Z",
+      "occurred_at": "2026-12-04T02:04:50.000000Z",
+      "original_at": "2026-12-04T02:04:50.000000Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "rc_custom_new_event_event",
+      "distinct_id": "user_forward_compat",
+      "distinct_id_kind": "user",
+      "user_id": "user_forward_compat",
+      "platform": "server",
+      "country_code": "US",
+      "properties": {
+        "app_id": "app_hapsu_synthetic",
+        "type": "CUSTOM_NEW_EVENT",
+        "product_id": "com.hapsu.pro.monthly",
+        "period_type": "NORMAL",
+        "purchased_at_ms": 1796349886000,
+        "expiration_at_ms": 1798941890000,
+        "environment": "PRODUCTION",
+        "entitlement_id": "pro",
+        "entitlement_ids": ["pro"],
+        "presented_offering_id": "default_offering",
+        "transaction_id": "tx_12345678-1234-1234-1234-123456789006",
+        "original_transaction_id": "tx_12345678-1234-1234-1234-123456789006",
+        "is_family_share": false,
+        "country_code": "US",
+        "app_user_id": "user_forward_compat",
+        "original_app_user_id": "$RCAnonymousID:87c6049c58069238dce29853916d624c",
+        "aliases": ["$RCAnonymousID:87c6049c58069238dce29853916d624c"],
+        "currency": "USD",
+        "price": 1.99,
+        "price_in_purchased_currency": 9.99,
+        "store": "APP_STORE",
+        "takehome_percentage": 0.7,
+        "tax_percentage": 0,
+        "commission_percentage": 0.3,
+        "offer_code": null,
+        "future_vendor_field": "kept"
+      },
+      "traits": {
+        "$email": "synthetic@example.test"
+      },
+      "context": {
+        "library": {
+          "name": "revenuecat-webhook",
+          "version": "1.0"
+        }
+      },
+      "source_protocol": "revenuecat",
+      "sdk_name": "revenuecat-webhook",
+      "sdk_version": "1.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

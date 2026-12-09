@@ -20,20 +20,58 @@ import { ConfigError, positiveInteger } from "../shell/config.ts";
  *   (~$180 a month), plus the bounded fail-open allowance described in gate.ts.
  * - hourly 12 GB: 3.3x the assumed peak hour, ~10x an average hour. Spending the daily budget
  *   takes at least 8.3 hours of sustained abuse.
- * - chunk 8 MB: what an isolate reserves from the key's Durable Object at a time (gate.ts).
- *   ~1,600 requests of 5 KB per call; at 30 GB a day ~3,750 object calls a day per key.
+ * - chunk 8 MB: the most an isolate reserves from the key's Durable Object at a time. It
+ *   starts at 64 KB and grows to the chunk as it spends (gate.ts). At the full chunk, ~1,600
+ *   requests of 5 KB per call; at 30 GB a day ~3,750 object calls a day per key.
  *
- * Per deployment through `vars` (QUOTA_DAILY_BYTES, QUOTA_HOURLY_BYTES, QUOTA_CHUNK_BYTES),
- * changeable in the dashboard or `wrangler deploy` without a code change; per key through the
- * object's own `budget` table (object.ts), editable in the dashboard's Data Studio.
+ * The chunk follows the budgets (`chunkBytesFor`). What an isolate reserves and does not
+ * spend is lost to the key for that hour, so the number of chunks in a budget bounds how many
+ * busy isolates a key's traffic may be spread over. The defaults hold 1,500 chunks an hour
+ * and 12,500 a day; a lowered budget keeps those counts by shrinking the chunk instead of
+ * keeping 8 MB. PoC 5 measured why: a 2 GB/day budget with fixed 8 MB reservations (250 of
+ * them) was spent in 4.57 hours by 46.8 MB of traffic from about 55 isolates an hour.
+ *
+ * Per deployment through `vars` (QUOTA_DAILY_BYTES, QUOTA_HOURLY_BYTES, and QUOTA_CHUNK_BYTES
+ * for the largest chunk), changeable in the dashboard or `wrangler deploy` without a code
+ * change; per key through the object's own `budget` table (object.ts), editable in the
+ * dashboard's Data Studio. A per-key budget does not change the chunk: isolates derive it from
+ * the deployment's vars and never see the object's table.
  */
 export interface QuotaConfig {
   /** Bytes per key per UTC day. */
   readonly dailyBytes: number;
   /** Bytes per key per UTC hour. */
   readonly hourlyBytes: number;
-  /** Bytes an isolate asks for at a time; also its fail-open allowance per key per hour. */
+  /**
+   * The most an isolate asks for at a time (it starts lower: gate.ts); also its fail-open
+   * allowance per key per hour. Derived from the two budgets and the largest chunk allowed
+   * (`chunkBytesFor`).
+   */
   readonly chunkBytes: number;
+}
+
+/** How many chunks the default budgets hold: 12 GB / 8 MB an hour, 100 GB / 8 MB a day. */
+export const CHUNKS_PER_HOUR = 1_500;
+export const CHUNKS_PER_DAY = 12_500;
+
+/**
+ * The chunk for a pair of budgets: the largest size that still leaves CHUNKS_PER_HOUR chunks
+ * in the hourly budget and CHUNKS_PER_DAY in the daily one, at most `maxChunkBytes` and at
+ * least one byte. With the default budgets that is `maxChunkBytes` itself.
+ */
+export function chunkBytesFor(
+  dailyBytes: number,
+  hourlyBytes: number,
+  maxChunkBytes: number,
+): number {
+  return Math.max(
+    1,
+    Math.min(
+      maxChunkBytes,
+      Math.floor(hourlyBytes / CHUNKS_PER_HOUR),
+      Math.floor(dailyBytes / CHUNKS_PER_DAY),
+    ),
+  );
 }
 
 export const DEFAULT_QUOTA: Readonly<QuotaConfig> = Object.freeze({
@@ -60,22 +98,26 @@ export function quotaConfig(env: Env): QuotaConfig {
   }
   const key = `${env.QUOTA_DAILY_BYTES}|${env.QUOTA_HOURLY_BYTES}|${env.QUOTA_CHUNK_BYTES}`;
   if (cached?.key === key) return cached.config;
+  const dailyBytes = positiveInteger(
+    "QUOTA_DAILY_BYTES",
+    env.QUOTA_DAILY_BYTES,
+    DEFAULT_QUOTA.dailyBytes,
+  );
+  const hourlyBytes = positiveInteger(
+    "QUOTA_HOURLY_BYTES",
+    env.QUOTA_HOURLY_BYTES,
+    DEFAULT_QUOTA.hourlyBytes,
+  );
+  // QUOTA_CHUNK_BYTES is the largest chunk, not the chunk: lowered budgets shrink it.
+  const maxChunkBytes = positiveInteger(
+    "QUOTA_CHUNK_BYTES",
+    env.QUOTA_CHUNK_BYTES,
+    DEFAULT_QUOTA.chunkBytes,
+  );
   const config: QuotaConfig = {
-    dailyBytes: positiveInteger(
-      "QUOTA_DAILY_BYTES",
-      env.QUOTA_DAILY_BYTES,
-      DEFAULT_QUOTA.dailyBytes,
-    ),
-    hourlyBytes: positiveInteger(
-      "QUOTA_HOURLY_BYTES",
-      env.QUOTA_HOURLY_BYTES,
-      DEFAULT_QUOTA.hourlyBytes,
-    ),
-    chunkBytes: positiveInteger(
-      "QUOTA_CHUNK_BYTES",
-      env.QUOTA_CHUNK_BYTES,
-      DEFAULT_QUOTA.chunkBytes,
-    ),
+    dailyBytes,
+    hourlyBytes,
+    chunkBytes: chunkBytesFor(dailyBytes, hourlyBytes, maxChunkBytes),
   };
   cached = { key, config };
   return config;

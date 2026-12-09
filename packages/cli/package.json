@@ -9,7 +9,9 @@
     "hapsu": "dist/hapsu.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=22.12.0"
@@ -22,11 +24,16 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@clack/prompts": "1.9.0",
     "aws4fetch": "1.0.20",
     "zod": "^4.6.7"
   },
+  "optionalDependencies": {
+    "@napi-rs/keyring": "2.1.2"
+  },
   "devDependencies": {
     "@hapsu/core": "workspace:*",
+    "@hapsu/ingest": "workspace:*",
     "@hapsu/mcp": "workspace:*",
     "@hapsu/schema": "workspace:*",
     "@types/node": "^22.0.0",

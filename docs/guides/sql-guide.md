@@ -4,7 +4,7 @@
 
 Hapsu exposes two physical Apache Iceberg tables directly to agents over **Basin SQL** — no virtual views, no `UNION ALL` seams, and no hidden SQL rewriting beyond enforcing safety guardrails. Every agent session should start by calling `get_schema`, which returns this specification and copy-paste SQL dynamically qualified for your deployment's namespace.
 
-**Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · **3. Agent & analyst SQL guide** · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · [6. Privacy, security & GDPR](./privacy-security-gdpr.md)
+**Guides (in order):** [1. Getting started](./getting-started.md) · [2. Connecting SDKs](./sdks.md) · **3. Agent & analyst SQL guide** · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · [6. Privacy, security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
 ---
 
@@ -12,7 +12,7 @@ Hapsu exposes two physical Apache Iceberg tables directly to agents over **Basin
 
 ### How an agent investigates a question
 
-Hapsu's six MCP tools are designed around a 4-step exploration loop that keeps query costs low and avoids schema guessing:
+Six core MCP tools cover a 4-step exploration loop that keeps query costs low and avoids schema guessing. Four more tools (`render_chart`, `get_user_timeline`, `metric_timeseries`, `funnel`) draw those results in MCP Apps hosts. All ten are read-only.
 
 1. **`get_schema`** (free, static) — loads table columns, enum meanings, `context` paths, and Basin SQL rules.
 2. **`get_status`** (5 min cache) — checks data freshness (`latest_ingest_ts`) and retained window.
@@ -44,7 +44,7 @@ Hapsu's six MCP tools are designed around a 4-step exploration loop that keeps q
 
 ## 2. MCP Tools Reference
 
-`hapsu-mcp` (and `hapsu tool call`) provides six read-only tools:
+`hapsu-mcp` (and `hapsu tool call`) provides ten read-only tools. The first six are the core query tools. The last four are MCP Apps views (spec 6.5, added 2026-12-05).
 
 | Tool | Key parameters | Cache TTL (custom domain) | Role |
 |---|---|---|---|
@@ -53,7 +53,11 @@ Hapsu's six MCP tools are designed around a 4-step exploration loop that keeps q
 | `list_events` | `days?` (1–365, def `30`), `event_kind?`, `limit?` (1–1000, def `200`), `project_id?` | 10 min | Approximate deduplicated counts (`approx_distinct(event_id)`) and first/last `occurred_at` grouped by `event_kind` and `event_name`. |
 | `list_property_keys` | `event_name` (req), `column?` (`properties`\|`traits`\|`context`, def `properties`), `event_kind?`, `sample_size?` (1–1000, def `200`), `days?` (1–30, def `7`), `project_id?` | 15 min | Samples recent rows in the Worker and reports key paths, observed types, **recommended typed JSON getter**, fill rate, and PII-redacted example values. |
 | `resolve_identity` | `id` (req), `project_id?` | 5 min | Returns all `distinct_id` values linked to a given `user_id` or `anonymous_id` via `identity_edges`, plus a ready-to-run 7-day `data.timeline_sql` query. |
-| `run_sql` | `sql` (req, ≤ 20,000 chars), `format?` (`rows`\|`tsv`, def `rows`) | None | Runs one read-only `SELECT` through the static guard, `EXPLAIN` scan-byte ceiling, 30 s timeout, and row limit, returning rows plus `query.sql`, `query.elapsed_ms`, `query.estimated_bytes`, `query.bytes_scanned`, and `query.files_scanned`. |
+| `run_sql` | `sql` (req, ≤ 20,000 chars), `format?` (`rows`\|`tsv`, def `rows`) | None | Runs one read-only `SELECT` through the static guard, `EXPLAIN` scan-byte ceiling, 30 s timeout, and row limit, returning rows plus `query.sql`, `query.elapsed_ms`, `query.estimated_bytes`, `query.bytes_scanned`, and `query.files_scanned`. Text-only. |
+| `render_chart` | `title`, `chart_type` (`line`\|`bar`\|`stacked_bar`\|`area`\|`heatmap`\|`table`\|`kpi`), `sql?` or inline `columns`+`rows` (≤ 200 rows / 64 KB), `x?`, `y?`, `series?` | None | Interactive chart. Preferred mode runs read-only `sql` through the same guard and `EXPLAIN` ceiling as `run_sql`. Inline rows are labeled assistant-provided. Text-only hosts still get the result. |
+| `get_user_timeline` | `id` (req), `days?` (1–30, def `7`), `limit?` (1–500, def `200`), `before?`, `event_names?`, `include_properties?`, `project_id?` | 5 min | One person's events, newest first: resolves linked `distinct_id`s, then queries `events`, deduplicated by `(project_id, event_id)`. Interactive timeline in MCP Apps hosts. |
+| `metric_timeseries` | `metric` (`active_users`\|`events`\|`revenue`), `interval?` (`hour`\|`day`\|`week`, def `day`), `days?` (1–180, def `30`; hour max 14), `breakdown_by?`, `merge_identity?`, `project_id?` | 10 min | UTC time series with empty buckets filled as zero. `revenue` is RevenueCat (`source_protocol = 'revenuecat'`), production by default. Interactive chart in MCP Apps hosts. |
+| `funnel` | `steps` (2 or 3, each `event_name` + optional `event_kind`), `days?` (1–180, def `30`), `conversion_window_hours?` (1–720), `merge_identity?` (def `true`), `project_id?` | 10 min | Ordered conversion funnel on the verified 2-scan template. Interactive funnel view in MCP Apps hosts. |
 
 > **Freshness:** Data becomes queryable roughly **2 minutes** after ingestion (60 s Pipelines roll + commit propagation). All timestamps are **UTC**.
 
@@ -91,10 +95,10 @@ Both tables live in the `hapsu` Iceberg namespace by default (`HAPSU_NAMESPACE`)
 | `os_version` | `string` | `NULL` | Device OS version (`NULL` for server events). *(Promoted column)* |
 | `app_version` | `string` | `NULL` | Device app version (`NULL` for server events). *(Promoted column)* |
 | `country_code` | `string` | `NULL` | Uppercase ISO 3166-1 alpha-2 from client `request.cf.country` only (`NULL` for server events and `T1`/`XX`). *(Promoted column)* |
-| `properties` | `string` (JSON) | `NOT NULL` | Business event properties JSON object (`{}` when absent). |
-| `traits` | `string` (JSON) | `NULL` | Attribute updates: the group's on `group` events (Segment group traits, PostHog `$group_set`), the user's elsewhere (Segment identify traits, PostHog `$set`). |
-| `context` | `string` (JSON) | `NOT NULL` | Device/OS/app/locale/library/page/campaign metadata on Segment's paths (`{}` when absent). Values Hapsu defines or adds live under `hapsu.*`. `get_schema` lists every documented path. |
-| `source_protocol` | `string` | `NOT NULL` | `segment` \| `posthog`. |
+| `properties` | `json` | `NOT NULL` | Business event properties JSON object (`{}` when absent). |
+| `traits` | `json` | `NULL` | Attribute updates: the group's on `group` events (Segment group traits, PostHog `$group_set`), the user's elsewhere (Segment identify traits, PostHog `$set`). |
+| `context` | `json` | `NOT NULL` | Device/OS/app/locale/library/page/campaign metadata on Segment's paths (`{}` when absent). Values Hapsu defines or adds live under `hapsu.*`. `get_schema` lists every documented path. |
+| `source_protocol` | `string` | `NOT NULL` | `segment` \| `posthog` \| `revenuecat`. |
 | `sdk_name` | `string` | `NULL` | Sending SDK library name (`NULL` for direct HTTP calls). |
 | `sdk_version` | `string` | `NULL` | Sending SDK version. |
 | `normalization_version` | `int32` | `NOT NULL` | Adapter normalization rule version. |
@@ -178,7 +182,7 @@ GROUP BY project_id
 To attribute pre-login anonymous events to a user's account ID:
 
 - Keep only `edge_type IN ('identify', 'observed')` (`alias` is stored for audit only, not merged in v0).
-- Drop any `from_id` that also appears as a `to_id` (`NOT EXISTS`) to block user-to-user cycles (`A → B`, `B → A`).
+- Drop any `from_id` that also appears as the `to_id` of an `identify` or `observed` edge (`NOT EXISTS`) to block user-to-user cycles (`A → B`, `B → A`). An `alias` edge neither merges nor blocks.
 - Pick the **first** link per `(project_id, from_id)` by `received_at`, ranking GDPR tombstones (`hapsu:erased:%`) first on ties, then `to_id`.
 - **Critical tombstone rule:** Filter `to_id NOT LIKE 'hapsu:erased:%'` **only after** `rn = 1`. Filtering tombstones before ranking would transfer a shared device's anonymous events to another user after a GDPR deletion.
 - **Basin SQL note:** `MIN_BY` is **not supported** (`HTTP 400`). Always use `ROW_NUMBER()` as shown below.
@@ -203,6 +207,7 @@ WITH first_edge AS (
         FROM hapsu.identity_edges e2
         WHERE e2.project_id = e1.project_id
           AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
       )
   ) ranked
   WHERE rn = 1
@@ -275,6 +280,65 @@ LIMIT 20
 
 All queries below follow Hapsu's mandatory rules (`__ingest_ts` pruning, `distinct_id` keying, `at-least-once` deduplication, tombstone-safe `first_edge`, and minimal `events` scans).
 
+### RevenueCat subscription & revenue queries
+
+RevenueCat webhook deliveries are stored in `hapsu.events` with `source_protocol = 'revenuecat'`, `event_kind = 'track'`, `platform = 'server'`, and `country_code` set from the store account's country.
+
+- **Always filter `source_protocol = 'revenuecat'` for trusted revenue:** A public SDK write key can still send an event *named* `rc_initial_purchase_event` through an SDK endpoint. Only requests authenticated with the dedicated `INGEST_WEBHOOK_REVENUECAT` token can produce `source_protocol = 'revenuecat'` rows.
+- **Event names** follow the defaults of RevenueCat's PostHog integration (`properties.type` always holds the raw RevenueCat type):
+  - `rc_initial_purchase_event` (`INITIAL_PURCHASE`), `rc_trial_started_event` (`INITIAL_PURCHASE` with `period_type = 'TRIAL'`)
+  - `rc_renewal_event` (`RENEWAL`), `rc_trial_converted_event` (`RENEWAL` with `is_trial_conversion = true`)
+  - `rc_cancellation_event` (`CANCELLATION`; refunds carry `cancel_reason = 'CUSTOMER_SUPPORT'` and a **negative** `price`), `rc_trial_cancelled_event` (`CANCELLATION` with `period_type = 'TRIAL'`)
+  - `rc_non_subscription_purchase_event` (`NON_RENEWING_PURCHASE`)
+  - Any other type maps to `rc_<type in lowercase>_event` (`rc_expiration_event`, `rc_billing_issue_event`, `rc_product_change_event`, `rc_transfer_event`, …). Dashboard `TEST` events are discarded on receipt and never stored.
+- **Deduplicate to one row per `(project_id, event_id)` before summing `price`:** `json_get_float(properties, 'price')` is USD before store commission and tax (`0` for trials, negative for refunds, `NULL` when unknown). `price_in_purchased_currency` and `currency` hold the charged amount; `commission_percentage` and `tax_percentage` hold RevenueCat's estimates.
+- **Separate sandbox from production:** `json_get_str(properties, 'environment')` holds `'PRODUCTION'` or `'SANDBOX'`. Filter `= 'PRODUCTION'` for real revenue.
+- **Identity & attributes:** `distinct_id` is `subscriber_attributes.$posthogUserId` when set and usable (`distinct_id_kind = 'unknown'`), else `app_user_id` (or `transferred_to[0]` / `redeemed_by[0]`; `distinct_id_kind` is `'anonymous'` when starting with `$RCAnonymousID:`, else `'user'`). Regardless of which value became `distinct_id`, the RevenueCat ID is always stored in `anonymous_id` (for `$RCAnonymousID:`) or `user_id` (otherwise); no `identity_edges` are emitted in v0. `traits` holds flattened `subscriber_attributes` (`{name: value}`) without `$ip` or push tokens (`$apnsTokens`, `$fcmTokens`).
+
+```sql
+-- Trusted RevenueCat gross, refunds, and net USD revenue (last 30 days, production only)
+WITH rc_events AS (
+  SELECT project_id, event_id, event_name, occurred_at, properties
+  FROM hapsu.events
+  WHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+    AND occurred_at >= now() - INTERVAL '30 days'
+    AND source_protocol = 'revenuecat'
+    AND json_get_str(properties, 'environment') = 'PRODUCTION'
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id ORDER BY received_at) = 1
+)
+SELECT project_id,
+       COUNT(*) AS events,
+       SUM(CASE WHEN json_get_float(properties, 'price') > 0 THEN json_get_float(properties, 'price') ELSE 0 END) AS gross_usd,
+       SUM(CASE WHEN json_get_float(properties, 'price') < 0 THEN json_get_float(properties, 'price') ELSE 0 END) AS refunds_usd,
+       SUM(COALESCE(json_get_float(properties, 'price'), 0)) AS net_usd
+FROM rc_events
+GROUP BY project_id
+```
+
+```sql
+-- Breakdown by RevenueCat event_name and store (last 30 days, production only)
+SELECT project_id,
+       event_name,
+       store,
+       COUNT(*) AS events,
+       SUM(COALESCE(price_usd, 0)) AS net_usd
+FROM (
+  SELECT project_id,
+         event_id,
+         MAX(event_name) AS event_name,
+         MAX(json_get_str(properties, 'store')) AS store,
+         MAX(json_get_float(properties, 'price')) AS price_usd
+  FROM hapsu.events
+  WHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+    AND occurred_at >= now() - INTERVAL '30 days'
+    AND source_protocol = 'revenuecat'
+    AND json_get_str(properties, 'environment') = 'PRODUCTION'
+  GROUP BY project_id, event_id
+) per_event
+GROUP BY project_id, event_name, store
+ORDER BY net_usd DESC
+```
+
 ### Active users (DAU / MAU)
 
 Counting every row in `events` overstates activity because SDKs emit background events (`$feature_flag_called`, `Application Opened`) and `identify`/`group`/`alias` rows are bookkeeping. Define the qualifying events for your product explicitly and count merged people over the whole window at once:
@@ -295,6 +359,7 @@ WITH first_edge AS (
       AND NOT EXISTS (
         SELECT 1 FROM hapsu.identity_edges e2
         WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
       )
   ) ranked
   WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
@@ -434,6 +499,7 @@ WITH first_edge AS (
       AND NOT EXISTS (
         SELECT 1 FROM hapsu.identity_edges e2
         WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
       )
   ) ranked
   WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
@@ -494,6 +560,7 @@ WITH first_edge AS (
       AND NOT EXISTS (
         SELECT 1 FROM hapsu.identity_edges e2
         WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
       )
   ) ranked
   WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
@@ -604,6 +671,7 @@ WITH first_edge AS (
       AND NOT EXISTS (
         SELECT 1 FROM hapsu.identity_edges e2
         WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
       )
   ) ranked
   WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'

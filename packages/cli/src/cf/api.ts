@@ -1,5 +1,5 @@
 /**
- * The Cloudflare REST calls `hapsu cf` makes itself: every read (preflight, discovery, status)
+ * The Cloudflare REST calls `hapsu` makes itself: every read (preflight, discovery, status)
  * and every delete (teardown). Creating resources and deploying Workers goes through Wrangler
  * (wrangler.ts), the path Cloudflare documents and the one provision.py proved.
  *
@@ -8,8 +8,11 @@
  */
 
 import { fetchWithRetry, NetworkRetryError, type RetryDeps, redactSecrets } from "../net.ts";
+import { zeroTrustLinks } from "./blockers.ts";
 
 export const CF_API = "https://api.cloudflare.com/client/v4";
+/** Unified Cloudflare Zero Trust dashboard URL (moved under `dash.cloudflare.com` Oct 2026). */
+export const ZERO_TRUST_DASHBOARD_URL = zeroTrustLinks().displayUrl;
 
 const IDEMPOTENT_METHODS: ReadonlySet<string> = new Set([
   "GET",
@@ -29,22 +32,66 @@ export interface CloudflareApiOptions extends RetryDeps {
 export interface RequestOptions {
   /** Override method-based idempotency (e.g. true for read-only POST queries). */
   readonly idempotent?: boolean;
+  /** Additional sensitive values to redact from any error message produced by this call. */
+  readonly extraSecrets?: readonly string[];
+  /** Optional caller abort signal (e.g. cancelling an in-flight polling probe). */
+  readonly signal?: AbortSignal;
 }
 
 export class ApiError extends Error {
   override name = "ApiError";
   readonly status: number;
+  readonly codes: readonly number[];
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, codes: readonly number[] = []) {
     super(message);
     this.status = status;
+    this.codes = codes;
   }
+}
+
+export interface SubscriptionInfo {
+  readonly id: string;
+  readonly state: string;
+  readonly ratePlanId: string;
+  readonly ratePlanPublicName: string;
+  readonly componentNames: readonly string[];
+}
+
+/**
+ * True when an account's subscription list contains an active Workers Paid plan.
+ * Accepts documented active subscription states (`Paid`, `Provisioned`, `Trial`).
+ */
+export function hasWorkersPaidSubscription(subs: readonly SubscriptionInfo[]): boolean {
+  return subs.some((s) => {
+    const state = s.state.toLowerCase();
+    if (
+      state &&
+      state !== "paid" &&
+      state !== "provisioned" &&
+      state !== "trial" &&
+      state !== "active"
+    ) {
+      return false;
+    }
+    return (
+      /workers[\s_-]*paid/i.test(s.ratePlanId) ||
+      /workers[\s_-]*paid/i.test(s.ratePlanPublicName) ||
+      s.componentNames.some((c) => /workers[\s_-]*paid/i.test(c))
+    );
+  });
+}
+
+interface EnvelopeError {
+  readonly code?: number;
+  readonly message?: string;
+  readonly error_chain?: readonly EnvelopeError[];
 }
 
 interface Envelope<T> {
   success?: boolean;
   result?: T;
-  errors?: { code?: number; message?: string }[];
+  errors?: EnvelopeError[];
   result_info?: {
     page?: number;
     total_pages?: number;
@@ -86,6 +133,109 @@ export interface DurableObjectNamespaceInfo {
   readonly className: string | undefined;
 }
 
+export interface WorkflowStepInfo {
+  readonly type?: string;
+  readonly name?: string;
+  readonly success?: boolean | null;
+  readonly output?: unknown;
+  readonly start?: string;
+  readonly end?: string;
+}
+
+export interface WorkflowInstanceInfo {
+  readonly id?: string;
+  readonly status?: string;
+  readonly output?: unknown;
+  readonly error?: unknown;
+  readonly params?: Record<string, unknown>;
+  readonly steps?: readonly WorkflowStepInfo[];
+}
+
+export interface WorkflowInstanceSummary {
+  readonly id: string;
+  readonly status: string;
+  readonly createdOn?: string;
+  readonly versionId?: string;
+}
+
+export interface WorkerSettings {
+  readonly bindings: WorkerBinding[];
+  readonly limits?: {
+    readonly cpu_ms?: number;
+    readonly subrequests?: number;
+  };
+}
+
+/** Cloudflare Workflow terminal statuses (run is no longer executing or rolling back). */
+export const TERMINAL_WORKFLOW_STATUSES: ReadonlySet<string> = new Set([
+  "complete",
+  "errored",
+  "terminated",
+]);
+
+/** Known non-terminal Cloudflare Workflow statuses (including `rollingBack` and `"unknown"`). */
+export const NON_TERMINAL_WORKFLOW_STATUSES: ReadonlySet<string> = new Set([
+  "queued",
+  "running",
+  "paused",
+  "waiting",
+  "waitingForPause",
+  "rollingBack",
+  "unknown",
+]);
+
+/**
+ * True while a Cloudflare Workflow instance may still be executing or rolling back.
+ * Fails closed on any non-empty status outside `TERMINAL_WORKFLOW_STATUSES` (e.g. `rollingBack`,
+ * `unknown`, or future Cloudflare active statuses) so upgrade/secret guards never interrupt work.
+ */
+export function isWorkflowNonTerminal(status: string | undefined): boolean {
+  if (typeof status !== "string") return false;
+  const trimmed = status.trim();
+  if (trimmed === "") return false;
+  return !TERMINAL_WORKFLOW_STATUSES.has(trimmed);
+}
+
+export interface ZoneInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly status: string;
+}
+
+export interface WorkerDomain {
+  readonly id: string;
+  readonly zoneId: string;
+  readonly zoneName: string;
+  readonly hostname: string;
+  readonly service: string;
+  readonly environment: string;
+}
+
+export interface AccessPolicyInput {
+  readonly name: string;
+  readonly decision: "allow" | "non_identity";
+  readonly include: readonly Record<string, unknown>[];
+}
+
+export interface AccessApp {
+  readonly id: string;
+  readonly name: string;
+  readonly domain: string;
+  readonly aud: string;
+  readonly type: string;
+  /** Policy names reported by Cloudflare on the application object. */
+  readonly policies: readonly string[];
+  /** Additional self-hosted domains / destination URIs configured on the application. */
+  readonly selfHostedDomains: readonly string[];
+}
+
+export interface WorkerBinding {
+  readonly type: string;
+  readonly name: string;
+  readonly text?: string;
+  readonly [key: string]: unknown;
+}
+
 export class CloudflareApi {
   private readonly retryOptions: CloudflareApiOptions;
   private readonly token: string;
@@ -124,24 +274,31 @@ export class CloudflareApi {
     retryAfterExceededSec?: number;
   }> {
     const idempotent = options.idempotent ?? IDEMPOTENT_METHODS.has(method.toUpperCase());
+    const callSecrets = options.extraSecrets?.length
+      ? [...this.secrets, ...options.extraSecrets]
+      : this.secrets;
     const url = path.startsWith("https://") ? path : `${this.base}${path}`;
-    const serialized = body === undefined ? undefined : JSON.stringify(body);
+    const isFormFactory = typeof body === "function";
+    const serialized = body === undefined || isFormFactory ? undefined : JSON.stringify(body);
     let result: Awaited<ReturnType<typeof fetchWithRetry>>;
     try {
       result = await fetchWithRetry(
-        (signal) =>
-          this.fetchImpl(url, {
+        (signal) => {
+          const reqBody = isFormFactory ? (body as () => FormData)() : serialized;
+          return this.fetchImpl(url, {
             signal,
             method,
             headers: {
               authorization: `Bearer ${this.token}`,
               ...(serialized === undefined ? {} : { "content-type": "application/json" }),
             },
-            ...(serialized === undefined ? {} : { body: serialized }),
-          }),
+            ...(reqBody === undefined ? {} : { body: reqBody }),
+          });
+        },
         {
           idempotent,
-          secrets: this.secrets,
+          secrets: callSecrets,
+          ...(options.signal ? { signal: options.signal } : {}),
           ...this.retryOptions,
         },
       );
@@ -149,8 +306,8 @@ export class CloudflareApi {
       const msg =
         err instanceof NetworkRetryError
           ? err.message
-          : redactSecrets(err instanceof Error ? err.message : "network error", this.secrets);
-      throw new ApiError(`${method} ${redactPath(path, this.secrets)}: ${msg}`, 0);
+          : redactSecrets(err instanceof Error ? err.message : "network error", callSecrets);
+      throw new ApiError(`${method} ${redactPath(path, callSecrets)}: ${msg}`, 0);
     }
     const res = result.response;
     const text = await res.text();
@@ -217,13 +374,15 @@ export class CloudflareApi {
   }
 
   /** Every page of a `page`/`per_page` listing. */
-  async list<T>(path: string, perPage = 100): Promise<T[]> {
+  async list<T>(path: string, perPage = 100, options: RequestOptions = {}): Promise<T[]> {
     const out: T[] = [];
     for (let page = 1; page <= 1000; page++) {
       const sep = path.includes("?") ? "&" : "?";
       const { status, body, attempts, retryAfterExceededSec } = await this.raw(
         "GET",
         `${path}${sep}page=${page}&per_page=${perPage}`,
+        undefined,
+        options,
       );
       if (status !== 200 || body?.success === false)
         throw apiError("GET", path, status, body, {
@@ -384,9 +543,92 @@ export class CloudflareApi {
     return (secrets ?? []).map((s) => s.name).filter((n): n is string => typeof n === "string");
   }
 
-  async workersSubdomain(): Promise<string | null> {
-    const r = await this.getOptional<{ subdomain?: string }>("/workers/subdomain");
+  /**
+   * Adds or updates one Worker secret without redeploying the script bundle
+   * (`PUT /accounts/{account_id}/workers/scripts/{script_name}/secrets`).
+   * `extraSecrets` may pass individual sensitive values inside `text` so each is redacted
+   * separately from any upstream error message.
+   */
+  async putWorkerSecret(
+    script: string,
+    name: string,
+    text: string,
+    extraSecrets: readonly string[] = [],
+  ): Promise<void> {
+    const path = `/workers/scripts/${script}/secrets`;
+    const extra = [text, ...extraSecrets];
+    const callSecrets = [...this.secrets, ...extra];
+    const { status, body, attempts, retryAfterExceededSec } = await this.raw(
+      "PUT",
+      path,
+      { name, text, type: "secret_text" },
+      { extraSecrets: extra },
+    );
+    if (status >= 300 || body?.success === false) {
+      throw apiError("PUT", path, status, body, {
+        attempts,
+        secrets: callSecrets,
+        ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
+      });
+    }
+  }
+
+  /** Deletes a secret from a deployed Worker (`DELETE /workers/scripts/{script}/secrets/{name}`). */
+  async deleteWorkerSecret(script: string, name: string): Promise<void> {
+    await this.delete(
+      `/workers/scripts/${encodeURIComponent(script)}/secrets/${encodeURIComponent(name)}?url_encoded=true`,
+    );
+  }
+
+  async workersSubdomain(options: RequestOptions = {}): Promise<string | null> {
+    const { status, body, attempts, retryAfterExceededSec } = await this.raw(
+      "GET",
+      "/workers/subdomain",
+      undefined,
+      options,
+    );
+    if (status === 404) return null;
+    if (status !== 200 || body?.success === false) {
+      throw apiError("GET", "/workers/subdomain", status, body, {
+        attempts,
+        secrets: this.secrets,
+        ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
+      });
+    }
+    const r = body?.result as { subdomain?: string } | null | undefined;
     return r?.subdomain || null;
+  }
+
+  /**
+   * Registers the account's `workers.dev` subdomain (`PUT /accounts/{id}/workers/subdomain`).
+   * Requires `Workers Scripts Write` (already held by the deploy token).
+   */
+  async registerWorkersSubdomain(subdomain: string, options: RequestOptions = {}): Promise<string> {
+    const result = await this.request<{ subdomain?: string }>(
+      "PUT",
+      "/workers/subdomain",
+      { subdomain },
+      { idempotent: true, ...options },
+    );
+    return result?.subdomain || subdomain;
+  }
+
+  /**
+   * Lists all pages of account subscriptions (`GET /accounts/{id}/subscriptions`).
+   * Requires `Account > Billing > Read`. Throws `ApiError` on non-200.
+   */
+  async listSubscriptions(options: RequestOptions = {}): Promise<SubscriptionInfo[]> {
+    const items = await this.list<RawSubscription>("/subscriptions", 50, options);
+    return items.map((s) => ({
+      id: typeof s.id === "string" ? s.id : "",
+      state: typeof s.state === "string" ? s.state : "",
+      ratePlanId: typeof s.rate_plan?.id === "string" ? s.rate_plan.id : "",
+      ratePlanPublicName:
+        typeof s.rate_plan?.public_name === "string" ? s.rate_plan.public_name : "",
+      componentNames: Array.isArray(s.component_values)
+        ? s.component_values.map((c) => (typeof c?.name === "string" ? c.name : "")).filter(Boolean)
+        : [],
+    }));
   }
 
   async listWorkflows(): Promise<{ name: string; scriptName: string | undefined }[]> {
@@ -417,6 +659,442 @@ export class CloudflareApi {
       .filter((n): n is { id: string } & typeof n => typeof n.id === "string")
       .map((n) => ({ id: n.id, name: n.name ?? "", script: n.script, className: n.class }));
   }
+
+  /** Checks whether a Cloudflare Workflow exists (`GET /workflows/{workflow_name}`). */
+  async getWorkflow(workflowName: string): Promise<{ readonly name?: string }> {
+    return this.get<{ readonly name?: string }>(`/workflows/${encodeURIComponent(workflowName)}`);
+  }
+
+  /**
+   * Starts a Cloudflare Workflow instance (`POST /workflows/{workflow_name}/instances`).
+   * Returns the instance ID assigned/confirmed by Cloudflare.
+   */
+  async triggerWorkflow(
+    workflowName: string,
+    instanceId: string,
+    params: Record<string, unknown>,
+  ): Promise<string> {
+    const result = await this.request<{ id?: string }>(
+      "POST",
+      `/workflows/${encodeURIComponent(workflowName)}/instances`,
+      { instance_id: instanceId, params },
+    );
+    return typeof result?.id === "string" && result.id.length > 0 ? result.id : instanceId;
+  }
+
+  /** Fetches the status, steps and output of a Workflow instance. */
+  async getWorkflowInstance(
+    workflowName: string,
+    instanceId: string,
+  ): Promise<WorkflowInstanceInfo> {
+    return this.get<WorkflowInstanceInfo>(
+      `/workflows/${encodeURIComponent(workflowName)}/instances/${encodeURIComponent(instanceId)}`,
+    );
+  }
+
+  /**
+   * Lists instances of a Cloudflare Workflow (`GET /workflows/{workflow_name}/instances`),
+   * sorted newest-first by `created_on`.
+   */
+  async listWorkflowInstances(
+    workflowName: string,
+    options: RequestOptions & { readonly status?: string } = {},
+  ): Promise<WorkflowInstanceSummary[]> {
+    const query = options.status ? `?status=${encodeURIComponent(options.status)}` : "";
+    const items = await this.list<{
+      id?: string;
+      status?: string;
+      created_on?: string;
+      version_id?: string;
+    }>(`/workflows/${encodeURIComponent(workflowName)}/instances${query}`, 50, options);
+    return items
+      .filter(
+        (item): item is { id: string; status?: string; created_on?: string; version_id?: string } =>
+          typeof item.id === "string" && item.id.length > 0,
+      )
+      .map((item) => ({
+        id: item.id,
+        status: item.status ?? "unknown",
+        ...(typeof item.created_on === "string" ? { createdOn: item.created_on } : {}),
+        ...(typeof item.version_id === "string" ? { versionId: item.version_id } : {}),
+      }))
+      .sort((a, b) => (b.createdOn ?? "").localeCompare(a.createdOn ?? ""));
+  }
+
+  /**
+   * Terminates an active Workflow instance (`PATCH /workflows/{workflow_name}/instances/{id}/status`).
+   * Passes `rollback: true` by default so Step 0's saga rollback releases locks/leases and cleans staging.
+   */
+  async terminateWorkflowInstance(
+    workflowName: string,
+    instanceId: string,
+    options: { readonly rollback?: boolean } = {},
+  ): Promise<void> {
+    const rollback = options.rollback !== false;
+    await this.request(
+      "PATCH",
+      `/workflows/${encodeURIComponent(workflowName)}/instances/${encodeURIComponent(instanceId)}/status`,
+      {
+        status: "terminate",
+        ...(rollback ? { rollback: true } : {}),
+      },
+      { idempotent: true },
+    );
+  }
+
+  /** Active Cloudflare zones in this account (uses root `/zones` endpoint). */
+  async listActiveZones(options: RequestOptions = {}): Promise<ZoneInfo[]> {
+    const items = await this.list<{ id?: string; name?: string; status?: string }>(
+      `${CF_API}/zones?account.id=${encodeURIComponent(this.accountId)}&status=active`,
+      50,
+      options,
+    );
+    return items
+      .filter(
+        (z): z is { id: string; name: string } & typeof z =>
+          typeof z.id === "string" && typeof z.name === "string",
+      )
+      .map((z) => ({ id: z.id, name: z.name.toLowerCase(), status: z.status ?? "active" }));
+  }
+
+  /** Every Workers Custom Domain attached in this account. */
+  async listWorkerDomains(): Promise<WorkerDomain[]> {
+    const items = await this.list<{
+      id?: string;
+      zone_id?: string;
+      zone_name?: string;
+      hostname?: string;
+      service?: string;
+      environment?: string;
+    }>("/workers/domains");
+    return items
+      .filter(
+        (d): d is { id: string; hostname: string; service: string } & typeof d =>
+          typeof d.id === "string" &&
+          typeof d.hostname === "string" &&
+          typeof d.service === "string",
+      )
+      .map((d) => ({
+        id: d.id,
+        zoneId: d.zone_id ?? "",
+        zoneName: d.zone_name ?? "",
+        hostname: d.hostname.toLowerCase(),
+        service: d.service,
+        environment: d.environment ?? "production",
+      }));
+  }
+
+  /**
+   * Attaches a Custom Domain to a Worker (Cloudflare creates the DNS record and TLS certificate).
+   * Matches current Cloudflare Attach Worker Domain API (`zone_id` optional, no `environment` field).
+   */
+  async attachWorkerDomain(params: {
+    readonly zoneId?: string;
+    readonly hostname: string;
+    readonly service: string;
+  }): Promise<WorkerDomain> {
+    const payload: Record<string, string> = {
+      hostname: params.hostname,
+      service: params.service,
+      ...(params.zoneId ? { zone_id: params.zoneId } : {}),
+    };
+    const { status, body, attempts, retryAfterExceededSec } = await this.raw(
+      "PUT",
+      "/workers/domains",
+      payload,
+      { idempotent: true },
+    );
+    if (status >= 300 || body?.success === false) {
+      const errorCodes = extractEnvelopeErrorCodes(body);
+      const codes = new Set(errorCodes);
+      const cfErrors = (body?.errors ?? [])
+        .map((e) => [e.code, e.message].filter(Boolean).join(" "))
+        .filter(Boolean)
+        .join("; ");
+      const cfDetail = cfErrors ? redactSecrets(cfErrors, this.secrets) : "";
+      if (status === 409 || codes.has(100117)) {
+        throw new ApiError(
+          `cannot attach Custom Domain "${params.hostname}"${cfDetail ? ` (${cfDetail})` : ""}: check for an existing conflicting DNS record (CNAME, A, or AAAA) on this hostname, remove it in Cloudflare DNS, or choose another hostname.`,
+          status,
+          errorCodes,
+        );
+      }
+      if (status === 403) {
+        throw new ApiError(
+          `permission denied attaching Custom Domain "${params.hostname}" (HTTP 403${cfDetail ? `: ${cfDetail}` : ""}): verify your deploy token has Account > Workers Scripts > Edit (and Zone > Workers Routes > Edit if your account enforces zone-level route permissions).`,
+          status,
+          errorCodes,
+        );
+      }
+      throw apiError("PUT", "/workers/domains", status, body, {
+        attempts,
+        secrets: this.secrets,
+        ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
+      });
+    }
+    const r = (body?.result ?? {}) as {
+      id?: string;
+      zone_id?: string;
+      zone_name?: string;
+      hostname?: string;
+      service?: string;
+      environment?: string;
+    };
+    return {
+      id: r.id ?? "",
+      zoneId: r.zone_id ?? params.zoneId ?? "",
+      zoneName: r.zone_name ?? "",
+      hostname: (r.hostname ?? params.hostname).toLowerCase(),
+      service: r.service ?? params.service,
+      environment: r.environment ?? "production",
+    };
+  }
+
+  /** Detaches a Workers Custom Domain by ID. */
+  async deleteWorkerDomain(domainId: string): Promise<void> {
+    await this.delete(`/workers/domains/${encodeURIComponent(domainId)}`);
+  }
+
+  /** Enables or disables a Worker's `workers.dev` route (and preview URLs). */
+  async setWorkerSubdomainEnabled(
+    script: string,
+    enabled: boolean,
+    previewsEnabled = false,
+  ): Promise<void> {
+    await this.post(
+      `/workers/scripts/${script}/subdomain`,
+      { enabled, previews_enabled: previewsEnabled },
+      { idempotent: true },
+    );
+  }
+
+  /** Reads a Worker's current settings (`bindings` and `limits`) from `/workers/scripts/{script}/settings`. */
+  async workerSettings(script: string): Promise<WorkerSettings> {
+    const result = await this.get<{
+      bindings?: WorkerBinding[];
+      limits?: { cpu_ms?: number; subrequests?: number };
+    }>(`/workers/scripts/${script}/settings`);
+    return {
+      bindings: Array.isArray(result?.bindings) ? result.bindings : [],
+      ...(result?.limits ? { limits: result.limits } : {}),
+    };
+  }
+
+  /** Reads a Worker's current bindings from `/workers/scripts/{script}/settings`. */
+  async workerSettingsBindings(script: string): Promise<WorkerBinding[]> {
+    return (await this.workerSettings(script)).bindings;
+  }
+
+  /**
+   * Upserts a single `plain_text` variable on a Worker via `PATCH /workers/scripts/{script}/settings`
+   * (multipart/form-data `settings` JSON Blob). Preserves every other binding—including secrets—using
+   * Cloudflare's documented `{"type":"inherit","name":...}` bindings (live-verified 2026-12-04),
+   * then re-reads `workerSecretNames` as a fail-closed safeguard that no secret was lost.
+   */
+  async setWorkerPlainVar(script: string, name: string, value: string): Promise<void> {
+    const existingBindings = await this.workerSettingsBindings(script);
+    const priorSecrets = existingBindings
+      .filter((b) => (b.type === "secret_text" || b.type === "secret_key") && b.name !== name)
+      .map((b) => b.name);
+    const inherited = existingBindings
+      .filter((b) => b.name !== name)
+      .map((b) => ({ type: "inherit", name: b.name }));
+    const settingsPayload = JSON.stringify({
+      bindings: [...inherited, { type: "plain_text", name, text: value }],
+    });
+    const path = `/workers/scripts/${script}/settings`;
+    const { status, body, attempts, retryAfterExceededSec } = await this.raw(
+      "PATCH",
+      path,
+      () => {
+        const form = new FormData();
+        form.set("settings", new Blob([settingsPayload], { type: "application/json" }));
+        return form;
+      },
+      { idempotent: true },
+    );
+    if (status >= 300 || body?.success === false) {
+      throw apiError("PATCH", path, status, body, {
+        attempts,
+        secrets: this.secrets,
+        ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
+      });
+    }
+    if (priorSecrets.length > 0) {
+      const afterSecrets = new Set(await this.workerSecretNames(script));
+      const dropped = priorSecrets.filter((s) => !afterSecrets.has(s));
+      if (dropped.length > 0) {
+        throw new ApiError(
+          `PATCH ${path} unexpectedly dropped Worker secrets (${dropped.join(", ")}). Re-deploy or rotate them immediately.`,
+          500,
+        );
+      }
+    }
+  }
+
+  /** Lists Cloudflare Zero Trust Access applications in the account. */
+  async listAccessApps(options: RequestOptions = {}): Promise<AccessApp[]> {
+    const items = await this.list<RawAccessApp>("/access/apps", 50, options);
+    return items.map(parseAccessApp).filter((a): a is AccessApp => a !== null);
+  }
+
+  /** Creates a Self-hosted Cloudflare Access application with inline policies. */
+  async createAccessApp(params: {
+    readonly name: string;
+    readonly domain: string;
+    readonly sessionDuration?: string;
+    readonly policies: readonly AccessPolicyInput[];
+  }): Promise<AccessApp> {
+    const { status, body, attempts, retryAfterExceededSec } = await this.raw(
+      "POST",
+      "/access/apps",
+      {
+        name: params.name,
+        domain: params.domain,
+        type: "self_hosted",
+        session_duration: params.sessionDuration ?? "24h",
+        policies: params.policies,
+      },
+    );
+    if (status >= 300 || body?.success === false) {
+      const errorCodes = extractEnvelopeErrorCodes(body);
+      const cfDetail = formatCfErrors(body, this.secrets);
+      if (isZeroTrustNotEnabledError(status, cfDetail)) {
+        throw new ApiError(
+          `Cloudflare Zero Trust is not enabled on this account${cfDetail ? ` (${cfDetail})` : ""}. Complete the one-time Zero Trust setup at ${ZERO_TRUST_DASHBOARD_URL} and retry.`,
+          status,
+          errorCodes,
+        );
+      }
+      if (status === 403) {
+        throw new ApiError(
+          `permission denied creating Cloudflare Access application "${params.domain}" (HTTP 403${cfDetail ? `: ${cfDetail}` : ""}): grant Account > Access: Apps and Policies > Edit on your deploy token.`,
+          status,
+          errorCodes,
+        );
+      }
+      throw apiError("POST", "/access/apps", status, body, {
+        attempts,
+        secrets: this.secrets,
+        ...(retryAfterExceededSec !== undefined ? { retryAfterExceededSec } : {}),
+      });
+    }
+    const r = (body?.result ?? {}) as RawAccessApp;
+    const parsed = parseAccessApp({
+      ...r,
+      name: r.name ?? params.name,
+      domain: r.domain ?? params.domain,
+      policies: r.policies ?? params.policies.map((p) => ({ name: p.name })),
+    });
+    if (!parsed) {
+      throw new ApiError(
+        `POST /access/apps succeeded but response was missing required id or aud field`,
+        status,
+      );
+    }
+    return parsed;
+  }
+
+  /** Deletes a Cloudflare Zero Trust Access application by ID. */
+  async deleteAccessApp(appId: string): Promise<void> {
+    await this.delete(`/access/apps/${encodeURIComponent(appId)}`);
+  }
+}
+
+interface RawSubscription {
+  readonly id?: string;
+  readonly state?: string;
+  readonly rate_plan?: { readonly id?: string; readonly public_name?: string };
+  readonly component_values?: readonly { readonly name?: string }[];
+}
+
+interface RawAccessApp {
+  readonly id?: string;
+  readonly name?: string;
+  readonly domain?: string;
+  readonly aud?: string;
+  readonly type?: string;
+  readonly policies?: readonly (string | { readonly name?: string })[];
+  readonly self_hosted_domains?: readonly string[];
+  readonly destinations?: readonly { readonly uri?: string }[];
+}
+
+function parseAccessApp(r: RawAccessApp): AccessApp | null {
+  if (
+    typeof r.id !== "string" ||
+    !r.id ||
+    typeof r.name !== "string" ||
+    typeof r.domain !== "string" ||
+    typeof r.aud !== "string" ||
+    !r.aud
+  ) {
+    return null;
+  }
+  const policies = Array.isArray(r.policies)
+    ? r.policies
+        .map((p) => (typeof p === "string" ? p : typeof p?.name === "string" ? p.name : ""))
+        .filter(Boolean)
+    : [];
+  const selfHosted = new Set<string>();
+  if (Array.isArray(r.self_hosted_domains)) {
+    for (const d of r.self_hosted_domains) {
+      if (typeof d === "string" && d.trim()) selfHosted.add(d.trim().toLowerCase());
+    }
+  }
+  if (Array.isArray(r.destinations)) {
+    for (const dest of r.destinations) {
+      if (typeof dest?.uri === "string" && dest.uri.trim()) {
+        selfHosted.add(dest.uri.trim().toLowerCase());
+      }
+    }
+  }
+  return {
+    id: r.id,
+    name: r.name,
+    domain: r.domain.toLowerCase(),
+    aud: r.aud,
+    type: r.type ?? "self_hosted",
+    policies,
+    selfHostedDomains: [...selfHosted],
+  };
+}
+
+/** Extracts numeric Cloudflare error codes (including nested `error_chain`) from an envelope. */
+export function extractEnvelopeErrorCodes(body: Envelope<unknown> | null | undefined): number[] {
+  if (!Array.isArray(body?.errors)) return [];
+  const out = new Set<number>();
+  const walk = (errs: readonly EnvelopeError[]) => {
+    for (const e of errs) {
+      if (typeof e?.code === "number" && Number.isInteger(e.code)) out.add(e.code);
+      if (Array.isArray(e?.error_chain)) walk(e.error_chain);
+    }
+  };
+  walk(body.errors);
+  return [...out];
+}
+
+/** Formats Cloudflare error objects from a parsed REST API envelope, scrubbing secrets. */
+export function formatEnvelopeErrors(
+  body: Envelope<unknown> | null | undefined,
+  secrets: readonly string[] = [],
+): string {
+  return formatCfErrors(body ?? null, secrets);
+}
+
+function formatCfErrors(body: Envelope<unknown> | null, secrets: readonly string[]): string {
+  const raw = (body?.errors ?? [])
+    .map((e) => `${e.code ?? "?"} ${e.message ?? ""}`.trim())
+    .filter(Boolean)
+    .join("; ");
+  return raw ? redactSecrets(raw, secrets) : "";
+}
+
+/** True when a Cloudflare Access API error indicates Zero Trust is not yet initialized. */
+export function isZeroTrustNotEnabledError(status: number, message: string): boolean {
+  if (status !== 400 && status !== 403 && status !== 404) return false;
+  return /zero\s*trust|organization.*not\s*found|access\.api\.error\.(organization|not_enabled)/i.test(
+    message,
+  );
 }
 
 function redactPath(path: string, secrets: readonly string[] = []): string {
@@ -452,5 +1130,6 @@ function apiError(
   return new ApiError(
     `${method} ${redactPath(path, secrets)}: HTTP ${status}${errors ? ` (${errors})` : ""}${suffix}`,
     status,
+    extractEnvelopeErrorCodes(body),
   );
 }

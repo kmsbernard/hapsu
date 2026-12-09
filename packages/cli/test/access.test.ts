@@ -1,0 +1,941 @@
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import {
+  buildAccessPolicies,
+  formatAccessAllowFlag,
+  parseAccessAllowRules,
+  validateAccessAllowInput,
+} from "../src/cf/access.ts";
+import { isAccessChallengeResponse } from "../src/cf/deploy.ts";
+import { instanceNames } from "../src/cf/naming.ts";
+import { deployTokenTemplateUrl } from "../src/cf/tokens-guide.ts";
+import { CANCEL_ANSWER } from "../src/cf/ui.ts";
+import type { CfDeps } from "../src/io.ts";
+import {
+  CF_ACCOUNT,
+  DATA_TOKEN,
+  DEPLOY_TOKEN,
+  FakeCloudflare,
+  S3,
+  SQL_TOKEN,
+} from "./fake-cloudflare.ts";
+import { type FakeIoOptions, run } from "./helpers.ts";
+
+const REPO = fileURLToPath(new URL("../../..", import.meta.url));
+const NAME = "hapsu-d10-abc123";
+const N = instanceNames(NAME);
+
+function env(extra: Record<string, string | undefined> = {}): Record<string, string | undefined> {
+  return {
+    CLOUDFLARE_API_TOKEN: DEPLOY_TOKEN,
+    CLOUDFLARE_ACCOUNT_ID: CF_ACCOUNT,
+    HAPSU_DATA_TOKEN: DATA_TOKEN,
+    HAPSU_SQL_TOKEN: SQL_TOKEN,
+    ...extra,
+  };
+}
+
+function deps(fake: FakeCloudflare, extra: Partial<CfDeps> = {}): CfDeps {
+  let counter = 0;
+  return {
+    wrangler: () => fake.wrangler(),
+    dockerAvailable: async () => true,
+    randomBytes: (n) => Uint8Array.from({ length: n }, () => (counter++ * 37 + 11) % 256),
+    cwd: REPO,
+    s3Endpoint: S3,
+    ...extra,
+  };
+}
+
+function cf(
+  fake: FakeCloudflare,
+  argv: string[],
+  options: FakeIoOptions & { deps?: Partial<CfDeps> } = {},
+) {
+  return run(argv, {
+    env: env(),
+    fetch: fake.fetch,
+    ...options,
+    cf: deps(fake, options.deps),
+  });
+}
+
+describe("D10 Cloudflare Access rule parsing, policies, and CLI flag validation", () => {
+  it("parses and deduplicates emails, @domains, and bare domains", () => {
+    const rules = parseAccessAllowRules("Alice@Acme.com, @acme.com, acme.com, bob@example.org");
+    expect(rules).toEqual([
+      { kind: "email", value: "alice@acme.com" },
+      { kind: "email_domain", value: "acme.com" },
+      { kind: "email", value: "bob@example.org" },
+    ]);
+    expect(formatAccessAllowFlag(rules)).toBe("alice@acme.com,@acme.com,bob@example.org");
+  });
+
+  it.each([
+    ["", true],
+    ["@acme.com", true],
+    ["alice@acme.com, @partner.io", true],
+    ["*@acme.com", false],
+    ["bad@@acme.com", false],
+    ["alice@localhost", false],
+    ["https://acme.com", false],
+    ["alice@1.2.3.4", false],
+    ["bad entry@acme.com", false],
+  ])("validateAccessAllowInput(%s) valid=%s", (input, valid) => {
+    const err = validateAccessAllowInput(input);
+    if (valid) expect(err).toBeUndefined();
+    else expect(err).toBeTruthy();
+  });
+
+  it("builds Allow + Service Token policies when allow rules exist, or Service Token policy alone", () => {
+    const withAllow = buildAccessPolicies([
+      { kind: "email", value: "alice@acme.com" },
+      { kind: "email_domain", value: "acme.com" },
+    ]);
+    expect(withAllow).toEqual([
+      {
+        name: "Allow team",
+        decision: "allow",
+        include: [{ email: { email: "alice@acme.com" } }, { email_domain: { domain: "acme.com" } }],
+      },
+      {
+        name: "Allow Service Tokens",
+        decision: "non_identity",
+        include: [{ any_valid_service_token: {} }],
+      },
+    ]);
+
+    const tokensOnly = buildAccessPolicies([]);
+    expect(tokensOnly).toEqual([
+      {
+        name: "Allow Service Tokens",
+        decision: "non_identity",
+        include: [{ any_valid_service_token: {} }],
+      },
+    ]);
+  });
+
+  it("deployTokenTemplateUrl includes access edit key by default and allows opting out", () => {
+    const defaultKeys = JSON.parse(
+      new URL(deployTokenTemplateUrl()).searchParams.get("permissionGroupKeys") ?? "[]",
+    ) as { key: string; type: string }[];
+    expect(defaultKeys).toContainEqual({ key: "access", type: "edit" });
+
+    const withoutAccess = JSON.parse(
+      new URL(deployTokenTemplateUrl({ access: false })).searchParams.get("permissionGroupKeys") ??
+        "[]",
+    ) as { key: string }[];
+    expect(withoutAccess.some((k) => k.key === "access")).toBe(false);
+  });
+
+  it("rejects conflicting or malformed Access CLI flags before any network call", async () => {
+    const fake = new FakeCloudflare();
+
+    const withKeep = await cf(fake, [
+      "init",
+      "--name",
+      NAME,
+      "--mcp-domain",
+      "mcp.example.com",
+      "--keep-workers-dev",
+      "--access",
+      "--yes",
+    ]);
+    expect(withKeep.code).toBe(2);
+    expect(withKeep.stderr).toContain("cannot be combined with --keep-workers-dev");
+    expect(fake.api).toEqual([]);
+
+    const noDomainNoName = await cf(fake, ["init", "--access", "--yes"]);
+    expect(noDomainNoName.code).toBe(2);
+    expect(noDomainNoName.stderr).toContain("requires --mcp-domain");
+    expect(fake.api).toEqual([]);
+
+    const badAllow = await cf(fake, [
+      "init",
+      "--name",
+      NAME,
+      "--mcp-domain",
+      "mcp.example.com",
+      "--access-allow",
+      "not@@valid",
+      "--yes",
+    ]);
+    expect(badAllow.code).toBe(2);
+    expect(fake.api).toEqual([]);
+  });
+});
+
+describe("D10 Cloudflare Access in non-interactive / agent cf init", () => {
+  it("preflights Zero Trust disabled, 403 permission, missing MCP domain, and foreign app before creating any resource", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    // 1. Zero Trust not enabled (default false)
+    const noZt = await cf(fake, [
+      "init",
+      "--name",
+      NAME,
+      "--mcp-domain",
+      "mcp.example.com",
+      "--access",
+      "--yes",
+    ]);
+    expect(noZt.code).toBe(1);
+    expect(noZt.stderr).toContain("Zero Trust is not enabled");
+    expect(noZt.stderr).toContain("https://dash.cloudflare.com/?to=/:account/one");
+    expect(fake.inventory()).toEqual([]);
+
+    // 2. 403 missing Access permission
+    fake.zeroTrustEnabled = true;
+    fake.deny.add("/access/apps");
+    const denied = await cf(fake, [
+      "init",
+      "--name",
+      NAME,
+      "--mcp-domain",
+      "mcp.example.com",
+      "--access",
+      "--yes",
+    ]);
+    expect(denied.code).toBe(1);
+    expect(denied.stderr).toContain("Access: Apps and Policies");
+    expect(fake.inventory()).toEqual([]);
+    fake.deny.delete("/access/apps");
+
+    // 3. No MCP Custom Domain on existing/new --name
+    const noMcpDomain = await cf(fake, ["init", "--name", NAME, "--access", "--yes"]);
+    expect(noMcpDomain.code).toBe(1);
+    expect(noMcpDomain.stderr).toContain("requires an MCP Custom Domain");
+    expect(fake.inventory()).toEqual([]);
+
+    // 4. Foreign Access app already owns mcp.example.com (also blocks --dry-run)
+    fake.accessApps.push({
+      id: "app-foreign",
+      name: "operator-manual-app",
+      domain: "mcp.example.com",
+      aud: "aud_foreign_123",
+      type: "self_hosted",
+      policies: [],
+    });
+    const foreign = await cf(fake, [
+      "init",
+      "--name",
+      NAME,
+      "--mcp-domain",
+      "mcp.example.com",
+      "--access",
+      "--dry-run",
+      "--yes",
+    ]);
+    expect(foreign.code).toBe(1);
+    expect(foreign.stderr).toContain('already covers "mcp.example.com"');
+    expect(fake.inventory()).toEqual(["access mcp.example.com"]);
+  });
+
+  it("plans Cloudflare Access in --dry-run without creating anything", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fake.zeroTrustEnabled = true;
+
+    const res = await cf(fake, [
+      "init",
+      "--name",
+      NAME,
+      "--mcp-domain",
+      "mcp.example.com",
+      "--access-allow",
+      "@acme.com",
+      "--dry-run",
+      "--yes",
+    ]);
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("Cloudflare Access app (mcp.example.com)");
+    expect(res.stdout).toContain("create self_hosted (Allow team, Allow Service Tokens)");
+    expect(res.stdout).toContain(`set ACCESS_AUD on ${N.worker.mcp}`);
+    expect(fake.accessApps).toEqual([]);
+    expect(fake.inventory()).toEqual([]);
+  });
+
+  it("creates Self-hosted Access app, patches ACCESS_AUD preserving secrets/vars, verifies Access 302, and emits Service Token snippets", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fake.zeroTrustEnabled = true;
+
+    const res = await cf(fake, [
+      "init",
+      "--name",
+      NAME,
+      "--ingest-domain",
+      "events.example.com",
+      "--mcp-domain",
+      "mcp.example.com",
+      "--access-allow",
+      "@acme.com,alice@acme.com",
+      "--yes",
+      "--json",
+    ]);
+    expect(res.code).toBe(0);
+    const body = JSON.parse(res.stdout) as {
+      ok: boolean;
+      urls: { ingest: string; mcp: string };
+      access: {
+        app_id: string;
+        name: string;
+        domain: string;
+        aud: string;
+        status: string;
+        aud_set: boolean;
+        policies: string[];
+      };
+      steps: { id: string; status: string }[];
+      credentials: { write_key: string; mcp_token: string };
+    };
+    expect(body.ok).toBe(true);
+    expect(body.urls).toEqual({
+      ingest: "https://events.example.com",
+      mcp: "https://mcp.example.com/mcp",
+    });
+    expect(body.access).toMatchObject({
+      name: N.worker.mcp,
+      domain: "mcp.example.com",
+      status: "created",
+      aud_set: true,
+      policies: ["Allow team", "Allow Service Tokens"],
+    });
+    expect(body.steps.map((s) => s.id)).toEqual(
+      expect.arrayContaining(["access_app", "access_aud", "access_verify"]),
+    );
+    // All existing MCP Worker secrets and plain vars MUST be preserved after PATCH /settings!
+    const mcpWorker = fake.workers.get(N.worker.mcp);
+    expect(mcpWorker?.workersDev).toBe(false);
+    expect(Object.keys(mcpWorker?.secrets ?? {}).sort()).toEqual([
+      "BASIN_ACCOUNT_ID",
+      "BASIN_BUCKET",
+      "BASIN_SQL_TOKEN",
+      "MCP_AUTH_TOKENS",
+    ]);
+    const vars = (mcpWorker?.config.vars ?? {}) as Record<string, string>;
+    expect(vars.ACCESS_AUD).toBe(body.access.aud);
+    expect(vars.HAPSU_NAMESPACE).toBe("hapsu");
+    expect(vars.MAX_SCAN_BYTES).toBe("200000000000");
+
+    // Verify text output renders Access block and Service Token MCP snippets.
+    const fake2 = new FakeCloudflare();
+    fake2.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fake2.zeroTrustEnabled = true;
+    const textRes = await cf(fake2, [
+      "init",
+      "--name",
+      NAME,
+      "--ingest-domain",
+      "events.example.com",
+      "--mcp-domain",
+      "mcp.example.com",
+      "--access",
+      "--yes",
+    ]);
+    expect(textRes.code).toBe(0);
+    expect(textRes.stdout).toContain("Cloudflare Access:");
+    expect(textRes.stdout).toContain("ACCESS_AUD");
+    expect(textRes.stdout).toContain("CF-Access-Client-Id");
+    expect(textRes.stdout).toContain("CF-Access-Client-Secret");
+  });
+
+  it("can add Cloudflare Access to an already-complete instance (disabling lingering workers.dev) and is idempotent on re-run", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fake.zeroTrustEnabled = true;
+
+    // First deploy with --mcp-domain --keep-workers-dev (workers.dev still on).
+    expect(
+      (
+        await cf(fake, [
+          "init",
+          "--name",
+          NAME,
+          "--mcp-domain",
+          "mcp.example.com",
+          "--keep-workers-dev",
+          "--yes",
+        ])
+      ).code,
+    ).toBe(0);
+    expect(fake.workers.get(N.worker.mcp)?.workersDev).toBe(true);
+    const beforeSecrets = { ...fake.workers.get(N.worker.mcp)?.secrets };
+
+    // Add Access on the existing complete instance.
+    const addAccess = await cf(fake, [
+      "init",
+      "--name",
+      NAME,
+      "--access-allow",
+      "@acme.com",
+      "--yes",
+      "--json",
+    ]);
+    expect(addAccess.code).toBe(0);
+    const data = JSON.parse(addAccess.stdout) as {
+      ok: boolean;
+      status: string;
+      access: { app_id: string; aud: string; status: string; aud_set: boolean };
+    };
+    expect(data.ok).toBe(true);
+    expect(data.status).toBe("complete");
+    expect(data.access.status).toBe("created");
+    expect(data.access.aud_set).toBe(true);
+    // workers.dev was automatically turned off to prevent bypassing Access!
+    expect(fake.workers.get(N.worker.mcp)?.workersDev).toBe(false);
+    expect(fake.workers.get(N.worker.mcp)?.secrets).toEqual(beforeSecrets);
+
+    // Re-running with --access is idempotent: reports actual Cloudflare policies and skips no-op AUD step.
+    const rerun = await cf(fake, ["init", "--name", NAME, "--access", "--yes", "--json"]);
+    expect(rerun.code).toBe(0);
+    const rerunData = JSON.parse(rerun.stdout) as {
+      access: { app_id: string; status: string; policies: string[] };
+      steps: { id: string; status: string }[];
+    };
+    expect(rerunData.access.app_id).toBe(data.access.app_id);
+    expect(rerunData.access.status).toBe("exists");
+    // Truthfully reports the existing app's policies from Cloudflare, not computed from --access alone (P1-3).
+    expect(rerunData.access.policies).toEqual(["Allow team", "Allow Service Tokens"]);
+    expect(rerunData.steps.find((s) => s.id === "access_aud")?.status).toBe("exists");
+    expect(fake.accessApps).toHaveLength(1);
+
+    // Passing --access-allow against an existing Access app fails closed rather than silently ignoring it (P1-3).
+    const modify = await cf(fake, [
+      "init",
+      "--name",
+      NAME,
+      "--access-allow",
+      "@other.com",
+      "--yes",
+    ]);
+    expect(modify.code).toBe(1);
+    expect(modify.stderr).toContain("does not overwrite existing Access policies");
+  });
+
+  it("rolls back newly created Access app on PATCH failure (preserving credentials) and honors --teardown-on-failure (P2-4)", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fake.zeroTrustEnabled = true;
+
+    const res = await cf(
+      fake,
+      [
+        "init",
+        "--name",
+        NAME,
+        "--mcp-domain",
+        "mcp.example.com",
+        "--access-allow",
+        "@acme.com",
+        "--yes",
+        "--json",
+      ],
+      {
+        fetch: async (input, init) => {
+          const u =
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (u.endsWith(`/workers/scripts/${N.worker.mcp}/settings`) && init?.method === "PATCH") {
+            return Response.json(
+              {
+                success: false,
+                result: null,
+                errors: [{ code: 10000, message: "settings failed" }],
+              },
+              { status: 500 },
+            );
+          }
+          return fake.fetch(input, init);
+        },
+      },
+    );
+    expect(res.code).toBe(1);
+    const data = JSON.parse(res.stdout) as {
+      ok: boolean;
+      deployment_complete: boolean;
+      verified: boolean;
+      failed_step: string;
+      error: string;
+      credentials: { write_key: string; mcp_token: string };
+      access?: { app_id: string; aud_set: boolean };
+      torn_down: boolean;
+    };
+    expect(data.ok).toBe(false);
+    expect(data.deployment_complete).toBe(true);
+    expect(data.verified).toBe(true);
+    expect(data.failed_step).toBe("cloudflare_access");
+    expect(data.error).toContain("rolled back newly created Access app");
+    expect(data.credentials.write_key).toMatch(/^hk_/);
+    // Newly created app was rolled back so MCP is not locked without ACCESS_AUD.
+    expect(data.access).toBeUndefined();
+    expect(fake.accessApps).toEqual([]);
+    expect(data.torn_down).toBe(false);
+
+    // With --teardown-on-failure on a fresh deploy, everything including the Access app is torn down!
+    const fake2 = new FakeCloudflare();
+    fake2.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fake2.zeroTrustEnabled = true;
+    const tdRes = await cf(
+      fake2,
+      [
+        "init",
+        "--name",
+        NAME,
+        "--mcp-domain",
+        "mcp.example.com",
+        "--access",
+        "--teardown-on-failure",
+        "--yes",
+        "--json",
+      ],
+      {
+        fetch: async (input, init) => {
+          const u =
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (u.endsWith(`/workers/scripts/${N.worker.mcp}/settings`) && init?.method === "PATCH") {
+            return Response.json(
+              {
+                success: false,
+                result: null,
+                errors: [{ code: 10000, message: "settings failed" }],
+              },
+              { status: 500 },
+            );
+          }
+          return fake2.fetch(input, init);
+        },
+      },
+    );
+    expect(tdRes.code).toBe(1);
+    const tdData = JSON.parse(tdRes.stdout) as { torn_down: boolean };
+    expect(tdData.torn_down).toBe(true);
+    expect(fake2.inventory()).toEqual([]);
+  });
+});
+
+describe("D10 Cloudflare Access in guided interactive cf init", () => {
+  it("guides Custom Domains -> Cloudflare Access end-to-end and updates MCP snippets", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fake.zeroTrustEnabled = true;
+
+    const res = await cf(fake, ["init", "--name", NAME], {
+      interactive: true,
+      answers: [
+        "default", // project
+        "", // standard quota
+        "y", // confirm deployment
+        "y", // attach Custom Domains
+        "events.example.com", // ingest domain
+        "mcp.example.com", // mcp domain
+        "y", // disable workers.dev
+        "y", // protect mcp.example.com with Cloudflare Access
+        "@acme.com", // allowed email domain
+      ],
+    });
+    expect(res.code).toBe(0);
+    expect(fake.accessApps).toHaveLength(1);
+    expect(fake.accessApps[0]?.name).toBe(N.worker.mcp);
+    expect(res.stdout).toContain("Cloudflare Access:");
+    expect(res.stdout).toContain("CF-Access-Client-Id");
+  });
+
+  it("Ctrl+C during optional Access prompt skips Access without losing deployed credentials", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fake.zeroTrustEnabled = true;
+
+    const res = await cf(fake, ["init", "--name", NAME], {
+      interactive: true,
+      answers: [
+        "default", // project
+        "", // standard quota
+        "y", // confirm deployment
+        "y", // attach Custom Domains
+        "events.example.com", // ingest domain
+        "mcp.example.com", // mcp domain
+        "y", // disable workers.dev
+        CANCEL_ANSWER, // Ctrl+C at Cloudflare Access prompt
+      ],
+    });
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("Write key   hk_");
+    expect(res.stderr).toContain("Cloudflare Access setup skipped");
+    expect(fake.accessApps).toEqual([]);
+  });
+});
+
+describe("D10 cf status, cf upgrade, and cf teardown with Cloudflare Access", () => {
+  it("cf status shows Access row and Access-protected /healthz; cf upgrade succeeds against Access-protected MCP", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fake.zeroTrustEnabled = true;
+
+    expect(
+      (
+        await cf(fake, [
+          "init",
+          "--name",
+          NAME,
+          "--ingest-domain",
+          "events.example.com",
+          "--mcp-domain",
+          "mcp.example.com",
+          "--access-allow",
+          "@acme.com",
+          "--yes",
+        ])
+      ).code,
+    ).toBe(0);
+
+    const stText = await cf(fake, ["status", "--name", NAME]);
+    expect(stText.code).toBe(0);
+    expect(stText.stdout).toContain("access");
+    expect(stText.stdout).toContain("ACCESS_AUD matched");
+    expect(stText.stdout).toContain("HTTP 302 (Access-protected)");
+
+    const stJson = await cf(fake, ["status", "--name", NAME, "--json"]);
+    expect(stJson.code).toBe(0);
+    const parsed = JSON.parse(stJson.stdout) as {
+      access: { aud: string | null; readable: boolean; apps: { domain: string; aud: string }[] };
+      workers: { mcp: { healthz: string } };
+    };
+    expect(parsed.access.readable).toBe(true);
+    expect(parsed.access.apps).toHaveLength(1);
+    expect(parsed.access.aud).toBe(parsed.access.apps[0]?.aud);
+    expect(parsed.workers.mcp.healthz).toBe("HTTP 302 (Access-protected)");
+
+    // cf upgrade must succeed when MCP returns 302 Access challenge!
+    const up = await cf(fake, ["upgrade", "--name", NAME, "--json"]);
+    expect(up.code).toBe(0);
+    const upJson = JSON.parse(up.stdout) as {
+      ok: boolean;
+      verified: string[];
+      health_skipped: string[];
+    };
+    expect(upJson.ok).toBe(true);
+    expect(upJson.verified).toEqual(["ingest", "mcp", "jobs"]);
+    expect(upJson.health_skipped).toEqual(["jobs"]);
+  });
+
+  it("cf teardown deletes instance Access app while preserving foreign Access apps, and warns if Access is unreadable", async () => {
+    const fake = new FakeCloudflare();
+    fake.seedForeign();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fake.zeroTrustEnabled = true;
+    fake.accessApps.push({
+      id: "app-foreign",
+      name: "hapsu-mcp-staging",
+      domain: "mcp-staging.example.com",
+      aud: "aud_foreign",
+      type: "self_hosted",
+      policies: [],
+    });
+    const foreignInventory = fake.inventory();
+
+    expect(
+      (
+        await cf(fake, [
+          "init",
+          "--name",
+          NAME,
+          "--ingest-domain",
+          "events.example.com",
+          "--mcp-domain",
+          "mcp.example.com",
+          "--access",
+          "--yes",
+        ])
+      ).code,
+    ).toBe(0);
+    expect(fake.accessApps).toHaveLength(2);
+
+    const td = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"]);
+    expect(td.code).toBe(0);
+    const tdData = JSON.parse(td.stdout) as { ok: boolean; deleted: string[]; leftovers: string[] };
+    expect(tdData.ok).toBe(true);
+    expect(tdData.leftovers).toEqual([]);
+    expect(tdData.deleted.some((l) => l.includes("access") && l.includes("mcp.example.com"))).toBe(
+      true,
+    );
+    expect(fake.accessApps.map((a) => a.name)).toEqual(["hapsu-mcp-staging"]);
+    expect(fake.inventory()).toEqual(foreignInventory);
+
+    // Warning when ACCESS_AUD is set on MCP Worker but teardown token lacks Access read permission.
+    const fake2 = new FakeCloudflare();
+    fake2.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fake2.zeroTrustEnabled = true;
+    expect(
+      (
+        await cf(fake2, [
+          "init",
+          "--name",
+          NAME,
+          "--mcp-domain",
+          "mcp.example.com",
+          "--access",
+          "--yes",
+        ])
+      ).code,
+    ).toBe(0);
+    fake2.deny.add("/access/apps");
+    const tdDenied = await cf(fake2, ["teardown", "--name", NAME, "--yes"]);
+    expect(tdDenied.code).toBe(0);
+    expect(tdDenied.stderr).toContain(
+      "had ACCESS_AUD set, but Cloudflare Access applications could not be listed",
+    );
+    // Completion line must NOT claim "no ... Access application" when Access was unreadable (P2-3).
+    expect(tdDenied.stdout).not.toContain("Access application");
+  });
+
+  it("discover() downgrades any /access/apps API error (500, 400, 401) so non-Access status/teardown never break (P1-2, P2-3)", async () => {
+    const fake = new FakeCloudflare();
+    expect((await cf(fake, ["init", "--name", NAME, "--yes"])).code).toBe(0);
+
+    for (const [status, body] of [
+      [500, { success: false, result: null, errors: [{ code: 10000, message: "internal" }] }],
+      [
+        400,
+        {
+          success: false,
+          result: null,
+          errors: [{ code: 12130, message: "access.api.error.not_enabled" }],
+        },
+      ],
+      [401, { success: false, result: null, errors: [{ code: 10000, message: "unauthorized" }] }],
+    ] as const) {
+      const st = await cf(fake, ["status", "--name", NAME, "--json"], {
+        fetch: async (input, init) => {
+          const u =
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (u.includes("/access/apps")) return Response.json(body, { status });
+          return fake.fetch(input, init);
+        },
+      });
+      expect(st.code).toBe(0);
+      const parsed = JSON.parse(st.stdout) as { access: { readable: boolean } };
+      expect(parsed.access.readable).toBe(false);
+    }
+
+    // Teardown also succeeds and warns honestly when /access/apps returns 500.
+    const td = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"], {
+      fetch: async (input, init) => {
+        const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (u.includes("/access/apps")) {
+          return Response.json(
+            { success: false, result: null, errors: [{ code: 10000, message: "internal" }] },
+            { status: 500 },
+          );
+        }
+        return fake.fetch(input, init);
+      },
+    });
+    expect(td.code).toBe(0);
+    const tdJson = JSON.parse(td.stdout) as {
+      ok: boolean;
+      access_checked: boolean;
+      warnings: string[];
+    };
+    expect(tdJson.ok).toBe(true);
+    expect(tdJson.access_checked).toBe(false);
+    expect(
+      tdJson.warnings.some((w) =>
+        w.includes("Cloudflare Access applications could not be checked"),
+      ),
+    ).toBe(true);
+  });
+
+  it("detects wildcard and path-scoped foreign Access apps, validates challenge redirects, and preserves ACCESS_AUD on recovery redeploy (P2-1, P2-2, P2-6, P2-7)", async () => {
+    // P2-7: reject spoofed redirect URL and mismatched kid
+    expect(
+      isAccessChallengeResponse(
+        new Response(null, {
+          status: 302,
+          headers: { location: "https://evil.example/?next=cloudflareaccess.com" },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isAccessChallengeResponse(
+        new Response(null, {
+          status: 302,
+          headers: {
+            location: "https://team.cloudflareaccess.com/cdn-cgi/access/login/x?kid=other",
+          },
+        }),
+        "expected-aud",
+      ),
+    ).toBe(false);
+    expect(
+      isAccessChallengeResponse(
+        new Response(null, {
+          status: 302,
+          headers: {
+            location: "https://team.cloudflareaccess.com/cdn-cgi/access/login/x?kid=expected-aud",
+          },
+        }),
+        "expected-aud",
+      ),
+    ).toBe(true);
+
+    // P2-6: wildcard and path-scoped foreign apps are caught before deploy
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fake.zeroTrustEnabled = true;
+    fake.accessApps.push({
+      id: "app-wild",
+      name: "company-wildcard",
+      domain: "*.example.com",
+      aud: "aud_wild",
+      type: "self_hosted",
+      policies: [],
+    });
+    const wildRes = await cf(fake, [
+      "init",
+      "--name",
+      NAME,
+      "--mcp-domain",
+      "mcp.example.com",
+      "--access",
+      "--yes",
+    ]);
+    expect(wildRes.code).toBe(1);
+    expect(wildRes.stderr).toContain("company-wildcard");
+    fake.accessApps.length = 0;
+
+    fake.accessApps.push({
+      id: "app-path",
+      name: "path-scoped",
+      domain: "mcp.example.com/mcp",
+      aud: "aud_path",
+      type: "self_hosted",
+      policies: [],
+    });
+    const pathRes = await cf(fake, [
+      "init",
+      "--name",
+      NAME,
+      "--mcp-domain",
+      "mcp.example.com",
+      "--access",
+      "--yes",
+    ]);
+    expect(pathRes.code).toBe(1);
+    expect(pathRes.stderr).toContain("path-scoped");
+    fake.accessApps.length = 0;
+
+    // P2-1 + P2-2: deploy with Access, verify upgrade text says edge challenge only, then force
+    // a recovery redeploy of MCP Worker and verify ACCESS_AUD is preserved and init succeeds!
+    expect(
+      (
+        await cf(fake, [
+          "init",
+          "--name",
+          NAME,
+          "--ingest-domain",
+          "events.example.com",
+          "--mcp-domain",
+          "mcp.example.com",
+          "--access",
+          "--yes",
+        ])
+      ).code,
+    ).toBe(0);
+    const savedAud = (fake.workers.get(N.worker.mcp)?.config.vars as Record<string, string>)
+      ?.ACCESS_AUD;
+    expect(savedAud).toBeTruthy();
+
+    const upText = await cf(fake, ["upgrade", "--name", NAME]);
+    expect(upText.code).toBe(0);
+    expect(upText.stdout).toContain("mcp (Access-protected: edge challenge only)");
+
+    // Drop one MCP secret to force recovery redeploy of MCP Worker (workersComplete === false).
+    const mcpW = fake.workers.get(N.worker.mcp);
+    if (mcpW) delete mcpW.secrets.MCP_AUTH_TOKENS;
+    const repair = await cf(fake, ["init", "--name", NAME, "--yes"]);
+    expect(repair.code).toBe(0);
+    expect(
+      (fake.workers.get(N.worker.mcp)?.config.vars as Record<string, string>)?.ACCESS_AUD,
+    ).toBe(savedAud);
+  });
+
+  it("includes Access edit permission in guided deploy token URL when --access flag is passed (P2-8)", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fake.zeroTrustEnabled = true;
+    const opened: string[] = [];
+    const res = await run(["init", "--name", NAME, "--mcp-domain", "mcp.example.com", "--access"], {
+      env: {},
+      interactive: true,
+      fetch: fake.fetch,
+      answers: [
+        "y", // open browser for deploy token
+        CANCEL_ANSWER, // cancel at password prompt
+      ],
+      cf: deps(fake, {
+        openBrowser: async (u) => {
+          opened.push(u);
+          return true;
+        },
+      }),
+    });
+    expect(res.code).toBe(1);
+    expect(opened).toHaveLength(1);
+    const keys = JSON.parse(
+      new URL(opened[0] as string).searchParams.get("permissionGroupKeys") ?? "[]",
+    ) as { key: string; type: string }[];
+    expect(keys).toContainEqual({ key: "access", type: "edit" });
+    expect(res.stderr).toContain("Access: Apps and Policies");
+  });
+
+  it("switches Retry command from --access-allow to --access when the Access app remains after verify failure (P2-N1)", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fake.zeroTrustEnabled = true;
+
+    // Make /mcp return 200 instead of Access 302 so access_verify fails while app + ACCESS_AUD remain.
+    const res = await cf(
+      fake,
+      [
+        "init",
+        "--name",
+        NAME,
+        "--mcp-domain",
+        "mcp.example.com",
+        "--access-allow",
+        "@acme.com",
+        "--verify-timeout",
+        "0",
+        "--yes",
+      ],
+      {
+        fetch: async (input, init) => {
+          const u =
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (u === "https://mcp.example.com/mcp")
+            return new Response("not yet protected", { status: 200 });
+          return fake.fetch(input, init);
+        },
+      },
+    );
+    expect(res.code).toBe(1);
+    expect(fake.accessApps).toHaveLength(1);
+    expect(res.stderr).toContain("Retry with: hapsu init");
+    expect(res.stderr).toContain("--access");
+    expect(res.stderr).not.toContain(
+      "Retry with: hapsu init --name hapsu-d10-abc123 --mcp-domain mcp.example.com --access-allow",
+    );
+
+    // Re-running with `--access` succeeds!
+    const retry = await cf(fake, [
+      "init",
+      "--name",
+      NAME,
+      "--mcp-domain",
+      "mcp.example.com",
+      "--access",
+      "--yes",
+    ]);
+    expect(retry.code).toBe(0);
+  });
+});

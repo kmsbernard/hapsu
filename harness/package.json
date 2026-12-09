@@ -1,0 +1,35 @@
+{
+  "name": "@hapsu/harness",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./core/index.ts",
+    "./core": "./core/index.ts",
+    "./protocols": "./protocols/index.ts",
+    "./runtimes": "./runtimes/index.ts",
+    "./services": "./services/index.ts",
+    "./import-specs": "./services/import-specs.ts",
+    "./import": "./import/index.ts",
+    "./state-dir": "./cli/state-dir.ts",
+    "./ledger": "./cli/ledger.ts",
+    "./recorder-proxy": "./cli/recorder-proxy.ts",
+    "./reporters/level1": "./reporters/level1-reporter.ts",
+    "./reporters/quality": "./reporters/quality-reporter.ts",
+    "./quality": "./quality/index.ts",
+    "./credentials.json": "./credentials.json"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hapsu/core": "workspace:*",
+    "@hapsu/schema": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.0"
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "format": 2,
+  "scenario": "buffered-batch",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "python",
+    "package": "mixpanel",
+    "version": "5.6.0"
+  },
+  "received_at": "2026-12-05T17:07:53.339Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/track",
+    "query": "",
+    "headers": {
+      "user-agent": "python-requests/2.34.2",
+      "content-type": "application/x-www-form-urlencoded"
+    },
+    "body_base64": "ZGF0YT0lNUIlN0IlMjJldmVudCUyMiUzQSUyMmJhdGNoX2V2ZW50XzElMjIlMkMlMjJwcm9wZXJ0aWVzJTIyJTNBJTdCJTIydG9rZW4lMjIlM0ElMjJGQUtFX01JWFBBTkVMX1RPS0VOX3B5dGhvbjAwMDAwMSUyMiUyQyUyMmRpc3RpbmN0X2lkJTIyJTNBJTIybXAtcHktYmF0Y2gtdXNlciUyMiUyQyUyMnRpbWUlMjIlM0ExNzk2NDkwNDczLjMzNzk3JTJDJTIyJTI0aW5zZXJ0X2lkJTIyJTNBJTIyNDZlYWUyOTQtZmY1Yy01YTViLWFmNzYtMTdiZWM5NjUzOTUwJTIyJTJDJTIybXBfbGliJTIyJTNBJTIycHl0aG9uJTIyJTJDJTIyJTI0bGliX3ZlcnNpb24lMjIlM0ElMjI1LjYuMCUyMiUyQyUyMnNlcSUyMiUzQTElMkMlMjJoYXBzdV9zdGVwJTIyJTNBJTIybXAtYmF0Y2glMjMxJTIyJTdEJTdEJTJDJTdCJTIyZXZlbnQlMjIlM0ElMjJiYXRjaF9ldmVudF8yJTIyJTJDJTIycHJvcGVydGllcyUyMiUzQSU3QiUyMnRva2VuJTIyJTNBJTIyRkFLRV9NSVhQQU5FTF9UT0tFTl9weXRob24wMDAwMDElMjIlMkMlMjJkaXN0aW5jdF9pZCUyMiUzQSUyMm1wLXB5LWJhdGNoLXVzZXIlMjIlMkMlMjJ0aW1lJTIyJTNBMTc5NjQ5MDQ3My4zMzc5ODcyJTJDJTIyJTI0aW5zZXJ0X2lkJTIyJTNBJTIyZGNkODE0NjMtYjg1Mi01NGE4LWFmNmMtNGI0MTUxMTI4NjQxJTIyJTJDJTIybXBfbGliJTIyJTNBJTIycHl0aG9uJTIyJTJDJTIyJTI0bGliX3ZlcnNpb24lMjIlM0ElMjI1LjYuMCUyMiUyQyUyMnNlcSUyMiUzQTIlMkMlMjJoYXBzdV9zdGVwJTIyJTNBJTIybXAtYmF0Y2glMjMyJTIyJTdEJTdEJTVEJnZlcmJvc2U9MSZpcD0w",
+    "body_text": "data=%5B%7B%22event%22%3A%22batch_event_1%22%2C%22properties%22%3A%7B%22token%22%3A%22FAKE_MIXPANEL_TOKEN_python000001%22%2C%22distinct_id%22%3A%22mp-py-batch-user%22%2C%22time%22%3A1796490473.33797%2C%22%24insert_id%22%3A%2246eae294-ff5c-5a5b-af76-17bec9653950%22%2C%22mp_lib%22%3A%22python%22%2C%22%24lib_version%22%3A%225.6.0%22%2C%22seq%22%3A1%2C%22hapsu_step%22%3A%22mp-batch%231%22%7D%7D%2C%7B%22event%22%3A%22batch_event_2%22%2C%22properties%22%3A%7B%22token%22%3A%22FAKE_MIXPANEL_TOKEN_python000001%22%2C%22distinct_id%22%3A%22mp-py-batch-user%22%2C%22time%22%3A1796490473.3379872%2C%22%24insert_id%22%3A%22dcd81463-b852-54a8-af6c-4b4151128641%22%2C%22mp_lib%22%3A%22python%22%2C%22%24lib_version%22%3A%225.6.0%22%2C%22seq%22%3A2%2C%22hapsu_step%22%3A%22mp-batch%232%22%7D%7D%5D&verbose=1&ip=0"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

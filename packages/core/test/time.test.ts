@@ -8,6 +8,7 @@ import {
   resolveTime,
   type TimeInput,
 } from "../src/index.ts";
+import { MAX_TIMESTAMP_US, MIN_TIMESTAMP_US } from "../src/time.ts";
 
 const MS = 1_000;
 const SEC = 1_000_000;
@@ -102,7 +103,34 @@ interface Row {
   sent: number | null;
 }
 
+// spec: 6.3.time
 // One case per row and per parenthetical branch of the brief's decision table (6.3).
+// biome-ignore lint/suspicious/noExportsInTest: the row checker reads this literal; no test file imports it
+export const COVERED_ROWS = [
+  "6.3.time#present",
+  "6.3.time#present-2",
+  "6.3.time#absent-parse-failure-out-of-range",
+] as const;
+
+/** Map a case name onto the decision-table row it asserts. Offset cases follow the row they enter. */
+function rowOf(name: string): (typeof COVERED_ROWS)[number] {
+  if (
+    name.startsWith("row 1") ||
+    name === "offset: derived original_at goes through row 1" ||
+    name === "offset: fractional milliseconds round to microseconds"
+  ) {
+    return "6.3.time#present";
+  }
+  if (
+    name.startsWith("row 2") ||
+    name === "offset: with $ignore_sent_at=true goes through row 2" ||
+    name === "offset: ignored when timestamp is present"
+  ) {
+    return "6.3.time#present-2";
+  }
+  return "6.3.time#absent-parse-failure-out-of-range";
+}
+
 const decisionTable: Row[] = [
   // Row 1: original_at and sent_at, $ignore_sent_at false.
   {
@@ -376,15 +404,19 @@ const decisionTable: Row[] = [
 ];
 
 describe("resolveTime decision table", () => {
-  it.each(decisionTable)("$name", ({ input, occurred, basis, original, sent }) => {
-    const { columns } = resolveTime({ receivedAt: RECEIVED, ...input });
-    expect(columns).toEqual({
-      received_at: "2026-11-29T00:00:00.000000Z",
-      occurred_at: at(occurred),
-      time_basis: basis,
-      original_at: original === null ? null : at(original),
-      sent_at: sent === null ? null : at(sent),
-    });
+  it.each(COVERED_ROWS)("%s", (rowId) => {
+    const cases = decisionTable.filter((row) => rowOf(row.name) === rowId);
+    expect(cases.length, rowId).toBeGreaterThan(0);
+    for (const { input, occurred, basis, original, sent } of cases) {
+      const { columns } = resolveTime({ receivedAt: RECEIVED, ...input });
+      expect(columns).toEqual({
+        received_at: "2026-11-29T00:00:00.000000Z",
+        occurred_at: at(occurred),
+        time_basis: basis,
+        original_at: original === null ? null : at(original),
+        sent_at: sent === null ? null : at(sent),
+      });
+    }
   });
 
   it("throws on an invalid receivedAt (a caller bug, not client input)", () => {
@@ -530,5 +562,40 @@ describe("resolveTime invariant (property-style)", () => {
       normalization_version: 1,
     };
     expect(eventsRowSchema.safeParse(row).success).toBe(true);
+  });
+
+  it("preserves exact microsecond precision when receivedAtMicros is supplied", () => {
+    const micros = R + 123_456; // 2026-11-29T00:00:00.123456Z
+    const { columns } = resolveTime({
+      receivedAt: new Date(0), // overridden by receivedAtMicros
+      receivedAtMicros: micros,
+      originalAt: "2026-11-29T00:05:00.123456Z", // exact +5 min boundary at microsecond resolution
+      sentAt: undefined,
+    });
+    expect(columns.received_at).toBe("2026-11-29T00:00:00.123456Z");
+    expect(columns.occurred_at).toBe("2026-11-29T00:05:00.123456Z");
+    expect(columns.time_basis).toBe("client");
+
+    const future = resolveTime({
+      receivedAt: new Date(0),
+      receivedAtMicros: micros,
+      originalAt: "2026-11-29T00:05:00.123457Z", // 1µs over +5 min
+      sentAt: undefined,
+    });
+    expect(future.columns.occurred_at).toBe("2026-11-29T00:00:00.123456Z");
+    expect(future.columns.time_basis).toBe("reset_future");
+  });
+
+  it("rejects out-of-range or non-integer receivedAtMicros", () => {
+    for (const bad of [Number.NaN, 1.5, MIN_TIMESTAMP_US - 1, MAX_TIMESTAMP_US]) {
+      expect(() =>
+        resolveTime({
+          receivedAt: RECEIVED,
+          receivedAtMicros: bad,
+          originalAt: "2026-11-28T12:00:00Z",
+          sentAt: undefined,
+        }),
+      ).toThrow(RangeError);
+    }
   });
 });

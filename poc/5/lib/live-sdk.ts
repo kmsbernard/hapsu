@@ -57,6 +57,54 @@ function isGzipBytes(buf: Uint8Array): boolean {
   return buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
 }
 
+function isFixtureRequestFile(name: string): boolean {
+  return name.endsWith(".json") && !name.endsWith(".rows.json") && !name.endsWith(".meta.json");
+}
+
+interface LiveFixtureFile {
+  readonly format?: number;
+  readonly method?: string;
+  readonly path?: string;
+  readonly headers?: Record<string, string>;
+  readonly body?: unknown;
+  readonly request?: {
+    readonly method?: string;
+    readonly path?: string;
+    readonly headers?: Record<string, string>;
+    readonly body_base64?: string;
+    readonly body_text?: string | null;
+  };
+}
+
+function readLiveFixture(file: string): {
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  body: Record<string, unknown> | null;
+} {
+  const raw = JSON.parse(readFileSync(file, "utf8")) as LiveFixtureFile;
+  const request = raw.format === 2 ? raw.request : undefined;
+  const method = (request?.method ?? raw.method ?? "POST").toUpperCase();
+  const path = request?.path ?? raw.path ?? "";
+  const headers = request?.headers ?? raw.headers ?? {};
+  let text: string | null = null;
+  if (typeof request?.body_text === "string" && request.body_text.length > 0) {
+    text = request.body_text;
+  } else if (typeof request?.body_base64 === "string" && request.body_base64.length > 0) {
+    const bytes = new Uint8Array(Buffer.from(request.body_base64, "base64"));
+    const plain = isGzipBytes(bytes) ? gunzipSync(bytes) : bytes;
+    text = Buffer.from(plain).toString("utf8");
+  } else if (typeof raw.body === "string") {
+    text = raw.body;
+  }
+  const parsed = text
+    ? (JSON.parse(text) as Record<string, unknown>)
+    : raw.body && typeof raw.body === "object" && !Array.isArray(raw.body)
+      ? (raw.body as Record<string, unknown>)
+      : null;
+  return { method, path, headers, body: parsed };
+}
+
 function rewriteSegmentEvent(
   event: Record<string, unknown>,
   writeKey: string,
@@ -124,51 +172,40 @@ function prepareRnReplayRequests(
     {
       sdkLabel: "segment-rn-android",
       protocol: "segment",
-      dir: "fixtures/segment/react-native/2.24.2/recorded-android",
+      dir: "fixtures/segment/rn-android/2.24.2/recorded-android",
     },
     {
       sdkLabel: "segment-rn-ios",
       protocol: "segment",
-      dir: "fixtures/segment/react-native/2.24.2/recorded-ios",
+      dir: "fixtures/segment/rn-ios/2.24.2/recorded-ios",
     },
     {
       sdkLabel: "posthog-rn-android",
       protocol: "posthog",
-      dir: "fixtures/posthog/react-native/4.87.3/recorded-android",
+      dir: "fixtures/posthog/rn-android/4.87.3/recorded-android",
     },
     {
       sdkLabel: "posthog-rn-ios",
       protocol: "posthog",
-      dir: "fixtures/posthog/react-native/4.87.3/recorded-ios",
+      dir: "fixtures/posthog/rn-ios/4.87.3/recorded-ios",
     },
   ];
 
   for (const spec of specs) {
     const absDir = join(repoRoot, spec.dir);
-    const files = readdirSync(absDir)
-      .filter((f) => f.endsWith(".json"))
-      .sort();
+    const files = readdirSync(absDir).filter(isFixtureRequestFile).sort();
     for (const file of files) {
-      const raw = JSON.parse(readFileSync(join(absDir, file), "utf8")) as {
-        method?: string;
-        path?: string;
-        headers?: Record<string, string>;
-        body?: unknown;
-      };
-      if ((raw.method ?? "POST").toUpperCase() !== "POST") continue;
-      const path = raw.path ?? (spec.protocol === "segment" ? "/v1/b" : "/batch/");
-      const parsedBody =
-        typeof raw.body === "string"
-          ? (JSON.parse(raw.body) as Record<string, unknown>)
-          : ((raw.body ?? {}) as Record<string, unknown>);
-      const batch = Array.isArray(parsedBody.batch)
-        ? (parsedBody.batch as Record<string, unknown>[])
+      const raw = readLiveFixture(join(absDir, file));
+      if (raw.method !== "POST" || !raw.body) continue;
+      const path = raw.path || (spec.protocol === "segment" ? "/v1/b" : "/batch/");
+      const batch = Array.isArray(raw.body.batch)
+        ? (raw.body.batch as Record<string, unknown>[])
         : [];
       if (batch.length === 0) continue;
 
       if (spec.protocol === "segment") {
         const rewritten = {
-          ...parsedBody,
+          ...raw.body,
           writeKey,
           sentAt: nowIso,
           batch: batch.map((e) => rewriteSegmentEvent(e, writeKey, runTag, spec.sdkLabel, nowIso)),
@@ -177,7 +214,7 @@ function prepareRnReplayRequests(
           "content-type": "application/json",
           authorization: `Basic ${Buffer.from(`${writeKey}:`).toString("base64")}`,
         };
-        if (raw.headers?.["user-agent"]) headers["user-agent"] = raw.headers["user-agent"];
+        if (raw.headers["user-agent"]) headers["user-agent"] = raw.headers["user-agent"];
         prepared.push({
           sdkLabel: spec.sdkLabel,
           protocol: "segment",
@@ -188,13 +225,13 @@ function prepareRnReplayRequests(
         });
       } else {
         const rewritten = {
-          ...parsedBody,
+          ...raw.body,
           api_key: writeKey,
           sent_at: nowIso,
           batch: batch.map((e) => rewritePostHogEvent(e, writeKey, runTag, spec.sdkLabel, nowIso)),
         };
         const headers: Record<string, string> = { "content-type": "application/json" };
-        if (raw.headers?.["user-agent"]) headers["user-agent"] = raw.headers["user-agent"];
+        if (raw.headers["user-agent"]) headers["user-agent"] = raw.headers["user-agent"];
         prepared.push({
           sdkLabel: spec.sdkLabel,
           protocol: "posthog",
@@ -216,71 +253,80 @@ function prepareWebReplayRequests(
   nowIso: string,
 ): ReplayPreparedRequest[] {
   const prepared: ReplayPreparedRequest[] = [];
-  const webDir = join(repoRoot, "apps/ingest/test/fixtures/recorded-web");
-  const files = [
-    { file: "segment-desktop.json", sdkLabel: "segment-web", protocol: "segment" as const },
-    { file: "segment-iphone.json", sdkLabel: "segment-web", protocol: "segment" as const },
-    { file: "posthog-desktop.json", sdkLabel: "posthog-web", protocol: "posthog" as const },
-    { file: "posthog-iphone.json", sdkLabel: "posthog-web", protocol: "posthog" as const },
+  const dirs = [
+    {
+      dir: "fixtures/segment/web/1.84.4/recorded",
+      sdkLabel: "segment-web",
+      protocol: "segment" as const,
+    },
+    {
+      dir: "fixtures/posthog/web/1.455.4/recorded",
+      sdkLabel: "posthog-web",
+      protocol: "posthog" as const,
+    },
   ];
 
-  for (const spec of files) {
-    const fixture = JSON.parse(readFileSync(join(webDir, spec.file), "utf8")) as {
-      requests: Array<{
-        method: string;
-        path: string;
-        headers?: Record<string, string>;
-        raw_body_base64?: string;
-        decoded?: unknown;
-      }>;
-    };
-    for (const req of fixture.requests) {
-      if (req.method.toUpperCase() !== "POST") continue;
+  for (const spec of dirs) {
+    const absDir = join(repoRoot, spec.dir);
+    const files = readdirSync(absDir).filter(isFixtureRequestFile).sort();
+    for (const file of files) {
+      const req = readLiveFixture(join(absDir, file));
+      if (req.method !== "POST" || !req.body) continue;
       if (req.path.startsWith("/flags")) continue;
-      let decoded = req.decoded as Record<string, unknown> | undefined;
-      if (!decoded && req.raw_body_base64) {
-        const bytes = new Uint8Array(Buffer.from(req.raw_body_base64, "base64"));
-        const plain = isGzipBytes(bytes) ? gunzipSync(bytes) : bytes;
-        decoded = JSON.parse(Buffer.from(plain).toString("utf8")) as Record<string, unknown>;
-      }
-      if (!decoded || typeof decoded !== "object") continue;
 
       if (spec.protocol === "segment") {
-        const rewritten = rewriteSegmentEvent(decoded, writeKey, runTag, spec.sdkLabel, nowIso);
-        rewritten.writeKey = writeKey;
+        const batch = Array.isArray(req.body.batch)
+          ? (req.body.batch as Record<string, unknown>[])
+          : null;
+        const rewritten = batch
+          ? {
+              ...req.body,
+              writeKey,
+              sentAt: nowIso,
+              batch: batch.map((event) =>
+                rewriteSegmentEvent(event, writeKey, runTag, spec.sdkLabel, nowIso),
+              ),
+            }
+          : rewriteSegmentEvent(req.body, writeKey, runTag, spec.sdkLabel, nowIso);
+        if (!batch) rewritten.writeKey = writeKey;
         const headers: Record<string, string> = {
           "content-type": "application/json",
           authorization: `Basic ${Buffer.from(`${writeKey}:`).toString("base64")}`,
         };
-        if (req.headers?.["user-agent"]) headers["user-agent"] = req.headers["user-agent"];
+        if (req.headers["user-agent"]) headers["user-agent"] = req.headers["user-agent"];
         prepared.push({
           sdkLabel: spec.sdkLabel,
           protocol: "segment",
           path: req.path,
           headers,
           body: JSON.stringify(rewritten),
-          eventCount: 1,
+          eventCount: batch ? batch.length : 1,
         });
       } else {
-        const batch = Array.isArray(decoded.batch)
-          ? (decoded.batch as Record<string, unknown>[])
-          : [];
-        if (batch.length === 0) continue;
-        const rewritten = {
-          ...decoded,
-          api_key: writeKey,
-          sent_at: nowIso,
-          batch: batch.map((e) => rewritePostHogEvent(e, writeKey, runTag, spec.sdkLabel, nowIso)),
-        };
+        const batch = Array.isArray(req.body.batch)
+          ? (req.body.batch as Record<string, unknown>[])
+          : null;
+        if (batch && batch.length === 0) continue;
+        const events = batch ?? [req.body];
+        const rewritten = batch
+          ? {
+              ...req.body,
+              api_key: writeKey,
+              sent_at: nowIso,
+              batch: events.map((event) =>
+                rewritePostHogEvent(event, writeKey, runTag, spec.sdkLabel, nowIso),
+              ),
+            }
+          : rewritePostHogEvent(req.body, writeKey, runTag, spec.sdkLabel, nowIso);
         const headers: Record<string, string> = { "content-type": "application/json" };
-        if (req.headers?.["user-agent"]) headers["user-agent"] = req.headers["user-agent"];
+        if (req.headers["user-agent"]) headers["user-agent"] = req.headers["user-agent"];
         prepared.push({
           sdkLabel: spec.sdkLabel,
           protocol: "posthog",
-          path: "/batch/",
+          path: req.path || "/batch/",
           headers,
           body: JSON.stringify(rewritten),
-          eventCount: batch.length,
+          eventCount: events.length,
         });
       }
     }

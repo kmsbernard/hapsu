@@ -27,7 +27,7 @@ export const QUEUE_HELP = `Usage:
   hapsu queue-delete-user --list [--project <project-id>]
   hapsu queue-delete-user --cancel <request-id> [--dry-run]
 
-Queues a GDPR deletion of one user's events and identity edges. The weekly hapsu-cleanup run
+Queues a GDPR deletion of one user's events and identity edges. The weekly hapsu-jobs run
 deletes every queued user in one batch. Deletion cannot be undone.
 
 The request goes to ${DEFAULT_GDPR_PREFIX}${QUEUE_KEY} in your data bucket (the queue the job
@@ -231,7 +231,7 @@ function timing(now: Date): { next: string; through: string; lines: string } {
     next: isoSeconds(next),
     through,
     lines:
-      `When: the weekly hapsu-cleanup run (cron "${WEEKLY_CRON}", UTC) claims it; next run ${isoSeconds(next)}.\n` +
+      `When: the weekly hapsu-jobs run (cron "${WEEKLY_CRON}", UTC) claims it; next run ${isoSeconds(next)}.\n` +
       `  That run deletes the user's rows in partitions through ${through} (closed 48 hours before\n` +
       "  the run). Rows in newer partitions are deleted by a following weekly run. Deleted files are\n" +
       "  removed from storage about a day after each rewrite (snapshot expiry).\n" +

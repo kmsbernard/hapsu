@@ -3,36 +3,29 @@
 // are recorded from the real SDK; React Native captures are constructed from SDK source (see
 // fixtures/segment/README.md).
 import { NORMALIZATION_VERSION } from "@hapsu/core";
+import type { Format2FixtureFile } from "@hapsu/harness/core";
 import type { EventsRow, IdentityEdgesRow } from "@hapsu/schema";
 import { describe, expect, it } from "vitest";
-import pyAllTypes from "../../../../../fixtures/segment/python/2.4.0/batch-all-types-gzip.json";
-import pyNumericIds from "../../../../../fixtures/segment/python/2.4.0/batch-numeric-ids-plain.json";
-import rnAndroid from "../../../../../fixtures/segment/react-native/2.20.5/batch-android.json";
-import rnIos from "../../../../../fixtures/segment/react-native/2.20.5/batch-ios.json";
+import pyAllTypes from "../../../../../fixtures/segment/python/2.4.0/recorded/batch-all-types-gzip.json";
+import pyNumericIds from "../../../../../fixtures/segment/python/2.4.0/recorded/batch-numeric-ids-plain.json";
+import rnAndroid from "../../../../../fixtures/segment/rn-legacy/2.20.5/constructed/batch-android.json";
+import rnIos from "../../../../../fixtures/segment/rn-legacy/2.20.5/constructed/batch-ios.json";
 import { segmentAdapter } from "../../../src/adapters/segment/index.ts";
 import type { Geo, NormalizeResult } from "../../../src/adapters/types.ts";
-import { bytes, expectSendable, PROJECT, request, SEOUL } from "./helpers.ts";
+import { expectSendable, PROJECT, request, SEOUL } from "./helpers.ts";
 
-interface Capture {
-  method: string;
-  path: string;
-  headers: Record<string, string>;
-  receivedAt: string;
-  body: Record<string, unknown>;
-}
-
-async function replay(capture: Capture, geo: Geo | null) {
+async function replay(capture: Format2FixtureFile, geo: Geo | null) {
   const route = segmentAdapter.ingestRoutes.find(
-    (r) => r.method === capture.method && r.path === capture.path,
+    (r) => r.method === capture.request.method && r.path === capture.request.path,
   );
-  if (!route) throw new Error(`no route for ${capture.path}`);
-  const info = request(capture.path, capture.headers);
+  if (!route) throw new Error(`no route for ${capture.request.path}`);
+  const info = request(capture.request.path, { ...capture.request.headers });
   const encoding = route.bodyEncoding(info);
-  const parsed = route.parse(info, bytes(capture.body));
+  const parsed = route.parse(info, new TextEncoder().encode(capture.request.body_text ?? ""));
   if (!parsed.ok) throw new Error(parsed.error.detail);
   const result: NormalizeResult = await route.normalize(parsed.payload, {
     projectId: PROJECT,
-    receivedAt: new Date(capture.receivedAt),
+    receivedAt: new Date(capture.received_at),
     geo,
   });
   expectSendable(result);
@@ -68,7 +61,7 @@ describe("segment-analytics-python 2.4.0 (recorded)", () => {
   };
 
   it("batch-all-types-gzip: every call type, server platform, no geo even when cf geo is known", async () => {
-    const { encoding, writeKey, result } = await replay(pyAllTypes as Capture, SEOUL);
+    const { encoding, writeKey, result } = await replay(pyAllTypes as Format2FixtureFile, SEOUL);
     expect(encoding).toBe("gzip");
     expect(writeKey).toBe("FAKE_WRITE_KEY_python");
     expect(result.rejected).toEqual([]);
@@ -197,7 +190,7 @@ describe("segment-analytics-python 2.4.0 (recorded)", () => {
   });
 
   it("batch-numeric-ids-plain: SDK-stringified numeric IDs, no gzip", async () => {
-    const { encoding, writeKey, result } = await replay(pyNumericIds as Capture, null);
+    const { encoding, writeKey, result } = await replay(pyNumericIds as Format2FixtureFile, null);
     expect(encoding).toBe("identity");
     expect(writeKey).toBe("FAKE_WRITE_KEY_python");
     const times = {
@@ -268,7 +261,7 @@ describe("@segment/analytics-react-native 2.20.5 (constructed from source)", () 
   });
 
   it("batch-ios: client platform columns, cf geo, repeated context.traits and _metadata dropped", async () => {
-    const { encoding, writeKey, result } = await replay(rnIos as Capture, SEOUL);
+    const { encoding, writeKey, result } = await replay(rnIos as Format2FixtureFile, SEOUL);
     expect(encoding).toBe("identity");
     expect(writeKey).toBe("FAKE_WRITE_KEY_rn");
     expect(result.rejected).toEqual([]);
@@ -398,7 +391,7 @@ describe("@segment/analytics-react-native 2.20.5 (constructed from source)", () 
   });
 
   it("batch-android: android platform, empty native strings stay in context", async () => {
-    const { result } = await replay(rnAndroid as Capture, {
+    const { result } = await replay(rnAndroid as Format2FixtureFile, {
       country: "T1",
       region: null,
       city: null,

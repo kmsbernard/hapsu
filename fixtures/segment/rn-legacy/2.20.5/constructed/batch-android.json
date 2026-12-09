@@ -1,0 +1,30 @@
+{
+  "format": 2,
+  "scenario": "batch-android",
+  "seq": 1,
+  "origin": "constructed",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-legacy",
+    "package": "@segment/analytics-react-native",
+    "version": "2.20.5"
+  },
+  "received_at": "2026-11-28T18:41:02.300Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/v1/b",
+    "query": "",
+    "headers": {
+      "content-type": "application/json; charset=utf-8"
+    },
+    "body_base64": "eyJiYXRjaCI6W3sidHlwZSI6InRyYWNrIiwiZXZlbnQiOiJTaWdudXAgU3RhcnRlZCIsInByb3BlcnRpZXMiOnt9LCJtZXNzYWdlSWQiOiI3YTFlMmIzYy00ZDVlLTRmNjAtODE3Mi05M2E0YjVjNmQ3MDEiLCJ0aW1lc3RhbXAiOiIyMDI2LTExLTI4VDE4OjQxOjAwLjAwMFoiLCJhbm9ueW1vdXNJZCI6InJuLWFub24tMiIsImNvbnRleHQiOnsiYXBwIjp7ImJ1aWxkIjoiNDIiLCJuYW1lIjoiSGFwc3UgRGVtbyIsIm5hbWVzcGFjZSI6ImRldi5oYXBzdS5kZW1vIiwidmVyc2lvbiI6IjEuNC4wIn0sImRldmljZSI6eyJpZCI6IiIsIm1hbnVmYWN0dXJlciI6Ikdvb2dsZSIsIm1vZGVsIjoiUGl4ZWwgOCIsIm5hbWUiOiJzaGliYSIsInR5cGUiOiJhbmRyb2lkIn0sImxpYnJhcnkiOnsibmFtZSI6ImFuYWx5dGljcy1yZWFjdC1uYXRpdmUiLCJ2ZXJzaW9uIjoiMi4yMC41In0sImxvY2FsZSI6ImtvLUtSIiwibmV0d29yayI6eyJjZWxsdWxhciI6ZmFsc2UsIndpZmkiOnRydWV9LCJvcyI6eyJuYW1lIjoiQW5kcm9pZCIsInZlcnNpb24iOiIxNSJ9LCJzY3JlZW4iOnsid2lkdGgiOjM5MywiaGVpZ2h0Ijo4NTIsImRlbnNpdHkiOjN9LCJ0aW1lem9uZSI6IkFzaWEvU2VvdWwiLCJ0cmFpdHMiOnt9LCJpbnN0YW5jZUlkIjoiNWYwYzdhNTItM2IwZS00YjhmLTlhMzktMWY5YTJiN2M2ZDEwIn0sImludGVncmF0aW9ucyI6e30sIl9tZXRhZGF0YSI6eyJidW5kbGVkIjpbXSwidW5idW5kbGVkIjpbXSwiYnVuZGxlZElkcyI6W119fV0sInNlbnRBdCI6IjIwMjYtMTEtMjhUMTg6NDE6MDIuMDAwWiIsIndyaXRlS2V5IjoiRkFLRV9XUklURV9LRVlfcm4ifQ==",
+    "body_text": "{\"batch\":[{\"type\":\"track\",\"event\":\"Signup Started\",\"properties\":{},\"messageId\":\"7a1e2b3c-4d5e-4f60-8172-93a4b5c6d701\",\"timestamp\":\"2026-11-28T18:41:00.000Z\",\"anonymousId\":\"rn-anon-2\",\"context\":{\"app\":{\"build\":\"42\",\"name\":\"Hapsu Demo\",\"namespace\":\"dev.hapsu.demo\",\"version\":\"1.4.0\"},\"device\":{\"id\":\"\",\"manufacturer\":\"Google\",\"model\":\"Pixel 8\",\"name\":\"shiba\",\"type\":\"android\"},\"library\":{\"name\":\"analytics-react-native\",\"version\":\"2.20.5\"},\"locale\":\"ko-KR\",\"network\":{\"cellular\":false,\"wifi\":true},\"os\":{\"name\":\"Android\",\"version\":\"15\"},\"screen\":{\"width\":393,\"height\":852,\"density\":3},\"timezone\":\"Asia/Seoul\",\"traits\":{},\"instanceId\":\"5f0c7a52-3b0e-4b8f-9a39-1f9a2b7c6d10\"},\"integrations\":{},\"_metadata\":{\"bundled\":[],\"unbundled\":[],\"bundledIds\":[]}}],\"sentAt\":\"2026-11-28T18:41:02.000Z\",\"writeKey\":\"FAKE_WRITE_KEY_rn\"}"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "success": true
+    }
+  }
+}

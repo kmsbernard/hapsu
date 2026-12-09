@@ -29,7 +29,8 @@ sample app (Expo dev build) ──▶ recorder :8787 ──▶ hapsu-ingest (loc
 | `recorder/lib.ts` | Key replacement, body inspection, scripted answers, attempt counting |
 | `scenarios/scenarios.json` | The scenarios as data: steps, retry spec, expected screen, what gets recorded |
 | `app/` | Sample app: one screen, both SDKs, a step runner for the scenarios |
-| `postprocess/postprocess.ts` | Session → fixtures + results + diffs |
+| `postprocess/postprocess.ts` | Session → fixtures, `*.calls.json`, results, diffs |
+| `postprocess/calls.ts` | Timeline + `hapsu_step` → one calls file per scenario and protocol |
 | `selftest/selftest.ts` | Device-free test of recorder, scenario switching, key replacement, post-processing |
 | `results/` | Post-processing output (empty until a recording is processed) |
 | `sessions/` | Raw recordings (git-ignored) |
@@ -40,16 +41,21 @@ From the repository root, after `pnpm install` and `(cd poc/5/rn-recorder/app &&
 
 ```bash
 node --experimental-strip-types poc/5/rn-recorder/selftest/selftest.ts       # ~15 s, no device
+# Segment/PostHog steps, no taps: Metro with EXPO_PUBLIC_HAPSU_DRIVE=1 after `ctl start <id>`.
+# EXPO_PUBLIC_HAPSU_DRIVE_H3=1 stays the Mixpanel-only driver.
 node --experimental-strip-types poc/5/rn-recorder/recorder/recorder.ts --session android-20261130
 (cd poc/5/rn-recorder/app && npx expo run:android)                            # or run:ios
 node --experimental-strip-types poc/5/rn-recorder/postprocess/postprocess.ts poc/5/rn-recorder/sessions/android-20261130
 ```
 
-Typecheck and lint (not part of `pnpm check`, which covers only the pnpm workspace; Biome does
-lint these files as part of `pnpm lint`):
+Typecheck and lint. `pnpm check` lints these files with Biome and typechecks `recorder/`,
+`postprocess/`, and `selftest/` (`tsc -p poc/5/rn-recorder/tsconfig.json` in the root `typecheck`
+script). Node types come from the workspace `@types/node` already installed by `pnpm install`
+(the same pnpm path `poc/2/tsconfig.json` uses). The sample app under `app/` is not a workspace
+package; its `tsc` stays a separate command.
 
 ```bash
-node_modules/.bin/tsc -p poc/5/rn-recorder/tsconfig.json        # needs app/node_modules for @types/node
+pnpm typecheck                                                  # includes the recorder kit
 (cd poc/5/rn-recorder/app && npx tsc --noEmit && npx expo install --check)
 (cd poc/5/rn-recorder/app && npm run bundle:android && npm run bundle:ios)   # Metro bundles into app/dist
 ```

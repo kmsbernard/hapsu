@@ -1,10 +1,12 @@
-# Connecting SDKs (Segment & PostHog)
+# Connecting SDKs (Segment, PostHog, and Mixpanel)
 
-> **Pre-v0 Draft.** This guide documents the current implementation ahead of the v0 release gates (G1/G2). Items marked **`TODO(G2)`** will be finalized after PoC 5 and the G2 policy freeze complete.
+> **Pre-v0 Draft.** This guide documents the current implementation ahead of gate G2 and the v0 release. Items marked **`TODO(G2)`** wait on PoC 5 or the production stream-schema freeze. The `401` and `429 quota_exceeded` response policy was frozen on 2026-12-08, ahead of G2.
 
 Hapsu exposes protocol-compatible adapters on `hapsu-ingest` so existing **Segment** and **PostHog** SDKs — across **React Native mobile apps, web browsers, and Python backend servers** — can send events into one canonical Apache Iceberg schema without rewriting application tracking calls.
 
-**Guides (in order):** [1. Getting started](./getting-started.md) · **2. Connecting SDKs** · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · [6. Privacy, security & GDPR](./privacy-security-gdpr.md)
+**Mixpanel is planned for v0 and is not available yet.** The contract (Mixpanel-shaped bodies, `200` for an unknown token, `/engage` and `/groups` stored as rows, `/import` refused) is in spec 6.2 and 6.3 (brief amendment 9, written in task B1 on 2026-12-09). Standalone `mixpanel-swift` and `mixpanel-android` apps are supported and covered by the React Native native-mode checks, with no separate sender, fixture, or version pin (brief amendment 13). The adapter itself is still open (work plan F7, I11–I14). This guide has no Mixpanel setup until that lands.
+
+**Guides (in order):** [1. Getting started](./getting-started.md) · **2. Connecting SDKs** · [3. Agent & analyst SQL guide](./sql-guide.md) · [4. Production operations](./operations.md) · [5. Costs & spend bounds](./costs-and-quotas.md) · [6. Privacy, security & GDPR](./privacy-security-gdpr.md) · [7. Migrating from PostHog](./migrating-from-posthog.md)
 
 ---
 
@@ -14,12 +16,12 @@ Pin your SDKs to the tested major/minor ranges below. Protocol and retry behavio
 
 | Protocol | Platform | Package | Supported v0 version | Notes |
 |---|---|---|---|---|
-| **Segment** | React Native | `@segment/analytics-react-native` (MIT) | **`2.24.x`** (tested `2.24.2`) | Native modules required (**Expo Go not supported**). **Do not use `<= 2.22.x`**: older versions retry `401` indefinitely on revoked write keys. |
+| **Segment** | React Native | `@segment/analytics-react-native` (MIT) | **`2.24.x`** (tested `2.24.2`) | Native modules required (**Expo Go not supported**). The v0 check covers both iOS and Android (brief amendment 13). **Do not use `<= 2.22.x`**: older versions retry `401` indefinitely on revoked write keys. |
 | **Segment** | Web | `@segment/analytics-next` (MIT) | recorded with `1.84.4` | Default one-call-per-event transport and the batching strategy both work. Sends no session ID. <!-- TODO(G2): verified by replaying recorded browser requests through the Worker; not yet run end to end from a real browser against a deployed Worker, nor on physical phones --> |
 | **Segment** | Python server | `segment-analytics-python` (MIT) | **`2.4.x`** (tested `2.4.0`) | Supports `gzip=True`. Numeric `user_id` values are converted to strings losslessly. |
-| **PostHog** | React Native | `posthog-react-native` (MIT) | **`4.x`** (tested `4.87.3`) | Works in **Expo Go** and bare/dev builds (`host` only). Capture v1 (`5.x`) is planned post-v0. |
+| **PostHog** | React Native | `posthog-react-native` (MIT) | **`4.x`** (tested `4.87.3`) | Bare/dev builds on iOS and Android (`host` only). **Expo Go is out of v0** (brief amendment 13). `5.x` sends Capture v1 only (per its source; not run here), which Hapsu does not accept yet (in v0 scope, not implemented): such events are answered `404`. |
 | **PostHog** | Web | `posthog-js` (MIT) | recorded with `1.455.4` | Default transport (`/e/`, gzip) works as is. Feature flags, session replay and surveys are answered as "off". <!-- TODO(G2): same verification limit as the Segment web row --> |
-| **PostHog** | Python server | `posthog` (MIT) | **`7.x` (V0 mode, tested `7.91.4`)** | **Do not upgrade to `posthog` `8.x` yet**: `8.x` sends Capture v1 only (planned post-v0). |
+| **PostHog** | Python server | `posthog` (MIT) | **`7.x` (V0 mode, tested `7.91.4`)** | **Do not install or upgrade to `posthog` `8.x` yet** (`pip install posthog` gives 8.x; pin `posthog<8`): `8.x` sends Capture v1 only, which Hapsu does not accept yet (in v0 scope, not implemented), so every event is answered `404`. The same holds for the current `posthog-node` (checked with 6.8.2). |
 
 ---
 
@@ -149,9 +151,10 @@ Because Hapsu stores events directly in Apache Iceberg and queries them with Bas
   - PostHog server SDKs do not generate `session_id` automatically unless you pass `$session_id` explicitly.
 - **Stop tracking deleted users on GDPR erasure:** `hapsu-ingest` is stateless and keeps no user blocklist; stop sending events for a deleted `user_id` in your app at the same time you run `hapsu queue-delete-user`.
 
-### Migrating from PostHog Cloud or Segment
+### Migrating from PostHog or Segment
 
-- **Out-of-scope product features are safely stubbed:** Hapsu returns `200` with disabled/empty payloads for PostHog feature flags (`/flags/`, `/decide/`), remote config (`/array/:token/config`), surveys (`/api/surveys/`), and Segment settings (`/v1/projects/:writeKey/settings`), and silently discards PostHog `$snapshot` session-replay events. If your app depends on feature flags or session replay, keep a dedicated provider for those features.
+- **Moving an existing PostHog project (history + cutover):** See **[7. Migrating from PostHog](./migrating-from-posthog.md)** for the full zero-loss cutover sequence (`hapsu import posthog` → switch SDK `host` → incremental imports → final verified import), why not to dual-send, what is not migrated, and GDPR deletion ordering.
+- **Out-of-scope product features are safely stubbed:** Hapsu returns `200` with disabled/empty payloads for PostHog feature flags (`/flags/`, `/decide/`), remote config (`/array/:token/config`), surveys (`/api/surveys/`), and Segment settings (`/v1/projects/:writeKey/settings`), and discards PostHog `$snapshot` session-replay events. If your app depends on feature flags or session replay, keep a dedicated provider for those features.
 - **PostHog `$` context keys move to `context`:** Do not query `properties` for `$os`, `$app_version`, `$device_model`, `$current_url`, or `utm_*` — Hapsu moves them into Segment-style paths in `context` and into promoted top-level columns (`os_name`, `app_version`, `page_host`, `page_path`, `referrer_host`).
 - **Use a Custom Domain (`events.example.com`) for web and mobile:** Pointing SDKs at your own hostname lets you switch or upgrade Hapsu instances without shipping a new mobile release, and improves first-party reliability in browsers.
 
@@ -178,7 +181,7 @@ After wiring an SDK into your app, verify the full path from device to Iceberg b
    Verify every expected property appears with a single clean type (not mixed `string` + `float`) and a high fill rate.
 4. **Confirm zero Pipelines drops:**
    ```bash
-   hapsu cf status --name <instance> --hours 1
+   hapsu status --name <instance> --hours 1
    ```
 
 ### Quick verification with `curl`
@@ -233,6 +236,7 @@ curl -i -H "content-type: application/json" \
 |---|---|---|
 | Segment | `POST /v1/b`, `POST /v1/batch`, `POST /v1/track`, `POST /v1/identify`, `POST /v1/screen`, `POST /v1/page`, `POST /v1/group`, `POST /v1/alias`, and the web SDK's one-letter forms `POST /v1/t`, `/v1/i`, `/v1/p`, `/v1/s`, `/v1/g`, `/v1/a` | `200 {"success": true}` |
 | PostHog | `POST /batch/`, `POST /batch`, `POST /i/v0/ai/batch/`, `POST /i/v0/ai/batch`, `POST /capture/`, `POST /capture`, and posthog-js's `POST /e/`, `POST /e` (gzip bodies are recognised from their first bytes when no `Content-Encoding` or `compression` names them) | `200 {"status": 1}` |
+| RevenueCat (webhook) | `POST /webhooks/revenuecat` (authenticated by `INGEST_WEBHOOK_REVENUECAT` + optional `X-RevenueCat-Webhook-Signature` HMAC; uncompressed JSON only) | `200 {"ok": true}` |
 
 ### Auxiliary routes (fixed responses, no body read, no quota consumed)
 
@@ -258,9 +262,9 @@ Both protocols land in the exact same `events` and `identity_edges` tables. Key 
 | **Screen / page name (`view_name`)** | `screen` / `page` `name` field. | `$screen` `properties.$screen_name`. On non-`$screen` events, `$screen_name` moves to `context.hapsu.current_view_name`. |
 | **Actor identity (`distinct_id`)** | `userId` if present (`distinct_id_kind='user'`), else `anonymousId` (`'anonymous'`). | Top-level `distinct_id` (fallback `properties.distinct_id`; mismatch quarantines the event). `$identify` sets `user_id=distinct_id`, `anonymous_id=$anon_distinct_id`. |
 | **Identity edges (`identity_edges`)** | Written on `identify` (`edge_type='identify'`) and on server SDK non-identify events carrying both `userId` & `anonymousId` (`edge_type='observed'`, isolate LRU-deduplicated). | Written on `$identify` when `$anon_distinct_id` is present (`edge_type='identify'`). |
-| **User traits (`traits`)** | `identify` / `group` `traits`. Repeated `context.traits` attached by RN SDKs are **dropped by default**. | `properties.$set` is moved into `traits` (not duplicated in `properties`). `$set_once` and `$unset` remain in `properties`. |
+| **User traits (`traits`)** | `identify` / `group` `traits`. Repeated `context.traits` attached by RN SDKs are **always dropped, with no setting**. | `properties.$set` is moved into `traits` (not duplicated in `properties`). `$set_once` and `$unset` remain in `properties`. |
 | **Device/OS/App metadata (`context`)** | Kept in Segment's native `context` structure (minus `traits`, `ip` and any client-sent `hapsu`) + `hapsu.geo` (client SDKs only). | Allowlisted `$` keys (`$os*`, `$app_*`, `$device_*`, `$locale`, `$timezone`, `$screen_*`, `$lib*`) are **moved** out of `properties` into `context` under Segment paths (e.g. `$os_name` → `context.os.name`, `$device_model` → `context.device.model`). Page, campaign and group keys move too (`$current_url` → `context.page.url`, `utm_source` → `context.campaign.source`, `$groups` → `context.hapsu.groups`); `$device_type` goes to `context.hapsu.device_class`. |
-| **Dropped payloads** | `_metadata`, per-event `integrations`, repeated `context.traits`, body `writeKey`, and `context.ip` unless `PRIVACY_COLLECT_IP` is on. | `$snapshot` (session replay), body `api_key`, and `properties.$ip` unless `PRIVACY_COLLECT_IP` is on (it is then stored as `context.ip`, never in `properties`). |
+| **Dropped payloads** | `_metadata`, per-event `integrations`, repeated `context.traits` (always, with no setting), body `writeKey`, and `context.ip` unless `PRIVACY_COLLECT_IP` is on. | `$snapshot` (session replay), body `api_key`, and `properties.$ip` unless `PRIVACY_COLLECT_IP` is on (it is then stored as `context.ip`, never in `properties`). |
 | **Server vs client Geo** | `request.cf` (`country_code`, `context.hapsu.geo.*`) is enriched **only for client SDKs**, never Python/server SDKs (prevents datacenter country pollution). | Same. |
 | **Clock invariant (`occurred_at`)** | Always UTC and bounded to `[received_at - 30 days, received_at + 5 minutes]`. Out-of-bounds timestamps reset to `received_at` (`time_basis` records `reset_future` / `reset_past` / `invalid`). | Same. Legacy `offset` (ms) is converted as `sent_at - offset` when `timestamp` is absent; `$ignore_sent_at=true` skips drift correction. |
 | **IDs & string hygiene** | Numeric IDs are stringified losslessly; non-safe integers, objects/arrays, blank IDs, or `distinct_id` > 200 chars are **quarantined** (never truncated). Invalid UTF-8 / lone surrogates / NUL bytes become `U+FFFD`. | Same. |
@@ -297,9 +301,49 @@ All error responses return a stable JSON code `{"error":"<code>"}` with no echoe
 | `503` | `send_failed`, `quota_unavailable`, `config_error` | Pipelines transient failure, DO outage past fail-open allowance, missing secret | Retried across restarts; 0 duplicates | Retried (exp. backoff, 10 retries / 12 h) | 3 retries ~3 s apart, then dropped | 3 retries w/ backoff, then dropped |
 | `500` | `internal_error` | Unexpected Worker exception | Retried per SDK policy | Retried per SDK policy | Retried per SDK policy | Retried per SDK policy |
 
-<!-- TODO(G2): finalize the 401 and persistent 429 Retry-After policy at gate G2 (Android 13/13 and iOS required 12/12 I8 recordings complete; optional iOS long 401 not run) -->
+> **Frozen on 2026-12-08, ahead of G2.** A revoked or unregistered write key stays `401`. A key over its byte quota stays `429` `quota_exceeded` with `Retry-After` capped at 60 s. Android (13/13), iOS required scenarios (12/12), and both Python SDKs are the measurements behind that decision; the optional iOS long-401 run was not done. PostHog RN and PostHog Python discard a prolonged `429` after 4 attempts (one try plus 3 retries), so they lose those events when the window has not reset yet. Segment RN `2.24.2` keeps retrying (up to its own cap); Segment Python re-queues for up to 30 minutes. Older Segment RN (`<= 2.22.x`) retries `401` indefinitely — do not use it. On connection loss (distinct from HTTP `429`/`503`), both RN SDKs retained recorded events across app restarts and delivered them once after recovery.
 
-> **Draft note (`TODO(G2)`):** Android (13/13), iOS required scenarios (12/12), and both Python SDKs are contract-verified above. On connection loss (distinct from HTTP `429`/`503`), both RN SDKs retained recorded events across app restarts and delivered them once after recovery. The `401` and `429 quota_exceeded` (`Retry-After` ≤ 60 s) policies will be frozen at gate G2 alongside PoC 5.
+---
+
+## 9. Webhook Sources: RevenueCat
+
+In addition to SDK protocols, `hapsu-ingest` accepts third-party service webhooks. Each webhook source uses its own Worker secret (`INGEST_WEBHOOK_<SOURCE>`) rather than a public SDK write key, so public app keys can never forge `source_protocol = 'revenuecat'` rows.
+
+### Connecting RevenueCat
+
+1. Run the CLI helper against your deployed instance:
+
+   ```bash
+   npx hapsu webhook add revenuecat --name <instance> --project app-prod
+   ```
+
+   The command generates a fresh webhook token (`hwh_...`) and prints the endpoint URL (`https://<ingest-host>/webhooks/revenuecat`) and `Authorization: Bearer <token>` header.
+2. In your **RevenueCat project's webhook settings**:
+   - Paste the **Webhook URL** and **Authorization header value** printed by the CLI.
+   - Choose **Production events only** (recommended), or create a second webhook mapped to a separate staging `project_id` if you want sandbox purchases too.
+   - Enable HMAC webhook signing (recommended) and copy the signing secret shown once.
+3. Paste the signing secret into the CLI's hidden prompt (or press Enter to skip HMAC; in scripts/CI pass it via `HAPSU_WEBHOOK_SIGNING_SECRET`, never a flag). The CLI writes `INGEST_WEBHOOK_REVENUECAT` to `<instance>-ingest` in one step.
+4. Click **Send test event** in RevenueCat: Hapsu answers `200`, does not store the `TEST` event, and counts it as `discarded.revenuecat_test` in Workers Logs.
+5. Verify configured webhook sources at any time with `npx hapsu status --name <instance>` (shows source names only, never values). `npx hapsu upgrade` preserves optional webhook secrets.
+
+### Secret format, rotation & multiple projects
+
+Worker secrets cannot be read back, so re-running `hapsu webhook add revenuecat` replaces the entire `INGEST_WEBHOOK_REVENUECAT` secret. To keep multiple tokens (zero-downtime rotation, or separate production and sandbox projects), write the full JSON array directly with Wrangler:
+
+```bash
+wrangler secret put INGEST_WEBHOOK_REVENUECAT --name <instance>-ingest
+# Paste a JSON array of {project, token, signing_secret?} entries:
+# [
+#   {"project":"app-prod","token":"hwh_prod...","signing_secret":"<your-signing-secret>"},
+#   {"project":"app-sandbox","token":"hwh_sandbox..."}
+# ]
+```
+
+### Delivery & identity notes
+
+- **Retry window:** RevenueCat treats only HTTP `200` as delivered and retries failed deliveries up to 5 times over ~80 minutes. A quota refusal (`429`) or outage longer than that loses events unless you resend them manually from the RevenueCat dashboard (safe: RevenueCat preserves `event.id`, so standard `(project_id, event_id)` deduplication collapses resends).
+- **Analytics only:** Hapsu stores webhook deliveries as analytics events; it never calls RevenueCat's API back and must not be used as the system of record to grant or revoke entitlements.
+- **Actor matching:** Set RevenueCat's `$posthogUserId` subscriber attribute if your app uses PostHog IDs — Hapsu uses `$posthogUserId` as `distinct_id` when set and usable (else `app_user_id`), while still recording the RevenueCat ID in `user_id` or `anonymous_id`. See [SQL guide](./sql-guide.md) for trusted revenue query patterns.
 
 ---
 

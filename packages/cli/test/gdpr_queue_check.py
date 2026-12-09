@@ -1,6 +1,6 @@
 """Runs the cleanup job's own queue reader on files the CLI wrote (python-parity.test.ts).
 
-stdin: {"src": "<apps/cleanup/container/src>", "cases": [{"name": str, "data": str}]}
+stdin: {"src": "<apps/jobs/container/src>", "cases": [{"name": str, "data": str}]}
 stdout: [{"name", "ok", "error", "requests", "rerender_equal"}]
 """
 
@@ -10,7 +10,7 @@ import sys
 payload = json.load(sys.stdin)
 sys.path.insert(0, payload["src"])
 
-from hapsu_cleanup.gdpr_queue import QueueFormatError, parse_queue, render_queue  # noqa: E402
+from hapsu_jobs.gdpr_queue import QueueFormatError, parse_queue, render_queue  # noqa: E402
 
 out = []
 for case in payload["cases"]:

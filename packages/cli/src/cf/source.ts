@@ -1,6 +1,7 @@
 /** Deployment assets come from the checkout or the npm release next to dist/hapsu.js.
  * Both use the same per-instance config and the release's pinned Wrangler version.
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { UsageError } from "../io.ts";
@@ -13,19 +14,21 @@ export interface DeploySource {
   readonly description: string;
   /** Wrangler entry, run with the arguments appended. */
   readonly wranglerCommand: readonly string[];
-  /** Whether deploying needs a local Docker (the cleanup image is built from a Dockerfile). */
+  /** Whether deploying needs a local Docker (the jobs image is built from a Dockerfile). */
   readonly needsDocker: boolean;
   schemaFile(table: Table): string;
   /** Directory Wrangler runs in for this app (resolves its node_modules when bundling). */
   appDir(app: App): string;
   /** The app's committed wrangler.jsonc (top level, the production shape). */
   baseConfig(app: App): Record<string, unknown>;
+  /** Optional local pre-deploy build hook (e.g. bundling `stage.mjs` before Docker build). */
+  prepareApp?(app: App): void;
 }
 
 const REPO_MARKERS = [
   "apps/ingest/wrangler.jsonc",
   "apps/mcp/wrangler.jsonc",
-  "apps/cleanup/wrangler.jsonc",
+  "apps/jobs/wrangler.jsonc",
   "packages/schema/streams/events.schema.json",
 ];
 
@@ -65,6 +68,12 @@ export function repoSource(root: string): DeploySource {
       }
       return structuredClone(config);
     },
+    prepareApp(app) {
+      if (app !== "jobs") return;
+      const script = join(root, "apps", "jobs", "container", "build-stage.mjs");
+      if (!existsSync(script)) return;
+      execFileSync(process.execPath, [script], { cwd: root, stdio: "pipe" });
+    },
   };
 }
 
@@ -88,13 +97,13 @@ export function packageSource(distDir: string, imageOverride?: string): DeploySo
     const version = manifest.wranglerVersion;
     if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version))
       throw new Error("package-manifest.json needs an exact wranglerVersion");
-    const image = imageOverride ?? manifest.cleanupImage;
+    const image = imageOverride ?? manifest.jobsImage;
     if (
       typeof image !== "string" ||
       !/^[a-z0-9.-]+\.[a-z]+\/[a-z0-9._/-]+(?::[\w.-]+|@sha256:[a-f0-9]{64})$/i.test(image)
     )
       throw new Error(
-        "cleanupImage / HAPSU_CLEANUP_IMAGE must be a fully qualified registry image with a tag or digest",
+        "jobsImage / HAPSU_JOBS_IMAGE must be a fully qualified registry image with a tag or digest",
       );
     const appDir = (app: App) => resolve(distDir, "workers", app);
     const schemaFile = (table: Table) => resolve(distDir, "streams", `${table}.schema.json`);
@@ -111,9 +120,9 @@ export function packageSource(distDir: string, imageOverride?: string): DeploySo
       const main = resolve(appDir(app), config.main);
       const stat = main.startsWith(appDir(app) + sep) ? statSync(main) : undefined;
       if (!stat?.isFile() || stat.size === 0) throw new Error(`invalid Worker bundle: ${main}`);
-      if (app === "cleanup") {
+      if (app === "jobs") {
         if (!Array.isArray(config.containers) || !config.containers.length)
-          throw new Error("cleanup: missing containers");
+          throw new Error("jobs: missing containers");
         for (const container of config.containers) {
           container.image = image;
           delete container.image_build_context;
@@ -146,7 +155,7 @@ export function resolveSource(
 ): DeploySource {
   if (kind === "package") {
     if (repoFlag !== undefined) throw new UsageError("use either --source package or --repo");
-    return packageSource(distDir, env.HAPSU_CLEANUP_IMAGE);
+    return packageSource(distDir, env.HAPSU_JOBS_IMAGE);
   }
   const explicit = repoFlag?.trim() || env.HAPSU_REPO?.trim();
   if (explicit) {
@@ -161,7 +170,7 @@ export function resolveSource(
   const found = findUp(cwd);
   if (found) return repoSource(found);
   if (kind === "repo") throw new UsageError("cannot find a Hapsu checkout; pass --repo <path>");
-  return packageSource(distDir, env.HAPSU_CLEANUP_IMAGE);
+  return packageSource(distDir, env.HAPSU_JOBS_IMAGE);
 }
 
 /** Runtime values the generated configs need. */
@@ -264,17 +273,19 @@ export function workerConfig(
     config.vars = vars;
   }
 
-  if (app === "cleanup") {
+  if (app === "jobs") {
     const workflows = (config.workflows ?? []) as { name?: string }[];
-    // Named by what the committed config calls them (hapsu-cleanup-ttl, hapsu-cleanup-gdpr).
+    // Named by what the committed config calls them (hapsu-jobs-ttl, hapsu-jobs-gdpr, hapsu-jobs-import).
     config.workflows = workflows.map((w) => {
       const name = w.name?.endsWith("-ttl")
         ? names.ttlWorkflow
         : w.name?.endsWith("-gdpr")
           ? names.gdprWorkflow
-          : undefined;
+          : w.name?.endsWith("-import")
+            ? names.importWorkflow
+            : undefined;
       if (!name) {
-        throw new UsageError(`apps/cleanup/wrangler.jsonc: unknown Workflow ${w.name}`);
+        throw new UsageError(`apps/jobs/wrangler.jsonc: unknown Workflow ${w.name}`);
       }
       return { ...w, name };
     });

@@ -29,7 +29,10 @@ await build({
   platform: "node",
   format: "esm",
   target: "node22.12",
-  external: Object.keys(pkg.dependencies ?? {}),
+  external: [
+    ...Object.keys(pkg.dependencies ?? {}),
+    ...Object.keys(pkg.optionalDependencies ?? {}),
+  ],
   define: { HAPSU_VERSION: JSON.stringify(pkg.version) },
   banner: { js: "#!/usr/bin/env node" },
   legalComments: "none",
@@ -45,20 +48,19 @@ if (process.argv.includes("--with-workers")) {
   const wranglerPkgPath = require.resolve("wrangler/package.json");
   const wranglerPkg = require(wranglerPkgPath);
   const wrangler = resolve(wranglerPkgPath, "..", wranglerPkg.bin.wrangler);
-  const cleanupImage =
-    process.env.HAPSU_CLEANUP_IMAGE || `docker.io/hapsu/hapsu-cleanup:${pkg.version}`;
+  const jobsImage = process.env.HAPSU_JOBS_IMAGE || `docker.io/hapsu/hapsu-jobs:${pkg.version}`;
   const stage = mkdtempSync(join(cliDir, ".package-build-"));
   try {
-    for (const app of ["ingest", "mcp", "cleanup"]) {
+    for (const app of ["ingest", "mcp", "jobs"]) {
       const appDir = join(root, "apps", app);
       const { rawConfig: config } = experimental_readRawConfig({
         config: join(appDir, "wrangler.jsonc"),
       });
       delete config.env;
       delete config.$schema;
-      if (app === "cleanup") {
+      if (app === "jobs") {
         for (const container of config.containers) {
-          container.image = cleanupImage;
+          container.image = jobsImage;
           delete container.image_build_context;
         }
       }
@@ -98,7 +100,7 @@ if (process.argv.includes("--with-workers")) {
     cpSync(join(root, "packages/schema/streams"), join(stage, "streams"), { recursive: true });
     writeFileSync(
       join(stage, "package-manifest.json"),
-      `${JSON.stringify({ wranglerVersion: wranglerPkg.version, cleanupImage }, null, 2)}\n`,
+      `${JSON.stringify({ wranglerVersion: wranglerPkg.version, jobsImage }, null, 2)}\n`,
     );
     for (const name of ["streams", "workers", "package-manifest.json"]) {
       rmSync(join(dist, name), { recursive: true, force: true });

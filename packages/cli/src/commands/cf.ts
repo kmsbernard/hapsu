@@ -1,47 +1,118 @@
 import { parseArgs } from "node:util";
-import { deps, resolveAccount, resolveTokens } from "../cf/context.ts";
+import { type AccessConfig, parseAccessAllowRules } from "../cf/access.ts";
+import { CloudflareApi } from "../cf/api.ts";
+import { resolveDeployAuth } from "../cf/auth-resolver.ts";
+import { deps } from "../cf/context.ts";
+import { type InstanceEligibility, resolveInstance } from "../cf/discovery.ts";
+import { type CustomDomainConfig, checkHostnameFlag, targetsFromConfig } from "../cf/domains.ts";
 import { runInit } from "../cf/init.ts";
+import {
+  DEFAULT_VERIFY_TIMEOUT_SECONDS,
+  generateInstanceName,
+  isNonInteractiveInit,
+  PROJECT_RE,
+  parseSize,
+} from "../cf/init-args.ts";
+import { runGuidedInit } from "../cf/init-wizard.ts";
 import { DEFAULT_METRICS_HOURS, MAX_METRICS_HOURS } from "../cf/metrics.ts";
-import { checkInstanceName, instanceNames, NAMING_RULE, newInstanceName } from "../cf/naming.ts";
+import {
+  assertInstanceOperationAllowed,
+  assertTeardownAllowed,
+  checkInstanceName,
+  checkLabel,
+  instanceNames,
+  NAMING_RULE,
+} from "../cf/naming.ts";
 import { type DeploySource, resolveSource } from "../cf/source.ts";
 import { runStatus } from "../cf/status.ts";
 import { runTeardown } from "../cf/teardown.ts";
+import { CancelledError } from "../cf/ui.ts";
 import { runUpgrade } from "../cf/upgrade.ts";
-import { EXIT_OK, type Io, UsageError } from "../io.ts";
+import {
+  isWebhookSource,
+  runWebhookAdd,
+  WEBHOOK_SIGNING_SECRET_ENV,
+  WEBHOOK_SOURCES,
+  type WebhookSource,
+} from "../cf/webhook.ts";
+import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, type Io, UsageError } from "../io.ts";
 
-export const CF_HELP = `Usage:
-  hapsu cf init [--name <instance> | --label <label>] [options]
-  hapsu cf upgrade --name <instance> [--only ingest|mcp|cleanup] [options]
-  hapsu cf status --name <instance> [--hours <n>] [--json]
-  hapsu cf teardown --name <instance> [--yes] [--dry-run] [--json]
+export { parseSize };
 
-Creates, upgrades, inspects or removes one complete Hapsu deployment in your Cloudflare account:
-an R2 bucket with the Basin Catalog (compaction on, snapshot expiration 1 day), two streams,
-sinks and pipelines (events, identity_edges), and the Workers <instance>-ingest (with its
-per-write-key byte quota Durable Object, the spend bound), <instance>-mcp and
-<instance>-cleanup (with its Workflow and container).
-
-Instance names:
+const INSTANCE_NAMING_HELP = `Instance names:
   Every resource name is derived from the instance name, so several instances can share an
   account. Until the stream schema freeze only disposable names are allowed:
     ${NAMING_RULE}
   init generates one from --label when --name is not given. teardown and status refuse any
-  other name, so they can never touch production or hand-made resources.
+  other name, so they can never touch production or hand-made resources. init and upgrade
+  also refuse a work-plan section 7 name before any account call.`;
 
-init:
-  Checks the tokens' permissions read-only, then creates what is missing, deploys the three
-  Workers with the real stream IDs and their secrets, and verifies them (health, one event
-  through ingest with the new write key, an authenticated MCP tools/list). It prints the
-  ingest and MCP URLs and, once, the new write key and MCP token with client snippets.
-  Re-running resumes after a failure; on a complete instance it changes nothing. One event
-  named hapsu_cf_init_check is written by the verification.
+const TOKENS_HELP = `Tokens (environment variables, OS keychain via \`hapsu auth login\`, or guided paste; never flags):
+  CLOUDFLARE_API_TOKEN / CF_API_TOKEN
+      Deploy token, used only by this command and Wrangler, never stored in a Worker. Account
+      permissions: Workers Scripts Edit, Workers R2 Storage Edit, Workers R2 Data Catalog
+      (Basin Catalog) Edit, Pipelines Edit, Containers Edit (plus optional Zone Read for
+      interactive Custom Domain zone listing, optional Access: Apps and Policies Edit for
+      Cloudflare Access, and optional Account Analytics Read).
+      Environment variables always override stored credentials; set HAPSU_NO_STORED_AUTH=1
+      to disable stored credentials completely.
+  HAPSU_DATA_TOKEN
+      R2 Admin Read & Write token (R2 > Manage API tokens), also with Basin Catalog write.
+      Stored in the sinks, the catalog maintenance settings and the jobs Worker. Never stored locally.
+  HAPSU_SQL_TOKEN (optional, recommended)
+      Token with Basin SQL Read, Basin Catalog Read and R2 storage access, for the MCP Worker.
+      Default: HAPSU_DATA_TOKEN. Never stored locally.
+  HAPSU_ANALYTICS_TOKEN (optional)
+      Token with Account Analytics Read for Pipelines drop metrics in \`hapsu status\`.
+      Default: CLOUDFLARE_API_TOKEN. Never stored in a Worker.
+  The ingest Worker never receives a token: only its write keys.`;
 
+const EXIT_STATUS_HELP =
+  "Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.";
+
+export const INIT_HELP = `Usage:
+  hapsu init [--name <instance> | --label <label>] [options]
+
+Creates or resumes one complete Hapsu deployment in your Cloudflare account:
+an R2 bucket with the Basin Catalog (compaction on, snapshot expiration 1 day), two streams,
+sinks and pipelines (events, identity_edges), and the Workers <instance>-ingest (with its
+per-write-key byte quota Durable Object, the spend bound), <instance>-mcp and
+<instance>-jobs (with its Workflows and containers).
+
+In an interactive terminal (stdin and stderr TTY, without --yes, --json, or CI), guides
+missing token creation via pre-filled Cloudflare dashboard links (hidden paste, verified
+immediately), runs read-only preflight first, asks for any unspecified options (label,
+project, spend-bound quotas) with defaults, confirms before creating anything, and after
+verification optionally attaches Custom Domains and disables workers.dev. Without a
+terminal on stdin and stderr, with --json, with --yes, or when CI / HAPSU_NON_INTERACTIVE
+is set, it never prompts and uses flags/env vars directly (every choice has a flag below).
+
+Creates what is missing, deploys the three Workers with the real stream IDs and their
+secrets, and verifies them (health, one event through ingest with the new write key, an
+authenticated MCP tools/list). It prints the ingest and MCP URLs and, once, the new write
+key and MCP token with client snippets. Re-running with --name resumes after a failure or
+attaches Custom Domains on an existing complete instance. One track event (hapsu_init_check)
+and one $identify event (initializing identity_edges) are written by verification.
+
+Options:
   --name <instance>        Instance to create or resume.
   --label <label>          Generate hapsu-<label>-<6 chars> (default label: cf).
   --project <id>           project_id the first write key maps to (default: default).
   --single-token           Reuse the deploy token as data and SQL token (stored in the
-                           sinks, MCP and cleanup Workers). Without it HAPSU_DATA_TOKEN is
-                           required.
+                           sinks, MCP and jobs Workers). Without it HAPSU_DATA_TOKEN is
+                           required (or created interactively in a terminal).
+  --ingest-domain <host>   Attach a Worker Custom Domain to <instance>-ingest (e.g.
+                           events.example.com). Verifies /healthz then disables workers.dev
+                           unless --keep-workers-dev is set.
+  --mcp-domain <host>      Attach a Worker Custom Domain to <instance>-mcp (e.g.
+                           mcp.example.com). Must differ from --ingest-domain.
+  --keep-workers-dev       Keep workers.dev enabled after Custom Domains verify.
+  --access                 Protect the MCP Custom Domain with a Self-hosted Cloudflare Access
+                           application (Service Token policy) and set ACCESS_AUD on the MCP
+                           Worker. Requires Zero Trust enabled and an MCP Custom Domain, and
+                           disables workers.dev on the MCP Worker.
+  --access-allow <rules>   Comma-separated emails or email domains for the Access Allow policy
+                           (e.g. @example.com,alice@example.com). Implies --access.
   --teardown-on-failure    If a step fails, delete the whole instance (for CI).
   --verify-timeout <s>     Seconds to wait for new URLs to answer (default 120).
   --quota-daily <size>     Per-write-key byte budget per UTC day, decompressed (default
@@ -49,57 +120,124 @@ init:
   --quota-hourly <size>    Per-write-key byte budget per UTC hour (default 12GB). Sizes are
                            bytes or decimal KB/MB/GB/TB, e.g. 50MB. Over budget, ingest
                            answers 429 quota_exceeded.
-  --dry-run               Print the plan (what exists, what would be created); change nothing.
-  --json                   Print one JSON object on stdout (progress stays on stderr).
+  -y, --yes                Do not prompt; use defaults for omitted options and proceed
+                           immediately (for scripts and AI agents in a TTY).
+  --dry-run                Print the plan (what exists, what would be created); change nothing.
+  --json                   Print one JSON object on stdout (progress stays on stderr); never prompts.
   --repo <path>            Hapsu checkout to deploy from (or HAPSU_REPO).
   --source package|repo    Select deployment assets. Default: checkout when found, else
-                           Worker bundles shipped in the npm package. HAPSU_CLEANUP_IMAGE
-                           overrides the packaged cleanup image (registry URL with tag/digest).
+                           Worker bundles shipped in the npm package. HAPSU_JOBS_IMAGE
+                           overrides the packaged jobs image (registry URL with tag/digest).
   --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID;
-                           default: the only account the token sees).
+                           default: the only account the token sees; interactive picker when
+                           multiple accounts are visible in a terminal).
 
-upgrade:
-  Redeploys all three existing Workers, or just --only <app>. Requires the deploy token.
-  Preserves existing secrets, plain variables (including quotas, namespace and Access config),
-  and each Worker's remote workers.dev setting (fails closed if unreadable).
-  Before any deploy, both stream schemas must match the selected repo/package assets.
-  Schema lookup failures or differences also block --dry-run, --only and --skip-verify.
-  New release defaults for variables must be applied explicitly in the dashboard.
-  Checks the active deployment and probes /healthz for Workers with workers.dev enabled.
+${INSTANCE_NAMING_HELP}
+
+${TOKENS_HELP}
+
+${EXIT_STATUS_HELP}
+`;
+
+export const UPGRADE_HELP = `Usage:
+  hapsu upgrade [--name <instance>] [--only ingest|mcp|jobs] [options]
+
+Redeploys all three existing Workers, or just --only <app>. Requires the deploy token.
+When --name is omitted in a terminal, auto-discovers eligible instances in your account
+(non-interactive mutations require --name).
+Preserves existing secrets, plain variables (including quotas, namespace and Access config),
+and each Worker's remote workers.dev setting (fails closed if unreadable).
+Before any deploy, both stream schemas must match the selected repo/package assets.
+Schema lookup failures or differences also block --dry-run, --only and --skip-verify.
+New release defaults for variables must be applied explicitly in the dashboard.
+Checks the active deployment and probes /healthz on each public Worker's Custom Domain or workers.dev URL.
+
+Options:
+  --name <instance>        Instance to upgrade (hapsu-<label>-<6 chars>; optional in TTY).
+  --only <app>             Redeploy only one Worker: ingest, mcp, or jobs.
   --verify-timeout <s>     Seconds to wait per check (default 120).
   --skip-verify            Skip post-deploy checks (e.g. Cloudflare Access or private ingress).
   --dry-run                Inspect the instance and print the plan.
-  --json, --repo, --source and --account-id work as for init.
+  --json                   Print one JSON object on stdout (progress stays on stderr).
+  --source package|repo    Select deployment assets (default: checkout when found, else package).
+  --repo <path>            Hapsu checkout to deploy from (or HAPSU_REPO).
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
 
-teardown:
-  Lists everything of the instance, asks you to type its name, then deletes container
-  applications, Workers (with their Durable Object namespaces), the Workflow, registry
-  images, pipelines, sinks, streams, the
-  tables and every object in the bucket, and the bucket, and lists the account again to
-  show nothing is left. This deletes all collected events and cannot be undone.
-  -y, --yes                Do not ask (required without a terminal).
+${TOKENS_HELP}
 
-Tokens (environment only, never flags):
-  CLOUDFLARE_API_TOKEN / CF_API_TOKEN
-      Deploy token, used only by this command and Wrangler, never stored in a Worker. Account
-      permissions: Workers Scripts Edit, Workers R2 Storage Edit, Workers R2 Data Catalog
-      (Basin Catalog) Edit, Pipelines Edit, Containers Edit.
-  HAPSU_DATA_TOKEN
-      R2 Admin Read & Write token (R2 > Manage API tokens), also with Basin Catalog write.
-      Stored in the sinks, the catalog maintenance settings and the cleanup Worker.
-  HAPSU_SQL_TOKEN (optional, recommended)
-      Token with Basin SQL Read, Basin Catalog Read and R2 storage access, for the MCP Worker.
-      Default: HAPSU_DATA_TOKEN.
-  HAPSU_ANALYTICS_TOKEN (optional)
-      Token with Account Analytics Read for Pipelines drop metrics in \`cf status\`.
-      Default: CLOUDFLARE_API_TOKEN. Never stored in a Worker.
-  The ingest Worker never receives a token: only its write keys.
+${EXIT_STATUS_HELP}
+`;
 
-status:
+export const STATUS_HELP = `Usage:
+  hapsu status [--name <instance>] [--hours <n>] [--json] [--account-id <id>]
+
+Inspects an existing Hapsu deployment: bucket, catalog, streams/sinks/pipelines, Workers,
+Custom Domains, Cloudflare Access, configured webhook sources, and Pipelines drop metrics.
+When --name is omitted, auto-discovers Hapsu instances in your account.
+
+Options:
+  --name <instance>        Instance to inspect (hapsu-<label>-<6 chars>; optional when unambiguous).
   --hours <n>              Lookback window in hours for Pipelines drop metrics
                            (1-${MAX_METRICS_HOURS}, default ${DEFAULT_METRICS_HOURS}).
+  --json                   Print one JSON object on stdout.
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
 
-Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.
+${TOKENS_HELP}
+
+${EXIT_STATUS_HELP}
+`;
+
+export const WEBHOOK_HELP = `Usage:
+  hapsu webhook add <source> [--name <instance>] [--project <id>] [--yes] [--dry-run] [--json]
+
+Connects a webhook source (${WEBHOOK_SOURCES.join(", ")}) to <instance>-ingest.
+Generates a fresh webhook token, prints the endpoint URL and Authorization header to paste
+into the service dashboard, optionally asks for the HMAC signing secret (hidden prompt or
+${WEBHOOK_SIGNING_SECRET_ENV}, never a flag), and writes INGEST_WEBHOOK_<SOURCE> in one step.
+Worker secrets cannot be read back, so running this command again replaces the whole secret.
+
+Options:
+  --name <instance>        Instance to configure (hapsu-<label>-<6 chars>; optional in TTY).
+  --project <id>           project_id events from this webhook map to (default: default).
+  -y, --yes                Do not prompt (uses ${WEBHOOK_SIGNING_SECRET_ENV} if set, else skips HMAC);
+                           required in non-interactive runs to replace an existing secret.
+  --dry-run                Inspect the instance and print the plan without writing or generating a token.
+  --json                   Print one JSON object on stdout; never prompts.
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or \`hapsu auth login\`); see \`hapsu init --help\`.
+
+${EXIT_STATUS_HELP}
+`;
+
+export const TEARDOWN_HELP = `Usage:
+  hapsu teardown [--name <instance>] [--yes] [--dry-run] [--json] [--account-id <id>]
+
+Lists everything of the instance, asks you to type its name, then deletes container
+applications, Cloudflare Access applications, Custom Domains, Workers (with their Durable
+Object namespaces), the Workflow, registry images, pipelines, sinks, streams, the tables
+and every object in the bucket, and the bucket, and lists the account again to show nothing
+is left. (Cloudflare does not auto-delete Advanced Certificates on your zone.) This deletes
+all collected events and cannot be undone.
+
+Safety: a name that is not hapsu-<label>-<6 chars> is refused, and so is an instance listed
+in work-plan section 7. Non-interactive teardown (--yes / non-TTY, without --dry-run) always
+requires both an explicit --name <instance> AND CLOUDFLARE_API_TOKEN in the environment (stored
+credentials cannot be used for non-interactive destructive deletion).
+
+Options:
+  --name <instance>        Instance to remove (hapsu-<label>-<6 chars>; required with --yes).
+  -y, --yes                Do not ask (required without a terminal).
+  --dry-run                List what would be removed; delete nothing.
+  --json                   Print one JSON object on stdout.
+  --repo <path>            Hapsu checkout to use for Wrangler (or HAPSU_REPO).
+  --account-id <id>        Cloudflare account (or CLOUDFLARE_ACCOUNT_ID / CF_ACCOUNT_ID).
+
+Requires the deploy token (CLOUDFLARE_API_TOKEN / CF_API_TOKEN or interactive \`hapsu auth login\`); see \`hapsu init --help\`.
+
+${INSTANCE_NAMING_HELP}
+
+${EXIT_STATUS_HELP}
 `;
 
 const OPTIONS = {
@@ -111,6 +249,11 @@ const OPTIONS = {
   "verify-timeout": { type: "string" },
   "quota-daily": { type: "string" },
   "quota-hourly": { type: "string" },
+  "ingest-domain": { type: "string" },
+  "mcp-domain": { type: "string" },
+  "keep-workers-dev": { type: "boolean" },
+  access: { type: "boolean" },
+  "access-allow": { type: "string" },
   "dry-run": { type: "boolean" },
   json: { type: "boolean" },
   repo: { type: "string" },
@@ -123,7 +266,9 @@ const OPTIONS = {
   help: { type: "boolean", short: "h" },
 } as const;
 
-const ALLOWED: Readonly<Record<string, readonly string[]>> = {
+type DeployCommand = "init" | "upgrade" | "status" | "webhook" | "teardown";
+
+const ALLOWED: Readonly<Record<DeployCommand, readonly string[]>> = {
   init: [
     "name",
     "label",
@@ -133,8 +278,14 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
     "verify-timeout",
     "quota-daily",
     "quota-hourly",
+    "ingest-domain",
+    "mcp-domain",
+    "keep-workers-dev",
+    "access",
+    "access-allow",
     "dry-run",
     "json",
+    "yes",
     "repo",
     "source",
     "account-id",
@@ -151,10 +302,34 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
     "account-id",
   ],
   status: ["name", "hours", "json", "account-id"],
+  webhook: ["name", "project", "yes", "dry-run", "json", "account-id"],
   teardown: ["name", "yes", "dry-run", "json", "repo", "account-id"],
 };
 
-export async function cf(args: readonly string[], io: Io): Promise<number> {
+const COMMAND_HELP: Readonly<Record<DeployCommand, string>> = {
+  init: INIT_HELP,
+  upgrade: UPGRADE_HELP,
+  status: STATUS_HELP,
+  webhook: WEBHOOK_HELP,
+  teardown: TEARDOWN_HELP,
+};
+
+export const initCommand = (args: readonly string[], io: Io): Promise<number> =>
+  runDeployCommand("init", args, io);
+export const upgradeCommand = (args: readonly string[], io: Io): Promise<number> =>
+  runDeployCommand("upgrade", args, io);
+export const statusCommand = (args: readonly string[], io: Io): Promise<number> =>
+  runDeployCommand("status", args, io);
+export const webhookCommand = (args: readonly string[], io: Io): Promise<number> =>
+  runDeployCommand("webhook", args, io);
+export const teardownCommand = (args: readonly string[], io: Io): Promise<number> =>
+  runDeployCommand("teardown", args, io);
+
+async function runDeployCommand(
+  sub: DeployCommand,
+  args: readonly string[],
+  io: Io,
+): Promise<number> {
   let parsed: ReturnType<
     typeof parseArgs<{ args: string[]; options: typeof OPTIONS; allowPositionals: true }>
   >;
@@ -164,39 +339,62 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
     throw new UsageError(err instanceof Error ? err.message : String(err));
   }
   const { values: flags, positionals } = parsed;
-  const sub = positionals[0];
-  if (flags.help || sub === undefined || sub === "help") {
-    (sub === undefined && !flags.help ? io.stderr : io.stdout)(CF_HELP);
-    return sub === undefined && !flags.help ? 2 : EXIT_OK;
+  const helpText = COMMAND_HELP[sub];
+  if (flags.help || (positionals.length === 1 && positionals[0] === "help")) {
+    io.stdout(helpText);
+    return EXIT_OK;
   }
-  const allowed = Object.hasOwn(ALLOWED, sub) && ALLOWED[sub];
-  if (!allowed)
-    throw new UsageError(`unknown cf command "${sub}": use init, upgrade, status or teardown`);
-  if (positionals.length > 1) throw new UsageError(`unexpected argument "${positionals[1]}"`);
+  const allowed = ALLOWED[sub];
+  let webhookSource: WebhookSource | undefined;
+  if (sub === "webhook") {
+    if (positionals.length === 0) {
+      io.stderr(helpText);
+      return EXIT_USAGE;
+    }
+    const action = positionals[0];
+    const sourceArg = positionals[1];
+    if (action !== "add" || sourceArg === undefined) {
+      throw new UsageError(
+        `usage: hapsu webhook add <source> --name <instance> (sources: ${WEBHOOK_SOURCES.join(", ")})`,
+      );
+    }
+    if (positionals.length > 2) throw new UsageError(`unexpected argument "${positionals[2]}"`);
+    if (!isWebhookSource(sourceArg)) {
+      throw new UsageError(
+        `unknown webhook source "${sourceArg}": supported sources are ${WEBHOOK_SOURCES.join(", ")}`,
+      );
+    }
+    webhookSource = sourceArg;
+  } else if (positionals.length > 0) {
+    throw new UsageError(`unexpected argument "${positionals[0]}"`);
+  }
   for (const key of Object.keys(flags)) {
-    if (!allowed.includes(key)) throw new UsageError(`--${key} does not apply to cf ${sub}`);
+    if (!allowed.includes(key)) throw new UsageError(`--${key} does not apply to hapsu ${sub}`);
   }
 
   const sourceKind = flags.source;
   if (sourceKind !== undefined && sourceKind !== "package" && sourceKind !== "repo")
     throw new UsageError("--source must be package or repo");
   const only = flags.only;
-  if (only !== undefined && only !== "ingest" && only !== "mcp" && only !== "cleanup")
-    throw new UsageError("--only must be ingest, mcp or cleanup");
+  if (only !== undefined && only !== "ingest" && only !== "mcp" && only !== "jobs")
+    throw new UsageError("--only must be ingest, mcp or jobs");
 
-  let name: string;
+  let explicitName: string | undefined;
+  let explicitLabel: string | undefined;
   if (flags.name !== undefined) {
     if (flags.label !== undefined) throw new UsageError("use --name or --label, not both");
-    name = checkInstanceName(flags.name);
+    if (sub === "teardown") explicitName = assertTeardownAllowed(flags.name);
+    else if (sub === "init") explicitName = assertInstanceOperationAllowed(flags.name, "init");
+    else if (sub === "upgrade")
+      explicitName = assertInstanceOperationAllowed(flags.name, "upgrade");
+    else explicitName = checkInstanceName(flags.name);
   } else if (sub === "init") {
-    const random = deps(io).randomBytes;
-    name = newInstanceName(flags.label ?? "cf", (max) => (random(1)[0] as number) % max);
-  } else {
-    throw new UsageError(`cf ${sub} needs --name <instance> (${NAMING_RULE})`);
+    if (flags.label !== undefined) {
+      explicitLabel = checkLabel(flags.label);
+    }
   }
-  const names = instanceNames(name);
 
-  let verifyTimeoutSeconds = 120;
+  let verifyTimeoutSeconds = DEFAULT_VERIFY_TIMEOUT_SECONDS;
   if (flags["verify-timeout"] !== undefined) {
     verifyTimeoutSeconds = Number(flags["verify-timeout"]);
     if (
@@ -207,19 +405,52 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
       throw new UsageError("--verify-timeout: whole seconds from 0 to 3600");
     }
   }
-  const project = (flags.project ?? "default").trim();
-  if (!/^[A-Za-z0-9._-]{1,64}$/.test(project)) {
-    throw new UsageError("--project: 1-64 letters, digits, '.', '_' or '-'");
+  let explicitProject: string | undefined;
+  if (flags.project !== undefined) {
+    const trimmed = flags.project.trim();
+    if (!PROJECT_RE.test(trimmed)) {
+      throw new UsageError("--project: 1-64 letters, digits, '.', '_' or '-'");
+    }
+    explicitProject = trimmed;
   }
 
-  const quota = {
-    ...(flags["quota-daily"] !== undefined && {
-      dailyBytes: parseSize("quota-daily", flags["quota-daily"]),
-    }),
-    ...(flags["quota-hourly"] !== undefined && {
-      hourlyBytes: parseSize("quota-hourly", flags["quota-hourly"]),
-    }),
-  };
+  const quotaDailyBytes =
+    flags["quota-daily"] !== undefined ? parseSize("quota-daily", flags["quota-daily"]) : undefined;
+  const quotaHourlyBytes =
+    flags["quota-hourly"] !== undefined
+      ? parseSize("quota-hourly", flags["quota-hourly"])
+      : undefined;
+
+  const ingestDomain =
+    flags["ingest-domain"] !== undefined
+      ? checkHostnameFlag("ingest-domain", flags["ingest-domain"])
+      : undefined;
+  const mcpDomain =
+    flags["mcp-domain"] !== undefined
+      ? checkHostnameFlag("mcp-domain", flags["mcp-domain"])
+      : undefined;
+  const domains: CustomDomainConfig | undefined =
+    ingestDomain || mcpDomain || flags["keep-workers-dev"]
+      ? {
+          ...(ingestDomain ? { ingest: ingestDomain } : {}),
+          ...(mcpDomain ? { mcp: mcpDomain } : {}),
+          ...(flags["keep-workers-dev"] ? { keepWorkersDev: true } : {}),
+        }
+      : undefined;
+  // Validates distinct ingest/mcp hostnames in one place (domains.ts).
+  targetsFromConfig(domains);
+
+  const accessAllowRules =
+    flags["access-allow"] !== undefined ? parseAccessAllowRules(flags["access-allow"]) : [];
+  const access: AccessConfig | undefined =
+    flags.access === true || accessAllowRules.length > 0
+      ? { enabled: true, allowRules: accessAllowRules }
+      : undefined;
+  if (access && flags["keep-workers-dev"]) {
+    throw new UsageError(
+      "--access / --access-allow cannot be combined with --keep-workers-dev: leaving workers.dev enabled bypasses hostname Access",
+    );
+  }
 
   let hours: number | undefined;
   if (flags.hours !== undefined) {
@@ -229,15 +460,153 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
     }
   }
 
-  const tokens = resolveTokens(io.env, {
-    singleToken: flags["single-token"] === true,
-    needData: sub === "init",
-  });
-  const accountId = await resolveAccount(flags["account-id"], io.env, tokens.deploy, io.fetch, {
-    sleep: io.sleep,
-    now: () => io.now().getTime(),
-  });
   const cwd = deps(io).cwd;
+  const nonInteractive = isNonInteractiveInit(io, {
+    json: flags.json === true,
+    yes: flags.yes === true,
+  });
+  if (
+    sub === "init" &&
+    nonInteractive &&
+    flags["keep-workers-dev"] &&
+    !ingestDomain &&
+    !mcpDomain
+  ) {
+    throw new UsageError(
+      "--keep-workers-dev requires --ingest-domain or --mcp-domain in non-interactive mode",
+    );
+  }
+  if (sub === "init" && access && !mcpDomain && explicitName === undefined) {
+    throw new UsageError(
+      "--access / --access-allow requires --mcp-domain <host> (or --name <instance> with an existing MCP Custom Domain)",
+    );
+  }
+
+  // A label or the non-interactive default ("cf") determines the name before auth or the wizard.
+  let generatedInitName: string | undefined;
+  if (
+    sub === "init" &&
+    explicitName === undefined &&
+    (explicitLabel !== undefined || nonInteractive)
+  ) {
+    const generated = generateInstanceName(explicitLabel ?? "cf", deps(io).randomBytes);
+    generatedInitName = assertInstanceOperationAllowed(generated, "init");
+  }
+
+  if (sub === "init" && !nonInteractive) {
+    const source = resolveSource(flags.repo, io.env, cwd, sourceKind);
+    return runGuidedInit(
+      {
+        ...(flags["account-id"] !== undefined ? { accountIdFlag: flags["account-id"] } : {}),
+        source,
+        ...(sourceKind !== undefined ? { sourceKind } : {}),
+        ...(flags.repo !== undefined ? { repoFlag: flags.repo } : {}),
+        ...(explicitName !== undefined ? { nameFlag: explicitName } : {}),
+        ...(generatedInitName !== undefined ? { preparedName: generatedInitName } : {}),
+        ...(explicitLabel !== undefined ? { labelFlag: explicitLabel } : {}),
+        ...(explicitProject !== undefined ? { projectFlag: explicitProject } : {}),
+        ...(quotaDailyBytes !== undefined ? { quotaDailyFlag: quotaDailyBytes } : {}),
+        ...(quotaHourlyBytes !== undefined ? { quotaHourlyFlag: quotaHourlyBytes } : {}),
+        ...(domains ? { domains } : {}),
+        ...(access ? { access } : {}),
+        singleToken: flags["single-token"] === true,
+        dryRun: flags["dry-run"] === true,
+        teardownOnFailure: flags["teardown-on-failure"] === true,
+        verifyTimeoutSeconds,
+      },
+      io,
+    );
+  }
+
+  const commandLabel = sub === "webhook" ? "hapsu webhook add" : `hapsu ${sub}`;
+  const isDryRun = flags["dry-run"] === true;
+  const ui = !nonInteractive
+    ? deps(io).ui(io, { scrub: (t) => io.redactor?.scrub(t) ?? t })
+    : undefined;
+
+  // Non-interactive mutating commands always require an explicit --name before touching the API.
+  if (
+    (sub === "teardown" || sub === "upgrade" || sub === "webhook") &&
+    nonInteractive &&
+    !isDryRun &&
+    explicitName === undefined
+  ) {
+    throw new UsageError(
+      `${commandLabel} requires an explicit --name <instance> in non-interactive mode (${NAMING_RULE}).`,
+    );
+  }
+
+  let auth: Awaited<ReturnType<typeof resolveDeployAuth>>;
+  try {
+    auth = await resolveDeployAuth({
+      io,
+      ...(flags["account-id"] !== undefined ? { accountIdFlag: flags["account-id"] } : {}),
+      singleToken: flags["single-token"] === true,
+      needData: sub === "init",
+      irreversible: sub === "teardown" && !isDryRun,
+      nonInteractive,
+      command: commandLabel,
+      ...(ui ? { ui } : {}),
+    });
+  } catch (err) {
+    if (err instanceof CancelledError) {
+      io.stderr("Cancelled.\n");
+      return EXIT_FAILED;
+    }
+    throw err;
+  }
+
+  const { tokens, accountId, authSource } = auth;
+
+  let name: string;
+  if (sub === "init") {
+    const chosen = explicitName ?? generatedInitName;
+    if (chosen === undefined) throw new UsageError("internal: init had no instance name");
+    name = chosen;
+  } else if (explicitName !== undefined) {
+    name = explicitName;
+  } else {
+    const api = new CloudflareApi(tokens.deploy, accountId, io.fetch, {
+      sleep: io.sleep,
+      now: () => io.now().getTime(),
+    });
+    const eligibility: InstanceEligibility =
+      sub === "upgrade"
+        ? { kind: "workers", required: only ? [only] : ["ingest", "mcp", "jobs"] }
+        : sub === "webhook"
+          ? { kind: "workers", required: ["ingest"] }
+          : { kind: "any" };
+    const allowNonInteractiveAutoSelect = sub === "status" || isDryRun;
+    const allowDefaultPreselect = sub !== "teardown";
+    try {
+      const resolvedInst = await resolveInstance({
+        command: commandLabel,
+        api,
+        eligibility,
+        allowNonInteractiveAutoSelect,
+        allowDefaultPreselect,
+        ...(auth.defaultInstance ? { defaultInstance: auth.defaultInstance } : {}),
+        ...(sub === "upgrade"
+          ? {
+              acceptName: (candidate: string) =>
+                assertInstanceOperationAllowed(candidate, "upgrade"),
+            }
+          : {}),
+        otherStoredAccountCount: auth.otherStoredAccountCount,
+        nonInteractive,
+        ...(ui ? { ui } : {}),
+        io,
+      });
+      name = resolvedInst.name;
+    } catch (err) {
+      if (err instanceof CancelledError) {
+        io.stderr("Cancelled.\n");
+        return EXIT_FAILED;
+      }
+      throw err;
+    }
+  }
+  const names = instanceNames(name);
 
   if (sub === "status")
     return runStatus(
@@ -247,6 +616,23 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
         accountId,
         json: flags.json === true,
         ...(hours !== undefined ? { hours } : {}),
+        authSource,
+      },
+      io,
+    );
+  if (sub === "webhook" && webhookSource !== undefined)
+    return runWebhookAdd(
+      {
+        source: webhookSource,
+        names,
+        tokens,
+        accountId,
+        project: explicitProject ?? "default",
+        dryRun: isDryRun,
+        json: flags.json === true,
+        yes: flags.yes === true,
+        nonInteractive,
+        authSource,
       },
       io,
     );
@@ -257,10 +643,15 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
     } catch {
       source = undefined;
     }
-    return runTeardown({ names, tokens, accountId, source, json: flags.json === true }, io, false, {
-      yes: flags.yes === true,
-      dryRun: flags["dry-run"] === true,
-    });
+    return runTeardown(
+      { names, tokens, accountId, source, json: flags.json === true, authSource },
+      io,
+      false,
+      {
+        yes: flags.yes === true,
+        dryRun: isDryRun,
+      },
+    );
   }
   const source = resolveSource(flags.repo, io.env, cwd, sourceKind);
   if (sub === "upgrade")
@@ -273,44 +664,36 @@ export async function cf(args: readonly string[], io: Io): Promise<number> {
         verifyTimeoutSeconds,
         ...(only !== undefined ? { only } : {}),
         skipVerify: flags["skip-verify"] === true,
-        dryRun: flags["dry-run"] === true,
+        dryRun: isDryRun,
         json: flags.json === true,
+        authSource,
       },
       io,
     );
+  const quota = {
+    ...(quotaDailyBytes !== undefined ? { dailyBytes: quotaDailyBytes } : {}),
+    ...(quotaHourlyBytes !== undefined ? { hourlyBytes: quotaHourlyBytes } : {}),
+  };
   return runInit(
     {
       names,
       tokens,
       accountId,
+      ...(auth.accountName ? { accountName: auth.accountName } : {}),
+      ...(auth.tokenScope ? { deployTokenScope: auth.tokenScope } : {}),
       source,
-      project,
-      dryRun: flags["dry-run"] === true,
+      project: explicitProject ?? "default",
+      dryRun: isDryRun,
       json: flags.json === true,
+      nonInteractive,
       teardownOnFailure: flags["teardown-on-failure"] === true,
       verifyTimeoutSeconds,
       quota,
+      ...(domains ? { domains } : {}),
+      ...(access ? { access } : {}),
+      ...(sourceKind !== undefined ? { sourceKind } : {}),
+      ...(flags.repo !== undefined ? { repoFlag: flags.repo } : {}),
     },
     io,
   );
-}
-
-const SIZE_UNITS: Readonly<Record<string, number>> = {
-  "": 1,
-  b: 1,
-  kb: 1e3,
-  mb: 1e6,
-  gb: 1e9,
-  tb: 1e12,
-};
-
-/** A byte size: digits with an optional decimal unit (B, KB, MB, GB, TB). At least 1 KB. */
-export function parseSize(flag: string, raw: string): number {
-  const m = /^\s*(\d+(?:\.\d+)?)\s*([a-z]*)\s*$/i.exec(raw);
-  const unit = SIZE_UNITS[(m?.[2] ?? "").toLowerCase()];
-  const bytes = m && unit !== undefined ? Math.round(Number(m[1]) * unit) : Number.NaN;
-  if (!Number.isSafeInteger(bytes) || bytes < 1_000) {
-    throw new UsageError(`--${flag}: a size of at least 1KB, e.g. 50MB or 100GB`);
-  }
-  return bytes;
 }

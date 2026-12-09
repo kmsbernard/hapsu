@@ -1,0 +1,83 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_py",
+      "event_id": "seg-503-transient-0",
+      "received_at": "2026-11-29T03:07:14.000000Z",
+      "sent_at": "2026-11-29T03:07:14.488306Z",
+      "occurred_at": "2026-11-29T03:07:13.480694Z",
+      "original_at": "2026-11-29T03:07:13.969000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Fault seg-503-transient",
+      "distinct_id": "seg-503-transient-0",
+      "distinct_id_kind": "user",
+      "user_id": "seg-503-transient-0",
+      "platform": "server",
+      "properties": {},
+      "context": {
+        "library": {
+          "name": "analytics-python",
+          "version": "2.4.0"
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-python",
+      "sdk_version": "2.4.0",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_py",
+      "event_id": "seg-503-transient-1",
+      "received_at": "2026-11-29T03:07:14.000000Z",
+      "sent_at": "2026-11-29T03:07:14.488306Z",
+      "occurred_at": "2026-11-29T03:07:13.480694Z",
+      "original_at": "2026-11-29T03:07:13.969000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Fault seg-503-transient",
+      "distinct_id": "seg-503-transient-1",
+      "distinct_id_kind": "user",
+      "user_id": "seg-503-transient-1",
+      "platform": "server",
+      "properties": {},
+      "context": {
+        "library": {
+          "name": "analytics-python",
+          "version": "2.4.0"
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-python",
+      "sdk_version": "2.4.0",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_py",
+      "event_id": "seg-503-transient-2",
+      "received_at": "2026-11-29T03:07:14.000000Z",
+      "sent_at": "2026-11-29T03:07:14.488306Z",
+      "occurred_at": "2026-11-29T03:07:13.481694Z",
+      "original_at": "2026-11-29T03:07:13.970000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Fault seg-503-transient",
+      "distinct_id": "seg-503-transient-2",
+      "distinct_id_kind": "user",
+      "user_id": "seg-503-transient-2",
+      "platform": "server",
+      "properties": {},
+      "context": {
+        "library": {
+          "name": "analytics-python",
+          "version": "2.4.0"
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-python",
+      "sdk_version": "2.4.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

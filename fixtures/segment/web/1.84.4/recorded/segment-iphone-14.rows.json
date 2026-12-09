@@ -1,0 +1,52 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "ajs-next-1795967377100-5a2a2505-baba-4993-ac66-b319a931639c",
+      "received_at": "2026-11-29T15:50:00.000000Z",
+      "sent_at": "2026-11-29T15:49:37.101000Z",
+      "occurred_at": "2026-11-29T15:49:59.999000Z",
+      "original_at": "2026-11-29T15:49:37.100000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Synthetic Anonymous",
+      "page_host": "127.0.0.1",
+      "page_path": "/spa",
+      "referrer_host": "localhost",
+      "distinct_id": "610d5fcf-5a2a-4505-baba-c993ec66b319",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "610d5fcf-5a2a-4505-baba-c993ec66b319",
+      "platform": "web",
+      "country_code": "KR",
+      "properties": {},
+      "context": {
+        "page": {
+          "path": "/spa",
+          "referrer": "http://localhost:18765/",
+          "search": "?step=2",
+          "title": "Fixture SPA",
+          "url": "http://127.0.0.1:18765/spa?step=2"
+        },
+        "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+        "locale": "en-US",
+        "library": {
+          "name": "analytics.js",
+          "version": "next-1.84.4"
+        },
+        "campaign": {},
+        "timezone": "UTC",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics.js",
+      "sdk_version": "next-1.84.4",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

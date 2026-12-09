@@ -1,0 +1,75 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "ajs-next-1795967386648-dd3da6b3-e4b3-4109-b4aa-9c1dbb572e43",
+      "received_at": "2026-11-29T15:50:00.000000Z",
+      "sent_at": "2026-11-29T15:49:46.654000Z",
+      "occurred_at": "2026-11-29T15:49:59.994000Z",
+      "original_at": "2026-11-29T15:49:46.648000Z",
+      "time_basis": "corrected",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_host": "127.0.0.1",
+      "page_path": "/landing",
+      "referrer_host": "localhost",
+      "distinct_id": "3da6b3e4-b371-49f4-aa9c-1dbb572e430d",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "3da6b3e4-b371-49f4-aa9c-1dbb572e430d",
+      "platform": "web",
+      "country_code": "KR",
+      "properties": {
+        "path": "/landing",
+        "referrer": "http://localhost:18765/",
+        "search": "",
+        "title": "Fixture /landing",
+        "url": "http://127.0.0.1:18765/landing"
+      },
+      "context": {
+        "page": {
+          "path": "/landing",
+          "referrer": "http://localhost:18765/",
+          "search": "",
+          "title": "Fixture /landing",
+          "url": "http://127.0.0.1:18765/landing"
+        },
+        "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
+        "userAgentData": {
+          "brands": [
+            {
+              "brand": "HeadlessChrome",
+              "version": "159"
+            },
+            {
+              "brand": "Not/A)Brand",
+              "version": "8"
+            },
+            {
+              "brand": "Chromium",
+              "version": "159"
+            }
+          ],
+          "mobile": true,
+          "platform": "Android"
+        },
+        "locale": "en-US",
+        "library": {
+          "name": "analytics.js",
+          "version": "next-1.84.4"
+        },
+        "timezone": "UTC",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics.js",
+      "sdk_version": "next-1.84.4",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

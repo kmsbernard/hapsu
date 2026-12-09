@@ -1,0 +1,467 @@
+{
+  "schemaVersion": 1,
+  "service": "mixpanel",
+  "role": "sample",
+  "collectedOn": "2026-12-06",
+  "window": {
+    "fromDate": "2025-12-06",
+    "toDate": "2026-12-05",
+    "limit": 1000
+  },
+  "observedMonths": {
+    "oldest": "2026-05",
+    "newest": "2026-05"
+  },
+  "hasEvents": true,
+  "sdkGroups": [
+    {
+      "mp_lib": "react-native",
+      "lib_version": "3.3.0",
+      "sharePct": 58.5,
+      "eventNames": [
+        {
+          "name": "<custom>",
+          "sharePct": 100
+        }
+      ],
+      "properties": [
+        {
+          "path": "<custom>",
+          "types": ["boolean", "number", "string"],
+          "fillRatePct": 52
+        },
+        {
+          "path": "$app_build_number",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$app_release",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$app_version",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$app_version_string",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$bluetooth_version",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$brand",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$carrier",
+          "types": ["string"],
+          "fillRatePct": 64.6
+        },
+        {
+          "path": "$city",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$device_id",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$distinct_id_before_identity",
+          "types": ["string"],
+          "fillRatePct": 3.2
+        },
+        {
+          "path": "$had_persisted_distinct_id",
+          "types": ["boolean"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$has_nfc",
+          "types": ["boolean"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$has_telephone",
+          "types": ["boolean"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$insert_id",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$is_reshuffled",
+          "types": ["boolean"],
+          "fillRatePct": 9.1
+        },
+        {
+          "path": "$lib_version",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$manufacturer",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$model",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$mp_api_endpoint",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$mp_api_timestamp_ms",
+          "types": ["number"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$mp_event_size",
+          "types": ["number"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$os",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$os_version",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$preshuffle_distinct_id",
+          "types": ["string"],
+          "fillRatePct": 9.1
+        },
+        {
+          "path": "$region",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$screen_dpi",
+          "types": ["number"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$screen_height",
+          "types": ["number"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$screen_width",
+          "types": ["number"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$user_id",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$wifi",
+          "types": ["boolean"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "distinct_id",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "mp_country_code",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "mp_lib",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "mp_processing_time_ms",
+          "types": ["number"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "time",
+          "types": ["number"],
+          "fillRatePct": 100
+        }
+      ]
+    },
+    {
+      "mp_lib": "python",
+      "lib_version": "4.11.1",
+      "sharePct": 32.4,
+      "eventNames": [
+        {
+          "name": "<custom>",
+          "sharePct": 100
+        }
+      ],
+      "properties": [
+        {
+          "path": "<custom>",
+          "types": ["array", "boolean", "number", "string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$insert_id",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$lib_version",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$mp_api_endpoint",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$mp_api_timestamp_ms",
+          "types": ["number"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$mp_event_size",
+          "types": ["number"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$user_id",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "distinct_id",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "mp_lib",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "mp_processing_time_ms",
+          "types": ["number"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "time",
+          "types": ["number"],
+          "fillRatePct": 100
+        }
+      ]
+    },
+    {
+      "mp_lib": "react-native",
+      "lib_version": "3.1.3",
+      "sharePct": 9.1,
+      "eventNames": [
+        {
+          "name": "<custom>",
+          "sharePct": 100
+        }
+      ],
+      "properties": [
+        {
+          "path": "<custom>",
+          "types": ["null", "number", "string"],
+          "fillRatePct": 24.2
+        },
+        {
+          "path": "$app_build_number",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$app_release",
+          "types": ["string"],
+          "fillRatePct": 12.1
+        },
+        {
+          "path": "$app_version",
+          "types": ["string"],
+          "fillRatePct": 12.1
+        },
+        {
+          "path": "$app_version_string",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$bluetooth_version",
+          "types": ["string"],
+          "fillRatePct": 12.1
+        },
+        {
+          "path": "$brand",
+          "types": ["string"],
+          "fillRatePct": 12.1
+        },
+        {
+          "path": "$carrier",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$city",
+          "types": ["string"],
+          "fillRatePct": 92.3
+        },
+        {
+          "path": "$device_id",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$distinct_id_before_identity",
+          "types": ["string"],
+          "fillRatePct": 7.7
+        },
+        {
+          "path": "$had_persisted_distinct_id",
+          "types": ["boolean"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$has_nfc",
+          "types": ["boolean"],
+          "fillRatePct": 12.1
+        },
+        {
+          "path": "$has_telephone",
+          "types": ["boolean"],
+          "fillRatePct": 12.1
+        },
+        {
+          "path": "$insert_id",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$lib_version",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$manufacturer",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$model",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$mp_api_endpoint",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$mp_api_timestamp_ms",
+          "types": ["number"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$mp_event_size",
+          "types": ["number"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$os",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$os_version",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$radio",
+          "types": ["string"],
+          "fillRatePct": 87.9
+        },
+        {
+          "path": "$region",
+          "types": ["string"],
+          "fillRatePct": 92.3
+        },
+        {
+          "path": "$screen_dpi",
+          "types": ["number"],
+          "fillRatePct": 12.1
+        },
+        {
+          "path": "$screen_height",
+          "types": ["number"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$screen_width",
+          "types": ["number"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$user_id",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "$wifi",
+          "types": ["boolean"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "distinct_id",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "mp_country_code",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "mp_lib",
+          "types": ["string"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "mp_processing_time_ms",
+          "types": ["number"],
+          "fillRatePct": 100
+        },
+        {
+          "path": "time",
+          "types": ["number"],
+          "fillRatePct": 100
+        }
+      ]
+    }
+  ]
+}

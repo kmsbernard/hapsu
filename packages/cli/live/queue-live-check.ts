@@ -21,7 +21,7 @@ if (!bucket || !accountId || !token)
   throw new Error("run under provision.py with CF_API_TOKEN set");
 
 const scrub = (s: string) => s.split(token).join("<token>").split(accountId).join("<account>");
-const cliEnv = { ...env, HAPSU_BUCKET: bucket };
+const cliEnv = { ...env, HAPSU_BUCKET: bucket, HAPSU_NO_STORED_AUTH: "1" };
 const P = "c4_live";
 
 execFileSync(process.execPath, ["build.mjs"], { cwd: CLI_DIR });
@@ -91,7 +91,7 @@ check("dry run", dry.code === 0 && parseQueue(JSON.parse(dry.out).queue_file).le
 
 // Read the exact bytes back and run the job's loader on them.
 const credentials = await r2CredentialsFromToken(token, accountId);
-const store = new R2Store({ accountId, bucket, prefix: "hapsu-cleanup/gdpr/", credentials });
+const store = new R2Store({ accountId, bucket, prefix: "hapsu-jobs/gdpr/", credentials });
 const obj = await store.get(QUEUE_KEY);
 const text = new TextDecoder().decode(obj?.data);
 const users = parseQueue(text).map((r) => r.user_id);
@@ -106,7 +106,7 @@ const py = spawnSync(
   [
     "run",
     "--project",
-    `${ROOT}apps/cleanup/container`,
+    `${ROOT}apps/jobs/container`,
     "--frozen",
     "--quiet",
     "python",
@@ -114,7 +114,7 @@ const py = spawnSync(
   ],
   {
     input: JSON.stringify({
-      src: `${ROOT}apps/cleanup/container/src`,
+      src: `${ROOT}apps/jobs/container/src`,
       cases: [{ name: "live", data: text }],
     }),
     encoding: "utf8",

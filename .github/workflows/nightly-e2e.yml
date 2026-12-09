@@ -12,7 +12,7 @@ on:
         default: "240"
         type: string
       workflow_timeout:
-        description: "Seconds to wait for each hapsu-cleanup Workflow (default: 600)"
+        description: "Seconds to wait for each hapsu-jobs Workflow (default: 600)"
         required: false
         default: "600"
         type: string
@@ -30,8 +30,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      # GitHub Actions disallows `secrets` in job-level `if:` expressions. Check availability here
-      # so forks and repositories without staging secrets skip cleanly instead of failing.
+      # GitHub Actions disallows `secrets` in job-level `if:` expressions. Check availability here.
+      # Empty secrets fail the job (they are not a green skip).
       - name: Check Cloudflare credentials
         id: creds
         env:
@@ -42,8 +42,9 @@ jobs:
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping nightly staging E2E: CF_API_TOKEN and/or CF_ACCOUNT_ID secrets are not configured."
-            echo "Skipped nightly staging E2E: \`CF_API_TOKEN\` and/or \`CF_ACCOUNT_ID\` secrets are not configured." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Nightly staging E2E failed: CF_API_TOKEN and/or CF_ACCOUNT_ID are empty."
+            echo "Nightly staging E2E failed: \`CF_API_TOKEN\` and/or \`CF_ACCOUNT_ID\` are empty. An empty secret is a failure, not a green skip." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
 
       - name: Checkout repository
@@ -61,7 +62,7 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
 
-      - name: Verify Docker daemon (required by hapsu cf init for cleanup container)
+      - name: Verify Docker daemon (required by hapsu init for cleanup container)
         if: steps.creds.outputs.configured == 'true'
         run: docker info >/dev/null
 
@@ -75,6 +76,7 @@ jobs:
         if: steps.creds.outputs.configured == 'true'
         timeout-minutes: 24
         env:
+          HAPSU_NO_STORED_AUTH: "1"
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           VISIBILITY_TIMEOUT: ${{ inputs.visibility_timeout || '240' }}
@@ -93,6 +95,7 @@ jobs:
         if: always() && steps.creds.outputs.configured == 'true'
         timeout-minutes: 5
         env:
+          HAPSU_NO_STORED_AUTH: "1"
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
         run: |
@@ -101,20 +104,14 @@ jobs:
             echo "No leftover state file; primary teardown already completed cleanly."
             exit 0
           fi
-          INSTANCE=$(node -e '
-            const fs = require("node:fs");
-            const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-            if (typeof data.instance === "string" && /^hapsu-e2e-[a-z0-9]{6}$/.test(data.instance)) {
-              process.stdout.write(data.instance);
-            }
-          ' "$STATE_FILE")
+          INSTANCE=$(node e2e/src/print-fallback-instance.ts e2e "$STATE_FILE" || true)
           if [ -z "$INSTANCE" ]; then
             echo "::warning::State file existed without a valid hapsu-e2e-* instance name."
             rm -f "$STATE_FILE"
             exit 0
           fi
           echo "Running fallback teardown for $INSTANCE ..."
-          node packages/cli/dist/hapsu.js cf teardown --name "$INSTANCE" --account-id "$CF_ACCOUNT_ID" --yes --json
+          node packages/cli/dist/hapsu.js teardown --name "$INSTANCE" --account-id "$CF_ACCOUNT_ID" --yes --json
           rm -f "$STATE_FILE"
 
       - name: Upload redacted E2E report

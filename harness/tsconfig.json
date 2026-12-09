@@ -1,0 +1,18 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true
+  },
+  "include": [
+    "cli",
+    "core",
+    "protocols",
+    "runtimes",
+    "reporters",
+    "services",
+    "import",
+    "quality",
+    "test",
+    "credentials.json"
+  ]
+}

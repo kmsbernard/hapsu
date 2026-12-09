@@ -5,6 +5,9 @@ import { bodyEncoding, parseCaptureBody } from "../../../src/adapters/posthog/pa
 import type { IngestRoute } from "../../../src/adapters/types.ts";
 import { requestInfo, utf8Body } from "./helpers.ts";
 
+// biome-ignore lint/suspicious/noExportsInTest: the row checker reads this literal; no test file imports it
+export const COVERED_ROWS = ["6.3.segment-posthog#dropped-fields"] as const;
+
 const KEY = "phc_secret_project_key_1234567890";
 
 function routeFor(path: string): IngestRoute<PostHogPayload> {
@@ -67,7 +70,7 @@ describe("parse /batch/", () => {
     if (parsed.ok) expect(JSON.stringify(parsed.payload)).not.toContain(KEY);
   });
 
-  it("removes properties.token / api_key / $token equal to the key, keeps other values", () => {
+  it("6.3.segment-posthog#dropped-fields removes properties.token / api_key / $token equal to the key, keeps other values", () => {
     const body = {
       api_key: KEY,
       batch: [

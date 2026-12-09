@@ -1,0 +1,14 @@
+{
+  "calls": [
+    {
+      "kind": "track",
+      "name": "CUSTOM_NEW_EVENT",
+      "expectedEventName": "rc_custom_new_event_event",
+      "user": "user_forward_compat",
+      "properties": {
+        "price": 1.99,
+        "future_vendor_field": "kept"
+      }
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@hapsu/checks",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "github-slugger": "^2.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.0",
+    "yaml": "^2.8.1"
+  }
+}

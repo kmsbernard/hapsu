@@ -35,6 +35,8 @@ export interface NormalizeContext {
   readonly projectId: string;
   /** When the Worker received the request. */
   readonly receivedAt: Date;
+  /** Optional microsecond-precision receive time (historical import). */
+  readonly receivedAtMicros?: number | undefined;
   readonly geo: Geo | null;
   /**
    * Address the request came from. Like `geo`, the adapter applies it to client SDK events
@@ -84,8 +86,15 @@ export interface RequestError {
 }
 
 export type ParsedRequest<Payload> =
-  | { readonly ok: true; readonly writeKey: string; readonly payload: Payload }
+  | { readonly ok: true; readonly writeKey?: string; readonly payload: Payload }
   | { readonly ok: false; readonly error: RequestError };
+
+/** How a route authenticates requests: public SDK write key or per-source webhook token. */
+export type CredentialKind = "write_key" | "webhook";
+
+export type SignatureCheckResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly detail: string };
 
 export interface JsonResponse {
   readonly status: number;
@@ -104,14 +113,29 @@ export interface AuxRoute {
 export interface IngestRoute<Payload> {
   readonly method: string;
   readonly path: string;
+  /**
+   * Which credential authenticates this route (`"write_key"` for SDK routes, `"webhook"` for
+   * per-source `INGEST_WEBHOOK_<SOURCE>` routes). Required so no route defaults silently.
+   */
+  readonly credential: CredentialKind;
   /** How the body is compressed, from headers or query. The shell decompresses and enforces the size limit. */
   bodyEncoding(request: RequestInfo): BodyEncoding;
-  /** Decode the decompressed body and extract the write key. Must not log or return the key in errors. */
+  /**
+   * Optional signature verification for webhook routes, called over the raw body bytes
+   * before `parse` whenever the matched token entry carries a `signing_secret`.
+   */
+  verifySignature?(
+    request: RequestInfo,
+    rawBody: Uint8Array,
+    signingSecret: string,
+    now: Date,
+  ): Promise<SignatureCheckResult>;
+  /** Decode the decompressed body and extract the write key (for write_key routes). Must not log or return keys in errors. */
   parse(request: RequestInfo, body: Uint8Array): ParsedRequest<Payload>;
   /** Input events in a parsed payload. The shell enforces the per-batch cap with it before `normalize`. */
   eventCount(payload: Payload): number;
   normalize(payload: Payload, context: NormalizeContext): Promise<NormalizeResult>;
-  /** The success response this SDK expects once rows were accepted. */
+  /** The success response this SDK or webhook source expects once rows were accepted. */
   success(): JsonResponse;
 }
 

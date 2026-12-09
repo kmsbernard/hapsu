@@ -1,0 +1,73 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "ajs-next-1795967386744-e7f2dec7-df00-49bc-8376-eb6119038e7c",
+      "received_at": "2026-11-29T15:50:00.000000Z",
+      "sent_at": "2026-11-29T15:49:47.003000Z",
+      "occurred_at": "2026-11-29T15:49:59.741000Z",
+      "original_at": "2026-11-29T15:49:46.744000Z",
+      "time_basis": "corrected",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_host": "127.0.0.1",
+      "page_path": "/direct",
+      "distinct_id": "f2dec7df-00c9-4c83-b6eb-6119038e7c42",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "f2dec7df-00c9-4c83-b6eb-6119038e7c42",
+      "platform": "web",
+      "country_code": "KR",
+      "properties": {
+        "path": "/direct",
+        "referrer": "",
+        "search": "",
+        "title": "Fixture /direct",
+        "url": "http://127.0.0.1:18765/direct"
+      },
+      "context": {
+        "page": {
+          "path": "/direct",
+          "search": "",
+          "title": "Fixture /direct",
+          "url": "http://127.0.0.1:18765/direct"
+        },
+        "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
+        "userAgentData": {
+          "brands": [
+            {
+              "brand": "HeadlessChrome",
+              "version": "159"
+            },
+            {
+              "brand": "Not/A)Brand",
+              "version": "8"
+            },
+            {
+              "brand": "Chromium",
+              "version": "159"
+            }
+          ],
+          "mobile": true,
+          "platform": "Android"
+        },
+        "locale": "en-US",
+        "library": {
+          "name": "analytics.js",
+          "version": "next-1.84.4"
+        },
+        "timezone": "UTC",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics.js",
+      "sdk_version": "next-1.84.4",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

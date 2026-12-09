@@ -149,7 +149,8 @@ first_edge AS (
            OVER (PARTITION BY project_id, to_id) AS hit
   FROM (
     SELECT project_id, from_id, to_id, received_at, side, edge_type,
-           MAX(CASE WHEN side = 2 THEN 1 ELSE 0 END) OVER (PARTITION BY project_id, node) AS is_target,
+           MAX(CASE WHEN side = 2 AND edge_type IN ('identify', 'observed') THEN 1 ELSE 0 END)
+             OVER (PARTITION BY project_id, node) AS is_target,
            ROW_NUMBER() OVER (
              PARTITION BY project_id, node
              ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,

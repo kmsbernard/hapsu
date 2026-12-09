@@ -1,0 +1,16 @@
+{
+  "calls": [
+    {
+      "kind": "track",
+      "name": "INITIAL_PURCHASE",
+      "expectedEventName": "rc_trial_started_event",
+      "user": "user_trial_1",
+      "properties": {
+        "period_type": "TRIAL",
+        "price": 0,
+        "price_in_purchased_currency": 0,
+        "environment": "SANDBOX"
+      }
+    }
+  ]
+}

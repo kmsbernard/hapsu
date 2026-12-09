@@ -4,10 +4,11 @@
  *   node --experimental-strip-types poc/5/rn-recorder/postprocess/postprocess.ts <session-dir>
  *        [--fixtures-out <dir>] [--results-out <dir>] [--force]
  *
- * (a) fixtures/<protocol>/react-native/<version>/recorded-<platform>/<scenario>-<n>.json, in the
- *     format of the existing fixtures (Segment: decoded JSON `body`; PostHog: `body` text and
- *     `raw_body_base64` for gzip), with a README naming device, OS, SDK version and date. Only
- *     first attempts the Worker answered 2xx, from scenarios marked `fixtures: true`.
+ * (a) fixtures/<protocol>/rn-<platform>/<version>/recorded-<platform>/<scenario>-<n>.json, in
+ *     Format 2 (§7.1: `format: 2`, `request.body_base64`, `request.body_text`, `response`), with
+ *     a README naming device, OS, SDK version and date. Only first attempts the Worker answered
+ *     2xx, from scenarios marked `fixtures: true`. A complete run also gets `<scenario>.calls.json`
+ *     for each protocol that scenario records (Segment, PostHog, Mixpanel).
  * (b) results/<sdk>-<version>-<platform>.{json,md} in the shape of apps/ingest/contract/results/:
  *     the observed retry table, the Segment 401 long run, the PostHog identity answers (PoC 5 ②),
  *     the fill rate of the promoted columns (PoC 5 ③), and two diffs: against the constructed
@@ -19,11 +20,12 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { BUILTIN_PROTOCOLS } from "../../../../harness/protocols/index.ts";
 import {
+  buildRnFormat2Fixture,
   FAKE_KEYS,
   HOP_BY_HOP,
   type Platform,
-  POSTHOG_FIXTURE_HEADERS,
   type Sdk,
 } from "../recorder/lib.ts";
 import type { DeviceInfo, RecordedRequest, TimelineEntry } from "../recorder/recorder.ts";
@@ -34,6 +36,7 @@ import {
   type Scenario,
   type ScenarioFile,
 } from "../recorder/scenarios.ts";
+import { callsForScenarioRun } from "./calls.ts";
 
 type Json = Record<string, unknown>;
 const SDKS: Sdk[] = ["segment", "posthog"];
@@ -80,6 +83,11 @@ function median(values: number[]): number | null {
 
 function isOk(status: number): boolean {
   return status >= 200 && status < 300;
+}
+
+/** A recorded SDK with no `scenarios.json` entry. Callers skip the SDK when nothing was recorded. */
+function missingSdk(sdk: string): never {
+  throw new Error(`scenarios.json has no sdk ${sdk}`);
 }
 
 function parseBody(r: RecordedRequest): Json | null {
@@ -166,53 +174,71 @@ function deviceFor(runs: Run[], platform: Platform): DeviceInfo | null {
 
 function fixtureRequests(run: Run, sdk: Sdk): RecordedRequest[] {
   return run.requests.filter(
-    (r) => r.sdk === sdk && r.answered_by === "worker" && isOk(r.status) && r.attempt === 1,
+    (r) =>
+      r.sdk === sdk &&
+      (r.answered_by === "worker" || r.answered_by === "stub") &&
+      isOk(r.status) &&
+      r.attempt === 1,
   );
 }
 
-function fixtureOf(sdk: Sdk, info: ScenarioFile["sdks"][Sdk], run: Run, r: RecordedRequest): Json {
-  const recorded = {
-    platform: r.platform,
-    session: run.meta.session ?? null,
-    run: run.id,
-    seq: r.seq,
-  };
-  if (sdk === "segment") {
-    const headers: Record<string, string> = {};
-    for (const [k, v] of Object.entries(r.headers)) if (!HOP_BY_HOP.has(k)) headers[k] = v;
-    return {
-      scenario: run.scenario?.id,
-      method: r.method,
-      path: r.path,
-      query: r.query,
-      headers,
-      receivedAt: r.received_at,
-      body: r.body_text === null ? null : (parseBody(r) ?? r.body_text),
-      sdk: { name: info.package, version: info.version, gzip: r.gzip },
-      recorded,
-    };
-  }
-  const headers: Record<string, string> = {};
-  for (const name of POSTHOG_FIXTURE_HEADERS) {
-    const v = r.headers[name];
-    if (v !== undefined) headers[name] = v;
-  }
-  return {
-    scenario: run.scenario?.id,
+function fixtureOf(
+  sdk: Sdk,
+  info: ScenarioFile["sdks"][Sdk],
+  run: Run,
+  r: RecordedRequest,
+  seq: number,
+  platform: Platform,
+  sessionMeta: Json,
+): Json {
+  const bodyBase64 =
+    r.gzip && r.raw_body_base64 !== null
+      ? r.raw_body_base64
+      : r.body_text !== null
+        ? Buffer.from(r.body_text, "utf8").toString("base64")
+        : "";
+  const upstream: "stub" | "worker" =
+    r.answered_by === "stub" || String(sessionMeta.upstream ?? "").startsWith("stub")
+      ? "stub"
+      : "worker";
+  const manifest = BUILTIN_PROTOCOLS.find((m) => m.protocol === info.protocol) ?? null;
+  void sdk;
+  return buildRnFormat2Fixture({
+    scenario: run.scenario?.id ?? "unscoped",
+    seq,
+    upstream,
+    sender: {
+      id: `rn-${platform}`,
+      package: info.package,
+      version: info.version,
+      device: platform,
+    },
+    receivedAt: r.received_at,
     method: r.method,
     path: r.path,
     query: r.query,
-    headers,
-    body: r.body_text,
-    ...(r.gzip && r.raw_body_base64 !== null && { raw_body_base64: r.raw_body_base64 }),
-    recorded,
-  };
+    requestHeaders: r.headers,
+    bodyBase64,
+    bodyText: r.body_text,
+    status: r.status,
+    responseHeaders: r.response_headers,
+    responseBodyText: r.response_body,
+    manifest,
+  }) as unknown as Json;
 }
 
 function assertFakeKeysOnly(sdk: Sdk, fixture: Json, name: string): void {
   const text = JSON.stringify(fixture);
-  const body = (fixture.body ?? null) as Json | string | null;
-  const parsed = typeof body === "string" ? (JSON.parse(body) as Json) : body;
+  const req = fixture.request as Json | undefined;
+  const bodyText = (req?.body_text ?? null) as string | null;
+  let parsed: Json | null = null;
+  if (typeof bodyText === "string" && bodyText.length > 0) {
+    try {
+      parsed = JSON.parse(bodyText) as Json;
+    } catch {
+      parsed = null;
+    }
+  }
   if (
     sdk === "segment" &&
     parsed &&
@@ -234,6 +260,73 @@ interface FixtureWrite {
   platform: Platform;
   dir: string;
   files: { name: string; scenario: string; method: string; path: string; events: string }[];
+  calls: string[];
+}
+
+function callsText(run: Run, protocol: string): string | null {
+  if (run.scenario === null || !run.scenario.fixtures) return null;
+  const stepsTotal =
+    typeof run.meta.steps_total === "number" ? run.meta.steps_total : run.scenario.steps.length;
+  const produced = callsForScenarioRun(run.scenario, run.timeline, {
+    requireComplete: false,
+    stepsTotal,
+  });
+  return produced.find((item) => item.protocol === protocol)?.text ?? null;
+}
+
+/** Mixpanel request fixtures are written by the recorder. This adds only the calls file. */
+function writeMixpanelCalls(opts: PostprocessOptions, runs: Run[], platform: Platform): string[] {
+  const written: string[] = [];
+  for (const run of latestRuns(runs, platform).values()) {
+    if (run.scenario === null || !run.scenario.sdks.includes("mixpanel")) continue;
+    const text = callsText(run, "mixpanel");
+    if (text === null) continue;
+    const sender = mixpanelSenderId(run);
+    if (sender === null) continue;
+    const variant = sender.startsWith("rn-") ? sender.slice("rn-".length) : sender;
+    const dir = join(
+      opts.fixturesOut,
+      "mixpanel",
+      sender,
+      mixpanelVersion(run),
+      `recorded-${variant}`,
+    );
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, `${run.scenario.id}.calls.json`);
+    writeFileSync(path, text);
+    written.push(path);
+  }
+  return written;
+}
+
+function mixpanelVersion(run: Run): string {
+  const devices = run.meta.devices;
+  if (Array.isArray(devices)) {
+    for (const device of devices) {
+      if (typeof device !== "object" || device === null || Array.isArray(device)) continue;
+      const versions = (device as Json).sdk_versions;
+      if (typeof versions !== "object" || versions === null || Array.isArray(versions)) continue;
+      const version = (versions as Json)["mixpanel-react-native"];
+      if (typeof version === "string" && version.length > 0) return version;
+    }
+  }
+  return "4.1.0";
+}
+
+/** Same body shapes as harness/protocols/mixpanel/rn-results.py sender_for. */
+function mixpanelSenderId(run: Run): string | null {
+  const request = run.requests.find(
+    (item) => item.sdk === "mixpanel" && item.body_text !== null && item.body_text.length > 0,
+  );
+  const body = request?.body_text?.trimStart() ?? "";
+  if (body.startsWith("[")) return "rn-ios";
+  if (body.length > 0) {
+    const data = new URLSearchParams(body).get("data");
+    if (data !== null) return data.startsWith("[") ? "rn-js" : "rn-android";
+  }
+  if (run.platform === "ios") return "rn-ios";
+  if (run.platform === "android") return "rn-android";
+  return null;
 }
 
 function writeFixtures(
@@ -254,19 +347,21 @@ function writeFixtures(
     for (const r of fixtureRequests(run, sdk)) {
       if (r.platform !== platform) continue;
       const id = run.scenario.id;
-      counts[id] = (counts[id] ?? 0) + 1;
-      const name = `${id}-${counts[id]}.json`;
-      const fixture = fixtureOf(sdk, info, run, r);
+      const seq = (counts[id] ?? 0) + 1;
+      counts[id] = seq;
+      const name = `${id}-${seq}.json`;
+      const fixture = fixtureOf(sdk, info ?? missingSdk(sdk), run, r, seq, platform, sessionMeta);
       assertFakeKeysOnly(sdk, fixture, name);
       items.push({ name, fixture, r, run });
     }
   }
   if (items.length === 0) return null;
+  const sdkMeta = info ?? missingSdk(sdk);
   const dir = join(
     opts.fixturesOut,
-    info.protocol,
-    "react-native",
-    info.version,
+    sdkMeta.protocol,
+    `rn-${platform}`,
+    sdkMeta.version,
     `recorded-${platform}`,
   );
   if (existsSync(dir) && readdirSync(dir).length > 0) {
@@ -279,6 +374,18 @@ function writeFixtures(
   for (const item of items) {
     writeFileSync(join(dir, item.name), `${JSON.stringify(item.fixture, null, 2)}\n`);
   }
+  const calls: string[] = [];
+  const scenariosWritten = new Set(
+    items.flatMap((item) => (item.run.scenario === null ? [] : [item.run.scenario.id])),
+  );
+  for (const run of latest.values()) {
+    if (run.scenario === null || !scenariosWritten.has(run.scenario.id)) continue;
+    const text = callsText(run, sdkMeta.protocol);
+    if (text === null) continue;
+    const path = join(dir, `${run.scenario.id}.calls.json`);
+    writeFileSync(path, text);
+    calls.push(path);
+  }
   const files = items.map((i) => ({
     name: i.name,
     scenario: i.run.scenario?.id ?? "",
@@ -288,7 +395,7 @@ function writeFixtures(
   }));
   const date = String(sessionMeta.started_at ?? "").slice(0, 10);
   const lines = [
-    `# ${info.package} ${info.version}: recorded on ${platform}`,
+    `# ${sdkMeta.package} ${sdkMeta.version}: recorded on ${platform}`,
     "",
     `Recorded from the real SDK running in the sample app \`poc/5/rn-recorder/app\` (task I8), not`,
     `constructed. Generated by \`poc/5/rn-recorder/postprocess/postprocess.ts\`; do not edit by hand.`,
@@ -296,7 +403,7 @@ function writeFixtures(
     "| | |",
     "|---|---|",
     `| Date | ${date} |`,
-    `| SDK | \`${info.package}\` ${info.version} |`,
+    `| SDK | \`${sdkMeta.package}\` ${sdkMeta.version} |`,
     `| Platform | ${platform} |`,
     `| Device | ${device?.manufacturer ?? "?"} ${device?.model ?? "?"} (${device?.is_device === false ? "emulator / simulator" : device?.is_device ? "physical device" : "?"}) |`,
     `| OS version | ${device?.os_version ?? "?"} |`,
@@ -315,7 +422,7 @@ function writeFixtures(
     "",
   ];
   writeFileSync(join(dir, "README.md"), lines.join("\n"));
-  return { sdk, platform, dir, files };
+  return { sdk, platform, dir, files, calls };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -928,21 +1035,24 @@ function constructedEvents(
   dir: string,
   platform: Platform,
 ): { events: Json[]; headers: Json[] } {
-  const full = join(root, "..", dir);
+  const resolvedDir = dir.replace("{platform}", platform);
+  const full = join(root, "..", resolvedDir);
   if (!existsSync(full)) return { events: [], headers: [] };
   const events: Json[] = [];
   const headers: Json[] = [];
   for (const name of readdirSync(full)) {
-    if (!name.endsWith(".json")) continue;
+    if (!name.endsWith(".json") || name.endsWith(".rows.json") || name.endsWith(".calls.json"))
+      continue;
     const f = JSON.parse(readFileSync(join(full, name), "utf8")) as Json;
-    const body =
-      typeof f.body === "string" ? (JSON.parse(f.body) as Json) : (f.body as Json | null);
+    const req = f.request as Json | undefined;
+    const bodyText = (req?.body_text ?? null) as string | null;
+    const body = typeof bodyText === "string" ? (JSON.parse(bodyText) as Json) : null;
     const batch = Array.isArray(body?.batch) ? (body.batch as Json[]) : [];
     const mine = batch.filter((e) => {
       const os = String(pick(e, "context.os.name") ?? pick(e, "properties.$os_name") ?? "");
       return platform === "android" ? /android/i.test(os) : /ios/i.test(os);
     });
-    if (mine.length > 0) headers.push((f.headers ?? {}) as Json);
+    if (mine.length > 0) headers.push((req?.headers ?? {}) as Json);
     events.push(...mine);
   }
   void sdk;
@@ -964,16 +1074,12 @@ export function diffConstructed(
       : [],
   );
   const recorded = recordedReqs.flatMap(batchOf);
-  const constructed = constructedEvents(
-    fixturesRoot,
-    sdk,
-    file.sdks[sdk].constructed_fixtures,
-    platform,
-  );
+  const sdkMeta = file.sdks[sdk] ?? missingSdk(sdk);
+  const constructed = constructedEvents(fixturesRoot, sdk, sdkMeta.constructed_fixtures, platform);
   if (recorded.length === 0) return { status: "no recorded events" };
   if (constructed.events.length === 0) {
     return {
-      status: `no constructed ${platform} events in ${file.sdks[sdk].constructed_fixtures}`,
+      status: `no constructed ${platform} events in ${sdkMeta.constructed_fixtures}`,
     };
   }
   const groups = new Set([...recorded, ...constructed.events].map((e) => eventGroup(sdk, e)));
@@ -1001,7 +1107,9 @@ export function diffConstructed(
     };
   }
   const values: Json = {};
-  for (const path of NATIVE_FIELDS[sdk]) {
+  const fields = NATIVE_FIELDS[sdk];
+  if (fields === undefined) throw new Error(`no native fields for sdk ${sdk}`);
+  for (const path of fields) {
     const r = [...new Set(recorded.map((e) => JSON.stringify(pick(e, path) ?? null)))];
     const c = [...new Set(constructed.events.map((e) => JSON.stringify(pick(e, path) ?? null)))];
     values[path] = {
@@ -1284,6 +1392,7 @@ function renderMd(result: Json): string {
 export interface PostprocessSummary {
   fixtures: FixtureWrite[];
   results: string[];
+  calls: string[];
   platforms: Platform[];
 }
 
@@ -1295,7 +1404,7 @@ export function runPostprocess(opts: PostprocessOptions): PostprocessSummary {
   const platforms = PLATFORMS.filter((p) =>
     runs.some((r) => r.platform === p && r.scenario !== null),
   );
-  const summary: PostprocessSummary = { fixtures: [], results: [], platforms };
+  const summary: PostprocessSummary = { fixtures: [], results: [], calls: [], platforms };
   mkdirSync(opts.resultsOut, { recursive: true });
   for (const platform of platforms) {
     const device = deviceFor(runs, platform);
@@ -1304,13 +1413,17 @@ export function runPostprocess(opts: PostprocessOptions): PostprocessSummary {
       const info = file.sdks[sdk];
       const relevant = file.scenarios.filter((s) => s.sdks.includes(sdk));
       if (!relevant.some((s) => latest.has(s.id))) continue;
+      const sdkMeta = info ?? missingSdk(sdk);
       const written = writeFixtures(opts, file, runs, platform, sdk, device, sessionMeta);
-      if (written) summary.fixtures.push(written);
+      if (written) {
+        summary.fixtures.push(written);
+        summary.calls.push(...written.calls);
+      }
 
       const expected = readResponsesTable(
         opts.responsesTs,
-        info.responses_ts_column,
-        `${sdk === "segment" ? "Segment RN" : info.package} ${info.version}`,
+        sdkMeta.responses_ts_column,
+        `${sdk === "segment" ? "Segment RN" : sdkMeta.package} ${sdkMeta.version}`,
       );
       const retryTable: Json = {};
       const differences: string[] = [];
@@ -1389,9 +1502,9 @@ export function runPostprocess(opts: PostprocessOptions): PostprocessSummary {
         }
       }
       const result: Json = {
-        sdk: info.results_name,
-        package: info.package,
-        version: info.version,
+        sdk: sdkMeta.results_name,
+        package: sdkMeta.package,
+        version: sdkMeta.version,
         platform,
         device,
         recorded_at: String(sessionMeta.started_at ?? ""),
@@ -1416,11 +1529,12 @@ export function runPostprocess(opts: PostprocessOptions): PostprocessSummary {
         differences_from_responses_ts: differences,
         adapter_findings: findings,
       };
-      const base = join(opts.resultsOut, `${info.results_name}-${info.version}-${platform}`);
+      const base = join(opts.resultsOut, `${sdkMeta.results_name}-${sdkMeta.version}-${platform}`);
       writeFileSync(`${base}.json`, `${JSON.stringify(result, null, 2)}\n`);
       writeFileSync(`${base}.md`, `${renderMd(result)}\n`);
       summary.results.push(`${base}.json`, `${base}.md`);
     }
+    summary.calls.push(...writeMixpanelCalls(opts, runs, platform));
   }
   return summary;
 }
@@ -1457,6 +1571,7 @@ if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(
     for (const f of summary.fixtures) {
       console.log(`fixtures: ${relative(REPO_DIR, f.dir)} (${f.files.length} files)`);
     }
+    for (const c of summary.calls) console.log(`calls:    ${relative(REPO_DIR, c)}`);
     for (const r of summary.results) console.log(`results:  ${relative(REPO_DIR, r)}`);
     if (summary.platforms.length === 0)
       console.log("no scenario runs with a known platform in this session");

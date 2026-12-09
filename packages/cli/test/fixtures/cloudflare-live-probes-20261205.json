@@ -1,0 +1,173 @@
+{
+  "description": "Sanitized read-only Cloudflare API probe envelopes captured live on 2026-12-05 against an active Paid account using an Account-owned API token (both before and after granting Account > Billing > Read). All credentials, account IDs, subdomains, and resource identifiers omitted.",
+  "captured_at": "2026-12-05",
+  "account_token_verify_ok": {
+    "endpoint": "GET /accounts/:account/tokens/verify",
+    "status": 200,
+    "body": {
+      "success": true,
+      "errors": [],
+      "messages": [],
+      "result": {
+        "status": "active"
+      }
+    }
+  },
+  "account_token_on_user_verify": {
+    "endpoint": "GET /user/tokens/verify",
+    "status": 401,
+    "body": {
+      "success": false,
+      "errors": [
+        {
+          "code": 1000,
+          "message": "Invalid API Token"
+        }
+      ],
+      "messages": [],
+      "result": null
+    }
+  },
+  "invalid_40char_token_verify": {
+    "endpoint": "GET /accounts/:account/tokens/verify",
+    "status": 401,
+    "body": {
+      "success": false,
+      "errors": [
+        {
+          "code": 1000,
+          "message": "Invalid API Token"
+        }
+      ],
+      "messages": [],
+      "result": null
+    }
+  },
+  "malformed_token_header_error_chain": {
+    "endpoint": "GET /accounts/:account/tokens/verify",
+    "status": 400,
+    "body": {
+      "success": false,
+      "errors": [
+        {
+          "code": 6003,
+          "message": "Invalid request headers",
+          "error_chain": [
+            {
+              "code": 6111,
+              "message": "Invalid format for Authorization header"
+            }
+          ]
+        }
+      ],
+      "messages": [],
+      "result": null
+    }
+  },
+  "subscriptions_missing_billing_read": {
+    "endpoint": "GET /accounts/:account/subscriptions",
+    "status": 403,
+    "body": {
+      "success": false,
+      "errors": [
+        {
+          "code": 10000,
+          "message": "Authentication error",
+          "documentation_url": "https://developers.cloudflare.com/api/resources/accounts/subresources/subscriptions/methods/get"
+        }
+      ],
+      "messages": [],
+      "result": null
+    }
+  },
+  "permission_groups_missing_token_read": {
+    "endpoint": "GET /accounts/:account/tokens/permission_groups",
+    "status": 403,
+    "body": {
+      "success": false,
+      "errors": [
+        {
+          "code": 9109,
+          "message": "Unauthorized to access requested resource"
+        }
+      ],
+      "messages": [],
+      "result": null
+    }
+  },
+  "user_permission_groups_with_account_token": {
+    "endpoint": "GET /user/tokens/permission_groups",
+    "status": 403,
+    "body": {
+      "success": false,
+      "errors": [
+        {
+          "code": 9109,
+          "message": "Valid user-level authentication not found"
+        }
+      ],
+      "messages": [],
+      "result": null
+    }
+  },
+  "subscriptions_workers_paid_ok": {
+    "endpoint": "GET /accounts/:account/subscriptions",
+    "status": 200,
+    "body": {
+      "success": true,
+      "errors": [],
+      "messages": [],
+      "result_info": {
+        "page": 1,
+        "per_page": 25,
+        "total_pages": 1,
+        "count": 3,
+        "total_count": 3,
+        "next_page": false
+      },
+      "result": [
+        {
+          "state": "Paid",
+          "frequency": "monthly",
+          "rate_plan": {
+            "id": "observability_paid",
+            "public_name": "Observability",
+            "scope": "account",
+            "externally_managed": false,
+            "is_contract": false
+          }
+        },
+        {
+          "state": "Paid",
+          "frequency": "monthly",
+          "rate_plan": {
+            "id": "r2_paid",
+            "public_name": "R2 Paid",
+            "scope": "account",
+            "externally_managed": false,
+            "is_contract": false
+          }
+        },
+        {
+          "state": "Paid",
+          "frequency": "monthly",
+          "rate_plan": {
+            "id": "workers_paid",
+            "public_name": "Workers Paid",
+            "scope": "account",
+            "externally_managed": false,
+            "is_contract": false
+          }
+        }
+      ]
+    }
+  },
+  "core_read_only_probes_ok": {
+    "r2_buckets": 200,
+    "workers_subdomain": 200,
+    "access_apps": 200,
+    "zones": 200,
+    "pipelines_streams": 200,
+    "containers_apps": 200
+  }
+}

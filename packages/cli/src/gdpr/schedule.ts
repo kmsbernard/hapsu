@@ -1,9 +1,9 @@
 /**
- * When the weekly cleanup acts on a queued request. The schedule is the one hapsu-cleanup
- * declares in apps/cleanup/wrangler.jsonc ("37 18 * * SUN", UTC); keep the two in step.
+ * When the weekly cleanup acts on a queued request. The schedule is the one hapsu-jobs
+ * declares in apps/jobs/wrangler.jsonc ("37 18 * * SUN", UTC); keep the two in step.
  */
 
-/** Cron of the weekly hapsu-cleanup run (UTC). */
+/** Cron of the weekly hapsu-jobs run (UTC). */
 export const WEEKLY_CRON = "37 18 * * SUN";
 const RUN_DAY = 0; // Sunday
 const RUN_HOUR = 18;

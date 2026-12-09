@@ -1,0 +1,39 @@
+{
+  "format": 2,
+  "scenario": "posthog-iphone",
+  "seq": 14,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "posthog-js",
+    "version": "1.455.4",
+    "device": "iPhone 15"
+  },
+  "received_at": "2026-11-29T15:50:00.000Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/flags/",
+    "query": "v=4",
+    "headers": {
+      "content-type": "text/plain",
+      "origin": "http://127.0.0.1:18765",
+      "referer": "http://127.0.0.1:18765/"
+    },
+    "body_base64": "H4sIAAAAAAAAE5WTS4/TMBSF/4s1y0kbZ9Jmkh1CsGE7bNhYju0kV/UL25kOjPrfuRaDKKmRQFGk9NxzvuZxzytJ7qQsGYhfBPv47tOHfznrmtwTCTGBFYmBxHj8ZtOiEojqrMZqjSqgZQ5u9ZEMr5d7csets+zPUE1503TTVLVdf6w62tDqsZvaSnA59Q+94Me6RYxXIWLWB4dXCVQmkjuwkIBrFtSkQsD/G8iSkh/2e+0E14uLaaCP3fGwR8TGDXZm0hkO+ck39mu3WJFsE1uD/o2nTber8aBveM2tROB1LtMwsHFeOzxPi+VGoasEWJNh0a1BoMGuWm9GRklYTXEkuPEcZlseOpvweYqzpMItcebyb/dhBBP5K24TQpfVGMSNLMvmMfCCfC7L01iEmCj0qaCnc9GugU3851puJjDHpcRJRU6QqfhalIfTjfi1iIiiBHDe4+7eyONUMkMoktnp5ZeGNcqNUS+4Llrl1dMwooDtffvBnrF24HJD6K49HHYtueScUd+dzXv7+el9tkr1DEL9V6Fj7hTPDWnq5lhRWjX9Ez0MbT88NDtKmy/k8gNX6HEimgQAAA==",
+    "body_text": "{\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"distinct_id\":\"synthetic-web-user\",\"groups\":{},\"$anon_distinct_id\":\"01a227ff-4796-7121-87f4-cadf939ca604\",\"person_properties\":{\"$initial_referrer\":\"http://localhost:18765/\",\"$initial_referring_domain\":\"localhost:18765\",\"$initial_current_url\":\"http://127.0.0.1:18765/landing\",\"$initial_host\":\"127.0.0.1:18765\",\"$initial_pathname\":\"/landing\",\"$initial_utm_source\":null,\"$initial_utm_medium\":null,\"$initial_utm_campaign\":null,\"$initial_utm_content\":null,\"$initial_utm_term\":null,\"$initial_gad_source\":null,\"$initial_mc_cid\":null,\"$initial_gclid\":null,\"$initial_gclsrc\":null,\"$initial_dclid\":null,\"$initial_gbraid\":null,\"$initial_wbraid\":null,\"$initial_fbclid\":null,\"$initial_msclkid\":null,\"$initial_twclid\":null,\"$initial_li_fat_id\":null,\"$initial_igshid\":null,\"$initial_ttclid\":null,\"$initial_rdt_cid\":null,\"$initial_epik\":null,\"$initial_qclid\":null,\"$initial_sccid\":null,\"$initial_oppref\":null,\"$initial_bfcid\":null,\"$initial_irclid\":null,\"$initial__kx\":null,\"tier\":\"example\",\"$lib\":\"web\",\"$lib_version\":\"1.455.4\"},\"timezone\":\"UTC\",\"$device_id\":\"01a227ff-4796-7121-87f4-cadf939ca604\",\"sent_at\":\"2026-11-29T15:49:32.112Z\"}"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "flags": {},
+      "errorsWhileComputingFlags": false,
+      "quotaLimited": [],
+      "supportedCompression": ["gzip", "gzip-js"],
+      "hasFeatureFlags": false,
+      "sessionRecording": false,
+      "surveys": false
+    }
+  }
+}

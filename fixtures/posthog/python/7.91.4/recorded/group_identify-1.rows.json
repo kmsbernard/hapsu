@@ -1,0 +1,41 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "9e375cb4-eeb5-459a-b73d-c16ab902ec22",
+      "received_at": "2026-11-29T01:02:03.456000Z",
+      "sent_at": "2026-11-28T18:32:57.233600Z",
+      "occurred_at": "2026-11-29T01:02:03.455983Z",
+      "original_at": "2026-11-28T18:32:57.233583Z",
+      "time_basis": "corrected",
+      "event_kind": "group",
+      "event_name": "$groupidentify",
+      "distinct_id": "4f222b6d-5a99-478c-b536-7b50889f5aec",
+      "distinct_id_kind": "unknown",
+      "platform": "server",
+      "properties": {
+        "$geoip_disable": true,
+        "$is_server": true
+      },
+      "traits": {
+        "name": "Acme",
+        "employees": 11
+      },
+      "context": {
+        "library": {
+          "name": "posthog-python",
+          "version": "7.91.4"
+        },
+        "groupId": "acme",
+        "hapsu": {
+          "group_type": "company"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-python",
+      "sdk_version": "7.91.4",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

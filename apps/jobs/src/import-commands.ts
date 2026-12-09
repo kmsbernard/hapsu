@@ -1,0 +1,694 @@
+/**
+ * Pure, runtime-independent param validation, command builders, and report parsers for
+ * remote `ImportWorkflow` (brief 6.9, docs/designs/remote-posthog-import.md).
+ *
+ * Kept free of `cloudflare:workers` imports so both `apps/jobs` and `packages/cli` tests can
+ * verify flag parity against `apps/jobs/container/src/stage/cli.ts` directly under Node.
+ */
+
+import type { JobCommand, JobReport, JobStepResult, Json } from "./jobs.ts";
+
+/**
+ * Explicit privacy settings matching `<instance>-ingest` (brief 6.9).
+ * Persisted in Workflow params and recorded in per-day verify baselines & R2 import profiles.
+ */
+export interface ImportPrivacyParams {
+  collectIp: boolean;
+  collectUserAgent: boolean;
+  stripUrlQuery: boolean;
+}
+
+/**
+ * Instance params for remote `hapsu-jobs-import` (brief 6.9, docs/designs/remote-posthog-import.md).
+ * Nothing secret goes here: Workflows persists params. `POSTHOG_API_KEY` is read from the Worker's
+ * secret binding ONLY inside `ImportContainer` `node-stage` exec() calls.
+ */
+export interface ImportParams {
+  /** Action: `"import"` (default) or `"verify"`. */
+  action?: "import" | "verify";
+  /** Run ID (1-100 safe chars). Used for staging sub-run prefixes, profile, and verify report. */
+  runId: string;
+  /** Public HTTPS PostHog host URL (e.g. `"https://us.posthog.com"`). */
+  posthogHost: string;
+  /** PostHog project ID (1-64 safe chars). */
+  posthogProjectId: string;
+  /** Hapsu target `project_id` (1-64 safe chars). */
+  projectId: string;
+  /** Explicit privacy snapshot matching `<instance>-ingest` (default: IP off, UA on, query kept). */
+  privacy?: ImportPrivacyParams;
+  /** Optional inclusive UTC start day (`YYYY-MM-DD`). Omit to derive from watermark / retention. */
+  fromDay?: string;
+  /** Optional inclusive UTC end day (`YYYY-MM-DD`). Omit to use latest closed UTC day. */
+  toDay?: string;
+  /** Target UTC days per stateless batch (1-30, default 5). */
+  batchDays?: number;
+  /** Extra days before each batch's `fromDay` requested from PostHog (0-30, default 1). */
+  exportLookbackDays?: number;
+  /** Ignore watermark when resolving range & skip watermark advancement. */
+  noWatermark?: boolean;
+  /** Override retention days (default: container's `HAPSU_TTL_RETENTION_DAYS`, 365). */
+  retentionDays?: number;
+  /** Optional reference instant (ISO 8601 UTC) used to fix the closed-partition line. */
+  now?: string;
+}
+
+export interface ValidatedImportParams {
+  action: "import" | "verify";
+  runId: string;
+  posthogHost: string;
+  posthogProjectId: string;
+  projectId: string;
+  privacy: ImportPrivacyParams;
+  fromDay?: string;
+  toDay?: string;
+  batchDays: number;
+  exportLookbackDays: number;
+  noWatermark: boolean;
+  retentionDays?: number;
+  now: string;
+}
+
+export interface PreparedBatch {
+  index: number;
+  batchRunId: string;
+  fromDay: string;
+  toDay: string;
+  dayCount: number;
+}
+
+export interface ParsedStageReport {
+  status: "staged" | "empty";
+  chunks: number;
+  totalInputRows: number;
+  acceptedEdges: number;
+  hasRevenueCatEvents: boolean;
+}
+
+export interface ImportPlan {
+  status: "planned" | "noop";
+  runId: string;
+  days: string[];
+  pendingChunks: number;
+  skippedChunks: number;
+}
+
+const PARAM_KEYS = new Set([
+  "action",
+  "runId",
+  "posthogHost",
+  "posthogProjectId",
+  "projectId",
+  "privacy",
+  "fromDay",
+  "toDay",
+  "batchDays",
+  "exportLookbackDays",
+  "noWatermark",
+  "retentionDays",
+  "now",
+]);
+const PRIVACY_KEYS = new Set(["collectIp", "collectUserAgent", "stripUrlQuery"]);
+const RUN_ID = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/;
+const SCOPE_TOKEN = /^[A-Za-z0-9_.-]{1,64}$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A single batch spans at most 30 target UTC days. */
+export const MAX_BATCH_PLAN_DAYS = 31;
+export const DEFAULT_BATCH_DAYS = 5;
+export const DEFAULT_EXPORT_LOOKBACK_DAYS = 1;
+
+/** Canonical step-name builders shared by `ImportWorkflow` and CLI progress parsing/tests. */
+export const IMPORT_STEP_NAMES = {
+  prepareRun: "prepare-run",
+  verify: "verify",
+  cleanupRun: "cleanup-run",
+  stopContainer: "stop container",
+} as const;
+
+export function batchTag(index: number): string {
+  return `b${String(index).padStart(3, "0")}`;
+}
+
+export function exportStartStepName(tag: string, restart = 0): string {
+  return restart === 0 ? `export-start ${tag}` : `export-start ${tag} r${restart}`;
+}
+
+export function exportStatusStepName(tag: string, restart: number, poll: number): string {
+  const suffix = restart === 0 ? "" : ` r${restart}`;
+  return `export-status ${tag}${suffix} p${poll}`;
+}
+
+export function exportWaitStepName(tag: string, restart: number, poll: number): string {
+  const suffix = restart === 0 ? "" : ` r${restart}`;
+  return `export-wait ${tag}${suffix} p${poll}`;
+}
+
+export function stageStepName(tag: string, restart = 0): string {
+  return restart === 0 ? `stage ${tag}` : `stage ${tag} r${restart}`;
+}
+
+export function planStepName(tag: string, wait = 0): string {
+  return wait === 0 ? `plan ${tag}` : `plan ${tag} w${wait}`;
+}
+
+export function refreshLockStepName(tag: string, suffix: string): string {
+  return `refresh-lock ${tag} ${suffix}`;
+}
+
+export function leaseWaitStepName(tag: string, wait: number): string {
+  return `lease-wait ${tag} w${wait}`;
+}
+
+export function loadStepName(tag: string, day: string): string {
+  return `load ${tag} ${day}`;
+}
+
+export function finalizeStepName(tag: string): string {
+  return `finalize ${tag}`;
+}
+
+export function watermarkStepName(tag: string): string {
+  return `watermark ${tag}`;
+}
+
+function isRealCalendarDay(raw: unknown): raw is string {
+  if (typeof raw !== "string" || !DAY.test(raw)) return false;
+  const [y, m, d] = raw.split("-").map(Number) as [number, number, number];
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function validatePostHogHostParam(raw: unknown): string {
+  if (typeof raw !== "string" || raw.trim() === "") {
+    throw new Error("posthogHost must be a non-empty https:// URL");
+  }
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("posthogHost must be a valid https:// URL");
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error("posthogHost must use https://");
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("posthogHost must not contain embedded credentials");
+  }
+  return parsed.origin + (parsed.pathname === "/" ? "" : parsed.pathname);
+}
+
+export function validateImportParams(params: unknown, eventTimestamp: Date): ValidatedImportParams {
+  if (typeof params !== "object" || params === null || Array.isArray(params)) {
+    throw new Error("params must be an object");
+  }
+  const p = params as Record<string, unknown>;
+  const unknown = Object.keys(p).filter((k) => !PARAM_KEYS.has(k));
+  if (unknown.length > 0) throw new Error(`unknown params: ${unknown.join(", ")}`);
+
+  const action = p.action ?? "import";
+  if (action !== "import" && action !== "verify") {
+    throw new Error('action must be "import" or "verify"');
+  }
+  if (typeof p.runId !== "string" || !RUN_ID.test(p.runId) || p.runId.includes("..")) {
+    throw new Error("runId must be 1-100 safe characters (letters, digits, '_', '.', '-')");
+  }
+  const posthogHost = validatePostHogHostParam(p.posthogHost);
+  if (typeof p.posthogProjectId !== "string" || !SCOPE_TOKEN.test(p.posthogProjectId)) {
+    throw new Error("posthogProjectId must be 1-64 safe characters");
+  }
+  if (typeof p.projectId !== "string" || !SCOPE_TOKEN.test(p.projectId)) {
+    throw new Error("projectId must be 1-64 safe characters");
+  }
+
+  let privacy: ImportPrivacyParams = {
+    collectIp: false,
+    collectUserAgent: true,
+    stripUrlQuery: false,
+  };
+  if (p.privacy !== undefined) {
+    if (typeof p.privacy !== "object" || p.privacy === null || Array.isArray(p.privacy)) {
+      throw new Error("privacy must be an object");
+    }
+    const pr = p.privacy as Record<string, unknown>;
+    const badKeys = Object.keys(pr).filter((k) => !PRIVACY_KEYS.has(k));
+    if (badKeys.length > 0) throw new Error(`unknown privacy keys: ${badKeys.join(", ")}`);
+    for (const key of PRIVACY_KEYS) {
+      if (pr[key] !== undefined && typeof pr[key] !== "boolean") {
+        throw new Error(`privacy.${key} must be a boolean`);
+      }
+    }
+    privacy = {
+      collectIp: pr.collectIp === true,
+      collectUserAgent: pr.collectUserAgent !== false,
+      stripUrlQuery: pr.stripUrlQuery === true,
+    };
+  }
+
+  if (p.fromDay !== undefined && !isRealCalendarDay(p.fromDay)) {
+    throw new Error("fromDay must be a valid YYYY-MM-DD UTC date");
+  }
+  if (p.toDay !== undefined && !isRealCalendarDay(p.toDay)) {
+    throw new Error("toDay must be a valid YYYY-MM-DD UTC date");
+  }
+  if (typeof p.fromDay === "string" && typeof p.toDay === "string" && p.fromDay > p.toDay) {
+    throw new Error("fromDay must be on or before toDay");
+  }
+
+  const batchDays = p.batchDays ?? DEFAULT_BATCH_DAYS;
+  if (!Number.isInteger(batchDays) || (batchDays as number) < 1 || (batchDays as number) > 30) {
+    throw new Error("batchDays must be an integer between 1 and 30");
+  }
+  const exportLookbackDays = p.exportLookbackDays ?? DEFAULT_EXPORT_LOOKBACK_DAYS;
+  if (
+    !Number.isInteger(exportLookbackDays) ||
+    (exportLookbackDays as number) < 0 ||
+    (exportLookbackDays as number) > 30
+  ) {
+    throw new Error("exportLookbackDays must be an integer between 0 and 30");
+  }
+  if (p.noWatermark !== undefined && typeof p.noWatermark !== "boolean") {
+    throw new Error("noWatermark must be a boolean");
+  }
+  if (p.retentionDays !== undefined) {
+    if (!Number.isInteger(p.retentionDays) || (p.retentionDays as number) < 1) {
+      throw new Error("retentionDays must be an integer of at least 1");
+    }
+  }
+  const rawNow = p.now ?? eventTimestamp.toISOString();
+  if (typeof rawNow !== "string" || Number.isNaN(Date.parse(rawNow))) {
+    throw new Error("now must be a valid ISO 8601 timestamp");
+  }
+  // Normalize to full UTC ISO 8601 (`...Z`) so Python's strict timezone-aware parser accepts it.
+  const now = new Date(rawNow).toISOString();
+
+  return {
+    action,
+    runId: p.runId,
+    posthogHost,
+    posthogProjectId: p.posthogProjectId,
+    projectId: p.projectId,
+    privacy,
+    ...(typeof p.fromDay === "string" ? { fromDay: p.fromDay } : {}),
+    ...(typeof p.toDay === "string" ? { toDay: p.toDay } : {}),
+    batchDays: batchDays as number,
+    exportLookbackDays: exportLookbackDays as number,
+    noWatermark: p.noWatermark === true,
+    ...(p.retentionDays !== undefined ? { retentionDays: p.retentionDays as number } : {}),
+    now,
+  };
+}
+
+function appendPrivacyFlags(args: string[], privacy: ImportPrivacyParams): void {
+  if (privacy.collectIp) args.push("--collect-ip");
+  if (!privacy.collectUserAgent) args.push("--no-user-agent");
+  if (privacy.stripUrlQuery) args.push("--strip-query-string");
+}
+
+export function stagePrepareRunCommand(params: ValidatedImportParams, owner: string): JobCommand {
+  const args = [
+    "--mode",
+    params.action,
+    "--run-id",
+    params.runId,
+    "--owner",
+    owner,
+    "--posthog-host",
+    params.posthogHost,
+    "--posthog-project",
+    params.posthogProjectId,
+    "--project",
+    params.projectId,
+    "--now",
+    params.now,
+  ];
+  if (params.fromDay) args.push("--from", params.fromDay);
+  if (params.toDay) args.push("--to", params.toDay);
+  if (params.retentionDays !== undefined) {
+    args.push("--retention-days", String(params.retentionDays));
+  }
+  if (params.action === "import") {
+    args.push("--batch-days", String(params.batchDays));
+    args.push("--export-lookback-days", String(params.exportLookbackDays));
+    if (params.noWatermark) args.push("--no-watermark");
+    appendPrivacyFlags(args, params.privacy);
+  }
+  return { runner: "node-stage", job: "prepare-run", args };
+}
+
+export function stageRefreshLockCommand(owner: string): JobCommand {
+  return { runner: "node-stage", job: "refresh-lock", args: ["--owner", owner] };
+}
+
+export function stageCleanupRunCommand(
+  runId: string,
+  owner: string,
+  options: { lockOnly?: boolean } = {},
+): JobCommand {
+  const args = ["--run-id", runId, "--owner", owner];
+  if (options.lockOnly) args.push("--lock-only");
+  return { runner: "node-stage", job: "cleanup-run", args };
+}
+
+export function stageExportStartCommand(
+  params: ValidatedImportParams,
+  batch: Pick<PreparedBatch, "fromDay" | "toDay">,
+): JobCommand {
+  return {
+    runner: "node-stage",
+    job: "export-start",
+    args: [
+      "--posthog-host",
+      params.posthogHost,
+      "--posthog-project",
+      params.posthogProjectId,
+      "--from",
+      batch.fromDay,
+      "--to",
+      batch.toDay,
+      "--export-lookback-days",
+      String(params.exportLookbackDays),
+    ],
+  };
+}
+
+export function stageExportStatusCommand(
+  params: ValidatedImportParams,
+  exportIds: readonly string[],
+  owner: string,
+): JobCommand {
+  return {
+    runner: "node-stage",
+    job: "export-status",
+    args: [
+      "--posthog-host",
+      params.posthogHost,
+      "--posthog-project",
+      params.posthogProjectId,
+      "--export-ids",
+      exportIds.join(","),
+      "--owner",
+      owner,
+    ],
+  };
+}
+
+export function stageBatchCommand(
+  params: ValidatedImportParams,
+  batch: Pick<PreparedBatch, "batchRunId" | "fromDay" | "toDay">,
+  exportIds: readonly string[],
+  owner: string,
+): JobCommand {
+  const args = [
+    "--run-id",
+    batch.batchRunId,
+    "--owner",
+    owner,
+    "--posthog-host",
+    params.posthogHost,
+    "--posthog-project",
+    params.posthogProjectId,
+    "--project",
+    params.projectId,
+    "--from",
+    batch.fromDay,
+    "--to",
+    batch.toDay,
+    "--export-ids",
+    exportIds.join(","),
+    "--now",
+    params.now,
+  ];
+  if (params.retentionDays !== undefined) {
+    args.push("--retention-days", String(params.retentionDays));
+  }
+  appendPrivacyFlags(args, params.privacy);
+  return { runner: "node-stage", job: "stage", args };
+}
+
+export function stageAdvanceWatermarkCommand(
+  params: ValidatedImportParams,
+  coveredFromDay: string,
+  completedThroughDay: string,
+  owner: string,
+): JobCommand {
+  return {
+    runner: "node-stage",
+    job: "advance-watermark",
+    args: [
+      "--run-id",
+      params.runId,
+      "--owner",
+      owner,
+      "--posthog-host",
+      params.posthogHost,
+      "--posthog-project",
+      params.posthogProjectId,
+      "--project",
+      params.projectId,
+      "--covered-from",
+      coveredFromDay,
+      "--completed-through",
+      completedThroughDay,
+      "--now",
+      params.now,
+    ],
+  };
+}
+
+export function stageVerifyCommand(params: ValidatedImportParams, owner: string): JobCommand {
+  const args = [
+    "--run-id",
+    params.runId,
+    "--owner",
+    owner,
+    "--posthog-host",
+    params.posthogHost,
+    "--posthog-project",
+    params.posthogProjectId,
+    "--project",
+    params.projectId,
+    "--now",
+    params.now,
+  ];
+  if (params.fromDay) args.push("--from", params.fromDay);
+  if (params.toDay) args.push("--to", params.toDay);
+  if (params.retentionDays !== undefined) {
+    args.push("--retention-days", String(params.retentionDays));
+  }
+  return { runner: "node-stage", job: "verify", args };
+}
+
+export function importPlanCommand(
+  batchRunId: string,
+  params: Pick<ValidatedImportParams, "retentionDays" | "now">,
+  owner: string,
+): JobCommand {
+  const args = [
+    "plan",
+    "--run-id",
+    batchRunId,
+    "--owner",
+    owner,
+    "--now",
+    params.now,
+    "--keep-lease-on-noop",
+  ];
+  if (params.retentionDays !== undefined) {
+    args.push("--retention-days", String(params.retentionDays));
+  }
+  return { job: "import", args };
+}
+
+export function importLoadCommand(
+  batchRunId: string,
+  params: Pick<ValidatedImportParams, "retentionDays" | "now">,
+  day: string,
+  owner: string,
+): JobCommand {
+  const args = [
+    "load",
+    "--run-id",
+    batchRunId,
+    "--day",
+    day,
+    "--owner",
+    owner,
+    "--now",
+    params.now,
+  ];
+  if (params.retentionDays !== undefined) {
+    args.push("--retention-days", String(params.retentionDays));
+  }
+  return { job: "import", args };
+}
+
+export function importFinalizeCommand(batchRunId: string, owner: string): JobCommand {
+  return { job: "import", args: ["finalize", "--run-id", batchRunId, "--owner", owner] };
+}
+
+export function importReleaseCommand(owner: string): JobCommand {
+  return { job: "import", args: ["release", "--owner", owner] };
+}
+
+export function parsePreparedBatches(report: JobReport): {
+  status: "ready" | "up_to_date";
+  fromDay: string | null;
+  toDay: string | null;
+  batches: PreparedBatch[];
+  watermark: Json | null;
+} {
+  const status = report.status;
+  if (status !== "ready" && status !== "up_to_date") {
+    throw new Error(`unexpected prepare-run status: ${String(status)}`);
+  }
+  const watermark = report.watermark ?? null;
+  if (status === "up_to_date") {
+    return { status: "up_to_date", fromDay: null, toDay: null, batches: [], watermark };
+  }
+  const fromDay =
+    typeof report.from_day === "string" && DAY.test(report.from_day) ? report.from_day : null;
+  const toDay = typeof report.to_day === "string" && DAY.test(report.to_day) ? report.to_day : null;
+  const rawBatches = report.batches;
+  if (!Array.isArray(rawBatches) || rawBatches.length === 0) {
+    throw new Error("prepare-run ready report is missing batches array");
+  }
+  const batches: PreparedBatch[] = [];
+  for (const item of rawBatches) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new Error("prepare-run batch entry must be an object");
+    }
+    const obj = item as Record<string, Json>;
+    if (
+      typeof obj.index !== "number" ||
+      !Number.isInteger(obj.index) ||
+      obj.index < 1 ||
+      typeof obj.batch_run_id !== "string" ||
+      !RUN_ID.test(obj.batch_run_id) ||
+      typeof obj.from_day !== "string" ||
+      !DAY.test(obj.from_day) ||
+      typeof obj.to_day !== "string" ||
+      !DAY.test(obj.to_day) ||
+      typeof obj.day_count !== "number" ||
+      !Number.isInteger(obj.day_count) ||
+      obj.day_count < 1
+    ) {
+      throw new Error("prepare-run batch entry has invalid fields");
+    }
+    batches.push({
+      index: obj.index,
+      batchRunId: obj.batch_run_id,
+      fromDay: obj.from_day,
+      toDay: obj.to_day,
+      dayCount: obj.day_count,
+    });
+  }
+  return { status: "ready", fromDay, toDay, batches, watermark };
+}
+
+/**
+ * Strictly validates a `stage` step result so a malformed or truncated report can never be
+ * misclassified as an empty batch and silently advance the watermark past unloaded days.
+ */
+export function parseStageReport(
+  stepResult: Pick<JobStepResult, "report" | "reportTruncated">,
+): ParsedStageReport {
+  if (stepResult.reportTruncated) {
+    throw new Error("stage report was truncated; cannot determine staged chunks safely");
+  }
+  const { report } = stepResult;
+  const status = report.status;
+  if (status !== "staged" && status !== "empty") {
+    throw new Error(`unexpected stage report status: ${String(status)}`);
+  }
+  const chunks = report.chunks;
+  if (typeof chunks !== "number" || !Number.isInteger(chunks) || chunks < 0) {
+    throw new Error(`stage report has invalid chunks count: ${String(chunks)}`);
+  }
+  const totalInputRows = report.total_input_rows;
+  if (
+    typeof totalInputRows !== "number" ||
+    !Number.isInteger(totalInputRows) ||
+    totalInputRows < 0
+  ) {
+    throw new Error(`stage report has invalid total_input_rows: ${String(totalInputRows)}`);
+  }
+  if (status === "staged" && chunks === 0) {
+    throw new Error('stage report has status "staged" with 0 chunks');
+  }
+  if (status === "empty" && chunks !== 0) {
+    throw new Error(`stage report has status "empty" with ${chunks} chunk(s)`);
+  }
+  if (
+    report.has_revenuecat_events !== undefined &&
+    typeof report.has_revenuecat_events !== "boolean"
+  ) {
+    throw new Error("stage report has invalid has_revenuecat_events flag");
+  }
+  if (
+    report.accepted_edges !== undefined &&
+    (typeof report.accepted_edges !== "number" ||
+      !Number.isInteger(report.accepted_edges) ||
+      report.accepted_edges < 0)
+  ) {
+    throw new Error(
+      `stage report has invalid accepted_edges count: ${String(report.accepted_edges)}`,
+    );
+  }
+  return {
+    status,
+    chunks,
+    totalInputRows,
+    acceptedEdges: typeof report.accepted_edges === "number" ? report.accepted_edges : 0,
+    hasRevenueCatEvents: report.has_revenuecat_events === true,
+  };
+}
+
+export function parseImportPlan(
+  report: JobReport,
+  batch?: Pick<PreparedBatch, "fromDay" | "toDay">,
+): ImportPlan {
+  const status = report.status;
+  if (status !== "planned" && status !== "noop") {
+    throw new Error(`unexpected import plan status: ${String(status)}`);
+  }
+  const runId = typeof report.run_id === "string" ? report.run_id : "";
+  const rawDays = report.days;
+  if (!Array.isArray(rawDays) || !rawDays.every((d) => typeof d === "string" && DAY.test(d))) {
+    throw new Error("import plan report has invalid days array");
+  }
+  const days = rawDays as string[];
+  if (days.length > MAX_BATCH_PLAN_DAYS) {
+    throw new Error(
+      `import plan has ${days.length} days, exceeding batch limit ${MAX_BATCH_PLAN_DAYS}`,
+    );
+  }
+  if (batch) {
+    for (const day of days) {
+      if (day < batch.fromDay || day > batch.toDay) {
+        throw new Error(
+          `import plan day ${day} falls outside batch range ${batch.fromDay}..${batch.toDay}`,
+        );
+      }
+    }
+  }
+  return {
+    status,
+    runId,
+    days,
+    pendingChunks: typeof report.pending_chunks === "number" ? report.pending_chunks : 0,
+    skippedChunks: typeof report.skipped_chunks === "number" ? report.skipped_chunks : 0,
+  };
+}
+
+export function parseExportIds(report: JobReport): string[] {
+  const raw = report.export_ids;
+  if (
+    !Array.isArray(raw) ||
+    raw.length === 0 ||
+    !raw.every((id) => typeof id === "string" && id.trim().length > 0)
+  ) {
+    throw new Error("export-start report is missing export_ids");
+  }
+  return raw as string[];
+}

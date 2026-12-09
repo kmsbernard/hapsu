@@ -1,0 +1,35 @@
+{
+  "format": 2,
+  "scenario": "buffered-batch",
+  "seq": 2,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "python",
+    "package": "mixpanel",
+    "version": "5.6.0"
+  },
+  "received_at": "2026-12-05T17:07:53.340Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/engage",
+    "query": "",
+    "headers": {
+      "user-agent": "python-requests/2.34.2",
+      "content-type": "application/x-www-form-urlencoded"
+    },
+    "body_base64": "ZGF0YT0lNUIlN0IlMjIlMjR0b2tlbiUyMiUzQSUyMkZBS0VfTUlYUEFORUxfVE9LRU5fcHl0aG9uMDAwMDAxJTIyJTJDJTIyJTI0dGltZSUyMiUzQTE3OTY0OTA0NzMuMzM3OTk1JTJDJTIyJTI0ZGlzdGluY3RfaWQlMjIlM0ElMjJtcC1weS1iYXRjaC11c2VyJTIyJTJDJTIyJTI0c2V0JTIyJTNBJTdCJTIydGllciUyMiUzQSUyMmVudGVycHJpc2UlMjIlMkMlMjJoYXBzdV9zdGVwJTIyJTNBJTIybXAtYmF0Y2glMjMzJTIyJTdEJTdEJTVEJnZlcmJvc2U9MSZpcD0w",
+    "body_text": "data=%5B%7B%22%24token%22%3A%22FAKE_MIXPANEL_TOKEN_python000001%22%2C%22%24time%22%3A1796490473.337995%2C%22%24distinct_id%22%3A%22mp-py-batch-user%22%2C%22%24set%22%3A%7B%22tier%22%3A%22enterprise%22%2C%22hapsu_step%22%3A%22mp-batch%233%22%7D%7D%5D&verbose=1&ip=0"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

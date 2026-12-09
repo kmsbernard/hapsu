@@ -1,5 +1,5 @@
 {
-  "$comment": "Single source of the recording scenarios (task I8). The recorder serves this file to the sample app at GET /_rec/scenarios; the app runs each step; postprocess.ts reads `group`, `retry` and `fixtures`. Step kinds: `do` = an app action (app/src/actions.ts), `proxy` = a recorder plan change, `manual` = something the person does by hand, `wait_s` = a wait the app counts down. `phase` labels the time from that step on for the analysis.",
+  "$comment": "Single source of the recording scenarios (task I8). The recorder serves this file to the sample app at GET /_rec/scenarios; the app runs each step; postprocess.ts reads `group`, `retry` and `fixtures`. Step kinds: `do` = an app action (app/src/actions.ts), `proxy` = a recorder plan change, `manual` = something the person does by hand, `wait_s` = a wait the app counts down. `phase` labels the time from that step on for the analysis. `marker` is the hapsu_step value a single event-emitting step sends. Alias, register, flush, reset, probe, and traffic steps have none.",
   "version": 1,
   "sdks": {
     "segment": {
@@ -7,7 +7,7 @@
       "version": "2.24.2",
       "protocol": "segment",
       "results_name": "segment-analytics-react-native",
-      "constructed_fixtures": "fixtures/segment/react-native/2.20.5",
+      "constructed_fixtures": "fixtures/segment/rn-legacy/2.20.5/constructed",
       "responses_ts_column": 1
     },
     "posthog": {
@@ -15,7 +15,7 @@
       "version": "4.87.3",
       "protocol": "posthog",
       "results_name": "posthog-react-native",
-      "constructed_fixtures": "fixtures/posthog/react-native/4.87.3",
+      "constructed_fixtures": "fixtures/posthog/rn-{platform}/4.87.3/constructed",
       "responses_ts_column": 3
     }
   },
@@ -46,6 +46,7 @@
       "steps": [
         {
           "do": "seg.track",
+          "marker": "baseline-segment#1",
           "args": {
             "event": "Order Completed",
             "properties": {
@@ -61,12 +62,14 @@
         { "do": "seg.flush", "ko": "flush" },
         {
           "do": "seg.screen",
+          "marker": "baseline-segment#2",
           "args": { "name": "Home", "properties": { "tab": "feed" } },
           "ko": "screen 호출"
         },
         { "do": "seg.flush", "ko": "flush" },
         {
           "do": "seg.identify",
+          "marker": "baseline-segment#3",
           "args": {
             "userId": "rn-seg-user-1",
             "traits": { "email": "a@example.com", "plan": "pro" }
@@ -76,12 +79,14 @@
         { "do": "seg.flush", "ko": "flush" },
         {
           "do": "seg.track",
+          "marker": "baseline-segment#4",
           "args": { "event": "After Identify", "properties": { "n": 1 } },
           "ko": "identify 뒤 track(반복 context.traits 확인)"
         },
         { "do": "seg.flush", "ko": "flush" },
         {
           "do": "seg.group",
+          "marker": "baseline-segment#5",
           "args": { "groupId": "org-9", "traits": { "name": "Acme", "employees": 11 } },
           "ko": "group 호출"
         },
@@ -89,7 +94,12 @@
         { "do": "seg.alias", "args": { "newUserId": "rn-seg-user-1-alias" }, "ko": "alias 호출" },
         { "do": "seg.flush", "ko": "flush" },
         { "do": "seg.reset", "ko": "reset 호출(전송 없음, 새 anonymousId)" },
-        { "do": "seg.track", "args": { "event": "After Reset" }, "ko": "reset 뒤 track" },
+        {
+          "do": "seg.track",
+          "marker": "baseline-segment#6",
+          "args": { "event": "After Reset" },
+          "ko": "reset 뒤 track"
+        },
         { "do": "seg.flush", "ko": "flush" }
       ],
       "expect_ko": "POST /v1/b 가 7번 200으로 보입니다. 각 요청의 이벤트 이름이 track/screen/identify/track/group/alias/track 순서입니다.",
@@ -105,6 +115,7 @@
       "steps": [
         {
           "do": "ph.capture",
+          "marker": "baseline-posthog#1",
           "args": {
             "event": "order_completed",
             "properties": {
@@ -119,12 +130,14 @@
         { "do": "ph.flush", "ko": "flush" },
         {
           "do": "ph.screen",
+          "marker": "baseline-posthog#2",
           "args": { "name": "Home", "properties": { "tab": "feed" } },
           "ko": "screen 호출"
         },
         { "do": "ph.flush", "ko": "flush" },
         {
           "do": "ph.identify",
+          "marker": "baseline-posthog#3",
           "args": {
             "distinctId": "rn-ph-user-1",
             "properties": {
@@ -137,6 +150,7 @@
         { "do": "ph.flush", "ko": "flush" },
         {
           "do": "ph.capture",
+          "marker": "baseline-posthog#4",
           "args": {
             "event": "plan_changed",
             "properties": { "$set": { "plan": "team" }, "$set_once": { "first_plan": "pro" } }
@@ -146,12 +160,14 @@
         { "do": "ph.flush", "ko": "flush" },
         {
           "do": "ph.set_person",
+          "marker": "baseline-posthog#5",
           "args": { "set": { "nickname": "민" }, "set_once": { "signup_channel": "app" } },
           "ko": "setPersonProperties($set 이벤트)"
         },
         { "do": "ph.flush", "ko": "flush" },
         {
           "do": "ph.group",
+          "marker": "baseline-posthog#6",
           "args": {
             "groupType": "company",
             "groupKey": "acme",
@@ -167,14 +183,87 @@
           "args": { "properties": { "build_flavor": "recorder" } },
           "ko": "register(슈퍼 속성) 뒤"
         },
-        { "do": "ph.capture", "args": { "event": "with_super_property" }, "ko": "capture" },
+        {
+          "do": "ph.capture",
+          "marker": "baseline-posthog#7",
+          "args": { "event": "with_super_property" },
+          "ko": "capture"
+        },
         { "do": "ph.flush", "ko": "flush" },
         { "do": "ph.reset", "ko": "reset 호출" },
-        { "do": "ph.capture", "args": { "event": "after_reset" }, "ko": "reset 뒤 capture" },
+        {
+          "do": "ph.capture",
+          "marker": "baseline-posthog#8",
+          "args": { "event": "after_reset" },
+          "ko": "reset 뒤 capture"
+        },
         { "do": "ph.flush", "ko": "flush" }
       ],
       "expect_ko": "POST /batch/ 가 9번 200으로 보입니다. group 뒤에는 $groupidentify, alias 뒤에는 $create_alias 가 보입니다.",
       "records": "One /batch/ request per call type, with the native $ properties of the device."
+    },
+    {
+      "id": "baseline-mixpanel",
+      "group": "payload",
+      "fixtures": true,
+      "minutes": 4,
+      "sdks": ["mixpanel"],
+      "title_ko": "Mixpanel 호출 종류별 기본 페이로드 (stub 업스트림, H3)",
+      "steps": [
+        {
+          "do": "mp.track",
+          "args": {
+            "event": "order_completed",
+            "properties": {
+              "order_id": "o-1",
+              "amount": 12000,
+              "currency": "KRW",
+              "note": "한글 😀",
+              "hapsu_step": "mp-rn#1"
+            }
+          },
+          "ko": "Mixpanel track 호출"
+        },
+        { "do": "mp.flush", "ko": "flush" },
+        {
+          "do": "mp.screen",
+          "args": { "name": "Home", "properties": { "hapsu_step": "mp-rn#2" } },
+          "ko": "Mixpanel screen view 호출"
+        },
+        { "do": "mp.flush", "ko": "flush" },
+        {
+          "do": "mp.identify",
+          "args": { "distinctId": "rn-mp-user-1" },
+          "ko": "Mixpanel identify 호출"
+        },
+        {
+          "do": "mp.set_profile",
+          "args": { "properties": { "plan": "pro", "hapsu_step": "mp-rn#3" } },
+          "ko": "Mixpanel people.set (/engage) 호출"
+        },
+        { "do": "mp.flush", "ko": "flush" },
+        {
+          "do": "mp.group",
+          "args": {
+            "groupKey": "company",
+            "groupId": "acme",
+            "properties": { "name": "Acme", "hapsu_step": "mp-rn#4" }
+          },
+          "ko": "Mixpanel group (/groups) 호출"
+        },
+        { "do": "mp.flush", "ko": "flush" },
+        {
+          "do": "mp.alias",
+          "args": { "alias": "rn-mp-user-1-alias", "distinctId": "rn-mp-user-1" },
+          "ko": "Mixpanel alias 호출"
+        },
+        { "do": "mp.flush", "ko": "flush" },
+        { "do": "mp.reset", "ko": "Mixpanel reset 호출" },
+        { "do": "mp.track", "args": { "event": "after_reset" }, "ko": "reset 뒤 track" },
+        { "do": "mp.flush", "ko": "flush" }
+      ],
+      "expect_ko": "레코더를 `--upstream stub --protocol mixpanel --sender rn-<ios|android|js> --format2-out fixtures`로 띄운 상태에서 POST /track/, POST /engage/, POST /groups/ 요청이 200으로 `fixtures/mixpanel/<sender>/4.1.0/recorded-<ios|android|js>/`에 기록됩니다.",
+      "records": "Mixpanel RN native/JS payloads across /track, /engage, /groups against stub upstream (H3)."
     },
     {
       "id": "identity-journey",
@@ -185,12 +274,28 @@
       "title_ko": "익명 → identify(A) → 재식별(B, reset 없음) → reset → 재시작 (PoC 5 ②)",
       "steps": [
         { "do": "both.reset", "ko": "두 SDK reset(익명 상태로 시작)" },
-        { "do": "ph.screen", "args": { "name": "Home" }, "ko": "PostHog screen Home" },
-        { "do": "seg.screen", "args": { "name": "Home" }, "ko": "Segment screen Home" },
-        { "do": "both.track", "args": { "event": "anon_event" }, "ko": "익명 이벤트" },
+        {
+          "do": "ph.screen",
+          "marker": "identity-journey#1",
+          "args": { "name": "Home" },
+          "ko": "PostHog screen Home"
+        },
+        {
+          "do": "seg.screen",
+          "marker": "identity-journey#2",
+          "args": { "name": "Home" },
+          "ko": "Segment screen Home"
+        },
+        {
+          "do": "both.track",
+          "marker": "identity-journey#3",
+          "args": { "event": "anon_event" },
+          "ko": "익명 이벤트"
+        },
         { "do": "both.flush", "ko": "flush (익명: $is_identified=false, $screen_name=Home 기대)" },
         {
           "do": "ph.identify",
+          "marker": "identity-journey#4",
           "args": {
             "distinctId": "rn-user-A",
             "properties": { "$set": { "email": "a@example.com" } }
@@ -199,29 +304,48 @@
         },
         {
           "do": "seg.identify",
+          "marker": "identity-journey#5",
           "args": { "userId": "rn-user-A", "traits": { "email": "a@example.com" } },
           "ko": "Segment identify A"
         },
-        { "do": "both.track", "args": { "event": "user_a_event" }, "ko": "A로 이벤트" },
-        { "do": "both.flush", "ko": "flush" },
-        { "do": "ph.screen", "args": { "name": "Settings" }, "ko": "PostHog screen Settings" },
         {
           "do": "both.track",
+          "marker": "identity-journey#6",
+          "args": { "event": "user_a_event" },
+          "ko": "A로 이벤트"
+        },
+        { "do": "both.flush", "ko": "flush" },
+        {
+          "do": "ph.screen",
+          "marker": "identity-journey#7",
+          "args": { "name": "Settings" },
+          "ko": "PostHog screen Settings"
+        },
+        {
+          "do": "both.track",
+          "marker": "identity-journey#8",
           "args": { "event": "after_settings" },
           "ko": "이벤트($screen_name=Settings 기대)"
         },
         { "do": "both.flush", "ko": "flush" },
         {
           "do": "ph.identify",
+          "marker": "identity-journey#9",
           "args": { "distinctId": "rn-user-B" },
           "ko": "reset 없이 PostHog identify B"
         },
         {
           "do": "seg.identify",
+          "marker": "identity-journey#10",
           "args": { "userId": "rn-user-B" },
           "ko": "reset 없이 Segment identify B"
         },
-        { "do": "both.track", "args": { "event": "user_b_event" }, "ko": "B로 이벤트" },
+        {
+          "do": "both.track",
+          "marker": "identity-journey#11",
+          "args": { "event": "user_b_event" },
+          "ko": "B로 이벤트"
+        },
         { "do": "both.flush", "ko": "flush ($anon_distinct_id 가 A인지 확인)" },
         {
           "manual": "kill_and_relaunch",
@@ -230,12 +354,18 @@
         },
         {
           "do": "both.track",
+          "marker": "identity-journey#12",
           "args": { "event": "after_restart" },
           "ko": "재시작 뒤 이벤트($is_identified·$screen_name 유지 여부)"
         },
         { "do": "both.flush", "ko": "flush" },
         { "do": "both.reset", "ko": "두 SDK reset", "phase": "after-reset" },
-        { "do": "both.track", "args": { "event": "after_reset" }, "ko": "reset 뒤 익명 이벤트" },
+        {
+          "do": "both.track",
+          "marker": "identity-journey#13",
+          "args": { "event": "after_reset" },
+          "ko": "reset 뒤 익명 이벤트"
+        },
         { "do": "both.flush", "ko": "flush" }
       ],
       "expect_ko": "POST /v1/b 와 POST /batch/ 가 각각 7번 안팎 200으로 보입니다. 'B로 이벤트' 직전 /batch/ 요청에 $identify 가 있습니다.",
@@ -249,7 +379,12 @@
       "sdks": ["segment", "posthog"],
       "title_ko": "백그라운드·포그라운드 전환",
       "steps": [
-        { "do": "both.track", "args": { "event": "before_background" }, "ko": "이벤트 하나" },
+        {
+          "do": "both.track",
+          "marker": "lifecycle#1",
+          "args": { "event": "before_background" },
+          "ko": "이벤트 하나"
+        },
         {
           "manual": "background",
           "ko": "홈 버튼(또는 홈 제스처)으로 앱을 백그라운드로 보냅니다. 10초 뒤 앱 아이콘을 눌러 다시 엽니다.",

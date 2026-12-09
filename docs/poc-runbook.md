@@ -42,7 +42,7 @@ Inspect with `uv run --script poc/lib/provision/provision.py list`.
 | Bucket listed in `poc/1/STACK` | PoC 1 100M-row dataset (no pipelines) | Use only if explicitly directed by the PoC 3 harness. Never purge-drop `events_x6` because it shares `events` data files |
 | Any other `hapsu-<label>-<6chars>` | Temporary resources from other tasks | Delete only resources you created |
 
-Create instances exclusively via `hapsu cf init --label <label>`, and store instance names and credentials only under `poc/.state/` (gitignored).
+Create instances exclusively via `hapsu init --label <label>`, and store instance names and credentials only under `poc/.state/` (gitignored).
 
 ## 4. PoC 2 — 24-Hour Soak
 
@@ -57,7 +57,7 @@ nvm use            # Node 24 from .nvmrc
 set -a; . ./.env; set +a
 export CLOUDFLARE_API_TOKEN="$CF_API_TOKEN" CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT_ID"
 mkdir -p poc/.state/p2 && umask 077
-node packages/cli/dist/hapsu.js cf init --label soak --project soak --single-token --json \
+node packages/cli/dist/hapsu.js init --label soak --project soak --single-token --json \
   > poc/.state/soak-instance.json 2> poc/.state/soak-init.log
 ```
 
@@ -110,14 +110,14 @@ Both cause the fault-injection check (C8) to flag as FAIL. Document these reason
 ### 4.5 Wrap-Up
 
 1. The report is written to `poc/2/report.md` and `report.json`. Put the verdict, estimated spend, and the exceptions above at the very top.
-2. Tear down the instance: `node packages/cli/dist/hapsu.js cf teardown --name <instance> --yes`, then confirm your instance name is gone via `provision.py list`.
+2. Tear down the instance: `node packages/cli/dist/hapsu.js teardown --name <instance> --yes`, then confirm your instance name is gone via `provision.py list`.
 3. Push the report as described in Section 6.
 
 **If PoC 2 fails**: Losing even a single acknowledged event is a Cloudflare-ingest failure under the brief's decision rules. **Do not delete the instance**—record the lost event IDs, request responses, and timestamps in the report and notify a human.
 
 ## 5. PoC 3 — TTL & GDPR Verification
 
-**Harness**: `poc/3/`. Design and rehearsal results are in `poc/3/README.md` and `poc/3/rehearsal/report.md`. Do not reuse PoC 1 data; create a dedicated instance (`hapsu cf init --label p4`). Follow the latest commands and flags in `poc/3/README.md`.
+**Harness**: `poc/3/`. Design and rehearsal results are in `poc/3/README.md` and `poc/3/rehearsal/report.md`. Do not reuse PoC 1 data; create a dedicated instance (`hapsu init --label p4`). Follow the latest commands and flags in `poc/3/README.md`.
 
 **What Is Verified** (brief §6.8, PoC 3 row)
 
@@ -140,7 +140,7 @@ Follow-up Checks A & B do not block G1, but if either fails, reopen the defect e
 - If the same-day run or Follow-up B lands on Sunday, start before 18:00 UTC or schedule after the weekly cron finishes. The instance's weekly schedule (Sunday 18:37 UTC) also triggers workflows, and a 4-day retention window may cross Sunday 18:37 UTC—plan around it.
 - Snapshot expiration retains the 5 most recent snapshots, so keep live traffic running until 6 new snapshots are created after commit.
 - Rehearsal baseline (small dataset): TTL 19.5 s; GDPR workflow 151 steps / 56 min / 0 retries; 37 Pipelines commits during a 2,496 s prepare window with `snap_changed=true` succeeding on attempt 1; 0 of 544 target rows remaining; other-user data exact; 0 Parquet orphans across all 3 commit fault modes.
-- Three cleanup-job issues surfaced in the earlier rehearsal (work-plan §9) were fixed on 2026-11-29 (commit `807ec97`) and verified on a disposable stack, though full-scale time savings remain to be measured. Report any remaining directory-marker objects as WARN on commit fault injection. Because ~17 s per-partition step overhead and slow post-commit cleanup lengthen a full-year run, record exact durations if the commit step approaches the 30-minute limit.
+- Three cleanup-job issues surfaced in the earlier rehearsal (`docs/completed-work.md` §7) were fixed on 2026-11-29 (commit `807ec97`) and verified on a disposable stack, though full-scale time savings remain to be measured. Report any remaining directory-marker objects as WARN on commit fault injection. Because ~17 s per-partition step overhead and slow post-commit cleanup lengthen a full-year run, record exact durations if the commit step approaches the 30-minute limit.
 
 **Also record**: Duration of the longest Workflow step, whether the container survived the full run, cold-start times, and peak memory on ~128 MB files. These results decide cleanup-job container command dispatch (work-plan §8 #7).
 

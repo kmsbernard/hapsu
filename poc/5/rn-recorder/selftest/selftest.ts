@@ -28,9 +28,18 @@ import {
 } from "../recorder/lib.ts";
 import { defaultOptions, type RecordedRequest, startRecorder } from "../recorder/recorder.ts";
 import { KIT_DIR, loadScenarios, REPO_DIR } from "../recorder/scenarios.ts";
+import { callsChecks } from "./calls.test.ts";
+import { markerChecks } from "./markers.test.ts";
 
 const REAL_SEGMENT = "SEGMENT_REAL_WRITE_KEY_9f8e7d";
 const REAL_POSTHOG = "phc_REALREALREALREALREALREALREALREALREAL42";
+
+function fakeKey(protocol: string): string {
+  const key = FAKE_KEYS[protocol];
+  if (key === undefined) throw new Error(`no fake key for ${protocol}`);
+  return key;
+}
+
 const keepTemp = process.argv.includes("--keep");
 
 let passed = 0;
@@ -105,24 +114,25 @@ const control = async (base: string, path: string, input?: unknown) => {
 // ---------------------------------------------------------------------------------------------
 // Inputs: the constructed fixtures with real-looking keys put back in.
 
-// Existing constructed fixtures until real device recordings (task I8) replace them.
-const SEG_DIR = join(REPO_DIR, "fixtures", "segment", "react-native", "2.20.5");
-const PH_DIR = join(REPO_DIR, "fixtures", "posthog", "react-native", "4.87.3");
+// Existing constructed Format 2 fixtures.
+const SEG_DIR = join(REPO_DIR, "fixtures", "segment", "rn-legacy", "2.20.5", "constructed");
+const PH_DIR = join(REPO_DIR, "fixtures", "posthog", "rn-ios", "4.87.3", "constructed");
 
 function segmentBatch(platform: "ios" | "android"): Json {
   const f = readJson(join(SEG_DIR, `batch-${platform}.json`));
-  return { ...(f.body as Json), writeKey: REAL_SEGMENT };
+  const req = f.request as Json;
+  return { ...(JSON.parse(String(req.body_text)) as Json), writeKey: REAL_SEGMENT };
 }
 
 function posthogFixtures(): { name: string; f: Json }[] {
   return readdirSync(PH_DIR)
-    .filter((n) => n.endsWith(".json"))
+    .filter((n) => n.endsWith(".json") && !n.endsWith(".rows.json") && !n.endsWith(".calls.json"))
     .sort()
     .map((name) => ({ name, f: readJson(join(PH_DIR, name)) }));
 }
 
 function withRealPosthogKey(text: string): string {
-  return text.split(FAKE_KEYS.posthog).join(REAL_POSTHOG);
+  return text.split(fakeKey("posthog")).join(REAL_POSTHOG);
 }
 
 function segEvent(id: string, name: string, os: string): Json {
@@ -193,7 +203,7 @@ function unitChecks(): void {
   const decoded = gunzipSync(rw2.wire).toString("utf8");
   check(
     "rewriteKeys replaces body, nested value and Basic auth",
-    !decoded.includes(REAL_SEGMENT) && decoded.includes(FAKE_KEYS.segment),
+    !decoded.includes(REAL_SEGMENT) && decoded.includes(fakeKey("segment")),
   );
   check(
     "rewriteKeys rewrites Basic auth to the fake key",
@@ -227,7 +237,10 @@ function unitChecks(): void {
     "classifyPath",
     classifyPath("POST", "/v1/b").sdk === "segment" &&
       classifyPath("POST", "/batch/").kind === "ingest" &&
-      classifyPath("GET", "/array/x/config").kind === "aux",
+      classifyPath("GET", "/array/x/config").kind === "aux" &&
+      classifyPath("POST", "/track").sdk === "mixpanel" &&
+      classifyPath("POST", "/engage").sdk === "mixpanel" &&
+      classifyPath("POST", "/unregistered-path").sdk === null,
   );
   const plan: PlanStep[] = [{ status: 503, times: 2, sdk: "segment", routes: "ingest" }];
   const a = takeStep(plan, "posthog", "ingest");
@@ -277,16 +290,27 @@ function dataChecks(): void {
   const config = readFileSync(join(KIT_DIR, "app", "src", "config.ts"), "utf8");
   for (const sdk of ["segment", "posthog"] as const) {
     const info = file.sdks[sdk];
+    if (info === undefined) throw new Error(`scenarios.json has no sdk ${sdk}`);
+    const pinned = deps[info.package];
     check(
       `${info.package} pinned to ${info.version} in app/package.json`,
-      deps[info.package] === info.version,
-      deps[info.package],
+      pinned === info.version,
+      pinned ?? "",
     );
     check(
       `${info.package} ${info.version} in app/src/config.ts SDK_VERSIONS`,
       config.includes(`"${info.package}": "${info.version}"`),
     );
   }
+  check(
+    `mixpanel-react-native pinned to 4.1.0 in app/package.json`,
+    deps["mixpanel-react-native"] === "4.1.0",
+    deps["mixpanel-react-native"],
+  );
+  check(
+    `mixpanel-react-native 4.1.0 in app/src/config.ts SDK_VERSIONS`,
+    config.includes(`"mixpanel-react-native": "4.1.0"`),
+  );
   const exact = Object.entries(deps).filter(([, v]) => !/^\d+\.\d+\.\d+$/.test(v));
   check(
     "every app dependency is an exact version",
@@ -299,6 +323,7 @@ function dataChecks(): void {
     const core = lock.packages?.["node_modules/@posthog/core"]?.version;
     check("package-lock pins @posthog/core 1.69.2", core === "1.69.2", core);
   }
+  markerChecks(check);
 }
 
 async function liveChecks(tmp: string): Promise<void> {
@@ -356,17 +381,17 @@ async function liveChecks(tmp: string): Promise<void> {
     let phOk = 0;
     let phTotal = 0;
     for (const { name, f } of posthogFixtures()) {
-      if (name.startsWith("android")) continue;
-      const text = f.body === null ? null : withRealPosthogKey(String(f.body));
+      const req = f.request as Json;
+      const text = req.body_text === null ? null : withRealPosthogKey(String(req.body_text));
       const gz = name.startsWith("identify");
       const body = text === null ? undefined : gz ? gzipSync(Buffer.from(text)) : Buffer.from(text);
-      const headers: Record<string, string> = { ...(f.headers as Record<string, string>) };
+      const headers: Record<string, string> = { ...(req.headers as Record<string, string>) };
       if (gz) headers["content-encoding"] = "gzip";
-      const path = String(f.path).split(FAKE_KEYS.posthog).join(REAL_POSTHOG);
+      const path = String(req.path).split(fakeKey("posthog")).join(REAL_POSTHOG);
       const r = await send(
         base,
-        String(f.method),
-        `${path}${f.query ? `?${f.query}` : ""}`,
+        String(req.method),
+        `${path}${req.query ? `?${req.query}` : ""}`,
         headers,
         body,
       );
@@ -382,13 +407,14 @@ async function liveChecks(tmp: string): Promise<void> {
     // Identity journey with phases from steps.
     await control(base, "/start", { scenario: "identity-journey" });
     const journey = readJson(join(PH_DIR, "reidentify-1.json"));
+    const journeyReq = journey.request as Json;
     await control(base, "/step", { index: 16 });
     const j = await send(
       base,
       "POST",
       "/batch/",
       PH_HEADERS,
-      Buffer.from(withRealPosthogKey(String(journey.body))),
+      Buffer.from(withRealPosthogKey(String(journeyReq.body_text))),
     );
     check("identity-journey request recorded under its scenario", j.status === 200);
     const status = await control(base, "/status");
@@ -624,8 +650,8 @@ async function liveChecks(tmp: string): Promise<void> {
       fixturesRoot: join(REPO_DIR, "fixtures"),
     };
     const summary = runPostprocess(opts);
-    const segDir = join(fixturesOut, "segment", "react-native", "2.24.2", "recorded-ios");
-    const phDir = join(fixturesOut, "posthog", "react-native", "4.87.3", "recorded-ios");
+    const segDir = join(fixturesOut, "segment", "rn-ios", "2.24.2", "recorded-ios");
+    const phDir = join(fixturesOut, "posthog", "rn-ios", "4.87.3", "recorded-ios");
     check(
       "fixture folders recorded-ios written for both SDKs",
       existsSync(segDir) && existsSync(phDir),
@@ -641,23 +667,27 @@ async function liveChecks(tmp: string): Promise<void> {
         /\d{4}-\d{2}-\d{2}/.test(readme),
     );
     const segFix = readJson(join(segDir, "baseline-segment-1.json"));
+    const segReq = segFix.request as Json;
     check(
-      "Segment fixture has the replay format (method, path, headers, receivedAt, body object, fake writeKey)",
-      segFix.method === "POST" &&
-        segFix.path === "/v1/b" &&
-        typeof segFix.receivedAt === "string" &&
-        (segFix.body as Json).writeKey === FAKE_KEYS.segment &&
-        !("host" in (segFix.headers as Json)),
+      "Segment fixture has Format 2 layout (format: 2, method, path, headers, received_at, fake writeKey)",
+      segFix.format === 2 &&
+        segReq.method === "POST" &&
+        segReq.path === "/v1/b" &&
+        typeof segFix.received_at === "string" &&
+        (JSON.parse(String(segReq.body_text)) as Json).writeKey === FAKE_KEYS.segment &&
+        !("host" in (segReq.headers as Json)),
     );
     const phFiles = readdirSync(phDir).filter((n) => n.endsWith(".json"));
     const phGz = phFiles
       .map((n) => readJson(join(phDir, n)))
-      .find((f) => f.raw_body_base64 !== undefined);
+      .find((f) => ((f.request as Json).headers as Json)?.["content-encoding"] === "gzip");
+    const phGzReq = phGz?.request as Json | undefined;
     check(
-      "PostHog fixture has body text and raw_body_base64 for gzip",
+      "PostHog fixture has Format 2 gzip body_base64 matching body_text",
       phGz !== undefined &&
-        gunzipSync(Buffer.from(String(phGz.raw_body_base64), "base64")).toString("utf8") ===
-          phGz.body,
+        phGz.format === 2 &&
+        gunzipSync(Buffer.from(String(phGzReq?.body_base64), "base64")).toString("utf8") ===
+          phGzReq?.body_text,
     );
     check(
       "retry scenarios produce no fixtures",
@@ -755,20 +785,16 @@ async function liveChecks(tmp: string): Promise<void> {
     for (const dir of [segDir, phDir]) {
       for (const name of readdirSync(dir).filter((n) => n.endsWith(".json"))) {
         const f = readJson(join(dir, name));
-        const isSeg = dir === segDir;
-        const text = f.body === null ? null : isSeg ? JSON.stringify(f.body) : String(f.body);
-        const headers = { ...(f.headers as Record<string, string>) };
-        const wire = f.raw_body_base64
-          ? Buffer.from(String(f.raw_body_base64), "base64")
-          : text === null
-            ? undefined
-            : Buffer.from(text);
+        const req = f.request as Json;
+        const headers = { ...(req.headers as Record<string, string>) };
+        const b64 = String(req.body_base64 ?? "");
+        const wire = b64.length > 0 ? Buffer.from(b64, "base64") : undefined;
         const r = await send(
           base,
-          String(f.method),
-          `${f.path}${f.query ? `?${f.query}` : ""}`,
+          String(req.method),
+          `${req.path}${req.query ? `?${req.query}` : ""}`,
           headers,
-          f.method === "GET" ? undefined : wire,
+          req.method === "GET" ? undefined : wire,
         );
         total += 1;
         if (r.status === 200) ok += 1;
@@ -779,6 +805,195 @@ async function liveChecks(tmp: string): Promise<void> {
       ok === total && total > 0,
       `${ok}/${total}`,
     );
+
+    // H2b manifest-driven stub upstream + fail-closed keys + Format 2 output.
+    console.log("stub upstream + fail-closed keys + format 2 (H2b)");
+    const f2Out = join(tmp, "format2-out");
+    const stubRec = await startRecorder(
+      {
+        ...defaultOptions(),
+        port: 0,
+        host: "127.0.0.1",
+        session: "selftest-stub",
+        sessionsDir: sessions,
+        upstream: "stub",
+        format2OutDir: f2Out,
+        failClosedKeys: true,
+        adb: false,
+      },
+      () => {},
+    );
+    try {
+      const refusedReal = await send(
+        stubRec.url,
+        "POST",
+        "/v1/b",
+        SEG_HEADERS,
+        segBody([segEvent("refused-1", "hapsu_probe", "iOS")]),
+      );
+      const refusedUnclassified = await send(
+        stubRec.url,
+        "POST",
+        "/track",
+        {
+          ...SEG_HEADERS,
+          authorization: `Basic ${Buffer.from(`${REAL_SEGMENT}:`).toString("base64")}`,
+        },
+        segBody([segEvent("refused-2", "hapsu_probe", "iOS")]),
+      );
+      const stubSessionFiles = readdirSync(join(sessions, "selftest-stub"), { recursive: true })
+        .map(String)
+        .filter((p) => p.endsWith(".jsonl") || p.endsWith(".json"))
+        .map((p) => readFileSync(join(sessions, "selftest-stub", p), "utf8"))
+        .join("\n");
+      check(
+        "fail-closed stub recorder refuses non-fake key on known & unclassified routes (403) and writes nothing",
+        refusedReal.status === 403 &&
+          refusedUnclassified.status === 403 &&
+          !existsSync(f2Out) &&
+          !stubSessionFiles.includes(REAL_SEGMENT),
+        `known=${refusedReal.status} unclassified=${refusedUnclassified.status}`,
+      );
+      await control(stubRec.url, "/start", { scenario: "baseline-segment" });
+      const okStub = await send(
+        stubRec.url,
+        "POST",
+        "/v1/b",
+        {
+          ...SEG_HEADERS,
+          cookie: "session_id=do-not-persist",
+          "x-custom-secret": "strip-me",
+        },
+        Buffer.from(
+          JSON.stringify({
+            batch: [segEvent("stub-1", "hapsu_probe", "iOS")],
+            sentAt: new Date().toISOString(),
+            writeKey: FAKE_KEYS.segment,
+          }),
+        ),
+      );
+      const stubFixturePath = join(
+        f2Out,
+        "segment",
+        "rn-ios",
+        "2.24.2",
+        "recorded-ios",
+        "baseline-segment-01.json",
+      );
+      const stubFixture = existsSync(stubFixturePath) ? readJson(stubFixturePath) : null;
+      const stubReqHeaders = ((stubFixture?.request as Json | undefined)?.headers ?? {}) as Json;
+      const stubRespHeaders = ((stubFixture?.response as Json | undefined)?.headers ?? {}) as Json;
+      check(
+        "stub recorder answers from manifest, strips cookies/custom headers, and writes Format 2 fixture",
+        okStub.status === 200 &&
+          stubFixture?.format === 2 &&
+          stubFixture?.upstream === "stub" &&
+          (stubFixture?.response as Json)?.status === 200 &&
+          !("cookie" in stubReqHeaders) &&
+          !("x-custom-secret" in stubReqHeaders) &&
+          typeof stubRespHeaders["content-type"] === "string",
+        `status=${okStub.status} exists=${existsSync(stubFixturePath)} reqHeaders=${JSON.stringify(stubReqHeaders)}`,
+      );
+
+      // Postprocess the same stub session and verify identical allowlisting, upstream, and response headers.
+      const stubPostFixtures = join(tmp, "stub-post-fixtures");
+      const stubPostResults = join(tmp, "stub-post-results");
+      runPostprocess({
+        session: join(sessions, "selftest-stub"),
+        fixturesOut: stubPostFixtures,
+        resultsOut: stubPostResults,
+        force: true,
+        responsesTs: join(REPO_DIR, "apps", "ingest", "src", "shell", "responses.ts"),
+        fixturesRoot: join(REPO_DIR, "fixtures"),
+      });
+      const postStubPath = join(
+        stubPostFixtures,
+        "segment",
+        "rn-ios",
+        "2.24.2",
+        "recorded-ios",
+        "baseline-segment-1.json",
+      );
+      const postStubFixture = existsSync(postStubPath) ? readJson(postStubPath) : null;
+      const postReqHeaders = ((postStubFixture?.request as Json | undefined)?.headers ??
+        {}) as Json;
+      const postRespHeaders = ((postStubFixture?.response as Json | undefined)?.headers ??
+        {}) as Json;
+      check(
+        "postprocess on stub session preserves upstream=stub, response.headers, and strips cookies/custom headers",
+        postStubFixture?.format === 2 &&
+          postStubFixture?.upstream === "stub" &&
+          !("cookie" in postReqHeaders) &&
+          !("x-custom-secret" in postReqHeaders) &&
+          typeof postRespHeaders["content-type"] === "string",
+        `exists=${existsSync(postStubPath)} upstream=${String(postStubFixture?.upstream)} reqHeaders=${JSON.stringify(postReqHeaders)} respHeaders=${JSON.stringify(postRespHeaders)}`,
+      );
+    } finally {
+      await stubRec.close();
+    }
+    const jsOut = join(tmp, "format2-js-out");
+    const jsRec = await startRecorder(
+      {
+        ...defaultOptions(),
+        port: 0,
+        host: "127.0.0.1",
+        session: "selftest-js-sender",
+        upstream: "stub",
+        adb: false,
+        sessionsDir: sessions,
+        format2OutDir: jsOut,
+        format2Protocol: "mixpanel",
+        format2Sender: "rn-js",
+        failClosedKeys: true,
+      },
+      () => {},
+    );
+    try {
+      // Unrelated protocol (segment) is skipped by format2Protocol="mixpanel"
+      await send(
+        jsRec.url,
+        "POST",
+        "/v1/b",
+        SEG_HEADERS,
+        Buffer.from(
+          JSON.stringify({
+            batch: [segEvent("seg-ignored", "hapsu_probe", "iOS")],
+            sentAt: new Date().toISOString(),
+            writeKey: FAKE_KEYS.segment,
+          }),
+        ),
+      );
+      const mpToken = "FAKE_MIXPANEL_TOKEN_rn0000000001";
+      const mpBody = JSON.stringify([
+        { event: "js_mode_test", properties: { token: mpToken, distinct_id: "u-js" } },
+      ]);
+      const mpRes = await send(
+        jsRec.url,
+        "POST",
+        "/track/",
+        { "content-type": "application/json" },
+        Buffer.from(mpBody),
+      );
+      const jsFixturePath = join(
+        jsOut,
+        "mixpanel",
+        "rn-js",
+        "4.1.0",
+        "recorded-js",
+        "unscoped-01.json",
+      );
+      const jsFixture = existsSync(jsFixturePath) ? readJson(jsFixturePath) : null;
+      check(
+        "--protocol + --sender rn-js writes mixpanel/rn-js/4.1.0/recorded-js with sender.id=rn-js and skips other protocols",
+        mpRes.status === 200 &&
+          jsFixture?.format === 2 &&
+          (jsFixture?.sender as Json)?.id === "rn-js" &&
+          !existsSync(join(jsOut, "segment")),
+        `status=${mpRes.status} exists=${existsSync(jsFixturePath)}`,
+      );
+    } finally {
+      await jsRec.close();
+    }
   } finally {
     await recorder.close();
   }
@@ -789,6 +1004,7 @@ async function main() {
   try {
     unitChecks();
     dataChecks();
+    callsChecks(check);
     await liveChecks(tmp);
   } finally {
     if (keepTemp) console.log(`kept ${tmp}`);

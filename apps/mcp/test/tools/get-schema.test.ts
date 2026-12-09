@@ -131,6 +131,7 @@ describe("get_schema", () => {
       "web",
       "sessions",
       "active_users",
+      "revenuecat",
       "limits",
     ]);
     const text = (topic: string) => guide.find((g) => g.topic === topic)?.text ?? "";
@@ -153,6 +154,23 @@ describe("get_schema", () => {
     expect(text("unique_counts")).toContain("approx_distinct");
     expect(text("unique_counts")).toContain("COUNT(DISTINCT) over the identity-merge join");
     expect(text("unique_counts")).toContain("cannot be added together");
+    expect(text("revenuecat")).toContain("source_protocol = 'revenuecat'");
+    expect(text("revenuecat")).toContain("json_get_float(properties, 'price')");
+    expect(text("revenuecat")).toContain("environment");
+    expect(text("revenuecat")).toContain("negative for refunds");
+    expect(text("revenuecat")).toContain("rc_initial_purchase_event");
+  });
+
+  it("the revenuecat examples filter on source_protocol, production environment, and deduplicate per event_id", () => {
+    const sqls = guide.find((g) => g.topic === "revenuecat")?.sql ?? [];
+    expect(sqls.length).toBeGreaterThanOrEqual(2);
+    for (const sql of sqls) {
+      expect(sql).toContain("source_protocol = 'revenuecat'");
+      expect(sql).toContain("json_get_str(properties, 'environment') = 'PRODUCTION'");
+      expect(sql).toContain("json_get_float(properties, 'price')");
+    }
+    expect(sqls[0]).toContain("QUALIFY ROW_NUMBER() OVER (PARTITION BY project_id, event_id");
+    expect(sqls[1]).toContain("GROUP BY project_id, event_id");
   });
 
   it("the funnel example reads events twice and the merge CTE only from identity_edges", () => {

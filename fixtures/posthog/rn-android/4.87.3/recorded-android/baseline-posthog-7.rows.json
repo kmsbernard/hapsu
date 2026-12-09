@@ -1,0 +1,77 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a22659-0de6-75ec-bee5-b1089d58f1e2",
+      "received_at": "2026-11-29T08:12:00.000000Z",
+      "sent_at": "2026-11-29T08:08:23.104000Z",
+      "occurred_at": "2026-11-29T08:11:57.094000Z",
+      "original_at": "2026-11-29T08:08:20.198000Z",
+      "time_basis": "corrected",
+      "event_kind": "group",
+      "event_name": "$groupidentify",
+      "distinct_id": "rn-ph-user-1",
+      "distinct_id_kind": "unknown",
+      "session_id": "01a22656-4003-7db8-aa62-a5f4b60eb910",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "$session_id": "01a22656-4003-7db8-aa62-a5f4b60eb910",
+        "$recording_status": "disabled"
+      },
+      "traits": {
+        "name": "Acme",
+        "employees": 11
+      },
+      "context": {
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "current_view_name": "Home",
+          "groups": {
+            "company": "acme"
+          },
+          "group_type": "company",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Google",
+          "name": "sdk_gphone64_arm64"
+        },
+        "locale": "en-US",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 411.42857142857144,
+          "height": 914.2857142857143
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "4.87.3"
+        },
+        "groupId": "acme"
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "4.87.3",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

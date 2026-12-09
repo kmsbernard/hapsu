@@ -1,0 +1,75 @@
+name: Ops Alert
+
+# One open ci-failure issue per watched workflow. A later success closes it.
+# This workflow does not watch itself. main-health opens or closes the Ops Alert issue.
+# BLOCKED_* in a report artifact counts as a failure. Checkout stays on this
+# default-branch file; the triggering head SHA is recorded and is not checked out.
+# Drill, after this file is on the default branch:
+#   gh workflow run ops-alert.yml -f simulate_failure=failure
+#   gh workflow run ops-alert.yml -f simulate_failure=success
+
+on:
+  workflow_run:
+    workflows:
+      - "Nightly Staging E2E"
+      - "Nightly Import Verification (Check D)"
+      - "Weekly SDK Drift Check"
+      - "CI"
+      - "Main Health"
+      - "Release (M3 Draft)"
+    types:
+      - completed
+    # `v*.*.*` matches a tag-triggered Release run: workflow_run has no tags
+    # filter, and that run's head branch is the tag name. Other workflows on a
+    # tag are still ignored by shouldHandle.
+    branches:
+      - main
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      simulate_failure:
+        description: "Drill only. failure opens or updates the Ops Alert Drill issue; success closes it."
+        required: true
+        type: choice
+        options:
+          - failure
+          - success
+
+permissions:
+  issues: write
+  actions: read
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'ops-alert-drill' || format('ops-alert-{0}', github.event.workflow_run.name) }}
+  cancel-in-progress: false
+
+jobs:
+  alert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Open, update, or close the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          OPS_EVENT: ${{ github.event_name }}
+          OPS_SIMULATE: ${{ inputs.simulate_failure }}
+          OPS_WORKFLOW: ${{ github.event.workflow_run.name }}
+          OPS_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          OPS_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          OPS_HEAD_SHA: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
+          OPS_RUN_URL: ${{ github.event_name == 'workflow_dispatch' && format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) || github.event.workflow_run.html_url }}
+          OPS_RUN_ID: ${{ github.event.workflow_run.id }}
+          OPS_RUN_AT: ${{ github.event.workflow_run.updated_at }}
+        run: node --experimental-strip-types packages/checks/src/ops-alert.ts

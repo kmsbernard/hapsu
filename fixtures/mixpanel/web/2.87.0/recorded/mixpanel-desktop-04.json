@@ -1,0 +1,42 @@
+{
+  "format": 2,
+  "scenario": "mixpanel-desktop",
+  "seq": 4,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "mixpanel-browser",
+    "version": "2.87.0",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-06T14:13:54.149Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/engage/",
+    "query": "ip=1&_=1796566434148",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "origin": "http://127.0.0.1:62036",
+      "referer": "http://127.0.0.1:62036/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36"
+    },
+    "body_base64": "ZGF0YT1leUlrYzJWMFgyOXVZMlVpT25zaUpHbHVhWFJwWVd4ZmNtVm1aWEp5WlhJaU9pSWtaR2x5WldOMElpd2lKR2x1YVhScFlXeGZjbVZtWlhKeWFXNW5YMlJ2YldGcGJpSTZJaVJrYVhKbFkzUWlmU3dpSkhSdmEyVnVJam9pUmtGTFJWOU5TVmhRUVU1RlRGOVVUMHRGVGw5M1pXSXdNREF3TURBd01ERWlMQ0lrWkdsemRHbHVZM1JmYVdRaU9pSWtaR1YyYVdObE9tSTBPVFZqWW1VM0xUSXhaRFF0TkRVMVlpMDRabVJqTFRZeU9UUm1OV1kxT1RNMk1pSXNJaVJrWlhacFkyVmZhV1FpT2lKaU5EazFZMkpsTnkweU1XUTBMVFExTldJdE9HWmtZeTAyTWprMFpqVm1OVGt6TmpJaUxDSWtkWE5sY2w5cFpDSTZJbk41Ym5Sb1pYUnBZeTEzWldJdFlXeHBZWE1pZlElM0QlM0Q=",
+    "body_text": "data=eyIkc2V0X29uY2UiOnsiJGluaXRpYWxfcmVmZXJyZXIiOiIkZGlyZWN0IiwiJGluaXRpYWxfcmVmZXJyaW5nX2RvbWFpbiI6IiRkaXJlY3QifSwiJHRva2VuIjoiRkFLRV9NSVhQQU5FTF9UT0tFTl93ZWIwMDAwMDAwMDEiLCIkZGlzdGluY3RfaWQiOiIkZGV2aWNlOmI0OTVjYmU3LTIxZDQtNDU1Yi04ZmRjLTYyOTRmNWY1OTM2MiIsIiRkZXZpY2VfaWQiOiJiNDk1Y2JlNy0yMWQ0LTQ1NWItOGZkYy02Mjk0ZjVmNTkzNjIiLCIkdXNlcl9pZCI6InN5bnRoZXRpYy13ZWItYWxpYXMifQ%3D%3D"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:62036",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

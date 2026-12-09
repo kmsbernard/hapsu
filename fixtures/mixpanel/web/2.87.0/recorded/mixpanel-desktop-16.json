@@ -1,0 +1,42 @@
+{
+  "format": 2,
+  "scenario": "mixpanel-desktop",
+  "seq": 16,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "mixpanel-browser",
+    "version": "2.87.0",
+    "device": "Desktop Chrome (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-06T14:13:54.354Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/engage/",
+    "query": "ip=1&_=1796566434353",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "origin": "http://127.0.0.1:62036",
+      "referer": "http://127.0.0.1:62036/",
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36"
+    },
+    "body_base64": "ZGF0YT1leUlrYzJWMElqcDdJaVJ2Y3lJNklsZHBibVJ2ZDNNaUxDSWtZbkp2ZDNObGNpSTZJa05vY205dFpTSXNJaVJpY205M2MyVnlYM1psY25OcGIyNGlPakUxT1N3aVkyOXRjR0Z1ZVNJNld5SnplVzUwYUdWMGFXTXRkMlZpTFdkeWIzVndJbDE5TENJa2RHOXJaVzRpT2lKR1FVdEZYMDFKV0ZCQlRrVk1YMVJQUzBWT1gzZGxZakF3TURBd01EQXdNU0lzSWlSa2FYTjBhVzVqZEY5cFpDSTZJbk41Ym5Sb1pYUnBZeTEzWldJdGRYTmxjaUlzSWlSa1pYWnBZMlZmYVdRaU9pSXdaakZoT0dZNFpDMDNPV1V4TFRSbU9EQXRPV0V5WXkwMk16TXdZek01TmpaaFpEY2lMQ0lrZFhObGNsOXBaQ0k2SW5ONWJuUm9aWFJwWXkxM1pXSXRkWE5sY2lKOQ==",
+    "body_text": "data=eyIkc2V0Ijp7IiRvcyI6IldpbmRvd3MiLCIkYnJvd3NlciI6IkNocm9tZSIsIiRicm93c2VyX3ZlcnNpb24iOjE1OSwiY29tcGFueSI6WyJzeW50aGV0aWMtd2ViLWdyb3VwIl19LCIkdG9rZW4iOiJGQUtFX01JWFBBTkVMX1RPS0VOX3dlYjAwMDAwMDAwMSIsIiRkaXN0aW5jdF9pZCI6InN5bnRoZXRpYy13ZWItdXNlciIsIiRkZXZpY2VfaWQiOiIwZjFhOGY4ZC03OWUxLTRmODAtOWEyYy02MzMwYzM5NjZhZDciLCIkdXNlcl9pZCI6InN5bnRoZXRpYy13ZWItdXNlciJ9"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:62036",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

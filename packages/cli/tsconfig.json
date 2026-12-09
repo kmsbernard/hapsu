@@ -4,5 +4,5 @@
     "types": ["node"],
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "test", "live", "vitest.config.ts"]
+  "include": ["src", "test", "live", "vitest.config.ts", "../../apps/jobs/container/src/stage"]
 }

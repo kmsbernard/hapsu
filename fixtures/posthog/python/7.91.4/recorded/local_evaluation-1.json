@@ -1,0 +1,33 @@
+{
+  "format": 2,
+  "scenario": "local_evaluation",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "python",
+    "package": "posthog",
+    "version": "7.91.4"
+  },
+  "received_at": "2026-11-29T01:02:03.456Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "GET",
+    "path": "/flags/definitions",
+    "query": "token=phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00&send_cohorts",
+    "headers": {
+      "user-agent": "posthog-python/7.91.4",
+      "authorization": "Bearer phx_FAKEPERSONALKEYFAKEPERSONALKEYFAKE000000"
+    },
+    "body_base64": "",
+    "body_text": null
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "flags": [],
+      "group_type_mapping": {},
+      "cohorts": {}
+    }
+  }
+}

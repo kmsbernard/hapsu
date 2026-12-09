@@ -1,9 +1,9 @@
 /**
- * Runs the cleanup job's real queue reader (apps/cleanup/container gdpr_queue.py) on queue
+ * Runs the cleanup job's real queue reader (apps/jobs/container gdpr_queue.py) on queue
  * files this CLI wrote, and on a table of malformed files, so the writer and the reader cannot
  * drift apart. Prefers the job's own uv environment (offline, no network); falls back to a
- * plain python3 (the module only imports the standard library). Skipped, loudly, when neither
- * runs.
+ * plain python3 (the module only imports the standard library). Outside CI, skipped loudly
+ * when neither runs. In GitHub Actions, a missing runner fails the file.
  */
 
 import { spawnSync } from "node:child_process";
@@ -14,7 +14,7 @@ import { FakeR2 } from "./fake-r2.ts";
 import { runQueue } from "./helpers.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
-const CONTAINER = `${ROOT}apps/cleanup/container`;
+const CONTAINER = `${ROOT}apps/jobs/container`;
 const SCRIPT = fileURLToPath(new URL("./gdpr_queue_check.py", import.meta.url));
 
 interface PyResult {
@@ -41,8 +41,27 @@ function pickRunner(): [string, string[]] | undefined {
   return undefined;
 }
 
+function failIfNoPythonRunner(found: [string, string[]] | undefined): void {
+  if (found) return;
+  if (process.env.GITHUB_ACTIONS === "true") {
+    throw new Error("python-parity: neither uv nor python3 could run gdpr_queue.py");
+  }
+  console.warn("python-parity: SKIPPED, neither uv nor python3 could run gdpr_queue.py");
+}
+
 const runner = pickRunner();
-if (!runner) console.warn("python-parity: SKIPPED, neither uv nor python3 could run gdpr_queue.py");
+failIfNoPythonRunner(runner);
+
+it("fails in CI when no Python runner can run gdpr_queue.py", () => {
+  const previous = process.env.GITHUB_ACTIONS;
+  process.env.GITHUB_ACTIONS = "true";
+  try {
+    expect(() => failIfNoPythonRunner(undefined)).toThrow(/neither uv nor python3/);
+  } finally {
+    if (previous === undefined) delete process.env.GITHUB_ACTIONS;
+    else process.env.GITHUB_ACTIONS = previous;
+  }
+});
 
 function python(cases: { name: string; data: string }[]): PyResult[] {
   const [cmd, args] = runner as [string, string[]];
@@ -64,7 +83,7 @@ function jsAccepts(data: string): boolean {
   }
 }
 
-const QUEUE = "hapsu-cleanup/gdpr/queue.json";
+const QUEUE = "hapsu-jobs/gdpr/queue.json";
 const req = {
   request_id: "r1",
   project_id: "p",

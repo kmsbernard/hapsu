@@ -1,0 +1,11 @@
+{
+  "origin": "recorded",
+  "note": "Real PostHog File Download Batch Export lines from posthog/seeded Day 1 (2026-12-05, v1, captured 2026-12-08 UTC after 48 h close). Server-added $ip and $geoip_*/$initial_geoip_* values from the seeding machine were replaced with synthetic RFC 5737 / placeholder values preserving exact keys and JSON types.",
+  "redactedFields": ["$ip", "$geoip_*", "$initial_geoip_*"],
+  "service": "posthog",
+  "generatorVersion": "v1",
+  "seed": "hapsu-seed-v1",
+  "day": "2026-12-05",
+  "now": "2026-12-05T16:00:04.916Z",
+  "projectId": "proj_posthog"
+}

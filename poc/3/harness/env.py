@@ -1,7 +1,7 @@
 """Paths, credentials, the run state file and redaction.
 
 Credentials come from the environment only (CF_API_TOKEN, CF_ACCOUNT_ID). The instance's own
-credentials (ingest write key, MCP token), which `hapsu cf init` prints once, are kept in a
+credentials (ingest write key, MCP token), which `hapsu init` prints once, are kept in a
 0600 file under poc/.state/ (git-ignored), never in the state file, the report or a log.
 """
 
@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parents[3]
 POC_DIR = REPO / "poc" / "3"
 STATE_ROOT = REPO / "poc" / ".state" / "poc3"
 CURRENT = STATE_ROOT / "CURRENT"
-CONTAINER_PROJECT = REPO / "apps" / "cleanup" / "container"
+CONTAINER_PROJECT = REPO / "apps" / "jobs" / "container"
 GENERATOR = REPO / "poc" / "lib" / "generate" / "generate.py"
 CLI_DIST = REPO / "packages" / "cli" / "dist" / "hapsu.js"
 NAMESPACE = "hapsu"

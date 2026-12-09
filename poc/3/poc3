@@ -6,5 +6,5 @@
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo"
-exec uv run --project apps/cleanup/container --frozen --quiet --with 'boto3>=1.35,<2' \
+exec uv run --project apps/jobs/container --frozen --quiet --with 'boto3>=1.35,<2' \
   python poc/3/poc3.py "$@"

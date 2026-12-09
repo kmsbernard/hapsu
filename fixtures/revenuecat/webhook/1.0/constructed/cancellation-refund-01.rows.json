@@ -1,0 +1,61 @@
+{
+  "events": [
+    {
+      "project_id": "proj_revenuecat",
+      "event_id": "12345678-1234-1234-1234-123456789004",
+      "received_at": "2026-12-04T02:03:00.000000Z",
+      "occurred_at": "2026-12-04T02:02:50.000000Z",
+      "original_at": "2026-12-04T02:02:50.000000Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "rc_cancellation_event",
+      "distinct_id": "user_12345",
+      "distinct_id_kind": "user",
+      "user_id": "user_12345",
+      "platform": "server",
+      "country_code": "US",
+      "properties": {
+        "app_id": "app_hapsu_synthetic",
+        "type": "CANCELLATION",
+        "product_id": "com.hapsu.pro.monthly",
+        "period_type": "NORMAL",
+        "purchased_at_ms": 1796349766000,
+        "expiration_at_ms": 1798941770000,
+        "environment": "PRODUCTION",
+        "entitlement_id": "pro",
+        "entitlement_ids": ["pro"],
+        "presented_offering_id": "default_offering",
+        "transaction_id": "tx_12345678-1234-1234-1234-123456789004",
+        "original_transaction_id": "tx_12345678-1234-1234-1234-123456789004",
+        "is_family_share": false,
+        "country_code": "US",
+        "app_user_id": "user_12345",
+        "original_app_user_id": "$RCAnonymousID:87c6049c58069238dce29853916d624c",
+        "aliases": ["$RCAnonymousID:87c6049c58069238dce29853916d624c"],
+        "currency": "USD",
+        "price": -4.99,
+        "price_in_purchased_currency": -4.99,
+        "store": "APP_STORE",
+        "takehome_percentage": 0.7,
+        "tax_percentage": 0,
+        "commission_percentage": 0.3,
+        "offer_code": null,
+        "cancel_reason": "CUSTOMER_SUPPORT"
+      },
+      "traits": {
+        "$email": "synthetic@example.test"
+      },
+      "context": {
+        "library": {
+          "name": "revenuecat-webhook",
+          "version": "1.0"
+        }
+      },
+      "source_protocol": "revenuecat",
+      "sdk_name": "revenuecat-webhook",
+      "sdk_version": "1.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

@@ -1,6 +1,6 @@
 import { TABLES } from "@hapsu/schema";
 import { z } from "zod";
-import { sqlString, sqlValue } from "./sql-text.ts";
+import { qualifiedTable, sqlString, sqlValue } from "./sql-text.ts";
 import type { ToolContext } from "./types.ts";
 
 export const EVENTS_TABLE = TABLES.events.table;
@@ -13,6 +13,9 @@ export const TTL_DAYS = 365;
 export const TTL_JOB_INTERVAL_DAYS = 7;
 /** Measured ingest-to-queryable delay (Day 0 check 4: about 119 s). */
 export const EXPECTED_VISIBILITY_SECONDS = 120;
+/** Partition-pruning invariant margins (brief 6.3: occurred_at ∈ [a, b) → __ingest_ts ∈ [a - 5m, b + 30d + 10m)). */
+export const INGEST_LOOKBACK_MS = 5 * 60 * 1000;
+export const INGEST_LOOKAHEAD_MS = (30 * 24 * 60 + 10) * 60 * 1000;
 
 export const projectIdField = sqlValue(128)
   .optional()
@@ -41,3 +44,35 @@ export const EVENT_KINDS = (eventsKind && "enum" in eventsKind ? eventsKind.enum
 ];
 
 export const eventKindField = z.enum(EVENT_KINDS);
+
+/**
+ * Single-scan cycle-safe, tombstone-safe `first_edge` CTE over `identity_edges` (brief 6.3, PoC 1).
+ * `is_target` counts identify/observed edges only: an `alias` edge takes no part in the merge,
+ * so it must not block one either (an alias that names an anonymous ID as its target would
+ * otherwise cancel that ID's identify edge).
+ * Shared by `metric_timeseries` and `funnel` so identity-merge rules never drift.
+ */
+export function firstEdgeCte(namespace: string, project: string | undefined): string {
+  const ed = qualifiedTable(namespace, EDGES_TABLE);
+  return `first_edge AS (
+  SELECT project_id, from_id, to_id
+  FROM (
+    SELECT project_id, from_id, to_id, side, edge_type,
+           MAX(CASE WHEN side = 2 AND edge_type IN ('identify', 'observed') THEN 1 ELSE 0 END)
+             OVER (PARTITION BY project_id, node) AS is_target,
+           ROW_NUMBER() OVER (
+             PARTITION BY project_id, node
+             ORDER BY CASE WHEN side = 1 AND edge_type IN ('identify', 'observed') THEN 0 ELSE 1 END,
+                      received_at, CASE WHEN to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END, to_id
+           ) AS rn
+    FROM (
+      SELECT e.project_id, e.from_id, e.to_id, e.received_at, e.edge_type, s.n AS side,
+             CASE WHEN s.n = 1 THEN e.from_id ELSE e.to_id END AS node
+      FROM ${ed} e
+      CROSS JOIN (SELECT 1 AS n UNION ALL SELECT 2 AS n) s${projectFilter(project, "e.").replace("\n  AND", "\n  WHERE")}
+    ) keyed
+  ) ranked
+  WHERE side = 1 AND edge_type IN ('identify', 'observed') AND is_target = 0 AND rn = 1
+    AND to_id NOT LIKE 'hapsu:erased:%'
+)`;
+}

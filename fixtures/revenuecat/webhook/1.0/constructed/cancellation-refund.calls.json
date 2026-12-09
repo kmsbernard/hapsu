@@ -1,0 +1,15 @@
+{
+  "calls": [
+    {
+      "kind": "track",
+      "name": "CANCELLATION",
+      "expectedEventName": "rc_cancellation_event",
+      "user": "user_12345",
+      "properties": {
+        "price": -4.99,
+        "price_in_purchased_currency": -4.99,
+        "cancel_reason": "CUSTOMER_SUPPORT"
+      }
+    }
+  ]
+}

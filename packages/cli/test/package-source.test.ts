@@ -49,10 +49,7 @@ describe("packaged Workers", () => {
         randomBytes: (n: number) => new Uint8Array(n),
       },
     };
-    const initialized = await run(
-      ["cf", "init", "--single-token", "--name", names.instance],
-      options,
-    );
+    const initialized = await run(["init", "--single-token", "--name", names.instance], options);
     expect(initialized.code, initialized.stderr).toBe(0);
     fake.calls.length = 0;
     const selected = mkdtempSync(join(temp, "selected-"));
@@ -142,16 +139,18 @@ describe("packaged Workers", () => {
         expect(config.exports).toHaveProperty("WriteKeyQuota");
       }
       if (app === "mcp") expect(config.exports).toHaveProperty("ToolResultCache");
-      if (app === "cleanup") {
+      if (app === "jobs") {
         expect(config.workflows).toMatchObject([
           { name: names.ttlWorkflow },
           { name: names.gdprWorkflow },
+          { name: names.importWorkflow },
         ]);
-        expect(config.exports).toHaveProperty("CleanupContainer");
+        expect(config.exports).toHaveProperty("JobsContainer");
+        expect(config.exports).toHaveProperty("ImportContainer");
         expect(config.containers).toMatchObject(
-          ["CleanupContainer", "GdprContainer"].map((class_name) => ({
+          ["JobsContainer", "GdprContainer", "ImportContainer"].map((class_name) => ({
             class_name,
-            image: `docker.io/hapsu/hapsu-cleanup:${pkg.version}`,
+            image: `docker.io/hapsu/hapsu-jobs:${pkg.version}`,
           })),
         );
         expect(JSON.stringify(config)).not.toContain("Dockerfile");
@@ -172,10 +171,11 @@ describe("packaged Workers", () => {
     30000,
   );
 
-  it("uses an operator-selected registry image for both cleanup classes", () => {
-    const image = "registry.cloudflare.com/acme/cleanup:tag";
-    const source = resolveSource(undefined, { HAPSU_CLEANUP_IMAGE: image }, temp, "package", dist);
-    expect(workerConfig("cleanup", source, names, { streamIds }).containers).toMatchObject([
+  it("uses an operator-selected registry image for all jobs container classes", () => {
+    const image = "registry.cloudflare.com/acme/jobs:tag";
+    const source = resolveSource(undefined, { HAPSU_JOBS_IMAGE: image }, temp, "package", dist);
+    expect(workerConfig("jobs", source, names, { streamIds }).containers).toMatchObject([
+      { image },
       { image },
       { image },
     ]);
@@ -189,7 +189,7 @@ describe("packaged Workers", () => {
     ["streams/identity_edges.schema.json", '{"fields":[]}'],
     ["workers/ingest/wrangler.jsonc", "{}"],
     ["workers/mcp/bundle/index.js", null],
-    ["workers/cleanup/bundle/index.js", ""],
+    ["workers/jobs/bundle/index.js", ""],
   ] as const)("identifies an unusable release asset %s before any deployment", (file, contents) => {
     const broken = mkdtempSync(join(temp, "broken-"));
     cpSync(dist, broken, { recursive: true });
@@ -211,7 +211,6 @@ describe("packaged Workers", () => {
         "--import",
         preload,
         join(cliDir, "dist/hapsu.js"),
-        "cf",
         "init",
         "--dry-run",
         "--json",
@@ -230,8 +229,9 @@ describe("packaged Workers", () => {
   });
 
   it.each([
-    [["--help"], "Create, upgrade"],
-    [["cf", "--help"], "cf upgrade --name"],
+    [["--help"], "Create or resume"],
+    [["upgrade", "--help"], "hapsu upgrade [--name"],
+    [["auth", "--help"], "hapsu auth login"],
   ] as const)("runs the built CLI %j", (args, expected) => {
     expect(
       execFileSync(process.execPath, [join(cliDir, "dist/hapsu.js"), ...args], {
@@ -240,5 +240,13 @@ describe("packaged Workers", () => {
         encoding: "utf8",
       }),
     ).toContain(expected);
+  });
+
+  it("includes README.md and an up-to-date copy of root LICENSE in the npm package files", () => {
+    expect(pkg.files).toEqual(expect.arrayContaining(["dist", "README.md", "LICENSE"]));
+    expect(readFileSync(join(cliDir, "README.md"), "utf8")).toContain("npx hapsu init");
+    expect(readFileSync(join(cliDir, "LICENSE"), "utf8")).toBe(
+      readFileSync(join(repo, "LICENSE"), "utf8"),
+    );
   });
 });

@@ -6,5 +6,8 @@
   "FAKE_QUOTA_KEY_over": "proj_quota_over",
   "FAKE_QUOTA_KEY_other": "proj_quota_other",
   "FAKE_QUOTA_KEY_fault": "proj_quota_fault",
-  "FAKE_QUOTA_KEY_cold": "proj_quota_cold"
+  "FAKE_QUOTA_KEY_cold": "proj_quota_cold",
+  "FAKE_MIXPANEL_TOKEN_python000001": "proj_mixpanel_py",
+  "FAKE_MIXPANEL_TOKEN_web000000001": "proj_mixpanel_web",
+  "FAKE_MIXPANEL_TOKEN_rn0000000001": "proj_mixpanel_rn"
 }

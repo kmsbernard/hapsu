@@ -1,8 +1,21 @@
-import { CF_HELP, cf } from "./commands/cf.ts";
+import { AUTH_HELP, authCommand } from "./commands/auth.ts";
+import {
+  INIT_HELP,
+  initCommand,
+  STATUS_HELP,
+  statusCommand,
+  TEARDOWN_HELP,
+  teardownCommand,
+  UPGRADE_HELP,
+  upgradeCommand,
+  WEBHOOK_HELP,
+  webhookCommand,
+} from "./commands/cf.ts";
+import { IMPORT_HELP, importCommand } from "./commands/import.ts";
 import { QUEUE_HELP, queueDeleteUser } from "./commands/queue-delete-user.ts";
 import { TOOL_HELP, tool } from "./commands/tool.ts";
 import { TOKEN_ENV } from "./config.ts";
-import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, type Io, redacting, UsageError } from "./io.ts";
+import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, type Io, Redactor, UsageError } from "./io.ts";
 
 /** package.json version, set at build time (build.mjs) and in tests (vitest.config.ts). */
 declare const HAPSU_VERSION: string;
@@ -15,14 +28,44 @@ interface Command {
 }
 
 /**
- * Top-level commands. Groups with their own subcommands (`tool`, later `cf init` /
- * `cf teardown`) take the rest of argv and dispatch themselves.
+ * Top-level commands. Commands with their own subcommands (`webhook`, `tool`) take the rest of
+ * argv and dispatch themselves.
  */
 const COMMANDS: Readonly<Record<string, Command>> = {
-  cf: {
-    summary: "Create, upgrade, inspect or remove a Hapsu deployment in your Cloudflare account",
-    help: CF_HELP,
-    run: cf,
+  auth: {
+    summary: "Manage local Cloudflare deploy-token authentication (login, status, logout)",
+    help: AUTH_HELP,
+    run: authCommand,
+  },
+  init: {
+    summary: "Create or resume a Hapsu deployment in your Cloudflare account",
+    help: INIT_HELP,
+    run: initCommand,
+  },
+  upgrade: {
+    summary: "Redeploy Workers of an existing Hapsu deployment",
+    help: UPGRADE_HELP,
+    run: upgradeCommand,
+  },
+  status: {
+    summary: "Inspect health, domains, Access, webhooks, and drop metrics",
+    help: STATUS_HELP,
+    run: statusCommand,
+  },
+  webhook: {
+    summary: "Connect a third-party webhook source (e.g. webhook add revenuecat)",
+    help: WEBHOOK_HELP,
+    run: webhookCommand,
+  },
+  teardown: {
+    summary: "Permanently remove all Cloudflare resources for an instance",
+    help: TEARDOWN_HELP,
+    run: teardownCommand,
+  },
+  import: {
+    summary: "Import historical events (e.g. from PostHog) into an existing Hapsu instance",
+    help: IMPORT_HELP,
+    run: importCommand,
   },
   "queue-delete-user": {
     summary: "Queue, list or cancel a GDPR user deletion for the weekly cleanup",
@@ -59,12 +102,16 @@ export async function main(argv: readonly string[], rawIo: Io): Promise<number> 
   // Belt and braces: whatever a command prints, a token from the environment never appears.
   const secretNames = [
     ...TOKEN_ENV,
+    "POSTHOG_API_KEY",
     "BASIN_SQL_TOKEN",
     "HAPSU_R2_SECRET_ACCESS_KEY",
     "HAPSU_DATA_TOKEN",
     "HAPSU_SQL_TOKEN",
   ];
-  const io = redacting(rawIo, Object.fromEntries(secretNames.map((n) => [n, rawIo.env[n]])));
+  const rootRedactor =
+    rawIo.redactor ?? new Redactor(Object.fromEntries(secretNames.map((n) => [n, rawIo.env[n]])));
+  for (const n of secretNames) rootRedactor.add(n, rawIo.env[n]);
+  const io = rawIo.redactor ? rawIo : rootRedactor.wrap(rawIo);
   const [first, ...rest] = argv;
   try {
     if (first === undefined) {
@@ -85,13 +132,27 @@ export async function main(argv: readonly string[], rawIo: Io): Promise<number> 
         io.stdout(mainHelp());
         return EXIT_OK;
       }
-      const cmd = COMMANDS[target];
-      if (!cmd) throw new UsageError(`unknown command "${target}"`);
+      const cmd = Object.hasOwn(COMMANDS, target) ? COMMANDS[target] : undefined;
+      if (!cmd) {
+        if (target === "cf") {
+          throw new UsageError(
+            'unknown command "cf" (removed; use hapsu init, upgrade, status, webhook, or teardown)',
+          );
+        }
+        throw new UsageError(`unknown command "${target}"`);
+      }
       io.stdout(cmd.help);
       return EXIT_OK;
     }
     const cmd = Object.hasOwn(COMMANDS, first) ? COMMANDS[first] : undefined;
-    if (!cmd) throw new UsageError(`unknown command "${first}". Run: hapsu --help`);
+    if (!cmd) {
+      if (first === "cf") {
+        throw new UsageError(
+          'unknown command "cf" (removed; use hapsu init, upgrade, status, webhook, or teardown)',
+        );
+      }
+      throw new UsageError(`unknown command "${first}". Run: hapsu --help`);
+    }
     return await cmd.run(rest, io);
   } catch (err) {
     if (err instanceof UsageError) {

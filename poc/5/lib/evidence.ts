@@ -383,30 +383,52 @@ function decodeBody(raw: Uint8Array): Uint8Array {
   return raw;
 }
 
+function isFixtureRequestFile(name: string): boolean {
+  return name.endsWith(".json") && !name.endsWith(".rows.json") && !name.endsWith(".meta.json");
+}
+
+interface FixtureRequestFields {
+  readonly method?: string;
+  readonly path?: string;
+  readonly query?: string;
+  readonly headers?: Record<string, string>;
+  readonly body_base64?: string;
+  readonly body_text?: string | null;
+}
+
+interface FixtureFile {
+  readonly format?: number;
+  readonly received_at?: string;
+  readonly receivedAt?: string;
+  readonly method?: string;
+  readonly path?: string;
+  readonly query?: string;
+  readonly headers?: Record<string, string>;
+  readonly body?: unknown;
+  readonly raw_body_base64?: string;
+  readonly request?: FixtureRequestFields;
+}
+
 function loadStandardFixtureRequests(dir: string): RecordedRequestSpec[] {
-  const files = readdirSync(dir)
-    .filter((f) => f.endsWith(".json"))
-    .sort();
+  const files = readdirSync(dir).filter(isFixtureRequestFile).sort();
   const requests: RecordedRequestSpec[] = [];
   for (const file of files) {
-    const raw = readJson<{
-      method?: string;
-      path?: string;
-      query?: string;
-      headers?: Record<string, string>;
-      receivedAt?: string;
-      body?: unknown;
-      raw_body_base64?: string;
-    }>(join(dir, file));
+    const raw = readJson<FixtureFile>(join(dir, file));
+    const request = raw.format === 2 ? raw.request : undefined;
 
-    const method = (raw.method ?? "POST").toUpperCase();
-    const path = raw.path ?? "/";
-    const query = raw.query ?? "";
-    const headers = raw.headers ?? {};
-    const receivedAt = raw.receivedAt ? new Date(raw.receivedAt) : new Date("2026-11-29T12:00:00Z");
+    const method = (request?.method ?? raw.method ?? "POST").toUpperCase();
+    const path = request?.path ?? raw.path ?? "/";
+    const query = request?.query ?? raw.query ?? "";
+    const headers = request?.headers ?? raw.headers ?? {};
+    const receivedRaw = raw.received_at ?? raw.receivedAt;
+    const receivedAt = receivedRaw ? new Date(receivedRaw) : new Date("2026-11-29T12:00:00Z");
 
     let wireBytes: Uint8Array;
-    if (typeof raw.raw_body_base64 === "string") {
+    if (typeof request?.body_base64 === "string" && request.body_base64.length > 0) {
+      wireBytes = new Uint8Array(Buffer.from(request.body_base64, "base64"));
+    } else if (typeof request?.body_text === "string") {
+      wireBytes = new Uint8Array(Buffer.from(request.body_text, "utf8"));
+    } else if (typeof raw.raw_body_base64 === "string") {
       wireBytes = new Uint8Array(Buffer.from(raw.raw_body_base64, "base64"));
     } else if (typeof raw.body === "string") {
       wireBytes = new Uint8Array(Buffer.from(raw.body, "utf8"));
@@ -418,55 +440,6 @@ function loadStandardFixtureRequests(dir: string): RecordedRequestSpec[] {
 
     const decompressedBytes = wireBytes.length > 0 ? decodeBody(wireBytes) : wireBytes;
     requests.push({ method, path, query, headers, wireBytes, decompressedBytes, receivedAt });
-  }
-  return requests;
-}
-
-function loadWebFixtureRequests(
-  dir: string,
-  protocol: "segment" | "posthog",
-): RecordedRequestSpec[] {
-  // Include all recorded profiles (both default and batching modes) for complete web coverage.
-  const files = readdirSync(dir)
-    .filter((f) => f.startsWith(`${protocol}-`) && f.endsWith(".json"))
-    .sort();
-  const requests: RecordedRequestSpec[] = [];
-  for (const file of files) {
-    const fixture = readJson<{
-      requests: Array<{
-        method: string;
-        path: string;
-        query?: string;
-        headers?: Record<string, string>;
-        raw_body_base64?: string;
-        decoded?: unknown;
-      }>;
-    }>(join(dir, file));
-
-    for (const req of fixture.requests) {
-      const method = req.method.toUpperCase();
-      if (method === "OPTIONS") continue;
-      const headers = req.headers ?? {};
-      const wireBytes =
-        typeof req.raw_body_base64 === "string" && req.raw_body_base64.length > 0
-          ? new Uint8Array(Buffer.from(req.raw_body_base64, "base64"))
-          : new Uint8Array(0);
-      const decompressedBytes =
-        wireBytes.length > 0
-          ? decodeBody(wireBytes)
-          : req.decoded !== undefined && req.decoded !== null
-            ? new Uint8Array(Buffer.from(JSON.stringify(req.decoded), "utf8"))
-            : new Uint8Array(0);
-      requests.push({
-        method,
-        path: req.path,
-        query: req.query ?? "",
-        headers,
-        wireBytes,
-        decompressedBytes,
-        receivedAt: new Date("2026-11-30T00:00:00Z"),
-      });
-    }
   }
   return requests;
 }
@@ -603,13 +576,26 @@ async function analyzeFixturesForSdk(spec: {
   };
 }
 
+function parseFixtureJsonBody(fixture: FixtureFile): Record<string, unknown> {
+  const request = fixture.format === 2 ? fixture.request : undefined;
+  if (typeof request?.body_text === "string" && request.body_text.length > 0) {
+    return JSON.parse(request.body_text) as Record<string, unknown>;
+  }
+  if (typeof request?.body_base64 === "string" && request.body_base64.length > 0) {
+    const bytes = decodeBody(new Uint8Array(Buffer.from(request.body_base64, "base64")));
+    return JSON.parse(Buffer.from(bytes).toString("utf8")) as Record<string, unknown>;
+  }
+  if (typeof fixture.body === "string") return JSON.parse(fixture.body) as Record<string, unknown>;
+  if (fixture.body && typeof fixture.body === "object" && !Array.isArray(fixture.body)) {
+    return fixture.body as Record<string, unknown>;
+  }
+  return {};
+}
+
 function inspectPostHogPythonSentAt(repoRoot: string): PostHogDetailsEvidence["python_sent_at"] {
-  const rel = "fixtures/posthog/python/7.91.4-contract/batch-all-call-types-plain.json";
-  const fixture = readJson<{ body?: string | Record<string, unknown> }>(join(repoRoot, rel));
-  const parsed =
-    typeof fixture.body === "string"
-      ? (JSON.parse(fixture.body) as Record<string, unknown>)
-      : ((fixture.body ?? {}) as Record<string, unknown>);
+  const rel = "fixtures/posthog/python/7.91.4/recorded/batch-all-call-types-plain.json";
+  const fixture = readJson<FixtureFile>(join(repoRoot, rel));
+  const parsed = parseFixtureJsonBody(fixture);
 
   const keyName =
     typeof parsed.sent_at === "string"
@@ -730,30 +716,23 @@ export async function collectLocalEvidence(repoRoot: string): Promise<LocalEvide
   };
 
   // Replay all real recorded fixtures through the current v2 adapters
-  const rnSegAndroidDir = join(repoRoot, "fixtures/segment/react-native/2.24.2/recorded-android");
-  const rnSegIosDir = join(repoRoot, "fixtures/segment/react-native/2.24.2/recorded-ios");
-  const rnPhAndroidDir = join(repoRoot, "fixtures/posthog/react-native/4.87.3/recorded-android");
-  const rnPhIosDir = join(repoRoot, "fixtures/posthog/react-native/4.87.3/recorded-ios");
-  const pySegDir = join(repoRoot, "fixtures/segment/python/2.4.0-contract");
-  const pySegBaseDir = join(repoRoot, "fixtures/segment/python/2.4.0");
-  const pyPhDir = join(repoRoot, "fixtures/posthog/python/7.91.4-contract");
-  const pyPhBaseDir = join(repoRoot, "fixtures/posthog/python/7.91.4");
-  const webDir = join(repoRoot, "apps/ingest/test/fixtures/recorded-web");
+  const rnSegAndroidDir = join(repoRoot, "fixtures/segment/rn-android/2.24.2/recorded-android");
+  const rnSegIosDir = join(repoRoot, "fixtures/segment/rn-ios/2.24.2/recorded-ios");
+  const rnPhAndroidDir = join(repoRoot, "fixtures/posthog/rn-android/4.87.3/recorded-android");
+  const rnPhIosDir = join(repoRoot, "fixtures/posthog/rn-ios/4.87.3/recorded-ios");
+  const pySegDir = join(repoRoot, "fixtures/segment/python/2.4.0/recorded");
+  const pyPhDir = join(repoRoot, "fixtures/posthog/python/7.91.4/recorded");
+  const webSegDir = join(repoRoot, "fixtures/segment/web/1.84.4/recorded");
+  const webPhDir = join(repoRoot, "fixtures/posthog/web/1.455.4/recorded");
 
   const rnSegAndroidReqs = loadStandardFixtureRequests(rnSegAndroidDir);
   const rnSegIosReqs = loadStandardFixtureRequests(rnSegIosDir);
   const rnPhAndroidReqs = loadStandardFixtureRequests(rnPhAndroidDir);
   const rnPhIosReqs = loadStandardFixtureRequests(rnPhIosDir);
-  const pySegReqs = [
-    ...loadStandardFixtureRequests(pySegDir),
-    ...loadStandardFixtureRequests(pySegBaseDir),
-  ];
-  const pyPhReqs = [
-    ...loadStandardFixtureRequests(pyPhDir),
-    ...loadStandardFixtureRequests(pyPhBaseDir),
-  ];
-  const webSegReqs = loadWebFixtureRequests(webDir, "segment");
-  const webPhReqs = loadWebFixtureRequests(webDir, "posthog");
+  const pySegReqs = loadStandardFixtureRequests(pySegDir);
+  const pyPhReqs = loadStandardFixtureRequests(pyPhDir);
+  const webSegReqs = loadStandardFixtureRequests(webSegDir);
+  const webPhReqs = loadStandardFixtureRequests(webPhDir);
 
   const payloadProfiles: SdkPayloadProfile[] = await Promise.all([
     analyzeFixturesForSdk({
@@ -809,7 +788,7 @@ export async function collectLocalEvidence(repoRoot: string): Promise<LocalEvide
       protocol: "segment",
       version: "1.84.4",
       kind: "client_web",
-      fixtureCount: 6,
+      fixtureCount: webSegReqs.length,
       requests: webSegReqs,
     }),
     analyzeFixturesForSdk({
@@ -817,7 +796,7 @@ export async function collectLocalEvidence(repoRoot: string): Promise<LocalEvide
       protocol: "posthog",
       version: "1.455.4",
       kind: "client_web",
-      fixtureCount: 6,
+      fixtureCount: webPhReqs.length,
       requests: webPhReqs,
     }),
   ]);

@@ -56,6 +56,43 @@ const id = () => (nextId++).toString(16).padStart(32, "0");
 
 export class FakeCloudflare {
   readonly tokens = new Set([DEPLOY_TOKEN, DATA_TOKEN, SQL_TOKEN, ANALYTICS_TOKEN]);
+  /** Tokens verified via `/user/tokens/verify` instead of `/accounts/{id}/tokens/verify`. */
+  readonly userOwnedTokens = new Set<string>();
+  /** Accounts returned by GET /accounts. Defaults to the single CF_ACCOUNT. */
+  accounts: { id: string; name?: string }[] = [{ id: CF_ACCOUNT, name: "Acme Corp" }];
+  /** Whether the fake account has an active Workers Paid subscription. */
+  workersPaid = true;
+  /** Whether R2 is enabled on the fake account (false simulates HTTP 403 / code 10042). */
+  r2Enabled = true;
+  /** Subdomains rejected with 409 when registering via PUT /workers/subdomain. */
+  readonly takenSubdomains = new Set<string>();
+  /** Active Cloudflare zones returned by GET /zones. Empty by default so non-domain tests skip prompts. */
+  zones: { id: string; name: string; status: string }[] = [];
+  /** Attached Workers Custom Domains (GET/PUT/DELETE /workers/domains). */
+  readonly domains: {
+    id: string;
+    zone_id: string;
+    zone_name: string;
+    hostname: string;
+    service: string;
+    environment: string;
+  }[] = [];
+  /** Hostnames that simulate an existing conflicting DNS record (HTTP 409 / code 100117). */
+  readonly conflictingHostnames = new Set<string>();
+  /**
+   * Whether Cloudflare Zero Trust is enabled on this fake account.
+   * False by default so non-Access interactive tests skip the Access prompt cleanly.
+   */
+  zeroTrustEnabled = false;
+  /** Cloudflare Zero Trust Access applications (GET/POST/DELETE /access/apps). */
+  readonly accessApps: {
+    id: string;
+    name: string;
+    domain: string;
+    aud: string;
+    type: string;
+    policies: unknown[];
+  }[] = [];
   readonly buckets = new Map<string, Set<string>>();
   readonly catalogs = new Map<string, Catalog>();
   readonly streams = new Map<string, string>();
@@ -64,6 +101,20 @@ export class FakeCloudflare {
   readonly pipelines = new Map<string, string>();
   readonly workers = new Map<string, Worker>();
   readonly workflows = new Map<string, string>();
+  /** Workflow instances keyed by workflow name (GET/POST/PATCH `/workflows/:name/instances`). */
+  readonly workflowInstances = new Map<
+    string,
+    {
+      id: string;
+      status: string;
+      created_on: string;
+      params?: Record<string, unknown>;
+      output?: unknown;
+      error?: unknown;
+      steps?: unknown[];
+      rollbackRequested?: boolean;
+    }[]
+  >();
   /** Durable Object namespaces, created by a deploy from the config's `exports`. */
   readonly namespaces: { id: string; script: string; class: string; name: string }[] = [];
   readonly containerApps: {
@@ -95,18 +146,18 @@ export class FakeCloudflare {
     this.streams.set("hapsu_p2_wejnc9_events_stream", id());
     this.streams.set("events_stream", id());
     this.pipelines.set("hapsu_p2_wejnc9_events_pipeline", id());
-    for (const w of ["hapsu-ingest-staging", "hapsu-mcp-staging", "hapsu-cleanup-staging"]) {
+    for (const w of ["hapsu-ingest-staging", "hapsu-mcp-staging", "hapsu-jobs-staging"]) {
       this.workers.set(w, {
         secrets: { X: "y" },
         config: {},
-        workersDev: !w.includes("cleanup"),
+        workersDev: !w.includes("jobs"),
       });
     }
     const ns = {
       id: id(),
-      script: "hapsu-cleanup-staging",
-      class: "CleanupContainer",
-      name: "hapsu-cleanup-staging_CleanupContainer",
+      script: "hapsu-jobs-staging",
+      class: "JobsContainer",
+      name: "hapsu-jobs-staging_JobsContainer",
     };
     this.namespaces.push(ns, {
       id: id(),
@@ -116,11 +167,11 @@ export class FakeCloudflare {
     });
     this.containerApps.push({
       id: id(),
-      name: "hapsu-cleanup-staging-cleanupcontainer",
+      name: "hapsu-jobs-staging-jobscontainer",
       durable_objects: { namespace_id: ns.id },
     });
-    this.workflows.set("hapsu-cleanup-ttl-staging", "hapsu-cleanup-staging");
-    this.images.set("hapsu-cleanup-staging-cleanupcontainer", ["old"]);
+    this.workflows.set("hapsu-jobs-ttl-staging", "hapsu-jobs-staging");
+    this.images.set("hapsu-jobs-staging-jobscontainer", ["old"]);
   }
 
   /** Names of every resource, for before/after comparisons. */
@@ -131,6 +182,8 @@ export class FakeCloudflare {
       ...[...this.sinks.keys()].map((s) => `sink ${s}`),
       ...[...this.pipelines.keys()].map((s) => `pipeline ${s}`),
       ...[...this.workers.keys()].map((s) => `worker ${s}`),
+      ...this.accessApps.map((a) => `access ${a.domain}`),
+      ...this.domains.map((d) => `domain ${d.hostname}`),
       ...[...this.workflows.keys()].map((s) => `workflow ${s}`),
       ...this.containerApps.map((a) => `container ${a.name}`),
       ...this.namespaces.map((n) => `do-namespace ${n.name}`),
@@ -167,6 +220,7 @@ export class FakeCloudflare {
     if (failure !== undefined) return { code: 1, output: failure };
     const ok = (output = "ok"): WranglerResult => ({ code: 0, output });
     const [a, b, c, d, e] = args;
+    if (a === "--version") return ok("wrangler 4.124.0");
     if (a === "r2" && b === "bucket" && c === "create" && d) {
       this.buckets.set(d, new Set());
       return ok();
@@ -239,7 +293,7 @@ export class FakeCloudflare {
         const cls = (record.config.containers[0] as { class_name: string }).class_name;
         const ns = this.namespaces.find((n) => n.script === name && n.class === cls);
         if (!ns) return { code: 1, output: `fake wrangler: no Durable Object export ${cls}` };
-        const appName = `${name}-cleanupcontainer`;
+        const appName = `${name}-jobscontainer`;
         if (!this.containerApps.some((x) => x.name === appName)) {
           this.containerApps.push({
             id: id(),
@@ -275,8 +329,10 @@ export class FakeCloudflare {
     const url = new URL(request.url);
     const auth = request.headers.get("authorization") ?? "";
     if (url.hostname === "api.cloudflare.com") return this.cfApi(request, url, auth);
-    if (url.hostname.endsWith(`.${SUBDOMAIN}.workers.dev`))
+    if (this.subdomain && url.hostname.endsWith(`.${this.subdomain}.workers.dev`))
       return this.workerHttp(request, url, auth);
+    const customDomain = this.domains.find((d) => d.hostname === url.hostname.toLowerCase());
+    if (customDomain) return this.workerHttp(request, url, auth, customDomain.service);
     if (url.origin === S3) return this.s3(request, url);
     if (url.hostname === "catalog.fake.test") return this.iceberg(request, url);
     throw new Error(`fake: unexpected ${url.origin}`);
@@ -299,13 +355,26 @@ export class FakeCloudflare {
     const path = url.pathname.replace("/client/v4", "");
     this.api.push({ method: request.method, path: `${path}${url.search}` });
     if (path === "/accounts")
-      return this.tokens.has(token) ? this.json([{ id: CF_ACCOUNT }]) : this.json(null, 401);
+      return this.tokens.has(token) ? this.json(this.accounts) : this.json(null, 401);
     if (path.endsWith("/tokens/verify")) {
-      return this.tokens.has(token)
-        ? this.json({ id: `id-${token.slice(0, 6)}`, status: "active" })
-        : this.json(null, 401);
+      if (!this.tokens.has(token)) return this.json(null, 401);
+      const isUserEndpoint = path === "/user/tokens/verify";
+      if (!isUserEndpoint && !path.startsWith(`/accounts/${CF_ACCOUNT}/`)) {
+        return this.json(null, 401);
+      }
+      if (this.userOwnedTokens.has(token) && !isUserEndpoint) return this.json(null, 401);
+      if (!this.userOwnedTokens.has(token) && isUserEndpoint) return this.json(null, 401);
+      return this.json({ id: `id-${token.slice(0, 6)}`, status: "active" });
     }
     if (!this.tokens.has(token)) return this.json(null, 401);
+    if (path === "/zones" && request.method === "GET") {
+      if (this.deny.has("/zones")) return this.json(null, 403);
+      const page = Math.max(1, Number(url.searchParams.get("page") ?? "1"));
+      const perPage = Math.max(1, Number(url.searchParams.get("per_page") ?? "50"));
+      const totalPages = Math.max(1, Math.ceil(this.zones.length / perPage));
+      const slice = this.zones.slice((page - 1) * perPage, page * perPage);
+      return this.json(slice, 200, { result_info: { page, total_pages: totalPages } });
+    }
     if (path === "/graphql" && request.method === "POST") {
       const body = (await request.json()) as {
         query: string;
@@ -334,8 +403,35 @@ export class FakeCloudflare {
     const m = request.method;
     const seg = p.split("/").filter(Boolean);
 
-    if (p === "/r2/buckets" && m === "GET")
+    if (p === "/subscriptions" && m === "GET") {
+      return this.json(
+        this.workersPaid
+          ? [
+              {
+                id: "sub-workers-paid",
+                state: "Paid",
+                rate_plan: { id: "workers_paid", public_name: "Workers Paid" },
+                component_values: [],
+              },
+            ]
+          : [],
+      );
+    }
+    if (p === "/r2/buckets" && m === "GET") {
+      if (!this.r2Enabled) {
+        return Response.json(
+          {
+            success: false,
+            result: null,
+            errors: [
+              { code: 10042, message: "Please enable R2 through the Cloudflare Dashboard." },
+            ],
+          },
+          { status: 403 },
+        );
+      }
       return this.json({ buckets: [...this.buckets.keys()].map((name) => ({ name })) });
+    }
     if (seg[0] === "r2" && seg[1] === "buckets" && seg[2] && m === "DELETE") {
       const objs = this.buckets.get(seg[2]);
       if (!objs) return this.json(null, 404);
@@ -403,10 +499,108 @@ export class FakeCloudflare {
         return w
           ? this.json({ enabled: w.workersDev, previews_enabled: w.config.preview_urls === true })
           : this.json(null, 404);
-      if (seg[3] === "secrets")
-        return w
-          ? this.json(Object.keys(w.secrets).map((name) => ({ name, type: "secret_text" })))
-          : this.json(null, 404);
+      if (seg[3] === "subdomain" && m === "POST") {
+        if (!w) return this.json(null, 404);
+        const body = (await request.json().catch(() => ({}))) as {
+          enabled?: boolean;
+          previews_enabled?: boolean;
+        };
+        if (typeof body.enabled === "boolean") w.workersDev = body.enabled;
+        if (typeof body.previews_enabled === "boolean")
+          w.config.preview_urls = body.previews_enabled;
+        return this.json({
+          enabled: w.workersDev,
+          previews_enabled: w.config.preview_urls === true,
+        });
+      }
+      if (seg[3] === "secrets") {
+        if (!w) return this.json(null, 404);
+        if (m === "DELETE" && seg[4]) {
+          const name = decodeURIComponent(seg[4]);
+          if (!(name in w.secrets)) return this.json(null, 404);
+          delete w.secrets[name];
+          return this.json(null);
+        }
+        if (m === "PUT") {
+          const payload = (await request.json()) as {
+            name?: string;
+            text?: string;
+            type?: string;
+          };
+          if (typeof payload.name !== "string" || typeof payload.text !== "string") {
+            return this.json(null, 400);
+          }
+          w.secrets[payload.name] = payload.text;
+          return this.json({ name: payload.name, type: payload.type ?? "secret_text" });
+        }
+        return this.json(Object.keys(w.secrets).map((name) => ({ name, type: "secret_text" })));
+      }
+      if (seg[3] === "settings" && m === "GET") {
+        if (!w) return this.json(null, 404);
+        const vars = (w.config.vars ?? {}) as Record<string, string>;
+        const bindings = [
+          ...Object.entries(vars).map(([name, text]) => ({ type: "plain_text", name, text })),
+          ...Object.keys(w.secrets).map((name) => ({ type: "secret_text", name })),
+        ];
+        const limits = w.config.limits as { cpu_ms?: number; subrequests?: number } | undefined;
+        return this.json({ bindings, ...(limits ? { limits } : {}) });
+      }
+      if (seg[3] === "settings" && m === "PATCH") {
+        if (!w) return this.json(null, 404);
+        const ct = request.headers.get("content-type") ?? "";
+        if (!ct.includes("multipart/form-data")) {
+          return Response.json(
+            {
+              success: false,
+              result: null,
+              errors: [{ code: 10201, message: "Missing settings part in multipart upload." }],
+            },
+            { status: 400 },
+          );
+        }
+        const form = await request.formData();
+        const part = form.get("settings");
+        const raw =
+          typeof part === "string"
+            ? part
+            : part && typeof part.text === "function"
+              ? await part.text()
+              : null;
+        if (raw === null) {
+          return Response.json(
+            {
+              success: false,
+              result: null,
+              errors: [{ code: 10201, message: "Missing settings part in multipart upload." }],
+            },
+            { status: 400 },
+          );
+        }
+        // Models the real live-verified Cloudflare PATCH /settings contract: `bindings` replaces
+        // all bindings unless existing secrets/vars are explicitly carried via `{type:"inherit",name}`.
+        const parsed = JSON.parse(raw) as {
+          bindings?: { type: string; name: string; text?: string }[];
+        };
+        if (Array.isArray(parsed.bindings)) {
+          const prevVars = (w.config.vars ?? {}) as Record<string, string>;
+          const prevSecrets = w.secrets;
+          const nextVars: Record<string, string> = {};
+          const nextSecrets: Record<string, string> = {};
+          for (const b of parsed.bindings) {
+            if (b.type === "plain_text" && typeof b.text === "string") {
+              nextVars[b.name] = b.text;
+            } else if (b.type === "secret_text" && typeof b.text === "string") {
+              nextSecrets[b.name] = b.text;
+            } else if (b.type === "inherit") {
+              if (b.name in prevVars) nextVars[b.name] = prevVars[b.name] as string;
+              if (b.name in prevSecrets) nextSecrets[b.name] = prevSecrets[b.name] as string;
+            }
+          }
+          w.config.vars = nextVars;
+          w.secrets = nextSecrets;
+        }
+        return this.json({ bindings: parsed.bindings ?? [] });
+      }
       if (m === "DELETE") {
         if (!w) return this.json(null, 404);
         this.workers.delete(seg[2]);
@@ -415,8 +609,81 @@ export class FakeCloudflare {
         return this.json(null);
       }
     }
-    if (p === "/workers/subdomain")
+    if (p === "/workers/subdomain" && m === "GET")
       return this.subdomain ? this.json({ subdomain: this.subdomain }) : this.json(null, 404);
+    if (p === "/workers/subdomain" && m === "PUT") {
+      const body = (await request.json().catch(() => ({}))) as { subdomain?: string };
+      const sub = (body.subdomain ?? "").trim().toLowerCase();
+      if (!sub || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(sub)) {
+        return Response.json(
+          {
+            success: false,
+            result: null,
+            errors: [{ code: 10018, message: "Invalid subdomain format" }],
+          },
+          { status: 400 },
+        );
+      }
+      if (this.takenSubdomains.has(sub)) {
+        return Response.json(
+          {
+            success: false,
+            result: null,
+            errors: [{ code: 10036, message: "Subdomain is already taken" }],
+          },
+          { status: 409 },
+        );
+      }
+      this.subdomain = sub;
+      return this.json({ subdomain: sub });
+    }
+    if (p === "/workers/domains" && m === "GET") {
+      const svc = url.searchParams.get("service");
+      const items = svc ? this.domains.filter((d) => d.service === svc) : this.domains;
+      return this.json(items, 200, { result_info: { page: 1, total_pages: 1 } });
+    }
+    if (p === "/workers/domains" && m === "PUT") {
+      const body = (await request.json()) as {
+        zone_id?: string;
+        hostname?: string;
+        service?: string;
+        environment?: string;
+      };
+      const host = (body.hostname ?? "").toLowerCase();
+      if (this.conflictingHostnames.has(host)) {
+        return Response.json(
+          {
+            success: false,
+            result: null,
+            errors: [
+              { code: 100117, message: "Hostname already has externally managed DNS records" },
+            ],
+          },
+          { status: 409 },
+        );
+      }
+      const zone =
+        this.zones.find((z) => z.id === body.zone_id) ??
+        this.zones.find((z) => host === z.name || host.endsWith(`.${z.name}`));
+      const existingIdx = this.domains.findIndex((d) => d.hostname === host);
+      const record = {
+        id: existingIdx >= 0 ? (this.domains[existingIdx]?.id as string) : id(),
+        zone_id: body.zone_id ?? zone?.id ?? "",
+        zone_name: zone?.name ?? "",
+        hostname: host,
+        service: body.service ?? "",
+        environment: body.environment ?? "production",
+      };
+      if (existingIdx >= 0) this.domains[existingIdx] = record;
+      else this.domains.push(record);
+      return this.json(record);
+    }
+    if (seg[0] === "workers" && seg[1] === "domains" && seg[2] && m === "DELETE") {
+      const i = this.domains.findIndex((d) => d.id === seg[2]);
+      if (i < 0) return this.json(null, 404);
+      this.domains.splice(i, 1);
+      return this.json(null);
+    }
     if (p === "/workers/durable_objects/namespaces")
       return this.json(this.namespaces, 200, { result_info: { page: 1, total_pages: 1 } });
     if (p === "/workflows" && m === "GET") {
@@ -426,8 +693,59 @@ export class FakeCloudflare {
         { result_info: { page: 1, total_pages: 1 } },
       );
     }
-    if (seg[0] === "workflows" && seg[1] && m === "DELETE") {
+    if (seg[0] === "workflows" && seg[1] && seg[2] === "instances") {
+      const wfName = decodeURIComponent(seg[1]);
+      if (!this.workflows.has(wfName)) return this.json(null, 404);
+      const list = this.workflowInstances.get(wfName) ?? [];
+      if (m === "GET" && !seg[3]) {
+        const statusFilter = url.searchParams.get("status");
+        const filtered = statusFilter ? list.filter((i) => i.status === statusFilter) : list;
+        return this.json(
+          filtered.map((i) => ({ id: i.id, status: i.status, created_on: i.created_on })),
+          200,
+          { result_info: { page: 1, total_pages: 1 } },
+        );
+      }
+      if (m === "POST" && !seg[3]) {
+        const body = (await request.json()) as {
+          instance_id?: string;
+          params?: Record<string, unknown>;
+        };
+        const instId = body.instance_id || id();
+        const entry = {
+          id: instId,
+          status: "queued",
+          created_on: new Date().toISOString(),
+          ...(body.params ? { params: body.params } : {}),
+          steps: [],
+        };
+        this.workflowInstances.set(wfName, [...list, entry]);
+        return this.json({ id: instId });
+      }
+      if (seg[3] && !seg[4] && m === "GET") {
+        const instId = decodeURIComponent(seg[3]);
+        const found = list.find((i) => i.id === instId);
+        return found ? this.json(found) : this.json(null, 404);
+      }
+      if (seg[3] && seg[4] === "status" && m === "PATCH") {
+        const instId = decodeURIComponent(seg[3]);
+        const found = list.find((i) => i.id === instId);
+        if (!found) return this.json(null, 404);
+        const body = (await request.json()) as { status?: string; rollback?: boolean };
+        if (body.status === "terminate") {
+          found.status = "terminated";
+          found.rollbackRequested = body.rollback === true;
+        }
+        return this.json({ id: found.id, status: found.status });
+      }
+    }
+    if (seg[0] === "workflows" && seg[1] && !seg[2] && m === "GET") {
+      const wfName = decodeURIComponent(seg[1]);
+      return this.workflows.has(wfName) ? this.json({ name: wfName }) : this.json(null, 404);
+    }
+    if (seg[0] === "workflows" && seg[1] && !seg[2] && m === "DELETE") {
       if (!this.workflows.delete(seg[1])) return this.json(null, 404);
+      this.workflowInstances.delete(seg[1]);
       return this.json(null);
     }
     if (p === "/containers/applications" && m === "GET") return this.json(this.containerApps);
@@ -437,14 +755,75 @@ export class FakeCloudflare {
       this.containerApps.splice(i, 1);
       return this.json(null);
     }
+    if (seg[0] === "access" && seg[1] === "apps") {
+      if (!this.zeroTrustEnabled) {
+        return Response.json(
+          {
+            success: false,
+            result: null,
+            errors: [
+              {
+                code: 11021,
+                message: "access.api.error.organization_not_found: Zero Trust is not enabled",
+              },
+            ],
+          },
+          { status: 400 },
+        );
+      }
+      if (m === "GET" && !seg[2]) {
+        return this.json(this.accessApps, 200, { result_info: { page: 1, total_pages: 1 } });
+      }
+      if (m === "POST" && !seg[2]) {
+        const body = (await request.json()) as {
+          name?: string;
+          domain?: string;
+          type?: string;
+          policies?: unknown[];
+        };
+        const app = {
+          id: `app-${id()}`,
+          name: body.name ?? "",
+          domain: (body.domain ?? "").toLowerCase(),
+          aud: `aud_${id()}${id()}`,
+          type: body.type ?? "self_hosted",
+          policies: Array.isArray(body.policies) ? body.policies : [],
+        };
+        this.accessApps.push(app);
+        return this.json(app);
+      }
+      if (m === "DELETE" && seg[2]) {
+        const i = this.accessApps.findIndex((a) => a.id === seg[2]);
+        if (i < 0) return this.json(null, 404);
+        this.accessApps.splice(i, 1);
+        return this.json(null);
+      }
+    }
     return this.json(null, 404);
   }
 
-  private async workerHttp(request: Request, url: URL, auth: string): Promise<Response> {
+  private async workerHttp(
+    request: Request,
+    url: URL,
+    auth: string,
+    customService?: string,
+  ): Promise<Response> {
     this.workerRequests.push(request);
-    const name = url.hostname.split(".")[0] as string;
+    const name = customService ?? (url.hostname.split(".")[0] as string);
     const w = this.workers.get(name);
-    if (!w?.workersDev) return new Response("not found", { status: 404 });
+    if (!w || (!customService && !w.workersDev)) return new Response("not found", { status: 404 });
+    // Simulate Cloudflare Access edge challenge on protected Custom Domains.
+    if (customService) {
+      const accessApp = this.accessApps.find((a) => a.domain === url.hostname.toLowerCase());
+      if (accessApp && !request.headers.get("cf-access-client-id")) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            location: `https://acme.cloudflareaccess.com/cdn-cgi/access/login/${accessApp.domain}?kid=${accessApp.aud}`,
+          },
+        });
+      }
+    }
     if (url.pathname === "/healthz") return Response.json({ ok: true });
     if (name.endsWith("-ingest") && url.pathname === "/v1/track") {
       const keys = JSON.parse(w.secrets.INGEST_WRITE_KEYS ?? "{}") as Record<string, string>;
@@ -454,6 +833,14 @@ export class FakeCloudflare {
       if (!keys[key]) return Response.json({ error: "unauthorized" }, { status: 401 });
       this.ingestEvents.push(await request.json());
       return Response.json({ success: true });
+    }
+    if (name.endsWith("-ingest") && url.pathname === "/capture/") {
+      const keys = JSON.parse(w.secrets.INGEST_WRITE_KEYS ?? "{}") as Record<string, string>;
+      const body = (await request.json()) as Record<string, unknown>;
+      const key = typeof body.api_key === "string" ? body.api_key : "";
+      if (!keys[key]) return Response.json({ error: "unauthorized" }, { status: 401 });
+      this.ingestEvents.push(body);
+      return Response.json({ status: 1 });
     }
     if (name.endsWith("-mcp") && url.pathname === "/mcp") {
       const tokens = (w.secrets.MCP_AUTH_TOKENS ?? "").split(",");

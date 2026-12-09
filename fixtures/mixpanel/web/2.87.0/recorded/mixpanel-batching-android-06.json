@@ -1,0 +1,42 @@
+{
+  "format": 2,
+  "scenario": "mixpanel-batching-android",
+  "seq": 6,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "mixpanel-browser",
+    "version": "2.87.0",
+    "device": "Pixel 7 (chromium 159.0.8154.6)"
+  },
+  "received_at": "2026-12-06T14:16:28.232Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/track/",
+    "query": "verbose=1&ip=1&_=1796566588229",
+    "headers": {
+      "content-type": "application/x-www-form-urlencoded",
+      "origin": "http://127.0.0.1:62036",
+      "referer": "http://127.0.0.1:62036/",
+      "user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36"
+    },
+    "body_base64": "ZGF0YT1XM3NpWlhabGJuUWlPaUlrYVdSbGJuUnBabmtpTENKd2NtOXdaWEowYVdWeklqcDdJaVJ2Y3lJNklrRnVaSEp2YVdRaUxDSWtZbkp2ZDNObGNpSTZJa05vY205dFpTSXNJaVJrWlhacFkyVWlPaUpCYm1SeWIybGtJaXdpSkdOMWNuSmxiblJmZFhKc0lqb2lhSFIwY0Rvdkx6RXlOeTR3TGpBdU1UbzJNakF6Tmk5allXMXdZV2xuYmo5MWRHMWZjMjkxY21ObFBXVjRZVzF3YkdVdGMyOTFjbU5sSm5WMGJWOXRaV1JwZFcwOVpYaGhiWEJzWlMxdFpXUnBkVzBtZFhSdFgyTmhiWEJoYVdkdVBXVjRZVzF3YkdVdGJtRnRaU1oxZEcxZmRHVnliVDFsZUdGdGNHeGxMWFJsY20wbWRYUnRYMk52Ym5SbGJuUTlaWGhoYlhCc1pTMWpiMjUwWlc1MEptVjRkSEpoUFd0bFpYQWpabkpoWjIxbGJuUWlMQ0lrWW5KdmQzTmxjbDkyWlhKemFXOXVJam94TlRrc0lpUnpZM0psWlc1ZmFHVnBaMmgwSWpvNU1UVXNJaVJ6WTNKbFpXNWZkMmxrZEdnaU9qUXhNaXdpYlhCZmJHbGlJam9pZDJWaUlpd2lKR3hwWWw5MlpYSnphVzl1SWpvaU1pNDROeTR3SWl3aUpHbHVjMlZ5ZEY5cFpDSTZJbTlxY1RKMWRtYzJjblpuTW5oc2VISWlMQ0owYVcxbElqb3hOemsyTlRZMk5UZzRMakF5TkN3aWRYUnRYM052ZFhKalpTSTZJbVY0WVcxd2JHVXRjMjkxY21ObElpd2lkWFJ0WDIxbFpHbDFiU0k2SW1WNFlXMXdiR1V0YldWa2FYVnRJaXdpZFhSdFgyTmhiWEJoYVdkdUlqb2laWGhoYlhCc1pTMXVZVzFsSWl3aWRYUnRYMk52Ym5SbGJuUWlPaUpsZUdGdGNHeGxMV052Ym5SbGJuUWlMQ0oxZEcxZmRHVnliU0k2SW1WNFlXMXdiR1V0ZEdWeWJTSXNJbVJwYzNScGJtTjBYMmxrSWpvaWMzbHVkR2hsZEdsakxYZGxZaTExYzJWeUlpd2lKR1JsZG1salpWOXBaQ0k2SW1VM00ySmxaVFk0TFRCbU9ESXRORE16TlMwNE4yRm1MVEZtTWpsaFl6STNabU5oWkNJc0lpUnBibWwwYVdGc1gzSmxabVZ5Y21WeUlqb2lKR1JwY21WamRDSXNJaVJwYm1sMGFXRnNYM0psWm1WeWNtbHVaMTlrYjIxaGFXNGlPaUlrWkdseVpXTjBJaXdpSkhWelpYSmZhV1FpT2lKemVXNTBhR1YwYVdNdGQyVmlMWFZ6WlhJaUxDSWtZVzV2Ymw5a2FYTjBhVzVqZEY5cFpDSTZJaVJrWlhacFkyVTZaVGN6WW1WbE5qZ3RNR1k0TWkwME16TTFMVGczWVdZdE1XWXlPV0ZqTWpkbVkyRmtJaXdpZEc5clpXNGlPaUpHUVV0RlgwMUpXRkJCVGtWTVgxUlBTMFZPWDNkbFlqQXdNREF3TURBd01TSXNJbTF3WDNObGJuUmZZbmxmYkdsaVgzWmxjbk5wYjI0aU9pSXlMamczTGpBaWZYMWQ=",
+    "body_text": "data=W3siZXZlbnQiOiIkaWRlbnRpZnkiLCJwcm9wZXJ0aWVzIjp7IiRvcyI6IkFuZHJvaWQiLCIkYnJvd3NlciI6IkNocm9tZSIsIiRkZXZpY2UiOiJBbmRyb2lkIiwiJGN1cnJlbnRfdXJsIjoiaHR0cDovLzEyNy4wLjAuMTo2MjAzNi9jYW1wYWlnbj91dG1fc291cmNlPWV4YW1wbGUtc291cmNlJnV0bV9tZWRpdW09ZXhhbXBsZS1tZWRpdW0mdXRtX2NhbXBhaWduPWV4YW1wbGUtbmFtZSZ1dG1fdGVybT1leGFtcGxlLXRlcm0mdXRtX2NvbnRlbnQ9ZXhhbXBsZS1jb250ZW50JmV4dHJhPWtlZXAjZnJhZ21lbnQiLCIkYnJvd3Nlcl92ZXJzaW9uIjoxNTksIiRzY3JlZW5faGVpZ2h0Ijo5MTUsIiRzY3JlZW5fd2lkdGgiOjQxMiwibXBfbGliIjoid2ViIiwiJGxpYl92ZXJzaW9uIjoiMi44Ny4wIiwiJGluc2VydF9pZCI6Im9qcTJ1dmc2cnZnMnhseHIiLCJ0aW1lIjoxNzk2NTY2NTg4LjAyNCwidXRtX3NvdXJjZSI6ImV4YW1wbGUtc291cmNlIiwidXRtX21lZGl1bSI6ImV4YW1wbGUtbWVkaXVtIiwidXRtX2NhbXBhaWduIjoiZXhhbXBsZS1uYW1lIiwidXRtX2NvbnRlbnQiOiJleGFtcGxlLWNvbnRlbnQiLCJ1dG1fdGVybSI6ImV4YW1wbGUtdGVybSIsImRpc3RpbmN0X2lkIjoic3ludGhldGljLXdlYi11c2VyIiwiJGRldmljZV9pZCI6ImU3M2JlZTY4LTBmODItNDMzNS04N2FmLTFmMjlhYzI3ZmNhZCIsIiRpbml0aWFsX3JlZmVycmVyIjoiJGRpcmVjdCIsIiRpbml0aWFsX3JlZmVycmluZ19kb21haW4iOiIkZGlyZWN0IiwiJHVzZXJfaWQiOiJzeW50aGV0aWMtd2ViLXVzZXIiLCIkYW5vbl9kaXN0aW5jdF9pZCI6IiRkZXZpY2U6ZTczYmVlNjgtMGY4Mi00MzM1LTg3YWYtMWYyOWFjMjdmY2FkIiwidG9rZW4iOiJGQUtFX01JWFBBTkVMX1RPS0VOX3dlYjAwMDAwMDAwMSIsIm1wX3NlbnRfYnlfbGliX3ZlcnNpb24iOiIyLjg3LjAifX1d"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:62036",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1,
+      "error": null
+    }
+  }
+}

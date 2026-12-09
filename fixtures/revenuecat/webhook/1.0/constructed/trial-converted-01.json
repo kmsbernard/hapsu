@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "trial-converted",
+  "seq": 1,
+  "origin": "constructed",
+  "upstream": "stub",
+  "sender": {
+    "id": "webhook",
+    "version": "1.0"
+  },
+  "received_at": "2026-12-04T02:06:00.000Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/webhooks/revenuecat",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "authorization": "Bearer FAKE_WEBHOOK_TOKEN_revenuecat",
+      "user-agent": "RevenueCat-Webhook/1.0",
+      "x-revenuecat-webhook-signature": "t=1796349960,v1=efdc60f99d291862535dec505e50e793cda4d9acfa984c79cc9977d7160019ee"
+    },
+    "body_base64": "eyJhcGlfdmVyc2lvbiI6IjEuMCIsImV2ZW50Ijp7ImlkIjoiMTIzNDU2NzgtMTIzNC0xMjM0LTEyMzQtMTIzNDU2Nzg5MDA3IiwiYXBwX2lkIjoiYXBwX2hhcHN1X3N5bnRoZXRpYyIsInR5cGUiOiJSRU5FV0FMIiwiZXZlbnRfdGltZXN0YW1wX21zIjoxNzk2MzQ5OTUwMDAwLCJwcm9kdWN0X2lkIjoiY29tLmhhcHN1LnByby55ZWFybHkiLCJwZXJpb2RfdHlwZSI6Ik5PUk1BTCIsInB1cmNoYXNlZF9hdF9tcyI6MTc5NjM0OTk0NjAwMCwiZXhwaXJhdGlvbl9hdF9tcyI6MTc5ODk0MTk1MDAwMCwiZW52aXJvbm1lbnQiOiJQUk9EVUNUSU9OIiwiZW50aXRsZW1lbnRfaWQiOiJwcm8iLCJlbnRpdGxlbWVudF9pZHMiOlsicHJvIl0sInByZXNlbnRlZF9vZmZlcmluZ19pZCI6ImRlZmF1bHRfb2ZmZXJpbmciLCJ0cmFuc2FjdGlvbl9pZCI6InR4XzEyMzQ1Njc4LTEyMzQtMTIzNC0xMjM0LTEyMzQ1Njc4OTAwNyIsIm9yaWdpbmFsX3RyYW5zYWN0aW9uX2lkIjoidHhfMTIzNDU2NzgtMTIzNC0xMjM0LTEyMzQtMTIzNDU2Nzg5MDA3IiwiaXNfZmFtaWx5X3NoYXJlIjpmYWxzZSwiY291bnRyeV9jb2RlIjoiVVMiLCJhcHBfdXNlcl9pZCI6IiRSQ0Fub255bW91c0lEOjg3YzYwNDljNTgwNjkyMzhkY2UyOTg1MzkxNmQ2MjRjIiwib3JpZ2luYWxfYXBwX3VzZXJfaWQiOiIkUkNBbm9ueW1vdXNJRDo4N2M2MDQ5YzU4MDY5MjM4ZGNlMjk4NTM5MTZkNjI0YyIsImFsaWFzZXMiOlsiJFJDQW5vbnltb3VzSUQ6ODdjNjA0OWM1ODA2OTIzOGRjZTI5ODUzOTE2ZDYyNGMiXSwiY3VycmVuY3kiOiJVU0QiLCJwcmljZSI6MTkuOTksInByaWNlX2luX3B1cmNoYXNlZF9jdXJyZW5jeSI6MTkuOTksInN0b3JlIjoiQVBQX1NUT1JFIiwidGFrZWhvbWVfcGVyY2VudGFnZSI6MC43LCJ0YXhfcGVyY2VudGFnZSI6MCwiY29tbWlzc2lvbl9wZXJjZW50YWdlIjowLjMsIm9mZmVyX2NvZGUiOm51bGwsInN1YnNjcmliZXJfYXR0cmlidXRlcyI6eyIkZW1haWwiOnsidmFsdWUiOiJzeW50aGV0aWNAZXhhbXBsZS50ZXN0IiwidXBkYXRlZF9hdF9tcyI6MTc5NjM0OTkwMDAwMH0sIiRpcCI6eyJ2YWx1ZSI6IjIwMy4wLjExMy40MiIsInVwZGF0ZWRfYXRfbXMiOjE3OTYzNDk5MDAwMDB9LCIkYXBuc1Rva2VucyI6eyJ2YWx1ZSI6InN5bnRoZXRpYy1hcG5zLXRva2VuIiwidXBkYXRlZF9hdF9tcyI6MTc5NjM0OTkwMDAwMH0sIiRmY21Ub2tlbnMiOnsidmFsdWUiOiJzeW50aGV0aWMtZmNtLXRva2VuIiwidXBkYXRlZF9hdF9tcyI6MTc5NjM0OTkwMDAwMH0sIiRwb3N0aG9nVXNlcklkIjp7InZhbHVlIjoicGhfdHJpYWxfY29udl91c2VyIiwidXBkYXRlZF9hdF9tcyI6MTc5NjM0OTkwMDAwMH19LCJpc190cmlhbF9jb252ZXJzaW9uIjp0cnVlLCJyZW5ld2FsX251bWJlciI6MX19",
+    "body_text": "{\"api_version\":\"1.0\",\"event\":{\"id\":\"12345678-1234-1234-1234-123456789007\",\"app_id\":\"app_hapsu_synthetic\",\"type\":\"RENEWAL\",\"event_timestamp_ms\":1796349950000,\"product_id\":\"com.hapsu.pro.yearly\",\"period_type\":\"NORMAL\",\"purchased_at_ms\":1796349946000,\"expiration_at_ms\":1798941950000,\"environment\":\"PRODUCTION\",\"entitlement_id\":\"pro\",\"entitlement_ids\":[\"pro\"],\"presented_offering_id\":\"default_offering\",\"transaction_id\":\"tx_12345678-1234-1234-1234-123456789007\",\"original_transaction_id\":\"tx_12345678-1234-1234-1234-123456789007\",\"is_family_share\":false,\"country_code\":\"US\",\"app_user_id\":\"$RCAnonymousID:87c6049c58069238dce29853916d624c\",\"original_app_user_id\":\"$RCAnonymousID:87c6049c58069238dce29853916d624c\",\"aliases\":[\"$RCAnonymousID:87c6049c58069238dce29853916d624c\"],\"currency\":\"USD\",\"price\":19.99,\"price_in_purchased_currency\":19.99,\"store\":\"APP_STORE\",\"takehome_percentage\":0.7,\"tax_percentage\":0,\"commission_percentage\":0.3,\"offer_code\":null,\"subscriber_attributes\":{\"$email\":{\"value\":\"synthetic@example.test\",\"updated_at_ms\":1796349900000},\"$ip\":{\"value\":\"203.0.113.42\",\"updated_at_ms\":1796349900000},\"$apnsTokens\":{\"value\":\"synthetic-apns-token\",\"updated_at_ms\":1796349900000},\"$fcmTokens\":{\"value\":\"synthetic-fcm-token\",\"updated_at_ms\":1796349900000},\"$posthogUserId\":{\"value\":\"ph_trial_conv_user\",\"updated_at_ms\":1796349900000}},\"is_trial_conversion\":true,\"renewal_number\":1}}"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  }
+}

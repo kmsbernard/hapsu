@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "segment-batching-desktop",
+  "seq": 2,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "web",
+    "package": "@segment/analytics-next",
+    "version": "1.84.4",
+    "device": "Desktop Chrome"
+  },
+  "received_at": "2026-11-29T15:50:00.000Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "OPTIONS",
+    "path": "/v1/b",
+    "query": "",
+    "headers": {
+      "origin": "http://127.0.0.1:18765",
+      "referer": "http://127.0.0.1:18765/",
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "authorization"
+    },
+    "body_base64": "",
+    "body_text": null
+  },
+  "response": {
+    "status": 204,
+    "body": null
+  }
+}

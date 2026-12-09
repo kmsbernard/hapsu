@@ -1,35 +1,103 @@
 /**
- * `hapsu cf init`: stand up one complete instance.
+ * `hapsu init`: stand up one complete instance.
+ *
+ * Structured in three composable phases so guided setup (D7) and post-deploy extensions
+ * (D9 custom domains, D10 Cloudflare Access) plug in without duplicating flow or mixing
+ * terminal UI branches into core provisioning logic:
+ *
+ *   1. `planInit`        — read-only preflight (if not already run) + fresh account discovery.
+ *   2. `applyInit`       — executes missing create/deploy/verify steps via an `InitReporter`.
+ *   3. `renderInitResult` — renders JSON, plain, or guided final summary & snippets.
  *
  * Every step first checks the account (instance.ts) and is skipped when its resource already
  * exists, so re-running after a failure resumes where it stopped. The write key and the MCP
  * token are generated fresh on every run that deploys, and returned even if post-deploy
- * verification fails so they cannot be lost on a transient health error. No credential
- * is ever stored on disk. A run against a complete instance changes nothing.
+ * verification fails so they cannot be lost on a transient health error. Neither generated
+ * credentials (`writeKey`, `mcpToken`) nor data/SQL tokens are ever stored locally (only the
+ * Deploy token may be stored in the OS keychain via prompted opt-in or `hapsu auth login`).
+ * A run against a complete instance changes nothing.
  */
 
 import { createHash } from "node:crypto";
-import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
-import { fetchWithRetry, type RetryDeps } from "../net.ts";
-import { CloudflareApi } from "./api.ts";
-import { deps, formatChecks, preflight, type Tokens } from "./context.ts";
-import { deployWorker, existingStreamIds, poll, verifyHealth } from "./deploy.ts";
+import { EXIT_FAILED, EXIT_OK, type Io, Redactor } from "../io.ts";
+import type { RetryDeps } from "../net.ts";
+import {
+  ACCESS_SERVICE_TOKENS_URL,
+  AccessApplyError,
+  type AccessConfig,
+  type AccessOutcome,
+  accessCommandFlags,
+  applyAccess,
+  buildAccessPolicies,
+  type PlannedAccessConfig,
+  preflightAccess,
+  promptAccess,
+} from "./access.ts";
+import { ApiError, type CloudflareApi } from "./api.ts";
+import { recordInstanceInLocalConfig } from "./auth-resolver.ts";
+import {
+  buildPreflightBlocker,
+  classifyStepFailure,
+  dnsRecordsLinks,
+  type RemediationJson,
+  type TokenScope,
+  tokenEditLinks,
+  toRemediationJson,
+} from "./blockers.ts";
+import { type Check, deps, formatChecks, preflight, type Tokens } from "./context.ts";
+import {
+  DeployWorkerError,
+  deployWorker,
+  existingStreamIds,
+  poll,
+  verifyHealth,
+} from "./deploy.ts";
+import {
+  applyCustomDomains,
+  type CustomDomainConfig,
+  DomainApplyError,
+  type DomainOutcome,
+  type PlannedDomainTarget,
+  preflightCustomDomains,
+  promptCustomDomains,
+  targetsFromConfig,
+} from "./domains.ts";
+import {
+  buildInitCommand,
+  defaultQuotaBudgets,
+  formatBytes,
+  quotaSummary,
+  shellQuote,
+} from "./init-args.ts";
 import {
   discover,
   existing,
   isComplete,
+  isMcpAccessProtected,
   missingSecrets,
   QUOTA_CLASS,
   quotaNamespace,
   REQUIRED_SECRETS,
   type Snapshot,
-  workerUrl,
+  workerDomains,
+  workerIngressUrl,
 } from "./instance.ts";
 import { APPS, type App, type InstanceNames, NAMESPACE, TABLES, type Table } from "./naming.ts";
+import { isSshSession, launchDashboardUrl, remediateStepFailure } from "./remediate.ts";
+import { InitSession } from "./session.ts";
 import { snippets } from "./snippets.ts";
-import { type DeploySource, type QuotaBudgets, quotaBudgets, workerConfig } from "./source.ts";
+import { type DeploySource, type QuotaBudgets, workerConfig } from "./source.ts";
 import { runTeardown } from "./teardown.ts";
-import { runWranglerWithRetry, tail, type WranglerRunner } from "./wrangler.ts";
+import { CancelledError, type SpinnerHandle, type WizardUi } from "./ui.ts";
+import { runWranglerWithRetry, tail } from "./wrangler.ts";
+
+export { formatBytes, quotaSummary };
+
+export interface ReproduceHint {
+  readonly label: string;
+  readonly command: string;
+  readonly note?: string;
+}
 
 export interface InitOptions {
   readonly names: InstanceNames;
@@ -39,11 +107,40 @@ export interface InitOptions {
   readonly project: string;
   readonly dryRun: boolean;
   readonly json: boolean;
+  /** Suppress every interactive prompt (including teardown-on-failure). */
+  readonly nonInteractive?: boolean;
   readonly teardownOnFailure: boolean;
-  /** Seconds to wait for a new workers.dev URL to answer. */
+  /** Seconds to wait for newly deployed Worker or Custom Domain URLs to answer. */
   readonly verifyTimeoutSeconds: number;
   /** Per-key byte budgets for the ingest quota; absent keeps the committed defaults. */
   readonly quota?: QuotaBudgets;
+  /** Optional preflight result already run by the wizard (still checked for `ok`). */
+  readonly preflightResult?: { readonly ok: boolean; readonly checks: Check[] };
+  /** Shared mutable redactor from the wizard so late secrets are scrubbed everywhere. */
+  readonly redactor?: Redactor;
+  /** Interactive UI instance for guided rendering (when set, uses the guided reporter). */
+  readonly ui?: WizardUi;
+  /** Equivalent non-interactive CLI command to display in guided mode. */
+  readonly reproduce?: ReproduceHint;
+  /** Optional Custom Domain flags (`--ingest-domain`, `--mcp-domain`, `--keep-workers-dev`). */
+  readonly domains?: CustomDomainConfig;
+  /** Pre-validated domain targets from the wizard to avoid duplicate zone lookups. */
+  readonly plannedDomains?: readonly PlannedDomainTarget[];
+  /** Optional Cloudflare Access flags (`--access`, `--access-allow`). */
+  readonly access?: AccessConfig;
+  /** Pre-validated Cloudflare Access config from the wizard. */
+  readonly plannedAccess?: PlannedAccessConfig;
+  /** Explicit source flags preserved in failure resume hints. */
+  readonly sourceKind?: "package" | "repo";
+  readonly repoFlag?: string;
+  /** Optional display name of the Cloudflare account (for browser launch confirmation copy). */
+  readonly accountName?: string;
+  /** Whether the deploy token is account-owned or user-owned (for token-edit deep links). */
+  readonly deployTokenScope?: TokenScope;
+  /** True if Workers Paid was upgraded earlier in this session (entitlement propagation hint). */
+  readonly upgradedPaidInSession?: boolean;
+  /** Env var names replaced mid-session so the final summary warns the shell env is stale. */
+  readonly replacedEnvTokens?: readonly string[];
 }
 
 /**
@@ -54,42 +151,6 @@ export function quotaObjectName(writeKey: string): string {
   return createHash("sha256").update(writeKey).digest("hex").slice(0, 32);
 }
 
-/** Decimal size for messages: 100 GB, 12 GB, 50 MB. */
-export function formatBytes(bytes: number): string {
-  for (const [unit, size] of [
-    ["TB", 1e12],
-    ["GB", 1e9],
-    ["MB", 1e6],
-    ["KB", 1e3],
-  ] as const) {
-    if (bytes >= size) return `${Number((bytes / size).toFixed(2))} ${unit}`;
-  }
-  return `${bytes} B`;
-}
-
-/** The per-key budgets one instance deploys, and the worst case they allow per key per day. */
-function quotaSummary(o: InitOptions): {
-  daily_bytes: number;
-  hourly_bytes: number;
-  worst_case_usd_per_day: number;
-  text: string;
-} {
-  const b = quotaBudgets(
-    workerConfig("ingest", o.source, o.names, {
-      streamIds: { events: "-", identity_edges: "-" },
-      ...(o.quota ? { quota: o.quota } : {}),
-    }),
-  );
-  // The Pipelines sink price per uncompressed GB.
-  const usd = Math.round(b.dailyBytes * 0.06e-9 * 100) / 100;
-  return {
-    daily_bytes: b.dailyBytes,
-    hourly_bytes: b.hourlyBytes,
-    worst_case_usd_per_day: usd,
-    text: `${formatBytes(b.dailyBytes)}/day and ${formatBytes(b.hourlyBytes)}/hour per write key (~$${usd.toFixed(2)}/day per key at most)`,
-  };
-}
-
 export interface Credentials {
   readonly writeKey: string;
   readonly mcpToken: string;
@@ -97,9 +158,8 @@ export interface Credentials {
 
 interface Ctx {
   readonly o: InitOptions;
-  readonly api: CloudflareApi;
-  readonly wrangler: WranglerRunner;
-  readonly io: Io;
+  /** Single mutable session owning tokens, CloudflareApi, WranglerRunner, and both Redactors. */
+  readonly session: InitSession;
   readonly creds: Credentials;
   /** True once this run deploys ingest or mcp with `creds`; false when existing Workers are kept. */
   deployedCredentials: boolean;
@@ -112,7 +172,7 @@ interface Ctx {
  * as catalog snapshot expiration) must skip all deploys so it never rotates live write keys /
  * MCP tokens, overwrites operator vars, or re-enables workers.dev.
  */
-function workersComplete(s: Snapshot, names: InstanceNames): boolean {
+export function workersComplete(s: Snapshot, names: InstanceNames): boolean {
   return (
     APPS.every((app) => s.workers[app] !== undefined && missingSecrets(s, app).length === 0) &&
     quotaNamespace(s, names) !== undefined &&
@@ -123,7 +183,7 @@ function workersComplete(s: Snapshot, names: InstanceNames): boolean {
 
 type StepKind = "create" | "deploy" | "verify";
 
-interface Step {
+export interface Step {
   readonly id: string;
   readonly label: string;
   readonly kind: StepKind;
@@ -134,8 +194,33 @@ interface Step {
   run(ctx: Ctx): Promise<string | undefined>;
 }
 
+export interface StepErrorMeta {
+  readonly exitCode?: number;
+  readonly timedOut?: boolean;
+  readonly attempts?: number;
+  readonly fullOutput?: string;
+  readonly status?: number;
+  readonly codes?: readonly number[];
+}
+
 export class StepError extends Error {
   override name = "StepError";
+  readonly exitCode?: number;
+  readonly timedOut?: boolean;
+  readonly attempts?: number;
+  readonly fullOutput?: string;
+  readonly status?: number;
+  readonly codes?: readonly number[];
+
+  constructor(message: string, meta: StepErrorMeta = {}) {
+    super(message);
+    if (meta.exitCode !== undefined) this.exitCode = meta.exitCode;
+    if (meta.timedOut !== undefined) this.timedOut = meta.timedOut;
+    if (meta.attempts !== undefined) this.attempts = meta.attempts;
+    if (meta.fullOutput !== undefined) this.fullOutput = meta.fullOutput;
+    if (meta.status !== undefined) this.status = meta.status;
+    if (meta.codes !== undefined) this.codes = meta.codes;
+  }
 }
 
 const DATA = "<HAPSU_DATA_TOKEN>";
@@ -156,18 +241,29 @@ function wranglerStep(
     async run(ctx) {
       const cmdArgs = args(ctx, false);
       if (options.retryOnNetworkError) {
-        const res = await runWranglerWithRetry(ctx.wrangler, cmdArgs, {
+        const res = await runWranglerWithRetry(ctx.session.wrangler, cmdArgs, {
           timeoutMs: 180_000,
-          sleep: ctx.io.sleep,
+          sleep: ctx.session.progressIo.sleep,
         });
         if (res.code !== 0) {
           const attempts = res.attempts > 1 ? ` (after ${res.attempts} attempts)` : "";
-          throw new StepError(`wrangler exited ${res.code}${attempts}:\n${tail(res.output)}`);
+          throw new StepError(`wrangler exited ${res.code}${attempts}:\n${tail(res.output)}`, {
+            exitCode: res.code,
+            ...(res.timedOut ? { timedOut: true } : {}),
+            attempts: res.attempts,
+            fullOutput: res.output,
+          });
         }
         return undefined;
       }
-      const res = await ctx.wrangler.run(cmdArgs, { timeoutMs: 180_000 });
-      if (res.code !== 0) throw new StepError(`wrangler exited ${res.code}:\n${tail(res.output)}`);
+      const res = await ctx.session.wrangler.run(cmdArgs, { timeoutMs: 180_000 });
+      if (res.code !== 0) {
+        throw new StepError(`wrangler exited ${res.code}:\n${tail(res.output)}`, {
+          exitCode: res.code,
+          ...(res.timedOut ? { timedOut: true } : {}),
+          fullOutput: res.output,
+        });
+      }
       return undefined;
     },
   };
@@ -198,7 +294,7 @@ function tableSteps(t: Table): Step[] {
       `sink_${t}`,
       `create sink for ${t}`,
       (s) => s.sinks[t] !== undefined,
-      ({ o }, display) => [
+      ({ o, session }, display) => [
         "basin",
         "pipelines",
         "sinks",
@@ -213,7 +309,7 @@ function tableSteps(t: Table): Step[] {
         "--table",
         t,
         "--catalog-token",
-        display ? DATA : o.tokens.data,
+        display ? DATA : session.tokens.data,
         "--roll-interval",
         "60",
       ],
@@ -240,7 +336,7 @@ function deployStep(app: App, preserveExistingWorkers: boolean): Step {
     label: `deploy Worker ${app}`,
     kind: "deploy",
     // During an incomplete first-time init, ingest and mcp deploy with fresh credentials so the
-    // operator receives a working pair once the run finishes; cleanup is skipped when already
+    // operator receives a working pair once the run finishes; jobs is skipped when already
     // complete because its image build is slowest. Once all Workers are complete (repairing a
     // catalog drift on a live instance), every Worker deploy is skipped to preserve live keys,
     // vars and workers.dev settings.
@@ -248,9 +344,9 @@ function deployStep(app: App, preserveExistingWorkers: boolean): Step {
       (preserveExistingWorkers &&
         s.workers[app] !== undefined &&
         missingSecrets(s, app).length === 0) ||
-      (app === "cleanup" &&
-        s.workers.cleanup !== undefined &&
-        missingSecrets(s, "cleanup").length === 0 &&
+      (app === "jobs" &&
+        s.workers.jobs !== undefined &&
+        missingSecrets(s, "jobs").length === 0 &&
         s.workflow &&
         s.containerApps.length > 0),
     args: () => [
@@ -259,7 +355,7 @@ function deployStep(app: App, preserveExistingWorkers: boolean): Step {
       `<tmp>/${app}.wrangler.json`,
       "--secrets-file",
       `<tmp>/${app}.secrets.json`,
-      ...(app === "cleanup" ? ["--containers-rollout", "immediate"] : []),
+      ...(app === "jobs" ? ["--containers-rollout", "immediate"] : []),
     ],
     run: (ctx) => deploy(ctx, app),
   };
@@ -284,7 +380,7 @@ export function steps(preserveExistingWorkers = false): Step[] {
       "enable compaction",
       // Catalog enable may turn compaction on by itself; it only runs with a stored token.
       (s) => s.catalog?.compaction === "enabled" && s.catalog.credentialStatus === "present",
-      ({ o }, display) => [
+      ({ o, session }, display) => [
         "basin",
         "catalog",
         "compaction",
@@ -293,7 +389,7 @@ export function steps(preserveExistingWorkers = false): Step[] {
         "--target-size",
         "128",
         "--token",
-        display ? DATA : o.tokens.data,
+        display ? DATA : session.tokens.data,
       ],
       { retryOnNetworkError: true },
     ),
@@ -304,7 +400,7 @@ export function steps(preserveExistingWorkers = false): Step[] {
         s.catalog?.snapshotExpiration === "enabled" &&
         s.catalog.maxSnapshotAge === "1d" &&
         (s.catalog.minSnapshotsToKeep === undefined || s.catalog.minSnapshotsToKeep === 5),
-      ({ o }, display) => [
+      ({ o, session }, display) => [
         "basin",
         "catalog",
         "snapshot-expiration",
@@ -315,20 +411,20 @@ export function steps(preserveExistingWorkers = false): Step[] {
         "--retain-last",
         "5",
         "--token",
-        display ? DATA : o.tokens.data,
+        display ? DATA : session.tokens.data,
       ],
       { retryOnNetworkError: true },
     ),
     ...TABLES.flatMap(tableSteps),
     deployStep("ingest", preserveExistingWorkers),
     deployStep("mcp", preserveExistingWorkers),
-    deployStep("cleanup", preserveExistingWorkers),
+    deployStep("jobs", preserveExistingWorkers),
     { id: "verify", label: "verify", kind: "verify", done: () => false, run: verify },
   ];
 }
 
 function secretsFor(ctx: Ctx, app: App): Record<string, string> {
-  const { o, creds, snapshot } = ctx;
+  const { o, session, creds, snapshot } = ctx;
   switch (app) {
     case "ingest":
       return { INGEST_WRITE_KEYS: JSON.stringify({ [creds.writeKey]: o.project }) };
@@ -336,16 +432,16 @@ function secretsFor(ctx: Ctx, app: App): Record<string, string> {
       return {
         BASIN_ACCOUNT_ID: o.accountId,
         BASIN_BUCKET: o.names.bucket,
-        BASIN_SQL_TOKEN: o.tokens.sql,
+        BASIN_SQL_TOKEN: session.tokens.sql,
         MCP_AUTH_TOKENS: creds.mcpToken,
       };
-    case "cleanup": {
+    case "jobs": {
       const catalog = snapshot.catalog;
       if (!catalog?.catalogUri || !catalog.warehouse) {
         throw new StepError("the catalog has no URI or warehouse yet; re-run to resume");
       }
       return {
-        HAPSU_CATALOG_TOKEN: o.tokens.data,
+        HAPSU_CATALOG_TOKEN: session.tokens.data,
         HAPSU_CATALOG_URI: catalog.catalogUri,
         HAPSU_CATALOG_WAREHOUSE: catalog.warehouse,
       };
@@ -360,18 +456,38 @@ async function deploy(ctx: Ctx, app: App): Promise<string | undefined> {
     streamIds,
     ...(o.quota ? { quota: o.quota } : {}),
   });
+  // On recovery deploys of a Worker that already has a Custom Domain, preserve its remote
+  // workers.dev setting so redeploying never silently re-enables workers.dev behind Access.
+  let workersDev: boolean | null = app !== "jobs";
+  if (
+    app !== "jobs" &&
+    ctx.snapshot.workers[app] !== undefined &&
+    workerDomains(ctx.snapshot, o.names.worker[app]).length > 0
+  ) {
+    workersDev = await ctx.session.api.workerSubdomainEnabled(o.names.worker[app]);
+    config.workers_dev = workersDev;
+  }
+  // Preserve ACCESS_AUD across recovery redeploys of the MCP Worker (since --secrets-file does
+  // not pass --keep-vars and would otherwise wipe ACCESS_AUD while Access stays active at the edge).
+  if (app === "mcp") {
+    const existingAud = ctx.snapshot.mcpAccessAud ?? ctx.snapshot.accessApps[0]?.aud;
+    if (existingAud) {
+      const currentVars = (config.vars ?? {}) as Record<string, string>;
+      config.vars = { ...currentVars, ACCESS_AUD: existingAud };
+    }
+  }
   const secrets = secretsFor(ctx, app);
   // Sanity: what we upload is exactly what the Worker needs, and the public Worker gets no token.
   const names = Object.keys(secrets).sort();
   if (names.join() !== [...REQUIRED_SECRETS[app]].sort().join()) {
     throw new StepError(`internal: secrets for ${app} do not match its required list`);
   }
-  await deployWorker(ctx.wrangler, o.source, app, config, ctx.io, secrets);
+  await deployWorker(ctx.session.wrangler, o.source, app, config, ctx.session.progressIo, secrets);
   if (app === "ingest" || app === "mcp") ctx.deployedCredentials = true;
-  // cleanup is private (workers_dev false): it has no URL to show.
-  return app === "cleanup"
+  // jobs is private (workers_dev false): it has no URL to show.
+  return app === "jobs"
     ? undefined
-    : (workerUrl(ctx.snapshot.subdomain, o.names.worker[app]) ?? undefined);
+    : (workerIngressUrl(ctx.snapshot, o.names.worker[app], workersDev) ?? undefined);
 }
 
 // --- Verification ----------------------------------------------------------------------------
@@ -404,22 +520,28 @@ async function rpc(io: Io, url: string, token: string | undefined, body: unknown
 }
 
 async function verify(ctx: Ctx): Promise<string> {
-  const { o, io, creds } = ctx;
-  const ingest = workerUrl(ctx.snapshot.subdomain, o.names.worker.ingest);
-  const mcp = workerUrl(ctx.snapshot.subdomain, o.names.worker.mcp);
+  const { o, creds } = ctx;
+  const io = ctx.session.progressIo;
+  const [ingestDev, mcpDev] = await Promise.all([
+    ctx.session.api.workerSubdomainEnabled(o.names.worker.ingest).catch(() => null),
+    ctx.session.api.workerSubdomainEnabled(o.names.worker.mcp).catch(() => null),
+  ]);
+  const ingest = workerIngressUrl(ctx.snapshot, o.names.worker.ingest, ingestDev);
+  const mcp = workerIngressUrl(ctx.snapshot, o.names.worker.mcp, mcpDev);
   if (ctx.deployedCredentials && (!ingest || !mcp))
-    throw new StepError("the account has no workers.dev subdomain");
-  const timeout = o.verifyTimeoutSeconds;
+    throw new StepError("the account has no reachable Worker URL (workers.dev or Custom Domain)");
+  const timeout = ctx.session.registeredSubdomainInSession
+    ? Math.max(o.verifyTimeoutSeconds, 300)
+    : o.verifyTimeoutSeconds;
   const results: string[] = [];
 
+  const mcpAccessProtected =
+    isMcpAccessProtected(ctx.snapshot) && Boolean(mcp && !mcp.endsWith(".workers.dev"));
   if (ctx.deployedCredentials) {
-    for (const [app, base] of [
-      ["ingest", ingest as string],
-      ["mcp", mcp as string],
-    ] as const) {
-      await verifyHealth(io, app, base, timeout);
-      results.push(`${app} /healthz 200`);
-    }
+    await verifyHealth(io, "ingest", ingest as string, timeout);
+    results.push("ingest /healthz 200");
+    await verifyHealth(io, "mcp", mcp as string, timeout, { accessProtected: mcpAccessProtected });
+    results.push(mcpAccessProtected ? "mcp /healthz (Access-protected)" : "mcp /healthz 200");
 
     await poll(io, timeout, async () => {
       const res = await io.fetch(`${ingest}/v1/track`, {
@@ -430,11 +552,11 @@ async function verify(ctx: Ctx): Promise<string> {
         },
         body: JSON.stringify({
           type: "track",
-          event: "hapsu_cf_init_check",
-          anonymousId: "hapsu-cf-init",
+          event: "hapsu_init_check",
+          anonymousId: "hapsu-init",
           messageId: crypto.randomUUID(),
           timestamp: io.now().toISOString(),
-          properties: { source: "hapsu cf init" },
+          properties: { source: "hapsu init" },
         }),
       });
       const body = (await res.json().catch(() => null)) as { success?: boolean } | null;
@@ -444,25 +566,61 @@ async function verify(ctx: Ctx): Promise<string> {
     });
     // 200 means the key was accepted and the batch processed; a quarantined event also gets 200
     // (the ingest Worker's contract), so this proves the key and the route, not the row.
-    results.push("ingest answered 200 to one event (hapsu_cf_init_check) with the new write key");
+    results.push("ingest answered 200 to one event (hapsu_init_check) with the new write key");
 
-    const tools = await poll(io, timeout, async () => {
-      const r = await rpc(io, `${mcp}/mcp`, creds.mcpToken, {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/list",
-        params: {},
+    // Also send one PostHog `$identify` with `$anon_distinct_id` so Pipelines creates
+    // `hapsu.identity_edges` alongside `hapsu.events` on first flush (required before running
+    // `hapsu import posthog` on a brand-new instance before live traffic switches over).
+    await poll(io, timeout, async () => {
+      const res = await io.fetch(`${ingest}/capture/`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          api_key: creds.writeKey,
+          uuid: crypto.randomUUID(),
+          event: "$identify",
+          distinct_id: "hapsu-cf-init-user",
+          timestamp: io.now().toISOString(),
+          properties: {
+            $anon_distinct_id: "hapsu-cf-init-anon",
+            source: "hapsu init",
+          },
+        }),
       });
-      const list = r.rpc?.result?.tools;
-      return r.status === 200 && Array.isArray(list) && list.length > 0
-        ? { ok: true, value: list.length }
-        : { ok: false, why: `mcp tools/list with the new token: HTTP ${r.status}` };
+      const body = (await res.json().catch(() => null)) as { status?: number } | null;
+      return res.status === 200 && body?.status === 1
+        ? { ok: true, value: null }
+        : {
+            ok: false,
+            why: `ingest POST /capture/ ($identify) with the new write key: HTTP ${res.status}`,
+          };
     });
-    results.push(`mcp tools/list returned ${tools} tools`);
-    const { response: anonRes } = await fetchWithRetry(
-      (signal) =>
-        io.fetch(`${mcp}/mcp`, {
-          signal,
+    results.push("ingest answered 200 to one $identify event (initializes identity_edges)");
+
+    if (mcpAccessProtected) {
+      results.push(
+        "mcp behind Cloudflare Access (unauthenticated Bearer tools/list check skipped)",
+      );
+    } else {
+      const tools = await poll(io, timeout, async () => {
+        const r = await rpc(io, `${mcp}/mcp`, creds.mcpToken, {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/list",
+          params: {},
+        });
+        const list = r.rpc?.result?.tools;
+        return r.status === 200 && Array.isArray(list) && list.length > 0
+          ? { ok: true, value: list.length }
+          : { ok: false, why: `mcp tools/list with the new token: HTTP ${r.status}` };
+      });
+      results.push(`mcp tools/list returned ${tools} tools`);
+      // Newly deployed workers.dev routes can return transient 404/5xx on another edge PoP right
+      // after /healthz succeeds; poll retryable statuses, but fail fast on auth-bypass statuses
+      // (such as 200) instead of waiting out the verification timeout.
+      const anonStatus = await poll(io, timeout, async () => {
+        const res = await io.fetch(`${mcp}/mcp`, {
+          signal: AbortSignal.timeout(Math.max(1, Math.min(timeout, 10)) * 1000),
           method: "POST",
           headers: {
             "content-type": "application/json",
@@ -474,22 +632,31 @@ async function verify(ctx: Ctx): Promise<string> {
             method: "tools/list",
             params: {},
           }),
-        }),
-      { idempotent: true, sleep: io.sleep, now: () => io.now().getTime() },
-    );
-    await anonRes.body?.cancel();
-    if (anonRes.status !== 401)
-      throw new StepError(`mcp answered HTTP ${anonRes.status} without a token (expected 401)`);
-    results.push("mcp refuses requests without a token (401)");
+        });
+        await res.body?.cancel();
+        if (res.status === 404 || res.status === 429 || res.status >= 500) {
+          return {
+            ok: false,
+            why: `mcp answered HTTP ${res.status} without a token (expected 401)`,
+          };
+        }
+        return { ok: true, value: res.status };
+      });
+      if (anonStatus !== 401)
+        throw new StepError(`mcp answered HTTP ${anonStatus} without a token (expected 401)`);
+      results.push("mcp refuses requests without a token (401)");
+    }
   } else {
     for (const [app, base] of [
       ["ingest", ingest],
       ["mcp", mcp],
     ] as const) {
-      const enabled = await ctx.api.workerSubdomainEnabled(o.names.worker[app]).catch(() => false);
-      if (enabled && base) {
-        await verifyHealth(io, app, base, timeout);
-        results.push(`${app} /healthz 200`);
+      if (base) {
+        const accessProtected = app === "mcp" && mcpAccessProtected;
+        await verifyHealth(io, app, base, timeout, { accessProtected });
+        results.push(
+          accessProtected ? `${app} /healthz (Access-protected)` : `${app} /healthz 200`,
+        );
       } else {
         results.push(`${app} workers.dev off (/healthz skipped)`);
       }
@@ -497,7 +664,7 @@ async function verify(ctx: Ctx): Promise<string> {
     results.push("existing Workers and credentials preserved");
   }
 
-  const s = await discover(ctx.api, o.names);
+  const s = await discover(ctx.session.api, o.names);
   ctx.snapshot = s;
   const gaps: string[] = [];
   if (!isComplete(s)) {
@@ -512,22 +679,18 @@ async function verify(ctx: Ctx): Promise<string> {
       gaps.push(`${o.names.worker[app]} lacks ${missingSecrets(s, app).join(", ")}`);
   }
   if (!s.workflow) gaps.push(`Workflows ${o.names.workflows.join(", ")} not all present`);
-  if (s.containerApps.length === 0) gaps.push("no container application for the cleanup Worker");
+  if (s.containerApps.length === 0) gaps.push("no container application for the jobs Worker");
   if (!quotaNamespace(s, o.names))
     gaps.push(`no ${QUOTA_CLASS} Durable Object namespace for ${o.names.worker.ingest}`);
   if (gaps.length) throw new StepError(gaps.join("; "));
   results.push(`${QUOTA_CLASS} Durable Object namespace exists (per-key byte quota)`);
   results.push(
-    `cleanup Worker, Workflows ${o.names.workflows.join(", ")} and container applications exist`,
+    `jobs Worker, Workflows ${o.names.workflows.join(", ")} and container applications exist`,
   );
   return results.join("; ");
 }
 
-// --- Driver ----------------------------------------------------------------------------------
-
-function shellQuote(arg: string): string {
-  return /^[A-Za-z0-9_@%+=:,./<>-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`;
-}
+// --- Reporters (plain vs. guided) ------------------------------------------------------------
 
 function seconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
@@ -546,220 +709,782 @@ export interface StepRecord {
   detail?: string;
 }
 
-export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
-  const d = deps(rawIo);
-  const creds = generateCredentials(d.randomBytes);
-  const scrub = {
-    deploy: o.tokens.deploy,
-    data: o.tokens.data,
-    sql: o.tokens.sql,
-    account: o.accountId,
-  };
-  // Progress and errors never show the new credentials; only the final summary does.
-  const io = redacting(rawIo, {
-    ...scrub,
-    "write-key": creds.writeKey,
-    "mcp-token": creds.mcpToken,
-  });
-  const out = redacting(rawIo, scrub);
-  const retry: RetryDeps = { sleep: rawIo.sleep, now: () => rawIo.now().getTime() };
-  const api = new CloudflareApi(o.tokens.deploy, o.accountId, rawIo.fetch, retry);
-  const wrangler = d.wrangler(o.source.wranglerCommand, {
-    token: o.tokens.deploy,
-    accountId: o.accountId,
-  });
-  const t0 = rawIo.now().getTime();
-  const elapsed = () => rawIo.now().getTime() - t0;
+/**
+ * Progress and lifecycle presentation for `runInit`.
+ * Two implementations — timestamped plain stderr (`createPlainReporter`) and guided terminal UI
+ * (`createUiReporter`) — keep `applyInit` free of UI branching.
+ */
+interface InitReporter {
+  banner(instance: string, dryRun: boolean, sourceDescription: string): void;
+  preflight(
+    pre: { readonly ok: boolean; readonly checks: Check[] },
+    singleToken: boolean,
+    elapsedMs: number,
+  ): void;
+  stepSkipped(label: string): void;
+  stepStart(label: string): SpinnerHandle;
+  stepDone(
+    spin: SpinnerHandle,
+    label: string,
+    status: string,
+    tookMs: number,
+    detail?: string,
+  ): void;
+  stepFail(spin: SpinnerHandle, label: string, tookMs: number, message: string): void;
+  recovery(instance: string, have: readonly string[], resumeCmd: string, teardownCmd: string): void;
+  promptTeardown(instance: string): Promise<boolean>;
+  tearingDown(instance: string): void;
+  alreadyComplete(instance: string): void;
+  finished(instance: string, totalMs: number): void;
+  dryRunFinished(): void;
+  interrupted(instance: string, resumeCmd: string, teardownCmd: string): void;
+  failedEnd(): void;
+}
+
+function createPlainReporter(io: Io, elapsed: () => number): InitReporter {
   const say = (line: string) => io.stderr(`[${seconds(elapsed()).padStart(7)}] ${line}\n`);
-
-  say(
-    `hapsu cf init ${o.names.instance}${o.dryRun ? " (dry run)" : ""} from ${o.source.description}`,
-  );
-  const pre = await preflight({
-    tokens: o.tokens,
-    accountId: o.accountId,
-    fetch: rawIo.fetch,
-    source: o.source,
-    dockerAvailable: d.dockerAvailable,
-    retry,
-  });
-  io.stderr(`${formatChecks(pre.checks)}\n`);
-  if (o.tokens.single) {
-    say(
-      "warning: --single-token: the deploy token is stored in the sinks, the MCP Worker and the cleanup Worker",
-    );
-  }
-  if (!pre.ok) {
-    io.stderr(
-      "error: preflight failed; nothing was created. Fix the items marked FAIL and re-run.\n",
-    );
-    if (o.json)
-      out.stdout(
-        `${JSON.stringify({ ok: false, stage: "preflight", checks: pre.checks }, null, 2)}\n`,
+  return {
+    banner(instance, dryRun, sourceDescription) {
+      say(`hapsu init ${instance}${dryRun ? " (dry run)" : ""} from ${sourceDescription}`);
+    },
+    preflight(pre, singleToken, elapsedMs) {
+      io.stderr(`${formatChecks(pre.checks)}\n`);
+      if (singleToken) {
+        say(
+          "warning: --single-token (evaluation only): the deploy token (including Billing Read and Access Edit if granted) is stored in the sinks, the MCP Worker and the jobs Worker",
+        );
+      }
+      if (!pre.ok) {
+        io.stderr(
+          "error: preflight failed; nothing was created. Fix the items marked FAIL and re-run.\n",
+        );
+      } else {
+        say(`preflight ok (${seconds(elapsedMs)})`);
+      }
+    },
+    stepSkipped(label) {
+      say(`${label}: exists, skipped`);
+    },
+    stepStart(label) {
+      say(`${label} ...`);
+      return { stop() {}, error() {}, cancel() {} };
+    },
+    stepDone(_spin, label, status, tookMs, detail) {
+      say(`${label}: ${status} (${seconds(tookMs)})${detail ? ` ${detail}` : ""}`);
+    },
+    stepFail(_spin, label, _tookMs, message) {
+      io.stderr(`error: step "${label}" failed:\n${message.replace(/^/gm, "  ")}\n`);
+    },
+    recovery(instance, have, resumeCmd, teardownCmd) {
+      io.stderr(
+        `\nWhat exists of ${instance} now:\n${have.length ? have.map((l) => `  ${l}`).join("\n") : "  nothing"}\n` +
+          `\nRe-run the same command to resume:  ${resumeCmd}\n` +
+          `Or remove everything:               ${teardownCmd}\n`,
       );
-    return EXIT_FAILED;
-  }
-  say(`preflight ok (${seconds(elapsed())})`);
-
-  const initialSnapshot = await discover(api, o.names);
-  const preserveExistingWorkers = workersComplete(initialSnapshot, o.names);
-  const ctx: Ctx = {
-    o,
-    api,
-    wrangler,
-    io,
-    creds,
-    deployedCredentials: false,
-    snapshot: initialSnapshot,
+    },
+    async promptTeardown(instance) {
+      const answer = await io.prompt(
+        `Tear down ${instance} now? Type the instance name to delete it, or press Enter to keep it for a resume: `,
+      );
+      return answer.trim() === instance;
+    },
+    tearingDown(instance) {
+      io.stderr(`Tearing down ${instance} ...\n`);
+    },
+    alreadyComplete(instance) {
+      say(`${instance} is already complete; nothing to do. See: hapsu status --name ${instance}`);
+    },
+    finished() {},
+    dryRunFinished() {},
+    interrupted(_instance, resumeCmd, teardownCmd) {
+      io.stderr(
+        `\nInterrupted. Resume with:  ${resumeCmd}\nOr tear down with:         ${teardownCmd}\n`,
+      );
+    },
+    failedEnd() {},
   };
-  const all = steps(preserveExistingWorkers);
-  const records: StepRecord[] = [];
+}
 
-  if (isComplete(ctx.snapshot) && !o.dryRun) {
-    say(
-      `${o.names.instance} is already complete; nothing to do. See: hapsu cf status --name ${o.names.instance}`,
-    );
-    if (o.json)
-      out.stdout(
-        `${JSON.stringify({ ok: true, instance: o.names.instance, status: "complete" }, null, 2)}\n`,
+function createUiReporter(ui: WizardUi): InitReporter {
+  return {
+    banner() {},
+    preflight(pre) {
+      if (!pre.ok) {
+        ui.error("Preflight failed; nothing was created. Fix the failed checks and re-run.");
+        ui.cancel("Setup stopped.");
+      }
+    },
+    stepSkipped(label) {
+      ui.step(`${label}: exists, skipped`);
+    },
+    stepStart(label) {
+      return ui.spinner(`${label}...`);
+    },
+    stepDone(spin, label, status, tookMs, detail) {
+      spin.stop(`${label}: ${status} (${seconds(tookMs)})${detail ? ` — ${detail}` : ""}`);
+    },
+    stepFail(spin, label, tookMs, message) {
+      spin.error(`${label}: failed (${seconds(tookMs)})`);
+      ui.error(`Step "${label}" failed:\n${message.replace(/^/gm, "  ")}`);
+    },
+    recovery(instance, have, resumeCmd, teardownCmd) {
+      ui.note(
+        `What exists of ${instance} now:\n` +
+          `${have.length ? have.map((l) => `  ${l}`).join("\n") : "  nothing"}\n\n` +
+          `Resume:    ${resumeCmd}\n` +
+          `Tear down: ${teardownCmd}`,
+        "Recovery",
       );
-    return EXIT_OK;
+    },
+    async promptTeardown(instance) {
+      try {
+        const answer = await ui.text({
+          message: `Tear down ${instance} now? Type the instance name to delete it, or press Enter to keep it for a resume`,
+          placeholder: "Press Enter to keep",
+          defaultValue: "",
+        });
+        return answer.trim() === instance;
+      } catch (err) {
+        if (err instanceof CancelledError) return false;
+        throw err;
+      }
+    },
+    tearingDown(instance) {
+      ui.info(`Tearing down ${instance}...`);
+    },
+    alreadyComplete(instance) {
+      ui.success(`${instance} is already complete — nothing to do.`);
+      ui.info(`Inspect status: hapsu status --name ${instance}`);
+      ui.outro("Already up to date.");
+    },
+    finished(instance, totalMs) {
+      ui.outro(`Hapsu instance ${instance} is ready (${seconds(totalMs)}).`);
+    },
+    dryRunFinished() {
+      ui.outro("Dry run complete — nothing was created.");
+    },
+    interrupted(_instance, resumeCmd, teardownCmd) {
+      ui.note(`Resume:    ${resumeCmd}\nTear down: ${teardownCmd}`, "Interrupted");
+      ui.cancel("Interrupted before deployment completed.");
+    },
+    failedEnd() {
+      ui.cancel("Init did not complete.");
+    },
+  };
+}
+
+// --- Plan / Apply / Render Phases ------------------------------------------------------------
+
+export type InitPlan =
+  | { readonly kind: "preflight_failed"; readonly checks: Check[] }
+  | {
+      readonly kind: "ready";
+      readonly snapshot: Snapshot;
+      readonly preserveExistingWorkers: boolean;
+      readonly steps: Step[];
+      readonly quota: ReturnType<typeof quotaSummary>;
+      readonly alreadyComplete: boolean;
+      readonly plannedDomains: readonly PlannedDomainTarget[];
+      readonly zonesUnavailable: boolean;
+      readonly plannedAccess?: PlannedAccessConfig;
+    };
+
+export interface PostDeployFailure {
+  readonly stepId: string;
+  readonly stepLabel: string;
+  readonly error: string;
+  readonly retryCommand: string;
+  readonly tornDown: boolean;
+  readonly failExit: boolean;
+}
+
+export type InitResult =
+  | { readonly kind: "preflight_failed"; readonly checks: Check[] }
+  | {
+      readonly kind: "complete";
+      readonly instance: string;
+      readonly snapshot: Snapshot;
+      readonly urls?: { readonly ingest: string | null; readonly mcp: string | null };
+      readonly customDomains?: readonly DomainOutcome[];
+      readonly access?: AccessOutcome;
+      readonly records?: StepRecord[];
+      readonly totalSeconds?: number;
+      readonly postDeployFailure?: PostDeployFailure;
+    }
+  | {
+      readonly kind: "dry_run";
+      readonly records: StepRecord[];
+      readonly lines: string[];
+      readonly quota: ReturnType<typeof quotaSummary>;
+    }
+  | {
+      readonly kind: "applied";
+      readonly snapshot: Snapshot;
+      readonly urls: { readonly ingest: string | null; readonly mcp: string | null };
+      readonly credentials?: { readonly write_key: string; readonly mcp_token: string };
+      readonly deployedCredentials: boolean;
+      readonly quota: ReturnType<typeof quotaSummary>;
+      readonly records: StepRecord[];
+      readonly totalSeconds: number;
+      readonly customDomains?: readonly DomainOutcome[];
+      readonly access?: AccessOutcome;
+      readonly postDeployFailure?: PostDeployFailure;
+      readonly summaryAlreadyPrinted?: boolean;
+    }
+  | {
+      readonly kind: "failed";
+      readonly deployed: boolean;
+      readonly credentials?: { readonly write_key: string; readonly mcp_token: string };
+      readonly failedStepId: string;
+      readonly error?: string;
+      readonly remediation?: RemediationJson;
+      readonly records: StepRecord[];
+      readonly totalSeconds: number;
+      readonly tornDown: boolean;
+    };
+
+function resumeCommandFor(
+  o: InitOptions,
+  domainOverride?: CustomDomainConfig,
+  accessOverride?: AccessConfig,
+  singleTokenOverride?: boolean,
+): string {
+  const defaultQuota = defaultQuotaBudgets(o.source, o.names);
+  const domains = domainOverride ?? o.domains;
+  const access = accessOverride ?? o.access;
+  return buildInitCommand({
+    instanceName: o.names.instance,
+    project: o.project,
+    ...(o.quota ? { quota: o.quota } : {}),
+    defaultQuota,
+    singleToken: singleTokenOverride ?? o.tokens.single,
+    ...(domains?.ingest ? { ingestDomain: domains.ingest } : {}),
+    ...(domains?.mcp ? { mcpDomain: domains.mcp } : {}),
+    ...(domains?.keepWorkersDev ? { keepWorkersDev: true } : {}),
+    ...accessCommandFlags(access),
+    ...(o.sourceKind !== undefined ? { sourceKind: o.sourceKind } : {}),
+    ...(o.repoFlag !== undefined ? { repo: o.repoFlag } : {}),
+    verifyTimeoutSeconds: o.verifyTimeoutSeconds,
+    teardownOnFailure: o.teardownOnFailure,
+    dryRun: false,
+    yes: false,
+  });
+}
+
+/** Replaces an existing `StepRecord` with the same `id` on retry, or appends if new (P1-12). */
+function upsertStepRecord(records: StepRecord[], rec: StepRecord): void {
+  const idx = records.findIndex((r) => r.id === rec.id);
+  if (idx >= 0) records[idx] = rec;
+  else records.push(rec);
+}
+
+async function planInit(
+  o: InitOptions,
+  rawIo: Io,
+  api: CloudflareApi,
+  retry: RetryDeps,
+  reporter: InitReporter,
+  elapsed: () => number,
+): Promise<InitPlan> {
+  const d = deps(rawIo);
+  let checks: Check[];
+  if (o.preflightResult) {
+    checks = [...o.preflightResult.checks];
+    if (!o.preflightResult.ok) {
+      reporter.preflight(o.preflightResult, o.tokens.single, elapsed());
+      return { kind: "preflight_failed", checks };
+    }
+  } else {
+    reporter.banner(o.names.instance, o.dryRun, o.source.description);
+    const pre = await preflight({
+      tokens: o.tokens,
+      accountId: o.accountId,
+      fetch: rawIo.fetch,
+      source: o.source,
+      dockerAvailable: d.dockerAvailable,
+      retry,
+    });
+    checks = [...pre.checks];
+    reporter.preflight(pre, o.tokens.single, elapsed());
+    if (!pre.ok) return { kind: "preflight_failed", checks };
   }
 
-  const quota = quotaSummary(o);
-  const { text: quotaText, ...quotaJson } = quota;
+  // Validate explicit Custom Domain flags BEFORE creating any resources (and in --dry-run).
+  let plannedDomains: readonly PlannedDomainTarget[] = o.plannedDomains ?? [];
+  let zonesUnavailable = false;
+  const explicitTargets = targetsFromConfig(o.domains);
+  if (explicitTargets.length > 0 && !o.plannedDomains) {
+    try {
+      const checked = await preflightCustomDomains({
+        api,
+        names: o.names,
+        targets: explicitTargets,
+      });
+      plannedDomains = checked.targets;
+      zonesUnavailable = checked.zonesUnavailable;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const domainCheck: Check = {
+        name: "Custom Domain preflight",
+        ok: false,
+        detail: msg,
+        fix: "verify the hostname belongs to an active Cloudflare zone in this account and is not attached to another Worker",
+      };
+      checks.push(domainCheck);
+      reporter.preflight({ ok: false, checks: [domainCheck] }, o.tokens.single, elapsed());
+      return { kind: "preflight_failed", checks };
+    }
+  }
 
+  const snapshot = await discover(api, o.names);
+
+  // Validate explicit Cloudflare Access flags BEFORE creating any resources (and in --dry-run).
+  let plannedAccess: PlannedAccessConfig | undefined = o.plannedAccess;
+  if (o.access?.enabled && !plannedAccess) {
+    try {
+      plannedAccess = await preflightAccess({
+        api,
+        names: o.names,
+        snapshot,
+        ...(o.domains?.mcp ? { mcpDomainFlag: o.domains.mcp } : {}),
+        config: o.access,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const accessCheck: Check = {
+        name: "Cloudflare Access preflight",
+        ok: false,
+        detail: msg,
+        fix: "enable Cloudflare Zero Trust, ensure an MCP Custom Domain is attached, and grant Account > Access: Apps and Policies > Edit",
+      };
+      checks.push(accessCheck);
+      reporter.preflight({ ok: false, checks: [accessCheck] }, o.tokens.single, elapsed());
+      return { kind: "preflight_failed", checks };
+    }
+  }
+
+  const preserveExistingWorkers = workersComplete(snapshot, o.names);
+  return {
+    kind: "ready",
+    snapshot,
+    preserveExistingWorkers,
+    steps: steps(preserveExistingWorkers),
+    quota: quotaSummary(o.source, o.names, o.quota),
+    alreadyComplete: isComplete(snapshot),
+    plannedDomains,
+    zonesUnavailable,
+    ...(plannedAccess ? { plannedAccess } : {}),
+  };
+}
+
+async function applyInit(
+  plan: Extract<InitPlan, { kind: "ready" }>,
+  ctx: Ctx,
+  rawIo: Io,
+  reporter: InitReporter,
+  elapsed: () => number,
+  setActiveSpin: (spin: SpinnerHandle | undefined) => void,
+  hooks: {
+    readonly setResumeCmd: (cmd: string) => void;
+    readonly emitCredentialsOnce: (banner: string) => boolean;
+    readonly onInterrupt: () => void;
+  },
+): Promise<InitResult> {
+  const { o } = ctx;
+  const d = deps(rawIo);
+  const retry: RetryDeps = { sleep: rawIo.sleep, now: () => rawIo.now().getTime() };
+  ctx.snapshot = plan.snapshot;
+  ctx.session.syncFromSnapshot(plan.snapshot);
+
+  if (plan.alreadyComplete && !o.dryRun) {
+    return { kind: "complete", instance: o.names.instance, snapshot: plan.snapshot };
+  }
+
+  const records: StepRecord[] = [];
   if (o.dryRun) {
-    const lines = all.map((s) => {
+    const lines = plan.steps.map((s) => {
       const state = s.done(ctx.snapshot) ? "exists, skip" : s.kind === "verify" ? "run" : s.kind;
       const cmd = s.args
-        ? `\n           ${wrangler.display.split("/").pop()} ${s.args(ctx, true).map(shellQuote).join(" ")}`
+        ? `\n           ${ctx.session.wrangler.display.split("/").pop()} ${s.args(ctx, true).map(shellQuote).join(" ")}`
         : "";
       records.push({ id: s.id, label: s.label, status: "planned", seconds: 0, detail: state });
       return `  ${s.label.padEnd(38)} ${state}${cmd}`;
     });
-    if (o.json) {
-      out.stdout(
-        `${JSON.stringify({ ok: true, dry_run: true, instance: o.names.instance, steps: records, quota: quotaJson }, null, 2)}\n`,
-      );
-    } else {
-      out.stdout(
-        `Plan for ${o.names.instance} (nothing is created in a dry run):\n${lines.join("\n")}\n\n` +
-          `Workers: ${APPS.map((a) => o.names.worker[a]).join(", ")}; Workflows ${o.names.workflows.join(", ")}.\n` +
-          "Secrets: ingest gets INGEST_WRITE_KEYS only; mcp gets BASIN_ACCOUNT_ID, BASIN_BUCKET, BASIN_SQL_TOKEN, " +
-          "MCP_AUTH_TOKENS; cleanup gets HAPSU_CATALOG_TOKEN, HAPSU_CATALOG_URI, HAPSU_CATALOG_WAREHOUSE.\n" +
-          `Byte quota (${QUOTA_CLASS} Durable Object in ${o.names.worker.ingest}): ${quotaText}.\n`,
-      );
+    for (const target of plan.plannedDomains) {
+      const label = `Custom Domain ${target.app} (${target.hostname})`;
+      const zoneNote = target.zone
+        ? ` (zone ${target.zone.name})`
+        : plan.zonesUnavailable
+          ? " (zone lookup skipped without Zone Read)"
+          : "";
+      const detail = target.alreadyAttached
+        ? `exists, verify${o.domains?.keepWorkersDev ? "" : " & disable workers.dev"}${zoneNote}`
+        : `attach${o.domains?.keepWorkersDev ? "" : " & disable workers.dev"}${zoneNote}`;
+      records.push({
+        id: `domain_${target.app}`,
+        label,
+        status: "planned",
+        seconds: 0,
+        detail,
+      });
+      lines.push(`  ${label.padEnd(38)} ${detail}`);
     }
-    return EXIT_OK;
+    if (plan.plannedAccess) {
+      const p = plan.plannedAccess;
+      const policySummary = buildAccessPolicies(p.allowRules)
+        .map((pol) => pol.name)
+        .join(", ");
+      const appLabel = `Cloudflare Access app (${p.domain})`;
+      const appDetail = p.existingApp
+        ? `exists (${p.existingApp.id}; policies unchanged: ${p.existingApp.policies.join(", ") || "none"})`
+        : `create self_hosted (${policySummary})`;
+      records.push({
+        id: "access_app",
+        label: appLabel,
+        status: "planned",
+        seconds: 0,
+        detail: appDetail,
+      });
+      lines.push(`  ${appLabel.padEnd(38)} ${appDetail}`);
+      const audLabel = `set ACCESS_AUD on ${o.names.worker.mcp}`;
+      const audDetail =
+        p.existingApp && ctx.snapshot.mcpAccessAud === p.existingApp.aud
+          ? "exists, skip"
+          : "patch plain var & disable workers.dev";
+      records.push({
+        id: "access_aud",
+        label: audLabel,
+        status: "planned",
+        seconds: 0,
+        detail: audDetail,
+      });
+      lines.push(`  ${audLabel.padEnd(38)} ${audDetail}`);
+    }
+    return { kind: "dry_run", records, lines, quota: plan.quota };
   }
 
-  for (const step of all) {
-    const start = elapsed();
-    if (step.done(ctx.snapshot)) {
-      records.push({ id: step.id, label: step.label, status: "exists", seconds: 0 });
-      say(`${step.label}: exists, skipped`);
-      continue;
-    }
-    say(`${step.label} ...`);
-    try {
-      const detail = await step.run(ctx);
-      if (step.kind !== "verify") ctx.snapshot = await discover(api, o.names);
-      const took = elapsed() - start;
-      const status =
-        step.kind === "create" ? "created" : step.kind === "deploy" ? "deployed" : "verified";
-      records.push({
-        id: step.id,
-        label: step.label,
-        status,
-        seconds: took / 1000,
-        ...(detail ? { detail } : {}),
-      });
-      say(`${step.label}: ${status} (${seconds(took)})${detail ? ` ${detail}` : ""}`);
-    } catch (err) {
-      const took = elapsed() - start;
-      const message = err instanceof Error ? err.message : String(err);
-      records.push({
-        id: step.id,
-        label: step.label,
-        status: "failed",
-        seconds: took / 1000,
-        detail: message,
-      });
-      return await failed(ctx, out, step, message, records, elapsed());
-    }
-  }
+  const teardownCmd = `hapsu teardown --name ${o.names.instance}`;
+  const currentResumeCmd = () =>
+    resumeCommandFor(o, undefined, undefined, ctx.session.tokens.single);
 
-  const ingestUrl = workerUrl(ctx.snapshot.subdomain, o.names.worker.ingest);
-  const mcpBaseUrl = workerUrl(ctx.snapshot.subdomain, o.names.worker.mcp);
-  const urls = {
-    ingest: ingestUrl,
-    mcp: mcpBaseUrl ? `${mcpBaseUrl}/mcp` : null,
-  };
-  const total = elapsed() / 1000;
-  if (o.json) {
-    out.stdout(
-      `${JSON.stringify(
-        ctx.deployedCredentials
-          ? {
-              ok: true,
-              instance: o.names.instance,
-              project: o.project,
-              urls,
-              credentials: { write_key: creds.writeKey, mcp_token: creds.mcpToken },
-              quota: { ...quotaJson, object_name: quotaObjectName(creds.writeKey) },
-              steps: records,
-              total_seconds: total,
-            }
-          : {
-              ok: true,
-              instance: o.names.instance,
-              project: o.project,
-              urls,
-              credentials_unchanged: true,
-              steps: records,
-              total_seconds: total,
+  for (const step of plan.steps) {
+    let lastBlockerCode: string | undefined;
+    let consecutiveSameCode = 0;
+
+    for (;;) {
+      const start = elapsed();
+      if (step.done(ctx.snapshot)) {
+        ctx.session.markStepCompleted(step.id);
+        upsertStepRecord(records, { id: step.id, label: step.label, status: "exists", seconds: 0 });
+        reporter.stepSkipped(step.label);
+        break;
+      }
+      const spin = reporter.stepStart(step.label);
+      setActiveSpin(spin);
+      try {
+        const detail = await step.run(ctx);
+        if (step.kind !== "verify") {
+          ctx.snapshot = await discover(ctx.session.api, o.names);
+          ctx.session.syncFromSnapshot(ctx.snapshot);
+        }
+        ctx.session.markStepCompleted(step.id);
+        const took = elapsed() - start;
+        const status =
+          step.kind === "create" ? "created" : step.kind === "deploy" ? "deployed" : "verified";
+        upsertStepRecord(records, {
+          id: step.id,
+          label: step.label,
+          status,
+          seconds: took / 1000,
+          ...(detail ? { detail } : {}),
+        });
+        setActiveSpin(undefined);
+        reporter.stepDone(spin, step.label, status, took, detail);
+        break;
+      } catch (err) {
+        setActiveSpin(undefined);
+        const took = elapsed() - start;
+        const message = err instanceof Error ? err.message : String(err);
+        const fullOutput =
+          err instanceof StepError && err.fullOutput !== undefined
+            ? err.fullOutput
+            : err instanceof DeployWorkerError
+              ? err.fullOutput
+              : message;
+        const exitCode =
+          err instanceof StepError || err instanceof DeployWorkerError ? err.exitCode : undefined;
+        const timedOut =
+          err instanceof StepError || err instanceof DeployWorkerError ? err.timedOut : undefined;
+        const status =
+          err instanceof StepError ? err.status : err instanceof ApiError ? err.status : undefined;
+        const codes =
+          err instanceof StepError ? err.codes : err instanceof ApiError ? err.codes : undefined;
+
+        upsertStepRecord(records, {
+          id: step.id,
+          label: step.label,
+          status: "failed",
+          seconds: took / 1000,
+          detail: message,
+        });
+
+        const blocker = classifyStepFailure({
+          stepId: step.id,
+          stepLabel: step.label,
+          output: fullOutput,
+          ...(exitCode !== undefined ? { exitCode } : {}),
+          ...(timedOut ? { timedOut } : {}),
+          ...(status !== undefined ? { status } : {}),
+          ...(codes ? { codes } : {}),
+          accountId: o.accountId,
+          tokenScope: ctx.session.deployTokenScope,
+          upgradedPaidInSession: ctx.session.upgradedPaidInSession,
+        });
+        const remediation = toRemediationJson(blocker, o.names.instance);
+
+        // P0-4: Once Workers are deployed, emit credentials once BEFORE entering any interactive
+        // recovery menu or wait so a crash/SIGKILL/laptop sleep can never lose the keys.
+        if (step.kind === "verify" && ctx.deployedCredentials && !o.json) {
+          hooks.emitCredentialsOnce(
+            "Deployment completed; verification failed. Save these credentials (shown once):",
+          );
+        }
+
+        if (o.ui && !o.nonInteractive && !o.json) {
+          reporter.stepFail(spin, step.label, took, message);
+          // P2 #1: Refresh snapshot BEFORE building the recovery menu so Option A's swap guard
+          // observes any token-bearing resource that succeeded server-side right before failing.
+          ctx.snapshot = await discover(ctx.session.api, o.names).catch(() => ctx.snapshot);
+          ctx.session.syncFromSnapshot(ctx.snapshot);
+          if (blocker.code === lastBlockerCode) consecutiveSameCode += 1;
+          else {
+            lastBlockerCode = blocker.code;
+            consecutiveSameCode = 1;
+          }
+          const action = await remediateStepFailure({
+            ui: o.ui,
+            env: rawIo.env,
+            openBrowser: d.openBrowser,
+            fetch: rawIo.fetch,
+            retry,
+            dockerAvailable: d.dockerAvailable,
+            session: ctx.session,
+            blocker,
+            consecutiveSameCode,
+            teardownOnFailure: o.teardownOnFailure,
+            onSpinner: setActiveSpin,
+            onInterrupt: hooks.onInterrupt,
+          });
+          hooks.setResumeCmd(currentResumeCmd());
+
+          if (action.kind === "retry") {
+            // Re-run discover() before retrying so server-side successes are skipped cleanly (P1-12).
+            ctx.snapshot = await discover(ctx.session.api, o.names).catch(() => ctx.snapshot);
+            ctx.session.syncFromSnapshot(ctx.snapshot);
+            continue;
+          }
+          return await handleFailure(
+            ctx,
+            reporter,
+            spin,
+            step,
+            took,
+            message,
+            records,
+            elapsed(),
+            currentResumeCmd(),
+            teardownCmd,
+            {
+              remediation,
+              emitCredentialsOnce: hooks.emitCredentialsOnce,
+              stepFailAlreadyReported: true,
+              skipTeardownPrompt: action.kind === "stop",
+              explicitStop: action.kind === "stop" && action.explicit,
+              forceTeardownPrompt: action.kind === "teardown",
             },
-        null,
-        2,
-      )}\n`,
+          );
+        }
+
+        return await handleFailure(
+          ctx,
+          reporter,
+          spin,
+          step,
+          took,
+          message,
+          records,
+          elapsed(),
+          currentResumeCmd(),
+          teardownCmd,
+          {
+            remediation,
+            emitCredentialsOnce: hooks.emitCredentialsOnce,
+          },
+        );
+      }
+    }
+  }
+
+  const urls = await resolveEffectiveUrls(ctx.session.api, ctx.snapshot, o.names);
+  return {
+    kind: "applied",
+    snapshot: ctx.snapshot,
+    urls,
+    ...(ctx.deployedCredentials
+      ? { credentials: { write_key: ctx.creds.writeKey, mcp_token: ctx.creds.mcpToken } }
+      : {}),
+    deployedCredentials: ctx.deployedCredentials,
+    quota: plan.quota,
+    records,
+    totalSeconds: elapsed() / 1000,
+  };
+}
+
+function formatDomainLines(outcomes: readonly DomainOutcome[]): string {
+  return outcomes
+    .map(
+      (d) =>
+        `  ${d.app.padEnd(8)} https://${d.hostname}${d.workers_dev_disabled ? " (workers.dev disabled)" : ""}`,
+    )
+    .join("\n");
+}
+
+function formatAccessBlock(access: AccessOutcome): string {
+  const hasServiceTokens = access.policies.some((p) => /service\s*token/i.test(p));
+  const scopeNote = hasServiceTokens
+    ? "  Note        Service Token policy accepts any valid Service Token in this Zero Trust account; narrow to specific tokens in Zero Trust if needed.\n"
+    : "";
+  return (
+    "Cloudflare Access:\n" +
+    `  Domain      https://${access.domain}\n` +
+    `  App         ${access.name} (${access.status})\n` +
+    `  ACCESS_AUD  ${access.aud}${access.aud_set ? " (set on MCP Worker)" : " (not set)"}\n` +
+    `  Policies    ${access.policies.join(", ") || "(unchanged)"}\n` +
+    `  Service Tokens  ${ACCESS_SERVICE_TOKENS_URL}\n` +
+    scopeNote +
+    "\n"
+  );
+}
+
+function formatStaleEnvNote(
+  replacedEnvTokens: readonly string[] = [],
+  oReplaced: readonly string[] = [],
+): string {
+  const all = [...new Set([...oReplaced, ...replacedEnvTokens])];
+  if (all.length === 0) return "";
+  return `Note: your shell environment still holds the old ${all.join(", ")} — update it before running hapsu status, upgrade, or teardown.`;
+}
+
+function deriveReproduceBlock(
+  reproduce: InitOptions["reproduce"],
+  singleToken: boolean,
+  pastedTokens: readonly string[],
+): string {
+  if (!reproduce) return "";
+  const command = singleToken
+    ? reproduce.command
+    : reproduce.command.replace(/\s+--single-token\b/g, "");
+  const notes: string[] = [];
+  if (reproduce.note) notes.push(reproduce.note);
+  const extraPasted = pastedTokens.filter((name) => !reproduce.note?.includes(name));
+  if (extraPasted.length > 0) {
+    notes.push(`Set ${extraPasted.join(", ")} in your environment for non-interactive runs.`);
+  }
+  const noteLine = notes.length > 0 ? `  (${notes.join(" ")})\n` : "";
+  return `\n${reproduce.label}:\n  ${command}\n${noteLine}`;
+}
+
+function renderAppliedTextSummary(
+  result: Extract<InitResult, { kind: "applied" }>,
+  o: InitOptions,
+  out: Io,
+  reporter: InitReporter,
+  options: {
+    readonly credentialsAlreadyPrinted?: boolean;
+    readonly replacedEnvTokens?: readonly string[];
+    readonly singleToken?: boolean;
+    readonly pastedTokens?: readonly string[];
+  } = {},
+): void {
+  const { text: quotaText } = result.quota;
+  reporter.finished(o.names.instance, result.totalSeconds * 1000);
+  const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
+  const staleEnvNote = staleLine ? `\n${staleLine}\n` : "";
+  if (result.credentials) {
+    const reproBlock = deriveReproduceBlock(
+      o.reproduce,
+      options.singleToken ?? o.tokens.single,
+      options.pastedTokens ?? [],
     );
-  } else if (ctx.deployedCredentials) {
+    const domainBlock =
+      result.customDomains && result.customDomains.length > 0
+        ? `Custom Domains:\n${formatDomainLines(result.customDomains)}\n\n`
+        : "";
+    const accessBlock = result.access ? formatAccessBlock(result.access) : "";
+    const accessProtected = Boolean(result.access) || isMcpAccessProtected(result.snapshot);
+    const credBlock = options.credentialsAlreadyPrinted
+      ? "Credentials were already printed above (keep them in a secret manager).\n\n"
+      : "Credentials, shown once (Hapsu stores no copy; keep them in a secret manager):\n" +
+        `  Write key   ${result.credentials.write_key}\n  MCP token   ${result.credentials.mcp_token}\n\n`;
     out.stdout(
-      `\nHapsu instance ${o.names.instance} is ready (${seconds(total * 1000)} total).\n\n` +
-        `  Ingest URL  ${urls.ingest}\n  MCP URL     ${urls.mcp}\n  Project     ${o.project}\n\n` +
-        "Credentials, shown once (Hapsu stores no copy; keep them in a secret manager):\n" +
-        `  Write key   ${creds.writeKey}\n  MCP token   ${creds.mcpToken}\n\n` +
+      `\nHapsu instance ${o.names.instance} is ready (${seconds(result.totalSeconds * 1000)} total).\n\n` +
+        `  Ingest URL  ${result.urls.ingest}\n  MCP URL     ${result.urls.mcp}\n  Project     ${o.project}\n\n` +
+        domainBlock +
+        accessBlock +
+        credBlock +
         `Spend bound: ${quotaText}. Over it, ingest answers 429 quota_exceeded.\n` +
         "  Per deployment: the QUOTA_DAILY_BYTES / QUOTA_HOURLY_BYTES vars of the ingest Worker.\n" +
-        `  Per key: dashboard > Durable Objects > ${quotaNamespace(ctx.snapshot, o.names)?.name || `${o.names.worker.ingest}_${QUOTA_CLASS}`} > Data Studio,\n` +
-        `  object ${quotaObjectName(creds.writeKey)} (tables usage, budget).\n\n` +
+        `  Per key: dashboard > Durable Objects > ${quotaNamespace(result.snapshot, o.names)?.name || `${o.names.worker.ingest}_${QUOTA_CLASS}`} > Data Studio,\n` +
+        `  object ${quotaObjectName(result.credentials.write_key)} (tables usage, budget).\n` +
+        staleEnvNote +
+        reproBlock +
+        "\n" +
         snippets({
-          ingest: urls.ingest as string,
-          mcp: urls.mcp as string,
-          writeKey: creds.writeKey,
-          mcpToken: creds.mcpToken,
+          ingest: result.urls.ingest as string,
+          mcp: result.urls.mcp as string,
+          writeKey: result.credentials.write_key,
+          mcpToken: result.credentials.mcp_token,
           names: o.names,
+          accessProtected,
         }),
     );
   } else {
+    const accessBlock = result.access ? `\n${formatAccessBlock(result.access)}` : "";
     out.stdout(
-      `\nHapsu instance ${o.names.instance} is ready (${seconds(total * 1000)} total).\n` +
+      `\nHapsu instance ${o.names.instance} is ready (${seconds(result.totalSeconds * 1000)} total).\n` +
+        (result.customDomains && result.customDomains.length > 0
+          ? `  Ingest URL  ${result.urls.ingest}\n  MCP URL     ${result.urls.mcp}\n`
+          : "") +
+        accessBlock +
+        staleEnvNote +
         "Existing Workers, variables, workers.dev settings and credentials were left unchanged.\n",
     );
   }
-  return EXIT_OK;
 }
 
-async function failed(
+async function handleFailure(
   ctx: Ctx,
-  out: Io,
+  reporter: InitReporter,
+  spin: SpinnerHandle,
   step: Step,
+  stepTookMs: number,
   message: string,
   records: StepRecord[],
   elapsedMs: number,
-): Promise<number> {
-  const { o, io } = ctx;
+  resumeCmd: string,
+  teardownCmd: string,
+  options: {
+    readonly remediation?: RemediationJson;
+    readonly emitCredentialsOnce?: (banner: string) => boolean;
+    readonly stepFailAlreadyReported?: boolean;
+    readonly skipTeardownPrompt?: boolean;
+    readonly explicitStop?: boolean;
+    readonly forceTeardownPrompt?: boolean;
+  } = {},
+): Promise<Extract<InitResult, { kind: "failed" }>> {
+  const { o, session } = ctx;
+  const io = session.progressIo;
+  const out = session.outIo;
   const deployed = step.kind === "verify";
   const credentials =
     deployed && ctx.deployedCredentials
@@ -767,34 +1492,60 @@ async function failed(
       : undefined;
   // Emit before optional teardown: even a failure of teardown must not lose the keys.
   if (credentials && !o.json) {
-    out.stdout(
-      `Deployment completed; verification failed. Save these credentials (shown once):\n` +
-        `  Write key   ${credentials.write_key}\n  MCP token   ${credentials.mcp_token}\n`,
-    );
-  }
-  io.stderr(`error: step "${step.label}" failed:\n${message.replace(/^/gm, "  ")}\n`);
-  const snapshot = await discover(ctx.api, o.names).catch(() => ctx.snapshot);
-  const have = existing(snapshot, o.names);
-  io.stderr(
-    `\nWhat exists of ${o.names.instance} now:\n${have.length ? have.map((l) => `  ${l}`).join("\n") : "  nothing"}\n` +
-      `\nRe-run the same command to resume:  hapsu cf init --name ${o.names.instance}\n` +
-      `Or remove everything:               hapsu cf teardown --name ${o.names.instance}\n`,
-  );
-  let tornDown: boolean | undefined;
-  if (have.length > 0) {
-    let go = o.teardownOnFailure;
-    if (!go && ctx.io.interactive && !o.json) {
-      const answer = await ctx.io.prompt(
-        `Tear down ${o.names.instance} now? Type the instance name to delete it, or press Enter to keep it for a resume: `,
+    if (options.emitCredentialsOnce) {
+      options.emitCredentialsOnce(
+        "Deployment completed; verification failed. Save these credentials (shown once):",
       );
-      go = answer.trim() === o.names.instance;
+    } else {
+      out.stdout(
+        `Deployment completed; verification failed. Save these credentials (shown once):\n` +
+          `  Write key   ${credentials.write_key}\n  MCP token   ${credentials.mcp_token}\n`,
+      );
+    }
+  }
+  if (!options.stepFailAlreadyReported) {
+    reporter.stepFail(spin, step.label, stepTookMs, message);
+  }
+  const snapshot = await discover(session.api, o.names).catch(() => ctx.snapshot);
+  const have = existing(snapshot, o.names);
+  reporter.recovery(o.names.instance, have, resumeCmd, teardownCmd);
+  if (!o.json) {
+    const staleLine = formatStaleEnvNote(session.replacedEnvTokens, o.replacedEnvTokens);
+    if (staleLine) {
+      if (o.ui) o.ui.warn(staleLine);
+      else io.stderr(`${staleLine}\n`);
+    }
+  }
+
+  let tornDown = false;
+  if (have.length > 0) {
+    // P0-1: In guided mode, never auto-teardown on Ctrl+C / implicit stop / Enter default.
+    // Only an explicit "Stop & tear down (--teardown-on-failure)" choice (or non-interactive mode)
+    // skips the typed-name confirmation.
+    let go = options.forceTeardownPrompt
+      ? false
+      : options.skipTeardownPrompt
+        ? o.teardownOnFailure && options.explicitStop === true
+        : o.teardownOnFailure;
+    if (
+      options.forceTeardownPrompt ||
+      (!go && !options.skipTeardownPrompt && !o.nonInteractive && io.interactive && !o.json)
+    ) {
+      // P0-5: Teardown ALWAYS requires typing the exact instance name interactively.
+      go = await reporter.promptTeardown(o.names.instance);
     }
     if (go) {
-      io.stderr(`Tearing down ${o.names.instance} ...\n`);
+      reporter.tearingDown(o.names.instance);
       const code = await runTeardown(
-        { names: o.names, tokens: o.tokens, accountId: o.accountId, source: o.source, json: false },
+        {
+          names: o.names,
+          tokens: session.tokens,
+          accountId: o.accountId,
+          source: o.source,
+          json: false,
+        },
         // Its report goes to stderr: stdout carries init's own result (maybe JSON).
-        { ...ctx.io, stdout: ctx.io.stderr },
+        { ...io, stdout: io.stderr },
         true,
       ).catch((err: unknown) => {
         io.stderr(`teardown failed: ${err instanceof Error ? err.message : String(err)}\n`);
@@ -803,10 +1554,1014 @@ async function failed(
       tornDown = code === EXIT_OK;
     }
   }
-  if (o.json) {
-    out.stdout(
-      `${JSON.stringify({ ok: false, deployment_complete: deployed, verified: false, credentials, instance: o.names.instance, failed_step: step.id, steps: records, total_seconds: elapsedMs / 1000, torn_down: tornDown ?? false }, null, 2)}\n`,
-    );
-  }
-  return EXIT_FAILED;
+  reporter.failedEnd();
+  return {
+    kind: "failed",
+    deployed,
+    ...(credentials ? { credentials } : {}),
+    failedStepId: step.id,
+    error: message,
+    ...(options.remediation ? { remediation: options.remediation } : {}),
+    records,
+    totalSeconds: elapsedMs / 1000,
+    tornDown,
+  };
 }
+
+function renderInitResult(
+  result: InitResult,
+  o: InitOptions,
+  io: Io,
+  out: Io,
+  reporter: InitReporter,
+  options: {
+    readonly credentialsAlreadyPrinted?: boolean;
+    readonly replacedEnvTokens?: readonly string[];
+    readonly prePrintedEnvTokens?: ReadonlySet<string>;
+    readonly singleToken?: boolean;
+    readonly pastedTokens?: readonly string[];
+  } = {},
+): number {
+  switch (result.kind) {
+    case "preflight_failed":
+      if (o.json) {
+        const firstBlocker = result.checks.find((c) => !c.ok && c.blocker);
+        const remediation = firstBlocker?.blocker
+          ? toRemediationJson(
+              buildPreflightBlocker(firstBlocker.blocker, {
+                accountId: o.accountId,
+                ...(o.deployTokenScope ? { tokenScope: o.deployTokenScope } : {}),
+                ...(firstBlocker.detail ? { detail: firstBlocker.detail } : {}),
+              }),
+              o.names.instance,
+            )
+          : undefined;
+        out.stdout(
+          `${JSON.stringify(
+            {
+              ok: false,
+              stage: "preflight",
+              checks: result.checks,
+              ...(remediation ? { remediation } : {}),
+            },
+            null,
+            2,
+          )}\n`,
+        );
+      }
+      return EXIT_FAILED;
+
+    case "complete": {
+      const fail = result.postDeployFailure;
+      if (fail) {
+        if (o.json) {
+          out.stdout(
+            `${JSON.stringify(
+              {
+                ok: false,
+                deployment_complete: true,
+                verified: true,
+                instance: result.instance,
+                status: "complete",
+                ...(result.urls ? { urls: result.urls } : {}),
+                ...(result.customDomains && result.customDomains.length > 0
+                  ? { custom_domains: result.customDomains }
+                  : {}),
+                ...(result.access ? { access: result.access } : {}),
+                failed_step: fail.stepId,
+                error: fail.error,
+                ...(result.records ? { steps: result.records } : {}),
+                ...(result.totalSeconds !== undefined
+                  ? { total_seconds: result.totalSeconds }
+                  : {}),
+                torn_down: fail.tornDown,
+              },
+              null,
+              2,
+            )}\n`,
+          );
+        } else {
+          if (result.customDomains && result.customDomains.length > 0) {
+            out.stdout(
+              `\nCustom Domains configured before error:\n${formatDomainLines(result.customDomains)}\n`,
+            );
+          }
+          if (result.access) out.stdout(`\n${formatAccessBlock(result.access)}`);
+          if (result.urls && (result.urls.ingest || result.urls.mcp)) {
+            out.stdout(
+              (result.urls.ingest ? `  Ingest URL  ${result.urls.ingest}\n` : "") +
+                (result.urls.mcp ? `  MCP URL     ${result.urls.mcp}\n` : ""),
+            );
+          }
+          if (o.ui) {
+            o.ui.error(`${fail.stepLabel} failed: ${fail.error}`);
+            o.ui.info(`Retry with: ${fail.retryCommand}`);
+            const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
+            if (staleLine) o.ui.warn(staleLine);
+            o.ui.cancel(`${fail.stepLabel} did not complete.`);
+          } else {
+            io.stderr(`error: ${fail.stepLabel} failed: ${fail.error}\n`);
+            io.stderr(`Retry with: ${fail.retryCommand}\n`);
+            const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
+            if (staleLine) io.stderr(`${staleLine}\n`);
+          }
+        }
+        return fail.failExit ? EXIT_FAILED : EXIT_OK;
+      }
+      if ((result.customDomains && result.customDomains.length > 0) || result.access) {
+        if (o.json) {
+          out.stdout(
+            `${JSON.stringify(
+              {
+                ok: true,
+                instance: result.instance,
+                status: "complete",
+                urls: result.urls,
+                ...(result.customDomains && result.customDomains.length > 0
+                  ? { custom_domains: result.customDomains }
+                  : {}),
+                ...(result.access ? { access: result.access } : {}),
+                ...(result.records ? { steps: result.records } : {}),
+                ...(result.totalSeconds !== undefined
+                  ? { total_seconds: result.totalSeconds }
+                  : {}),
+              },
+              null,
+              2,
+            )}\n`,
+          );
+        } else {
+          reporter.finished(result.instance, (result.totalSeconds ?? 0) * 1000);
+          const parts: string[] = [];
+          if (result.customDomains && result.customDomains.length > 0) {
+            parts.push(
+              `Custom Domains configured for ${result.instance}:\n${formatDomainLines(result.customDomains)}\n`,
+            );
+          }
+          if (result.access) {
+            parts.push(formatAccessBlock(result.access).trimEnd());
+          }
+          const urlLines =
+            (result.urls?.ingest ? `  Ingest URL  ${result.urls.ingest}\n` : "") +
+            (result.urls?.mcp ? `  MCP URL     ${result.urls.mcp}\n` : "");
+          const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
+          const staleBlock = staleLine ? `\n${staleLine}\n` : "";
+          out.stdout(
+            `\n${parts.join("\n")}\n${urlLines ? `\n${urlLines}` : ""}${staleBlock}\nExisting Workers, secrets, and credentials were left unchanged.\n`,
+          );
+        }
+        return EXIT_OK;
+      }
+      reporter.alreadyComplete(result.instance);
+      if (!o.json) {
+        const staleLine = formatStaleEnvNote(options.replacedEnvTokens, o.replacedEnvTokens);
+        if (staleLine) {
+          if (o.ui) o.ui.warn(staleLine);
+          else io.stderr(`${staleLine}\n`);
+        }
+      }
+      if (o.json) {
+        out.stdout(
+          `${JSON.stringify({ ok: true, instance: result.instance, status: "complete" }, null, 2)}\n`,
+        );
+      }
+      return EXIT_OK;
+    }
+
+    case "dry_run": {
+      const { text: quotaText, ...quotaJson } = result.quota;
+      if (o.json) {
+        out.stdout(
+          `${JSON.stringify({ ok: true, dry_run: true, instance: o.names.instance, steps: result.records, quota: quotaJson }, null, 2)}\n`,
+        );
+      } else {
+        const reproBlock = o.reproduce
+          ? `\n${o.reproduce.label}:\n  ${o.reproduce.command}\n${o.reproduce.note ? `  (${o.reproduce.note})\n` : ""}`
+          : "";
+        out.stdout(
+          `Plan for ${o.names.instance} (nothing is created in a dry run):\n${result.lines.join("\n")}\n\n` +
+            `Workers: ${APPS.map((a) => o.names.worker[a]).join(", ")}; Workflows ${o.names.workflows.join(", ")}.\n` +
+            "Secrets: ingest gets INGEST_WRITE_KEYS only; mcp gets BASIN_ACCOUNT_ID, BASIN_BUCKET, BASIN_SQL_TOKEN, " +
+            "MCP_AUTH_TOKENS; jobs gets HAPSU_CATALOG_TOKEN, HAPSU_CATALOG_URI, HAPSU_CATALOG_WAREHOUSE.\n" +
+            `Byte quota (${QUOTA_CLASS} Durable Object in ${o.names.worker.ingest}): ${quotaText}.\n` +
+            reproBlock,
+        );
+        reporter.dryRunFinished();
+      }
+      return EXIT_OK;
+    }
+
+    case "failed":
+      if (o.json) {
+        out.stdout(
+          `${JSON.stringify(
+            {
+              ok: false,
+              deployment_complete: result.deployed,
+              verified: false,
+              credentials: result.credentials,
+              instance: o.names.instance,
+              failed_step: result.failedStepId,
+              ...(result.error ? { error: result.error } : {}),
+              ...(result.remediation ? { remediation: result.remediation } : {}),
+              steps: result.records,
+              total_seconds: result.totalSeconds,
+              torn_down: result.tornDown,
+            },
+            null,
+            2,
+          )}\n`,
+        );
+      }
+      return EXIT_FAILED;
+
+    case "applied": {
+      const { text: _quotaText, ...quotaJson } = result.quota;
+      const fail = result.postDeployFailure;
+      if (o.json) {
+        const basePayload = {
+          ok: !fail,
+          ...(fail ? { deployment_complete: true, verified: true } : {}),
+          instance: o.names.instance,
+          project: o.project,
+          urls: result.urls,
+          ...(result.customDomains && result.customDomains.length > 0
+            ? { custom_domains: result.customDomains }
+            : {}),
+          ...(result.access ? { access: result.access } : {}),
+          ...(result.credentials
+            ? {
+                credentials: result.credentials,
+                quota: {
+                  ...quotaJson,
+                  object_name: quotaObjectName(result.credentials.write_key),
+                },
+              }
+            : { credentials_unchanged: true }),
+          ...(fail
+            ? {
+                failed_step: fail.stepId,
+                error: fail.error,
+                torn_down: fail.tornDown,
+              }
+            : {}),
+          steps: result.records,
+          total_seconds: result.totalSeconds,
+        };
+        out.stdout(`${JSON.stringify(basePayload, null, 2)}\n`);
+        return fail?.failExit ? EXIT_FAILED : EXIT_OK;
+      }
+
+      if (result.summaryAlreadyPrinted) {
+        // Core summary (and credentials) were already printed immediately after deploy.
+        const hasDomains = Boolean(result.customDomains && result.customDomains.length > 0);
+        if (hasDomains && result.customDomains) {
+          out.stdout(
+            `\nCustom Domains attached — updated endpoints:\n${formatDomainLines(result.customDomains)}\n\n` +
+              (result.urls.ingest ? `  Ingest URL  ${result.urls.ingest}\n` : "") +
+              (result.urls.mcp ? `  MCP URL     ${result.urls.mcp}\n` : ""),
+          );
+        }
+        if (result.access) {
+          out.stdout(`\n${formatAccessBlock(result.access)}`);
+        }
+        const postReplaced = (options.replacedEnvTokens ?? []).filter(
+          (k) => !options.prePrintedEnvTokens?.has(k),
+        );
+        if (postReplaced.length > 0) {
+          out.stdout(
+            `\nNote: your shell environment still holds the old ${postReplaced.join(", ")} — update it before running hapsu status, upgrade, or teardown.\n`,
+          );
+        }
+        if (
+          (hasDomains || result.access) &&
+          result.credentials &&
+          result.urls.ingest &&
+          result.urls.mcp &&
+          !fail
+        ) {
+          out.stdout(
+            `\n${snippets({
+              ingest: result.urls.ingest,
+              mcp: result.urls.mcp,
+              writeKey: result.credentials.write_key,
+              mcpToken: result.credentials.mcp_token,
+              names: o.names,
+              accessProtected: Boolean(result.access) || isMcpAccessProtected(result.snapshot),
+            })}`,
+          );
+        }
+        if (fail) {
+          if (o.ui) {
+            o.ui.warn(`${fail.stepLabel} did not complete: ${fail.error}`);
+            o.ui.info(`Your instance is live. Retry with: ${fail.retryCommand}`);
+          } else {
+            io.stderr(`error: ${fail.stepLabel} failed: ${fail.error}\n`);
+            io.stderr(`Retry with: ${fail.retryCommand}\n`);
+          }
+          return fail.failExit ? EXIT_FAILED : EXIT_OK;
+        }
+        if ((hasDomains || result.access) && o.ui) {
+          o.ui.outro(
+            hasDomains && result.access
+              ? `Edge hardening (Custom Domains + Cloudflare Access) ready for ${o.names.instance}.`
+              : result.access
+                ? `Cloudflare Access ready for ${o.names.instance}.`
+                : `Custom Domains ready for ${o.names.instance}.`,
+          );
+        }
+        return EXIT_OK;
+      }
+
+      // Summary was not pre-printed (e.g. non-interactive / explicit post-deploy flags).
+      if (!fail?.tornDown) {
+        renderAppliedTextSummary(result, o, out, reporter, {
+          ...(options.credentialsAlreadyPrinted ? { credentialsAlreadyPrinted: true } : {}),
+          ...(options.replacedEnvTokens ? { replacedEnvTokens: options.replacedEnvTokens } : {}),
+          ...(options.singleToken !== undefined ? { singleToken: options.singleToken } : {}),
+          ...(options.pastedTokens ? { pastedTokens: options.pastedTokens } : {}),
+        });
+      }
+      if (fail) {
+        if (o.ui) {
+          o.ui.error(`${fail.stepLabel} failed: ${fail.error}`);
+          if (!fail.tornDown) o.ui.info(`Retry with: ${fail.retryCommand}`);
+          o.ui.cancel(`${fail.stepLabel} did not complete.`);
+        } else {
+          io.stderr(`error: ${fail.stepLabel} failed: ${fail.error}\n`);
+          if (!fail.tornDown) io.stderr(`Retry with: ${fail.retryCommand}\n`);
+        }
+        return fail.failExit ? EXIT_FAILED : EXIT_OK;
+      }
+      return EXIT_OK;
+    }
+  }
+}
+
+export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
+  const d = deps(rawIo);
+  const creds = generateCredentials(d.randomBytes);
+  const baseSecrets = {
+    deploy: o.tokens.deploy,
+    data: o.tokens.data,
+    sql: o.tokens.sql,
+    account: o.accountId,
+  };
+  // Progress and errors never show the new credentials; only the final summary (`out`) does.
+  const progressRedactor = o.redactor ?? new Redactor(baseSecrets);
+  progressRedactor.add("deploy", o.tokens.deploy);
+  progressRedactor.add("data", o.tokens.data);
+  progressRedactor.add("sql", o.tokens.sql);
+  progressRedactor.add("account", o.accountId);
+  progressRedactor.add("write-key", creds.writeKey);
+  progressRedactor.add("mcp-token", creds.mcpToken);
+
+  const outRedactor = new Redactor(baseSecrets);
+  const retry: RetryDeps = { sleep: rawIo.sleep, now: () => rawIo.now().getTime() };
+  const initialEnvTokens = new Set(
+    ["CLOUDFLARE_API_TOKEN", "CF_API_TOKEN", "HAPSU_DATA_TOKEN", "HAPSU_SQL_TOKEN"].filter((k) =>
+      Boolean(rawIo.env[k]?.trim()),
+    ),
+  );
+  const session = new InitSession({
+    accountId: o.accountId,
+    ...(o.accountName ? { accountName: o.accountName } : {}),
+    tokens: o.tokens,
+    ...(o.deployTokenScope ? { deployTokenScope: o.deployTokenScope } : {}),
+    rawIo,
+    progressRedactor,
+    outRedactor,
+    retry,
+    wranglerFactory: (c) => d.wrangler(o.source.wranglerCommand, c),
+    initialEnvTokens,
+  });
+  if (o.upgradedPaidInSession) session.markUpgradedPaid();
+
+  const t0 = rawIo.now().getTime();
+  const elapsed = () => rawIo.now().getTime() - t0;
+  const reporter = o.ui ? createUiReporter(o.ui) : createPlainReporter(session.progressIo, elapsed);
+
+  const plan = await planInit(o, rawIo, session.api, retry, reporter, elapsed);
+  if (plan.kind === "preflight_failed") {
+    return renderInitResult(plan, o, session.progressIo, session.outIo, reporter);
+  }
+  session.syncFromSnapshot(plan.snapshot);
+  const ctx: Ctx = {
+    o,
+    session,
+    creds,
+    deployedCredentials: false,
+    snapshot: plan.snapshot,
+  };
+
+  // Single unified SIGINT guard spanning BOTH core deploy AND post-deploy steps (D9/D10),
+  // installed for every real (non-dry-run) run so Ctrl+C during any spinner never loses keys.
+  let resumeCmd = resumeCommandFor(o, undefined, undefined, session.tokens.single);
+  const setResumeCmd = (next: string) => {
+    resumeCmd = next;
+  };
+  const teardownCmd = `hapsu teardown --name ${o.names.instance}`;
+  let activeSpin: SpinnerHandle | undefined;
+  let credentialsEmitted = false;
+  const setActiveSpin = (spin: SpinnerHandle | undefined) => {
+    activeSpin = spin;
+  };
+  const emitCredentialsOnce = (banner: string): boolean => {
+    if (!ctx.deployedCredentials || credentialsEmitted || o.json) return false;
+    credentialsEmitted = true;
+    session.outIo.stdout(
+      `${banner}\n` + `  Write key   ${ctx.creds.writeKey}\n  MCP token   ${ctx.creds.mcpToken}\n`,
+    );
+    return true;
+  };
+  const onSignal = (code: number) => () => {
+    activeSpin?.cancel("Interrupted");
+    activeSpin = undefined;
+    if (ctx.deployedCredentials && !credentialsEmitted) {
+      credentialsEmitted = true;
+      if (o.json) {
+        session.outIo.stdout(
+          `${JSON.stringify(
+            {
+              ok: false,
+              interrupted: true,
+              deployment_complete: true,
+              instance: o.names.instance,
+              credentials: { write_key: ctx.creds.writeKey, mcp_token: ctx.creds.mcpToken },
+            },
+            null,
+            2,
+          )}\n`,
+        );
+      } else {
+        session.outIo.stdout(
+          `Interrupted after deploy. Save these credentials (shown once):\n` +
+            `  Write key   ${ctx.creds.writeKey}\n  MCP token   ${ctx.creds.mcpToken}\n`,
+        );
+      }
+    }
+    reporter.interrupted(o.names.instance, resumeCmd, teardownCmd);
+    process.exit(code);
+  };
+  const onSigint = onSignal(130);
+  const signalHandlers: readonly [NodeJS.Signals, () => void][] = [
+    ["SIGINT", onSigint],
+    ["SIGTERM", onSignal(143)],
+    ["SIGHUP", onSignal(129)],
+  ];
+  const installSignals = !o.dryRun;
+  if (installSignals) {
+    for (const [sig, fn] of signalHandlers) process.once(sig, fn);
+  }
+
+  try {
+    let result = await applyInit(plan, ctx, rawIo, reporter, elapsed, setActiveSpin, {
+      setResumeCmd,
+      emitCredentialsOnce,
+      onInterrupt: onSigint,
+    });
+
+    // In guided interactive mode without explicit post-deploy flags, print the full deploy summary
+    // and credentials BEFORE running optional post-deploy prompts/spinners so SIGHUP, crashes,
+    // or Ctrl+C during zone/Access lookup can never lose newly generated credentials.
+    const hasExplicitPostDeploy =
+      plan.plannedDomains.length > 0 || plan.plannedAccess !== undefined;
+    const prePrintedEnvTokens = new Set<string>();
+    if (result.kind === "applied" && !o.json && o.ui && !hasExplicitPostDeploy) {
+      for (const k of session.replacedEnvTokens) prePrintedEnvTokens.add(k);
+      renderAppliedTextSummary(result, o, session.outIo, reporter, {
+        credentialsAlreadyPrinted: credentialsEmitted,
+        replacedEnvTokens: session.replacedEnvTokens,
+        singleToken: session.tokens.single,
+        pastedTokens: session.pastedTokens,
+      });
+      credentialsEmitted = true;
+      result = { ...result, summaryAlreadyPrinted: true };
+    }
+
+    const finalResult = await runPostDeploySteps(
+      result,
+      {
+        o,
+        session,
+        rawIo,
+        reporter,
+        elapsed,
+        plannedDomains: plan.plannedDomains,
+        ...(plan.plannedAccess ? { plannedAccess: plan.plannedAccess } : {}),
+        setActiveSpin,
+        setResumeCmd,
+        onInterrupt: onSigint,
+        summaryAlreadyPrinted: result.kind === "applied" && result.summaryAlreadyPrinted === true,
+      },
+      [customDomainsPostDeployStep, cloudflareAccessPostDeployStep],
+    );
+    if (!o.dryRun && (finalResult.kind === "applied" || finalResult.kind === "complete")) {
+      recordInstanceInLocalConfig(rawIo, {
+        accountId: o.accountId,
+        ...(o.accountName ? { accountName: o.accountName } : {}),
+        tokenScope: session.deployTokenScope,
+        instanceName: o.names.instance,
+        singleToken: session.tokens.single,
+      });
+    }
+    return renderInitResult(finalResult, o, session.progressIo, session.outIo, reporter, {
+      credentialsAlreadyPrinted: credentialsEmitted,
+      replacedEnvTokens: session.replacedEnvTokens,
+      prePrintedEnvTokens,
+      singleToken: session.tokens.single,
+      pastedTokens: session.pastedTokens,
+    });
+  } finally {
+    if (installSignals) {
+      for (const [sig, fn] of signalHandlers) process.removeListener(sig, fn);
+    }
+  }
+}
+
+/**
+ * Resolves the effective ingest and MCP URLs from a snapshot using the shared `workerIngressUrl`
+ * logic (preferring newly attached Custom Domains, then existing Custom Domains, then `workers.dev`
+ * only when enabled).
+ */
+async function resolveEffectiveUrls(
+  api: CloudflareApi,
+  snapshot: Snapshot,
+  names: InstanceNames,
+  preferred?: { readonly ingest?: string; readonly mcp?: string },
+): Promise<{ readonly ingest: string | null; readonly mcp: string | null }> {
+  const [ingestDev, mcpDev] = await Promise.all([
+    snapshot.workers.ingest
+      ? api.workerSubdomainEnabled(names.worker.ingest).catch(() => null)
+      : Promise.resolve(null),
+    snapshot.workers.mcp
+      ? api.workerSubdomainEnabled(names.worker.mcp).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  const ingest = workerIngressUrl(snapshot, names.worker.ingest, ingestDev, preferred?.ingest);
+  const mcpBase = workerIngressUrl(snapshot, names.worker.mcp, mcpDev, preferred?.mcp);
+  return {
+    ingest,
+    mcp: mcpBase ? `${mcpBase}/mcp` : null,
+  };
+}
+
+// --- Post-Deploy Step Framework (D9 Custom Domains, D10 Cloudflare Access) ------------------
+
+interface PostDeployContext {
+  readonly o: InitOptions;
+  readonly session: InitSession;
+  readonly rawIo: Io;
+  readonly reporter: InitReporter;
+  readonly elapsed: () => number;
+  readonly plannedDomains: readonly PlannedDomainTarget[];
+  readonly plannedAccess?: PlannedAccessConfig;
+  readonly setActiveSpin: (spin: SpinnerHandle | undefined) => void;
+  readonly setResumeCmd: (cmd: string) => void;
+  readonly onInterrupt: () => void;
+  readonly summaryAlreadyPrinted: boolean;
+}
+
+interface PostDeployState {
+  snapshot: Snapshot;
+  urls: { readonly ingest: string | null; readonly mcp: string | null };
+  records: StepRecord[];
+  customDomains: DomainOutcome[];
+  access?: AccessOutcome;
+  /** Tracks whether interactive Custom Domain setup kept workers.dev enabled (blocks Access). */
+  keptWorkersDev?: boolean;
+  failure?: PostDeployFailure;
+}
+
+interface PostDeployStep {
+  readonly id: string;
+  run(
+    ctx: PostDeployContext,
+    state: PostDeployState,
+    baseKind: "applied" | "complete",
+  ): Promise<void>;
+}
+
+async function runPostDeploySteps(
+  result: InitResult,
+  ctx: PostDeployContext,
+  postSteps: readonly PostDeployStep[],
+): Promise<InitResult> {
+  if (result.kind !== "applied" && result.kind !== "complete") return result;
+
+  const state: PostDeployState = {
+    snapshot: result.snapshot,
+    urls: result.kind === "applied" ? result.urls : { ingest: null, mcp: null },
+    records: result.kind === "applied" ? [...result.records] : [],
+    customDomains: [],
+  };
+
+  for (const step of postSteps) {
+    if (state.failure) break;
+    await step.run(ctx, state, result.kind);
+  }
+
+  // If a required (explicit-flag) post-deploy step failed on a fresh deploy with
+  // --teardown-on-failure, clean up. Never tear down on an optional interactively chosen step
+  // whose core deploy summary was already emitted as live (P2-A).
+  if (state.failure?.failExit && result.kind === "applied" && ctx.o.teardownOnFailure) {
+    ctx.reporter.tearingDown(ctx.o.names.instance);
+    const code = await runTeardown(
+      {
+        names: ctx.o.names,
+        tokens: ctx.session.tokens,
+        accountId: ctx.o.accountId,
+        source: ctx.o.source,
+        json: false,
+      },
+      { ...ctx.session.progressIo, stdout: ctx.session.progressIo.stderr },
+      true,
+    ).catch((err: unknown) => {
+      ctx.session.progressIo.stderr(
+        `teardown failed: ${err instanceof Error ? err.message : String(err)}\n`,
+      );
+      return EXIT_FAILED;
+    });
+    state.failure = { ...state.failure, tornDown: code === EXIT_OK };
+  }
+
+  if (result.kind === "applied") {
+    return {
+      ...result,
+      snapshot: state.snapshot,
+      urls: state.urls,
+      records: state.records,
+      ...(state.customDomains.length > 0 ? { customDomains: state.customDomains } : {}),
+      ...(state.access ? { access: state.access } : {}),
+      ...(state.failure ? { postDeployFailure: state.failure } : {}),
+      totalSeconds: ctx.elapsed() / 1000,
+    };
+  }
+  return {
+    ...result,
+    snapshot: state.snapshot,
+    ...(state.customDomains.length > 0 || state.access || state.failure
+      ? { urls: state.urls }
+      : {}),
+    ...(state.customDomains.length > 0 ? { customDomains: state.customDomains } : {}),
+    ...(state.access ? { access: state.access } : {}),
+    ...(state.records.length > 0 ? { records: state.records } : {}),
+    ...(state.failure ? { postDeployFailure: state.failure } : {}),
+    totalSeconds: ctx.elapsed() / 1000,
+  };
+}
+
+const customDomainsPostDeployStep: PostDeployStep = {
+  id: "custom_domains",
+  async run(ctx, state, baseKind) {
+    const { o, session, rawIo, reporter, elapsed, setActiveSpin } = ctx;
+    const d = deps(rawIo);
+    const explicitMode = ctx.plannedDomains.length > 0;
+    let targets: readonly PlannedDomainTarget[];
+    let disableWorkersDev: boolean;
+
+    if (explicitMode) {
+      targets = ctx.plannedDomains;
+      disableWorkersDev = o.domains?.keepWorkersDev !== true;
+    } else if (o.ui) {
+      try {
+        const choice = await promptCustomDomains({
+          api: session.api,
+          session,
+          openBrowser: d.openBrowser,
+          env: rawIo.env,
+          onInterrupt: ctx.onInterrupt,
+          ui: o.ui,
+          names: o.names,
+          snapshot: state.snapshot,
+          alreadyComplete: baseKind === "complete",
+          ...(o.domains?.keepWorkersDev ? { keepWorkersDev: true } : {}),
+          onSpinner: setActiveSpin,
+        });
+        targets = choice.targets;
+        disableWorkersDev = choice.disableWorkersDev;
+      } catch (err) {
+        if (err instanceof CancelledError) {
+          o.ui.info("Custom Domain setup skipped — your instance is still ready.");
+          return;
+        }
+        throw err;
+      }
+    } else {
+      return;
+    }
+
+    if (targets.length === 0) return;
+
+    const chosenIngest = targets.find((t) => t.app === "ingest")?.hostname;
+    const chosenMcp = targets.find((t) => t.app === "mcp")?.hostname;
+    const chosenConfig: CustomDomainConfig = {
+      ...(chosenIngest ? { ingest: chosenIngest } : {}),
+      ...(chosenMcp ? { mcp: chosenMcp } : {}),
+      ...(!disableWorkersDev ? { keepWorkersDev: true } : {}),
+    };
+    const retryCommand = resumeCommandFor(o, chosenConfig, undefined, session.tokens.single);
+    let remainingTargets = targets;
+
+    for (;;) {
+      try {
+        const applied = await applyCustomDomains({
+          api: session.api,
+          io: session.progressIo,
+          names: o.names,
+          snapshot: state.snapshot,
+          targets: remainingTargets,
+          disableWorkersDev,
+          verifyTimeoutSeconds: o.verifyTimeoutSeconds,
+          reporter,
+          elapsed,
+          resumeCommand: retryCommand,
+          onSpinner: setActiveSpin,
+        });
+        state.snapshot = applied.snapshot;
+        state.customDomains.push(...applied.outcomes);
+        for (const rec of applied.records) upsertStepRecord(state.records, rec);
+        if (!disableWorkersDev) state.keptWorkersDev = true;
+        state.urls = await resolveEffectiveUrls(session.api, applied.snapshot, o.names, {
+          ...(chosenConfig.ingest ? { ingest: chosenConfig.ingest } : {}),
+          ...(chosenConfig.mcp ? { mcp: chosenConfig.mcp } : {}),
+        });
+        return;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (err instanceof DomainApplyError) {
+          state.snapshot = err.snapshot;
+          state.customDomains.push(...err.outcomes);
+          for (const rec of err.records) upsertStepRecord(state.records, rec);
+        }
+        const verifiedHosts = new Set(state.customDomains.map((x) => x.hostname));
+        remainingTargets = targets.filter((t) => !verifiedHosts.has(t.hostname));
+
+        // In guided interactive mode (without explicit flags), offer inline recovery for DNS
+        // conflicts (409 / 100117) or TLS/DNS propagation timeouts without losing the session.
+        if (o.ui && !explicitMode && !o.nonInteractive && !o.json && remainingTargets.length > 0) {
+          const isDnsConflict = /100117|conflicting DNS record/i.test(message);
+          const failedTarget = remainingTargets[0];
+          const dnsLinks =
+            isDnsConflict && failedTarget?.zone?.name
+              ? dnsRecordsLinks(failedTarget.zone.name, session.accountId)
+              : undefined;
+          if (dnsLinks) o.ui.link(dnsLinks.displayUrl);
+          try {
+            const act = await o.ui.select<"browser" | "retry" | "skip">({
+              message: isDnsConflict
+                ? `DNS record conflict on "${failedTarget?.hostname ?? ""}" — how would you like to proceed?`
+                : "Custom Domain step did not complete — retry now or skip?",
+              initialValue: "skip",
+              options: [
+                ...(dnsLinks
+                  ? [
+                      {
+                        value: "browser" as const,
+                        label: isSshSession(rawIo.env)
+                          ? "I removed the conflicting DNS record — retry now"
+                          : "Open Cloudflare DNS Records to remove the conflict, then retry",
+                      },
+                    ]
+                  : []),
+                { value: "retry", label: "Retry Custom Domain setup now" },
+                {
+                  value: "skip",
+                  label: "Skip remaining Custom Domain setup (instance stays live)",
+                },
+              ],
+            });
+            if (act === "browser" && dnsLinks) {
+              if (!isSshSession(rawIo.env)) {
+                await launchDashboardUrl({
+                  ui: o.ui,
+                  openBrowser: d.openBrowser,
+                  displayUrl: dnsLinks.displayUrl,
+                  browserUrl: dnsLinks.browserUrl,
+                  ...(session.accountName ? { accountName: session.accountName } : {}),
+                });
+              }
+              const ready = await o.ui.confirm({
+                message: "Ready to retry attaching the Custom Domain?",
+                initialValue: true,
+              });
+              if (ready) continue;
+            } else if (act === "retry") {
+              continue;
+            }
+          } catch (promptErr) {
+            if (!(promptErr instanceof CancelledError)) throw promptErr;
+          }
+        }
+
+        const partialIngest = state.customDomains.find((x) => x.app === "ingest")?.hostname;
+        const partialMcp = state.customDomains.find((x) => x.app === "mcp")?.hostname;
+        // Do not prefer an attached-but-unverified Custom Domain over a still-live workers.dev URL
+        // in failure summaries/snippets (P2-B).
+        const failedHosts = new Set(
+          targets.map((t) => t.hostname).filter((h) => !verifiedHosts.has(h)),
+        );
+        const urlSnapshot: Snapshot =
+          failedHosts.size > 0
+            ? {
+                ...state.snapshot,
+                domains: state.snapshot.domains.filter((x) => !failedHosts.has(x.hostname)),
+              }
+            : state.snapshot;
+        state.urls = await resolveEffectiveUrls(session.api, urlSnapshot, o.names, {
+          ...(partialIngest ? { ingest: partialIngest } : {}),
+          ...(partialMcp ? { mcp: partialMcp } : {}),
+        });
+        state.failure = {
+          stepId: "custom_domains",
+          stepLabel: "Custom Domain setup",
+          error: message,
+          retryCommand,
+          tornDown: false,
+          // Exit 1 when explicit flags failed or when running against an already-complete instance;
+          // on a fresh interactive deploy where core deploy succeeded, keep exit 0 after warning.
+          failExit: explicitMode || baseKind === "complete",
+        };
+        return;
+      }
+    }
+  },
+};
+
+const cloudflareAccessPostDeployStep: PostDeployStep = {
+  id: "cloudflare_access",
+  async run(ctx, state, baseKind) {
+    const { o, session, rawIo, reporter, elapsed, setActiveSpin } = ctx;
+    const d = deps(rawIo);
+    const explicitMode = ctx.plannedAccess !== undefined;
+    let planned: PlannedAccessConfig | null;
+
+    if (explicitMode) {
+      planned = ctx.plannedAccess ?? null;
+    } else if (o.ui) {
+      try {
+        planned = await promptAccess({
+          api: session.api,
+          session,
+          openBrowser: d.openBrowser,
+          env: rawIo.env,
+          onInterrupt: ctx.onInterrupt,
+          ui: o.ui,
+          names: o.names,
+          snapshot: state.snapshot,
+          alreadyComplete: baseKind === "complete",
+          ...(o.domains?.keepWorkersDev || state.keptWorkersDev ? { keepWorkersDev: true } : {}),
+          onSpinner: setActiveSpin,
+        });
+      } catch (err) {
+        if (err instanceof CancelledError) {
+          o.ui.info("Cloudflare Access setup skipped — your instance is still ready.");
+          return;
+        }
+        throw err;
+      }
+    } else {
+      return;
+    }
+
+    if (!planned) return;
+
+    const chosenAccess: AccessConfig = { enabled: true, allowRules: planned.allowRules };
+    const existingAppAccess: AccessConfig = { enabled: true, allowRules: [] };
+    if (planned.existingApp) {
+      ctx.setResumeCmd(resumeCommandFor(o, undefined, existingAppAccess, session.tokens.single));
+    }
+
+    for (;;) {
+      try {
+        const applied = await applyAccess({
+          api: session.api,
+          io: session.progressIo,
+          names: o.names,
+          snapshot: state.snapshot,
+          planned,
+          verifyTimeoutSeconds: o.verifyTimeoutSeconds,
+          reporter,
+          elapsed,
+          onSpinner: setActiveSpin,
+          onAppReady: () =>
+            ctx.setResumeCmd(
+              resumeCommandFor(o, undefined, existingAppAccess, session.tokens.single),
+            ),
+        });
+        state.snapshot = applied.snapshot;
+        state.access = applied.outcome;
+        for (const rec of applied.records) upsertStepRecord(state.records, rec);
+        if (state.urls.ingest === null && state.urls.mcp === null) {
+          state.urls = await resolveEffectiveUrls(session.api, applied.snapshot, o.names, {
+            mcp: applied.outcome.domain,
+          });
+        }
+        return;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        let appRemains = Boolean(planned.existingApp);
+        if (err instanceof AccessApplyError) {
+          state.snapshot = err.snapshot;
+          if (err.outcome) {
+            state.access = err.outcome;
+            appRemains = true;
+            planned = {
+              domain: planned.domain,
+              allowRules: [],
+              existingApp: {
+                id: err.outcome.app_id,
+                name: err.outcome.name,
+                domain: err.outcome.domain,
+                aud: err.outcome.aud,
+                type: "self_hosted",
+                policies: err.outcome.policies,
+                selfHostedDomains: [],
+              },
+            };
+          }
+          for (const rec of err.records) upsertStepRecord(state.records, rec);
+        }
+
+        // In guided interactive mode (without explicit flags), offer inline recovery for write 403
+        // (read-only Access token or Workers Scripts Edit on ACCESS_AUD) or verify timeouts.
+        if (o.ui && !explicitMode && !o.nonInteractive && !o.json) {
+          const isPerm403 =
+            (err instanceof ApiError && err.status === 403) ||
+            /->\s*403\b|\bHTTP\s*403\b|permission denied|Authentication error/i.test(message);
+          const missingPermName = appRemains
+            ? "Workers Scripts Edit"
+            : "Access: Apps and Policies Edit";
+          const editLinks = isPerm403
+            ? tokenEditLinks(session.deployTokenScope, session.accountId)
+            : undefined;
+          if (editLinks) o.ui.link(editLinks.displayUrl);
+          try {
+            const act = await o.ui.select<"browser" | "retry" | "skip">({
+              message: isPerm403
+                ? `Deploy token lacks ${missingPermName} — edit permissions & retry?`
+                : "Cloudflare Access setup did not complete — retry now or skip?",
+              initialValue: "skip",
+              options: [
+                ...(editLinks
+                  ? [
+                      {
+                        value: "browser" as const,
+                        label: isSshSession(rawIo.env)
+                          ? `I added ${missingPermName} — retry now`
+                          : `Open API Tokens to grant ${missingPermName}, then retry`,
+                        hint: "Edit keeps the same token value",
+                      },
+                    ]
+                  : []),
+                { value: "retry", label: "Retry Cloudflare Access setup now" },
+                { value: "skip", label: "Skip Cloudflare Access for now (instance stays live)" },
+              ],
+            });
+            if (act === "browser" && editLinks) {
+              if (!isSshSession(rawIo.env)) {
+                await launchDashboardUrl({
+                  ui: o.ui,
+                  openBrowser: d.openBrowser,
+                  displayUrl: editLinks.displayUrl,
+                  browserUrl: editLinks.browserUrl,
+                  ...(session.accountName ? { accountName: session.accountName } : {}),
+                });
+              }
+              const ready = await o.ui.confirm({
+                message: "Ready to retry Cloudflare Access setup?",
+                initialValue: true,
+              });
+              if (ready) continue;
+            } else if (act === "retry") {
+              continue;
+            }
+          } catch (promptErr) {
+            if (!(promptErr instanceof CancelledError)) throw promptErr;
+          }
+        }
+
+        if (state.urls.ingest === null && state.urls.mcp === null) {
+          state.urls = await resolveEffectiveUrls(session.api, state.snapshot, o.names);
+        }
+        // Once the Access app exists on Cloudflare, retry with `--access` (not `--access-allow`)
+        // so preflight does not reject the retry command for trying to overwrite policies (P2-N1).
+        const retryCommand = resumeCommandFor(
+          o,
+          undefined,
+          appRemains ? existingAppAccess : chosenAccess,
+          session.tokens.single,
+        );
+        state.failure = {
+          stepId: "cloudflare_access",
+          stepLabel: "Cloudflare Access setup",
+          error: message,
+          retryCommand,
+          tornDown: false,
+          failExit: explicitMode || baseKind === "complete",
+        };
+        return;
+      }
+    }
+  },
+};

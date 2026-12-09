@@ -22,7 +22,7 @@ nvm use                                       # Node 24 (.nvmrc; minimum 22.12; 
 pnpm install && pnpm --filter hapsu build
 
 # --- Day S (same-day main run -> G1 verdict) ---
-poc/3/poc3 setup --profile scaled             # day S: cf init, day-S cohort (T + Follow-up B user F), fault injection, ~15 GB history load, baseline
+poc/3/poc3 setup --profile scaled             # day S: hapsu init, day-S cohort (T + Follow-up B user F), fault injection, ~15 GB history load, baseline
 poc/3/poc3 run --early                        # day S (right after setup): TTL + GDPR Workflow for T; writes poc/3/report.{json,md}
                                               #   all 8 same-day criteria PASS -> PASS_PENDING_FOLLOWUP (ready for G1)
 poc/3/poc3 status                             # prints earliest UTC timestamps for Follow-up A and Follow-up B
@@ -36,7 +36,7 @@ poc/3/poc3 followup-b                         # queues dedicated day-S user F, r
 
 # --- Finish (after both Follow-up A and Follow-up B finish) ---
 poc/3/poc3 report                             # any time; refreshes poc/3/report.{json,md}
-poc/3/poc3 teardown                           # last: hapsu cf teardown, then lists anything left of the instance
+poc/3/poc3 teardown                           # last: hapsu teardown, then lists anything left of the instance
 ```
 
 Every phase writes `poc/3/report.json` and `poc/3/report.md` as it ends (`--profile scaled` with `run --early` is a **real run**, not a rehearsal; only `--profile rehearsal` writes to `poc/3/rehearsal/`). Deferred partitions (`S-2`, `S-1`, `S`) from `run --early` are listed explicitly in the report as Follow-up B targets. Each phase is resumable from `poc/.state/poc3/<instance>/state.json`: if a command dies (laptop asleep, network), run it again and it continues without double-triggering an already running Workflow instance.
@@ -58,7 +58,7 @@ Durations for `scaled` (365-day scale) have **not been measured** yet. The table
 ### Instance retention period, Sunday weekly schedule, and cost
 
 - **How long the instance stays up**: about **3.5 to 4 days** (from day S `setup` until both Follow-up A at `commit + 26 h` and Follow-up B at `>= S+3 00:15 UTC` finish), down from ~6 days in the previous calendar.
-- **Sunday 18:37 UTC weekly schedule**: the deployed `hapsu-cleanup` Worker keeps its weekly Cron trigger (Sunday 18:37 UTC) active until `teardown`.
+- **Sunday 18:37 UTC weekly schedule**: the deployed `hapsu-jobs` Worker keeps its weekly Cron trigger (Sunday 18:37 UTC) active until `teardown`.
   - Avoid starting `run --early` or `followup-b` right before Sunday 18:00 UTC so the scheduled run does not contend for the GDPR lease.
   - If the 3.5-4 day window crosses Sunday 18:37 UTC while the instance is idle, the scheduled TTL drops at most 0-3 partitions (~20 s on `basic`, ~$0), and the scheduled GDPR may pick up `T`'s carry-over from `run --early` (for `S-2`/`S-1`, or `S` if Sunday is already `S+3`). **This does not break Follow-up B**: Follow-up B targets a dedicated day-S user `F` that is not queued until `poc3 followup-b` runs, so neither `run --early` nor the Sunday cron touches `F`.
 - **Cost while kept alive (`scaled`)**: R2 storage (~15 GB + ~15 GB rewritten copies until 1d expiry, then ~15 GB for ~3-4 days) is ~$0.05-0.08; Follow-up A SQL recheck is ~$0.01; Follow-up B runs one more GDPR Workflow pass (mostly skipped partitions, 1 day rewritten) plus 1-day SQL checks. Even if one Sunday cron fires during the wait, total cost for the entire PoC 3 stays **under $1** (budget ~$10; most container time sits inside the monthly 25 GiB-h / 375 vCPU-min free tier).
@@ -92,7 +92,7 @@ Harness issues fixed during the earlier rehearsal: Basin SQL needs `hapsu.events
 2. **Slow post-commit cleanup — fixed and confirmed at rehearsal scale.** The `identity_edges` commit step dropped from **660 s to 15 s**.
 3. **Per-unit overhead — only slightly reduced.** Per-partition rewrite steps still take about **15 s** wall clock (16.6 s -> 15.1 s), of which about **9 s** is inside the job (12.9 s -> 9.0 s) and **5.7 s** is step overhead outside the job (process startup, catalog connection, etc.), falling short of the earlier 3-5 s estimate. At a year of partitions (~730 steps), total time is still about **3 hours** by simple multiplication (not measured), which stays within the brief's "several hours" for a weekly job.
 
-**How to read the `events` commit step in the scaled run:** Unlike `rewrite` (one Workflow step per partition), the commit step applies all old-file removals and new-file additions for a table in a single transaction, so it cannot be split and grows with the number of replaced files. It does not need to finish between two Pipelines commits: Pipelines writes only to today's partition while the cleanup job touches only partitions closed for >48 h and scopes conflict checks to its modified partitions, retrying on top of the latest state when the head moves. In the rehearsal rerun, the `events` commit replaced 292 files across 73 partitions in **130.6 s** inside the job (**139 s** for the step) with `head_moved_during_commit: true` (Pipelines committed 26 times in 1,790 s, ~69 s on average) and still succeeded in one job attempt (`attempts: 1`, 0 conflicts). That overlap is a likely reason it was slower than the earlier **68.6 s** run (the 2026-11-29 fixes did not change the code inside `commit_ms`), but the cause is **not confirmed** (the earlier report did not record `head_moved_during_commit` and there is only one measurement of each). The 30-minute limit is the Workflow step timeout set by this project in `apps/cleanup/src/gdpr-workflow.ts` (`COMMIT_POLICY`), not a platform limit; exceeding it restarts the step without corrupting data. From the scaled run, read three things: (1) whether the commit finishes within its retry limit (exhausting retries pushes that week's deletion to the next week; if one retry takes longer than the Pipelines commit interval it could be preempted repeatedly, and how per-retry cost scales with file count is not confirmed because PyIceberg's retry internals have not been checked in code), (2) whether commit duration grows roughly linearly with file count from the rehearsal's 292 files in ~2 minutes (landing close to the 30-minute limit, e.g. 25 minutes, is a warning even if it passes), and (3) total job time while automatic compaction is paused (~3 hours estimated for a year, not measured). Measurement gap: the report records commit duration and `head_moved_during_commit`, not how many times the commit was retried internally (whether job logs record it is not confirmed), so without that count a retry-free 10-minute commit cannot be distinguished from one delayed by three retries. Structural changes (such as grouping partitions per step) remain deferred unless the scaled run approaches the limit or runs too long overall.
+**How to read the `events` commit step in the scaled run:** Unlike `rewrite` (one Workflow step per partition), the commit step applies all old-file removals and new-file additions for a table in a single transaction, so it cannot be split and grows with the number of replaced files. It does not need to finish between two Pipelines commits: Pipelines writes only to today's partition while the cleanup job touches only partitions closed for >48 h and scopes conflict checks to its modified partitions, retrying on top of the latest state when the head moves. In the rehearsal rerun, the `events` commit replaced 292 files across 73 partitions in **130.6 s** inside the job (**139 s** for the step) with `head_moved_during_commit: true` (Pipelines committed 26 times in 1,790 s, ~69 s on average) and still succeeded in one job attempt (`attempts: 1`, 0 conflicts). That overlap is a likely reason it was slower than the earlier **68.6 s** run (the 2026-11-29 fixes did not change the code inside `commit_ms`), but the cause is **not confirmed** (the earlier report did not record `head_moved_during_commit` and there is only one measurement of each). The 30-minute limit is the Workflow step timeout set by this project in `apps/jobs/src/gdpr-workflow.ts` (`COMMIT_POLICY`), not a platform limit; exceeding it restarts the step without corrupting data. From the scaled run, read three things: (1) whether the commit finishes within its retry limit (exhausting retries pushes that week's deletion to the next week; if one retry takes longer than the Pipelines commit interval it could be preempted repeatedly, and how per-retry cost scales with file count is not confirmed because PyIceberg's retry internals have not been checked in code), (2) whether commit duration grows roughly linearly with file count from the rehearsal's 292 files in ~2 minutes (landing close to the 30-minute limit, e.g. 25 minutes, is a warning even if it passes), and (3) total job time while automatic compaction is paused (~3 hours estimated for a year, not measured). Measurement gap: the report records commit duration and `head_moved_during_commit`, not how many times the commit was retried internally (whether job logs record it is not confirmed), so without that count a retry-free 10-minute commit cannot be distinguished from one delayed by three retries. Structural changes (such as grouping partitions per step) remain deferred unless the scaled run approaches the limit or runs too long overall.
 
 The checkpoint fixes now instrument every `Catalog.commit_table` call. New batch reports
 include `catalog_commit_attempts`, `internal_retries`, `internal_conflicts`, and
@@ -103,14 +103,14 @@ The historical rehearsal numbers above cannot recover these missing measurements
 
 ## Design
 
-### 1. Data and stack: a fresh `hapsu cf init` instance with a history loaded for this PoC
+### 1. Data and stack: a fresh `hapsu init` instance with a history loaded for this PoC
 
 PoC 1's stack `hapsu-p2-wejnc9` is not reused. It has no pipelines left (no live commits, no
 compaction activity), its history covers six months, not a year, and `events_x6` references
 the same data files as `events`: after a GDPR commit on `events`, the 1-day snapshot expiration
 of `events` would delete files that `events_x6` still uses.
 
-Instead `setup` runs `hapsu cf init --label p4 --single-token --project poc3`, which creates
+Instead `setup` runs `hapsu init --label p4 --single-token --project poc3`, which creates
 exactly what an operator gets: bucket, catalog with compaction (128 MB) and snapshot
 expiration (1 day, retain 5), both streams, sinks and pipelines, and the ingest, MCP and
 cleanup Workers with Workflows and containers. Then:
@@ -175,7 +175,7 @@ No product code change and no test hook. `harness/faultproxy.py` is a local TLS 
 of `catalog.cloudflarestorage.com`. The job accepts any `https://<host>/<account>/<bucket>`
 catalog URI, and `REQUESTS_CA_BUNDLE` points to certifi plus a throwaway certificate. The
 proxy forwards everything and changes only the POST that commits a table update carrying the
-job's `hapsu.cleanup.gdpr-batch` snapshot property, that is phase 2. Three rounds on one batch
+job's `hapsu.jobs.gdpr-batch` snapshot property, that is phase 2. Three rounds on one batch
 for user `I` in three closed partitions (setup step `inject`, before the bulk load so it stays
 cheap):
 
@@ -217,7 +217,7 @@ that no snapshot references, compaction back on.
   written by the job (`data/hapsu-gdpr-*`) is unreferenced by every snapshot in the metadata.
   Other unreferenced objects are counted by origin (Pipelines in flight, compaction, loader)
   for information. `run` keeps traffic going after the commit until each table has 6 newer
-  snapshots, because expiration always keeps the last 5 (`cf init` sets `--retain-last 5`).
+  snapshots, because expiration always keeps the last 5 (`hapsu init` sets `--retain-last 5`).
 - **Rows**, through the product's own query path: `hapsu tool call run_sql`, the MCP
   ToolRegistry with its guard (`__ingest_ts` range required, read-only, LIMIT) and EXPLAIN
   ceiling, in 100-day windows so no query nears the 10 GiB default. Per day: `COUNT(*)`, and
@@ -243,7 +243,7 @@ that no snapshot references, compaction back on.
 
 Each phase is a separate command that reads and extends
 `poc/.state/poc3/<instance>/state.json`. No secrets are in it: the write key and MCP token
-that `cf init` prints once are in `secrets.json` (0600) next to it. Raw measurements are in
+that `hapsu init` prints once are in `secrets.json` (0600) next to it. Raw measurements are in
 `results/`. Every sub-step records its completion, so a re-run resumes. When a phase stops on
 an error it stops traffic and shuts the proxy down. Its compaction backstop checks remote
 Workflow status and defers while a run is active or its status is unknown. Recovery uses
@@ -281,10 +281,10 @@ egress 1 TB free in NA/EU ($0.025/GB beyond, $0.05/GB in Korea beyond 500 GB); W
 
 | After | Left in the account |
 |---|---|
-| `setup` | instance `hapsu-p4-<6>`: bucket (~15 GB, both tables, GDPR queue prefix with one finished batch), catalog, 2 streams/sinks/pipelines, Workers `-ingest`, `-mcp`, `-cleanup`, 2 Workflows, 2 container applications and their image. No traffic. |
-| `run` | the same, plus the deletion request (claimed), one TTL and one GDPR Workflow instance, the batch's state and report under `hapsu-cleanup/gdpr/`, the rewritten files (old ones until expiry) |
+| `setup` | instance `hapsu-p4-<6>`: bucket (~15 GB, both tables, GDPR queue prefix with one finished batch), catalog, 2 streams/sinks/pipelines, Workers `-ingest`, `-mcp`, `-jobs`, 2 Workflows, 2 container applications and their image. No traffic. |
+| `run` | the same, plus the deletion request (claimed), one TTL and one GDPR Workflow instance, the batch's state and report under `hapsu-jobs/gdpr/`, the rewritten files (old ones until expiry) |
 | `expire`, `recheck` | nothing new apart from Pipelines rows from the live traffic |
-| `followup-b` | one GDPR deletion request for `F`, one GDPR Workflow instance, batch state/report under `hapsu-cleanup/gdpr/`, rewritten day-S files |
+| `followup-b` | one GDPR deletion request for `F`, one GDPR Workflow instance, batch state/report under `hapsu-jobs/gdpr/`, rewritten day-S files |
 | `teardown` | nothing of the instance (the command lists what is left, expected: empty) |
 
 The instance's weekly schedule (Sunday 18:37 UTC) stays active until teardown.

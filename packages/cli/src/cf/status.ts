@@ -1,26 +1,37 @@
-/** `hapsu cf status`: what exists of an instance, its URLs and whether its config is complete. */
+/** `hapsu status`: what exists of an instance, its URLs and whether its config is complete. */
 
+import { formatWorkflowProgress } from "../import/workflow.ts";
 import { EXIT_FAILED, EXIT_OK, type Io, redacting } from "../io.ts";
 import { describeNetworkError, fetchWithRetry, type RetryDeps } from "../net.ts";
 import { table } from "../text.ts";
-import { CloudflareApi } from "./api.ts";
+import { CloudflareApi, isWorkflowNonTerminal, type WorkflowInstanceSummary } from "./api.ts";
+import type { AuthSourceKind } from "./auth-resolver.ts";
 import type { Tokens } from "./context.ts";
+import { isAccessChallengeResponse } from "./deploy.ts";
 import {
   discover,
   isComplete,
+  isMcpAccessProtected,
   missingSecrets,
   QUOTA_CLASS,
   quotaNamespace,
-  workerUrl,
+  workerDomains,
+  workerIngressUrl,
 } from "./instance.ts";
 import { fetchPipelineDrops, formatPipelineDrops, pipelineDropsJson } from "./metrics.ts";
 import { APPS, type InstanceNames, TABLES } from "./naming.ts";
+import { webhookSourcesFromSecrets } from "./webhook.ts";
 
-async function health(io: Io, url: string | null, retry: RetryDeps): Promise<string> {
+async function health(
+  io: Io,
+  url: string | null,
+  retry: RetryDeps,
+  accessProtected = false,
+): Promise<string> {
   if (!url) return "-";
   try {
     const { response: res } = await fetchWithRetry(
-      (signal) => io.fetch(`${url}/healthz`, { signal }),
+      (signal) => io.fetch(`${url}/healthz`, { signal, redirect: "manual" }),
       {
         idempotent: true,
         maxAttempts: 3,
@@ -28,6 +39,9 @@ async function health(io: Io, url: string | null, retry: RetryDeps): Promise<str
       },
     );
     await res.body?.cancel();
+    if (accessProtected && isAccessChallengeResponse(res)) {
+      return `HTTP ${res.status} (Access-protected)`;
+    }
     return `HTTP ${res.status}`;
   } catch (err) {
     return describeNetworkError(err);
@@ -35,7 +49,14 @@ async function health(io: Io, url: string | null, retry: RetryDeps): Promise<str
 }
 
 export async function runStatus(
-  o: { names: InstanceNames; tokens: Tokens; accountId: string; json: boolean; hours?: number },
+  o: {
+    names: InstanceNames;
+    tokens: Tokens;
+    accountId: string;
+    json: boolean;
+    hours?: number;
+    authSource?: AuthSourceKind;
+  },
   rawIo: Io,
 ): Promise<number> {
   const io = redacting(rawIo, {
@@ -58,6 +79,85 @@ export async function runStatus(
     fetchImpl: rawIo.fetch,
     retry,
   });
+  const importStatusPromise = (async (): Promise<{
+    readonly readable: boolean;
+    readonly latestImport: WorkflowInstanceSummary | null;
+    readonly latestAction: string | null;
+    readonly activeProgress: string | null;
+    readonly watermarkDay: string | null;
+  }> => {
+    if (!s.existingWorkflows.includes(n.importWorkflow)) {
+      return {
+        readable: true,
+        latestImport: null,
+        latestAction: null,
+        activeProgress: null,
+        watermarkDay: null,
+      };
+    }
+    let instances: WorkflowInstanceSummary[];
+    try {
+      instances = await api.listWorkflowInstances(n.importWorkflow);
+    } catch {
+      return {
+        readable: false,
+        latestImport: null,
+        latestAction: null,
+        activeProgress: null,
+        watermarkDay: null,
+      };
+    }
+    const latestImport = instances[0] ?? null;
+    let latestAction: string | null = null;
+    let activeProgress: string | null = null;
+    let watermarkDay: string | null = null;
+    if (latestImport && isWorkflowNonTerminal(latestImport.status)) {
+      const activeDetail = await api
+        .getWorkflowInstance(n.importWorkflow, latestImport.id)
+        .catch(() => null);
+      if (activeDetail) {
+        const action = activeDetail.params?.action;
+        if (typeof action === "string") latestAction = action;
+        try {
+          const steps = Array.isArray(activeDetail.steps) ? activeDetail.steps : [];
+          if (
+            steps.length > 0 ||
+            latestImport.status === "rollingBack" ||
+            latestImport.status === "queued"
+          ) {
+            activeProgress = formatWorkflowProgress(activeDetail);
+          }
+        } catch {
+          activeProgress = null;
+        }
+      }
+    }
+    // Walk up to 5 recent completed instances so a trailing --verify or errored run does not hide
+    // the latest import watermark day.
+    const candidates = instances.filter((inst) => !isWorkflowNonTerminal(inst.status)).slice(0, 5);
+    for (let i = 0; i < candidates.length; i++) {
+      const inst = candidates[i] as WorkflowInstanceSummary;
+      const detail = await api.getWorkflowInstance(n.importWorkflow, inst.id).catch(() => null);
+      const out = detail?.output;
+      if (out && typeof out === "object" && !Array.isArray(out)) {
+        const rec = out as Record<string, unknown>;
+        if (i === 0 && inst.id === latestImport?.id && typeof rec.action === "string") {
+          latestAction = rec.action;
+        }
+        const wm = rec.watermark;
+        if (
+          wm &&
+          typeof wm === "object" &&
+          !Array.isArray(wm) &&
+          typeof (wm as Record<string, unknown>).last_completed_day === "string"
+        ) {
+          watermarkDay = (wm as Record<string, unknown>).last_completed_day as string;
+          break;
+        }
+      }
+    }
+    return { readable: true, latestImport, latestAction, activeProgress, watermarkDay };
+  })();
   const yes = (b: boolean) => (b ? "yes" : "MISSING");
   const rows: string[][] = [["RESOURCE", "NAME", "STATE"]];
   rows.push(["bucket", n.bucket, yes(s.bucket)]);
@@ -97,14 +197,17 @@ export async function runStatus(
     }),
   );
   const workers: Record<string, unknown> = {};
+  const primaryUrls: Partial<Record<(typeof APPS)[number], string | null>> = {};
   for (const app of APPS) {
     const w = s.workers[app];
     const missing = missingSecrets(s, app);
     const workersDev = w ? (workerSubdomains[app] ?? null) : null;
-    // cleanup is always private; ingest/mcp may also have workers.dev disabled behind a Custom Domain.
-    const url =
-      app === "cleanup" || workersDev === false ? null : workerUrl(s.subdomain, n.worker[app]);
-    const h = w && url ? await health(rawIo, url, retry) : "-";
+    const custom = w ? workerDomains(s, n.worker[app]) : [];
+    // jobs is always private; ingest/mcp prefer Custom Domain, falling back to workers.dev.
+    const url = app === "jobs" ? null : workerIngressUrl(s, n.worker[app], workersDev);
+    primaryUrls[app] = w ? url : null;
+    const accessProtected = app === "mcp" && isMcpAccessProtected(s);
+    const h = w && url ? await health(rawIo, url, retry, accessProtected) : "-";
     const state = !w
       ? "MISSING"
       : missing.length
@@ -113,8 +216,8 @@ export async function runStatus(
     const ingress = !w
       ? ""
       : url
-        ? `, /healthz ${h}`
-        : app !== "cleanup" && workersDev === false
+        ? `, /healthz ${h}${app !== "jobs" && workersDev === false ? ", workers.dev off" : ""}`
+        : app !== "jobs" && workersDev === false
           ? ", workers.dev off"
           : "";
     rows.push(["worker", n.worker[app], `${state}${ingress}`]);
@@ -122,10 +225,36 @@ export async function runStatus(
       name: n.worker[app],
       exists: w !== undefined,
       workers_dev: workersDev,
+      custom_domains: custom.map((d) => d.hostname),
       url: w ? url : null,
       missing_secrets: missing,
       healthz: h,
     };
+  }
+  for (const d of s.domains) {
+    rows.push([
+      "domain",
+      d.hostname,
+      `-> ${d.service}${d.zoneName ? ` (zone ${d.zoneName})` : ""}`,
+    ]);
+  }
+  for (const a of s.accessApps) {
+    const audState =
+      s.mcpAccessAud === a.aud
+        ? "ACCESS_AUD matched"
+        : s.mcpAccessAud
+          ? "ACCESS_AUD MISMATCH"
+          : "ACCESS_AUD missing";
+    rows.push(["access", a.domain, `-> ${a.name} (${audState})`]);
+  }
+  if (s.mcpAccessAud && s.accessApps.length === 0) {
+    rows.push([
+      "access",
+      "ACCESS_AUD",
+      s.accessReadable
+        ? "set on mcp Worker (external Access app)"
+        : "set on mcp Worker (Access apps not readable with this token)",
+    ]);
   }
   for (const name of n.workflows) {
     rows.push(["workflow", name, yes(s.existingWorkflows.includes(name))]);
@@ -142,29 +271,92 @@ export async function runStatus(
     quota?.name || `${n.worker.ingest} ${QUOTA_CLASS}`,
     quota ? "yes (Durable Object, per write key)" : "MISSING",
   ]);
-  const drops = await dropsPromise;
+  const webhookSources = webhookSourcesFromSecrets(s.workers.ingest?.secrets ?? []);
+  rows.push([
+    "webhooks",
+    n.worker.ingest,
+    webhookSources.length > 0 ? webhookSources.join(", ") : "none",
+  ]);
+  const [drops, importStatus] = await Promise.all([dropsPromise, importStatusPromise]);
+  const posthogKeyStored = (s.workers.jobs?.secrets ?? []).includes("POSTHOG_API_KEY");
+  const {
+    readable: importReadable,
+    latestImport,
+    latestAction,
+    activeProgress,
+    watermarkDay,
+  } = importStatus;
+  const importActive = Boolean(latestImport && isWorkflowNonTerminal(latestImport.status));
+  const importRunPart = !importReadable
+    ? "unknown (could not list workflow instances)"
+    : !latestImport
+      ? "none"
+      : importActive
+        ? activeProgress
+          ? `${latestImport.status} · ${activeProgress}`
+          : `${latestImport.status} (${latestImport.id})`
+        : latestAction === "verify"
+          ? `verify ${latestImport.status}${watermarkDay ? ` (watermark ${watermarkDay})` : ""}`
+          : watermarkDay
+            ? `${latestImport.status} (watermark ${watermarkDay})`
+            : `${latestImport.status} (${latestImport.id})`;
+  const importRow: string[] = ["import", n.importWorkflow, importRunPart];
+  const importJson = {
+    workflow: n.importWorkflow,
+    readable: importReadable,
+    latest_run: latestImport
+      ? {
+          id: latestImport.id,
+          status: latestImport.status,
+          ...(latestAction ? { action: latestAction } : {}),
+          ...(activeProgress ? { progress: activeProgress } : {}),
+          ...(latestImport.createdOn ? { created_on: latestImport.createdOn } : {}),
+        }
+      : null,
+    watermark_day: watermarkDay,
+    posthog_api_key_stored: posthogKeyStored,
+  };
   const complete = isComplete(s);
-  const ingestUrl =
-    s.workers.ingest && workerSubdomains.ingest !== false
-      ? workerUrl(s.subdomain, n.worker.ingest)
-      : null;
-  const mcpBaseUrl =
-    s.workers.mcp && workerSubdomains.mcp !== false ? workerUrl(s.subdomain, n.worker.mcp) : null;
+  const ingestUrl = primaryUrls.ingest ?? null;
+  const mcpBaseUrl = primaryUrls.mcp ?? null;
   const urls = {
     ingest: ingestUrl,
     mcp: mcpBaseUrl ? `${mcpBaseUrl}/mcp` : null,
   };
+  const domainsJson = s.domains.map((d) => ({
+    id: d.id,
+    hostname: d.hostname,
+    service: d.service,
+    zone_name: d.zoneName,
+  }));
+  const accessJson = {
+    aud: s.mcpAccessAud,
+    readable: s.accessReadable,
+    apps: s.accessApps.map((a) => ({
+      id: a.id,
+      name: a.name,
+      domain: a.domain,
+      aud: a.aud,
+    })),
+  };
   if (o.json) {
     io.stdout(
-      `${JSON.stringify({ instance: n.instance, complete, urls, workers, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
+      `${JSON.stringify({ instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), complete, urls, domains: domainsJson, access: accessJson, workers, webhooks: webhookSources, import: importJson, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
     );
   } else {
+    const displayRows = [...rows, importRow];
     io.stdout(
-      `${table(rows)}\n\n` +
+      `${table(displayRows)}\n\n` +
         (urls.ingest ? `Ingest URL  ${urls.ingest}\n` : "") +
         (urls.mcp ? `MCP URL     ${urls.mcp}\n` : "") +
+        (importActive
+          ? `Import run  watch live progress with \`npx hapsu import posthog --name ${n.instance} --attach\`\n`
+          : "") +
+        (posthogKeyStored
+          ? `Import key  temporary POSTHOG_API_KEY is stored on ${n.worker.jobs} (remove with \`npx hapsu import posthog --name ${n.instance} --cleanup-secret\` after cutover)\n`
+          : "") +
         (drops ? `${formatPipelineDrops(drops)}\n` : "") +
-        `Config: ${complete ? "complete" : `incomplete; run hapsu cf init --name ${n.instance} to finish it`}\n`,
+        `Config: ${complete ? "complete" : `incomplete; run hapsu init --name ${n.instance} to finish it`}\n`,
     );
   }
   return complete ? EXIT_OK : EXIT_FAILED;

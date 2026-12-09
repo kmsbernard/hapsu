@@ -4,8 +4,17 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_QUOTA, periods, type QuotaConfig } from "../src/quota/config.ts";
 import {
+  CHUNKS_PER_DAY,
+  CHUNKS_PER_HOUR,
+  chunkBytesFor,
+  DEFAULT_QUOTA,
+  periods,
+  type QuotaConfig,
+  quotaConfig,
+} from "../src/quota/config.ts";
+import {
+  FIRST_CHUNK_BYTES,
   type QuotaDecision,
   QuotaGate,
   RECHECK_MS,
@@ -74,7 +83,134 @@ function config(overrides: Partial<QuotaConfig> = {}): QuotaConfig {
   return { ...DEFAULT_QUOTA, ...overrides };
 }
 
+/** A gate that always asks for the whole chunk, as before reservations adapted (gate.ts). */
+function fixedGate(chunkBytes: number, now?: () => number): QuotaGate {
+  return new QuotaGate(config({ chunkBytes }), now, chunkBytes);
+}
+
 const allowed = (d: QuotaDecision) => d.allowed;
+
+describe("chunk size follows the budgets (config.ts)", () => {
+  const GB = 1_000 * MB;
+  const MAX = DEFAULT_QUOTA.chunkBytes;
+
+  // [daily, hourly, largest chunk, expected chunk, what the row shows]
+  const rows: [number, number, number, number, string][] = [
+    [100 * GB, 12 * GB, MAX, 8 * MB, "the defaults keep 8 MB"],
+    [300 * GB, 36 * GB, MAX, 8 * MB, "raised budgets do not raise the chunk above the largest"],
+    [
+      20 * GB,
+      3 * GB,
+      MAX,
+      1_600_000,
+      "the guide's example: the daily budget binds (20 GB / 12,500)",
+    ],
+    [100 * GB, 3 * GB, MAX, 2 * MB, "only the hourly budget lowered: hourly / 1,500"],
+    [2 * GB, 12 * GB, MAX, 160_000, "only the daily budget lowered: daily / 12,500"],
+    [2 * GB, 400 * MB, MAX, 160_000, "PoC 5's budgets: 160 KB instead of 8 MB"],
+    [2 * GB, 150 * MB, MAX, 100_000, "PoC 5's daily budget with a lower hourly one: hourly binds"],
+    [100 * GB, 12 * GB, 1 * MB, 1 * MB, "a lower QUOTA_CHUNK_BYTES is honored"],
+    [20 * GB, 3 * GB, 1 * MB, 1 * MB, "the largest chunk still binds when it is the smallest"],
+    [
+      100 * GB,
+      12 * GB,
+      64 * MB,
+      8 * MB,
+      "a higher QUOTA_CHUNK_BYTES cannot exceed the budgets' chunk",
+    ],
+    [12_499, 12 * GB, MAX, 1, "never below one byte (daily)"],
+    [100 * GB, 1_499, MAX, 1, "never below one byte (hourly)"],
+    [37_499, 12 * GB, MAX, 2, "rounds down (daily: 37,499 / 12,500 = 2.99...)"],
+    [100 * GB, 4_499, MAX, 2, "rounds down (hourly: 4,499 / 1,500 = 2.99...)"],
+  ];
+  it.each(rows)("daily %i, hourly %i, largest %i -> %i (%s)", (daily, hourly, max, expected) => {
+    const chunk = chunkBytesFor(daily, hourly, max);
+    expect(chunk).toBe(expected);
+    // The property the size exists for, wherever the budgets allow it.
+    if (hourly >= CHUNKS_PER_HOUR) expect(chunk * CHUNKS_PER_HOUR).toBeLessThanOrEqual(hourly);
+    if (daily >= CHUNKS_PER_DAY) expect(chunk * CHUNKS_PER_DAY).toBeLessThanOrEqual(daily);
+  });
+
+  it("the default budgets hold exactly the chunk counts the rule keeps", () => {
+    expect(DEFAULT_QUOTA.hourlyBytes / DEFAULT_QUOTA.chunkBytes).toBe(CHUNKS_PER_HOUR);
+    expect(DEFAULT_QUOTA.dailyBytes / DEFAULT_QUOTA.chunkBytes).toBe(CHUNKS_PER_DAY);
+  });
+
+  it("quotaConfig derives the chunk from the vars; QUOTA_CHUNK_BYTES is only the largest", () => {
+    expect(quotaConfig(env)).toEqual(DEFAULT_QUOTA);
+    expect(
+      quotaConfig({ ...env, QUOTA_DAILY_BYTES: "20000000000", QUOTA_HOURLY_BYTES: "3000000000" }),
+    ).toEqual({ dailyBytes: 20 * GB, hourlyBytes: 3 * GB, chunkBytes: 1_600_000 });
+    // The committed config sets QUOTA_CHUNK_BYTES to 8 MB; without it the default is the same.
+    expect(
+      quotaConfig({ ...env, QUOTA_HOURLY_BYTES: 3 * GB, QUOTA_CHUNK_BYTES: undefined }).chunkBytes,
+    ).toBe(2 * MB);
+    expect(quotaConfig({ ...env, QUOTA_CHUNK_BYTES: "1000000" }).chunkBytes).toBe(MB);
+    expect(() => quotaConfig({ ...env, QUOTA_CHUNK_BYTES: "0" })).toThrow(/QUOTA_CHUNK_BYTES/);
+  });
+
+  // PoC 5 (2026-12-02): 2 GB/day and 400 MB/hour with 8 MB chunks. About 55 isolates an hour
+  // each reserved a chunk for well under 1 MB of traffic, and the daily budget (250 chunks)
+  // was gone in 4.57 hours with 46.8 MB sent. Here: six hours, 55 new isolates an hour, each
+  // sending eight 5 KB requests (40 KB, far less than any chunk tried).
+  const ISOLATES = 6 * 55;
+  async function lowVolumeDay(hourlyBudget: number | null, gate: () => QuotaGate) {
+    const id = keyId();
+    await setBudget(id, 2 * GB, hourlyBudget);
+    let sent = 0;
+    let refused = 0;
+    for (let hour = 0; hour < 6; hour++) {
+      at(T0 + hour * HOUR + 60_000);
+      for (let isolate = 0; isolate < 55; isolate++) {
+        const g = gate();
+        for (let request = 0; request < 8; request++) {
+          if ((await g.admit(id, 5_000, realReserver)).allowed) sent += 5_000;
+          else refused++;
+        }
+      }
+    }
+    const reserved = (await usage(id))[periods(T0).day]?.bytes ?? 0;
+    return { sent, refused, reserved };
+  }
+
+  it("PoC 5's traffic is refused with fixed 8 MB chunks: the daily budget goes to unspent chunks", async () => {
+    const fixed = await lowVolumeDay(400 * MB, () => fixedGate(8 * MB));
+    // 250 isolates got a chunk and sent their 40 KB; the other 80 were refused.
+    expect(fixed).toEqual({ sent: 250 * 40_000, refused: 80 * 8, reserved: 2 * GB });
+  }, 60_000);
+
+  it("the same traffic passes with the derived chunk alone, one chunk reserved per isolate", async () => {
+    const chunk = chunkBytesFor(2 * GB, 400 * MB, MAX);
+    expect(await lowVolumeDay(400 * MB, () => fixedGate(chunk))).toEqual({
+      sent: ISOLATES * 40_000,
+      refused: 0,
+      reserved: ISOLATES * 160_000,
+    });
+  }, 60_000);
+
+  it("only the daily budget lowered: the daily term is what keeps the chunk from staying 8 MB", async () => {
+    // Hourly stays at the deployment's 12 GB, so hourly / 1,500 alone is still 8 MB, the
+    // chunk of the failing case above.
+    expect(Math.floor(DEFAULT_QUOTA.hourlyBytes / CHUNKS_PER_HOUR)).toBe(8 * MB);
+    const chunk = chunkBytesFor(2 * GB, DEFAULT_QUOTA.hourlyBytes, MAX);
+    expect(await lowVolumeDay(null, () => fixedGate(chunk))).toEqual({
+      sent: ISOLATES * 40_000,
+      refused: 0,
+      reserved: ISOLATES * 160_000,
+    });
+  }, 60_000);
+
+  it("the same traffic passes with adaptive reservations even with an 8 MB chunk", async () => {
+    // What production runs: the first grant is 64 KB, and 40 KB an isolate never asks again.
+    expect(
+      await lowVolumeDay(400 * MB, () => new QuotaGate(config({ chunkBytes: 8 * MB }))),
+    ).toEqual({
+      sent: ISOLATES * 40_000,
+      refused: 0,
+      reserved: ISOLATES * FIRST_CHUNK_BYTES,
+    });
+  }, 60_000);
+});
 
 describe("quota object accounting", () => {
   it("grants up to `want`, counts grants in the day and the hour, refuses what does not fit", async () => {
@@ -230,14 +366,14 @@ describe("quota object accounting", () => {
 });
 
 describe("isolate gate", () => {
-  it("spends a chunk locally and calls the object once per chunk", async () => {
+  it("with a fixed chunk: spends it locally and calls the object once per chunk", async () => {
     const id = keyId();
     const calls: ReserveRequest[] = [];
     const reserve: Reserver = (k, req) => {
       calls.push(req);
       return realReserver(k, req);
     };
-    const gate = new QuotaGate(config({ chunkBytes: 8 * MB }));
+    const gate = fixedGate(8 * MB);
     for (let i = 0; i < 3200; i++)
       expect((await gate.admit(id, 5_000, reserve)).allowed).toBe(true);
     // 3,200 x 5 KB = 16 MB = two chunks.
@@ -254,7 +390,7 @@ describe("isolate gate", () => {
 
   it("asks for more than a chunk when one request needs it", async () => {
     const calls: ReserveRequest[] = [];
-    const gate = new QuotaGate(config({ chunkBytes: MB }));
+    const gate = fixedGate(MB);
     const id = keyId();
     await gate.admit(id, 1000, (k, req) => {
       calls.push(req);
@@ -306,7 +442,7 @@ describe("isolate gate", () => {
       await new Promise((r) => setTimeout(r, 50));
       return realReserver(k, req);
     };
-    const gate = new QuotaGate(config({ chunkBytes: 8 * MB }));
+    const gate = fixedGate(8 * MB);
     const id = keyId();
     const results = await Promise.all(
       Array.from({ length: 200 }, () => gate.admit(id, 10_000, reserve)),
@@ -387,6 +523,250 @@ describe("isolate gate", () => {
     expect(await gate.admit(id, 1, reserve)).toMatchObject({ retryAfterSeconds: 30 });
     now += 29_900;
     expect(await gate.admit(id, 1, reserve)).toMatchObject({ retryAfterSeconds: 1 });
+  });
+});
+
+describe("adaptive reservations (gate.ts)", () => {
+  const KB = 1_000;
+  /** Grants what is wanted, in the hour ending at `hourEnd()`, and records the requests. */
+  function recorder(hourEnd: () => number = () => T0 + HOUR) {
+    const wants: number[] = [];
+    const reserve: Reserver = async (_k, req) => {
+      wants.push(req.want);
+      return { granted: req.want, expiresAt: hourEnd() };
+    };
+    return { wants, reserve };
+  }
+
+  it("starts at 64 KB and doubles each time a grant is spent, up to the chunk", async () => {
+    const { wants, reserve } = recorder();
+    const gate = new QuotaGate(config({ chunkBytes: 8 * MB }), () => T0);
+    const id = keyId();
+    // 64 + 128 + ... + 4,096 KB = 8,128 KB; the eighth grant is the full chunk, and so is
+    // every one after it.
+    for (let sent = 0; sent < 32 * MB; sent += 4 * KB) await gate.admit(id, 4 * KB, reserve);
+    expect(wants).toEqual([
+      64 * KB,
+      128 * KB,
+      256 * KB,
+      512 * KB,
+      1_024 * KB,
+      2_048 * KB,
+      4_096 * KB,
+      8 * MB,
+      8 * MB,
+      8 * MB,
+    ]);
+  });
+
+  it("the first grant is never above the chunk of the budgets", async () => {
+    const { wants, reserve } = recorder();
+    const gate = new QuotaGate(config({ chunkBytes: 10 * KB }), () => T0);
+    const id = keyId();
+    for (let i = 0; i < 5; i++) await gate.admit(id, 5 * KB, reserve);
+    expect(wants).toEqual([10 * KB, 10 * KB, 10 * KB]);
+  });
+
+  // [bytes an isolate sends in the hour, in 1 KB requests] -> what it reserves.
+  it.each([
+    [1 * KB, 64 * KB],
+    [64 * KB, 64 * KB],
+    [65 * KB, 192 * KB],
+    [192 * KB, 192 * KB],
+    [193 * KB, 448 * KB],
+    [5 * MB, 8_128 * KB],
+  ])(
+    "an isolate sending %i B reserves %i B: less than twice what it sends plus 64 KB",
+    async (sends, reserves) => {
+      const { wants, reserve } = recorder();
+      const gate = new QuotaGate(config({ chunkBytes: 8 * MB }), () => T0);
+      const id = keyId();
+      for (let sent = 0; sent < sends; sent += KB) await gate.admit(id, KB, reserve);
+      const reserved = wants.reduce((a, b) => a + b, 0);
+      expect(reserved).toBe(reserves);
+      expect(reserved).toBeLessThan(2 * sends + FIRST_CHUNK_BYTES);
+    },
+  );
+
+  it("a request larger than the next grant is asked for in full and does not skip steps", async () => {
+    const { wants, reserve } = recorder();
+    const gate = new QuotaGate(config({ chunkBytes: 8 * MB }), () => T0);
+    const id = keyId();
+    await gate.admit(id, 300 * KB, reserve);
+    await gate.admit(id, KB, reserve);
+    expect(wants).toEqual([300 * KB, 128 * KB]);
+  });
+
+  it("a burst on a new isolate: the waiting requests are asked for together", async () => {
+    const wants: number[] = [];
+    const reserve: Reserver = async (k, req) => {
+      wants.push(req.want);
+      await new Promise((r) => setTimeout(r, 20));
+      return realReserver(k, req);
+    };
+    const gate = new QuotaGate(config({ chunkBytes: 8 * MB }));
+    const id = keyId();
+    const results = await Promise.all(
+      Array.from({ length: 200 }, () => gate.admit(id, 10 * KB, reserve)),
+    );
+    expect(results.every(allowed)).toBe(true);
+    // The first call knows only its own request; six fit in its 64 KB. The second is asked by
+    // the seventh with the other 193 waiting: 194 x 10 KB minus the 4 KB left over.
+    expect(wants).toEqual([64 * KB, 1_936 * KB]);
+  });
+
+  it("does not double when the grant is mostly unspent and the request is just larger", async () => {
+    const { wants, reserve } = recorder();
+    const gate = new QuotaGate(config({ chunkBytes: 8 * MB }), () => T0);
+    const id = keyId();
+    await gate.admit(id, 1, reserve); // 64 KB granted, 63,999 left
+    await gate.admit(id, 64 * KB, reserve); // needs 1 B more: asks for the same size
+    // Exactly half spent doubles; one byte less than half does not.
+    const half = new QuotaGate(config({ chunkBytes: 8 * MB }), () => T0);
+    await half.admit(id, 32 * KB, reserve);
+    await half.admit(id, 33 * KB, reserve);
+    const under = new QuotaGate(config({ chunkBytes: 8 * MB }), () => T0);
+    await under.admit(id, 32 * KB - 1, reserve);
+    await under.admit(id, 33 * KB, reserve);
+    expect(wants).toEqual([64 * KB, 64 * KB, 64 * KB, 128 * KB, 64 * KB, 64 * KB]);
+  });
+
+  it("bytes carried over do not keep it small: requests as large as the size still double it", async () => {
+    const { wants, reserve } = recorder();
+    const gate = new QuotaGate(config({ chunkBytes: 8 * MB }), () => T0);
+    const id = keyId();
+    await gate.admit(id, 1, reserve); // 64 KB granted, 63,999 carried from here on
+    await gate.admit(id, 64 * KB, reserve); // 1 B spent since the grant: same size
+    await gate.admit(id, 64 * KB, reserve); // 64 KB spent since the grant: doubles
+    await gate.admit(id, 64 * KB, reserve); // fits in what is left
+    await gate.admit(id, 64 * KB, reserve);
+    expect(wants).toEqual([64 * KB, 64 * KB, 128 * KB, 256 * KB]);
+  });
+
+  it("waiting requests are asked for up to one chunk, not beyond", async () => {
+    const wants: number[] = [];
+    const reserve: Reserver = async (_k, req) => {
+      wants.push(req.want);
+      await new Promise((r) => setTimeout(r, 5));
+      return { granted: req.want, expiresAt: T0 + HOUR };
+    };
+    const gate = new QuotaGate(config({ chunkBytes: 160 * KB }), () => T0);
+    const id = keyId();
+    const results = await Promise.all(
+      Array.from({ length: 50 }, () => gate.admit(id, 10 * KB, reserve)),
+    );
+    expect(results.every(allowed)).toBe(true);
+    // 64 KB for the first; then the 44 still waiting (436 KB) are asked for one chunk at a time.
+    expect(wants).toEqual([64 * KB, 160 * KB, 160 * KB, 160 * KB]);
+  });
+
+  // The next hour asks for at most twice what the hour spent, never more than before and
+  // never less than 64 KB. Each row: what the isolate sends in hour 1 in 4 KB requests, the
+  // size it reached in that hour, and what it asks for first in hour 2.
+  it.each([
+    [400 * KB, 256 * KB, 256 * KB, "spent 400 KB of 448 KB: keeps its size"],
+    [200 * KB, 256 * KB, 256 * KB, "spent 200 KB of 448 KB: twice that is above its size"],
+    [196 * KB, 256 * KB, 256 * KB, "one request into the third grant: 392 KB is above its size"],
+    [100 * KB, 128 * KB, 128 * KB, "spent 100 KB of 192 KB: keeps its size"],
+    [68 * KB, 128 * KB, 128 * KB, "spent 68 KB of 192 KB: 136 KB is above its size"],
+    [4 * KB, 64 * KB, 64 * KB, "never below the first size"],
+  ])(
+    "sending %i B in an hour (size %i B), the next hour starts at %i B (%s)",
+    async (sends, reached, next) => {
+      let now = T0;
+      const { wants, reserve } = recorder(() => periods(now).hourEnd);
+      const gate = new QuotaGate(config({ chunkBytes: 8 * MB }), () => now);
+      const id = keyId();
+      for (let sent = 0; sent < sends; sent += 4 * KB) await gate.admit(id, 4 * KB, reserve);
+      expect(wants.at(-1)).toBe(reached);
+      now = T0 + HOUR + 1;
+      await gate.admit(id, 4 * KB, reserve);
+      expect(wants.at(-1)).toBe(next);
+    },
+  );
+
+  it("busy, then a trickle: one more full chunk, then straight down to what it spends", async () => {
+    let now = T0;
+    const { wants, reserve } = recorder(() => periods(now).hourEnd);
+    const gate = new QuotaGate(config({ chunkBytes: 8 * MB }), () => now);
+    const id = keyId();
+    for (let sent = 0; sent < 32 * MB; sent += 4 * KB) await gate.admit(id, 4 * KB, reserve);
+    expect(wants.at(-1)).toBe(8 * MB);
+    const busyCalls = wants.length;
+    // One 4 KB request an hour from now on. A silent hour in between changes nothing.
+    for (const hour of [1, 2, 4, 5]) {
+      now = T0 + hour * HOUR + 1;
+      await gate.admit(id, 4 * KB, reserve);
+    }
+    // Hour 2 still asks for the size the busy hour justified; it spends 4 KB, so hour 3 asks
+    // for the first size (twice 4 KB is below it).
+    expect(wants.slice(busyCalls)).toEqual([8 * MB, 64 * KB, 64 * KB, 64 * KB]);
+  });
+
+  it("busy, then a tenth of it: the next hour starts at twice what the hour spent", async () => {
+    let now = T0;
+    const { wants, reserve } = recorder(() => periods(now).hourEnd);
+    const gate = new QuotaGate(config({ chunkBytes: 8 * MB }), () => now);
+    const id = keyId();
+    for (let sent = 0; sent < 32 * MB; sent += 4 * KB) await gate.admit(id, 4 * KB, reserve);
+    const busyCalls = wants.length;
+    // Hour 2 sends 1 MB, hour 3 sends 300 KB, hour 4 one request.
+    for (const [hour, sends] of [
+      [1, 1 * MB],
+      [2, 300 * KB],
+      [3, 4 * KB],
+    ] as const) {
+      now = T0 + hour * HOUR + 1;
+      for (let sent = 0; sent < sends; sent += 4 * KB) await gate.admit(id, 4 * KB, reserve);
+    }
+    // 8 MB still (the busy hour), then 2 x 1 MB, then 2 x 300 KB: between the first size and
+    // the size before, not one or the other.
+    expect(wants.slice(busyCalls)).toEqual([8 * MB, 2 * MB, 600 * KB]);
+  });
+
+  it("failed calls do not grow the request, and neither does the fail-open period", async () => {
+    let now = T0 + 60_000;
+    const wants: number[] = [];
+    let fail = false;
+    const reserve: Reserver = async (_k, req) => {
+      wants.push(req.want);
+      if (fail) throw new TypeError("object unreachable");
+      return { granted: req.want, expiresAt: T0 + HOUR };
+    };
+    const gate = new QuotaGate(config({ chunkBytes: 8 * MB }), () => now);
+    const id = keyId();
+    await gate.admit(id, 60 * KB, reserve); // 64 KB granted, 4 KB left
+    fail = true;
+    // Eight retries, each after the backoff, each let through on the emergency allowance.
+    for (let i = 0; i < 8; i++) {
+      expect(await gate.admit(id, 60 * KB, reserve)).toMatchObject({ allowed: true });
+      now += UNAVAILABLE_BACKOFF_MS;
+    }
+    fail = false;
+    await gate.admit(id, 60 * KB, reserve);
+    // The grant before the fault was spent, so the first retry asks for twice as much, once.
+    expect(wants).toEqual([64 * KB, ...Array(9).fill(128 * KB)]);
+  });
+
+  it("a refusal does not grow the next request", async () => {
+    let now = T0;
+    const id = keyId();
+    await setBudget(id, 100 * KB, null);
+    const wants: number[] = [];
+    const reserve: Reserver = (k, req) => {
+      wants.push(req.want);
+      at(now);
+      return realReserver(k, req);
+    };
+    const gate = new QuotaGate(config({ chunkBytes: 8 * MB }), () => now);
+    expect((await gate.admit(id, 60 * KB, reserve)).allowed).toBe(true); // 64 KB granted
+    // 4 KB left locally, 36 KB in the budget: the request does not fit and is refused.
+    expect((await gate.admit(id, 60 * KB, reserve)).allowed).toBe(false);
+    now += RECHECK_MS;
+    expect((await gate.admit(id, 60 * KB, reserve)).allowed).toBe(false);
+    now += RECHECK_MS;
+    expect((await gate.admit(id, 60 * KB, reserve)).allowed).toBe(false);
+    expect(wants).toEqual([64 * KB, 128 * KB, 128 * KB, 128 * KB]);
   });
 });
 
@@ -542,7 +922,7 @@ describe("isolate gate failure modes", () => {
     let now = T0 + 60_000;
     const id = keyId();
     await setBudget(id, 100 * MB, null);
-    const gate = new QuotaGate(config({ chunkBytes: MB }), () => now);
+    const gate = fixedGate(MB, () => now);
     const realAtNow: Reserver = async (k, req) => {
       at(now);
       return realReserver(k, req);
@@ -584,6 +964,29 @@ describe("isolate gate failure modes", () => {
     expect((await usage(id))[periods(now).day]).toMatchObject({
       bytes: 3 * MB,
       debt_bytes: MB,
+    });
+  });
+
+  it("the emergency allowance is one derived chunk: a lowered budget lowers what fails open", async () => {
+    const now = T0 + 60_000;
+    const id = keyId();
+    const chunkBytes = chunkBytesFor(2_000 * MB, 400 * MB, DEFAULT_QUOTA.chunkBytes);
+    expect(chunkBytes).toBe(160_000);
+    const gate = new QuotaGate(config({ chunkBytes }), () => now);
+    const granting: Reserver = async (_k, req) => ({ granted: req.want, expiresAt: T0 + HOUR });
+    expect((await gate.admit(id, chunkBytes, granting)).allowed).toBe(true); // spends the chunk
+
+    // A request larger than the chunk cannot fail open at all.
+    expect(await gate.admit(id, 180_000, failing)).toMatchObject({
+      allowed: false,
+      reason: "unavailable",
+    });
+    // Smaller ones do, up to one chunk in the hour.
+    expect(await gate.admit(id, 100_000, failing)).toMatchObject({ allowed: true });
+    expect(await gate.admit(id, 60_000, failing)).toMatchObject({ allowed: true });
+    expect(await gate.admit(id, 1, failing)).toMatchObject({
+      allowed: false,
+      reason: "unavailable",
     });
   });
 
@@ -642,9 +1045,11 @@ describe("isolate gate failure modes", () => {
 
   it("a slow object times out after 2 s; its late grant is still used", async () => {
     let release: (reply: ReserveReply) => void = () => {};
-    let calls = 0;
-    const slow: Reserver = () => {
-      calls++;
+    const wants: number[] = [];
+    // The first call hangs until released; later ones answer at once.
+    const slow: Reserver = async (_k, req) => {
+      wants.push(req.want);
+      if (wants.length > 1) return { granted: req.want, expiresAt: periods(Date.now()).hourEnd };
       return new Promise((resolve) => {
         release = resolve;
       });
@@ -657,12 +1062,15 @@ describe("isolate gate failure modes", () => {
     // No earlier grant: both fail closed, after one shared call.
     expect(a).toMatchObject({ allowed: false, reason: "unavailable", error: "QuotaTimeout" });
     expect(b).toMatchObject({ allowed: false, reason: "unavailable" });
-    expect(calls).toBe(1);
-    release({ granted: MB, expiresAt: periods(Date.now()).hourEnd });
+    expect(wants).toEqual([FIRST_CHUNK_BYTES]);
+    release({ granted: FIRST_CHUNK_BYTES, expiresAt: periods(Date.now()).hourEnd });
     await new Promise((r) => setTimeout(r, 0));
     // The late grant cleared the fault and is spent without another call.
-    expect((await gate.admit(id, 100, slow)).allowed).toBe(true);
-    expect(calls).toBe(1);
+    expect((await gate.admit(id, 40_000, slow)).allowed).toBe(true);
+    expect(wants).toHaveLength(1);
+    // It counts as the newest grant: with more than half of it spent, the next call doubles.
+    expect((await gate.admit(id, 40_000, slow)).allowed).toBe(true);
+    expect(wants).toEqual([FIRST_CHUNK_BYTES, 2 * FIRST_CHUNK_BYTES]);
   });
 
   it("a reply that grants less than asked without refusing is treated as a fault", async () => {

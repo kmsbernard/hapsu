@@ -1,58 +1,116 @@
 /**
- * Pure helpers shared by the recorder, the post-processor and the self-test: no server, no
- * file system. Everything here is deterministic so the self-test can check it directly.
+ * Manifest-driven helpers shared by the RN recorder, post-processor, and self-test (H2b, §8).
+ *
+ * Classification, decoding, wire-event extraction, key discovery, and fake keys all come from
+ * `@hapsu/harness/protocols` and `harness/credentials.json`. No protocol names are hardcoded.
  */
 import { gunzipSync, gzipSync } from "node:zlib";
+import {
+  allCredentialValues,
+  type DecodedRequest,
+  type Format2FixtureFile,
+  type ProtocolHarness,
+  type RawRequest as WireRawRequest,
+} from "../../../../harness/core/index.ts";
+import credentials from "../../../../harness/credentials.json" with { type: "json" };
+import { BUILTIN_PROTOCOLS } from "../../../../harness/protocols/index.ts";
 
-export type Sdk = "segment" | "posthog";
+export type Sdk = string;
 export type Platform = "android" | "ios";
 
-/** The keys the sample app is built with, and the only keys any recording may contain. */
-export const FAKE_KEYS = {
-  segment: "FAKE_WRITE_KEY_rn",
-  posthog: "phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00",
-  posthogPersonal: "phx_FAKEPERSONALKEYFAKEPERSONALKEYFAKE000000",
-} as const;
+/**
+ * Fake keys built dynamically from registered protocol manifests and `harness/credentials.json`.
+ * Keeps `<protocol>` and `<protocol>Personal` entries for backwards compatibility without
+ * naming any protocol here.
+ */
+export const FAKE_KEYS: Record<string, string> = (() => {
+  const out: Record<string, string> = {};
+  for (const manifest of BUILTIN_PROTOCOLS) {
+    const preferred =
+      manifest.wire.fakeKeys["rn-ios"] ??
+      manifest.wire.fakeKeys["rn-android"] ??
+      Object.values(manifest.wire.fakeKeys)[0];
+    if (preferred) out[manifest.protocol] = preferred;
+  }
+  if (credentials.personalKeys) {
+    for (const [proto, list] of Object.entries(credentials.personalKeys)) {
+      if (list[0]) out[`${proto}Personal`] = list[0];
+    }
+  }
+  return out;
+})();
+
+const ALL_FAKES = new Set<string>([
+  ...Object.values(FAKE_KEYS),
+  ...allCredentialValues(credentials),
+  ...BUILTIN_PROTOCOLS.flatMap((m) => Object.values(m.wire.fakeKeys)),
+]);
 
 /** Prefix of the recorder's own control API; never recorded as SDK traffic. */
 export const CONTROL_PREFIX = "/_rec/";
 
 export type RouteKind = "ingest" | "aux" | "other";
 
-/** Which SDK sent a request, and whether it carries events (ingest) or is a side call. */
-export function classifyPath(method: string, path: string): { sdk: Sdk | null; kind: RouteKind } {
-  if (method === "POST" && path === "/v1/b") return { sdk: "segment", kind: "ingest" };
-  if (method === "POST" && /^\/v1\/(batch|track|identify|screen|page|group|alias)$/.test(path)) {
-    return { sdk: "segment", kind: "ingest" };
+export interface ClassifiedRequest {
+  readonly sdk: Sdk | null;
+  readonly kind: RouteKind;
+  readonly manifest: ProtocolHarness | null;
+}
+
+/** Classifies a request against every registered protocol manifest (§6.1, §6.5). */
+export function classifyRequest(
+  method: string,
+  path: string,
+  query = "",
+  headers: Record<string, string> = {},
+): ClassifiedRequest {
+  const rawReq: WireRawRequest = {
+    method: method.toUpperCase(),
+    path,
+    query,
+    headers,
+    body: null,
+  };
+  for (const manifest of BUILTIN_PROTOCOLS) {
+    const result = manifest.wire.classify(rawReq);
+    if (result.kind !== "unknown") {
+      return { sdk: manifest.protocol, kind: result.kind, manifest };
+    }
   }
-  if (method === "GET" && /^\/v1\/projects\/[^/]+\/settings\/?$/.test(path)) {
-    return { sdk: "segment", kind: "aux" };
-  }
-  if (method === "POST" && /^\/(batch|capture|e|track|engage)\/?$/.test(path)) {
-    return { sdk: "posthog", kind: "ingest" };
-  }
-  if (/^\/(array\/[^/]+\/config|flags|decide|api\/surveys|i\/v\d+\/)/.test(path)) {
-    return { sdk: "posthog", kind: "aux" };
-  }
-  return { sdk: null, kind: "other" };
+  return { sdk: null, kind: "other", manifest: null };
+}
+
+/** Which protocol manifest claims a request, and whether it is ingest, aux, or other. */
+export function classifyPath(
+  method: string,
+  path: string,
+  query = "",
+  headers: Record<string, string> = {},
+): { sdk: Sdk | null; kind: RouteKind } {
+  const { sdk, kind } = classifyRequest(method, path, query, headers);
+  return { sdk, kind };
 }
 
 // ---------------------------------------------------------------------------------------------
-// Key replacement.
+// Key discovery, fail-closed verification, and legacy key replacement.
 
 export interface KeyRewrite {
   /** Distinct real key values found and replaced (never written anywhere). */
   replacedCount: number;
-  /** Where keys were found, e.g. "body.writeKey", "header.authorization". */
+  /** Where keys were found (manifest-derived). */
   locations: string[];
 }
 
-function fakeFor(sdk: Sdk | null, location: string): string {
-  if (location === "header.authorization.bearer") return FAKE_KEYS.posthogPersonal;
-  return sdk === "segment" ? FAKE_KEYS.segment : FAKE_KEYS.posthog;
+function fakeFor(sdk: Sdk | null, authHeader: string | undefined, value: string): string {
+  if (sdk !== null) {
+    const bearer = authHeader ? /^Bearer\s+(.+)$/i.exec(authHeader.trim())?.[1] : undefined;
+    if (bearer === value && FAKE_KEYS[`${sdk}Personal`]) {
+      return FAKE_KEYS[`${sdk}Personal`] as string;
+    }
+    if (FAKE_KEYS[sdk]) return FAKE_KEYS[sdk] as string;
+  }
+  return Object.values(FAKE_KEYS)[0] ?? "FAKE_KEY";
 }
-
-const ALL_FAKES = new Set<string>(Object.values(FAKE_KEYS));
 
 function decodeBasicUser(value: string): string | null {
   const match = /^Basic\s+(.+)$/i.exec(value.trim());
@@ -87,65 +145,114 @@ export interface RewrittenRequest extends RawRequest {
 export function decodeBody(wire: Buffer, encoding: string | undefined): string | null {
   if (wire.length === 0) return null;
   try {
-    const bytes = encoding?.toLowerCase() === "gzip" ? gunzipSync(wire) : wire;
+    const isGzip =
+      encoding?.toLowerCase() === "gzip" ||
+      (wire.length >= 2 && wire[0] === 0x1f && wire[1] === 0x8b);
+    const bytes = isGzip ? gunzipSync(wire) : wire;
     return bytes.toString("utf8");
   } catch {
     return null;
   }
 }
 
-/**
- * Replaces every write key, project key and personal key in a request with the fake one for
- * its SDK: body fields (`writeKey`, `api_key`, `token`), Basic and Bearer authorization, path
- * segments (`/v1/projects/<key>/settings`, `/array/<key>/config`), query (`token`, `api_key`),
- * and any other place the same value appears. Keys that already are the fakes are kept.
- */
-export function rewriteKeys(raw: RawRequest): RewrittenRequest {
-  const { sdk } = classifyPath(raw.method, raw.path);
-  const encoding = raw.headers["content-encoding"];
-  const gzip = encoding?.toLowerCase() === "gzip";
-  const bodyText = decodeBody(raw.wire, encoding);
-  const found = new Map<string, string>(); // real → fake
-  const locations: string[] = [];
-  const note = (value: unknown, location: string) => {
-    if (typeof value !== "string" || value === "" || ALL_FAKES.has(value)) return;
-    if (!found.has(value)) found.set(value, fakeFor(sdk, location));
-    locations.push(location);
-  };
+function syncDecodedRequest(bodyText: string | null): DecodedRequest {
+  if (bodyText === null) return { text: null, json: null };
+  try {
+    return { text: bodyText, json: JSON.parse(bodyText) };
+  } catch {
+    return { text: bodyText, json: null };
+  }
+}
 
-  if (bodyText !== null) {
-    try {
-      const parsed = JSON.parse(bodyText) as Record<string, unknown>;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        note(parsed.writeKey, "body.writeKey");
-        note(parsed.api_key, "body.api_key");
-        note(parsed.token, "body.token");
-        const batch = Array.isArray(parsed.batch) ? parsed.batch : [];
-        for (const event of batch as Record<string, unknown>[]) {
-          if (event && typeof event === "object") {
-            note(event.writeKey, "body.batch[].writeKey");
-            note(event.api_key, "body.batch[].api_key");
-          }
-        }
-      }
-    } catch {
-      // Not JSON: only the generic value replacement below applies.
+function toWireRequest(raw: RawRequest): WireRawRequest {
+  return {
+    method: raw.method.toUpperCase(),
+    path: raw.path,
+    query: raw.query,
+    headers: raw.headers,
+    body: raw.wire.length > 0 ? new Uint8Array(raw.wire) : null,
+  };
+}
+
+/**
+ * Fail-closed key check via `manifest.wire.{decode,findKeys}` (§6.1).
+ * Returns any discovered key value that is NOT listed in `ALL_FAKES` / `manifest.wire.fakeKeys`.
+ */
+export async function findUnlistedKeys(
+  raw: RawRequest,
+  manifest: ProtocolHarness | null,
+): Promise<{
+  readonly decoded: DecodedRequest;
+  readonly foundKeys: readonly string[];
+  readonly unlistedKeys: readonly string[];
+}> {
+  const wireReq = toWireRequest(raw);
+  const found = new Set<string>();
+  let decoded: DecodedRequest;
+
+  if (manifest) {
+    decoded = await manifest.wire.decode(wireReq);
+    for (const k of manifest.wire.findKeys(decoded, wireReq)) found.add(k);
+  } else {
+    // Unclassified route (B3): fail closed by scanning through every registered manifest's
+    // decoder/findKeys plus generic Basic/Bearer Authorization credentials.
+    const bodyText = decodeBody(raw.wire, raw.headers["content-encoding"]);
+    decoded = syncDecodedRequest(bodyText);
+    for (const m of BUILTIN_PROTOCOLS) {
+      const mDecoded = await m.wire.decode(wireReq);
+      for (const k of m.wire.findKeys(mDecoded, wireReq)) found.add(k);
+    }
+    const auth = raw.headers.authorization;
+    if (auth) {
+      const basicUser = decodeBasicUser(auth);
+      if (basicUser) found.add(basicUser);
+      const bearer = /^Bearer\s+(.+)$/i.exec(auth.trim())?.[1];
+      if (bearer) found.add(bearer);
     }
   }
-  const auth = raw.headers.authorization;
-  if (auth !== undefined) {
-    const user = decodeBasicUser(auth);
-    if (user !== null) note(user, "header.authorization.basic");
-    const bearer = /^Bearer\s+(.+)$/i.exec(auth.trim())?.[1];
-    if (bearer) note(bearer, "header.authorization.bearer");
+
+  const allowed = new Set<string>([
+    ...ALL_FAKES,
+    ...(manifest ? Object.values(manifest.wire.fakeKeys) : []),
+  ]);
+  const foundKeys = [...found];
+  const unlistedKeys = foundKeys.filter((k) => !allowed.has(k));
+  return { decoded, foundKeys, unlistedKeys };
+}
+
+/**
+ * Manifest-driven key replacement (kept for PoC 5 selftest compatibility; new Format 2
+ * recordings use `findUnlistedKeys` fail-closed instead).
+ * Discovers keys strictly via `manifest.wire.findKeys` (zero hardcoded field or protocol names).
+ */
+export function rewriteKeys(raw: RawRequest): RewrittenRequest {
+  const { sdk, manifest } = classifyRequest(raw.method, raw.path, raw.query, raw.headers);
+  const encoding = raw.headers["content-encoding"];
+  const gzip =
+    encoding?.toLowerCase() === "gzip" ||
+    (raw.wire.length >= 2 && raw.wire[0] === 0x1f && raw.wire[1] === 0x8b);
+  const bodyText = decodeBody(raw.wire, encoding);
+  const decoded = syncDecodedRequest(bodyText);
+  const wireReq = toWireRequest(raw);
+
+  const candidates = new Set<string>();
+  if (manifest) {
+    for (const k of manifest.wire.findKeys(decoded, wireReq)) candidates.add(k);
+  } else {
+    for (const m of BUILTIN_PROTOCOLS) {
+      for (const k of m.wire.findKeys(decoded, wireReq)) candidates.add(k);
+    }
   }
-  const settings = /^\/v1\/projects\/([^/]+)\/settings/.exec(raw.path)?.[1];
-  if (settings) note(decodeURIComponent(settings), "path.settings");
-  const config = /^\/array\/([^/]+)\/config/.exec(raw.path)?.[1];
-  if (config) note(decodeURIComponent(config), "path.array");
-  const query = new URLSearchParams(raw.query);
-  note(query.get("token"), "query.token");
-  note(query.get("api_key"), "query.api_key");
+
+  const found = new Map<string, string>();
+  const locations: string[] = [];
+  for (const key of candidates) {
+    if (!key || ALL_FAKES.has(key)) continue;
+    if (!found.has(key)) {
+      found.set(key, fakeFor(sdk, raw.headers.authorization, key));
+    }
+    locations.push("manifest.findKeys");
+  }
 
   if (found.size === 0) {
     return {
@@ -168,7 +275,7 @@ export function rewriteKeys(raw: RawRequest): RewrittenRequest {
   };
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(raw.headers)) {
-    if (name === "authorization") {
+    if (name.toLowerCase() === "authorization") {
       const user = decodeBasicUser(value);
       if (user !== null && found.has(user)) {
         headers[name] = `Basic ${Buffer.from(`${found.get(user)}:`).toString("base64")}`;
@@ -197,14 +304,14 @@ export function rewriteKeys(raw: RawRequest): RewrittenRequest {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Body inspection.
+// Body inspection (manifest-driven).
 
 export interface BatchInfo {
-  /** Number of events in `batch`, or null when the body has no batch array. */
+  /** Number of wire events in the request, or null when the request is not an ingest event batch. */
   events: number | null;
-  /** Segment `messageId` / PostHog `uuid` of every event, in order. */
+  /** Event IDs extracted via `manifest.wire.events`, in order. */
   eventIds: string[];
-  /** Event names (Segment `type`/`event`, PostHog `event`), in order. */
+  /** Event names extracted via `manifest.wire.events`, in order. */
   eventNames: string[];
   /** IDs of the sample app's probe events (`hapsu_probe`). */
   probeIds: string[];
@@ -212,38 +319,58 @@ export interface BatchInfo {
   osName: string | null;
 }
 
-export function inspectBody(bodyText: string | null): { json: unknown; info: BatchInfo } {
-  const info: BatchInfo = {
-    events: null,
-    eventIds: [],
-    eventNames: [],
-    probeIds: [],
-    osName: null,
-  };
-  if (bodyText === null) return { json: null, info };
-  let json: unknown = null;
-  try {
-    json = JSON.parse(bodyText);
-  } catch {
-    return { json: null, info };
-  }
-  const batch = (json as { batch?: unknown })?.batch;
-  if (!Array.isArray(batch)) return { json, info };
-  info.events = batch.length;
-  for (const raw of batch) {
-    const e = (raw ?? {}) as Record<string, unknown>;
+function extractOsAndProbes(json: unknown): { probeIds: string[]; osName: string | null } {
+  const probeIds: string[] = [];
+  let osName: string | null = null;
+  if (!json || typeof json !== "object") return { probeIds, osName };
+  const list = Array.isArray(json)
+    ? json
+    : Array.isArray((json as { batch?: unknown }).batch)
+      ? (json as { batch: unknown[] }).batch
+      : [json];
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") continue;
+    const e = raw as Record<string, unknown>;
     const props = (e.properties ?? {}) as Record<string, unknown>;
     const context = (e.context ?? {}) as { os?: { name?: unknown } };
-    const id = e.messageId ?? e.uuid;
-    if (typeof id === "string") info.eventIds.push(id);
-    const name =
-      typeof e.event === "string" ? e.event : typeof e.type === "string" ? `(${e.type})` : "?";
-    info.eventNames.push(name);
-    if (e.event === "hapsu_probe" && typeof id === "string") info.probeIds.push(id);
+    const id = e.messageId ?? e.uuid ?? props.$insert_id;
+    if (e.event === "hapsu_probe" && typeof id === "string") probeIds.push(id);
     const os = context.os?.name ?? props.$os_name ?? props.$os;
-    if (info.osName === null && typeof os === "string") info.osName = os;
+    if (osName === null && typeof os === "string") osName = os;
   }
-  return { json, info };
+  return { probeIds, osName };
+}
+
+/** Manifest-driven async inspection: decodes via `manifest.wire.decode` & extracts events via `manifest.wire.events`. */
+export async function inspectRequestWithManifest(
+  raw: RawRequest,
+  manifest: ProtocolHarness | null,
+  routeKind: RouteKind,
+): Promise<{ decoded: DecodedRequest; info: BatchInfo }> {
+  const wireReq = toWireRequest(raw);
+  const decoded = manifest
+    ? await manifest.wire.decode(wireReq)
+    : syncDecodedRequest(decodeBody(raw.wire, raw.headers["content-encoding"]));
+  const { probeIds, osName } = extractOsAndProbes(decoded.json);
+  if (!manifest || routeKind !== "ingest") {
+    return {
+      decoded,
+      info: { events: null, eventIds: [], eventNames: [], probeIds, osName },
+    };
+  }
+  const wireEvents = manifest.wire.events(decoded, wireReq);
+  const eventIds = wireEvents.map((e) => e.id).filter((id): id is string => typeof id === "string");
+  const eventNames = wireEvents.map((e) => e.name ?? (e.kind ? `(${e.kind})` : "?"));
+  return {
+    decoded,
+    info: {
+      events: wireEvents.length,
+      eventIds,
+      eventNames,
+      probeIds,
+      osName,
+    },
+  };
 }
 
 export function platformFromOs(os: string | null | undefined): Platform | null {
@@ -326,11 +453,6 @@ export function scriptedResponse(step: PlanStep): {
 // ---------------------------------------------------------------------------------------------
 // Attempt numbering: how many times the SDK has sent this batch.
 
-/**
- * Keeps, per SDK, how often each event ID was sent. A request's attempt number is one more than
- * the highest count among its events, so a resend of a whole batch, of part of it, or of it
- * merged with new events all count as a further attempt.
- */
 export class AttemptCounter {
   private readonly seen = new Map<string, number>();
   private readonly noIds = new Map<string, number>();
@@ -361,11 +483,108 @@ export const HOP_BY_HOP = new Set([
   "transfer-encoding",
 ]);
 
-/** Headers kept in PostHog fixtures (fixtures/posthog/README.md: "the headers an adapter reads"). */
-export const POSTHOG_FIXTURE_HEADERS = [
+/** Allowlisted headers kept in recorded fixtures (never cookies, §7.1). */
+export const ADAPTER_FIXTURE_HEADERS = [
   "content-type",
   "content-encoding",
   "user-agent",
   "authorization",
   "if-none-match",
 ];
+
+/** Backwards-compat export for untouched PoC 5 postprocess.ts. */
+export const POSTHOG_FIXTURE_HEADERS = ADAPTER_FIXTURE_HEADERS;
+
+/** Filters request headers to the §7.1 allowlist (+ manifest recordedHeaders; never cookies). */
+export function filterFixtureRequestHeaders(
+  headers: Readonly<Record<string, string>>,
+  manifest?: ProtocolHarness | null,
+): Record<string, string> {
+  const allowed = new Set<string>([
+    ...ADAPTER_FIXTURE_HEADERS,
+    "x-retry-count",
+    ...(manifest?.wire.recordedHeaders ?? []).map((h) => h.toLowerCase()),
+  ]);
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    const lower = k.toLowerCase();
+    if (allowed.has(lower)) out[lower] = v;
+  }
+  return out;
+}
+
+/** Filters observed response headers by dropping hop-by-hop connection headers. */
+export function filterFixtureResponseHeaders(
+  headers: Readonly<Record<string, string>> | undefined,
+): Record<string, string> | undefined {
+  if (!headers) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    const lower = k.toLowerCase();
+    if (!HOP_BY_HOP.has(lower)) out[lower] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Shared Format 2 fixture builder for BOTH live RN `recorder.ts` and `postprocess.ts` (§7.1).
+ * Guarantees identical allowlisted request headers (no cookies), upstream labeling, and observed
+ * response headers across both writers.
+ */
+export function buildRnFormat2Fixture(args: {
+  readonly scenario: string;
+  readonly seq: number;
+  readonly upstream: "stub" | "worker";
+  readonly sender: Format2FixtureFile["sender"];
+  readonly receivedAt: string;
+  readonly clientIp?: string | undefined;
+  readonly method: string;
+  readonly path: string;
+  readonly query: string;
+  readonly requestHeaders: Readonly<Record<string, string>>;
+  readonly bodyBase64: string;
+  readonly bodyText: string | null;
+  readonly status: number;
+  readonly responseHeaders?: Readonly<Record<string, string>> | undefined;
+  readonly responseBodyText: string;
+  readonly manifest?: ProtocolHarness | null | undefined;
+}): Format2FixtureFile {
+  const manifest =
+    args.manifest ??
+    BUILTIN_PROTOCOLS.find((m) =>
+      m.senders.some((s) => s.id === args.sender.id || s.package === args.sender.package),
+    );
+  const f2Headers = filterFixtureRequestHeaders(args.requestHeaders, manifest);
+  const respHeaders = filterFixtureResponseHeaders(args.responseHeaders);
+  let parsedRespBody: unknown = null;
+  if (args.responseBodyText.length > 0) {
+    try {
+      parsedRespBody = JSON.parse(args.responseBodyText);
+    } catch {
+      parsedRespBody = args.responseBodyText;
+    }
+  }
+  return {
+    format: 2,
+    scenario: args.scenario,
+    seq: args.seq,
+    origin: "recorded",
+    upstream: args.upstream,
+    sender: args.sender,
+    received_at: args.receivedAt,
+    client_ip: args.clientIp ?? "192.0.2.10",
+    request: {
+      method: args.method,
+      path: args.path,
+      query: args.query,
+      headers: f2Headers,
+      body_base64: args.bodyBase64,
+      body_text: args.bodyText,
+    },
+    response: {
+      status: args.status,
+      ...(respHeaders !== undefined ? { headers: respHeaders } : {}),
+      body: parsedRespBody,
+    },
+  };
+}

@@ -19,7 +19,7 @@
       "required": true,
       "pii": "none",
       "example": "my-app",
-      "description": "Project resolved from the write key. A convenience label, not a security boundary. Every other ID (event_id, distinct_id, session_id) is unique only within a project."
+      "description": "Project resolved from the authenticated write key or webhook token. A convenience label, not a security boundary. Every other ID (event_id, distinct_id, session_id) is unique only within a project."
     },
     {
       "name": "event_id",
@@ -28,7 +28,7 @@
       "maxLength": 128,
       "pii": "free_form",
       "example": "019ac2f4-6d1e-7c3a-9b0e-4f5a6b7c8d9e",
-      "description": "The only deduplication key, unique per project_id. The client's ID (Segment messageId, PostHog uuid) as sent, or a generated one with a prefix: 'c1:' SHA-256 of a client ID longer than 128 characters, 'h1:' deterministic hash of the event content when the client sent an event time but no ID, 'r1:' random UUID when it sent neither. A client-issued ID is stored exactly as sent, so it holds whatever the client put in it."
+      "description": "The only deduplication key, unique per project_id. The client or webhook source's ID (Segment messageId, PostHog uuid, or a webhook event ID) as sent, or a generated one with a prefix: 'c1:' SHA-256 of an ID longer than 128 characters, 'h1:' deterministic hash of the event content when an event time was sent with no ID, 'r1:' random UUID when neither was sent. A client-issued ID is stored exactly as sent, so it holds whatever the sender put in it."
     },
     {
       "name": "received_at",
@@ -52,7 +52,7 @@
       "required": false,
       "pii": "none",
       "example": "2026-11-29T08:14:57.902000Z",
-      "description": "Event time exactly as the client's clock reported it (Segment originalTimestamp or timestamp, PostHog timestamp), uncorrected. NULL when the client sent none or it was unparseable. Kept for audit; analyse with occurred_at."
+      "description": "Event time as the sender reported it (Segment originalTimestamp or timestamp, PostHog timestamp, or a webhook source's event timestamp), uncorrected. NULL when none was sent or it was unparseable. Kept for audit; analyse with occurred_at."
     },
     {
       "name": "sent_at",
@@ -85,7 +85,7 @@
       "required": true,
       "enum": ["track", "screen", "page", "identify", "group", "alias"],
       "enumDescriptions": {
-        "track": "A named action. Segment track calls and every PostHog event that is not one of the five kinds below, which includes PostHog's own $-prefixed events.",
+        "track": "A named action. Segment track calls, every PostHog event that is not one of the five kinds below (which includes PostHog's own $-prefixed events), and webhook source events.",
         "screen": "A mobile screen view (Segment screen, PostHog $screen). The screen is in view_name.",
         "page": "A web page view (Segment page, PostHog $pageview).",
         "identify": "Links an anonymous ID to an account and/or sets user attributes in traits (Segment identify, PostHog $identify).",
@@ -94,7 +94,7 @@
       },
       "pii": "none",
       "example": "track",
-      "description": "Event category, the same six values for both protocols."
+      "description": "Event category, the same six values across all protocols."
     },
     {
       "name": "event_name",
@@ -102,7 +102,7 @@
       "required": true,
       "pii": "none",
       "example": "Order Completed",
-      "description": "For track events, the name the client sent, case preserved. For the other kinds a fixed constant, never NULL: $screen, $pageview, $identify, $groupidentify, $create_alias. PostHog's SDKs name the events they generate themselves with a leading '$', but an app can use that prefix too, so it is a hint, not a guarantee."
+      "description": "For track events, the name the client sent (case preserved) or the webhook adapter's mapped name (see the source's guide topic). For the other kinds a fixed constant, never NULL: $screen, $pageview, $identify, $groupidentify, $create_alias. PostHog's SDKs name the events they generate themselves with a leading '$', but an app can use that prefix too, so it is a hint, not a guarantee."
     },
     {
       "name": "view_name",
@@ -145,7 +145,7 @@
       "maxLength": 200,
       "pii": "identifier",
       "example": "user-42",
-      "description": "Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges."
+      "description": "Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. Webhook sources: see the source's guide topic. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges."
     },
     {
       "name": "distinct_id_kind",
@@ -153,9 +153,9 @@
       "required": true,
       "enum": ["user", "anonymous", "unknown"],
       "enumDescriptions": {
-        "user": "distinct_id is an account ID: Segment userId was present, or the PostHog event is $identify or carries $is_identified = true.",
-        "anonymous": "distinct_id is an anonymous (device or browser) ID: Segment anonymousId without userId, or PostHog $is_identified = false.",
-        "unknown": "A PostHog event without $is_identified, so the role cannot be told. Never occurs on Segment rows."
+        "user": "distinct_id is an account ID: Segment userId was present, the PostHog event is $identify or carries $is_identified = true, or a webhook source identified an account ID.",
+        "anonymous": "distinct_id is an anonymous (device, browser, or service-generated anonymous) ID: Segment anonymousId without userId, PostHog $is_identified = false, or a webhook source's anonymous ID.",
+        "unknown": "A PostHog event without $is_identified, or a webhook event whose actor came from an external ID whose role cannot be told. Never occurs on Segment rows."
       },
       "pii": "none",
       "example": "user",
@@ -168,7 +168,7 @@
       "maxLength": 200,
       "pii": "identifier",
       "example": "user-42",
-      "description": "Account ID, only when the payload states it: Segment userId; PostHog distinct_id on $identify or when $is_identified = true. Do not filter on this column alone: PostHog rows are often NULL. Use distinct_id."
+      "description": "Account ID, only when the payload states it: Segment userId; PostHog distinct_id on $identify or when $is_identified = true; or a webhook source's account ID (see the source's guide topic). Do not filter on this column alone: PostHog rows are often NULL. Use distinct_id."
     },
     {
       "name": "anonymous_id",
@@ -177,7 +177,7 @@
       "maxLength": 200,
       "pii": "identifier",
       "example": "0c9f2b7e-51d4-4c1a-8a3e-7d2f9b6e4a10",
-      "description": "Anonymous ID, only when the payload states it: Segment anonymousId; PostHog $anon_distinct_id on $identify, or distinct_id when $is_identified = false. Do not filter on this column alone. Use distinct_id."
+      "description": "Anonymous ID, only when the payload states it: Segment anonymousId; PostHog $anon_distinct_id on $identify, or distinct_id when $is_identified = false; or a webhook source's anonymous ID (see the source's guide topic). Do not filter on this column alone. Use distinct_id."
     },
     {
       "name": "session_id",
@@ -196,7 +196,7 @@
         "ios": "A client whose device OS is iOS or iPadOS, or Segment's native iOS library.",
         "android": "A client whose device OS is Android, or Segment's native Android library.",
         "web": "A browser SDK on any device OS (Segment analytics.js / analytics-next, PostHog's web library). The OS is in os_name.",
-        "server": "A known server SDK (for example analytics-python, posthog-python). Device columns and country_code are NULL.",
+        "server": "A known server SDK (for example analytics-python, posthog-python) or a webhook source. Device columns are NULL; country_code is NULL for server SDKs, while a webhook source may fill it from the delivery itself.",
         "unknown": "None of the above: a direct HTTP call, an unlisted library, or a client on another OS such as a desktop app."
       },
       "pii": "none",
@@ -234,7 +234,7 @@
       "maxLength": 2,
       "pii": "quasi_identifier",
       "example": "KR",
-      "description": "ISO 3166-1 alpha-2, uppercase, from the network location of the client's request. Set only for events from known client SDKs: NULL for server events, unrecognised senders, Tor and unknown locations, and PostHog events with $geoip_disable = true. Region and city are in context.hapsu.geo."
+      "description": "ISO 3166-1 alpha-2, uppercase. On SDK rows, taken from the network location of the client's request and set only for known client SDKs (NULL for server SDKs, unrecognised senders, Tor and unknown locations, and PostHog events with $geoip_disable = true; region and city are in context.hapsu.geo). On webhook rows, never taken from the request location; filled only when the delivery itself states a country (see the source's guide topic)."
     },
     {
       "name": "properties",
@@ -248,7 +248,7 @@
         "currency": "USD",
         "quantity": 2
       },
-      "description": "Event properties as a JSON object ({} when absent), as the client sent them. Stored as a string: use json_get_str / json_get_int / json_get_float / json_get_bool by value type; json_get_str returns NULL for numeric values. PostHog keys that have a documented context path (device, OS, app, library, page, campaign, groups) are moved there and are not here (when two keys map to one path, as $os_name and $os do, the first is moved and the other stays); $set is moved to traits, except on a group event, where it stays. PostHog's $ip is never kept here. Hapsu does not inspect an app's own properties, on either protocol."
+      "description": "Event properties as a JSON object ({} when absent), as the client or webhook source sent them. Stored as a string: use json_get_str / json_get_int / json_get_float / json_get_bool by value type; json_get_str returns NULL for numeric values. PostHog keys that have a documented context path (device, OS, app, library, page, campaign, groups) are moved there and are not here (when two keys map to one path, as $os_name and $os do, the first is moved and the other stays); $set is moved to traits, except on a group event, where it stays. PostHog's $ip is never kept here. Webhook sources keep the event payload fields not promoted to columns or traits (see the source's guide topic). Hapsu does not inspect an app's own properties."
     },
     {
       "name": "traits",
@@ -261,7 +261,7 @@
         "plan": "pro",
         "company": "Acme"
       },
-      "description": "Attributes the event sets on the user or group, as a change, not the current state. On a group event they are the group's attributes (Segment group traits, PostHog $group_set); on every other event the user's (Segment identify traits, PostHog $set). PostHog $set_once and $unset stay in properties. Commonly holds names and e-mail addresses."
+      "description": "Attributes the event sets on the user or group, as a change, not the current state. On a group event they are the group's attributes (Segment group traits, PostHog $group_set); on every other event the user's (Segment identify traits, PostHog $set, or a webhook source's customer attributes — see the source's guide topic). PostHog $set_once and $unset stay in properties. Commonly holds names and e-mail addresses."
     },
     {
       "name": "context",
@@ -297,7 +297,7 @@
           }
         }
       },
-      "description": "Where and how the event was sent, as a JSON object ({} when absent). Both protocols use Segment's paths, listed under paths; hapsu.* holds what Hapsu defines or adds itself and cannot be set by a client. Values are as the SDK sent them and are not validated. A null segment or posthog source means that protocol's SDKs do not fill the path. PostHog rows hold only the listed paths; Segment rows hold the client's whole context object except traits, so other keys, and listed paths the SDK does not fill, may be present. Three deployment settings decide what personal data is kept: an IP address is stored only when the deployment turns collection on (off by default), the User-Agent unless it turns that off, and URLs with their query strings unless it strips them.",
+      "description": "Where and how the event was sent, as a JSON object ({} when absent). All adapters use Segment's paths, listed under paths; hapsu.* holds what Hapsu defines or adds itself and cannot be set by a client. Values are as the SDK or source sent them and are not validated. A null segment or posthog source means that protocol's SDKs do not fill the path. PostHog rows hold only the listed paths; webhook rows set library.* (and ip when IP collection is on); Segment rows hold the client's whole context object except traits, so other keys, and listed paths the SDK does not fill, may be present. Three deployment settings decide what personal data is kept: an IP address is stored only when the deployment turns collection on (off by default), the User-Agent unless it turns that off, and URLs with their query strings unless it strips them.",
       "paths": [
         {
           "path": "os.name",
@@ -613,14 +613,15 @@
       "name": "source_protocol",
       "type": "string",
       "required": true,
-      "enum": ["segment", "posthog"],
+      "enum": ["segment", "posthog", "revenuecat"],
       "enumDescriptions": {
-        "segment": "Sent with a Segment-compatible SDK or the Segment HTTP API.",
-        "posthog": "Sent with a PostHog-compatible SDK or the PostHog capture API."
+        "segment": "Sent with a Segment-compatible SDK or the Segment HTTP API (public write key).",
+        "posthog": "Sent with a PostHog-compatible SDK or the PostHog capture API (public write key).",
+        "revenuecat": "Delivered by RevenueCat webhooks, authenticated by its own webhook token (never a public write key). Filter on source_protocol = 'revenuecat' for trusted revenue queries."
       },
       "pii": "none",
       "example": "posthog",
-      "description": "Protocol the event arrived on. Decides which source fields the other columns were mapped from."
+      "description": "Protocol or webhook source the event arrived on. Decides which source fields the other columns were mapped from. SDK protocols accept public write keys; webhook sources such as 'revenuecat' accept only their dedicated webhook token."
     },
     {
       "name": "sdk_name",
@@ -628,7 +629,7 @@
       "required": false,
       "pii": "none",
       "example": "posthog-react-native",
-      "description": "Sending library name as it reports itself (Segment context.library.name, PostHog $lib). NULL for direct HTTP calls."
+      "description": "Sending library or webhook adapter name (Segment context.library.name, PostHog $lib, or '<source>-webhook' for webhook sources). NULL for direct HTTP calls."
     },
     {
       "name": "sdk_version",
@@ -636,7 +637,7 @@
       "required": false,
       "pii": "none",
       "example": "4.0.0",
-      "description": "Sending library version. NULL for direct HTTP calls."
+      "description": "Sending library version (or webhook API version). NULL for direct HTTP calls."
     },
     {
       "name": "normalization_version",

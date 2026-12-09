@@ -2,13 +2,13 @@
  * End-to-end staging runner for Hapsu (work plan D4, brief 6.6).
  *
  * Lifecycle:
- *   1. cf_init         — `hapsu cf init --label e2e --single-token --json`
+ *   1. cf_init         — `hapsu init --label e2e --single-token --json`
  *   2. ingest          — Segment `/v1/batch` + PostHog `/batch/` (tracks + identify)
  *   3. wait_visibility — Poll `run_sql` via deployed MCP Worker until rows land (~2 min)
  *   4. mcp_checks      — `get_schema`, `get_status`, `run_sql` data check, `resolve_identity`,
  *                        and SQL guard rejection when `__ingest_ts` is omitted
- *   5. cleanup_ttl     — Trigger `${instance}-cleanup-ttl` and verify clean `noop` completion
- *   6. cleanup_gdpr    — `queue-delete-user` -> trigger `${instance}-cleanup-gdpr` -> verify
+ *   5. cleanup_ttl     — Trigger `${instance}-jobs-ttl` and verify clean `noop` completion
+ *   6. cleanup_gdpr    — `queue-delete-user` -> trigger `${instance}-jobs-gdpr` -> verify
  *                        plan read queue, 0 closed partitions, compaction restored, queue drained
  *   7. cf_teardown     — Always runs in `finally` whenever an instance name exists; confirms
  *                        0 leftovers

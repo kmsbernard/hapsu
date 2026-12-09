@@ -3,8 +3,8 @@ import { parseQueue, renderQueue } from "../src/gdpr/queue.ts";
 import { ACCOUNT, FakeR2, TOKEN } from "./fake-r2.ts";
 import { r2Env, run, runQueue } from "./helpers.ts";
 
-const QUEUE = "hapsu-cleanup/gdpr/queue.json";
-const INDEX = "hapsu-cleanup/gdpr/index.json";
+const QUEUE = "hapsu-jobs/gdpr/queue.json";
+const INDEX = "hapsu-jobs/gdpr/index.json";
 
 const existing = [
   {
@@ -60,7 +60,7 @@ describe("queue-delete-user: queueing", () => {
     expect(puts(r2)[0]?.headers["if-match"]).toBeUndefined();
     expect(res.stdout).toContain(`user_id       "u-1"`);
     expect(res.stdout).toContain(queued[0]?.request_id);
-    expect(res.stdout).toContain("r2://data-bucket/hapsu-cleanup/gdpr/queue.json");
+    expect(res.stdout).toContain("r2://data-bucket/hapsu-jobs/gdpr/queue.json");
   });
 
   it("says when the weekly job acts and that the app must stop ingestion", async () => {

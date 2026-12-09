@@ -1,0 +1,41 @@
+# The maintainer is Minsik Kim. This is the only place that maps that role to a person.
+# The rest of the repository names the role.
+#
+# Component contracts. @kmsbernard is the owner the PM reviews as.
+# merge-gate treats these paths as contract paths (packages/checks/src/merge-gate.ts).
+#
+# packages/schema is the schema source, the whole tree.
+#
+# The public @hapsu/core API is the package export "." -> src/index.ts and the
+# modules that file re-exports. src/webcrypto.ts is not exported, and tests are
+# not the API. CODEOWNERS cannot name symbols, so those files are listed.
+# packages/core/package.json is not listed: its only export is that index.
+#
+# The public harness/core API is the directory. harness/core/index.ts
+# re-exports every module there, and @hapsu/harness exports "." and "./core"
+# from that file.
+#
+# The gate's own files. merge-gate.ts holds isContractPath, GATE_CONTRACT_FILES,
+# and MAINTAINER_APPROVAL_PATHS. The workflow is the job that runs that script.
+# This file is the other copy of the contract set. pr-template.ts and
+# spec-trace.ts are the modules the gate imports (the template, and readTaskRow
+# for the G2 status read). Each entry is one file.
+
+/packages/schema/ @kmsbernard
+
+/packages/core/src/index.ts @kmsbernard
+/packages/core/src/canonical-json.ts @kmsbernard
+/packages/core/src/event-id.ts @kmsbernard
+/packages/core/src/identity-edges.ts @kmsbernard
+/packages/core/src/ids.ts @kmsbernard
+/packages/core/src/json.ts @kmsbernard
+/packages/core/src/strings.ts @kmsbernard
+/packages/core/src/time.ts @kmsbernard
+
+/harness/core/ @kmsbernard
+
+/packages/checks/src/merge-gate.ts @kmsbernard
+/packages/checks/src/pr-template.ts @kmsbernard
+/packages/checks/src/spec-trace.ts @kmsbernard
+/.github/workflows/merge-gate.yml @kmsbernard
+/.github/CODEOWNERS @kmsbernard

@@ -11,9 +11,10 @@
     "generate": "pnpm --filter @hapsu/schema generate",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm -r typecheck && tsc -p poc/5/rn-recorder/tsconfig.json",
     "test": "pnpm -r test",
-    "check": "pnpm lint && pnpm typecheck && pnpm test"
+    "check": "pnpm lint && pnpm typecheck && pnpm test",
+    "harness": "node --experimental-strip-types harness/cli/index.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",

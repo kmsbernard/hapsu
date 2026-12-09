@@ -1,0 +1,22 @@
+{
+  "calls": [
+    {
+      "kind": "track",
+      "name": "RENEWAL",
+      "expectedEventName": "rc_trial_converted_event",
+      "user": "ph_trial_conv_user",
+      "traits": {
+        "$posthogUserId": "ph_trial_conv_user"
+      },
+      "properties": {
+        "app_user_id": "$RCAnonymousID:87c6049c58069238dce29853916d624c",
+        "product_id": "com.hapsu.pro.yearly",
+        "period_type": "NORMAL",
+        "is_trial_conversion": true,
+        "renewal_number": 1,
+        "price": 19.99,
+        "price_in_purchased_currency": 19.99
+      }
+    }
+  ]
+}

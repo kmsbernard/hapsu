@@ -1,0 +1,95 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a227ff-6eaf-79c0-91b6-a767bc5f8ccb",
+      "received_at": "2026-11-29T15:50:00.000000Z",
+      "sent_at": "2026-11-29T15:49:41.420000Z",
+      "occurred_at": "2026-11-29T15:49:59.747000Z",
+      "original_at": "2026-11-29T15:49:41.167000Z",
+      "time_basis": "corrected",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_host": "127.0.0.1",
+      "page_path": "/direct",
+      "distinct_id": "01a227ff-6ead-74d6-9190-4908b81106ca",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a227ff-6ead-74d6-9190-4908b81106ca",
+      "session_id": "01a227ff-6eb4-73bc-9d25-811de8672e9b",
+      "platform": "web",
+      "os_name": "android",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Chrome",
+        "$device": "Android",
+        "$timezone_offset": 0,
+        "$host": "127.0.0.1:18765",
+        "$browser_version": 159,
+        "$browser_language": "en-US",
+        "$browser_language_prefix": "en",
+        "$viewport_height": 1996,
+        "$viewport_width": 981,
+        "$insert_id": "9ftohchp9fukpzqj",
+        "$time": 1795967381.172,
+        "$sdk_dist_channel": "npm",
+        "$initialization_time": "2026-11-29T15:49:41.163Z",
+        "$configured_session_timeout_ms": 1800000,
+        "distinct_id": "01a227ff-6ead-74d6-9190-4908b81106ca",
+        "$sdk_debug_extensions_init_method": "synchronous",
+        "$sdk_debug_extensions_init_time_ms": 1,
+        "$referrer": "$direct",
+        "$referring_domain": "$direct",
+        "$config_defaults": "unset",
+        "$session_id": "01a227ff-6eb4-73bc-9d25-811de8672e9b",
+        "$window_id": "01a227ff-6eb4-73bc-9d25-811e71ed23db",
+        "$session_entry_referrer": "$direct",
+        "$session_entry_referring_domain": "$direct",
+        "$session_entry_url": "http://127.0.0.1:18765/direct",
+        "$session_entry_host": "127.0.0.1:18765",
+        "$session_entry_pathname": "/direct",
+        "$recording_status": "disabled",
+        "$lib_custom_api_host": "http://127.0.0.1:18766",
+        "$pageview_id": "01a227ff-6eaf-79c0-91b6-a767bc5f8ccb",
+        "$browser_type": "bot",
+        "$is_identified": false,
+        "$process_person_profile": false,
+        "$lib_rate_limit_remaining_tokens": 99
+      },
+      "context": {
+        "os": {
+          "name": "Android"
+        },
+        "device": {
+          "id": "01a227ff-6ead-74d6-9190-4908b81106ca"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "timezone": "UTC",
+        "screen": {
+          "width": 412,
+          "height": 915
+        },
+        "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
+        "library": {
+          "name": "web",
+          "version": "1.455.4"
+        },
+        "page": {
+          "url": "http://127.0.0.1:18765/direct",
+          "path": "/direct",
+          "title": "Fixture /direct"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "web",
+      "sdk_version": "1.455.4",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}
