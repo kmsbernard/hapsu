@@ -70,7 +70,6 @@ import path from "node:path";
 
 export const WAIVERS_REL = "docs/spec-waivers.json";
 export const ROW_WAIVERS_REL = "docs/spec-row-waivers.json";
-export { GATES_REL } from "./issue-snapshot.ts";
 
 import { type IssueSnapshot, loadSnapshot, snapshotTaskDone } from "./issue-snapshot.ts";
 

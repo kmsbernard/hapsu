@@ -759,8 +759,8 @@
     {
       "ids": ["G-07"],
       "issue": 106,
-      "state": "open",
-      "status": "in-progress",
+      "state": "closed",
+      "status": "dropped",
       "kind": "task",
       "found": false,
       "undecided": false,

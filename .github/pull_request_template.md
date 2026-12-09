@@ -1,19 +1,19 @@
 ## Summary
 
-What changed, and why.
+What problem does this change solve, and what is the resulting behavior?
 
 ## Spec deviations
 
-What was built differently from the spec, and any decision the spec did not cover. Write None if there are none.
+Record any behavior or decision not covered by the spec. Write None if applicable.
 
-## Work-plan rows
+## Issues
 
-Work-plan rows this pull request updates. Write None if it updates none.
+Link the affected issues and preserve their stable task IDs.
 
-## Checks not run
+## Validation
 
-Checks that could not be run, and why. A check that did not run is not a pass. Write None if every check ran.
+State the checks run, their results, and checks not run with reasons. The full CI check must pass before merge.
 
-## Review record
+## Independent review
 
-The approving review, or `docs/reviews/<pr-number>.md` once a reviewer has written it. Write None if that review is not recorded yet. Do not invent a review.
+Name the reviewer (a different agent or model from the implementer), summarize findings and resolutions, and link a review note if used. Do not claim approval before review. Re-review substantive follow-up changes.
