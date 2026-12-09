@@ -26,6 +26,7 @@ describe("routes", () => {
     expect(segmentAdapter.ingestRoutes.map((r) => `${r.method} ${r.path}`)).toEqual([
       "POST /v1/b",
       "POST /v1/batch",
+      "POST /v1/import",
       "POST /v1/track",
       "POST /v1/identify",
       "POST /v1/page",
@@ -77,6 +78,7 @@ describe("bodyEncoding", () => {
   ];
   it.each(cases)("%j → %s", (headers, expected) => {
     expect(route("/v1/batch").bodyEncoding(request("/v1/batch", headers))).toBe(expected);
+    expect(route("/v1/import").bodyEncoding(request("/v1/import", headers))).toBe(expected);
   });
 });
 
@@ -89,6 +91,14 @@ describe("write key", () => {
       bytes(batchBody()),
     );
     expect(parsed).toMatchObject({ ok: true, writeKey: "key_basic" });
+  });
+
+  it("from Basic Auth on /v1/import (Ruby, Java, .NET, classic Android)", () => {
+    const parsed = route("/v1/import").parse(
+      request("/v1/import", { authorization: basic("key_import") }),
+      bytes(batchBody()),
+    );
+    expect(parsed).toMatchObject({ ok: true, writeKey: "key_import" });
   });
 
   it("from the body (React Native /v1/b)", () => {

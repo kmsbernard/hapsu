@@ -76,6 +76,8 @@ export const segmentAdapter: ProtocolAdapter = {
     ingestRoute("/v1/b", parseBatch),
     // segment-analytics-python (`host` + "/v1/batch") and the HTTP API batch call.
     ingestRoute("/v1/batch", parseBatch),
+    // Alias of /v1/batch for analytics-ruby, analytics-java, Analytics.NET, and classic analytics-android (#111).
+    ingestRoute("/v1/import", parseBatch),
     ...SINGLE_CALL_TYPES.map((type) => ingestRoute(`/v1/${type}`, parseSingle(type))),
     ...Object.entries(SHORT_CALL_TYPES).map(([letter, type]) =>
       ingestRoute(`/v1/${letter}`, parseSingle(type)),

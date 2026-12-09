@@ -18,6 +18,7 @@ import { createSegmentRenderer } from "./render.ts";
 const INGEST_PATHS = new Set([
   "/v1/b",
   "/v1/batch",
+  "/v1/import",
   "/v1/track",
   "/v1/identify",
   "/v1/page",
@@ -316,6 +317,12 @@ export const segmentManifest: ProtocolHarness = {
   wire,
   senders,
   uncovered: [
+    {
+      kind: "route",
+      target: "POST /v1/import",
+      reason:
+        "Alias of /v1/batch for analytics-ruby, analytics-java, Analytics.NET, and classic analytics-android; accepted without live recording in v0 (covered by routes.test.ts and decision-17-import.test.ts)",
+    },
     {
       kind: "route",
       target: "POST /v1/track",
