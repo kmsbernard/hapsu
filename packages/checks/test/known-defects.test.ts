@@ -132,6 +132,36 @@ describe("known-defect mapping mutations", () => {
     expect(problems.some((problem) => problem.includes(`it.fails("${pin.id}")`))).toBe(true);
   });
 
+  it("keeps an optional note without changing the pin mapping", () => {
+    const pin = registry.pins.find((item) => item.id === "gdpr-carried-anon-relink");
+    expect(pin?.note).toBe(
+      "fixing this also requires updating pytest test_carried_resolution_survives_deleted_edges_but_not_new_links",
+    );
+    const without = registry.pins.map((item) => {
+      if (item.id !== "gdpr-carried-anon-relink") return item;
+      const { note: _note, ...rest } = item;
+      return rest;
+    });
+    expect(defectPinProblems(workPlan, without, tests)).toEqual([]);
+    const parsed = parsePins({
+      pins: [
+        {
+          id: "x",
+          kind: "defect",
+          row: "M10",
+          description: "d",
+          layer: "l",
+          test: "t.ts",
+          note: 1,
+        },
+      ],
+    });
+    expect(
+      parsed.problems.some((problem) => problem.includes("note must be one non-empty line")),
+    ).toBe(true);
+    expect(parsed.pins[0]?.note).toBeUndefined();
+  });
+
   it("rejects a registry entry with no kind", () => {
     const parsed = parsePins({
       pins: [{ id: "x", row: "M10", description: "d", layer: "l", test: "t.ts" }],

@@ -16,6 +16,7 @@ import {
 import { runGuidedInit } from "../cf/init-wizard.ts";
 import { DEFAULT_METRICS_HOURS, MAX_METRICS_HOURS } from "../cf/metrics.ts";
 import {
+  assertInstanceOperationAllowed,
   assertTeardownAllowed,
   checkInstanceName,
   checkLabel,
@@ -43,7 +44,8 @@ const INSTANCE_NAMING_HELP = `Instance names:
   account. Until the stream schema freeze only disposable names are allowed:
     ${NAMING_RULE}
   init generates one from --label when --name is not given. teardown and status refuse any
-  other name, so they can never touch production or hand-made resources.`;
+  other name, so they can never touch production or hand-made resources. init and upgrade
+  also refuse a work-plan section 7 name before any account call.`;
 
 const TOKENS_HELP = `Tokens (environment variables, OS keychain via \`hapsu auth login\`, or guided paste; never flags):
   CLOUDFLARE_API_TOKEN / CF_API_TOKEN
@@ -381,8 +383,11 @@ async function runDeployCommand(
   let explicitLabel: string | undefined;
   if (flags.name !== undefined) {
     if (flags.label !== undefined) throw new UsageError("use --name or --label, not both");
-    explicitName =
-      sub === "teardown" ? assertTeardownAllowed(flags.name) : checkInstanceName(flags.name);
+    if (sub === "teardown") explicitName = assertTeardownAllowed(flags.name);
+    else if (sub === "init") explicitName = assertInstanceOperationAllowed(flags.name, "init");
+    else if (sub === "upgrade")
+      explicitName = assertInstanceOperationAllowed(flags.name, "upgrade");
+    else explicitName = checkInstanceName(flags.name);
   } else if (sub === "init") {
     if (flags.label !== undefined) {
       explicitLabel = checkLabel(flags.label);
@@ -477,6 +482,17 @@ async function runDeployCommand(
     );
   }
 
+  // A label or the non-interactive default ("cf") determines the name before auth or the wizard.
+  let generatedInitName: string | undefined;
+  if (
+    sub === "init" &&
+    explicitName === undefined &&
+    (explicitLabel !== undefined || nonInteractive)
+  ) {
+    const generated = generateInstanceName(explicitLabel ?? "cf", deps(io).randomBytes);
+    generatedInitName = assertInstanceOperationAllowed(generated, "init");
+  }
+
   if (sub === "init" && !nonInteractive) {
     const source = resolveSource(flags.repo, io.env, cwd, sourceKind);
     return runGuidedInit(
@@ -486,6 +502,7 @@ async function runDeployCommand(
         ...(sourceKind !== undefined ? { sourceKind } : {}),
         ...(flags.repo !== undefined ? { repoFlag: flags.repo } : {}),
         ...(explicitName !== undefined ? { nameFlag: explicitName } : {}),
+        ...(generatedInitName !== undefined ? { preparedName: generatedInitName } : {}),
         ...(explicitLabel !== undefined ? { labelFlag: explicitLabel } : {}),
         ...(explicitProject !== undefined ? { projectFlag: explicitProject } : {}),
         ...(quotaDailyBytes !== undefined ? { quotaDailyFlag: quotaDailyBytes } : {}),
@@ -543,7 +560,9 @@ async function runDeployCommand(
 
   let name: string;
   if (sub === "init") {
-    name = explicitName ?? generateInstanceName(explicitLabel ?? "cf", deps(io).randomBytes);
+    const chosen = explicitName ?? generatedInitName;
+    if (chosen === undefined) throw new UsageError("internal: init had no instance name");
+    name = chosen;
   } else if (explicitName !== undefined) {
     name = explicitName;
   } else {
@@ -567,6 +586,12 @@ async function runDeployCommand(
         allowNonInteractiveAutoSelect,
         allowDefaultPreselect,
         ...(auth.defaultInstance ? { defaultInstance: auth.defaultInstance } : {}),
+        ...(sub === "upgrade"
+          ? {
+              acceptName: (candidate: string) =>
+                assertInstanceOperationAllowed(candidate, "upgrade"),
+            }
+          : {}),
         otherStoredAccountCount: auth.otherStoredAccountCount,
         nonInteractive,
         ...(ui ? { ui } : {}),

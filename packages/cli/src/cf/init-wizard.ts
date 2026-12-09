@@ -57,7 +57,7 @@ import {
   worstCaseUsdPerDay,
 } from "./init-args.ts";
 import { discover, isComplete } from "./instance.ts";
-import { instanceNames } from "./naming.ts";
+import { assertInstanceOperationAllowed, instanceNames } from "./naming.ts";
 import { runAccountPreflightWithRepair } from "./remediate.ts";
 import type { DeploySource, QuotaBudgets } from "./source.ts";
 import {
@@ -171,6 +171,8 @@ export interface GuidedInitInput {
   readonly sourceKind?: "package" | "repo";
   readonly repoFlag?: string;
   readonly nameFlag?: string;
+  /** Name already checked by the caller (a --label or the non-interactive default). */
+  readonly preparedName?: string;
   readonly labelFlag?: string;
   readonly projectFlag?: string;
   readonly quotaDailyFlag?: number;
@@ -184,6 +186,12 @@ export interface GuidedInitInput {
 }
 
 export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<number> {
+  // A name that is already known is refused before the intro, token prompts, or account calls.
+  if (input.preparedName !== undefined) {
+    assertInstanceOperationAllowed(input.preparedName, "init");
+  } else if (input.nameFlag !== undefined) {
+    assertInstanceOperationAllowed(input.nameFlag, "init");
+  }
   const d = deps(rawIo);
   const retry: RetryDeps = { sleep: rawIo.sleep, now: () => rawIo.now().getTime() };
   // Dedicated progress redactor (runInit adds new write-key/mcp-token to it so they stay off
@@ -430,16 +438,19 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
       ? Math.max(input.verifyTimeoutSeconds, 300)
       : input.verifyTimeoutSeconds;
 
-    // 3. Instance name / label
+    // 3. Instance name / label. Preflight stays first. A name typed here is refused
+    // before this instance is inspected and before the next question.
     const api = new CloudflareApi(tokens.deploy, accountId, rawIo.fetch, retry);
     let selectedLabel = input.labelFlag;
     let instanceName: string;
 
-    if (input.nameFlag !== undefined) {
+    if (input.preparedName !== undefined) {
+      instanceName = input.preparedName;
+      if (input.labelFlag !== undefined && input.nameFlag === undefined) {
+        ui.info(`Instance name: ${instanceName} (from --label ${input.labelFlag})`);
+      }
+    } else if (input.nameFlag !== undefined) {
       instanceName = input.nameFlag;
-    } else if (input.labelFlag !== undefined) {
-      instanceName = generateInstanceName(input.labelFlag, d.randomBytes);
-      ui.info(`Instance name: ${instanceName} (from --label ${input.labelFlag})`);
     } else {
       // Surface an informational notice if partial instances exist, without auto-resuming.
       const existingCandidates = await discoverAccountInstances(api).catch(() => []);
@@ -460,7 +471,8 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         validate: validateLabel,
       });
       selectedLabel = answeredLabel.trim();
-      instanceName = generateInstanceName(selectedLabel, d.randomBytes);
+      const promptedName = generateInstanceName(selectedLabel, d.randomBytes);
+      instanceName = assertInstanceOperationAllowed(promptedName, "init");
       ui.info(`Instance name: ${instanceName}`);
     }
 

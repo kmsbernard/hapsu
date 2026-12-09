@@ -149,6 +149,12 @@ export interface ResolveInstanceOptions {
    */
   readonly allowDefaultPreselect: boolean;
   readonly defaultInstance?: string;
+  /**
+   * Called with the chosen name before it is announced or returned. Upgrade uses this
+   * to refuse a discovered, picked, or config-preselected name before any further work.
+   * A throw skips the "Using instance" line.
+   */
+  readonly acceptName?: (name: string) => string;
   /** Number of other accounts stored in `config.json` (used in 0-found hint). */
   readonly otherStoredAccountCount?: number;
   readonly nonInteractive: boolean;
@@ -163,8 +169,9 @@ export interface ResolvedInstance {
 }
 
 export async function resolveInstance(opts: ResolveInstanceOptions): Promise<ResolvedInstance> {
+  const accept = (name: string): string => (opts.acceptName ? opts.acceptName(name) : name);
   if (opts.explicitName !== undefined) {
-    return { name: checkInstanceName(opts.explicitName), source: "flag" };
+    return { name: accept(checkInstanceName(opts.explicitName)), source: "flag" };
   }
 
   // For non-interactive commands that forbid auto-select (e.g. `teardown --yes`, `upgrade --json`),
@@ -193,8 +200,9 @@ export async function resolveInstance(opts: ResolveInstanceOptions): Promise<Res
         `${opts.command} requires an explicit --name <instance> in non-interactive mode (found: ${sole.name}).`,
       );
     }
-    opts.io.stderr(`Using instance ${sole.name}\n`);
-    return { name: sole.name, source: "auto", discovered: sole };
+    const name = accept(sole.name);
+    opts.io.stderr(`Using instance ${name}\n`);
+    return { name, source: "auto", discovered: sole };
   }
 
   if (opts.nonInteractive || !opts.ui) {
@@ -237,9 +245,10 @@ export async function resolveInstance(opts: ResolveInstanceOptions): Promise<Res
     ...(hasDefault && opts.defaultInstance ? { initialValue: opts.defaultInstance } : {}),
     options,
   });
-  const matched = eligible.find((c) => c.name === picked);
+  const name = accept(picked);
+  const matched = eligible.find((c) => c.name === name);
   return {
-    name: picked,
+    name,
     source: "picker",
     ...(matched ? { discovered: matched } : {}),
   };

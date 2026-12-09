@@ -8,11 +8,15 @@ import {
   PROTECTED_INSTANCE_NAMES,
   teardownNameDecision,
 } from "../../cli/src/cf/instance-guard.ts";
+import { assertInstanceOperationAllowed } from "../../cli/src/cf/naming.ts";
 import {
   allowlistProblems,
   cacheTtlProblems,
   fallbackScriptWired,
   fallbackWorkflowWired,
+  INSTANCE_GUARD_SITES,
+  type InstanceGuardSources,
+  instanceGuardProblems,
   isTokenShaped,
   maskSecret,
   privacyDefaultProblems,
@@ -81,7 +85,7 @@ describe("G-13 autonomous-operation safety", () => {
     expect(streamHttpProblems(init, provisionOn).length).toBeGreaterThan(0);
   });
 
-  it("teardown and the e2e fallback refuse protected and invalid names", () => {
+  it("teardown, the e2e fallback, init, and upgrade refuse protected and invalid names", () => {
     const plan = read("docs/work-plan.md");
     const guard = read("packages/cli/src/cf/instance-guard.ts");
     expect(guard).toContain("TODO(N1)");
@@ -119,7 +123,65 @@ describe("G-13 autonomous-operation safety", () => {
     expect(fallbackWorkflowWired(nightly, "e2e")).toBe(true);
     expect(fallbackWorkflowWired(checkD, "import")).toBe(true);
     expect(teardownGuardWired(teardown.replaceAll("assertTeardownAllowed(", "note("))).toBe(false);
+    expect(
+      teardownGuardWired(
+        teardown.replaceAll("assertTeardownAllowed(", "// assertTeardownAllowed("),
+      ),
+    ).toBe(false);
     expect(fallbackScriptWired(script.replaceAll("fallbackTeardownTarget(", "note("))).toBe(false);
+    expect(
+      fallbackScriptWired(
+        script.replaceAll("fallbackTeardownTarget(", "// fallbackTeardownTarget("),
+      ),
+    ).toBe(false);
+
+    for (const name of PROTECTED_INSTANCE_NAMES) {
+      expect(() => assertInstanceOperationAllowed(name, "init")).toThrow(/work-plan section 7/);
+      expect(() => assertInstanceOperationAllowed(name, "upgrade")).toThrow(/work-plan section 7/);
+    }
+    expect(() => assertInstanceOperationAllowed("events_stream", "init")).toThrow(
+      /refusing instance name/,
+    );
+    expect(() => assertInstanceOperationAllowed("hapsu-ingest", "upgrade")).toThrow(
+      /refusing instance name/,
+    );
+    expect(assertInstanceOperationAllowed("hapsu-d1-k3x9qa", "init")).toBe("hapsu-d1-k3x9qa");
+    expect(assertInstanceOperationAllowed("hapsu-d1-k3x9qa", "upgrade")).toBe("hapsu-d1-k3x9qa");
+
+    const naming = read("packages/cli/src/cf/naming.ts");
+    const wizard = read("packages/cli/src/cf/init-wizard.ts");
+    const guards: InstanceGuardSources = {
+      command,
+      wizard,
+      naming,
+      teardown,
+      fallback: script,
+    };
+    expect(instanceGuardProblems(guards)).toEqual([]);
+    for (const site of INSTANCE_GUARD_SITES) {
+      const key = site.file;
+      const removed = {
+        ...guards,
+        [key]: guards[key].replace(site.snippet, "/* guard removed */"),
+      };
+      expect(removed[key]).not.toBe(guards[key]);
+      expect(instanceGuardProblems(removed).some((problem) => problem.includes(site.label))).toBe(
+        true,
+      );
+      const commented = {
+        ...guards,
+        [key]: guards[key].replace(site.snippet, `// ${site.snippet}`),
+      };
+      expect(instanceGuardProblems(commented).some((problem) => problem.includes(site.label))).toBe(
+        true,
+      );
+    }
+    const decisionRemoved = naming.replace("teardownNameDecision(name)", "unchecked(name)");
+    expect(
+      instanceGuardProblems({ ...guards, naming: decisionRemoved }).some((problem) =>
+        problem.includes("teardownNameDecision"),
+      ),
+    ).toBe(true);
     expect(
       fallbackWorkflowWired(
         nightly.replaceAll(

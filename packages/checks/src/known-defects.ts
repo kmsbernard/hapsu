@@ -14,6 +14,9 @@
  * Undecided. When that mark is gone, the check asks for the entry to be reclassified.
  *
  * The functions take text so a test can pass an in-memory copy.
+ *
+ * A pin may carry an optional one-line `note`. The note is stored and checked for shape.
+ * It does not change whether the pin matches its row or its test.
  */
 
 export interface DefectRow {
@@ -35,6 +38,8 @@ export interface KnownDefectPin {
   readonly description: string;
   readonly layer: string;
   readonly test: string;
+  /** Optional one-line reminder. Absent on pins that have nothing extra to say. */
+  readonly note?: string;
 }
 
 const FOUND_DATE = /Found \d{4}-\d{2}-\d{2}/;
@@ -184,6 +189,14 @@ export function parsePins(body: unknown): { pins: KnownDefectPin[]; problems: st
       problems.push(`pin ${id || "(missing id)"} kind must be "defect" or "undecided"`);
       continue;
     }
+    let note: string | undefined;
+    if (record.note !== undefined) {
+      if (typeof record.note !== "string" || !oneLine(record.note)) {
+        problems.push(`pin ${id || "(missing id)"} note must be one non-empty line when present`);
+      } else {
+        note = record.note;
+      }
+    }
     const pin: KnownDefectPin = {
       id,
       kind: record.kind,
@@ -191,6 +204,7 @@ export function parsePins(body: unknown): { pins: KnownDefectPin[]; problems: st
       description: typeof record.description === "string" ? record.description : "",
       layer: typeof record.layer === "string" ? record.layer : "",
       test: typeof record.test === "string" ? record.test : "",
+      ...(note !== undefined ? { note } : {}),
     };
     if (!pin.id) problems.push("pin is missing id");
     pins.push(pin);
