@@ -1,7 +1,7 @@
 // Replays the request captures under fixtures/segment/ through the adapter's own route:
 // bodyEncoding → parse → normalize, and asserts the complete resulting rows. Python captures
-// are recorded from the real SDK; React Native captures are constructed from SDK source (see
-// fixtures/segment/README.md).
+// are recorded from the real SDK; React Native 2.20.5 iOS captures are recorded, the Android one is
+// constructed from SDK source (see fixtures/segment/README.md).
 import { NORMALIZATION_VERSION } from "@hapsu/core";
 import type { Format2FixtureFile } from "@hapsu/harness/core";
 import type { EventsRow, IdentityEdgesRow } from "@hapsu/schema";

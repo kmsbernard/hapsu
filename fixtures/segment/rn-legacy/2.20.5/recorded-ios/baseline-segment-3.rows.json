@@ -1,0 +1,73 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "e7f32e9d-67c9-4795-a280-bf0a24d0b595",
+      "received_at": "2026-12-09T16:03:48.767000Z",
+      "sent_at": "2026-12-09T16:03:48.748000Z",
+      "occurred_at": "2026-12-09T16:03:48.141000Z",
+      "original_at": "2026-12-09T16:03:48.122000Z",
+      "time_basis": "corrected",
+      "event_kind": "screen",
+      "event_name": "$screen",
+      "view_name": "Home",
+      "distinct_id": "e384851d-22bc-43b2-a3b7-693b91de2941",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "e384851d-22bc-43b2-a3b7-693b91de2941",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "tab": "feed",
+        "hapsu_step": "baseline-segment#2"
+      },
+      "context": {
+        "app": {
+          "build": "1",
+          "name": "Hapsu RN Recorder",
+          "namespace": "dev.hapsu.rnrecorder",
+          "version": "1.0.0"
+        },
+        "device": {
+          "id": "4CD7AA3E-B37D-4CA4-BF59-30165B679A7C",
+          "manufacturer": "Apple",
+          "model": "arm64",
+          "name": "iPhone",
+          "type": "ios"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.20.5"
+        },
+        "locale": "en-KR",
+        "network": {
+          "cellular": false,
+          "wifi": true
+        },
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "b55880b5-4e29-4351-9beb-003691c583f9",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.20.5",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

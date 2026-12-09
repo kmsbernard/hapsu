@@ -2,11 +2,11 @@
  * Request bodies exactly as the four pinned SDKs send them. Envelopes, paths, headers and the
  * place of the write key come from the fixtures:
  *
- * - segment-rn: fixtures/segment/rn-legacy/2.20.5/constructed/batch-ios.json — `POST /v1/b`,
+ * - segment-rn: fixtures/segment/rn-legacy/2.20.5/recorded-ios/baseline-segment-2.json — `POST /v1/b`,
  *   `{batch, sentAt, writeKey}`, no compression, full device `context`, `_metadata`.
  * - segment-py: fixtures/segment/python/2.4.0/recorded/batch-all-types-gzip.json — `POST /v1/batch`,
  *   Basic auth plus body `writeKey`, `Content-Encoding: gzip` (`gzip=True`), library context.
- * - posthog-rn: fixtures/posthog/rn-ios/4.87.3/constructed/*.json — `POST /batch/`,
+ * - posthog-rn: fixtures/posthog/rn-ios/4.87.3/recorded-ios/*.json — `POST /batch/`,
  *   `{api_key, batch, sent_at}`, device `$` keys repeated in every event's `properties`.
  * - posthog-py: fixtures/posthog/python/7.91.4/recorded/capture-1.json and capture_gzip-1.json —
  *   `POST /batch/`, `{batch, historical_migration, sent_at, api_key}`, gzip optional.
