@@ -695,31 +695,43 @@ function formatOutputs(paths: readonly string[]): void {
   }
 }
 
-async function main() {
-  const opts = parseContractArgs(process.argv.slice(2));
-  const allDrivers = discoverPythonDrivers();
+export function selectPythonDrivers(
+  allDrivers: readonly PythonDriverEntry[],
+  opts: Pick<ParsedContractArgs, "protocols" | "sender">,
+): readonly PythonDriverEntry[] {
   const firstByProtocol = new Map<string, PythonDriverEntry>();
   for (const d of allDrivers) {
     if (!firstByProtocol.has(d.manifest.protocol)) {
       firstByProtocol.set(d.manifest.protocol, d);
     }
   }
-  const selected =
-    opts.protocols.length === 0
-      ? opts.sender
-        ? allDrivers.filter((d) => d.sender.id === opts.sender)
-        : [...firstByProtocol.values()]
-      : opts.protocols.map((p) => {
-          const entry = opts.sender
-            ? allDrivers.find((d) => d.manifest.protocol === p && d.sender.id === opts.sender)
-            : firstByProtocol.get(p);
-          if (!entry) {
-            fail(
-              `unknown protocol/sender "${p}${opts.sender ? `/${opts.sender}` : ""}" (registered python-uv drivers: ${allDrivers.map((d) => `${d.manifest.protocol}/${d.sender.id}`).join(", ")})`,
-            );
-          }
-          return entry;
-        });
+  if (opts.protocols.length === 0) {
+    return opts.sender
+      ? allDrivers.filter((d) => d.sender.id === opts.sender)
+      : [...firstByProtocol.values()];
+  }
+  return opts.protocols.map((p) => {
+    const entry = opts.sender
+      ? allDrivers.find((d) => d.manifest.protocol === p && d.sender.id === opts.sender)
+      : firstByProtocol.get(p);
+    if (!entry) {
+      throw new Error(
+        `unknown protocol/sender "${p}${opts.sender ? `/${opts.sender}` : ""}" (registered python-uv drivers: ${allDrivers.map((d) => `${d.manifest.protocol}/${d.sender.id}`).join(", ")})`,
+      );
+    }
+    return entry;
+  });
+}
+
+async function main() {
+  const opts = parseContractArgs(process.argv.slice(2));
+  const allDrivers = discoverPythonDrivers();
+  let selected: readonly PythonDriverEntry[];
+  try {
+    selected = selectPythonDrivers(allDrivers, opts);
+  } catch (err) {
+    fail(err instanceof Error ? err.message : String(err));
+  }
 
   const tls = preflight(selected, opts);
   const outDir = opts.outDir ?? mkdtempSync(join(tmpdir(), "hapsu-python-record-"));

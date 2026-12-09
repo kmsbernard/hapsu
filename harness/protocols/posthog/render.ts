@@ -6,12 +6,29 @@ import {
   utf8ToBytes,
 } from "../../core/index.ts";
 
+const IDENTIFY_STYLE_EVENTS = new Set([
+  "$identify",
+  "$create_alias",
+  "$merge_dangerously",
+  "$groupidentify",
+  "$set",
+  "$set_once",
+]);
+
+const LEGACY_OPTION_PROPERTIES: readonly (readonly [string, string])[] = [
+  ["$cookieless_mode", "cookieless_mode"],
+  ["$ignore_sent_at", "disable_skew_correction"],
+  ["$product_tour_id", "product_tour_id"],
+  ["$process_person_profile", "process_person_profile"],
+];
+
 /**
- * Builds the PostHog `/batch/` renderer from the manifest's single `senders` list so SDK version
- * pins live in one place (§6.1, §6.4).
+ * Builds the PostHog `/batch/` (v0) or `/i/v1/analytics/events` (Capture v1) renderer from the
+ * manifest's single `senders` list so SDK version pins live in one place (§6.1, §6.4).
  *
- * Alias wire direction matches `fixtures/posthog/python/7.91.4/alias-1.json` and
- * `packages/core/src/identity-edges.ts` (`distinct_id` = previous ID, `properties.alias` = new user ID).
+ * Alias wire direction matches the recorded SDK fixtures:
+ * - Python (`posthog` 7.x / 8.x): `distinct_id` = previous ID, `properties.alias` = new user ID.
+ * - Node (`posthog-node` 6.x): `distinct_id` = new user ID, `properties.alias` = previous ID.
  */
 export function createPostHogRenderer(
   senders: readonly Sender[],
@@ -23,6 +40,8 @@ export function createPostHogRenderer(
     const libName = sender?.reportsAs[0] ?? "posthog-python";
     const libVersion = sender?.version ?? "7.91.4";
     const isServer = sender?.class === "server";
+    const isCaptureV1 = Boolean(sender?.id.endsWith("-v1"));
+    const isNodeV1 = sender?.id === "node-v1";
     const nowIso = ctx.now.toISOString();
 
     const baseClientProps: Record<string, unknown> = {};
@@ -98,9 +117,15 @@ export function createPostHogRenderer(
           event = "$create_alias";
           const previousId = call.previousId ?? call.anonymousId ?? `prev-${idx + 1}`;
           const newUserId = call.user ?? `user-${idx + 1}`;
-          distinctId = previousId;
-          properties.distinct_id = previousId;
-          properties.alias = newUserId;
+          if (isNodeV1) {
+            distinctId = newUserId;
+            properties.distinct_id = newUserId;
+            properties.alias = previousId;
+          } else {
+            distinctId = previousId;
+            properties.distinct_id = previousId;
+            properties.alias = newUserId;
+          }
           break;
         }
         default:
@@ -117,20 +142,33 @@ export function createPostHogRenderer(
       };
     });
 
-    const isCaptureV1 = Boolean(sender?.id.endsWith("-v1"));
-
     if (isCaptureV1) {
       const v1Batch = batch.map((item) => {
         const props = { ...item.properties };
         const sessionId = typeof props.$session_id === "string" ? props.$session_id : undefined;
-        if (sessionId !== undefined) delete props.$session_id;
+        if ("$session_id" in props) delete props.$session_id;
+        const windowId = typeof props.$window_id === "string" ? props.$window_id : undefined;
+        if ("$window_id" in props) delete props.$window_id;
+
+        const options: Record<string, unknown> = {};
+        for (const [legacyKey, optionKey] of LEGACY_OPTION_PROPERTIES) {
+          if (legacyKey in props) {
+            if (props[legacyKey] !== undefined) options[optionKey] = props[legacyKey];
+            delete props[legacyKey];
+          }
+        }
+        if (IDENTIFY_STYLE_EVENTS.has(item.event) && options.process_person_profile === undefined) {
+          options.process_person_profile = true;
+        }
+
         return {
           event: item.event,
           uuid: item.uuid,
           distinct_id: item.distinct_id,
           timestamp: item.timestamp,
           ...(sessionId !== undefined ? { session_id: sessionId } : {}),
-          options: {},
+          ...(windowId !== undefined ? { window_id: windowId } : {}),
+          options,
           properties: props,
         };
       });

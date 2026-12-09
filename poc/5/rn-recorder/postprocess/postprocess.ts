@@ -490,6 +490,42 @@ export function readResponsesTable(
   return out;
 }
 
+/**
+ * Loads pinned retry expectations from `responses.ts`, failing closed on missing/unreadable
+ * files, invalid table headers, or missing entries for existing SDK versions. Only the
+ * explicitly pending PostHog Capture v1 RN line (`posthog-react-native` 5.x, pending #64 / I15)
+ * may fall back to an empty expectation map when its exact version header is not yet in
+ * `responses.ts` — and only after confirming `responses.ts` is readable and carries the pinned
+ * legacy `posthog-react-native` column header.
+ */
+export function loadExpectedResponsesTable(
+  responsesTs: string,
+  sdk: Sdk,
+  sdkMeta: ScenarioFile["sdks"][Sdk],
+  version: string,
+): Record<string, ExpectedRow> {
+  const expectedHeader = `${sdk === "segment" ? "Segment RN" : sdkMeta.package} ${version}`;
+  try {
+    return readResponsesTable(responsesTs, sdkMeta.responses_ts_column, expectedHeader);
+  } catch (err) {
+    const isPendingPostHogV1 =
+      sdk === "posthog" && sdkMeta.package === "posthog-react-native" && version.startsWith("5.");
+    const isHeaderMismatch =
+      err instanceof Error &&
+      err.message ===
+        `responses.ts: column ${sdkMeta.responses_ts_column} does not match ${expectedHeader}`;
+    if (isPendingPostHogV1 && isHeaderMismatch) {
+      readResponsesTable(
+        responsesTs,
+        sdkMeta.responses_ts_column,
+        `${sdkMeta.package} ${sdkMeta.version}`,
+      );
+      return {};
+    }
+    throw err;
+  }
+}
+
 export function categorize(text: string): { category: string; attempts: number | null } {
   const t = text.toLowerCase();
   if (t.includes("kept") || t.includes("resent every flush"))
@@ -1449,17 +1485,7 @@ export function runPostprocess(opts: PostprocessOptions): PostprocessSummary {
         summary.calls.push(...written.calls);
       }
 
-      let expected: Record<string, ExpectedRow> = {};
-      try {
-        expected = readResponsesTable(
-          opts.responsesTs,
-          sdkMeta.responses_ts_column,
-          `${sdk === "segment" ? "Segment RN" : sdkMeta.package} ${version}`,
-        );
-      } catch {
-        // Newer SDK lines (e.g. posthog-react-native 5.x pre-I15) are not in responses.ts yet.
-        expected = {};
-      }
+      const expected = loadExpectedResponsesTable(opts.responsesTs, sdk, sdkMeta, version);
       const retryTable: Json = {};
       const differences: string[] = [];
       for (const k of RETRY_KEYS) {

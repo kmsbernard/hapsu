@@ -12,12 +12,20 @@
  * checks the fixtures and results it writes. Finally the generated fixtures are sent to the
  * Worker again and must be accepted, so they drop into the replay tests. Exit code 0 = pass.
  */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { runPostprocess } from "../postprocess/postprocess.ts";
+import { loadExpectedResponsesTable, runPostprocess } from "../postprocess/postprocess.ts";
 import {
   AttemptCounter,
   classifyPath,
@@ -331,6 +339,54 @@ function dataChecks(): void {
         v1Lock.packages?.["node_modules/@posthog/core"]?.version === "1.72.0",
       `${v1Lock.packages?.["node_modules/posthog-react-native"]?.version ?? "?"} / ${v1Lock.packages?.["node_modules/@posthog/core"]?.version ?? "?"}`,
     );
+  }
+  const responsesTs = join(REPO_DIR, "apps", "ingest", "src", "shell", "responses.ts");
+  const phSdkMeta = file.sdks.posthog;
+  const segSdkMeta = file.sdks.segment;
+  if (phSdkMeta && segSdkMeta) {
+    const ph510 = loadExpectedResponsesTable(responsesTs, "posthog", phSdkMeta, "5.1.0");
+    check(
+      "loadExpectedResponsesTable allows empty fallback for pending posthog-react-native 5.1.0",
+      Object.keys(ph510).length === 0,
+    );
+    const throwsFor = (fn: () => unknown): boolean => {
+      try {
+        fn();
+        return false;
+      } catch {
+        return true;
+      }
+    };
+    check(
+      "loadExpectedResponsesTable fails closed on missing responses.ts even for PostHog 5.1.0",
+      throwsFor(() =>
+        loadExpectedResponsesTable(
+          join(KIT_DIR, "does-not-exist.ts"),
+          "posthog",
+          phSdkMeta,
+          "5.1.0",
+        ),
+      ),
+    );
+    check(
+      "loadExpectedResponsesTable fails closed on mismatched legacy PostHog 4.x version",
+      throwsFor(() => loadExpectedResponsesTable(responsesTs, "posthog", phSdkMeta, "4.99.0")),
+    );
+    check(
+      "loadExpectedResponsesTable fails closed on mismatched Segment RN version",
+      throwsFor(() => loadExpectedResponsesTable(responsesTs, "segment", segSdkMeta, "9.9.9")),
+    );
+    const badTmp = mkdtempSync(join(tmpdir(), "hapsu-bad-responses-"));
+    try {
+      const badFile = join(badTmp, "responses.ts");
+      writeFileSync(badFile, "/*\n * | Status | Wrong | Wrong | Wrong |\n */\n");
+      check(
+        "loadExpectedResponsesTable fails closed on corrupted responses.ts header even for PostHog 5.1.0",
+        throwsFor(() => loadExpectedResponsesTable(badFile, "posthog", phSdkMeta, "5.1.0")),
+      );
+    } finally {
+      rmSync(badTmp, { recursive: true, force: true });
+    }
   }
   const exact = Object.entries(deps).filter(([, v]) => !/^\d+\.\d+\.\d+$/.test(v));
   check(

@@ -47,12 +47,11 @@ Level 1 checks decode, `body_text` integrity, and fake-keys-only on Capture v1 r
 
 ```bash
 # Python 8.15.2 (payloads + faults against local stub)
-HAPSU_NO_STORED_AUTH=1 pnpm --filter @hapsu/ingest contract posthog \
-  --sender python-v1 --mode faults --upstream stub --out /tmp/ph-py-v1
+HAPSU_NO_STORED_AUTH=1 pnpm harness record posthog python-v1 \
+  --mode faults --upstream stub --out /tmp/ph-py-v1
 
 # Node 6.8.3 (payloads + faults against local stub)
 (cd apps/ingest/contract/node && npm ci)
-HAPSU_NO_STORED_AUTH=1 node --experimental-strip-types \
-  apps/ingest/contract/node/posthog_node_v1_contract.mjs \
-  --mode faults --out /tmp/ph-node-v1
+HAPSU_NO_STORED_AUTH=1 pnpm harness record posthog node-v1 \
+  --mode faults --upstream stub --out /tmp/ph-node-v1
 ```
