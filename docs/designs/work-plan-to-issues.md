@@ -6,18 +6,11 @@ Parser line numbers are `bb21da4`. On `0e1c990`, `rg -l --hidden work-plan` list
 
 Roles in labels, templates, and this file are maintainer, PM agent, implementer agent, and reviewer agent.
 
-This file is `docs/designs/work-plan-to-issues.md`. `docs/reviews/46.md` still names the earlier location, in the fence below. That record is not edited. `packages/checks/test/doc-paths.test.ts` waives those two backticks.
-
-```text
-docs/design/
-docs/design/work-plan-to-issues.md
-```
-
 ## Recommendation
 
 Decided 2026-12-09. Gate judgments stay in a committed JSON file, read at the pull request base SHA the way `docs/work-plan.md` is read today. The G2 issue is a mirror. Closing or relabeling the mirror does not change the gate. If the file cannot be read, G2 counts as done. The gate file is always on the maintainer-approval list, including before G2 is done, because changing it is the schema freeze. Whether that file is also a contract path is still open (§7).
 
-`pnpm test` reads a committed issue snapshot and does not call the network. A scheduled workflow on `main` diffs that snapshot against live issues and fails closed on a mismatch or an API error. That failure alerts through Ops Alert (§4). A pull request that changes the snapshot is checked against live issues before merge (§4.1). A hand edit cannot mark a task done in the snapshot alone.
+`pnpm test` reads a committed issue snapshot and does not call the network. A scheduled workflow on `main` diffs that snapshot against live issues and fails closed on a mismatch or an API error. That failure alerts through Ops Alert (§4). A change to the snapshot on a pull request, or on a push to `main`, is checked against live issues in the `check` job (§4.1). A hand edit cannot mark a task done in the snapshot alone.
 
 After readers point at the snapshot and the gate file, delete `docs/work-plan.md`. Do not replace it with a generated index. The same pull request extends the doc-paths test so a living doc cannot still name that file (§5.1). The protected-name list and the v0 source list move to committed data the current checks already compare; they are not issues.
 
@@ -58,7 +51,7 @@ Tests that load the file are in §1.1. These matches do not parse status. After 
 | `packages/checks/src/spec-trace.ts` | 2, 17, 61, 62, 75, 178, 195, 211, 618, 638, 948 | Comments and the task_done errors. Behavior is §1.1. |
 | `.github/workflows/merge-gate.yml` | 13, 23 | Comments. Updating them edits a gate contract file. |
 | `packages/checks/test/workflows.test.ts` | 372 | Asserts the workflow comment names the file. Moves with that comment. |
-| `packages/checks/test/merge-gate.test.ts` | 41, 326 | 326 asserts the work plan is not a contract path and not a maintainer-approval path. The gate file stays off both lists. |
+| `packages/checks/test/merge-gate.test.ts` | 41, 326 | 326 asserts the work plan is not a contract path and not a maintainer-approval path. The gate file is always on the maintainer-approval list (the array at `packages/checks/src/merge-gate.ts` 120–125), including before G2 is done. Whether that file is also a contract path is an open question for the PM agent (§7). The reviewer recommends adding it to `GATE_CONTRACT_FILES` and `.github/CODEOWNERS` as well. That is a recommendation, not a decision. |
 | `packages/checks/test/doc-paths.test.ts` | 16, 22 | Waiver for a future Mixpanel directory, pointed at the work plan. Drop the work-plan entry when the file is deleted. 22 is the Mixpanel design and stays. |
 | `packages/checks/test/banned-terms.test.ts` | 19 | Line waiver for a phrase that exists only on the P6 row. Drop it when the file is deleted. The phrase must not be copied into this repo again. |
 | `packages/checks/test/known-defects/gdpr.test.ts` | 4 | Comment. The bullet has no task id; the issue marker is the slug in §2.7. |
@@ -334,7 +327,7 @@ fixtures/issues/snapshot.json
 
 The G2 issue carries `gate` and the same status, for people. The gate does not read the issue. The drift check in §4 fails when they disagree.
 
-Decided 2026-12-09, and the earlier recommendation is rejected. The gate file is always on the maintainer-approval list at `packages/checks/src/merge-gate.ts` 120–125, including while G2 is still `open`. Flipping G2 is the schema freeze: a later pull request that sets `G2` to `done` drops `packages/schema/` off that list. The pull request that adds the path to the list edits `packages/checks/src/merge-gate.ts`, which is already a gate contract file, so that pull request needs `contract-approved` and the maintainer-approval label. After that, every edit of the gate file needs the maintainer-approval label. The base-SHA read still means the edit does not change the judgment of the pull request that contains it.
+Decided 2026-12-09, and the earlier recommendation is rejected. The gate file is always on the maintainer-approval list at `packages/checks/src/merge-gate.ts` 120–125, including while G2 is still `open`. G2 `done` puts `packages/schema/` on that list. G2 `open` leaves it off. The dangerous flip is `done` to `open`: a later pull request that sets G2 back to `open` drops `packages/schema/` off the list for every pull request whose base is that commit. The pull request that adds the gate-file path to the list edits `packages/checks/src/merge-gate.ts`, which is already a gate contract file, so that pull request needs `contract-approved` and the maintainer-approval label. After that, every edit of the gate file needs the maintainer-approval label. The base-SHA read still means the edit does not change the judgment of the pull request that contains it.
 
 Whether the gate file is also its own entry on `GATE_CONTRACT_FILES` and `.github/CODEOWNERS` is open (§7). The reviewer record on `08588ff` recommended adding it there as well. This design does not decide that.
 
@@ -387,15 +380,17 @@ A scheduled workflow named `Issue Snapshot Drift` runs the check command on `mai
 
 That workflow is how the failure alerts. `.github/workflows/ops-alert.yml` listens with `workflow_run` for completed runs of the named workflows, including every scheduled workflow. `packages/checks/test/workflows.test.ts` fails if a scheduled workflow's `name` is missing from that list, so the drift pull request adds `Issue Snapshot Drift` there. On a failed, timed-out, or start-failed run on `main`, `packages/checks/src/ops-alert.ts` opens or updates one open issue labelled `ci-failure` whose body contains the marker `<!-- ops-alert:Issue Snapshot Drift -->`, and closes that issue on the next success. The alert is that issue. There is no separate chat channel. Ops Alert does not watch its own workflow.
 
-A live read inside `pnpm test` would make the suite depend on the rate limit and on whoever last edited an issue. The snapshot keeps the suite offline. The drift job is the scheduled compare. §4.1 is the compare that runs on a pull request.
+A live read inside `pnpm test` would make the suite depend on the rate limit and on whoever last edited an issue. The snapshot keeps the suite offline. The drift job is the scheduled compare. §4.1 is the compare that runs in the `check` job when the snapshot changed.
 
 ### 4.1 Snapshot edits
 
-A pull request can set a row's `status` to `done` in the snapshot, and G-03 then expires a `task_done` waiver, with no change to the issue. Decided inside the 2026-12-09 snapshot decision: stop that with a pull-request job, not with a bot-author rule.
+A pull request can set a row's `status` to `done` in the snapshot, and G-03 then expires a `task_done` waiver, with no change to the issue. Decided inside the 2026-12-09 snapshot decision: stop that with a compare step in CI, not with a bot-author rule.
 
-The job is a step of `.github/workflows/ci.yml`. It runs only when the pull request diff touches the snapshot path. A failure is a failed check on that pull request. Ops Alert watches `CI` only after a run on `main` completes, so this step is not what opens the `ci-failure` issue. The scheduled workflow in §4 is. It fetches the live issues for the changed row ids, compares `state`, `status`, `found`, and `undecided` to the snapshot, and exits 1 when they differ. An API error, HTTP 403, or HTTP 429 exits 1. It does not treat the error as a match. Rows the diff did not change are not fetched.
+The step is in the existing `check` job of `.github/workflows/ci.yml` (the job at line 21). It has no `continue-on-error`. On a pull request it runs when the snapshot path is in that pull request's file list, including `previous_filename` when the file was renamed. It skips only when the snapshot is not in that list. A skip means the snapshot did not change. It does not mean the compare succeeded. On a `push` to `main` the same step runs when the snapshot changed versus the previous commit, and skips only when it did not. It fetches the live issues for the changed row ids, compares `state`, `status`, `found`, and `undecided` to the snapshot, and exits 1 when they differ. An API error, including HTTP 403 and 429, exits 1. It does not treat the error as a match and does not skip because the API failed. Rows the diff did not change are not fetched.
 
-The compare is a pure function. Its unit tests feed fixture JSON and do not call the network. `pnpm test` does not run the job. The job is the only caller of the issues API for this check.
+A failure fails the `check` job. A pull-request failure is the check on that pull request. A failed compare on a push to `main` is a failed `CI` run, and Ops Alert opens the `ci-failure` issue for that run. The scheduled workflow in §4 still diffs the whole snapshot.
+
+The compare is a pure function. Its unit tests feed fixture JSON and do not call the network. `pnpm test` does not run the step. The step is the only caller of the issues API for this check.
 
 This does not edit `packages/checks/src/merge-gate.ts` and does not add a file to `GATE_CONTRACT_FILES`. It is not a gate contract change. Putting the same check inside the merge gate, or rejecting a snapshot diff unless a bot authored it, would edit that file and would be a gate contract change. A bot-author rule would also block a pull request that finishes the work and updates the snapshot in the same diff. The pull-request compare allows that diff when the issue already matches, and fails it when the snapshot is ahead of the issue. The scheduled drift check still catches a snapshot that is edited on `main` and then diverges.
 
@@ -532,7 +527,7 @@ Recorded 2026-12-09.
 
 1. **Approved.** The gate file is the G2 authority and the issue is a mirror (§3.4). If the file cannot be read, G2 counts as done.
 2. **Approved.** Delete `docs/work-plan.md`. Do not commit a generated index. The same pull request makes the doc-paths test catch a dangling reference (§5.1).
-3. **Approved.** A committed snapshot, plus a scheduled drift check that fails on an API error. Drift failures alert through the `ci-failure` issue Ops Alert opens (§4). A pull request that edits the snapshot is checked against live issues and fails closed on an API error (§4.1).
+3. **Approved.** A committed snapshot, plus a scheduled drift check that fails on an API error. Drift failures alert through the `ci-failure` issue Ops Alert opens (§4). A pull request that edits the snapshot, and a push to `main` that edits it, is checked against live issues in the `check` job and fails closed on an API error (§4.1).
 4. **Approved.** D5 dependencies as recommended: P6 and G2 block D5; G2 blocks M3; D5 and M3 do not block each other.
 5. **Approved.** Untagged items get an id only when they are actionable. The others are folded or dropped. The dry-run lists every untagged item with its disposition (§2.7, §5).
 6. **Approved.** A multi-id cell stays one issue.
