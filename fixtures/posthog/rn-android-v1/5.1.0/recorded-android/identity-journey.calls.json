@@ -1,0 +1,78 @@
+{
+  "calls": [
+    {
+      "kind": "reset"
+    },
+    {
+      "kind": "screen",
+      "marker": "identity-journey#1"
+    },
+    {
+      "kind": "track",
+      "marker": "identity-journey#3",
+      "name": "anon_event"
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "identify",
+      "marker": "identity-journey#4",
+      "user": "rn-user-A",
+      "edge": true
+    },
+    {
+      "kind": "track",
+      "marker": "identity-journey#6",
+      "name": "user_a_event"
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "screen",
+      "marker": "identity-journey#7"
+    },
+    {
+      "kind": "track",
+      "marker": "identity-journey#8",
+      "name": "after_settings"
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "identify",
+      "marker": "identity-journey#9",
+      "user": "rn-user-B",
+      "edge": true
+    },
+    {
+      "kind": "track",
+      "marker": "identity-journey#11",
+      "name": "user_b_event"
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "track",
+      "marker": "identity-journey#12",
+      "name": "after_restart"
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "reset"
+    },
+    {
+      "kind": "track",
+      "marker": "identity-journey#13",
+      "name": "after_reset"
+    },
+    {
+      "kind": "flush"
+    }
+  ]
+}

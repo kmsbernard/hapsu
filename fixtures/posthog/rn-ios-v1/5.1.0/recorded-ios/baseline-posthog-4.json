@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "scenario": "baseline-posthog",
+  "seq": 4,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-ios-v1",
+    "package": "posthog-react-native",
+    "version": "5.1.0",
+    "device": "ios"
+  },
+  "received_at": "2026-12-09T09:57:10.857Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/flags/",
+    "query": "v=2",
+    "headers": {
+      "content-type": "application/json",
+      "user-agent": "posthog-react-native/5.1.0"
+    },
+    "body_base64": "eyJ0b2tlbiI6InBoY19GQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFMDAiLCJkaXN0aW5jdF9pZCI6InJuLXBoLXVzZXItMSIsImdyb3VwcyI6e30sInBlcnNvbl9wcm9wZXJ0aWVzIjp7IiRhcHBfdmVyc2lvbiI6IjEuMC4wIiwiJGFwcF9idWlsZCI6IjEiLCIkYXBwX25hbWVzcGFjZSI6ImRldi5oYXBzdS5ybnJlY29yZGVyIiwiJG9zX25hbWUiOiJpT1MiLCIkb3NfdmVyc2lvbiI6IjI3LjIiLCIkZGV2aWNlX3R5cGUiOiJNb2JpbGUiLCIkbGliIjoicG9zdGhvZy1yZWFjdC1uYXRpdmUiLCIkbGliX3ZlcnNpb24iOiI1LjEuMCIsImZpcnN0X2xvZ2luIjoiMjAyNi0xMS0yOSIsImVtYWlsIjoiYUBleGFtcGxlLmNvbSIsInBsYW4iOiJwcm8ifSwiZ3JvdXBfcHJvcGVydGllcyI6e30sIiRhbm9uX2Rpc3RpbmN0X2lkIjoiMDFhMjVhM2EtY2E0MS03NGQ4LTkwYzUtNDI3NTY1NjNjOGRjIiwidGltZXpvbmUiOiJBc2lhL1Nlb3VsIn0=",
+    "body_text": "{\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"distinct_id\":\"rn-ph-user-1\",\"groups\":{},\"person_properties\":{\"$app_version\":\"1.0.0\",\"$app_build\":\"1\",\"$app_namespace\":\"dev.hapsu.rnrecorder\",\"$os_name\":\"iOS\",\"$os_version\":\"27.2\",\"$device_type\":\"Mobile\",\"$lib\":\"posthog-react-native\",\"$lib_version\":\"5.1.0\",\"first_login\":\"2026-11-29\",\"email\":\"a@example.com\",\"plan\":\"pro\"},\"group_properties\":{},\"$anon_distinct_id\":\"01a25a3a-ca41-74d8-90c5-42756563c8dc\",\"timezone\":\"Asia/Seoul\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "flags": {},
+      "errorsWhileComputingFlags": false,
+      "quotaLimited": [],
+      "supportedCompression": ["gzip", "gzip-js"],
+      "hasFeatureFlags": false,
+      "sessionRecording": false,
+      "surveys": false
+    }
+  }
+}
