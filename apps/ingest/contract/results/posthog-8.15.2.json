@@ -1,0 +1,1923 @@
+{
+  "sdk": "posthog",
+  "version": "8.15.2",
+  "python": "3.11.15",
+  "mode": "faults",
+  "upstream": "stub",
+  "ran_at": "2026-12-09T09:13:31+00:00",
+  "verdict": "PASS",
+  "partial_run": null,
+  "checks_passed": 89,
+  "checks_failed": 0,
+  "happy_path": {
+    "all_call_types": {
+      "requests": ["POST /i/v1/analytics/events (5 events)"],
+      "headers": [
+        [
+          "accept",
+          "accept-encoding",
+          "authorization",
+          "connection",
+          "content-length",
+          "content-type",
+          "host",
+          "posthog-attempt",
+          "posthog-request-id",
+          "posthog-request-timestamp",
+          "posthog-sdk-info",
+          "user-agent"
+        ]
+      ]
+    },
+    "rich_payloads": {
+      "rich-plain": {
+        "requests": [
+          {
+            "path": "/i/v1/ai/events",
+            "events": 1,
+            "content_encoding": null,
+            "wire_bytes": 526
+          },
+          {
+            "path": "/i/v1/analytics/events",
+            "events": 14,
+            "content_encoding": null,
+            "wire_bytes": 8283
+          }
+        ],
+        "encodings": ["none"]
+      },
+      "rich-default-compression": {
+        "requests": [
+          {
+            "path": "/i/v1/ai/events",
+            "events": 1,
+            "content_encoding": null,
+            "wire_bytes": 540
+          },
+          {
+            "path": "/i/v1/analytics/events",
+            "events": 14,
+            "content_encoding": null,
+            "wire_bytes": 8507
+          }
+        ],
+        "encodings": ["none"]
+      },
+      "rich-gzip": {
+        "requests": [
+          {
+            "path": "/i/v1/ai/events",
+            "events": 1,
+            "content_encoding": "gzip",
+            "wire_bytes": 325
+          },
+          {
+            "path": "/i/v1/analytics/events",
+            "events": 14,
+            "content_encoding": "gzip",
+            "wire_bytes": 1936
+          }
+        ],
+        "encodings": ["gzip"]
+      }
+    }
+  },
+  "aux_calls": {
+    "remote_evaluation": {
+      "results": {
+        "feature_enabled": "None",
+        "evaluate_flags.is_enabled": "False"
+      },
+      "side_calls": ["POST /flags/?v=4 -> 200", "POST /flags/?v=4 -> 200"]
+    },
+    "local_evaluation": {
+      "feature_enabled": "None",
+      "side_calls": ["GET /flags/definitions -> 200", "POST /flags/ -> 200"]
+    }
+  },
+  "unknown_requests": [],
+  "retry_table": {
+    "400": {
+      "persistent": {
+        "attempts": 1,
+        "statuses": [400],
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "flush_s": 0.01,
+        "on_error": 1,
+        "sample_request_ids_stable": true,
+        "log": []
+      },
+      "transient": {
+        "attempts": 1,
+        "statuses": [400],
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "flush_s": 0.02,
+        "on_error": 1,
+        "sample_request_ids_stable": true,
+        "log": []
+      }
+    },
+    "401": {
+      "persistent": {
+        "attempts": 1,
+        "statuses": [401],
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "flush_s": 0.01,
+        "on_error": 1,
+        "sample_request_ids_stable": true,
+        "log": []
+      },
+      "transient": {
+        "attempts": 1,
+        "statuses": [401],
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "flush_s": 0.01,
+        "on_error": 1,
+        "sample_request_ids_stable": true,
+        "log": []
+      }
+    },
+    "403": {
+      "persistent": {
+        "attempts": 1,
+        "statuses": [403],
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "flush_s": 0.02,
+        "on_error": 1,
+        "sample_request_ids_stable": true,
+        "log": []
+      },
+      "transient": {
+        "attempts": 1,
+        "statuses": [403],
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "flush_s": 0.03,
+        "on_error": 1,
+        "sample_request_ids_stable": true,
+        "log": []
+      }
+    },
+    "404": {
+      "persistent": {
+        "attempts": 4,
+        "statuses": [404, 404, 404, 404],
+        "delays_s": [0.1, 0.21, 0.37],
+        "total_s": 0.67,
+        "outcome": "dropped",
+        "flush_s": 0.69,
+        "on_error": 1,
+        "sample_request_ids_stable": true,
+        "log": []
+      },
+      "transient": {
+        "attempts": 2,
+        "statuses": [404, 200],
+        "delays_s": [0.13],
+        "total_s": 0.13,
+        "outcome": "delivered",
+        "flush_s": 0.15,
+        "on_error": 0,
+        "sample_request_ids_stable": true,
+        "log": []
+      }
+    },
+    "408": {
+      "persistent": {
+        "attempts": 4,
+        "statuses": [408, 408, 408, 408],
+        "delays_s": [0.1, 0.18, 0.45],
+        "total_s": 0.74,
+        "outcome": "dropped",
+        "flush_s": 0.76,
+        "on_error": 1,
+        "sample_request_ids_stable": true,
+        "log": []
+      },
+      "transient": {
+        "attempts": 2,
+        "statuses": [408, 200],
+        "delays_s": [0.09],
+        "total_s": 0.09,
+        "outcome": "delivered",
+        "flush_s": 0.11,
+        "on_error": 0,
+        "sample_request_ids_stable": true,
+        "log": []
+      }
+    },
+    "413": {
+      "persistent": {
+        "attempts": 1,
+        "statuses": [413],
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "flush_s": 0.02,
+        "on_error": 1,
+        "sample_request_ids_stable": true,
+        "log": []
+      },
+      "transient": {
+        "attempts": 1,
+        "statuses": [413],
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "flush_s": 0.02,
+        "on_error": 1,
+        "sample_request_ids_stable": true,
+        "log": []
+      }
+    },
+    "415": {
+      "persistent": {
+        "attempts": 1,
+        "statuses": [415],
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "flush_s": 0.02,
+        "on_error": 1,
+        "sample_request_ids_stable": true,
+        "log": []
+      },
+      "transient": {
+        "attempts": 1,
+        "statuses": [415],
+        "delays_s": [],
+        "total_s": 0.0,
+        "outcome": "dropped",
+        "flush_s": 0.02,
+        "on_error": 1,
+        "sample_request_ids_stable": true,
+        "log": []
+      }
+    },
+    "429+Retry-After": {
+      "persistent": {
+        "attempts": 4,
+        "statuses": [429, 429, 429, 429],
+        "delays_s": [2.04, 2.01, 2.0],
+        "total_s": 6.05,
+        "outcome": "dropped",
+        "flush_s": 6.07,
+        "on_error": 1,
+        "sample_request_ids_stable": true,
+        "log": []
+      },
+      "transient": {
+        "attempts": 2,
+        "statuses": [429, 200],
+        "delays_s": [2.03],
+        "total_s": 2.03,
+        "outcome": "delivered",
+        "flush_s": 2.05,
+        "on_error": 0,
+        "sample_request_ids_stable": true,
+        "log": []
+      }
+    },
+    "429": {
+      "persistent": {
+        "attempts": 4,
+        "statuses": [429, 429, 429, 429],
+        "delays_s": [0.1, 0.25, 0.48],
+        "total_s": 0.83,
+        "outcome": "dropped",
+        "flush_s": 0.85,
+        "on_error": 1,
+        "sample_request_ids_stable": true,
+        "log": []
+      },
+      "transient": {
+        "attempts": 2,
+        "statuses": [429, 200],
+        "delays_s": [0.12],
+        "total_s": 0.12,
+        "outcome": "delivered",
+        "flush_s": 0.13,
+        "on_error": 0,
+        "sample_request_ids_stable": true,
+        "log": []
+      }
+    },
+    "500": {
+      "persistent": {
+        "attempts": 4,
+        "statuses": [500, 500, 500, 500],
+        "delays_s": [0.13, 0.26, 0.39],
+        "total_s": 0.77,
+        "outcome": "dropped",
+        "flush_s": 0.79,
+        "on_error": 1,
+        "sample_request_ids_stable": true,
+        "log": []
+      },
+      "transient": {
+        "attempts": 2,
+        "statuses": [500, 200],
+        "delays_s": [0.11],
+        "total_s": 0.11,
+        "outcome": "delivered",
+        "flush_s": 0.12,
+        "on_error": 0,
+        "sample_request_ids_stable": true,
+        "log": []
+      }
+    },
+    "503": {
+      "persistent": {
+        "attempts": 4,
+        "statuses": [503, 503, 503, 503],
+        "delays_s": [0.09, 0.22, 0.38],
+        "total_s": 0.69,
+        "outcome": "dropped",
+        "flush_s": 0.71,
+        "on_error": 1,
+        "sample_request_ids_stable": true,
+        "log": []
+      },
+      "transient": {
+        "attempts": 2,
+        "statuses": [503, 200],
+        "delays_s": [0.11],
+        "total_s": 0.11,
+        "outcome": "delivered",
+        "flush_s": 0.12,
+        "on_error": 0,
+        "sample_request_ids_stable": true,
+        "log": []
+      }
+    },
+    "drop": {
+      "persistent": {
+        "attempts": 4,
+        "statuses": [0, 0, 0, 0],
+        "delays_s": [0.13, 0.24, 0.49],
+        "total_s": 0.86,
+        "outcome": "dropped",
+        "flush_s": 0.87,
+        "on_error": 1,
+        "sample_request_ids_stable": true,
+        "log": []
+      },
+      "transient": {
+        "attempts": 2,
+        "statuses": [0, 200],
+        "delays_s": [0.1],
+        "total_s": 0.1,
+        "outcome": "delivered",
+        "flush_s": 0.11,
+        "on_error": 0,
+        "sample_request_ids_stable": true,
+        "log": []
+      }
+    }
+  },
+  "fault_scenarios": [
+    {
+      "id": "ph-v1-400-persistent",
+      "status": 400,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.07361,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_400 (400)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.01,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-400-transient",
+      "status": 400,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.079655,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_400 (400)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.02,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-401-persistent",
+      "status": 401,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.0768309,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_401 (401)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.01,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-401-transient",
+      "status": 401,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.083182,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_401 (401)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.01,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-403-persistent",
+      "status": 403,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [403],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.097569,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_403 (403)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.02,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-403-transient",
+      "status": 403,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [403],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.101771,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_403 (403)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.03,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-404-persistent",
+      "status": 404,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 4,
+      "statuses": [404, 404, 404, 404],
+      "delays_s": [0.1, 0.21, 0.37],
+      "total_s": 0.67,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null, null, null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.7693179,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_404 (404)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.69,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-404-transient",
+      "status": 404,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 2,
+      "statuses": [404, 200],
+      "delays_s": [0.13],
+      "total_s": 0.13,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null],
+      "outcome": "delivered",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 0.15,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "delivered"
+    },
+    {
+      "id": "ph-v1-408-persistent",
+      "status": 408,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 4,
+      "statuses": [408, 408, 408, 408],
+      "delays_s": [0.1, 0.18, 0.45],
+      "total_s": 0.74,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null, null, null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.8358169,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_408 (408)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.76,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-408-transient",
+      "status": 408,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 2,
+      "statuses": [408, 200],
+      "delays_s": [0.09],
+      "total_s": 0.09,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null],
+      "outcome": "delivered",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 0.11,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "delivered"
+    },
+    {
+      "id": "ph-v1-413-persistent",
+      "status": 413,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.10867,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_413 (413)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.02,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-413-transient",
+      "status": 413,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [413],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.1216,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_413 (413)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.02,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-415-persistent",
+      "status": 415,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [415],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.105645,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_415 (415)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.02,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-415-transient",
+      "status": 415,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 1,
+      "statuses": [415],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.105956,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_415 (415)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.02,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-429-ra-persistent",
+      "status": 429,
+      "retry_after": "2",
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 4,
+      "statuses": [429, 429, 429, 429],
+      "delays_s": [2.04, 2.01, 2.0],
+      "total_s": 6.05,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null, null, null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807600.158001,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_429 (429)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 6.07,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-429-ra-transient",
+      "status": 429,
+      "retry_after": "2",
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 2,
+      "statuses": [429, 200],
+      "delays_s": [2.03],
+      "total_s": 2.03,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null],
+      "outcome": "delivered",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 2.05,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "delivered"
+    },
+    {
+      "id": "ph-v1-429-persistent",
+      "status": 429,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 4,
+      "statuses": [429, 429, 429, 429],
+      "delays_s": [0.1, 0.25, 0.48],
+      "total_s": 0.83,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null, null, null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.9465652,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_429 (429)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.85,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-429-transient",
+      "status": 429,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 2,
+      "statuses": [429, 200],
+      "delays_s": [0.12],
+      "total_s": 0.12,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null],
+      "outcome": "delivered",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 0.13,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "delivered"
+    },
+    {
+      "id": "ph-v1-500-persistent",
+      "status": 500,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 4,
+      "statuses": [500, 500, 500, 500],
+      "delays_s": [0.13, 0.26, 0.39],
+      "total_s": 0.77,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null, null, null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.891194,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_500 (500)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.79,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-500-transient",
+      "status": 500,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 2,
+      "statuses": [500, 200],
+      "delays_s": [0.11],
+      "total_s": 0.11,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null],
+      "outcome": "delivered",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 0.12,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "delivered"
+    },
+    {
+      "id": "ph-v1-503-persistent",
+      "status": 503,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 4,
+      "statuses": [503, 503, 503, 503],
+      "delays_s": [0.09, 0.22, 0.38],
+      "total_s": 0.69,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null, null, null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.810087,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_503 (503)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.71,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-503-transient",
+      "status": 503,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 2,
+      "statuses": [503, 200],
+      "delays_s": [0.11],
+      "total_s": 0.11,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null],
+      "outcome": "delivered",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 0.12,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "delivered"
+    },
+    {
+      "id": "ph-v1-drop-persistent",
+      "status": 0,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 4,
+      "statuses": [0, 0, 0, 0],
+      "delays_s": [0.13, 0.24, 0.49],
+      "total_s": 0.86,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null, null, null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.980474,
+          "exception": "CaptureError",
+          "message": "[PostHog] ConnectionError: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response')) (0)",
+          "batch_size": 3
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.87,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-drop-transient",
+      "status": 0,
+      "retry_after": null,
+      "mode": "transient",
+      "source": "proxy",
+      "sync_mode": false,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 3,
+      "attempts": 2,
+      "statuses": [0, 200],
+      "delays_s": [0.1],
+      "total_s": 0.1,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null],
+      "outcome": "delivered",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [],
+      "raised_to_caller": null,
+      "flush_s": 0.11,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "delivered"
+    },
+    {
+      "id": "ph-v1-400-sync",
+      "status": 400,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": true,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 1,
+      "attempts": 1,
+      "statuses": [400],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.121206,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_400 (400)",
+          "batch_size": 1
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.0,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-401-sync",
+      "status": 401,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": true,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 1,
+      "attempts": 1,
+      "statuses": [401],
+      "delays_s": [],
+      "total_s": 0.0,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.1226518,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_401 (401)",
+          "batch_size": 1
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.0,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-404-sync",
+      "status": 404,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": true,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 1,
+      "attempts": 4,
+      "statuses": [404, 404, 404, 404],
+      "delays_s": [0.12, 0.25, 0.38],
+      "total_s": 0.76,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null, null, null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.879223,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_404 (404)",
+          "batch_size": 1
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.0,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-429-ra-sync",
+      "status": 429,
+      "retry_after": "2",
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": true,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 1,
+      "attempts": 4,
+      "statuses": [429, 429, 429, 429],
+      "delays_s": [2.02, 2.01, 2.0],
+      "total_s": 6.04,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null, null, null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807600.158371,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_429 (429)",
+          "batch_size": 1
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.0,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    },
+    {
+      "id": "ph-v1-503-sync",
+      "status": 503,
+      "retry_after": null,
+      "mode": "persistent",
+      "source": "proxy",
+      "sync_mode": true,
+      "config_overrides": {},
+      "overrides_reason": null,
+      "events": 1,
+      "attempts": 4,
+      "statuses": [503, 503, 503, 503],
+      "delays_s": [0.08, 0.26, 0.34],
+      "total_s": 0.68,
+      "same_batch_every_attempt": true,
+      "x_retry_count": [null, null, null, null],
+      "outcome": "dropped",
+      "rows_delivered": 0,
+      "duplicate_rows": 0,
+      "on_error_calls": [
+        {
+          "t": 1796807594.808131,
+          "exception": "CaptureError",
+          "message": "[PostHog] stub_fault_503 (503)",
+          "batch_size": 1
+        }
+      ],
+      "raised_to_caller": null,
+      "flush_s": 0.0,
+      "flush_raised": null,
+      "sdk_log_lines": [],
+      "aux_requests": [],
+      "settled_by": "dropped_and_quiet"
+    }
+  ],
+  "differences_from_responses_ts": [],
+  "coverage": {
+    "mode": "faults",
+    "upstream": "stub",
+    "sender": "python-v1",
+    "format2_scenarios": [
+      "all-call-types",
+      "batch-rich-plain",
+      "ai-batch-rich-plain",
+      "batch-rich-gzip",
+      "ai-batch-rich-gzip"
+    ],
+    "fault_cases_run": 29,
+    "v1_2xx_cases_run": 5
+  },
+  "v1_2xx_responses": [
+    {
+      "id": "200-empty-results",
+      "description": "200 {results: {}} (absent UUIDs treated as ok)",
+      "attempts": 1,
+      "statuses": [200],
+      "event_ids_per_attempt": [
+        ["89cbf8c5-8333-5a9e-abf1-f1561467892c", "b46b2569-b3a4-50e8-ae55-4b14929fdc15"]
+      ],
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": []
+    },
+    {
+      "id": "200-explicit-ok",
+      "description": "200 {results: {u1: ok, u2: ok}}",
+      "attempts": 1,
+      "statuses": [200],
+      "event_ids_per_attempt": [
+        ["89cbf8c5-8333-5a9e-abf1-f1561467892c", "b46b2569-b3a4-50e8-ae55-4b14929fdc15"]
+      ],
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": []
+    },
+    {
+      "id": "200-partial-drop",
+      "description": "200 {results: {u1: ok, u2: drop}} (terminal per-event drop)",
+      "attempts": 1,
+      "statuses": [200],
+      "event_ids_per_attempt": [
+        ["89cbf8c5-8333-5a9e-abf1-f1561467892c", "b46b2569-b3a4-50e8-ae55-4b14929fdc15"]
+      ],
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": [
+        {
+          "exception": "CaptureError",
+          "message": "[PostHog] 1 event(s) dropped by the server (200)",
+          "batch_size": 2
+        }
+      ]
+    },
+    {
+      "id": "200-partial-retry-transient",
+      "description": "200 {results: {u1: ok, u2: retry}} then 200 {results: {u2: ok}}",
+      "attempts": 2,
+      "statuses": [200, 200],
+      "event_ids_per_attempt": [
+        ["89cbf8c5-8333-5a9e-abf1-f1561467892c", "b46b2569-b3a4-50e8-ae55-4b14929fdc15"],
+        ["b46b2569-b3a4-50e8-ae55-4b14929fdc15"]
+      ],
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1", "2"],
+      "on_error_calls": []
+    },
+    {
+      "id": "200-legacy-v0-body",
+      "description": "200 {status: 1} (missing results map -> malformed 2xx)",
+      "attempts": 1,
+      "statuses": [200],
+      "event_ids_per_attempt": [
+        ["89cbf8c5-8333-5a9e-abf1-f1561467892c", "b46b2569-b3a4-50e8-ae55-4b14929fdc15"]
+      ],
+      "same_request_id": true,
+      "posthog_attempt_headers": ["1"],
+      "on_error_calls": [
+        {
+          "exception": "CaptureError",
+          "message": "[PostHog] capture v1 returned a success status with an unparseable body (200)",
+          "batch_size": 2
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "name": "journey: SDK reported no error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "journey: every ingest request answered 200 on /i/v1/analytics/events",
+      "ok": true,
+      "detail": [["/i/v1/analytics/events", 200]]
+    },
+    {
+      "name": "journey: no unknown requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "rich-plain: SDK reported no error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "rich-plain: SDK logged no warning",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "rich-plain: every request answered 200",
+      "ok": true,
+      "detail": [["/i/v1/ai/events", 200], ["/i/v1/analytics/events", 200]]
+    },
+    {
+      "name": "rich-plain: uses /i/v1/analytics/events and /i/v1/ai/events",
+      "ok": true,
+      "detail": ["/i/v1/ai/events", "/i/v1/analytics/events"]
+    },
+    {
+      "name": "rich-plain: no aux calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "rich-plain: no unknown requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "rich-default-compression: SDK reported no error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "rich-default-compression: SDK logged no warning",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "rich-default-compression: every request answered 200",
+      "ok": true,
+      "detail": [["/i/v1/ai/events", 200], ["/i/v1/analytics/events", 200]]
+    },
+    {
+      "name": "rich-default-compression: uses /i/v1/analytics/events and /i/v1/ai/events",
+      "ok": true,
+      "detail": ["/i/v1/ai/events", "/i/v1/analytics/events"]
+    },
+    {
+      "name": "rich-default-compression: no aux calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "rich-default-compression: no unknown requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "rich-gzip: SDK reported no error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "rich-gzip: SDK logged no warning",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "rich-gzip: every request answered 200",
+      "ok": true,
+      "detail": [["/i/v1/ai/events", 200], ["/i/v1/analytics/events", 200]]
+    },
+    {
+      "name": "rich-gzip: uses /i/v1/analytics/events and /i/v1/ai/events",
+      "ok": true,
+      "detail": ["/i/v1/ai/events", "/i/v1/analytics/events"]
+    },
+    {
+      "name": "rich-gzip: no aux calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "rich-gzip: no unknown requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "aux remote flags: every /flags call answered 200",
+      "ok": true,
+      "detail": [["/flags/", 200], ["/flags/", 200]]
+    },
+    {
+      "name": "aux remote flags: SDK logged no warning",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "aux remote flags: no unknown requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "aux local evaluation: every side call answered 200",
+      "ok": true,
+      "detail": [["/flags/definitions", 200], ["/flags/", 200]]
+    },
+    {
+      "name": "aux local evaluation: SDK logged no warning",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "aux local evaluation: no unknown requests",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-400-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-400-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-400-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-400-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-401-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-401-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-401-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-401-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-403-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-403-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-403-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-403-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-404-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-404-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-404-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-404-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "delivered"
+    },
+    {
+      "name": "ph-v1-408-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-408-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-408-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-408-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "delivered"
+    },
+    {
+      "name": "ph-v1-413-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-413-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-413-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-413-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-415-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-415-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-415-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-415-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-429-ra-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-429-ra-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-429-ra-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-429-ra-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "delivered"
+    },
+    {
+      "name": "ph-v1-429-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-429-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-429-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-429-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "delivered"
+    },
+    {
+      "name": "ph-v1-500-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-500-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-500-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-500-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "delivered"
+    },
+    {
+      "name": "ph-v1-503-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-503-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-503-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-503-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "delivered"
+    },
+    {
+      "name": "ph-v1-drop-persistent: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-drop-persistent: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-drop-transient: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-drop-transient: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "delivered"
+    },
+    {
+      "name": "ph-v1-400-sync: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-400-sync: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-401-sync: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-401-sync: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-404-sync: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-404-sync: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-429-ra-sync: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-429-ra-sync: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "ph-v1-503-sync: no unexpected side calls",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "ph-v1-503-sync: settled (not stopped by the cap)",
+      "ok": true,
+      "detail": "dropped_and_quiet"
+    },
+    {
+      "name": "v1-2xx: empty results succeeds with 1 attempt and no error",
+      "ok": true,
+      "detail": {
+        "id": "200-empty-results",
+        "description": "200 {results: {}} (absent UUIDs treated as ok)",
+        "attempts": 1,
+        "statuses": [200],
+        "event_ids_per_attempt": [
+          ["89cbf8c5-8333-5a9e-abf1-f1561467892c", "b46b2569-b3a4-50e8-ae55-4b14929fdc15"]
+        ],
+        "same_request_id": true,
+        "posthog_attempt_headers": ["1"],
+        "on_error_calls": []
+      }
+    },
+    {
+      "name": "v1-2xx: partial retry resends only the retry UUID with same PostHog-Request-Id",
+      "ok": true,
+      "detail": {
+        "id": "200-partial-retry-transient",
+        "description": "200 {results: {u1: ok, u2: retry}} then 200 {results: {u2: ok}}",
+        "attempts": 2,
+        "statuses": [200, 200],
+        "event_ids_per_attempt": [
+          ["89cbf8c5-8333-5a9e-abf1-f1561467892c", "b46b2569-b3a4-50e8-ae55-4b14929fdc15"],
+          ["b46b2569-b3a4-50e8-ae55-4b14929fdc15"]
+        ],
+        "same_request_id": true,
+        "posthog_attempt_headers": ["1", "2"],
+        "on_error_calls": []
+      }
+    },
+    {
+      "name": "v1-2xx: partial drop is terminal (1 attempt) and invokes on_error",
+      "ok": true,
+      "detail": {
+        "id": "200-partial-drop",
+        "description": "200 {results: {u1: ok, u2: drop}} (terminal per-event drop)",
+        "attempts": 1,
+        "statuses": [200],
+        "event_ids_per_attempt": [
+          ["89cbf8c5-8333-5a9e-abf1-f1561467892c", "b46b2569-b3a4-50e8-ae55-4b14929fdc15"]
+        ],
+        "same_request_id": true,
+        "posthog_attempt_headers": ["1"],
+        "on_error_calls": [
+          {
+            "exception": "CaptureError",
+            "message": "[PostHog] 1 event(s) dropped by the server (200)",
+            "batch_size": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "v1-2xx: legacy {status: 1} body is terminal (1 attempt) and invokes on_error",
+      "ok": true,
+      "detail": {
+        "id": "200-legacy-v0-body",
+        "description": "200 {status: 1} (missing results map -> malformed 2xx)",
+        "attempts": 1,
+        "statuses": [200],
+        "event_ids_per_attempt": [
+          ["89cbf8c5-8333-5a9e-abf1-f1561467892c", "b46b2569-b3a4-50e8-ae55-4b14929fdc15"]
+        ],
+        "same_request_id": true,
+        "posthog_attempt_headers": ["1"],
+        "on_error_calls": [
+          {
+            "exception": "CaptureError",
+            "message": "[PostHog] capture v1 returned a success status with an unparseable body (200)",
+            "batch_size": 2
+          }
+        ]
+      }
+    }
+  ]
+}

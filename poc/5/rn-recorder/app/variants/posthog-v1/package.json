@@ -1,0 +1,40 @@
+{
+  "name": "hapsu-rn-recorder",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.ts",
+  "scripts": {
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "start": "expo start",
+    "typecheck": "tsc --noEmit",
+    "bundle:android": "expo export --platform android --output-dir dist/android",
+    "bundle:ios": "expo export --platform ios --output-dir dist/ios",
+    "doctor": "expo install --check"
+  },
+  "dependencies": {
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@segment/analytics-react-native": "2.24.2",
+    "@segment/sovran-react-native": "1.1.5",
+    "expo": "58.1.0",
+    "expo-application": "58.1.2",
+    "expo-build-properties": "58.0.12",
+    "expo-constants": "58.0.16",
+    "expo-device": "58.0.5",
+    "expo-file-system": "58.0.15",
+    "expo-localization": "58.0.5",
+    "mixpanel-react-native": "4.1.0",
+    "posthog-react-native": "5.1.0",
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-get-random-values": "2.1.0"
+  },
+  "devDependencies": {
+    "@babel/core": "7.29.16",
+    "@types/react": "19.3.3",
+    "typescript": "6.0.3"
+  },
+  "overrides": {
+    "@posthog/core": "1.72.0"
+  }
+}

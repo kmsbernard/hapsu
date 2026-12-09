@@ -1,0 +1,39 @@
+{
+  "format": 2,
+  "scenario": "all-call-types",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "python-v1",
+    "package": "posthog",
+    "version": "8.15.2"
+  },
+  "received_at": "2026-12-09T09:13:12.963Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/i/v1/analytics/events",
+    "query": "",
+    "headers": {
+      "user-agent": "posthog-python/8.15.2",
+      "content-type": "application/json",
+      "authorization": "Bearer phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00",
+      "posthog-sdk-info": "posthog-python/8.15.2",
+      "posthog-attempt": "1",
+      "posthog-request-id": "01a25a14-0c00-7482-a888-f978c90b76b7",
+      "posthog-request-timestamp": "2026-12-09T09:13:12.960976+00:00"
+    },
+    "body_base64": "eyJjcmVhdGVkX2F0IjogIjIwMjYtMTItMDlUMDk6MTM6MTIuOTYwODAxKzAwOjAwIiwgImJhdGNoIjogW3siZXZlbnQiOiAib3JkZXJfY29tcGxldGVkIiwgInV1aWQiOiAiNjI5ZjhhN2UtZTE0MC01NmM4LTkyMTEtZDg0NjMyMTJhNjc3IiwgImRpc3RpbmN0X2lkIjogInBoLXYxLXVzZXIiLCAidGltZXN0YW1wIjogIjIwMjYtMTItMDlUMDk6MTM6MTIuOTYwMjk2KzAwOjAwIiwgIm9wdGlvbnMiOiB7fSwgInByb3BlcnRpZXMiOiB7ImhhcHN1X3N0ZXAiOiAiYWxsLWNhbGwtdHlwZXMjMSIsICJhbW91bnQiOiAxMjAwMCwgImN1cnJlbmN5IjogIktSVyIsICIkcHl0aG9uX3J1bnRpbWUiOiAiQ1B5dGhvbiIsICIkcHl0aG9uX3ZlcnNpb24iOiAiMy4xMS4xNSIsICIkb3MiOiAiTWFjIE9TIFgiLCAiJG9zX3ZlcnNpb24iOiAiMjcuMi4xIiwgIiRpc19zZXJ2ZXIiOiB0cnVlLCAiJGdlb2lwX2Rpc2FibGUiOiB0cnVlLCAiJGxpYiI6ICJwb3N0aG9nLXB5dGhvbiIsICIkbGliX3ZlcnNpb24iOiAiOC4xNS4yIn19LCB7ImV2ZW50IjogIiRpZGVudGlmeSIsICJ1dWlkIjogIjJiN2JkMTJmLTYxNDQtNTU0MS05YmU1LTU1MmNjMTcyYTBjZCIsICJkaXN0aW5jdF9pZCI6ICJwaC12MS11c2VyIiwgInRpbWVzdGFtcCI6ICIyMDI2LTEyLTA5VDA5OjEzOjEyLjk2MDU2MCswMDowMCIsICJvcHRpb25zIjogeyJwcm9jZXNzX3BlcnNvbl9wcm9maWxlIjogdHJ1ZX0sICJwcm9wZXJ0aWVzIjogeyIkYW5vbl9kaXN0aW5jdF9pZCI6ICJwaC12MS1hbm9uIiwgIiRzZXQiOiB7InBsYW4iOiAicHJvIn0sICIkcHl0aG9uX3J1bnRpbWUiOiAiQ1B5dGhvbiIsICIkcHl0aG9uX3ZlcnNpb24iOiAiMy4xMS4xNSIsICIkb3MiOiAiTWFjIE9TIFgiLCAiJG9zX3ZlcnNpb24iOiAiMjcuMi4xIiwgIiRpc19zZXJ2ZXIiOiB0cnVlLCAiJGdlb2lwX2Rpc2FibGUiOiB0cnVlLCAiJGxpYiI6ICJwb3N0aG9nLXB5dGhvbiIsICIkbGliX3ZlcnNpb24iOiAiOC4xNS4yIn19LCB7ImV2ZW50IjogIiRzY3JlZW4iLCAidXVpZCI6ICI1YzM2OTQ3MS01Zjk4LTU2ZTUtOTRhNy02MGNjNmI0OThlY2MiLCAiZGlzdGluY3RfaWQiOiAicGgtdjEtdXNlciIsICJ0aW1lc3RhbXAiOiAiMjAyNi0xMi0wOVQwOToxMzoxMi45NjA2MDArMDA6MDAiLCAib3B0aW9ucyI6IHt9LCAicHJvcGVydGllcyI6IHsiaGFwc3Vfc3RlcCI6ICJhbGwtY2FsbC10eXBlcyMzIiwgIiRzY3JlZW5fbmFtZSI6ICJcdWQ2NDgiLCAiJHB5dGhvbl9ydW50aW1lIjogIkNQeXRob24iLCAiJHB5dGhvbl92ZXJzaW9uIjogIjMuMTEuMTUiLCAiJG9zIjogIk1hYyBPUyBYIiwgIiRvc192ZXJzaW9uIjogIjI3LjIuMSIsICIkaXNfc2VydmVyIjogdHJ1ZSwgIiRnZW9pcF9kaXNhYmxlIjogdHJ1ZSwgIiRsaWIiOiAicG9zdGhvZy1weXRob24iLCAiJGxpYl92ZXJzaW9uIjogIjguMTUuMiJ9fSwgeyJldmVudCI6ICIkZ3JvdXBpZGVudGlmeSIsICJ1dWlkIjogIjk5ZDY0ZGI3LWU3MTAtNWI0ZC05MGQyLTBiYTUwMWIyYThmMCIsICJkaXN0aW5jdF9pZCI6ICIkY29tcGFueV9hY21lIiwgInRpbWVzdGFtcCI6ICIyMDI2LTEyLTA5VDA5OjEzOjEyLjk2MDY5NCswMDowMCIsICJvcHRpb25zIjogeyJwcm9jZXNzX3BlcnNvbl9wcm9maWxlIjogdHJ1ZX0sICJwcm9wZXJ0aWVzIjogeyIkZ3JvdXBfdHlwZSI6ICJjb21wYW55IiwgIiRncm91cF9rZXkiOiAiYWNtZSIsICIkZ3JvdXBfc2V0IjogeyJoYXBzdV9zdGVwIjogImFsbC1jYWxsLXR5cGVzIzQiLCAibmFtZSI6ICJBY21lIn0sICIkaXNfc2VydmVyIjogdHJ1ZSwgIiRnZW9pcF9kaXNhYmxlIjogdHJ1ZSwgIiRsaWIiOiAicG9zdGhvZy1weXRob24iLCAiJGxpYl92ZXJzaW9uIjogIjguMTUuMiJ9fSwgeyJldmVudCI6ICIkY3JlYXRlX2FsaWFzIiwgInV1aWQiOiAiNmE1MjBmYjUtOGIxYy01NDc5LWI4ZjItZWU2MWMxMDJjZDlhIiwgImRpc3RpbmN0X2lkIjogInBoLXYxLWFub24iLCAidGltZXN0YW1wIjogIjIwMjYtMTItMDlUMDk6MTM6MTIuOTYwNzMwKzAwOjAwIiwgIm9wdGlvbnMiOiB7InByb2Nlc3NfcGVyc29uX3Byb2ZpbGUiOiB0cnVlfSwgInByb3BlcnRpZXMiOiB7ImRpc3RpbmN0X2lkIjogInBoLXYxLWFub24iLCAiYWxpYXMiOiAicGgtdjEtdXNlciIsICIkaXNfc2VydmVyIjogdHJ1ZSwgIiRnZW9pcF9kaXNhYmxlIjogdHJ1ZSwgIiRsaWIiOiAicG9zdGhvZy1weXRob24iLCAiJGxpYl92ZXJzaW9uIjogIjguMTUuMiJ9fV19",
+    "body_text": "{\"created_at\": \"2026-12-09T09:13:12.960801+00:00\", \"batch\": [{\"event\": \"order_completed\", \"uuid\": \"629f8a7e-e140-56c8-9211-d8463212a677\", \"distinct_id\": \"ph-v1-user\", \"timestamp\": \"2026-12-09T09:13:12.960296+00:00\", \"options\": {}, \"properties\": {\"hapsu_step\": \"all-call-types#1\", \"amount\": 12000, \"currency\": \"KRW\", \"$python_runtime\": \"CPython\", \"$python_version\": \"3.11.15\", \"$os\": \"Mac OS X\", \"$os_version\": \"27.2.1\", \"$is_server\": true, \"$geoip_disable\": true, \"$lib\": \"posthog-python\", \"$lib_version\": \"8.15.2\"}}, {\"event\": \"$identify\", \"uuid\": \"2b7bd12f-6144-5541-9be5-552cc172a0cd\", \"distinct_id\": \"ph-v1-user\", \"timestamp\": \"2026-12-09T09:13:12.960560+00:00\", \"options\": {\"process_person_profile\": true}, \"properties\": {\"$anon_distinct_id\": \"ph-v1-anon\", \"$set\": {\"plan\": \"pro\"}, \"$python_runtime\": \"CPython\", \"$python_version\": \"3.11.15\", \"$os\": \"Mac OS X\", \"$os_version\": \"27.2.1\", \"$is_server\": true, \"$geoip_disable\": true, \"$lib\": \"posthog-python\", \"$lib_version\": \"8.15.2\"}}, {\"event\": \"$screen\", \"uuid\": \"5c369471-5f98-56e5-94a7-60cc6b498ecc\", \"distinct_id\": \"ph-v1-user\", \"timestamp\": \"2026-12-09T09:13:12.960600+00:00\", \"options\": {}, \"properties\": {\"hapsu_step\": \"all-call-types#3\", \"$screen_name\": \"\\ud648\", \"$python_runtime\": \"CPython\", \"$python_version\": \"3.11.15\", \"$os\": \"Mac OS X\", \"$os_version\": \"27.2.1\", \"$is_server\": true, \"$geoip_disable\": true, \"$lib\": \"posthog-python\", \"$lib_version\": \"8.15.2\"}}, {\"event\": \"$groupidentify\", \"uuid\": \"99d64db7-e710-5b4d-90d2-0ba501b2a8f0\", \"distinct_id\": \"$company_acme\", \"timestamp\": \"2026-12-09T09:13:12.960694+00:00\", \"options\": {\"process_person_profile\": true}, \"properties\": {\"$group_type\": \"company\", \"$group_key\": \"acme\", \"$group_set\": {\"hapsu_step\": \"all-call-types#4\", \"name\": \"Acme\"}, \"$is_server\": true, \"$geoip_disable\": true, \"$lib\": \"posthog-python\", \"$lib_version\": \"8.15.2\"}}, {\"event\": \"$create_alias\", \"uuid\": \"6a520fb5-8b1c-5479-b8f2-ee61c102cd9a\", \"distinct_id\": \"ph-v1-anon\", \"timestamp\": \"2026-12-09T09:13:12.960730+00:00\", \"options\": {\"process_person_profile\": true}, \"properties\": {\"distinct_id\": \"ph-v1-anon\", \"alias\": \"ph-v1-user\", \"$is_server\": true, \"$geoip_disable\": true, \"$lib\": \"posthog-python\", \"$lib_version\": \"8.15.2\"}}]}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "results": {}
+    }
+  }
+}

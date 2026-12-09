@@ -147,7 +147,7 @@ WRITE_ROW_GROUP_MAX_BYTES = 64 * 1024 * 1024
 _PARQUET_PREBUFFER_BYTES = 8 * 1024 * 1024
 _PREDICATE_COLUMNS: dict[str, tuple[str, ...]] = {
     EVENTS: ("project_id", "distinct_id", "user_id"),
-    EDGES: ("project_id", "from_id", "to_id", "event_id"),
+    EDGES: ("project_id", "from_id", "to_id", "edge_type", "event_id"),
 }
 
 
@@ -285,15 +285,19 @@ def _actions(table_name: str, arrow: pa.Table, targets: list[Target]) -> tuple[p
     if table_name == EVENTS:
         return events_match(arrow, sets), arrow
     if table_name == EDGES:
-        delete, stone, values = edges_actions(arrow, sets)
-        return delete, apply_tombstones(arrow, stone, values)
+        actions = edges_actions(arrow, sets)
+        return actions.delete, apply_tombstones(arrow, actions.stone_to, actions.values, actions.stone_from)
     raise GdprError(f"no deletion rule for table {table_name!r}")
 
 
 def _tombstoned(before: pa.Table, after: pa.Table) -> int:
-    if before is after or "to_id" not in before.column_names:
+    if before is after or "to_id" not in before.column_names or "from_id" not in before.column_names:
         return 0
-    return int(pc.sum(pc.not_equal(before["to_id"], after["to_id"])).as_py() or 0)
+    changed = pc.or_(
+        pc.not_equal(before["to_id"], after["to_id"]),
+        pc.not_equal(before["from_id"], after["from_id"]),
+    )
+    return int(pc.sum(changed).as_py() or 0)
 
 
 def committed_snapshot(table: Table, batch_id: str) -> Snapshot | None:

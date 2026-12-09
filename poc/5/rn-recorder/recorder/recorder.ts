@@ -166,6 +166,14 @@ export interface RecorderOptions {
   format2Sender?: string | undefined;
   /** Refuse requests carrying any key not listed in manifest fakeKeys / credentials (§6.1). */
   failClosedKeys?: boolean | undefined;
+  /** Optional scenario ID to auto-start on launch (used by unattended runs). */
+  scenario?: string | undefined;
+  /** Optional recording mode hint (`payloads` | `faults`) used to auto-select a scenario in unattended mode. */
+  mode?: "payloads" | "faults" | undefined;
+  /** Automatically save and shut down with exit 0 when the in-app driver posts a completion mark. */
+  exitOnDriverFinish?: boolean | undefined;
+  /** Internal callback invoked after responding 200 to a driver-finished mark when `exitOnDriverFinish` is true. */
+  onDriverFinished?: ((label: string) => void) | undefined;
 }
 
 export function defaultOptions(): RecorderOptions {
@@ -198,7 +206,16 @@ function parseArgs(argv: string[]): RecorderOptions {
     else if (arg === "--format2-out") options.format2OutDir = resolve(value());
     else if (arg === "--protocol") options.format2Protocol = value();
     else if (arg === "--sender") options.format2Sender = value();
-    else if (arg === "--fail-closed-keys") options.failClosedKeys = true;
+    else if (arg === "--scenario") options.scenario = value();
+    else if (arg === "--mode") {
+      const modeVal = value();
+      if (modeVal !== "payloads" && modeVal !== "faults") {
+        throw new Error(`--mode must be payloads or faults (got ${modeVal})`);
+      }
+      options.mode = modeVal;
+    } else if (arg === "--unattended" || arg === "--exit-on-driver-finish") {
+      options.exitOnDriverFinish = true;
+    } else if (arg === "--fail-closed-keys") options.failClosedKeys = true;
     else if (arg === "--no-adb") options.adb = false;
     else if (arg === "--") continue;
     else throw new Error(`unknown option ${arg}`);
@@ -247,7 +264,59 @@ export interface Recorder {
   url: string;
   port: number;
   sessionDir: string;
+  startedScenario: string | null;
   close(): Promise<void>;
+}
+
+const DRIVER_FINISHED_MARKS = new Set(["driver-finished", "h3-driver-finished"]);
+
+export class UnsupportedScenarioError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnsupportedScenarioError";
+  }
+}
+
+export function resolveInitialScenario(
+  options: Pick<RecorderOptions, "scenario" | "exitOnDriverFinish" | "format2Protocol" | "mode">,
+  scenarios: readonly Scenario[] = loadScenarios().scenarios,
+): Scenario | null {
+  const mode = options.mode ?? "payloads";
+  if (options.scenario) {
+    const explicit = scenarios.find((s) => s.id === options.scenario);
+    if (!explicit) {
+      throw new UnsupportedScenarioError(
+        `BLOCKED_ENV: unknown scenario "${options.scenario}" for protocol "${options.format2Protocol ?? "any"}" (mode=${mode}).`,
+      );
+    }
+    if (options.format2Protocol && !explicit.sdks.includes(options.format2Protocol)) {
+      throw new UnsupportedScenarioError(
+        `BLOCKED_ENV: scenario "${explicit.id}" supports [${explicit.sdks.join(", ")}] and is incompatible with protocol "${options.format2Protocol}" (mode=${mode}).`,
+      );
+    }
+    return explicit;
+  }
+  if (!options.exitOnDriverFinish) return null;
+  const protocol = options.format2Protocol;
+  if (!protocol) {
+    throw new UnsupportedScenarioError(
+      `BLOCKED_ENV: --unattended requires --protocol or --scenario (mode=${mode}).`,
+    );
+  }
+  const targetGroup = mode === "faults" ? "retry" : "payload";
+  if (targetGroup === "payload") {
+    const baseline = scenarios.find(
+      (s) => s.id === `baseline-${protocol}` && s.sdks.includes(protocol),
+    );
+    if (baseline) return baseline;
+  }
+  const match = scenarios.find((s) => s.group === targetGroup && s.sdks.includes(protocol));
+  if (!match) {
+    throw new UnsupportedScenarioError(
+      `BLOCKED_ENV: no unattended scenario in catalog for protocol "${protocol}" with --mode ${mode} (group "${targetGroup}"). Pass a compatible --scenario <id> or add a matching scenario to scenarios.json.`,
+    );
+  }
+  return match;
 }
 
 /** Starts the recorder; the CLI below and the self-test both call this. */
@@ -255,6 +324,7 @@ export async function startRecorder(
   options: RecorderOptions,
   log: (line: string) => void = console.log,
 ): Promise<Recorder> {
+  const initialScenario = resolveInitialScenario(options);
   const sessionDir = join(options.sessionsDir, options.session);
   mkdirSync(sessionDir, { recursive: true });
   const upstream: Upstream =
@@ -532,20 +602,32 @@ export async function startRecorder(
       ex.faultStep === null &&
       (!options.format2Protocol || ex.manifest.protocol === options.format2Protocol)
     ) {
-      const senderId = options.format2Sender ?? (platform === "android" ? "rn-android" : "rn-ios");
+      const baseSenderId = platform === "android" ? "rn-android" : "rn-ios";
+      const isV1Path = ex.path.startsWith("/i/v1/");
+      const preferredSenderId =
+        options.format2Sender ?? (isV1Path ? `${baseSenderId}-v1` : baseSenderId);
       const senderMeta =
-        ex.manifest.senders.find((s) => s.id === senderId) ??
+        ex.manifest.senders.find((s) => s.id === preferredSenderId) ??
+        ex.manifest.senders.find((s) => s.id === baseSenderId) ??
         ex.manifest.senders.find((s) => s.runtime === "rn-expo") ??
         ex.manifest.senders[0];
-      const resolvedSenderId = senderMeta?.id ?? senderId;
+      const resolvedSenderId = senderMeta?.id ?? preferredSenderId;
+      const reportedVersions = [...devices]
+        .reverse()
+        .find((d) => d.sdk_versions !== undefined)?.sdk_versions;
+      const reportedVersion =
+        senderMeta?.package && reportedVersions?.[senderMeta.package]
+          ? reportedVersions[senderMeta.package]
+          : undefined;
+      const resolvedVersion = reportedVersion ?? senderMeta?.version ?? "0.0.0";
       const variant = options.format2Sender
-        ? resolvedSenderId.replace(/^rn-/, "")
+        ? resolvedSenderId.replace(/^rn-/, "").replace(/-v1$/, "")
         : (platform ?? "ios");
       const f2Dir = join(
         options.format2OutDir,
         ex.manifest.protocol,
         resolvedSenderId,
-        senderMeta?.version ?? "0.0.0",
+        resolvedVersion,
         `recorded-${variant}`,
       );
       mkdirSync(f2Dir, { recursive: true });
@@ -557,9 +639,9 @@ export async function startRecorder(
         seq: f2Seq,
         upstream: answeredBy === "stub" || options.upstream === "stub" ? "stub" : "worker",
         sender: {
-          id: senderMeta?.id ?? senderId,
+          id: resolvedSenderId,
           ...(senderMeta?.package ? { package: senderMeta.package } : {}),
-          version: senderMeta?.version ?? "0.0.0",
+          version: resolvedVersion,
         },
         receivedAt: record.received_at,
         method: record.method,
@@ -710,6 +792,11 @@ export async function startRecorder(
             run.phase = input.phase;
             timeline(run, { type: "phase", phase: input.phase });
           }
+          if (options.exitOnDriverFinish && DRIVER_FINISHED_MARKS.has(label)) {
+            res.once("finish", () => {
+              options.onDriverFinished?.(label);
+            });
+          }
           return sendJson(res, 200, { ok: true });
         }
         case "POST /device": {
@@ -818,20 +905,45 @@ export async function startRecorder(
     },
   });
 
+  if (initialScenario !== null) {
+    current = newRun(initialScenario);
+    timeline(current, { type: "start", scenario: initialScenario.id });
+    writeRunMeta(current);
+    log(`recorder: auto-started ${current.id} (${initialScenario.title_ko})`);
+  }
+
   const activeProxy = proxyRef;
   return {
     url: `http://127.0.0.1:${activeProxy.port}`,
     port: activeProxy.port,
     sessionDir,
+    startedScenario: initialScenario?.id ?? null,
     close: async () => {
-      stopCurrent();
-      if (unscoped !== null) {
-        const u = unscoped as Run;
-        u.stopped = Date.now();
-        writeRunMeta(u);
+      let closeError: unknown;
+      try {
+        stopCurrent();
+        if (unscoped !== null) {
+          const u = unscoped as Run;
+          u.stopped = Date.now();
+          writeRunMeta(u);
+        }
+      } catch (err) {
+        closeError = err;
+      } finally {
+        try {
+          await activeProxy.close();
+        } catch (err) {
+          if (closeError === undefined) closeError = err;
+        }
+        try {
+          await upstream.close();
+        } catch (err) {
+          if (closeError === undefined) closeError = err;
+        }
       }
-      await activeProxy.close();
-      await upstream.close();
+      if (closeError !== undefined) {
+        throw closeError;
+      }
     },
   };
 }
@@ -874,7 +986,35 @@ async function main() {
     process.exit(2);
   }
   loadScenarios(); // fail fast on a broken scenarios.json
+  try {
+    resolveInitialScenario(options);
+  } catch (error) {
+    console.error(`recorder: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(2);
+  }
+  let shuttingDown = false;
+  let recorderRef: Recorder | null = null;
+  const shutdown = (reason: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`\nrecorder: saving and shutting down (${reason})`);
+    const closing = recorderRef ? recorderRef.close() : Promise.resolve();
+    void closing.then(
+      () => {
+        process.exit(0);
+      },
+      (err: unknown) => {
+        const detail = err instanceof Error ? err.message : String(err);
+        console.error(`recorder: failed to save session during shutdown (${reason}): ${detail}`);
+        process.exit(1);
+      },
+    );
+  };
+  if (options.exitOnDriverFinish) {
+    options.onDriverFinished = (label) => shutdown(`driver mark: ${label}`);
+  }
   const recorder = await startRecorder(options);
+  recorderRef = recorder;
   const lan = lanAddresses();
   console.log(
     [
@@ -886,15 +1026,19 @@ async function main() {
       ...lan.map((ip) => `  device on Wi-Fi  : http://${ip}:${recorder.port}`),
       options.adb ? `  ${adbReverse(recorder.port)}` : "  adb reverse skipped (--no-adb)",
       `  control          : node --experimental-strip-types poc/5/rn-recorder/recorder/ctl.ts status`,
+      ...(options.exitOnDriverFinish
+        ? [
+            `  unattended       : ${
+              recorder.startedScenario ? `auto-started scenario ${recorder.startedScenario}; ` : ""
+            }will save and exit 0 on driver-finished mark`,
+            `  in-app driver    : launch the Expo dev build with EXPO_PUBLIC_HAPSU_DRIVE=1`,
+          ]
+        : []),
       "",
     ].join("\n"),
   );
-  const shutdown = () => {
-    console.log("\nrecorder: saving and shutting down");
-    recorder.close().finally(() => process.exit(0));
-  };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
 }
 
 if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {

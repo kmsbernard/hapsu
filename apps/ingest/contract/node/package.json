@@ -1,0 +1,11 @@
+{
+  "name": "hapsu-posthog-node-recorder",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "record": "node --experimental-strip-types posthog_node_v1_contract.mjs"
+  },
+  "dependencies": {
+    "posthog-node": "6.8.3"
+  }
+}
