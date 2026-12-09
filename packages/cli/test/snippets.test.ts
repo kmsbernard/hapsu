@@ -6,14 +6,14 @@ import { snippets } from "../src/cf/snippets.ts";
 
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
 const WRITE_KEY = "hk_test_0123456789abcdef";
-const INGEST = "https://hapsu-demo-abc123-ingest.example.workers.dev";
-const INGEST_HOST = "hapsu-demo-abc123-ingest.example.workers.dev";
-const names = instanceNames("hapsu-demo-abc123");
+const INGEST = "https://hapsu-demo-ingest.example.workers.dev";
+const INGEST_HOST = "hapsu-demo-ingest.example.workers.dev";
+const names = instanceNames("hapsu-demo");
 
 function render(ingest = INGEST): string {
   return snippets({
     ingest,
-    mcp: "https://hapsu-demo-abc123-mcp.example.workers.dev/mcp",
+    mcp: "https://hapsu-demo-mcp.example.workers.dev/mcp",
     writeKey: WRITE_KEY,
     mcpToken: "t".repeat(40),
     names,
