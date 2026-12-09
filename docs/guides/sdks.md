@@ -206,7 +206,7 @@ mixpanel.get_group("company", "acme").set({ tier: "enterprise" });
 ```
 
 - Only `api_host` is required (uses credentialed XHR and `sendBeacon` on `pagehide`; Hapsu answers CORS preflights echoing `Origin` with credentials allowed).
-- **Session replay:** Keep replay disabled (`record_sessions_percent` unset); if enabled, `mixpanel-browser` still fetches its replay bundle from Mixpanel's CDN and posts replay batches to `POST /record`, which currently returns `404` on `main` (the `200 {}` discard stub is tracked in `#125`).
+- **Session replay:** Keep replay disabled (`record_sessions_percent` unset). Hapsu accepts replay batches on `POST /record` and discards them unread (`200 {}`), but an enabled recorder still fetches its replay bundle from Mixpanel's CDN.
 - **Expected duplicates & `r1:` IDs:** `mixpanel-browser` resends events flushed with `sendBeacon` on the next page load. `/track` records include `$insert_id` and deduplicate cleanly by `(project_id, event_id)`. Web `/engage` (`people.*`) and `/groups` (`get_group(...).set(...)`) omit both `$insert_id` and `$time`, so Hapsu assigns `time_basis = 'received'` (`occurred_at = received_at`) and a fresh random `r1:` `event_id` on every delivery — select attributes with `QUALIFY ROW_NUMBER()` rather than counting profile/group rows, and note that delayed retries of untimed web updates receive a newer `received_at` and can reorder apparent latest values.
 - **Batching vs unbatched retries:** Batching is enabled by default (`batch_requests: true`), with default `batch_flush_interval_ms: 5000` (first retry after ~10 s, exponential backoff thereafter, ignoring `Retry-After`) and batch halving on `413`. Setting `batch_requests: false` disables all retries.
 
@@ -237,7 +237,7 @@ consumer.flush()
 - **`api_host` is a bare hostname and always HTTPS:** Pass `"events.example.com"`, never `"https://events.example.com"` (a scheme produces a broken URL). For plain `http://` local testing against `wrangler dev`, pass `events_url`, `people_url`, and `groups_url` directly — note that `Consumer` mounts its `urllib3` retry adapter only on `https://`, so plain `http://` will not retry.
 - **Prolonged `429` blocking caution:** On HTTP `429` with `Retry-After` (which Hapsu always sends on `rate_limited`, `byte_limited`, and `quota_exceeded`), `mixpanel` 5.6.0's `Consumer` (and `BufferedConsumer.flush()`) waits out each `Retry-After` for **5 attempts** (`1` try + default `retry_limit=4` retries) before raising `MixpanelException`. **Measured** (`apps/ingest/contract/results/mixpanel-5.6.0.md`): `4,027 ms` (~4 s) at `Retry-After: 1`. **Extrapolated (not measured):** at Hapsu's `60 s` `quota_exceeded` `Retry-After` cap, 4 sleeps of 60 s mean a synchronous `Consumer` call can block the calling thread for **minutes (~4 minutes)** before failing. Avoid calling synchronous `Consumer` inline on latency-sensitive request handlers, or lower `retry_limit` / send asynchronously via a background queue.
 - **`alias()` never reaches Hapsu:** `mixpanel` 5.6.0's `mp.alias()` instantiates an internal default `Consumer()` pointed at `api.mixpanel.com`, ignoring your configured `consumer` / `api_host`. Emit `$identify` via `mp.track(...)` instead.
-- **`import_data()` is not supported in v0:** History import from Mixpanel is out of scope in v0; do not call `mp.import_data()` against Hapsu.
+- **`import_data()` is not supported in v0:** History import from Mixpanel is out of scope in v0. `POST /import` answers `400 {"status":0,"error":"import_not_supported"}` without reading the body, so `mp.import_data()` raises `MixpanelException`.
 
 ---
 
@@ -374,9 +374,14 @@ curl -i -H "content-type: application/json" \
 | PostHog | `GET /array/:token/config` | `200` (`supportedCompression: ["gzip","gzip-js"]`, flags/replay/surveys disabled) |
 | PostHog | `POST /flags/`, `POST /flags`, `POST /decide/`, `POST /decide` | `200` (empty flags, replay/surveys disabled) |
 | PostHog | `GET /flags/definitions`, `GET /api/feature_flag/local_evaluation`, `GET /api/surveys/`, `GET /api/projects/:projectId/feature_flags/:key/remote_config` | `200` (empty definitions / empty surveys / `null`) |
+| Mixpanel | `GET /flags`, `GET /flags/` | `200 {"code":200,"flags":{}}` |
+| Mixpanel | `POST /record`, `POST /record/` (web session replay; body discarded) | `200 {}` |
+| Mixpanel | `GET /settings`, `GET /settings/` | `200 {"sdk_config":{"config":{}}}` |
+| Mixpanel + PostHog | `GET /flags/definitions`, `GET /flags/definitions/` (shared; `mixpanel` 5.6.0 local flags read only `flags`) | `200 {"flags":[],"group_type_mapping":{},"cohorts":{}}` |
+| Mixpanel | `POST /import`, `POST /import/` (refusal; no history import in v0) | `400 {"status":0,"error":"import_not_supported"}` |
 | Health | `GET /healthz` | `200 {"ok":true,"service":"hapsu-ingest"}` |
 
-Unknown paths and methods return `404 {"error":"not_found"}` without reading the request body. *(Mixpanel auxiliary routes `GET /flags`, `POST /record`, `GET /settings`, shared `GET /flags/definitions`, and `POST /import` refusal per spec §6.2 are tracked in `#125`.)*
+Unknown paths and methods return `404 {"error":"not_found"}` without reading the request body.
 
 ---
 

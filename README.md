@@ -7,14 +7,14 @@
 
 **Serverless, self-hosted product analytics built for AI agents.**
 
-Hapsu receives events from existing **Segment** and **PostHog** SDKs on Cloudflare Workers, stores them in one canonical **Apache Iceberg** schema on Cloudflare Basin (R2), and exposes them to AI agents over **remote MCP** (Streamable HTTP) backed by Basin SQL. A **Mixpanel** adapter is planned for v0 and is not available yet.
+Hapsu receives events from existing **Segment**, **PostHog**, and **Mixpanel** SDKs on Cloudflare Workers, stores them in one canonical **Apache Iceberg** schema on Cloudflare Basin (R2), and exposes them to AI agents over **remote MCP** (Streamable HTTP) backed by Basin SQL.
 
 *Hapsu (합수, 合水) is Korean for the confluence where streams merge into one — multiple SDK protocols flowing into a single canonical event schema.*
 
 [Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md) · [Migrating from PostHog](./docs/guides/migrating-from-posthog.md)
 
 > [!NOTE]
-> **Pre-release (G2 complete; preparing v0 M3 release).** The collector (Segment, PostHog legacy v0 and Capture v1, and RevenueCat webhook), remote MCP server, weekly TTL/GDPR cleanup job, and guided `hapsu` CLI are implemented and passing automated tests. PoC 1–5, architecture gate G1, and schema/cost gate G2 (2026-12-09) are complete; Mixpanel ingest, single-form instance naming (`#57`), and the v0 npm/container-image release (`#107`) remain ahead of M3. See the [issue tracker](https://github.com/kmsbernard/hapsu/issues) for current status.
+> **Pre-release (G2 complete; preparing v0 M3 release).** The collector (Segment, PostHog legacy v0 and Capture v1, Mixpanel `/track` / `/engage` / `/groups`, and RevenueCat webhook), remote MCP server, weekly TTL/GDPR cleanup job, and guided `hapsu` CLI are implemented and passing automated tests. PoC 1–5, architecture gate G1, and schema/cost gate G2 (2026-12-09) are complete; single-form instance naming (`#57`), and the v0 npm/container-image release (`#107`) remain ahead of M3. See the [issue tracker](https://github.com/kmsbernard/hapsu/issues) for current status.
 
 ---
 
@@ -22,7 +22,7 @@ Hapsu receives events from existing **Segment** and **PostHog** SDKs on Cloudfla
 
 - **Built for agents, not dashboards.** Instead of maintaining a human BI frontend, your team queries product data directly from Claude Code, Cursor, or any MCP client.
 - **Zero stateful infrastructure.** No Kafka, ClickHouse, Postgres, or backups to run — everything runs serverless inside your own Cloudflare account.
-- **Drop-in SDK compatibility.** Point existing Segment or PostHog SDKs (React Native, Web, Python) at your ingest URL without rewriting instrumentation. Mixpanel SDKs are in the v0 plan and are not available yet.
+- **Drop-in SDK compatibility.** Point existing Segment, PostHog, or Mixpanel SDKs (React Native, Web, Python) at your ingest URL without rewriting instrumentation.
 - **No data lock-in.** Events live as standard Apache Iceberg (Parquet) in R2 with **$0 egress**, ready for DuckDB, ClickHouse, Trino, or Spark at any time.
 
 ---
@@ -31,7 +31,7 @@ Hapsu receives events from existing **Segment** and **PostHog** SDKs on Cloudfla
 
 | Area | Scope |
 |---|---|
-| **Ingestion** | Protocol-compatible Segment and PostHog adapters for React Native (`@segment/analytics-react-native` 2.24.x, `posthog-react-native` 4.x and 5.x), Web (`@segment/analytics-next`, `posthog-js`), Python (`segment-analytics-python` 2.4.x, `posthog` 7.x and 8.x), and Node (`posthog-node` 6.x), plus a RevenueCat webhook adapter (`POST /webhooks/revenuecat`). A Mixpanel adapter (web, Python, and React Native, including `/engage` and `/groups` stored as rows) is in the v0 contract and not available yet (issues F7, I11–I14). Standalone `mixpanel-swift` and `mixpanel-android` apps are supported and covered by the React Native native-mode checks (brief amendment 13). PostHog Expo Go is out of v0. |
+| **Ingestion** | Protocol-compatible Segment, PostHog, and Mixpanel adapters for React Native (`@segment/analytics-react-native` 2.24.x, `posthog-react-native` 4.x and 5.x, `mixpanel-react-native` 4.x, tested 4.1.0), Web (`@segment/analytics-next`, `posthog-js`, `mixpanel-browser` 2.87.0), Python (`segment-analytics-python` 2.4.x, `posthog` 7.x and 8.x, `mixpanel` 5.6.0), and Node (`posthog-node` 6.x), plus a RevenueCat webhook adapter (`POST /webhooks/revenuecat`). Mixpanel `/track`, `/engage`, and `/groups` are all stored as rows. Standalone `mixpanel-swift` and `mixpanel-android` apps are supported and covered by the React Native native-mode checks (brief amendment 13). PostHog Expo Go is out of v0. |
 | **Storage** | Two canonical Apache Iceberg tables on R2 + Basin Catalog: `events` (30 columns + `__ingest_ts`) and `identity_edges` (9 columns + `__ingest_ts`). |
 | **Identity merging** | Captures anonymous → account links at `identify` time in `identity_edges` for cross-login funnels, retention, and user timelines. |
 | **Agent querying** | Ten read-only remote MCP (Streamable HTTP) tools: six core tools (`get_schema`, `get_status`, `list_events`, `list_property_keys`, `resolve_identity`, `run_sql`) and four MCP Apps tools (`render_chart`, `get_user_timeline`, `metric_timeseries`, `funnel`). |
@@ -51,7 +51,7 @@ Four Cloudflare managed services run continuously, plus one private `hapsu-jobs`
               │ HTTPS
               ▼
   hapsu-ingest (public Worker, stateless)
-    Segment + PostHog adapters → schema pre-validation → WriteKeyQuota DO
+    Segment + PostHog + Mixpanel adapters → schema pre-validation → WriteKeyQuota DO
               │
               ▼
   Basin Pipelines ×2 (60-second roll)
@@ -69,7 +69,6 @@ Four Cloudflare managed services run continuously, plus one private `hapsu-jobs`
 - **Strict credential isolation.** `hapsu-ingest`, `hapsu-mcp`, and `hapsu-jobs` deploy as separate Workers with separate tokens. The public ingest Worker holds **zero Cloudflare API tokens** (only `INGEST_WRITE_KEYS`).
 - **Two real tables, no magic views.** Agents inspect and query `events` and `identity_edges` directly with explicit SQL guardrails.
 - **Standard Apache Iceberg on R2.** Zero egress fees mean you can attach DuckDB or any Iceberg engine directly whenever you outgrow MCP queries.
-- **Mixpanel is not on this path yet.** It is in the v0 contract; the adapter is still open (issues F7, I11–I14).
 
 ---
 
@@ -97,14 +96,35 @@ node packages/cli/dist/hapsu.js init --label demo --project app-prod
 ### 2. Point your SDK at Hapsu
 
 ```js
-// PostHog Web / React Native / Python (just change the host)
+// PostHog Web (posthog-js)
 posthog.init("<WRITE_KEY>", { api_host: "https://<ingest-host>" });
+// PostHog React Native (posthog-react-native)
+new PostHog("<WRITE_KEY>", { host: "https://<ingest-host>" });
+```
+
+```python
+# PostHog Python (posthog)
+Posthog("<WRITE_KEY>", host="https://<ingest-host>")
 ```
 
 ```ts
 // Segment React Native
 createClient({ writeKey: "<WRITE_KEY>", proxy: "https://<ingest-host>/v1", cdnProxy: "https://<ingest-host>/v1", useSegmentEndpoints: true });
 ```
+
+```js
+// Mixpanel Web (mixpanel-browser)
+mixpanel.init("<WRITE_KEY>", { api_host: "https://<ingest-host>" });
+// Mixpanel React Native (mixpanel-react-native): pass serverURL at init, no trailing slash
+await mixpanel.init(false, {}, "https://<ingest-host>", false);
+```
+
+```python
+# Mixpanel Python (mixpanel): api_host is a bare hostname, no scheme
+Mixpanel("<WRITE_KEY>", consumer=BufferedConsumer(api_host="<ingest-host>"))
+```
+
+The full per-SDK setup, including pinned versions and retry caveats, is in [Connecting SDKs](./docs/guides/sdks.md).
 
 ### 3. Connect your AI agent and ask a question
 
@@ -139,7 +159,7 @@ v0 accepts these constraints to stay lean and serverless:
 | Step | Guide | What it covers |
 |---|---|---|
 | **1** | [Getting started (Quickstart)](./docs/guides/getting-started.md) | Prerequisites, Cloudflare token setup, `hapsu init`, test events, and connecting Claude Code, Cursor, or `hapsu tool`. |
-| **2** | [Connecting SDKs](./docs/guides/sdks.md) | Pinned setup for Segment and PostHog (RN, Web, Python). Mixpanel is planned for v0 and has no setup guide yet. Also covers instrumentation, the verification loop, normalization, limits, and the retry matrix. |
+| **2** | [Connecting SDKs](./docs/guides/sdks.md) | Pinned setup for Segment, PostHog, and Mixpanel (RN, Web, Python). Also covers instrumentation, the verification loop, normalization, limits, and the retry matrix. |
 | **3** | [Agent & analyst SQL guide](./docs/guides/sql-guide.md) | AI agent workflow & `CLAUDE.md` template, MCP tool reference, schema, recipes (DAU/MAU, funnels, retention, web traffic, sessions, revenue, timelines), Basin SQL cost optimization, and DuckDB direct queries. |
 | **4** | [Production operations](./docs/guides/operations.md) | Production hardening (Custom Domains → Cloudflare Access + Service Token / MCP Portal → disabling `workers.dev`), `hapsu upgrade` & CI/CD, credential rotation runbook, `hapsu status` & cleanup monitoring, troubleshooting FAQ, and `hapsu teardown`. |
 | **5** | [Costs, spend bounds & scaling](./docs/guides/costs-and-quotas.md) | Monthly cost model, `WriteKeyQuota` DO formulas & Data Studio SQL, `EXPLAIN` ceiling, and v1+ scale triggers. |
