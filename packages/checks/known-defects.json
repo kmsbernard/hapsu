@@ -1,0 +1,60 @@
+{
+  "pins": [
+    {
+      "id": "m10-quarantine-not-visible",
+      "row": "M10",
+      "description": "get_status does not report quarantined events per reason and day",
+      "layer": "MCP get_status. There is no quarantine store yet, so the pin is the tool result, not a live count.",
+      "test": "apps/mcp/test/known-defects/m10-quarantine.test.ts"
+    },
+    {
+      "id": "d14-latest-traits",
+      "row": "D14",
+      "description": "The latest-traits recipe hides a plan that was set on an earlier identify",
+      "layer": "Guide SQL, and any get_schema template of the same shape, run by the quality DuckDB evaluator",
+      "test": "harness/test/known-defects/d14-recipes.test.ts"
+    },
+    {
+      "id": "d14-traffic-sources",
+      "row": "D14",
+      "description": "The traffic-source recipe counts distinct_id, so one signed-up visitor is counted twice",
+      "layer": "Guide SQL and the get_schema web template, same evaluator, with the identity edge present",
+      "test": "harness/test/known-defects/d14-recipes.test.ts"
+    },
+    {
+      "id": "gdpr-shared-anon-order",
+      "row": "gdpr-erasure-of-a-shared-anonymous-id-depends-on-the-order-of-the-requests",
+      "description": "Erasing the two owners of one anonymous ID leaves different events depending on order",
+      "layer": "gdpr_predicate resolve_targets, events_match, and edges_actions. The catalog commit is not required to show the split.",
+      "test": "packages/checks/test/known-defects/gdpr.test.ts"
+    },
+    {
+      "id": "gdpr-carried-anon-relink",
+      "row": "gdpr-erasure-of-a-shared-anonymous-id-depends-on-the-order-of-the-requests",
+      "description": "A carried sole anonymous ID that a new account links is neither deleted nor tombstoned",
+      "layer": "Same predicate, carried targets from an earlier batch whose edges are already gone",
+      "test": "packages/checks/test/known-defects/gdpr.test.ts"
+    },
+    {
+      "id": "decision-16-silent-reset-past",
+      "row": "decision:16",
+      "description": "An event older than 30 days is stored at arrival time and the response does not say so",
+      "layer": "Ingest worker HTTP. Segment timestamp and a PostHog batch marked historical_migration.",
+      "test": "apps/ingest/test/known-defects/decision-16-old-events.test.ts"
+    },
+    {
+      "id": "decision-17-segment-import",
+      "row": "decision:17",
+      "description": "Segment POST /v1/import does not exist, so those SDK batches are not stored",
+      "layer": "Ingest worker route table. The SDKs were not run; the pin sends the batch shape they post.",
+      "test": "apps/ingest/test/known-defects/decision-17-import.test.ts"
+    },
+    {
+      "id": "decision-19-analytics-kotlin",
+      "row": "decision:19",
+      "description": "analytics-kotlin is not classified as a client, so request geo never becomes country_code",
+      "layer": "Ingest worker Segment track. An observed edge is not the client fix; that edge is for server libraries.",
+      "test": "apps/ingest/test/known-defects/decision-19-kotlin.test.ts"
+    }
+  ]
+}
