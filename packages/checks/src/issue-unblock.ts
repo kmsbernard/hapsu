@@ -7,15 +7,15 @@
  * Design guarantees:
  * - Always reconciles the full open board (never only one triggering issue), so
  *   GitHub concurrency coalescing during close bursts never drops a transition.
- * - Handles both unblocking (`state:blocked` -> `state:ready` / `state:needs-human`)
- *   and re-blocking (`state:ready` / `state:needs-human` -> `state:blocked` on reopen).
- * - Checks `stateReason === "COMPLETED"` on closed blockers (non-completed closures
- *   like `NOT_PLANNED` / `DUPLICATE` route to `state:needs-human` for triage).
- * - Respects `docs/gates.json` for G2 (`#52`) so closing `#52` before G2 is recorded
- *   as `"done"` does not prematurely promote G2-dependent issues.
- * - Re-reads each issue immediately before writing, skips concurrent claims
- *   (`state:in-progress`), preserves unrelated labels, and writes a single atomic
- *   `PATCH` so an HTTP error never leaves an issue stranded without a `state:*` label.
+ * - Handles unblocking (`state:blocked` -> `state:ready` / `state:needs-human`),
+ *   re-blocking (`state:ready` -> `state:blocked` on reopen), and abandoned blockers
+ *   (`NOT_PLANNED` / `DUPLICATE` on either `state:blocked` or `state:ready` -> `state:needs-human`).
+ * - Preserves independent holds (`state:in-progress`, `state:deferred`, `state:needs-human`).
+ * - Respects `docs/gates.json` for same-repo G2 (`#52`) so closing `#52` before G2 is
+ *   recorded as `"done"` does not prematurely promote G2-dependent issues.
+ * - Re-reads each issue immediately before writing, guards with a CAS check on `fromState`
+ *   plus fresh destination labels (`actor:*`/`kind:*`/`gate`), preserves unrelated labels,
+ *   writes a single atomic `PATCH`, and reports comment failures separately from label writes.
  */
 
 import { readFileSync } from "node:fs";
@@ -45,6 +45,7 @@ const AUTOMATED_ALERT_LABELS = new Set(["ci-failure", "sdk-drift"]);
 
 export interface BlockerNode {
   readonly number: number;
+  readonly repository: string;
   readonly state: "OPEN" | "CLOSED";
   readonly stateReason: string | null;
 }
@@ -77,6 +78,11 @@ export function targetStateAfterUnblock(
   return "state:ready";
 }
 
+function singleStateOf(labels: readonly string[]): string | null {
+  const states = labels.filter((l) => STATE_LABEL_SET.has(l));
+  return states.length === 1 ? (states[0] ?? null) : null;
+}
+
 export function computeReconcileActions(
   issues: readonly BoardIssue[],
   options: {
@@ -88,6 +94,9 @@ export function computeReconcileActions(
   const expectedLower = options.expectedRepo.toLowerCase();
   const actions: ReconcileAction[] = [];
 
+  const isLocalG2 = (b: BlockerNode): boolean =>
+    b.number === G2_ISSUE_NUMBER && b.repository.toLowerCase() === expectedLower;
+
   for (const issue of issues) {
     if (issue.state !== "OPEN") continue;
     if (issue.repository.toLowerCase() !== expectedLower) continue;
@@ -96,23 +105,27 @@ export function computeReconcileActions(
 
     const currentStates = issue.labels.filter((l) => STATE_LABEL_SET.has(l));
     const currentState = currentStates.length === 1 ? (currentStates[0] ?? null) : null;
-    if (currentState === "state:in-progress" || currentState === "state:deferred") continue;
+    // Never overwrite active claims or independent PM/human holds
+    if (
+      currentState === "state:in-progress" ||
+      currentState === "state:deferred" ||
+      currentState === "state:needs-human"
+    ) {
+      continue;
+    }
 
     const openBlockers = issue.blockedBy
-      .filter(
-        (b) => b.state === "OPEN" || (b.number === G2_ISSUE_NUMBER && options.gates.G2 !== "done"),
-      )
+      .filter((b) => b.state === "OPEN" || (isLocalG2(b) && options.gates.G2 !== "done"))
       .map((b) => b.number)
       .sort((a, b) => a - b);
 
-    // Case 1: has open blocker(s) (or G2 is not done in docs/gates.json) -> should be state:blocked
+    // Case 1: open blocker(s) (or local G2 still open in docs/gates.json) -> state:blocked
     if (openBlockers.length > 0) {
       if (currentState === "state:blocked") continue;
-      // Only demote issues that are in ready / needs-human / missing-state
       const blockerText = openBlockers.map((n) => `#${n}`).join(", ");
       const g2Note =
         openBlockers.includes(G2_ISSUE_NUMBER) &&
-        issue.blockedBy.some((b) => b.number === G2_ISSUE_NUMBER && b.state === "CLOSED")
+        issue.blockedBy.some((b) => isLocalG2(b) && b.state === "CLOSED")
           ? ` (G2 is still \`open\` in \`${GATES_REL}\`)`
           : "";
       actions.push({
@@ -124,12 +137,8 @@ export function computeReconcileActions(
       continue;
     }
 
-    // Case 2: 0 open blockers; promote if currently state:blocked (or recover missing state on an issue with closed blockers)
-    const shouldPromote =
-      currentState === "state:blocked" ||
-      (currentStates.length === 0 && issue.blockedBy.length > 0);
-    if (!shouldPromote) continue;
-
+    // Case 2: 0 open blockers, but a prerequisite closed without COMPLETED (NOT_PLANNED / DUPLICATE)
+    // Applies to BOTH state:blocked and state:ready (and missing state) so abandoned work is never left ready
     const nonCompleted = issue.blockedBy
       .filter((b) => b.state === "CLOSED" && b.stateReason !== "COMPLETED")
       .map((b) => `#${b.number} (${b.stateReason ?? "unknown"})`);
@@ -144,10 +153,18 @@ export function computeReconcileActions(
       continue;
     }
 
+    // Case 3: 0 open blockers, all closed blockers COMPLETED -> promote blocked or missing-state issue
+    const shouldPromote =
+      currentState === "state:blocked" ||
+      (currentStates.length === 0 && issue.blockedBy.length > 0);
+    if (!shouldPromote) continue;
+
     const targetState = targetStateAfterUnblock(issue.labels);
     const triggerMention =
       options.triggerIssue !== undefined &&
-      issue.blockedBy.some((b) => b.number === options.triggerIssue)
+      issue.blockedBy.some(
+        (b) => b.number === options.triggerIssue && b.repository.toLowerCase() === expectedLower,
+      )
         ? `Blocker #${options.triggerIssue} closed and no open blockers remain.`
         : "All blockers are completed.";
     actions.push({
@@ -219,10 +236,16 @@ export async function applyReconcileActions(
   actions: readonly ReconcileAction[],
   client: IssueRestClient,
   options: { readonly dryRun?: boolean } = {},
-): Promise<{ applied: number[]; skipped: number[]; errors: string[] }> {
+): Promise<{
+  applied: number[];
+  skipped: number[];
+  errors: string[];
+  commentWarnings: string[];
+}> {
   const applied: number[] = [];
   const skipped: number[] = [];
   const errors: string[] = [];
+  const commentWarnings: string[] = [];
 
   for (const action of actions) {
     if (options.dryRun) {
@@ -231,7 +254,21 @@ export async function applyReconcileActions(
     }
     try {
       const live = await client.getIssue(action.issue);
-      if (live.state !== "open" || live.labels.includes("state:in-progress")) {
+      if (live.state !== "open") {
+        skipped.push(action.issue);
+        continue;
+      }
+      // CAS check: discard stale plan if state changed concurrently (e.g. in-progress, deferred, needs-human)
+      const liveState = singleStateOf(live.labels);
+      if (liveState !== action.fromState) {
+        skipped.push(action.issue);
+        continue;
+      }
+      // Re-validate destination against fresh actor/kind/gate labels
+      if (
+        action.targetState === "state:ready" &&
+        targetStateAfterUnblock(live.labels) !== "state:ready"
+      ) {
         skipped.push(action.issue);
         continue;
       }
@@ -245,14 +282,23 @@ export async function applyReconcileActions(
         continue;
       }
       await client.patchLabels(action.issue, nextLabels);
-      await client.postComment(action.issue, action.comment);
       applied.push(action.issue);
+      // Best-effort explanatory comment: report failure separately without misreporting label apply
+      try {
+        await client.postComment(action.issue, action.comment);
+      } catch (commentErr) {
+        commentWarnings.push(
+          `#${action.issue} comment failed after label update: ${
+            commentErr instanceof Error ? commentErr.message : String(commentErr)
+          }`,
+        );
+      }
     } catch (err) {
       errors.push(`#${action.issue}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
-  return { applied, skipped, errors };
+  return { applied, skipped, errors, commentWarnings };
 }
 
 interface GraphBoardNode {
@@ -263,6 +309,7 @@ interface GraphBoardNode {
   readonly blockedBy: {
     readonly nodes: readonly {
       readonly number: number;
+      readonly repository: { readonly nameWithOwner: string };
       readonly state: "OPEN" | "CLOSED";
       readonly stateReason: string | null;
     }[];
@@ -295,6 +342,7 @@ export async function fetchOpenBoardIssues(
               blockedBy(first: 50) {
                 nodes {
                   number
+                  repository { nameWithOwner }
                   state
                   stateReason
                 }
@@ -315,6 +363,7 @@ export async function fetchOpenBoardIssues(
     labels: node.labels.nodes.map((l) => l.name),
     blockedBy: node.blockedBy.nodes.map((b) => ({
       number: b.number,
+      repository: b.repository.nameWithOwner,
       state: b.state,
       stateReason: b.stateReason,
     })),
@@ -381,6 +430,7 @@ async function run(): Promise<void> {
   const result = await applyReconcileActions(actions, client);
   for (const num of result.applied) console.log(`Reconciled #${num}`);
   for (const num of result.skipped) console.log(`Skipped #${num} (changed concurrently)`);
+  for (const warn of result.commentWarnings) console.warn(`Warning: ${warn}`);
   if (result.errors.length > 0) {
     console.error("Queue reconciliation failed on one or more issues:");
     for (const err of result.errors) console.error(`  - ${err}`);

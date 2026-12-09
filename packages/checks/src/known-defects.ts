@@ -6,12 +6,12 @@
  *   When the bug is fixed, Vitest fails with XPASS until the pin is removed and converted
  *   into a normal passing test.
  * - `undecided` pins point at a plain `it("<id>")` documenting current behavior while the
- *   decision issue remains open under `kind:decision` + `state:needs-human`.
+ *   decision issue remains an open `kind:decision`.
  *
  * Offline `pnpm test` validates registry shape, test file existence, and test names.
- * Live CI (`packages/checks/src/issue-audit.ts`) validates that every pinned issue is
- * still open, that every open `kind:defect` issue has a pin, and that `undecided` pins
- * match open `kind:decision` + `state:needs-human` issues.
+ * Live CI (`packages/checks/src/issue-audit.ts`) validates that every pinned issue exists,
+ * remains open (and is not being closed by the current PR), and that `undecided` pins
+ * point to `kind:decision` issues.
  */
 
 export type PinKind = "defect" | "undecided";

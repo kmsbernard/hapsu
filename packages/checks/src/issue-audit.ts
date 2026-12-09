@@ -98,14 +98,10 @@ export function auditReferencedIssues(input: IssueAuditInput): string[] {
       problems.push(`known-defect pin ${pin.id} is stale (${why}); remove or update the pin`);
       continue;
     }
-    if (pin.kind === "undecided") {
-      const stillUndecided =
-        issue.labels.includes("kind:decision") && issue.labels.includes("state:needs-human");
-      if (!stillUndecided) {
-        problems.push(
-          `known-defect pin ${pin.id} is undecided, but #${pin.issue} is not an open kind:decision + state:needs-human issue; reclassify or remove the pin`,
-        );
-      }
+    if (pin.kind === "undecided" && !issue.labels.includes("kind:decision")) {
+      problems.push(
+        `known-defect pin ${pin.id} is undecided, but #${pin.issue} does not carry kind:decision; reclassify or remove the pin`,
+      );
     }
   }
 

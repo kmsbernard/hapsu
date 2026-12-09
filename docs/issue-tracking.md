@@ -24,8 +24,8 @@ Expected packet headings by issue kind (templates live in `.github/ISSUE_TEMPLAT
 - **Epics (6)**: Top-level `kind:epic` issues group all leaf issues via native GitHub **Sub-issues**. Agents should read their assigned leaf issue plus its parent epic rather than scanning every open issue. Do not open a PR directly against an epic.
 - **Dependencies**: Tracked via native GitHub **`Blocked by`** relationships. `.github/workflows/issue-unblock.yml` (`packages/checks/src/issue-unblock.ts`) reconciles the full open board on issue `closed` / `reopened` events, every 6 hours, and on manual dispatch:
   - When all blockers close with `COMPLETED` (and `docs/gates.json` records `G2: "done"` for G2-blocked work), `state:blocked` moves atomically to `state:ready` (or `state:needs-human` for `actor:human`, `kind:decision`, or `gate`).
-  - If a blocker closes as `NOT_PLANNED` or `DUPLICATE`, downstream issues move to `state:needs-human` for triage instead of `state:ready`.
-  - If a blocker reopens, `state:ready` / `state:needs-human` moves back to `state:blocked`.
+  - If a blocker closes as `NOT_PLANNED` or `DUPLICATE`, downstream `state:blocked` or `state:ready` issues move to `state:needs-human` for triage.
+  - If a blocker reopens, `state:ready` moves back to `state:blocked` (independent `state:needs-human`, `state:deferred`, and `state:in-progress` holds are preserved).
 
 ### Labels
 
@@ -68,7 +68,7 @@ Optional operational constraint flags:
 `pnpm test` stays completely offline (verifying spec waiver format/`file_exists`, known-defect test pins, and `docs/gates.json` syntax). In GitHub Actions, `.github/workflows/ci.yml` runs `packages/checks/src/issue-audit.ts` fail-closed (`issues: read`, `pull-requests: read`) to check **only** code-coupled staleness:
 
 - Every `issue_closed` waiver in `docs/spec-waivers.json` and `docs/spec-row-waivers.json` references an open issue that is not already closed and not being closed by the current PR (`closingIssuesReferences`).
-- Every pin in `packages/checks/known-defects.json` references an open issue that is not already closed and not being closed by the current PR, and every `undecided` pin still points to an open `kind:decision` + `state:needs-human` issue.
+- Every pin in `packages/checks/known-defects.json` references an open issue that is not already closed and not being closed by the current PR, and every `undecided` pin still points to an open `kind:decision` issue.
 
 Filing or editing unrelated GitHub issues (including new bug reports or ad-hoc CLI issues) never blocks code PRs or releases.
 

@@ -148,7 +148,7 @@ describe("auditReferencedIssues", () => {
     ).toBe(true);
   });
 
-  it("fails when a pinned issue is closed or an undecided decision is no longer undecided", () => {
+  it("keeps an undecided pin valid across queue states and fails if closed or no longer kind:decision", () => {
     expect(
       auditReferencedIssues({
         waivers: [],
@@ -158,16 +158,28 @@ describe("auditReferencedIssues", () => {
       }),
     ).toEqual([expect.stringContaining("issue #65 is closed")]);
 
+    // An open kind:decision stays valid even under state:blocked or state:deferred
     expect(
       auditReferencedIssues({
         waivers: [],
         rowWaivers: [],
         pins: [sampleDecisionPin],
         issues: issueMap([
-          makeIssue(110, { labels: ["kind:decision", "state:ready", "actor:implementer"] }),
+          makeIssue(110, { labels: ["kind:decision", "state:blocked", "actor:human"] }),
         ]),
       }),
-    ).toEqual([expect.stringContaining("is not an open kind:decision + state:needs-human issue")]);
+    ).toEqual([]);
+
+    expect(
+      auditReferencedIssues({
+        waivers: [],
+        rowWaivers: [],
+        pins: [sampleDecisionPin],
+        issues: issueMap([
+          makeIssue(110, { labels: ["kind:task", "state:ready", "actor:implementer"] }),
+        ]),
+      }),
+    ).toEqual([expect.stringContaining("does not carry kind:decision")]);
   });
 
   it("does not fail on unrelated unlabelled or newly filed defect issues", () => {

@@ -11,6 +11,15 @@ import {
 
 const REPO = "kmsbernard/hapsu";
 
+function blocker(
+  number: number,
+  state: "OPEN" | "CLOSED",
+  stateReason: string | null = state === "CLOSED" ? "COMPLETED" : null,
+  repository = REPO,
+): BlockerNode {
+  return { number, repository, state, stateReason };
+}
+
 function boardIssue(
   number: number,
   labels: readonly string[],
@@ -39,56 +48,57 @@ describe("issue queue reconciliation", () => {
     expect(targetStateAfterUnblock(labels)).toBe(expected);
   });
 
-  it("promotes completed blockers, demotes reopened blockers, and respects G2 authority and NOT_PLANNED", () => {
+  it("promotes completed blockers, demotes reopened blockers, catches abandoned blockers on ready issues, and scopes G2 to local repo", () => {
     const board: BoardIssue[] = [
       // All blockers COMPLETED -> state:ready
       boardIssue(
         60,
         ["kind:task", "state:blocked", "actor:implementer"],
-        [
-          { number: 58, state: "CLOSED", stateReason: "COMPLETED" },
-          { number: 124, state: "CLOSED", stateReason: "COMPLETED" },
-        ],
+        [blocker(58, "CLOSED"), blocker(124, "CLOSED")],
       ),
-      // Human gate with all blockers COMPLETED (and G2=open!) -> stays blocked because G2 is open in docs/gates.json
+      // Human gate blocked by local #52 while docs/gates.json G2=open -> stays blocked
       boardIssue(
         107,
         ["kind:task", "state:blocked", "actor:human", "gate"],
-        [
-          { number: G2_ISSUE_NUMBER, state: "CLOSED", stateReason: "COMPLETED" },
-          { number: 57, state: "CLOSED", stateReason: "COMPLETED" },
-        ],
+        [blocker(G2_ISSUE_NUMBER, "CLOSED"), blocker(57, "CLOSED")],
       ),
-      // Blocker closed as NOT_PLANNED -> route to state:needs-human (not state:ready)
+      // Foreign-repo blocker numbered 52 does NOT trigger Hapsu's G2 gate exception -> promotes to state:ready
+      boardIssue(
+        205,
+        ["kind:task", "state:blocked", "actor:implementer"],
+        [blocker(G2_ISSUE_NUMBER, "CLOSED", "COMPLETED", "other/repo")],
+      ),
+      // Blocker closed as NOT_PLANNED on a state:blocked issue -> state:needs-human
       boardIssue(
         64,
         ["kind:task", "state:blocked", "actor:implementer"],
-        [{ number: 62, state: "CLOSED", stateReason: "NOT_PLANNED" }],
+        [blocker(62, "CLOSED", "NOT_PLANNED")],
+      ),
+      // Blocker closed as DUPLICATE on an already state:ready issue -> state:needs-human
+      boardIssue(
+        66,
+        ["kind:task", "state:ready", "actor:implementer"],
+        [blocker(61, "CLOSED", "DUPLICATE")],
       ),
       // Reopened blocker on a state:ready issue -> demote back to state:blocked
+      boardIssue(92, ["kind:task", "state:ready", "actor:implementer"], [blocker(91, "OPEN")]),
+      // Independent state:needs-human hold is preserved even if a dependency reopens
       boardIssue(
-        92,
-        ["kind:task", "state:ready", "actor:implementer"],
-        [{ number: 91, state: "OPEN", stateReason: null }],
+        73,
+        ["kind:task", "state:needs-human", "actor:implementer"],
+        [blocker(91, "OPEN")],
       ),
-      // Missing state:* label (partial state recovery) with completed blocker -> recover to state:ready
-      boardIssue(
-        96,
-        ["kind:task", "actor:implementer"],
-        [{ number: 94, state: "CLOSED", stateReason: "COMPLETED" }],
-      ),
+      // Missing state:* label with completed blocker -> recover to state:ready
+      boardIssue(96, ["kind:task", "actor:implementer"], [blocker(94, "CLOSED")]),
       // Foreign repository candidate -> ignored
-      boardIssue(
-        15,
-        ["kind:task", "state:blocked", "actor:implementer"],
-        [{ number: 10, state: "CLOSED", stateReason: "COMPLETED" }],
-        { repository: "other/repo" },
-      ),
-      // Already in-progress -> never overwritten
+      boardIssue(15, ["kind:task", "state:blocked", "actor:implementer"], [blocker(10, "CLOSED")], {
+        repository: "other/repo",
+      }),
+      // Active in-progress claim -> never overwritten
       boardIssue(
         88,
         ["kind:task", "state:in-progress", "actor:implementer"],
-        [{ number: 86, state: "OPEN", stateReason: null }],
+        [blocker(86, "OPEN")],
       ),
     ];
 
@@ -101,10 +111,13 @@ describe("issue queue reconciliation", () => {
     expect(actions.map((a) => [a.issue, a.targetState])).toEqual([
       [60, "state:ready"],
       [64, "state:needs-human"],
+      [66, "state:needs-human"],
       [92, "state:blocked"],
       [96, "state:ready"],
+      [205, "state:ready"],
     ]);
     expect(actions.find((a) => a.issue === 64)?.comment).toContain("NOT_PLANNED");
+    expect(actions.find((a) => a.issue === 66)?.comment).toContain("DUPLICATE");
 
     // Once docs/gates.json records G2="done", #107 promotes to state:needs-human
     const m3Issue = board[1];
@@ -116,7 +129,7 @@ describe("issue queue reconciliation", () => {
     expect(afterG2.map((a) => [a.issue, a.targetState])).toEqual([[107, "state:needs-human"]]);
   });
 
-  it("applies atomic PATCH preserving unrelated labels, skips concurrent claims, and survives 503 mid-batch", async () => {
+  it("enforces fromState CAS guard, rechecks actor/kind on fresh GET, isolates 503s, and separates comment failures", async () => {
     const store = new Map<number, { state: string; labels: string[]; comments: string[] }>([
       [
         60,
@@ -126,6 +139,7 @@ describe("issue queue reconciliation", () => {
           comments: [],
         },
       ],
+      // Concurrently claimed in-progress -> must skip
       [
         61,
         {
@@ -134,7 +148,17 @@ describe("issue queue reconciliation", () => {
           comments: [],
         },
       ],
-      [62, { state: "open", labels: ["kind:task", "state:blocked", "actor:pm"], comments: [] }],
+      // Concurrently deferred by PM -> must skip (never overwrite with state:ready)
+      [62, { state: "open", labels: ["kind:task", "state:deferred", "actor:mac"], comments: [] }],
+      // Concurrently placed on human hold -> must skip
+      [
+        63,
+        { state: "open", labels: ["kind:task", "state:needs-human", "actor:mac"], comments: [] },
+      ],
+      // Concurrently changed to actor:human -> must skip (never produce actor:human + state:ready)
+      [64, { state: "open", labels: ["kind:task", "state:blocked", "actor:human"], comments: [] }],
+      // Label PATCH succeeds, comment POST fails -> still counted as applied with warning
+      [65, { state: "open", labels: ["kind:task", "state:blocked", "actor:pm"], comments: [] }],
     ]);
 
     let fail60Once = true;
@@ -154,45 +178,35 @@ describe("issue queue reconciliation", () => {
         entry.labels = [...labels];
       },
       async postComment(num, body) {
+        if (num === 65) throw new Error("GitHub REST comment failed (503)");
         store.get(num)?.comments.push(body);
       },
     };
 
-    const actions = [
-      {
-        issue: 60,
-        fromState: "state:blocked",
-        targetState: "state:ready" as const,
-        comment: "ok 60",
-      },
-      {
-        issue: 61,
-        fromState: "state:blocked",
-        targetState: "state:ready" as const,
-        comment: "ok 61",
-      },
-      {
-        issue: 62,
-        fromState: "state:blocked",
-        targetState: "state:ready" as const,
-        comment: "ok 62",
-      },
-    ];
+    const actions = [60, 61, 62, 63, 64, 65].map((issue) => ({
+      issue,
+      fromState: "state:blocked",
+      targetState: "state:ready" as const,
+      comment: `ok ${issue}`,
+    }));
 
-    // First pass: #60 hits 503 (keeps its original state:blocked label intact!), #61 skipped (concurrent claim), #62 succeeds
     const first = await applyReconcileActions(actions, client);
-    expect(first.applied).toEqual([62]);
-    expect(first.skipped).toEqual([61]);
+    expect(first.applied).toEqual([65]);
+    expect(first.skipped).toEqual([61, 62, 63, 64]);
     expect(first.errors).toEqual([expect.stringContaining("#60")]);
+    expect(first.commentWarnings).toEqual([expect.stringContaining("#65 comment failed")]);
     expect(store.get(60)?.labels).toContain("state:blocked");
-    expect(store.get(61)?.labels).toContain("state:in-progress");
-    expect(store.get(62)?.labels).toEqual(["kind:task", "actor:pm", "state:ready"]);
+    expect(store.get(62)?.labels).toContain("state:deferred");
+    expect(store.get(63)?.labels).toContain("state:needs-human");
+    expect(store.get(64)?.labels).toContain("state:blocked");
+    expect(store.get(65)?.labels).toEqual(["kind:task", "actor:pm", "state:ready"]);
 
-    // Retry pass: #60 now succeeds atomically preserving touches-contract, #62 is idempotently skipped
+    // Retry pass: #60 now succeeds atomically preserving touches-contract; #65 is skipped because liveState !== fromState
     const retry = await applyReconcileActions(actions, client);
     expect(retry.applied).toEqual([60]);
-    expect(retry.skipped).toEqual([61, 62]);
+    expect(retry.skipped).toEqual([61, 62, 63, 64, 65]);
     expect(retry.errors).toEqual([]);
+    expect(retry.commentWarnings).toEqual([]);
     expect(store.get(60)?.labels).toEqual([
       "kind:task",
       "actor:implementer",
