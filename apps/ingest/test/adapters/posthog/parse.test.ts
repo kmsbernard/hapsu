@@ -126,6 +126,28 @@ describe("parse /batch/", () => {
     expect(parsed.ok && parsed.payload.events).toEqual([]);
   });
 
+  it("flags historical_migration: true and ignores false or omitted", () => {
+    const flagged = route.parse(
+      requestInfo(),
+      utf8Body({ api_key: KEY, historical_migration: true, batch: [{ event: "e" }] }),
+    );
+    expect(flagged).toEqual({
+      ok: true,
+      writeKey: KEY,
+      payload: { events: [{ event: "e" }], sentAt: undefined, historicalMigration: true },
+    });
+
+    const explicitFalse = route.parse(
+      requestInfo(),
+      utf8Body({ api_key: KEY, historical_migration: false, batch: [{ event: "e" }] }),
+    );
+    expect(explicitFalse).toEqual({
+      ok: true,
+      writeKey: KEY,
+      payload: { events: [{ event: "e" }], sentAt: undefined },
+    });
+  });
+
   it.each([
     [{ "content-encoding": "br" }, ""],
     [{ "content-encoding": "deflate" }, ""],
@@ -177,6 +199,27 @@ describe("parse /capture/", () => {
       utf8Body({ api_key: KEY, batch: [{ event: "e" }] }),
     );
     expect(parsed.ok && parsed.payload.events).toEqual([{ event: "e" }]);
+  });
+
+  it("flags historical_migration: true on single-event capture without leaking it into the event", () => {
+    const parsed = route.parse(
+      requestInfo({ path: "/capture/" }),
+      utf8Body({
+        api_key: KEY,
+        historical_migration: true,
+        event: "e",
+        distinct_id: "d",
+      }),
+    );
+    expect(parsed).toEqual({
+      ok: true,
+      writeKey: KEY,
+      payload: {
+        events: [{ event: "e", distinct_id: "d" }],
+        sentAt: undefined,
+        historicalMigration: true,
+      },
+    });
   });
 
   it("rejects a body with neither batch nor event", () => {

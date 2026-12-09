@@ -29,7 +29,9 @@ import type {
   QueryResult,
   Result,
 } from "../../src/sql/engine.ts";
+import { RESET_PAST_RECENT_DAYS } from "../../src/tools/get-status.ts";
 import { createToolRegistry, V0_TOOLS } from "../../src/tools/index.ts";
+import { DAY_MS, sqlTimestamp, startOfUtcDay } from "../../src/tools/sql-text.ts";
 import type { ToolContext } from "../../src/tools/types.ts";
 import getSchemaResponse from "../fixtures/get-schema-response.json";
 
@@ -65,8 +67,9 @@ const FILES = [
   runSql,
 ] as unknown as GoldenFile[];
 
-/** Review fixes over immutable PoC recordings. Identity SQL changes are explicit and retain
- * the recorded rows; executable SQLite regressions cover tombstones and project collisions.
+/** Review fixes over immutable PoC recordings. Identity SQL and get_status reset_past SQL
+ * changes are explicit and retain the recorded rows; executable SQLite regressions cover
+ * tombstones and project collisions, and unit tests in outputs.test.ts cover reset_past counts.
  * The updated guide is a local snapshot, not a claim of a new live Basin recording. */
 function revisedSql(sql: string): string {
   return sql
@@ -84,10 +87,26 @@ function revisedSql(sql: string): string {
     );
 }
 
+function revisedGetStatusSql(sql: string, nowIso: string): string {
+  const recentSince = sqlTimestamp(
+    new Date(startOfUtcDay(new Date(nowIso)).getTime() - RESET_PAST_RECENT_DAYS * DAY_MS),
+  );
+  return sql
+    .replace(
+      "  MAX(received_at) AS latest_received_at\nFROM hapsu.events",
+      `  MAX(received_at) AS latest_received_at,\n  COUNT(CASE WHEN time_basis = 'reset_past' THEN 1 END) AS reset_past_rows,\n  COUNT(CASE WHEN time_basis = 'reset_past' AND __ingest_ts >= ${recentSince} THEN 1 END) AS reset_past_rows_7d\nFROM hapsu.events`,
+    )
+    .replace(
+      "  MAX(received_at) AS latest_received_at\nFROM hapsu.identity_edges",
+      "  MAX(received_at) AS latest_received_at,\n  CAST(NULL AS BIGINT) AS reset_past_rows,\n  CAST(NULL AS BIGINT) AS reset_past_rows_7d\nFROM hapsu.identity_edges",
+    );
+}
+
 function expectedResponse(file: GoldenFile, c: GoldenCase): unknown {
   const expected = structuredClone(c.response) as {
     query?: { sql: string; r2_requests_count?: number | null; cache_hits?: number | null } | null;
-    data?: { guide?: unknown };
+    data?: Record<string, unknown>;
+    notes?: string[];
     rows?: unknown[][];
   };
   const call = c.calls.find((call) => call.kind === "query");
@@ -98,6 +117,20 @@ function expectedResponse(file: GoldenFile, c: GoldenCase): unknown {
       expected.query.cache_hits = result.value.metrics.cacheHits;
     }
     if (file.tool === "resolve_identity") expected.query.sql = revisedSql(expected.query.sql);
+    if (file.tool === "get_status") {
+      expected.query.sql = revisedGetStatusSql(expected.query.sql, file.now);
+      if (expected.data) {
+        expected.data.reset_past = {
+          retained_rows: null,
+          recent_7d_rows: null,
+          recent_window_days: RESET_PAST_RECENT_DAYS,
+        };
+      }
+      expected.notes = [
+        ...(expected.notes ?? []),
+        `reset_past_rows (and reset_past_rows_7d for the last ${RESET_PAST_RECENT_DAYS} UTC days) counts events older than 30 days whose occurred_at was clamped to received_at (original_at preserved).`,
+      ];
+    }
   }
   // get_schema is static (no engine calls), so its documentation can change without a new
   // recording: the expected envelope is a local snapshot, regenerated with
@@ -180,7 +213,9 @@ for (const file of FILES) {
       const replay = replayEngine(
         file.tool === "resolve_identity"
           ? c.calls.map((call) => ({ ...call, sql: revisedSql(call.sql) }))
-          : c.calls,
+          : file.tool === "get_status"
+            ? c.calls.map((call) => ({ ...call, sql: revisedGetStatusSql(call.sql, file.now) }))
+            : c.calls,
       );
       const base = toolContextFromEnv({
         HAPSU_NAMESPACE: file.context.namespace,

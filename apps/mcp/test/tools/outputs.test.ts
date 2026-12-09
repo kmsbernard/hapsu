@@ -123,21 +123,30 @@ describe("result envelope", () => {
 });
 
 describe("get_status", () => {
-  it("adds ingest lag and the retention window", async () => {
+  const STATUS_COLUMNS = [
+    "table_name",
+    "approx_rows",
+    "oldest_ingest_ts",
+    "latest_ingest_ts",
+    "latest_received_at",
+    "reset_past_rows",
+    "reset_past_rows_7d",
+  ];
+
+  it("adds ingest lag, zero reset_past counts without warnings, and the retention window", async () => {
     const engine = fakeEngine({
-      query: rowsResult(
-        ["table_name", "approx_rows", "oldest_ingest_ts", "latest_ingest_ts", "latest_received_at"],
+      query: rowsResult(STATUS_COLUMNS, [
         [
-          [
-            "events",
-            100,
-            "2026-01-01T00:00:00",
-            "2026-11-29T12:30:56.123456",
-            "2026-11-29T12:30:00",
-          ],
-          ["identity_edges", 0, null, null, null],
+          "events",
+          100,
+          "2026-01-01T00:00:00",
+          "2026-11-29T12:30:56.123456",
+          "2026-11-29T12:30:00",
+          0,
+          0,
         ],
-      ),
+        ["identity_edges", 0, null, null, null, null, null],
+      ]),
     });
     const res = expectSuccess(await registry.call("get_status", {}, context(engine)));
     expect(res.data).toMatchObject({
@@ -146,10 +155,57 @@ describe("get_status", () => {
         events: { ingest_lag_seconds: 241 },
         identity_edges: { ingest_lag_seconds: null },
       },
+      reset_past: {
+        retained_rows: 0,
+        recent_7d_rows: 0,
+        recent_window_days: 7,
+      },
       retention: { ttl_days: 365, cutoff: "2025-11-29 12:34:00 UTC" },
       expected_visibility_seconds: 120,
     });
+    expect(res.warnings).toEqual([]);
     expect(res.rows).toHaveLength(2);
+  });
+
+  it("surfaces non-zero reset_past counts in data and warnings", async () => {
+    const engine = fakeEngine({
+      query: rowsResult(STATUS_COLUMNS, [
+        [
+          "events",
+          500,
+          "2026-01-01T00:00:00",
+          "2026-11-29T12:30:56.123456",
+          "2026-11-29T12:30:00",
+          42,
+          12,
+        ],
+        [
+          "identity_edges",
+          10,
+          "2026-01-01T00:00:00",
+          "2026-11-29T12:30:00",
+          "2026-11-29T12:30:00",
+          null,
+          null,
+        ],
+      ]),
+    });
+    const res = expectSuccess(await registry.call("get_status", {}, context(engine)));
+    expect(res.data).toMatchObject({
+      reset_past: {
+        retained_rows: 42,
+        recent_7d_rows: 12,
+        recent_window_days: 7,
+      },
+    });
+    expect(res.warnings).toEqual([
+      {
+        code: "reset_past_events_present",
+        message: expect.stringContaining("42 retained event row(s) (12 in the last 7 UTC days)"),
+      },
+    ]);
+    expect(res.warnings[0]?.message).toContain("hapsu import posthog");
+    expect(res.warnings[0]?.message).toContain("Segment has no historical importer in v0");
   });
 
   it("parses engine timestamps as UTC", () => {

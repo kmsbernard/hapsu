@@ -29,7 +29,9 @@ describe("generated SQL", () => {
   COUNT(*) AS approx_rows,
   MIN(__ingest_ts) AS oldest_ingest_ts,
   MAX(__ingest_ts) AS latest_ingest_ts,
-  MAX(received_at) AS latest_received_at
+  MAX(received_at) AS latest_received_at,
+  COUNT(CASE WHEN time_basis = 'reset_past' THEN 1 END) AS reset_past_rows,
+  COUNT(CASE WHEN time_basis = 'reset_past' AND __ingest_ts >= TIMESTAMP '2026-11-22 00:00:00' THEN 1 END) AS reset_past_rows_7d
 FROM hapsu.events
 WHERE __ingest_ts >= TIMESTAMP '2025-11-22 00:00:00'
 UNION ALL
@@ -37,7 +39,9 @@ SELECT 'identity_edges' AS table_name,
   COUNT(*) AS approx_rows,
   MIN(__ingest_ts) AS oldest_ingest_ts,
   MAX(__ingest_ts) AS latest_ingest_ts,
-  MAX(received_at) AS latest_received_at
+  MAX(received_at) AS latest_received_at,
+  CAST(NULL AS BIGINT) AS reset_past_rows,
+  CAST(NULL AS BIGINT) AS reset_past_rows_7d
 FROM hapsu.identity_edges
 WHERE __ingest_ts >= TIMESTAMP '2025-11-22 00:00:00'
 LIMIT 2`,

@@ -42,14 +42,6 @@
       "note": "fixing this also requires updating pytest test_carried_resolution_survives_deleted_edges_but_not_new_links"
     },
     {
-      "id": "current behavior, decision 16 undecided",
-      "kind": "undecided",
-      "issue": 110,
-      "description": "current behavior, decision 16 undecided",
-      "layer": "Ingest worker. An old Segment event, and a PostHog batch marked historical_migration, stored reset_past.",
-      "test": "apps/ingest/test/known-defects/decision-16-old-events.test.ts"
-    },
-    {
       "id": "current behavior, decision 19 undecided",
       "kind": "undecided",
       "issue": 113,
