@@ -2,7 +2,13 @@ import type { AuxRoute, IngestRoute, JsonResponse, ProtocolAdapter } from "../ty
 import { normalizeSegmentPayload, type SegmentPayload } from "./normalize.ts";
 import { parseBatch, parseSingle, segmentBodyEncoding } from "./parse.ts";
 
-export { classifyLibrary, platformFromOsName, type SenderKind } from "./libraries.ts";
+export {
+  classifyLibrary,
+  platformFromOsName,
+  type SenderClass,
+  type SenderKind,
+  type SenderSignals,
+} from "./libraries.ts";
 export {
   countryCode,
   normalizeSegmentMessage,
