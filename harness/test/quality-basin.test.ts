@@ -1,8 +1,11 @@
 // Issue #67 phase 2 runner (harness/quality/basin.ts): the pure parts, offline. The live run
 // itself (`pnpm harness quality-basin`) needs a disposable instance and is never run in CI.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runQualityBasin } from "../cli/quality-basin.ts";
 import {
   basinQuery,
   basinRowsToArrays,
@@ -15,9 +18,13 @@ import {
   normalizeCell,
   pinNow,
   summarize,
+  unlimitedId,
+  unlimitedQueries,
   withinApproxBound,
 } from "../quality/basin.ts";
 import { buildScenario } from "../quality/index.ts";
+import type { Row } from "../quality/questions.ts";
+import { sqlShape } from "../quality/sql-shape.ts";
 
 const GUIDE = fs.readFileSync(
   path.resolve(import.meta.dirname, "../../docs/guides/sql-guide.md"),
@@ -188,50 +195,6 @@ describe("engine comparison: Basin SQL semantics measured live", () => {
     expect(discrepancies).toBe(0);
   });
 
-  it("accepts a LIMIT cut through tied rows only when the rows above the tie agree", () => {
-    const q = { id: "t", sql: "SELECT id, n FROM t ORDER BY n DESC LIMIT 3" };
-    const duck = new Map<string, EngineResult>([
-      [
-        "t",
-        {
-          rows: [
-            ["a", 3],
-            ["b", 1],
-            ["c", 1],
-          ],
-        },
-      ],
-    ]);
-    const tiePick = new Map<string, EngineResult>([
-      [
-        "t",
-        {
-          rows: [
-            ["a", 3],
-            ["d", 1],
-            ["b", 1],
-          ],
-        },
-      ],
-    ]);
-    expect(compareEngines([q], tiePick, duck)[0]?.verdict).toBe("same_up_to_ties");
-    const wrongHead = new Map<string, EngineResult>([
-      [
-        "t",
-        {
-          rows: [
-            ["z", 3],
-            ["b", 1],
-            ["c", 1],
-          ],
-        },
-      ],
-    ]);
-    expect(compareEngines([q], wrongHead, duck)[0]?.verdict).toBe("value_mismatch");
-    const noLimit = { id: "t", sql: "SELECT id, n FROM t ORDER BY n DESC" };
-    expect(compareEngines([noLimit], tiePick, duck)[0]?.verdict).toBe("value_mismatch");
-  });
-
   it("dumps every project when asked, so unfiltered guide queries see the same tables", () => {
     expect(dumpSql("events", null, "2026-12-10 00:00:00", null, 5)).toBe(
       "SELECT * FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-12-10 00:00:00' ORDER BY event_id, received_at LIMIT 5",
@@ -333,5 +296,341 @@ describe("pinned now()", () => {
       "WHERE a >= TIMESTAMP '2026-12-10 03:04:05' - INTERVAL '7 days' AND b < TIMESTAMP '2026-12-10 03:04:05'",
     );
     expect(pinNow("SELECT known_at FROM t", at)).toBe("SELECT known_at FROM t");
+  });
+});
+
+/** Verdict of one query; `all` is DuckDB's result without the LIMIT. */
+function verdict(sql: string, basin: Row[], duck: Row[], all?: Row[]) {
+  const duckdb = new Map<string, EngineResult>([["q", { rows: duck }]]);
+  if (all) duckdb.set(unlimitedId("q"), { rows: all });
+  return compareEngines([{ id: "q", sql }], new Map([["q", { rows: basin }]]), duckdb)[0]?.verdict;
+}
+
+describe("same_up_to_ties: only the rows at the boundary sort key may differ", () => {
+  const byCount = "SELECT id, n FROM t ORDER BY n DESC LIMIT 3";
+  const all: Row[] = [
+    ["a", 3],
+    ["b", 1],
+    ["c", 1],
+    ["d", 1],
+  ];
+  const duck = all.slice(0, 3);
+
+  it("accepts another pick of the tied rows, proven by the result without the LIMIT", () => {
+    const pick: Row[] = [
+      ["a", 3],
+      ["d", 1],
+      ["b", 1],
+    ];
+    expect(verdict(byCount, pick, duck, all)).toBe("same_up_to_ties");
+    expect(verdict(byCount, pick, duck)).toBe("value_mismatch");
+    expect(verdict("SELECT id, n FROM t ORDER BY n DESC", pick, duck, all)).toBe("value_mismatch");
+    expect(verdict("SELECT id, n FROM t LIMIT 3", pick, duck, all)).toBe("value_mismatch");
+  });
+
+  it("rejects a tied row that is not in the full result, or is there only once", () => {
+    const invented: Row[] = [
+      ["a", 3],
+      ["zz", 1],
+      ["b", 1],
+    ];
+    expect(verdict(byCount, invented, duck, all)).toBe("value_mismatch");
+    const repeated: Row[] = [
+      ["a", 3],
+      ["b", 1],
+      ["b", 1],
+    ];
+    expect(verdict(byCount, repeated, duck, all)).toBe("value_mismatch");
+  });
+
+  it("rejects any difference above the boundary, and another boundary", () => {
+    const wrongHead: Row[] = [
+      ["z", 3],
+      ["b", 1],
+      ["c", 1],
+    ];
+    expect(verdict(byCount, wrongHead, duck, all)).toBe("value_mismatch");
+    const wrongBoundary: Row[] = [
+      ["a", 3],
+      ["b", 1],
+      ["c", 0],
+    ];
+    expect(verdict(byCount, wrongBoundary, duck, all)).toBe("value_mismatch");
+  });
+
+  it("rejects a difference when the LIMIT cut nothing", () => {
+    expect(verdict(byCount, [["wrong", 1]], [["correct", 1]])).toBe("value_mismatch");
+    expect(verdict(byCount, [["wrong", 1]], [["correct", 1]], [["correct", 1]])).toBe(
+      "value_mismatch",
+    );
+    // Exactly as many rows as the limit: every row belongs to the result.
+    const pick: Row[] = [
+      ["a", 3],
+      ["b", 1],
+      ["d", 1],
+    ];
+    expect(verdict(byCount, pick, duck, duck)).toBe("value_mismatch");
+  });
+
+  it("rejects wrong text behind a text tie-breaker", () => {
+    const sql = "SELECT id, n FROM t ORDER BY n DESC, id ASC LIMIT 2";
+    const right: Row[] = [
+      ["a", 3],
+      ["b", 1],
+    ];
+    const wrong: Row[] = [
+      ["a", 3],
+      ["z", 1],
+    ];
+    expect(verdict(sql, wrong, right)).toBe("value_mismatch");
+    // Even if "z" exists further down: its sort key is another one.
+    expect(verdict(sql, wrong, right, [...right, ["z", 1]])).toBe("value_mismatch");
+  });
+
+  it("rejects wrong text in a text-only ordered result", () => {
+    const sql = "SELECT id FROM t ORDER BY id ASC LIMIT 2";
+    expect(verdict(sql, [["wrong1"], ["wrong2"]], [["a"], ["b"]])).toBe("value_mismatch");
+    expect(verdict(sql, [["wrong1"], ["wrong2"]], [["a"], ["b"]], [["a"], ["b"], ["c"]])).toBe(
+      "value_mismatch",
+    );
+  });
+});
+
+describe("approx: only approx_distinct columns may differ", () => {
+  const counts =
+    "SELECT platform, COUNT(*) AS n, approx_distinct(event_id) AS users FROM t GROUP BY 1";
+
+  it("accepts an estimate within the bound next to equal exact columns", () => {
+    expect(verdict(counts, [["web", 100, 101]], [["web", 100, 100]])).toBe("approx");
+    expect(verdict(counts, [["web", 100, 110]], [["web", 100, 100]])).toBe("value_mismatch");
+  });
+
+  it("rejects an exact count that is off by one", () => {
+    expect(verdict(counts, [["web", 101, 100]], [["web", 100, 100]])).toBe("value_mismatch");
+  });
+
+  it("rejects a wrong numeric grouping key, and pairs rows by it", () => {
+    const sql = "SELECT cohort, approx_distinct(event_id) FROM t GROUP BY 1";
+    expect(verdict(sql, [[101, 100]], [[100, 100]])).toBe("value_mismatch");
+    const duck: Row[] = [
+      [1, 500],
+      [2, 100],
+    ];
+    expect(
+      verdict(
+        sql,
+        [
+          [2, 101],
+          [1, 501],
+        ],
+        duck,
+      ),
+    ).toBe("approx");
+    expect(
+      verdict(
+        sql,
+        [
+          [1, 100],
+          [2, 500],
+        ],
+        duck,
+      ),
+    ).toBe("value_mismatch");
+  });
+
+  it("keeps values derived from an estimate, and estimates it cannot place, exact", () => {
+    const derived = "SELECT platform, approx_distinct(a) + COUNT(*) AS x FROM t GROUP BY 1";
+    expect(verdict(derived, [["web", 101]], [["web", 100]])).toBe("value_mismatch");
+    const inner = "SELECT u FROM (SELECT approx_distinct(a) AS u FROM t) x";
+    expect(verdict(inner, [[101]], [[100]])).toBe("value_mismatch");
+  });
+});
+
+describe("sqlShape", () => {
+  it("reads the outermost SELECT only", () => {
+    const shape = sqlShape(`-- LIMIT 9, approx_distinct(x)
+WITH w AS (SELECT a, b FROM t ORDER BY a LIMIT 5)
+SELECT w.project_id, DATE_TRUNC('day, FROM', w.at) AS day, COUNT(*) n, /* , */ approx_distinct(CASE WHEN b THEN a END) AS "Users"
+FROM w WHERE x = 'LIMIT 3' GROUP BY 1, 2 ORDER BY n DESC NULLS LAST, project_id, 2 LIMIT 10 -- end`);
+    expect(shape.columns).toEqual([
+      { name: "project_id", approx: false },
+      { name: "day", approx: false },
+      { name: "n", approx: false },
+      { name: null, approx: true },
+    ]);
+    expect(shape.orderBy).toEqual([2, 0, 1]);
+    expect(shape.limit).toBe(10);
+    expect(shape.withoutLimit).toMatch(/project_id, 2$/);
+  });
+
+  it("gives up, so the comparison stays exact, on what it cannot read", () => {
+    expect(sqlShape("SELECT * FROM t ORDER BY a LIMIT 3").orderBy).toBeNull();
+    expect(sqlShape("SELECT a FROM t ORDER BY hidden LIMIT 3").orderBy).toBeNull();
+    expect(sqlShape("SELECT a FROM t UNION ALL SELECT b FROM u ORDER BY 1 LIMIT 3").columns).toBe(
+      null,
+    );
+    expect(sqlShape("SELECT a FROM t ORDER BY a LIMIT 3 OFFSET 2").limit).toBeNull();
+    expect(sqlShape("SELECT 'open FROM t").columns).toBeNull();
+  });
+
+  it("places every approx_distinct and every ORDER BY ... LIMIT of the guide", () => {
+    const queries = guideQueries(GUIDE, "p").filter((q) => !q.skip);
+    const limited = queries.filter((q) => /ORDER BY [^()]*LIMIT \d+$/.test(q.sql));
+    expect(limited.length).toBeGreaterThan(3);
+    expect(unlimitedQueries(queries).map((q) => q.id)).toEqual(
+      limited.map((q) => unlimitedId(q.id)),
+    );
+    for (const { id, sql } of queries) {
+      const code = sql.replace(/--.*$/gm, "");
+      const estimates = sqlShape(sql).columns?.filter((c) => c.approx).length ?? 0;
+      expect([id, estimates]).toEqual([id, (code.match(/approx_distinct\(/g) ?? []).length]);
+    }
+  });
+});
+
+const haveUv = spawnSync("uv", ["--version"], { stdio: "ignore" }).status === 0;
+
+describe("evaluate.py", () => {
+  // Like python-parity: in GitHub Actions a missing uv fails instead of skipping.
+  it.skipIf(!haveUv && !process.env.GITHUB_ACTIONS)(
+    "keeps a stored __ingest_ts, and stamps one only on rows without it",
+    { timeout: 120_000 },
+    () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-evaluate-"));
+      try {
+        const row = { project_id: "p", received_at: "2026-12-09T12:00:00Z" };
+        const rows = [
+          { ...row, event_id: "live", __ingest_ts: "2026-12-09T12:10:00Z" },
+          { ...row, event_id: "offline" },
+        ];
+        const jsonl = rows.map((r) => `${JSON.stringify(r)}\n`).join("");
+        fs.writeFileSync(path.join(dir, "events.jsonl"), jsonl);
+        fs.writeFileSync(path.join(dir, "edges.jsonl"), jsonl);
+        const tables = ["events", "identity_edges"];
+        fs.writeFileSync(
+          path.join(dir, "queries.json"),
+          JSON.stringify(
+            tables.flatMap((t) => [
+              {
+                id: `${t}-after`,
+                sql: `SELECT COUNT(*) FROM hapsu.${t} WHERE __ingest_ts >= TIMESTAMP '2026-12-09 12:05:00'`,
+              },
+              { id: t, sql: `SELECT event_id, __ingest_ts FROM hapsu.${t} ORDER BY 1` },
+            ]),
+          ),
+        );
+        const script = path.resolve(import.meta.dirname, "../quality/evaluate.py");
+        const run = spawnSync("uv", ["run", "-q", "--script", script, dir], { encoding: "utf8" });
+        expect(run.stderr).toBe("");
+        expect(run.status).toBe(0);
+        const results = JSON.parse(fs.readFileSync(path.join(dir, "results.json"), "utf8"));
+        expect(results).toEqual(
+          tables.flatMap((t) => [
+            { id: `${t}-after`, rows: [[1]] },
+            {
+              id: t,
+              rows: [
+                ["live", "2026-12-09T12:10:00"],
+                ["offline", "2026-12-09T12:00:02"],
+              ],
+            },
+          ]),
+        );
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
+describe("quality-basin CLI, offline", () => {
+  let dir: string;
+  let output: string[];
+  const fetchStub = vi.fn<typeof fetch>();
+  const replayFile = () => path.join(dir, "replay.json");
+  const saved = () => JSON.parse(fs.readFileSync(replayFile(), "utf8"));
+  const save = (protocols: string[], statuses: Record<string, Record<string, number>>) =>
+    fs.writeFileSync(
+      replayFile(),
+      JSON.stringify({
+        persons: 20,
+        startMs: Date.UTC(2026, 10, 17),
+        protocols,
+        sentFrom: "2026-12-09T19:00:00.000Z",
+        sentTo: "2026-12-09T20:00:00.000Z",
+        statuses,
+      }),
+    );
+  const replay = (...args: string[]) =>
+    runQualityBasin([
+      ..."replay --ingest-url https://ingest.invalid --confirm-live --persons 20".split(" "),
+      ...["--rps", "1000000", "--concurrency", "64", "--out", dir, ...args],
+    ]);
+  const query = (...args: string[]) => runQualityBasin(["query", "--out", dir, ...args]);
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-quality-basin-"));
+    output = [];
+    const capture = (...parts: unknown[]) => void output.push(parts.join(" "));
+    vi.spyOn(console, "log").mockImplementation(capture);
+    vi.spyOn(console, "error").mockImplementation(capture);
+    fetchStub.mockReset().mockImplementation(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetchStub);
+    vi.stubEnv("BASIN_ACCOUNT_ID", "acct");
+    vi.stubEnv("BASIN_BUCKET", "bkt");
+    vi.stubEnv("BASIN_SQL_TOKEN", "tok");
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("sends a protocol with failed requests again on resume, and skips it once it is complete", async () => {
+    // As an earlier version saved it: listed as replayed although a request failed.
+    save(["segment"], { segment: { "500": 1 } });
+    expect(await replay("--protocol", "segment")).toBe(0);
+    const sent = fetchStub.mock.calls.length;
+    expect(sent).toBeGreaterThan(100);
+    expect(saved()).toMatchObject({ protocols: ["segment"], statuses: { segment: { 200: sent } } });
+
+    expect(await replay("--protocol", "segment")).toBe(0);
+    expect(fetchStub.mock.calls.length).toBe(sent);
+    expect(output.join("\n")).toContain("segment: already replayed");
+  });
+
+  it("does not record a protocol as replayed when one request fails, and keeps failing", async () => {
+    fetchStub.mockImplementationOnce(async () => new Response("", { status: 400 }));
+    expect(await replay("--protocol", "segment")).toBe(1);
+    expect(saved().protocols).toEqual([]);
+    expect(saved().statuses.segment["400"]).toBe(1);
+    // Another protocol's success does not hide it.
+    expect(await replay("--protocol", "posthog")).toBe(1);
+    expect(saved().protocols).toEqual(["posthog"]);
+    expect(output.at(-1)).toContain("not fully replayed: segment");
+  });
+
+  it("refuses an unknown --protocol without a request", async () => {
+    save(["segment"], { segment: { "200": 5 } });
+    for (const args of [["--protocol", "typo"], ["--protocol"]]) {
+      expect(await query(...args)).toBe(1);
+      expect(await replay(...args)).toBe(1);
+      expect(output.at(-1)).toContain("Unknown --protocol");
+    }
+    expect(fetchStub).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(dir, "basin-report.json"))).toBe(false);
+  });
+
+  it("refuses a query of protocols without a completed replay, without a request", async () => {
+    save(["segment", "mixpanel"], { segment: { "200": 5 }, mixpanel: { "200": 4, "500": 1 } });
+    for (const protocol of ["posthog", "mixpanel"]) {
+      expect(await query("--protocol", protocol)).toBe(1);
+      expect(output.at(-1)).toContain(`no completed replay of ${protocol}`);
+    }
+    save([], {});
+    expect(await query()).toBe(1);
+    expect(fetchStub).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(dir, "basin-report.json"))).toBe(false);
   });
 });

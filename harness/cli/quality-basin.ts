@@ -12,6 +12,7 @@ import {
   pinNow,
   type SqlQuery,
   summarize,
+  unlimitedQueries,
 } from "../quality/basin.ts";
 import {
   buildScenario,
@@ -31,6 +32,7 @@ interface ReplayRecord {
   readonly persons: number;
   readonly seed?: number;
   readonly startMs: number;
+  /** Protocols whose every request was accepted; `statuses` also has the failed ones. */
   readonly protocols: readonly string[];
   readonly sentFrom: string;
   readonly sentTo: string;
@@ -40,6 +42,34 @@ interface ReplayRecord {
 function flag(args: readonly string[], name: string): string | undefined {
   const idx = args.indexOf(name);
   return idx === -1 ? undefined : args[idx + 1];
+}
+
+/** Protocols the record shows fully replayed: at least one request, and every one answered 200. */
+function completedProtocols(record: ReplayRecord): string[] {
+  return record.protocols.filter((p) => {
+    const counts = Object.entries(record.statuses[p] ?? {}).filter(([, n]) => n > 0);
+    return counts.length > 0 && counts.every(([status]) => status === "200");
+  });
+}
+
+/** Protocols the record mentions that are not fully replayed. */
+function incompleteProtocols(record: ReplayRecord): string[] {
+  const done = new Set(completedProtocols(record));
+  return [...new Set([...record.protocols, ...Object.keys(record.statuses)])].filter(
+    (p) => !done.has(p),
+  );
+}
+
+/** The renderers `--protocol` selects (all without it); null when it names none of them. */
+function selectRenderers(args: readonly string[]): typeof QUALITY_RENDERERS | null {
+  if (!args.includes("--protocol")) return QUALITY_RENDERERS;
+  const protocol = flag(args, "--protocol");
+  const selected = QUALITY_RENDERERS.filter((r) => r.protocol === protocol);
+  if (selected.length > 0) return selected;
+  console.error(
+    `Unknown --protocol ${protocol ?? "(no value)"}: use one of ${QUALITY_RENDERERS.map((r) => r.protocol).join(", ")}.`,
+  );
+  return null;
 }
 
 const sqlTime = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
@@ -53,7 +83,9 @@ Basin SQL and on DuckDB over the same rows, and report where the engines disagre
 (harness/quality/README.md). replay sends traffic to a live ingest Worker; query reads rows and
 runs SQL with BASIN_ACCOUNT_ID (or CLOUDFLARE_ACCOUNT_ID), BASIN_BUCKET (or HAPSU_BUCKET) and
 BASIN_SQL_TOKEN (or CLOUDFLARE_API_TOKEN) from the environment.
-Exit: 0 engines agree, 1 a discrepancy or a failed step, 2 not run (credentials or uv missing).`;
+A protocol with a request that was not answered 200 is sent again on the next replay into the same
+DIR, and query does not compare it.
+Exit: 0 engines agree, 1 a discrepancy, a failed or incomplete step, or a bad argument, 2 not run (credentials or uv missing).`;
 
 /** `pnpm harness quality-basin replay|query ...` */
 export async function runQualityBasin(args: readonly string[]): Promise<number> {
@@ -79,13 +111,13 @@ async function replay(args: readonly string[]): Promise<number> {
     );
     return 1;
   }
-  const protocol = flag(args, "--protocol");
+  const renderers = selectRenderers(args);
+  if (!renderers) return 1;
   const persons = Number(flag(args, "--persons") ?? CI_PERSONS);
   const seedArg = flag(args, "--seed");
   const rps = Number(flag(args, "--rps") ?? 20);
-  const renderers = QUALITY_RENDERERS.filter((r) => !protocol || r.protocol === protocol);
-  if (renderers.length === 0 || !Number.isInteger(persons) || persons < 20 || !(rps > 0)) {
-    console.error("Unknown protocol, --persons below 20, or a bad --rps.");
+  if (!Number.isInteger(persons) || persons < 20 || !(rps > 0)) {
+    console.error("--persons below 20, or a bad --rps.");
     return 1;
   }
   const concurrency = Number(flag(args, "--concurrency") ?? 8);
@@ -116,9 +148,9 @@ async function replay(args: readonly string[]): Promise<number> {
   });
   const base = ingestUrl.replace(/\/+$/, "");
   const statuses: Record<string, Record<string, number>> = { ...(previous?.statuses ?? {}) };
-  const protocols = new Set(previous?.protocols ?? []);
+  const protocols = new Set(previous ? completedProtocols(previous) : []);
   const sentFrom = previous?.sentFrom ?? new Date().toISOString();
-  const save = () => {
+  const save = (): ReplayRecord => {
     const record: ReplayRecord = {
       persons,
       ...(seedArg ? { seed: Number(seedArg) } : {}),
@@ -129,6 +161,7 @@ async function replay(args: readonly string[]): Promise<number> {
       statuses,
     };
     fs.writeFileSync(replayFile, `${JSON.stringify(record, null, 2)}\n`);
+    return record;
   };
   const send = async (request: RenderedRequest): Promise<number> => {
     let status = 0;
@@ -149,11 +182,14 @@ async function replay(args: readonly string[]): Promise<number> {
     }
     return status;
   };
-  let failed = 0;
   for (const renderer of renderers) {
     if (protocols.has(renderer.protocol)) {
       console.log(`${renderer.protocol}: already replayed into ${out}, skipped`);
       continue;
+    }
+    if (statuses[renderer.protocol]) {
+      // Sent again as a whole: the rows already stored become duplicates, on both engines alike.
+      console.log(`${renderer.protocol}: the last replay did not complete, sending it again`);
     }
     const counts: Record<string, number> = {};
     const requests = deliver(scenario, renderer.delivery).flatMap((batch) => {
@@ -168,20 +204,26 @@ async function replay(args: readonly string[]): Promise<number> {
         await sleep((1000 * concurrency) / rps);
         const status = await send(request);
         counts[status] = (counts[status] ?? 0) + 1;
-        if (status !== 200) failed++;
       }
     };
     await Promise.all(Array.from({ length: concurrency }, worker));
     statuses[renderer.protocol] = counts;
-    protocols.add(renderer.protocol);
+    if (Object.keys(counts).every((status) => status === "200")) protocols.add(renderer.protocol);
     save();
     console.log(
       `${renderer.protocol}: ${requests.length} requests, statuses ${JSON.stringify(counts)}`,
     );
   }
-  save();
+  // Also a protocol that failed in an earlier run and was not selected in this one.
+  const incomplete = incompleteProtocols(save());
+  if (incomplete.length > 0) {
+    console.log(
+      `FAIL: not fully replayed: ${incomplete.join(", ")}. Run 'replay' into ${out} again to send them again.`,
+    );
+    return 1;
+  }
   console.log(`replay.json written to ${out}. Wait for the Pipelines flush before 'query'.`);
-  return failed > 0 ? 1 : 0;
+  return 0;
 }
 
 function basinConfig(env: NodeJS.ProcessEnv): BasinConfig | null {
@@ -243,6 +285,8 @@ async function basinQueryObjects(
 }
 
 async function query(args: readonly string[]): Promise<number> {
+  const selected = selectRenderers(args);
+  if (!selected) return 1;
   const outArg = flag(args, "--out");
   if (!outArg) {
     console.error(USAGE);
@@ -255,6 +299,17 @@ async function query(args: readonly string[]): Promise<number> {
     return 1;
   }
   const record = JSON.parse(fs.readFileSync(replayFile, "utf8")) as ReplayRecord;
+  const completed = completedProtocols(record);
+  const renderers = selected.filter((r) => completed.includes(r.protocol));
+  const missing = args.includes("--protocol")
+    ? selected.map((r) => r.protocol).filter((p) => !completed.includes(p))
+    : incompleteProtocols(record);
+  if (renderers.length === 0) {
+    console.error(
+      `${replayFile} has no completed replay of ${selected.map((r) => r.protocol).join(", ")}: nothing to compare. Completed: ${completed.join(", ") || "none"}.`,
+    );
+    return 1;
+  }
   const config = basinConfig(process.env);
   const haveUv = spawnSync("uv", ["--version"], { stdio: "ignore" }).status === 0;
   if (!config || !haveUv) {
@@ -265,18 +320,19 @@ async function query(args: readonly string[]): Promise<number> {
   }
   const redact = (text: string) =>
     text.replaceAll(config.token, "<token>").replaceAll(config.accountId, "<account>");
-  const protocol = flag(args, "--protocol");
   const guidePath = path.resolve(
     flag(args, "--guide") ?? path.join(REPO_ROOT, "docs/guides/sql-guide.md"),
   );
   const guide = fs.readFileSync(guidePath, "utf8");
-  const renderers = QUALITY_RENDERERS.filter(
-    (r) => record.protocols.includes(r.protocol) && (!protocol || r.protocol === protocol),
-  );
   const ingestFrom = sqlTime(Date.parse(record.sentFrom) - 10 * 60_000);
   const report: unknown[] = [];
   let discrepancies = 0;
   let failedSteps = 0;
+  let compared = 0;
+  for (const p of missing) {
+    console.log(`FAIL ${p}: its replay did not complete, so it is not compared`);
+    failedSteps++;
+  }
 
   for (const renderer of renderers) {
     const dir = path.join(out, renderer.protocol);
@@ -329,7 +385,10 @@ async function query(args: readonly string[]): Promise<number> {
       ...QUESTIONS.map((q) => ({ id: q.id, sql: q.sql(ctx) })),
       ...guideAll.filter((g) => !g.skip).map((g) => ({ id: g.id, sql: g.sql })),
     ].map((q) => ({ ...q, sql: pinNow(q.sql, pinnedAt) }));
-    fs.writeFileSync(path.join(dir, "queries.json"), JSON.stringify(queries, null, 1));
+    fs.writeFileSync(
+      path.join(dir, "queries.json"),
+      JSON.stringify([...queries, ...unlimitedQueries(queries)], null, 1),
+    );
 
     const basin = new Map<string, EngineResult>();
     for (const q of queries) {
@@ -366,6 +425,7 @@ async function query(args: readonly string[]): Promise<number> {
     const comparisons = compareEngines(queries, basin, duck);
     const summary = summarize(comparisons);
     discrepancies += summary.discrepancies;
+    compared += comparisons.length;
     report.push({
       protocol: renderer.protocol,
       rows: { events: events.rows.length, edges: edges.rows.length },
@@ -392,5 +452,6 @@ async function query(args: readonly string[]): Promise<number> {
   console.log(
     `\nEngine discrepancies: ${discrepancies}. Report: ${path.join(out, "basin-report.json")}`,
   );
-  return discrepancies > 0 || failedSteps > 0 ? 1 : 0;
+  if (compared === 0) console.log("FAIL: no query was compared.");
+  return discrepancies > 0 || failedSteps > 0 || compared === 0 ? 1 : 0;
 }

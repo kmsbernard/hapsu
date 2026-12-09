@@ -23,7 +23,9 @@ import sys
 
 import duckdb
 
+# `__ingest_ts` is in a live dump (cli/quality-basin.ts) and missing from the Worker replay's rows.
 EVENTS = {
+    "__ingest_ts": "TIMESTAMP",
     "project_id": "VARCHAR", "event_id": "VARCHAR", "received_at": "TIMESTAMP",
     "occurred_at": "TIMESTAMP", "original_at": "TIMESTAMP", "sent_at": "TIMESTAMP",
     "time_basis": "VARCHAR", "event_kind": "VARCHAR", "event_name": "VARCHAR",
@@ -36,6 +38,7 @@ EVENTS = {
     "sdk_version": "VARCHAR", "normalization_version": "INTEGER",
 }
 EDGES = {
+    "__ingest_ts": "TIMESTAMP",
     "project_id": "VARCHAR", "from_id": "VARCHAR", "to_id": "VARCHAR",
     "received_at": "TIMESTAMP", "occurred_at": "TIMESTAMP", "event_id": "VARCHAR",
     "edge_type": "VARCHAR", "source_protocol": "VARCHAR", "normalization_version": "INTEGER",
@@ -47,21 +50,23 @@ GETTERS = {
     "bool": ("('BOOLEAN')", "CAST(json_extract_string(j, {p}) AS BOOLEAN)"),
 }
 
+# The stored `__ingest_ts` where there is one; otherwise Pipelines' stamp, shortly after `received_at`.
+INGEST_TS = "COALESCE(__ingest_ts, received_at + INTERVAL '2 seconds') AS __ingest_ts"
+
 
 def connect(directory: pathlib.Path) -> duckdb.DuckDBPyConnection:
     con = duckdb.connect(":memory:")
     # Stored timestamps are UTC, as on R2 SQL: `now()` must not shift by the local offset.
     con.execute("SET TimeZone = 'UTC'")
     con.execute("CREATE SCHEMA hapsu")
-    # Pipelines stamps `__ingest_ts` shortly after the Worker's `received_at`.
     con.execute(
-        "CREATE TABLE hapsu.events AS SELECT received_at + INTERVAL '2 seconds' AS __ingest_ts, "
-        "* REPLACE (CAST(properties AS VARCHAR) AS properties, CAST(traits AS VARCHAR) AS traits, "
+        f"CREATE TABLE hapsu.events AS SELECT {INGEST_TS}, "
+        "* EXCLUDE (__ingest_ts) REPLACE (CAST(properties AS VARCHAR) AS properties, CAST(traits AS VARCHAR) AS traits, "
         "CAST(context AS VARCHAR) AS context) "
         f"FROM read_json('{directory / 'events.jsonl'}', format='newline_delimited', columns={EVENTS!r})"
     )
     con.execute(
-        "CREATE TABLE hapsu.identity_edges AS SELECT received_at + INTERVAL '2 seconds' AS __ingest_ts, * "
+        f"CREATE TABLE hapsu.identity_edges AS SELECT {INGEST_TS}, * EXCLUDE (__ingest_ts) "
         f"FROM read_json('{directory / 'edges.jsonl'}', format='newline_delimited', columns={EDGES!r})"
     )
     for name, (types, extract) in GETTERS.items():

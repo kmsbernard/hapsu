@@ -18,6 +18,7 @@
  * Everything here except `basinQuery` and the CLI's replay is pure and unit-tested offline.
  */
 import { type Row, sameRows } from "./questions.ts";
+import { type SqlShape, sqlShape } from "./sql-shape.ts";
 
 export interface SqlQuery {
   readonly id: string;
@@ -129,11 +130,14 @@ export function normalizeCell(value: unknown): string | number | null {
 
 export type EngineVerdict =
   | "same"
-  /** Equal except where an `ORDER BY ... LIMIT` cut through tied rows (either engine's pick is right). */
+  /**
+   * Equal except where an `ORDER BY ... LIMIT` cut through rows with equal sort keys, and every row
+   * either engine picked there is in the full result (either engine's pick is right).
+   */
   | "same_up_to_ties"
   /**
-   * Equal except for counts the query takes with `approx_distinct`, each within
-   * `APPROX_DISTINCT_BOUND`: Basin SQL's `approx_distinct` is an estimate, DuckDB's emulation exact.
+   * Equal except in the output columns that are an `approx_distinct(...)` call, each within
+   * `withinApproxBound`: Basin SQL's `approx_distinct` is an estimate, DuckDB's emulation exact.
    */
   | "approx"
   | "basin_error"
@@ -158,43 +162,106 @@ export function withinApproxBound(estimate: number, exact: number): boolean {
 }
 
 type Cells = readonly (string | number | null)[];
-const keyOf = (row: Cells) => JSON.stringify(row.map((v) => (typeof v === "number" ? 0 : v)));
 
-/** Rows paired by their non-numeric cells, numbers within the approx bound. */
-function sameApprox(basin: readonly Cells[], duck: readonly Cells[]): boolean {
-  if (basin.length !== duck.length) return false;
-  const sort = (rows: readonly Cells[]) => [...rows].sort((x, y) => (keyOf(x) < keyOf(y) ? -1 : 1));
-  const b = sort(basin);
-  const d = sort(duck);
-  return b.every((row, i) => {
-    const other = d[i] as Cells;
-    if (keyOf(row) !== keyOf(other)) return false;
-    return row.every((v, j) => {
-      const w = other[j];
-      return typeof v === "number" && typeof w === "number" ? withinApproxBound(v, w) : v === w;
-    });
+const rowOrder = (x: Cells, y: Cells) => {
+  for (let i = 0; i < x.length; i++) {
+    const [a, b] = [x[i], y[i]];
+    if (a === b) continue;
+    if (typeof a === "number" && typeof b === "number") return a - b;
+    return JSON.stringify(a) < JSON.stringify(b) ? -1 : 1;
+  }
+  return 0;
+};
+
+/** Rows paired by every column that is not an estimate, the estimates within the approx bound. */
+function sameApprox(shape: SqlShape, basin: readonly Cells[], duck: readonly Cells[]): boolean {
+  const { columns } = shape;
+  if (!columns?.some((c) => c.approx) || basin.length !== duck.length) return false;
+  if ([...basin, ...duck].some((row) => row.length !== columns.length)) return false;
+  const split = (rows: readonly Cells[]) =>
+    rows
+      .map((row) => ({
+        exact: JSON.stringify(row.filter((_, i) => !columns[i]?.approx)),
+        estimates: row.filter((_, i) => columns[i]?.approx),
+      }))
+      .sort((x, y) =>
+        x.exact === y.exact ? rowOrder(x.estimates, y.estimates) : x.exact < y.exact ? -1 : 1,
+      );
+  const d = split(duck);
+  return split(basin).every((row, i) => {
+    const other = d[i];
+    return (
+      row.exact === other?.exact &&
+      row.estimates.every((v, j) => {
+        const w = other.estimates[j];
+        return typeof v === "number" && typeof w === "number" ? withinApproxBound(v, w) : v === w;
+      })
+    );
+  });
+}
+
+/** True when `rows` can be taken out of `pool`, each pool row at most once. */
+function takenFrom(rows: readonly Cells[], pool: readonly Cells[]): boolean {
+  const left = new Map<string, number>();
+  for (const row of pool) {
+    const key = JSON.stringify(row);
+    left.set(key, (left.get(key) ?? 0) + 1);
+  }
+  return rows.every((row) => {
+    const key = JSON.stringify(row);
+    const n = left.get(key) ?? 0;
+    left.set(key, n - 1);
+    return n > 0;
   });
 }
 
 /**
- * For `ORDER BY ... LIMIT n`: the rows before the last tied group must be the same, and the tied
- * group (rows whose numbers equal the last row's) the same size with the same numbers.
+ * For `ORDER BY ... LIMIT n` whose cut fell among rows with equal sort keys. `all` is the same
+ * query's result without the LIMIT. The rows above the boundary sort key must be the same in
+ * every column, and each engine's rows at the boundary must be as many, and all in `all`.
  */
-function sameUpToTies(basin: readonly Cells[], duck: readonly Cells[]): boolean {
-  if (basin.length !== duck.length || basin.length === 0) return false;
-  const numbers = (row: Cells) => JSON.stringify(row.filter((v) => typeof v === "number"));
-  const split = (rows: readonly Cells[]) => {
-    const last = numbers(rows[rows.length - 1] as Cells);
-    let i = rows.length;
-    while (i > 0 && numbers(rows[i - 1] as Cells) === last) i--;
-    return { head: rows.slice(0, i), tied: rows.length - i, last };
-  };
-  const b = split(basin);
-  const d = split(duck);
-  return b.tied === d.tied && b.last === d.last && sameRows(b.head, d.head);
+function sameUpToTies(
+  shape: SqlShape,
+  basin: readonly Cells[],
+  duck: readonly Cells[],
+  all: readonly Cells[],
+): boolean {
+  const { orderBy, limit, columns } = shape;
+  if (!orderBy || !columns || limit === null || limit === 0) return false;
+  // Fewer rows than the limit, or no more rows than it: nothing was cut, so nothing may differ.
+  if (basin.length !== limit || duck.length !== limit || all.length <= limit) return false;
+  if ([...basin, ...duck, ...all].some((row) => row.length !== columns.length)) return false;
+  const keyOf = (row: Cells) => JSON.stringify(orderBy.map((i) => row[i]));
+  const boundary = keyOf(duck[limit - 1] as Cells);
+  if (keyOf(basin[limit - 1] as Cells) !== boundary) return false;
+  const above = (rows: readonly Cells[]) => rows.filter((row) => keyOf(row) !== boundary);
+  const tied = (rows: readonly Cells[]) => rows.filter((row) => keyOf(row) === boundary);
+  const eligible = tied(all);
+  return (
+    sameRows(above(basin), above(duck)) &&
+    takenFrom(tied(basin), eligible) &&
+    takenFrom(tied(duck), eligible)
+  );
 }
 
-/** Engine against engine, per query; `same` needs equal rows up to order and `normalizeCell`. */
+/** Result id of a query's tie check: the same query without its LIMIT, run on DuckDB only. */
+export const unlimitedId = (id: string) => `${id}#unlimited`;
+
+/**
+ * The extra DuckDB queries `same_up_to_ties` needs: each query with a readable `ORDER BY ... LIMIT`,
+ * without the LIMIT. Without its result a tie is not proven, and the query is a `value_mismatch`.
+ */
+export function unlimitedQueries(queries: readonly SqlQuery[]): SqlQuery[] {
+  return queries.flatMap(({ id, sql }) => {
+    const { orderBy, withoutLimit } = sqlShape(sql);
+    return orderBy && withoutLimit !== null ? [{ id: unlimitedId(id), sql: withoutLimit }] : [];
+  });
+}
+
+/**
+ * Engine against engine, per query; `same` needs equal rows up to order and `normalizeCell`.
+ * `duckdb` also carries the results of `unlimitedQueries`.
+ */
 export function compareEngines(
   queries: readonly SqlQuery[],
   basin: ReadonlyMap<string, EngineResult>,
@@ -213,12 +280,12 @@ export function compareEngines(
       const norm = (rows: readonly Row[]) => rows.map((r) => r.map(normalizeCell));
       const bRows = norm(b?.rows ?? []);
       const dRows = norm(d?.rows ?? []);
+      const shape = sqlShape(sql);
+      const all = norm(duckdb.get(unlimitedId(id))?.rows ?? []);
       if (sameRows(bRows, dRows)) verdict = "same";
-      else if (/\bLIMIT\s+\d+\s*$/i.test(sql) && sameUpToTies(bRows, dRows)) {
-        verdict = "same_up_to_ties";
-      } else if (/\bapprox_distinct\s*\(/i.test(sql) && sameApprox(bRows, dRows)) {
-        verdict = "approx";
-      } else verdict = "value_mismatch";
+      else if (sameUpToTies(shape, bRows, dRows, all)) verdict = "same_up_to_ties";
+      else if (sameApprox(shape, bRows, dRows)) verdict = "approx";
+      else verdict = "value_mismatch";
     }
     return { id, verdict, basin: b, duckdb: d };
   });
