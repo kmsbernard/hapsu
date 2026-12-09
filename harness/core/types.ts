@@ -43,6 +43,24 @@ export interface WireEvent {
   readonly name?: string | undefined;
 }
 
+/**
+ * Data-only conditions on a stub entry. Every present field must hold.
+ * An omitted field is not constrained. There is no function: a manifest stays
+ * JSON-serializable and the same request always selects the same entry.
+ */
+export interface StubMatch {
+  /** Each query parameter must equal this value. Extra query parameters are ignored. */
+  readonly query?: Readonly<Record<string, string>> | undefined;
+  /**
+   * Each `application/x-www-form-urlencoded` body field must equal this value.
+   * The raw body is read as UTF-8. Content-Type is not consulted. Extra fields
+   * are ignored. A missing body does not match a non-empty field list.
+   */
+  readonly form?: Readonly<Record<string, string>> | undefined;
+  /** Each header must equal this value. Names are compared case-insensitively. */
+  readonly headers?: Readonly<Record<string, string>> | undefined;
+}
+
 /** Planned HTTP response returned by a stub upstream during recording. */
 export interface StubResponse {
   readonly method: string;
@@ -51,6 +69,12 @@ export interface StubResponse {
   readonly status: number;
   readonly headers?: Readonly<Record<string, string>> | undefined;
   readonly body: unknown;
+  /**
+   * Optional request match. The first entry whose method, path, and match all
+   * hold wins, so a more specific entry listed earlier overrides a plain one.
+   * `findStubResponse` ignores this field.
+   */
+  readonly match?: StubMatch | undefined;
 }
 
 /** Neutral call description used by scenarios, `render`, and layer 2 call facts (§6.4, §7.2). */

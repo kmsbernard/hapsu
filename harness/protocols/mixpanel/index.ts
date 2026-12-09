@@ -21,7 +21,10 @@ const FLAG_DEFS_PATHS = new Set(["/flags/definitions", "/flags/definitions/"]);
 const RECORD_PATHS = new Set(["/record", "/record/"]);
 const SETTINGS_PATHS = new Set(["/settings", "/settings/"]);
 
-const SUCCESS_BODY = { status: 1, error: null };
+/** Verbose success body. Spec 6.2 and H5: `{"status": 1, "error": null}`. */
+const VERBOSE_SUCCESS_BODY = { status: 1, error: null };
+/** Non-verbose success body. Spec 6.2 and H5: the JSON number `1`. */
+const QUIET_SUCCESS_BODY = 1;
 
 function headerCI(headers: Readonly<Record<string, string>>, name: string): string | undefined {
   const lower = name.toLowerCase();
@@ -263,14 +266,47 @@ function extractUserAgents(decoded: DecodedRequest, request: RawRequest): readon
   return [...uas];
 }
 
+const INGEST_STUB_PATHS = [
+  "/track",
+  "/track/",
+  "/engage",
+  "/engage/",
+  "/groups",
+  "/groups/",
+] as const;
+
+/**
+ * Each ingest path is listed three times. `verbose=1` is either a query
+ * parameter (web batches) or a form field (Python). The two matched entries
+ * come first, so the three-argument lookup, which ignores `match`, still
+ * returns the verbose object. A request that matches neither gets the number 1.
+ */
 const stubResponses: readonly StubResponse[] = [
-  ...["/track", "/track/", "/engage", "/engage/", "/groups", "/groups/"].map((p) => ({
-    method: "POST",
-    path: p,
-    status: 200,
-    headers: { "content-type": "application/json" },
-    body: SUCCESS_BODY,
-  })),
+  ...INGEST_STUB_PATHS.flatMap((p) => [
+    {
+      method: "POST",
+      path: p,
+      status: 200,
+      headers: { "content-type": "application/json" },
+      match: { query: { verbose: "1" } },
+      body: VERBOSE_SUCCESS_BODY,
+    },
+    {
+      method: "POST",
+      path: p,
+      status: 200,
+      headers: { "content-type": "application/json" },
+      match: { form: { verbose: "1" } },
+      body: VERBOSE_SUCCESS_BODY,
+    },
+    {
+      method: "POST",
+      path: p,
+      status: 200,
+      headers: { "content-type": "application/json" },
+      body: QUIET_SUCCESS_BODY,
+    },
+  ]),
   ...["/flags", "/flags/"].map((p) => ({
     method: "GET",
     path: p,
