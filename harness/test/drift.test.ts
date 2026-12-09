@@ -377,7 +377,7 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
     ],
   } satisfies ProtocolHarness;
 
-  it("produces NO_NEW_VERSION, COMPATIBLE_WITH_ADDITIONS, NATIVE_UPDATE_DUE, and NOT_MONITORED without opening an issue", async () => {
+  it("produces NO_NEW_VERSION, COMPATIBLE_WITH_ADDITIONS, NATIVE_UPDATE_DUE, and NOT_MONITORED with amendment 15 issue policy", async () => {
     const stubFetch: typeof fetch = async (input) => {
       const url = String(input);
       if (url.includes("pypi.org/pypi/pkg-py/json")) {
@@ -420,12 +420,17 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
       "rn-ios": "NATIVE_UPDATE_DUE",
       webhook: "NOT_MONITORED",
     });
-    // Amendment 14: these verdicts are not issue verdicts.
-    expect(report.needsIssue).toBe(false);
+    // Amendment 15: NATIVE_UPDATE_DUE opens the sdk-drift issue, while NO_NEW_VERSION,
+    // COMPATIBLE_WITH_ADDITIONS, and NOT_MONITORED stay quiet.
+    expect(report.needsIssue).toBe(true);
+    expect(driftNeedsIssue(report.results.filter((r) => r.verdict !== "NATIVE_UPDATE_DUE"))).toBe(
+      false,
+    );
     expect(formatDriftMarkdown(report)).toContain("COMPATIBLE_WITH_ADDITIONS");
+    expect(formatDriftMarkdown(report)).toContain("`NATIVE_UPDATE_DUE`");
   });
 
-  it("sets needsIssue=true on UPDATE_AVAILABLE, NEEDS_REVIEW, or BROKEN and parses CLI flags strictly", async () => {
+  it("sets needsIssue=true on UPDATE_AVAILABLE, NATIVE_UPDATE_DUE, NEEDS_REVIEW, or BROKEN and parses CLI flags strictly", async () => {
     expect(
       driftNeedsIssue([
         {
@@ -476,6 +481,20 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
           latestVersion: "2.0.0",
           verdict: "UPDATE_AVAILABLE",
           detail: "update",
+          diffs: [],
+        },
+      ]),
+    ).toBe(true);
+    expect(
+      driftNeedsIssue([
+        {
+          protocol: "p",
+          sender: "rn-ios",
+          runtime: "rn-expo",
+          pinnedVersion: "3.0.0",
+          latestVersion: "3.2.0",
+          verdict: "NATIVE_UPDATE_DUE",
+          detail: "native update due",
           diffs: [],
         },
       ]),
@@ -1850,4 +1869,642 @@ describe("H7 scratch re-recording, scenario-coverage alignment & fault/Worker re
       fs.rmSync(customTmp, { recursive: true, force: true });
     }
   });
+});
+
+describe("H26 non-automated RN candidate snapshot comparison (#95)", () => {
+  const rnManifest = {
+    protocol: "synthetic-rn",
+    wire: {} as ProtocolHarness["wire"],
+    senders: [
+      {
+        id: "rn-ios",
+        kind: "sdk",
+        class: "client",
+        runtime: "rn-expo",
+        package: "pkg-rn",
+        version: "3.0.0",
+        reportsAs: ["rn"],
+        automated: false,
+        transport: "http",
+        steps: ["track"],
+      },
+      {
+        id: "rn-android-v1",
+        kind: "sdk",
+        class: "client",
+        runtime: "rn-expo",
+        package: "pkg-rn-v1",
+        version: "5.1.0",
+        reportsAs: ["rn"],
+        automated: false,
+        transport: "http",
+        steps: ["track"],
+      },
+    ],
+  } satisfies ProtocolHarness;
+
+  const newerRnFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("pkg-rn-v1")) {
+      return new Response(JSON.stringify({ version: "5.2.0" }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ version: "3.1.0" }), { status: 200 });
+  };
+
+  it("compares non-automated RN snapshots when compareNonAutomated=true (compatible, additions, needs-review, breaking, empty/error)", async () => {
+    const committed = baseSnapshot({ scenarios: ["baseline-rn"] });
+    const firstReq = committed.requests[0];
+    if (!firstReq) throw new Error("expected request");
+
+    // 1. COMPATIBLE
+    const compatReport = await evaluateSdkDrift({
+      protocols: [rnManifest],
+      runtimes: BUILTIN_RUNTIMES,
+      filterSender: "rn-ios",
+      compareNonAutomated: true,
+      fetchImpl: newerRnFetch,
+      recordAndSnapshot: async () => ({
+        committed,
+        candidate: baseSnapshot({ scenarios: ["baseline-rn"] }),
+        baselineSource: "committed",
+      }),
+    });
+    expect(compatReport.results[0]?.verdict).toBe("COMPATIBLE");
+    expect(compatReport.results[0]?.scenarioAlignment?.aligned).toBe(true);
+    expect(compatReport.results[0]?.baselineSource).toBe("committed");
+    expect(compatReport.needsIssue).toBe(false);
+    expect(driftExitCode(compatReport)).toBe(0);
+
+    // 1b. COMPATIBLE_WITH_ADDITIONS (additive JSON key only -> needsIssue stays false)
+    const additionsReport = await evaluateSdkDrift({
+      protocols: [rnManifest],
+      runtimes: BUILTIN_RUNTIMES,
+      filterSender: "rn-ios",
+      compareNonAutomated: true,
+      fetchImpl: newerRnFetch,
+      recordAndSnapshot: async () => ({
+        committed,
+        candidate: baseSnapshot({
+          scenarios: ["baseline-rn"],
+          requests: [
+            {
+              ...firstReq,
+              json: { ...(firstReq.json as Record<string, unknown>), sdk_extra_field: "v2" },
+            },
+          ],
+        }),
+        baselineSource: "committed",
+      }),
+    });
+    expect(additionsReport.results[0]?.verdict).toBe("COMPATIBLE_WITH_ADDITIONS");
+    expect(additionsReport.needsIssue).toBe(false);
+    expect(driftExitCode(additionsReport)).toBe(0);
+
+    // 2. NEEDS_REVIEW (response status 200 -> 202 + extra scenario)
+    const reviewReport = await evaluateSdkDrift({
+      protocols: [rnManifest],
+      runtimes: BUILTIN_RUNTIMES,
+      filterSender: "rn-android-v1",
+      compareNonAutomated: true,
+      fetchImpl: newerRnFetch,
+      recordAndSnapshot: async () => ({
+        committed,
+        candidate: baseSnapshot({
+          scenarios: ["baseline-rn", "extra-rn"],
+          requests: [{ ...firstReq, status: 202 }],
+        }),
+        baselineSource: "committed",
+      }),
+    });
+    expect(reviewReport.results[0]?.verdict).toBe("NEEDS_REVIEW");
+    expect(reviewReport.results[0]?.diffs.some((d) => d.category === "scenario_coverage")).toBe(
+      true,
+    );
+    expect(reviewReport.results[0]?.diffs.some((d) => d.category === "response")).toBe(true);
+    expect(reviewReport.needsIssue).toBe(true);
+    expect(driftExitCode(reviewReport)).toBe(0);
+
+    // 3. BROKEN (missing baseline scenario + rejected ingest)
+    const brokenReport = await evaluateSdkDrift({
+      protocols: [rnManifest],
+      runtimes: BUILTIN_RUNTIMES,
+      filterSender: "rn-ios",
+      compareNonAutomated: true,
+      fetchImpl: newerRnFetch,
+      recordAndSnapshot: async () => ({
+        committed,
+        candidate: baseSnapshot({
+          scenarios: ["different-scenario"],
+          requests: [{ ...firstReq, status: 400 }],
+        }),
+        baselineSource: "committed",
+      }),
+    });
+    expect(brokenReport.results[0]?.verdict).toBe("BROKEN");
+    expect(brokenReport.results[0]?.scenarioAlignment?.missingInCandidate).toEqual(["baseline-rn"]);
+    expect(brokenReport.needsIssue).toBe(true);
+    expect(driftExitCode(brokenReport)).toBe(0);
+
+    // 4. Empty candidate snapshot -> CHECK_ERROR with non-zero exit
+    const emptyCandReport = await evaluateSdkDrift({
+      protocols: [rnManifest],
+      runtimes: BUILTIN_RUNTIMES,
+      filterSender: "rn-ios",
+      compareNonAutomated: true,
+      fetchImpl: newerRnFetch,
+      recordAndSnapshot: async () => ({
+        committed,
+        candidate: { requests: [], rows: [], rejectedCount: 0 },
+        committedLabel: "/committed/rn-ios",
+        candidateLabel: "/empty/rn-candidate",
+      }),
+    });
+    expect(emptyCandReport.results[0]?.verdict).toBe("CHECK_ERROR");
+    expect(emptyCandReport.results[0]?.detail).toContain("/empty/rn-candidate");
+    expect(emptyCandReport.needsIssue).toBe(false);
+    expect(driftExitCode(emptyCandReport)).toBe(1);
+
+    // 5. Hook throws -> CHECK_ERROR with non-zero exit
+    const throwReport = await evaluateSdkDrift({
+      protocols: [rnManifest],
+      runtimes: BUILTIN_RUNTIMES,
+      filterSender: "rn-ios",
+      compareNonAutomated: true,
+      fetchImpl: newerRnFetch,
+      recordAndSnapshot: async () => {
+        throw new Error("simulated RN Worker replay failure");
+      },
+    });
+    expect(throwReport.results[0]?.verdict).toBe("CHECK_ERROR");
+    expect(throwReport.results[0]?.detail).toContain("simulated RN Worker replay failure");
+    expect(throwReport.needsIssue).toBe(false);
+    expect(driftExitCode(throwReport)).toBe(1);
+
+    // 6. Hook returns null -> preserves NATIVE_UPDATE_DUE (never UPDATE_AVAILABLE)
+    const nullReport = await evaluateSdkDrift({
+      protocols: [rnManifest],
+      runtimes: BUILTIN_RUNTIMES,
+      filterSender: "rn-ios",
+      compareNonAutomated: true,
+      fetchImpl: newerRnFetch,
+      recordAndSnapshot: async () => null,
+    });
+    expect(nullReport.results[0]?.verdict).toBe("NATIVE_UPDATE_DUE");
+    expect(nullReport.needsIssue).toBe(true);
+  });
+
+  it("preserves NATIVE_UPDATE_DUE without compareNonAutomated, and preserves same-version / --check-versions-only behavior", async () => {
+    let snapshotCalled = false;
+    const spySnapshot = async () => {
+      snapshotCalled = true;
+      return { committed: baseSnapshot(), candidate: baseSnapshot() };
+    };
+
+    // Without compareNonAutomated (e.g. automated --record-scratch): preserves NATIVE_UPDATE_DUE
+    // and never calls recordAndSnapshot for non-automated senders.
+    const noCompareReport = await evaluateSdkDrift({
+      protocols: [rnManifest],
+      runtimes: BUILTIN_RUNTIMES,
+      filterSender: "rn-ios",
+      fetchImpl: newerRnFetch,
+      recordAndSnapshot: spySnapshot,
+    });
+    expect(snapshotCalled).toBe(false);
+    expect(noCompareReport.results[0]?.verdict).toBe("NATIVE_UPDATE_DUE");
+    expect(noCompareReport.needsIssue).toBe(true);
+    expect(driftExitCode(noCompareReport)).toBe(0);
+
+    // Same version (3.0.0 === 3.0.0) without samePin -> NO_NEW_VERSION even with compareNonAutomated
+    const sameVerReport = await evaluateSdkDrift({
+      protocols: [rnManifest],
+      runtimes: BUILTIN_RUNTIMES,
+      filterSender: "rn-ios",
+      compareNonAutomated: true,
+      fetchImpl: async () => new Response(JSON.stringify({ version: "3.0.0" }), { status: 200 }),
+      recordAndSnapshot: spySnapshot,
+    });
+    expect(snapshotCalled).toBe(false);
+    expect(sameVerReport.results[0]?.verdict).toBe("NO_NEW_VERSION");
+    expect(sameVerReport.needsIssue).toBe(false);
+
+    // --check-versions-only -> NATIVE_UPDATE_DUE even with compareNonAutomated
+    const versionsOnlyReport = await evaluateSdkDrift({
+      protocols: [rnManifest],
+      runtimes: BUILTIN_RUNTIMES,
+      filterSender: "rn-ios",
+      compareNonAutomated: true,
+      checkVersionsOnly: true,
+      fetchImpl: newerRnFetch,
+      recordAndSnapshot: spySnapshot,
+    });
+    expect(snapshotCalled).toBe(false);
+    expect(versionsOnlyReport.results[0]?.verdict).toBe("NATIVE_UPDATE_DUE");
+    expect(versionsOnlyReport.needsIssue).toBe(true);
+
+    // samePin=true + compareNonAutomated -> runs comparison even when version matches
+    const samePinReport = await evaluateSdkDrift({
+      protocols: [rnManifest],
+      runtimes: BUILTIN_RUNTIMES,
+      filterSender: "rn-ios",
+      samePin: true,
+      compareNonAutomated: true,
+      fetchImpl: async () => new Response(JSON.stringify({ version: "3.0.0" }), { status: 200 }),
+      recordAndSnapshot: spySnapshot,
+    });
+    expect(snapshotCalled).toBe(true);
+    expect(samePinReport.results[0]?.verdict).toBe("COMPATIBLE");
+    expect(samePinReport.needsIssue).toBe(false);
+  });
+
+  it("runs full CLI comparison via runDrift --candidate-dir for non-automated RN senders (including Worker replay, diffs, missing/empty dir, no-candidate, same-version, and --check-versions-only)", async () => {
+    const segRnCommittedDir = path.join(REPO_ROOT, "fixtures/segment/rn-ios/2.24.2/recorded-ios");
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-drift-rn-cli-"));
+    const candWorkerDir = path.join(tmpRoot, "cand-worker");
+    const candBrokenDir = path.join(tmpRoot, "cand-broken");
+    const candReviewDir = path.join(tmpRoot, "cand-review");
+    const candEmptyDir = path.join(tmpRoot, "cand-empty");
+    const candMissingDir = path.join(tmpRoot, "does-not-exist");
+    const outJson = path.join(tmpRoot, "report.json");
+
+    const fetchNewerSegRn: typeof fetch = async () =>
+      new Response(JSON.stringify({ version: "2.25.0" }), { status: 200 });
+    const fetchSameSegRn: typeof fetch = async () =>
+      new Response(JSON.stringify({ version: "2.24.2" }), { status: 200 });
+
+    const readOutReport = () =>
+      JSON.parse(fs.readFileSync(outJson, "utf8")) as {
+        needsIssue: boolean;
+        results: {
+          sender: string;
+          verdict: string;
+          detail: string;
+          baselineSource?: string;
+          scenarioAlignment?: { aligned: boolean; missingInCandidate: string[] };
+          workerReplay?: {
+            replayedFixtures: number;
+            adaptedFixtures: number;
+            rowsProduced: number;
+          };
+          diffs: { category: string; severity: string; detail: string }[];
+        }[];
+      };
+
+    try {
+      fs.mkdirSync(candWorkerDir, { recursive: true });
+      fs.mkdirSync(candBrokenDir, { recursive: true });
+      fs.mkdirSync(candReviewDir, { recursive: true });
+      fs.mkdirSync(candEmptyDir, { recursive: true });
+
+      const allFiles = fs.readdirSync(segRnCommittedDir).filter((n) => n.endsWith(".json"));
+      const fixtureFiles = allFiles.filter((n) => !n.endsWith(".rows.json"));
+
+      // 1. Copy ONLY Format 2 `.json` fixtures (no `.rows.json` companions) into `candWorkerDir`,
+      //    bumping `sender.version` to `2.25.0` to mimic a real fresh Mac RN candidate recording.
+      for (const name of fixtureFiles) {
+        const raw = JSON.parse(
+          fs.readFileSync(path.join(segRnCommittedDir, name), "utf8"),
+        ) as Record<string, unknown>;
+        const senderObj = raw.sender as Record<string, unknown>;
+        raw.sender = { ...senderObj, version: "2.25.0" };
+        fs.writeFileSync(
+          path.join(candWorkerDir, name),
+          `${JSON.stringify(raw, null, 2)}\n`,
+          "utf8",
+        );
+      }
+
+      // 1a. Real end-to-end CLI run WITH offline Worker replay enabled (no --no-worker-replay).
+      const workerCode = await runDrift(
+        [
+          "--protocol",
+          "segment",
+          "--sender",
+          "rn-ios",
+          "--candidate-dir",
+          candWorkerDir,
+          "--out-json",
+          outJson,
+          "--json",
+        ],
+        { fetchImpl: fetchNewerSegRn },
+      );
+      expect(workerCode).toBe(0);
+      const workerReport = readOutReport();
+      expect(workerReport.results).toHaveLength(1);
+      expect(workerReport.results[0]?.verdict).toBe("COMPATIBLE");
+      expect(workerReport.results[0]?.baselineSource).toBe("committed");
+      expect(workerReport.results[0]?.scenarioAlignment?.aligned).toBe(true);
+      expect(workerReport.results[0]?.workerReplay?.adaptedFixtures).toBeGreaterThan(0);
+      expect(workerReport.results[0]?.workerReplay?.rowsProduced).toBeGreaterThan(0);
+      expect(workerReport.needsIssue).toBe(false);
+
+      // 2. Breaking candidate (missing `lifecycle` scenario + dropped `context.os.name` on track).
+      for (const name of allFiles) {
+        if (name.startsWith("lifecycle-")) continue;
+        const src = path.join(segRnCommittedDir, name);
+        const dst = path.join(candBrokenDir, name);
+        if (name === "baseline-segment-1.json") {
+          const f2 = JSON.parse(fs.readFileSync(src, "utf8")) as {
+            request: { body_text: string; body_base64: string };
+          };
+          const body = JSON.parse(f2.request.body_text) as {
+            batch: { context?: { os?: Record<string, unknown> } }[];
+          };
+          if (body.batch[0]?.context?.os) delete body.batch[0].context.os.name;
+          const nextText = JSON.stringify(body);
+          f2.request.body_text = nextText;
+          f2.request.body_base64 = Buffer.from(nextText, "utf8").toString("base64");
+          fs.writeFileSync(dst, `${JSON.stringify(f2, null, 2)}\n`, "utf8");
+        } else {
+          fs.copyFileSync(src, dst);
+        }
+      }
+      const brokenCode = await runDrift(
+        [
+          "--protocol",
+          "segment",
+          "--sender",
+          "rn-ios",
+          "--candidate-dir",
+          candBrokenDir,
+          "--no-worker-replay",
+          "--out-json",
+          outJson,
+          "--json",
+        ],
+        { fetchImpl: fetchNewerSegRn },
+      );
+      expect(brokenCode).toBe(0);
+      const brokenReport = readOutReport();
+      expect(brokenReport.results[0]?.verdict).toBe("BROKEN");
+      expect(brokenReport.results[0]?.scenarioAlignment?.missingInCandidate).toContain("lifecycle");
+      expect(
+        brokenReport.results[0]?.diffs.some(
+          (d) =>
+            d.category === "scenario_coverage" &&
+            d.severity === "breaking" &&
+            d.detail.includes("lifecycle"),
+        ),
+      ).toBe(true);
+      expect(brokenReport.needsIssue).toBe(true);
+
+      // 3. Needs-review candidate (changed response body on `startup-1.json` + extra scenario).
+      for (const name of allFiles) {
+        const src = path.join(segRnCommittedDir, name);
+        const dst = path.join(candReviewDir, name);
+        if (name === "startup-1.json") {
+          const f2 = JSON.parse(fs.readFileSync(src, "utf8")) as {
+            response: { status: number; body: unknown };
+          };
+          f2.response.body = { integrations: { "Segment.io": {}, NewFlag: true } };
+          fs.writeFileSync(dst, `${JSON.stringify(f2, null, 2)}\n`, "utf8");
+        } else {
+          fs.copyFileSync(src, dst);
+        }
+      }
+      const reviewCode = await runDrift(
+        [
+          "--protocol",
+          "segment",
+          "--sender",
+          "rn-ios",
+          "--candidate-dir",
+          candReviewDir,
+          "--no-worker-replay",
+          "--out-json",
+          outJson,
+          "--json",
+        ],
+        { fetchImpl: fetchNewerSegRn },
+      );
+      expect(reviewCode).toBe(0);
+      const reviewReport = readOutReport();
+      expect(reviewReport.results[0]?.verdict).toBe("NEEDS_REVIEW");
+      expect(
+        reviewReport.results[0]?.diffs.some(
+          (d) => d.category === "response" && d.detail.includes("[startup]"),
+        ),
+      ).toBe(true);
+      expect(reviewReport.needsIssue).toBe(true);
+
+      // 4. Empty candidate directory -> CHECK_ERROR with non-zero exit code.
+      const emptyCode = await runDrift(
+        [
+          "--protocol",
+          "segment",
+          "--sender",
+          "rn-ios",
+          "--candidate-dir",
+          candEmptyDir,
+          "--out-json",
+          outJson,
+          "--json",
+        ],
+        { fetchImpl: fetchNewerSegRn },
+      );
+      expect(emptyCode).toBe(1);
+      const emptyReport = readOutReport();
+      expect(emptyReport.results[0]?.verdict).toBe("CHECK_ERROR");
+      expect(emptyReport.results[0]?.detail).toContain(candEmptyDir);
+      expect(emptyReport.needsIssue).toBe(false);
+
+      // 5. Missing candidate directory -> CHECK_ERROR with non-zero exit code.
+      const missingCode = await runDrift(
+        [
+          "--protocol",
+          "segment",
+          "--sender",
+          "rn-ios",
+          "--candidate-dir",
+          candMissingDir,
+          "--out-json",
+          outJson,
+          "--json",
+        ],
+        { fetchImpl: fetchNewerSegRn },
+      );
+      expect(missingCode).toBe(1);
+      const missingReport = readOutReport();
+      expect(missingReport.results[0]?.verdict).toBe("CHECK_ERROR");
+      expect(missingReport.results[0]?.detail).toContain(candMissingDir);
+      expect(missingReport.needsIssue).toBe(false);
+
+      // 6. Without --candidate-dir (both default and --record-scratch): preserves NATIVE_UPDATE_DUE.
+      const noCandCode = await runDrift(
+        ["--protocol", "segment", "--sender", "rn-ios", "--out-json", outJson, "--json"],
+        { fetchImpl: fetchNewerSegRn },
+      );
+      expect(noCandCode).toBe(0);
+      const noCandReport = readOutReport();
+      expect(noCandReport.results[0]?.verdict).toBe("NATIVE_UPDATE_DUE");
+      expect(noCandReport.needsIssue).toBe(true);
+
+      const scratchRnCode = await runDrift(
+        [
+          "--protocol",
+          "posthog",
+          "--sender",
+          "rn-ios-v1",
+          "--record-scratch",
+          "--out-json",
+          outJson,
+          "--json",
+        ],
+        {
+          fetchImpl: async () =>
+            new Response(JSON.stringify({ version: "5.2.0" }), { status: 200 }),
+        },
+      );
+      expect(scratchRnCode).toBe(0);
+      const scratchRnReport = readOutReport();
+      expect(scratchRnReport.results[0]?.verdict).toBe("NATIVE_UPDATE_DUE");
+      expect(scratchRnReport.needsIssue).toBe(true);
+
+      // 7. Same-version without --same-pin stays NO_NEW_VERSION even with --candidate-dir.
+      const sameVerCode = await runDrift(
+        [
+          "--protocol",
+          "segment",
+          "--sender",
+          "rn-ios",
+          "--candidate-dir",
+          candEmptyDir,
+          "--out-json",
+          outJson,
+          "--json",
+        ],
+        { fetchImpl: fetchSameSegRn },
+      );
+      expect(sameVerCode).toBe(0);
+      const sameVerReport = readOutReport();
+      expect(sameVerReport.results[0]?.verdict).toBe("NO_NEW_VERSION");
+      expect(sameVerReport.needsIssue).toBe(false);
+
+      // 8. --check-versions-only stays NATIVE_UPDATE_DUE even with --candidate-dir.
+      const versionsOnlyCode = await runDrift(
+        [
+          "--protocol",
+          "segment",
+          "--sender",
+          "rn-ios",
+          "--candidate-dir",
+          candEmptyDir,
+          "--check-versions-only",
+          "--out-json",
+          outJson,
+          "--json",
+        ],
+        { fetchImpl: fetchNewerSegRn },
+      );
+      expect(versionsOnlyCode).toBe(0);
+      const versionsOnlyReport = readOutReport();
+      expect(versionsOnlyReport.results[0]?.verdict).toBe("NATIVE_UPDATE_DUE");
+      expect(versionsOnlyReport.needsIssue).toBe(true);
+
+      // 9. Custom --baseline-dir + --candidate-dir works for newer v1 RN senders (e.g. posthog/rn-ios-v1),
+      //    including fault outcome comparison when both directories carry fault reports.
+      const phV1Base = path.join(tmpRoot, "ph-v1-base");
+      const phV1Cand = path.join(tmpRoot, "ph-v1-cand");
+      fs.mkdirSync(phV1Base, { recursive: true });
+      fs.mkdirSync(phV1Cand, { recursive: true });
+      const phRnSample = path.join(
+        REPO_ROOT,
+        "fixtures/posthog/rn-ios/4.87.3/recorded-ios/baseline-posthog-1.json",
+      );
+      fs.copyFileSync(phRnSample, path.join(phV1Base, "baseline-posthog-1.json"));
+      fs.copyFileSync(phRnSample, path.join(phV1Cand, "baseline-posthog-1.json"));
+      const phV1Code = await runDrift(
+        [
+          "--protocol",
+          "posthog",
+          "--sender",
+          "rn-ios-v1",
+          "--baseline-dir",
+          phV1Base,
+          "--candidate-dir",
+          phV1Cand,
+          "--no-worker-replay",
+          "--out-json",
+          outJson,
+          "--json",
+        ],
+        {
+          fetchImpl: async () =>
+            new Response(JSON.stringify({ version: "5.2.0" }), { status: 200 }),
+        },
+      );
+      expect(phV1Code).toBe(0);
+      const phV1Report = readOutReport();
+      expect(phV1Report.results[0]?.verdict).toBe("COMPATIBLE");
+      expect(phV1Report.results[0]?.baselineSource).toBe("custom-dir");
+      expect(phV1Report.needsIssue).toBe(false);
+
+      // Fault regression on RN candidate -> BROKEN when a previously delivered fault drops.
+      fs.writeFileSync(
+        path.join(phV1Base, "report.json"),
+        JSON.stringify({
+          fault_scenarios: [
+            {
+              id: "rn-429-ra",
+              status: 429,
+              retry_after: 2,
+              attempts: 2,
+              statuses: [429, 200],
+              delays_s: [2.05],
+              outcome: "delivered",
+            },
+          ],
+        }),
+        "utf8",
+      );
+      fs.writeFileSync(
+        path.join(phV1Cand, "report.json"),
+        JSON.stringify({
+          fault_scenarios: [
+            {
+              id: "rn-429-ra",
+              status: 429,
+              retry_after: 2,
+              attempts: 3,
+              statuses: [429, 429, 429],
+              delays_s: [2.05, 2.05],
+              outcome: "dropped",
+            },
+          ],
+        }),
+        "utf8",
+      );
+      const phV1FaultCode = await runDrift(
+        [
+          "--protocol",
+          "posthog",
+          "--sender",
+          "rn-ios-v1",
+          "--baseline-dir",
+          phV1Base,
+          "--candidate-dir",
+          phV1Cand,
+          "--no-worker-replay",
+          "--out-json",
+          outJson,
+          "--json",
+        ],
+        {
+          fetchImpl: async () =>
+            new Response(JSON.stringify({ version: "5.2.0" }), { status: 200 }),
+        },
+      );
+      expect(phV1FaultCode).toBe(0);
+      const phV1FaultReport = readOutReport();
+      expect(phV1FaultReport.results[0]?.verdict).toBe("BROKEN");
+      expect(
+        phV1FaultReport.results[0]?.diffs.some(
+          (d) => d.category === "fault" && d.severity === "breaking",
+        ),
+      ).toBe(true);
+      expect(phV1FaultReport.needsIssue).toBe(true);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  }, 45_000);
 });

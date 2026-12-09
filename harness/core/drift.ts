@@ -879,11 +879,18 @@ export function compareRecordingsNormalized(
 }
 
 /**
- * Brief amendment 14: open a GitHub issue on `UPDATE_AVAILABLE`, `NEEDS_REVIEW`, or `BROKEN`
- * (never open a pull request). Until scratch re-recording exists the weekly job is version-only,
- * so a newer SDK is `UPDATE_AVAILABLE` and that still opens the issue. `CHECK_ERROR` stays quiet.
+ * Brief amendments 14 & 15: open a GitHub issue on `UPDATE_AVAILABLE`, `NATIVE_UPDATE_DUE`,
+ * `NEEDS_REVIEW`, or `BROKEN` (never open a pull request). The weekly schedule stays
+ * version-only, so a newer automated SDK is `UPDATE_AVAILABLE` and a newer non-automated
+ * native/RN SDK without a candidate comparison is `NATIVE_UPDATE_DUE`, both of which open
+ * the `sdk-drift` issue. `CHECK_ERROR` stays quiet.
  */
-export const DRIFT_ISSUE_VERDICTS = ["UPDATE_AVAILABLE", "NEEDS_REVIEW", "BROKEN"] as const;
+export const DRIFT_ISSUE_VERDICTS = [
+  "UPDATE_AVAILABLE",
+  "NATIVE_UPDATE_DUE",
+  "NEEDS_REVIEW",
+  "BROKEN",
+] as const;
 
 export function driftNeedsIssue(results: readonly SenderDriftResult[]): boolean {
   return results.some((r) => (DRIFT_ISSUE_VERDICTS as readonly string[]).includes(r.verdict));
@@ -893,7 +900,7 @@ export function formatDriftMarkdown(report: DriftReport): string {
   const lines: string[] = [
     `## Weekly SDK Drift Report (${report.checked_at.slice(0, 10)})`,
     "",
-    `- **Issue Required:** ${report.needsIssue ? "YES (`UPDATE_AVAILABLE`, `NEEDS_REVIEW`, or `BROKEN`)" : "No"}`,
+    `- **Issue Required:** ${report.needsIssue ? "YES (`UPDATE_AVAILABLE`, `NATIVE_UPDATE_DUE`, `NEEDS_REVIEW`, or `BROKEN`)" : "No"}`,
     "",
     "| Protocol | Sender | Package | Pinned | Latest | Verdict | Detail |",
     "|---|---|---|---|---|---|---|",

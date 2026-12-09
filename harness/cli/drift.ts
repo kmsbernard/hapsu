@@ -266,11 +266,19 @@ export interface DriftEvaluationOptions {
   readonly checkVersionsOnly?: boolean | undefined;
   /** When true, run `recordAndSnapshot` even if `latestVersion === sender.version` (same-pin coverage check). */
   readonly samePin?: boolean | undefined;
+  /**
+   * When true, invoke `recordAndSnapshot` for non-automated senders (e.g. React Native senders
+   * compared against a supplied `--candidate-dir`) instead of short-circuiting to
+   * `NATIVE_UPDATE_DUE`. Leave false/unset for automated scratch runs so non-automated senders
+   * preserve `NATIVE_UPDATE_DUE`.
+   */
+  readonly compareNonAutomated?: boolean | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
   readonly now?: () => Date | undefined;
   /**
    * Optional hook that records an automated sender at `latestVersion` into a scratch directory
-   * (or loads a candidate directory) and returns both baseline and candidate normalized snapshots
+   * (or loads a supplied candidate directory, including for non-automated senders when
+   * `compareNonAutomated` is true) and returns both baseline and candidate normalized snapshots
    * for `compareRecordingsNormalized`.
    */
   readonly recordAndSnapshot?: (args: {
@@ -374,7 +382,12 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
         continue;
       }
 
-      if (!sender.automated) {
+      const canCompareSnapshots =
+        !options.checkVersionsOnly &&
+        Boolean(options.recordAndSnapshot) &&
+        (sender.automated || Boolean(options.compareNonAutomated));
+
+      if (!sender.automated && !canCompareSnapshots) {
         results.push({
           protocol: manifest.protocol,
           sender: sender.id,
@@ -389,7 +402,7 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
         continue;
       }
 
-      if (!options.checkVersionsOnly && options.recordAndSnapshot) {
+      if (canCompareSnapshots && options.recordAndSnapshot) {
         let snapshots: Awaited<
           ReturnType<NonNullable<DriftEvaluationOptions["recordAndSnapshot"]>>
         >;
@@ -409,7 +422,7 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
             pinnedVersion: sender.version,
             latestVersion: effectiveLatest,
             verdict: "CHECK_ERROR",
-            detail: `Scratch recording/replay failed for ${sender.package}@${effectiveLatest}: ${err instanceof Error ? err.message : String(err)}`,
+            detail: `Snapshot recording/replay failed for ${sender.package}@${effectiveLatest}: ${err instanceof Error ? err.message : String(err)}`,
             diffs: [],
           });
           continue;
@@ -500,6 +513,21 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
           });
           continue;
         }
+      }
+
+      if (!sender.automated) {
+        results.push({
+          protocol: manifest.protocol,
+          sender: sender.id,
+          runtime: sender.runtime,
+          package: sender.package,
+          pinnedVersion: sender.version,
+          latestVersion: effectiveLatest,
+          verdict: "NATIVE_UPDATE_DUE",
+          detail: `New version ${sender.package}@${effectiveLatest} available (pinned ${sender.version}); manual device/emulator recording is due`,
+          diffs: [],
+        });
+        continue;
       }
 
       results.push({
@@ -682,6 +710,7 @@ export async function runDrift(
     samePin: parsed.samePin,
     ...(parsed.candidateDir
       ? {
+          compareNonAutomated: true,
           recordAndSnapshot: async ({ protocol, sender }) => {
             const baselineResolved = parsed.baselineDir
               ? path.resolve(parsed.baselineDir)
