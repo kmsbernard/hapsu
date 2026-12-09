@@ -38,7 +38,8 @@
       "row": "gdpr-erasure-of-a-shared-anonymous-id-depends-on-the-order-of-the-requests",
       "description": "A carried sole anonymous ID that a new account links is neither deleted nor tombstoned",
       "layer": "Same predicate, carried targets from an earlier batch whose edges are already gone",
-      "test": "packages/checks/test/known-defects/gdpr.test.ts"
+      "test": "packages/checks/test/known-defects/gdpr.test.ts",
+      "note": "fixing this also requires updating pytest test_carried_resolution_survives_deleted_edges_but_not_new_links"
     },
     {
       "id": "current behavior, decision 16 undecided",

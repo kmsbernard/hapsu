@@ -1,5 +1,6 @@
 /**
- * Names `hapsu teardown` and the CI fallback may delete.
+ * Names `hapsu teardown` and the CI fallback may delete, and names `hapsu init` and
+ * `hapsu upgrade` may target. One list, one decision.
  *
  * TODO(N1): work-plan row N1 ("One instance name form, hapsu-<label>") replaces
  * INSTANCE_RE. Move this guard onto the single naming-rule source that row introduces
@@ -8,6 +9,8 @@
  *
  * PROTECTED_INSTANCE_NAMES is the code copy of work-plan section 7. The check in
  * packages/checks fails when that section gains a name this list does not have.
+ * teardownNameDecision is the only guard. Teardown, the CI fallback, init, and upgrade
+ * all call it. Do not add a second list.
  */
 
 /** hapsu-<label>-<6 chars>. Label is 1–12 lowercase letters or digits. */

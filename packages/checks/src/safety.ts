@@ -252,12 +252,104 @@ export function protectedListProblems(workPlan: string, codeNames: readonly stri
   ];
 }
 
+/** Drop line and block comments so a commented-out call is not treated as a live guard. */
+export function stripSourceComments(source: string): string {
+  const withoutBlock = source.replace(/\/\*[\s\S]*?\*\//g, "");
+  return withoutBlock
+    .split("\n")
+    .map((line) => {
+      const masked = line.replaceAll("https://", "https:**").replaceAll("http://", "http:**");
+      const cut = masked.indexOf("//");
+      return cut === -1 ? line : line.slice(0, cut);
+    })
+    .join("\n");
+}
+
 export function teardownGuardWired(source: string): boolean {
-  return /\bassertTeardownAllowed\(/.test(source);
+  return /\bassertTeardownAllowed\(/.test(stripSourceComments(source));
 }
 
 export function fallbackScriptWired(source: string): boolean {
-  return /\bfallbackTeardownTarget\(/.test(source);
+  return /\bfallbackTeardownTarget\(/.test(stripSourceComments(source));
+}
+
+/**
+ * Live call sites init and upgrade must keep. Each snippet is the guard call, not a comment.
+ * A mutation that deletes or comments out one of them fails instanceGuardProblems.
+ */
+export const INSTANCE_GUARD_SITES: readonly {
+  readonly file: "command" | "wizard" | "naming";
+  readonly snippet: string;
+  readonly label: string;
+}[] = [
+  {
+    file: "command",
+    snippet: 'assertInstanceOperationAllowed(flags.name, "init")',
+    label: "init flag",
+  },
+  {
+    file: "command",
+    snippet: 'assertInstanceOperationAllowed(generated, "init")',
+    label: "init generated name",
+  },
+  {
+    file: "wizard",
+    snippet: 'assertInstanceOperationAllowed(promptedName, "init")',
+    label: "init prompt",
+  },
+  {
+    file: "command",
+    snippet: 'assertInstanceOperationAllowed(flags.name, "upgrade")',
+    label: "upgrade flag",
+  },
+  {
+    file: "command",
+    snippet: 'assertInstanceOperationAllowed(candidate, "upgrade")',
+    label: "upgrade resolved name",
+  },
+];
+
+export interface InstanceGuardSources {
+  readonly command: string;
+  readonly wizard: string;
+  readonly naming: string;
+  readonly teardown: string;
+  readonly fallback: string;
+}
+
+function functionBody(source: string, name: string): string | undefined {
+  const match = stripSourceComments(source).match(
+    new RegExp(`function ${name}\\b[\\s\\S]*?\\n\\}`),
+  );
+  return match?.[0];
+}
+
+/** Problems when a command path no longer calls the shared instance-name guard. */
+export function instanceGuardProblems(sources: InstanceGuardSources): string[] {
+  const problems: string[] = [];
+  const live = {
+    command: stripSourceComments(sources.command),
+    wizard: stripSourceComments(sources.wizard),
+    naming: stripSourceComments(sources.naming),
+  };
+  for (const site of INSTANCE_GUARD_SITES) {
+    if (!live[site.file].includes(site.snippet)) {
+      problems.push(`${site.label} does not call the guard`);
+    }
+  }
+  if (!teardownGuardWired(sources.teardown)) problems.push("teardown does not call the guard");
+  if (!teardownGuardWired(sources.command))
+    problems.push("teardown flag path does not call the guard");
+  if (!fallbackScriptWired(sources.fallback)) problems.push("e2e fallback does not call the guard");
+  const initUpgrade = functionBody(sources.naming, "assertInstanceOperationAllowed");
+  if (initUpgrade === undefined || !initUpgrade.includes("teardownNameDecision(")) {
+    problems.push("init/upgrade guard does not use teardownNameDecision");
+  }
+  const teardown = functionBody(sources.naming, "assertTeardownAllowed");
+  if (teardown === undefined || !teardown.includes("teardownNameDecision(")) {
+    problems.push("teardown guard does not use teardownNameDecision");
+  }
+  return problems;
 }
 
 export function fallbackWorkflowWired(yaml: string, kind: "e2e" | "import"): boolean {
