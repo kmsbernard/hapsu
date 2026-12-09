@@ -97,7 +97,15 @@ describe("external bug-report intake", () => {
   describe("concurrent kind:bug-report labelling during applyReconcileActions", () => {
     type Interleave = "before-first-get" | "between-get-and-post";
 
-    async function run(initial: readonly string[], expectedStates: string[], when: Interleave) {
+    async function run(
+      initial: readonly string[],
+      expectedStates: string[],
+      when: Interleave,
+      plan: Pick<ReconcileAction, "reason" | "targetState"> = {
+        reason: "completed",
+        targetState: "state:ready",
+      },
+    ) {
       const labels = new Set(initial);
       const comments: string[] = [];
       const writes: string[] = [];
@@ -142,10 +150,9 @@ describe("external bug-report intake", () => {
       );
       const action: ReconcileAction = {
         issue: 500,
-        reason: "completed",
+        ...plan,
         expectedStates,
-        targetState: "state:ready",
-        comment: "All blockers are completed. Automatically moved to `state:ready`.",
+        comment: `Automatically moved to \`${plan.targetState}\`.`,
       };
       const result = await applyReconcileActions([action], client);
       return { result, labels: [...labels].sort(), comments, writes };
@@ -174,6 +181,50 @@ describe("external bug-report intake", () => {
         const out = await run(initial, [...expected], "between-get-and-post");
         expect(out.result).toMatchObject({ applied: [], skipped: [500], errors: [] });
         expect(out.writes).toEqual(["add:state:ready", "remove:state:ready"]);
+        expect(out.comments).toEqual([]);
+        expect(out.labels).toEqual([...initial, "kind:bug-report"].sort());
+      },
+    );
+
+    it("rolls back its own state:needs-human on a report with no prior labels and a NOT_PLANNED blocker", async () => {
+      const board = computeReconcileActions(
+        [
+          {
+            number: 500,
+            repository: REPO,
+            state: "OPEN",
+            labels: [],
+            blockedBy: [
+              { number: 400, repository: REPO, state: "CLOSED", stateReason: "NOT_PLANNED" },
+            ],
+          },
+        ],
+        { expectedRepo: REPO, gates: { G2: "done" } },
+      );
+      expect(board.map((a) => [a.reason, a.targetState, a.expectedStates])).toEqual([
+        ["abandoned", "state:needs-human", []],
+      ]);
+      const out = await run([], [], "between-get-and-post", {
+        reason: "abandoned",
+        targetState: "state:needs-human",
+      });
+      expect(out.result).toMatchObject({ applied: [], skipped: [500], errors: [] });
+      expect(out.writes).toEqual(["add:state:needs-human", "remove:state:needs-human"]);
+      expect(out.comments).toEqual([]);
+      expect(out.labels).toEqual(["kind:bug-report"]);
+    });
+
+    it.each(["before-first-get", "between-get-and-post"] as const)(
+      "preserves a pre-existing state:needs-human hold when triage arrives (%s)",
+      async (when) => {
+        // Partial dual-state recovery plan: needs-human already present, obsolete state:ready left over.
+        const initial = ["kind:defect", "state:needs-human", "state:ready", "actor:implementer"];
+        const out = await run(initial, ["state:needs-human", "state:ready"], when, {
+          reason: "abandoned",
+          targetState: "state:needs-human",
+        });
+        expect(out.result).toMatchObject({ applied: [], skipped: [500], errors: [] });
+        expect(out.writes).toEqual([]);
         expect(out.comments).toEqual([]);
         expect(out.labels).toEqual([...initial, "kind:bug-report"].sort());
       },

@@ -361,13 +361,16 @@ export async function applyReconcileActions(
       // starting from state:blocked still retain state:blocked in afterStates and roll back cleanly.
       const standaloneProtected =
         sameStringList(afterStates, [effectiveTarget]) && PROTECTED_STATES.has(effectiveTarget);
-      if (
-        afterAdd.state !== "open" ||
-        concurrentProtected ||
-        destinationChanged ||
-        hasTriageOnlyLabel(afterAdd.labels)
-      ) {
-        if (addedTarget && afterAdd.labels.includes(effectiveTarget) && !standaloneProtected) {
+      // A concurrent triage label always undoes the state this run added (addedTarget means the
+      // first GET did not carry it), even a standalone state:needs-human; a hold that already
+      // existed on the first GET is never added by us, so it is never removed here.
+      const triageArrived = hasTriageOnlyLabel(afterAdd.labels);
+      if (afterAdd.state !== "open" || concurrentProtected || destinationChanged || triageArrived) {
+        if (
+          addedTarget &&
+          afterAdd.labels.includes(effectiveTarget) &&
+          (triageArrived || !standaloneProtected)
+        ) {
           await client.removeLabel(action.issue, effectiveTarget);
         }
         skipped.push(action.issue);
