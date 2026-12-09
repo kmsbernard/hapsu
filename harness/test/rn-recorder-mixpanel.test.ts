@@ -4,7 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const execFileAsync = promisify(execFile);
 
@@ -109,6 +109,28 @@ async function control(
   return JSON.parse(res.body) as Record<string, unknown>;
 }
 
+/**
+ * Freezes the recorder's planned-delay timer, so a delayed exchange stays in flight until the test
+ * advances the clock. Real sockets and `Date` keep working. `afterEach` restores real timers.
+ */
+function freezeDelayTimers(): void {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+}
+
+/**
+ * Waits until exactly `count` planned-delay timers are armed. This replaces guessing with a short
+ * sleep that a request has reached its delay, or that an abort has been handled.
+ */
+async function waitForDelayTimers(count: number): Promise<void> {
+  const deadline = performance.now() + 4_000;
+  while (vi.getTimerCount() !== count) {
+    if (performance.now() > deadline) {
+      throw new Error(`expected ${count} armed delay timers, found ${vi.getTimerCount()}`);
+    }
+    await new Promise<void>((r) => setImmediate(r));
+  }
+}
+
 function encodeMixpanelWire(
   mode: "ios" | "android" | "js",
   event: string,
@@ -168,6 +190,10 @@ function completeTimeline(scenario: Scenario): TimelineLike[] {
     { type: "stop" },
   ];
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("RN recorder H19: request-aware stub, delayMs, and Mixpanel scenarios", () => {
   it("stubUpstream adopts findStubResponseFor across Mixpanel ingest routes", async () => {
@@ -412,8 +438,8 @@ describe("RN recorder H19: request-aware stub, delayMs, and Mixpanel scenarios",
         sdk: "mixpanel",
       });
       const overlapWire = encodeMixpanelWire("js", "resent_probe", "ev-resent-js");
-      const completionOrder: string[] = [];
-      const started = Date.now();
+      freezeDelayTimers();
+      let firstSettled = false;
       const firstReq = sendRaw(
         rec.url,
         "POST",
@@ -421,26 +447,28 @@ describe("RN recorder H19: request-aware stub, delayMs, and Mixpanel scenarios",
         overlapWire.headers,
         overlapWire.body,
       ).then((reply) => {
-        completionOrder.push("first");
-        return { reply, elapsed: Date.now() - started };
+        firstSettled = true;
+        return reply;
       });
-      await new Promise((r) => setTimeout(r, 30));
-      const secondReq = sendRaw(
+      await waitForDelayTimers(1);
+      // The resend is answered while the delayed original is still held.
+      const secondReply = await sendRaw(
         rec.url,
         "POST",
         "/track/?ip=1",
         overlapWire.headers,
         overlapWire.body,
-      ).then((reply) => {
-        completionOrder.push("second");
-        return { reply, elapsed: Date.now() - started };
-      });
-      const [firstResult, secondResult] = await Promise.all([firstReq, secondReq]);
-      expect(completionOrder).toEqual(["second", "first"]);
-      expect(firstResult.reply.status).toBe(503);
-      expect(firstResult.elapsed).toBeGreaterThanOrEqual(120);
-      expect(secondResult.reply.status).toBe(200);
-      expect(secondResult.reply.body).toBe("1");
+      );
+      expect(secondReply.status).toBe(200);
+      expect(secondReply.body).toBe("1");
+      // The original is held for the full 150ms delay, and no longer.
+      await vi.advanceTimersByTimeAsync(149);
+      expect(vi.getTimerCount()).toBe(1);
+      expect(firstSettled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(vi.getTimerCount()).toBe(0);
+      expect((await firstReq).status).toBe(503);
+      vi.useRealTimers();
 
       // 5. Sequential resend (iOS/Android pattern) using camelCase delayMs.
       await control(rec.url, "/fail", {
@@ -555,9 +583,13 @@ describe("RN recorder H19: request-aware stub, delayMs, and Mixpanel scenarios",
         sdk: "mixpanel",
       });
       const wire = encodeMixpanelWire("js", "resent_probe", "ev-origin-pin");
+      freezeDelayTimers();
       const delayedPromise = sendRaw(rec.url, "POST", "/track/?ip=1", wire.headers, wire.body);
-      await new Promise((r) => setTimeout(r, 40));
+      await waitForDelayTimers(1);
       await control(rec.url, "/start", { scenario: "mixpanel-verbose" });
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(160);
+      vi.useRealTimers();
 
       const reply = await delayedPromise;
       expect(reply.status).toBe(503);
@@ -632,6 +664,7 @@ describe("RN recorder H19: request-aware stub, delayMs, and Mixpanel scenarios",
           sdk: "mixpanel",
         });
         const wire = encodeMixpanelWire("js", "resent_probe", "ev-client-abort");
+        freezeDelayTimers();
         const req = http.request(new URL("/track/?ip=1", abortRec.url), {
           method: "POST",
           headers: { ...wire.headers, "content-length": String(wire.body.length) },
@@ -639,9 +672,10 @@ describe("RN recorder H19: request-aware stub, delayMs, and Mixpanel scenarios",
         req.on("error", () => {});
         req.write(wire.body);
         req.end();
-        await new Promise((r) => setTimeout(r, 35));
+        await waitForDelayTimers(1);
         req.destroy();
-        await new Promise((r) => setTimeout(r, 40));
+        // The clock is frozen, so only cancellation can clear the 5s timer.
+        await waitForDelayTimers(0);
 
         // Follow-up request succeeds immediately and gets attempt 2 for the same event.
         const followup = await sendRaw(
@@ -654,9 +688,8 @@ describe("RN recorder H19: request-aware stub, delayMs, and Mixpanel scenarios",
         expect(followup.status).toBe(200);
         expect(followup.body).toBe("1");
       } finally {
-        const closeStart = Date.now();
+        vi.useRealTimers();
         await abortRec.close();
-        expect(Date.now() - closeStart).toBeLessThan(500);
       }
 
       const abortLogPath = path.join(
@@ -698,6 +731,7 @@ describe("RN recorder H19: request-aware stub, delayMs, and Mixpanel scenarios",
         sdk: "mixpanel",
       });
       const pendingWire = encodeMixpanelWire("js", "resent_probe", "ev-close-inflight");
+      freezeDelayTimers();
       const pendingPromise = sendRaw(
         closeRec.url,
         "POST",
@@ -705,14 +739,18 @@ describe("RN recorder H19: request-aware stub, delayMs, and Mixpanel scenarios",
         pendingWire.headers,
         pendingWire.body,
       );
-      await new Promise((r) => setTimeout(r, 35));
-      const closeStarted = Date.now();
+      await waitForDelayTimers(1);
+      // The clock is frozen: a close() that waited out the delay would never resolve, and one that
+      // left the timer armed would fail the count.
       await closeRec.close();
-      expect(Date.now() - closeStarted).toBeLessThan(150);
-      await pendingPromise;
+      expect(vi.getTimerCount()).toBe(0);
+      expect((await pendingPromise).status).toBe(0);
 
-      // Wait past the original 220ms delay and assert zero post-close writes or 00-unscoped creation.
-      await new Promise((r) => setTimeout(r, 260));
+      // Move past the original 220ms delay, leave real time for any stray write to land, and assert
+      // zero post-close writes or 00-unscoped creation.
+      await vi.advanceTimersByTimeAsync(260);
+      vi.useRealTimers();
+      await new Promise((r) => setTimeout(r, 40));
       expect(fs.existsSync(path.join(sessionsDir, "close-test", "00-unscoped"))).toBe(false);
       expect(
         fs.existsSync(path.join(sessionsDir, "close-test", "01-mixpanel-resent", "requests.jsonl")),
