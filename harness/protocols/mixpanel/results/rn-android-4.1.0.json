@@ -21,6 +21,13 @@
   "aux_calls": {},
   "unknown_requests": [],
   "planned_responses": {
+    "200-status-0": {
+      "status": 200,
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":0,\"error\":\"invalid token\"}"
+    },
     "400": {
       "status": 400,
       "headers": {
@@ -67,6 +74,9 @@
     "network": null
   },
   "retry_table": {
+    "200-status-0:persistent": {
+      "attempts": 1
+    },
     "400:first-only": {
       "attempts": 2
     },
@@ -111,6 +121,16 @@
     }
   },
   "fault_scenarios": [
+    {
+      "case": "200-status-0",
+      "planned_attempts": -1,
+      "statuses": [200],
+      "attempt_offsets_ms": [0],
+      "observation_ms": 65646,
+      "recovered_followup_status": 200,
+      "recovered_followup_body": "1",
+      "probe_reappeared_after_recovery": false
+    },
     {
       "case": "400",
       "planned_attempts": 1,
@@ -213,7 +233,7 @@
   "differences_from_responses_ts": [],
   "coverage": {
     "adapter": "unadapted",
-    "fault_scenarios": 14,
+    "fault_scenarios": 15,
     "observation_window_s": 66
   }
 }
