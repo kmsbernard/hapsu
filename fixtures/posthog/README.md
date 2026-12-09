@@ -18,15 +18,13 @@ fixed answers the adapter gives. Absolute paths in `$exception` stack frames are
 `/repo/...`. Host values (`$os`, `$os_version`, `$python_version`) are those of the machine that
 recorded them.
 
-- **Regenerable via `pnpm harness record posthog python`** (`apps/ingest/contract/sdk/posthog_contract.py`, emits Format 2 into scratch):
-  `all-call-types` (with `*.calls.json`), `batch-all-call-types-plain`, `ai-batch-all-call-types-plain`,
-  and `remote-config`.
-- **Archived 7.91.4 captures** (migrated to Format 2 on disk; frozen for existing adapter unit tests
-  in `apps/ingest/test/adapters/posthog/fixtures.test.ts` until replaced on a future SDK version bump):
-  `alias-1.json`, `capture-1.json`, `capture_exception-1.json`, `capture_groups_session-1.json`,
-  `capture_gzip-1.json`, `capture_personless-1.json`, `capture_send_feature_flags-*.json`,
-  `feature_enabled-*.json`, `group_identify-1.json`, `identify_manual-1.json`,
-  `local_evaluation-*.json`, `set-1.json`, `set_once-1.json`.
+- **Recorded via `pnpm harness record posthog python --mode payloads --upstream stub`** (`apps/ingest/contract/sdk/posthog_contract.py`, Format 2 with original wire bytes):
+  `all-call-types-01.json` (+ `all-call-types.calls.json`), `batch-all-call-types-plain-01.json`,
+  `ai-batch-all-call-types-plain-01.json`, `remote-evaluation-flags-01.json`,
+  `remote-evaluation-batch-01.json`, `local-evaluation-flags-01.json`, and
+  `local-evaluation-batch-01.json`.
+- **Retained original-wire 7.91.4 captures** (already had original wire bytes):
+  `capture_gzip-1.json`, `local_evaluation-1.json`, `remote_config.json`.
 
 What the recording shows:
 

@@ -1,0 +1,34 @@
+{
+  "format": 2,
+  "scenario": "remote-evaluation-batch",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "python",
+    "package": "posthog",
+    "version": "7.91.4"
+  },
+  "received_at": "2026-12-09T11:53:52.274Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/batch/",
+    "query": "",
+    "headers": {
+      "user-agent": "posthog-python/7.91.4",
+      "content-type": "application/json"
+    },
+    "body_base64": "eyJiYXRjaCI6IFt7InByb3BlcnRpZXMiOiB7IiRmZWF0dXJlX2ZsYWciOiAibmV3LWNoZWNrb3V0IiwgIiRmZWF0dXJlX2ZsYWdfcmVzcG9uc2UiOiBudWxsLCAibG9jYWxseV9ldmFsdWF0ZWQiOiBmYWxzZSwgIiRmZWF0dXJlL25ldy1jaGVja291dCI6IG51bGwsICIkZmVhdHVyZV9mbGFnX2Vycm9yIjogImZsYWdfbWlzc2luZyIsICIkcHl0aG9uX3J1bnRpbWUiOiAiQ1B5dGhvbiIsICIkcHl0aG9uX3ZlcnNpb24iOiAiMy4xMS4xNSIsICIkb3MiOiAiTWFjIE9TIFgiLCAiJG9zX3ZlcnNpb24iOiAiMjcuMi4xIiwgIiRsaWIiOiAicG9zdGhvZy1weXRob24iLCAiJGxpYl92ZXJzaW9uIjogIjcuOTEuNCIsICIkZ2VvaXBfZGlzYWJsZSI6IHRydWUsICIkaXNfc2VydmVyIjogdHJ1ZX0sICJ0aW1lc3RhbXAiOiAiMjAyNi0xMi0wOVQxMTo1Mzo1Mi4yNjc3MTcrMDA6MDAiLCAiZGlzdGluY3RfaWQiOiAiZmxhZy11c2VyIiwgImV2ZW50IjogIiRmZWF0dXJlX2ZsYWdfY2FsbGVkIiwgInV1aWQiOiAiZjc0NTZjZWMtOThiOC00NTM0LTgzNWUtNWU0NWVmNWExNGQ5In0sIHsicHJvcGVydGllcyI6IHsiJHB5dGhvbl9ydW50aW1lIjogIkNQeXRob24iLCAiJHB5dGhvbl92ZXJzaW9uIjogIjMuMTEuMTUiLCAiJG9zIjogIk1hYyBPUyBYIiwgIiRvc192ZXJzaW9uIjogIjI3LjIuMSIsICIkbGliIjogInBvc3Rob2ctcHl0aG9uIiwgIiRsaWJfdmVyc2lvbiI6ICI3LjkxLjQiLCAiJGdlb2lwX2Rpc2FibGUiOiB0cnVlLCAiJGlzX3NlcnZlciI6IHRydWV9LCAidGltZXN0YW1wIjogIjIwMjYtMTItMDlUMTE6NTM6NTIuMjczNzUxKzAwOjAwIiwgImRpc3RpbmN0X2lkIjogImZsYWctdXNlciIsICJldmVudCI6ICJjaGVja291dF92aWV3ZWQiLCAidXVpZCI6ICI3NDY2MzE2MC1lYmY4LTQ0NWItYmViMC1jMDhjNDQ4NWU0ZDcifV0sICJoaXN0b3JpY2FsX21pZ3JhdGlvbiI6IGZhbHNlLCAic2VudF9hdCI6ICIyMDI2LTEyLTA5VDExOjUzOjUyLjI3MzgyNyswMDowMCIsICJhcGlfa2V5IjogInBoY19GQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFMDAifQ==",
+    "body_text": "{\"batch\": [{\"properties\": {\"$feature_flag\": \"new-checkout\", \"$feature_flag_response\": null, \"locally_evaluated\": false, \"$feature/new-checkout\": null, \"$feature_flag_error\": \"flag_missing\", \"$python_runtime\": \"CPython\", \"$python_version\": \"3.11.15\", \"$os\": \"Mac OS X\", \"$os_version\": \"27.2.1\", \"$lib\": \"posthog-python\", \"$lib_version\": \"7.91.4\", \"$geoip_disable\": true, \"$is_server\": true}, \"timestamp\": \"2026-12-09T11:53:52.267717+00:00\", \"distinct_id\": \"flag-user\", \"event\": \"$feature_flag_called\", \"uuid\": \"f7456cec-98b8-4534-835e-5e45ef5a14d9\"}, {\"properties\": {\"$python_runtime\": \"CPython\", \"$python_version\": \"3.11.15\", \"$os\": \"Mac OS X\", \"$os_version\": \"27.2.1\", \"$lib\": \"posthog-python\", \"$lib_version\": \"7.91.4\", \"$geoip_disable\": true, \"$is_server\": true}, \"timestamp\": \"2026-12-09T11:53:52.273751+00:00\", \"distinct_id\": \"flag-user\", \"event\": \"checkout_viewed\", \"uuid\": \"74663160-ebf8-445b-beb0-c08c4485e4d7\"}], \"historical_migration\": false, \"sent_at\": \"2026-12-09T11:53:52.273827+00:00\", \"api_key\": \"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1
+    }
+  }
+}

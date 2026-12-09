@@ -1,0 +1,34 @@
+{
+  "format": 2,
+  "scenario": "ai-batch-all-call-types-plain",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "python",
+    "package": "posthog",
+    "version": "7.91.4"
+  },
+  "received_at": "2026-12-09T11:53:52.224Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/i/v0/ai/batch/",
+    "query": "",
+    "headers": {
+      "user-agent": "posthog-python/7.91.4",
+      "content-type": "application/json"
+    },
+    "body_base64": "eyJiYXRjaCI6IFt7InByb3BlcnRpZXMiOiB7IiRhaV9tb2RlbCI6ICJtLTEiLCAiJGFpX2lucHV0X3Rva2VucyI6IDEyLCAiJGFpX291dHB1dF90b2tlbnMiOiAzLCAiJHB5dGhvbl9ydW50aW1lIjogIkNQeXRob24iLCAiJHB5dGhvbl92ZXJzaW9uIjogIjMuMTEuMTUiLCAiJG9zIjogIk1hYyBPUyBYIiwgIiRvc192ZXJzaW9uIjogIjI3LjIuMSIsICIkbGliIjogInBvc3Rob2ctcHl0aG9uIiwgIiRsaWJfdmVyc2lvbiI6ICI3LjkxLjQiLCAiJGdlb2lwX2Rpc2FibGUiOiB0cnVlLCAiJGlzX3NlcnZlciI6IHRydWV9LCAidGltZXN0YW1wIjogIjIwMjYtMTItMDlUMTE6NTM6NTIuMjE1NjcyKzAwOjAwIiwgImRpc3RpbmN0X2lkIjogInBoLXBsYWluLXVzZXIiLCAiZXZlbnQiOiAiJGFpX2dlbmVyYXRpb24iLCAidXVpZCI6ICIyYmZkMDA5My0yMDcxLTVmMjItYjI5Ni0wZDgzNTNiOTFmMGIifV0sICJoaXN0b3JpY2FsX21pZ3JhdGlvbiI6IGZhbHNlLCAic2VudF9hdCI6ICIyMDI2LTEyLTA5VDExOjUzOjUyLjIyNDA1NCswMDowMCIsICJhcGlfa2V5IjogInBoY19GQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFMDAifQ==",
+    "body_text": "{\"batch\": [{\"properties\": {\"$ai_model\": \"m-1\", \"$ai_input_tokens\": 12, \"$ai_output_tokens\": 3, \"$python_runtime\": \"CPython\", \"$python_version\": \"3.11.15\", \"$os\": \"Mac OS X\", \"$os_version\": \"27.2.1\", \"$lib\": \"posthog-python\", \"$lib_version\": \"7.91.4\", \"$geoip_disable\": true, \"$is_server\": true}, \"timestamp\": \"2026-12-09T11:53:52.215672+00:00\", \"distinct_id\": \"ph-plain-user\", \"event\": \"$ai_generation\", \"uuid\": \"2bfd0093-2071-5f22-b296-0d8353b91f0b\"}], \"historical_migration\": false, \"sent_at\": \"2026-12-09T11:53:52.224054+00:00\", \"api_key\": \"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "status": 1
+    }
+  }
+}

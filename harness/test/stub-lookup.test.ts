@@ -8,7 +8,7 @@ import {
   utf8ToBytes,
   type WireSpec,
 } from "../core/index.ts";
-import { BUILTIN_PROTOCOLS, mixpanelManifest } from "../protocols/index.ts";
+import { BUILTIN_PROTOCOLS, mixpanelManifest, posthogManifest } from "../protocols/index.ts";
 
 const VERBOSE_BODY = { status: 1, error: null };
 const INGEST_ROUTES = ["/track", "/track/", "/engage", "/engage/", "/groups", "/groups/"] as const;
@@ -641,12 +641,15 @@ describe("recorder proxy body control (H17)", () => {
         answered = true;
         return { status: res.status, body: await res.json() };
       });
-      await new Promise((resolve) => {
-        setImmediate(resolve);
-      });
-      await new Promise((resolve) => {
-        setImmediate(resolve);
-      });
+      const waitForDelayTimer = async () => {
+        for (let i = 0; i < 200 && vi.getTimerCount() === 0; i++) {
+          await new Promise((resolve) => {
+            setImmediate(resolve);
+          });
+        }
+      };
+      await waitForDelayTimer();
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
       expect(answered).toBe(false);
       await vi.advanceTimersByTimeAsync(199);
       await new Promise((resolve) => {
@@ -661,6 +664,31 @@ describe("recorder proxy body control (H17)", () => {
       expect(proxy.exchanges.at(-1)?.answeredBy).toBe("plan");
     } finally {
       vi.useRealTimers();
+      await proxy.close();
+    }
+  });
+
+  it("serializes JSON null for HTTP 200 stub responses while keeping 204 responses empty", async () => {
+    const proxy = await createRecorderProxy({
+      manifests: [posthogManifest],
+      upstream: "stub",
+      allowAnyKey: true,
+    });
+    try {
+      const remoteConfig = await fetch(
+        `${proxy.url}/api/projects/@current/feature_flags/new-checkout/remote_config?token=${posthogManifest.wire.fakeKeys.python}`,
+        { method: "GET" },
+      );
+      expect(remoteConfig.status).toBe(200);
+      expect(await remoteConfig.text()).toBe("null");
+
+      const preflight = await fetch(
+        `${proxy.url}/api/projects/@current/feature_flags/new-checkout/remote_config`,
+        { method: "OPTIONS" },
+      );
+      expect(preflight.status).toBe(204);
+      expect(await preflight.text()).toBe("");
+    } finally {
       await proxy.close();
     }
   });

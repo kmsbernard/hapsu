@@ -588,13 +588,13 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
     }
 
     // Mixed-batch regressions (§11):
-    // 1. Losing `context.library.name` on `track` alone inside a mixed `[identify, track]` batch
-    //    must report BROKEN on `batch-numeric-ids-plain:track`.
-    // 2. Splitting the same `[identify, track]` batch into two separate 1-event batch requests
+    // 1. Losing `context.library.name` on `track` alone inside a mixed batch
+    //    must report BROKEN on `all-call-types:track`.
+    // 2. Splitting the same batch into separate 1-event batch requests
     //    must report COMPATIBLE (0 diffs).
     const segPyFile = path.resolve(
       import.meta.dirname,
-      "../../fixtures/segment/python/2.4.0/recorded/batch-numeric-ids-plain.json",
+      "../../fixtures/segment/python/2.4.0/recorded/all-call-types-01.json",
     );
     const tmpBasePy = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-drift-py-base-"));
     const tmpLossPy = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-drift-py-loss-"));
@@ -606,7 +606,7 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
         request: { body_text: string; body_base64: string };
       };
       fs.writeFileSync(
-        path.join(tmpBasePy, "batch-numeric-ids-plain.json"),
+        path.join(tmpBasePy, "all-call-types-01.json"),
         `${JSON.stringify(origRaw, null, 2)}\n`,
       );
 
@@ -623,7 +623,7 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
       }
       const lossText = JSON.stringify(lossBody);
       fs.writeFileSync(
-        path.join(tmpLossPy, "batch-numeric-ids-plain.json"),
+        path.join(tmpLossPy, "all-call-types-01.json"),
         `${JSON.stringify(
           {
             ...origRaw,
@@ -638,12 +638,12 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
         )}\n`,
       );
 
-      // Case 2: split the single 2-event batch into two 1-event batches (same scenario).
+      // Case 2: split the single multi-event batch into separate 1-event batches (same scenario).
       for (let i = 0; i < origBody.batch.length; i++) {
         const splitBody = { ...origBody, batch: [origBody.batch[i]] };
         const splitText = JSON.stringify(splitBody);
         fs.writeFileSync(
-          path.join(tmpSplitPy, `batch-numeric-ids-plain-0${i + 1}.json`),
+          path.join(tmpSplitPy, `all-call-types-${String(i + 1).padStart(2, "0")}.json`),
           `${JSON.stringify(
             {
               ...origRaw,
@@ -671,7 +671,7 @@ describe("H7 registry lookup, sender verdicts & Decision 5 issue policy", () => 
           (d) =>
             d.category === "json_key" &&
             d.severity === "breaking" &&
-            d.detail.includes("batch-numeric-ids-plain:track") &&
+            d.detail.includes("all-call-types:track") &&
             d.detail.includes("context.library.name"),
         ),
       ).toBe(true);
@@ -1772,11 +1772,11 @@ describe("H7 scratch re-recording, scenario-coverage alignment & fault/Worker re
   it("preserves exact .json paths and real Worker 401 status + response body through the external replay bridge", async () => {
     const srcFixture = path.join(
       REPO_ROOT,
-      "fixtures/segment/python/2.4.0/recorded/batch-numeric-ids-plain.json",
+      "fixtures/segment/python/2.4.0/recorded/all-call-types-01.json",
     );
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-drift-real-401-"));
     try {
-      const dstPath = path.join(tmpDir, "batch-numeric-ids-plain.json");
+      const dstPath = path.join(tmpDir, "all-call-types-01.json");
       const parsed = JSON.parse(fs.readFileSync(srcFixture, "utf8")) as {
         request: {
           headers: Record<string, string>;

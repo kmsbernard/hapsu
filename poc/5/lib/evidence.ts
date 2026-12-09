@@ -593,7 +593,7 @@ function parseFixtureJsonBody(fixture: FixtureFile): Record<string, unknown> {
 }
 
 function inspectPostHogPythonSentAt(repoRoot: string): PostHogDetailsEvidence["python_sent_at"] {
-  const rel = "fixtures/posthog/python/7.91.4/recorded/batch-all-call-types-plain.json";
+  const rel = "fixtures/posthog/python/7.91.4/recorded/batch-all-call-types-plain-01.json";
   const fixture = readJson<FixtureFile>(join(repoRoot, rel));
   const parsed = parseFixtureJsonBody(fixture);
 

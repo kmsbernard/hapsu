@@ -303,7 +303,7 @@ export async function waitForPlannedDelay(
 }
 
 function serializeResponseBody(status: number, body: unknown): string {
-  if (status === 204 || body === null || body === undefined) return "";
+  if (status === 204 || body === undefined) return "";
   return typeof body === "string" ? body : JSON.stringify(body);
 }
 
@@ -777,7 +777,7 @@ export async function createRecorderProxy(
       }
       await options.onExchange?.(exchangeDetail);
 
-      if (respStatus === 204 || respBody === null || respBody === undefined) {
+      if (respStatus === 204 || respBody === undefined) {
         res.writeHead(respStatus, respHeaders);
         res.end();
       } else {

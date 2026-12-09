@@ -1,0 +1,40 @@
+{
+  "format": 2,
+  "scenario": "remote-evaluation-flags",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "python",
+    "package": "posthog",
+    "version": "7.91.4"
+  },
+  "received_at": "2026-12-09T11:53:52.267Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/flags/",
+    "query": "v=4",
+    "headers": {
+      "user-agent": "posthog-python/7.91.4",
+      "content-type": "application/json"
+    },
+    "body_base64": "eyJkaXN0aW5jdF9pZCI6ICJmbGFnLXVzZXIiLCAiZ3JvdXBzIjoge30sICJwZXJzb25fcHJvcGVydGllcyI6IHt9LCAiZ3JvdXBfcHJvcGVydGllcyI6IHt9LCAiZ2VvaXBfZGlzYWJsZSI6IHRydWUsICJkZXZpY2VfaWQiOiBudWxsLCAiZmxhZ19rZXlzX3RvX2V2YWx1YXRlIjogWyJuZXctY2hlY2tvdXQiXSwgInNlbnRfYXQiOiAiMjAyNi0xMi0wOVQxMTo1Mzo1Mi4yNjYyOTArMDA6MDAiLCAiYXBpX2tleSI6ICJwaGNfRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRTAwIn0=",
+    "body_text": "{\"distinct_id\": \"flag-user\", \"groups\": {}, \"person_properties\": {}, \"group_properties\": {}, \"geoip_disable\": true, \"device_id\": null, \"flag_keys_to_evaluate\": [\"new-checkout\"], \"sent_at\": \"2026-12-09T11:53:52.266290+00:00\", \"api_key\": \"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "flags": {},
+      "errorsWhileComputingFlags": false,
+      "quotaLimited": [],
+      "supportedCompression": ["gzip", "gzip-js"],
+      "hasFeatureFlags": false,
+      "sessionRecording": false,
+      "surveys": false
+    }
+  }
+}
