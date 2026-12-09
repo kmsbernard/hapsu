@@ -26,6 +26,29 @@ import {
 import type { Geo, NormalizeContext, PrivacySettings } from "../../../src/adapters/types.ts";
 import { expectSendable } from "../posthog/helpers.ts";
 
+// biome-ignore lint/suspicious/noExportsInTest: the row checker reads this literal; no test file imports it
+export const COVERED_ROWS = [
+  "6.3.mixpanel#event-kind-event-name",
+  "6.3.mixpanel#event-id",
+  "6.3.mixpanel#original-at-sent-at",
+  "6.3.mixpanel#distinct-id",
+  "6.3.mixpanel#distinct-id-kind",
+  "6.3.mixpanel#user-id",
+  "6.3.mixpanel#anonymous-id",
+  "6.3.mixpanel#view-name",
+  "6.3.mixpanel#page-host-page-path-referrer-host",
+  "6.3.mixpanel#session-id",
+  "6.3.mixpanel#platform-os-name-os-version-app-version",
+  "6.3.mixpanel#country-code",
+  "6.3.mixpanel#sdk-name-sdk-version",
+  "6.3.mixpanel#properties",
+  "6.3.mixpanel#traits",
+  "6.3.mixpanel#context",
+  "6.3.mixpanel#h1-hash-input-about",
+  "6.3.mixpanel#source-protocol-normalization-version",
+  "6.3.mixpanel#dropped",
+] as const;
+
 const RECEIVED = new Date("2026-12-09T12:00:00.000Z");
 const RECEIVED_SEC = RECEIVED.getTime() / 1000;
 const RECEIVED_MS = RECEIVED.getTime();
@@ -64,7 +87,7 @@ async function run(
 }
 
 describe("6.3.mixpanel row: event_kind / event_name", () => {
-  it("maps /track special events and regular track events, quarantining missing/empty/non-string event", async () => {
+  it("6.3.mixpanel#event-kind-event-name maps /track special events and regular track events, quarantining missing/empty/non-string event", async () => {
     const res = await run("track", [
       { event: "$identify", properties: { distinct_id: "u1", time: RECEIVED_SEC } },
       {
@@ -113,7 +136,7 @@ describe("6.3.mixpanel row: event_kind / event_name", () => {
 });
 
 describe("6.3.mixpanel row: event_id & h1: hash input about (spec 6.3.models)", () => {
-  it("uses $insert_id verbatim (c1: if >128 chars), else h1: when time is usable, else r1:", async () => {
+  it("6.3.mixpanel#event-id uses $insert_id verbatim (c1: if >128 chars), else h1: when time is usable, else r1:", async () => {
     const longId = "x".repeat(129);
     const res = await run("track", [
       {
@@ -172,7 +195,7 @@ describe("6.3.mixpanel row: event_id & h1: hash input about (spec 6.3.models)", 
     expect(expectedInput).toContain(`"original_at":"${String(floatSec)}"`);
   });
 
-  it("distinguishes h1: hashes via about keys on /track, /engage, and /groups", async () => {
+  it("6.3.mixpanel#h1-hash-input-about distinguishes h1: hashes via about keys on /track, /engage, and /groups", async () => {
     const trackPages = await run("track", [
       {
         event: "$mp_web_page_view",
@@ -222,7 +245,7 @@ describe("6.3.mixpanel row: event_id & h1: hash input about (spec 6.3.models)", 
 });
 
 describe("6.3.mixpanel row: original_at / sent_at", () => {
-  it("handles Unix seconds (truncated to us), Unix ms, ISO 8601, absent, invalid, and 30d/5m bounds", async () => {
+  it("6.3.mixpanel#original-at-sent-at handles Unix seconds (truncated to us), Unix ms, ISO 8601, absent, invalid, and 30d/5m bounds", async () => {
     const thirtyOneDaysAgo = RECEIVED_SEC - 31 * 86_400;
     const tenMinFuture = RECEIVED_SEC + 600;
     const res = await run("track", [
@@ -268,7 +291,7 @@ describe("6.3.mixpanel row: original_at / sent_at", () => {
 });
 
 describe("6.3.mixpanel rows: distinct_id, distinct_id_kind, user_id, anonymous_id, identity_edges (spec 6.3.models)", () => {
-  it("resolves /track distinct_id fallback order and placeholders, quarantining unresolvable or invalid IDs", async () => {
+  it("6.3.mixpanel#distinct-id resolves /track distinct_id fallback order and placeholders, quarantining unresolvable or invalid IDs", async () => {
     const res = await run("track", [
       // 0: explicit distinct_id ($device:)
       {
@@ -391,7 +414,7 @@ describe("6.3.mixpanel rows: distinct_id, distinct_id_kind, user_id, anonymous_i
     });
   });
 
-  it("ignores non-$device: $anon_distinct_id for client/unknown senders but accepts it for known server senders", async () => {
+  it("6.3.mixpanel#anonymous-id ignores non-$device: $anon_distinct_id for client/unknown senders but accepts it for known server senders", async () => {
     const res = await run("track", [
       // Client switching account A → B: must NOT set anonymous_id or emit edge
       {
@@ -648,7 +671,7 @@ describe("6.3.mixpanel rows: distinct_id, distinct_id_kind, user_id, anonymous_i
 });
 
 describe("6.3.mixpanel rows: sender class, platform, device columns, Geo, ip=0", () => {
-  it("classifies verified server SDKs, standalone native clients (amendment 13), web, RN, and unknown", async () => {
+  it("6.3.mixpanel#platform-os-name-os-version-app-version classifies verified server SDKs, standalone native clients (amendment 13), web, RN, and unknown", async () => {
     expect([...SERVER_LIBS].sort()).toEqual(["go", "jdk", "node", "php", "python", "ruby"]);
     expect([...CLIENT_LIBS.keys()].sort()).toEqual([
       "android",
@@ -772,7 +795,7 @@ describe("6.3.mixpanel rows: sender class, platform, device columns, Geo, ip=0",
     expect(res.events[8]?.context.hapsu).toBeUndefined();
   });
 
-  it("disables Geo and request-IP fallback when ip=0 even for client senders, and filters T1/XX", async () => {
+  it("6.3.mixpanel#country-code disables Geo and request-IP fallback when ip=0 even for client senders, and filters T1/XX", async () => {
     const ipZero = await run(
       "track",
       [{ event: "e", properties: { distinct_id: "u", mp_lib: "web" } }],
@@ -1139,5 +1162,551 @@ describe("6.3.mixpanel rows: view_name, page columns, context, properties, trait
     expect(Date.parse(res.events[1]?.occurred_at ?? "")).toBe(RECEIVED_MS - 9 * 3_600_000);
     expect(res.events[2]?.time_basis).toBe("reset_future");
     expect(Date.parse(res.events[2]?.occurred_at ?? "")).toBe(RECEIVED_MS);
+  });
+});
+
+describe("6.3.mixpanel explicit per-row contract coverage across /track, /engage, and /groups", () => {
+  it("6.3.mixpanel#event-id ignores $insert_id on /engage and /groups and uses ISO string time verbatim for h1:", async () => {
+    const isoTime = "2026-12-09T11:58:00.500000Z";
+    const trackIso = await run("track", [
+      { event: "click", properties: { distinct_id: "u1", time: isoTime } },
+      { event: "click", properties: { distinct_id: "u1", time: isoTime } },
+    ]);
+    expect(trackIso.events[0]?.event_id).toMatch(/^h1:[0-9a-f]{64}$/);
+    expect(trackIso.events[1]?.event_id).toBe(trackIso.events[0]?.event_id);
+
+    const engageWithInsertId = await run("engage", [
+      { $distinct_id: "u1", $insert_id: "should-not-be-used", $time: RECEIVED_SEC, $set: { a: 1 } },
+    ]);
+    expect(engageWithInsertId.events[0]?.event_id).toMatch(/^h1:[0-9a-f]{64}$/);
+    expect(engageWithInsertId.events[0]?.event_id).not.toBe("should-not-be-used");
+
+    const groupsWithInsertId = await run("groups", [
+      {
+        $group_key: "company",
+        $group_id: "acme",
+        $insert_id: "should-not-be-used",
+        $time: RECEIVED_SEC,
+        $set: { a: 1 },
+      },
+    ]);
+    expect(groupsWithInsertId.events[0]?.event_id).toMatch(/^h1:[0-9a-f]{64}$/);
+    expect(groupsWithInsertId.events[0]?.event_id).not.toBe("should-not-be-used");
+  });
+
+  it("6.3.mixpanel#original-at-sent-at applies the same $time rules and NULL sent_at on /engage and /groups", async () => {
+    const thirtyOneDaysAgo = RECEIVED_SEC - 31 * 86_400;
+    const tenMinFuture = RECEIVED_SEC + 600;
+
+    for (const routeKind of ["engage", "groups"] as const) {
+      const actor =
+        routeKind === "engage"
+          ? { $distinct_id: "u1" }
+          : { $group_key: "company", $group_id: "acme" };
+      const res = await run(routeKind, [
+        { ...actor, $time: 1796817590.3379877, $set: { k: 1 } },
+        { ...actor, $time: RECEIVED_MS - 5000, $set: { k: 2 } },
+        { ...actor, $time: "2026-12-09T11:59:00.123456Z", $set: { k: 3 } },
+        { ...actor, $set: { k: 4 } },
+        { ...actor, $time: "not-a-date", $set: { k: 5 } },
+        { ...actor, $time: thirtyOneDaysAgo, $set: { k: 6 } },
+        { ...actor, $time: tenMinFuture, $set: { k: 7 } },
+      ]);
+      expect(res.rejected, routeKind).toEqual([]);
+      expect(res.events, routeKind).toHaveLength(7);
+      for (const row of res.events) {
+        expect(row.sent_at, routeKind).toBeUndefined();
+      }
+      expect(res.events[0]?.original_at).toBe("2026-12-09T11:59:50.337987Z");
+      expect(res.events[0]?.time_basis).toBe("client");
+      expect(res.events[1]?.original_at).toBe("2026-12-09T11:59:55.000000Z");
+      expect(res.events[2]?.original_at).toBe("2026-12-09T11:59:00.123456Z");
+      expect(res.events[3]?.time_basis).toBe("received");
+      expect(res.events[4]?.time_basis).toBe("invalid");
+      expect(res.events[5]?.time_basis).toBe("reset_past");
+      expect(res.events[6]?.time_basis).toBe("reset_future");
+    }
+  });
+
+  it("6.3.mixpanel#distinct-id-kind classifies anonymous, user, unknown, and group across endpoints and enforces alias/$anon hygiene", async () => {
+    const track = await run("track", [
+      // $device: prefix is anonymous even on $identify
+      { event: "$identify", properties: { distinct_id: "$device:d1", time: RECEIVED_SEC } },
+      // non-$device: on $identify without $anon_distinct_id -> user, stored without edge
+      { event: "$identify", properties: { distinct_id: "u1", time: RECEIVED_SEC } },
+      // regular event with distinct_id === $user_id -> user
+      { event: "click", properties: { distinct_id: "u2", $user_id: "u2", time: RECEIVED_SEC } },
+      // server event with only distinct_id -> unknown
+      { event: "job", properties: { distinct_id: "u3", mp_lib: "python", time: RECEIVED_SEC } },
+      // $create_alias with missing alias -> stored without edge
+      { event: "$create_alias", properties: { distinct_id: "$device:d2", time: RECEIVED_SEC } },
+      // $create_alias with invalid alias -> quarantined
+      {
+        event: "$create_alias",
+        properties: { distinct_id: "$device:d2", alias: "bad\u0000id", time: RECEIVED_SEC },
+      },
+      // $identify with invalid $anon_id -> quarantined
+      {
+        event: "$identify",
+        properties: { distinct_id: "u4", $anon_id: { nope: 1 }, time: RECEIVED_SEC },
+      },
+    ]);
+    expect(track.events.map((e) => [e.distinct_id, e.distinct_id_kind])).toEqual([
+      ["$device:d1", "anonymous"],
+      ["u1", "user"],
+      ["u2", "user"],
+      ["u3", "unknown"],
+      ["$device:d2", "anonymous"],
+    ]);
+    expect(track.identityEdges).toEqual([]);
+    expect(track.rejected.map((r) => r.index)).toEqual([5, 6]);
+
+    // /engage: anonymous for $device:, user when matching $user_id, else unknown (no $identify rule); missing ID quarantines
+    const engage = await run("engage", [
+      { $distinct_id: "$device:d3", $set: { a: 1 } },
+      { $distinct_id: "u5", $user_id: "u5", $set: { a: 1 } },
+      { $distinct_id: "u6", $set: { a: 1 } },
+      { $set: { a: 1 } },
+    ]);
+    expect(engage.events.map((e) => [e.distinct_id, e.distinct_id_kind])).toEqual([
+      ["$device:d3", "anonymous"],
+      ["u5", "user"],
+      ["u6", "unknown"],
+    ]);
+    expect(engage.rejected).toEqual([
+      { index: 3, reason: MIXPANEL_REJECT_REASONS.missingDistinctId },
+    ]);
+
+    // /groups: always group
+    const groups = await run("groups", [
+      { $group_key: "company", $group_id: "acme", $set: { seats: 10 } },
+    ]);
+    expect(groups.events[0]?.distinct_id_kind).toBe("group");
+  });
+
+  it("6.3.mixpanel#user-id sets user_id from $user_id or non-$device: $identify distinct_id on /track, $user_id on /engage, and NULL on /groups", async () => {
+    const track = await run("track", [
+      { event: "e", properties: { distinct_id: "u1", $user_id: "u1", time: RECEIVED_SEC } },
+      { event: "$identify", properties: { distinct_id: "u2", time: RECEIVED_SEC } },
+      { event: "$identify", properties: { distinct_id: "$device:d1", time: RECEIVED_SEC } },
+      { event: "e", properties: { distinct_id: "u3", time: RECEIVED_SEC } },
+    ]);
+    expect(track.events.map((e) => e.user_id)).toEqual(["u1", "u2", undefined, undefined]);
+
+    const engage = await run("engage", [
+      { $distinct_id: "u1", $user_id: "u1", $set: { plan: "pro" } },
+      { $distinct_id: "u2", $set: { plan: "free" } },
+    ]);
+    expect(engage.events.map((e) => e.user_id)).toEqual(["u1", undefined]);
+
+    const groups = await run("groups", [
+      { $group_key: "company", $group_id: "acme", $user_id: "ignored", $set: { seats: 5 } },
+    ]);
+    expect(groups.events[0]?.user_id).toBeUndefined();
+    expect(groups.events[0]?.anonymous_id).toBeUndefined();
+  });
+
+  it("6.3.mixpanel#view-name maps current_page_title only on $mp_page_view and leaves it NULL on $mp_web_page_view, track, /engage, and /groups", async () => {
+    const track = await run("track", [
+      {
+        event: "$mp_page_view",
+        properties: { distinct_id: "u1", current_page_title: "Checkout", time: RECEIVED_SEC },
+      },
+      {
+        event: "$mp_web_page_view",
+        properties: { distinct_id: "u1", current_page_title: "Pricing", time: RECEIVED_SEC },
+      },
+      {
+        event: "button_clicked",
+        properties: { distinct_id: "u1", current_page_title: "Home", time: RECEIVED_SEC },
+      },
+    ]);
+    expect(track.events[0]?.view_name).toBe("Checkout");
+    expect(track.events[1]?.view_name).toBeUndefined();
+    expect((track.events[1]?.context.page as Record<string, unknown> | undefined)?.title).toBe(
+      "Pricing",
+    );
+    expect(track.events[2]?.view_name).toBeUndefined();
+
+    const engage = await run("engage", [
+      { $distinct_id: "u1", current_page_title: "Ignored", $set: { plan: "pro" } },
+    ]);
+    const groups = await run("groups", [
+      { $group_key: "company", $group_id: "acme", current_page_title: "Ignored" },
+    ]);
+    expect(engage.events[0]?.view_name).toBeUndefined();
+    expect(groups.events[0]?.view_name).toBeUndefined();
+  });
+
+  it("6.3.mixpanel#page-host-page-path-referrer-host derives host/path/referrer on /track with fallbacks and $direct→NULL, and NULL on /engage and /groups", async () => {
+    const track = await run("track", [
+      {
+        event: "$mp_web_page_view",
+        properties: {
+          distinct_id: "u1",
+          $current_url: "https://App.Example.COM:8443/docs/intro?a=1#top",
+          current_url_path: "/logical",
+          $referring_domain: "Ref.Other.Test:8080",
+          $referrer: "https://fallback.test/page",
+          time: RECEIVED_SEC,
+        },
+      },
+      {
+        event: "$mp_web_page_view",
+        properties: {
+          distinct_id: "u1",
+          current_url_path: "/only-path",
+          $referrer: "https://Only.Referrer.Test/in",
+          time: RECEIVED_SEC,
+        },
+      },
+      {
+        event: "$mp_web_page_view",
+        properties: {
+          distinct_id: "u1",
+          $referring_domain: "$direct",
+          $referrer: "$direct",
+          time: RECEIVED_SEC,
+        },
+      },
+    ]);
+    expect(track.events[0]).toMatchObject({
+      page_host: "app.example.com",
+      page_path: "/docs/intro",
+      referrer_host: "ref.other.test",
+    });
+    expect(track.events[1]?.page_host).toBeUndefined();
+    expect(track.events[1]?.page_path).toBe("/only-path");
+    expect(track.events[1]?.referrer_host).toBe("only.referrer.test");
+    expect(track.events[2]?.referrer_host).toBeUndefined();
+
+    const engage = await run("engage", [{ $distinct_id: "u1", $set: { a: 1 } }]);
+    const groups = await run("groups", [{ $group_key: "company", $group_id: "acme" }]);
+    for (const row of [engage.events[0], groups.events[0]]) {
+      expect(row?.page_host).toBeUndefined();
+      expect(row?.page_path).toBeUndefined();
+      expect(row?.referrer_host).toBeUndefined();
+    }
+  });
+
+  it("6.3.mixpanel#session-id always leaves session_id NULL across /track (even with $mp_session_id), /engage, and /groups", async () => {
+    const track = await run("track", [
+      {
+        event: "tap",
+        properties: { distinct_id: "u1", $mp_session_id: "ephemeral-rn-js", time: RECEIVED_SEC },
+      },
+    ]);
+    const engage = await run("engage", [
+      { $distinct_id: "u1", $mp_session_id: "s2", $set: { a: 1 } },
+    ]);
+    const groups = await run("groups", [
+      { $group_key: "company", $group_id: "acme", $mp_session_id: "s3" },
+    ]);
+    expect(track.events[0]?.session_id).toBeUndefined();
+    expect(engage.events[0]?.session_id).toBeUndefined();
+    expect(groups.events[0]?.session_id).toBeUndefined();
+  });
+
+  it("6.3.mixpanel#sdk-name-sdk-version maps mp_lib and $lib_version on /track and leaves both NULL on /engage and /groups", async () => {
+    const track = await run("track", [
+      {
+        event: "e",
+        properties: {
+          distinct_id: "u1",
+          mp_lib: "web",
+          $lib_version: "2.87.0",
+          time: RECEIVED_SEC,
+        },
+      },
+    ]);
+    expect(track.events[0]?.sdk_name).toBe("web");
+    expect(track.events[0]?.sdk_version).toBe("2.87.0");
+
+    const engage = await run("engage", [
+      {
+        $distinct_id: "u1",
+        mp_lib: "web",
+        $lib_version: "2.87.0",
+        $set: { mp_lib: "web", $lib_version: "2.87.0" },
+      },
+    ]);
+    const groups = await run("groups", [
+      { $group_key: "company", $group_id: "acme", mp_lib: "python", $lib_version: "5.6.0" },
+    ]);
+    for (const row of [engage.events[0], groups.events[0]]) {
+      expect(row?.sdk_name).toBeUndefined();
+      expect(row?.sdk_version).toBeUndefined();
+      expect(row?.platform).toBe("unknown");
+      expect(row?.os_name).toBeUndefined();
+      expect(row?.country_code).toBeUndefined();
+    }
+  });
+
+  it("6.3.mixpanel#properties retains unmoved/non-dropped keys on /track and non-$set operations plus extra keys on /engage and /groups", async () => {
+    const track = await run("track", [
+      {
+        event: "$identify",
+        properties: {
+          distinct_id: "u1",
+          $identified_id: "u1",
+          $anon_distinct_id: "$device:d1",
+          $anon_id: "$device:d0",
+          $referring_domain: "example.test",
+          $initial_referrer: "https://init.test",
+          $browser: "Chrome",
+          $carrier: "KT",
+          time: RECEIVED_SEC,
+          $os: "iOS",
+          custom_flag: true,
+        },
+      },
+      {
+        event: "$create_alias",
+        properties: { distinct_id: "$device:d1", alias: "u1", time: RECEIVED_SEC },
+      },
+    ]);
+    expect(track.events[0]?.properties).toEqual({
+      $identified_id: "u1",
+      $anon_distinct_id: "$device:d1",
+      $anon_id: "$device:d0",
+      $referring_domain: "example.test",
+      $initial_referrer: "https://init.test",
+      $browser: "Chrome",
+      $carrier: "KT",
+      custom_flag: true,
+    });
+    expect(track.events[1]?.properties).toEqual({ alias: "u1" });
+
+    // /engage and /groups: non-$set ops + extra top-level keys, and no-op record still stored
+    const engage = await run("engage", [
+      { $distinct_id: "u1", $add: { score: 2 }, custom_top: "keep" },
+      { $distinct_id: "u2" },
+    ]);
+    expect(engage.events[0]?.properties).toEqual({ $add: { score: 2 }, custom_top: "keep" });
+    expect(engage.events[0]?.traits).toBeUndefined();
+    expect(engage.events[1]?.properties).toEqual({});
+    expect(engage.events[1]?.traits).toBeUndefined();
+
+    const groups = await run("groups", [
+      { $group_key: "company", $group_id: "acme", $unset: ["old_col"], extra_meta: 42 },
+      { $group_key: "company", $group_id: "beta" },
+    ]);
+    expect(groups.events[0]?.properties).toEqual({ $unset: ["old_col"], extra_meta: 42 });
+    expect(groups.events[1]?.properties).toEqual({});
+    expect(groups.events[1]?.traits).toBeUndefined();
+  });
+
+  it("6.3.mixpanel#traits is NULL on /track and stores $set verbatim (including SDK keys) on /engage and /groups", async () => {
+    const track = await run("track", [
+      { event: "click", properties: { distinct_id: "u1", $set: { plan: "pro" } } },
+    ]);
+    expect(track.events[0]?.traits).toBeUndefined();
+
+    const engage = await run("engage", [
+      {
+        $distinct_id: "u1",
+        $set: {
+          plan: "pro",
+          $os: "iOS",
+          $browser: "Safari",
+          $ios_app_version: "2.0",
+          $android_os: "Android",
+          mp_lib: "web",
+        },
+      },
+      { $distinct_id: "u2", $add: { visits: 1 } },
+    ]);
+    expect(engage.events[0]?.traits).toEqual({
+      plan: "pro",
+      $os: "iOS",
+      $browser: "Safari",
+      $ios_app_version: "2.0",
+      $android_os: "Android",
+      mp_lib: "web",
+    });
+    expect(engage.events[1]?.traits).toBeUndefined();
+
+    const groups = await run("groups", [
+      { $group_key: "company", $group_id: "acme", $set: { tier: "enterprise", seats: 25 } },
+      { $group_key: "company", $group_id: "beta", $add: { seats: 1 } },
+    ]);
+    expect(groups.events[0]?.traits).toEqual({ tier: "enterprise", seats: 25 });
+    expect(groups.events[1]?.traits).toBeUndefined();
+  });
+
+  it("6.3.mixpanel#context moves only listed Segment paths on /track, device.id/ip on /engage, and groupId/hapsu.group_type on /groups", async () => {
+    const track = await run(
+      "track",
+      [
+        {
+          event: "$mp_web_page_view",
+          properties: {
+            distinct_id: "u1",
+            $os: "iOS",
+            $os_version: "18.1",
+            $app_version_string: "3.2.1",
+            $app_build_number: "420",
+            $device_id: "dev-ctx-1",
+            $manufacturer: "Apple",
+            $model: "iPhone16,2",
+            $screen_width: 393,
+            $screen_height: 852,
+            mp_lib: "web",
+            $lib_version: "2.87.0",
+            $current_url: "https://app.test/home",
+            current_url_path: "/home",
+            current_url_search: "?x=1",
+            $referrer: "https://ref.test/",
+            current_page_title: "Home",
+            utm_source: "news",
+            utm_medium: "email",
+            utm_campaign: "q4",
+            utm_term: "hapsu",
+            utm_content: "cta",
+            $browser: "Safari",
+            time: RECEIVED_SEC,
+          },
+        },
+      ],
+      { privacy: { collectIp: true, collectUserAgent: true, stripUrlQuery: false } },
+    );
+    expect(track.events[0]?.context).toEqual({
+      os: { name: "iOS", version: "18.1" },
+      app: { version: "3.2.1", build: "420" },
+      device: { id: "dev-ctx-1", manufacturer: "Apple", model: "iPhone16,2" },
+      screen: { width: 393, height: 852 },
+      library: { name: "web", version: "2.87.0" },
+      page: {
+        url: "https://app.test/home",
+        path: "/home",
+        search: "?x=1",
+        referrer: "https://ref.test/",
+        title: "Home",
+      },
+      campaign: {
+        source: "news",
+        medium: "email",
+        name: "q4",
+        term: "hapsu",
+        content: "cta",
+      },
+      ip: "198.51.100.42",
+      hapsu: { geo: { region: "Seoul", city: "Seoul" } },
+    });
+    // Moved keys are not copied into properties; unlisted $browser stays in properties.
+    expect(track.events[0]?.properties).toEqual({ $browser: "Safari" });
+
+    // /engage context: only device.id and ip (when collectIp is on)
+    const engageIpOn = await run(
+      "engage",
+      [{ $distinct_id: "u1", $device_id: "dev-eng", $ip: "203.0.113.9", $set: { a: 1 } }],
+      { privacy: { collectIp: true, collectUserAgent: true, stripUrlQuery: false } },
+    );
+    expect(engageIpOn.events[0]?.context).toEqual({
+      device: { id: "dev-eng" },
+      ip: "203.0.113.9",
+    });
+    const engageIpOff = await run("engage", [
+      { $distinct_id: "u1", $device_id: "dev-eng", $ip: "203.0.113.9", $set: { a: 1 } },
+    ]);
+    expect(engageIpOff.events[0]?.context).toEqual({ device: { id: "dev-eng" } });
+
+    // /groups context: groupId and hapsu.group_type
+    const groups = await run("groups", [
+      { $group_key: "company", $group_id: "acme", $set: { seats: 5 } },
+    ]);
+    expect(groups.events[0]?.context).toEqual({
+      groupId: "acme",
+      hapsu: { group_type: "company" },
+    });
+  });
+
+  it("6.3.mixpanel#source-protocol-normalization-version stamps mixpanel and current NORMALIZATION_VERSION on /track, /engage, and /groups", async () => {
+    const track = await run("track", [{ event: "e", properties: { distinct_id: "u1" } }]);
+    const engage = await run("engage", [{ $distinct_id: "u1", $set: { a: 1 } }]);
+    const groups = await run("groups", [
+      { $group_key: "company", $group_id: "acme", $set: { a: 1 } },
+    ]);
+
+    for (const row of [track.events[0], engage.events[0], groups.events[0]]) {
+      expect(row?.source_protocol).toBe("mixpanel");
+      expect(row?.normalization_version).toBe(NORMALIZATION_VERSION);
+    }
+  });
+
+  it("6.3.mixpanel#dropped drops token, $mp_metadata, top-level id/extras, distinct_id/$user_id, and ip/$ip from properties across all three endpoints", async () => {
+    const parseAndNormalize = async (routeKind: MixpanelRouteKind, records: unknown[]) => {
+      const parsed = parseMixpanelBody(
+        routeKind,
+        {
+          method: "POST",
+          path: `/${routeKind}`,
+          query: new URLSearchParams(),
+          headers: new Headers({ "content-type": "application/json" }),
+        },
+        new TextEncoder().encode(JSON.stringify(records)),
+      );
+      expect(parsed.ok, routeKind).toBe(true);
+      if (!parsed.ok) throw new Error(parsed.error.detail);
+      const result = await normalizeMixpanel(parsed.payload, {
+        projectId: "proj_mp",
+        receivedAt: RECEIVED,
+        geo: SEOUL,
+        clientIp: "198.51.100.42",
+        privacy: DEFAULT_PRIVACY,
+      });
+      expectSendable(result);
+      return result;
+    };
+
+    const track = await parseAndNormalize("track", [
+      {
+        event: "e",
+        id: 123,
+        $mp_metadata: { $mp_event_id: "abc" },
+        unknown_top_level: "drop-me",
+        properties: {
+          token: "secret-tok",
+          distinct_id: "u1",
+          $user_id: "u1",
+          ip: "203.0.113.10",
+          keep: "yes",
+        },
+      },
+    ]);
+    expect(track.events[0]?.properties).toEqual({ keep: "yes" });
+    expect(JSON.stringify(track.events[0])).not.toContain("secret-tok");
+    expect(JSON.stringify(track.events[0])).not.toContain("drop-me");
+    expect(JSON.stringify(track.events[0])).not.toContain("203.0.113.10");
+
+    const engage = await parseAndNormalize("engage", [
+      {
+        $token: "secret-eng",
+        $mp_metadata: { $mp_event_id: "def" },
+        id: 456,
+        $distinct_id: "u1",
+        $user_id: "u1",
+        $ip: "203.0.113.11",
+        $set: { plan: "pro" },
+      },
+    ]);
+    expect(engage.events[0]?.properties).toEqual({});
+    expect(JSON.stringify(engage.events[0])).not.toContain("secret-eng");
+    expect(JSON.stringify(engage.events[0])).not.toContain("203.0.113.11");
+
+    const groups = await parseAndNormalize("groups", [
+      {
+        $token: "secret-grp",
+        $mp_metadata: { $mp_event_id: "ghi" },
+        id: 789,
+        $group_key: "company",
+        $group_id: "acme",
+        $ip: "203.0.113.12",
+        $set: { seats: 5 },
+      },
+    ]);
+    expect(groups.events[0]?.properties).toEqual({});
+    expect(JSON.stringify(groups.events[0])).not.toContain("secret-grp");
+    expect(JSON.stringify(groups.events[0])).not.toContain("203.0.113.12");
   });
 });

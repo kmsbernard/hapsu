@@ -8,6 +8,9 @@ import {
 } from "../../../src/adapters/mixpanel/parse.ts";
 import type { RequestInfo } from "../../../src/adapters/types.ts";
 
+// biome-ignore lint/suspicious/noExportsInTest: the row checker reads this literal; no test file imports it
+export const COVERED_ROWS = ["6.2.mixpanel#body", "6.2.mixpanel#write-key"] as const;
+
 const enc = new TextEncoder();
 
 function reqInfo(
@@ -43,7 +46,7 @@ describe("Mixpanel body decoding by content (spec 6.2.mixpanel)", () => {
     properties: { token: "tok-1", distinct_id: "u1", note: "한글 😀" },
   };
 
-  it("decodes (1) direct JSON array or object with leading whitespace regardless of Content-Type", () => {
+  it("6.2.mixpanel#body decodes (1) direct JSON array or object with leading whitespace regardless of Content-Type", () => {
     const arr = parseMixpanelBody(
       "track",
       reqInfo({ headers: { "content-type": "text/plain" } }),
@@ -127,7 +130,7 @@ describe("Mixpanel body decoding by content (spec 6.2.mixpanel)", () => {
 });
 
 describe("Mixpanel write key extraction and order (spec 6.2.mixpanel)", () => {
-  it("resolves project from first record only: [] and [null, valid] fail missing_write_key", () => {
+  it("6.2.mixpanel#write-key resolves project from first record only: [] and [null, valid] fail missing_write_key", () => {
     const valid = { event: "e", properties: { token: "tok-1", distinct_id: "u1" } };
 
     for (const payload of [[], [null, valid], [{ event: "e", properties: {} }, valid]]) {

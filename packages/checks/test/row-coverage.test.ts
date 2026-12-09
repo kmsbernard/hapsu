@@ -205,8 +205,11 @@ describe("decision tables in the repository", () => {
     const audit = loadRowAudit(repoRoot);
     expect(audit.problems).toEqual([]);
     expect(audit.tables.map((table) => table.id)).toEqual([...ROW_COVERAGE_IDS]);
-    expect(audit.rows.some((id) => id.startsWith("6.2.mixpanel"))).toBe(false);
-    expect(audit.rows.some((id) => id.startsWith("6.3.mixpanel"))).toBe(false);
+    for (const id of ["6.2.mixpanel", "6.2.mixpanel-responses", "6.3.mixpanel"]) {
+      const table = audit.tables.find((entry) => entry.id === id);
+      expect(table?.rows.length).toBeGreaterThan(0);
+      expect(table?.waived).toEqual([]);
+    }
     for (const table of audit.tables) {
       expect(new Set([...table.covered, ...table.waived])).toEqual(new Set(table.rows));
     }

@@ -26,12 +26,10 @@
  * - The first time a slug appears in a table it is used as-is. The next time is <slug>-2,
  *   then <slug>-3, counting in source order. Example: two cells "Present" are
  *   6.3.time#present and 6.3.time#present-2.
- * - Only the decision tables in ROW_COVERAGE_IDS are checked. Mixpanel's tables
- *   (6.2.mixpanel, 6.2.mixpanel-responses, 6.3.mixpanel) stay out of that set: they are
- *   waived at the id level until F7, so their rows are not parsed and get no per-row waiver.
- *   6.2.mixpanel-responses is the 6.2 response table. 6.3.revenuecat-names is the event-name
- *   table; event_kind / event_name rows of the mapping tables are rows of those tables.
- *   6.2.webhooks is the RevenueCat rule table. 6.9.rows is the import rule table.
+ * - Only the decision tables in ROW_COVERAGE_IDS are checked. 6.2.mixpanel-responses is the
+ *   6.2 Mixpanel response table. 6.3.revenuecat-names is the event-name table; event_kind /
+ *   event_name rows of the mapping tables are rows of those tables. 6.2.webhooks is the
+ *   RevenueCat rule table. 6.9.rows is the import rule table.
  * - A test file that asserts rows exports COVERED_ROWS, an array of row-id string literals
  *   (`export const COVERED_ROWS = ["6.3.time#present"] as const`). The same shape in Python
  *   is COVERED_ROWS = ["6.3.time#present"]. An id counts only when that file exercises it:
@@ -73,15 +71,17 @@ export const ROW_WAIVERS_REL = "docs/spec-row-waivers.json";
 
 /**
  * Decision tables checked row by row (G-04).
- * Mixpanel, including its response table, is absent on purpose (id-level waiver until F7).
  */
 export const ROW_COVERAGE_IDS = [
+  "6.2.mixpanel",
+  "6.2.mixpanel-responses",
   "6.2.posthog-v1",
   "6.2.posthog-v1-responses",
   "6.2.webhooks",
   "6.3.time",
   "6.3.segment-posthog",
   "6.3.posthog-v1",
+  "6.3.mixpanel",
   "6.3.revenuecat",
   "6.3.revenuecat-names",
   "6.9.rows",
