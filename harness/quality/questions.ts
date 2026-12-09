@@ -219,14 +219,9 @@ FROM signup s LEFT JOIN touch t ON t.person_id = s.person_id AND t.rn = 1 GROUP 
   {
     id: "q06",
     title: "Web visitors by external referrer host — the guide's traffic-source recipe as written",
-    knownGap: {
-      task: "D14",
-      protocols: ["posthog"],
-      reason:
-        "The recipe counts `distinct_id`. posthog-js repeats the arrival referrer on every event of the visit, so a visitor who signs up during that visit is counted under the anonymous ID and again under the account ID.",
-    },
-    sql: (ctx) => `SELECT e.referrer_host, approx_distinct(e.distinct_id) FROM hapsu.events e
-WHERE ${scope(ctx)} AND e.event_kind = 'page' AND e.platform = 'web'
+    sql: (ctx) => `WITH ${FIRST_EDGE}
+SELECT e.referrer_host, approx_distinct(${PERSON}) FROM ${MERGED}
+WHERE ${scope(ctx)} AND e.distinct_id_kind <> 'group' AND e.event_kind = 'page' AND e.platform = 'web'
   AND e.referrer_host IS NOT NULL AND e.referrer_host <> e.page_host GROUP BY 1`,
     expected: ({ scenario }) => visitorsByReferrer(scenario),
   },
@@ -319,16 +314,13 @@ FROM purchases p LEFT JOIN home h ON h.person_id = p.person_id AND h.rn = 1 GROU
   {
     id: "q10",
     title: 'Users on the pro plan now — the guide\'s "Latest user traits" recipe as written',
-    knownGap: {
-      task: "D14",
-      reason:
-        "The recipe takes each user's latest row that has any traits; a later identify without `plan` (every login sends one) hides the plan.",
-    },
-    sql: (ctx) => `SELECT COUNT(*) FROM (
-  SELECT e.distinct_id, json_get_str(e.traits, 'plan') AS plan FROM hapsu.events e
-  WHERE ${scope(ctx)} AND e.event_kind <> 'group' AND e.traits IS NOT NULL
+    sql: (ctx) => `WITH ${FIRST_EDGE}
+SELECT COUNT(*) FROM (
+  SELECT ${PERSON} AS person_id, json_get_str(e.traits, 'plan') AS plan FROM ${MERGED}
+  WHERE ${scope(ctx)} AND e.distinct_id_kind <> 'group' AND e.event_kind <> 'group'
+    AND json_get_str(e.traits, 'plan') IS NOT NULL
   QUALIFY ROW_NUMBER() OVER (
-    PARTITION BY e.project_id, e.distinct_id ORDER BY e.occurred_at DESC, e.received_at DESC
+    PARTITION BY e.project_id, ${PERSON} ORDER BY e.occurred_at DESC, e.received_at DESC
   ) = 1
 ) latest WHERE plan = 'pro'`,
     expected: ({ scenario }) => [[scenario.persons.filter((p) => p.plan === "pro").length]],

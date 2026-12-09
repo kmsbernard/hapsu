@@ -151,6 +151,10 @@ describe("get_schema", () => {
       "web",
       "sessions",
       "active_users",
+      "user_traits",
+      "groups",
+      "attribution",
+      "backend_geo",
       "revenuecat",
       "limits",
     ]);
@@ -179,6 +183,53 @@ describe("get_schema", () => {
     expect(text("revenuecat")).toContain("environment");
     expect(text("revenuecat")).toContain("negative for refunds");
     expect(text("revenuecat")).toContain("rc_initial_purchase_event");
+    // D14 (#66): fixed traits/traffic recipes, four missing recipes, and PostHog backend notes.
+    expect(text("distinct_id")).toContain("distinct_id_kind = 'unknown'");
+    expect(text("web")).toContain("merged persons");
+    expect(text("active_users")).toContain("platform <> 'server'");
+    expect(text("active_users")).toContain("posthog-python set()");
+    expect(text("user_traits")).toContain("$set_once");
+    expect(text("user_traits")).toContain("$unset");
+    expect(text("user_traits")).toContain("posthog-python set()");
+    expect(text("groups")).toContain("context.hapsu.groups");
+    expect(text("groups")).toContain("event_kind = 'group'");
+    expect(text("attribution")).toContain("first-touch");
+    expect(text("backend_geo")).toContain("country_code = NULL");
+    expect(text("backend_geo")).toContain("distinct_id_kind = 'unknown'");
+  });
+
+  it("the D14 fixed and added recipes exclude synthetic group actors and merge persons", () => {
+    const webTraffic = guide.find((g) => g.topic === "web")?.sql?.[1] ?? "";
+    expect(webTraffic).toContain("LEFT JOIN first_edge");
+    expect(webTraffic).toContain("approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS visitors");
+    expect(webTraffic).toContain("e.distinct_id_kind <> 'group'");
+
+    const clientActive = guide.find((g) => g.topic === "active_users")?.sql?.[1] ?? "";
+    expect(clientActive).toContain("e.platform <> 'server'");
+    expect(clientActive).toContain("e.distinct_id_kind <> 'group'");
+
+    const userTraits = guide.find((g) => g.topic === "user_traits")?.sql?.[0] ?? "";
+    expect(userTraits).toContain("LEFT JOIN first_edge");
+    expect(userTraits).toContain("e.distinct_id_kind <> 'group'");
+    expect(userTraits).toContain("e.event_kind <> 'group'");
+    expect(userTraits).toContain("json_get_str(e.traits, 'plan') IS NOT NULL");
+
+    const groupSqls = guide.find((g) => g.topic === "groups")?.sql ?? [];
+    expect(groupSqls).toHaveLength(2);
+    expect(groupSqls[0]).toContain("json_get_str(e.context, 'hapsu', 'groups', 'company')");
+    expect(groupSqls[0]).toContain("e.distinct_id_kind <> 'group'");
+    expect(groupSqls[1]).toContain("e.event_kind = 'group'");
+    expect(groupSqls[1]).toContain("json_get_str(e.context, 'groupId')");
+    expect(groupSqls[1]?.match(/e\.distinct_id_kind <> 'group'/g)).toHaveLength(2);
+
+    const attribution = guide.find((g) => g.topic === "attribution")?.sql?.[0] ?? "";
+    expect(attribution).toContain("json_get_str(e.context, 'campaign', 'source')");
+    expect(attribution.match(/e\.distinct_id_kind <> 'group'/g)).toHaveLength(2);
+
+    const backendGeo = guide.find((g) => g.topic === "backend_geo")?.sql?.[0] ?? "";
+    expect(backendGeo).toContain("e.platform <> 'server'");
+    expect(backendGeo).toContain("e.country_code IS NOT NULL");
+    expect(backendGeo.match(/e\.distinct_id_kind <> 'group'/g)).toHaveLength(2);
   });
 
   it("the revenuecat examples filter on source_protocol, production environment, and deduplicate per event_id", () => {

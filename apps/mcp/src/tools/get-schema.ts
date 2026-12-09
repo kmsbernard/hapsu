@@ -131,6 +131,8 @@ export function schemaGuide(namespace: string): GuideTopic[] {
 )`;
   const merged = (indent: string) =>
     `FROM ${ev} e\n${indent}LEFT JOIN first_edge fe\n${indent}  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id`;
+  const e7 = (indent: string) =>
+    `e.${INGEST_TS} >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'\n${indent}  AND e.occurred_at >= now() - INTERVAL '7 days'`;
   const e30 = (indent: string) =>
     `e.${INGEST_TS} >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'\n${indent}  AND e.occurred_at >= now() - INTERVAL '30 days'`;
 
@@ -181,7 +183,10 @@ ORDER BY events DESC`,
         "whether a distinct_id is a user, anonymous, unknown person ID, or a synthetic group actor ('group', " +
         "used by Mixpanel /groups rows and PostHog $groupidentify rows whose distinct_id is $<group_type>_<group_key>). " +
         "Always add distinct_id_kind <> 'group' when filtering or counting users so synthetic group actors never " +
-        `collide with user accounts. To see one person across anonymous and account IDs, merge through ${ed} ` +
+        "collide with user accounts. Backend PostHog rows (such as posthog-python) do not send $is_identified and " +
+        "therefore have distinct_id_kind = 'unknown' (with user_id and anonymous_id NULL): never filter " +
+        "distinct_id_kind = 'user' when you want backend events — filter distinct_id_kind <> 'group' instead. " +
+        `To see one person across anonymous and account IDs, merge through ${ed} ` +
         "(topic identity_merge) or call resolve_identity.",
       sql: [
         `SELECT project_id, COUNT(DISTINCT distinct_id) AS users
@@ -432,8 +437,12 @@ ORDER BY users DESC`,
         "page calls fills them too, so add platform = 'web' when you mean browsers only. Group pages by page_host and page_path " +
         "together. referrer_host is the referrer as the SDK reports it, and the protocols differ: Segment " +
         "reports the document the browser came from, so inside a visit it is the site itself; PostHog reports " +
-        "the referrer the visit arrived with and repeats it on every event of the visit. For traffic sources " +
-        "keep rows where it differs from page_host and count visitors, not events. NULL referrer_host means a direct " +
+        "the referrer the visit arrived with and repeats it on every event of the visit. Because posthog-js " +
+        "repeats that arrival referrer after a visitor signs up during the same visit, counting raw distinct_id " +
+        "double-counts signed-up visitors (once under the anonymous ID and again under the account ID). For " +
+        "external traffic sources, keep rows where referrer_host IS NOT NULL AND referrer_host <> page_host " +
+        "and count merged persons (topic identity_merge, with distinct_id_kind <> 'group'), not raw events or " +
+        "raw distinct_id. NULL referrer_host means a direct " +
         "visit or a browser that sent no referrer. The columns are the normalized page: host and path " +
         "both come from the page URL. context.page.path is the path as the SDK reports it and can differ " +
         "(a logical or unmasked path, or the browser's path beside a canonical link's URL), so group " +
@@ -446,16 +455,21 @@ ORDER BY users DESC`,
        approx_distinct(event_id) AS views, approx_distinct(distinct_id) AS visitors
 FROM ${ev}
 WHERE ${last7}
+  AND distinct_id_kind <> 'group'
   AND event_kind = 'page'
+  AND platform = 'web'
 GROUP BY 1, 2, 3
 ORDER BY views DESC`,
-        `SELECT project_id, referrer_host, json_get_str(context, 'campaign', 'source') AS utm_source,
-       approx_distinct(distinct_id) AS visitors
-FROM ${ev}
-WHERE ${last7}
-  AND event_kind = 'page'
-  AND referrer_host IS NOT NULL
-  AND referrer_host <> page_host
+        `WITH ${firstEdge}
+SELECT e.project_id, e.referrer_host, json_get_str(e.context, 'campaign', 'source') AS utm_source,
+       approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS visitors
+${merged("")}
+WHERE ${e7("")}
+  AND e.distinct_id_kind <> 'group'
+  AND e.event_kind = 'page'
+  AND e.platform = 'web'
+  AND e.referrer_host IS NOT NULL
+  AND e.referrer_host <> e.page_host
 GROUP BY 1, 2, 3
 ORDER BY visitors DESC`,
       ],
@@ -534,9 +548,11 @@ ORDER BY project_id, device_id, occurred_at, event_id`,
         "An active user is a person who did something the project counts as use, so the list of qualifying " +
         "events belongs to the project: ask for it or propose one from list_events. Counting every row " +
         "overstates activity, because SDKs send events of their own (PostHog names its own with a leading " +
-        "'$', for example '$feature_flag_called'; lifecycle events such as 'Application Opened' have no " +
-        "prefix), and identify, group and alias rows are bookkeeping. Always exclude synthetic group actors " +
-        "(distinct_id_kind <> 'group'). The '$' prefix is a hint, not a rule: " +
+        "'$', for example '$feature_flag_called', and posthog-python set() stores a track row named '$set'; " +
+        "lifecycle events such as 'Application Opened' have no prefix), and identify, group and alias rows " +
+        "are bookkeeping. Server SDK events and webhooks carry platform = 'server' and can fire when a user " +
+        "never opened the app: add platform <> 'server' for client-only activity (second example). Always " +
+        "exclude synthetic group actors (distinct_id_kind <> 'group'). The '$' prefix is a hint, not a rule: " +
         "an app may use it too. Count merged people (topic identity_merge), per project, over the whole range " +
         "at once (topic unique_counts).",
       sql: [
@@ -548,6 +564,220 @@ WHERE ${e30("")}
   AND e.event_kind IN ('track', 'screen', 'page')
   AND e.event_name IN ('Order Completed', 'Product Viewed', '$screen', '$pageview')
 GROUP BY e.project_id`,
+        `WITH ${firstEdge}
+SELECT e.project_id, DATE_TRUNC('day', e.occurred_at) AS utc_day,
+       approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS client_active_persons
+${merged("")}
+WHERE ${e30("")}
+  AND e.distinct_id_kind <> 'group'
+  AND e.platform <> 'server'
+  AND e.event_kind IN ('track', 'screen', 'page')
+  AND e.event_name NOT IN ('$feature_flag_called', 'Application Opened')
+GROUP BY 1, 2
+ORDER BY 1, 2`,
+      ],
+    },
+    {
+      topic: "user_traits",
+      text:
+        "Hapsu is append-only (no mutable profile table), and each row's traits JSON contains only the keys " +
+        "sent in that call. Never filter only on traits IS NOT NULL: a later login identify sending {name} " +
+        "without plan hides an earlier plan. Instead, merge persons through first_edge, exclude synthetic group " +
+        "actors (distinct_id_kind <> 'group') and group events (event_kind <> 'group', whose traits hold group " +
+        "attributes), filter on the specific key being non-null with its typed getter (e.g. " +
+        "json_get_str(e.traits, 'plan') IS NOT NULL), and keep the latest row per merged person with QUALIFY " +
+        "ROW_NUMBER(). Do not filter event_kind = 'identify': posthog-python set() stores a track row named " +
+        "'$set' (with platform = 'server' and distinct_id_kind = 'unknown'), PostHog capture(..., $set=...) " +
+        "writes traits on track rows, and RevenueCat puts subscriber_attributes in traits on track rows. " +
+        "traits holds only overwrite-semantics updates ($set / Segment identify traits). PostHog and Mixpanel " +
+        "$set_once operations stay in properties.$set_once (first-write-wins: read the earliest row where " +
+        "json_get_str(e.properties, '$set_once', '<key>') IS NOT NULL, ORDER BY e.occurred_at ASC, " +
+        "e.received_at ASC). PostHog and Mixpanel $unset operations stay in properties.$unset (a JSON array of " +
+        "cleared key names) and write nothing to traits: if your app uses $unset, compare the key's latest " +
+        "traits timestamp against the latest row whose properties.$unset clears that key.",
+      sql: [
+        `WITH ${firstEdge}
+SELECT e.project_id,
+       COALESCE(fe.to_id, e.distinct_id) AS person_id,
+       e.occurred_at AS traits_updated_at,
+       json_get_str(e.traits, 'plan') AS plan
+${merged("")}
+WHERE ${e30("")}
+  AND e.distinct_id_kind <> 'group'
+  AND e.event_kind <> 'group'
+  AND json_get_str(e.traits, 'plan') IS NOT NULL
+QUALIFY ROW_NUMBER() OVER (
+  PARTITION BY e.project_id, COALESCE(fe.to_id, e.distinct_id)
+  ORDER BY e.occurred_at DESC, e.received_at DESC
+) = 1
+ORDER BY traits_updated_at DESC`,
+      ],
+    },
+    {
+      topic: "groups",
+      text:
+        "Account-level (company/group) analysis differs by protocol. PostHog SDKs attach active groups ($groups) " +
+        "to every event, and Hapsu stores them in context.hapsu.groups as {group_type: group_key}: read " +
+        "json_get_str(e.context, 'hapsu', 'groups', 'company') directly in one scan (first example). Segment's " +
+        "group() call records membership on an event_kind = 'group' row with context.groupId, while subsequent " +
+        "track events do not repeat groupId: join merged persons' deduplicated events to their event_kind = " +
+        "'group' rows with a.occurred_at >= m.joined_at (second example; widen the memberships window if users " +
+        "joined earlier). Keep e.distinct_id_kind <> 'group' on person scans so synthetic group actors " +
+        "(PostHog server $groupidentify and Mixpanel /groups rows) are excluded from person counts. Group " +
+        "attributes live in traits on event_kind = 'group' rows keyed by (project_id, json_get_str(context, " +
+        "'groupId')).",
+      sql: [
+        `WITH ${firstEdge}
+SELECT e.project_id,
+       COALESCE(json_get_str(e.context, 'hapsu', 'groups', 'company'), '(none)') AS company_id,
+       approx_distinct(e.event_id) AS events,
+       approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS active_persons
+${merged("")}
+WHERE ${e30("")}
+  AND e.distinct_id_kind <> 'group'
+  AND e.event_kind = 'track'
+  AND e.event_name = 'Note Created'
+GROUP BY 1, 2
+ORDER BY events DESC`,
+        `WITH ${firstEdge},
+memberships AS (
+  SELECT e.project_id,
+         COALESCE(fe.to_id, e.distinct_id) AS person_id,
+         json_get_str(e.context, 'groupId') AS company_id,
+         e.occurred_at AS joined_at,
+         ROW_NUMBER() OVER (
+           PARTITION BY e.project_id, COALESCE(fe.to_id, e.distinct_id)
+           ORDER BY e.occurred_at, e.received_at
+         ) AS rn
+  ${merged("  ")}
+  WHERE ${e30("  ")}
+    AND e.distinct_id_kind <> 'group'
+    AND e.event_kind = 'group'
+    AND json_get_str(e.context, 'groupId') IS NOT NULL
+),
+actions AS (
+  SELECT e.project_id,
+         COALESCE(fe.to_id, e.distinct_id) AS person_id,
+         e.event_id,
+         MIN(e.occurred_at) AS occurred_at
+  ${merged("  ")}
+  WHERE ${e30("  ")}
+    AND e.distinct_id_kind <> 'group'
+    AND e.event_kind = 'track'
+    AND e.event_name = 'Note Created'
+  GROUP BY 1, 2, 3
+)
+SELECT a.project_id,
+       COALESCE(m.company_id, '(none)') AS company_id,
+       COUNT(*) AS events,
+       approx_distinct(a.person_id) AS active_persons
+FROM actions a
+LEFT JOIN memberships m
+  ON m.project_id = a.project_id
+ AND m.person_id = a.person_id
+ AND m.rn = 1
+ AND a.occurred_at >= m.joined_at
+GROUP BY 1, 2
+ORDER BY events DESC`,
+      ],
+    },
+    {
+      topic: "attribution",
+      text:
+        "For first-touch attribution, browser SDKs read utm_* query parameters from the current URL into " +
+        "context.campaign.*, so only the landing page view carries them (usually while anonymous, before " +
+        "identify). Merge persons with first_edge, find each person's earliest web page view (rn = 1 ordered " +
+        "by occurred_at, received_at), and LEFT JOIN converting persons to that first touch. Keep " +
+        "e.distinct_id_kind <> 'group' on both scans.",
+      sql: [
+        `WITH ${firstEdge},
+first_touch AS (
+  SELECT e.project_id,
+         COALESCE(fe.to_id, e.distinct_id) AS person_id,
+         json_get_str(e.context, 'campaign', 'source') AS utm_source,
+         e.referrer_host,
+         ROW_NUMBER() OVER (
+           PARTITION BY e.project_id, COALESCE(fe.to_id, e.distinct_id)
+           ORDER BY e.occurred_at, e.received_at
+         ) AS rn
+  ${merged("  ")}
+  WHERE ${e30("  ")}
+    AND e.distinct_id_kind <> 'group'
+    AND e.event_kind = 'page'
+    AND e.platform = 'web'
+),
+signups AS (
+  SELECT e.project_id,
+         COALESCE(fe.to_id, e.distinct_id) AS person_id
+  ${merged("  ")}
+  WHERE ${e30("  ")}
+    AND e.distinct_id_kind <> 'group'
+    AND e.event_kind = 'track'
+    AND e.event_name = 'Signed Up'
+  GROUP BY 1, 2
+)
+SELECT s.project_id,
+       COALESCE(t.utm_source, '(none)') AS utm_source,
+       COUNT(*) AS signed_up_persons
+FROM signups s
+LEFT JOIN first_touch t
+  ON t.project_id = s.project_id
+ AND t.person_id = s.person_id
+ AND t.rn = 1
+GROUP BY 1, 2
+ORDER BY signed_up_persons DESC`,
+      ],
+    },
+    {
+      topic: "backend_geo",
+      text:
+        "Server SDK events (platform = 'server', such as analytics-python or posthog-python) always have " +
+        "country_code = NULL so the server's data center is never mistaken for the user's location (RevenueCat " +
+        "webhooks are the exception: they fill country_code from the store account). Backend PostHog rows also " +
+        "carry distinct_id_kind = 'unknown' (not 'user'). To break down backend events by buyer country, " +
+        "deduplicate the backend events by (project_id, event_id) on merged persons and LEFT JOIN to each " +
+        "person's client events where platform <> 'server' AND country_code IS NOT NULL (ORDER BY occurred_at " +
+        "ASC for first observed country, or DESC for most recent). Keep e.distinct_id_kind <> 'group' on both " +
+        "scans.",
+      sql: [
+        `WITH ${firstEdge},
+purchases AS (
+  SELECT e.project_id,
+         COALESCE(fe.to_id, e.distinct_id) AS person_id,
+         e.event_id,
+         json_get_float(e.properties, 'revenue') AS revenue
+  ${merged("  ")}
+  WHERE ${e30("  ")}
+    AND e.distinct_id_kind <> 'group'
+    AND e.event_kind = 'track'
+    AND e.event_name = 'Subscription Started'
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY e.project_id, e.event_id ORDER BY e.received_at) = 1
+),
+person_country AS (
+  SELECT e.project_id,
+         COALESCE(fe.to_id, e.distinct_id) AS person_id,
+         e.country_code,
+         ROW_NUMBER() OVER (
+           PARTITION BY e.project_id, COALESCE(fe.to_id, e.distinct_id)
+           ORDER BY e.occurred_at, e.received_at
+         ) AS rn
+  ${merged("  ")}
+  WHERE ${e30("  ")}
+    AND e.distinct_id_kind <> 'group'
+    AND e.platform <> 'server'
+    AND e.country_code IS NOT NULL
+)
+SELECT p.project_id,
+       COALESCE(c.country_code, '(unknown)') AS country_code,
+       COUNT(*) AS purchases,
+       SUM(p.revenue) AS revenue
+FROM purchases p
+LEFT JOIN person_country c
+  ON c.project_id = p.project_id
+ AND c.person_id = p.person_id
+ AND c.rn = 1
+GROUP BY 1, 2
+ORDER BY revenue DESC`,
       ],
     },
     {
@@ -634,7 +864,9 @@ export const getSchemaTool = defineTool({
     "__ingest_ts range, distinct_id as the only user key, at-least-once deduplication (counts vs sums), the " +
     "identity merge CTE, query cost (CTEs are rescanned per reference), the two-scan funnel, exact vs " +
     "approximate unique counts, the context dialect, the typed JSON getters, web pages and traffic sources, " +
-    "sessions, active users and RevenueCat webhook revenue queries. Static and free; no input.",
+    "sessions, active users (including client-only activity), user traits ($set/$set_once/$unset), account/group " +
+    "analysis, first-touch attribution, backend event country joins, and RevenueCat webhook revenue queries. " +
+    "Static and free; no input.",
   input: z.strictObject({}),
   cacheTtlSeconds: null,
   async handler(_input, ctx) {
