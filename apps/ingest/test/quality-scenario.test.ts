@@ -100,6 +100,7 @@ describe("analysis quality: the stored rows answer for what the simulated app di
       const rowChecks = runRowChecks({
         scenario,
         renderer,
+        batches,
         events,
         edges,
         statuses,

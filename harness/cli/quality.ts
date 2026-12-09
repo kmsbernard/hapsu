@@ -5,19 +5,22 @@ import path from "node:path";
 import {
   buildScenario,
   type CheckResult,
+  deliver,
   FULL_PERSONS,
   QUALITY_RENDERERS,
   QUESTIONS,
   type QualityDump,
+  type Question,
+  type QuestionContext,
   type Row,
   sameRows,
 } from "../quality/index.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
-type Outcome = "PASS" | "FAIL" | "KNOWN_GAP" | "GAP_CLOSED" | "NOT_RUN";
+export type Outcome = "PASS" | "FAIL" | "KNOWN_GAP" | "GAP_CLOSED" | "NOT_RUN";
 
-interface QuestionOutcome {
+export interface QuestionOutcome {
   readonly id: string;
   readonly title: string;
   readonly outcome: Outcome;
@@ -26,12 +29,91 @@ interface QuestionOutcome {
   readonly note?: string | undefined;
 }
 
-interface ProtocolReport {
+export interface ProtocolReport {
   readonly protocol: string;
   readonly persons: number;
   readonly requests: number;
   readonly rowChecks: readonly CheckResult[];
   readonly questions: readonly QuestionOutcome[];
+}
+
+export interface EvaluatedQueryResult {
+  readonly rows?: readonly Row[];
+  readonly error?: string;
+}
+
+/**
+ * Classifies one evaluated SQL question against the simulation ground truth (`question.expected`).
+ * When a protocol-limitation `knownGap` declares `expectedUnderLimitation`, disagreement with
+ * ground truth is classified as `KNOWN_GAP` ONLY when the SQL result equals that constrained
+ * prediction; arbitrary wrong answers are `FAIL`.
+ */
+export function classifyQuestionOutcome(
+  question: Question,
+  ctx: QuestionContext,
+  result: EvaluatedQueryResult | undefined,
+): QuestionOutcome {
+  const want = question.expected(ctx);
+  if (!result) return { id: question.id, title: question.title, outcome: "NOT_RUN", want };
+  const right = result.rows !== undefined && sameRows(result.rows, want);
+  const gap =
+    question.knownGap && (question.knownGap.protocols?.includes(ctx.protocol) ?? true)
+      ? question.knownGap
+      : undefined;
+
+  let outcome: Outcome;
+  if (result.rows === undefined) {
+    // A query that does not run is a failure even where a wrong answer is expected.
+    outcome = "FAIL";
+  } else if (gap) {
+    if (gap.expectedUnderLimitation) {
+      if (right) {
+        outcome = "PASS";
+      } else {
+        const constrained = gap.expectedUnderLimitation(ctx);
+        outcome = sameRows(result.rows, constrained) ? "KNOWN_GAP" : "FAIL";
+      }
+    } else {
+      outcome = right ? "GAP_CLOSED" : "KNOWN_GAP";
+    }
+  } else {
+    outcome = right ? "PASS" : "FAIL";
+  }
+
+  const note =
+    result.error ??
+    (outcome === "KNOWN_GAP"
+      ? `${gap?.expectedUnderLimitation ? "protocol limitation" : "work plan"} (${gap?.task}): ${gap?.reason}`
+      : outcome === "GAP_CLOSED"
+        ? `answers correctly now: remove knownGap (${gap?.task}) from harness/quality/questions.ts`
+        : outcome === "FAIL" && gap?.expectedUnderLimitation && result.rows !== undefined
+          ? `disagrees with both simulation truth and bounded ${gap.task} protocol limitation`
+          : undefined);
+
+  return { id: question.id, title: question.title, outcome, got: result.rows, want, note };
+}
+
+/** Computes the CLI exit code (0=pass/bounded-known-gap, 1=fail/gap-closed, 2=SQL not run). */
+export function computeQualityExitCode(
+  reports: readonly ProtocolReport[],
+  flags: {
+    readonly replayFailed?: boolean;
+    readonly missingDump?: boolean;
+    readonly evaluatorFailed?: boolean;
+  } = {},
+): number {
+  const outcomes = reports.flatMap((r) => r.questions.map((q) => q.outcome));
+  const rowFailures = reports.flatMap((r) =>
+    r.rowChecks.filter((c) => c.outcome === "FAIL" || c.outcome === "GAP_CLOSED"),
+  );
+  const failed =
+    Boolean(flags.replayFailed) ||
+    Boolean(flags.missingDump) ||
+    Boolean(flags.evaluatorFailed) ||
+    rowFailures.length > 0 ||
+    outcomes.some((o) => o === "FAIL" || o === "GAP_CLOSED");
+  const notRun = outcomes.some((o) => o === "NOT_RUN");
+  return failed ? 1 : notRun ? 2 : 0;
 }
 
 function flag(args: readonly string[], name: string): string | undefined {
@@ -101,11 +183,13 @@ export function runQuality(args: readonly string[]): number {
       continue;
     }
     const run = JSON.parse(fs.readFileSync(runFile, "utf8")) as QualityDump;
-    const ctx = {
+    const batches = deliver(scenario, renderer.delivery);
+    const ctx: QuestionContext = {
       protocol: renderer.protocol,
       projectId: renderer.projectId,
       scenario,
       traits: renderer.traits,
+      batches,
     };
     const queries = QUESTIONS.map((q) => ({ id: q.id, sql: q.sql(ctx) }));
     fs.writeFileSync(path.join(dir, "queries.json"), JSON.stringify(queries, null, 1));
@@ -129,37 +213,7 @@ export function runQuality(args: readonly string[]): number {
         evaluatorFailed = true;
       }
     }
-    const questions = QUESTIONS.map((q): QuestionOutcome => {
-      const want = q.expected(ctx);
-      const result = results.get(q.id);
-      if (!result) return { id: q.id, title: q.title, outcome: "NOT_RUN", want };
-      const right = result.rows !== undefined && sameRows(result.rows, want);
-      const gap =
-        q.knownGap && (q.knownGap.protocols?.includes(renderer.protocol) ?? true)
-          ? q.knownGap
-          : undefined;
-      // A query that does not run is a failure even where a wrong answer is expected.
-      const outcome: Outcome =
-        result.rows === undefined
-          ? "FAIL"
-          : gap
-            ? right
-              ? gap.protocolLimitation
-                ? "PASS"
-                : "GAP_CLOSED"
-              : "KNOWN_GAP"
-            : right
-              ? "PASS"
-              : "FAIL";
-      const note =
-        result.error ??
-        (outcome === "KNOWN_GAP"
-          ? `${gap?.protocolLimitation ? "protocol limitation" : "work plan"} (${gap?.task}): ${gap?.reason}`
-          : outcome === "GAP_CLOSED"
-            ? `answers correctly now: remove knownGap (${gap?.task}) from harness/quality/questions.ts`
-            : undefined);
-      return { id: q.id, title: q.title, outcome, got: result.rows, want, note };
-    });
+    const questions = QUESTIONS.map((q) => classifyQuestionOutcome(q, ctx, results.get(q.id)));
     reports.push({
       protocol: renderer.protocol,
       persons: run.persons,
@@ -175,14 +229,13 @@ export function runQuality(args: readonly string[]): number {
     (c) => c.outcome === "FAIL" || c.outcome === "GAP_CLOSED",
   );
   const rowKnownGaps = rowChecksAll.filter((c) => c.outcome === "KNOWN_GAP");
-  const failed =
-    replay.status !== 0 ||
-    missingDump ||
-    evaluatorFailed ||
-    rowFailures.length > 0 ||
-    outcomes.some((o) => o === "FAIL" || o === "GAP_CLOSED");
+  const code = computeQualityExitCode(reports, {
+    replayFailed: replay.status !== 0,
+    missingDump,
+    evaluatorFailed,
+  });
+  const failed = code === 1;
   const notRun = outcomes.some((o) => o === "NOT_RUN");
-  const code = failed ? 1 : notRun ? 2 : 0;
 
   fs.writeFileSync(
     path.join(outDir, "report.json"),

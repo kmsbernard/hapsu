@@ -1,3 +1,12 @@
+export {
+  actionsInMixpanelScope,
+  type ExpectedWebUntimedRecord,
+  expectedMixpanelWebUntimedDeliveries,
+  firstSendAtByMid,
+  isMixpanelUntimedPrimaryAction,
+  type PredictedActionTime,
+  predictedMixpanelActionTime,
+} from "./mixpanel-limitation.ts";
 export { QUESTIONS, type Question, type QuestionContext, type Row, sameRows } from "./questions.ts";
 export { QUALITY_RENDERERS } from "./renderers/index.ts";
 export {

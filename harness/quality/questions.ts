@@ -6,8 +6,14 @@
  * `first_edge` merge, typed JSON getters, deduplication by `event_id`); harness/quality/evaluate.py
  * runs it on DuckDB with those functions emulated. Add a question by appending to `QUESTIONS`.
  */
+import {
+  actionsInMixpanelScope,
+  expectedMixpanelWebUntimedDeliveries,
+  firstSendAtByMid,
+  predictedMixpanelActionTime,
+} from "./mixpanel-limitation.ts";
 import { expectedDistinctEventCount } from "./row-checks.ts";
-import type { Action, ProtocolTraits, Scenario } from "./types.ts";
+import type { Action, DeliveryBatch, ProtocolTraits, Scenario } from "./types.ts";
 
 export type Row = readonly (string | number | null)[];
 
@@ -17,6 +23,8 @@ export interface QuestionContext {
   readonly projectId: string;
   readonly scenario: Scenario;
   readonly traits: ProtocolTraits;
+  /** Delivered batches for `scenario` (used to bound protocol-limitation expectations). */
+  readonly batches?: readonly DeliveryBatch[];
 }
 
 export interface Question {
@@ -26,7 +34,7 @@ export interface Question {
   expected(ctx: QuestionContext): Row[];
   /**
    * The question is known to get a wrong answer today, and why. It is reported as KNOWN_GAP
-   * instead of FAIL; for fixable gaps (`protocolLimitation` absent/false), once it passes the
+   * instead of FAIL; for fixable gaps (`expectedUnderLimitation` absent), once it passes the
    * run fails with GAP_CLOSED until this marker is removed.
    */
   readonly knownGap?: {
@@ -35,11 +43,13 @@ export interface Question {
     /** Renderers the gap applies to; all of them when absent. */
     readonly protocols?: readonly string[];
     /**
-     * True for an inherent wire-protocol limitation rather than a fixable Hapsu bug. When a
-     * smaller population/seed happens not to hit the edge case, it reports PASS rather than
-     * GAP_CLOSED so both CI (`--persons 120`) and full (`--persons 400`) runs behave cleanly.
+     * Exact constrained result predicted strictly by an inherent wire-protocol limitation
+     * (never loosening `expected`, which remains the independent simulation truth). When set,
+     * a result disagreeing with `expected` is classified as `KNOWN_GAP` ONLY if it equals
+     * `expectedUnderLimitation(ctx)`; any other wrong answer is `FAIL`. When a smaller seed
+     * happens to match `expected`, it reports `PASS` rather than `GAP_CLOSED`.
      */
-    readonly protocolLimitation?: boolean;
+    expectedUnderLimitation?(ctx: QuestionContext): Row[];
   };
 }
 
@@ -138,6 +148,39 @@ function multiDeviceAccounts(scenario: Scenario): string[] {
     .map((p) => p.userId as string);
 }
 
+/** Exact Mixpanel per-platform distinct event_id counts under §6.3 wire limitations. */
+function mixpanelPlatformCountsUnderLimitation(ctx: QuestionContext): Map<string, number> {
+  const { scenario } = ctx;
+  const batches = ctx.batches ?? [];
+  const sendAtByMid = firstSendAtByMid(batches);
+  const inWindow = (t: number) => t >= scenario.startMs && t < scenario.endMs;
+  const counts = new Map<string, number>();
+  const add = (platform: string) => counts.set(platform, (counts.get(platform) ?? 0) + 1);
+
+  for (const a of scenario.actions) {
+    const sendAt = sendAtByMid.get(a.mid);
+    const primaryTime = predictedMixpanelActionTime(a, sendAt).occurredAt;
+    const companionTime = a.device.type === "web" ? (sendAt ?? a.at) : primaryTime;
+    if (a.kind === "group") {
+      if (inWindow(primaryTime)) add("unknown");
+      if (Object.keys(a.traits).length > 0 && inWindow(companionTime)) add("unknown");
+    } else if (a.kind === "identify") {
+      if (a.device.type === "server") {
+        if (inWindow(primaryTime)) add("unknown");
+      } else {
+        if (inWindow(primaryTime)) add(a.device.type);
+        if (Object.keys(a.traits).length > 0 && inWindow(companionTime)) add("unknown");
+      }
+    } else if (inWindow(primaryTime)) {
+      add(a.device.type);
+    }
+  }
+  for (const delivery of expectedMixpanelWebUntimedDeliveries(batches)) {
+    if (delivery.retry && inWindow(delivery.sendAt)) add("unknown");
+  }
+  return counts;
+}
+
 export const QUESTIONS: readonly Question[] = [
   {
     id: "q01",
@@ -149,9 +192,14 @@ export const QUESTIONS: readonly Question[] = [
     knownGap: {
       task: "spec §6.3",
       reason:
-        "Mixpanel Web 2.87.0 /engage and /groups omit $insert_id and $time, so retried requests store distinct r1: IDs",
+        "Mixpanel Web 2.87.0 /engage and /groups omit $insert_id and $time, so retried requests store distinct r1: IDs (and skewed clocks follow Row 2)",
       protocols: ["mixpanel"],
-      protocolLimitation: true,
+      expectedUnderLimitation: (ctx) => {
+        const counts = mixpanelPlatformCountsUnderLimitation(ctx);
+        let total = 0;
+        for (const n of counts.values()) total += n;
+        return [[total]];
+      },
     },
   },
   {
@@ -175,7 +223,12 @@ FROM ${MERGED} WHERE ${scope(ctx)} AND ${ACTIVE} GROUP BY 1`,
       reason:
         "Mixpanel sends no wire sent_at, so skewed client clocks shift active events onto the wrong UTC day",
       protocols: ["mixpanel"],
-      protocolLimitation: true,
+      expectedUnderLimitation: (ctx) => {
+        const sendAtByMid = firstSendAtByMid(ctx.batches ?? []);
+        return distinctBy(actionsInMixpanelScope(ctx.scenario, sendAtByMid).filter(isActive), (a) =>
+          day(predictedMixpanelActionTime(a, sendAtByMid.get(a.mid)).occurredAt),
+        );
+      },
     },
   },
   {
@@ -301,7 +354,27 @@ SELECT COUNT(*), SUM(d1), SUM(d7) FROM per_person`,
       reason:
         "Mixpanel sends no wire sent_at, so skewed client clocks can shift day-1/day-7 cohort activity across a UTC day boundary",
       protocols: ["mixpanel"],
-      protocolLimitation: true,
+      expectedUnderLimitation: (ctx) => {
+        const sendAtByMid = firstSendAtByMid(ctx.batches ?? []);
+        const kept = actionsInMixpanelScope(ctx.scenario, sendAtByMid);
+        const activeDays = new Map<string, Set<string>>();
+        for (const a of kept.filter(isActive)) {
+          const t = predictedMixpanelActionTime(a, sendAtByMid.get(a.mid)).occurredAt;
+          activeDays.set(a.personId, (activeDays.get(a.personId) ?? new Set()).add(day(t)));
+        }
+        let size = 0;
+        let d1 = 0;
+        let d7 = 0;
+        for (const a of kept) {
+          if (a.name !== "Signed Up") continue;
+          const t = predictedMixpanelActionTime(a, sendAtByMid.get(a.mid)).occurredAt;
+          const signupDay = Math.floor(t / DAY) * DAY;
+          size++;
+          if (activeDays.get(a.personId)?.has(day(signupDay + DAY))) d1++;
+          if (activeDays.get(a.personId)?.has(day(signupDay + 7 * DAY))) d7++;
+        }
+        return [[size, d1, d7]];
+      },
     },
   },
   {
@@ -471,7 +544,8 @@ SELECT SUM(is_start) FROM marked`,
       reason:
         "Mixpanel Web 2.87.0 /engage and /groups omit $insert_id and $time, so retried requests inflate platform='unknown' distinct event_id counts",
       protocols: ["mixpanel"],
-      protocolLimitation: true,
+      expectedUnderLimitation: (ctx) =>
+        [...mixpanelPlatformCountsUnderLimitation(ctx)].map(([k, n]) => [k, n]),
     },
   },
   {
@@ -559,7 +633,38 @@ WHERE ${scope(ctx)} AND ${PERSON} IN (${["", ...multiDeviceAccounts(ctx.scenario
       reason:
         "Mixpanel Web 2.87.0 /engage omits $insert_id and $time, so retried Web profile updates can inflate a multi-device account's distinct event_id count",
       protocols: ["mixpanel"],
-      protocolLimitation: true,
+      expectedUnderLimitation: (ctx) => {
+        const { scenario } = ctx;
+        const batches = ctx.batches ?? [];
+        const sendAtByMid = firstSendAtByMid(batches);
+        const inWindow = (t: number) => t >= scenario.startMs && t < scenario.endMs;
+        const wanted = new Set(multiDeviceAccounts(scenario));
+        const userOf = new Map(scenario.persons.map((p) => [p.id, p.userId]));
+        const counts = new Map<string, number>();
+        for (const a of scenario.actions) {
+          const u = userOf.get(a.personId);
+          if (!u || !wanted.has(u)) continue;
+          const sendAt = sendAtByMid.get(a.mid);
+          const primaryTime = predictedMixpanelActionTime(a, sendAt).occurredAt;
+          if (inWindow(primaryTime)) counts.set(u, (counts.get(u) ?? 0) + 1);
+          if (
+            a.kind === "identify" &&
+            a.device.type !== "server" &&
+            Object.keys(a.traits).length > 0
+          ) {
+            const companionTime = a.device.type === "web" ? (sendAt ?? a.at) : primaryTime;
+            if (inWindow(companionTime)) counts.set(u, (counts.get(u) ?? 0) + 1);
+          }
+        }
+        for (const delivery of expectedMixpanelWebUntimedDeliveries(batches)) {
+          if (!delivery.retry || delivery.eventKind !== "identify" || !inWindow(delivery.sendAt)) {
+            continue;
+          }
+          const u = userOf.get(delivery.personId);
+          if (u && wanted.has(u)) counts.set(u, (counts.get(u) ?? 0) + 1);
+        }
+        return [...counts].map(([k, n]) => [k, n]);
+      },
     },
   },
 ];
