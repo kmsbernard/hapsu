@@ -3,10 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  attributedScenario,
   buildScenario,
   type CheckResult,
   deliver,
   FULL_PERSONS,
+  limitationReasons,
   QUALITY_RENDERERS,
   QUESTIONS,
   type QualityDump,
@@ -47,6 +49,12 @@ export interface EvaluatedQueryResult {
  * When a protocol-limitation `knownGap` declares `expectedUnderLimitation`, disagreement with
  * ground truth is classified as `KNOWN_GAP` ONLY when the SQL result equals that constrained
  * prediction; arbitrary wrong answers are `FAIL`.
+ *
+ * The identity situations no protocol can show (`identity-limitation.ts`: a phone kept without a
+ * reset, a browser linked by the backend alone on PostHog) are predicted for every question the
+ * same way: the expectation (or the protocol-limitation prediction) recomputed on the scenario
+ * rewritten to the person each row is attributed to. A wrong answer equal to that is
+ * `KNOWN_GAP`; any other wrong answer is `FAIL`.
  */
 export function classifyQuestionOutcome(
   question: Question,
@@ -61,10 +69,34 @@ export function classifyQuestionOutcome(
       ? question.knownGap
       : undefined;
 
+  // Tried only when neither the truth nor a protocol limitation alone explains the answer.
+  const limited = attributedScenario(ctx.scenario, ctx.traits);
+  const matchesProtocolGap =
+    result.rows !== undefined &&
+    gap?.expectedUnderLimitation !== undefined &&
+    sameRows(result.rows, gap.expectedUnderLimitation(ctx));
+  let identityGap: string | undefined;
+  if (!right && !matchesProtocolGap && result.rows !== undefined && limited !== ctx.scenario) {
+    const limitedCtx: QuestionContext = { ...ctx, scenario: limited };
+    const predicted = gap?.expectedUnderLimitation
+      ? gap.expectedUnderLimitation(limitedCtx)
+      : question.expected(limitedCtx);
+    if (sameRows(result.rows, predicted)) {
+      identityGap = [
+        ...limitationReasons(ctx.scenario, ctx.traits),
+        ...(gap?.expectedUnderLimitation
+          ? [`protocol limitation (${gap.task}): ${gap.reason}`]
+          : []),
+      ].join("; ");
+    }
+  }
+
   let outcome: Outcome;
   if (result.rows === undefined) {
     // A query that does not run is a failure even where a wrong answer is expected.
     outcome = "FAIL";
+  } else if (identityGap !== undefined) {
+    outcome = "KNOWN_GAP";
   } else if (gap) {
     if (gap.expectedUnderLimitation) {
       if (right) {
@@ -82,13 +114,15 @@ export function classifyQuestionOutcome(
 
   const note =
     result.error ??
-    (outcome === "KNOWN_GAP"
-      ? `${gap?.expectedUnderLimitation ? "protocol limitation" : "work plan"} (${gap?.task}): ${gap?.reason}`
-      : outcome === "GAP_CLOSED"
-        ? `answers correctly now: remove knownGap (${gap?.task}) from harness/quality/questions.ts`
-        : outcome === "FAIL" && gap?.expectedUnderLimitation && result.rows !== undefined
-          ? `disagrees with both simulation truth and bounded ${gap.task} protocol limitation`
-          : undefined);
+    (identityGap !== undefined
+      ? identityGap
+      : outcome === "KNOWN_GAP"
+        ? `${gap?.expectedUnderLimitation ? "protocol limitation" : "work plan"} (${gap?.task}): ${gap?.reason}`
+        : outcome === "GAP_CLOSED"
+          ? `answers correctly now: remove knownGap (${gap?.task}) from harness/quality/questions.ts`
+          : outcome === "FAIL" && gap?.expectedUnderLimitation && result.rows !== undefined
+            ? `disagrees with both simulation truth and bounded ${gap.task} protocol limitation`
+            : undefined);
 
   return { id: question.id, title: question.title, outcome, got: result.rows, want, note };
 }

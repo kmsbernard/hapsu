@@ -135,8 +135,13 @@ function visitorsByReferrer(scenario: Scenario): Row[] {
   );
 }
 
-/** Up to ten accounts that used at least two devices, for the timeline question. */
-function multiDeviceAccounts(scenario: Scenario): string[] {
+/**
+ * Up to ten accounts that used at least two devices, for the timeline question. Picked from the
+ * simulation even when asked of a scenario rewritten by `identity-limitation.ts`, so the SQL and
+ * both expectations ask about the same accounts.
+ */
+function multiDeviceAccounts(given: Scenario): string[] {
+  const scenario = given.truth ?? given;
   const devices = new Map<string, Set<string>>();
   for (const a of scenario.actions) {
     if (!a.anonymousId) continue;
@@ -406,11 +411,24 @@ home AS (
 SELECT h.country_code, SUM(p.revenue)
 FROM purchases p LEFT JOIN home h ON h.person_id = p.person_id AND h.rn = 1 GROUP BY 1`,
     expected: ({ scenario }) => {
-      const country = new Map(scenario.persons.map((p) => [p.id, p.country]));
-      const sums = new Map<string, number>();
+      // The truth: the buyer's own country. On a scenario rewritten to what the rows can show
+      // (`identity-limitation.ts`), the country of the earliest call with one that is
+      // attributed to the buyer's account, as the SQL picks it.
+      const country = new Map<string, string | null>(
+        scenario.persons.map((p) => [p.id, p.country]),
+      );
+      if (scenario.truth) {
+        country.clear();
+        for (const a of [...scenario.actions].sort((x, y) => x.at - y.at)) {
+          if (a.device.country !== null && !country.has(a.personId)) {
+            country.set(a.personId, a.device.country);
+          }
+        }
+      }
+      const sums = new Map<string | null, number>();
       for (const a of scenario.actions) {
         if (a.name !== "Subscription Started") continue;
-        const c = country.get(a.personId) as string;
+        const c = country.get(a.personId) ?? null;
         sums.set(c, (sums.get(c) ?? 0) + (a.props.revenue as number));
       }
       return [...sums];
@@ -510,6 +528,28 @@ SELECT SUM(is_start) FROM marked`,
     expected: ({ scenario }) => [
       [new Set(scenario.actions.map((a) => a.sessionId).filter((s) => s !== null)).size],
     ],
+    knownGap: {
+      task: "spec §6.3",
+      reason:
+        "a Mixpanel $identify that switches accounts without reset() carries the previous account as $anon_distinct_id, so its row has no anonymous_id and the guide's session fallback (COALESCE(anonymous_id, distinct_id)) counts it as a session of its own",
+      protocols: ["mixpanel"],
+      expectedUnderLimitation: (ctx) => {
+        const { scenario } = ctx;
+        const sendAtByMid = firstSendAtByMid(ctx.batches ?? []);
+        const inWindow = (t: number) => t >= scenario.startMs && t < scenario.endMs;
+        const switches = scenario.actions.filter(
+          (a) =>
+            a.kind === "identify" &&
+            a.replacedUserId !== null &&
+            a.device.type !== "server" &&
+            inWindow(predictedMixpanelActionTime(a, sendAtByMid.get(a.mid)).occurredAt),
+        ).length;
+        const sessions = new Set(
+          scenario.actions.map((a) => a.sessionId).filter((s) => s !== null),
+        );
+        return [[sessions.size + switches]];
+      },
+    },
   },
   {
     id: "q14",

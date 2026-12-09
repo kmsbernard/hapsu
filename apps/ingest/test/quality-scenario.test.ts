@@ -124,6 +124,17 @@ describe("analysis quality: the stored rows answer for what the simulated app di
       // Read by the Node-side reporter (harness/reporters/quality-reporter.ts).
       (task.meta as { qualityDump?: QualityDump }).qualityDump = dump;
 
+      // Issue #67: backend events with both IDs reach the edge stream as `observed` edges where
+      // the server SDK has an anonymous-ID field (Segment, Mixpanel) and nowhere else, and every
+      // row lands where the identity prediction says (no-reset handover included). Strict: never
+      // a known gap.
+      const observed = edges.filter((e) => e.edge_type === "observed").length;
+      if (renderer.traits.serverAnonymousId) expect(observed).toBeGreaterThan(0);
+      else expect(observed).toBe(0);
+      for (const id of ["r12", "r13"]) {
+        expect(rowChecks.find((c) => c.id === id)?.outcome, id).toBe("PASS");
+      }
+
       const failed = rowChecks.filter((c) => c.outcome === "FAIL" || c.outcome === "GAP_CLOSED");
       expect(
         failed.map(

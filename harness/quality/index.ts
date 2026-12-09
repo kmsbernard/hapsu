@@ -1,4 +1,13 @@
 export {
+  attributedPersonIds,
+  attributedScenario,
+  type LimitationCounts,
+  limitationCounts,
+  limitationReasons,
+  NO_RESET_HANDOVER_REASON,
+  UNLINKED_SERVER_SIGNUP_REASON,
+} from "./identity-limitation.ts";
+export {
   actionsInMixpanelScope,
   type ExpectedWebUntimedRecord,
   expectedMixpanelWebUntimedDeliveries,

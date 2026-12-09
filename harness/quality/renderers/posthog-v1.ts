@@ -92,6 +92,7 @@ function event(action: Action): Json {
     for (const key of Object.keys(p)) if (!PYTHON_V1_KEYS.has(key)) delete p[key];
     e.uuid = action.mid;
     e.event = name;
+    // `posthog` 8.x `capture()` has no anonymous-ID field either (see posthog.ts).
     e.distinct_id = action.userId;
     e.timestamp = isoMs(action.at).replace("Z", "000+00:00");
     e.options = {};
