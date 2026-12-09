@@ -41,6 +41,7 @@ import {
   AttemptCounter,
   buildRnFormat2Fixture,
   CONTROL_PREFIX,
+  extractRecorderEventIds,
   FAKE_KEYS,
   inspectRequestWithManifest,
   type PlanStep,
@@ -940,9 +941,7 @@ export async function startRecorder(
     onArrival: (arrival) => {
       if (closed) return null;
       const run = activeRun();
-      const eventIds = arrival.wireEvents
-        .map((e) => e.id)
-        .filter((id): id is string => typeof id === "string");
+      const eventIds = extractRecorderEventIds(arrival.wireEvents);
       const attempt = run.counter.next(arrival.protocol, arrival.method, arrival.path, eventIds);
       return { run, attempt } satisfies PinnedArrival;
     },

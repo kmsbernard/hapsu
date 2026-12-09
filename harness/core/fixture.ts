@@ -2,6 +2,7 @@ import { base64ToBytes, bytesToUtf8 } from "./encoding.ts";
 import { matchRoutePattern } from "./registry.ts";
 import type {
   FixtureExpect,
+  FixtureRequest,
   FixtureResponse,
   Format2FixtureFile,
   LoadedFixture,
@@ -137,17 +138,20 @@ export function findStubResponseFor(
   return selectStub(wire, request, true);
 }
 
-/** Converts a LoadedFixture's request into a RawRequest for `WireSpec` methods. */
-export function fixtureToRawRequest(fixture: LoadedFixture): RawRequest {
-  const body =
-    fixture.request.body_base64.length > 0 ? base64ToBytes(fixture.request.body_base64) : null;
+function fixtureRequestToRawRequest(request: FixtureRequest): RawRequest {
+  const body = request.body_base64.length > 0 ? base64ToBytes(request.body_base64) : null;
   return {
-    method: fixture.request.method,
-    path: fixture.request.path,
-    query: fixture.request.query,
-    headers: fixture.request.headers,
+    method: request.method,
+    path: request.path,
+    query: request.query,
+    headers: request.headers,
     body,
   };
+}
+
+/** Converts a LoadedFixture's request into a RawRequest for `WireSpec` methods. */
+export function fixtureToRawRequest(fixture: LoadedFixture): RawRequest {
+  return fixtureRequestToRawRequest(fixture.request);
 }
 
 /**
@@ -195,7 +199,11 @@ export function loadFixtureFile(
     throw new Error(`Expected Format 2 fixture (format: 2) for ${relativePath}`);
   }
   const sender = findSender(manifest, raw.sender.id);
-  const expect = mergeExpect(sender?.expect, raw.expect);
+  const requestExpect = manifest.wire.defaultExpect?.(
+    fixtureRequestToRawRequest(raw.request),
+    sender,
+  );
+  const expect = mergeExpect(sender?.expect, requestExpect, raw.expect);
   const protocol = raw.protocol ?? protocolFromFixturePath(relativePath) ?? manifest.protocol;
   return {
     format: 2,

@@ -1,8 +1,11 @@
+import { MAX_TIMESTAMP_US, MIN_TIMESTAMP_US, parseTimestamp } from "@hapsu/core";
 import {
   base64ToBytes,
   bytesToUtf8,
   type DecodedRequest,
+  type FixtureExpect,
   gunzipBytes,
+  gunzipBytesSync,
   isGzipMagic,
   type ProtocolHarness,
   type RawRequest,
@@ -158,14 +161,116 @@ function asArray(json: unknown): Record<string, unknown>[] {
   return [];
 }
 
+function parseUncompressedPayload(text: string): unknown | null {
+  const trimmed = text.trim();
+  if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+    return tryParseJson(trimmed);
+  }
+  const params = new URLSearchParams(text);
+  const dataField = params.get("data");
+  if (dataField !== null) {
+    return tryParseDataParam(dataField);
+  }
+  return null;
+}
+
+/**
+ * Classifies a Mixpanel timestamp (`properties.time` or `$time`) per spec §6.3:
+ * - `null`, `undefined`, or `""` → `"absent"` (produces `time_basis = "received"`)
+ * - Finite number whose value in Unix seconds OR Unix milliseconds lies in `[2000, 2200)` → `"ok"`
+ * - ISO-8601 date-time string parsed by `@hapsu/core` `parseTimestamp` in `[2000, 2200)` → `"ok"`
+ * - Anything else (including `0`, negative/out-of-range numbers, `"not-a-date"`, booleans, objects) → `"invalid"`
+ */
+export function classifyMixpanelTime(value: unknown): "ok" | "absent" | "invalid" {
+  if (value === undefined || value === null || value === "") return "absent";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return "invalid";
+    const asSecondsUs = Math.trunc(value * 1_000_000);
+    if (asSecondsUs >= MIN_TIMESTAMP_US && asSecondsUs < MAX_TIMESTAMP_US) return "ok";
+    const asMillisUs = Math.trunc(value * 1_000);
+    if (asMillisUs >= MIN_TIMESTAMP_US && asMillisUs < MAX_TIMESTAMP_US) return "ok";
+    return "invalid";
+  }
+  if (typeof value === "string") {
+    return parseTimestamp(value).status;
+  }
+  return "invalid";
+}
+
+function decodePayloadSync(request: RawRequest): unknown | null {
+  if (!request.body || request.body.length === 0) return null;
+  const ce = headerCI(request.headers, "content-encoding")?.toLowerCase() ?? "";
+  const gzip = ce.includes("gzip") || isGzipMagic(request.body);
+  let bytes = request.body;
+  if (gzip) {
+    try {
+      bytes = gunzipBytesSync(request.body);
+    } catch {
+      return null;
+    }
+  }
+  return parseUncompressedPayload(bytesToUtf8(bytes));
+}
+
+/**
+ * Per-request default expectations for Mixpanel `/engage` and `/groups` routes (§6.2, §6.3):
+ * - Profile and group records carry no reliable sender marker, so `sdk_name` is NULL and Geo is off.
+ * - `time_basis` is derived purely from the decoded records' `$time` values across all supported
+ *   transports (plain or gzip, JSON or form `data=`):
+ *   - All records absent `$time` (all 36 recorded web profile/group requests, 42 records) → `["received"]`
+ *   - Mixed valid + absent `$time` (with zero invalid) → `["client", "corrected", "received"]`
+ *   - All records valid `$time` (all 14 Python/RN requests) → default `["client", "corrected"]`
+ *   - Invalid `$time` or undecodable/empty body → omit `time_basis` (strict default, requiring an
+ *     explicit fixture `expect` block rather than guessing from sender name or hiding invalid times).
+ */
+function defaultExpect(request: RawRequest): Partial<FixtureExpect> | undefined {
+  if (request.method.toUpperCase() !== "POST") return undefined;
+  const path = request.path.replace(/\/$/, "");
+  if (path !== "/engage" && path !== "/groups") return undefined;
+
+  let timeBasis: readonly string[] | undefined;
+  const records = asArray(decodePayloadSync(request));
+  if (records.length > 0) {
+    let okCount = 0;
+    let absentCount = 0;
+    let invalidCount = 0;
+    for (const rec of records) {
+      const status = classifyMixpanelTime(rec.$time);
+      if (status === "ok") okCount++;
+      else if (status === "absent") absentCount++;
+      else invalidCount++;
+    }
+    if (invalidCount === 0 && absentCount > 0) {
+      timeBasis = okCount > 0 ? ["client", "corrected", "received"] : ["received"];
+    }
+  }
+
+  return {
+    sdk_name_nullable: true,
+    geo: false,
+    ...(timeBasis !== undefined ? { time_basis: timeBasis } : {}),
+  };
+}
+
+function extractMpEventId(rec: Record<string, unknown>): string | undefined {
+  const meta =
+    typeof rec.$mp_metadata === "object" && rec.$mp_metadata !== null
+      ? (rec.$mp_metadata as Record<string, unknown>)
+      : null;
+  if (!meta || typeof meta.$mp_event_id !== "string") return undefined;
+  return meta.$mp_event_id.trim().length > 0 ? meta.$mp_event_id : undefined;
+}
+
 function events(decoded: DecodedRequest, request: RawRequest): readonly WireEvent[] {
   const records = asArray(decoded.json);
   const path = request.path.replace(/\/$/, "");
   const out: WireEvent[] = [];
 
   if (path === "/engage") {
-    for (const _rec of records) {
+    for (const rec of records) {
+      const correlationId = extractMpEventId(rec);
       out.push({
+        ...(correlationId !== undefined ? { correlationId } : {}),
         kind: "set_profile",
         name: "$engage",
       });
@@ -174,8 +279,10 @@ function events(decoded: DecodedRequest, request: RawRequest): readonly WireEven
   }
 
   if (path === "/groups") {
-    for (const _rec of records) {
+    for (const rec of records) {
+      const correlationId = extractMpEventId(rec);
       out.push({
+        ...(correlationId !== undefined ? { correlationId } : {}),
         kind: "group",
         name: "$groups",
       });
@@ -190,10 +297,6 @@ function events(decoded: DecodedRequest, request: RawRequest): readonly WireEven
       typeof rec.properties === "object" && rec.properties !== null
         ? (rec.properties as Record<string, unknown>)
         : {};
-    const meta =
-      typeof rec.$mp_metadata === "object" && rec.$mp_metadata !== null
-        ? (rec.$mp_metadata as Record<string, unknown>)
-        : {};
     const kind =
       eventName === "$identify"
         ? "identify"
@@ -204,14 +307,16 @@ function events(decoded: DecodedRequest, request: RawRequest): readonly WireEven
             : eventName === "$mp_page_view"
               ? "screen"
               : "track";
+    // Per spec 6.3, only `$insert_id` is a canonical client-issued event_id; `$mp_metadata.$mp_event_id`
+    // is exposed only as a transport/recorder `correlationId` (RN rows receive `h1:` event IDs).
     const id =
-      typeof props.$insert_id === "string"
+      typeof props.$insert_id === "string" && props.$insert_id.trim().length > 0
         ? props.$insert_id
-        : typeof meta.$mp_event_id === "string"
-          ? meta.$mp_event_id
-          : undefined;
+        : undefined;
+    const correlationId = extractMpEventId(rec);
     out.push({
-      id,
+      ...(id !== undefined ? { id } : {}),
+      ...(correlationId !== undefined ? { correlationId } : {}),
       kind,
       name: eventName,
     });
@@ -461,6 +566,7 @@ const wire: WireSpec = {
   extractUserAgents,
   fakeKeys,
   render: renderMixpanel,
+  defaultExpect,
 };
 
 export const mixpanelManifest: ProtocolHarness = {
