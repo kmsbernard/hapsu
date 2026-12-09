@@ -15,7 +15,13 @@ import {
 } from "../cf/init-args.ts";
 import { runGuidedInit } from "../cf/init-wizard.ts";
 import { DEFAULT_METRICS_HOURS, MAX_METRICS_HOURS } from "../cf/metrics.ts";
-import { checkInstanceName, checkLabel, instanceNames, NAMING_RULE } from "../cf/naming.ts";
+import {
+  assertTeardownAllowed,
+  checkInstanceName,
+  checkLabel,
+  instanceNames,
+  NAMING_RULE,
+} from "../cf/naming.ts";
 import { type DeploySource, resolveSource } from "../cf/source.ts";
 import { runStatus } from "../cf/status.ts";
 import { runTeardown } from "../cf/teardown.ts";
@@ -212,9 +218,10 @@ and every object in the bucket, and the bucket, and lists the account again to s
 is left. (Cloudflare does not auto-delete Advanced Certificates on your zone.) This deletes
 all collected events and cannot be undone.
 
-Safety: non-interactive teardown (--yes / non-TTY, without --dry-run) always requires both
-an explicit --name <instance> AND CLOUDFLARE_API_TOKEN in the environment (stored credentials
-cannot be used for non-interactive destructive deletion).
+Safety: a name that is not hapsu-<label>-<6 chars> is refused, and so is an instance listed
+in work-plan section 7. Non-interactive teardown (--yes / non-TTY, without --dry-run) always
+requires both an explicit --name <instance> AND CLOUDFLARE_API_TOKEN in the environment (stored
+credentials cannot be used for non-interactive destructive deletion).
 
 Options:
   --name <instance>        Instance to remove (hapsu-<label>-<6 chars>; required with --yes).
@@ -374,7 +381,8 @@ async function runDeployCommand(
   let explicitLabel: string | undefined;
   if (flags.name !== undefined) {
     if (flags.label !== undefined) throw new UsageError("use --name or --label, not both");
-    explicitName = checkInstanceName(flags.name);
+    explicitName =
+      sub === "teardown" ? assertTeardownAllowed(flags.name) : checkInstanceName(flags.name);
   } else if (sub === "init") {
     if (flags.label !== undefined) {
       explicitLabel = checkLabel(flags.label);

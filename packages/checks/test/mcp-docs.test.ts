@@ -75,11 +75,12 @@ function operationsCache(): Map<string, number | null> {
   for (const hit of paragraph.matchAll(/`([a-z_]+)`\s*\((\d+)\s*min\)/g)) {
     if (hit[1] && hit[2]) found.set(hit[1], Number(hit[2]) * 60);
   }
-  const uncached = paragraph.match(/`([a-z_]+)` and `([a-z_]+)` are not cached/);
-  expect(uncached?.[1]).toBeTruthy();
-  expect(uncached?.[2]).toBeTruthy();
-  if (uncached?.[1]) found.set(uncached[1], null);
-  if (uncached?.[2]) found.set(uncached[2], null);
+  const uncached = paragraph.match(
+    /((?:`[a-z_]+`(?:,\s*)?)+(?:\s+and\s+`[a-z_]+`)?) are not cached/,
+  );
+  const names = [...(uncached?.[1] ?? "").matchAll(/`([a-z_]+)`/g)].map((hit) => hit[1] ?? "");
+  expect(names.length).toBeGreaterThan(0);
+  for (const name of names) found.set(name, null);
   return found;
 }
 
@@ -92,11 +93,6 @@ describe("MCP tool names and cache TTLs", () => {
 
     const documented = operationsCache();
     for (const tool of code) {
-      if (tool.name === "get_schema") {
-        expect(documented.has("get_schema")).toBe(false);
-        expect(tool.ttl).toBeNull();
-        continue;
-      }
       expect(documented.get(tool.name), tool.name).toBe(tool.ttl);
     }
     for (const name of documented.keys()) {

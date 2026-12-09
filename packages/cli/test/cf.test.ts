@@ -159,6 +159,18 @@ describe("instance naming", () => {
     expect(belongsTo(resource, NAME)).toBe(expected);
   });
 
+  it.each(["hapsu-p6-q1upzm", "hapsu-p2-wejnc9", "hapsu-seg-rx-f62435"])(
+    "teardown refuses protected %s before any request",
+    async (name) => {
+      const fake = new FakeCloudflare();
+      const res = await cf(fake, ["teardown", "--name", name, "--yes"]);
+      expect(res.code).toBe(2);
+      expect(res.stderr).toContain("work-plan section 7");
+      expect(fake.api).toEqual([]);
+      expect(fake.calls).toEqual([]);
+    },
+  );
+
   it.each([
     [["status", "--name", "hapsu-ingest-staging"]],
     [["teardown", "--name", "events_stream", "--yes"]],
