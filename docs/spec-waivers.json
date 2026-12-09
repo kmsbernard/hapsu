@@ -1,9 +1,9 @@
 [
   {
     "id": "6.2.adapters",
-    "reason": "not yet traced",
-    "issue": 62,
-    "expires_when": { "kind": "issue_closed", "issue": 62 }
+    "reason": "Capture v1 adapter implementation and route tests land in #64 (I15)",
+    "issue": 64,
+    "expires_when": { "kind": "issue_closed", "issue": 64 }
   },
   {
     "id": "6.2.common.1",
@@ -36,6 +36,18 @@
     "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel" }
   },
   {
+    "id": "6.2.posthog-v1",
+    "reason": "Capture v1 adapter routes, Bearer auth, and wire-contract tests land in #64 (I15)",
+    "issue": 64,
+    "expires_when": { "kind": "issue_closed", "issue": 64 }
+  },
+  {
+    "id": "6.2.posthog-v1-responses",
+    "reason": "Capture v1 2xx {results: {}} and error-response tests land in #64 (I15)",
+    "issue": 64,
+    "expires_when": { "kind": "issue_closed", "issue": 64 }
+  },
+  {
     "id": "6.2.webhooks",
     "reason": "not yet traced",
     "issue": 129,
@@ -52,6 +64,12 @@
     "reason": "not yet traced",
     "issue": 124,
     "expires_when": { "kind": "issue_closed", "issue": 124 }
+  },
+  {
+    "id": "6.3.posthog-v1",
+    "reason": "Capture v1 normalization and row-by-row mapping tests land in #64 (I15)",
+    "issue": 64,
+    "expires_when": { "kind": "issue_closed", "issue": 64 }
   },
   {
     "id": "6.9.checks",
