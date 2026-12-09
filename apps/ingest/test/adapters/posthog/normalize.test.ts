@@ -358,6 +358,35 @@ describe("distinct_id_kind / user_id / anonymous_id", () => {
 });
 
 describe("identity_edges", () => {
+  it("$identify with a user-valued $anon_distinct_id (re-identify A -> B): anonymous_id and the identify edge keep the previous user", async () => {
+    const result = await run([
+      {
+        event: "$identify",
+        distinct_id: "user-77",
+        uuid: "reid-1",
+        properties: { ...RN_LIB, $anon_distinct_id: "user-42" },
+      },
+    ]);
+    const row = result.events[0];
+    expect([row?.distinct_id_kind, row?.user_id, row?.anonymous_id]).toEqual([
+      "user",
+      "user-77",
+      "user-42",
+    ]);
+    expect(result.identityEdges).toEqual([
+      {
+        project_id: "proj_1",
+        from_id: "user-42",
+        to_id: "user-77",
+        received_at: "2026-11-29T12:00:00.000000Z",
+        occurred_at: "2026-11-29T12:00:00.000000Z",
+        event_id: "reid-1",
+        edge_type: "identify",
+        source_protocol: "posthog",
+        normalization_version: NORMALIZATION_VERSION,
+      },
+    ]);
+  });
   it("only $identify with $anon_distinct_id emits an identify edge", async () => {
     const result = await run([
       {

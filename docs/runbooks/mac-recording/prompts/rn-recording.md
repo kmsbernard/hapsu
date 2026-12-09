@@ -25,7 +25,7 @@ Read these and follow them. If this prompt and a runbook disagree, the runbook w
 - Simulator and emulator recordings are device recordings. Keep only the latest for this sender.
 - Do not invent IDFA, push tokens, store purchases, a real network-type change, or OS background timing. Those stay constructed. Waiver text is the PM's (brief amendment 15). Status `BLOCKED_NEEDS_HUMAN`.
 - Do not record session replay.
-- `rn-legacy` (Segment 2.20.5): do not downgrade the sample app. Stop `BLOCKED_NEEDS_HUMAN` for a waiver. Do not delete fixtures.
+- `rn-legacy` (Segment 2.20.5): do not downgrade the sample app. iOS builds from `app/variants/segment-legacy`; Android does not build on React Native 0.88, so stop `BLOCKED_NEEDS_HUMAN` for a waiver there. Do not delete fixtures.
 - Do not tap through the human checklist. Do not use Maestro for these journeys.
 - Backgrounding commands are an unverified proposal. Check `timeline.jsonl` for `appstate`. If the line is missing, stop `BLOCKED_ENV`. Maestro is not the fallback.
 - Always pass `--unattended` to `pnpm harness record`, and launch the Expo dev build with `EXPO_PUBLIC_HAPSU_DRIVE=1` (or `EXPO_PUBLIC_HAPSU_DRIVE_H3=1` for Mixpanel `baseline-mixpanel`) while the recorder is running. Do not pass `--interactive`. If the CLI exits `2` with `BLOCKED_ENV` because a required tool must be installed, stop and escalate as `BLOCKED_APPROVAL` (do not install without approval); for all other CLI `BLOCKED_ENV` stops (non-macOS host, no GUI session, session timeout), stop `BLOCKED_ENV`.

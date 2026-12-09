@@ -17,7 +17,10 @@ export interface Sdks {
  * settings does.
  */
 export async function createSdks(base: string): Promise<Sdks> {
-  const segment = createClient({
+  // `allowInsecureProxy` exists from 2.24.1; the legacy variant (2.20.5, `variants/segment-legacy`)
+  // has no such option and never rejects http:// proxies. A typed variable (not an inline literal)
+  // keeps both pins type-checking against the same source.
+  const segmentConfig: Parameters<typeof createClient>[0] & { allowInsecureProxy?: boolean } = {
     writeKey: SEGMENT_WRITE_KEY,
     // brief 6.2: `proxy` + `useSegmentEndpoints` → POST <base>/v1/b; `cdnProxy` → GET
     // <base>/v1/projects/<key>/settings; `defaultSettings` covers a failed settings call.
@@ -30,7 +33,8 @@ export async function createSdks(base: string): Promise<Sdks> {
     // Off by default; on here so background / foreground produce events to record.
     trackAppLifecycleEvents: true,
     debug: true,
-  });
+  };
+  const segment = createClient(segmentConfig);
   const posthog = new PostHog(POSTHOG_API_KEY, {
     host: base,
     // The 4.x default; stated so the recording does not depend on it changing.

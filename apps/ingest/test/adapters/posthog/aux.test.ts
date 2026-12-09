@@ -100,7 +100,7 @@ describe("aux routes", () => {
     }
   });
 
-  it("answers each recorded or constructed side call", () => {
+  it("answers each recorded side call", () => {
     const sideCalls = [
       PYTHON_FIXTURES.remoteEvaluationFlags,
       PYTHON_FIXTURES.localEvaluationDefinitions,
