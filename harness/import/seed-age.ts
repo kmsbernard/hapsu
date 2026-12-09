@@ -21,9 +21,9 @@
  * floor and that log. If Check D fails while seed-age said fresh, the verdict is
  * `BLOCKED_STALE_SEED_SUSPECTED` so Ops Alert names that verdict.
  *
- * The ledger comparison is the sorted UTC day set. The secret body is never printed.
+ * Reads only the state-directory seed ledger (`<stateDir>/ledger/seed-<service>.json`).
+ * The ledger body is never printed.
  */
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { resolveHarnessStateDir } from "../cli/state-dir.ts";
@@ -70,9 +70,7 @@ export type SeedAgeReason =
   | "ok"
   | "missing_ledger"
   | "unparseable_ledger"
-  | "missing_mirror"
-  | "unparseable_mirror"
-  | "ledger_mismatch"
+  | "service_mismatch"
   | "not_closed"
   | "stale";
 
@@ -98,8 +96,6 @@ export interface EvaluateSeedAgeInput {
   readonly now: Date;
   /** Raw ledger JSON. `null` means the file is missing. */
   readonly ledgerText: string | null;
-  /** Raw committed mirror JSON. `null` means the mirror file is missing. */
-  readonly mirrorText: string | null;
   readonly horizon?: SeedHorizonAssumption;
   readonly observations?: readonly SeedObservation[];
   readonly closedWindowHours?: number;
@@ -245,39 +241,45 @@ function horizonView(
   };
 }
 
-function daySetHash(days: readonly string[]): string {
-  return createHash("sha256")
-    .update([...days].sort().join("\n"))
-    .digest("hex");
-}
-
 function parseDaySet(
   text: string,
-): { readonly ok: true; readonly days: readonly string[] } | { readonly ok: false } {
+  expectedService: string,
+):
+  | { readonly ok: true; readonly days: readonly string[] }
+  | { readonly ok: false; readonly reason: "unparseable_ledger" | "service_mismatch" } {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch {
-    return { ok: false };
+    return { ok: false, reason: "unparseable_ledger" };
   }
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { ok: false };
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { ok: false, reason: "unparseable_ledger" };
+  }
+  const declaredService = (raw as { service?: unknown }).service;
+  if (typeof declaredService !== "string" || declaredService.trim().length === 0) {
+    return { ok: false, reason: "unparseable_ledger" };
+  }
+  if (declaredService !== expectedService) {
+    return { ok: false, reason: "service_mismatch" };
+  }
   const days = (raw as { days?: unknown }).days;
-  if (typeof days !== "object" || days === null || Array.isArray(days)) return { ok: false };
+  if (typeof days !== "object" || days === null || Array.isArray(days)) {
+    return { ok: false, reason: "unparseable_ledger" };
+  }
   const keys: string[] = [];
   for (const [key, value] of Object.entries(days)) {
-    if (!isUtcDay(key)) return { ok: false };
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return { ok: false };
+    if (!isUtcDay(key)) return { ok: false, reason: "unparseable_ledger" };
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return { ok: false, reason: "unparseable_ledger" };
+    }
     const recorded = (value as { day?: unknown }).day;
-    if (recorded !== undefined && recorded !== key) return { ok: false };
+    if (recorded !== undefined && recorded !== key) {
+      return { ok: false, reason: "unparseable_ledger" };
+    }
     keys.push(key);
   }
   return { ok: true, days: keys };
-}
-
-function sameDaySet(left: readonly string[], right: readonly string[]): boolean {
-  if (left.length !== right.length) return false;
-  const b = new Set(right);
-  return left.every((day) => b.has(day));
 }
 
 function formatLine(parts: {
@@ -288,15 +290,13 @@ function formatLine(parts: {
   readonly horizonDays: number | null;
   readonly verdict: "PASS" | "BLOCKED_STALE_SEED";
   readonly reason: SeedAgeReason;
-  readonly extra?: string;
 }): string {
   const day = parts.day ?? "none";
   const age = parts.ageDays === null ? "none" : String(parts.ageDays);
   const horizon = parts.horizonDays === null ? "none" : String(parts.horizonDays);
   const remaining = parts.daysRemaining === null ? "none" : String(parts.daysRemaining);
   const reason = parts.verdict === "PASS" ? "" : ` reason=${parts.reason}`;
-  const extra = parts.extra ? ` ${parts.extra}` : "";
-  return `seed-age: service=${parts.service} day=${day} age_days=${age} days_remaining=${remaining} horizon_days=${horizon} verdict=${parts.verdict}${reason}${extra}`;
+  return `seed-age: service=${parts.service} day=${day} age_days=${age} days_remaining=${remaining} horizon_days=${horizon} verdict=${parts.verdict}${reason}`;
 }
 
 function blocked(input: {
@@ -304,7 +304,6 @@ function blocked(input: {
   readonly view: HorizonView;
   readonly reason: Exclude<SeedAgeReason, "ok">;
   readonly detail: string;
-  readonly extra?: string;
   readonly day?: string | null;
   readonly ageDays?: number | null;
   readonly daysRemaining?: number | null;
@@ -317,7 +316,6 @@ function blocked(input: {
     horizonDays: input.view.effective,
     verdict: "BLOCKED_STALE_SEED",
     reason: input.reason,
-    ...(input.extra ? { extra: input.extra } : {}),
   });
   const unverified = input.view.unverified ? ` ${input.view.unverified}` : "";
   return {
@@ -340,7 +338,7 @@ function blocked(input: {
 
 /**
  * Freshness of the latest closed seeded day. `now` is the clock.
- * Fails closed when the ledger or the mirror is missing, unparseable, or a different day set.
+ * Fails closed when the ledger is missing, unparseable, or for another service.
  */
 export function evaluateSeedAge(input: EvaluateSeedAgeInput): SeedAgeResult {
   const service = input.service ?? "posthog";
@@ -356,48 +354,24 @@ export function evaluateSeedAge(input: EvaluateSeedAgeInput): SeedAgeResult {
     });
   }
 
-  if (input.mirrorText === null) {
-    return blocked({
-      service,
-      view,
-      reason: "missing_mirror",
-      detail: `Committed seed mirror ledger/seed-${service}.json is missing.`,
-    });
-  }
-  const mirror = parseDaySet(input.mirrorText);
-  if (!mirror.ok) {
-    return blocked({
-      service,
-      view,
-      reason: "unparseable_mirror",
-      detail: `Committed seed mirror ledger/seed-${service}.json is not a seed ledger.`,
-    });
-  }
   if (input.ledgerText === null) {
     return blocked({
       service,
       view,
       reason: "missing_ledger",
-      detail: `The seed ledger is missing. Check D writes it from the ledger secret; locally it is ledger/seed-${service}.json in the harness state directory. Run \`pnpm harness seed ${service}\` and refresh the secret so the two day sets match.`,
+      detail: `The seed ledger is missing. Check D writes it from the ledger secret; locally it is ledger/seed-${service}.json in the harness state directory. Run \`pnpm harness seed ${service}\` (and refresh the ledger secret for CI).`,
     });
   }
-  const ledger = parseDaySet(input.ledgerText);
+  const ledger = parseDaySet(input.ledgerText, service);
   if (!ledger.ok) {
     return blocked({
       service,
       view,
-      reason: "unparseable_ledger",
+      reason: ledger.reason,
       detail:
-        "The seed ledger is not valid JSON or is not a seed ledger. Its contents were not printed.",
-    });
-  }
-  if (!sameDaySet(ledger.days, mirror.days)) {
-    return blocked({
-      service,
-      view,
-      reason: "ledger_mismatch",
-      extra: `runtime_day_count=${ledger.days.length} mirror_day_count=${mirror.days.length} runtime_day_sha256=${daySetHash(ledger.days)} mirror_day_sha256=${daySetHash(mirror.days)}`,
-      detail: `The ledger day set does not match the committed mirror. Update ledger/seed-${service}.json and the ledger secret together. The secret was not printed.`,
+        ledger.reason === "service_mismatch"
+          ? `The seed ledger does not match service "${service}". Its contents were not printed.`
+          : "The seed ledger is not valid JSON or is not a seed ledger. Its contents were not printed.",
     });
   }
 
@@ -443,7 +417,7 @@ export function evaluateSeedAge(input: EvaluateSeedAgeInput): SeedAgeResult {
       observedHorizonDays: view.observed,
       unverifiedLine: view.unverified,
       line,
-      detail: `${line}. Re-seed the newest UTC day with \`pnpm harness seed ${service}\`, then update the committed mirror and the ledger secret together.`,
+      detail: `${line}. Re-seed the newest UTC day with \`pnpm harness seed ${service}\` (and refresh the ledger secret for CI).`,
     };
   }
 
@@ -475,10 +449,6 @@ export function evaluateSeedAge(input: EvaluateSeedAgeInput): SeedAgeResult {
   };
 }
 
-export function seedMirrorPath(repoRoot: string, service: string): string {
-  return path.join(repoRoot, "ledger", `seed-${service}.json`);
-}
-
 export function seedLedgerPath(stateDir: string, service: string): string {
   return path.join(stateDir, "ledger", `seed-${service}.json`);
 }
@@ -497,22 +467,17 @@ export function loadSeedAge(options: {
   readonly service?: string;
   readonly now?: Date;
   readonly env?: NodeJS.ProcessEnv;
-  readonly repoRoot?: string;
   readonly horizon?: SeedHorizonAssumption;
   readonly observations?: readonly SeedObservation[];
   readonly closedWindowHours?: number;
 }): SeedAgeResult {
   const service = options.service ?? "posthog";
-  const repoRoot = options.repoRoot ?? path.resolve(import.meta.dirname, "../..");
   const env = options.env ?? process.env;
   const stateDir = resolveHarnessStateDir(env);
-  const mirror = readText(seedMirrorPath(repoRoot, service));
   const ledger = readText(seedLedgerPath(stateDir, service));
-  const mirrorText = mirror === "unreadable" ? "{" : mirror;
   const ledgerText = ledger === "unreadable" ? "{" : ledger;
   return evaluateSeedAge({
     now: options.now ?? new Date(),
-    mirrorText,
     ledgerText,
     service,
     ...(options.horizon !== undefined ? { horizon: options.horizon } : {}),

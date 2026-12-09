@@ -112,8 +112,8 @@ describe("H6a PostHog ImportSpec & Check B (§9.2, §9.4)", () => {
     process.env.HAPSU_HARNESS_STATE_DIR = tmp.dir;
 
     try {
-      // The committed mirror's day set is 2026-12-05 and 2026-12-07. seed-age
-      // compares that set, then ages the latest closed day.
+      // Seed two UTC days into the state-directory ledger; seed-age ages the
+      // latest closed day.
       writeSeedLedgerRecord(tmp.dir, "posthog", {
         day: "2026-12-05",
         generator_version: "v2",
