@@ -43,6 +43,7 @@ import {
   IP_PATH,
   PAGE_TITLE_PATH,
   PAGE_URL_KEYS,
+  SENDER_INFERRED_PATH,
   USER_AGENT_KEYS,
   WEB_VITALS_EVENT,
   WEB_VITALS_METRIC_KEY,
@@ -109,8 +110,10 @@ export const SERVER_LIBS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * `$lib` values of PostHog client SDKs. Only their events receive Geo (brief 6.2 common rule 1:
- * client requests are recognised by `$lib`). A missing or unknown `$lib` gets no Geo.
+ * `$lib` values of PostHog client SDKs. Explicit client SDKs receive Geo unless `$geoip_disable`
+ * is true (brief 6.2 common rule 1, decision #19). Unlisted `$lib` values may infer client ONLY
+ * via explicit mobile-payload proof (mobile OS + device model/id + not `$geoip_disable`), never
+ * via HTTP User-Agent headers.
  */
 export const CLIENT_LIBS: ReadonlySet<string> = new Set([
   "posthog-react-native",
@@ -126,6 +129,45 @@ const OS_PLATFORMS: Readonly<Record<string, Platform>> = {
   ipados: "ios",
   android: "android",
 };
+
+export interface PostHogSenderClass {
+  readonly kind: "server" | "client" | "unknown";
+  /** True when `kind === "client"` was inferred via the mobile-payload fallback. */
+  readonly inferred: boolean;
+}
+
+export interface PostHogSenderSignals {
+  /** Raw or normalized OS name from `$os_name` or `$os`, if any. */
+  readonly osName?: string | null;
+  /** True when `$device_model`, `$model`, or `$device_id` is a non-empty string. */
+  readonly hasDeviceIdentity?: boolean;
+  /** True when `$geoip_disable === true`. */
+  readonly geoipDisabled?: boolean;
+}
+
+/**
+ * Classifies a PostHog event's sender from `$lib` and explicit payload signals (never User-Agent).
+ *
+ * - `SERVER_LIBS` is a strict allowlist: never inferred and never overridden to client.
+ * - `CLIENT_LIBS` are explicit client SDKs (`inferred = false`).
+ * - Any unlisted or missing `$lib` infers client (`inferred = true`) ONLY when the payload proves
+ *   a mobile device (iOS/iPadOS/Android OS + non-empty string `$device_model`, `$model`, or
+ *   `$device_id`) and `$geoip_disable !== true`.
+ */
+export function classifyPostHogLib(
+  lib: string | null,
+  signals?: PostHogSenderSignals,
+): PostHogSenderClass {
+  const name = lib?.trim().toLowerCase() ?? "";
+  if (SERVER_LIBS.has(name)) return { kind: "server", inferred: false };
+  if (CLIENT_LIBS.has(name)) return { kind: "client", inferred: false };
+  const os = normalizeOsName(signals?.osName);
+  const isMobileOs = os !== null && Object.hasOwn(OS_PLATFORMS, os);
+  if (isMobileOs && signals?.hasDeviceIdentity === true && signals?.geoipDisabled !== true) {
+    return { kind: "client", inferred: true };
+  }
+  return { kind: "unknown", inferred: false };
+}
 
 type Row = EventsRow;
 
@@ -146,6 +188,12 @@ function setOwn(target: Record<string, unknown>, key: string, value: unknown): v
 /** A string column value from a sanitized property: strings only, "" becomes null. */
 function stringValue(value: unknown): string | null {
   return typeof value === "string" ? cleanString(value) : null;
+}
+
+/** True when `value` is a string with at least one non-whitespace character after cleaning. */
+function hasNonEmptyString(value: unknown): boolean {
+  const valueStr = stringValue(value);
+  return valueStr !== null && valueStr.trim().length > 0;
 }
 
 // Sets `path` in `target`, creating objects on the way. Returns false when the path is taken
@@ -221,7 +269,7 @@ function resolveDistinctId(event: Record<string, unknown>): DistinctId {
 function platformOf(isServer: boolean, lib: string | null, osName: string | null): Platform {
   if (isServer) return "server";
   // The browser library is 'web' on every OS, as Segment's is; the OS stays in os_name.
-  if (lib === "web") return "web";
+  if (lib?.trim().toLowerCase() === "web") return "web";
   const fromOs =
     osName === null
       ? undefined
@@ -328,8 +376,6 @@ export async function normalizePostHogEvent(
 
   // Column inputs, read before the context keys are moved out of properties.
   const lib = stringValue(properties.$lib);
-  const isServer = lib !== null && SERVER_LIBS.has(lib);
-  const isClient = lib !== null && CLIENT_LIBS.has(lib);
   const libVersion = stringValue(properties.$lib_version);
   const osName = normalizeOsName(stringValue(properties.$os_name) ?? stringValue(properties.$os));
   const osVersion = stringValue(properties.$os_version);
@@ -338,6 +384,13 @@ export async function normalizePostHogEvent(
   const isIdentified = properties.$is_identified;
   const ignoreSentAt = properties.$ignore_sent_at === true;
   const geoipDisabled = properties.$geoip_disable === true;
+  const hasDeviceIdentity =
+    hasNonEmptyString(properties.$device_model) ||
+    hasNonEmptyString(properties.$model) ||
+    hasNonEmptyString(properties.$device_id);
+  const sender = classifyPostHogLib(lib, { osName, hasDeviceIdentity, geoipDisabled });
+  const isServer = sender.kind === "server";
+  const isClient = sender.kind === "client";
 
   // traits (moved): the group's attributes (`$group_set`) on a group event, the user's (`$set`)
   // on every other. `$set_once` and `$unset` stay in properties, and so does a group event's
@@ -442,6 +495,9 @@ export async function normalizePostHogEvent(
     country = countryCode(context.geo.country);
     const geo = geoContext(context.geo);
     if (geo !== null) claimPath(rawContext, GEO_PATH, geo);
+  }
+  if (sender.inferred) {
+    claimPath(rawContext, SENDER_INFERRED_PATH, true);
   }
 
   const contextResult = coerceJsonObject(rawContext);

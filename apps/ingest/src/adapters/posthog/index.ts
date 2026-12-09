@@ -6,8 +6,11 @@ import { bodyEncoding, type PostHogPayload, parseCaptureBody } from "./parse.ts"
 export { posthogAuxRoutes } from "./aux.ts";
 export { CONTEXT_KEY_PATHS } from "./context-keys.ts";
 export {
+  classifyPostHogLib,
   POSTHOG_REJECT_REASONS,
   type PostHogRejectReason,
+  type PostHogSenderClass,
+  type PostHogSenderSignals,
   SNAPSHOT_DISCARD_REASON,
 } from "./normalize.ts";
 export type { PostHogPayload } from "./parse.ts";
