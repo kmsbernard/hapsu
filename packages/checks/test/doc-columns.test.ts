@@ -19,31 +19,6 @@ interface CatalogRow {
   readonly enums: readonly string[] | null;
 }
 
-const ENUM_WAIVERS: readonly {
-  readonly file: string;
-  readonly table: "events" | "identity_edges";
-  readonly column: string;
-  readonly documented: readonly string[];
-  readonly reason: string;
-}[] = [
-  {
-    file: "docs/spec/6.3-event-schema.md",
-    table: "events",
-    column: "source_protocol",
-    documented: ["segment", "posthog", "mixpanel", "revenuecat"],
-    reason:
-      "Lists mixpanel ahead of F7. The events schema stays segment, posthog, revenuecat until the Mixpanel adapter lands.",
-  },
-  {
-    file: "docs/spec/6.3-event-schema.md",
-    table: "identity_edges",
-    column: "source_protocol",
-    documented: ["segment", "posthog", "mixpanel"],
-    reason:
-      "Lists mixpanel ahead of F7. identity_edges stays segment and posthog until the Mixpanel adapter lands.",
-  },
-];
-
 function loadTable(name: string): Field[] {
   const doc = JSON.parse(
     readFileSync(path.join(repoRoot, "packages/schema/tables", `${name}.json`), "utf8"),
@@ -135,13 +110,12 @@ function catalogs(rel: string): { table: "events" | "identity_edges"; rows: Cata
 }
 
 describe("doc column tables", () => {
-  it("match packages/schema/tables/*.json, with F7 waivers for mixpanel", () => {
+  it("match packages/schema/tables/*.json", () => {
     const tables = {
       events: loadTable("events"),
       identity_edges: loadTable("identity_edges"),
     };
     const problems: string[] = [];
-    const usedWaivers = new Set<string>();
     let catalogsSeen = 0;
     for (const rel of markdownFiles({ skipPoc: true })) {
       for (const catalog of catalogs(rel)) {
@@ -170,23 +144,6 @@ describe("doc column tables", () => {
               problems.push(`${rel} ${catalog.table}.${name}: nullability differs from the schema`);
             }
             if (!field.enumValues) continue;
-            const waiver = ENUM_WAIVERS.find(
-              (item) => item.file === rel && item.table === catalog.table && item.column === name,
-            );
-            if (waiver) {
-              usedWaivers.add(`${waiver.file}:${waiver.table}.${waiver.column}`);
-              if (JSON.stringify(row.enums) !== JSON.stringify(waiver.documented)) {
-                problems.push(
-                  `${rel} ${catalog.table}.${name}: waiver expected ${waiver.documented.join("|")} but the doc says ${row.enums?.join("|")}`,
-                );
-              }
-              if (JSON.stringify(field.enumValues) === JSON.stringify(waiver.documented)) {
-                problems.push(
-                  `${rel} ${catalog.table}.${name}: waiver is stale; the doc matches the schema`,
-                );
-              }
-              continue;
-            }
             if (JSON.stringify(row.enums) !== JSON.stringify([...field.enumValues])) {
               problems.push(
                 `${rel} ${catalog.table}.${name}: allowed values ${row.enums?.join("|")} != schema ${field.enumValues.join("|")}`,
@@ -203,8 +160,5 @@ describe("doc column tables", () => {
     }
     expect(catalogsSeen).toBeGreaterThanOrEqual(4);
     expect(problems).toEqual([]);
-    expect([...usedWaivers].sort()).toEqual(
-      ENUM_WAIVERS.map((waiver) => `${waiver.file}:${waiver.table}.${waiver.column}`).sort(),
-    );
   });
 });

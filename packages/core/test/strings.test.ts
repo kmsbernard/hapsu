@@ -43,7 +43,7 @@ describe("enum normalization", () => {
   it("reads the enums from @hapsu/schema", () => {
     expect(PLATFORMS).toEqual(["ios", "android", "web", "server", "unknown"]);
     expect(EVENT_KINDS).toEqual(["track", "screen", "page", "identify", "group", "alias"]);
-    expect(SOURCE_PROTOCOLS).toEqual(["segment", "posthog", "revenuecat"]);
+    expect(SOURCE_PROTOCOLS).toEqual(["segment", "posthog", "mixpanel", "revenuecat"]);
   });
 
   it.each([
@@ -89,6 +89,7 @@ describe("enum normalization", () => {
   it.each([
     ["Segment", "segment"],
     ["POSTHOG", "posthog"],
+    ["Mixpanel", "mixpanel"],
     ["RevenueCat", "revenuecat"],
     ["amplitude", null],
     [undefined, null],

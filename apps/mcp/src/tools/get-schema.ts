@@ -37,7 +37,15 @@ export const SCHEMA_COLUMNS = [
   "example",
 ];
 export const ENUM_VALUE_COLUMNS = ["table", "column", "value", "description"];
-export const CONTEXT_PATH_COLUMNS = ["path", "type", "segment", "posthog", "pii", "description"];
+export const CONTEXT_PATH_COLUMNS = [
+  "path",
+  "type",
+  "segment",
+  "posthog",
+  "mixpanel",
+  "pii",
+  "description",
+];
 
 function tableColumns(def: (typeof TABLES)[keyof typeof TABLES]): readonly ColumnDef[] {
   return [...def.systemColumns, ...def.fields];
@@ -91,6 +99,7 @@ export function contextPathRows(): unknown[][] {
     p.type,
     p.segment,
     p.posthog,
+    p.mixpanel,
     p.pii ?? CONTEXT_COLUMN?.pii ?? null,
     p.description,
   ]);
@@ -378,11 +387,11 @@ LIMIT 20`,
     {
       topic: "context",
       text:
-        "context uses one dialect, Segment's paths, for both Segment and PostHog events (PostHog $os, $app_*, " +
-        "$device_*, $lib, $screen_* and similar keys are moved there, so never look for them in properties). " +
+        "context uses one dialect, Segment's paths, for Segment, PostHog and Mixpanel events (PostHog and Mixpanel $os, $app_*, " +
+        "$device_*, $lib / mp_lib, $screen_* and similar keys are moved there, so never look for them in properties). " +
         `data.context_paths lists every documented path with its type and source: ${contextPathList()}. Read a ` +
         "path with one getter argument per key: os.name is json_get_str(context, 'os', 'name'). Values are as " +
-        "the SDK sent them. A path whose segment or posthog source is null is not filled by that protocol's " +
+        "the SDK sent them. A path whose segment, posthog or mixpanel source is null is not filled by that protocol's " +
         "SDKs (a Segment client can still put anything in its context): " +
         "device.type is Segment's platform word ('ios'), hapsu.device_class PostHog's device class ('Mobile'), " +
         "so compare platforms with the platform column. Paths under hapsu.* are defined or added by Hapsu " +
