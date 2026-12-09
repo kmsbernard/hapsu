@@ -49,135 +49,10 @@ afterEach(() => {
 
 describe("harness Layer 1 self-test (§12)", () => {
   // Keep `replayOnce` calls in chronological `received_at` order across tests so fake clocks
-  // never move backwards across QuotaGate leases within a single Worker isolate (2026-11-29
-  // segment-web → 2026-12-05 revenuecat → 2026-12-09 segment-python).
-  it("wiring assertion (§12): shared replayOnce applies request.cf and toggles all privacy vars", async () => {
-    const webCtx = loadTestFixture(
-      "segment",
-      "fixtures/segment/web/1.84.4/recorded/segment-desktop-06.json",
-      segWebCampaignFixture,
-    );
-
-    const passKR = await replayOnce(webCtx.fixture, {
-      cf: SEOUL_CF,
-      clientIp: webCtx.fixture.client_ip,
-      expectRequestLog: true,
-    });
-    const passUS = await replayOnce(webCtx.fixture, {
-      cf: US_CF,
-      clientIp: SECOND_CLIENT_IP,
-      expectRequestLog: true,
-    });
-    const passWithIp = await replayOnce(webCtx.fixture, {
-      cf: SEOUL_CF,
-      clientIp: webCtx.fixture.client_ip,
-      privacyOverrides: { PRIVACY_COLLECT_IP: "true" },
-      expectRequestLog: true,
-    });
-    const passStrict = await replayOnce(webCtx.fixture, {
-      cf: SEOUL_CF,
-      clientIp: webCtx.fixture.client_ip,
-      strictPrivacy: true,
-      expectRequestLog: true,
-    });
-
-    // 1. Fixed request.cf actually flows through replayOnce into the Worker.
-    expect(passKR.events.length).toBeGreaterThan(0);
-    expect(passKR.events.every((r) => r.country_code === "KR")).toBe(true);
-    expect(passUS.events.every((r) => r.country_code === "US")).toBe(true);
-
-    // 2. URL query switch: default pass keeps `extra=keep`, strict pass removes it.
-    expect(JSON.stringify(passKR.events)).toContain("extra=keep");
-    expect(JSON.stringify(passStrict.events)).not.toContain("extra=keep");
-
-    // 3. User-Agent switch: default pass keeps `Mozilla/`, strict pass removes it.
-    expect(JSON.stringify(passKR.events)).toContain("Mozilla/");
-    expect(JSON.stringify(passStrict.events)).not.toContain("Mozilla/");
-
-    // 4. IP switch: PRIVACY_COLLECT_IP=true keeps client_ip, strict pass removes it.
-    expect(JSON.stringify(passWithIp.events)).toContain(webCtx.fixture.client_ip);
-    expect(JSON.stringify(passStrict.events)).not.toContain(webCtx.fixture.client_ip);
-  });
-
-  it("Layer 2 self-test (§12 rows 3 & 4): catches removed identity edges and altered event_name / event_kind", async () => {
-    // 1. Real client web identify fixture -> emits an identity edge + identify row.
-    const webIdentifyCtx = loadTestFixture(
-      "segment",
-      "fixtures/segment/web/1.84.4/recorded/segment-desktop-16.json",
-      segWebIdentifyFixture,
-    );
-    const idPass = await replayOnce(webIdentifyCtx.fixture, {
-      cf: SEOUL_CF,
-      clientIp: webIdentifyCtx.fixture.client_ip,
-      expectRequestLog: true,
-    });
-    expect(idPass.events.length).toBeGreaterThan(0);
-    expect(idPass.identityEdges.length).toBeGreaterThan(0);
-
-    const identifyUser = String(idPass.events[0]?.user_id ?? idPass.events[0]?.distinct_id);
-    const markedTrackRow = {
-      ...(idPass.events[0] as Record<string, unknown>),
-      event_id: "selftest-marked-track-1",
-      event_kind: "track",
-      event_name: "Order Completed",
-      properties: { hapsu_step: "selftest#1" },
-    };
-    const scenarioEvents = [...idPass.events, markedTrackRow];
-    const scenarioCalls: readonly Call[] = [
-      { kind: "identify", user: identifyUser, edge: true },
-      { marker: "selftest#1", kind: "track", name: "Order Completed", user: identifyUser },
-    ];
-
-    // Baseline passes Layer 2 cleanly.
-    const baseline = checkLayer2CallFacts({
-      scenarioId: "selftest-identity-journey",
-      protocol: webIdentifyCtx.manifest.protocol,
-      sender: webIdentifyCtx.sender,
-      calls: scenarioCalls,
-      events: scenarioEvents,
-      identityEdges: idPass.identityEdges,
-    });
-    expect(baseline.failures).toEqual([]);
-    expect(baseline.matchedCalls).toBe(2);
-
-    // §12 row 3: Identity edges removed -> caught by Layer 2 edge_fact
-    const edgesRemoved = checkLayer2CallFacts({
-      scenarioId: "selftest-identity-journey",
-      protocol: webIdentifyCtx.manifest.protocol,
-      sender: webIdentifyCtx.sender,
-      calls: scenarioCalls,
-      events: scenarioEvents,
-      identityEdges: [],
-    });
-    expect(edgesRemoved.failures.some((f) => f.check === "edge_fact")).toBe(true);
-
-    // §12 row 4a: A row's event_name changed -> caught by Layer 2 call_fact
-    const badName = checkLayer2CallFacts({
-      scenarioId: "selftest-identity-journey",
-      protocol: webIdentifyCtx.manifest.protocol,
-      sender: webIdentifyCtx.sender,
-      calls: scenarioCalls,
-      events: scenarioEvents.map((r) =>
-        r.event_id === "selftest-marked-track-1" ? { ...r, event_name: "Wrong Name" } : r,
-      ),
-      identityEdges: idPass.identityEdges,
-    });
-    expect(badName.failures.some((f) => f.groupKey === "call_fact:event_name")).toBe(true);
-
-    // §12 row 4b: A row's event_kind changed -> caught by Layer 2 call_fact
-    const badKind = checkLayer2CallFacts({
-      scenarioId: "selftest-identity-journey",
-      protocol: webIdentifyCtx.manifest.protocol,
-      sender: webIdentifyCtx.sender,
-      calls: scenarioCalls,
-      events: scenarioEvents.map((r) =>
-        r.event_id === "selftest-marked-track-1" ? { ...r, event_kind: "page" } : r,
-      ),
-      identityEdges: idPass.identityEdges,
-    });
-    expect(badKind.failures.some((f) => f.groupKey === "call_fact:event_kind")).toBe(true);
-
-    // Also verify vendor webhook call facts on a real RevenueCat replay (no marker).
+  // never move backwards across QuotaGate leases within a single Worker isolate (2026-12-04
+  // revenuecat → 2026-12-09T11:53Z segment-python → 2026-12-09T12:31Z segment-web-06 →
+  // 2026-12-09T12:31Z segment-web-16).
+  it("Layer 2 self-test (vendor webhook): catches altered event_name on RevenueCat delivery", async () => {
     const rcCtx = loadTestFixture(
       "revenuecat",
       "fixtures/revenuecat/webhook/1.0/constructed/initial-purchase-01.json",
@@ -210,33 +85,7 @@ describe("harness Layer 1 self-test (§12)", () => {
   });
 
   it("catches every Layer 1 alteration when applied to real Worker output", async () => {
-    // Run earlier segment-web fixture (2026-11-29) before segment-python (2026-12-09).
-    const webCtx = loadTestFixture(
-      "segment",
-      "fixtures/segment/web/1.84.4/recorded/segment-desktop-06.json",
-      segWebCampaignFixture,
-    );
-    const webRaw = fixtureToRawRequest(webCtx.fixture);
-    const webDecoded = await webCtx.manifest.wire.decode(webRaw);
-    const webWireEvents = webCtx.manifest.wire.events(webDecoded, webRaw);
-
-    const webPassA = await replayOnce(webCtx.fixture, {
-      cf: SEOUL_CF,
-      clientIp: webCtx.fixture.client_ip,
-      expectRequestLog: true,
-    });
-    const webPassB = await replayOnce(webCtx.fixture, {
-      cf: US_CF,
-      clientIp: SECOND_CLIENT_IP,
-      expectRequestLog: true,
-    });
-    const webStrict = await replayOnce(webCtx.fixture, {
-      cf: SEOUL_CF,
-      clientIp: webCtx.fixture.client_ip,
-      strictPrivacy: true,
-      expectRequestLog: true,
-    });
-
+    // Run earlier segment-python fixture (2026-12-09T11:53Z) before segment-web (2026-12-09T12:31Z).
     const serverCtx = loadTestFixture(
       "segment",
       "fixtures/segment/python/2.4.0/recorded/all-call-types-01.json",
@@ -259,6 +108,32 @@ describe("harness Layer 1 self-test (§12)", () => {
     const baseStrict = await replayOnce(serverCtx.fixture, {
       cf: SEOUL_CF,
       clientIp: serverCtx.fixture.client_ip,
+      strictPrivacy: true,
+      expectRequestLog: true,
+    });
+
+    const webCtx = loadTestFixture(
+      "segment",
+      "fixtures/segment/web/1.84.4/recorded/segment-desktop-06.json",
+      segWebCampaignFixture,
+    );
+    const webRaw = fixtureToRawRequest(webCtx.fixture);
+    const webDecoded = await webCtx.manifest.wire.decode(webRaw);
+    const webWireEvents = webCtx.manifest.wire.events(webDecoded, webRaw);
+
+    const webPassA = await replayOnce(webCtx.fixture, {
+      cf: SEOUL_CF,
+      clientIp: webCtx.fixture.client_ip,
+      expectRequestLog: true,
+    });
+    const webPassB = await replayOnce(webCtx.fixture, {
+      cf: US_CF,
+      clientIp: SECOND_CLIENT_IP,
+      expectRequestLog: true,
+    });
+    const webStrict = await replayOnce(webCtx.fixture, {
+      cf: SEOUL_CF,
+      clientIp: webCtx.fixture.client_ip,
       strictPrivacy: true,
       expectRequestLog: true,
     });
@@ -437,5 +312,132 @@ describe("harness Layer 1 self-test (§12)", () => {
       routeKind: "aux",
     });
     expect(auxWithRow.some((f) => f.check === "aux_zero_rows")).toBe(true);
+  });
+
+  it("wiring assertion (§12): shared replayOnce applies request.cf and toggles all privacy vars", async () => {
+    const webCtx = loadTestFixture(
+      "segment",
+      "fixtures/segment/web/1.84.4/recorded/segment-desktop-06.json",
+      segWebCampaignFixture,
+    );
+
+    const passKR = await replayOnce(webCtx.fixture, {
+      cf: SEOUL_CF,
+      clientIp: webCtx.fixture.client_ip,
+      expectRequestLog: true,
+    });
+    const passUS = await replayOnce(webCtx.fixture, {
+      cf: US_CF,
+      clientIp: SECOND_CLIENT_IP,
+      expectRequestLog: true,
+    });
+    const passWithIp = await replayOnce(webCtx.fixture, {
+      cf: SEOUL_CF,
+      clientIp: webCtx.fixture.client_ip,
+      privacyOverrides: { PRIVACY_COLLECT_IP: "true" },
+      expectRequestLog: true,
+    });
+    const passStrict = await replayOnce(webCtx.fixture, {
+      cf: SEOUL_CF,
+      clientIp: webCtx.fixture.client_ip,
+      strictPrivacy: true,
+      expectRequestLog: true,
+    });
+
+    // 1. Fixed request.cf actually flows through replayOnce into the Worker.
+    expect(passKR.events.length).toBeGreaterThan(0);
+    expect(passKR.events.every((r) => r.country_code === "KR")).toBe(true);
+    expect(passUS.events.every((r) => r.country_code === "US")).toBe(true);
+
+    // 2. URL query switch: default pass keeps `extra=keep`, strict pass removes it.
+    expect(JSON.stringify(passKR.events)).toContain("extra=keep");
+    expect(JSON.stringify(passStrict.events)).not.toContain("extra=keep");
+
+    // 3. User-Agent switch: default pass keeps `Mozilla/`, strict pass removes it.
+    expect(JSON.stringify(passKR.events)).toContain("Mozilla/");
+    expect(JSON.stringify(passStrict.events)).not.toContain("Mozilla/");
+
+    // 4. IP switch: PRIVACY_COLLECT_IP=true keeps client_ip, strict pass removes it.
+    expect(JSON.stringify(passWithIp.events)).toContain(webCtx.fixture.client_ip);
+    expect(JSON.stringify(passStrict.events)).not.toContain(webCtx.fixture.client_ip);
+  });
+
+  it("Layer 2 self-test (§12 rows 3 & 4): catches removed identity edges and altered event_name / event_kind", async () => {
+    // Real client web identify fixture -> emits an identity edge + identify row.
+    const webIdentifyCtx = loadTestFixture(
+      "segment",
+      "fixtures/segment/web/1.84.4/recorded/segment-desktop-16.json",
+      segWebIdentifyFixture,
+    );
+    const idPass = await replayOnce(webIdentifyCtx.fixture, {
+      cf: SEOUL_CF,
+      clientIp: webIdentifyCtx.fixture.client_ip,
+      expectRequestLog: true,
+    });
+    expect(idPass.events.length).toBeGreaterThan(0);
+    expect(idPass.identityEdges.length).toBeGreaterThan(0);
+
+    const identifyUser = String(idPass.events[0]?.user_id ?? idPass.events[0]?.distinct_id);
+    const markedTrackRow = {
+      ...(idPass.events[0] as Record<string, unknown>),
+      event_id: "selftest-marked-track-1",
+      event_kind: "track",
+      event_name: "Order Completed",
+      properties: { hapsu_step: "selftest#1" },
+    };
+    const scenarioEvents = [...idPass.events, markedTrackRow];
+    const scenarioCalls: readonly Call[] = [
+      { kind: "identify", user: identifyUser, edge: true },
+      { marker: "selftest#1", kind: "track", name: "Order Completed", user: identifyUser },
+    ];
+
+    // Baseline passes Layer 2 cleanly.
+    const baseline = checkLayer2CallFacts({
+      scenarioId: "selftest-identity-journey",
+      protocol: webIdentifyCtx.manifest.protocol,
+      sender: webIdentifyCtx.sender,
+      calls: scenarioCalls,
+      events: scenarioEvents,
+      identityEdges: idPass.identityEdges,
+    });
+    expect(baseline.failures).toEqual([]);
+    expect(baseline.matchedCalls).toBe(2);
+
+    // §12 row 3: Identity edges removed -> caught by Layer 2 edge_fact
+    const edgesRemoved = checkLayer2CallFacts({
+      scenarioId: "selftest-identity-journey",
+      protocol: webIdentifyCtx.manifest.protocol,
+      sender: webIdentifyCtx.sender,
+      calls: scenarioCalls,
+      events: scenarioEvents,
+      identityEdges: [],
+    });
+    expect(edgesRemoved.failures.some((f) => f.check === "edge_fact")).toBe(true);
+
+    // §12 row 4a: A row's event_name changed -> caught by Layer 2 call_fact
+    const badName = checkLayer2CallFacts({
+      scenarioId: "selftest-identity-journey",
+      protocol: webIdentifyCtx.manifest.protocol,
+      sender: webIdentifyCtx.sender,
+      calls: scenarioCalls,
+      events: scenarioEvents.map((r) =>
+        r.event_id === "selftest-marked-track-1" ? { ...r, event_name: "Wrong Name" } : r,
+      ),
+      identityEdges: idPass.identityEdges,
+    });
+    expect(badName.failures.some((f) => f.groupKey === "call_fact:event_name")).toBe(true);
+
+    // §12 row 4b: A row's event_kind changed -> caught by Layer 2 call_fact
+    const badKind = checkLayer2CallFacts({
+      scenarioId: "selftest-identity-journey",
+      protocol: webIdentifyCtx.manifest.protocol,
+      sender: webIdentifyCtx.sender,
+      calls: scenarioCalls,
+      events: scenarioEvents.map((r) =>
+        r.event_id === "selftest-marked-track-1" ? { ...r, event_kind: "page" } : r,
+      ),
+      identityEdges: idPass.identityEdges,
+    });
+    expect(badKind.failures.some((f) => f.groupKey === "call_fact:event_kind")).toBe(true);
   });
 });
