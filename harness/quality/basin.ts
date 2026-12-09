@@ -69,6 +69,18 @@ export function guideQueries(markdown: string, projectId: string): GuideQuery[] 
   return out;
 }
 
+/**
+ * Replaces `now()` with one UTC timestamp literal, so R2 SQL and DuckDB, queried seconds apart,
+ * use the same rolling window: otherwise an event on the window edge counts on one engine only.
+ */
+export function pinNow(sql: string, atMs: number): string {
+  const literal = new Date(atMs)
+    .toISOString()
+    .replace("T", " ")
+    .replace(/\.\d+Z$/, "");
+  return sql.replace(/\bnow\(\)/gi, `TIMESTAMP '${literal}'`);
+}
+
 export interface EngineResult {
   readonly rows?: readonly Row[];
   readonly error?: string;
@@ -117,6 +129,13 @@ export function normalizeCell(value: unknown): string | number | null {
 
 export type EngineVerdict =
   | "same"
+  /** Equal except where an `ORDER BY ... LIMIT` cut through tied rows (either engine's pick is right). */
+  | "same_up_to_ties"
+  /**
+   * Equal except for counts the query takes with `approx_distinct`, each within
+   * `APPROX_DISTINCT_BOUND`: Basin SQL's `approx_distinct` is an estimate, DuckDB's emulation exact.
+   */
+  | "approx"
   | "basin_error"
   | "duckdb_error"
   | "both_error"
@@ -129,13 +148,59 @@ export interface EngineComparison {
   readonly duckdb?: EngineResult | undefined;
 }
 
+/**
+ * How far Basin SQL's `approx_distinct` may be from the exact count and still count as the same
+ * answer: 3% (at least 1). Measured on the live run of 2026-12-09: up to 0.5% on ~2,900 distinct
+ * values and one off on groups of 38 to 177 (PoC 1 measured 0.3-1.0% on large tables).
+ */
+export function withinApproxBound(estimate: number, exact: number): boolean {
+  return Math.abs(estimate - exact) <= Math.max(1, Math.ceil(Math.abs(exact) * 0.03));
+}
+
+type Cells = readonly (string | number | null)[];
+const keyOf = (row: Cells) => JSON.stringify(row.map((v) => (typeof v === "number" ? 0 : v)));
+
+/** Rows paired by their non-numeric cells, numbers within the approx bound. */
+function sameApprox(basin: readonly Cells[], duck: readonly Cells[]): boolean {
+  if (basin.length !== duck.length) return false;
+  const sort = (rows: readonly Cells[]) => [...rows].sort((x, y) => (keyOf(x) < keyOf(y) ? -1 : 1));
+  const b = sort(basin);
+  const d = sort(duck);
+  return b.every((row, i) => {
+    const other = d[i] as Cells;
+    if (keyOf(row) !== keyOf(other)) return false;
+    return row.every((v, j) => {
+      const w = other[j];
+      return typeof v === "number" && typeof w === "number" ? withinApproxBound(v, w) : v === w;
+    });
+  });
+}
+
+/**
+ * For `ORDER BY ... LIMIT n`: the rows before the last tied group must be the same, and the tied
+ * group (rows whose numbers equal the last row's) the same size with the same numbers.
+ */
+function sameUpToTies(basin: readonly Cells[], duck: readonly Cells[]): boolean {
+  if (basin.length !== duck.length || basin.length === 0) return false;
+  const numbers = (row: Cells) => JSON.stringify(row.filter((v) => typeof v === "number"));
+  const split = (rows: readonly Cells[]) => {
+    const last = numbers(rows[rows.length - 1] as Cells);
+    let i = rows.length;
+    while (i > 0 && numbers(rows[i - 1] as Cells) === last) i--;
+    return { head: rows.slice(0, i), tied: rows.length - i, last };
+  };
+  const b = split(basin);
+  const d = split(duck);
+  return b.tied === d.tied && b.last === d.last && sameRows(b.head, d.head);
+}
+
 /** Engine against engine, per query; `same` needs equal rows up to order and `normalizeCell`. */
 export function compareEngines(
   queries: readonly SqlQuery[],
   basin: ReadonlyMap<string, EngineResult>,
   duckdb: ReadonlyMap<string, EngineResult>,
 ): EngineComparison[] {
-  return queries.map(({ id }) => {
+  return queries.map(({ id, sql }) => {
     const b = basin.get(id);
     const d = duckdb.get(id);
     const bOk = b?.rows !== undefined;
@@ -146,7 +211,14 @@ export function compareEngines(
     else if (!dOk) verdict = "duckdb_error";
     else {
       const norm = (rows: readonly Row[]) => rows.map((r) => r.map(normalizeCell));
-      verdict = sameRows(norm(b?.rows ?? []), norm(d?.rows ?? [])) ? "same" : "value_mismatch";
+      const bRows = norm(b?.rows ?? []);
+      const dRows = norm(d?.rows ?? []);
+      if (sameRows(bRows, dRows)) verdict = "same";
+      else if (/\bLIMIT\s+\d+\s*$/i.test(sql) && sameUpToTies(bRows, dRows)) {
+        verdict = "same_up_to_ties";
+      } else if (/\bapprox_distinct\s*\(/i.test(sql) && sameApprox(bRows, dRows)) {
+        verdict = "approx";
+      } else verdict = "value_mismatch";
     }
     return { id, verdict, basin: b, duckdb: d };
   });
@@ -219,7 +291,7 @@ export function dumpedRow(row: Record<string, unknown>): Record<string, unknown>
 /** Keyset-paged read of one table's rows for a project, ingested since `ingestFromSql`. */
 export function dumpSql(
   table: "events" | "identity_edges",
-  projectId: string,
+  projectId: string | null,
   ingestFromSql: string,
   after: { readonly eventId: string; readonly receivedAt: string } | null,
   limit: number,
@@ -228,7 +300,8 @@ export function dumpSql(
   const page = after
     ? ` AND (${key} > '${after.eventId}' OR (${key} = '${after.eventId}' AND received_at > TIMESTAMP '${after.receivedAt}'))`
     : "";
-  return `SELECT * FROM hapsu.${table} WHERE project_id = '${projectId}' AND __ingest_ts >= TIMESTAMP '${ingestFromSql}'${page} ORDER BY ${key}, received_at LIMIT ${limit}`;
+  const project = projectId === null ? "" : `project_id = '${projectId}' AND `;
+  return `SELECT * FROM hapsu.${table} WHERE ${project}__ingest_ts >= TIMESTAMP '${ingestFromSql}'${page} ORDER BY ${key}, received_at LIMIT ${limit}`;
 }
 
 /** Counts per verdict, and whether the run shows any engine discrepancy. */
@@ -238,11 +311,17 @@ export function summarize(comparisons: readonly EngineComparison[]): {
 } {
   const counts: Record<EngineVerdict, number> = {
     same: 0,
+    same_up_to_ties: 0,
+    approx: 0,
     basin_error: 0,
     duckdb_error: 0,
     both_error: 0,
     value_mismatch: 0,
   };
   for (const c of comparisons) counts[c.verdict]++;
-  return { counts, discrepancies: comparisons.length - counts.same };
+  return {
+    counts,
+    discrepancies:
+      counts.basin_error + counts.duckdb_error + counts.both_error + counts.value_mismatch,
+  };
 }

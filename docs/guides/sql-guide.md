@@ -169,8 +169,8 @@ Retries can produce duplicate rows for the same event, and duplicates may differ
 
 | Metric type | Rule |
 |---|---|
-| **Unique users** (DAU/MAU, funnels, retention) | No deduplication needed (`COUNT(DISTINCT ...)` or `approx_distinct(...)` is already exact). |
-| **Event counts** | Use `COUNT(DISTINCT event_id)` or `approx_distinct(event_id)`. Never `COUNT(*)`. |
+| **Unique users** (DAU/MAU, funnels, retention) | No deduplication needed: duplicates do not change `COUNT(DISTINCT ...)` (exact) or `approx_distinct(...)` (an estimate: see "Engine scan budget" in [Basin SQL Cost Optimization](#6-basin-sql-cost-optimization-poc-1)). |
+| **Event counts** | Use `COUNT(DISTINCT event_id)` (exact) or `approx_distinct(event_id)` (an estimate). Never `COUNT(*)`. |
 | **Sums / revenue** | First reduce to **one row per `(project_id, event_id)`** using `QUALIFY ROW_NUMBER() ... = 1` or a `GROUP BY project_id, event_id` subquery, then `SUM(...)`. |
 
 ```sql
@@ -1169,7 +1169,7 @@ Basin SQL enforces an internal scan budget and refuses overly heavy plans before
 
 - A single `COUNT(DISTINCT distinct_id)` or `COUNT(DISTINCT event_id)` over 6 months succeeds.
 - `COUNT(DISTINCT ...)` over an identity-merge join, multiple `COUNT(DISTINCT ...)` expressions in one `SELECT`, or unbounded window functions over long ranges can be refused.
-- **Fix:** Use `approx_distinct(...)` (PoC 1 measured 0.3–1.0% error, never refused) or add a `GROUP BY`.
+- **Fix:** Use `approx_distinct(...)` (never refused) or add a `GROUP BY`. `approx_distinct` is an estimate, not an exact count: PoC 1 measured 0.3–1.0% error on large tables, and the live quality run of 2026-12-09 (issue #67) measured 0.5% on about 2,900 distinct values and an error of one on groups of 38 to 177 (up to 2.6%). Use `COUNT(DISTINCT ...)` where an exact number matters and the plan is not refused (for example a single distinct count without an identity-merge join).
 
 ```sql
 WITH first_edge AS (

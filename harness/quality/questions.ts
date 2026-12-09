@@ -467,13 +467,14 @@ SELECT COUNT(*) FROM (
       ctx.traits.separateProfileAndGroupEndpoints
         ? `WITH ${FIRST_EDGE},
 member AS (
+  -- split_part, not regexp_extract: R2 SQL has no regexp_extract.
   SELECT ${PERSON} AS person_id,
-         regexp_extract(e.traits, '"company":\\["([^"]+)"\\]', 1) AS company,
+         split_part(split_part(e.traits, '"company":["', 2), '"', 1) AS company,
          e.occurred_at AS since,
          ROW_NUMBER() OVER (PARTITION BY ${PERSON} ORDER BY e.occurred_at) AS rn
   FROM ${MERGED}
   WHERE ${scope(ctx)} AND e.event_kind = 'identify'
-    AND regexp_extract(e.traits, '"company":\\["([^"]+)"\\]', 1) <> ''
+    AND split_part(split_part(e.traits, '"company":["', 2), '"', 1) <> ''
 ),
 notes AS (
   SELECT ${PERSON} AS person_id, e.event_id, MIN(e.occurred_at) AS occurred_at

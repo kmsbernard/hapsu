@@ -50,6 +50,8 @@ GETTERS = {
 
 def connect(directory: pathlib.Path) -> duckdb.DuckDBPyConnection:
     con = duckdb.connect(":memory:")
+    # Stored timestamps are UTC, as on R2 SQL: `now()` must not shift by the local offset.
+    con.execute("SET TimeZone = 'UTC'")
     con.execute("CREATE SCHEMA hapsu")
     # Pipelines stamps `__ingest_ts` shortly after the Worker's `received_at`.
     con.execute(

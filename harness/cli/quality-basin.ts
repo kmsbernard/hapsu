@@ -9,6 +9,7 @@ import {
   dumpSql,
   type EngineResult,
   guideQueries,
+  pinNow,
   type SqlQuery,
   summarize,
 } from "../quality/basin.ts";
@@ -19,6 +20,7 @@ import {
   QUALITY_RENDERERS,
   QUESTIONS,
   type QuestionContext,
+  type RenderedRequest,
 } from "../quality/index.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
@@ -43,7 +45,7 @@ function flag(args: readonly string[], name: string): string | undefined {
 const sqlTime = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const USAGE = `pnpm harness quality-basin replay --ingest-url URL --out DIR --confirm-live [--protocol P] [--persons N] [--seed N] [--rps N]
+const USAGE = `pnpm harness quality-basin replay --ingest-url URL --out DIR --confirm-live [--protocol P] [--persons N] [--seed N] [--rps N] [--concurrency N]
 pnpm harness quality-basin query --out DIR [--protocol P] [--guide PATH]
 
 Issue #67 phase 2: run the quality questions and the SQL guide's queries on a live instance's
@@ -86,61 +88,98 @@ async function replay(args: readonly string[]): Promise<number> {
     console.error("Unknown protocol, --persons below 20, or a bad --rps.");
     return 1;
   }
+  const concurrency = Number(flag(args, "--concurrency") ?? 8);
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    console.error("--concurrency must be a positive integer");
+    return 1;
+  }
+  const out = path.resolve(outArg);
+  fs.mkdirSync(out, { recursive: true });
+  const replayFile = path.join(out, "replay.json");
+  // Resuming into the same DIR keeps the first run's timeline and adds protocols to it.
+  const previous = fs.existsSync(replayFile)
+    ? (JSON.parse(fs.readFileSync(replayFile, "utf8")) as ReplayRecord)
+    : null;
+  if (
+    previous &&
+    (previous.persons !== persons || previous.seed !== (seedArg ? Number(seedArg) : undefined))
+  ) {
+    console.error(`${replayFile} was written for another --persons/--seed; use another --out.`);
+    return 1;
+  }
   // The 21 days end before today (UTC), so every client time is within 30 days of receipt.
-  const startMs = Math.floor(Date.now() / DAY) * DAY - 22 * DAY;
+  const startMs = previous?.startMs ?? Math.floor(Date.now() / DAY) * DAY - 22 * DAY;
   const scenario = buildScenario({
     persons,
     startMs,
     ...(seedArg ? { seed: Number(seedArg) } : {}),
   });
-  const out = path.resolve(outArg);
-  fs.mkdirSync(out, { recursive: true });
   const base = ingestUrl.replace(/\/+$/, "");
-  const statuses: Record<string, Record<string, number>> = {};
-  const sentFrom = new Date().toISOString();
+  const statuses: Record<string, Record<string, number>> = { ...(previous?.statuses ?? {}) };
+  const protocols = new Set(previous?.protocols ?? []);
+  const sentFrom = previous?.sentFrom ?? new Date().toISOString();
+  const save = () => {
+    const record: ReplayRecord = {
+      persons,
+      ...(seedArg ? { seed: Number(seedArg) } : {}),
+      startMs,
+      protocols: [...protocols],
+      sentFrom,
+      sentTo: new Date().toISOString(),
+      statuses,
+    };
+    fs.writeFileSync(replayFile, `${JSON.stringify(record, null, 2)}\n`);
+  };
+  const send = async (request: RenderedRequest): Promise<number> => {
+    let status = 0;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const res = await fetch(`${base}${request.path}`, {
+          method: "POST",
+          headers: request.headers,
+          body: typeof request.body === "string" ? request.body : JSON.stringify(request.body),
+        });
+        await res.arrayBuffer();
+        status = res.status;
+      } catch {
+        status = 0;
+      }
+      if (status !== 429 && status !== 0 && status < 500) break;
+      await sleep(2 ** attempt * 1000);
+    }
+    return status;
+  };
   let failed = 0;
   for (const renderer of renderers) {
+    if (protocols.has(renderer.protocol)) {
+      console.log(`${renderer.protocol}: already replayed into ${out}, skipped`);
+      continue;
+    }
     const counts: Record<string, number> = {};
-    statuses[renderer.protocol] = counts;
-    const batches = deliver(scenario, renderer.delivery);
-    let sent = 0;
-    for (const batch of batches) {
+    const requests = deliver(scenario, renderer.delivery).flatMap((batch) => {
       const rendered = renderer.render(batch);
-      for (const request of Array.isArray(rendered) ? rendered : [rendered]) {
-        let status = 0;
-        for (let attempt = 0; attempt < 4; attempt++) {
-          await sleep(1000 / rps);
-          try {
-            const res = await fetch(`${base}${request.path}`, {
-              method: "POST",
-              headers: request.headers,
-              body: typeof request.body === "string" ? request.body : JSON.stringify(request.body),
-            });
-            await res.arrayBuffer();
-            status = res.status;
-          } catch {
-            status = 0;
-          }
-          if (status !== 429 && status !== 0 && status < 500) break;
-          await sleep(2 ** attempt * 1000);
-        }
+      return Array.isArray(rendered) ? rendered : [rendered];
+    });
+    // Send order is kept up to `concurrency` requests in flight, paced to at most `rps`.
+    let next = 0;
+    const worker = async () => {
+      while (next < requests.length) {
+        const request = requests[next++] as RenderedRequest;
+        await sleep((1000 * concurrency) / rps);
+        const status = await send(request);
         counts[status] = (counts[status] ?? 0) + 1;
         if (status !== 200) failed++;
-        sent++;
       }
-    }
-    console.log(`${renderer.protocol}: ${sent} requests, statuses ${JSON.stringify(counts)}`);
+    };
+    await Promise.all(Array.from({ length: concurrency }, worker));
+    statuses[renderer.protocol] = counts;
+    protocols.add(renderer.protocol);
+    save();
+    console.log(
+      `${renderer.protocol}: ${requests.length} requests, statuses ${JSON.stringify(counts)}`,
+    );
   }
-  const record: ReplayRecord = {
-    persons,
-    ...(seedArg ? { seed: Number(seedArg) } : {}),
-    startMs,
-    protocols: renderers.map((r) => r.protocol),
-    sentFrom,
-    sentTo: new Date().toISOString(),
-    statuses,
-  };
-  fs.writeFileSync(path.join(out, "replay.json"), `${JSON.stringify(record, null, 2)}\n`);
+  save();
   console.log(`replay.json written to ${out}. Wait for the Pipelines flush before 'query'.`);
   return failed > 0 ? 1 : 0;
 }
@@ -155,7 +194,7 @@ function basinConfig(env: NodeJS.ProcessEnv): BasinConfig | null {
 async function dumpTable(
   config: BasinConfig,
   table: "events" | "identity_edges",
-  projectId: string,
+  projectId: string | null,
   ingestFrom: string,
 ): Promise<{ rows: Record<string, unknown>[]; error?: string }> {
   const rows: Record<string, unknown>[] = [];
@@ -242,8 +281,10 @@ async function query(args: readonly string[]): Promise<number> {
   for (const renderer of renderers) {
     const dir = path.join(out, renderer.protocol);
     fs.mkdirSync(dir, { recursive: true });
-    const events = await dumpTable(config, "events", renderer.projectId, ingestFrom);
-    const edges = await dumpTable(config, "identity_edges", renderer.projectId, ingestFrom);
+    // Every project's rows: guide queries that do not filter by project see the same tables
+    // on both engines.
+    const events = await dumpTable(config, "events", null, ingestFrom);
+    const edges = await dumpTable(config, "identity_edges", null, ingestFrom);
     if (events.error || edges.error || events.rows.length === 0) {
       console.log(
         `FAIL ${renderer.protocol}: could not read the stored rows back (${redact(events.error ?? edges.error ?? "no rows yet: wait for the Pipelines flush")})`,
@@ -257,7 +298,15 @@ async function query(args: readonly string[]): Promise<number> {
     fs.writeFileSync(path.join(dir, "edges.jsonl"), jsonl(edges.rows));
 
     // The questions' window around the times actually stored (the live replay moves them).
-    const times = events.rows.map((r) => Date.parse(String(r.occurred_at))).filter(Number.isFinite);
+    const times = events.rows
+      .filter((r) => r.project_id === renderer.projectId)
+      .map((r) => Date.parse(String(r.occurred_at)))
+      .filter(Number.isFinite);
+    if (times.length === 0) {
+      console.log(`FAIL ${renderer.protocol}: no rows of ${renderer.projectId} read back yet`);
+      failedSteps++;
+      continue;
+    }
     const scenario = buildScenario({
       persons: record.persons,
       startMs: record.startMs,
@@ -275,10 +324,11 @@ async function query(args: readonly string[]): Promise<number> {
       batches: deliver(scenario, renderer.delivery),
     };
     const guideAll = guideQueries(guide, renderer.projectId);
+    const pinnedAt = Date.now();
     const queries: SqlQuery[] = [
       ...QUESTIONS.map((q) => ({ id: q.id, sql: q.sql(ctx) })),
       ...guideAll.filter((g) => !g.skip).map((g) => ({ id: g.id, sql: g.sql })),
-    ];
+    ].map((q) => ({ ...q, sql: pinNow(q.sql, pinnedAt) }));
     fs.writeFileSync(path.join(dir, "queries.json"), JSON.stringify(queries, null, 1));
 
     const basin = new Map<string, EngineResult>();

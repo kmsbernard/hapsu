@@ -13,7 +13,9 @@ import {
   GUIDE_PROJECT,
   guideQueries,
   normalizeCell,
+  pinNow,
   summarize,
+  withinApproxBound,
 } from "../quality/basin.ts";
 import { buildScenario } from "../quality/index.ts";
 
@@ -111,6 +113,132 @@ describe("engine comparison", () => {
   });
 });
 
+describe("engine comparison: Basin SQL semantics measured live", () => {
+  it("accepts approx_distinct estimates within the bound, and nothing else", () => {
+    // Measured on the live run of 2026-12-09: 2903 vs exact 2889; 96 vs 97.
+    expect(withinApproxBound(2903, 2889)).toBe(true);
+    expect(withinApproxBound(96, 97)).toBe(true);
+    expect(withinApproxBound(38, 39)).toBe(true);
+    expect(withinApproxBound(3000, 2889)).toBe(false);
+    expect(withinApproxBound(10, 12)).toBe(false);
+    const approx = {
+      id: "a",
+      sql: "SELECT page_path, approx_distinct(event_id) FROM t GROUP BY 1",
+    };
+    const exact = { id: "e", sql: "SELECT page_path, COUNT(DISTINCT event_id) FROM t GROUP BY 1" };
+    const offByEstimate = new Map<string, EngineResult>([
+      [
+        "a",
+        {
+          rows: [
+            ["/", 96],
+            ["/app", 167],
+          ],
+        },
+      ],
+      [
+        "e",
+        {
+          rows: [
+            ["/", 96],
+            ["/app", 167],
+          ],
+        },
+      ],
+    ]);
+    const duck = new Map<string, EngineResult>([
+      [
+        "a",
+        {
+          rows: [
+            ["/", 97],
+            ["/app", 167],
+          ],
+        },
+      ],
+      [
+        "e",
+        {
+          rows: [
+            ["/", 97],
+            ["/app", 167],
+          ],
+        },
+      ],
+    ]);
+    expect(compareEngines([approx, exact], offByEstimate, duck).map((c) => c.verdict)).toEqual([
+      "approx",
+      "value_mismatch",
+    ]);
+    // A different key is never an estimate.
+    const otherKey = new Map<string, EngineResult>([
+      [
+        "a",
+        {
+          rows: [
+            ["/x", 97],
+            ["/app", 167],
+          ],
+        },
+      ],
+    ]);
+    expect(compareEngines([approx], otherKey, duck)[0]?.verdict).toBe("value_mismatch");
+    const { counts, discrepancies } = summarize(compareEngines([approx], offByEstimate, duck));
+    expect(counts.approx).toBe(1);
+    expect(discrepancies).toBe(0);
+  });
+
+  it("accepts a LIMIT cut through tied rows only when the rows above the tie agree", () => {
+    const q = { id: "t", sql: "SELECT id, n FROM t ORDER BY n DESC LIMIT 3" };
+    const duck = new Map<string, EngineResult>([
+      [
+        "t",
+        {
+          rows: [
+            ["a", 3],
+            ["b", 1],
+            ["c", 1],
+          ],
+        },
+      ],
+    ]);
+    const tiePick = new Map<string, EngineResult>([
+      [
+        "t",
+        {
+          rows: [
+            ["a", 3],
+            ["d", 1],
+            ["b", 1],
+          ],
+        },
+      ],
+    ]);
+    expect(compareEngines([q], tiePick, duck)[0]?.verdict).toBe("same_up_to_ties");
+    const wrongHead = new Map<string, EngineResult>([
+      [
+        "t",
+        {
+          rows: [
+            ["z", 3],
+            ["b", 1],
+            ["c", 1],
+          ],
+        },
+      ],
+    ]);
+    expect(compareEngines([q], wrongHead, duck)[0]?.verdict).toBe("value_mismatch");
+    const noLimit = { id: "t", sql: "SELECT id, n FROM t ORDER BY n DESC" };
+    expect(compareEngines([noLimit], tiePick, duck)[0]?.verdict).toBe("value_mismatch");
+  });
+
+  it("dumps every project when asked, so unfiltered guide queries see the same tables", () => {
+    expect(dumpSql("events", null, "2026-12-10 00:00:00", null, 5)).toBe(
+      "SELECT * FROM hapsu.events WHERE __ingest_ts >= TIMESTAMP '2026-12-10 00:00:00' ORDER BY event_id, received_at LIMIT 5",
+    );
+  });
+});
+
 describe("Basin access, offline", () => {
   const config = (respond: (url: string, body: string) => Response) => ({
     accountId: "acct",
@@ -195,5 +323,15 @@ describe("live replay timeline", () => {
     expect(moved.actions.map((a) => [a.personId, a.kind, a.name])).toEqual(
       here.actions.map((a) => [a.personId, a.kind, a.name]),
     );
+  });
+});
+
+describe("pinned now()", () => {
+  it("gives both engines the same rolling window", () => {
+    const at = Date.UTC(2026, 11, 10, 3, 4, 5, 678);
+    expect(pinNow("WHERE a >= now() - INTERVAL '7 days' AND b < NOW()", at)).toBe(
+      "WHERE a >= TIMESTAMP '2026-12-10 03:04:05' - INTERVAL '7 days' AND b < TIMESTAMP '2026-12-10 03:04:05'",
+    );
+    expect(pinNow("SELECT known_at FROM t", at)).toBe("SELECT known_at FROM t");
   });
 });

@@ -93,7 +93,20 @@ pnpm harness quality-basin replay --ingest-url https://<ingest worker> --out DIR
 BASIN_ACCOUNT_ID=... BASIN_BUCKET=... BASIN_SQL_TOKEN=... pnpm harness quality-basin query --out DIR
 ```
 
-`replay` moves the scenario so its 21 days end before today and sends it through the Worker. It cannot keep the timeline: requests go out in minutes, so `sent_at` correction moves times, and the country is the sender's. So `query` compares engine against engine, not against the simulation: it reads the stored rows back with Basin SQL into `DIR/<protocol>/events.jsonl` and `edges.jsonl`, runs the SQL on both engines, and writes `basin-report.json`. Each query is `same`, `basin_error` (SQL that Basin SQL refuses), `duckdb_error`, `both_error` or `value_mismatch`. Guide blocks that are not a single statement (`INSTALL iceberg;`, templates) are listed as skipped. Exit: `0` the engines agree, `1` a discrepancy or a failed step, `2` credentials or `uv` missing (not run).
+`replay` moves the scenario so its 21 days end before today and sends it through the Worker. It cannot keep the timeline: requests go out in minutes, so `sent_at` correction moves times, and the country is the sender's. So `query` compares engine against engine, not against the simulation: it reads the stored rows back with Basin SQL into `DIR/<protocol>/events.jsonl` and `edges.jsonl`, runs the SQL on both engines, and writes `basin-report.json`. Both engines get the same `now()`: it is replaced by one UTC timestamp literal per protocol (`pinNow`), and DuckDB runs with `TimeZone = 'UTC'`, so a rolling window cannot move between the two calls or by the local offset. Each query is `same`; `same_up_to_ties` (a `LIMIT n` query whose cut falls among tied rows: the head is equal and the tied tail has the same size and numbers); `approx` (a query with `approx_distinct`, whose numbers are within `max(1, ceil(3%))` of the exact count, since Basin SQL estimates it); `basin_error` (SQL that Basin SQL refuses); `duckdb_error`; `both_error`; or `value_mismatch`. Only the last four count as discrepancies. Guide blocks that are not a single statement (`INSTALL iceberg;`, templates) are listed as skipped. Exit: `0` the engines agree, `1` a discrepancy or a failed step, `2` credentials or `uv` missing (not run).
+
+### Live run, 2026-12-10 (issue #67)
+
+One disposable instance (`hapsu init --disposable --label q67`), 120 persons, default seed, all four protocols.
+
+- **Replay:** 10,028 requests, every one `200` (segment 2,509; posthog 2,440; posthog-v1 2,440; mixpanel 2,639). The resumable replay with `--concurrency` came out of this run: the first, sequential attempt hit the 1-hour limit after Segment.
+- **Stored rows read back:** 13,918 events and 668 identity edges across the four projects.
+- **Comparison:** 45 queries per protocol (21 questions and 24 runnable guide blocks; the one skipped block is a fragment), 180 in all. 0 discrepancies: 137 `same`, 4 `same_up_to_ties` (`guide-L738`), and 39 `approx`. Every `approx` comes from `approx_distinct`: Basin SQL returned 2,903 for an exact 2,889, and 96 for 97.
+- **Fixes the live run found:**
+  - **Mixpanel `q12` failed on Basin SQL** with `400 40004 Invalid function 'regexp_extract'`. It now reads the company with `split_part`, which both engines run.
+  - **The guide said `approx_distinct` was exact**, which the live counts contradict. It now says the result is an estimate, and to use `COUNT(DISTINCT)` where an exact number matters.
+  - **The DuckDB side ran `now()` in local time,** 9 hours off on the run machine. It is now pinned (see above).
+- **Teardown:** `hapsu teardown` returned `ok: true` and `leftovers: []`, deleting 24 resources. Afterwards the account's workers, R2 buckets, pipelines, streams, sinks and Access apps matched the pre-run inventory exactly.
 
 ## The same questions, asked of an agent
 
@@ -108,7 +121,7 @@ On 2026-12-09 two agents (one per protocol) answered 12 questions each and got a
 
 ## What it does not show
 
-- **Basin SQL**, unless the live run below is made. The SQL runs on DuckDB with the guide's functions emulated. DuckDB accepts more than Basin SQL, and nothing here measures scan cost. `json_get_float` is emulated as reading whole numbers too, which is what the guide says and what work plan task M7 has yet to confirm on Basin.
+- **Basin SQL**, unless the live run above is made (last made on 2026-12-10). The SQL runs on DuckDB with the guide's functions emulated. DuckDB accepts more than Basin SQL, and nothing here measures scan cost. `json_get_float` is emulated as reading whole numbers too, which is what the guide says and what work plan task M7 has yet to confirm on Basin.
 - **SDK behaviour the recordings lack.** Events are shaped from the fixtures and from what `scenario.ts` assumes the SDKs do. A wrong assumption there is a wrong test.
 - **Requests the Worker does not accept at all.** An SDK version that posts to another endpoint has no renderer until someone writes one; `pnpm harness drift` is the check that notices new SDK versions.
 - **Other SDKs and hand-written clients** of the same protocols.
