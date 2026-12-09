@@ -8,11 +8,12 @@
 import { randomBytes } from "node:crypto";
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import type { Browser, BrowserPage } from "playwright";
+import type { Browser, BrowserPage, chromium as ChromiumType } from "playwright";
 import {
   blocked,
   CREDENTIAL_NAMES,
@@ -490,8 +491,8 @@ export async function runPurchase(argv: readonly string[], io: PurchaseIo): Prom
   const launch =
     io.launch ??
     (async (headless: boolean) => {
-      const mod = await import("playwright");
-      return mod.chromium.launch({ headless });
+      const chromium = await loadChromium(playwrightSearchDirs(sdkDir, stateDir));
+      return chromium.launch({ headless });
     });
   return runLive({
     sdkDir,
@@ -502,6 +503,41 @@ export async function runPurchase(argv: readonly string[], io: PurchaseIo): Prom
     secrets: secretValues(loaded.credentials.values),
     launch,
   });
+}
+
+/**
+ * Directories Playwright is resolved from, in order: the SDK directory (Node walks up to the
+ * enclosing `node_modules`), then the state-dir install root `$STATE_DIR/revenuecat-purchase/`.
+ * The repo itself does not depend on Playwright, so a bare `import("playwright")` from this
+ * file only works when a copy happens to be on the repo's resolution path.
+ */
+export function playwrightSearchDirs(sdkDir: string, stateDir: string): string[] {
+  const dirs = [path.resolve(sdkDir), path.resolve(stateDir, "revenuecat-purchase")];
+  return [...new Set(dirs)];
+}
+
+/**
+ * Resolves `playwright` from the first search directory that has it, through `createRequire`
+ * anchored at that directory. Falls back to a bare `import("playwright")`. The returned module's
+ * `chromium` is what the live path launches. Exported for tests; it never launches a browser.
+ */
+export async function loadChromium(
+  searchDirs: readonly string[],
+  bareImport: () => Promise<{ chromium: typeof ChromiumType }> = () => import("playwright"),
+): Promise<typeof ChromiumType> {
+  for (const dir of searchDirs) {
+    const req = createRequire(path.join(dir, "package.json"));
+    let resolved: string;
+    try {
+      resolved = req.resolve("playwright");
+    } catch {
+      continue;
+    }
+    const mod = req(resolved) as { chromium?: typeof ChromiumType };
+    if (mod.chromium) return mod.chromium;
+  }
+  const mod = await bareImport();
+  return mod.chromium;
 }
 
 function argString(value: string | boolean | (string | boolean)[] | undefined): string | undefined {
