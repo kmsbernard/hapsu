@@ -6,9 +6,10 @@
  *
  * (a) fixtures/<protocol>/rn-<platform>/<version>/recorded-<platform>/<scenario>-<n>.json, in
  *     Format 2 (§7.1: `format: 2`, `request.body_base64`, `request.body_text`, `response`), with
- *     a README naming device, OS, SDK version and date. Only first attempts the Worker answered
- *     2xx, from scenarios marked `fixtures: true`. A complete run also gets `<scenario>.calls.json`
- *     for each protocol that scenario records (Segment, PostHog, Mixpanel).
+ *     a README naming device, OS, SDK version and date. Only first attempts the upstream (local
+ *     stub or Worker) answered 2xx, from scenarios marked `fixtures: true`. A complete run also
+ *     gets `<scenario>.calls.json` for each protocol that scenario records (Segment, PostHog,
+ *     Mixpanel).
  * (b) results/<sdk>-<version>-<platform>.{json,md} in the shape of apps/ingest/contract/results/:
  *     the observed retry table, the Segment 401 long run, the PostHog identity answers (PoC 5 ②),
  *     the fill rate of the promoted columns (PoC 5 ③), and two diffs: against the committed
@@ -449,9 +450,11 @@ function writeFixtures(
     `| Recorder session | \`${String(sessionMeta.session ?? "")}\` |`,
     "",
     "Keys are the fixture fakes (`FAKE_WRITE_KEY_rn`, `phc_FAKE…00`); the recorder replaces any",
-    "other key before writing. Each file is one HTTP request the Worker answered 2xx on its first",
-    "attempt. `recorded` names the session run and request sequence it came from; `scenario` names",
-    "the step list in `poc/5/rn-recorder/scenarios/scenarios.json` that produced it.",
+    "other key before writing. Each file is one HTTP request answered 2xx on its first attempt by",
+    "the upstream its `upstream` field names (`stub`: the recorder's local stub; `worker`: a",
+    "hapsu-ingest Worker). `scenario` names the step list in",
+    "`poc/5/rn-recorder/scenarios/scenarios.json` that produced it, and `seq` is the request's",
+    "position among that scenario's files.",
     "",
     "| File | Scenario | Request | Events |",
     "|---|---|---|---|",
