@@ -14,14 +14,7 @@ const LINE_WAIVERS: readonly {
   readonly file: string;
   readonly includes: string;
   readonly reason: string;
-}[] = [
-  {
-    file: "docs/work-plan.md",
-    includes: "live traffic from 4 SDKs",
-    reason:
-      "P6 names PoC 5's recorded experiment scope. The v0 source list is the M3 region, and spec 6.3 states the freeze requirement.",
-  },
-];
+}[] = [];
 
 function scannedFiles(): string[] {
   return walk(repoRoot, (rel) => {

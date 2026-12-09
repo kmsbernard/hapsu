@@ -14,7 +14,7 @@ Hapsu receives events from existing **Segment** and **PostHog** SDKs on Cloudfla
 [Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md) · [Migrating from PostHog](./docs/guides/migrating-from-posthog.md)
 
 > [!NOTE]
-> **Pre-release (G2 validation in progress).** The collector, remote MCP server, weekly TTL/GDPR cleanup job, guided `hapsu` CLI, and RevenueCat webhook source are implemented and passing automated tests. PoC 1–4 and architecture gate G1 are complete; PoC 5 (7-day billing reconciliation) and schema/policy gate G2 are underway ahead of the v0 npm and container-image release. See the [work plan](./docs/work-plan.md) for current gate status.
+> **Pre-release (G2 validation in progress).** The collector, remote MCP server, weekly TTL/GDPR cleanup job, guided `hapsu` CLI, and RevenueCat webhook source are implemented and passing automated tests. PoC 1–5 and architecture gate G1 are complete; schema/policy gate G2 remains open ahead of the v0 npm and container-image release. See the [issue tracker](https://github.com/kmsbernard/hapsu/issues) for current gate status.
 
 ---
 
@@ -31,7 +31,7 @@ Hapsu receives events from existing **Segment** and **PostHog** SDKs on Cloudfla
 
 | Area | Scope |
 |---|---|
-| **Ingestion** | Protocol-compatible Segment and PostHog adapters for React Native (`@segment/analytics-react-native` 2.24.x, `posthog-react-native` 4.x), Web (`@segment/analytics-next`, `posthog-js`), and Python (`segment-analytics-python` 2.4.x, `posthog` 7.x), plus a RevenueCat webhook adapter (`POST /webhooks/revenuecat`). A Mixpanel adapter (web, Python, and React Native, including `/engage` and `/groups` stored as rows) is in the v0 contract and not available yet (work plan F7, I11–I14). Standalone `mixpanel-swift` and `mixpanel-android` apps are supported and covered by the React Native native-mode checks (brief amendment 13). PostHog Expo Go is out of v0. |
+| **Ingestion** | Protocol-compatible Segment and PostHog adapters for React Native (`@segment/analytics-react-native` 2.24.x, `posthog-react-native` 4.x), Web (`@segment/analytics-next`, `posthog-js`), and Python (`segment-analytics-python` 2.4.x, `posthog` 7.x), plus a RevenueCat webhook adapter (`POST /webhooks/revenuecat`). A Mixpanel adapter (web, Python, and React Native, including `/engage` and `/groups` stored as rows) is in the v0 contract and not available yet (issues F7, I11–I14). Standalone `mixpanel-swift` and `mixpanel-android` apps are supported and covered by the React Native native-mode checks (brief amendment 13). PostHog Expo Go is out of v0. |
 | **Storage** | Two canonical Apache Iceberg tables on R2 + Basin Catalog: `events` (30 columns + `__ingest_ts`) and `identity_edges` (9 columns + `__ingest_ts`). |
 | **Identity merging** | Captures anonymous → account links at `identify` time in `identity_edges` for cross-login funnels, retention, and user timelines. |
 | **Agent querying** | Ten read-only remote MCP (Streamable HTTP) tools: six core tools (`get_schema`, `get_status`, `list_events`, `list_property_keys`, `resolve_identity`, `run_sql`) and four MCP Apps tools (`render_chart`, `get_user_timeline`, `metric_timeseries`, `funnel`). |
@@ -69,7 +69,7 @@ Four Cloudflare managed services run continuously, plus one private `hapsu-jobs`
 - **Strict credential isolation.** `hapsu-ingest`, `hapsu-mcp`, and `hapsu-jobs` deploy as separate Workers with separate tokens. The public ingest Worker holds **zero Cloudflare API tokens** (only `INGEST_WRITE_KEYS`).
 - **Two real tables, no magic views.** Agents inspect and query `events` and `identity_edges` directly with explicit SQL guardrails.
 - **Standard Apache Iceberg on R2.** Zero egress fees mean you can attach DuckDB or any Iceberg engine directly whenever you outgrow MCP queries.
-- **Mixpanel is not on this path yet.** It is in the v0 contract; the adapter is still open (work plan F7, I11–I14).
+- **Mixpanel is not on this path yet.** It is in the v0 contract; the adapter is still open (issues F7, I11–I14).
 
 ---
 
@@ -148,7 +148,7 @@ v0 accepts these constraints to stay lean and serverless:
 
 - [docs/hapsu-project-brief.md](./docs/hapsu-project-brief.md) — what Hapsu is, goals and non-goals, architecture, and the decisions made so far.
 - [docs/spec/](./docs/spec/) — the detailed contracts: adapters, canonical schema, storage and jobs, MCP tools, deployment, cost and validation gates, PostHog import.
-- [docs/work-plan.md](./docs/work-plan.md) — open tasks, the G2 gate, and open decisions.
+- [issue tracking](docs/issue-tracking.md) — open tasks, the G2 gate, and open decisions.
 - [docs/completed-work.md](./docs/completed-work.md) — finished tasks, gate records, and PoC measurements.
 
 ---

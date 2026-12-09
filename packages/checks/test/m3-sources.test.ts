@@ -20,11 +20,12 @@ function region(rel: string): string {
 }
 
 describe("M3 v0 source list", () => {
-  it("is byte-identical in the work plan and the release runbook", () => {
-    const workPlan = region("docs/work-plan.md");
+  it("keeps the complete v0 source checklist in the release runbook", () => {
     const runbook = region("docs/release-runbook.md");
-    expect(runbook).toBe(workPlan);
-    expect(workPlan).toContain("Segment, React Native, iOS:");
-    expect(workPlan).toContain("RevenueCat webhook:");
+    expect(runbook.split("\n")).toHaveLength(15);
+    expect(runbook).toContain("Segment, React Native, iOS:");
+    expect(runbook).toContain("RevenueCat webhook:");
+    expect(runbook).toContain("PostHog");
+    expect(runbook).toContain("Mixpanel");
   });
 });

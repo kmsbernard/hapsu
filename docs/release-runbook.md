@@ -1,7 +1,7 @@
 # M3 v0 Release Runbook (Draft)
 
 > **Status:** Pre-release draft (written ahead while G1/G2 are in progress). Actual publishing happens only after **G2 (stream schema & error-response policy freeze) and M3 human approval**.
-> **Workflow:** [`.github/workflows/release.yml`](../.github/workflows/release.yml) · **Master plan:** [work-plan.md](./work-plan.md)
+> **Workflow:** [`.github/workflows/release.yml`](../.github/workflows/release.yml) · **Work tracking:** [issue tracking](issue-tracking.md)
 
 This runbook defines how to validate and publish the two Hapsu v0 release artifacts (**`hapsu-jobs` container image** and **npm `hapsu` CLI package**) and run the final fresh-account verification.
 
@@ -108,11 +108,11 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
 
 ## 3. Pre-Release Checklist (G2 → M3)
 
-- [ ] **Human approval on G1 & G2 gates** (`docs/work-plan.md` §2 — G1 approved with exceptions 2026-12-03; awaiting G2)
+- [ ] **Human approval on G1 & G2 gates** ([G2 #52](https://github.com/kmsbernard/hapsu/issues/52) — G1 approved with exceptions 2026-12-03; awaiting G2)
 - [ ] **GitHub repository switched to Public** (prerequisite for `npm --provenance`)
 - [x] **D7–D10 complete**: guided `hapsu init` (questions, browser-guided token creation, custom-domain and Access steps)
 - [ ] **D5 complete**: Resolve all remaining `TODO(G2)` / `TODO(M3)` markers in `docs/guides/` and `README.md` (`TODO(G1)` and PoC 4 metrics resolved; remaining markers depend on PoC 5 / G2 / M3)
-- [x] **Review Cloudflare Terraform Provider changelog** (`docs/work-plan.md` Open Decision #14 — re-checked 2026-12-04: latest v5 release is still `v5.29.0`, no Containers Application resource and `cloudflare_r2_data_catalog.maintenance_config` remains `Computed: true` read-only)
+- [x] **Review Cloudflare Terraform Provider changelog** (`docs/completed-work.md` decision 14 — re-checked 2026-12-04: latest v5 release is still `v5.29.0`, no Containers Application resource and `cloudflare_r2_data_catalog.maintenance_config` remains `Computed: true` read-only)
 - [ ] **Apply production resource naming policy**: Update pre-G2 restrictions in `packages/cli/src/cf/naming.ts` to match the finalized policy
 - [ ] **Update publish metadata in `packages/cli/package.json`**:
   - [ ] Remove `"private": true`
@@ -153,7 +153,7 @@ Check:
    ```
    - Once `prepare`, `ci`, `image`, and `package` pass, **approve once** in the `release` Environment.
    - RCs publish only to npm dist-tag `next` and Docker Hub `:<version>`, leaving `latest` untouched.
-3. **Fresh Cloudflare account final check (M3 exit criteria, `docs/work-plan.md` §3)**:
+3. **Fresh Cloudflare account final check (M3 exit criteria, [M3 #107](https://github.com/kmsbernard/hapsu/issues/107))**:
    In an environment without local Docker (or outside the repo directory), run the full flow using the published package:
    - `npx hapsu@0.1.0-rc.1 init` (confirm public Docker Hub image pull without local Docker)
    - Ingest from each v0 source, and verify it is visible:

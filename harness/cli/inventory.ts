@@ -118,7 +118,8 @@ export async function buildProtocolInventory(
       rel.endsWith(".calls.json") ||
       rel.endsWith(".meta.json") ||
       rel.includes("/export/") ||
-      rel === "fixtures/rows-changelog.json"
+      rel === "fixtures/rows-changelog.json" ||
+      rel === "fixtures/issues/snapshot.json"
     ) {
       continue;
     }

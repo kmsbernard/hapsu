@@ -10,7 +10,7 @@
  *   record, written by any agent or model other than the implementer. An
  *   APPROVED review whose commit_id is the head SHA from another login stays
  *   in the check. There is no second GitHub identity, so that login path
- *   cannot pass today; the gap is on the G-07 row in docs/work-plan.md. A bad
+ *   cannot pass today; the gap is on the G-07 issue #106. A bad
  *   record does not veto a qualifying review.
  * - Logins, reviewer, and implementer are trimmed and compared without case.
  *   An APPROVED review counts by its presence. A later CHANGES_REQUESTED on
@@ -34,7 +34,7 @@
  *   GATE_CONTRACT_FILES. That list is this file (isContractPath,
  *   GATE_CONTRACT_FILES, and MAINTAINER_APPROVAL_PATHS), the workflow, CODEOWNERS,
  *   and every module this file imports (pr-template.ts for the template,
- *   spec-trace.ts for the G2 readTaskRow read). Approval looks at the pull
+ *   issue-snapshot.ts for the G2 JSON read). Approval looks at the pull
  *   request file list, including a rename's old path. The review-record
  *   follow-up diff does not waive that.
  * - A label contract-approved:<prefix> or a trailer Contract-Approved: <sha>
@@ -54,7 +54,7 @@
  *   packages/cli/build.mjs; work plan §3 and §5), fixtures/rows-changelog.json
  *   (golden-row reasons), and harness/recording-waivers.json (recording-waiver
  *   reasons). packages/schema/ is on the active list only once G2 status on
- *   the base branch is done. That status is readTaskRow on docs/work-plan.md
+ *   the base branch is done. That status is parseGates on docs/gates.json
  *   at the pull request base SHA (HAPSU_BASE_SHA, fetched through the contents
  *   API). The head checkout is not consulted, and the SHA is never passed to
  *   a shell. Until then schema stays a contract path and needs
@@ -72,8 +72,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { GATES_REL, parseGates } from "./issue-snapshot.ts";
 import { parseTemplateSections } from "./pr-template.ts";
-import { readTaskRow, WORK_PLAN_REL } from "./spec-trace.ts";
 
 export const CORE_PUBLIC_FILES = [
   "packages/core/src/index.ts",
@@ -99,6 +99,8 @@ export const GATE_CONTRACT_FILES = [
   "packages/checks/src/merge-gate.ts",
   "packages/checks/src/pr-template.ts",
   "packages/checks/src/spec-trace.ts",
+  "packages/checks/src/issue-snapshot.ts",
+  "docs/gates.json",
 ] as const;
 
 const HEX_SHA = /^[0-9a-f]{7,64}$/i;
@@ -146,6 +148,7 @@ function escapeRegExp(value: string): string {
  * the active list whether or not G2 is done.
  */
 export const MAINTAINER_APPROVAL_PATHS: readonly string[] = [
+  "docs/gates.json",
   "packages/schema/",
   ".github/workflows/release.yml",
   "packages/cli/package.json",
@@ -173,25 +176,27 @@ export function fullBaseSha(value: string | undefined): string | null {
 }
 
 /**
- * Active maintainer paths for a work-plan document. G2's status is readTaskRow
- * on the G2 row (the task_done parse): done when a cell is exactly "done".
+ * Active maintainer paths for docs/gates.json. G2 is open or done.
  * Open leaves packages/schema/ off the list. Missing or unparseable fails
  * closed (the path stays on the list) and sets reason for the gate output.
  */
-export function maintainerApprovalForWorkPlan(markdown: string): MaintainerApproval {
-  const row = readTaskRow(markdown, "G2");
-  if (row.state === "open") return { paths: maintainerPathsBeforeG2(), reason: null };
-  if (row.state === "done") return { paths: MAINTAINER_APPROVAL_PATHS, reason: null };
-  const why =
-    row.state === "missing"
-      ? `No G2 task row in ${WORK_PLAN_REL}`
-      : `${row.detail} (${WORK_PLAN_REL})`;
-  return { paths: MAINTAINER_APPROVAL_PATHS, reason: treatedAsDone(why) };
+export function maintainerApprovalForGates(body: string): MaintainerApproval {
+  try {
+    return {
+      paths: parseGates(body).G2 === "open" ? maintainerPathsBeforeG2() : MAINTAINER_APPROVAL_PATHS,
+      reason: null,
+    };
+  } catch {
+    return {
+      paths: MAINTAINER_APPROVAL_PATHS,
+      reason: treatedAsDone(`G2 could not be parsed (${GATES_REL})`),
+    };
+  }
 }
 
 /**
- * G2 status on the base branch. `head` is the pull request's copy of the work
- * plan and is ignored: a head that un-marks G2, or marks it done, does not
+ * G2 status on the base branch. `head` is the pull request's copy of the gate
+ * file and is ignored: a head that un-marks G2, or marks it done, does not
  * change the list. A null base means the base content could not be obtained.
  */
 export function maintainerApprovalFromBase(source: {
@@ -201,18 +206,18 @@ export function maintainerApprovalFromBase(source: {
   if (source.base === null) {
     return {
       paths: MAINTAINER_APPROVAL_PATHS,
-      reason: treatedAsDone(`base ${WORK_PLAN_REL} is unavailable`),
+      reason: treatedAsDone(`base ${GATES_REL} is unavailable`),
     };
   }
-  return maintainerApprovalForWorkPlan(source.base);
+  return maintainerApprovalForGates(source.base);
 }
 
-/** Fail closed when the work plan cannot be read. reason is the gate output. */
+/** Fail closed when the gate file cannot be read. reason is the gate output. */
 export function maintainerApprovalWhenUnreadable(error: unknown): MaintainerApproval {
   const message = error instanceof Error ? error.message : String(error);
   return {
     paths: MAINTAINER_APPROVAL_PATHS,
-    reason: treatedAsDone(`Could not read ${WORK_PLAN_REL} (${message})`),
+    reason: treatedAsDone(`Could not read ${GATES_REL} (${message})`),
   };
 }
 
@@ -543,7 +548,7 @@ function recordedHeadSha(markdown: string): string | null {
 
 // The PM applies or approves this. Today every agent pushes as `kmsbernard`,
 // so a label or trailer proves the approval was recorded, not a second identity.
-// That gap is on the G-07 row in docs/work-plan.md.
+// That gap is on the G-07 issue #106.
 function contractFailure(input: MergeGateInput): MergeGateFailure | null {
   const touched = input.files.some(
     (file) =>
@@ -981,7 +986,7 @@ async function loadMaintainerApproval(
     );
   }
   try {
-    const markdown = await loadBaseWorkPlan(env, repo, fromEnv);
+    const markdown = await loadBaseGates(env, repo, fromEnv);
     return maintainerApprovalFromBase({ base: markdown, head: null });
   } catch (error: unknown) {
     return maintainerApprovalWhenUnreadable(error);
@@ -995,13 +1000,9 @@ function readPullBaseSha(value: unknown): string | null {
   return base.sha;
 }
 
-async function loadBaseWorkPlan(env: Env, repo: string, sha: string): Promise<string | null> {
+async function loadBaseGates(env: Env, repo: string, sha: string): Promise<string | null> {
   const ref = encodeURIComponent(sha);
-  const response = await githubGet(
-    env,
-    `/repos/${repo}/contents/${WORK_PLAN_REL}?ref=${ref}`,
-    true,
-  );
+  const response = await githubGet(env, `/repos/${repo}/contents/${GATES_REL}?ref=${ref}`, true);
   if (response.status === 404) return null;
   return decodeContents(response.body);
 }

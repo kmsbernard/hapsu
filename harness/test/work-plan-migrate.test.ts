@@ -23,13 +23,13 @@ import {
 } from "../cli/work-plan-issues.ts";
 
 const workPlan = fs.readFileSync(
-  path.resolve(import.meta.dirname, "../../docs/work-plan.md"),
+  path.resolve(import.meta.dirname, "fixtures/work-plan-before-migration.txt"),
   "utf8",
 );
 const plan = planWorkPlan(workPlan);
 const artifactPath = path.resolve(
   import.meta.dirname,
-  "../../docs/designs/work-plan-migration-dry-run.md",
+  "../../docs/reviews/work-plan-migration-dry-run.md",
 );
 
 function issue(id: string) {
@@ -562,7 +562,7 @@ describe("issues migrate command", () => {
         "--out",
         out,
         "--work-plan",
-        path.resolve(import.meta.dirname, "../../docs/work-plan.md"),
+        path.resolve(import.meta.dirname, "fixtures/work-plan-before-migration.txt"),
       ],
       {
         env: { GITHUB_TOKEN: token },
@@ -588,14 +588,21 @@ describe("issues migrate command", () => {
   it("refuses --apply without a token", async () => {
     let fetches = 0;
     const stderr: string[] = [];
-    const code = await runIssuesMigrate(["--apply"], {
-      env: {},
-      stderr: (chunk) => stderr.push(chunk),
-      fetch: () => {
-        fetches++;
-        throw new Error("apply without a token called GitHub");
+    const code = await runIssuesMigrate(
+      [
+        "--apply",
+        "--work-plan",
+        path.resolve(import.meta.dirname, "fixtures/work-plan-before-migration.txt"),
+      ],
+      {
+        env: {},
+        stderr: (chunk) => stderr.push(chunk),
+        fetch: () => {
+          fetches++;
+          throw new Error("apply without a token called GitHub");
+        },
       },
-    });
+    );
     expect(code).toBe(2);
     expect(fetches).toBe(0);
     expect(stderr.join("")).toContain("GITHUB_TOKEN");

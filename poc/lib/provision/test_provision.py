@@ -29,7 +29,7 @@ def test_stack_refuses_protected_prefixes():
     names = p.protected_instance_names()
     assert names == {"hapsu-p6-q1upzm", "hapsu-p2-wejnc9", "hapsu-seg-rx-f62435"}
     for prefix in names:
-        with pytest.raises(SystemExit, match="work-plan"):
+        with pytest.raises(SystemExit, match="protected account resources"):
             p.Stack(prefix, "test-account")
     p.Stack("hapsu-p2-abc123", "test-account")
 

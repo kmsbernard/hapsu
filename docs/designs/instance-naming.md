@@ -1,6 +1,6 @@
 # Design: One Instance Name Form (`hapsu-<label>`)
 
-- **Status:** Approved design (human, 2026-12-08). Work-plan task N1. Nothing here is implemented. The four choices of §7 were answered as proposed. One check still stands before code: §6 step 2.
+- **Status:** Approved design (human, 2026-12-08). task N1 ([#57](https://github.com/kmsbernard/hapsu/issues/57)). Nothing here is implemented. The four choices of §7 were answered as proposed. One check still stands before code: §6 step 2.
 - **Decision being designed** (human, 2026-12-08; brief amendment 10): every instance is named `hapsu-<label>`. The 6-character random suffix goes. A disposable instance puts a random string in its label.
 - **Goal:** change the name form without losing what the suffix guarantees today: a Hapsu command never deletes or overwrites something that is not the instance it was pointed at, and an automated run deletes only what it created.
 - **Basis:** a reading of the code at `baf4689` and of Cloudflare's API reference on 2026-12-08. Nothing was run. What was not checked is listed in §8.
@@ -100,7 +100,7 @@ Rules that follow:
 
 Proposed replacement for the first bullet of "Cloudflare Account Safety" in `AGENTS.md`:
 
-> Create instances only with `hapsu init --disposable` (or `provision.py`), and delete only the instance your own run created, by the name in its state file. Never pass `--allow-non-disposable`. Everything else in the account belongs to someone else's run; the work plan lists what is protected.
+> Create instances only with `hapsu init --disposable` (or `provision.py`), and delete only the instance your own run created, by the name in its state file. Never pass `--allow-non-disposable`. Everything else in the account belongs to someone else's run; `docs/account-resources.md` lists what is protected.
 
 ## 4. What Changes
 
@@ -112,7 +112,7 @@ Proposed replacement for the first bullet of "Cloudflare Account Safety" in `AGE
 | `apps/*/wrangler.jsonc` | `HAPSU_INSTANCE` var (empty in the checked-in config, set at deploy) |
 | `poc/lib/provision/provision.py` | New form, exact-name `leftovers()`, the state-file rule for old names |
 | `e2e/src/`, `.github/workflows/nightly-e2e.yml`, `import-verify.yml`, `poc/6/poc6.mjs`, PoC 5 harness | `--disposable`, narrowed shape checks |
-| Docs | `AGENTS.md` (the bullet above and "Production resource names exist only after G2"), spec 6.6, `docs/guides/getting-started.md`, `docs/release-runbook.md`, work plan §1 and §7 |
+| Docs | `AGENTS.md` (the bullet above and "Production resource names exist only after G2"), spec 6.6, `docs/guides/getting-started.md`, `docs/release-runbook.md`, GitHub issues and `docs/account-resources.md` |
 
 No stream schema, table file or public interface of `packages/core` changes. Stream *names* are part of what G2 freezes for a production instance, so N1 has to land before the first production `init`.
 

@@ -8,11 +8,11 @@
  *
  * `<label>` is 1-12 lowercase letters or digits; the suffix is 6. Teardown refuses any name of
  * another shape, so it can never reach production names (`events_stream`, `hapsu-ingest`) or
- * the hand-deployed `hapsu-*-staging` Workers, and it refuses the work-plan section 7 names
+ * the hand-deployed `hapsu-*-staging` Workers, and it refuses the protected account resources names
  * (`assertTeardownAllowed`). Init and upgrade use the same decision (`assertInstanceOperationAllowed`)
  * for a flag, a generated name, a config preselect, and an interactive answer. The pattern and
  * that list live in instance-guard.ts.
- * TODO(N1): work-plan row N1 replaces the pattern; move the guard with it.
+ * TODO(N1): issue N1 (#57) replaces the pattern; move the guard with it.
  * Every resource of an instance starts with the instance name (with `_` for `-` where
  * Pipelines forbids hyphens), so `provision.py list` also reports what an instance left behind.
  */
@@ -75,14 +75,14 @@ export function checkInstanceName(name: string): string {
 }
 
 /**
- * The name `hapsu teardown` may delete. Refuses a work-plan section 7 instance and any
+ * The name `hapsu teardown` may delete. Refuses a protected account resources instance and any
  * name outside the instance pattern, before a request is made.
  */
 export function assertTeardownAllowed(name: string): string {
   const decision = teardownNameDecision(name);
   if (!decision.ok && decision.reason === "protected") {
     throw new UsageError(
-      `refusing to tear down "${decision.name}": it is listed in work-plan section 7 and must not be deleted`,
+      `refusing to tear down "${decision.name}": it is listed in protected account resources and must not be deleted`,
     );
   }
   return checkInstanceName(name);
@@ -99,7 +99,7 @@ export function assertInstanceOperationAllowed(
   const decision = teardownNameDecision(name);
   if (!decision.ok && decision.reason === "protected") {
     throw new UsageError(
-      `refusing to ${operation} "${decision.name}": it is listed in work-plan section 7 and must not be modified`,
+      `refusing to ${operation} "${decision.name}": it is listed in protected account resources and must not be modified`,
     );
   }
   return checkInstanceName(name);

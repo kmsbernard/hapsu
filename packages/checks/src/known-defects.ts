@@ -1,5 +1,5 @@
 /**
- * G-12. Every Found row in docs/work-plan.md has a registry entry.
+ * G-12. Every found row in the committed issue snapshot has a registry entry.
  *
  * A Found row is a table row whose cells contain "Found" and a YYYY-MM-DD date, or a
  * bullet that records the finding as "(found ...". The date form is what the open-task
@@ -10,8 +10,8 @@
  * wrong recipes; a missing recipe has no result to pin.
  *
  * A `defect` entry points at `it.fails` of the correct behavior. An `undecided` entry
- * points at a plain `it` whose title is the entry id, and its work-plan row must say
- * Undecided. When that mark is gone, the check asks for the entry to be reclassified.
+ * points at a plain `it` whose title is the entry id, and its issue must carry
+ * status:undecided. When that mark is gone, the check asks for the entry to be reclassified.
  *
  * The functions take text so a test can pass an in-memory copy.
  *
@@ -217,12 +217,12 @@ export function parsePins(body: unknown): { pins: KnownDefectPin[]; problems: st
  * path in the pin. A missing key means the file does not exist.
  */
 export function defectPinProblems(
-  markdown: string,
+  markdown: string | readonly DefectRow[],
   pins: readonly KnownDefectPin[],
   tests: ReadonlyMap<string, string>,
 ): string[] {
   const problems: string[] = [];
-  const rows = parseDefectRows(markdown);
+  const rows = typeof markdown === "string" ? parseDefectRows(markdown) : markdown;
   const seenRows = new Set<string>();
   const rowById = new Map<string, DefectRow>();
   for (const row of rows) {

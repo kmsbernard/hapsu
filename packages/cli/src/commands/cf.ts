@@ -45,7 +45,7 @@ const INSTANCE_NAMING_HELP = `Instance names:
     ${NAMING_RULE}
   init generates one from --label when --name is not given. teardown and status refuse any
   other name, so they can never touch production or hand-made resources. init and upgrade
-  also refuse a work-plan section 7 name before any account call.`;
+  also refuse a protected account resources name before any account call.`;
 
 const TOKENS_HELP = `Tokens (environment variables, OS keychain via \`hapsu auth login\`, or guided paste; never flags):
   CLOUDFLARE_API_TOKEN / CF_API_TOKEN
@@ -221,7 +221,7 @@ is left. (Cloudflare does not auto-delete Advanced Certificates on your zone.) T
 all collected events and cannot be undone.
 
 Safety: a name that is not hapsu-<label>-<6 chars> is refused, and so is an instance listed
-in work-plan section 7. Non-interactive teardown (--yes / non-TTY, without --dry-run) always
+in protected account resources. Non-interactive teardown (--yes / non-TTY, without --dry-run) always
 requires both an explicit --name <instance> AND CLOUDFLARE_API_TOKEN in the environment (stored
 credentials cannot be used for non-interactive destructive deletion).
 

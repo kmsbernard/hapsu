@@ -2,7 +2,7 @@
 
 > Audience: An agent running only the PoCs on a dedicated machine that can stay powered on continuously.
 > Scope: **PoC 2 (24-hour soak)** and **PoC 3 (TTL & GDPR, same-day main run + ~4 days of follow-up checks)**. PoC 1 is complete (`poc/1/report.md`, verdict `PASS`). Product implementation is out of scope for this document.
-> Requirements live in [hapsu-project-brief.md](./hapsu-project-brief.md) §6.8, overall progress in [work-plan.md](./work-plan.md), and working rules in the repo root's `AGENTS.md`.
+> Requirements live in [hapsu-project-brief.md](./hapsu-project-brief.md) §6.8, overall progress in [issue tracking](issue-tracking.md), and working rules in the repo root's `AGENTS.md`.
 
 ---
 
@@ -102,7 +102,7 @@ nohup $N poc/2/soak.ts all > poc/.state/p2/run.log 2>&1 &           # 24 hours
 
 | Item | Reason |
 |---|---|
-| Rate Limiting fault injections (`ip_rate_limit`, `byte_rate_limit`) reported as "not limited" | Workers Rate Limiting only engages at several multiples of the configured limit (work-plan §8 #11). The harness expectation is wrong; strict spend caps are handled by the DO quota |
+| Rate Limiting fault injections (`ip_rate_limit`, `byte_rate_limit`) reported as "not limited" | Workers Rate Limiting only engages at several multiples of the configured limit (historical decision 11; see [completed work](./completed-work.md)). The harness expectation is wrong; strict spend caps are handled by the DO quota |
 | `send_failure` reported as "not run" | Injection mechanism is unverified, so omitted for this run |
 
 Both cause the fault-injection check (C8) to flag as FAIL. Document these reasons in the report and **base the verdict on C3 (event loss), C5 (latency), C6 (schema-violation quarantine), C9 (loss across deploys), C12 (duplicate rate), and C13 (steady traffic responses).** Report edge loss (C4) separately (edges are rebuildable from `events`, so not a brief failure gate).
@@ -142,7 +142,7 @@ Follow-up Checks A & B do not block G1, but if either fails, reopen the defect e
 - Rehearsal baseline (small dataset): TTL 19.5 s; GDPR workflow 151 steps / 56 min / 0 retries; 37 Pipelines commits during a 2,496 s prepare window with `snap_changed=true` succeeding on attempt 1; 0 of 544 target rows remaining; other-user data exact; 0 Parquet orphans across all 3 commit fault modes.
 - Three cleanup-job issues surfaced in the earlier rehearsal (`docs/completed-work.md` §7) were fixed on 2026-11-29 (commit `807ec97`) and verified on a disposable stack, though full-scale time savings remain to be measured. Report any remaining directory-marker objects as WARN on commit fault injection. Because ~17 s per-partition step overhead and slow post-commit cleanup lengthen a full-year run, record exact durations if the commit step approaches the 30-minute limit.
 
-**Also record**: Duration of the longest Workflow step, whether the container survived the full run, cold-start times, and peak memory on ~128 MB files. These results decide cleanup-job container command dispatch (work-plan §8 #7).
+**Also record**: Duration of the longest Workflow step, whether the container survived the full run, cold-start times, and peak memory on ~128 MB files. These results decide cleanup-job container command dispatch (historical decision 7; see [completed work](./completed-work.md)).
 
 **If PoC 3 fails**: If *only* concurrent commit (`snap_changed=True`) fails due to a platform limit, that triggers the brief's fallback rule (2-table architecture or deferring GDPR)—record the exact error response in the report and notify a human.
 
