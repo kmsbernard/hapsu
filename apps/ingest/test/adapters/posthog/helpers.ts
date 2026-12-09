@@ -11,13 +11,15 @@ import pyLocalEvalFlags from "../../../../../fixtures/posthog/python/7.91.4/reco
 import pyRemoteConfig from "../../../../../fixtures/posthog/python/7.91.4/recorded/remote_config.json";
 import pyRemoteEvalBatch from "../../../../../fixtures/posthog/python/7.91.4/recorded/remote-evaluation-batch-01.json";
 import pyRemoteEvalFlags from "../../../../../fixtures/posthog/python/7.91.4/recorded/remote-evaluation-flags-01.json";
-import rnAndroid from "../../../../../fixtures/posthog/rn-android/4.87.3/constructed/android-1.json";
-import rnAnonymousSession from "../../../../../fixtures/posthog/rn-ios/4.87.3/constructed/anonymous_session-1.json";
-import rnFlags from "../../../../../fixtures/posthog/rn-ios/4.87.3/constructed/flags-1.json";
-import rnIdentify from "../../../../../fixtures/posthog/rn-ios/4.87.3/constructed/identify-1.json";
-import rnMisc from "../../../../../fixtures/posthog/rn-ios/4.87.3/constructed/misc-1.json";
-import rnReidentify from "../../../../../fixtures/posthog/rn-ios/4.87.3/constructed/reidentify-1.json";
-import rnRemoteConfig from "../../../../../fixtures/posthog/rn-ios/4.87.3/constructed/remote_config-1.json";
+import rnAndroid from "../../../../../fixtures/posthog/rn-android/4.87.3/recorded-android/startup-2.json";
+import rnFlags from "../../../../../fixtures/posthog/rn-ios/4.87.3/recorded-ios/baseline-posthog-4.json";
+import rnIdentify from "../../../../../fixtures/posthog/rn-ios/4.87.3/recorded-ios/baseline-posthog-5.json";
+import rnSet from "../../../../../fixtures/posthog/rn-ios/4.87.3/recorded-ios/baseline-posthog-7.json";
+import rnGroup from "../../../../../fixtures/posthog/rn-ios/4.87.3/recorded-ios/baseline-posthog-8.json";
+import rnAlias from "../../../../../fixtures/posthog/rn-ios/4.87.3/recorded-ios/baseline-posthog-9.json";
+import rnAnonymousSession from "../../../../../fixtures/posthog/rn-ios/4.87.3/recorded-ios/identity-journey-3.json";
+import rnReidentify from "../../../../../fixtures/posthog/rn-ios/4.87.3/recorded-ios/identity-journey-6.json";
+import rnRemoteConfig from "../../../../../fixtures/posthog/rn-ios/4.87.3/recorded-ios/startup-1.json";
 import type { NormalizeResult, RequestInfo } from "../../../src/adapters/types.ts";
 import { DEFAULT_LIMITS } from "../../../src/pipeline/limits.ts";
 import { checkRow } from "../../../src/pipeline/validate.ts";
@@ -38,13 +40,16 @@ export const PYTHON_FIXTURES = {
   remoteConfig: pyRemoteConfig as Fixture,
 } satisfies Record<string, Fixture>;
 
+/** posthog-react-native 4.87.3 requests recorded on iOS Simulator and Android Emulator (#93). */
 export const RN_FIXTURES = {
   android: rnAndroid as Fixture,
   anonymousSession: rnAnonymousSession as Fixture,
   flags: rnFlags as Fixture,
   identify: rnIdentify as Fixture,
-  misc: rnMisc as Fixture,
   reidentify: rnReidentify as Fixture,
+  set: rnSet as Fixture,
+  group: rnGroup as Fixture,
+  alias: rnAlias as Fixture,
   remoteConfig: rnRemoteConfig as Fixture,
 } satisfies Record<string, Fixture>;
 

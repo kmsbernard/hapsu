@@ -9,7 +9,12 @@ import { describe, expect, it } from "vitest";
 import pyAllTypesGzip from "../../../../../fixtures/segment/python/2.4.0/recorded/batch-all-types-gzip-01.json";
 import pyAllTypesPlain from "../../../../../fixtures/segment/python/2.4.0/recorded/batch-all-types-non-ascii-plain-01.json";
 import rnAndroid from "../../../../../fixtures/segment/rn-legacy/2.20.5/constructed/batch-android.json";
-import rnIos from "../../../../../fixtures/segment/rn-legacy/2.20.5/constructed/batch-ios.json";
+import rnIosTrack from "../../../../../fixtures/segment/rn-legacy/2.20.5/recorded-ios/baseline-segment-2.json";
+import rnIosScreen from "../../../../../fixtures/segment/rn-legacy/2.20.5/recorded-ios/baseline-segment-3.json";
+import rnIosIdentify from "../../../../../fixtures/segment/rn-legacy/2.20.5/recorded-ios/baseline-segment-4.json";
+import rnIosAfterIdentify from "../../../../../fixtures/segment/rn-legacy/2.20.5/recorded-ios/baseline-segment-5.json";
+import rnIosGroup from "../../../../../fixtures/segment/rn-legacy/2.20.5/recorded-ios/baseline-segment-6.json";
+import rnIosAlias from "../../../../../fixtures/segment/rn-legacy/2.20.5/recorded-ios/baseline-segment-7.json";
 import { segmentAdapter } from "../../../src/adapters/segment/index.ts";
 import type { Geo, NormalizeResult } from "../../../src/adapters/types.ts";
 import { expectSendable, PROJECT, request, SEOUL } from "./helpers.ts";
@@ -273,7 +278,7 @@ function pick(row: EventsRow | undefined) {
   return { received_at: row.received_at, occurred_at: row.occurred_at, event_id: row.event_id };
 }
 
-describe("@segment/analytics-react-native 2.20.5 (constructed from source)", () => {
+describe("@segment/analytics-react-native 2.20.5 (rn-legacy)", () => {
   const geoContext = { hapsu: { geo: { region: "Seoul", city: "Seoul" } } };
   const rnContext = (os: object, device: object, geo: object = geoContext) => ({
     app: { build: "42", name: "Hapsu Demo", namespace: "dev.hapsu.demo", version: "1.4.0" },
@@ -288,131 +293,114 @@ describe("@segment/analytics-react-native 2.20.5 (constructed from source)", () 
     ...geo,
   });
 
-  it("batch-ios: client platform columns, cf geo, repeated context.traits and _metadata dropped", async () => {
-    const { encoding, writeKey, result } = await replay(rnIos as Format2FixtureFile, SEOUL);
+  it("recorded-ios: client platform columns, cf geo, repeated context.traits and _metadata dropped", async () => {
+    const capture = rnIosTrack as Format2FixtureFile;
+    const body = JSON.parse(capture.request.body_text ?? "{}") as {
+      batch: { messageId: string; anonymousId: string; context: Record<string, unknown> }[];
+    };
+    const { encoding, writeKey, result } = await replay(capture, SEOUL);
     expect(encoding).toBe("identity");
     expect(writeKey).toBe("FAKE_WRITE_KEY_rn");
     expect(result.rejected).toEqual([]);
+    expect(result.events.map((e) => e.event_id)).toEqual(body.batch.map((e) => e.messageId));
+    const anon = body.batch[0]?.anonymousId;
+    const { traits: _traits, ...nativeContext } = body.batch[0]?.context ?? {};
+    for (const row of result.events) {
+      expect(row).toMatchObject({
+        ...common,
+        time_basis: "corrected",
+        event_kind: "track",
+        distinct_id: anon,
+        distinct_id_kind: "anonymous",
+        anonymous_id: anon,
+        platform: "ios",
+        os_name: "ios",
+        os_version: "27.2",
+        app_version: "1.0.0",
+        country_code: "KR",
+        sdk_name: "analytics-react-native",
+        sdk_version: "2.20.5",
+      });
+      // The device context stays as sent, minus the repeated `traits`; `_metadata` is dropped.
+      expect(row.context).toStrictEqual({ ...nativeContext, ...geoContext });
+      expect(JSON.stringify(row)).not.toContain("_metadata");
+    }
+    expect(result.events.map((e) => e.event_name)).toEqual([
+      "Application Opened",
+      "Order Completed",
+    ]);
+    expect(result.identityEdges).toEqual([]);
+  });
 
-    const ctx = rnContext(
-      { name: "iOS", version: "18.1" },
-      {
-        id: "B1D0E8A4-6C1F-4E7A-9C55-0D6E3F2A1B9C",
-        manufacturer: "Apple",
-        model: "iPhone15,2",
-        name: "iPhone",
-        type: "ios",
-      },
-    );
-    const rn = {
-      ...common,
-      received_at: "2026-11-28T18:40:30.400000Z",
-      sent_at: "2026-11-28T18:40:30.000000Z",
-      time_basis: "corrected",
-      anonymous_id: "rn-anon-1",
-      platform: "ios",
-      os_name: "ios",
-      os_version: "18.1",
-      app_version: "1.4.0",
-      country_code: "KR",
-      sdk_name: "analytics-react-native",
-      sdk_version: "2.20.5",
-    } as const;
-    const at = (original: string, occurred: string) => ({
-      original_at: `2026-11-28T18:40:${original}000Z`,
-      occurred_at: `2026-11-28T18:40:${occurred}000Z`,
+  it("recorded-ios: screen, identify, group and alias rows; identify and alias edges only", async () => {
+    const rows = async (capture: unknown) =>
+      (await replay(capture as Format2FixtureFile, SEOUL)).result;
+    const screen = await rows(rnIosScreen);
+    expect(screen.events).toHaveLength(1);
+    expect(screen.events[0]).toMatchObject({
+      event_kind: "screen",
+      event_name: "$screen",
+      view_name: "Home",
+      properties: { tab: "feed" },
     });
-    const id = (n: number) => `0b6c8f1e-6d4a-4f53-8a57-6a2a3c1d9e0${n}`;
-    const expected: EventsRow[] = [
-      {
-        ...rn,
-        ...at("00.120", "00.520"),
-        event_id: id(1),
-        event_kind: "track",
-        event_name: "App Opened",
-        distinct_id: "rn-anon-1",
-        distinct_id_kind: "anonymous",
-        properties: { from_background: false },
-        context: ctx,
-      },
-      {
-        ...rn,
-        ...at("01.250", "01.650"),
-        event_id: id(2),
-        event_kind: "screen",
-        event_name: "$screen",
-        view_name: "Home",
-        distinct_id: "rn-anon-1",
-        distinct_id_kind: "anonymous",
-        properties: {},
-        context: ctx,
-      },
-      {
-        ...rn,
-        ...at("05.000", "05.400"),
-        event_id: id(3),
-        event_kind: "identify",
-        event_name: "$identify",
-        distinct_id: "user-42",
-        distinct_id_kind: "user",
-        user_id: "user-42",
-        properties: {},
-        traits: { email: "a@example.com", plan: "pro" },
-        context: ctx,
-      },
-      {
-        ...rn,
-        ...at("09.500", "09.900"),
-        event_id: id(4),
-        event_kind: "track",
-        event_name: "Order Completed",
-        distinct_id: "user-42",
-        distinct_id_kind: "user",
-        user_id: "user-42",
-        properties: { order_id: "o-1", revenue: 19.99 },
-        context: ctx,
-      },
-      {
-        ...rn,
-        ...at("10.000", "10.400"),
-        event_id: id(5),
-        event_kind: "group",
-        event_name: "$groupidentify",
-        distinct_id: "user-42",
-        distinct_id_kind: "user",
-        user_id: "user-42",
-        properties: {},
-        traits: { name: "Acme" },
-        context: { ...ctx, groupId: "org-9" },
-      },
-      {
-        ...rn,
-        ...at("11.000", "11.400"),
-        event_id: id(6),
-        event_kind: "alias",
-        event_name: "$create_alias",
-        distinct_id: "user-43",
-        distinct_id_kind: "user",
-        user_id: "user-43",
-        properties: {},
-        context: { ...ctx, previousId: "user-42" },
-      },
-    ];
-    expect(result.events).toStrictEqual(expected);
-    // Client SDK: identify and alias edges only, no `observed` edge for the track with both IDs.
-    expect(result.identityEdges).toStrictEqual([
+
+    const identify = await rows(rnIosIdentify);
+    const [identifyRow] = identify.events;
+    if (!identifyRow?.anonymous_id) throw new Error("missing identify row");
+    expect(identifyRow).toMatchObject({
+      event_kind: "identify",
+      event_name: "$identify",
+      distinct_id: "rn-seg-user-1",
+      distinct_id_kind: "user",
+      user_id: "rn-seg-user-1",
+      traits: { email: "a@example.com", plan: "pro" },
+    });
+    expect(identify.identityEdges).toStrictEqual([
       {
         ...common,
-        ...pick(expected[2]),
-        from_id: "rn-anon-1",
-        to_id: "user-42",
+        ...pick(identifyRow),
+        from_id: identifyRow.anonymous_id,
+        to_id: "rn-seg-user-1",
         edge_type: "identify",
       },
+    ]);
+
+    // Client SDK: no `observed` edge for a track that carries both IDs.
+    const after = await rows(rnIosAfterIdentify);
+    expect(after.events[0]).toMatchObject({
+      event_name: "After Identify",
+      distinct_id: "rn-seg-user-1",
+      distinct_id_kind: "user",
+      user_id: "rn-seg-user-1",
+      anonymous_id: identifyRow.anonymous_id,
+    });
+    expect(after.identityEdges).toEqual([]);
+
+    const group = await rows(rnIosGroup);
+    expect(group.events[0]).toMatchObject({
+      event_kind: "group",
+      event_name: "$groupidentify",
+      user_id: "rn-seg-user-1",
+      traits: { name: "Acme", employees: 11 },
+    });
+    expect(group.events[0]?.context.groupId).toBe("org-9");
+    expect(group.identityEdges).toEqual([]);
+
+    const alias = await rows(rnIosAlias);
+    const [aliasRow] = alias.events;
+    expect(aliasRow).toMatchObject({
+      event_kind: "alias",
+      event_name: "$create_alias",
+      distinct_id: "rn-seg-user-1-alias",
+      user_id: "rn-seg-user-1-alias",
+    });
+    expect(aliasRow?.context.previousId).toBe("rn-seg-user-1");
+    expect(alias.identityEdges).toStrictEqual([
       {
         ...common,
-        ...pick(expected[5]),
-        from_id: "user-42",
-        to_id: "user-43",
+        ...pick(aliasRow),
+        from_id: "rn-seg-user-1",
+        to_id: "rn-seg-user-1-alias",
         edge_type: "alias",
       },
     ]);

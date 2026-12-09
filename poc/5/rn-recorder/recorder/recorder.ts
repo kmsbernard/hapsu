@@ -647,9 +647,11 @@ export async function startRecorder(
           ? reportedVersions[senderMeta.package]
           : undefined;
       const resolvedVersion = reportedVersion ?? senderMeta?.version ?? "0.0.0";
-      const variant = options.format2Sender
-        ? resolvedSenderId.replace(/^rn-/, "").replace(/-v1$/, "")
-        : (platform ?? "ios");
+      // `rn-legacy` covers both platforms, so its folder is named after the platform, not the sender.
+      const variant =
+        options.format2Sender && resolvedSenderId !== "rn-legacy"
+          ? resolvedSenderId.replace(/^rn-/, "").replace(/-v1$/, "")
+          : (platform ?? "ios");
       const f2Dir = join(
         options.format2OutDir,
         ex.manifest.protocol,
