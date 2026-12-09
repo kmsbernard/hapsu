@@ -21,11 +21,13 @@ If an issue changes after a branch's snapshot, refresh the snapshot and rerun af
 
 The snapshot is test input, not a second editable work plan. `protectedNames` is committed account policy rather than GitHub issue data and is retained by refresh; runtime guards and the account-resource document must agree with it.
 
-## Approval gates
+## Recorded gate decisions
 
-[Gate G2](https://github.com/kmsbernard/hapsu/issues/52) mirrors `docs/gates.json`. That file is the authority for schema freeze and is read at the pull request base SHA. It currently records open; this migration grants no freeze or publication approval. Missing, invalid or unreadable gate data is treated as done, requiring maintainer approval for schema changes. Editing the mirror alone never changes that rule.
+[Gate G2](https://github.com/kmsbernard/hapsu/issues/52) mirrors `docs/gates.json`, the committed record of the production schema-freeze decision. It currently records open. Changing an issue label alone does not change that decision. Missing or invalid gate data fails validation; it is never inferred to be open.
 
-The gate file and its parser are contract paths. The gate file always requires maintainer approval; after G2 is done, schema changes do too. The mirror and gate file must agree in offline checks and live drift checks. Change the gate file and issue together as part of the approved gate decision, then refresh the snapshot. [M3](https://github.com/kmsbernard/hapsu/issues/107) still requires publication approval and N1 completion.
+G2 still needs human approval before production streams are frozen. Record the approval in the issue or PR, change the gate file and issue together, then refresh the snapshot. The mirror and gate file must agree in offline checks and live drift checks. [M3](https://github.com/kmsbernard/hapsu/issues/107) still requires publication approval and N1 completion.
+
+PRs follow the [independent-review workflow](./reviews/README.md). The automated merge gate and SHA-bound approval labels are retired. CI and independent review remain required before merging; substantive gate, release and cost approvals remain recorded decisions.
 
 ## Migration record
 
