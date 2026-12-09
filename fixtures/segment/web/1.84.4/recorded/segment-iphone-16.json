@@ -8,9 +8,9 @@
     "id": "web",
     "package": "@segment/analytics-next",
     "version": "1.84.4",
-    "device": "iPhone 15"
+    "device": "iPhone 15 (webkit 27.2)"
   },
-  "received_at": "2026-11-29T15:50:00.000Z",
+  "received_at": "2026-12-09T12:31:15.508Z",
   "client_ip": "192.0.2.10",
   "request": {
     "method": "POST",
@@ -19,14 +19,22 @@
     "headers": {
       "content-type": "text/plain",
       "authorization": "Basic RkFLRV9XUklURV9LRVlfcm46",
-      "origin": "http://127.0.0.1:18765",
-      "referer": "http://127.0.0.1:18765/"
+      "origin": "http://127.0.0.1:53987",
+      "referer": "http://127.0.0.1:53987/",
+      "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1"
     },
-    "body_base64": "eyJ0aW1lc3RhbXAiOiIyMDI2LTExLTI5VDE1OjQ5OjM3LjEwM1oiLCJpbnRlZ3JhdGlvbnMiOnsiU2VnbWVudC5pbyI6dHJ1ZX0sInR5cGUiOiJpZGVudGlmeSIsInVzZXJJZCI6InN5bnRoZXRpYy13ZWItdXNlciIsInRyYWl0cyI6eyJ0aWVyIjoiZXhhbXBsZSJ9LCJjb250ZXh0Ijp7InBhZ2UiOnsicGF0aCI6Ii9zcGEiLCJyZWZlcnJlciI6Imh0dHA6Ly9sb2NhbGhvc3Q6MTg3NjUvIiwic2VhcmNoIjoiP3N0ZXA9MiIsInRpdGxlIjoiRml4dHVyZSBTUEEiLCJ1cmwiOiJodHRwOi8vMTI3LjAuMC4xOjE4NzY1L3NwYT9zdGVwPTIifSwidXNlckFnZW50IjoiTW96aWxsYS81LjAgKGlQaG9uZTsgQ1BVIGlQaG9uZSBPUyAxN181IGxpa2UgTWFjIE9TIFgpIEFwcGxlV2ViS2l0LzYwNS4xLjE1IChLSFRNTCwgbGlrZSBHZWNrbykgVmVyc2lvbi8yNy4yIE1vYmlsZS8xNUUxNDggU2FmYXJpLzYwNC4xIiwibG9jYWxlIjoiZW4tVVMiLCJsaWJyYXJ5Ijp7Im5hbWUiOiJhbmFseXRpY3MuanMiLCJ2ZXJzaW9uIjoibmV4dC0xLjg0LjQifSwiY2FtcGFpZ24iOnt9LCJ0aW1lem9uZSI6IlVUQyJ9LCJtZXNzYWdlSWQiOiJhanMtbmV4dC0xNzk1OTY3Mzc3MTAzLTI1MDViYWJhLWM5OTMtNGM2Ni1iMzE5LWE5MzE2MzljZDk3ZiIsImFub255bW91c0lkIjoiNjEwZDVmY2YtNWEyYS00NTA1LWJhYmEtYzk5M2VjNjZiMzE5Iiwid3JpdGVLZXkiOiJGQUtFX1dSSVRFX0tFWV9ybiIsInNlbnRBdCI6IjIwMjYtMTEtMjlUMTU6NDk6MzcuMTA0WiIsIl9tZXRhZGF0YSI6eyJidW5kbGVkIjpbIlNlZ21lbnQuaW8iXSwidW5idW5kbGVkIjpbXSwiYnVuZGxlZElkcyI6W119fQ==",
-    "body_text": "{\"timestamp\":\"2026-11-29T15:49:37.103Z\",\"integrations\":{\"Segment.io\":true},\"type\":\"identify\",\"userId\":\"synthetic-web-user\",\"traits\":{\"tier\":\"example\"},\"context\":{\"page\":{\"path\":\"/spa\",\"referrer\":\"http://localhost:18765/\",\"search\":\"?step=2\",\"title\":\"Fixture SPA\",\"url\":\"http://127.0.0.1:18765/spa?step=2\"},\"userAgent\":\"Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1\",\"locale\":\"en-US\",\"library\":{\"name\":\"analytics.js\",\"version\":\"next-1.84.4\"},\"campaign\":{},\"timezone\":\"UTC\"},\"messageId\":\"ajs-next-1795967377103-2505baba-c993-4c66-b319-a931639cd97f\",\"anonymousId\":\"610d5fcf-5a2a-4505-baba-c993ec66b319\",\"writeKey\":\"FAKE_WRITE_KEY_rn\",\"sentAt\":\"2026-11-29T15:49:37.104Z\",\"_metadata\":{\"bundled\":[\"Segment.io\"],\"unbundled\":[],\"bundledIds\":[]}}"
+    "body_base64": "eyJ0aW1lc3RhbXAiOiIyMDI2LTEyLTA5VDEyOjMxOjE1LjUwNVoiLCJpbnRlZ3JhdGlvbnMiOnsiU2VnbWVudC5pbyI6dHJ1ZX0sInR5cGUiOiJpZGVudGlmeSIsInVzZXJJZCI6InN5bnRoZXRpYy13ZWItdXNlciIsInRyYWl0cyI6eyJ0aWVyIjoiZXhhbXBsZSJ9LCJjb250ZXh0Ijp7InBhZ2UiOnsicGF0aCI6Ii9zcGEiLCJyZWZlcnJlciI6Imh0dHA6Ly9sb2NhbGhvc3Q6NTM5ODcvIiwic2VhcmNoIjoiP3N0ZXA9MiIsInRpdGxlIjoiRml4dHVyZSBTUEEiLCJ1cmwiOiJodHRwOi8vMTI3LjAuMC4xOjUzOTg3L3NwYT9zdGVwPTIifSwidXNlckFnZW50IjoiTW96aWxsYS81LjAgKGlQaG9uZTsgQ1BVIGlQaG9uZSBPUyAxN181IGxpa2UgTWFjIE9TIFgpIEFwcGxlV2ViS2l0LzYwNS4xLjE1IChLSFRNTCwgbGlrZSBHZWNrbykgVmVyc2lvbi8yNy4yIE1vYmlsZS8xNUUxNDggU2FmYXJpLzYwNC4xIiwibG9jYWxlIjoiZW4tVVMiLCJsaWJyYXJ5Ijp7Im5hbWUiOiJhbmFseXRpY3MuanMiLCJ2ZXJzaW9uIjoibmV4dC0xLjg0LjQifSwiY2FtcGFpZ24iOnt9LCJ0aW1lem9uZSI6IlVUQyJ9LCJtZXNzYWdlSWQiOiJhanMtbmV4dC0xNzk2ODE5NDc1NTA1LTZhZjczNzc1LWExMTItNDczYS1hMDU3LTA2YTI5YTkwZjUzYyIsImFub255bW91c0lkIjoiZDJjNGU4YjUtODMxOS00YWY3LWI3NzUtYTExMjM3M2E2MDU3Iiwid3JpdGVLZXkiOiJGQUtFX1dSSVRFX0tFWV9ybiIsInNlbnRBdCI6IjIwMjYtMTItMDlUMTI6MzE6MTUuNTA2WiIsIl9tZXRhZGF0YSI6eyJidW5kbGVkIjpbIlNlZ21lbnQuaW8iXSwidW5idW5kbGVkIjpbXSwiYnVuZGxlZElkcyI6W119fQ==",
+    "body_text": "{\"timestamp\":\"2026-12-09T12:31:15.505Z\",\"integrations\":{\"Segment.io\":true},\"type\":\"identify\",\"userId\":\"synthetic-web-user\",\"traits\":{\"tier\":\"example\"},\"context\":{\"page\":{\"path\":\"/spa\",\"referrer\":\"http://localhost:53987/\",\"search\":\"?step=2\",\"title\":\"Fixture SPA\",\"url\":\"http://127.0.0.1:53987/spa?step=2\"},\"userAgent\":\"Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1\",\"locale\":\"en-US\",\"library\":{\"name\":\"analytics.js\",\"version\":\"next-1.84.4\"},\"campaign\":{},\"timezone\":\"UTC\"},\"messageId\":\"ajs-next-1796819475505-6af73775-a112-473a-a057-06a29a90f53c\",\"anonymousId\":\"d2c4e8b5-8319-4af7-b775-a112373a6057\",\"writeKey\":\"FAKE_WRITE_KEY_rn\",\"sentAt\":\"2026-12-09T12:31:15.506Z\",\"_metadata\":{\"bundled\":[\"Segment.io\"],\"unbundled\":[],\"bundledIds\":[]}}"
   },
   "response": {
     "status": 200,
+    "headers": {
+      "access-control-allow-origin": "http://127.0.0.1:53987",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "Content-Type, Authorization",
+      "content-type": "application/json"
+    },
     "body": {
       "success": true
     }

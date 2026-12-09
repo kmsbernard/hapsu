@@ -143,7 +143,7 @@ function writeLog(record: RequestLogRecord): void {
     record.quota_call === "failed"
   )
     console.error(record);
-  else if (record.status >= 400) console.warn(record);
+  else if (record.status >= 400 || record.outcome !== "ok") console.warn(record);
   else console.log(record);
 }
 
@@ -219,8 +219,19 @@ export async function handleIngest(
   const fail = (code: ErrorCode, detail?: string, headers?: Record<string, string>) => {
     log.outcome = code;
     if (detail !== undefined) log.detail = detail;
+    const defaultStatus = ERROR_STATUS[code];
+    const formatted = route.errorResponse?.(code, defaultStatus) ?? {
+      status: defaultStatus,
+      body: errorBody(code),
+    };
+    const mergedHeaders =
+      formatted.headers || headers ? { ...formatted.headers, ...headers } : undefined;
     return finish(
-      json({ status: ERROR_STATUS[code], body: errorBody(code), ...(headers && { headers }) }),
+      json({
+        status: formatted.status,
+        body: formatted.body,
+        ...(mergedHeaders && { headers: mergedHeaders }),
+      }),
     );
   };
   const failedOpen = (which: "ip" | "key" | "bytes", outcome: LimitOutcome) => {
@@ -463,7 +474,7 @@ export async function handleIngest(
       executionCtx,
     );
 
-    return finish(json(route.success()));
+    return finish(json(route.success(info, payload)));
   } catch (error) {
     if (error instanceof OutputTooLargeError) return fail("output_too_large");
     if (error instanceof ConfigError) return fail("config_error", error.message);

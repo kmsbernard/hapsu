@@ -1,0 +1,32 @@
+{
+  "format": 2,
+  "scenario": "baseline-mixpanel",
+  "seq": 8,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-ios",
+    "package": "mixpanel-react-native",
+    "version": "4.1.0"
+  },
+  "received_at": "2026-12-09T12:46:08.216Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/track/",
+    "query": "ip=1",
+    "headers": {
+      "content-type": "application/json",
+      "user-agent": "HapsuRNRecorder/1 CFNetwork/3896.200.61 Darwin/27.2.0"
+    },
+    "body_base64": "W3sicHJvcGVydGllcyI6eyIkb3NfdmVyc2lvbiI6IjI3LjIiLCIkb3MiOiJpT1MiLCIkbWFudWZhY3R1cmVyIjoiQXBwbGUiLCIkbGliX3ZlcnNpb24iOiI0LjEuMCIsIiRyYWRpbyI6Ik5vbmUiLCJ0b2tlbiI6IkZBS0VfTUlYUEFORUxfVE9LRU5fcm4wMDAwMDAwMDAxIiwiJGNhcnJpZXIiOiIiLCIkYXBwX2J1aWxkX251bWJlciI6IjEiLCIkZGV2aWNlX2lkIjoiNjhBQTREMTgtQTJGMy00M0Q2LTgwN0QtMjM5QjFDQjBCQkQ0IiwidGltZSI6MTc5NjgyMDM2NzYwOCwiJHNjcmVlbl93aWR0aCI6MzkwLCIkaGFkX3BlcnNpc3RlZF9kaXN0aW5jdF9pZCI6dHJ1ZSwibXBfbGliIjoicmVhY3QtbmF0aXZlIiwiJHNjcmVlbl9oZWlnaHQiOjg0NCwiZGlzdGluY3RfaWQiOiIkZGV2aWNlOjY4QUE0RDE4LUEyRjMtNDNENi04MDdELTIzOUIxQ0IwQkJENCIsIiRtb2RlbCI6ImFybTY0IiwiJGFwcF92ZXJzaW9uX3N0cmluZyI6IjEuMC4wIn0sIiRtcF9tZXRhZGF0YSI6eyIkbXBfc2Vzc2lvbl9pZCI6IjI4ZDBjNGFmYThlMjI1YzkiLCIkbXBfZXZlbnRfaWQiOiIzNGQ0YjczOWY5YmJjMjRlIiwiJG1wX3Nlc3Npb25fc3RhcnRfc2VjIjowLCIkbXBfc2Vzc2lvbl9zZXFfaWQiOjV9LCJldmVudCI6ImFmdGVyX3Jlc2V0IiwiaWQiOjZ9XQ==",
+    "body_text": "[{\"properties\":{\"$os_version\":\"27.2\",\"$os\":\"iOS\",\"$manufacturer\":\"Apple\",\"$lib_version\":\"4.1.0\",\"$radio\":\"None\",\"token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"$carrier\":\"\",\"$app_build_number\":\"1\",\"$device_id\":\"68AA4D18-A2F3-43D6-807D-239B1CB0BBD4\",\"time\":1796820367608,\"$screen_width\":390,\"$had_persisted_distinct_id\":true,\"mp_lib\":\"react-native\",\"$screen_height\":844,\"distinct_id\":\"$device:68AA4D18-A2F3-43D6-807D-239B1CB0BBD4\",\"$model\":\"arm64\",\"$app_version_string\":\"1.0.0\"},\"$mp_metadata\":{\"$mp_session_id\":\"28d0c4afa8e225c9\",\"$mp_event_id\":\"34d4b739f9bbc24e\",\"$mp_session_start_sec\":0,\"$mp_session_seq_id\":5},\"event\":\"after_reset\",\"id\":6}]"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": 1
+  }
+}

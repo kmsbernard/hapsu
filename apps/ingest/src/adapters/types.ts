@@ -1,4 +1,5 @@
 import type { EventsRow, IdentityEdgesRow } from "@hapsu/schema";
+import type { ErrorCode } from "../shell/responses.ts";
 
 /** What the HTTP shell knows about a request before any protocol-specific parsing. */
 export interface RequestInfo {
@@ -150,8 +151,19 @@ export interface IngestRoute<Payload> {
   /** Input events in a parsed payload. The shell enforces the per-batch cap with it before `normalize`. */
   eventCount(payload: Payload): number;
   normalize(payload: Payload, context: NormalizeContext): Promise<NormalizeResult>;
-  /** The success response this SDK or webhook source expects once rows were accepted. */
-  success(): JsonResponse;
+  /**
+   * Optional per-route error formatter for shell-generated errors (brief 6.2 "Mixpanel responses").
+   * Receives the stable `ErrorCode` and the shell's default status (`ERROR_STATUS[code]`), and
+   * returns the status/body to send. Any shell headers (such as `retry-after`) are preserved.
+   * When omitted, the shell sends `{ status: ERROR_STATUS[code], body: errorBody(code) }`.
+   */
+  errorResponse?(code: ErrorCode, defaultStatus: number): JsonResponse;
+  /**
+   * The success response this SDK or webhook source expects once rows were accepted.
+   * Receives the request metadata and parsed payload (including parsed form flags such as
+   * Mixpanel's `verbose`, since the shell has already consumed the request body).
+   */
+  success(request?: RequestInfo, payload?: Payload): JsonResponse;
 }
 
 export interface ProtocolAdapter {

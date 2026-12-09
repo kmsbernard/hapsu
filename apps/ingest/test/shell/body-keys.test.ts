@@ -173,7 +173,96 @@ describe("readBody", () => {
     const compressed = await gzip("z".repeat(500));
     const truncated = compressed.slice(0, compressed.byteLength - 8);
     const result = await readBody(new Blob([truncated]).stream(), "gzip", limits);
-    expect(result).toMatchObject({ ok: false, reason: "bad_gzip" });
+    expect(result).toMatchObject({ ok: false, reason: "bad_gzip", encoding: "gzip" });
+  });
+
+  it("reports an interrupted gzip upload as read_failed, not bad_gzip", async () => {
+    const compressed = await gzip("a".repeat(500));
+    const prefix = compressed.slice(0, Math.floor(compressed.byteLength / 2));
+    let pulls = 0;
+    const midStreamError = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls === 0) {
+          pulls++;
+          controller.enqueue(prefix);
+          return;
+        }
+        controller.error(new Error("connection reset by peer"));
+      },
+    });
+    const result = await readBody(midStreamError, "gzip", limits);
+    expect(result).toMatchObject({
+      ok: false,
+      reason: "read_failed",
+      encoding: "gzip",
+      wireBytes: prefix.byteLength,
+    });
+
+    const immediateError = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.error(new Error("client aborted before first byte"));
+      },
+    });
+    expect(await readBody(immediateError, "gzip", limits)).toMatchObject({
+      ok: false,
+      reason: "read_failed",
+      encoding: "gzip",
+      wireBytes: 0,
+    });
+  });
+
+  it("detect: reports an interrupted gzip upload after magic bytes as read_failed", async () => {
+    const compressed = await gzip("b".repeat(500));
+    const prefix = compressed.slice(0, Math.floor(compressed.byteLength / 2));
+    let pulls = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls === 0) {
+          pulls++;
+          controller.enqueue(prefix);
+          return;
+        }
+        controller.error(new Error("upload interrupted"));
+      },
+    });
+    expect(await readBody(stream, "detect", limits)).toMatchObject({
+      ok: false,
+      reason: "read_failed",
+      encoding: "gzip",
+      wireBytes: prefix.byteLength,
+    });
+
+    const beforeMagic = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.error(new Error("upload interrupted during peek"));
+      },
+    });
+    expect(await readBody(beforeMagic, "detect", limits)).toMatchObject({
+      ok: false,
+      reason: "read_failed",
+      encoding: "identity",
+      wireBytes: 0,
+    });
+  });
+
+  it("reports an interrupted identity upload as read_failed", async () => {
+    let pulls = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls === 0) {
+          pulls++;
+          controller.enqueue(encoder.encode('{"partial":'));
+          return;
+        }
+        controller.error(new Error("socket closed"));
+      },
+    });
+    expect(await readBody(stream, "identity", limits)).toMatchObject({
+      ok: false,
+      reason: "read_failed",
+      encoding: "identity",
+      wireBytes: 11,
+    });
   });
 });
 

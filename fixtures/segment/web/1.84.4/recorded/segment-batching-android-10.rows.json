@@ -2,36 +2,37 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "ajs-next-1795967387809-68d3f097-604b-4721-ba36-ee7a9a404fcd",
-      "received_at": "2026-11-29T15:50:00.000000Z",
-      "sent_at": "2026-11-29T15:49:48.067000Z",
-      "occurred_at": "2026-11-29T15:49:59.742000Z",
-      "original_at": "2026-11-29T15:49:47.809000Z",
+      "event_id": "ajs-next-1796819481173-485e7bfe-e081-4680-a7df-658439abcf80",
+      "received_at": "2026-12-09T12:31:21.445000Z",
+      "sent_at": "2026-12-09T12:31:21.441000Z",
+      "occurred_at": "2026-12-09T12:31:21.177000Z",
+      "original_at": "2026-12-09T12:31:21.173000Z",
       "time_basis": "corrected",
       "event_kind": "page",
       "event_name": "$pageview",
       "page_host": "127.0.0.1",
       "page_path": "/landing",
       "referrer_host": "localhost",
-      "distinct_id": "d3f09760-4bc7-41fa-b6ee-7a9a404fcd92",
+      "distinct_id": "5e7bfee0-8146-4027-9f65-8439abcf80dd",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "d3f09760-4bc7-41fa-b6ee-7a9a404fcd92",
+      "anonymous_id": "5e7bfee0-8146-4027-9f65-8439abcf80dd",
       "platform": "web",
       "country_code": "KR",
       "properties": {
         "path": "/landing",
-        "referrer": "http://localhost:18765/",
+        "referrer": "http://localhost:53987/",
         "search": "",
         "title": "Fixture /landing",
-        "url": "http://127.0.0.1:18765/landing"
+        "url": "http://127.0.0.1:53987/landing",
+        "hapsu_step": "segment-batching-android#3"
       },
       "context": {
         "page": {
           "path": "/landing",
-          "referrer": "http://localhost:18765/",
+          "referrer": "http://localhost:53987/",
           "search": "",
           "title": "Fixture /landing",
-          "url": "http://127.0.0.1:18765/landing"
+          "url": "http://127.0.0.1:53987/landing"
         },
         "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
         "userAgentData": {

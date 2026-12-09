@@ -2,11 +2,11 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "ajs-next-1795967386662-aa9c1dbb-572e-430d-acef-147ca1f73257",
-      "received_at": "2026-11-29T15:50:00.000000Z",
-      "sent_at": "2026-11-29T15:49:46.663000Z",
-      "occurred_at": "2026-11-29T15:49:59.999000Z",
-      "original_at": "2026-11-29T15:49:46.662000Z",
+      "event_id": "ajs-next-1796819479933-33c21cbd-d5f1-4047-abb5-2826ad26cfae",
+      "received_at": "2026-12-09T12:31:19.934000Z",
+      "sent_at": "2026-12-09T12:31:19.933000Z",
+      "occurred_at": "2026-12-09T12:31:19.934000Z",
+      "original_at": "2026-12-09T12:31:19.933000Z",
       "time_basis": "corrected",
       "event_kind": "group",
       "event_name": "$groupidentify",
@@ -16,7 +16,7 @@
       "distinct_id": "synthetic-web-user",
       "distinct_id_kind": "user",
       "user_id": "synthetic-web-user",
-      "anonymous_id": "3da6b3e4-b371-49f4-aa9c-1dbb572e430d",
+      "anonymous_id": "3bc816dc-6156-46f4-b3c2-1cbdd5f15047",
       "platform": "web",
       "country_code": "KR",
       "properties": {},
@@ -26,10 +26,10 @@
       "context": {
         "page": {
           "path": "/spa",
-          "referrer": "http://localhost:18765/",
+          "referrer": "http://localhost:53987/",
           "search": "?step=2",
           "title": "Fixture SPA",
-          "url": "http://127.0.0.1:18765/spa?step=2"
+          "url": "http://127.0.0.1:53987/spa?step=2"
         },
         "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
         "userAgentData": {

@@ -2,36 +2,37 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "ajs-next-1795967366091-50f17bc4-6a57-48c4-871a-add363334368",
-      "received_at": "2026-11-29T15:50:00.000000Z",
-      "sent_at": "2026-11-29T15:49:26.097000Z",
-      "occurred_at": "2026-11-29T15:49:59.994000Z",
-      "original_at": "2026-11-29T15:49:26.091000Z",
+      "event_id": "ajs-next-1796819466623-4cab2d22-7bb7-4d48-8bdf-b6c2ba728a0f",
+      "received_at": "2026-12-09T12:31:06.634000Z",
+      "sent_at": "2026-12-09T12:31:06.633000Z",
+      "occurred_at": "2026-12-09T12:31:06.624000Z",
+      "original_at": "2026-12-09T12:31:06.623000Z",
       "time_basis": "corrected",
       "event_kind": "page",
       "event_name": "$pageview",
       "page_host": "127.0.0.1",
       "page_path": "/landing",
       "referrer_host": "localhost",
-      "distinct_id": "f17bc46a-5788-44c7-9aad-d3633343684b",
+      "distinct_id": "ab2d227b-b72d-488b-9fb6-c2ba728a0f68",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "f17bc46a-5788-44c7-9aad-d3633343684b",
+      "anonymous_id": "ab2d227b-b72d-488b-9fb6-c2ba728a0f68",
       "platform": "web",
       "country_code": "KR",
       "properties": {
         "path": "/landing",
-        "referrer": "http://localhost:18765/",
+        "referrer": "http://localhost:53987/",
         "search": "",
         "title": "Fixture /landing",
-        "url": "http://127.0.0.1:18765/landing"
+        "url": "http://127.0.0.1:53987/landing",
+        "hapsu_step": "segment-desktop#3"
       },
       "context": {
         "page": {
           "path": "/landing",
-          "referrer": "http://localhost:18765/",
+          "referrer": "http://localhost:53987/",
           "search": "",
           "title": "Fixture /landing",
-          "url": "http://127.0.0.1:18765/landing"
+          "url": "http://127.0.0.1:53987/landing"
         },
         "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36",
         "userAgentData": {

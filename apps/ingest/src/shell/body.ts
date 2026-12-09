@@ -45,6 +45,10 @@ class BodyLimitExceeded extends Error {
   override name = "BodyLimitExceeded";
 }
 
+class SourceReadError extends Error {
+  override name = "SourceReadError";
+}
+
 /** Collects chunks up to a byte limit. */
 class Collector {
   private readonly chunks: Uint8Array[] = [];
@@ -91,12 +95,20 @@ export async function readBody(
   let wireBytes = 0;
   // Chunks read ahead to detect the encoding, handed back out before the stream is read again.
   const peeked: Uint8Array[] = [];
+  let sourceError: SourceReadError | null = null;
   const readWire = async (): Promise<Uint8Array | null> => {
-    const { done, value } = await source.read();
-    if (done) return null;
-    wireBytes += value.byteLength;
+    if (sourceError !== null) throw sourceError;
+    let next: ReadableStreamReadResult<Uint8Array>;
+    try {
+      next = await source.read();
+    } catch (cause) {
+      sourceError = new SourceReadError("source stream read failed", { cause });
+      throw sourceError;
+    }
+    if (next.done) return null;
+    wireBytes += next.value.byteLength;
     if (wireBytes > limits.maxWireBytes) throw new WireLimitExceeded();
-    return value;
+    return next.value;
   };
   const nextWireChunk = async (): Promise<Uint8Array | null> => peeked.shift() ?? readWire();
 
@@ -122,6 +134,8 @@ export async function readBody(
       return { ok: false, reason: "wire_too_large", wireBytes, encoding: actual };
     if (error instanceof BodyLimitExceeded)
       return { ok: false, reason: "body_too_large", wireBytes, encoding: actual };
+    if (error instanceof SourceReadError)
+      return { ok: false, reason: "read_failed", wireBytes, encoding: actual };
     const reason = actual === "gzip" ? "bad_gzip" : "read_failed";
     return { ok: false, reason, wireBytes, encoding: actual };
   }

@@ -7,7 +7,7 @@ import rnAndroidV1 from "../../../fixtures/posthog/rn-android-v1/5.1.0/recorded-
 import rnIosV1 from "../../../fixtures/posthog/rn-ios-v1/5.1.0/recorded-ios/baseline-posthog-2.json" with {
   type: "json",
 };
-import web from "../../../fixtures/posthog/web/1.455.4/recorded/posthog-batching-iphone-20.json" with {
+import web from "../../../fixtures/posthog/web/1.455.4/recorded/posthog-batching-iphone-19.json" with {
   type: "json",
 };
 import { isoMs } from "../scenario.ts";

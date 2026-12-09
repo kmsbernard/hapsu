@@ -9,7 +9,7 @@
     "package": "mixpanel-react-native",
     "version": "4.1.0"
   },
-  "received_at": "2026-12-06T13:57:07.308Z",
+  "received_at": "2026-12-09T12:46:05.151Z",
   "client_ip": "192.0.2.10",
   "request": {
     "method": "POST",
@@ -19,17 +19,14 @@
       "content-type": "application/json",
       "user-agent": "HapsuRNRecorder/1 CFNetwork/3896.200.61 Darwin/27.2.0"
     },
-    "body_base64": "W3siJGdyb3VwX2tleSI6ImNvbXBhbnkiLCIkc2V0Ijp7Im5hbWUiOiJBY21lIn0sIiR0aW1lIjoxNzk2NTY1NDIzNDk1LCIkdG9rZW4iOiJGQUtFX01JWFBBTkVMX1RPS0VOX3JuMDAwMDAwMDAwMSIsIiRncm91cF9pZCI6ImFjbWUiLCJpZCI6MSwiJG1wX21ldGFkYXRhIjp7IiRtcF9zZXNzaW9uX3NlcV9pZCI6MywiJG1wX2V2ZW50X2lkIjoiZWYwYzY5MGQ4ZDM0ZGI2NSIsIiRtcF9zZXNzaW9uX3N0YXJ0X3NlYyI6MCwiJG1wX3Nlc3Npb25faWQiOiI1NTg1YzZlZGRhZTY3Y2ZmIn19LHsiJHRpbWUiOjE3OTY1NjU0MjM0OTUsImlkIjoyLCIkc2V0Ijp7ImhhcHN1X3N0ZXAiOiJtcC1ybiM0In0sIiRncm91cF9rZXkiOiJjb21wYW55IiwiJGdyb3VwX2lkIjoiYWNtZSIsIiRtcF9tZXRhZGF0YSI6eyIkbXBfc2Vzc2lvbl9pZCI6IjU1ODVjNmVkZGFlNjdjZmYiLCIkbXBfc2Vzc2lvbl9zdGFydF9zZWMiOjAsIiRtcF9ldmVudF9pZCI6ImFiZjk4NWFhZWQ1OWNlNmQiLCIkbXBfc2Vzc2lvbl9zZXFfaWQiOjR9LCIkdG9rZW4iOiJGQUtFX01JWFBBTkVMX1RPS0VOX3JuMDAwMDAwMDAwMSJ9XQ==",
-    "body_text": "[{\"$group_key\":\"company\",\"$set\":{\"name\":\"Acme\"},\"$time\":1796565423495,\"$token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"$group_id\":\"acme\",\"id\":1,\"$mp_metadata\":{\"$mp_session_seq_id\":3,\"$mp_event_id\":\"ef0c690d8d34db65\",\"$mp_session_start_sec\":0,\"$mp_session_id\":\"5585c6eddae67cff\"}},{\"$time\":1796565423495,\"id\":2,\"$set\":{\"hapsu_step\":\"mp-rn#4\"},\"$group_key\":\"company\",\"$group_id\":\"acme\",\"$mp_metadata\":{\"$mp_session_id\":\"5585c6eddae67cff\",\"$mp_session_start_sec\":0,\"$mp_event_id\":\"abf985aaed59ce6d\",\"$mp_session_seq_id\":4},\"$token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\"}]"
+    "body_base64": "W3siaWQiOjEsIiRzZXQiOnsibmFtZSI6IkFjbWUifSwiJHRpbWUiOjE3OTY4MjAzNjQ1MjIsIiRncm91cF9rZXkiOiJjb21wYW55IiwiJHRva2VuIjoiRkFLRV9NSVhQQU5FTF9UT0tFTl9ybjAwMDAwMDAwMDEiLCIkZ3JvdXBfaWQiOiJhY21lIiwiJG1wX21ldGFkYXRhIjp7IiRtcF9zZXNzaW9uX2lkIjoiMjhkMGM0YWZhOGUyMjVjOSIsIiRtcF9zZXNzaW9uX3N0YXJ0X3NlYyI6MCwiJG1wX3Nlc3Npb25fc2VxX2lkIjozLCIkbXBfZXZlbnRfaWQiOiI5YmMyYjQ1ZTdlMzA0OGI5In19LHsiJHRpbWUiOjE3OTY4MjAzNjQ1MjMsIiRtcF9tZXRhZGF0YSI6eyIkbXBfZXZlbnRfaWQiOiI1MzMyM2VmYTVkZDIxMzk4IiwiJG1wX3Nlc3Npb25fc3RhcnRfc2VjIjowLCIkbXBfc2Vzc2lvbl9zZXFfaWQiOjQsIiRtcF9zZXNzaW9uX2lkIjoiMjhkMGM0YWZhOGUyMjVjOSJ9LCIkZ3JvdXBfa2V5IjoiY29tcGFueSIsIiRncm91cF9pZCI6ImFjbWUiLCIkc2V0Ijp7ImhhcHN1X3N0ZXAiOiJtcC1ybiM0In0sIiR0b2tlbiI6IkZBS0VfTUlYUEFORUxfVE9LRU5fcm4wMDAwMDAwMDAxIiwiaWQiOjJ9XQ==",
+    "body_text": "[{\"id\":1,\"$set\":{\"name\":\"Acme\"},\"$time\":1796820364522,\"$group_key\":\"company\",\"$token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"$group_id\":\"acme\",\"$mp_metadata\":{\"$mp_session_id\":\"28d0c4afa8e225c9\",\"$mp_session_start_sec\":0,\"$mp_session_seq_id\":3,\"$mp_event_id\":\"9bc2b45e7e3048b9\"}},{\"$time\":1796820364523,\"$mp_metadata\":{\"$mp_event_id\":\"53323efa5dd21398\",\"$mp_session_start_sec\":0,\"$mp_session_seq_id\":4,\"$mp_session_id\":\"28d0c4afa8e225c9\"},\"$group_key\":\"company\",\"$group_id\":\"acme\",\"$set\":{\"hapsu_step\":\"mp-rn#4\"},\"$token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"id\":2}]"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json"
     },
-    "body": {
-      "status": 1,
-      "error": null
-    }
+    "body": 1
   }
 }
