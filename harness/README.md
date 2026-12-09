@@ -231,13 +231,17 @@ Prints `seed-age: service=… day=… age_days=… days_remaining=… horizon_da
 ### `pnpm harness drift`
 
 ```bash
-pnpm harness drift [--protocol P] [--sender S] [--candidate-dir DIR] \
-  [--check-versions-only] [--json] [--markdown] [--out-json PATH]
+pnpm harness drift [--protocol P] [--sender S] [--candidate-dir DIR] [--baseline-dir DIR] \
+  [--record-scratch] [--same-pin] [--mode payloads|faults] [--profiles LIST] \
+  [--no-worker-replay] [--check-versions-only] [--json] [--markdown] [--out-json PATH]
 ```
 
-Checks PyPI/npm for newer SDK versions against pinned manifest versions and compares normalized recordings when `--candidate-dir` is supplied.
+Checks PyPI/npm for newer SDK versions against pinned manifest versions, and supports:
+- `--check-versions-only`: registry version check only (used by the weekly CI schedule).
+- `--record-scratch [--mode payloads|faults] [--same-pin] [--profiles LIST]`: installs unpinned latest (or same-pin) web (`web-playwright`) and Python (`python-uv`) SDK versions into a temporary scratch directory without mutating repo files, checks baseline vs candidate scenario-coverage alignment, replays candidate fixtures offline through the local Miniflare `hapsu-ingest` Worker for canonical row and fault comparison, and cleans up scratch artifacts.
+- `--candidate-dir DIR [--baseline-dir DIR]`: compares a pre-recorded candidate directory (e.g. a React Native candidate from the Mac) with automatic offline Worker row replay (pass `--no-worker-replay` to skip Worker replay).
 - Senders marked with `pinnedLegacyReason` (e.g., `segment/rn-legacy`) report `NOT_MONITORED` without querying registries.
-- Never commits fixtures, bumps version pins, or opens PRs; CI (`.github/workflows/harness-drift.yml`) opens/updates an issue on `UPDATE_AVAILABLE`, `NEEDS_REVIEW`, or `BROKEN` (brief amendment 14). The weekly schedule stays version-only. For a React Native sender, candidate comparison is a local run with `--candidate-dir`: the Mac records the candidate when the weekly job reports a new version. Without a candidate the verdict is `NATIVE_UPDATE_DUE`, which is decided to open the `sdk-drift` issue; that code change is a later pull request, so the workflow does not open on `NATIVE_UPDATE_DUE` yet (brief amendment 15).
+- Never commits fixtures, bumps version pins, or opens PRs; CI (`.github/workflows/harness-drift.yml`) opens/updates an issue on `UPDATE_AVAILABLE`, `NEEDS_REVIEW`, or `BROKEN` (brief amendment 14). The weekly schedule stays strictly `--check-versions-only`, while manual `workflow_dispatch` supports `check_versions_only=false` for automated scratch re-recording. For a React Native sender, candidate comparison is a local run with `--candidate-dir`: the Mac records the candidate when the weekly job reports a new version. Without a candidate the verdict is `NATIVE_UPDATE_DUE`, which is decided to open the `sdk-drift` issue; that code change is a later pull request, so the workflow does not open on `NATIVE_UPDATE_DUE` yet (brief amendment 15).
 
 ### `pnpm harness ci-summary`
 

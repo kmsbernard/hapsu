@@ -11,14 +11,33 @@ on:
         required: false
         default: ""
         type: string
+      sender:
+        description: "Optional sender filter (e.g. web or python; leave blank for all senders)"
+        required: false
+        default: ""
+        type: string
       check_versions_only:
         description: "Check registry versions only without scratch re-recording"
         required: false
         default: true
         type: boolean
+      record_mode:
+        description: "Recording mode when check_versions_only is false"
+        required: false
+        default: "payloads"
+        type: choice
+        options:
+          - payloads
+          - faults
+      same_pin:
+        description: "Also run same-pin fresh recording and scenario-coverage alignment check when check_versions_only is false"
+        required: false
+        default: false
+        type: boolean
 
 # Brief amendment 14: opens an issue on UPDATE_AVAILABLE, NEEDS_REVIEW, or BROKEN; never opens pull requests.
-# The schedule stays --check-versions-only until scratch re-recording exists, so a newer SDK is UPDATE_AVAILABLE.
+# The weekly schedule stays strictly --check-versions-only (amendment 14); manual workflow_dispatch with
+# check_versions_only=false runs automated scratch re-recording + offline local Worker replay for web & Python SDKs.
 permissions:
   contents: read
   issues: write
@@ -47,22 +66,53 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Setup uv (manual scratch re-recording only)
+        if: github.event_name == 'workflow_dispatch' && !inputs.check_versions_only
+        uses: astral-sh/setup-uv@v6
+
+      - name: Setup Playwright browsers (manual scratch re-recording only)
+        if: github.event_name == 'workflow_dispatch' && !inputs.check_versions_only
+        run: |
+          npm ci --prefix poc/5/web-recorder
+          npx --prefix poc/5/web-recorder playwright install --with-deps chromium webkit
+
       - name: Run SDK drift check
         id: drift
+        shell: bash
         env:
+          HAPSU_NO_STORED_AUTH: "1"
           DRIFT_PROTOCOL: ${{ inputs.protocol || '' }}
+          DRIFT_SENDER: ${{ inputs.sender || '' }}
           CHECK_VERSIONS_ONLY: ${{ inputs.check_versions_only }}
+          RECORD_MODE: ${{ inputs.record_mode || 'payloads' }}
+          SAME_PIN: ${{ inputs.same_pin }}
         run: |
+          set -o pipefail
           ARGS=(--out-json "$RUNNER_TEMP/harness-drift-report.json" --markdown)
           if [ -n "$DRIFT_PROTOCOL" ]; then
             ARGS+=(--protocol "$DRIFT_PROTOCOL")
           fi
-          # Version-only until scratch re-recording exists (amendment 14). UPDATE_AVAILABLE still opens the issue.
+          if [ -n "$DRIFT_SENDER" ]; then
+            ARGS+=(--sender "$DRIFT_SENDER")
+          fi
+          # Weekly schedule stays strictly version-only (amendment 14). Manual workflow_dispatch
+          # with check_versions_only=false runs automated scratch re-recording + offline Worker replay.
           if [ "$CHECK_VERSIONS_ONLY" = "true" ] || [ "${{ github.event_name }}" = "schedule" ]; then
             ARGS+=(--check-versions-only)
+          else
+            ARGS+=(--record-scratch --mode "$RECORD_MODE")
+            if [ "$SAME_PIN" = "true" ]; then
+              ARGS+=(--same-pin)
+            fi
           fi
+          set +e
           pnpm harness drift "${ARGS[@]}" | tee "$RUNNER_TEMP/harness-drift-summary.md"
-          cat "$RUNNER_TEMP/harness-drift-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          DRIFT_STATUS=$?
+          set -e
+          if [ -f "$RUNNER_TEMP/harness-drift-summary.md" ]; then
+            cat "$RUNNER_TEMP/harness-drift-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$DRIFT_STATUS"
 
       - name: Upload drift report artifact
         if: always()

@@ -24,12 +24,6 @@
     "expires_when": { "kind": "issue_closed", "issue": 124 }
   },
   {
-    "id": "6.2.common.6",
-    "reason": "not yet traced",
-    "issue": 76,
-    "expires_when": { "kind": "issue_closed", "issue": 76 }
-  },
-  {
     "id": "6.2.mixpanel",
     "reason": "not yet traced",
     "issue": 124,
