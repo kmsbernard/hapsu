@@ -121,6 +121,88 @@ describe("decision 19: sender classification for unlisted SDKs & analytics-kotli
         expect(streams.edgeRows).toEqual([]);
       },
     );
+
+    it.each([
+      [
+        "batch Android inherited by event without os",
+        {
+          library: { name: "analytics-kotlin", version: "1.22.0" },
+          os: { name: "Android", version: "14" },
+        },
+        {},
+        "android",
+        "android",
+        "KR",
+      ],
+      [
+        "event Linux overrides batch Android",
+        {
+          library: { name: "analytics-kotlin", version: "1.22.0" },
+          os: { name: "Android", version: "14" },
+        },
+        { os: { name: "Linux", version: "6.8" } },
+        "unknown",
+        "linux",
+        undefined,
+      ],
+      [
+        "event Android overrides batch Linux",
+        {
+          library: { name: "analytics-kotlin", version: "1.22.0" },
+          os: { name: "Linux", version: "6.8" },
+        },
+        { os: { name: "Android", version: "15" } },
+        "android",
+        "android",
+        "KR",
+      ],
+      [
+        "event empty os object clears batch Android",
+        {
+          library: { name: "analytics-kotlin", version: "1.22.0" },
+          os: { name: "Android", version: "14" },
+        },
+        { os: {} },
+        "unknown",
+        undefined,
+        undefined,
+      ],
+    ])(
+      "enforces batch vs per-event OS override precedence on POST /v1/batch: %s",
+      async (_label, batchContext, eventContext, expectedPlatform, expectedOs, expectedCountry) => {
+        const streams = fakeStreams();
+        captureLogs();
+        const res = await post(
+          "/v1/batch",
+          json({
+            context: batchContext,
+            batch: [
+              {
+                type: "track",
+                event: "Batch Event",
+                userId: "user-1",
+                anonymousId: "anon-1",
+                messageId: "msg-kotlin-batch-precedence",
+                timestamp: "2026-12-09T00:00:00.000Z",
+                context: eventContext,
+              },
+            ],
+          }),
+          { headers: { authorization: basic(SEGMENT_KEY) }, cf: SEOUL_CF },
+        );
+
+        expect(res.status).toBe(200);
+        expect(streams.eventRows).toHaveLength(1);
+        const row = streams.eventRows[0] as Record<string, unknown>;
+        expect(row.platform).toBe(expectedPlatform);
+        expect(row.os_name).toBe(expectedOs);
+        expect(row.country_code).toBe(expectedCountry);
+        expect((row.context as Record<string, unknown>).hapsu).toEqual(
+          expectedCountry ? { geo: { region: "Seoul", city: "Seoul" } } : undefined,
+        );
+        expect(streams.edgeRows).toEqual([]);
+      },
+    );
   });
 
   describe("Segment: unlisted library mobile-payload fallback & strict server allowlist", () => {

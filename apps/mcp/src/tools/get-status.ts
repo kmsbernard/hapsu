@@ -1,7 +1,7 @@
 /**
  * get_status: freshness (latest __ingest_ts / received_at), retention range, approximate
- * row counts of both tables, and `reset_past` event counts, in one guarded query
- * (brief 6.5, 5-minute cache).
+ * row counts of both tables, `reset_past`, inferred-client (`context.hapsu.sender_inferred`),
+ * and unlisted `sdk_name` event counts, in one guarded query (brief 6.5, 5-minute cache).
  */
 
 import { z } from "zod";
@@ -29,36 +29,109 @@ import {
   DAY_MS,
   formatUtcMinute,
   qualifiedTable,
+  sqlString,
   sqlTimestamp,
   startOfUtcDay,
 } from "./sql-text.ts";
 import { defineTool, type Issue, type ToolContext } from "./types.ts";
 
-/** Number of UTC calendar days (including today) covered by `reset_past_rows_7d`. */
+/** Number of UTC calendar days (including today) covered by `*_rows_7d` counts. */
 export const RESET_PAST_RECENT_DAYS = 7;
 
-/** Start of the inclusive UTC calendar-day window for recent `reset_past` counts (today + preceding 6 UTC days). */
+/**
+ * Known `sdk_name` values (lowercased) per `source_protocol`. Kept in sync with
+ * `apps/ingest/src/adapters/` (enforced by `packages/checks/test/sdk-allowlist-parity.test.ts`).
+ * Rows with a non-empty `sdk_name` outside their protocol's list are counted in `get_status`
+ * (`unknown_sdk_rows` / `unknown_sdk_rows_7d`); NULL `sdk_name` (direct HTTP calls, Mixpanel
+ * `/engage` and `/groups`) is excluded so normal direct calls do not warn.
+ */
+export const KNOWN_SDK_NAMES: Readonly<Record<string, readonly string[]>> = {
+  segment: [
+    // Server allowlist
+    "analytics-python",
+    "analytics-node",
+    "@segment/analytics-node",
+    "analytics-go",
+    "analytics-ruby",
+    "analytics-java",
+    "analytics-php",
+    "analytics.net",
+    // Client allowlist
+    "analytics-react-native",
+    "analytics-swift",
+    "analytics-ios",
+    "analytics-android",
+    "analytics.js",
+    "analytics-next",
+    // Dual-use (Android-guarded)
+    "analytics-kotlin",
+  ],
+  posthog: [
+    // Server allowlist
+    "posthog-python",
+    "posthog-node",
+    "posthog-ruby",
+    "posthog-go",
+    "posthog-php",
+    "posthog-java",
+    "posthog-server",
+    "posthog-dotnet",
+    "posthog-elixir",
+    "posthog-rs",
+    // Client allowlist
+    "posthog-react-native",
+    "posthog-ios",
+    "posthog-android",
+    "posthog-flutter",
+    "web",
+  ],
+  mixpanel: ["web", "react-native", "swift", "iphone", "android", "python"],
+  revenuecat: ["revenuecat-webhook"],
+};
+
+/** SQL predicate matching events classified via the mobile-payload client fallback. */
+export const SENDER_INFERRED_PREDICATE =
+  "json_get_bool(context, 'hapsu', 'sender_inferred') = true";
+
+/** SQL predicate matching events with a non-empty `sdk_name` outside their protocol's known list. */
+export function unknownSdkPredicate(): string {
+  const knownBranches = Object.entries(KNOWN_SDK_NAMES).map(([protocol, names]) => {
+    const list = names.map(sqlString).join(", ");
+    return `(source_protocol = ${sqlString(protocol)} AND LOWER(TRIM(sdk_name)) IN (${list}))`;
+  });
+  return `sdk_name IS NOT NULL AND TRIM(sdk_name) <> '' AND NOT (${knownBranches.join(" OR ")})`;
+}
+
+/** Start of the inclusive UTC calendar-day window for recent 7d counts (today + preceding 6 UTC days). */
 export function resetPastRecentSince(now: Date): Date {
   return new Date(startOfUtcDay(now).getTime() - (RESET_PAST_RECENT_DAYS - 1) * DAY_MS);
 }
 
 export const getStatusInput = z.strictObject({ project_id: projectIdField });
 
-export function getStatusSql(ctx: ToolContext, project: string | undefined): string {
+export function getStatusSql(
+  ctx: ToolContext,
+  project: string | undefined,
+  now: Date = ctx.now(),
+): string {
   // Whole UTC days back to the oldest partition the weekly TTL job may not have dropped yet.
-  const now = ctx.now();
   const since = sqlTimestamp(
     new Date(startOfUtcDay(now).getTime() - (TTL_DAYS + TTL_JOB_INTERVAL_DAYS) * DAY_MS),
   );
   const recentSince = sqlTimestamp(resetPastRecentSince(now));
   const filter = projectFilter(project);
+  const unknownSdk = unknownSdkPredicate();
   const events = `SELECT '${EVENTS_TABLE}' AS table_name,
   COUNT(*) AS approx_rows,
   MIN(${INGEST_TS}) AS oldest_ingest_ts,
   MAX(${INGEST_TS}) AS latest_ingest_ts,
   MAX(received_at) AS latest_received_at,
   COUNT(CASE WHEN time_basis = 'reset_past' THEN 1 END) AS reset_past_rows,
-  COUNT(CASE WHEN time_basis = 'reset_past' AND ${INGEST_TS} >= ${recentSince} THEN 1 END) AS reset_past_rows_7d
+  COUNT(CASE WHEN time_basis = 'reset_past' AND ${INGEST_TS} >= ${recentSince} THEN 1 END) AS reset_past_rows_7d,
+  COUNT(CASE WHEN ${SENDER_INFERRED_PREDICATE} THEN 1 END) AS sender_inferred_rows,
+  COUNT(CASE WHEN ${SENDER_INFERRED_PREDICATE} AND ${INGEST_TS} >= ${recentSince} THEN 1 END) AS sender_inferred_rows_7d,
+  COUNT(CASE WHEN ${unknownSdk} THEN 1 END) AS unknown_sdk_rows,
+  COUNT(CASE WHEN ${unknownSdk} AND ${INGEST_TS} >= ${recentSince} THEN 1 END) AS unknown_sdk_rows_7d
 FROM ${qualifiedTable(ctx.namespace, EVENTS_TABLE)}
 WHERE ${INGEST_TS} >= ${since}${filter}`;
   const edges = `SELECT '${EDGES_TABLE}' AS table_name,
@@ -67,7 +140,11 @@ WHERE ${INGEST_TS} >= ${since}${filter}`;
   MAX(${INGEST_TS}) AS latest_ingest_ts,
   MAX(received_at) AS latest_received_at,
   CAST(NULL AS BIGINT) AS reset_past_rows,
-  CAST(NULL AS BIGINT) AS reset_past_rows_7d
+  CAST(NULL AS BIGINT) AS reset_past_rows_7d,
+  CAST(NULL AS BIGINT) AS sender_inferred_rows,
+  CAST(NULL AS BIGINT) AS sender_inferred_rows_7d,
+  CAST(NULL AS BIGINT) AS unknown_sdk_rows,
+  CAST(NULL AS BIGINT) AS unknown_sdk_rows_7d
 FROM ${qualifiedTable(ctx.namespace, EDGES_TABLE)}
 WHERE ${INGEST_TS} >= ${since}${filter}`;
   return `${events}\nUNION ALL\n${edges}\nLIMIT 2`;
@@ -78,19 +155,20 @@ export const getStatusTool = defineTool({
   description:
     "Checks whether data is arriving and what range is queryable: per table (events, identity_edges) the " +
     "latest __ingest_ts and received_at, the lag behind now, the oldest retained __ingest_ts, an approximate " +
-    "row count (COUNT(*), so at-least-once duplicates are included), counts of events rows with " +
-    `time_basis = 'reset_past' (retained and the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, ` +
-    "i.e. __ingest_ts >= UTC midnight 6 days ago, flagging >30-day events clamped to arrival time), and " +
-    `quarantined/discarded ingest event counts per reason and UTC day (last ${QUARANTINE_RETENTION_DAYS} UTC ` +
-    `days and recent ${QUARANTINE_RECENT_DAYS} UTC days). Use it before analysis when results look empty, ` +
-    "stale, missing a class of events, or unexpectedly spiked; new events take about " +
-    `${EXPECTED_VISIBILITY_SECONDS} s to become queryable.`,
+    "row count (COUNT(*), so at-least-once duplicates are included), retained and recent " +
+    `${RESET_PAST_RECENT_DAYS}-UTC-calendar-day (including today, __ingest_ts >= UTC midnight 6 days ago) ` +
+    "events counts for time_basis = 'reset_past' (>30-day events clamped to arrival time), " +
+    "context.hapsu.sender_inferred = true (unlisted/absent SDKs inferred as mobile clients), and unlisted " +
+    "non-empty sdk_name values, plus quarantined/discarded ingest event counts per reason and UTC day (last " +
+    `${QUARANTINE_RETENTION_DAYS} UTC days and recent ${QUARANTINE_RECENT_DAYS} UTC days). Use it before ` +
+    "analysis when results look empty, stale, missing a class of events, or unexpectedly spiked; new events " +
+    `take about ${EXPECTED_VISIBILITY_SECONDS} s to become queryable.`,
   input: getStatusInput,
   cacheTtlSeconds: 300,
   async handler(input, ctx) {
     const project = effectiveProject(input, ctx);
     const now = ctx.now();
-    const sql = getStatusSql(ctx, project);
+    const sql = getStatusSql(ctx, project, now);
     const [run, quarantineResult] = await Promise.all([
       runToolQuery("get_status", ctx, sql),
       readQuarantineStatus(ctx, project, now),
@@ -104,8 +182,16 @@ export const getStatusTool = defineTool({
     const freshness: Record<string, unknown> = {};
     const resetPastCol = at("reset_past_rows");
     const resetPastRecentCol = at("reset_past_rows_7d");
+    const senderInferredCol = at("sender_inferred_rows");
+    const senderInferredRecentCol = at("sender_inferred_rows_7d");
+    const unknownSdkCol = at("unknown_sdk_rows");
+    const unknownSdkRecentCol = at("unknown_sdk_rows_7d");
     let resetPastRows: number | null = null;
     let resetPastRows7d: number | null = null;
+    let senderInferredRows: number | null = null;
+    let senderInferredRows7d: number | null = null;
+    let unknownSdkRows: number | null = null;
+    let unknownSdkRows7d: number | null = null;
 
     for (const row of result.rows) {
       const table = String(row[at("table_name")]);
@@ -119,6 +205,12 @@ export const getStatusTool = defineTool({
       if (table === EVENTS_TABLE) {
         if (resetPastCol >= 0) resetPastRows = parseRowCount(row[resetPastCol]);
         if (resetPastRecentCol >= 0) resetPastRows7d = parseRowCount(row[resetPastRecentCol]);
+        if (senderInferredCol >= 0) senderInferredRows = parseRowCount(row[senderInferredCol]);
+        if (senderInferredRecentCol >= 0) {
+          senderInferredRows7d = parseRowCount(row[senderInferredRecentCol]);
+        }
+        if (unknownSdkCol >= 0) unknownSdkRows = parseRowCount(row[unknownSdkCol]);
+        if (unknownSdkRecentCol >= 0) unknownSdkRows7d = parseRowCount(row[unknownSdkRecentCol]);
       }
     }
 
@@ -130,6 +222,24 @@ export const getStatusTool = defineTool({
           `${resetPastRows ?? 0} retained event row(s) (${resetPastRows7d ?? 0} in the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, since ${recentSinceIso}) ` +
           "have time_basis = 'reset_past' (events older than 30 days clamped to arrival time; original_at is preserved). " +
           "If this is an unintended historical replay, use `hapsu import posthog` for PostHog history (Segment has no historical importer in v0).",
+      });
+    }
+    if ((senderInferredRows ?? 0) > 0 || (senderInferredRows7d ?? 0) > 0) {
+      warnings.push({
+        code: "sender_inferred_events_present",
+        message:
+          `${senderInferredRows ?? 0} retained event row(s) (${senderInferredRows7d ?? 0} in the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, since ${recentSinceIso}) ` +
+          "have context.hapsu.sender_inferred = true (unlisted or absent sdk_name inferred as a mobile client from payload OS and device fields). " +
+          "Inspect the breakdown via run_sql (GROUP BY source_protocol, sdk_name, platform) to verify these senders are genuine mobile clients.",
+      });
+    }
+    if ((unknownSdkRows ?? 0) > 0 || (unknownSdkRows7d ?? 0) > 0) {
+      warnings.push({
+        code: "unknown_sdk_events_present",
+        message:
+          `${unknownSdkRows ?? 0} retained event row(s) (${unknownSdkRows7d ?? 0} in the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, since ${recentSinceIso}) ` +
+          "carry an unlisted sdk_name (outside the built-in Segment, PostHog, Mixpanel, and RevenueCat SDK allowlists). " +
+          "Unlisted libraries without mobile device proof receive no request.cf Geo and emit no observed edges; inspect sdk_name values via run_sql (GROUP BY source_protocol, sdk_name, platform).",
       });
     }
 
@@ -163,6 +273,18 @@ export const getStatusTool = defineTool({
           recent_window_days: RESET_PAST_RECENT_DAYS,
           recent_since: recentSinceIso,
         },
+        sender_inferred: {
+          retained_rows: senderInferredRows,
+          recent_7d_rows: senderInferredRows7d,
+          recent_window_days: RESET_PAST_RECENT_DAYS,
+          recent_since: recentSinceIso,
+        },
+        unknown_sdk: {
+          retained_rows: unknownSdkRows,
+          recent_7d_rows: unknownSdkRows7d,
+          recent_window_days: RESET_PAST_RECENT_DAYS,
+          recent_since: recentSinceIso,
+        },
         quarantine,
         retention: {
           ttl_days: TTL_DAYS,
@@ -176,6 +298,8 @@ export const getStatusTool = defineTool({
         "approx_rows counts rows, including at-least-once duplicates; count events with COUNT(DISTINCT event_id).",
         "A NULL latest_ingest_ts means no rows in the retained range (for the selected project).",
         `reset_past_rows (and reset_past_rows_7d for the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, __ingest_ts >= ${recentSinceIso}) counts events older than 30 days whose occurred_at was clamped to received_at (original_at preserved).`,
+        `sender_inferred_rows (and sender_inferred_rows_7d for the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, __ingest_ts >= ${recentSinceIso}) counts events with context.hapsu.sender_inferred = true (unlisted/absent sdk_name inferred as a mobile client from payload OS and device fields).`,
+        `unknown_sdk_rows (and unknown_sdk_rows_7d for the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, __ingest_ts >= ${recentSinceIso}) counts events with a non-empty sdk_name outside the built-in per-protocol SDK allowlists (NULL sdk_name from direct HTTP calls or Mixpanel /engage and /groups is excluded).`,
         `data.quarantine reports per-reason and per-UTC-day quarantined and intentionally discarded ingest counts over the last ${quarantine.retention_days} UTC days (recent ${quarantine.recent_window_days}d since ${quarantine.recent_since_day}); quarantined events return HTTP 200 and are not stored in Basin.`,
       ],
       query: executedQuery(result),

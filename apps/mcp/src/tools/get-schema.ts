@@ -412,7 +412,8 @@ LIMIT 20`,
         "SDKs (a Segment client can still put anything in its context): " +
         "device.type is Segment's platform word ('ios'), hapsu.device_class PostHog's device class ('Mobile'), " +
         "so compare platforms with the platform column. Paths under hapsu.* are defined or added by Hapsu " +
-        "itself (network location, PostHog's typed groups) and cannot be set by a client. Segment rows keep " +
+        "itself (network location, PostHog's typed groups, inferred mobile-client marker hapsu.sender_inferred) " +
+        "and cannot be set by a client. Segment rows keep " +
         "the client's whole context object, so they may hold more keys than the documented ones. Three " +
         "deployment settings change what is present: context.ip exists only where the deployment collects IP " +
         "addresses (off by default), context.userAgent is absent where it turned User-Agent collection off, and " +

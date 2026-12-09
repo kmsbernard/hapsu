@@ -691,6 +691,156 @@ describe("country_code / context.hapsu.geo: client SDK requests only", () => {
     expect(spoofedServer.context.ip).toBeUndefined();
     expect(spoofedServer.context.hapsu).toBeUndefined();
   });
+
+  it.each([
+    ["string 'true'", "true"],
+    ["string 'false'", "false"],
+    ["number 1", 1],
+    ["number 0", 0],
+    ["null", null],
+    ["empty object", {}],
+    ["empty array", []],
+    ["empty string", ""],
+    ["boolean false", false],
+  ])(
+    "treats non-true $geoip_disable (%s) as not disabling Geo or mobile-payload client inference",
+    async (_label, geoipDisableValue) => {
+      const inferred = await one(
+        {
+          event: "app_opened",
+          properties: {
+            $lib: "custom-mobile",
+            $os: "iOS",
+            $device_model: "iPhone16,2",
+            $geoip_disable: geoipDisableValue,
+          },
+        },
+        { geo: SEOUL, clientIp: "198.51.100.9", privacy: { collectIp: true } },
+      );
+      expect(inferred.platform).toBe("ios");
+      expect(inferred.country_code).toBe("KR");
+      expect(inferred.context.ip).toBe("198.51.100.9");
+      expect(inferred.context.hapsu).toEqual({
+        geo: { region: "Seoul", city: "Seoul" },
+        sender_inferred: true,
+      });
+
+      const explicit = await one(
+        {
+          event: "app_opened",
+          properties: {
+            ...RN_LIB,
+            $os_name: "iOS",
+            $geoip_disable: geoipDisableValue,
+          },
+        },
+        { geo: SEOUL },
+      );
+      expect(explicit.country_code).toBe("KR");
+      expect(explicit.context.hapsu).toEqual({ geo: { region: "Seoul", city: "Seoul" } });
+    },
+  );
+
+  it.each([
+    [
+      "track with Geo, groups, device_class, and current_view_name",
+      {
+        event: "checkout_clicked",
+        properties: {
+          $lib: "custom-mobile",
+          $os_name: "iOS",
+          $device_model: "iPhone16,2",
+          $device_type: "Mobile",
+          $screen_name: "Checkout",
+          $groups: { company: "acme", workspace: "ws-1" },
+        },
+      },
+      SEOUL,
+      {
+        device_class: "Mobile",
+        current_view_name: "Checkout",
+        groups: { company: "acme", workspace: "ws-1" },
+        geo: { region: "Seoul", city: "Seoul" },
+        sender_inferred: true,
+      },
+      undefined,
+    ],
+    [
+      "track without Geo preserves groups, device_class, current_view_name, and sender_inferred",
+      {
+        event: "checkout_clicked",
+        properties: {
+          $lib: "custom-mobile",
+          $os: "Android",
+          $device_id: "dev-android-1",
+          $device_type: "Mobile",
+          $screen_name: "Cart",
+          $groups: { company: "acme" },
+        },
+      },
+      null,
+      {
+        device_class: "Mobile",
+        current_view_name: "Cart",
+        groups: { company: "acme" },
+        sender_inferred: true,
+      },
+      undefined,
+    ],
+    [
+      "$screen moves $screen_name to view_name while keeping device_class, groups, geo, and sender_inferred",
+      {
+        event: "$screen",
+        properties: {
+          $lib: "custom-mobile",
+          $os_name: "iPadOS",
+          $model: "iPad14,1",
+          $device_type: "Tablet",
+          $screen_name: "Home",
+          $groups: { company: "acme" },
+        },
+      },
+      SEOUL,
+      {
+        device_class: "Tablet",
+        groups: { company: "acme" },
+        geo: { region: "Seoul", city: "Seoul" },
+        sender_inferred: true,
+      },
+      "Home",
+    ],
+    [
+      "$groupidentify preserves group_type alongside device_class, current_view_name, geo, and sender_inferred",
+      {
+        event: "$groupidentify",
+        properties: {
+          $lib: "custom-mobile",
+          $os: "Android",
+          $device_model: "Pixel 9",
+          $device_type: "Mobile",
+          $screen_name: "OrgSettings",
+          $group_type: "company",
+          $group_key: "acme",
+        },
+      },
+      SEOUL,
+      {
+        device_class: "Mobile",
+        current_view_name: "OrgSettings",
+        group_type: "company",
+        geo: { region: "Seoul", city: "Seoul" },
+        sender_inferred: true,
+      },
+      undefined,
+    ],
+  ])(
+    "coexistence of hapsu.sender_inferred with PostHog hapsu.* keys: %s",
+    async (_label, event, geo, expectedHapsu, expectedViewName) => {
+      const row = await one(event, { geo });
+      expect(row.view_name).toBe(expectedViewName);
+      expect(row.context.hapsu).toEqual(expectedHapsu);
+    },
+  );
 });
 
 const WEB = {

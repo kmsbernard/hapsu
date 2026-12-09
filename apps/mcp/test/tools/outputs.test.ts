@@ -1,9 +1,10 @@
 // spec: 6.7.requirements
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import type { QuarantineQueryRequest, QuarantineStore } from "../../src/quarantine/index.ts";
 import type { QueryEngine } from "../../src/sql/engine.ts";
 import { guardSql } from "../../src/sql/guard.ts";
-import { parseEngineTimestamp } from "../../src/tools/get-status.ts";
+import { getStatusTool, parseEngineTimestamp } from "../../src/tools/get-status.ts";
 import { createToolRegistry, MAX_CELL_CHARS, toTsv } from "../../src/tools/index.ts";
 import { MAX_LINKED_IDS } from "../../src/tools/resolve-identity.ts";
 import { context, expectSuccess, fakeEngine, NOW, rowsResult } from "./helpers.ts";
@@ -134,9 +135,13 @@ describe("get_status", () => {
     "latest_received_at",
     "reset_past_rows",
     "reset_past_rows_7d",
+    "sender_inferred_rows",
+    "sender_inferred_rows_7d",
+    "unknown_sdk_rows",
+    "unknown_sdk_rows_7d",
   ];
 
-  it("adds ingest lag, zero reset_past counts without warnings, and the retention window", async () => {
+  it("adds ingest lag, zero reset_past/sender_inferred/unknown_sdk counts without warnings, and the retention window", async () => {
     const engine = fakeEngine({
       query: rowsResult(STATUS_COLUMNS, [
         [
@@ -147,8 +152,12 @@ describe("get_status", () => {
           "2026-11-29T12:30:00",
           0,
           0,
+          0,
+          0,
+          0,
+          0,
         ],
-        ["identity_edges", 0, null, null, null, null, null],
+        ["identity_edges", 0, null, null, null, null, null, null, null, null, null],
       ]),
     });
     const res = expectSuccess(await registry.call("get_status", {}, context(engine)));
@@ -164,6 +173,18 @@ describe("get_status", () => {
         recent_window_days: 7,
         recent_since: "2026-11-23T00:00:00.000Z",
       },
+      sender_inferred: {
+        retained_rows: 0,
+        recent_7d_rows: 0,
+        recent_window_days: 7,
+        recent_since: "2026-11-23T00:00:00.000Z",
+      },
+      unknown_sdk: {
+        retained_rows: 0,
+        recent_7d_rows: 0,
+        recent_window_days: 7,
+        recent_since: "2026-11-23T00:00:00.000Z",
+      },
       retention: { ttl_days: 365, cutoff: "2025-11-29 12:34:00 UTC" },
       expected_visibility_seconds: 120,
     });
@@ -171,7 +192,7 @@ describe("get_status", () => {
     expect(res.rows).toHaveLength(2);
   });
 
-  it("surfaces non-zero reset_past counts in data and warnings", async () => {
+  it("surfaces non-zero reset_past, sender_inferred, and unknown_sdk counts in data and warnings", async () => {
     const engine = fakeEngine({
       query: rowsResult(STATUS_COLUMNS, [
         [
@@ -182,6 +203,10 @@ describe("get_status", () => {
           "2026-11-29T12:30:00",
           42,
           12,
+          9,
+          4,
+          15,
+          7,
         ],
         [
           "identity_edges",
@@ -189,6 +214,10 @@ describe("get_status", () => {
           "2026-01-01T00:00:00",
           "2026-11-29T12:30:00",
           "2026-11-29T12:30:00",
+          null,
+          null,
+          null,
+          null,
           null,
           null,
         ],
@@ -202,6 +231,18 @@ describe("get_status", () => {
         recent_window_days: 7,
         recent_since: "2026-11-23T00:00:00.000Z",
       },
+      sender_inferred: {
+        retained_rows: 9,
+        recent_7d_rows: 4,
+        recent_window_days: 7,
+        recent_since: "2026-11-23T00:00:00.000Z",
+      },
+      unknown_sdk: {
+        retained_rows: 15,
+        recent_7d_rows: 7,
+        recent_window_days: 7,
+        recent_since: "2026-11-23T00:00:00.000Z",
+      },
     });
     expect(res.warnings).toEqual([
       {
@@ -210,12 +251,119 @@ describe("get_status", () => {
           "42 retained event row(s) (12 in the 7 UTC calendar days including today, since 2026-11-23T00:00:00.000Z)",
         ),
       },
+      {
+        code: "sender_inferred_events_present",
+        message: expect.stringContaining(
+          "9 retained event row(s) (4 in the 7 UTC calendar days including today, since 2026-11-23T00:00:00.000Z)",
+        ),
+      },
+      {
+        code: "unknown_sdk_events_present",
+        message: expect.stringContaining(
+          "15 retained event row(s) (7 in the 7 UTC calendar days including today, since 2026-11-23T00:00:00.000Z)",
+        ),
+      },
     ]);
     expect(res.warnings[0]?.message).toContain("hapsu import posthog");
     expect(res.warnings[0]?.message).toContain("Segment has no historical importer in v0");
+    expect(res.warnings[1]?.message).toContain("context.hapsu.sender_inferred = true");
+    expect(res.warnings[2]?.message).toContain("unlisted sdk_name");
   });
 
-  describe("executable SQL boundary checks for the 7-UTC-calendar-day reset_past window", () => {
+  it("uses a single clock snapshot across SQL, metric windows, warnings, and quarantine when crossing UTC midnight", async () => {
+    const timestamps = [new Date("2026-11-29T23:59:59.999Z"), new Date("2026-11-30T00:00:00.000Z")];
+    let nowCalls = 0;
+    const advancingNow = () => timestamps[Math.min(nowCalls++, timestamps.length - 1)] as Date;
+
+    const engine = fakeEngine({
+      query: rowsResult(STATUS_COLUMNS, [
+        [
+          "events",
+          500,
+          "2026-01-01T00:00:00",
+          "2026-11-29T23:59:00.000000",
+          "2026-11-29T23:59:00",
+          4,
+          2,
+          3,
+          1,
+          5,
+          2,
+        ],
+        ["identity_edges", 0, null, null, null, null, null, null, null, null, null],
+      ]),
+    });
+    const quarantineRequests: QuarantineQueryRequest[] = [];
+    const quarantineStore: QuarantineStore = {
+      async query(req = {}) {
+        quarantineRequests.push(req);
+        return {
+          rows: [
+            {
+              day: "2026-11-23",
+              kind: "quarantined",
+              reason: "segment.missing_distinct_id",
+              count: 2,
+            },
+          ],
+          retention_days: 35,
+        };
+      },
+    };
+
+    const res = expectSuccess(
+      await getStatusTool.handler({}, context(engine, { now: advancingNow, quarantineStore })),
+    );
+
+    expect(nowCalls).toBe(1);
+    const sql = engine.queried[0] as string;
+    expect(sql).toContain("__ingest_ts >= TIMESTAMP '2025-11-22 00:00:00'");
+    expect(sql).not.toContain("2025-11-23 00:00:00");
+    expect(sql.match(/__ingest_ts >= TIMESTAMP '2026-11-23 00:00:00'/g)).toHaveLength(3);
+    expect(sql).not.toContain("2026-11-24 00:00:00");
+
+    expect(quarantineRequests).toEqual([{ since_day: "2026-10-26" }]);
+    expect(res.data).toMatchObject({
+      now: "2026-11-29T23:59:59.999Z",
+      reset_past: {
+        retained_rows: 4,
+        recent_7d_rows: 2,
+        recent_window_days: 7,
+        recent_since: "2026-11-23T00:00:00.000Z",
+      },
+      sender_inferred: {
+        retained_rows: 3,
+        recent_7d_rows: 1,
+        recent_window_days: 7,
+        recent_since: "2026-11-23T00:00:00.000Z",
+      },
+      unknown_sdk: {
+        retained_rows: 5,
+        recent_7d_rows: 2,
+        recent_window_days: 7,
+        recent_since: "2026-11-23T00:00:00.000Z",
+      },
+      quarantine: {
+        available: true,
+        window_since_day: "2026-10-26",
+        recent_since_day: "2026-11-23",
+        quarantined_total: 2,
+        recent_7d_quarantined: 2,
+      },
+    });
+    expect(res.warnings.map((w) => w.code)).toEqual([
+      "reset_past_events_present",
+      "sender_inferred_events_present",
+      "unknown_sdk_events_present",
+      "quarantined_events_present",
+    ]);
+    for (const warning of res.warnings.slice(0, 3)) {
+      expect(warning.message).toContain("since 2026-11-23T00:00:00.000Z");
+    }
+    expect(res.warnings[3]?.message).toContain("since 2026-11-23");
+  });
+
+  describe("executable SQL boundary checks for the 7-UTC-calendar-day reset_past, sender_inferred, and unknown_sdk windows", () => {
     const db = (env as unknown as { SQL_REGRESSION_DB: D1Database }).SQL_REGRESSION_DB;
 
     function sqliteEngine(): QueryEngine {
@@ -226,7 +374,11 @@ describe("get_status", () => {
           const translated = sql
             .replaceAll("hapsu.", "")
             .replace(/TIMESTAMP ('[^']*')/g, "$1")
-            .replaceAll("CAST(NULL AS BIGINT)", "CAST(NULL AS INTEGER)");
+            .replaceAll("CAST(NULL AS BIGINT)", "CAST(NULL AS INTEGER)")
+            .replaceAll(
+              "json_get_bool(context, 'hapsu', 'sender_inferred')",
+              "(CASE WHEN json_type(context, '$.hapsu.sender_inferred') = 'true' THEN 1 WHEN json_type(context, '$.hapsu.sender_inferred') = 'false' THEN 0 ELSE NULL END)",
+            );
           const rows = (await db.prepare(translated).all()).results;
           const columns = rows[0] ? Object.keys(rows[0]) : STATUS_COLUMNS;
           return rowsResult(
@@ -240,17 +392,34 @@ describe("get_status", () => {
     beforeEach(async () => {
       await db.exec("DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS identity_edges;");
       await db.exec(
-        "CREATE TABLE events (project_id TEXT, __ingest_ts TEXT, received_at TEXT, time_basis TEXT);",
+        "CREATE TABLE events (project_id TEXT, __ingest_ts TEXT, received_at TEXT, time_basis TEXT, source_protocol TEXT, sdk_name TEXT, context TEXT);",
       );
       await db.exec(
         "CREATE TABLE identity_edges (project_id TEXT, __ingest_ts TEXT, received_at TEXT);",
       );
     });
 
-    async function insertEvent(project: string, ingestTs: string, timeBasis: string) {
+    async function insertEvent(
+      project: string,
+      ingestTs: string,
+      timeBasis: string,
+      opts: {
+        sourceProtocol?: string;
+        sdkName?: string | null;
+        context?: Record<string, unknown>;
+      } = {},
+    ) {
       await db
-        .prepare("INSERT INTO events VALUES (?, ?, ?, ?)")
-        .bind(project, ingestTs, ingestTs, timeBasis)
+        .prepare("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(
+          project,
+          ingestTs,
+          ingestTs,
+          timeBasis,
+          opts.sourceProtocol ?? "segment",
+          opts.sdkName === undefined ? "analytics-react-native" : opts.sdkName,
+          JSON.stringify(opts.context ?? {}),
+        )
         .run();
     }
 
@@ -280,14 +449,34 @@ describe("get_status", () => {
           recent_window_days: 7,
           recent_since: "2026-11-23T00:00:00.000Z",
         },
+        sender_inferred: {
+          retained_rows: 0,
+          recent_7d_rows: 0,
+          recent_window_days: 7,
+          recent_since: "2026-11-23T00:00:00.000Z",
+        },
+        unknown_sdk: {
+          retained_rows: 0,
+          recent_7d_rows: 0,
+          recent_window_days: 7,
+          recent_since: "2026-11-23T00:00:00.000Z",
+        },
       });
       const eventsRow = res.rows?.find((r) => r[0] === "events");
       const edgesRow = res.rows?.find((r) => r[0] === "identity_edges");
       expect(eventsRow?.[1]).toBe(5); // approx_rows inside retention for 'app'
       expect(eventsRow?.[5]).toBe(4); // reset_past_rows
       expect(eventsRow?.[6]).toBe(3); // reset_past_rows_7d
+      expect(eventsRow?.[7]).toBe(0); // sender_inferred_rows
+      expect(eventsRow?.[8]).toBe(0); // sender_inferred_rows_7d
+      expect(eventsRow?.[9]).toBe(0); // unknown_sdk_rows
+      expect(eventsRow?.[10]).toBe(0); // unknown_sdk_rows_7d
       expect(edgesRow?.[5]).toBeNull();
       expect(edgesRow?.[6]).toBeNull();
+      expect(edgesRow?.[7]).toBeNull();
+      expect(edgesRow?.[8]).toBeNull();
+      expect(edgesRow?.[9]).toBeNull();
+      expect(edgesRow?.[10]).toBeNull();
       expect(res.warnings).toEqual([
         {
           code: "reset_past_events_present",
@@ -298,13 +487,132 @@ describe("get_status", () => {
       ]);
     });
 
-    it("returns integer zero counts and no warning when events table has no reset_past rows", async () => {
+    it("counts sender_inferred and unknown_sdk rows accurately across protocols, casing, NULLs, and the 7d cutoff", async () => {
+      // Known SDKs across every protocol (including mixed casing/padding and analytics-kotlin) -> NOT counted.
+      await insertEvent("app", "2026-11-29 12:00:00", "corrected", {
+        sourceProtocol: "segment",
+        sdkName: "  Analytics-Node  ",
+      });
+      await insertEvent("app", "2026-11-29 12:00:00", "corrected", {
+        sourceProtocol: "segment",
+        sdkName: "analytics-kotlin",
+      });
+      await insertEvent("app", "2026-11-29 12:00:00", "corrected", {
+        sourceProtocol: "posthog",
+        sdkName: "web",
+      });
+      await insertEvent("app", "2026-11-29 12:00:00", "corrected", {
+        sourceProtocol: "mixpanel",
+        sdkName: "react-native",
+      });
+      await insertEvent("app", "2026-11-29 12:00:00", "corrected", {
+        sourceProtocol: "revenuecat",
+        sdkName: "revenuecat-webhook",
+      });
+      // NULL and blank sdk_name (e.g. direct HTTP curl, Mixpanel /engage) -> NOT counted as unknown_sdk.
+      await insertEvent("app", "2026-11-29 12:00:00", "corrected", {
+        sourceProtocol: "segment",
+        sdkName: null,
+      });
+      await insertEvent("app", "2026-11-29 12:00:00", "corrected", {
+        sourceProtocol: "mixpanel",
+        sdkName: null,
+      });
+      await insertEvent("app", "2026-11-29 12:00:00", "corrected", {
+        sourceProtocol: "posthog",
+        sdkName: "   ",
+      });
+      // Non-boolean / false sender_inferred values -> NOT counted as sender_inferred.
+      await insertEvent("app", "2026-11-29 12:00:00", "corrected", {
+        sourceProtocol: "posthog",
+        sdkName: "posthog-react-native",
+        context: { hapsu: { sender_inferred: false } },
+      });
+      await insertEvent("app", "2026-11-29 12:00:00", "corrected", {
+        sourceProtocol: "posthog",
+        sdkName: "posthog-react-native",
+        context: { hapsu: { sender_inferred: "true" } },
+      });
+
+      // Unlisted SDK + inferred mobile client BEFORE 7d cutoff -> retained only (both counts +1).
+      await insertEvent("app", "2026-11-22 23:59:59", "corrected", {
+        sourceProtocol: "segment",
+        sdkName: "analytics-flutter",
+        context: { hapsu: { sender_inferred: true } },
+      });
+      // Unlisted SDK + inferred mobile client AT 7d cutoff -> retained + 7d (both counts +1).
+      await insertEvent("app", "2026-11-23 00:00:00", "corrected", {
+        sourceProtocol: "posthog",
+        sdkName: "custom-posthog-ios",
+        context: { hapsu: { sender_inferred: true } },
+      });
+      // Absent sdk_name + inferred mobile client INSIDE 7d -> sender_inferred only (+1), NOT unknown_sdk.
+      await insertEvent("app", "2026-11-29 12:05:00", "corrected", {
+        sourceProtocol: "posthog",
+        sdkName: null,
+        context: { hapsu: { sender_inferred: true } },
+      });
+      // Unlisted SDK WITHOUT mobile proof (wrong protocol mismatch: posthog-python on segment) INSIDE 7d -> unknown_sdk only (+1).
+      await insertEvent("app", "2026-11-29 12:10:00", "corrected", {
+        sourceProtocol: "segment",
+        sdkName: "posthog-python",
+      });
+      // Different project -> excluded.
+      await insertEvent("other", "2026-11-29 12:10:00", "corrected", {
+        sourceProtocol: "segment",
+        sdkName: "custom-other",
+        context: { hapsu: { sender_inferred: true } },
+      });
+
+      const res = expectSuccess(
+        await registry.call("get_status", { project_id: "app" }, context(sqliteEngine())),
+      );
+      expect(res.data).toMatchObject({
+        reset_past: { retained_rows: 0, recent_7d_rows: 0 },
+        sender_inferred: {
+          retained_rows: 3,
+          recent_7d_rows: 2,
+          recent_window_days: 7,
+          recent_since: "2026-11-23T00:00:00.000Z",
+        },
+        unknown_sdk: {
+          retained_rows: 3,
+          recent_7d_rows: 2,
+          recent_window_days: 7,
+          recent_since: "2026-11-23T00:00:00.000Z",
+        },
+      });
+      expect(res.warnings.map((w) => w.code)).toEqual([
+        "sender_inferred_events_present",
+        "unknown_sdk_events_present",
+      ]);
+      expect(res.warnings[0]?.message).toContain(
+        "3 retained event row(s) (2 in the 7 UTC calendar days including today, since 2026-11-23T00:00:00.000Z)",
+      );
+      expect(res.warnings[1]?.message).toContain(
+        "3 retained event row(s) (2 in the 7 UTC calendar days including today, since 2026-11-23T00:00:00.000Z)",
+      );
+    });
+
+    it("returns integer zero counts and no warning when events table has no reset_past, sender_inferred, or unknown_sdk rows", async () => {
       await insertEvent("app", "2026-11-29 12:00:00", "corrected");
       const res = expectSuccess(
         await registry.call("get_status", { project_id: "app" }, context(sqliteEngine())),
       );
       expect(res.data).toMatchObject({
         reset_past: {
+          retained_rows: 0,
+          recent_7d_rows: 0,
+          recent_window_days: 7,
+          recent_since: "2026-11-23T00:00:00.000Z",
+        },
+        sender_inferred: {
+          retained_rows: 0,
+          recent_7d_rows: 0,
+          recent_window_days: 7,
+          recent_since: "2026-11-23T00:00:00.000Z",
+        },
+        unknown_sdk: {
           retained_rows: 0,
           recent_7d_rows: 0,
           recent_window_days: 7,

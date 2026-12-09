@@ -762,6 +762,15 @@ export const TABLES = {
             "posthog": "$group_type on $groupidentify",
             "mixpanel": "$group_key on /groups",
             "description": "Type of the group a group event describes; its key is in groupId."
+          },
+          {
+            "path": "hapsu.sender_inferred",
+            "type": "boolean",
+            "segment": "added by Hapsu",
+            "posthog": "added by Hapsu",
+            "mixpanel": null,
+            "pii": "none",
+            "description": "True when an unlisted or absent SDK library was inferred as a mobile client from payload OS and device fields (never HTTP User-Agent); absent otherwise. Read with json_get_bool(context, 'hapsu', 'sender_inferred')."
           }
         ]
       },

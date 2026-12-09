@@ -33,18 +33,38 @@ const STATUS_COLUMNS = [
   "latest_received_at",
   "reset_past_rows",
   "reset_past_rows_7d",
+  "sender_inferred_rows",
+  "sender_inferred_rows_7d",
+  "unknown_sdk_rows",
+  "unknown_sdk_rows_7d",
 ];
 
 function statusEngine() {
   return fakeEngine({
     query: rowsResult(STATUS_COLUMNS, [
-      ["events", 10, "2026-11-01T00:00:00", "2026-11-29T12:30:00", "2026-11-29T12:30:00", 0, 0],
+      [
+        "events",
+        10,
+        "2026-11-01T00:00:00",
+        "2026-11-29T12:30:00",
+        "2026-11-29T12:30:00",
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+      ],
       [
         "identity_edges",
         2,
         "2026-11-01T00:00:00",
         "2026-11-29T12:30:00",
         "2026-11-29T12:30:00",
+        null,
+        null,
+        null,
+        null,
         null,
         null,
       ],
