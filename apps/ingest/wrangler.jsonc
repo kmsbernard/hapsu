@@ -60,6 +60,7 @@
   // shrinks to hourly / 1,500 or daily / 12,500, whichever is smaller.
   // Per-key overrides live in the object (Data Studio; src/quota/object.ts).
   "vars": {
+    "HAPSU_INSTANCE": "",
     "MAX_BODY_BYTES": "5000000",
     "MAX_WIRE_BYTES": "5000000",
     "MAX_BATCH_EVENTS": "1000",
@@ -114,6 +115,7 @@
         "QuarantineCounters": { "type": "durable-object", "storage": "sqlite" }
       },
       "vars": {
+        "HAPSU_INSTANCE": "",
         "MAX_BODY_BYTES": "5000000",
         "MAX_WIRE_BYTES": "5000000",
         "MAX_BATCH_EVENTS": "1000",

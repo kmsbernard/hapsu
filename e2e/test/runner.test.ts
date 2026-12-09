@@ -26,7 +26,7 @@ const SECRETS = {
   mcpToken: "99887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbbaa",
 };
 
-const INSTANCE = "hapsu-e2e-abc123";
+const INSTANCE = "hapsu-e2eabc123";
 const RUN_ID = "20261129t000000z-deadbe";
 
 interface HarnessOverrides {
@@ -593,7 +593,8 @@ describe("runE2e", () => {
     expect(h.getStateRemoved()).toBe(true);
     expect(h.getWrittenReport()).toEqual(report);
 
-    // Ensure cf init used --label e2e --single-token and teardown targeted only the created instance.
+    // Ensure cf init used --disposable --label e2e --single-token and teardown targeted only the created instance.
+    expect(h.cliCalls[0]).toContain("--disposable");
     expect(h.cliCalls[0]).toContain("--label");
     expect(h.cliCalls[0]).toContain("e2e");
     expect(h.cliCalls[0]).toContain("--single-token");
@@ -778,7 +779,7 @@ describe("runE2e", () => {
         teardownExitCode: 1,
         teardownEmptyStdout: true,
         imageListFail: mode === "denied",
-        images: mode === "leftover" ? [`${INSTANCE}-jobscontainer`] : [],
+        images: mode === "leftover" ? [`${INSTANCE}-jobs-jobscontainer`] : [],
       });
       const report = await runE2e(h.config, h.deps);
       expect(report.teardown_ok).toBe(false);
@@ -789,7 +790,7 @@ describe("runE2e", () => {
         expect(teardown?.metrics?.verificationErrors).toEqual([
           expect.stringContaining("registry images"),
         ]);
-      else expect(report.leftovers).toEqual([`image       ${INSTANCE}-jobscontainer:latest`]);
+      else expect(report.leftovers).toEqual([`image       ${INSTANCE}-jobs-jobscontainer:latest`]);
     },
   );
 
@@ -861,7 +862,7 @@ describe("belongsToInstance & listInstanceResources", () => {
   it("matches only resources belonging to the exact disposable instance", () => {
     expect(belongsToInstance(INSTANCE, INSTANCE)).toBe(true);
     expect(belongsToInstance(`${INSTANCE}-ingest`, INSTANCE)).toBe(true);
-    expect(belongsToInstance("hapsu_e2e_abc123_events_stream", INSTANCE)).toBe(true);
+    expect(belongsToInstance("hapsu_e2eabc123_events_stream", INSTANCE)).toBe(true);
     expect(belongsToInstance(`${INSTANCE}4`, INSTANCE)).toBe(false);
     expect(belongsToInstance("hapsu-ingest-staging", INSTANCE)).toBe(false);
     expect(belongsToInstance("hapsu-p2-wejnc9", INSTANCE)).toBe(false);
@@ -879,7 +880,7 @@ describe("belongsToInstance & listInstanceResources", () => {
         return ok({ buckets: [{ name: INSTANCE }, { name: "hapsu-staging" }] });
       }
       if (url.includes("/pipelines/v1/streams")) {
-        return ok([{ name: "hapsu_e2e_abc123_events_stream" }, { name: "events_stream" }]);
+        return ok([{ name: "hapsu_e2eabc123_events_stream" }, { name: "events_stream" }]);
       }
       if (url.includes("/pipelines/v1/sinks")) return ok([]);
       if (url.includes("/pipelines/v1/pipelines")) return ok([]);
@@ -922,7 +923,7 @@ describe("belongsToInstance & listInstanceResources", () => {
     );
     expect(found).toEqual([
       `bucket      ${INSTANCE}`,
-      "stream      hapsu_e2e_abc123_events_stream",
+      "stream      hapsu_e2eabc123_events_stream",
       `worker      ${INSTANCE}-ingest`,
       `workflow    ${INSTANCE}-jobs-ttl`,
       `do-namespace ${INSTANCE}-jobs_JobsContainer`,
@@ -957,16 +958,17 @@ describe("evaluateVerdict & helpers", () => {
     expect(vMissing.skipped_stages).toEqual(["cleanup_gdpr"]);
 
     // Leftovers fail even if stage status says pass.
-    const vLeft = evaluateVerdict(allPass, ["bucket hapsu-e2e-abc123"], true);
+    const vLeft = evaluateVerdict(allPass, ["bucket hapsu-e2eabc123"], true);
     expect(vLeft.verdict).toBe("FAIL");
     expect(vLeft.teardown_ok).toBe(false);
   });
 
   it("extracts disposable instance name from cf init stderr", () => {
-    expect(extractInitInstanceName("[   0.0s] hapsu init hapsu-e2e-z9a1b2 from checkout")).toBe(
-      "hapsu-e2e-z9a1b2",
+    expect(extractInitInstanceName("[   0.0s] hapsu init hapsu-e2ez9a1b2 from checkout")).toBe(
+      "hapsu-e2ez9a1b2",
     );
-    expect(extractInitInstanceName("hapsu init hapsu-prod-z9a1b2")).toBeNull();
+    expect(extractInitInstanceName("hapsu init hapsu-e2e-z9a1b2")).toBeNull();
+    expect(extractInitInstanceName("hapsu init hapsu-prodz9a1b2")).toBeNull();
   });
 
   it("parses both plain JSON and SSE MCP RPC responses", () => {

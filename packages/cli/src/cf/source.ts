@@ -6,6 +6,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { UsageError } from "../io.ts";
 import { parseJsonc } from "./jsonc.ts";
+import { WORKER_MARKER_VAR } from "./marker.ts";
 import { APPS, type App, type InstanceNames, TABLES, type Table } from "./naming.ts";
 
 export interface DeploySource {
@@ -237,6 +238,11 @@ export function workerConfig(
   delete config.env;
   config.name = names.worker[app];
   config.main = abs(config.main, "main");
+  // Worker ownership marker (docs/designs/instance-naming.md §3.3): written on every deploy.
+  config.vars = {
+    ...((config.vars ?? {}) as Record<string, string>),
+    [WORKER_MARKER_VAR]: names.instance,
+  };
 
   if (app === "ingest") {
     const pipelines = (config.pipelines ?? []) as { binding?: string; stream?: string }[];

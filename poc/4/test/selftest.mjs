@@ -20,7 +20,7 @@ const mcpToken = "sentinel-mcp-token-present-only-in-init-json";
 const basic = Buffer.from(`${writeKey}:`).toString("base64");
 const secrets = [...Object.values(env), writeKey, mcpToken, basic];
 const noise = secrets.join(" ");
-const instance = "hapsu-p5-abc123";
+const instance = "hapsu-p5abc123";
 
 async function scenario(t, fault = "", options = {}) {
   const outputDir = await mkdtemp(join(tmpdir(), "p5-selftest-"));
@@ -36,8 +36,16 @@ async function scenario(t, fault = "", options = {}) {
   async function cli(args, config) {
     cliCalls.push(args);
     if (args[0] === "init") {
-      assert.deepEqual(args, ["init", "--label", "p5", "--project", "p5", "--json"]);
-      config.onStderrChunk(`[0.1s] hapsu init hapsu-p5-`);
+      assert.deepEqual(args, [
+        "init",
+        "--disposable",
+        "--label",
+        "p5",
+        "--project",
+        "p5",
+        "--json",
+      ]);
+      config.onStderrChunk(`[0.1s] hapsu init hapsu-p5`);
       config.onStderrChunk(`abc123 from checkout\n${noise}\n`);
       clock.ms += fault === "slow_init" ? 300000 : 299999;
       if (fault === "partial_init") return { code: 1, stdout: noise, stderr: noise };
@@ -153,7 +161,7 @@ async function scenario(t, fault = "", options = {}) {
       if (fault === "domain_listing_error")
         return Response.json({ success: false, errors: [{ message: noise }] }, { status: 403 });
       const result = [
-        { hostname: "other.example.com", service: "hapsu-p5-zzz999-mcp" },
+        { hostname: "other.example.com", service: "hapsu-p5zzz999-mcp" },
         { hostname: "prefix.example.com", service: `${instance}x-mcp` },
       ];
       if (fault === "domain_leftover")

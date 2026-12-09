@@ -1,6 +1,6 @@
 # Hapsu Nightly Staging E2E (`e2e/`)
 
-Per Project Brief §6.6 ("Local development & CI") and Work Plan D4, this suite provisions an ephemeral Cloudflare instance (`hapsu-e2e-<6-random-chars>`) and validates **Ingest (Segment + PostHog) → Pipelines delivery → Remote MCP / Basin SQL queries & guardrails → `hapsu-jobs` (TTL & GDPR workflows) → full teardown (`hapsu teardown`)** in a single command.
+Per Project Brief §6.6 ("Local development & CI") and Work Plan D4, this suite provisions an ephemeral Cloudflare instance (`hapsu-e2e<6-random-chars>`) and validates **Ingest (Segment + PostHog) → Pipelines delivery → Remote MCP / Basin SQL queries & guardrails → `hapsu-jobs` (TTL & GDPR workflows) → full teardown (`hapsu teardown`)** in a single command.
 
 ## How to Run
 
@@ -50,7 +50,7 @@ Because the runner invokes `hapsu init --label e2e --single-token` for the ephem
 
 | Stage | Action | Pass Criteria |
 |---|---|---|
-| `cf_init` | `hapsu init --label e2e --single-token --json` | Exit code 0, `ok: true`, instance name matching `hapsu-e2e-[a-z0-9]{6}`, URLs and credentials returned |
+| `cf_init` | `hapsu init --disposable --label e2e --single-token --json` | Exit code 0, `ok: true`, instance name matching `hapsu-e2e[a-z0-9]{6}`, URLs and credentials returned |
 | `ingest` | Send Segment `/v1/batch` (2 tracks + 1 identify) and PostHog `/batch/` (2 tracks + 1 `$identify`) | Segment `200 {"success":true}`, PostHog `200 {"status":1}` |
 | `wait_visibility` | Poll via uncached MCP `run_sql` (default max 240 s) | All 6 `event_id`s and 2 `identity_edges` rows become visible in Basin SQL |
 | `mcp_checks` | Call deployed `hapsu-mcp` Worker over Bearer-authenticated Streamable HTTP | (1) `get_schema` succeeds (includes `__ingest_ts`, `partition_pruning`); (2) `get_status` returns valid row counts & freshness for both tables; (3) `run_sql` verifies all 6 mapped rows + `json_get_str`/`json_get_int` + `result.metrics.bytes_scanned`; (4) `resolve_identity` returns linked anonymous/account IDs for both Segment and PostHog; (5) an `events` query without `__ingest_ts` is blocked with `guard_rejected` / `missing_ingest_ts_range` (stage `guard`) |

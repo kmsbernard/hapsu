@@ -9,15 +9,16 @@
 # ///
 """Disposable Hapsu staging stack: R2 bucket + Basin Catalog + two Pipelines.
 
-Every resource name is derived from one prefix, `hapsu-<task>-<random>`, and teardown
-only ever touches names derived from a prefix of that shape. Generalized from the
-Day 0 smoke runner (day0-smoke/run_smoke.py, removed after the gate; see commit 591908d).
+Every resource name is derived from one instance name, `hapsu-<task><random>`, and teardown
+only ever touches names derived from a valid disposable name (or an old-form name whose own
+state file exists in `poc/.state/`). Generalized from the Day 0 smoke runner
+(day0-smoke/run_smoke.py, removed after the gate; see commit 591908d).
 
-  provision.py preflight                      # check token permissions, create nothing
-  provision.py up --task p2                   # create a stack, print its prefix
-  provision.py down --prefix hapsu-p2-a1b2c3  # delete that stack, including the bucket
-  provision.py list                           # show hapsu-* resources left in the account
-  provision.py run --task p2 -- <command...>  # up, run command, always down
+  provision.py preflight                     # check token permissions, create nothing
+  provision.py up --task p2                  # create a stack, print its prefix
+  provision.py down --prefix hapsu-p2a1b2c3  # delete that stack, including the bucket
+  provision.py list                          # show hapsu-* resources left in the account
+  provision.py run --task p2 -- <command...> # up, run command, always down
 
 The token is read from CF_API_TOKEN or CLOUDFLARE_API_TOKEN and is never written to
 disk or to output. `run` passes the stack to the command as HAPSU_STACK_* variables.
@@ -34,6 +35,7 @@ import secrets
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -44,14 +46,14 @@ SCHEMA_DIR = REPO_ROOT / "packages" / "schema" / "streams"
 STATE_DIR = REPO_ROOT / "poc" / ".state"
 WRANGLER = REPO_ROOT / "node_modules" / ".bin" / "wrangler"
 
-# hapsu-<task>-<random>. Teardown refuses anything else, so it can never reach
-# production names or resources that belong to something other than a PoC run.
-# TODO(N1): issue N1 (#57) ("One instance name form, hapsu-<label>") replaces this
-# pattern. Move the refusal onto the single naming-rule source that row introduces
-# (docs/account-resources.md task N1, docs/designs/instance-naming.md). Until N1 lands, the
-# current rule stays: hapsu-<label>-<6 chars>.
-PREFIX_RE = re.compile(r"^hapsu-[a-z0-9]{1,12}-[a-z0-9]{6}$")
+# Single instance name form (issue #57 / N1, docs/designs/instance-naming.md):
+# `hapsu-<label>` where `<label>` is 1-18 lowercase letters/digits, excluding reserved app names.
+# Old-form `hapsu-<task>-<6 chars>` names are accepted ONLY when `poc/.state/<prefix>.json`
+# exists so pre-N1 stacks (like PoC 1) can still be torn down by the tool that made them.
+PREFIX_RE = re.compile(r"^hapsu-(?!(?:ingest|mcp|jobs)$)[a-z0-9]{1,18}$")
+OLD_PREFIX_RE = re.compile(r"^hapsu-[a-z0-9]{1,12}-[a-z0-9]{6}$")
 TASK_RE = re.compile(r"^[a-z0-9]{1,12}$")
+BUCKET_MARKER_KEY = "_hapsu/instance.json"
 
 
 def protected_instance_names() -> frozenset[str]:
@@ -72,6 +74,24 @@ def protected_instance_names() -> frozenset[str]:
 
 PROTECTED_INSTANCE_NAMES = protected_instance_names()
 
+
+def _is_legacy_state_backed(prefix: str) -> bool:
+    return bool(
+        prefix not in PROTECTED_INSTANCE_NAMES
+        and OLD_PREFIX_RE.fullmatch(prefix)
+        and (STATE_DIR / f"{prefix}.json").is_file()
+    )
+
+
+def is_allowed_prefix(prefix: str) -> bool:
+    if prefix in PROTECTED_INSTANCE_NAMES:
+        return False
+    if PREFIX_RE.fullmatch(prefix):
+        return True
+    if _is_legacy_state_backed(prefix):
+        return True
+    return False
+
 NAMESPACE = "hapsu"
 TABLES = ("events", "identity_edges")
 
@@ -88,8 +108,10 @@ class Stack:
             raise SystemExit(
                 f"refusing prefix {self.prefix!r}: listed in protected account resources and must not be deleted"
             )
-        if not PREFIX_RE.fullmatch(self.prefix):
-            raise SystemExit(f"refusing prefix {self.prefix!r}: expected hapsu-<task>-<6 chars>")
+        if not is_allowed_prefix(self.prefix):
+            raise SystemExit(
+                f"refusing prefix {self.prefix!r}: expected hapsu-<label> (1-18 lowercase letters/digits, or an old-form name with its state file in poc/.state/)"
+            )
 
     @property
     def bucket(self) -> str:
@@ -255,7 +277,13 @@ def preflight(cf: Cloudflare) -> dict[str, Any]:
     return {"ok": not missing, "account_id": cf.account_id, "checks": checks, "missing_permissions": missing}
 
 
-def up(cf: Cloudflare, stack: Stack, http_ingest: bool) -> dict[str, Any]:
+def up(
+    cf: Cloudflare,
+    stack: Stack,
+    http_ingest: bool,
+    *,
+    created: dict[str, bool] | None = None,
+) -> dict[str, Any]:
     steps: list[dict[str, Any]] = []
 
     def step(name: str, args: list[str]) -> None:
@@ -265,6 +293,10 @@ def up(cf: Cloudflare, stack: Stack, http_ingest: bool) -> dict[str, Any]:
             raise ProvisionError(name, steps)
 
     step("bucket_create", ["r2", "bucket", "create", stack.bucket])
+    if created is not None:
+        created["bucket"] = True
+    _write_bucket_marker(cf, stack)
+    steps.append({"step": "bucket_marker", "rc": 0, "out": BUCKET_MARKER_KEY})
     step("catalog_enable", ["basin", "catalog", "enable", stack.bucket])
     step(
         "compaction_enable",
@@ -340,8 +372,138 @@ def _delete_pipeline_resource(cf: Cloudflare, kind: str, name: str) -> dict[str,
     return {"deleted": False, "out": out[-200:]}
 
 
-def _empty_bucket(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
+def _parse_bucket_marker(raw: bytes | str) -> dict[str, Any] | None:
+    try:
+        data = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    if type(data.get("hapsu")) is not int or data.get("hapsu") != 1:
+        return None
+    instance = data.get("instance")
+    disposable = data.get("disposable")
+    created_at = data.get("created_at")
+    if not isinstance(instance, str) or not instance.strip():
+        return None
+    if not isinstance(disposable, bool):
+        return None
+    if not isinstance(created_at, str) or not created_at.strip():
+        return None
+    return {
+        "hapsu": 1,
+        "instance": instance.strip(),
+        "disposable": disposable,
+        "created_at": created_at.strip(),
+    }
+
+
+def _is_s3_not_found(exc: BaseException) -> bool:
+    resp = getattr(exc, "response", None)
+    if not isinstance(resp, dict):
+        return False
+    err_code = (resp.get("Error") or {}).get("Code")
+    status = (resp.get("ResponseMetadata") or {}).get("HTTPStatusCode")
+    return err_code in ("NoSuchKey", "404", "NotFound") or status == 404
+
+
+def _inspect_bucket_marker(cf: Cloudflare, stack: Stack, s3: Any | None = None) -> dict[str, Any]:
+    client = s3 if s3 is not None else _s3_client(cf)
+    try:
+        resp = client.get_object(Bucket=stack.bucket, Key=BUCKET_MARKER_KEY)
+        body_obj = resp.get("Body") if isinstance(resp, dict) else None
+        raw = body_obj.read() if hasattr(body_obj, "read") else body_obj
+        if not isinstance(raw, (bytes, str)):
+            return {"kind": "invalid", "reason": f"{BUCKET_MARKER_KEY} body is unreadable"}
+        marker = _parse_bucket_marker(raw)
+        if marker is None:
+            return {"kind": "invalid", "reason": f"{BUCKET_MARKER_KEY} is not a valid Hapsu instance marker"}
+        if marker["instance"] != stack.bucket:
+            return {"kind": "wrong_instance", "found": marker["instance"], "marker": marker}
+        if marker["disposable"] is not True:
+            return {"kind": "non_disposable", "marker": marker}
+        return {"kind": "valid_disposable", "marker": marker}
+    except Exception as exc:
+        if not _is_s3_not_found(exc):
+            return {"kind": "unreadable", "error": cf.redact(str(exc))[:200]}
+    try:
+        objs = client.list_objects_v2(Bucket=stack.bucket, MaxKeys=1).get("Contents") or []
+        uploads = client.list_multipart_uploads(Bucket=stack.bucket, MaxUploads=1).get("Uploads") or []
+        return {"kind": "absent", "empty": not objs and not uploads}
+    except Exception as exc:
+        return {"kind": "unreadable", "error": cf.redact(str(exc))[:200]}
+
+
+def _verify_bucket_ownership(
+    cf: Cloudflare,
+    stack: Stack,
+    *,
+    s3: Any | None = None,
+    created_bucket: bool = False,
+) -> dict[str, Any]:
+    """Require proven exact-instance disposable ownership before deleting any new-form resource."""
     _validate_bucket(stack)
+    if _is_legacy_state_backed(stack.bucket):
+        return {"kind": "legacy"}
+    state = _inspect_bucket_marker(cf, stack, s3=s3)
+    kind = state["kind"]
+    if kind == "valid_disposable":
+        return state
+    if kind == "absent" and state.get("empty") is True and created_bucket:
+        return state
+    if kind == "wrong_instance":
+        raise ProvisionError(
+            f"refusing to delete {stack.bucket}: {BUCKET_MARKER_KEY} belongs to {state['found']!r}, not {stack.bucket!r}",
+            [],
+        )
+    if kind == "non_disposable":
+        raise ProvisionError(
+            f"refusing to delete {stack.bucket}: {BUCKET_MARKER_KEY} marks this instance non-disposable",
+            [],
+        )
+    if kind == "absent":
+        raise ProvisionError(
+            f"refusing to delete {stack.bucket}: bucket has no {BUCKET_MARKER_KEY} disposable marker",
+            [],
+        )
+    if kind == "invalid":
+        raise ProvisionError(f"refusing to delete {stack.bucket}: {state['reason']}", [])
+    raise ProvisionError(
+        f"refusing to delete {stack.bucket}: could not read {BUCKET_MARKER_KEY}: {state.get('error', 'unknown error')}",
+        [],
+    )
+
+
+def _abort_multipart_uploads_with_client(s3: Any, bucket: str) -> int:
+    aborted = 0
+    while uploads := s3.list_multipart_uploads(Bucket=bucket).get("Uploads", []):
+        for upload in uploads:
+            s3.abort_multipart_upload(Bucket=bucket, Key=upload["Key"], UploadId=upload["UploadId"])
+            aborted += 1
+    return aborted
+
+
+def _delete_bucket_marker(cf: Cloudflare, stack: Stack, s3: Any | None = None) -> bool:
+    _validate_bucket(stack)
+    client = s3 if s3 is not None else _s3_client(cf)
+    result = client.delete_objects(
+        Bucket=stack.bucket, Delete={"Objects": [{"Key": BUCKET_MARKER_KEY}], "Quiet": True}
+    )
+    if result.get("Errors"):
+        raise ProvisionError("S3 DeleteObjects returned per-object errors deleting marker", [])
+    return True
+
+
+def _empty_bucket(
+    cf: Cloudflare,
+    stack: Stack,
+    *,
+    created_bucket: bool = False,
+    delete_marker: bool = True,
+) -> dict[str, Any]:
+    _validate_bucket(stack)
+    s3 = _s3_client(cf)
+    _verify_bucket_ownership(cf, stack, s3=s3, created_bucket=created_bucket)
     from pyiceberg.catalog.rest import RestCatalog
 
     dropped: list[str] = []
@@ -355,22 +517,73 @@ def _empty_bucket(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
         warnings.append(cf.redact(str(exc))[:200])
 
     deleted = 0
-    s3 = _s3_client(cf)
-    # Restart at the first page after each delete; bucket and keys are separate S3 fields.
+    saw_marker = False
+    # Delete every non-marker object and abort all multipart uploads BEFORE removing the bucket
+    # marker last so an interrupted teardown stays resumable (docs/designs/instance-naming.md §3.3).
+    token: str | None = None
     while True:
-        objects = s3.list_objects_v2(Bucket=stack.bucket, MaxKeys=1000).get("Contents", [])
+        kwargs: dict[str, Any] = {"Bucket": stack.bucket, "MaxKeys": 1000}
+        if token:
+            kwargs["ContinuationToken"] = token
+        resp = s3.list_objects_v2(**kwargs)
+        objects = resp.get("Contents", [])
         if not objects:
             break
-        result = s3.delete_objects(Bucket=stack.bucket, Delete={"Objects": [{"Key": obj["Key"]} for obj in objects], "Quiet": True})
-        if result.get("Errors"):
-            raise ProvisionError("S3 DeleteObjects returned per-object errors", [])
-        deleted += len(objects)
-    return {"dropped_tables": dropped, "deleted_objects": deleted, "warnings": warnings}
+        batch = []
+        for obj in objects:
+            if obj["Key"] == BUCKET_MARKER_KEY:
+                saw_marker = True
+            else:
+                batch.append({"Key": obj["Key"]})
+        if batch:
+            result = s3.delete_objects(Bucket=stack.bucket, Delete={"Objects": batch, "Quiet": True})
+            if result.get("Errors"):
+                raise ProvisionError("S3 DeleteObjects returned per-object errors", [])
+            deleted += len(batch)
+        if not resp.get("IsTruncated"):
+            break
+        token = resp.get("NextContinuationToken")
+        if not token:
+            break
+    aborted = _abort_multipart_uploads_with_client(s3, stack.bucket)
+    if saw_marker and delete_marker:
+        _delete_bucket_marker(cf, stack, s3=s3)
+        deleted += 1
+    return {
+        "dropped_tables": dropped,
+        "deleted_objects": deleted,
+        "aborted_uploads": aborted,
+        "marker_present": saw_marker,
+        "warnings": warnings,
+    }
+
+
+def _write_bucket_marker(
+    cf: Cloudflare,
+    stack: Stack,
+    *,
+    marker: dict[str, Any] | None = None,
+) -> None:
+    _validate_bucket(stack)
+    s3 = _s3_client(cf)
+    payload_obj = marker or {
+        "hapsu": 1,
+        "instance": stack.bucket,
+        "disposable": True,
+        "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+    payload = json.dumps(payload_obj) + "\n"
+    s3.put_object(
+        Bucket=stack.bucket,
+        Key=BUCKET_MARKER_KEY,
+        Body=payload.encode("utf-8"),
+        ContentType="application/json",
+    )
 
 
 def _validate_bucket(stack: Stack) -> None:
-    if not PREFIX_RE.fullmatch(stack.bucket):
-        raise ProvisionError("refusing bucket outside hapsu-<task>-<6 chars>", [])
+    if not is_allowed_prefix(stack.bucket):
+        raise ProvisionError("refusing bucket outside hapsu-<label>", [])
 
 
 def _s3_client(cf: Cloudflare) -> Any:
@@ -398,17 +611,12 @@ def _abort_multipart_uploads(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
     _validate_bucket(stack)
     try:
         s3 = _s3_client(cf)
-        aborted = 0
-        while uploads := s3.list_multipart_uploads(Bucket=stack.bucket).get("Uploads", []):
-            for upload in uploads:
-                s3.abort_multipart_upload(Bucket=stack.bucket, Key=upload["Key"], UploadId=upload["UploadId"])
-                aborted += 1
-        return {"aborted": aborted}
+        return {"aborted": _abort_multipart_uploads_with_client(s3, stack.bucket)}
     except Exception as exc:
         return {"aborted": 0, "warning": cf.redact(str(exc))[:200]}
 
 
-def down(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
+def down(cf: Cloudflare, stack: Stack, *, created_bucket: bool = False) -> dict[str, Any]:
     _validate_bucket(stack)
     log: dict[str, Any] = {}
     errors: list[str] = []
@@ -419,38 +627,150 @@ def down(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
         except Exception as exc:
             errors.append(f"{label}: {cf.redact(str(exc))[:200]}")
             return None
+
+    # Verify bucket ownership BEFORE deleting any pipeline/sink/stream or bucket object.
+    buckets = attempt("list buckets", cf.list_buckets)
+    if buckets is None:
+        left = leftovers(cf, stack.prefix)
+        return {
+            "ok": False,
+            "prefix": stack.prefix,
+            "leftovers": left,
+            "verificationErrors": left["verificationErrors"],
+            "warnings": errors,
+            "log": log,
+        }
+
+    is_legacy = _is_legacy_state_backed(stack.prefix)
+    has_state_file = (STATE_DIR / f"{stack.prefix}.json").is_file()
+    bucket_exists = stack.bucket in buckets
+    ownership_marker: dict[str, Any] | None = None
+
+    if not is_legacy:
+        if bucket_exists:
+            try:
+                ownership = _verify_bucket_ownership(cf, stack, created_bucket=created_bucket)
+                ownership_marker = ownership.get("marker")
+            except ProvisionError as exc:
+                reason = cf.redact(str(exc))
+                left = leftovers(cf, stack.prefix)
+                return {
+                    "ok": False,
+                    "prefix": stack.prefix,
+                    "refused": reason,
+                    "leftovers": left,
+                    "verificationErrors": [*left["verificationErrors"], reason],
+                    "warnings": [reason],
+                    "log": log,
+                }
+        elif not created_bucket and not has_state_file:
+            left = leftovers(cf, stack.prefix)
+            has_any = any(left.get(k) for k in ("buckets", "pipelines", "sinks", "streams"))
+            if has_any:
+                reason = (
+                    f"refusing to delete {stack.prefix}: bucket is absent and no state file or "
+                    f"{BUCKET_MARKER_KEY} marker proves disposable ownership"
+                )
+                return {
+                    "ok": False,
+                    "prefix": stack.prefix,
+                    "refused": reason,
+                    "leftovers": left,
+                    "verificationErrors": [*left["verificationErrors"], reason],
+                    "warnings": [reason],
+                    "log": log,
+                }
+            return {
+                "ok": not left["verificationErrors"],
+                "prefix": stack.prefix,
+                "leftovers": left,
+                "verificationErrors": left["verificationErrors"],
+                "warnings": errors,
+                "log": {"bucket_delete": {"rc": 0, "out": "absent"}},
+            }
+
     # Pipelines first so nothing writes while sinks, streams, and the bucket go away.
+    pipeline_failed = False
     for kind, name_of in (("pipelines", stack.pipeline), ("sinks", stack.sink), ("streams", stack.stream)):
         for table in TABLES:
-            log[name_of(table)] = attempt(name_of(table), lambda: _delete_pipeline_resource(cf, kind, name_of(table)))
+            res = attempt(name_of(table), lambda k=kind, n=name_of(table): _delete_pipeline_resource(cf, k, n))
+            log[name_of(table)] = res
+            if res is None or not res.get("deleted"):
+                pipeline_failed = True
 
-    buckets = attempt("list buckets", cf.list_buckets)
-    if buckets is not None and stack.bucket in buckets:
-        log["bucket_empty"] = attempt("empty bucket", lambda: _empty_bucket(cf, stack))
-        log["catalog_disable"] = attempt("disable catalog", lambda: cf.wrangler(["basin", "catalog", "disable", stack.bucket]))
-        log["multipart_abort"] = attempt("abort multipart", lambda: _abort_multipart_uploads(cf, stack))
-        log["bucket_delete"] = attempt("delete bucket", lambda: cf.wrangler(["r2", "bucket", "delete", stack.bucket]))
-    elif buckets is not None:
+    if bucket_exists:
+        if pipeline_failed:
+            errors.append(
+                f"preserving bucket {stack.bucket} and {BUCKET_MARKER_KEY} until pipeline/sink/stream deletions succeed"
+            )
+        else:
+            empty_res = attempt(
+                "empty bucket",
+                lambda: _empty_bucket(cf, stack, created_bucket=created_bucket, delete_marker=False),
+            )
+            log["bucket_empty"] = empty_res
+            log["catalog_disable"] = attempt(
+                "disable catalog", lambda: cf.wrangler(["basin", "catalog", "disable", stack.bucket])
+            )
+            abort_res = attempt("abort multipart", lambda: _abort_multipart_uploads(cf, stack))
+            log["multipart_abort"] = abort_res
+            abort_failed = abort_res is None or bool(abort_res.get("warning"))
+            if empty_res is not None and not abort_failed and not errors:
+                marker_deleted = False
+                if empty_res.get("marker_present"):
+                    marker_deleted = bool(attempt("delete bucket marker", lambda: _delete_bucket_marker(cf, stack)))
+                    log["bucket_marker_delete"] = {"deleted": marker_deleted}
+                if not errors:
+                    del_res = attempt("delete bucket", lambda: cf.wrangler(["r2", "bucket", "delete", stack.bucket]))
+                    log["bucket_delete"] = del_res
+                    del_failed = del_res is None or (isinstance(del_res, tuple) and del_res[0] != 0)
+                    if del_failed and marker_deleted and ownership_marker is not None:
+                        attempt(
+                            "restore bucket marker",
+                            lambda: _write_bucket_marker(cf, stack, marker=ownership_marker),
+                        )
+    else:
         log["bucket_delete"] = {"rc": 0, "out": "absent"}
 
     left = leftovers(cf, stack.prefix)
-    clean = not any(left.values())
+    clean = not any(left.values()) and not errors
     if clean:
         (STATE_DIR / f"{stack.prefix}.json").unlink(missing_ok=True)
-    return {"ok": clean, "prefix": stack.prefix, "leftovers": left, "verificationErrors": left["verificationErrors"], "warnings": errors, "log": log}
+    return {
+        "ok": clean,
+        "prefix": stack.prefix,
+        "leftovers": left,
+        "verificationErrors": left["verificationErrors"],
+        "warnings": errors,
+        "log": log,
+    }
 
 
 def leftovers(cf: Cloudflare, prefix: str = "hapsu-") -> dict[str, list[str]]:
+    list_all = prefix == "hapsu-"
     ident = prefix.replace("-", "_")
+    exact_by_kind = {
+        "pipelines": {f"{ident}_{t}_pipeline" for t in TABLES},
+        "sinks": {f"{ident}_{t}_sink" for t in TABLES},
+        "streams": {f"{ident}_{t}_stream" for t in TABLES},
+    }
     found: dict[str, list[str]] = {"verificationErrors": []}
     try:
-        found["buckets"] = [b for b in cf.list_buckets() if b.startswith(prefix)]
+        buckets = cf.list_buckets()
+        found["buckets"] = [b for b in buckets if (b.startswith(prefix) if list_all else b == prefix)]
     except Exception as exc:
         found["verificationErrors"].append(f"buckets: {cf.redact(str(exc))[:200]}")
     for kind in ("pipelines", "sinks", "streams"):
         try:
+            items = cf.list_pipeline_resources(kind)
             found[kind] = [
-                item["name"] for item in cf.list_pipeline_resources(kind) if str(item.get("name", "")).startswith(ident)
+                item["name"]
+                for item in items
+                if (
+                    str(item.get("name", "")).startswith(ident)
+                    if list_all
+                    else item.get("name") in exact_by_kind[kind]
+                )
             ]
         except Exception as exc:
             found["verificationErrors"].append(f"{kind}: {cf.redact(str(exc))[:200]}")
@@ -461,7 +781,7 @@ def new_prefix(task: str) -> str:
     if not TASK_RE.match(task):
         raise SystemExit(f"--task {task!r}: use 1-12 lowercase letters or digits, for example p2")
     alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
-    return f"hapsu-{task}-{''.join(secrets.choice(alphabet) for _ in range(6))}"
+    return f"hapsu-{task}{''.join(secrets.choice(alphabet) for _ in range(6))}"
 
 
 def emit(result: dict[str, Any]) -> int:
@@ -502,14 +822,27 @@ def main() -> int:
         print(json.dumps(pre, indent=2))
         return 2
     stack = Stack(new_prefix(args.task), cf.account_id)
+    created_state = {"bucket": False}
     try:
-        created = up(cf, stack, args.http_ingest)
+        created = up(cf, stack, args.http_ingest, created=created_state)
     except BaseException as err:
-        # A half-built stack is useless and costs money: remove what was created.
-        try:
-            cleanup = down(cf, stack)
-        except BaseException:
-            cleanup = {"ok": False, "prefix": stack.prefix, "verificationErrors": ["rollback failed; retry down"]}
+        # A half-built stack is useless and costs money: remove only what this run created.
+        # If bucket_create itself failed (e.g. a collision with a foreign bucket), do NOT run down().
+        if not created_state["bucket"]:
+            cleanup = {
+                "ok": True,
+                "prefix": stack.prefix,
+                "skipped": "bucket was not created by this run",
+                "leftovers": {},
+                "verificationErrors": [],
+                "warnings": [],
+                "log": {},
+            }
+        else:
+            try:
+                cleanup = down(cf, stack, created_bucket=True)
+            except BaseException:
+                cleanup = {"ok": False, "prefix": stack.prefix, "verificationErrors": ["rollback failed; retry down"]}
         # Unexpected exceptions can contain arbitrary argv/credentials; expose only their type.
         failed_step = cf.redact(err.failed_step) if isinstance(err, ProvisionError) else type(err).__name__
         steps = err.steps if isinstance(err, ProvisionError) else []

@@ -188,7 +188,7 @@ jobs:
           fi
           INSTANCE=$(node e2e/src/print-fallback-instance.ts import "$STATE_FILE" || true)
           if [ -z "$INSTANCE" ]; then
-            echo "::warning::State file existed without a valid hapsu-import-* instance name."
+            echo "::warning::State file existed without a valid hapsu-import<6> instance name."
             rm -f "$STATE_FILE"
             exit 0
           fi

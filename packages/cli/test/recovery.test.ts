@@ -14,7 +14,7 @@ import {
 import { type FakeIoOptions, fakeIo, run } from "./helpers.ts";
 
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
-const NAME = "hapsu-r3-abc123";
+const NAME = "hapsu-r3abc123";
 const N = instanceNames(NAME);
 
 function env(extra: Record<string, string | undefined> = {}): Record<string, string | undefined> {

@@ -18,7 +18,7 @@ const FAKE_TOKEN = "cf_secret_import_token_12345";
 const FAKE_ACCOUNT = "acc_import_1234567890abcdef";
 const FAKE_VENDOR_KEY = "phx_fake_read_only_import_key_999";
 const FAKE_VENDOR_PROJECT = "999888777";
-const FAKE_INSTANCE = "hapsu-import-abc123";
+const FAKE_INSTANCE = "hapsu-importabc123";
 const SEED_DAY = "2026-12-05";
 
 async function buildSeededTableRows(projectId: string) {
@@ -423,10 +423,10 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
     expect(envReport.verdict).toBe("BLOCKED_ENV");
     expect(envRig.cliCalls).toEqual([]);
 
-    const leftoverRig = await createRig({ teardownLeftovers: ["bucket hapsu-import-abc123"] });
+    const leftoverRig = await createRig({ teardownLeftovers: ["bucket hapsu-importabc123"] });
     const leftoverReport = await runImportE2e(makeFakeSpec(), leftoverRig.config, leftoverRig.deps);
     expect(leftoverReport.verdict).toBe("FAIL");
     expect(leftoverReport.teardown_ok).toBe(false);
-    expect(leftoverReport.leftovers).toEqual(["bucket hapsu-import-abc123"]);
+    expect(leftoverReport.leftovers).toEqual(["bucket hapsu-importabc123"]);
   });
 });

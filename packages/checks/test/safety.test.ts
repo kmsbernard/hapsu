@@ -96,8 +96,8 @@ describe("G-13 autonomous-operation safety", () => {
       ).length,
     ).toBeGreaterThan(0);
     const guard = read("packages/cli/src/cf/instance-guard.ts");
-    expect(guard).toContain("TODO(N1)");
-    expect(guard).toContain("issue N1 (#57)");
+    expect(guard).not.toContain("TODO(N1)");
+    expect(guard).toContain("issue #57");
     const added = [...PROTECTED_INSTANCE_NAMES, "hapsu-zz-abcdef"];
     expect(protectedListProblems(added, PROTECTED_INSTANCE_NAMES).length).toBeGreaterThan(0);
 
@@ -110,11 +110,16 @@ describe("G-13 autonomous-operation safety", () => {
     }
     expect(teardownNameDecision("events_stream").ok).toBe(false);
     expect(teardownNameDecision("hapsu-ingest").ok).toBe(false);
+    expect(teardownNameDecision("hapsu-mcp").ok).toBe(false);
+    expect(teardownNameDecision("hapsu-jobs").ok).toBe(false);
+    expect(teardownNameDecision("hapsu-d1-k3x9qa").ok).toBe(false);
+    expect(teardownNameDecision("hapsu-prod")).toEqual({ ok: true, name: "hapsu-prod" });
     expect(fallbackPrinted("e2e", "events_stream")).toBe("");
-    expect(fallbackPrinted("e2e", "hapsu-e2e-abc123")).toBe("hapsu-e2e-abc123");
-    expect(fallbackPrinted("import", "hapsu-import-abc123")).toBe("hapsu-import-abc123");
-    expect(fallbackPrinted("e2e", "hapsu-d1-k3x9qa")).toBe("");
-    expect(fallbackTeardownTarget("hapsu-d1-k3x9qa", "e2e")).toBeNull();
+    expect(fallbackPrinted("e2e", "hapsu-e2e-abc123")).toBe("");
+    expect(fallbackPrinted("e2e", "hapsu-e2eabc123")).toBe("hapsu-e2eabc123");
+    expect(fallbackPrinted("import", "hapsu-importabc123")).toBe("hapsu-importabc123");
+    expect(fallbackPrinted("e2e", "hapsu-d1k3x9qa")).toBe("");
+    expect(fallbackTeardownTarget("hapsu-d1k3x9qa", "e2e")).toBeNull();
 
     const teardown = read("packages/cli/src/cf/teardown.ts");
     const command = read("packages/cli/src/commands/cf.ts");
@@ -153,8 +158,11 @@ describe("G-13 autonomous-operation safety", () => {
     expect(() => assertInstanceOperationAllowed("hapsu-ingest", "upgrade")).toThrow(
       /refusing instance name/,
     );
-    expect(assertInstanceOperationAllowed("hapsu-d1-k3x9qa", "init")).toBe("hapsu-d1-k3x9qa");
-    expect(assertInstanceOperationAllowed("hapsu-d1-k3x9qa", "upgrade")).toBe("hapsu-d1-k3x9qa");
+    expect(() => assertInstanceOperationAllowed("hapsu-d1-k3x9qa", "init")).toThrow(
+      /refusing instance name/,
+    );
+    expect(assertInstanceOperationAllowed("hapsu-prod", "init")).toBe("hapsu-prod");
+    expect(assertInstanceOperationAllowed("hapsu-prod", "upgrade")).toBe("hapsu-prod");
 
     const naming = read("packages/cli/src/cf/naming.ts");
     const wizard = read("packages/cli/src/cf/init-wizard.ts");

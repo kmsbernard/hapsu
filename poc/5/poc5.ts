@@ -406,7 +406,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const args = [
           "cf",
           "init",
-          ...(resumeName ? ["--name", resumeName] : ["--label", "p6"]),
+          ...(resumeName ? ["--name", resumeName] : ["--disposable", "--label", "p6"]),
           "--project",
           "p6",
           "--json",
@@ -426,7 +426,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         cwd: repoRoot,
         env: cliEnv,
         onStderrChunk: (chunk) => {
-          const m = /hapsu cf init (hapsu-p6-[a-z0-9]{6})\b/.exec(chunk);
+          const m = /hapsu (?:cf )?init (hapsu-p6[a-z0-9]{6})\b/.exec(chunk);
           if (m?.[1] && !instanceName) instanceName = m[1];
         },
       });

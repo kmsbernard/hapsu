@@ -38,6 +38,7 @@ import {
   resolveAccount,
 } from "../cf/context.ts";
 import { isNonInteractiveInit, shellQuote } from "../cf/init-args.ts";
+import { extractWorkerMarker, WORKER_MARKER_VAR, workerMarkerProblem } from "../cf/marker.ts";
 import { checkInstanceName, INSTANCE_RE, type InstanceNames, instanceNames } from "../cf/naming.ts";
 import { isSshSession, renderBlockerNote } from "../cf/remediate.ts";
 import {
@@ -434,14 +435,23 @@ function isNearWeeklyJobsWindow(now: Date): boolean {
   return mins >= 17 * 60 + 30 && mins <= 21 * 60;
 }
 
-function discoverHapsuInstances(workers: readonly string[]): string[] {
-  const found: string[] = [];
+async function discoverHapsuInstances(
+  api: CloudflareApi,
+  workers: readonly string[],
+): Promise<string[]> {
+  const candidates: { readonly name: string; readonly script: string }[] = [];
   for (const script of workers) {
     if (!script.endsWith("-jobs")) continue;
     const candidate = script.slice(0, -"-jobs".length);
-    if (INSTANCE_RE.test(candidate)) found.push(candidate);
+    if (INSTANCE_RE.test(candidate)) candidates.push({ name: candidate, script });
   }
-  return [...new Set(found)].sort();
+  const verified = await Promise.all(
+    candidates.map(async ({ name, script }) => {
+      const bindings = await api.workerSettingsBindings(script).catch(() => null);
+      return extractWorkerMarker(bindings) === name ? name : null;
+    }),
+  );
+  return [...new Set(verified.filter((n): n is string => n !== null))].sort();
 }
 
 function createScrubbedIo(rawIo: Io, redactor: Redactor): Io {
@@ -929,7 +939,6 @@ async function runImportPostHog(
       throw err;
     }
 
-    const discoveredInstances = discoverHapsuInstances(workers);
     const explicitInstanceRaw =
       (flags.name ?? flags.instance)?.trim() || io.env.HAPSU_INSTANCE?.trim();
     let instanceName: string;
@@ -942,41 +951,61 @@ async function runImportPostHog(
           `instance "${instanceName}" was not found in this Cloudflare account (missing Worker "${expectedJobs}")`,
         );
       }
-    } else if (discoveredInstances.length === 1) {
-      instanceName = discoveredInstances[0] as string;
-      if (ui) ui.info(`Using Hapsu instance ${instanceName}`);
-      else emitProgress(`using instance ${instanceName}`);
-    } else if (discoveredInstances.length === 0) {
-      throw new UsageError(
-        "no Hapsu instances found in this Cloudflare account — run `npx hapsu init` first",
+      const jobsBindingsResult = await api
+        .workerSettingsBindings(expectedJobs)
+        .then((bindings) => ({ ok: true as const, bindings }))
+        .catch(() => ({ ok: false as const, bindings: null }));
+      const markerProblem = workerMarkerProblem(
+        expectedJobs,
+        {
+          marker: extractWorkerMarker(jobsBindingsResult.bindings),
+          markerReadable: jobsBindingsResult.ok,
+        },
+        instanceName,
       );
-    } else if (ui) {
-      instanceName = await ui.select({
-        message: "Select Hapsu instance",
-        options: discoveredInstances.map((inst) => ({ value: inst, label: inst })),
-      });
-    } else {
-      const msg = `multiple Hapsu instances found (${discoveredInstances.join(", ")}); specify one with --name <instance>`;
-      if (json) {
-        io.stdout(
-          `${JSON.stringify(
-            {
-              ok: false,
-              error: msg,
-              instances: discoveredInstances,
-              remediation: {
-                code: "ambiguous_instance",
-                title: "Multiple Hapsu instances found",
-                fix: `Re-run with --name <instance> (available: ${discoveredInstances.join(", ")})`,
-              },
-            },
-            null,
-            2,
-          )}\n`,
+      if (markerProblem) {
+        throw new Error(
+          `refusing to run import on ${instanceName}: ${markerProblem}. Resources without a matching ${WORKER_MARKER_VAR} marker are never modified.`,
         );
-        return EXIT_USAGE;
       }
-      throw new UsageError(msg);
+    } else {
+      const discoveredInstances = await discoverHapsuInstances(api, workers);
+      if (discoveredInstances.length === 1) {
+        instanceName = discoveredInstances[0] as string;
+        if (ui) ui.info(`Using Hapsu instance ${instanceName}`);
+        else emitProgress(`using instance ${instanceName}`);
+      } else if (discoveredInstances.length === 0) {
+        throw new UsageError(
+          "no Hapsu instances found in this Cloudflare account — run `npx hapsu init` first",
+        );
+      } else if (ui) {
+        instanceName = await ui.select({
+          message: "Select Hapsu instance",
+          options: discoveredInstances.map((inst) => ({ value: inst, label: inst })),
+        });
+      } else {
+        const msg = `multiple Hapsu instances found (${discoveredInstances.join(", ")}); specify one with --name <instance>`;
+        if (json) {
+          io.stdout(
+            `${JSON.stringify(
+              {
+                ok: false,
+                error: msg,
+                instances: discoveredInstances,
+                remediation: {
+                  code: "ambiguous_instance",
+                  title: "Multiple Hapsu instances found",
+                  fix: `Re-run with --name <instance> (available: ${discoveredInstances.join(", ")})`,
+                },
+              },
+              null,
+              2,
+            )}\n`,
+          );
+          return EXIT_USAGE;
+        }
+        throw new UsageError(msg);
+      }
     }
 
     const names = instanceNames(instanceName);

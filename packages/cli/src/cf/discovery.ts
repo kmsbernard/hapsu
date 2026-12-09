@@ -1,15 +1,15 @@
 /**
- * Eligibility-aware live Hapsu instance discovery from the Cloudflare API (B6).
+ * Eligibility-aware live Hapsu instance discovery from the Cloudflare API (B6, N1 §3.3).
  *
- * `poc/lib/provision/provision.py` creates bucket+Pipelines stacks that match `INSTANCE_RE`
- * with zero Workers, and interrupted `hapsu init` runs can leave partial instances.
- * Therefore discovery inspects BOTH Workers and R2 Buckets, builds a structured candidate
- * record per instance, and lets each command declare which candidates are eligible so
- * bucket-only stacks are never auto-selected for `upgrade`, `webhook add`, or `import`.
+ * Lists a name as an instance only when a Worker carrying the `HAPSU_INSTANCE=<instance>` marker
+ * exists, or an R2 bucket matching `INSTANCE_RE` exists. A bucket-only candidate (such as a
+ * `provision.py` stack or a half-finished `init`) is flagged `unverified: true` until a command
+ * with the data token reads its `_hapsu/instance.json` marker.
  */
 
 import { type Io, UsageError } from "../io.ts";
 import { ApiError, type CloudflareApi } from "./api.ts";
+import { extractWorkerMarker } from "./marker.ts";
 import { type App, checkInstanceName, INSTANCE_RE } from "./naming.ts";
 import type { SelectOption, WizardUi } from "./ui.ts";
 
@@ -23,6 +23,8 @@ export interface DiscoveredInstance {
   readonly bucket: boolean;
   /** True when any of ingest/mcp/jobs Workers or the R2 bucket is missing. */
   readonly partial: boolean;
+  /** True when only a bucket exists (no marked Workers yet; bucket marker not yet read). */
+  readonly unverified: boolean;
 }
 
 export type InstanceEligibility =
@@ -45,7 +47,8 @@ function parseWorkerInstance(
 
 /**
  * Queries live Workers and R2 Buckets in parallel and groups them into `DiscoveredInstance`
- * records. Tolerates HTTP 403 (narrow import token) and Cloudflare error code `10042`
+ * records. Only Workers whose `HAPSU_INSTANCE` plain-text var matches the candidate instance name
+ * are included (§3.3). Tolerates HTTP 403 (narrow import token) and Cloudflare error code `10042`
  * (R2 not enabled on the account) on `listBuckets()`.
  */
 export async function discoverAccountInstances(
@@ -75,8 +78,22 @@ export async function discoverAccountInstances(
     return rec;
   };
 
-  for (const script of workers) {
-    const parsed = parseWorkerInstance(script);
+  const workerCandidates = workers
+    .map((script) => ({ script, parsed: parseWorkerInstance(script) }))
+    .filter(
+      (x): x is { script: string; parsed: { readonly name: string; readonly app: App } } =>
+        x.parsed !== null,
+    );
+
+  const verifiedWorkers = await Promise.all(
+    workerCandidates.map(async ({ script, parsed }) => {
+      const bindings = await api.workerSettingsBindings(script).catch(() => null);
+      const marker = extractWorkerMarker(bindings);
+      return marker === parsed.name ? parsed : null;
+    }),
+  );
+
+  for (const parsed of verifiedWorkers) {
     if (parsed) ensure(parsed.name)[parsed.app] = true;
   }
   for (const bucket of buckets) {
@@ -92,6 +109,7 @@ export async function discoverAccountInstances(
       workers: { ingest: state.ingest, mcp: state.mcp, jobs: state.jobs },
       bucket: state.bucket,
       partial: !(state.ingest && state.mcp && state.jobs && state.bucket),
+      unverified: state.bucket && !state.ingest && !state.mcp && !state.jobs,
     }));
 }
 
@@ -119,7 +137,9 @@ export function describeInstanceHint(
   if (candidate.partial) {
     const presentWorkers = (["ingest", "mcp", "jobs"] as const).filter((a) => candidate.workers[a]);
     if (presentWorkers.length === 0 && candidate.bucket) {
-      parts.push("partial — bucket only");
+      parts.push(
+        candidate.unverified ? "partial — bucket only, unverified" : "partial — bucket only",
+      );
     } else {
       const missing: string[] = [];
       if (!candidate.workers.ingest) missing.push("ingest");

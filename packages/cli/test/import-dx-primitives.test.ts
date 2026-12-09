@@ -32,7 +32,7 @@ import {
   SQL_TOKEN,
 } from "./fake-cloudflare.ts";
 
-const NAME = "hapsu-dx-abc123";
+const NAME = "hapsu-dxabc123";
 const N = instanceNames(NAME);
 
 function makeTestIo() {
@@ -557,6 +557,7 @@ describe("Step 4: blockers, workflow statuses, API endpoints, upgrade guard & st
         cf: {
           wrangler: () => fake.wrangler(),
           dockerAvailable: async () => true,
+          s3Endpoint: "https://s3.fake.test",
         },
       });
       return { code, stdout, stderr };
