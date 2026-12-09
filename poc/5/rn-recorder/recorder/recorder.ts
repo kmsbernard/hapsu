@@ -270,21 +270,53 @@ export interface Recorder {
 
 const DRIVER_FINISHED_MARKS = new Set(["driver-finished", "h3-driver-finished"]);
 
-function resolveInitialScenario(options: RecorderOptions): Scenario | null {
-  const { scenarios } = loadScenarios();
+export class UnsupportedScenarioError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnsupportedScenarioError";
+  }
+}
+
+export function resolveInitialScenario(
+  options: Pick<RecorderOptions, "scenario" | "exitOnDriverFinish" | "format2Protocol" | "mode">,
+  scenarios: readonly Scenario[] = loadScenarios().scenarios,
+): Scenario | null {
+  const mode = options.mode ?? "payloads";
   if (options.scenario) {
     const explicit = scenarios.find((s) => s.id === options.scenario);
-    if (!explicit) throw new Error(`unknown scenario ${options.scenario}`);
+    if (!explicit) {
+      throw new UnsupportedScenarioError(
+        `BLOCKED_ENV: unknown scenario "${options.scenario}" for protocol "${options.format2Protocol ?? "any"}" (mode=${mode}).`,
+      );
+    }
+    if (options.format2Protocol && !explicit.sdks.includes(options.format2Protocol)) {
+      throw new UnsupportedScenarioError(
+        `BLOCKED_ENV: scenario "${explicit.id}" supports [${explicit.sdks.join(", ")}] and is incompatible with protocol "${options.format2Protocol}" (mode=${mode}).`,
+      );
+    }
     return explicit;
   }
-  if (!options.exitOnDriverFinish || !options.format2Protocol) return null;
+  if (!options.exitOnDriverFinish) return null;
   const protocol = options.format2Protocol;
-  const targetGroup = options.mode === "faults" ? "retry" : "payload";
+  if (!protocol) {
+    throw new UnsupportedScenarioError(
+      `BLOCKED_ENV: --unattended requires --protocol or --scenario (mode=${mode}).`,
+    );
+  }
+  const targetGroup = mode === "faults" ? "retry" : "payload";
   if (targetGroup === "payload") {
-    const baseline = scenarios.find((s) => s.id === `baseline-${protocol}`);
+    const baseline = scenarios.find(
+      (s) => s.id === `baseline-${protocol}` && s.sdks.includes(protocol),
+    );
     if (baseline) return baseline;
   }
-  return scenarios.find((s) => s.group === targetGroup && s.sdks.includes(protocol)) ?? null;
+  const match = scenarios.find((s) => s.group === targetGroup && s.sdks.includes(protocol));
+  if (!match) {
+    throw new UnsupportedScenarioError(
+      `BLOCKED_ENV: no unattended scenario in catalog for protocol "${protocol}" with --mode ${mode} (group "${targetGroup}"). Pass a compatible --scenario <id> or add a matching scenario to scenarios.json.`,
+    );
+  }
+  return match;
 }
 
 /** Starts the recorder; the CLI below and the self-test both call this. */
@@ -875,14 +907,31 @@ export async function startRecorder(
     sessionDir,
     startedScenario: initialScenario?.id ?? null,
     close: async () => {
-      stopCurrent();
-      if (unscoped !== null) {
-        const u = unscoped as Run;
-        u.stopped = Date.now();
-        writeRunMeta(u);
+      let closeError: unknown;
+      try {
+        stopCurrent();
+        if (unscoped !== null) {
+          const u = unscoped as Run;
+          u.stopped = Date.now();
+          writeRunMeta(u);
+        }
+      } catch (err) {
+        closeError = err;
+      } finally {
+        try {
+          await activeProxy.close();
+        } catch (err) {
+          if (closeError === undefined) closeError = err;
+        }
+        try {
+          await upstream.close();
+        } catch (err) {
+          if (closeError === undefined) closeError = err;
+        }
       }
-      await activeProxy.close();
-      await upstream.close();
+      if (closeError !== undefined) {
+        throw closeError;
+      }
     },
   };
 }
@@ -925,6 +974,12 @@ async function main() {
     process.exit(2);
   }
   loadScenarios(); // fail fast on a broken scenarios.json
+  try {
+    resolveInitialScenario(options);
+  } catch (error) {
+    console.error(`recorder: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(2);
+  }
   let shuttingDown = false;
   let recorderRef: Recorder | null = null;
   const shutdown = (reason: string) => {
@@ -932,7 +987,16 @@ async function main() {
     shuttingDown = true;
     console.log(`\nrecorder: saving and shutting down (${reason})`);
     const closing = recorderRef ? recorderRef.close() : Promise.resolve();
-    closing.finally(() => process.exit(0));
+    void closing.then(
+      () => {
+        process.exit(0);
+      },
+      (err: unknown) => {
+        const detail = err instanceof Error ? err.message : String(err);
+        console.error(`recorder: failed to save session during shutdown (${reason}): ${detail}`);
+        process.exit(1);
+      },
+    );
   };
   if (options.exitOnDriverFinish) {
     options.onDriverFinished = (label) => shutdown(`driver mark: ${label}`);

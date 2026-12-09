@@ -5,6 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  resolveInitialScenario,
+  UnsupportedScenarioError,
+} from "../../poc/5/rn-recorder/recorder/recorder.ts";
+import {
   buildRecordDispatchPlan,
   DEFAULT_UNATTENDED_TIMEOUT_SECONDS,
   type EnvCheckReport,
@@ -887,6 +891,246 @@ exit 1
 
       // Confirm server is no longer listening.
       await expect(fetch(`${baseUrl}/_rec/status`)).rejects.toThrow();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("exits non-zero (not 0) and still closes the proxy when final session persistence fails on driver-finished", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-unattended-save-fail-"));
+    const sessionsDir = path.join(tmpDir, "sessions");
+    const port = await getFreePort();
+    let capturedStderr = "";
+
+    try {
+      const runPromise = runRecordCommand(
+        [
+          "segment",
+          "rn-ios",
+          "--mode",
+          "payloads",
+          "--upstream",
+          "stub",
+          "--unattended",
+          "--port",
+          String(port),
+          "--timeout",
+          "15",
+        ],
+        {
+          repoRoot: REPO_ROOT,
+          platform: "darwin",
+          runEnvProbe: () => ({ ok: true, report: makeValidDarwinReport() }),
+          spawnPlan: async (plan, repoRoot) => {
+            const res = await spawnWithTimeout(
+              plan.command,
+              [...plan.args, "--no-adb", "--sessions-dir", sessionsDir, "--session", "ut-savefail"],
+              {
+                cwd: repoRoot,
+                env: plan.env,
+                timeoutMs: plan.timeoutMs,
+                killGraceMs: 200,
+                stdio: "pipe",
+              },
+            );
+            capturedStderr = res.stderr ?? "";
+            return res;
+          },
+        },
+      );
+
+      const baseUrl = `http://127.0.0.1:${port}`;
+      const status = await waitForStatus(baseUrl);
+      expect(status.run?.scenario).toBe("baseline-segment");
+
+      // Replace the active run's run.json with a directory so writeRunMeta() throws EISDIR on close.
+      const runJsonPath = path.join(sessionsDir, "ut-savefail", "01-baseline-segment", "run.json");
+      expect(fs.existsSync(runJsonPath)).toBe(true);
+      fs.rmSync(runJsonPath);
+      fs.mkdirSync(runJsonPath);
+
+      const doneRes = await fetch(`${baseUrl}/_rec/mark`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ label: "driver-finished" }),
+      });
+      expect(doneRes.status).toBe(200);
+
+      const exitCode = await runPromise;
+      expect(exitCode).toBe(1);
+      expect(capturedStderr).toContain("failed to save session");
+
+      // Proxy cleanup must still have closed the listening socket even after persistence failure.
+      await expect(fetch(`${baseUrl}/_rec/status`)).rejects.toThrow();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces protocol x mode scenario selection table and fails closed on missing or incompatible scenarios", () => {
+    // Supported protocol x mode table rows
+    const supportedCases: ReadonlyArray<{
+      readonly protocol: string;
+      readonly mode: "payloads" | "faults";
+      readonly expectedId: string;
+    }> = [
+      { protocol: "segment", mode: "payloads", expectedId: "baseline-segment" },
+      { protocol: "posthog", mode: "payloads", expectedId: "baseline-posthog" },
+      { protocol: "mixpanel", mode: "payloads", expectedId: "baseline-mixpanel" },
+      { protocol: "segment", mode: "faults", expectedId: "err-400" },
+      { protocol: "posthog", mode: "faults", expectedId: "err-400" },
+    ];
+    for (const tc of supportedCases) {
+      const selected = resolveInitialScenario({
+        exitOnDriverFinish: true,
+        format2Protocol: tc.protocol,
+        mode: tc.mode,
+      });
+      expect(selected?.id, `${tc.protocol}/${tc.mode}`).toBe(tc.expectedId);
+    }
+
+    // Explicit compatible scenario succeeds
+    expect(
+      resolveInitialScenario({
+        exitOnDriverFinish: true,
+        format2Protocol: "segment",
+        mode: "payloads",
+        scenario: "identity-journey",
+      })?.id,
+    ).toBe("identity-journey");
+
+    // Attended mode without --scenario keeps null (no auto-start)
+    expect(
+      resolveInitialScenario({
+        exitOnDriverFinish: false,
+        format2Protocol: "mixpanel",
+        mode: "faults",
+      }),
+    ).toBeNull();
+
+    // Missing catalog scenario for (mixpanel, faults) fails closed immediately
+    expect(() =>
+      resolveInitialScenario({
+        exitOnDriverFinish: true,
+        format2Protocol: "mixpanel",
+        mode: "faults",
+      }),
+    ).toThrow(UnsupportedScenarioError);
+
+    // Explicit unknown scenario fails closed
+    expect(() =>
+      resolveInitialScenario({
+        exitOnDriverFinish: true,
+        format2Protocol: "segment",
+        mode: "payloads",
+        scenario: "no-such-scenario",
+      }),
+    ).toThrow(UnsupportedScenarioError);
+
+    // Explicit scenario incompatible with protocol fails closed
+    expect(() =>
+      resolveInitialScenario({
+        exitOnDriverFinish: true,
+        format2Protocol: "mixpanel",
+        mode: "payloads",
+        scenario: "baseline-segment",
+      }),
+    ).toThrow(UnsupportedScenarioError);
+
+    // Unattended without protocol or scenario fails closed
+    expect(() =>
+      resolveInitialScenario({
+        exitOnDriverFinish: true,
+        mode: "payloads",
+      }),
+    ).toThrow(UnsupportedScenarioError);
+  });
+
+  it("fails fast with exit 2 (not timeout) on unsupported unattended mixpanel --mode faults and incompatible/unknown --scenario", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-unattended-failfast-"));
+    const sessionsDir = path.join(tmpDir, "sessions");
+
+    const cases = [
+      {
+        label: "mixpanel faults (no catalog retry scenario)",
+        args: [
+          "mixpanel",
+          "rn-ios",
+          "--mode",
+          "faults",
+          "--upstream",
+          "stub",
+          "--unattended",
+          "--timeout",
+          "15",
+        ],
+        expectedFragments: ["BLOCKED_ENV", "mixpanel", "faults"],
+      },
+      {
+        label: "incompatible explicit scenario",
+        args: [
+          "mixpanel",
+          "rn-ios",
+          "--upstream",
+          "stub",
+          "--unattended",
+          "--scenario",
+          "baseline-segment",
+          "--timeout",
+          "15",
+        ],
+        expectedFragments: ["BLOCKED_ENV", "baseline-segment", "mixpanel"],
+      },
+      {
+        label: "unknown explicit scenario",
+        args: [
+          "segment",
+          "rn-ios",
+          "--upstream",
+          "stub",
+          "--unattended",
+          "--scenario",
+          "nonexistent-scenario",
+          "--timeout",
+          "15",
+        ],
+        expectedFragments: ["BLOCKED_ENV", "nonexistent-scenario"],
+      },
+    ];
+
+    try {
+      for (const tc of cases) {
+        let stderr = "";
+        let timedOut = true;
+        const code = await runRecordCommand(tc.args, {
+          repoRoot: REPO_ROOT,
+          platform: "darwin",
+          runEnvProbe: () => ({ ok: true, report: makeValidDarwinReport() }),
+          spawnPlan: async (plan, repoRoot) => {
+            const res = await spawnWithTimeout(
+              plan.command,
+              [...plan.args, "--no-adb", "--sessions-dir", sessionsDir, "--session", "ut-ff"],
+              {
+                cwd: repoRoot,
+                env: plan.env,
+                timeoutMs: plan.timeoutMs,
+                killGraceMs: 200,
+                stdio: "pipe",
+              },
+            );
+            stderr = res.stderr ?? "";
+            timedOut = res.timedOut;
+            return res;
+          },
+        });
+        expect(code, tc.label).toBe(2);
+        expect(timedOut, tc.label).toBe(false);
+        for (const fragment of tc.expectedFragments) {
+          expect(stderr, `${tc.label}: missing ${fragment}`).toContain(fragment);
+        }
+        // Fail-fast must happen before creating the session directory.
+        expect(fs.existsSync(path.join(sessionsDir, "ut-ff")), tc.label).toBe(false);
+      }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
