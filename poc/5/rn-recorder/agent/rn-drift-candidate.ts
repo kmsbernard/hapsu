@@ -507,7 +507,9 @@ export function isPathInside(candidatePath: string, containerDir: string): boole
   const container = resolveCanonicalPath(containerDir);
   if (candidate === container) return true;
   const rel = path.relative(container, candidate);
-  return rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel);
+  return (
+    rel.length > 0 && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
+  );
 }
 
 export function validateScratchDirIsolation(
@@ -940,6 +942,7 @@ export function buildRnDriftExecutionPlan(args: {
     EXPO_PUBLIC_HAPSU_DRIVE: "1",
     EXPO_PUBLIC_HAPSU_RECORDER: `http://${recorderHost}:${parsed.port}`,
     EXPO_PUBLIC_HAPSU_RECORDER_PORT: String(parsed.port),
+    EXPO_PUBLIC_HAPSU_RECORDER_FORCE: "1",
     ...(target.platform === "ios" ? { REACT_NATIVE_PACKAGER_HOSTNAME: "127.0.0.1" } : {}),
     ...(target.mixpanelJsMode ? { EXPO_PUBLIC_MIXPANEL_JS_MODE: "1" } : {}),
   };
@@ -953,6 +956,8 @@ export function buildRnDriftExecutionPlan(args: {
     target.sender.id,
     "--candidate-dir",
     candidateDir,
+    "--candidate-version",
+    targetVersion,
     ...(parsed.samePin ? ["--same-pin"] : []),
     ...(parsed.noWorkerReplay ? ["--no-worker-replay"] : []),
     "--out-json",
@@ -1033,12 +1038,14 @@ export interface RnDriftDeps {
         readonly port: number;
         readonly recorder: ManagedProcess;
         readonly timeoutMs: number;
+        readonly signal?: AbortSignal | undefined;
       }) => Promise<
         | { readonly ready: true }
         | {
             readonly ready: false;
             readonly reason: string;
             readonly earlyExit?: StepExecResult | undefined;
+            readonly cancelled?: boolean | undefined;
           }
       >)
     | undefined;
@@ -1139,17 +1146,34 @@ export async function defaultRunStep(_name: string, spec: CommandSpec): Promise<
   return proc.wait();
 }
 
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export async function defaultWaitForRecorderReady(args: {
   readonly port: number;
   readonly recorder: ManagedProcess;
   readonly timeoutMs: number;
   readonly fetchImpl?: typeof fetch | undefined;
+  readonly signal?: AbortSignal | undefined;
 }): Promise<
   | { readonly ready: true }
   | {
       readonly ready: false;
       readonly reason: string;
       readonly earlyExit?: StepExecResult | undefined;
+      readonly cancelled?: boolean | undefined;
     }
 > {
   const fetchFn = args.fetchImpl ?? fetch;
@@ -1160,6 +1184,13 @@ export async function defaultWaitForRecorderReady(args: {
   });
 
   while (Date.now() < deadline) {
+    if (args.signal?.aborted) {
+      return {
+        ready: false,
+        reason: "Cancelled waiting for unattended recorder",
+        cancelled: true,
+      };
+    }
     if (earlyExit) {
       return {
         ready: false,
@@ -1168,20 +1199,36 @@ export async function defaultWaitForRecorderReady(args: {
       };
     }
     try {
+      const reqSignal = args.signal
+        ? AbortSignal.any([AbortSignal.timeout(1_500), args.signal])
+        : AbortSignal.timeout(1_500);
       const res = await fetchFn(`http://127.0.0.1:${args.port}/_rec/status`, {
-        signal: AbortSignal.timeout(1_500),
+        signal: reqSignal,
       });
       if (res.ok) return { ready: true };
     } catch {
-      // Recorder not listening yet; keep polling.
+      // Recorder not listening yet (or aborted); check cancellation next.
     }
-    await new Promise<void>((resolve) => setTimeout(resolve, DEFAULT_RECORDER_POLL_INTERVAL_MS));
+    if (args.signal?.aborted) {
+      return {
+        ready: false,
+        reason: "Cancelled waiting for unattended recorder",
+        cancelled: true,
+      };
+    }
+    await sleepAbortable(DEFAULT_RECORDER_POLL_INTERVAL_MS, args.signal);
   }
 
   return {
     ready: false,
     reason: `Timed out after ${args.timeoutMs}ms waiting for unattended recorder on 127.0.0.1:${args.port}`,
   };
+}
+
+function signalExitCode(signal: NodeJS.Signals): number {
+  if (signal === "SIGINT") return 130;
+  if (signal === "SIGTERM") return 143;
+  return 1;
 }
 
 function summarizeOutput(res: StepExecResult): string {
@@ -1252,7 +1299,7 @@ export async function runRnDriftCandidate(
   const tmpDir = deps?.tmpDir ?? os.tmpdir();
   const log = deps?.log ?? console.log;
   const errorLog = deps?.errorLog ?? console.error;
-  const runStep = deps?.runStep ?? defaultRunStep;
+  const injectedRunStep = deps?.runStep;
   const startProcess = deps?.startProcess ?? ((_name, spec) => spawnManagedProcess(spec));
   const waitForReady =
     deps?.waitForRecorderReady ??
@@ -1293,6 +1340,19 @@ export async function runRnDriftCandidate(
     if (!scratchCheck.ok) {
       log(scratchCheck.error);
       return 2;
+    }
+    if (fs.existsSync(scratchCheck.resolved)) {
+      const stat = fs.statSync(scratchCheck.resolved);
+      if (!stat.isDirectory()) {
+        log(`BLOCKED_ENV: --scratch-dir "${scratchCheck.resolved}" exists and is not a directory.`);
+        return 2;
+      }
+      if (fs.readdirSync(scratchCheck.resolved).length > 0) {
+        log(
+          `BLOCKED_ENV: --scratch-dir "${scratchCheck.resolved}" already exists and is non-empty. Pass a fresh directory path or omit --scratch-dir.`,
+        );
+        return 2;
+      }
     }
   }
 
@@ -1415,18 +1475,56 @@ export async function runRnDriftCandidate(
   // Snapshot all protected repo paths BEFORE any command runs.
   const protectedBefore = snapshotProtectedPaths(repoRoot);
 
-  let activeRecorder: ManagedProcess | undefined;
-  let activeApp: ManagedProcess | undefined;
+  const activeProcesses = new Set<ManagedProcess>();
+  const cancelController = new AbortController();
+  let cancelledSignal: NodeJS.Signals | null = null;
 
-  const stopChildren = async () => {
-    await Promise.allSettled([activeApp?.terminate(), activeRecorder?.terminate()]);
+  const stopAllChildren = async () => {
+    const procs = [...activeProcesses];
+    await Promise.allSettled(procs.map((p) => p.terminate()));
   };
 
-  const onSignal = () => {
-    void stopChildren();
+  const triggerCancel = (sig: NodeJS.Signals) => {
+    if (cancelledSignal) return;
+    cancelledSignal = sig;
+    cancelController.abort(sig);
+    for (const proc of activeProcesses) {
+      void proc.terminate();
+    }
   };
-  process.on("SIGINT", onSignal);
-  process.on("SIGTERM", onSignal);
+  const onSigInt = () => triggerCancel("SIGINT");
+  const onSigTerm = () => triggerCancel("SIGTERM");
+  process.on("SIGINT", onSigInt);
+  process.on("SIGTERM", onSigTerm);
+
+  const startTrackedProcess = (name: string, spec: CommandSpec): ManagedProcess => {
+    const proc = startProcess(name, spec);
+    activeProcesses.add(proc);
+    void proc.wait().finally(() => {
+      activeProcesses.delete(proc);
+    });
+    if (cancelledSignal) {
+      void proc.terminate();
+    }
+    return proc;
+  };
+
+  const execTrackedStep = async (name: string, spec: CommandSpec): Promise<StepExecResult> => {
+    if (cancelledSignal) {
+      return { exitCode: null, signal: cancelledSignal, stdout: "", stderr: "" };
+    }
+    if (injectedRunStep) {
+      return injectedRunStep(name, spec);
+    }
+    const proc = startTrackedProcess(name, spec);
+    return proc.wait();
+  };
+
+  const handleCancelled = (): number => {
+    const sig = cancelledSignal ?? "SIGINT";
+    errorLog(`Cancelled by ${sig}; terminated active subprocesses and halted remaining phases.`);
+    return signalExitCode(sig);
+  };
 
   let resultCode = 1;
   try {
@@ -1449,8 +1547,11 @@ export async function runRnDriftCandidate(
     });
 
     const runWorkflow = async (): Promise<number> => {
+      if (cancelledSignal) return handleCancelled();
+
       // 1. Install target RN SDK version in scratch copy.
-      const installRes = await runStep("install", plan.install);
+      const installRes = await execTrackedStep("install", plan.install);
+      if (cancelledSignal) return handleCancelled();
       if (installRes.error || installRes.exitCode !== 0) {
         errorLog(
           `Scratch npm install failed for ${target.packageName}@${versionResult.targetVersion} (exit=${String(installRes.exitCode)}): ${installRes.error ?? summarizeOutput(installRes)}`,
@@ -1468,8 +1569,11 @@ export async function runRnDriftCandidate(
         return 1;
       }
 
+      if (cancelledSignal) return handleCancelled();
+
       // 2. Expo prebuild in scratch copy.
-      const prebuildRes = await runStep("prebuild", plan.prebuild);
+      const prebuildRes = await execTrackedStep("prebuild", plan.prebuild);
+      if (cancelledSignal) return handleCancelled();
       if (prebuildRes.error || prebuildRes.exitCode !== 0) {
         errorLog(
           `Scratch expo prebuild failed for ${target.platform} (exit=${String(prebuildRes.exitCode)}): ${prebuildRes.error ?? summarizeOutput(prebuildRes)}`,
@@ -1477,15 +1581,23 @@ export async function runRnDriftCandidate(
         return 1;
       }
 
+      if (cancelledSignal) return handleCancelled();
+
       // 3. Start unattended recorder first (`pnpm harness record ... --unattended --upstream stub --out <scratch>/out`).
       fs.mkdirSync(plan.scratchOutDir, { recursive: true });
-      activeRecorder = startProcess("record", plan.record);
+      const activeRecorder = startTrackedProcess("record", plan.record);
 
       const ready = await waitForReady({
         port: parsed.port,
         recorder: activeRecorder,
         timeoutMs: Math.min(DEFAULT_RECORDER_READY_TIMEOUT_MS, parsed.timeoutSeconds * 1000),
+        signal: cancelController.signal,
       });
+
+      if (cancelledSignal || (!ready.ready && ready.cancelled)) {
+        await activeRecorder.terminate();
+        return handleCancelled();
+      }
 
       if (!ready.ready) {
         await activeRecorder.terminate();
@@ -1503,8 +1615,13 @@ export async function runRnDriftCandidate(
         return early?.exitCode === 2 ? 2 : 1;
       }
 
+      if (cancelledSignal) {
+        await activeRecorder.terminate();
+        return handleCancelled();
+      }
+
       // 4. Launch the Expo dev build from the scratch app with in-app driver enabled.
-      activeApp = startProcess("launch", plan.launch);
+      const activeApp = startTrackedProcess("launch", plan.launch);
 
       const recorderPromise = activeRecorder
         .wait()
@@ -1512,6 +1629,11 @@ export async function runRnDriftCandidate(
       const appPromise = activeApp.wait().then((res) => ({ who: "app" as const, res }));
 
       const first = await Promise.race([recorderPromise, appPromise]);
+
+      if (cancelledSignal) {
+        await stopAllChildren();
+        return handleCancelled();
+      }
 
       let recorderResult: StepExecResult;
       let appResult: StepExecResult | undefined;
@@ -1528,6 +1650,11 @@ export async function runRnDriftCandidate(
       } else {
         recorderResult = first.res;
         appResult = await activeApp.terminate();
+      }
+
+      if (cancelledSignal) {
+        await stopAllChildren();
+        return handleCancelled();
       }
 
       if (recorderResult.error || recorderResult.exitCode !== 0) {
@@ -1554,8 +1681,11 @@ export async function runRnDriftCandidate(
         return 1;
       }
 
-      // 6. Invoke `pnpm harness drift --candidate-dir ...`.
-      const driftRes = await runStep("drift", plan.drift);
+      if (cancelledSignal) return handleCancelled();
+
+      // 6. Invoke `pnpm harness drift --candidate-dir ... --candidate-version ...`.
+      const driftRes = await execTrackedStep("drift", plan.drift);
+      if (cancelledSignal) return handleCancelled();
       if (!fs.existsSync(plan.driftJsonPath)) {
         errorLog(
           `pnpm harness drift did not write ${plan.driftJsonPath} (exit=${String(driftRes.exitCode)}): ${driftRes.error ?? summarizeOutput(driftRes)}`,
@@ -1628,9 +1758,9 @@ export async function runRnDriftCandidate(
 
     resultCode = await runWorkflow();
   } finally {
-    process.off("SIGINT", onSignal);
-    process.off("SIGTERM", onSignal);
-    await stopChildren();
+    process.off("SIGINT", onSigInt);
+    process.off("SIGTERM", onSigTerm);
+    await stopAllChildren();
 
     // Hard safety guarantee: verify zero mutations under fixtures/, reencoded-wire.json,
     // rows-changelog.json, or poc/5/rn-recorder/app/{package.json,package-lock.json}.

@@ -1,6 +1,8 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildRnDriftExecutionPlan,
@@ -8,6 +10,7 @@ import {
   type CommandSpec,
   diffProtectedPathSnapshots,
   hasProtectedPathDiff,
+  isPathInside,
   type ManagedProcess,
   parseRnDriftArgs,
   prepareScratchApp,
@@ -17,6 +20,7 @@ import {
   runRnDriftCandidate,
   type StepExecResult,
   snapshotProtectedPaths,
+  spawnManagedProcess,
   validateOutJsonPath,
   validateScratchDirIsolation,
   verifyInstalledSdkVersion,
@@ -473,9 +477,19 @@ describe("scratch isolation and protected-path immutability guards", () => {
     const sneakyLink = path.join(linkParent, "link-to-repo");
     fs.symlinkSync(fakeRepo, sneakyLink);
     expect(validateScratchDirIsolation(path.join(sneakyLink, "sub"), fakeRepo).ok).toBe(false);
+
+    // F1: `..`-prefixed filenames inside the repo/fixtures MUST be rejected (not mistaken for `../`).
+    expect(isPathInside(path.join(fakeRepo, "..scratch"), fakeRepo)).toBe(true);
+    expect(isPathInside(path.join(path.dirname(fakeRepo), "..outside-sibling"), fakeRepo)).toBe(
+      false,
+    );
+    expect(validateScratchDirIsolation(path.join(fakeRepo, "..scratch"), fakeRepo).ok).toBe(false);
+    expect(
+      validateScratchDirIsolation(path.join(fakeRepo, "fixtures/..scratch"), fakeRepo).ok,
+    ).toBe(false);
   });
 
-  it("refuses --out-json inside fixtures, app, frozen contracts, or governance files", () => {
+  it("refuses --out-json inside fixtures, app, frozen contracts, or governance files (including ..-prefixed children)", async () => {
     const fakeRepo = makeFakeRepo();
     const outside = path.join(makeTempDir("hapsu-out-safe-"), "drift.json");
 
@@ -506,6 +520,54 @@ describe("scratch isolation and protected-path immutability guards", () => {
     );
     expect(
       validateOutJsonPath(path.join(fakeRepo, "packages/checks/known-defects.json"), fakeRepo).ok,
+    ).toBe(false);
+
+    // F1: `..`-prefixed filenames under every protected prefix MUST be rejected.
+    for (const rel of [
+      "fixtures/..report.json",
+      "poc/5/rn-recorder/app/..report.json",
+      "packages/schema/..report.json",
+      "packages/core/src/..report.json",
+      "harness/core/..report.json",
+    ]) {
+      expect(validateOutJsonPath(path.join(fakeRepo, rel), fakeRepo).ok, rel).toBe(false);
+    }
+
+    // F1 full-runner regression: `--out-json <repo>/fixtures/..report.json` must fail BEFORE any
+    // step runs and create zero files under fixtures/.
+    const before = snapshotProtectedPaths(fakeRepo);
+    const forbiddenReport = path.join(fakeRepo, "fixtures/..report.json");
+    let stepsExecuted = 0;
+    const logs: string[] = [];
+    const code = await runRnDriftCandidate(
+      [
+        "--protocol",
+        "segment",
+        "--sender",
+        "rn-ios",
+        "--sdk-version",
+        "2.25.0",
+        "--out-json",
+        forbiddenReport,
+      ],
+      {
+        repoRoot: fakeRepo,
+        platform: "darwin",
+        tmpDir: makeTempDir("hapsu-f1-runner-"),
+        runStep: async () => {
+          stepsExecuted += 1;
+          return { exitCode: 0, signal: null, stdout: "", stderr: "" };
+        },
+        log: (l) => logs.push(l),
+        errorLog: () => {},
+      },
+    );
+    expect(code).toBe(2);
+    expect(stepsExecuted).toBe(0);
+    expect(logs.join("\n")).toContain("BLOCKED_ENV");
+    expect(fs.existsSync(forbiddenReport)).toBe(false);
+    expect(
+      hasProtectedPathDiff(diffProtectedPathSnapshots(before, snapshotProtectedPaths(fakeRepo))),
     ).toBe(false);
   });
 
@@ -739,9 +801,10 @@ describe("execution plan and runRnDriftCandidate orchestration", () => {
     expect(plan.launch.env.EXPO_PUBLIC_MIXPANEL_JS_MODE).toBe("1");
     expect(plan.launch.env.EXPO_PUBLIC_HAPSU_RECORDER).toBe("http://10.0.2.2:8791");
     expect(plan.launch.env.EXPO_PUBLIC_HAPSU_RECORDER_PORT).toBe("8791");
+    expect(plan.launch.env.EXPO_PUBLIC_HAPSU_RECORDER_FORCE).toBe("1");
     expect(plan.launch.env.REACT_NATIVE_PACKAGER_HOSTNAME).toBeUndefined();
 
-    // Verify iOS plan sets loopback recorder URL and Metro packager hostname.
+    // Verify iOS plan sets loopback recorder URL, authoritative force flag, and Metro packager hostname.
     const iosParsed = parseRnDriftArgs([
       "--protocol",
       "segment",
@@ -764,6 +827,7 @@ describe("execution plan and runRnDriftCandidate orchestration", () => {
           parsed: iosParsed,
         });
         expect(iosPlan.launch.env.EXPO_PUBLIC_HAPSU_RECORDER).toBe("http://127.0.0.1:8787");
+        expect(iosPlan.launch.env.EXPO_PUBLIC_HAPSU_RECORDER_FORCE).toBe("1");
         expect(iosPlan.launch.env.REACT_NATIVE_PACKAGER_HOSTNAME).toBe("127.0.0.1");
         expect(iosPlan.launch.env.EXPO_PUBLIC_MIXPANEL_JS_MODE).toBeUndefined();
       }
@@ -778,6 +842,8 @@ describe("execution plan and runRnDriftCandidate orchestration", () => {
       "rn-js",
       "--candidate-dir",
       path.join(scratchDir, "out/mixpanel/rn-js/4.2.0"),
+      "--candidate-version",
+      "4.2.0",
       "--no-worker-replay",
       "--out-json",
       path.join(scratchDir, "drift-report.json"),
@@ -1491,5 +1557,631 @@ describe("execution plan and runRnDriftCandidate orchestration", () => {
         diffProtectedPathSnapshots(beforeRealRepo, snapshotProtectedPaths(REPO_ROOT)),
       ),
     ).toBe(false);
+  });
+
+  it("rejects non-empty existing --scratch-dir in --dry-run too without modifying it", async () => {
+    const fakeRepo = makeFakeRepo();
+    const existing = makeTempDir("hapsu-dry-existing-");
+    const sentinel = path.join(existing, "keep.txt");
+    fs.writeFileSync(sentinel, "untouched\n");
+
+    const logs: string[] = [];
+    const code = await runRnDriftCandidate(
+      [
+        "--protocol",
+        "segment",
+        "--sender",
+        "rn-ios",
+        "--sdk-version",
+        "2.25.0",
+        "--scratch-dir",
+        existing,
+        "--dry-run",
+      ],
+      {
+        repoRoot: fakeRepo,
+        platform: "linux",
+        log: (l) => logs.push(l),
+      },
+    );
+    expect(code).toBe(2);
+    expect(logs.join("\n")).toContain("BLOCKED_ENV");
+    expect(fs.existsSync(sentinel)).toBe(true);
+  });
+});
+
+describe("F2: authoritative local stub URL precedence in unattended scratch runs", () => {
+  function runRealConfigResolveRecorderUrl(opts: {
+    readonly env: Readonly<Record<string, string | undefined>>;
+    readonly savedUrl: string | null;
+    readonly platformOs: "ios" | "android";
+    readonly isDevice?: boolean | undefined;
+    readonly throwOnRemove?: boolean | undefined;
+  }): {
+    readonly resolved: { url: string; source: string };
+    readonly getItemCalls: number;
+    readonly removeItemCalls: number;
+    readonly remainingSaved: string | null;
+  } {
+    const configUrl = pathToFileURL(
+      path.join(REPO_ROOT, "poc/5/rn-recorder/app/src/config.ts"),
+    ).href;
+    const recorderUrlHref = pathToFileURL(
+      path.join(REPO_ROOT, "poc/5/rn-recorder/app/src/recorder-url.ts"),
+    ).href;
+    const appPkgUrl = pathToFileURL(
+      path.join(REPO_ROOT, "poc/5/rn-recorder/app/package.json"),
+    ).href;
+
+    const probeScript = `
+import module from "node:module";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const state = {
+  saved: ${JSON.stringify(opts.savedUrl)},
+  getItemCalls: 0,
+  removeItemCalls: 0,
+  throwOnRemove: ${JSON.stringify(Boolean(opts.throwOnRemove))},
+};
+globalThis.__HAPSU_TEST_STATE__ = state;
+
+module.registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (
+      specifier === "@react-native-async-storage/async-storage" ||
+      specifier === "expo-constants" ||
+      specifier === "expo-device" ||
+      specifier === "react-native"
+    ) {
+      return { url: "virtual:" + specifier, shortCircuit: true };
+    }
+    if (specifier === "./recorder-url") {
+      return { url: ${JSON.stringify(recorderUrlHref)}, shortCircuit: true };
+    }
+    if (specifier === "../package.json") {
+      return { url: ${JSON.stringify(appPkgUrl)}, shortCircuit: true };
+    }
+    return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    if (url === "virtual:@react-native-async-storage/async-storage") {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: \`
+          export default {
+            async getItem() {
+              globalThis.__HAPSU_TEST_STATE__.getItemCalls += 1;
+              return globalThis.__HAPSU_TEST_STATE__.saved;
+            },
+            async setItem(_k, v) {
+              globalThis.__HAPSU_TEST_STATE__.saved = v;
+            },
+            async removeItem() {
+              globalThis.__HAPSU_TEST_STATE__.removeItemCalls += 1;
+              if (globalThis.__HAPSU_TEST_STATE__.throwOnRemove) throw new Error("storage locked");
+              globalThis.__HAPSU_TEST_STATE__.saved = null;
+            },
+          };
+        \`,
+      };
+    }
+    if (url === "virtual:expo-constants") {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: 'export default { expoConfig: { hostUri: "192.168.1.99:8081" } };',
+      };
+    }
+    if (url === "virtual:expo-device") {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: "export const isDevice = " + ${JSON.stringify(Boolean(opts.isDevice))} + ";",
+      };
+    }
+    if (url === "virtual:react-native") {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: 'export const Platform = { OS: ${JSON.stringify(opts.platformOs)} }; export const NativeModules = {};',
+      };
+    }
+    if (url === ${JSON.stringify(appPkgUrl)}) {
+      return {
+        format: "json",
+        shortCircuit: true,
+        source: fs.readFileSync(fileURLToPath(url), "utf8"),
+      };
+    }
+    return nextLoad(url, context);
+  },
+});
+
+const { resolveRecorderUrl } = await import(${JSON.stringify(configUrl)});
+const resolved = await resolveRecorderUrl();
+console.log(JSON.stringify({
+  resolved,
+  getItemCalls: state.getItemCalls,
+  removeItemCalls: state.removeItemCalls,
+  remainingSaved: state.saved,
+}));
+`;
+
+    const cleanEnv: Record<string, string | undefined> = { ...process.env };
+    delete cleanEnv.EXPO_PUBLIC_HAPSU_RECORDER;
+    delete cleanEnv.EXPO_PUBLIC_HAPSU_RECORDER_PORT;
+    delete cleanEnv.EXPO_PUBLIC_HAPSU_RECORDER_FORCE;
+    delete cleanEnv.EXPO_PUBLIC_HAPSU_UNATTENDED;
+    Object.assign(cleanEnv, opts.env);
+
+    const out = execFileSync(
+      process.execPath,
+      ["--experimental-strip-types", "--input-type=module", "-e", probeScript],
+      {
+        cwd: REPO_ROOT,
+        env: cleanEnv,
+        encoding: "utf8",
+      },
+    );
+    return JSON.parse(out.trim()) as {
+      resolved: { url: string; source: string };
+      getItemCalls: number;
+      removeItemCalls: number;
+      remainingSaved: string | null;
+    };
+  }
+
+  it("overrides a conflicting saved AsyncStorage remote URL in real app/src/config.ts resolveRecorderUrl()", () => {
+    const parsed = parseRnDriftArgs([
+      "--protocol",
+      "segment",
+      "--sender",
+      "rn-ios",
+      "--sdk-version",
+      "2.25.0",
+      "--port",
+      "8793",
+    ]);
+    expect(parsed.ok && !parsed.help).toBe(true);
+    if (!parsed.ok || parsed.help) return;
+
+    const target = resolveRnDriftTarget(parsed);
+    expect(target.ok).toBe(true);
+    if (!target.ok) return;
+
+    const plan = buildRnDriftExecutionPlan({
+      repoRoot: "/repo",
+      scratchDir: "/tmp/hapsu-f2-test",
+      target: target.target,
+      targetVersion: "2.25.0",
+      versionSource: "explicit",
+      parsed,
+    });
+
+    // 1. iOS runner launch env wins unconditionally over conflicting saved remote AsyncStorage URL.
+    const iosRes = runRealConfigResolveRecorderUrl({
+      env: plan.launch.env,
+      savedUrl: "https://example.invalid/previous-recorder",
+      platformOs: "ios",
+    });
+    expect(iosRes.resolved).toEqual({
+      url: "http://127.0.0.1:8793",
+      source: "EXPO_PUBLIC_HAPSU_RECORDER (forced)",
+    });
+    expect(iosRes.getItemCalls).toBe(0);
+    expect(iosRes.removeItemCalls).toBe(1);
+    expect(iosRes.remainingSaved).toBeNull();
+
+    // 2. Even if clearing AsyncStorage throws, forced local stub URL still wins.
+    const lockedRes = runRealConfigResolveRecorderUrl({
+      env: plan.launch.env,
+      savedUrl: "https://example.invalid/previous-recorder",
+      platformOs: "ios",
+      throwOnRemove: true,
+    });
+    expect(lockedRes.resolved.url).toBe("http://127.0.0.1:8793");
+
+    // 3. Android emulator plan forces 10.0.2.2 over conflicting saved remote URL.
+    const androidParsed = parseRnDriftArgs([
+      "--protocol",
+      "segment",
+      "--sender",
+      "rn-android",
+      "--sdk-version",
+      "2.25.0",
+      "--port",
+      "8794",
+    ]);
+    expect(androidParsed.ok && !androidParsed.help).toBe(true);
+    if (!androidParsed.ok || androidParsed.help) return;
+    const androidTarget = resolveRnDriftTarget(androidParsed);
+    expect(androidTarget.ok).toBe(true);
+    if (!androidTarget.ok) return;
+    const androidPlan = buildRnDriftExecutionPlan({
+      repoRoot: "/repo",
+      scratchDir: "/tmp/hapsu-f2-android",
+      target: androidTarget.target,
+      targetVersion: "2.25.0",
+      versionSource: "explicit",
+      parsed: androidParsed,
+    });
+    const androidRes = runRealConfigResolveRecorderUrl({
+      env: androidPlan.launch.env,
+      savedUrl: "https://example.invalid/previous-recorder",
+      platformOs: "android",
+    });
+    expect(androidRes.resolved).toEqual({
+      url: "http://10.0.2.2:8794",
+      source: "EXPO_PUBLIC_HAPSU_RECORDER (forced)",
+    });
+    expect(androidRes.getItemCalls).toBe(0);
+
+    // 4. Interactive manual recording (force/unattended unset) preserves saved-in-app precedence.
+    const manualRes = runRealConfigResolveRecorderUrl({
+      env: { EXPO_PUBLIC_HAPSU_RECORDER: "http://127.0.0.1:8787" },
+      savedUrl: "https://example.invalid/previous-recorder",
+      platformOs: "ios",
+    });
+    expect(manualRes.resolved).toEqual({
+      url: "https://example.invalid/previous-recorder",
+      source: "saved in app",
+    });
+    expect(manualRes.getItemCalls).toBe(1);
+    expect(manualRes.removeItemCalls).toBe(0);
+  });
+});
+
+describe("F3: SIGINT/SIGTERM cancels active subprocesses and halts remaining phases", () => {
+  const sleepCommandSpec = (cwd: string, ms = 5_000): CommandSpec => ({
+    command: process.execPath,
+    args: ["-e", `setTimeout(() => {}, ${ms})`],
+    cwd,
+    env: {},
+  });
+
+  const makeImmediateSuccessProc = (): ManagedProcess => ({
+    wait: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
+    terminate: async () => undefined,
+  });
+
+  it("cancels real child during install, prebuild, readiness wait, recording, and drift without advancing phases", async () => {
+    const phases = ["install", "prebuild", "readiness", "recording", "drift"] as const;
+
+    for (const targetPhase of phases) {
+      const fakeRepo = makeFakeRepo();
+      const tmpBase = makeTempDir(`hapsu-f3-${targetPhase}-`);
+      const outJson = path.join(makeTempDir(`hapsu-f3-out-${targetPhase}-`), "out.json");
+      const before = snapshotProtectedPaths(fakeRepo);
+      const startedPhases: string[] = [];
+      let observedScratchDir = "";
+
+      const startProcess = (name: string, spec: CommandSpec): ManagedProcess => {
+        startedPhases.push(name);
+        if (name === "install") {
+          observedScratchDir = path.dirname(spec.cwd);
+          if (targetPhase === "install") {
+            setTimeout(() => process.emit("SIGINT"), 120);
+            return spawnManagedProcess(sleepCommandSpec(spec.cwd));
+          }
+          makeFakeInstalledPkg(spec.cwd, "@segment/analytics-react-native", "2.25.0");
+          return makeImmediateSuccessProc();
+        }
+        if (name === "prebuild") {
+          if (targetPhase === "prebuild") {
+            setTimeout(() => process.emit("SIGINT"), 120);
+            return spawnManagedProcess(sleepCommandSpec(spec.cwd));
+          }
+          return makeImmediateSuccessProc();
+        }
+        if (name === "record") {
+          if (targetPhase === "readiness") {
+            setTimeout(() => process.emit("SIGINT"), 120);
+            return spawnManagedProcess(sleepCommandSpec(fakeRepo));
+          }
+          if (targetPhase === "recording") {
+            return spawnManagedProcess(sleepCommandSpec(fakeRepo));
+          }
+          writeSampleFormat2Fixture(
+            path.join(
+              observedScratchDir,
+              "out/segment/rn-ios/2.25.0/recorded-ios/baseline-segment-01.json",
+            ),
+            {
+              protocol: "segment",
+              senderId: "rn-ios",
+              packageName: "@segment/analytics-react-native",
+              version: "2.25.0",
+            },
+          );
+          return makeImmediateSuccessProc();
+        }
+        if (name === "launch") {
+          if (targetPhase === "recording") {
+            setTimeout(() => process.emit("SIGINT"), 120);
+            return spawnManagedProcess(sleepCommandSpec(spec.cwd));
+          }
+          return {
+            wait: () => new Promise<StepExecResult>(() => {}),
+            terminate: async () => undefined,
+          };
+        }
+        if (name === "drift") {
+          if (targetPhase === "drift") {
+            setTimeout(() => process.emit("SIGINT"), 120);
+            return spawnManagedProcess(sleepCommandSpec(fakeRepo));
+          }
+          return makeImmediateSuccessProc();
+        }
+        throw new Error(`Unexpected phase ${name}`);
+      };
+
+      const errors: string[] = [];
+      const startedAt = Date.now();
+      const code = await runRnDriftCandidate(
+        [
+          "--protocol",
+          "segment",
+          "--sender",
+          "rn-ios",
+          "--sdk-version",
+          "2.25.0",
+          "--port",
+          "1",
+          "--out-json",
+          outJson,
+        ],
+        {
+          repoRoot: fakeRepo,
+          platform: "darwin",
+          tmpDir: tmpBase,
+          startProcess,
+          ...(targetPhase === "readiness"
+            ? {
+                // Exercise real defaultWaitForRecorderReady with unreachable fetch so cancellation aborts readiness polling.
+                fetchImpl: async (_input, init) => {
+                  if (init?.signal?.aborted) throw new Error("aborted");
+                  throw new Error("ECONNREFUSED");
+                },
+              }
+            : { waitForRecorderReady: async () => ({ ready: true }) }),
+          log: () => {},
+          errorLog: (l) => errors.push(l),
+        },
+      );
+      const elapsedMs = Date.now() - startedAt;
+
+      expect(code, targetPhase).toBe(130);
+      expect(
+        elapsedMs,
+        `${targetPhase} should terminate promptly instead of sleeping 5s`,
+      ).toBeLessThan(3_000);
+      expect(errors.join("\n"), targetPhase).toContain("Cancelled by SIGINT");
+      expect(fs.existsSync(observedScratchDir), `${targetPhase} scratch cleaned`).toBe(false);
+      expect(fs.existsSync(outJson), `${targetPhase} no out-json written`).toBe(false);
+      expect(
+        hasProtectedPathDiff(diffProtectedPathSnapshots(before, snapshotProtectedPaths(fakeRepo))),
+        `${targetPhase} fixtures untouched`,
+      ).toBe(false);
+
+      if (targetPhase === "install") expect(startedPhases).toEqual(["install"]);
+      if (targetPhase === "prebuild") expect(startedPhases).toEqual(["install", "prebuild"]);
+      if (targetPhase === "readiness") {
+        expect(startedPhases).toEqual(["install", "prebuild", "record"]);
+      }
+      if (targetPhase === "recording") {
+        expect(startedPhases).toEqual(["install", "prebuild", "record", "launch"]);
+      }
+      if (targetPhase === "drift") {
+        expect(startedPhases).toEqual(["install", "prebuild", "record", "launch", "drift"]);
+      }
+    }
+  });
+
+  it("returns exit 143 on SIGTERM during install and cleans up scratch", async () => {
+    const fakeRepo = makeFakeRepo();
+    const tmpBase = makeTempDir("hapsu-f3-sigterm-");
+    let observedScratchDir = "";
+
+    const code = await runRnDriftCandidate(
+      ["--protocol", "segment", "--sender", "rn-ios", "--sdk-version", "2.25.0"],
+      {
+        repoRoot: fakeRepo,
+        platform: "darwin",
+        tmpDir: tmpBase,
+        startProcess: (name, spec) => {
+          if (name === "install") {
+            observedScratchDir = path.dirname(spec.cwd);
+            setTimeout(() => process.emit("SIGTERM"), 120);
+            return spawnManagedProcess(sleepCommandSpec(spec.cwd));
+          }
+          throw new Error(`Should not advance to ${name}`);
+        },
+        log: () => {},
+        errorLog: () => {},
+      },
+    );
+
+    expect(code).toBe(143);
+    expect(fs.existsSync(observedScratchDir)).toBe(false);
+  });
+});
+
+describe("F4: explicit --sdk-version carries into harness drift --candidate-version without redundant npm lookups", () => {
+  const copyRelabeledFixtures = (srcDir: string, destDir: string, version: string) => {
+    fs.mkdirSync(destDir, { recursive: true });
+    for (const file of fs.readdirSync(srcDir)) {
+      if (!file.endsWith(".json")) continue;
+      const src = path.join(srcDir, file);
+      const dst = path.join(destDir, file);
+      if (file.endsWith(".rows.json")) {
+        fs.copyFileSync(src, dst);
+        continue;
+      }
+      const parsed = JSON.parse(fs.readFileSync(src, "utf8")) as {
+        sender: Record<string, unknown>;
+      };
+      parsed.sender = { ...parsed.sender, version };
+      fs.writeFileSync(dst, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
+    }
+  };
+
+  it("compares explicit --sdk-version 2.25.0 with 0 npm fetches during drift even when registry has 2.26.0 or pinned 2.24.2", async () => {
+    const committedSegDir = path.join(REPO_ROOT, "fixtures/segment/rn-ios/2.24.2/recorded-ios");
+
+    for (const registryVersion of ["2.26.0", "2.24.2"] as const) {
+      let scratchDir = "";
+      let driftFetchCalls = 0;
+      const logs: string[] = [];
+      const errors: string[] = [];
+
+      const code = await runRnDriftCandidate(
+        [
+          "--protocol",
+          "segment",
+          "--sender",
+          "rn-ios",
+          "--sdk-version",
+          "2.25.0",
+          "--no-worker-replay",
+          "--json",
+        ],
+        {
+          repoRoot: REPO_ROOT,
+          platform: "darwin",
+          tmpDir: makeTempDir(`hapsu-f4-${registryVersion}-`),
+          runStep: async (name, spec) => {
+            if (name === "install") {
+              scratchDir = path.dirname(spec.cwd);
+              makeFakeInstalledPkg(spec.cwd, "@segment/analytics-react-native", "2.25.0");
+              return { exitCode: 0, signal: null, stdout: "", stderr: "" };
+            }
+            if (name === "prebuild") {
+              return { exitCode: 0, signal: null, stdout: "", stderr: "" };
+            }
+            if (name === "drift") {
+              expect(spec.args).toContain("--candidate-version");
+              expect(spec.args).toContain("2.25.0");
+              const driftCode = await runDrift(spec.args.slice(2), {
+                fetchImpl: async () => {
+                  driftFetchCalls += 1;
+                  return new Response(JSON.stringify({ version: registryVersion }), {
+                    status: 200,
+                  });
+                },
+              });
+              return { exitCode: driftCode, signal: null, stdout: "", stderr: "" };
+            }
+            throw new Error(`Unexpected step ${name}`);
+          },
+          startProcess: (name) => {
+            if (name === "record") {
+              copyRelabeledFixtures(
+                committedSegDir,
+                path.join(scratchDir, "out/segment/rn-ios/2.25.0/recorded-ios"),
+                "2.25.0",
+              );
+              return {
+                wait: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
+                terminate: async () => undefined,
+              };
+            }
+            return {
+              wait: () => new Promise<StepExecResult>(() => {}),
+              terminate: async () => undefined,
+            };
+          },
+          waitForRecorderReady: async () => ({ ready: true }),
+          log: (l) => logs.push(l),
+          errorLog: (l) => errors.push(l),
+        },
+      );
+
+      expect(code, `registry=${registryVersion}`).toBe(0);
+      expect(errors, `registry=${registryVersion}`).toEqual([]);
+      expect(driftFetchCalls, `0 npm lookups during drift when registry=${registryVersion}`).toBe(
+        0,
+      );
+      const out = JSON.parse(logs.join("\n")) as {
+        verdict: string;
+        driftReport: { results: { verdict: string; latestVersion: string }[] };
+      };
+      expect(out.verdict).toBe("COMPATIBLE");
+      expect(out.driftReport.results[0]?.latestVersion).toBe("2.25.0");
+    }
+  });
+
+  it("still enforces strict provenance validation when candidate fixtures have a mismatched sender.version", async () => {
+    const committedSegDir = path.join(REPO_ROOT, "fixtures/segment/rn-ios/2.24.2/recorded-ios");
+    let scratchDir = "";
+    const logs: string[] = [];
+
+    const code = await runRnDriftCandidate(
+      [
+        "--protocol",
+        "segment",
+        "--sender",
+        "rn-ios",
+        "--sdk-version",
+        "2.25.0",
+        "--no-worker-replay",
+        "--json",
+      ],
+      {
+        repoRoot: REPO_ROOT,
+        platform: "darwin",
+        tmpDir: makeTempDir("hapsu-f4-mismatch-"),
+        runStep: async (name, spec) => {
+          if (name === "install") {
+            scratchDir = path.dirname(spec.cwd);
+            makeFakeInstalledPkg(spec.cwd, "@segment/analytics-react-native", "2.25.0");
+            return { exitCode: 0, signal: null, stdout: "", stderr: "" };
+          }
+          if (name === "prebuild") {
+            return { exitCode: 0, signal: null, stdout: "", stderr: "" };
+          }
+          if (name === "drift") {
+            const driftCode = await runDrift(spec.args.slice(2), {
+              fetchImpl: async () => {
+                throw new Error("registry should not be called");
+              },
+            });
+            return { exitCode: driftCode, signal: null, stdout: "", stderr: "" };
+          }
+          throw new Error(`Unexpected step ${name}`);
+        },
+        startProcess: (name) => {
+          if (name === "record") {
+            // Place fixtures labeled 2.24.9 inside the 2.25.0 candidate dir -> must fail provenance!
+            copyRelabeledFixtures(
+              committedSegDir,
+              path.join(scratchDir, "out/segment/rn-ios/2.25.0/recorded-ios"),
+              "2.24.9",
+            );
+            return {
+              wait: async () => ({ exitCode: 0, signal: null, stdout: "", stderr: "" }),
+              terminate: async () => undefined,
+            };
+          }
+          return {
+            wait: () => new Promise<StepExecResult>(() => {}),
+            terminate: async () => undefined,
+          };
+        },
+        waitForRecorderReady: async () => ({ ready: true }),
+        log: (l) => logs.push(l),
+        errorLog: () => {},
+      },
+    );
+
+    expect(code).toBe(1);
+    const out = JSON.parse(logs.join("\n")) as {
+      verdict: string;
+      driftReport: { results: { verdict: string; detail: string }[] };
+    };
+    expect(out.verdict).toBe("CHECK_ERROR");
+    expect(out.driftReport.results[0]?.detail).toContain('expected sender.version="2.25.0"');
+    expect(out.driftReport.results[0]?.detail).toContain('got "2.24.9"');
   });
 });

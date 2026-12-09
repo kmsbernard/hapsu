@@ -7,7 +7,7 @@ Read-only environment check and a Node/pnpm bootstrap for the Mac recording agen
 | `env-check.sh` | Read-only. Prints one JSON report. Exit 1 when a required item is missing or mismatched. |
 | `bootstrap.sh` | Fixes Node to `.nvmrc` and pnpm to `packageManager`. Dry-run is the default. |
 | `lib.sh` | Pin parsing shared by the two scripts. Sourcing it runs nothing. |
-| `rn-drift-candidate.ts` | Copies the sample RN app into an isolated scratch directory, installs the target RN SDK version, records with `pnpm harness record --unattended`, and runs `pnpm harness drift --candidate-dir` without mutating `fixtures/`. |
+| `rn-drift-candidate.ts` | Copies the sample RN app into an isolated scratch directory, installs the target RN SDK version, records with `pnpm harness record --unattended`, and runs `pnpm harness drift --candidate-dir --candidate-version` without mutating `fixtures/`. |
 
 Both scripts locate the repo from their own path. Run them from anywhere.
 
