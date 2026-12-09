@@ -343,19 +343,13 @@ export async function applyReconcileActions(
       const destinationChanged =
         action.reason === "completed" &&
         targetStateAfterUnblock(afterAdd.labels) !== effectiveTarget;
-      // If a concurrent writer already removed our source state and left a standalone
-      // protected state (e.g., maintainer explicitly set state:needs-human while changing actor),
-      // preserve that hold instead of rolling it back.
-      const replacedByStandaloneProtected =
-        liveStates.length > 0 &&
-        sameStringList(afterStates, [effectiveTarget]) &&
-        PROTECTED_STATES.has(effectiveTarget);
+      // If the second GET shows a standalone protected state (whether the issue started blocked
+      // or had no initial state), preserve that hold instead of rolling it back. Role-only edits
+      // starting from state:blocked still retain state:blocked in afterStates and roll back cleanly.
+      const standaloneProtected =
+        sameStringList(afterStates, [effectiveTarget]) && PROTECTED_STATES.has(effectiveTarget);
       if (afterAdd.state !== "open" || concurrentProtected || destinationChanged) {
-        if (
-          addedTarget &&
-          afterAdd.labels.includes(effectiveTarget) &&
-          !replacedByStandaloneProtected
-        ) {
+        if (addedTarget && afterAdd.labels.includes(effectiveTarget) && !standaloneProtected) {
           await client.removeLabel(action.issue, effectiveTarget);
         }
         skipped.push(action.issue);

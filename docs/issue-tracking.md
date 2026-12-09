@@ -22,7 +22,7 @@ Expected packet headings by issue kind (templates live in `.github/ISSUE_TEMPLAT
 
 - **Milestones (3)**: `G2: Schema Freeze`, `v0 Release`, `Post-v0`.
 - **Epics (6)**: Top-level `kind:epic` issues group all leaf issues via native GitHub **Sub-issues**. Agents should read their assigned leaf issue plus its parent epic rather than scanning every open issue. Do not open a PR directly against an epic.
-- **Dependencies**: Tracked via native GitHub **`Blocked by`** relationships. `.github/workflows/issue-unblock.yml` (`packages/checks/src/issue-unblock.ts`) reconciles the full open board on issue `closed` / `reopened` events, every 6 hours, and on manual dispatch using targeted add-first label mutations (add target state, verify via fresh read, then remove the obsolete state; partial dual-state transitions recover automatically on the next sweep while the required target is unchanged, and agents must exclude `state:needs-human`, `state:in-progress`, and `state:deferred` when querying ready queues):
+- **Dependencies**: Tracked via native GitHub **`Blocked by`** relationships. `.github/workflows/issue-unblock.yml` (`packages/checks/src/issue-unblock.ts`) reconciles the full open board on issue `closed` / `reopened` events, every 6 hours, and on manual dispatch using targeted add-first label mutations (add target state, verify via fresh read, then remove the obsolete state; partial dual-state transitions recover automatically on the next sweep while the required target is unchanged, and agents must exclude `state:blocked`, `state:needs-human`, `state:in-progress`, and `state:deferred` when querying ready queues):
   - When all blockers close with `COMPLETED` (and `docs/gates.json` records `G2: "done"` for G2-blocked work), `state:blocked` moves to `state:ready` (or `state:needs-human` for `actor:human`, `kind:decision`, or `gate`).
   - If a blocker closes as `NOT_PLANNED` or `DUPLICATE`, downstream `state:blocked` or `state:ready` issues move to `state:needs-human` for triage.
   - If a blocker reopens, `state:ready` moves back to `state:blocked` (independent `state:needs-human`, `state:deferred`, and `state:in-progress` holds are preserved).
@@ -52,8 +52,8 @@ Optional operational constraint flags:
 
 ### Agent queues
 
-- Implementer queue: `is:open label:state:ready label:actor:implementer -label:state:needs-human -label:state:in-progress -label:state:deferred`
-- Mac recording queue: `is:open label:state:ready label:actor:mac -label:state:needs-human -label:state:in-progress -label:state:deferred`
+- Implementer queue: `is:open label:state:ready label:actor:implementer -label:state:blocked -label:state:needs-human -label:state:in-progress -label:state:deferred`
+- Mac recording queue: `is:open label:state:ready label:actor:mac -label:state:blocked -label:state:needs-human -label:state:in-progress -label:state:deferred`
 - Maintainer attention queue: `is:open label:state:needs-human`
 
 ## Working an issue
