@@ -38,6 +38,7 @@ import { defaultOptions, type RecordedRequest, startRecorder } from "../recorder
 import { KIT_DIR, loadScenarios, REPO_DIR } from "../recorder/scenarios.ts";
 import { callsChecks } from "./calls.test.ts";
 import { markerChecks } from "./markers.test.ts";
+import { mixpanelH19Checks } from "./mixpanel.test.ts";
 
 const REAL_SEGMENT = "SEGMENT_REAL_WRITE_KEY_9f8e7d";
 const REAL_POSTHOG = "phc_REALREALREALREALREALREALREALREALREAL42";
@@ -1063,10 +1064,12 @@ async function liveChecks(tmp: string): Promise<void> {
       check(
         "--protocol + --sender rn-js writes mixpanel/rn-js/4.1.0/recorded-js with sender.id=rn-js and skips other protocols",
         mpRes.status === 200 &&
+          mpRes.body === "1" &&
           jsFixture?.format === 2 &&
           (jsFixture?.sender as Json)?.id === "rn-js" &&
+          (jsFixture?.response as Json)?.body === 1 &&
           !existsSync(join(jsOut, "segment")),
-        `status=${mpRes.status} exists=${existsSync(jsFixturePath)}`,
+        `status=${mpRes.status} body=${mpRes.body} exists=${existsSync(jsFixturePath)}`,
       );
     } finally {
       await jsRec.close();
@@ -1083,6 +1086,7 @@ async function main() {
     dataChecks();
     callsChecks(check);
     await liveChecks(tmp);
+    await mixpanelH19Checks(check, tmp);
   } finally {
     if (keepTemp) console.log(`kept ${tmp}`);
     else rmSync(tmp, { recursive: true, force: true });

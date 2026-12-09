@@ -1,4 +1,5 @@
 // spec: 6.3.segment-posthog
+// spec: 6.7.requirements
 // One case per cell of the Segment column of the brief's 6.3 mapping table, plus the Segment
 // items of 6.2 "common adapter rules" and the identity_edges send conditions.
 import { NORMALIZATION_VERSION } from "@hapsu/core";
@@ -145,6 +146,28 @@ describe("distinct_id / distinct_id_kind / user_id / anonymous_id", () => {
       expect(row.user_id).toBe(expected.user_id);
     },
   );
+
+  it("numeric userId and anonymousId on identify produce lossless strings and an identify edge", async () => {
+    const { row, edges } = await one({
+      type: "identify",
+      userId: 1234567,
+      anonymousId: 987,
+      traits: { name: "N" },
+    });
+    expect(row.event_kind).toBe("identify");
+    expect(row.event_name).toBe("$identify");
+    expect(row.distinct_id).toBe("1234567");
+    expect(row.distinct_id_kind).toBe("user");
+    expect(row.user_id).toBe("1234567");
+    expect(row.anonymous_id).toBe("987");
+    expect(row.traits).toEqual({ name: "N" });
+    expect(edges).toHaveLength(1);
+    expect(edges[0]).toMatchObject({
+      from_id: "987",
+      to_id: "1234567",
+      edge_type: "identify",
+    });
+  });
 });
 
 describe("original_at / sent_at", () => {
@@ -796,6 +819,184 @@ describe("country_code and context.hapsu.geo (client SDK requests only)", () => 
       { geo: SEOUL },
     );
     expect(row.context.hapsu).toEqual(expected);
+  });
+
+  it("analytics-kotlin: client only on Android (no sender_inferred), unknown on JVM/non-Android", async () => {
+    const android = await one(
+      track({
+        userId: "u1",
+        anonymousId: "a1",
+        context: {
+          library: { name: "analytics-kotlin", version: "1.22.0" },
+          os: { name: "Android", version: "14" },
+        },
+      }),
+      { geo: SEOUL },
+    );
+    expectColumns(android.row, {
+      platform: "android",
+      os_name: "android",
+      country_code: "KR",
+    });
+    expect(android.row.context.hapsu).toEqual({ geo: { city: "Seoul", region: "Seoul" } });
+    expect(android.edges).toEqual([]);
+
+    const jvm = await one(
+      track({
+        userId: "u1",
+        anonymousId: "a1",
+        context: {
+          library: { name: "analytics-kotlin", version: "1.22.0" },
+          os: { name: "Linux", version: "6.8" },
+        },
+      }),
+      { geo: SEOUL },
+    );
+    expectColumns(jvm.row, {
+      platform: "unknown",
+      os_name: "linux",
+      country_code: undefined,
+    });
+    expect(jvm.row.context.hapsu).toBeUndefined();
+    expect(jvm.edges).toEqual([]);
+  });
+
+  it.each([
+    [
+      "batch Android inherited when event omits os",
+      {
+        library: { name: "analytics-kotlin", version: "1.22.0" },
+        os: { name: "Android", version: "14" },
+      },
+      {},
+      { platform: "android", os_name: "android", country_code: "KR", hasGeo: true, edges: 0 },
+    ],
+    [
+      "event Linux overrides batch Android -> unknown (no Geo)",
+      {
+        library: { name: "analytics-kotlin", version: "1.22.0" },
+        os: { name: "Android", version: "14" },
+      },
+      { os: { name: "Linux", version: "6.8" } },
+      { platform: "unknown", os_name: "linux", country_code: undefined, hasGeo: false, edges: 0 },
+    ],
+    [
+      "event Android overrides batch Linux -> explicit client (Geo, no sender_inferred)",
+      {
+        library: { name: "analytics-kotlin", version: "1.22.0" },
+        os: { name: "Linux", version: "6.8" },
+      },
+      { os: { name: "Android", version: "15" } },
+      { platform: "android", os_name: "android", country_code: "KR", hasGeo: true, edges: 0 },
+    ],
+    [
+      "event empty os object overrides batch Android -> unknown (no Geo)",
+      {
+        library: { name: "analytics-kotlin", version: "1.22.0" },
+        os: { name: "Android", version: "14" },
+      },
+      { os: {} },
+      { platform: "unknown", os_name: undefined, country_code: undefined, hasGeo: false, edges: 0 },
+    ],
+    [
+      "event server library overrides batch analytics-kotlin Android -> server + observed edge",
+      {
+        library: { name: "analytics-kotlin", version: "1.22.0" },
+        os: { name: "Android", version: "14" },
+      },
+      { library: { name: "analytics-node", version: "2.0.0" } },
+      { platform: "server", os_name: undefined, country_code: undefined, hasGeo: false, edges: 1 },
+    ],
+  ])(
+    "analytics-kotlin batch vs per-event context precedence: %s",
+    async (_label, batchContext, eventContext, expected) => {
+      const { row, edges } = await one(
+        track({ userId: "u1", anonymousId: "a1", context: eventContext }),
+        { batchContext, geo: SEOUL },
+      );
+      expectColumns(row, {
+        platform: expected.platform,
+        os_name: expected.os_name,
+        country_code: expected.country_code,
+      });
+      expect(row.context.hapsu).toEqual(
+        expected.hasGeo ? { geo: { city: "Seoul", region: "Seoul" } } : undefined,
+      );
+      expect(edges).toHaveLength(expected.edges);
+      if (expected.edges === 1) expect(edges[0]).toMatchObject({ edge_type: "observed" });
+    },
+  );
+
+  it("unlisted library mobile-payload fallback stamps sender_inferred even without cf geo and cannot be spoofed", async () => {
+    const withGeo = await one(
+      track({
+        context: {
+          library: { name: "custom-mobile", version: "1.0.0" },
+          os: { name: "iOS", version: "18.1" },
+          device: { model: "iPhone16,2" },
+          hapsu: { sender_inferred: false },
+        },
+      }),
+      { geo: SEOUL },
+    );
+    expectColumns(withGeo.row, { platform: "ios", country_code: "KR" });
+    expect(withGeo.row.context.hapsu).toEqual({
+      geo: { city: "Seoul", region: "Seoul" },
+      sender_inferred: true,
+    });
+
+    const withoutGeo = await one(
+      track({
+        context: {
+          library: { name: "custom-mobile", version: "1.0.0" },
+          os: { name: "Android", version: "15" },
+          device: { id: "dev-123" },
+        },
+      }),
+      { geo: null },
+    );
+    expectColumns(withoutGeo.row, { platform: "android", country_code: undefined });
+    expect(withoutGeo.row.context.hapsu).toEqual({ sender_inferred: true });
+
+    const spoofedUnknown = await one(
+      track({
+        context: {
+          library: { name: "custom-desktop", version: "1.0.0" },
+          os: { name: "Linux" },
+          device: { model: "x86_64" },
+          hapsu: { sender_inferred: true },
+        },
+      }),
+      { geo: SEOUL },
+    );
+    expectColumns(spoofedUnknown.row, { platform: "unknown", country_code: undefined });
+    expect(spoofedUnknown.row.context.hapsu).toBeUndefined();
+  });
+
+  it("known server SDK with spoofed mobile OS + device model stays server (no Geo, device columns NULL, emits observed edge)", async () => {
+    const { row, edges } = await one(
+      track({
+        userId: "u1",
+        anonymousId: "a1",
+        context: {
+          library: { name: "analytics-node", version: "2.0.0" },
+          os: { name: "iOS", version: "18.1" },
+          app: { version: "1.0.0" },
+          device: { model: "iPhone16,2", id: "dev-1" },
+        },
+      }),
+      { geo: SEOUL },
+    );
+    expectColumns(row, {
+      platform: "server",
+      os_name: undefined,
+      os_version: undefined,
+      app_version: undefined,
+      country_code: undefined,
+    });
+    expect(row.context.hapsu).toBeUndefined();
+    expect(edges).toHaveLength(1);
+    expect(edges[0]).toMatchObject({ edge_type: "observed" });
   });
 });
 

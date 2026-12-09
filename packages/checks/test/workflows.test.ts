@@ -133,7 +133,7 @@ describe("workflow fail-closed secrets and drift issues", () => {
     }
   });
 
-  it("opens the sdk-drift issue on UPDATE_AVAILABLE while the schedule stays version-only", () => {
+  it("opens the sdk-drift issue on UPDATE_AVAILABLE and NATIVE_UPDATE_DUE while the schedule stays version-only", () => {
     const driftWorkflow = workflow("harness-drift.yml");
     const run = driftWorkflow.steps.find((step) => step.id === "drift");
     expect(run?.run).toContain("--check-versions-only");
@@ -144,7 +144,12 @@ describe("workflow fail-closed secrets and drift issues", () => {
     expect(script).toBeTruthy();
     const driftTs = readFileSync(path.join(repoRoot, "harness/core/drift.ts"), "utf8");
     expect(issueVerdicts(script ?? "")).toEqual(issueVerdicts(driftTs));
-    expect(issueVerdicts(driftTs)).toEqual(["UPDATE_AVAILABLE", "NEEDS_REVIEW", "BROKEN"]);
+    expect(issueVerdicts(driftTs)).toEqual([
+      "UPDATE_AVAILABLE",
+      "NATIVE_UPDATE_DUE",
+      "NEEDS_REVIEW",
+      "BROKEN",
+    ]);
     expect(script).toContain("report.needsIssue");
     expect(script).toContain("ISSUE_VERDICTS.includes");
   });

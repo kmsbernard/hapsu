@@ -1,0 +1,30 @@
+{
+  "calls": [
+    {
+      "marker": "all-call-types#1",
+      "kind": "track",
+      "name": "order_completed",
+      "user": "ph-f2-user"
+    },
+    {
+      "kind": "identify",
+      "user": "ph-f2-user",
+      "edge": true
+    },
+    {
+      "marker": "all-call-types#3",
+      "kind": "screen",
+      "name": "홈",
+      "user": "ph-f2-user"
+    },
+    {
+      "marker": "all-call-types#4",
+      "kind": "group"
+    },
+    {
+      "kind": "alias",
+      "user": "ph-f2-anon",
+      "edge": true
+    }
+  ]
+}

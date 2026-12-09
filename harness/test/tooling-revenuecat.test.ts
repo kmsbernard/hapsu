@@ -248,7 +248,7 @@ describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
     const segInv = await buildProtocolInventory(segmentManifest);
     const segPy = segInv.senders.find((s) => s.senderId === "python");
     expect(segPy?.wireKeyPaths.some((p) => p.path === "batch[].properties.revenue")).toBe(true);
-    expect(segPy?.wireKeyPaths.some((p) => p.path === "batch[].traits.email")).toBe(true);
+    expect(segPy?.wireKeyPaths.some((p) => p.path === "batch[].traits.plan")).toBe(true);
 
     const rcInv = await buildProtocolInventory(revenuecatManifest);
     expect(rcInv.senders[0]?.ingestFixtures).toBe(11);

@@ -1,0 +1,36 @@
+{
+  "format": 2,
+  "scenario": "batch-all-types-gzip",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "python",
+    "package": "segment-analytics-python",
+    "version": "2.4.0"
+  },
+  "received_at": "2026-12-09T11:53:47.052Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/v1/batch",
+    "query": "",
+    "headers": {
+      "user-agent": "analytics-python/2.4.0",
+      "content-type": "application/json",
+      "authorization": "Basic RkFLRV9XUklURV9LRVlfcHl0aG9uOg==",
+      "content-encoding": "gzip"
+    },
+    "body_base64": "H4sIAEtBGWsC/9WWXU/bMBSG/0rl25HMTtI26R3aOglxsQmQpmlFyHVOg0XiWP5gdCj/fXaS8bEtFCiC7qap7eP3nPPkTeJrtKSGnaPZ6Ps14sJAoajhtdBu5rrZGyEqarGuaqsPcjeFNBRB8TPws8itGl6BNrSSfi3C0SQgUYCzE0Jm43iWTMJxQt5hPMPYR7PaJbgyXhqVfKmoWrf/Ba3AC1BBy7XhTAdybc67DJegtKun1Q+TEKPGV2XWst3BcxCGr9Y+0mpQ94r0E22RinLTNoRkSVspqWrkdVz1mhZwb9uNpgt4DhOnLUEZDl1KBZcgrK+WZGGWuQBuoNIdcX1hW4WAoOa02Qoo77fEIQ4JicOpD9iO8jDRHr8jyy78hO/Rl4E+qxzU6ENdyRIM5GiAcbfxRQA3b2jDG0DCluWDXI55IawcHRuqNmHp+nwkmz7xH55bWIYZWdg8SVMv78YAiRuPY+Zzi9q0dQq6sBjD6hJGCxthEvvLlMRoJ6A+3nULS9kSuy5TwlwLbJK4Zpcp84M8jZn7XaXZw9Qd1oBqxvmjbZml0x21IyJRnIwn04epHYGslRnNr/xlkymFrUBxtp0vJTX+U4Pey+c4jLqkdQsHfayZfmXXScelfXZ66S+OBhfFELU2/GVgbceqF387Un0BQ5ACK3xgvh0sQ5dedwWd0P+ESzMFIO5ay72uJkk65Kw+/mm4nsajULWVXdJaFUH2Wo/a7UHtt+o+qwDdPfG1pQ2h6RYHyUh3FuO7dpTd6A9acqqHOr5Z/PuuN6d7PkyYffPvlqYhTtIoim+7+qHc2fQQ2lfsp/3D+dnXo4OT+dnh/NtZ30bzC2Efrm8xDAAA",
+    "body_text": "{\"batch\": [{\"integrations\": {}, \"anonymousId\": \"seg-gz-anon\", \"timestamp\": \"2026-12-09T11:53:46.541+00:00\", \"context\": {\"library\": {\"name\": \"analytics-python\", \"version\": \"2.4.0\"}}, \"type\": \"identify\", \"userId\": \"seg-gz-user\", \"traits\": {\"plan\": \"pro\"}, \"messageId\": \"seg-gz-identify\"}, {\"integrations\": {}, \"anonymousId\": \"seg-gz-anon\", \"properties\": {\"revenue\": 19.99, \"items\": [{\"sku\": \"s-1\"}]}, \"timestamp\": \"2026-12-09T11:53:46.541+00:00\", \"context\": {\"ip\": \"203.0.113.7\", \"library\": {\"name\": \"analytics-python\", \"version\": \"2.4.0\"}}, \"userId\": \"seg-gz-user\", \"type\": \"track\", \"event\": \"Order Completed\", \"messageId\": \"seg-gz-track\"}, {\"integrations\": {}, \"anonymousId\": \"seg-gz-anon\", \"properties\": {}, \"timestamp\": \"2026-12-09T11:53:46.541+00:00\", \"context\": {\"library\": {\"name\": \"analytics-python\", \"version\": \"2.4.0\"}}, \"userId\": null, \"type\": \"track\", \"event\": \"Signup Started\", \"messageId\": \"seg-gz-track-anon\"}, {\"integrations\": {}, \"anonymousId\": null, \"properties\": {\"\\uc0c1\\ud488\": \"\\ucee4\\ud53c\", \"note\": \"na\\u00efve \\u2013 \\u2713\"}, \"timestamp\": \"2026-12-09T11:53:46.541+00:00\", \"context\": {\"library\": {\"name\": \"analytics-python\", \"version\": \"2.4.0\"}}, \"userId\": \"seg-gz-user\", \"type\": \"track\", \"event\": \"\\uacb0\\uc81c \\uc644\\ub8cc \\ud83c\\udf89\", \"messageId\": \"seg-gz-track-non-ascii\"}, {\"integrations\": {}, \"anonymousId\": \"987\", \"properties\": {}, \"timestamp\": \"2026-12-09T11:53:46.541+00:00\", \"context\": {\"library\": {\"name\": \"analytics-python\", \"version\": \"2.4.0\"}}, \"userId\": \"1234567\", \"type\": \"track\", \"event\": \"Report Exported\", \"messageId\": \"seg-gz-track-numeric\"}, {\"integrations\": {}, \"anonymousId\": null, \"properties\": {\"path\": \"/p\"}, \"timestamp\": \"2026-12-09T11:53:46.541+00:00\", \"category\": \"Docs\", \"context\": {\"library\": {\"name\": \"analytics-python\", \"version\": \"2.4.0\"}}, \"userId\": \"seg-gz-user\", \"type\": \"page\", \"name\": \"Pricing\", \"messageId\": \"seg-gz-page\"}, {\"integrations\": {}, \"anonymousId\": null, \"properties\": {\"path\": \"/\"}, \"timestamp\": \"2026-12-09T11:53:46.541+00:00\", \"category\": null, \"context\": {\"library\": {\"name\": \"analytics-python\", \"version\": \"2.4.0\"}}, \"userId\": \"seg-gz-user\", \"type\": \"page\", \"name\": null, \"messageId\": \"seg-gz-page-unnamed\"}, {\"integrations\": {}, \"anonymousId\": null, \"properties\": {\"tab\": \"feed\"}, \"timestamp\": \"2026-12-09T11:53:46.541+00:00\", \"category\": null, \"context\": {\"library\": {\"name\": \"analytics-python\", \"version\": \"2.4.0\"}}, \"userId\": \"seg-gz-user\", \"type\": \"screen\", \"name\": \"\\ud648\", \"messageId\": \"seg-gz-screen\"}, {\"integrations\": {}, \"anonymousId\": null, \"timestamp\": \"2026-12-09T11:53:46.541+00:00\", \"groupId\": \"org-9\", \"context\": {\"library\": {\"name\": \"analytics-python\", \"version\": \"2.4.0\"}}, \"userId\": \"seg-gz-user\", \"traits\": {\"name\": \"Acme\"}, \"type\": \"group\", \"messageId\": \"seg-gz-group\"}, {\"integrations\": {}, \"previousId\": \"seg-gz-anon\", \"timestamp\": \"2026-12-09T11:53:46.541+00:00\", \"context\": {\"library\": {\"name\": \"analytics-python\", \"version\": \"2.4.0\"}}, \"userId\": \"seg-gz-user\", \"type\": \"alias\", \"messageId\": \"seg-gz-alias\", \"anonymousId\": null}], \"sentAt\": \"2026-12-09T11:53:47.048223+00:00\", \"writeKey\": \"FAKE_WRITE_KEY_python\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "success": true
+    }
+  }
+}

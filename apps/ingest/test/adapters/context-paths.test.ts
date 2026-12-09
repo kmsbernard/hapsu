@@ -9,6 +9,7 @@ import {
   GROUP_TYPE_PATH,
   IP_PATH,
   PAGE_TITLE_PATH,
+  SENDER_INFERRED_PATH,
 } from "../../src/adapters/posthog/context-keys.ts";
 
 // The context paths @hapsu/schema documents (and get_schema shows agents) are the ones the
@@ -67,6 +68,12 @@ describe("documented context paths", () => {
       expect(geo?.posthog).toBe("added by Hapsu");
       expect(geo?.segment).toBe("added by Hapsu");
     }
+    const senderInferred = byPath.get(SENDER_INFERRED_PATH.join("."));
+    expect(senderInferred?.type).toBe("boolean");
+    expect(senderInferred?.posthog).toBe("added by Hapsu");
+    expect(senderInferred?.segment).toBe("added by Hapsu");
+    expect(senderInferred?.mixpanel).toBeNull();
+    expect(senderInferred?.pii).toBe("none");
   });
 
   it("documents no PostHog source the adapter does not write", () => {
@@ -77,6 +84,7 @@ describe("documented context paths", () => {
       GROUP_TYPE_PATH.join("."),
       PAGE_TITLE_PATH.join("."),
       IP_PATH.join("."),
+      SENDER_INFERRED_PATH.join("."),
       ...["region", "city"].map((leaf) => [...GEO_PATH, leaf].join(".")),
     ]);
     for (const p of documented) {

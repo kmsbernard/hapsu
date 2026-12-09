@@ -1,3 +1,4 @@
+# spec: 6.7.requirements
 """GDPR batch job against a local SQLite catalog (no Cloudflare account)."""
 
 from __future__ import annotations
@@ -1047,13 +1048,13 @@ def test_streaming_rewrite_handles_multi_batch_deletes_tombstones_and_skip_proje
     assert not any(r["event_id"].startswith("del-") for r in ev_after)
     assert not any(day_all_deleted.isoformat() in p for p in write_calls)
     assert [cols for _t, path, cols in scan_calls if path in all_deleted_paths] == [
-        ("project_id", "distinct_id", "user_id")
+        ("project_id", "distinct_id", "distinct_id_kind", "user_id")
     ]
     # Skipped day: all 30 kept rows remain, no replacement written, and ONLY predicate columns scanned per file.
     assert sum(1 for r in ev_after if r["event_id"].startswith("keep-")) == 30
     assert not any(day_skipped.isoformat() in p for p in write_calls)
     assert [cols for _t, path, cols in scan_calls if path in skipped_paths] == [
-        ("project_id", "distinct_id", "user_id")
+        ("project_id", "distinct_id", "distinct_id_kind", "user_id")
     ]
     # Shared-device tombstone on identity_edges still intact via streaming path.
     ed_after = edges.refresh().scan().to_arrow().to_pylist()
@@ -1366,3 +1367,147 @@ def test_carry_over_sole_anon_survives_incoming_identify_end_to_end(tables, make
     second = gdpr.run(make_ctx(), now=later(4))
     assert second["ok"] is True, second
     assert "late-sole" not in event_ids(events)
+
+
+def test_group_actor_scoping_end_to_end(tables, make_ctx):
+    """Decision #20 (#77): erasing a user whose ID equals a synthetic group actor deletes the
+    user's own rows (including Segment `group` and PostHog JS/RN `$groupidentify` carrying a
+    real person's `distinct_id`), preserves `distinct_id_kind = 'group'` rows in both closed and
+    open partitions, does not rewrite a closed partition containing only colliding group rows,
+    and does not trigger carry-over for an open partition containing only colliding group rows."""
+    events = tables["events"]
+    ph_group_actor = "$company_acme"
+    mp_group_actor = '$group:["company","acme"]'
+
+    # Closed partition (OLD): user rows + real-person group rows + colliding synthetic group rows.
+    events.append(
+        records(
+            events,
+            [
+                {
+                    "__ingest_ts": at(OLD, 14, 0),
+                    "project_id": "p1",
+                    "event_id": "ev-ph-synthetic-group",
+                    "event_kind": "group",
+                    "event_name": "$groupidentify",
+                    "distinct_id": ph_group_actor,
+                    "distinct_id_kind": "group",
+                    "source_protocol": "posthog",
+                },
+                {
+                    "__ingest_ts": at(OLD, 14, 1),
+                    "project_id": "p1",
+                    "event_id": "ev-mp-synthetic-group",
+                    "event_kind": "group",
+                    "event_name": "$groupidentify",
+                    "distinct_id": mp_group_actor,
+                    "distinct_id_kind": "group",
+                    "source_protocol": "mixpanel",
+                },
+                {
+                    "__ingest_ts": at(OLD, 14, 2),
+                    "project_id": "p1",
+                    "event_id": "ev-ph-colliding-user-track",
+                    "event_kind": "track",
+                    "event_name": "Order Completed",
+                    "distinct_id": ph_group_actor,
+                    "distinct_id_kind": "user",
+                    "user_id": ph_group_actor,
+                    "source_protocol": "posthog",
+                },
+                {
+                    "__ingest_ts": at(OLD, 14, 3),
+                    "project_id": "p1",
+                    "event_id": "ev-mp-colliding-user-track",
+                    "event_kind": "track",
+                    "event_name": "Order Completed",
+                    "distinct_id": mp_group_actor,
+                    "distinct_id_kind": "user",
+                    "user_id": mp_group_actor,
+                    "source_protocol": "mixpanel",
+                },
+                {
+                    "__ingest_ts": at(OLD, 14, 4),
+                    "project_id": "p1",
+                    "event_id": "ev-segment-real-person-group",
+                    "event_kind": "group",
+                    "event_name": "$groupidentify",
+                    "distinct_id": ph_group_actor,
+                    "distinct_id_kind": "user",
+                    "user_id": ph_group_actor,
+                    "source_protocol": "segment",
+                },
+                {
+                    "__ingest_ts": at(OLD, 14, 5),
+                    "project_id": "p1",
+                    "event_id": "ev-posthog-js-real-person-group",
+                    "event_kind": "group",
+                    "event_name": "$groupidentify",
+                    "distinct_id": ph_group_actor,
+                    "distinct_id_kind": "unknown",
+                    "source_protocol": "posthog",
+                },
+            ],
+        )
+    )
+
+    # Separate closed partition containing ONLY a colliding synthetic group row: must NOT be rewritten.
+    group_only_day = at(OLD.replace(month=9), 5)
+    events.append(
+        records(
+            events,
+            [
+                {
+                    "__ingest_ts": group_only_day,
+                    "project_id": "p1",
+                    "event_id": "ev-group-only-closed-day",
+                    "event_kind": "group",
+                    "event_name": "$groupidentify",
+                    "distinct_id": ph_group_actor,
+                    "distinct_id_kind": "group",
+                    "source_protocol": "posthog",
+                }
+            ],
+        )
+    )
+    untouched_group_only_files = {
+        p for p in live_file_paths(events) if "2026-09" in p or "__ingest_ts_day=2026-09" in p
+    }
+    assert untouched_group_only_files
+
+    # Open partition containing ONLY a colliding synthetic group row: must NOT trigger carry-over.
+    events.append(
+        records(
+            events,
+            [
+                {
+                    "__ingest_ts": at(OPEN, 16),
+                    "project_id": "p1",
+                    "event_id": "ev-group-only-open-day",
+                    "event_kind": "group",
+                    "event_name": "$groupidentify",
+                    "distinct_id": ph_group_actor,
+                    "distinct_id_kind": "group",
+                    "source_protocol": "posthog",
+                }
+            ],
+        )
+    )
+
+    q = queue_doc(("req-ph", "p1", ph_group_actor), ("req-mp", "p1", mp_group_actor))
+    out = gdpr.run(make_ctx(), queue_file=q, now=NOW)
+    assert out["ok"] is True, out
+    assert out["report"]["tables"]["events"]["rows_deleted"] == 4
+    assert out["report"]["deferred"] == []
+    assert out["report"]["carry_over"] is False
+
+    remaining = event_ids(events)
+    assert "ev-ph-synthetic-group" in remaining
+    assert "ev-mp-synthetic-group" in remaining
+    assert "ev-group-only-closed-day" in remaining
+    assert "ev-group-only-open-day" in remaining
+    assert "ev-ph-colliding-user-track" not in remaining
+    assert "ev-mp-colliding-user-track" not in remaining
+    assert "ev-segment-real-person-group" not in remaining
+    assert "ev-posthog-js-real-person-group" not in remaining
+    assert untouched_group_only_files <= live_file_paths(events)

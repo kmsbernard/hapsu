@@ -38,7 +38,17 @@ export interface DecodedRequest {
 
 /** Minimal event summary extracted from a decoded wire request before normalization. */
 export interface WireEvent {
+  /**
+   * Canonical client-issued wire event ID that the adapter must preserve as `event_id`.
+   * Omit when the wire record carries no canonical ID so Layer 1 expects a generated `h1:`/`r1:` ID.
+   */
   readonly id?: string | undefined;
+  /**
+   * Optional transport/recorder-only correlation ID used by recorders for resend, attempt, and
+   * origin tracking when a wire record has no canonical `event_id`. Ignored by Layer 1 canonical
+   * event-ID preservation checks.
+   */
+  readonly correlationId?: string | undefined;
   readonly kind?: string | undefined;
   readonly name?: string | undefined;
 }
@@ -144,6 +154,11 @@ export interface WireSpec {
   render?:
     | ((calls: readonly Call[], ctx: RenderContext) => Promise<RawRequest> | RawRequest)
     | undefined;
+  /**
+   * Optional per-request default replay expectations layered between `sender.expect`
+   * and an individual fixture's `expect` block (§7.1–7.2).
+   */
+  defaultExpect?(request: RawRequest, sender?: Sender): Partial<FixtureExpect> | undefined;
 }
 
 /** Default or per-fixture expectations for Layer 1 replay (§7.1–7.2). */

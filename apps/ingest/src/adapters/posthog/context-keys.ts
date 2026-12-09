@@ -121,6 +121,8 @@ export const DIRECT_REFERRER = "$direct";
 export const CURRENT_VIEW_NAME_PATH: readonly string[] = ["hapsu", "current_view_name"];
 /** Context path of Hapsu's network-location enrichment. */
 export const GEO_PATH: readonly string[] = ["hapsu", "geo"];
+/** Context path marking that an unlisted sender was inferred as client via mobile payload signals. */
+export const SENDER_INFERRED_PATH: readonly string[] = ["hapsu", "sender_inferred"];
 /** `$groupidentify`: the group being described. Same path as Segment's `groupId`. */
 export const GROUP_ID_PATH: readonly string[] = ["groupId"];
 /** `$groupidentify`: the type of the group being described. Segment groups are untyped. */

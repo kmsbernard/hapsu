@@ -1,3 +1,4 @@
+// spec: 6.7.requirements
 // The per-key byte quota (src/quota/): the object's accounting, the isolate gate's chunked
 // reservations, period rollover, concurrency and the failure modes, against the real
 // SQLite-backed Durable Object in the Workers runtime. Each QuotaGate stands in for one isolate.

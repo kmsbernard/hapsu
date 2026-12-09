@@ -39,20 +39,26 @@ async function replay(fixture: Fixture, receivedAt: string): Promise<NormalizeRe
   return result;
 }
 
-function firstEvent(fixture: Fixture): Record<string, unknown> {
+function batchEvents(fixture: Fixture): Record<string, unknown>[] {
   const body = JSON.parse(fixture.request.body_text ?? "null") as {
     batch: Record<string, unknown>[];
   };
-  return body.batch[0] as Record<string, unknown>;
+  return body.batch;
 }
 
 // ---------------------------------------------------------------------------------------------
 // posthog-python 7.91.4 (recorded)
 
-const PY_RECEIVED = "2026-11-28T18:32:58.000Z";
-const PY_HOST_PROPS = {
+const PY_GZIP_RECEIVED = "2026-11-28T18:32:58.000Z";
+const PY_GZIP_HOST_PROPS = {
   $python_runtime: "CPython",
   $python_version: "3.12.13",
+  $geoip_disable: true,
+  $is_server: true,
+};
+const PY_HOST_PROPS = {
+  $python_runtime: "CPython",
+  $python_version: "3.11.15",
   $geoip_disable: true,
   $is_server: true,
 };
@@ -63,12 +69,13 @@ const PY_HOST_OS = { os: { name: "Mac OS X", version: "27.2.1" } };
 function pythonRow(row: Partial<EventsRow> & Pick<EventsRow, "event_id">): EventsRow {
   return {
     project_id: PROJECT,
-    received_at: "2026-11-28T18:32:58.000000Z",
-    occurred_at: "2026-11-28T18:32:58.000000Z",
+    received_at: "2026-12-09T11:53:52.217000Z",
+    occurred_at: "2026-12-09T11:53:52.217000Z",
+    sent_at: "2026-12-09T11:53:52.216011Z",
     time_basis: "corrected",
     event_kind: "track",
     event_name: "",
-    distinct_id: "user-42",
+    distinct_id: "ph-plain-user",
     distinct_id_kind: "unknown",
     platform: "server",
     properties: {},
@@ -85,36 +92,194 @@ describe("posthog-python 7.91.4 fixture replay", () => {
   it("routes every recorded request to an ingest or aux route", () => {
     for (const fixture of Object.values(PYTHON_FIXTURES) as Fixture[]) {
       const routes =
-        fixture.request.path === "/batch/" ? posthogAdapter.ingestRoutes : posthogAdapter.auxRoutes;
-      const known = routes.some(
-        (r) => r.method === fixture.request.method && r.path === fixture.request.path,
-      );
+        fixture.request.path === "/batch/" || fixture.request.path === "/i/v0/ai/batch/"
+          ? posthogAdapter.ingestRoutes
+          : posthogAdapter.auxRoutes;
+      const known = routes.some((r) => {
+        if (r.method !== fixture.request.method) return false;
+        const pattern = new RegExp(`^${r.path.replace(/:[^/]+/g, "[^/]+")}$`);
+        return pattern.test(fixture.request.path);
+      });
       expect(known, `${fixture.request.method} ${fixture.request.path}`).toBe(true);
     }
   });
 
-  it("capture: host OS moves to context, device columns stay NULL, no Geo", async () => {
-    const result = await replay(PYTHON_FIXTURES.capture, PY_RECEIVED);
-    expect(result).toEqual({
-      events: [
-        pythonRow({
-          event_id: "34f2b8e7-61dc-4b7e-8183-70a280e6a54b",
-          occurred_at: "2026-11-28T18:32:57.999886Z",
-          original_at: "2026-11-28T18:32:57.227407Z",
-          sent_at: "2026-11-28T18:32:57.227521Z",
-          event_name: "order_completed",
-          properties: { order_id: "o-1", amount: 12000, currency: "KRW", ...PY_HOST_PROPS },
-          context: { ...PY_HOST_OS, ...PY_LIBRARY },
-        }),
-      ],
-      identityEdges: [],
-      identityEdgeEventIndices: [],
-      rejected: [],
-      discarded: {},
-    });
+  it("batch-all-call-types-plain-01: normalizes every capture-side call type, server platform, no Geo", async () => {
+    const fixture = PYTHON_FIXTURES.batchAllTypes;
+    const result = await replay(fixture, fixture.received_at);
+    const exceptionInput = batchEvents(fixture).find((e) => e.event === "$exception")
+      ?.properties as Record<string, unknown>;
+
+    expect(result.rejected).toEqual([]);
+    expect(result.discarded).toEqual({});
+    expect(result.events).toEqual([
+      pythonRow({
+        event_id: "02004b4d-aedf-5fe7-a0fe-16dfcb12e710",
+        occurred_at: "2026-12-09T11:53:52.214666Z",
+        original_at: "2026-12-09T11:53:52.213677Z",
+        event_name: "order_completed",
+        properties: { amount: 12000, currency: "KRW", ...PY_HOST_PROPS },
+        context: { ...PY_HOST_OS, ...PY_LIBRARY },
+      }),
+      pythonRow({
+        event_id: "76e971e3-081b-5af3-9d0f-dbc140288dfe",
+        occurred_at: "2026-12-09T11:53:52.214848Z",
+        original_at: "2026-12-09T11:53:52.213859Z",
+        event_name: "report_exported",
+        session_id: "ph-plain-sess",
+        properties: { $session_id: "ph-plain-sess", ...PY_HOST_PROPS },
+        context: { ...PY_HOST_OS, ...PY_LIBRARY, hapsu: { groups: { company: "acme" } } },
+      }),
+      pythonRow({
+        event_id: "38721c74-285f-5ef8-aacd-49e8bd2f15a0",
+        occurred_at: "2026-12-09T11:53:52.215030Z",
+        original_at: "2026-12-09T11:53:52.214041Z",
+        event_name: "cron_ran",
+        distinct_id: "229d3d75-3f93-48a4-8b49-c339eb93bdb7",
+        properties: { job: "ttl", $process_person_profile: false, ...PY_HOST_PROPS },
+        context: { ...PY_HOST_OS, ...PY_LIBRARY },
+      }),
+      pythonRow({
+        event_id: "3acfdd07-7f66-59b2-bf79-d72fd49720d6",
+        occurred_at: "2026-12-09T11:53:52.215223Z",
+        original_at: "2026-12-09T11:53:52.214234Z",
+        event_name: "invoice_paid",
+        distinct_id: "1234567",
+        properties: PY_HOST_PROPS,
+        context: { ...PY_HOST_OS, ...PY_LIBRARY },
+      }),
+      pythonRow({
+        event_id: "91c38467-7bf8-5a8a-8070-2014dcef2845",
+        occurred_at: "2026-12-09T11:53:52.215371Z",
+        original_at: "2026-12-09T11:53:52.214382Z",
+        event_name: "결제_완료 🎉",
+        properties: { 상품: "커피", note: "naïve – ✓", ...PY_HOST_PROPS },
+        context: { ...PY_HOST_OS, ...PY_LIBRARY },
+      }),
+      pythonRow({
+        event_id: "1c5b8c7c-ba3d-5e4f-a6c0-6082d6e878ba",
+        occurred_at: "2026-12-09T11:53:52.215414Z",
+        original_at: "2026-12-09T11:53:52.214425Z",
+        event_name: "$set",
+        properties: { $geoip_disable: true, $is_server: true },
+        traits: { plan: "pro" },
+        context: PY_LIBRARY,
+      }),
+      pythonRow({
+        event_id: "2adf78b0-80dd-5c64-be22-fd216a4e5037",
+        occurred_at: "2026-12-09T11:53:52.215432Z",
+        original_at: "2026-12-09T11:53:52.214443Z",
+        event_name: "$set_once",
+        properties: {
+          $geoip_disable: true,
+          $is_server: true,
+          $set_once: { first_seen: "2026-11-01" },
+        },
+        context: PY_LIBRARY,
+      }),
+      pythonRow({
+        event_id: "575b8c1b-3eae-5abf-a2d3-9dfd7cdb3ae6",
+        occurred_at: "2026-12-09T11:53:52.215457Z",
+        original_at: "2026-12-09T11:53:52.214468Z",
+        event_kind: "group",
+        event_name: "$groupidentify",
+        distinct_id: "7d3503ca-fc46-4098-be2b-0f6a661e48a7",
+        properties: { $geoip_disable: true, $is_server: true },
+        traits: { name: "Acme" },
+        context: { ...PY_LIBRARY, groupId: "acme", hapsu: { group_type: "company" } },
+      }),
+      pythonRow({
+        event_id: "74f14374-f3b5-570b-9b7e-d9a841283d46",
+        occurred_at: "2026-12-09T11:53:52.215472Z",
+        original_at: "2026-12-09T11:53:52.214483Z",
+        event_kind: "alias",
+        event_name: "$create_alias",
+        distinct_id: "ph-plain-anon",
+        properties: {
+          distinct_id: "ph-plain-anon",
+          alias: "ph-plain-user",
+          $geoip_disable: true,
+          $is_server: true,
+        },
+        context: PY_LIBRARY,
+      }),
+      pythonRow({
+        event_id: "b39be1ef-6798-534e-a6ac-cd07b7bbf950",
+        occurred_at: "2026-12-09T11:53:52.215555Z",
+        original_at: "2026-12-09T11:53:52.214566Z",
+        event_kind: "identify",
+        event_name: "$identify",
+        distinct_id_kind: "user",
+        user_id: "ph-plain-user",
+        anonymous_id: "ph-plain-anon",
+        properties: { $anon_distinct_id: "ph-plain-anon", ...PY_HOST_PROPS },
+        traits: { plan: "pro" },
+        context: { ...PY_HOST_OS, ...PY_LIBRARY },
+      }),
+      pythonRow({
+        event_id: "4430d8fb-2085-5b49-8227-45238512fca9",
+        occurred_at: "2026-12-09T11:53:52.215726Z",
+        original_at: "2026-12-09T11:53:52.214737Z",
+        event_kind: "screen",
+        event_name: "$screen",
+        view_name: "홈",
+        properties: PY_HOST_PROPS,
+        context: { ...PY_HOST_OS, ...PY_LIBRARY },
+      }),
+      pythonRow({
+        event_id: "f69ea388-bbb5-5877-b347-b1fdab025879",
+        occurred_at: "2026-12-09T11:53:52.216448Z",
+        original_at: "2026-12-09T11:53:52.215459Z",
+        event_name: "$exception",
+        properties: {
+          $exception_list: exceptionInput.$exception_list,
+          $exception_level: "error",
+          ...PY_HOST_PROPS,
+        },
+        context: { ...PY_HOST_OS, ...PY_LIBRARY },
+      }),
+      pythonRow({
+        event_id: "7316328a-964e-5a25-bead-16adb7192f54",
+        occurred_at: "2026-12-09T11:53:52.216904Z",
+        original_at: "2026-12-09T11:53:52.215915Z",
+        event_name: "context_event",
+        distinct_id: "ph-plain-ctx-user",
+        properties: {
+          request_path: "/checkout",
+          $context_tags: ["request_path"],
+          ...PY_HOST_PROPS,
+        },
+        context: { ...PY_HOST_OS, ...PY_LIBRARY },
+      }),
+    ]);
+
+    expect(result.identityEdges).toEqual<IdentityEdgesRow[]>([
+      {
+        project_id: PROJECT,
+        from_id: "ph-plain-user",
+        to_id: "ph-plain-anon",
+        received_at: "2026-12-09T11:53:52.217000Z",
+        occurred_at: "2026-12-09T11:53:52.215472Z",
+        event_id: "74f14374-f3b5-570b-9b7e-d9a841283d46",
+        edge_type: "alias",
+        source_protocol: "posthog",
+        normalization_version: NORMALIZATION_VERSION,
+      },
+      {
+        project_id: PROJECT,
+        from_id: "ph-plain-anon",
+        to_id: "ph-plain-user",
+        received_at: "2026-12-09T11:53:52.217000Z",
+        occurred_at: "2026-12-09T11:53:52.215555Z",
+        event_id: "b39be1ef-6798-534e-a6ac-cd07b7bbf950",
+        edge_type: "identify",
+        source_protocol: "posthog",
+        normalization_version: NORMALIZATION_VERSION,
+      },
+    ]);
   });
 
-  it("capture with gzip: the shell's encoding is gzip; a future timestamp resets", async () => {
+  it("capture_gzip-1: the shell's encoding is gzip; a future timestamp resets", async () => {
     const fixture = PYTHON_FIXTURES.captureGzip;
     const route = posthogAdapter.ingestRoutes.find((r) => r.path === "/batch/");
     expect(route?.bodyEncoding(requestOf(fixture))).toBe("gzip");
@@ -125,200 +290,38 @@ describe("posthog-python 7.91.4 fixture replay", () => {
     ).text();
     expect(inflated).toBe(fixture.request.body_text);
 
-    const result = await replay(fixture, PY_RECEIVED);
+    const result = await replay(fixture, PY_GZIP_RECEIVED);
     expect(result.events).toEqual([
       pythonRow({
         event_id: "542702d1-2ea2-491c-9f23-3fae1648f8e0",
+        distinct_id: "user-42",
+        received_at: "2026-11-28T18:32:58.000000Z",
+        occurred_at: "2026-11-28T18:32:58.000000Z",
         time_basis: "reset_future",
         original_at: "2026-11-29T03:00:00.000000Z",
         sent_at: "2026-11-28T18:32:57.230743Z",
         event_name: "order_completed",
-        properties: { order_id: "o-2", amount: 3500, ...PY_HOST_PROPS },
+        properties: { order_id: "o-2", amount: 3500, ...PY_GZIP_HOST_PROPS },
         context: { ...PY_HOST_OS, ...PY_LIBRARY },
       }),
     ]);
   });
 
-  it("capture with groups and $session_id", async () => {
-    const result = await replay(PYTHON_FIXTURES.captureGroupsSession, PY_RECEIVED);
+  it("ai-batch-all-call-types-plain-01: capture_ai routes to /i/v0/ai/batch/", async () => {
+    const fixture = PYTHON_FIXTURES.aiBatch;
+    const result = await replay(fixture, fixture.received_at);
     expect(result.events).toEqual([
       pythonRow({
-        event_id: "f722469e-ff4c-430e-8c13-2e756eefdacb",
-        occurred_at: "2026-11-28T18:32:57.999981Z",
-        original_at: "2026-11-28T18:32:57.231477Z",
-        sent_at: "2026-11-28T18:32:57.231496Z",
-        event_name: "report_exported",
-        session_id: "sess-1",
+        event_id: "2bfd0093-2071-5f22-b296-0d8353b91f0b",
+        received_at: "2026-12-09T11:53:52.224000Z",
+        sent_at: "2026-12-09T11:53:52.224054Z",
+        occurred_at: "2026-12-09T11:53:52.215618Z",
+        original_at: "2026-12-09T11:53:52.215672Z",
+        event_name: "$ai_generation",
         properties: {
-          $session_id: "sess-1",
-          format: "csv",
-          $python_runtime: "CPython",
-          $python_version: "3.12.13",
-          $geoip_disable: true,
-          $is_server: true,
-        },
-        context: { ...PY_HOST_OS, ...PY_LIBRARY, hapsu: { groups: { company: "acme" } } },
-      }),
-    ]);
-  });
-
-  it("personless capture keeps the SDK-generated distinct_id", async () => {
-    const result = await replay(PYTHON_FIXTURES.capturePersonless, PY_RECEIVED);
-    expect(result.events).toEqual([
-      pythonRow({
-        event_id: "75a7ac0e-250a-48a5-af44-aa31c041c843",
-        occurred_at: "2026-11-28T18:32:57.999986Z",
-        original_at: "2026-11-28T18:32:57.232086Z",
-        sent_at: "2026-11-28T18:32:57.232100Z",
-        event_name: "cron_ran",
-        distinct_id: "e2634f6c-bc5a-4d2b-bbc1-8f05ba6b8412",
-        properties: {
-          job: "ttl",
-          $python_runtime: "CPython",
-          $python_version: "3.12.13",
-          $process_person_profile: false,
-          $geoip_disable: true,
-          $is_server: true,
-        },
-        context: { ...PY_HOST_OS, ...PY_LIBRARY },
-      }),
-    ]);
-  });
-
-  it("set(): top-level $set becomes traits", async () => {
-    const result = await replay(PYTHON_FIXTURES.set, PY_RECEIVED);
-    expect(result.events).toEqual([
-      pythonRow({
-        event_id: "1f345d0f-0dd8-4455-8b9c-1ed015ca3ef8",
-        occurred_at: "2026-11-28T18:32:57.999982Z",
-        original_at: "2026-11-28T18:32:57.232597Z",
-        sent_at: "2026-11-28T18:32:57.232615Z",
-        event_name: "$set",
-        properties: { $geoip_disable: true, $is_server: true },
-        traits: { plan: "pro", email: "a@example.com" },
-        context: PY_LIBRARY,
-      }),
-    ]);
-  });
-
-  it("set_once(): top-level $set_once stays in properties", async () => {
-    const result = await replay(PYTHON_FIXTURES.setOnce, PY_RECEIVED);
-    expect(result.events).toEqual([
-      pythonRow({
-        event_id: "edc2a3b3-9786-4818-aa53-c599dc14fb9c",
-        occurred_at: "2026-11-28T18:32:57.999985Z",
-        original_at: "2026-11-28T18:32:57.233071Z",
-        sent_at: "2026-11-28T18:32:57.233086Z",
-        event_name: "$set_once",
-        properties: {
-          $geoip_disable: true,
-          $is_server: true,
-          $set_once: { first_seen: "2026-11-01" },
-        },
-        context: PY_LIBRARY,
-      }),
-    ]);
-  });
-
-  it("group_identify(): $groupidentify is a group row", async () => {
-    const result = await replay(PYTHON_FIXTURES.groupIdentify, PY_RECEIVED);
-    expect(result.events).toEqual([
-      pythonRow({
-        event_id: "9e375cb4-eeb5-459a-b73d-c16ab902ec22",
-        occurred_at: "2026-11-28T18:32:57.999983Z",
-        original_at: "2026-11-28T18:32:57.233583Z",
-        sent_at: "2026-11-28T18:32:57.233600Z",
-        event_kind: "group",
-        event_name: "$groupidentify",
-        distinct_id: "4f222b6d-5a99-478c-b536-7b50889f5aec",
-        properties: { $geoip_disable: true, $is_server: true },
-        traits: { name: "Acme", employees: 11 },
-        context: { ...PY_LIBRARY, groupId: "acme", hapsu: { group_type: "company" } },
-      }),
-    ]);
-    expect(result.identityEdges).toEqual([]);
-  });
-
-  it("alias(): $create_alias row and an alias edge", async () => {
-    const result = await replay(PYTHON_FIXTURES.alias, PY_RECEIVED);
-    const row = pythonRow({
-      event_id: "1f11642f-b23b-4d04-9dd5-abfc47b8d075",
-      occurred_at: "2026-11-28T18:32:57.999985Z",
-      original_at: "2026-11-28T18:32:57.234104Z",
-      sent_at: "2026-11-28T18:32:57.234119Z",
-      event_kind: "alias",
-      event_name: "$create_alias",
-      distinct_id: "anon-7",
-      properties: {
-        distinct_id: "anon-7",
-        alias: "user-42",
-        $geoip_disable: true,
-        $is_server: true,
-      },
-      context: PY_LIBRARY,
-    });
-    expect(result.events).toEqual([row]);
-    expect(result.identityEdges).toEqual<IdentityEdgesRow[]>([
-      {
-        project_id: PROJECT,
-        from_id: "user-42",
-        to_id: "anon-7",
-        received_at: row.received_at,
-        occurred_at: row.occurred_at,
-        event_id: row.event_id,
-        edge_type: "alias",
-        source_protocol: "posthog",
-        normalization_version: NORMALIZATION_VERSION,
-      },
-    ]);
-  });
-
-  it("$identify sent through capture(): user row with both IDs and an identify edge", async () => {
-    const result = await replay(PYTHON_FIXTURES.identifyManual, PY_RECEIVED);
-    const row = pythonRow({
-      event_id: "3bcdbac4-3738-4cca-8067-ea690ecd345f",
-      occurred_at: "2026-11-28T18:32:57.999983Z",
-      original_at: "2026-11-28T18:32:57.234625Z",
-      sent_at: "2026-11-28T18:32:57.234642Z",
-      event_kind: "identify",
-      event_name: "$identify",
-      distinct_id_kind: "user",
-      user_id: "user-42",
-      anonymous_id: "anon-7",
-      properties: { $anon_distinct_id: "anon-7", ...PY_HOST_PROPS },
-      traits: { plan: "pro" },
-      context: { ...PY_HOST_OS, ...PY_LIBRARY },
-    });
-    expect(result.events).toEqual([row]);
-    expect(result.identityEdges).toEqual<IdentityEdgesRow[]>([
-      {
-        project_id: PROJECT,
-        from_id: "anon-7",
-        to_id: "user-42",
-        received_at: row.received_at,
-        occurred_at: row.occurred_at,
-        event_id: row.event_id,
-        edge_type: "identify",
-        source_protocol: "posthog",
-        normalization_version: NORMALIZATION_VERSION,
-      },
-    ]);
-  });
-
-  it("capture_exception(): $exception is a track row", async () => {
-    const fixture = PYTHON_FIXTURES.captureException;
-    const input = firstEvent(fixture).properties as Record<string, unknown>;
-    const result = await replay(fixture, PY_RECEIVED);
-    expect(result.events).toEqual([
-      pythonRow({
-        event_id: "610e0262-fc0b-4a08-b4f1-91b7b3858869",
-        occurred_at: "2026-11-28T18:32:57.999964Z",
-        original_at: "2026-11-28T18:32:57.235397Z",
-        sent_at: "2026-11-28T18:32:57.235433Z",
-        event_name: "$exception",
-        properties: {
-          $exception_list: input.$exception_list,
-          $exception_level: "error",
+          $ai_model: "m-1",
+          $ai_input_tokens: 12,
+          $ai_output_tokens: 3,
           ...PY_HOST_PROPS,
         },
         context: { ...PY_HOST_OS, ...PY_LIBRARY },
@@ -326,58 +329,62 @@ describe("posthog-python 7.91.4 fixture replay", () => {
     ]);
   });
 
-  it.each([
-    [
-      "feature_enabled",
-      PYTHON_FIXTURES.featureEnabledBatch,
-      "d740741e-9a68-4a96-a322-32a5718e33a7",
-      "2026-11-28T18:32:57.236497Z",
-      "2026-11-28T18:32:57.236513Z",
-      "2026-11-28T18:32:57.999984Z",
-    ],
-    [
-      "local evaluation",
-      PYTHON_FIXTURES.localEvaluationBatch,
-      "c5988ff8-d406-4d12-bc75-2b0f8d390c80",
-      "2026-11-28T18:32:57.239059Z",
-      "2026-11-28T18:32:57.239074Z",
-      "2026-11-28T18:32:57.999985Z",
-    ],
-  ])(
-    "%s: $feature_flag_called is a track row",
-    async (_name, fixture, uuid, original, sent, occurred) => {
-      const result = await replay(fixture, PY_RECEIVED);
-      expect(result.events).toEqual([
-        pythonRow({
-          event_id: uuid,
-          occurred_at: occurred,
-          original_at: original,
-          sent_at: sent,
-          event_name: "$feature_flag_called",
-          properties: {
-            $feature_flag: "new-checkout",
-            $feature_flag_response: null,
-            locally_evaluated: false,
-            "$feature/new-checkout": null,
-            $feature_flag_error: "flag_missing",
-            ...PY_HOST_PROPS,
-          },
-          context: { ...PY_HOST_OS, ...PY_LIBRARY },
-        }),
-      ]);
-    },
-  );
-
-  it("send_feature_flags: the batch after the /flags call", async () => {
-    const result = await replay(PYTHON_FIXTURES.sendFeatureFlagsBatch, PY_RECEIVED);
+  it("remote-evaluation-batch-01: $feature_flag_called and send_feature_flags checkout_viewed", async () => {
+    const fixture = PYTHON_FIXTURES.remoteEvaluationBatch;
+    const result = await replay(fixture, fixture.received_at);
     expect(result.events).toEqual([
       pythonRow({
-        event_id: "77b586a2-7db2-4079-adb2-5a0134128018",
-        occurred_at: "2026-11-28T18:32:57.999985Z",
-        original_at: "2026-11-28T18:32:57.237436Z",
-        sent_at: "2026-11-28T18:32:57.237451Z",
+        event_id: "f7456cec-98b8-4534-835e-5e45ef5a14d9",
+        received_at: "2026-12-09T11:53:52.274000Z",
+        sent_at: "2026-12-09T11:53:52.273827Z",
+        occurred_at: "2026-12-09T11:53:52.267890Z",
+        original_at: "2026-12-09T11:53:52.267717Z",
+        distinct_id: "flag-user",
+        event_name: "$feature_flag_called",
+        properties: {
+          $feature_flag: "new-checkout",
+          $feature_flag_response: null,
+          locally_evaluated: false,
+          "$feature/new-checkout": null,
+          $feature_flag_error: "flag_missing",
+          ...PY_HOST_PROPS,
+        },
+        context: { ...PY_HOST_OS, ...PY_LIBRARY },
+      }),
+      pythonRow({
+        event_id: "74663160-ebf8-445b-beb0-c08c4485e4d7",
+        received_at: "2026-12-09T11:53:52.274000Z",
+        sent_at: "2026-12-09T11:53:52.273827Z",
+        occurred_at: "2026-12-09T11:53:52.273924Z",
+        original_at: "2026-12-09T11:53:52.273751Z",
+        distinct_id: "flag-user",
         event_name: "checkout_viewed",
         properties: PY_HOST_PROPS,
+        context: { ...PY_HOST_OS, ...PY_LIBRARY },
+      }),
+    ]);
+  });
+
+  it("local-evaluation-batch-01: $feature_flag_called is a track row", async () => {
+    const fixture = PYTHON_FIXTURES.localEvaluationBatch;
+    const result = await replay(fixture, fixture.received_at);
+    expect(result.events).toEqual([
+      pythonRow({
+        event_id: "8746f456-8781-4bc6-8bd6-6e028bf1a368",
+        received_at: "2026-12-09T11:53:54.285000Z",
+        sent_at: "2026-12-09T11:53:54.284767Z",
+        occurred_at: "2026-12-09T11:53:54.283878Z",
+        original_at: "2026-12-09T11:53:54.283645Z",
+        distinct_id: "flag-user",
+        event_name: "$feature_flag_called",
+        properties: {
+          $feature_flag: "new-checkout",
+          $feature_flag_response: null,
+          locally_evaluated: false,
+          "$feature/new-checkout": null,
+          $feature_flag_error: "flag_missing",
+          ...PY_HOST_PROPS,
+        },
         context: { ...PY_HOST_OS, ...PY_LIBRARY },
       }),
     ]);

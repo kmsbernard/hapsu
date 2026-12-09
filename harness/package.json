@@ -16,6 +16,7 @@
     "./recorder-proxy": "./cli/recorder-proxy.ts",
     "./reporters/level1": "./reporters/level1-reporter.ts",
     "./reporters/quality": "./reporters/quality-reporter.ts",
+    "./reporters/drift-replay": "./reporters/drift-replay-reporter.ts",
     "./quality": "./quality/index.ts",
     "./credentials.json": "./credentials.json"
   },

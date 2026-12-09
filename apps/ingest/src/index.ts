@@ -8,7 +8,8 @@ import type { Env } from "./env.ts";
 import { handleIngest } from "./shell/ingest.ts";
 import { errorBody } from "./shell/responses.ts";
 
-// The per-key byte quota's Durable Object class (wrangler.jsonc `exports`).
+// Durable Object classes exported by hapsu-ingest (wrangler.jsonc `exports`).
+export { QuarantineCounters } from "./quarantine/object.ts";
 export { WriteKeyQuota } from "./quota/object.ts";
 
 export const ADAPTERS: readonly ProtocolAdapter[] = [
@@ -36,10 +37,19 @@ app.use(
 
 app.get("/healthz", (c) => c.json({ ok: true, service: "hapsu-ingest" }));
 
+/** Returns Hono's ExecutionContext when running in Workers/Miniflare, else undefined (direct app.fetch tests). */
+function optionalExecutionCtx(c: { executionCtx: unknown }): ExecutionContext | undefined {
+  try {
+    return c.executionCtx as ExecutionContext;
+  } catch {
+    return undefined;
+  }
+}
+
 for (const adapter of ADAPTERS) {
   for (const route of adapter.ingestRoutes) {
     app.on(route.method, route.path, (c) =>
-      handleIngest(c.req.raw, c.env, adapter.protocol, route),
+      handleIngest(c.req.raw, c.env, adapter.protocol, route, optionalExecutionCtx(c)),
     );
   }
   // Fixed answers: no body read, no key lookup, no rate limit, no log line.

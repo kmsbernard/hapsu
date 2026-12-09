@@ -38,6 +38,8 @@
  * - Missing or unknown write key: 401 (Android/iOS retry recordings complete; G2 policy
  *   freeze remains a separate decision).
  * - Malformed body (not JSON, no batch array, bad gzip): 400. The pinned SDKs drop the batch.
+ * - PostHog live `historical_migration: true` (`historical_migration_not_supported`): 400 with a
+ *   PostHog-shaped validation error pointing to `hapsu import posthog`, evaluated after auth.
  * - Body over the size limit, or more events than the batch cap: 413. PostHog RN halves its
  *   batch and resends, the others drop. Segment SDKs cap a batch at 500 KB / 100 events,
  *   so they do not reach it.
@@ -68,6 +70,7 @@ export const ERROR_STATUS = {
   malformed_body: 400,
   bad_gzip: 400,
   read_failed: 400,
+  historical_migration_not_supported: 400,
   body_too_large: 413,
   output_too_large: 413,
   wire_too_large: 413,

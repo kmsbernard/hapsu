@@ -41,6 +41,7 @@ import {
   AttemptCounter,
   buildRnFormat2Fixture,
   CONTROL_PREFIX,
+  extractRecorderEventIds,
   FAKE_KEYS,
   inspectRequestWithManifest,
   type PlanStep,
@@ -52,7 +53,14 @@ import {
   type Sdk,
   scriptedResponse,
 } from "./lib.ts";
-import { KIT_DIR, loadScenarios, type Scenario, type Step } from "./scenarios.ts";
+import {
+  isValidDelayMs,
+  KIT_DIR,
+  loadScenarios,
+  MAX_DELAY_MS,
+  type Scenario,
+  type Step,
+} from "./scenarios.ts";
 import {
   startWorkerUpstream,
   stubUpstream,
@@ -95,7 +103,7 @@ export interface RecordedRequest {
   /** 1 = first time any of these events was sent; n = n-th send. */
   attempt: number;
   answered_by: "worker" | "stub" | "plan" | "drop" | "upstream-error";
-  plan: { status?: number; retry_after?: number; action?: string } | null;
+  plan: { status?: number; retry_after?: number; action?: string; delay_ms?: number } | null;
   status: number;
   response_headers: Record<string, string>;
   response_body: string;
@@ -235,11 +243,13 @@ function toProxyFaultStep(step: PlanStep): PlannedFaultStep {
   const protocol = step.sdk === "both" ? undefined : step.sdk;
   // RN legacy `routes: "all"` targets classified ingest+aux routes only, never unknown routes (N1).
   const routes = step.routes === "all" ? "known" : "ingest";
+  const delay = isValidDelayMs(step.delayMs) && step.delayMs > 0 ? { delayMs: step.delayMs } : {};
   if (step.action === "drop") {
     return {
       action: "drop",
       times: step.times,
       ...(protocol ? { protocol } : {}),
+      ...delay,
       routes,
     };
   }
@@ -250,6 +260,7 @@ function toProxyFaultStep(step: PlanStep): PlannedFaultStep {
     body: scripted.body,
     times: step.times,
     ...(protocol ? { protocol } : {}),
+    ...delay,
     routes,
   };
 }
@@ -341,9 +352,15 @@ export async function startRecorder(
   let proxyRef: RecorderProxyHandle | null = null;
   let current: Run | null = null;
   let unscoped: Run | null = null;
+  let closed = false;
   const devices: DeviceInfo[] = [];
   let lastPlatform: Platform | null = null;
   let globalSeq = 0;
+
+  interface PinnedArrival {
+    run: Run;
+    attempt: number;
+  }
 
   const sessionMeta = {
     v: RECORDER_VERSION,
@@ -452,7 +469,8 @@ export async function startRecorder(
     log(
       `recorder: plan ${step.action === "drop" ? "drop connection" : step.status} ` +
         `for ${step.sdk} ${step.routes} ${step.times === -1 ? "until recovered" : `× ${step.times}`}` +
-        (step.retryAfter !== undefined ? `, Retry-After ${step.retryAfter}` : ""),
+        (step.retryAfter !== undefined ? `, Retry-After ${step.retryAfter}` : "") +
+        (step.delayMs !== undefined ? `, delay ${step.delayMs}ms` : ""),
     );
   };
 
@@ -470,7 +488,9 @@ export async function startRecorder(
       {
         ...(spec.drop ? { action: "drop" as const } : { status: spec.status ?? 503 }),
         ...(spec.retry_after !== undefined && { retryAfter: spec.retry_after }),
-        times: -1,
+        ...(spec.body !== undefined && { body: spec.body }),
+        ...(spec.delay_ms !== undefined && { delayMs: spec.delay_ms }),
+        times: spec.times ?? -1,
         sdk: spec.sdk ?? "both",
         routes: "ingest",
       },
@@ -503,7 +523,10 @@ export async function startRecorder(
   // SDK traffic persistence (driven by shared `createRecorderProxy`).
 
   const recordSdkExchange = async (ex: ProxyExchangeDetail): Promise<void> => {
-    const run = activeRun();
+    if (closed) return;
+    const pinned = ex.arrivalMeta as PinnedArrival | null | undefined;
+    if (pinned === null) return;
+    const run = pinned?.run ?? activeRun();
     const kind = ex.routeKind === "unknown" ? "other" : ex.routeKind;
     const sdk: Sdk | null = ex.protocol;
     const rewritten: RewrittenRequest = (ex.transformMeta as RewrittenRequest | undefined) ?? {
@@ -522,7 +545,10 @@ export async function startRecorder(
 
     const { decoded, info } = await inspectRequestWithManifest(rewritten, ex.manifest, kind);
     const bodyText = decoded.text ?? rewritten.bodyText;
-    const attempt = run.counter.next(sdk, rewritten.method, ex.path, info.eventIds);
+    const attempt =
+      pinned !== undefined
+        ? pinned.attempt
+        : run.counter.next(sdk, rewritten.method, ex.path, info.eventIds);
     let platform: Platform | null = platformFromOs(info.osName);
     let platformSource: RecordedRequest["platform_source"] = platform ? "payload" : null;
     if (!platform) {
@@ -588,6 +614,7 @@ export async function startRecorder(
               ...(ex.faultStep.status !== undefined && { status: ex.faultStep.status }),
               ...(retryAfterHeader !== undefined && { retry_after: Number(retryAfterHeader) }),
               ...(ex.faultStep.action !== undefined && { action: ex.faultStep.action }),
+              ...(ex.faultStep.delayMs !== undefined && { delay_ms: ex.faultStep.delayMs }),
             },
       status,
       response_headers: responseHeaders,
@@ -683,7 +710,7 @@ export async function startRecorder(
       rows: observed?.rows.length ?? null,
     });
     run.recent.length = Math.min(run.recent.length, 30);
-    if (run.requests === 1 || run.requests % 10 === 0) writeRunMeta(run);
+    if (run.requests === 1 || run.requests % 10 === 0 || run.stopped !== null) writeRunMeta(run);
     log(
       `[${run.id}] #${record.seq} ${sdk ?? "?"} ${record.method} ${record.path} ` +
         `${record.events === null ? "" : `${record.events} ev `}attempt ${attempt} → ` +
@@ -766,6 +793,16 @@ export async function startRecorder(
           const run = activeRun();
           const times = input.times === undefined ? -1 : Number(input.times);
           const sdk = (input.sdk as Sdk | "both" | undefined) ?? "both";
+          const delayRaw = input.delay_ms ?? input.delayMs;
+          let delayMs: number | undefined;
+          if (delayRaw !== undefined) {
+            if (!isValidDelayMs(delayRaw)) {
+              return sendJson(res, 400, {
+                error: `delay_ms must be a finite number between 0 and ${MAX_DELAY_MS}`,
+              });
+            }
+            delayMs = delayRaw;
+          }
           applyPlan(
             run,
             {
@@ -773,6 +810,8 @@ export async function startRecorder(
                 ? { action: "drop" as const }
                 : { status: Number(input.status ?? 503) }),
               ...(input.retry_after !== undefined && { retryAfter: Number(input.retry_after) }),
+              ...(input.body !== undefined && { body: input.body }),
+              ...(delayMs !== undefined && { delayMs }),
               times,
               sdk,
               routes: input.routes === "all" ? "all" : "ingest",
@@ -899,6 +938,13 @@ export async function startRecorder(
       const runId = (current ?? unscoped)?.id ?? "unscoped";
       log(`[${runId}] REFUSED non-fake key on ${method} ${path} (fail-closed; nothing written)`);
     },
+    onArrival: (arrival) => {
+      if (closed) return null;
+      const run = activeRun();
+      const eventIds = extractRecorderEventIds(arrival.wireEvents);
+      const attempt = run.counter.next(arrival.protocol, arrival.method, arrival.path, eventIds);
+      return { run, attempt } satisfies PinnedArrival;
+    },
     onExchange: recordSdkExchange,
     onError: (error) => {
       log(`recorder: request failed: ${String(error)}`);
@@ -919,7 +965,13 @@ export async function startRecorder(
     sessionDir,
     startedScenario: initialScenario?.id ?? null,
     close: async () => {
+      closed = true;
       let closeError: unknown;
+      try {
+        await activeProxy.close();
+      } catch (err) {
+        closeError = err;
+      }
       try {
         stopCurrent();
         if (unscoped !== null) {
@@ -928,13 +980,8 @@ export async function startRecorder(
           writeRunMeta(u);
         }
       } catch (err) {
-        closeError = err;
+        if (closeError === undefined) closeError = err;
       } finally {
-        try {
-          await activeProxy.close();
-        } catch (err) {
-          if (closeError === undefined) closeError = err;
-        }
         try {
           await upstream.close();
         } catch (err) {

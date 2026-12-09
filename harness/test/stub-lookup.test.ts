@@ -1,5 +1,11 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
-import { createRecorderProxy, waitForPlannedDelay } from "../cli/recorder-proxy.ts";
+import {
+  createRecorderProxy,
+  type ProxyExchangeDetail,
+  waitForPlannedDelay,
+} from "../cli/recorder-proxy.ts";
 import {
   findStubResponse,
   findStubResponseFor,
@@ -8,7 +14,7 @@ import {
   utf8ToBytes,
   type WireSpec,
 } from "../core/index.ts";
-import { BUILTIN_PROTOCOLS, mixpanelManifest } from "../protocols/index.ts";
+import { BUILTIN_PROTOCOLS, mixpanelManifest, posthogManifest } from "../protocols/index.ts";
 
 const VERBOSE_BODY = { status: 1, error: null };
 const INGEST_ROUTES = ["/track", "/track/", "/engage", "/engage/", "/groups", "/groups/"] as const;
@@ -615,12 +621,32 @@ describe("recorder proxy body control (H17)", () => {
       await expect(waitForPlannedDelay(0)).resolves.toBeUndefined();
       await expect(waitForPlannedDelay(-5)).resolves.toBeUndefined();
       await expect(waitForPlannedDelay(Number.NaN)).resolves.toBeUndefined();
+
+      const ac = new AbortController();
+      const abortedWait = waitForPlannedDelay(60_000, ac.signal);
+      expect(vi.getTimerCount()).toBe(1);
+      ac.abort();
+      await expect(abortedWait).resolves.toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
     }
   });
 
   it("delayMs delays the proxy answer", async () => {
+    // Use real timers for live loopback HTTP: faking global setTimeout races
+    // with TCP/HTTP delivery and interferes with Node 24 undici/http timers.
+    // Measure from onArrival to response emission with a lower-bound check only
+    // so scheduling jitter cannot cause false failures.
+    let arrivedAt = 0;
+    let emittedAt = 0;
+    let capturedExchange: {
+      method: string;
+      path: string;
+      status: number;
+      answeredBy: string;
+      responseBody: unknown;
+    } | null = null;
     const proxy = await createRecorderProxy({
       manifests: [mixpanelManifest],
       upstream: "stub",
@@ -630,38 +656,371 @@ describe("recorder proxy body control (H17)", () => {
           status: 200,
           body: { status: 0, error: "held" },
           routes: "ingest",
+          times: 1,
           delayMs: 200,
         },
       ],
+      onArrival: () => {
+        arrivedAt = performance.now();
+      },
+      onExchange: (detail) => {
+        emittedAt = performance.now();
+        capturedExchange = {
+          method: detail.method,
+          path: detail.path,
+          status: detail.status,
+          answeredBy: detail.answeredBy,
+          responseBody: detail.responseBody,
+        };
+      },
     });
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      let answered = false;
-      const pending = fetch(`${proxy.url}/track`, { method: "POST" }).then(async (res) => {
-        answered = true;
-        return { status: res.status, body: await res.json() };
-      });
-      await new Promise((resolve) => {
-        setImmediate(resolve);
-      });
-      await new Promise((resolve) => {
-        setImmediate(resolve);
-      });
-      expect(answered).toBe(false);
-      await vi.advanceTimersByTimeAsync(199);
-      await new Promise((resolve) => {
-        setImmediate(resolve);
-      });
-      expect(answered).toBe(false);
-      await vi.advanceTimersByTimeAsync(1);
-      await expect(pending).resolves.toEqual({
+      const res = await fetch(`${proxy.url}/track`, { method: "POST" });
+      const body = await res.json();
+      const responseReceivedAt = performance.now();
+
+      expect({ status: res.status, body }).toEqual({
         status: 200,
         body: { status: 0, error: "held" },
       });
-      expect(proxy.exchanges.at(-1)?.answeredBy).toBe("plan");
+      expect(proxy.getPlan()).toHaveLength(0);
+      expect(arrivedAt).toBeGreaterThan(0);
+      expect(emittedAt).toBeGreaterThanOrEqual(arrivedAt);
+      // Allow a small margin for Node timer coalescing below the nominal 200ms delay.
+      expect(emittedAt - arrivedAt).toBeGreaterThanOrEqual(180);
+      expect(responseReceivedAt - arrivedAt).toBeGreaterThanOrEqual(180);
+      expect(capturedExchange).toEqual({
+        method: "POST",
+        path: "/track",
+        status: 200,
+        answeredBy: "plan",
+        responseBody: { status: 0, error: "held" },
+      });
+      const recorded = proxy.exchanges.find(
+        (exchange) =>
+          exchange.method === "POST" &&
+          exchange.path === "/track" &&
+          exchange.answeredBy === "plan",
+      );
+      expect(recorded).toMatchObject({
+        method: "POST",
+        path: "/track",
+        status: 200,
+        answeredBy: "plan",
+      });
     } finally {
-      vi.useRealTimers();
       await proxy.close();
     }
+  });
+
+  it("proxy.close() cancels a pending delayMs cleanly", async () => {
+    let resolveArrived: (() => void) | undefined;
+    const arrived = new Promise<void>((resolve) => {
+      resolveArrived = resolve;
+    });
+    const proxy = await createRecorderProxy({
+      manifests: [mixpanelManifest],
+      upstream: "stub",
+      allowAnyKey: true,
+      initialPlan: [
+        {
+          status: 200,
+          body: { status: 0, error: "held" },
+          routes: "ingest",
+          delayMs: 30_000,
+        },
+      ],
+      onArrival: () => {
+        resolveArrived?.();
+      },
+    });
+    let closed = false;
+    try {
+      const pending = fetch(`${proxy.url}/track`, { method: "POST" }).then(
+        () => "answered",
+        () => "aborted",
+      );
+      await arrived;
+      await new Promise((resolve) => {
+        setImmediate(resolve);
+      });
+      const closeStarted = performance.now();
+      await proxy.close();
+      closed = true;
+      const closeElapsedMs = performance.now() - closeStarted;
+      expect(closeElapsedMs).toBeLessThan(2_000);
+      await expect(pending).resolves.toBe("aborted");
+    } finally {
+      if (!closed) await proxy.close();
+    }
+  });
+
+  it("serializes JSON null for HTTP 200 stub responses while keeping 204 responses empty", async () => {
+    const exchanges: ProxyExchangeDetail[] = [];
+    const proxy = await createRecorderProxy({
+      manifests: [posthogManifest],
+      upstream: "stub",
+      allowAnyKey: true,
+      onExchange: (detail) => {
+        exchanges.push(detail);
+      },
+    });
+    try {
+      const remoteConfig = await fetch(
+        `${proxy.url}/api/projects/@current/feature_flags/new-checkout/remote_config?token=${posthogManifest.wire.fakeKeys.python}`,
+        { method: "GET" },
+      );
+      expect(remoteConfig.status).toBe(200);
+      expect(remoteConfig.headers.get("content-length")).toBe("4");
+      expect(await remoteConfig.text()).toBe("null");
+      expect(exchanges.at(-1)?.responseBody).toBeNull();
+      expect(exchanges.at(-1)?.responseBodyText).toBe("null");
+
+      const preflight = await fetch(
+        `${proxy.url}/api/projects/@current/feature_flags/new-checkout/remote_config`,
+        { method: "OPTIONS" },
+      );
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get("content-length")).toBeNull();
+      expect(await preflight.text()).toBe("");
+      expect(exchanges.at(-1)?.responseBodyText).toBe("");
+    } finally {
+      await proxy.close();
+    }
+  });
+
+  describe("preserves empty and bodyless upstream responses separately from JSON null", () => {
+    interface ForwardCase {
+      readonly label: string;
+      readonly status: number;
+      readonly contentType?: string;
+      readonly rawBody: string;
+      readonly expectedText: string;
+      readonly expectedContentLength: string | null;
+      readonly expectedExchangeBody: unknown;
+      readonly expectedExchangeText: string;
+    }
+
+    const forwardCases: readonly ForwardCase[] = [
+      {
+        label: "forwarded 200 JSON literal null",
+        status: 200,
+        contentType: "application/json",
+        rawBody: "null",
+        expectedText: "null",
+        expectedContentLength: "4",
+        expectedExchangeBody: null,
+        expectedExchangeText: "null",
+      },
+      {
+        label: "forwarded 200 JSON 0 bytes",
+        status: 200,
+        contentType: "application/json",
+        rawBody: "",
+        expectedText: "",
+        expectedContentLength: "0",
+        expectedExchangeBody: "",
+        expectedExchangeText: "",
+      },
+      {
+        label: "forwarded 200 text/plain 0 bytes",
+        status: 200,
+        contentType: "text/plain",
+        rawBody: "",
+        expectedText: "",
+        expectedContentLength: "0",
+        expectedExchangeBody: "",
+        expectedExchangeText: "",
+      },
+      {
+        label: "forwarded 200 text/plain OK",
+        status: 200,
+        contentType: "text/plain",
+        rawBody: "OK",
+        expectedText: "OK",
+        expectedContentLength: "2",
+        expectedExchangeBody: "OK",
+        expectedExchangeText: "OK",
+      },
+      {
+        label: "forwarded 204 empty",
+        status: 204,
+        rawBody: "",
+        expectedText: "",
+        expectedContentLength: null,
+        expectedExchangeBody: null,
+        expectedExchangeText: "",
+      },
+      {
+        label: "forwarded 304 empty",
+        status: 304,
+        rawBody: "",
+        expectedText: "",
+        expectedContentLength: null,
+        expectedExchangeBody: null,
+        expectedExchangeText: "",
+      },
+    ];
+
+    it.each(forwardCases)("$label", async (tc) => {
+      const upstream = http.createServer((_req, res) => {
+        const headers: Record<string, string> = {};
+        if (tc.contentType) headers["content-type"] = tc.contentType;
+        res.writeHead(tc.status, headers);
+        res.end(tc.rawBody);
+      });
+      await new Promise<void>((resolve) => {
+        upstream.listen(0, "127.0.0.1", () => resolve());
+      });
+      const upstreamPort = (upstream.address() as AddressInfo).port;
+      const exchanges: ProxyExchangeDetail[] = [];
+      const proxy = await createRecorderProxy({
+        manifests: [posthogManifest],
+        upstream: { forwardUrl: `http://127.0.0.1:${upstreamPort}` },
+        allowAnyKey: true,
+        onExchange: (detail) => {
+          exchanges.push(detail);
+        },
+      });
+      try {
+        const res = await fetch(
+          `${proxy.url}/api/projects/@current/feature_flags/new-checkout/remote_config?token=${posthogManifest.wire.fakeKeys.python}`,
+          { method: "GET" },
+        );
+        expect(res.status).toBe(tc.status);
+        expect(res.headers.get("content-length")).toBe(tc.expectedContentLength);
+        expect(await res.text()).toBe(tc.expectedText);
+        const detail = exchanges.at(-1);
+        expect(detail).toBeDefined();
+        expect(detail?.responseBody).toEqual(tc.expectedExchangeBody);
+        expect(detail?.responseBodyText).toBe(tc.expectedExchangeText);
+        if (tc.expectedContentLength === null) {
+          expect(detail?.responseHeaders["content-length"]).toBeUndefined();
+        }
+      } finally {
+        await proxy.close();
+        await new Promise<void>((resolve, reject) => {
+          upstream.close((err) => (err ? reject(err) : resolve()));
+        });
+      }
+    });
+
+    it.each([
+      {
+        label: "custom upstream 200 undefined body",
+        status: 200,
+        body: undefined,
+        expectedText: "",
+        expectedContentLength: null,
+      },
+      {
+        label: "custom upstream 200 empty-string body",
+        status: 200,
+        body: "",
+        expectedText: "",
+        expectedContentLength: "0",
+      },
+      {
+        label: "custom upstream 200 JSON null body",
+        status: 200,
+        body: null,
+        expectedText: "null",
+        expectedContentLength: "4",
+      },
+      {
+        label: "custom upstream 304 with null body",
+        status: 304,
+        body: null,
+        expectedText: "",
+        expectedContentLength: null,
+      },
+    ])("$label", async (tc) => {
+      const exchanges: ProxyExchangeDetail[] = [];
+      const proxy = await createRecorderProxy({
+        manifests: [posthogManifest],
+        upstream: {
+          handle: async () => ({
+            status: tc.status,
+            headers: tc.status === 304 ? {} : { "content-type": "application/json" },
+            body: tc.body,
+          }),
+        },
+        allowAnyKey: true,
+        onExchange: (detail) => {
+          exchanges.push(detail);
+        },
+      });
+      try {
+        const res = await fetch(
+          `${proxy.url}/api/projects/@current/feature_flags/new-checkout/remote_config?token=${posthogManifest.wire.fakeKeys.python}`,
+          { method: "GET" },
+        );
+        expect(res.status).toBe(tc.status);
+        expect(await res.text()).toBe(tc.expectedText);
+        if (tc.expectedContentLength === null) {
+          expect(res.headers.get("content-length")).toBeNull();
+        } else {
+          expect(res.headers.get("content-length")).toBe(tc.expectedContentLength);
+        }
+        expect(exchanges.at(-1)?.responseBodyText).toBe(tc.expectedText);
+      } finally {
+        await proxy.close();
+      }
+    });
+
+    it.each([
+      {
+        label: "stub 200 undefined body",
+        body: undefined,
+        expectedText: "",
+        expectedContentLength: null,
+      },
+      {
+        label: "stub 200 empty-string body",
+        body: "",
+        expectedText: "",
+        expectedContentLength: "0",
+      },
+    ])("$label", async (tc) => {
+      const stubManifest = {
+        ...posthogManifest,
+        wire: {
+          ...posthogManifest.wire,
+          stubResponses: [
+            {
+              method: "GET",
+              path: "/api/projects/:projectId/feature_flags/:key/remote_config",
+              status: 200,
+              body: tc.body,
+            },
+          ],
+        },
+      };
+      const exchanges: ProxyExchangeDetail[] = [];
+      const proxy = await createRecorderProxy({
+        manifests: [stubManifest],
+        upstream: "stub",
+        allowAnyKey: true,
+        onExchange: (detail) => {
+          exchanges.push(detail);
+        },
+      });
+      try {
+        const res = await fetch(
+          `${proxy.url}/api/projects/@current/feature_flags/new-checkout/remote_config?token=${posthogManifest.wire.fakeKeys.python}`,
+          { method: "GET" },
+        );
+        expect(res.status).toBe(200);
+        expect(await res.text()).toBe(tc.expectedText);
+        if (tc.expectedContentLength === null) {
+          expect(res.headers.get("content-length")).toBeNull();
+        } else {
+          expect(res.headers.get("content-length")).toBe(tc.expectedContentLength);
+        }
+        expect(exchanges.at(-1)?.responseBodyText).toBe(tc.expectedText);
+      } finally {
+        await proxy.close();
+      }
+    });
   });
 });

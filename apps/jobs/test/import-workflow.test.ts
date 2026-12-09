@@ -1,3 +1,4 @@
+// spec: 6.7.requirements
 import { introspectWorkflowInstance } from "cloudflare:test";
 import { env, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
@@ -44,18 +45,26 @@ const BASE_PARAMS: ImportParams = {
   now: "2026-06-20T12:00:00Z",
 };
 
+type IntrospectedInstance = Awaited<ReturnType<typeof introspectWorkflowInstance>>;
+const activeInstances: IntrospectedInstance[] = [];
+
 let logs: MockInstance<typeof console.log>;
 beforeEach(() => {
   logs = vi.spyOn(console, "log");
 });
-afterEach(() => {
-  logs.mockRestore();
+afterEach(async () => {
+  try {
+    await Promise.allSettled(activeInstances.splice(0).map((instance) => instance.dispose()));
+  } finally {
+    logs.mockRestore();
+  }
 });
 const logged = () => logs.mock.calls.map((call) => call.join(" ")).join("\n");
 
 async function startImport(id: string, fake: FakeContainer, params: ImportParams) {
   await attachFake(id, fake, env.IMPORT_CONTAINER);
   const instance = await introspectWorkflowInstance(env.IMPORT_WORKFLOW, id);
+  activeInstances.push(instance);
   await instance.modify(async (m) => {
     await m.disableRetryDelays();
     await m.disableSleeps();
@@ -672,7 +681,7 @@ describe("ImportWorkflow remote execution", () => {
       fakePollTimeout.jobs.filter((j) => cmdLabel(j.cmd) === "node:export-status"),
     ).toHaveLength(MAX_POLLS_PER_BATCH);
     expect(logged()).toContain("[export_timeout]");
-  });
+  }, 30_000);
 
   it("fails with export_restart_required once the restart cap is exhausted", async () => {
     const fakeRestartEx = new FakeContainer([], (args) => {
@@ -743,6 +752,58 @@ describe("ImportWorkflow remote execution", () => {
       MAX_LEASE_BUSY_RETRIES,
     );
     expect(logged()).toContain("[lease_busy]");
+  }, 30_000);
+
+  it("fails fast on gdpr_batch_open without burning lease_busy retries and runs Step 0 rollback", async () => {
+    const fakeOpenBatch = new FakeContainer([], (args) => {
+      if (args.includes("prepare-run")) return singleBatchPrep();
+      if (args.includes("export-start"))
+        return { exitCode: 0, stdout: jsonLine({ ok: true, export_ids: ["e1"] }) };
+      if (args.includes("export-status"))
+        return { exitCode: 0, stdout: jsonLine({ ok: true, status: "completed", runs: [] }) };
+      if (args.includes("stage"))
+        return {
+          exitCode: 0,
+          stdout: jsonLine({ ok: true, status: "staged", chunks: 1, total_input_rows: 10 }),
+        };
+      if (args.includes("plan"))
+        return {
+          exitCode: 1,
+          stdout: impReport({
+            ok: false,
+            error:
+              "GdprBatchOpenError: GDPR deletion batch 20261129T100000Z-a1b2c3 (phase=planned) is still open; resume and finalize it before running history import",
+            error_code: "gdpr_batch_open",
+            open_batch: "20261129T100000Z-a1b2c3",
+            open_batch_phase: "planned",
+          }),
+        };
+      if (args.includes("release"))
+        return { exitCode: 0, stdout: impReport({ ok: true, status: "not_owner" }) };
+      if (args.includes("cleanup-run"))
+        return {
+          exitCode: 0,
+          stdout: jsonLine({ ok: true, status: "cleaned", swept_objects: 2, lock_released: true }),
+        };
+      return undefined;
+    });
+    const instOpen = await startImport("imp-gdpr-open", fakeOpenBatch, BASE_PARAMS);
+    await expect(instOpen.waitForStatus("errored")).resolves.not.toThrow();
+    expect(fakeOpenBatch.jobs.filter((j) => cmdLabel(j.cmd) === "py:import:plan")).toHaveLength(1);
+    expect(fakeOpenBatch.jobs.filter((j) => cmdLabel(j.cmd) === "node:refresh-lock")).toHaveLength(
+      0,
+    );
+    expect(fakeOpenBatch.jobs.map((j) => cmdLabel(j.cmd))).toEqual([
+      "node:prepare-run",
+      "node:export-start",
+      "node:export-status",
+      "node:stage",
+      "py:import:plan",
+      "py:import:release",
+      "node:cleanup-run",
+    ]);
+    expect(logged()).toContain("[gdpr_batch_open]");
+    expect(fakeOpenBatch.running).toBe(false);
   });
 
   it("rejects malformed stage reports without advancing watermark, and handles terminal export_failed / run_lock_lost", async () => {

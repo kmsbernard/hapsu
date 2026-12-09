@@ -65,7 +65,15 @@ function collapseByEventId(
 
 function rowHasMarker(row: Record<string, unknown>, marker: string): boolean {
   const props = asRecord(row.properties);
-  if (props && props[MARKER_KEY] === marker) return true;
+  if (props) {
+    if (props[MARKER_KEY] === marker) return true;
+    // Also inspect direct `$`-prefixed stored operation objects (e.g. `properties.$set_once.hapsu_step`).
+    for (const [key, value] of Object.entries(props)) {
+      if (!key.startsWith("$")) continue;
+      const op = asRecord(value);
+      if (op && op[MARKER_KEY] === marker) return true;
+    }
+  }
   const traits = asRecord(row.traits);
   if (traits && traits[MARKER_KEY] === marker) return true;
   return false;

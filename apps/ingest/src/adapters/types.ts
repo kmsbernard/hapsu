@@ -102,6 +102,16 @@ export interface JsonResponse {
   readonly headers?: Record<string, string>;
 }
 
+/** A post-auth, route-level rejection of the whole request before normalization, quota, or sends. */
+export interface RouteRejection {
+  /** Machine-readable outcome code for the request log. */
+  readonly code: "historical_migration_not_supported";
+  /** Short log detail; must never contain request content or keys. */
+  readonly detail: string;
+  /** Protocol-shaped HTTP error response. */
+  readonly response: JsonResponse;
+}
+
 export interface AuxRoute {
   readonly method: string;
   /** Hono-style path pattern, e.g. "/v1/projects/:writeKey/settings". */
@@ -132,6 +142,11 @@ export interface IngestRoute<Payload> {
   ): Promise<SignatureCheckResult>;
   /** Decode the decompressed body and extract the write key (for write_key routes). Must not log or return keys in errors. */
   parse(request: RequestInfo, body: Uint8Array): ParsedRequest<Payload>;
+  /**
+   * Optional post-auth rejection of a parsed request, evaluated after credentials are verified
+   * and before batch caps, normalization, quota, or pipeline sends. Return null to proceed.
+   */
+  reject?(payload: Payload): RouteRejection | null;
   /** Input events in a parsed payload. The shell enforces the per-batch cap with it before `normalize`. */
   eventCount(payload: Payload): number;
   normalize(payload: Payload, context: NormalizeContext): Promise<NormalizeResult>;

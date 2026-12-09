@@ -324,6 +324,15 @@ def aux_calls() -> dict:
                        if r.get("route_kind") != "ingest"],
         "events_sent": sorted({r["event_name"] for r in h.rows(items)}),
     }
+    if flag_reqs:
+        h.write_format2_fixture(
+            FORMAT2_DIR, "remote-evaluation-flags", 1, flag_reqs[0], SENDER_META, UPSTREAM
+        )
+    remote_ingest = [r for r in reqs if r.get("route_kind") == "ingest"]
+    for idx, r in enumerate(remote_ingest, start=1):
+        h.write_format2_fixture(
+            FORMAT2_DIR, "remote-evaluation-batch", idx, r, SENDER_META, UPSTREAM
+        )
 
     # Local evaluation and remote config (personal key): GET /flags/definitions, remote_config.
     proxy = h.open_proxy()
@@ -348,6 +357,16 @@ def aux_calls() -> dict:
         "results": {k: repr(v) for k, v in local.items()},
         "side_calls": [f"{r['method']} {r['path']} -> {r['status']}" for r in side],
     }
+    local_flags = [r for r in side if r["path"].startswith("/flags") and not r["path"].startswith("/flags/definitions")]
+    if local_flags:
+        h.write_format2_fixture(
+            FORMAT2_DIR, "local-evaluation-flags", 1, local_flags[0], SENDER_META, UPSTREAM
+        )
+    local_ingest = [r for r in reqs if r.get("route_kind") == "ingest"]
+    for idx, r in enumerate(local_ingest, start=1):
+        h.write_format2_fixture(
+            FORMAT2_DIR, "local-evaluation-batch", idx, r, SENDER_META, UPSTREAM
+        )
     for r in side:
         if "remote_config" in r["path"]:
             scrubbed = {**r, "headers": {**r["headers"], "authorization": "Bearer " + PERSONAL_KEY}}
@@ -572,6 +591,10 @@ def main() -> int:
             "all-call-types",
             "batch-all-call-types-plain",
             "ai-batch-all-call-types-plain",
+            "remote-evaluation-flags",
+            "remote-evaluation-batch",
+            "local-evaluation-flags",
+            "local-evaluation-batch",
             "remote-config",
         ],
         "fault_cases_run": len(results),

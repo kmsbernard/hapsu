@@ -1,4 +1,5 @@
 // spec: 6.3.segment-posthog
+// spec: 6.7.requirements
 import { JSON_MAX_BYTES, NORMALIZATION_VERSION } from "@hapsu/core";
 import type { EventsRow } from "@hapsu/schema";
 import { describe, expect, it } from "vitest";
@@ -249,6 +250,111 @@ describe("distinct_id_kind / user_id / anonymous_id", () => {
     const row = await one({ event: "$screen", properties: { $is_identified: true } });
     expect(row.distinct_id_kind).toBe("user");
   });
+  it("$groupidentify with synthetic $<type>_<key> distinct_id sets distinct_id_kind = 'group'", async () => {
+    const row = await one({
+      event: "$groupidentify",
+      distinct_id: "$company_acme",
+      properties: {
+        $group_type: "company",
+        $group_key: "acme",
+        $group_set: { name: "Acme" },
+      },
+    });
+    expect([row.distinct_id_kind, row.user_id, row.anonymous_id]).toEqual([
+      "group",
+      undefined,
+      undefined,
+    ]);
+  });
+  it("$groupidentify with synthetic $<type>_<key> stays 'group' with NULL user_id/anonymous_id even if $is_identified is set", async () => {
+    for (const flag of [true, false]) {
+      const row = await one({
+        event: "$groupidentify",
+        distinct_id: "$company_acme",
+        properties: {
+          $group_type: "company",
+          $group_key: "acme",
+          $is_identified: flag,
+        },
+      });
+      expect([row.distinct_id_kind, row.user_id, row.anonymous_id]).toEqual([
+        "group",
+        undefined,
+        undefined,
+      ]);
+    }
+  });
+  it.each([
+    [
+      "real person distinct_id with $is_identified=true (PostHog JS)",
+      "$groupidentify",
+      "user-42",
+      { $group_type: "company", $group_key: "acme", $is_identified: true },
+      "user",
+      "user-42",
+      undefined,
+    ],
+    [
+      "real person distinct_id with $is_identified=false",
+      "$groupidentify",
+      "anon-42",
+      { $group_type: "company", $group_key: "acme", $is_identified: false },
+      "anonymous",
+      undefined,
+      "anon-42",
+    ],
+    [
+      "real person distinct_id without $is_identified (PostHog RN / Python UUID)",
+      "$groupidentify",
+      "4f222b6d-5a99-478c-b536-7b50889f5aec",
+      { $group_type: "company", $group_key: "acme" },
+      "unknown",
+      undefined,
+      undefined,
+    ],
+    [
+      "empty $group_type does not match",
+      "$groupidentify",
+      "$_acme",
+      { $group_type: "", $group_key: "acme" },
+      "unknown",
+      undefined,
+      undefined,
+    ],
+    [
+      "empty $group_key does not match",
+      "$groupidentify",
+      "$company_",
+      { $group_type: "company", $group_key: "" },
+      "unknown",
+      undefined,
+      undefined,
+    ],
+    [
+      "non-string $group_type / $group_key does not match",
+      "$groupidentify",
+      "$company_42",
+      { $group_type: "company", $group_key: 42 },
+      "unknown",
+      undefined,
+      undefined,
+    ],
+    [
+      "track event with colliding distinct_id '$company_acme' is NOT marked 'group'",
+      "Order Completed",
+      "$company_acme",
+      { $group_type: "company", $group_key: "acme", $is_identified: true },
+      "user",
+      "$company_acme",
+      undefined,
+    ],
+  ])(
+    "distinct_id_kind non-synthetic group case: %s",
+    async (_label, eventName, distinctId, props, kind, userId, anonId) => {
+      const row = await one({ event: eventName, distinct_id: distinctId, properties: props });
+      expect([row.distinct_id_kind, row.user_id, row.anonymous_id]).toEqual([kind, userId, anonId]);
+    },
+  );
 });
 
 describe("identity_edges", () => {
@@ -505,6 +611,236 @@ describe("country_code / context.hapsu.geo: client SDK requests only", () => {
     expect(row.country_code).toBeUndefined();
     expect(row.context.hapsu).toBeUndefined();
   });
+
+  it("unlisted $lib mobile-payload fallback infers client, respects $geoip_disable, ignores User-Agent, and never overrides known server SDKs", async () => {
+    const inferred = await one(
+      {
+        event: "e",
+        properties: { $lib: "custom-mobile", $os: "iOS", $device_model: "iPhone16,2" },
+      },
+      { geo: SEOUL, clientIp: "198.51.100.9", privacy: { collectIp: true } },
+    );
+    expect(inferred.platform).toBe("ios");
+    expect(inferred.country_code).toBe("KR");
+    expect(inferred.context.ip).toBe("198.51.100.9");
+    expect(inferred.context.hapsu).toEqual({
+      geo: { region: "Seoul", city: "Seoul" },
+      sender_inferred: true,
+    });
+
+    // $model also counts as device identity, and sender_inferred is stamped even when geo is null.
+    const inferredNoGeo = await one(
+      {
+        event: "e",
+        properties: { $lib: "custom-android", $os_name: "Android", $model: "Pixel 8" },
+      },
+      { geo: null },
+    );
+    expect(inferredNoGeo.platform).toBe("android");
+    expect(inferredNoGeo.country_code).toBeUndefined();
+    expect(inferredNoGeo.context.hapsu).toEqual({ sender_inferred: true });
+
+    // $geoip_disable: true blocks mobile-payload client inference completely (no Geo, no sender_inferred, no request IP).
+    const optedOut = await one(
+      {
+        event: "e",
+        properties: {
+          $lib: "custom-mobile",
+          $os: "iOS",
+          $device_id: "dev-1",
+          $geoip_disable: true,
+        },
+      },
+      { geo: SEOUL, clientIp: "198.51.100.9", privacy: { collectIp: true } },
+    );
+    expect(optedOut.country_code).toBeUndefined();
+    expect(optedOut.context.ip).toBeUndefined();
+    expect(optedOut.context.hapsu).toBeUndefined();
+
+    // Non-string / blank device fields or User-Agent alone stay unknown.
+    for (const props of [
+      { $lib: "custom-mobile", $os: "iOS", $device_model: "   ", $device_id: 123 },
+      { $lib: "custom-desktop", $os: "Linux", $device_model: "Workstation" },
+      { $lib: "custom-ua", $raw_user_agent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1)" },
+    ]) {
+      const unknown = await one({ event: "e", properties: props }, { geo: SEOUL });
+      expect(unknown.country_code).toBeUndefined();
+      expect(unknown.context.hapsu).toBeUndefined();
+    }
+
+    // Known server SDK with spoofed mobile OS + device fields stays server.
+    const spoofedServer = await one(
+      {
+        event: "e",
+        properties: {
+          ...PY_LIB,
+          $os: "iOS",
+          $os_version: "18.1",
+          $app_version: "1.0.0",
+          $device_model: "iPhone16,2",
+          $device_id: "dev-spoof",
+        },
+      },
+      { geo: SEOUL, clientIp: "198.51.100.9", privacy: { collectIp: true } },
+    );
+    expect(spoofedServer.platform).toBe("server");
+    expect(spoofedServer.os_name).toBeUndefined();
+    expect(spoofedServer.os_version).toBeUndefined();
+    expect(spoofedServer.app_version).toBeUndefined();
+    expect(spoofedServer.country_code).toBeUndefined();
+    expect(spoofedServer.context.ip).toBeUndefined();
+    expect(spoofedServer.context.hapsu).toBeUndefined();
+  });
+
+  it.each([
+    ["string 'true'", "true"],
+    ["string 'false'", "false"],
+    ["number 1", 1],
+    ["number 0", 0],
+    ["null", null],
+    ["empty object", {}],
+    ["empty array", []],
+    ["empty string", ""],
+    ["boolean false", false],
+  ])(
+    "treats non-true $geoip_disable (%s) as not disabling Geo or mobile-payload client inference",
+    async (_label, geoipDisableValue) => {
+      const inferred = await one(
+        {
+          event: "app_opened",
+          properties: {
+            $lib: "custom-mobile",
+            $os: "iOS",
+            $device_model: "iPhone16,2",
+            $geoip_disable: geoipDisableValue,
+          },
+        },
+        { geo: SEOUL, clientIp: "198.51.100.9", privacy: { collectIp: true } },
+      );
+      expect(inferred.platform).toBe("ios");
+      expect(inferred.country_code).toBe("KR");
+      expect(inferred.context.ip).toBe("198.51.100.9");
+      expect(inferred.context.hapsu).toEqual({
+        geo: { region: "Seoul", city: "Seoul" },
+        sender_inferred: true,
+      });
+
+      const explicit = await one(
+        {
+          event: "app_opened",
+          properties: {
+            ...RN_LIB,
+            $os_name: "iOS",
+            $geoip_disable: geoipDisableValue,
+          },
+        },
+        { geo: SEOUL },
+      );
+      expect(explicit.country_code).toBe("KR");
+      expect(explicit.context.hapsu).toEqual({ geo: { region: "Seoul", city: "Seoul" } });
+    },
+  );
+
+  it.each([
+    [
+      "track with Geo, groups, device_class, and current_view_name",
+      {
+        event: "checkout_clicked",
+        properties: {
+          $lib: "custom-mobile",
+          $os_name: "iOS",
+          $device_model: "iPhone16,2",
+          $device_type: "Mobile",
+          $screen_name: "Checkout",
+          $groups: { company: "acme", workspace: "ws-1" },
+        },
+      },
+      SEOUL,
+      {
+        device_class: "Mobile",
+        current_view_name: "Checkout",
+        groups: { company: "acme", workspace: "ws-1" },
+        geo: { region: "Seoul", city: "Seoul" },
+        sender_inferred: true,
+      },
+      undefined,
+    ],
+    [
+      "track without Geo preserves groups, device_class, current_view_name, and sender_inferred",
+      {
+        event: "checkout_clicked",
+        properties: {
+          $lib: "custom-mobile",
+          $os: "Android",
+          $device_id: "dev-android-1",
+          $device_type: "Mobile",
+          $screen_name: "Cart",
+          $groups: { company: "acme" },
+        },
+      },
+      null,
+      {
+        device_class: "Mobile",
+        current_view_name: "Cart",
+        groups: { company: "acme" },
+        sender_inferred: true,
+      },
+      undefined,
+    ],
+    [
+      "$screen moves $screen_name to view_name while keeping device_class, groups, geo, and sender_inferred",
+      {
+        event: "$screen",
+        properties: {
+          $lib: "custom-mobile",
+          $os_name: "iPadOS",
+          $model: "iPad14,1",
+          $device_type: "Tablet",
+          $screen_name: "Home",
+          $groups: { company: "acme" },
+        },
+      },
+      SEOUL,
+      {
+        device_class: "Tablet",
+        groups: { company: "acme" },
+        geo: { region: "Seoul", city: "Seoul" },
+        sender_inferred: true,
+      },
+      "Home",
+    ],
+    [
+      "$groupidentify preserves group_type alongside device_class, current_view_name, geo, and sender_inferred",
+      {
+        event: "$groupidentify",
+        properties: {
+          $lib: "custom-mobile",
+          $os: "Android",
+          $device_model: "Pixel 9",
+          $device_type: "Mobile",
+          $screen_name: "OrgSettings",
+          $group_type: "company",
+          $group_key: "acme",
+        },
+      },
+      SEOUL,
+      {
+        device_class: "Mobile",
+        current_view_name: "OrgSettings",
+        group_type: "company",
+        geo: { region: "Seoul", city: "Seoul" },
+        sender_inferred: true,
+      },
+      undefined,
+    ],
+  ])(
+    "coexistence of hapsu.sender_inferred with PostHog hapsu.* keys: %s",
+    async (_label, event, geo, expectedHapsu, expectedViewName) => {
+      const row = await one(event, { geo });
+      expect(row.view_name).toBe(expectedViewName);
+      expect(row.context.hapsu).toEqual(expectedHapsu);
+    },
+  );
 });
 
 const WEB = {

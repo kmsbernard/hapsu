@@ -32,6 +32,7 @@ def _events():
         {
             "project_id": ["p"],
             "distinct_id": ["d"],
+            "distinct_id_kind": ["anonymous"],
             "user_id": pa.array([None], type=pa.string()),
         }
     )

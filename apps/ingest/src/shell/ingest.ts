@@ -14,6 +14,7 @@ import {
   sendPreparedRows,
   streamsFromEnv,
 } from "../pipeline/send.ts";
+import { recordQuarantineCounts } from "../quarantine/recorder.ts";
 import { quotaConfig } from "../quota/config.ts";
 import { isolateQuotaGate, type QuotaDecision } from "../quota/gate.ts";
 import { readBody } from "./body.ts";
@@ -159,7 +160,7 @@ function writeLog(record: RequestLogRecord): void {
  * 6. optional webhook signature verification over exact raw body bytes before JSON parsing;
  * 7. adapter `parse` (JSON envelope, plus write key extraction on SDK routes);
  * 8. post-body write-key auth + per-key request limit (for SDK routes);
- * 9. per-key/per-token byte rate limit, then per-batch event cap;
+ * 9. per-key/per-token byte rate limit, optional post-auth route rejection, then per-batch event cap;
  * 10. normalize and validate once, enforcing the total output cap;
  * 11. admit valid output bytes against quota, then send the prepared rows.
  */
@@ -169,6 +170,7 @@ export async function handleIngest(
   protocol: ProtocolAdapter["protocol"],
   // biome-ignore lint/suspicious/noExplicitAny: each route has its own payload type
   route: IngestRoute<any>,
+  executionCtx?: ExecutionContext,
 ): Promise<Response> {
   const started = Date.now();
   const receivedAt = new Date();
@@ -366,6 +368,14 @@ export async function handleIngest(
       });
     }
 
+    // Post-auth route-level rejection (e.g., PostHog `historical_migration: true`).
+    const rejected = route.reject?.(payload);
+    if (rejected) {
+      log.outcome = rejected.code;
+      log.detail = rejected.detail;
+      return finish(json(rejected.response));
+    }
+
     // 10. Batch cap.
     if (log.events_in > limits.maxBatchEvents) {
       return fail("too_many_events", `more than ${limits.maxBatchEvents} events`);
@@ -441,6 +451,17 @@ export async function handleIngest(
       sampleRate,
     });
     if (!sent.ok) return fail("send_failed", "events send() failed");
+    await recordQuarantineCounts(
+      env,
+      {
+        projectId: resolved.projectId,
+        receivedAt,
+        rejected: result.rejected,
+        quarantined: sent.quarantined,
+        discarded: result.discarded,
+      },
+      executionCtx,
+    );
 
     return finish(json(route.success()));
   } catch (error) {

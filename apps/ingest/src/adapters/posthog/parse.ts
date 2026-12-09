@@ -6,6 +6,8 @@ export interface PostHogPayload {
   readonly events: readonly unknown[];
   /** Batch-level `sent_at` as sent (posthog-python and posthog-react-native both use this key). */
   readonly sentAt: unknown;
+  /** Set only when the top-level request explicitly passed `historical_migration: true`. */
+  readonly historicalMigration?: true;
 }
 
 // `compression` query values that mean a gzip body. posthog-js sends `gzip-js`; the pinned
@@ -124,11 +126,13 @@ export function parseCaptureBody(
     };
   }
 
+  const historicalMigration = rest.historical_migration === true;
+
   let events: readonly unknown[];
   if (Array.isArray(rest.batch)) {
     events = rest.batch;
   } else if (shape === "capture" && "event" in rest) {
-    const { sent_at: _sentAt, ...event } = rest;
+    const { sent_at: _sentAt, historical_migration: _historicalMigration, ...event } = rest;
     events = [event];
   } else {
     const detail =
@@ -142,6 +146,7 @@ export function parseCaptureBody(
     payload: {
       events: events.map((event) => stripKeyFromEvent(event, apiKey)),
       sentAt: rest.sent_at,
+      ...(historicalMigration ? { historicalMigration: true as const } : {}),
     },
   };
 }

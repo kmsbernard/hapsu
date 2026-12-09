@@ -102,10 +102,10 @@ describe("aux routes", () => {
 
   it("answers each recorded or constructed side call", () => {
     const sideCalls = [
-      PYTHON_FIXTURES.featureEnabledFlags,
-      PYTHON_FIXTURES.sendFeatureFlagsFlags,
+      PYTHON_FIXTURES.remoteEvaluationFlags,
       PYTHON_FIXTURES.localEvaluationDefinitions,
       PYTHON_FIXTURES.localEvaluationFlags,
+      PYTHON_FIXTURES.remoteConfig,
       RN_FIXTURES.remoteConfig,
       RN_FIXTURES.flags,
     ] as Fixture[];

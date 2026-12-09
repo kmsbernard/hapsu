@@ -187,6 +187,9 @@ export interface QuotaBudgets {
 
 /** The ingest Worker's quota binding and class (apps/ingest/wrangler.jsonc). */
 export const QUOTA_BINDING = "WRITE_KEY_QUOTA";
+/** The ingest Worker's quarantine counter binding and class (shared read-only with mcp). */
+export const QUARANTINE_BINDING = "QUARANTINE_COUNTERS";
+export const QUARANTINE_CLASS = "QuarantineCounters";
 
 /** The per-key budgets an ingest config deploys, read back from its vars. */
 export function quotaBudgets(config: Record<string, unknown>): {
@@ -265,12 +268,47 @@ export function workerConfig(
           "export are required (the per-key byte quota)",
       );
     }
+    const quarantineBinding = objects.bindings?.find((b) => b.name === QUARANTINE_BINDING);
+    const quarantineCls = quarantineBinding?.class_name;
+    if (
+      !quarantineCls ||
+      quarantineCls !== QUARANTINE_CLASS ||
+      exported[quarantineCls]?.type !== "durable-object" ||
+      exported[quarantineCls]?.storage !== "sqlite"
+    ) {
+      throw new UsageError(
+        `apps/ingest/wrangler.jsonc: the ${QUARANTINE_BINDING} Durable Object binding and its SQLite ` +
+          `export (${QUARANTINE_CLASS}) are required`,
+      );
+    }
     const vars = { ...((config.vars ?? {}) as Record<string, string>) };
     if (values.quota?.dailyBytes !== undefined)
       vars.QUOTA_DAILY_BYTES = String(values.quota.dailyBytes);
     if (values.quota?.hourlyBytes !== undefined)
       vars.QUOTA_HOURLY_BYTES = String(values.quota.hourlyBytes);
     config.vars = vars;
+  }
+
+  if (app === "mcp") {
+    const objects = (config.durable_objects ?? {}) as {
+      bindings?: { name?: string; class_name?: string; script_name?: string }[];
+    };
+    const bindings = objects.bindings ?? [];
+    const hasQuarantine = bindings.some(
+      (b) => b.name === QUARANTINE_BINDING && b.class_name === QUARANTINE_CLASS,
+    );
+    if (!hasQuarantine) {
+      throw new UsageError(
+        `apps/mcp/wrangler.jsonc: the ${QUARANTINE_BINDING} cross-script Durable Object binding ` +
+          `(${QUARANTINE_CLASS}) is required`,
+      );
+    }
+    config.durable_objects = {
+      ...objects,
+      bindings: bindings.map((b) =>
+        b.name === QUARANTINE_BINDING ? { ...b, script_name: names.worker.ingest } : b,
+      ),
+    };
   }
 
   if (app === "jobs") {

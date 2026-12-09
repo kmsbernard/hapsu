@@ -1,0 +1,35 @@
+{
+  "format": 2,
+  "scenario": "all-call-types",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "python",
+    "package": "segment-analytics-python",
+    "version": "2.4.0"
+  },
+  "received_at": "2026-12-09T11:53:49.114Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/v1/batch",
+    "query": "",
+    "headers": {
+      "user-agent": "analytics-python/2.4.0",
+      "content-type": "application/json",
+      "authorization": "Basic RkFLRV9XUklURV9LRVlfcHl0aG9uOg=="
+    },
+    "body_base64": "eyJiYXRjaCI6IFt7ImludGVncmF0aW9ucyI6IHt9LCAiYW5vbnltb3VzSWQiOiAic2VnLWYyLWFub24iLCAidGltZXN0YW1wIjogIjIwMjYtMTItMDlUMTE6NTM6NDguNjExKzAwOjAwIiwgImNvbnRleHQiOiB7ImxpYnJhcnkiOiB7Im5hbWUiOiAiYW5hbHl0aWNzLXB5dGhvbiIsICJ2ZXJzaW9uIjogIjIuNC4wIn19LCAidHlwZSI6ICJpZGVudGlmeSIsICJ1c2VySWQiOiAic2VnLWYyLXVzZXIiLCAidHJhaXRzIjogeyJwbGFuIjogInBybyJ9LCAibWVzc2FnZUlkIjogInNlZy1mMi1pZC0xIn0sIHsiaW50ZWdyYXRpb25zIjoge30sICJhbm9ueW1vdXNJZCI6ICJzZWctZjItYW5vbiIsICJwcm9wZXJ0aWVzIjogeyJoYXBzdV9zdGVwIjogImFsbC1jYWxsLXR5cGVzIzIiLCAicmV2ZW51ZSI6IDE5Ljk5fSwgInRpbWVzdGFtcCI6ICIyMDI2LTEyLTA5VDExOjUzOjQ4LjYxMSswMDowMCIsICJjb250ZXh0IjogeyJsaWJyYXJ5IjogeyJuYW1lIjogImFuYWx5dGljcy1weXRob24iLCAidmVyc2lvbiI6ICIyLjQuMCJ9fSwgInVzZXJJZCI6ICJzZWctZjItdXNlciIsICJ0eXBlIjogInRyYWNrIiwgImV2ZW50IjogIk9yZGVyIENvbXBsZXRlZCIsICJtZXNzYWdlSWQiOiAic2VnLWYyLXRyLTIifSwgeyJpbnRlZ3JhdGlvbnMiOiB7fSwgImFub255bW91c0lkIjogbnVsbCwgInByb3BlcnRpZXMiOiB7ImhhcHN1X3N0ZXAiOiAiYWxsLWNhbGwtdHlwZXMjMyIsICJwYXRoIjogIi9wIn0sICJ0aW1lc3RhbXAiOiAiMjAyNi0xMi0wOVQxMTo1Mzo0OC42MTIrMDA6MDAiLCAiY2F0ZWdvcnkiOiAiRG9jcyIsICJjb250ZXh0IjogeyJsaWJyYXJ5IjogeyJuYW1lIjogImFuYWx5dGljcy1weXRob24iLCAidmVyc2lvbiI6ICIyLjQuMCJ9fSwgInVzZXJJZCI6ICJzZWctZjItdXNlciIsICJ0eXBlIjogInBhZ2UiLCAibmFtZSI6ICJQcmljaW5nIiwgIm1lc3NhZ2VJZCI6ICJzZWctZjItcGctMyJ9LCB7ImludGVncmF0aW9ucyI6IHt9LCAiYW5vbnltb3VzSWQiOiBudWxsLCAicHJvcGVydGllcyI6IHsiaGFwc3Vfc3RlcCI6ICJhbGwtY2FsbC10eXBlcyM0IiwgInRhYiI6ICJmZWVkIn0sICJ0aW1lc3RhbXAiOiAiMjAyNi0xMi0wOVQxMTo1Mzo0OC42MTIrMDA6MDAiLCAiY2F0ZWdvcnkiOiBudWxsLCAiY29udGV4dCI6IHsibGlicmFyeSI6IHsibmFtZSI6ICJhbmFseXRpY3MtcHl0aG9uIiwgInZlcnNpb24iOiAiMi40LjAifX0sICJ1c2VySWQiOiAic2VnLWYyLXVzZXIiLCAidHlwZSI6ICJzY3JlZW4iLCAibmFtZSI6ICJcdWQ2NDgiLCAibWVzc2FnZUlkIjogInNlZy1mMi1zYy00In0sIHsiaW50ZWdyYXRpb25zIjoge30sICJhbm9ueW1vdXNJZCI6IG51bGwsICJ0aW1lc3RhbXAiOiAiMjAyNi0xMi0wOVQxMTo1Mzo0OC42MTIrMDA6MDAiLCAiZ3JvdXBJZCI6ICJvcmctOSIsICJjb250ZXh0IjogeyJsaWJyYXJ5IjogeyJuYW1lIjogImFuYWx5dGljcy1weXRob24iLCAidmVyc2lvbiI6ICIyLjQuMCJ9fSwgInVzZXJJZCI6ICJzZWctZjItdXNlciIsICJ0cmFpdHMiOiB7ImhhcHN1X3N0ZXAiOiAiYWxsLWNhbGwtdHlwZXMjNSIsICJuYW1lIjogIkFjbWUifSwgInR5cGUiOiAiZ3JvdXAiLCAibWVzc2FnZUlkIjogInNlZy1mMi1nci01In0sIHsiaW50ZWdyYXRpb25zIjoge30sICJwcmV2aW91c0lkIjogInNlZy1mMi1hbm9uIiwgInRpbWVzdGFtcCI6ICIyMDI2LTEyLTA5VDExOjUzOjQ4LjYxMiswMDowMCIsICJjb250ZXh0IjogeyJsaWJyYXJ5IjogeyJuYW1lIjogImFuYWx5dGljcy1weXRob24iLCAidmVyc2lvbiI6ICIyLjQuMCJ9fSwgInVzZXJJZCI6ICJzZWctZjItdXNlciIsICJ0eXBlIjogImFsaWFzIiwgIm1lc3NhZ2VJZCI6ICJzZWctZjItYWwtNiIsICJhbm9ueW1vdXNJZCI6IG51bGx9XSwgInNlbnRBdCI6ICIyMDI2LTEyLTA5VDExOjUzOjQ5LjExMjQxNiswMDowMCIsICJ3cml0ZUtleSI6ICJGQUtFX1dSSVRFX0tFWV9weXRob24ifQ==",
+    "body_text": "{\"batch\": [{\"integrations\": {}, \"anonymousId\": \"seg-f2-anon\", \"timestamp\": \"2026-12-09T11:53:48.611+00:00\", \"context\": {\"library\": {\"name\": \"analytics-python\", \"version\": \"2.4.0\"}}, \"type\": \"identify\", \"userId\": \"seg-f2-user\", \"traits\": {\"plan\": \"pro\"}, \"messageId\": \"seg-f2-id-1\"}, {\"integrations\": {}, \"anonymousId\": \"seg-f2-anon\", \"properties\": {\"hapsu_step\": \"all-call-types#2\", \"revenue\": 19.99}, \"timestamp\": \"2026-12-09T11:53:48.611+00:00\", \"context\": {\"library\": {\"name\": \"analytics-python\", \"version\": \"2.4.0\"}}, \"userId\": \"seg-f2-user\", \"type\": \"track\", \"event\": \"Order Completed\", \"messageId\": \"seg-f2-tr-2\"}, {\"integrations\": {}, \"anonymousId\": null, \"properties\": {\"hapsu_step\": \"all-call-types#3\", \"path\": \"/p\"}, \"timestamp\": \"2026-12-09T11:53:48.612+00:00\", \"category\": \"Docs\", \"context\": {\"library\": {\"name\": \"analytics-python\", \"version\": \"2.4.0\"}}, \"userId\": \"seg-f2-user\", \"type\": \"page\", \"name\": \"Pricing\", \"messageId\": \"seg-f2-pg-3\"}, {\"integrations\": {}, \"anonymousId\": null, \"properties\": {\"hapsu_step\": \"all-call-types#4\", \"tab\": \"feed\"}, \"timestamp\": \"2026-12-09T11:53:48.612+00:00\", \"category\": null, \"context\": {\"library\": {\"name\": \"analytics-python\", \"version\": \"2.4.0\"}}, \"userId\": \"seg-f2-user\", \"type\": \"screen\", \"name\": \"\\ud648\", \"messageId\": \"seg-f2-sc-4\"}, {\"integrations\": {}, \"anonymousId\": null, \"timestamp\": \"2026-12-09T11:53:48.612+00:00\", \"groupId\": \"org-9\", \"context\": {\"library\": {\"name\": \"analytics-python\", \"version\": \"2.4.0\"}}, \"userId\": \"seg-f2-user\", \"traits\": {\"hapsu_step\": \"all-call-types#5\", \"name\": \"Acme\"}, \"type\": \"group\", \"messageId\": \"seg-f2-gr-5\"}, {\"integrations\": {}, \"previousId\": \"seg-f2-anon\", \"timestamp\": \"2026-12-09T11:53:48.612+00:00\", \"context\": {\"library\": {\"name\": \"analytics-python\", \"version\": \"2.4.0\"}}, \"userId\": \"seg-f2-user\", \"type\": \"alias\", \"messageId\": \"seg-f2-al-6\", \"anonymousId\": null}], \"sentAt\": \"2026-12-09T11:53:49.112416+00:00\", \"writeKey\": \"FAKE_WRITE_KEY_python\"}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "success": true
+    }
+  }
+}

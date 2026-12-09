@@ -839,9 +839,33 @@ describe("PostHog stored-event normalization (brief 6.9)", () => {
       expect(group.kind).toBe("row");
       if (group.kind === "row") {
         expect(group.row.event_kind).toBe("group");
+        expect(group.row.distinct_id_kind).toBe("unknown");
         expect(group.row.traits).toEqual({ name: "Acme Corp" });
         expect(group.row.context.groupId).toBe("acme");
         expect(group.row.context.hapsu).toEqual({ group_type: "company" });
+      }
+
+      const syntheticGroup = await normalizeStoredPostHogEvent(
+        {
+          uuid: "grp-synthetic-1",
+          event: "$groupidentify",
+          distinct_id: "$company_acme",
+          timestamp: "2026-06-01T00:00:00Z",
+          created_at: "2026-06-01T00:00:01Z",
+          properties: JSON.stringify({
+            $group_type: "company",
+            $group_key: "acme",
+            $group_set: { name: "Acme Corp" },
+          }),
+        },
+        { projectId: PROJECT },
+      );
+      expect(syntheticGroup.kind).toBe("row");
+      if (syntheticGroup.kind === "row") {
+        expect(syntheticGroup.row.event_kind).toBe("group");
+        expect(syntheticGroup.row.distinct_id_kind).toBe("group");
+        expect(syntheticGroup.row.user_id).toBeUndefined();
+        expect(syntheticGroup.row.anonymous_id).toBeUndefined();
       }
 
       const protoRes = await normalizeStoredPostHogEvent(
@@ -1074,5 +1098,217 @@ describe("PostHog stored-event normalization (brief 6.9)", () => {
         }),
       ).rejects.toThrow(RangeError);
     });
+  });
+
+  describe("Decision #19 inferred-client & sender classification through stored PostHog imports", () => {
+    const STORED_SEOUL = {
+      country: "KR",
+      countryName: "South Korea",
+      region: "Seoul",
+      regionCode: "11",
+      city: "Seoul",
+    };
+
+    it.each([
+      [
+        "unlisted $lib + $os_name iOS + $device_model",
+        {
+          $lib: "custom-posthog-ios",
+          $os_name: "iOS",
+          $device_model: "iPhone16,2",
+          $device_type: "Mobile",
+          $screen_name: "Checkout",
+          $groups: { company: "acme" },
+        },
+        "ios",
+      ],
+      [
+        "unlisted $lib + $os Android + $model",
+        {
+          $lib: "custom-posthog-android",
+          $os: "Android",
+          $model: "Pixel 9",
+          $device_type: "Mobile",
+          $screen_name: "Checkout",
+          $groups: { company: "acme" },
+        },
+        "android",
+      ],
+      [
+        "absent $lib + $os iPadOS + $device_id",
+        {
+          $os: "iPadOS",
+          $device_id: "ipad-dev-1",
+          $device_type: "Tablet",
+          $screen_name: "Checkout",
+          $groups: { company: "acme" },
+        },
+        "ios",
+      ],
+    ])(
+      "infers client with Geo, sender_inferred, hapsu.* coexistence, and live parity for %s",
+      async (_label, clientProps, expectedPlatform) => {
+        const storedProps = simulatePostHogIngestion(clientProps, {
+          ip: "203.0.113.42",
+          sentAt: "2026-02-10T09:00:01Z",
+          geo: STORED_SEOUL,
+        });
+        const storedEvent: StoredPostHogEvent = {
+          uuid: "0192f0c0-0000-7000-8000-000000000145",
+          event: "purchase_started",
+          distinct_id: "user-145",
+          timestamp: "2026-02-10T09:00:00.000Z",
+          created_at: "2026-02-10T09:00:01.000Z",
+          properties: JSON.stringify(storedProps),
+        };
+
+        const storedOut = await normalizeStoredPostHogEvent(storedEvent, {
+          projectId: PROJECT,
+          privacy: { collectIp: true, collectUserAgent: true, stripUrlQuery: false },
+        });
+        expect(storedOut.kind).toBe("row");
+        if (storedOut.kind !== "row") return;
+
+        expect(storedOut.row.platform).toBe(expectedPlatform);
+        expect(storedOut.row.country_code).toBe("KR");
+        expect(storedOut.row.context.ip).toBe("203.0.113.42");
+        expect(storedOut.row.context.hapsu).toEqual({
+          device_class: clientProps.$device_type,
+          current_view_name: "Checkout",
+          groups: { company: "acme" },
+          geo: { region: "Seoul", city: "Seoul" },
+          sender_inferred: true,
+        });
+
+        // Matches live ingest row-for-row (modulo __ingest_ts).
+        const live = await normalizePostHog(
+          {
+            events: [
+              {
+                uuid: storedEvent.uuid,
+                event: storedEvent.event,
+                distinct_id: storedEvent.distinct_id,
+                timestamp: storedEvent.timestamp,
+                properties: clientProps,
+              },
+            ],
+            sentAt: undefined,
+          },
+          {
+            projectId: PROJECT,
+            receivedAt: new Date("2026-02-10T09:00:01.000Z"),
+            geo: { country: "KR", region: "Seoul", city: "Seoul" },
+            clientIp: "203.0.113.42",
+            privacy: { collectIp: true, collectUserAgent: true, stripUrlQuery: false },
+          },
+        );
+        expect(live.events).toHaveLength(1);
+        expect(stripIngestTs(storedOut.row)).toEqual(live.events[0]);
+      },
+    );
+
+    it.each([
+      ["boolean true blocks inference, Geo, and stored IP", true, false],
+      ["string 'true' does NOT block inference", "true", true],
+      ["number 1 does NOT block inference", 1, true],
+      ["number 0 does NOT block inference", 0, true],
+      ["null does NOT block inference", null, true],
+      ["object {} does NOT block inference", {}, true],
+    ])(
+      "handles $geoip_disable (%s) through stored.ts",
+      async (_label, geoipDisableValue, expectInferred) => {
+        const storedOut = await normalizeStoredPostHogEvent(
+          {
+            uuid: "0192f0c0-0000-7000-8000-000000000146",
+            event: "app_opened",
+            distinct_id: "user-145",
+            timestamp: "2026-02-10T09:00:00.000Z",
+            created_at: "2026-02-10T09:00:01.000Z",
+            properties: {
+              $lib: "custom-posthog-mobile",
+              $os: "iOS",
+              $device_model: "iPhone16,2",
+              $geoip_disable: geoipDisableValue,
+              $ip: "203.0.113.42",
+              $geoip_country_code: "KR",
+              $geoip_subdivision_1_name: "Seoul",
+              $geoip_city_name: "Seoul",
+            },
+          },
+          {
+            projectId: PROJECT,
+            privacy: { collectIp: true, collectUserAgent: true, stripUrlQuery: false },
+          },
+        );
+        expect(storedOut.kind).toBe("row");
+        if (storedOut.kind !== "row") return;
+
+        if (expectInferred) {
+          expect(storedOut.row.country_code).toBe("KR");
+          expect(storedOut.row.context.ip).toBe("203.0.113.42");
+          expect(storedOut.row.context.hapsu).toEqual({
+            geo: { region: "Seoul", city: "Seoul" },
+            sender_inferred: true,
+          });
+        } else {
+          expect(storedOut.row.country_code).toBeUndefined();
+          expect(storedOut.row.context.ip).toBeUndefined();
+          expect(storedOut.row.context.hapsu).toBeUndefined();
+        }
+      },
+    );
+
+    it.each([
+      [
+        "desktop OS with $device_model",
+        { $lib: "custom-desktop", $os: "Mac OS X", $device_model: "MacBookPro18,1" },
+        "unknown",
+      ],
+      ["mobile OS without device model/id", { $lib: "custom-mobile", $os: "Android" }, "android"],
+      [
+        "only $raw_user_agent (never User-Agent heuristic)",
+        {
+          $lib: "custom-ua",
+          $raw_user_agent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)",
+        },
+        "unknown",
+      ],
+      [
+        "known server SDK posthog-python with spoofed mobile OS + device",
+        { $lib: "posthog-python", $os: "iOS", $device_model: "iPhone16,2", $device_id: "dev-1" },
+        "server",
+      ],
+    ])(
+      "never infers client or leaks stored Geo/IP in stored.ts for %s",
+      async (_label, extraProps, expectedPlatform) => {
+        const storedOut = await normalizeStoredPostHogEvent(
+          {
+            uuid: "0192f0c0-0000-7000-8000-000000000147",
+            event: "backend_or_unknown",
+            distinct_id: "user-145",
+            timestamp: "2026-02-10T09:00:00.000Z",
+            created_at: "2026-02-10T09:00:01.000Z",
+            properties: {
+              ...extraProps,
+              $ip: "198.51.100.7",
+              $geoip_country_code: "KR",
+              $geoip_subdivision_1_name: "Seoul",
+              $geoip_city_name: "Seoul",
+            },
+          },
+          {
+            projectId: PROJECT,
+            privacy: { collectIp: true, collectUserAgent: true, stripUrlQuery: false },
+          },
+        );
+        expect(storedOut.kind).toBe("row");
+        if (storedOut.kind !== "row") return;
+
+        expect(storedOut.row.platform).toBe(expectedPlatform);
+        expect(storedOut.row.country_code).toBeUndefined();
+        expect(storedOut.row.context.ip).toBeUndefined();
+        expect(storedOut.row.context.hapsu).toBeUndefined();
+      },
+    );
   });
 });

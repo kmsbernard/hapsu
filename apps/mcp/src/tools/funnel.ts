@@ -130,6 +130,7 @@ export function funnelSql(ctx: ToolContext, input: FunnelInput): string {
   SELECT e.project_id, ${actorExpr} AS person_id, MIN(e.occurred_at) AS t1
   ${fromEvents("  ")}
   WHERE ${timeWhere("  ")}
+    AND e.distinct_id_kind <> 'group'
     AND ${stepPredicate(step1, "e.")}
   GROUP BY 1, 2
 )`);
@@ -147,6 +148,7 @@ export function funnelSql(ctx: ToolContext, input: FunnelInput): string {
     SELECT e.project_id, ${actorExpr} AS person_id, e.event_kind, e.event_name, e.occurred_at
     ${fromEvents("    ")}
     WHERE ${timeWhere("    ")}
+      AND e.distinct_id_kind <> 'group'
       AND ${downstreamFilter}
   ) x ON x.project_id = s.project_id AND x.person_id = s.person_id
   GROUP BY s.project_id, s.person_id
@@ -168,7 +170,8 @@ export const funnelTool = defineTool({
   name: "funnel",
   description:
     "Computes an ordered 2- or 3-step conversion funnel using PoC 1's verified 2-scan Basin SQL template " +
-    "with optional identity_edges merging (default true). Exact without conversion_window_hours; when " +
+    "with optional identity_edges merging (default true), excluding synthetic group actors (distinct_id_kind <> 'group'). " +
+    "Exact without conversion_window_hours; when " +
     "conversion_window_hours is set, the window is anchored to each person's first step-1 event in the range. " +
     "Steps must be distinct. Returns per-step users, conversion rates, and drop-off counts, and renders an " +
     "interactive horizontal funnel view in MCP Apps hosts.",

@@ -11,27 +11,16 @@ Write keys are fake (`FAKE_WRITE_KEY_python`, `FAKE_WRITE_KEY_rn`). The Python
 
 ## `python/2.4.0/recorded/` — recorded
 
-Recorded from the real `segment-analytics-python` 2.4.0. The SDK was given the fake write key
-directly, so nothing was redacted except the `host` header (random local port).
+Recorded from the real `segment-analytics-python` 2.4.0 against the local stub (`pnpm harness record segment python --mode payloads --upstream stub`; driver at `apps/ingest/contract/sdk/segment_contract.py`). The SDK was given the fake write key directly, so nothing was redacted except the `host` header (random local port).
 
-- **Regenerable via `pnpm harness record segment python`** (`apps/ingest/contract/sdk/segment_contract.py`, emits Format 2 into scratch):
-  `all-call-types` (with `*.calls.json`), `batch-all-types-non-ascii-plain`, and (with
-  `pnpm harness record segment python --mode faults`) `batch-retry-after-503-plain`.
-- **Archived 2.4.0 captures** (migrated to Format 2 on disk; frozen for existing adapter unit tests
-  until replaced on a future SDK version bump):
-  `batch-all-types-gzip.json`, `batch-numeric-ids-plain.json`.
-
-- `batch-all-types-gzip.json`: `gzip=True`; identify, track (both IDs, extra
-  `context.ip`), track (anonymous only), named page with category, unnamed page, screen,
-  group, alias.
-- `batch-numeric-ids-plain.json`: `gzip=False`; numeric `user_id` / `anonymous_id`, which
-  the SDK already stringifies (`stringify_id`) before sending.
+- `all-call-types-01.json` (+ `all-call-types.calls.json`): Format 2 journey with `hapsu_step` markers covering `identify`, `track`, `page`, `screen`, `group`, and `alias`.
+- `batch-all-types-gzip-01.json`: `gzip=True`; every call type in one batch including `context.ip` (203.0.113.7), anonymous-only track, Korean/emoji non-ASCII names/properties, SDK-stringified numeric `user_id`/`anonymous_id`, named and unnamed `page`, `screen`, `group`, and `alias`.
+- `batch-all-types-non-ascii-plain-01.json`: `gzip=False`; the same 10-call batch uncompressed.
 
 Observed SDK behavior worth knowing: the SDK sends the write key both as Basic Auth and as
 body `writeKey`; it sends absent IDs, `name` and `category` as explicit `null`; it puts no
 `sentAt` on events, only on the batch; `context` carries only `library` unless the caller
-adds more. The recorded batches waited about 60 s in the SDK queue (`upload_interval`), so
-`sentAt - timestamp` is about 60 s.
+adds more.
 
 ## React Native 2.24.2 recordings
 

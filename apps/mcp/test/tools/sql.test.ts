@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { guardSql } from "../../src/sql/guard.ts";
+import { SENDER_INFERRED_PREDICATE, unknownSdkPredicate } from "../../src/tools/get-status.ts";
 import { createToolRegistry } from "../../src/tools/index.ts";
 import { context, expectSuccess, fakeEngine, NOW } from "./helpers.ts";
 
@@ -24,12 +25,19 @@ async function sqlOf(tool: string, input: unknown, ctxOverrides = {}) {
 
 describe("generated SQL", () => {
   it("get_status: both tables since the oldest partition the weekly TTL job may keep", async () => {
+    const unknownSdk = unknownSdkPredicate();
     expect(await sqlOf("get_status", {})).toBe(
       `SELECT 'events' AS table_name,
   COUNT(*) AS approx_rows,
   MIN(__ingest_ts) AS oldest_ingest_ts,
   MAX(__ingest_ts) AS latest_ingest_ts,
-  MAX(received_at) AS latest_received_at
+  MAX(received_at) AS latest_received_at,
+  COUNT(CASE WHEN time_basis = 'reset_past' THEN 1 END) AS reset_past_rows,
+  COUNT(CASE WHEN time_basis = 'reset_past' AND __ingest_ts >= TIMESTAMP '2026-11-23 00:00:00' THEN 1 END) AS reset_past_rows_7d,
+  COUNT(CASE WHEN ${SENDER_INFERRED_PREDICATE} THEN 1 END) AS sender_inferred_rows,
+  COUNT(CASE WHEN ${SENDER_INFERRED_PREDICATE} AND __ingest_ts >= TIMESTAMP '2026-11-23 00:00:00' THEN 1 END) AS sender_inferred_rows_7d,
+  COUNT(CASE WHEN ${unknownSdk} THEN 1 END) AS unknown_sdk_rows,
+  COUNT(CASE WHEN ${unknownSdk} AND __ingest_ts >= TIMESTAMP '2026-11-23 00:00:00' THEN 1 END) AS unknown_sdk_rows_7d
 FROM hapsu.events
 WHERE __ingest_ts >= TIMESTAMP '2025-11-22 00:00:00'
 UNION ALL
@@ -37,7 +45,13 @@ SELECT 'identity_edges' AS table_name,
   COUNT(*) AS approx_rows,
   MIN(__ingest_ts) AS oldest_ingest_ts,
   MAX(__ingest_ts) AS latest_ingest_ts,
-  MAX(received_at) AS latest_received_at
+  MAX(received_at) AS latest_received_at,
+  CAST(NULL AS BIGINT) AS reset_past_rows,
+  CAST(NULL AS BIGINT) AS reset_past_rows_7d,
+  CAST(NULL AS BIGINT) AS sender_inferred_rows,
+  CAST(NULL AS BIGINT) AS sender_inferred_rows_7d,
+  CAST(NULL AS BIGINT) AS unknown_sdk_rows,
+  CAST(NULL AS BIGINT) AS unknown_sdk_rows_7d
 FROM hapsu.identity_edges
 WHERE __ingest_ts >= TIMESTAMP '2025-11-22 00:00:00'
 LIMIT 2`,

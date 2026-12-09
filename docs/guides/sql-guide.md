@@ -1,6 +1,6 @@
 # Agent & Analyst SQL Guide (Basin SQL)
 
-> **Pre-v0 Draft.** This guide documents the current schema, MCP tools, and Basin SQL rules ahead of gate G2. The promoted column set (`TODO(G2)`) will be finalized after PoC 5 fill-rate measurements.
+> **G2 Frozen Schema (2026-12-09).** Production stream schemas for `events` (30 user columns + `__ingest_ts`, including all 7 core promoted columns and 3 web promoted columns) and `identity_edges` (9 user columns + `__ingest_ts`) are frozen at Gate G2.
 
 Hapsu exposes two physical Apache Iceberg tables directly to agents over **Basin SQL** — no virtual views, no `UNION ALL` seams, and no hidden SQL rewriting beyond enforcing safety guardrails. Every agent session should start by calling `get_schema`, which returns this specification and copy-paste SQL dynamically qualified for your deployment's namespace.
 
@@ -52,12 +52,12 @@ Six core MCP tools cover a 4-step exploration loop that keeps query costs low an
 | `get_status` | `project_id?` | 5 min | Data freshness (`latest_ingest_ts`, `latest_received_at`, lag in seconds), 365-day TTL retention window, and approximate row counts (`COUNT(*)`, includes duplicates). |
 | `list_events` | `days?` (1–365, def `30`), `event_kind?`, `limit?` (1–1000, def `200`), `project_id?` | 10 min | Approximate deduplicated counts (`approx_distinct(event_id)`) and first/last `occurred_at` grouped by `event_kind` and `event_name`. |
 | `list_property_keys` | `event_name` (req), `column?` (`properties`\|`traits`\|`context`, def `properties`), `event_kind?`, `sample_size?` (1–1000, def `200`), `days?` (1–30, def `7`), `project_id?` | 15 min | Samples recent rows in the Worker and reports key paths, observed types, **recommended typed JSON getter**, fill rate, and PII-redacted example values. |
-| `resolve_identity` | `id` (req), `project_id?` | 5 min | Returns all `distinct_id` values linked to a given `user_id` or `anonymous_id` via `identity_edges`, plus a ready-to-run 7-day `data.timeline_sql` query. |
+| `resolve_identity` | `id` (req), `project_id?` | 5 min | Returns all `distinct_id` values linked to a given `user_id` or `anonymous_id` via `identity_edges`, plus a ready-to-run 7-day `data.timeline_sql` query (excluding `distinct_id_kind = 'group'`). |
 | `run_sql` | `sql` (req, ≤ 20,000 chars), `format?` (`rows`\|`tsv`, def `rows`) | None | Runs one read-only `SELECT` through the static guard, `EXPLAIN` scan-byte ceiling, 30 s timeout, and row limit, returning rows plus `query.sql`, `query.elapsed_ms`, `query.estimated_bytes`, `query.bytes_scanned`, and `query.files_scanned`. Text-only. |
 | `render_chart` | `title`, `chart_type` (`line`\|`bar`\|`stacked_bar`\|`area`\|`heatmap`\|`table`\|`kpi`), `sql?` or inline `columns`+`rows` (≤ 200 rows / 64 KB), `x?`, `y?`, `series?` | None | Interactive chart. Preferred mode runs read-only `sql` through the same guard and `EXPLAIN` ceiling as `run_sql`. Inline rows are labeled assistant-provided. Text-only hosts still get the result. |
-| `get_user_timeline` | `id` (req), `days?` (1–30, def `7`), `limit?` (1–500, def `200`), `before?`, `event_names?`, `include_properties?`, `project_id?` | 5 min | One person's events, newest first: resolves linked `distinct_id`s, then queries `events`, deduplicated by `(project_id, event_id)`. Interactive timeline in MCP Apps hosts. |
-| `metric_timeseries` | `metric` (`active_users`\|`events`\|`revenue`), `interval?` (`hour`\|`day`\|`week`, def `day`), `days?` (1–180, def `30`; hour max 14), `breakdown_by?`, `merge_identity?`, `project_id?` | 10 min | UTC time series with empty buckets filled as zero. `revenue` is RevenueCat (`source_protocol = 'revenuecat'`), production by default. Interactive chart in MCP Apps hosts. |
-| `funnel` | `steps` (2 or 3, each `event_name` + optional `event_kind`), `days?` (1–180, def `30`), `conversion_window_hours?` (1–720), `merge_identity?` (def `true`), `project_id?` | 10 min | Ordered conversion funnel on the verified 2-scan template. Interactive funnel view in MCP Apps hosts. |
+| `get_user_timeline` | `id` (req), `days?` (1–30, def `7`), `limit?` (1–500, def `200`), `before?`, `event_names?`, `include_properties?`, `project_id?` | 5 min | One person's events, newest first: resolves linked `distinct_id`s, then queries `events` (`distinct_id_kind <> 'group'`), deduplicated by `(project_id, event_id)`. Interactive timeline in MCP Apps hosts. |
+| `metric_timeseries` | `metric` (`active_users`\|`events`\|`revenue`), `interval?` (`hour`\|`day`\|`week`, def `day`), `days?` (1–180, def `30`; hour max 14), `breakdown_by?`, `merge_identity?`, `project_id?` | 10 min | UTC time series with empty buckets filled as zero. `active_users` excludes `distinct_id_kind = 'group'` and defaults to `event_kind IN ('track', 'screen', 'page')`. `revenue` is RevenueCat (`source_protocol = 'revenuecat'`), production by default. Interactive chart in MCP Apps hosts. |
+| `funnel` | `steps` (2 or 3, each `event_name` + optional `event_kind`), `days?` (1–180, def `30`), `conversion_window_hours?` (1–720), `merge_identity?` (def `true`), `project_id?` | 10 min | Ordered conversion funnel on the verified 2-scan template (excluding `distinct_id_kind = 'group'` on both scans). Interactive funnel view in MCP Apps hosts. |
 
 > **Freshness:** Data becomes queryable roughly **2 minutes** after ingestion (60 s Pipelines roll + commit propagation). All timestamps are **UTC**.
 
@@ -86,7 +86,7 @@ Both tables live in the `hapsu` Iceberg namespace by default (`HAPSU_NAMESPACE`)
 | `page_path` | `string` | `NULL` | Path of that page, without query string or fragment. Group by `page_host` and `page_path` together. *(Promoted column)* |
 | `referrer_host` | `string` | `NULL` | Host of the referrer as the SDK reports it (`NULL` when there is none). Segment reports the previous document; PostHog repeats the referrer the visit arrived with on every event. *(Promoted column)* |
 | `distinct_id` | `string` | `NOT NULL` | **Primary actor key.** The only column to use for user filters, grouping, and joins. |
-| `distinct_id_kind` | `string` | `NOT NULL` | `user` \| `anonymous` \| `unknown`. |
+| `distinct_id_kind` | `string` | `NOT NULL` | `user` \| `anonymous` \| `unknown` \| `group` (`group` marks synthetic group actors from Mixpanel `/groups` and PostHog `$groupidentify` with `$<group_type>_<group_key>`). |
 | `user_id` | `string` | `NULL` | Account ID only when explicitly stated in the payload. **Do not filter on this alone** (PostHog rows are often `NULL`). |
 | `anonymous_id` | `string` | `NULL` | Anonymous ID only when explicitly stated. **Do not filter on this alone.** |
 | `session_id` | `string` | `NULL` | Session ID the client states (PostHog `$session_id`, Segment `context.sessionId`; Segment SDKs send none by default). *(Promoted column)* |
@@ -103,7 +103,16 @@ Both tables live in the `hapsu` Iceberg namespace by default (`HAPSU_NAMESPACE`)
 | `sdk_version` | `string` | `NULL` | Sending SDK version. |
 | `normalization_version` | `int32` | `NOT NULL` | Adapter normalization rule version. |
 
-<!-- TODO(G2): confirm the 7 promoted columns (session_id, view_name, platform, os_name, os_version, app_version, country_code) after PoC 5 real-SDK fill-rate measurements, and the 3 web columns (page_host, page_path, referrer_host) after recording posthog-js and analytics.js in real browsers -->
+#### Frozen promoted columns (G2, 2026-12-09)
+
+All **10 promoted columns** in `events` — 7 core (`session_id`, `view_name`, `platform`, `os_name`, `os_version`, `app_version`, `country_code`) and 3 web (`page_host`, `page_path`, `referrer_host`) — are frozen at Gate G2 (`platform` is `string NOT NULL`; the other nine are `string NULL`; single source of truth: `packages/schema/tables/events.json`). Measured PoC 5 eligible-row fill rates (`poc/5/report.json`, verified locally across all 8 SDK profiles and live on Cloudflare Basin SQL for 153 rows):
+
+- **`platform`**: `100%` across all client, web, and server SDKs (`ios`, `android`, `web`, `server`, `unknown`).
+- **`country_code`**: `100%` on client & web traffic (`144/144` live Cloudflare `request.cf` Geo); `0%` (`NULL`) on Python server SDK rows (`0/9` live).
+- **`os_name`, `os_version`, `app_version`**: `100%` on React Native mobile rows (Android & iOS); `0%` (`NULL`) on Python server rows. On web, `posthog-js` populates `os_name` (`100%`) and `os_version` (`66.7%` local / `100%` live), while `@segment/analytics-next` leaves them `NULL`.
+- **`view_name`**: `100%` on mobile `screen` events and PostHog Python `$screen`; `20%` on Segment web (only named `page` calls); `0%` on PostHog web `$pageview` (group web pages by `page_host`, `page_path`).
+- **`session_id`**: `100%` on PostHog RN & Web (`7.4%` on PostHog Python when explicitly passed); `0%` on Segment SDKs by default unless `context.sessionId` is set.
+- **`page_host`, `page_path`, `referrer_host`**: `100%` `page_host` and `page_path` on web events (Segment & PostHog); `referrer_host` `66.7%–70%` locally (`63.6%–70%` live; `NULL` on direct visits).
 
 ### `hapsu.identity_edges` (9 user columns + 1 system column `__ingest_ts`)
 
@@ -145,9 +154,14 @@ WHERE __ingest_ts >= TIMESTAMP '2026-10-31 23:55:00'
 GROUP BY project_id
 ```
 
-### Rule 2: Always key users by `(project_id, distinct_id)`
+### Rule 2: Always key users by `(project_id, distinct_id)` and exclude synthetic group actors
 
 Within a project, `distinct_id` is the only universal user identifier. Filtering or joining on `user_id` or `anonymous_id` alone silently drops PostHog events (which frequently leave both columns `NULL`); `run_sql` attaches a static warning whenever you do. Always include `project_id` in `WHERE`, `GROUP BY`, and `JOIN` keys when multiple projects share a deployment.
+
+Synthetic group actors (Mixpanel `/groups` rows and PostHog `$groupidentify` rows whose `distinct_id` is `$<group_type>_<group_key>`) are marked **`distinct_id_kind = 'group'`** at write time. Always add **`distinct_id_kind <> 'group'`** when filtering, counting, or building timelines for users so synthetic group actors never collide with user accounts. (Segment `group` rows and PostHog JS/RN `$groupidentify` rows carry a real person's `distinct_id` and keep their person `distinct_id_kind`.)
+
+- **Backend PostHog rows have `distinct_id_kind = 'unknown'`:** Ordinary backend PostHog events without `$is_identified` (such as `posthog-python` `capture()` and `set()`) are stored with `distinct_id_kind = 'unknown'` and `user_id = NULL` / `anonymous_id = NULL` (while `$identify` explicitly gets `'user'` and synthetic `$groupidentify` gets `'group'`). Never filter `distinct_id_kind = 'user'` when you want all account or backend events — merge via `first_edge` on `distinct_id` and exclude only `distinct_id_kind = 'group'`.
+- **`posthog-python` `set()` stores a `track` row named `$set`:** PostHog's Python `set()` call emits an event named `$set`, which Hapsu stores as `event_kind = 'track'`, `event_name = '$set'` with the updated attributes in `traits` (and `platform = 'server'`, `distinct_id_kind = 'unknown'`). Do not filter `event_kind = 'identify'` when reading user `traits` (use `event_kind <> 'group'` instead), and exclude `platform = 'server'` (or list qualifying client events) when measuring client-only activity.
 
 ### Rule 3: Handle `at-least-once` delivery correctly
 
@@ -222,6 +236,7 @@ LEFT JOIN first_edge fe
  AND fe.from_id = e.distinct_id
 WHERE e.__ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
   AND e.occurred_at >= now() - INTERVAL '7 days'
+  AND e.distinct_id_kind <> 'group'
 GROUP BY 1, 2
 ORDER BY events DESC
 ```
@@ -240,6 +255,7 @@ WHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
   AND occurred_at >= now() - INTERVAL '7 days'
   AND project_id = 'app-prod'
   AND distinct_id IN ('anon-123', 'user-42')
+  AND distinct_id_kind <> 'group'
 ORDER BY occurred_at
 LIMIT 200
 ```
@@ -373,8 +389,51 @@ LEFT JOIN first_edge fe
   ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
 WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
   AND e.occurred_at >= now() - INTERVAL '30 days'
+  AND e.distinct_id_kind <> 'group'
   AND e.event_kind IN ('track', 'screen', 'page')
   AND e.event_name IN ('Order Completed', 'Product Viewed', '$screen', '$pageview')
+GROUP BY 1, 2
+ORDER BY 1, 2
+```
+
+### Client-only activity (`platform <> 'server'`)
+
+Backend jobs, webhooks (such as RevenueCat renewals), and server SDK calls (`analytics-python`, `posthog-python` — including `posthog-python` `set()`, which is stored as `event_kind = 'track'`, `event_name = '$set'`) all carry `platform = 'server'`. Leaving server events in an activity query counts users who never opened the app or website. Filter **`e.platform <> 'server'`** alongside `e.distinct_id_kind <> 'group'` and `e.event_kind IN ('track', 'screen', 'page')` (and exclude SDK bookkeeping events) to measure genuine client-side usage:
+
+```sql
+-- Client-only daily active people (excludes server SDK & webhook events, last 30 days)
+WITH first_edge AS (
+  SELECT project_id, from_id, to_id
+  FROM (
+    SELECT e1.project_id, e1.from_id, e1.to_id,
+           ROW_NUMBER() OVER (
+             PARTITION BY e1.project_id, e1.from_id
+             ORDER BY e1.received_at,
+                      CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END,
+                      e1.to_id
+           ) AS rn
+    FROM hapsu.identity_edges e1
+    WHERE e1.edge_type IN ('identify', 'observed')
+      AND NOT EXISTS (
+        SELECT 1 FROM hapsu.identity_edges e2
+        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
+      )
+  ) ranked
+  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
+)
+SELECT e.project_id,
+       DATE_TRUNC('day', e.occurred_at) AS utc_day,
+       approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS client_active_persons
+FROM hapsu.events e
+LEFT JOIN first_edge fe
+  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
+WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+  AND e.occurred_at >= now() - INTERVAL '30 days'
+  AND e.distinct_id_kind <> 'group'
+  AND e.platform <> 'server'
+  AND e.event_kind IN ('track', 'screen', 'page')
+  AND e.event_name NOT IN ('$feature_flag_called', 'Application Opened')
 GROUP BY 1, 2
 ORDER BY 1, 2
 ```
@@ -385,7 +444,7 @@ Web events populate three promoted columns on **every** event carrying a page (n
 
 - **Always group pages by `(page_host, page_path)`** — never by `context.page.path`, which may carry an unnormalized or canonical-differing path.
 - **Filter `platform = 'web'`** if you want browser traffic only (a server sending `page` calls also populates these columns).
-- **Segment vs PostHog `referrer_host` difference:** Segment reports the **previous document** the browser navigated from (so internal navigations carry your own site's host); PostHog reports the **referrer the visit arrived with** and repeats it on every event of the visit. For external traffic sources, filter `referrer_host IS NOT NULL AND referrer_host <> page_host` and count unique visitors (`approx_distinct(distinct_id)`), not raw events. `NULL` means direct traffic or a browser that omitted the referrer.
+- **Segment vs PostHog `referrer_host` difference:** Segment reports the **previous document** the browser navigated from (so internal navigations carry your own site's host); PostHog reports the **referrer the visit arrived with** and repeats it on every event of the visit. Because `posthog-js` repeats that arrival referrer after a visitor signs up during the same visit, counting raw `distinct_id` double-counts every signed-up visitor (once under their anonymous ID and again under their account ID). For external traffic sources, filter `e.referrer_host IS NOT NULL AND e.referrer_host <> e.page_host` and count **merged persons** (`approx_distinct(COALESCE(fe.to_id, e.distinct_id))` via `first_edge`, with `e.distinct_id_kind <> 'group'`), not raw events or raw `distinct_id`. `NULL` means direct traffic or a browser that omitted the referrer.
 - Full URLs, titles, and UTM parameters live in `context` (`page.url`, `page.referrer`, `page.title`, `campaign.source`, `campaign.medium`, `campaign.name`).
 
 ```sql
@@ -398,6 +457,7 @@ SELECT project_id,
 FROM hapsu.events
 WHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
   AND occurred_at >= now() - INTERVAL '7 days'
+  AND distinct_id_kind <> 'group'
   AND event_kind = 'page'
   AND platform = 'web'
 GROUP BY 1, 2, 3
@@ -406,21 +466,142 @@ LIMIT 50
 ```
 
 ```sql
--- External traffic sources & UTM source (last 7 days)
-SELECT project_id,
-       referrer_host,
-       json_get_str(context, 'campaign', 'source') AS utm_source,
-       approx_distinct(distinct_id) AS visitors
-FROM hapsu.events
-WHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
-  AND occurred_at >= now() - INTERVAL '7 days'
-  AND event_kind = 'page'
-  AND platform = 'web'
-  AND referrer_host IS NOT NULL
-  AND referrer_host <> page_host
+-- External traffic sources & UTM source (last 7 days, merged persons)
+WITH first_edge AS (
+  SELECT project_id, from_id, to_id
+  FROM (
+    SELECT e1.project_id, e1.from_id, e1.to_id,
+           ROW_NUMBER() OVER (
+             PARTITION BY e1.project_id, e1.from_id
+             ORDER BY e1.received_at,
+                      CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END,
+                      e1.to_id
+           ) AS rn
+    FROM hapsu.identity_edges e1
+    WHERE e1.edge_type IN ('identify', 'observed')
+      AND NOT EXISTS (
+        SELECT 1 FROM hapsu.identity_edges e2
+        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
+      )
+  ) ranked
+  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
+)
+SELECT e.project_id,
+       e.referrer_host,
+       json_get_str(e.context, 'campaign', 'source') AS utm_source,
+       approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS visitors
+FROM hapsu.events e
+LEFT JOIN first_edge fe
+  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
+WHERE e.__ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
+  AND e.occurred_at >= now() - INTERVAL '7 days'
+  AND e.distinct_id_kind <> 'group'
+  AND e.event_kind = 'page'
+  AND e.platform = 'web'
+  AND e.referrer_host IS NOT NULL
+  AND e.referrer_host <> e.page_host
 GROUP BY 1, 2, 3
 ORDER BY visitors DESC
 LIMIT 50
+```
+
+### First-touch attribution
+
+Both `analytics.js` and `posthog-js` read `utm_*` query parameters from the current page URL into `context.campaign.*`, so only a person's landing page carries the campaign parameters (usually while anonymous, before `identify`). To attribute conversions (`Signed Up`, `Order Completed`, etc.) to each merged person's earliest **external** touch at or before conversion:
+
+- Preserve each merged person's earliest conversion time (`MIN(e.occurred_at) AS signup_at`).
+- Restrict candidate touches to **external** web page views: non-empty `context.campaign.source`, or non-empty `referrer_host` different from `page_host` (so direct and self-referring internal pages do not mask a real external landing).
+- Join only touches with `t.touch_at <= s.signup_at`, pick the earliest matching external touch per person (`QUALIFY ROW_NUMBER() ... = 1`), and keep conversions with no preceding external touch (including signups followed by a later campaign visit) in the `LEFT JOIN` output as `'(none)'`:
+
+```sql
+-- First-touch attribution: signups by each person's earliest external touch at or before conversion (last 30 days)
+WITH first_edge AS (
+  SELECT project_id, from_id, to_id
+  FROM (
+    SELECT e1.project_id, e1.from_id, e1.to_id,
+           ROW_NUMBER() OVER (
+             PARTITION BY e1.project_id, e1.from_id
+             ORDER BY e1.received_at,
+                      CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END,
+                      e1.to_id
+           ) AS rn
+    FROM hapsu.identity_edges e1
+    WHERE e1.edge_type IN ('identify', 'observed')
+      AND NOT EXISTS (
+        SELECT 1 FROM hapsu.identity_edges e2
+        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
+      )
+  ) ranked
+  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
+),
+signups AS (
+  SELECT e.project_id,
+         COALESCE(fe.to_id, e.distinct_id) AS person_id,
+         MIN(e.occurred_at) AS signup_at
+  FROM hapsu.events e
+  LEFT JOIN first_edge fe
+    ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
+  WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+    AND e.occurred_at >= now() - INTERVAL '30 days'
+    AND e.distinct_id_kind <> 'group'
+    AND e.event_kind = 'track'
+    AND e.event_name = 'Signed Up'
+  GROUP BY 1, 2
+),
+external_touches AS (
+  SELECT e.project_id,
+         COALESCE(fe.to_id, e.distinct_id) AS person_id,
+         e.occurred_at AS touch_at,
+         e.received_at,
+         e.event_id,
+         CASE
+           WHEN json_get_str(e.context, 'campaign', 'source') <> ''
+           THEN json_get_str(e.context, 'campaign', 'source')
+         END AS utm_source,
+         CASE
+           WHEN e.referrer_host IS NOT NULL
+            AND e.referrer_host <> ''
+            AND (e.page_host IS NULL OR e.referrer_host <> e.page_host)
+           THEN e.referrer_host
+         END AS external_referrer
+  FROM hapsu.events e
+  LEFT JOIN first_edge fe
+    ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
+  WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+    AND e.occurred_at >= now() - INTERVAL '30 days'
+    AND e.distinct_id_kind <> 'group'
+    AND e.event_kind = 'page'
+    AND e.platform = 'web'
+    AND (
+      (json_get_str(e.context, 'campaign', 'source') IS NOT NULL
+       AND json_get_str(e.context, 'campaign', 'source') <> '')
+      OR (e.referrer_host IS NOT NULL
+          AND e.referrer_host <> ''
+          AND (e.page_host IS NULL OR e.referrer_host <> e.page_host))
+    )
+),
+attributed AS (
+  SELECT s.project_id,
+         s.person_id,
+         COALESCE(t.utm_source, t.external_referrer, '(none)') AS first_touch_source
+  FROM signups s
+  LEFT JOIN external_touches t
+    ON t.project_id = s.project_id
+   AND t.person_id = s.person_id
+   AND t.touch_at <= s.signup_at
+  QUALIFY ROW_NUMBER() OVER (
+    PARTITION BY s.project_id, s.person_id
+    ORDER BY t.touch_at ASC, t.received_at ASC, t.event_id ASC
+  ) = 1
+)
+SELECT project_id,
+       first_touch_source,
+       COUNT(*) AS signed_up_persons
+FROM attributed
+GROUP BY 1, 2
+ORDER BY signed_up_persons DESC
 ```
 
 ### Sessions (`session_id` coverage & 30-minute inferred fallback)
@@ -512,6 +693,7 @@ step1 AS (
     ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
   WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
     AND e.occurred_at >= now() - INTERVAL '30 days'
+    AND e.distinct_id_kind <> 'group'
     AND e.event_name = 'product_viewed'
     AND json_get_str(e.properties, 'category') = 'electronics'
   GROUP BY 1, 2
@@ -530,6 +712,7 @@ per_person AS (
       ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
     WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
       AND e.occurred_at >= now() - INTERVAL '30 days'
+      AND e.distinct_id_kind <> 'group'
       AND e.event_name IN ('product_added', 'order_completed')
   ) x ON x.project_id = s.project_id AND x.person_id = s.person_id
   GROUP BY s.project_id, s.person_id
@@ -575,6 +758,7 @@ cohort AS (
   WHERE e.__ingest_ts >= now() - INTERVAL '21 days' - INTERVAL '5 minutes'
     AND e.occurred_at >= now() - INTERVAL '21 days'
     AND e.occurred_at < now() - INTERVAL '7 days'
+    AND e.distinct_id_kind <> 'group'
     AND e.event_name = 'Signed Up'
   GROUP BY 1, 2
 ),
@@ -594,6 +778,7 @@ per_person AS (
       ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
     WHERE e.__ingest_ts >= now() - INTERVAL '21 days' - INTERVAL '5 minutes'
       AND e.occurred_at >= now() - INTERVAL '21 days'
+      AND e.distinct_id_kind <> 'group'
       AND e.event_kind IN ('track', 'screen', 'page')
       AND e.event_name IN ('Order Completed', 'Product Viewed', '$screen', '$pageview')
   ) r ON r.project_id = c.project_id AND r.person_id = c.person_id
@@ -609,25 +794,243 @@ GROUP BY 1, 2
 ORDER BY 1, 2
 ```
 
-### Latest user `traits` per user
+### Account-level analysis (Segment `group` vs PostHog `context.hapsu.groups`)
 
-Because Hapsu is append-only (no mutable profile table), retrieve each user's most recent non-null `traits` update with `QUALIFY ROW_NUMBER()`:
+Protocols record account / company membership differently:
+
+- **PostHog (`context.hapsu.groups`):** PostHog SDKs attach active groups (`$groups`) directly to each event, and Hapsu moves them to `context.hapsu.groups` as `{ "<group_type>": "<group_key>" }`. Read the group directly in one scan with `json_get_str(e.context, 'hapsu', 'groups', 'company')` — no join required.
+- **Segment (`source_protocol = 'segment'`, `event_kind = 'group'` join):** Segment's `group()` call stores a row with `source_protocol = 'segment'`, `event_kind = 'group'`, the person's `distinct_id`, and `json_get_str(e.context, 'groupId')`, while subsequent `track` events do not automatically repeat `groupId`. Always restrict the `memberships` CTE to **`e.source_protocol = 'segment'`** so real-person PostHog `$groupidentify` rows (which only update group attributes and do not declare membership) are never misread as Segment membership (and add `e.source_protocol = 'segment'` to `actions` if your project mixes protocols). Deduplicate memberships per `(project_id, person_id, company_id)` with `MIN(e.occurred_at) AS joined_at` so a user belonging to multiple accounts contributes to each account they joined before the event (widen the `memberships` window if users joined earlier; if your product enforces a single active company per user instead, rank by `joined_at DESC` at or before `a.occurred_at` to pick only the latest membership).
+- Always keep `e.distinct_id_kind <> 'group'` on person scans so synthetic group actors (PostHog server `$groupidentify` and Mixpanel `/groups` rows) are never counted as people. When reading *group* attributes (`traits` on `event_kind = 'group'` rows), key by `(project_id, json_get_str(context, 'groupId'))` on Segment, and also include `json_get_str(context, 'hapsu', 'group_type')` on PostHog and Mixpanel if multiple group types can share the same key (including synthetic `distinct_id_kind = 'group'` rows).
 
 ```sql
-SELECT project_id,
-       distinct_id,
-       occurred_at AS traits_updated_at,
-       json_get_str(traits, 'plan') AS plan,
-       traits
-FROM hapsu.events
-WHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
-  AND occurred_at >= now() - INTERVAL '30 days'
-  AND project_id = 'app-prod'
-  AND event_kind <> 'group'
-  AND traits IS NOT NULL
+-- Account-level activity on PostHog (reads context.hapsu.groups directly, 1 scan)
+WITH first_edge AS (
+  SELECT project_id, from_id, to_id
+  FROM (
+    SELECT e1.project_id, e1.from_id, e1.to_id,
+           ROW_NUMBER() OVER (
+             PARTITION BY e1.project_id, e1.from_id
+             ORDER BY e1.received_at,
+                      CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END,
+                      e1.to_id
+           ) AS rn
+    FROM hapsu.identity_edges e1
+    WHERE e1.edge_type IN ('identify', 'observed')
+      AND NOT EXISTS (
+        SELECT 1 FROM hapsu.identity_edges e2
+        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
+      )
+  ) ranked
+  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
+)
+SELECT e.project_id,
+       COALESCE(json_get_str(e.context, 'hapsu', 'groups', 'company'), '(none)') AS company_id,
+       approx_distinct(e.event_id) AS events,
+       approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS active_persons
+FROM hapsu.events e
+LEFT JOIN first_edge fe
+  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
+WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+  AND e.occurred_at >= now() - INTERVAL '30 days'
+  AND e.distinct_id_kind <> 'group'
+  AND e.event_kind = 'track'
+  AND e.event_name = 'Note Created'
+GROUP BY 1, 2
+ORDER BY events DESC
+```
+
+```sql
+-- Account-level activity on Segment (joins merged persons from event_kind = 'group' rows)
+WITH first_edge AS (
+  SELECT project_id, from_id, to_id
+  FROM (
+    SELECT e1.project_id, e1.from_id, e1.to_id,
+           ROW_NUMBER() OVER (
+             PARTITION BY e1.project_id, e1.from_id
+             ORDER BY e1.received_at,
+                      CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END,
+                      e1.to_id
+           ) AS rn
+    FROM hapsu.identity_edges e1
+    WHERE e1.edge_type IN ('identify', 'observed')
+      AND NOT EXISTS (
+        SELECT 1 FROM hapsu.identity_edges e2
+        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
+      )
+  ) ranked
+  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
+),
+memberships AS (
+  SELECT e.project_id,
+         COALESCE(fe.to_id, e.distinct_id) AS person_id,
+         json_get_str(e.context, 'groupId') AS company_id,
+         MIN(e.occurred_at) AS joined_at
+  FROM hapsu.events e
+  LEFT JOIN first_edge fe
+    ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
+  WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+    AND e.occurred_at >= now() - INTERVAL '30 days'
+    AND e.source_protocol = 'segment'
+    AND e.distinct_id_kind <> 'group'
+    AND e.event_kind = 'group'
+    AND json_get_str(e.context, 'groupId') IS NOT NULL
+  GROUP BY 1, 2, 3
+),
+actions AS (
+  SELECT e.project_id,
+         COALESCE(fe.to_id, e.distinct_id) AS person_id,
+         e.event_id,
+         MIN(e.occurred_at) AS occurred_at
+  FROM hapsu.events e
+  LEFT JOIN first_edge fe
+    ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
+  WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+    AND e.occurred_at >= now() - INTERVAL '30 days'
+    AND e.distinct_id_kind <> 'group'
+    AND e.event_kind = 'track'
+    AND e.event_name = 'Note Created'
+  GROUP BY 1, 2, 3
+)
+SELECT a.project_id,
+       COALESCE(m.company_id, '(none)') AS company_id,
+       COUNT(*) AS events,
+       approx_distinct(a.person_id) AS active_persons
+FROM actions a
+LEFT JOIN memberships m
+  ON m.project_id = a.project_id
+ AND m.person_id = a.person_id
+ AND a.occurred_at >= m.joined_at
+GROUP BY 1, 2
+ORDER BY events DESC
+```
+
+### Backend event country from a person's client events
+
+Server SDK events (`platform = 'server'`, such as `analytics-python` or `posthog-python`) always leave `country_code` as `NULL` so the backend data center's location is never mistaken for the user's country. (RevenueCat webhooks are the exception: they fill `country_code` from the store account's country.) Ordinary backend PostHog events without `$is_identified` also carry `distinct_id_kind = 'unknown'` (whereas `$identify` gets `'user'` and synthetic `$groupidentify` gets `'group'`), so filter `e.distinct_id_kind <> 'group'` rather than `distinct_id_kind = 'user'`.
+
+To break down backend events (such as server-reported `Subscription Started` revenue) by country, filter `e.platform = 'server'` before deduplicating by `(project_id, event_id)` on merged persons (so client events sharing the same business event name are not mixed into backend revenue), then `LEFT JOIN` to each person's client `country_code` (`ORDER BY e.occurred_at ASC` for first observed country, or `DESC` for most recent):
+
+```sql
+-- Backend revenue broken down by each buyer's client country (last 30 days)
+WITH first_edge AS (
+  SELECT project_id, from_id, to_id
+  FROM (
+    SELECT e1.project_id, e1.from_id, e1.to_id,
+           ROW_NUMBER() OVER (
+             PARTITION BY e1.project_id, e1.from_id
+             ORDER BY e1.received_at,
+                      CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END,
+                      e1.to_id
+           ) AS rn
+    FROM hapsu.identity_edges e1
+    WHERE e1.edge_type IN ('identify', 'observed')
+      AND NOT EXISTS (
+        SELECT 1 FROM hapsu.identity_edges e2
+        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
+      )
+  ) ranked
+  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
+),
+purchases AS (
+  SELECT e.project_id,
+         COALESCE(fe.to_id, e.distinct_id) AS person_id,
+         e.event_id,
+         json_get_float(e.properties, 'revenue') AS revenue
+  FROM hapsu.events e
+  LEFT JOIN first_edge fe
+    ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
+  WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+    AND e.occurred_at >= now() - INTERVAL '30 days'
+    AND e.distinct_id_kind <> 'group'
+    AND e.platform = 'server'
+    AND e.event_kind = 'track'
+    AND e.event_name = 'Subscription Started'
+  QUALIFY ROW_NUMBER() OVER (
+    PARTITION BY e.project_id, e.event_id
+    ORDER BY e.received_at
+  ) = 1
+),
+person_country AS (
+  SELECT e.project_id,
+         COALESCE(fe.to_id, e.distinct_id) AS person_id,
+         e.country_code,
+         ROW_NUMBER() OVER (
+           PARTITION BY e.project_id, COALESCE(fe.to_id, e.distinct_id)
+           ORDER BY e.occurred_at, e.received_at
+         ) AS rn
+  FROM hapsu.events e
+  LEFT JOIN first_edge fe
+    ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
+  WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+    AND e.occurred_at >= now() - INTERVAL '30 days'
+    AND e.distinct_id_kind <> 'group'
+    AND e.platform <> 'server'
+    AND e.country_code IS NOT NULL
+)
+SELECT p.project_id,
+       COALESCE(c.country_code, '(unknown)') AS country_code,
+       COUNT(*) AS purchases,
+       SUM(p.revenue) AS revenue
+FROM purchases p
+LEFT JOIN person_country c
+  ON c.project_id = p.project_id
+ AND c.person_id = p.person_id
+ AND c.rn = 1
+GROUP BY 1, 2
+ORDER BY revenue DESC
+```
+
+### Latest user `traits` per user
+
+Because Hapsu is append-only (no mutable profile table), each event's `traits` object contains **only the keys sent in that call**. Filtering only on `traits IS NOT NULL` takes each user's most recent row that carried *any* trait — so a later login `$identify` sending `{ "name": "Ada" }` hides an earlier `plan = 'pro'`.
+
+Instead, merge persons with `first_edge` and filter on the **specific key being non-null** (using its typed JSON getter) before taking `ROW_NUMBER() = 1`:
+
+- **Keep `e.event_kind <> 'group'` (not `event_kind = 'identify'`)** and **`e.distinct_id_kind <> 'group'`:** `event_kind = 'group'` rows hold *group* traits rather than user traits, while `posthog-python` `set()` stores a **`track` row named `$set`** (with `distinct_id_kind = 'unknown'`, `platform = 'server'`), PostHog `capture(..., $set={...})` writes `traits` on `track` rows, and RevenueCat attaches `subscriber_attributes` to `track` rows.
+- **`$set_once` semantics:** `traits` holds only overwrite-semantics updates (Segment `identify` `traits`, PostHog `$set`, Mixpanel `/engage` `$set`, RevenueCat `subscriber_attributes`). PostHog and Mixpanel `$set_once` operations stay in **`properties.$set_once`** because they are first-write-wins: read a `$set_once` key from the **earliest** row where `json_get_str(e.properties, '$set_once', '<key>') IS NOT NULL` (`ORDER BY e.occurred_at ASC, e.received_at ASC`, `rn = 1`).
+- **`$unset` semantics:** PostHog and Mixpanel `$unset` operations stay in **`properties.$unset`** (a JSON array of cleared key names) and do not write a row into `traits`. A query that only filters `json_get_str(e.traits, '<key>') IS NOT NULL` does not see a later `$unset`; if your app clears traits with `$unset`, compare the key's latest `traits` timestamp against the latest row whose `properties.$unset` clears that key.
+
+```sql
+-- Latest `plan` trait per merged person (last 30 days)
+WITH first_edge AS (
+  SELECT project_id, from_id, to_id
+  FROM (
+    SELECT e1.project_id, e1.from_id, e1.to_id,
+           ROW_NUMBER() OVER (
+             PARTITION BY e1.project_id, e1.from_id
+             ORDER BY e1.received_at,
+                      CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END,
+                      e1.to_id
+           ) AS rn
+    FROM hapsu.identity_edges e1
+    WHERE e1.edge_type IN ('identify', 'observed')
+      AND NOT EXISTS (
+        SELECT 1 FROM hapsu.identity_edges e2
+        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
+      )
+  ) ranked
+  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
+)
+SELECT e.project_id,
+       COALESCE(fe.to_id, e.distinct_id) AS person_id,
+       e.occurred_at AS traits_updated_at,
+       json_get_str(e.traits, 'plan') AS plan
+FROM hapsu.events e
+LEFT JOIN first_edge fe
+  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
+WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+  AND e.occurred_at >= now() - INTERVAL '30 days'
+  AND e.project_id = 'app-prod'
+  AND e.distinct_id_kind <> 'group'
+  AND e.event_kind <> 'group'
+  AND json_get_str(e.traits, 'plan') IS NOT NULL
 QUALIFY ROW_NUMBER() OVER (
-  PARTITION BY project_id, distinct_id
-  ORDER BY occurred_at DESC, received_at DESC
+  PARTITION BY e.project_id, COALESCE(fe.to_id, e.distinct_id)
+  ORDER BY e.occurred_at DESC, e.received_at DESC
 ) = 1
 ORDER BY traits_updated_at DESC
 LIMIT 100
@@ -683,6 +1086,7 @@ LEFT JOIN first_edge fe
   ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
 WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
   AND e.occurred_at >= now() - INTERVAL '30 days'
+  AND e.distinct_id_kind <> 'group'
 GROUP BY e.project_id
 ```
 

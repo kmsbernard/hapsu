@@ -1,3 +1,4 @@
+// spec: 6.7.requirements
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_LIMITS } from "../src/pipeline/limits.ts";

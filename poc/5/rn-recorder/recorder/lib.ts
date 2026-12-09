@@ -341,6 +341,21 @@ function extractOsAndProbes(json: unknown): { probeIds: string[]; osName: string
   return { probeIds, osName };
 }
 
+/**
+ * Extracts recorder correlation IDs from decoded wire events, preferring canonical `id` and
+ * falling back to transport-only `correlationId` when a wire record has no canonical event_id.
+ */
+export function extractRecorderEventIds(
+  wireEvents: readonly {
+    readonly id?: string | undefined;
+    readonly correlationId?: string | undefined;
+  }[],
+): string[] {
+  return wireEvents
+    .map((e) => e.id ?? e.correlationId)
+    .filter((id): id is string => typeof id === "string" && id.length > 0);
+}
+
 /** Manifest-driven async inspection: decodes via `manifest.wire.decode` & extracts events via `manifest.wire.events`. */
 export async function inspectRequestWithManifest(
   raw: RawRequest,
@@ -359,7 +374,7 @@ export async function inspectRequestWithManifest(
     };
   }
   const wireEvents = manifest.wire.events(decoded, wireReq);
-  const eventIds = wireEvents.map((e) => e.id).filter((id): id is string => typeof id === "string");
+  const eventIds = extractRecorderEventIds(wireEvents);
   const eventNames = wireEvents.map((e) => e.name ?? (e.kind ? `(${e.kind})` : "?"));
   return {
     decoded,
@@ -396,6 +411,10 @@ export interface PlanStep {
   status?: number;
   /** `Retry-After` header value in seconds. */
   retryAfter?: number;
+  /** Optional custom response body (JSON value or string) instead of the default error object. */
+  body?: unknown;
+  /** Optional delay in milliseconds before answering or dropping. */
+  delayMs?: number;
   /** How many matching requests this step answers; -1 = every one until cleared. */
   times: number;
   /** Which SDK's requests it applies to. */
@@ -443,10 +462,18 @@ export function scriptedResponse(step: PlanStep): {
   const status = step.status ?? 503;
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (step.retryAfter !== undefined) headers["retry-after"] = String(step.retryAfter);
+  const body =
+    status === 204
+      ? ""
+      : step.body !== undefined
+        ? typeof step.body === "string"
+          ? step.body
+          : JSON.stringify(step.body)
+        : JSON.stringify({ error: ERROR_CODE_FOR_STATUS[status] ?? "error" });
   return {
     status,
     headers,
-    body: JSON.stringify({ error: ERROR_CODE_FOR_STATUS[status] ?? "error" }),
+    body,
   };
 }
 

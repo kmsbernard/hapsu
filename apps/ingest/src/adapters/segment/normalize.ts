@@ -81,6 +81,13 @@ function text(value: unknown): string | null {
   return null;
 }
 
+/** True when `value` is a string with at least one non-whitespace character after cleaning. */
+function hasNonEmptyString(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const cleaned = cleanString(value);
+  return cleaned !== null && cleaned.trim().length > 0;
+}
+
 function nested(object: Json, key: string, field: string): unknown {
   const inner = object[key];
   return isRecord(inner) ? inner[field] : undefined;
@@ -299,19 +306,26 @@ export async function normalizeSegmentMessage(
   else merged.page = resolvedPage;
 
   const libraryName = text(nested(merged, "library", "name"));
-  const sender = classifyLibrary(libraryName);
+  const osName = normalizeOsName(text(nested(merged, "os", "name")));
+  const hasDeviceIdentity =
+    hasNonEmptyString(nested(merged, "device", "model")) ||
+    hasNonEmptyString(nested(merged, "device", "id"));
+  const sender = classifyLibrary(libraryName, { osName, hasDeviceIdentity });
   // The IP the payload states (a server forwarding its user's address), else the request's own
   // for client SDK events. A server SDK's request address is its data center's.
   if (privacy.collectIp) {
     const ip = payloadIp ?? (sender.kind === "client" ? ipAddress(context.clientIp) : null);
     if (ip !== null) merged.ip = ip;
   }
+  const hapsu: Json = {};
   let country: string | null = null;
   if (sender.kind === "client" && context.geo !== null) {
     country = countryCode(context.geo.country);
     const geo = geoContext(context.geo);
-    if (geo !== null) merged.hapsu = { geo };
+    if (geo !== null) hapsu.geo = geo;
   }
+  if (sender.inferred) hapsu.sender_inferred = true;
+  if (Object.keys(hapsu).length > 0) merged.hapsu = hapsu;
 
   const contextJson = coerceJsonObject(merged);
   if (contextJson.status === "quarantine") return reject(`segment.context_${contextJson.reason}`);
@@ -356,7 +370,6 @@ export async function normalizeSegmentMessage(
   }
 
   // platform / device columns
-  const osName = normalizeOsName(text(nested(finalContext, "os", "name")));
   const isServer = sender.kind === "server";
   const platform = sender.platform ?? platformFromOsName(osName);
 

@@ -119,6 +119,7 @@ def test_carried_resolution_survives_deleted_edges_and_new_links():
         {
             "project_id": ["p1", "p1", "p1"],
             "distinct_id": ["anon-gone", THIRD, THIRD],
+            "distinct_id_kind": ["anonymous", "user", "unknown"],
             "user_id": pa.array([None, THIRD, None], type=pa.string()),
         }
     )
@@ -130,6 +131,10 @@ def events_table(cases=EVENT_CASES) -> pa.Table:
         {
             "project_id": [c[1] for c in cases],
             "distinct_id": [c[2] for c in cases],
+            "distinct_id_kind": [
+                "user" if c[3] is not None else "anonymous" if c[4] is not None else "unknown"
+                for c in cases
+            ],
             "user_id": pa.array([c[3] for c in cases], type=pa.string()),
         }
     )
@@ -220,7 +225,14 @@ def test_same_batch_multiple_owners_protect_shared_null_events(surviving):
     targets = resolve([("r-a", "p", "a"), ("r-b", "p", "b")], edges)
     assert [t.user_id for t in targets if t.conflicts] == ["a", "b"]
     sets = project_sets(targets)
-    events = pa.table({"project_id": ["p"], "distinct_id": ["shared"], "user_id": pa.array([None], type=pa.string())})
+    events = pa.table(
+        {
+            "project_id": ["p"],
+            "distinct_id": ["shared"],
+            "distinct_id_kind": ["anonymous"],
+            "user_id": pa.array([None], type=pa.string()),
+        }
+    )
     assert events_match(events, sets).to_pylist() == [False]
     rows = pa.Table.from_pylist([{**asdict(e), "event_id": e.to_id} for e in edges])
     actions = edges_actions(rows, sets)
@@ -259,6 +271,7 @@ def _apply_predicate_batches(
         {
             "project_id": ["p", "p", "p"],
             "distinct_id": ["d", "a", "b"],
+            "distinct_id_kind": ["anonymous", "user", "user"],
             "user_id": pa.array([None, "a", "b"], type=pa.string()),
         }
     )
@@ -377,6 +390,7 @@ def test_explicit_anonymous_id_target_erases_shared_null_rows_and_tombstones():
         {
             "project_id": ["p", "p", "p"],
             "distinct_id": ["shared", "b", "other-anon"],
+            "distinct_id_kind": ["anonymous", "user", "anonymous"],
             "user_id": pa.array([None, "b", None], type=pa.string()),
         }
     )
@@ -396,7 +410,14 @@ def test_explicit_anonymous_id_target_wins_over_same_batch_and_carried_reverse_a
     carried_b = Target("p", "b", ["req-old"], conflicts={"shared": f"{TOMBSTONE_PREFIX}deadbeef"})
     targets = resolve([("req-anon", "p", "shared")], edges, carried=[carried_b])
     sets = project_sets(targets)
-    events = pa.table({"project_id": ["p"], "distinct_id": ["shared"], "user_id": pa.array([None], type=pa.string())})
+    events = pa.table(
+        {
+            "project_id": ["p"],
+            "distinct_id": ["shared"],
+            "distinct_id_kind": ["anonymous"],
+            "user_id": pa.array([None], type=pa.string()),
+        }
+    )
     assert events_match(events, sets).to_pylist() == [True]
     rows = pa.Table.from_pylist([{**asdict(e), "event_id": f"e-{i}"} for i, e in enumerate(edges)])
     actions = edges_actions(rows, sets)
@@ -428,6 +449,7 @@ def test_carried_sole_anon_survives_incoming_identify_while_fresh_cycle_defense_
         {
             "project_id": ["p", "p", "p", "p"],
             "distinct_id": ["d", "d", "fresh-user", "shared"],
+            "distinct_id_kind": ["anonymous", "user", "anonymous", "anonymous"],
             "user_id": pa.array([None, "b", None, None], type=pa.string()),
         }
     )
@@ -438,3 +460,230 @@ def test_carried_sole_anon_survives_incoming_identify_while_fresh_cycle_defense_
     assert fresh_target.anonymous_ids == []
     assert fresh_target.conflicts == {}
     assert fresh_target.skipped_user_ids == 1
+
+
+@pytest.mark.parametrize(
+    "colliding_id",
+    ["$company_acme", '$group:["company","acme"]'],
+    ids=["posthog-synthetic-group", "mixpanel-synthetic-group"],
+)
+def test_group_actor_rows_are_excluded_from_user_erasure_even_on_id_collision(colliding_id):
+    """Decision #20 (#77): synthetic group actors (`distinct_id_kind = 'group'`) are never
+    deleted when erasing a user whose ID collides with the group actor, while real person rows
+    (including Segment `group` and PostHog JS/RN `$groupidentify` carrying a person's distinct_id)
+    ARE deleted."""
+    sole_anon = "anon-sole-group-collision"
+    edges = [Edge("p1", sole_anon, colliding_id, "identify", at(OLD, 1))]
+    (target,) = resolve([("req-g", "p1", colliding_id)], edges)
+    sets = project_sets([target])
+
+    events = pa.table(
+        {
+            "project_id": ["p1"] * 7,
+            "distinct_id": [
+                colliding_id,  # 0: synthetic group row colliding with target user ID -> KEEP
+                sole_anon,  # 1: synthetic group row colliding with sole anon ID -> KEEP
+                colliding_id,  # 2: user's own track/identify row (distinct_id_kind='user') -> DELETE
+                colliding_id,  # 3: PostHog RN $groupidentify with real person distinct_id ('unknown') -> DELETE
+                colliding_id,  # 4: PostHog JS $groupidentify with real person distinct_id ('anonymous') -> DELETE
+                colliding_id,  # 5: Segment group row with real person user_id ('user') -> DELETE
+                sole_anon,  # 6: sole anon row with real person distinct_id_kind ('anonymous') -> DELETE
+            ],
+            "distinct_id_kind": [
+                "group",
+                "group",
+                "user",
+                "unknown",
+                "anonymous",
+                "user",
+                "anonymous",
+            ],
+            "user_id": pa.array(
+                [None, None, colliding_id, None, None, colliding_id, None],
+                type=pa.string(),
+            ),
+        }
+    )
+    mask = events_match(events, sets)
+    assert mask.null_count == 0
+    assert mask.to_pylist() == [False, False, True, True, True, True, True]
+
+
+def test_resolve_targets_reuses_existing_tombstones_for_unchanged_conflicts():
+    edges = [
+        Edge("p1", "anon-shared", "u1", "identify"),
+        Edge("p1", "anon-shared", "u2", "identify"),
+        Edge("p1", "u1", "anon-alias-shared", "alias"),
+        Edge("p1", "anon-alias-shared", "u2", "identify"),
+        Edge("p1", "anon-new-shared", "u1", "identify"),
+        Edge("p1", "anon-new-shared", "u3", "identify"),
+    ]
+    counter = iter(["hapsu:erased:fresh1", "hapsu:erased:fresh2"])
+    existing = {
+        ("p1", "u1", "anon-shared"): "hapsu:erased:keep111111111111",
+        ("p1", "u1", "anon-alias-shared"): "hapsu:erased:keep222222222222",
+    }
+    [target] = resolve_targets(
+        [("r1", "p1", "u1")],
+        edges,
+        tombstone=lambda: next(counter),
+        existing_tombstones=existing,
+    )
+    assert target.conflicts == {
+        "anon-alias-shared": "hapsu:erased:keep222222222222",
+        "anon-new-shared": "hapsu:erased:fresh1",
+        "anon-shared": "hapsu:erased:keep111111111111",
+    }
+
+
+def test_resolve_targets_prior_fresh_attribution_retains_expired_edges_but_honors_new_conflicts_and_cycles():
+    edges = [
+        # `anon-became-shared` now has another owner even though u1's old edge expired.
+        Edge("p1", "anon-became-shared", "u2", "identify"),
+        # `anon-became-user` is now itself a user_id (cycle defense).
+        Edge("p1", "some-other-anon", "anon-became-user", "identify"),
+        # `anon-was-shared` lost u2's older edge via TTL, leaving only u1's edge.
+        Edge("p1", "anon-was-shared", "u1", "identify"),
+    ]
+    counter = iter(["hapsu:erased:newconflict1"])
+    [target] = resolve_targets(
+        [("r1", "p1", "u1")],
+        edges,
+        tombstone=lambda: next(counter),
+        prior_anonymous={
+            ("p1", "u1"): ("anon-expired-sole", "anon-became-shared", "anon-became-user"),
+        },
+        prior_conflicts={
+            ("p1", "u1"): {"anon-was-shared": "hapsu:erased:prior1111111111"},
+        },
+    )
+    assert target.anonymous_ids == ["anon-expired-sole"]
+    assert target.skipped_user_ids == 1
+    assert target.conflicts == {
+        "anon-became-shared": "hapsu:erased:newconflict1",
+        "anon-was-shared": "hapsu:erased:prior1111111111",
+    }
+
+
+@pytest.mark.parametrize(
+    "edge_case,edge",
+    [
+        ("identify", Edge("p", "device", "b", "identify")),
+        ("forward_alias", Edge("p", "device", "b", "alias")),
+        ("reverse_alias", Edge("p", "b", "device", "alias")),
+    ],
+)
+def test_resolve_targets_cross_target_prior_anonymous_protects_shared_device_and_tombstones(
+    edge_case: str, edge: Edge
+):
+    """R2-1: when TTL removes `device -> a` and `b` later links `device` (identify or alias),
+    retained ownership from `a` must be visible to `b` so neither target treats `device` as
+    sole-owned and `b`'s edge is tombstoned rather than deleted."""
+    targets = resolve_targets(
+        [("ra", "p", "a"), ("rb", "p", "b")],
+        [edge],
+        prior_anonymous={("p", "a"): ["device"]},
+        prior_conflicts={},
+    )
+    by_user = {t.user_id: t for t in targets}
+    assert "device" not in by_user["a"].anonymous_ids
+    assert "device" not in by_user["b"].anonymous_ids
+    assert "device" in by_user["a"].conflicts
+    assert "device" in by_user["b"].conflicts
+    sets = project_sets(targets)
+    assert "device" not in sets["p"].anonymous_ids
+
+    events = pa.table(
+        {
+            "project_id": ["p"],
+            "distinct_id": ["device"],
+            "distinct_id_kind": ["anonymous"],
+            "user_id": pa.array([None], type=pa.string()),
+        }
+    )
+    assert events_match(events, sets).to_pylist() == [False]
+
+    edge_tbl = pa.table(
+        {
+            "project_id": ["p"],
+            "from_id": [edge.from_id],
+            "to_id": [edge.to_id],
+            "edge_type": [edge.edge_type],
+            "event_id": ["ev-b-edge"],
+        }
+    )
+    actions = edges_actions(edge_tbl, sets)
+    assert actions.delete.to_pylist() == [False]
+    if edge_case == "reverse_alias":
+        assert actions.stone_from.to_pylist() == [True]
+        assert actions.stone_to.to_pylist() == [False]
+    else:
+        assert actions.stone_to.to_pylist() == [True]
+        assert actions.stone_from.to_pylist() == [False]
+
+
+@pytest.mark.parametrize(
+    "edge",
+    [
+        Edge("p", "device", "b", "identify"),
+        Edge("p", "device", "b", "alias"),
+        Edge("p", "b", "device", "alias"),
+    ],
+)
+def test_resolve_targets_cross_target_prior_conflicts_prevents_downgrade_for_other_target(edge: Edge):
+    targets = resolve_targets(
+        [("ra", "p", "a"), ("rb", "p", "b")],
+        [edge],
+        prior_anonymous={},
+        prior_conflicts={("p", "a"): {"device": f"{TOMBSTONE_PREFIX}1111111111111111"}},
+    )
+    by_user = {t.user_id: t for t in targets}
+    assert "device" not in by_user["a"].anonymous_ids
+    assert "device" not in by_user["b"].anonymous_ids
+    assert by_user["a"].conflicts["device"] == f"{TOMBSTONE_PREFIX}1111111111111111"
+    assert "device" in by_user["b"].conflicts
+    assert "device" not in project_sets(targets)["p"].anonymous_ids
+
+
+def test_resolve_targets_cross_target_prior_evidence_keeps_explicit_anon_override_and_cycle_defense():
+    # 1. Explicit anonymous-ID target still deletes device events and edges.
+    explicit_targets = resolve_targets(
+        [("r-dev", "p", "device"), ("ra", "p", "a"), ("rb", "p", "b")],
+        [Edge("p", "device", "b", "identify"), Edge("p", "b", "device", "alias")],
+        prior_anonymous={("p", "a"): ["device"]},
+        prior_conflicts={},
+    )
+    sets = project_sets(explicit_targets)
+    events = pa.table(
+        {
+            "project_id": ["p"],
+            "distinct_id": ["device"],
+            "distinct_id_kind": ["anonymous"],
+            "user_id": pa.array([None], type=pa.string()),
+        }
+    )
+    assert events_match(events, sets).to_pylist() == [True]
+    edge_tbl = pa.table(
+        {
+            "project_id": ["p", "p"],
+            "from_id": ["device", "b"],
+            "to_id": ["b", "device"],
+            "edge_type": ["identify", "alias"],
+            "event_id": ["e1", "e2"],
+        }
+    )
+    actions = edges_actions(edge_tbl, sets)
+    assert actions.delete.to_pylist() == [True, True]
+    assert actions.stone.to_pylist() == [False, False]
+
+    # 2. Current-graph cycle (`x -> device` makes `device` a user_id) still excludes it for all fresh targets.
+    cycle_targets = resolve_targets(
+        [("ra", "p", "a"), ("rb", "p", "b")],
+        [Edge("p", "x", "device", "identify"), Edge("p", "device", "b", "identify")],
+        prior_anonymous={("p", "a"): ["device"]},
+        prior_conflicts={},
+    )
+    for t in cycle_targets:
+        assert "device" not in t.anonymous_ids
+        assert "device" not in t.conflicts
+        assert t.skipped_user_ids == 1

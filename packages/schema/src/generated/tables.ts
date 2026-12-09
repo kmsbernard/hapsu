@@ -27,10 +27,10 @@ export interface EventsRow {
   page_path?: string | null;
   /** Host of the referrer as the SDK reports it: lowercase, without port or trailing dot (Segment context.page.referrer; PostHog and Mixpanel $referring_domain, else $referrer). NULL when there is none. The two protocols mean different things by it. Segment reports the document the browser came from, so after the first page of a visit it is the site itself. PostHog reports the referrer the visit arrived with and repeats it on every event of that visit. For traffic sources keep rows where it differs from page_host and count visitors, not events. */
   referrer_host?: string | null;
-  /** Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. Mixpanel: distinct_id (or $distinct_id on /engage), else $user_id, else $identified_id on $identify, else $device:<$device_id>; /groups rows use a synthetic $group:["<$group_key>","<$group_id>"] actor (exclude source_protocol = 'mixpanel' AND event_kind = 'group' when counting users). Webhook sources: see the source's guide topic. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges. */
+  /** Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. Mixpanel: distinct_id (or $distinct_id on /engage), else $user_id, else $identified_id on $identify, else $device:<$device_id>; /groups rows use a synthetic $group:["<$group_key>","<$group_id>"] actor with distinct_id_kind = 'group' (as do PostHog $groupidentify rows whose distinct_id is $<group_type>_<group_key>). Exclude distinct_id_kind = 'group' when filtering or counting users. Webhook sources: see the source's guide topic. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges. */
   distinct_id: string;
-  /** Whether distinct_id is an account ID or an anonymous one. Use it to split logged-in from logged-out activity. */
-  distinct_id_kind: "user" | "anonymous" | "unknown";
+  /** Whether distinct_id is an account ID, an anonymous ID, an unknown person ID, or a synthetic group actor. Use it to split logged-in from logged-out activity and to exclude synthetic group actors (distinct_id_kind <> 'group') from user queries. */
+  distinct_id_kind: "user" | "anonymous" | "unknown" | "group";
   /** Account ID, only when the payload states it: Segment userId; PostHog distinct_id on $identify or when $is_identified = true; Mixpanel $user_id (or distinct_id on $identify when not a $device: ID); or a webhook source's account ID (see the source's guide topic). Do not filter on this column alone: PostHog and Mixpanel rows are often NULL. Use distinct_id. */
   user_id?: string | null;
   /** Anonymous ID, only when the payload states it: Segment anonymousId; PostHog $anon_distinct_id on $identify, or distinct_id when $is_identified = false; Mixpanel $anon_distinct_id / $anon_id on $identify (non-$device: values from non-server senders are ignored) or $device:<$device_id> on other /track events (NULL on /engage and /groups); or a webhook source's anonymous ID (see the source's guide topic). Do not filter on this column alone. Use distinct_id. */
@@ -246,7 +246,7 @@ export const TABLES = {
         "maxLength": 200,
         "pii": "identifier",
         "example": "user-42",
-        "description": "Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. Mixpanel: distinct_id (or $distinct_id on /engage), else $user_id, else $identified_id on $identify, else $device:<$device_id>; /groups rows use a synthetic $group:[\"<$group_key>\",\"<$group_id>\"] actor (exclude source_protocol = 'mixpanel' AND event_kind = 'group' when counting users). Webhook sources: see the source's guide topic. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges."
+        "description": "Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. Mixpanel: distinct_id (or $distinct_id on /engage), else $user_id, else $identified_id on $identify, else $device:<$device_id>; /groups rows use a synthetic $group:[\"<$group_key>\",\"<$group_id>\"] actor with distinct_id_kind = 'group' (as do PostHog $groupidentify rows whose distinct_id is $<group_type>_<group_key>). Exclude distinct_id_kind = 'group' when filtering or counting users. Webhook sources: see the source's guide topic. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges."
       },
       {
         "name": "distinct_id_kind",
@@ -255,16 +255,18 @@ export const TABLES = {
         "enum": [
           "user",
           "anonymous",
-          "unknown"
+          "unknown",
+          "group"
         ],
         "enumDescriptions": {
-          "user": "distinct_id is an account ID: Segment userId was present, the PostHog event is $identify or carries $is_identified = true, a Mixpanel non-$device: ID on $identify or matching $user_id, or a webhook source identified an account ID.",
-          "anonymous": "distinct_id is an anonymous (device, browser, or service-generated anonymous) ID: Segment anonymousId without userId, PostHog $is_identified = false, a Mixpanel $device: ID, or a webhook source's anonymous ID.",
-          "unknown": "A PostHog event without $is_identified, a Mixpanel /groups row or non-$device: ID that is neither $identify nor $user_id, or a webhook event whose actor came from an external ID whose role cannot be told. Never occurs on Segment rows."
+          "user": "distinct_id is an account ID: Segment userId was present, the PostHog event is $identify or carries $is_identified = true (other than synthetic group actors), a Mixpanel non-$device: ID on $identify or matching $user_id, or a webhook source identified an account ID.",
+          "anonymous": "distinct_id is an anonymous (device, browser, or service-generated anonymous) ID: Segment anonymousId without userId, PostHog $is_identified = false (other than synthetic group actors), a Mixpanel $device: ID, or a webhook source's anonymous ID.",
+          "unknown": "A PostHog event without $is_identified (other than synthetic group actors), a Mixpanel non-$device: ID that is neither $identify nor $user_id (and not a /groups row), or a webhook event whose actor came from an external ID whose role cannot be told. Never occurs on Segment rows.",
+          "group": "distinct_id is a synthetic group actor, not a person: a Mixpanel /groups row ($group:[\"<$group_key>\",\"<$group_id>\"]) or a PostHog $groupidentify row whose distinct_id equals \"$\" + $group_type + \"_\" + $group_key (with non-empty $group_type and $group_key). Exclude distinct_id_kind = 'group' when filtering, counting, or erasing users; Segment group rows and PostHog $groupidentify rows carrying a real person's distinct_id keep their person distinct_id_kind."
         },
         "pii": "none",
         "example": "user",
-        "description": "Whether distinct_id is an account ID or an anonymous one. Use it to split logged-in from logged-out activity."
+        "description": "Whether distinct_id is an account ID, an anonymous ID, an unknown person ID, or a synthetic group actor. Use it to split logged-in from logged-out activity and to exclude synthetic group actors (distinct_id_kind <> 'group') from user queries."
       },
       {
         "name": "user_id",
@@ -760,6 +762,15 @@ export const TABLES = {
             "posthog": "$group_type on $groupidentify",
             "mixpanel": "$group_key on /groups",
             "description": "Type of the group a group event describes; its key is in groupId."
+          },
+          {
+            "path": "hapsu.sender_inferred",
+            "type": "boolean",
+            "segment": "added by Hapsu",
+            "posthog": "added by Hapsu",
+            "mixpanel": null,
+            "pii": "none",
+            "description": "True when an unlisted or absent SDK library was inferred as a mobile client from payload OS and device fields (never HTTP User-Agent); absent otherwise. Read with json_get_bool(context, 'hapsu', 'sender_inferred')."
           }
         ]
       },

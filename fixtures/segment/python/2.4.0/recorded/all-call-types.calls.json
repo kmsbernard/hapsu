@@ -1,0 +1,37 @@
+{
+  "calls": [
+    {
+      "kind": "identify",
+      "user": "seg-f2-user",
+      "edge": true
+    },
+    {
+      "marker": "all-call-types#2",
+      "kind": "track",
+      "name": "Order Completed",
+      "user": "seg-f2-user"
+    },
+    {
+      "marker": "all-call-types#3",
+      "kind": "page",
+      "name": "Pricing",
+      "user": "seg-f2-user"
+    },
+    {
+      "marker": "all-call-types#4",
+      "kind": "screen",
+      "name": "홈",
+      "user": "seg-f2-user"
+    },
+    {
+      "marker": "all-call-types#5",
+      "kind": "group",
+      "user": "seg-f2-user"
+    },
+    {
+      "kind": "alias",
+      "user": "seg-f2-user",
+      "edge": true
+    }
+  ]
+}

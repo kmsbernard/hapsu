@@ -26,6 +26,18 @@
     "default": { "type": "worker", "cache": { "enabled": false } },
     "ToolResultCache": { "type": "worker", "cache": { "enabled": true } }
   },
+  // One-way cross-script read binding to hapsu-ingest's QuarantineCounters SQLite Durable Object
+  // (M10 / issue #65). `hapsu init` and `hapsu upgrade` rewrite `script_name` to the instance's
+  // ingest Worker name (`<instance>-ingest`).
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "QUARANTINE_COUNTERS",
+        "class_name": "QuarantineCounters",
+        "script_name": "hapsu-ingest"
+      }
+    ]
+  },
   // MAX_SCAN_BYTES: per-query ceiling on EXPLAIN's upper bound (files left after __ingest_ts
   // pruning, once per scan): 200 GB, a worst case of $0.50 at $0.0025/GB. See src/sql/guarded.ts.
   // HAPSU_NAMESPACE: Iceberg namespace of events and identity_edges.
@@ -40,6 +52,15 @@
   "env": {
     "staging": {
       "cache": { "enabled": true },
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "QUARANTINE_COUNTERS",
+            "class_name": "QuarantineCounters",
+            "script_name": "hapsu-ingest-staging"
+          }
+        ]
+      },
       "vars": { "MAX_SCAN_BYTES": "200000000000", "HAPSU_NAMESPACE": "hapsu" }
     }
   }

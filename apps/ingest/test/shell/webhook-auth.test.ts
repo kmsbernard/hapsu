@@ -1,3 +1,4 @@
+// spec: 6.7.requirements
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { EventsRow } from "@hapsu/schema";

@@ -6,8 +6,11 @@ import { bodyEncoding, type PostHogPayload, parseCaptureBody } from "./parse.ts"
 export { posthogAuxRoutes } from "./aux.ts";
 export { CONTEXT_KEY_PATHS } from "./context-keys.ts";
 export {
+  classifyPostHogLib,
   POSTHOG_REJECT_REASONS,
   type PostHogRejectReason,
+  type PostHogSenderClass,
+  type PostHogSenderSignals,
   SNAPSHOT_DISCARD_REASON,
 } from "./normalize.ts";
 export type { PostHogPayload } from "./parse.ts";
@@ -33,6 +36,21 @@ export {
 /** What PostHog capture answers on success; both pinned SDKs only check for HTTP 200. */
 const SUCCESS: JsonResponse = { status: 200, body: { status: 1 } };
 
+/**
+ * PostHog-shaped 400 validation error returned post-auth when live ingest receives
+ * `historical_migration: true` (decision #16, brief §6.2).
+ */
+export const HISTORICAL_MIGRATION_ERROR: JsonResponse = {
+  status: 400,
+  body: {
+    type: "validation_error",
+    code: "historical_migration_not_supported",
+    detail:
+      "Live ingest does not accept historical_migration: true. Use `hapsu import posthog` to import historical PostHog events.",
+    attr: "historical_migration",
+  },
+};
+
 function ingestRoute(path: string, shape: "batch" | "capture"): IngestRoute<PostHogPayload> {
   return {
     method: "POST",
@@ -40,6 +58,14 @@ function ingestRoute(path: string, shape: "batch" | "capture"): IngestRoute<Post
     credential: "write_key",
     bodyEncoding,
     parse: (request: RequestInfo, body: Uint8Array) => parseCaptureBody(shape, request, body),
+    reject: (payload) =>
+      payload.historicalMigration
+        ? {
+            code: "historical_migration_not_supported",
+            detail: "historical_migration is not supported on live ingest",
+            response: HISTORICAL_MIGRATION_ERROR,
+          }
+        : null,
     eventCount: (payload) => payload.events.length,
     normalize: normalizePostHog,
     success: () => SUCCESS,

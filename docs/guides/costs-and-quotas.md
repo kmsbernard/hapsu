@@ -1,6 +1,6 @@
 # Costs, Spend Bounds & Scaling
 
-> **Pre-v0 Draft.** The monthly cost table is a model (decided 2026-12-08): dollar amounts are list prices applied to measured inputs (bytes per event, batch sizes, compression, usage counts). A week of PoC 5 traffic stays inside the free allowances and bills $0, so that week does not confirm the amounts against an invoice. Final inputs still come from `poc/5/report.json`, and G2 confirms the final numbers (`TODO(G2)`). Spend-bound formulas and defaults reflect the current implementation.
+> **G2 Confirmed (2026-12-09).** The monthly cost table uses the G2-confirmed model (adopted 2026-12-08): dollar amounts are Cloudflare list prices applied to measured inputs from `poc/5/report.json` (bytes per event, batch sizes, compression, and usage counts). The 1-week PoC 5 run stayed inside the free allowances and billed `$0`, so no invoice confirms the modeled amounts. Spend-bound formulas and defaults reflect the current implementation.
 
 Hapsu runs on Cloudflare's pay-as-you-go serverless primitives with minimal idle cost, **but Cloudflare does not provide an account-wide hard spending cap**. This guide explains what drives your monthly bill, the exact spend-bound formulas built into Hapsu to prevent denial-of-wallet attacks, and when to scale beyond v0.
 
@@ -10,23 +10,23 @@ Hapsu runs on Cloudflare's pay-as-you-go serverless primitives with minimal idle
 
 ## 1. Monthly Cost Estimate (Pay-as-You-Go)
 
-*Simulation assumptions: 0.8–3 KB uncompressed JSON per event (Segment ~1 KB; PostHog RN with `$` keys 2–3 KB), average 3–20 events/request, ~7× Parquet compression, 365-day retention (steady state at 6 months). `WriteKeyQuota` DO (reservations of up to 8 MB) and weekly TTL add ~$0.*
+*Confirmed G2 model inputs (`poc/5/report.json`): `750–3,214.3 B` uncompressed per event incl. edges (Segment Python `750 B`, PostHog Python `1,013.6 B`, Segment RN `1,328.7 B`, PostHog RN `1,423.7 B`, Segment Web `1,531.9 B`, PostHog Web `3,214.3 B`; weighted blend `1,502.2 B/event`), modeled at `10 events/request` with `0.15` auxiliary call ratio (measured per-SDK short-session fixture means: `1–5.75` events/req and `0–0.635` aux ratio in `poc/5/report.md` §5), `8.56×` compacted R2 Parquet compression, and 365-day retention (evaluated at the 6-month midpoint). `WriteKeyQuota` DO (adaptive reservations up to `8 MB`), Workers Cron, KV, and weekly TTL add `~$0`.*
 
 | Component | 10M events / mo | 50M events / mo | 100M events / mo | Unit pricing & sensitivity |
 |---|---|---|---|---|
 | Workers Paid plan | `$5.00` | `$5.00` | `$5.00` | Includes 10M requests/mo |
-| Workers extra requests | `$0` | `$0 – $2` | `$0 – $7` | `$0` if batch size ≥ 10; sensitive to small batches and SDK side calls (`/flags`, `/settings`) |
-| Basin Pipelines (2 sets) | **`$0`** | `$0 – $6` | **`$5 – $25`** | Streams free; **50 GB/mo free**, then **`$0.06 / uncompressed GB`** for Iceberg sink. **Largest cost driver.** |
-| R2 storage (incl. `1d` snapshots) | `~$0.20` | `~$0.80` | `$1.50 – $2.00` | `$0.015 / GB-mo`, 10 GB free, **$0 egress** |
-| Basin Catalog operations | `~$0` | `~$0.30+` | TBD (PoC 5) | 1M ops/mo free, then `$9 / 1M ops` |
-| Basin SQL queries (w/ metadata cache) | `~$0.50` | `$1 – $4` | `$2.50 – $10+` | `$0.0025 / GB scanned` (10 GB free, 10 MB min). Proportional to agent query volume. |
-| Weekly TTL (`hapsu-jobs`) | `~$0` | `~$0` | `~$0` | Metadata-only drop (`basic` container; `39.3 s` measured at 365-day scale pre-optimization) |
-| Weekly GDPR delete (`hapsu-jobs`) | `~$0` | Low | Request-dependent | Uses CF Containers free allowance (`25 GiB-hr` & `375 vCPU-min/mo`). Deleting a 365-day user at 100M/mo extrapolates to `~188 GB` rewritten (`standard-1` container). |
-| **Estimated total** | **`~$6 / mo`** | **`~$7 – $18 / mo`** | **`~$15 – $44 / mo`** | *No platform spending cap; large GDPR rewrites billed separately.* |
+| Workers extra requests | `$0.00` | `$0.00` | `$0.45` | `$0.30 / 1M` beyond 10M requests (modeled at 10 events/batch + 15% aux calls such as PostHog `/flags` or Segment `/settings`; sensitive to small batches and SDK side calls) |
+| Basin Pipelines (2 sets) | **`$0.00`** | `$0.00 – $6.64` | **`$1.50 – $16.29`** | Streams free; **50 GB/mo free**, then **`$0.06 / uncompressed GB`** for Iceberg sink (`7.5–32.14 GB` at 10M, `37.5–160.72 GB` at 50M, `75–321.43 GB` at 100M). **Largest cost driver.** |
+| R2 storage (incl. `1d` snapshots) | `$0.01` | `$0.64` | `$1.43` | `$0.015 / GB-mo`, 10 GB free, **$0 egress** (6-month midpoint on blended `1,502.2 B/event` at `8.56×` Parquet compression) |
+| Basin Catalog operations | `$0.00` | `$0.45` | `$4.50` | 1M ops/mo free, then `$9 / 1M ops` (modeled at `250k` / `1.05M` / `1.5M` ops/mo) |
+| Basin SQL queries (w/ metadata cache) | `$0.50` | `$1.98` | `$4.98` | `$0.0025 / GB scanned` (10 GB free, 10 MB min; modeled at `210` / `800` / `2,000` GB scanned/mo). Proportional to agent query volume. |
+| Weekly TTL (`hapsu-jobs`) | `$0.00` | `$0.00` | `$0.00` | Metadata-only drop (`basic` container; `16 s` measured in PoC 5; `39.3 s` measured at 365-day scale in PoC 3 pre-optimization) |
+| Weekly GDPR delete (`hapsu-jobs`) | `~$0` | Minimal | Request-dependent | Uses CF Containers free allowance (`25 GiB-hr` & `375 vCPU-min/mo`). Deleting a 365-day user at 100M/mo extrapolates to `~188 GB` rewritten (`standard-1` container). |
+| **Estimated total (confirmed G2 model)** | **`$5.51 / mo`** | **`$8.07 – $14.71 / mo`** | **`$17.86 – $32.65 / mo`** | *No platform spending cap; large GDPR rewrites billed separately.* |
 
-> **PoC 3 365-day GDPR benchmark (`standard-1`, 1/2 vCPU · 4 GiB RAM):** On the mixed-density `scaled` profile (363 closed partitions, 1,443 `events` files + 3 `identity_edges` files, 11 full-density days + 352 light days), deleting a 365-day active user rewrote **`14.50 GB`** in **`7,809.8 s`** (~2.17 h) of active unit execution (`13,403.8 s` total Workflow elapsed including a `2,464.8 s` manual pause; `events` commit `516.7 s`). Extrapolating linearly to worst-case full 100M events/month density across all 365 days yields **`~187.9 GB` rewritten** and **`~6.96 h` total** (`~27.8 GiB-hr` memory and `~209 vCPU-min`, roughly near the monthly included Containers allowance for one worst-case weekly run). The PoC 5 week stays inside the free allowances and bills $0, so it does not confirm this extrapolation against an invoice.
-
-<!-- TODO(G2): confirm the final table inputs from poc/5/report.json (measured bytes/event, batch sizes, auxiliary call rates). Dollar amounts stay list prices: the PoC 5 week bills $0 inside the free allowances. -->
+> **PoC 3 365-day GDPR benchmark (`standard-1`, 1/2 vCPU · 4 GiB RAM):** On the mixed-density `scaled` profile (363 closed partitions, 1,443 `events` files + 3 `identity_edges` files, 11 full-density days + 352 light days), deleting a 365-day active user rewrote **`14.50 GB`** in **`7,809.8 s`** (~2.17 h) of active unit execution (`13,403.8 s` total Workflow elapsed including a `2,464.8 s` manual pause; `events` commit `516.7 s`). Extrapolating linearly to worst-case full 100M events/month density across all 365 days yields **`~187.9 GB` rewritten** and **`~6.96 h` total** (`~27.8 GiB-hr` memory and `~209 vCPU-min`, roughly near the monthly included Containers allowance for one worst-case weekly run). The PoC 5 week stayed inside the free allowances and billed `$0`, so it does not confirm this extrapolation against an invoice.
+>
+> **PoC 5 1-week billing reconciliation (`poc/5/report.json`, 168 h):** Sent **`1,400,020`** ledger events (`1,400,021` Basin SQL distinct rows, `0` Pipelines drops, `1,421,409,009 B` Pipelines `bytesIn` vs `1,484,442,362 B` estimated output — `0.958` ratio), `118,251` Workers requests, and `8,298` DO requests; R2 peaked at `165.84 MB` (`8.57×` vs `bytesIn`), Sunday TTL completed in `16 s`, and incremental invoice spend reconciled at `$0.00` (inside free tiers).
 
 ---
 
@@ -138,7 +138,15 @@ UPDATE usage SET bytes = 0 WHERE period = 'day:2026-11-29';
 
 > **Billing alerts:** Because Cloudflare has no account-wide hard spending cap, configure **Cloudflare Dashboard > Notifications** for monthly usage alerts in addition to `WriteKeyQuota` and `MAX_SCAN_BYTES`.
 
-<!-- TODO(G2): add PoC 5 leaked-key attack simulation verification results -->
+### PoC 5 leaked-key attack verification (`poc/5/report.json`)
+
+Live flood testing against a deployed instance (`hapsu-p6-q1upzm`) configured with a `2,000,000,000 B/day` (`2 GB/day`), `400,000,000 B/hr` (`400 MB/hr`) budget and `8,000,000 B` chunk (pre-attack baseline: `50/50` HTTP `200`, `p50 891 ms`, `p95 1,098 ms`):
+
+- **Flood outcome:** `194` requests in `19.78 s` → `62` HTTP `200`, **`55` HTTP `429` (`quota_exceeded`)**, and **`77` HTTP `429` (`byte_limited`)** (`0` `rate_limited`).
+- **Strict cap:** Accepted output stopped at **`309,336,776 B`** inside the `400,000,000 B` effective hourly budget (**`0 B` overshoot**), with max observed `Retry-After` of **`60 s`**.
+- **Post-window refusal (`+21 s`):** Continued returning HTTP `429` (`quota_exceeded`, `Retry-After: 60`) after the short rate-limit window elapsed.
+- **Key isolation:** A second healthy write key remained completely unaffected (**`20/20` HTTP `200`**).
+- **Production default extrapolation (`100 GB/day`, `12 GB/hr`):** Worst-case spend is **`$6.00/day`** (requiring `≥ 8.33 h` of sustained abuse; at most `24 GB` across a UTC hour boundary).
 
 ---
 
