@@ -2,7 +2,7 @@
 // No network. Callers pass fetch in when a live call is actually allowed.
 // Credential values are read from credentials.env only, never from the environment.
 
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -147,6 +147,7 @@ const SAFE_VALUE = /^[A-Za-z0-9._~+/=-]+$/;
 export function credentialValueOk(key: string, value: string): boolean {
   if (value.length === 0 || value.length > 5000) return false;
   if (key === CREDENTIAL_NAMES.webhookAuthorization) return bearerMatchesRecorder(value);
+  if (key === CREDENTIAL_NAMES.secretApiKey && !value.startsWith("sk_")) return false;
   return SAFE_VALUE.test(value);
 }
 
@@ -198,7 +199,10 @@ export function writeCredentialValues(
   }
   while (next.length > 0 && next[next.length - 1] === "") next.pop();
   next.push("");
-  const tmp = path.join(dir, `.credentials.env.${process.pid}.tmp`);
+  const tmp = path.join(
+    dir,
+    `.credentials.env.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
+  );
   writeFileSync(tmp, next.join("\n"), { mode: 0o600, flag: "w" });
   chmodSync(tmp, 0o600);
   renameSync(tmp, file);
@@ -222,7 +226,7 @@ export function redactText(text: string, secrets: readonly string[]): string {
     .sort((a, b) => b.length - a.length);
   for (const secret of sorted) out = out.split(secret).join("<redacted>");
   out = out.replace(/\bBearer\s+\S+/gi, "Bearer <redacted>");
-  out = out.replace(/\bsk_[A-Za-z0-9_]{8,}/g, "<redacted>");
+  out = out.replace(/\b(?:sk|dk)_[A-Za-z0-9_]{8,}/g, "<redacted>");
   return out;
 }
 
@@ -243,7 +247,13 @@ export function redactJson(value: unknown, secrets: readonly string[]): unknown 
 }
 
 export function secretValues(values: Readonly<Record<string, string>>): string[] {
-  return Object.values(values).filter((value) => value.length >= 8);
+  const out = new Set<string>();
+  for (const value of Object.values(values)) {
+    if (value.length >= 8) out.add(value);
+    const bearer = /^Bearer\s+(\S+)$/i.exec(value);
+    if (bearer?.[1] && bearer[1].length >= 8) out.add(bearer[1]);
+  }
+  return [...out];
 }
 
 export interface ApprovalOk {

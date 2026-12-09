@@ -68,6 +68,7 @@ Exit 2 is `BLOCKED_APPROVAL`. Do not continue.
 | Create the webhook | `webhook` | 0, unless the dashboard or the API shows a charge. |
 | Test Store purchase | `test_store_purchase` | 0 only when Preflight 0 already showed that this traffic cannot reach $2,500 MTR. Otherwise `unknown`. |
 | Install cloudflared, Playwright, or `@revenuecat/purchases-js` | tool install in [approvals.md](./approvals.md) | 0. The scripts do not install them. |
+| Widen the `claude -p` command allowlist beyond the default (`xcrun simctl`, `adb`, `emulator`, `npx expo`, `pnpm`, `git`, read-only shell) — e.g. to invoke `cloudflared`, `playwright`, or write-capable `node` scripts | allowlist change in [approvals.md](./approvals.md) | 0. Every extra command stays `BLOCKED_APPROVAL` until approved. |
 
 ## Order
 
@@ -139,7 +140,7 @@ The command prints `stored`, the name, the byte count, and `mode: 600`. If the m
 
 ## Tunnel
 
-`cloudflared` on `PATH` is required. If it is missing, stop `BLOCKED_APPROVAL` for the tool install. Do not download it in the same turn. Do not use `npx`.
+`cloudflared` on `PATH` is required. It is not part of the default `claude -p` command allowlist (`xcrun simctl`, `adb`, `emulator`, `npx expo`, `pnpm`, `git`, read-only shell). If `cloudflared` is missing, stop `BLOCKED_APPROVAL` for the tool install. Do not download it in the same turn. Do not use `npx`. Invoking `cloudflared` also requires an allowlist approval and a `tunnel` approval per [approvals.md](./approvals.md).
 
 After `tunnel` is approved, start the listener in the background with a fixed port and an output directory inside the state directory, not the repo:
 
@@ -171,7 +172,12 @@ The dry run must show method `POST`, path `/v2/projects/<redacted>/integrations/
 
 The create body leaves `environment` null because the API allows null and the docs say only the selected environment is sent. Whether null means both production and sandbox is not stated. The first run records whether the dashboard `TEST` event and the Test Store purchase both arrive. Do not create a second webhook to experiment.
 
-`list` and `delete` are the same script. `delete` removes only the id `create` stored.
+`list` and `delete` are the same script. `delete` removes only the id `create` stored:
+
+```bash
+node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts list --dry-run
+node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts list
+```
 
 ### signing_secret and the harness HMAC
 
@@ -240,7 +246,12 @@ Test Store is not a source for these, and this session does not construct them e
 
 Do this when the session finishes and when it fails.
 
-1. `webhook.ts delete` after a dry run. That is `DELETE /v2/projects/{project_id}/integrations/webhooks/{id}` for the stored id.
+1. `webhook.ts delete` after a dry run (`DELETE /v2/projects/{project_id}/integrations/webhooks/{id}` for the stored id):
+
+   ```bash
+   node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts delete --dry-run
+   node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts delete
+   ```
 2. Revoke the secret key. On the API keys page, open the menu on `hapsu-l2-webhook` and choose `Revoke`. The authentication doc says a revoked key stops working immediately. If the label is not `Revoke`, stop `BLOCKED_NEEDS_HUMAN`. There is no revoke endpoint on the IAM page. The Test Store public key cannot be revoked. Leave it in `credentials.env`.
 3. Stop the `cloudflared` process. That closes the quick tunnel.
 4. Stop the listener. Leave its output in the state directory. Do not copy it into the repo.

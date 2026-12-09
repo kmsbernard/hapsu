@@ -58,9 +58,11 @@ node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/purchase.ts -
 
 `purchase.ts` serves a local page on `127.0.0.1`, loads `@revenuecat/purchases-js` from `--sdk-dir` (default `$STATE_DIR/revenuecat-purchase/node_modules/@revenuecat/purchases-js`), and clicks a documented Test Store success label. It does not run `npm install` or `playwright install`. A missing package or browser exits `BLOCKED_APPROVAL`.
 
-## Self-test
+## Tests
 
-`pnpm typecheck` includes this directory through `poc/5/rn-recorder/tsconfig.json`. The self-test is not part of `pnpm test` or CI. Run it directly:
+`pnpm typecheck` includes this directory through `poc/5/rn-recorder/tsconfig.json`. Offline Vitest unit tests covering approval gating, secret redaction, webhook create/list/delete, and the Test Store purchase script live in `harness/test/revenuecat-l2-scripts.test.ts` and run under `pnpm test`, `pnpm check`, and CI.
+
+The standalone self-test can also be run directly without Vitest:
 
 ```bash
 node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/selftest.ts

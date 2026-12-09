@@ -1,9 +1,11 @@
 #!/usr/bin/env -S node --experimental-strip-types
+/// <reference path="./playwright.d.ts" />
 
 // Make one Test Store purchase through @revenuecat/purchases-js (Web SDK 1.15.0+)
 // in a local Playwright page. Credentials come from credentials.env only.
 // --dry-run prints the planned SDK calls with the API key redacted and launches nothing.
 
+import { randomBytes } from "node:crypto";
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { homedir } from "node:os";
@@ -134,7 +136,15 @@ function startServer(
       res.end();
       return;
     }
-    const relative = path.normalize(decodeURIComponent(url.pathname.slice("/sdk/".length)));
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(url.pathname.slice("/sdk/".length));
+    } catch {
+      res.writeHead(400);
+      res.end();
+      return;
+    }
+    const relative = path.normalize(decoded);
     if (relative.startsWith("..") || path.isAbsolute(relative)) {
       res.writeHead(400);
       res.end();
@@ -325,6 +335,7 @@ async function runLive(input: {
       };
     }
     if (!clicked.ok) {
+      pending.catch(() => undefined);
       return blocked(
         "BLOCKED_NEEDS_HUMAN",
         `no documented Test Store success button. visible buttons: ${redactText(clicked.names, input.secrets) || "<none>"}`,
@@ -356,6 +367,21 @@ async function runLive(input: {
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : "purchase failed";
+    const errCode =
+      typeof err === "object" && err !== null && "code" in err
+        ? (err as { code?: unknown }).code
+        : undefined;
+    const missingPlaywrightPackage =
+      errCode === "ERR_MODULE_NOT_FOUND" ||
+      message.includes("Cannot find package 'playwright'") ||
+      message.includes("Cannot find module 'playwright'");
+    if (missingPlaywrightPackage) {
+      return blocked(
+        "BLOCKED_APPROVAL",
+        "Playwright package is not installed. Installing it is a tool install for the PM. This script does not install it.",
+        { action: "test_store_purchase" },
+      );
+    }
     const missingBrowser =
       message.includes("executable doesn't exist") ||
       message.includes("browserType.launch") ||
@@ -501,7 +527,7 @@ if (isMain()) {
   const result = await runPurchase(process.argv.slice(2), {
     env: process.env,
     home: homedir(),
-    randomHex: () => Math.random().toString(16).slice(2, 10),
+    randomHex: () => randomBytes(4).toString("hex"),
   });
   process.stdout.write(result.stdout);
   process.exit(result.exitCode);

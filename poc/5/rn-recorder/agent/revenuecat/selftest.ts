@@ -332,6 +332,32 @@ async function main(): Promise<void> {
       deletedDry.exitCode === 0 && deleteDry.count() === 0 && deletedDry.stdout.includes("DELETE"),
     );
 
+    const deleteLiveFetch = countingFetch((url, init) => {
+      check("live delete method", init?.method === "DELETE");
+      check(
+        "live delete url targets stored webhook id",
+        url.endsWith(`/projects/${projectId}/integrations/webhooks/wh_example_l2`),
+      );
+      check("live delete does not follow redirects", init?.redirect === "error");
+      return jsonResponse(200, {
+        object: "webhook_integration",
+        id: "wh_example_l2",
+        deleted_at: 2,
+      });
+    });
+    const deletedLive = await runWebhook(
+      ["delete", "--state-dir", dir],
+      webhookIo(deleteLiveFetch.fetch),
+    );
+    check(
+      "live delete removes stored webhook id and hides secrets",
+      deletedLive.exitCode === 0 &&
+        deleteLiveFetch.count() === 1 &&
+        deletedLive.stdout.includes("deleted: yes") &&
+        !deletedLive.stdout.includes(apiKey) &&
+        !deletedLive.stdout.includes(signing),
+    );
+
     chmodSync(path.join(dir, "credentials.env"), 0o644);
     const wideFetch = countingFetch(() => {
       throw new Error("network");

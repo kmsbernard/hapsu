@@ -133,14 +133,17 @@ async function runCreate(
   const verdict = evaluateApproval(loaded.approvalsRaw, "webhook");
   const approvalLabel = verdict.ok ? "ok" : "missing";
   const values = loaded.credentials.privateOk ? loaded.credentials.values : {};
-  const projectId = values[CREDENTIAL_NAMES.projectId] ?? "<missing>";
-  const secret = values[CREDENTIAL_NAMES.secretApiKey] ?? "";
-  const authorization = values[CREDENTIAL_NAMES.webhookAuthorization] ?? "";
+  const rawProjectId = values[CREDENTIAL_NAMES.projectId];
+  const rawSecret = values[CREDENTIAL_NAMES.secretApiKey];
+  const rawAuthorization = values[CREDENTIAL_NAMES.webhookAuthorization];
+  const projectId = rawProjectId ?? "<missing>";
+  const secret = rawSecret ?? "";
+  const authorization = rawAuthorization ?? "";
   const webhookUrl = flagString(flags, "url") ?? "<missing>";
   const name = flagString(flags, "name") ?? defaultWebhookName(io.now());
   const secrets = secretValues(values);
   const plan = buildCreatePlan({
-    projectId: projectId === "<missing>" ? "missing" : projectId,
+    projectId: rawProjectId ?? "missing",
     secretApiKey: secret.length > 0 ? secret : "missing",
     webhookUrl,
     authorizationHeader: authorization.length > 0 ? authorization : "missing",
@@ -194,14 +197,20 @@ async function runCreate(
       { action: "webhook" },
     );
   }
-  if (!validId(projectId))
+  if (!rawProjectId || !validId(rawProjectId))
     return blocked("BLOCKED_CREDENTIALS", "project id is missing or not an id", {
       action: "webhook",
     });
-  if (secret.length === 0)
+  if (!rawSecret || rawSecret.length === 0)
     return blocked("BLOCKED_CREDENTIALS", `${CREDENTIAL_NAMES.secretApiKey} is missing`, {
       action: "webhook",
     });
+  if (!rawSecret.startsWith("sk_"))
+    return blocked(
+      "BLOCKED_CREDENTIALS",
+      `${CREDENTIAL_NAMES.secretApiKey} must be a project secret API key prefixed sk_`,
+      { action: "webhook" },
+    );
   if (!bearerMatchesRecorder(authorization)) {
     return blocked(
       "BLOCKED_CREDENTIALS",
@@ -258,10 +267,10 @@ async function runList(stateDir: string, dryRun: boolean, io: WebhookIo): Promis
   if ("error" in loaded) return blocked(loaded.status, loaded.error, { action: "webhook" });
   const verdict = evaluateApproval(loaded.approvalsRaw, "webhook");
   const values = loaded.credentials.privateOk ? loaded.credentials.values : {};
-  const projectId = values[CREDENTIAL_NAMES.projectId] ?? "missing";
-  const secret = values[CREDENTIAL_NAMES.secretApiKey] ?? "missing";
+  const rawProjectId = values[CREDENTIAL_NAMES.projectId];
+  const rawSecret = values[CREDENTIAL_NAMES.secretApiKey];
   const secrets = secretValues(values);
-  const plan = buildListPlan(projectId, secret);
+  const plan = buildListPlan(rawProjectId ?? "missing", rawSecret ?? "missing");
   if (dryRun) {
     const stdout = `${lines({ status: "dry-run", approval: verdict.ok ? "ok" : "missing", network: "none" })}${renderPlan(plan, secrets)}`;
     if (!verdict.ok)
@@ -272,8 +281,10 @@ async function runList(stateDir: string, dryRun: boolean, io: WebhookIo): Promis
     return { exitCode: 0, stdout };
   }
   if (!verdict.ok) return blocked("BLOCKED_APPROVAL", verdict.detail, { action: "webhook" });
-  const ready = readySecrets(loaded, projectId, secret);
+  const ready = readySecrets(loaded, rawProjectId, rawSecret);
   if (ready) return ready;
+  const projectId = rawProjectId as string;
+  const secret = rawSecret as string;
   const items: Record<string, unknown>[] = [];
   let page: string | undefined = webhookCollectionUrl(projectId);
   let calls = 0;
@@ -334,15 +345,20 @@ async function runDelete(
   if ("error" in loaded) return blocked(loaded.status, loaded.error, { action: "webhook" });
   const verdict = evaluateApproval(loaded.approvalsRaw, "webhook");
   const values = loaded.credentials.privateOk ? loaded.credentials.values : {};
-  const projectId = values[CREDENTIAL_NAMES.projectId] ?? "missing";
-  const secret = values[CREDENTIAL_NAMES.secretApiKey] ?? "missing";
+  const rawProjectId = values[CREDENTIAL_NAMES.projectId];
+  const rawSecret = values[CREDENTIAL_NAMES.secretApiKey];
   const fromFlag = flagString(flags, "id");
   const fromFile = values[CREDENTIAL_NAMES.webhookId];
-  const webhookId = fromFlag ?? fromFile ?? "missing";
+  const rawWebhookId = fromFlag ?? fromFile;
   const secrets = secretValues(values);
-  const plan = buildDeletePlan(projectId, webhookId, secret);
+  const drySecrets = fromFlag && fromFlag.length >= 8 ? [...secrets, fromFlag] : secrets;
+  const dryPlan = buildDeletePlan(
+    rawProjectId ?? "missing",
+    rawWebhookId ?? "missing",
+    rawSecret ?? "missing",
+  );
   if (dryRun) {
-    const stdout = `${lines({ status: "dry-run", approval: verdict.ok ? "ok" : "missing", network: "none" })}${renderPlan(plan, secrets)}`;
+    const stdout = `${lines({ status: "dry-run", approval: verdict.ok ? "ok" : "missing", network: "none" })}${renderPlan(dryPlan, drySecrets)}`;
     if (!verdict.ok)
       return {
         exitCode: 2,
@@ -351,21 +367,22 @@ async function runDelete(
     return { exitCode: 0, stdout };
   }
   if (!verdict.ok) return blocked("BLOCKED_APPROVAL", verdict.detail, { action: "webhook" });
-  const ready = readySecrets(loaded, projectId, secret);
+  const ready = readySecrets(loaded, rawProjectId, rawSecret);
   if (ready) return ready;
   if (fromFlag && fromFile && fromFlag !== fromFile) {
     return blocked("BLOCKED_ENV", "delete id does not match the id stored in credentials.env", {
       action: "webhook",
     });
   }
-  if (!validId(webhookId))
+  if (!rawWebhookId || !validId(rawWebhookId))
     return blocked("BLOCKED_CREDENTIALS", "webhook id is missing or not an id", {
       action: "webhook",
     });
-  const response = await callApi(io, plan, secrets);
+  const plan = buildDeletePlan(rawProjectId as string, rawWebhookId, rawSecret as string);
+  const response = await callApi(io, plan, drySecrets);
   if (response.httpStatus === 429)
     return blocked("BLOCKED_RATE_LIMIT", response.detail, { action: "webhook", network: "1" });
-  if (response.httpStatus !== 200) {
+  if (response.httpStatus !== 200 && response.httpStatus !== 204) {
     return blocked("BLOCKED_ENV", response.detail, {
       action: "webhook",
       http_status: String(response.httpStatus ?? 0),
@@ -376,7 +393,7 @@ async function runDelete(
     exitCode: 0,
     stdout: lines({
       status: "ok",
-      http_status: 200,
+      http_status: response.httpStatus,
       deleted: "yes",
       network: "1",
       action: "webhook",
@@ -440,8 +457,8 @@ function runCheck(
 
 function readySecrets(
   loaded: Exclude<ReturnType<typeof loadState>, { error: string }>,
-  projectId: string,
-  secret: string,
+  projectId: string | undefined,
+  secret: string | undefined,
 ): ScriptResult | undefined {
   if (!loaded.credentials.exists)
     return blocked("BLOCKED_CREDENTIALS", "credentials.env is missing", { action: "webhook" });
@@ -461,14 +478,21 @@ function readySecrets(
       { action: "webhook" },
     );
   }
-  if (!validId(projectId))
+  if (!projectId || !validId(projectId))
     return blocked("BLOCKED_CREDENTIALS", "project id is missing or not an id", {
       action: "webhook",
     });
-  if (secret.length === 0 || secret === "missing") {
+  if (!secret || secret.length === 0) {
     return blocked("BLOCKED_CREDENTIALS", `${CREDENTIAL_NAMES.secretApiKey} is missing`, {
       action: "webhook",
     });
+  }
+  if (!secret.startsWith("sk_")) {
+    return blocked(
+      "BLOCKED_CREDENTIALS",
+      `${CREDENTIAL_NAMES.secretApiKey} must be a project secret API key prefixed sk_`,
+      { action: "webhook" },
+    );
   }
   return undefined;
 }
