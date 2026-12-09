@@ -336,14 +336,26 @@ export async function applyReconcileActions(
       // 2. If the intended target disappeared before the second GET, preserve source labels and skip.
       // 3. If actor/kind/gate changed a completed promotion's destination, roll back and skip.
       const afterAdd = await client.getIssue(action.issue);
+      const afterStates = sortedStatesOf(afterAdd.labels);
       const concurrentProtected = afterAdd.labels.some(
         (l) => PROTECTED_STATES.has(l) && l !== effectiveTarget,
       );
       const destinationChanged =
         action.reason === "completed" &&
         targetStateAfterUnblock(afterAdd.labels) !== effectiveTarget;
+      // If a concurrent writer already removed our source state and left a standalone
+      // protected state (e.g., maintainer explicitly set state:needs-human while changing actor),
+      // preserve that hold instead of rolling it back.
+      const replacedByStandaloneProtected =
+        liveStates.length > 0 &&
+        sameStringList(afterStates, [effectiveTarget]) &&
+        PROTECTED_STATES.has(effectiveTarget);
       if (afterAdd.state !== "open" || concurrentProtected || destinationChanged) {
-        if (addedTarget && afterAdd.labels.includes(effectiveTarget)) {
+        if (
+          addedTarget &&
+          afterAdd.labels.includes(effectiveTarget) &&
+          !replacedByStandaloneProtected
+        ) {
           await client.removeLabel(action.issue, effectiveTarget);
         }
         skipped.push(action.issue);

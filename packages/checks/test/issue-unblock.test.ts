@@ -476,5 +476,64 @@ describe("issue queue reconciliation", () => {
     expect(resB.applied).toEqual([]);
     expect(resB.skipped).toEqual([71]);
     expect([...labelsB].sort()).toEqual(["actor:implementer", "kind:task", "state:blocked"]);
+
+    // Scenario C: combined actor reassignment + explicit standalone state:needs-human hold
+    // (source state:blocked already removed by maintainer before POST) -> MUST preserve hold!
+    const labelsC = new Set(["kind:task", "state:blocked", "actor:human"]);
+    let getC = 0;
+    const mockFetchC: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (method === "GET" && url.endsWith("/issues/72")) {
+        getC++;
+        const snap = [...labelsC].map((name) => ({ name }));
+        if (getC === 1) {
+          labelsC.delete("actor:human");
+          labelsC.delete("state:blocked");
+          labelsC.add("actor:implementer");
+          labelsC.add("state:needs-human");
+          labelsC.add("needs-live-cf");
+        }
+        return new Response(JSON.stringify({ state: "open", labels: snap }), { status: 200 });
+      }
+      if (method === "POST" && url.endsWith("/issues/72/labels")) {
+        const body = JSON.parse(String(init?.body)) as { labels: string[] };
+        for (const l of body.labels) labelsC.add(l);
+        return new Response("[]", { status: 200 });
+      }
+      if (method === "DELETE" && url.includes("/issues/72/labels/")) {
+        const name = decodeURIComponent(url.split("/labels/")[1] ?? "");
+        labelsC.delete(name);
+        return new Response("[]", { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    };
+    const clientC = createRestClient(
+      "kmsbernard",
+      "hapsu",
+      "tok",
+      "https://api.github.com",
+      mockFetchC,
+    );
+    const resC = await applyReconcileActions(
+      [
+        {
+          issue: 72,
+          reason: "completed",
+          expectedStates: ["state:blocked"],
+          targetState: "state:needs-human",
+          comment: "needs human",
+        },
+      ],
+      clientC,
+    );
+    expect(resC.applied).toEqual([]);
+    expect(resC.skipped).toEqual([72]);
+    expect([...labelsC].sort()).toEqual([
+      "actor:implementer",
+      "kind:task",
+      "needs-live-cf",
+      "state:needs-human",
+    ]);
   });
 });
