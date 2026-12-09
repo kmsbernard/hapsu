@@ -37,7 +37,7 @@ from gdpr_support import (
 )
 from support import all_rows, at, live_file_paths, records
 
-from hapsu_jobs import cli, gdpr, import_load
+from hapsu_jobs import cli, gdpr, import_load, ttl
 from hapsu_jobs.gdpr_lease import (
     DEFAULT_LEASE_SECONDS,
     TAKEOVER_MARGIN_SECONDS,
@@ -358,6 +358,86 @@ def test_import_fences_half_committed_aborted_batch_and_cli_emits_structured_err
     assert payload["open_batch_phase"] == "aborted"
     for identifier in (TARGET, OTHER, SOLE, SHARED):
         assert identifier not in text
+
+
+def test_import_concurrent_active_gdpr_claim_is_classified_as_lease_busy(
+    tables, make_ctx, tmp_path: Path
+):
+    """P2 regression: if an active GDPR run acquires and keeps a live lease while publishing
+    `index.open_batch` right before import reads `index.json`, import must classify the refusal
+    as `LeaseHeld` (`lease_busy`, letting ImportWorkflow wait per §6.9) rather than terminal
+    `GdprBatchOpenError`, and must never overwrite the active GDPR lease."""
+    gdpr_ctx = make_ctx(owner="gdpr-active-race")
+    imp_ctx, import_store = _make_import_ctx(gdpr_ctx, tmp_path, owner="imp-active-race")
+    _stage_interleaving_payload(import_store, "run-active-race")
+
+    real_store = gdpr_ctx.store
+    triggered = {"done": False}
+
+    class _ConcurrentClaimStore:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(real_store, name)
+
+        def get(self, key: str) -> Any:
+            if key == INDEX_KEY and not triggered["done"]:
+                triggered["done"] = True
+                planned = gdpr.plan(gdpr_ctx, queue_file=TARGET_QUEUE, now=NOW)
+                assert planned["status"] == "planned"
+                live_lease = read_lease(real_store)
+                assert live_lease is not None and live_lease.live() and live_lease.kind == "gdpr"
+            return real_store.get(key)
+
+    imp_ctx.lease_store = _ConcurrentClaimStore()  # type: ignore[assignment]
+    imp_ctx.heartbeat_store = real_store
+
+    with pytest.raises(LeaseHeld) as exc_info:
+        import_load.plan(imp_ctx, "run-active-race", now=NOW)
+    assert triggered["done"] is True
+    fields = import_load.error_fields(exc_info.value)
+    assert fields["error_code"] == "lease_busy"
+    assert fields["lease"]["kind"] == "gdpr"
+    assert fields["lease"]["owner"] == "gdpr-active-race"
+    # Active GDPR lease was never overwritten.
+    lease = read_lease(real_store)
+    assert lease is not None and lease.owner == "gdpr-active-race" and lease.live()
+
+
+def test_import_succeeds_when_active_gdpr_finalizes_during_open_batch_precheck(
+    tables, make_ctx, tmp_path: Path
+):
+    """If an active GDPR batch finalizes (clearing `index.open_batch` and releasing the lease)
+    between import's first `index.json` read and its lease check, import proceeds cleanly instead
+    of raising a stale `GdprBatchOpenError`."""
+    gdpr_ctx = make_ctx(owner="gdpr-finishing")
+    planned = gdpr.plan(gdpr_ctx, queue_file=TARGET_QUEUE, now=NOW)
+    assert planned["status"] == "planned"
+
+    imp_ctx, import_store = _make_import_ctx(gdpr_ctx, tmp_path, owner="imp-after-finish")
+    _stage_interleaving_payload(import_store, "run-after-finish")
+
+    real_store = gdpr_ctx.store
+    finalized = {"done": False}
+
+    class _FinishMidCheckStore:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(real_store, name)
+
+        def get(self, key: str) -> Any:
+            result = real_store.get(key)
+            if key == INDEX_KEY and not finalized["done"]:
+                finalized["done"] = True
+                # GDPR finishes right after import's first index read returns the open batch.
+                done = gdpr.run(gdpr_ctx, now=NOW)
+                assert done["ok"] is True and done["status"] == "finalized"
+            return result
+
+    imp_ctx.lease_store = _FinishMidCheckStore()  # type: ignore[assignment]
+    imp_ctx.heartbeat_store = real_store
+
+    res = import_load.plan(imp_ctx, "run-after-finish", now=NOW)
+    assert finalized["done"] is True
+    assert res["ok"] is True and res["status"] == "planned"
+    import_load.release(imp_ctx)
 
 
 def test_import_toctou_post_acquire_recheck_releases_lease(tables, make_ctx, tmp_path: Path):
@@ -848,3 +928,149 @@ def test_resume_freezes_targets_and_committed_events_after_events_commit(tables,
     assert out["ok"] is True
     assert "ed-post-ev-closed" not in {r[5] for r in all_rows(edges, EDGE_COLUMNS)}
     assert live_file_paths(events)
+
+
+def test_resume_retains_claimed_fresh_anon_after_default_ttl_while_honoring_new_conflicts(
+    tables, make_ctx, catalog
+):
+    """P1 regression: with default 365-day retention, `claim -> ttl.run (expires old identify
+    edge) -> resume` must retain already-claimed fresh anonymous attribution and delete recent
+    closed-day anonymous events, while still honoring newly discovered conflicts and keeping
+    prior conflicts from downgrading to sole ownership."""
+    events, edges = tables["events"], tables["identity_edges"]
+    expiring_day = date(2025, 11, 29)  # exactly 365 days before NOW (2026-11-29); dropped on 2026-11-30
+
+    # 1. `anon-ttl-sole`: sole edge expires via TTL tomorrow; recent closed-day event survives TTL.
+    # 2. `anon-ttl-becomes-shared`: sole edge expires via TTL tomorrow, then OTHER links it before resume.
+    # 3. `anon-ttl-shared`: shared at claim time (OTHER's edge expires via TTL tomorrow, TARGET's edge stays).
+    edges.append(
+        records(
+            edges,
+            [
+                {
+                    "__ingest_ts": at(expiring_day, 10),
+                    "received_at": at(expiring_day, 10),
+                    "occurred_at": at(expiring_day, 10),
+                    "project_id": "p1",
+                    "from_id": "anon-ttl-sole",
+                    "to_id": TARGET,
+                    "edge_type": "identify",
+                    "event_id": "ed-ttl-sole-old",
+                },
+                {
+                    "__ingest_ts": at(expiring_day, 11),
+                    "received_at": at(expiring_day, 11),
+                    "occurred_at": at(expiring_day, 11),
+                    "project_id": "p1",
+                    "from_id": "anon-ttl-becomes-shared",
+                    "to_id": TARGET,
+                    "edge_type": "identify",
+                    "event_id": "ed-ttl-becomes-shared-old",
+                },
+                {
+                    "__ingest_ts": at(expiring_day, 12),
+                    "received_at": at(expiring_day, 12),
+                    "occurred_at": at(expiring_day, 12),
+                    "project_id": "p1",
+                    "from_id": "anon-ttl-shared",
+                    "to_id": OTHER,
+                    "edge_type": "identify",
+                    "event_id": "ed-ttl-shared-other-old",
+                },
+            ],
+        )
+    )
+    edges.append(
+        records(
+            edges,
+            [
+                {
+                    "__ingest_ts": at(OLD2, 10),
+                    "received_at": at(OLD2, 10),
+                    "occurred_at": at(OLD2, 10),
+                    "project_id": "p1",
+                    "from_id": "anon-ttl-shared",
+                    "to_id": TARGET,
+                    "edge_type": "identify",
+                    "event_id": "ed-ttl-shared-target-recent",
+                }
+            ],
+        )
+    )
+    events.append(
+        records(
+            events,
+            [
+                {
+                    "__ingest_ts": at(OLD2, 10),
+                    "project_id": "p1",
+                    "event_id": "ev-ttl-sole-recent",
+                    "distinct_id": "anon-ttl-sole",
+                    "user_id": None,
+                },
+                {
+                    "__ingest_ts": at(OLD2, 11),
+                    "project_id": "p1",
+                    "event_id": "ev-ttl-becomes-shared-recent",
+                    "distinct_id": "anon-ttl-becomes-shared",
+                    "user_id": None,
+                },
+                {
+                    "__ingest_ts": at(OLD2, 12),
+                    "project_id": "p1",
+                    "event_id": "ev-ttl-shared-recent",
+                    "distinct_id": "anon-ttl-shared",
+                    "user_id": None,
+                },
+            ],
+        )
+    )
+
+    # Claim on 2026-11-29 and release lease.
+    claim_ctx = make_ctx(owner="gdpr-ttl-claim")
+    claimed = gdpr.plan(claim_ctx, queue_file=TARGET_QUEUE, now=NOW)
+    batch_id = claimed["batch_id"]
+    claimed_target = gdpr.load_batch(claim_ctx, batch_id).targets()[0]
+    assert {"anon-ttl-sole", "anon-ttl-becomes-shared"} <= set(claimed_target.anonymous_ids)
+    assert "anon-ttl-shared" in claimed_target.conflicts
+    assert gdpr.release(claim_ctx)["status"] == "released"
+
+    # Next day (2026-11-30): normal 365-day TTL drops the 2025-11-29 edge partition while keeping 2026-11-26 events.
+    ttl_out = ttl.run(catalog, claim_ctx.settings, as_of=date(2026, 11, 30), retention_days=365, dry_run=False)
+    assert ttl_out["ok"] is True
+    assert "ed-ttl-sole-old" not in {r[5] for r in all_rows(edges, EDGE_COLUMNS)}
+    assert "ed-ttl-shared-other-old" not in {r[5] for r in all_rows(edges, EDGE_COLUMNS)}
+
+    # Meanwhile OTHER links `anon-ttl-becomes-shared` before resume.
+    edges.append(
+        records(
+            edges,
+            [
+                {
+                    "__ingest_ts": at(NOW.date(), 15),
+                    "received_at": at(NOW.date(), 15),
+                    "occurred_at": at(NOW.date(), 15),
+                    "project_id": "p1",
+                    "from_id": "anon-ttl-becomes-shared",
+                    "to_id": OTHER,
+                    "edge_type": "identify",
+                    "event_id": "ed-ttl-becomes-shared-other",
+                }
+            ],
+        )
+    )
+
+    # Resume and complete the batch on 2026-11-30.
+    resumed = gdpr.run(make_ctx(owner="gdpr-ttl-resume"), now=later(1))
+    assert resumed["ok"] is True and resumed["batch_id"] == batch_id
+
+    remaining_events = {r[2] for r in all_rows(events, EVENT_COLUMNS)}
+    # 1. `anon-ttl-sole` was retained across TTL expiry and its recent closed-day event WAS deleted.
+    assert "ev-ttl-sole-recent" not in remaining_events
+    # 2. `anon-ttl-becomes-shared` respected the new shared-owner conflict and preserved its NULL row.
+    assert "ev-ttl-becomes-shared-recent" in remaining_events
+    # 3. `anon-ttl-shared` stayed a conflict despite OTHER's older edge expiring via TTL:
+    #    its NULL row survived and TARGET's recent edge was tombstoned (not silently deleted).
+    assert "ev-ttl-shared-recent" in remaining_events
+    shared_edges = [r for r in all_rows(edges, EDGE_COLUMNS) if r[1] == "p1" and r[2] == "anon-ttl-shared"]
+    assert any(r[3].startswith(TOMBSTONE_PREFIX) for r in shared_edges)

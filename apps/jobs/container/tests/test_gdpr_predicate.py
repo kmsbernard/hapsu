@@ -534,3 +534,32 @@ def test_resolve_targets_reuses_existing_tombstones_for_unchanged_conflicts():
         "anon-new-shared": "hapsu:erased:fresh1",
         "anon-shared": "hapsu:erased:keep111111111111",
     }
+
+
+def test_resolve_targets_prior_fresh_attribution_retains_expired_edges_but_honors_new_conflicts_and_cycles():
+    edges = [
+        # `anon-became-shared` now has another owner even though u1's old edge expired.
+        Edge("p1", "anon-became-shared", "u2", "identify"),
+        # `anon-became-user` is now itself a user_id (cycle defense).
+        Edge("p1", "some-other-anon", "anon-became-user", "identify"),
+        # `anon-was-shared` lost u2's older edge via TTL, leaving only u1's edge.
+        Edge("p1", "anon-was-shared", "u1", "identify"),
+    ]
+    counter = iter(["hapsu:erased:newconflict1"])
+    [target] = resolve_targets(
+        [("r1", "p1", "u1")],
+        edges,
+        tombstone=lambda: next(counter),
+        prior_anonymous={
+            ("p1", "u1"): ("anon-expired-sole", "anon-became-shared", "anon-became-user"),
+        },
+        prior_conflicts={
+            ("p1", "u1"): {"anon-was-shared": "hapsu:erased:prior1111111111"},
+        },
+    )
+    assert target.anonymous_ids == ["anon-expired-sole"]
+    assert target.skipped_user_ids == 1
+    assert target.conflicts == {
+        "anon-became-shared": "hapsu:erased:newconflict1",
+        "anon-was-shared": "hapsu:erased:prior1111111111",
+    }

@@ -122,6 +122,8 @@ def resolve_targets(
     carried: Iterable[Target] = (),
     tombstone: Callable[[], str] = new_tombstone,
     existing_tombstones: Mapping[tuple[str, str, str], str] | None = None,
+    prior_anonymous: Mapping[tuple[str, str], Iterable[str]] | None = None,
+    prior_conflicts: Mapping[tuple[str, str], Mapping[str, str]] | None = None,
 ) -> list[Target]:
     """Resolve (request_id, project_id, user_id) requests against the current edges.
 
@@ -131,6 +133,14 @@ def resolve_targets(
     before open partitions close must not drop it out of deletion and leak erased rows).
     Freshly observed shared anonymous IDs tombstone every erased owner's edge so shared-device
     erasure is conservative and order-independent.
+
+    `prior_anonymous` and `prior_conflicts` supply the fresh anonymous candidates and
+    conflict tombstones already resolved when an open batch was first planned. On resume,
+    previously claimed fresh anonymous IDs whose supporting edge expired (e.g. via TTL)
+    remain candidates — while still passing through current-graph cycle-defense and
+    shared-owner checks so newly discovered conflicts protect shared rows — and prior
+    conflicts keep their tombstone tokens instead of being downgraded to sole ownership if
+    another owner's older edge expired.
 
     `existing_tombstones` maps `(project_id, user_id, anon_id)` to a previously assigned
     tombstone token so re-resolving an open batch on resume keeps unchanged conflict tokens
@@ -175,9 +185,14 @@ def resolve_targets(
     for (project_id, user_id), target in sorted(by_key.items()):
         key = (project_id, user_id)
         sticky_sole = carried_sole.get(key, set())
-        candidates = set(attributed.get(key, set())) | sticky_sole
+        retained_candidates = set(prior_anonymous.get(key, ())) if prior_anonymous is not None else set()
+        candidates = set(attributed.get(key, set())) | sticky_sole | retained_candidates
         sole: set[str] = set()
         conflicts: dict[str, str] = dict(carried_conflicts.get(key, {}))
+        if prior_conflicts is not None:
+            for anon, token in prior_conflicts.get(key, {}).items():
+                if anon not in sticky_sole:
+                    conflicts.setdefault(anon, token)
         def _token_for(anon_id: str) -> str:
             if existing_tombstones is not None:
                 existing = existing_tombstones.get((project_id, user_id, anon_id))

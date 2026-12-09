@@ -147,8 +147,10 @@ and a request listed in `index.json` is never claimed again. Only one batch is o
 time; `plan` returns the open batch until it is finalized. When resuming an open batch, `plan`
 reconciles any uncommitted tables' closed-day units (`day <= eligible_through_day`, keeping
 `eligible_through_day` fixed) and, while no table in the batch has committed yet, re-resolves
-targets against current `identity_edges` (preserving claimed/carried targets, sticky carried
-anonymous IDs, and unchanged conflict tombstones). Unaffected prepared units stay intact; only
+targets against current `identity_edges` (preserving claimed/carried targets, retaining already-claimed
+fresh anonymous candidates if their supporting edge expired via TTL while still honoring new conflict
+and cycle-defense evidence, keeping carried anonymous IDs sticky, and preserving prior conflict
+tombstones). Unaffected prepared units stay intact; only
 stale or target-invalidated uncommitted units are discarded and reset to `pending`. Once any
 table in the batch has committed, targets and committed tables stay frozen so `events` and
 `identity_edges` always commit under the same target resolution. `plan --queue-file PATH` reads a

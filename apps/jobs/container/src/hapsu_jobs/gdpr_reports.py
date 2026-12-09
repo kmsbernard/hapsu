@@ -110,14 +110,17 @@ def _table_committed(batch: Batch, table_name: str) -> bool:
 def _resolve_resumed_targets(ctx: GdprContext, batch: Batch) -> list[Target]:
     """Re-resolve an open batch's claimed requests and carried targets against current `identity_edges`.
 
-    Preserves all claimed requests, keeps carried targets' sole anonymous IDs and conflicts sticky,
-    and preserves existing conflict tombstone tokens so unchanged conflicts do not churn.
+    Preserves all claimed requests, retains previously claimed fresh anonymous candidates when
+    their supporting edge expires (e.g. via TTL) while still applying current-graph conflict
+    and cycle-defense checks, keeps carried targets' sole anonymous IDs and conflicts sticky,
+    and preserves existing conflict tombstone tokens.
     """
     fresh_requests = [
         (r["request_id"], r["project_id"], r["user_id"])
         for r in batch.state["requests"]
         if "project_id" in r and "user_id" in r
     ]
+    saved_targets = batch.targets()
     if "carried_targets" in batch.state:
         carried = [Target.from_dict(t) for t in batch.state["carried_targets"]]
     else:
@@ -131,20 +134,26 @@ def _resolve_resumed_targets(ctx: GdprContext, batch: Batch) -> list[Target]:
                 conflicts=dict(t.conflicts),
                 skipped_user_ids=t.skipped_user_ids,
             )
-            for t in batch.targets()
+            for t in saved_targets
             if set(t.request_ids) & carried_rids
         ]
     projects = {pid for _, pid, _ in fresh_requests} | {t.project_id for t in carried}
-    existing_tombstones = {
-        (t.project_id, t.user_id, anon): token
-        for t in batch.targets()
-        for anon, token in t.conflicts.items()
+    prior_anonymous = {
+        (t.project_id, t.user_id): tuple(t.anonymous_ids)
+        for t in saved_targets
+        if t.anonymous_ids
+    }
+    prior_conflicts = {
+        (t.project_id, t.user_id): dict(t.conflicts)
+        for t in saved_targets
+        if t.conflicts
     }
     return resolve_targets(
         fresh_requests,
         _read_edges(ctx, projects),
         carried=carried,
-        existing_tombstones=existing_tombstones,
+        prior_anonymous=prior_anonymous,
+        prior_conflicts=prior_conflicts,
     )
 
 

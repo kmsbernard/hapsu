@@ -760,6 +760,17 @@ def _open_gdpr_batch(store: ObjectStore) -> tuple[str | None, str | None]:
     return index.open_batch, phase
 
 
+def _raise_if_other_live_lease(ctx: ImportContext) -> None:
+    lease_info = read_lease(ctx.heartbeat_store or ctx.lease_store)
+    if lease_info is not None and lease_info.live() and (
+        lease_info.owner != ctx.owner or lease_info.kind != "import"
+    ):
+        raise LeaseHeld(
+            f"another {lease_info.kind} run ({lease_info.owner}) holds the lease; refusing to run beside it",
+            lease_info.summary(),
+        )
+
+
 def _check_no_open_gdpr_batch(store: ObjectStore) -> None:
     open_batch, phase = _open_gdpr_batch(store)
     if open_batch is not None:
@@ -788,18 +799,18 @@ def plan(
     if dry_run:
         dry_run_open_batch, dry_run_open_phase = _open_gdpr_batch(ctx.lease_store)
     else:
-        # Check live lease before index.json so an active GDPR run still yields `lease_busy`
-        # (allowing ImportWorkflow's bounded wait), while an open batch with a released/expired
-        # lease refuses immediately without overwriting the GDPR owner's lease.
-        lease_info = read_lease(ctx.heartbeat_store or ctx.lease_store)
-        if lease_info is not None and lease_info.live() and (
-            lease_info.owner != ctx.owner or lease_info.kind != "import"
-        ):
-            raise LeaseHeld(
-                f"another {lease_info.kind} run ({lease_info.owner}) holds the lease; refusing to run beside it",
-                lease_info.summary(),
-            )
-        _check_no_open_gdpr_batch(ctx.lease_store)
+        # Check open batch before acquiring so an abandoned/claimed batch never has its lease
+        # overwritten (preserving rollback ownership). Whenever an open batch is observed, check
+        # live lease ownership AFTER reading index.json so a concurrent active GDPR claim is
+        # always classified as `lease_busy` (letting ImportWorkflow wait per brief §6.9), and
+        # re-read index.json once if the lease is not live in case GDPR finalized in between.
+        open_batch, open_phase = _open_gdpr_batch(ctx.lease_store)
+        if open_batch is not None:
+            _raise_if_other_live_lease(ctx)
+            open_batch, open_phase = _open_gdpr_batch(ctx.lease_store)
+            if open_batch is not None:
+                _raise_if_other_live_lease(ctx)
+                raise GdprBatchOpenError(open_batch, open_phase)
         ctx.acquire_lease("start")
     try:
         if not dry_run:
