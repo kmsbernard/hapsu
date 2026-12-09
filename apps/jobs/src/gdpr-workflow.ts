@@ -580,7 +580,7 @@ async function runGdpr(
     };
   }
 
-  const planned = await planWithImportLeaseWait(step, runner, lease);
+  const planned = await planWithImportLeaseWait(step, runner, owner);
   let plan: GdprPlan;
   try {
     plan = readPlan(planned.report);
@@ -653,8 +653,9 @@ async function runGdpr(
 async function planWithImportLeaseWait(
   step: WorkflowStep,
   runner: JobRunner,
-  lease: string[],
+  owner: string,
 ): Promise<JobStepResult> {
+  const lease = ["--owner", owner];
   for (let wait = 0; ; wait++) {
     const stepName = wait === 0 ? "plan" : `plan (wait ${wait})`;
     const planned = await runJobStep(
@@ -676,6 +677,7 @@ async function planWithImportLeaseWait(
       );
     }
     log("jobs.gdpr.import_lease_wait", {
+      instanceId: owner,
       wait: wait + 1,
       maxWaits: MAX_IMPORT_LEASE_WAITS,
       delay: IMPORT_LEASE_WAIT_DELAY,

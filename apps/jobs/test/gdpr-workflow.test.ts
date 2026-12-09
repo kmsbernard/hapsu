@@ -273,18 +273,46 @@ const happyTrace = (units = UNITS) => [
   "destroy",
 ];
 
+type IntrospectedInstance = Awaited<ReturnType<typeof introspectWorkflowInstance>>;
+const activeInstances: IntrospectedInstance[] = [];
+
 let logs: MockInstance<typeof console.log>;
 beforeEach(() => {
   logs = vi.spyOn(console, "log");
 });
-afterEach(() => {
-  logs.mockRestore();
+afterEach(async () => {
+  // Always abort/dispose any started instances here as well as via `await using`:
+  // if a test times out mid-flight, its `await using` block never unwinds and the
+  // Miniflare Workflow DO would otherwise keep emitting logs into the next test.
+  try {
+    await Promise.allSettled(activeInstances.splice(0).map((instance) => instance.dispose()));
+  } finally {
+    logs.mockRestore();
+  }
 });
-const logged = () => logs.mock.calls.map((call) => call.join(" ")).join("\n");
+const loggedLines = () => logs.mock.calls.map((call) => call.join(" "));
+const logged = () => loggedLines().join("\n");
+const loggedFor = (instanceId: string) =>
+  loggedLines()
+    .filter((line) => {
+      try {
+        const parsed = JSON.parse(line) as { instanceId?: unknown; args?: unknown };
+        if (parsed.instanceId === instanceId) return true;
+        if (Array.isArray(parsed.args)) {
+          const ownerIdx = parsed.args.indexOf("--owner");
+          if (ownerIdx >= 0 && parsed.args[ownerIdx + 1] === instanceId) return true;
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    })
+    .join("\n");
 
 async function start(id: string, fake: FakeContainer, params: Record<string, unknown> = {}) {
   await attachFake(id, fake, env.GDPR_CONTAINER);
   const instance = await introspectWorkflowInstance(env.GDPR_WORKFLOW, id);
+  activeInstances.push(instance);
   await instance.modify(async (m) => {
     await m.disableRetryDelays();
     await m.disableSleeps();
@@ -830,10 +858,12 @@ describe("GdprWorkflow", () => {
         status: "finalized",
         batchId: BATCH,
       });
-      expect(logged()).toContain('"event":"jobs.gdpr.import_lease_wait"');
-      expect(logged()).not.toContain("jobs.gdpr.aborted");
+      expect(loggedFor("gdpr-import-wait-ok")).toContain('"event":"jobs.gdpr.import_lease_wait"');
+      expect(loggedFor("gdpr-import-wait-ok")).not.toContain("jobs.gdpr.aborted");
     });
 
+    // Drives MAX_IMPORT_LEASE_WAITS (30) durable plan + sleep steps (69 total steps)
+    // through Miniflare; under parallel CI contention this can exceed the 5s default.
     it("succeeds if the import releases the lease on the final allowed retry", async () => {
       const busy = leaseBusy("plan", "import", "imp-slow");
       const fake = gdprJob({
@@ -846,8 +876,10 @@ describe("GdprWorkflow", () => {
       expect(t.filter((e) => e === "plan")).toHaveLength(MAX_IMPORT_LEASE_WAITS + 1);
       expect(t.at(-1)).toBe("destroy");
       expect(await instance.getOutput()).toMatchObject({ status: "finalized", batchId: BATCH });
-    });
+    }, 30_000);
 
+    // Drives MAX_IMPORT_LEASE_WAITS (30) durable plan + sleep steps (62 total steps)
+    // through Miniflare; in CI run 48286928281 parallel load pushed this past 5,000ms.
     it("fails cleanly after MAX_IMPORT_LEASE_WAITS without spinning or releasing an unowned lease", async () => {
       const busy = leaseBusy("plan", "import", "imp-stuck");
       const fake = gdprJob({
@@ -863,10 +895,13 @@ describe("GdprWorkflow", () => {
       expect(t).not.toContain("abort");
       expect(t.at(-1)).toBe("destroy");
       expect(fake.running).toBe(false);
-      expect(logged()).toContain("[lease_busy]");
-      expect(logged()).toContain("another import run (imp-stuck) holds the lease");
-      expect(logged()).toContain(`(waited ${MAX_IMPORT_LEASE_WAITS} × ${IMPORT_LEASE_WAIT_DELAY})`);
-    });
+      const instanceLogs = loggedFor("gdpr-import-wait-exhausted");
+      expect(instanceLogs).toContain("[lease_busy]");
+      expect(instanceLogs).toContain("another import run (imp-stuck) holds the lease");
+      expect(instanceLogs).toContain(
+        `(waited ${MAX_IMPORT_LEASE_WAITS} × ${IMPORT_LEASE_WAIT_DELAY})`,
+      );
+    }, 30_000);
 
     it("preserves immediate terminal failure for non-import lease conflicts (another GDPR run)", async () => {
       const gdprHeld = leaseBusy("plan", "gdpr", "gdpr-other");
@@ -875,7 +910,8 @@ describe("GdprWorkflow", () => {
       await instance.waitForStatus("errored");
 
       expect(trace(fake)).toEqual(["start", "plan", "destroy"]);
-      expect(logged()).toContain("[lease_busy]");
+      expect(loggedFor("gdpr-busy-gdpr")).toContain("[lease_busy]");
+      expect(loggedFor("gdpr-busy-gdpr")).not.toContain("jobs.gdpr.import_lease_wait");
       expect(logged()).not.toContain("jobs.gdpr.import_lease_wait");
     });
 

@@ -615,12 +615,26 @@ describe("recorder proxy body control (H17)", () => {
       await expect(waitForPlannedDelay(0)).resolves.toBeUndefined();
       await expect(waitForPlannedDelay(-5)).resolves.toBeUndefined();
       await expect(waitForPlannedDelay(Number.NaN)).resolves.toBeUndefined();
+
+      const ac = new AbortController();
+      const abortedWait = waitForPlannedDelay(60_000, ac.signal);
+      expect(vi.getTimerCount()).toBe(1);
+      ac.abort();
+      await expect(abortedWait).resolves.toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
     }
   });
 
   it("delayMs delays the proxy answer", async () => {
+    // Use real timers for live loopback HTTP: faking global setTimeout races
+    // with TCP/HTTP delivery and interferes with Node 24 undici/http timers.
+    let resolveFirstArrival: (() => void) | undefined;
+    const firstArrived = new Promise<void>((resolve) => {
+      resolveFirstArrival = resolve;
+    });
+    let arrivedAt = 0;
     const proxy = await createRecorderProxy({
       manifests: [mixpanelManifest],
       upstream: "stub",
@@ -630,38 +644,95 @@ describe("recorder proxy body control (H17)", () => {
           status: 200,
           body: { status: 0, error: "held" },
           routes: "ingest",
-          delayMs: 200,
+          times: 1,
+          delayMs: 250,
         },
       ],
+      onArrival: () => {
+        if (arrivedAt === 0) {
+          arrivedAt = performance.now();
+          resolveFirstArrival?.();
+        }
+      },
     });
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       let answered = false;
       const pending = fetch(`${proxy.url}/track`, { method: "POST" }).then(async (res) => {
         answered = true;
-        return { status: res.status, body: await res.json() };
+        return {
+          status: res.status,
+          body: await res.json(),
+          elapsedMs: performance.now() - arrivedAt,
+        };
       });
+
+      await firstArrived;
+      // Yield one check phase so the handler advances from onArrival into waitForPlannedDelay.
       await new Promise((resolve) => {
         setImmediate(resolve);
       });
-      await new Promise((resolve) => {
-        setImmediate(resolve);
-      });
+      expect(proxy.getPlan()).toHaveLength(0);
       expect(answered).toBe(false);
-      await vi.advanceTimersByTimeAsync(199);
-      await new Promise((resolve) => {
-        setImmediate(resolve);
-      });
+
+      // A second request bypasses the consumed times:1 step and answers immediately while
+      // the first request is still held by delayMs.
+      const fastRes = await fetch(`${proxy.url}/track`, { method: "POST" });
+      expect(fastRes.status).toBe(200);
+      expect(await fastRes.json()).toBe(1);
       expect(answered).toBe(false);
-      await vi.advanceTimersByTimeAsync(1);
-      await expect(pending).resolves.toEqual({
+
+      const delayed = await pending;
+      expect({ status: delayed.status, body: delayed.body }).toEqual({
         status: 200,
         body: { status: 0, error: "held" },
       });
+      // Allow a small margin for Node timer coalescing below the nominal 250ms delay.
+      expect(delayed.elapsedMs).toBeGreaterThanOrEqual(200);
       expect(proxy.exchanges.at(-1)?.answeredBy).toBe("plan");
     } finally {
-      vi.useRealTimers();
       await proxy.close();
+    }
+  });
+
+  it("proxy.close() cancels a pending delayMs cleanly", async () => {
+    let resolveArrived: (() => void) | undefined;
+    const arrived = new Promise<void>((resolve) => {
+      resolveArrived = resolve;
+    });
+    const proxy = await createRecorderProxy({
+      manifests: [mixpanelManifest],
+      upstream: "stub",
+      allowAnyKey: true,
+      initialPlan: [
+        {
+          status: 200,
+          body: { status: 0, error: "held" },
+          routes: "ingest",
+          delayMs: 30_000,
+        },
+      ],
+      onArrival: () => {
+        resolveArrived?.();
+      },
+    });
+    let closed = false;
+    try {
+      const pending = fetch(`${proxy.url}/track`, { method: "POST" }).then(
+        () => "answered",
+        () => "aborted",
+      );
+      await arrived;
+      await new Promise((resolve) => {
+        setImmediate(resolve);
+      });
+      const closeStarted = performance.now();
+      await proxy.close();
+      closed = true;
+      const closeElapsedMs = performance.now() - closeStarted;
+      expect(closeElapsedMs).toBeLessThan(2_000);
+      await expect(pending).resolves.toBe("aborted");
+    } finally {
+      if (!closed) await proxy.close();
     }
   });
 });
