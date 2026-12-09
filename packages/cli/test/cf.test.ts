@@ -213,12 +213,18 @@ describe("deploy-time Wrangler config", () => {
     expect(JSON.stringify(c)).not.toMatch(/PLACEHOLDER|staging/);
   });
 
-  it("ingest: keeps the quota Durable Object binding and SQLite export, default budgets", () => {
+  it("ingest: keeps the quota and quarantine Durable Object bindings and SQLite exports, default budgets", () => {
     const c = workerConfig("ingest", source, N, { streamIds: ids });
     expect(c.durable_objects).toEqual({
-      bindings: [{ name: "WRITE_KEY_QUOTA", class_name: "WriteKeyQuota" }],
+      bindings: [
+        { name: "WRITE_KEY_QUOTA", class_name: "WriteKeyQuota" },
+        { name: "QUARANTINE_COUNTERS", class_name: "QuarantineCounters" },
+      ],
     });
-    expect(c.exports).toEqual({ WriteKeyQuota: { type: "durable-object", storage: "sqlite" } });
+    expect(c.exports).toEqual({
+      WriteKeyQuota: { type: "durable-object", storage: "sqlite" },
+      QuarantineCounters: { type: "durable-object", storage: "sqlite" },
+    });
     expect(c.migrations).toBeUndefined();
     expect(quotaBudgets(c)).toEqual({ dailyBytes: 100_000_000_000, hourlyBytes: 12_000_000_000 });
     expect((c.vars as Record<string, string>).QUOTA_CHUNK_BYTES).toBe("8000000");
@@ -271,11 +277,34 @@ describe("deploy-time Wrangler config", () => {
     expect(c.workers_dev).toBe(false);
   });
 
-  it("mcp keeps its cache entrypoints and vars", () => {
+  it("mcp keeps its cache entrypoints, vars, and parameterizes the cross-script QUARANTINE_COUNTERS binding", () => {
     const c = workerConfig("mcp", source, N, { streamIds: ids });
     expect(c.name).toBe(N.worker.mcp);
     expect(c.exports).toBeDefined();
     expect(c.vars).toEqual({ MAX_SCAN_BYTES: "200000000000", HAPSU_NAMESPACE: "hapsu" });
+    expect(c.durable_objects).toEqual({
+      bindings: [
+        {
+          name: "QUARANTINE_COUNTERS",
+          class_name: "QuarantineCounters",
+          script_name: N.worker.ingest,
+        },
+      ],
+    });
+  });
+
+  it("mcp refuses to deploy a config without the QUARANTINE_COUNTERS cross-script binding", () => {
+    const broken = {
+      ...source,
+      baseConfig: (app: "ingest" | "mcp" | "jobs") => {
+        const c = source.baseConfig(app);
+        if (app === "mcp") delete c.durable_objects;
+        return c;
+      },
+    };
+    expect(() => workerConfig("mcp", broken, N, { streamIds: ids })).toThrow(
+      /QUARANTINE_COUNTERS cross-script Durable Object binding/,
+    );
   });
 
   it("parses JSONC comments and trailing commas but not inside strings", () => {
