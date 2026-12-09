@@ -60,7 +60,7 @@ node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/purchase.ts -
 
 ## Self-test
 
-This directory is not part of `pnpm test` or `pnpm typecheck`. Wiring it in would mean editing a root script and, for CI, `.github/**` or `packages/**`. Run it directly:
+`pnpm typecheck` includes this directory through `poc/5/rn-recorder/tsconfig.json`. The self-test is not part of `pnpm test` or CI. Run it directly:
 
 ```bash
 node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/selftest.ts

@@ -9,5 +9,5 @@
     "types": ["node"],
     "typeRoots": ["../../../node_modules/.pnpm/@types+node@22.20.7/node_modules/@types"]
   },
-  "include": ["recorder", "postprocess", "selftest"]
+  "include": ["recorder", "postprocess", "selftest", "agent/revenuecat"]
 }
