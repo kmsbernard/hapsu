@@ -85,7 +85,13 @@ export function hasWorkersPaidSubscription(subs: readonly SubscriptionInfo[]): b
 interface EnvelopeError {
   readonly code?: number;
   readonly message?: string;
+  /** Some Access endpoints put the text here instead of `message` (live 2026-12-09, issue #80). */
+  readonly error?: string;
   readonly error_chain?: readonly EnvelopeError[];
+}
+
+function envelopeErrorText(e: EnvelopeError): string {
+  return e.message ?? (typeof e.error === "string" ? e.error : "");
 }
 
 interface Envelope<T> {
@@ -808,7 +814,7 @@ export class CloudflareApi {
       const errorCodes = extractEnvelopeErrorCodes(body);
       const codes = new Set(errorCodes);
       const cfErrors = (body?.errors ?? [])
-        .map((e) => [e.code, e.message].filter(Boolean).join(" "))
+        .map((e) => [e.code, envelopeErrorText(e)].filter(Boolean).join(" "))
         .filter(Boolean)
         .join("; ");
       const cfDetail = cfErrors ? redactSecrets(cfErrors, this.secrets) : "";
@@ -1083,7 +1089,7 @@ export function formatEnvelopeErrors(
 
 function formatCfErrors(body: Envelope<unknown> | null, secrets: readonly string[]): string {
   const raw = (body?.errors ?? [])
-    .map((e) => `${e.code ?? "?"} ${e.message ?? ""}`.trim())
+    .map((e) => `${e.code ?? "?"} ${envelopeErrorText(e)}`.trim())
     .filter(Boolean)
     .join("; ");
   return raw ? redactSecrets(raw, secrets) : "";
@@ -1114,7 +1120,7 @@ function apiError(
 ): ApiError {
   const secrets = meta.secrets ?? [];
   const errors = redactSecrets(
-    (body?.errors ?? []).map((e) => `${e.code ?? "?"} ${e.message ?? ""}`.trim()).join("; "),
+    (body?.errors ?? []).map((e) => `${e.code ?? "?"} ${envelopeErrorText(e)}`.trim()).join("; "),
     secrets,
   );
   const notes: string[] = [];

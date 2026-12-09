@@ -6,6 +6,7 @@ import {
   parseAccessAllowRules,
   validateAccessAllowInput,
 } from "../src/cf/access.ts";
+import { CloudflareApi } from "../src/cf/api.ts";
 import { isAccessChallengeResponse } from "../src/cf/deploy.ts";
 import { instanceNames } from "../src/cf/naming.ts";
 import { deployTokenTemplateUrl } from "../src/cf/tokens-guide.ts";
@@ -955,5 +956,33 @@ describe("D10 cf status, cf upgrade, and cf teardown with Cloudflare Access", ()
       "--yes",
     ]);
     expect(retry.code).toBe(0);
+  });
+});
+
+describe("Access API error payloads", () => {
+  // Exact body of POST /access/apps with a token that can list Access apps but not create them
+  // (live 2026-12-09, issue #80 LC4): the text is in `error`, there is no `message`.
+  it("keeps the `error` text when Cloudflare sends no `message`", async () => {
+    const api = new CloudflareApi(DEPLOY_TOKEN, CF_ACCOUNT, async () =>
+      Response.json(
+        { success: false, errors: [{ code: 1010, error: "auth.forbidden" }] },
+        { status: 403 },
+      ),
+    );
+    await expect(
+      api.createAccessApp({
+        name: N.worker.mcp,
+        domain: "mcp.example.com",
+        policies: buildAccessPolicies([]),
+      }),
+    ).rejects.toMatchObject({
+      status: 403,
+      codes: [1010],
+      message: expect.stringMatching(
+        /HTTP 403: 1010 auth\.forbidden.*Access: Apps and Policies > Edit/,
+      ),
+    });
+    // The generic formatter reads the same field.
+    await expect(api.listAccessApps()).rejects.toThrow(/HTTP 403 \(1010 auth\.forbidden\)/);
   });
 });
