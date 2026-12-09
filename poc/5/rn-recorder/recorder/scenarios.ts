@@ -8,6 +8,13 @@ export const KIT_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 export const REPO_DIR = dirname(dirname(dirname(KIT_DIR)));
 export const SCENARIOS_PATH = join(KIT_DIR, "scenarios", "scenarios.json");
 
+/** Maximum 32-bit signed timer delay supported by Node's `setTimeout` (~24.8 days). */
+export const MAX_DELAY_MS = 2_147_483_647;
+
+export function isValidDelayMs(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= MAX_DELAY_MS;
+}
+
 export interface Step {
   ko: string;
   do?: string;
@@ -98,13 +105,10 @@ export function loadScenarios(path = SCENARIOS_PATH): ScenarioFile {
     if ((s.group === "retry" || s.group === "retry-long") && !s.retry) {
       throw new Error(`scenario ${s.id}: retry group without a retry spec`);
     }
-    if (
-      s.retry?.delay_ms !== undefined &&
-      (typeof s.retry.delay_ms !== "number" ||
-        !Number.isFinite(s.retry.delay_ms) ||
-        s.retry.delay_ms < 0)
-    ) {
-      throw new Error(`scenario ${s.id}: retry.delay_ms must be a non-negative finite number`);
+    if (s.retry?.delay_ms !== undefined && !isValidDelayMs(s.retry.delay_ms)) {
+      throw new Error(
+        `scenario ${s.id}: retry.delay_ms must be a finite number between 0 and ${MAX_DELAY_MS}`,
+      );
     }
     if (
       s.retry?.times !== undefined &&

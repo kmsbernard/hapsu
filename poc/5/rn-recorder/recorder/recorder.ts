@@ -52,7 +52,14 @@ import {
   type Sdk,
   scriptedResponse,
 } from "./lib.ts";
-import { KIT_DIR, loadScenarios, type Scenario, type Step } from "./scenarios.ts";
+import {
+  isValidDelayMs,
+  KIT_DIR,
+  loadScenarios,
+  MAX_DELAY_MS,
+  type Scenario,
+  type Step,
+} from "./scenarios.ts";
 import {
   startWorkerUpstream,
   stubUpstream,
@@ -218,10 +225,7 @@ function toProxyFaultStep(step: PlanStep): PlannedFaultStep {
   const protocol = step.sdk === "both" ? undefined : step.sdk;
   // RN legacy `routes: "all"` targets classified ingest+aux routes only, never unknown routes (N1).
   const routes = step.routes === "all" ? "known" : "ingest";
-  const delay =
-    typeof step.delayMs === "number" && Number.isFinite(step.delayMs) && step.delayMs > 0
-      ? { delayMs: step.delayMs }
-      : {};
+  const delay = isValidDelayMs(step.delayMs) && step.delayMs > 0 ? { delayMs: step.delayMs } : {};
   if (step.action === "drop") {
     return {
       action: "drop",
@@ -277,9 +281,15 @@ export async function startRecorder(
   let proxyRef: RecorderProxyHandle | null = null;
   let current: Run | null = null;
   let unscoped: Run | null = null;
+  let closed = false;
   const devices: DeviceInfo[] = [];
   let lastPlatform: Platform | null = null;
   let globalSeq = 0;
+
+  interface PinnedArrival {
+    run: Run;
+    attempt: number;
+  }
 
   const sessionMeta = {
     v: RECORDER_VERSION,
@@ -442,7 +452,10 @@ export async function startRecorder(
   // SDK traffic persistence (driven by shared `createRecorderProxy`).
 
   const recordSdkExchange = async (ex: ProxyExchangeDetail): Promise<void> => {
-    const run = activeRun();
+    if (closed) return;
+    const pinned = ex.arrivalMeta as PinnedArrival | null | undefined;
+    if (pinned === null) return;
+    const run = pinned?.run ?? activeRun();
     const kind = ex.routeKind === "unknown" ? "other" : ex.routeKind;
     const sdk: Sdk | null = ex.protocol;
     const rewritten: RewrittenRequest = (ex.transformMeta as RewrittenRequest | undefined) ?? {
@@ -461,7 +474,10 @@ export async function startRecorder(
 
     const { decoded, info } = await inspectRequestWithManifest(rewritten, ex.manifest, kind);
     const bodyText = decoded.text ?? rewritten.bodyText;
-    const attempt = run.counter.next(sdk, rewritten.method, ex.path, info.eventIds);
+    const attempt =
+      pinned !== undefined
+        ? pinned.attempt
+        : run.counter.next(sdk, rewritten.method, ex.path, info.eventIds);
     let platform: Platform | null = platformFromOs(info.osName);
     let platformSource: RecordedRequest["platform_source"] = platform ? "payload" : null;
     if (!platform) {
@@ -611,7 +627,7 @@ export async function startRecorder(
       rows: observed?.rows.length ?? null,
     });
     run.recent.length = Math.min(run.recent.length, 30);
-    if (run.requests === 1 || run.requests % 10 === 0) writeRunMeta(run);
+    if (run.requests === 1 || run.requests % 10 === 0 || run.stopped !== null) writeRunMeta(run);
     log(
       `[${run.id}] #${record.seq} ${sdk ?? "?"} ${record.method} ${record.path} ` +
         `${record.events === null ? "" : `${record.events} ev `}attempt ${attempt} → ` +
@@ -697,9 +713,9 @@ export async function startRecorder(
           const delayRaw = input.delay_ms ?? input.delayMs;
           let delayMs: number | undefined;
           if (delayRaw !== undefined) {
-            if (typeof delayRaw !== "number" || !Number.isFinite(delayRaw) || delayRaw < 0) {
+            if (!isValidDelayMs(delayRaw)) {
               return sendJson(res, 400, {
-                error: "delay_ms must be a non-negative finite number",
+                error: `delay_ms must be a finite number between 0 and ${MAX_DELAY_MS}`,
               });
             }
             delayMs = delayRaw;
@@ -834,6 +850,15 @@ export async function startRecorder(
       const runId = (current ?? unscoped)?.id ?? "unscoped";
       log(`[${runId}] REFUSED non-fake key on ${method} ${path} (fail-closed; nothing written)`);
     },
+    onArrival: (arrival) => {
+      if (closed) return null;
+      const run = activeRun();
+      const eventIds = arrival.wireEvents
+        .map((e) => e.id)
+        .filter((id): id is string => typeof id === "string");
+      const attempt = run.counter.next(arrival.protocol, arrival.method, arrival.path, eventIds);
+      return { run, attempt } satisfies PinnedArrival;
+    },
     onExchange: recordSdkExchange,
     onError: (error) => {
       log(`recorder: request failed: ${String(error)}`);
@@ -846,13 +871,14 @@ export async function startRecorder(
     port: activeProxy.port,
     sessionDir,
     close: async () => {
+      closed = true;
+      await activeProxy.close();
       stopCurrent();
       if (unscoped !== null) {
         const u = unscoped as Run;
         u.stopped = Date.now();
         writeRunMeta(u);
       }
-      await activeProxy.close();
       await upstream.close();
     },
   };

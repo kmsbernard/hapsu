@@ -3,13 +3,47 @@
  * response delay (`delayMs`), and the Mixpanel RN scenarios (`mixpanel-status-0`,
  * `mixpanel-verbose`, `mixpanel-resent`) across iOS, Android, and JS wire encodings. No device.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { join } from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+
+async function runCtl(
+  ctlPath: string,
+  args: string[],
+  recorderUrl: string,
+): Promise<{ status: number; stdout: string; stderr: string }> {
+  try {
+    const out = await execFileAsync(
+      process.execPath,
+      ["--experimental-strip-types", ctlPath, ...args],
+      { encoding: "utf8", env: { ...process.env, HAPSU_RECORDER: recorderUrl } },
+    );
+    return { status: 0, stdout: out.stdout, stderr: out.stderr };
+  } catch (err) {
+    const e = err as { code?: number; stdout?: string; stderr?: string };
+    return {
+      status: typeof e.code === "number" ? e.code : 1,
+      stdout: e.stdout ?? "",
+      stderr: e.stderr ?? "",
+    };
+  }
+}
+
 import { callsForScenarioRun, type TimelineLike } from "../postprocess/calls.ts";
 import { scriptedResponse } from "../recorder/lib.ts";
 import { defaultOptions, type RecordedRequest, startRecorder } from "../recorder/recorder.ts";
-import { loadScenarios, type Scenario } from "../recorder/scenarios.ts";
+import {
+  isValidDelayMs,
+  KIT_DIR,
+  loadScenarios,
+  MAX_DELAY_MS,
+  SCENARIOS_PATH,
+  type Scenario,
+} from "../recorder/scenarios.ts";
 import { stubUpstream } from "../recorder/upstream.ts";
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
@@ -453,24 +487,38 @@ export async function mixpanelH19Checks(check: Check, tmp: string): Promise<void
     const plannedReq = resentLines.find((r) => r.answered_by === "plan");
     const stubReq = resentLines.find((r) => r.answered_by === "stub");
     check(
-      "delay_ms holds the first request so an overlapping resend finishes first with 200 and records attempts 1 & 2",
+      "delay_ms holds the first request so an overlapping resend finishes first with 200 and keeps attempt 1 (503) vs attempt 2 (200)",
       order.join(",") === "second,first" &&
         firstOut.r.status === 503 &&
         firstOut.elapsed >= 120 &&
         secondOut.r.status === 200 &&
         secondOut.r.body === "1" &&
+        plannedReq?.attempt === 1 &&
+        stubReq?.attempt === 2 &&
+        (plannedReq?.t_ms ?? Number.POSITIVE_INFINITY) <= (stubReq?.t_ms ?? -1) &&
         plannedReq?.plan?.delay_ms === 150 &&
         (plannedReq?.latency_ms ?? 0) >= 120 &&
         stubReq?.event_ids[0] === "ev-resent-overlap" &&
-        plannedReq?.event_ids[0] === "ev-resent-overlap" &&
-        resentLines
-          .map((r) => r.attempt)
-          .sort()
-          .join(",") === "1,2",
-      `order=${order.join(",")} first=${firstOut.r.status}/${firstOut.elapsed}ms second=${secondOut.r.status}/${secondOut.r.body} attempts=${resentLines.map((r) => r.attempt).join(",")}`,
+        plannedReq?.event_ids[0] === "ev-resent-overlap",
+      `order=${order.join(",")} first=${firstOut.r.status}/${firstOut.elapsed}ms second=${secondOut.r.status}/${secondOut.r.body} plannedAttempt=${String(plannedReq?.attempt)} stubAttempt=${String(stubReq?.attempt)}`,
     );
 
-    // Invalid delay_ms on /_rec/fail is rejected with 400.
+    // Boundary check for MAX_DELAY_MS across control API, CLI, and scenario loader.
+    const maxDelayOk = await send(
+      rec.url,
+      "POST",
+      "/_rec/fail",
+      { "content-type": "application/json" },
+      Buffer.from(JSON.stringify({ status: 503, delay_ms: MAX_DELAY_MS, times: 1 })),
+    );
+    await control(rec.url, "/recover", {});
+    const overflowDelay = await send(
+      rec.url,
+      "POST",
+      "/_rec/fail",
+      { "content-type": "application/json" },
+      Buffer.from(JSON.stringify({ status: 503, delay_ms: MAX_DELAY_MS + 1, times: 1 })),
+    );
     const badDelay = await send(
       rec.url,
       "POST",
@@ -478,8 +526,136 @@ export async function mixpanelH19Checks(check: Check, tmp: string): Promise<void
       { "content-type": "application/json" },
       Buffer.from(JSON.stringify({ status: 503, delay_ms: -5, times: 1 })),
     );
-    check("POST /_rec/fail rejects negative delay_ms with 400", badDelay.status === 400);
+    const ctlPath = join(KIT_DIR, "recorder", "ctl.ts");
+    const ctlMaxOk = await runCtl(
+      ctlPath,
+      ["fail", "503", "1", "--delay-ms", String(MAX_DELAY_MS)],
+      rec.url,
+    );
+    await control(rec.url, "/recover", {});
+    const ctlOverflow = await runCtl(
+      ctlPath,
+      ["fail", "503", "1", "--delay-ms", String(MAX_DELAY_MS + 1)],
+      rec.url,
+    );
+    const rawScenarios = JSON.parse(readFileSync(SCENARIOS_PATH, "utf8")) as {
+      scenarios: { id: string; retry?: { delay_ms?: number } }[];
+    };
+    const scenAtMax = join(tmp, "scenarios-max-delay.json");
+    const scenOverMax = join(tmp, "scenarios-over-delay.json");
+    const withDelay = (d: number) => ({
+      ...rawScenarios,
+      scenarios: rawScenarios.scenarios.map((s) =>
+        s.id === "mixpanel-resent" && s.retry ? { ...s, retry: { ...s.retry, delay_ms: d } } : s,
+      ),
+    });
+    writeFileSync(scenAtMax, JSON.stringify(withDelay(MAX_DELAY_MS)));
+    writeFileSync(scenOverMax, JSON.stringify(withDelay(MAX_DELAY_MS + 1)));
+    let scenMaxAccepted = false;
+    try {
+      loadScenarios(scenAtMax);
+      scenMaxAccepted = true;
+    } catch {
+      scenMaxAccepted = false;
+    }
+    let scenOverflowRejected = false;
+    try {
+      loadScenarios(scenOverMax);
+    } catch {
+      scenOverflowRejected = true;
+    }
+    check(
+      "MAX_DELAY_MS (2147483647) accepted and 2147483648 / negative rejected across control API, CLI, and scenarios",
+      isValidDelayMs(MAX_DELAY_MS) &&
+        !isValidDelayMs(MAX_DELAY_MS + 1) &&
+        maxDelayOk.status === 200 &&
+        overflowDelay.status === 400 &&
+        badDelay.status === 400 &&
+        ctlMaxOk.status === 0 &&
+        ctlOverflow.status !== 0 &&
+        scenMaxAccepted &&
+        scenOverflowRejected,
+      `api=${maxDelayOk.status}/${overflowDelay.status}/${badDelay.status} ctl=${ctlMaxOk.status}/${ctlOverflow.status} scen=${scenMaxAccepted}/${scenOverflowRejected}`,
+    );
+
+    // Scenario switch during active delay keeps the delayed exchange in its originating run.
+    await control(rec.url, "/start", { scenario: "mixpanel-resent" });
+    await control(rec.url, "/fail", { status: 503, delay_ms: 140, times: 1, sdk: "mixpanel" });
+    const switchWire = encodeMixpanelWire("ios", "switch_probe", "ev-switch-origin");
+    const delayedSwitch = send(
+      rec.url,
+      "POST",
+      "/track/?ip=1",
+      switchWire.headers,
+      switchWire.body,
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    await control(rec.url, "/start", { scenario: "mixpanel-verbose" });
+    const switchReply = await delayedSwitch;
+    await control(rec.url, "/stop", {});
+    const originReqs = readFileSync(
+      join(sessions, "selftest-h19", "04-mixpanel-resent", "requests.jsonl"),
+      "utf8",
+    )
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as RecordedRequest);
+    const nextRunReqPath = join(sessions, "selftest-h19", "05-mixpanel-verbose", "requests.jsonl");
+    check(
+      "switching scenarios mid-delay keeps the delayed exchange in its originating run with non-negative t_ms",
+      switchReply.status === 503 &&
+        originReqs.length === 1 &&
+        originReqs[0]?.scenario === "mixpanel-resent" &&
+        originReqs[0]?.attempt === 1 &&
+        (originReqs[0]?.t_ms ?? -1) >= 0 &&
+        !existsSync(nextRunReqPath),
+      `status=${switchReply.status} origin=${originReqs.length} t_ms=${String(originReqs[0]?.t_ms)} nextExists=${existsSync(nextRunReqPath)}`,
+    );
   } finally {
     await rec.close();
   }
+
+  // Close & abort lifecycle: aborting or closing mid-delay cancels timers and writes nothing post-close.
+  const closeSessions = join(tmp, "sessions-close-h19");
+  const closeRec = await startRecorder(
+    {
+      ...defaultOptions(),
+      port: 0,
+      host: "127.0.0.1",
+      session: "selftest-close-h19",
+      sessionsDir: closeSessions,
+      upstream: "stub",
+      failClosedKeys: true,
+      adb: false,
+    },
+    () => {},
+  );
+  await control(closeRec.url, "/start", { scenario: "mixpanel-resent" });
+  await control(closeRec.url, "/fail", { status: 503, delay_ms: 200, times: 1, sdk: "mixpanel" });
+  const abortWire = encodeMixpanelWire("js", "abort_close_probe", "ev-abort-close");
+  const abortReq = httpRequest(new URL("/track/?ip=1", closeRec.url), {
+    method: "POST",
+    headers: { ...abortWire.headers, "content-length": String(abortWire.body.length) },
+  });
+  abortReq.on("error", () => {});
+  abortReq.write(abortWire.body);
+  abortReq.end();
+  await new Promise((r) => setTimeout(r, 30));
+  abortReq.destroy();
+  const closeStart = Date.now();
+  await closeRec.close();
+  const closeElapsed = Date.now() - closeStart;
+  await new Promise((r) => setTimeout(r, 260));
+  const unscopedDir = join(closeSessions, "selftest-close-h19", "00-unscoped");
+  const closeRunReqs = join(
+    closeSessions,
+    "selftest-close-h19",
+    "01-mixpanel-resent",
+    "requests.jsonl",
+  );
+  check(
+    "abort/close during delay cancels timer promptly and writes no post-close files or 00-unscoped dir",
+    closeElapsed < 150 && !existsSync(unscopedDir) && !existsSync(closeRunReqs),
+    `closeMs=${closeElapsed} unscoped=${existsSync(unscopedDir)} runReqs=${existsSync(closeRunReqs)}`,
+  );
 }

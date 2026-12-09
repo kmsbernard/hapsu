@@ -1,8 +1,35 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
+
+const execFileAsync = promisify(execFile);
+
+async function runCtl(
+  ctlPath: string,
+  args: string[],
+  recorderUrl: string,
+): Promise<{ status: number; stdout: string; stderr: string }> {
+  try {
+    const out = await execFileAsync(
+      process.execPath,
+      ["--experimental-strip-types", ctlPath, ...args],
+      { encoding: "utf8", env: { ...process.env, HAPSU_RECORDER: recorderUrl } },
+    );
+    return { status: 0, stdout: out.stdout, stderr: out.stderr };
+  } catch (err) {
+    const e = err as { code?: number; stdout?: string; stderr?: string };
+    return {
+      status: typeof e.code === "number" ? e.code : 1,
+      stdout: e.stdout ?? "",
+      stderr: e.stderr ?? "",
+    };
+  }
+}
+
 import {
   callsForScenarioRun,
   type TimelineLike,
@@ -13,7 +40,14 @@ import {
   type RecordedRequest,
   startRecorder,
 } from "../../poc/5/rn-recorder/recorder/recorder.ts";
-import { loadScenarios, type Scenario } from "../../poc/5/rn-recorder/recorder/scenarios.ts";
+import {
+  isValidDelayMs,
+  KIT_DIR,
+  loadScenarios,
+  MAX_DELAY_MS,
+  SCENARIOS_PATH,
+  type Scenario,
+} from "../../poc/5/rn-recorder/recorder/scenarios.ts";
 import { stubUpstream } from "../../poc/5/rn-recorder/recorder/upstream.ts";
 
 const MP_TOKEN = "FAKE_MIXPANEL_TOKEN_rn0000000001";
@@ -479,11 +513,294 @@ describe("RN recorder H19: request-aware stub, delayMs, and Mixpanel scenarios",
         .map((l) => JSON.parse(l) as RecordedRequest);
       const jsRecords = records.filter((r) => r.event_ids.includes("ev-resent-js"));
       expect(jsRecords).toHaveLength(2);
-      expect(jsRecords.map((r) => r.attempt).sort()).toEqual([1, 2]);
-      expect(jsRecords.find((r) => r.answered_by === "plan")?.plan?.delay_ms).toBe(150);
+      const jsDelayedOriginal = jsRecords.find((r) => r.answered_by === "plan");
+      const jsOverlapResend = jsRecords.find((r) => r.answered_by === "stub");
+      expect(jsDelayedOriginal?.status).toBe(503);
+      expect(jsDelayedOriginal?.attempt).toBe(1);
+      expect(jsDelayedOriginal?.plan?.delay_ms).toBe(150);
+      expect(jsOverlapResend?.status).toBe(200);
+      expect(jsOverlapResend?.attempt).toBe(2);
+      expect(jsDelayedOriginal?.t_ms).toBeLessThanOrEqual(jsOverlapResend?.t_ms ?? -1);
       const iosRecords = records.filter((r) => r.event_ids.includes("ev-resent-ios"));
       expect(iosRecords).toHaveLength(2);
       expect(iosRecords.map((r) => r.attempt)).toEqual([1, 2]);
+    } finally {
+      await rec.close();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("pins delayed exchanges to their originating run when switching scenarios mid-delay", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-rn-h19-switch-"));
+    const sessionsDir = path.join(tmp, "sessions");
+    const rec = await startRecorder(
+      {
+        ...defaultOptions(),
+        port: 0,
+        host: "127.0.0.1",
+        session: "switch-test",
+        sessionsDir,
+        upstream: "stub",
+        failClosedKeys: true,
+        adb: false,
+      },
+      () => {},
+    );
+    try {
+      await control(rec.url, "/start", { scenario: "mixpanel-resent" });
+      await control(rec.url, "/fail", {
+        status: 503,
+        delay_ms: 160,
+        times: 1,
+        sdk: "mixpanel",
+      });
+      const wire = encodeMixpanelWire("js", "resent_probe", "ev-origin-pin");
+      const delayedPromise = sendRaw(rec.url, "POST", "/track/?ip=1", wire.headers, wire.body);
+      await new Promise((r) => setTimeout(r, 40));
+      await control(rec.url, "/start", { scenario: "mixpanel-verbose" });
+
+      const reply = await delayedPromise;
+      expect(reply.status).toBe(503);
+
+      // New request under the second scenario still records under 02-mixpanel-verbose.
+      const vWire = encodeMixpanelWire("ios", "verbose_logging_off", "ev-new-run");
+      const vReply = await sendRaw(rec.url, "POST", "/track/?ip=1", vWire.headers, vWire.body);
+      expect(vReply.status).toBe(200);
+      expect(vReply.body).toBe("1");
+
+      await control(rec.url, "/stop", {});
+
+      const firstRunDir = path.join(sessionsDir, "switch-test", "01-mixpanel-resent");
+      const secondRunDir = path.join(sessionsDir, "switch-test", "02-mixpanel-verbose");
+      const firstRecords = fs
+        .readFileSync(path.join(firstRunDir, "requests.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as RecordedRequest);
+      const secondRecords = fs
+        .readFileSync(path.join(secondRunDir, "requests.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as RecordedRequest);
+
+      expect(firstRecords).toHaveLength(1);
+      expect(firstRecords[0]?.scenario).toBe("mixpanel-resent");
+      expect(firstRecords[0]?.run).toBe("01-mixpanel-resent");
+      expect(firstRecords[0]?.event_ids).toEqual(["ev-origin-pin"]);
+      expect(firstRecords[0]?.attempt).toBe(1);
+      expect(firstRecords[0]?.t_ms).toBeGreaterThanOrEqual(0);
+
+      const firstMeta = JSON.parse(fs.readFileSync(path.join(firstRunDir, "run.json"), "utf8")) as {
+        requests: number;
+      };
+      expect(firstMeta.requests).toBe(1);
+
+      expect(secondRecords).toHaveLength(1);
+      expect(secondRecords[0]?.scenario).toBe("mixpanel-verbose");
+      expect(secondRecords[0]?.event_ids).toEqual(["ev-new-run"]);
+      expect(secondRecords[0]?.t_ms).toBeGreaterThanOrEqual(0);
+    } finally {
+      await rec.close();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("cancels in-flight delay timers on client abort and on close() with zero post-close writes", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-rn-h19-lifecycle-"));
+    const sessionsDir = path.join(tmp, "sessions");
+    try {
+      // (a) Client abort during a long delay cancels the timer promptly; recorder stays healthy.
+      const abortRec = await startRecorder(
+        {
+          ...defaultOptions(),
+          port: 0,
+          host: "127.0.0.1",
+          session: "abort-test",
+          sessionsDir,
+          upstream: "stub",
+          failClosedKeys: true,
+          adb: false,
+        },
+        () => {},
+      );
+      try {
+        await control(abortRec.url, "/start", { scenario: "mixpanel-resent" });
+        await control(abortRec.url, "/fail", {
+          status: 503,
+          delay_ms: 5000,
+          times: 1,
+          sdk: "mixpanel",
+        });
+        const wire = encodeMixpanelWire("js", "resent_probe", "ev-client-abort");
+        const req = http.request(new URL("/track/?ip=1", abortRec.url), {
+          method: "POST",
+          headers: { ...wire.headers, "content-length": String(wire.body.length) },
+        });
+        req.on("error", () => {});
+        req.write(wire.body);
+        req.end();
+        await new Promise((r) => setTimeout(r, 35));
+        req.destroy();
+        await new Promise((r) => setTimeout(r, 40));
+
+        // Follow-up request succeeds immediately and gets attempt 2 for the same event.
+        const followup = await sendRaw(
+          abortRec.url,
+          "POST",
+          "/track/?ip=1",
+          wire.headers,
+          wire.body,
+        );
+        expect(followup.status).toBe(200);
+        expect(followup.body).toBe("1");
+      } finally {
+        const closeStart = Date.now();
+        await abortRec.close();
+        expect(Date.now() - closeStart).toBeLessThan(500);
+      }
+
+      const abortLogPath = path.join(
+        sessionsDir,
+        "abort-test",
+        "01-mixpanel-resent",
+        "requests.jsonl",
+      );
+      const abortRecords = fs
+        .readFileSync(abortLogPath, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as RecordedRequest);
+      // Aborted planned 503 was not recorded; follow-up 200 was recorded as attempt 2.
+      expect(abortRecords).toHaveLength(1);
+      expect(abortRecords[0]?.status).toBe(200);
+      expect(abortRecords[0]?.attempt).toBe(2);
+
+      // (b) close() while a delayed request is still in-flight cancels/drains before resolving,
+      // writing no 00-unscoped directory or post-close records even after waiting past delay_ms.
+      const closeRec = await startRecorder(
+        {
+          ...defaultOptions(),
+          port: 0,
+          host: "127.0.0.1",
+          session: "close-test",
+          sessionsDir,
+          upstream: "stub",
+          failClosedKeys: true,
+          adb: false,
+        },
+        () => {},
+      );
+      await control(closeRec.url, "/start", { scenario: "mixpanel-resent" });
+      await control(closeRec.url, "/fail", {
+        status: 503,
+        delay_ms: 220,
+        times: 1,
+        sdk: "mixpanel",
+      });
+      const pendingWire = encodeMixpanelWire("js", "resent_probe", "ev-close-inflight");
+      const pendingPromise = sendRaw(
+        closeRec.url,
+        "POST",
+        "/track/?ip=1",
+        pendingWire.headers,
+        pendingWire.body,
+      );
+      await new Promise((r) => setTimeout(r, 35));
+      const closeStarted = Date.now();
+      await closeRec.close();
+      expect(Date.now() - closeStarted).toBeLessThan(150);
+      await pendingPromise;
+
+      // Wait past the original 220ms delay and assert zero post-close writes or 00-unscoped creation.
+      await new Promise((r) => setTimeout(r, 260));
+      expect(fs.existsSync(path.join(sessionsDir, "close-test", "00-unscoped"))).toBe(false);
+      expect(
+        fs.existsSync(path.join(sessionsDir, "close-test", "01-mixpanel-resent", "requests.jsonl")),
+      ).toBe(false);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces MAX_DELAY_MS (2_147_483_647) consistently across scenarios, control API, and CLI", async () => {
+    expect(MAX_DELAY_MS).toBe(2_147_483_647);
+    expect(isValidDelayMs(0)).toBe(true);
+    expect(isValidDelayMs(2_147_483_647)).toBe(true);
+    expect(isValidDelayMs(2_147_483_648)).toBe(false);
+    expect(isValidDelayMs(-1)).toBe(false);
+    expect(isValidDelayMs(Number.POSITIVE_INFINITY)).toBe(false);
+    expect(isValidDelayMs(Number.NaN)).toBe(false);
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-rn-h19-cap-"));
+    const sessionsDir = path.join(tmp, "sessions");
+    const rec = await startRecorder(
+      {
+        ...defaultOptions(),
+        port: 0,
+        host: "127.0.0.1",
+        session: "cap-test",
+        sessionsDir,
+        upstream: "stub",
+        failClosedKeys: true,
+        adb: false,
+      },
+      () => {},
+    );
+    try {
+      // Scenario loader boundary
+      const raw = JSON.parse(fs.readFileSync(SCENARIOS_PATH, "utf8")) as {
+        scenarios: { id: string; retry?: { delay_ms?: number } }[];
+      };
+      const withDelay = (d: number) => ({
+        ...raw,
+        scenarios: raw.scenarios.map((s) =>
+          s.id === "mixpanel-resent" && s.retry ? { ...s, retry: { ...s.retry, delay_ms: d } } : s,
+        ),
+      });
+      const atMaxPath = path.join(tmp, "at-max.json");
+      const overMaxPath = path.join(tmp, "over-max.json");
+      fs.writeFileSync(atMaxPath, JSON.stringify(withDelay(2_147_483_647)));
+      fs.writeFileSync(overMaxPath, JSON.stringify(withDelay(2_147_483_648)));
+      expect(() => loadScenarios(atMaxPath)).not.toThrow();
+      expect(() => loadScenarios(overMaxPath)).toThrow(/2147483647/);
+
+      // Control API boundary
+      const accepted = await sendRaw(
+        rec.url,
+        "POST",
+        "/_rec/fail",
+        { "content-type": "application/json" },
+        Buffer.from(JSON.stringify({ status: 503, delay_ms: 2_147_483_647, times: 1 })),
+      );
+      expect(accepted.status).toBe(200);
+      await control(rec.url, "/recover", {});
+
+      const rejected = await sendRaw(
+        rec.url,
+        "POST",
+        "/_rec/fail",
+        { "content-type": "application/json" },
+        Buffer.from(JSON.stringify({ status: 503, delay_ms: 2_147_483_648, times: 1 })),
+      );
+      expect(rejected.status).toBe(400);
+
+      // CLI boundary
+      const ctlPath = path.join(KIT_DIR, "recorder", "ctl.ts");
+      const cliOk = await runCtl(
+        ctlPath,
+        ["fail", "503", "1", "--delay-ms", "2147483647"],
+        rec.url,
+      );
+      expect(cliOk.status, cliOk.stderr).toBe(0);
+      await control(rec.url, "/recover", {});
+
+      const cliOver = await runCtl(
+        ctlPath,
+        ["fail", "503", "1", "--delay-ms", "2147483648"],
+        rec.url,
+      );
+      expect(cliOver.status).not.toBe(0);
+      expect(cliOver.stderr).toContain("2147483647");
     } finally {
       await rec.close();
       fs.rmSync(tmp, { recursive: true, force: true });

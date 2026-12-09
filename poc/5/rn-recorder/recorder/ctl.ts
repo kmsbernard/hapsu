@@ -16,6 +16,8 @@
  * HAPSU_RECORDER (default http://127.0.0.1:8787) selects the recorder.
  */
 
+import { isValidDelayMs, MAX_DELAY_MS } from "./scenarios.ts";
+
 const base = (process.env.HAPSU_RECORDER ?? "http://127.0.0.1:8787").replace(/\/$/, "");
 
 async function call(method: "GET" | "POST", path: string, body?: unknown): Promise<unknown> {
@@ -122,8 +124,11 @@ async function main() {
       };
       const retryAfter = flag("--retry-after");
       const delayMs = flag("--delay-ms");
-      if (delayMs !== undefined && (!Number.isFinite(Number(delayMs)) || Number(delayMs) < 0)) {
-        throw new Error("--delay-ms must be a non-negative finite number");
+      if (delayMs !== undefined) {
+        const parsed = Number(delayMs);
+        if (delayMs.trim() === "" || !isValidDelayMs(parsed)) {
+          throw new Error(`--delay-ms must be a finite number between 0 and ${MAX_DELAY_MS}`);
+        }
       }
       const bodyRaw = flag("--body");
       let body: unknown;
