@@ -2,30 +2,37 @@
 
 Design only. This change adds this file. It does not create, edit, or label an issue, milestone, or label, and it does not change a check.
 
-Inventory below is `rg -n work-plan` on `bb21da4`, plus the loaders that call those parsers without the search string on the load line. Line numbers are that commit.
+Parser line numbers are `bb21da4`. On `0e1c990`, `rg -l --hidden work-plan` lists 64 files. That is a file list, not a parser count. It includes this design and `docs/reviews/46.md`. Two tests call the loaders without the string `work-plan` on the load line: `packages/checks/test/spec-trace.test.ts` 30 (`loadAudit`) and `packages/checks/test/row-coverage.test.ts` 207 (`loadRowAudit`). The first draft called 64 an `rg -n` hit count and folded those two loaders into it.
 
 Roles in labels, templates, and this file are maintainer, PM agent, implementer agent, and reviewer agent.
 
+This file is `docs/designs/work-plan-to-issues.md`. `docs/reviews/46.md` still names the earlier location, in the fence below. That record is not edited. `packages/checks/test/doc-paths.test.ts` waives those two backticks.
+
+```text
+docs/design/
+docs/design/work-plan-to-issues.md
+```
+
 ## Recommendation
 
-Gate judgments stay in a committed JSON file, read at the pull request base SHA the way `docs/work-plan.md` is read today. The G2 issue is a mirror. Closing or relabeling the mirror does not change the gate. A scheduled drift check fails when the mirror and the file disagree.
+Decided 2026-12-09. Gate judgments stay in a committed JSON file, read at the pull request base SHA the way `docs/work-plan.md` is read today. The G2 issue is a mirror. Closing or relabeling the mirror does not change the gate. If the file cannot be read, G2 counts as done. The gate file is always on the maintainer-approval list, including before G2 is done, because changing it is the schema freeze. Whether that file is also a contract path is still open (§7).
 
-Tests stay offline. A committed issue snapshot is what `pnpm test` reads. A scheduled job on the default branch diffs that snapshot against live issues and fails closed on a mismatch or an API error. Pull requests do not call the issues API.
+`pnpm test` reads a committed issue snapshot and does not call the network. A scheduled workflow on `main` diffs that snapshot against live issues and fails closed on a mismatch or an API error. That failure alerts through Ops Alert (§4). A pull request that changes the snapshot is checked against live issues before merge (§4.1). A hand edit cannot mark a task done in the snapshot alone.
 
-After readers point at the snapshot and the gate file, delete `docs/work-plan.md`. Do not replace it with a generated index. The protected-name list and the v0 source list move to committed data the current checks already compare; they are not issues.
+After readers point at the snapshot and the gate file, delete `docs/work-plan.md`. Do not replace it with a generated index. The same pull request extends the doc-paths test so a living doc cannot still name that file (§5.1). The protected-name list and the v0 source list move to committed data the current checks already compare; they are not issues.
 
 ## 1. Reader inventory
 
-`rg -n work-plan` hits 64 files. Three programs parse the file. The rest cite it, compare a region, or match an error string. There is no G-11 row and no G-11 reader. `packages/checks/src/main-health.ts` does not read the file. No file under `docs/runbooks/` contains `work-plan`. The pull request template heading is `Work-plan rows` (capital W), so the search misses it; it is included because the gate requires that heading.
+Four parsers read the file. `readTaskRow` in `packages/checks/src/spec-trace.ts` covers G2, G-03, and G-04, and `packages/checks/src/merge-gate.ts` calls it for G2. `parseDefectRows` in `packages/checks/src/known-defects.ts` covers Found rows. `protectedNamesFromWorkPlan` in `packages/checks/src/safety.ts` (233–243) parses §7. The marked-region compare in `packages/checks/test/m3-sources.test.ts` is the fourth; it does not parse task status. The other `rg -l` files cite the plan, match an error string, or record history. There is no G-11 row and no G-11 reader. `packages/checks/src/main-health.ts` does not read the file. No file under `docs/runbooks/` contains `work-plan`. The pull request template heading is `Work-plan rows` (capital W), so the search misses it; it is included because the gate requires that heading.
 
 ### 1.1 Parsers
 
 | Reader | file:line | Read now | Guarantee now | Read after | Guarantee after |
 |---|---|---|---|---|---|
-| G2 status | `packages/checks/src/merge-gate.ts` 151–160, 167–178, 181–191, 881–919; `packages/checks/src/spec-trace.ts` 193–224; `.github/workflows/merge-gate.yml` 13, 36–38, 63–68 | Contents API `GET /repos/{repo}/contents/docs/work-plan.md?ref=<base sha>`. `HAPSU_BASE_SHA` must be 40 hex digits and must match the pull request base. `readTaskRow(markdown, "G2")`. The head copy is ignored. | A cell exactly `done` puts `packages/schema/` on the maintainer-approval list. `open` leaves it off. On `bb21da4` the only parseable `G2` row is the §5 row (`docs/work-plan.md` 169); no cell is `done`, so G2 is `open`. Missing, unparseable, or unreadable (including HTTP 403/429) is treated as done: schema changes need maintainer approval, and the reason is logged as `merge-gate: g2-status:`. The job still passes when that approval is present. Editing the work plan is not a contract path (`packages/checks/test/merge-gate.test.ts` 326). | Contents API for the gate file at the same base SHA. `readTaskRow` is not used for G2. The value is the string `open` or `done`. | Same four outcomes. A pull request cannot change the judgment applied to itself. An issue close does not flip it. API failure keeps today's rule (treated as done, reason logged). |
-| Spec trace, task_done (G-03) | `packages/checks/src/spec-trace.ts` 61–65, 75, 193–228, 450–454, 618–640; `packages/checks/test/spec-trace.test.ts` 30 calls `loadAudit` | `readFileSync` of `docs/work-plan.md` in the checkout (the head, when CI checks out the pull request). `taskMarkedDone` is true only when `readTaskRow` is `done`. | A `task_done` waiver in `docs/spec-waivers.json` whose task row has a cell exactly `done` fails the audit until tests cite the id or the waiver is renewed. `in progress`, `planned`, and `blocked` are `open`, so they do not expire a waiver. A missing row does not expire it. Decision numbers are not task ids (`16` is unparseable). | `loadAudit` reads the committed snapshot. `readTaskRow` stays the pure function tests already call with in-memory text. | Same expiry rule, offline. A pull request can mark a task done in the snapshot it commits, which is the same as editing the markdown today. Only a cell-equivalent status `done` expires a waiver. |
+| G2 status | `packages/checks/src/merge-gate.ts` 151–160, 167–178, 181–191, 881–919; `packages/checks/src/spec-trace.ts` 193–224; `.github/workflows/merge-gate.yml` 13, 36–38, 63–68 | Contents API `GET /repos/{repo}/contents/docs/work-plan.md?ref=<base sha>`. `HAPSU_BASE_SHA` must be 40 hex digits and must match the pull request base. `readTaskRow(markdown, "G2")`. The head copy is ignored. | A cell exactly `done` puts `packages/schema/` on the maintainer-approval list. `open` leaves it off. On `bb21da4` the only parseable `G2` row is the §5 row (`docs/work-plan.md` 169); no cell is `done`, so G2 is `open`. Missing, unparseable, or unreadable (including HTTP 403/429) is treated as done: schema changes need maintainer approval, and the reason is logged as `merge-gate: g2-status:`. The job still passes when that approval is present. Editing the work plan is not a contract path (`packages/checks/test/merge-gate.test.ts` 326). | Contents API for the gate file at the same base SHA (§3.3). The value is the string `open` or `done`. | Same four outcomes, decided 2026-12-09. A pull request cannot change the judgment applied to itself. An issue close does not flip it. An unreadable file counts as done. The gate file is always on the maintainer-approval list. |
+| Spec trace, task_done (G-03) | `packages/checks/src/spec-trace.ts` 61–65, 75, 193–228, 450–454, 618–640; `packages/checks/test/spec-trace.test.ts` 30 calls `loadAudit` | `readFileSync` of `docs/work-plan.md` in the checkout (the head, when CI checks out the pull request). `taskMarkedDone` is true only when `readTaskRow` is `done`. | A `task_done` waiver in `docs/spec-waivers.json` whose task row has a cell exactly `done` fails the audit until tests cite the id or the waiver is renewed. `in progress`, `planned`, and `blocked` are `open`, so they do not expire a waiver. A missing row does not expire it. Decision numbers are not task ids (`16` is unparseable). | `loadAudit` reads the committed snapshot. `readTaskRow` stays the pure function tests already call with in-memory text. | Same expiry rule, offline inside `pnpm test`. A snapshot `status` of `done` expires a waiver only after §4.1 has checked that row against the live issue. |
 | Row coverage (G-04) | `packages/checks/src/spec-trace.ts` 886–891; `packages/checks/test/row-coverage.test.ts` 207 calls `loadRowAudit` | Same file read. Row waivers in `docs/spec-row-waivers.json` use the same `task_done` condition. | An expired row waiver fails `packages/checks/test/row-coverage.test.ts`. The row-id math does not read task status except through that condition. | Same snapshot as G-03. | Same expiry rule, offline. |
-| Known defects (G-12) | `packages/checks/src/known-defects.ts` 2, 13, 104–143, 219–225; `packages/checks/test/known-defects.test.ts` 19 | The test reads the file and calls `parseDefectRows`. A Found row is a table row whose cells match `Found YYYY-MM-DD`, or a bullet matching `(found`. `Undecided` is a separate flag. | On `bb21da4` the rows are M10 (54), D14 (55), the shared-anonymous-id bullet (92), and decisions 16, 17, 19 (180, 181, 183; all three undecided). Each id in `packages/checks/known-defects.json` must name one of those rows, and the pin's test must exist (`it.fails` or a plain `it`). An undecided pin whose row loses `Undecided` fails until the pin is reclassified. | The snapshot carries `found` and `undecided` per row id. `defectPinProblems` takes that list. The markdown scan is the fallback tests can still feed with a string. | The same six ids must be pinned. A snapshot that drops `found` or `undecided` fails the same way a rewritten row fails today. |
+| Known defects (G-12) | `packages/checks/src/known-defects.ts` 2, 13, 104–148, 219–225; `packages/checks/test/known-defects.test.ts` 19 | The test reads the file and calls `parseDefectRows`. A Found row is a table row whose cells match `Found YYYY-MM-DD`, or a bullet matching `(found`. `Undecided` is a separate flag. | On `bb21da4` the rows are M10 (54), D14 (55), the shared-anonymous-id bullet (92), and decisions 16, 17, 19 (180, 181, 183; all three undecided). Each id in `packages/checks/known-defects.json` must name one of those rows, and the pin's test must exist (`it.fails` or a plain `it`). An undecided pin whose row loses `Undecided` fails until the pin is reclassified. | The snapshot carries `found` and `undecided` per row id. `defectPinProblems` takes that list. The markdown scan is the fallback tests can still feed with a string. | The same six ids must be pinned. A snapshot that drops `found` or `undecided` fails the same way a rewritten row fails today. |
 | Protected names (G-13) | `packages/checks/src/safety.ts` 233–252; `packages/checks/test/safety.test.ts` 89–92, 139–140 | `protectedNamesFromWorkPlan` takes the `## 7.` section, keeps bullets that say not to modify, upgrade, delete, or purge, and extracts `` `hapsu-…` `` names. The test compares the sorted list to `PROTECTED_INSTANCE_NAMES`. | The list is `hapsu-p2-wejnc9`, `hapsu-p6-q1upzm`, `hapsu-seg-rx-f62435`. Teardown, init, and upgrade refuse those names with no network (`packages/cli/src/cf/naming.ts` 85 and 102, `packages/cli/src/commands/cf.ts` 48 and 224, `poc/lib/provision/provision.py` 89). | The snapshot's `protectedNames` array is the documented list. The code list stays the runtime authority. | The check still fails when the documented list and the code list differ. Teardown still does not call GitHub. |
 | v0 source list | `packages/checks/test/m3-sources.test.ts` 6–29; markers at `docs/work-plan.md` 73–89 and `docs/release-runbook.md` 160–176 | Both regions between the `hapsu:m3-sources` comments must be byte-identical after indent is stripped. | The 15 source lines cannot diverge between the plan and the runbook. | The runbook region is the only copy. The test reads that file. | The 15 lines still have one committed copy. They are not issues. |
 
@@ -165,9 +172,10 @@ Normative sources, in order:
 2. A Remaining clause `After <ids>` (ids separated by commas or "and"). Those ids block that row. This covers I11·I13·I14 (after F7), M9·D13 (after F7 and I13), and I15 (after B5 and H14).
 3. Section 4 arrows `A → B` mean A blocks B: P6 blocks G2; G2 blocks M3. H14 → B5 → I15 means H14 blocks B5 and B5 blocks I15, which agrees with I15's `After` clause.
 4. `not gated on G2` and `Feeds G2`: P6 feeds G2, so P6 blocks G2 (same edge as the arrow). The rows section 4 lists as not gated on G2 get no G2 line.
-5. Sentences about PR-10, PR-15, and PR-16 stay in the body. Those names are not row ids.
+5. A sentence that says `depends on` followed by task ids. Every task id in that phrase is a blocker. `and` and commas separate ids. A PR name in the same sentence (`PR-10`, `PR-15`, `PR-16`) is not a row id and does not become a line. The task ids still do. `docs/work-plan.md` 48 ("depends on H17, H19, H20 and H21") adds those four blockers on the I11 · I13 · I14 issue, on top of `After F7`. `docs/work-plan.md` 63 ("depends on H16") adds H16 on the H12 issue. "Follows the H20 pattern" is not `depends on H20`, and "depends on that runbook" names no task id, so H20 is not a blocker of H12.
+6. Other sentences that only mention PR-10, PR-15, or PR-16 stay in the body.
 
-H14's Remaining text says the recordings are what B5 is written from, and also "With B5". The arrow is the blocker (H14 blocks B5). D5's Remaining text waits on PoC 5, G2, and M3, while the arrow draws D5 on the path from G2 to publish. Proposed edges: P6 and G2 block D5; G2 blocks M3; D5 and M3 do not block each other. The `TODO(M3)` wording stays in the D5 body. That pair is an open decision; the dry-run prints it and pass 2 waits until the row is marked accepted.
+H14's Remaining text says the recordings are what B5 is written from, and also "With B5". The arrow is the blocker (H14 blocks B5). D5's Remaining text waits on PoC 5, G2, and M3, while the arrow draws D5 on the path from G2 to publish. Decided 2026-12-09: P6 and G2 block D5; G2 blocks M3; D5 and M3 do not block each other. The `TODO(M3)` wording stays in the D5 body.
 
 ### 2.4 Decision issues
 
@@ -234,20 +242,35 @@ The date is a `Found YYYY-MM-DD` or a `YYYY-MM-DD` already in the stance or in �
 | §4 order diagram | 150–158 | Edges, not rows. | `Blocked by` lines. |
 | §8 working notes | 196–203 | Operating rules, not work items. | Stay in `AGENTS.md`. |
 | Decided-not-to-do Terraform bullet | 110 | The same decision as #14. | Decision 14, `status:dropped`. |
-| PR-10, PR-15, PR-16 | inside I11 and H12 | Not row ids. | Body. No `Blocked by` line. |
+| PR-10, PR-15, PR-16 | inside I11 and H12 | Not row ids. | Body. Task ids in a `depends on` phrase still emit `Blocked by` (§2.3). |
 
 ### 2.7 Untagged work
 
-These are not table rows. They are migrated only with a new stable id, which this design does not assign. The open decisions ask the PM agent to accept or drop the set.
+Decided 2026-12-09. An untagged item gets an id only when it is still actionable. The others are folded into an existing issue or dropped. The dry-run lists every item with that disposition (§5).
 
-| Item | Line | Proposed primary kind |
-|---|---|---|
-| Shared anonymous id, two outcomes | 92 | `kind:defect` plus `found`. Marker id is the slug the checker already uses: `gdpr-erasure-of-a-shared-anonymous-id-depends-on-the-order-of-the-requests`. This one is in the core count because G-12 already treats it as a row. |
-| Group actors of the same text | 91 | `kind:decision`, undecided. Needs a decision number. Folding it into the I11 issue is the alternative. |
-| `GdprWorkflow` bounded wait | 93 | `kind:task`. The checker explicitly does not treat it as Found. |
-| Five live checks left by finished tasks | 95–99 | Five `kind:task` issues, or one issue with a checklist. |
-| Optional `send()` / release dry-run | 100 | One `kind:task`, `status:planned`. |
-| Four decided-not-to-do bullets other than Terraform | 106–109 | `kind:task`, `status:dropped`, closed. |
+| Line | Item | Disposition | Id |
+|---|---|---|---|
+| 71 | Spec text for the 2026-12-08 decisions | fold | N1 |
+| 72 | v0 release | issue | M3 (already in the 54) |
+| 74–88 | 15 v0 source lines | fold | the release-runbook region, not an issue |
+| 90 | `mp_lib` classification | fold | I11 · I13 · I14 |
+| 91 | Group actors of the same text | issue | `20` (next free decision number; `kind:decision`, undecided, open). I11 is `Blocked by` 20. |
+| 92 | Shared anonymous id | issue | the G-12 slug already in the 54 (`kind:defect`, `found`) |
+| 93 | `GdprWorkflow` bounded wait | issue | `D15` (`kind:task`, open). The checker does not treat this as Found. |
+| 95 | Identity merge on live Basin SQL | issue | `LC1` |
+| 96 | D8 SQL token on the real endpoint | issue | `LC2` |
+| 97 | D9 hostname error | issue | `LC3` |
+| 98 | D10 Zero Trust service token | issue | `LC4` |
+| 99 | H6a v2 seed re-verify | issue | `LC5` |
+| 100 | Optional `send()` and release dry-run | drop | not actionable until someone schedules it |
+| 102 | Superseded amendment-15 paragraph | fold | I10 and H12 |
+| 106 | Parquet footer parallel | drop | decided not to do |
+| 107 | TTL under 30s | drop | decided not to do |
+| 108 | `send()` latency | drop | decided not to do |
+| 109 | PoC 3 scaled rerun | drop | waived |
+| 110 | Terraform | fold | decision 14 (`status:dropped`) |
+
+`D15` and `LC1`–`LC5` match the task-id grammar and are unused in `docs/`. `20` is unused as a decision id (the table uses 8, 13, and 14–19).
 
 ### 2.8 Counts
 
@@ -266,7 +289,7 @@ Status of the 45 tasks, using the rules in §2.1: 7 `done` (B6, G-02, G-03, G-05
 
 Status of the 8 decisions: 3 undecided and open (16, 17, 19), 1 planned and open (15), 3 done and closed (8, 13, 18), 1 dropped and closed (14).
 
-Not in the 54: 3 phase rows, 3 duplicate §5 rows, 4 protected-resource bullets, 15 source lines, and the fold-ins in §2.6. The untagged set in §2.7, other than the defect bullet, is 12 further issues if each live check is its own issue (1 decision, 7 tasks, 4 dropped), or 8 if those five checks share one issue.
+Not in the 54: 3 phase rows, 3 duplicate §5 rows, 4 protected-resource bullets, 15 source lines, and the fold-ins in §2.6. The actionable untagged items add 7 issues: decision 20, task D15, and tasks LC1–LC5. The rest of §2.7 is folded or dropped and is not an issue.
 
 ## 3. Gate safety
 
@@ -300,21 +323,30 @@ The gate file holds the rows the merge gate reads. Today that is one key.
 { "G2": "open" }
 ```
 
-`open` and `done` are the only values. Any other value, a missing key, or an unreadable file is the current unparseable path: treated as done, reason logged, schema changes need maintainer approval. The fetch is the contents API at the base SHA, with the SHA checks at `packages/checks/src/merge-gate.ts` 881–901. The head is ignored.
+Repo path of that file, and the snapshot path from §4. Neither file exists yet, so both paths are in a fence (the doc-paths test skips fences):
+
+```text
+docs/gates.json
+fixtures/issues/snapshot.json
+```
+
+`open` and `done` are the only values. Any other value, a missing key, or an unreadable file is the current unparseable path: treated as done, reason logged, schema changes need maintainer approval. Decided 2026-12-09: if the file cannot be read, G2 counts as done. The fetch is the contents API at the base SHA for the path in the fence above, with the SHA checks at `packages/checks/src/merge-gate.ts` 881–901. The head is ignored.
 
 The G2 issue carries `gate` and the same status, for people. The gate does not read the issue. The drift check in §4 fails when they disagree.
 
-The file is not a contract path and not a maintainer-approval path, matching `docs/work-plan.md` today. Who merges a change to it is whoever merges to the default branch. The judgment moves when that commit is the base of a later pull request.
+Decided 2026-12-09, and the earlier recommendation is rejected. The gate file is always on the maintainer-approval list at `packages/checks/src/merge-gate.ts` 120–125, including while G2 is still `open`. Flipping G2 is the schema freeze: a later pull request that sets `G2` to `done` drops `packages/schema/` off that list. The pull request that adds the path to the list edits `packages/checks/src/merge-gate.ts`, which is already a gate contract file, so that pull request needs `contract-approved` and the maintainer-approval label. After that, every edit of the gate file needs the maintainer-approval label. The base-SHA read still means the edit does not change the judgment of the pull request that contains it.
+
+Whether the gate file is also its own entry on `GATE_CONTRACT_FILES` and `.github/CODEOWNERS` is open (§7). The reviewer record on `08588ff` recommended adding it there as well. This design does not decide that.
 
 Do not add a module that `packages/checks/src/merge-gate.ts` imports. The new constants live in `packages/checks/src/spec-trace.ts`, which the gate already imports. A new import would have to be added to `GATE_CONTRACT_FILES` and `.github/CODEOWNERS` in the same pull request.
 
 ### 3.4 Choice
 
-Use the committed file. It keeps the property the base-SHA read was added for: the pull request under judgment cannot change G2, and a GitHub outage takes the shipped fail-closed path without a new write token. The issue model in §3.2 is specified so it can be built if this choice is rejected; it is not the recommendation.
+Decided 2026-12-09. Use the committed file. The G2 issue is a mirror. It keeps the property the base-SHA read was added for: the pull request under judgment cannot change G2, and a GitHub outage takes the shipped fail-closed path without a new write token. The issue model in §3.2 stays specified and is not what gets built.
 
 ## 4. Determinism
 
-`pnpm test` reads a committed snapshot and does not call the network. The pure functions (`readTaskRow`, `parseDefectRows`, `defectPinProblems`, `protectedNamesFromWorkPlan`) stay, and the loaders pass the snapshot in.
+Decided 2026-12-09. `pnpm test` reads a committed snapshot and does not call the network. The pure functions (`readTaskRow`, `parseDefectRows`, `defectPinProblems`, `protectedNamesFromWorkPlan`) stay, and the loaders pass the snapshot in. The snapshot path is the second line of the fence in §3.3.
 
 ```text
 pnpm harness issues snapshot
@@ -351,9 +383,21 @@ Snapshot shape:
 
 `issue` is the GitHub issue number. `blockedBy` is those numbers, after pass 2. `gate: true` is the mirror flag; the gate file remains the authority for G2.
 
-Pull-request CI does not run the check command. A scheduled workflow on the default branch does, with `issues: read` and `contents: read`, and not `pull_request_target`. A failure is a failed job. Wiring it into the existing ops-alert watch is part of that workflow's pull request, not this design.
+A scheduled workflow named `Issue Snapshot Drift` runs the check command on `main`, with `issues: read` and `contents: read`, and not `pull_request_target`. A mismatch or an API error (including HTTP 403 and 429) exits 1. It does not report "in sync" on a failed read.
 
-A live read inside `pnpm test` would make the suite depend on the rate limit and on whoever last edited an issue. The snapshot keeps the suite offline, and the drift job is where live state is compared.
+That workflow is how the failure alerts. `.github/workflows/ops-alert.yml` listens with `workflow_run` for completed runs of the named workflows, including every scheduled workflow. `packages/checks/test/workflows.test.ts` fails if a scheduled workflow's `name` is missing from that list, so the drift pull request adds `Issue Snapshot Drift` there. On a failed, timed-out, or start-failed run on `main`, `packages/checks/src/ops-alert.ts` opens or updates one open issue labelled `ci-failure` whose body contains the marker `<!-- ops-alert:Issue Snapshot Drift -->`, and closes that issue on the next success. The alert is that issue. There is no separate chat channel. Ops Alert does not watch its own workflow.
+
+A live read inside `pnpm test` would make the suite depend on the rate limit and on whoever last edited an issue. The snapshot keeps the suite offline. The drift job is the scheduled compare. §4.1 is the compare that runs on a pull request.
+
+### 4.1 Snapshot edits
+
+A pull request can set a row's `status` to `done` in the snapshot, and G-03 then expires a `task_done` waiver, with no change to the issue. Decided inside the 2026-12-09 snapshot decision: stop that with a pull-request job, not with a bot-author rule.
+
+The job is a step of `.github/workflows/ci.yml`. It runs only when the pull request diff touches the snapshot path. A failure is a failed check on that pull request. Ops Alert watches `CI` only after a run on `main` completes, so this step is not what opens the `ci-failure` issue. The scheduled workflow in §4 is. It fetches the live issues for the changed row ids, compares `state`, `status`, `found`, and `undecided` to the snapshot, and exits 1 when they differ. An API error, HTTP 403, or HTTP 429 exits 1. It does not treat the error as a match. Rows the diff did not change are not fetched.
+
+The compare is a pure function. Its unit tests feed fixture JSON and do not call the network. `pnpm test` does not run the job. The job is the only caller of the issues API for this check.
+
+This does not edit `packages/checks/src/merge-gate.ts` and does not add a file to `GATE_CONTRACT_FILES`. It is not a gate contract change. Putting the same check inside the merge gate, or rejecting a snapshot diff unless a bot authored it, would edit that file and would be a gate contract change. A bot-author rule would also block a pull request that finishes the work and updates the snapshot in the same diff. The pull-request compare allows that diff when the issue already matches, and fails it when the snapshot is ahead of the issue. The scheduled drift check still catches a snapshot that is edited on `main` and then diverges.
 
 ## 5. Migration
 
@@ -363,7 +407,7 @@ The script is idempotent on the marker. It lists every issue, including closed o
 - One issue has it: update the title, the labels in §2.1, the milestone, and the body sections the script owns (`## Task`, `## Remaining`, `## Scope`, `## Gate`, `## Decision`, `## Date`, `## Approver role`, `## Stance`, `## Approval`, and the `Blocked by` lines). Comments outside those sections stay.
 - Two issues have it: stop, non-zero, and print both numbers. Do not create a third.
 
-Dry-run writes nothing. Output is TSV, one row per source row, plus a trailer line `edges` for each dependency the script would emit:
+Dry-run writes nothing. Output is TSV. Source rows use `action`. Untagged items use `disposition`, one line for every row in §2.7. Dependencies use `edge`. The block below is an excerpt of the three shapes, not the full dry-run.
 
 ```text
 action	row	issue	status	kind	milestone	title
@@ -371,8 +415,17 @@ create	G-12		done	task		G-12: Known-defect pins
 update	H17	120	planned	task		H17: Request-aware stub
 same	P6	88	open	task	M2	P6: PoC 5
 error	I11	4,9	open	task		duplicate marker
+disposition	line	target	note
+issue	91	20	group actors
+drop	100		optional send and release dry-run
+fold	90	I11	mp_lib classification
 edge	G2	P6
+edge	I11	H17
+edge	I11	20
+edge	H12	H16
 ```
+
+`disposition` is `issue`, `fold`, or `drop`. An `issue` line names the id from §2.7. A `fold` line names the target id. A `drop` line has an empty target. The dry-run is incomplete if any §2.7 line is missing. Pass 1 creates only the `issue` dispositions.
 
 Pass 1 creates and updates with `Blocked by row:<id>`. Pass 2 rewrites those lines to `Blocked by #<number>` and writes the snapshot. Pass 2 does not run while any edge row is unaccepted. Re-running pass 2 changes nothing once the numbers match.
 
@@ -382,7 +435,7 @@ Order of the implementation pull requests:
 
 1. Readers switch to the snapshot and the gate file. Tests updated. The work plan is still present, and a temporary check asserts the snapshot matches it, so the two cannot diverge before migration.
 2. Dry-run reviewed, then the script creates the issues and the snapshot is committed.
-3. Living docs, refusal strings, and the two waivers (§1.3) updated. `docs/work-plan.md` deleted. The temporary parity check goes with it. The m3 test reads only the runbook.
+3. Living docs, refusal strings, and the two waivers (§1.3) updated. `docs/work-plan.md` deleted. The temporary parity check goes with it. The m3 test reads only the runbook. The doc-paths test is extended in this same pull request (§5.1).
 
 ### 5.1 Delete the file
 
@@ -393,7 +446,9 @@ Order of the implementation pull requests:
 | Waivers | The banned-term and doc-path waivers stay pointed at a generated file | Those entries are removed with the file |
 | Drift | Two snapshots (index and JSON) | One snapshot, one drift job |
 
-Delete the file. The protected names and the v0 source list are the two extracts that stay committed, and neither is a work-plan index.
+Decided 2026-12-09. Delete the file. Do not commit a generated index. The protected names and the v0 source list are the two extracts that stay committed, and neither is a work-plan index.
+
+The same pull request makes `packages/checks/test/doc-paths.test.ts` fail when a living markdown file still names `docs/work-plan.md`. The existing backtick check already fails a living backtick of a missing path, and it misses a markdown link and a path written without backticks. The new assertion scans the same files `markdownFiles` walks, still skipping `isHistoricalFile` (`poc/`, `docs/checkpoints/`, `docs/completed-work.md`) and fenced lines, and fails on the path string, a markdown link whose target ends in `work-plan.md`, and a backtick of the path. `docs/reviews/` is not in `isHistoricalFile`. The assertion skips that directory so a recorded review can keep its citation; every other living doc, including this design, must drop the path. The waiver whose `file` is `docs/work-plan.md` is removed in that pull request, because the file is gone.
 
 ## 6. Templates
 
@@ -471,17 +526,21 @@ body:
 
 Label names to create with the migration, and not before: the `status:*` set, the three `kind:*` labels, `found`, the `area:*` set, the four `owner:*` labels, and `gate`. No label name contains an account or a personal name.
 
-## 7. Open decisions
+## 7. Decisions
 
-1. Confirm the gate file as the G2 authority (§3.4). Rejecting it means building §3.2, including the revert workflow and `issues: read` on the gate job.
-2. Confirm deletion of `docs/work-plan.md` (§5.1). The alternative is a generated index.
-3. Confirm the committed snapshot and a scheduled drift check (§4). The alternative is a live read in `pnpm test`.
-4. D5's blockers: P6 and G2 block D5, G2 blocks M3, and D5 and M3 do not block each other (§2.3). The row text also mentions M3.
-5. Accept or drop the untagged items in §2.7 other than the defect bullet (already in the 54). That set is 12 issues if each live check is its own issue, or 8 if they share one. Assign ids before accepting them.
-6. Keep multi-id cells as one issue (§2). Splitting I11·I13·I14 or M9·D13 gives each id its own status, which the file does not have today.
-7. Map the word Lead on F7, B5, and M10 to `owner:implementer-agent`, and map G2 and M3 approval to `owner:maintainer`.
-8. Leave the pull request heading `Work-plan rows` unchanged, so `packages/checks/src/pr-template.ts` stays out of the implementation diff.
-9. Leave the gate file off the contract paths and the maintainer-approval paths, matching the work plan today.
+Recorded 2026-12-09.
+
+1. **Approved.** The gate file is the G2 authority and the issue is a mirror (§3.4). If the file cannot be read, G2 counts as done.
+2. **Approved.** Delete `docs/work-plan.md`. Do not commit a generated index. The same pull request makes the doc-paths test catch a dangling reference (§5.1).
+3. **Approved.** A committed snapshot, plus a scheduled drift check that fails on an API error. Drift failures alert through the `ci-failure` issue Ops Alert opens (§4). A pull request that edits the snapshot is checked against live issues and fails closed on an API error (§4.1).
+4. **Approved.** D5 dependencies as recommended: P6 and G2 block D5; G2 blocks M3; D5 and M3 do not block each other.
+5. **Approved.** Untagged items get an id only when they are actionable. The others are folded or dropped. The dry-run lists every untagged item with its disposition (§2.7, §5).
+6. **Approved.** A multi-id cell stays one issue.
+7. **Approved.** Lead maps to `owner:implementer-agent`. G2 and M3 approval map to `owner:maintainer`.
+8. **Approved.** The pull request heading stays `Work-plan rows`. `packages/checks/src/pr-template.ts` stays out of the implementation diff.
+9. **Rejected.** The earlier recommendation left the gate file off the maintainer-approval list. It goes on that list always, including before G2 is done, because flipping G2 is the schema freeze (§3.3).
+
+Still open, not decided: whether the gate file is also a contract path (`GATE_CONTRACT_FILES` and `.github/CODEOWNERS`). The review of `08588ff` recommended putting it on that list as well as on the maintainer-approval list. Maintainer-approval is decided. Contract-path membership is not.
 
 ## 8. Contract files the implementation will touch
 
@@ -492,12 +551,12 @@ Gate contract files (`GATE_CONTRACT_FILES` in `packages/checks/src/merge-gate.ts
 | File | Why the implementation touches it |
 |---|---|
 | `packages/checks/src/spec-trace.ts` | Snapshot loader and the gate-file constant. `readTaskRow` stays here. |
-| `packages/checks/src/merge-gate.ts` | Base fetch uses the gate file. No new import. |
-| `.github/workflows/merge-gate.yml` | The comment that names `docs/work-plan.md`. Permissions stay read-only. `issues: read` is added only if decision 1 is rejected. |
-| `.github/CODEOWNERS` | Only if a new module is imported by the gate, or decision 9 is rejected. The recommendation is to leave it. |
-| `packages/checks/src/pr-template.ts` | Only if decision 8 is rejected. The recommendation is to leave it. |
+| `packages/checks/src/merge-gate.ts` | Base fetch uses the gate file. The maintainer-approval list gains the gate file. No new import. |
+| `.github/workflows/merge-gate.yml` | The comment that names `docs/work-plan.md`. Permissions stay read-only. |
+| `.github/CODEOWNERS` | Only if the open question in §7 is decided by adding the gate file as its own contract path, or if a new module is imported by the gate. |
+| `packages/checks/src/pr-template.ts` | Not touched. Decision 8 keeps the heading. |
 
-Maintainer-approval paths (the list at `packages/checks/src/merge-gate.ts` 120–125). The implementation does not touch these. Touching one needs the maintainer-approval label the gate already requires (the schema tree only once G2 is done; the other three always):
+Maintainer-approval paths (the list at `packages/checks/src/merge-gate.ts` 120–125). Touching one needs the maintainer-approval label the gate already requires. The implementation adds the gate file to this list. The schema tree is on the list only once G2 is done; the gate file and the three release paths are always on it:
 
 | Path | When it is required |
 |---|---|
@@ -505,5 +564,6 @@ Maintainer-approval paths (the list at `packages/checks/src/merge-gate.ts` 120�
 | `.github/workflows/release.yml` | Always. |
 | `packages/cli/package.json` | Always. |
 | `packages/cli/build.mjs` | Always. |
+| gate file (§3.3) | Always, once the implementation pull request adds it. That pull request edits `packages/checks/src/merge-gate.ts`, so it also needs `contract-approved`. |
 
 Not contract paths, and the implementation does edit them: `packages/checks/src/known-defects.ts`, `packages/checks/src/safety.ts`, `packages/checks/test/m3-sources.test.ts`, the waiver tests in §1.3, `packages/cli/src/cf/naming.ts`, `packages/cli/src/cf/instance-guard.ts`, `packages/cli/src/commands/cf.ts`, `poc/lib/provision/provision.py`, and `AGENTS.md`. The migration command goes in the harness CLI, not in `harness/core/`.

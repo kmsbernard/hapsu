@@ -24,6 +24,18 @@ const WAIVERS: readonly {
     reason:
       "Planned location of the Mixpanel adapter (task I13). The directory does not exist until that work lands.",
   },
+  {
+    file: "docs/reviews/46.md",
+    path: "docs/design/",
+    reason:
+      "Review of 08588ff names the directory this design used before it moved to docs/designs/. The review record is not edited.",
+  },
+  {
+    file: "docs/reviews/46.md",
+    path: "docs/design/work-plan-to-issues.md",
+    reason:
+      "Review of 08588ff names the design path before the move to docs/designs/work-plan-to-issues.md. The review record is not edited.",
+  },
 ];
 
 function isPocReport(rel: string): boolean {
