@@ -28,7 +28,7 @@ Read these and follow them. If this prompt and a runbook disagree, the runbook w
 - `rn-legacy` (Segment 2.20.5): do not downgrade the sample app. Stop `BLOCKED_NEEDS_HUMAN` for a waiver. Do not delete fixtures.
 - Do not tap through the human checklist. Do not use Maestro for these journeys.
 - Backgrounding commands are an unverified proposal. Check `timeline.jsonl` for `appstate`. If the line is missing, stop `BLOCKED_ENV`. Maestro is not the fallback.
-- `--unattended` is not in the CLI yet. If `pnpm harness record` rejects it, stop `BLOCKED_ENV`. Do not pass `--interactive`.
+- Always pass `--unattended` to `pnpm harness record`, and launch the Expo dev build with `EXPO_PUBLIC_HAPSU_DRIVE=1` (or `EXPO_PUBLIC_HAPSU_DRIVE_H3=1` for Mixpanel `baseline-mixpanel`) while the recorder is running. Do not pass `--interactive`. If the CLI exits `2` with `BLOCKED_ENV` because a required tool must be installed, stop and escalate as `BLOCKED_APPROVAL` (do not install without approval); for all other CLI `BLOCKED_ENV` stops (non-macOS host, no GUI session, session timeout), stop `BLOCKED_ENV`.
 - Set `HAPSU_NO_STORED_AUTH=1` on every harness command.
 - Never edit fixtures by hand. Never pass `--reason` to `pnpm harness rows update`.
 - Commit only the paths [../rn-ios-android.md](../rn-ios-android.md) lists. Scan the diff. Push with the existing `gh` login. Do not run `gh pr create`. Do not merge.
