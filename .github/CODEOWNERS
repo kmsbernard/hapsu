@@ -34,5 +34,6 @@
 /packages/checks/src/spec-trace.ts @kmsbernard
 /.github/CODEOWNERS @kmsbernard
 
-/packages/checks/src/issue-snapshot.ts @kmsbernard
+/packages/checks/src/issue-audit.ts @kmsbernard
+/packages/checks/src/issue-unblock.ts @kmsbernard
 /docs/gates.json @kmsbernard

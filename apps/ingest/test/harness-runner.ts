@@ -53,8 +53,7 @@ function isAuxiliaryJson(path: string): boolean {
     path.endsWith(".calls.json") ||
     path.endsWith(".meta.json") ||
     path.includes("/export/") ||
-    path === "fixtures/rows-changelog.json" ||
-    path === "fixtures/issues/snapshot.json"
+    path === "fixtures/rows-changelog.json"
   );
 }
 

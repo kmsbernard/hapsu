@@ -1,0 +1,41 @@
+name: Issue Auto-Unblock
+
+on:
+  issues:
+    types:
+      - closed
+      - reopened
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: issue-unblock
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Reconcile blocked and ready issue states across the board
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          UNBLOCK_TRIGGER_ISSUE: ${{ github.event_name == 'issues' && github.event.issue.number || '' }}
+        run: node --experimental-strip-types packages/checks/src/issue-unblock.ts

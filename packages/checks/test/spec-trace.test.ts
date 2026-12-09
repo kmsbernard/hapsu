@@ -1,7 +1,8 @@
 /**
  * G-03. Every table and Common rule in docs/spec/6.*.md has a spec id. Every id is
  * cited by a test or listed in docs/spec-waivers.json with an expires_when that is
- * not yet true. The rows below are the parser and the condition evaluator.
+ * not yet true. Offline pnpm test checks format and file_exists; CI live check
+ * (packages/checks/src/issue-audit.ts) evaluates issue_closed against GitHub.
  */
 
 import { describe, expect, it } from "vitest";
@@ -11,9 +12,7 @@ import {
   type ExpiresWhen,
   loadAudit,
   parseSpecFile,
-  readTaskRow,
   tagsInSource,
-  taskMarkedDone,
 } from "../src/spec-trace.ts";
 import { repoRoot } from "./repo.ts";
 
@@ -26,7 +25,7 @@ function kinds(markdown: string, file = FILE): string[] {
 const TABLE = "| A | B |\n| --- | --- |\n| 1 | 2 |";
 
 describe("spec ids on the repository", () => {
-  it("cites every id or waives it, with no expired condition", () => {
+  it("cites every id or waives it, with no expired file_exists condition", () => {
     const audit = loadAudit(repoRoot);
     expect(audit.problems).toEqual([]);
     expect(new Set(audit.ids)).toEqual(new Set([...audit.tags, ...audit.waiverIds]));
@@ -62,7 +61,6 @@ describe("marker parser fixtures", () => {
       specs: [{ file: FILE, markdown }],
       sources: [],
       waiversBody: [],
-      workPlan: "",
       exists: () => false,
     });
     expect(audit.problems.map((problem) => problem.kind)).toContain("duplicate-id");
@@ -120,37 +118,7 @@ describe("marker parser fixtures", () => {
 });
 
 describe("condition evaluator fixtures", () => {
-  const plan = [
-    "| ID | Item | Status |",
-    "| --- | --- | --- |",
-    "| G-05 | skip guard | done |",
-    "| F7 | mixpanel value | still open |",
-    "| I11 · I13 · I14 | adapter | |",
-    "| Day 0 · M1 Implementation | phase | done |",
-  ].join("\n");
-
-  it("reads a done task row and ignores a prose row that says done", () => {
-    expect(taskMarkedDone(plan, "G-05")).toBe(true);
-    expect(readTaskRow(plan, "G-05")).toEqual({ state: "done" });
-    expect(taskMarkedDone(plan, "F7")).toBe(false);
-    expect(readTaskRow(plan, "F7")).toEqual({ state: "open" });
-    expect(taskMarkedDone(plan, "I13")).toBe(false);
-    expect(readTaskRow(plan, "I13")).toEqual({ state: "open" });
-    expect(taskMarkedDone(plan, "M1")).toBe(false);
-    expect(readTaskRow(plan, "M1").state).toBe("unparseable");
-    expect(readTaskRow(plan, "Z9")).toEqual({ state: "missing" });
-    expect(taskMarkedDone(plan, "nope")).toBe(false);
-    expect(readTaskRow(plan, "nope").state).toBe("unparseable");
-    const fenced = ["```", "| G-05 | skip guard | done |", "```"].join("\n");
-    expect(taskMarkedDone(fenced, "G-05")).toBe(false);
-    expect(readTaskRow(fenced, "G-05")).toEqual({ state: "missing" });
-    const closed = plan.replace(
-      "| I11 · I13 · I14 | adapter | |",
-      "| I11 · I13 · I14 | adapter | done |",
-    );
-    expect(taskMarkedDone(closed, "I13")).toBe(true);
-    expect(taskMarkedDone(closed, "I14")).toBe(true);
-  });
+  const closedIssues = new Set([101]);
 
   const rows: readonly {
     readonly name: string;
@@ -168,13 +136,13 @@ describe("condition evaluator fixtures", () => {
       holds: true,
     },
     {
-      name: "an open task row has not expired",
-      condition: { kind: "task_done", task: "F7" },
+      name: "an open GitHub issue has not expired",
+      condition: { kind: "issue_closed", issue: 58 },
       holds: false,
     },
     {
-      name: "a done task row has expired",
-      condition: { kind: "task_done", task: "G-05" },
+      name: "a closed GitHub issue has expired",
+      condition: { kind: "issue_closed", issue: 101 },
       holds: true,
     },
   ];
@@ -182,7 +150,7 @@ describe("condition evaluator fixtures", () => {
   it.each(rows)("$name", ({ condition, holds }) => {
     expect(
       conditionHolds(condition, {
-        workPlan: plan,
+        closedIssues,
         exists: (rel) => rel === "package.json",
       }),
     ).toBe(holds);
@@ -194,7 +162,7 @@ describe("expired-condition fixture", () => {
   const waiver = {
     id: "6.2.adapters",
     reason: "not yet traced",
-    task: "F7",
+    issue: 58,
     expires_when: { kind: "file_exists", path: "package.json" },
   };
 
@@ -203,7 +171,6 @@ describe("expired-condition fixture", () => {
       specs: [{ file: FILE, markdown }],
       sources: [],
       waiversBody: [waiver],
-      workPlan: "",
       exists: () => true,
     });
     expect(audit.problems.map((problem) => problem.kind)).toEqual(["expired-waiver"]);
@@ -211,12 +178,30 @@ describe("expired-condition fixture", () => {
     expect(new Set(audit.ids)).toEqual(new Set(audit.waiverIds));
   });
 
+  it("fails once an issue_closed target is in closedIssues", () => {
+    const audit = auditSpec({
+      specs: [{ file: FILE, markdown }],
+      sources: [],
+      waiversBody: [
+        {
+          id: "6.2.adapters",
+          reason: "not yet traced",
+          issue: 62,
+          expires_when: { kind: "issue_closed", issue: 62 },
+        },
+      ],
+      closedIssues: new Set([62]),
+      exists: () => false,
+    });
+    expect(audit.problems.map((problem) => problem.kind)).toEqual(["expired-waiver"]);
+    expect(audit.problems[0]?.detail).toContain("GitHub issue #62 is closed");
+  });
+
   it("stays quiet while the same condition is still false", () => {
     const audit = auditSpec({
       specs: [{ file: FILE, markdown }],
       sources: [],
       waiversBody: [waiver],
-      workPlan: "",
       exists: () => false,
     });
     expect(audit.problems).toEqual([]);
@@ -237,11 +222,10 @@ describe("expired-condition fixture", () => {
         {
           id: "6.2.nope",
           reason: "not yet traced",
-          task: "B5",
-          expires_when: { kind: "task_done", task: "B5" },
+          issue: 62,
+          expires_when: { kind: "issue_closed", issue: 62 },
         },
       ],
-      workPlan: "| B5 | capture | open |",
       exists: () => false,
     });
     expect(audit.problems.map((problem) => problem.kind).sort()).toEqual([

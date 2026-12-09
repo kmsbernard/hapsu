@@ -10,7 +10,7 @@ export function relPath(abs: string): string {
 
 export function walk(dir: string, accept: (rel: string) => boolean, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === ".git" || name === "dist") continue;
+    if (name === "node_modules" || name === ".git" || name === "dist" || name === ".venv") continue;
     const abs = path.join(dir, name);
     const rel = relPath(abs);
     if (rel.includes("/src/generated") || rel.startsWith("packages/schema/streams")) continue;

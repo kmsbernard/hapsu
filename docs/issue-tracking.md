@@ -1,34 +1,85 @@
 # Work tracking with GitHub issues
 
-[GitHub issues](https://github.com/kmsbernard/hapsu/issues) are the task and decision tracker. The brief and specifications remain the product requirements. [Completed work](./completed-work.md) records historical measurements. [Account resources](./account-resources.md) describes protected resources. The v0 source checklist has one copy in the [release runbook](./release-runbook.md#5-production-release-procedure-m3).
+[GitHub issues](https://github.com/kmsbernard/hapsu/issues) are the single source of truth for open work, product decisions, and confirmed defects. There is no committed issue snapshot or work-plan mirror in Git.
 
-## Task identity and completion
+- **Product requirements**: [hapsu-project-brief.md](./hapsu-project-brief.md) and [`docs/spec/`](./spec/)
+- **Historical measurements**: [completed-work.md](./completed-work.md)
+- **Protected account resources**: [account-resources.md](./account-resources.md)
+- **v0 source checklist**: [release-runbook.md](./release-runbook.md#5-production-release-procedure-m3)
+- **Gate decisions**: `docs/gates.json` (G2 authority; [issue #52](https://github.com/kmsbernard/hapsu/issues/52) is an informational mirror)
 
-Each tracked issue has whole-line `<!-- hapsu-row: ID -->` markers outside fenced examples. Keep these stable. Multi-ID issues carry one marker per ID. Decision IDs are distinct from GitHub issue numbers: decision 8 is issue #53, decision 13 is issue #54.
+## Agent-first issue model
 
-Each issue has one `kind:task`, `kind:decision`, or `kind:defect` label. Status labels are `status:pending`, `status:in-progress`, `status:blocked`, `status:planned`, `status:undecided`, `status:done`, and `status:dropped`. An open issue without a status label is also open work. Close completed work with `status:done`; close dropped work with `status:dropped`. Other statuses stay open. Only closed + done expires a `task_done` test waiver. Contradictory states fail validation.
+Open leaf issues are **Work Packets** sized to one PR (or one decision/verification session). Legacy task IDs are kept in parentheses in titles (for example, `(F7)`) for cross-referencing specs and commits.
 
-Use one `Blocked by #N` line for each prerequisite, with an actual issue number. A closed prerequisite may remain in the graph as evidence of ordering. Unknown blockers, cycles, duplicate markers and unresolved migration references fail validation. `found` retains known-defect coverage; `status:undecided` retains the decision pin until a resolution and corresponding tests land.
+Expected packet headings by issue kind (templates live in `.github/ISSUE_TEMPLATE/`):
+- **Task (`kind:task`)**: `Goal`, `Acceptance Criteria` (`- [ ]`), `Constraints`, `Verification`, `References`
+- **Decision (`kind:decision`)**: `Question` (or `Context`), `Options`, `Acceptance Criteria`, `References`
+- **Defect (`kind:defect`)**: `Problem`, `Acceptance Criteria`, `Verification`, `References` (and `Decision Needed` when a product ruling is required)
+- **Gate (`gate`)**: `Goal`, `Decisions Needed`, evidence summary, `References`
 
-## Update protocol
+### Hierarchy and dependencies
 
-1. Update the issue's remaining work, evidence, status and blockers. Distinguish implemented code from a live verification still needed. Do not close a broader task just because one PR merged.
-2. Run `pnpm harness issues snapshot`. It reads GitHub and writes `fixtures/issues/snapshot.json`; it does not edit issues. It uses `GITHUB_TOKEN` / `GH_TOKEN`, or the existing local `gh` login. Tokens never belong in the repository.
-3. Commit the snapshot with the change. `pnpm test` consumes it offline for waiver expiry, known-defect pins and protected-name consistency. Do not edit task status in the snapshot by hand.
-4. Run `pnpm harness issues snapshot --check` to compare the whole snapshot. API failures and rate limits fail the command. The CI `check` job checks changed rows against live issues; unchanged rows remain offline. The scheduled `Issue Snapshot Drift` workflow checks the whole snapshot and alerts through Ops Alert.
+- **Milestones (3)**: `G2: Schema Freeze`, `v0 Release`, `Post-v0`.
+- **Epics (6)**: Top-level `kind:epic` issues group all leaf issues via native GitHub **Sub-issues**. Agents should read their assigned leaf issue plus its parent epic rather than scanning every open issue. Do not open a PR directly against an epic.
+- **Dependencies**: Tracked via native GitHub **`Blocked by`** relationships. `.github/workflows/issue-unblock.yml` (`packages/checks/src/issue-unblock.ts`) reconciles the full open board on issue `closed` / `reopened` events, every 6 hours, and on manual dispatch using targeted add-first label mutations (add target state, verify via fresh read, then remove the obsolete state; partial dual-state transitions recover automatically on the next sweep while the required target is unchanged, and agents must exclude `state:blocked`, `state:needs-human`, `state:in-progress`, and `state:deferred` when querying ready queues):
+  - When all blockers close with `COMPLETED` (and `docs/gates.json` records `G2: "done"` for G2-blocked work), `state:blocked` moves to `state:ready` (or `state:needs-human` for `actor:human`, `kind:decision`, or `gate`).
+  - If a blocker closes as `NOT_PLANNED` or `DUPLICATE`, downstream `state:blocked` or `state:ready` issues move to `state:needs-human` for triage.
+  - If a blocker reopens, `state:ready` moves back to `state:blocked` (independent `state:needs-human`, `state:deferred`, and `state:in-progress` holds are preserved).
 
-If an issue changes after a branch's snapshot, refresh the snapshot and rerun affected checks. A mismatch is a failed check, never a successful or skipped comparison. Missing API credentials also fail.
+### Labels
 
-The snapshot is test input, not a second editable work plan. `protectedNames` is committed account policy rather than GitHub issue data and is retained by refresh; runtime guards and the account-resource document must agree with it.
+Work issues use three orthogonal label axes (automated `ci-failure` and `sdk-drift` alert issues are separate):
+
+1. **Execution state (`state:*`)**:
+   - `state:ready` — All blockers and decisions are resolved; ready for immediate pickup.
+   - `state:in-progress` — Actively worked on in a branch or PR.
+   - `state:blocked` — Blocked by one or more open native `Blocked by` issues.
+   - `state:needs-human` — Waiting on maintainer/PM decision, cost approval, secrets, or gate sign-off.
+   - `state:deferred` — Intentionally deferred beyond v0 or gated on a future date.
+2. **Execution actor (`actor:*`)**:
+   - `actor:implementer` — Coding/testing PR agent.
+   - `actor:mac` — Mac simulator/emulator recording agent.
+   - `actor:pm` — PM / triage / spec-sync agent.
+   - `actor:human` — Human maintainer action (decision, approval, external credentials).
+3. **Kind (`kind:*`)**:
+   - `kind:epic` · `kind:task` · `kind:decision` · `kind:defect`
+
+Optional operational constraint flags:
+- `touches-contract` — Touches `packages/schema/`, `packages/core` public API, or `harness/core/` (PM reviews and merges).
+- `needs-live-cf` — Requires a temporary Cloudflare instance or cost-bearing run (single deployment at a time; check approval).
+- `gate` — Schema-freeze or release gate mirror.
+
+### Agent queues
+
+- Implementer queue: `is:open label:state:ready label:actor:implementer -label:state:blocked -label:state:needs-human -label:state:in-progress -label:state:deferred`
+- Mac recording queue: `is:open label:state:ready label:actor:mac -label:state:blocked -label:state:needs-human -label:state:in-progress -label:state:deferred`
+- Maintainer attention queue: `is:open label:state:needs-human`
+
+## Working an issue
+
+1. Pick an issue from your role's `state:ready` queue. Confirm no agent has already claimed it, switch its label to `state:in-progress`, and comment with your agent identity and branch name (and assign if applicable).
+2. Read the issue Work Packet and its parent epic. Respect `touches-contract` and `needs-live-cf` constraints.
+3. Reference the issue in the PR (`Closes #N` when the PR finishes all acceptance criteria, or `Refs #N` if partial).
+4. When the PR merges and closes `#N`, `.github/workflows/issue-unblock.yml` reconciles newly unblocked downstream issues automatically.
+
+## Live CI issue check
+
+`pnpm test` stays completely offline (verifying spec waiver format/`file_exists`, known-defect test pins, and `docs/gates.json` syntax). In GitHub Actions, `.github/workflows/ci.yml` runs `packages/checks/src/issue-audit.ts` fail-closed (`issues: read`, `pull-requests: read`) to check **only** code-coupled staleness:
+
+- Every `issue_closed` waiver in `docs/spec-waivers.json` and `docs/spec-row-waivers.json` references an open issue that is not already closed and not being closed by the current PR (`closingIssuesReferences`).
+- Every pin in `packages/checks/known-defects.json` references an open issue that is not already closed and not being closed by the current PR, and every `undecided` pin still points to an open `kind:decision` issue.
+
+Filing or editing unrelated GitHub issues (including new bug reports or ad-hoc CLI issues) never blocks code PRs or releases.
+
+Run locally with Node 24 (`gh` login or `GITHUB_TOKEN`):
+
+```bash
+node --experimental-strip-types packages/checks/src/issue-audit.ts
+```
 
 ## Recorded gate decisions
 
-[Gate G2](https://github.com/kmsbernard/hapsu/issues/52) mirrors `docs/gates.json`, the committed record of the production schema-freeze decision. It currently records open. Changing an issue label alone does not change that decision. Missing or invalid gate data fails validation; it is never inferred to be open.
+`docs/gates.json` is the authoritative record of the G2 production schema-freeze decision; [issue #52](https://github.com/kmsbernard/hapsu/issues/52) is an informational mirror. Changing the GitHub issue alone does not flip the gate or unblock G2-dependent issues until `docs/gates.json` records `"G2": "done"` on `main`. [M3](https://github.com/kmsbernard/hapsu/issues/107) requires G2, `N1` (`#57`), `D5` (`#68`), Mixpanel, Capture v1, RevenueCat verification, and human publication approval.
 
-G2 still needs human approval before production streams are frozen. Record the approval in the issue or PR, change the gate file and issue together, then refresh the snapshot. The mirror and gate file must agree in offline checks and live drift checks. [M3](https://github.com/kmsbernard/hapsu/issues/107) still requires publication approval and N1 completion.
-
-PRs follow the [independent-review workflow](./reviews/README.md). The automated merge gate and SHA-bound approval labels are retired. CI and independent review remain required before merging; substantive gate, release and cost approvals remain recorded decisions.
-
-## Migration record
-
-The pre-migration main SHA was `b4b21ff5d5f2258644f9eb349224184c4dea5465`. All 62 planned issues, 65 row markers and 31 initial dependency directives matched GitHub before cutover. See the [migration verification record](./reviews/issue-migration.md) for corrections and preserved material. Historical migration tests use a frozen text fixture; it is not read by task loaders or CI status checks. The legacy `issues migrate` command requires an explicit historical input and is not the routine update command.
+PRs follow the [independent-review workflow](./reviews/README.md).

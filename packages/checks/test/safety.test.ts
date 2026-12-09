@@ -9,7 +9,6 @@ import {
   teardownNameDecision,
 } from "../../cli/src/cf/instance-guard.ts";
 import { assertInstanceOperationAllowed } from "../../cli/src/cf/naming.ts";
-import { loadSnapshot } from "../src/issue-snapshot.ts";
 import {
   allowlistProblems,
   cacheTtlProblems,
@@ -87,18 +86,18 @@ describe("G-13 autonomous-operation safety", () => {
   });
 
   it("teardown, the e2e fallback, init, and upgrade refuse protected and invalid names", () => {
-    const plan = loadSnapshot(repoRoot).protectedNames;
     const resources = read("docs/account-resources.md");
-    expect(protectedListProblems(resources, plan)).toEqual([]);
+    expect(protectedListProblems(resources, PROTECTED_INSTANCE_NAMES)).toEqual([]);
     expect(
-      protectedListProblems(resources + "\n- **New `hapsu-new-abcdef`**: Do not delete.", plan)
-        .length,
+      protectedListProblems(
+        `${resources}\n- **New \`hapsu-new-abcdef\`**: Do not delete.`,
+        PROTECTED_INSTANCE_NAMES,
+      ).length,
     ).toBeGreaterThan(0);
     const guard = read("packages/cli/src/cf/instance-guard.ts");
     expect(guard).toContain("TODO(N1)");
     expect(guard).toContain("issue N1 (#57)");
-    expect(protectedListProblems(plan, PROTECTED_INSTANCE_NAMES)).toEqual([]);
-    const added = [...plan, "hapsu-zz-abcdef"];
+    const added = [...PROTECTED_INSTANCE_NAMES, "hapsu-zz-abcdef"];
     expect(protectedListProblems(added, PROTECTED_INSTANCE_NAMES).length).toBeGreaterThan(0);
 
     for (const name of PROTECTED_INSTANCE_NAMES) {
