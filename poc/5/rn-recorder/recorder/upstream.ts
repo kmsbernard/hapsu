@@ -3,13 +3,13 @@
  *
  * - `worker` (default): local `hapsu-ingest` via wrangler `createTestHarness()`, bound with
  *   `harness/credentials.json` (`writeKeys`), observing rows and logs.
- * - `stub`: manifest-driven stub upstream (`findStubResponse(manifest.wire, ...)`) for recording
+ * - `stub`: manifest-driven stub upstream (`findStubResponseFor(manifest.wire, ...)`) for recording
  *   protocols before an adapter exists.
  * - an `http(s)://` base URL: plain forwarding.
  */
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
-import { findStubResponse } from "../../../../harness/core/index.ts";
+import { findStubResponseFor, type RawRequest } from "../../../../harness/core/index.ts";
 import credentials from "../../../../harness/credentials.json" with { type: "json" };
 import { classifyRequest } from "./lib.ts";
 import { REPO_DIR } from "./scenarios.ts";
@@ -99,9 +99,14 @@ export function stubUpstream(): Upstream {
     projects: { ...WRITE_KEYS },
     forward: async (req) => {
       const { manifest } = classifyRequest(req.method, req.path, req.query, req.headers);
-      const stub = manifest
-        ? findStubResponse(manifest.wire, req.method.toUpperCase(), req.path)
-        : undefined;
+      const rawReq: RawRequest = {
+        method: req.method.toUpperCase(),
+        path: req.path,
+        query: req.query,
+        headers: req.headers,
+        body: req.body.length > 0 ? new Uint8Array(req.body) : null,
+      };
+      const stub = manifest ? findStubResponseFor(manifest.wire, rawReq) : undefined;
       if (!stub) {
         return {
           status: 404,
@@ -111,7 +116,7 @@ export function stubUpstream(): Upstream {
         };
       }
       const body =
-        stub.status === 204
+        stub.status === 204 || stub.body === null || stub.body === undefined
           ? ""
           : typeof stub.body === "string"
             ? stub.body

@@ -27,8 +27,8 @@ const MARKER_KEY = "hapsu_step";
 
 /**
  * Copies `args.hapsu_step` onto the bag the SDK sends (`properties`, `traits`, or `set`).
- * A marker already on that bag is left as it is. Mixpanel steps put the marker in the bag
- * directly; Segment and PostHog steps set it with `actionArgs`.
+ * A marker already on that bag is left as it is. Legacy Mixpanel steps put the marker in
+ * the bag directly; newer steps (Segment, PostHog, Mixpanel) set it with `actionArgs`.
  */
 function marked(
   args: Args,
@@ -103,6 +103,7 @@ export const ACTION_IDS = [
   "mp.set_profile",
   "mp.group",
   "mp.alias",
+  "mp.set_logging",
   "mp.reset",
   "mp.flush",
   "both.track",
@@ -210,12 +211,12 @@ export async function runAction(
       return "PostHog flush";
     case "mp.track": {
       const event = str(args, "event", "order_completed");
-      mixpanel.track(event, obj(args, "properties"));
+      mixpanel.track(event, marked(args, "properties"));
       return `Mixpanel track ${event}`;
     }
     case "mp.screen": {
       const name = str(args, "name", "Home");
-      mixpanel.autocapture.trackScreenView(name, obj(args, "properties"));
+      mixpanel.autocapture.trackScreenView(name, marked(args, "properties"));
       return `Mixpanel screen ${name}`;
     }
     case "mp.identify": {
@@ -224,7 +225,7 @@ export async function runAction(
       return `Mixpanel identify ${distinctId}`;
     }
     case "mp.set_profile": {
-      const props = obj(args, "properties") ?? { plan: "pro" };
+      const props = marked(args, "properties") ?? { plan: "pro" };
       mixpanel.getPeople().set(props);
       return "Mixpanel people.set";
     }
@@ -232,7 +233,7 @@ export async function runAction(
       const groupKey = str(args, "groupKey", "company");
       const groupId = str(args, "groupId", "acme");
       mixpanel.setGroup(groupKey, groupId);
-      const props = obj(args, "properties");
+      const props = marked(args, "properties");
       if (props) {
         const grp = mixpanel.getGroup(groupKey, groupId);
         for (const [k, v] of Object.entries(props)) grp.set(k, v);
@@ -244,6 +245,11 @@ export async function runAction(
       const distinctId = str(args, "distinctId", "rn-mp-user-1");
       mixpanel.alias(alias, distinctId);
       return `Mixpanel alias ${alias}`;
+    }
+    case "mp.set_logging": {
+      const enabled = args.enabled !== false;
+      mixpanel.setLoggingEnabled(enabled);
+      return `Mixpanel logging ${enabled ? "on" : "off"}`;
     }
     case "mp.reset":
       mixpanel.reset();

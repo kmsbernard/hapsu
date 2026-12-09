@@ -57,6 +57,7 @@ describe("error response policy (brief 6.2 rule 2)", () => {
       malformed_body: 400,
       bad_gzip: 400,
       read_failed: 400,
+      historical_migration_not_supported: 400,
       body_too_large: 413,
       output_too_large: 413,
       wire_too_large: 413,

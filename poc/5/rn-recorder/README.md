@@ -25,7 +25,7 @@ sample app (Expo dev build) ──▶ recorder :8787 ──▶ hapsu-ingest (loc
 |---|---|
 | `recorder/recorder.ts` | The recording proxy (Node, run with `--experimental-strip-types`) |
 | `recorder/upstream.ts` | Starts `hapsu-ingest` locally like `apps/ingest/contract/run.ts` and reuses its `capture/worker.ts`, so the rows the Worker produced are recorded next to each request |
-| `recorder/ctl.ts` | CLI for the control API: `status`, `list`, `start <id>`, `next`, `fail <status\|drop> [n\|forever] [--retry-after s] [--sdk …]`, `recover`, `mark`, `stop` |
+| `recorder/ctl.ts` | CLI for the control API: `status`, `list`, `start <id>`, `next`, `fail <status\|drop> [n\|forever] [--retry-after s] [--delay-ms ms] [--body json] [--sdk …]`, `recover`, `mark`, `stop` |
 | `recorder/lib.ts` | Key replacement, body inspection, scripted answers, attempt counting |
 | `scenarios/scenarios.json` | The scenarios as data: steps, retry spec, expected screen, what gets recorded |
 | `app/` | Sample app: one screen, both SDKs, a step runner for the scenarios |
@@ -98,7 +98,7 @@ never recorded as SDK traffic.
 | `GET /_rec/scenarios` | `scenarios.json` with templates expanded |
 | `POST /_rec/start {scenario}` | Saves the current run, starts a new one (`NN-<scenario>/`), clears the plan |
 | `POST /_rec/step {index}` | Records the step on the timeline; applies `proxy` steps (`fail` from the scenario's retry spec, `recover`) |
-| `POST /_rec/fail {status \| drop, times, retry_after, sdk, routes}` | Answers the next `times` (−1 = until recovered) matching uploads with a status in the Worker's own error body shape, or closes the connection |
+| `POST /_rec/fail {status \| drop, times, retry_after, delay_ms, body, sdk, routes}` | Answers the next `times` (−1 = until recovered) matching uploads with a status (optional `body` and `delay_ms`), or closes the connection |
 | `POST /_rec/recover` | Forward everything again |
 | `POST /_rec/device {event, device}` | The app reports itself at start (`app_start` on the timeline) |
 | `POST /_rec/appstate {state}`, `POST /_rec/mark {label}` | Timeline entries |
