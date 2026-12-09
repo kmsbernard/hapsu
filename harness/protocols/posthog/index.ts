@@ -15,7 +15,7 @@ import {
 import credentials from "../../credentials.json" with { type: "json" };
 import { createPostHogRenderer } from "./render.ts";
 
-const INGEST_PATHS = new Set([
+const LEGACY_INGEST_PATHS = new Set([
   "/batch/",
   "/batch",
   "/i/v0/ai/batch/",
@@ -25,6 +25,22 @@ const INGEST_PATHS = new Set([
   "/e/",
   "/e",
 ]);
+
+const CAPTURE_V1_INGEST_PATHS = new Set([
+  "/i/v1/analytics/events",
+  "/i/v1/analytics/events/",
+  "/i/v1/ai/events",
+  "/i/v1/ai/events/",
+]);
+
+const INGEST_PATHS = new Set([...LEGACY_INGEST_PATHS, ...CAPTURE_V1_INGEST_PATHS]);
+
+const RECORDED_HEADERS = [
+  "posthog-sdk-info",
+  "posthog-attempt",
+  "posthog-request-id",
+  "posthog-request-timestamp",
+] as const;
 
 const REMOTE_CONFIG_PATTERN = "/array/:token/config";
 const FLAG_REMOTE_CONFIG_PATTERN = "/api/projects/:projectId/feature_flags/:key/remote_config";
@@ -64,6 +80,7 @@ const FLAG_DEFINITIONS_RESPONSE = {
 };
 const SURVEYS_RESPONSE = { surveys: [] };
 const SUCCESS_BODY = { status: 1 };
+const CAPTURE_V1_SUCCESS_BODY = { results: {} };
 
 function headerCI(headers: Readonly<Record<string, string>>, name: string): string | undefined {
   const lower = name.toLowerCase();
@@ -223,11 +240,17 @@ function findKeys(decoded: DecodedRequest, request: RawRequest): readonly string
 }
 
 const stubResponses: readonly StubResponse[] = [
-  ...[...INGEST_PATHS].map((path) => ({
+  ...[...LEGACY_INGEST_PATHS].map((path) => ({
     method: "POST",
     path,
     status: 200,
     body: SUCCESS_BODY,
+  })),
+  ...[...CAPTURE_V1_INGEST_PATHS].map((path) => ({
+    method: "POST",
+    path,
+    status: 200,
+    body: CAPTURE_V1_SUCCESS_BODY,
   })),
   {
     method: "GET",
@@ -285,9 +308,13 @@ const fakeKeys: Record<string, string> = {};
 for (const [key, project] of Object.entries(credentials.writeKeys)) {
   if (project === "proj_posthog") {
     fakeKeys.python = key;
+    fakeKeys["python-v1"] = key;
+    fakeKeys["node-v1"] = key;
     fakeKeys.web = key;
     fakeKeys["rn-android"] = key;
     fakeKeys["rn-ios"] = key;
+    fakeKeys["rn-android-v1"] = key;
+    fakeKeys["rn-ios-v1"] = key;
   }
 }
 const personalKeys = credentials.personalKeys?.posthog ?? [];
@@ -380,6 +407,82 @@ const senders: readonly Sender[] = [
       "restart",
     ],
   },
+  {
+    id: "python-v1",
+    kind: "sdk",
+    class: "server",
+    runtime: "python-uv",
+    package: "posthog",
+    version: "8.15.2",
+    reportsAs: ["posthog-python"],
+    automated: true,
+    transport: "http",
+    driverScript: "apps/ingest/contract/sdk/posthog_v1_contract.py",
+    steps: ["track", "identify", "screen", "group", "alias", "flush"],
+  },
+  {
+    id: "node-v1",
+    kind: "sdk",
+    class: "server",
+    runtime: "node",
+    package: "posthog-node",
+    version: "6.8.3",
+    reportsAs: ["posthog-node"],
+    automated: true,
+    transport: "http",
+    driverScript: "apps/ingest/contract/node/posthog_node_v1_contract.mjs",
+    steps: ["track", "identify", "screen", "group", "alias", "flush"],
+  },
+  {
+    id: "rn-android-v1",
+    kind: "sdk",
+    class: "client",
+    runtime: "rn-expo",
+    package: "posthog-react-native",
+    version: "5.1.0",
+    reportsAs: ["posthog-react-native"],
+    automated: false,
+    transport: "http",
+    noBrowserPrivacyMarkersReason:
+      "Native React Native app does not emit browser page URLs or browser User-Agent",
+    steps: [
+      "track",
+      "identify",
+      "screen",
+      "group",
+      "alias",
+      "reset",
+      "flush",
+      "background",
+      "foreground",
+      "restart",
+    ],
+  },
+  {
+    id: "rn-ios-v1",
+    kind: "sdk",
+    class: "client",
+    runtime: "rn-expo",
+    package: "posthog-react-native",
+    version: "5.1.0",
+    reportsAs: ["posthog-react-native"],
+    automated: false,
+    transport: "http",
+    noBrowserPrivacyMarkersReason:
+      "Native React Native app does not emit browser page URLs or browser User-Agent",
+    steps: [
+      "track",
+      "identify",
+      "screen",
+      "group",
+      "alias",
+      "reset",
+      "flush",
+      "background",
+      "foreground",
+      "restart",
+    ],
+  },
 ];
 
 const wire: WireSpec = {
@@ -390,6 +493,7 @@ const wire: WireSpec = {
   findKeys,
   extractUserAgents,
   fakeKeys,
+  recordedHeaders: RECORDED_HEADERS,
   render: createPostHogRenderer(senders),
 };
 
@@ -425,6 +529,18 @@ export const posthogManifest: ProtocolHarness = {
       kind: "journey",
       target: "web:alias",
       reason: "Legacy PoC 5 recorded-web checkpoints did not record an alias() call",
+    },
+    {
+      kind: "sender",
+      target: "rn-android-v1",
+      reason:
+        "posthog-react-native 5.1.0 Capture v1 Android Emulator recordings are captured on Mac in #128",
+    },
+    {
+      kind: "sender",
+      target: "rn-ios-v1",
+      reason:
+        "posthog-react-native 5.1.0 Capture v1 iOS Simulator recordings are captured on Mac in #128",
     },
   ],
 };

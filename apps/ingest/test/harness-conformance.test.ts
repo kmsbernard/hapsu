@@ -11,7 +11,12 @@ import {
 } from "@hapsu/harness/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Vite } from "vitest/node";
-import { discoverCorpus, MANIFESTS, runFixtureLayer1 } from "./harness-runner.ts";
+import {
+  discoverCorpus,
+  isExplicitlyPendingUnadaptedFixture,
+  MANIFESTS,
+  runFixtureLayer1,
+} from "./harness-runner.ts";
 
 declare global {
   interface ImportMeta {
@@ -146,7 +151,7 @@ describe("manifest conformance and rendered batches (H1c)", () => {
 
         // Verify alias edge direction matches the real SDK recordings (B6):
         // Segment alias: previousId → userId; PostHog $create_alias: properties.alias (user) → distinct_id (previousId).
-        if (sender.class === "server" && sender.steps.includes("alias")) {
+        if (outcome.adapted && sender.class === "server" && sender.steps.includes("alias")) {
           const aliasEdge = passA?.identityEdges.find((e) => e.edge_type === "alias");
           expect(aliasEdge, `${manifest.protocol}/${sender.id} alias edge`).toBeDefined();
           if (manifest.protocol === "posthog") {
@@ -157,5 +162,84 @@ describe("manifest conformance and rendered batches (H1c)", () => {
         }
       }
     }
+  });
+
+  it("refuses to downgrade a removed legacy adapter route to wire-only checks (regression guard)", async () => {
+    const posthog = MANIFESTS.find((m) => m.protocol === "posthog");
+    if (!posthog?.adapter) throw new Error("expected adapted posthog manifest");
+
+    // Simulate accidentally deleting POST /batch/ from posthogAdapter.ingestRoutes.
+    const strippedManifest = {
+      ...posthog,
+      adapter: {
+        ...posthog.adapter,
+        ingestRoutes: posthog.adapter.ingestRoutes.filter(
+          (r) => r.path !== "/batch/" && r.path !== "/batch",
+        ),
+      },
+    };
+    expect(isExplicitlyPendingUnadaptedFixture(strippedManifest, "python", "POST", "/batch/")).toBe(
+      false,
+    );
+    expect(
+      isExplicitlyPendingUnadaptedFixture(posthog, "python-v1", "POST", "/i/v1/analytics/events"),
+    ).toBe(true);
+    // Non-v1 sender on Capture v1 path is not exempted either.
+    expect(
+      isExplicitlyPendingUnadaptedFixture(posthog, "python", "POST", "/i/v1/analytics/events"),
+    ).toBe(false);
+
+    // An unrouted legacy path that returns 404 from the Worker MUST fail Layer 1, never downgrade.
+    const key = posthog.wire.fakeKeys.python ?? "";
+    const bodyText = JSON.stringify({
+      api_key: key,
+      batch: [
+        {
+          event: "order_completed",
+          distinct_id: "u1",
+          uuid: "019ac9e2-0000-7000-8000-000000000077",
+          timestamp: "2026-12-05T12:00:00.000Z",
+          properties: { $lib: "posthog-python", $lib_version: "7.91.4" },
+        },
+      ],
+    });
+    const removedRouteFixture: LoadedFixture = {
+      format: 2,
+      id: "regression/posthog/removed-legacy-route",
+      protocol: "posthog",
+      scenario: "removed-route",
+      seq: 1,
+      origin: "recorded",
+      upstream: "worker",
+      wire: "original",
+      sender: { id: "python", package: "posthog", version: "7.91.4" },
+      received_at: "2026-12-05T12:00:00.000Z",
+      client_ip: "192.0.2.10",
+      request: {
+        method: "POST",
+        path: "/batch-removed/",
+        query: "",
+        headers: { "content-type": "application/json" },
+        body_base64: bytesToBase64(new TextEncoder().encode(bodyText)),
+        body_text: bodyText,
+      },
+      response: { status: 200, body: { status: 1 } },
+      expect: DEFAULT_EXPECT,
+    };
+    // Even if the manifest classified /batch-removed/ as ingest while the Worker lacks the route,
+    // replay must stay adapted and fail loudly on 404.
+    const classifiedRemoved = {
+      ...strippedManifest,
+      wire: {
+        ...strippedManifest.wire,
+        classify: (req: Parameters<typeof strippedManifest.wire.classify>[0]) =>
+          req.path === "/batch-removed/"
+            ? ({ kind: "ingest" } as const)
+            : strippedManifest.wire.classify(req),
+      },
+    };
+    await expect(runFixtureLayer1(removedRouteFixture, classifiedRemoved)).rejects.toThrow(
+      /emitted no ingest\.request log line/,
+    );
   });
 });

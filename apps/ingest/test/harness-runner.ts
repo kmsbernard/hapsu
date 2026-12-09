@@ -14,6 +14,7 @@ import {
   fixtureToRawRequest,
   isFormat2FixtureFile,
   type LoadedFixture,
+  matchRoutePattern,
   type ProtocolHarness,
   protocolFromFixturePath,
   type ReplayPassOutput,
@@ -240,6 +241,68 @@ export function readHarnessTestConfig(): HarnessTestConfig {
   }
 }
 
+/**
+ * Explicitly declared routes pending adapter implementation while their protocol already has an
+ * attached adapter for other routes. Once the adapter registers a route below, this exception
+ * stops applying automatically. Any other route missing from an attached adapter fails loudly
+ * during Worker replay rather than downgrading to wire-only checks.
+ *
+ * - PostHog Capture v1 (`/i/v1/analytics/events`, `/i/v1/ai/events`): pending issue #64 (I15).
+ */
+const PENDING_UNADAPTED_ROUTES: readonly {
+  readonly protocol: string;
+  readonly method: string;
+  readonly path: string;
+  readonly senderIds: readonly string[];
+}[] = [
+  {
+    protocol: "posthog",
+    method: "POST",
+    path: "/i/v1/analytics/events",
+    senderIds: ["python-v1", "node-v1", "rn-android-v1", "rn-ios-v1"],
+  },
+  {
+    protocol: "posthog",
+    method: "POST",
+    path: "/i/v1/analytics/events/",
+    senderIds: ["python-v1", "node-v1", "rn-android-v1", "rn-ios-v1"],
+  },
+  {
+    protocol: "posthog",
+    method: "POST",
+    path: "/i/v1/ai/events",
+    senderIds: ["python-v1", "node-v1", "rn-android-v1", "rn-ios-v1"],
+  },
+  {
+    protocol: "posthog",
+    method: "POST",
+    path: "/i/v1/ai/events/",
+    senderIds: ["python-v1", "node-v1", "rn-android-v1", "rn-ios-v1"],
+  },
+];
+
+export function isExplicitlyPendingUnadaptedFixture(
+  manifest: ProtocolHarness,
+  senderId: string,
+  method: string,
+  routePath: string,
+): boolean {
+  if (!manifest.adapter) return true;
+  const upper = method.toUpperCase();
+  const routes = [...manifest.adapter.ingestRoutes, ...manifest.adapter.auxRoutes];
+  const alreadyAdapted = routes.some(
+    (r) => r.method.toUpperCase() === upper && matchRoutePattern(r.path, routePath) !== null,
+  );
+  if (alreadyAdapted) return false;
+  return PENDING_UNADAPTED_ROUTES.some(
+    (p) =>
+      p.protocol === manifest.protocol &&
+      p.method === upper &&
+      p.path === routePath &&
+      p.senderIds.includes(senderId),
+  );
+}
+
 export async function runFixtureLayer1(
   fixture: LoadedFixture,
   manifest: ProtocolHarness,
@@ -267,8 +330,10 @@ export async function runFixtureLayer1(
   const decoded = await manifest.wire.decode(rawReq);
   const wireEvents = classification.kind === "ingest" ? manifest.wire.events(decoded, rawReq) : [];
 
-  // Unadapted protocol (§7.3): check decode, body_text integrity, and fake-keys-only.
-  if (!manifest.adapter) {
+  // Unadapted protocol or explicitly declared pending Capture v1 route (§7.3, pending #64):
+  // check decode, body_text integrity, and fake-keys-only. Any other route missing from an
+  // attached adapter falls through to Worker replay and fails loudly as a regression.
+  if (isExplicitlyPendingUnadaptedFixture(manifest, sender.id, rawReq.method, rawReq.path)) {
     const failures: FailureItem[] = [];
     if (decoded.parseError) {
       failures.push({

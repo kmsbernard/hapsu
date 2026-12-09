@@ -25,23 +25,6 @@
       "test": "harness/test/known-defects/d14-recipes.test.ts"
     },
     {
-      "id": "gdpr-shared-anon-order",
-      "kind": "defect",
-      "issue": 78,
-      "description": "Erasing the two owners of one anonymous ID leaves different events depending on order",
-      "layer": "gdpr_predicate resolve_targets, events_match, and edges_actions. The catalog commit is not required to show the split.",
-      "test": "packages/checks/test/known-defects/gdpr.test.ts"
-    },
-    {
-      "id": "gdpr-carried-anon-relink",
-      "kind": "defect",
-      "issue": 78,
-      "description": "A carried sole anonymous ID that a new account links is neither deleted nor tombstoned",
-      "layer": "Same predicate, carried targets from an earlier batch whose edges are already gone",
-      "test": "packages/checks/test/known-defects/gdpr.test.ts",
-      "note": "fixing this also requires updating pytest test_carried_resolution_survives_deleted_edges_but_not_new_links"
-    },
-    {
       "id": "current behavior, decision 16 undecided",
       "kind": "undecided",
       "issue": 110,

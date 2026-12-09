@@ -4,9 +4,19 @@ import { describe, expect, it } from "vitest";
 import { repoRoot, splitTableRow } from "./repo.ts";
 
 interface SenderPin {
+  readonly id: string;
   readonly packageName: string;
   readonly version: string;
   readonly legacy: boolean;
+  readonly protocol: string;
+}
+
+function posthogCaptureV1Adapted(): boolean {
+  const source = readFileSync(
+    path.join(repoRoot, "apps/ingest/src/adapters/posthog/index.ts"),
+    "utf8",
+  );
+  return source.includes("/i/v1/analytics/events");
 }
 
 function manifestSenders(): SenderPin[] {
@@ -19,15 +29,23 @@ function manifestSenders(): SenderPin[] {
   ];
   const senders: SenderPin[] = [];
   for (const file of files) {
+    const protocol = file.split("/")[0] ?? "";
     const source = readFileSync(path.join(dir, file), "utf8");
     const start = source.indexOf("const senders");
     const end = source.indexOf("];", start);
     const body = source.slice(start, end);
     for (const part of body.split(/\n {2}\{/)) {
+      const id = part.match(/id: "([^"]+)"/)?.[1];
       const packageName = part.match(/package: "([^"]+)"/)?.[1];
       const version = part.match(/\n\s*version: "([^"]+)"/)?.[1];
-      if (!packageName || !version) continue;
-      senders.push({ packageName, version, legacy: part.includes("pinnedLegacyReason:") });
+      if (!id || !packageName || !version) continue;
+      senders.push({
+        id,
+        packageName,
+        version,
+        legacy: part.includes("pinnedLegacyReason:"),
+        protocol,
+      });
     }
   }
   return senders;
@@ -59,9 +77,14 @@ function guidePins(): Map<string, Set<string>> {
 }
 
 describe("SDK guide version pins", () => {
-  it("match the non-legacy manifest sender versions", () => {
+  it("match the non-legacy adapted manifest sender versions", () => {
     const documented = guidePins();
-    const senders = manifestSenders().filter((sender) => !sender.legacy);
+    const v1Adapted = posthogCaptureV1Adapted();
+    const senders = manifestSenders().filter(
+      (sender) =>
+        !sender.legacy &&
+        (v1Adapted || !(sender.protocol === "posthog" && sender.id.endsWith("-v1"))),
+    );
     expect(documented.size).toBeGreaterThan(0);
     for (const [packageName, versions] of documented) {
       const pinned = new Set(
