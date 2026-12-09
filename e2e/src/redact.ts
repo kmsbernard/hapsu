@@ -53,6 +53,39 @@ export class Redactor {
     return out;
   }
 
+  /**
+   * Indexes of lines that hold part of a registered literal broken by a line break or by
+   * whitespace (a wrapped token). Contiguous literals are left to `scrubText`. Matching runs on a
+   * whitespace-free mirror of the lines, so any split point is found.
+   */
+  linesWithSplitLiterals(lines: readonly string[]): Set<number> {
+    const hit = new Set<number>();
+    let compact = "";
+    const owner: number[] = [];
+    for (const [i, line] of lines.entries()) {
+      for (const ch of line) {
+        if (/\s/.test(ch)) continue;
+        compact += ch;
+        owner.push(i);
+      }
+    }
+    for (const literal of this.literals.keys()) {
+      const needle = literal.replace(/\s+/g, "");
+      if (needle.length < MIN_SECRET_LENGTH) continue;
+      let from = 0;
+      for (;;) {
+        const at = compact.indexOf(needle, from);
+        if (at === -1) break;
+        from = at + 1;
+        const first = owner[at] as number;
+        const last = owner[at + needle.length - 1] as number;
+        if (first === last && (lines[first] ?? "").includes(literal)) continue;
+        for (let i = first; i <= last; i++) hit.add(i);
+      }
+    }
+    return hit;
+  }
+
   /** Recursively scrub strings inside any JSON-serializable value. */
   scrubValue<T>(value: T): T {
     if (typeof value === "string") {
@@ -72,25 +105,109 @@ export class Redactor {
   }
 }
 
-// Extra patterns for raw CLI diagnostics only (not applied to report data, where a long
-// identifier such as an event_id must survive). Order matters: specific forms first.
-const ANSI_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[A-Za-z]`, "g");
-const AUTH_HEADER_RE = /\b(Authorization|X-Auth-Key|X-Auth-Email|Cookie)\s*[:=]\s*[^\r\n]*/gi;
-const SECRET_ASSIGN_RE =
-  /\b([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|ACCESS_KEY|WRITE_KEY|_KEY)[A-Za-z0-9_]*)(["']?\s*[:=]\s*["']?)[^\s"',}]+/gi;
-const POSTHOG_KEY_RE = /\bph[a-z]_[A-Za-z0-9_-]{8,}/g;
-const LONG_SECRET_RE = /\b[A-Za-z0-9_-]{32,}\b/g;
+// ---------------------------------------------------------------------------------------------
+// Raw CLI diagnostics (a failed `hapsu init` stderr tail, issue #114). Stricter than `scrubText`,
+// which also runs on report data where a long identifier such as an event_id must survive.
+// ---------------------------------------------------------------------------------------------
+
+const ESC = String.fromCharCode(27);
+const BEL = String.fromCharCode(7);
+const CSI = String.fromCharCode(0x9b);
+/** OSC `ESC ] … (BEL | ESC \)`, also unterminated to end of line. */
+const OSC_RE = new RegExp(`${ESC}\\][^${BEL}${ESC}\\n]*(?:${BEL}|${ESC}\\\\)?`, "g");
+/** CSI `ESC [` (or 8-bit CSI) parameters, intermediates, final byte; includes `ESC[?25l`. */
+const CSI_RE = new RegExp(`(?:${ESC}\\[|${CSI})[0-?]*[ -/]*[@-~]`, "g");
+/** Any other escape: `ESC` + intermediates + one final character (e.g. `ESC c`, `ESC 7`). */
+const ESC_OTHER_RE = new RegExp(`${ESC}[ -/]*[0-~]?`, "g");
+/** Remaining C0/C1 controls except tab and newline. */
+const CONTROL_RE = new RegExp(
+  `[${String.fromCharCode(0)}-${String.fromCharCode(8)}${String.fromCharCode(11)}-${String.fromCharCode(31)}${String.fromCharCode(127)}-${String.fromCharCode(159)}]`,
+  "g",
+);
+
+/** A name that marks its value as a credential. Matched anywhere in the name, case-insensitive. */
+const SENSITIVE_NAME =
+  "(?:[A-Za-z0-9_.-]*(?:token|secret|passw(?:or)?d|pass|pwd|auth|key|credential|cookie|signature|sig)[A-Za-z0-9_.-]*)";
+const SENSITIVE_NAME_RE = new RegExp(`^${SENSITIVE_NAME}$`, "i");
+const SENSITIVE_QUERY_KEY_RE =
+  /(key|token|secret|auth|pass|password|sig|signature|credential|apikey)/i;
+
+const URL_USERINFO_RE = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]+@/gi;
+const QUERY_PARAM_RE = /([?&;])([^=&#\s;]+)=([^&#\s;]*)/g;
+/** `"name": "value"` with a JSON-escaped value (`\"`, `\\`). */
+const JSON_PAIR_RE = new RegExp(`"(${SENSITIVE_NAME})"(\\s*:\\s*)"(?:[^"\\\\\\n]|\\\\.)*"`, "gi");
+/** `'name': 'value'` (JS object literals in stack traces). */
+const SINGLE_QUOTED_PAIR_RE = new RegExp(`'(${SENSITIVE_NAME})'(\\s*:\\s*)'[^'\\n]*'`, "gi");
+const AUTH_HEADER_RE =
+  /\b((?:Proxy-)?Authorization|X-Auth-Key|X-Auth-Email|X-Api-Key|Set-Cookie|Cookie)(\s*[:=]\s*)[^\r\n]*/gi;
+const AUTH_SCHEME_RE = /\b(Bearer|Basic|Digest|Token)(\s+)[A-Za-z0-9._~+/=%-]+/gi;
+/** `NAME=value`, `NAME: value`, `NAME="va\"lue"`, `NAME='value'`. */
+const ASSIGNMENT_RE = new RegExp(
+  `\\b(${SENSITIVE_NAME})(\\s*[=:]\\s*)("(?:[^"\\\\\\n]|\\\\.)*"|'[^'\\n]*'|[^\\s,;}&)\\]]+)`,
+  "gi",
+);
+const POSTHOG_KEY_RE = /\bph[a-z]_[A-Za-z0-9_-]{4,}/g;
+const LONG_SECRET_RE = /[A-Za-z0-9_+=-]{32,}/g;
+/** A line that introduces a credential whose value may wrap onto the next line. */
+const CREDENTIAL_LEAD_RE =
+  /(bearer|basic|authorization|token|secret|passw|pwd|auth|api[_-]?key|credential)/i;
+/** A next line that looks like nothing but the rest of a raw token. */
+const TOKEN_CONTINUATION_RE = /^\s*[A-Za-z0-9._~+/=%-]{4,}\s*$/;
+
+const REDACTED_LINE = "<redacted-line>";
 
 /** Default bound of a kept CLI stderr tail: last 30 lines, at most 2,000 characters. */
 export const CLI_TAIL_MAX_LINES = 30;
 export const CLI_TAIL_MAX_CHARS = 2000;
 
+/** Removes terminal control sequences so they cannot split a secret past the matchers. */
+export function stripTerminalControls(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .replace(OSC_RE, "")
+    .replace(CSI_RE, "")
+    .replace(ESC_OTHER_RE, "")
+    .replace(CONTROL_RE, "");
+}
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function scrubCliLine(line: string, redactor: Redactor): string {
+  return redactor
+    .scrubText(line)
+    .replace(URL_USERINFO_RE, "$1[REDACTED]@")
+    .replace(QUERY_PARAM_RE, (whole, sep: string, key: string) =>
+      SENSITIVE_QUERY_KEY_RE.test(safeDecode(key)) ? `${sep}${key}=[REDACTED]` : whole,
+    )
+    .replace(JSON_PAIR_RE, '"$1"$2"<redacted>"')
+    .replace(SINGLE_QUOTED_PAIR_RE, "'$1'$2'<redacted>'")
+    .replace(AUTH_HEADER_RE, "$1$2<redacted>")
+    .replace(AUTH_SCHEME_RE, "$1$2<redacted>")
+    .replace(ASSIGNMENT_RE, (whole, name: string, sep: string) =>
+      SENSITIVE_NAME_RE.test(name) ? `${name}${sep}<redacted>` : whole,
+    )
+    .replace(POSTHOG_KEY_RE, "<posthog-key>")
+    .replace(LONG_SECRET_RE, "<redacted-secret>");
+}
+
 /**
- * Bounded, strictly redacted tail of a CLI's stderr, for a failure report (issue #114).
- * Redacts the whole text first and truncates afterwards, so a cut can never expose part of a
- * secret. Beyond `Redactor.scrubText` it removes auth headers, `NAME=value` assignments whose
- * name looks like a credential, PostHog keys (`phc_`/`phx_`/...), and any run of 32 or more
- * token characters (Cloudflare API tokens, hex secrets, account IDs).
+ * Bounded, conservatively redacted tail of a CLI's stderr, for a failure report (issue #114).
+ *
+ * 1. Terminal controls (CSI incl. private modes, OSC, other escapes, C0/C1) are removed first.
+ * 2. A registered literal broken across lines or by whitespace wipes every line it touches.
+ * 3. Each line loses: registered literals and `scrubText` patterns, URL userinfo, sensitive
+ *    query values (keys percent-decoded before the check), JSON or quoted `"name":"value"`
+ *    pairs with escaped quotes, auth headers, `Bearer`/`Basic` values of any length,
+ *    credential-named assignments (incl. bare `KEY`, `PASS`, `PWD`, `AUTH`), PostHog keys, and
+ *    any run of 32 or more token characters.
+ * 4. A token-shaped line right after a line that introduces a credential is wiped.
+ * 5. Only then is the result cut to `maxLines` / `maxChars`, so a cut cannot expose a fragment.
  */
 export function scrubCliTail(
   text: string,
@@ -98,16 +215,17 @@ export function scrubCliTail(
   maxLines: number = CLI_TAIL_MAX_LINES,
   maxChars: number = CLI_TAIL_MAX_CHARS,
 ): string {
-  const scrubbed = redactor
-    .scrubText(text.replace(ANSI_RE, ""))
-    .replace(AUTH_HEADER_RE, "$1: <redacted>")
-    .replace(SECRET_ASSIGN_RE, "$1$2<redacted>")
-    .replace(POSTHOG_KEY_RE, "<posthog-key>")
-    .replace(LONG_SECRET_RE, "<redacted-secret>");
-  const lines = scrubbed
-    .split(/\r?\n/)
-    .map((line) => line.trimEnd())
-    .filter((line) => line.length > 0);
+  const raw = stripTerminalControls(text).split("\n");
+  const wipe = redactor.linesWithSplitLiterals(raw);
+  for (let i = 0; i + 1 < raw.length; i++) {
+    const next = raw[i + 1] as string;
+    if (CREDENTIAL_LEAD_RE.test(raw[i] as string) && TOKEN_CONTINUATION_RE.test(next)) {
+      wipe.add(i + 1);
+    }
+  }
+  const lines = raw
+    .map((line, i) => (wipe.has(i) ? REDACTED_LINE : scrubCliLine(line, redactor).trimEnd()))
+    .filter((line) => line.trim().length > 0);
   const tail = lines.slice(-maxLines).join("\n");
   return tail.length > maxChars ? `…${tail.slice(tail.length - maxChars + 1)}` : tail;
 }

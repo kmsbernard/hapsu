@@ -70,19 +70,28 @@ export const IMPORT_SEED_READ_STAGES: readonly ImportStageId[] = [
 ];
 
 /**
- * Upper bound on what one Check D run can bill, from Cloudflare list prices (Workers Paid,
- * https://developers.cloudflare.com/containers/platform/pricing/, checked 2026-12-10). It is a
- * bound, not a measurement: Cloudflare exposes no per-run bill, and the included monthly
- * allowances (25 GiB-h memory, 375 vCPU-min, 200 GB-h disk, 10M requests, 1M Class A ops) are
- * ignored, so the marginal bill of a run inside them is $0.
+ * Approximate modeled linear usage cost of one Check D run, from Cloudflare list prices (Workers
+ * Paid, https://developers.cloudflare.com/containers/platform/pricing/, checked 2026-12-10).
+ * It is a model, not a measurement and not an invoice upper bound: Cloudflare exposes no
+ * per-run bill.
  *
  * - Container: `ImportContainer` is `standard-2` (1 vCPU, 6 GiB, 12 GB disk) with
- *   `max_instances: 2` (apps/jobs/wrangler.jsonc). Both instances are charged for the whole run
- *   time, CPU as if 100% busy, although it only runs during the import stages.
- * - Fixed allowance for everything that does not scale with runtime, at generous counts:
+ *   `max_instances: 2` (apps/jobs/wrangler.jsonc). Both instances are counted for the whole run
+ *   time, CPU as if 100% busy, although the container only runs during the import stages.
+ * - Fixed allowance for usage that does not scale with runtime, at generous counts:
  *   10k Workers/DO/Workflows requests ($0.003), 10k R2 Class A ($0.045) and Class B ($0.0036)
  *   ops, 1k Data Catalog ops ($0.009), 20 Basin SQL queries at the 10 MB minimum ($0.0005), and
  *   Pipelines sink bytes and R2 storage for a few KB held minutes (~$0). Sum rounded up: $0.07.
+ *
+ * Limitations (why this is not a guaranteed maximum):
+ * - Prices usage linearly. R2 and Durable Objects bill whole units: a run that crosses a 1M R2
+ *   Class A boundary adds a full $4.50 unit by itself.
+ * - Omits Durable Object active duration.
+ * - Ignores the shared monthly account allowances. Whether a run bills $0 depends on the rest of
+ *   the account's usage that month; PoC 5 observed $0 incremental for one week, which is
+ *   historical context, not a guarantee.
+ * - Covers only a run whose teardown left nothing behind. With leftovers, resources keep
+ *   billing after the job ends (a job timeout does not stop them), so the cost is unknown.
  */
 export const CHECK_D_COST_MODEL = {
   containerInstances: 2,
@@ -95,21 +104,70 @@ export const CHECK_D_COST_MODEL = {
   fixedUsd: 0.07,
 } as const;
 
-export const CHECK_D_COST_BASIS =
-  "upper bound at Cloudflare list prices, free allowances ignored: 2x standard-2 container for the whole runtime + $0.07 fixed (requests, R2 ops, catalog ops, Basin SQL); $0 when no instance was created";
+const COST_LIMITS =
+  "not an invoice bound: linear list-price usage only, ignores R2/DO whole-unit billing rounding and shared monthly account allowances, omits DO active duration";
+
+export const CHECK_D_COST_BASIS = `approximate modeled linear usage cost at Cloudflare list prices: 2x standard-2 container for the whole runtime + $0.07 fixed (requests, R2 ops, catalog ops, Basin SQL); ${COST_LIMITS}`;
+export const CHECK_D_COST_BASIS_NO_INSTANCE =
+  "no Cloudflare instance was created; modeled usage cost $0";
+export const CHECK_D_COST_BASIS_TEARDOWN_INCOMPLETE =
+  "unknown: teardown was incomplete, so resources may still be running and their ongoing cost is unbounded";
+export const CHECK_D_COST_BASIS_INVALID_RUNTIME =
+  "unknown: runtime was not a finite, non-negative number";
+
+export interface CheckDCostEstimate {
+  readonly usd: number | null;
+  readonly basis: string;
+}
 
 /**
- * Upper-bound cost in USD of one Check D run that created an instance and ran `runtimeSeconds`.
- * Rounded up at 4 decimals so the bound never rounds down.
+ * Approximate modeled usage cost of one Check D run (see `CHECK_D_COST_MODEL` and its
+ * limitations). `null` means unknown: an invalid runtime (NaN, ±Infinity, negative) or an
+ * incomplete teardown. $0 when no instance was created. Rounded up at 4 decimals.
  */
-export function estimateCheckDCostUsd(runtimeSeconds: number, instanceCreated: boolean): number {
-  if (!instanceCreated) return 0;
+export function estimateCheckDCost(
+  runtimeSeconds: number,
+  instanceCreated: boolean,
+  teardownOk = true,
+): CheckDCostEstimate {
+  if (!Number.isFinite(runtimeSeconds) || runtimeSeconds < 0) {
+    return { usd: null, basis: CHECK_D_COST_BASIS_INVALID_RUNTIME };
+  }
+  if (!instanceCreated) return { usd: 0, basis: CHECK_D_COST_BASIS_NO_INSTANCE };
+  if (!teardownOk) return { usd: null, basis: CHECK_D_COST_BASIS_TEARDOWN_INCOMPLETE };
   const m = CHECK_D_COST_MODEL;
-  const seconds = Math.max(0, runtimeSeconds);
   const perInstanceSecond =
     m.vcpu * m.usdPerVcpuSecond + m.memoryGiB * m.usdPerGiBSecond + m.diskGB * m.usdPerGBSecond;
-  const usd = m.containerInstances * perInstanceSecond * seconds + m.fixedUsd;
-  return Math.ceil(usd * 10_000 - 1e-9) / 10_000;
+  const usd = m.containerInstances * perInstanceSecond * runtimeSeconds + m.fixedUsd;
+  return { usd: Math.ceil(usd * 10_000 - 1e-9) / 10_000, basis: CHECK_D_COST_BASIS };
+}
+
+/** `estimateCheckDCost(...).usd`. */
+export function estimateCheckDCostUsd(
+  runtimeSeconds: number,
+  instanceCreated: boolean,
+  teardownOk = true,
+): number | null {
+  return estimateCheckDCost(runtimeSeconds, instanceCreated, teardownOk).usd;
+}
+
+/**
+ * The Check D verdict from the failed stages and the seed-age preflight. The only place the
+ * runner decides PASS / FAIL / `BLOCKED_STALE_SEED_SUSPECTED`; the rule itself is
+ * `verdictWhenCheckDFails` (harness/import/seed-age.ts).
+ */
+export function classifyCheckDVerdict(input: {
+  readonly ok: boolean;
+  readonly failedStages: readonly ImportStageId[];
+  readonly seedAgeOk: boolean;
+  readonly seedAgeDetail: string;
+}): ImportE2eVerdict {
+  return verdictWhenCheckDFails({
+    seedAgeOk: input.seedAgeOk,
+    seedAgeDetail: input.seedAgeDetail,
+    checkVerdict: input.ok ? "PASS" : "FAIL",
+    seedReadFailed: input.failedStages.some((id) => IMPORT_SEED_READ_STAGES.includes(id)),
+  }) as ImportE2eVerdict;
 }
 
 export type ImportE2eVerdict =
@@ -497,6 +555,11 @@ export async function runImportE2e(
   }): ImportE2eReport => {
     const finishedAt = deps.now();
     const totalDurationMs = Math.max(0, finishedAt.getTime() - startedAt.getTime());
+    const cost = estimateCheckDCost(
+      totalDurationMs / 1000,
+      partial.instance !== null,
+      partial.teardownOk,
+    );
     const rawReport: ImportE2eReport = {
       schema_version: 1,
       check: "check_d",
@@ -511,8 +574,8 @@ export async function runImportE2e(
       total_duration_ms: totalDurationMs,
       measured_runtime_seconds: Number((totalDurationMs / 1000).toFixed(1)),
       approval_ceiling_usd: partial.approvalCeilingUsd,
-      estimated_cost_usd: estimateCheckDCostUsd(totalDurationMs / 1000, partial.instance !== null),
-      estimated_cost_basis: CHECK_D_COST_BASIS,
+      estimated_cost_usd: cost.usd,
+      estimated_cost_basis: cost.basis,
       instance: partial.instance,
       project: config.project,
       failed_stages: partial.failedStages,
@@ -1286,13 +1349,12 @@ export async function runImportE2e(
     ? teardownStage?.status === "pass" && leftovers.length === 0
     : leftovers.length === 0 && teardownStage?.status !== "fail";
   const ok = failedStages.length === 0 && skippedStages.length === 0 && teardownOk;
-  const seedReadFailed = failedStages.some((id) => IMPORT_SEED_READ_STAGES.includes(id));
-  const verdict = verdictWhenCheckDFails({
+  const verdict = classifyCheckDVerdict({
+    ok,
+    failedStages,
     seedAgeOk: pre.ok,
     seedAgeDetail: pre.detail,
-    checkVerdict: ok ? "PASS" : "FAIL",
-    seedReadFailed,
-  }) as ImportE2eVerdict;
+  });
   const suspected = verdict === BLOCKED_STALE_SEED_SUSPECTED;
 
   return finalizeReport({
@@ -1323,7 +1385,7 @@ export function formatImportSummaryMarkdown(report: ImportE2eReport): string {
     `- **Instance:** ${report.instance ? `\`${report.instance}\`` : "_none_"}`,
     `- **Runtime:** ${report.measured_runtime_seconds.toFixed(1)}s`,
     `- **Approval Ceiling:** ${report.approval_ceiling_usd !== null ? `$${report.approval_ceiling_usd}/run` : "_unapproved_"}`,
-    `- **Estimated Cost (upper bound):** ${report.estimated_cost_usd !== null ? `$${report.estimated_cost_usd.toFixed(4)}` : "_none_"}`,
+    `- **Modeled Usage Cost (approximate, not an invoice bound):** ${report.estimated_cost_usd !== null ? `$${report.estimated_cost_usd.toFixed(4)}` : "_unknown_"} — ${report.estimated_cost_basis}`,
     `- **Detail:** ${report.detail}`,
     "",
   ];
