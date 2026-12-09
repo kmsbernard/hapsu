@@ -3,39 +3,39 @@
 export interface EventsRow {
   /** Project resolved from the authenticated write key or webhook token. A convenience label, not a security boundary. Every other ID (event_id, distinct_id, session_id) is unique only within a project. */
   project_id: string;
-  /** The only deduplication key, unique per project_id. The client or webhook source's ID (Segment messageId, PostHog uuid, or a webhook event ID) as sent, or a generated one with a prefix: 'c1:' SHA-256 of an ID longer than 128 characters, 'h1:' deterministic hash of the event content when an event time was sent with no ID, 'r1:' random UUID when neither was sent. A client-issued ID is stored exactly as sent, so it holds whatever the sender put in it. */
+  /** The only deduplication key, unique per project_id. The client or webhook source's ID (Segment messageId, PostHog uuid, Mixpanel $insert_id, or a webhook event ID) as sent, or a generated one with a prefix: 'c1:' SHA-256 of an ID longer than 128 characters, 'h1:' deterministic hash of the event content when an event time was sent with no ID, 'r1:' random UUID when neither was sent. A client-issued ID is stored exactly as sent, so it holds whatever the sender put in it. */
   event_id: string;
   /** Server clock: when the ingest Worker received the request. Cannot be forged by the client. Basis for the clock-correction invariant. */
   received_at: string;
   /** When the event happened: the time to use for analysis. Derived from the client's clock and corrected against the server's (see time_basis). Always within received_at - 30 days and received_at + 5 minutes. */
   occurred_at: string;
-  /** Event time as the sender reported it (Segment originalTimestamp or timestamp, PostHog timestamp, or a webhook source's event timestamp), uncorrected. NULL when none was sent or it was unparseable. Kept for audit; analyse with occurred_at. */
+  /** Event time as the sender reported it (Segment originalTimestamp or timestamp, PostHog timestamp, Mixpanel time / $time, or a webhook source's event timestamp), uncorrected. NULL when none was sent or it was unparseable. Kept for audit; analyse with occurred_at. */
   original_at?: string | null;
-  /** Client clock when the request was sent: the event's own value first, then the batch's. received_at - sent_at is the client's clock skew, which the 'corrected' time_basis removes. NULL when absent or unparseable. */
+  /** Client clock when the request was sent: the event's own value first, then the batch's. received_at - sent_at is the client's clock skew, which the 'corrected' time_basis removes. NULL when absent or unparseable, and always NULL on Mixpanel rows (the protocol has no send time). */
   sent_at?: string | null;
   /** How occurred_at was derived. Rows with reset_future, reset_past or invalid carry the arrival time, not the real event time: exclude them when exact timing matters. */
   time_basis: "corrected" | "client" | "received" | "reset_future" | "reset_past" | "invalid";
   /** Event category, the same six values across all protocols. */
   event_kind: "track" | "screen" | "page" | "identify" | "group" | "alias";
-  /** For track events, the name the client sent (case preserved) or the webhook adapter's mapped name (see the source's guide topic). For the other kinds a fixed constant, never NULL: $screen, $pageview, $identify, $groupidentify, $create_alias. PostHog's SDKs name the events they generate themselves with a leading '$', but an app can use that prefix too, so it is a hint, not a guarantee. */
+  /** For track events, the name the client sent (case preserved) or the webhook adapter's mapped name (see the source's guide topic). For the other kinds a fixed constant, never NULL: $screen, $pageview, $identify, $groupidentify, $create_alias. PostHog's and Mixpanel's SDKs name the events they generate themselves with a leading '$', but an app can use that prefix too, so it is a hint, not a guarantee. */
   event_name: string;
-  /** Name of the screen or page a screen/page event shows: Segment screen/page name, PostHog $screen_name on $screen. NULL on every other kind, on unnamed Segment pages and on PostHog $pageview. The screen a track event happened on is in context.hapsu.current_view_name, and a web page's address in page_host and page_path. */
+  /** Name of the screen or page a screen/page event shows: Segment screen/page name, PostHog $screen_name on $screen, Mixpanel current_page_title on $mp_page_view. NULL on every other kind, on unnamed Segment pages, on PostHog $pageview and on Mixpanel $mp_web_page_view. The screen a track event happened on is in context.hapsu.current_view_name, and a web page's address in page_host and page_path. */
   view_name?: string | null;
-  /** Host of the page the event happened on: lowercase, without port or trailing dot; an IPv6 address in brackets. From the page URL (Segment context.page.url, or a page call's own url property; PostHog $current_url, else $host). Set on every event that carries a page, on any platform: a browser's events, and a server's page calls when it states the page. NULL when the event carries no page, as app events do. */
+  /** Host of the page the event happened on: lowercase, without port or trailing dot; an IPv6 address in brackets. From the page URL (Segment context.page.url, or a page call's own url property; PostHog $current_url, else $host; Mixpanel $current_url). Set on every event that carries a page, on any platform: a browser's events, and a server's page calls when it states the page. NULL when the event carries no page, as app events do. */
   page_host?: string | null;
-  /** Path of the page the event happened on, starting with '/', without query string or fragment. It is the path of the page URL, in the URL parser's one spelling ('/a/../b' is '/b'), so it always goes with page_host; when there is no usable URL it is the path the client states (Segment context.page.path, or a page call's own path property; PostHog $pathname). Set under the same conditions as page_host; a server page call that states only a path has a path and no host. Group by page_host and page_path together: the same path on two hosts is two pages. The full URL is in context.page.url (without its query string when the deployment strips them). */
+  /** Path of the page the event happened on, starting with '/', without query string or fragment. It is the path of the page URL, in the URL parser's one spelling ('/a/../b' is '/b'), so it always goes with page_host; when there is no usable URL it is the path the client states (Segment context.page.path, or a page call's own path property; PostHog $pathname; Mixpanel current_url_path). Set under the same conditions as page_host; a server page call that states only a path has a path and no host. Group by page_host and page_path together: the same path on two hosts is two pages. The full URL is in context.page.url (without its query string when the deployment strips them). */
   page_path?: string | null;
-  /** Host of the referrer as the SDK reports it: lowercase, without port or trailing dot (Segment context.page.referrer; PostHog $referring_domain, else $referrer). NULL when there is none. The two protocols mean different things by it. Segment reports the document the browser came from, so after the first page of a visit it is the site itself. PostHog reports the referrer the visit arrived with and repeats it on every event of that visit. For traffic sources keep rows where it differs from page_host and count visitors, not events. */
+  /** Host of the referrer as the SDK reports it: lowercase, without port or trailing dot (Segment context.page.referrer; PostHog and Mixpanel $referring_domain, else $referrer). NULL when there is none. The two protocols mean different things by it. Segment reports the document the browser came from, so after the first page of a visit it is the site itself. PostHog reports the referrer the visit arrived with and repeats it on every event of that visit. For traffic sources keep rows where it differs from page_host and count visitors, not events. */
   referrer_host?: string | null;
-  /** Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. Webhook sources: see the source's guide topic. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges. */
+  /** Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. Mixpanel: distinct_id (or $distinct_id on /engage), else $user_id, else $identified_id on $identify, else $device:<$device_id>; /groups rows use a synthetic $group:["<$group_key>","<$group_id>"] actor (exclude source_protocol = 'mixpanel' AND event_kind = 'group' when counting users). Webhook sources: see the source's guide topic. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges. */
   distinct_id: string;
   /** Whether distinct_id is an account ID or an anonymous one. Use it to split logged-in from logged-out activity. */
   distinct_id_kind: "user" | "anonymous" | "unknown";
-  /** Account ID, only when the payload states it: Segment userId; PostHog distinct_id on $identify or when $is_identified = true; or a webhook source's account ID (see the source's guide topic). Do not filter on this column alone: PostHog rows are often NULL. Use distinct_id. */
+  /** Account ID, only when the payload states it: Segment userId; PostHog distinct_id on $identify or when $is_identified = true; Mixpanel $user_id (or distinct_id on $identify when not a $device: ID); or a webhook source's account ID (see the source's guide topic). Do not filter on this column alone: PostHog and Mixpanel rows are often NULL. Use distinct_id. */
   user_id?: string | null;
-  /** Anonymous ID, only when the payload states it: Segment anonymousId; PostHog $anon_distinct_id on $identify, or distinct_id when $is_identified = false; or a webhook source's anonymous ID (see the source's guide topic). Do not filter on this column alone. Use distinct_id. */
+  /** Anonymous ID, only when the payload states it: Segment anonymousId; PostHog $anon_distinct_id on $identify, or distinct_id when $is_identified = false; Mixpanel $anon_distinct_id / $anon_id on $identify (non-$device: values from non-server senders are ignored) or $device:<$device_id> on other /track events (NULL on /engage and /groups); or a webhook source's anonymous ID (see the source's guide topic). Do not filter on this column alone. Use distinct_id. */
   anonymous_id?: string | null;
-  /** Session ID as the client states it: PostHog $session_id, Segment context.sessionId. Segment's SDKs send none by default, so Segment rows are NULL unless the app sets that path. */
+  /** Session ID as the client states it: PostHog $session_id, Segment context.sessionId. Segment's SDKs send none by default, so Segment rows are NULL unless the app sets that path. Always NULL on Mixpanel rows. */
   session_id?: string | null;
   /** Where the event was sent from. Never NULL: server traffic is 'server'. */
   platform: "ios" | "android" | "web" | "server" | "unknown";
@@ -45,19 +45,19 @@ export interface EventsRow {
   os_version?: string | null;
   /** App version as the SDK reports it. A string: compare for equality, not order. NULL for server events. */
   app_version?: string | null;
-  /** ISO 3166-1 alpha-2, uppercase. On SDK rows, taken from the network location of the client's request and set only for known client SDKs (NULL for server SDKs, unrecognised senders, Tor and unknown locations, and PostHog events with $geoip_disable = true; region and city are in context.hapsu.geo). On webhook rows, never taken from the request location; filled only when the delivery itself states a country (see the source's guide topic). */
+  /** ISO 3166-1 alpha-2, uppercase. On SDK rows, taken from the network location of the client's request and set only for known client SDKs (NULL for server SDKs, unrecognised senders, Tor and unknown locations, PostHog events with $geoip_disable = true, and Mixpanel requests with ip=0; region and city are in context.hapsu.geo). On webhook rows, never taken from the request location; filled only when the delivery itself states a country (see the source's guide topic). */
   country_code?: string | null;
-  /** Event properties as a JSON object ({} when absent), as the client or webhook source sent them. Stored as a string: use json_get_str / json_get_int / json_get_float / json_get_bool by value type; json_get_str returns NULL for numeric values. PostHog keys that have a documented context path (device, OS, app, library, page, campaign, groups) are moved there and are not here (when two keys map to one path, as $os_name and $os do, the first is moved and the other stays); $set is moved to traits, except on a group event, where it stays. PostHog's $ip is never kept here. Webhook sources keep the event payload fields not promoted to columns or traits (see the source's guide topic). Hapsu does not inspect an app's own properties. */
+  /** Event properties as a JSON object ({} when absent), as the client or webhook source sent them. Stored as a string: use json_get_str / json_get_int / json_get_float / json_get_bool by value type; json_get_str returns NULL for numeric values. PostHog and Mixpanel keys that have a documented context path (device, OS, app, library, page, campaign, groups) are moved there and are not here (when two PostHog keys map to one path, as $os_name and $os do, the first is moved and the other stays); $set is moved to traits (except PostHog $set on a group event, where it stays), while other update operations ($set_once, $unset, Mixpanel $add/$append/$union/$remove/$delete) stay here. PostHog's $ip and Mixpanel's ip / $ip are never kept here. Webhook sources keep the event payload fields not promoted to columns or traits (see the source's guide topic). Hapsu does not inspect an app's own properties. */
   properties: Record<string, unknown>;
-  /** Attributes the event sets on the user or group, as a change, not the current state. On a group event they are the group's attributes (Segment group traits, PostHog $group_set); on every other event the user's (Segment identify traits, PostHog $set, or a webhook source's customer attributes — see the source's guide topic). PostHog $set_once and $unset stay in properties. Commonly holds names and e-mail addresses. */
+  /** Attributes the event sets on the user or group, as a change, not the current state. On a group event they are the group's attributes (Segment group traits, PostHog $group_set, Mixpanel /groups $set); on every other event the user's (Segment identify traits, PostHog $set, Mixpanel /engage $set, or a webhook source's customer attributes — see the source's guide topic). PostHog $set_once and $unset and non-$set Mixpanel profile/group operations stay in properties. Commonly holds names and e-mail addresses. */
   traits?: Record<string, unknown> | null;
-  /** Where and how the event was sent, as a JSON object ({} when absent). All adapters use Segment's paths, listed under paths; hapsu.* holds what Hapsu defines or adds itself and cannot be set by a client. Values are as the SDK or source sent them and are not validated. A null segment or posthog source means that protocol's SDKs do not fill the path. PostHog rows hold only the listed paths; webhook rows set library.* (and ip when IP collection is on); Segment rows hold the client's whole context object except traits, so other keys, and listed paths the SDK does not fill, may be present. Three deployment settings decide what personal data is kept: an IP address is stored only when the deployment turns collection on (off by default), the User-Agent unless it turns that off, and URLs with their query strings unless it strips them. */
+  /** Where and how the event was sent, as a JSON object ({} when absent). All adapters use Segment's paths, listed under paths; hapsu.* holds what Hapsu defines or adds itself and cannot be set by a client. Values are as the SDK or source sent them and are not validated. A null segment, posthog or mixpanel source means that protocol's SDKs do not fill the path. PostHog and Mixpanel rows hold only the listed paths; webhook rows set library.* (and ip when IP collection is on); Segment rows hold the client's whole context object except traits, so other keys, and listed paths the SDK does not fill, may be present. Three deployment settings decide what personal data is kept: an IP address is stored only when the deployment turns collection on (off by default), the User-Agent unless it turns that off, and URLs with their query strings unless it strips them. */
   context: Record<string, unknown>;
   /** Protocol or webhook source the event arrived on. Decides which source fields the other columns were mapped from. SDK protocols accept public write keys; webhook sources such as 'revenuecat' accept only their dedicated webhook token. */
-  source_protocol: "segment" | "posthog" | "revenuecat";
-  /** Sending library or webhook adapter name (Segment context.library.name, PostHog $lib, or '<source>-webhook' for webhook sources). NULL for direct HTTP calls. */
+  source_protocol: "segment" | "posthog" | "mixpanel" | "revenuecat";
+  /** Sending library or webhook adapter name (Segment context.library.name, PostHog $lib, Mixpanel mp_lib on /track, or '<source>-webhook' for webhook sources). NULL for direct HTTP calls and Mixpanel /engage or /groups records. */
   sdk_name?: string | null;
-  /** Sending library version (or webhook API version). NULL for direct HTTP calls. */
+  /** Sending library version (or webhook API version). NULL for direct HTTP calls and Mixpanel /engage or /groups records. */
   sdk_version?: string | null;
   /** Version of the mapping rules that produced the row. It increases when the way source fields map to these columns changes, so rows with different versions may differ in how a column was filled. */
   normalization_version: number;
@@ -66,9 +66,9 @@ export interface EventsRow {
 export interface IdentityEdgesRow {
   /** Project of the source event. IDs are unique only within a project: always match project_id together with from_id / to_id. */
   project_id: string;
-  /** The ID being linked. For identify and observed edges, the anonymous ID; joins to events.distinct_id. For alias edges the direction is the protocol's own and must not be read as anonymous to account: Segment gives previousId here, PostHog the event's alias property (with posthog-python's alias(previous_id, distinct_id) that is the new ID). */
+  /** The ID being linked. For identify and observed edges, the anonymous ID; joins to events.distinct_id. For alias edges the direction is the protocol's own and must not be read as anonymous to account: Segment gives previousId here, PostHog the event's alias property (with posthog-python's alias(previous_id, distinct_id) that is the new ID), and Mixpanel the event's distinct_id (existing ID). */
   from_id: string;
-  /** For identify and observed edges, the account ID that from_id belongs to. For alias edges the other ID of the pair: on Segment the event's userId, else its anonymousId; on PostHog its distinct_id (with posthog-python's alias() the previous ID). Never equal to from_id. A value starting with 'hapsu:erased:' is the placeholder of a user deleted on request, not a person. */
+  /** For identify and observed edges, the account ID that from_id belongs to. For alias edges the other ID of the pair: on Segment the event's userId, else its anonymousId; on PostHog its distinct_id (with posthog-python's alias() the previous ID); on Mixpanel its alias property (new name). Never equal to from_id. A value starting with 'hapsu:erased:' is the placeholder of a user deleted on request, not a person. */
   to_id: string;
   /** Server receive time of the source event. Decides which link came first, because the client cannot forge it. */
   received_at: string;
@@ -79,7 +79,7 @@ export interface IdentityEdgesRow {
   /** How the link was stated. The standard merge uses identify and observed only. */
   edge_type: "identify" | "observed" | "alias";
   /** Protocol the source event arrived on. */
-  source_protocol: "segment" | "posthog";
+  source_protocol: "segment" | "posthog" | "mixpanel";
   /** Version of the mapping rules that produced the row, the same as on the source event. */
   normalization_version: number;
 }
@@ -115,7 +115,7 @@ export const TABLES = {
         "maxLength": 128,
         "pii": "free_form",
         "example": "019ac2f4-6d1e-7c3a-9b0e-4f5a6b7c8d9e",
-        "description": "The only deduplication key, unique per project_id. The client or webhook source's ID (Segment messageId, PostHog uuid, or a webhook event ID) as sent, or a generated one with a prefix: 'c1:' SHA-256 of an ID longer than 128 characters, 'h1:' deterministic hash of the event content when an event time was sent with no ID, 'r1:' random UUID when neither was sent. A client-issued ID is stored exactly as sent, so it holds whatever the sender put in it."
+        "description": "The only deduplication key, unique per project_id. The client or webhook source's ID (Segment messageId, PostHog uuid, Mixpanel $insert_id, or a webhook event ID) as sent, or a generated one with a prefix: 'c1:' SHA-256 of an ID longer than 128 characters, 'h1:' deterministic hash of the event content when an event time was sent with no ID, 'r1:' random UUID when neither was sent. A client-issued ID is stored exactly as sent, so it holds whatever the sender put in it."
       },
       {
         "name": "received_at",
@@ -139,7 +139,7 @@ export const TABLES = {
         "required": false,
         "pii": "none",
         "example": "2026-11-29T08:14:57.902000Z",
-        "description": "Event time as the sender reported it (Segment originalTimestamp or timestamp, PostHog timestamp, or a webhook source's event timestamp), uncorrected. NULL when none was sent or it was unparseable. Kept for audit; analyse with occurred_at."
+        "description": "Event time as the sender reported it (Segment originalTimestamp or timestamp, PostHog timestamp, Mixpanel time / $time, or a webhook source's event timestamp), uncorrected. NULL when none was sent or it was unparseable. Kept for audit; analyse with occurred_at."
       },
       {
         "name": "sent_at",
@@ -147,7 +147,7 @@ export const TABLES = {
         "required": false,
         "pii": "none",
         "example": "2026-11-29T08:15:02.200000Z",
-        "description": "Client clock when the request was sent: the event's own value first, then the batch's. received_at - sent_at is the client's clock skew, which the 'corrected' time_basis removes. NULL when absent or unparseable."
+        "description": "Client clock when the request was sent: the event's own value first, then the batch's. received_at - sent_at is the client's clock skew, which the 'corrected' time_basis removes. NULL when absent or unparseable, and always NULL on Mixpanel rows (the protocol has no send time)."
       },
       {
         "name": "time_basis",
@@ -186,12 +186,12 @@ export const TABLES = {
           "alias"
         ],
         "enumDescriptions": {
-          "track": "A named action. Segment track calls, every PostHog event that is not one of the five kinds below (which includes PostHog's own $-prefixed events), and webhook source events.",
-          "screen": "A mobile screen view (Segment screen, PostHog $screen). The screen is in view_name.",
-          "page": "A web page view (Segment page, PostHog $pageview).",
-          "identify": "Links an anonymous ID to an account and/or sets user attributes in traits (Segment identify, PostHog $identify).",
-          "group": "Describes a group such as a company: its ID is in context.groupId and its attributes in traits (Segment group, PostHog $groupidentify). A Segment group call also says the actor belongs to the group; a PostHog one only updates the group, and membership is stated by context.hapsu.groups on the actor's other events.",
-          "alias": "Declares that two IDs are the same actor (Segment alias, PostHog $create_alias). Recorded, but not used by the standard identity merge."
+          "track": "A named action. Segment track calls, every PostHog or Mixpanel /track event that is not one of the five kinds below (which includes $-prefixed SDK events), and webhook source events.",
+          "screen": "A mobile screen view (Segment screen, PostHog $screen, Mixpanel $mp_page_view). The screen is in view_name.",
+          "page": "A web page view (Segment page, PostHog $pageview, Mixpanel $mp_web_page_view).",
+          "identify": "Links an anonymous ID to an account and/or sets user attributes in traits (Segment identify, PostHog $identify, Mixpanel $identify and /engage profile updates).",
+          "group": "Describes a group such as a company: its ID is in context.groupId and its attributes in traits (Segment group, PostHog $groupidentify, Mixpanel /groups updates). A Segment group call also says the actor belongs to the group; PostHog and Mixpanel group rows only update the group (PostHog states membership via context.hapsu.groups on the actor's other events).",
+          "alias": "Declares that two IDs are the same actor (Segment alias, PostHog $create_alias, Mixpanel $create_alias). Recorded, but not used by the standard identity merge."
         },
         "pii": "none",
         "example": "track",
@@ -203,7 +203,7 @@ export const TABLES = {
         "required": true,
         "pii": "none",
         "example": "Order Completed",
-        "description": "For track events, the name the client sent (case preserved) or the webhook adapter's mapped name (see the source's guide topic). For the other kinds a fixed constant, never NULL: $screen, $pageview, $identify, $groupidentify, $create_alias. PostHog's SDKs name the events they generate themselves with a leading '$', but an app can use that prefix too, so it is a hint, not a guarantee."
+        "description": "For track events, the name the client sent (case preserved) or the webhook adapter's mapped name (see the source's guide topic). For the other kinds a fixed constant, never NULL: $screen, $pageview, $identify, $groupidentify, $create_alias. PostHog's and Mixpanel's SDKs name the events they generate themselves with a leading '$', but an app can use that prefix too, so it is a hint, not a guarantee."
       },
       {
         "name": "view_name",
@@ -211,7 +211,7 @@ export const TABLES = {
         "required": false,
         "pii": "free_form",
         "example": "Checkout",
-        "description": "Name of the screen or page a screen/page event shows: Segment screen/page name, PostHog $screen_name on $screen. NULL on every other kind, on unnamed Segment pages and on PostHog $pageview. The screen a track event happened on is in context.hapsu.current_view_name, and a web page's address in page_host and page_path."
+        "description": "Name of the screen or page a screen/page event shows: Segment screen/page name, PostHog $screen_name on $screen, Mixpanel current_page_title on $mp_page_view. NULL on every other kind, on unnamed Segment pages, on PostHog $pageview and on Mixpanel $mp_web_page_view. The screen a track event happened on is in context.hapsu.current_view_name, and a web page's address in page_host and page_path."
       },
       {
         "name": "page_host",
@@ -220,7 +220,7 @@ export const TABLES = {
         "maxLength": 253,
         "pii": "quasi_identifier",
         "example": "app.example.com",
-        "description": "Host of the page the event happened on: lowercase, without port or trailing dot; an IPv6 address in brackets. From the page URL (Segment context.page.url, or a page call's own url property; PostHog $current_url, else $host). Set on every event that carries a page, on any platform: a browser's events, and a server's page calls when it states the page. NULL when the event carries no page, as app events do."
+        "description": "Host of the page the event happened on: lowercase, without port or trailing dot; an IPv6 address in brackets. From the page URL (Segment context.page.url, or a page call's own url property; PostHog $current_url, else $host; Mixpanel $current_url). Set on every event that carries a page, on any platform: a browser's events, and a server's page calls when it states the page. NULL when the event carries no page, as app events do."
       },
       {
         "name": "page_path",
@@ -228,7 +228,7 @@ export const TABLES = {
         "required": false,
         "pii": "free_form",
         "example": "/pricing",
-        "description": "Path of the page the event happened on, starting with '/', without query string or fragment. It is the path of the page URL, in the URL parser's one spelling ('/a/../b' is '/b'), so it always goes with page_host; when there is no usable URL it is the path the client states (Segment context.page.path, or a page call's own path property; PostHog $pathname). Set under the same conditions as page_host; a server page call that states only a path has a path and no host. Group by page_host and page_path together: the same path on two hosts is two pages. The full URL is in context.page.url (without its query string when the deployment strips them)."
+        "description": "Path of the page the event happened on, starting with '/', without query string or fragment. It is the path of the page URL, in the URL parser's one spelling ('/a/../b' is '/b'), so it always goes with page_host; when there is no usable URL it is the path the client states (Segment context.page.path, or a page call's own path property; PostHog $pathname; Mixpanel current_url_path). Set under the same conditions as page_host; a server page call that states only a path has a path and no host. Group by page_host and page_path together: the same path on two hosts is two pages. The full URL is in context.page.url (without its query string when the deployment strips them)."
       },
       {
         "name": "referrer_host",
@@ -237,7 +237,7 @@ export const TABLES = {
         "maxLength": 253,
         "pii": "quasi_identifier",
         "example": "www.google.com",
-        "description": "Host of the referrer as the SDK reports it: lowercase, without port or trailing dot (Segment context.page.referrer; PostHog $referring_domain, else $referrer). NULL when there is none. The two protocols mean different things by it. Segment reports the document the browser came from, so after the first page of a visit it is the site itself. PostHog reports the referrer the visit arrived with and repeats it on every event of that visit. For traffic sources keep rows where it differs from page_host and count visitors, not events."
+        "description": "Host of the referrer as the SDK reports it: lowercase, without port or trailing dot (Segment context.page.referrer; PostHog and Mixpanel $referring_domain, else $referrer). NULL when there is none. The two protocols mean different things by it. Segment reports the document the browser came from, so after the first page of a visit it is the site itself. PostHog reports the referrer the visit arrived with and repeats it on every event of that visit. For traffic sources keep rows where it differs from page_host and count visitors, not events."
       },
       {
         "name": "distinct_id",
@@ -246,7 +246,7 @@ export const TABLES = {
         "maxLength": 200,
         "pii": "identifier",
         "example": "user-42",
-        "description": "Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. Webhook sources: see the source's guide topic. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges."
+        "description": "Primary actor identifier, unique per project_id, and the only column to use for user filters, aggregation and joins. Segment: userId, else anonymousId. PostHog: distinct_id. Mixpanel: distinct_id (or $distinct_id on /engage), else $user_id, else $identified_id on $identify, else $device:<$device_id>; /groups rows use a synthetic $group:[\"<$group_key>\",\"<$group_id>\"] actor (exclude source_protocol = 'mixpanel' AND event_kind = 'group' when counting users). Webhook sources: see the source's guide topic. One person usually has several values (an anonymous ID before login, an account ID after): to count or follow people rather than IDs, merge through identity_edges."
       },
       {
         "name": "distinct_id_kind",
@@ -258,9 +258,9 @@ export const TABLES = {
           "unknown"
         ],
         "enumDescriptions": {
-          "user": "distinct_id is an account ID: Segment userId was present, the PostHog event is $identify or carries $is_identified = true, or a webhook source identified an account ID.",
-          "anonymous": "distinct_id is an anonymous (device, browser, or service-generated anonymous) ID: Segment anonymousId without userId, PostHog $is_identified = false, or a webhook source's anonymous ID.",
-          "unknown": "A PostHog event without $is_identified, or a webhook event whose actor came from an external ID whose role cannot be told. Never occurs on Segment rows."
+          "user": "distinct_id is an account ID: Segment userId was present, the PostHog event is $identify or carries $is_identified = true, a Mixpanel non-$device: ID on $identify or matching $user_id, or a webhook source identified an account ID.",
+          "anonymous": "distinct_id is an anonymous (device, browser, or service-generated anonymous) ID: Segment anonymousId without userId, PostHog $is_identified = false, a Mixpanel $device: ID, or a webhook source's anonymous ID.",
+          "unknown": "A PostHog event without $is_identified, a Mixpanel /groups row or non-$device: ID that is neither $identify nor $user_id, or a webhook event whose actor came from an external ID whose role cannot be told. Never occurs on Segment rows."
         },
         "pii": "none",
         "example": "user",
@@ -273,7 +273,7 @@ export const TABLES = {
         "maxLength": 200,
         "pii": "identifier",
         "example": "user-42",
-        "description": "Account ID, only when the payload states it: Segment userId; PostHog distinct_id on $identify or when $is_identified = true; or a webhook source's account ID (see the source's guide topic). Do not filter on this column alone: PostHog rows are often NULL. Use distinct_id."
+        "description": "Account ID, only when the payload states it: Segment userId; PostHog distinct_id on $identify or when $is_identified = true; Mixpanel $user_id (or distinct_id on $identify when not a $device: ID); or a webhook source's account ID (see the source's guide topic). Do not filter on this column alone: PostHog and Mixpanel rows are often NULL. Use distinct_id."
       },
       {
         "name": "anonymous_id",
@@ -282,7 +282,7 @@ export const TABLES = {
         "maxLength": 200,
         "pii": "identifier",
         "example": "0c9f2b7e-51d4-4c1a-8a3e-7d2f9b6e4a10",
-        "description": "Anonymous ID, only when the payload states it: Segment anonymousId; PostHog $anon_distinct_id on $identify, or distinct_id when $is_identified = false; or a webhook source's anonymous ID (see the source's guide topic). Do not filter on this column alone. Use distinct_id."
+        "description": "Anonymous ID, only when the payload states it: Segment anonymousId; PostHog $anon_distinct_id on $identify, or distinct_id when $is_identified = false; Mixpanel $anon_distinct_id / $anon_id on $identify (non-$device: values from non-server senders are ignored) or $device:<$device_id> on other /track events (NULL on /engage and /groups); or a webhook source's anonymous ID (see the source's guide topic). Do not filter on this column alone. Use distinct_id."
       },
       {
         "name": "session_id",
@@ -290,7 +290,7 @@ export const TABLES = {
         "required": false,
         "pii": "quasi_identifier",
         "example": "019ac2f4-5b00-7e11-a2c4-1d3e5f7a9b0c",
-        "description": "Session ID as the client states it: PostHog $session_id, Segment context.sessionId. Segment's SDKs send none by default, so Segment rows are NULL unless the app sets that path."
+        "description": "Session ID as the client states it: PostHog $session_id, Segment context.sessionId. Segment's SDKs send none by default, so Segment rows are NULL unless the app sets that path. Always NULL on Mixpanel rows."
       },
       {
         "name": "platform",
@@ -304,11 +304,11 @@ export const TABLES = {
           "unknown"
         ],
         "enumDescriptions": {
-          "ios": "A client whose device OS is iOS or iPadOS, or Segment's native iOS library.",
-          "android": "A client whose device OS is Android, or Segment's native Android library.",
-          "web": "A browser SDK on any device OS (Segment analytics.js / analytics-next, PostHog's web library). The OS is in os_name.",
-          "server": "A known server SDK (for example analytics-python, posthog-python) or a webhook source. Device columns are NULL; country_code is NULL for server SDKs, while a webhook source may fill it from the delivery itself.",
-          "unknown": "None of the above: a direct HTTP call, an unlisted library, or a client on another OS such as a desktop app."
+          "ios": "A client whose device OS is iOS or iPadOS, or Segment's or Mixpanel's native iOS library.",
+          "android": "A client whose device OS is Android, or Segment's or Mixpanel's native Android library.",
+          "web": "A browser SDK on any device OS (Segment analytics.js / analytics-next, PostHog's web library, Mixpanel web). The OS is in os_name.",
+          "server": "A known server SDK (for example analytics-python, posthog-python, Mixpanel Python) or a webhook source. Device columns are NULL; country_code is NULL for server SDKs, while a webhook source may fill it from the delivery itself.",
+          "unknown": "None of the above: a direct HTTP call, an unlisted library, a Mixpanel /engage or /groups record, or a client on another OS such as a desktop app."
         },
         "pii": "none",
         "example": "ios",
@@ -345,7 +345,7 @@ export const TABLES = {
         "maxLength": 2,
         "pii": "quasi_identifier",
         "example": "KR",
-        "description": "ISO 3166-1 alpha-2, uppercase. On SDK rows, taken from the network location of the client's request and set only for known client SDKs (NULL for server SDKs, unrecognised senders, Tor and unknown locations, and PostHog events with $geoip_disable = true; region and city are in context.hapsu.geo). On webhook rows, never taken from the request location; filled only when the delivery itself states a country (see the source's guide topic)."
+        "description": "ISO 3166-1 alpha-2, uppercase. On SDK rows, taken from the network location of the client's request and set only for known client SDKs (NULL for server SDKs, unrecognised senders, Tor and unknown locations, PostHog events with $geoip_disable = true, and Mixpanel requests with ip=0; region and city are in context.hapsu.geo). On webhook rows, never taken from the request location; filled only when the delivery itself states a country (see the source's guide topic)."
       },
       {
         "name": "properties",
@@ -359,7 +359,7 @@ export const TABLES = {
           "currency": "USD",
           "quantity": 2
         },
-        "description": "Event properties as a JSON object ({} when absent), as the client or webhook source sent them. Stored as a string: use json_get_str / json_get_int / json_get_float / json_get_bool by value type; json_get_str returns NULL for numeric values. PostHog keys that have a documented context path (device, OS, app, library, page, campaign, groups) are moved there and are not here (when two keys map to one path, as $os_name and $os do, the first is moved and the other stays); $set is moved to traits, except on a group event, where it stays. PostHog's $ip is never kept here. Webhook sources keep the event payload fields not promoted to columns or traits (see the source's guide topic). Hapsu does not inspect an app's own properties."
+        "description": "Event properties as a JSON object ({} when absent), as the client or webhook source sent them. Stored as a string: use json_get_str / json_get_int / json_get_float / json_get_bool by value type; json_get_str returns NULL for numeric values. PostHog and Mixpanel keys that have a documented context path (device, OS, app, library, page, campaign, groups) are moved there and are not here (when two PostHog keys map to one path, as $os_name and $os do, the first is moved and the other stays); $set is moved to traits (except PostHog $set on a group event, where it stays), while other update operations ($set_once, $unset, Mixpanel $add/$append/$union/$remove/$delete) stay here. PostHog's $ip and Mixpanel's ip / $ip are never kept here. Webhook sources keep the event payload fields not promoted to columns or traits (see the source's guide topic). Hapsu does not inspect an app's own properties."
       },
       {
         "name": "traits",
@@ -372,7 +372,7 @@ export const TABLES = {
           "plan": "pro",
           "company": "Acme"
         },
-        "description": "Attributes the event sets on the user or group, as a change, not the current state. On a group event they are the group's attributes (Segment group traits, PostHog $group_set); on every other event the user's (Segment identify traits, PostHog $set, or a webhook source's customer attributes — see the source's guide topic). PostHog $set_once and $unset stay in properties. Commonly holds names and e-mail addresses."
+        "description": "Attributes the event sets on the user or group, as a change, not the current state. On a group event they are the group's attributes (Segment group traits, PostHog $group_set, Mixpanel /groups $set); on every other event the user's (Segment identify traits, PostHog $set, Mixpanel /engage $set, or a webhook source's customer attributes — see the source's guide topic). PostHog $set_once and $unset and non-$set Mixpanel profile/group operations stay in properties. Commonly holds names and e-mail addresses."
       },
       {
         "name": "context",
@@ -408,13 +408,14 @@ export const TABLES = {
             }
           }
         },
-        "description": "Where and how the event was sent, as a JSON object ({} when absent). All adapters use Segment's paths, listed under paths; hapsu.* holds what Hapsu defines or adds itself and cannot be set by a client. Values are as the SDK or source sent them and are not validated. A null segment or posthog source means that protocol's SDKs do not fill the path. PostHog rows hold only the listed paths; webhook rows set library.* (and ip when IP collection is on); Segment rows hold the client's whole context object except traits, so other keys, and listed paths the SDK does not fill, may be present. Three deployment settings decide what personal data is kept: an IP address is stored only when the deployment turns collection on (off by default), the User-Agent unless it turns that off, and URLs with their query strings unless it strips them.",
+        "description": "Where and how the event was sent, as a JSON object ({} when absent). All adapters use Segment's paths, listed under paths; hapsu.* holds what Hapsu defines or adds itself and cannot be set by a client. Values are as the SDK or source sent them and are not validated. A null segment, posthog or mixpanel source means that protocol's SDKs do not fill the path. PostHog and Mixpanel rows hold only the listed paths; webhook rows set library.* (and ip when IP collection is on); Segment rows hold the client's whole context object except traits, so other keys, and listed paths the SDK does not fill, may be present. Three deployment settings decide what personal data is kept: an IP address is stored only when the deployment turns collection on (off by default), the User-Agent unless it turns that off, and URLs with their query strings unless it strips them.",
         "paths": [
           {
             "path": "os.name",
             "type": "string",
             "segment": "context.os.name",
             "posthog": "$os_name, else $os",
+            "mixpanel": "$os",
             "description": "Device OS name in the SDK's own casing. The os_name column is the lowercased form."
           },
           {
@@ -422,6 +423,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.os.version",
             "posthog": "$os_version",
+            "mixpanel": "$os_version",
             "description": "Device OS version. Also the os_version column."
           },
           {
@@ -429,6 +431,7 @@ export const TABLES = {
             "type": "string",
             "segment": null,
             "posthog": "$os_distro",
+            "mixpanel": null,
             "description": "Linux distribution of a server host."
           },
           {
@@ -436,6 +439,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.app.name",
             "posthog": "$app_name",
+            "mixpanel": null,
             "description": "App display name."
           },
           {
@@ -443,6 +447,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.app.version",
             "posthog": "$app_version",
+            "mixpanel": "$app_version_string",
             "description": "App version. Also the app_version column."
           },
           {
@@ -450,6 +455,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.app.build",
             "posthog": "$app_build",
+            "mixpanel": "$app_build_number",
             "description": "App build number."
           },
           {
@@ -457,6 +463,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.app.namespace",
             "posthog": "$app_namespace",
+            "mixpanel": null,
             "description": "Bundle ID or package name."
           },
           {
@@ -464,6 +471,7 @@ export const TABLES = {
             "type": "string",
             "segment": null,
             "posthog": "$app_language",
+            "mixpanel": null,
             "description": "The app's UI language."
           },
           {
@@ -471,6 +479,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.device.id",
             "posthog": "$device_id",
+            "mixpanel": "$device_id",
             "pii": "identifier",
             "description": "Device or install identifier."
           },
@@ -479,6 +488,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.device.type",
             "posthog": null,
+            "mixpanel": null,
             "description": "Device platform as Segment's SDKs report it, for example 'ios' or 'android'. PostHog's device class is a different vocabulary and lives in hapsu.device_class."
           },
           {
@@ -486,6 +496,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.device.manufacturer",
             "posthog": "$device_manufacturer",
+            "mixpanel": "$manufacturer",
             "description": "Device maker."
           },
           {
@@ -493,6 +504,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.device.model",
             "posthog": "$device_model",
+            "mixpanel": "$model",
             "description": "Device model identifier."
           },
           {
@@ -500,6 +512,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.device.name",
             "posthog": "$device_name",
+            "mixpanel": null,
             "description": "Device name as the OS reports it."
           },
           {
@@ -507,6 +520,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.locale",
             "posthog": "$locale",
+            "mixpanel": null,
             "description": "Device locale, for example 'ko-KR'."
           },
           {
@@ -514,6 +528,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.timezone",
             "posthog": "$timezone",
+            "mixpanel": null,
             "description": "IANA time zone of the device, for example 'Asia/Seoul'."
           },
           {
@@ -521,6 +536,7 @@ export const TABLES = {
             "type": "number",
             "segment": "context.screen.width",
             "posthog": "$screen_width",
+            "mixpanel": "$screen_width",
             "description": "Screen width."
           },
           {
@@ -528,6 +544,7 @@ export const TABLES = {
             "type": "number",
             "segment": "context.screen.height",
             "posthog": "$screen_height",
+            "mixpanel": "$screen_height",
             "description": "Screen height."
           },
           {
@@ -535,6 +552,7 @@ export const TABLES = {
             "type": "number",
             "segment": "context.screen.density",
             "posthog": "$screen_density",
+            "mixpanel": null,
             "description": "Screen pixel density."
           },
           {
@@ -542,6 +560,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.library.name",
             "posthog": "$lib",
+            "mixpanel": "mp_lib",
             "description": "Sending SDK. Also the sdk_name column."
           },
           {
@@ -549,6 +568,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.library.version",
             "posthog": "$lib_version",
+            "mixpanel": "$lib_version",
             "description": "Sending SDK version. Also the sdk_version column."
           },
           {
@@ -556,21 +576,24 @@ export const TABLES = {
             "type": "string",
             "segment": "groupId (top level)",
             "posthog": "$group_key on $groupidentify",
-            "description": "The group a group event describes. On other Segment events, the group the client attached. Segment groups are untyped; a PostHog group's type is in hapsu.group_type."
+            "mixpanel": "$group_id on /groups",
+            "description": "The group a group event describes. On other Segment events, the group the client attached. Segment groups are untyped; a PostHog or Mixpanel group's type is in hapsu.group_type."
           },
           {
             "path": "previousId",
             "type": "string",
             "segment": "previousId (top level)",
             "posthog": null,
+            "mixpanel": null,
             "pii": "identifier",
-            "description": "The ID an alias event replaces. PostHog keeps it in properties.alias."
+            "description": "The ID an alias event replaces. PostHog keeps it in properties.alias; Mixpanel keeps its new alias in properties.alias."
           },
           {
             "path": "category",
             "type": "string",
             "segment": "category (top level)",
             "posthog": null,
+            "mixpanel": null,
             "description": "Category of a page or screen call."
           },
           {
@@ -578,6 +601,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.ip, else the request's address (client SDKs)",
             "posthog": "$ip, else the request's address (client SDKs)",
+            "mixpanel": "ip (/track) or $ip (/engage, /groups), else the request's address (client SDKs without ip=0)",
             "pii": "identifier",
             "description": "IP address. Present only when the deployment collects IP addresses, which is off by default. It is the address the payload states, or for events from a client SDK the address the request came from; a server SDK's own address is never used."
           },
@@ -586,6 +610,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.userAgent",
             "posthog": "$raw_user_agent",
+            "mixpanel": null,
             "pii": "quasi_identifier",
             "description": "Browser User-Agent string. Absent when the deployment turns User-Agent collection off."
           },
@@ -594,6 +619,7 @@ export const TABLES = {
             "type": "object",
             "segment": "context.userAgentData",
             "posthog": null,
+            "mixpanel": null,
             "pii": "quasi_identifier",
             "description": "User-Agent client hints (brands, mobile, platform), sent by Chromium browsers only. Absent when the deployment turns User-Agent collection off."
           },
@@ -602,6 +628,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.sessionId",
             "posthog": null,
+            "mixpanel": null,
             "description": "Session ID set by the app. The source of the session_id column for Segment."
           },
           {
@@ -609,6 +636,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.page.url",
             "posthog": "$current_url",
+            "mixpanel": "$current_url",
             "description": "Full URL of the page, as the SDK reports it. On a Segment page call that states a path or a search of its own that the URL does not already have (a virtual page view), an http(s) URL is rewritten to that path and query on the same origin; any other URL is left as it is. Includes the query string unless the deployment strips query strings."
           },
           {
@@ -616,6 +644,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.page.path",
             "posthog": "$pathname",
+            "mixpanel": "current_url_path",
             "description": "Path of the page as the SDK reports it. Usually the same as the page_path column, but not always: page_path is taken from the page URL, while this is the SDK's own value, which can be a logical or unmasked path the URL does not have (PostHog $pathname beside a masked $current_url) or the browser's path beside a canonical link's URL (Segment). Group pages by the column."
           },
           {
@@ -623,6 +652,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.page.referrer",
             "posthog": "$referrer",
+            "mixpanel": "$referrer",
             "description": "Full URL of the referrer, with the same per-protocol meaning as the referrer_host column. Absent when there is none."
           },
           {
@@ -630,13 +660,15 @@ export const TABLES = {
             "type": "string",
             "segment": "context.page.title",
             "posthog": "title on $pageview",
-            "description": "Title of the page. PostHog sends it on page views only."
+            "mixpanel": "current_page_title on $mp_web_page_view",
+            "description": "Title of the page. PostHog and Mixpanel send it on page views only."
           },
           {
             "path": "page.search",
             "type": "string",
             "segment": "context.page.search",
             "posthog": null,
+            "mixpanel": "current_url_search",
             "description": "Query string of the page as the SDK reports it, in the client's spelling (normally with its leading '?'). It can differ from the query in page.url, for example when the URL is a canonical link's. Absent when the deployment strips query strings."
           },
           {
@@ -644,6 +676,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.campaign.source",
             "posthog": "utm_source",
+            "mixpanel": "utm_source",
             "description": "UTM source the visit arrived with."
           },
           {
@@ -651,6 +684,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.campaign.medium",
             "posthog": "utm_medium",
+            "mixpanel": "utm_medium",
             "description": "UTM medium."
           },
           {
@@ -658,6 +692,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.campaign.name",
             "posthog": "utm_campaign",
+            "mixpanel": "utm_campaign",
             "description": "UTM campaign name."
           },
           {
@@ -665,6 +700,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.campaign.term",
             "posthog": "utm_term",
+            "mixpanel": "utm_term",
             "description": "UTM term."
           },
           {
@@ -672,6 +708,7 @@ export const TABLES = {
             "type": "string",
             "segment": "context.campaign.content",
             "posthog": "utm_content",
+            "mixpanel": "utm_content",
             "description": "UTM content."
           },
           {
@@ -679,6 +716,7 @@ export const TABLES = {
             "type": "string",
             "segment": "added by Hapsu",
             "posthog": "added by Hapsu",
+            "mixpanel": "added by Hapsu",
             "pii": "quasi_identifier",
             "description": "Region of the client's network location. Set under the same conditions as country_code."
           },
@@ -687,6 +725,7 @@ export const TABLES = {
             "type": "string",
             "segment": "added by Hapsu",
             "posthog": "added by Hapsu",
+            "mixpanel": "added by Hapsu",
             "pii": "quasi_identifier",
             "description": "City of the client's network location. Same conditions as hapsu.geo.region."
           },
@@ -695,6 +734,7 @@ export const TABLES = {
             "type": "string",
             "segment": null,
             "posthog": "$screen_name on events other than $screen",
+            "mixpanel": null,
             "description": "The screen a non-screen event happened on."
           },
           {
@@ -702,6 +742,7 @@ export const TABLES = {
             "type": "string",
             "segment": null,
             "posthog": "$device_type",
+            "mixpanel": null,
             "description": "Device class as PostHog reports it, for example 'Mobile'."
           },
           {
@@ -709,6 +750,7 @@ export const TABLES = {
             "type": "object",
             "segment": null,
             "posthog": "$groups",
+            "mixpanel": null,
             "description": "Groups the event belongs to, as { group type: group key }. Read one with json_get_str(context, 'hapsu', 'groups', '<type>')."
           },
           {
@@ -716,6 +758,7 @@ export const TABLES = {
             "type": "string",
             "segment": null,
             "posthog": "$group_type on $groupidentify",
+            "mixpanel": "$group_key on /groups",
             "description": "Type of the group a group event describes; its key is in groupId."
           }
         ]
@@ -727,11 +770,13 @@ export const TABLES = {
         "enum": [
           "segment",
           "posthog",
+          "mixpanel",
           "revenuecat"
         ],
         "enumDescriptions": {
           "segment": "Sent with a Segment-compatible SDK or the Segment HTTP API (public write key).",
           "posthog": "Sent with a PostHog-compatible SDK or the PostHog capture API (public write key).",
+          "mixpanel": "Sent with a Mixpanel-compatible SDK or the Mixpanel HTTP ingestion API (public write key).",
           "revenuecat": "Delivered by RevenueCat webhooks, authenticated by its own webhook token (never a public write key). Filter on source_protocol = 'revenuecat' for trusted revenue queries."
         },
         "pii": "none",
@@ -744,7 +789,7 @@ export const TABLES = {
         "required": false,
         "pii": "none",
         "example": "posthog-react-native",
-        "description": "Sending library or webhook adapter name (Segment context.library.name, PostHog $lib, or '<source>-webhook' for webhook sources). NULL for direct HTTP calls."
+        "description": "Sending library or webhook adapter name (Segment context.library.name, PostHog $lib, Mixpanel mp_lib on /track, or '<source>-webhook' for webhook sources). NULL for direct HTTP calls and Mixpanel /engage or /groups records."
       },
       {
         "name": "sdk_version",
@@ -752,7 +797,7 @@ export const TABLES = {
         "required": false,
         "pii": "none",
         "example": "4.0.0",
-        "description": "Sending library version (or webhook API version). NULL for direct HTTP calls."
+        "description": "Sending library version (or webhook API version). NULL for direct HTTP calls and Mixpanel /engage or /groups records."
       },
       {
         "name": "normalization_version",
@@ -794,7 +839,7 @@ export const TABLES = {
         "maxLength": 200,
         "pii": "identifier",
         "example": "0c9f2b7e-51d4-4c1a-8a3e-7d2f9b6e4a10",
-        "description": "The ID being linked. For identify and observed edges, the anonymous ID; joins to events.distinct_id. For alias edges the direction is the protocol's own and must not be read as anonymous to account: Segment gives previousId here, PostHog the event's alias property (with posthog-python's alias(previous_id, distinct_id) that is the new ID)."
+        "description": "The ID being linked. For identify and observed edges, the anonymous ID; joins to events.distinct_id. For alias edges the direction is the protocol's own and must not be read as anonymous to account: Segment gives previousId here, PostHog the event's alias property (with posthog-python's alias(previous_id, distinct_id) that is the new ID), and Mixpanel the event's distinct_id (existing ID)."
       },
       {
         "name": "to_id",
@@ -803,7 +848,7 @@ export const TABLES = {
         "maxLength": 200,
         "pii": "identifier",
         "example": "user-42",
-        "description": "For identify and observed edges, the account ID that from_id belongs to. For alias edges the other ID of the pair: on Segment the event's userId, else its anonymousId; on PostHog its distinct_id (with posthog-python's alias() the previous ID). Never equal to from_id. A value starting with 'hapsu:erased:' is the placeholder of a user deleted on request, not a person."
+        "description": "For identify and observed edges, the account ID that from_id belongs to. For alias edges the other ID of the pair: on Segment the event's userId, else its anonymousId; on PostHog its distinct_id (with posthog-python's alias() the previous ID); on Mixpanel its alias property (new name). Never equal to from_id. A value starting with 'hapsu:erased:' is the placeholder of a user deleted on request, not a person."
       },
       {
         "name": "received_at",
@@ -840,9 +885,9 @@ export const TABLES = {
           "alias"
         ],
         "enumDescriptions": {
-          "identify": "An identify event that carried both IDs: Segment identify with userId and anonymousId, or PostHog $identify with $anon_distinct_id.",
-          "observed": "A Segment server-SDK event other than identify or alias that carried both userId and anonymousId. Recovers links for backends that never call identify.",
-          "alias": "An alias event (Segment alias, PostHog $create_alias) stating that two IDs are the same actor. Which of the two is from_id depends on the protocol (see from_id), so treat the pair as unordered. Recorded for reference and left out of the standard merge."
+          "identify": "An identify event that carried both IDs: Segment identify with userId and anonymousId, PostHog $identify with $anon_distinct_id, or Mixpanel $identify with anonymous_id and a non-$device: distinct_id.",
+          "observed": "A Segment or Mixpanel server-SDK event other than identify or alias that carried both user_id and anonymous_id. Recovers links for backends that never call identify.",
+          "alias": "An alias event (Segment alias, PostHog $create_alias, Mixpanel $create_alias) stating that two IDs are the same actor. Which of the two is from_id depends on the protocol (see from_id), so treat the pair as unordered. Recorded for reference and left out of the standard merge."
         },
         "pii": "none",
         "example": "identify",
@@ -854,11 +899,13 @@ export const TABLES = {
         "required": true,
         "enum": [
           "segment",
-          "posthog"
+          "posthog",
+          "mixpanel"
         ],
         "enumDescriptions": {
           "segment": "Sent with a Segment-compatible SDK or the Segment HTTP API.",
-          "posthog": "Sent with a PostHog-compatible SDK or the PostHog capture API."
+          "posthog": "Sent with a PostHog-compatible SDK or the PostHog capture API.",
+          "mixpanel": "Sent with a Mixpanel-compatible SDK or the Mixpanel HTTP ingestion API."
         },
         "pii": "none",
         "example": "posthog",

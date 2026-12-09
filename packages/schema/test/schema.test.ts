@@ -174,7 +174,8 @@ describe("context paths", () => {
       expect(p.path).toMatch(/^[A-Za-z_]+(\.[A-Za-z_]+)*$/);
       expect(p.description.length).toBeGreaterThan(5);
       // A path no protocol can fill would be dead documentation.
-      expect(p.segment ?? p.posthog).not.toBeNull();
+      expect(p.segment ?? p.posthog ?? p.mixpanel).not.toBeNull();
+      expect(p.mixpanel === null || typeof p.mixpanel === "string").toBe(true);
       if (p.pii !== undefined) expect(Object.keys(PII_CLASSES)).toContain(p.pii);
     }
   });
@@ -200,7 +201,8 @@ describe("eventsRowSchema", () => {
     expect(eventsRowSchema.safeParse(event).success).toBe(true);
   });
 
-  it("accepts revenuecat as a source_protocol on events", () => {
+  it("accepts mixpanel and revenuecat as source_protocol on events", () => {
+    expect(eventsRowSchema.safeParse({ ...event, source_protocol: "mixpanel" }).success).toBe(true);
     expect(eventsRowSchema.safeParse({ ...event, source_protocol: "revenuecat" }).success).toBe(
       true,
     );
@@ -240,6 +242,12 @@ describe("identityEdgesRowSchema", () => {
 
   it("rejects an unknown edge_type", () => {
     expect(identityEdgesRowSchema.safeParse({ ...edge, edge_type: "merge" }).success).toBe(false);
+  });
+
+  it("accepts mixpanel as source_protocol on identity_edges", () => {
+    expect(identityEdgesRowSchema.safeParse({ ...edge, source_protocol: "mixpanel" }).success).toBe(
+      true,
+    );
   });
 
   it("rejects revenuecat as source_protocol (webhook sources emit no edges)", () => {

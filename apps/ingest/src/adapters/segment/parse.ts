@@ -74,7 +74,7 @@ function withWriteKey(
   return { ok: true, writeKey, payload };
 }
 
-/** `POST /v1/b` (React Native) and `POST /v1/batch` (Python, HTTP API): `{ batch: [...] }`. */
+/** `POST /v1/b` (React Native), `POST /v1/batch` (Python, HTTP API), and `POST /v1/import` (batch alias): `{ batch: [...] }`. */
 export function parseBatch(request: RequestInfo, raw: Uint8Array): ParsedRequest<SegmentPayload> {
   const body = decodeJsonObject(raw);
   if (body === null) {

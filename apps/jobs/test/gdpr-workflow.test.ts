@@ -4,8 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 import {
   GdprWorkflow,
   gdprParams,
+  IMPORT_LEASE_WAIT_DELAY,
+  isImportLeaseBusy,
   isStalePrepare,
   leaseOwner,
+  MAX_IMPORT_LEASE_WAITS,
   MAX_STALE_ROUNDS,
   MAX_UNITS,
   readPlan,
@@ -119,6 +122,30 @@ function ownerOf(args: string[]): string | undefined {
   const at = args.indexOf("--owner");
   return at < 0 ? undefined : args[at + 1];
 }
+
+/** What the job says when another instance holds a live lease (`LeaseHeld`). */
+const leaseBusy = (
+  action: string,
+  kind: "import" | "gdpr",
+  owner = kind === "import" ? "imp-other" : "gdpr-other",
+) =>
+  out(
+    action,
+    {
+      error_code: "lease_busy",
+      status: "lease_refused",
+      error: `LeaseHeld: another ${kind} run (${owner}) holds the lease; refusing to run beside it`,
+      lease: {
+        state: "held",
+        kind,
+        owner,
+        generation: 3,
+        batch_id: kind === "gdpr" ? BATCH : null,
+        ttl_s: 900,
+      },
+    },
+    1,
+  );
 
 /** What the job says when another instance holds or has taken the lease. */
 const leaseLost = (action: string) =>
@@ -260,6 +287,7 @@ async function start(id: string, fake: FakeContainer, params: Record<string, unk
   const instance = await introspectWorkflowInstance(env.GDPR_WORKFLOW, id);
   await instance.modify(async (m) => {
     await m.disableRetryDelays();
+    await m.disableSleeps();
   });
   await env.GDPR_WORKFLOW.create({ id, params });
   return instance;
@@ -490,8 +518,10 @@ describe("GdprWorkflow", () => {
     expect(logged()).not.toContain("jobs.gdpr.aborted");
   });
 
-  it("reserves the full stale-rewrite step budget", () => {
-    expect(MAX_UNITS * (1 + MAX_STALE_ROUNDS) + 16).toBeLessThanOrEqual(10_000);
+  it("reserves the full stale-rewrite and import-lease-wait step budget", () => {
+    expect(
+      MAX_UNITS * (1 + MAX_STALE_ROUNDS) + 16 + 2 * MAX_IMPORT_LEASE_WAITS,
+    ).toBeLessThanOrEqual(10_000);
     expect(MAX_UNITS).toBeGreaterThan(732);
   });
 
@@ -759,6 +789,214 @@ describe("GdprWorkflow", () => {
     expect(logged()).toContain("holds the lease");
   });
 
+  describe("bounded wait when an import holds the shared lease", () => {
+    it("waits until the import releases the lease within the bound, then completes normally", async () => {
+      const busy = leaseBusy("plan", "import", "imp-batch-1");
+      const fake = gdprJob({ overrides: { plan: [busy, busy] } });
+      await using instance = await start("gdpr-import-wait-ok", fake);
+      await instance.waitForStatus("complete");
+
+      expect(trace(fake)).toEqual([
+        "start",
+        "plan",
+        "plan",
+        "plan",
+        "pause",
+        ...UNITS.map((u) => `rewrite ${u}`),
+        "commit events",
+        "commit identity_edges",
+        "finalize",
+        "destroy",
+      ]);
+      expect(fake.starts).toHaveLength(1);
+      expect(fake.running).toBe(false);
+      expect(await instance.waitForStepResult({ name: "plan" })).toMatchObject({
+        report: {
+          ok: false,
+          error_code: "lease_busy",
+          status: "lease_refused",
+          lease: { kind: "import", owner: "imp-batch-1" },
+        },
+      });
+      expect(await instance.waitForStepResult({ name: "plan (wait 1)" })).toMatchObject({
+        report: { ok: false, error_code: "lease_busy" },
+      });
+      expect(await instance.waitForStepResult({ name: "plan (wait 2)" })).toMatchObject({
+        exitCode: 0,
+        report: { ok: true, status: "planned", batch_id: BATCH },
+      });
+      expect(await instance.getOutput()).toMatchObject({
+        action: "run",
+        status: "finalized",
+        batchId: BATCH,
+      });
+      expect(logged()).toContain('"event":"jobs.gdpr.import_lease_wait"');
+      expect(logged()).not.toContain("jobs.gdpr.aborted");
+    });
+
+    it("succeeds if the import releases the lease on the final allowed retry", async () => {
+      const busy = leaseBusy("plan", "import", "imp-slow");
+      const fake = gdprJob({
+        overrides: { plan: Array.from({ length: MAX_IMPORT_LEASE_WAITS }, () => busy) },
+      });
+      await using instance = await start("gdpr-import-wait-edge", fake);
+      await instance.waitForStatus("complete");
+
+      const t = trace(fake);
+      expect(t.filter((e) => e === "plan")).toHaveLength(MAX_IMPORT_LEASE_WAITS + 1);
+      expect(t.at(-1)).toBe("destroy");
+      expect(await instance.getOutput()).toMatchObject({ status: "finalized", batchId: BATCH });
+    });
+
+    it("fails cleanly after MAX_IMPORT_LEASE_WAITS without spinning or releasing an unowned lease", async () => {
+      const busy = leaseBusy("plan", "import", "imp-stuck");
+      const fake = gdprJob({
+        overrides: { plan: Array.from({ length: MAX_IMPORT_LEASE_WAITS + 5 }, () => busy) },
+      });
+      await using instance = await start("gdpr-import-wait-exhausted", fake);
+      await instance.waitForStatus("errored");
+
+      const t = trace(fake);
+      expect(t.filter((e) => e === "plan")).toHaveLength(MAX_IMPORT_LEASE_WAITS + 1);
+      expect(t).not.toContain("pause");
+      expect(t).not.toContain("release");
+      expect(t).not.toContain("abort");
+      expect(t.at(-1)).toBe("destroy");
+      expect(fake.running).toBe(false);
+      expect(logged()).toContain("[lease_busy]");
+      expect(logged()).toContain("another import run (imp-stuck) holds the lease");
+      expect(logged()).toContain(`(waited ${MAX_IMPORT_LEASE_WAITS} × ${IMPORT_LEASE_WAIT_DELAY})`);
+    });
+
+    it("preserves immediate terminal failure for non-import lease conflicts (another GDPR run)", async () => {
+      const gdprHeld = leaseBusy("plan", "gdpr", "gdpr-other");
+      const fake = gdprJob({ overrides: { plan: [gdprHeld] } });
+      await using instance = await start("gdpr-busy-gdpr", fake);
+      await instance.waitForStatus("errored");
+
+      expect(trace(fake)).toEqual(["start", "plan", "destroy"]);
+      expect(logged()).toContain("[lease_busy]");
+      expect(logged()).not.toContain("jobs.gdpr.import_lease_wait");
+    });
+
+    it("stops waiting immediately if a non-import lease replaces an import lease between retries", async () => {
+      const fake = gdprJob({
+        overrides: {
+          plan: [leaseBusy("plan", "import", "imp-1"), leaseBusy("plan", "gdpr", "gdpr-other")],
+        },
+      });
+      await using instance = await start("gdpr-import-then-gdpr", fake);
+      await instance.waitForStatus("errored");
+
+      expect(trace(fake)).toEqual(["start", "plan", "plan", "destroy"]);
+      expect(logged()).toContain("another gdpr run (gdpr-other) holds the lease");
+    });
+
+    it("waits for an import lease during claim, then claims and releases cleanly", async () => {
+      const fake = gdprJob({ overrides: { plan: [leaseBusy("plan", "import", "imp-1")] } });
+      await using instance = await start("gdpr-claim-wait", fake, { action: "claim" });
+      await instance.waitForStatus("complete");
+
+      expect(trace(fake)).toEqual(["start", "plan", "plan", "release", "destroy"]);
+      expect(await instance.getOutput()).toEqual({
+        action: "claim",
+        status: "planned",
+        batchId: BATCH,
+        units: 3,
+      });
+    });
+
+    it("keeps manual abort and restore-compaction fail-fast even when an import holds the lease", async () => {
+      const abortFake = gdprJob({
+        overrides: { abort: [leaseBusy("abort", "import", "imp-1")] },
+      });
+      await using abortInst = await start("gdpr-abort-import-busy", abortFake, {
+        action: "abort",
+        batch: BATCH,
+      });
+      await abortInst.waitForStatus("errored");
+      expect(trace(abortFake)).toEqual(["start", "abort", "destroy"]);
+
+      const restoreFake = gdprJob({
+        overrides: { "restore-compaction": [leaseBusy("restore-compaction", "import", "imp-1")] },
+      });
+      await using restoreInst = await start("gdpr-restore-import-busy", restoreFake, {
+        action: "restore-compaction",
+      });
+      await restoreInst.waitForStatus("errored");
+      expect(trace(restoreFake)).toEqual(["start", "restore-compaction", "destroy"]);
+    });
+
+    it("uses durable step.sleep with IMPORT_LEASE_WAIT_DELAY and replays cleanly after eviction mid-wait", async () => {
+      const busy = leaseBusy("plan", "import", "imp-1");
+      const fake = gdprJob({ overrides: { plan: [busy, busy] } });
+      const id = "gdpr-import-sleep-replay";
+      await attachFake(id, fake, env.GDPR_CONTAINER);
+      const stored = new Map<string, unknown>();
+      const sleeps: Array<{ name: string; duration: unknown }> = [];
+      let evictAt: string | undefined = "plan (wait 1)";
+      let dead = false;
+      const step = {
+        do: async (name: string, ...rest: unknown[]) => {
+          if (dead) throw new Error("evicted");
+          if (stored.has(name)) return stored.get(name);
+          if (name === evictAt) {
+            dead = true;
+            throw new Error("evicted");
+          }
+          const callback = rest.find((r) => typeof r === "function") as (
+            ctx: unknown,
+          ) => Promise<unknown>;
+          const result = await callback({ step: { name, count: 1 }, attempt: 1, config: {} });
+          stored.set(name, result);
+          return result;
+        },
+        sleep: async (name: string, duration: unknown) => {
+          if (dead) throw new Error("evicted");
+          if (stored.has(name)) return;
+          sleeps.push({ name, duration });
+          stored.set(name, true);
+        },
+      } as unknown as WorkflowStep;
+      const event = {
+        payload: {},
+        timestamp: new Date("2026-11-29T18:40:00Z"),
+        instanceId: id,
+        workflowName: "hapsu-jobs-gdpr",
+      };
+      const workflow = { env } as unknown as GdprWorkflow;
+
+      await expect(GdprWorkflow.prototype.run.call(workflow, event, step)).rejects.toThrow(
+        "evicted",
+      );
+      expect(trace(fake)).toEqual(["start", "plan"]);
+      expect(sleeps).toEqual([
+        { name: "wait for import lease (1)", duration: IMPORT_LEASE_WAIT_DELAY },
+      ]);
+
+      dead = false;
+      evictAt = undefined;
+      fake.events.length = 0;
+      const output = await GdprWorkflow.prototype.run.call(workflow, event, step);
+      // Replayed "plan" and "wait for import lease (1)" without repeating them.
+      expect(trace(fake)).toEqual([
+        "plan",
+        "plan",
+        "pause",
+        ...UNITS.map((u) => `rewrite ${u}`),
+        "commit events",
+        "commit identity_edges",
+        "finalize",
+        "destroy",
+      ]);
+      expect(sleeps).toEqual([
+        { name: "wait for import lease (1)", duration: IMPORT_LEASE_WAIT_DELAY },
+        { name: "wait for import lease (2)", duration: IMPORT_LEASE_WAIT_DELAY },
+      ]);
+      expect(output).toMatchObject({ status: "finalized", batchId: BATCH });
+    });
+  });
+
   describe("a unit refused by the lease is terminal and the rollback never aborts the other run's batch", () => {
     const notOwner = out("abort", {
       status: "not_owner",
@@ -974,6 +1212,83 @@ describe("readPlan", () => {
     [{ ...base, status: "planned", tables: "events" }, "tables"],
   ])("rejects %j", (report, message) => {
     expect(() => readPlan(report)).toThrow(message);
+  });
+});
+
+describe("isImportLeaseBusy", () => {
+  it.each([
+    [
+      "import holds live lease",
+      {
+        ok: false,
+        error_code: "lease_busy",
+        status: "lease_refused",
+        lease: { state: "held", kind: "import", owner: "imp-1" },
+      },
+      true,
+    ],
+    [
+      "another GDPR run holds live lease",
+      {
+        ok: false,
+        error_code: "lease_busy",
+        status: "lease_refused",
+        lease: { state: "held", kind: "gdpr", owner: "gdpr-other" },
+      },
+      false,
+    ],
+    [
+      "lease metadata omits kind",
+      {
+        ok: false,
+        error_code: "lease_busy",
+        status: "lease_refused",
+        lease: { state: "held", owner: "gdpr-other" },
+      },
+      false,
+    ],
+    [
+      "lease_busy without lease metadata (CAS contention)",
+      { ok: false, error_code: "lease_busy", status: "lease_refused" },
+      false,
+    ],
+    [
+      "lease_lost with import holder is never waited on",
+      {
+        ok: false,
+        error_code: "lease_lost",
+        status: "lease_lost",
+        lease: { state: "held", kind: "import", owner: "imp-1" },
+      },
+      false,
+    ],
+    [
+      "missing error_code even with lease.kind === import",
+      {
+        ok: false,
+        status: "lease_refused",
+        lease: { state: "held", kind: "import", owner: "imp-1" },
+      },
+      false,
+    ],
+    [
+      "ok: true is never treated as lease busy",
+      { ok: true, error_code: "lease_busy", lease: { kind: "import" } },
+      false,
+    ],
+    ["non-object lease (string)", { ok: false, error_code: "lease_busy", lease: "import" }, false],
+    ["non-object lease (array)", { ok: false, error_code: "lease_busy", lease: ["import"] }, false],
+    [
+      "free-text error mentioning import without structured fields",
+      {
+        ok: false,
+        error_code: "terminal",
+        error: "LeaseHeld: another import run (imp-1) holds the lease",
+      },
+      false,
+    ],
+  ])("%s -> %s", (_label, report, expected) => {
+    expect(isImportLeaseBusy(report)).toBe(expected);
   });
 });
 
