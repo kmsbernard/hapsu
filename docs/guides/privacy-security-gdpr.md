@@ -84,7 +84,7 @@ Because Iceberg tables in Lean Basin are unsorted, deleting one active user acro
 
 ### Step 1: Stop ingesting events for the user in your app
 
-Hapsu's collector is stateless and maintains no per-user blocklist. **Your application must stop sending events for the deleted `user_id` before or at the same time you queue deletion.** Events sent after deletion are ingested normally. If you are migrating from PostHog, also delete the user in PostHog **before** running `hapsu queue-delete-user` so a later import does not re-introduce them — see [Migrating from PostHog — GDPR deletions](./migrating-from-posthog.md#6-gdpr-deletions-during-migration-delete-in-posthog-first).
+Hapsu's collector is stateless and maintains no per-user blocklist. **Your application must stop sending events for the deleted `user_id` before or at the same time you queue deletion.** Events sent after deletion are ingested normally. Also call your SDK's **`reset()`** on logout and account deletion so a subsequent user on the same browser or device gets a fresh anonymous ID instead of sharing the previous user's anonymous ID. If you are migrating from PostHog, also delete the user in PostHog **before** running `hapsu queue-delete-user` so a later import does not re-introduce them — see [Migrating from PostHog — GDPR deletions](./migrating-from-posthog.md#6-gdpr-deletions-during-migration-delete-in-posthog-first).
 
 ### Step 2: Queue the deletion request
 
@@ -148,10 +148,16 @@ For each queued `(project_id = P, user_id = U)`:
   )
   ```
   Including `user_id IS NULL` for solely owned anonymous IDs ensures PostHog events captured after identification (which frequently omit `user_id`) are completely removed.
-- **Shared devices (conflict tombstones):** If an anonymous ID is linked to multiple accounts (e.g. two people shared a device without logging out), its `user_id IS NULL` events are **not** deleted so the other user's data stays intact.
-  - When erasing the **first** attributing owner of a shared anonymous ID, Hapsu rewrites that owner's `identity_edges` row (`to_id` and `event_id`) to a random tombstone `hapsu:erased:<16 hex>` instead of deleting it.
-  - Standard MCP queries (`first_edge` CTE) rank tombstones first on equal `received_at` and filter them out only **after** `rn = 1`, leaving the shared anonymous ID unattributed rather than transferring it to a later user.
-  - Later owners' edges are deleted normally.
+- **Shared devices (order-independent conflict tombstones):** If an anonymous ID is linked to multiple accounts (e.g. two people shared a device without calling SDK `reset()` on logout) or already has a tombstone, its `user_id IS NULL` events are **preserved** while each erased user's own `user_id = U` / `distinct_id = U` rows are deleted.
+  - When erasing **any** owner of a shared anonymous ID (whether the first owner, a later owner, or multiple owners in the same batch), Hapsu rewrites that owner's `identity_edges` row (`to_id` and `event_id`) to a random tombstone `hapsu:erased:<16 hex>` instead of deleting it.
+  - Because every erased owner leaves a tombstone, erasure is **order-independent**: erasing A then B, erasing B then A, and erasing A and B together produce the same deterministic outcome — shared `user_id IS NULL` rows remain protected and removing one owner never reinterprets another as the sole owner.
+  - Standard MCP queries (`first_edge` CTE) order by `(received_at, tombstone-first, to_id)` and filter tombstones out only **after** `rn = 1`: erasing an earlier owner leaves the shared anonymous ID unattributed rather than transferring it to a later user, while erasing a strictly later owner keeps the earlier surviving owner's attribution intact.
+  - **Carried sole anonymous IDs:** Once an earlier batch resolves an anonymous ID as solely owned by `U`, that ID stays sticky across carry-over while open partitions close — even if another account links the same anonymous ID in the meantime — so deferred `user_id IS NULL` rows of `U` are still deleted and never pass to the new account.
+  - **Explicit erasure of shared-device anonymous rows:** Because shared `user_id IS NULL` rows are preserved by default, if you explicitly need to erase them (and clear the shared ID's tombstones), submit the anonymous ID itself as a deletion target:
+    ```bash
+    hapsu queue-delete-user "<anonymous-id>" --project app-prod --yes
+    ```
+    Targeting the anonymous ID deletes every `events` row where `distinct_id = <anonymous-id>` (or `user_id = <anonymous-id>`) and every `identity_edges` row where `from_id = <anonymous-id>` (including tombstones), without touching other users' rows whose `distinct_id` is their account ID. To avoid shared anonymous IDs in the first place, always call your analytics SDK's `reset()` on logout and account deletion.
 
 ### Physical erasure timeline & carry-over
 

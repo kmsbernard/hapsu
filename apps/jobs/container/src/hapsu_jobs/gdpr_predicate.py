@@ -1,6 +1,6 @@
 """Which rows a GDPR batch deletes. Pure logic over Arrow tables; no catalog access.
 
-Brief 6.4 ("삭제 술어 & 공용 기기 보호"), per request (project P, user U):
+Brief 6.4 ("Deletion predicate & shared-device protection"), per request (project P, user U):
 
     events:  project_id = P AND (
                  distinct_id = U
@@ -13,15 +13,26 @@ is not itself a user ID in P (`from_id NOT IN (SELECT to_id ... WHERE edge_type 
 ('identify', 'observed'))`, the user→user cycle defence; being the target of an alias
 edge does not make an ID a user ID, exactly as in the MCP `first_edge` reading), and that
 has no edge of any type to anyone other than U, nor an alias edge from anyone other than U
-(an alias is stored in either direction depending on the protocol, so both ends count). An anonymous ID that is
-also linked to another account keeps its `user_id IS NULL` rows (shared-device protection).
-Only when U is the first attributing owner are its edges rewritten to a per-ID tombstone
-(`to_id = event_id = "hapsu:erased:<random>"`); later owners' edges are deleted. The
-tombstone keeps U's identifier out of the table while the anonymous ID stays linked to a
-non-person placeholder, so the standard first-edge interpretation cannot re-attribute it
-to the remaining user (brief: "B가 유일 소유자로 재해석되지 않도록 ... 미귀속 처리"). The
-shared ordering is (received_at, tombstone-first, to_id), with tombstone winners filtered
-only after ranking. Shared NULL events stay protected even if all owners are batch targets.
+(an alias is stored in either direction depending on the protocol, so both ends count).
+
+An anonymous ID that is also linked to another account (or to an existing tombstone) keeps
+its `user_id IS NULL` rows (conservative shared-device protection). EVERY erased owner's
+`from_id -> U` edge on a shared anonymous ID is rewritten to a per-target tombstone
+(`to_id = event_id = "hapsu:erased:<random>"`), never silently deleted. Tombstoning every
+erased owner makes shared-device erasure order-independent: erasing A then B, B then A, or
+A and B together all preserve shared `user_id IS NULL` rows, delete each user's own
+`user_id = U` / `distinct_id = U` rows, and prevent any later erasure from reinterpreting
+a remaining owner as the sole owner. The shared MCP ordering `(received_at, tombstone-first,
+to_id)` (filtering tombstone winners only after ranking) still keeps an earlier surviving
+owner's attribution while blocking transfer once the first owner is erased. Operators who
+explicitly want to erase a shared anonymous ID's `user_id IS NULL` rows can queue that
+anonymous ID itself as the target (`from_id = target` deletes all of its edges, including
+tombstones, and `distinct_id = target` deletes its `events` rows).
+
+Carried targets from an earlier batch keep their resolved `anonymous_ids` and `conflicts`
+sticky even if another account links a carried anonymous ID before open partitions close,
+so deferred `user_id IS NULL` rows of the erased user are still deleted and never leak to
+the new account.
 
     identity_edges:  project_id = P AND (from_id = U OR to_id = U)  -> delete, except
                      to_id = U AND from_id IN conflicts(P, U) AND from_id is not a target -> tombstone
@@ -63,7 +74,7 @@ class Target:
     project_id: str
     user_id: str
     request_ids: list[str]
-    anonymous_ids: list[str] = field(default_factory=list)  # sole, first-linked owner is the target
+    anonymous_ids: list[str] = field(default_factory=list)  # sole-owned anonymous IDs (sticky across carry-over)
     conflicts: dict[str, str] = field(default_factory=dict)  # anonymous ID -> tombstone
     skipped_user_ids: int = 0  # from_ids linked to the target that are themselves user IDs
 
@@ -99,31 +110,34 @@ def resolve_targets(
     """Resolve (request_id, project_id, user_id) requests against the current edges.
 
     `carried` are targets of an earlier batch that still had rows in partitions that were
-    open then. Their earlier resolution is reused (the edges that justified it may already
-    be deleted), re-checked against the current edges: an ID that has meanwhile been linked
-    to someone else becomes a conflict.
+    open then. Their earlier `anonymous_ids` and `conflicts` stay sticky (the edges that
+    justified them may already be deleted, and a later account linking a carried sole ID
+    before open partitions close must not drop it out of deletion and leak erased rows).
+    Freshly observed shared anonymous IDs tombstone every erased owner's edge so shared-device
+    erasure is conservative and order-independent.
     """
     by_key: dict[tuple[str, str], Target] = {}
     for request_id, project_id, user_id in requests:
         target = by_key.setdefault((project_id, user_id), Target(project_id, user_id, []))
         target.request_ids.append(request_id)
-    carried_by_key: dict[tuple[str, str], Target] = {}
+    carried_sole: dict[tuple[str, str], set[str]] = defaultdict(set)
+    carried_conflicts: dict[tuple[str, str], dict[str, str]] = defaultdict(dict)
     for old in carried:
         key = (old.project_id, old.user_id)
         target = by_key.setdefault(key, Target(old.project_id, old.user_id, []))
         target.request_ids.extend(r for r in old.request_ids if r not in target.request_ids)
-        carried_by_key[key] = old
+        carried_sole[key].update(old.anonymous_ids)
+        for anon, token in old.conflicts.items():
+            carried_conflicts[key].setdefault(anon, token)
 
     projects = {p for p, _ in by_key}
     # (P, id) -> everyone the ID is linked to: every to_id of its own edges, any type, and the
     # from_id of every alias edge that targets it (PostHog stores account -> anonymous ID).
     owners: dict[tuple[str, str], set[str]] = defaultdict(set)
     attributed: dict[tuple[str, str], set[str]] = defaultdict(set)  # (P, to_id) -> from_ids via identify/observed
+    attributed_anons: dict[str, set[str]] = defaultdict(set)  # P -> every from_id of an identify/observed edge
+    non_attributing_to: dict[tuple[str, str], set[str]] = defaultdict(set)  # (P, to_id) -> from_ids via alias etc.
     user_ids: dict[str, set[str]] = defaultdict(set)  # P -> every to_id of an identify/observed edge
-    first: dict[tuple[str, str], Edge] = {}
-
-    def order(e: Edge) -> tuple[datetime, int, str]:
-        return (e.received_at, 0 if e.to_id.startswith(TOMBSTONE_PREFIX) else 1, e.to_id)
 
     for e in edges:
         if e.project_id not in projects:
@@ -131,35 +145,49 @@ def resolve_targets(
         owners[(e.project_id, e.from_id)].add(e.to_id)
         if e.edge_type not in ATTRIBUTING_EDGE_TYPES:
             owners[(e.project_id, e.to_id)].add(e.from_id)
+            non_attributing_to[(e.project_id, e.to_id)].add(e.from_id)
         if e.edge_type in ATTRIBUTING_EDGE_TYPES:
             user_ids[e.project_id].add(e.to_id)
             attributed[(e.project_id, e.to_id)].add(e.from_id)
-            key = (e.project_id, e.from_id)
-            if key not in first or order(e) < order(first[key]):
-                first[key] = e
+            attributed_anons[e.project_id].add(e.from_id)
 
     for (project_id, user_id), target in sorted(by_key.items()):
-        old = carried_by_key.get((project_id, user_id))
-        candidates = set(attributed.get((project_id, user_id), set()))
-        if old is not None:
-            candidates |= set(old.anonymous_ids)
+        key = (project_id, user_id)
+        sticky_sole = carried_sole.get(key, set())
+        candidates = set(attributed.get(key, set())) | sticky_sole
         sole: set[str] = set()
-        conflicts: dict[str, str] = dict(old.conflicts) if old is not None else {}
+        conflicts: dict[str, str] = dict(carried_conflicts.get(key, {}))
         for anon in sorted(candidates):
             if anon in user_ids[project_id] or anon == user_id:
                 target.skipped_user_ids += 1
                 continue
+            if anon in conflicts:
+                continue
+            if anon in sticky_sole:
+                # Already resolved as this target's sole anonymous ID in an earlier batch:
+                # keep it sticky so deferred open-partition rows are still deleted even if
+                # another account links the same anonymous ID before the partition closes.
+                sole.add(anon)
+                continue
             others = owners.get((project_id, anon), set()) - {user_id}
-            if others or anon in conflicts:
-                winner = first.get((project_id, anon))
-                # Shared-device NULL rows stay protected even when all owners are in
-                # this batch. Only the first owner leaves a blocking tombstone; later
-                # owners' edges are deleted, never promoted ahead of the first owner.
-                if anon in conflicts or (winner is not None and winner.to_id == user_id):
-                    if anon not in conflicts:
-                        conflicts[anon] = tombstone()
+            if others:
+                # Conservative, order-independent shared-device protection: preserve shared
+                # user_id IS NULL rows and tombstone every erased owner's edge, never only
+                # the first owner's.
+                conflicts[anon] = tombstone()
             else:
                 sole.add(anon)
+        # Also tombstone shared non-attributing edges (`anon -> user` alias) when `anon` has
+        # an attributing edge elsewhere, so erasing the alias-linked user first cannot turn
+        # another owner into a sole owner.
+        for anon in sorted(non_attributing_to.get(key, set()) - candidates):
+            if anon not in attributed_anons[project_id]:
+                continue
+            if anon in user_ids[project_id] or anon == user_id or anon in conflicts:
+                continue
+            others = owners.get((project_id, anon), set()) - {user_id}
+            if others:
+                conflicts[anon] = tombstone()
         target.anonymous_ids = sorted(sole)
         target.conflicts = dict(sorted(conflicts.items()))
     return [by_key[k] for k in sorted(by_key)]

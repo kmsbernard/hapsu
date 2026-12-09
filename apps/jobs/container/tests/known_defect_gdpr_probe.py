@@ -1,6 +1,7 @@
 """Outcomes of the shared-anonymous-ID GDPR predicate. No catalog, no network.
 
-The known-defect pins in packages/checks spawn this and assert the correct behavior.
+The regression tests in packages/checks spawn this and assert order-independent
+conservative shared-device erasure and sticky carried anonymous IDs (issue #78).
 The weekly job calls the same functions (resolve_targets, events_match, edges_actions).
 """
 

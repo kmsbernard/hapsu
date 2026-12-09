@@ -95,10 +95,10 @@ def test_requests_for_the_same_user_share_one_target():
     assert target.request_ids == ["req-1", "req-9"]
 
 
-def test_two_targets_keep_shared_device_rows_but_only_first_owner_gets_tombstone():
+def test_two_targets_keep_shared_device_rows_and_tombstone_every_owner():
     targets = resolve([("a", "p1", TARGET), ("b", "p1", OTHER)])
     assert all(SHARED not in t.anonymous_ids for t in targets)
-    assert [t.user_id for t in targets if SHARED in t.conflicts] == [TARGET]
+    assert [t.user_id for t in targets if SHARED in t.conflicts] == [OTHER, TARGET]
 
 
 def test_conflict_needs_any_edge_type():
@@ -108,14 +108,21 @@ def test_conflict_needs_any_edge_type():
     assert target.anonymous_ids == [] and "anon-x" in target.conflicts
 
 
-def test_carried_resolution_survives_deleted_edges_but_not_new_links():
+def test_carried_resolution_survives_deleted_edges_and_new_links():
     old = Target("p1", TARGET, ["req-1"], anonymous_ids=[SOLE, "anon-gone"], conflicts={SHARED: "hapsu:erased:aaaa"})
     edges = [Edge("p1", "anon-gone", THIRD, "identify")]  # linked to someone else since
     (target,) = resolve([], edges, carried=[old])
     assert target.request_ids == ["req-1"]
-    assert target.anonymous_ids == [SOLE]  # its edge was deleted last batch; still the target's
-    assert target.conflicts[SHARED] == "hapsu:erased:aaaa"  # same tombstone as before
-    assert "anon-gone" not in target.conflicts  # another first owner must not be shadowed
+    assert target.anonymous_ids == ["anon-gone", SOLE]  # carried sole IDs stay sticky even after relink
+    assert target.conflicts == {SHARED: "hapsu:erased:aaaa"}  # carried tombstone preserved
+    events = pa.table(
+        {
+            "project_id": ["p1", "p1", "p1"],
+            "distinct_id": ["anon-gone", THIRD, THIRD],
+            "user_id": pa.array([None, THIRD, None], type=pa.string()),
+        }
+    )
+    assert events_match(events, project_sets([target])).to_pylist() == [True, False, False]
 
 
 def events_table(cases=EVENT_CASES) -> pa.Table:
@@ -183,22 +190,22 @@ def test_from_id_target_wins_over_tombstone():
     assert delete.to_pylist() == [True] and stone.to_pylist() == [False]
 
 
-@pytest.mark.parametrize("erased,expected", [("a", None), ("b", "a")])
+@pytest.mark.parametrize("erased", ["a", "b"])
 @pytest.mark.parametrize("reverse", [False, True])
-def test_equal_timestamp_tombstone_preserves_first_owner(erased, expected, reverse):
+def test_equal_timestamp_tombstone_is_symmetric_and_leaves_shared_unattributed(erased, reverse):
     at = datetime(2026, 1, 1, tzinfo=UTC)
     edges = [Edge("p", "shared", u, "identify", at) for u in ("a", "b")]
     if reverse:
         edges.reverse()
     target, = resolve([("req", "p", erased)], edges)
     assert target.anonymous_ids == []
+    assert list(target.conflicts) == ["shared"]
     rows = pa.Table.from_pylist([{**asdict(e), "event_id": e.to_id} for e in edges])
     delete, stone, values = edges_actions(rows, project_sets([target]))
     remaining = apply_tombstones(rows, stone, values).filter(pc.invert(delete)).to_pylist()
     winner = min(remaining, key=lambda e: (e["received_at"], 0 if e["to_id"].startswith(TOMBSTONE_PREFIX) else 1, e["to_id"]))
     owner = None if winner["to_id"].startswith(TOMBSTONE_PREFIX) else winner["to_id"]
-    assert owner == expected
-    assert bool(target.conflicts) == (erased == "a")
+    assert owner is None
 
 
 @pytest.mark.parametrize("surviving", [[], ["c"]])
@@ -206,22 +213,118 @@ def test_same_batch_multiple_owners_protect_shared_null_events(surviving):
     at = datetime(2026, 1, 1, tzinfo=UTC)
     edges = [Edge("p", "shared", u, "identify", at) for u in ["a", "b", *surviving]]
     targets = resolve([("r-a", "p", "a"), ("r-b", "p", "b")], edges)
-    assert [t.user_id for t in targets if t.conflicts] == ["a"]
+    assert [t.user_id for t in targets if t.conflicts] == ["a", "b"]
     sets = project_sets(targets)
     events = pa.table({"project_id": ["p"], "distinct_id": ["shared"], "user_id": pa.array([None], type=pa.string())})
     assert events_match(events, sets).to_pylist() == [False]
     rows = pa.Table.from_pylist([{**asdict(e), "event_id": e.to_id} for e in edges])
     delete, stone, values = edges_actions(rows, sets)
     out = apply_tombstones(rows, stone, values).filter(pc.invert(delete)).to_pylist()
-    assert len(out) == 1 + len(surviving)
-    assert sum(r["to_id"].startswith(TOMBSTONE_PREFIX) for r in out) == 1
+    assert len(out) == 2 + len(surviving)
+    assert sum(r["to_id"].startswith(TOMBSTONE_PREFIX) for r in out) == 2
     assert not {"a", "b"} & {r["to_id"] for r in out}
 
 
-@pytest.mark.parametrize("owner,offset", [("z", -1), ("hapsu:erased:old", 0)])
-def test_existing_first_owner_is_not_stolen(owner, offset):
+@pytest.mark.parametrize("owner,offset,expected_owner", [("z", -1, "z"), ("hapsu:erased:old", 0, None)])
+def test_existing_first_owner_is_not_stolen(owner, offset, expected_owner):
     at = datetime(2026, 1, 1, tzinfo=UTC)
-    edges = [Edge("p", "shared", "a", "identify", at),
-             Edge("p", "shared", owner, "identify", at + timedelta(seconds=offset))]
+    edges = [
+        Edge("p", "shared", "a", "identify", at),
+        Edge("p", "shared", owner, "identify", at + timedelta(seconds=offset)),
+    ]
     target, = resolve([("req", "p", "a")], edges)
-    assert target.conflicts == {} and target.anonymous_ids == []
+    assert list(target.conflicts) == ["shared"] and target.anonymous_ids == []
+    rows = pa.Table.from_pylist([{**asdict(e), "event_id": e.to_id} for e in edges])
+    delete, stone, values = edges_actions(rows, project_sets([target]))
+    remaining = apply_tombstones(rows, stone, values).filter(pc.invert(delete)).to_pylist()
+    winner = min(remaining, key=lambda e: (e["received_at"], 0 if e["to_id"].startswith(TOMBSTONE_PREFIX) else 1, e["to_id"]))
+    resolved_owner = None if winner["to_id"].startswith(TOMBSTONE_PREFIX) else winner["to_id"]
+    assert resolved_owner == expected_owner
+
+
+def _apply_predicate_batches(
+    batches: list[list[str]],
+    initial_edges: list[Edge],
+) -> tuple[list[bool], list[dict]]:
+    events = pa.table(
+        {
+            "project_id": ["p", "p", "p"],
+            "distinct_id": ["d", "a", "b"],
+            "user_id": pa.array([None, "a", "b"], type=pa.string()),
+        }
+    )
+    deleted = [False, False, False]
+    edges = list(initial_edges)
+    tombstones = counter_tombstones()
+    for i, users in enumerate(batches):
+        targets = resolve_targets([(f"r-{i}-{u}", "p", u) for u in users], edges, tombstone=tombstones)
+        sets = project_sets(targets)
+        matched = events_match(events, sets).to_pylist()
+        deleted = [prev or cur for prev, cur in zip(deleted, matched, strict=True)]
+        rows = pa.Table.from_pylist([{**asdict(e), "event_id": f"e-{e.to_id}"} for e in edges])
+        delete, stone, values = edges_actions(rows, sets)
+        kept = apply_tombstones(rows, stone, values).filter(pc.invert(delete)).to_pylist()
+        edges = [
+            Edge(
+                r["project_id"],
+                r["from_id"],
+                r["to_id"],
+                r["edge_type"],
+                r["received_at"].replace(tzinfo=UTC) if r["received_at"].tzinfo is None else r["received_at"],
+            )
+            for r in kept
+        ]
+    summary = sorted(
+        (
+            r.received_at,
+            r.edge_type,
+            "tombstone" if r.to_id.startswith(TOMBSTONE_PREFIX) else r.to_id,
+        )
+        for r in edges
+    )
+    return deleted, summary
+
+
+@pytest.mark.parametrize("second_type", ["identify", "alias"])
+def test_shared_anon_erasure_is_order_independent(second_type):
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    edges = [
+        Edge("p", "d", "a", "identify", t0),
+        Edge("p", "d", "b", second_type, t0 + timedelta(hours=1)),
+    ]
+    a_then_b = _apply_predicate_batches([["a"], ["b"]], edges)
+    b_then_a = _apply_predicate_batches([["b"], ["a"]], edges)
+    together = _apply_predicate_batches([["a", "b"]], edges)
+    expected_edges = [
+        (t0, "identify", "tombstone"),
+        (t0 + timedelta(hours=1), second_type, "tombstone"),
+    ]
+    assert a_then_b == ([False, True, True], expected_edges)
+    assert b_then_a == a_then_b
+    assert together == a_then_b
+
+
+def test_explicit_anonymous_id_target_erases_shared_null_rows_and_tombstones():
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    edges = [
+        Edge("p", "shared", f"{TOMBSTONE_PREFIX}0000", "identify", t0),
+        Edge("p", "shared", "b", "identify", t0 + timedelta(hours=1)),
+        Edge("p", "other-anon", "b", "identify", t0 + timedelta(hours=2)),
+        Edge("p", "alias-only", "shared", "alias", t0 + timedelta(hours=3)),
+        Edge("p", "alias-only", "c", "alias", t0 + timedelta(hours=4)),
+    ]
+    (target,) = resolve([("req-anon", "p", "shared")], edges)
+    assert target.anonymous_ids == [] and target.conflicts == {}
+    sets = project_sets([target])
+    events = pa.table(
+        {
+            "project_id": ["p", "p", "p"],
+            "distinct_id": ["shared", "b", "other-anon"],
+            "user_id": pa.array([None, "b", None], type=pa.string()),
+        }
+    )
+    assert events_match(events, sets).to_pylist() == [True, False, False]
+    rows = pa.Table.from_pylist([{**asdict(e), "event_id": f"e-{i}"} for i, e in enumerate(edges)])
+    delete, stone, _ = edges_actions(rows, sets)
+    assert delete.to_pylist() == [True, True, False, True, False]
+    assert stone.to_pylist() == [False, False, False, False, False]

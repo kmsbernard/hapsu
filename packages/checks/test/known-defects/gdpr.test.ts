@@ -1,19 +1,14 @@
 /**
- * GDPR shared-anonymous-ID pins.
+ * GDPR shared-anonymous-ID regression tests (issue #78).
  *
- * The work-plan bullet has no task id. It describes two outcomes of the deletion predicate:
- * erasing A then B does not delete d's user_id IS NULL events, and erasing B then A does;
- * a carried sole ID whose edges are already gone, and which a new account links before the
- * open partition closes, is neither deleted nor tombstoned.
- *
- * Both are pinned on resolve_targets, events_match, and edges_actions. That is the code the
- * weekly job uses to decide the rows. Reproducing it does not need the Iceberg catalog or a
- * live instance. The human has not chosen which consistent outcome the shared-device rule
- * should promise, so the order pin asserts only that the two orders agree, and the carried
- * pin asserts only that the ID is still deleted or tombstoned.
- *
- * test_carried_resolution_survives_deleted_edges_but_not_new_links currently expects the drop.
- * This pin does not change that test.
+ * Verifies the finalized conservative shared-device erasure rules on resolve_targets,
+ * events_match, and edges_actions:
+ * 1. Erasing the two owners of a shared anonymous ID in either order (A then B, or B then A)
+ *    produces identical deterministic outcomes: shared user_id IS NULL events are preserved
+ *    and both erased owners' edges are tombstoned.
+ * 2. A carried sole anonymous ID stays sticky in anonymous_ids even if a new account links it
+ *    before the open partition closes, so deferred user_id IS NULL rows are deleted and never
+ *    pass to the new account.
  */
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
@@ -71,12 +66,19 @@ describe("GDPR shared anonymous ID", () => {
     expect(typeof probe.carried.event_deleted).toBe("boolean");
   });
 
-  it.fails("gdpr-shared-anon-order", () => {
-    expect(probe.erase_a_then_b).toEqual(probe.erase_b_then_a);
+  it("gdpr-shared-anon-order: erasing shared owners in either order preserves NULL rows and tombstones both edges", () => {
+    expect(probe.erase_a_then_b).toEqual({
+      event_deleted: false,
+      remaining: ["tombstone", "tombstone"],
+    });
+    expect(probe.erase_b_then_a).toEqual(probe.erase_a_then_b);
   });
 
-  it.fails("gdpr-carried-anon-relink", () => {
-    const carried = probe.carried;
-    expect(carried.in_anonymous_ids || carried.in_conflicts || carried.event_deleted).toBe(true);
+  it("gdpr-carried-anon-relink: carried sole anonymous ID stays sticky when a new account links it", () => {
+    expect(probe.carried).toEqual({
+      in_anonymous_ids: true,
+      in_conflicts: false,
+      event_deleted: true,
+    });
   });
 });
