@@ -50,6 +50,12 @@ export const PROTECTED_STATES = new Set<string>([
   "state:needs-human",
 ]);
 const AUTOMATED_ALERT_LABELS = new Set(["ci-failure", "sdk-drift"]);
+/**
+ * External intake labels (`.github/ISSUE_TEMPLATE/bug-report.yml`). A maintainer triages these
+ * issues by hand and relabels them as `kind:defect` / `kind:task`; the reconciler never moves an
+ * untriaged report into an agent queue, even when it has native `Blocked by` links.
+ */
+export const TRIAGE_ONLY_LABELS = new Set<string>(["kind:bug-report"]);
 
 export interface BlockerNode {
   readonly number: number;
@@ -124,6 +130,7 @@ export function computeReconcileActions(
     if (issue.repository.toLowerCase() !== expectedLower) continue;
     if (issue.labels.some((l) => AUTOMATED_ALERT_LABELS.has(l))) continue;
     if (issue.labels.includes("kind:epic")) continue;
+    if (issue.labels.some((l) => TRIAGE_ONLY_LABELS.has(l))) continue;
 
     // Never overwrite active claims or explicit deferrals (checked by presence)
     if (hasHardProtectedState(issue.labels)) continue;
