@@ -4,7 +4,7 @@ This directory is the procedure for the local coding agent on Minsik's always-on
 
 Amendment 15 puts those recordings, drift candidates, and RevenueCat live-delivery recording in scope for this Mac. That brief row is on main. Where this directory disagrees with it, the brief wins and this directory is updated.
 
-The deterministic work is `pnpm harness`. The flag `--unattended` on `pnpm harness record` is not in the CLI yet. It lands in a later change. Until the CLI accepts it, the agent stops. It does not pass `--interactive` and it does not assemble its own recorder session to get around the missing flag.
+The deterministic work is `pnpm harness`. `pnpm harness record` accepts `--unattended` (and optional `--timeout SEC`) for `rn-expo` senders: it runs `poc/5/rn-recorder/agent/env-check.sh` first, spawns the recorder with the in-app driver, and exits `2` with `BLOCKED_ENV` on non-macOS hosts, missing/mismatched required tools, or session timeout. Do not pass `--interactive` and do not assemble a manual recorder session around a `BLOCKED_ENV` stop.
 
 ## What the agent is allowed to do
 

@@ -54,14 +54,14 @@ Set `HAPSU_NO_STORED_AUTH=1` for every harness command.
 3. Boot one simulator or one headless emulator. Android: `emulator -avd <name> -no-window -no-snapshot`, then `adb wait-for-device`, then `adb reverse tcp:8787 tcp:8787`. iOS: `xcrun simctl boot <udid>`.
 4. From [poc/5/rn-recorder/app](../../../poc/5/rn-recorder/app), `npx expo prebuild`, then `npx expo run:ios --device <simulator>` or `npx expo run:android`. This is a dev build, not Expo Go. The bundle id is `dev.hapsu.rnrecorder` ([poc/5/rn-recorder/app/app.json](../../../poc/5/rn-recorder/app/app.json)). For mixpanel `rn-js`, set `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` for that build.
 5. `pnpm harness preflight`.
-6. Record. The command the session will run, once the CLI accepts the flag:
+6. Record:
 
 ```bash
 HAPSU_NO_STORED_AUTH=1 pnpm harness record <protocol> <sender> \
   --mode payloads --upstream stub --unattended --out <scratch>
 ```
 
-`--unattended` is not in the CLI yet. If the CLI rejects it, stop `BLOCKED_ENV` and quote the error line. Do not pass `--interactive`. Do not start [poc/5/rn-recorder/recorder/recorder.ts](../../../poc/5/rn-recorder/recorder/recorder.ts) by hand to skip the flag. Fault mode uses `--mode faults` only when the prompt for this session says so.
+`--unattended` runs `env-check.sh` first, spawns the recorder with the in-app driver, and enforces a session timeout (`--timeout SEC`, default 600s). If it exits `2` with `BLOCKED_ENV`, stop `BLOCKED_ENV` and quote the error line. Do not pass `--interactive`. Do not start [poc/5/rn-recorder/recorder/recorder.ts](../../../poc/5/rn-recorder/recorder/recorder.ts) by hand to bypass `--unattended`. Fault mode uses `--mode faults` only when the prompt for this session says so.
 
 7. `pnpm harness verify <protocol> ingest --level 2`, then `pnpm test`. A failure is status `FAIL`. Stop. Do not edit fixtures. Do not run `pnpm harness rows update`. Do not pass `--reason`.
 

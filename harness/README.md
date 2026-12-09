@@ -179,14 +179,14 @@ Inspects committed fixtures and golden rows for a protocol:
 pnpm harness record <protocol> [sender] \
   [--mode payloads|faults] [--upstream stub|worker] \
   [--out DIR] [--port N] [--profiles desktop,iphone,android] \
-  [--scenario NAME] [--tls|--no-tls] [--interactive]
+  [--scenario NAME] [--tls|--no-tls] [--interactive|--unattended] [--timeout SEC]
 ```
 
 Unified manifest-driven recorder backed by `createRecorderProxy` (port 0, fail-closed fake-key check, Format 2 output):
 - `python-uv` senders: supports `--mode payloads|faults`, `--upstream stub|worker`, `--tls`/`--no-tls`.
 - `web-playwright` senders: drives Chromium/WebKit (`--profiles`, `--mode payloads|faults`) against the stub proxy (explicit `--upstream worker` fails closed with `BLOCKED_ENV`).
-- `rn-expo` senders: returns `BLOCKED_NEEDS_HUMAN` by default (unchanged). `--interactive` drives a simulator, emulator, or device with a person present (see [poc/5/rn-recorder/CHECKLIST.md](../poc/5/rn-recorder/CHECKLIST.md)). `--unattended` is planned and is not accepted by the CLI yet: it is how the Mac agent will run the simulator or emulator with no person present. A simulator or emulator recording counts as a device recording (brief amendment 15).
-- `vendor` webhook senders (e.g., `revenuecat`): starts a local Format 2 webhook receiver and prints the tunnel + throwaway-secret human checklist.
+- `rn-expo` senders: returns `BLOCKED_NEEDS_HUMAN` (exit 2) by default. `--interactive` drives a simulator, emulator, or device with a person present (see [poc/5/rn-recorder/CHECKLIST.md](../poc/5/rn-recorder/CHECKLIST.md)). `--unattended` runs the macOS environment probe (`poc/5/rn-recorder/agent/env-check.sh`) first, spawns the recorder with the in-app driver (`EXPO_PUBLIC_HAPSU_DRIVE=1`, `--fail-closed-keys`), and enforces a session timeout (`--timeout SEC`, default 600s). On non-macOS hosts, missing/mismatched required tools (named in the output), or session timeout, it terminates child processes cleanly and exits `2` with `BLOCKED_ENV`. `--interactive` and `--unattended` cannot be combined. A simulator or emulator recording counts as a device recording (brief amendment 15).
+- `vendor` webhook senders (e.g., `revenuecat`): starts a local Format 2 webhook receiver and prints the tunnel + throwaway-secret human checklist (`--unattended` returns `BLOCKED_ENV`, exit 2).
 
 ### `pnpm harness rows update`
 
