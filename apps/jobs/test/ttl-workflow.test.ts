@@ -21,12 +21,19 @@ const STRADDLES = {
   ],
 };
 
+type IntrospectedInstance = Awaited<ReturnType<typeof introspectWorkflowInstance>>;
+const activeInstances: IntrospectedInstance[] = [];
+
 let logs: MockInstance<typeof console.log>;
 beforeEach(() => {
   logs = vi.spyOn(console, "log");
 });
-afterEach(() => {
-  logs.mockRestore();
+afterEach(async () => {
+  try {
+    await Promise.allSettled(activeInstances.splice(0).map((instance) => instance.dispose()));
+  } finally {
+    logs.mockRestore();
+  }
 });
 // The local engine reports a generic message for an instance ended by NonRetryableError, so
 // the tests read the reason from the structured logs.
@@ -58,6 +65,7 @@ async function scheduledRun(id: string, fake: FakeContainer) {
   ]);
   await attachFake(gdprId, gdprFake, env.GDPR_CONTAINER);
   const gdpr = await introspectWorkflowInstance(env.GDPR_WORKFLOW, gdprId);
+  activeInstances.push(gdpr);
   await gdpr.modify(async (m) => {
     await m.disableRetryDelays();
   });
@@ -81,6 +89,7 @@ async function scheduledRun(id: string, fake: FakeContainer) {
 async function start(id: string, fake: FakeContainer, params: Record<string, unknown>) {
   await attachFake(id, fake);
   const instance = await introspectWorkflowInstance(env.TTL_WORKFLOW, id);
+  activeInstances.push(instance);
   await instance.modify(async (m) => {
     await m.disableRetryDelays();
   });
