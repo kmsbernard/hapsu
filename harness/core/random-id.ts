@@ -156,11 +156,55 @@ export interface RandomUuidTarget {
   randomUUID(): UuidV4;
 }
 
+interface InstallEntry {
+  readonly fn: () => UuidV4;
+}
+
+interface TargetInstallState {
+  readonly originalDesc: PropertyDescriptor | undefined;
+  readonly deleteOnRestore: boolean;
+  readonly stack: InstallEntry[];
+}
+
+const activeInstallations = new WeakMap<object, TargetInstallState>();
+
+function applyRandomUuid(targetObj: object, state: TargetInstallState, fn: () => UuidV4): void {
+  if (state.deleteOnRestore) {
+    Object.defineProperty(targetObj, "randomUUID", {
+      value: fn,
+      configurable: true,
+      writable: true,
+      enumerable: false,
+    });
+  } else if (state.originalDesc?.configurable) {
+    Object.defineProperty(targetObj, "randomUUID", {
+      value: fn,
+      configurable: true,
+      writable: true,
+      enumerable: state.originalDesc.enumerable ?? true,
+    });
+  } else {
+    (targetObj as { randomUUID: () => UuidV4 }).randomUUID = fn;
+  }
+}
+
+function restoreOriginalRandomUuid(targetObj: object, state: TargetInstallState): void {
+  if (state.deleteOnRestore) {
+    delete (targetObj as { randomUUID?: unknown }).randomUUID;
+  } else if (state.originalDesc) {
+    if (state.originalDesc.configurable) {
+      Object.defineProperty(targetObj, "randomUUID", state.originalDesc);
+    } else {
+      (targetObj as { randomUUID: unknown }).randomUUID = state.originalDesc.value;
+    }
+  }
+}
+
 /**
  * Installs a deterministic `randomUUID` implementation on `targetCrypto` (defaults to
  * `globalThis.crypto`) for the duration of a replay pass and returns an idempotent restore
- * callback. Handles own properties, prototype-inherited properties, and non-extensible
- * host `Crypto` objects.
+ * callback. Active installations are tracked per target so both LIFO nesting and out-of-order
+ * overlapping cleanup restore cleanly without leaking a stale override.
  */
 export function installDeterministicRandomUuid(
   seed: string,
@@ -168,66 +212,68 @@ export function installDeterministicRandomUuid(
     .crypto,
 ): () => void {
   const nextUuid = createDeterministicUuidGenerator(seed);
-  const ownDesc = Object.getOwnPropertyDescriptor(targetCrypto, "randomUUID");
+  const entry: InstallEntry = { fn: nextUuid };
 
-  let targetObj: object = targetCrypto;
-  let originalDesc: PropertyDescriptor | undefined = ownDesc;
-  let deleteOnRestore = false;
+  let targetObj: object;
+  let state = activeInstallations.get(targetCrypto);
 
-  if (ownDesc) {
-    if (!ownDesc.configurable && !ownDesc.writable) {
-      throw new Error("Cannot install deterministic randomUUID: property is non-configurable");
-    }
-    if (ownDesc.configurable) {
-      Object.defineProperty(targetCrypto, "randomUUID", {
-        value: nextUuid,
-        configurable: true,
-        writable: true,
-        enumerable: ownDesc.enumerable ?? true,
-      });
-    } else {
-      (targetCrypto as { randomUUID: () => UuidV4 }).randomUUID = nextUuid;
-    }
-  } else if (Object.isExtensible(targetCrypto)) {
-    Object.defineProperty(targetCrypto, "randomUUID", {
-      value: nextUuid,
-      configurable: true,
-      writable: true,
-      enumerable: false,
-    });
-    deleteOnRestore = true;
+  if (state) {
+    targetObj = targetCrypto;
   } else {
-    const proto = Object.getPrototypeOf(targetCrypto) as object | null;
-    const protoDesc = proto ? Object.getOwnPropertyDescriptor(proto, "randomUUID") : undefined;
-    if (!proto || !protoDesc || (!protoDesc.configurable && !protoDesc.writable)) {
-      throw new Error("Cannot install deterministic randomUUID: target and prototype are sealed");
-    }
-    targetObj = proto;
-    originalDesc = protoDesc;
-    if (protoDesc.configurable) {
-      Object.defineProperty(proto, "randomUUID", {
-        value: nextUuid,
-        configurable: true,
-        writable: true,
-        enumerable: protoDesc.enumerable ?? true,
-      });
+    const ownDesc = Object.getOwnPropertyDescriptor(targetCrypto, "randomUUID");
+    if (ownDesc) {
+      if (!ownDesc.configurable && !ownDesc.writable) {
+        throw new Error("Cannot install deterministic randomUUID: property is non-configurable");
+      }
+      targetObj = targetCrypto;
+      state = { originalDesc: ownDesc, deleteOnRestore: false, stack: [] };
+      activeInstallations.set(targetObj, state);
+    } else if (Object.isExtensible(targetCrypto)) {
+      targetObj = targetCrypto;
+      state = { originalDesc: undefined, deleteOnRestore: true, stack: [] };
+      activeInstallations.set(targetObj, state);
     } else {
-      (proto as { randomUUID: () => UuidV4 }).randomUUID = nextUuid;
+      const proto = Object.getPrototypeOf(targetCrypto) as object | null;
+      if (!proto) {
+        throw new Error("Cannot install deterministic randomUUID: target and prototype are sealed");
+      }
+      const existingProtoState = activeInstallations.get(proto);
+      if (existingProtoState) {
+        targetObj = proto;
+        state = existingProtoState;
+      } else {
+        const protoDesc = Object.getOwnPropertyDescriptor(proto, "randomUUID");
+        if (!protoDesc || (!protoDesc.configurable && !protoDesc.writable)) {
+          throw new Error(
+            "Cannot install deterministic randomUUID: target and prototype are sealed",
+          );
+        }
+        targetObj = proto;
+        state = { originalDesc: protoDesc, deleteOnRestore: false, stack: [] };
+        activeInstallations.set(targetObj, state);
+      }
     }
   }
+
+  state.stack.push(entry);
+  applyRandomUuid(targetObj, state, entry.fn);
 
   let restored = false;
   return (): void => {
     if (restored) return;
     restored = true;
-    if (deleteOnRestore) {
-      delete (targetObj as { randomUUID?: unknown }).randomUUID;
-    } else if (originalDesc) {
-      if (originalDesc.configurable) {
-        Object.defineProperty(targetObj, "randomUUID", originalDesc);
-      } else {
-        (targetObj as { randomUUID: unknown }).randomUUID = originalDesc.value;
-      }
+
+    const idx = state.stack.indexOf(entry);
+    if (idx === -1) return;
+    const wasTop = idx === state.stack.length - 1;
+    state.stack.splice(idx, 1);
+
+    if (state.stack.length === 0) {
+      activeInstallations.delete(targetObj);
+      restoreOriginalRandomUuid(targetObj, state);
+    } else if (wasTop) {
+      const newTop = state.stack[state.stack.length - 1] as InstallEntry;
+      applyRandomUuid(targetObj, state, newTop.fn);
     }
   };
 }

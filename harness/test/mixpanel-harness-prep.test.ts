@@ -11,6 +11,8 @@ import {
   createDeterministicUuidGenerator,
   type Format2FixtureFile,
   fixtureToRawRequest,
+  gunzipBytes,
+  gunzipBytesSync,
   gzipBytes,
   installDeterministicRandomUuid,
   loadFixtureFile,
@@ -28,6 +30,7 @@ import {
   revenuecatManifest,
   segmentManifest,
 } from "../protocols/index.ts";
+import { classifyMixpanelTime } from "../protocols/mixpanel/index.ts";
 import { createMixpanelOracle } from "../services/mixpanel/probes.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
@@ -528,7 +531,7 @@ describe("Issue #123 — Mixpanel harness replay & oracle prep", () => {
       expect(trackFailures.some((f) => f.groupKey === "sdk_name:null")).toBe(true);
     });
 
-    it("supports explicit fixture expect overrides, mixed timed/untimed batches, gzip fallback, and ignores OPTIONS preflights", async () => {
+    it("supports explicit fixture expect overrides, transport-independent plain/gzip time inference, invalid $time classification, and ignores OPTIONS preflights", async () => {
       const baseFile: Format2FixtureFile = {
         format: 2,
         scenario: "override-test",
@@ -566,51 +569,254 @@ describe("Issue #123 — Mixpanel harness replay & oracle prep", () => {
         sdk_name_nullable: false,
       });
 
-      // Mixed batch of timed + untimed /engage records allows client, corrected, and received.
-      const mixedBody = JSON.stringify([
+      // Paired plain vs gzip transport-independence tests across web and native senders,
+      // both JSON and base64-form bodies, timed/untimed/mixed/invalid/corrupt payloads.
+      const loadProfileOrGroup = async (opts: {
+        readonly senderId: "web" | "rn-android";
+        readonly route: "/engage" | "/groups";
+        readonly records: readonly Record<string, unknown>[];
+        readonly formBase64?: boolean;
+        readonly gzip?: boolean;
+      }) => {
+        const jsonText = JSON.stringify(opts.records);
+        const wireText = opts.formBase64
+          ? `data=${encodeURIComponent(bytesToBase64(utf8ToBytes(jsonText)))}`
+          : jsonText;
+        const plainBytes = utf8ToBytes(wireText);
+        const wireBytes = opts.gzip ? await gzipBytes(plainBytes) : plainBytes;
+        return loadFixtureFile(
+          `fixtures/mixpanel/${opts.senderId}/test/constructed/pair-01.json`,
+          {
+            ...baseFile,
+            expect: undefined,
+            sender: {
+              id: opts.senderId,
+              version: opts.senderId === "web" ? "2.87.0" : "4.1.0",
+            },
+            request: {
+              method: "POST",
+              path: opts.route,
+              query: "",
+              headers: {
+                "content-type": opts.formBase64
+                  ? "application/x-www-form-urlencoded"
+                  : "application/json",
+                ...(opts.gzip ? { "content-encoding": "gzip" } : {}),
+              },
+              body_base64: bytesToBase64(wireBytes),
+              body_text: opts.gzip ? null : wireText,
+            },
+          },
+          mixpanelManifest,
+        );
+      };
+
+      const timedWebPlain = await loadProfileOrGroup({
+        senderId: "web",
+        route: "/engage",
+        records: [{ $token: "t", $distinct_id: "u", $time: 1796490473, $set: { a: 1 } }],
+        gzip: false,
+      });
+      const timedWebGzip = await loadProfileOrGroup({
+        senderId: "web",
+        route: "/engage",
+        records: [{ $token: "t", $distinct_id: "u", $time: 1796490473, $set: { a: 1 } }],
+        gzip: true,
+      });
+      expect(timedWebPlain.expect.time_basis).toEqual(["client", "corrected"]);
+      expect(timedWebGzip.expect).toEqual(timedWebPlain.expect);
+
+      const untimedWebPlain = await loadProfileOrGroup({
+        senderId: "web",
+        route: "/groups",
+        records: [{ $token: "t", $group_key: "company", $group_id: "acme", $set: { a: 1 } }],
+        formBase64: true,
+        gzip: false,
+      });
+      const untimedWebGzip = await loadProfileOrGroup({
+        senderId: "web",
+        route: "/groups",
+        records: [{ $token: "t", $group_key: "company", $group_id: "acme", $set: { a: 1 } }],
+        formBase64: true,
+        gzip: true,
+      });
+      expect(untimedWebPlain.expect.time_basis).toEqual(["received"]);
+      expect(untimedWebGzip.expect).toEqual(untimedWebPlain.expect);
+
+      const timedAndroidPlain = await loadProfileOrGroup({
+        senderId: "rn-android",
+        route: "/engage",
+        records: [{ $token: "t", $distinct_id: "u", $time: 1796490473000, $set: { a: 1 } }],
+        formBase64: true,
+        gzip: false,
+      });
+      const timedAndroidGzip = await loadProfileOrGroup({
+        senderId: "rn-android",
+        route: "/engage",
+        records: [{ $token: "t", $distinct_id: "u", $time: 1796490473000, $set: { a: 1 } }],
+        formBase64: true,
+        gzip: true,
+      });
+      expect(timedAndroidPlain.expect.time_basis).toEqual(["client", "corrected"]);
+      expect(timedAndroidGzip.expect).toEqual(timedAndroidPlain.expect);
+
+      const untimedAndroidPlain = await loadProfileOrGroup({
+        senderId: "rn-android",
+        route: "/engage",
+        records: [{ $token: "t", $distinct_id: "u", $set: { a: 1 } }],
+        formBase64: true,
+        gzip: false,
+      });
+      const untimedAndroidGzip = await loadProfileOrGroup({
+        senderId: "rn-android",
+        route: "/engage",
+        records: [{ $token: "t", $distinct_id: "u", $set: { a: 1 } }],
+        formBase64: true,
+        gzip: true,
+      });
+      expect(untimedAndroidPlain.expect.time_basis).toEqual(["received"]);
+      expect(untimedAndroidGzip.expect).toEqual(untimedAndroidPlain.expect);
+
+      // Mixed batch of timed + untimed records gives identical expectations plain and gzipped.
+      const mixedRecords = [
         { $token: "t", $distinct_id: "u", $time: 1796490473, $set: { a: 1 } },
         { $token: "t", $distinct_id: "u", $set: { b: 2 } },
-      ]);
-      const mixedLoaded = loadFixtureFile(
-        "fixtures/mixpanel/web/2.87.0/constructed/mixed-01.json",
-        {
-          ...baseFile,
-          expect: undefined,
-          request: {
-            ...baseFile.request,
-            body_base64: bytesToBase64(utf8ToBytes(mixedBody)),
-            body_text: mixedBody,
-          },
-        },
-        mixpanelManifest,
-      );
-      expect(mixedLoaded.expect.time_basis).toEqual(["client", "corrected", "received"]);
-
-      // Gzipped web /engage falls back to time_basis: ["received"].
-      const gzBody = await gzipBytes(
-        utf8ToBytes(JSON.stringify([{ $token: "t", $distinct_id: "u", $set: { a: 1 } }])),
-      );
-      const gzLoaded = loadFixtureFile(
-        "fixtures/mixpanel/web/2.87.0/constructed/gz-01.json",
-        {
-          ...baseFile,
-          expect: undefined,
-          request: {
-            ...baseFile.request,
-            headers: { "content-type": "application/json", "content-encoding": "gzip" },
-            body_base64: bytesToBase64(gzBody),
-            body_text: null,
-          },
-        },
-        mixpanelManifest,
-      );
-      expect(gzLoaded.expect).toEqual({
-        rejected: [],
-        discarded: {},
-        time_basis: ["received"],
-        geo: false,
-        sdk_name_nullable: true,
+      ];
+      const mixedPlain = await loadProfileOrGroup({
+        senderId: "web",
+        route: "/engage",
+        records: mixedRecords,
+        gzip: false,
       });
+      const mixedGzip = await loadProfileOrGroup({
+        senderId: "web",
+        route: "/engage",
+        records: mixedRecords,
+        gzip: true,
+      });
+      expect(mixedPlain.expect.time_basis).toEqual(["client", "corrected", "received"]);
+      expect(mixedGzip.expect).toEqual(mixedPlain.expect);
+
+      // Corrupt gzip body never guesses from sender name (both web and native stay strict default).
+      const corruptGz = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 0xde, 0xad, 0xbe, 0xef]);
+      for (const senderId of ["web", "rn-android"] as const) {
+        const corruptLoaded = loadFixtureFile(
+          `fixtures/mixpanel/${senderId}/test/constructed/corrupt-gz-01.json`,
+          {
+            ...baseFile,
+            expect: undefined,
+            sender: { id: senderId, version: "1.0.0" },
+            request: {
+              ...baseFile.request,
+              headers: { "content-type": "application/json", "content-encoding": "gzip" },
+              body_base64: bytesToBase64(corruptGz),
+              body_text: null,
+            },
+          },
+          mixpanelManifest,
+        );
+        expect(corruptLoaded.expect, senderId).toEqual({
+          rejected: [],
+          discarded: {},
+          time_basis: ["client", "corrected"],
+          geo: false,
+          sdk_name_nullable: true,
+        });
+      }
+
+      // Invalid $time values (spec §6.3) are classified as "invalid" (never usable or absent)
+      // and never silently widen default time_basis to "received" or "invalid".
+      expect(classifyMixpanelTime(undefined)).toBe("absent");
+      expect(classifyMixpanelTime(null)).toBe("absent");
+      expect(classifyMixpanelTime("")).toBe("absent");
+      expect(classifyMixpanelTime(946684800)).toBe("ok"); // 2000-01-01T00:00:00Z (sec)
+      expect(classifyMixpanelTime(1796490473.337987)).toBe("ok");
+      expect(classifyMixpanelTime(7258118399.999999)).toBe("ok"); // < 2200-01-01 (sec)
+      expect(classifyMixpanelTime(946684800000)).toBe("ok"); // 2000-01-01T00:00:00Z (ms)
+      expect(classifyMixpanelTime(1796565418851)).toBe("ok");
+      expect(classifyMixpanelTime(7258118399999)).toBe("ok"); // < 2200-01-01 (ms)
+      expect(classifyMixpanelTime("2026-12-05T17:07:53Z")).toBe("ok");
+      expect(classifyMixpanelTime("2026-12-05T17:07:53.123456+09:00")).toBe("ok");
+
+      for (const badTime of [
+        0,
+        -1,
+        946684799, // 1999-12-31T23:59:59Z (sec)
+        7258118400, // 2200-01-01T00:00:00Z (sec, exclusive upper bound)
+        1e10, // gap between seconds and ms ranges
+        946684799999, // 1999-12-31T23:59:59.999Z (ms)
+        7258118400000, // 2200-01-01T00:00:00.000Z (ms, exclusive upper bound)
+        Number.NaN,
+        Number.POSITIVE_INFINITY,
+        "not-a-date",
+        "   ",
+        "1999-12-31T23:59:59Z",
+        "2026-02-30T00:00:00Z",
+        true,
+        false,
+        {},
+        [],
+      ]) {
+        expect(classifyMixpanelTime(badTime), JSON.stringify(badTime)).toBe("invalid");
+      }
+
+      for (const badTime of [0, "not-a-date", true, {}] as const) {
+        for (const gzip of [false, true]) {
+          const singleBad = await loadProfileOrGroup({
+            senderId: "web",
+            route: "/engage",
+            records: [{ $token: "t", $distinct_id: "u", $time: badTime, $set: { a: 1 } }],
+            gzip,
+          });
+          expect(singleBad.expect.time_basis, `${String(badTime)} gzip=${String(gzip)}`).toEqual([
+            "client",
+            "corrected",
+          ]);
+
+          const mixedBadAndAbsent = await loadProfileOrGroup({
+            senderId: "web",
+            route: "/engage",
+            records: [
+              { $token: "t", $distinct_id: "u", $time: badTime, $set: { a: 1 } },
+              { $token: "t", $distinct_id: "u", $set: { b: 2 } },
+            ],
+            gzip,
+          });
+          expect(
+            mixedBadAndAbsent.expect.time_basis,
+            `mixed ${String(badTime)} gzip=${String(gzip)}`,
+          ).toEqual(["client", "corrected"]);
+        }
+      }
+
+      // Cross-check pure-TS gunzipBytesSync against Web Crypto gzipBytes/gunzipBytes across
+      // empty, tiny, dynamic-Huffman JSON, multi-byte UTF-8, concatenated members, and errors.
+      const samples = [
+        "",
+        "a",
+        JSON.stringify({
+          msg: "한글 테스트 🎉",
+          items: Array.from({ length: 80 }, (_, i) => `item-${i % 7}`),
+        }),
+        `data=${encodeURIComponent(bytesToBase64(utf8ToBytes(JSON.stringify(mixedRecords))))}`,
+      ];
+      for (const s of samples) {
+        const rawBytes = utf8ToBytes(s);
+        const compressed = await gzipBytes(rawBytes);
+        expect(bytesToUtf8(gunzipBytesSync(compressed))).toBe(
+          bytesToUtf8(await gunzipBytes(compressed)),
+        );
+        expect(bytesToUtf8(gunzipBytesSync(compressed))).toBe(s);
+      }
+      const part1 = await gzipBytes(utf8ToBytes("hello "));
+      const part2 = await gzipBytes(utf8ToBytes("world"));
+      const concat = new Uint8Array(part1.length + part2.length);
+      concat.set(part1, 0);
+      concat.set(part2, part1.length);
+      expect(bytesToUtf8(gunzipBytesSync(concat))).toBe("hello world");
+      expect(() => gunzipBytesSync(corruptGz)).toThrow();
+      const largeCompressed = await gzipBytes(utf8ToBytes("x".repeat(2048)));
+      expect(() => gunzipBytesSync(largeCompressed, 512)).toThrow(/max output size/);
 
       // OPTIONS preflight on /engage/ does not get defaultExpect overrides.
       const optionsLoaded = loadFixtureFile(
@@ -808,7 +1014,7 @@ describe("Issue #123 — Mixpanel harness replay & oracle prep", () => {
       );
     });
 
-    it("installs and idempotently restores deterministic crypto.randomUUID on own, prototype, and frozen targets, and rejects invalid inputs", () => {
+    it("installs and restores deterministic crypto.randomUUID safely across own, prototype, frozen, nested LIFO, thrown-error, and out-of-order overlapping calls", () => {
       expect(() => createDeterministicUuidGenerator("")).toThrow(/non-empty seed/);
       expect(() => createControlledRandomIdGenerator("")).toThrow(/non-empty seed/);
       expect(() => installDeterministicRandomUuid("")).toThrow(/non-empty seed/);
@@ -846,7 +1052,75 @@ describe("Issue #123 — Mixpanel harness replay & oracle prep", () => {
       restoreFrozen();
       expect(frozenInstance.randomUUID()).toBe("22222222-2222-4222-8222-222222222222");
 
-      // 4. Negative: non-configurable own property throws clearly
+      // 4. Overlapping out-of-order cleanup (A installed, B installed, A restored before B)
+      // never overwrites B while active and restores the true original when B finishes.
+      const originalFn = (): UuidV4 => "44444444-4444-4444-8444-444444444444";
+      const overlapTarget: RandomUuidTarget = { randomUUID: originalFn };
+      const restoreOverlapA = installDeterministicRandomUuid("overlap-A", overlapTarget);
+      const patchedA = overlapTarget.randomUUID;
+      const restoreOverlapB = installDeterministicRandomUuid("overlap-B", overlapTarget);
+      const patchedB = overlapTarget.randomUUID;
+      expect(patchedB).not.toBe(patchedA);
+      expect(overlapTarget.randomUUID).toBe(patchedB);
+
+      restoreOverlapA();
+      expect(overlapTarget.randomUUID).toBe(patchedB);
+      expect(overlapTarget.randomUUID()).toBe(createDeterministicUuidGenerator("overlap-B")());
+
+      restoreOverlapB();
+      expect(overlapTarget.randomUUID).toBe(originalFn);
+      restoreOverlapA();
+      restoreOverlapB();
+      expect(overlapTarget.randomUUID).toBe(originalFn);
+
+      // 5. Overlapping out-of-order cleanup on globalThis.crypto (prototype-inherited randomUUID)
+      const restoreGlobalA = installDeterministicRandomUuid("global-overlap-A");
+      const restoreGlobalB = installDeterministicRandomUuid("global-overlap-B");
+      const globalB = globalThis.crypto.randomUUID;
+      restoreGlobalA();
+      expect(globalThis.crypto.randomUUID).toBe(globalB);
+      restoreGlobalB();
+      expect(Object.getOwnPropertyDescriptor(globalThis.crypto, "randomUUID")).toBeUndefined();
+      expect(globalThis.crypto.randomUUID()).toMatch(UUID_V4_RE);
+
+      // 6. Overlapping out-of-order cleanup on sibling frozen instances sharing a prototype
+      const frozenSibling1 = Object.freeze(new FakeCrypto());
+      const frozenSibling2 = Object.freeze(new FakeCrypto());
+      const restoreSibA = installDeterministicRandomUuid("sib-A", frozenSibling1);
+      const restoreSibB = installDeterministicRandomUuid("sib-B", frozenSibling2);
+      restoreSibA();
+      expect(frozenSibling1.randomUUID()).toBe(createDeterministicUuidGenerator("sib-B")());
+      restoreSibB();
+      expect(frozenSibling1.randomUUID()).toBe("22222222-2222-4222-8222-222222222222");
+      expect(frozenSibling2.randomUUID()).toBe("22222222-2222-4222-8222-222222222222");
+
+      // 7. LIFO nesting + 3-deep mixed order + thrown-error cleanup via finally
+      const lifoTarget: RandomUuidTarget = { randomUUID: originalFn };
+      const refA = createDeterministicUuidGenerator("lifo-A");
+      const refB = createDeterministicUuidGenerator("lifo-B");
+      const refC = createDeterministicUuidGenerator("lifo-C");
+      const restoreLifoA = installDeterministicRandomUuid("lifo-A", lifoTarget);
+      expect(lifoTarget.randomUUID()).toBe(refA());
+      expect(() => {
+        const restoreLifoB = installDeterministicRandomUuid("lifo-B", lifoTarget);
+        const restoreLifoC = installDeterministicRandomUuid("lifo-C", lifoTarget);
+        try {
+          expect(lifoTarget.randomUUID()).toBe(refC());
+          restoreLifoB(); // remove middle entry while C is still top
+          expect(lifoTarget.randomUUID()).toBe(refC());
+          throw new Error("boom inside nested pass");
+        } finally {
+          restoreLifoC();
+          restoreLifoB(); // idempotent
+        }
+      }).toThrow(/boom inside nested pass/);
+      // After B and C unwind, A resumes cleanly at its next counter value, then restores original.
+      expect(lifoTarget.randomUUID()).toBe(refA());
+      expect(refB()).toMatch(UUID_V4_RE);
+      restoreLifoA();
+      expect(lifoTarget.randomUUID).toBe(originalFn);
+
+      // 8. Negative: non-configurable own property throws clearly
       const locked = {} as RandomUuidTarget;
       Object.defineProperty(locked, "randomUUID", {
         value: () => "33333333-3333-4333-8333-333333333333",
