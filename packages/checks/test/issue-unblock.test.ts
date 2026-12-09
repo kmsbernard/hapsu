@@ -354,4 +354,127 @@ describe("issue queue reconciliation", () => {
       "touches-contract",
     ]);
   });
+
+  it("recovers partial state:needs-human + state:ready after a 503 on abandoned blocker transition", async () => {
+    const labels = new Set(["kind:task", "state:ready", "actor:implementer"]);
+    let failDeleteOnce = true;
+
+    const client: IssueRestClient = {
+      async getIssue() {
+        return { state: "open", labels: [...labels] };
+      },
+      async addLabels(_num, added) {
+        for (const l of added) labels.add(l);
+      },
+      async removeLabel(_num, label) {
+        if (failDeleteOnce) {
+          failDeleteOnce = false;
+          throw new Error("GitHub REST DELETE failed (503)");
+        }
+        labels.delete(label);
+      },
+      async postComment() {},
+    };
+
+    const makeBoard = (): BoardIssue[] => [
+      boardIssue(66, [...labels], [blocker(61, "CLOSED", "NOT_PLANNED")]),
+    ];
+
+    // Pass 1: POST state:needs-human succeeds, DELETE state:ready fails with 503 -> dual state remains
+    const firstActions = computeReconcileActions(makeBoard(), {
+      expectedRepo: REPO,
+      gates: { G2: "open" },
+    });
+    const first = await applyReconcileActions(firstActions, client);
+    expect(first.errors).toEqual([expect.stringContaining("#66")]);
+    expect([...labels].sort()).toEqual([
+      "actor:implementer",
+      "kind:task",
+      "state:needs-human",
+      "state:ready",
+    ]);
+
+    // Pass 2 (fresh sweep): planner detects partial state:needs-human + state:ready and cleans up state:ready
+    const secondActions = computeReconcileActions(makeBoard(), {
+      expectedRepo: REPO,
+      gates: { G2: "open" },
+    });
+    expect(secondActions.map((a) => [a.issue, a.targetState])).toEqual([[66, "state:needs-human"]]);
+    const second = await applyReconcileActions(secondActions, client);
+    expect(second.applied).toEqual([66]);
+    expect(second.errors).toEqual([]);
+    expect([...labels].sort()).toEqual(["actor:implementer", "kind:task", "state:needs-human"]);
+  });
+
+  it("preserves source state if target disappears before second GET and rolls back if actor changes before second GET", async () => {
+    // Scenario A: target state:ready disappears before second GET -> source state:blocked MUST NOT be deleted
+    const labelsA = new Set(["kind:task", "state:blocked", "actor:implementer"]);
+    let getA = 0;
+    const clientA: IssueRestClient = {
+      async getIssue() {
+        getA++;
+        if (getA === 2) labelsA.delete("state:ready");
+        return { state: "open", labels: [...labelsA] };
+      },
+      async addLabels(_n, added) {
+        for (const l of added) labelsA.add(l);
+      },
+      async removeLabel(_n, label) {
+        labelsA.delete(label);
+      },
+      async postComment() {},
+    };
+    const resA = await applyReconcileActions(
+      [
+        {
+          issue: 70,
+          reason: "completed",
+          expectedStates: ["state:blocked"],
+          targetState: "state:ready",
+          comment: "ready",
+        },
+      ],
+      clientA,
+    );
+    expect(resA.applied).toEqual([]);
+    expect(resA.skipped).toEqual([70]);
+    expect([...labelsA].sort()).toEqual(["actor:implementer", "kind:task", "state:blocked"]);
+
+    // Scenario B: actor changes human -> implementer between first GET and second GET ->
+    // state:needs-human is rolled back so issue is not stranded in human queue
+    const labelsB = new Set(["kind:task", "state:blocked", "actor:human"]);
+    let getB = 0;
+    const clientB: IssueRestClient = {
+      async getIssue() {
+        getB++;
+        if (getB === 2) {
+          labelsB.delete("actor:human");
+          labelsB.add("actor:implementer");
+        }
+        return { state: "open", labels: [...labelsB] };
+      },
+      async addLabels(_n, added) {
+        for (const l of added) labelsB.add(l);
+      },
+      async removeLabel(_n, label) {
+        labelsB.delete(label);
+      },
+      async postComment() {},
+    };
+    const resB = await applyReconcileActions(
+      [
+        {
+          issue: 71,
+          reason: "completed",
+          expectedStates: ["state:blocked"],
+          targetState: "state:needs-human",
+          comment: "needs human",
+        },
+      ],
+      clientB,
+    );
+    expect(resB.applied).toEqual([]);
+    expect(resB.skipped).toEqual([71]);
+    expect([...labelsB].sort()).toEqual(["actor:implementer", "kind:task", "state:blocked"]);
+  });
 });

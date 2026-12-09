@@ -22,8 +22,8 @@ Expected packet headings by issue kind (templates live in `.github/ISSUE_TEMPLAT
 
 - **Milestones (3)**: `G2: Schema Freeze`, `v0 Release`, `Post-v0`.
 - **Epics (6)**: Top-level `kind:epic` issues group all leaf issues via native GitHub **Sub-issues**. Agents should read their assigned leaf issue plus its parent epic rather than scanning every open issue. Do not open a PR directly against an epic.
-- **Dependencies**: Tracked via native GitHub **`Blocked by`** relationships. `.github/workflows/issue-unblock.yml` (`packages/checks/src/issue-unblock.ts`) reconciles the full open board on issue `closed` / `reopened` events, every 6 hours, and on manual dispatch:
-  - When all blockers close with `COMPLETED` (and `docs/gates.json` records `G2: "done"` for G2-blocked work), `state:blocked` moves atomically to `state:ready` (or `state:needs-human` for `actor:human`, `kind:decision`, or `gate`).
+- **Dependencies**: Tracked via native GitHub **`Blocked by`** relationships. `.github/workflows/issue-unblock.yml` (`packages/checks/src/issue-unblock.ts`) reconciles the full open board on issue `closed` / `reopened` events, every 6 hours, and on manual dispatch using targeted add-first label mutations (add target state, verify via fresh read, then remove the obsolete state; partial dual-state transitions recover automatically on the next sweep, and agents should ignore issues carrying `state:needs-human` or `state:in-progress` even if an obsolete `state:ready` briefly coexists):
+  - When all blockers close with `COMPLETED` (and `docs/gates.json` records `G2: "done"` for G2-blocked work), `state:blocked` moves to `state:ready` (or `state:needs-human` for `actor:human`, `kind:decision`, or `gate`).
   - If a blocker closes as `NOT_PLANNED` or `DUPLICATE`, downstream `state:blocked` or `state:ready` issues move to `state:needs-human` for triage.
   - If a blocker reopens, `state:ready` moves back to `state:blocked` (independent `state:needs-human`, `state:deferred`, and `state:in-progress` holds are preserved).
 

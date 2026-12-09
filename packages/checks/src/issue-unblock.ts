@@ -43,6 +43,7 @@ export const STATE_LABELS = [
 ] as const;
 
 const STATE_LABEL_SET = new Set<string>(STATE_LABELS);
+export const HARD_PROTECTED_STATES = new Set<string>(["state:in-progress", "state:deferred"]);
 export const PROTECTED_STATES = new Set<string>([
   "state:in-progress",
   "state:deferred",
@@ -88,6 +89,10 @@ export function targetStateAfterUnblock(
   return "state:ready";
 }
 
+function hasHardProtectedState(labels: readonly string[]): boolean {
+  return labels.some((l) => HARD_PROTECTED_STATES.has(l));
+}
+
 function hasProtectedState(labels: readonly string[]): boolean {
   return labels.some((l) => PROTECTED_STATES.has(l));
 }
@@ -120,10 +125,15 @@ export function computeReconcileActions(
     if (issue.labels.some((l) => AUTOMATED_ALERT_LABELS.has(l))) continue;
     if (issue.labels.includes("kind:epic")) continue;
 
-    // Never overwrite active claims or independent PM/human holds (checked by presence)
-    if (hasProtectedState(issue.labels)) continue;
+    // Never overwrite active claims or explicit deferrals (checked by presence)
+    if (hasHardProtectedState(issue.labels)) continue;
 
     const currentStates = sortedStatesOf(issue.labels);
+    const hasNeedsHuman = currentStates.includes("state:needs-human");
+    // Preserve any standalone state:needs-human hold; allow partial-transition recovery
+    // ONLY when state:needs-human coexists with an obsolete state:ready / state:blocked
+    // AND state:needs-human is still the required target outcome.
+    if (hasNeedsHuman && sameStringList(currentStates, ["state:needs-human"])) continue;
 
     const openBlockers = issue.blockedBy
       .filter((b) => b.state === "OPEN" || (isLocalG2(b) && options.gates.G2 !== "done"))
@@ -132,6 +142,7 @@ export function computeReconcileActions(
 
     // Case 1: open blocker(s) (or local G2 still open in docs/gates.json) -> state:blocked
     if (openBlockers.length > 0) {
+      if (hasNeedsHuman) continue;
       if (sameStringList(currentStates, ["state:blocked"])) continue;
       const blockerText = openBlockers.map((n) => `#${n}`).join(", ");
       const g2Note =
@@ -166,11 +177,15 @@ export function computeReconcileActions(
     }
 
     // Case 3: 0 open blockers, all closed blockers COMPLETED -> promote blocked, partial-dual, or missing-state issue
-    const hasBlocked = currentStates.includes("state:blocked");
-    const shouldPromote = hasBlocked || (currentStates.length === 0 && issue.blockedBy.length > 0);
-    if (!shouldPromote) continue;
-
     const targetState = targetStateAfterUnblock(issue.labels);
+    if (hasNeedsHuman && targetState !== "state:needs-human") continue;
+
+    const hasObsoleteState =
+      currentStates.includes("state:blocked") ||
+      (hasNeedsHuman && currentStates.includes("state:ready"));
+    const shouldPromote =
+      hasObsoleteState || (currentStates.length === 0 && issue.blockedBy.length > 0);
+    if (!shouldPromote) continue;
     const triggerMention =
       options.triggerIssue !== undefined &&
       issue.blockedBy.some(
@@ -280,7 +295,14 @@ export async function applyReconcileActions(
     }
     try {
       const live = await client.getIssue(action.issue);
-      if (live.state !== "open" || hasProtectedState(live.labels)) {
+      const recoveringNeedsHuman =
+        action.targetState === "state:needs-human" &&
+        action.expectedStates.includes("state:needs-human");
+      if (
+        live.state !== "open" ||
+        hasHardProtectedState(live.labels) ||
+        (!recoveringNeedsHuman && hasProtectedState(live.labels))
+      ) {
         skipped.push(action.issue);
         continue;
       }
@@ -293,6 +315,10 @@ export async function applyReconcileActions(
       // Recompute destination in BOTH directions for completed-prerequisite promotions
       const effectiveTarget =
         action.reason === "completed" ? targetStateAfterUnblock(live.labels) : action.targetState;
+      if (recoveringNeedsHuman && effectiveTarget !== "state:needs-human") {
+        skipped.push(action.issue);
+        continue;
+      }
 
       if (sameStringList(liveStates, [effectiveTarget])) {
         skipped.push(action.issue);
@@ -305,16 +331,25 @@ export async function applyReconcileActions(
         await client.addLabels(action.issue, [effectiveTarget]);
       }
 
-      // Post-add verification: if a concurrent claim or hold arrived between GET and POST,
-      // roll back ONLY the label we just added and leave the concurrent claim/labels untouched.
+      // Post-add verification:
+      // 1. If a concurrent claim/hold or close arrived, roll back only what we added and skip.
+      // 2. If the intended target disappeared before the second GET, preserve source labels and skip.
+      // 3. If actor/kind/gate changed a completed promotion's destination, roll back and skip.
       const afterAdd = await client.getIssue(action.issue);
       const concurrentProtected = afterAdd.labels.some(
         (l) => PROTECTED_STATES.has(l) && l !== effectiveTarget,
       );
-      if (afterAdd.state !== "open" || concurrentProtected) {
-        if (addedTarget) {
+      const destinationChanged =
+        action.reason === "completed" &&
+        targetStateAfterUnblock(afterAdd.labels) !== effectiveTarget;
+      if (afterAdd.state !== "open" || concurrentProtected || destinationChanged) {
+        if (addedTarget && afterAdd.labels.includes(effectiveTarget)) {
           await client.removeLabel(action.issue, effectiveTarget);
         }
+        skipped.push(action.issue);
+        continue;
+      }
+      if (!afterAdd.labels.includes(effectiveTarget)) {
         skipped.push(action.issue);
         continue;
       }
