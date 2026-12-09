@@ -71,7 +71,8 @@ def call_set(tag: str):
     add(
         lambda c, m: c.track(
             user_id=u, anonymous_id=a, event="Order Completed",
-            properties={"revenue": 19.99, "items": [{"sku": "s-1"}]}, message_id=m,
+            properties={"revenue": 19.99, "items": [{"sku": "s-1"}]},
+            context={"ip": "203.0.113.7"}, message_id=m,
         ),
         "track",
         event_kind="track", event_name="Order Completed", distinct_id=u, user_id=u,
@@ -205,10 +206,9 @@ def happy_path() -> dict:
         else:
             edges = []
         out[name] = {"requests": len(reqs), "rows": len(h.rows(items)), "edges": edges}
-        if not gzip and reqs:
-            h.write_format2_fixture(
-                FORMAT2_DIR, "batch-all-types-non-ascii-plain", 1, reqs[0], SENDER_META, UPSTREAM
-            )
+        if reqs:
+            scenario_name = "batch-all-types-gzip" if gzip else "batch-all-types-non-ascii-plain"
+            h.write_format2_fixture(FORMAT2_DIR, scenario_name, 1, reqs[0], SENDER_META, UPSTREAM)
 
     # Format 2 journey with `hapsu_step` markers + call facts (§7.1, §7.2).
     f2_proxy = h.open_proxy()
@@ -477,7 +477,11 @@ def main() -> int:
             cases = [c for c in cases if c.source == "proxy"]
         results = h.run_parallel(lambda c: h.run_fault(DRIVER, c, logs), cases)
         check_faults(results)
-        f2_scenarios = ["all-call-types", "batch-all-types-non-ascii-plain"]
+        f2_scenarios = [
+            "all-call-types",
+            "batch-all-types-gzip",
+            "batch-all-types-non-ascii-plain",
+        ]
         for r in results:
             sample = r.pop("_sample", [])
             if r.get("id") == "seg-503-transient" and len(sample) >= 2:
@@ -486,7 +490,11 @@ def main() -> int:
                 )
                 f2_scenarios.append("batch-retry-after-503-plain")
     else:
-        f2_scenarios = ["all-call-types", "batch-all-types-non-ascii-plain"]
+        f2_scenarios = [
+            "all-call-types",
+            "batch-all-types-gzip",
+            "batch-all-types-non-ascii-plain",
+        ]
     table = summarize(results)
     diffs = differences(table)
     report.sections["unknown_requests"] = [f"{r['method']} {r['path']}" for r in unknown_reqs]

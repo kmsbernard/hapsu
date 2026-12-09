@@ -1,23 +1,16 @@
 import type { Format2FixtureFile } from "@hapsu/harness/core";
 import { eventsRowSchema, identityEdgesRowSchema } from "@hapsu/schema";
 import { expect } from "vitest";
-import pyAlias from "../../../../../fixtures/posthog/python/7.91.4/recorded/alias-1.json";
-import pyCaptureException from "../../../../../fixtures/posthog/python/7.91.4/recorded/capture_exception-1.json";
-import pyCaptureGroupsSession from "../../../../../fixtures/posthog/python/7.91.4/recorded/capture_groups_session-1.json";
+import pyAiBatch from "../../../../../fixtures/posthog/python/7.91.4/recorded/ai-batch-all-call-types-plain-01.json";
+import pyAllCallTypes from "../../../../../fixtures/posthog/python/7.91.4/recorded/all-call-types-01.json";
+import pyBatchAllTypes from "../../../../../fixtures/posthog/python/7.91.4/recorded/batch-all-call-types-plain-01.json";
 import pyCaptureGzip from "../../../../../fixtures/posthog/python/7.91.4/recorded/capture_gzip-1.json";
-import pyCapturePersonless from "../../../../../fixtures/posthog/python/7.91.4/recorded/capture_personless-1.json";
-import pySendFlags1 from "../../../../../fixtures/posthog/python/7.91.4/recorded/capture_send_feature_flags-1.json";
-import pySendFlags2 from "../../../../../fixtures/posthog/python/7.91.4/recorded/capture_send_feature_flags-2.json";
-import pyCapture from "../../../../../fixtures/posthog/python/7.91.4/recorded/capture-1.json";
-import pyFeatureEnabled1 from "../../../../../fixtures/posthog/python/7.91.4/recorded/feature_enabled-1.json";
-import pyFeatureEnabled2 from "../../../../../fixtures/posthog/python/7.91.4/recorded/feature_enabled-2.json";
-import pyGroupIdentify from "../../../../../fixtures/posthog/python/7.91.4/recorded/group_identify-1.json";
-import pyIdentifyManual from "../../../../../fixtures/posthog/python/7.91.4/recorded/identify_manual-1.json";
 import pyLocalEval1 from "../../../../../fixtures/posthog/python/7.91.4/recorded/local_evaluation-1.json";
-import pyLocalEval2 from "../../../../../fixtures/posthog/python/7.91.4/recorded/local_evaluation-2.json";
-import pyLocalEval3 from "../../../../../fixtures/posthog/python/7.91.4/recorded/local_evaluation-3.json";
-import pySetOnce from "../../../../../fixtures/posthog/python/7.91.4/recorded/set_once-1.json";
-import pySet from "../../../../../fixtures/posthog/python/7.91.4/recorded/set-1.json";
+import pyLocalEvalBatch from "../../../../../fixtures/posthog/python/7.91.4/recorded/local-evaluation-batch-01.json";
+import pyLocalEvalFlags from "../../../../../fixtures/posthog/python/7.91.4/recorded/local-evaluation-flags-01.json";
+import pyRemoteConfig from "../../../../../fixtures/posthog/python/7.91.4/recorded/remote_config.json";
+import pyRemoteEvalBatch from "../../../../../fixtures/posthog/python/7.91.4/recorded/remote-evaluation-batch-01.json";
+import pyRemoteEvalFlags from "../../../../../fixtures/posthog/python/7.91.4/recorded/remote-evaluation-flags-01.json";
 import rnAndroid from "../../../../../fixtures/posthog/rn-android/4.87.3/constructed/android-1.json";
 import rnAnonymousSession from "../../../../../fixtures/posthog/rn-ios/4.87.3/constructed/anonymous_session-1.json";
 import rnFlags from "../../../../../fixtures/posthog/rn-ios/4.87.3/constructed/flags-1.json";
@@ -33,23 +26,16 @@ import { checkRow } from "../../../src/pipeline/validate.ts";
 export type Fixture = Format2FixtureFile;
 
 export const PYTHON_FIXTURES = {
-  alias: pyAlias as Fixture,
-  capture: pyCapture as Fixture,
-  captureException: pyCaptureException as Fixture,
-  captureGroupsSession: pyCaptureGroupsSession as Fixture,
+  allCallTypes: pyAllCallTypes as Fixture,
+  batchAllTypes: pyBatchAllTypes as Fixture,
+  aiBatch: pyAiBatch as Fixture,
   captureGzip: pyCaptureGzip as Fixture,
-  capturePersonless: pyCapturePersonless as Fixture,
-  sendFeatureFlagsFlags: pySendFlags1 as Fixture,
-  sendFeatureFlagsBatch: pySendFlags2 as Fixture,
-  featureEnabledFlags: pyFeatureEnabled1 as Fixture,
-  featureEnabledBatch: pyFeatureEnabled2 as Fixture,
-  groupIdentify: pyGroupIdentify as Fixture,
-  identifyManual: pyIdentifyManual as Fixture,
+  remoteEvaluationFlags: pyRemoteEvalFlags as Fixture,
+  remoteEvaluationBatch: pyRemoteEvalBatch as Fixture,
   localEvaluationDefinitions: pyLocalEval1 as Fixture,
-  localEvaluationFlags: pyLocalEval2 as Fixture,
-  localEvaluationBatch: pyLocalEval3 as Fixture,
-  set: pySet as Fixture,
-  setOnce: pySetOnce as Fixture,
+  localEvaluationFlags: pyLocalEvalFlags as Fixture,
+  localEvaluationBatch: pyLocalEvalBatch as Fixture,
+  remoteConfig: pyRemoteConfig as Fixture,
 } satisfies Record<string, Fixture>;
 
 export const RN_FIXTURES = {

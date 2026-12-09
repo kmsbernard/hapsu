@@ -35,5 +35,14 @@
     "files_written": 221,
     "new_fixtures": 0,
     "summary": "Structural Format 2 migration: 221 golden rows files moved/split from legacy paths with identical row contents"
+  },
+  {
+    "timestamp": "2026-12-09T11:55:22.077Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "Replace archived reencoded Segment Python 2.4.0 and PostHog Python 7.91.4 captures with fresh Format 2 all-call-types stub recordings (H22 / #91; brief amendment 15)",
+    "files_written": 8,
+    "new_fixtures": 8,
+    "summary": "First generation: 8 new fixture(s)"
   }
 ]

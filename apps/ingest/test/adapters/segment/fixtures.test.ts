@@ -6,8 +6,8 @@ import { NORMALIZATION_VERSION } from "@hapsu/core";
 import type { Format2FixtureFile } from "@hapsu/harness/core";
 import type { EventsRow, IdentityEdgesRow } from "@hapsu/schema";
 import { describe, expect, it } from "vitest";
-import pyAllTypes from "../../../../../fixtures/segment/python/2.4.0/recorded/batch-all-types-gzip.json";
-import pyNumericIds from "../../../../../fixtures/segment/python/2.4.0/recorded/batch-numeric-ids-plain.json";
+import pyAllTypesGzip from "../../../../../fixtures/segment/python/2.4.0/recorded/batch-all-types-gzip-01.json";
+import pyAllTypesPlain from "../../../../../fixtures/segment/python/2.4.0/recorded/batch-all-types-non-ascii-plain-01.json";
 import rnAndroid from "../../../../../fixtures/segment/rn-legacy/2.20.5/constructed/batch-android.json";
 import rnIos from "../../../../../fixtures/segment/rn-legacy/2.20.5/constructed/batch-ios.json";
 import { segmentAdapter } from "../../../src/adapters/segment/index.ts";
@@ -43,25 +43,24 @@ const common = {
 describe("segment-analytics-python 2.4.0 (recorded)", () => {
   const python = {
     ...common,
-    received_at: "2026-11-28T18:35:02.682000Z",
-    sent_at: "2026-11-28T18:35:02.669307Z",
+    received_at: "2026-12-09T11:53:47.052000Z",
+    sent_at: "2026-12-09T11:53:47.048223Z",
     time_basis: "corrected",
     platform: "server",
     sdk_name: "analytics-python",
     sdk_version: "2.4.0",
   } as const;
   const library = { library: { name: "analytics-python", version: "2.4.0" } };
-  const at661 = {
-    original_at: "2026-11-28T18:34:02.661000Z",
-    occurred_at: "2026-11-28T18:34:02.673693Z",
-  };
-  const at662 = {
-    original_at: "2026-11-28T18:34:02.662000Z",
-    occurred_at: "2026-11-28T18:34:02.674693Z",
+  const gzTimes = {
+    original_at: "2026-12-09T11:53:46.541000Z",
+    occurred_at: "2026-12-09T11:53:46.544777Z",
   };
 
-  it("batch-all-types-gzip: every call type, server platform, no geo even when cf geo is known", async () => {
-    const { encoding, writeKey, result } = await replay(pyAllTypes as Format2FixtureFile, SEOUL);
+  it("batch-all-types-gzip-01: every call type, server platform, no geo even when cf geo is known", async () => {
+    const { encoding, writeKey, result } = await replay(
+      pyAllTypesGzip as Format2FixtureFile,
+      SEOUL,
+    );
     expect(encoding).toBe("gzip");
     expect(writeKey).toBe("FAKE_WRITE_KEY_python");
     expect(result.rejected).toEqual([]);
@@ -69,174 +68,203 @@ describe("segment-analytics-python 2.4.0 (recorded)", () => {
     const expected: EventsRow[] = [
       {
         ...python,
-        ...at661,
-        event_id: "cff6aad0-9b61-430b-816b-af79158d8783",
+        ...gzTimes,
+        event_id: "seg-gz-identify",
         event_kind: "identify",
         event_name: "$identify",
-        distinct_id: "user-42",
+        distinct_id: "seg-gz-user",
         distinct_id_kind: "user",
-        user_id: "user-42",
-        anonymous_id: "anon-7",
+        user_id: "seg-gz-user",
+        anonymous_id: "seg-gz-anon",
         properties: {},
-        traits: { email: "a@example.com", plan: "pro" },
+        traits: { plan: "pro" },
         context: library,
       },
       {
         ...python,
-        ...at662,
-        event_id: "dafd05eb-c0af-4eb5-a240-4a4467414f03",
+        ...gzTimes,
+        event_id: "seg-gz-track",
         event_kind: "track",
         event_name: "Order Completed",
-        distinct_id: "user-42",
+        distinct_id: "seg-gz-user",
         distinct_id_kind: "user",
-        user_id: "user-42",
-        anonymous_id: "anon-7",
-        properties: { items: [{ sku: "s-1" }], order_id: "o-1", revenue: 19.99 },
+        user_id: "seg-gz-user",
+        anonymous_id: "seg-gz-anon",
+        properties: { items: [{ sku: "s-1" }], revenue: 19.99 },
         // The recording sends context.ip (203.0.113.7); IP addresses are never stored.
         context: library,
       },
       {
         ...python,
-        ...at662,
-        event_id: "01346e74-e61b-4b06-988c-a8e91cb26964",
+        ...gzTimes,
+        event_id: "seg-gz-track-anon",
         event_kind: "track",
         event_name: "Signup Started",
-        distinct_id: "anon-only",
+        distinct_id: "seg-gz-anon",
         distinct_id_kind: "anonymous",
-        anonymous_id: "anon-only",
+        anonymous_id: "seg-gz-anon",
         properties: {},
         context: library,
       },
       {
         ...python,
-        ...at662,
-        event_id: "10565177-36fa-4497-a32d-b57227c5d0e8",
-        event_kind: "page",
-        event_name: "$pageview",
-        view_name: "Pricing",
-        page_path: "/pricing",
-        distinct_id: "user-42",
+        ...gzTimes,
+        event_id: "seg-gz-track-non-ascii",
+        event_kind: "track",
+        event_name: "결제 완료 🎉",
+        distinct_id: "seg-gz-user",
         distinct_id_kind: "user",
-        user_id: "user-42",
-        properties: { path: "/pricing" },
-        // A page call's own path is the page: context.page says the same as page_path.
-        context: { ...library, category: "Docs", page: { path: "/pricing" } },
+        user_id: "seg-gz-user",
+        properties: { 상품: "커피", note: "naïve – ✓" },
+        context: library,
       },
       {
         ...python,
-        ...at662,
-        event_id: "dcaa6541-c808-47dc-99f9-86b7b2c1d567",
+        ...gzTimes,
+        event_id: "seg-gz-track-numeric",
+        event_kind: "track",
+        event_name: "Report Exported",
+        distinct_id: "1234567",
+        distinct_id_kind: "user",
+        user_id: "1234567",
+        anonymous_id: "987",
+        properties: {},
+        context: library,
+      },
+      {
+        ...python,
+        ...gzTimes,
+        event_id: "seg-gz-page",
+        event_kind: "page",
+        event_name: "$pageview",
+        view_name: "Pricing",
+        page_path: "/p",
+        distinct_id: "seg-gz-user",
+        distinct_id_kind: "user",
+        user_id: "seg-gz-user",
+        properties: { path: "/p" },
+        // A page call's own path is the page: context.page says the same as page_path.
+        context: { ...library, category: "Docs", page: { path: "/p" } },
+      },
+      {
+        ...python,
+        ...gzTimes,
+        event_id: "seg-gz-page-unnamed",
         event_kind: "page",
         event_name: "$pageview",
         page_path: "/",
-        distinct_id: "user-42",
+        distinct_id: "seg-gz-user",
         distinct_id_kind: "user",
-        user_id: "user-42",
+        user_id: "seg-gz-user",
         properties: { path: "/" },
         context: { ...library, page: { path: "/" } },
       },
       {
         ...python,
-        ...at662,
-        event_id: "6894b5ae-b2cf-4ad6-a243-059259c4edbc",
+        ...gzTimes,
+        event_id: "seg-gz-screen",
         event_kind: "screen",
         event_name: "$screen",
-        view_name: "Home",
-        distinct_id: "user-42",
+        view_name: "홈",
+        distinct_id: "seg-gz-user",
         distinct_id_kind: "user",
-        user_id: "user-42",
+        user_id: "seg-gz-user",
         properties: { tab: "feed" },
         context: library,
       },
       {
         ...python,
-        ...at662,
-        event_id: "68a1bb6d-b789-4a02-951e-31cc59bbd739",
+        ...gzTimes,
+        event_id: "seg-gz-group",
         event_kind: "group",
         event_name: "$groupidentify",
-        distinct_id: "user-42",
+        distinct_id: "seg-gz-user",
         distinct_id_kind: "user",
-        user_id: "user-42",
+        user_id: "seg-gz-user",
         properties: {},
         traits: { name: "Acme" },
         context: { ...library, groupId: "org-9" },
       },
       {
         ...python,
-        ...at662,
-        event_id: "a5ace6d3-788e-4e1b-9fb8-477514ef0406",
+        ...gzTimes,
+        event_id: "seg-gz-alias",
         event_kind: "alias",
         event_name: "$create_alias",
-        distinct_id: "user-42",
+        distinct_id: "seg-gz-user",
         distinct_id_kind: "user",
-        user_id: "user-42",
+        user_id: "seg-gz-user",
         properties: {},
-        context: { ...library, previousId: "anon-7" },
+        context: { ...library, previousId: "seg-gz-anon" },
       },
     ];
     expect(result.events).toStrictEqual(expected);
 
-    const edge = { ...common, from_id: "anon-7", to_id: "user-42" } as const;
+    const edge = { ...common, from_id: "seg-gz-anon", to_id: "seg-gz-user" } as const;
     const edges: IdentityEdgesRow[] = [
-      {
-        ...edge,
-        ...pick(expected[0]),
-        edge_type: "identify",
-      },
+      { ...edge, ...pick(expected[0]), edge_type: "identify" },
       { ...edge, ...pick(expected[1]), edge_type: "observed" },
-      { ...edge, ...pick(expected[7]), edge_type: "alias" },
+      {
+        ...common,
+        from_id: "987",
+        to_id: "1234567",
+        ...pick(expected[4]),
+        edge_type: "observed",
+      },
+      { ...edge, ...pick(expected[9]), edge_type: "alias" },
     ];
     expect(result.identityEdges).toStrictEqual(edges);
   });
 
-  it("batch-numeric-ids-plain: SDK-stringified numeric IDs, no gzip", async () => {
-    const { encoding, writeKey, result } = await replay(pyNumericIds as Format2FixtureFile, null);
+  // Fresh Python contract batch exercises SDK-stringified numeric IDs via `track` (`observed`
+  // edge); numeric-ID `identify` + `identify` edge coverage is asserted directly in mapping.test.ts.
+  it("batch-all-types-non-ascii-plain-01: SDK-stringified numeric IDs and non-ASCII, no gzip", async () => {
+    const { encoding, writeKey, result } = await replay(
+      pyAllTypesPlain as Format2FixtureFile,
+      null,
+    );
     expect(encoding).toBe("identity");
     expect(writeKey).toBe("FAKE_WRITE_KEY_python");
     const times = {
-      received_at: "2026-11-28T18:37:02.697000Z",
-      sent_at: "2026-11-28T18:37:02.694839Z",
-      original_at: "2026-11-28T18:36:02.689000Z",
-      occurred_at: "2026-11-28T18:36:02.691161Z",
+      received_at: "2026-12-09T11:53:48.088000Z",
+      sent_at: "2026-12-09T11:53:48.086079Z",
+      original_at: "2026-12-09T11:53:47.584000Z",
+      occurred_at: "2026-12-09T11:53:47.585921Z",
     };
-    const expected: EventsRow[] = [
-      {
-        ...python,
-        ...times,
-        event_id: "caf2becd-32c3-4a69-82d0-05745afcb759",
-        event_kind: "track",
-        event_name: "Report Exported",
-        distinct_id: "1234567",
-        distinct_id_kind: "user",
-        user_id: "1234567",
-        properties: { rows: 10 },
-        context: library,
-      },
-      {
-        ...python,
-        ...times,
-        event_id: "9f2456de-c5a6-4f3c-a08f-7548d8be58a3",
-        event_kind: "identify",
-        event_name: "$identify",
-        distinct_id: "1234567",
-        distinct_id_kind: "user",
-        user_id: "1234567",
-        anonymous_id: "987",
-        properties: {},
-        traits: { name: "N" },
-        context: library,
-      },
-    ];
-    expect(result.events).toStrictEqual(expected);
-    expect(result.identityEdges).toStrictEqual([
-      {
-        ...common,
-        ...pick(expected[1]),
-        from_id: "987",
-        to_id: "1234567",
-        edge_type: "identify",
-      },
-    ]);
+    const numericRow = result.events.find((e) => e.event_id === "seg-plain-track-numeric");
+    expect(numericRow).toStrictEqual({
+      ...python,
+      ...times,
+      event_id: "seg-plain-track-numeric",
+      event_kind: "track",
+      event_name: "Report Exported",
+      distinct_id: "1234567",
+      distinct_id_kind: "user",
+      user_id: "1234567",
+      anonymous_id: "987",
+      properties: {},
+      context: library,
+    });
+    const nonAsciiRow = result.events.find((e) => e.event_id === "seg-plain-track-non-ascii");
+    expect(nonAsciiRow).toStrictEqual({
+      ...python,
+      ...times,
+      event_id: "seg-plain-track-non-ascii",
+      event_kind: "track",
+      event_name: "결제 완료 🎉",
+      distinct_id: "seg-plain-user",
+      distinct_id_kind: "user",
+      user_id: "seg-plain-user",
+      properties: { 상품: "커피", note: "naïve – ✓" },
+      context: library,
+    });
+    expect(result.identityEdges).toContainEqual({
+      ...common,
+      ...pick(numericRow),
+      from_id: "987",
+      to_id: "1234567",
+      edge_type: "observed",
+    });
   });
 });
 

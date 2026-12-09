@@ -19,19 +19,19 @@ import {
   utf8ToBytes,
 } from "@hapsu/harness/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import posthogPyFixture from "../../../fixtures/posthog/python/7.91.4/recorded/capture-1.json" with {
+import posthogPyFixture from "../../../fixtures/posthog/python/7.91.4/recorded/all-call-types-01.json" with {
   type: "json",
 };
-import posthogPyGolden from "../../../fixtures/posthog/python/7.91.4/recorded/capture-1.rows.json" with {
+import posthogPyGolden from "../../../fixtures/posthog/python/7.91.4/recorded/all-call-types-01.rows.json" with {
   type: "json",
 };
 import posthogPyV1Fixture from "../../../fixtures/posthog/python-v1/8.15.2/recorded/all-call-types-01.json" with {
   type: "json",
 };
-import segmentPyFixture from "../../../fixtures/segment/python/2.4.0/recorded/batch-numeric-ids-plain.json" with {
+import segmentPyFixture from "../../../fixtures/segment/python/2.4.0/recorded/all-call-types-01.json" with {
   type: "json",
 };
-import segmentPyGolden from "../../../fixtures/segment/python/2.4.0/recorded/batch-numeric-ids-plain.rows.json" with {
+import segmentPyGolden from "../../../fixtures/segment/python/2.4.0/recorded/all-call-types-01.rows.json" with {
   type: "json",
 };
 import segmentWebFixture from "../../../fixtures/segment/web/1.84.4/recorded/segment-desktop-06.json" with {
@@ -257,9 +257,10 @@ describe("H7 offline Worker candidate replay & drift comparison (§11, 6.2.commo
       ...parsedSegBody,
       batch: parsedSegBody.batch.map((ev) => ({ ...ev, timestamp: "1970-01-01T00:00:01.000Z" })),
     });
+    const segPyTs = Date.parse(segPyF2.received_at);
     const badTimeFixture: Format2FixtureFile = {
       ...segPyF2,
-      received_at: "2026-11-28T18:38:02.697Z",
+      received_at: new Date(segPyTs + 60_000).toISOString(),
       request: {
         ...segPyF2.request,
         body_text: badTimeBody,
@@ -275,13 +276,13 @@ describe("H7 offline Worker candidate replay & drift comparison (§11, 6.2.commo
           type: "track",
           event: "Missing Id",
           messageId: "bad-id-ev",
-          timestamp: "2026-11-28T18:36:02.691Z",
+          timestamp: segPyF2.received_at,
         },
       ],
     });
     const quarantinedFixture: Format2FixtureFile = {
       ...segPyF2,
-      received_at: "2026-11-28T18:39:02.697Z",
+      received_at: new Date(segPyTs + 120_000).toISOString(),
       request: {
         ...segPyF2.request,
         body_text: quarantinedBody,
@@ -292,13 +293,17 @@ describe("H7 offline Worker candidate replay & drift comparison (§11, 6.2.commo
     // Replay all fixtures in one chronological batch so WriteKeyQuota clocks stay monotonic.
     const batch = await replayDriftBatch("segment", [
       {
-        id: "fixtures/segment/python/2.4.0/recorded/batch-numeric-ids-plain",
+        id: "fixtures/segment/python/2.4.0/recorded/all-call-types-01",
         protocol: "segment",
         raw: segPyF2,
       },
       { id: "synthetic/segment/python/bad-time", protocol: "segment", raw: badTimeFixture },
       { id: "synthetic/segment/python/quarantined", protocol: "segment", raw: quarantinedFixture },
-      { id: "fixtures/posthog/python/7.91.4/recorded/capture-1", protocol: "posthog", raw: phPyF2 },
+      {
+        id: "fixtures/posthog/python/7.91.4/recorded/all-call-types-01",
+        protocol: "posthog",
+        raw: phPyF2,
+      },
       {
         id: "fixtures/segment/web/1.84.4/recorded/segment-desktop-06",
         protocol: "segment",
@@ -312,7 +317,7 @@ describe("H7 offline Worker candidate replay & drift comparison (§11, 6.2.commo
     const byId = new Map(batch.results.map((r) => [r.id, r]));
 
     // 1. Replayed Segment Python matches golden `.rows.json` and response body -> COMPATIBLE.
-    const segPyReplay = byId.get("fixtures/segment/python/2.4.0/recorded/batch-numeric-ids-plain");
+    const segPyReplay = byId.get("fixtures/segment/python/2.4.0/recorded/all-call-types-01");
     if (!segPyReplay) throw new Error("missing Segment Python replay");
     const segPyReq = await buildWireRequest(
       segManifest,
@@ -382,7 +387,7 @@ describe("H7 offline Worker candidate replay & drift comparison (§11, 6.2.commo
     expect(compareRecordingsNormalized(segWebBaseline, segWebCandidate).verdict).toBe("COMPATIBLE");
 
     // 3. Replayed PostHog Python matches golden `.rows.json` -> COMPATIBLE.
-    const phPyReplay = byId.get("fixtures/posthog/python/7.91.4/recorded/capture-1");
+    const phPyReplay = byId.get("fixtures/posthog/python/7.91.4/recorded/all-call-types-01");
     if (!phPyReplay) throw new Error("missing PostHog Python replay");
     const phPyReq = await buildWireRequest(phManifest, phPyF2, phPyReplay.status);
     const phPyBaseline: NormalizedRecordingSnapshot = {
@@ -469,7 +474,7 @@ describe("H7 offline Worker candidate replay & drift comparison (§11, 6.2.commo
     // pending-unadapted Capture v1 fixture.
     const smoke = await replayDriftBatch("posthog", [
       {
-        id: "fixtures/posthog/python/7.91.4/recorded/capture-1.json",
+        id: "fixtures/posthog/python/7.91.4/recorded/all-call-types-01.json",
         protocol: "posthog",
         raw: posthogPyFixture as unknown as Format2FixtureFile,
       },
@@ -485,7 +490,7 @@ describe("H7 offline Worker candidate replay & drift comparison (§11, 6.2.commo
     expect(smoke.totalRows).toBeGreaterThan(0);
     expect(smoke.totalRejected).toBe(0);
     const adaptedSmoke = smoke.results.find(
-      (r) => r.id === "fixtures/posthog/python/7.91.4/recorded/capture-1.json",
+      (r) => r.id === "fixtures/posthog/python/7.91.4/recorded/all-call-types-01.json",
     );
     expect(adaptedSmoke?.status).toBe(200);
     expect(adaptedSmoke?.responseBody).toEqual({ status: 1 });

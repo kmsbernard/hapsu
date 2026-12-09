@@ -1,0 +1,348 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_py",
+      "event_id": "seg-gz-identify",
+      "received_at": "2026-12-09T11:53:47.052000Z",
+      "sent_at": "2026-12-09T11:53:47.048223Z",
+      "occurred_at": "2026-12-09T11:53:46.544777Z",
+      "original_at": "2026-12-09T11:53:46.541000Z",
+      "time_basis": "corrected",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "seg-gz-user",
+      "distinct_id_kind": "user",
+      "user_id": "seg-gz-user",
+      "anonymous_id": "seg-gz-anon",
+      "platform": "server",
+      "properties": {},
+      "traits": {
+        "plan": "pro"
+      },
+      "context": {
+        "library": {
+          "name": "analytics-python",
+          "version": "2.4.0"
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-python",
+      "sdk_version": "2.4.0",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_py",
+      "event_id": "seg-gz-track",
+      "received_at": "2026-12-09T11:53:47.052000Z",
+      "sent_at": "2026-12-09T11:53:47.048223Z",
+      "occurred_at": "2026-12-09T11:53:46.544777Z",
+      "original_at": "2026-12-09T11:53:46.541000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Order Completed",
+      "distinct_id": "seg-gz-user",
+      "distinct_id_kind": "user",
+      "user_id": "seg-gz-user",
+      "anonymous_id": "seg-gz-anon",
+      "platform": "server",
+      "properties": {
+        "revenue": 19.99,
+        "items": [
+          {
+            "sku": "s-1"
+          }
+        ]
+      },
+      "context": {
+        "library": {
+          "name": "analytics-python",
+          "version": "2.4.0"
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-python",
+      "sdk_version": "2.4.0",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_py",
+      "event_id": "seg-gz-track-anon",
+      "received_at": "2026-12-09T11:53:47.052000Z",
+      "sent_at": "2026-12-09T11:53:47.048223Z",
+      "occurred_at": "2026-12-09T11:53:46.544777Z",
+      "original_at": "2026-12-09T11:53:46.541000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Signup Started",
+      "distinct_id": "seg-gz-anon",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "seg-gz-anon",
+      "platform": "server",
+      "properties": {},
+      "context": {
+        "library": {
+          "name": "analytics-python",
+          "version": "2.4.0"
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-python",
+      "sdk_version": "2.4.0",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_py",
+      "event_id": "seg-gz-track-non-ascii",
+      "received_at": "2026-12-09T11:53:47.052000Z",
+      "sent_at": "2026-12-09T11:53:47.048223Z",
+      "occurred_at": "2026-12-09T11:53:46.544777Z",
+      "original_at": "2026-12-09T11:53:46.541000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "결제 완료 🎉",
+      "distinct_id": "seg-gz-user",
+      "distinct_id_kind": "user",
+      "user_id": "seg-gz-user",
+      "platform": "server",
+      "properties": {
+        "상품": "커피",
+        "note": "naïve – ✓"
+      },
+      "context": {
+        "library": {
+          "name": "analytics-python",
+          "version": "2.4.0"
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-python",
+      "sdk_version": "2.4.0",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_py",
+      "event_id": "seg-gz-track-numeric",
+      "received_at": "2026-12-09T11:53:47.052000Z",
+      "sent_at": "2026-12-09T11:53:47.048223Z",
+      "occurred_at": "2026-12-09T11:53:46.544777Z",
+      "original_at": "2026-12-09T11:53:46.541000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Report Exported",
+      "distinct_id": "1234567",
+      "distinct_id_kind": "user",
+      "user_id": "1234567",
+      "anonymous_id": "987",
+      "platform": "server",
+      "properties": {},
+      "context": {
+        "library": {
+          "name": "analytics-python",
+          "version": "2.4.0"
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-python",
+      "sdk_version": "2.4.0",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_py",
+      "event_id": "seg-gz-page",
+      "received_at": "2026-12-09T11:53:47.052000Z",
+      "sent_at": "2026-12-09T11:53:47.048223Z",
+      "occurred_at": "2026-12-09T11:53:46.544777Z",
+      "original_at": "2026-12-09T11:53:46.541000Z",
+      "time_basis": "corrected",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "view_name": "Pricing",
+      "page_path": "/p",
+      "distinct_id": "seg-gz-user",
+      "distinct_id_kind": "user",
+      "user_id": "seg-gz-user",
+      "platform": "server",
+      "properties": {
+        "path": "/p"
+      },
+      "context": {
+        "library": {
+          "name": "analytics-python",
+          "version": "2.4.0"
+        },
+        "category": "Docs",
+        "page": {
+          "path": "/p"
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-python",
+      "sdk_version": "2.4.0",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_py",
+      "event_id": "seg-gz-page-unnamed",
+      "received_at": "2026-12-09T11:53:47.052000Z",
+      "sent_at": "2026-12-09T11:53:47.048223Z",
+      "occurred_at": "2026-12-09T11:53:46.544777Z",
+      "original_at": "2026-12-09T11:53:46.541000Z",
+      "time_basis": "corrected",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_path": "/",
+      "distinct_id": "seg-gz-user",
+      "distinct_id_kind": "user",
+      "user_id": "seg-gz-user",
+      "platform": "server",
+      "properties": {
+        "path": "/"
+      },
+      "context": {
+        "library": {
+          "name": "analytics-python",
+          "version": "2.4.0"
+        },
+        "page": {
+          "path": "/"
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-python",
+      "sdk_version": "2.4.0",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_py",
+      "event_id": "seg-gz-screen",
+      "received_at": "2026-12-09T11:53:47.052000Z",
+      "sent_at": "2026-12-09T11:53:47.048223Z",
+      "occurred_at": "2026-12-09T11:53:46.544777Z",
+      "original_at": "2026-12-09T11:53:46.541000Z",
+      "time_basis": "corrected",
+      "event_kind": "screen",
+      "event_name": "$screen",
+      "view_name": "홈",
+      "distinct_id": "seg-gz-user",
+      "distinct_id_kind": "user",
+      "user_id": "seg-gz-user",
+      "platform": "server",
+      "properties": {
+        "tab": "feed"
+      },
+      "context": {
+        "library": {
+          "name": "analytics-python",
+          "version": "2.4.0"
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-python",
+      "sdk_version": "2.4.0",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_py",
+      "event_id": "seg-gz-group",
+      "received_at": "2026-12-09T11:53:47.052000Z",
+      "sent_at": "2026-12-09T11:53:47.048223Z",
+      "occurred_at": "2026-12-09T11:53:46.544777Z",
+      "original_at": "2026-12-09T11:53:46.541000Z",
+      "time_basis": "corrected",
+      "event_kind": "group",
+      "event_name": "$groupidentify",
+      "distinct_id": "seg-gz-user",
+      "distinct_id_kind": "user",
+      "user_id": "seg-gz-user",
+      "platform": "server",
+      "properties": {},
+      "traits": {
+        "name": "Acme"
+      },
+      "context": {
+        "library": {
+          "name": "analytics-python",
+          "version": "2.4.0"
+        },
+        "groupId": "org-9"
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-python",
+      "sdk_version": "2.4.0",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_py",
+      "event_id": "seg-gz-alias",
+      "received_at": "2026-12-09T11:53:47.052000Z",
+      "sent_at": "2026-12-09T11:53:47.048223Z",
+      "occurred_at": "2026-12-09T11:53:46.544777Z",
+      "original_at": "2026-12-09T11:53:46.541000Z",
+      "time_basis": "corrected",
+      "event_kind": "alias",
+      "event_name": "$create_alias",
+      "distinct_id": "seg-gz-user",
+      "distinct_id_kind": "user",
+      "user_id": "seg-gz-user",
+      "platform": "server",
+      "properties": {},
+      "context": {
+        "library": {
+          "name": "analytics-python",
+          "version": "2.4.0"
+        },
+        "previousId": "seg-gz-anon"
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-python",
+      "sdk_version": "2.4.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_segment_py",
+      "from_id": "seg-gz-anon",
+      "to_id": "seg-gz-user",
+      "received_at": "2026-12-09T11:53:47.052000Z",
+      "occurred_at": "2026-12-09T11:53:46.544777Z",
+      "event_id": "seg-gz-identify",
+      "edge_type": "identify",
+      "source_protocol": "segment",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_py",
+      "from_id": "seg-gz-anon",
+      "to_id": "seg-gz-user",
+      "received_at": "2026-12-09T11:53:47.052000Z",
+      "occurred_at": "2026-12-09T11:53:46.544777Z",
+      "event_id": "seg-gz-track",
+      "edge_type": "observed",
+      "source_protocol": "segment",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_py",
+      "from_id": "987",
+      "to_id": "1234567",
+      "received_at": "2026-12-09T11:53:47.052000Z",
+      "occurred_at": "2026-12-09T11:53:46.544777Z",
+      "event_id": "seg-gz-track-numeric",
+      "edge_type": "observed",
+      "source_protocol": "segment",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_py",
+      "from_id": "seg-gz-anon",
+      "to_id": "seg-gz-user",
+      "received_at": "2026-12-09T11:53:47.052000Z",
+      "occurred_at": "2026-12-09T11:53:46.544777Z",
+      "event_id": "seg-gz-alias",
+      "edge_type": "alias",
+      "source_protocol": "segment",
+      "normalization_version": 2
+    }
+  ]
+}

@@ -6,8 +6,9 @@
 import { SELF } from "cloudflare:test";
 import { base64ToBytes, type Format2FixtureFile } from "@hapsu/harness/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import pyAllTypes from "../../../../fixtures/segment/python/2.4.0/recorded/batch-all-types-gzip.json";
-import pyNumericIds from "../../../../fixtures/segment/python/2.4.0/recorded/batch-numeric-ids-plain.json";
+import pyAllCallTypes from "../../../../fixtures/segment/python/2.4.0/recorded/all-call-types-01.json";
+import pyAllTypesGzip from "../../../../fixtures/segment/python/2.4.0/recorded/batch-all-types-gzip-01.json";
+import pyAllTypesPlain from "../../../../fixtures/segment/python/2.4.0/recorded/batch-all-types-non-ascii-plain-01.json";
 import rnAndroid from "../../../../fixtures/segment/rn-legacy/2.20.5/constructed/batch-android.json";
 import rnIos from "../../../../fixtures/segment/rn-legacy/2.20.5/constructed/batch-ios.json";
 import { posthogAdapter } from "../../src/adapters/posthog/index.ts";
@@ -61,14 +62,19 @@ function format2Replay(
 
 const REPLAYS: Replay[] = [
   format2Replay(
-    "segment python batch-all-types-gzip",
+    "segment python all-call-types-01",
     segmentAdapter,
-    pyAllTypes as Format2FixtureFile,
+    pyAllCallTypes as Format2FixtureFile,
   ),
   format2Replay(
-    "segment python batch-numeric-ids-plain",
+    "segment python batch-all-types-gzip-01",
     segmentAdapter,
-    pyNumericIds as Format2FixtureFile,
+    pyAllTypesGzip as Format2FixtureFile,
+  ),
+  format2Replay(
+    "segment python batch-all-types-non-ascii-plain-01",
+    segmentAdapter,
+    pyAllTypesPlain as Format2FixtureFile,
   ),
   format2Replay("segment rn batch-ios", segmentAdapter, rnIos as Format2FixtureFile),
   format2Replay("segment rn batch-android", segmentAdapter, rnAndroid as Format2FixtureFile),

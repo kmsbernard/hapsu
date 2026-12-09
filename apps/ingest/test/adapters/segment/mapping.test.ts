@@ -146,6 +146,28 @@ describe("distinct_id / distinct_id_kind / user_id / anonymous_id", () => {
       expect(row.user_id).toBe(expected.user_id);
     },
   );
+
+  it("numeric userId and anonymousId on identify produce lossless strings and an identify edge", async () => {
+    const { row, edges } = await one({
+      type: "identify",
+      userId: 1234567,
+      anonymousId: 987,
+      traits: { name: "N" },
+    });
+    expect(row.event_kind).toBe("identify");
+    expect(row.event_name).toBe("$identify");
+    expect(row.distinct_id).toBe("1234567");
+    expect(row.distinct_id_kind).toBe("user");
+    expect(row.user_id).toBe("1234567");
+    expect(row.anonymous_id).toBe("987");
+    expect(row.traits).toEqual({ name: "N" });
+    expect(edges).toHaveLength(1);
+    expect(edges[0]).toMatchObject({
+      from_id: "987",
+      to_id: "1234567",
+      edge_type: "identify",
+    });
+  });
 });
 
 describe("original_at / sent_at", () => {
