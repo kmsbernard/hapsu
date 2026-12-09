@@ -14,7 +14,16 @@ import {
   type PipelineResource,
   type WorkerDomain,
 } from "./api.ts";
-import { APPS, type App, belongsTo, type InstanceNames, TABLES, type Table } from "./naming.ts";
+import { type BucketS3Options, inspectBucketMarker } from "./bucket.ts";
+import { type BucketMarkerState, extractWorkerMarker } from "./marker.ts";
+import {
+  APPS,
+  type App,
+  belongsToWorkerResource,
+  type InstanceNames,
+  TABLES,
+  type Table,
+} from "./naming.ts";
 
 /** Secret names each Worker needs before it can serve (values are never read back). */
 export const REQUIRED_SECRETS: Readonly<Record<App, readonly string[]>> = {
@@ -32,10 +41,16 @@ export const QUOTA_CLASS = "WriteKeyQuota";
 
 export interface WorkerState {
   readonly secrets: readonly string[];
+  /** Plain-text `HAPSU_INSTANCE` var on this Worker if present and non-empty, else null. */
+  readonly marker: string | null;
+  /** False when `/workers/scripts/<name>/settings` could not be read. */
+  readonly markerReadable: boolean;
 }
 
 export interface Snapshot {
   readonly bucket: boolean;
+  /** Populated when `discover` is given S3 credentials (`init`, `teardown`). */
+  readonly bucketMarker?: BucketMarkerState;
   readonly catalog: CatalogInfo | null;
   readonly streams: Partial<Record<Table, PipelineResource>>;
   readonly sinks: Partial<Record<Table, PipelineResource>>;
@@ -48,8 +63,8 @@ export interface Snapshot {
   readonly containerApps: readonly ContainerApp[];
   /**
    * Durable Object namespaces of the instance: implemented by one of its Workers, or named
-   * after it (one whose Worker is already gone). Deleting a Worker with `force` deletes the
-   * namespaces it implements, with their objects.
+   * after one of its Workers (one whose Worker is already gone). Deleting a Worker with `force`
+   * deletes the namespaces it implements, with their objects.
    */
   readonly durableObjects: readonly DurableObjectNamespaceInfo[];
   /** Workers Custom Domains attached to this instance's Workers. */
@@ -65,6 +80,11 @@ export interface Snapshot {
   readonly subdomain: string | null;
 }
 
+export interface DiscoverOptions {
+  /** When provided and the bucket exists, inspects `_hapsu/instance.json` via S3. */
+  readonly bucketS3?: Omit<BucketS3Options, "bucket">;
+}
+
 function byName(
   items: readonly PipelineResource[],
   names: Readonly<Record<Table, string>>,
@@ -77,7 +97,11 @@ function byName(
   return out;
 }
 
-export async function discover(api: CloudflareApi, names: InstanceNames): Promise<Snapshot> {
+export async function discover(
+  api: CloudflareApi,
+  names: InstanceNames,
+  options: DiscoverOptions = {},
+): Promise<Snapshot> {
   let accessReadable = true;
   let accessReadError: string | undefined;
   const [
@@ -115,27 +139,50 @@ export async function discover(api: CloudflareApi, names: InstanceNames): Promis
     api.workersSubdomain(),
   ]);
   const bucket = buckets.includes(names.bucket);
-  const catalog = bucket ? await api.catalog(names.bucket) : null;
+  const [catalog, bucketMarker] = await Promise.all([
+    bucket ? api.catalog(names.bucket) : Promise.resolve(null),
+    bucket && options.bucketS3
+      ? inspectBucketMarker({ ...options.bucketS3, bucket: names.bucket }).catch(
+          (err: unknown): BucketMarkerState => ({
+            kind: "unreadable",
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        )
+      : Promise.resolve(undefined),
+  ]);
   const workerStates: Partial<Record<App, WorkerState>> = {};
+  let mcpAccessAud: string | null = null;
   for (const app of APPS) {
     if (workers.includes(names.worker[app])) {
-      workerStates[app] = { secrets: await api.workerSecretNames(names.worker[app]) };
+      const [secrets, bindingsResult] = await Promise.all([
+        api.workerSecretNames(names.worker[app]),
+        api
+          .workerSettingsBindings(names.worker[app])
+          .then((bindings) => ({ ok: true as const, bindings }))
+          .catch(() => ({ ok: false as const, bindings: null })),
+      ]);
+      workerStates[app] = {
+        secrets,
+        marker: extractWorkerMarker(bindingsResult.bindings),
+        markerReadable: bindingsResult.ok,
+      };
+      if (app === "mcp" && bindingsResult.bindings) {
+        const audBinding = bindingsResult.bindings.find(
+          (b) => b.type === "plain_text" && b.name === "ACCESS_AUD" && typeof b.text === "string",
+        );
+        mcpAccessAud = audBinding?.text?.trim() || null;
+      }
     }
   }
-  let mcpAccessAud: string | null = null;
-  if (workerStates.mcp) {
-    const bindings = await api.workerSettingsBindings(names.worker.mcp).catch(() => null);
-    const audBinding = bindings?.find(
-      (b) => b.type === "plain_text" && b.name === "ACCESS_AUD" && typeof b.text === "string",
-    );
-    mcpAccessAud = audBinding?.text?.trim() || null;
-  }
   // Container applications Wrangler created for the jobs Worker are tied to it through its
-  // Durable Object namespace (wrangler's own lookup in `wrangler delete`); the name check also
-  // finds an application whose Worker is already gone.
+  // Durable Object namespace (wrangler's own lookup in `wrangler delete`); the generated-name
+  // check (`<instance>-<app>` + `-`/`_`) also finds an application whose Worker is already gone
+  // without capturing other instances by prefix (§3.2).
   const scripts = new Set<string>(APPS.map((a) => names.worker[a]));
   const durableObjects = namespaces.filter(
-    (n) => (n.script !== undefined && scripts.has(n.script)) || belongsTo(n.name, names.instance),
+    (n) =>
+      (n.script !== undefined && scripts.has(n.script)) ||
+      belongsToWorkerResource(n.name, names.instance),
   );
   const namespaceIds = new Set(
     durableObjects.filter((n) => n.script === names.worker.jobs).map((n) => n.id),
@@ -143,12 +190,13 @@ export async function discover(api: CloudflareApi, names: InstanceNames): Promis
   const containerApps = apps.filter(
     (a) =>
       (a.namespaceId !== undefined && namespaceIds.has(a.namespaceId)) ||
-      belongsTo(a.name, names.instance),
+      belongsToWorkerResource(a.name, names.instance),
   );
   const domains = allDomains.filter((d) => scripts.has(d.service));
   const accessApps = allAccessApps.filter((a) => a.name === names.worker.mcp);
   return {
     bucket,
+    ...(bucketMarker !== undefined ? { bucketMarker } : {}),
     catalog,
     streams: byName(streams, names.stream),
     sinks: byName(sinks, names.sink),
@@ -216,6 +264,7 @@ export function existing(snapshot: Snapshot, names: InstanceNames): string[] {
 export function isComplete(snapshot: Snapshot): boolean {
   return (
     snapshot.bucket &&
+    (snapshot.bucketMarker === undefined || snapshot.bucketMarker.kind === "valid") &&
     snapshot.catalog?.status === "active" &&
     snapshot.catalog.compaction === "enabled" &&
     snapshot.catalog.credentialStatus === "present" &&

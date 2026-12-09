@@ -9,15 +9,16 @@
 # ///
 """Disposable Hapsu staging stack: R2 bucket + Basin Catalog + two Pipelines.
 
-Every resource name is derived from one prefix, `hapsu-<task>-<random>`, and teardown
-only ever touches names derived from a prefix of that shape. Generalized from the
-Day 0 smoke runner (day0-smoke/run_smoke.py, removed after the gate; see commit 591908d).
+Every resource name is derived from one instance name, `hapsu-<task><random>`, and teardown
+only ever touches names derived from a valid disposable name (or an old-form name whose own
+state file exists in `poc/.state/`). Generalized from the Day 0 smoke runner
+(day0-smoke/run_smoke.py, removed after the gate; see commit 591908d).
 
-  provision.py preflight                      # check token permissions, create nothing
-  provision.py up --task p2                   # create a stack, print its prefix
-  provision.py down --prefix hapsu-p2-a1b2c3  # delete that stack, including the bucket
-  provision.py list                           # show hapsu-* resources left in the account
-  provision.py run --task p2 -- <command...>  # up, run command, always down
+  provision.py preflight                     # check token permissions, create nothing
+  provision.py up --task p2                  # create a stack, print its prefix
+  provision.py down --prefix hapsu-p2a1b2c3  # delete that stack, including the bucket
+  provision.py list                          # show hapsu-* resources left in the account
+  provision.py run --task p2 -- <command...> # up, run command, always down
 
 The token is read from CF_API_TOKEN or CLOUDFLARE_API_TOKEN and is never written to
 disk or to output. `run` passes the stack to the command as HAPSU_STACK_* variables.
@@ -34,6 +35,7 @@ import secrets
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -44,14 +46,14 @@ SCHEMA_DIR = REPO_ROOT / "packages" / "schema" / "streams"
 STATE_DIR = REPO_ROOT / "poc" / ".state"
 WRANGLER = REPO_ROOT / "node_modules" / ".bin" / "wrangler"
 
-# hapsu-<task>-<random>. Teardown refuses anything else, so it can never reach
-# production names or resources that belong to something other than a PoC run.
-# TODO(N1): issue N1 (#57) ("One instance name form, hapsu-<label>") replaces this
-# pattern. Move the refusal onto the single naming-rule source that row introduces
-# (docs/account-resources.md task N1, docs/designs/instance-naming.md). Until N1 lands, the
-# current rule stays: hapsu-<label>-<6 chars>.
-PREFIX_RE = re.compile(r"^hapsu-[a-z0-9]{1,12}-[a-z0-9]{6}$")
+# Single instance name form (issue #57 / N1, docs/designs/instance-naming.md):
+# `hapsu-<label>` where `<label>` is 1-18 lowercase letters/digits, excluding reserved app names.
+# Old-form `hapsu-<task>-<6 chars>` names are accepted ONLY when `poc/.state/<prefix>.json`
+# exists so pre-N1 stacks (like PoC 1) can still be torn down by the tool that made them.
+PREFIX_RE = re.compile(r"^hapsu-(?!(?:ingest|mcp|jobs)$)[a-z0-9]{1,18}$")
+OLD_PREFIX_RE = re.compile(r"^hapsu-[a-z0-9]{1,12}-[a-z0-9]{6}$")
 TASK_RE = re.compile(r"^[a-z0-9]{1,12}$")
+BUCKET_MARKER_KEY = "_hapsu/instance.json"
 
 
 def protected_instance_names() -> frozenset[str]:
@@ -72,6 +74,16 @@ def protected_instance_names() -> frozenset[str]:
 
 PROTECTED_INSTANCE_NAMES = protected_instance_names()
 
+
+def is_allowed_prefix(prefix: str) -> bool:
+    if prefix in PROTECTED_INSTANCE_NAMES:
+        return False
+    if PREFIX_RE.fullmatch(prefix):
+        return True
+    if OLD_PREFIX_RE.fullmatch(prefix) and (STATE_DIR / f"{prefix}.json").is_file():
+        return True
+    return False
+
 NAMESPACE = "hapsu"
 TABLES = ("events", "identity_edges")
 
@@ -88,8 +100,10 @@ class Stack:
             raise SystemExit(
                 f"refusing prefix {self.prefix!r}: listed in protected account resources and must not be deleted"
             )
-        if not PREFIX_RE.fullmatch(self.prefix):
-            raise SystemExit(f"refusing prefix {self.prefix!r}: expected hapsu-<task>-<6 chars>")
+        if not is_allowed_prefix(self.prefix):
+            raise SystemExit(
+                f"refusing prefix {self.prefix!r}: expected hapsu-<label> (1-18 lowercase letters/digits, or an old-form name with its state file in poc/.state/)"
+            )
 
     @property
     def bucket(self) -> str:
@@ -265,6 +279,8 @@ def up(cf: Cloudflare, stack: Stack, http_ingest: bool) -> dict[str, Any]:
             raise ProvisionError(name, steps)
 
     step("bucket_create", ["r2", "bucket", "create", stack.bucket])
+    _write_bucket_marker(cf, stack)
+    steps.append({"step": "bucket_marker", "rc": 0, "out": BUCKET_MARKER_KEY})
     step("catalog_enable", ["basin", "catalog", "enable", stack.bucket])
     step(
         "compaction_enable",
@@ -355,22 +371,67 @@ def _empty_bucket(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
         warnings.append(cf.redact(str(exc))[:200])
 
     deleted = 0
+    saw_marker = False
     s3 = _s3_client(cf)
-    # Restart at the first page after each delete; bucket and keys are separate S3 fields.
+    # Delete every object except the bucket marker first, then delete the marker last so an
+    # interrupted teardown stays resumable (docs/designs/instance-naming.md §3.3).
+    token: str | None = None
     while True:
-        objects = s3.list_objects_v2(Bucket=stack.bucket, MaxKeys=1000).get("Contents", [])
+        kwargs: dict[str, Any] = {"Bucket": stack.bucket, "MaxKeys": 1000}
+        if token:
+            kwargs["ContinuationToken"] = token
+        resp = s3.list_objects_v2(**kwargs)
+        objects = resp.get("Contents", [])
         if not objects:
             break
-        result = s3.delete_objects(Bucket=stack.bucket, Delete={"Objects": [{"Key": obj["Key"]} for obj in objects], "Quiet": True})
+        batch = []
+        for obj in objects:
+            if obj["Key"] == BUCKET_MARKER_KEY:
+                saw_marker = True
+            else:
+                batch.append({"Key": obj["Key"]})
+        if batch:
+            result = s3.delete_objects(Bucket=stack.bucket, Delete={"Objects": batch, "Quiet": True})
+            if result.get("Errors"):
+                raise ProvisionError("S3 DeleteObjects returned per-object errors", [])
+            deleted += len(batch)
+        if not resp.get("IsTruncated"):
+            break
+        token = resp.get("NextContinuationToken")
+        if not token:
+            break
+    if saw_marker:
+        result = s3.delete_objects(
+            Bucket=stack.bucket, Delete={"Objects": [{"Key": BUCKET_MARKER_KEY}], "Quiet": True}
+        )
         if result.get("Errors"):
             raise ProvisionError("S3 DeleteObjects returned per-object errors", [])
-        deleted += len(objects)
+        deleted += 1
     return {"dropped_tables": dropped, "deleted_objects": deleted, "warnings": warnings}
 
 
+def _write_bucket_marker(cf: Cloudflare, stack: Stack) -> None:
+    _validate_bucket(stack)
+    s3 = _s3_client(cf)
+    payload = json.dumps(
+        {
+            "hapsu": 1,
+            "instance": stack.bucket,
+            "disposable": True,
+            "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        }
+    ) + "\n"
+    s3.put_object(
+        Bucket=stack.bucket,
+        Key=BUCKET_MARKER_KEY,
+        Body=payload.encode("utf-8"),
+        ContentType="application/json",
+    )
+
+
 def _validate_bucket(stack: Stack) -> None:
-    if not PREFIX_RE.fullmatch(stack.bucket):
-        raise ProvisionError("refusing bucket outside hapsu-<task>-<6 chars>", [])
+    if not is_allowed_prefix(stack.bucket):
+        raise ProvisionError("refusing bucket outside hapsu-<label>", [])
 
 
 def _s3_client(cf: Cloudflare) -> Any:
@@ -441,16 +502,30 @@ def down(cf: Cloudflare, stack: Stack) -> dict[str, Any]:
 
 
 def leftovers(cf: Cloudflare, prefix: str = "hapsu-") -> dict[str, list[str]]:
+    list_all = prefix == "hapsu-"
     ident = prefix.replace("-", "_")
+    exact_by_kind = {
+        "pipelines": {f"{ident}_{t}_pipeline" for t in TABLES},
+        "sinks": {f"{ident}_{t}_sink" for t in TABLES},
+        "streams": {f"{ident}_{t}_stream" for t in TABLES},
+    }
     found: dict[str, list[str]] = {"verificationErrors": []}
     try:
-        found["buckets"] = [b for b in cf.list_buckets() if b.startswith(prefix)]
+        buckets = cf.list_buckets()
+        found["buckets"] = [b for b in buckets if (b.startswith(prefix) if list_all else b == prefix)]
     except Exception as exc:
         found["verificationErrors"].append(f"buckets: {cf.redact(str(exc))[:200]}")
     for kind in ("pipelines", "sinks", "streams"):
         try:
+            items = cf.list_pipeline_resources(kind)
             found[kind] = [
-                item["name"] for item in cf.list_pipeline_resources(kind) if str(item.get("name", "")).startswith(ident)
+                item["name"]
+                for item in items
+                if (
+                    str(item.get("name", "")).startswith(ident)
+                    if list_all
+                    else item.get("name") in exact_by_kind[kind]
+                )
             ]
         except Exception as exc:
             found["verificationErrors"].append(f"{kind}: {cf.redact(str(exc))[:200]}")
@@ -461,7 +536,7 @@ def new_prefix(task: str) -> str:
     if not TASK_RE.match(task):
         raise SystemExit(f"--task {task!r}: use 1-12 lowercase letters or digits, for example p2")
     alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
-    return f"hapsu-{task}-{''.join(secrets.choice(alphabet) for _ in range(6))}"
+    return f"hapsu-{task}{''.join(secrets.choice(alphabet) for _ in range(6))}"
 
 
 def emit(result: dict[str, Any]) -> int:

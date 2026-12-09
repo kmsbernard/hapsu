@@ -100,7 +100,7 @@
   "secrets": {
     "required": ["HAPSU_CATALOG_TOKEN", "HAPSU_CATALOG_URI", "HAPSU_CATALOG_WAREHOUSE"]
   },
-  "vars": { "HAPSU_NAMESPACE": "hapsu" },
+  "vars": { "HAPSU_INSTANCE": "", "HAPSU_NAMESPACE": "hapsu" },
   // Deployed as hapsu-<app>-staging with `wrangler deploy --env staging`.
   // Bindings are not inherited, so each environment lists its own.
   "env": {
@@ -165,7 +165,7 @@
       "secrets": {
         "required": ["HAPSU_CATALOG_TOKEN", "HAPSU_CATALOG_URI", "HAPSU_CATALOG_WAREHOUSE"]
       },
-      "vars": { "HAPSU_NAMESPACE": "hapsu" }
+      "vars": { "HAPSU_INSTANCE": "", "HAPSU_NAMESPACE": "hapsu" }
     }
   }
 }

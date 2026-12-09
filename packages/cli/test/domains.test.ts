@@ -16,7 +16,7 @@ import {
 import { type FakeIoOptions, fakeIo, run } from "./helpers.ts";
 
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
-const NAME = "hapsu-d9-abc123";
+const NAME = "hapsu-d9abc123";
 const N = instanceNames(NAME);
 
 function env(extra: Record<string, string | undefined> = {}): Record<string, string | undefined> {
@@ -478,7 +478,14 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
     ).toBe(0);
     expect(fake.domains).toHaveLength(3);
 
-    const td = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"]);
+    const td = await cf(fake, [
+      "teardown",
+      "--name",
+      NAME,
+      "--yes",
+      "--allow-non-disposable",
+      "--json",
+    ]);
     expect(td.code).toBe(0);
     const parsed = JSON.parse(td.stdout) as {
       ok: boolean;
@@ -744,7 +751,7 @@ describe("D9 cf status & cf teardown with Custom Domains", () => {
     // Only jobs (private) skipped /healthz; ingest and mcp were probed via their Custom Domains!
     expect(upJson.health_skipped).toEqual(["jobs"]);
 
-    const td = await cf(fake, ["teardown", "--name", NAME, "--yes"]);
+    const td = await cf(fake, ["teardown", "--name", NAME, "--yes", "--allow-non-disposable"]);
     expect(td.code).toBe(0);
     expect(td.stdout).toContain("Advanced Certificates");
   });

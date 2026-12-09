@@ -25,32 +25,67 @@ def cf():
     return client
 
 
-def test_stack_refuses_protected_prefixes():
+def test_stack_refuses_protected_and_untracked_old_prefixes(monkeypatch, tmp_path):
+    monkeypatch.setattr(p, "STATE_DIR", tmp_path)
     names = p.protected_instance_names()
     assert names == {"hapsu-p6-q1upzm", "hapsu-p2-wejnc9", "hapsu-seg-rx-f62435"}
     for prefix in names:
         with pytest.raises(SystemExit, match="protected account resources"):
             p.Stack(prefix, "test-account")
+    # Reserved labels and untracked old-form names are refused.
+    for bad in ("hapsu-ingest", "hapsu-mcp", "hapsu-jobs", "hapsu-p2-abc123"):
+        with pytest.raises(SystemExit, match="refusing prefix"):
+            p.Stack(bad, "test-account")
+    # New-form names succeed.
+    p.Stack("hapsu-p2abc123", "test-account")
+    # An old-form non-protected name is accepted ONLY when its own state file exists (§3.5).
+    (tmp_path / "hapsu-p2-abc123.json").write_text("{}")
     p.Stack("hapsu-p2-abc123", "test-account")
+    # Protected names stay refused even if a state file exists.
+    (tmp_path / "hapsu-p2-wejnc9.json").write_text("{}")
+    with pytest.raises(SystemExit, match="protected account resources"):
+        p.Stack("hapsu-p2-wejnc9", "test-account")
 
 
-def test_empty_bucket_keeps_hostile_keys_inside_bucket(cf, monkeypatch):
-    stack = p.Stack("hapsu-p2-abc123", cf.account_id)
-    keys = ["../../production-bucket", "?foo=1", "#frag", "%2e%2e"]
+def test_empty_bucket_keeps_hostile_keys_inside_bucket_and_deletes_marker_last(cf, monkeypatch):
+    stack = p.Stack("hapsu-p2abc123", cf.account_id)
+    keys = ["_hapsu/instance.json", "../../production-bucket", "?foo=1", "#frag", "%2e%2e"]
     catalog = types.ModuleType("pyiceberg.catalog.rest")
     catalog.RestCatalog = Mock(return_value=Mock(list_tables=Mock(return_value=[])))
     monkeypatch.setitem(sys.modules, "pyiceberg.catalog.rest", catalog)
     s3 = Mock()
-    s3.list_objects_v2.side_effect = [{"Contents": [{"Key": key} for key in keys]}, {}]
+    s3.list_objects_v2.side_effect = [{"Contents": [{"Key": key} for key in keys], "IsTruncated": False}]
     s3.delete_objects.return_value = {}
     monkeypatch.setattr(p, "_s3_client", lambda _: s3)
     cf.http = Mock()
-    assert p._empty_bucket(cf, stack)["deleted_objects"] == 4
-    s3.delete_objects.assert_called_once_with(
-        Bucket=stack.bucket, Delete={"Objects": [{"Key": key} for key in keys], "Quiet": True}
-    )
+    assert p._empty_bucket(cf, stack)["deleted_objects"] == 5
+    assert s3.delete_objects.call_count == 2
+    assert s3.delete_objects.call_args_list[0].kwargs == {
+        "Bucket": stack.bucket,
+        "Delete": {"Objects": [{"Key": key} for key in keys[1:]], "Quiet": True},
+    }
+    assert s3.delete_objects.call_args_list[1].kwargs == {
+        "Bucket": stack.bucket,
+        "Delete": {"Objects": [{"Key": "_hapsu/instance.json"}], "Quiet": True},
+    }
     assert all(call.kwargs["Bucket"] == stack.bucket for call in s3.list_objects_v2.call_args_list)
     cf.http.delete.assert_not_called()
+
+
+def test_leftovers_uses_exact_names_for_instance_and_never_captures_other_instances(cf):
+    cf.list_buckets = Mock(return_value=["hapsu-p6", "hapsu-p6-q1upzm", "hapsu-p6x"])
+    cf.list_pipeline_resources = Mock(
+        side_effect=lambda kind: [
+            {"name": f"hapsu_p6_events_{kind[:-1]}"},
+            {"name": f"hapsu_p6_q1upzm_events_{kind[:-1]}"},
+            {"name": f"hapsu_p6x_events_{kind[:-1]}"},
+        ]
+    )
+    found = p.leftovers(cf, "hapsu-p6")
+    assert found["buckets"] == ["hapsu-p6"]
+    assert found["pipelines"] == ["hapsu_p6_events_pipeline"]
+    assert found["sinks"] == ["hapsu_p6_events_sink"]
+    assert found["streams"] == ["hapsu_p6_events_stream"]
 
 
 @pytest.mark.parametrize("bucket", ["production-bucket", "hapsu-p2-abc123/../production", "hapsu-p2-abc123\n"])
@@ -100,6 +135,7 @@ def test_provision_failure_always_rolls_back_without_secrets(cf, monkeypatch, tm
             raise subprocess.TimeoutExpired([*args, cf.token], 180, output=cf.token, stderr=cf.token)
         raise ValueError(cf.token)
 
+    monkeypatch.setattr(p, "_write_bucket_marker", Mock())
     monkeypatch.setattr(p.subprocess, "run", run)
     cleanup = Mock(return_value={"ok": True})
     monkeypatch.setattr(p, "down", cleanup)
@@ -132,7 +168,7 @@ def test_unverifiable_cleanup_is_not_clean_and_retains_state(cf, monkeypatch, tm
     cf.http = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(status)))
     cf.wrangler = Mock(return_value=(1, "denied"))
     monkeypatch.setattr(p, "STATE_DIR", tmp_path)
-    stack = p.Stack("hapsu-p2-abc123", cf.account_id)
+    stack = p.Stack("hapsu-p2abc123", cf.account_id)
     state = tmp_path / f"{stack.prefix}.json"
     state.write_text("{}")
     result = p.down(cf, stack)

@@ -15,7 +15,7 @@ import {
 import { type FakeIoOptions, run } from "./helpers.ts";
 
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
-const INSTANCE = "hapsu-d11-abc123";
+const INSTANCE = "hapsu-d11abc123";
 
 function cfEnv(extra: Record<string, string> = {}): Record<string, string> {
   return {

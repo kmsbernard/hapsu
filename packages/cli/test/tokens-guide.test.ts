@@ -332,10 +332,10 @@ describe("D8 browser-guided token creation in cf init", () => {
     const fake = new FakeCloudflare();
     const opened: string[] = [];
     for (const [argv, opts] of [
-      [["init"], { interactive: false }],
-      [["init", "--yes"], { interactive: true }],
-      [["init", "--json"], { interactive: true }],
-      [["init"], { interactive: true, env: { CI: "true" } }],
+      [["init", "--label", "demo"], { interactive: false }],
+      [["init", "--label", "demo", "--yes"], { interactive: true }],
+      [["init", "--label", "demo", "--json"], { interactive: true }],
+      [["init", "--label", "demo"], { interactive: true, env: { CI: "true" } }],
     ] as const) {
       const res = await cf(fake, [...argv], { ...opts, openedUrls: opened });
       expect(res.code).toBe(2);

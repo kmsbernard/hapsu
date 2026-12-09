@@ -43,7 +43,7 @@
   // HAPSU_NAMESPACE: Iceberg namespace of events and identity_edges.
   // Optional vars (see src/env.ts): DEFAULT_PROJECT_ID, and ACCESS_AUD to accept Cloudflare
   // Access-authenticated requests (off when unset).
-  "vars": { "MAX_SCAN_BYTES": "200000000000", "HAPSU_NAMESPACE": "hapsu" },
+  "vars": { "HAPSU_INSTANCE": "", "MAX_SCAN_BYTES": "200000000000", "HAPSU_NAMESPACE": "hapsu" },
   // Secrets, set with `wrangler secret put <NAME>` (never written here):
   //   BASIN_ACCOUNT_ID, BASIN_BUCKET, BASIN_SQL_TOKEN
   //   MCP_AUTH_TOKENS: Bearer tokens for MCP clients (comma-separated, 32+ characters each;
@@ -61,7 +61,7 @@
           }
         ]
       },
-      "vars": { "MAX_SCAN_BYTES": "200000000000", "HAPSU_NAMESPACE": "hapsu" }
+      "vars": { "HAPSU_INSTANCE": "", "MAX_SCAN_BYTES": "200000000000", "HAPSU_NAMESPACE": "hapsu" }
     }
   }
 }

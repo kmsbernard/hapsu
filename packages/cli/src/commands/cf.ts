@@ -18,6 +18,7 @@ import { DEFAULT_METRICS_HOURS, MAX_METRICS_HOURS } from "../cf/metrics.ts";
 import {
   assertInstanceOperationAllowed,
   assertTeardownAllowed,
+  checkDisposableTag,
   checkInstanceName,
   checkLabel,
   instanceNames,
@@ -40,12 +41,14 @@ import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, type Io, UsageError } from "../io.ts"
 export { parseSize };
 
 const INSTANCE_NAMING_HELP = `Instance names:
-  Every resource name is derived from the instance name, so several instances can share an
-  account. Until the stream schema freeze only disposable names are allowed:
+  Every instance uses a single form:
     ${NAMING_RULE}
-  init generates one from --label when --name is not given. teardown and status refuse any
-  other name, so they can never touch production or hand-made resources. init and upgrade
-  also refuse a protected account resources name before any account call.`;
+  init --label <label> creates hapsu-<label> (refusing if that instance already exists).
+  init --disposable [--label <tag>] creates a disposable instance with a random label and
+  writes "disposable": true into its _hapsu/instance.json bucket marker.
+  Every Worker also carries HAPSU_INSTANCE=<instance>. Commands refuse to modify or delete
+  any resource whose ownership marker is missing or belongs to another instance, and refuse
+  protected account resources names before any account call.`;
 
 const TOKENS_HELP = `Tokens (environment variables, OS keychain via \`hapsu auth login\`, or guided paste; never flags):
   CLOUDFLARE_API_TOKEN / CF_API_TOKEN
@@ -71,32 +74,38 @@ const EXIT_STATUS_HELP =
   "Exit status: 0 done (status: complete), 1 failed or incomplete, 2 usage or configuration error.";
 
 export const INIT_HELP = `Usage:
-  hapsu init [--name <instance> | --label <label>] [options]
+  hapsu init [--name <instance> | --label <label> | --disposable] [options]
 
 Creates or resumes one complete Hapsu deployment in your Cloudflare account:
-an R2 bucket with the Basin Catalog (compaction on, snapshot expiration 1 day), two streams,
-sinks and pipelines (events, identity_edges), and the Workers <instance>-ingest (with its
-per-write-key byte quota Durable Object, the spend bound), <instance>-mcp and
-<instance>-jobs (with its Workflows and containers).
+an R2 bucket with an ownership marker (_hapsu/instance.json) and Basin Catalog (compaction
+on, snapshot expiration 1 day), two streams, sinks and pipelines (events, identity_edges),
+and the Workers <instance>-ingest (with its per-write-key byte quota Durable Object, the
+spend bound), <instance>-mcp and <instance>-jobs (with its Workflows and containers), each
+carrying HAPSU_INSTANCE=<instance>.
 
 In an interactive terminal (stdin and stderr TTY, without --yes, --json, or CI), guides
 missing token creation via pre-filled Cloudflare dashboard links (hidden paste, verified
 immediately), runs read-only preflight first, asks for any unspecified options (label,
-project, spend-bound quotas) with defaults, confirms before creating anything, and after
-verification optionally attaches Custom Domains and disables workers.dev. Without a
-terminal on stdin and stderr, with --json, with --yes, or when CI / HAPSU_NON_INTERACTIVE
-is set, it never prompts and uses flags/env vars directly (every choice has a flag below).
+project, spend-bound quotas), confirms before creating anything, and after verification
+optionally attaches Custom Domains and disables workers.dev. Without a terminal on stdin
+and stderr, with --json, with --yes, or when CI / HAPSU_NON_INTERACTIVE is set, it never
+prompts and requires --label, --name, or --disposable (there is no default label).
 
 Creates what is missing, deploys the three Workers with the real stream IDs and their
 secrets, and verifies them (health, one event through ingest with the new write key, an
 authenticated MCP tools/list). It prints the ingest and MCP URLs and, once, the new write
-key and MCP token with client snippets. Re-running with --name resumes after a failure or
-attaches Custom Domains on an existing complete instance. One track event (hapsu_init_check)
-and one $identify event (initializing identity_edges) are written by verification.
+key and MCP token with client snippets. Re-running with --name resumes a marked instance
+after a failure or attaches Custom Domains on an existing complete instance. One track
+event (hapsu_init_check) and one $identify event (initializing identity_edges) are written
+by verification.
 
 Options:
-  --name <instance>        Instance to create or resume.
-  --label <label>          Generate hapsu-<label>-<6 chars> (default label: cf).
+  --name <instance>        Instance to create or resume (hapsu-<label>).
+  --label <label>          Create hapsu-<label> (1-18 lowercase letters or digits; no default;
+                           refuses if the instance already exists). With --disposable, a 1-12
+                           char tag generating hapsu-<tag><6 random chars>.
+  --disposable             Generate a disposable instance with a random label and mark
+                           _hapsu/instance.json disposable: true (for CI / automated runs).
   --project <id>           project_id the first write key maps to (default: default).
   --single-token           Reuse the deploy token as data and SQL token (stored in the
                            sinks, MCP and jobs Workers). Without it HAPSU_DATA_TOKEN is
@@ -153,7 +162,7 @@ New release defaults for variables must be applied explicitly in the dashboard.
 Checks the active deployment and probes /healthz on each public Worker's Custom Domain or workers.dev URL.
 
 Options:
-  --name <instance>        Instance to upgrade (hapsu-<label>-<6 chars>; optional in TTY).
+  --name <instance>        Instance to upgrade (hapsu-<label>; optional in TTY).
   --only <app>             Redeploy only one Worker: ingest, mcp, or jobs.
   --verify-timeout <s>     Seconds to wait per check (default 120).
   --skip-verify            Skip post-deploy checks (e.g. Cloudflare Access or private ingress).
@@ -176,7 +185,7 @@ Custom Domains, Cloudflare Access, configured webhook sources, and Pipelines dro
 When --name is omitted, auto-discovers Hapsu instances in your account.
 
 Options:
-  --name <instance>        Instance to inspect (hapsu-<label>-<6 chars>; optional when unambiguous).
+  --name <instance>        Instance to inspect (hapsu-<label>; optional when unambiguous).
   --hours <n>              Lookback window in hours for Pipelines drop metrics
                            (1-${MAX_METRICS_HOURS}, default ${DEFAULT_METRICS_HOURS}).
   --json                   Print one JSON object on stdout.
@@ -197,7 +206,7 @@ ${WEBHOOK_SIGNING_SECRET_ENV}, never a flag), and writes INGEST_WEBHOOK_<SOURCE>
 Worker secrets cannot be read back, so running this command again replaces the whole secret.
 
 Options:
-  --name <instance>        Instance to configure (hapsu-<label>-<6 chars>; optional in TTY).
+  --name <instance>        Instance to configure (hapsu-<label>; optional in TTY).
   --project <id>           project_id events from this webhook map to (default: default).
   -y, --yes                Do not prompt (uses ${WEBHOOK_SIGNING_SECRET_ENV} if set, else skips HMAC);
                            required in non-interactive runs to replace an existing secret.
@@ -211,23 +220,27 @@ ${EXIT_STATUS_HELP}
 `;
 
 export const TEARDOWN_HELP = `Usage:
-  hapsu teardown [--name <instance>] [--yes] [--dry-run] [--json] [--account-id <id>]
+  hapsu teardown [--name <instance>] [--yes] [--allow-non-disposable] [--dry-run] [--json] [--account-id <id>]
 
-Lists everything of the instance, asks you to type its name, then deletes container
-applications, Cloudflare Access applications, Custom Domains, Workers (with their Durable
-Object namespaces), the Workflow, registry images, pipelines, sinks, streams, the tables
-and every object in the bucket, and the bucket, and lists the account again to show nothing
-is left. (Cloudflare does not auto-delete Advanced Certificates on your zone.) This deletes
-all collected events and cannot be undone.
+Lists everything of the instance, verifies its ownership markers (_hapsu/instance.json and
+HAPSU_INSTANCE), asks you to confirm (typing the instance name for non-disposable instances),
+then deletes container applications, Cloudflare Access applications, Custom Domains, Workers
+(with their Durable Object namespaces), the Workflow, registry images, pipelines, sinks,
+streams, the tables and every object in the bucket (deleting _hapsu/instance.json last), and
+the bucket, and lists the account again to show nothing is left. (Cloudflare does not
+auto-delete Advanced Certificates on your zone.) This deletes all collected events and
+cannot be undone.
 
-Safety: a name that is not hapsu-<label>-<6 chars> is refused, and so is an instance listed
-in protected account resources. Non-interactive teardown (--yes / non-TTY, without --dry-run) always
-requires both an explicit --name <instance> AND CLOUDFLARE_API_TOKEN in the environment (stored
-credentials cannot be used for non-interactive destructive deletion).
+Safety: names outside hapsu-<label>, protected account resources, and resources without valid
+Hapsu ownership markers are always refused. Non-interactive teardown (--yes / non-TTY, without
+--dry-run) requires an explicit --name <instance>, CLOUDFLARE_API_TOKEN in the environment
+(stored credentials cannot be used), and --allow-non-disposable when the instance is not marked
+disposable.
 
 Options:
-  --name <instance>        Instance to remove (hapsu-<label>-<6 chars>; required with --yes).
+  --name <instance>        Instance to remove (hapsu-<label>; required with --yes).
   -y, --yes                Do not ask (required without a terminal).
+  --allow-non-disposable   Allow non-interactive teardown of an instance not marked disposable.
   --dry-run                List what would be removed; delete nothing.
   --json                   Print one JSON object on stdout.
   --repo <path>            Hapsu checkout to use for Wrangler (or HAPSU_REPO).
@@ -243,6 +256,8 @@ ${EXIT_STATUS_HELP}
 const OPTIONS = {
   name: { type: "string" },
   label: { type: "string" },
+  disposable: { type: "boolean" },
+  "allow-non-disposable": { type: "boolean" },
   project: { type: "string" },
   "single-token": { type: "boolean" },
   "teardown-on-failure": { type: "boolean" },
@@ -272,6 +287,7 @@ const ALLOWED: Readonly<Record<DeployCommand, readonly string[]>> = {
   init: [
     "name",
     "label",
+    "disposable",
     "project",
     "single-token",
     "teardown-on-failure",
@@ -303,7 +319,7 @@ const ALLOWED: Readonly<Record<DeployCommand, readonly string[]>> = {
   ],
   status: ["name", "hours", "json", "account-id"],
   webhook: ["name", "project", "yes", "dry-run", "json", "account-id"],
-  teardown: ["name", "yes", "dry-run", "json", "repo", "account-id"],
+  teardown: ["name", "yes", "allow-non-disposable", "dry-run", "json", "repo", "account-id"],
 };
 
 const COMMAND_HELP: Readonly<Record<DeployCommand, string>> = {
@@ -381,6 +397,7 @@ async function runDeployCommand(
 
   let explicitName: string | undefined;
   let explicitLabel: string | undefined;
+  const disposable = flags.disposable === true;
   if (flags.name !== undefined) {
     if (flags.label !== undefined) throw new UsageError("use --name or --label, not both");
     if (sub === "teardown") explicitName = assertTeardownAllowed(flags.name);
@@ -390,7 +407,7 @@ async function runDeployCommand(
     else explicitName = checkInstanceName(flags.name);
   } else if (sub === "init") {
     if (flags.label !== undefined) {
-      explicitLabel = checkLabel(flags.label);
+      explicitLabel = disposable ? checkDisposableTag(flags.label) : checkLabel(flags.label);
     }
   }
 
@@ -482,15 +499,20 @@ async function runDeployCommand(
     );
   }
 
-  // A label or the non-interactive default ("cf") determines the name before auth or the wizard.
+  // Determine the init instance name before auth or the wizard. No default label (§3.1):
+  // non-interactive init requires --label, --name, or --disposable.
   let generatedInitName: string | undefined;
-  if (
-    sub === "init" &&
-    explicitName === undefined &&
-    (explicitLabel !== undefined || nonInteractive)
-  ) {
-    const generated = generateInstanceName(explicitLabel ?? "cf", deps(io).randomBytes);
-    generatedInitName = assertInstanceOperationAllowed(generated, "init");
+  if (sub === "init" && explicitName === undefined) {
+    if (disposable || explicitLabel !== undefined) {
+      const generated = disposable
+        ? generateInstanceName(explicitLabel, deps(io).randomBytes)
+        : `hapsu-${explicitLabel}`;
+      generatedInitName = assertInstanceOperationAllowed(generated, "init");
+    } else if (nonInteractive) {
+      throw new UsageError(
+        `hapsu init requires --label <label>, --name <instance>, or --disposable in non-interactive mode (no default label; ${NAMING_RULE}).`,
+      );
+    }
   }
 
   if (sub === "init" && !nonInteractive) {
@@ -504,6 +526,7 @@ async function runDeployCommand(
         ...(explicitName !== undefined ? { nameFlag: explicitName } : {}),
         ...(generatedInitName !== undefined ? { preparedName: generatedInitName } : {}),
         ...(explicitLabel !== undefined ? { labelFlag: explicitLabel } : {}),
+        ...(disposable ? { disposable: true } : {}),
         ...(explicitProject !== undefined ? { projectFlag: explicitProject } : {}),
         ...(quotaDailyBytes !== undefined ? { quotaDailyFlag: quotaDailyBytes } : {}),
         ...(quotaHourlyBytes !== undefined ? { quotaHourlyFlag: quotaHourlyBytes } : {}),
@@ -650,6 +673,7 @@ async function runDeployCommand(
       {
         yes: flags.yes === true,
         dryRun: isDryRun,
+        allowNonDisposable: flags["allow-non-disposable"] === true,
       },
     );
   }
@@ -693,6 +717,8 @@ async function runDeployCommand(
       ...(access ? { access } : {}),
       ...(sourceKind !== undefined ? { sourceKind } : {}),
       ...(flags.repo !== undefined ? { repoFlag: flags.repo } : {}),
+      ...(disposable ? { disposable: true } : {}),
+      requireFresh: explicitName === undefined,
     },
     io,
   );

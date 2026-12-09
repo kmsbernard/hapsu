@@ -44,6 +44,7 @@ import {
   tokenEditLinks,
   toRemediationJson,
 } from "./blockers.ts";
+import { writeBucketMarker } from "./bucket.ts";
 import { type Check, deps, formatChecks, preflight, type Tokens } from "./context.ts";
 import {
   DeployWorkerError,
@@ -82,6 +83,7 @@ import {
   workerDomains,
   workerIngressUrl,
 } from "./instance.ts";
+import { BUCKET_MARKER_KEY, WORKER_MARKER_VAR, workerMarkerProblem } from "./marker.ts";
 import { APPS, type App, type InstanceNames, NAMESPACE, TABLES, type Table } from "./naming.ts";
 import { isSshSession, launchDashboardUrl, remediateStepFailure } from "./remediate.ts";
 import { InitSession } from "./session.ts";
@@ -141,6 +143,10 @@ export interface InitOptions {
   readonly upgradedPaidInSession?: boolean;
   /** Env var names replaced mid-session so the final summary warns the shell env is stale. */
   readonly replacedEnvTokens?: readonly string[];
+  /** Marks `_hapsu/instance.json` with `"disposable": true` (for automated runs). */
+  readonly disposable?: boolean;
+  /** True for `init --label` / `init --disposable` without `--name`: refuse if any resource exists. */
+  readonly requireFresh?: boolean;
 }
 
 /**
@@ -160,6 +166,7 @@ interface Ctx {
   readonly o: InitOptions;
   /** Single mutable session owning tokens, CloudflareApi, WranglerRunner, and both Redactors. */
   readonly session: InitSession;
+  readonly rawIo: Io;
   readonly creds: Credentials;
   /** True once this run deploys ingest or mcp with `creds`; false when existing Workers are kept. */
   deployedCredentials: boolean;
@@ -361,7 +368,7 @@ function deployStep(app: App, preserveExistingWorkers: boolean): Step {
   };
 }
 
-export function steps(preserveExistingWorkers = false): Step[] {
+export function steps(preserveExistingWorkers = false, instance?: string): Step[] {
   return [
     wranglerStep(
       "bucket",
@@ -369,6 +376,32 @@ export function steps(preserveExistingWorkers = false): Step[] {
       (s) => s.bucket,
       ({ o }) => ["r2", "bucket", "create", o.names.bucket],
     ),
+    {
+      id: "bucket_marker",
+      label: "write bucket marker",
+      kind: "create",
+      done: (s) =>
+        s.bucketMarker?.kind === "valid" &&
+        (instance === undefined || s.bucketMarker.marker.instance === instance),
+      async run(ctx) {
+        const d = deps(ctx.rawIo);
+        await writeBucketMarker({
+          accountId: ctx.o.accountId,
+          bucket: ctx.o.names.bucket,
+          storageToken: ctx.session.tokens.data,
+          fetch: ctx.rawIo.fetch,
+          retry: { sleep: ctx.rawIo.sleep, now: () => ctx.rawIo.now().getTime() },
+          ...(d.s3Endpoint ? { endpoint: d.s3Endpoint } : {}),
+          marker: {
+            hapsu: 1,
+            instance: ctx.o.names.instance,
+            disposable: ctx.o.disposable === true,
+            created_at: ctx.rawIo.now().toISOString(),
+          },
+        });
+        return BUCKET_MARKER_KEY;
+      },
+    },
     wranglerStep(
       "catalog",
       "enable Basin Catalog",
@@ -664,7 +697,15 @@ async function verify(ctx: Ctx): Promise<string> {
     results.push("existing Workers and credentials preserved");
   }
 
-  const s = await discover(ctx.session.api, o.names);
+  const s = await discover(ctx.session.api, o.names, {
+    bucketS3: {
+      accountId: o.accountId,
+      storageToken: ctx.session.tokens.data,
+      fetch: ctx.rawIo.fetch,
+      retry: { sleep: ctx.rawIo.sleep, now: () => ctx.rawIo.now().getTime() },
+      ...(deps(ctx.rawIo).s3Endpoint ? { endpoint: deps(ctx.rawIo).s3Endpoint } : {}),
+    },
+  });
   ctx.snapshot = s;
   const gaps: string[] = [];
   if (!isComplete(s)) {
@@ -978,6 +1019,63 @@ function upsertStepRecord(records: StepRecord[], rec: StepRecord): void {
   else records.push(rec);
 }
 
+export function resumeMarkerProblems(snapshot: Snapshot, names: InstanceNames): string[] {
+  const problems: string[] = [];
+  for (const app of APPS) {
+    const state = snapshot.workers[app];
+    if (!state) continue;
+    const problem = workerMarkerProblem(names.worker[app], state, names.instance);
+    if (problem) problems.push(problem);
+  }
+  let hasValidBucketMarker = false;
+  let hasEmptyBucket = false;
+  if (snapshot.bucket) {
+    const m = snapshot.bucketMarker;
+    if (!m) {
+      problems.push(`bucket ${names.bucket} marker (${BUCKET_MARKER_KEY}) was not inspected`);
+    } else if (m.kind === "unreadable") {
+      problems.push(
+        `bucket ${names.bucket} marker (${BUCKET_MARKER_KEY}) could not be read: ${m.error}`,
+      );
+    } else if (m.kind === "invalid") {
+      problems.push(`bucket ${names.bucket}: ${m.reason}`);
+    } else if (m.kind === "valid") {
+      if (m.marker.instance !== names.instance) {
+        problems.push(
+          `bucket ${names.bucket} carries ${BUCKET_MARKER_KEY} for "${m.marker.instance}" (expected "${names.instance}")`,
+        );
+      } else {
+        hasValidBucketMarker = true;
+      }
+    } else if (m.kind === "absent") {
+      if (m.empty) {
+        hasEmptyBucket = true;
+      } else {
+        problems.push(`bucket ${names.bucket} is not empty and has no ${BUCKET_MARKER_KEY} marker`);
+      }
+    }
+  }
+  const hasValidWorkerMarker = APPS.some(
+    (app) =>
+      snapshot.workers[app]?.markerReadable === true &&
+      snapshot.workers[app]?.marker === names.instance,
+  );
+  const found = existing(snapshot, names);
+  const emptyBucketOnly = hasEmptyBucket && found.length === 1;
+  if (
+    problems.length === 0 &&
+    found.length > 0 &&
+    !hasValidBucketMarker &&
+    !hasValidWorkerMarker &&
+    !emptyBucketOnly
+  ) {
+    problems.push(
+      `existing resources (${found.join(", ")}) have no ${BUCKET_MARKER_KEY} or ${WORKER_MARKER_VAR} marker for ${names.instance}`,
+    );
+  }
+  return problems;
+}
+
 async function planInit(
   o: InitOptions,
   rawIo: Io,
@@ -1036,7 +1134,46 @@ async function planInit(
     }
   }
 
-  const snapshot = await discover(api, o.names);
+  const bucketS3 = {
+    accountId: o.accountId,
+    storageToken: o.tokens.data,
+    fetch: rawIo.fetch,
+    retry,
+    ...(d.s3Endpoint ? { endpoint: d.s3Endpoint } : {}),
+  };
+  const snapshot = await discover(api, o.names, { bucketS3 });
+
+  const foundResources = existing(snapshot, o.names);
+  if (foundResources.length > 0) {
+    if (o.requireFresh) {
+      const label = o.names.instance.slice("hapsu-".length);
+      const check: Check = {
+        name: "instance label available",
+        ok: false,
+        detail:
+          `the label "${label}" is taken (${o.names.instance} already has: ${foundResources.join(", ")}); ` +
+          `choose another, or run \`hapsu init --name ${o.names.instance}\` to continue that instance`,
+        fix: `choose another --label, or run hapsu init --name ${o.names.instance}`,
+      };
+      checks.push(check);
+      reporter.preflight({ ok: false, checks: [check] }, o.tokens.single, elapsed());
+      return { kind: "preflight_failed", checks };
+    }
+    const markerProblems = resumeMarkerProblems(snapshot, o.names);
+    if (markerProblems.length > 0) {
+      const check: Check = {
+        name: "instance ownership markers",
+        ok: false,
+        detail:
+          `refusing to continue ${o.names.instance}: ${markerProblems.join("; ")}. ` +
+          "A resource with the right name and no matching Hapsu marker is never changed.",
+        fix: "choose a different label or remove the conflicting non-Hapsu resource in the Cloudflare dashboard",
+      };
+      checks.push(check);
+      reporter.preflight({ ok: false, checks: [check] }, o.tokens.single, elapsed());
+      return { kind: "preflight_failed", checks };
+    }
+  }
 
   // Validate explicit Cloudflare Access flags BEFORE creating any resources (and in --dry-run).
   let plannedAccess: PlannedAccessConfig | undefined = o.plannedAccess;
@@ -1068,7 +1205,7 @@ async function planInit(
     kind: "ready",
     snapshot,
     preserveExistingWorkers,
-    steps: steps(preserveExistingWorkers),
+    steps: steps(preserveExistingWorkers, o.names.instance),
     quota: quotaSummary(o.source, o.names, o.quota),
     alreadyComplete: isComplete(snapshot),
     plannedDomains,
@@ -1184,7 +1321,15 @@ async function applyInit(
       try {
         const detail = await step.run(ctx);
         if (step.kind !== "verify") {
-          ctx.snapshot = await discover(ctx.session.api, o.names);
+          ctx.snapshot = await discover(ctx.session.api, o.names, {
+            bucketS3: {
+              accountId: o.accountId,
+              storageToken: ctx.session.tokens.data,
+              fetch: rawIo.fetch,
+              retry,
+              ...(d.s3Endpoint ? { endpoint: d.s3Endpoint } : {}),
+            },
+          });
           ctx.session.syncFromSnapshot(ctx.snapshot);
         }
         ctx.session.markStepCompleted(step.id);
@@ -1547,6 +1692,7 @@ async function handleFailure(
         // Its report goes to stderr: stdout carries init's own result (maybe JSON).
         { ...io, stdout: io.stderr },
         true,
+        { allowNonDisposable: true },
       ).catch((err: unknown) => {
         io.stderr(`teardown failed: ${err instanceof Error ? err.message : String(err)}\n`);
         return EXIT_FAILED;
@@ -1949,6 +2095,7 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
   const ctx: Ctx = {
     o,
     session,
+    rawIo,
     creds,
     deployedCredentials: false,
     snapshot: plan.snapshot,
@@ -2176,6 +2323,7 @@ async function runPostDeploySteps(
       },
       { ...ctx.session.progressIo, stdout: ctx.session.progressIo.stderr },
       true,
+      { allowNonDisposable: true },
     ).catch((err: unknown) => {
       ctx.session.progressIo.stderr(
         `teardown failed: ${err instanceof Error ? err.message : String(err)}\n`,

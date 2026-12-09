@@ -38,11 +38,11 @@ If they conflict: brief and spec > recorded gate decisions and issues > this fil
 
 ## Cloudflare Account Safety
 
-- Create and delete only resources named `hapsu-<label>-<6 chars>`, and delete only what you created. Everything else in the account belongs to someone else's run; `docs/account-resources.md` lists what is protected.
+- Create instances only with `hapsu init --disposable` (or `provision.py`), and delete only the instance your own run created, by the name in its state file. Never pass `--allow-non-disposable`. Everything else in the account belongs to someone else's run; `docs/account-resources.md` lists what is protected.
 - An instance is created, upgraded and torn down as a whole through the `hapsu` CLI, never one Worker at a time.
 - Every run removes what it created, also when it fails.
 - Cost-bearing work needs approval first, with the estimated cost stated. The PM approves it while the hapsu total stays at or under $100/month (the RevenueCat throwaway project, tunnels, and vendor costs). Anything above that needs Minsik Kim first (brief amendment 15). Anything that cannot be undone needs approval first.
-- Production resource names exist only after G2, with human approval.
+- Non-disposable instances (`hapsu-<label>`) are created or deleted only with human approval (after G2). Every instance carries `_hapsu/instance.json` and `HAPSU_INSTANCE=<instance>` ownership markers.
 - Tokens come from the environment. Tokens and account IDs never appear in the repo, logs, reports or PR descriptions.
 - Automated runs set `HAPSU_NO_STORED_AUTH=1`. Enforced on `nightly-e2e.yml` by `packages/checks/test/workflows.test.ts`.
 - The HTTP endpoint of a stream is unauthenticated. It stays off unless a harness has no Worker in front of it.

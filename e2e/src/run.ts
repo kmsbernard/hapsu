@@ -26,7 +26,7 @@ const CLI_PATH = join(REPO_ROOT, "packages", "cli", "dist", "hapsu.js");
 const HELP = `Usage:
   node e2e/src/run.ts [options]
 
-Runs one end-to-end staging check against a disposable Cloudflare instance (hapsu-e2e-<random>),
+Runs one end-to-end staging check against a disposable Cloudflare instance (hapsu-e2e<random>),
 then always tears it down and writes a redacted JSON report.
 
 Options:

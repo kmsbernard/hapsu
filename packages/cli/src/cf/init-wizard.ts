@@ -42,7 +42,7 @@ import {
   preflightCustomDomains,
   targetsFromConfig,
 } from "./domains.ts";
-import { runInit, steps, workersComplete } from "./init.ts";
+import { resumeMarkerProblems, runInit, steps, workersComplete } from "./init.ts";
 import {
   buildInitCommand,
   defaultQuotaBudgets,
@@ -56,7 +56,7 @@ import {
   validateQuotaSize,
   worstCaseUsdPerDay,
 } from "./init-args.ts";
-import { discover, isComplete } from "./instance.ts";
+import { discover, existing, isComplete } from "./instance.ts";
 import { assertInstanceOperationAllowed, instanceNames } from "./naming.ts";
 import { runAccountPreflightWithRepair } from "./remediate.ts";
 import type { DeploySource, QuotaBudgets } from "./source.ts";
@@ -174,6 +174,7 @@ export interface GuidedInitInput {
   /** Name already checked by the caller (a --label or the non-interactive default). */
   readonly preparedName?: string;
   readonly labelFlag?: string;
+  readonly disposable?: boolean;
   readonly projectFlag?: string;
   readonly quotaDailyFlag?: number;
   readonly quotaHourlyFlag?: number;
@@ -441,13 +442,25 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
     // 3. Instance name / label. Preflight stays first. A name typed here is refused
     // before this instance is inspected and before the next question.
     const api = new CloudflareApi(tokens.deploy, accountId, rawIo.fetch, retry);
+    const bucketS3 = {
+      accountId,
+      storageToken: tokens.data,
+      fetch: rawIo.fetch,
+      retry,
+      ...(d.s3Endpoint ? { endpoint: d.s3Endpoint } : {}),
+    };
     let selectedLabel = input.labelFlag;
     let instanceName: string;
+    let snapshot: Awaited<ReturnType<typeof discover>> | undefined;
 
     if (input.preparedName !== undefined) {
       instanceName = input.preparedName;
       if (input.labelFlag !== undefined && input.nameFlag === undefined) {
-        ui.info(`Instance name: ${instanceName} (from --label ${input.labelFlag})`);
+        ui.info(
+          `Instance name: ${instanceName} (from ${input.disposable ? "--disposable " : ""}--label ${input.labelFlag})`,
+        );
+      } else if (input.disposable && input.nameFlag === undefined) {
+        ui.info(`Instance name: ${instanceName} (from --disposable)`);
       }
     } else if (input.nameFlag !== undefined) {
       instanceName = input.nameFlag;
@@ -464,30 +477,87 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
           );
         }
       }
-      const answeredLabel = await ui.text({
-        message: "Instance label (generates hapsu-<label>-<6chars>)",
-        placeholder: "cf",
-        defaultValue: "cf",
-        validate: validateLabel,
-      });
-      selectedLabel = answeredLabel.trim();
-      const promptedName = generateInstanceName(selectedLabel, d.randomBytes);
-      instanceName = assertInstanceOperationAllowed(promptedName, "init");
-      ui.info(`Instance name: ${instanceName}`);
+      for (;;) {
+        const answeredLabel = await ui.text({
+          message: input.disposable
+            ? "Disposable instance tag (generates hapsu-<tag><6chars>)"
+            : "Instance label (creates hapsu-<label>, e.g. prod or demo)",
+          placeholder: input.disposable ? "e2e" : "prod",
+          validate: (v) => validateLabel(v, input.disposable === true),
+        });
+        selectedLabel = answeredLabel.trim();
+        const promptedName = input.disposable
+          ? generateInstanceName(selectedLabel, d.randomBytes)
+          : `hapsu-${selectedLabel}`;
+        const checkedName = assertInstanceOperationAllowed(promptedName, "init");
+        const probeNames = instanceNames(checkedName);
+        const probeSnapshot = await withSpinner(
+          ui,
+          `Inspecting account for ${probeNames.instance}...`,
+          () => discover(api, probeNames, { bucketS3 }),
+          {
+            onSuccess: () => `Account state inspected for ${probeNames.instance}`,
+            onError: () => `Failed to inspect ${probeNames.instance}`,
+          },
+        );
+        if (existing(probeSnapshot, probeNames).length > 0) {
+          ui.warn(
+            `Label "${selectedLabel}" is taken (${probeNames.instance} already exists). ` +
+              `Choose another label, or run \`hapsu init --name ${probeNames.instance}\` to continue that instance.`,
+          );
+          continue;
+        }
+        instanceName = checkedName;
+        snapshot = probeSnapshot;
+        ui.info(`Instance name: ${instanceName}`);
+        break;
+      }
     }
 
     const names = instanceNames(instanceName);
 
-    // Inspect existing resources (for resume/repair detection and accurate plan counts).
-    const snapshot = await withSpinner(
-      ui,
-      `Inspecting account for ${names.instance}...`,
-      () => discover(api, names),
-      {
-        onSuccess: () => `Account state inspected for ${names.instance}`,
-        onError: () => `Failed to inspect ${names.instance}`,
-      },
-    );
+    // Inspect existing resources (for taken-label/marker/resume detection and accurate plan counts).
+    if (!snapshot) {
+      snapshot = await withSpinner(
+        ui,
+        `Inspecting account for ${names.instance}...`,
+        () => discover(api, names, { bucketS3 }),
+        {
+          onSuccess: () => `Account state inspected for ${names.instance}`,
+          onError: () => `Failed to inspect ${names.instance}`,
+        },
+      );
+    }
+
+    const foundResources = existing(snapshot, names);
+    if (foundResources.length > 0) {
+      if (input.nameFlag === undefined) {
+        const label = names.instance.slice("hapsu-".length);
+        ui.error(
+          `The label "${label}" is taken (${names.instance} already exists). ` +
+            `Choose another label, or run \`hapsu init --name ${names.instance}\` to continue that instance.`,
+        );
+        ui.cancel(
+          mutatedAccount
+            ? "Setup stopped (account-level changes completed above remain in place; no Hapsu instance resources were created)."
+            : "Setup stopped. Nothing was created.",
+        );
+        return EXIT_FAILED;
+      }
+      const markerProblems = resumeMarkerProblems(snapshot, names);
+      if (markerProblems.length > 0) {
+        ui.error(
+          `Refusing to continue ${names.instance}: ${markerProblems.join("; ")}. ` +
+            "A resource without a matching Hapsu marker is never modified.",
+        );
+        ui.cancel(
+          mutatedAccount
+            ? "Setup stopped (account-level changes completed above remain in place; no Hapsu instance resources were created)."
+            : "Setup stopped. Nothing was created.",
+        );
+        return EXIT_FAILED;
+      }
+    }
 
     const defaultQuota = defaultQuotaBudgets(input.source, names);
 
@@ -607,6 +677,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
         ...(input.nameFlag === undefined && selectedLabel !== undefined
           ? { label: selectedLabel }
           : {}),
+        ...(input.disposable ? { disposable: true } : {}),
         project,
         quota,
         defaultQuota,
@@ -645,7 +716,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
       };
 
       // 6. Plan summary & confirmation
-      const allSteps = steps(preserveExistingWorkers);
+      const allSteps = steps(preserveExistingWorkers, names.instance);
       const toCreate = allSteps.filter((s) => s.kind === "create" && !s.done(snapshot)).length;
       const toDeploy = allSteps.filter((s) => s.kind === "deploy" && !s.done(snapshot)).length;
       const toSkip = allSteps.filter((s) => s.kind !== "verify" && s.done(snapshot)).length;
@@ -739,6 +810,8 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
       ...(prepared.reproduce ? { reproduce: prepared.reproduce } : {}),
       ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
       ...(input.repoFlag !== undefined ? { repoFlag: input.repoFlag } : {}),
+      ...(input.disposable ? { disposable: true } : {}),
+      requireFresh: input.nameFlag === undefined,
     },
     rawIo,
   );

@@ -22,7 +22,7 @@ import {
 import { type FakeIoOptions, run } from "./helpers.ts";
 
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
-const NAME = "hapsu-d10-abc123";
+const NAME = "hapsu-d10abc123";
 const N = instanceNames(NAME);
 
 function env(extra: Record<string, string | undefined> = {}): Record<string, string | undefined> {
@@ -650,7 +650,14 @@ describe("D10 cf status, cf upgrade, and cf teardown with Cloudflare Access", ()
     ).toBe(0);
     expect(fake.accessApps).toHaveLength(2);
 
-    const td = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"]);
+    const td = await cf(fake, [
+      "teardown",
+      "--name",
+      NAME,
+      "--yes",
+      "--allow-non-disposable",
+      "--json",
+    ]);
     expect(td.code).toBe(0);
     const tdData = JSON.parse(td.stdout) as { ok: boolean; deleted: string[]; leftovers: string[] };
     expect(tdData.ok).toBe(true);
@@ -679,7 +686,13 @@ describe("D10 cf status, cf upgrade, and cf teardown with Cloudflare Access", ()
       ).code,
     ).toBe(0);
     fake2.deny.add("/access/apps");
-    const tdDenied = await cf(fake2, ["teardown", "--name", NAME, "--yes"]);
+    const tdDenied = await cf(fake2, [
+      "teardown",
+      "--name",
+      NAME,
+      "--yes",
+      "--allow-non-disposable",
+    ]);
     expect(tdDenied.code).toBe(0);
     expect(tdDenied.stderr).toContain(
       "had ACCESS_AUD set, but Cloudflare Access applications could not be listed",
@@ -718,18 +731,23 @@ describe("D10 cf status, cf upgrade, and cf teardown with Cloudflare Access", ()
     }
 
     // Teardown also succeeds and warns honestly when /access/apps returns 500.
-    const td = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"], {
-      fetch: async (input, init) => {
-        const u = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-        if (u.includes("/access/apps")) {
-          return Response.json(
-            { success: false, result: null, errors: [{ code: 10000, message: "internal" }] },
-            { status: 500 },
-          );
-        }
-        return fake.fetch(input, init);
+    const td = await cf(
+      fake,
+      ["teardown", "--name", NAME, "--yes", "--allow-non-disposable", "--json"],
+      {
+        fetch: async (input, init) => {
+          const u =
+            typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (u.includes("/access/apps")) {
+            return Response.json(
+              { success: false, result: null, errors: [{ code: 10000, message: "internal" }] },
+              { status: 500 },
+            );
+          }
+          return fake.fetch(input, init);
+        },
       },
-    });
+    );
     expect(td.code).toBe(0);
     const tdJson = JSON.parse(td.stdout) as {
       ok: boolean;
@@ -923,7 +941,7 @@ describe("D10 cf status, cf upgrade, and cf teardown with Cloudflare Access", ()
     expect(res.stderr).toContain("Retry with: hapsu init");
     expect(res.stderr).toContain("--access");
     expect(res.stderr).not.toContain(
-      "Retry with: hapsu init --name hapsu-d10-abc123 --mcp-domain mcp.example.com --access-allow",
+      "Retry with: hapsu init --name hapsu-d10abc123 --mcp-domain mcp.example.com --access-allow",
     );
 
     // Re-running with `--access` succeeds!
