@@ -979,6 +979,7 @@ exit 1
       { protocol: "mixpanel", mode: "payloads", expectedId: "baseline-mixpanel" },
       { protocol: "segment", mode: "faults", expectedId: "err-400" },
       { protocol: "posthog", mode: "faults", expectedId: "err-400" },
+      { protocol: "mixpanel", mode: "faults", expectedId: "mixpanel-status-0" },
     ];
     for (const tc of supportedCases) {
       const selected = resolveInitialScenario({
@@ -1008,13 +1009,23 @@ exit 1
       }),
     ).toBeNull();
 
-    // Missing catalog scenario for (mixpanel, faults) fails closed immediately
+    // Missing catalog scenario for an unsupported (protocol, mode) fails closed immediately
     expect(() =>
       resolveInitialScenario({
         exitOnDriverFinish: true,
-        format2Protocol: "mixpanel",
+        format2Protocol: "revenuecat",
         mode: "faults",
       }),
+    ).toThrow(UnsupportedScenarioError);
+    expect(() =>
+      resolveInitialScenario(
+        {
+          exitOnDriverFinish: true,
+          format2Protocol: "mixpanel",
+          mode: "faults",
+        },
+        [],
+      ),
     ).toThrow(UnsupportedScenarioError);
 
     // Explicit unknown scenario fails closed
@@ -1046,26 +1057,11 @@ exit 1
     ).toThrow(UnsupportedScenarioError);
   });
 
-  it("fails fast with exit 2 (not timeout) on unsupported unattended mixpanel --mode faults and incompatible/unknown --scenario", async () => {
+  it("fails fast with exit 2 (not timeout) on unsupported unattended protocol/mode and incompatible/unknown --scenario", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-unattended-failfast-"));
     const sessionsDir = path.join(tmpDir, "sessions");
 
     const cases = [
-      {
-        label: "mixpanel faults (no catalog retry scenario)",
-        args: [
-          "mixpanel",
-          "rn-ios",
-          "--mode",
-          "faults",
-          "--upstream",
-          "stub",
-          "--unattended",
-          "--timeout",
-          "15",
-        ],
-        expectedFragments: ["BLOCKED_ENV", "mixpanel", "faults"],
-      },
       {
         label: "incompatible explicit scenario",
         args: [
@@ -1131,6 +1127,39 @@ exit 1
         // Fail-fast must happen before creating the session directory.
         expect(fs.existsSync(path.join(sessionsDir, "ut-ff")), tc.label).toBe(false);
       }
+
+      // Missing catalog scenario for an unsupported protocol+mode fails fast with exit 2.
+      const missingRes = await spawnWithTimeout(
+        process.execPath,
+        [
+          "--experimental-strip-types",
+          path.join(REPO_ROOT, "poc/5/rn-recorder/recorder/recorder.ts"),
+          "--upstream",
+          "stub",
+          "--protocol",
+          "revenuecat",
+          "--mode",
+          "faults",
+          "--exit-on-driver-finish",
+          "--no-adb",
+          "--sessions-dir",
+          sessionsDir,
+          "--session",
+          "ut-ff-missing",
+        ],
+        {
+          cwd: REPO_ROOT,
+          timeoutMs: 15_000,
+          killGraceMs: 200,
+          stdio: "pipe",
+        },
+      );
+      expect(missingRes.exitCode, "missing catalog scenario exit code").toBe(2);
+      expect(missingRes.timedOut, "missing catalog scenario timedOut").toBe(false);
+      expect(missingRes.stderr).toContain("BLOCKED_ENV");
+      expect(missingRes.stderr).toContain("revenuecat");
+      expect(missingRes.stderr).toContain("faults");
+      expect(fs.existsSync(path.join(sessionsDir, "ut-ff-missing"))).toBe(false);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

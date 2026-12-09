@@ -159,7 +159,7 @@ function writeLog(record: RequestLogRecord): void {
  * 6. optional webhook signature verification over exact raw body bytes before JSON parsing;
  * 7. adapter `parse` (JSON envelope, plus write key extraction on SDK routes);
  * 8. post-body write-key auth + per-key request limit (for SDK routes);
- * 9. per-key/per-token byte rate limit, then per-batch event cap;
+ * 9. per-key/per-token byte rate limit, optional post-auth route rejection, then per-batch event cap;
  * 10. normalize and validate once, enforcing the total output cap;
  * 11. admit valid output bytes against quota, then send the prepared rows.
  */
@@ -364,6 +364,14 @@ export async function handleIngest(
       return fail("byte_limited", "bytes", {
         "retry-after": String(RATE_LIMIT_RETRY_AFTER_SECONDS),
       });
+    }
+
+    // Post-auth route-level rejection (e.g., PostHog `historical_migration: true`).
+    const rejected = route.reject?.(payload);
+    if (rejected) {
+      log.outcome = rejected.code;
+      log.detail = rejected.detail;
+      return finish(json(rejected.response));
     }
 
     // 10. Batch cap.

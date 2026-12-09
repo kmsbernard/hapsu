@@ -7,7 +7,7 @@
  *   list                           scenario IDs with minutes and title
  *   start <scenario-id>            stop the current scenario (saving it) and start this one
  *   next                           run the current scenario's next step (proxy steps only act here)
- *   fail <status|drop> [n|forever] [--retry-after s] [--sdk segment|posthog|both] [--all-routes]
+ *   fail <status|drop> [n|forever] [--retry-after s] [--delay-ms ms] [--body json] [--sdk <id>|both] [--all-routes]
  *                                  answer the next n event uploads (default forever) with a status
  *   recover                        forward everything again
  *   mark <label>                   put a label on the timeline
@@ -15,6 +15,8 @@
  *
  * HAPSU_RECORDER (default http://127.0.0.1:8787) selects the recorder.
  */
+
+import { isValidDelayMs, MAX_DELAY_MS } from "./scenarios.ts";
 
 const base = (process.env.HAPSU_RECORDER ?? "http://127.0.0.1:8787").replace(/\/$/, "");
 
@@ -121,12 +123,30 @@ async function main() {
         return i === -1 ? undefined : args[i + 1];
       };
       const retryAfter = flag("--retry-after");
+      const delayMs = flag("--delay-ms");
+      if (delayMs !== undefined) {
+        const parsed = Number(delayMs);
+        if (delayMs.trim() === "" || !isValidDelayMs(parsed)) {
+          throw new Error(`--delay-ms must be a finite number between 0 and ${MAX_DELAY_MS}`);
+        }
+      }
+      const bodyRaw = flag("--body");
+      let body: unknown;
+      if (bodyRaw !== undefined) {
+        try {
+          body = JSON.parse(bodyRaw);
+        } catch {
+          body = bodyRaw;
+        }
+      }
       await call("POST", "/fail", {
         ...(what === "drop" ? { drop: true } : { status: Number(what) }),
         times: n === "forever" ? -1 : Number(n),
         sdk: flag("--sdk") ?? "both",
         routes: args.includes("--all-routes") ? "all" : "ingest",
         ...(retryAfter !== undefined && { retry_after: Number(retryAfter) }),
+        ...(delayMs !== undefined && { delay_ms: Number(delayMs) }),
+        ...(bodyRaw !== undefined && { body }),
       });
       console.log(
         `answering ${what} for ${n === "forever" ? "every event upload until `recover`" : `the next ${n} event uploads`}`,

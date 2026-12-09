@@ -92,6 +92,22 @@ export interface ProxyExchangeDetail extends RecordedProxyExchange {
   readonly responseBodyText: string;
   readonly upstreamMeta?: unknown;
   readonly transformMeta?: unknown;
+  readonly arrivalMeta?: unknown;
+}
+
+export interface ProxyArrivalDetail {
+  readonly startedAt: number;
+  readonly protocol: string | null;
+  readonly manifest: ProtocolHarness | null;
+  readonly routeKind: "ingest" | "aux" | "unknown";
+  readonly method: string;
+  readonly path: string;
+  readonly query: string;
+  readonly rawHeaders: Readonly<Record<string, string>>;
+  readonly rawBody: Buffer;
+  readonly decoded: DecodedRequest;
+  readonly wireEvents: readonly WireEvent[];
+  readonly transformMeta?: unknown;
 }
 
 export interface CustomUpstreamRequest {
@@ -169,6 +185,7 @@ export interface RecorderProxyOptions {
         readonly protocol: string | null;
       }) => void)
     | undefined;
+  readonly onArrival?: ((arrival: ProxyArrivalDetail) => Promise<unknown> | unknown) | undefined;
   readonly onExchange?: ((exchange: ProxyExchangeDetail) => Promise<void> | void) | undefined;
   readonly onError?: ((err: unknown) => void) | undefined;
 }
@@ -259,16 +276,30 @@ export function takePlannedFaultStep(
   return null;
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
-/** Waits `delayMs` when it is a finite number greater than zero. */
-export async function waitForPlannedDelay(delayMs: number | undefined): Promise<void> {
+/**
+ * Waits `delayMs` when it is a positive finite number (clamped to Node's 32-bit timer limit).
+ * Resolves early and clears the timer if `signal` aborts.
+ */
+export async function waitForPlannedDelay(
+  delayMs: number | undefined,
+  signal?: AbortSignal,
+): Promise<void> {
   if (typeof delayMs !== "number" || !Number.isFinite(delayMs) || delayMs <= 0) return;
-  await delay(delayMs);
+  if (signal?.aborted) return;
+  const clamped = Math.min(delayMs, MAX_TIMEOUT_MS);
+  await new Promise<void>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, clamped);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function serializeResponseBody(status: number, body: unknown): string {
@@ -314,15 +345,36 @@ export async function createRecorderProxy(
   };
 
   let { allowedFakeKeys, extraAllowedHeaders } = computeManifestMetadata();
+  let closing = false;
+  const closeController = new AbortController();
+  const inFlight = new Set<Promise<void>>();
 
   const handler = async (req: http.IncomingMessage, res: http.ServerResponse) => {
     const startedAt = Date.now();
     let baseRespHeaders: Record<string, string> = {};
+    const reqAbort = new AbortController();
+    const abortRequest = () => {
+      if (!reqAbort.signal.aborted) reqAbort.abort();
+    };
+    const onResClose = () => {
+      if (!res.writableEnded) abortRequest();
+    };
+    const onReqAborted = () => {
+      abortRequest();
+    };
+    closeController.signal.addEventListener("abort", abortRequest, { once: true });
+    res.on("close", onResClose);
+    req.on("aborted", onReqAborted);
     try {
+      if (closing) {
+        req.socket.destroy();
+        return;
+      }
       const chunks: Buffer[] = [];
       for await (const chunk of req) {
         chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
       }
+      if (closing || reqAbort.signal.aborted || res.destroyed) return;
       const incomingBody = Buffer.concat(chunks);
 
       if (options.intercept) {
@@ -451,6 +503,24 @@ export async function createRecorderProxy(
           ? matchedManifest.wire.events(decoded, rawReq)
           : [];
 
+      const arrivalMeta = options.onArrival
+        ? await options.onArrival({
+            startedAt,
+            protocol: matchedManifest?.protocol ?? null,
+            manifest: matchedManifest,
+            routeKind,
+            method,
+            path: reqPath,
+            query,
+            rawHeaders,
+            rawBody,
+            decoded,
+            wireEvents,
+            transformMeta: transformed.meta,
+          })
+        : undefined;
+      if (closing || reqAbort.signal.aborted || res.destroyed) return;
+
       // Apply planned fault step if active for this route kind / protocol / path.
       const fault = takePlannedFaultStep(
         plan,
@@ -458,7 +528,10 @@ export async function createRecorderProxy(
         matchedManifest?.protocol ?? null,
         reqPath,
       );
-      if (fault) await waitForPlannedDelay(fault.delayMs);
+      if (fault) {
+        await waitForPlannedDelay(fault.delayMs, reqAbort.signal);
+        if (closing || reqAbort.signal.aborted || res.destroyed) return;
+      }
       let respStatus = 200;
       let respHeaders: Record<string, string> = {
         ...baseRespHeaders,
@@ -499,6 +572,7 @@ export async function createRecorderProxy(
             responseBodyText: "",
             fixturePath: null,
             transformMeta: transformed.meta,
+            arrivalMeta,
           };
           if (options.retainExchanges !== false) {
             exchanges.push({
@@ -607,6 +681,8 @@ export async function createRecorderProxy(
         }
       }
 
+      if (closing || reqAbort.signal.aborted || res.destroyed) return;
+
       seq++;
       let fixturePath: string | null = null;
       const shouldWriteFixture =
@@ -685,6 +761,7 @@ export async function createRecorderProxy(
         fixturePath,
         upstreamMeta,
         transformMeta: transformed.meta,
+        arrivalMeta,
       };
       if (options.retainExchanges !== false) {
         exchanges.push({
@@ -709,6 +786,7 @@ export async function createRecorderProxy(
         res.end(outBuf);
       }
     } catch (err) {
+      if (closing || reqAbort.signal.aborted) return;
       options.onError?.(err);
       if (!res.headersSent) {
         const detail = err instanceof Error && err.message ? err.message : String(err);
@@ -725,12 +803,23 @@ export async function createRecorderProxy(
       } else {
         res.end();
       }
+    } finally {
+      closeController.signal.removeEventListener("abort", abortRequest);
+      res.off("close", onResClose);
+      req.off("aborted", onReqAborted);
     }
   };
 
+  const trackedHandler = (req: http.IncomingMessage, res: http.ServerResponse) => {
+    const p = handler(req, res).finally(() => {
+      inFlight.delete(p);
+    });
+    inFlight.add(p);
+  };
+
   const server = options.tls
-    ? https.createServer({ key: options.tls.key, cert: options.tls.cert }, handler)
-    : http.createServer(handler);
+    ? https.createServer({ key: options.tls.key, cert: options.tls.cert }, trackedHandler)
+    : http.createServer(trackedHandler);
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -761,10 +850,15 @@ export async function createRecorderProxy(
       activeManifests = [...manifests];
       ({ allowedFakeKeys, extraAllowedHeaders } = computeManifestMetadata());
     },
-    close: () =>
-      new Promise<void>((resolve, reject) => {
+    close: async () => {
+      closing = true;
+      closeController.abort();
+      const closedServer = new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
         server.closeAllConnections?.();
-      }),
+      });
+      await Promise.allSettled([...inFlight]);
+      await closedServer;
+    },
   };
 }
