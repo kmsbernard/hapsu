@@ -1,3 +1,4 @@
+# spec: 6.7.requirements
 """GDPR batch job against a local SQLite catalog (no Cloudflare account)."""
 
 from __future__ import annotations

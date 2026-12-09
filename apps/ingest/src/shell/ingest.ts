@@ -14,6 +14,7 @@ import {
   sendPreparedRows,
   streamsFromEnv,
 } from "../pipeline/send.ts";
+import { recordQuarantineCounts } from "../quarantine/recorder.ts";
 import { quotaConfig } from "../quota/config.ts";
 import { isolateQuotaGate, type QuotaDecision } from "../quota/gate.ts";
 import { readBody } from "./body.ts";
@@ -169,6 +170,7 @@ export async function handleIngest(
   protocol: ProtocolAdapter["protocol"],
   // biome-ignore lint/suspicious/noExplicitAny: each route has its own payload type
   route: IngestRoute<any>,
+  executionCtx?: ExecutionContext,
 ): Promise<Response> {
   const started = Date.now();
   const receivedAt = new Date();
@@ -449,6 +451,17 @@ export async function handleIngest(
       sampleRate,
     });
     if (!sent.ok) return fail("send_failed", "events send() failed");
+    await recordQuarantineCounts(
+      env,
+      {
+        projectId: resolved.projectId,
+        receivedAt,
+        rejected: result.rejected,
+        quarantined: sent.quarantined,
+        discarded: result.discarded,
+      },
+      executionCtx,
+    );
 
     return finish(json(route.success()));
   } catch (error) {

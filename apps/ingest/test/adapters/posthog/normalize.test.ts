@@ -1,4 +1,5 @@
 // spec: 6.3.segment-posthog
+// spec: 6.7.requirements
 import { JSON_MAX_BYTES, NORMALIZATION_VERSION } from "@hapsu/core";
 import type { EventsRow } from "@hapsu/schema";
 import { describe, expect, it } from "vitest";

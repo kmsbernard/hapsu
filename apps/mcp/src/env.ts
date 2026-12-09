@@ -1,3 +1,5 @@
+import type { QuarantineCountersNamespace } from "./quarantine/index.ts";
+
 /**
  * Worker bindings for hapsu-mcp. Secrets are set with `wrangler secret put <NAME>` and never
  * appear in wrangler.jsonc or the repository.
@@ -32,6 +34,12 @@ export interface Env {
   readonly HAPSU_NAMESPACE?: string;
   /** Var. project_id the convenience tools filter on by default. Unset: every project. */
   readonly DEFAULT_PROJECT_ID?: string;
+  /**
+   * Optional cross-script Durable Object binding to `hapsu-ingest`'s `QuarantineCounters`
+   * class (`script_name` points to the instance's ingest Worker). Read-only in `get_status`;
+   * absent in CLI `hapsu tool call` or older deployments, where `get_status` degrades gracefully.
+   */
+  readonly QUARANTINE_COUNTERS?: QuarantineCountersNamespace;
 }
 
 type McpEnv = Env;

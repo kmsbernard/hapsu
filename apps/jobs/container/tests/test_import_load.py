@@ -1,3 +1,4 @@
+# spec: 6.7.requirements
 """Tests for the PostHog history import load step (`hapsu_jobs.import_load` + CLI)."""
 
 from __future__ import annotations

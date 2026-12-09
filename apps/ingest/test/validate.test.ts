@@ -1,3 +1,4 @@
+// spec: 6.7.requirements
 import { describe, expect, it } from "vitest";
 import { DEFAULT_LIMITS } from "../src/pipeline/limits.ts";
 import { checkRow } from "../src/pipeline/validate.ts";

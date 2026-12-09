@@ -1,3 +1,4 @@
+// spec: 6.7.requirements
 /**
  * D14 (#66) SQL recipe regression tests.
  *

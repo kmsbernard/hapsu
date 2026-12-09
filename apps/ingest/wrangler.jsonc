@@ -37,13 +37,20 @@
   ],
   // Per-write-key byte quota (src/quota/): the spend bound. One SQLite-backed object per key
   // hash holds bytes granted per UTC day and hour; isolates reserve from it (64 KB at first, up to
-  // 8 MB with the default budgets), so it
-  // is not called per request. The Worker refuses to serve (503) without this binding.
+  // 8 MB with the default budgets), so it is not called per request. The Worker refuses to serve
+  // (503) without WRITE_KEY_QUOTA.
+  // QuarantineCounters (src/quarantine/): instance-wide SQLite-backed counter store for
+  // per-reason, per-UTC-day quarantined and intentionally discarded event counts (35-day
+  // retention), read by hapsu-mcp `get_status` over a one-way cross-script DO binding.
   "durable_objects": {
-    "bindings": [{ "name": "WRITE_KEY_QUOTA", "class_name": "WriteKeyQuota" }]
+    "bindings": [
+      { "name": "WRITE_KEY_QUOTA", "class_name": "WriteKeyQuota" },
+      { "name": "QUARANTINE_COUNTERS", "class_name": "QuarantineCounters" }
+    ]
   },
   "exports": {
-    "WriteKeyQuota": { "type": "durable-object", "storage": "sqlite" }
+    "WriteKeyQuota": { "type": "durable-object", "storage": "sqlite" },
+    "QuarantineCounters": { "type": "durable-object", "storage": "sqlite" }
   },
   // Input limits (src/shell/config.ts). MAX_BODY_BYTES is after decompression and may not
   // exceed 5,000,000 (brief 6.2).
@@ -97,10 +104,14 @@
         }
       ],
       "durable_objects": {
-        "bindings": [{ "name": "WRITE_KEY_QUOTA", "class_name": "WriteKeyQuota" }]
+        "bindings": [
+          { "name": "WRITE_KEY_QUOTA", "class_name": "WriteKeyQuota" },
+          { "name": "QUARANTINE_COUNTERS", "class_name": "QuarantineCounters" }
+        ]
       },
       "exports": {
-        "WriteKeyQuota": { "type": "durable-object", "storage": "sqlite" }
+        "WriteKeyQuota": { "type": "durable-object", "storage": "sqlite" },
+        "QuarantineCounters": { "type": "durable-object", "storage": "sqlite" }
       },
       "vars": {
         "MAX_BODY_BYTES": "5000000",

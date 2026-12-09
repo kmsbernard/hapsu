@@ -1,4 +1,5 @@
 import type { Pipeline } from "cloudflare:pipelines";
+import type { QuarantineCounters } from "./quarantine/object.ts";
 import type { WriteKeyQuota } from "./quota/object.ts";
 
 /** Bindings declared in wrangler.jsonc. */
@@ -18,6 +19,12 @@ export interface Env {
    * deployment without it is refused with 503 instead of serving without a spend bound.
    */
   WRITE_KEY_QUOTA?: DurableObjectNamespace<WriteKeyQuota> | undefined;
+  /**
+   * Instance-wide SQLite Durable Object recording per-reason, per-UTC-day quarantined and
+   * discarded event counts (src/quarantine/), read by hapsu-mcp `get_status`. Optional so tests
+   * or older deployments without it degrade gracefully without failing ingest.
+   */
+  QUARANTINE_COUNTERS?: DurableObjectNamespace<QuarantineCounters> | undefined;
   /** Quota budgets from `vars` (src/quota/config.ts). Absent means the default. */
   QUOTA_DAILY_BYTES?: string | number | undefined;
   QUOTA_HOURLY_BYTES?: string | number | undefined;
