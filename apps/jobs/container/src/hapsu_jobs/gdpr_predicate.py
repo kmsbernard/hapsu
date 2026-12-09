@@ -136,11 +136,17 @@ def resolve_targets(
 
     `prior_anonymous` and `prior_conflicts` supply the fresh anonymous candidates and
     conflict tombstones already resolved when an open batch was first planned. On resume,
-    previously claimed fresh anonymous IDs whose supporting edge expired (e.g. via TTL)
-    remain candidates — while still passing through current-graph cycle-defense and
-    shared-owner checks so newly discovered conflicts protect shared rows — and prior
-    conflicts keep their tombstone tokens instead of being downgraded to sole ownership if
-    another owner's older edge expired.
+    retained fresh ownership and conflict evidence are folded into the shared project/device
+    ownership maps (`owners` and `attributed_anons`) before resolving every target, so:
+    - previously claimed fresh anonymous IDs whose supporting edge expired (e.g. via TTL)
+      remain candidates while still passing through current-graph cycle-defense and
+      shared-owner checks;
+    - another target in the same batch that later links the same device (via identify,
+      observed, forward alias, or reverse alias) sees the prior owner and treats the device
+      as shared (preserving `user_id IS NULL` rows and tombstoning every erased owner's edge)
+      rather than sole-owned; and
+    - prior conflicts keep their tombstone tokens instead of being downgraded to sole
+      ownership if another owner's older edge expired.
 
     `existing_tombstones` maps `(project_id, user_id, anon_id)` to a previously assigned
     tombstone token so re-resolving an open batch on resume keeps unchanged conflict tokens
@@ -181,6 +187,30 @@ def resolve_targets(
             user_ids[e.project_id].add(e.to_id)
             attributed[(e.project_id, e.to_id)].add(e.from_id)
             attributed_anons[e.project_id].add(e.from_id)
+
+    # Fold retained fresh attribution and conflict evidence into shared project/device ownership
+    # before resolving any target, so TTL expiry of one owner's edge cannot let another target in
+    # the same batch treat the device as sole-owned or skip tombstoning an alias edge.
+    # Carried sole IDs stay excluded here to preserve their sticky Decision #78 semantics.
+    if prior_anonymous is not None:
+        for (project_id, owner_id), anons in prior_anonymous.items():
+            if project_id not in projects:
+                continue
+            sticky = carried_sole.get((project_id, owner_id), ())
+            for anon in anons:
+                if anon in sticky:
+                    continue
+                owners[(project_id, anon)].add(owner_id)
+                attributed_anons[project_id].add(anon)
+    if prior_conflicts is not None:
+        for (project_id, owner_id), conflict_map in prior_conflicts.items():
+            if project_id not in projects:
+                continue
+            for anon, token in conflict_map.items():
+                owners[(project_id, anon)].add(owner_id)
+                if token:
+                    owners[(project_id, anon)].add(token)
+                attributed_anons[project_id].add(anon)
 
     for (project_id, user_id), target in sorted(by_key.items()):
         key = (project_id, user_id)

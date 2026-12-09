@@ -33,6 +33,7 @@ from gdpr_support import (
     TARGET_QUEUE,
     RecordingStore,
     later,
+    queue_doc,
     snapshot_ids,
 )
 from support import all_rows, at, live_file_paths, records
@@ -1074,3 +1075,157 @@ def test_resume_retains_claimed_fresh_anon_after_default_ttl_while_honoring_new_
     assert "ev-ttl-shared-recent" in remaining_events
     shared_edges = [r for r in all_rows(edges, EDGE_COLUMNS) if r[1] == "p1" and r[2] == "anon-ttl-shared"]
     assert any(r[3].startswith(TOMBSTONE_PREFIX) for r in shared_edges)
+
+
+@pytest.mark.parametrize(
+    "link_variant",
+    ["identify_closed", "identify_live_today", "alias_forward", "alias_reverse"],
+)
+def test_resume_cross_target_ttl_shared_device_preserved_and_tombstoned_across_repeated_resumes(
+    tables, make_ctx, catalog, link_variant: str
+):
+    """R2-1 integration regression: batch claims BOTH A and B; default 365-day TTL removes
+    old `d -> A`; before resume `B` links `d` (closed-day identify, current-day live identify,
+    forward alias, or reverse alias); repeated resumes with partial rewrite in between must
+    never delete shared anonymous events and must tombstone B's edge."""
+    events, edges = tables["events"], tables["identity_edges"]
+    expiring_day = date(2025, 11, 29)  # 365 days before NOW (2026-11-29); dropped on 2026-11-30
+    device = f"anon-r2-{link_variant}"
+
+    edges.append(
+        records(
+            edges,
+            [
+                {
+                    "__ingest_ts": at(expiring_day, 10),
+                    "received_at": at(expiring_day, 10),
+                    "occurred_at": at(expiring_day, 10),
+                    "project_id": "p1",
+                    "from_id": device,
+                    "to_id": TARGET,
+                    "edge_type": "identify",
+                    "event_id": f"ed-old-a-{link_variant}",
+                }
+            ],
+        )
+    )
+    events.append(
+        records(
+            events,
+            [
+                {
+                    "__ingest_ts": at(OLD2, 14),
+                    "project_id": "p1",
+                    "event_id": f"ev-shared-null-{link_variant}",
+                    "distinct_id": device,
+                    "user_id": None,
+                }
+            ],
+        )
+    )
+
+    # 1. Claim BOTH TARGET (A) and OTHER (B) in one batch, prepare initial units, then release lease.
+    both_queue = queue_doc(("req-a", "p1", TARGET), ("req-b", "p1", OTHER))
+    claim_ctx = make_ctx(owner="gdpr-r2-claim")
+    claimed = gdpr.plan(claim_ctx, queue_file=both_queue, now=NOW)
+    batch_id = claimed["batch_id"]
+    initial_by_user = {t.user_id: t for t in gdpr.load_batch(claim_ctx, batch_id).targets()}
+    assert device in initial_by_user[TARGET].anonymous_ids
+    assert device not in initial_by_user[OTHER].anonymous_ids
+
+    gdpr.pause(claim_ctx, batch_id)
+    for unit in claimed["units"]:
+        gdpr.rewrite(claim_ctx, batch_id, unit)
+    assert gdpr.release(claim_ctx)["status"] == "released"
+
+    # 2. Next day: normal 365-day TTL removes old `d -> A` while retaining recent `OLD2` event.
+    ttl_out = ttl.run(catalog, claim_ctx.settings, as_of=date(2026, 11, 30), retention_days=365, dry_run=False)
+    assert ttl_out["ok"] is True
+    assert f"ed-old-a-{link_variant}" not in {r[5] for r in all_rows(edges, EDGE_COLUMNS)}
+
+    # 3. Before resume, B links `device` (via closed-day identify, live today identify, or forward/reverse alias).
+    if link_variant == "identify_closed":
+        edge_day, from_id, to_id, edge_type = ABSENT_CLOSED_DAY, device, OTHER, "identify"
+    elif link_variant == "identify_live_today":
+        edge_day, from_id, to_id, edge_type = NOW.date(), device, OTHER, "identify"
+    elif link_variant == "alias_forward":
+        edge_day, from_id, to_id, edge_type = ABSENT_CLOSED_DAY, device, OTHER, "alias"
+    else:
+        edge_day, from_id, to_id, edge_type = ABSENT_CLOSED_DAY, OTHER, device, "alias"
+
+    edges.append(
+        records(
+            edges,
+            [
+                {
+                    "__ingest_ts": at(edge_day, 15),
+                    "received_at": at(edge_day, 15),
+                    "occurred_at": at(edge_day, 15),
+                    "project_id": "p1",
+                    "from_id": from_id,
+                    "to_id": to_id,
+                    "edge_type": edge_type,
+                    "event_id": f"ed-new-b-{link_variant}",
+                }
+            ],
+        )
+    )
+
+    # 4. Resume #1: reconciles targets across BOTH A and B; prepare one unit, then release lease.
+    r1_ctx = make_ctx(owner="gdpr-r2-resume-1")
+    r1 = gdpr.plan(r1_ctx, now=later(1))
+    assert r1["status"] == "resumed" and r1["batch_id"] == batch_id
+    assert r1["plan_refreshed"]["targets_changed"] is True
+    r1_targets = {t.user_id: t for t in gdpr.load_batch(r1_ctx, batch_id).targets()}
+    assert device not in r1_targets[TARGET].anonymous_ids
+    assert device not in r1_targets[OTHER].anonymous_ids
+    assert device in r1_targets[TARGET].conflicts
+    assert device in r1_targets[OTHER].conflicts
+
+    gdpr.pause(r1_ctx, batch_id)
+    partial_unit = f"events/{OLD2.isoformat()}"
+    assert gdpr.rewrite(r1_ctx, batch_id, partial_unit)["status"] in ("prepared", "skipped")
+    assert gdpr.release(r1_ctx)["status"] == "released"
+
+    # 5. Resume #2: target resolution is stable (no churn, partial unit stays intact), then finish batch.
+    r2_ctx = make_ctx(owner="gdpr-r2-resume-2")
+    r2 = gdpr.plan(r2_ctx, now=later(1))
+    assert r2["status"] == "resumed" and r2["batch_id"] == batch_id
+    assert r2["plan_refreshed"] == {
+        "targets_changed": False,
+        "units_added": 0,
+        "units_invalidated": 0,
+    }
+    r2_targets = {t.user_id: t for t in gdpr.load_batch(r2_ctx, batch_id).targets()}
+    assert r2_targets[TARGET].conflicts == r1_targets[TARGET].conflicts
+    assert r2_targets[OTHER].conflicts == r1_targets[OTHER].conflicts
+
+    done = gdpr.run(r2_ctx, now=later(1))
+    assert done["ok"] is True and done["batch_id"] == batch_id
+
+    # Shared `user_id IS NULL` event MUST survive in every variant!
+    remaining_events = {r[2] for r in all_rows(events, EVENT_COLUMNS)}
+    assert f"ev-shared-null-{link_variant}" in remaining_events
+
+    all_edges = [r for r in all_rows(edges, EDGE_COLUMNS) if r[1] == "p1"]
+    if link_variant == "alias_reverse":
+        # Reverse `OTHER -> device` alias tombstones `from_id` and `event_id` while keeping `to_id == device`.
+        tombstoned = [r for r in all_edges if r[3] == device and r[2].startswith(TOMBSTONE_PREFIX) and r[4] == "alias"]
+        assert len(tombstoned) == 1
+        assert tombstoned[0][5] == tombstoned[0][2]
+    elif link_variant in ("identify_closed", "alias_forward"):
+        # Forward `device -> OTHER` tombstones `to_id` and `event_id` while keeping `from_id == device`.
+        tombstoned = [r for r in all_edges if r[2] == device and r[3].startswith(TOMBSTONE_PREFIX) and r[4] == edge_type]
+        assert len(tombstoned) == 1
+        assert tombstoned[0][5] == tombstoned[0][3]
+    else:
+        # Live current-day edge was still open (deferred into carry-over); finishing carry-over once
+        # `NOW.date()` closes must also preserve the shared event and tombstone B's edge.
+        assert done["report"]["carry_over"] is True
+        carry_done = gdpr.run(make_ctx(owner="gdpr-r2-carry"), now=later(4))
+        assert carry_done["ok"] is True
+        assert f"ev-shared-null-{link_variant}" in {r[2] for r in all_rows(events, EVENT_COLUMNS)}
+        post_edges = [r for r in all_rows(edges, EDGE_COLUMNS) if r[1] == "p1"]
+        tombstoned = [r for r in post_edges if r[2] == device and r[3].startswith(TOMBSTONE_PREFIX) and r[4] == "identify"]
+        assert len(tombstoned) == 1
+        assert tombstoned[0][5] == tombstoned[0][3]
