@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -7,7 +8,10 @@ import {
   buildRecordDispatchPlan,
   DEFAULT_UNATTENDED_TIMEOUT_SECONDS,
   type EnvCheckReport,
+  EXPECTED_ENV_CHECK_SCHEMA,
   evaluateEnvCheckReport,
+  MAX_TIMEOUT_MS,
+  MAX_TIMEOUT_SECONDS,
   parseRecordArgs,
   resolveRecordSender,
   runEnvCheckProbe,
@@ -15,6 +19,22 @@ import {
   spawnWithTimeout,
 } from "../cli/record.ts";
 import { mixpanelManifest, revenuecatManifest, segmentManifest } from "../protocols/index.ts";
+
+const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
+
+function makeValidDarwinReport(overrides?: Partial<EnvCheckReport>): EnvCheckReport {
+  return {
+    schema: EXPECTED_ENV_CHECK_SCHEMA,
+    os: "Darwin",
+    required_ok: true,
+    items: [
+      { id: "console_user", area: "gui", required: true, status: "ok", detail: "exit 0" },
+      { id: "xcodebuild", area: "xcode", required: true, status: "ok", detail: "exit 0" },
+      { id: "adb", area: "android", required: true, status: "ok", detail: "exit 0" },
+    ],
+    ...overrides,
+  };
+}
 
 function makeTempRepoWithProbe(scriptBody: string): { repoRoot: string; cleanup: () => void } {
   const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-record-unattended-"));
@@ -37,17 +57,52 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-async function waitForPidExit(pid: number, maxWaitMs = 1000): Promise<boolean> {
+async function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      if (!addr || typeof addr === "string") {
+        server.close(() => reject(new Error("failed to allocate free port")));
+        return;
+      }
+      const { port } = addr;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitForStatus(
+  baseUrl: string,
+  maxWaitMs = 5_000,
+): Promise<{
+  session: string;
+  session_dir: string;
+  run: { id: string; scenario: string } | null;
+}> {
   const deadline = Date.now() + maxWaitMs;
+  let lastErr: unknown;
   while (Date.now() < deadline) {
-    if (!isPidAlive(pid)) return true;
-    await new Promise((r) => setTimeout(r, 20));
+    try {
+      const res = await fetch(`${baseUrl}/_rec/status`);
+      if (res.ok) {
+        return (await res.json()) as {
+          session: string;
+          session_dir: string;
+          run: { id: string; scenario: string } | null;
+        };
+      }
+    } catch (err) {
+      lastErr = err;
+    }
+    await new Promise((r) => setTimeout(r, 40));
   }
-  return !isPidAlive(pid);
+  throw new Error(`recorder did not become ready at ${baseUrl}: ${String(lastErr)}`);
 }
 
 describe("H20 `pnpm harness record --unattended` CLI argument parsing & dispatch", () => {
-  it("parses --unattended and --timeout and rejects invalid flag combinations", () => {
+  it("parses --unattended and --timeout and rejects invalid flag combinations and timer overflows", () => {
     const okUnattended = parseRecordArgs([
       "segment",
       "rn-ios",
@@ -58,6 +113,8 @@ describe("H20 `pnpm harness record --unattended` CLI argument parsing & dispatch
       "--unattended",
       "--timeout",
       "120",
+      "--scenario",
+      "baseline-segment",
       "--out",
       "/tmp/out",
     ]);
@@ -66,6 +123,7 @@ describe("H20 `pnpm harness record --unattended` CLI argument parsing & dispatch
       expect(okUnattended.unattended).toBe(true);
       expect(okUnattended.interactive).toBe(false);
       expect(okUnattended.timeoutSeconds).toBe(120);
+      expect(okUnattended.scenario).toBe("baseline-segment");
       expect(okUnattended.outDir).toBe("/tmp/out");
     }
 
@@ -74,6 +132,37 @@ describe("H20 `pnpm harness record --unattended` CLI argument parsing & dispatch
     if (okEqTimeout.ok) {
       expect(okEqTimeout.timeoutSeconds).toBe(45);
     }
+
+    // Largest supported 32-bit Node timer whole-second value (2147483s = 2147483000ms <= 2147483647ms)
+    expect(MAX_TIMEOUT_SECONDS).toBe(2_147_483);
+    const maxTimeout = parseRecordArgs([
+      "segment",
+      "rn-ios",
+      "--unattended",
+      "--timeout",
+      String(MAX_TIMEOUT_SECONDS),
+    ]);
+    expect(maxTimeout.ok).toBe(true);
+    if (maxTimeout.ok) {
+      expect(maxTimeout.timeoutSeconds).toBe(2_147_483);
+      expect((maxTimeout.timeoutSeconds ?? 0) * 1000).toBeLessThanOrEqual(MAX_TIMEOUT_MS);
+    }
+
+    // Rejects timer overflow values (2147484s -> 2147484000ms > 2^31-1, MAX_SAFE_INTEGER, etc.)
+    for (const badTimeout of [
+      "0",
+      "-5",
+      "3.5",
+      "abc",
+      " 10 ",
+      "2147484",
+      String(Number.MAX_SAFE_INTEGER),
+      "99999999999999999999",
+    ]) {
+      const res = parseRecordArgs(["segment", "rn-ios", "--unattended", "--timeout", badTimeout]);
+      expect(res.ok, `expected invalid timeout for ${badTimeout}`).toBe(false);
+    }
+    expect(parseRecordArgs(["segment", "rn-ios", "--unattended", "--timeout"]).ok).toBe(false);
 
     const bothFlags = parseRecordArgs(["segment", "rn-ios", "--interactive", "--unattended"]);
     expect(bothFlags.ok).toBe(false);
@@ -89,18 +178,16 @@ describe("H20 `pnpm harness record --unattended` CLI argument parsing & dispatch
       "--interactive",
     ]);
     expect(bothFlagsReversed.ok).toBe(false);
+  });
 
-    for (const badArgs of [
-      ["segment", "rn-ios", "--unattended", "--timeout", "0"],
-      ["segment", "rn-ios", "--unattended", "--timeout", "-5"],
-      ["segment", "rn-ios", "--unattended", "--timeout=3.5"],
-      ["segment", "rn-ios", "--unattended", "--timeout=abc"],
-      ["segment", "rn-ios", "--unattended", "--timeout"],
-      ["segment", "rn-ios", "--unattended", "--timeout= 10 "],
-    ]) {
-      const res = parseRecordArgs(badArgs);
-      expect(res.ok, `expected invalid timeout for ${badArgs.join(" ")}`).toBe(false);
-    }
+  it("rejects out-of-range timeoutMs defensively in spawnWithTimeout", async () => {
+    await expect(
+      spawnWithTimeout(process.execPath, ["-e", "process.exit(0)"], {
+        cwd: REPO_ROOT,
+        timeoutMs: 2_147_484_000,
+        stdio: "ignore",
+      }),
+    ).rejects.toThrow(RangeError);
   });
 
   it("plans no-flag, --interactive, --unattended (non-macOS / missing tool / happy path), and vendor --unattended", () => {
@@ -117,7 +204,7 @@ describe("H20 `pnpm harness record --unattended` CLI argument parsing & dispatch
       expect(noFlagPlan.message).toContain("BLOCKED_NEEDS_HUMAN");
     }
 
-    // 2. --interactive stays the attended spawn without in-app driver env or default timeout
+    // 2. --interactive stays the attended spawn without unattended flags or default timeout
     const interactiveParsed = parseRecordArgs([
       "segment",
       "rn-ios",
@@ -138,6 +225,7 @@ describe("H20 `pnpm harness record --unattended` CLI argument parsing & dispatch
       expect(interactivePlan.env).toBeUndefined();
       expect(interactivePlan.timeoutMs).toBeUndefined();
       expect(interactivePlan.args).toContain("/repo/poc/5/rn-recorder/recorder/recorder.ts");
+      expect(interactivePlan.args).not.toContain("--unattended");
       expect(interactivePlan.args).not.toContain("--fail-closed-keys");
     }
 
@@ -190,7 +278,7 @@ describe("H20 `pnpm harness record --unattended` CLI argument parsing & dispatch
       expect(missingToolPlan.message).toContain("adb");
     }
 
-    // 5. --unattended on macOS happy path sets in-app driver env, --fail-closed-keys, and default timeout
+    // 5. --unattended on macOS happy path passes --unattended, --mode, --fail-closed-keys, and default timeout
     const happyPlan = buildRecordDispatchPlan(
       segmentManifest,
       rnSender,
@@ -198,7 +286,7 @@ describe("H20 `pnpm harness record --unattended` CLI argument parsing & dispatch
       "/repo",
       {
         platform: "darwin",
-        envProbe: { ok: true, report: { os: "Darwin", required_ok: true, items: [] } },
+        envProbe: { ok: true, report: makeValidDarwinReport() },
       },
     );
     expect(happyPlan.kind).toBe("spawn");
@@ -206,22 +294,26 @@ describe("H20 `pnpm harness record --unattended` CLI argument parsing & dispatch
       expect(happyPlan.unattended).toBe(true);
       expect(happyPlan.timeoutMs).toBe(DEFAULT_UNATTENDED_TIMEOUT_SECONDS * 1000);
       expect(happyPlan.env).toEqual({
-        EXPO_PUBLIC_HAPSU_DRIVE: "1",
         HAPSU_RECORD_UNATTENDED: "1",
       });
       expect(happyPlan.args).toContain("/repo/poc/5/rn-recorder/recorder/recorder.ts");
+      expect(happyPlan.args).toContain("--unattended");
+      expect(happyPlan.args).toContain("--mode");
+      expect(happyPlan.args).toContain("payloads");
       expect(happyPlan.args).toContain("--fail-closed-keys");
       expect(happyPlan.args).toContain("segment");
       expect(happyPlan.args).toContain("rn-ios");
     }
 
-    // 6. --unattended forwards explicit --timeout and --port
+    // 6. --unattended forwards explicit --scenario, --timeout, --port, --out
     const customParsed = parseRecordArgs([
       "mixpanel",
       "rn-js",
       "--upstream",
       "stub",
       "--unattended",
+      "--scenario",
+      "baseline-mixpanel",
       "--timeout",
       "90",
       "--port",
@@ -234,11 +326,13 @@ describe("H20 `pnpm harness record --unattended` CLI argument parsing & dispatch
     if (!mpSender) throw new Error("expected mixpanel rn-js sender");
     const customPlan = buildRecordDispatchPlan(mixpanelManifest, mpSender, customParsed, "/repo", {
       platform: "darwin",
-      envProbe: { ok: true, report: { os: "Darwin", required_ok: true, items: [] } },
+      envProbe: { ok: true, report: makeValidDarwinReport() },
     });
     expect(customPlan.kind).toBe("spawn");
     if (customPlan.kind === "spawn") {
       expect(customPlan.timeoutMs).toBe(90_000);
+      expect(customPlan.args).toContain("--scenario");
+      expect(customPlan.args).toContain("baseline-mixpanel");
       expect(customPlan.args).toContain("--port");
       expect(customPlan.args).toContain("8799");
       expect(customPlan.args).toContain("--format2-out");
@@ -275,13 +369,14 @@ describe("H20 `pnpm harness record --unattended` CLI argument parsing & dispatch
 });
 
 describe("H20 environment probe evaluation and execution", () => {
-  it("evaluates env-check.sh JSON reports across ok, missing required tools, optional missing tools, non-Darwin, and malformed cases", () => {
-    // All required ok; optional tools missing -> ok
+  it("evaluates env-check.sh JSON reports strictly and rejects malformed report shapes", () => {
+    // All required ok (including console_user); optional tools missing -> ok
     const okReport: EnvCheckReport = {
-      schema: "hapsu.mac-env-check.v1",
+      schema: EXPECTED_ENV_CHECK_SCHEMA,
       os: "Darwin",
       required_ok: true,
       items: [
+        { id: "console_user", area: "gui", required: true, status: "ok", detail: "exit 0" },
         { id: "xcodebuild", area: "xcode", required: true, status: "ok", detail: "exit 0" },
         { id: "adb", area: "android", required: true, status: "ok", detail: "exit 0" },
         {
@@ -297,10 +392,11 @@ describe("H20 environment probe evaluation and execution", () => {
 
     // Missing/mismatched required tools are named explicitly
     const missingReport: EnvCheckReport = {
-      schema: "hapsu.mac-env-check.v1",
+      schema: EXPECTED_ENV_CHECK_SCHEMA,
       os: "Darwin",
       required_ok: false,
       items: [
+        { id: "console_user", area: "gui", required: true, status: "ok", detail: "exit 0" },
         {
           id: "xcodebuild",
           area: "xcode",
@@ -328,23 +424,81 @@ describe("H20 environment probe evaluation and execution", () => {
     }
 
     // Non-Darwin OS reported in JSON -> fails even if required_ok is true
-    const linuxRes = evaluateEnvCheckReport({ os: "Linux", required_ok: true, items: [] }, 0);
+    const linuxRes = evaluateEnvCheckReport(
+      makeValidDarwinReport({ os: "Linux", required_ok: true }),
+      0,
+    );
     expect(linuxRes.ok).toBe(false);
     if (!linuxRes.ok) {
       expect(linuxRes.reason).toContain("Linux");
     }
 
-    // required_ok=false without item details -> still fails closed
-    const falseOkRes = evaluateEnvCheckReport({ os: "Darwin", required_ok: false, items: [] }, 1);
-    expect(falseOkRes.ok).toBe(false);
+    // Malformed report shapes must fail closed (never trust required_ok alone)
+    expect(evaluateEnvCheckReport(null, 0).ok).toBe(false);
+    expect(evaluateEnvCheckReport([], 0).ok).toBe(false);
+    expect(evaluateEnvCheckReport({ required_ok: true }, 0).ok).toBe(false);
+    expect(evaluateEnvCheckReport({ os: "Darwin", required_ok: true, items: "broken" }, 0).ok).toBe(
+      false,
+    );
+    expect(
+      evaluateEnvCheckReport(
+        {
+          schema: EXPECTED_ENV_CHECK_SCHEMA,
+          os: "Darwin",
+          required_ok: true,
+          items: "broken",
+        },
+        0,
+      ).ok,
+    ).toBe(false);
+    expect(
+      evaluateEnvCheckReport(
+        {
+          schema: EXPECTED_ENV_CHECK_SCHEMA,
+          os: "Darwin",
+          required_ok: true,
+          items: [
+            { id: "console_user", area: "gui", required: true, status: "ok" },
+            { id: "xcodebuild", area: "xcode", required: "true", status: "missing" },
+          ],
+        },
+        0,
+      ).ok,
+    ).toBe(false);
+    // Wrong schema
+    expect(
+      evaluateEnvCheckReport(makeValidDarwinReport({ schema: "unknown.schema.v0" }), 0).ok,
+    ).toBe(false);
+    // Missing required console_user item
+    const missingConsole = evaluateEnvCheckReport(
+      {
+        schema: EXPECTED_ENV_CHECK_SCHEMA,
+        os: "Darwin",
+        required_ok: true,
+        items: [{ id: "xcodebuild", area: "xcode", required: true, status: "ok" }],
+      },
+      0,
+    );
+    expect(missingConsole.ok).toBe(false);
+    if (!missingConsole.ok) {
+      expect(missingConsole.missingTools).toContain("console_user");
+    }
 
+    // required_ok=false without failing items -> fails closed
+    expect(evaluateEnvCheckReport(makeValidDarwinReport({ required_ok: false }), 1).ok).toBe(false);
     // Non-zero exit code despite required_ok=true -> fails closed
-    const badExitRes = evaluateEnvCheckReport({ os: "Darwin", required_ok: true, items: [] }, 2);
-    expect(badExitRes.ok).toBe(false);
-
+    expect(evaluateEnvCheckReport(makeValidDarwinReport(), 2).ok).toBe(false);
     // Missing required_ok -> fails closed
-    const missingFlagRes = evaluateEnvCheckReport({ os: "Darwin", items: [] }, 0);
-    expect(missingFlagRes.ok).toBe(false);
+    expect(
+      evaluateEnvCheckReport(
+        {
+          schema: EXPECTED_ENV_CHECK_SCHEMA,
+          os: "Darwin",
+          items: [{ id: "console_user", area: "gui", required: true, status: "ok" }],
+        },
+        0,
+      ).ok,
+    ).toBe(false);
   });
 
   it("executes env-check.sh probe for ok, missing tool, invalid JSON, missing script, and probe timeout", async () => {
@@ -363,7 +517,7 @@ describe("H20 environment probe evaluation and execution", () => {
     // 2. Passing probe script
     const okStub = makeTempRepoWithProbe(`#!/usr/bin/env bash
 cat <<'EOF'
-{"schema":"hapsu.mac-env-check.v1","os":"Darwin","required_ok":true,"items":[{"id":"xcodebuild","area":"xcode","required":true,"status":"ok","detail":"exit 0"}]}
+{"schema":"hapsu.mac-env-check.v1","os":"Darwin","required_ok":true,"items":[{"id":"console_user","area":"gui","required":true,"status":"ok","detail":"exit 0"},{"id":"xcodebuild","area":"xcode","required":true,"status":"ok","detail":"exit 0"}]}
 EOF
 exit 0
 `);
@@ -377,7 +531,7 @@ exit 0
     // 3. Failing probe script naming missing required tools
     const failStub = makeTempRepoWithProbe(`#!/usr/bin/env bash
 cat <<'EOF'
-{"schema":"hapsu.mac-env-check.v1","os":"Darwin","required_ok":false,"items":[{"id":"simctl","area":"xcode","required":true,"status":"missing","detail":"command not found"},{"id":"emulator","area":"android","required":true,"status":"missing","detail":"command not found"}]}
+{"schema":"hapsu.mac-env-check.v1","os":"Darwin","required_ok":false,"items":[{"id":"console_user","area":"gui","required":true,"status":"ok","detail":"exit 0"},{"id":"simctl","area":"xcode","required":true,"status":"missing","detail":"command not found"},{"id":"emulator","area":"android","required":true,"status":"missing","detail":"command not found"}]}
 EOF
 exit 1
 `);
@@ -424,7 +578,7 @@ sleep 30
   });
 });
 
-describe("H20 `runRecordCommand` end-to-end verdict paths & timeout cleanup", () => {
+describe("H20 `runRecordCommand` end-to-end verdict paths, live recorder lifecycle & timeout cleanup", () => {
   it("returns exit 2 BLOCKED_NEEDS_HUMAN for no-flag rn-expo without probing or spawning", async () => {
     const logs: string[] = [];
     let probeCalled = false;
@@ -436,7 +590,7 @@ describe("H20 `runRecordCommand` end-to-end verdict paths & timeout cleanup", ()
       errorLog: (line) => logs.push(line),
       runEnvProbe: () => {
         probeCalled = true;
-        return { ok: true, report: { os: "Darwin", required_ok: true, items: [] } };
+        return { ok: true, report: makeValidDarwinReport() };
       },
       spawnPlan: async () => {
         spawnCalled = true;
@@ -450,7 +604,7 @@ describe("H20 `runRecordCommand` end-to-end verdict paths & timeout cleanup", ()
     expect(logs.join("\n")).toContain("BLOCKED_NEEDS_HUMAN");
   });
 
-  it("spawns attended recorder for --interactive without env probe or in-app driver env", async () => {
+  it("spawns attended recorder for --interactive without env probe or unattended flags", async () => {
     let probeCalled = false;
     let seenEnv: Readonly<Record<string, string>> | undefined;
     let seenUnattended: boolean | undefined;
@@ -461,7 +615,7 @@ describe("H20 `runRecordCommand` end-to-end verdict paths & timeout cleanup", ()
         platform: "linux",
         runEnvProbe: () => {
           probeCalled = true;
-          return { ok: true, report: { os: "Darwin", required_ok: true, items: [] } };
+          return { ok: true, report: makeValidDarwinReport() };
         },
         spawnPlan: async (plan) => {
           seenEnv = plan.env;
@@ -487,7 +641,7 @@ describe("H20 `runRecordCommand` end-to-end verdict paths & timeout cleanup", ()
       errorLog: (line) => errors.push(line),
       runEnvProbe: () => {
         probeCalled = true;
-        return { ok: true, report: { os: "Darwin", required_ok: true, items: [] } };
+        return { ok: true, report: makeValidDarwinReport() };
       },
       spawnPlan: async () => {
         spawnCalled = true;
@@ -513,7 +667,7 @@ describe("H20 `runRecordCommand` end-to-end verdict paths & timeout cleanup", ()
         log: (line) => logs.push(line),
         runEnvProbe: () => {
           probeCalled = true;
-          return { ok: true, report: { os: "Darwin", required_ok: true, items: [] } };
+          return { ok: true, report: makeValidDarwinReport() };
         },
         spawnPlan: async () => {
           spawnCalled = true;
@@ -533,7 +687,7 @@ describe("H20 `runRecordCommand` end-to-end verdict paths & timeout cleanup", ()
   it("returns exit 2 BLOCKED_ENV naming the missing required tool via real env-check.sh stub", async () => {
     const stub = makeTempRepoWithProbe(`#!/usr/bin/env bash
 cat <<'EOF'
-{"schema":"hapsu.mac-env-check.v1","os":"Darwin","required_ok":false,"items":[{"id":"xcodebuild","area":"xcode","required":true,"status":"missing","detail":"command not found"},{"id":"pod","area":"ios","required":true,"status":"missing","detail":"command not found"}]}
+{"schema":"hapsu.mac-env-check.v1","os":"Darwin","required_ok":false,"items":[{"id":"console_user","area":"gui","required":true,"status":"ok","detail":"exit 0"},{"id":"xcodebuild","area":"xcode","required":true,"status":"missing","detail":"command not found"},{"id":"pod","area":"ios","required":true,"status":"missing","detail":"command not found"}]}
 EOF
 exit 1
 `);
@@ -565,48 +719,177 @@ exit 1
     }
   });
 
-  it("runs env probe first and spawns recorder with in-app driver env on --unattended happy path", async () => {
+  it("runs env probe before spawning real recorder, auto-starts scenario, records traffic, and exits 0 on driver-finished", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-unattended-live-ok-"));
+    const outDir = path.join(tmpDir, "fixtures-out");
+    const sessionsDir = path.join(tmpDir, "sessions");
+    const port = await getFreePort();
     const order: string[] = [];
-    let capturedEnv: Readonly<Record<string, string>> | undefined;
-    let capturedArgs: readonly string[] = [];
-    let capturedTimeoutMs: number | undefined;
 
-    const code = await runRecordCommand(
-      [
-        "mixpanel",
-        "rn-android",
-        "--mode",
-        "payloads",
-        "--upstream",
-        "stub",
-        "--unattended",
-        "--timeout",
-        "180",
-      ],
-      {
-        platform: "darwin",
-        runEnvProbe: () => {
-          order.push("probe");
-          return { ok: true, report: { os: "Darwin", required_ok: true, items: [] } };
+    try {
+      const runPromise = runRecordCommand(
+        [
+          "segment",
+          "rn-ios",
+          "--mode",
+          "payloads",
+          "--upstream",
+          "stub",
+          "--unattended",
+          "--port",
+          String(port),
+          "--out",
+          outDir,
+          "--timeout",
+          "15",
+        ],
+        {
+          repoRoot: REPO_ROOT,
+          platform: "darwin",
+          runEnvProbe: () => {
+            order.push("probe");
+            return { ok: true, report: makeValidDarwinReport() };
+          },
+          spawnPlan: (plan, repoRoot) => {
+            order.push("spawn");
+            return spawnWithTimeout(
+              plan.command,
+              [...plan.args, "--no-adb", "--sessions-dir", sessionsDir, "--session", "ut-ok"],
+              {
+                cwd: repoRoot,
+                env: plan.env,
+                timeoutMs: plan.timeoutMs,
+                killGraceMs: 200,
+                stdio: "ignore",
+              },
+            );
+          },
         },
-        spawnPlan: async (plan) => {
-          order.push("spawn");
-          capturedEnv = plan.env;
-          capturedArgs = plan.args;
-          capturedTimeoutMs = plan.timeoutMs;
-          return { exitCode: 0, signal: null, timedOut: false };
-        },
-      },
-    );
+      );
 
-    expect(code).toBe(0);
-    expect(order).toEqual(["probe", "spawn"]);
-    expect(capturedEnv).toEqual({
-      EXPO_PUBLIC_HAPSU_DRIVE: "1",
-      HAPSU_RECORD_UNATTENDED: "1",
-    });
-    expect(capturedArgs).toContain("--fail-closed-keys");
-    expect(capturedTimeoutMs).toBe(180_000);
+      const baseUrl = `http://127.0.0.1:${port}`;
+      const status = await waitForStatus(baseUrl);
+      expect(status.run?.scenario).toBe("baseline-segment");
+
+      // Fake in-app driver handshake: announce device, step 0, send fake-key batch, mark driver-finished.
+      const devRes = await fetch(`${baseUrl}/_rec/device`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          event: "app_start",
+          device: { platform: "ios", os_version: "18.0" },
+        }),
+      });
+      expect(devRes.status).toBe(200);
+
+      const stepRes = await fetch(`${baseUrl}/_rec/step`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ index: 0 }),
+      });
+      expect(stepRes.status).toBe(200);
+
+      const fakeKey = segmentManifest.wire.fakeKeys["rn-ios"] ?? "";
+      expect(fakeKey.length).toBeGreaterThan(0);
+      const batchRes = await fetch(`${baseUrl}/v1/batch`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          writeKey: fakeKey,
+          batch: [{ type: "track", event: "Order Completed", messageId: "ut-m1" }],
+        }),
+      });
+      expect(batchRes.status).toBe(200);
+
+      const doneRes = await fetch(`${baseUrl}/_rec/mark`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ label: "driver-finished" }),
+      });
+      expect(doneRes.status).toBe(200);
+
+      const exitCode = await runPromise;
+      expect(exitCode).toBe(0);
+      expect(order).toEqual(["probe", "spawn"]);
+
+      // Verify recorder flushed run.json (stopped_at populated), timeline mark, and Format 2 fixture.
+      const runDir = path.join(sessionsDir, "ut-ok", "01-baseline-segment");
+      const runMeta = JSON.parse(fs.readFileSync(path.join(runDir, "run.json"), "utf8")) as {
+        stopped_at: string | null;
+        requests: number;
+      };
+      expect(runMeta.stopped_at).not.toBeNull();
+      expect(runMeta.requests).toBe(1);
+
+      const timeline = fs.readFileSync(path.join(runDir, "timeline.jsonl"), "utf8");
+      expect(timeline).toContain('"driver-finished"');
+
+      const f2Dir = path.join(outDir, "segment", "rn-ios");
+      expect(fs.existsSync(f2Dir)).toBe(true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("times out real unattended recorder with exit 2 BLOCKED_ENV when driver-finished never arrives", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-unattended-live-timeout-"));
+    const sessionsDir = path.join(tmpDir, "sessions");
+    const port = await getFreePort();
+    const logs: string[] = [];
+
+    try {
+      const runPromise = runRecordCommand(
+        [
+          "segment",
+          "rn-ios",
+          "--mode",
+          "payloads",
+          "--upstream",
+          "stub",
+          "--unattended",
+          "--port",
+          String(port),
+          "--timeout",
+          "1",
+        ],
+        {
+          repoRoot: REPO_ROOT,
+          platform: "darwin",
+          timeoutMsOverride: 1_500,
+          killGraceMs: 200,
+          log: (line) => logs.push(line),
+          runEnvProbe: () => ({ ok: true, report: makeValidDarwinReport() }),
+          spawnPlan: (plan, repoRoot) =>
+            spawnWithTimeout(
+              plan.command,
+              [...plan.args, "--no-adb", "--sessions-dir", sessionsDir, "--session", "ut-timeout"],
+              {
+                cwd: repoRoot,
+                env: plan.env,
+                timeoutMs: plan.timeoutMs,
+                killGraceMs: 200,
+                stdio: "ignore",
+              },
+            ),
+        },
+      );
+
+      // Confirm real recorder actually came up and auto-started the scenario, then stay silent.
+      const baseUrl = `http://127.0.0.1:${port}`;
+      const status = await waitForStatus(baseUrl);
+      expect(status.run?.scenario).toBe("baseline-segment");
+
+      const exitCode = await runPromise;
+      expect(exitCode).toBe(2);
+      const output = logs.join("\n");
+      expect(output).toContain("BLOCKED_ENV");
+      expect(output).toContain("timed out");
+
+      // Confirm server is no longer listening.
+      await expect(fetch(`${baseUrl}/_rec/status`)).rejects.toThrow();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   it("propagates non-zero exit code without misreporting BLOCKED_ENV when recorder fails before timeout", async () => {
@@ -616,7 +899,7 @@ exit 1
       {
         platform: "darwin",
         log: (line) => logs.push(line),
-        runEnvProbe: () => ({ ok: true, report: { os: "Darwin", required_ok: true, items: [] } }),
+        runEnvProbe: () => ({ ok: true, report: makeValidDarwinReport() }),
         spawnPlan: async () => ({ exitCode: 1, signal: null, timedOut: false }),
       },
     );
@@ -625,51 +908,65 @@ exit 1
     expect(logs.join("\n")).not.toContain("BLOCKED_ENV");
   });
 
-  it("enforces session timeout on hung simulator/recorder, kills child cleanly, and exits 2 with BLOCKED_ENV", async () => {
-    const pidFile = path.join(os.tmpdir(), `hapsu-hung-child-${process.pid}-${Date.now()}.pid`);
-    const logs: string[] = [];
+  for (const stdioMode of ["ignore", "inherit"] as const) {
+    it(`kills SIGTERM-ignoring grandchild even when parent exits immediately on SIGTERM (stdio: ${stdioMode})`, async () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-pgroup-parent-exits-"));
+      const childPidFile = path.join(tmpDir, "child.pid");
+      const grandPidFile = path.join(tmpDir, "grand.pid");
 
-    try {
-      const code = await runRecordCommand(
-        ["segment", "rn-ios", "--upstream", "stub", "--unattended", "--timeout", "1"],
-        {
-          platform: "darwin",
-          timeoutMsOverride: 400,
-          killGraceMs: 100,
-          log: (line) => logs.push(line),
-          runEnvProbe: () => ({ ok: true, report: { os: "Darwin", required_ok: true, items: [] } }),
-          spawnPlan: (plan, repoRoot) =>
-            spawnWithTimeout(
-              process.execPath,
-              [
-                "-e",
-                `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`,
-              ],
-              {
-                cwd: repoRoot,
-                env: plan.env,
-                timeoutMs: plan.timeoutMs,
-                killGraceMs: 100,
-                stdio: "ignore",
-              },
-            ),
-        },
-      );
+      // Parent uses default SIGTERM handler (exits immediately on SIGTERM), while grandchild
+      // ignores SIGTERM. spawnWithTimeout must NOT settle until SIGKILL kills the grandchild.
+      const script = `
+        const fs = require("node:fs");
+        const { spawn } = require("node:child_process");
+        fs.writeFileSync(${JSON.stringify(childPidFile)}, String(process.pid));
+        const grand = spawn(
+          process.execPath,
+          ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"],
+          { stdio: "ignore" }
+        );
+        fs.writeFileSync(${JSON.stringify(grandPidFile)}, String(grand.pid));
+        setInterval(() => {}, 1000);
+      `;
 
-      expect(code).toBe(2);
-      const output = logs.join("\n");
-      expect(output).toContain("BLOCKED_ENV");
-      expect(output).toContain("timed out");
-      expect(fs.existsSync(pidFile)).toBe(true);
-      const childPid = Number(fs.readFileSync(pidFile, "utf8").trim());
-      expect(Number.isInteger(childPid)).toBe(true);
-      expect(await waitForPidExit(childPid)).toBe(true);
-    } finally {
-      fs.rmSync(pidFile, { force: true });
-    }
-  });
+      try {
+        const res = await spawnWithTimeout(process.execPath, ["-e", script], {
+          cwd: tmpDir,
+          timeoutMs: 600,
+          killGraceMs: 150,
+          stdio: stdioMode,
+        });
 
-  it("escalates SIGTERM to SIGKILL and cleans up child + grandchild process group on timeout", async () => {
+        expect(res.timedOut).toBe(true);
+        expect(res.signal).toBe("SIGTERM");
+
+        const childPid = Number(fs.readFileSync(childPidFile, "utf8").trim());
+        const grandPid = Number(fs.readFileSync(grandPidFile, "utf8").trim());
+        expect(Number.isInteger(childPid) && childPid > 0).toBe(true);
+        expect(Number.isInteger(grandPid) && grandPid > 0).toBe(true);
+
+        // Immediately upon promise resolution (no extra waiting), both parent AND grandchild must be dead.
+        expect(isPidAlive(childPid)).toBe(false);
+        expect(isPidAlive(grandPid)).toBe(false);
+      } finally {
+        for (const f of [childPidFile, grandPidFile]) {
+          if (fs.existsSync(f)) {
+            const p = Number(fs.readFileSync(f, "utf8").trim());
+            if (Number.isInteger(p) && p > 0) {
+              try {
+                process.kill(p, "SIGKILL");
+              } catch {
+                // already gone
+              }
+            }
+          }
+        }
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+  }
+
+  it("escalates SIGTERM to SIGKILL when both parent and grandchild ignore SIGTERM", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-pgroup-kill-"));
     const childPidFile = path.join(tmpDir, "child.pid");
     const grandPidFile = path.join(tmpDir, "grand.pid");
@@ -687,23 +984,21 @@ exit 1
     try {
       const res = await spawnWithTimeout(process.execPath, ["-e", script], {
         cwd: tmpDir,
-        timeoutMs: 800,
-        killGraceMs: 100,
+        timeoutMs: 600,
+        killGraceMs: 150,
         stdio: "ignore",
       });
 
       expect(res.timedOut).toBe(true);
       expect(res.signal).toBe("SIGKILL");
 
-      // Confirm both child and grandchild were terminated (no orphan processes).
       const childPid = Number(fs.readFileSync(childPidFile, "utf8").trim());
       const grandPid = Number(fs.readFileSync(grandPidFile, "utf8").trim());
       expect(Number.isInteger(childPid) && childPid > 0).toBe(true);
       expect(Number.isInteger(grandPid) && grandPid > 0).toBe(true);
-      expect(await waitForPidExit(childPid)).toBe(true);
-      expect(await waitForPidExit(grandPid)).toBe(true);
+      expect(isPidAlive(childPid)).toBe(false);
+      expect(isPidAlive(grandPid)).toBe(false);
     } finally {
-      // Defensive cleanup in case anything ever survived on a slow system.
       for (const f of [childPidFile, grandPidFile]) {
         if (fs.existsSync(f)) {
           const p = Number(fs.readFileSync(f, "utf8").trim());
@@ -730,19 +1025,18 @@ exit 1
   });
 
   it("exits 2 with BLOCKED_NEEDS_HUMAN (no-flag) and exits 1 (--interactive --unattended) via the real CLI entrypoint", () => {
-    const repoRoot = path.resolve(import.meta.dirname, "../..");
     const noFlagRes = spawnSync(
       process.execPath,
       [
         "--experimental-strip-types",
-        path.join(repoRoot, "harness/cli/index.ts"),
+        path.join(REPO_ROOT, "harness/cli/index.ts"),
         "record",
         "segment",
         "rn-ios",
         "--upstream",
         "stub",
       ],
-      { cwd: repoRoot, encoding: "utf8" },
+      { cwd: REPO_ROOT, encoding: "utf8" },
     );
     expect(noFlagRes.status).toBe(2);
     expect(noFlagRes.stdout).toContain("BLOCKED_NEEDS_HUMAN");
@@ -751,14 +1045,14 @@ exit 1
       process.execPath,
       [
         "--experimental-strip-types",
-        path.join(repoRoot, "harness/cli/index.ts"),
+        path.join(REPO_ROOT, "harness/cli/index.ts"),
         "record",
         "segment",
         "rn-ios",
         "--interactive",
         "--unattended",
       ],
-      { cwd: repoRoot, encoding: "utf8" },
+      { cwd: REPO_ROOT, encoding: "utf8" },
     );
     expect(invalidComboRes.status).toBe(1);
     expect(invalidComboRes.stderr).toContain("Cannot combine --interactive and --unattended");

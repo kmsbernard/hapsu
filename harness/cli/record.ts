@@ -11,8 +11,11 @@ import { startWebhookRecorder } from "./record-webhook.ts";
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
 export const DEFAULT_UNATTENDED_TIMEOUT_SECONDS = 600;
+export const MAX_TIMEOUT_MS = 2_147_483_647;
+export const MAX_TIMEOUT_SECONDS = Math.floor(MAX_TIMEOUT_MS / 1000);
 export const DEFAULT_ENV_PROBE_TIMEOUT_MS = 60_000;
 export const DEFAULT_KILL_GRACE_MS = 5_000;
+export const EXPECTED_ENV_CHECK_SCHEMA = "hapsu.mac-env-check.v1";
 
 export interface ParsedRecordArgs {
   readonly ok: true;
@@ -193,10 +196,15 @@ export function parseRecordArgs(
       const rawVal = arg === "--timeout" ? args[++idxRef.i] : arg.slice("--timeout=".length);
       i = idxRef.i;
       const n = Number(rawVal);
-      if (!rawVal || !/^[1-9]\d*$/.test(rawVal) || !Number.isSafeInteger(n)) {
+      if (
+        !rawVal ||
+        !/^[1-9]\d*$/.test(rawVal) ||
+        !Number.isSafeInteger(n) ||
+        n > MAX_TIMEOUT_SECONDS
+      ) {
         return {
           ok: false,
-          error: `Invalid --timeout "${rawVal ?? ""}" (expected positive integer seconds)`,
+          error: `Invalid --timeout "${rawVal ?? ""}" (expected integer seconds between 1 and ${MAX_TIMEOUT_SECONDS})`,
         };
       }
       timeoutSeconds = n;
@@ -297,15 +305,86 @@ function terminateProcessTree(
   }
 }
 
+function isProcessGroupAlive(pid: number | undefined, detached: boolean): boolean {
+  if (!pid) return false;
+  if (detached && process.platform !== "win32") {
+    try {
+      process.kill(-pid, 0);
+      return true;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code !== "ESRCH";
+    }
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+async function waitForGroupTeardown(
+  pid: number | undefined,
+  detached: boolean,
+  killGraceMs: number,
+  setWake: (wake: (() => void) | undefined) => void,
+): Promise<void> {
+  if (!pid) return;
+  const pollIntervalMs = 20;
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        setWake(undefined);
+        resolve();
+      }, ms);
+      setWake(() => {
+        clearTimeout(timer);
+        setWake(undefined);
+        resolve();
+      });
+    });
+
+  const graceDeadline = Date.now() + Math.max(0, killGraceMs);
+  while (Date.now() < graceDeadline) {
+    if (!isProcessGroupAlive(pid, detached)) return;
+    const remaining = graceDeadline - Date.now();
+    if (remaining <= 0) break;
+    await sleep(Math.min(pollIntervalMs, remaining));
+  }
+
+  if (!isProcessGroupAlive(pid, detached)) return;
+  terminateProcessTree(pid, "SIGKILL", detached);
+
+  const postKillDeadline = Date.now() + 1_000;
+  while (Date.now() < postKillDeadline) {
+    if (!isProcessGroupAlive(pid, detached)) return;
+    await sleep(pollIntervalMs);
+  }
+}
+
 /**
  * Spawns a child process with optional session timeout and clean process-group teardown
- * (SIGTERM followed by SIGKILL after `killGraceMs`).
+ * (SIGTERM followed by SIGKILL after `killGraceMs` whenever any group member survives,
+ * even if the direct child leader already exited).
  */
 export function spawnWithTimeout(
   command: string,
   args: readonly string[],
   options: SpawnProcessOptions,
 ): Promise<SpawnProcessResult> {
+  if (
+    options.timeoutMs !== undefined &&
+    (!Number.isFinite(options.timeoutMs) ||
+      options.timeoutMs < 0 ||
+      options.timeoutMs > MAX_TIMEOUT_MS)
+  ) {
+    return Promise.reject(
+      new RangeError(
+        `Invalid timeoutMs ${String(options.timeoutMs)} (must be between 0 and ${MAX_TIMEOUT_MS})`,
+      ),
+    );
+  }
+
   return new Promise((resolve) => {
     const detached = process.platform !== "win32";
     const stdio = options.stdio ?? "inherit";
@@ -320,8 +399,17 @@ export function spawnWithTimeout(
     let settled = false;
     let closed = false;
     let timedOut = false;
+    let teardownDone = false;
     let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
-    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    let wakeTeardown: (() => void) | undefined;
+    let closeOutcome:
+      | {
+          readonly exitCode: number | null;
+          readonly signal: NodeJS.Signals | null;
+          readonly stdout?: string | undefined;
+          readonly stderr?: string | undefined;
+        }
+      | undefined;
 
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
@@ -337,7 +425,6 @@ export function spawnWithTimeout(
 
     const cleanup = () => {
       if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
-      if (killTimer !== undefined) clearTimeout(killTimer);
       process.off("SIGINT", onSigInt);
       process.off("SIGTERM", onSigTerm);
     };
@@ -350,16 +437,23 @@ export function spawnWithTimeout(
       resolve(result);
     };
 
+    const maybeFinish = () => {
+      if (settled || !closed || !closeOutcome) return;
+      if (timedOut && !teardownDone) return;
+      finish({ ...closeOutcome, timedOut });
+    };
+
     if (options.timeoutMs !== undefined && options.timeoutMs > 0) {
       timeoutTimer = setTimeout(() => {
         if (closed || settled) return;
         timedOut = true;
         terminateProcessTree(child.pid, "SIGTERM", detached);
-        killTimer = setTimeout(() => {
-          if (!closed && !settled) {
-            terminateProcessTree(child.pid, "SIGKILL", detached);
-          }
-        }, killGraceMs);
+        void waitForGroupTeardown(child.pid, detached, killGraceMs, (wake) => {
+          wakeTeardown = wake;
+        }).then(() => {
+          teardownDone = true;
+          maybeFinish();
+        });
       }, options.timeoutMs);
     }
 
@@ -373,28 +467,48 @@ export function spawnWithTimeout(
     });
 
     child.once("close", (code, signal) => {
-      finish({
+      closed = true;
+      closeOutcome = {
         exitCode: code,
         signal,
-        timedOut,
         ...(stdio === "pipe"
           ? {
               stdout: Buffer.concat(stdoutChunks).toString("utf8"),
               stderr: Buffer.concat(stderrChunks).toString("utf8"),
             }
           : {}),
-      });
+      };
+      if (!timedOut) {
+        finish({ ...closeOutcome, timedOut: false });
+        return;
+      }
+      wakeTeardown?.();
+      maybeFinish();
     });
   });
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /**
  * Evaluates a parsed JSON report from `poc/5/rn-recorder/agent/env-check.sh`.
+ * Validates schema, OS, item array/entry structure, required tools, and `console_user`.
  */
 export function evaluateEnvCheckReport(
-  report: EnvCheckReport,
+  rawReport: unknown,
   exitCode: number | null,
 ): EnvProbeResult {
+  if (!isPlainObject(rawReport)) {
+    return {
+      ok: false,
+      missingTools: [],
+      reason: "environment probe returned non-object JSON payload.",
+    };
+  }
+
+  const report = rawReport as EnvCheckReport;
   if (typeof report.os === "string" && report.os.length > 0 && report.os !== "Darwin") {
     return {
       ok: false,
@@ -404,9 +518,56 @@ export function evaluateEnvCheckReport(
     };
   }
 
-  const items = Array.isArray(report.items) ? report.items : [];
-  const failedRequired = items.filter(
-    (item) => item && item.required === true && item.status !== "ok",
+  if (report.schema !== EXPECTED_ENV_CHECK_SCHEMA) {
+    return {
+      ok: false,
+      missingTools: [],
+      reason: `environment probe report has missing or unsupported schema "${String(report.schema ?? "")}" (expected "${EXPECTED_ENV_CHECK_SCHEMA}").`,
+      report,
+    };
+  }
+
+  if (report.os !== "Darwin") {
+    return {
+      ok: false,
+      missingTools: [],
+      reason: 'environment probe report is missing required os="Darwin".',
+      report,
+    };
+  }
+
+  if (!Array.isArray(rawReport.items)) {
+    return {
+      ok: false,
+      missingTools: [],
+      reason: 'environment probe report has missing or non-array "items" field.',
+      report,
+    };
+  }
+
+  const validatedItems: EnvCheckItem[] = [];
+  for (let i = 0; i < rawReport.items.length; i++) {
+    const entry = rawReport.items[i];
+    if (
+      !isPlainObject(entry) ||
+      typeof entry.id !== "string" ||
+      entry.id.length === 0 ||
+      typeof entry.required !== "boolean" ||
+      typeof entry.status !== "string" ||
+      entry.status.length === 0
+    ) {
+      return {
+        ok: false,
+        missingTools: [],
+        reason: `environment probe report contains malformed item at index ${i}.`,
+        report,
+      };
+    }
+    validatedItems.push(entry as unknown as EnvCheckItem);
+  }
+
+  const failedRequired = validatedItems.filter(
+    (item) => item.required === true && item.status !== "ok",
   );
   if (failedRequired.length > 0) {
     const missingTools = failedRequired.map((item) => item.id);
@@ -445,6 +606,18 @@ export function evaluateEnvCheckReport(
       ok: false,
       missingTools: [],
       reason: "environment probe output did not confirm required_ok=true.",
+      report,
+    };
+  }
+
+  const hasConsoleUser = validatedItems.some(
+    (item) => item.id === "console_user" && item.required === true && item.status === "ok",
+  );
+  if (!hasConsoleUser) {
+    return {
+      ok: false,
+      missingTools: ["console_user"],
+      reason: 'environment probe report is missing required "console_user" check.',
       report,
     };
   }
@@ -509,15 +682,7 @@ export async function runEnvCheckProbe(
     };
   }
 
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return {
-      ok: false,
-      missingTools: [],
-      reason: `environment probe returned unexpected JSON payload (exit ${res.exitCode ?? "null"}).`,
-    };
-  }
-
-  return evaluateEnvCheckReport(parsed as EnvCheckReport, res.exitCode);
+  return evaluateEnvCheckReport(parsed, res.exitCode);
 }
 
 /**
@@ -625,6 +790,7 @@ export function buildRecordDispatchPlan(
       manifest.protocol,
       "--sender",
       sender.id,
+      ...(parsed.scenario ? ["--scenario", parsed.scenario] : []),
       ...(parsed.outDir ? ["--format2-out", parsed.outDir] : []),
       ...(parsed.portExplicit ? ["--port", String(parsed.port)] : []),
     ];
@@ -656,9 +822,8 @@ export function buildRecordDispatchPlan(
         protocol: manifest.protocol,
         sender: sender.id,
         command: process.execPath,
-        args: [...rnArgs, "--fail-closed-keys"],
+        args: [...rnArgs, "--mode", parsed.mode, "--unattended", "--fail-closed-keys"],
         env: {
-          EXPO_PUBLIC_HAPSU_DRIVE: "1",
           HAPSU_RECORD_UNATTENDED: "1",
         },
         timeoutMs: (parsed.timeoutSeconds ?? DEFAULT_UNATTENDED_TIMEOUT_SECONDS) * 1000,
