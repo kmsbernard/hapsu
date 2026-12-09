@@ -1,9 +1,11 @@
 /**
- * Emptying an instance's bucket before it can be deleted, ported from provision.py:
+ * Bucket marker I/O and emptying an instance's bucket before it can be deleted, ported from
+ * provision.py:
  *
  * 1. drop the Iceberg tables through the catalog's REST API (with purge), so the catalog stops
  *    referencing the files;
- * 2. delete every object through R2's S3 API (DeleteObjects, 1,000 keys per call);
+ * 2. delete every object through R2's S3 API (DeleteObjects, 1,000 keys per call), keeping
+ *    `_hapsu/instance.json` until the very end so an interrupted teardown stays resumable;
  * 3. abort incomplete multipart uploads, which no object listing shows: the catalog can leave
  *    one behind and R2 then refuses to delete the bucket as "not empty".
  *
@@ -15,6 +17,13 @@ import { createHash } from "node:crypto";
 import { AwsClient } from "aws4fetch";
 import { r2CredentialsFromToken } from "../gdpr/store.ts";
 import { fetchWithRetry, type RetryDeps } from "../net.ts";
+import {
+  BUCKET_MARKER_KEY,
+  type BucketMarkerState,
+  type InstanceMarker,
+  parseInstanceMarker,
+  serializeInstanceMarker,
+} from "./marker.ts";
 import { NAMESPACE } from "./naming.ts";
 
 function decodeXml(s: string): string {
@@ -35,6 +44,114 @@ function tags(xml: string, tag: string): string[] {
   return [...xml.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "g"))].map(
     (m) => m[1] as string,
   );
+}
+
+export interface BucketS3Options {
+  readonly accountId: string;
+  readonly bucket: string;
+  /** Token with R2 read/write on the bucket (S3 credentials are derived from it). */
+  readonly storageToken: string;
+  readonly fetch: typeof fetch;
+  /** Overrides the S3 endpoint (tests). */
+  readonly endpoint?: string;
+  readonly retry?: RetryDeps;
+}
+
+async function createS3Sender(options: BucketS3Options) {
+  const retry = options.retry ?? {};
+  const creds = await r2CredentialsFromToken(
+    options.storageToken,
+    options.accountId,
+    options.fetch,
+    retry,
+  );
+  const client = new AwsClient({
+    accessKeyId: creds.accessKeyId,
+    secretAccessKey: creds.secretAccessKey,
+    service: "s3",
+    region: "auto",
+  });
+  const endpoint = options.endpoint ?? `https://${options.accountId}.r2.cloudflarestorage.com`;
+  const bucketUrl = `${endpoint}/${encodeURIComponent(options.bucket)}`;
+  const send = async (url: string, init: RequestInit = {}) => {
+    const { response } = await fetchWithRetry(
+      async (signal) => {
+        // Re-sign on every attempt so the SigV4 timestamp and Request body stay fresh.
+        const signed = await client.sign(url, init);
+        return options.fetch(signed, { signal });
+      },
+      {
+        idempotent: true,
+        secrets: [options.storageToken, options.accountId, creds.secretAccessKey],
+        ...retry,
+      },
+    );
+    return response;
+  };
+  return { bucketUrl, send };
+}
+
+function encodeKeyPath(key: string): string {
+  return key.split("/").map(encodeURIComponent).join("/");
+}
+
+/** Writes `_hapsu/instance.json` to an instance bucket (docs/designs/instance-naming.md §3.3). */
+export async function writeBucketMarker(
+  options: BucketS3Options & { readonly marker: InstanceMarker },
+): Promise<void> {
+  const { bucketUrl, send } = await createS3Sender(options);
+  const body = serializeInstanceMarker(options.marker);
+  const res = await send(`${bucketUrl}/${encodeKeyPath(BUCKET_MARKER_KEY)}`, {
+    method: "PUT",
+    body,
+    headers: { "content-type": "application/json" },
+  });
+  const text = await res.text().catch(() => "");
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(
+      `write bucket marker ${BUCKET_MARKER_KEY}: HTTP ${res.status}${text ? ` (${text.slice(0, 120)})` : ""}`,
+    );
+  }
+}
+
+/**
+ * Reads `_hapsu/instance.json` from a bucket. When absent (404), checks whether the bucket is
+ * completely empty (zero objects and zero incomplete multipart uploads), since an empty bucket
+ * may be resumed by `init --name` or deleted by `teardown` (§3.3, §3.4). Fails closed on errors.
+ */
+export async function inspectBucketMarker(options: BucketS3Options): Promise<BucketMarkerState> {
+  const { bucketUrl, send } = await createS3Sender(options);
+  const res = await send(`${bucketUrl}/${encodeKeyPath(BUCKET_MARKER_KEY)}`, { method: "GET" });
+  const text = await res.text();
+  if (res.status === 200) {
+    const marker = parseInstanceMarker(text);
+    if (!marker) {
+      return {
+        kind: "invalid",
+        reason: `${BUCKET_MARKER_KEY} is not a valid Hapsu instance marker`,
+      };
+    }
+    return { kind: "valid", marker };
+  }
+  if (res.status !== 404) {
+    throw new Error(`read bucket marker ${BUCKET_MARKER_KEY}: HTTP ${res.status}`);
+  }
+  const listRes = await send(`${bucketUrl}?list-type=2&max-keys=1`, { method: "GET" });
+  const listXml = await listRes.text();
+  if (listRes.status !== 200) {
+    throw new Error(`list bucket objects: HTTP ${listRes.status}`);
+  }
+  const hasObjects = tags(listXml, "Key").length > 0;
+  if (hasObjects) {
+    return { kind: "absent", empty: false };
+  }
+  const uploadsRes = await send(`${bucketUrl}?uploads&max-uploads=1`, { method: "GET" });
+  const uploadsXml = await uploadsRes.text();
+  if (uploadsRes.status !== 200) {
+    throw new Error(`list multipart uploads: HTTP ${uploadsRes.status}`);
+  }
+  const hasUploads = tags(uploadsXml, "Upload").length > 0;
+  return { kind: "absent", empty: !hasUploads };
 }
 
 /** Drops every table in the Hapsu namespace, then the namespace. Errors become warnings. */
@@ -90,51 +207,38 @@ export async function dropTables(
   return { dropped, warnings };
 }
 
-export async function emptyBucket(options: {
-  accountId: string;
-  bucket: string;
-  /** Token with R2 write on the bucket (S3 credentials are derived from it). */
-  storageToken: string;
-  fetch: typeof fetch;
-  /** Overrides the S3 endpoint (tests). */
-  endpoint?: string;
-  retry?: RetryDeps;
-}): Promise<{ deletedObjects: number; abortedUploads: number; warnings: string[] }> {
+export async function emptyBucket(
+  options: BucketS3Options & {
+    /** Key to delete only after all other objects and multipart uploads are cleared (marker). */
+    readonly deleteLastKey?: string;
+  },
+): Promise<{ deletedObjects: number; abortedUploads: number; warnings: string[] }> {
   const warnings: string[] = [];
-  const retry = options.retry ?? {};
-  const creds = await r2CredentialsFromToken(
-    options.storageToken,
-    options.accountId,
-    options.fetch,
-    retry,
-  );
-  const client = new AwsClient({
-    accessKeyId: creds.accessKeyId,
-    secretAccessKey: creds.secretAccessKey,
-    service: "s3",
-    region: "auto",
-  });
-  const endpoint = options.endpoint ?? `https://${options.accountId}.r2.cloudflarestorage.com`;
-  const bucketUrl = `${endpoint}/${encodeURIComponent(options.bucket)}`;
-  const send = async (url: string, init: RequestInit = {}) => {
-    const { response } = await fetchWithRetry(
-      async (signal) => {
-        // Re-sign on every attempt so the SigV4 timestamp and Request body stay fresh.
-        const signed = await client.sign(url, init);
-        return options.fetch(signed, { signal });
-      },
-      {
-        // All S3 calls here (ListObjectsV2, DeleteObjects by explicit keys, ListMultipartUploads,
-        // AbortMultipartUpload) are idempotent.
-        idempotent: true,
-        secrets: [options.storageToken, options.accountId, creds.secretAccessKey],
-        ...retry,
-      },
-    );
-    return response;
+  const { bucketUrl, send } = await createS3Sender(options);
+
+  const deleteKeys = async (keys: readonly string[]): Promise<boolean> => {
+    if (keys.length === 0) return true;
+    const body = `<Delete><Quiet>true</Quiet>${keys.map((k) => `<Object><Key>${encodeXml(k)}</Key></Object>`).join("")}</Delete>`;
+    const md5 = createHash("md5").update(body).digest("base64");
+    const del = await send(`${bucketUrl}?delete`, {
+      method: "POST",
+      body,
+      headers: { "content-md5": md5, "content-type": "application/xml" },
+    });
+    const delXml = await del.text();
+    if (del.status !== 200) {
+      warnings.push(`delete objects: HTTP ${del.status}`);
+      return false;
+    }
+    const failed = tags(delXml, "Error").length;
+    deletedObjects += keys.length - failed;
+    if (failed > 0) warnings.push(`${failed} objects could not be deleted`);
+    return failed === 0;
   };
 
   let deletedObjects = 0;
+  let sawLastKey = false;
+  let hadOtherDeleteFailure = false;
   let token: string | undefined;
   for (let round = 0; round < 100_000; round++) {
     const q = new URLSearchParams({ "list-type": "2", "max-keys": "1000" });
@@ -143,36 +247,37 @@ export async function emptyBucket(options: {
     const xml = await res.text();
     if (res.status !== 200) {
       warnings.push(`list objects: HTTP ${res.status}`);
+      hadOtherDeleteFailure = true;
       break;
     }
-    const keys = tags(xml, "Key").map(decodeXml);
-    if (keys.length > 0) {
-      const body = `<Delete><Quiet>true</Quiet>${keys.map((k) => `<Object><Key>${encodeXml(k)}</Key></Object>`).join("")}</Delete>`;
-      const md5 = createHash("md5").update(body).digest("base64");
-      const del = await send(`${bucketUrl}?delete`, {
-        method: "POST",
-        body,
-        headers: { "content-md5": md5, "content-type": "application/xml" },
-      });
-      const delXml = await del.text();
-      if (del.status !== 200) {
-        warnings.push(`delete objects: HTTP ${del.status}`);
+    const allKeys = tags(xml, "Key").map(decodeXml);
+    const batchKeys: string[] = [];
+    for (const k of allKeys) {
+      if (options.deleteLastKey && k === options.deleteLastKey) {
+        sawLastKey = true;
+      } else {
+        batchKeys.push(k);
+      }
+    }
+    if (batchKeys.length > 0) {
+      const ok = await deleteKeys(batchKeys);
+      if (!ok) {
+        hadOtherDeleteFailure = true;
         break;
       }
-      const failed = tags(delXml, "Error").length;
-      deletedObjects += keys.length - failed;
-      if (failed > 0) warnings.push(`${failed} objects could not be deleted`);
     }
     token = tags(xml, "NextContinuationToken")[0];
     if (tags(xml, "IsTruncated")[0] !== "true" || !token) break;
   }
 
   let abortedUploads = 0;
+  let hadAbortFailure = false;
   for (let round = 0; round < 1000; round++) {
     const res = await send(`${bucketUrl}?uploads`);
     const xml = await res.text();
     if (res.status !== 200) {
       warnings.push(`list multipart uploads: HTTP ${res.status}`);
+      hadAbortFailure = true;
       break;
     }
     const uploads = tags(xml, "Upload").map((u) => ({
@@ -183,15 +288,23 @@ export async function emptyBucket(options: {
     let progressed = false;
     for (const u of uploads) {
       const q = new URLSearchParams({ uploadId: u.id });
-      const keyPath = u.key.split("/").map(encodeURIComponent).join("/");
-      const abort = await send(`${bucketUrl}/${keyPath}?${q}`, { method: "DELETE" });
+      const abort = await send(`${bucketUrl}/${encodeKeyPath(u.key)}?${q}`, { method: "DELETE" });
       await abort.body?.cancel();
       if (abort.status < 300 || abort.status === 404) {
         abortedUploads++;
         progressed = true;
-      } else warnings.push(`abort multipart upload: HTTP ${abort.status}`);
+      } else {
+        warnings.push(`abort multipart upload: HTTP ${abort.status}`);
+        hadAbortFailure = true;
+      }
     }
     if (!progressed) break;
+  }
+
+  // Delete the marker object ONLY as the final object, once all other data and uploads are gone,
+  // so any interrupted teardown still has the marker to resume from (§3.3).
+  if (sawLastKey && options.deleteLastKey && !hadOtherDeleteFailure && !hadAbortFailure) {
+    await deleteKeys([options.deleteLastKey]);
   }
   return { deletedObjects, abortedUploads, warnings };
 }

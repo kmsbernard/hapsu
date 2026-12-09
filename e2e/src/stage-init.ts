@@ -9,6 +9,7 @@ export async function stageInit(ctx: E2eContext): Promise<boolean> {
     const res = await deps.cli(
       [
         "init",
+        "--disposable",
         "--label",
         "e2e",
         "--single-token",

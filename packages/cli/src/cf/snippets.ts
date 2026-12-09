@@ -11,7 +11,8 @@ export function snippets(v: {
   names: InstanceNames;
   accessProtected?: boolean;
 }): string {
-  const ingestHost = v.ingest.replace(/^https?:\/\//, "");
+  const ingestUrl = v.ingest.replace(/\/+$/, "");
+  const ingestHost = ingestUrl.replace(/^https?:\/\//, "");
   const mcpSnippets = v.accessProtected
     ? `Claude Code (Cloudflare Access Service Token — create at ${ACCESS_SERVICE_TOKENS_URL}):
   claude mcp add --transport http hapsu ${v.mcp} \\
@@ -49,15 +50,27 @@ PostHog (posthog-react-native / posthog-js / posthog Python):
   posthog.init("${v.writeKey}", { api_host: "${v.ingest}" })
   Posthog("${v.writeKey}", host="${v.ingest}")
 
+Mixpanel React Native (mixpanel-react-native; serverURL has no trailing slash):
+  const mixpanel = new Mixpanel("${v.writeKey}", true, true);   // trackAutomaticEvents, useNative
+  await mixpanel.init(false, {}, "${ingestUrl}", false);
+
+Mixpanel Web (mixpanel-browser):
+  mixpanel.init("${v.writeKey}", { api_host: "${ingestUrl}" })
+
+Mixpanel Python (mixpanel; api_host is a bare host, no https:// scheme):
+  mp = Mixpanel("${v.writeKey}", consumer=BufferedConsumer(api_host="${ingestHost}"))
+
 curl:
   curl -u "${v.writeKey}:" -H 'content-type: application/json' ${v.ingest}/v1/track \\
     -d '{"event":"Signed Up","userId":"user-1"}'
 
 ${mcpSnippets}
 
-Lost a credential? Replace it (this redeploys the Worker):
-  wrangler secret put INGEST_WRITE_KEYS --name ${v.names.worker.ingest}   # {"<new key>":"<project>"}
-  wrangler secret put MCP_AUTH_TOKENS --name ${v.names.worker.mcp}
+Lost a credential? Replace it (this redeploys the Worker; npx runs Wrangler without a global install):
+  npx wrangler secret put INGEST_WRITE_KEYS --name ${v.names.worker.ingest}   # {"<new key>":"<project>"}
+  npx wrangler secret put MCP_AUTH_TOKENS --name ${v.names.worker.mcp}
+  INGEST_WRITE_KEYS replaces the whole map: paste every key you still use, not only the new one.
+  Zero-downtime rotation: https://github.com/kmsbernard/hapsu/blob/main/docs/guides/operations.md#3-credential-rotation-runbook
 Remove this instance and all its data: hapsu teardown --name ${v.names.instance}
 `;
 }

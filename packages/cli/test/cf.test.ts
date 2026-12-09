@@ -31,7 +31,7 @@ import recorded from "./fixtures/stream-schemas-20261130.json" with { type: "jso
 import { type FakeIoOptions, run } from "./helpers.ts";
 
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
-const NAME = "hapsu-t1-abc123";
+const NAME = "hapsu-t1abc123";
 const N = instanceNames(NAME);
 
 function env(extra: Record<string, string | undefined> = {}): Record<string, string | undefined> {
@@ -96,22 +96,27 @@ const STEP_ORDER = [
 
 describe("instance naming", () => {
   it.each([
-    ["hapsu-d1-k3x9qa", true],
-    ["hapsu-p2-wejnc9", true],
-    ["hapsu-abcdefghijkl-000000", true],
-    ["hapsu-abcdefghijklm-000000", false], // label 13 chars
-    ["hapsu-d1-k3x9q", false], // suffix 5
-    ["hapsu-d1-K3X9QA", false],
-    ["hapsu-ingest", false],
-    ["hapsu-staging", false],
+    ["hapsu-prod", true],
+    ["hapsu-d1", true],
+    ["hapsu-e2ek3x9qa", true],
+    ["hapsu-abcdefghijklmnopqr", true], // 18 chars
+    ["hapsu-abcdefghijklmnopqrs", false], // 19 chars
+    ["hapsu-d1-k3x9qa", false], // old form (second hyphen)
+    ["hapsu-p2-wejnc9", false], // old form / protected
+    ["hapsu-Prod", false], // uppercase
+    ["hapsu-ingest", false], // reserved
+    ["hapsu-mcp", false], // reserved
+    ["hapsu-jobs", false], // reserved
+    ["hapsu-staging", true],
     ["hapsu-ingest-staging", false],
     ["hapsu-mcp-staging", false],
     ["events_stream", false],
     ["identity_edges_stream", false],
     ["hapsu", false],
+    ["hapsu-", false],
     ["my-app", false],
-    ["hapsu-d1-k3x9qa-ingest", false],
-    ["hapsu-d_1-k3x9qa", false],
+    ["hapsu-d1abc123-ingest", false],
+    ["hapsu-d_1", false],
   ])("%s allowed: %s", (name, ok) => {
     if (ok) expect(checkInstanceName(name)).toBe(name);
     else expect(() => checkInstanceName(name)).toThrow(/refusing instance name/);
@@ -121,11 +126,11 @@ describe("instance naming", () => {
     expect(N).toMatchObject({
       bucket: NAME,
       stream: {
-        events: "hapsu_t1_abc123_events_stream",
-        identity_edges: "hapsu_t1_abc123_identity_edges_stream",
+        events: "hapsu_t1abc123_events_stream",
+        identity_edges: "hapsu_t1abc123_identity_edges_stream",
       },
-      sink: { events: "hapsu_t1_abc123_events_sink" },
-      pipeline: { identity_edges: "hapsu_t1_abc123_identity_edges_pipeline" },
+      sink: { events: "hapsu_t1abc123_events_sink" },
+      pipeline: { identity_edges: "hapsu_t1abc123_identity_edges_pipeline" },
       worker: { ingest: `${NAME}-ingest`, mcp: `${NAME}-mcp`, jobs: `${NAME}-jobs` },
       ttlWorkflow: `${NAME}-jobs-ttl`,
       gdprWorkflow: `${NAME}-jobs-gdpr`,
@@ -136,26 +141,29 @@ describe("instance naming", () => {
     expect(ids[1]).toBe((ids[0] as number) + 1);
     expect(Math.min(...ids)).toBeGreaterThan(1_000_000);
     expect(Math.max(...ids)).toBeLessThan(2 ** 31);
-    expect(instanceNames("hapsu-t1-abc124").rateLimitNamespaces.key).not.toBe(
+    expect(instanceNames("hapsu-t1abc124").rateLimitNamespaces.key).not.toBe(
       N.rateLimitNamespaces.key,
     );
   });
 
-  it("generates names of the allowed shape from a label", () => {
+  it("generates disposable names of the allowed shape", () => {
     const name = newInstanceName("d1", () => 0);
-    expect(name).toBe("hapsu-d1-aaaaaa");
+    expect(name).toBe("hapsu-d1aaaaaa");
     expect(() => newInstanceName("D1")).toThrow(/--label/);
-    expect(checkInstanceName(newInstanceName("ci"))).toMatch(/^hapsu-ci-[a-z0-9]{6}$/);
+    expect(checkInstanceName(newInstanceName("ci"))).toMatch(/^hapsu-ci[a-z0-9]{6}$/);
+    expect(checkInstanceName(newInstanceName(undefined, () => 1))).toBe("hapsu-bbbbbbbb");
   });
 
   it.each([
     [`${NAME}-ingest`, true],
     [`${NAME}-jobs-jobscontainer`, true],
-    ["hapsu_t1_abc123_events_stream", true],
+    [`${NAME}-ingest_WriteKeyQuota`, true],
+    ["hapsu_t1abc123_events_stream", true],
     [NAME, true],
-    ["hapsu-t1-abc1234", false],
+    ["hapsu-t1abc1234", false],
+    ["hapsu-t1abc123-other", false],
     ["hapsu-ingest-staging", false],
-    ["hapsu_t1_abc12_events_stream", false],
+    ["hapsu_t1abc12_events_stream", false],
   ])("belongsTo(%s) = %s", (resource, expected) => {
     expect(belongsTo(resource, NAME)).toBe(expected);
   });
@@ -175,8 +183,9 @@ describe("instance naming", () => {
   it.each([
     [["status", "--name", "hapsu-ingest-staging"]],
     [["teardown", "--name", "events_stream", "--yes"]],
-    [["teardown", "--name", "hapsu-staging", "--yes"]],
+    [["teardown", "--name", "hapsu-d1-k3x9qa", "--yes"]],
     [["init", "--name", "hapsu-ingest"]],
+    [["init"]], // no default label in non-interactive mode
     [["upgrade"]],
     [["upgrade", "--name", "hapsu-ingest"]],
     [["upgrade", "--name", NAME, "--only", "all"]],
@@ -282,7 +291,11 @@ describe("deploy-time Wrangler config", () => {
     const c = workerConfig("mcp", source, N, { streamIds: ids });
     expect(c.name).toBe(N.worker.mcp);
     expect(c.exports).toBeDefined();
-    expect(c.vars).toEqual({ MAX_SCAN_BYTES: "200000000000", HAPSU_NAMESPACE: "hapsu" });
+    expect(c.vars).toEqual({
+      HAPSU_INSTANCE: N.instance,
+      MAX_SCAN_BYTES: "200000000000",
+      HAPSU_NAMESPACE: "hapsu",
+    });
     expect(c.durable_objects).toEqual({
       bindings: [
         {
@@ -321,7 +334,8 @@ describe("cf init", () => {
   it("--help documents the naming rule and token separation", async () => {
     const res = await run(["init", "--help"]);
     expect(res.code).toBe(0);
-    expect(res.stdout).toContain("hapsu-<label>-<6 chars>");
+    expect(res.stdout).toContain("hapsu-<label>");
+    expect(res.stdout).toContain("--disposable");
     expect(res.stdout).toContain("The ingest Worker never receives a token");
   });
 
@@ -643,11 +657,15 @@ describe("cf init", () => {
     expect(fake.namespaces.some((n) => n.class === "WriteKeyQuota")).toBe(true);
   });
 
-  it("generates an instance name from --label", async () => {
+  it("derives an exact instance name from --label and a random name with --disposable", async () => {
     const fake = new FakeCloudflare();
     const res = await cf(fake, ["init", "--label", "ci", "--dry-run"]);
     expect(res.code).toBe(0);
-    expect(res.stderr).toMatch(/hapsu init hapsu-ci-[a-z0-9]{6} \(dry run\)/);
+    expect(res.stderr).toContain("hapsu init hapsu-ci (dry run)");
+
+    const disp = await cf(fake, ["init", "--disposable", "--label", "ci", "--dry-run"]);
+    expect(disp.code).toBe(0);
+    expect(disp.stderr).toMatch(/hapsu init hapsu-ci[a-z0-9]{6} \(dry run\)/);
   });
 });
 
@@ -836,7 +854,7 @@ describe("cf teardown", () => {
     "image list 403 never reports clean (resources present: %s)",
     async (present) => {
       const fake = new FakeCloudflare();
-      if (present) await cf(fake, ["init", "--name", NAME]);
+      if (present) await cf(fake, ["init", "--disposable", "--name", NAME]);
       fake.failWrangler = (args) =>
         args.slice(0, 3).join(" ") === "containers images list" ? "HTTP 403 forbidden" : undefined;
       const res = await cf(fake, ["teardown", "--name", NAME, "--yes", "--json"]);
@@ -846,11 +864,11 @@ describe("cf teardown", () => {
       expect(out.verificationErrors).toEqual([expect.stringContaining("403")]);
     },
   );
-  async function initialized() {
+  async function initialized(disposable = true) {
     const fake = new FakeCloudflare();
     fake.seedForeign();
     const foreign = fake.inventory();
-    await cf(fake, ["init", "--name", NAME]);
+    await cf(fake, ["init", ...(disposable ? ["--disposable"] : []), "--name", NAME]);
     fake.buckets.get(N.bucket)?.add("__r2_data_catalog/x/data/1.parquet").add("meta/2.json");
     fake.multipart.set(N.bucket, 1);
     fake.api.length = 0;
@@ -901,8 +919,8 @@ describe("cf teardown", () => {
     );
   });
 
-  it("asks for the instance name on a terminal; a wrong answer deletes nothing", async () => {
-    const { fake } = await initialized();
+  it("asks for the instance name on a terminal for a non-disposable instance; a wrong answer deletes nothing", async () => {
+    const { fake } = await initialized(false);
     const before = fake.inventory();
     const res = await cf(fake, ["teardown", "--name", NAME], {
       interactive: true,
@@ -915,8 +933,8 @@ describe("cf teardown", () => {
     expect(fake.inventory()).toEqual(before);
   });
 
-  it("typing the name deletes", async () => {
-    const { fake, foreign } = await initialized();
+  it("typing the name deletes a non-disposable instance", async () => {
+    const { fake, foreign } = await initialized(false);
     const res = await cf(fake, ["teardown", "--name", NAME], {
       interactive: true,
       answers: [NAME],
@@ -947,9 +965,9 @@ describe("cf teardown", () => {
     const fake = new FakeCloudflare();
     fake.seedForeign();
     const before = fake.inventory();
-    const res = await cf(fake, ["teardown", "--name", "hapsu-p2-zzzzzz", "--yes"]);
+    const res = await cf(fake, ["teardown", "--name", "hapsu-p2zzzzzz", "--yes"]);
     expect(res.code).toBe(0);
-    expect(res.stderr).toContain("nothing of hapsu-p2-zzzzzz exists");
+    expect(res.stderr).toContain("nothing of hapsu-p2zzzzzz exists");
     expect(fake.inventory()).toEqual(before);
   });
 
@@ -1401,7 +1419,7 @@ describe("cf upgrade", () => {
         (c) =>
           c.args.includes("--keep-vars") &&
           !c.args.includes("--secrets-file") &&
-          !c.config?.vars &&
+          JSON.stringify(c.config?.vars) === JSON.stringify({ HAPSU_INSTANCE: NAME }) &&
           !existsSync(c.configPath as string),
       ),
     ).toBe(true);

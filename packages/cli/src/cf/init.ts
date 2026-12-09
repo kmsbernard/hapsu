@@ -44,6 +44,7 @@ import {
   tokenEditLinks,
   toRemediationJson,
 } from "./blockers.ts";
+import { writeBucketMarker } from "./bucket.ts";
 import { type Check, deps, formatChecks, preflight, type Tokens } from "./context.ts";
 import {
   DeployWorkerError,
@@ -82,6 +83,7 @@ import {
   workerDomains,
   workerIngressUrl,
 } from "./instance.ts";
+import { BUCKET_MARKER_KEY, WORKER_MARKER_VAR, workerMarkerProblem } from "./marker.ts";
 import { APPS, type App, type InstanceNames, NAMESPACE, TABLES, type Table } from "./naming.ts";
 import { isSshSession, launchDashboardUrl, remediateStepFailure } from "./remediate.ts";
 import { InitSession } from "./session.ts";
@@ -141,6 +143,10 @@ export interface InitOptions {
   readonly upgradedPaidInSession?: boolean;
   /** Env var names replaced mid-session so the final summary warns the shell env is stale. */
   readonly replacedEnvTokens?: readonly string[];
+  /** Marks `_hapsu/instance.json` with `"disposable": true` (for automated runs). */
+  readonly disposable?: boolean;
+  /** True for `init --label` / `init --disposable` without `--name`: refuse if any resource exists. */
+  readonly requireFresh?: boolean;
 }
 
 /**
@@ -160,9 +166,12 @@ interface Ctx {
   readonly o: InitOptions;
   /** Single mutable session owning tokens, CloudflareApi, WranglerRunner, and both Redactors. */
   readonly session: InitSession;
+  readonly rawIo: Io;
   readonly creds: Credentials;
   /** True once this run deploys ingest or mcp with `creds`; false when existing Workers are kept. */
   deployedCredentials: boolean;
+  /** True ONLY after the `bucket` step (`r2 bucket create`) succeeds in this invocation. */
+  createdBucketThisRun: boolean;
   snapshot: Snapshot;
 }
 
@@ -361,7 +370,7 @@ function deployStep(app: App, preserveExistingWorkers: boolean): Step {
   };
 }
 
-export function steps(preserveExistingWorkers = false): Step[] {
+export function steps(preserveExistingWorkers = false, instance?: string): Step[] {
   return [
     wranglerStep(
       "bucket",
@@ -369,6 +378,32 @@ export function steps(preserveExistingWorkers = false): Step[] {
       (s) => s.bucket,
       ({ o }) => ["r2", "bucket", "create", o.names.bucket],
     ),
+    {
+      id: "bucket_marker",
+      label: "write bucket marker",
+      kind: "create",
+      done: (s) =>
+        s.bucketMarker?.kind === "valid" &&
+        (instance === undefined || s.bucketMarker.marker.instance === instance),
+      async run(ctx) {
+        const d = deps(ctx.rawIo);
+        await writeBucketMarker({
+          accountId: ctx.o.accountId,
+          bucket: ctx.o.names.bucket,
+          storageToken: ctx.session.tokens.data,
+          fetch: ctx.rawIo.fetch,
+          retry: { sleep: ctx.rawIo.sleep, now: () => ctx.rawIo.now().getTime() },
+          ...(d.s3Endpoint ? { endpoint: d.s3Endpoint } : {}),
+          marker: {
+            hapsu: 1,
+            instance: ctx.o.names.instance,
+            disposable: ctx.o.disposable === true,
+            created_at: ctx.rawIo.now().toISOString(),
+          },
+        });
+        return BUCKET_MARKER_KEY;
+      },
+    },
     wranglerStep(
       "catalog",
       "enable Basin Catalog",
@@ -664,10 +699,18 @@ async function verify(ctx: Ctx): Promise<string> {
     results.push("existing Workers and credentials preserved");
   }
 
-  const s = await discover(ctx.session.api, o.names);
+  const s = await discover(ctx.session.api, o.names, {
+    bucketS3: {
+      accountId: o.accountId,
+      storageToken: ctx.session.tokens.data,
+      fetch: ctx.rawIo.fetch,
+      retry: { sleep: ctx.rawIo.sleep, now: () => ctx.rawIo.now().getTime() },
+      ...(deps(ctx.rawIo).s3Endpoint ? { endpoint: deps(ctx.rawIo).s3Endpoint } : {}),
+    },
+  });
   ctx.snapshot = s;
   const gaps: string[] = [];
-  if (!isComplete(s)) {
+  if (!isComplete(s, o.names.instance)) {
     if (s.catalog?.snapshotExpiration !== "enabled" || s.catalog.maxSnapshotAge !== "1d")
       gaps.push("catalog snapshot expiration is not 1d");
     if (s.catalog?.minSnapshotsToKeep !== undefined && s.catalog.minSnapshotsToKeep !== 5)
@@ -884,6 +927,8 @@ export type InitPlan =
       readonly steps: Step[];
       readonly quota: ReturnType<typeof quotaSummary>;
       readonly alreadyComplete: boolean;
+      readonly freshInstance: boolean;
+      readonly existingDisposable: boolean;
       readonly plannedDomains: readonly PlannedDomainTarget[];
       readonly zonesUnavailable: boolean;
       readonly plannedAccess?: PlannedAccessConfig;
@@ -978,6 +1023,63 @@ function upsertStepRecord(records: StepRecord[], rec: StepRecord): void {
   else records.push(rec);
 }
 
+export function resumeMarkerProblems(snapshot: Snapshot, names: InstanceNames): string[] {
+  const problems: string[] = [];
+  for (const app of APPS) {
+    const state = snapshot.workers[app];
+    if (!state) continue;
+    const problem = workerMarkerProblem(names.worker[app], state, names.instance);
+    if (problem) problems.push(problem);
+  }
+  let hasValidBucketMarker = false;
+  let hasEmptyBucket = false;
+  if (snapshot.bucket) {
+    const m = snapshot.bucketMarker;
+    if (!m) {
+      problems.push(`bucket ${names.bucket} marker (${BUCKET_MARKER_KEY}) was not inspected`);
+    } else if (m.kind === "unreadable") {
+      problems.push(
+        `bucket ${names.bucket} marker (${BUCKET_MARKER_KEY}) could not be read: ${m.error}`,
+      );
+    } else if (m.kind === "invalid") {
+      problems.push(`bucket ${names.bucket}: ${m.reason}`);
+    } else if (m.kind === "valid") {
+      if (m.marker.instance !== names.instance) {
+        problems.push(
+          `bucket ${names.bucket} carries ${BUCKET_MARKER_KEY} for "${m.marker.instance}" (expected "${names.instance}")`,
+        );
+      } else {
+        hasValidBucketMarker = true;
+      }
+    } else if (m.kind === "absent") {
+      if (m.empty) {
+        hasEmptyBucket = true;
+      } else {
+        problems.push(`bucket ${names.bucket} is not empty and has no ${BUCKET_MARKER_KEY} marker`);
+      }
+    }
+  }
+  const hasValidWorkerMarker = APPS.some(
+    (app) =>
+      snapshot.workers[app]?.markerReadable === true &&
+      snapshot.workers[app]?.marker === names.instance,
+  );
+  const found = existing(snapshot, names);
+  const emptyBucketOnly = hasEmptyBucket && found.length === 1;
+  if (
+    problems.length === 0 &&
+    found.length > 0 &&
+    !hasValidBucketMarker &&
+    !hasValidWorkerMarker &&
+    !emptyBucketOnly
+  ) {
+    problems.push(
+      `existing resources (${found.join(", ")}) have no ${BUCKET_MARKER_KEY} or ${WORKER_MARKER_VAR} marker for ${names.instance}`,
+    );
+  }
+  return problems;
+}
+
 async function planInit(
   o: InitOptions,
   rawIo: Io,
@@ -1036,7 +1138,46 @@ async function planInit(
     }
   }
 
-  const snapshot = await discover(api, o.names);
+  const bucketS3 = {
+    accountId: o.accountId,
+    storageToken: o.tokens.data,
+    fetch: rawIo.fetch,
+    retry,
+    ...(d.s3Endpoint ? { endpoint: d.s3Endpoint } : {}),
+  };
+  const snapshot = await discover(api, o.names, { bucketS3 });
+
+  const foundResources = existing(snapshot, o.names);
+  if (foundResources.length > 0) {
+    if (o.requireFresh) {
+      const label = o.names.instance.slice("hapsu-".length);
+      const check: Check = {
+        name: "instance label available",
+        ok: false,
+        detail:
+          `the label "${label}" is taken (${o.names.instance} already has: ${foundResources.join(", ")}); ` +
+          `choose another, or run \`hapsu init --name ${o.names.instance}\` to continue that instance`,
+        fix: `choose another --label, or run hapsu init --name ${o.names.instance}`,
+      };
+      checks.push(check);
+      reporter.preflight({ ok: false, checks: [check] }, o.tokens.single, elapsed());
+      return { kind: "preflight_failed", checks };
+    }
+    const markerProblems = resumeMarkerProblems(snapshot, o.names);
+    if (markerProblems.length > 0) {
+      const check: Check = {
+        name: "instance ownership markers",
+        ok: false,
+        detail:
+          `refusing to continue ${o.names.instance}: ${markerProblems.join("; ")}. ` +
+          "A resource with the right name and no matching Hapsu marker is never changed.",
+        fix: "choose a different label or remove the conflicting non-Hapsu resource in the Cloudflare dashboard",
+      };
+      checks.push(check);
+      reporter.preflight({ ok: false, checks: [check] }, o.tokens.single, elapsed());
+      return { kind: "preflight_failed", checks };
+    }
+  }
 
   // Validate explicit Cloudflare Access flags BEFORE creating any resources (and in --dry-run).
   let plannedAccess: PlannedAccessConfig | undefined = o.plannedAccess;
@@ -1064,13 +1205,21 @@ async function planInit(
   }
 
   const preserveExistingWorkers = workersComplete(snapshot, o.names);
+  const freshInstance = foundResources.length === 0;
+  const existingDisposable =
+    !freshInstance &&
+    snapshot.bucketMarker?.kind === "valid" &&
+    snapshot.bucketMarker.marker.instance === o.names.instance &&
+    snapshot.bucketMarker.marker.disposable === true;
   return {
     kind: "ready",
     snapshot,
     preserveExistingWorkers,
-    steps: steps(preserveExistingWorkers),
+    steps: steps(preserveExistingWorkers, o.names.instance),
     quota: quotaSummary(o.source, o.names, o.quota),
-    alreadyComplete: isComplete(snapshot),
+    alreadyComplete: isComplete(snapshot, o.names.instance),
+    freshInstance,
+    existingDisposable,
     plannedDomains,
     zonesUnavailable,
     ...(plannedAccess ? { plannedAccess } : {}),
@@ -1183,8 +1332,19 @@ async function applyInit(
       setActiveSpin(spin);
       try {
         const detail = await step.run(ctx);
+        if (step.id === "bucket") {
+          ctx.createdBucketThisRun = true;
+        }
         if (step.kind !== "verify") {
-          ctx.snapshot = await discover(ctx.session.api, o.names);
+          ctx.snapshot = await discover(ctx.session.api, o.names, {
+            bucketS3: {
+              accountId: o.accountId,
+              storageToken: ctx.session.tokens.data,
+              fetch: rawIo.fetch,
+              retry,
+              ...(d.s3Endpoint ? { endpoint: d.s3Endpoint } : {}),
+            },
+          });
           ctx.session.syncFromSnapshot(ctx.snapshot);
         }
         ctx.session.markStepCompleted(step.id);
@@ -1301,6 +1461,8 @@ async function applyInit(
               skipTeardownPrompt: action.kind === "stop",
               explicitStop: action.kind === "stop" && action.explicit,
               forceTeardownPrompt: action.kind === "teardown",
+              freshInstance: plan.freshInstance,
+              existingDisposable: plan.existingDisposable,
             },
           );
         }
@@ -1319,6 +1481,8 @@ async function applyInit(
           {
             remediation,
             emitCredentialsOnce: hooks.emitCredentialsOnce,
+            freshInstance: plan.freshInstance,
+            existingDisposable: plan.existingDisposable,
           },
         );
       }
@@ -1480,6 +1644,8 @@ async function handleFailure(
     readonly skipTeardownPrompt?: boolean;
     readonly explicitStop?: boolean;
     readonly forceTeardownPrompt?: boolean;
+    readonly freshInstance?: boolean;
+    readonly existingDisposable?: boolean;
   } = {},
 ): Promise<Extract<InitResult, { kind: "failed" }>> {
   const { o, session } = ctx;
@@ -1506,7 +1672,17 @@ async function handleFailure(
   if (!options.stepFailAlreadyReported) {
     reporter.stepFail(spin, step.label, stepTookMs, message);
   }
-  const snapshot = await discover(session.api, o.names).catch(() => ctx.snapshot);
+  const d = deps(ctx.rawIo);
+  const retry: RetryDeps = { sleep: ctx.rawIo.sleep, now: () => ctx.rawIo.now().getTime() };
+  const snapshot = await discover(session.api, o.names, {
+    bucketS3: {
+      accountId: o.accountId,
+      storageToken: session.tokens.data,
+      fetch: ctx.rawIo.fetch,
+      retry,
+      ...(d.s3Endpoint ? { endpoint: d.s3Endpoint } : {}),
+    },
+  }).catch(() => ctx.snapshot);
   const have = existing(snapshot, o.names);
   reporter.recovery(o.names.instance, have, resumeCmd, teardownCmd);
   if (!o.json) {
@@ -1522,17 +1698,53 @@ async function handleFailure(
     // P0-1: In guided mode, never auto-teardown on Ctrl+C / implicit stop / Enter default.
     // Only an explicit "Stop & tear down (--teardown-on-failure)" choice (or non-interactive mode)
     // skips the typed-name confirmation.
-    let go = options.forceTeardownPrompt
+    // N1 safety: automatic --teardown-on-failure may delete a non-disposable instance ONLY when
+    // this invocation provably created the bucket (not merely observed an empty account at
+    // planning time). A concurrent-create collision or a resumed existing non-disposable instance
+    // keeps its data and resources untouched.
+    const autoRequested = options.forceTeardownPrompt
       ? false
       : options.skipTeardownPrompt
         ? o.teardownOnFailure && options.explicitStop === true
         : o.teardownOnFailure;
+    const ownedFreshInstance = options.freshInstance === true && ctx.createdBucketThisRun === true;
+    const isResumedDisposable =
+      options.freshInstance !== true &&
+      (options.existingDisposable === true ||
+        (snapshot.bucketMarker?.kind === "valid" &&
+          snapshot.bucketMarker.marker.instance === o.names.instance &&
+          snapshot.bucketMarker.marker.disposable === true));
+    let go = false;
+    let allowNonDisposable = false;
+    if (autoRequested) {
+      if (ownedFreshInstance) {
+        go = true;
+        allowNonDisposable = true;
+      } else if (options.freshInstance === true) {
+        io.stderr(
+          `note: --teardown-on-failure skipped because this run did not create ${o.names.instance}; existing resources were kept untouched.\n`,
+        );
+      } else if (isResumedDisposable) {
+        go = true;
+        allowNonDisposable = false;
+      } else {
+        io.stderr(
+          `note: --teardown-on-failure skipped because ${o.names.instance} is an existing non-disposable instance; its resources and data were kept.\n` +
+            `To delete it explicitly, run: hapsu teardown --name ${o.names.instance} (or pass --allow-non-disposable --yes non-interactively).\n`,
+        );
+      }
+    }
     if (
       options.forceTeardownPrompt ||
-      (!go && !options.skipTeardownPrompt && !o.nonInteractive && io.interactive && !o.json)
+      (!autoRequested &&
+        !options.skipTeardownPrompt &&
+        !o.nonInteractive &&
+        io.interactive &&
+        !o.json)
     ) {
       // P0-5: Teardown ALWAYS requires typing the exact instance name interactively.
       go = await reporter.promptTeardown(o.names.instance);
+      allowNonDisposable = go;
     }
     if (go) {
       reporter.tearingDown(o.names.instance);
@@ -1547,6 +1759,7 @@ async function handleFailure(
         // Its report goes to stderr: stdout carries init's own result (maybe JSON).
         { ...io, stdout: io.stderr },
         true,
+        { allowNonDisposable },
       ).catch((err: unknown) => {
         io.stderr(`teardown failed: ${err instanceof Error ? err.message : String(err)}\n`);
         return EXIT_FAILED;
@@ -1949,8 +2162,10 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
   const ctx: Ctx = {
     o,
     session,
+    rawIo,
     creds,
     deployedCredentials: false,
+    createdBucketThisRun: false,
     snapshot: plan.snapshot,
   };
 
@@ -2049,6 +2264,9 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
         elapsed,
         plannedDomains: plan.plannedDomains,
         ...(plan.plannedAccess ? { plannedAccess: plan.plannedAccess } : {}),
+        freshInstance: plan.freshInstance,
+        createdBucketThisRun: ctx.createdBucketThisRun,
+        existingDisposable: plan.existingDisposable,
         setActiveSpin,
         setResumeCmd,
         onInterrupt: onSigint,
@@ -2116,6 +2334,9 @@ interface PostDeployContext {
   readonly elapsed: () => number;
   readonly plannedDomains: readonly PlannedDomainTarget[];
   readonly plannedAccess?: PlannedAccessConfig;
+  readonly freshInstance: boolean;
+  readonly createdBucketThisRun: boolean;
+  readonly existingDisposable: boolean;
   readonly setActiveSpin: (spin: SpinnerHandle | undefined) => void;
   readonly setResumeCmd: (cmd: string) => void;
   readonly onInterrupt: () => void;
@@ -2161,28 +2382,40 @@ async function runPostDeploySteps(
     await step.run(ctx, state, result.kind);
   }
 
-  // If a required (explicit-flag) post-deploy step failed on a fresh deploy with
-  // --teardown-on-failure, clean up. Never tear down on an optional interactively chosen step
-  // whose core deploy summary was already emitted as live (P2-A).
+  // If a required (explicit-flag) post-deploy step failed on a provably fresh-created or resumed
+  // disposable deploy with --teardown-on-failure, clean up. Never auto-delete a bucket this run
+  // did not create or an existing resumed non-disposable instance, and never tear down on an
+  // optional interactively chosen step whose core deploy summary was already emitted as live (P2-A).
   if (state.failure?.failExit && result.kind === "applied" && ctx.o.teardownOnFailure) {
-    ctx.reporter.tearingDown(ctx.o.names.instance);
-    const code = await runTeardown(
-      {
-        names: ctx.o.names,
-        tokens: ctx.session.tokens,
-        accountId: ctx.o.accountId,
-        source: ctx.o.source,
-        json: false,
-      },
-      { ...ctx.session.progressIo, stdout: ctx.session.progressIo.stderr },
-      true,
-    ).catch((err: unknown) => {
+    const ownedFreshInstance = ctx.freshInstance && ctx.createdBucketThisRun;
+    if (!ownedFreshInstance && !ctx.existingDisposable) {
       ctx.session.progressIo.stderr(
-        `teardown failed: ${err instanceof Error ? err.message : String(err)}\n`,
+        ctx.freshInstance && !ctx.createdBucketThisRun
+          ? `note: --teardown-on-failure skipped because this run did not create ${ctx.o.names.instance}; existing resources were kept untouched.\n`
+          : `note: --teardown-on-failure skipped because ${ctx.o.names.instance} is an existing non-disposable instance; its resources and data were kept.\n` +
+              `To delete it explicitly, run: hapsu teardown --name ${ctx.o.names.instance} (or pass --allow-non-disposable --yes non-interactively).\n`,
       );
-      return EXIT_FAILED;
-    });
-    state.failure = { ...state.failure, tornDown: code === EXIT_OK };
+    } else {
+      ctx.reporter.tearingDown(ctx.o.names.instance);
+      const code = await runTeardown(
+        {
+          names: ctx.o.names,
+          tokens: ctx.session.tokens,
+          accountId: ctx.o.accountId,
+          source: ctx.o.source,
+          json: false,
+        },
+        { ...ctx.session.progressIo, stdout: ctx.session.progressIo.stderr },
+        true,
+        { allowNonDisposable: ownedFreshInstance },
+      ).catch((err: unknown) => {
+        ctx.session.progressIo.stderr(
+          `teardown failed: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
+        return EXIT_FAILED;
+      });
+      state.failure = { ...state.failure, tornDown: code === EXIT_OK };
+    }
   }
 
   if (result.kind === "applied") {

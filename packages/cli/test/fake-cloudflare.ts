@@ -94,6 +94,10 @@ export class FakeCloudflare {
     policies: unknown[];
   }[] = [];
   readonly buckets = new Map<string, Set<string>>();
+  /** Optional object text bodies keyed by bucket -> key -> content (for `_hapsu/instance.json`). */
+  readonly bucketObjects = new Map<string, Map<string, string>>();
+  /** Order in which S3 object keys were deleted (to verify marker-deleted-last). */
+  readonly deletedBucketKeys: { readonly bucket: string; readonly key: string }[] = [];
   readonly catalogs = new Map<string, Catalog>();
   readonly streams = new Map<string, string>();
   readonly streamSchemas = new Map<string, unknown>();
@@ -223,6 +227,7 @@ export class FakeCloudflare {
     if (a === "--version") return ok("wrangler 4.124.0");
     if (a === "r2" && b === "bucket" && c === "create" && d) {
       this.buckets.set(d, new Set());
+      this.bucketObjects.set(d, new Map());
       return ok();
     }
     if (a === "basin" && b === "catalog") {
@@ -437,6 +442,7 @@ export class FakeCloudflare {
       if (!objs) return this.json(null, 404);
       if (objs.size > 0 || (this.multipart.get(seg[2]) ?? 0) > 0) return this.json(null, 409);
       this.buckets.delete(seg[2]);
+      this.bucketObjects.delete(seg[2]);
       return this.json(null);
     }
     if (p === "/r2-catalog" && m === "GET") return this.json({ warehouses: [] });
@@ -856,8 +862,33 @@ export class FakeCloudflare {
     return new Response("not found", { status: 404 });
   }
 
+  setBucketObject(bucket: string, key: string, body: string): void {
+    let keys = this.buckets.get(bucket);
+    if (!keys) {
+      keys = new Set();
+      this.buckets.set(bucket, keys);
+    }
+    keys.add(key);
+    let bodies = this.bucketObjects.get(bucket);
+    if (!bodies) {
+      bodies = new Map();
+      this.bucketObjects.set(bucket, bodies);
+    }
+    bodies.set(key, body);
+  }
+
+  seedBucketMarker(bucket: string, instance: string, disposable = false): void {
+    this.setBucketObject(
+      bucket,
+      "_hapsu/instance.json",
+      `${JSON.stringify({ hapsu: 1, instance, disposable, created_at: "2026-12-09T00:00:00.000Z" })}\n`,
+    );
+  }
+
   private async s3(request: Request, url: URL): Promise<Response> {
-    const bucket = decodeURIComponent(url.pathname.split("/")[1] ?? "");
+    const [, rawBucket = "", ...rest] = url.pathname.split("/");
+    const bucket = decodeURIComponent(rawBucket);
+    const key = rest.map(decodeURIComponent).join("/");
     const objs = this.buckets.get(bucket);
     if (!objs) return new Response("<Error/>", { status: 404 });
     if (request.method === "GET" && url.searchParams.get("list-type") === "2") {
@@ -868,7 +899,13 @@ export class FakeCloudflare {
     }
     if (request.method === "POST" && url.searchParams.has("delete")) {
       const body = await request.text();
-      for (const m of body.matchAll(/<Key>(.*?)<\/Key>/g)) objs.delete(m[1] as string);
+      const bodies = this.bucketObjects.get(bucket);
+      for (const m of body.matchAll(/<Key>(.*?)<\/Key>/g)) {
+        const k = m[1] as string;
+        objs.delete(k);
+        bodies?.delete(k);
+        this.deletedBucketKeys.push({ bucket, key: k });
+      }
       return new Response("<DeleteResult/>");
     }
     if (request.method === "GET" && url.searchParams.has("uploads")) {
@@ -879,6 +916,23 @@ export class FakeCloudflare {
     }
     if (request.method === "DELETE" && url.searchParams.has("uploadId")) {
       this.multipart.set(bucket, Math.max(0, (this.multipart.get(bucket) ?? 0) - 1));
+      return new Response(null, { status: 204 });
+    }
+    if (key && request.method === "PUT") {
+      const text = await request.text();
+      this.setBucketObject(bucket, key, text);
+      return new Response(null, { status: 200 });
+    }
+    if (key && request.method === "GET") {
+      if (!objs.has(key))
+        return new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 });
+      const text = this.bucketObjects.get(bucket)?.get(key) ?? "";
+      return new Response(text, { status: 200 });
+    }
+    if (key && request.method === "DELETE") {
+      objs.delete(key);
+      this.bucketObjects.get(bucket)?.delete(key);
+      this.deletedBucketKeys.push({ bucket, key });
       return new Response(null, { status: 204 });
     }
     return new Response("<Error/>", { status: 400 });

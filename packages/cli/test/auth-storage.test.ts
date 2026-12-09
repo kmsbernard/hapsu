@@ -51,12 +51,18 @@ import {
 } from "./fake-cloudflare.ts";
 import { fakeIo, NOW, run } from "./helpers.ts";
 
-function addBucket(cf: FakeCloudflare, name: string): void {
+function addBucket(cf: FakeCloudflare, name: string, disposable = false): void {
   cf.buckets.set(name, new Set());
+  cf.seedBucketMarker(name, name, disposable);
 }
 
-function addWorker(cf: FakeCloudflare, name: string, workersDev = true): void {
-  cf.workers.set(name, { secrets: {}, config: {}, workersDev });
+function addWorker(cf: FakeCloudflare, name: string, workersDev = true, marker?: string): void {
+  const inferredInstance = marker ?? name.replace(/-(?:ingest|mcp|jobs)$/, "");
+  cf.workers.set(name, {
+    secrets: {},
+    config: { vars: { HAPSU_INSTANCE: inferredInstance } },
+    workersDev,
+  });
 }
 
 const tempDirs: string[] = [];
@@ -318,8 +324,8 @@ describe("credentials backend & insecure-storage guardrails", () => {
 describe("eligibility-aware instance discovery (B6)", () => {
   it("separates complete instances, partial instances, and bucket-only PoC stacks", async () => {
     const cf = new FakeCloudflare();
-    const complete = instanceNames("hapsu-prod-abc123");
-    const partial = instanceNames("hapsu-dev-def456");
+    const complete = instanceNames("hapsu-prod");
+    const partial = instanceNames("hapsu-dev");
     addBucket(cf, complete.bucket);
     addWorker(cf, complete.worker.ingest);
     addWorker(cf, complete.worker.mcp);
@@ -327,29 +333,34 @@ describe("eligibility-aware instance discovery (B6)", () => {
     // Partial: bucket + ingest only
     addBucket(cf, partial.bucket);
     addWorker(cf, partial.worker.ingest);
-    // PoC bucket-only stack matching INSTANCE_RE
-    addBucket(cf, "hapsu-p2-999999");
+    // PoC bucket-only stack matching INSTANCE_RE (unverified until data token reads marker)
+    addBucket(cf, "hapsu-p2999999", true);
+    // Unmarked Worker with matching name shape is NOT discovered (§3.3)
+    cf.workers.set("hapsu-unmarked-ingest", { secrets: {}, config: {}, workersDev: true });
 
     const api = new CloudflareApi(TOKEN, ACCOUNT, cf.fetch);
     const all = await discoverAccountInstances(api);
     expect(all).toEqual([
       {
-        name: "hapsu-dev-def456",
+        name: "hapsu-dev",
         workers: { ingest: true, mcp: false, jobs: false },
         bucket: true,
         partial: true,
+        unverified: false,
       },
       {
-        name: "hapsu-p2-999999",
+        name: "hapsu-p2999999",
         workers: { ingest: false, mcp: false, jobs: false },
         bucket: true,
         partial: true,
+        unverified: true,
       },
       {
-        name: "hapsu-prod-abc123",
+        name: "hapsu-prod",
         workers: { ingest: true, mcp: true, jobs: true },
         bucket: true,
         partial: false,
+        unverified: false,
       },
     ]);
 
@@ -357,18 +368,18 @@ describe("eligibility-aware instance discovery (B6)", () => {
       filterEligibleInstances(all, { kind: "workers", required: ["ingest", "mcp", "jobs"] }).map(
         (c) => c.name,
       ),
-    ).toEqual(["hapsu-prod-abc123"]);
+    ).toEqual(["hapsu-prod"]);
     expect(
       filterEligibleInstances(all, { kind: "workers", required: ["jobs"] }).map((c) => c.name),
-    ).toEqual(["hapsu-prod-abc123"]);
+    ).toEqual(["hapsu-prod"]);
     expect(
       filterEligibleInstances(all, { kind: "workers", required: ["ingest"] }).map((c) => c.name),
-    ).toEqual(["hapsu-dev-def456", "hapsu-prod-abc123"]);
+    ).toEqual(["hapsu-dev", "hapsu-prod"]);
   });
 
   it("tolerates 403 and 10042 (R2 not enabled) on listBuckets()", async () => {
     const cf = new FakeCloudflare();
-    const complete = instanceNames("hapsu-prod-abc123");
+    const complete = instanceNames("hapsu-prod");
     addWorker(cf, complete.worker.jobs, false);
 
     const fetch10042: typeof fetch = async (input, init) => {
@@ -383,12 +394,12 @@ describe("eligibility-aware instance discovery (B6)", () => {
     };
     const api = new CloudflareApi(TOKEN, ACCOUNT, fetch10042);
     const all = await discoverAccountInstances(api);
-    expect(all.map((c) => c.name)).toEqual(["hapsu-prod-abc123"]);
+    expect(all.map((c) => c.name)).toEqual(["hapsu-prod"]);
   });
 
   it("refuses non-interactive auto-select on mutating commands even with 1 eligible instance", async () => {
     const cf = new FakeCloudflare();
-    const inst = instanceNames("hapsu-prod-abc123");
+    const inst = instanceNames("hapsu-prod");
     addBucket(cf, inst.bucket);
     addWorker(cf, inst.worker.ingest);
     addWorker(cf, inst.worker.mcp);
@@ -417,7 +428,7 @@ describe("eligibility-aware instance discovery (B6)", () => {
       nonInteractive: true,
       io,
     });
-    expect(readOnly.name).toBe("hapsu-prod-abc123");
+    expect(readOnly.name).toBe("hapsu-prod");
     expect(readOnly.source).toBe("auto");
   });
 });
@@ -444,7 +455,7 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
         return new Response(
           JSON.stringify({
             success: true,
-            result: [{ id: "hapsu-prod-abc123-ingest" }],
+            result: [{ id: "hapsu-prod-ingest" }],
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
@@ -547,7 +558,7 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
     const mgr = new StoredAuthManager({ env: {}, keychain: kc, configDir: dir, now: () => NOW });
     await mgr.saveToKeychain(ACCOUNT, TOKEN, {
       accountName: "Acme",
-      addSingleTokenInstance: "hapsu-eval-123456",
+      addSingleTokenInstance: "hapsu-eval123456",
     });
 
     const revokedFetch: typeof fetch = async () =>
@@ -556,13 +567,13 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
         headers: { "content-type": "application/json" },
       });
 
-    const res = await run(["status", "--name", "hapsu-eval-123456"], {
+    const res = await run(["status", "--name", "hapsu-eval123456"], {
       fetch: revokedFetch,
       cf: { keychain: kc, configDir: dir },
     });
     expect(res.code).toBe(2);
     expect(res.stderr).toContain("--single-token");
-    expect(res.stderr).toContain("hapsu-eval-123456");
+    expect(res.stderr).toContain("hapsu-eval123456");
   });
 
   it("B4: refuses non-interactive teardown with stored credentials, allows env token", async () => {
@@ -573,7 +584,7 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
     await mgr.saveToKeychain(ACCOUNT, TOKEN, { accountName: "Acme" });
 
     // Non-interactive teardown with stored keychain token -> refused!
-    const blocked = await run(["teardown", "--yes", "--name", "hapsu-prod-abc123"], {
+    const blocked = await run(["teardown", "--yes", "--name", "hapsu-prod"], {
       fetch: cf.fetch,
       cf: { keychain: kc, configDir: dir },
     });
@@ -583,14 +594,14 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
     );
 
     // Non-interactive --dry-run IS allowed (read-only)
-    const dryRun = await run(["teardown", "--dry-run", "--name", "hapsu-prod-abc123"], {
+    const dryRun = await run(["teardown", "--dry-run", "--name", "hapsu-prod"], {
       fetch: cf.fetch,
       cf: { keychain: kc, configDir: dir, wrangler: () => cf.wrangler() },
     });
     expect(dryRun.code).toBe(0);
 
     // Non-interactive teardown WITH env CLOUDFLARE_API_TOKEN is allowed
-    const withEnv = await run(["teardown", "--yes", "--name", "hapsu-prod-abc123"], {
+    const withEnv = await run(["teardown", "--yes", "--name", "hapsu-prod"], {
       env: { CLOUDFLARE_API_TOKEN: TOKEN },
       fetch: cf.fetch,
       cf: { keychain: kc, configDir: dir, wrangler: () => cf.wrangler() },
@@ -609,7 +620,7 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
     const mgr = new StoredAuthManager({ env: {}, keychain: kc, configDir: dir, now: () => NOW });
     await mgr.saveToKeychain(ACCOUNT, TOKEN, { accountName: "Acme" });
 
-    const inCi = await run(["status", "--name", "hapsu-prod-abc123"], {
+    const inCi = await run(["status", "--name", "hapsu-prod"], {
       env: { CI: "true" },
       fetch: cf.fetch,
       cf: { keychain: kc, configDir: dir },
@@ -617,7 +628,7 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
     expect(inCi.code).toBe(2);
     expect(inCi.stderr).toContain("stored credentials skipped in CI");
 
-    const optedIn = await run(["status", "--name", "hapsu-prod-abc123", "--json"], {
+    const optedIn = await run(["status", "--name", "hapsu-prod", "--json"], {
       env: { CI: "true", HAPSU_USE_STORED_AUTH: "1" },
       fetch: cf.fetch,
       cf: { keychain: kc, configDir: dir },
@@ -631,7 +642,7 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
     const dir = makeTempDir();
     const kc = new MemoryKeychain("macOS Keychain");
     const cf = new FakeCloudflare();
-    const inst = instanceNames("hapsu-prod-abc123");
+    const inst = instanceNames("hapsu-prod");
     addBucket(cf, inst.bucket);
     addWorker(cf, inst.worker.ingest);
 
@@ -664,15 +675,15 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
     expect(json.account_id_short).toBe(formatShortAccountId(ACCOUNT));
     expect(json.token_status).toBe("active");
 
-    // 3. hapsu status without --name or env token -> auto-discovers hapsu-prod-abc123!
+    // 3. hapsu status without --name or env token -> auto-discovers hapsu-prod!
     const instStatus = await run(["status", "--json"], {
       fetch: cf.fetch,
       cf: { keychain: kc, configDir: dir },
     });
     expect(instStatus.stderr).toContain("Auth: macOS Keychain");
-    expect(instStatus.stderr).toContain("Using instance hapsu-prod-abc123");
+    expect(instStatus.stderr).toContain("Using instance hapsu-prod");
     const instJson = JSON.parse(instStatus.stdout) as { instance: string; auth_source: string };
-    expect(instJson.instance).toBe("hapsu-prod-abc123");
+    expect(instJson.instance).toBe("hapsu-prod");
     expect(instJson.auth_source).toBe("keychain");
 
     // 4. auth logout --all -> removes keychain entry and prints Cloudflare revoke reminder
@@ -730,7 +741,7 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
     });
 
     const cf = new FakeCloudflare();
-    const res = await run(["status", "--name", "hapsu-prod-abc123"], {
+    const res = await run(["status", "--name", "hapsu-prod"], {
       env: { CLOUDFLARE_API_TOKEN: TOKEN },
       fetch: cf.fetch,
       cf: { keychain: kc, configDir: dir },
@@ -752,7 +763,7 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
 
   it("teardown picker never pre-selects defaultInstance, whereas status picker does", async () => {
     const cf = new FakeCloudflare();
-    for (const name of ["hapsu-alpha-111111", "hapsu-prod-222222"]) {
+    for (const name of ["hapsu-alpha", "hapsu-prod"]) {
       const n = instanceNames(name);
       addBucket(cf, n.bucket);
       addWorker(cf, n.worker.ingest);
@@ -799,7 +810,7 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
       eligibility: { kind: "any" },
       allowNonInteractiveAutoSelect: true,
       allowDefaultPreselect: true,
-      defaultInstance: "hapsu-prod-222222",
+      defaultInstance: "hapsu-prod",
       nonInteractive: false,
       ui: stubUi,
       io,
@@ -810,30 +821,30 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
       eligibility: { kind: "any" },
       allowNonInteractiveAutoSelect: false,
       allowDefaultPreselect: false,
-      defaultInstance: "hapsu-prod-222222",
+      defaultInstance: "hapsu-prod",
       nonInteractive: false,
       ui: stubUi,
       io,
     });
 
-    expect(seenInitials).toEqual(["hapsu-prod-222222", undefined]);
+    expect(seenInitials).toEqual(["hapsu-prod", undefined]);
   });
 
   it("teardown removes deleted instance from config.json defaultInstance", async () => {
     const dir = makeTempDir();
     const kc = new MemoryKeychain("macOS Keychain");
     const cf = new FakeCloudflare();
-    const inst = instanceNames("hapsu-prod-abc123");
-    addBucket(cf, inst.bucket);
+    const inst = instanceNames("hapsu-prod");
+    addBucket(cf, inst.bucket, true);
     addWorker(cf, inst.worker.ingest);
     const mgr = new StoredAuthManager({ env: {}, keychain: kc, configDir: dir, now: () => NOW });
     await mgr.saveToKeychain(ACCOUNT, TOKEN, {
       accountName: "Acme",
-      defaultInstance: "hapsu-prod-abc123",
-      addSingleTokenInstance: "hapsu-prod-abc123",
+      defaultInstance: "hapsu-prod",
+      addSingleTokenInstance: "hapsu-prod",
     });
 
-    const res = await run(["teardown", "--yes", "--name", "hapsu-prod-abc123"], {
+    const res = await run(["teardown", "--yes", "--name", "hapsu-prod"], {
       env: { CLOUDFLARE_API_TOKEN: TOKEN },
       fetch: cf.fetch,
       cf: { keychain: kc, configDir: dir, wrangler: () => cf.wrangler(), s3Endpoint: S3 },
@@ -914,7 +925,7 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
     const dir = makeTempDir();
     const kc = new MemoryKeychain("macOS Keychain");
     const cf = new FakeCloudflare();
-    const inst = instanceNames("hapsu-prod-abc123");
+    const inst = instanceNames("hapsu-prod");
     addBucket(cf, inst.bucket);
     addWorker(cf, inst.worker.ingest);
     addWorker(cf, inst.worker.mcp);
@@ -929,6 +940,6 @@ describe("auth-resolver & hapsu auth CLI (B1–B5)", () => {
     });
     expect(res.code).toBe(0);
     expect(res.stderr).toContain("Auth: macOS Keychain");
-    expect(JSON.parse(res.stdout)).toMatchObject({ ok: true, instance: "hapsu-prod-abc123" });
+    expect(JSON.parse(res.stdout)).toMatchObject({ ok: true, instance: "hapsu-prod" });
   });
 });

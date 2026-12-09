@@ -1,10 +1,10 @@
 # Design: One Instance Name Form (`hapsu-<label>`)
 
-- **Status:** Approved design (human, 2026-12-08). task N1 ([#57](https://github.com/kmsbernard/hapsu/issues/57)). Nothing here is implemented. The four choices of §7 were answered as proposed. One check still stands before code: §6 step 2.
+- **Status:** Approved design (human, 2026-12-08); task N1 ([#57](https://github.com/kmsbernard/hapsu/issues/57)). Implementation is in Draft PR #158. The live temporary-instance check of §6 step 2 passed on 2026-12-09 (§9). The four choices of §7 were answered as proposed.
 - **Decision being designed** (human, 2026-12-08; brief amendment 10): every instance is named `hapsu-<label>`. The 6-character random suffix goes. A disposable instance puts a random string in its label.
 - **Goal:** change the name form without losing what the suffix guarantees today: a Hapsu command never deletes or overwrites something that is not the instance it was pointed at, and an automated run deletes only what it created.
-- **Basis:** a reading of the code at `baf4689` and of Cloudflare's API reference on 2026-12-08. Nothing was run. What was not checked is listed in §8.
-- **Until N1 lands, the current rule (`hapsu-<label>-<6 chars>`, `AGENTS.md`) stays in force.**
+- **Basis:** originally written from a reading of the code at `baf4689` and Cloudflare's API reference on 2026-12-08; the live check of §6 step 2 was run on 2026-12-09 against the PR #158 CLI (§9).
+- **Until N1 merges, the pre-N1 rule (`hapsu-<label>-<6 chars>`) remains in force on `main`.**
 
 ---
 
@@ -132,7 +132,7 @@ Every rule above gets a test (`AGENTS.md`). By rule:
 ## 6. Order
 
 1. ~~Answer §7.~~ Done 2026-12-08.
-2. Check on a temporary instance that an object under `_hapsu/` in the bucket does not disturb the Data Catalog, compaction, snapshot expiration, the TTL job or the GDPR rewrite (§8). Estimated at a few cents. Approved by the human on 2026-12-08, to run after the PoC 5 week ends (2026-12-09 01:45 UTC).
+2. Check on a temporary instance that an object under `_hapsu/` in the bucket does not disturb the Data Catalog, compaction, snapshot expiration, the TTL job or the GDPR rewrite (§8). Estimated at a few cents. Approved by the human on 2026-12-08, to run after the PoC 5 week ends (2026-12-09 01:45 UTC). **Done 2026-12-09: passed, see §9.**
 3. Tear down every old-form disposable instance that is no longer needed, PoC 5's after its week ends.
 4. Implement, with the lead reviewing `naming.ts` first since everything else follows from it.
 5. Change `AGENTS.md`, the spec and the guides in the same change, so the rule and the code never disagree.
@@ -141,15 +141,38 @@ Every rule above gets a test (`AGENTS.md`). By rule:
 
 | # | Choice | Answer | Alternative not taken |
 |---|---|---|---|
-| 1 | The marker (§3.3) | Bucket object plus Worker var | Worker var only: simpler, but a half-finished `init` and a `provision.py` stack could not be torn down by the CLI. It remains the fallback if the check of §6 step 2 fails |
+| 1 | The marker (§3.3) | Bucket object plus Worker var | Worker var only: simpler, but a half-finished `init` and a `provision.py` stack could not be torn down by the CLI. It remains the fallback if the check of §6 step 2 fails (it passed on 2026-12-09, §9) |
 | 2 | The non-disposable guard (§3.5) | A teardown without a terminal needs `--allow-non-disposable` for an instance that is not disposable | `--yes` alone, leaving only the state-file discipline to protect production |
 | 3 | Label length (§3.1) | 18 | 12, or longer after checking each Cloudflare name limit |
 | 4 | The default label | None. The guided `init` asks for the label and checks it; a non-interactive `init` requires `--label` | `main`, or keeping `cf` |
 
 ## 8. Not Checked
 
-- Whether the R2 Data Catalog, compaction and the jobs tolerate an object outside the table paths in the warehouse bucket. Step 2 of §6 checks it. If they do not, choice 1 falls back to the Worker var.
+- ~~Whether the R2 Data Catalog, compaction and the jobs tolerate an object outside the table paths in the warehouse bucket.~~ Checked live on 2026-12-09 (§9): they do. Snapshot expiration ran with the marker present, but nothing was old enough to expire in a 1.5-hour run, so an actual expiration with the marker present remains unobserved.
 - The name limits Cloudflare enforces for each resource kind. The design avoids the question by not exceeding today's longest name.
 - Whether `wrangler deploy` keeps Worker tags set through the API; the design does not use tags.
 - The API reference pages for Workflows and Durable Object namespaces could not be loaded, so "no tags there" is unverified.
 - The PoC 5 harness on its branch (`task/P6-poc5-harness`) and `poc/4` were read only for how they name instances.
+
+## 9. Live Check of §6 Step 2 (2026-12-09)
+
+Run on 2026-12-09 from 17:09 to 18:48 UTC with the PR #158 CLI built from the branch (merged with `origin/main` at `677de05`), on one disposable instance created with `hapsu init --disposable --label n1check` (separate deploy, data and SQL tokens). The generated name was `hapsu-n1checkxmbwam`. Cost: a few cents (one instance for about 1.6 hours).
+
+| Check | Result |
+|---|---|
+| `init` | `ok: true` in 155 s. The `write bucket marker` step ran right after `create R2 bucket` and before the Basin Catalog was enabled |
+| Bucket marker | `_hapsu/instance.json` = `{"hapsu":1,"instance":"hapsu-n1checkxmbwam","disposable":true,"created_at":"2026-12-09T17:10:04.321Z"}`, read through the S3 API with the data token |
+| Worker marker | `HAPSU_INSTANCE=hapsu-n1checkxmbwam` (plain text) on `-ingest`, `-mcp` and `-jobs`, read from each Worker's settings |
+| `status` with the data token | `complete: true`, `bucket_marker: "verified"`, `disposable: true`, `workers_verified: true` |
+| `status` without the data token | `complete: true`, `bucket_marker: "unverified"`, `workers_verified: true` |
+| Data Catalog and Pipelines | A Segment batch, a PostHog batch and a Segment track plus identify every 20 s through `-ingest` (all 200). Both tables were created next to the marker, and Basin SQL through the MCP Worker returned every event name and the identity edges. At the end: 512 events and 256 edges in the last 3 h |
+| TTL drop (`apps/jobs/container/live/verify_ttl.py`, the job run as the container runs it, on the instance's catalog) | 8/8 checks: backdated partitions older than 365 days dropped on both tables (metadata-only `delete` snapshots), the cutoff day and recent rows kept, second run `noop` |
+| GDPR rewrite (`apps/jobs/container/live/verify_gdpr.py`, on the instance's catalog and bucket) | 16/16 checks: plan claimed the queue object in the same bucket, compaction paused and restored on the service, rewrites and commits with `snap_changed=true`, target rows gone, other rows kept, second plan a no-op, and an aborted batch restored compaction and removed its files |
+| Deployed `hapsu-jobs` Workflows | `-jobs-ttl` `complete` (container exit 0, both tables `noop` after the drop above). `-jobs-gdpr` `complete`: plan, pause, 8 rewrite units, commit, `finalize` `finalized` with 1 row deleted and 1 file rewritten in `events` |
+| Catalog compaction | Enabled with a 1 h interval. The scheduled pass at 18:43–18:44 UTC wrote one `replace` snapshot per table, compacting 69 files into 1, with the marker in the bucket |
+| Snapshot expiration | Enabled (`max_snapshot_age` 1 d, keep 5). Its schedule moved from 18:11 to 19:43 UTC with compaction, so the pass ran. No snapshot was older than a day, so none was expired (see §8) |
+| Marker after all of the above | Present, unchanged (same ETag). The bucket held only `__r2_data_catalog/`, `_hapsu/` and `hapsu-jobs/`, and `_hapsu/` held only `instance.json` |
+| `teardown --name hapsu-n1checkxmbwam --yes` | `ok: true`, `leftovers: []`, in 49 s, without `--allow-non-disposable` |
+| Leftovers, checked separately | The account's R2 buckets, Workers, Pipelines streams, sinks and pipelines, Workflows, Durable Object namespaces and container applications matched the listing taken before `init`, and no `hapsu-n1checkxmbwam` registry image remained. The protected bucket `hapsu-p2-wejnc9` and the protected Worker `hapsu-seg-rx-f62435` (and its Durable Object namespace) were untouched |
+
+The live verifiers expect a `provision.py` stack with the stream HTTP endpoints on. The CLI instance keeps them off, so a wrapper pointed the verifiers' own stream sends at a local stub returning 200, and the real Pipelines traffic came from the 20-second heartbeat through `-ingest`. A GDPR request queued with `queue-delete-user` just before the deployed GDPR Workflow ran was still queued at teardown, because that run first resumed the batch the verifier had left. This does not affect the marker result.

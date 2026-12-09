@@ -28,8 +28,11 @@ npx hapsu upgrade --source package
 # Configure a RevenueCat webhook secret on <instance>-ingest
 npx hapsu webhook add revenuecat
 
-# Queue a GDPR user deletion for the next weekly batch
-npx hapsu queue-delete-user --bucket <instance> --user-id <id>
+# Import PostHog history remotely on Cloudflare (safe to detach; re-runs resume)
+npx hapsu import posthog --name <instance> --posthog-project <posthog-project-id>
+
+# Queue a GDPR user deletion for the next weekly batch (--bucket is your data bucket, named after the instance)
+npx hapsu queue-delete-user <user-id> --project <project-id> --bucket <instance>
 
 # Invoke any of the 10 MCP tools directly from your terminal
 npx hapsu tool list
@@ -41,7 +44,17 @@ npx hapsu teardown --name <instance>
 
 ## Documentation
 
-Full guides (getting started, SDK setup, agent SQL guide, production operations, costs & quotas, privacy & GDPR) live in the Hapsu repository under `docs/guides/`.
+Hapsu accepts events from existing **Segment**, **PostHog**, and **Mixpanel** SDKs (React Native, web, and Python). `npx hapsu init` prints copy-paste setup snippets for each.
+
+Full guides live in the Hapsu repository:
+
+- [Getting started](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/getting-started.md)
+- [Connecting SDKs (Segment, PostHog, and Mixpanel)](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/sdks.md)
+- [Agent SQL guide](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/sql-guide.md)
+- [Production operations](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/operations.md)
+- [Costs & quotas](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/costs-and-quotas.md)
+- [Privacy, security & GDPR](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/privacy-security-gdpr.md)
+- [Migrating from PostHog](https://github.com/kmsbernard/hapsu/blob/main/docs/guides/migrating-from-posthog.md)
 
 ## License
 

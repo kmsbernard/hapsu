@@ -233,6 +233,7 @@ describe("H2a & H2b protocol-agnostic recorders", () => {
       "harness/cli/record.ts",
       "harness/cli/recorder-proxy.ts",
       "harness/cli/record-webhook.ts",
+      "harness/cli/record-webhook-live.ts",
       "harness/cli/preflight.ts",
       "harness/cli/drift.ts",
       "harness/cli/inventory.ts",

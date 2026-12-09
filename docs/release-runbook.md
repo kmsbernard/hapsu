@@ -113,7 +113,7 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
 - [x] **D7–D10 complete**: guided `hapsu init` (questions, browser-guided token creation, custom-domain and Access steps)
 - [ ] **D5 complete**: Resolve all remaining `TODO(G2)` / `TODO(M3)` markers in `docs/guides/` and `README.md` (`TODO(G1)` and PoC 4 metrics resolved; remaining markers depend on PoC 5 / G2 / M3)
 - [x] **Review Cloudflare Terraform Provider changelog** (`docs/completed-work.md` decision 14 — re-checked 2026-12-04: latest v5 release is still `v5.29.0`, no Containers Application resource and `cloudflare_r2_data_catalog.maintenance_config` remains `Computed: true` read-only)
-- [ ] **Apply production resource naming policy**: Update pre-G2 restrictions in `packages/cli/src/cf/naming.ts` to match the finalized policy
+- [x] **Apply production resource naming policy**: Single-form `hapsu-<label>` naming, ownership markers (`_hapsu/instance.json` + `HAPSU_INSTANCE`), `--disposable`, and `--allow-non-disposable` landed in N1 (`#57`)
 - [ ] **Update publish metadata in `packages/cli/package.json`**:
   - [ ] Remove `"private": true`
   - [ ] Set `"version"` to the release version (e.g., `"0.1.0-rc.1"` or `"0.1.0"`)

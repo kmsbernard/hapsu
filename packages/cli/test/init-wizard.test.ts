@@ -33,7 +33,7 @@ import {
 import { type FakeIoOptions, fakeIo, run } from "./helpers.ts";
 
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
-const NAME = "hapsu-t1-abc123";
+const NAME = "hapsu-t1abc123";
 
 function env(extra: Record<string, string | undefined> = {}): Record<string, string | undefined> {
   return {
@@ -108,8 +108,15 @@ describe("guided cf init helpers", () => {
   it("validates label, project, and quota sizes consistently", () => {
     expect(validateLabel("prod")).toBeUndefined();
     expect(validateLabel("a1")).toBeUndefined();
-    expect(validateLabel("BAD")).toMatch(/1-12 lowercase/);
-    expect(validateLabel("toolonglabel123")).toMatch(/1-12 lowercase/);
+    expect(validateLabel("abcdefghijklmnopqr")).toBeUndefined(); // 18 chars
+    expect(validateLabel("BAD")).toMatch(/1-18 lowercase/);
+    expect(validateLabel("abcdefghijklmnopqrs")).toMatch(/1-18 lowercase/); // 19 chars
+    expect(validateLabel("my-prod")).toMatch(/1-18 lowercase/);
+    expect(validateLabel("ingest")).toMatch(/reserved/);
+    expect(validateLabel("mcp")).toMatch(/reserved/);
+    expect(validateLabel("jobs")).toMatch(/reserved/);
+    expect(validateLabel("e2e", true)).toBeUndefined();
+    expect(validateLabel("toolongtag123", true)).toMatch(/1-12 lowercase/);
 
     expect(validateProject("default")).toBeUndefined();
     expect(validateProject("my_app-1.prod")).toBeUndefined();
@@ -432,11 +439,11 @@ describe("guided cf init (interactive terminal)", () => {
     expect(fake.api).toEqual([]);
   });
 
-  it("walks through defaults when pressing Enter on each prompt and prints a reproducible CLI command", async () => {
+  it("walks through prompts with an explicit label and prints a reproducible CLI command", async () => {
     const fake = new FakeCloudflare();
     const res = await cf(fake, ["init"], {
       interactive: true,
-      answers: ["", "", "", ""],
+      answers: ["demo", "", "", ""],
     });
     expect(res.code).toBe(0);
     expect(res.prompts).toHaveLength(4);
@@ -446,15 +453,29 @@ describe("guided cf init (interactive terminal)", () => {
     expect(res.prompts[3]).toContain("Proceed with deployment?");
     expect(res.stderr).toContain("Preflight checks");
     expect(res.stderr).toContain("Deployment plan");
-    expect(res.stdout).toMatch(/Hapsu instance hapsu-cf-[a-z0-9]{6} is ready/);
+    expect(res.stdout).toContain("Hapsu instance hapsu-demo is ready");
     expect(res.stdout).toContain("Project     default");
     expect(res.stdout).toContain("Write key   hk_");
     expect(res.stdout).toContain("Create another instance non-interactively");
-    expect(res.stdout).toContain("hapsu init --yes");
+    expect(res.stdout).toContain("hapsu init --label demo --yes");
     for (const secret of [DEPLOY_TOKEN, DATA_TOKEN, SQL_TOKEN, CF_ACCOUNT]) {
       expect(res.stdout).not.toContain(secret);
       expect(res.stderr).not.toContain(secret);
     }
+  });
+
+  it("re-prompts in guided mode when the entered label is already taken (§3.4)", async () => {
+    const fake = new FakeCloudflare();
+    fake.buckets.set("hapsu-taken", new Set());
+    fake.seedBucketMarker("hapsu-taken", "hapsu-taken", false);
+    const res = await cf(fake, ["init"], {
+      interactive: true,
+      answers: ["taken", "fresh", "", "", "y"],
+    });
+    expect(res.code).toBe(0);
+    expect(res.stderr).toContain('Label "taken" is taken');
+    expect(res.stderr).toContain("hapsu init --name hapsu-taken");
+    expect(res.stdout).toContain("Hapsu instance hapsu-fresh is ready");
   });
 
   it("applies custom label, project, and custom quotas and re-prompts on invalid input", async () => {
@@ -475,7 +496,7 @@ describe("guided cf init (interactive terminal)", () => {
       ],
     });
     expect(res.code).toBe(0);
-    expect(res.stderr).toContain("invalid: Use 1-12 lowercase");
+    expect(res.stderr).toContain("invalid: Use 1-18 lowercase");
     expect(res.stderr).toContain("invalid: Use 1-64");
     expect(res.stderr).toContain("invalid: --quota-daily");
     expect(res.stderr).toContain("invalid: --quota-hourly");
@@ -483,7 +504,7 @@ describe("guided cf init (interactive terminal)", () => {
     const ingestDeploy = fake.calls.find(
       (c) => c.args[0] === "deploy" && String(c.config?.name).endsWith("-ingest"),
     );
-    expect(String(ingestDeploy?.config?.name)).toMatch(/^hapsu-prod-[a-z0-9]{6}-ingest$/);
+    expect(String(ingestDeploy?.config?.name)).toBe("hapsu-prod-ingest");
     const vars = (ingestDeploy?.config?.vars ?? {}) as Record<string, string>;
     expect(vars.QUOTA_DAILY_BYTES).toBe(String(50e9));
     expect(vars.QUOTA_HOURLY_BYTES).toBe(String(6e9));
@@ -624,7 +645,7 @@ describe("guided cf init (interactive terminal)", () => {
     expect(fake.workers.size).toBe(3);
 
     // Non-interactive mode with multiple accounts still refuses with UsageError (exit 2).
-    const nonInteractive = await cf(fake, ["init", "--yes"], {
+    const nonInteractive = await cf(fake, ["init", "--label", "multi2", "--yes"], {
       env: env({ CLOUDFLARE_ACCOUNT_ID: undefined }),
       interactive: true,
     });
@@ -642,7 +663,7 @@ describe("guided cf init (interactive terminal)", () => {
     expect(res.code).toBe(0);
     expect(res.prompts).toHaveLength(3);
     expect(res.prompts.some((p) => p.includes("Proceed"))).toBe(false);
-    expect(res.stdout).toContain("Plan for hapsu-preview-");
+    expect(res.stdout).toContain("Plan for hapsu-preview ");
     expect(res.stdout).toContain(
       "hapsu init --label preview --project demo --quota-daily 10GB --quota-hourly 2GB --dry-run --yes",
     );
@@ -742,7 +763,7 @@ describe("non-interactive & agent parity for cf init", () => {
       if (argv.includes("--json")) {
         const data = JSON.parse(res.stdout) as { ok: boolean; instance: string };
         expect(data.ok).toBe(true);
-        expect(data.instance).toMatch(/^hapsu-agent-[a-z0-9]{6}$/);
+        expect(data.instance).toBe("hapsu-agent");
       }
     },
   );

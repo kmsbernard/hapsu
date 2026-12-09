@@ -1,13 +1,13 @@
 /**
  * Protocol-agnostic Check D runner: seeded history import verification on a disposable
- * Cloudflare instance (`hapsu-import-<6chars>`) (work plan H9, design §9.4).
+ * Cloudflare instance (`hapsu-import<6chars>`) (work plan H9, design §9.4).
  *
  * Lifecycle (driven exclusively by `CheckableImportSpec`; names zero services/protocols):
  *   0. Preflight gates BEFORE touching Cloudflare:
  *      - Recorded human cost approval (`approvals.json` -> `import_level_3`) else `BLOCKED_APPROVAL`
  *      - `spec.preflightCheckB(now)` & `spec.readableDays(now)` else `BLOCKED_STALE_SEED` / `BLOCKED_*`
  *      - `spec.resolveSeededCliTarget(env)` (read-only seeded credentials) else `BLOCKED_*`
- *   1. `cf_init`       — `hapsu init --label import --single-token --json`
+ *   1. `cf_init`       — `hapsu init --disposable --label import --single-token --json`
  *   2. `wait_tables`   — Poll Basin SQL until both `events` and `identity_edges` answer
  *   3. `import_run`    — `hapsu` with `spec.cli.run(range)` over closed readable seeded days
  *   4. `verify_rows`   — Compare `events` & `identity_edges` against expected slice + `checkTimes`
@@ -41,8 +41,8 @@ import { Redactor } from "./redact.ts";
 import { parseJsonObject, sqlString, toNumber } from "./stage-utils.ts";
 import type { CheckRecord, InstanceStateFile, StageStatus } from "./types.ts";
 
-export const IMPORT_INSTANCE_RE = /^hapsu-import-[a-z0-9]{6}$/;
-const INIT_IMPORT_INSTANCE_LINE_RE = /hapsu init (hapsu-import-[a-z0-9]{6})\b/;
+export const IMPORT_INSTANCE_RE = /^hapsu-import[a-z0-9]{6}$/;
+const INIT_IMPORT_INSTANCE_LINE_RE = /hapsu init (hapsu-import[a-z0-9]{6})\b/;
 
 export const IMPORT_REQUIRED_STAGES = [
   "cf_init",
@@ -659,6 +659,7 @@ export async function runImportE2e(
       const res = await deps.cli(
         [
           "init",
+          "--disposable",
           "--label",
           "import",
           "--single-token",

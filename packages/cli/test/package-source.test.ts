@@ -15,7 +15,7 @@ const cliDir = resolve(import.meta.dirname, "..");
 const repo = resolve(cliDir, "../..");
 const temp = mkdtempSync(join(tmpdir(), "hapsu-package-test-"));
 const dist = join(temp, "dist");
-const names = instanceNames("hapsu-pack-abc123");
+const names = instanceNames("hapsu-packabc123");
 const streamIds = { events: "e".repeat(32), identity_edges: "f".repeat(32) };
 // An unreachable proxy and an environment without credentials exercise the offline release path.
 const env = {
@@ -46,6 +46,7 @@ describe("packaged Workers", () => {
         cwd: repo,
         wrangler: () => fake.wrangler(),
         dockerAvailable: async () => true,
+        s3Endpoint: "https://s3.fake.test",
         randomBytes: (n: number) => new Uint8Array(n),
       },
     };

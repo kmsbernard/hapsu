@@ -8,7 +8,13 @@
 
 import { spawn } from "node:child_process";
 import { CloudflareApi } from "hapsu/src/cf/api.ts";
-import { belongsTo as belongsToInstance } from "hapsu/src/cf/naming.ts";
+import {
+  APPS,
+  belongsTo as belongsToInstance,
+  belongsToWorkerResource,
+  instanceNames,
+  TABLES,
+} from "hapsu/src/cf/naming.ts";
 
 export { CF_API } from "hapsu/src/cf/api.ts";
 export { buildIngestFixture, type ExpectedEvent, type IngestFixture } from "./fixture.ts";
@@ -30,8 +36,8 @@ export function fetchWithDeadline(
   const signal = caller ? AbortSignal.any([caller, deadline]) : deadline;
   return fetchImpl(input, { ...init, signal });
 }
-export const E2E_INSTANCE_RE = /^hapsu-e2e-[a-z0-9]{6}$/;
-const INIT_INSTANCE_LINE_RE = /hapsu init (hapsu-e2e-[a-z0-9]{6})\b/;
+export const E2E_INSTANCE_RE = /^hapsu-e2e[a-z0-9]{6}$/;
+const INIT_INSTANCE_LINE_RE = /hapsu init (hapsu-e2e[a-z0-9]{6})\b/;
 
 export interface CliResult {
   readonly code: number;
@@ -48,7 +54,7 @@ export interface CliRunOptions {
 
 export type CliRunner = (args: readonly string[], options: CliRunOptions) => Promise<CliResult>;
 
-/** Extracts `hapsu-e2e-<6 chars>` from `hapsu init` progress output on stderr. */
+/** Extracts `hapsu-e2e<6 chars>` from `hapsu init` progress output on stderr. */
 export function extractInitInstanceName(text: string): string | null {
   const m = INIT_INSTANCE_LINE_RE.exec(text);
   return m?.[1] ?? null;
@@ -357,7 +363,7 @@ export async function listRegistryImages(
       !image.tags.every((tag) => typeof tag === "string")
     )
       throw new Error("registry images: malformed image");
-    if (!belongsToInstance(image.name.split("/").pop() ?? "", instance)) return [];
+    if (!belongsToWorkerResource(image.name.split("/").pop() ?? "", instance)) return [];
     return image.tags.length
       ? image.tags.map((tag) => `image       ${image.name}:${tag}`)
       : [`image       ${image.name}`];
@@ -397,37 +403,43 @@ export async function listInstanceResources(
     ]).catch((err: unknown) => {
       throw new Error(redactor.scrubText(err instanceof Error ? err.message : String(err)));
     });
+  const names = instanceNames(instance);
+  const exactStreams = new Set<string>(TABLES.map((t) => names.stream[t]));
+  const exactSinks = new Set<string>(TABLES.map((t) => names.sink[t]));
+  const exactPipelines = new Set<string>(TABLES.map((t) => names.pipeline[t]));
+  const exactWorkers = new Set<string>(APPS.map((a) => names.worker[a]));
+  const exactWorkflows = new Set<string>(names.workflows);
   const found: string[] = [];
   for (const b of buckets) {
-    if (belongsToInstance(b, instance)) {
+    if (b === names.bucket) {
       found.push(`bucket      ${b}`);
     }
   }
-  for (const [label, items] of [
-    ["pipeline", pipelines],
-    ["sink", sinks],
-    ["stream", streams],
+  for (const [label, items, exact] of [
+    ["pipeline", pipelines, exactPipelines],
+    ["sink", sinks, exactSinks],
+    ["stream", streams, exactStreams],
   ] as const) {
     for (const item of items) {
-      if (typeof item.name === "string" && belongsToInstance(item.name, instance)) {
+      if (typeof item.name === "string" && exact.has(item.name)) {
         found.push(`${label.padEnd(11)} ${item.name}`);
       }
     }
   }
   for (const w of workers ?? []) {
-    if (belongsToInstance(w, instance)) {
+    if (exactWorkers.has(w)) {
       found.push(`worker      ${w}`);
     }
   }
   for (const wf of workflows) {
-    if (typeof wf.name === "string" && belongsToInstance(wf.name, instance)) {
+    if (typeof wf.name === "string" && exactWorkflows.has(wf.name)) {
       found.push(`workflow    ${wf.name}`);
     }
   }
   const matchingNsIds = new Set<string>();
   for (const ns of namespaces) {
-    const matchesScript = typeof ns.script === "string" && belongsToInstance(ns.script, instance);
-    const matchesName = typeof ns.name === "string" && belongsToInstance(ns.name, instance);
+    const matchesScript = typeof ns.script === "string" && exactWorkers.has(ns.script);
+    const matchesName = typeof ns.name === "string" && belongsToWorkerResource(ns.name, instance);
     if (matchesScript || matchesName) {
       if (typeof ns.id === "string") matchingNsIds.add(ns.id);
       found.push(`do-namespace ${ns.name || `${ns.script ?? "?"}/${ns.class ?? "?"}`}`);
@@ -436,7 +448,7 @@ export async function listInstanceResources(
   for (const app of apps ?? []) {
     const nsId = app.durable_objects?.namespace_id;
     const matchesNs = typeof nsId === "string" && matchingNsIds.has(nsId);
-    const matchesName = typeof app.name === "string" && belongsToInstance(app.name, instance);
+    const matchesName = typeof app.name === "string" && belongsToWorkerResource(app.name, instance);
     if (matchesNs || matchesName) {
       found.push(`container   ${app.name ?? app.id ?? "unknown"}`);
     }

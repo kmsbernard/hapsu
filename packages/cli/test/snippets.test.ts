@@ -1,0 +1,117 @@
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { instanceNames } from "../src/cf/naming.ts";
+import { snippets } from "../src/cf/snippets.ts";
+
+const REPO = fileURLToPath(new URL("../../..", import.meta.url));
+const WRITE_KEY = "hk_test_0123456789abcdef";
+const INGEST = "https://hapsu-demo-ingest.example.workers.dev";
+const INGEST_HOST = "hapsu-demo-ingest.example.workers.dev";
+const names = instanceNames("hapsu-demo");
+
+function render(ingest = INGEST): string {
+  return snippets({
+    ingest,
+    mcp: "https://hapsu-demo-mcp.example.workers.dev/mcp",
+    writeKey: WRITE_KEY,
+    mcpToken: "t".repeat(40),
+    names,
+  });
+}
+
+describe("hapsu init Mixpanel snippets", () => {
+  it.each([INGEST, `${INGEST}/`])(
+    "React Native passes serverURL without a trailing slash (%s)",
+    (ingest) => {
+      const out = render(ingest);
+      expect(out).toContain("Mixpanel React Native (mixpanel-react-native");
+      expect(out).toContain(`new Mixpanel("${WRITE_KEY}", true, true);`);
+      expect(out).toContain(`await mixpanel.init(false, {}, "${INGEST}", false);`);
+      const section = out.slice(out.indexOf("Mixpanel React Native"), out.indexOf("Mixpanel Web"));
+      expect(section).not.toContain(`"${INGEST}/"`);
+    },
+  );
+
+  it("Web passes api_host with the ingest URL", () => {
+    const out = render();
+    expect(out).toContain("Mixpanel Web (mixpanel-browser)");
+    expect(out).toContain(`mixpanel.init("${WRITE_KEY}", { api_host: "${INGEST}" })`);
+  });
+
+  it.each([INGEST, `${INGEST}/`, `http://${INGEST_HOST}`])(
+    "Python BufferedConsumer gets the bare host with no scheme (%s)",
+    (ingest) => {
+      const out = render(ingest);
+      expect(out).toContain("Mixpanel Python (mixpanel");
+      expect(out).toContain(
+        `mp = Mixpanel("${WRITE_KEY}", consumer=BufferedConsumer(api_host="${INGEST_HOST}"))`,
+      );
+      expect(out).not.toMatch(/api_host="https?:\/\//);
+    },
+  );
+});
+
+describe("hapsu init credential rotation note", () => {
+  const out = render();
+
+  it("uses npx wrangler so no global install is needed", () => {
+    expect(out).toContain(
+      `npx wrangler secret put INGEST_WRITE_KEYS --name ${names.worker.ingest}`,
+    );
+    expect(out).toContain(`npx wrangler secret put MCP_AUTH_TOKENS --name ${names.worker.mcp}`);
+    expect(out).not.toMatch(/^\s+wrangler secret put/m);
+  });
+
+  it("warns that INGEST_WRITE_KEYS replaces the whole map", () => {
+    expect(out).toContain("INGEST_WRITE_KEYS replaces the whole map");
+    expect(out).toContain("paste every key you still use");
+  });
+
+  it("links the operations rotation runbook", () => {
+    expect(out).toContain(
+      "https://github.com/kmsbernard/hapsu/blob/main/docs/guides/operations.md#3-credential-rotation-runbook",
+    );
+    expect(readFileSync(`${REPO}docs/guides/operations.md`, "utf8")).toContain(
+      "## 3. Credential Rotation Runbook",
+    );
+  });
+});
+
+describe("packages/cli/README.md", () => {
+  const readme = readFileSync(`${REPO}packages/cli/README.md`, "utf8");
+
+  it("shows the real queue-delete-user syntax", () => {
+    expect(readme).not.toContain("--user-id");
+    expect(readme).toContain(
+      "npx hapsu queue-delete-user <user-id> --project <project-id> --bucket <instance>",
+    );
+  });
+
+  it("lists import posthog", () => {
+    expect(readme).toContain("npx hapsu import posthog");
+  });
+
+  it("names Mixpanel among the supported SDKs", () => {
+    expect(readme).toMatch(/Segment.*PostHog.*Mixpanel/);
+  });
+
+  it("links every guide with a clickable URL to a file that exists", () => {
+    const prefix = "https://github.com/kmsbernard/hapsu/blob/main/";
+    const links = [
+      ...readme.matchAll(/\]\((https:\/\/github\.com\/kmsbernard\/hapsu\/blob\/main\/[^)]+)\)/g),
+    ].map((m) => m[1] as string);
+    for (const guide of [
+      "getting-started.md",
+      "sdks.md",
+      "sql-guide.md",
+      "operations.md",
+      "privacy-security-gdpr.md",
+    ]) {
+      expect(links).toContain(`${prefix}docs/guides/${guide}`);
+    }
+    for (const link of links) {
+      expect(existsSync(`${REPO}${link.slice(prefix.length)}`), link).toBe(true);
+    }
+  });
+});

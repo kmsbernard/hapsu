@@ -26,7 +26,7 @@ import {
 import { type FakeIoOptions, run } from "./helpers.ts";
 
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
-const NAME = "hapsu-t1-abc123";
+const NAME = "hapsu-t1abc123";
 const N = instanceNames(NAME);
 
 describe("request deadlines", () => {
@@ -759,7 +759,9 @@ describe("cf init & teardown resilience with FakeCloudflare", () => {
       return fake.fetch(input, init);
     };
 
-    const res = await runCf(fake, ["teardown", "--name", NAME, "--yes"], { fetch: flakyFetch });
+    const res = await runCf(fake, ["teardown", "--name", NAME, "--yes", "--allow-non-disposable"], {
+      fetch: flakyFetch,
+    });
     expect(res.code).toBe(0);
     expect(res.stderr).not.toContain("FAILED");
     expect(listImageFails).toBeGreaterThanOrEqual(2);
