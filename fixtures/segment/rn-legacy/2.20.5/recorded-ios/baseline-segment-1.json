@@ -1,0 +1,36 @@
+{
+  "format": 2,
+  "scenario": "baseline-segment",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-legacy",
+    "package": "@segment/analytics-react-native",
+    "version": "2.20.5",
+    "device": "ios"
+  },
+  "received_at": "2026-12-09T16:03:46.667Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "GET",
+    "path": "/v1/projects/FAKE_WRITE_KEY_rn/settings",
+    "query": "",
+    "headers": {
+      "user-agent": "HapsuRNRecorder/1 CFNetwork/3896.200.61 Darwin/27.2.0"
+    },
+    "body_base64": "",
+    "body_text": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "integrations": {
+        "Segment.io": {}
+      }
+    }
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "calls": [
+    {
+      "marker": "segment-android#1",
+      "kind": "page"
+    },
+    {
+      "marker": "segment-android#2",
+      "kind": "page"
+    },
+    {
+      "kind": "identify",
+      "user": "synthetic-web-user",
+      "edge": true
+    },
+    {
+      "marker": "segment-android#3",
+      "kind": "page"
+    },
+    {
+      "marker": "segment-android#4",
+      "kind": "page"
+    },
+    {
+      "marker": "segment-android#5",
+      "kind": "track",
+      "name": "Synthetic Anonymous"
+    },
+    {
+      "kind": "identify",
+      "user": "synthetic-web-user",
+      "edge": true
+    },
+    {
+      "kind": "group"
+    },
+    {
+      "marker": "segment-android#6",
+      "kind": "track",
+      "name": "Synthetic Identified",
+      "user": "synthetic-web-user"
+    },
+    {
+      "marker": "segment-android#7",
+      "kind": "page"
+    }
+  ]
+}

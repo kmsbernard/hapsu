@@ -1,7 +1,7 @@
-import rnAndroid from "../../../fixtures/segment/rn-android/2.24.2/recorded-android/baseline-segment-1.json" with {
+import rnAndroid from "../../../fixtures/segment/rn-android/2.24.2/recorded-android/baseline-segment-2.json" with {
   type: "json",
 };
-import rnIos from "../../../fixtures/segment/rn-ios/2.24.2/recorded-ios/baseline-segment-1.json" with {
+import rnIos from "../../../fixtures/segment/rn-ios/2.24.2/recorded-ios/baseline-segment-2.json" with {
   type: "json",
 };
 import web from "../../../fixtures/segment/web/1.84.4/recorded/segment-android-19.json" with {

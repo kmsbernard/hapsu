@@ -9,7 +9,7 @@
     "package": "mixpanel-react-native",
     "version": "4.1.0"
   },
-  "received_at": "2026-12-06T13:57:24.645Z",
+  "received_at": "2026-12-09T12:53:09.580Z",
   "client_ip": "192.0.2.10",
   "request": {
     "method": "POST",
@@ -19,17 +19,14 @@
       "content-type": "application/x-www-form-urlencoded",
       "user-agent": "okhttp/4.9.2"
     },
-    "body_base64": "ZGF0YT0lNUIlN0IlMjIlMjRtcF9tZXRhZGF0YSUyMiUzQSU3QiUyMiUyNG1wX2V2ZW50X2lkJTIyJTNBJTIyMWRlOGY2ZmYxOTQ3MGE2MiUyMiUyQyUyMiUyNG1wX3Nlc3Npb25faWQlMjIlM0ElMjIwMzkxZWVjOWYzOWI1ZWZiJTIyJTJDJTIyJTI0bXBfc2Vzc2lvbl9zZXFfaWQlMjIlM0EwJTJDJTIyJTI0bXBfc2Vzc2lvbl9zdGFydF9zZWMlMjIlM0ExNzk2NTY1NDQ0JTdEJTJDJTIyJTI0dG9rZW4lMjIlM0ElMjJGQUtFX01JWFBBTkVMX1RPS0VOX3JuMDAwMDAwMDAwMSUyMiUyQyUyMiUyNHRpbWUlMjIlM0ExNzk2NTY1NDQ0MTM2JTJDJTIyJTI0c2V0JTIyJTNBJTdCJTIyY29tcGFueSUyMiUzQSU1QiUyMmFjbWUlMjIlNUQlN0QlMkMlMjIlMjRkaXN0aW5jdF9pZCUyMiUzQSUyMnJuLW1wLXVzZXItMSUyMiUyQyUyMiUyNGRldmljZV9pZCUyMiUzQSUyMjRlMTkwOWZmLTRlOTUtNDgzNC1iOTg5LTdjZmRlMDU2OTQ5NyUyMiUyQyUyMiUyNHVzZXJfaWQlMjIlM0ElMjJybi1tcC11c2VyLTElMjIlN0QlNUQ=",
-    "body_text": "data=%5B%7B%22%24mp_metadata%22%3A%7B%22%24mp_event_id%22%3A%221de8f6ff19470a62%22%2C%22%24mp_session_id%22%3A%220391eec9f39b5efb%22%2C%22%24mp_session_seq_id%22%3A0%2C%22%24mp_session_start_sec%22%3A1796565444%7D%2C%22%24token%22%3A%22FAKE_MIXPANEL_TOKEN_rn0000000001%22%2C%22%24time%22%3A1796565444136%2C%22%24set%22%3A%7B%22company%22%3A%5B%22acme%22%5D%7D%2C%22%24distinct_id%22%3A%22rn-mp-user-1%22%2C%22%24device_id%22%3A%224e1909ff-4e95-4834-b989-7cfde0569497%22%2C%22%24user_id%22%3A%22rn-mp-user-1%22%7D%5D"
+    "body_base64": "ZGF0YT0lNUIlN0IlMjIlMjRtcF9tZXRhZGF0YSUyMiUzQSU3QiUyMiUyNG1wX2V2ZW50X2lkJTIyJTNBJTIyMWViMzk1NDcyN2IxMGE3YyUyMiUyQyUyMiUyNG1wX3Nlc3Npb25faWQlMjIlM0ElMjIyMGJiN2UwMTJkMDEwNGVlJTIyJTJDJTIyJTI0bXBfc2Vzc2lvbl9zZXFfaWQlMjIlM0EwJTJDJTIyJTI0bXBfc2Vzc2lvbl9zdGFydF9zZWMlMjIlM0ExNzk2ODIwNzg5JTdEJTJDJTIyJTI0dG9rZW4lMjIlM0ElMjJGQUtFX01JWFBBTkVMX1RPS0VOX3JuMDAwMDAwMDAwMSUyMiUyQyUyMiUyNHRpbWUlMjIlM0ExNzk2ODIwNzg4OTY1JTJDJTIyJTI0c2V0JTIyJTNBJTdCJTIyY29tcGFueSUyMiUzQSU1QiUyMmFjbWUlMjIlNUQlN0QlMkMlMjIlMjRkaXN0aW5jdF9pZCUyMiUzQSUyMnJuLW1wLXVzZXItMSUyMiUyQyUyMiUyNGRldmljZV9pZCUyMiUzQSUyMjBkMmZlYTQ3LTgwZDMtNGQzYy05MjM2LTcyZWIxODI5YTI0NiUyMiUyQyUyMiUyNHVzZXJfaWQlMjIlM0ElMjJybi1tcC11c2VyLTElMjIlN0QlNUQ=",
+    "body_text": "data=%5B%7B%22%24mp_metadata%22%3A%7B%22%24mp_event_id%22%3A%221eb3954727b10a7c%22%2C%22%24mp_session_id%22%3A%2220bb7e012d0104ee%22%2C%22%24mp_session_seq_id%22%3A0%2C%22%24mp_session_start_sec%22%3A1796820789%7D%2C%22%24token%22%3A%22FAKE_MIXPANEL_TOKEN_rn0000000001%22%2C%22%24time%22%3A1796820788965%2C%22%24set%22%3A%7B%22company%22%3A%5B%22acme%22%5D%7D%2C%22%24distinct_id%22%3A%22rn-mp-user-1%22%2C%22%24device_id%22%3A%220d2fea47-80d3-4d3c-9236-72eb1829a246%22%2C%22%24user_id%22%3A%22rn-mp-user-1%22%7D%5D"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json"
     },
-    "body": {
-      "status": 1,
-      "error": null
-    }
+    "body": 1
   }
 }

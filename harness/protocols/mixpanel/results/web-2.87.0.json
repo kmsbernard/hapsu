@@ -4,7 +4,7 @@
   "happy_path": {
     "recordings": [
       {
-        "fixture": "mixpanel-desktop.json",
+        "scenario": "mixpanel-desktop",
         "sdk": "mixpanel-browser",
         "version": "2.87.0",
         "mode": "mixpanel",
@@ -22,7 +22,7 @@
         "scenarios_with_events": 12
       },
       {
-        "fixture": "mixpanel-batching-desktop.json",
+        "scenario": "mixpanel-batching-desktop",
         "sdk": "mixpanel-browser",
         "version": "2.87.0",
         "mode": "mixpanel-batching",
@@ -40,7 +40,7 @@
         "scenarios_with_events": 12
       },
       {
-        "fixture": "mixpanel-iphone.json",
+        "scenario": "mixpanel-iphone",
         "sdk": "mixpanel-browser",
         "version": "2.87.0",
         "mode": "mixpanel",
@@ -58,7 +58,7 @@
         "scenarios_with_events": 12
       },
       {
-        "fixture": "mixpanel-batching-iphone.json",
+        "scenario": "mixpanel-batching-iphone",
         "sdk": "mixpanel-browser",
         "version": "2.87.0",
         "mode": "mixpanel-batching",
@@ -76,7 +76,7 @@
         "scenarios_with_events": 12
       },
       {
-        "fixture": "mixpanel-android.json",
+        "scenario": "mixpanel-android",
         "sdk": "mixpanel-browser",
         "version": "2.87.0",
         "mode": "mixpanel",
@@ -94,7 +94,7 @@
         "scenarios_with_events": 12
       },
       {
-        "fixture": "mixpanel-batching-android.json",
+        "scenario": "mixpanel-batching-android",
         "sdk": "mixpanel-browser",
         "version": "2.87.0",
         "mode": "mixpanel-batching",
@@ -116,6 +116,16 @@
   "aux_calls": {},
   "unknown_requests": [],
   "retry_table": {
+    "mixpanel:200-status-0": {
+      "attempts": 1,
+      "statuses": [200],
+      "delays_s": []
+    },
+    "mixpanel:200-status-0:first-only": {
+      "attempts": 1,
+      "statuses": [200],
+      "delays_s": []
+    },
     "mixpanel:400": {
       "attempts": 1,
       "statuses": [400],
@@ -186,6 +196,16 @@
       "statuses": [0],
       "delays_s": []
     },
+    "mixpanel-batching:200-status-0": {
+      "attempts": 1,
+      "statuses": [200],
+      "delays_s": []
+    },
+    "mixpanel-batching:200-status-0:first-only": {
+      "attempts": 1,
+      "statuses": [200],
+      "delays_s": []
+    },
     "mixpanel-batching:400": {
       "attempts": 1,
       "statuses": [400],
@@ -216,20 +236,32 @@
       "statuses": [413],
       "delays_s": []
     },
+    "mixpanel-batching:413-batch": {
+      "attempts": 3,
+      "statuses": [413, 413, 413],
+      "delays_s": [0.26, 0],
+      "event_counts": [2, 1, 1]
+    },
+    "mixpanel-batching:413-batch:first-only": {
+      "attempts": 3,
+      "statuses": [413, 200, 200],
+      "delays_s": [0.25, 0],
+      "event_counts": [2, 1, 1]
+    },
     "mixpanel-batching:429": {
       "attempts": 4,
       "statuses": [429, 429, 429, 429],
-      "delays_s": [0.51, 1.02, 2.02]
+      "delays_s": [0.5, 1.01, 2.01]
     },
     "mixpanel-batching:429:first-only": {
       "attempts": 2,
       "statuses": [429, 200],
-      "delays_s": [0.51]
+      "delays_s": [0.5]
     },
     "mixpanel-batching:429+Retry-After": {
       "attempts": 4,
       "statuses": [429, 429, 429, 429],
-      "delays_s": [0.51, 1.01, 2.01]
+      "delays_s": [0.51, 1.01, 2]
     },
     "mixpanel-batching:429+Retry-After:first-only": {
       "attempts": 2,
@@ -244,7 +276,7 @@
     "mixpanel-batching:503:first-only": {
       "attempts": 2,
       "statuses": [503, 200],
-      "delays_s": [0.51]
+      "delays_s": [0.5]
     },
     "mixpanel-batching:drop": {
       "attempts": 1,
@@ -258,6 +290,40 @@
     }
   },
   "fault_scenarios": [
+    {
+      "id": "mixpanel-200-status-0",
+      "case_key": "200-status-0",
+      "protocol": "mixpanel",
+      "variant": "mixpanel",
+      "planned_attempts": -1,
+      "status": 200,
+      "planned_body": {
+        "status": 0,
+        "error": "invalid token"
+      },
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [200],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-200-status-0-first-only",
+      "case_key": "200-status-0",
+      "protocol": "mixpanel",
+      "variant": "mixpanel",
+      "planned_attempts": 1,
+      "status": 200,
+      "planned_body": {
+        "status": 0,
+        "error": "invalid token"
+      },
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [200],
+      "delays_s": []
+    },
     {
       "id": "mixpanel-400",
       "protocol": "mixpanel",
@@ -427,6 +493,40 @@
       "delays_s": []
     },
     {
+      "id": "mixpanel-batching-200-status-0",
+      "case_key": "200-status-0",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": -1,
+      "status": 200,
+      "planned_body": {
+        "status": 0,
+        "error": "invalid token"
+      },
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [200],
+      "delays_s": []
+    },
+    {
+      "id": "mixpanel-batching-200-status-0-first-only",
+      "case_key": "200-status-0",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": 1,
+      "status": 200,
+      "planned_body": {
+        "status": 0,
+        "error": "invalid token"
+      },
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 1,
+      "statuses": [200],
+      "delays_s": []
+    },
+    {
       "id": "mixpanel-batching-400",
       "protocol": "mixpanel",
       "variant": "mixpanel-batching",
@@ -499,6 +599,36 @@
       "delays_s": []
     },
     {
+      "id": "mixpanel-batching-413-batch",
+      "case_key": "413-batch",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": -1,
+      "status": 413,
+      "planned_events": 2,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 3,
+      "statuses": [413, 413, 413],
+      "event_counts": [2, 1, 1],
+      "delays_s": [0.26, 0]
+    },
+    {
+      "id": "mixpanel-batching-413-batch-first-only",
+      "case_key": "413-batch",
+      "protocol": "mixpanel",
+      "variant": "mixpanel-batching",
+      "planned_attempts": 1,
+      "status": 413,
+      "planned_events": 2,
+      "retry_after": null,
+      "action": "answer",
+      "attempts": 3,
+      "statuses": [413, 200, 200],
+      "event_counts": [2, 1, 1],
+      "delays_s": [0.25, 0]
+    },
+    {
       "id": "mixpanel-batching-429",
       "protocol": "mixpanel",
       "variant": "mixpanel-batching",
@@ -508,7 +638,7 @@
       "action": "answer",
       "attempts": 4,
       "statuses": [429, 429, 429, 429],
-      "delays_s": [0.51, 1.02, 2.02]
+      "delays_s": [0.5, 1.01, 2.01]
     },
     {
       "id": "mixpanel-batching-429-first-only",
@@ -520,7 +650,7 @@
       "action": "answer",
       "attempts": 2,
       "statuses": [429, 200],
-      "delays_s": [0.51]
+      "delays_s": [0.5]
     },
     {
       "id": "mixpanel-batching-429-ra",
@@ -532,7 +662,7 @@
       "action": "answer",
       "attempts": 4,
       "statuses": [429, 429, 429, 429],
-      "delays_s": [0.51, 1.01, 2.01]
+      "delays_s": [0.51, 1.01, 2]
     },
     {
       "id": "mixpanel-batching-429-ra-first-only",
@@ -568,7 +698,7 @@
       "action": "answer",
       "attempts": 2,
       "statuses": [503, 200],
-      "delays_s": [0.51]
+      "delays_s": [0.5]
     },
     {
       "id": "mixpanel-batching-drop",
@@ -600,11 +730,11 @@
     "protocols": ["mixpanel"],
     "profiles": ["desktop", "iphone", "android"],
     "recordings": 6,
-    "fault_scenarios": 28
+    "fault_scenarios": 34
   },
   "recordings": [
     {
-      "fixture": "mixpanel-desktop.json",
+      "scenario": "mixpanel-desktop",
       "sdk": "mixpanel-browser",
       "version": "2.87.0",
       "mode": "mixpanel",
@@ -622,7 +752,7 @@
       "scenarios_with_events": 12
     },
     {
-      "fixture": "mixpanel-batching-desktop.json",
+      "scenario": "mixpanel-batching-desktop",
       "sdk": "mixpanel-browser",
       "version": "2.87.0",
       "mode": "mixpanel-batching",
@@ -640,7 +770,7 @@
       "scenarios_with_events": 12
     },
     {
-      "fixture": "mixpanel-iphone.json",
+      "scenario": "mixpanel-iphone",
       "sdk": "mixpanel-browser",
       "version": "2.87.0",
       "mode": "mixpanel",
@@ -658,7 +788,7 @@
       "scenarios_with_events": 12
     },
     {
-      "fixture": "mixpanel-batching-iphone.json",
+      "scenario": "mixpanel-batching-iphone",
       "sdk": "mixpanel-browser",
       "version": "2.87.0",
       "mode": "mixpanel-batching",
@@ -676,7 +806,7 @@
       "scenarios_with_events": 12
     },
     {
-      "fixture": "mixpanel-android.json",
+      "scenario": "mixpanel-android",
       "sdk": "mixpanel-browser",
       "version": "2.87.0",
       "mode": "mixpanel",
@@ -694,7 +824,7 @@
       "scenarios_with_events": 12
     },
     {
-      "fixture": "mixpanel-batching-android.json",
+      "scenario": "mixpanel-batching-android",
       "sdk": "mixpanel-browser",
       "version": "2.87.0",
       "mode": "mixpanel-batching",

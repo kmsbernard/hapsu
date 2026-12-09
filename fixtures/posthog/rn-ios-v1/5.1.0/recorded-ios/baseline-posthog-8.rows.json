@@ -1,0 +1,77 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25a3c-5ad1-7990-9b1f-b43303b80f3b",
+      "received_at": "2026-12-09T09:57:15.209000Z",
+      "sent_at": "2026-12-09T09:57:15.207000Z",
+      "occurred_at": "2026-12-09T09:57:14.579000Z",
+      "original_at": "2026-12-09T09:57:14.577000Z",
+      "time_basis": "corrected",
+      "event_kind": "group",
+      "event_name": "$groupidentify",
+      "distinct_id": "rn-ph-user-1",
+      "distinct_id_kind": "unknown",
+      "session_id": "01a25a3c-41da-7f4a-8dd1-82378c0790e4",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "$recording_status": "disabled"
+      },
+      "traits": {
+        "name": "Acme",
+        "employees": 11,
+        "hapsu_step": "baseline-posthog#6"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "current_view_name": "Home",
+          "groups": {
+            "company": "acme"
+          },
+          "group_type": "company",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "Simulator iOS"
+        },
+        "locale": "en-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "5.1.0"
+        },
+        "groupId": "acme"
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "5.1.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

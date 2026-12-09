@@ -2,30 +2,32 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "ajs-next-1795967377100-5a2a2505-baba-4993-ac66-b319a931639c",
-      "received_at": "2026-11-29T15:50:00.000000Z",
-      "sent_at": "2026-11-29T15:49:37.101000Z",
-      "occurred_at": "2026-11-29T15:49:59.999000Z",
-      "original_at": "2026-11-29T15:49:37.100000Z",
+      "event_id": "ajs-next-1796819475497-83196af7-3775-4112-b73a-605706a29a90",
+      "received_at": "2026-12-09T12:31:15.500000Z",
+      "sent_at": "2026-12-09T12:31:15.498000Z",
+      "occurred_at": "2026-12-09T12:31:15.499000Z",
+      "original_at": "2026-12-09T12:31:15.497000Z",
       "time_basis": "corrected",
       "event_kind": "track",
       "event_name": "Synthetic Anonymous",
       "page_host": "127.0.0.1",
       "page_path": "/spa",
       "referrer_host": "localhost",
-      "distinct_id": "610d5fcf-5a2a-4505-baba-c993ec66b319",
+      "distinct_id": "d2c4e8b5-8319-4af7-b775-a112373a6057",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "610d5fcf-5a2a-4505-baba-c993ec66b319",
+      "anonymous_id": "d2c4e8b5-8319-4af7-b775-a112373a6057",
       "platform": "web",
       "country_code": "KR",
-      "properties": {},
+      "properties": {
+        "hapsu_step": "segment-iphone#5"
+      },
       "context": {
         "page": {
           "path": "/spa",
-          "referrer": "http://localhost:18765/",
+          "referrer": "http://localhost:53987/",
           "search": "?step=2",
           "title": "Fixture SPA",
-          "url": "http://127.0.0.1:18765/spa?step=2"
+          "url": "http://127.0.0.1:53987/spa?step=2"
         },
         "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
         "locale": "en-US",

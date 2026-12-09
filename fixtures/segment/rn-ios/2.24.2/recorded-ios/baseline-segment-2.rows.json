@@ -2,25 +2,26 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "2c383718-448d-4162-87be-f084e989a88c",
-      "received_at": "2026-11-29T09:44:11.956000Z",
-      "sent_at": "2026-11-29T09:44:11.954000Z",
-      "occurred_at": "2026-11-29T09:44:11.130000Z",
-      "original_at": "2026-11-29T09:44:11.128000Z",
+      "event_id": "79249a63-fb12-4c40-90ed-28328378942c",
+      "received_at": "2026-12-09T15:11:36.721000Z",
+      "sent_at": "2026-12-09T15:11:36.719000Z",
+      "occurred_at": "2026-12-09T15:11:35.948000Z",
+      "original_at": "2026-12-09T15:11:35.946000Z",
       "time_basis": "corrected",
-      "event_kind": "screen",
-      "event_name": "$screen",
-      "view_name": "Home",
-      "distinct_id": "8296bf22-6551-4de2-8429-959bea4ea6ca",
+      "event_kind": "track",
+      "event_name": "Application Opened",
+      "distinct_id": "42653f88-2839-443e-88aa-8ea3a4777657",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "8296bf22-6551-4de2-8429-959bea4ea6ca",
+      "anonymous_id": "42653f88-2839-443e-88aa-8ea3a4777657",
       "platform": "ios",
       "os_name": "ios",
       "os_version": "27.2",
       "app_version": "1.0.0",
       "country_code": "KR",
       "properties": {
-        "tab": "feed"
+        "from_background": false,
+        "version": "1.0.0",
+        "build": "1"
       },
       "context": {
         "app": {
@@ -30,7 +31,7 @@
           "version": "1.0.0"
         },
         "device": {
-          "id": "F645E544-9CE1-4DD9-8631-7928C516B150",
+          "id": "C562A1A7-FB00-45E6-A626-132153597D7B",
           "manufacturer": "Apple",
           "model": "arm64",
           "name": "iPhone",
@@ -54,7 +55,82 @@
           "height": 874
         },
         "timezone": "Asia/Seoul",
-        "instanceId": "6d4557cb-a45c-4571-a816-9601102d0941",
+        "instanceId": "0258ffad-fe7c-4333-8202-43d20e0e225e",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.24.2",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "600ff6be-eca0-46be-9398-b00c3f53ed2d",
+      "received_at": "2026-12-09T15:11:36.721000Z",
+      "sent_at": "2026-12-09T15:11:36.719000Z",
+      "occurred_at": "2026-12-09T15:11:36.111000Z",
+      "original_at": "2026-12-09T15:11:36.109000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Order Completed",
+      "distinct_id": "42653f88-2839-443e-88aa-8ea3a4777657",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "42653f88-2839-443e-88aa-8ea3a4777657",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "order_id": "o-1",
+        "revenue": 19.99,
+        "currency": "KRW",
+        "items": [
+          {
+            "sku": "s-1"
+          }
+        ],
+        "note": "한글 😀",
+        "hapsu_step": "baseline-segment#1"
+      },
+      "context": {
+        "app": {
+          "build": "1",
+          "name": "Hapsu RN Recorder",
+          "namespace": "dev.hapsu.rnrecorder",
+          "version": "1.0.0"
+        },
+        "device": {
+          "id": "C562A1A7-FB00-45E6-A626-132153597D7B",
+          "manufacturer": "Apple",
+          "model": "arm64",
+          "name": "iPhone",
+          "type": "ios"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.24.2"
+        },
+        "locale": "en-KR",
+        "network": {
+          "cellular": false,
+          "wifi": true
+        },
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "0258ffad-fe7c-4333-8202-43d20e0e225e",
         "hapsu": {
           "geo": {
             "region": "Seoul",

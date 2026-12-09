@@ -1,0 +1,29 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "r1:6e7f867c-d139-4a39-b983-2b394185c2f7",
+      "received_at": "2026-12-09T12:39:43.700000Z",
+      "occurred_at": "2026-12-09T12:39:43.700000Z",
+      "time_basis": "received",
+      "event_kind": "group",
+      "event_name": "$groupidentify",
+      "distinct_id": "$group:[\"company\",\"synthetic-web-group\"]",
+      "distinct_id_kind": "group",
+      "platform": "unknown",
+      "properties": {},
+      "traits": {
+        "plan": "example"
+      },
+      "context": {
+        "groupId": "synthetic-web-group",
+        "hapsu": {
+          "group_type": "company"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

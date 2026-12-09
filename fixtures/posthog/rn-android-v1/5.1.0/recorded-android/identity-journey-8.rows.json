@@ -1,0 +1,69 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25a84-0efa-7560-8cd4-ddef0d038c8a",
+      "received_at": "2026-12-09T11:15:34.119000Z",
+      "sent_at": "2026-12-09T11:15:34.371000Z",
+      "occurred_at": "2026-12-09T11:15:33.502000Z",
+      "original_at": "2026-12-09T11:15:33.754000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "after_reset",
+      "distinct_id": "01a25a84-0c82-7a55-947a-686a8124c105",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a25a84-0c82-7a55-947a-686a8124c105",
+      "session_id": "01a25a84-0efa-7fb8-b376-8493ac5f9764",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "hapsu_step": "identity-journey#13",
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Google",
+          "name": "sdk_gphone64_arm64"
+        },
+        "locale": "en-US",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 411.42857142857144,
+          "height": 914.2857142857143
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "5.1.0"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "5.1.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

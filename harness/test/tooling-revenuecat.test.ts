@@ -121,13 +121,14 @@ describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
       expect(rcL1?.readiness).toBe("RUNNABLE");
       expect(rcL1?.reason).toContain("Recorded replay runnable");
       expect(mpL1?.readiness).toBe("RUNNABLE");
-      expect(mpL1?.reason).toContain("Wire-only replay runnable");
+      expect(mpL1?.reason).toContain("Recorded replay runnable");
       expect(phImportL1?.readiness).toBe("RUNNABLE");
       expect(phImportL1?.reason).toMatch(
         /^Export fixtures replay locally \(\d+ fixture\(s\): .*\b[1-9]\d* recorded\b/,
       );
       expect(hasProtocolAdapter(segmentManifest, "segment")).toBe(true);
-      expect(hasProtocolAdapter(undefined, "mixpanel")).toBe(false);
+      expect(hasProtocolAdapter(undefined, "mixpanel")).toBe(true);
+      expect(hasProtocolAdapter(undefined, "unadapted_example")).toBe(false);
       expect(rcL2?.readiness).toBe("BLOCKED_NEEDS_HUMAN");
       expect(segL2?.state).toBe("ready");
       expect(

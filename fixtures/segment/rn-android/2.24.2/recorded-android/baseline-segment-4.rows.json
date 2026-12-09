@@ -2,25 +2,28 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "dae7b7d1-6a75-469c-bb85-a97362f9e6e9",
-      "received_at": "2026-11-29T08:07:18.140000Z",
-      "sent_at": "2026-11-29T08:07:17.700000Z",
-      "occurred_at": "2026-11-29T08:07:14.972000Z",
-      "original_at": "2026-11-29T08:07:14.532000Z",
+      "event_id": "965677b6-021a-4e1e-8e4f-08ca56fe87bd",
+      "received_at": "2026-12-09T15:19:40.256000Z",
+      "sent_at": "2026-12-09T15:19:40.470000Z",
+      "occurred_at": "2026-12-09T15:19:39.610000Z",
+      "original_at": "2026-12-09T15:19:39.824000Z",
       "time_basis": "corrected",
-      "event_kind": "track",
-      "event_name": "After Identify",
+      "event_kind": "identify",
+      "event_name": "$identify",
       "distinct_id": "rn-seg-user-1",
       "distinct_id_kind": "user",
       "user_id": "rn-seg-user-1",
-      "anonymous_id": "54442244-1727-48f5-9538-e591a6a835e4",
+      "anonymous_id": "27b4ab5c-361a-48df-8ded-5f38e9b69f49",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
       "app_version": "1.0.0",
       "country_code": "KR",
-      "properties": {
-        "n": 1
+      "properties": {},
+      "traits": {
+        "email": "a@example.com",
+        "plan": "pro",
+        "hapsu_step": "baseline-segment#3"
       },
       "context": {
         "app": {
@@ -41,8 +44,8 @@
         },
         "locale": "en-US",
         "network": {
-          "cellular": false,
-          "wifi": true
+          "cellular": true,
+          "wifi": false
         },
         "os": {
           "name": "Android",
@@ -54,7 +57,7 @@
           "density": 2.625
         },
         "timezone": "Asia/Seoul",
-        "instanceId": "63aab057-8cf5-4aed-9231-32707fa49c49",
+        "instanceId": "ac2d5ea6-57ba-4082-9f71-fd0dcd5822da",
         "hapsu": {
           "geo": {
             "region": "Seoul",
@@ -68,5 +71,17 @@
       "normalization_version": 2
     }
   ],
-  "identity_edges": []
+  "identity_edges": [
+    {
+      "project_id": "proj_segment_rn",
+      "from_id": "27b4ab5c-361a-48df-8ded-5f38e9b69f49",
+      "to_id": "rn-seg-user-1",
+      "received_at": "2026-12-09T15:19:40.256000Z",
+      "occurred_at": "2026-12-09T15:19:39.610000Z",
+      "event_id": "965677b6-021a-4e1e-8e4f-08ca56fe87bd",
+      "edge_type": "identify",
+      "source_protocol": "segment",
+      "normalization_version": 2
+    }
+  ]
 }

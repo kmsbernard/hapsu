@@ -2,17 +2,17 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "78bee798-4de1-419d-a2a5-e6b7b8834219",
-      "received_at": "2026-11-29T08:05:51.364000Z",
-      "sent_at": "2026-11-29T08:05:50.837000Z",
-      "occurred_at": "2026-11-29T08:05:21.065000Z",
-      "original_at": "2026-11-29T08:05:20.538000Z",
+      "event_id": "be9df0e1-3385-40d9-a151-3ca8f09147c3",
+      "received_at": "2026-12-09T15:18:32.908000Z",
+      "sent_at": "2026-12-09T15:18:33.122000Z",
+      "occurred_at": "2026-12-09T15:18:02.835000Z",
+      "original_at": "2026-12-09T15:18:03.049000Z",
       "time_basis": "corrected",
       "event_kind": "track",
       "event_name": "Application Installed",
-      "distinct_id": "54442244-1727-48f5-9538-e591a6a835e4",
+      "distinct_id": "27b4ab5c-361a-48df-8ded-5f38e9b69f49",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "54442244-1727-48f5-9538-e591a6a835e4",
+      "anonymous_id": "27b4ab5c-361a-48df-8ded-5f38e9b69f49",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
@@ -41,8 +41,8 @@
         },
         "locale": "en-US",
         "network": {
-          "cellular": false,
-          "wifi": true
+          "cellular": true,
+          "wifi": false
         },
         "os": {
           "name": "Android",
@@ -54,7 +54,7 @@
           "density": 2.625
         },
         "timezone": "Asia/Seoul",
-        "instanceId": "63aab057-8cf5-4aed-9231-32707fa49c49",
+        "instanceId": "155d77df-6608-4231-9257-d1829ed492bb",
         "hapsu": {
           "geo": {
             "region": "Seoul",
@@ -69,17 +69,17 @@
     },
     {
       "project_id": "proj_segment_rn",
-      "event_id": "b01601a4-0adf-4e09-8aee-75cdd59df1e0",
-      "received_at": "2026-11-29T08:05:51.364000Z",
-      "sent_at": "2026-11-29T08:05:50.837000Z",
-      "occurred_at": "2026-11-29T08:05:21.125000Z",
-      "original_at": "2026-11-29T08:05:20.598000Z",
+      "event_id": "5f40e32c-a053-4317-bc8d-76a4d25bd1c1",
+      "received_at": "2026-12-09T15:18:32.908000Z",
+      "sent_at": "2026-12-09T15:18:33.122000Z",
+      "occurred_at": "2026-12-09T15:18:02.845000Z",
+      "original_at": "2026-12-09T15:18:03.059000Z",
       "time_basis": "corrected",
       "event_kind": "track",
       "event_name": "Application Opened",
-      "distinct_id": "54442244-1727-48f5-9538-e591a6a835e4",
+      "distinct_id": "27b4ab5c-361a-48df-8ded-5f38e9b69f49",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "54442244-1727-48f5-9538-e591a6a835e4",
+      "anonymous_id": "27b4ab5c-361a-48df-8ded-5f38e9b69f49",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
@@ -109,8 +109,8 @@
         },
         "locale": "en-US",
         "network": {
-          "cellular": false,
-          "wifi": true
+          "cellular": true,
+          "wifi": false
         },
         "os": {
           "name": "Android",
@@ -122,7 +122,7 @@
           "density": 2.625
         },
         "timezone": "Asia/Seoul",
-        "instanceId": "63aab057-8cf5-4aed-9231-32707fa49c49",
+        "instanceId": "155d77df-6608-4231-9257-d1829ed492bb",
         "hapsu": {
           "geo": {
             "region": "Seoul",

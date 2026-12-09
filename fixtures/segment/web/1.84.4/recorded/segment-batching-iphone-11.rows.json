@@ -2,11 +2,11 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "ajs-next-1795967378994-e0efeb6f-9746-4a95-8c99-e3198ecabef5",
-      "received_at": "2026-11-29T15:50:00.000000Z",
-      "sent_at": "2026-11-29T15:49:39.248000Z",
-      "occurred_at": "2026-11-29T15:49:59.746000Z",
-      "original_at": "2026-11-29T15:49:38.994000Z",
+      "event_id": "ajs-next-1796819477769-8d2ab17e-3a41-4a4f-bb14-7d373bc8f129",
+      "received_at": "2026-12-09T12:31:18.026000Z",
+      "sent_at": "2026-12-09T12:31:18.022000Z",
+      "occurred_at": "2026-12-09T12:31:17.773000Z",
+      "original_at": "2026-12-09T12:31:17.769000Z",
       "time_basis": "corrected",
       "event_kind": "page",
       "event_name": "$pageview",
@@ -14,26 +14,27 @@
       "page_host": "127.0.0.1",
       "page_path": "/spa",
       "referrer_host": "localhost",
-      "distinct_id": "3a86e0ef-eb6f-4746-8a95-0c99e3198eca",
+      "distinct_id": "7e588d2a-b17e-4a41-ba4f-3b147d373bc8",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "3a86e0ef-eb6f-4746-8a95-0c99e3198eca",
+      "anonymous_id": "7e588d2a-b17e-4a41-ba4f-3b147d373bc8",
       "platform": "web",
       "country_code": "KR",
       "properties": {
         "path": "/spa",
-        "referrer": "http://localhost:18765/",
+        "referrer": "http://localhost:53987/",
         "search": "?step=2",
         "title": "Fixture SPA",
-        "url": "http://127.0.0.1:18765/spa?step=2",
+        "url": "http://127.0.0.1:53987/spa?step=2",
+        "hapsu_step": "segment-batching-iphone#4",
         "name": "Synthetic SPA"
       },
       "context": {
         "page": {
           "path": "/spa",
-          "referrer": "http://localhost:18765/",
+          "referrer": "http://localhost:53987/",
           "search": "?step=2",
           "title": "Fixture SPA",
-          "url": "http://127.0.0.1:18765/spa?step=2"
+          "url": "http://127.0.0.1:53987/spa?step=2"
         },
         "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
         "locale": "en-US",

@@ -89,14 +89,14 @@ Both tables live in the `hapsu` Iceberg namespace by default (`HAPSU_NAMESPACE`)
 | `distinct_id_kind` | `string` | `NOT NULL` | `user` \| `anonymous` \| `unknown` \| `group` (`group` marks synthetic group actors from Mixpanel `/groups` and PostHog `$groupidentify` with `$<group_type>_<group_key>`). |
 | `user_id` | `string` | `NULL` | Account ID only when explicitly stated in the payload. **Do not filter on this alone** (PostHog rows are often `NULL`). |
 | `anonymous_id` | `string` | `NULL` | Anonymous ID only when explicitly stated. **Do not filter on this alone.** |
-| `session_id` | `string` | `NULL` | Session ID the client states (PostHog `$session_id`, Segment `context.sessionId`; Segment SDKs send none by default). *(Promoted column)* |
+| `session_id` | `string` | `NULL` | Session ID the client states (PostHog `$session_id`, Segment `context.sessionId`; Segment SDKs send none by default; always `NULL` on Mixpanel). *(Promoted column)* |
 | `platform` | `string` | `NOT NULL` | `ios` \| `android` \| `web` \| `server` \| `unknown`. *(Promoted column)* |
 | `os_name` | `string` | `NULL` | Lowercase device OS name (`NULL` for server events and Segment web by default). *(Promoted column)* |
 | `os_version` | `string` | `NULL` | Device OS version (`NULL` for server events). *(Promoted column)* |
 | `app_version` | `string` | `NULL` | Device app version (`NULL` for server events). *(Promoted column)* |
 | `country_code` | `string` | `NULL` | Uppercase ISO 3166-1 alpha-2 from client `request.cf.country` only (`NULL` for server events and `T1`/`XX`). *(Promoted column)* |
 | `properties` | `json` | `NOT NULL` | Business event properties JSON object (`{}` when absent). |
-| `traits` | `json` | `NULL` | Attribute updates: the group's on `group` events (Segment group traits, PostHog `$group_set`), the user's elsewhere (Segment identify traits, PostHog `$set`). |
+| `traits` | `json` | `NULL` | Attribute updates: the group's on `group` events (Segment group traits, PostHog `$group_set`, Mixpanel `/groups` `$set`), the user's elsewhere (Segment identify traits, PostHog `$set`, Mixpanel `/engage` `$set`). |
 | `context` | `json` | `NOT NULL` | Device/OS/app/locale/library/page/campaign metadata on Segment's paths (`{}` when absent). Values Hapsu defines or adds live under `hapsu.*`. `get_schema` lists every documented path. |
 | `source_protocol` | `string` | `NOT NULL` | `segment` \| `posthog` \| `mixpanel` \| `revenuecat`. |
 | `sdk_name` | `string` | `NULL` | Sending SDK library name (`NULL` for direct HTTP calls). |
@@ -287,7 +287,7 @@ WHERE __ingest_ts >= now() - INTERVAL '7 days' - INTERVAL '5 minutes'
 LIMIT 20
 ```
 
-- **Unified `context` dialect:** Both Segment and PostHog device/OS/app/screen/library/page/campaign metadata live in `context` using Segment paths (`os.name`, `os.version`, `app.version`, `app.build`, `device.manufacturer`, `device.model`, `locale`, `timezone`, `library.name`, `library.version`, `screen.width`, `screen.height`, `page.*`, `campaign.*`, and Hapsu's own values under `hapsu.*` such as `hapsu.geo.*`, `hapsu.current_view_name`, `hapsu.device_class`, `hapsu.groups`). Do **not** search `properties` for PostHog `$os`, `$app_version`, `$device_model`, etc. — they were moved to `context`.
+- **Unified `context` dialect:** Segment, PostHog, and Mixpanel device/OS/app/screen/library/page/campaign metadata live in `context` using Segment paths (`os.name`, `os.version`, `app.version`, `app.build`, `device.manufacturer`, `device.model`, `locale`, `timezone`, `library.name`, `library.version`, `screen.width`, `screen.height`, `page.*`, `campaign.*`, and Hapsu's own values under `hapsu.*` such as `hapsu.geo.*`, `hapsu.current_view_name`, `hapsu.device_class`, `hapsu.groups`, `hapsu.group_type`). Do **not** search `properties` for PostHog or Mixpanel `$os`, `$app_version` / `$app_version_string`, `$device_model` / `$model`, `$current_url`, etc. — they were moved to `context`. (Mixpanel keys without a documented context path, such as `$browser`, `$carrier`, and `$initial_referrer`, remain in `properties`.)
 - **Cheaper promoted columns:** Prefer `platform`, `os_name`, `os_version`, `app_version`, `country_code`, `view_name`, `page_host`, `page_path`, `referrer_host`, and `session_id` over parsing `context` or `properties` when available — Parquet columnar reads skip the JSON column entirely.
 
 ---
@@ -353,6 +353,119 @@ FROM (
 ) per_event
 GROUP BY project_id, event_name, store
 ORDER BY net_usd DESC
+```
+
+### Mixpanel events, profiles & groups
+
+Mixpanel ingest rows carry `source_protocol = 'mixpanel'` across `/track`, `/engage`, and `/groups` (see [Connecting SDKs](./sdks.md#mixpanel--react-native-mixpanel-react-native-410) and `get_schema`'s `mixpanel` topic):
+
+- **Endpoint mapping:** `/track` maps `$identify` → `identify`/`$identify`, `$create_alias` → `alias`/`$create_alias` (recorded only, not merged), `$mp_web_page_view` → `page`/`$pageview` (title in `context.page.title`, `view_name = NULL`, `$direct` referrer → `NULL`), mobile `$mp_page_view` → `screen`/`$screen` (`view_name` from `current_page_title`), and all other events (including SDK `$ae_*` and `$merge` events) → `track`/raw `event`. `/engage` becomes append-only `identify`/`$identify` rows (`platform = 'unknown'`, `sdk_name = NULL`, `anonymous_id = NULL`, never emits an identity edge); `/groups` becomes append-only `group`/`$groupidentify` rows (`platform = 'unknown'`, `sdk_name = NULL`, `context.hapsu.group_type = $group_key`, `context.groupId = $group_id`).
+- **Synthetic group actors & `$device:` IDs:** Mixpanel `/groups` rows use synthetic `distinct_id = '$group:["<group_key>","<group_id>"]'` with **`distinct_id_kind = 'group'`**. Always filter `distinct_id_kind <> 'group'` on user queries so synthetic group actors never count as people. Anonymous client events use `$device:<uuid>` (`distinct_id_kind = 'anonymous'`) and merge via `first_edge`. Group keys attached to `/track` events remain ordinary keys in `properties` (not `context.hapsu.groups`).
+- **Profile & group operations:** Overwrite `$set` moves into `traits` (including SDK-attached `$os`/`$browser` keys on `/engage`). Every other operation (`$set_once`, `$add`, `$append`, `$union`, `$remove`, `$unset`, `$delete`) stays in `properties` under its operation name (`$delete` is stored only, not executed).
+- **No `sent_at` & `r1:` web profile/group IDs:** Mixpanel sends no wire `sent_at`, so `sent_at` and `session_id` are always `NULL` and client clock skew cannot be corrected (`time_basis = 'client'` within `[received_at - 30 days, received_at + 5 minutes]`, else `reset_past`/`reset_future`). Unchanged `/track` resends (including web `sendBeacon` page-hide resends and RN JS-mode retries) share `$insert_id` or `h1:` `event_id` and deduplicate normally. Web `/engage` and `/groups` omit both `$insert_id` and `$time`, so each delivery receives `time_basis = 'received'` (`occurred_at = received_at`) and a fresh random **`r1:`** `event_id` — use `QUALIFY ROW_NUMBER()` to select the latest received (or earliest) attribute rather than counting `/engage` or `/groups` rows, and note that delayed retries of untimed web profile or group updates receive a newer `received_at` and can reorder apparent updates.
+
+```sql
+-- Mixpanel user events & merged active persons (last 30 days)
+WITH first_edge AS (
+  SELECT project_id, from_id, to_id
+  FROM (
+    SELECT e1.project_id, e1.from_id, e1.to_id,
+           ROW_NUMBER() OVER (
+             PARTITION BY e1.project_id, e1.from_id
+             ORDER BY e1.received_at,
+                      CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END,
+                      e1.to_id
+           ) AS rn
+    FROM hapsu.identity_edges e1
+    WHERE e1.edge_type IN ('identify', 'observed')
+      AND NOT EXISTS (
+        SELECT 1 FROM hapsu.identity_edges e2
+        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
+      )
+  ) ranked
+  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
+)
+SELECT e.project_id,
+       e.event_kind,
+       e.event_name,
+       approx_distinct(e.event_id) AS events,
+       approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS persons
+FROM hapsu.events e
+LEFT JOIN first_edge fe
+  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
+WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+  AND e.occurred_at >= now() - INTERVAL '30 days'
+  AND e.source_protocol = 'mixpanel'
+  AND e.distinct_id_kind <> 'group'
+  AND e.event_kind IN ('track', 'screen', 'page')
+GROUP BY 1, 2, 3
+ORDER BY events DESC
+```
+
+```sql
+-- Latest received matching Mixpanel group `plan` $set value in the 30-day window
+-- (delayed untimed web /groups retries receive a fresh r1: ID and newer received_at, so they can reorder apparent updates)
+SELECT project_id,
+       json_get_str(context, 'hapsu', 'group_type') AS group_type,
+       json_get_str(context, 'groupId') AS group_id,
+       occurred_at AS updated_at,
+       json_get_str(traits, 'plan') AS plan
+FROM hapsu.events
+WHERE __ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+  AND occurred_at >= now() - INTERVAL '30 days'
+  AND source_protocol = 'mixpanel'
+  AND event_kind = 'group'
+  AND json_get_str(traits, 'plan') IS NOT NULL
+QUALIFY ROW_NUMBER() OVER (
+  PARTITION BY project_id,
+               json_get_str(context, 'hapsu', 'group_type'),
+               json_get_str(context, 'groupId')
+  ORDER BY occurred_at DESC, received_at DESC
+) = 1
+ORDER BY updated_at DESC
+```
+
+```sql
+-- First-write-wins Mixpanel /engage `$set_once` attribute per merged person (last 30 days)
+WITH first_edge AS (
+  SELECT project_id, from_id, to_id
+  FROM (
+    SELECT e1.project_id, e1.from_id, e1.to_id,
+           ROW_NUMBER() OVER (
+             PARTITION BY e1.project_id, e1.from_id
+             ORDER BY e1.received_at,
+                      CASE WHEN e1.to_id LIKE 'hapsu:erased:%' THEN 0 ELSE 1 END,
+                      e1.to_id
+           ) AS rn
+    FROM hapsu.identity_edges e1
+    WHERE e1.edge_type IN ('identify', 'observed')
+      AND NOT EXISTS (
+        SELECT 1 FROM hapsu.identity_edges e2
+        WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
+      )
+  ) ranked
+  WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
+)
+SELECT e.project_id,
+       COALESCE(fe.to_id, e.distinct_id) AS person_id,
+       e.occurred_at AS first_set_at,
+       json_get_str(e.properties, '$set_once', 'first_seen') AS first_seen
+FROM hapsu.events e
+LEFT JOIN first_edge fe
+  ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
+WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+  AND e.occurred_at >= now() - INTERVAL '30 days'
+  AND e.source_protocol = 'mixpanel'
+  AND e.distinct_id_kind <> 'group'
+  AND e.event_kind = 'identify'
+  AND json_get_str(e.properties, '$set_once', 'first_seen') IS NOT NULL
+QUALIFY ROW_NUMBER() OVER (
+  PARTITION BY e.project_id, COALESCE(fe.to_id, e.distinct_id)
+  ORDER BY e.occurred_at ASC, e.received_at ASC
+) = 1
+ORDER BY first_set_at DESC
 ```
 
 ### Active users (DAU / MAU)
@@ -606,7 +719,7 @@ ORDER BY signed_up_persons DESC
 
 ### Sessions (`session_id` coverage & 30-minute inferred fallback)
 
-PostHog client SDKs normally populate `session_id`, whereas Segment SDKs send none unless your app sets `context.sessionId`. Check stated `session_id` coverage first:
+PostHog client SDKs normally populate `session_id`, whereas Segment SDKs send none unless your app sets `context.sessionId` and Mixpanel rows always leave `session_id` as `NULL`. Check stated `session_id` coverage first:
 
 ```sql
 SELECT project_id,

@@ -2,36 +2,37 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "ajs-next-1795967367313-062c417d-cccf-48c0-864a-5d354f6dbc1e",
-      "received_at": "2026-11-29T15:50:00.000000Z",
-      "sent_at": "2026-11-29T15:49:27.574000Z",
-      "occurred_at": "2026-11-29T15:49:59.739000Z",
-      "original_at": "2026-11-29T15:49:27.313000Z",
+      "event_id": "ajs-next-1796819467918-119c404b-ef9a-447c-805e-285d142ffac8",
+      "received_at": "2026-12-09T12:31:08.183000Z",
+      "sent_at": "2026-12-09T12:31:08.182000Z",
+      "occurred_at": "2026-12-09T12:31:07.919000Z",
+      "original_at": "2026-12-09T12:31:07.918000Z",
       "time_basis": "corrected",
       "event_kind": "page",
       "event_name": "$pageview",
       "page_host": "127.0.0.1",
       "page_path": "/landing",
       "referrer_host": "localhost",
-      "distinct_id": "2c417dcc-cf68-4046-8a5d-354f6dbc1e66",
+      "distinct_id": "9c404bef-9af4-4cc0-9e28-5d142ffac833",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "2c417dcc-cf68-4046-8a5d-354f6dbc1e66",
+      "anonymous_id": "9c404bef-9af4-4cc0-9e28-5d142ffac833",
       "platform": "web",
       "country_code": "KR",
       "properties": {
         "path": "/landing",
-        "referrer": "http://localhost:18765/",
+        "referrer": "http://localhost:53987/",
         "search": "",
         "title": "Fixture /landing",
-        "url": "http://127.0.0.1:18765/landing"
+        "url": "http://127.0.0.1:53987/landing",
+        "hapsu_step": "segment-batching-desktop#3"
       },
       "context": {
         "page": {
           "path": "/landing",
-          "referrer": "http://localhost:18765/",
+          "referrer": "http://localhost:53987/",
           "search": "",
           "title": "Fixture /landing",
-          "url": "http://127.0.0.1:18765/landing"
+          "url": "http://127.0.0.1:53987/landing"
         },
         "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36",
         "userAgentData": {

@@ -94,3 +94,30 @@ export const RATE_LIMIT_RETRY_AFTER_SECONDS = 10;
 export function errorBody(code: ErrorCode): { error: ErrorCode } {
   return { error: code };
 }
+
+export interface ErrorResponse {
+  readonly status: number;
+  readonly body: { readonly error: ErrorCode } | { readonly status: 0; readonly error: string };
+}
+
+/**
+ * Mixpanel error response policy (brief 6.2 "Mixpanel responses"):
+ * - Unknown or missing write key: HTTP 200 with `{"status": 0, "error": "invalid token"}`.
+ * - Undecodable whole body (`malformed_body`, `bad_gzip`): HTTP 200 with `{"status": 0, "error": "<code>"}`.
+ * - Interrupted upload (`read_failed`): HTTP 400 with `{"status": 0, "error": "read_failed"}`.
+ * - Size/batch/encoding caps and rate/quota limits (`413`, `415`, `429`): default status with `{"status": 0, "error": "<code>"}`.
+ * - Transient server/config failures (`503`, `500`): unchanged status and `{"error": "<code>"}` body.
+ */
+export function mixpanelErrorResponse(code: ErrorCode): ErrorResponse {
+  const status = ERROR_STATUS[code];
+  if (status >= 500) {
+    return { status, body: errorBody(code) };
+  }
+  if (code === "unknown_write_key" || code === "missing_write_key") {
+    return { status: 200, body: { status: 0, error: "invalid token" } };
+  }
+  if (code === "malformed_body" || code === "bad_gzip") {
+    return { status: 200, body: { status: 0, error: code } };
+  }
+  return { status, body: { status: 0, error: code } };
+}

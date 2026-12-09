@@ -2,18 +2,18 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "ad973556-c2a0-469c-bdc0-1ceedcffbb63",
-      "received_at": "2026-11-29T08:09:59.422000Z",
-      "sent_at": "2026-11-29T08:09:58.983000Z",
-      "occurred_at": "2026-11-29T08:09:51.189000Z",
-      "original_at": "2026-11-29T08:09:50.750000Z",
+      "event_id": "1b2dad90-0ad0-4f4c-80ab-433227be3eb2",
+      "received_at": "2026-12-09T15:21:43.865000Z",
+      "sent_at": "2026-12-09T15:21:44.080000Z",
+      "occurred_at": "2026-12-09T15:21:43.017000Z",
+      "original_at": "2026-12-09T15:21:43.232000Z",
       "time_basis": "corrected",
       "event_kind": "track",
       "event_name": "Application Opened",
       "distinct_id": "rn-user-B",
       "distinct_id_kind": "user",
       "user_id": "rn-user-B",
-      "anonymous_id": "fdef530c-3abf-443b-ab65-816d20ca2e00",
+      "anonymous_id": "086110d2-22db-413a-84e8-15d7a40a64f8",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
@@ -43,8 +43,8 @@
         },
         "locale": "en-US",
         "network": {
-          "cellular": false,
-          "wifi": true
+          "cellular": true,
+          "wifi": false
         },
         "os": {
           "name": "Android",
@@ -56,7 +56,7 @@
           "density": 2.625
         },
         "timezone": "Asia/Seoul",
-        "instanceId": "a916f89f-d863-435d-acfe-9420b94fd12a",
+        "instanceId": "0ca9172b-fff6-497f-9b61-963d0acc311c",
         "hapsu": {
           "geo": {
             "region": "Seoul",
@@ -71,24 +71,26 @@
     },
     {
       "project_id": "proj_segment_rn",
-      "event_id": "ac9edc17-a4e7-4cf4-9d09-a5c1b980bdc9",
-      "received_at": "2026-11-29T08:09:59.422000Z",
-      "sent_at": "2026-11-29T08:09:58.983000Z",
-      "occurred_at": "2026-11-29T08:09:56.304000Z",
-      "original_at": "2026-11-29T08:09:55.865000Z",
+      "event_id": "e68a7c4b-be85-4b12-991d-24f23a33fd75",
+      "received_at": "2026-12-09T15:21:43.865000Z",
+      "sent_at": "2026-12-09T15:21:44.080000Z",
+      "occurred_at": "2026-12-09T15:21:43.230000Z",
+      "original_at": "2026-12-09T15:21:43.445000Z",
       "time_basis": "corrected",
       "event_kind": "track",
       "event_name": "after_restart",
       "distinct_id": "rn-user-B",
       "distinct_id_kind": "user",
       "user_id": "rn-user-B",
-      "anonymous_id": "fdef530c-3abf-443b-ab65-816d20ca2e00",
+      "anonymous_id": "086110d2-22db-413a-84e8-15d7a40a64f8",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
       "app_version": "1.0.0",
       "country_code": "KR",
-      "properties": {},
+      "properties": {
+        "hapsu_step": "identity-journey#12"
+      },
       "context": {
         "app": {
           "build": "1",
@@ -108,8 +110,8 @@
         },
         "locale": "en-US",
         "network": {
-          "cellular": false,
-          "wifi": true
+          "cellular": true,
+          "wifi": false
         },
         "os": {
           "name": "Android",
@@ -121,7 +123,7 @@
           "density": 2.625
         },
         "timezone": "Asia/Seoul",
-        "instanceId": "a916f89f-d863-435d-acfe-9420b94fd12a",
+        "instanceId": "0ca9172b-fff6-497f-9b61-963d0acc311c",
         "hapsu": {
           "geo": {
             "region": "Seoul",

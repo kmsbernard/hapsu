@@ -1,0 +1,55 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_rn",
+      "event_id": "h1:a1d7de8b94b55c8873ac2314ea67af861de4d0b2363041a8cd7d6bfcc152bcff",
+      "received_at": "2026-12-09T12:49:37.956000Z",
+      "occurred_at": "2026-12-09T12:49:37.346000Z",
+      "original_at": "2026-12-09T12:49:37.346000Z",
+      "time_basis": "client",
+      "event_kind": "group",
+      "event_name": "$groupidentify",
+      "distinct_id": "$group:[\"company\",\"acme\"]",
+      "distinct_id_kind": "group",
+      "platform": "unknown",
+      "properties": {},
+      "traits": {
+        "name": "Acme"
+      },
+      "context": {
+        "groupId": "acme",
+        "hapsu": {
+          "group_type": "company"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_mixpanel_rn",
+      "event_id": "h1:10929affaf615adf09e7c6106bbc68b178636964f10391e4ce77aacb4902dde4",
+      "received_at": "2026-12-09T12:49:37.956000Z",
+      "occurred_at": "2026-12-09T12:49:37.346000Z",
+      "original_at": "2026-12-09T12:49:37.346000Z",
+      "time_basis": "client",
+      "event_kind": "group",
+      "event_name": "$groupidentify",
+      "distinct_id": "$group:[\"company\",\"acme\"]",
+      "distinct_id_kind": "group",
+      "platform": "unknown",
+      "properties": {},
+      "traits": {
+        "hapsu_step": "mp-rn#4"
+      },
+      "context": {
+        "groupId": "acme",
+        "hapsu": {
+          "group_type": "company"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

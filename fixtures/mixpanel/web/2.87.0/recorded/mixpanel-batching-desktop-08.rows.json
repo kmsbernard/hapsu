@@ -1,0 +1,69 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "qz062t2r6jvkfd6i",
+      "received_at": "2026-12-06T14:15:07.508000Z",
+      "occurred_at": "2026-12-06T14:15:07.257000Z",
+      "original_at": "2026-12-06T14:15:07.257000Z",
+      "time_basis": "client",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_host": "127.0.0.1",
+      "page_path": "/spa",
+      "referrer_host": "localhost",
+      "distinct_id": "$device:b8398e38-b18f-4bce-a18a-aabb2bdf19a7",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "$device:b8398e38-b18f-4bce-a18a-aabb2bdf19a7",
+      "platform": "web",
+      "os_name": "windows",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Chrome",
+        "$referring_domain": "localhost:62036",
+        "$browser_version": 159,
+        "$insert_id": "qz062t2r6jvkfd6i",
+        "$initial_referrer": "http://localhost:62036/",
+        "$initial_referring_domain": "localhost:62036",
+        "current_domain": "127.0.0.1",
+        "current_url_protocol": "http:",
+        "hapsu_step": "mixpanel-batching-desktop#4",
+        "mp_sent_by_lib_version": "2.87.0"
+      },
+      "context": {
+        "os": {
+          "name": "Windows"
+        },
+        "device": {
+          "id": "b8398e38-b18f-4bce-a18a-aabb2bdf19a7"
+        },
+        "screen": {
+          "width": 1920,
+          "height": 1080
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:62036/spa?step=2#details",
+          "path": "/spa",
+          "search": "?step=2",
+          "referrer": "http://localhost:62036/",
+          "title": "Fixture SPA"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

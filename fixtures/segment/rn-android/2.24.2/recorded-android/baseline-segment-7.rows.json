@@ -2,17 +2,18 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "5398acdc-9e76-4675-912a-20767d81124b",
-      "received_at": "2026-11-29T08:07:39.186000Z",
-      "sent_at": "2026-11-29T08:07:38.749000Z",
-      "occurred_at": "2026-11-29T08:07:36.232000Z",
-      "original_at": "2026-11-29T08:07:35.795000Z",
+      "event_id": "a1e02eb2-7f0b-4595-806f-13ea966b018b",
+      "received_at": "2026-12-09T15:19:44.077000Z",
+      "sent_at": "2026-12-09T15:19:44.291000Z",
+      "occurred_at": "2026-12-09T15:19:43.439000Z",
+      "original_at": "2026-12-09T15:19:43.653000Z",
       "time_basis": "corrected",
-      "event_kind": "track",
-      "event_name": "After Reset",
-      "distinct_id": "bcc0ac62-3206-4221-bc93-48053be97ffe",
-      "distinct_id_kind": "anonymous",
-      "anonymous_id": "bcc0ac62-3206-4221-bc93-48053be97ffe",
+      "event_kind": "alias",
+      "event_name": "$create_alias",
+      "distinct_id": "rn-seg-user-1-alias",
+      "distinct_id_kind": "user",
+      "user_id": "rn-seg-user-1-alias",
+      "anonymous_id": "27b4ab5c-361a-48df-8ded-5f38e9b69f49",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
@@ -38,8 +39,8 @@
         },
         "locale": "en-US",
         "network": {
-          "cellular": false,
-          "wifi": true
+          "cellular": true,
+          "wifi": false
         },
         "os": {
           "name": "Android",
@@ -51,7 +52,8 @@
           "density": 2.625
         },
         "timezone": "Asia/Seoul",
-        "instanceId": "63aab057-8cf5-4aed-9231-32707fa49c49",
+        "instanceId": "ac2d5ea6-57ba-4082-9f71-fd0dcd5822da",
+        "previousId": "rn-seg-user-1",
         "hapsu": {
           "geo": {
             "region": "Seoul",
@@ -65,5 +67,17 @@
       "normalization_version": 2
     }
   ],
-  "identity_edges": []
+  "identity_edges": [
+    {
+      "project_id": "proj_segment_rn",
+      "from_id": "rn-seg-user-1",
+      "to_id": "rn-seg-user-1-alias",
+      "received_at": "2026-12-09T15:19:44.077000Z",
+      "occurred_at": "2026-12-09T15:19:43.439000Z",
+      "event_id": "a1e02eb2-7f0b-4595-806f-13ea966b018b",
+      "edge_type": "alias",
+      "source_protocol": "segment",
+      "normalization_version": 2
+    }
+  ]
 }

@@ -1,0 +1,71 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "9843953a-7e3e-4b70-b356-ae9e40a2959d",
+      "received_at": "2026-12-09T15:11:44.753000Z",
+      "sent_at": "2026-12-09T15:11:44.752000Z",
+      "occurred_at": "2026-12-09T15:11:44.133000Z",
+      "original_at": "2026-12-09T15:11:44.132000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "After Reset",
+      "distinct_id": "cf6e74f4-ddde-48e6-bbe7-dc9d502394fe",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "cf6e74f4-ddde-48e6-bbe7-dc9d502394fe",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "hapsu_step": "baseline-segment#6"
+      },
+      "context": {
+        "app": {
+          "build": "1",
+          "name": "Hapsu RN Recorder",
+          "namespace": "dev.hapsu.rnrecorder",
+          "version": "1.0.0"
+        },
+        "device": {
+          "id": "C562A1A7-FB00-45E6-A626-132153597D7B",
+          "manufacturer": "Apple",
+          "model": "arm64",
+          "name": "iPhone",
+          "type": "ios"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.24.2"
+        },
+        "locale": "en-KR",
+        "network": {
+          "cellular": false,
+          "wifi": true
+        },
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "0258ffad-fe7c-4333-8202-43d20e0e225e",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.24.2",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

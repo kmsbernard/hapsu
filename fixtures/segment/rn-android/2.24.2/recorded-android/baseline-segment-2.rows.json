@@ -2,25 +2,26 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "ae9c6517-cc0d-4de4-b722-2ffc6e49fd08",
-      "received_at": "2026-11-29T08:07:04.867000Z",
-      "sent_at": "2026-11-29T08:07:04.429000Z",
-      "occurred_at": "2026-11-29T08:07:01.983000Z",
-      "original_at": "2026-11-29T08:07:01.545000Z",
+      "event_id": "980c7e2d-27c0-49b9-a571-1f7679a5354f",
+      "received_at": "2026-12-09T15:19:37.611000Z",
+      "sent_at": "2026-12-09T15:19:37.827000Z",
+      "occurred_at": "2026-12-09T15:19:36.672000Z",
+      "original_at": "2026-12-09T15:19:36.888000Z",
       "time_basis": "corrected",
-      "event_kind": "screen",
-      "event_name": "$screen",
-      "view_name": "Home",
-      "distinct_id": "54442244-1727-48f5-9538-e591a6a835e4",
+      "event_kind": "track",
+      "event_name": "Application Opened",
+      "distinct_id": "27b4ab5c-361a-48df-8ded-5f38e9b69f49",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "54442244-1727-48f5-9538-e591a6a835e4",
+      "anonymous_id": "27b4ab5c-361a-48df-8ded-5f38e9b69f49",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
       "app_version": "1.0.0",
       "country_code": "KR",
       "properties": {
-        "tab": "feed"
+        "from_background": false,
+        "version": "1.0.0",
+        "build": "1"
       },
       "context": {
         "app": {
@@ -41,8 +42,8 @@
         },
         "locale": "en-US",
         "network": {
-          "cellular": false,
-          "wifi": true
+          "cellular": true,
+          "wifi": false
         },
         "os": {
           "name": "Android",
@@ -54,7 +55,82 @@
           "density": 2.625
         },
         "timezone": "Asia/Seoul",
-        "instanceId": "63aab057-8cf5-4aed-9231-32707fa49c49",
+        "instanceId": "ac2d5ea6-57ba-4082-9f71-fd0dcd5822da",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.24.2",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "9c48a405-80eb-4096-a044-e1a29948ed39",
+      "received_at": "2026-12-09T15:19:37.611000Z",
+      "sent_at": "2026-12-09T15:19:37.827000Z",
+      "occurred_at": "2026-12-09T15:19:36.985000Z",
+      "original_at": "2026-12-09T15:19:37.201000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Order Completed",
+      "distinct_id": "27b4ab5c-361a-48df-8ded-5f38e9b69f49",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "27b4ab5c-361a-48df-8ded-5f38e9b69f49",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "order_id": "o-1",
+        "revenue": 19.99,
+        "currency": "KRW",
+        "items": [
+          {
+            "sku": "s-1"
+          }
+        ],
+        "note": "한글 😀",
+        "hapsu_step": "baseline-segment#1"
+      },
+      "context": {
+        "app": {
+          "build": "1",
+          "name": "Hapsu RN Recorder",
+          "namespace": "dev.hapsu.rnrecorder",
+          "version": "1.0.0"
+        },
+        "device": {
+          "manufacturer": "Google",
+          "model": "sdk_gphone64_arm64",
+          "name": "emu64a",
+          "type": "android"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.24.2"
+        },
+        "locale": "en-US",
+        "network": {
+          "cellular": true,
+          "wifi": false
+        },
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "screen": {
+          "width": 1080,
+          "height": 2400,
+          "density": 2.625
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "ac2d5ea6-57ba-4082-9f71-fd0dcd5822da",
         "hapsu": {
           "geo": {
             "region": "Seoul",

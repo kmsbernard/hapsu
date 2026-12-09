@@ -2,36 +2,37 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "ajs-next-1795967386648-dd3da6b3-e4b3-4109-b4aa-9c1dbb572e43",
-      "received_at": "2026-11-29T15:50:00.000000Z",
-      "sent_at": "2026-11-29T15:49:46.654000Z",
-      "occurred_at": "2026-11-29T15:49:59.994000Z",
-      "original_at": "2026-11-29T15:49:46.648000Z",
+      "event_id": "ajs-next-1796819479906-1b3bc816-dc61-4636-b433-c21cbdd5f150",
+      "received_at": "2026-12-09T12:31:19.918000Z",
+      "sent_at": "2026-12-09T12:31:19.917000Z",
+      "occurred_at": "2026-12-09T12:31:19.907000Z",
+      "original_at": "2026-12-09T12:31:19.906000Z",
       "time_basis": "corrected",
       "event_kind": "page",
       "event_name": "$pageview",
       "page_host": "127.0.0.1",
       "page_path": "/landing",
       "referrer_host": "localhost",
-      "distinct_id": "3da6b3e4-b371-49f4-aa9c-1dbb572e430d",
+      "distinct_id": "3bc816dc-6156-46f4-b3c2-1cbdd5f15047",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "3da6b3e4-b371-49f4-aa9c-1dbb572e430d",
+      "anonymous_id": "3bc816dc-6156-46f4-b3c2-1cbdd5f15047",
       "platform": "web",
       "country_code": "KR",
       "properties": {
         "path": "/landing",
-        "referrer": "http://localhost:18765/",
+        "referrer": "http://localhost:53987/",
         "search": "",
         "title": "Fixture /landing",
-        "url": "http://127.0.0.1:18765/landing"
+        "url": "http://127.0.0.1:53987/landing",
+        "hapsu_step": "segment-android#3"
       },
       "context": {
         "page": {
           "path": "/landing",
-          "referrer": "http://localhost:18765/",
+          "referrer": "http://localhost:53987/",
           "search": "",
           "title": "Fixture /landing",
-          "url": "http://127.0.0.1:18765/landing"
+          "url": "http://127.0.0.1:53987/landing"
         },
         "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
         "userAgentData": {

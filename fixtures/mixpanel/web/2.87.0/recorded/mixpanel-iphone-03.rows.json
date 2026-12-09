@@ -1,0 +1,73 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "o8vc8c8wb9mgyab0",
+      "received_at": "2026-12-09T12:43:15.502000Z",
+      "occurred_at": "2026-12-09T12:43:15.500000Z",
+      "original_at": "2026-12-09T12:43:15.500000Z",
+      "time_basis": "client",
+      "event_kind": "alias",
+      "event_name": "$create_alias",
+      "page_host": "127.0.0.1",
+      "page_path": "/direct",
+      "distinct_id": "synthetic-web-original",
+      "distinct_id_kind": "unknown",
+      "anonymous_id": "$device:4dd08334-1fe2-40fa-b147-41ac13e7698d",
+      "platform": "web",
+      "os_name": "ios",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Mobile Safari",
+        "$device": "iPhone",
+        "$browser_version": 27.2,
+        "$insert_id": "o8vc8c8wb9mgyab0",
+        "$initial_referrer": "$direct",
+        "$initial_referring_domain": "$direct",
+        "alias": "synthetic-web-alias"
+      },
+      "context": {
+        "os": {
+          "name": "iOS"
+        },
+        "device": {
+          "id": "4dd08334-1fe2-40fa-b147-41ac13e7698d"
+        },
+        "screen": {
+          "width": 393,
+          "height": 852
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:55500/direct"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "from_id": "synthetic-web-original",
+      "to_id": "synthetic-web-alias",
+      "received_at": "2026-12-09T12:43:15.502000Z",
+      "occurred_at": "2026-12-09T12:43:15.500000Z",
+      "event_id": "o8vc8c8wb9mgyab0",
+      "edge_type": "alias",
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ]
+}

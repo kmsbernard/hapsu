@@ -1,0 +1,153 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "9b36b526-8f05-4c88-9448-f406e8e391da",
+      "received_at": "2026-12-09T15:13:40.724000Z",
+      "sent_at": "2026-12-09T15:13:40.705000Z",
+      "occurred_at": "2026-12-09T15:13:39.483000Z",
+      "original_at": "2026-12-09T15:13:39.464000Z",
+      "time_basis": "corrected",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "rn-user-B",
+      "distinct_id_kind": "user",
+      "user_id": "rn-user-B",
+      "anonymous_id": "2d48a6bc-33b5-488e-89bb-d9d3754e072b",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {},
+      "traits": {
+        "email": "a@example.com",
+        "hapsu_step": "identity-journey#10"
+      },
+      "context": {
+        "app": {
+          "build": "1",
+          "name": "Hapsu RN Recorder",
+          "namespace": "dev.hapsu.rnrecorder",
+          "version": "1.0.0"
+        },
+        "device": {
+          "id": "C562A1A7-FB00-45E6-A626-132153597D7B",
+          "manufacturer": "Apple",
+          "model": "arm64",
+          "name": "iPhone",
+          "type": "ios"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.24.2"
+        },
+        "locale": "en-KR",
+        "network": {
+          "cellular": false,
+          "wifi": true
+        },
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "d1f0ae60-22f4-4331-9d9f-780f02f73e25",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.24.2",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "0be05beb-84a5-4b2f-83ad-67e59fbd7a1b",
+      "received_at": "2026-12-09T15:13:40.724000Z",
+      "sent_at": "2026-12-09T15:13:40.705000Z",
+      "occurred_at": "2026-12-09T15:13:40.099000Z",
+      "original_at": "2026-12-09T15:13:40.080000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "user_b_event",
+      "distinct_id": "rn-user-B",
+      "distinct_id_kind": "user",
+      "user_id": "rn-user-B",
+      "anonymous_id": "2d48a6bc-33b5-488e-89bb-d9d3754e072b",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "hapsu_step": "identity-journey#11"
+      },
+      "context": {
+        "app": {
+          "build": "1",
+          "name": "Hapsu RN Recorder",
+          "namespace": "dev.hapsu.rnrecorder",
+          "version": "1.0.0"
+        },
+        "device": {
+          "id": "C562A1A7-FB00-45E6-A626-132153597D7B",
+          "manufacturer": "Apple",
+          "model": "arm64",
+          "name": "iPhone",
+          "type": "ios"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.24.2"
+        },
+        "locale": "en-KR",
+        "network": {
+          "cellular": false,
+          "wifi": true
+        },
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "d1f0ae60-22f4-4331-9d9f-780f02f73e25",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.24.2",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_segment_rn",
+      "from_id": "2d48a6bc-33b5-488e-89bb-d9d3754e072b",
+      "to_id": "rn-user-B",
+      "received_at": "2026-12-09T15:13:40.724000Z",
+      "occurred_at": "2026-12-09T15:13:39.483000Z",
+      "event_id": "9b36b526-8f05-4c88-9448-f406e8e391da",
+      "edge_type": "identify",
+      "source_protocol": "segment",
+      "normalization_version": 2
+    }
+  ]
+}

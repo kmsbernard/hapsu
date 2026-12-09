@@ -1,0 +1,63 @@
+{
+  "calls": [
+    {
+      "kind": "track",
+      "marker": "baseline-segment#1",
+      "name": "Order Completed"
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "screen",
+      "marker": "baseline-segment#2"
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "identify",
+      "marker": "baseline-segment#3",
+      "user": "rn-seg-user-1",
+      "edge": true
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "track",
+      "marker": "baseline-segment#4",
+      "name": "After Identify"
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "group",
+      "marker": "baseline-segment#5",
+      "groupId": "org-9"
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "alias",
+      "user": "rn-seg-user-1-alias",
+      "edge": true
+    },
+    {
+      "kind": "flush"
+    },
+    {
+      "kind": "reset"
+    },
+    {
+      "kind": "track",
+      "marker": "baseline-segment#6",
+      "name": "After Reset"
+    },
+    {
+      "kind": "flush"
+    }
+  ]
+}

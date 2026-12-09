@@ -2,17 +2,18 @@
   "events": [
     {
       "project_id": "proj_posthog",
-      "event_id": "01a226b1-2da9-76ea-8452-c58744b65fd9",
-      "received_at": "2026-11-29T09:47:00.000000Z",
-      "sent_at": "2026-11-29T09:44:36.307000Z",
-      "occurred_at": "2026-11-29T09:46:59.190000Z",
-      "original_at": "2026-11-29T09:44:35.497000Z",
+      "event_id": "01a25b5d-11d7-7fac-b594-7121f756e099",
+      "received_at": "2026-12-09T15:12:36.414000Z",
+      "sent_at": "2026-12-09T15:12:36.413000Z",
+      "occurred_at": "2026-12-09T15:12:35.800000Z",
+      "original_at": "2026-12-09T15:12:35.799000Z",
       "time_basis": "corrected",
-      "event_kind": "group",
-      "event_name": "$groupidentify",
+      "event_kind": "track",
+      "event_name": "$set",
       "distinct_id": "rn-ph-user-1",
-      "distinct_id_kind": "unknown",
-      "session_id": "01a226af-9b16-7b13-8bf2-2654235078bf",
+      "distinct_id_kind": "user",
+      "user_id": "rn-ph-user-1",
+      "session_id": "01a25b5c-fde1-77a0-88b8-9c7216f7c949",
       "platform": "ios",
       "os_name": "ios",
       "os_version": "27.2",
@@ -21,12 +22,17 @@
       "properties": {
         "$active_feature_flags": [],
         "$is_emulator": true,
-        "$session_id": "01a226af-9b16-7b13-8bf2-2654235078bf",
+        "$set_once": {
+          "signup_channel": "app"
+        },
+        "$session_id": "01a25b5c-fde1-77a0-88b8-9c7216f7c949",
+        "$process_person_profile": true,
+        "$is_identified": true,
         "$recording_status": "disabled"
       },
       "traits": {
-        "name": "Acme",
-        "employees": 11
+        "nickname": "민",
+        "hapsu_step": "baseline-posthog#5"
       },
       "context": {
         "os": {
@@ -42,10 +48,6 @@
         "hapsu": {
           "device_class": "Mobile",
           "current_view_name": "Home",
-          "groups": {
-            "company": "acme"
-          },
-          "group_type": "company",
           "geo": {
             "region": "Seoul",
             "city": "Seoul"
@@ -64,8 +66,7 @@
         "library": {
           "name": "posthog-react-native",
           "version": "4.87.3"
-        },
-        "groupId": "acme"
+        }
       },
       "source_protocol": "posthog",
       "sdk_name": "posthog-react-native",

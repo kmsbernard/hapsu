@@ -1,0 +1,189 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "ef960221-eeea-57fc-a581-eb02382307af",
+      "received_at": "2026-12-09T09:15:23.621000Z",
+      "sent_at": "2026-12-09T09:15:23.613000Z",
+      "occurred_at": "2026-12-09T09:15:23.618000Z",
+      "original_at": "2026-12-09T09:15:23.610000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "order_completed",
+      "distinct_id": "ph-node-v1-user",
+      "distinct_id_kind": "unknown",
+      "platform": "server",
+      "properties": {
+        "hapsu_step": "all-call-types#1",
+        "amount": 12000,
+        "currency": "KRW",
+        "$is_server": true,
+        "$geoip_disable": true
+      },
+      "context": {
+        "library": {
+          "name": "posthog-node",
+          "version": "6.8.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-node",
+      "sdk_version": "6.8.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25a16-0a5b-7f55-8dfb-13a5b6298ad3",
+      "received_at": "2026-12-09T09:15:23.621000Z",
+      "sent_at": "2026-12-09T09:15:23.613000Z",
+      "occurred_at": "2026-12-09T09:15:23.620000Z",
+      "original_at": "2026-12-09T09:15:23.612000Z",
+      "time_basis": "corrected",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "ph-node-v1-user",
+      "distinct_id_kind": "user",
+      "user_id": "ph-node-v1-user",
+      "anonymous_id": "ph-node-v1-anon",
+      "platform": "server",
+      "properties": {
+        "$anon_distinct_id": "ph-node-v1-anon",
+        "$is_server": true,
+        "$geoip_disable": true
+      },
+      "traits": {
+        "plan": "pro"
+      },
+      "context": {
+        "library": {
+          "name": "posthog-node",
+          "version": "6.8.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-node",
+      "sdk_version": "6.8.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "decc143c-e197-56b5-b27d-9455844c06cc",
+      "received_at": "2026-12-09T09:15:23.621000Z",
+      "sent_at": "2026-12-09T09:15:23.613000Z",
+      "occurred_at": "2026-12-09T09:15:23.620000Z",
+      "original_at": "2026-12-09T09:15:23.612000Z",
+      "time_basis": "corrected",
+      "event_kind": "screen",
+      "event_name": "$screen",
+      "view_name": "홈",
+      "distinct_id": "ph-node-v1-user",
+      "distinct_id_kind": "unknown",
+      "platform": "server",
+      "properties": {
+        "hapsu_step": "all-call-types#3",
+        "$is_server": true,
+        "$geoip_disable": true
+      },
+      "context": {
+        "library": {
+          "name": "posthog-node",
+          "version": "6.8.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-node",
+      "sdk_version": "6.8.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25a16-0a5c-7a6d-94fc-e8c14baaf066",
+      "received_at": "2026-12-09T09:15:23.621000Z",
+      "sent_at": "2026-12-09T09:15:23.613000Z",
+      "occurred_at": "2026-12-09T09:15:23.620000Z",
+      "original_at": "2026-12-09T09:15:23.612000Z",
+      "time_basis": "corrected",
+      "event_kind": "group",
+      "event_name": "$groupidentify",
+      "distinct_id": "$company_acme",
+      "distinct_id_kind": "group",
+      "platform": "server",
+      "properties": {
+        "$is_server": true,
+        "$geoip_disable": true
+      },
+      "traits": {
+        "hapsu_step": "all-call-types#4",
+        "name": "Acme"
+      },
+      "context": {
+        "library": {
+          "name": "posthog-node",
+          "version": "6.8.3"
+        },
+        "groupId": "acme",
+        "hapsu": {
+          "group_type": "company"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-node",
+      "sdk_version": "6.8.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25a16-0a5c-7a6d-94fc-e8c23f6673ee",
+      "received_at": "2026-12-09T09:15:23.621000Z",
+      "sent_at": "2026-12-09T09:15:23.613000Z",
+      "occurred_at": "2026-12-09T09:15:23.620000Z",
+      "original_at": "2026-12-09T09:15:23.612000Z",
+      "time_basis": "corrected",
+      "event_kind": "alias",
+      "event_name": "$create_alias",
+      "distinct_id": "ph-node-v1-user",
+      "distinct_id_kind": "unknown",
+      "platform": "server",
+      "properties": {
+        "alias": "ph-node-v1-anon",
+        "distinct_id": "ph-node-v1-user",
+        "$is_server": true,
+        "$geoip_disable": true
+      },
+      "context": {
+        "library": {
+          "name": "posthog-node",
+          "version": "6.8.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-node",
+      "sdk_version": "6.8.3",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_posthog",
+      "from_id": "ph-node-v1-anon",
+      "to_id": "ph-node-v1-user",
+      "received_at": "2026-12-09T09:15:23.621000Z",
+      "occurred_at": "2026-12-09T09:15:23.620000Z",
+      "event_id": "01a25a16-0a5b-7f55-8dfb-13a5b6298ad3",
+      "edge_type": "identify",
+      "source_protocol": "posthog",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "from_id": "ph-node-v1-anon",
+      "to_id": "ph-node-v1-user",
+      "received_at": "2026-12-09T09:15:23.621000Z",
+      "occurred_at": "2026-12-09T09:15:23.620000Z",
+      "event_id": "01a25a16-0a5c-7a6d-94fc-e8c23f6673ee",
+      "edge_type": "alias",
+      "source_protocol": "posthog",
+      "normalization_version": 2
+    }
+  ]
+}

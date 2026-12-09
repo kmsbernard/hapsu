@@ -2,26 +2,26 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "749adbf1-7128-4409-968a-94d755aa82d8",
-      "received_at": "2026-11-29T08:09:23.138000Z",
-      "sent_at": "2026-11-29T08:09:22.700000Z",
-      "occurred_at": "2026-11-29T08:09:17.082000Z",
-      "original_at": "2026-11-29T08:09:16.644000Z",
+      "event_id": "018d10c6-433f-4a6b-8d15-2f346e8cf9e5",
+      "received_at": "2026-12-09T15:21:28.911000Z",
+      "sent_at": "2026-12-09T15:21:29.126000Z",
+      "occurred_at": "2026-12-09T15:21:26.021000Z",
+      "original_at": "2026-12-09T15:21:26.236000Z",
       "time_basis": "corrected",
-      "event_kind": "identify",
-      "event_name": "$identify",
-      "distinct_id": "rn-user-A",
-      "distinct_id_kind": "user",
-      "user_id": "rn-user-A",
-      "anonymous_id": "fdef530c-3abf-443b-ab65-816d20ca2e00",
+      "event_kind": "track",
+      "event_name": "Application Opened",
+      "distinct_id": "e3ae37f6-eefc-4c09-abcb-6e83e30aeab2",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "e3ae37f6-eefc-4c09-abcb-6e83e30aeab2",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
       "app_version": "1.0.0",
       "country_code": "KR",
-      "properties": {},
-      "traits": {
-        "email": "a@example.com"
+      "properties": {
+        "from_background": false,
+        "version": "1.0.0",
+        "build": "1"
       },
       "context": {
         "app": {
@@ -42,8 +42,8 @@
         },
         "locale": "en-US",
         "network": {
-          "cellular": false,
-          "wifi": true
+          "cellular": true,
+          "wifi": false
         },
         "os": {
           "name": "Android",
@@ -55,7 +55,7 @@
           "density": 2.625
         },
         "timezone": "Asia/Seoul",
-        "instanceId": "63aab057-8cf5-4aed-9231-32707fa49c49",
+        "instanceId": "f3884d58-c996-41aa-8667-12a2ead46d65",
         "hapsu": {
           "geo": {
             "region": "Seoul",
@@ -70,24 +70,27 @@
     },
     {
       "project_id": "proj_segment_rn",
-      "event_id": "3f2ac740-8b63-44ca-bf00-f05066e7f211",
-      "received_at": "2026-11-29T08:09:23.138000Z",
-      "sent_at": "2026-11-29T08:09:22.700000Z",
-      "occurred_at": "2026-11-29T08:09:19.935000Z",
-      "original_at": "2026-11-29T08:09:19.497000Z",
+      "event_id": "e541c9d2-b626-4127-996f-954f53566953",
+      "received_at": "2026-12-09T15:21:28.911000Z",
+      "sent_at": "2026-12-09T15:21:29.126000Z",
+      "occurred_at": "2026-12-09T15:20:28.978000Z",
+      "original_at": "2026-12-09T15:20:29.193000Z",
       "time_basis": "corrected",
       "event_kind": "track",
-      "event_name": "user_a_event",
-      "distinct_id": "rn-user-A",
-      "distinct_id_kind": "user",
-      "user_id": "rn-user-A",
-      "anonymous_id": "fdef530c-3abf-443b-ab65-816d20ca2e00",
+      "event_name": "Application Opened",
+      "distinct_id": "e3ae37f6-eefc-4c09-abcb-6e83e30aeab2",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "e3ae37f6-eefc-4c09-abcb-6e83e30aeab2",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
       "app_version": "1.0.0",
       "country_code": "KR",
-      "properties": {},
+      "properties": {
+        "from_background": false,
+        "version": "1.0.0",
+        "build": "1"
+      },
       "context": {
         "app": {
           "build": "1",
@@ -107,8 +110,8 @@
         },
         "locale": "en-US",
         "network": {
-          "cellular": false,
-          "wifi": true
+          "cellular": true,
+          "wifi": false
         },
         "os": {
           "name": "Android",
@@ -120,7 +123,140 @@
           "density": 2.625
         },
         "timezone": "Asia/Seoul",
-        "instanceId": "63aab057-8cf5-4aed-9231-32707fa49c49",
+        "instanceId": "c902f5de-f869-4bd6-b39e-4f18d9298b2f",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.24.2",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "743572fc-3f62-4f60-82e4-96e040182477",
+      "received_at": "2026-12-09T15:21:28.911000Z",
+      "sent_at": "2026-12-09T15:21:29.126000Z",
+      "occurred_at": "2026-12-09T15:21:27.668000Z",
+      "original_at": "2026-12-09T15:21:27.883000Z",
+      "time_basis": "corrected",
+      "event_kind": "screen",
+      "event_name": "$screen",
+      "view_name": "Home",
+      "distinct_id": "086110d2-22db-413a-84e8-15d7a40a64f8",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "086110d2-22db-413a-84e8-15d7a40a64f8",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "hapsu_step": "identity-journey#2"
+      },
+      "context": {
+        "app": {
+          "build": "1",
+          "name": "Hapsu RN Recorder",
+          "namespace": "dev.hapsu.rnrecorder",
+          "version": "1.0.0"
+        },
+        "device": {
+          "manufacturer": "Google",
+          "model": "sdk_gphone64_arm64",
+          "name": "emu64a",
+          "type": "android"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.24.2"
+        },
+        "locale": "en-US",
+        "network": {
+          "cellular": true,
+          "wifi": false
+        },
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "screen": {
+          "width": 1080,
+          "height": 2400,
+          "density": 2.625
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "f3884d58-c996-41aa-8667-12a2ead46d65",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.24.2",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "9d3a100c-e4e1-4386-9ffc-de448e379e62",
+      "received_at": "2026-12-09T15:21:28.911000Z",
+      "sent_at": "2026-12-09T15:21:29.126000Z",
+      "occurred_at": "2026-12-09T15:21:28.285000Z",
+      "original_at": "2026-12-09T15:21:28.500000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "anon_event",
+      "distinct_id": "086110d2-22db-413a-84e8-15d7a40a64f8",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "086110d2-22db-413a-84e8-15d7a40a64f8",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "hapsu_step": "identity-journey#3"
+      },
+      "context": {
+        "app": {
+          "build": "1",
+          "name": "Hapsu RN Recorder",
+          "namespace": "dev.hapsu.rnrecorder",
+          "version": "1.0.0"
+        },
+        "device": {
+          "manufacturer": "Google",
+          "model": "sdk_gphone64_arm64",
+          "name": "emu64a",
+          "type": "android"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.24.2"
+        },
+        "locale": "en-US",
+        "network": {
+          "cellular": true,
+          "wifi": false
+        },
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "screen": {
+          "width": 1080,
+          "height": 2400,
+          "density": 2.625
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "f3884d58-c996-41aa-8667-12a2ead46d65",
         "hapsu": {
           "geo": {
             "region": "Seoul",
@@ -134,17 +270,5 @@
       "normalization_version": 2
     }
   ],
-  "identity_edges": [
-    {
-      "project_id": "proj_segment_rn",
-      "from_id": "fdef530c-3abf-443b-ab65-816d20ca2e00",
-      "to_id": "rn-user-A",
-      "received_at": "2026-11-29T08:09:23.138000Z",
-      "occurred_at": "2026-11-29T08:09:17.082000Z",
-      "event_id": "749adbf1-7128-4409-968a-94d755aa82d8",
-      "edge_type": "identify",
-      "source_protocol": "segment",
-      "normalization_version": 2
-    }
-  ]
+  "identity_edges": []
 }

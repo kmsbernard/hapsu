@@ -22,9 +22,9 @@ reported:
 
 A candidate does not land in `fixtures/` and does not change a pin.
 
-The candidate script and `--unattended` are not both available yet. If either is missing, or if `pnpm harness record` rejects `--unattended`, stop `BLOCKED_ENV` before copying the sample app or installing an SDK. Say which piece is missing.
+Follow [../rn-drift-candidate.md](../rn-drift-candidate.md) using [poc/5/rn-recorder/agent/rn-drift-candidate.ts](../../../../poc/5/rn-recorder/agent/rn-drift-candidate.ts) with `--protocol <protocol> --sender <sender> --sdk-version <reported>`. Do not pass `--latest` when the weekly drift report already gave the reported version.
 
-When both exist, follow [../rn-drift-candidate.md](../rn-drift-candidate.md). If drift still returns `NATIVE_UPDATE_DUE` with a candidate directory, stop `BLOCKED_ENV`. Do not copy the scratch tree into the repo.
+If the script exits `2` with `BLOCKED_ENV` (including if drift returns `NATIVE_UPDATE_DUE` with a candidate directory) or `BLOCKED_NEEDS_HUMAN`, stop and report the exact output. Do not copy the scratch tree into the repo.
 
 Commit the run report only. Scan it. Push. Do not open a pull request.
 

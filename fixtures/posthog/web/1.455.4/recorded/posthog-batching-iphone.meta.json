@@ -5,53 +5,53 @@
   "version": "1.455.4",
   "pages": {
     "direct": {
-      "url": "http://127.0.0.1:18765/direct",
+      "url": "http://127.0.0.1:54083/direct",
       "referrer": "",
       "title": "Fixture /direct"
     },
     "campaign": {
-      "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment",
+      "url": "http://127.0.0.1:54083/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment",
       "referrer": "",
       "title": "Fixture /campaign"
     },
     "campaign-identify": {
-      "url": "http://127.0.0.1:18765/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment",
+      "url": "http://127.0.0.1:54083/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment",
       "referrer": "",
       "title": "Fixture /campaign"
     },
     "cross-origin": {
-      "url": "http://127.0.0.1:18765/landing",
-      "referrer": "http://localhost:18765/",
+      "url": "http://127.0.0.1:54083/landing",
+      "referrer": "http://localhost:54083/",
       "title": "Fixture /landing"
     },
     "spa": {
-      "url": "http://127.0.0.1:18765/spa?step=2#details",
-      "referrer": "http://localhost:18765/",
+      "url": "http://127.0.0.1:54083/spa?step=2#details",
+      "referrer": "http://localhost:54083/",
       "title": "Fixture SPA"
     },
     "anonymous-track": {
-      "url": "http://127.0.0.1:18765/spa?step=2#details",
-      "referrer": "http://localhost:18765/",
+      "url": "http://127.0.0.1:54083/spa?step=2#details",
+      "referrer": "http://localhost:54083/",
       "title": "Fixture SPA"
     },
     "identify": {
-      "url": "http://127.0.0.1:18765/spa?step=2#details",
-      "referrer": "http://localhost:18765/",
+      "url": "http://127.0.0.1:54083/spa?step=2#details",
+      "referrer": "http://localhost:54083/",
       "title": "Fixture SPA"
     },
     "group": {
-      "url": "http://127.0.0.1:18765/spa?step=2#details",
-      "referrer": "http://localhost:18765/",
+      "url": "http://127.0.0.1:54083/spa?step=2#details",
+      "referrer": "http://localhost:54083/",
       "title": "Fixture SPA"
     },
     "identified-track": {
-      "url": "http://127.0.0.1:18765/spa?step=2#details",
-      "referrer": "http://localhost:18765/",
+      "url": "http://127.0.0.1:54083/spa?step=2#details",
+      "referrer": "http://localhost:54083/",
       "title": "Fixture SPA"
     },
     "same-site": {
-      "url": "http://127.0.0.1:18765/second",
-      "referrer": "http://127.0.0.1:18765/spa?step=2",
+      "url": "http://127.0.0.1:54083/second",
+      "referrer": "http://127.0.0.1:54083/spa?step=2",
       "title": "Fixture /second"
     }
   },
@@ -62,13 +62,12 @@
     "13": "spa",
     "14": "anonymous-track",
     "15": "identify",
-    "16": "identify",
-    "17": "identify",
+    "16": "group",
+    "17": "group",
     "18": "group",
-    "19": "group",
-    "20": "identified-track",
+    "19": "identified-track",
+    "20": "same-site",
     "21": "same-site",
-    "22": "same-site",
     "01": "direct",
     "02": "direct",
     "03": "direct",

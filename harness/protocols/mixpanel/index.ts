@@ -19,6 +19,7 @@ import credentials from "../../credentials.json" with { type: "json" };
 import { renderMixpanel } from "./render.ts";
 
 const INGEST_PATHS = new Set(["/track", "/track/", "/engage", "/engage/", "/groups", "/groups/"]);
+const IMPORT_PATHS = new Set(["/import", "/import/"]);
 const FLAGS_PATHS = new Set(["/flags", "/flags/"]);
 const FLAG_DEFS_PATHS = new Set(["/flags/definitions", "/flags/definitions/"]);
 const RECORD_PATHS = new Set(["/record", "/record/"]);
@@ -60,7 +61,7 @@ function classify(request: RawRequest): RequestClassification {
   if (method === "GET" && isMixpanelFlagDefinitions(request)) {
     return { kind: "aux" };
   }
-  if (method === "POST" && RECORD_PATHS.has(request.path)) {
+  if (method === "POST" && (RECORD_PATHS.has(request.path) || IMPORT_PATHS.has(request.path))) {
     return { kind: "aux" };
   }
   if (method === "OPTIONS") {
@@ -72,6 +73,7 @@ function classify(request: RawRequest): RequestClassification {
     }
     if (
       INGEST_PATHS.has(request.path) ||
+      IMPORT_PATHS.has(request.path) ||
       isMixpanelFlagDefinitions(request) ||
       RECORD_PATHS.has(request.path) ||
       SETTINGS_PATHS.has(request.path)
@@ -355,20 +357,9 @@ function findKeys(decoded: DecodedRequest, request: RawRequest): readonly string
   return [...keys];
 }
 
-function extractUserAgents(decoded: DecodedRequest, request: RawRequest): readonly string[] {
-  const uas = new Set<string>();
+function extractUserAgents(_decoded: DecodedRequest, request: RawRequest): readonly string[] {
   const ua = headerCI(request.headers, "user-agent");
-  if (ua) uas.add(ua);
-  for (const rec of asArray(decoded.json)) {
-    if (typeof rec.properties === "object" && rec.properties !== null) {
-      const props = rec.properties as Record<string, unknown>;
-      const lib = typeof props.mp_lib === "string" ? props.mp_lib : undefined;
-      const ver = typeof props.$lib_version === "string" ? props.$lib_version : undefined;
-      if (lib && ver) uas.add(`${lib}/${ver}`);
-      else if (lib) uas.add(lib);
-    }
-  }
-  return [...uas];
+  return ua && ua.trim().length > 0 ? [ua] : [];
 }
 
 const INGEST_STUB_PATHS = [
@@ -440,6 +431,13 @@ const stubResponses: readonly StubResponse[] = [
     headers: { "content-type": "application/json" },
     body: { sdk_config: { config: {} } },
   })),
+  ...["/import", "/import/"].map((p) => ({
+    method: "POST",
+    path: p,
+    status: 400,
+    headers: { "content-type": "application/json" },
+    body: { status: 0, error: "import_not_supported" },
+  })),
   ...[
     "/track",
     "/track/",
@@ -447,6 +445,8 @@ const stubResponses: readonly StubResponse[] = [
     "/engage/",
     "/groups",
     "/groups/",
+    "/import",
+    "/import/",
     "/flags",
     "/flags/",
     "/flags/definitions",
@@ -579,6 +579,30 @@ export const mixpanelManifest: ProtocolHarness = {
       target: "python:alias",
       reason:
         "mixpanel-python 5.6.0 hardcodes api.mixpanel.com for alias() regardless of Consumer api_host (mixpanel-plan §6)",
+    },
+    {
+      kind: "route",
+      target: "GET /flags",
+      reason:
+        "Opt-in Mixpanel feature flags endpoint (off by default in all pinned SDKs; covered by mixpanel-auxiliary.test.ts)",
+    },
+    {
+      kind: "route",
+      target: "POST /record",
+      reason:
+        "Opt-in Mixpanel web session replay endpoint (off by default in pinned SDKs; covered by mixpanel-auxiliary.test.ts)",
+    },
+    {
+      kind: "route",
+      target: "GET /settings",
+      reason:
+        "Opt-in Mixpanel web remote_settings_mode endpoint (off by default in pinned SDKs; covered by mixpanel-auxiliary.test.ts)",
+    },
+    {
+      kind: "route",
+      target: "POST /import",
+      reason:
+        "Refused in v0 per spec 6.2 decision 15 (#109) with 400 import_not_supported (covered by mixpanel-auxiliary.test.ts)",
     },
   ],
 };

@@ -6,7 +6,14 @@
  * `first_edge` merge, typed JSON getters, deduplication by `event_id`); harness/quality/evaluate.py
  * runs it on DuckDB with those functions emulated. Add a question by appending to `QUESTIONS`.
  */
-import type { Action, ProtocolTraits, Scenario } from "./types.ts";
+import {
+  actionsInMixpanelScope,
+  expectedMixpanelWebUntimedDeliveries,
+  firstSendAtByMid,
+  predictedMixpanelActionTime,
+} from "./mixpanel-limitation.ts";
+import { expectedDistinctEventCount } from "./row-checks.ts";
+import type { Action, DeliveryBatch, ProtocolTraits, Scenario } from "./types.ts";
 
 export type Row = readonly (string | number | null)[];
 
@@ -16,6 +23,8 @@ export interface QuestionContext {
   readonly projectId: string;
   readonly scenario: Scenario;
   readonly traits: ProtocolTraits;
+  /** Delivered batches for `scenario` (used to bound protocol-limitation expectations). */
+  readonly batches?: readonly DeliveryBatch[];
 }
 
 export interface Question {
@@ -25,13 +34,22 @@ export interface Question {
   expected(ctx: QuestionContext): Row[];
   /**
    * The question is known to get a wrong answer today, and why. It is reported as KNOWN_GAP
-   * instead of FAIL; once it passes, the run fails until this marker is removed.
+   * instead of FAIL; for fixable gaps (`expectedUnderLimitation` absent), once it passes the
+   * run fails with GAP_CLOSED until this marker is removed.
    */
   readonly knownGap?: {
     readonly task: string;
     readonly reason: string;
     /** Renderers the gap applies to; all of them when absent. */
     readonly protocols?: readonly string[];
+    /**
+     * Exact constrained result predicted strictly by an inherent wire-protocol limitation
+     * (never loosening `expected`, which remains the independent simulation truth). When set,
+     * a result disagreeing with `expected` is classified as `KNOWN_GAP` ONLY if it equals
+     * `expectedUnderLimitation(ctx)`; any other wrong answer is `FAIL`. When a smaller seed
+     * happens to match `expected`, it reports `PASS` rather than `GAP_CLOSED`.
+     */
+    expectedUnderLimitation?(ctx: QuestionContext): Row[];
   };
 }
 
@@ -130,12 +148,59 @@ function multiDeviceAccounts(scenario: Scenario): string[] {
     .map((p) => p.userId as string);
 }
 
+/** Exact Mixpanel per-platform distinct event_id counts under §6.3 wire limitations. */
+function mixpanelPlatformCountsUnderLimitation(ctx: QuestionContext): Map<string, number> {
+  const { scenario } = ctx;
+  const batches = ctx.batches ?? [];
+  const sendAtByMid = firstSendAtByMid(batches);
+  const inWindow = (t: number) => t >= scenario.startMs && t < scenario.endMs;
+  const counts = new Map<string, number>();
+  const add = (platform: string) => counts.set(platform, (counts.get(platform) ?? 0) + 1);
+
+  for (const a of scenario.actions) {
+    const sendAt = sendAtByMid.get(a.mid);
+    const primaryTime = predictedMixpanelActionTime(a, sendAt).occurredAt;
+    const companionTime = a.device.type === "web" ? (sendAt ?? a.at) : primaryTime;
+    if (a.kind === "group") {
+      if (inWindow(primaryTime)) add("unknown");
+      if (Object.keys(a.traits).length > 0 && inWindow(companionTime)) add("unknown");
+    } else if (a.kind === "identify") {
+      if (a.device.type === "server") {
+        if (inWindow(primaryTime)) add("unknown");
+      } else {
+        if (inWindow(primaryTime)) add(a.device.type);
+        if (Object.keys(a.traits).length > 0 && inWindow(companionTime)) add("unknown");
+      }
+    } else if (inWindow(primaryTime)) {
+      add(a.device.type);
+    }
+  }
+  for (const delivery of expectedMixpanelWebUntimedDeliveries(batches)) {
+    if (delivery.retry && inWindow(delivery.sendAt)) add("unknown");
+  }
+  return counts;
+}
+
 export const QUESTIONS: readonly Question[] = [
   {
     id: "q01",
     title: "How many events were collected (each once)?",
     sql: (ctx) => `SELECT approx_distinct(e.event_id) FROM hapsu.events e WHERE ${scope(ctx)}`,
-    expected: ({ scenario }) => [[scenario.actions.length]],
+    expected: ({ scenario, traits }) => [
+      [expectedDistinctEventCount(scenario, traits.separateProfileAndGroupEndpoints === true)],
+    ],
+    knownGap: {
+      task: "spec §6.3",
+      reason:
+        "Mixpanel Web 2.87.0 /engage and /groups omit $insert_id and $time, so retried requests store distinct r1: IDs (and skewed clocks follow Row 2)",
+      protocols: ["mixpanel"],
+      expectedUnderLimitation: (ctx) => {
+        const counts = mixpanelPlatformCountsUnderLimitation(ctx);
+        let total = 0;
+        for (const n of counts.values()) total += n;
+        return [[total]];
+      },
+    },
   },
   {
     id: "q02",
@@ -153,6 +218,18 @@ export const QUESTIONS: readonly Question[] = [
 SELECT CAST(DATE_TRUNC('day', e.occurred_at) AS DATE), approx_distinct(${PERSON})
 FROM ${MERGED} WHERE ${scope(ctx)} AND ${ACTIVE} GROUP BY 1`,
     expected: ({ scenario }) => distinctBy(scenario.actions.filter(isActive), (a) => day(a.at)),
+    knownGap: {
+      task: "spec §6.3",
+      reason:
+        "Mixpanel sends no wire sent_at, so skewed client clocks shift active events onto the wrong UTC day",
+      protocols: ["mixpanel"],
+      expectedUnderLimitation: (ctx) => {
+        const sendAtByMid = firstSendAtByMid(ctx.batches ?? []);
+        return distinctBy(actionsInMixpanelScope(ctx.scenario, sendAtByMid).filter(isActive), (a) =>
+          day(predictedMixpanelActionTime(a, sendAtByMid.get(a.mid)).occurredAt),
+        );
+      },
+    },
   },
   {
     id: "q04",
@@ -272,6 +349,33 @@ SELECT COUNT(*), SUM(d1), SUM(d7) FROM per_person`,
       }
       return [[size, d1, d7]];
     },
+    knownGap: {
+      task: "spec §6.3",
+      reason:
+        "Mixpanel sends no wire sent_at, so skewed client clocks can shift day-1/day-7 cohort activity across a UTC day boundary",
+      protocols: ["mixpanel"],
+      expectedUnderLimitation: (ctx) => {
+        const sendAtByMid = firstSendAtByMid(ctx.batches ?? []);
+        const kept = actionsInMixpanelScope(ctx.scenario, sendAtByMid);
+        const activeDays = new Map<string, Set<string>>();
+        for (const a of kept.filter(isActive)) {
+          const t = predictedMixpanelActionTime(a, sendAtByMid.get(a.mid)).occurredAt;
+          activeDays.set(a.personId, (activeDays.get(a.personId) ?? new Set()).add(day(t)));
+        }
+        let size = 0;
+        let d1 = 0;
+        let d7 = 0;
+        for (const a of kept) {
+          if (a.name !== "Signed Up") continue;
+          const t = predictedMixpanelActionTime(a, sendAtByMid.get(a.mid)).occurredAt;
+          const signupDay = Math.floor(t / DAY) * DAY;
+          size++;
+          if (activeDays.get(a.personId)?.has(day(signupDay + DAY))) d1++;
+          if (activeDays.get(a.personId)?.has(day(signupDay + 7 * DAY))) d7++;
+        }
+        return [[size, d1, d7]];
+      },
+    },
   },
   {
     id: "q08",
@@ -341,7 +445,26 @@ SELECT COUNT(*) FROM (
   {
     id: "q12",
     title: "Note Created per company, counting a member's notes from the day they joined",
-    sql: (ctx) => `WITH ${FIRST_EDGE},
+    sql: (ctx) =>
+      ctx.traits.separateProfileAndGroupEndpoints
+        ? `WITH ${FIRST_EDGE},
+member AS (
+  SELECT ${PERSON} AS person_id,
+         regexp_extract(e.traits, '"company":\\["([^"]+)"\\]', 1) AS company,
+         e.occurred_at AS since,
+         ROW_NUMBER() OVER (PARTITION BY ${PERSON} ORDER BY e.occurred_at) AS rn
+  FROM ${MERGED}
+  WHERE ${scope(ctx)} AND e.event_kind = 'identify'
+    AND regexp_extract(e.traits, '"company":\\["([^"]+)"\\]', 1) <> ''
+),
+notes AS (
+  SELECT ${PERSON} AS person_id, e.event_id, MIN(e.occurred_at) AS occurred_at
+  FROM ${MERGED} WHERE ${scope(ctx)} AND e.event_name = 'Note Created' GROUP BY 1, 2
+)
+SELECT COALESCE(m.company, '(none)'), COUNT(*)
+FROM notes n LEFT JOIN member m ON m.person_id = n.person_id AND m.rn = 1 AND n.occurred_at >= m.since
+GROUP BY 1`
+        : `WITH ${FIRST_EDGE},
 member AS (
   SELECT ${PERSON} AS person_id, json_get_str(e.context, 'groupId') AS company, e.occurred_at AS since,
          ROW_NUMBER() OVER (PARTITION BY ${PERSON} ORDER BY e.occurred_at) AS rn
@@ -381,7 +504,7 @@ GROUP BY 1`,
     SELECT COALESCE(e.anonymous_id, e.distinct_id) AS device_id, e.event_id, e.occurred_at, e.session_id, e.platform
     FROM hapsu.events e WHERE ${scope(ctx)} ${ONCE}
   ) deduped
-  WHERE session_id IS NULL AND platform <> 'server'
+  WHERE session_id IS NULL AND platform NOT IN ('server', 'unknown')
 )
 SELECT SUM(is_start) FROM marked`,
     expected: ({ scenario }) => [
@@ -393,7 +516,37 @@ SELECT SUM(is_start) FROM marked`,
     title: "Events by platform",
     sql: (ctx) =>
       `SELECT e.platform, approx_distinct(e.event_id) FROM hapsu.events e WHERE ${scope(ctx)} GROUP BY 1`,
-    expected: ({ scenario }) => countBy(scenario.actions, (a) => a.device.type),
+    expected: ({ scenario, traits }) => {
+      if (!traits.separateProfileAndGroupEndpoints) {
+        return countBy(scenario.actions, (a) => a.device.type);
+      }
+      const counts = new Map<string, number>();
+      const add = (p: string) => counts.set(p, (counts.get(p) ?? 0) + 1);
+      for (const a of scenario.actions) {
+        if (a.kind === "group") {
+          add("unknown");
+          if (Object.keys(a.traits).length > 0) add("unknown");
+        } else if (a.kind === "identify") {
+          if (a.device.type === "server") {
+            add("unknown");
+          } else {
+            add(a.device.type);
+            if (Object.keys(a.traits).length > 0) add("unknown");
+          }
+        } else {
+          add(a.device.type);
+        }
+      }
+      return [...counts].map(([k, n]) => [k, n]);
+    },
+    knownGap: {
+      task: "spec §6.3",
+      reason:
+        "Mixpanel Web 2.87.0 /engage and /groups omit $insert_id and $time, so retried requests inflate platform='unknown' distinct event_id counts",
+      protocols: ["mixpanel"],
+      expectedUnderLimitation: (ctx) =>
+        [...mixpanelPlatformCountsUnderLimitation(ctx)].map(([k, n]) => [k, n]),
+    },
   },
   {
     id: "q15",
@@ -455,13 +608,63 @@ SELECT ${PERSON}, approx_distinct(e.event_id) FROM ${MERGED}
 WHERE ${scope(ctx)} AND ${PERSON} IN (${["", ...multiDeviceAccounts(ctx.scenario)]
       .map((id) => `'${id}'`)
       .join(", ")}) GROUP BY 1`,
-    expected: ({ scenario }) => {
+    expected: ({ scenario, traits }) => {
       const wanted = new Set(multiDeviceAccounts(scenario));
       const userOf = new Map(scenario.persons.map((p) => [p.id, p.userId]));
-      return countBy(
-        scenario.actions.filter((a) => wanted.has(userOf.get(a.personId) ?? "")),
-        (a) => userOf.get(a.personId) ?? null,
-      );
+      const counts = new Map<string, number>();
+      for (const a of scenario.actions) {
+        const u = userOf.get(a.personId);
+        if (!u || !wanted.has(u)) continue;
+        // On Mixpanel, client identify with traits emits both `/track` `$identify` and `/engage`
+        // `$set` on the person, while `/groups` has synthetic `distinct_id_kind = 'group'`.
+        const rowsOnPerson =
+          traits.separateProfileAndGroupEndpoints &&
+          a.kind === "identify" &&
+          a.device.type !== "server" &&
+          Object.keys(a.traits).length > 0
+            ? 2
+            : 1;
+        counts.set(u, (counts.get(u) ?? 0) + rowsOnPerson);
+      }
+      return [...counts].map(([k, n]) => [k, n]);
+    },
+    knownGap: {
+      task: "spec §6.3",
+      reason:
+        "Mixpanel Web 2.87.0 /engage omits $insert_id and $time, so retried Web profile updates can inflate a multi-device account's distinct event_id count",
+      protocols: ["mixpanel"],
+      expectedUnderLimitation: (ctx) => {
+        const { scenario } = ctx;
+        const batches = ctx.batches ?? [];
+        const sendAtByMid = firstSendAtByMid(batches);
+        const inWindow = (t: number) => t >= scenario.startMs && t < scenario.endMs;
+        const wanted = new Set(multiDeviceAccounts(scenario));
+        const userOf = new Map(scenario.persons.map((p) => [p.id, p.userId]));
+        const counts = new Map<string, number>();
+        for (const a of scenario.actions) {
+          const u = userOf.get(a.personId);
+          if (!u || !wanted.has(u)) continue;
+          const sendAt = sendAtByMid.get(a.mid);
+          const primaryTime = predictedMixpanelActionTime(a, sendAt).occurredAt;
+          if (inWindow(primaryTime)) counts.set(u, (counts.get(u) ?? 0) + 1);
+          if (
+            a.kind === "identify" &&
+            a.device.type !== "server" &&
+            Object.keys(a.traits).length > 0
+          ) {
+            const companionTime = a.device.type === "web" ? (sendAt ?? a.at) : primaryTime;
+            if (inWindow(companionTime)) counts.set(u, (counts.get(u) ?? 0) + 1);
+          }
+        }
+        for (const delivery of expectedMixpanelWebUntimedDeliveries(batches)) {
+          if (!delivery.retry || delivery.eventKind !== "identify" || !inWindow(delivery.sendAt)) {
+            continue;
+          }
+          const u = userOf.get(delivery.personId);
+          if (u && wanted.has(u)) counts.set(u, (counts.get(u) ?? 0) + 1);
+        }
+        return [...counts].map(([k, n]) => [k, n]);
+      },
     },
   },
 ];

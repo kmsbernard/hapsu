@@ -388,3 +388,8 @@ export function isolateQuotaGate(config: QuotaConfig): QuotaGate {
   if (isolateGate?.key !== key) isolateGate = { key, gate: new QuotaGate(config) };
   return isolateGate.gate;
 }
+
+/** Drops the cached isolate gate (used by tests that rewind fake clocks across the same write key). */
+export function clearIsolateQuotaGate(): void {
+  isolateGate = null;
+}

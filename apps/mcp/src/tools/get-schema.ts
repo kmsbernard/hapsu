@@ -480,7 +480,8 @@ ORDER BY visitors DESC`,
       topic: "sessions",
       text:
         "session_id is the session the client states: PostHog's client SDKs normally send one, its server SDKs " +
-        "only when the caller passes it, and Segment's send none unless the app sets context.sessionId. Use it " +
+        "only when the caller passes it, Segment's send none unless the app sets context.sessionId, and Mixpanel " +
+        "rows always have session_id NULL. Use it " +
         "wherever it is filled, and check how far that is first (first example, counted per event). The other " +
         "two examples infer sessions ONLY for events that have no session_id; they are a fallback, never a " +
         "replacement for a stated ID, and their result must be reported as inferred. The rule: reduce to one " +
@@ -879,6 +880,89 @@ ORDER BY net_usd DESC`,
       ],
     },
     {
+      topic: "mixpanel",
+      text:
+        "Mixpanel rows carry source_protocol = 'mixpanel' across three endpoints stored in the same events table: " +
+        "/track maps $identify -> event_kind = 'identify' ('$identify'), $create_alias -> 'alias' ('$create_alias', " +
+        "recorded as an alias edge and excluded from standard merge), $mp_web_page_view -> 'page' ('$pageview', " +
+        "title in context.page.title, view_name NULL, $direct referrer -> NULL), mobile $mp_page_view -> 'screen' " +
+        "('$screen', view_name from current_page_title), and all other events (including SDK-generated $ae_* and " +
+        "$merge events) -> 'track' with the raw event name. /engage (user profile updates) becomes append-only " +
+        "event_kind = 'identify' ('$identify') rows with platform = 'unknown', sdk_name NULL, and anonymous_id NULL " +
+        "(never emits an identity edge; device ID moves to context.device.id). /groups (group profile updates) " +
+        "becomes append-only event_kind = 'group' ('$groupidentify') rows with platform = 'unknown', sdk_name NULL, " +
+        "context.hapsu.group_type = $group_key, context.groupId = $group_id, and a synthetic actor distinct_id = " +
+        "'$group:[\"<group_key>\",\"<group_id>\"]' with distinct_id_kind = 'group'. Always filter " +
+        "distinct_id_kind <> 'group' on user queries so synthetic group actors never count as people or collide with " +
+        "user accounts; group keys attached to /track events stay as ordinary keys in properties (not " +
+        "context.hapsu.groups). Anonymous client events use distinct_id = '$device:<uuid>' (distinct_id_kind = " +
+        "'anonymous'); post-identify events carry the account ID (distinct_id_kind = 'user' when matching $user_id " +
+        "or on /track $identify, else 'unknown' on server calls with only distinct_id) and merge via first_edge (topic " +
+        "identity_merge). On /engage and /groups, overwrite $set moves into traits (on /engage, including " +
+        "SDK-attached $os/$browser keys), while every other operation ($set_once, $add, $append, $union, $remove, " +
+        "$unset, $delete) stays in properties under its operation name; $delete is recorded only and does not erase " +
+        "data. Mixpanel has no wire sent_at, so sent_at is always NULL and client clock skew is never corrected " +
+        "(valid timestamps get time_basis = 'client', out-of-range timestamps clamp to received_at as reset_past or " +
+        "reset_future, and missing timestamps get 'received'); session_id is always NULL. Web and Python /track " +
+        "send $insert_id (used as event_id), while React Native /track and timed Python/RN /engage and /groups get " +
+        "deterministic h1: hashes so unchanged resends (including web sendBeacon page-hide resends and RN JS-mode " +
+        "retries) collapse under standard (project_id, event_id) deduplication. Web /engage and /groups omit both " +
+        "$insert_id and $time, so each delivery gets time_basis = 'received' (occurred_at = received_at) and a " +
+        "fresh random r1: event_id: retried web profile or group updates produce distinct r1: rows rather than " +
+        "deduplicating by event_id. Read attributes with QUALIFY ROW_NUMBER() rather than counting /engage or " +
+        "/groups rows, and note that selecting the latest received matching $set value is still sensitive to " +
+        "delayed untimed web retries (a late retry of an older update gets a later received_at and sorts ahead " +
+        "of a newer update).",
+      sql: [
+        `WITH ${firstEdge}
+SELECT e.project_id,
+       e.event_kind,
+       e.event_name,
+       approx_distinct(e.event_id) AS events,
+       approx_distinct(COALESCE(fe.to_id, e.distinct_id)) AS persons
+${merged("")}
+WHERE ${e30("")}
+  AND e.source_protocol = 'mixpanel'
+  AND e.distinct_id_kind <> 'group'
+  AND e.event_kind IN ('track', 'screen', 'page')
+GROUP BY 1, 2, 3
+ORDER BY events DESC`,
+        `SELECT project_id,
+       json_get_str(context, 'hapsu', 'group_type') AS group_type,
+       json_get_str(context, 'groupId') AS group_id,
+       occurred_at AS updated_at,
+       json_get_str(traits, 'plan') AS plan
+FROM ${ev}
+WHERE ${last30}
+  AND source_protocol = 'mixpanel'
+  AND event_kind = 'group'
+  AND json_get_str(traits, 'plan') IS NOT NULL
+QUALIFY ROW_NUMBER() OVER (
+  PARTITION BY project_id,
+               json_get_str(context, 'hapsu', 'group_type'),
+               json_get_str(context, 'groupId')
+  ORDER BY occurred_at DESC, received_at DESC
+) = 1
+ORDER BY updated_at DESC`,
+        `WITH ${firstEdge}
+SELECT e.project_id,
+       COALESCE(fe.to_id, e.distinct_id) AS person_id,
+       e.occurred_at AS first_set_at,
+       json_get_str(e.properties, '$set_once', 'first_seen') AS first_seen
+${merged("")}
+WHERE ${e30("")}
+  AND e.source_protocol = 'mixpanel'
+  AND e.distinct_id_kind <> 'group'
+  AND e.event_kind = 'identify'
+  AND json_get_str(e.properties, '$set_once', 'first_seen') IS NOT NULL
+QUALIFY ROW_NUMBER() OVER (
+  PARTITION BY e.project_id, COALESCE(fe.to_id, e.distinct_id)
+  ORDER BY e.occurred_at ASC, e.received_at ASC
+) = 1
+ORDER BY first_set_at DESC`,
+      ],
+    },
+    {
       topic: "limits",
       text:
         `run_sql accepts one read-only SELECT. Results default to LIMIT ${DEFAULT_LIMIT} (at most ${MAX_LIMIT}; ` +
@@ -901,8 +985,8 @@ export const getSchemaTool = defineTool({
     "identity merge CTE, query cost (CTEs are rescanned per reference), the two-scan funnel, exact vs " +
     "approximate unique counts, the context dialect, the typed JSON getters, web pages and traffic sources, " +
     "sessions, active users (including client-only activity), user traits ($set/$set_once/$unset), account/group " +
-    "analysis, first-touch attribution, backend event country joins, and RevenueCat webhook revenue queries. " +
-    "Static and free; no input.",
+    "analysis, first-touch attribution, backend event country joins, RevenueCat webhook revenue queries, and " +
+    "Mixpanel protocol query guidance. Static and free; no input.",
   input: z.strictObject({}),
   cacheTtlSeconds: null,
   async handler(_input, ctx) {

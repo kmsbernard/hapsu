@@ -1,6 +1,21 @@
+export {
+  actionsInMixpanelScope,
+  type ExpectedWebUntimedRecord,
+  expectedMixpanelWebUntimedDeliveries,
+  firstSendAtByMid,
+  isMixpanelUntimedPrimaryAction,
+  type PredictedActionTime,
+  predictedMixpanelActionTime,
+} from "./mixpanel-limitation.ts";
 export { QUESTIONS, type Question, type QuestionContext, type Row, sameRows } from "./questions.ts";
 export { QUALITY_RENDERERS } from "./renderers/index.ts";
-export { firstEdges, type RowCheckInput, rowsByAction, runRowChecks } from "./row-checks.ts";
+export {
+  expectedDistinctEventCount,
+  firstEdges,
+  type RowCheckInput,
+  rowsByAction,
+  runRowChecks,
+} from "./row-checks.ts";
 export { buildScenario, deliver, isoMs, Rng, type ScenarioOptions } from "./scenario.ts";
 export type * from "./types.ts";
 

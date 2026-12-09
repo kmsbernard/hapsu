@@ -1,0 +1,31 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_py",
+      "event_id": "h1:80f397033d9fdcd3629c6f6db6ae210141a455b998a45cae009dca9bc5b430c9",
+      "received_at": "2026-12-05T17:07:53.335000Z",
+      "occurred_at": "2026-12-05T17:07:53.334755Z",
+      "original_at": "2026-12-05T17:07:53.334755Z",
+      "time_basis": "client",
+      "event_kind": "group",
+      "event_name": "$groupidentify",
+      "distinct_id": "$group:[\"company\",\"acme\"]",
+      "distinct_id_kind": "group",
+      "platform": "unknown",
+      "properties": {},
+      "traits": {
+        "name": "Acme",
+        "hapsu_step": "mp-py#7"
+      },
+      "context": {
+        "groupId": "acme",
+        "hapsu": {
+          "group_type": "company"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

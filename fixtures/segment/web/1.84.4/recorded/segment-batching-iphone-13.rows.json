@@ -2,11 +2,11 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "ajs-next-1795967379571-97460a95-0c99-4319-8eca-bef5b730b9c7",
-      "received_at": "2026-11-29T15:50:00.000000Z",
-      "sent_at": "2026-11-29T15:49:39.824000Z",
-      "occurred_at": "2026-11-29T15:49:59.747000Z",
-      "original_at": "2026-11-29T15:49:39.571000Z",
+      "event_id": "ajs-next-1796819478308-3a417a4f-3b14-4d37-bbc8-f1295cfbde57",
+      "received_at": "2026-12-09T12:31:18.573000Z",
+      "sent_at": "2026-12-09T12:31:18.564000Z",
+      "occurred_at": "2026-12-09T12:31:18.317000Z",
+      "original_at": "2026-12-09T12:31:18.308000Z",
       "time_basis": "corrected",
       "event_kind": "identify",
       "event_name": "$identify",
@@ -16,7 +16,7 @@
       "distinct_id": "synthetic-web-user",
       "distinct_id_kind": "user",
       "user_id": "synthetic-web-user",
-      "anonymous_id": "3a86e0ef-eb6f-4746-8a95-0c99e3198eca",
+      "anonymous_id": "7e588d2a-b17e-4a41-ba4f-3b147d373bc8",
       "platform": "web",
       "country_code": "KR",
       "properties": {},
@@ -26,10 +26,10 @@
       "context": {
         "page": {
           "path": "/spa",
-          "referrer": "http://localhost:18765/",
+          "referrer": "http://localhost:53987/",
           "search": "?step=2",
           "title": "Fixture SPA",
-          "url": "http://127.0.0.1:18765/spa?step=2"
+          "url": "http://127.0.0.1:53987/spa?step=2"
         },
         "userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
         "locale": "en-US",
@@ -55,11 +55,11 @@
   "identity_edges": [
     {
       "project_id": "proj_segment_rn",
-      "from_id": "3a86e0ef-eb6f-4746-8a95-0c99e3198eca",
+      "from_id": "7e588d2a-b17e-4a41-ba4f-3b147d373bc8",
       "to_id": "synthetic-web-user",
-      "received_at": "2026-11-29T15:50:00.000000Z",
-      "occurred_at": "2026-11-29T15:49:59.747000Z",
-      "event_id": "ajs-next-1795967379571-97460a95-0c99-4319-8eca-bef5b730b9c7",
+      "received_at": "2026-12-09T12:31:18.573000Z",
+      "occurred_at": "2026-12-09T12:31:18.317000Z",
+      "event_id": "ajs-next-1796819478308-3a417a4f-3b14-4d37-bbc8-f1295cfbde57",
       "edge_type": "identify",
       "source_protocol": "segment",
       "normalization_version": 2

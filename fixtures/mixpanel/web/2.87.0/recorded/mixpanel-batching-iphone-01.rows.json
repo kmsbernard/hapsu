@@ -1,0 +1,66 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "irsu4mhnqyiynrdf",
+      "received_at": "2026-12-06T14:16:23.096000Z",
+      "occurred_at": "2026-12-06T14:16:22.840000Z",
+      "original_at": "2026-12-06T14:16:22.840000Z",
+      "time_basis": "client",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_host": "127.0.0.1",
+      "page_path": "/direct",
+      "distinct_id": "$device:41f46dc8-b192-44a2-9e27-e48418d9605c",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "$device:41f46dc8-b192-44a2-9e27-e48418d9605c",
+      "platform": "web",
+      "os_name": "ios",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Mobile Safari",
+        "$device": "iPhone",
+        "$browser_version": 27.2,
+        "$insert_id": "irsu4mhnqyiynrdf",
+        "$initial_referrer": "$direct",
+        "$initial_referring_domain": "$direct",
+        "current_domain": "127.0.0.1",
+        "current_url_protocol": "http:",
+        "hapsu_step": "mixpanel-batching-iphone#1",
+        "mp_sent_by_lib_version": "2.87.0"
+      },
+      "context": {
+        "os": {
+          "name": "iOS"
+        },
+        "device": {
+          "id": "41f46dc8-b192-44a2-9e27-e48418d9605c"
+        },
+        "screen": {
+          "width": 393,
+          "height": 852
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:62036/direct",
+          "path": "/direct",
+          "title": "Fixture /direct"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

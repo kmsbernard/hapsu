@@ -391,56 +391,24 @@ describe("posthog-python 7.91.4 fixture replay", () => {
   });
 });
 
-// ---------------------------------------------------------------------------------------------
-// posthog-react-native 4.87.3 (constructed from the SDK source, not recorded)
+// posthog-react-native 4.87.3 (recorded on iOS Simulator and Android Emulator, #93)
+//
+// Full rows for every recorded request are the Layer 3 goldens next to each fixture; these tests
+// pin the normalization rules each request exercises. $snapshot (session replay, waived), $unset
+// and a user-valued $anon_distinct_id never occur in these recordings; normalize.test.ts covers
+// them with inline payloads.
 
-const RN_SESSION = "019ac9e2-0000-7000-8000-00000000a001";
-const RN_ANON = "019ac9e1-ffff-7000-8000-0000000000aa";
-const RN_IOS_CONTEXT = {
-  device: { manufacturer: "Apple", name: "iPhone 15" },
-  app: { build: "17", name: "Hapsu Demo", namespace: "dev.hapsu.demo", version: "1.4.0" },
-  os: { name: "iOS", version: "18.1" },
-  locale: "ko-KR",
-  timezone: "Asia/Seoul",
-  screen: { height: 852, width: 393 },
-  library: { name: "posthog-react-native", version: "4.87.3" },
-  hapsu: { device_class: "Mobile", geo: { region: "Seoul", city: "Seoul" } },
-};
-const RN_IOS_CONTEXT_ON_HOME = {
-  ...RN_IOS_CONTEXT,
-  hapsu: { ...RN_IOS_CONTEXT.hapsu, current_view_name: "Home" },
-};
+const RN_GEO = { region: "Seoul", city: "Seoul" };
 
-/** The columns every posthog-react-native iOS row shares. */
-function iosRow(row: Partial<EventsRow> & Pick<EventsRow, "event_id">): EventsRow {
-  return {
-    project_id: PROJECT,
-    received_at: "2026-11-29T03:05:00.000000Z",
-    occurred_at: "2026-11-29T03:05:00.000000Z",
-    time_basis: "corrected",
-    event_kind: "track",
-    event_name: "",
-    distinct_id: RN_ANON,
-    distinct_id_kind: "unknown",
-    session_id: RN_SESSION,
-    platform: "ios",
-    os_name: "ios",
-    os_version: "18.1",
-    app_version: "1.4.0",
-    country_code: "KR",
-    properties: {},
-    context: RN_IOS_CONTEXT,
-    source_protocol: "posthog",
-    sdk_name: "posthog-react-native",
-    sdk_version: "4.87.3",
-    normalization_version: NORMALIZATION_VERSION,
-    ...row,
-  };
+async function replayRecorded(fixture: Fixture): Promise<NormalizeResult> {
+  return replay(fixture, fixture.received_at);
 }
 
-const RN_RECEIVED = "2026-11-29T03:05:00.000Z";
+function batchOf(fixture: Fixture): { event: string; distinct_id: string; uuid: string }[] {
+  return (JSON.parse(fixture.request.body_text ?? "{}") as { batch: never[] }).batch;
+}
 
-describe("posthog-react-native 4.87.3 constructed sample replay", () => {
+describe("posthog-react-native 4.87.3 recorded sample replay", () => {
   it("routes every sample to an ingest or aux route", () => {
     for (const fixture of Object.values(RN_FIXTURES) as Fixture[]) {
       const routes =
@@ -455,95 +423,61 @@ describe("posthog-react-native 4.87.3 constructed sample replay", () => {
   });
 
   it("anonymous session: $screen sets view_name; the next event carries it as current_view_name", async () => {
-    const result = await replay(RN_FIXTURES.anonymousSession, RN_RECEIVED);
-    // received 03:05:00, sent 03:00:05 → occurred = original + 4m55s.
-    expect(result.events).toEqual([
-      iosRow({
-        event_id: "019ac9e2-0001-7000-8000-000000000001",
-        occurred_at: "2026-11-29T03:04:55.000000Z",
-        original_at: "2026-11-29T03:00:00.000000Z",
-        sent_at: "2026-11-29T03:00:05.000000Z",
-        event_kind: "screen",
-        event_name: "$screen",
-        view_name: "Home",
-        distinct_id_kind: "anonymous",
-        anonymous_id: RN_ANON,
-        properties: {
-          $is_emulator: false,
-          $session_id: RN_SESSION,
-          $process_person_profile: true,
-          $is_identified: false,
-        },
-      }),
-      iosRow({
-        event_id: "019ac9e2-0002-7000-8000-000000000002",
-        occurred_at: "2026-11-29T03:04:56.250000Z",
-        original_at: "2026-11-29T03:00:01.250000Z",
-        sent_at: "2026-11-29T03:00:05.000000Z",
-        event_name: "product_viewed",
-        distinct_id_kind: "anonymous",
-        anonymous_id: RN_ANON,
-        properties: {
-          $is_emulator: false,
-          product_id: "p-1",
-          $session_id: RN_SESSION,
-          $process_person_profile: true,
-          $is_identified: false,
-        },
-        context: RN_IOS_CONTEXT_ON_HOME,
-      }),
-    ]);
+    const fixture = RN_FIXTURES.anonymousSession;
+    const result = await replayRecorded(fixture);
+    expect(result.events.map((e) => e.event_id)).toEqual(batchOf(fixture).map((e) => e.uuid));
+    const [, screen, next] = result.events;
+    expect(screen).toMatchObject({
+      event_kind: "screen",
+      event_name: "$screen",
+      view_name: "Home",
+      distinct_id_kind: "anonymous",
+      platform: "ios",
+      os_name: "ios",
+      country_code: "KR",
+      sdk_name: "posthog-react-native",
+      sdk_version: "4.87.3",
+    });
+    expect(screen?.anonymous_id).toBe(screen?.distinct_id);
+    expect(screen?.user_id).toBeUndefined();
+    expect(screen?.context.hapsu).toEqual({ device_class: "Mobile", geo: RN_GEO });
+    expect(next).toMatchObject({
+      event_kind: "track",
+      event_name: "anon_event",
+      distinct_id: screen?.distinct_id,
+      distinct_id_kind: "anonymous",
+    });
+    expect(next?.view_name).toBeUndefined();
+    expect(next?.context.hapsu).toEqual({
+      device_class: "Mobile",
+      current_view_name: "Home",
+      geo: RN_GEO,
+    });
     expect(result.identityEdges).toEqual([]);
   });
 
-  it("identify: $identify row and edge; the next event is identified", async () => {
-    const result = await replay(RN_FIXTURES.identify, RN_RECEIVED);
-    const identify = iosRow({
-      event_id: "019ac9e2-0003-7000-8000-000000000003",
-      occurred_at: "2026-11-29T03:04:57.000000Z",
-      original_at: "2026-11-29T03:01:00.000000Z",
-      sent_at: "2026-11-29T03:01:03.000000Z",
+  it("identify: $set moves to traits, $set_once stays, and $anon_distinct_id makes an identify edge", async () => {
+    const result = await replayRecorded(RN_FIXTURES.identify);
+    const [identify] = result.events;
+    if (!identify) throw new Error("missing $identify row");
+    const anon = identify.properties.$anon_distinct_id;
+    expect(typeof anon).toBe("string");
+    expect(identify).toMatchObject({
       event_kind: "identify",
       event_name: "$identify",
-      distinct_id: "user-42",
+      distinct_id: "rn-ph-user-1",
       distinct_id_kind: "user",
-      user_id: "user-42",
-      anonymous_id: RN_ANON,
-      properties: {
-        $is_emulator: false,
-        $anon_distinct_id: RN_ANON,
-        $set_once: { first_login: "2026-11-29" },
-        $session_id: RN_SESSION,
-      },
-      traits: { email: "a@example.com", plan: "pro" },
-      context: RN_IOS_CONTEXT_ON_HOME,
+      user_id: "rn-ph-user-1",
+      anonymous_id: anon,
+      traits: { email: "a@example.com", plan: "pro", hapsu_step: "baseline-posthog#3" },
     });
-    expect(result.events).toEqual([
-      identify,
-      iosRow({
-        event_id: "019ac9e2-0004-7000-8000-000000000004",
-        occurred_at: "2026-11-29T03:04:59.000000Z",
-        original_at: "2026-11-29T03:01:02.000000Z",
-        sent_at: "2026-11-29T03:01:03.000000Z",
-        event_name: "checkout_started",
-        distinct_id: "user-42",
-        distinct_id_kind: "user",
-        user_id: "user-42",
-        properties: {
-          $is_emulator: false,
-          cart_size: 2,
-          $session_id: RN_SESSION,
-          $process_person_profile: true,
-          $is_identified: true,
-        },
-        context: RN_IOS_CONTEXT_ON_HOME,
-      }),
-    ]);
+    expect(identify.properties.$set_once).toEqual({ first_login: "2026-11-29" });
+    expect(identify.properties).not.toHaveProperty("$set");
     expect(result.identityEdges).toEqual<IdentityEdgesRow[]>([
       {
         project_id: PROJECT,
-        from_id: RN_ANON,
-        to_id: "user-42",
+        from_id: anon as string,
+        to_id: "rn-ph-user-1",
         received_at: identify.received_at,
         occurred_at: identify.occurred_at,
         event_id: identify.event_id,
@@ -554,117 +488,85 @@ describe("posthog-react-native 4.87.3 constructed sample replay", () => {
     ]);
   });
 
-  it("constructed user-valued $anon_distinct_id still makes an edge", async () => {
-    const result = await replay(RN_FIXTURES.reidentify, RN_RECEIVED);
-    expect(result.events).toEqual([
-      iosRow({
-        event_id: "019ac9e2-0005-7000-8000-000000000005",
-        occurred_at: "2026-11-29T03:04:59.500000Z",
-        original_at: "2026-11-29T03:02:00.000000Z",
-        sent_at: "2026-11-29T03:02:00.500000Z",
-        event_kind: "identify",
-        event_name: "$identify",
-        distinct_id: "user-77",
-        distinct_id_kind: "user",
-        user_id: "user-77",
-        anonymous_id: "user-42",
-        properties: {
-          $is_emulator: false,
-          $anon_distinct_id: "user-42",
-          $session_id: RN_SESSION,
-        },
-        context: RN_IOS_CONTEXT_ON_HOME,
-      }),
-    ]);
+  it("re-identify as a second user: identify edge from the device's anonymous ID; the next event is identified", async () => {
+    const result = await replayRecorded(RN_FIXTURES.reidentify);
+    const [identify, next] = result.events;
+    expect(identify).toMatchObject({
+      event_kind: "identify",
+      distinct_id: "rn-user-B",
+      distinct_id_kind: "user",
+      user_id: "rn-user-B",
+    });
+    expect(next).toMatchObject({
+      event_name: "user_b_event",
+      distinct_id: "rn-user-B",
+      distinct_id_kind: "user",
+      user_id: "rn-user-B",
+    });
+    expect(next?.anonymous_id).toBeUndefined();
     expect(result.identityEdges.map((e) => [e.from_id, e.to_id, e.edge_type])).toEqual([
-      ["user-42", "user-77", "identify"],
+      [identify?.anonymous_id, "rn-user-B", "identify"],
     ]);
   });
 
-  it("alias, group, $set with $unset, and a discarded $snapshot", async () => {
-    const result = await replay(RN_FIXTURES.misc, RN_RECEIVED);
-    const base = { distinct_id: "user-77", sent_at: "2026-11-29T03:03:04.000000Z" };
-    expect(result.discarded).toEqual({ "posthog.snapshot": 1 });
-    expect(result.rejected).toEqual([]);
-    expect(result.events).toEqual([
-      iosRow({
-        ...base,
-        event_id: "019ac9e2-0006-7000-8000-000000000006",
-        occurred_at: "2026-11-29T03:04:56.000000Z",
-        original_at: "2026-11-29T03:03:00.000000Z",
-        event_kind: "alias",
-        event_name: "$create_alias",
-        properties: {
-          $is_emulator: false,
-          $session_id: RN_SESSION,
-          distinct_id: "user-77",
-          alias: "legacy-77",
-        },
-      }),
-      iosRow({
-        ...base,
-        event_id: "019ac9e2-0007-7000-8000-000000000007",
-        occurred_at: "2026-11-29T03:04:57.000000Z",
-        original_at: "2026-11-29T03:03:01.000000Z",
-        event_kind: "group",
-        event_name: "$groupidentify",
-        properties: { $is_emulator: false, $session_id: RN_SESSION },
-        traits: { name: "Acme" },
-        context: {
-          ...RN_IOS_CONTEXT,
-          groupId: "acme",
-          hapsu: { ...RN_IOS_CONTEXT.hapsu, group_type: "company" },
-        },
-      }),
-      iosRow({
-        ...base,
-        event_id: "019ac9e2-0008-7000-8000-000000000008",
-        occurred_at: "2026-11-29T03:04:58.000000Z",
-        original_at: "2026-11-29T03:03:02.000000Z",
-        event_name: "$set",
-        distinct_id_kind: "user",
-        user_id: "user-77",
-        properties: {
-          $is_emulator: false,
-          $unset: ["plan"],
-          $session_id: RN_SESSION,
-          $process_person_profile: true,
-          $is_identified: true,
-        },
-      }),
-    ]);
+  it("$set event: identified, $set moves to traits and $set_once stays", async () => {
+    const result = await replayRecorded(RN_FIXTURES.set);
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0]).toMatchObject({
+      event_kind: "track",
+      event_name: "$set",
+      distinct_id_kind: "user",
+      user_id: "rn-ph-user-1",
+      traits: { nickname: "민", hapsu_step: "baseline-posthog#5" },
+    });
+    expect(result.events[0]?.properties.$set_once).toEqual({ signup_channel: "app" });
+    expect(result.identityEdges).toEqual([]);
+  });
+
+  it("$groupidentify: group row with groupId, group_type and $group_set as traits", async () => {
+    const result = await replayRecorded(RN_FIXTURES.group);
+    const [group] = result.events;
+    expect(group).toMatchObject({
+      event_kind: "group",
+      event_name: "$groupidentify",
+      distinct_id: "rn-ph-user-1",
+      traits: { name: "Acme", employees: 11, hapsu_step: "baseline-posthog#6" },
+    });
+    expect(group?.context.groupId).toBe("acme");
+    expect(group?.context.hapsu).toMatchObject({ group_type: "company" });
+    expect(result.identityEdges).toEqual([]);
+  });
+
+  it("$create_alias: alias row and an alias edge from the alias to the distinct_id", async () => {
+    const result = await replayRecorded(RN_FIXTURES.alias);
+    const [alias] = result.events;
+    expect(alias).toMatchObject({
+      event_kind: "alias",
+      event_name: "$create_alias",
+      distinct_id: "rn-ph-user-1",
+    });
     expect(result.identityEdges.map((e) => [e.from_id, e.to_id, e.edge_type])).toEqual([
-      ["legacy-77", "user-77", "alias"],
+      ["rn-ph-user-1-alias", "rn-ph-user-1", "alias"],
     ]);
+    expect(result.identityEdges[0]?.event_id).toBe(alias?.event_id);
   });
 
   it("Android: platform android from $os_name", async () => {
-    const result = await replay(RN_FIXTURES.android, RN_RECEIVED);
-    expect(result.events).toEqual([
-      iosRow({
-        event_id: "019ac9e2-000a-7000-8000-00000000000a",
-        occurred_at: "2026-11-29T03:04:59.700000Z",
-        original_at: "2026-11-29T03:04:00.000000Z",
-        sent_at: "2026-11-29T03:04:00.300000Z",
-        event_name: "app_opened",
-        distinct_id_kind: "anonymous",
-        anonymous_id: RN_ANON,
+    const result = await replayRecorded(RN_FIXTURES.android);
+    expect(result.events.map((e) => e.event_name)).toEqual([
+      "Application Installed",
+      "Application Opened",
+    ]);
+    for (const row of result.events) {
+      expect(row).toMatchObject({
         platform: "android",
         os_name: "android",
-        os_version: "15",
-        properties: {
-          $is_emulator: true,
-          $session_id: RN_SESSION,
-          $process_person_profile: true,
-          $is_identified: false,
-        },
-        context: {
-          ...RN_IOS_CONTEXT,
-          device: { manufacturer: "Google", name: "Pixel 8" },
-          os: { name: "Android", version: "15" },
-          screen: { height: 915, width: 412 },
-        },
-      }),
-    ]);
+        country_code: "KR",
+        sdk_name: "posthog-react-native",
+        sdk_version: "4.87.3",
+      });
+      expect(row.context.os).toEqual({ name: "Android", version: row.os_version });
+      expect(row.properties.$is_emulator).toBe(true);
+    }
   });
 });

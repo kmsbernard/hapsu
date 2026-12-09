@@ -1,0 +1,153 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25b65-48f8-7d41-9409-8544ba9d46ad",
+      "received_at": "2026-12-09T15:21:35.896000Z",
+      "sent_at": "2026-12-09T15:21:36.111000Z",
+      "occurred_at": "2026-12-09T15:21:33.985000Z",
+      "original_at": "2026-12-09T15:21:34.200000Z",
+      "time_basis": "corrected",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "rn-user-B",
+      "distinct_id_kind": "user",
+      "user_id": "rn-user-B",
+      "anonymous_id": "01a25b65-2b74-72e5-b203-6e404f56c178",
+      "session_id": "01a25b65-2de4-797f-b09e-07f7df0ead71",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "$anon_distinct_id": "01a25b65-2b74-72e5-b203-6e404f56c178",
+        "$session_id": "01a25b65-2de4-797f-b09e-07f7df0ead71",
+        "$recording_status": "disabled"
+      },
+      "traits": {
+        "hapsu_step": "identity-journey#9"
+      },
+      "context": {
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "current_view_name": "Settings",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Google",
+          "name": "sdk_gphone64_arm64"
+        },
+        "locale": "en-US",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 411.42857142857144,
+          "height": 914.2857142857143
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "4.87.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "4.87.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25b65-4dea-75cc-adc6-a576c664dfef",
+      "received_at": "2026-12-09T15:21:35.896000Z",
+      "sent_at": "2026-12-09T15:21:36.111000Z",
+      "occurred_at": "2026-12-09T15:21:35.251000Z",
+      "original_at": "2026-12-09T15:21:35.466000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "user_b_event",
+      "distinct_id": "rn-user-B",
+      "distinct_id_kind": "user",
+      "user_id": "rn-user-B",
+      "session_id": "01a25b65-2de4-797f-b09e-07f7df0ead71",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "hapsu_step": "identity-journey#11",
+        "$session_id": "01a25b65-2de4-797f-b09e-07f7df0ead71",
+        "$process_person_profile": true,
+        "$is_identified": true,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "current_view_name": "Settings",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Google",
+          "name": "sdk_gphone64_arm64"
+        },
+        "locale": "en-US",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 411.42857142857144,
+          "height": 914.2857142857143
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "4.87.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "4.87.3",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_posthog",
+      "from_id": "01a25b65-2b74-72e5-b203-6e404f56c178",
+      "to_id": "rn-user-B",
+      "received_at": "2026-12-09T15:21:35.896000Z",
+      "occurred_at": "2026-12-09T15:21:33.985000Z",
+      "event_id": "01a25b65-48f8-7d41-9409-8544ba9d46ad",
+      "edge_type": "identify",
+      "source_protocol": "posthog",
+      "normalization_version": 2
+    }
+  ]
+}

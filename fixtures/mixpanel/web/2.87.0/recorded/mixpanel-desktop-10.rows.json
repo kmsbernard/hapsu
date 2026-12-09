@@ -1,0 +1,67 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "pmq93oqjytjvtnv7",
+      "received_at": "2026-12-09T12:39:43.687000Z",
+      "occurred_at": "2026-12-09T12:39:43.686000Z",
+      "original_at": "2026-12-09T12:39:43.686000Z",
+      "time_basis": "client",
+      "event_kind": "page",
+      "event_name": "$pageview",
+      "page_host": "127.0.0.1",
+      "page_path": "/landing",
+      "referrer_host": "localhost",
+      "distinct_id": "$device:53901679-f9fc-4323-8d78-c72f502e3e17",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "$device:53901679-f9fc-4323-8d78-c72f502e3e17",
+      "platform": "web",
+      "os_name": "windows",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Chrome",
+        "$referring_domain": "localhost:55500",
+        "$browser_version": 159,
+        "$insert_id": "pmq93oqjytjvtnv7",
+        "$initial_referrer": "http://localhost:55500/",
+        "$initial_referring_domain": "localhost:55500",
+        "current_domain": "127.0.0.1",
+        "current_url_protocol": "http:",
+        "hapsu_step": "mixpanel-desktop#4"
+      },
+      "context": {
+        "os": {
+          "name": "Windows"
+        },
+        "device": {
+          "id": "53901679-f9fc-4323-8d78-c72f502e3e17"
+        },
+        "screen": {
+          "width": 1920,
+          "height": 1080
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:55500/landing",
+          "path": "/landing",
+          "referrer": "http://localhost:55500/",
+          "title": "Fixture /landing"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

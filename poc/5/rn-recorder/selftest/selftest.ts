@@ -3,7 +3,7 @@
  *
  *   node --experimental-strip-types poc/5/rn-recorder/selftest/selftest.ts
  *
- * Starts the recorder in front of the local hapsu-ingest Worker, replays the constructed React
+ * Starts the recorder in front of the local hapsu-ingest Worker, replays the recorded React
  * Native fixtures through it with non-fake keys in every place a key can be, plays the
  * resend patterns the SDK sources describe against scripted statuses (Segment 2.24.x: 4xx
  * dropped on the first attempt, 429/5xx retried with Retry-After/backoff until recovery;
@@ -25,7 +25,11 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { loadExpectedResponsesTable, runPostprocess } from "../postprocess/postprocess.ts";
+import {
+  isSegmentLegacyVersion,
+  loadExpectedResponsesTable,
+  runPostprocess,
+} from "../postprocess/postprocess.ts";
 import {
   AttemptCounter,
   classifyPath,
@@ -121,14 +125,14 @@ const control = async (base: string, path: string, input?: unknown) => {
 };
 
 // ---------------------------------------------------------------------------------------------
-// Inputs: the constructed fixtures with real-looking keys put back in.
+// Inputs: the committed recorded fixtures with real-looking keys put back in.
 
-// Existing constructed Format 2 fixtures.
-const SEG_DIR = join(REPO_DIR, "fixtures", "segment", "rn-legacy", "2.20.5", "constructed");
-const PH_DIR = join(REPO_DIR, "fixtures", "posthog", "rn-ios", "4.87.3", "constructed");
+// Existing recorded Format 2 fixtures (the constructed ones were replaced in #94).
+const SEG_DIR = join(REPO_DIR, "fixtures", "segment", "rn-legacy", "2.20.5", "recorded-ios");
+const PH_DIR = join(REPO_DIR, "fixtures", "posthog", "rn-ios", "4.87.3", "recorded-ios");
 
-function segmentBatch(platform: "ios" | "android"): Json {
-  const f = readJson(join(SEG_DIR, `batch-${platform}.json`));
+function segmentBatch(): Json {
+  const f = readJson(join(SEG_DIR, "baseline-segment-2.json"));
   const req = f.request as Json;
   return { ...(JSON.parse(String(req.body_text)) as Json), writeKey: REAL_SEGMENT };
 }
@@ -341,6 +345,36 @@ function dataChecks(): void {
       `${v1Lock.packages?.["node_modules/posthog-react-native"]?.version ?? "?"} / ${v1Lock.packages?.["node_modules/@posthog/core"]?.version ?? "?"}`,
     );
   }
+  const legacyPkgPath = join(KIT_DIR, "app", "variants", "segment-legacy", "package.json");
+  const legacyLockPath = join(KIT_DIR, "app", "variants", "segment-legacy", "package-lock.json");
+  check(
+    "segment-legacy RN sample-app build config exists",
+    existsSync(legacyPkgPath) && existsSync(legacyLockPath),
+  );
+  if (existsSync(legacyPkgPath) && existsSync(legacyLockPath)) {
+    const appDeps = readJson(join(KIT_DIR, "app", "package.json")).dependencies as Record<
+      string,
+      string
+    >;
+    const legacyDeps = readJson(legacyPkgPath).dependencies as Record<string, string>;
+    const changed = Object.keys({ ...appDeps, ...legacyDeps })
+      .filter((name) => appDeps[name] !== legacyDeps[name])
+      .sort();
+    check(
+      "segment-legacy app variant differs from the app only in @segment/analytics-react-native 2.20.5",
+      changed.join() === "@segment/analytics-react-native" &&
+        legacyDeps["@segment/analytics-react-native"] === "2.20.5",
+      changed.join(),
+    );
+    const legacyLock = readJson(legacyLockPath) as {
+      packages?: Record<string, { version?: string }>;
+    };
+    check(
+      "segment-legacy package-lock resolves @segment/analytics-react-native 2.20.5",
+      legacyLock.packages?.["node_modules/@segment/analytics-react-native"]?.version === "2.20.5",
+      legacyLock.packages?.["node_modules/@segment/analytics-react-native"]?.version ?? "?",
+    );
+  }
   const responsesTs = join(REPO_DIR, "apps", "ingest", "src", "shell", "responses.ts");
   const phSdkMeta = file.sdks.posthog;
   const segSdkMeta = file.sdks.segment;
@@ -376,6 +410,17 @@ function dataChecks(): void {
     check(
       "loadExpectedResponsesTable fails closed on mismatched Segment RN version",
       throwsFor(() => loadExpectedResponsesTable(responsesTs, "segment", segSdkMeta, "9.9.9")),
+    );
+    check(
+      "loadExpectedResponsesTable allows empty fallback for the pinned legacy Segment RN 2.20.5",
+      Object.keys(loadExpectedResponsesTable(responsesTs, "segment", segSdkMeta, "2.20.5"))
+        .length === 0,
+    );
+    check(
+      "Segment RN 2.20.x maps to the rn-legacy sender; 2.24.x and other SDKs do not",
+      isSegmentLegacyVersion("segment", "2.20.5") &&
+        !isSegmentLegacyVersion("segment", "2.24.2") &&
+        !isSegmentLegacyVersion("posthog", "2.20.5"),
     );
     const badTmp = mkdtempSync(join(tmpdir(), "hapsu-bad-responses-"));
     try {
@@ -441,14 +486,14 @@ async function liveChecks(tmp: string): Promise<void> {
       },
     });
 
-    // Baseline: constructed fixtures, real keys.
+    // Baseline: recorded fixtures, real keys.
     await control(base, "/start", { scenario: "baseline-segment" });
     const s1 = await send(
       base,
       "POST",
       "/v1/b",
       SEG_HEADERS,
-      Buffer.from(JSON.stringify(segmentBatch("ios"))),
+      Buffer.from(JSON.stringify(segmentBatch())),
     );
     check(
       "Segment RN iOS batch accepted by the Worker through the recorder",
@@ -461,7 +506,7 @@ async function liveChecks(tmp: string): Promise<void> {
     for (const { name, f } of posthogFixtures()) {
       const req = f.request as Json;
       const text = req.body_text === null ? null : withRealPosthogKey(String(req.body_text));
-      const gz = name.startsWith("identify");
+      const gz = name.startsWith("baseline-posthog-5");
       const body = text === null ? undefined : gz ? gzipSync(Buffer.from(text)) : Buffer.from(text);
       const headers: Record<string, string> = { ...(req.headers as Record<string, string>) };
       if (gz) headers["content-encoding"] = "gzip";
@@ -477,14 +522,14 @@ async function liveChecks(tmp: string): Promise<void> {
       if (r.status === 200) phOk += 1;
     }
     check(
-      "every constructed PostHog RN iOS request accepted through the recorder",
+      "every recorded PostHog RN iOS request accepted through the recorder",
       phOk === phTotal && phTotal > 0,
       `${phOk}/${phTotal}`,
     );
 
     // Identity journey with phases from steps.
     await control(base, "/start", { scenario: "identity-journey" });
-    const journey = readJson(join(PH_DIR, "reidentify-1.json"));
+    const journey = readJson(join(PH_DIR, "identity-journey-6.json"));
     const journeyReq = journey.request as Json;
     await control(base, "/step", { index: 16 });
     const j = await send(
@@ -849,9 +894,9 @@ async function liveChecks(tmp: string): Promise<void> {
       Number(os.eligible_rows) > 0 && Number(os.payload_eligible) > 0,
       JSON.stringify(os),
     );
-    const diff = segRes.constructed_diff as Json;
+    const diff = segRes.reference_diff as Json;
     check(
-      "diff against the constructed fixtures computed",
+      "diff against the committed reference recording computed",
       diff.status === "compared",
       String(diff.status),
     );

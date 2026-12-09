@@ -60,14 +60,16 @@ starts at that UUID and ends at B. The original claim that `$anon_distinct_id = 
 the verdict `CONTRADICTED` (`is_previous_user: false`).
 [Android identity journey](../../poc/5/rn-recorder/results/posthog-react-native-4.87.3-android.md#identity-journey) · [iOS identity journey](../../poc/5/rn-recorder/results/posthog-react-native-4.87.3-ios.md#identity-journey)
 
-## Constructed samples in `rn-ios/4.87.3/constructed/` and `rn-android/4.87.3/constructed/`
+## `posthog-react-native` 4.87.3 source notes
 
 `posthog-react-native` 4.87.3 (the latest 4.x) with `@posthog/core` 1.69.2 was read from the
 npm tarballs (TypeScript sources recovered from the published source maps).
 
-These hand-built payloads use illustrative native values. They also exercise inputs absent
-from the recordings, including a `$snapshot` in `misc-1.json` and a user-valued
-`$anon_distinct_id` in `reidentify-1.json`.
+The hand-built samples that used to live in `rn-ios/4.87.3/constructed/` and
+`rn-android/4.87.3/constructed/` were deleted in #94: the `recorded-ios/` and
+`recorded-android/` captures (#93) cover every call they showed. Inputs the real SDK never sends
+here (a `$snapshot`, `$unset`, a user-valued `$anon_distinct_id`) are covered by inline payloads in
+`apps/ingest/test/adapters/posthog/normalize.test.ts`.
 
 - Events go to `POST /batch/` with `{"api_key", "batch", "sent_at"}`. The body is gzipped with
   `Content-Encoding: gzip` only when the runtime has `CompressionStream` and the remote config

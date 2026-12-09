@@ -6,13 +6,14 @@
  *
  * (a) fixtures/<protocol>/rn-<platform>/<version>/recorded-<platform>/<scenario>-<n>.json, in
  *     Format 2 (§7.1: `format: 2`, `request.body_base64`, `request.body_text`, `response`), with
- *     a README naming device, OS, SDK version and date. Only first attempts the Worker answered
- *     2xx, from scenarios marked `fixtures: true`. A complete run also gets `<scenario>.calls.json`
- *     for each protocol that scenario records (Segment, PostHog, Mixpanel).
+ *     a README naming device, OS, SDK version and date. Only first attempts the upstream (local
+ *     stub or Worker) answered 2xx, from scenarios marked `fixtures: true`. A complete run also
+ *     gets `<scenario>.calls.json` for each protocol that scenario records (Segment, PostHog,
+ *     Mixpanel).
  * (b) results/<sdk>-<version>-<platform>.{json,md} in the shape of apps/ingest/contract/results/:
  *     the observed retry table, the Segment 401 long run, the PostHog identity answers (PoC 5 ②),
- *     the fill rate of the promoted columns (PoC 5 ③), and two diffs: against the constructed
- *     fixtures and against the retry table in apps/ingest/src/shell/responses.ts.
+ *     the fill rate of the promoted columns (PoC 5 ③), and two diffs: against the committed
+ *     reference recording (`reference_fixtures` in scenarios.json) and against the retry table in apps/ingest/src/shell/responses.ts.
  *
  * An existing recorded-<platform> folder is never overwritten without --force, and nothing
  * outside it is touched.
@@ -198,7 +199,16 @@ function resolvedSenderId(
   const usesCaptureV1 =
     sdk === "posthog" &&
     (version.startsWith("5.") || requests.some((r) => r.path.startsWith("/i/v1/")));
-  return usesCaptureV1 ? `rn-${platform}-v1` : `rn-${platform}`;
+  if (usesCaptureV1) return `rn-${platform}-v1`;
+  // The pinned backward-compatibility sender `segment/rn-legacy` (2.20.x, built from
+  // `app/variants/segment-legacy`) is one sender for both platforms; `recorded-<platform>` splits them.
+  if (isSegmentLegacyVersion(sdk, version)) return "rn-legacy";
+  return `rn-${platform}`;
+}
+
+/** Segment RN 2.20.x is the pinned legacy sender (`harness/protocols/segment` `rn-legacy`). */
+export function isSegmentLegacyVersion(sdk: string, version: string): boolean {
+  return sdk === "segment" && version.startsWith("2.20.");
 }
 
 function fixtureOf(
@@ -368,7 +378,7 @@ function writeFixtures(
   const items: { name: string; fixture: Json; r: RecordedRequest; run: Run }[] = [];
   const counts: Record<string, number> = {};
   for (const run of latest.values()) {
-    if (!run.scenario?.fixtures) continue;
+    if (!run.scenario?.fixtures || !run.scenario.sdks.includes(sdk)) continue;
     for (const r of fixtureRequests(run, sdk)) {
       if (r.platform !== platform) continue;
       const id = run.scenario.id;
@@ -440,9 +450,11 @@ function writeFixtures(
     `| Recorder session | \`${String(sessionMeta.session ?? "")}\` |`,
     "",
     "Keys are the fixture fakes (`FAKE_WRITE_KEY_rn`, `phc_FAKE…00`); the recorder replaces any",
-    "other key before writing. Each file is one HTTP request the Worker answered 2xx on its first",
-    "attempt. `recorded` names the session run and request sequence it came from; `scenario` names",
-    "the step list in `poc/5/rn-recorder/scenarios/scenarios.json` that produced it.",
+    "other key before writing. Each file is one HTTP request answered 2xx on its first attempt by",
+    "the upstream its `upstream` field names (`stub`: the recorder's local stub; `worker`: a",
+    "hapsu-ingest Worker). `scenario` names the step list in",
+    "`poc/5/rn-recorder/scenarios/scenarios.json` that produced it, and `seq` is the request's",
+    "position among that scenario's files.",
     "",
     "| File | Scenario | Request | Events |",
     "|---|---|---|---|",
@@ -494,9 +506,10 @@ export function readResponsesTable(
  * Loads pinned retry expectations from `responses.ts`, failing closed on missing/unreadable
  * files, invalid table headers, or missing entries for existing SDK versions. Only the
  * explicitly pending PostHog Capture v1 RN line (`posthog-react-native` 5.x, pending #64 / I15)
- * may fall back to an empty expectation map when its exact version header is not yet in
- * `responses.ts` — and only after confirming `responses.ts` is readable and carries the pinned
- * legacy `posthog-react-native` column header.
+ * and the pinned legacy Segment RN sender (2.20.x, `rn-legacy`, payload scenarios only) may fall
+ * back to an empty expectation map when its exact version header is not in `responses.ts` — and
+ * only after confirming `responses.ts` is readable and carries the column header of the version
+ * pinned in scenarios.json.
  */
 export function loadExpectedResponsesTable(
   responsesTs: string,
@@ -504,7 +517,8 @@ export function loadExpectedResponsesTable(
   sdkMeta: ScenarioFile["sdks"][Sdk],
   version: string,
 ): Record<string, ExpectedRow> {
-  const expectedHeader = `${sdk === "segment" ? "Segment RN" : sdkMeta.package} ${version}`;
+  const headerFor = (v: string) => `${sdk === "segment" ? "Segment RN" : sdkMeta.package} ${v}`;
+  const expectedHeader = headerFor(version);
   try {
     return readResponsesTable(responsesTs, sdkMeta.responses_ts_column, expectedHeader);
   } catch (err) {
@@ -514,12 +528,11 @@ export function loadExpectedResponsesTable(
       err instanceof Error &&
       err.message ===
         `responses.ts: column ${sdkMeta.responses_ts_column} does not match ${expectedHeader}`;
-    if (isPendingPostHogV1 && isHeaderMismatch) {
-      readResponsesTable(
-        responsesTs,
-        sdkMeta.responses_ts_column,
-        `${sdkMeta.package} ${sdkMeta.version}`,
-      );
+    // The pinned legacy Segment sender (2.20.x, `rn-legacy`) records payload scenarios only; its
+    // retry behaviour has no column in responses.ts, so it compares against no expectations.
+    const isPinnedSegmentLegacy = isSegmentLegacyVersion(sdk, version);
+    if ((isPendingPostHogV1 || isPinnedSegmentLegacy) && isHeaderMismatch) {
+      readResponsesTable(responsesTs, sdkMeta.responses_ts_column, headerFor(sdkMeta.version));
       return {};
     }
     throw err;
@@ -1021,7 +1034,7 @@ export function promotedColumns(runs: Run[], sdk: Sdk, platform: Platform): Json
 }
 
 // ---------------------------------------------------------------------------------------------
-// Diff against the constructed fixtures.
+// Diff against the committed reference recording (`reference_fixtures` in scenarios.json).
 
 function flatten(value: unknown, prefix: string, out: Map<string, string>): void {
   if (Array.isArray(value)) {
@@ -1093,13 +1106,13 @@ function pick(e: Json, path: string): unknown {
   return cur;
 }
 
-function constructedEvents(
+function referenceEvents(
   root: string,
   sdk: Sdk,
   dir: string,
   platform: Platform,
 ): { events: Json[]; headers: Json[] } {
-  const resolvedDir = dir.replace("{platform}", platform);
+  const resolvedDir = dir.replaceAll("{platform}", platform);
   const full = join(root, "..", resolvedDir);
   if (!existsSync(full)) return { events: [], headers: [] };
   const events: Json[] = [];
@@ -1123,7 +1136,7 @@ function constructedEvents(
   return { events, headers };
 }
 
-export function diffConstructed(
+export function diffReference(
   fixturesRoot: string,
   file: ScenarioFile,
   runs: Run[],
@@ -1139,34 +1152,34 @@ export function diffConstructed(
   );
   const recorded = recordedReqs.flatMap(batchOf);
   const sdkMeta = file.sdks[sdk] ?? missingSdk(sdk);
-  const constructed = constructedEvents(fixturesRoot, sdk, sdkMeta.constructed_fixtures, platform);
+  const reference = referenceEvents(fixturesRoot, sdk, sdkMeta.reference_fixtures, platform);
   if (recorded.length === 0) return { status: "no recorded events" };
-  if (constructed.events.length === 0) {
+  if (reference.events.length === 0) {
     return {
-      status: `no constructed ${platform} events in ${sdkMeta.constructed_fixtures}`,
+      status: `no reference ${platform} events in ${sdkMeta.reference_fixtures}`,
     };
   }
-  const groups = new Set([...recorded, ...constructed.events].map((e) => eventGroup(sdk, e)));
+  const groups = new Set([...recorded, ...reference.events].map((e) => eventGroup(sdk, e)));
   const perGroup: Json = {};
   for (const g of [...groups].sort()) {
     const rec = new Map<string, string>();
     const con = new Map<string, string>();
     for (const e of recorded.filter((x) => eventGroup(sdk, x) === g))
       for (const [k, t] of sdkKeys(sdk, e)) rec.set(k, t);
-    for (const e of constructed.events.filter((x) => eventGroup(sdk, x) === g))
+    for (const e of reference.events.filter((x) => eventGroup(sdk, x) === g))
       for (const [k, t] of sdkKeys(sdk, e)) con.set(k, t);
     if (rec.size === 0 || con.size === 0) {
-      perGroup[g] = { only: rec.size === 0 ? "constructed" : "recorded" };
+      perGroup[g] = { only: rec.size === 0 ? "reference" : "recorded" };
       continue;
     }
     const onlyRecorded = [...rec.keys()].filter((k) => !con.has(k)).sort();
-    const onlyConstructed = [...con.keys()].filter((k) => !rec.has(k)).sort();
+    const onlyReference = [...con.keys()].filter((k) => !rec.has(k)).sort();
     const typeChanged = [...rec.keys()]
       .filter((k) => con.has(k) && con.get(k) !== rec.get(k))
-      .map((k) => `${k}: constructed ${con.get(k)}, recorded ${rec.get(k)}`);
+      .map((k) => `${k}: reference ${con.get(k)}, recorded ${rec.get(k)}`);
     perGroup[g] = {
       only_recorded: onlyRecorded,
-      only_constructed: onlyConstructed,
+      only_reference: onlyReference,
       type_changed: typeChanged,
     };
   }
@@ -1175,23 +1188,23 @@ export function diffConstructed(
   if (fields === undefined) throw new Error(`no native fields for sdk ${sdk}`);
   for (const path of fields) {
     const r = [...new Set(recorded.map((e) => JSON.stringify(pick(e, path) ?? null)))];
-    const c = [...new Set(constructed.events.map((e) => JSON.stringify(pick(e, path) ?? null)))];
+    const c = [...new Set(reference.events.map((e) => JSON.stringify(pick(e, path) ?? null)))];
     values[path] = {
       recorded: r.slice(0, 4),
-      constructed: c.slice(0, 4),
+      reference: c.slice(0, 4),
       same: r.join() === c.join(),
     };
   }
   const recHeaders = [...new Set(recordedReqs.flatMap((r) => Object.keys(r.headers)))]
     .filter((h) => !HOP_BY_HOP.has(h))
     .sort();
-  const conHeaders = [...new Set(constructed.headers.flatMap((h) => Object.keys(h)))].sort();
+  const conHeaders = [...new Set(reference.headers.flatMap((h) => Object.keys(h)))].sort();
   const headerValues: Json = {};
   for (const h of ["content-type", "user-agent", "content-encoding"]) {
     headerValues[h] = {
       recorded: [...new Set(recordedReqs.map((r) => r.headers[h] ?? null))].slice(0, 3),
-      constructed: [
-        ...new Set(constructed.headers.map((x) => (x[h] as string | undefined) ?? null)),
+      reference: [
+        ...new Set(reference.headers.map((x) => (x[h] as string | undefined) ?? null)),
       ].slice(0, 3),
     };
   }
@@ -1200,9 +1213,9 @@ export function diffConstructed(
   return {
     status: "compared",
     recorded_events: recorded.length,
-    constructed_events: constructed.events.length,
-    body_keys: { recorded: bodyKeys(recordedReqs.map(parseBody)), constructed: null },
-    headers: { recorded: recHeaders, constructed: conHeaders, values: headerValues },
+    reference_events: reference.events.length,
+    body_keys: { recorded: bodyKeys(recordedReqs.map(parseBody)), reference: null },
+    headers: { recorded: recHeaders, reference: conHeaders, values: headerValues },
     per_event_type: perGroup,
     native_values: values,
   };
@@ -1282,7 +1295,7 @@ function renderMd(result: Json): string {
     segment_401_long: Json | null;
     identity: Json | null;
     promoted_columns: Json | null;
-    constructed_diff: Json;
+    reference_diff: Json;
     happy_path: Json;
     aux_calls: Json[];
   };
@@ -1429,10 +1442,10 @@ function renderMd(result: Json): string {
     "",
   );
   out.push(
-    "## Against the constructed fixtures",
+    "## Against the committed reference recording",
     "",
     "```json",
-    JSON.stringify(r.constructed_diff, null, 2),
+    JSON.stringify(r.reference_diff, null, 2),
     "```",
     "",
   );
@@ -1580,13 +1593,7 @@ export function runPostprocess(opts: PostprocessOptions): PostprocessSummary {
         segment_401_long: long,
         identity,
         promoted_columns: promoted,
-        constructed_diff: diffConstructed(
-          opts.fixturesRoot,
-          file,
-          [...latest.values()],
-          sdk,
-          platform,
-        ),
+        reference_diff: diffReference(opts.fixturesRoot, file, [...latest.values()], sdk, platform),
         differences_from_responses_ts: differences,
         adapter_findings: findings,
       };

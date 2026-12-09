@@ -63,7 +63,7 @@ export interface SdkInfo {
   version: string;
   protocol: string;
   results_name: string;
-  constructed_fixtures: string;
+  reference_fixtures: string;
   responses_ts_column: number;
 }
 

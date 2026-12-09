@@ -1,0 +1,33 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_py",
+      "event_id": "613c8968-3c7f-5a72-b440-ac60f0ac45c3",
+      "received_at": "2026-12-05T17:07:53.331000Z",
+      "occurred_at": "2026-12-05T17:07:53.331572Z",
+      "original_at": "2026-12-05T17:07:53.331572Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "server_user_id_only",
+      "distinct_id": "mp-py-user-1",
+      "distinct_id_kind": "user",
+      "user_id": "mp-py-user-1",
+      "platform": "server",
+      "properties": {
+        "$insert_id": "613c8968-3c7f-5a72-b440-ac60f0ac45c3",
+        "hapsu_step": "mp-py#3"
+      },
+      "context": {
+        "library": {
+          "name": "python",
+          "version": "5.6.0"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "python",
+      "sdk_version": "5.6.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

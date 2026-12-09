@@ -9,7 +9,7 @@
     "package": "mixpanel-react-native",
     "version": "4.1.0"
   },
-  "received_at": "2026-12-06T13:57:02.788Z",
+  "received_at": "2026-12-09T12:46:03.899Z",
   "client_ip": "192.0.2.10",
   "request": {
     "method": "POST",
@@ -19,17 +19,14 @@
       "content-type": "application/json",
       "user-agent": "HapsuRNRecorder/1 CFNetwork/3896.200.61 Darwin/27.2.0"
     },
-    "body_base64": "W3siZXZlbnQiOiIkaWRlbnRpZnkiLCJwcm9wZXJ0aWVzIjp7IiR1c2VyX2lkIjoicm4tbXAtdXNlci0xIiwiJHNjcmVlbl9oZWlnaHQiOjg3NCwiJG1vZGVsIjoiYXJtNjQiLCIkbWFudWZhY3R1cmVyIjoiQXBwbGUiLCIkaGFkX3BlcnNpc3RlZF9kaXN0aW5jdF9pZCI6dHJ1ZSwiJHJhZGlvIjoiTm9uZSIsIiRhcHBfdmVyc2lvbl9zdHJpbmciOiIxLjAuMCIsImRpc3RpbmN0X2lkIjoicm4tbXAtdXNlci0xIiwiJGRldmljZV9pZCI6IkEwQkU1QUJELTlDMjItNDFBMi05NDRELTIzNUQzRDQ3RjgyMiIsInRpbWUiOjE3OTY1NjU0MjE1NTYsIiRzY3JlZW5fd2lkdGgiOjQwMiwiJG9zX3ZlcnNpb24iOiIyNy4yIiwidG9rZW4iOiJGQUtFX01JWFBBTkVMX1RPS0VOX3JuMDAwMDAwMDAwMSIsIiRvcyI6ImlPUyIsIm1wX2xpYiI6InJlYWN0LW5hdGl2ZSIsIiRsaWJfdmVyc2lvbiI6IjQuMS4wIiwiJGFwcF9idWlsZF9udW1iZXIiOiIxIiwiJGNhcnJpZXIiOiIiLCIkYW5vbl9kaXN0aW5jdF9pZCI6IiRkZXZpY2U6QTBCRTVBQkQtOUMyMi00MUEyLTk0NEQtMjM1RDNENDdGODIyIn0sIiRtcF9tZXRhZGF0YSI6eyIkbXBfc2Vzc2lvbl9zdGFydF9zZWMiOjAsIiRtcF9zZXNzaW9uX2lkIjoiNTU4NWM2ZWRkYWU2N2NmZiIsIiRtcF9zZXNzaW9uX3NlcV9pZCI6MywiJG1wX2V2ZW50X2lkIjoiYjdkNWFhYjAzNmE0YmZlNSJ9LCJpZCI6NH1d",
-    "body_text": "[{\"event\":\"$identify\",\"properties\":{\"$user_id\":\"rn-mp-user-1\",\"$screen_height\":874,\"$model\":\"arm64\",\"$manufacturer\":\"Apple\",\"$had_persisted_distinct_id\":true,\"$radio\":\"None\",\"$app_version_string\":\"1.0.0\",\"distinct_id\":\"rn-mp-user-1\",\"$device_id\":\"A0BE5ABD-9C22-41A2-944D-235D3D47F822\",\"time\":1796565421556,\"$screen_width\":402,\"$os_version\":\"27.2\",\"token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"$os\":\"iOS\",\"mp_lib\":\"react-native\",\"$lib_version\":\"4.1.0\",\"$app_build_number\":\"1\",\"$carrier\":\"\",\"$anon_distinct_id\":\"$device:A0BE5ABD-9C22-41A2-944D-235D3D47F822\"},\"$mp_metadata\":{\"$mp_session_start_sec\":0,\"$mp_session_id\":\"5585c6eddae67cff\",\"$mp_session_seq_id\":3,\"$mp_event_id\":\"b7d5aab036a4bfe5\"},\"id\":4}]"
+    "body_base64": "W3siZXZlbnQiOiIkaWRlbnRpZnkiLCIkbXBfbWV0YWRhdGEiOnsiJG1wX3Nlc3Npb25faWQiOiIyOGQwYzRhZmE4ZTIyNWM5IiwiJG1wX2V2ZW50X2lkIjoiY2YxZmEwNzhmYmFkOWM1NyIsIiRtcF9zZXNzaW9uX3NlcV9pZCI6MywiJG1wX3Nlc3Npb25fc3RhcnRfc2VjIjowfSwicHJvcGVydGllcyI6eyJtcF9saWIiOiJyZWFjdC1uYXRpdmUiLCIkc2NyZWVuX2hlaWdodCI6ODQ0LCIkdXNlcl9pZCI6InJuLW1wLXVzZXItMSIsIiRyYWRpbyI6Ik5vbmUiLCIkYXBwX2J1aWxkX251bWJlciI6IjEiLCJ0aW1lIjoxNzk2ODIwMzYyNjY2LCIkY2FycmllciI6IiIsInRva2VuIjoiRkFLRV9NSVhQQU5FTF9UT0tFTl9ybjAwMDAwMDAwMDEiLCIkYXBwX3ZlcnNpb25fc3RyaW5nIjoiMS4wLjAiLCIkb3MiOiJpT1MiLCIkYW5vbl9kaXN0aW5jdF9pZCI6IiRkZXZpY2U6NEM0Nzg4NzItMDBDNC00OTYyLTlCNzAtODFEMzMzNjkyQUY2IiwiJG9zX3ZlcnNpb24iOiIyNy4yIiwiJG1vZGVsIjoiYXJtNjQiLCIkbWFudWZhY3R1cmVyIjoiQXBwbGUiLCIkc2NyZWVuX3dpZHRoIjozOTAsIiRoYWRfcGVyc2lzdGVkX2Rpc3RpbmN0X2lkIjp0cnVlLCIkbGliX3ZlcnNpb24iOiI0LjEuMCIsIiRkZXZpY2VfaWQiOiI0QzQ3ODg3Mi0wMEM0LTQ5NjItOUI3MC04MUQzMzM2OTJBRjYiLCJkaXN0aW5jdF9pZCI6InJuLW1wLXVzZXItMSJ9LCJpZCI6NH1d",
+    "body_text": "[{\"event\":\"$identify\",\"$mp_metadata\":{\"$mp_session_id\":\"28d0c4afa8e225c9\",\"$mp_event_id\":\"cf1fa078fbad9c57\",\"$mp_session_seq_id\":3,\"$mp_session_start_sec\":0},\"properties\":{\"mp_lib\":\"react-native\",\"$screen_height\":844,\"$user_id\":\"rn-mp-user-1\",\"$radio\":\"None\",\"$app_build_number\":\"1\",\"time\":1796820362666,\"$carrier\":\"\",\"token\":\"FAKE_MIXPANEL_TOKEN_rn0000000001\",\"$app_version_string\":\"1.0.0\",\"$os\":\"iOS\",\"$anon_distinct_id\":\"$device:4C478872-00C4-4962-9B70-81D333692AF6\",\"$os_version\":\"27.2\",\"$model\":\"arm64\",\"$manufacturer\":\"Apple\",\"$screen_width\":390,\"$had_persisted_distinct_id\":true,\"$lib_version\":\"4.1.0\",\"$device_id\":\"4C478872-00C4-4962-9B70-81D333692AF6\",\"distinct_id\":\"rn-mp-user-1\"},\"id\":4}]"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json"
     },
-    "body": {
-      "status": 1,
-      "error": null
-    }
+    "body": 1
   }
 }

@@ -1,0 +1,70 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25b60-1285-7a18-a00f-1471d032eab3",
+      "received_at": "2026-12-09T15:15:52.587000Z",
+      "sent_at": "2026-12-09T15:15:52.582000Z",
+      "occurred_at": "2026-12-09T15:15:52.586000Z",
+      "original_at": "2026-12-09T15:15:52.581000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Application Became Active",
+      "distinct_id": "01a25b5e-2f97-75dd-bec3-b6959d404009",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a25b5e-2f97-75dd-bec3-b6959d404009",
+      "session_id": "01a25b5e-ddc5-7eb1-bf46-efd667a03984",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "$session_id": "01a25b5e-ddc5-7eb1-bf46-efd667a03984",
+        "$process_person_profile": false,
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "Simulator iOS"
+        },
+        "locale": "en-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "4.87.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "4.87.3",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

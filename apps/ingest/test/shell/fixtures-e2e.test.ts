@@ -10,7 +10,7 @@ import pyAllCallTypes from "../../../../fixtures/segment/python/2.4.0/recorded/a
 import pyAllTypesGzip from "../../../../fixtures/segment/python/2.4.0/recorded/batch-all-types-gzip-01.json";
 import pyAllTypesPlain from "../../../../fixtures/segment/python/2.4.0/recorded/batch-all-types-non-ascii-plain-01.json";
 import rnAndroid from "../../../../fixtures/segment/rn-legacy/2.20.5/constructed/batch-android.json";
-import rnIos from "../../../../fixtures/segment/rn-legacy/2.20.5/constructed/batch-ios.json";
+import rnIos from "../../../../fixtures/segment/rn-legacy/2.20.5/recorded-ios/baseline-segment-2.json";
 import { posthogAdapter } from "../../src/adapters/posthog/index.ts";
 import { segmentAdapter } from "../../src/adapters/segment/index.ts";
 import type { Geo, ProtocolAdapter, RequestInfo } from "../../src/adapters/types.ts";
@@ -76,7 +76,7 @@ const REPLAYS: Replay[] = [
     segmentAdapter,
     pyAllTypesPlain as Format2FixtureFile,
   ),
-  format2Replay("segment rn batch-ios", segmentAdapter, rnIos as Format2FixtureFile),
+  format2Replay("segment rn-legacy recorded-ios", segmentAdapter, rnIos as Format2FixtureFile),
   format2Replay("segment rn batch-android", segmentAdapter, rnAndroid as Format2FixtureFile),
   ...Object.entries(PYTHON_FIXTURES).map(([n, f]) =>
     format2Replay(`posthog python ${n}`, posthogAdapter, f),

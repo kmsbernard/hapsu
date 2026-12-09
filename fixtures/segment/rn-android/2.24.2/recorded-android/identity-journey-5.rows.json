@@ -1,0 +1,153 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "c4468d94-94ea-4d5b-b1b6-df04d46eb50c",
+      "received_at": "2026-12-09T15:21:35.897000Z",
+      "sent_at": "2026-12-09T15:21:36.112000Z",
+      "occurred_at": "2026-12-09T15:21:34.603000Z",
+      "original_at": "2026-12-09T15:21:34.818000Z",
+      "time_basis": "corrected",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "rn-user-B",
+      "distinct_id_kind": "user",
+      "user_id": "rn-user-B",
+      "anonymous_id": "086110d2-22db-413a-84e8-15d7a40a64f8",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {},
+      "traits": {
+        "email": "a@example.com",
+        "hapsu_step": "identity-journey#10"
+      },
+      "context": {
+        "app": {
+          "build": "1",
+          "name": "Hapsu RN Recorder",
+          "namespace": "dev.hapsu.rnrecorder",
+          "version": "1.0.0"
+        },
+        "device": {
+          "manufacturer": "Google",
+          "model": "sdk_gphone64_arm64",
+          "name": "emu64a",
+          "type": "android"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.24.2"
+        },
+        "locale": "en-US",
+        "network": {
+          "cellular": true,
+          "wifi": false
+        },
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "screen": {
+          "width": 1080,
+          "height": 2400,
+          "density": 2.625
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "f3884d58-c996-41aa-8667-12a2ead46d65",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.24.2",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "317a9316-dd62-4a86-8f4e-f10c306052f2",
+      "received_at": "2026-12-09T15:21:35.897000Z",
+      "sent_at": "2026-12-09T15:21:36.112000Z",
+      "occurred_at": "2026-12-09T15:21:35.249000Z",
+      "original_at": "2026-12-09T15:21:35.464000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "user_b_event",
+      "distinct_id": "rn-user-B",
+      "distinct_id_kind": "user",
+      "user_id": "rn-user-B",
+      "anonymous_id": "086110d2-22db-413a-84e8-15d7a40a64f8",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "hapsu_step": "identity-journey#11"
+      },
+      "context": {
+        "app": {
+          "build": "1",
+          "name": "Hapsu RN Recorder",
+          "namespace": "dev.hapsu.rnrecorder",
+          "version": "1.0.0"
+        },
+        "device": {
+          "manufacturer": "Google",
+          "model": "sdk_gphone64_arm64",
+          "name": "emu64a",
+          "type": "android"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.24.2"
+        },
+        "locale": "en-US",
+        "network": {
+          "cellular": true,
+          "wifi": false
+        },
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "screen": {
+          "width": 1080,
+          "height": 2400,
+          "density": 2.625
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "f3884d58-c996-41aa-8667-12a2ead46d65",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.24.2",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_segment_rn",
+      "from_id": "086110d2-22db-413a-84e8-15d7a40a64f8",
+      "to_id": "rn-user-B",
+      "received_at": "2026-12-09T15:21:35.897000Z",
+      "occurred_at": "2026-12-09T15:21:34.603000Z",
+      "event_id": "c4468d94-94ea-4d5b-b1b6-df04d46eb50c",
+      "edge_type": "identify",
+      "source_protocol": "segment",
+      "normalization_version": 2
+    }
+  ]
+}

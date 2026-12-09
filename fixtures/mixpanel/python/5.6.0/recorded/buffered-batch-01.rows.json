@@ -1,0 +1,61 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_py",
+      "event_id": "46eae294-ff5c-5a5b-af76-17bec9653950",
+      "received_at": "2026-12-05T17:07:53.339000Z",
+      "occurred_at": "2026-12-05T17:07:53.337970Z",
+      "original_at": "2026-12-05T17:07:53.337970Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "batch_event_1",
+      "distinct_id": "mp-py-batch-user",
+      "distinct_id_kind": "unknown",
+      "platform": "server",
+      "properties": {
+        "$insert_id": "46eae294-ff5c-5a5b-af76-17bec9653950",
+        "seq": 1,
+        "hapsu_step": "mp-batch#1"
+      },
+      "context": {
+        "library": {
+          "name": "python",
+          "version": "5.6.0"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "python",
+      "sdk_version": "5.6.0",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_mixpanel_py",
+      "event_id": "dcd81463-b852-54a8-af6c-4b4151128641",
+      "received_at": "2026-12-05T17:07:53.339000Z",
+      "occurred_at": "2026-12-05T17:07:53.337987Z",
+      "original_at": "2026-12-05T17:07:53.337987Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "batch_event_2",
+      "distinct_id": "mp-py-batch-user",
+      "distinct_id_kind": "unknown",
+      "platform": "server",
+      "properties": {
+        "$insert_id": "dcd81463-b852-54a8-af6c-4b4151128641",
+        "seq": 2,
+        "hapsu_step": "mp-batch#2"
+      },
+      "context": {
+        "library": {
+          "name": "python",
+          "version": "5.6.0"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "python",
+      "sdk_version": "5.6.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

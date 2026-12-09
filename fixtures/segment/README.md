@@ -38,10 +38,16 @@ Android completed 13/13 scenarios and iOS completed 5/12 required scenarios acro
 SDKs. The seven iOS retry scenarios resume after G1.
 [Recording checkpoint and retry reports](../../poc/5/rn-recorder/results/README.md)
 
-## `rn-legacy/2.20.5/constructed/` — constructed, not recorded
+## `rn-legacy/2.20.5/` — iOS recorded, Android constructed
 
-`@segment/analytics-react-native` cannot run here (it needs a device or emulator), so these
-payloads were **written by hand** from the SDK source at tag
+`recorded-ios/` is recorded from the real 2.20.5 SDK on iOS Simulator (#94), built from
+`poc/5/rn-recorder/app/variants/segment-legacy` (scenarios `startup` and `baseline-segment`).
+
+Android cannot be recorded: 2.20.5's Android native module (`AnalyticsReactNativeModule.kt`)
+does not compile on React Native 0.88.1, the sample app's version (`currentActivity` and the
+`ActivityEventListener` overrides are gone; details in the variant README). So
+`constructed/batch-android.json` stays constructed. It was **written by hand** from the SDK
+source at tag
 `@segment/analytics-react-native-v2.20.5`:
 
 - body shape `{ batch, sentAt, writeKey }`, no auth header: `src/api.ts` `uploadEvents`;
@@ -53,6 +59,6 @@ payloads were **written by hand** from the SDK source at tag
   (`osName = "Android"`);
 - `_metadata`: `src/plugins/DestinationMetadataEnrichment.ts`.
 
-IDs, timestamps and device values are invented. These legacy samples preserve 2.20.5
-payload-shape coverage. The 2.24.2 request fixtures capture device payloads, and their
+IDs, timestamps and device values are invented. This legacy Android sample preserves 2.20.5
+Android payload-shape coverage. The 2.24.2 request fixtures capture device payloads, and their
 companion reports record retry behavior.

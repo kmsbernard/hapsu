@@ -225,10 +225,18 @@ function mergeTopLevel(fromProperties: unknown, topLevel: unknown): unknown {
   return topLevel;
 }
 
-/** `properties` before sanitizing: the event's properties plus top-level `$set` / `$set_once`. */
-function rawProperties(event: Record<string, unknown>): unknown {
+/**
+ * `properties` before sanitizing: the event's properties plus legacy top-level `$set` / `$set_once`
+ * and Capture v1 top-level `window_id` (preserved as `properties.$window_id` when absent so it
+ * passes JSON size/depth caps and matches legacy parity).
+ */
+function rawProperties(event: Record<string, unknown>, isCaptureV1: boolean): unknown {
   const source = event.properties;
-  if (event.$set === undefined && event.$set_once === undefined) return source;
+  const topWindowId = isCaptureV1 ? stringValue(event.window_id) : null;
+  const needsWindowId =
+    topWindowId !== null &&
+    (!isRecord(source) || !Object.hasOwn(source, "$window_id") || source.$window_id === undefined);
+  if (event.$set === undefined && event.$set_once === undefined && !needsWindowId) return source;
   const base: Record<string, unknown> =
     source === undefined || source === null
       ? {}
@@ -239,6 +247,7 @@ function rawProperties(event: Record<string, unknown>): unknown {
     const merged = mergeTopLevel(base[key], event[key]);
     if (merged !== undefined) setOwn(base, key, merged);
   }
+  if (needsWindowId) setOwn(base, "$window_id", topWindowId);
   return base;
 }
 
@@ -330,12 +339,19 @@ export type EventOutcome =
   | { kind: "rejected"; reason: PostHogRejectReason }
   | { kind: "discarded"; reason: string };
 
+export interface NormalizePostHogEventOptions {
+  /** True on PostHog Capture v1 routes (`/i/v1/analytics/events`, `/i/v1/ai/events`). */
+  readonly captureV1?: boolean;
+}
+
 export async function normalizePostHogEvent(
   event: unknown,
   sentAt: unknown,
   context: NormalizeContext,
+  options?: NormalizePostHogEventOptions,
 ): Promise<EventOutcome> {
   if (!isRecord(event)) return { kind: "rejected", reason: "posthog.event_not_object" };
+  const isCaptureV1 = options?.captureV1 === true;
 
   const rawName = event.event;
   if (rawName === undefined || rawName === null || rawName === "") {
@@ -363,7 +379,7 @@ export async function normalizePostHogEvent(
     return { kind: "rejected", reason: "posthog.identity_id_invalid" };
   }
 
-  const coerced = coerceJsonObject(rawProperties(event));
+  const coerced = coerceJsonObject(rawProperties(event, isCaptureV1));
   if (coerced.status === "quarantine") {
     return { kind: "rejected", reason: `posthog.properties_${coerced.reason}` };
   }
@@ -380,9 +396,12 @@ export async function normalizePostHogEvent(
   const osName = normalizeOsName(stringValue(properties.$os_name) ?? stringValue(properties.$os));
   const osVersion = stringValue(properties.$os_version);
   const appVersion = stringValue(properties.$app_version);
-  const sessionId = stringValue(properties.$session_id);
+  const sessionId =
+    (isCaptureV1 ? stringValue(event.session_id) : null) ?? stringValue(properties.$session_id);
   const isIdentified = properties.$is_identified;
-  const ignoreSentAt = properties.$ignore_sent_at === true;
+  const eventOptions = isCaptureV1 && isRecord(event.options) ? event.options : null;
+  const ignoreSentAt =
+    properties.$ignore_sent_at === true || eventOptions?.disable_skew_correction === true;
   const geoipDisabled = properties.$geoip_disable === true;
   const hasDeviceIdentity =
     hasNonEmptyString(properties.$device_model) ||
@@ -531,7 +550,7 @@ export async function normalizePostHogEvent(
     originalAt: event.timestamp,
     sentAt,
     ignoreSentAt,
-    offsetMs: event.offset,
+    offsetMs: isCaptureV1 ? undefined : event.offset,
   });
 
   const { eventId } = await resolveEventId({
@@ -591,8 +610,11 @@ export async function normalizePostHog(
   const identityEdgeEventIndices: number[] = [];
   const rejected: RejectedEvent[] = [];
   const discarded: Record<string, number> = {};
+  const eventOptions: NormalizePostHogEventOptions | undefined = payload.captureV1
+    ? { captureV1: true }
+    : undefined;
   for (const [index, event] of payload.events.entries()) {
-    const outcome = await normalizePostHogEvent(event, payload.sentAt, context);
+    const outcome = await normalizePostHogEvent(event, payload.sentAt, context, eventOptions);
     if (outcome.kind === "row") {
       context.onRow?.(outcome.row, outcome.edge, events.length, identityEdges.length);
       events.push(outcome.row);

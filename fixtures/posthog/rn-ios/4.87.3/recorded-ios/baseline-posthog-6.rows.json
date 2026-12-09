@@ -2,18 +2,18 @@
   "events": [
     {
       "project_id": "proj_posthog",
-      "event_id": "01a226b1-2763-77a2-bf93-7a9c5488401d",
-      "received_at": "2026-11-29T09:47:00.000000Z",
-      "sent_at": "2026-11-29T09:44:34.710000Z",
-      "occurred_at": "2026-11-29T09:46:59.181000Z",
-      "original_at": "2026-11-29T09:44:33.891000Z",
+      "event_id": "01a25b5d-0d08-7c06-baf8-edf7c5c8f457",
+      "received_at": "2026-12-09T15:12:35.179000Z",
+      "sent_at": "2026-12-09T15:12:35.178000Z",
+      "occurred_at": "2026-12-09T15:12:34.569000Z",
+      "original_at": "2026-12-09T15:12:34.568000Z",
       "time_basis": "corrected",
       "event_kind": "track",
-      "event_name": "$set",
+      "event_name": "plan_changed",
       "distinct_id": "rn-ph-user-1",
       "distinct_id_kind": "user",
       "user_id": "rn-ph-user-1",
-      "session_id": "01a226af-9b16-7b13-8bf2-2654235078bf",
+      "session_id": "01a25b5c-fde1-77a0-88b8-9c7216f7c949",
       "platform": "ios",
       "os_name": "ios",
       "os_version": "27.2",
@@ -23,15 +23,16 @@
         "$active_feature_flags": [],
         "$is_emulator": true,
         "$set_once": {
-          "signup_channel": "app"
+          "first_plan": "pro"
         },
-        "$session_id": "01a226af-9b16-7b13-8bf2-2654235078bf",
+        "hapsu_step": "baseline-posthog#4",
+        "$session_id": "01a25b5c-fde1-77a0-88b8-9c7216f7c949",
         "$process_person_profile": true,
         "$is_identified": true,
         "$recording_status": "disabled"
       },
       "traits": {
-        "nickname": "민"
+        "plan": "team"
       },
       "context": {
         "os": {

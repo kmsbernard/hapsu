@@ -3,28 +3,31 @@
   "scenario": "startup",
   "seq": 1,
   "origin": "recorded",
-  "upstream": "worker",
+  "upstream": "stub",
   "sender": {
     "id": "rn-android",
     "package": "posthog-react-native",
     "version": "4.87.3",
     "device": "android"
   },
-  "received_at": "2026-11-29T08:12:00.000Z",
+  "received_at": "2026-12-09T15:18:02.507Z",
   "client_ip": "192.0.2.10",
   "request": {
     "method": "GET",
     "path": "/array/phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00/config",
     "query": "",
     "headers": {
-      "content-type": "application/json",
-      "user-agent": "posthog-react-native/4.87.3"
+      "user-agent": "posthog-react-native/4.87.3",
+      "content-type": "application/json"
     },
     "body_base64": "",
     "body_text": null
   },
   "response": {
     "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
     "body": {
       "supportedCompression": ["gzip", "gzip-js"],
       "hasFeatureFlags": false,

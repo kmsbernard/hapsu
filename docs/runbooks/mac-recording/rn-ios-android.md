@@ -17,7 +17,7 @@ The human tap list in [poc/5/rn-recorder/CHECKLIST.md](../../../poc/5/rn-recorde
 | mixpanel | `rn-android` | Android Emulator |
 | mixpanel | `rn-js` | Simulator or emulator, with `EXPO_PUBLIC_MIXPANEL_JS_MODE=1` |
 
-`rn-legacy` is Segment React Native 2.20.5. The current sample app is pinned to 2.24.2. There is no legacy app variant in this kit. Do not change the pin in the sample app. Stop `BLOCKED_NEEDS_HUMAN`. The report asks the PM for a waiver because the legacy sender will not build in this app (Q4, brief amendment 15). Do not delete fixtures.
+`rn-legacy` is Segment React Native 2.20.5. The current sample app is pinned to 2.24.2. Do not change the pin in the sample app. iOS: build the app from [app/variants/segment-legacy](../../../poc/5/rn-recorder/app/variants/segment-legacy/README.md) in a copy outside the worktree and record `startup` and `baseline-segment` with `pnpm harness record segment rn-legacy`; captures land in `fixtures/segment/rn-legacy/2.20.5/recorded-ios/`. Android: 2.20.5's native module does not compile on React Native 0.88 (see that README). Stop `BLOCKED_NEEDS_HUMAN`. The report asks the PM for a waiver or for a sample app on an older React Native (Q4, brief amendment 15). Do not delete `batch-android`.
 
 ## What a device recording does not include
 

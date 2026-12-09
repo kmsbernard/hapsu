@@ -1,0 +1,50 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_rn",
+      "event_id": "h1:7689fdd37a51e4f8fdff1528b3dce3440f056ef609ac2acbc760214bd39f66a0",
+      "received_at": "2026-12-09T12:53:12.733000Z",
+      "occurred_at": "2026-12-09T12:53:12.130000Z",
+      "original_at": "2026-12-09T12:53:12.130000Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "after_reset",
+      "distinct_id": "$device:e8ead20d-f7cd-4cdc-86d9-f3422c6d8ca8",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "$device:e8ead20d-f7cd-4cdc-86d9-f3422c6d8ca8",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "36",
+      "country_code": "KR",
+      "properties": {
+        "$android_brand": "google",
+        "$android_manufacturer": "Google",
+        "$android_model": "sdk_gphone64_arm64"
+      },
+      "context": {
+        "os": {
+          "name": "android",
+          "version": "36"
+        },
+        "device": {
+          "id": "e8ead20d-f7cd-4cdc-86d9-f3422c6d8ca8"
+        },
+        "library": {
+          "name": "react-native",
+          "version": "4.1.0"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "react-native",
+      "sdk_version": "4.1.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

@@ -1,6 +1,16 @@
 import { type ColumnDef, TABLES } from "@hapsu/schema";
 import { describe, expect, it } from "vitest";
 import {
+  CONTEXT_KEY_PATHS as MIXPANEL_CONTEXT_KEY_PATHS,
+  DEVICE_ID_PATH as MIXPANEL_DEVICE_ID_PATH,
+  EVENT_CONTEXT_KEY_PATHS as MIXPANEL_EVENT_CONTEXT_KEY_PATHS,
+  GEO_PATH as MIXPANEL_GEO_PATH,
+  GROUP_ID_PATH as MIXPANEL_GROUP_ID_PATH,
+  GROUP_TYPE_PATH as MIXPANEL_GROUP_TYPE_PATH,
+  IP_PATH as MIXPANEL_IP_PATH,
+  PAGE_TITLE_PATH as MIXPANEL_PAGE_TITLE_PATH,
+} from "../../src/adapters/mixpanel/context-keys.ts";
+import {
   CONTEXT_KEY_PATHS,
   CURRENT_VIEW_NAME_PATH,
   EVENT_CONTEXT_KEY_PATHS,
@@ -89,6 +99,41 @@ describe("documented context paths", () => {
     ]);
     for (const p of documented) {
       if (p.posthog !== null) expect(written.has(p.path), p.path).toBe(true);
+    }
+  });
+
+  const MIXPANEL_MOVED = [...MIXPANEL_CONTEXT_KEY_PATHS, ...MIXPANEL_EVENT_CONTEXT_KEY_PATHS];
+
+  it.each(MIXPANEL_MOVED.map(([key, path]) => [key, path.join(".")]))(
+    "Mixpanel %s is documented as a source of %s",
+    (key, path) => {
+      expect(byPath.get(path)?.mixpanel).toBe(key);
+    },
+  );
+
+  it("documents Mixpanel paths filled by route-specific rules and no extra Mixpanel sources", () => {
+    expect(byPath.get(MIXPANEL_DEVICE_ID_PATH.join("."))?.mixpanel).toBe("$device_id");
+    expect(byPath.get(MIXPANEL_GROUP_ID_PATH.join("."))?.mixpanel).toBe("$group_id on /groups");
+    expect(byPath.get(MIXPANEL_GROUP_TYPE_PATH.join("."))?.mixpanel).toBe("$group_key on /groups");
+    expect(byPath.get(MIXPANEL_PAGE_TITLE_PATH.join("."))?.mixpanel).toBe(
+      "current_page_title on $mp_web_page_view",
+    );
+    expect(byPath.get(MIXPANEL_IP_PATH.join("."))?.mixpanel).toContain("ip (/track)");
+    for (const leaf of ["region", "city"]) {
+      expect(byPath.get([...MIXPANEL_GEO_PATH, leaf].join("."))?.mixpanel).toBe("added by Hapsu");
+    }
+
+    const written = new Set([
+      ...MIXPANEL_MOVED.map(([, path]) => path.join(".")),
+      MIXPANEL_DEVICE_ID_PATH.join("."),
+      MIXPANEL_GROUP_ID_PATH.join("."),
+      MIXPANEL_GROUP_TYPE_PATH.join("."),
+      MIXPANEL_PAGE_TITLE_PATH.join("."),
+      MIXPANEL_IP_PATH.join("."),
+      ...["region", "city"].map((leaf) => [...MIXPANEL_GEO_PATH, leaf].join(".")),
+    ]);
+    for (const p of documented) {
+      if (p.mixpanel !== null) expect(written.has(p.path), p.path).toBe(true);
     }
   });
 });

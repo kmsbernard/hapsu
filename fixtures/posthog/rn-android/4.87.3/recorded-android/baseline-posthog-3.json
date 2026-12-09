@@ -1,39 +1,35 @@
 {
   "format": 2,
   "scenario": "baseline-posthog",
-  "seq": 14,
+  "seq": 3,
   "origin": "recorded",
-  "upstream": "worker",
-  "wire": "reencoded",
+  "upstream": "stub",
   "sender": {
     "id": "rn-android",
     "package": "posthog-react-native",
     "version": "4.87.3",
     "device": "android"
   },
-  "received_at": "2026-11-29T08:12:00.000Z",
+  "received_at": "2026-12-09T15:20:31.199Z",
   "client_ip": "192.0.2.10",
   "request": {
     "method": "POST",
-    "path": "/flags/",
-    "query": "v=2",
+    "path": "/batch/",
+    "query": "",
     "headers": {
-      "content-type": "application/json",
-      "user-agent": "posthog-react-native/4.87.3"
+      "user-agent": "posthog-react-native/4.87.3",
+      "content-type": "application/json"
     },
-    "body_base64": "eyJ0b2tlbiI6InBoY19GQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFMDAiLCJkaXN0aW5jdF9pZCI6InJuLXBoLXVzZXItMSIsImdyb3VwcyI6e30sInBlcnNvbl9wcm9wZXJ0aWVzIjp7IiRhcHBfdmVyc2lvbiI6IjEuMC4wIiwiJGFwcF9idWlsZCI6IjEiLCIkYXBwX25hbWVzcGFjZSI6ImRldi5oYXBzdS5ybnJlY29yZGVyIiwiJG9zX25hbWUiOiJBbmRyb2lkIiwiJG9zX3ZlcnNpb24iOiIxNiIsIiRkZXZpY2VfdHlwZSI6Ik1vYmlsZSIsIiRsaWIiOiJwb3N0aG9nLXJlYWN0LW5hdGl2ZSIsIiRsaWJfdmVyc2lvbiI6IjQuODcuMyIsImZpcnN0X2xvZ2luIjoiMjAyNi0xMS0yOSIsImVtYWlsIjoiYUBleGFtcGxlLmNvbSIsInBsYW4iOiJwcm8ifSwiZ3JvdXBfcHJvcGVydGllcyI6e30sIiRhbm9uX2Rpc3RpbmN0X2lkIjoiMDFhMjI2NTYtNDAwMS03MTczLWFiN2UtYThiMTM1YzE4YWVmIn0=",
-    "body_text": "{\"token\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"distinct_id\":\"rn-ph-user-1\",\"groups\":{},\"person_properties\":{\"$app_version\":\"1.0.0\",\"$app_build\":\"1\",\"$app_namespace\":\"dev.hapsu.rnrecorder\",\"$os_name\":\"Android\",\"$os_version\":\"16\",\"$device_type\":\"Mobile\",\"$lib\":\"posthog-react-native\",\"$lib_version\":\"4.87.3\",\"first_login\":\"2026-11-29\",\"email\":\"a@example.com\",\"plan\":\"pro\"},\"group_properties\":{},\"$anon_distinct_id\":\"01a22656-4001-7173-ab7e-a8b135c18aef\"}"
+    "body_base64": "eyJhcGlfa2V5IjoicGhjX0ZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0VGQUtFRkFLRUZBS0UwMCIsImJhdGNoIjpbeyJkaXN0aW5jdF9pZCI6IjAxYTI1YjYyLTBlYTgtNzIyYS05ZGE2LWE5YjdhNmY5YjBhZSIsImV2ZW50IjoiJHNjcmVlbiIsInByb3BlcnRpZXMiOnsiJGFjdGl2ZV9mZWF0dXJlX2ZsYWdzIjpbXSwiJGxpYiI6InBvc3Rob2ctcmVhY3QtbmF0aXZlIiwiJGxpYl92ZXJzaW9uIjoiNC44Ny4zIiwiJGRldmljZV90eXBlIjoiTW9iaWxlIiwiJGFwcF9idWlsZCI6IjEiLCIkYXBwX25hbWUiOiJIYXBzdSBSTiBSZWNvcmRlciIsIiRhcHBfbmFtZXNwYWNlIjoiZGV2LmhhcHN1LnJucmVjb3JkZXIiLCIkYXBwX3ZlcnNpb24iOiIxLjAuMCIsIiRkZXZpY2VfbWFudWZhY3R1cmVyIjoiR29vZ2xlIiwiJGRldmljZV9uYW1lIjoic2RrX2dwaG9uZTY0X2FybTY0IiwiJG9zX25hbWUiOiJBbmRyb2lkIiwiJG9zX3ZlcnNpb24iOiIxNiIsIiRpc19lbXVsYXRvciI6dHJ1ZSwiJGxvY2FsZSI6ImVuLVVTIiwiJHRpbWV6b25lIjoiQXNpYS9TZW91bCIsIiRzY3JlZW5faGVpZ2h0Ijo5MTQuMjg1NzE0Mjg1NzE0MywiJHNjcmVlbl93aWR0aCI6NDExLjQyODU3MTQyODU3MTQ0LCIkc2NyZWVuX25hbWUiOiJIb21lIiwidGFiIjoiZmVlZCIsImhhcHN1X3N0ZXAiOiJiYXNlbGluZS1wb3N0aG9nIzIiLCIkc2Vzc2lvbl9pZCI6IjAxYTI1YjY0LTRhNjAtN2IyZS04YmM5LWE2MTQ5ZjkxNTlhNCIsIiRwcm9jZXNzX3BlcnNvbl9wcm9maWxlIjpmYWxzZSwiJGlzX2lkZW50aWZpZWQiOmZhbHNlLCIkcmVjb3JkaW5nX3N0YXR1cyI6ImRpc2FibGVkIn0sInRpbWVzdGFtcCI6IjIwMjYtMTItMDlUMTU6MjA6MzAuODAzWiIsInV1aWQiOiIwMWEyNWI2NC01MTUzLTczMGUtOWQ3YS1mM2Q1OGRlZDZlZjEifV0sInNlbnRfYXQiOiIyMDI2LTEyLTA5VDE1OjIwOjMxLjQxNVoifQ==",
+    "body_text": "{\"api_key\":\"phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00\",\"batch\":[{\"distinct_id\":\"01a25b62-0ea8-722a-9da6-a9b7a6f9b0ae\",\"event\":\"$screen\",\"properties\":{\"$active_feature_flags\":[],\"$lib\":\"posthog-react-native\",\"$lib_version\":\"4.87.3\",\"$device_type\":\"Mobile\",\"$app_build\":\"1\",\"$app_name\":\"Hapsu RN Recorder\",\"$app_namespace\":\"dev.hapsu.rnrecorder\",\"$app_version\":\"1.0.0\",\"$device_manufacturer\":\"Google\",\"$device_name\":\"sdk_gphone64_arm64\",\"$os_name\":\"Android\",\"$os_version\":\"16\",\"$is_emulator\":true,\"$locale\":\"en-US\",\"$timezone\":\"Asia/Seoul\",\"$screen_height\":914.2857142857143,\"$screen_width\":411.42857142857144,\"$screen_name\":\"Home\",\"tab\":\"feed\",\"hapsu_step\":\"baseline-posthog#2\",\"$session_id\":\"01a25b64-4a60-7b2e-8bc9-a6149f9159a4\",\"$process_person_profile\":false,\"$is_identified\":false,\"$recording_status\":\"disabled\"},\"timestamp\":\"2026-12-09T15:20:30.803Z\",\"uuid\":\"01a25b64-5153-730e-9d7a-f3d58ded6ef1\"}],\"sent_at\":\"2026-12-09T15:20:31.415Z\"}"
   },
   "response": {
     "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
     "body": {
-      "flags": {},
-      "errorsWhileComputingFlags": false,
-      "quotaLimited": [],
-      "supportedCompression": ["gzip", "gzip-js"],
-      "hasFeatureFlags": false,
-      "sessionRecording": false,
-      "surveys": false
+      "status": 1
     }
   }
 }

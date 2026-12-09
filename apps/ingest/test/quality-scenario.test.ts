@@ -16,6 +16,7 @@ import {
   type StoredEvent,
 } from "@hapsu/harness/quality";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { clearIsolateQuotaGate } from "../src/quota/gate.ts";
 import { captureLogs, fakeStreams, ORIGIN } from "./shell/helpers.ts";
 
 interface QualityConfig {
@@ -57,6 +58,10 @@ describe("analysis quality: the stored rows answer for what the simulated app di
     { timeout: 600_000 },
     async ([, renderer], { task }) => {
       const batches = deliver(scenario, renderer.delivery);
+      // Multiple renderers may share a write key (e.g. `posthog` and `posthog-v1`); clearing the
+      // isolate gate prevents an earlier renderer's future `expiresAt` from rejecting grants once
+      // the next renderer rewinds the fake clock back to `scenario.startMs`.
+      clearIsolateQuotaGate();
       const streams = fakeStreams();
       const logs = captureLogs();
       // The replay sends weeks of traffic in seconds; the limiters count in real time.
@@ -65,21 +70,26 @@ describe("analysis quality: the stored rows answer for what the simulated app di
       vi.spyOn(env.KEY_BYTES_LIMITER, "limit").mockResolvedValue({ success: true });
 
       const statuses: Record<string, number> = {};
+      let requestCount = 0;
       for (const batch of batches) {
         vi.setSystemTime(new Date(batch.sendAt));
-        const request = renderer.render(batch);
+        const rendered = renderer.render(batch);
+        const requests = Array.isArray(rendered) ? rendered : [rendered];
         const { device } = batch;
-        const res = await SELF.fetch(`${ORIGIN}${request.path}`, {
-          method: "POST",
-          body: JSON.stringify(request.body),
-          headers: { ...request.headers, "cf-connecting-ip": device.ip },
-          cf:
-            device.country === null
-              ? { country: "US", region: "Virginia", city: "Ashburn" }
-              : { country: device.country, region: "x", city: "x" },
-        } as RequestInit);
-        await res.arrayBuffer();
-        statuses[res.status] = (statuses[res.status] ?? 0) + 1;
+        for (const request of requests) {
+          requestCount++;
+          const res = await SELF.fetch(`${ORIGIN}${request.path}`, {
+            method: "POST",
+            body: typeof request.body === "string" ? request.body : JSON.stringify(request.body),
+            headers: { ...request.headers, "cf-connecting-ip": device.ip },
+            cf:
+              device.country === null
+                ? { country: "US", region: "Virginia", city: "Ashburn" }
+                : { country: device.country, region: "x", city: "x" },
+          } as RequestInit);
+          await res.arrayBuffer();
+          statuses[res.status] = (statuses[res.status] ?? 0) + 1;
+        }
       }
 
       const refused: Record<string, number> = {};
@@ -92,13 +102,21 @@ describe("analysis quality: the stored rows answer for what the simulated app di
       }
       const events = streams.eventRows as unknown as StoredEvent[];
       const edges = streams.edgeRows as unknown as StoredEdge[];
-      const rowChecks = runRowChecks({ scenario, renderer, events, edges, statuses, refused });
+      const rowChecks = runRowChecks({
+        scenario,
+        renderer,
+        batches,
+        events,
+        edges,
+        statuses,
+        refused,
+      });
 
       const dump: QualityDump = {
         protocol: renderer.protocol,
         persons: scenario.persons.length,
         seed: scenario.seed,
-        requests: batches.length,
+        requests: requestCount,
         statuses,
         rowChecks,
         ...(cfg.qualityDump ? { events, edges } : {}),
@@ -106,7 +124,7 @@ describe("analysis quality: the stored rows answer for what the simulated app di
       // Read by the Node-side reporter (harness/reporters/quality-reporter.ts).
       (task.meta as { qualityDump?: QualityDump }).qualityDump = dump;
 
-      const failed = rowChecks.filter((c) => !c.ok);
+      const failed = rowChecks.filter((c) => c.outcome === "FAIL" || c.outcome === "GAP_CLOSED");
       expect(
         failed.map(
           (c) => `${c.id} ${c.title}: got ${JSON.stringify(c.got)}, want ${JSON.stringify(c.want)}`,

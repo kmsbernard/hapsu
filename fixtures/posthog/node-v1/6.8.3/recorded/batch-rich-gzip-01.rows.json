@@ -1,0 +1,445 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "6c0e4f75-8bb9-53f1-bc89-6ee7df1dc863",
+      "received_at": "2026-12-09T09:15:23.644000Z",
+      "sent_at": "2026-12-09T09:15:23.643000Z",
+      "occurred_at": "2026-12-09T09:15:23.641000Z",
+      "original_at": "2026-12-09T09:15:23.640000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "order_completed",
+      "distinct_id": "node-v1-rich-default-gzip-user",
+      "distinct_id_kind": "unknown",
+      "platform": "server",
+      "properties": {
+        "amount": 12000,
+        "currency": "KRW",
+        "$is_server": true,
+        "$geoip_disable": true
+      },
+      "context": {
+        "library": {
+          "name": "posthog-node",
+          "version": "6.8.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-node",
+      "sdk_version": "6.8.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "9fa1b91f-0985-5164-8767-a0ac6f8014b7",
+      "received_at": "2026-12-09T09:15:23.644000Z",
+      "sent_at": "2026-12-09T09:15:23.643000Z",
+      "occurred_at": "2026-12-09T09:15:23.641000Z",
+      "original_at": "2026-12-09T09:15:23.640000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "report_exported",
+      "distinct_id": "node-v1-rich-default-gzip-user",
+      "distinct_id_kind": "unknown",
+      "session_id": "node-v1-rich-default-gzip-sess",
+      "platform": "server",
+      "properties": {
+        "$is_server": true,
+        "$geoip_disable": true,
+        "$window_id": "node-v1-rich-default-gzip-win"
+      },
+      "context": {
+        "library": {
+          "name": "posthog-node",
+          "version": "6.8.3"
+        },
+        "hapsu": {
+          "groups": {
+            "company": "acme"
+          }
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-node",
+      "sdk_version": "6.8.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "f18cd46b-fa61-58c8-902d-11e6b91d071b",
+      "received_at": "2026-12-09T09:15:23.644000Z",
+      "sent_at": "2026-12-09T09:15:23.643000Z",
+      "occurred_at": "2026-12-09T09:15:23.641000Z",
+      "original_at": "2026-12-09T09:15:23.640000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "결제_완료 🎉",
+      "distinct_id": "node-v1-rich-default-gzip-user",
+      "distinct_id_kind": "unknown",
+      "platform": "server",
+      "properties": {
+        "상품": "커피",
+        "note": "naïve – ✓",
+        "$is_server": true,
+        "$geoip_disable": true
+      },
+      "context": {
+        "library": {
+          "name": "posthog-node",
+          "version": "6.8.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-node",
+      "sdk_version": "6.8.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "e0093bff-77ee-5123-84ce-d1b8610ca3f2",
+      "received_at": "2026-12-09T09:15:23.644000Z",
+      "sent_at": "2026-12-09T09:15:23.643000Z",
+      "occurred_at": "2026-12-09T09:15:23.640000Z",
+      "original_at": "2026-12-09T09:15:23.640000Z",
+      "time_basis": "client",
+      "event_kind": "track",
+      "event_name": "options_lifted",
+      "distinct_id": "node-v1-rich-default-gzip-user",
+      "distinct_id_kind": "unknown",
+      "platform": "server",
+      "properties": {
+        "$is_server": true,
+        "$geoip_disable": true
+      },
+      "context": {
+        "library": {
+          "name": "posthog-node",
+          "version": "6.8.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-node",
+      "sdk_version": "6.8.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25a16-0a78-77e8-943f-7330453c3c3b",
+      "received_at": "2026-12-09T09:15:23.644000Z",
+      "sent_at": "2026-12-09T09:15:23.643000Z",
+      "occurred_at": "2026-12-09T09:15:23.641000Z",
+      "original_at": "2026-12-09T09:15:23.640000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "$set",
+      "distinct_id": "node-v1-rich-default-gzip-user",
+      "distinct_id_kind": "unknown",
+      "platform": "server",
+      "properties": {
+        "$set_once": {
+          "first_seen": "2026-12-09"
+        },
+        "$is_server": true,
+        "$geoip_disable": true
+      },
+      "traits": {
+        "plan": "pro"
+      },
+      "context": {
+        "library": {
+          "name": "posthog-node",
+          "version": "6.8.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-node",
+      "sdk_version": "6.8.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25a16-0a78-77e8-943f-73315adf9fee",
+      "received_at": "2026-12-09T09:15:23.644000Z",
+      "sent_at": "2026-12-09T09:15:23.643000Z",
+      "occurred_at": "2026-12-09T09:15:23.641000Z",
+      "original_at": "2026-12-09T09:15:23.640000Z",
+      "time_basis": "corrected",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "node-v1-rich-default-gzip-user",
+      "distinct_id_kind": "user",
+      "user_id": "node-v1-rich-default-gzip-user",
+      "anonymous_id": "node-v1-rich-default-gzip-anon",
+      "platform": "server",
+      "properties": {
+        "$anon_distinct_id": "node-v1-rich-default-gzip-anon",
+        "$is_server": true,
+        "$geoip_disable": true
+      },
+      "traits": {
+        "plan": "pro"
+      },
+      "context": {
+        "library": {
+          "name": "posthog-node",
+          "version": "6.8.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-node",
+      "sdk_version": "6.8.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25a16-0a78-77e8-943f-7332cf7e5da0",
+      "received_at": "2026-12-09T09:15:23.644000Z",
+      "sent_at": "2026-12-09T09:15:23.643000Z",
+      "occurred_at": "2026-12-09T09:15:23.641000Z",
+      "original_at": "2026-12-09T09:15:23.640000Z",
+      "time_basis": "corrected",
+      "event_kind": "group",
+      "event_name": "$groupidentify",
+      "distinct_id": "$company_acme",
+      "distinct_id_kind": "group",
+      "platform": "server",
+      "properties": {
+        "$is_server": true,
+        "$geoip_disable": true
+      },
+      "traits": {
+        "name": "Acme"
+      },
+      "context": {
+        "library": {
+          "name": "posthog-node",
+          "version": "6.8.3"
+        },
+        "groupId": "acme",
+        "hapsu": {
+          "group_type": "company"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-node",
+      "sdk_version": "6.8.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25a16-0a78-77e8-943f-733384bb3a26",
+      "received_at": "2026-12-09T09:15:23.644000Z",
+      "sent_at": "2026-12-09T09:15:23.643000Z",
+      "occurred_at": "2026-12-09T09:15:23.641000Z",
+      "original_at": "2026-12-09T09:15:23.640000Z",
+      "time_basis": "corrected",
+      "event_kind": "alias",
+      "event_name": "$create_alias",
+      "distinct_id": "node-v1-rich-default-gzip-user",
+      "distinct_id_kind": "unknown",
+      "platform": "server",
+      "properties": {
+        "alias": "node-v1-rich-default-gzip-anon",
+        "distinct_id": "node-v1-rich-default-gzip-user",
+        "$is_server": true,
+        "$geoip_disable": true
+      },
+      "context": {
+        "library": {
+          "name": "posthog-node",
+          "version": "6.8.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-node",
+      "sdk_version": "6.8.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "66a5d4aa-da28-5229-8cd7-3e9ce3b100df",
+      "received_at": "2026-12-09T09:15:23.644000Z",
+      "sent_at": "2026-12-09T09:15:23.643000Z",
+      "occurred_at": "2026-12-09T09:15:23.641000Z",
+      "original_at": "2026-12-09T09:15:23.640000Z",
+      "time_basis": "corrected",
+      "event_kind": "screen",
+      "event_name": "$screen",
+      "view_name": "홈",
+      "distinct_id": "node-v1-rich-default-gzip-user",
+      "distinct_id_kind": "unknown",
+      "platform": "server",
+      "properties": {
+        "$is_server": true,
+        "$geoip_disable": true
+      },
+      "context": {
+        "library": {
+          "name": "posthog-node",
+          "version": "6.8.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-node",
+      "sdk_version": "6.8.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25a16-0a7a-7eea-ba60-666e04fcaad1",
+      "received_at": "2026-12-09T09:15:23.644000Z",
+      "sent_at": "2026-12-09T09:15:23.643000Z",
+      "occurred_at": "2026-12-09T09:15:23.643000Z",
+      "original_at": "2026-12-09T09:15:23.642000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "$exception",
+      "distinct_id": "node-v1-rich-default-gzip-user",
+      "distinct_id_kind": "unknown",
+      "platform": "server",
+      "properties": {
+        "$exception_list": [
+          {
+            "type": "Error",
+            "value": "boom",
+            "mechanism": {
+              "type": "generic",
+              "handled": true,
+              "synthetic": false,
+              "exception_id": 0
+            },
+            "stacktrace": {
+              "type": "raw",
+              "frames": [
+                {
+                  "filename": "apps/ingest/contract/node/posthog_node_v1_contract.mjs",
+                  "module": "posthog_node_v1_contract",
+                  "function": "?",
+                  "lineno": 852,
+                  "colno": 1,
+                  "in_app": true,
+                  "platform": "node:javascript",
+                  "pre_context": [
+                    "  console.log(`wrote ${jsonPath}`);",
+                    "  if (failed.length > 0) {",
+                    "    console.error(`${failed.length} check(s) failed`);",
+                    "    process.exitCode = 1;",
+                    "  }",
+                    "}",
+                    ""
+                  ],
+                  "context_line": "await main();",
+                  "post_context": []
+                },
+                {
+                  "filename": "apps/ingest/contract/node/posthog_node_v1_contract.mjs",
+                  "module": "posthog_node_v1_contract",
+                  "function": "main",
+                  "lineno": 750,
+                  "colno": 20,
+                  "in_app": true,
+                  "platform": "node:javascript",
+                  "pre_context": [
+                    "  const format2Dir = path.join(outDir, \"fixtures\", \"posthog\", SENDER_ID, VERSION, \"recorded\");",
+                    "  const resultsDir = path.join(outDir, \"results\");",
+                    "  const unknownReqs = [];",
+                    "",
+                    "  console.log(`${PKG_NAME} ${VERSION} (${SENDER_ID}): payloads (mode=${mode}, upstream=stub)`);",
+                    "  const happyPath = {",
+                    "    all_call_types: await recordAllCallTypesJourney(format2Dir, unknownReqs),"
+                  ],
+                  "context_line": "    rich_payloads: await recordRichPayloads(format2Dir, unknownReqs),",
+                  "post_context": [
+                    "  };",
+                    "  const auxCalls = await recordAuxCalls(unknownReqs);",
+                    "",
+                    "  let faultResults = [];",
+                    "  let v1Partial = [];",
+                    "  let retryTable = {};",
+                    ""
+                  ]
+                },
+                {
+                  "filename": "node:internal/process/task_queues",
+                  "module": "task_queues",
+                  "function": "process.processTicksAndRejections",
+                  "lineno": 104,
+                  "colno": 5,
+                  "in_app": false,
+                  "platform": "node:javascript"
+                },
+                {
+                  "filename": "apps/ingest/contract/node/posthog_node_v1_contract.mjs",
+                  "module": "posthog_node_v1_contract",
+                  "function": "recordRichPayloads",
+                  "lineno": 317,
+                  "colno": 31,
+                  "in_app": true,
+                  "platform": "node:javascript",
+                  "pre_context": [
+                    "      client.alias({ distinctId: u, alias: a });",
+                    "      client.capture({",
+                    "        distinctId: u,",
+                    "        event: \"$screen\",",
+                    "        uuid: detUuid(tag, \"screen\"),",
+                    "        properties: { $screen_name: \"홈\" },",
+                    "      });"
+                  ],
+                  "context_line": "      client.captureException(new Error(\"boom\"), {",
+                  "post_context": [
+                    "        distinctId: u,",
+                    "        properties: { source: \"contract\" },",
+                    "      });",
+                    "      client.captureAi({",
+                    "        distinctId: u,",
+                    "        event: \"$ai_generation\",",
+                    "        uuid: detUuid(tag, \"ai\"),"
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "$exception_level": "error",
+        "source": "contract",
+        "$is_server": true,
+        "$geoip_disable": true
+      },
+      "context": {
+        "library": {
+          "name": "posthog-node",
+          "version": "6.8.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-node",
+      "sdk_version": "6.8.3",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_posthog",
+      "from_id": "node-v1-rich-default-gzip-anon",
+      "to_id": "node-v1-rich-default-gzip-user",
+      "received_at": "2026-12-09T09:15:23.644000Z",
+      "occurred_at": "2026-12-09T09:15:23.641000Z",
+      "event_id": "01a25a16-0a78-77e8-943f-73315adf9fee",
+      "edge_type": "identify",
+      "source_protocol": "posthog",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "from_id": "node-v1-rich-default-gzip-anon",
+      "to_id": "node-v1-rich-default-gzip-user",
+      "received_at": "2026-12-09T09:15:23.644000Z",
+      "occurred_at": "2026-12-09T09:15:23.641000Z",
+      "event_id": "01a25a16-0a78-77e8-943f-733384bb3a26",
+      "edge_type": "alias",
+      "source_protocol": "posthog",
+      "normalization_version": 2
+    }
+  ]
+}

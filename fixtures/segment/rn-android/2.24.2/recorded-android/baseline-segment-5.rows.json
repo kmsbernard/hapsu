@@ -2,27 +2,26 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "689a370a-2eae-4b01-a1b1-445a9622a085",
-      "received_at": "2026-11-29T08:07:24.148000Z",
-      "sent_at": "2026-11-29T08:07:23.712000Z",
-      "occurred_at": "2026-11-29T08:07:21.032000Z",
-      "original_at": "2026-11-29T08:07:20.596000Z",
+      "event_id": "9bd6591a-89ab-48aa-9609-fc53285afde5",
+      "received_at": "2026-12-09T15:19:41.548000Z",
+      "sent_at": "2026-12-09T15:19:41.762000Z",
+      "occurred_at": "2026-12-09T15:19:40.900000Z",
+      "original_at": "2026-12-09T15:19:41.114000Z",
       "time_basis": "corrected",
-      "event_kind": "group",
-      "event_name": "$groupidentify",
+      "event_kind": "track",
+      "event_name": "After Identify",
       "distinct_id": "rn-seg-user-1",
       "distinct_id_kind": "user",
       "user_id": "rn-seg-user-1",
-      "anonymous_id": "54442244-1727-48f5-9538-e591a6a835e4",
+      "anonymous_id": "27b4ab5c-361a-48df-8ded-5f38e9b69f49",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
       "app_version": "1.0.0",
       "country_code": "KR",
-      "properties": {},
-      "traits": {
-        "name": "Acme",
-        "employees": 11
+      "properties": {
+        "n": 1,
+        "hapsu_step": "baseline-segment#4"
       },
       "context": {
         "app": {
@@ -43,8 +42,8 @@
         },
         "locale": "en-US",
         "network": {
-          "cellular": false,
-          "wifi": true
+          "cellular": true,
+          "wifi": false
         },
         "os": {
           "name": "Android",
@@ -56,8 +55,7 @@
           "density": 2.625
         },
         "timezone": "Asia/Seoul",
-        "instanceId": "63aab057-8cf5-4aed-9231-32707fa49c49",
-        "groupId": "org-9",
+        "instanceId": "ac2d5ea6-57ba-4082-9f71-fd0dcd5822da",
         "hapsu": {
           "geo": {
             "region": "Seoul",

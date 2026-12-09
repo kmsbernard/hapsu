@@ -1,0 +1,68 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "r1:b5765ad0-5b79-437a-8136-dcf48a628a5f",
+      "received_at": "2026-12-06T14:16:28.230000Z",
+      "occurred_at": "2026-12-06T14:16:28.230000Z",
+      "time_basis": "received",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "synthetic-web-user",
+      "distinct_id_kind": "user",
+      "user_id": "synthetic-web-user",
+      "platform": "unknown",
+      "properties": {
+        "$set_once": {
+          "initial_utm_source": "example-source",
+          "initial_utm_medium": "example-medium",
+          "initial_utm_campaign": "example-name",
+          "initial_utm_content": "example-content",
+          "initial_utm_term": "example-term",
+          "initial_utm_id": null,
+          "initial_utm_source_platform": null,
+          "initial_utm_campaign_id": null,
+          "initial_utm_creative_format": null,
+          "initial_utm_marketing_tactic": null,
+          "$initial_referrer": "$direct",
+          "$initial_referring_domain": "$direct"
+        }
+      },
+      "context": {
+        "device": {
+          "id": "e73bee68-0f82-4335-87af-1f29ac27fcad"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "r1:624d8917-a0e5-4768-9ed7-e2bf6ac16d45",
+      "received_at": "2026-12-06T14:16:28.230000Z",
+      "occurred_at": "2026-12-06T14:16:28.230000Z",
+      "time_basis": "received",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "synthetic-web-user",
+      "distinct_id_kind": "user",
+      "user_id": "synthetic-web-user",
+      "platform": "unknown",
+      "properties": {},
+      "traits": {
+        "$os": "Android",
+        "$browser": "Chrome",
+        "$browser_version": 159,
+        "tier": "example"
+      },
+      "context": {
+        "device": {
+          "id": "e73bee68-0f82-4335-87af-1f29ac27fcad"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

@@ -2,19 +2,18 @@
   "events": [
     {
       "project_id": "proj_posthog",
-      "event_id": "01a226b1-74cb-7e87-a3b4-c496e56da447",
-      "received_at": "2026-11-29T09:47:00.000000Z",
-      "sent_at": "2026-11-29T09:44:56.147000Z",
-      "occurred_at": "2026-11-29T09:46:57.560000Z",
-      "original_at": "2026-11-29T09:44:53.707000Z",
+      "event_id": "01a25b5d-ea26-7c39-b11e-926583b87432",
+      "received_at": "2026-12-09T15:13:33.837000Z",
+      "sent_at": "2026-12-09T15:13:33.835000Z",
+      "occurred_at": "2026-12-09T15:13:31.176000Z",
+      "original_at": "2026-12-09T15:13:31.174000Z",
       "time_basis": "corrected",
-      "event_kind": "identify",
-      "event_name": "$identify",
-      "distinct_id": "rn-user-A",
-      "distinct_id_kind": "user",
-      "user_id": "rn-user-A",
-      "anonymous_id": "01a226b1-652c-7289-8204-9e0898afd41a",
-      "session_id": "01a226b1-6850-7ffe-b5eb-81565307c2d3",
+      "event_kind": "track",
+      "event_name": "Application Opened",
+      "distinct_id": "01a25b5d-2795-733e-b7c8-588ca197158c",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a25b5d-2795-733e-b7c8-588ca197158c",
+      "session_id": "01a25b5d-ea25-7c0e-8e1b-15fa3bf98344",
       "platform": "ios",
       "os_name": "ios",
       "os_version": "27.2",
@@ -23,12 +22,10 @@
       "properties": {
         "$active_feature_flags": [],
         "$is_emulator": true,
-        "$anon_distinct_id": "01a226b1-652c-7289-8204-9e0898afd41a",
-        "$session_id": "01a226b1-6850-7ffe-b5eb-81565307c2d3",
+        "$session_id": "01a25b5d-ea25-7c0e-8e1b-15fa3bf98344",
+        "$process_person_profile": false,
+        "$is_identified": false,
         "$recording_status": "disabled"
-      },
-      "traits": {
-        "email": "a@example.com"
       },
       "context": {
         "os": {
@@ -43,7 +40,6 @@
         },
         "hapsu": {
           "device_class": "Mobile",
-          "current_view_name": "Home",
           "geo": {
             "region": "Seoul",
             "city": "Seoul"
@@ -71,18 +67,19 @@
     },
     {
       "project_id": "proj_posthog",
-      "event_id": "01a226b1-7b37-7182-af68-c9fe97e732d7",
-      "received_at": "2026-11-29T09:47:00.000000Z",
-      "sent_at": "2026-11-29T09:44:56.147000Z",
-      "occurred_at": "2026-11-29T09:46:59.204000Z",
-      "original_at": "2026-11-29T09:44:55.351000Z",
+      "event_id": "01a25b5d-ed40-73f0-bb19-0189c8fc0585",
+      "received_at": "2026-12-09T15:13:33.837000Z",
+      "sent_at": "2026-12-09T15:13:33.835000Z",
+      "occurred_at": "2026-12-09T15:13:31.970000Z",
+      "original_at": "2026-12-09T15:13:31.968000Z",
       "time_basis": "corrected",
-      "event_kind": "track",
-      "event_name": "user_a_event",
-      "distinct_id": "rn-user-A",
-      "distinct_id_kind": "user",
-      "user_id": "rn-user-A",
-      "session_id": "01a226b1-6850-7ffe-b5eb-81565307c2d3",
+      "event_kind": "screen",
+      "event_name": "$screen",
+      "view_name": "Home",
+      "distinct_id": "01a25b5d-eade-743c-bab2-7efa492cad79",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a25b5d-eade-743c-bab2-7efa492cad79",
+      "session_id": "01a25b5d-ed40-73f0-bb19-0188d6339c3e",
       "platform": "ios",
       "os_name": "ios",
       "os_version": "27.2",
@@ -91,9 +88,76 @@
       "properties": {
         "$active_feature_flags": [],
         "$is_emulator": true,
-        "$session_id": "01a226b1-6850-7ffe-b5eb-81565307c2d3",
-        "$process_person_profile": true,
-        "$is_identified": true,
+        "hapsu_step": "identity-journey#1",
+        "$session_id": "01a25b5d-ed40-73f0-bb19-0188d6339c3e",
+        "$process_person_profile": false,
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "Simulator iOS"
+        },
+        "locale": "en-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "4.87.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "4.87.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25b5d-f20e-7d10-ba97-efbc0f369d12",
+      "received_at": "2026-12-09T15:13:33.837000Z",
+      "sent_at": "2026-12-09T15:13:33.835000Z",
+      "occurred_at": "2026-12-09T15:13:33.200000Z",
+      "original_at": "2026-12-09T15:13:33.198000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "anon_event",
+      "distinct_id": "01a25b5d-eade-743c-bab2-7efa492cad79",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a25b5d-eade-743c-bab2-7efa492cad79",
+      "session_id": "01a25b5d-ed40-73f0-bb19-0188d6339c3e",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "hapsu_step": "identity-journey#3",
+        "$session_id": "01a25b5d-ed40-73f0-bb19-0188d6339c3e",
+        "$process_person_profile": false,
+        "$is_identified": false,
         "$recording_status": "disabled"
       },
       "context": {
@@ -136,17 +200,5 @@
       "normalization_version": 2
     }
   ],
-  "identity_edges": [
-    {
-      "project_id": "proj_posthog",
-      "from_id": "01a226b1-652c-7289-8204-9e0898afd41a",
-      "to_id": "rn-user-A",
-      "received_at": "2026-11-29T09:47:00.000000Z",
-      "occurred_at": "2026-11-29T09:46:57.560000Z",
-      "event_id": "01a226b1-74cb-7e87-a3b4-c496e56da447",
-      "edge_type": "identify",
-      "source_protocol": "posthog",
-      "normalization_version": 2
-    }
-  ]
+  "identity_edges": []
 }

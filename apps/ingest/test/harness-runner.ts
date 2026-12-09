@@ -12,6 +12,7 @@ import {
   type FailureItem,
   type FixtureOutcome,
   fixtureToRawRequest,
+  installDeterministicRandomUuid,
   isFormat2FixtureFile,
   type LoadedFixture,
   matchRoutePattern,
@@ -135,6 +136,7 @@ export async function replayOnce(
 
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(parsedTime));
+  const restoreRandomUuid = installDeterministicRandomUuid(fixture.id);
 
   const envPatch: Record<string, string> = options.strictPrivacy
     ? {
@@ -214,6 +216,7 @@ export async function replayOnce(
       geoCountry: options.cf.country,
     };
   } finally {
+    restoreRandomUuid();
     for (const [k, v] of Object.entries(originalEnv)) {
       (env as unknown as Record<string, unknown>)[k] = v;
     }
@@ -246,40 +249,13 @@ export function readHarnessTestConfig(): HarnessTestConfig {
  * attached adapter for other routes. Once the adapter registers a route below, this exception
  * stops applying automatically. Any other route missing from an attached adapter fails loudly
  * during Worker replay rather than downgrading to wire-only checks.
- *
- * - PostHog Capture v1 (`/i/v1/analytics/events`, `/i/v1/ai/events`): pending issue #64 (I15).
  */
 const PENDING_UNADAPTED_ROUTES: readonly {
   readonly protocol: string;
   readonly method: string;
   readonly path: string;
   readonly senderIds: readonly string[];
-}[] = [
-  {
-    protocol: "posthog",
-    method: "POST",
-    path: "/i/v1/analytics/events",
-    senderIds: ["python-v1", "node-v1", "rn-android-v1", "rn-ios-v1"],
-  },
-  {
-    protocol: "posthog",
-    method: "POST",
-    path: "/i/v1/analytics/events/",
-    senderIds: ["python-v1", "node-v1", "rn-android-v1", "rn-ios-v1"],
-  },
-  {
-    protocol: "posthog",
-    method: "POST",
-    path: "/i/v1/ai/events",
-    senderIds: ["python-v1", "node-v1", "rn-android-v1", "rn-ios-v1"],
-  },
-  {
-    protocol: "posthog",
-    method: "POST",
-    path: "/i/v1/ai/events/",
-    senderIds: ["python-v1", "node-v1", "rn-android-v1", "rn-ios-v1"],
-  },
-];
+}[] = [];
 
 export function isExplicitlyPendingUnadaptedFixture(
   manifest: ProtocolHarness,
