@@ -266,6 +266,141 @@
       "records": "Mixpanel RN native/JS payloads across /track, /engage, /groups against stub upstream (H3)."
     },
     {
+      "id": "mixpanel-status-0",
+      "group": "retry",
+      "fixtures": false,
+      "minutes": 2,
+      "sdks": ["mixpanel"],
+      "retry": {
+        "status": 200,
+        "body": { "status": 0, "error": "invalid token" },
+        "times": -1,
+        "probe_events": 1,
+        "sdk": "mixpanel"
+      },
+      "title_ko": "Mixpanel HTTP 200 + status: 0 응답 처리 (iOS·Android·JS 모드)",
+      "steps": [
+        {
+          "proxy": "fail",
+          "ko": "프록시가 Mixpanel 이벤트 업로드에 HTTP 200과 {\"status\": 0, \"error\": \"invalid token\"}을 계속 답하게 합니다."
+        },
+        {
+          "do": "mp.track",
+          "marker": "mixpanel-status-0#1",
+          "args": { "event": "status_0_probe" },
+          "ko": "Mixpanel track 호출 (status: 0 응답 대상)",
+          "phase": "status-0"
+        },
+        { "do": "mp.flush", "ko": "flush" },
+        {
+          "wait_s": 65,
+          "ko": "65초 기다립니다(기본 60초 flush 주기 동안 status: 0 배치를 재전송하지 않는지 확인)."
+        },
+        {
+          "proxy": "recover",
+          "ko": "프록시를 복구합니다(이후 요청은 요청 인식 stub으로 전달).",
+          "phase": "recovered"
+        },
+        { "do": "mp.flush", "ko": "복구 뒤 flush(폐기된 배치가 다시 오지 않는지 확인)" },
+        {
+          "do": "mp.track",
+          "marker": "mixpanel-status-0#2",
+          "args": { "event": "status_0_after_recover" },
+          "ko": "복구 뒤 후속 track 호출"
+        },
+        { "do": "mp.flush", "ko": "flush" },
+        { "wait_s": 5, "ko": "5초 기다립니다." }
+      ],
+      "expect_ko": "첫 POST /track/ 요청이 HTTP 200과 {\"status\":0,\"error\":\"invalid token\"}을 받은 뒤 65초 동안 재전송 없이 폐기되고, 복구 뒤 후속 이벤트만 정상 stub 응답(1)으로 들어옵니다.",
+      "records": "Whether Mixpanel RN (iOS native, Android native, JS mode) drops a batch on HTTP 200 with {\"status\": 0, \"error\": \"invalid token\"} without retrying, and continues delivering subsequent events after recovery."
+    },
+    {
+      "id": "mixpanel-verbose",
+      "group": "payload",
+      "fixtures": true,
+      "minutes": 2,
+      "sdks": ["mixpanel"],
+      "title_ko": "Mixpanel verbose 로깅 설정과 요청 인식 stub 응답 (iOS·Android·JS 모드)",
+      "steps": [
+        {
+          "do": "mp.set_logging",
+          "args": { "enabled": true },
+          "ko": "Mixpanel 로깅 활성화(setLoggingEnabled(true))",
+          "phase": "logging-on"
+        },
+        {
+          "do": "mp.track",
+          "marker": "mixpanel-verbose#1",
+          "args": { "event": "verbose_logging_on", "properties": { "logging": true } },
+          "ko": "로깅 활성 상태에서 track 호출"
+        },
+        { "do": "mp.flush", "ko": "flush" },
+        { "wait_s": 5, "ko": "5초 기다립니다." },
+        {
+          "do": "mp.set_logging",
+          "args": { "enabled": false },
+          "ko": "Mixpanel 로깅 비활성화(setLoggingEnabled(false))",
+          "phase": "logging-off"
+        },
+        {
+          "do": "mp.track",
+          "marker": "mixpanel-verbose#2",
+          "args": { "event": "verbose_logging_off", "properties": { "logging": false } },
+          "ko": "로깅 비활성 상태에서 track 호출"
+        },
+        { "do": "mp.flush", "ko": "flush" },
+        { "wait_s": 5, "ko": "5초 기다립니다." }
+      ],
+      "expect_ko": "요청에 verbose=1(쿼리 또는 폼 필드)이 포함되면 stub이 {\"status\":1,\"error\":null}을, 포함되지 않으면 숫자 1을 답하며 두 이벤트 모두 200으로 기록됩니다.",
+      "records": "Whether Mixpanel RN (iOS native, Android native, JS mode) sends verbose=1 when logging is enabled, and verifies the request-aware stub answers {\"status\": 1, \"error\": null} for verbose=1 and 1 otherwise."
+    },
+    {
+      "id": "mixpanel-resent",
+      "group": "retry",
+      "fixtures": false,
+      "minutes": 2,
+      "sdks": ["mixpanel"],
+      "retry": {
+        "status": 503,
+        "delay_ms": 4000,
+        "times": 1,
+        "probe_events": 1,
+        "sdk": "mixpanel"
+      },
+      "title_ko": "Mixpanel 지연 응답과 레코드 재전송 관찰 (iOS·Android·JS 모드)",
+      "steps": [
+        {
+          "proxy": "fail",
+          "ko": "프록시가 첫 Mixpanel 이벤트 업로드 응답을 4000ms 지연한 뒤 503으로 1회 답하게 합니다."
+        },
+        {
+          "do": "mp.track",
+          "marker": "mixpanel-resent#1",
+          "args": { "event": "resent_probe" },
+          "ko": "Mixpanel track 호출 (재전송 관찰 대상)",
+          "phase": "delayed-first-send"
+        },
+        { "do": "mp.flush", "ko": "첫 flush (4000ms 지연 시작)" },
+        {
+          "wait_s": 1,
+          "ko": "1초 기다립니다(첫 요청이 아직 응답 대기 중인 상태)."
+        },
+        {
+          "do": "mp.flush",
+          "ko": "두 번째 flush (JS 모드는 응답 대기 중 같은 레코드를 즉시 재전송)",
+          "phase": "overlap-flush"
+        },
+        {
+          "wait_s": 68,
+          "ko": "68초 기다립니다(iOS·Android 네이티브도 503 뒤 같은 레코드를 재전송해 200을 받을 때까지 대기)."
+        },
+        { "do": "mp.flush", "ko": "마무리 flush" },
+        { "wait_s": 5, "ko": "5초 기다립니다." }
+      ],
+      "expect_ko": "첫 요청은 약 4초 지연 뒤 503(plan)을 받고, 같은 레코드가 attempt 2로 다시 도착해 stub 200(1)을 받습니다(JS 모드는 지연 중 두 번째 flush에서 겹쳐 전송, Android/iOS는 503 뒤 재전송).",
+      "records": "A resent Mixpanel RN record across iOS native, Android native, and JS mode using a 4000ms delayed first response: JS mode resends during the in-flight delay on the overlapping flush, while iOS and Android resend after the transient 503, confirming the resent record's wire fields and IDs."
+    },
+    {
       "id": "identity-journey",
       "group": "identity",
       "fixtures": true,
