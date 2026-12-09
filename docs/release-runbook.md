@@ -71,6 +71,7 @@ workflow_dispatch  ──► always dry-run rehearsal (no publish)
 
 ### 2.1 Make the GitHub Repository Public (Required)
 - If the repository is **Private**, `npm --provenance` will be rejected. Switch the repository to **Public** before the first M3 publish (the `prepare` job automatically blocks private repos).
+- Right after switching to Public, enable and verify **Private vulnerability reporting** (Settings > Code security > Private vulnerability reporting), so the `SECURITY.md` link `https://github.com/kmsbernard/hapsu/security/advisories/new` opens a report form.
 
 ### 2.2 Docker Hub Setup
 1. Create the publishing namespace on Docker Hub (default: `hapsu`) and a **public** repository named `hapsu-jobs`.

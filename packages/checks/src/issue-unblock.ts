@@ -95,6 +95,10 @@ export function targetStateAfterUnblock(
   return "state:ready";
 }
 
+function hasTriageOnlyLabel(labels: readonly string[]): boolean {
+  return labels.some((l) => TRIAGE_ONLY_LABELS.has(l));
+}
+
 function hasHardProtectedState(labels: readonly string[]): boolean {
   return labels.some((l) => HARD_PROTECTED_STATES.has(l));
 }
@@ -130,7 +134,7 @@ export function computeReconcileActions(
     if (issue.repository.toLowerCase() !== expectedLower) continue;
     if (issue.labels.some((l) => AUTOMATED_ALERT_LABELS.has(l))) continue;
     if (issue.labels.includes("kind:epic")) continue;
-    if (issue.labels.some((l) => TRIAGE_ONLY_LABELS.has(l))) continue;
+    if (hasTriageOnlyLabel(issue.labels)) continue;
 
     // Never overwrite active claims or explicit deferrals (checked by presence)
     if (hasHardProtectedState(issue.labels)) continue;
@@ -307,6 +311,7 @@ export async function applyReconcileActions(
         action.expectedStates.includes("state:needs-human");
       if (
         live.state !== "open" ||
+        hasTriageOnlyLabel(live.labels) ||
         hasHardProtectedState(live.labels) ||
         (!recoveringNeedsHuman && hasProtectedState(live.labels))
       ) {
@@ -342,6 +347,7 @@ export async function applyReconcileActions(
       // 1. If a concurrent claim/hold or close arrived, roll back only what we added and skip.
       // 2. If the intended target disappeared before the second GET, preserve source labels and skip.
       // 3. If actor/kind/gate changed a completed promotion's destination, roll back and skip.
+      // 4. If a triage-only label (kind:bug-report) arrived concurrently, roll back and skip.
       const afterAdd = await client.getIssue(action.issue);
       const afterStates = sortedStatesOf(afterAdd.labels);
       const concurrentProtected = afterAdd.labels.some(
@@ -355,7 +361,12 @@ export async function applyReconcileActions(
       // starting from state:blocked still retain state:blocked in afterStates and roll back cleanly.
       const standaloneProtected =
         sameStringList(afterStates, [effectiveTarget]) && PROTECTED_STATES.has(effectiveTarget);
-      if (afterAdd.state !== "open" || concurrentProtected || destinationChanged) {
+      if (
+        afterAdd.state !== "open" ||
+        concurrentProtected ||
+        destinationChanged ||
+        hasTriageOnlyLabel(afterAdd.labels)
+      ) {
         if (addedTarget && afterAdd.labels.includes(effectiveTarget) && !standaloneProtected) {
           await client.removeLabel(action.issue, effectiveTarget);
         }

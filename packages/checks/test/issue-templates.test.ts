@@ -2,7 +2,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { computeReconcileActions, TRIAGE_ONLY_LABELS } from "../src/issue-unblock.ts";
+import {
+  applyReconcileActions,
+  computeReconcileActions,
+  createRestClient,
+  type ReconcileAction,
+  TRIAGE_ONLY_LABELS,
+} from "../src/issue-unblock.ts";
 import { repoRoot } from "./repo.ts";
 
 const TEMPLATE_DIR = path.join(repoRoot, ".github/ISSUE_TEMPLATE");
@@ -85,6 +91,92 @@ describe("external bug-report intake", () => {
     expect(config.blank_issues_enabled).toBe(false);
     expect(config.contact_links.map((c) => c.url)).toContain(
       "https://github.com/kmsbernard/hapsu/security/advisories/new",
+    );
+  });
+
+  describe("concurrent kind:bug-report labelling during applyReconcileActions", () => {
+    type Interleave = "before-first-get" | "between-get-and-post";
+
+    async function run(initial: readonly string[], expectedStates: string[], when: Interleave) {
+      const labels = new Set(initial);
+      const comments: string[] = [];
+      const writes: string[] = [];
+      let getCount = 0;
+      if (when === "before-first-get") labels.add("kind:bug-report");
+
+      const mockFetch: typeof fetch = async (input, init) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url.endsWith("/issues/500")) {
+          getCount++;
+          const snapshot = [...labels].map((name) => ({ name }));
+          if (when === "between-get-and-post" && getCount === 1) labels.add("kind:bug-report");
+          return new Response(JSON.stringify({ state: "open", labels: snapshot }), { status: 200 });
+        }
+        if (method === "POST" && url.endsWith("/issues/500/labels")) {
+          const body = JSON.parse(String(init?.body)) as { labels: string[] };
+          writes.push(`add:${body.labels.join(",")}`);
+          for (const l of body.labels) labels.add(l);
+          return new Response("[]", { status: 200 });
+        }
+        if (method === "DELETE" && url.includes("/issues/500/labels/")) {
+          const name = decodeURIComponent(url.split("/labels/")[1] ?? "");
+          writes.push(`remove:${name}`);
+          labels.delete(name);
+          return new Response("[]", { status: 200 });
+        }
+        if (method === "POST" && url.endsWith("/issues/500/comments")) {
+          const body = JSON.parse(String(init?.body)) as { body: string };
+          comments.push(body.body);
+          return new Response("{}", { status: 201 });
+        }
+        return new Response("not found", { status: 404 });
+      };
+
+      const client = createRestClient(
+        "kmsbernard",
+        "hapsu",
+        "tok",
+        "https://api.github.com",
+        mockFetch,
+      );
+      const action: ReconcileAction = {
+        issue: 500,
+        reason: "completed",
+        expectedStates,
+        targetState: "state:ready",
+        comment: "All blockers are completed. Automatically moved to `state:ready`.",
+      };
+      const result = await applyReconcileActions([action], client);
+      return { result, labels: [...labels].sort(), comments, writes };
+    }
+
+    it.each([
+      ["report with no state/actor labels", [], []],
+      ["blocked task", ["kind:task", "state:blocked", "actor:implementer"], ["state:blocked"]],
+    ] as const)(
+      "skips before any write when labelled before the first GET (%s)",
+      async (_n, initial, expected) => {
+        const out = await run(initial, [...expected], "before-first-get");
+        expect(out.result).toMatchObject({ applied: [], skipped: [500], errors: [] });
+        expect(out.writes).toEqual([]);
+        expect(out.comments).toEqual([]);
+        expect(out.labels).toEqual([...initial, "kind:bug-report"].sort());
+      },
+    );
+
+    it.each([
+      ["report with no state/actor labels", [], []],
+      ["blocked task", ["kind:task", "state:blocked", "actor:implementer"], ["state:blocked"]],
+    ] as const)(
+      "rolls back only its own label when labelled between GET and POST (%s)",
+      async (_n, initial, expected) => {
+        const out = await run(initial, [...expected], "between-get-and-post");
+        expect(out.result).toMatchObject({ applied: [], skipped: [500], errors: [] });
+        expect(out.writes).toEqual(["add:state:ready", "remove:state:ready"]);
+        expect(out.comments).toEqual([]);
+        expect(out.labels).toEqual([...initial, "kind:bug-report"].sort());
+      },
     );
   });
 });
