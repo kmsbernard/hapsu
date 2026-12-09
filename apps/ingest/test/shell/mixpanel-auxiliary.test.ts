@@ -1,3 +1,4 @@
+// spec: 6.2.mixpanel
 // Mixpanel auxiliary routes, explicit `/import` refusal, and PostHog/Segment coexistence tests
 // (brief §6.2 "Mixpanel Adapter" & "Mixpanel responses", issue #125 / I14).
 import { SELF } from "cloudflare:test";
@@ -6,8 +7,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   MIXPANEL_FLAGS_RESPONSE,
   MIXPANEL_IMPORT_REFUSAL_BODY,
-  MIXPANEL_RECORD_RESPONSE,
-  MIXPANEL_SETTINGS_RESPONSE,
   mixpanelAdapter,
   mixpanelAuxRoutes,
 } from "../../src/adapters/mixpanel/index.ts";
@@ -31,6 +30,9 @@ import {
   segmentBatch,
 } from "./helpers.ts";
 
+// biome-ignore lint/suspicious/noExportsInTest: the row checker reads this literal; no test file imports it
+export const COVERED_ROWS = ["6.2.mixpanel#import", "6.2.mixpanel#auxiliary-calls"] as const;
+
 const MIXPANEL_KEY = "FAKE_MIXPANEL_TOKEN_python000001";
 
 afterEach(() => {
@@ -39,7 +41,7 @@ afterEach(() => {
 
 describe("Mixpanel /import refusal (brief §6.2, decision 15 / #109)", () => {
   it.each(["/import", "/import/"])(
-    "POST %s returns 400 import_not_supported without reading body, auth, rate limits, or emitting rows",
+    "6.2.mixpanel#import POST %s returns 400 import_not_supported without reading body, auth, rate limits, or emitting rows",
     async (path) => {
       const streams = fakeStreams();
       const logs = captureLogs();
@@ -147,30 +149,30 @@ describe("Mixpanel auxiliary routes (brief §6.2)", () => {
   });
 
   it.each([
-    ["GET", "/flags", 200, MIXPANEL_FLAGS_RESPONSE],
-    ["GET", "/flags/", 200, MIXPANEL_FLAGS_RESPONSE],
+    ["GET", "/flags", 200, { code: 200, flags: {} }],
+    ["GET", "/flags/", 200, { code: 200, flags: {} }],
     [
       "GET",
       "/flags?mp_lib=python&lib_version=5.6.0&token=secret_tok",
       200,
-      MIXPANEL_FLAGS_RESPONSE,
+      { code: 200, flags: {} },
     ],
-    ["GET", "/flags/?token=secret_tok", 200, MIXPANEL_FLAGS_RESPONSE],
-    ["GET", "/flags/definitions", 200, FLAG_DEFINITIONS_RESPONSE],
-    ["GET", "/flags/definitions/", 200, FLAG_DEFINITIONS_RESPONSE],
+    ["GET", "/flags/?token=secret_tok", 200, { code: 200, flags: {} }],
+    ["GET", "/flags/definitions", 200, { flags: [], group_type_mapping: {}, cohorts: {} }],
+    ["GET", "/flags/definitions/", 200, { flags: [], group_type_mapping: {}, cohorts: {} }],
     [
       "GET",
       "/flags/definitions?mp_lib=python&lib_version=5.6.0&token=secret_tok",
       200,
-      FLAG_DEFINITIONS_RESPONSE,
+      { flags: [], group_type_mapping: {}, cohorts: {} },
     ],
-    ["POST", "/record", 200, MIXPANEL_RECORD_RESPONSE],
-    ["POST", "/record/", 200, MIXPANEL_RECORD_RESPONSE],
-    ["GET", "/settings", 200, MIXPANEL_SETTINGS_RESPONSE],
-    ["GET", "/settings/", 200, MIXPANEL_SETTINGS_RESPONSE],
-    ["GET", "/settings/?token=secret_tok", 200, MIXPANEL_SETTINGS_RESPONSE],
+    ["POST", "/record", 200, {}],
+    ["POST", "/record/", 200, {}],
+    ["GET", "/settings", 200, { sdk_config: { config: {} } }],
+    ["GET", "/settings/", 200, { sdk_config: { config: {} } }],
+    ["GET", "/settings/?token=secret_tok", 200, { sdk_config: { config: {} } }],
   ] as const)(
-    "%s %s returns %i with fixed body, zero rows, and no rate-limit/log side effects",
+    "6.2.mixpanel#auxiliary-calls %s %s returns %i with fixed body, zero rows, and no rate-limit/log side effects",
     async (method, path, expectedStatus, expectedBody) => {
       const streams = fakeStreams();
       const logs = captureLogs();
