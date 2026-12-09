@@ -1,4 +1,10 @@
 import { describe, expect, it } from "vitest";
+import recordedWebEngage from "../../fixtures/mixpanel/web/2.87.0/recorded/mixpanel-batching-desktop-10.json" with {
+  type: "json",
+};
+import recordedWebGroup from "../../fixtures/mixpanel/web/2.87.0/recorded/mixpanel-batching-desktop-12.json" with {
+  type: "json",
+};
 import { base64ToBytes, bytesToUtf8 } from "../core/index.ts";
 import {
   buildScenario,
@@ -8,9 +14,34 @@ import {
   QUALITY_RENDERERS,
   QUESTIONS,
   type RenderedRequest,
+  runRowChecks,
   type StoredEdge,
+  type StoredEvent,
   sameRows,
 } from "../quality/index.ts";
+
+function decodeRenderedRecords(request: RenderedRequest): Record<string, unknown>[] {
+  const parsed = JSON.parse(decodeRenderedText(request)) as unknown;
+  return Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>[])
+    : [parsed as Record<string, unknown>];
+}
+
+function decodeFixtureRecords(fixture: {
+  request: { body_base64: string };
+}): Record<string, unknown>[] {
+  const raw = bytesToUtf8(base64ToBytes(fixture.request.body_base64));
+  const data = new URLSearchParams(raw).get("data") ?? raw;
+  const trimmed = data.trim();
+  const text =
+    trimmed.startsWith("[") || trimmed.startsWith("{")
+      ? trimmed
+      : bytesToUtf8(base64ToBytes(trimmed));
+  const parsed = JSON.parse(text) as unknown;
+  return Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>[])
+    : [parsed as Record<string, unknown>];
+}
 
 function decodeRenderedText(request: RenderedRequest): string {
   if (typeof request.body !== "string") return JSON.stringify(request.body);
@@ -134,5 +165,102 @@ describe("comparison helpers", () => {
       edge("anon-2", "user-c", "2026-11-09T00:00:00Z", "alias"),
     ]);
     expect([...merged]).toEqual([["anon-1", "user-a"]]);
+  });
+});
+
+describe("Mixpanel quality renderer wire fidelity & time oracle regression", () => {
+  it("matches recorded Web 2.87.0 /engage and /groups wire shapes by omitting $time and $insert_id", () => {
+    const mixpanel = QUALITY_RENDERERS.find((r) => r.protocol === "mixpanel");
+    expect(mixpanel).toBeDefined();
+    if (!mixpanel) return;
+
+    const recordedEngage = decodeFixtureRecords(recordedWebEngage).find((r) =>
+      Object.hasOwn(r, "$set"),
+    );
+    const recordedGroup = decodeFixtureRecords(recordedWebGroup)[0];
+    expect(recordedEngage).toBeDefined();
+    expect(recordedGroup).toBeDefined();
+    expect(recordedEngage).not.toHaveProperty("$time");
+    expect(recordedEngage).not.toHaveProperty("$insert_id");
+    expect(recordedGroup).not.toHaveProperty("$time");
+    expect(recordedGroup).not.toHaveProperty("$insert_id");
+
+    const batches = deliver(scenario, mixpanel.delivery);
+    const webBatchWithIdentifyAndGroup = batches.find(
+      (b) =>
+        b.device.type === "web" &&
+        b.actions.some((a) => a.kind === "identify" && Object.keys(a.traits).length > 0) &&
+        b.actions.some((a) => a.kind === "group" && Object.keys(a.traits).length > 0),
+    );
+    expect(webBatchWithIdentifyAndGroup).toBeDefined();
+    if (!webBatchWithIdentifyAndGroup) return;
+
+    const rendered = mixpanel.render(webBatchWithIdentifyAndGroup);
+    const requests = Array.isArray(rendered) ? rendered : [rendered];
+    const engageReq = requests.find((r) => r.path.startsWith("/engage"));
+    const groupReq = requests.find((r) => r.path.startsWith("/groups"));
+    expect(engageReq).toBeDefined();
+    expect(groupReq).toBeDefined();
+    if (!engageReq || !groupReq) return;
+
+    const renderedEngageRecords = decodeRenderedRecords(engageReq);
+    const renderedGroupRecords = decodeRenderedRecords(groupReq);
+    expect(renderedEngageRecords.length).toBeGreaterThan(0);
+    expect(renderedGroupRecords.length).toBeGreaterThan(0);
+
+    for (const rec of renderedEngageRecords) {
+      expect(rec).toHaveProperty("$token");
+      expect(rec).toHaveProperty("$distinct_id");
+      expect(rec).toHaveProperty("$device_id");
+      expect(rec).toHaveProperty("$user_id");
+      expect(rec).toHaveProperty("$set");
+      expect(rec).not.toHaveProperty("$time");
+      expect(rec).not.toHaveProperty("$insert_id");
+    }
+    for (const rec of renderedGroupRecords) {
+      expect(rec).toHaveProperty("$token");
+      expect(rec).toHaveProperty("$group_key", "company");
+      expect(rec).toHaveProperty("$group_id");
+      expect(rec).toHaveProperty("$set");
+      expect(rec).not.toHaveProperty("$time");
+      expect(rec).not.toHaveProperty("$insert_id");
+    }
+  });
+
+  it("reports FAIL (not KNOWN_GAP) if an unskewed ordinary event drifts > 5s from true time on Mixpanel", () => {
+    const mixpanel = QUALITY_RENDERERS.find((r) => r.protocol === "mixpanel");
+    expect(mixpanel).toBeDefined();
+    if (!mixpanel) return;
+    const ordinaryAction = scenario.actions.find(
+      (a) =>
+        a.kind === "track" && a.device.clockSkewMs === 0 && !a.offline && a.device.type === "web",
+    );
+    expect(ordinaryAction).toBeDefined();
+    if (!ordinaryAction) return;
+
+    const driftedRow: StoredEvent = {
+      project_id: mixpanel.projectId,
+      event_id: ordinaryAction.mid,
+      received_at: new Date(ordinaryAction.at + 1000).toISOString(),
+      occurred_at: new Date(ordinaryAction.at + 60_000).toISOString(),
+      time_basis: "client",
+      event_kind: "track",
+      event_name: ordinaryAction.name ?? "track",
+      distinct_id: ordinaryAction.userId ?? `$device:${ordinaryAction.anonymousId}`,
+      platform: "web",
+      country_code: ordinaryAction.device.country,
+      app_version: null,
+    };
+    const checks = runRowChecks({
+      scenario: { ...scenario, actions: [ordinaryAction] },
+      renderer: mixpanel,
+      events: [driftedRow],
+      edges: [],
+      statuses: { "200": 1 },
+      refused: {},
+    });
+    const r09 = checks.find((c) => c.id === "r09");
+    expect(r09?.outcome).toBe("FAIL");
+    expect(r09?.ok).toBe(false);
   });
 });

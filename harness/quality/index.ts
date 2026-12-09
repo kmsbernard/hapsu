@@ -1,10 +1,8 @@
 export { QUESTIONS, type Question, type QuestionContext, type Row, sameRows } from "./questions.ts";
 export { QUALITY_RENDERERS } from "./renderers/index.ts";
 export {
-  expectedActionOccurredAt,
   expectedDistinctEventCount,
   firstEdges,
-  firstSendAtByMid,
   type RowCheckInput,
   rowsByAction,
   runRowChecks,

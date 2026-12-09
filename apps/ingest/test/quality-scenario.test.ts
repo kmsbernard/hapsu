@@ -100,7 +100,6 @@ describe("analysis quality: the stored rows answer for what the simulated app di
       const rowChecks = runRowChecks({
         scenario,
         renderer,
-        batches,
         events,
         edges,
         statuses,
@@ -119,7 +118,7 @@ describe("analysis quality: the stored rows answer for what the simulated app di
       // Read by the Node-side reporter (harness/reporters/quality-reporter.ts).
       (task.meta as { qualityDump?: QualityDump }).qualityDump = dump;
 
-      const failed = rowChecks.filter((c) => !c.ok);
+      const failed = rowChecks.filter((c) => c.outcome === "FAIL" || c.outcome === "GAP_CLOSED");
       expect(
         failed.map(
           (c) => `${c.id} ${c.title}: got ${JSON.stringify(c.got)}, want ${JSON.stringify(c.want)}`,

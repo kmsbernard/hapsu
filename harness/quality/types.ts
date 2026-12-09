@@ -132,12 +132,10 @@ export interface RenderedRequest {
   readonly body: unknown;
 }
 
-/** What a protocol's SDKs do or do not send; questions pick their SQL and expectation by it. */
+/** What a protocol's SDKs do or do not send; questions pick their SQL by it. */
 export interface ProtocolTraits {
   /** Client SDKs send a session ID that lands in `session_id`. */
   readonly sessionId: boolean;
-  /** Protocol carries a client `sent_at` for clock-skew correction (default true; false for Mixpanel). */
-  readonly clockCorrection?: boolean;
   /**
    * Protocol sends user profile updates (`/engage`) and group updates (`/groups`) on separate
    * endpoints with `platform = 'unknown'`, `country_code = NULL`, and synthetic group actors
@@ -192,10 +190,13 @@ export interface StoredEdge {
   readonly [column: string]: unknown;
 }
 
+export type CheckOutcome = "PASS" | "FAIL" | "KNOWN_GAP" | "GAP_CLOSED";
+
 export interface CheckResult {
   readonly id: string;
   readonly title: string;
   readonly ok: boolean;
+  readonly outcome: CheckOutcome;
   readonly got: unknown;
   readonly want: unknown;
   readonly note?: string | undefined;

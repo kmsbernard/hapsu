@@ -7,6 +7,7 @@ import {
   MEANINGLESS_IDS,
   NORMALIZATION_VERSION,
 } from "@hapsu/core";
+import { buildScenario, CI_PERSONS, deliver, QUALITY_RENDERERS } from "@hapsu/harness/quality";
 import { describe, expect, it } from "vitest";
 import resentEvidence from "../../../../../harness/protocols/mixpanel/results/resent-verification.json" with {
   type: "json",
@@ -19,6 +20,7 @@ import {
   type MixpanelPayload,
   type MixpanelRouteKind,
   normalizeMixpanel,
+  parseMixpanelBody,
   SERVER_LIBS,
 } from "../../../src/adapters/mixpanel/index.ts";
 import type { Geo, NormalizeContext, PrivacySettings } from "../../../src/adapters/types.ts";
@@ -512,6 +514,137 @@ describe("6.3.mixpanel rows: distinct_id, distinct_id_kind, user_id, anonymous_i
       [4, MIXPANEL_REJECT_REASONS.groupDistinctIdTooLong],
     ]);
   });
+
+  const PROFILE_GROUP_OPS = [
+    {
+      op: "$set",
+      value: { plan: "pro", seats: 5 },
+      expectedTraits: { plan: "pro", seats: 5 },
+      expectedProperties: {},
+    },
+    {
+      op: "$set_once",
+      value: { first_seen: "2026-12-09" },
+      expectedTraits: undefined,
+      expectedProperties: { $set_once: { first_seen: "2026-12-09" } },
+    },
+    {
+      op: "$add",
+      value: { login_count: 1 },
+      expectedTraits: undefined,
+      expectedProperties: { $add: { login_count: 1 } },
+    },
+    {
+      op: "$append",
+      value: { tags: "beta" },
+      expectedTraits: undefined,
+      expectedProperties: { $append: { tags: "beta" } },
+    },
+    {
+      op: "$union",
+      value: { roles: ["admin", "owner"] },
+      expectedTraits: undefined,
+      expectedProperties: { $union: { roles: ["admin", "owner"] } },
+    },
+    {
+      op: "$remove",
+      value: { tags: "legacy" },
+      expectedTraits: undefined,
+      expectedProperties: { $remove: { tags: "legacy" } },
+    },
+    {
+      op: "$unset",
+      value: ["prop_a", "prop_b"],
+      expectedTraits: undefined,
+      expectedProperties: { $unset: ["prop_a", "prop_b"] },
+    },
+    {
+      op: "$delete",
+      value: "",
+      expectedTraits: undefined,
+      // Under packages/core's coerceJsonObject contract, empty strings stay "" (only promoted
+      // columns map "" -> null) and the $delete operation key remains stored in properties.
+      expectedProperties: { $delete: "" },
+    },
+  ] as const;
+
+  const PROFILE_GROUP_ENDPOINTS = [
+    {
+      routeKind: "engage" as const,
+      actorFields: { $distinct_id: "u1", $user_id: "u1" },
+      expectedKind: "identify",
+      expectedDistinctId: "u1",
+      expectedDistinctIdKind: "user",
+    },
+    {
+      routeKind: "groups" as const,
+      actorFields: { $group_key: "company", $group_id: "acme" },
+      expectedKind: "group",
+      expectedDistinctId: '$group:["company","acme"]',
+      expectedDistinctIdKind: "group",
+    },
+  ] as const;
+
+  it.each(
+    PROFILE_GROUP_ENDPOINTS.flatMap((endpoint) =>
+      PROFILE_GROUP_OPS.map((opCase) => ({
+        label: `/${endpoint.routeKind} ${opCase.op}`,
+        endpoint,
+        opCase,
+      })),
+    ),
+  )(
+    "stores all 8 contracted profile/group operations without applying them: $label",
+    async ({ endpoint, opCase }) => {
+      const res = await run(endpoint.routeKind, [
+        {
+          ...endpoint.actorFields,
+          $time: RECEIVED_SEC,
+          [opCase.op]: opCase.value,
+        },
+      ]);
+      expect(res.rejected).toEqual([]);
+      expect(res.identityEdges).toEqual([]);
+      expect(res.events).toHaveLength(1);
+      const row = res.events[0];
+      expect(row?.event_kind).toBe(endpoint.expectedKind);
+      expect(row?.distinct_id).toBe(endpoint.expectedDistinctId);
+      expect(row?.distinct_id_kind).toBe(endpoint.expectedDistinctIdKind);
+      expect(row?.traits).toEqual(opCase.expectedTraits);
+      expect(row?.properties).toEqual(opCase.expectedProperties);
+    },
+  );
+
+  it.each(PROFILE_GROUP_ENDPOINTS)(
+    "stores a combined-operation /$routeKind record as a single row with $set in traits and other ops in properties",
+    async (endpoint) => {
+      const res = await run(endpoint.routeKind, [
+        {
+          ...endpoint.actorFields,
+          $time: RECEIVED_SEC,
+          $set: { plan: "pro", note: "a\u0000b" },
+          $set_once: { first_seen: "2026-12-09" },
+          $add: { login_count: 2 },
+          $unset: ["legacy_a", "legacy_b"],
+          $delete: "",
+        },
+      ]);
+      expect(res.rejected).toEqual([]);
+      expect(res.identityEdges).toEqual([]);
+      expect(res.events).toHaveLength(1);
+      const row = res.events[0];
+      expect(row?.event_kind).toBe(endpoint.expectedKind);
+      expect(row?.distinct_id).toBe(endpoint.expectedDistinctId);
+      expect(row?.distinct_id_kind).toBe(endpoint.expectedDistinctIdKind);
+      expect(row?.traits).toEqual({ plan: "pro", note: "a\uFFFDb" });
+      expect(row?.properties).toEqual({
+        $set_once: { first_seen: "2026-12-09" },
+        $add: { login_count: 2 },
+        $unset: ["legacy_a", "legacy_b"],
+        $delete: "",
+      });
+    },
+  );
 });
 
 describe("6.3.mixpanel rows: sender class, platform, device columns, Geo, ip=0", () => {
@@ -888,5 +1021,123 @@ describe("6.3.mixpanel rows: view_name, page columns, context, properties, trait
         );
       }
     }
+  });
+
+  it("assigns distinct r1: IDs and time_basis='received' when normalizing a resent rendered Web /engage or /groups payload", async () => {
+    const mixpanel = QUALITY_RENDERERS.find((r) => r.protocol === "mixpanel");
+    expect(mixpanel).toBeDefined();
+    if (!mixpanel) return;
+
+    const scenario = buildScenario({ persons: CI_PERSONS });
+    const batches = deliver(scenario, mixpanel.delivery);
+    const webBatch = batches.find(
+      (b) =>
+        b.device.type === "web" &&
+        b.actions.some((a) => a.kind === "identify" && Object.keys(a.traits).length > 0) &&
+        b.actions.some((a) => a.kind === "group" && Object.keys(a.traits).length > 0),
+    );
+    expect(webBatch).toBeDefined();
+    if (!webBatch) return;
+
+    const rendered = mixpanel.render(webBatch);
+    const requests = Array.isArray(rendered) ? rendered : [rendered];
+
+    for (const routeKind of ["engage", "groups"] as const) {
+      const req = requests.find((r) => r.path.startsWith(`/${routeKind}`));
+      expect(req, routeKind).toBeDefined();
+      if (!req) continue;
+      const bodyStr = typeof req.body === "string" ? req.body : JSON.stringify(req.body);
+      const url = new URL(`https://ingest.test${req.path}`);
+      const parsed = parseMixpanelBody(
+        routeKind,
+        {
+          method: "POST",
+          path: url.pathname,
+          query: url.searchParams,
+          headers: new Headers(req.headers),
+        },
+        new TextEncoder().encode(bodyStr),
+      );
+      expect(parsed.ok, routeKind).toBe(true);
+      if (!parsed.ok) continue;
+
+      for (const item of parsed.payload.records) {
+        const rec = item.record as Record<string, unknown>;
+        expect(rec, routeKind).not.toHaveProperty("$time");
+        expect(rec, routeKind).not.toHaveProperty("$insert_id");
+      }
+
+      const t1 = new Date(webBatch.sendAt);
+      const t2 = new Date(webBatch.sendAt + 15_000);
+      const first = await normalizeMixpanel(parsed.payload, {
+        projectId: mixpanel.projectId,
+        receivedAt: t1,
+        geo: SEOUL,
+        clientIp: webBatch.device.ip,
+        privacy: DEFAULT_PRIVACY,
+      });
+      const second = await normalizeMixpanel(parsed.payload, {
+        projectId: mixpanel.projectId,
+        receivedAt: t2,
+        geo: SEOUL,
+        clientIp: webBatch.device.ip,
+        privacy: DEFAULT_PRIVACY,
+      });
+      expectSendable(first);
+      expectSendable(second);
+      expect(first.events.length).toBeGreaterThan(0);
+      expect(second.events.length).toBe(first.events.length);
+      for (let i = 0; i < first.events.length; i++) {
+        const row1 = first.events[i];
+        const row2 = second.events[i];
+        expect(row1?.event_id).toMatch(/^r1:/);
+        expect(row2?.event_id).toMatch(/^r1:/);
+        expect(row2?.event_id).not.toBe(row1?.event_id);
+        expect(row1?.time_basis).toBe("received");
+        expect(row2?.time_basis).toBe("received");
+        expect(row1?.occurred_at).toBe(row1?.received_at);
+        expect(row2?.occurred_at).toBe(row2?.received_at);
+      }
+    }
+  });
+
+  it("follows spec §6.3 no-sent_at clock rules for skewed client clocks (-24h/-9h client, +3h reset_future)", async () => {
+    const res = await run("track", [
+      {
+        event: "skew_minus_24h",
+        properties: {
+          distinct_id: "u1",
+          mp_lib: "react-native",
+          $os: "iOS",
+          time: RECEIVED_MS - 86_400_000,
+        },
+      },
+      {
+        event: "skew_minus_9h",
+        properties: {
+          distinct_id: "u1",
+          mp_lib: "react-native",
+          $os: "iOS",
+          time: RECEIVED_MS - 9 * 3_600_000,
+        },
+      },
+      {
+        event: "skew_plus_3h",
+        properties: {
+          distinct_id: "u1",
+          mp_lib: "react-native",
+          $os: "iOS",
+          time: RECEIVED_MS + 3 * 3_600_000,
+        },
+      },
+    ]);
+    expect(res.rejected).toEqual([]);
+    expect(res.events).toHaveLength(3);
+    expect(res.events[0]?.time_basis).toBe("client");
+    expect(Date.parse(res.events[0]?.occurred_at ?? "")).toBe(RECEIVED_MS - 86_400_000);
+    expect(res.events[1]?.time_basis).toBe("client");
+    expect(Date.parse(res.events[1]?.occurred_at ?? "")).toBe(RECEIVED_MS - 9 * 3_600_000);
+    expect(res.events[2]?.time_basis).toBe("reset_future");
+    expect(Date.parse(res.events[2]?.occurred_at ?? "")).toBe(RECEIVED_MS);
   });
 });

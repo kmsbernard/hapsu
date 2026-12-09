@@ -5,9 +5,7 @@ import path from "node:path";
 import {
   buildScenario,
   type CheckResult,
-  deliver,
   FULL_PERSONS,
-  firstSendAtByMid,
   QUALITY_RENDERERS,
   QUESTIONS,
   type QualityDump,
@@ -103,13 +101,11 @@ export function runQuality(args: readonly string[]): number {
       continue;
     }
     const run = JSON.parse(fs.readFileSync(runFile, "utf8")) as QualityDump;
-    const sendAtByMid = firstSendAtByMid(deliver(scenario, renderer.delivery));
     const ctx = {
       protocol: renderer.protocol,
       projectId: renderer.projectId,
       scenario,
       traits: renderer.traits,
-      sendAtByMid,
     };
     const queries = QUESTIONS.map((q) => ({ id: q.id, sql: q.sql(ctx) }));
     fs.writeFileSync(path.join(dir, "queries.json"), JSON.stringify(queries, null, 1));
@@ -148,7 +144,9 @@ export function runQuality(args: readonly string[]): number {
           ? "FAIL"
           : gap
             ? right
-              ? "GAP_CLOSED"
+              ? gap.protocolLimitation
+                ? "PASS"
+                : "GAP_CLOSED"
               : "KNOWN_GAP"
             : right
               ? "PASS"
@@ -156,7 +154,7 @@ export function runQuality(args: readonly string[]): number {
       const note =
         result.error ??
         (outcome === "KNOWN_GAP"
-          ? `work plan ${gap?.task}: ${gap?.reason}`
+          ? `${gap?.protocolLimitation ? "protocol limitation" : "work plan"} (${gap?.task}): ${gap?.reason}`
           : outcome === "GAP_CLOSED"
             ? `answers correctly now: remove knownGap (${gap?.task}) from harness/quality/questions.ts`
             : undefined);
@@ -172,7 +170,11 @@ export function runQuality(args: readonly string[]): number {
   }
 
   const outcomes = reports.flatMap((r) => r.questions.map((q) => q.outcome));
-  const rowFailures = reports.flatMap((r) => r.rowChecks.filter((c) => !c.ok));
+  const rowChecksAll = reports.flatMap((r) => r.rowChecks);
+  const rowFailures = rowChecksAll.filter(
+    (c) => c.outcome === "FAIL" || c.outcome === "GAP_CLOSED",
+  );
+  const rowKnownGaps = rowChecksAll.filter((c) => c.outcome === "KNOWN_GAP");
   const failed =
     replay.status !== 0 ||
     missingDump ||
@@ -196,8 +198,11 @@ export function runQuality(args: readonly string[]): number {
     );
     console.log("Stored rows (no SQL):");
     for (const c of report.rowChecks) {
-      console.log(`  [${c.ok ? "PASS" : "FAIL"}] ${c.id} ${c.title}`);
-      if (!c.ok) console.log(`         got ${brief(c.got)}\n         want ${brief(c.want)}`);
+      console.log(`  [${c.outcome}] ${c.id} ${c.title}`);
+      if (c.outcome === "FAIL" || c.outcome === "KNOWN_GAP") {
+        console.log(`         got ${brief(c.got)}\n         want ${brief(c.want)}`);
+      }
+      if (c.note) console.log(`         ${c.note}`);
     }
     console.log("Questions (documented SQL on the stored rows):");
     for (const q of report.questions) {
@@ -210,7 +215,7 @@ export function runQuality(args: readonly string[]): number {
   }
   const count = (o: Outcome) => outcomes.filter((x) => x === o).length;
   console.log(
-    `\nQuestions: ${count("PASS")} pass, ${count("FAIL")} fail, ${count("KNOWN_GAP")} known gap, ${count("GAP_CLOSED")} gap closed, ${count("NOT_RUN")} not run. Row checks failed: ${rowFailures.length}.`,
+    `\nQuestions: ${count("PASS")} pass, ${count("FAIL")} fail, ${count("KNOWN_GAP")} known gap, ${count("GAP_CLOSED")} gap closed, ${count("NOT_RUN")} not run. Row checks failed: ${rowFailures.length}, known gap: ${rowKnownGaps.length}.`,
   );
   if (missingDump)
     console.log("FAIL: the replay produced no rows for a protocol (see the test output above).");

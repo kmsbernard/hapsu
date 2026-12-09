@@ -199,14 +199,15 @@ function buildEngageRecord(
   const skew = device.clockSkewMs;
   const eventTimeMs = action.at + skew;
   const isMobile = device.type === "ios" || device.type === "android";
+  const includeTime = device.type !== "web";
   return {
     $token: TOKEN,
     $distinct_id: action.userId ?? mixpanelDeviceId(action.anonymousId as string),
     ...(action.userId ? { $user_id: action.userId } : {}),
     ...(action.anonymousId ? { $device_id: action.anonymousId } : {}),
-    // Python & RN send `$time`; web sends `$time` here only on companion/direct updates so
-    // retried batches collapse deterministically via `h1:` (spec 6.3).
-    $time: isMobile ? eventTimeMs : eventTimeMs / 1000,
+    // Python sends float Unix seconds and RN iOS/Android send integer Unix ms; Web 2.87.0
+    // `/engage/` omits `$time` and `$insert_id` (§6.3 -> random `r1:` + `time_basis = received`).
+    ...(includeTime ? { $time: isMobile ? eventTimeMs : eventTimeMs / 1000 } : {}),
     $set: {
       ...setObj,
       ...(includeMid ? { hapsu_mid: action.mid } : {}),
@@ -219,11 +220,13 @@ function buildGroupRecord(action: Action): Json {
   const skew = device.clockSkewMs;
   const eventTimeMs = action.at + skew;
   const isMobile = device.type === "ios" || device.type === "android";
+  const includeTime = device.type !== "web";
   return {
     $token: TOKEN,
     $group_key: "company",
     $group_id: action.groupId,
-    $time: isMobile ? eventTimeMs : eventTimeMs / 1000,
+    // Python and RN send `$time`; Web 2.87.0 `/groups/` omits `$time` and `$insert_id`.
+    ...(includeTime ? { $time: isMobile ? eventTimeMs : eventTimeMs / 1000 } : {}),
     $set: { ...action.traits },
   };
 }
@@ -330,7 +333,6 @@ export const mixpanelQualityRenderer: QualityRenderer = {
   projectId: "proj_mixpanel_rn",
   traits: {
     sessionId: false,
-    clockCorrection: false,
     separateProfileAndGroupEndpoints: true,
   },
   delivery: (device) =>
