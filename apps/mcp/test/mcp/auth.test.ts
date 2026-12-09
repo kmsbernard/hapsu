@@ -1,3 +1,4 @@
+// spec: 6.7.requirements
 import { createExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";

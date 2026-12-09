@@ -1,3 +1,4 @@
+// spec: 6.7.requirements
 /**
  * The scan guard against PoC 1's own measurements (poc/1/golden/guard-cases.json, rebuilt by
  * poc/1/golden/record-guard-cases.ts). Each case carries the SQL PoC 1 ran, a fresh EXPLAIN of

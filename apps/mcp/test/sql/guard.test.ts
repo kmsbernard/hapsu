@@ -1,3 +1,4 @@
+// spec: 6.7.requirements
 import { describe, expect, it } from "vitest";
 import { DEFAULT_LIMIT, type GuardErrorCode, guardSql, MAX_LIMIT } from "../../src/sql/guard.ts";
 

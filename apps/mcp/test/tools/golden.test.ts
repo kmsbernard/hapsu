@@ -1,3 +1,4 @@
+// spec: 6.7.requirements
 /**
  * M6 golden tests: replays poc/1/golden/tools/<tool>.json, recorded on the real engine against
  * the PoC 1 dataset by poc/1/golden/record.ts, without network.

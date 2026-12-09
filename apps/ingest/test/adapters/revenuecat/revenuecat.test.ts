@@ -1,3 +1,4 @@
+// spec: 6.7.requirements
 import { env } from "cloudflare:workers";
 import { NORMALIZATION_VERSION } from "@hapsu/core";
 import { eventsRowSchema } from "@hapsu/schema";

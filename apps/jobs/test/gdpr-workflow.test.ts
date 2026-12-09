@@ -1,3 +1,4 @@
+// spec: 6.7.requirements
 import { introspectWorkflowInstance } from "cloudflare:test";
 import { env, type WorkflowStep } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";

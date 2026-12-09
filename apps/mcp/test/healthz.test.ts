@@ -1,3 +1,4 @@
+// spec: 6.7.requirements
 import { SELF } from "cloudflare:test";
 import { expect, it } from "vitest";
 
