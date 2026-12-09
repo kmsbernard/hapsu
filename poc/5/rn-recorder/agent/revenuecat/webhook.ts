@@ -17,7 +17,7 @@ import {
   buildListPlan,
   CREDENTIAL_NAME_LIST,
   CREDENTIAL_NAMES,
-  credentialValueOk,
+  clearOwnershipMarker,
   defaultWebhookName,
   evaluateApproval,
   type HttpPlan,
@@ -28,7 +28,9 @@ import {
   loadState,
   publicIntegration,
   readCredentialFile,
+  readOwnershipMarker,
   redactText,
+  removeCredentialKey,
   renderPlan,
   resolveStateDir,
   type ScriptResult,
@@ -39,6 +41,7 @@ import {
   validName,
   webhookCollectionUrl,
   writeCredentialValues,
+  writeOwnershipMarker,
 } from "./lib.ts";
 
 export interface WebhookIo {
@@ -47,21 +50,24 @@ export interface WebhookIo {
   readonly now: () => Date;
   readonly env: NodeJS.ProcessEnv;
   readonly home: string;
+  readonly writeCredentials?: typeof writeCredentialValues | undefined;
+  readonly removeCredential?: typeof removeCredentialKey | undefined;
 }
 
 const USAGE = `usage: webhook.ts <create|list|delete|store|check-approval> [options]
 
-  --dry-run       print the planned request with secrets redacted; make no call
+  --dry-run       create, list, delete only: print planned request with secrets redacted;
+                  make no call (rejected on store and check-approval without reading stdin)
   --state-dir DIR harness state directory (default: HAPSU_HARNESS_STATE_DIR,
                   else $XDG_STATE_HOME/hapsu-harness, else ~/.local/state/hapsu-harness)
   --url URL       create: https endpoint path ${"/webhooks/revenuecat"}
   --name NAME     create: integration name (default hapsu-l2-YYYY-MM-DD)
-  --id ID         delete: webhook id (default: the id stored in credentials.env)
+  --id ID         delete: optional equality check against the webhook id stored in credentials.env
   --action NAME   check-approval: create_project, keys, tunnel, webhook, or test_store_purchase
 
 store reads one credential value from stdin and writes it to credentials.env mode 0600.
-It never prints the value. Live create, list, and delete refuse when the revenuecat_l2
-approval record does not include the webhook action.
+It never prints the value. Live create, list, and delete require an authorized revenuecat
+scratch entry in projects.json and a revenuecat_l2 approval record including webhook.
 `;
 
 function parse(argv: readonly string[]):
@@ -157,6 +163,7 @@ async function runCreate(
     lines({
       status: dryRun ? "dry-run" : "create",
       approval: approvalLabel,
+      project_authorized: loaded.projectAuth.ok ? "yes" : "no",
       authorization_matches_recorder_fake:
         authorization.length > 0 && bearerMatchesRecorder(authorization) ? "yes" : "no",
       url_ok: urlCheck.ok ? "yes" : "no",
@@ -179,38 +186,8 @@ async function runCreate(
   }
 
   if (!verdict.ok) return blocked("BLOCKED_APPROVAL", verdict.detail, { action: "webhook" });
-  if (!loaded.credentials.exists)
-    return blocked("BLOCKED_CREDENTIALS", "credentials.env is missing", { action: "webhook" });
-  if (!loaded.credentials.privateOk) {
-    return blocked(
-      "BLOCKED_CREDENTIALS",
-      loaded.credentials.error ?? "credentials.env is not mode 0600",
-      { action: "webhook" },
-    );
-  }
-  if (loaded.projectsDetail)
-    return blocked("BLOCKED_ENV", loaded.projectsDetail, { action: "webhook" });
-  if (loaded.projectRole) {
-    return blocked(
-      "BLOCKED_CREDENTIALS",
-      `project id is listed in projects.json as ${loaded.projectRole}`,
-      { action: "webhook" },
-    );
-  }
-  if (!rawProjectId || !validId(rawProjectId))
-    return blocked("BLOCKED_CREDENTIALS", "project id is missing or not an id", {
-      action: "webhook",
-    });
-  if (!rawSecret || rawSecret.length === 0)
-    return blocked("BLOCKED_CREDENTIALS", `${CREDENTIAL_NAMES.secretApiKey} is missing`, {
-      action: "webhook",
-    });
-  if (!rawSecret.startsWith("sk_"))
-    return blocked(
-      "BLOCKED_CREDENTIALS",
-      `${CREDENTIAL_NAMES.secretApiKey} must be a project secret API key prefixed sk_`,
-      { action: "webhook" },
-    );
+  const ready = readySecrets(loaded, rawProjectId, rawSecret);
+  if (ready) return ready;
   if (!bearerMatchesRecorder(authorization)) {
     return blocked(
       "BLOCKED_CREDENTIALS",
@@ -222,16 +199,111 @@ async function runCreate(
     return blocked("BLOCKED_ENV", "webhook name has unsupported characters", { action: "webhook" });
   if (!urlCheck.ok) return blocked("BLOCKED_ENV", urlCheck.detail, { action: "webhook" });
 
+  // Durable ownership guard: refuse a second create while an outstanding webhook or
+  // unresolved uncertain-create marker exists so cleanup ownership can never be overwritten.
+  const existingWebhookId = values[CREDENTIAL_NAMES.webhookId];
+  if (existingWebhookId && existingWebhookId.length > 0) {
+    return blocked(
+      "BLOCKED_ENV",
+      "an outstanding webhook id is already stored in credentials.env; delete it before creating another",
+      { action: "webhook" },
+    );
+  }
+  const marker = readOwnershipMarker(stateDir);
+  if (marker.kind === "corrupt") {
+    return blocked("BLOCKED_NEEDS_HUMAN", marker.detail, {
+      action: "webhook",
+      cleanup_required: "yes",
+      do_not_revoke_secret_key: "yes",
+    });
+  }
+  if (marker.kind === "ok" && marker.marker.status === "uncertain_create") {
+    return blocked(
+      "BLOCKED_NEEDS_HUMAN",
+      `an unresolved uncertain webhook create is recorded (${marker.marker.detail ?? marker.marker.name}); inspect via list or dashboard and delete any remote webhook before creating another`,
+      {
+        action: "webhook",
+        cleanup_required: "yes",
+        do_not_revoke_secret_key: "yes",
+      },
+    );
+  }
+
+  const createdAt = io.now().toISOString();
+  const preMark = writeOwnershipMarker(stateDir, {
+    version: 1,
+    status: "uncertain_create",
+    name,
+    created_at: createdAt,
+    detail: "POST webhook create in flight",
+  });
+  if (!preMark.ok) {
+    return blocked("BLOCKED_ENV", preMark.detail, { action: "webhook" });
+  }
+
   const response = await callApi(io, plan, secrets);
-  if (response.httpStatus === undefined)
-    return blocked("BLOCKED_ENV", response.detail, { action: "webhook" });
-  if (response.httpStatus !== 201 || response.json === undefined) {
+  if (response.httpStatus === undefined) {
+    writeOwnershipMarker(stateDir, {
+      version: 1,
+      status: "uncertain_create",
+      name,
+      created_at: createdAt,
+      detail: `network failure after POST dispatch: ${response.detail}`,
+    });
     return {
       exitCode: 2,
       stdout: lines({
-        status: response.httpStatus === 429 ? "BLOCKED_RATE_LIMIT" : "BLOCKED_ENV",
-        http_status: response.httpStatus ?? 0,
+        status: "BLOCKED_NEEDS_HUMAN",
+        detail: `${response.detail}; remote creation is uncertain — inspect via list or the RevenueCat dashboard and delete any created webhook before revoking the secret key`,
+        cleanup_required: "yes",
+        do_not_revoke_secret_key: "yes",
+        network: "1",
+        action: "webhook",
+      }),
+    };
+  }
+  if (response.httpStatus === 429) {
+    clearOwnershipMarker(stateDir);
+    return {
+      exitCode: 2,
+      stdout: lines({
+        status: "BLOCKED_RATE_LIMIT",
+        http_status: 429,
         detail: response.detail,
+        network: "1",
+        action: "webhook",
+      }),
+    };
+  }
+  if (response.httpStatus >= 400 && response.httpStatus < 500) {
+    clearOwnershipMarker(stateDir);
+    return {
+      exitCode: 2,
+      stdout: lines({
+        status: "BLOCKED_ENV",
+        http_status: response.httpStatus,
+        detail: response.detail,
+        network: "1",
+        action: "webhook",
+      }),
+    };
+  }
+  if (response.httpStatus !== 201 || response.json === undefined) {
+    writeOwnershipMarker(stateDir, {
+      version: 1,
+      status: "uncertain_create",
+      name,
+      created_at: createdAt,
+      detail: `unexpected response after POST (${response.detail})`,
+    });
+    return {
+      exitCode: 2,
+      stdout: lines({
+        status: "BLOCKED_NEEDS_HUMAN",
+        http_status: response.httpStatus,
+        detail: `${response.detail}; remote creation is uncertain — inspect via list or the RevenueCat dashboard and delete any created webhook before revoking the secret key`,
+        cleanup_required: "yes",
+        do_not_revoke_secret_key: "yes",
         network: "1",
         action: "webhook",
       }),
@@ -239,21 +311,80 @@ async function runCreate(
   }
   const id = typeof response.json.id === "string" ? response.json.id : "";
   const signing = signingSecretOf(response.json);
-  const signingStorable =
-    signing !== undefined && credentialValueOk(CREDENTIAL_NAMES.signingSecret, signing);
-  const updates: Record<string, string> = {};
-  if (validId(id)) updates[CREDENTIAL_NAMES.webhookId] = id;
-  if (signingStorable && signing !== undefined) updates[CREDENTIAL_NAMES.signingSecret] = signing;
-  if (Object.keys(updates).length > 0) {
-    const wrote = writeCredentialValues(loaded.credentials.path, updates);
-    if (!wrote.ok) return blocked("BLOCKED_CREDENTIALS", wrote.detail, { action: "webhook" });
+  if (!validId(id)) {
+    writeOwnershipMarker(stateDir, {
+      version: 1,
+      status: "uncertain_create",
+      name,
+      created_at: createdAt,
+      detail: "POST returned 201 without a usable webhook id",
+    });
+    return {
+      exitCode: 2,
+      stdout: lines({
+        status: "BLOCKED_NEEDS_HUMAN",
+        http_status: 201,
+        webhook_id_stored: "no",
+        signing_secret_present: signing ? "yes" : "no",
+        signing_secret_stored: "no",
+        cleanup_required: "yes",
+        do_not_revoke_secret_key: "yes",
+        detail:
+          "POST returned 201 without a usable webhook id; inspect via list or the RevenueCat dashboard and delete the remote webhook before revoking the secret key",
+        network: "1",
+        action: "webhook",
+      }),
+    };
   }
+  const updates: Record<string, string> = { [CREDENTIAL_NAMES.webhookId]: id };
+  const signingStorable = signing !== undefined && /^[A-Za-z0-9._~+/=-]{1,5000}$/.test(signing);
+  if (signingStorable && signing !== undefined) updates[CREDENTIAL_NAMES.signingSecret] = signing;
+  const persist = io.writeCredentials ?? writeCredentialValues;
+  let wrote: { readonly ok: true } | { readonly ok: false; readonly detail: string };
+  try {
+    wrote = persist(loaded.credentials.path, updates);
+  } catch (err) {
+    wrote = {
+      ok: false,
+      detail: err instanceof Error ? err.message : "failed to persist credentials.env",
+    };
+  }
+  if (!wrote.ok) {
+    writeOwnershipMarker(stateDir, {
+      version: 1,
+      status: "uncertain_create",
+      name,
+      created_at: createdAt,
+      detail: `webhook created (HTTP 201) but failed to persist webhook id: ${redactText(wrote.detail, secrets)}`,
+    });
+    return {
+      exitCode: 2,
+      stdout: lines({
+        status: "BLOCKED_NEEDS_HUMAN",
+        http_status: 201,
+        webhook_id_stored: "no",
+        signing_secret_present: signing ? "yes" : "no",
+        signing_secret_stored: "no",
+        cleanup_required: "yes",
+        do_not_revoke_secret_key: "yes",
+        detail: `webhook created (HTTP 201) but failed to persist credentials.env (${redactText(wrote.detail, secrets)}); inspect via list or the RevenueCat dashboard and delete the remote webhook before revoking the secret key`,
+        network: "1",
+        action: "webhook",
+      }),
+    };
+  }
+  writeOwnershipMarker(stateDir, {
+    version: 1,
+    status: "active",
+    name,
+    created_at: createdAt,
+  });
   return {
-    exitCode: validId(id) ? 0 : 2,
+    exitCode: 0,
     stdout: lines({
-      status: validId(id) ? "ok" : "BLOCKED_ENV",
+      status: "ok",
       http_status: 201,
-      webhook_id_stored: validId(id) ? "yes" : "no",
+      webhook_id_stored: "yes",
       signing_secret_present: signing ? "yes" : "no",
       signing_secret_stored: signingStorable ? "yes" : "no",
       network: "1",
@@ -272,7 +403,7 @@ async function runList(stateDir: string, dryRun: boolean, io: WebhookIo): Promis
   const secrets = secretValues(values);
   const plan = buildListPlan(rawProjectId ?? "missing", rawSecret ?? "missing");
   if (dryRun) {
-    const stdout = `${lines({ status: "dry-run", approval: verdict.ok ? "ok" : "missing", network: "none" })}${renderPlan(plan, secrets)}`;
+    const stdout = `${lines({ status: "dry-run", approval: verdict.ok ? "ok" : "missing", project_authorized: loaded.projectAuth.ok ? "yes" : "no", network: "none" })}${renderPlan(plan, secrets)}`;
     if (!verdict.ok)
       return {
         exitCode: 2,
@@ -349,16 +480,21 @@ async function runDelete(
   const rawSecret = values[CREDENTIAL_NAMES.secretApiKey];
   const fromFlag = flagString(flags, "id");
   const fromFile = values[CREDENTIAL_NAMES.webhookId];
-  const rawWebhookId = fromFlag ?? fromFile;
   const secrets = secretValues(values);
   const drySecrets = fromFlag && fromFlag.length >= 8 ? [...secrets, fromFlag] : secrets;
   const dryPlan = buildDeletePlan(
     rawProjectId ?? "missing",
-    rawWebhookId ?? "missing",
+    fromFile ?? "missing",
     rawSecret ?? "missing",
   );
   if (dryRun) {
-    const stdout = `${lines({ status: "dry-run", approval: verdict.ok ? "ok" : "missing", network: "none" })}${renderPlan(dryPlan, drySecrets)}`;
+    const stdout = `${lines({
+      status: "dry-run",
+      approval: verdict.ok ? "ok" : "missing",
+      project_authorized: loaded.projectAuth.ok ? "yes" : "no",
+      stored_webhook_id_present: fromFile && validId(fromFile) ? "yes" : "no",
+      network: "none",
+    })}${renderPlan(dryPlan, drySecrets)}`;
     if (!verdict.ok)
       return {
         exitCode: 2,
@@ -369,32 +505,59 @@ async function runDelete(
   if (!verdict.ok) return blocked("BLOCKED_APPROVAL", verdict.detail, { action: "webhook" });
   const ready = readySecrets(loaded, rawProjectId, rawSecret);
   if (ready) return ready;
-  if (fromFlag && fromFile && fromFlag !== fromFile) {
-    return blocked("BLOCKED_ENV", "delete id does not match the id stored in credentials.env", {
+  if (!fromFile || !validId(fromFile)) {
+    return blocked(
+      "BLOCKED_CREDENTIALS",
+      "no stored webhook id in credentials.env; delete only removes a webhook recorded by create",
+      { action: "webhook" },
+    );
+  }
+  if (fromFlag !== undefined && fromFlag !== fromFile) {
+    return blocked(
+      "BLOCKED_ENV",
+      "delete --id does not match the webhook id stored in credentials.env",
+      {
+        action: "webhook",
+      },
+    );
+  }
+  const plan = buildDeletePlan(rawProjectId as string, fromFile, rawSecret as string);
+  const response = await callApi(io, plan, drySecrets);
+  if (response.httpStatus === 429) {
+    return blocked("BLOCKED_RATE_LIMIT", response.detail, {
       action: "webhook",
+      cleanup_required: "yes",
+      do_not_revoke_secret_key: "yes",
+      network: "1",
     });
   }
-  if (!rawWebhookId || !validId(rawWebhookId))
-    return blocked("BLOCKED_CREDENTIALS", "webhook id is missing or not an id", {
-      action: "webhook",
-    });
-  const plan = buildDeletePlan(rawProjectId as string, rawWebhookId, rawSecret as string);
-  const response = await callApi(io, plan, drySecrets);
-  if (response.httpStatus === 429)
-    return blocked("BLOCKED_RATE_LIMIT", response.detail, { action: "webhook", network: "1" });
   if (response.httpStatus !== 200 && response.httpStatus !== 204) {
     return blocked("BLOCKED_ENV", response.detail, {
       action: "webhook",
       http_status: String(response.httpStatus ?? 0),
+      cleanup_required: "yes",
+      do_not_revoke_secret_key: "yes",
       network: "1",
     });
   }
+  const removeCred = io.removeCredential ?? removeCredentialKey;
+  const removed = removeCred(loaded.credentials.path, CREDENTIAL_NAMES.webhookId);
+  if (!removed.ok) {
+    return blocked("BLOCKED_CREDENTIALS", removed.detail, {
+      action: "webhook",
+      http_status: String(response.httpStatus),
+      deleted: "yes",
+      network: "1",
+    });
+  }
+  clearOwnershipMarker(stateDir);
   return {
     exitCode: 0,
     stdout: lines({
       status: "ok",
       http_status: response.httpStatus,
       deleted: "yes",
+      webhook_id_cleared: "yes",
       network: "1",
       action: "webhook",
     }),
@@ -469,14 +632,8 @@ function readySecrets(
       { action: "webhook" },
     );
   }
-  if (loaded.projectsDetail)
-    return blocked("BLOCKED_ENV", loaded.projectsDetail, { action: "webhook" });
-  if (loaded.projectRole) {
-    return blocked(
-      "BLOCKED_CREDENTIALS",
-      `project id is listed in projects.json as ${loaded.projectRole}`,
-      { action: "webhook" },
-    );
+  if (!loaded.projectAuth.ok) {
+    return blocked(loaded.projectAuth.status, loaded.projectAuth.detail, { action: "webhook" });
   }
   if (!projectId || !validId(projectId))
     return blocked("BLOCKED_CREDENTIALS", "project id is missing or not an id", {
@@ -557,8 +714,24 @@ export async function runWebhook(argv: readonly string[], io: WebhookIo): Promis
     home: io.home,
   });
   const dryRun = parsed.flags["dry-run"] === true;
-  if (parsed.command === "check-approval") return runCheck(stateDir, parsed.flags);
-  if (parsed.command === "store") return runStore(stateDir, parsed.flags, io);
+  if (parsed.command === "check-approval") {
+    if (dryRun) {
+      return blocked(
+        "BLOCKED_ENV",
+        "--dry-run is not supported for check-approval (supported subcommands: create, list, delete)",
+      );
+    }
+    return runCheck(stateDir, parsed.flags);
+  }
+  if (parsed.command === "store") {
+    if (dryRun) {
+      return blocked(
+        "BLOCKED_ENV",
+        "--dry-run is not supported for store (supported subcommands: create, list, delete)",
+      );
+    }
+    return runStore(stateDir, parsed.flags, io);
+  }
   if (parsed.command === "create") return runCreate(stateDir, parsed.flags, dryRun, io);
   if (parsed.command === "list") return runList(stateDir, dryRun, io);
   if (parsed.command === "delete") return runDelete(stateDir, parsed.flags, dryRun, io);

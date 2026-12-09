@@ -3,7 +3,15 @@
 // Credential values are read from credentials.env only, never from the environment.
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -12,6 +20,7 @@ export const WEBHOOK_COLLECTION = "/v2/projects";
 export const INGEST_WEBHOOK_PATH = "/webhooks/revenuecat";
 export const MIN_PURCHASES_JS = "1.15.0";
 export const SDK_PACKAGE = "@revenuecat/purchases-js";
+export const STATE_MARKER_FILENAME = "revenuecat-l2-state.json";
 
 /** Committed recorder fake. Matches harness/credentials.json webhooks.revenuecat[0].token. */
 export const RECORDER_FAKE_BEARER_VALUE = "Bearer FAKE_WEBHOOK_TOKEN_revenuecat";
@@ -210,6 +219,130 @@ export function writeCredentialValues(
   return { ok: true };
 }
 
+export function removeCredentialKey(
+  file: string,
+  keyToRemove: string,
+): { readonly ok: true } | { readonly ok: false; readonly detail: string } {
+  if (!(CREDENTIAL_NAME_LIST as readonly string[]).includes(keyToRemove)) {
+    return {
+      ok: false,
+      detail: "refusing to remove a name that is not a RevenueCat L2 credential",
+    };
+  }
+  const existing = fileMode(file);
+  if (existing === undefined) return { ok: true };
+  if (!modeIsPrivate(existing)) {
+    return {
+      ok: false,
+      detail: `credentials.env mode ${existing.toString(8).padStart(3, "0")} is wider than 0600`,
+    };
+  }
+  const text = readFileSync(file, "utf8");
+  const next = text.split(/\r?\n/).filter((line) => {
+    const trimmed = line.trim();
+    if (trimmed.length === 0 || trimmed.startsWith("#")) return true;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) return true;
+    return trimmed.slice(0, eq).trim() !== keyToRemove;
+  });
+  while (next.length > 0 && next[next.length - 1] === "") next.pop();
+  next.push("");
+  const dir = path.dirname(file);
+  const tmp = path.join(
+    dir,
+    `.credentials.env.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
+  );
+  writeFileSync(tmp, next.join("\n"), { mode: 0o600, flag: "w" });
+  chmodSync(tmp, 0o600);
+  renameSync(tmp, file);
+  chmodSync(file, 0o600);
+  return { ok: true };
+}
+
+export interface OwnershipMarker {
+  readonly version: 1;
+  readonly status: "active" | "uncertain_create";
+  readonly name: string;
+  readonly created_at: string;
+  readonly detail?: string | undefined;
+}
+
+export type OwnershipMarkerRead =
+  | { readonly kind: "none" }
+  | { readonly kind: "ok"; readonly marker: OwnershipMarker }
+  | { readonly kind: "corrupt"; readonly detail: string };
+
+export function readOwnershipMarker(stateDir: string): OwnershipMarkerRead {
+  const file = path.join(stateDir, STATE_MARKER_FILENAME);
+  if (!statExists(file)) return { kind: "none" };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
+  } catch {
+    return { kind: "corrupt", detail: `${STATE_MARKER_FILENAME} is not valid JSON` };
+  }
+  if (typeof parsed !== "object" || parsed === null) {
+    return { kind: "corrupt", detail: `${STATE_MARKER_FILENAME} must be a JSON object` };
+  }
+  const row = parsed as Record<string, unknown>;
+  if (
+    row.version !== 1 ||
+    (row.status !== "active" && row.status !== "uncertain_create") ||
+    typeof row.name !== "string" ||
+    typeof row.created_at !== "string"
+  ) {
+    return { kind: "corrupt", detail: `${STATE_MARKER_FILENAME} has invalid fields` };
+  }
+  return {
+    kind: "ok",
+    marker: {
+      version: 1,
+      status: row.status,
+      name: row.name,
+      created_at: row.created_at,
+      ...(typeof row.detail === "string" ? { detail: row.detail } : {}),
+    },
+  };
+}
+
+export function writeOwnershipMarker(
+  stateDir: string,
+  marker: OwnershipMarker,
+): { readonly ok: true } | { readonly ok: false; readonly detail: string } {
+  const file = path.join(stateDir, STATE_MARKER_FILENAME);
+  const tmp = path.join(
+    stateDir,
+    `.${STATE_MARKER_FILENAME}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
+  );
+  try {
+    writeFileSync(tmp, `${JSON.stringify(marker, null, 2)}\n`, { mode: 0o600, flag: "w" });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, file);
+    chmodSync(file, 0o600);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      detail: err instanceof Error ? err.message : `failed to write ${STATE_MARKER_FILENAME}`,
+    };
+  }
+}
+
+export function clearOwnershipMarker(
+  stateDir: string,
+): { readonly ok: true } | { readonly ok: false; readonly detail: string } {
+  const file = path.join(stateDir, STATE_MARKER_FILENAME);
+  try {
+    rmSync(file, { force: true });
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      detail: err instanceof Error ? err.message : `failed to remove ${STATE_MARKER_FILENAME}`,
+    };
+  }
+}
+
 function statExists(file: string): boolean {
   try {
     statSync(file);
@@ -344,14 +477,21 @@ export function readApprovals(file: string): {
   }
 }
 
+export type ProjectAuth =
+  | { readonly ok: true; readonly projectId: string }
+  | {
+      readonly ok: false;
+      readonly status: "BLOCKED_ENV" | "BLOCKED_CREDENTIALS";
+      readonly detail: string;
+    };
+
 export interface LoadedState {
   readonly stateDir: string;
   readonly credentials: CredentialFile;
   readonly approvalsFile: string;
   readonly approvalsRaw: unknown;
   readonly approvalsDetail?: string | undefined;
-  readonly projectRole?: string | undefined;
-  readonly projectsDetail?: string | undefined;
+  readonly projectAuth: ProjectAuth;
 }
 
 export function loadState(
@@ -365,9 +505,9 @@ export function loadState(
   }
   const credentials = readCredentialFile(path.join(stateDir, "credentials.env"));
   const approvals = readApprovals(path.join(stateDir, "approvals.json"));
-  const projects = readProjectRole(
+  const projectAuth = authorizeScratchProject(
     path.join(stateDir, "projects.json"),
-    credentials.values[CREDENTIAL_NAMES.projectId],
+    credentials.privateOk ? credentials.values[CREDENTIAL_NAMES.projectId] : undefined,
   );
   return {
     stateDir,
@@ -375,32 +515,129 @@ export function loadState(
     approvalsFile: path.join(stateDir, "approvals.json"),
     approvalsRaw: approvals.raw,
     ...(approvals.detail !== undefined ? { approvalsDetail: approvals.detail } : {}),
-    ...(projects.role !== undefined ? { projectRole: projects.role } : {}),
-    ...(projects.detail !== undefined ? { projectsDetail: projects.detail } : {}),
+    projectAuth,
   };
 }
 
-function readProjectRole(
-  file: string,
-  projectId: string | undefined,
-): { readonly role?: string; readonly detail?: string } {
-  if (!projectId || !statExists(file)) return {};
+const VALID_PROJECT_ROLES = new Set<string>(["scratch", "seeded", "sample"]);
+
+export function authorizeScratchProject(file: string, projectId: string | undefined): ProjectAuth {
+  if (!statExists(file)) {
+    return { ok: false, status: "BLOCKED_ENV", detail: "projects.json is missing" };
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
   } catch {
-    return { detail: "projects.json is not JSON" };
+    return { ok: false, status: "BLOCKED_ENV", detail: "projects.json is not JSON" };
   }
-  if (typeof parsed !== "object" || parsed === null)
-    return { detail: "projects.json is not an object" };
-  const projects = (parsed as { projects?: unknown }).projects;
-  if (!Array.isArray(projects)) return {};
-  for (const entry of projects) {
-    if (typeof entry !== "object" || entry === null) continue;
-    const row = entry as { project_id?: unknown; role?: unknown };
-    if (row.project_id === projectId && typeof row.role === "string") return { role: row.role };
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { ok: false, status: "BLOCKED_ENV", detail: "projects.json must be a JSON object" };
   }
-  return {};
+  const root = parsed as { version?: unknown; projects?: unknown };
+  if (root.version !== 1) {
+    return { ok: false, status: "BLOCKED_ENV", detail: "projects.json version must be 1" };
+  }
+  if (!Array.isArray(root.projects)) {
+    return {
+      ok: false,
+      status: "BLOCKED_ENV",
+      detail: "projects.json must contain a projects array",
+    };
+  }
+  const seenProjectIds = new Map<string, string>();
+  const seenServiceRoles = new Set<string>();
+  const rcEntries: { readonly role: string; readonly host: string; readonly projectId: string }[] =
+    [];
+  for (let i = 0; i < root.projects.length; i++) {
+    const entry = root.projects[i];
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      return {
+        ok: false,
+        status: "BLOCKED_ENV",
+        detail: `projects.json projects[${i}] must be an object`,
+      };
+    }
+    const row = entry as Record<string, unknown>;
+    const service = typeof row.service === "string" ? row.service.trim() : "";
+    const role = typeof row.role === "string" ? row.role.trim() : "";
+    const host = typeof row.host === "string" ? row.host.trim() : "";
+    const pid = typeof row.project_id === "string" ? row.project_id.trim() : "";
+    if (!service || !VALID_PROJECT_ROLES.has(role) || !/^https?:\/\//i.test(host)) {
+      return {
+        ok: false,
+        status: "BLOCKED_ENV",
+        detail: `projects.json projects[${i}] has invalid service, role, or host`,
+      };
+    }
+    if (!pid || PLACEHOLDER_RE.test(pid)) {
+      return {
+        ok: false,
+        status: "BLOCKED_ENV",
+        detail: `projects.json projects[${i}] has missing or placeholder project_id`,
+      };
+    }
+    const pidKey = `${service}:${pid}`;
+    if (seenProjectIds.has(pidKey)) {
+      return {
+        ok: false,
+        status: "BLOCKED_ENV",
+        detail: `projects.json lists ${service} project under multiple roles`,
+      };
+    }
+    seenProjectIds.set(pidKey, role);
+    const srKey = `${service}:${role}`;
+    if (seenServiceRoles.has(srKey)) {
+      return {
+        ok: false,
+        status: "BLOCKED_ENV",
+        detail: `projects.json has duplicate ${service} ${role} entry`,
+      };
+    }
+    seenServiceRoles.add(srKey);
+    if (service === "revenuecat") rcEntries.push({ role, host, projectId: pid });
+  }
+  if (!projectId || !validId(projectId)) {
+    return {
+      ok: false,
+      status: "BLOCKED_CREDENTIALS",
+      detail: `${CREDENTIAL_NAMES.projectId} is missing or not an id`,
+    };
+  }
+  const match = rcEntries.find((entry) => entry.projectId === projectId);
+  if (!match) {
+    return {
+      ok: false,
+      status: "BLOCKED_CREDENTIALS",
+      detail:
+        "project id is not listed as an authorized revenuecat scratch project in projects.json",
+    };
+  }
+  if (match.role !== "scratch") {
+    return {
+      ok: false,
+      status: "BLOCKED_CREDENTIALS",
+      detail: `project id is listed in projects.json as revenuecat ${match.role}; only revenuecat scratch is allowed`,
+    };
+  }
+  let hostOrigin: string;
+  try {
+    hostOrigin = new URL(match.host).origin;
+  } catch {
+    return {
+      ok: false,
+      status: "BLOCKED_ENV",
+      detail: "revenuecat scratch entry host in projects.json is not a valid URL",
+    };
+  }
+  if (hostOrigin !== API_ORIGIN) {
+    return {
+      ok: false,
+      status: "BLOCKED_ENV",
+      detail: `revenuecat scratch entry host in projects.json must be ${API_ORIGIN}`,
+    };
+  }
+  return { ok: true, projectId };
 }
 
 export function lines(fields: Readonly<Record<string, string | number | boolean>>): string {
@@ -563,6 +800,7 @@ export function purchasePlanText(input: {
   readonly appUserId: string;
   readonly packageId: string | undefined;
   readonly approval: string;
+  readonly projectAuthorized: string;
 }): string {
   return lines({
     status: "dry-run",
@@ -574,6 +812,7 @@ export function purchasePlanText(input: {
     package: input.packageId ?? "<first package of the current offering>",
     success_labels: SUCCESS_BUTTON_LABELS.join(" | "),
     approval: input.approval,
+    project_authorized: input.projectAuthorized,
     network: "none",
   });
 }
@@ -672,4 +911,22 @@ export function writePrivateCredentials(
   const file = path.join(dir, "credentials.env");
   writeFileSync(file, `${lines.join("\n")}\n`, { mode: 0o600 });
   chmodSync(file, 0o600);
+}
+
+export function writeScratchProject(dir: string, projectId: string): void {
+  const body = {
+    version: 1,
+    projects: [
+      {
+        service: "revenuecat",
+        role: "scratch",
+        host: API_ORIGIN,
+        project_id: projectId,
+        note: "RevenueCat L2 throwaway project",
+      },
+    ],
+  };
+  writeFileSync(path.join(dir, "projects.json"), `${JSON.stringify(body, null, 2)}\n`, {
+    mode: 0o600,
+  });
 }

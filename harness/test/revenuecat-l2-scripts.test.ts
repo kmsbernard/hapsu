@@ -1,10 +1,19 @@
 import { createHmac } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Browser, BrowserPage } from "playwright";
 import { describe, expect, it } from "vitest";
 import {
+  API_ORIGIN,
   buildCreatePlan,
   CREDENTIAL_NAMES,
   evaluateApproval,
@@ -14,11 +23,13 @@ import {
   redactJson,
   redactText,
   repoRoot,
+  STATE_MARKER_FILENAME,
   safeAppUserId,
   secretValues,
   versionAtLeast,
   writeApprovals,
   writePrivateCredentials,
+  writeScratchProject,
 } from "../../poc/5/rn-recorder/agent/revenuecat/lib.ts";
 import { callBuy, runPurchase } from "../../poc/5/rn-recorder/agent/revenuecat/purchase.ts";
 import { runWebhook, type WebhookIo } from "../../poc/5/rn-recorder/agent/revenuecat/webhook.ts";
@@ -40,7 +51,11 @@ function withTempDir<T>(fn: (dir: string) => Promise<T> | T): Promise<T> {
     .finally(() => rmSync(dir, { recursive: true, force: true }));
 }
 
-function webhookIo(fetchImpl: typeof fetch, stdin = ""): WebhookIo {
+function webhookIo(
+  fetchImpl: typeof fetch,
+  stdin = "",
+  overrides: Partial<WebhookIo> = {},
+): WebhookIo {
   return {
     fetch: fetchImpl,
     readStdin: async () => stdin,
@@ -50,6 +65,7 @@ function webhookIo(fetchImpl: typeof fetch, stdin = ""): WebhookIo {
       HAPSU_HARNESS_REVENUECAT_PROJECT_ID: "env_project_should_be_ignored",
     },
     home: "/tmp",
+    ...overrides,
   };
 }
 
@@ -232,6 +248,171 @@ describe("H12 RevenueCat L2 shared helpers, approvals, and redaction", () => {
   });
 });
 
+describe("H12 RevenueCat L2 fail-closed project authorization (projects.json)", () => {
+  const BAD_REGISTRY_CASES: readonly {
+    readonly name: string;
+    readonly projectsJson: string | undefined;
+    readonly expectedStatus: "BLOCKED_ENV" | "BLOCKED_CREDENTIALS";
+  }[] = [
+    {
+      name: "missing projects.json",
+      projectsJson: undefined,
+      expectedStatus: "BLOCKED_ENV",
+    },
+    {
+      name: "malformed projects.json",
+      projectsJson: "{not-json",
+      expectedStatus: "BLOCKED_ENV",
+    },
+    {
+      name: "missing projects array",
+      projectsJson: JSON.stringify({ version: 1 }),
+      expectedStatus: "BLOCKED_ENV",
+    },
+    {
+      name: "non-array projects field",
+      projectsJson: JSON.stringify({ version: 1, projects: {} }),
+      expectedStatus: "BLOCKED_ENV",
+    },
+    {
+      name: "unknown / unlisted project ID",
+      projectsJson: JSON.stringify({
+        version: 1,
+        projects: [
+          {
+            service: "revenuecat",
+            role: "scratch",
+            host: API_ORIGIN,
+            project_id: "proj_different_id",
+          },
+        ],
+      }),
+      expectedStatus: "BLOCKED_CREDENTIALS",
+    },
+    {
+      name: "revenuecat seeded project",
+      projectsJson: JSON.stringify({
+        version: 1,
+        projects: [
+          {
+            service: "revenuecat",
+            role: "seeded",
+            host: API_ORIGIN,
+            project_id: PROJECT_ID,
+          },
+        ],
+      }),
+      expectedStatus: "BLOCKED_CREDENTIALS",
+    },
+    {
+      name: "revenuecat sample project",
+      projectsJson: JSON.stringify({
+        version: 1,
+        projects: [
+          {
+            service: "revenuecat",
+            role: "sample",
+            host: API_ORIGIN,
+            project_id: PROJECT_ID,
+          },
+        ],
+      }),
+      expectedStatus: "BLOCKED_CREDENTIALS",
+    },
+  ];
+
+  it.each(BAD_REGISTRY_CASES)(
+    "refuses live create, list, delete, and purchase on $name with zero fetch or browser activity",
+    async ({ projectsJson, expectedStatus }) => {
+      await withTempDir(async (dir) => {
+        writeApprovals(dir, ["webhook", "test_store_purchase"]);
+        writePrivateCredentials(dir, {
+          [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
+          [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
+          [CREDENTIAL_NAMES.testStoreApiKey]: TEST_STORE_KEY,
+          [CREDENTIAL_NAMES.webhookAuthorization]: RECORDER_FAKE_BEARER_VALUE,
+          [CREDENTIAL_NAMES.webhookId]: WEBHOOK_ID,
+        });
+        if (projectsJson !== undefined) {
+          writeFileSync(path.join(dir, "projects.json"), projectsJson);
+        }
+
+        const net = neverFetch();
+        const createRes = await runWebhook(
+          ["create", "--state-dir", dir, "--url", WEBHOOK_URL],
+          webhookIo(net.fetch),
+        );
+        expect(createRes.exitCode).toBe(2);
+        expect(createRes.stdout).toContain(expectedStatus);
+
+        const listRes = await runWebhook(["list", "--state-dir", dir], webhookIo(net.fetch));
+        expect(listRes.exitCode).toBe(2);
+        expect(listRes.stdout).toContain(expectedStatus);
+
+        const deleteRes = await runWebhook(["delete", "--state-dir", dir], webhookIo(net.fetch));
+        expect(deleteRes.exitCode).toBe(2);
+        expect(deleteRes.stdout).toContain(expectedStatus);
+        expect(net.count()).toBe(0);
+
+        let browserLaunched = false;
+        const sdkDir = writeStubSdk(dir, "1.15.0");
+        const purchaseRes = await runPurchase(["--state-dir", dir, "--sdk-dir", sdkDir], {
+          env: {},
+          home: "/tmp",
+          randomHex: () => "abcd1234",
+          launch: async () => {
+            browserLaunched = true;
+            throw new Error("browser launched");
+          },
+        });
+        expect(purchaseRes.exitCode).toBe(2);
+        expect(purchaseRes.stdout).toContain(expectedStatus);
+        expect(browserLaunched).toBe(false);
+      });
+    },
+  );
+
+  it("refuses purchase without HAPSU_HARNESS_REVENUECAT_PROJECT_ID even when projects.json is valid", async () => {
+    await withTempDir(async (dir) => {
+      writeApprovals(dir, ["test_store_purchase"]);
+      writeScratchProject(dir, PROJECT_ID);
+      writePrivateCredentials(dir, {
+        [CREDENTIAL_NAMES.testStoreApiKey]: TEST_STORE_KEY,
+      });
+      const sdkDir = writeStubSdk(dir, "1.15.0");
+      let browserLaunched = false;
+      const res = await runPurchase(["--state-dir", dir, "--sdk-dir", sdkDir], {
+        env: {},
+        home: "/tmp",
+        randomHex: () => "abcd1234",
+        launch: async () => {
+          browserLaunched = true;
+          throw new Error("browser launched");
+        },
+      });
+      expect(res.exitCode).toBe(2);
+      expect(res.stdout).toContain("BLOCKED_CREDENTIALS");
+      expect(res.stdout).toContain(CREDENTIAL_NAMES.projectId);
+      expect(browserLaunched).toBe(false);
+    });
+  });
+
+  it("allows live list when project is authorized as revenuecat scratch in projects.json", async () => {
+    await withTempDir(async (dir) => {
+      writeApprovals(dir, ["webhook"]);
+      writeScratchProject(dir, PROJECT_ID);
+      writePrivateCredentials(dir, {
+        [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
+        [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
+      });
+      const net = countingFetch(() => jsonResponse(200, { object: "list", items: [] }));
+      const res = await runWebhook(["list", "--state-dir", dir], webhookIo(net.fetch));
+      expect(res.exitCode).toBe(0);
+      expect(net.count()).toBe(1);
+    });
+  });
+});
+
 describe("H12 RevenueCat L2 webhook trigger script (create, list, delete, store, check-approval)", () => {
   it("refuses state directories inside the repo and missing approvals with zero network calls", async () => {
     const net = neverFetch();
@@ -265,6 +446,37 @@ describe("H12 RevenueCat L2 webhook trigger script (create, list, delete, store,
       );
       expect(liveDeleteMissing.exitCode).toBe(2);
       expect(liveDeleteMissing.stdout).toContain("BLOCKED_APPROVAL");
+      expect(net.count()).toBe(0);
+    });
+  });
+
+  it("rejects store --dry-run and check-approval --dry-run without reading stdin or writing files", async () => {
+    await withTempDir(async (dir) => {
+      writeApprovals(dir, ["keys", "tunnel"]);
+      const net = neverFetch();
+      let stdinRead = false;
+      const storeDry = await runWebhook(
+        ["store", "--dry-run", "--state-dir", dir, "--name", CREDENTIAL_NAMES.secretApiKey],
+        webhookIo(net.fetch, "", {
+          readStdin: async () => {
+            stdinRead = true;
+            return `${API_KEY}\n`;
+          },
+        }),
+      );
+      expect(storeDry.exitCode).toBe(2);
+      expect(storeDry.stdout).toContain("BLOCKED_ENV");
+      expect(storeDry.stdout).toContain("create, list, delete");
+      expect(stdinRead).toBe(false);
+      expect(existsSync(path.join(dir, "credentials.env"))).toBe(false);
+      expect(net.count()).toBe(0);
+
+      const checkDry = await runWebhook(
+        ["check-approval", "--dry-run", "--state-dir", dir, "--action", "tunnel"],
+        webhookIo(net.fetch),
+      );
+      expect(checkDry.exitCode).toBe(2);
+      expect(checkDry.stdout).toContain("BLOCKED_ENV");
       expect(net.count()).toBe(0);
     });
   });
@@ -319,9 +531,10 @@ describe("H12 RevenueCat L2 webhook trigger script (create, list, delete, store,
     });
   });
 
-  it("creates, lists, and deletes a webhook cleanly while redacting all secrets", async () => {
+  it("creates, lists, blocks duplicate create, deletes stored webhook, and clears webhook id while keeping signing secret", async () => {
     await withTempDir(async (dir) => {
       writeApprovals(dir, ["keys", "webhook", "tunnel"]);
+      writeScratchProject(dir, PROJECT_ID);
       writePrivateCredentials(dir, {
         [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
         [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
@@ -336,6 +549,7 @@ describe("H12 RevenueCat L2 webhook trigger script (create, list, delete, store,
       );
       expect(dryCreate.exitCode).toBe(0);
       expect(dryCreate.stdout).toContain("POST");
+      expect(dryCreate.stdout).toContain("project_authorized: yes");
       expect(dryCreate.stdout).toContain("<redacted>");
       expect(dryCreate.stdout).not.toContain(API_KEY);
       expect(dryCreate.stdout).not.toContain(bareToken);
@@ -380,6 +594,16 @@ describe("H12 RevenueCat L2 webhook trigger script (create, list, delete, store,
       expect(storedEnv).toContain(`${CREDENTIAL_NAMES.webhookId}=${WEBHOOK_ID}`);
       expect(storedEnv).toContain(`${CREDENTIAL_NAMES.signingSecret}=${SIGNING}`);
 
+      // Repeated create is refused while an outstanding webhook id is recorded.
+      const repeatCreate = await runWebhook(
+        ["create", "--state-dir", dir, "--url", WEBHOOK_URL],
+        webhookIo(dryNet.fetch),
+      );
+      expect(repeatCreate.exitCode).toBe(2);
+      expect(repeatCreate.stdout).toContain("BLOCKED_ENV");
+      expect(repeatCreate.stdout).toContain("outstanding webhook id");
+      expect(dryNet.count()).toBe(0);
+
       // List strips signing_secret and follows same-origin next_page.
       let listPage = 0;
       const listNet = countingFetch((url) => {
@@ -417,6 +641,7 @@ describe("H12 RevenueCat L2 webhook trigger script (create, list, delete, store,
       );
       expect(deleteDry.exitCode).toBe(0);
       expect(deleteDry.stdout).toContain("DELETE");
+      expect(deleteDry.stdout).toContain("stored_webhook_id_present: yes");
       expect(deleteDry.stdout).not.toContain(API_KEY);
       expect(deleteDry.stdout).not.toContain(WEBHOOK_ID);
       expect(dryNet.count()).toBe(0);
@@ -430,7 +655,8 @@ describe("H12 RevenueCat L2 webhook trigger script (create, list, delete, store,
       expect(mismatch.stdout).toContain("BLOCKED_ENV");
       expect(dryNet.count()).toBe(0);
 
-      // Live delete sends DELETE to the stored webhook id and accepts HTTP 200.
+      // Live delete sends DELETE to the stored webhook id, accepts HTTP 200,
+      // clears webhookId + state marker, and preserves signing_secret.
       const deleteNet200 = countingFetch((url, init) => {
         expect(init?.method).toBe("DELETE");
         expect(init?.redirect).toBe("error");
@@ -452,10 +678,21 @@ describe("H12 RevenueCat L2 webhook trigger script (create, list, delete, store,
       expect(deleteNet200.count()).toBe(1);
       expect(deleted200.stdout).toContain("status: ok");
       expect(deleted200.stdout).toContain("deleted: yes");
+      expect(deleted200.stdout).toContain("webhook_id_cleared: yes");
       expect(deleted200.stdout).not.toContain(API_KEY);
       expect(deleted200.stdout).not.toContain(SIGNING);
 
-      // Live delete also accepts HTTP 204 when --id matches the stored id.
+      const postDeleteEnv = readFileSync(path.join(dir, "credentials.env"), "utf8");
+      expect(postDeleteEnv).not.toContain(CREDENTIAL_NAMES.webhookId);
+      expect(postDeleteEnv).toContain(`${CREDENTIAL_NAMES.signingSecret}=${SIGNING}`);
+      expect(existsSync(path.join(dir, STATE_MARKER_FILENAME))).toBe(false);
+
+      // After confirmed delete, a fresh create succeeds and HTTP 204 delete with matching --id succeeds.
+      const createAgain = await runWebhook(
+        ["create", "--state-dir", dir, "--url", WEBHOOK_URL],
+        webhookIo(createNet.fetch),
+      );
+      expect(createAgain.exitCode).toBe(0);
       const deleteNet204 = countingFetch(() => new Response(null, { status: 204 }));
       const deleted204 = await runWebhook(
         ["delete", "--state-dir", dir, "--id", WEBHOOK_ID],
@@ -465,6 +702,7 @@ describe("H12 RevenueCat L2 webhook trigger script (create, list, delete, store,
       expect(deleteNet204.count()).toBe(1);
       expect(deleted204.stdout).toContain("http_status: 204");
       expect(deleted204.stdout).toContain("deleted: yes");
+      expect(deleted204.stdout).toContain("webhook_id_cleared: yes");
 
       // check-approval works offline.
       const tunnel = await runWebhook(
@@ -476,53 +714,145 @@ describe("H12 RevenueCat L2 webhook trigger script (create, list, delete, store,
     });
   });
 
-  it("refuses missing project_id or webhook_id on live list/delete without sending a 'missing' request", async () => {
+  it("refuses delete --id when no stored webhook id exists (zero fetch calls)", async () => {
     await withTempDir(async (dir) => {
       writeApprovals(dir, ["webhook"]);
+      writeScratchProject(dir, PROJECT_ID);
       writePrivateCredentials(dir, {
+        [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
         [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
       });
       const net = neverFetch();
 
-      const listNoProject = await runWebhook(["list", "--state-dir", dir], webhookIo(net.fetch));
-      expect(listNoProject.exitCode).toBe(2);
-      expect(listNoProject.stdout).toContain("BLOCKED_CREDENTIALS");
+      const deleteNoFlag = await runWebhook(["delete", "--state-dir", dir], webhookIo(net.fetch));
+      expect(deleteNoFlag.exitCode).toBe(2);
+      expect(deleteNoFlag.stdout).toContain("BLOCKED_CREDENTIALS");
       expect(net.count()).toBe(0);
 
-      const deleteNoProject = await runWebhook(
-        ["delete", "--state-dir", dir],
+      const deleteUnrecorded = await runWebhook(
+        ["delete", "--state-dir", dir, "--id", "wh_unrecorded_synthetic"],
         webhookIo(net.fetch),
       );
-      expect(deleteNoProject.exitCode).toBe(2);
-      expect(deleteNoProject.stdout).toContain("BLOCKED_CREDENTIALS");
-      expect(net.count()).toBe(0);
-
-      // Add projectId, but still no webhookId -> delete must refuse with 0 network calls.
-      writePrivateCredentials(dir, {
-        [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
-        [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
-      });
-      const deleteNoWebhookId = await runWebhook(
-        ["delete", "--state-dir", dir],
-        webhookIo(net.fetch),
-      );
-      expect(deleteNoWebhookId.exitCode).toBe(2);
-      expect(deleteNoWebhookId.stdout).toContain("BLOCKED_CREDENTIALS");
+      expect(deleteUnrecorded.exitCode).toBe(2);
+      expect(deleteUnrecorded.stdout).toContain("BLOCKED_CREDENTIALS");
+      expect(deleteUnrecorded.stdout).toContain("no stored webhook id");
       expect(net.count()).toBe(0);
     });
   });
 
-  it("stops without retrying on 429, rejects off-origin pagination, wide creds, and sample/seeded projects", async () => {
+  it("escalates uncertain create (201 without valid id) and blocks subsequent create until resolved", async () => {
     await withTempDir(async (dir) => {
       writeApprovals(dir, ["webhook"]);
+      writeScratchProject(dir, PROJECT_ID);
       writePrivateCredentials(dir, {
         [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
         [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
-        [CREDENTIAL_NAMES.webhookId]: WEBHOOK_ID,
         [CREDENTIAL_NAMES.webhookAuthorization]: RECORDER_FAKE_BEARER_VALUE,
       });
 
-      // 429 on create -> BLOCKED_RATE_LIMIT, single call, redacted.
+      const badIdCreate = countingFetch(() =>
+        jsonResponse(201, {
+          object: "webhook_integration",
+          signing_secret: SIGNING,
+          status: "active",
+        }),
+      );
+      const res = await runWebhook(
+        ["create", "--state-dir", dir, "--url", WEBHOOK_URL],
+        webhookIo(badIdCreate.fetch),
+      );
+      expect(res.exitCode).toBe(2);
+      expect(badIdCreate.count()).toBe(1);
+      expect(res.stdout).toContain("status: BLOCKED_NEEDS_HUMAN");
+      expect(res.stdout).toContain("webhook_id_stored: no");
+      expect(res.stdout).toContain("signing_secret_stored: no");
+      expect(res.stdout).toContain("cleanup_required: yes");
+      expect(res.stdout).toContain("do_not_revoke_secret_key: yes");
+      expect(res.stdout).not.toContain(SIGNING);
+
+      // Must NOT persist an orphaned signing secret without a webhook id.
+      const envText = readFileSync(path.join(dir, "credentials.env"), "utf8");
+      expect(envText).not.toContain(CREDENTIAL_NAMES.webhookId);
+      expect(envText).not.toContain(CREDENTIAL_NAMES.signingSecret);
+
+      // Must persist uncertain_create state marker and block a blind retry create.
+      const marker = JSON.parse(
+        readFileSync(path.join(dir, STATE_MARKER_FILENAME), "utf8"),
+      ) as Record<string, unknown>;
+      expect(marker.status).toBe("uncertain_create");
+
+      const retryNet = neverFetch();
+      const retry = await runWebhook(
+        ["create", "--state-dir", dir, "--url", WEBHOOK_URL],
+        webhookIo(retryNet.fetch),
+      );
+      expect(retry.exitCode).toBe(2);
+      expect(retry.stdout).toContain("BLOCKED_NEEDS_HUMAN");
+      expect(retry.stdout).toContain("cleanup_required: yes");
+      expect(retryNet.count()).toBe(0);
+    });
+  });
+
+  it("escalates credential persistence failure after 201 and blocks subsequent create", async () => {
+    await withTempDir(async (dir) => {
+      writeApprovals(dir, ["webhook"]);
+      writeScratchProject(dir, PROJECT_ID);
+      writePrivateCredentials(dir, {
+        [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
+        [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
+        [CREDENTIAL_NAMES.webhookAuthorization]: RECORDER_FAKE_BEARER_VALUE,
+      });
+
+      const createNet = countingFetch(() =>
+        jsonResponse(201, {
+          object: "webhook_integration",
+          id: WEBHOOK_ID,
+          signing_secret: SIGNING,
+          status: "active",
+        }),
+      );
+      const res = await runWebhook(
+        ["create", "--state-dir", dir, "--url", WEBHOOK_URL],
+        webhookIo(createNet.fetch, "", {
+          writeCredentials: () => ({ ok: false, detail: "simulated disk full" }),
+        }),
+      );
+      expect(res.exitCode).toBe(2);
+      expect(createNet.count()).toBe(1);
+      expect(res.stdout).toContain("status: BLOCKED_NEEDS_HUMAN");
+      expect(res.stdout).toContain("webhook_id_stored: no");
+      expect(res.stdout).toContain("cleanup_required: yes");
+      expect(res.stdout).toContain("do_not_revoke_secret_key: yes");
+      expect(res.stdout).not.toContain(SIGNING);
+      expect(res.stdout).not.toContain(API_KEY);
+
+      const marker = JSON.parse(
+        readFileSync(path.join(dir, STATE_MARKER_FILENAME), "utf8"),
+      ) as Record<string, unknown>;
+      expect(marker.status).toBe("uncertain_create");
+
+      const retryNet = neverFetch();
+      const retry = await runWebhook(
+        ["create", "--state-dir", dir, "--url", WEBHOOK_URL],
+        webhookIo(retryNet.fetch),
+      );
+      expect(retry.exitCode).toBe(2);
+      expect(retry.stdout).toContain("BLOCKED_NEEDS_HUMAN");
+      expect(retryNet.count()).toBe(0);
+    });
+  });
+
+  it("stops without retrying on 429, keeps stored webhook id on failed delete, and rejects off-origin pagination and wide creds", async () => {
+    await withTempDir(async (dir) => {
+      writeApprovals(dir, ["webhook"]);
+      writeScratchProject(dir, PROJECT_ID);
+      writePrivateCredentials(dir, {
+        [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
+        [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
+        [CREDENTIAL_NAMES.webhookAuthorization]: RECORDER_FAKE_BEARER_VALUE,
+      });
+
+      // 429 on create -> BLOCKED_RATE_LIMIT, single call, redacted, clears pre-flight marker.
       const rateCreate = countingFetch(() =>
         jsonResponse(429, { message: `slow down ${API_KEY}` }, { "retry-after": "30" }),
       );
@@ -534,8 +864,17 @@ describe("H12 RevenueCat L2 webhook trigger script (create, list, delete, store,
       expect(rateCreate.count()).toBe(1);
       expect(created429.stdout).toContain("BLOCKED_RATE_LIMIT");
       expect(created429.stdout).not.toContain(API_KEY);
+      expect(existsSync(path.join(dir, STATE_MARKER_FILENAME))).toBe(false);
 
-      // 429 on delete -> BLOCKED_RATE_LIMIT, single call.
+      // Record a webhook id for failed-delete checks.
+      writePrivateCredentials(dir, {
+        [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
+        [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
+        [CREDENTIAL_NAMES.webhookId]: WEBHOOK_ID,
+        [CREDENTIAL_NAMES.webhookAuthorization]: RECORDER_FAKE_BEARER_VALUE,
+      });
+
+      // 429 on delete -> BLOCKED_RATE_LIMIT, single call, keeps webhook id intact.
       const rateDelete = countingFetch(() => jsonResponse(429, { message: "rate limited" }));
       const deleted429 = await runWebhook(
         ["delete", "--state-dir", dir],
@@ -544,8 +883,10 @@ describe("H12 RevenueCat L2 webhook trigger script (create, list, delete, store,
       expect(deleted429.exitCode).toBe(2);
       expect(rateDelete.count()).toBe(1);
       expect(deleted429.stdout).toContain("BLOCKED_RATE_LIMIT");
+      expect(deleted429.stdout).toContain("do_not_revoke_secret_key: yes");
+      expect(readFileSync(path.join(dir, "credentials.env"), "utf8")).toContain(WEBHOOK_ID);
 
-      // 404 on delete -> BLOCKED_ENV, single call.
+      // 404 on delete -> BLOCKED_ENV, single call, keeps webhook id intact.
       const notFoundDelete = countingFetch(() => jsonResponse(404, { message: "not found" }));
       const deleted404 = await runWebhook(
         ["delete", "--state-dir", dir],
@@ -555,6 +896,8 @@ describe("H12 RevenueCat L2 webhook trigger script (create, list, delete, store,
       expect(notFoundDelete.count()).toBe(1);
       expect(deleted404.stdout).toContain("BLOCKED_ENV");
       expect(deleted404.stdout).toContain("http_status: 404");
+      expect(deleted404.stdout).toContain("do_not_revoke_secret_key: yes");
+      expect(readFileSync(path.join(dir, "credentials.env"), "utf8")).toContain(WEBHOOK_ID);
 
       // Off-origin next_page on list -> BLOCKED_ENV.
       const evilList = countingFetch(() =>
@@ -577,27 +920,13 @@ describe("H12 RevenueCat L2 webhook trigger script (create, list, delete, store,
       expect(wide.stdout).toContain("0600");
       expect(net.count()).toBe(0);
       chmodSync(path.join(dir, "credentials.env"), 0o600);
-
-      // Project listed as sample or seeded in projects.json -> refused with 0 network calls.
-      for (const role of ["sample", "seeded"]) {
-        writeFileSync(
-          path.join(dir, "projects.json"),
-          JSON.stringify({
-            version: 1,
-            projects: [{ service: "revenuecat", role, project_id: PROJECT_ID }],
-          }),
-        );
-        const refused = await runWebhook(["list", "--state-dir", dir], webhookIo(net.fetch));
-        expect(refused.exitCode).toBe(2);
-        expect(refused.stdout).toContain(role);
-        expect(net.count()).toBe(0);
-      }
     });
   });
 
   it("handles create responses without signing_secret cleanly", async () => {
     await withTempDir(async (dir) => {
       writeApprovals(dir, ["webhook"]);
+      writeScratchProject(dir, PROJECT_ID);
       writePrivateCredentials(dir, {
         [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
         [CREDENTIAL_NAMES.secretApiKey]: API_KEY,
@@ -645,6 +974,7 @@ describe("H12 RevenueCat L2 Test Store purchase script (offline & mock browser)"
       expect(noApproval.stdout).toContain("BLOCKED_APPROVAL");
 
       writeApprovals(dir, ["test_store_purchase"]);
+      writeScratchProject(dir, PROJECT_ID);
       writePrivateCredentials(dir, {
         [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
         [CREDENTIAL_NAMES.testStoreApiKey]: TEST_STORE_KEY,
@@ -663,6 +993,7 @@ describe("H12 RevenueCat L2 Test Store purchase script (offline & mock browser)"
       );
       expect(dry.exitCode).toBe(0);
       expect(dry.stdout).toContain("1.15.0");
+      expect(dry.stdout).toContain("project_authorized: yes");
       expect(dry.stdout).toContain("<redacted>");
       expect(dry.stdout).toContain("network: none");
       expect(dry.stdout).not.toContain(TEST_STORE_KEY);
@@ -712,6 +1043,7 @@ describe("H12 RevenueCat L2 Test Store purchase script (offline & mock browser)"
   it("completes a mocked Test Store purchase, rejects Stripe frames, and reports missing Playwright as BLOCKED_APPROVAL", async () => {
     await withTempDir(async (dir) => {
       writeApprovals(dir, ["test_store_purchase"]);
+      writeScratchProject(dir, PROJECT_ID);
       writePrivateCredentials(dir, {
         [CREDENTIAL_NAMES.projectId]: PROJECT_ID,
         [CREDENTIAL_NAMES.testStoreApiKey]: TEST_STORE_KEY,

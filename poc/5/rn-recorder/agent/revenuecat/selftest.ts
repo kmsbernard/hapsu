@@ -22,6 +22,7 @@ import {
   versionAtLeast,
   writeApprovals,
   writePrivateCredentials,
+  writeScratchProject,
 } from "./lib.ts";
 import { callBuy, runPurchase } from "./purchase.ts";
 import { runWebhook, type WebhookIo } from "./webhook.ts";
@@ -237,6 +238,7 @@ async function main(): Promise<void> {
   const dir = tempDir();
   try {
     writeApprovals(dir, ["keys", "webhook", "test_store_purchase", "tunnel"]);
+    writeScratchProject(dir, projectId);
     writePrivateCredentials(dir, {
       [CREDENTIAL_NAMES.projectId]: projectId,
       [CREDENTIAL_NAMES.secretApiKey]: apiKey,
@@ -354,8 +356,23 @@ async function main(): Promise<void> {
       deletedLive.exitCode === 0 &&
         deleteLiveFetch.count() === 1 &&
         deletedLive.stdout.includes("deleted: yes") &&
+        deletedLive.stdout.includes("webhook_id_cleared: yes") &&
         !deletedLive.stdout.includes(apiKey) &&
         !deletedLive.stdout.includes(signing),
+    );
+
+    const deleteUnrecordedFetch = countingFetch(() => {
+      throw new Error("network");
+    });
+    const deleteUnrecorded = await runWebhook(
+      ["delete", "--state-dir", dir, "--id", "wh_unrecorded_synthetic"],
+      webhookIo(deleteUnrecordedFetch.fetch),
+    );
+    check(
+      "delete --id without stored webhook id is refused with zero calls",
+      deleteUnrecorded.exitCode === 2 &&
+        deleteUnrecordedFetch.count() === 0 &&
+        deleteUnrecorded.stdout.includes("BLOCKED_CREDENTIALS"),
     );
 
     chmodSync(path.join(dir, "credentials.env"), 0o644);
@@ -374,7 +391,7 @@ async function main(): Promise<void> {
 
     writeFileSync(
       path.join(dir, "projects.json"),
-      `${JSON.stringify({ version: 1, projects: [{ service: "revenuecat", role: "sample", project_id: projectId }] })}\n`,
+      `${JSON.stringify({ version: 1, projects: [{ service: "revenuecat", role: "sample", host: "https://api.revenuecat.com", project_id: projectId }] })}\n`,
     );
     const sampleFetch = countingFetch(() => {
       throw new Error("network");
@@ -384,7 +401,7 @@ async function main(): Promise<void> {
       "sample project is refused",
       sample.exitCode === 2 && sampleFetch.count() === 0 && sample.stdout.includes("sample"),
     );
-    rmSync(path.join(dir, "projects.json"));
+    writeScratchProject(dir, projectId);
 
     const purchaseDry = await runPurchase(
       ["--dry-run", "--state-dir", dir, "--app-user-id", "hapsu_l2_tester"],
@@ -438,6 +455,7 @@ async function main(): Promise<void> {
     const noFile = tempDir();
     try {
       writeApprovals(noFile, ["test_store_purchase"]);
+      writeScratchProject(noFile, projectId);
       writePrivateCredentials(noFile, { [CREDENTIAL_NAMES.projectId]: projectId });
       const envOnly = await runPurchase(["--state-dir", noFile], {
         env: { HAPSU_HARNESS_REVENUECAT_TEST_STORE_API_KEY: apiKey },
@@ -468,6 +486,21 @@ async function main(): Promise<void> {
         refused.exitCode === 2 && refused.stdout.includes("BLOCKED_APPROVAL"),
       );
       writeApprovals(storeDir, ["keys"]);
+      let stdinCalled = false;
+      const storeDry = await runWebhook(
+        ["store", "--dry-run", "--state-dir", storeDir, "--name", CREDENTIAL_NAMES.secretApiKey],
+        {
+          ...webhookIo(countingFetch(() => jsonResponse(500, {})).fetch),
+          readStdin: async () => {
+            stdinCalled = true;
+            return `${apiKey}\n`;
+          },
+        },
+      );
+      check(
+        "store --dry-run refuses without reading stdin or writing files",
+        storeDry.exitCode === 2 && !stdinCalled && storeDry.stdout.includes("BLOCKED_ENV"),
+      );
       const storedKey = await runWebhook(
         ["store", "--state-dir", storeDir, "--name", CREDENTIAL_NAMES.secretApiKey],
         webhookIo(countingFetch(() => jsonResponse(500, {})).fetch, `${apiKey}\n`),

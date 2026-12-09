@@ -2,9 +2,9 @@
 
 Live delivery is in scope on a throwaway RevenueCat project. The local coding agent on the maintainer's always-on Mac runs this page. It does not open a pull request, it does not merge, and it does not message the PM or the maintainer. When it needs an approval it writes `BLOCKED_APPROVAL` and stops. [approvals.md](./approvals.md) is how an approval comes back. If this page and the prompt disagree, this page wins.
 
-The scripts are in [poc/5/rn-recorder/agent/revenuecat](../../../poc/5/rn-recorder/agent/revenuecat/README.md). They are the only RevenueCat client. Do not call the API with curl, and do not write another client. `--dry-run` prints the planned request with secrets redacted and makes no call. Run that before every live command.
+The scripts are in [poc/5/rn-recorder/agent/revenuecat](../../../poc/5/rn-recorder/agent/revenuecat/README.md). They are the only RevenueCat client. Do not call the API with curl, and do not write another client. `--dry-run` is supported on `webhook.ts create`, `webhook.ts list`, `webhook.ts delete`, and `purchase.ts`; it prints the planned request with secrets redacted and makes no call. Run `--dry-run` before every live network command. `webhook.ts store` and `webhook.ts check-approval` reject `--dry-run` without reading stdin or touching files.
 
-Nothing in this session is created until Preflight 0 has a confirmed plan and the matching action is in the harness approvals file. The harness state directory is `$HAPSU_HARNESS_STATE_DIR`, or `$XDG_STATE_HOME/hapsu-harness`, or `~/.local/state/hapsu-harness`. If that directory is missing, stop `BLOCKED_ENV`. Do not create it to have somewhere to write. Do not guess a project id from `projects.json`. `sample` is read-only. Do not send traffic to a `seeded` project. Synthetic data only.
+Nothing in this session is created until Preflight 0 has a confirmed plan and the matching action is in the harness approvals file. The harness state directory is `$HAPSU_HARNESS_STATE_DIR`, or `$XDG_STATE_HOME/hapsu-harness`, or `~/.local/state/hapsu-harness`. If that directory or `projects.json` is missing, stop `BLOCKED_ENV`. Do not create the directory to have somewhere to write, and never guess a project id. Every live `webhook.ts` (`create`, `list`, `delete`) and `purchase.ts` command fails closed unless `projects.json` is valid and explicitly authorizes `HAPSU_HARNESS_REVENUECAT_PROJECT_ID` under `service: "revenuecat"`, `role: "scratch"`, `host: "https://api.revenuecat.com"`. `sample` is read-only and refused; `seeded` is refused; unlisted project ids are refused. Synthetic data only.
 
 `pnpm harness preflight` checks the shared vendor state directory. It is not this session's plan check, and a PostHog or Mixpanel cell in that report does not gate this page. The scripts check `credentials.env` and `revenuecat_l2` themselves.
 
@@ -82,7 +82,7 @@ Do one approved action, then stop for the next approval. On any failure, run tea
 6. Open the tunnel only after `tunnel` is approved. Close it when the session ends, including on failure.
 7. Point one webhook at that tunnel with `webhook.ts create`.
 8. Trigger `TEST` from the dashboard, then the Test Store purchase. Purchase webhooks are unverified until this run measures them.
-9. Teardown: delete the webhook, revoke the secret key, stop the tunnel, stop the listener.
+9. Teardown (`finally`-style): **first and unconditionally**, stop `cloudflared` and stop the local listener; **then** delete the webhook, and only after confirmed deletion revoke the secret key.
 
 ## Create the throwaway project
 
@@ -96,7 +96,19 @@ Then:
 2. If the dialog asks for an Apple, Google, or Stripe account, do not connect one. There is no store account in this session.
 3. Save with the control that creates the project.
 4. If a control's label is not the name field, a skip or cancel for a store connection, or the create button, stop `BLOCKED_NEEDS_HUMAN` and write the label. Do not click it.
-5. Copy the project id from Project Settings → General Settings → Project ID. Store it with the `store` command below. Do not put it in the report, the repo, or a pull request.
+5. Copy the project id from Project Settings → General Settings → Project ID. Store it with the `store` command below and register it in `$STATE_DIR/projects.json` as the throwaway `revenuecat` `scratch` project (per `AGENTS.md` Vendor Account Safety):
+
+   ```json
+   {
+     "service": "revenuecat",
+     "role": "scratch",
+     "host": "https://api.revenuecat.com",
+     "project_id": "<throwaway-project-id>",
+     "note": "RevenueCat L2 throwaway project"
+   }
+   ```
+
+   Live `webhook.ts` (`create`, `list`, `delete`) and `purchase.ts` refuse to run until `projects.json` is valid and lists that exact `project_id` with `service: "revenuecat"` and `role: "scratch"`. Do not put the project id in the report, the repo, or a pull request.
 
 The same overview page says each created project comes with a Test Store.
 
@@ -134,7 +146,7 @@ node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts st
   --name HAPSU_HARNESS_REVENUECAT_WEBHOOK_AUTHORIZATION
 ```
 
-`store` refuses until `keys` is in the approvals record. The webhook authorization value is `Bearer FAKE_WEBHOOK_TOKEN_revenuecat`. That is the committed recorder fake in `harness/credentials.json`, not a vendor secret. The listener accepts that bearer. If the listener prints a different token, stop `BLOCKED_ENV` and do not create the webhook. Do not copy the printed token into the report.
+`store` refuses until `keys` is in the approvals record. `store` does not accept `--dry-run` (passing `--dry-run` exits 2 without reading stdin or writing files). The webhook authorization value is `Bearer FAKE_WEBHOOK_TOKEN_revenuecat`. That is the committed recorder fake in `harness/credentials.json`, not a vendor secret. The listener accepts that bearer. If the listener prints a different token, stop `BLOCKED_ENV` and do not create the webhook. Do not copy the printed token into the report.
 
 The command prints `stored`, the name, the byte count, and `mode: 600`. If the mode is anything else, stop `BLOCKED_CREDENTIALS` and do not continue. Never print the value, never commit the file, never put a value in a log, a report, or a pull request.
 
@@ -172,7 +184,12 @@ The dry run must show method `POST`, path `/v2/projects/<redacted>/integrations/
 
 The create body leaves `environment` null because the API allows null and the docs say only the selected environment is sent. Whether null means both production and sandbox is not stated. The first run records whether the dashboard `TEST` event and the Test Store purchase both arrive. Do not create a second webhook to experiment.
 
-`list` and `delete` are the same script. `delete` removes only the id `create` stored:
+`create` tracks webhook ownership durably via `HAPSU_HARNESS_REVENUECAT_WEBHOOK_ID` in `credentials.env` and `revenuecat-l2-state.json` (mode `0600`, no secrets) in the state directory:
+
+- `create` refuses with zero network calls if `HAPSU_HARNESS_REVENUECAT_WEBHOOK_ID` is already stored or if an unresolved `uncertain_create` marker exists in `revenuecat-l2-state.json`.
+- Before sending `POST`, `create` writes an `uncertain_create` marker. If the network call fails after dispatch, if RevenueCat returns a 5xx or a 201 without a usable `id`, or if persisting the webhook id to `credentials.env` fails, `create` keeps the `uncertain_create` marker, refuses to store an orphaned signing secret, and stops `BLOCKED_NEEDS_HUMAN` with `cleanup_required: yes` and `do_not_revoke_secret_key: yes`. Do **not** retry `POST` blindly and do **not** revoke the secret key until remote cleanup is confirmed via `list` or the dashboard.
+
+`list` and `delete` are the same script. `delete` requires a stored `HAPSU_HARNESS_REVENUECAT_WEBHOOK_ID` in `credentials.env` and removes only that stored id (`--id` is an optional equality assertion against the stored id and cannot target an unrecorded id). On confirmed deletion (HTTP 200 or 204), `delete` clears `HAPSU_HARNESS_REVENUECAT_WEBHOOK_ID` and removes `revenuecat-l2-state.json`, while preserving `HAPSU_HARNESS_REVENUECAT_SIGNING_SECRET` so recorded deliveries can still be verified locally:
 
 ```bash
 node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts list --dry-run
@@ -244,17 +261,28 @@ Test Store is not a source for these, and this session does not construct them e
 
 ## Teardown
 
-Do this when the session finishes and when it fails.
+Run teardown as a `finally`-style two-phase procedure whenever the session finishes, fails, hits a rate limit, hits an uncertain create, or stops `BLOCKED_*`.
 
-1. `webhook.ts delete` after a dry run (`DELETE /v2/projects/{project_id}/integrations/webhooks/{id}` for the stored id):
+### Phase A — Local port shutdown (UNCONDITIONAL, always first)
+
+Always execute Phase A before reporting any error or `BLOCKED_*` status, even when webhook deletion fails/429s or key revocation needs a person:
+
+1. Stop the `cloudflared` process immediately so the public quick tunnel is closed and local port 8787 is no longer exposed. Confirm the process has exited.
+2. Stop the local webhook listener (`pnpm harness record revenuecat webhook`). Leave its output in the state directory. Do not copy it into the repo.
+
+### Phase B — Remote cleanup (only after Phase A confirms local processes are stopped)
+
+1. Delete the recorded webhook (`DELETE /v2/projects/{project_id}/integrations/webhooks/{id}` for the id stored in `credentials.env`):
 
    ```bash
    node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts delete --dry-run
    node --experimental-strip-types poc/5/rn-recorder/agent/revenuecat/webhook.ts delete
    ```
-2. Revoke the secret key. On the API keys page, open the menu on `hapsu-l2-webhook` and choose `Revoke`. The authentication doc says a revoked key stops working immediately. If the label is not `Revoke`, stop `BLOCKED_NEEDS_HUMAN`. There is no revoke endpoint on the IAM page. The Test Store public key cannot be revoked. Leave it in `credentials.env`.
-3. Stop the `cloudflared` process. That closes the quick tunnel.
-4. Stop the listener. Leave its output in the state directory. Do not copy it into the repo.
+
+   - Confirmed deletion (HTTP 200 or 204) clears `HAPSU_HARNESS_REVENUECAT_WEBHOOK_ID` and removes `revenuecat-l2-state.json` while keeping `HAPSU_HARNESS_REVENUECAT_SIGNING_SECRET` for local delivery verification.
+   - If `create` left an `uncertain_create` marker, or if `delete` fails or returns 429 (`BLOCKED_RATE_LIMIT`), **do NOT revoke the secret API key** (it is the management key needed to inspect or delete the remote webhook) and **do NOT report teardown complete**. Report the unresolved remote cleanup as `BLOCKED_NEEDS_HUMAN` (or `BLOCKED_RATE_LIMIT`) *after* confirming Phase A stopped `cloudflared` and the listener.
+
+2. Only after webhook deletion is confirmed, revoke the secret key. On the API keys page, open the menu on `hapsu-l2-webhook` and choose `Revoke`. The authentication doc says a revoked key stops working immediately. If the label is not `Revoke`, record `BLOCKED_NEEDS_HUMAN` with the visible labels (Phase A has already closed the tunnel and listener). There is no revoke endpoint on the IAM page. The Test Store public key cannot be revoked. Leave it in `credentials.env`.
 
 Do not delete the RevenueCat project in this session. The docs describe project transfer, not a delete click, and this page was not asked to delete the project.
 

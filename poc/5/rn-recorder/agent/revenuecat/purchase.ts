@@ -450,6 +450,7 @@ export async function runPurchase(argv: readonly string[], io: PurchaseIo): Prom
       appUserId: appUser,
       packageId,
       approval: verdict.ok ? "ok" : "missing",
+      projectAuthorized: loaded.projectAuth.ok ? "yes" : "no",
     });
     if (!verdict.ok)
       return {
@@ -473,16 +474,10 @@ export async function runPurchase(argv: readonly string[], io: PurchaseIo): Prom
       },
     );
   }
-  if (loaded.projectsDetail)
-    return blocked("BLOCKED_ENV", loaded.projectsDetail, { action: "test_store_purchase" });
-  if (loaded.projectRole) {
-    return blocked(
-      "BLOCKED_CREDENTIALS",
-      `project id is listed in projects.json as ${loaded.projectRole}`,
-      {
-        action: "test_store_purchase",
-      },
-    );
+  if (!loaded.projectAuth.ok) {
+    return blocked(loaded.projectAuth.status, loaded.projectAuth.detail, {
+      action: "test_store_purchase",
+    });
   }
   const apiKey = loaded.credentials.values[CREDENTIAL_NAMES.testStoreApiKey];
   if (!apiKey)
