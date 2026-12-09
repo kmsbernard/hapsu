@@ -8,7 +8,6 @@ import {
   compareRecordingsNormalized,
   type DriftReport,
   driftNeedsIssue,
-  type Format2FixtureFile,
   formatDriftMarkdown,
   type NormalizedCanonicalRow,
   type NormalizedFaultOutcome,
@@ -26,9 +25,10 @@ import {
 import { BUILTIN_PROTOCOLS } from "../protocols/index.ts";
 import { BUILTIN_RUNTIMES } from "../runtimes/index.ts";
 import {
-  collectFormat2FixtureFiles,
   committedContractResultsPath,
+  type ExpectedFixtureProvenance,
   loadFaultOutcomesFromPaths,
+  loadFormat2FixturesFromDir,
   recordScratchAndBuildSnapshots,
   replayFixtureDirThroughWorker,
   type ScratchRecordMode,
@@ -42,12 +42,15 @@ export interface BuildSnapshotOptions {
   readonly workerReplay?: WorkerReplayResult | undefined;
   /** Optional normalized fault/retry outcomes loaded from a contract/recorder report. */
   readonly faults?: readonly NormalizedFaultOutcome[] | undefined;
+  /** Optional provenance expectation validated strictly against every capture fixture before normalization. */
+  readonly provenance?: ExpectedFixtureProvenance | undefined;
 }
 
 /**
  * Builds a `NormalizedRecordingSnapshot` from a directory of Format 2 fixture files (and any
  * companion `.rows.json` golden snapshots, or an offline Worker replay result) using
- * `manifest.wire.{classify,decode}` (B1).
+ * `manifest.wire.{classify,decode}` (B1). Fails closed on unreadable, malformed, invalid, or
+ * provenance-mismatched capture files.
  */
 export async function buildSnapshotFromFixtureDir(
   manifest: ProtocolHarness,
@@ -58,21 +61,7 @@ export async function buildSnapshotFromFixtureDir(
   const rows: NormalizedCanonicalRow[] = [];
   const scenarios = new Set<string>();
 
-  for (const filePath of collectFormat2FixtureFiles(dir)) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
-    } catch {
-      continue;
-    }
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      (parsed as { format?: unknown }).format !== 2
-    ) {
-      continue;
-    }
-    const f2 = parsed as Format2FixtureFile;
+  for (const { filePath, fixture: f2 } of loadFormat2FixturesFromDir(dir, options.provenance)) {
     if (f2.scenario && f2.scenario.trim().length > 0) {
       scenarios.add(f2.scenario.trim());
     }
@@ -191,8 +180,10 @@ export async function buildSnapshotFromFixtureDir(
                 : {}),
             });
           }
-        } catch {
-          // ignore unreadable golden companion
+        } catch (err) {
+          throw new Error(
+            `Malformed golden rows companion ${rowsFile}: ${err instanceof Error ? err.message : String(err)}`,
+          );
         }
       }
     }
@@ -266,11 +257,19 @@ export interface DriftEvaluationOptions {
   readonly checkVersionsOnly?: boolean | undefined;
   /** When true, run `recordAndSnapshot` even if `latestVersion === sender.version` (same-pin coverage check). */
   readonly samePin?: boolean | undefined;
+  /**
+   * When true, invoke `recordAndSnapshot` for non-automated senders (e.g. React Native senders
+   * compared against a supplied `--candidate-dir`) instead of short-circuiting to
+   * `NATIVE_UPDATE_DUE`. Leave false/unset for automated scratch runs so non-automated senders
+   * preserve `NATIVE_UPDATE_DUE`.
+   */
+  readonly compareNonAutomated?: boolean | undefined;
   readonly fetchImpl?: typeof fetch | undefined;
   readonly now?: () => Date | undefined;
   /**
    * Optional hook that records an automated sender at `latestVersion` into a scratch directory
-   * (or loads a candidate directory) and returns both baseline and candidate normalized snapshots
+   * (or loads a supplied candidate directory, including for non-automated senders when
+   * `compareNonAutomated` is true) and returns both baseline and candidate normalized snapshots
    * for `compareRecordingsNormalized`.
    */
   readonly recordAndSnapshot?: (args: {
@@ -374,7 +373,12 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
         continue;
       }
 
-      if (!sender.automated) {
+      const canCompareSnapshots =
+        !options.checkVersionsOnly &&
+        Boolean(options.recordAndSnapshot) &&
+        (sender.automated || Boolean(options.compareNonAutomated));
+
+      if (!sender.automated && !canCompareSnapshots) {
         results.push({
           protocol: manifest.protocol,
           sender: sender.id,
@@ -389,7 +393,7 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
         continue;
       }
 
-      if (!options.checkVersionsOnly && options.recordAndSnapshot) {
+      if (canCompareSnapshots && options.recordAndSnapshot) {
         let snapshots: Awaited<
           ReturnType<NonNullable<DriftEvaluationOptions["recordAndSnapshot"]>>
         >;
@@ -409,7 +413,7 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
             pinnedVersion: sender.version,
             latestVersion: effectiveLatest,
             verdict: "CHECK_ERROR",
-            detail: `Scratch recording/replay failed for ${sender.package}@${effectiveLatest}: ${err instanceof Error ? err.message : String(err)}`,
+            detail: `Snapshot recording/replay failed for ${sender.package}@${effectiveLatest}: ${err instanceof Error ? err.message : String(err)}`,
             diffs: [],
           });
           continue;
@@ -500,6 +504,21 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
           });
           continue;
         }
+      }
+
+      if (!sender.automated) {
+        results.push({
+          protocol: manifest.protocol,
+          sender: sender.id,
+          runtime: sender.runtime,
+          package: sender.package,
+          pinnedVersion: sender.version,
+          latestVersion: effectiveLatest,
+          verdict: "NATIVE_UPDATE_DUE",
+          detail: `New version ${sender.package}@${effectiveLatest} available (pinned ${sender.version}); manual device/emulator recording is due`,
+          diffs: [],
+        });
+        continue;
       }
 
       results.push({
@@ -682,12 +701,30 @@ export async function runDrift(
     samePin: parsed.samePin,
     ...(parsed.candidateDir
       ? {
-          recordAndSnapshot: async ({ protocol, sender }) => {
+          compareNonAutomated: true,
+          recordAndSnapshot: async ({ protocol, sender, latestVersion }) => {
             const baselineResolved = parsed.baselineDir
               ? path.resolve(parsed.baselineDir)
               : path.join(REPO_ROOT, "fixtures", protocol.protocol, sender.id, sender.version);
             const candidateResolved = path.resolve(parsed.candidateDir as string);
             const useWorkerReplay = !parsed.noWorkerReplay;
+            const baselineProvenance: ExpectedFixtureProvenance = {
+              protocol: protocol.protocol,
+              senderId: sender.id,
+              version: sender.version,
+              ...(sender.package ? { packageName: sender.package } : {}),
+            };
+            const candidateProvenance: ExpectedFixtureProvenance = {
+              protocol: protocol.protocol,
+              senderId: sender.id,
+              version: latestVersion,
+              ...(sender.package ? { packageName: sender.package } : {}),
+            };
+
+            // Validate candidate & baseline capture files strictly (JSON integrity, Format 2 shape,
+            // and protocol/sender/version provenance) before launching any offline Worker replay.
+            loadFormat2FixturesFromDir(candidateResolved, candidateProvenance);
+            loadFormat2FixturesFromDir(baselineResolved, baselineProvenance);
 
             const baselineWorker =
               useWorkerReplay && parsed.baselineDir
@@ -695,6 +732,7 @@ export async function runDrift(
                     manifest: protocol,
                     fixtureDir: baselineResolved,
                     repoRoot: REPO_ROOT,
+                    provenance: baselineProvenance,
                   })
                 : undefined;
             const candidateWorker = useWorkerReplay
@@ -702,6 +740,7 @@ export async function runDrift(
                   manifest: protocol,
                   fixtureDir: candidateResolved,
                   repoRoot: REPO_ROOT,
+                  provenance: candidateProvenance,
                 })
               : undefined;
 
@@ -719,10 +758,12 @@ export async function runDrift(
             const committed = await buildSnapshotFromFixtureDir(protocol, baselineResolved, {
               ...(baselineWorker ? { workerReplay: baselineWorker } : {}),
               ...(baselineFaults.length > 0 ? { faults: baselineFaults } : {}),
+              provenance: baselineProvenance,
             });
             const candidate = await buildSnapshotFromFixtureDir(protocol, candidateResolved, {
               ...(candidateWorker ? { workerReplay: candidateWorker } : {}),
               ...(candidateFaults.length > 0 ? { faults: candidateFaults } : {}),
+              provenance: candidateProvenance,
             });
             return {
               committed,

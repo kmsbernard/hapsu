@@ -8,6 +8,7 @@ import path from "node:path";
 import {
   checkScenarioCoverageAlignment,
   type Format2FixtureFile,
+  isFormat2FixtureFile,
   type NormalizedCanonicalRow,
   type NormalizedFaultOutcome,
   type NormalizedRecordingSnapshot,
@@ -112,9 +113,35 @@ export const defaultCommandExecutor: CommandExecutor = (step) => {
   };
 };
 
+const NON_CAPTURE_COMPANION_SUFFIXES = [".rows.json", ".calls.json", ".meta.json"] as const;
+
+const NON_CAPTURE_COMPANION_FILENAMES = new Set([
+  "meta.json",
+  "report.json",
+  "run.json",
+  "session.json",
+  "verification.json",
+]);
+
+const NON_CAPTURE_SUBDIRS = new Set(["results"]);
+
+export interface ExpectedFixtureProvenance {
+  readonly protocol: string;
+  readonly senderId: string;
+  readonly version: string;
+  readonly packageName?: string | undefined;
+}
+
+export interface LoadedDiskFormat2Fixture {
+  readonly filePath: string;
+  readonly fixture: Format2FixtureFile;
+}
+
 /**
- * Collects Format 2 fixture JSON files recursively in deterministic sorted order,
- * skipping `.rows.json`, `.calls.json`, `.meta.json`, and `meta.json`.
+ * Collects Format 2 capture fixture JSON files recursively in deterministic sorted order,
+ * skipping known non-capture companion, report, and metadata files (`.rows.json`, `.calls.json`,
+ * `.meta.json`, `meta.json`, `report.json`, `run.json`, `session.json`, `verification.json`,
+ * and `results/` subdirectories).
  */
 export function collectFormat2FixtureFiles(dir: string): string[] {
   if (!fs.existsSync(dir)) return [];
@@ -122,19 +149,131 @@ export function collectFormat2FixtureFiles(dir: string): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
+      if (NON_CAPTURE_SUBDIRS.has(entry.name)) continue;
       out.push(...collectFormat2FixtureFiles(full));
     } else if (
       entry.isFile() &&
       entry.name.endsWith(".json") &&
-      !entry.name.endsWith(".rows.json") &&
-      !entry.name.endsWith(".calls.json") &&
-      !entry.name.endsWith(".meta.json") &&
-      entry.name !== "meta.json"
+      !NON_CAPTURE_COMPANION_SUFFIXES.some((suffix) => entry.name.endsWith(suffix)) &&
+      !NON_CAPTURE_COMPANION_FILENAMES.has(entry.name)
     ) {
       out.push(full);
     }
   }
   return out.sort();
+}
+
+/**
+ * Validates that a Format 2 fixture matches the expected protocol, sender ID, SDK version, and
+ * package provenance before replay or normalization. Throws on any missing or mismatched field.
+ */
+export function validateFormat2FixtureProvenance(
+  filePath: string,
+  rootDir: string,
+  f2: Format2FixtureFile,
+  expected: ExpectedFixtureProvenance,
+): void {
+  const rawRecord = f2 as unknown as Record<string, unknown>;
+  if ("protocol" in rawRecord && rawRecord.protocol !== undefined) {
+    if (typeof rawRecord.protocol !== "string" || rawRecord.protocol.trim() !== expected.protocol) {
+      throw new Error(
+        `Fixture provenance mismatch in ${filePath}: expected protocol="${expected.protocol}", got "${String(rawRecord.protocol)}"`,
+      );
+    }
+  }
+
+  const relParts = path.relative(rootDir, filePath).split(path.sep);
+  if (relParts[0] === "fixtures" && relParts.length >= 3 && relParts[1]) {
+    if (relParts[1] !== expected.protocol) {
+      throw new Error(
+        `Fixture provenance mismatch in ${filePath}: expected protocol="${expected.protocol}", got path protocol "${relParts[1]}"`,
+      );
+    }
+  }
+
+  const senderRaw = rawRecord.sender;
+  if (typeof senderRaw !== "object" || senderRaw === null || Array.isArray(senderRaw)) {
+    throw new Error(`Fixture provenance error in ${filePath}: missing sender metadata`);
+  }
+  const senderObj = senderRaw as Record<string, unknown>;
+  const actualId = typeof senderObj.id === "string" ? senderObj.id.trim() : "";
+  if (!actualId || actualId !== expected.senderId) {
+    throw new Error(
+      `Fixture provenance mismatch in ${filePath}: expected sender.id="${expected.senderId}", got "${actualId || String(senderObj.id ?? "")}"`,
+    );
+  }
+
+  const actualVersion = typeof senderObj.version === "string" ? senderObj.version.trim() : "";
+  if (!actualVersion || actualVersion !== expected.version) {
+    throw new Error(
+      `Fixture provenance mismatch in ${filePath}: expected sender.version="${expected.version}", got "${actualVersion || String(senderObj.version ?? "")}"`,
+    );
+  }
+
+  if (expected.packageName) {
+    const actualPackage = typeof senderObj.package === "string" ? senderObj.package.trim() : "";
+    if (!actualPackage || actualPackage !== expected.packageName) {
+      throw new Error(
+        `Fixture provenance mismatch in ${filePath}: expected sender.package="${expected.packageName}", got "${actualPackage || String(senderObj.package ?? "")}"`,
+      );
+    }
+  }
+}
+
+/**
+ * Loads and strictly validates every Format 2 capture fixture in `dir`.
+ * Fails closed (throwing with the exact file path) on any unreadable, unparseable, non-Format-2,
+ * structurally invalid, or provenance-mismatched capture file.
+ */
+export function loadFormat2FixturesFromDir(
+  dir: string,
+  provenance?: ExpectedFixtureProvenance,
+): readonly LoadedDiskFormat2Fixture[] {
+  const files = collectFormat2FixtureFiles(dir);
+  const loaded: LoadedDiskFormat2Fixture[] = [];
+
+  for (const filePath of files) {
+    let rawText: string;
+    try {
+      rawText = fs.readFileSync(filePath, "utf8");
+    } catch (err) {
+      throw new Error(
+        `Failed to read capture fixture ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawText) as unknown;
+    } catch (err) {
+      throw new Error(
+        `Malformed JSON in capture fixture ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    if (!isFormat2FixtureFile(parsed)) {
+      throw new Error(
+        `Invalid Format 2 capture fixture ${filePath}: expected format=2 and request object`,
+      );
+    }
+    if (typeof parsed.request.method !== "string" || parsed.request.method.trim().length === 0) {
+      throw new Error(`Invalid Format 2 capture fixture ${filePath}: missing request.method`);
+    }
+    if (typeof parsed.request.path !== "string" || parsed.request.path.trim().length === 0) {
+      throw new Error(`Invalid Format 2 capture fixture ${filePath}: missing request.path`);
+    }
+    if (typeof parsed.scenario !== "string" || parsed.scenario.trim().length === 0) {
+      throw new Error(`Invalid Format 2 capture fixture ${filePath}: missing scenario`);
+    }
+
+    if (provenance) {
+      validateFormat2FixtureProvenance(filePath, dir, parsed, provenance);
+    }
+
+    loaded.push({ filePath, fixture: parsed });
+  }
+
+  return loaded;
 }
 
 /**
@@ -370,35 +509,19 @@ export function replayFixtureDirThroughWorker(args: {
   readonly manifest: ProtocolHarness;
   readonly fixtureDir: string;
   readonly repoRoot: string;
+  readonly provenance?: ExpectedFixtureProvenance | undefined;
   readonly exec?: CommandExecutor | undefined;
 }): WorkerReplayResult {
-  const files = collectFormat2FixtureFiles(args.fixtureDir);
+  const loaded = loadFormat2FixturesFromDir(args.fixtureDir, args.provenance);
   const fixtures: {
     readonly id: string;
     readonly protocol: string;
     readonly raw: Format2FixtureFile;
-  }[] = [];
-
-  for (const filePath of files) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
-    } catch {
-      continue;
-    }
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      (parsed as { format?: unknown }).format !== 2
-    ) {
-      continue;
-    }
-    fixtures.push({
-      id: filePath,
-      protocol: args.manifest.protocol,
-      raw: parsed as Format2FixtureFile,
-    });
-  }
+  }[] = loaded.map(({ filePath, fixture }) => ({
+    id: filePath,
+    protocol: args.manifest.protocol,
+    raw: fixture,
+  }));
 
   if (fixtures.length === 0) {
     return {
