@@ -38,7 +38,17 @@ export interface DecodedRequest {
 
 /** Minimal event summary extracted from a decoded wire request before normalization. */
 export interface WireEvent {
+  /**
+   * Canonical client-issued wire event ID that the adapter must preserve as `event_id`.
+   * Omit when the wire record carries no canonical ID so Layer 1 expects a generated `h1:`/`r1:` ID.
+   */
   readonly id?: string | undefined;
+  /**
+   * Optional transport/recorder-only correlation ID used by recorders for resend, attempt, and
+   * origin tracking when a wire record has no canonical `event_id`. Ignored by Layer 1 canonical
+   * event-ID preservation checks.
+   */
+  readonly correlationId?: string | undefined;
   readonly kind?: string | undefined;
   readonly name?: string | undefined;
 }

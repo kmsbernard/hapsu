@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { describe, expect, it } from "vitest";
+import { inspectRequestWithManifest } from "../../poc/5/rn-recorder/recorder/lib.ts";
 import {
   bytesToBase64,
   bytesToUtf8,
@@ -131,6 +132,10 @@ describe("Issue #123 — Mixpanel harness replay & oracle prep", () => {
             ev.id,
             `${rel} must not use $mp_event_id as preservable WireEvent.id`,
           ).toBeUndefined();
+          expect(
+            ev.correlationId,
+            `${rel} must still expose $mp_event_id as recorder correlationId`,
+          ).toBeTruthy();
         }
 
         const makeRows = (country: string) =>
@@ -317,6 +322,118 @@ describe("Issue #123 — Mixpanel harness replay & oracle prep", () => {
       expect(
         revenuecatManifest.wire.events(await revenuecatManifest.wire.decode(rcReq), rcReq)[0]?.id,
       ).toBe("rc-id-1");
+    });
+
+    it("separates canonical WireEvent.id from recorder correlationId and preserves RN recorder correlation across iOS, Android, and JS wire formats", async () => {
+      const payload = [
+        {
+          event: "resent_probe",
+          properties: { token: mixpanelManifest.wire.fakeKeys["rn-ios"], distinct_id: "u-1" },
+          $mp_metadata: { $mp_event_id: "ev-origin-pin" },
+        },
+      ];
+      const jsonText = JSON.stringify(payload);
+      const wireCases: readonly {
+        readonly label: string;
+        readonly contentType: string;
+        readonly body: Buffer;
+      }[] = [
+        {
+          label: "ios-json",
+          contentType: "application/json",
+          body: Buffer.from(jsonText, "utf8"),
+        },
+        {
+          label: "android-base64-form",
+          contentType: "application/x-www-form-urlencoded",
+          body: Buffer.from(
+            `data=${encodeURIComponent(bytesToBase64(utf8ToBytes(jsonText)))}`,
+            "utf8",
+          ),
+        },
+        {
+          label: "js-plain-form",
+          contentType: "application/x-www-form-urlencoded",
+          body: Buffer.from(`data=${encodeURIComponent(jsonText)}`, "utf8"),
+        },
+      ];
+
+      for (const tc of wireCases) {
+        const wireReq: RawRequest = {
+          method: "POST",
+          path: "/track/",
+          query: "ip=1",
+          headers: { "content-type": tc.contentType },
+          body: new Uint8Array(tc.body),
+        };
+        const decoded = await mixpanelManifest.wire.decode(wireReq);
+        const evs = mixpanelManifest.wire.events(decoded, wireReq);
+        expect(evs, tc.label).toHaveLength(1);
+        expect(evs[0]?.id, tc.label).toBeUndefined();
+        expect(evs[0]?.correlationId, tc.label).toBe("ev-origin-pin");
+
+        const inspected = await inspectRequestWithManifest(
+          {
+            method: "POST",
+            path: "/track/",
+            query: "ip=1",
+            headers: { "content-type": tc.contentType },
+            wire: tc.body,
+          },
+          mixpanelManifest,
+          "ingest",
+        );
+        expect(inspected.info.eventIds, tc.label).toEqual(["ev-origin-pin"]);
+      }
+
+      // When both canonical $insert_id and $mp_event_id exist, canonical id wins for recorder eventIds.
+      const bothBody = Buffer.from(
+        JSON.stringify([
+          {
+            event: "both_ids",
+            properties: { token: "tok", $insert_id: "canon-insert-1" },
+            $mp_metadata: { $mp_event_id: "meta-fallback-1" },
+          },
+        ]),
+        "utf8",
+      );
+      const bothInspected = await inspectRequestWithManifest(
+        {
+          method: "POST",
+          path: "/track/",
+          query: "",
+          headers: { "content-type": "application/json" },
+          wire: bothBody,
+        },
+        mixpanelManifest,
+        "ingest",
+      );
+      expect(bothInspected.info.eventIds).toEqual(["canon-insert-1"]);
+
+      // RN /engage and /groups also expose $mp_event_id via correlationId without setting canonical id.
+      for (const route of ["/engage/", "/groups/"] as const) {
+        const body = Buffer.from(
+          JSON.stringify([
+            {
+              $token: "tok",
+              $distinct_id: "u-1",
+              $set: { plan: "pro" },
+              $mp_metadata: { $mp_event_id: `meta-${route.slice(1, -1)}` },
+            },
+          ]),
+          "utf8",
+        );
+        const req: RawRequest = {
+          method: "POST",
+          path: route,
+          query: "",
+          headers: { "content-type": "application/json" },
+          body: new Uint8Array(body),
+        };
+        const evs = mixpanelManifest.wire.events(await mixpanelManifest.wire.decode(req), req);
+        expect(evs[0]?.id, route).toBeUndefined();
+        expect(evs[0]?.correlationId, route).toBe(`meta-${route.slice(1, -1)}`);
+      }
     });
   });
 

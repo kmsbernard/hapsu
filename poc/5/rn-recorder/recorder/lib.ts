@@ -341,6 +341,21 @@ function extractOsAndProbes(json: unknown): { probeIds: string[]; osName: string
   return { probeIds, osName };
 }
 
+/**
+ * Extracts recorder correlation IDs from decoded wire events, preferring canonical `id` and
+ * falling back to transport-only `correlationId` when a wire record has no canonical event_id.
+ */
+export function extractRecorderEventIds(
+  wireEvents: readonly {
+    readonly id?: string | undefined;
+    readonly correlationId?: string | undefined;
+  }[],
+): string[] {
+  return wireEvents
+    .map((e) => e.id ?? e.correlationId)
+    .filter((id): id is string => typeof id === "string" && id.length > 0);
+}
+
 /** Manifest-driven async inspection: decodes via `manifest.wire.decode` & extracts events via `manifest.wire.events`. */
 export async function inspectRequestWithManifest(
   raw: RawRequest,
@@ -359,7 +374,7 @@ export async function inspectRequestWithManifest(
     };
   }
   const wireEvents = manifest.wire.events(decoded, wireReq);
-  const eventIds = wireEvents.map((e) => e.id).filter((id): id is string => typeof id === "string");
+  const eventIds = extractRecorderEventIds(wireEvents);
   const eventNames = wireEvents.map((e) => e.name ?? (e.kind ? `(${e.kind})` : "?"));
   return {
     decoded,

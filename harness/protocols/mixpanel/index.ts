@@ -252,14 +252,25 @@ function defaultExpect(request: RawRequest): Partial<FixtureExpect> | undefined 
   };
 }
 
+function extractMpEventId(rec: Record<string, unknown>): string | undefined {
+  const meta =
+    typeof rec.$mp_metadata === "object" && rec.$mp_metadata !== null
+      ? (rec.$mp_metadata as Record<string, unknown>)
+      : null;
+  if (!meta || typeof meta.$mp_event_id !== "string") return undefined;
+  return meta.$mp_event_id.trim().length > 0 ? meta.$mp_event_id : undefined;
+}
+
 function events(decoded: DecodedRequest, request: RawRequest): readonly WireEvent[] {
   const records = asArray(decoded.json);
   const path = request.path.replace(/\/$/, "");
   const out: WireEvent[] = [];
 
   if (path === "/engage") {
-    for (const _rec of records) {
+    for (const rec of records) {
+      const correlationId = extractMpEventId(rec);
       out.push({
+        ...(correlationId !== undefined ? { correlationId } : {}),
         kind: "set_profile",
         name: "$engage",
       });
@@ -268,8 +279,10 @@ function events(decoded: DecodedRequest, request: RawRequest): readonly WireEven
   }
 
   if (path === "/groups") {
-    for (const _rec of records) {
+    for (const rec of records) {
+      const correlationId = extractMpEventId(rec);
       out.push({
+        ...(correlationId !== undefined ? { correlationId } : {}),
         kind: "group",
         name: "$groups",
       });
@@ -294,14 +307,16 @@ function events(decoded: DecodedRequest, request: RawRequest): readonly WireEven
             : eventName === "$mp_page_view"
               ? "screen"
               : "track";
-    // Per spec 6.3, only `$insert_id` is a client-issued event_id; `$mp_metadata.$mp_event_id`
-    // is never preserved (RN rows receive deterministic `h1:` IDs from content + time instead).
+    // Per spec 6.3, only `$insert_id` is a canonical client-issued event_id; `$mp_metadata.$mp_event_id`
+    // is exposed only as a transport/recorder `correlationId` (RN rows receive `h1:` event IDs).
     const id =
       typeof props.$insert_id === "string" && props.$insert_id.trim().length > 0
         ? props.$insert_id
         : undefined;
+    const correlationId = extractMpEventId(rec);
     out.push({
       ...(id !== undefined ? { id } : {}),
+      ...(correlationId !== undefined ? { correlationId } : {}),
       kind,
       name: eventName,
     });
