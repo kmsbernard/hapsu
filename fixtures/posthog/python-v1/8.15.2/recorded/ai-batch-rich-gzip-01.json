@@ -1,0 +1,40 @@
+{
+  "format": 2,
+  "scenario": "ai-batch-rich-gzip",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "python-v1",
+    "package": "posthog",
+    "version": "8.15.2"
+  },
+  "received_at": "2026-12-09T09:13:12.988Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/i/v1/ai/events",
+    "query": "",
+    "headers": {
+      "user-agent": "posthog-python/8.15.2",
+      "content-type": "application/json",
+      "authorization": "Bearer phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00",
+      "posthog-sdk-info": "posthog-python/8.15.2",
+      "posthog-attempt": "1",
+      "posthog-request-id": "01a25a14-0c1a-73db-a288-b58862a3717d",
+      "posthog-request-timestamp": "2026-12-09T09:13:12.986945+00:00",
+      "content-encoding": "gzip"
+    },
+    "body_base64": "H4sIAKgbGWsC/32QQWvEIBSE/0qQ3lqDmk02ybXn0kJ7KJQiJnmbSDcqahbaJf+96i5seunRb+aNw5xRb0F4GLjwqM0QI6zClGHSvJGmpUVLWd7UVd3U94S0hKCHDHXC91Mwf5wRnECluzsh+QgKrPBSq+haFjlEhR7IQOuS4aELueWe1bgpih4zUR52O7qrCjFE/yCdl6r3/HJmJnyi2Mp+wuOPNHhxYKPNyxmcF7P5p21VVre22sRGLtjPa3gaqw1YLyGR1HvWAxxj3IxpvIhMKrN47vUXpFPKrlwv/o9QRG6+/aQVt4uK7WLS40tCaKOewLo4TVCLnNKclknVMQU9iT57fs3er2hrZvuc5Zde0vGwQtAC93aByEbQ0vAwnuiOsOFH2aUZtQu/j9jc+gRlm1+HJjlD6/q5/gI2PxqhDQIAAA==",
+    "body_text": "{\"created_at\": \"2026-12-09T09:13:12.986898+00:00\", \"batch\": [{\"event\": \"$ai_generation\", \"uuid\": \"1f0d1852-db12-5728-933c-2a5f441463ad\", \"distinct_id\": \"ph-v1-rich-gzip-user\", \"timestamp\": \"2026-12-09T09:13:12.986656+00:00\", \"options\": {}, \"properties\": {\"$ai_model\": \"m-1\", \"$ai_input_tokens\": 12, \"$ai_output_tokens\": 3, \"$python_runtime\": \"CPython\", \"$python_version\": \"3.11.15\", \"$os\": \"Mac OS X\", \"$os_version\": \"27.2.1\", \"$is_server\": true, \"$geoip_disable\": true, \"$lib\": \"posthog-python\", \"$lib_version\": \"8.15.2\"}}]}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "results": {}
+    }
+  }
+}

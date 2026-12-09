@@ -1,0 +1,39 @@
+{
+  "format": 2,
+  "scenario": "ai-batch-rich-plain",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "node-v1",
+    "package": "posthog-node",
+    "version": "6.8.3"
+  },
+  "received_at": "2026-12-09T09:15:23.637Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/i/v1/ai/events",
+    "query": "",
+    "headers": {
+      "content-type": "application/json",
+      "authorization": "Bearer phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00",
+      "posthog-sdk-info": "posthog-node/6.8.3",
+      "posthog-attempt": "1",
+      "posthog-request-id": "01a25a16-0a73-722b-bb20-8eb700426b72",
+      "posthog-request-timestamp": "2026-12-09T09:15:23.635Z",
+      "user-agent": "posthog-node/6.8.3"
+    },
+    "body_base64": "eyJjcmVhdGVkX2F0IjoiMjAyNi0xMi0wOVQwOToxNToyMy42MzVaIiwiYmF0Y2giOlt7ImV2ZW50IjoiJGFpX2dlbmVyYXRpb24iLCJ1dWlkIjoiOWU1ZGUyZDctMWNmNi01NzgwLWJlYWMtZmU2MGQ3ZDI2ZDU0IiwiZGlzdGluY3RfaWQiOiJub2RlLXYxLXJpY2gtcGxhaW4tdXNlciIsInRpbWVzdGFtcCI6IjIwMjYtMTItMDlUMDk6MTU6MjMuNjMxWiIsIm9wdGlvbnMiOnt9LCJwcm9wZXJ0aWVzIjp7IiRhaV9tb2RlbCI6Im0tMSIsIiRhaV9pbnB1dF90b2tlbnMiOjEyLCIkYWlfb3V0cHV0X3Rva2VucyI6MywiJGlzX3NlcnZlciI6dHJ1ZSwiJGdlb2lwX2Rpc2FibGUiOnRydWUsIiRsaWIiOiJwb3N0aG9nLW5vZGUiLCIkbGliX3ZlcnNpb24iOiI2LjguMyJ9fV19",
+    "body_text": "{\"created_at\":\"2026-12-09T09:15:23.635Z\",\"batch\":[{\"event\":\"$ai_generation\",\"uuid\":\"9e5de2d7-1cf6-5780-beac-fe60d7d26d54\",\"distinct_id\":\"node-v1-rich-plain-user\",\"timestamp\":\"2026-12-09T09:15:23.631Z\",\"options\":{},\"properties\":{\"$ai_model\":\"m-1\",\"$ai_input_tokens\":12,\"$ai_output_tokens\":3,\"$is_server\":true,\"$geoip_disable\":true,\"$lib\":\"posthog-node\",\"$lib_version\":\"6.8.3\"}}]}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "results": {}
+    }
+  }
+}

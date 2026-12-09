@@ -31,6 +31,7 @@ function concretePath(pattern: string): string {
 const SEGMENT_OK = { success: true };
 const SEGMENT_SETTINGS = { integrations: { "Segment.io": {} } };
 const POSTHOG_OK = { status: 1 };
+const POSTHOG_V1_OK = { results: {} };
 const POSTHOG_REMOTE_CONFIG = {
   supportedCompression: ["gzip", "gzip-js"],
   hasFeatureFlags: false,
@@ -270,6 +271,65 @@ const BB21DA4_STUB_ROUTES: readonly {
   },
 ];
 
+/**
+ * PostHog Capture v1 stub routes added in #63 (H14): analytics + AI lanes (with and without
+ * trailing slash) and their OPTIONS preflight answers.
+ */
+const POSTHOG_CAPTURE_V1_STUB_ROUTES: readonly {
+  readonly protocol: string;
+  readonly method: string;
+  readonly path: string;
+  readonly status: number;
+  readonly body: unknown;
+}[] = [
+  {
+    protocol: "posthog",
+    method: "POST",
+    path: "/i/v1/analytics/events",
+    status: 200,
+    body: POSTHOG_V1_OK,
+  },
+  {
+    protocol: "posthog",
+    method: "POST",
+    path: "/i/v1/analytics/events/",
+    status: 200,
+    body: POSTHOG_V1_OK,
+  },
+  {
+    protocol: "posthog",
+    method: "POST",
+    path: "/i/v1/ai/events",
+    status: 200,
+    body: POSTHOG_V1_OK,
+  },
+  {
+    protocol: "posthog",
+    method: "POST",
+    path: "/i/v1/ai/events/",
+    status: 200,
+    body: POSTHOG_V1_OK,
+  },
+  {
+    protocol: "posthog",
+    method: "OPTIONS",
+    path: "/i/v1/analytics/events",
+    status: 204,
+    body: null,
+  },
+  {
+    protocol: "posthog",
+    method: "OPTIONS",
+    path: "/i/v1/analytics/events/",
+    status: 204,
+    body: null,
+  },
+  { protocol: "posthog", method: "OPTIONS", path: "/i/v1/ai/events", status: 204, body: null },
+  { protocol: "posthog", method: "OPTIONS", path: "/i/v1/ai/events/", status: 204, body: null },
+];
+
+const EXPECTED_STUB_ROUTES = [...BB21DA4_STUB_ROUTES, ...POSTHOG_CAPTURE_V1_STUB_ROUTES];
+
 function wireOf(stubResponses: readonly StubResponse[]): WireSpec {
   return { stubResponses } as WireSpec;
 }
@@ -328,9 +388,9 @@ function withoutMatch(stubs: readonly StubResponse[]): StubResponse[] {
 }
 
 describe("request-aware stub lookup (H17)", () => {
-  it("three-argument lookup matches the bb21da4 stub answers", () => {
+  it("three-argument lookup matches the bb21da4 stub answers and Capture v1 additions", () => {
     const manifests = new Map(BUILTIN_PROTOCOLS.map((manifest) => [manifest.protocol, manifest]));
-    for (const row of BB21DA4_STUB_ROUTES) {
+    for (const row of EXPECTED_STUB_ROUTES) {
       const manifest = manifests.get(row.protocol);
       expect(manifest, row.protocol).toBeDefined();
       if (!manifest) continue;
@@ -340,7 +400,7 @@ describe("request-aware stub lookup (H17)", () => {
       expect(got?.body, label).toEqual(row.body);
     }
 
-    const golden = BB21DA4_STUB_ROUTES.map(
+    const golden = EXPECTED_STUB_ROUTES.map(
       (row) => `${row.protocol} ${row.method} ${row.path}`,
     ).sort();
     const current: string[] = [];

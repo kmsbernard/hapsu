@@ -60,6 +60,10 @@ def current_protocol() -> Optional[str]:
     return os.environ.get("HAPSU_CONTRACT_PROTOCOL") or None
 
 
+def current_sender() -> Optional[str]:
+    return os.environ.get("HAPSU_CONTRACT_SENDER") or None
+
+
 def run_mode() -> str:
     return os.environ.get("HAPSU_CONTRACT_MODE", "faults")
 
@@ -83,9 +87,15 @@ def _call(method: str, path: str, body: Any = None) -> Any:
         return json.loads(res.read())
 
 
-def info(protocol: Optional[str] = None) -> dict:
+def info(protocol: Optional[str] = None, sender: Optional[str] = None) -> dict:
     proto = protocol or current_protocol()
-    qs = f"?{urllib.parse.urlencode({'protocol': proto})}" if proto else ""
+    snd = sender or current_sender()
+    params: dict[str, str] = {}
+    if proto:
+        params["protocol"] = proto
+    if snd:
+        params["sender"] = snd
+    qs = f"?{urllib.parse.urlencode(params)}" if params else ""
     return _call("GET", f"/info{qs}")
 
 
@@ -111,6 +121,7 @@ def open_proxy(
     plan: Optional[list[dict]] = None,
     ingest_only_plan: bool = True,
     protocol: Optional[str] = None,
+    sender: Optional[str] = None,
     tls: Optional[bool] = None,
 ) -> Proxy:
     body: dict[str, Any] = {
@@ -119,8 +130,11 @@ def open_proxy(
         "ingest_only_plan": ingest_only_plan,
     }
     proto = protocol or current_protocol()
+    snd = sender or current_sender()
     if proto:
         body["protocol"] = proto
+    if snd:
+        body["sender"] = snd
     if tls is not None:
         body["tls"] = tls
     res = _call("POST", "/proxies", body)
@@ -512,15 +526,19 @@ def write_format2_fixture(
     sender: dict[str, Any],
     upstream: str,
     expect: Optional[dict[str, Any]] = None,
+    extra_headers: Optional[list[str]] = None,
 ) -> pathlib.Path:
     """Writes one proxy-recorded request in Format 2 (§7.1) with consistent scrubbed bytes."""
     import gzip as gzip_mod
 
     directory.mkdir(parents=True, exist_ok=True)
+    allowed_headers = FIXTURE_HEADER_ALLOWLIST | frozenset(
+        h.lower() for h in (extra_headers or [])
+    )
     headers = {
         k.lower(): v
         for k, v in request["headers"].items()
-        if k.lower() in FIXTURE_HEADER_ALLOWLIST
+        if k.lower() in allowed_headers
     }
     received_at = (
         datetime.fromtimestamp(request["at"] / 1000, tz=timezone.utc)

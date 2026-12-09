@@ -8,6 +8,14 @@ export const pythonUvRuntime: Runtime = {
   registry: "pypi",
 };
 
+export const nodeRuntime: Runtime = {
+  id: "node",
+  kind: "sdk",
+  automated: true,
+  description: "Node.js SDK driver executed via Node against the local recorder proxy",
+  registry: "npm",
+};
+
 export const webPlaywrightRuntime: Runtime = {
   id: "web-playwright",
   kind: "sdk",
@@ -33,6 +41,7 @@ export const vendorWebhookRuntime: Runtime = {
 
 export const BUILTIN_RUNTIMES: readonly Runtime[] = [
   pythonUvRuntime,
+  nodeRuntime,
   webPlaywrightRuntime,
   rnExpoRuntime,
   vendorWebhookRuntime,

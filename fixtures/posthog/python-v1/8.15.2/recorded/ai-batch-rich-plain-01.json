@@ -1,0 +1,39 @@
+{
+  "format": 2,
+  "scenario": "ai-batch-rich-plain",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "python-v1",
+    "package": "posthog",
+    "version": "8.15.2"
+  },
+  "received_at": "2026-12-09T09:13:12.972Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "POST",
+    "path": "/i/v1/ai/events",
+    "query": "",
+    "headers": {
+      "user-agent": "posthog-python/8.15.2",
+      "content-type": "application/json",
+      "authorization": "Bearer phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00",
+      "posthog-sdk-info": "posthog-python/8.15.2",
+      "posthog-attempt": "1",
+      "posthog-request-id": "01a25a14-0c0a-7a92-92dc-770ca00ba33b",
+      "posthog-request-timestamp": "2026-12-09T09:13:12.970580+00:00"
+    },
+    "body_base64": "eyJjcmVhdGVkX2F0IjogIjIwMjYtMTItMDlUMDk6MTM6MTIuOTcwNTQ3KzAwOjAwIiwgImJhdGNoIjogW3siZXZlbnQiOiAiJGFpX2dlbmVyYXRpb24iLCAidXVpZCI6ICIwNzNkNzk2Yi1mMTcyLTVkNTAtYmUyZC0wYWFkYjA5YjRjZDUiLCAiZGlzdGluY3RfaWQiOiAicGgtdjEtcmljaC1wbGFpbi11c2VyIiwgInRpbWVzdGFtcCI6ICIyMDI2LTEyLTA5VDA5OjEzOjEyLjk3MDI5MCswMDowMCIsICJvcHRpb25zIjoge30sICJwcm9wZXJ0aWVzIjogeyIkYWlfbW9kZWwiOiAibS0xIiwgIiRhaV9pbnB1dF90b2tlbnMiOiAxMiwgIiRhaV9vdXRwdXRfdG9rZW5zIjogMywgIiRweXRob25fcnVudGltZSI6ICJDUHl0aG9uIiwgIiRweXRob25fdmVyc2lvbiI6ICIzLjExLjE1IiwgIiRvcyI6ICJNYWMgT1MgWCIsICIkb3NfdmVyc2lvbiI6ICIyNy4yLjEiLCAiJGlzX3NlcnZlciI6IHRydWUsICIkZ2VvaXBfZGlzYWJsZSI6IHRydWUsICIkbGliIjogInBvc3Rob2ctcHl0aG9uIiwgIiRsaWJfdmVyc2lvbiI6ICI4LjE1LjIifX1dfQ==",
+    "body_text": "{\"created_at\": \"2026-12-09T09:13:12.970547+00:00\", \"batch\": [{\"event\": \"$ai_generation\", \"uuid\": \"073d796b-f172-5d50-be2d-0aadb09b4cd5\", \"distinct_id\": \"ph-v1-rich-plain-user\", \"timestamp\": \"2026-12-09T09:13:12.970290+00:00\", \"options\": {}, \"properties\": {\"$ai_model\": \"m-1\", \"$ai_input_tokens\": 12, \"$ai_output_tokens\": 3, \"$python_runtime\": \"CPython\", \"$python_version\": \"3.11.15\", \"$os\": \"Mac OS X\", \"$os_version\": \"27.2.1\", \"$is_server\": true, \"$geoip_disable\": true, \"$lib\": \"posthog-python\", \"$lib_version\": \"8.15.2\"}}]}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "results": {}
+    }
+  }
+}
