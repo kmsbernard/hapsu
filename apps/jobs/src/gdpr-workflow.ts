@@ -449,7 +449,7 @@ export async function abortInRollback(
       log("jobs.gdpr.commit_quarantined", { batch: batchId, report: result.report });
       return; // plan reconciles the catalog before any file GC or compaction restoration
     }
-    log("jobs.gdpr.aborted", { batch: batchId, report: result.report });
+    log("jobs.gdpr.aborted", { instanceId: owner, batch: batchId, report: result.report });
   } finally {
     try {
       await runner.stop();

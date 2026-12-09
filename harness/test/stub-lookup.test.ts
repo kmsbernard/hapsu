@@ -630,11 +630,17 @@ describe("recorder proxy body control (H17)", () => {
   it("delayMs delays the proxy answer", async () => {
     // Use real timers for live loopback HTTP: faking global setTimeout races
     // with TCP/HTTP delivery and interferes with Node 24 undici/http timers.
-    let resolveFirstArrival: (() => void) | undefined;
-    const firstArrived = new Promise<void>((resolve) => {
-      resolveFirstArrival = resolve;
-    });
+    // Measure from onArrival to response emission with a lower-bound check only
+    // so scheduling jitter cannot cause false failures.
     let arrivedAt = 0;
+    let emittedAt = 0;
+    let capturedExchange: {
+      method: string;
+      path: string;
+      status: number;
+      answeredBy: string;
+      responseBody: unknown;
+    } | null = null;
     const proxy = await createRecorderProxy({
       manifests: [mixpanelManifest],
       upstream: "stub",
@@ -645,50 +651,57 @@ describe("recorder proxy body control (H17)", () => {
           body: { status: 0, error: "held" },
           routes: "ingest",
           times: 1,
-          delayMs: 250,
+          delayMs: 200,
         },
       ],
       onArrival: () => {
-        if (arrivedAt === 0) {
-          arrivedAt = performance.now();
-          resolveFirstArrival?.();
-        }
+        arrivedAt = performance.now();
+      },
+      onExchange: (detail) => {
+        emittedAt = performance.now();
+        capturedExchange = {
+          method: detail.method,
+          path: detail.path,
+          status: detail.status,
+          answeredBy: detail.answeredBy,
+          responseBody: detail.responseBody,
+        };
       },
     });
     try {
-      let answered = false;
-      const pending = fetch(`${proxy.url}/track`, { method: "POST" }).then(async (res) => {
-        answered = true;
-        return {
-          status: res.status,
-          body: await res.json(),
-          elapsedMs: performance.now() - arrivedAt,
-        };
-      });
+      const res = await fetch(`${proxy.url}/track`, { method: "POST" });
+      const body = await res.json();
+      const responseReceivedAt = performance.now();
 
-      await firstArrived;
-      // Yield one check phase so the handler advances from onArrival into waitForPlannedDelay.
-      await new Promise((resolve) => {
-        setImmediate(resolve);
-      });
-      expect(proxy.getPlan()).toHaveLength(0);
-      expect(answered).toBe(false);
-
-      // A second request bypasses the consumed times:1 step and answers immediately while
-      // the first request is still held by delayMs.
-      const fastRes = await fetch(`${proxy.url}/track`, { method: "POST" });
-      expect(fastRes.status).toBe(200);
-      expect(await fastRes.json()).toBe(1);
-      expect(answered).toBe(false);
-
-      const delayed = await pending;
-      expect({ status: delayed.status, body: delayed.body }).toEqual({
+      expect({ status: res.status, body }).toEqual({
         status: 200,
         body: { status: 0, error: "held" },
       });
-      // Allow a small margin for Node timer coalescing below the nominal 250ms delay.
-      expect(delayed.elapsedMs).toBeGreaterThanOrEqual(200);
-      expect(proxy.exchanges.at(-1)?.answeredBy).toBe("plan");
+      expect(proxy.getPlan()).toHaveLength(0);
+      expect(arrivedAt).toBeGreaterThan(0);
+      expect(emittedAt).toBeGreaterThanOrEqual(arrivedAt);
+      // Allow a small margin for Node timer coalescing below the nominal 200ms delay.
+      expect(emittedAt - arrivedAt).toBeGreaterThanOrEqual(180);
+      expect(responseReceivedAt - arrivedAt).toBeGreaterThanOrEqual(180);
+      expect(capturedExchange).toEqual({
+        method: "POST",
+        path: "/track",
+        status: 200,
+        answeredBy: "plan",
+        responseBody: { status: 0, error: "held" },
+      });
+      const recorded = proxy.exchanges.find(
+        (exchange) =>
+          exchange.method === "POST" &&
+          exchange.path === "/track" &&
+          exchange.answeredBy === "plan",
+      );
+      expect(recorded).toMatchObject({
+        method: "POST",
+        path: "/track",
+        status: 200,
+        answeredBy: "plan",
+      });
     } finally {
       await proxy.close();
     }

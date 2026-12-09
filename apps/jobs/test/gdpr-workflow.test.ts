@@ -448,7 +448,7 @@ describe("GdprWorkflow", () => {
         "--rollback",
       ]);
       expect(fake.running).toBe(false);
-      expect(logged()).toContain('"event":"jobs.gdpr.aborted"');
+      expect(loggedFor(id)).toContain('"event":"jobs.gdpr.aborted"');
       expect(logged()).toContain("GdprError: boom");
     });
 
@@ -860,6 +860,7 @@ describe("GdprWorkflow", () => {
       });
       expect(loggedFor("gdpr-import-wait-ok")).toContain('"event":"jobs.gdpr.import_lease_wait"');
       expect(loggedFor("gdpr-import-wait-ok")).not.toContain("jobs.gdpr.aborted");
+      expect(logged()).not.toContain("jobs.gdpr.aborted");
     });
 
     // Drives MAX_IMPORT_LEASE_WAITS (30) durable plan + sleep steps (69 total steps)
