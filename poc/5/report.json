@@ -1,0 +1,3229 @@
+{
+  "poc": "poc-5",
+  "task_id": "P6",
+  "mode": "live",
+  "generated_at": "2026-12-09T01:53:46.562Z",
+  "verdict": "PASS",
+  "criteria": {
+    "retry_matrix": {
+      "status": "PASS",
+      "code": "RETRY_MATRIX_COMPLETE",
+      "summary": "All 4 SDKs (6 platform profiles) verified across 400, 401, 413, 429, 429+Retry-After, 503 with 0 duplicate deliveries.",
+      "details": {
+        "required_statuses": ["400", "401", "413", "429", "429+Retry-After", "503"],
+        "sdks": [
+          {
+            "sdk": "segment-rn-android",
+            "package_name": "@segment/analytics-react-native",
+            "version": "2.24.2",
+            "platform": "android",
+            "source_file": "poc/5/rn-recorder/results/segment-analytics-react-native-2.24.2-android.json",
+            "required_statuses_covered": true,
+            "statuses": {
+              "400": {
+                "status_key": "400",
+                "attempts": 1,
+                "outcome": "dropped_first_attempt",
+                "delays_s": [],
+                "survived_restart": false,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "401": {
+                "status_key": "401",
+                "attempts": 1,
+                "outcome": "dropped_first_attempt",
+                "delays_s": [],
+                "survived_restart": false,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "413": {
+                "status_key": "413",
+                "attempts": 1,
+                "outcome": "dropped_first_attempt",
+                "delays_s": [],
+                "survived_restart": false,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "429": {
+                "status_key": "429",
+                "attempts": 7,
+                "outcome": "kept_until_recovery",
+                "delays_s": [90.1, 60.04, 60.03, 60.04, 81.61, 60.02],
+                "survived_restart": true,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              },
+              "503": {
+                "status_key": "503",
+                "attempts": 12,
+                "outcome": "kept_until_recovery",
+                "delays_s": [
+                  30.03, 30.03, 30.04, 30.02, 30.03, 30.04, 60.06, 111.66, 30.03, 30.02, 30.04
+                ],
+                "survived_restart": true,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              },
+              "429+Retry-After": {
+                "status_key": "429+Retry-After",
+                "attempts": 15,
+                "outcome": "kept_until_recovery",
+                "delays_s": [
+                  30.04, 30.03, 30.02, 30.01, 30.02, 30.01, 30.02, 30.02, 30.02, 30.01, 51.8, 30.02,
+                  30.03, 30.02
+                ],
+                "survived_restart": true,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              },
+              "network error": {
+                "status_key": "network error",
+                "attempts": 23,
+                "outcome": "kept_until_recovery",
+                "delays_s": [
+                  30.04, 0.01, 30.02, 0.01, 30.01, 0.01, 30, 0.01, 30.01, 0.01, 30, 0.01, 60.03,
+                  0.01, 112.13, 0.01, 30.02, 0.01, 30.03, 0.01, 30.03, 0.01
+                ],
+                "survived_restart": true,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              }
+            },
+            "long_401": {
+              "verdict": "gave_up",
+              "idle_attempts": 0,
+              "idle_duration_s": 0,
+              "probe_deliveries_after_recovery": 0
+            }
+          },
+          {
+            "sdk": "segment-rn-ios",
+            "package_name": "@segment/analytics-react-native",
+            "version": "2.24.2",
+            "platform": "ios",
+            "source_file": "poc/5/rn-recorder/results/segment-analytics-react-native-2.24.2-ios.json + poc/5/rn-recorder/results/ios-retry-20261129/segment-analytics-react-native-2.24.2-ios.json",
+            "required_statuses_covered": true,
+            "statuses": {
+              "400": {
+                "status_key": "400",
+                "attempts": 1,
+                "outcome": "dropped_first_attempt",
+                "delays_s": [],
+                "survived_restart": false,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "401": {
+                "status_key": "401",
+                "attempts": 1,
+                "outcome": "dropped_first_attempt",
+                "delays_s": [],
+                "survived_restart": false,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "413": {
+                "status_key": "413",
+                "attempts": 1,
+                "outcome": "dropped_first_attempt",
+                "delays_s": [],
+                "survived_restart": false,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "429": {
+                "status_key": "429",
+                "attempts": 8,
+                "outcome": "kept_until_recovery",
+                "delays_s": [60.02, 60.02, 60.04, 60.02, 60.02, 56.7, 60.01],
+                "survived_restart": true,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              },
+              "503": {
+                "status_key": "503",
+                "attempts": 12,
+                "outcome": "kept_until_recovery",
+                "delays_s": [30.01, 30, 30.01, 30, 30.02, 30, 60.03, 116.92, 30.02, 30.01, 30.02],
+                "survived_restart": true,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              },
+              "429+Retry-After": {
+                "status_key": "429+Retry-After",
+                "attempts": 15,
+                "outcome": "kept_until_recovery",
+                "delays_s": [
+                  29.99, 30.01, 30.02, 30.01, 30.02, 30.02, 30, 30.02, 30, 30.02, 56.94, 30.01, 30,
+                  30.01
+                ],
+                "survived_restart": true,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              },
+              "network error": {
+                "status_key": "network error",
+                "attempts": 12,
+                "outcome": "kept_until_recovery",
+                "delays_s": [
+                  30.01, 30, 30.01, 30, 30.02, 30.01, 60.01, 116.53, 30.02, 30.02, 30.01
+                ],
+                "survived_restart": true,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              }
+            },
+            "long_401": null
+          },
+          {
+            "sdk": "posthog-rn-android",
+            "package_name": "posthog-react-native",
+            "version": "4.87.3",
+            "platform": "android",
+            "source_file": "poc/5/rn-recorder/results/posthog-react-native-4.87.3-android.json",
+            "required_statuses_covered": true,
+            "statuses": {
+              "400": {
+                "status_key": "400",
+                "attempts": 1,
+                "outcome": "dropped_first_attempt",
+                "delays_s": [],
+                "survived_restart": false,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "401": {
+                "status_key": "401",
+                "attempts": 1,
+                "outcome": "dropped_first_attempt",
+                "delays_s": [],
+                "survived_restart": false,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "413": {
+                "status_key": "413",
+                "attempts": 8,
+                "outcome": "batch_halved_then_dropped",
+                "delays_s": [0, 0, 0.01, 322.23, 0.01, 0.01, 0],
+                "survived_restart": true,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              },
+              "429": {
+                "status_key": "429",
+                "attempts": 4,
+                "outcome": "retried_then_dropped",
+                "delays_s": [3.03, 3.03, 3.03],
+                "survived_restart": false,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "503": {
+                "status_key": "503",
+                "attempts": 4,
+                "outcome": "retried_then_dropped",
+                "delays_s": [3.04, 3.04, 3.03],
+                "survived_restart": false,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "429+Retry-After": {
+                "status_key": "429+Retry-After",
+                "attempts": 4,
+                "outcome": "retried_then_dropped",
+                "delays_s": [3.03, 3.03, 3.03, 322.83, 3.04, 3.04, 3.03],
+                "survived_restart": false,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0,
+                "notes": "8 HTTP attempts across two separate batches (4 attempts each ~3 s apart, ignoring Retry-After); no single probe survived restart."
+              },
+              "network error": {
+                "status_key": "network error",
+                "attempts": 16,
+                "outcome": "kept_until_recovery",
+                "delays_s": [
+                  0, 3.03, 0.01, 3.1, 0.01, 3.49, 0.01, 322.58, 0.01, 3.29, 0.01, 3.23, 0.01, 3.54,
+                  0.01
+                ],
+                "survived_restart": true,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              }
+            },
+            "long_401": null
+          },
+          {
+            "sdk": "posthog-rn-ios",
+            "package_name": "posthog-react-native",
+            "version": "4.87.3",
+            "platform": "ios",
+            "source_file": "poc/5/rn-recorder/results/posthog-react-native-4.87.3-ios.json + poc/5/rn-recorder/results/ios-retry-20261129/posthog-react-native-4.87.3-ios.json",
+            "required_statuses_covered": true,
+            "statuses": {
+              "400": {
+                "status_key": "400",
+                "attempts": 1,
+                "outcome": "dropped_first_attempt",
+                "delays_s": [],
+                "survived_restart": false,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "401": {
+                "status_key": "401",
+                "attempts": 1,
+                "outcome": "dropped_first_attempt",
+                "delays_s": [],
+                "survived_restart": false,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "413": {
+                "status_key": "413",
+                "attempts": 8,
+                "outcome": "batch_halved_then_dropped",
+                "delays_s": [0, 0.01, 0, 326.52, 0.01, 0, 0.01],
+                "survived_restart": true,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              },
+              "429": {
+                "status_key": "429",
+                "attempts": 4,
+                "outcome": "retried_then_dropped",
+                "delays_s": [3.02, 3.01, 3.02],
+                "survived_restart": false,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "503": {
+                "status_key": "503",
+                "attempts": 4,
+                "outcome": "retried_then_dropped",
+                "delays_s": [3.01, 3.02, 3.02],
+                "survived_restart": false,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "429+Retry-After": {
+                "status_key": "429+Retry-After",
+                "attempts": 4,
+                "outcome": "retried_then_dropped",
+                "delays_s": [3.01, 3.02, 3.01, 327.9, 3.01, 3.02, 3.04],
+                "survived_restart": false,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0,
+                "notes": "Two separate batches (leftover from prior 413 split) each retried 4 attempts (~3 s apart) and dropped; no single probe survived restart."
+              },
+              "network error": {
+                "status_key": "network error",
+                "attempts": 8,
+                "outcome": "kept_until_recovery",
+                "delays_s": [3.06, 3.02, 3.03, 327.47, 3.03, 3.02, 3.02],
+                "survived_restart": true,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              }
+            },
+            "long_401": null
+          },
+          {
+            "sdk": "segment-python",
+            "package_name": "segment-analytics-python",
+            "version": "2.4.0",
+            "platform": "python",
+            "source_file": "apps/ingest/contract/results/segment-analytics-python-2.4.0.json",
+            "required_statuses_covered": true,
+            "statuses": {
+              "400": {
+                "status_key": "400",
+                "attempts": 1,
+                "outcome": "dropped",
+                "delays_s": [],
+                "survived_restart": null,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "401": {
+                "status_key": "401",
+                "attempts": 1,
+                "outcome": "dropped",
+                "delays_s": [],
+                "survived_restart": null,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "413": {
+                "status_key": "413",
+                "attempts": 1,
+                "outcome": "dropped",
+                "delays_s": [],
+                "survived_restart": null,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "415": {
+                "status_key": "415",
+                "attempts": 1,
+                "outcome": "dropped",
+                "delays_s": [],
+                "survived_restart": null,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "429": {
+                "status_key": "429",
+                "attempts": 11,
+                "outcome": "dropped",
+                "delays_s": [0.01, 0.52, 1.09, 2.14, 4.25, 8.45, 17.04, 34.19, 60.01, 60.01],
+                "survived_restart": null,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              },
+              "500": {
+                "status_key": "500",
+                "attempts": 11,
+                "outcome": "dropped",
+                "delays_s": [0.01, 0.52, 1.06, 2.17, 4.16, 8.06, 16.31, 34.9, 60.01, 60.01],
+                "survived_restart": null,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              },
+              "503": {
+                "status_key": "503",
+                "attempts": 11,
+                "outcome": "dropped",
+                "delays_s": [0.01, 0.51, 1.05, 2.06, 4.04, 8.52, 17.25, 33.11, 60.01, 60.01],
+                "survived_restart": null,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              },
+              "429+Retry-After": {
+                "status_key": "429+Retry-After",
+                "attempts": 6,
+                "outcome": "dropped",
+                "delays_s": [10.01, 10.01, 10.01, 10.01, 10.01],
+                "survived_restart": null,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              }
+            },
+            "long_401": null
+          },
+          {
+            "sdk": "posthog-python",
+            "package_name": "posthog",
+            "version": "7.91.4",
+            "platform": "python",
+            "source_file": "apps/ingest/contract/results/posthog-7.91.4.json",
+            "required_statuses_covered": true,
+            "statuses": {
+              "400": {
+                "status_key": "400",
+                "attempts": 1,
+                "outcome": "dropped",
+                "delays_s": [],
+                "survived_restart": null,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "401": {
+                "status_key": "401",
+                "attempts": 1,
+                "outcome": "dropped",
+                "delays_s": [],
+                "survived_restart": null,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "413": {
+                "status_key": "413",
+                "attempts": 1,
+                "outcome": "dropped",
+                "delays_s": [],
+                "survived_restart": null,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "415": {
+                "status_key": "415",
+                "attempts": 1,
+                "outcome": "dropped",
+                "delays_s": [],
+                "survived_restart": null,
+                "delivered_after_recovery": false,
+                "duplicate_rows": 0
+              },
+              "429": {
+                "status_key": "429",
+                "attempts": 4,
+                "outcome": "dropped",
+                "delays_s": [1.01, 2.01, 4],
+                "survived_restart": null,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              },
+              "500": {
+                "status_key": "500",
+                "attempts": 4,
+                "outcome": "dropped",
+                "delays_s": [1.01, 2.01, 4],
+                "survived_restart": null,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              },
+              "503": {
+                "status_key": "503",
+                "attempts": 4,
+                "outcome": "dropped",
+                "delays_s": [1, 2.01, 4.01],
+                "survived_restart": null,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              },
+              "429+Retry-After": {
+                "status_key": "429+Retry-After",
+                "attempts": 4,
+                "outcome": "dropped",
+                "delays_s": [10.01, 10.01, 10.01],
+                "survived_restart": null,
+                "delivered_after_recovery": true,
+                "duplicate_rows": 0
+              }
+            },
+            "long_401": null
+          }
+        ],
+        "policy_evidence": {
+          "decision_8_keep_401": {
+            "all_four_sdks_drop_401_on_first_attempt": true,
+            "android_long_401_confirmed": true,
+            "ios_long_401_note": "Optional iOS segment-401-long not run; standard iOS 401 dropped on attempt 1 (0/3 delivered after restart & recovery)."
+          },
+          "decision_13_quota_429_cap_60s": {
+            "segment_rn_survives_and_delivers": true,
+            "posthog_rn_drops_after_4_attempts_ignoring_retry_after": true,
+            "segment_python_requeues_with_retry_after": true,
+            "posthog_python_drops_after_4_attempts": true
+          }
+        }
+      }
+    },
+    "posthog_sdk_details": {
+      "status": "PASS",
+      "code": "POSTHOG_DETAILS_VERIFIED",
+      "summary": "PostHog RN $is_identified, $screen_name persistence, re-identify $anon_distinct_id (Android & iOS), and Python sent_at key verified.",
+      "details": {
+        "rn_android": {
+          "platform": "android",
+          "is_identified_on_capture": true,
+          "is_identified_absent_on_identify": true,
+          "is_identified_persists_after_restart": true,
+          "is_identified_false_after_reset": true,
+          "screen_name_persists_to_track_and_identify": true,
+          "screen_name_clears_on_restart_and_reset": true,
+          "reidentify_without_reset_anon_is_previous_user": false,
+          "reidentify_without_reset_note": "SDK sends original anonymous ID as $anon_distinct_id on re-identify without reset(), not previous user ID (contradicts earlier assumption; safe against user->user merge).",
+          "session_id_changes_after_reset": true
+        },
+        "rn_ios": {
+          "platform": "ios",
+          "is_identified_on_capture": true,
+          "is_identified_absent_on_identify": true,
+          "is_identified_persists_after_restart": true,
+          "is_identified_false_after_reset": true,
+          "screen_name_persists_to_track_and_identify": true,
+          "screen_name_clears_on_restart_and_reset": true,
+          "reidentify_without_reset_anon_is_previous_user": false,
+          "reidentify_without_reset_note": "SDK sends original anonymous ID as $anon_distinct_id on re-identify without reset(), not previous user ID (contradicts earlier assumption; safe against user->user merge).",
+          "session_id_changes_after_reset": true
+        },
+        "python_sent_at": {
+          "verified": true,
+          "key_name": "sent_at",
+          "fixture_file": "fixtures/posthog/python/7.91.4-contract/batch-all-call-types-plain.json",
+          "sample_value": "2026-11-29T03:07:08.687624+00:00"
+        }
+      }
+    },
+    "promoted_columns": {
+      "status": "PASS",
+      "code": "PROMOTED_COLUMNS_VERIFIED",
+      "summary": "Observed 153/153 live rows (40.14 s visibility); client Geo 144/144 (KR); all 10 promoted columns verified.",
+      "details": {
+        "local_matrix": {
+          "session_id": {
+            "segment-rn-android": {
+              "eligible_rows": 24,
+              "filled_rows": 0,
+              "fill_rate": 0,
+              "sample_values": []
+            },
+            "segment-rn-ios": {
+              "eligible_rows": 24,
+              "filled_rows": 0,
+              "fill_rate": 0,
+              "sample_values": []
+            },
+            "posthog-rn-android": {
+              "eligible_rows": 27,
+              "filled_rows": 27,
+              "fill_rate": 1,
+              "sample_values": [
+                "01a22656-4003-7db8-aa62-a5f4b60eb910",
+                "01a22659-6c85-724e-8294-7aeadde253aa",
+                "01a22659-aed9-7861-b4ed-f965ed25c200",
+                "01a2265a-6f83-7b05-9779-0a31b71c793c",
+                "01a2265a-a756-721d-9715-ccf5c483eb24"
+              ]
+            },
+            "posthog-rn-ios": {
+              "eligible_rows": 27,
+              "filled_rows": 27,
+              "fill_rate": 1,
+              "sample_values": [
+                "01a226af-9b16-7b13-8bf2-2654235078bf",
+                "01a226b1-475d-75ed-8bf6-8ff7412b7ecd",
+                "01a226b1-6850-7ffe-b5eb-81565307c2d3",
+                "01a226b1-a6df-7069-8611-a87199dee374",
+                "01a226b1-beea-7a17-9b9c-88b5dd4c5be3"
+              ]
+            },
+            "segment-python": {
+              "eligible_rows": 23,
+              "filled_rows": 0,
+              "fill_rate": 0,
+              "sample_values": []
+            },
+            "posthog-python": {
+              "eligible_rows": 27,
+              "filled_rows": 2,
+              "fill_rate": 0.074,
+              "sample_values": ["ph-plain-sess", "sess-1"]
+            },
+            "segment-web": {
+              "eligible_rows": 60,
+              "filled_rows": 0,
+              "fill_rate": 0,
+              "sample_values": []
+            },
+            "posthog-web": {
+              "eligible_rows": 63,
+              "filled_rows": 63,
+              "fill_rate": 1,
+              "sample_values": [
+                "01a227ff-6e44-7e4a-99e6-0568e267c9b5",
+                "01a227ff-6eb4-73bc-9d25-811de8672e9b",
+                "01a227ff-700e-792c-8955-7a3810d70c2a",
+                "01a227ff-71ca-7413-96b2-1ead515a45ec",
+                "01a227ff-797e-788b-b486-9c7fdc0caac9"
+              ]
+            }
+          },
+          "view_name": {
+            "segment-rn-android": {
+              "eligible_rows": 2,
+              "filled_rows": 2,
+              "fill_rate": 1,
+              "sample_values": ["Home"]
+            },
+            "segment-rn-ios": {
+              "eligible_rows": 2,
+              "filled_rows": 2,
+              "fill_rate": 1,
+              "sample_values": ["Home"]
+            },
+            "posthog-rn-android": {
+              "eligible_rows": 3,
+              "filled_rows": 3,
+              "fill_rate": 1,
+              "sample_values": ["Home", "Settings"]
+            },
+            "posthog-rn-ios": {
+              "eligible_rows": 3,
+              "filled_rows": 3,
+              "fill_rate": 1,
+              "sample_values": ["Home", "Settings"]
+            },
+            "segment-python": {
+              "eligible_rows": 6,
+              "filled_rows": 4,
+              "fill_rate": 0.667,
+              "sample_values": ["Pricing", "홈", "Home"]
+            },
+            "posthog-python": {
+              "eligible_rows": 1,
+              "filled_rows": 1,
+              "fill_rate": 1,
+              "sample_values": ["홈"]
+            },
+            "segment-web": {
+              "eligible_rows": 30,
+              "filled_rows": 6,
+              "fill_rate": 0.2,
+              "sample_values": ["Synthetic SPA"]
+            },
+            "posthog-web": {
+              "eligible_rows": 33,
+              "filled_rows": 0,
+              "fill_rate": 0,
+              "sample_values": []
+            }
+          },
+          "platform": {
+            "segment-rn-android": {
+              "eligible_rows": 24,
+              "filled_rows": 24,
+              "fill_rate": 1,
+              "sample_values": ["android"]
+            },
+            "segment-rn-ios": {
+              "eligible_rows": 24,
+              "filled_rows": 24,
+              "fill_rate": 1,
+              "sample_values": ["ios"]
+            },
+            "posthog-rn-android": {
+              "eligible_rows": 27,
+              "filled_rows": 27,
+              "fill_rate": 1,
+              "sample_values": ["android"]
+            },
+            "posthog-rn-ios": {
+              "eligible_rows": 27,
+              "filled_rows": 27,
+              "fill_rate": 1,
+              "sample_values": ["ios"]
+            },
+            "segment-python": {
+              "eligible_rows": 23,
+              "filled_rows": 23,
+              "fill_rate": 1,
+              "sample_values": ["server"]
+            },
+            "posthog-python": {
+              "eligible_rows": 27,
+              "filled_rows": 27,
+              "fill_rate": 1,
+              "sample_values": ["server"]
+            },
+            "segment-web": {
+              "eligible_rows": 60,
+              "filled_rows": 60,
+              "fill_rate": 1,
+              "sample_values": ["web"]
+            },
+            "posthog-web": {
+              "eligible_rows": 63,
+              "filled_rows": 63,
+              "fill_rate": 1,
+              "sample_values": ["web"]
+            }
+          },
+          "os_name": {
+            "segment-rn-android": {
+              "eligible_rows": 24,
+              "filled_rows": 24,
+              "fill_rate": 1,
+              "sample_values": ["android"]
+            },
+            "segment-rn-ios": {
+              "eligible_rows": 24,
+              "filled_rows": 24,
+              "fill_rate": 1,
+              "sample_values": ["ios"]
+            },
+            "posthog-rn-android": {
+              "eligible_rows": 27,
+              "filled_rows": 27,
+              "fill_rate": 1,
+              "sample_values": ["android"]
+            },
+            "posthog-rn-ios": {
+              "eligible_rows": 27,
+              "filled_rows": 27,
+              "fill_rate": 1,
+              "sample_values": ["ios"]
+            },
+            "segment-python": {
+              "eligible_rows": 23,
+              "filled_rows": 0,
+              "fill_rate": 0,
+              "sample_values": []
+            },
+            "posthog-python": {
+              "eligible_rows": 27,
+              "filled_rows": 0,
+              "fill_rate": 0,
+              "sample_values": []
+            },
+            "segment-web": {
+              "eligible_rows": 60,
+              "filled_rows": 0,
+              "fill_rate": 0,
+              "sample_values": []
+            },
+            "posthog-web": {
+              "eligible_rows": 63,
+              "filled_rows": 63,
+              "fill_rate": 1,
+              "sample_values": ["android", "windows", "ios"]
+            }
+          },
+          "os_version": {
+            "segment-rn-android": {
+              "eligible_rows": 24,
+              "filled_rows": 24,
+              "fill_rate": 1,
+              "sample_values": ["16"]
+            },
+            "segment-rn-ios": {
+              "eligible_rows": 24,
+              "filled_rows": 24,
+              "fill_rate": 1,
+              "sample_values": ["27.2"]
+            },
+            "posthog-rn-android": {
+              "eligible_rows": 27,
+              "filled_rows": 27,
+              "fill_rate": 1,
+              "sample_values": ["16"]
+            },
+            "posthog-rn-ios": {
+              "eligible_rows": 27,
+              "filled_rows": 27,
+              "fill_rate": 1,
+              "sample_values": ["27.2"]
+            },
+            "segment-python": {
+              "eligible_rows": 23,
+              "filled_rows": 0,
+              "fill_rate": 0,
+              "sample_values": []
+            },
+            "posthog-python": {
+              "eligible_rows": 27,
+              "filled_rows": 0,
+              "fill_rate": 0,
+              "sample_values": []
+            },
+            "segment-web": {
+              "eligible_rows": 60,
+              "filled_rows": 0,
+              "fill_rate": 0,
+              "sample_values": []
+            },
+            "posthog-web": {
+              "eligible_rows": 63,
+              "filled_rows": 42,
+              "fill_rate": 0.667,
+              "sample_values": ["10", "17.5.0"]
+            }
+          },
+          "app_version": {
+            "segment-rn-android": {
+              "eligible_rows": 24,
+              "filled_rows": 24,
+              "fill_rate": 1,
+              "sample_values": ["1.0.0"]
+            },
+            "segment-rn-ios": {
+              "eligible_rows": 24,
+              "filled_rows": 24,
+              "fill_rate": 1,
+              "sample_values": ["1.0.0"]
+            },
+            "posthog-rn-android": {
+              "eligible_rows": 27,
+              "filled_rows": 27,
+              "fill_rate": 1,
+              "sample_values": ["1.0.0"]
+            },
+            "posthog-rn-ios": {
+              "eligible_rows": 27,
+              "filled_rows": 27,
+              "fill_rate": 1,
+              "sample_values": ["1.0.0"]
+            },
+            "segment-python": {
+              "eligible_rows": 23,
+              "filled_rows": 0,
+              "fill_rate": 0,
+              "sample_values": []
+            },
+            "posthog-python": {
+              "eligible_rows": 27,
+              "filled_rows": 0,
+              "fill_rate": 0,
+              "sample_values": []
+            },
+            "segment-web": {
+              "eligible_rows": 60,
+              "filled_rows": 0,
+              "fill_rate": 0,
+              "sample_values": []
+            },
+            "posthog-web": {
+              "eligible_rows": 63,
+              "filled_rows": 0,
+              "fill_rate": 0,
+              "sample_values": []
+            }
+          },
+          "country_code": {
+            "segment-rn-android": {
+              "eligible_rows": 24,
+              "filled_rows": 24,
+              "fill_rate": 1,
+              "sample_values": ["KR"]
+            },
+            "segment-rn-ios": {
+              "eligible_rows": 24,
+              "filled_rows": 24,
+              "fill_rate": 1,
+              "sample_values": ["KR"]
+            },
+            "posthog-rn-android": {
+              "eligible_rows": 27,
+              "filled_rows": 27,
+              "fill_rate": 1,
+              "sample_values": ["KR"]
+            },
+            "posthog-rn-ios": {
+              "eligible_rows": 27,
+              "filled_rows": 27,
+              "fill_rate": 1,
+              "sample_values": ["KR"]
+            },
+            "segment-python": {
+              "eligible_rows": 23,
+              "filled_rows": 0,
+              "fill_rate": 0,
+              "sample_values": []
+            },
+            "posthog-python": {
+              "eligible_rows": 27,
+              "filled_rows": 0,
+              "fill_rate": 0,
+              "sample_values": []
+            },
+            "segment-web": {
+              "eligible_rows": 60,
+              "filled_rows": 60,
+              "fill_rate": 1,
+              "sample_values": ["KR"]
+            },
+            "posthog-web": {
+              "eligible_rows": 63,
+              "filled_rows": 63,
+              "fill_rate": 1,
+              "sample_values": ["KR"]
+            }
+          },
+          "page_host": {
+            "segment-rn-android": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "segment-rn-ios": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "posthog-rn-android": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "posthog-rn-ios": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "segment-python": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "posthog-python": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "segment-web": {
+              "eligible_rows": 60,
+              "filled_rows": 60,
+              "fill_rate": 1,
+              "sample_values": ["127.0.0.1"]
+            },
+            "posthog-web": {
+              "eligible_rows": 63,
+              "filled_rows": 63,
+              "fill_rate": 1,
+              "sample_values": ["127.0.0.1"]
+            }
+          },
+          "page_path": {
+            "segment-rn-android": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "segment-rn-ios": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "posthog-rn-android": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "posthog-rn-ios": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "segment-python": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "posthog-python": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "segment-web": {
+              "eligible_rows": 60,
+              "filled_rows": 60,
+              "fill_rate": 1,
+              "sample_values": ["/direct", "/campaign", "/landing", "/spa", "/second"]
+            },
+            "posthog-web": {
+              "eligible_rows": 63,
+              "filled_rows": 63,
+              "fill_rate": 1,
+              "sample_values": ["/automatic", "/direct", "/campaign", "/landing", "/spa"]
+            }
+          },
+          "referrer_host": {
+            "segment-rn-android": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "segment-rn-ios": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "posthog-rn-android": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "posthog-rn-ios": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "segment-python": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "posthog-python": {
+              "eligible_rows": 0,
+              "filled_rows": 0,
+              "fill_rate": null,
+              "sample_values": []
+            },
+            "segment-web": {
+              "eligible_rows": 60,
+              "filled_rows": 42,
+              "fill_rate": 0.7,
+              "sample_values": ["localhost", "127.0.0.1"]
+            },
+            "posthog-web": {
+              "eligible_rows": 63,
+              "filled_rows": 42,
+              "fill_rate": 0.667,
+              "sample_values": ["localhost"]
+            }
+          }
+        },
+        "live": {
+          "instance": "hapsu-p6-q1upzm",
+          "project_id": "p6",
+          "run_tag": "p6-ffae64fd",
+          "sent_counts": {
+            "segment-rn-android": 24,
+            "segment-rn-ios": 24,
+            "posthog-rn-android": 27,
+            "posthog-rn-ios": 27,
+            "segment-web": 20,
+            "posthog-web": 22,
+            "segment-python": 5,
+            "posthog-python": 4
+          },
+          "observed_rows": 153,
+          "observed_edges": 26,
+          "visibility_wait_s": 40.14,
+          "client_geo_countries": ["KR"],
+          "client_geo_filled_rows": 144,
+          "client_geo_total_rows": 144,
+          "python_server_rows": 9,
+          "python_server_geo_non_null_rows": 0,
+          "python_server_context_geo_rows": 0,
+          "python_server_device_non_null_rows": 0,
+          "python_server_wrong_platform_rows": 0,
+          "live_promoted_columns": {
+            "posthog-python": {
+              "session_id": {
+                "eligible_rows": 4,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "view_name": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "platform": {
+                "eligible_rows": 4,
+                "filled_rows": 4,
+                "fill_rate": 1,
+                "sample_values": ["server"]
+              },
+              "os_name": {
+                "eligible_rows": 4,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "os_version": {
+                "eligible_rows": 4,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "app_version": {
+                "eligible_rows": 4,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "country_code": {
+                "eligible_rows": 4,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            },
+            "posthog-rn-android": {
+              "session_id": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": [
+                  "01a22656-4003-7db8-aa62-a5f4b60eb910",
+                  "01a22659-6c85-724e-8294-7aeadde253aa",
+                  "01a22659-aed9-7861-b4ed-f965ed25c200",
+                  "01a2265a-6f83-7b05-9779-0a31b71c793c",
+                  "01a2265a-a756-721d-9715-ccf5c483eb24"
+                ]
+              },
+              "view_name": {
+                "eligible_rows": 3,
+                "filled_rows": 3,
+                "fill_rate": 1,
+                "sample_values": ["Home", "Settings"]
+              },
+              "platform": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["android"]
+              },
+              "os_name": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["android"]
+              },
+              "os_version": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["16"]
+              },
+              "app_version": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["1.0.0"]
+              },
+              "country_code": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            },
+            "posthog-rn-ios": {
+              "session_id": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": [
+                  "01a226af-9b16-7b13-8bf2-2654235078bf",
+                  "01a226b1-475d-75ed-8bf6-8ff7412b7ecd",
+                  "01a226b1-6850-7ffe-b5eb-81565307c2d3",
+                  "01a226b1-a6df-7069-8611-a87199dee374",
+                  "01a226b1-beea-7a17-9b9c-88b5dd4c5be3"
+                ]
+              },
+              "view_name": {
+                "eligible_rows": 3,
+                "filled_rows": 3,
+                "fill_rate": 1,
+                "sample_values": ["Home", "Settings"]
+              },
+              "platform": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["ios"]
+              },
+              "os_name": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["ios"]
+              },
+              "os_version": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["27.2"]
+              },
+              "app_version": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["1.0.0"]
+              },
+              "country_code": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            },
+            "posthog-web": {
+              "session_id": {
+                "eligible_rows": 22,
+                "filled_rows": 22,
+                "fill_rate": 1,
+                "sample_values": [
+                  "01a227ff-1e13-7aa0-99a6-7e95c63b546e",
+                  "01a227ff-1e57-7272-970f-9fb184617d65",
+                  "01a227ff-1fe8-77c1-a7bd-1d2d6fe48267",
+                  "01a227ff-21b0-7782-a69a-a784faf71fea",
+                  "01a227ff-42cc-72d4-b0d0-3b138871e359"
+                ]
+              },
+              "view_name": {
+                "eligible_rows": 12,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "platform": {
+                "eligible_rows": 22,
+                "filled_rows": 22,
+                "fill_rate": 1,
+                "sample_values": ["web"]
+              },
+              "os_name": {
+                "eligible_rows": 22,
+                "filled_rows": 22,
+                "fill_rate": 1,
+                "sample_values": ["windows", "ios"]
+              },
+              "os_version": {
+                "eligible_rows": 22,
+                "filled_rows": 22,
+                "fill_rate": 1,
+                "sample_values": ["10", "17.5.0"]
+              },
+              "app_version": {
+                "eligible_rows": 22,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "country_code": {
+                "eligible_rows": 22,
+                "filled_rows": 22,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 22,
+                "filled_rows": 22,
+                "fill_rate": 1,
+                "sample_values": ["127.0.0.1"]
+              },
+              "page_path": {
+                "eligible_rows": 22,
+                "filled_rows": 22,
+                "fill_rate": 1,
+                "sample_values": ["/automatic", "/direct", "/campaign", "/landing", "/spa"]
+              },
+              "referrer_host": {
+                "eligible_rows": 22,
+                "filled_rows": 14,
+                "fill_rate": 0.636,
+                "sample_values": ["localhost"]
+              }
+            },
+            "segment-python": {
+              "session_id": {
+                "eligible_rows": 5,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "view_name": {
+                "eligible_rows": 1,
+                "filled_rows": 1,
+                "fill_rate": 1,
+                "sample_values": ["Server Rendered Pricing"]
+              },
+              "platform": {
+                "eligible_rows": 5,
+                "filled_rows": 5,
+                "fill_rate": 1,
+                "sample_values": ["server"]
+              },
+              "os_name": {
+                "eligible_rows": 5,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "os_version": {
+                "eligible_rows": 5,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "app_version": {
+                "eligible_rows": 5,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "country_code": {
+                "eligible_rows": 5,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            },
+            "segment-rn-android": {
+              "session_id": {
+                "eligible_rows": 24,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "view_name": {
+                "eligible_rows": 2,
+                "filled_rows": 2,
+                "fill_rate": 1,
+                "sample_values": ["Home"]
+              },
+              "platform": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["android"]
+              },
+              "os_name": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["android"]
+              },
+              "os_version": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["16"]
+              },
+              "app_version": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["1.0.0"]
+              },
+              "country_code": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            },
+            "segment-rn-ios": {
+              "session_id": {
+                "eligible_rows": 24,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "view_name": {
+                "eligible_rows": 2,
+                "filled_rows": 2,
+                "fill_rate": 1,
+                "sample_values": ["Home"]
+              },
+              "platform": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["ios"]
+              },
+              "os_name": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["ios"]
+              },
+              "os_version": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["27.2"]
+              },
+              "app_version": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["1.0.0"]
+              },
+              "country_code": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            },
+            "segment-web": {
+              "session_id": {
+                "eligible_rows": 20,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "view_name": {
+                "eligible_rows": 10,
+                "filled_rows": 2,
+                "fill_rate": 0.2,
+                "sample_values": ["Synthetic SPA"]
+              },
+              "platform": {
+                "eligible_rows": 20,
+                "filled_rows": 20,
+                "fill_rate": 1,
+                "sample_values": ["web"]
+              },
+              "os_name": {
+                "eligible_rows": 20,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "os_version": {
+                "eligible_rows": 20,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "app_version": {
+                "eligible_rows": 20,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "country_code": {
+                "eligible_rows": 20,
+                "filled_rows": 20,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 20,
+                "filled_rows": 20,
+                "fill_rate": 1,
+                "sample_values": ["127.0.0.1"]
+              },
+              "page_path": {
+                "eligible_rows": 20,
+                "filled_rows": 20,
+                "fill_rate": 1,
+                "sample_values": ["/spa", "/second", "/direct", "/campaign", "/landing"]
+              },
+              "referrer_host": {
+                "eligible_rows": 20,
+                "filled_rows": 14,
+                "fill_rate": 0.7,
+                "sample_values": ["localhost", "127.0.0.1"]
+              }
+            }
+          },
+          "parquet_compression_ratio": 1.31
+        }
+      }
+    },
+    "python_no_geo": {
+      "status": "PASS",
+      "code": "PYTHON_NO_GEO_VERIFIED",
+      "summary": "All 9 live Python server rows had platform='server', country_code=NULL, no context.hapsu.geo, and NULL device columns (while 144 client rows received real CF Geo).",
+      "details": {
+        "local_verified": true,
+        "live": {
+          "instance": "hapsu-p6-q1upzm",
+          "project_id": "p6",
+          "run_tag": "p6-ffae64fd",
+          "sent_counts": {
+            "segment-rn-android": 24,
+            "segment-rn-ios": 24,
+            "posthog-rn-android": 27,
+            "posthog-rn-ios": 27,
+            "segment-web": 20,
+            "posthog-web": 22,
+            "segment-python": 5,
+            "posthog-python": 4
+          },
+          "observed_rows": 153,
+          "observed_edges": 26,
+          "visibility_wait_s": 40.14,
+          "client_geo_countries": ["KR"],
+          "client_geo_filled_rows": 144,
+          "client_geo_total_rows": 144,
+          "python_server_rows": 9,
+          "python_server_geo_non_null_rows": 0,
+          "python_server_context_geo_rows": 0,
+          "python_server_device_non_null_rows": 0,
+          "python_server_wrong_platform_rows": 0,
+          "live_promoted_columns": {
+            "posthog-python": {
+              "session_id": {
+                "eligible_rows": 4,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "view_name": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "platform": {
+                "eligible_rows": 4,
+                "filled_rows": 4,
+                "fill_rate": 1,
+                "sample_values": ["server"]
+              },
+              "os_name": {
+                "eligible_rows": 4,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "os_version": {
+                "eligible_rows": 4,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "app_version": {
+                "eligible_rows": 4,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "country_code": {
+                "eligible_rows": 4,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            },
+            "posthog-rn-android": {
+              "session_id": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": [
+                  "01a22656-4003-7db8-aa62-a5f4b60eb910",
+                  "01a22659-6c85-724e-8294-7aeadde253aa",
+                  "01a22659-aed9-7861-b4ed-f965ed25c200",
+                  "01a2265a-6f83-7b05-9779-0a31b71c793c",
+                  "01a2265a-a756-721d-9715-ccf5c483eb24"
+                ]
+              },
+              "view_name": {
+                "eligible_rows": 3,
+                "filled_rows": 3,
+                "fill_rate": 1,
+                "sample_values": ["Home", "Settings"]
+              },
+              "platform": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["android"]
+              },
+              "os_name": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["android"]
+              },
+              "os_version": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["16"]
+              },
+              "app_version": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["1.0.0"]
+              },
+              "country_code": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            },
+            "posthog-rn-ios": {
+              "session_id": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": [
+                  "01a226af-9b16-7b13-8bf2-2654235078bf",
+                  "01a226b1-475d-75ed-8bf6-8ff7412b7ecd",
+                  "01a226b1-6850-7ffe-b5eb-81565307c2d3",
+                  "01a226b1-a6df-7069-8611-a87199dee374",
+                  "01a226b1-beea-7a17-9b9c-88b5dd4c5be3"
+                ]
+              },
+              "view_name": {
+                "eligible_rows": 3,
+                "filled_rows": 3,
+                "fill_rate": 1,
+                "sample_values": ["Home", "Settings"]
+              },
+              "platform": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["ios"]
+              },
+              "os_name": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["ios"]
+              },
+              "os_version": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["27.2"]
+              },
+              "app_version": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["1.0.0"]
+              },
+              "country_code": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            },
+            "posthog-web": {
+              "session_id": {
+                "eligible_rows": 22,
+                "filled_rows": 22,
+                "fill_rate": 1,
+                "sample_values": [
+                  "01a227ff-1e13-7aa0-99a6-7e95c63b546e",
+                  "01a227ff-1e57-7272-970f-9fb184617d65",
+                  "01a227ff-1fe8-77c1-a7bd-1d2d6fe48267",
+                  "01a227ff-21b0-7782-a69a-a784faf71fea",
+                  "01a227ff-42cc-72d4-b0d0-3b138871e359"
+                ]
+              },
+              "view_name": {
+                "eligible_rows": 12,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "platform": {
+                "eligible_rows": 22,
+                "filled_rows": 22,
+                "fill_rate": 1,
+                "sample_values": ["web"]
+              },
+              "os_name": {
+                "eligible_rows": 22,
+                "filled_rows": 22,
+                "fill_rate": 1,
+                "sample_values": ["windows", "ios"]
+              },
+              "os_version": {
+                "eligible_rows": 22,
+                "filled_rows": 22,
+                "fill_rate": 1,
+                "sample_values": ["10", "17.5.0"]
+              },
+              "app_version": {
+                "eligible_rows": 22,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "country_code": {
+                "eligible_rows": 22,
+                "filled_rows": 22,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 22,
+                "filled_rows": 22,
+                "fill_rate": 1,
+                "sample_values": ["127.0.0.1"]
+              },
+              "page_path": {
+                "eligible_rows": 22,
+                "filled_rows": 22,
+                "fill_rate": 1,
+                "sample_values": ["/automatic", "/direct", "/campaign", "/landing", "/spa"]
+              },
+              "referrer_host": {
+                "eligible_rows": 22,
+                "filled_rows": 14,
+                "fill_rate": 0.636,
+                "sample_values": ["localhost"]
+              }
+            },
+            "segment-python": {
+              "session_id": {
+                "eligible_rows": 5,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "view_name": {
+                "eligible_rows": 1,
+                "filled_rows": 1,
+                "fill_rate": 1,
+                "sample_values": ["Server Rendered Pricing"]
+              },
+              "platform": {
+                "eligible_rows": 5,
+                "filled_rows": 5,
+                "fill_rate": 1,
+                "sample_values": ["server"]
+              },
+              "os_name": {
+                "eligible_rows": 5,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "os_version": {
+                "eligible_rows": 5,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "app_version": {
+                "eligible_rows": 5,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "country_code": {
+                "eligible_rows": 5,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            },
+            "segment-rn-android": {
+              "session_id": {
+                "eligible_rows": 24,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "view_name": {
+                "eligible_rows": 2,
+                "filled_rows": 2,
+                "fill_rate": 1,
+                "sample_values": ["Home"]
+              },
+              "platform": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["android"]
+              },
+              "os_name": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["android"]
+              },
+              "os_version": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["16"]
+              },
+              "app_version": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["1.0.0"]
+              },
+              "country_code": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            },
+            "segment-rn-ios": {
+              "session_id": {
+                "eligible_rows": 24,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "view_name": {
+                "eligible_rows": 2,
+                "filled_rows": 2,
+                "fill_rate": 1,
+                "sample_values": ["Home"]
+              },
+              "platform": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["ios"]
+              },
+              "os_name": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["ios"]
+              },
+              "os_version": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["27.2"]
+              },
+              "app_version": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["1.0.0"]
+              },
+              "country_code": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            },
+            "segment-web": {
+              "session_id": {
+                "eligible_rows": 20,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "view_name": {
+                "eligible_rows": 10,
+                "filled_rows": 2,
+                "fill_rate": 0.2,
+                "sample_values": ["Synthetic SPA"]
+              },
+              "platform": {
+                "eligible_rows": 20,
+                "filled_rows": 20,
+                "fill_rate": 1,
+                "sample_values": ["web"]
+              },
+              "os_name": {
+                "eligible_rows": 20,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "os_version": {
+                "eligible_rows": 20,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "app_version": {
+                "eligible_rows": 20,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "country_code": {
+                "eligible_rows": 20,
+                "filled_rows": 20,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 20,
+                "filled_rows": 20,
+                "fill_rate": 1,
+                "sample_values": ["127.0.0.1"]
+              },
+              "page_path": {
+                "eligible_rows": 20,
+                "filled_rows": 20,
+                "fill_rate": 1,
+                "sample_values": ["/spa", "/second", "/direct", "/campaign", "/landing"]
+              },
+              "referrer_host": {
+                "eligible_rows": 20,
+                "filled_rows": 14,
+                "fill_rate": 0.7,
+                "sample_values": ["localhost", "127.0.0.1"]
+              }
+            }
+          },
+          "parquet_compression_ratio": 1.31
+        }
+      }
+    },
+    "empirical_cost_and_reconciliation": {
+      "status": "PASS",
+      "code": "BILLING_RECONCILED",
+      "summary": "1-week run (168 h, 1,400,020 events) reconciled within tolerance against CF GraphQL & invoice.",
+      "details": {
+        "payload_profiles": [
+          {
+            "sdk": "segment-rn-android",
+            "protocol": "segment",
+            "version": "2.24.2",
+            "kind": "client_rn",
+            "fixture_count": 17,
+            "event_requests": 15,
+            "aux_requests": 2,
+            "aux_calls_by_path": {
+              "GET /v1/projects/<key>/settings": 2
+            },
+            "aux_to_event_request_ratio": 0.133,
+            "events_total": 24,
+            "identity_edges_total": 4,
+            "rejected_total": 0,
+            "batch_size_mean": 1.6,
+            "batch_size_min": 1,
+            "batch_size_max": 5,
+            "wire_bytes_per_event_mean": 862.8,
+            "decompressed_input_bytes_per_event_mean": 862.8,
+            "output_event_json_bytes_mean": 1277.5,
+            "output_event_json_bytes_p50": 1268,
+            "output_event_json_bytes_p95": 1312,
+            "output_total_bytes_per_event_incl_edges": 1331,
+            "promoted_columns": {
+              "session_id": {
+                "eligible_rows": 24,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "view_name": {
+                "eligible_rows": 2,
+                "filled_rows": 2,
+                "fill_rate": 1,
+                "sample_values": ["Home"]
+              },
+              "platform": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["android"]
+              },
+              "os_name": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["android"]
+              },
+              "os_version": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["16"]
+              },
+              "app_version": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["1.0.0"]
+              },
+              "country_code": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            }
+          },
+          {
+            "sdk": "segment-rn-ios",
+            "protocol": "segment",
+            "version": "2.24.2",
+            "kind": "client_rn",
+            "fixture_count": 18,
+            "event_requests": 16,
+            "aux_requests": 2,
+            "aux_calls_by_path": {
+              "GET /v1/projects/<key>/settings": 2
+            },
+            "aux_to_event_request_ratio": 0.125,
+            "events_total": 24,
+            "identity_edges_total": 4,
+            "rejected_total": 0,
+            "batch_size_mean": 1.5,
+            "batch_size_min": 1,
+            "batch_size_max": 4,
+            "wire_bytes_per_event_mean": 872,
+            "decompressed_input_bytes_per_event_mean": 872,
+            "output_event_json_bytes_mean": 1273.5,
+            "output_event_json_bytes_p50": 1264,
+            "output_event_json_bytes_p95": 1308,
+            "output_total_bytes_per_event_incl_edges": 1326.3,
+            "promoted_columns": {
+              "session_id": {
+                "eligible_rows": 24,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "view_name": {
+                "eligible_rows": 2,
+                "filled_rows": 2,
+                "fill_rate": 1,
+                "sample_values": ["Home"]
+              },
+              "platform": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["ios"]
+              },
+              "os_name": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["ios"]
+              },
+              "os_version": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["27.2"]
+              },
+              "app_version": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["1.0.0"]
+              },
+              "country_code": {
+                "eligible_rows": 24,
+                "filled_rows": 24,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            }
+          },
+          {
+            "sdk": "posthog-rn-android",
+            "protocol": "posthog",
+            "version": "4.87.3",
+            "kind": "client_rn",
+            "fixture_count": 24,
+            "event_requests": 20,
+            "aux_requests": 4,
+            "aux_calls_by_path": {
+              "POST /flags/": 2,
+              "GET /array/<key>/config": 2
+            },
+            "aux_to_event_request_ratio": 0.2,
+            "events_total": 27,
+            "identity_edges_total": 4,
+            "rejected_total": 0,
+            "batch_size_mean": 1.35,
+            "batch_size_min": 1,
+            "batch_size_max": 2,
+            "wire_bytes_per_event_mean": 872.3,
+            "decompressed_input_bytes_per_event_mean": 872.3,
+            "output_event_json_bytes_mean": 1400.1,
+            "output_event_json_bytes_p50": 1406,
+            "output_event_json_bytes_p95": 1467,
+            "output_total_bytes_per_event_incl_edges": 1447.5,
+            "promoted_columns": {
+              "session_id": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": [
+                  "01a22656-4003-7db8-aa62-a5f4b60eb910",
+                  "01a22659-6c85-724e-8294-7aeadde253aa",
+                  "01a22659-aed9-7861-b4ed-f965ed25c200",
+                  "01a2265a-6f83-7b05-9779-0a31b71c793c",
+                  "01a2265a-a756-721d-9715-ccf5c483eb24"
+                ]
+              },
+              "view_name": {
+                "eligible_rows": 3,
+                "filled_rows": 3,
+                "fill_rate": 1,
+                "sample_values": ["Home", "Settings"]
+              },
+              "platform": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["android"]
+              },
+              "os_name": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["android"]
+              },
+              "os_version": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["16"]
+              },
+              "app_version": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["1.0.0"]
+              },
+              "country_code": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            }
+          },
+          {
+            "sdk": "posthog-rn-ios",
+            "protocol": "posthog",
+            "version": "4.87.3",
+            "kind": "client_rn",
+            "fixture_count": 25,
+            "event_requests": 21,
+            "aux_requests": 4,
+            "aux_calls_by_path": {
+              "POST /flags/": 2,
+              "GET /array/<key>/config": 2
+            },
+            "aux_to_event_request_ratio": 0.19,
+            "events_total": 27,
+            "identity_edges_total": 4,
+            "rejected_total": 0,
+            "batch_size_mean": 1.29,
+            "batch_size_min": 1,
+            "batch_size_max": 2,
+            "wire_bytes_per_event_mean": 839.2,
+            "decompressed_input_bytes_per_event_mean": 839.2,
+            "output_event_json_bytes_mean": 1353.1,
+            "output_event_json_bytes_p50": 1359,
+            "output_event_json_bytes_p95": 1420,
+            "output_total_bytes_per_event_incl_edges": 1399.9,
+            "promoted_columns": {
+              "session_id": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": [
+                  "01a226af-9b16-7b13-8bf2-2654235078bf",
+                  "01a226b1-475d-75ed-8bf6-8ff7412b7ecd",
+                  "01a226b1-6850-7ffe-b5eb-81565307c2d3",
+                  "01a226b1-a6df-7069-8611-a87199dee374",
+                  "01a226b1-beea-7a17-9b9c-88b5dd4c5be3"
+                ]
+              },
+              "view_name": {
+                "eligible_rows": 3,
+                "filled_rows": 3,
+                "fill_rate": 1,
+                "sample_values": ["Home", "Settings"]
+              },
+              "platform": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["ios"]
+              },
+              "os_name": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["ios"]
+              },
+              "os_version": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["27.2"]
+              },
+              "app_version": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["1.0.0"]
+              },
+              "country_code": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            }
+          },
+          {
+            "sdk": "segment-python",
+            "protocol": "segment",
+            "version": "2.4.0",
+            "kind": "server_python",
+            "fixture_count": 4,
+            "event_requests": 4,
+            "aux_requests": 0,
+            "aux_calls_by_path": {},
+            "aux_to_event_request_ratio": 0,
+            "events_total": 23,
+            "identity_edges_total": 8,
+            "rejected_total": 0,
+            "batch_size_mean": 5.75,
+            "batch_size_min": 2,
+            "batch_size_max": 10,
+            "wire_bytes_per_event_mean": 299.8,
+            "decompressed_input_bytes_per_event_mean": 299.8,
+            "output_event_json_bytes_mean": 651.6,
+            "output_event_json_bytes_p50": 650,
+            "output_event_json_bytes_p95": 695,
+            "output_total_bytes_per_event_incl_edges": 750,
+            "promoted_columns": {
+              "session_id": {
+                "eligible_rows": 23,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "view_name": {
+                "eligible_rows": 6,
+                "filled_rows": 4,
+                "fill_rate": 0.667,
+                "sample_values": ["Pricing", "홈", "Home"]
+              },
+              "platform": {
+                "eligible_rows": 23,
+                "filled_rows": 23,
+                "fill_rate": 1,
+                "sample_values": ["server"]
+              },
+              "os_name": {
+                "eligible_rows": 23,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "os_version": {
+                "eligible_rows": 23,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "app_version": {
+                "eligible_rows": 23,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "country_code": {
+                "eligible_rows": 23,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            }
+          },
+          {
+            "sdk": "posthog-python",
+            "protocol": "posthog",
+            "version": "7.91.4",
+            "kind": "server_python",
+            "fixture_count": 20,
+            "event_requests": 15,
+            "aux_requests": 5,
+            "aux_calls_by_path": {
+              "GET /api/projects/<key>/feature_flags/new-checkout/remote_config": 1,
+              "POST /flags/": 3,
+              "GET /flags/definitions": 1
+            },
+            "aux_to_event_request_ratio": 0.333,
+            "events_total": 27,
+            "identity_edges_total": 4,
+            "rejected_total": 0,
+            "batch_size_mean": 1.8,
+            "batch_size_min": 1,
+            "batch_size_max": 13,
+            "wire_bytes_per_event_mean": 687.4,
+            "decompressed_input_bytes_per_event_mean": 695.1,
+            "output_event_json_bytes_mean": 970.1,
+            "output_event_json_bytes_p50": 784,
+            "output_event_json_bytes_p95": 3064,
+            "output_total_bytes_per_event_incl_edges": 1013.6,
+            "promoted_columns": {
+              "session_id": {
+                "eligible_rows": 27,
+                "filled_rows": 2,
+                "fill_rate": 0.074,
+                "sample_values": ["ph-plain-sess", "sess-1"]
+              },
+              "view_name": {
+                "eligible_rows": 1,
+                "filled_rows": 1,
+                "fill_rate": 1,
+                "sample_values": ["홈"]
+              },
+              "platform": {
+                "eligible_rows": 27,
+                "filled_rows": 27,
+                "fill_rate": 1,
+                "sample_values": ["server"]
+              },
+              "os_name": {
+                "eligible_rows": 27,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "os_version": {
+                "eligible_rows": 27,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "app_version": {
+                "eligible_rows": 27,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "country_code": {
+                "eligible_rows": 27,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "page_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "page_path": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              },
+              "referrer_host": {
+                "eligible_rows": 0,
+                "filled_rows": 0,
+                "fill_rate": null,
+                "sample_values": []
+              }
+            }
+          },
+          {
+            "sdk": "segment-web",
+            "protocol": "segment",
+            "version": "1.84.4",
+            "kind": "client_web",
+            "fixture_count": 6,
+            "event_requests": 60,
+            "aux_requests": 24,
+            "aux_calls_by_path": {
+              "GET /v1/projects/<key>/settings": 24
+            },
+            "aux_to_event_request_ratio": 0.4,
+            "events_total": 60,
+            "identity_edges_total": 12,
+            "rejected_total": 0,
+            "batch_size_mean": 1,
+            "batch_size_min": 1,
+            "batch_size_max": 1,
+            "wire_bytes_per_event_mean": 1111.4,
+            "decompressed_input_bytes_per_event_mean": 1111.4,
+            "output_event_json_bytes_mean": 1462.1,
+            "output_event_json_bytes_p50": 1381,
+            "output_event_json_bytes_p95": 2074,
+            "output_total_bytes_per_event_incl_edges": 1531.9,
+            "promoted_columns": {
+              "session_id": {
+                "eligible_rows": 60,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "view_name": {
+                "eligible_rows": 30,
+                "filled_rows": 6,
+                "fill_rate": 0.2,
+                "sample_values": ["Synthetic SPA"]
+              },
+              "platform": {
+                "eligible_rows": 60,
+                "filled_rows": 60,
+                "fill_rate": 1,
+                "sample_values": ["web"]
+              },
+              "os_name": {
+                "eligible_rows": 60,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "os_version": {
+                "eligible_rows": 60,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "app_version": {
+                "eligible_rows": 60,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "country_code": {
+                "eligible_rows": 60,
+                "filled_rows": 60,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 60,
+                "filled_rows": 60,
+                "fill_rate": 1,
+                "sample_values": ["127.0.0.1"]
+              },
+              "page_path": {
+                "eligible_rows": 60,
+                "filled_rows": 60,
+                "fill_rate": 1,
+                "sample_values": ["/direct", "/campaign", "/landing", "/spa", "/second"]
+              },
+              "referrer_host": {
+                "eligible_rows": 60,
+                "filled_rows": 42,
+                "fill_rate": 0.7,
+                "sample_values": ["localhost", "127.0.0.1"]
+              }
+            }
+          },
+          {
+            "sdk": "posthog-web",
+            "protocol": "posthog",
+            "version": "1.455.4",
+            "kind": "client_web",
+            "fixture_count": 6,
+            "event_requests": 63,
+            "aux_requests": 40,
+            "aux_calls_by_path": {
+              "GET /array/<key>/config": 27,
+              "POST /flags/": 13
+            },
+            "aux_to_event_request_ratio": 0.635,
+            "events_total": 63,
+            "identity_edges_total": 12,
+            "rejected_total": 0,
+            "batch_size_mean": 1,
+            "batch_size_min": 1,
+            "batch_size_max": 1,
+            "wire_bytes_per_event_mean": 1808.8,
+            "decompressed_input_bytes_per_event_mean": 2634,
+            "output_event_json_bytes_mean": 3152.2,
+            "output_event_json_bytes_p50": 2655,
+            "output_event_json_bytes_p95": 5208,
+            "output_total_bytes_per_event_incl_edges": 3214.3,
+            "promoted_columns": {
+              "session_id": {
+                "eligible_rows": 63,
+                "filled_rows": 63,
+                "fill_rate": 1,
+                "sample_values": [
+                  "01a227ff-6e44-7e4a-99e6-0568e267c9b5",
+                  "01a227ff-6eb4-73bc-9d25-811de8672e9b",
+                  "01a227ff-700e-792c-8955-7a3810d70c2a",
+                  "01a227ff-71ca-7413-96b2-1ead515a45ec",
+                  "01a227ff-797e-788b-b486-9c7fdc0caac9"
+                ]
+              },
+              "view_name": {
+                "eligible_rows": 33,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "platform": {
+                "eligible_rows": 63,
+                "filled_rows": 63,
+                "fill_rate": 1,
+                "sample_values": ["web"]
+              },
+              "os_name": {
+                "eligible_rows": 63,
+                "filled_rows": 63,
+                "fill_rate": 1,
+                "sample_values": ["android", "windows", "ios"]
+              },
+              "os_version": {
+                "eligible_rows": 63,
+                "filled_rows": 42,
+                "fill_rate": 0.667,
+                "sample_values": ["10", "17.5.0"]
+              },
+              "app_version": {
+                "eligible_rows": 63,
+                "filled_rows": 0,
+                "fill_rate": 0,
+                "sample_values": []
+              },
+              "country_code": {
+                "eligible_rows": 63,
+                "filled_rows": 63,
+                "fill_rate": 1,
+                "sample_values": ["KR"]
+              },
+              "page_host": {
+                "eligible_rows": 63,
+                "filled_rows": 63,
+                "fill_rate": 1,
+                "sample_values": ["127.0.0.1"]
+              },
+              "page_path": {
+                "eligible_rows": 63,
+                "filled_rows": 63,
+                "fill_rate": 1,
+                "sample_values": ["/automatic", "/direct", "/campaign", "/landing", "/spa"]
+              },
+              "referrer_host": {
+                "eligible_rows": 63,
+                "filled_rows": 42,
+                "fill_rate": 0.667,
+                "sample_values": ["localhost"]
+              }
+            }
+          }
+        ],
+        "cost_model": {
+          "pricing_assumptions": {
+            "workers_paid_base_usd": 5,
+            "workers_included_requests": 10000000,
+            "workers_extra_per_million_usd": 0.3,
+            "pipelines_free_gb": 50,
+            "pipelines_sink_per_gb_usd": 0.06,
+            "r2_free_gb": 10,
+            "r2_storage_per_gb_month_usd": 0.015,
+            "catalog_free_ops": 1000000,
+            "catalog_per_million_ops_usd": 9,
+            "basin_sql_free_gb": 10,
+            "basin_sql_per_gb_usd": 0.0025,
+            "assumed_parquet_compression_ratio": 8.56
+          },
+          "measured_bytes_per_event": {
+            "segment_python": 750,
+            "posthog_python": 1013.6,
+            "segment_rn": 1328.7,
+            "posthog_rn": 1423.7,
+            "segment_web": 1531.9,
+            "posthog_web": 3214.3,
+            "low_bound_bytes": 750,
+            "high_bound_bytes": 3214.3,
+            "weighted_blended_bytes": 1502.2
+          },
+          "tiers": [
+            {
+              "monthly_events": 10000000,
+              "label": "10M events/mo",
+              "assumed_batch_size": 10,
+              "assumed_aux_ratio": 0.15,
+              "workers_paid_base_usd": 5,
+              "workers_extra_requests_usd": 0,
+              "pipelines_sink_low_usd": 0,
+              "pipelines_sink_high_usd": 0,
+              "r2_storage_usd": 0.01,
+              "basin_catalog_ops_usd": 0,
+              "basin_sql_usd": 0.5,
+              "cleanup_ttl_usd": 0,
+              "total_low_usd": 5.51,
+              "total_high_usd": 5.51,
+              "uncompressed_gb_low": 7.5,
+              "uncompressed_gb_high": 32.14
+            },
+            {
+              "monthly_events": 50000000,
+              "label": "50M events/mo",
+              "assumed_batch_size": 10,
+              "assumed_aux_ratio": 0.15,
+              "workers_paid_base_usd": 5,
+              "workers_extra_requests_usd": 0,
+              "pipelines_sink_low_usd": 0,
+              "pipelines_sink_high_usd": 6.64,
+              "r2_storage_usd": 0.64,
+              "basin_catalog_ops_usd": 0.45,
+              "basin_sql_usd": 1.98,
+              "cleanup_ttl_usd": 0,
+              "total_low_usd": 8.07,
+              "total_high_usd": 14.71,
+              "uncompressed_gb_low": 37.5,
+              "uncompressed_gb_high": 160.72
+            },
+            {
+              "monthly_events": 100000000,
+              "label": "100M events/mo",
+              "assumed_batch_size": 10,
+              "assumed_aux_ratio": 0.15,
+              "workers_paid_base_usd": 5,
+              "workers_extra_requests_usd": 0.45,
+              "pipelines_sink_low_usd": 1.5,
+              "pipelines_sink_high_usd": 16.29,
+              "r2_storage_usd": 1.43,
+              "basin_catalog_ops_usd": 4.5,
+              "basin_sql_usd": 4.98,
+              "cleanup_ttl_usd": 0,
+              "total_low_usd": 17.86,
+              "total_high_usd": 32.65,
+              "uncompressed_gb_low": 75,
+              "uncompressed_gb_high": 321.43
+            }
+          ]
+        },
+        "billing_reconciliation": {
+          "window_start": "2026-12-02T01:45:10.093Z",
+          "window_end": "2026-12-09T01:44:52.136Z",
+          "duration_hours": 168,
+          "ledger_events_sent": 1400020,
+          "ledger_edges_expected": 28001,
+          "ledger_output_bytes": 1484442362,
+          "ledger_event_requests": 105002,
+          "ledger_aux_requests": 10499,
+          "basin_sql_events_observed": 1400021,
+          "graphql_totals": {
+            "workers_requests": 118251,
+            "do_requests": 8298,
+            "pipelines_bytes_in": 1421409009,
+            "pipelines_records_in": 1773280,
+            "pipelines_drops": 0
+          },
+          "daily_snapshots": [
+            {
+              "date": "2026-12-02",
+              "start_iso": "2026-12-02T00:00:00Z",
+              "end_iso": "2026-12-02T23:59:59Z",
+              "workers_requests": 18171,
+              "workers_errors": 0,
+              "do_requests": 1294,
+              "pipelines_events_bytes_in": 368596787,
+              "pipelines_events_records_in": 228225,
+              "pipelines_events_decode_errors": 0,
+              "pipelines_events_user_errors": 0,
+              "pipelines_edges_bytes_in": 9874561,
+              "pipelines_edges_records_in": 36839,
+              "pipelines_edges_decode_errors": 0,
+              "pipelines_edges_user_errors": 0
+            },
+            {
+              "date": "2026-12-03",
+              "start_iso": "2026-12-03T00:00:00Z",
+              "end_iso": "2026-12-03T23:59:59Z",
+              "workers_requests": 16526,
+              "workers_errors": 0,
+              "do_requests": 1229,
+              "pipelines_events_bytes_in": 164903627,
+              "pipelines_events_records_in": 208950,
+              "pipelines_events_decode_errors": 0,
+              "pipelines_events_user_errors": 0,
+              "pipelines_edges_bytes_in": 11437731,
+              "pipelines_edges_records_in": 42588,
+              "pipelines_edges_decode_errors": 0,
+              "pipelines_edges_user_errors": 0
+            },
+            {
+              "date": "2026-12-04",
+              "start_iso": "2026-12-04T00:00:00Z",
+              "end_iso": "2026-12-04T23:59:59Z",
+              "workers_requests": 16424,
+              "workers_errors": 0,
+              "do_requests": 1108,
+              "pipelines_events_bytes_in": 159094689,
+              "pipelines_events_records_in": 202020,
+              "pipelines_events_decode_errors": 0,
+              "pipelines_events_user_errors": 0,
+              "pipelines_edges_bytes_in": 12650121,
+              "pipelines_edges_records_in": 47095,
+              "pipelines_edges_decode_errors": 0,
+              "pipelines_edges_user_errors": 0
+            },
+            {
+              "date": "2026-12-05",
+              "start_iso": "2026-12-05T00:00:00Z",
+              "end_iso": "2026-12-05T23:59:59Z",
+              "workers_requests": 16526,
+              "workers_errors": 0,
+              "do_requests": 1067,
+              "pipelines_events_bytes_in": 160794782,
+              "pipelines_events_records_in": 204085,
+              "pipelines_events_decode_errors": 0,
+              "pipelines_events_user_errors": 0,
+              "pipelines_edges_bytes_in": 12541816,
+              "pipelines_edges_records_in": 46701,
+              "pipelines_edges_decode_errors": 0,
+              "pipelines_edges_user_errors": 0
+            },
+            {
+              "date": "2026-12-06",
+              "start_iso": "2026-12-06T00:00:00Z",
+              "end_iso": "2026-12-06T23:59:59Z",
+              "workers_requests": 16467,
+              "workers_errors": 0,
+              "do_requests": 1083,
+              "pipelines_events_bytes_in": 155596234,
+              "pipelines_events_records_in": 197545,
+              "pipelines_events_decode_errors": 0,
+              "pipelines_events_user_errors": 0,
+              "pipelines_edges_bytes_in": 12515268,
+              "pipelines_edges_records_in": 46614,
+              "pipelines_edges_decode_errors": 0,
+              "pipelines_edges_user_errors": 0
+            },
+            {
+              "date": "2026-12-07",
+              "start_iso": "2026-12-07T00:00:00Z",
+              "end_iso": "2026-12-07T23:59:59Z",
+              "workers_requests": 16428,
+              "workers_errors": 0,
+              "do_requests": 1180,
+              "pipelines_events_bytes_in": 154063508,
+              "pipelines_events_records_in": 195655,
+              "pipelines_events_decode_errors": 0,
+              "pipelines_events_user_errors": 0,
+              "pipelines_edges_bytes_in": 12812384,
+              "pipelines_edges_records_in": 47542,
+              "pipelines_edges_decode_errors": 0,
+              "pipelines_edges_user_errors": 0
+            },
+            {
+              "date": "2026-12-08",
+              "start_iso": "2026-12-08T00:00:00Z",
+              "end_iso": "2026-12-08T23:59:59Z",
+              "workers_requests": 16514,
+              "workers_errors": 0,
+              "do_requests": 1247,
+              "pipelines_events_bytes_in": 162766902,
+              "pipelines_events_records_in": 206970,
+              "pipelines_events_decode_errors": 0,
+              "pipelines_events_user_errors": 0,
+              "pipelines_edges_bytes_in": 12220484,
+              "pipelines_edges_records_in": 45344,
+              "pipelines_edges_decode_errors": 0,
+              "pipelines_edges_user_errors": 0
+            },
+            {
+              "date": "2026-12-09",
+              "start_iso": "2026-12-09T00:00:00Z",
+              "end_iso": "2026-12-09T01:44:52.136Z",
+              "workers_requests": 1195,
+              "workers_errors": 0,
+              "do_requests": 90,
+              "pipelines_events_bytes_in": 10563465,
+              "pipelines_events_records_in": 13485,
+              "pipelines_events_decode_errors": 0,
+              "pipelines_events_user_errors": 0,
+              "pipelines_edges_bytes_in": 976650,
+              "pipelines_edges_records_in": 3622,
+              "pipelines_edges_decode_errors": 0,
+              "pipelines_edges_user_errors": 0
+            }
+          ],
+          "modeled_incremental_usd": 0,
+          "invoice": {
+            "billing_period_start": "2026-12-02",
+            "billing_period_end": "2026-12-09",
+            "source": "cf-billing-api+graphql (cycle 2026-11-16..2026-12-16)",
+            "workers_requests": 118251,
+            "workers_extra_usd": 0,
+            "do_requests": 8298,
+            "do_usd": 0,
+            "pipelines_gb_billed": 1.421,
+            "pipelines_usd": 0,
+            "r2_gb_month": 0.166,
+            "r2_usd": 0,
+            "basin_sql_gb_scanned": 0.02,
+            "basin_sql_usd": 0,
+            "total_incremental_usd": 0,
+            "notes": "Verified against Cloudflare Billing API (/subscriptions, /billing/history, cycle 2026-11-16..2026-12-16) and account-wide GraphQL Analytics (432,875/10M Workers reqs, 8,337/1M DO reqs, 21.76/50 GB Pipelines bytes_in — all strictly within Workers Paid $5/mo base free tiers). hapsu-p6-q1upzm R2 bucket peaked at 165.84 MB (6,779 objects, ~8.57x empirical storage ratio vs 1,421.41 MB Pipelines bytes_in; 81 compacted active files / 18.91 MB scanned for 1,400,021 rows). Sunday weekly hapsu-cleanup TTL cron completed in 16 s. Incremental PoC 5 spend = $0.00 (paid-equivalent Pipelines ~$0.09)."
+          },
+          "variance": {
+            "pipelines_bytes_ratio": 0.958,
+            "workers_requests_ratio": 1.024,
+            "incremental_usd_diff": 0,
+            "within_tolerance": true
+          }
+        }
+      }
+    },
+    "leaked_key_attack": {
+      "status": "PASS",
+      "code": "DO_QUOTA_CAPPED_ATTACK",
+      "summary": "Leaked key capped at 309,336,776 / 400,000,000 B effective budget (0 B overshoot, 55 quota_exceeded 429s, Retry-After <= 60 s); healthy key 2 20/20 HTTP 200.",
+      "details": {
+        "instance": "hapsu-p6-q1upzm",
+        "configured_daily_budget_bytes": 2000000000,
+        "configured_hourly_budget_bytes": 400000000,
+        "configured_chunk_bytes": 8000000,
+        "latency_baseline": {
+          "requests": 50,
+          "ok_200": 50,
+          "p50_ms": 891,
+          "p95_ms": 1098,
+          "p99_ms": 1897
+        },
+        "flood": {
+          "duration_s": 19.78,
+          "requests_sent": 194,
+          "status_counts": {
+            "200": 62,
+            "429": 132
+          },
+          "quota_exceeded_429": 55,
+          "byte_limited_429": 77,
+          "rate_limited_429": 0,
+          "accepted_output_bytes": 309336776,
+          "overshoot_bytes": 0,
+          "first_quota_exceeded_retry_after_s": 60,
+          "max_observed_retry_after_s": 60
+        },
+        "post_window_refusal": {
+          "waited_s": 21,
+          "status": 429,
+          "error_code": "quota_exceeded",
+          "retry_after_s": 60
+        },
+        "unaffected_second_key": {
+          "requests": 20,
+          "ok_200": 20
+        },
+        "do_invocations_graphql": 0,
+        "production_default_extrapolation": {
+          "daily_budget_gb": 100,
+          "hourly_budget_gb": 12,
+          "worst_case_daily_usd": 6,
+          "min_hours_to_exhaust_daily": 8.33,
+          "max_boundary_burst_gb": 24
+        }
+      }
+    },
+    "teardown": {
+      "status": "PASS",
+      "code": "TEARDOWN_CLEAN",
+      "summary": "Instance hapsu-p6-q1upzm torn down in 63.91 s with 0 leftovers and 0 remaining DO namespaces.",
+      "duration_s": 63.91,
+      "details": {
+        "instance": "hapsu-p6-q1upzm",
+        "ok": true,
+        "duration_s": 63.91,
+        "deleted_count": 19,
+        "leftovers_count": 0,
+        "verification_errors": [],
+        "remaining_do_namespaces": 0,
+        "kept_for_debug": false
+      }
+    }
+  },
+  "g2_decision_cues": {
+    "schema_freeze_ready": true,
+    "error_policy_401_evidence": "All 4 pinned SDKs discard HTTP 401 on attempt 1 (Android 608 s long-401 confirmed 0 retries; supports keeping 401).",
+    "error_policy_429_evidence": "Segment RN/Python retry with Retry-After and recover with 0 duplicates; PostHog RN/Python drop after 4 attempts (RN ignores Retry-After, ~3 s spacing). Supports documenting 60 s Retry-After cap.",
+    "cost_table_locked": true
+  }
+}

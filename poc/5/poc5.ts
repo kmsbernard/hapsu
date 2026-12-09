@@ -296,10 +296,18 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       };
     }
 
-    const costModel = buildEmpiricalCostModel(
-      evidence.payload_profiles,
-      liveSdk?.parquet_compression_ratio ?? null,
-    );
+    const invoiceCompression =
+      billing.ledger_events_sent >= 10_000 &&
+      billing.invoice?.pipelines_gb_billed &&
+      billing.invoice?.r2_gb_month &&
+      billing.invoice.r2_gb_month > 0
+        ? Math.round((billing.invoice.pipelines_gb_billed / billing.invoice.r2_gb_month) * 100) /
+          100
+        : null;
+    const steadyStateCompression =
+      invoiceCompression ??
+      (liveSdk && liveSdk.observed_rows >= 10_000 ? liveSdk.parquet_compression_ratio : null);
+    const costModel = buildEmpiricalCostModel(evidence.payload_profiles, steadyStateCompression);
     const report = buildPoc5Report({
       mode: "live",
       evidence,
