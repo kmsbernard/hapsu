@@ -151,19 +151,19 @@ class FakeGitHub implements IssuesClient {
 }
 
 describe("work-plan migration plan", () => {
-  it("counts 54 core issues, found on 6, and 7 new ids", () => {
+  it("counts 55 core issues, found on 6, and 7 new ids", () => {
     expect(plan.counts).toMatchObject({
-      core: 54,
-      coreTask: 45,
+      core: 55,
+      coreTask: 46,
       coreDecision: 8,
       coreDefect: 1,
       found: 6,
       added: 7,
-      issues: 61,
+      issues: 62,
       taskDone: 9,
       taskInProgress: 3,
       taskPlanned: 12,
-      taskOpen: 21,
+      taskOpen: 22,
       decisionUndecided: 3,
       decisionPlanned: 1,
       decisionDone: 3,
@@ -265,13 +265,18 @@ describe("work-plan migration plan", () => {
     expect(issue("G-12").owners).toEqual([]);
     expect(issue("H9").status).toBeNull();
     expect(issue("H9").labels.some((label) => label.startsWith("status:"))).toBe(false);
+    expect(issue("R6").status).toBeNull();
+    expect(issue("R6").state).toBe("open");
+    expect(issue("R6").areas).toEqual(["6.8"]);
+    expect(issue("R6").labels.some((label) => label.startsWith("status:"))).toBe(false);
+    expect(issue("R6").blockedBy).toEqual([]);
     expect(issue("P6").status).toBe("done");
     expect(issue("P6").state).toBe("closed");
     expect(issue("P6").labels).toContain("status:done");
     expect(issue("P6").sections.find((item) => item.heading === "Remaining")?.body).toBe("done");
     const p6Task = issue("P6").sections.find((item) => item.heading === "Task")?.body ?? "";
     expect(p6Task).toContain(
-      "(`PASS`) across all 7 criteria on `hapsu-p6-q1upzm` (2026-12-02 01:45 UTC → 12-09 01:45 UTC; decision evidence in Section 2). Torn down in 63.91 s (0 leftovers, 0 DO namespaces); offline `selftest.test.ts` 10/10 PASS. The committed report is unchanged. The harness reads the Format 2 fixture directories so that self-test runs. #8 merged as fab23a80.",
+      "PASS across all 7 criteria on `hapsu-p6-q1upzm` (2026-12-02 01:45 UTC → 12-09 01:45 UTC; decision evidence in Section 2). Torn down in 63.91 s (0 leftovers, 0 DO namespaces); offline `selftest.test.ts` 10/10 PASS. The committed report is unchanged. The harness reads the Format 2 fixture directories so that self-test runs. #8 merged as fab23a80.",
     );
     expect(issue("D15").found).toBe(false);
     expect(issue("D15").status).toBeNull();
@@ -365,27 +370,27 @@ describe("work-plan migration plan", () => {
 
   it("lists every §2.7 untagged row and folds the named text into the target", () => {
     expect(plan.untagged.map((item) => [item.line, item.disposition, item.target])).toEqual([
-      [71, "fold", "N1"],
-      [72, "issue", "M3"],
-      [74, "fold", "release-runbook"],
-      [90, "fold", "I11"],
-      [91, "issue", "20"],
-      [92, "issue", "gdpr-erasure-of-a-shared-anonymous-id-depends-on-the-order-of-the-requests"],
-      [93, "issue", "D15"],
-      [95, "issue", "LC1"],
-      [96, "issue", "LC2"],
-      [97, "issue", "LC3"],
-      [98, "issue", "LC4"],
-      [99, "issue", "LC5"],
-      [100, "drop", ""],
-      [102, "fold", "I10 · H12"],
-      [106, "drop", ""],
+      [72, "fold", "N1"],
+      [73, "issue", "M3"],
+      [75, "fold", "release-runbook"],
+      [91, "fold", "I11"],
+      [92, "issue", "20"],
+      [93, "issue", "gdpr-erasure-of-a-shared-anonymous-id-depends-on-the-order-of-the-requests"],
+      [94, "issue", "D15"],
+      [96, "issue", "LC1"],
+      [97, "issue", "LC2"],
+      [98, "issue", "LC3"],
+      [99, "issue", "LC4"],
+      [100, "issue", "LC5"],
+      [101, "drop", ""],
+      [103, "fold", "I10 · H12"],
       [107, "drop", ""],
       [108, "drop", ""],
       [109, "drop", ""],
-      [110, "fold", "14"],
+      [110, "drop", ""],
+      [111, "fold", "14"],
     ]);
-    expect(plan.untagged.find((item) => item.line === 74)?.endLine).toBe(88);
+    expect(plan.untagged.find((item) => item.line === 75)?.endLine).toBe(89);
     expect(issue("N1").sections.find((item) => item.heading === "Remaining")?.body).toContain(
       "Spec text for the 2026-12-08",
     );
@@ -426,7 +431,8 @@ describe("work-plan migration plan", () => {
     expect(artifact).toContain("`6.8.cost`");
     expect(artifact).toContain("`6.8.day0`");
     expect(artifact).toContain("`6.8.pocs`");
-    expect(artifact).toContain("task_done P6");
+    expect(artifact).toContain("task_done R6");
+    expect(artifact.includes("task_done P6")).toBe(false);
     expect(artifact).toContain("Blocked by row:P6");
   });
 });
@@ -438,7 +444,7 @@ describe("apply against a fake GitHub client", () => {
     const ledgerPath = path.join(dir, "ledger.json");
     const snapshotPath = path.join(dir, "snapshot.json");
     const first = await applyPlan(plan, client, { ledgerPath, snapshotPath });
-    expect(first.created).toBe(61);
+    expect(first.created).toBe(62);
     expect(first.labelsCreated).toEqual(MIGRATION_LABELS);
     expect(first.milestonesCreated).toEqual(["M1", "M2", "G2", "M3", "v1"]);
     expect(first.updated).toBe(plan.issues.filter((item) => item.blockedBy.length > 0).length);
@@ -455,7 +461,7 @@ describe("apply against a fake GitHub client", () => {
     for (const id of ["F7", "H17", "H19", "H20", "H21", "20"]) {
       expect(createdI11?.body).toContain(`Blocked by #${numbers.get(id)}`);
     }
-    expect(first.snapshot.rows).toHaveLength(61);
+    expect(first.snapshot.rows).toHaveLength(62);
     expect(first.snapshot.protectedNames).toEqual(plan.protectedNames);
     const h17 = first.snapshot.rows.find((row) => row.ids[0] === "H17");
     expect(h17?.state).toBe("closed");
@@ -464,7 +470,7 @@ describe("apply against a fake GitHub client", () => {
     expect(p6row?.state).toBe("closed");
     expect(p6row?.status).toBe("done");
     expect(fs.statSync(ledgerPath).mode & 0o777).toBe(0o600);
-    expect(readLedger(ledgerPath)).toHaveLength(61);
+    expect(readLedger(ledgerPath)).toHaveLength(62);
 
     for (const item of plan.issues) {
       const body = renderIssueBody(item, first.markerMap);
@@ -475,7 +481,7 @@ describe("apply against a fake GitHub client", () => {
     const second = await applyPlan(plan, client, { ledgerPath, snapshotPath });
     expect(second.created).toBe(0);
     expect(second.updated).toBe(0);
-    expect(second.unchanged).toBe(61);
+    expect(second.unchanged).toBe(62);
     expect(second.labelsCreated).toEqual([]);
     expect(second.milestonesCreated).toEqual([]);
     expect(second.ledgerWritten).toBe(false);

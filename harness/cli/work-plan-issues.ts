@@ -749,7 +749,8 @@ function countsOf(issues: readonly PlannedIssue[]): PlanCounts {
 export function planWorkPlan(markdown: string): MigrationPlan {
   const doc = parseDoc(markdown);
   requireCount("phase rows", doc.phases.length, 3);
-  requireCount("open tasks", doc.openTasks.length, 21);
+  // 22: the open-task table gained R6, the spec 6.8 regression tests. The design's 21 was that table before the row.
+  requireCount("open tasks", doc.openTasks.length, 22);
   requireCount("H16–H28", doc.harness.length, 13);
   requireCount("G rows", doc.gRows.length, 9);
   requireCount("§6 decisions", doc.decisions.length, 6);
@@ -997,7 +998,7 @@ export function planWorkPlan(markdown: string): MigrationPlan {
     item: "v0 release",
     disposition: "issue",
     target: "M3",
-    note: "Already the M3 issue in the core 54. The bullet is that issue's task.",
+    note: "Already the M3 issue in the core 55. The bullet is that issue's task.",
   });
 
   const sources = childrenOf(doc.bullets, v0);
@@ -1068,7 +1069,7 @@ export function planWorkPlan(markdown: string): MigrationPlan {
     item: "Shared anonymous id",
     disposition: "issue",
     target: foundId,
-    note: "Already the found defect in the core 54. The marker is the G-12 slug.",
+    note: "Already the found defect in the core 55. The marker is the G-12 slug.",
   });
 
   const gdprWait = byBullet("GdprWorkflow");
@@ -1520,7 +1521,7 @@ const RESOLUTIONS: readonly string[] = [
   "D5 is blocked by P6 and G2. M3 is blocked by G2. D5 and M3 do not block each other. `after N1 lands` in the v0 bullet is not a Remaining `After` clause, so N1 does not block M3.",
   "Folded text is written into an owned body section, under `### Folded from the work plan`. A GitHub comment would be added again on a second run. The design's comment is that body text.",
   "The snapshot example shows G-12 with owner implementer-agent. The owner rules name G2, M3, rows whose Remaining text ends with Lead (F7, B5, and M10), and H16–H28. G-12 has no owner label.",
-  "The Live checks bullet is a group heading. It is not its own issue. Its five children are LC1–LC5. Lines 74–88 are one fold into the release-runbook region. The v0 bullet and the found bullet are issue dispositions that point at M3 and the defect slug, both already in the 54.",
+  "The Live checks bullet is a group heading. It is not its own issue. Its five children are LC1–LC5. The 15 v0 source lines are one fold into the release-runbook region. The v0 bullet and the found bullet are issue dispositions that point at M3 and the defect slug, both already in the core set. R6 is the open task added for the spec 6.8 regression tests. It has no blocker.",
   "Title suffixes are the plain task, scope, item, or topic text, truncated only so the title stays within 256 characters. Untagged LC titles use the design's item names. The TSV sample in the design shows the column shape, not those full names.",
   "`status:open` is not a label. The TSV status column says `open` when the issue has no status label. `owner:reviewer-agent`, `status:pending`, and `status:blocked` are created because the design lists them. No current row uses them.",
   "A plan with an unresolved blocker does pass 1 and then stops. Pass 2 does not rewrite `Blocked by` lines until every blocker has an issue number. A duplicate marker stops before any issue is created.",
@@ -1549,7 +1550,7 @@ function specWaiverSection(plan: MigrationPlan): string[] {
   const lines = [
     "## Spec 6.8 waiver expiry",
     "",
-    "Read from `docs/spec-waivers.json`. This plan does not edit that file or `packages/checks/src/spec-trace.ts`.",
+    "Read from `docs/spec-waivers.json`. The three 6.8 entries were renewed onto R6. `packages/checks/src/spec-trace.ts` is unchanged.",
     "",
     "| Waiver | Task | Expires when |",
     "|---|---|---|",
@@ -1564,11 +1565,16 @@ function specWaiverSection(plan: MigrationPlan): string[] {
   );
   lines.push("");
   lines.push(
-    `The planned P6 issue is \`${p6?.status ?? "missing"}\` and ${p6?.state ?? "missing"}. The snapshot row for P6 uses that same status. P6's Remaining cell in \`docs/work-plan.md\` is exactly \`done\`, so \`readTaskRow\` returns done on this file now. These waivers expire in the current audit.`,
+    `The planned P6 issue is \`${p6?.status ?? "missing"}\` and ${p6?.state ?? "missing"}. P6's Remaining cell is exactly \`done\`, so \`readTaskRow\` returns done for P6. These three waivers no longer expire on P6.`,
+  );
+  lines.push("");
+  const r6 = plan.issues.find((issue) => issue.ids.includes("R6"));
+  lines.push(
+    `They expire on \`task_done\` R6. The planned R6 issue is \`${r6?.status ?? "open"}\` and ${r6?.state ?? "missing"}, with no status label. R6's row has no cell that is exactly \`done\`, so \`readTaskRow\` returns open and \`conditionHolds\` is false. \`packages/checks/test/spec-trace.test.ts\` stays green. The waivers expire when R6 gains a cell that is exactly \`done\`.`,
   );
   lines.push("");
   lines.push(
-    "The reader-switch pull request is the later change that makes `loadAudit` read the committed issue snapshot instead of `docs/work-plan.md` (`docs/designs/work-plan-to-issues.md`). After that switch, a snapshot status of `done` is the same expiry. The switch does not delay it: the Remaining cell is already exactly `done`, and the current reader already sees it.",
+    "The reader-switch pull request is the later change that makes `loadAudit` read the committed issue snapshot instead of `docs/work-plan.md` (`docs/designs/work-plan-to-issues.md`). After that switch, a snapshot status of `done` on R6 is the same expiry. P6 staying `done` does not expire these waivers.",
   );
   lines.push("");
   return lines;
@@ -1621,7 +1627,7 @@ export function formatDryRunMarkdown(plan: MigrationPlan): string {
   for (const [label, count] of summary) lines.push(`| ${label} | ${count} |`);
   lines.push("");
   lines.push(
-    `Core task status follows the current file. A cell whose whole text is \`done\` is \`status:done\` and the issue is closed. That is ${counts.taskDone} done, ${counts.taskInProgress} in progress, ${counts.taskPlanned} planned, and ${counts.taskOpen} open with no status label. H17 and P6 are both done. The design's 7 done and 13 planned described the file before H17's status cell changed. Kind counts are unchanged: 45 tasks, 8 decisions, 1 defect, \`found\` on 6, plus 7 new ids.`,
+    `Core task status follows the current file. A cell whose whole text is \`done\` is \`status:done\` and the issue is closed. That is ${counts.taskDone} done, ${counts.taskInProgress} in progress, ${counts.taskPlanned} planned, and ${counts.taskOpen} open with no status label. H17 and P6 are both done. The design's 7 done and 13 planned described the file before H17's status cell changed. Kind counts: ${counts.coreTask} tasks, ${counts.coreDecision} decisions, ${counts.coreDefect} defect, \`found\` on ${counts.found}, plus ${counts.added} new ids. R6 is the open task added for the spec 6.8 regression tests. The design's 45 tasks and 54 core issues described the file before that row.`,
   );
   lines.push("");
   lines.push("## Labels to create");

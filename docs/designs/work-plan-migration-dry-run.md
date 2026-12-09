@@ -10,17 +10,17 @@ Pass 1 bodies use `Blocked by row:<id>`. Pass 2, under `--apply`, rewrites each 
 
 | | Count |
 |---|---:|
-| Core issues | 54 |
-| Core tasks | 45 |
+| Core issues | 55 |
+| Core tasks | 46 |
 | Core decisions | 8 |
 | Core defects | 1 |
 | `found` on those issues | 6 |
 | New issues (20, D15, LC1–LC5) | 7 |
-| Total issues | 61 |
+| Total issues | 62 |
 | Core tasks done | 9 |
 | Core tasks in progress | 3 |
 | Core tasks planned | 12 |
-| Core tasks open, no status label | 21 |
+| Core tasks open, no status label | 22 |
 | Core decisions undecided | 3 |
 | Core decisions planned | 1 |
 | Core decisions done | 3 |
@@ -32,7 +32,7 @@ Pass 1 bodies use `Blocked by row:<id>`. Pass 2, under `--apply`, rewrites each 
 | Cycles | 0 |
 | Unresolved references | 0 |
 
-Core task status follows the current file. A cell whose whole text is `done` is `status:done` and the issue is closed. That is 9 done, 3 in progress, 12 planned, and 21 open with no status label. H17 and P6 are both done. The design's 7 done and 13 planned described the file before H17's status cell changed. Kind counts are unchanged: 45 tasks, 8 decisions, 1 defect, `found` on 6, plus 7 new ids.
+Core task status follows the current file. A cell whose whole text is `done` is `status:done` and the issue is closed. That is 9 done, 3 in progress, 12 planned, and 22 open with no status label. H17 and P6 are both done. The design's 7 done and 13 planned described the file before H17's status cell changed. Kind counts: 46 tasks, 8 decisions, 1 defect, `found` on 6, plus 7 new ids. R6 is the open task added for the spec 6.8 regression tests. The design's 45 tasks and 54 core issues described the file before that row.
 
 ## Labels to create
 
@@ -68,9 +68,9 @@ Core task status follows the current file. A cell whose whole text is `done` is 
 |---|---|---:|---|
 | M1 | closed | 10 | G1 approved with exceptions on 2026-12-03 (Checkpoint 2) |
 | M2 | open | 11 | PoC 5 (P6) is done (PASS). Then **G2** (maintainer) |
-| G2 | open | 169 | Approve the freeze of the promoted columns and production stream schemas, and confirm the cost table's final numbers (the rest was decided on 2026-12-08, Section 2) |
+| G2 | open | 170 | Approve the freeze of the promoted columns and production stream schemas, and confirm the cost table's final numbers (the rest was decided on 2026-12-08, Section 2) |
 | M3 | open | 12 | Gated on G2. Its tasks that do not depend on G2 are under way (Section 3). Human approval to publish |
-| v1 | open | 178 | Decision 14. Full-stack Terraform is not in v0. |
+| v1 | open | 179 | Decision 14. Full-stack Terraform is not in v0. |
 
 M1, M2, and M3 are the phase rows. They are milestones, not issues. P6 is the task on M2. The G2 issue is on the G2 milestone. The M3 issue is on the M3 milestone. Decision 14 is on v1. Every other issue has no milestone.
 
@@ -78,25 +78,25 @@ M1, M2, and M3 are the phase rows. They are milestones, not issues. P6 is the ta
 
 | Line | Item | Disposition | Target | Reason |
 |---:|---|---|---|---|
-| 71 | Spec text for the 2026-12-08 decisions | fold | N1 | The spec text is already written. The instance-name remainder is N1. |
-| 72 | v0 release | issue | M3 | Already the M3 issue in the core 54. The bullet is that issue's task. |
-| 74–88 | 15 v0 source lines | fold | release-runbook | A product list. It stays in the release runbook and is not an issue. |
-| 90 | mp_lib classification | fold | I11 | I11 · I13 · I14 do this. There is no separate sender. |
-| 91 | Group actors of the same text | issue | 20 | Still actionable. 20 is the next free decision number. I11 is blocked by 20. |
-| 92 | Shared anonymous id | issue | gdpr-erasure-of-a-shared-anonymous-id-depends-on-the-order-of-the-requests | Already the found defect in the core 54. The marker is the G-12 slug. |
-| 93 | GdprWorkflow bounded wait | issue | D15 | Actionable follow-up. The checker does not treat this bullet as Found. |
-| 95 | Identity merge on live Basin SQL | issue | LC1 | Actionable live check a finished task left for the next real run. |
-| 96 | D8 SQL token on the real endpoint | issue | LC2 | Actionable live check a finished task left for the next real run. |
-| 97 | D9 hostname error | issue | LC3 | Actionable live check a finished task left for the next real run. |
-| 98 | D10 Zero Trust service token | issue | LC4 | Actionable live check a finished task left for the next real run. |
-| 99 | H6a v2 seed re-verify | issue | LC5 | Actionable live check a finished task left for the next real run. |
-| 100 | Optional send() and release dry-run | drop | — | Not actionable until someone schedules it. |
-| 102 | Superseded amendment-15 paragraph | fold | I10 · H12 | It restates I10 and H12. |
-| 106 | Parquet footer parallel | drop | — | Decided not to do. |
-| 107 | TTL under 30s | drop | — | Decided not to do. |
-| 108 | send() latency | drop | — | Decided not to do. |
-| 109 | PoC 3 scaled rerun | drop | — | Waived. |
-| 110 | Terraform | fold | 14 | The same decision as #14, which is status:dropped. |
+| 72 | Spec text for the 2026-12-08 decisions | fold | N1 | The spec text is already written. The instance-name remainder is N1. |
+| 73 | v0 release | issue | M3 | Already the M3 issue in the core 55. The bullet is that issue's task. |
+| 75–89 | 15 v0 source lines | fold | release-runbook | A product list. It stays in the release runbook and is not an issue. |
+| 91 | mp_lib classification | fold | I11 | I11 · I13 · I14 do this. There is no separate sender. |
+| 92 | Group actors of the same text | issue | 20 | Still actionable. 20 is the next free decision number. I11 is blocked by 20. |
+| 93 | Shared anonymous id | issue | gdpr-erasure-of-a-shared-anonymous-id-depends-on-the-order-of-the-requests | Already the found defect in the core 55. The marker is the G-12 slug. |
+| 94 | GdprWorkflow bounded wait | issue | D15 | Actionable follow-up. The checker does not treat this bullet as Found. |
+| 96 | Identity merge on live Basin SQL | issue | LC1 | Actionable live check a finished task left for the next real run. |
+| 97 | D8 SQL token on the real endpoint | issue | LC2 | Actionable live check a finished task left for the next real run. |
+| 98 | D9 hostname error | issue | LC3 | Actionable live check a finished task left for the next real run. |
+| 99 | D10 Zero Trust service token | issue | LC4 | Actionable live check a finished task left for the next real run. |
+| 100 | H6a v2 seed re-verify | issue | LC5 | Actionable live check a finished task left for the next real run. |
+| 101 | Optional send() and release dry-run | drop | — | Not actionable until someone schedules it. |
+| 103 | Superseded amendment-15 paragraph | fold | I10 · H12 | It restates I10 and H12. |
+| 107 | Parquet footer parallel | drop | — | Decided not to do. |
+| 108 | TTL under 30s | drop | — | Decided not to do. |
+| 109 | send() latency | drop | — | Decided not to do. |
+| 110 | PoC 3 scaled rerun | drop | — | Waived. |
+| 111 | Terraform | fold | 14 | The same decision as #14, which is status:dropped. |
 
 The Live checks bullet is a group heading and is not a row in this table. Its children are LC1–LC5.
 
@@ -244,19 +244,21 @@ edge	M9	I11
 
 ## Spec 6.8 waiver expiry
 
-Read from `docs/spec-waivers.json`. This plan does not edit that file or `packages/checks/src/spec-trace.ts`.
+Read from `docs/spec-waivers.json`. The three 6.8 entries were renewed onto R6. `packages/checks/src/spec-trace.ts` is unchanged.
 
 | Waiver | Task | Expires when |
 |---|---|---|
-| `6.8.cost` | P6 | task_done P6 |
-| `6.8.day0` | P6 | task_done P6 |
-| `6.8.pocs` | P6 | task_done P6 |
+| `6.8.cost` | R6 | task_done R6 |
+| `6.8.day0` | R6 | task_done R6 |
+| `6.8.pocs` | R6 | task_done R6 |
 
 `readTaskRow` in `packages/checks/src/spec-trace.ts` marks a task done when another cell is exactly `done`. `taskMarkedDone` is true only for that result. `conditionHolds` is what `loadAudit` uses. `packages/checks/test/spec-trace.test.ts` fails when a waiver's condition is already true.
 
-The planned P6 issue is `done` and closed. The snapshot row for P6 uses that same status. P6's Remaining cell in `docs/work-plan.md` is exactly `done`, so `readTaskRow` returns done on this file now. These waivers expire in the current audit.
+The planned P6 issue is `done` and closed. P6's Remaining cell is exactly `done`, so `readTaskRow` returns done for P6. These three waivers no longer expire on P6.
 
-The reader-switch pull request is the later change that makes `loadAudit` read the committed issue snapshot instead of `docs/work-plan.md` (`docs/designs/work-plan-to-issues.md`). After that switch, a snapshot status of `done` is the same expiry. The switch does not delay it: the Remaining cell is already exactly `done`, and the current reader already sees it.
+They expire on `task_done` R6. The planned R6 issue is `open` and open, with no status label. R6's row has no cell that is exactly `done`, so `readTaskRow` returns open and `conditionHolds` is false. `packages/checks/test/spec-trace.test.ts` stays green. The waivers expire when R6 gains a cell that is exactly `done`.
+
+The reader-switch pull request is the later change that makes `loadAudit` read the committed issue snapshot instead of `docs/work-plan.md` (`docs/designs/work-plan-to-issues.md`). After that switch, a snapshot status of `done` on R6 is the same expiry. P6 staying `done` does not expire these waivers.
 
 ## Protected names
 
@@ -323,7 +325,7 @@ Body summary:
 - **Gate.** (empty)
 - **Stance.** decided
 
-### P6: PoC 5: live traffic from four SDKs, retries, promoted-column fill rates, leaked-key quota attack, 1-week bill reconciliation (poc/5/report.md). (PASS) across all 7 criteria on hapsu-p6-q1upzm (2026-12-02 01:45 UTC → 12-09 01:45 UTC; decision evidence in…
+### P6: PoC 5: live traffic from four SDKs, retries, promoted-column fill rates, leaked-key quota attack, 1-week bill reconciliation (poc/5/report.md). PASS across all 7 criteria on hapsu-p6-q1upzm (2026-12-02 01:45 UTC → 12-09 01:45 UTC; decision evidence in…
 
 - Source: `docs/work-plan.md:45` (§3 open tasks)
 - Kind: task
@@ -336,12 +338,28 @@ Body summary:
 
 Body summary:
 
-- **Task.** **PoC 5**: live traffic from four SDKs, retries, promoted-column fill rates, leaked-key quota attack, 1-week bill reconciliation (poc/5/report.md). (PASS) across all 7 criteria on hapsu-p6-q1upzm (2026-12-02 01:45 UTC → 12-09 01:45 UTC; decision evidence in Section 2). Torn down in 63.91 s (0 leftovers, 0 DO namespaces); offline selftest.test.ts 10/10 PASS. The committed report is unchanged. The harness reads the Format 2 fixture directories so that self-test runs. #8 merged as fab23a80.
+- **Task.** **PoC 5**: live traffic from four SDKs, retries, promoted-column fill rates, leaked-key quota attack, 1-week bill reconciliation (poc/5/report.md). PASS across all 7 criteria on hapsu-p6-q1upzm (2026-12-02 01:45 UTC → 12-09 01:45 UTC; decision evidence in Section 2). Torn down in 63.91 s (0 leftovers, 0 DO namespaces); offline selftest.test.ts 10/10 PASS. The committed report is unchanged. The harness reads the Format 2 fixture directories so that self-test runs. #8 merged as fab23a80.
 - **Remaining.** done
+
+### R6: Spec 6.8 regression tests: add a regression test for spec 6.8.cost against poc/5/report.json (the 10M / 50M / 100M dollar table), a regression test for spec 6.8.day0 against docs/day0-smoke-report.json (the nine Day 0 checks), and a regression test…
+
+- Source: `docs/work-plan.md:46` (§3 open tasks)
+- Kind: task
+- State: open
+- Status label: (none)
+- Milestone: (none)
+- Labels: `kind:task`, `area:6.8`
+- Blocked by: (none)
+- Markers: `<!-- hapsu-row: R6 -->`
+
+Body summary:
+
+- **Task.** **Spec 6.8 regression tests**: add a regression test for spec 6.8.cost against poc/5/report.json (the 10M / 50M / 100M dollar table), a regression test for spec 6.8.day0 against docs/day0-smoke-report.json (the nine Day 0 checks), and a regression test for spec 6.8.pocs against poc/5/report.json (the PoC 1–5 pass criteria). Each test asserts that table. poc/5/test/selftest.test.ts does not.
+- **Remaining.** Not started
 
 ### N1: One instance name form, hapsu-<label>
 
-- Source: `docs/work-plan.md:46` (§3 open tasks)
+- Source: `docs/work-plan.md:47` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -357,7 +375,7 @@ Body summary:
 
 ### F7: Mixpanel: sourceprotocol = 'mixpanel'
 
-- Source: `docs/work-plan.md:47` (§3 open tasks)
+- Source: `docs/work-plan.md:48` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -373,7 +391,7 @@ Body summary:
 
 ### I11 · I13 · I14: Mixpanel: shell changes, adapter, auxiliary routes
 
-- Source: `docs/work-plan.md:48` (§3 open tasks)
+- Source: `docs/work-plan.md:49` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -390,7 +408,7 @@ Body summary:
 
 ### M9 · D13: Mixpanel: getschema guide topic and SDK setup guide
 
-- Source: `docs/work-plan.md:49` (§3 open tasks)
+- Source: `docs/work-plan.md:50` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -407,7 +425,7 @@ Body summary:
 
 ### B6: Segment context.traits: repeated context.traits is always dropped, with no setting
 
-- Source: `docs/work-plan.md:50` (§3 open tasks)
+- Source: `docs/work-plan.md:51` (§3 open tasks)
 - Kind: task
 - State: closed
 - Status label: `status:done`
@@ -423,7 +441,7 @@ Body summary:
 
 ### B5: PostHog Capture v1: spec amendment
 
-- Source: `docs/work-plan.md:51` (§3 open tasks)
+- Source: `docs/work-plan.md:52` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -440,7 +458,7 @@ Body summary:
 
 ### H14: Capture v1 recordings
 
-- Source: `docs/work-plan.md:52` (§3 open tasks)
+- Source: `docs/work-plan.md:53` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -456,7 +474,7 @@ Body summary:
 
 ### I15: Capture v1 route and adapter
 
-- Source: `docs/work-plan.md:53` (§3 open tasks)
+- Source: `docs/work-plan.md:54` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -473,7 +491,7 @@ Body summary:
 
 ### M10: Quarantined and discarded events are visible to the operator
 
-- Source: `docs/work-plan.md:54` (§3 open tasks)
+- Source: `docs/work-plan.md:55` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -489,7 +507,7 @@ Body summary:
 
 ### D14: SQL guide and getschema: two wrong recipes and four missing ones
 
-- Source: `docs/work-plan.md:55` (§3 open tasks)
+- Source: `docs/work-plan.md:56` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -505,7 +523,7 @@ Body summary:
 
 ### H15: Analysis quality check (pnpm harness quality, README)
 
-- Source: `docs/work-plan.md:56` (§3 open tasks)
+- Source: `docs/work-plan.md:57` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -521,7 +539,7 @@ Body summary:
 
 ### D5: Official docs in docs/guides/ and README.md
 
-- Source: `docs/work-plan.md:57` (§3 open tasks)
+- Source: `docs/work-plan.md:58` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -538,7 +556,7 @@ Body summary:
 
 ### I10: RevenueCat adapter (POST /webhooks/revenuecat)
 
-- Source: `docs/work-plan.md:58` (§3 open tasks)
+- Source: `docs/work-plan.md:59` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -555,7 +573,7 @@ Body summary:
 
 ### M7: getschema RevenueCat revenue guide
 
-- Source: `docs/work-plan.md:59` (§3 open tasks)
+- Source: `docs/work-plan.md:60` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -571,7 +589,7 @@ Body summary:
 
 ### D11: hapsu webhook add revenuecat
 
-- Source: `docs/work-plan.md:60` (§3 open tasks)
+- Source: `docs/work-plan.md:61` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -587,7 +605,7 @@ Body summary:
 
 ### M8: MCP Apps: viewer and 4 UI-bound tools
 
-- Source: `docs/work-plan.md:61` (§3 open tasks)
+- Source: `docs/work-plan.md:62` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -603,7 +621,7 @@ Body summary:
 
 ### X5: PostHog import rehearsal (poc/6/), the gate of §6.9
 
-- Source: `docs/work-plan.md:62` (§3 open tasks)
+- Source: `docs/work-plan.md:63` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -620,7 +638,7 @@ Body summary:
 
 ### H12: RevenueCat on the verification harness
 
-- Source: `docs/work-plan.md:63` (§3 open tasks)
+- Source: `docs/work-plan.md:64` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -638,7 +656,7 @@ Body summary:
 
 ### H9: Seeded import on a temporary instance (Check D)
 
-- Source: `docs/work-plan.md:64` (§3 open tasks)
+- Source: `docs/work-plan.md:65` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -655,7 +673,7 @@ Body summary:
 
 ### H7: Weekly SDK drift checker
 
-- Source: `docs/work-plan.md:65` (§3 open tasks)
+- Source: `docs/work-plan.md:66` (§3 open tasks)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -671,7 +689,7 @@ Body summary:
 
 ### #20: Mixpanel group actors and accounts of the same text
 
-- Source: `docs/work-plan.md:91` (§2.7), new id
+- Source: `docs/work-plan.md:92` (§2.7), new id
 - Kind: decision
 - State: open
 - Status label: `status:undecided`
@@ -690,7 +708,7 @@ Body summary:
 
 ### gdpr-erasure-of-a-shared-anonymous-id-depends-on-the-order-of-the-requests: GDPR erasure of a shared anonymous ID depends on the order of the requests
 
-- Source: `docs/work-plan.md:92` (§3 found bullet)
+- Source: `docs/work-plan.md:93` (§3 found bullet)
 - Kind: defect
 - State: open
 - Status label: (none)
@@ -705,7 +723,7 @@ Body summary:
 
 ### D15: GdprWorkflow bounded wait
 
-- Source: `docs/work-plan.md:93` (§2.7), new id
+- Source: `docs/work-plan.md:94` (§2.7), new id
 - Kind: task
 - State: open
 - Status label: (none)
@@ -720,7 +738,7 @@ Body summary:
 
 ### LC1: Identity merge on live Basin SQL
 
-- Source: `docs/work-plan.md:95` (§2.7), new id
+- Source: `docs/work-plan.md:96` (§2.7), new id
 - Kind: task
 - State: open
 - Status label: (none)
@@ -735,7 +753,7 @@ Body summary:
 
 ### LC2: D8 SQL token on the real endpoint
 
-- Source: `docs/work-plan.md:96` (§2.7), new id
+- Source: `docs/work-plan.md:97` (§2.7), new id
 - Kind: task
 - State: open
 - Status label: (none)
@@ -750,7 +768,7 @@ Body summary:
 
 ### LC3: D9 hostname error
 
-- Source: `docs/work-plan.md:97` (§2.7), new id
+- Source: `docs/work-plan.md:98` (§2.7), new id
 - Kind: task
 - State: open
 - Status label: (none)
@@ -765,7 +783,7 @@ Body summary:
 
 ### LC4: D10 Zero Trust service token
 
-- Source: `docs/work-plan.md:98` (§2.7), new id
+- Source: `docs/work-plan.md:99` (§2.7), new id
 - Kind: task
 - State: open
 - Status label: (none)
@@ -780,7 +798,7 @@ Body summary:
 
 ### LC5: H6a v2 seed re-verify
 
-- Source: `docs/work-plan.md:99` (§2.7), new id
+- Source: `docs/work-plan.md:100` (§2.7), new id
 - Kind: task
 - State: open
 - Status label: (none)
@@ -795,7 +813,7 @@ Body summary:
 
 ### H16: Mac agent kit: runbooks for the recording agent, the prompts handed to it, and a read-only environment check that prints a JSON report of the machine checks and changes nothing. The runbooks and the check landed in PR #19. The first Mac run still…
 
-- Source: `docs/work-plan.md:118` (H16–H28)
+- Source: `docs/work-plan.md:119` (H16–H28)
 - Kind: task
 - State: open
 - Status label: `status:planned`
@@ -811,7 +829,7 @@ Body summary:
 
 ### H17: Request-aware stub and response-body control on the harness/core contract. StubMatch on StubResponse is data-only (query, form, headers). findStubResponseFor in harness/core/fixture.ts returns the first entry whose method, path, and match all hold.…
 
-- Source: `docs/work-plan.md:119` (H16–H28)
+- Source: `docs/work-plan.md:120` (H16–H28)
 - Kind: task
 - State: closed
 - Status label: `status:done`
@@ -827,7 +845,7 @@ Body summary:
 
 ### H18: Segment and PostHog React Native scenario steps gain step markers, and an in-app driver covers those actions as well as Mixpanel, behind an environment flag, while the existing Mixpanel drive flag keeps working. The check is static; a Mac run is…
 
-- Source: `docs/work-plan.md:120` (H16–H28)
+- Source: `docs/work-plan.md:121` (H16–H28)
 - Kind: task
 - State: open
 - Status label: `status:planned`
@@ -844,7 +862,7 @@ Body summary:
 
 ### H19: The RN recorder adopts the request-aware stub (findStubResponseFor), and gains Mixpanel scenarios for status 0, verbose, and a resent record, on iOS, Android, and JS mode. The proxy planned step already waits delayMs (H17). The resent-record delay…
 
-- Source: `docs/work-plan.md:121` (H16–H28)
+- Source: `docs/work-plan.md:122` (H16–H28)
 - Kind: task
 - State: open
 - Status label: `status:planned`
@@ -861,7 +879,7 @@ Body summary:
 
 ### H20: Unattended mode on the record command. It stays planned and is not accepted by the CLI. No flag stays BLOCKEDNEEDSHUMAN. Interactive stays the attended spawn. Unattended runs the environment probe, then spawns the recorder with the in-app driver. A…
 
-- Source: `docs/work-plan.md:122` (H16–H28)
+- Source: `docs/work-plan.md:123` (H16–H28)
 - Kind: task
 - State: open
 - Status label: `status:planned`
@@ -878,7 +896,7 @@ Body summary:
 
 ### H21: A generic generator writes one calls file per React Native scenario for every protocol, from the run timeline and the step markers. The Mixpanel baseline summary stays for that summary and stops being the only generator. Call files regenerated from…
 
-- Source: `docs/work-plan.md:123` (H16–H28)
+- Source: `docs/work-plan.md:124` (H16–H28)
 - Kind: task
 - State: open
 - Status label: `status:planned`
@@ -895,7 +913,7 @@ Body summary:
 
 ### H22: Replace the archived Python captures for Segment and PostHog, and for Mixpanel Python where that archived shape is among the reencoded files, with the all-call-types journey, its call files, and goldens. Remove the replaced entries from the…
 
-- Source: `docs/work-plan.md:124` (H16–H28)
+- Source: `docs/work-plan.md:125` (H16–H28)
 - Kind: task
 - State: open
 - Status label: `status:planned`
@@ -911,7 +929,7 @@ Body summary:
 
 ### H23: Confirm the Segment and PostHog web drivers emit step markers, re-record the twelve web scenarios against the stub, and commit the web call files
 
-- Source: `docs/work-plan.md:125` (H16–H28)
+- Source: `docs/work-plan.md:126` (H16–H28)
 - Kind: task
 - State: open
 - Status label: `status:planned`
@@ -928,7 +946,7 @@ Body summary:
 
 ### H24: Re-record PostHog React Native and Segment React Native on iOS and Android: the recorded RN scenarios that lack call files, plus the Android and iOS journeys. Regenerate call files, record any golden change with a reason, and remove the replaced…
 
-- Source: `docs/work-plan.md:126` (H16–H28)
+- Source: `docs/work-plan.md:127` (H16–H28)
 - Kind: task
 - State: open
 - Status label: `status:planned`
@@ -945,7 +963,7 @@ Body summary:
 
 ### H25: Re-record the nine constructed PostHog and Segment React Native scenarios where automation can do it. A Segment legacy pin that will not build may need a second sample app on the old SDK. Constructed fixtures that are replaced are deleted in the…
 
-- Source: `docs/work-plan.md:127` (H16–H28)
+- Source: `docs/work-plan.md:128` (H16–H28)
 - Kind: task
 - State: open
 - Status label: `status:planned`
@@ -962,7 +980,7 @@ Body summary:
 
 ### H26: When a candidate directory is supplied for a non-automated React Native sender, compare the two snapshots instead of returning NATIVEUPDATEDUE. With no candidate, keep today's verdict. If that verdict is added to the issue list, the workflow's…
 
-- Source: `docs/work-plan.md:128` (H16–H28)
+- Source: `docs/work-plan.md:129` (H16–H28)
 - Kind: task
 - State: open
 - Status label: `status:planned`
@@ -978,7 +996,7 @@ Body summary:
 
 ### H27: Manifest uncovered entries for the scenarios that stay waived. Each recording waiver references a reason in harness/recording-waivers.json. A check that every constructed fixture is either listed with a reason or absent
 
-- Source: `docs/work-plan.md:129` (H16–H28)
+- Source: `docs/work-plan.md:130` (H16–H28)
 - Kind: task
 - State: open
 - Status label: `status:planned`
@@ -995,7 +1013,7 @@ Body summary:
 
 ### H28: A Mac script copies the sample app to a scratch directory, installs the latest published React Native SDK there, records with the unattended flag, and runs the candidate comparison. It commits nothing into fixtures. A version bump stays a separate…
 
-- Source: `docs/work-plan.md:130` (H16–H28)
+- Source: `docs/work-plan.md:131` (H16–H28)
 - Kind: task
 - State: open
 - Status label: `status:planned`
@@ -1012,7 +1030,7 @@ Body summary:
 
 ### G-02: Failure surfacing: ops-alert.yml opens or updates one ci-failure issue per watched workflow (CI, Nightly Staging E2E, Check D, Weekly SDK Drift Check on main) and closes it on the next success; BLOCKED counts as failure; PR #23
 
-- Source: `docs/work-plan.md:138` (G-series)
+- Source: `docs/work-plan.md:139` (G-series)
 - Kind: task
 - State: closed
 - Status label: `status:done`
@@ -1027,7 +1045,7 @@ Body summary:
 
 ### G-03: Spec IDs and the expiring waiver ledger (E1, E2). Every table and every Common rule in docs/spec 6.2–6.9 has a <!-- spec-id: --> marker. An id is the section number plus a slug (6.3.time; a Common rule is 6.2.common.2). # stays free so a later row…
 
-- Source: `docs/work-plan.md:139` (G-series)
+- Source: `docs/work-plan.md:140` (G-series)
 - Kind: task
 - State: closed
 - Status label: `status:done`
@@ -1042,7 +1060,7 @@ Body summary:
 
 ### G-04: Decision-table row coverage. A row id is <spec-id>#<row>, the slug of the table's first cell (packages/checks/src/spec-trace.ts). For 6.2.webhooks, 6.3.time, 6.3.segment-posthog, 6.3.revenuecat, 6.3.revenuecat-names, and 6.9.rows, parsed doc rows…
 
-- Source: `docs/work-plan.md:140` (G-series)
+- Source: `docs/work-plan.md:141` (G-series)
 - Kind: task
 - State: open
 - Status label: `status:in-progress`
@@ -1057,7 +1075,7 @@ Body summary:
 
 ### G-05: Skip and flake guard (2026-12-09, PR #20). A Vitest skip fails CI unless packages/checks/skip-allowlist.json names it (packages/checks/src/skip-guard.ts). Every test script and every test.py / test.py runs in .github/workflows/ci.yml, or is listed…
 
-- Source: `docs/work-plan.md:141` (G-series)
+- Source: `docs/work-plan.md:142` (G-series)
 - Kind: task
 - State: closed
 - Status label: `status:done`
@@ -1072,7 +1090,7 @@ Body summary:
 
 ### G-01: Workflow side of the main check backstop, merged in #27. A push to main does not cancel an in-progress CI run, because the concurrency group is the commit unless the event is a pull request. main-health runs on a push to main, after CI completes on…
 
-- Source: `docs/work-plan.md:142` (G-series)
+- Source: `docs/work-plan.md:143` (G-series)
 - Kind: task
 - State: open
 - Status label: `status:in-progress`
@@ -1087,7 +1105,7 @@ Body summary:
 
 ### G-09: Seed freshness (C4). The effective horizon is the oldest Check D age that has passed (observedHorizonDays in harness/import/seed-age.ts). The only measured read is age 3 (run 48131106549). POSTHOGSEEDHORIZONASSUMPTION is { days: 365, measured:…
 
-- Source: `docs/work-plan.md:143` (G-series)
+- Source: `docs/work-plan.md:144` (G-series)
 - Kind: task
 - State: closed
 - Status label: `status:done`
@@ -1102,7 +1120,7 @@ Body summary:
 
 ### G-12: Known-defect pins. A defect row is a table row whose cells contain Found and a YYYY-MM-DD date, or a bullet that records the finding as (found ...). Each such row has one or more entries in packages/checks/known-defects.json (kind of defect or…
 
-- Source: `docs/work-plan.md:144` (G-series)
+- Source: `docs/work-plan.md:145` (G-series)
 - Kind: task
 - State: closed
 - Status label: `status:done`
@@ -1117,7 +1135,7 @@ Body summary:
 
 ### G-13: Safety tests for autonomous operation. (a) apps/ingest/wrangler.jsonc has no R2 bucket binding and no R2 token secret. (b) The stream HTTP endpoint stays off: packages/cli/src/cf/init.ts passes --http-enabled false, and…
 
-- Source: `docs/work-plan.md:145` (G-series)
+- Source: `docs/work-plan.md:146` (G-series)
 - Kind: task
 - State: closed
 - Status label: `status:done`
@@ -1132,7 +1150,7 @@ Body summary:
 
 ### G-07: Independent-review gate (B1, B2, B3). .github/pullrequesttemplate.md requires Summary, Spec deviations, Work-plan rows, Checks not run, and Review record, each non-empty. .github/CODEOWNERS names @kmsbernard for packages/schema/, the public…
 
-- Source: `docs/work-plan.md:146` (G-series)
+- Source: `docs/work-plan.md:147` (G-series)
 - Kind: task
 - State: open
 - Status label: `status:in-progress`
@@ -1147,7 +1165,7 @@ Body summary:
 
 ### M3: v0 Release
 
-- Source: `docs/work-plan.md:170` (§5)
+- Source: `docs/work-plan.md:171` (§5)
 - Kind: task
 - State: open
 - Status label: (none)
@@ -1164,7 +1182,7 @@ Body summary:
 
 ### #14: Full-stack Terraform
 
-- Source: `docs/work-plan.md:178` (§6 decisions)
+- Source: `docs/work-plan.md:179` (§6 decisions)
 - Kind: decision
 - State: closed
 - Status label: `status:dropped`
@@ -1183,7 +1201,7 @@ Body summary:
 
 ### #15: History imports from Mixpanel and Segment
 
-- Source: `docs/work-plan.md:179` (§6 decisions)
+- Source: `docs/work-plan.md:180` (§6 decisions)
 - Kind: decision
 - State: open
 - Status label: `status:planned`
@@ -1202,7 +1220,7 @@ Body summary:
 
 ### #16: Events older than 30 days sent through an SDK or the HTTP API
 
-- Source: `docs/work-plan.md:180` (§6 decisions)
+- Source: `docs/work-plan.md:181` (§6 decisions)
 - Kind: decision
 - State: open
 - Status label: `status:undecided`
@@ -1221,7 +1239,7 @@ Body summary:
 
 ### #17: Segment POST /v1/import
 
-- Source: `docs/work-plan.md:181` (§6 decisions)
+- Source: `docs/work-plan.md:182` (§6 decisions)
 - Kind: decision
 - State: open
 - Status label: `status:undecided`
@@ -1240,7 +1258,7 @@ Body summary:
 
 ### #18: Segment context.traits
 
-- Source: `docs/work-plan.md:182` (§6 decisions)
+- Source: `docs/work-plan.md:183` (§6 decisions)
 - Kind: decision
 - State: closed
 - Status label: `status:done`
@@ -1259,7 +1277,7 @@ Body summary:
 
 ### #19: Sender classification by library name
 
-- Source: `docs/work-plan.md:183` (§6 decisions)
+- Source: `docs/work-plan.md:184` (§6 decisions)
 - Kind: decision
 - State: open
 - Status label: `status:undecided`
@@ -1302,7 +1320,7 @@ Body summary:
 
 12. The snapshot example shows G-12 with owner implementer-agent. The owner rules name G2, M3, rows whose Remaining text ends with Lead (F7, B5, and M10), and H16–H28. G-12 has no owner label.
 
-13. The Live checks bullet is a group heading. It is not its own issue. Its five children are LC1–LC5. Lines 74–88 are one fold into the release-runbook region. The v0 bullet and the found bullet are issue dispositions that point at M3 and the defect slug, both already in the 54.
+13. The Live checks bullet is a group heading. It is not its own issue. Its five children are LC1–LC5. The 15 v0 source lines are one fold into the release-runbook region. The v0 bullet and the found bullet are issue dispositions that point at M3 and the defect slug, both already in the core set. R6 is the open task added for the spec 6.8 regression tests. It has no blocker.
 
 14. Title suffixes are the plain task, scope, item, or topic text, truncated only so the title stays within 256 characters. Untagged LC titles use the design's item names. The TSV sample in the design shows the column shape, not those full names.
 
@@ -1319,7 +1337,8 @@ action	row	issue	status	kind	milestone	title
 create	G2		open	task	G2	G2: Freeze Production Stream Schemas
 create	8		done	decision		#8: Keep 401 for revoked or unregistered write keys
 create	13		done	decision		#13: Keep 429 quota_exceeded with Retry-After capped at 60 s
-create	P6		done	task	M2	P6: PoC 5: live traffic from four SDKs, retries, promoted-column fill rates, leaked-key quota attack, 1-week bill reconciliation (poc/5/report.md). (PASS) across all 7 criteria on hapsu-p6-q1upzm (2026-12-02 01:45 UTC → 12-09 01:45 UTC; decision evidence in…
+create	P6		done	task	M2	P6: PoC 5: live traffic from four SDKs, retries, promoted-column fill rates, leaked-key quota attack, 1-week bill reconciliation (poc/5/report.md). PASS across all 7 criteria on hapsu-p6-q1upzm (2026-12-02 01:45 UTC → 12-09 01:45 UTC; decision evidence in…
+create	R6		open	task		R6: Spec 6.8 regression tests: add a regression test for spec 6.8.cost against poc/5/report.json (the 10M / 50M / 100M dollar table), a regression test for spec 6.8.day0 against docs/day0-smoke-report.json (the nine Day 0 checks), and a regression test…
 create	N1		open	task		N1: One instance name form, hapsu-<label>
 create	F7		open	task		F7: Mixpanel: sourceprotocol = 'mixpanel'
 create	I11 · I13 · I14		open	task		I11 · I13 · I14: Mixpanel: shell changes, adapter, auxiliary routes
@@ -1378,25 +1397,25 @@ create	17		undecided	decision		#17: Segment POST /v1/import
 create	18		done	decision		#18: Segment context.traits
 create	19		undecided	decision		#19: Sender classification by library name
 disposition	line	target	note
-disposition	71	N1	The spec text is already written. The instance-name remainder is N1.
-disposition	72	M3	Already the M3 issue in the core 54. The bullet is that issue's task.
-disposition	74	release-runbook	A product list. It stays in the release runbook and is not an issue.
-disposition	90	I11	I11 · I13 · I14 do this. There is no separate sender.
-disposition	91	20	Still actionable. 20 is the next free decision number. I11 is blocked by 20.
-disposition	92	gdpr-erasure-of-a-shared-anonymous-id-depends-on-the-order-of-the-requests	Already the found defect in the core 54. The marker is the G-12 slug.
-disposition	93	D15	Actionable follow-up. The checker does not treat this bullet as Found.
-disposition	95	LC1	Actionable live check a finished task left for the next real run.
-disposition	96	LC2	Actionable live check a finished task left for the next real run.
-disposition	97	LC3	Actionable live check a finished task left for the next real run.
-disposition	98	LC4	Actionable live check a finished task left for the next real run.
-disposition	99	LC5	Actionable live check a finished task left for the next real run.
-disposition	100		Not actionable until someone schedules it.
-disposition	102	I10 · H12	It restates I10 and H12.
-disposition	106		Decided not to do.
+disposition	72	N1	The spec text is already written. The instance-name remainder is N1.
+disposition	73	M3	Already the M3 issue in the core 55. The bullet is that issue's task.
+disposition	75	release-runbook	A product list. It stays in the release runbook and is not an issue.
+disposition	91	I11	I11 · I13 · I14 do this. There is no separate sender.
+disposition	92	20	Still actionable. 20 is the next free decision number. I11 is blocked by 20.
+disposition	93	gdpr-erasure-of-a-shared-anonymous-id-depends-on-the-order-of-the-requests	Already the found defect in the core 55. The marker is the G-12 slug.
+disposition	94	D15	Actionable follow-up. The checker does not treat this bullet as Found.
+disposition	96	LC1	Actionable live check a finished task left for the next real run.
+disposition	97	LC2	Actionable live check a finished task left for the next real run.
+disposition	98	LC3	Actionable live check a finished task left for the next real run.
+disposition	99	LC4	Actionable live check a finished task left for the next real run.
+disposition	100	LC5	Actionable live check a finished task left for the next real run.
+disposition	101		Not actionable until someone schedules it.
+disposition	103	I10 · H12	It restates I10 and H12.
 disposition	107		Decided not to do.
 disposition	108		Decided not to do.
-disposition	109		Waived.
-disposition	110	14	The same decision as #14, which is status:dropped.
+disposition	109		Decided not to do.
+disposition	110		Waived.
+disposition	111	14	The same decision as #14, which is status:dropped.
 edge	B5	H14
 edge	D5	G2
 edge	D5	P6
