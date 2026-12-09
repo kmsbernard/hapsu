@@ -1,0 +1,38 @@
+{
+  "format": 2,
+  "scenario": "identity-journey",
+  "seq": 1,
+  "origin": "recorded",
+  "upstream": "stub",
+  "sender": {
+    "id": "rn-android-v1",
+    "package": "posthog-react-native",
+    "version": "5.1.0",
+    "device": "android"
+  },
+  "received_at": "2026-12-09T11:15:12.634Z",
+  "client_ip": "192.0.2.10",
+  "request": {
+    "method": "GET",
+    "path": "/array/phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE00/config",
+    "query": "",
+    "headers": {
+      "user-agent": "posthog-react-native/5.1.0",
+      "content-type": "application/json"
+    },
+    "body_base64": "",
+    "body_text": null
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "supportedCompression": ["gzip", "gzip-js"],
+      "hasFeatureFlags": false,
+      "sessionRecording": false,
+      "surveys": false
+    }
+  }
+}
