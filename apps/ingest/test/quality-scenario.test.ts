@@ -16,6 +16,7 @@ import {
   type StoredEvent,
 } from "@hapsu/harness/quality";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { clearIsolateQuotaGate } from "../src/quota/gate.ts";
 import { captureLogs, fakeStreams, ORIGIN } from "./shell/helpers.ts";
 
 interface QualityConfig {
@@ -57,6 +58,10 @@ describe("analysis quality: the stored rows answer for what the simulated app di
     { timeout: 600_000 },
     async ([, renderer], { task }) => {
       const batches = deliver(scenario, renderer.delivery);
+      // Multiple renderers may share a write key (e.g. `posthog` and `posthog-v1`); clearing the
+      // isolate gate prevents an earlier renderer's future `expiresAt` from rejecting grants once
+      // the next renderer rewinds the fake clock back to `scenario.startMs`.
+      clearIsolateQuotaGate();
       const streams = fakeStreams();
       const logs = captureLogs();
       // The replay sends weeks of traffic in seconds; the limiters count in real time.

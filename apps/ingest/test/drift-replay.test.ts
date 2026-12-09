@@ -470,8 +470,8 @@ describe("H7 offline Worker candidate replay & drift comparison (§11, 6.2.commo
       return;
     }
 
-    // Default CI run: exercise both an adapted fixture (with `.json` suffix preserved) and a
-    // pending-unadapted Capture v1 fixture.
+    // Default CI run: exercise both legacy PostHog (`/batch/`) and Capture v1
+    // (`/i/v1/analytics/events`), both adapted with `.json` suffix preserved.
     const smoke = await replayDriftBatch("posthog", [
       {
         id: "fixtures/posthog/python/7.91.4/recorded/all-call-types-01.json",
@@ -485,19 +485,19 @@ describe("H7 offline Worker candidate replay & drift comparison (§11, 6.2.commo
       },
     ]);
     expect(smoke.replayedFixtures).toBe(2);
-    expect(smoke.adaptedFixtures).toBe(1);
-    expect(smoke.unadaptedFixtures).toBe(1);
+    expect(smoke.adaptedFixtures).toBe(2);
+    expect(smoke.unadaptedFixtures).toBe(0);
     expect(smoke.totalRows).toBeGreaterThan(0);
     expect(smoke.totalRejected).toBe(0);
-    const adaptedSmoke = smoke.results.find(
+    const legacySmoke = smoke.results.find(
       (r) => r.id === "fixtures/posthog/python/7.91.4/recorded/all-call-types-01.json",
     );
-    expect(adaptedSmoke?.status).toBe(200);
-    expect(adaptedSmoke?.responseBody).toEqual({ status: 1 });
-    expect(
-      smoke.results.some(
-        (r) => r.id === "fixtures/posthog/python-v1/8.15.2/recorded/all-call-types-01.json",
-      ),
-    ).toBe(true);
+    expect(legacySmoke?.status).toBe(200);
+    expect(legacySmoke?.responseBody).toEqual({ status: 1 });
+    const v1Smoke = smoke.results.find(
+      (r) => r.id === "fixtures/posthog/python-v1/8.15.2/recorded/all-call-types-01.json",
+    );
+    expect(v1Smoke?.status).toBe(200);
+    expect(v1Smoke?.responseBody).toEqual({ results: {} });
   });
 });

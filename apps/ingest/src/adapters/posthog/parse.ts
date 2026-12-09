@@ -1,13 +1,19 @@
+import { parseTimestamp } from "@hapsu/core";
 import type { BodyEncoding, ParsedRequest, RequestInfo } from "../types.ts";
 
-/** A decoded PostHog capture request: the raw events and the batch-level `sent_at`. */
+/** A decoded PostHog capture request: the raw events and the batch-level send timestamp. */
 export interface PostHogPayload {
   /** Raw events in request order. Not validated yet: normalize quarantines them one by one. */
   readonly events: readonly unknown[];
-  /** Batch-level `sent_at` as sent (posthog-python and posthog-react-native both use this key). */
+  /**
+   * Batch-level send timestamp as sent: legacy `sent_at`, or Capture v1 `PostHog-Request-Timestamp`
+   * header (when valid RFC 3339 / ISO 8601) falling back to batch body `created_at`.
+   */
   readonly sentAt: unknown;
   /** Set only when the top-level request explicitly passed `historical_migration: true`. */
   readonly historicalMigration?: true;
+  /** True on PostHog Capture v1 routes (`/i/v1/analytics/events`, `/i/v1/ai/events`). */
+  readonly captureV1?: true;
 }
 
 // `compression` query values that mean a gzip body. posthog-js sends `gzip-js`; the pinned
@@ -44,9 +50,17 @@ export function bodyEncoding(request: RequestInfo): BodyEncoding {
   return named ? "identity" : "detect";
 }
 
-// An encoding the shell will not have undone. Reported as `unsupported` instead of letting
-// JSON parsing fail with a misleading `malformed_body`.
-function unsupportedEncoding(request: RequestInfo): string | null {
+/**
+ * Body compression of a Capture v1 request: `Content-Encoding: gzip` / `x-gzip`, otherwise
+ * uncompressed (`identity`). Unlike legacy `/e/`, Capture v1 does not use `?compression=gzip-js`
+ * or headerless gzip detection (spec 6.2 `6.2.posthog-v1`).
+ */
+export function captureV1BodyEncoding(request: RequestInfo): BodyEncoding {
+  const header = contentEncoding(request);
+  return header === "gzip" || header === "x-gzip" ? "gzip" : "identity";
+}
+
+function unsupportedContentEncoding(request: RequestInfo): string | null {
   const header = contentEncoding(request);
   if (
     header !== null &&
@@ -57,11 +71,32 @@ function unsupportedEncoding(request: RequestInfo): string | null {
   ) {
     return "content-encoding";
   }
+  return null;
+}
+
+// An encoding the shell will not have undone. Reported as `unsupported` instead of letting
+// JSON parsing fail with a misleading `malformed_body`.
+function unsupportedEncoding(request: RequestInfo): string | null {
+  const unsupportedHeader = unsupportedContentEncoding(request);
+  if (unsupportedHeader !== null) return unsupportedHeader;
   const query = request.query.get("compression")?.trim().toLowerCase();
   if (query !== undefined && query !== "" && !GZIP_QUERY_VALUES.has(query)) {
     return "compression";
   }
   return null;
+}
+
+/**
+ * Extracts the project write key from `Authorization: Bearer <write_key>` (case-insensitive
+ * `Bearer ` scheme, trimmed non-empty token). Used exclusively on Capture v1 routes.
+ */
+export function bearerWriteKey(headers: Headers): string | null {
+  const raw = headers.get("authorization");
+  if (raw === null) return null;
+  const match = /^bearer\s+(.+)$/i.exec(raw.trim());
+  if (!match?.[1]) return null;
+  const token = match[1].trim();
+  return token === "" ? null : token;
 }
 
 function stripKeyFromEvent(event: unknown, writeKey: string): unknown {
@@ -146,6 +181,70 @@ export function parseCaptureBody(
     payload: {
       events: events.map((event) => stripKeyFromEvent(event, apiKey)),
       sentAt: rest.sent_at,
+      ...(historicalMigration ? { historicalMigration: true as const } : {}),
+    },
+  };
+}
+
+/**
+ * Decodes a PostHog Capture v1 request (`POST /i/v1/analytics/events` or `POST /i/v1/ai/events`),
+ * already decompressed by the shell.
+ *
+ * - Authenticates exclusively via `Authorization: Bearer <write_key>` (never body `api_key`).
+ * - Envelope is `{"created_at": "<RFC3339>", "batch": [ ... ]}` (optional `historical_migration`).
+ * - Resolves `sentAt` from `PostHog-Request-Timestamp` when valid RFC 3339 / ISO 8601, falling
+ *   back to `created_at`.
+ * - Strips any `properties.token` / `api_key` / `$token` equal to the authenticated write key.
+ */
+export function parseCaptureV1Body(
+  request: RequestInfo,
+  body: Uint8Array,
+): ParsedRequest<PostHogPayload> {
+  const unsupported = unsupportedContentEncoding(request);
+  if (unsupported !== null) {
+    return {
+      ok: false,
+      // Never the client's own text: the detail is logged.
+      error: { kind: "unsupported", detail: `unsupported ${unsupported} value` },
+    };
+  }
+
+  const writeKey = bearerWriteKey(request.headers);
+  if (writeKey === null) {
+    return {
+      ok: false,
+      error: { kind: "missing_write_key", detail: "missing or non-Bearer Authorization header" },
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    // Non-fatal decoding: invalid UTF-8 becomes U+FFFD, as the brief's string hygiene asks.
+    parsed = JSON.parse(new TextDecoder().decode(body));
+  } catch {
+    return { ok: false, error: { kind: "malformed_body", detail: "body is not valid JSON" } };
+  }
+  if (!isRecord(parsed)) {
+    return { ok: false, error: { kind: "malformed_body", detail: "body is not a JSON object" } };
+  }
+  if (!Array.isArray(parsed.batch)) {
+    return { ok: false, error: { kind: "malformed_body", detail: "body has no batch array" } };
+  }
+
+  const historicalMigration = parsed.historical_migration === true;
+  const headerTs = request.headers.get("posthog-request-timestamp")?.trim();
+  const sentAt =
+    headerTs !== undefined && parseTimestamp(headerTs).status === "ok"
+      ? headerTs
+      : parsed.created_at;
+
+  return {
+    ok: true,
+    writeKey,
+    payload: {
+      events: parsed.batch.map((event) => stripKeyFromEvent(event, writeKey)),
+      sentAt,
+      captureV1: true,
       ...(historicalMigration ? { historicalMigration: true as const } : {}),
     },
   };

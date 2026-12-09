@@ -44,5 +44,15 @@
     "files_written": 8,
     "new_fixtures": 8,
     "summary": "First generation: 8 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-09T13:28:35.922Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "I15 (#64): initial first-generation golden rows for PostHog Capture v1 H14 recordings (python-v1 8.15.2, node-v1 6.8.3, rn-android-v1 5.1.0, rn-ios-v1 5.1.0)",
+    "protocol": "posthog",
+    "files_written": 51,
+    "new_fixtures": 51,
+    "summary": "First generation: 51 new fixture(s)"
   }
 ]

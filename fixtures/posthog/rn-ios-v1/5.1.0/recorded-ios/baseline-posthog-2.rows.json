@@ -1,0 +1,137 @@
+{
+  "events": [
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25a3c-41db-718c-9b7c-6ced5f10a1a7",
+      "received_at": "2026-12-09T09:57:09.001000Z",
+      "sent_at": "2026-12-09T09:57:08.996000Z",
+      "occurred_at": "2026-12-09T09:57:08.192000Z",
+      "original_at": "2026-12-09T09:57:08.187000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Application Opened",
+      "distinct_id": "01a25a3a-ca41-74d8-90c5-42756563c8dc",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a25a3a-ca41-74d8-90c5-42756563c8dc",
+      "session_id": "01a25a3c-41da-7f4a-8dd1-82378c0790e4",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "from_background": false,
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "Simulator iOS"
+        },
+        "locale": "en-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "5.1.0"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "5.1.0",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25a3c-427c-724b-bc90-1842cb285fd5",
+      "received_at": "2026-12-09T09:57:09.001000Z",
+      "sent_at": "2026-12-09T09:57:08.996000Z",
+      "occurred_at": "2026-12-09T09:57:08.353000Z",
+      "original_at": "2026-12-09T09:57:08.348000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "order_completed",
+      "distinct_id": "01a25a3a-ca41-74d8-90c5-42756563c8dc",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a25a3a-ca41-74d8-90c5-42756563c8dc",
+      "session_id": "01a25a3c-41da-7f4a-8dd1-82378c0790e4",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "order_id": "o-1",
+        "amount": 12000,
+        "currency": "KRW",
+        "note": "한글 😀",
+        "hapsu_step": "baseline-posthog#1",
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "Simulator iOS"
+        },
+        "locale": "en-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "5.1.0"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "5.1.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

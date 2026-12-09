@@ -17,7 +17,6 @@
     },
     {
       "kind": "identify",
-      "marker": "identity-journey#4",
       "user": "rn-user-A",
       "edge": true
     },

@@ -150,11 +150,13 @@ describe("manifest conformance and rendered batches (H1c)", () => {
         ).toEqual([]);
 
         // Verify alias edge direction matches the real SDK recordings (B6):
-        // Segment alias: previousId → userId; PostHog $create_alias: properties.alias (user) → distinct_id (previousId).
+        // - Segment alias: previousId → userId
+        // - PostHog Python (7.x & 8.x) $create_alias: properties.alias (user) → distinct_id (previousId)
+        // - PostHog Node 6.x $create_alias: properties.alias (previousId) → distinct_id (user)
         if (outcome.adapted && sender.class === "server" && sender.steps.includes("alias")) {
           const aliasEdge = passA?.identityEdges.find((e) => e.edge_type === "alias");
           expect(aliasEdge, `${manifest.protocol}/${sender.id} alias edge`).toBeDefined();
-          if (manifest.protocol === "posthog") {
+          if (manifest.protocol === "posthog" && sender.id !== "node-v1") {
             expect(aliasEdge).toMatchObject({ from_id: "render-user-1", to_id: "render-anon-1" });
           } else {
             expect(aliasEdge).toMatchObject({ from_id: "render-anon-1", to_id: "render-user-1" });
@@ -181,10 +183,10 @@ describe("manifest conformance and rendered batches (H1c)", () => {
     expect(isExplicitlyPendingUnadaptedFixture(strippedManifest, "python", "POST", "/batch/")).toBe(
       false,
     );
+    // Capture v1 routes are adapted now (#64), so neither v1 nor legacy senders are exempted.
     expect(
       isExplicitlyPendingUnadaptedFixture(posthog, "python-v1", "POST", "/i/v1/analytics/events"),
-    ).toBe(true);
-    // Non-v1 sender on Capture v1 path is not exempted either.
+    ).toBe(false);
     expect(
       isExplicitlyPendingUnadaptedFixture(posthog, "python", "POST", "/i/v1/analytics/events"),
     ).toBe(false);

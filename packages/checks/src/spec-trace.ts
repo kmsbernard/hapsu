@@ -76,9 +76,12 @@ export const ROW_WAIVERS_REL = "docs/spec-row-waivers.json";
  * Mixpanel, including its response table, is absent on purpose (id-level waiver until F7).
  */
 export const ROW_COVERAGE_IDS = [
+  "6.2.posthog-v1",
+  "6.2.posthog-v1-responses",
   "6.2.webhooks",
   "6.3.time",
   "6.3.segment-posthog",
+  "6.3.posthog-v1",
   "6.3.revenuecat",
   "6.3.revenuecat-names",
   "6.9.rows",
