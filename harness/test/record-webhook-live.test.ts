@@ -2,8 +2,10 @@
 // Every delivery goes to 127.0.0.1. No tunnel, no RevenueCat call, no Cloudflare call.
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   CREDENTIAL_NAMES,
@@ -902,5 +904,352 @@ describe("H12 RevenueCat live profile rows", () => {
     ]);
     expect(scanForSecrets("task_0123456789abc", values, patterns)).toEqual([]);
     expect(scanForSecrets("short abc", [{ name: "S", value: "abc" }], patterns)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Round 1 review regressions (PR #170): escaped secrets, quarantine isolation, body limits,
+// nested output reuse, and listener cleanup on startup failure.
+// ---------------------------------------------------------------------------
+
+/** JSON-escapes every character of `text` as `\uXXXX`. */
+function jsonEscapeAll(text: string): string {
+  return [...text].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`).join("");
+}
+
+/** Serializes `event`, then swaps the placeholder string for its fully `\uXXXX`-escaped form. */
+function envelopeWithEscaped(event: Record<string, unknown>, placeholder: string, secret: string) {
+  return envelope(event).split(placeholder).join(jsonEscapeAll(secret));
+}
+
+async function deliverBytes(
+  baseUrl: string,
+  body: Uint8Array,
+  extraHeaders: Record<string, string> = {},
+): Promise<number> {
+  const signature = await signRevenueCatPayload(
+    body,
+    SIGNING_SECRET,
+    Math.floor(Date.now() / 1000),
+  );
+  const res = await fetch(`${baseUrl}/webhooks/revenuecat`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${FAKE_TOKEN}`,
+      "x-revenuecat-webhook-signature": signature,
+      ...extraHeaders,
+    },
+    body,
+  });
+  await res.arrayBuffer();
+  return res.status;
+}
+
+function listFiles(dir: string): string[] {
+  return fs
+    .readdirSync(dir, { withFileTypes: true, recursive: true })
+    .filter((e) => e.isFile())
+    .map((e) => path.relative(dir, path.join(e.parentPath, e.name)))
+    .sort();
+}
+
+describe("PR #170 review: escaped secrets never reach disk (P1)", () => {
+  const PLACEHOLDER = "HAPSU_PLACEHOLDER_VALUE";
+  const PATTERN_SECRET = "sk_UNSTOREDescapedKEY0123456789";
+  const secrets = [
+    { label: "stored credential", value: TEST_STORE_KEY },
+    { label: "sk_ pattern", value: PATTERN_SECRET },
+  ] as const;
+  const positions = [
+    { label: "app_user_id", event: () => rcEvent("RENEWAL", { app_user_id: PLACEHOLDER }) },
+    { label: "ordinary property", event: () => rcEvent("RENEWAL", { note: PLACEHOLDER }) },
+    { label: "event.id", event: () => ({ ...rcEvent("RENEWAL"), id: PLACEHOLDER }) },
+    { label: "event.type", event: () => rcEvent(PLACEHOLDER) },
+  ] as const;
+
+  for (const secret of secrets) {
+    for (const position of positions) {
+      for (const gzip of [false, true]) {
+        it(`refuses a \\uXXXX-escaped ${secret.label} in ${position.label}${gzip ? " (gzip)" : ""}`, async () => {
+          const text = envelopeWithEscaped(position.event(), PLACEHOLDER, secret.value);
+          expect(text).not.toContain(secret.value);
+          expect(JSON.stringify(JSON.parse(text))).toContain(secret.value);
+          const run = await runLive([], makeState(), async (h) => {
+            const status = gzip
+              ? await deliverBytes(h.url, new Uint8Array(zlib.gzipSync(text)), {
+                  "content-encoding": "gzip",
+                })
+              : (await deliver(h.url, text)).status;
+            expect(status).toBe(200);
+          });
+          expect(run.exitCode).toBe(1);
+          expect(run.logs.join("\n")).toContain("VERDICT: FAIL");
+          expect(listFiles(run.outDir)).toEqual(["provenance.json"]);
+          const written = allWrittenText(run.outDir);
+          expect(written).not.toContain(secret.value);
+          expect(written).not.toContain(jsonEscapeAll(secret.value));
+          expect(
+            readJson<{ rejected: Record<string, number> }>(path.join(run.outDir, "provenance.json"))
+              .rejected.secret_detected,
+          ).toBe(1);
+          expectNoSecretsOnDisk(run.outDir, run.logs);
+        });
+      }
+    }
+  }
+
+  it("still records a clean gzip delivery", async () => {
+    const run = await runLive(["--until-types", "RENEWAL"], makeState(), async (h) => {
+      const text = envelope(rcEvent("RENEWAL"));
+      expect(
+        await deliverBytes(h.url, new Uint8Array(zlib.gzipSync(text)), {
+          "content-encoding": "gzip",
+        }),
+      ).toBe(200);
+    });
+    expect(run.exitCode).toBe(0);
+    const fixture = readJson<Format2FixtureFile>(path.join(run.outDir, "renewal-01.json"));
+    expect(fixture.request.headers["content-encoding"]).toBe("gzip");
+  });
+});
+
+describe("PR #170 review: quarantined and clean call drafts stay apart (P1)", () => {
+  const PERSONAL_USER = "real.person@gmail.com";
+  const flagged = () => rcEvent("RENEWAL", { app_user_id: PERSONAL_USER });
+  const clean = () => rcEvent("RENEWAL");
+  const sequences: readonly { label: string; events: readonly ("f" | "c")[] }[] = [
+    { label: "flagged then clean", events: ["f", "c"] },
+    { label: "clean, flagged, clean", events: ["c", "f", "c"] },
+    { label: "mixed same-scenario deliveries", events: ["f", "c", "f", "c", "f"] },
+  ];
+  for (const seqCase of sequences) {
+    it(seqCase.label, async () => {
+      const run = await runLive(
+        ["--max-deliveries", String(seqCase.events.length)],
+        makeState(),
+        async (h) => {
+          for (const kind of seqCase.events) {
+            expect(
+              (await deliver(h.url, envelope(kind === "f" ? flagged() : clean()))).status,
+            ).toBe(200);
+          }
+        },
+      );
+      expect(run.exitCode).toBe(0);
+      const cleanCount = seqCase.events.filter((k) => k === "c").length;
+      const flaggedCount = seqCase.events.length - cleanCount;
+      const rootCalls = readJson<{ calls: { user?: string }[] }>(
+        path.join(run.outDir, "renewal.calls.json"),
+      );
+      expect(rootCalls.calls).toHaveLength(cleanCount);
+      expect(rootCalls.calls.every((c) => c.user === "hapsu_l2_0a1b2c3d")).toBe(true);
+      const rootText = fs
+        .readdirSync(run.outDir)
+        .filter((f) => f.endsWith(".json"))
+        .map((f) => fs.readFileSync(path.join(run.outDir, f), "utf8"))
+        .join("\n");
+      expect(rootText).not.toContain(PERSONAL_USER);
+      const reviewCalls = readJson<{ calls: { user?: string }[] }>(
+        path.join(run.outDir, "needs-review", "renewal.calls.json"),
+      );
+      expect(reviewCalls.calls).toHaveLength(flaggedCount);
+      expect(reviewCalls.calls.every((c) => c.user === PERSONAL_USER)).toBe(true);
+      const rootFixtures = listFiles(run.outDir).filter((f) => /^renewal-\d+\.json$/.test(f));
+      const reviewFixtures = listFiles(run.outDir).filter((f) =>
+        /^needs-review\/renewal-\d+\.json$/.test(f),
+      );
+      expect(rootFixtures).toHaveLength(cleanCount);
+      expect(reviewFixtures).toHaveLength(flaggedCount);
+    });
+  }
+});
+
+/** Sends a chunked request over a raw socket without ending it; resolves with the response head. */
+function sendUnendedChunked(
+  port: number,
+  requestPath: string,
+  authorization: string | null,
+  totalBytes: number,
+): Promise<{ readonly head: string; readonly closed: boolean; readonly sentBytes: number }> {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(port, "127.0.0.1");
+    let response = "";
+    let sentBytes = 0;
+    let done = false;
+    const finish = (closed: boolean) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve({ head: response.split("\r\n")[0] ?? "", closed, sentBytes });
+    };
+    const timer = setTimeout(() => finish(false), 5_000);
+    socket.on("data", (d) => {
+      response += d.toString("latin1");
+    });
+    socket.on("close", () => finish(true));
+    socket.on("error", (err: NodeJS.ErrnoException) => {
+      // EPIPE/ECONNRESET while still uploading is expected once the server stops reading.
+      if (err.code === "EPIPE" || err.code === "ECONNRESET") return;
+      if (!done) {
+        done = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    });
+    socket.on("connect", () => {
+      socket.write(
+        `POST ${requestPath} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n${authorization ? `Authorization: ${authorization}\r\n` : ""}Transfer-Encoding: chunked\r\n\r\n`,
+      );
+      const chunk = Buffer.alloc(64 * 1024, 0x61);
+      const pump = () => {
+        while (sentBytes < totalBytes && !done) {
+          const ok = socket.write(`${chunk.length.toString(16)}\r\n`);
+          socket.write(chunk);
+          socket.write("\r\n");
+          sentBytes += chunk.length;
+          if (!ok) {
+            socket.once("drain", pump);
+            return;
+          }
+        }
+        // Never send the terminating chunk: the request stays open.
+      };
+      pump();
+    });
+  });
+}
+
+describe("PR #170 review: request size is capped before buffering and decoding (P2)", () => {
+  for (const row of [
+    { label: "unauthenticated ingest route", path: "/webhooks/revenuecat", auth: null },
+    { label: "unknown route", path: "/not-a-webhook", auth: `Bearer ${FAKE_TOKEN}` },
+    {
+      label: "authenticated ingest route",
+      path: "/webhooks/revenuecat",
+      auth: `Bearer ${FAKE_TOKEN}`,
+    },
+  ]) {
+    it(`answers 413 to an unended chunked body over 1 MiB on the ${row.label}`, async () => {
+      let result: { head: string; closed: boolean; sentBytes: number } | undefined;
+      const run = await runLive([], makeState(), async (h, signals) => {
+        result = await sendUnendedChunked(h.port, row.path, row.auth, 2 * 1024 * 1024);
+        signals.emit("SIGTERM");
+      });
+      expect(result?.head).toBe("HTTP/1.1 413 Payload Too Large");
+      expect(result?.closed).toBe(true);
+      expect(run.exitCode).toBe(2);
+      expect(listFiles(run.outDir)).toEqual(["provenance.json"]);
+      const provenance = readJson<{ rejected: Record<string, number> }>(
+        path.join(run.outDir, "provenance.json"),
+      );
+      expect(provenance.rejected.body_too_large).toBe(1);
+    });
+  }
+
+  it("refuses a declared content-length over 1 MiB without reading the body", async () => {
+    let head = "";
+    await runLive([], makeState(), async (h, signals) => {
+      head = await new Promise<string>((resolve, reject) => {
+        const socket = net.connect(h.port, "127.0.0.1", () => {
+          socket.write(
+            "POST /webhooks/revenuecat HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2000000\r\n\r\n",
+          );
+        });
+        let data = "";
+        socket.on("data", (d) => {
+          data += d.toString("latin1");
+        });
+        socket.on("close", () => resolve(data.split("\r\n")[0] ?? ""));
+        socket.on("error", reject);
+      });
+      signals.emit("SIGTERM");
+    });
+    expect(head).toBe("HTTP/1.1 413 Payload Too Large");
+  });
+
+  it("answers 413 and records nothing when a signed gzip body inflates past 1 MiB", async () => {
+    const big = envelope(rcEvent("RENEWAL", { padding: "x".repeat(1_100_000) }));
+    const gz = new Uint8Array(zlib.gzipSync(big));
+    expect(gz.byteLength).toBeLessThan(16 * 1024);
+    const run = await runLive([], makeState(), async (h, signals) => {
+      expect(await deliverBytes(h.url, gz, { "content-encoding": "gzip" })).toBe(413);
+      signals.emit("SIGTERM");
+    });
+    expect(run.exitCode).toBe(2);
+    expect(listFiles(run.outDir)).toEqual(["provenance.json"]);
+    expect(
+      readJson<{ rejected: Record<string, number> }>(path.join(run.outDir, "provenance.json"))
+        .rejected.body_too_large,
+    ).toBe(1);
+  });
+});
+
+describe("PR #170 review: existing output is never reused or overwritten (P2)", () => {
+  for (const nested of [
+    path.join("needs-review", "renewal-01.json"),
+    path.join("needs-review", "renewal.calls.json"),
+    path.join("deeper", "dir", "notes.txt"),
+  ]) {
+    it(`refuses an out directory holding ${nested} before binding`, async () => {
+      const outDir = tempDir("hapsu-rc-live-nested-");
+      const file = path.join(outDir, nested);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, "ORIGINAL EVIDENCE\n");
+      const before = fs.statSync(file).mtimeMs;
+      let ready = false;
+      const run = await runLive(
+        [],
+        makeState(),
+        async () => {
+          ready = true;
+        },
+        { outDir },
+      );
+      expect(run.exitCode).toBe(2);
+      expect(ready).toBe(false);
+      expect(run.logs.join("\n")).toContain("BLOCKED_ENV");
+      expect(run.logs.join("\n")).toContain("not empty");
+      expect(fs.readFileSync(file, "utf8")).toBe("ORIGINAL EVIDENCE\n");
+      expect(fs.statSync(file).mtimeMs).toBe(before);
+      expect(fs.existsSync(path.join(outDir, "provenance.json"))).toBe(false);
+    });
+  }
+});
+
+describe("PR #170 review: a failed start closes the listener (P3)", () => {
+  it("closes the bound port when the initial provenance write fails", async () => {
+    if (process.getuid?.() === 0) return; // root ignores directory permissions
+    const port = await new Promise<number>((resolve) => {
+      const srv = net.createServer();
+      srv.listen(0, "127.0.0.1", () => {
+        const addr = srv.address();
+        srv.close(() => resolve(typeof addr === "object" && addr ? addr.port : 0));
+      });
+    });
+    const outDir = tempDir("hapsu-rc-live-ro-");
+    fs.chmodSync(outDir, 0o500);
+    cleanups.push(() => fs.chmodSync(outDir, 0o700));
+    const sender = resolveRecordSender(revenuecatManifest);
+    if (!sender) throw new Error("expected sender");
+    await expect(
+      startLiveWebhookSession({
+        manifest: revenuecatManifest,
+        sender,
+        profile: revenuecatLiveProfile,
+        outDir,
+        port,
+        timeoutMs: 60_000,
+        maxDeliveries: 1,
+      }),
+    ).rejects.toThrow();
+    // The port is free again: nothing is still listening on it.
+    const rebound = await new Promise<boolean>((resolve) => {
+      const srv = net.createServer();
+      srv.once("error", () => resolve(false));
+      srv.listen(port, "127.0.0.1", () => srv.close(() => resolve(true)));
+    });
+    expect(rebound).toBe(true);
   });
 });

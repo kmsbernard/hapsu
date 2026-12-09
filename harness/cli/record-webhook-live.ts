@@ -201,6 +201,25 @@ export function scanForSecrets(
   return [...hits].sort();
 }
 
+/**
+ * Collects every object key and string value of a decoded JSON document, so the secret scan
+ * sees values after JSON unescaping (`\u0073k_...` is `sk_...` once decoded).
+ */
+export function decodedJsonStrings(value: unknown, out: string[] = [], depth = 0): string[] {
+  if (depth > 64) return out;
+  if (typeof value === "string") {
+    out.push(value);
+  } else if (Array.isArray(value)) {
+    for (const item of value) decodedJsonStrings(item, out, depth + 1);
+  } else if (typeof value === "object" && value !== null) {
+    for (const [key, item] of Object.entries(value)) {
+      out.push(key);
+      decodedJsonStrings(item, out, depth + 1);
+    }
+  }
+  return out;
+}
+
 /** Slug safe for a fixture file name. */
 export function safeScenarioSlug(raw: string): string {
   const slug = raw
@@ -231,10 +250,12 @@ export async function startLiveWebhookSession(
   );
 
   fs.mkdirSync(outDir, { recursive: true });
-  const existing = fs.readdirSync(outDir).filter((f) => f.endsWith(".json"));
+  // Any entry (a file, or a directory such as an earlier needs-review/) means an earlier run's
+  // evidence could be overwritten, so the run directory must be empty before anything binds.
+  const existing = fs.readdirSync(outDir);
   if (existing.length > 0) {
     throw new Error(
-      `output directory ${outDir} already holds ${existing.length} JSON file(s); use a fresh directory per run`,
+      `output directory ${outDir} is not empty (${existing.length} entr${existing.length === 1 ? "y" : "ies"}); use a fresh directory per run`,
     );
   }
 
@@ -244,7 +265,8 @@ export async function startLiveWebhookSession(
   const seenEventIds = new Set<string>();
   const seenTypes = new Set<string>();
   const seqByScenario = new Map<string, number>();
-  const callsByScenario = new Map<string, Call[]>();
+  /** Keyed by output directory and scenario, so quarantined and clean drafts never mix. */
+  const callsByBucket = new Map<string, Call[]>();
   const provenancePath = path.join(outDir, LIVE_WEBHOOK_PROVENANCE_FILE);
   let ended = false;
   let endReason: LiveEndReason = "timeout";
@@ -266,7 +288,7 @@ export async function startLiveWebhookSession(
     stop("failure");
   };
 
-  const writeProvenance = (finishedAt?: Date, verdict?: LiveVerdict) => {
+  const writeProvenance = (finishedAt?: Date, verdict?: LiveVerdict, exclusive = false) => {
     const provenance = {
       schema: LIVE_WEBHOOK_PROVENANCE_SCHEMA,
       protocol: manifest.protocol,
@@ -286,7 +308,10 @@ export async function startLiveWebhookSession(
       deliveries,
       rejected,
     };
-    fs.writeFileSync(provenancePath, `${JSON.stringify(provenance, null, 2)}\n`, "utf8");
+    fs.writeFileSync(provenancePath, `${JSON.stringify(provenance, null, 2)}\n`, {
+      encoding: "utf8",
+      ...(exclusive ? { flag: "wx" } : {}),
+    });
   };
 
   const reject = (reason: RejectReason, status: number, error: string): CustomUpstreamResponse => {
@@ -331,6 +356,8 @@ export async function startLiveWebhookSession(
     if (!auth || ![...fakeKeys].some((k) => constantTimeEqual(k, auth))) {
       return reject("bad_authorization", 401, "unauthorized");
     }
+    // The proxy already refuses larger wire bodies and gzip bodies that inflate past the cap
+    // before buffering or decoding them; this is a second check on the same limit.
     if (req.rawBody.length > MAX_LIVE_BODY_BYTES) {
       return reject("body_too_large", 413, "body_too_large");
     }
@@ -362,13 +389,22 @@ export async function startLiveWebhookSession(
     const recordedHeaders = filterRecordedHeaders(req.rawHeaders, [
       ...(manifest.wire.recordedHeaders ?? []),
     ]);
-    const scanText = `${JSON.stringify(recordedHeaders)}\n${req.query}\n${req.rawBody.toString("utf8")}\n${decoded.text ?? ""}`;
-    const secretHits = scanForSecrets(scanText, sensitiveValues, profile.secretPatterns);
-    if (secretHits.length > 0) {
+    const secretFailure = (hits: readonly string[]): CustomUpstreamResponse => {
       const res = reject("secret_detected", 200, "not_recorded");
-      fail(`secret hygiene: delivery carried ${secretHits.join(", ")}; nothing was written`);
+      fail(`secret hygiene: delivery carried ${hits.join(", ")}; nothing was written`);
       return res;
-    }
+    };
+    // Wire bytes, headers and query, plus every decoded JSON key and string value (so JSON
+    // escapes cannot hide a credential from the scan).
+    const scanText = [
+      JSON.stringify(recordedHeaders),
+      req.query,
+      req.rawBody.toString("utf8"),
+      decoded.text ?? "",
+      ...decodedJsonStrings(decoded.json),
+    ].join("\n");
+    const wireHits = scanForSecrets(scanText, sensitiveValues, profile.secretPatterns);
+    if (wireHits.length > 0) return secretFailure(wireHits);
 
     // Synchronous from here on, so concurrent deliveries cannot share a seq or event id.
     if (seenEventIds.has(summary.eventId)) {
@@ -380,15 +416,14 @@ export async function startLiveWebhookSession(
     if (deliveries.length >= options.maxDeliveries) {
       return reject("over_limit", 503, "recorder_full");
     }
-    seenEventIds.add(summary.eventId);
 
     const scenario = safeScenarioSlug(profile.scenarioFor(decoded, summary));
     const seq = (seqByScenario.get(scenario) ?? 0) + 1;
-    seqByScenario.set(scenario, seq);
     const findings = profile.privacyFindings(decoded);
-    const targetDir =
-      findings.length > 0 ? path.join(outDir, LIVE_WEBHOOK_NEEDS_REVIEW_DIR) : outDir;
+    const quarantined = findings.length > 0;
+    const targetDir = quarantined ? path.join(outDir, LIVE_WEBHOOK_NEEDS_REVIEW_DIR) : outDir;
     const fileName = `${scenario}-${String(seq).padStart(2, "0")}.json`;
+    const fixturePath = path.join(targetDir, fileName);
     const stub = findStubResponseFor(manifest.wire, rawReq);
     const responseStatus = stub?.status ?? 200;
     const responseBody = stub?.body ?? { ok: true };
@@ -412,31 +447,48 @@ export async function startLiveWebhookSession(
       },
       response: { status: responseStatus, body: responseBody },
     };
+    const call = profile.callFor(decoded, summary);
+    const record: LiveDeliveryRecord = {
+      file: path.relative(outDir, fixturePath),
+      scenario,
+      seq,
+      event_type: summary.eventType,
+      event_id: summary.eventId,
+      received_at: receivedAt,
+      body_sha256: sha256Hex(body),
+      body_bytes: body.byteLength,
+      signature,
+      ...(skew !== undefined ? { signature_skew_seconds: skew } : {}),
+      ...(quarantined ? { needs_review: findings } : {}),
+    };
+    // Everything derived from the delivery is scanned in its persisted form before any write.
+    const derivedHits = scanForSecrets(
+      [JSON.stringify(call), JSON.stringify(record), ...decodedJsonStrings(call)].join("\n"),
+      sensitiveValues,
+      profile.secretPatterns,
+    );
+    if (derivedHits.length > 0) return secretFailure(derivedHits);
+
+    seenEventIds.add(summary.eventId);
+    seqByScenario.set(scenario, seq);
+    const bucketKey = `${quarantined ? LIVE_WEBHOOK_NEEDS_REVIEW_DIR : "."}/${scenario}`;
     try {
       fs.mkdirSync(targetDir, { recursive: true });
-      const fixturePath = path.join(targetDir, fileName);
-      fs.writeFileSync(fixturePath, `${JSON.stringify(fixture, null, 2)}\n`, "utf8");
-      const calls = callsByScenario.get(scenario) ?? [];
-      calls.push(profile.callFor(decoded, summary));
-      callsByScenario.set(scenario, calls);
+      // Exclusive create: an existing capture is never truncated.
+      fs.writeFileSync(fixturePath, `${JSON.stringify(fixture, null, 2)}\n`, {
+        encoding: "utf8",
+        flag: "wx",
+      });
+      const calls = callsByBucket.get(bucketKey) ?? [];
+      const firstCall = calls.length === 0;
+      calls.push(call);
+      callsByBucket.set(bucketKey, calls);
       fs.writeFileSync(
         path.join(targetDir, `${scenario}.calls.json`),
         `${JSON.stringify({ calls }, null, 2)}\n`,
-        "utf8",
+        { encoding: "utf8", ...(firstCall ? { flag: "wx" } : {}) },
       );
-      deliveries.push({
-        file: path.relative(outDir, fixturePath),
-        scenario,
-        seq,
-        event_type: summary.eventType,
-        event_id: summary.eventId,
-        received_at: receivedAt,
-        body_sha256: sha256Hex(body),
-        body_bytes: body.byteLength,
-        signature,
-        ...(skew !== undefined ? { signature_skew_seconds: skew } : {}),
-        ...(findings.length > 0 ? { needs_review: findings } : {}),
-      });
+      deliveries.push(record);
       seenTypes.add(summary.eventType.toUpperCase());
       writeProvenance();
     } catch (err) {
@@ -474,11 +526,22 @@ export async function startLiveWebhookSession(
     host: "127.0.0.1",
     upstream: { handle: trackedHandle },
     retainExchanges: false,
+    maxRequestBytes: MAX_LIVE_BODY_BYTES,
+    maxDecodedBytes: MAX_LIVE_BODY_BYTES,
+    onBodyTooLarge: () => {
+      rejected.body_too_large++;
+    },
     onRefusedKey: () => {
       rejected.bad_authorization++;
     },
   });
-  writeProvenance();
+  try {
+    writeProvenance(undefined, undefined, true);
+  } catch (err) {
+    // The port is bound already: close it so a failed start never leaves a listener behind.
+    await proxy.close().catch(() => undefined);
+    throw err;
+  }
 
   const timer = setTimeout(() => stop("timeout"), Math.max(1, options.timeoutMs));
 
