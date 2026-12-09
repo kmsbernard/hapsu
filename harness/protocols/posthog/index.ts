@@ -530,5 +530,12 @@ export const posthogManifest: ProtocolHarness = {
       target: "web:alias",
       reason: "Legacy PoC 5 recorded-web checkpoints did not record an alias() call",
     },
+    {
+      kind: "other",
+      target: "export:v2:2026-12-05",
+      reason:
+        "History-import export slice is constructed from the v2 seed until #84 replaces it with real PostHog export lines",
+      recordingWaiverId: "posthog-export-v2-2026-12-05",
+    },
   ],
 };
