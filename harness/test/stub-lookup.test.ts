@@ -1,10 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { createRecorderProxy, waitForPlannedDelay } from "../cli/recorder-proxy.ts";
 import {
-  type FixtureResponse,
   findStubResponse,
   findStubResponseFor,
-  matchRoutePattern,
   type RawRequest,
   type StubResponse,
   utf8ToBytes,
@@ -30,21 +28,245 @@ function concretePath(pattern: string): string {
   return pattern.replace(/:([A-Za-z0-9_]+)/g, "sample");
 }
 
-/** The pre-H17 lookup: first method and path hit, `match` ignored. */
-function legacyFirst(wire: WireSpec, method: string, path: string): FixtureResponse | undefined {
-  const upper = method.toUpperCase();
-  for (const stub of wire.stubResponses) {
-    if (stub.method.toUpperCase() !== upper) continue;
-    if (stub.path === "*" || stub.path === path || matchRoutePattern(stub.path, path) !== null) {
-      return {
-        status: stub.status,
-        ...(stub.headers !== undefined ? { headers: stub.headers } : {}),
-        body: stub.body,
-      };
-    }
-  }
-  return undefined;
-}
+const SEGMENT_OK = { success: true };
+const SEGMENT_SETTINGS = { integrations: { "Segment.io": {} } };
+const POSTHOG_OK = { status: 1 };
+const POSTHOG_REMOTE_CONFIG = {
+  supportedCompression: ["gzip", "gzip-js"],
+  hasFeatureFlags: false,
+  sessionRecording: false,
+  surveys: false,
+};
+const POSTHOG_FLAGS = {
+  flags: {},
+  errorsWhileComputingFlags: false,
+  quotaLimited: [],
+  supportedCompression: ["gzip", "gzip-js"],
+  hasFeatureFlags: false,
+  sessionRecording: false,
+  surveys: false,
+};
+const POSTHOG_DECIDE = {
+  flags: {},
+  errorsWhileComputingFlags: false,
+  quotaLimited: [],
+  supportedCompression: ["gzip", "gzip-js"],
+  hasFeatureFlags: false,
+  sessionRecording: false,
+  surveys: false,
+  featureFlags: {},
+  featureFlagPayloads: {},
+};
+const POSTHOG_FLAG_DEFS = { flags: [], group_type_mapping: {}, cohorts: {} };
+const POSTHOG_SURVEYS = { surveys: [] };
+const MIXPANEL_FLAGS = { code: 200, flags: {} };
+const MIXPANEL_FLAG_DEFS = { flags: [] };
+const EMPTY_OBJECT = {};
+const MIXPANEL_SETTINGS = { sdk_config: { config: {} } };
+const REVENUECAT_OK = { ok: true };
+
+/**
+ * `findStubResponse` on bb21da4 for every stub route. Pattern paths are filled
+ * with `sample`. The reviewer checked this dump against the H17 head.
+ */
+const BB21DA4_STUB_ROUTES: readonly {
+  readonly protocol: string;
+  readonly method: string;
+  readonly path: string;
+  readonly status: number;
+  readonly body: unknown;
+}[] = [
+  { protocol: "segment", method: "POST", path: "/v1/b", status: 200, body: SEGMENT_OK },
+  { protocol: "segment", method: "POST", path: "/v1/batch", status: 200, body: SEGMENT_OK },
+  { protocol: "segment", method: "POST", path: "/v1/track", status: 200, body: SEGMENT_OK },
+  { protocol: "segment", method: "POST", path: "/v1/identify", status: 200, body: SEGMENT_OK },
+  { protocol: "segment", method: "POST", path: "/v1/page", status: 200, body: SEGMENT_OK },
+  { protocol: "segment", method: "POST", path: "/v1/screen", status: 200, body: SEGMENT_OK },
+  { protocol: "segment", method: "POST", path: "/v1/group", status: 200, body: SEGMENT_OK },
+  { protocol: "segment", method: "POST", path: "/v1/alias", status: 200, body: SEGMENT_OK },
+  { protocol: "segment", method: "POST", path: "/v1/t", status: 200, body: SEGMENT_OK },
+  { protocol: "segment", method: "POST", path: "/v1/i", status: 200, body: SEGMENT_OK },
+  { protocol: "segment", method: "POST", path: "/v1/p", status: 200, body: SEGMENT_OK },
+  { protocol: "segment", method: "POST", path: "/v1/s", status: 200, body: SEGMENT_OK },
+  { protocol: "segment", method: "POST", path: "/v1/g", status: 200, body: SEGMENT_OK },
+  { protocol: "segment", method: "POST", path: "/v1/a", status: 200, body: SEGMENT_OK },
+  {
+    protocol: "segment",
+    method: "GET",
+    path: "/v1/projects/sample/settings",
+    status: 200,
+    body: SEGMENT_SETTINGS,
+  },
+  { protocol: "segment", method: "OPTIONS", path: "/v1/b", status: 204, body: null },
+  { protocol: "segment", method: "OPTIONS", path: "/v1/batch", status: 204, body: null },
+  { protocol: "segment", method: "OPTIONS", path: "/v1/track", status: 204, body: null },
+  { protocol: "segment", method: "OPTIONS", path: "/v1/identify", status: 204, body: null },
+  { protocol: "segment", method: "OPTIONS", path: "/v1/page", status: 204, body: null },
+  { protocol: "segment", method: "OPTIONS", path: "/v1/screen", status: 204, body: null },
+  { protocol: "segment", method: "OPTIONS", path: "/v1/group", status: 204, body: null },
+  { protocol: "segment", method: "OPTIONS", path: "/v1/alias", status: 204, body: null },
+  { protocol: "segment", method: "OPTIONS", path: "/v1/t", status: 204, body: null },
+  { protocol: "segment", method: "OPTIONS", path: "/v1/i", status: 204, body: null },
+  { protocol: "segment", method: "OPTIONS", path: "/v1/p", status: 204, body: null },
+  { protocol: "segment", method: "OPTIONS", path: "/v1/s", status: 204, body: null },
+  { protocol: "segment", method: "OPTIONS", path: "/v1/g", status: 204, body: null },
+  { protocol: "segment", method: "OPTIONS", path: "/v1/a", status: 204, body: null },
+  {
+    protocol: "segment",
+    method: "OPTIONS",
+    path: "/v1/projects/sample/settings",
+    status: 204,
+    body: null,
+  },
+  { protocol: "posthog", method: "POST", path: "/batch/", status: 200, body: POSTHOG_OK },
+  { protocol: "posthog", method: "POST", path: "/batch", status: 200, body: POSTHOG_OK },
+  { protocol: "posthog", method: "POST", path: "/i/v0/ai/batch/", status: 200, body: POSTHOG_OK },
+  { protocol: "posthog", method: "POST", path: "/i/v0/ai/batch", status: 200, body: POSTHOG_OK },
+  { protocol: "posthog", method: "POST", path: "/capture/", status: 200, body: POSTHOG_OK },
+  { protocol: "posthog", method: "POST", path: "/capture", status: 200, body: POSTHOG_OK },
+  { protocol: "posthog", method: "POST", path: "/e/", status: 200, body: POSTHOG_OK },
+  { protocol: "posthog", method: "POST", path: "/e", status: 200, body: POSTHOG_OK },
+  {
+    protocol: "posthog",
+    method: "GET",
+    path: "/array/sample/config",
+    status: 200,
+    body: POSTHOG_REMOTE_CONFIG,
+  },
+  { protocol: "posthog", method: "POST", path: "/flags/", status: 200, body: POSTHOG_FLAGS },
+  { protocol: "posthog", method: "POST", path: "/flags", status: 200, body: POSTHOG_FLAGS },
+  { protocol: "posthog", method: "POST", path: "/decide/", status: 200, body: POSTHOG_DECIDE },
+  { protocol: "posthog", method: "POST", path: "/decide", status: 200, body: POSTHOG_DECIDE },
+  {
+    protocol: "posthog",
+    method: "GET",
+    path: "/flags/definitions",
+    status: 200,
+    body: POSTHOG_FLAG_DEFS,
+  },
+  {
+    protocol: "posthog",
+    method: "GET",
+    path: "/flags/definitions/",
+    status: 200,
+    body: POSTHOG_FLAG_DEFS,
+  },
+  {
+    protocol: "posthog",
+    method: "GET",
+    path: "/api/feature_flag/local_evaluation",
+    status: 200,
+    body: POSTHOG_FLAG_DEFS,
+  },
+  {
+    protocol: "posthog",
+    method: "GET",
+    path: "/api/feature_flag/local_evaluation/",
+    status: 200,
+    body: POSTHOG_FLAG_DEFS,
+  },
+  { protocol: "posthog", method: "GET", path: "/api/surveys/", status: 200, body: POSTHOG_SURVEYS },
+  { protocol: "posthog", method: "GET", path: "/api/surveys", status: 200, body: POSTHOG_SURVEYS },
+  {
+    protocol: "posthog",
+    method: "GET",
+    path: "/api/projects/sample/feature_flags/sample/remote_config",
+    status: 200,
+    body: null,
+  },
+  { protocol: "posthog", method: "OPTIONS", path: "/batch/", status: 204, body: null },
+  { protocol: "posthog", method: "OPTIONS", path: "/batch", status: 204, body: null },
+  { protocol: "posthog", method: "OPTIONS", path: "/i/v0/ai/batch/", status: 204, body: null },
+  { protocol: "posthog", method: "OPTIONS", path: "/i/v0/ai/batch", status: 204, body: null },
+  { protocol: "posthog", method: "OPTIONS", path: "/capture/", status: 204, body: null },
+  { protocol: "posthog", method: "OPTIONS", path: "/capture", status: 204, body: null },
+  { protocol: "posthog", method: "OPTIONS", path: "/e/", status: 204, body: null },
+  { protocol: "posthog", method: "OPTIONS", path: "/e", status: 204, body: null },
+  { protocol: "posthog", method: "OPTIONS", path: "/flags/", status: 204, body: null },
+  { protocol: "posthog", method: "OPTIONS", path: "/flags", status: 204, body: null },
+  { protocol: "posthog", method: "OPTIONS", path: "/decide/", status: 204, body: null },
+  { protocol: "posthog", method: "OPTIONS", path: "/decide", status: 204, body: null },
+  { protocol: "posthog", method: "OPTIONS", path: "/flags/definitions", status: 204, body: null },
+  { protocol: "posthog", method: "OPTIONS", path: "/flags/definitions/", status: 204, body: null },
+  {
+    protocol: "posthog",
+    method: "OPTIONS",
+    path: "/api/feature_flag/local_evaluation",
+    status: 204,
+    body: null,
+  },
+  {
+    protocol: "posthog",
+    method: "OPTIONS",
+    path: "/api/feature_flag/local_evaluation/",
+    status: 204,
+    body: null,
+  },
+  { protocol: "posthog", method: "OPTIONS", path: "/api/surveys/", status: 204, body: null },
+  { protocol: "posthog", method: "OPTIONS", path: "/api/surveys", status: 204, body: null },
+  { protocol: "posthog", method: "OPTIONS", path: "/array/sample/config", status: 204, body: null },
+  {
+    protocol: "posthog",
+    method: "OPTIONS",
+    path: "/api/projects/sample/feature_flags/sample/remote_config",
+    status: 204,
+    body: null,
+  },
+  { protocol: "mixpanel", method: "POST", path: "/track", status: 200, body: VERBOSE_BODY },
+  { protocol: "mixpanel", method: "POST", path: "/track/", status: 200, body: VERBOSE_BODY },
+  { protocol: "mixpanel", method: "POST", path: "/engage", status: 200, body: VERBOSE_BODY },
+  { protocol: "mixpanel", method: "POST", path: "/engage/", status: 200, body: VERBOSE_BODY },
+  { protocol: "mixpanel", method: "POST", path: "/groups", status: 200, body: VERBOSE_BODY },
+  { protocol: "mixpanel", method: "POST", path: "/groups/", status: 200, body: VERBOSE_BODY },
+  { protocol: "mixpanel", method: "GET", path: "/flags", status: 200, body: MIXPANEL_FLAGS },
+  { protocol: "mixpanel", method: "GET", path: "/flags/", status: 200, body: MIXPANEL_FLAGS },
+  {
+    protocol: "mixpanel",
+    method: "GET",
+    path: "/flags/definitions",
+    status: 200,
+    body: MIXPANEL_FLAG_DEFS,
+  },
+  {
+    protocol: "mixpanel",
+    method: "GET",
+    path: "/flags/definitions/",
+    status: 200,
+    body: MIXPANEL_FLAG_DEFS,
+  },
+  { protocol: "mixpanel", method: "POST", path: "/record", status: 200, body: EMPTY_OBJECT },
+  { protocol: "mixpanel", method: "POST", path: "/record/", status: 200, body: EMPTY_OBJECT },
+  { protocol: "mixpanel", method: "GET", path: "/settings", status: 200, body: MIXPANEL_SETTINGS },
+  { protocol: "mixpanel", method: "GET", path: "/settings/", status: 200, body: MIXPANEL_SETTINGS },
+  { protocol: "mixpanel", method: "OPTIONS", path: "/track", status: 204, body: null },
+  { protocol: "mixpanel", method: "OPTIONS", path: "/track/", status: 204, body: null },
+  { protocol: "mixpanel", method: "OPTIONS", path: "/engage", status: 204, body: null },
+  { protocol: "mixpanel", method: "OPTIONS", path: "/engage/", status: 204, body: null },
+  { protocol: "mixpanel", method: "OPTIONS", path: "/groups", status: 204, body: null },
+  { protocol: "mixpanel", method: "OPTIONS", path: "/groups/", status: 204, body: null },
+  { protocol: "mixpanel", method: "OPTIONS", path: "/flags", status: 204, body: null },
+  { protocol: "mixpanel", method: "OPTIONS", path: "/flags/", status: 204, body: null },
+  { protocol: "mixpanel", method: "OPTIONS", path: "/flags/definitions", status: 204, body: null },
+  { protocol: "mixpanel", method: "OPTIONS", path: "/flags/definitions/", status: 204, body: null },
+  { protocol: "mixpanel", method: "OPTIONS", path: "/record", status: 204, body: null },
+  { protocol: "mixpanel", method: "OPTIONS", path: "/record/", status: 204, body: null },
+  { protocol: "mixpanel", method: "OPTIONS", path: "/settings", status: 204, body: null },
+  { protocol: "mixpanel", method: "OPTIONS", path: "/settings/", status: 204, body: null },
+  {
+    protocol: "revenuecat",
+    method: "POST",
+    path: "/webhooks/revenuecat",
+    status: 200,
+    body: REVENUECAT_OK,
+  },
+  {
+    protocol: "revenuecat",
+    method: "OPTIONS",
+    path: "/webhooks/revenuecat",
+    status: 204,
+    body: null,
+  },
+];
 
 function wireOf(stubResponses: readonly StubResponse[]): WireSpec {
   return { stubResponses } as WireSpec;
@@ -104,30 +326,33 @@ function withoutMatch(stubs: readonly StubResponse[]): StubResponse[] {
 }
 
 describe("request-aware stub lookup (H17)", () => {
-  it("legacy three-argument lookup returns the pre-match result for every stub", () => {
-    for (const manifest of BUILTIN_PROTOCOLS) {
-      expect(manifest.wire.stubResponses.length, manifest.protocol).toBeGreaterThan(0);
-      for (const stub of manifest.wire.stubResponses) {
-        const path = concretePath(stub.path);
-        const got = findStubResponse(manifest.wire, stub.method, path);
-        expect(got, `${manifest.protocol} ${stub.method} ${path}`).toEqual(
-          legacyFirst(manifest.wire, stub.method, path),
-        );
-      }
+  it("three-argument lookup matches the bb21da4 stub answers", () => {
+    const manifests = new Map(BUILTIN_PROTOCOLS.map((manifest) => [manifest.protocol, manifest]));
+    for (const row of BB21DA4_STUB_ROUTES) {
+      const manifest = manifests.get(row.protocol);
+      expect(manifest, row.protocol).toBeDefined();
+      if (!manifest) continue;
+      const got = findStubResponse(manifest.wire, row.method, row.path);
+      const label = `${row.protocol} ${row.method} ${row.path}`;
+      expect(got?.status, label).toBe(row.status);
+      expect(got?.body, label).toEqual(row.body);
     }
 
-    // The historical Mixpanel ingest answer, still what method-and-path callers receive.
-    for (const path of INGEST_ROUTES) {
-      expect(findStubResponse(mixpanelManifest.wire, "POST", path)).toEqual({
-        status: 200,
-        headers: { "content-type": "application/json" },
-        body: VERBOSE_BODY,
-      });
+    const golden = BB21DA4_STUB_ROUTES.map(
+      (row) => `${row.protocol} ${row.method} ${row.path}`,
+    ).sort();
+    const current: string[] = [];
+    for (const manifest of BUILTIN_PROTOCOLS) {
+      const seen = new Set<string>();
+      for (const stub of manifest.wire.stubResponses) {
+        const path = concretePath(stub.path);
+        const key = `${manifest.protocol} ${stub.method.toUpperCase()} ${path}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        current.push(key);
+      }
     }
-    expect(findStubResponse(mixpanelManifest.wire, "GET", "/flags")?.body).toEqual({
-      code: 200,
-      flags: {},
-    });
+    expect(current.sort()).toEqual(golden);
   });
 
   it("ignores match when only method and path are supplied", () => {
@@ -143,6 +368,22 @@ describe("request-aware stub lookup (H17)", () => {
     ]);
     expect(findStubResponse(wire, "post", "/track")?.body).toEqual(VERBOSE_BODY);
     expect(findStubResponseFor(wire, request({ path: "/track" }))?.body).toBe(1);
+  });
+
+  it("uses the first value when a query key is repeated", () => {
+    // URLSearchParams.get returns the first value.
+    expect(
+      findStubResponseFor(
+        mixpanelManifest.wire,
+        request({ path: "/track", query: "verbose=1&verbose=0" }),
+      )?.body,
+    ).toEqual(VERBOSE_BODY);
+    expect(
+      findStubResponseFor(
+        mixpanelManifest.wire,
+        request({ path: "/track", query: "verbose=0&verbose=1" }),
+      )?.body,
+    ).toBe(1);
   });
 
   it("answers the verbose object or 1 on every Mixpanel ingest route", () => {
@@ -279,6 +520,18 @@ describe("recorder proxy body control (H17)", () => {
       }
     } finally {
       await proxy.close();
+    }
+  });
+
+  it("does not wait when delayMs is not a positive finite number", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      for (const delayMs of [Number.POSITIVE_INFINITY, 0, -1, Number.NaN]) {
+        await expect(waitForPlannedDelay(delayMs)).resolves.toBeUndefined();
+      }
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
     }
   });
 
