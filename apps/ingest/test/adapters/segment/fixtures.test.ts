@@ -216,6 +216,8 @@ describe("segment-analytics-python 2.4.0 (recorded)", () => {
     expect(result.identityEdges).toStrictEqual(edges);
   });
 
+  // Fresh Python contract batch exercises SDK-stringified numeric IDs via `track` (`observed`
+  // edge); numeric-ID `identify` + `identify` edge coverage is asserted directly in mapping.test.ts.
   it("batch-all-types-non-ascii-plain-01: SDK-stringified numeric IDs and non-ASCII, no gzip", async () => {
     const { encoding, writeKey, result } = await replay(
       pyAllTypesPlain as Format2FixtureFile,

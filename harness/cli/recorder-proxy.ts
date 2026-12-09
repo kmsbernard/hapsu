@@ -302,8 +302,12 @@ export async function waitForPlannedDelay(
   });
 }
 
+function isBodylessStatus(status: number): boolean {
+  return status === 204 || status === 304 || (status >= 100 && status < 200);
+}
+
 function serializeResponseBody(status: number, body: unknown): string {
-  if (status === 204 || body === undefined) return "";
+  if (isBodylessStatus(status) || body === undefined) return "";
   return typeof body === "string" ? body : JSON.stringify(body);
 }
 
@@ -672,16 +676,33 @@ export async function createRecorderProxy(
             respHeaders[k.toLowerCase()] = v;
           }
         });
-        if (!respHeaders["content-type"]) respHeaders["content-type"] = "application/json";
-        const text = await fwdRes.text();
-        try {
-          respBody = text ? JSON.parse(text) : null;
-        } catch {
-          respBody = text;
+        if (!isBodylessStatus(respStatus) && !respHeaders["content-type"]) {
+          respHeaders["content-type"] = "application/json";
+        }
+        if (isBodylessStatus(respStatus)) {
+          respBody = null;
+        } else {
+          const text = await fwdRes.text();
+          if (text === "") {
+            respBody = "";
+          } else {
+            try {
+              respBody = JSON.parse(text);
+            } catch {
+              respBody = text;
+            }
+          }
         }
       }
 
       if (closing || reqAbort.signal.aborted || res.destroyed) return;
+
+      const bodyless = isBodylessStatus(respStatus);
+      if (bodyless) {
+        for (const k of Object.keys(respHeaders)) {
+          if (k.toLowerCase() === "content-length") delete respHeaders[k];
+        }
+      }
 
       seq++;
       let fixturePath: string | null = null;
@@ -777,7 +798,7 @@ export async function createRecorderProxy(
       }
       await options.onExchange?.(exchangeDetail);
 
-      if (respStatus === 204 || respBody === undefined) {
+      if (bodyless || respBody === undefined) {
         res.writeHead(respStatus, respHeaders);
         res.end();
       } else {
