@@ -78,6 +78,7 @@ jobs:
 
       - name: Run SDK drift check
         id: drift
+        shell: bash
         env:
           HAPSU_NO_STORED_AUTH: "1"
           DRIFT_PROTOCOL: ${{ inputs.protocol || '' }}
@@ -86,6 +87,7 @@ jobs:
           RECORD_MODE: ${{ inputs.record_mode || 'payloads' }}
           SAME_PIN: ${{ inputs.same_pin }}
         run: |
+          set -o pipefail
           ARGS=(--out-json "$RUNNER_TEMP/harness-drift-report.json" --markdown)
           if [ -n "$DRIFT_PROTOCOL" ]; then
             ARGS+=(--protocol "$DRIFT_PROTOCOL")
@@ -103,8 +105,14 @@ jobs:
               ARGS+=(--same-pin)
             fi
           fi
+          set +e
           pnpm harness drift "${ARGS[@]}" | tee "$RUNNER_TEMP/harness-drift-summary.md"
-          cat "$RUNNER_TEMP/harness-drift-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          DRIFT_STATUS=$?
+          set -e
+          if [ -f "$RUNNER_TEMP/harness-drift-summary.md" ]; then
+            cat "$RUNNER_TEMP/harness-drift-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$DRIFT_STATUS"
 
       - name: Upload drift report artifact
         if: always()

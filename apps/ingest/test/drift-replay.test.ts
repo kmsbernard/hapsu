@@ -49,6 +49,8 @@ interface DriftReplayFixtureResult {
   readonly routeKind: "ingest" | "aux" | "unknown";
   readonly adapted: boolean;
   readonly status: number;
+  readonly responseBody: unknown;
+  readonly responseHeaders: Readonly<Record<string, string>>;
   readonly events: readonly Record<string, unknown>[];
   readonly identityEdges: readonly Record<string, unknown>[];
   readonly rejectedCount: number;
@@ -113,11 +115,11 @@ async function replayDriftBatch(
     if (Number.isNaN(ts)) {
       throw new Error(`Invalid received_at on ${fixture.id}: "${fixture.received_at}"`);
     }
-    return { fixture, manifest, ts };
+    return { inputId: item.id, fixture, manifest, ts };
   });
 
   // Sort chronologically so per-isolate WriteKeyQuota clocks never move backwards.
-  prepared.sort((a, b) => a.ts - b.ts || a.fixture.id.localeCompare(b.fixture.id));
+  prepared.sort((a, b) => a.ts - b.ts || a.inputId.localeCompare(b.inputId));
 
   const results: DriftReplayFixtureResult[] = [];
   let adaptedFixtures = 0;
@@ -125,7 +127,7 @@ async function replayDriftBatch(
   let totalRows = 0;
   let totalRejected = 0;
 
-  for (const { fixture, manifest } of prepared) {
+  for (const { inputId, fixture, manifest } of prepared) {
     const rawReq = fixtureToRawRequest(fixture);
     const cls = manifest.wire.classify(rawReq);
     const pendingUnadapted = isExplicitlyPendingUnadaptedFixture(
@@ -138,11 +140,13 @@ async function replayDriftBatch(
     if (pendingUnadapted) {
       unadaptedFixtures++;
       results.push({
-        id: fixture.id,
+        id: inputId,
         scenario: fixture.scenario,
         routeKind: cls.kind,
         adapted: false,
         status: fixture.response.status,
+        responseBody: fixture.response.body,
+        responseHeaders: fixture.response.headers ?? {},
         events: [],
         identityEdges: [],
         rejectedCount: 0,
@@ -165,11 +169,13 @@ async function replayDriftBatch(
     totalRejected += rejectedCount;
 
     results.push({
-      id: fixture.id,
+      id: inputId,
       scenario: fixture.scenario,
       routeKind: cls.kind,
       adapted: true,
       status: passA.status,
+      responseBody: passA.body,
+      responseHeaders: passA.headers,
       events: serialized.events as unknown as Record<string, unknown>[],
       identityEdges: serialized.identity_edges as unknown as Record<string, unknown>[],
       rejectedCount,
@@ -193,6 +199,7 @@ async function buildWireRequest(
   manifest: ProtocolHarness,
   f2: Format2FixtureFile,
   statusOverride?: number,
+  responseBodyOverride?: unknown,
 ): Promise<NormalizedWireRequest> {
   const bodyBytes = f2.request.body_base64
     ? base64ToBytes(f2.request.body_base64)
@@ -214,6 +221,7 @@ async function buildWireRequest(
     path: rawReq.path,
     routeKind: cls.kind,
     status: statusOverride ?? f2.response.status,
+    responseBody: responseBodyOverride !== undefined ? responseBodyOverride : f2.response.body,
     headers: rawReq.headers,
     scenario: f2.scenario,
     callType:
@@ -303,10 +311,15 @@ describe("H7 offline Worker candidate replay & drift comparison (§11, 6.2.commo
 
     const byId = new Map(batch.results.map((r) => [r.id, r]));
 
-    // 1. Replayed Segment Python matches golden `.rows.json` with verdict COMPATIBLE.
+    // 1. Replayed Segment Python matches golden `.rows.json` and response body -> COMPATIBLE.
     const segPyReplay = byId.get("fixtures/segment/python/2.4.0/recorded/batch-numeric-ids-plain");
     if (!segPyReplay) throw new Error("missing Segment Python replay");
-    const segPyReq = await buildWireRequest(segManifest, segPyF2, segPyReplay.status);
+    const segPyReq = await buildWireRequest(
+      segManifest,
+      segPyF2,
+      segPyReplay.status,
+      segPyReplay.responseBody,
+    );
     const segPyBaseline: NormalizedRecordingSnapshot = {
       requests: [segPyReq],
       rows: toNormalizedCanonicalRows(
@@ -326,6 +339,26 @@ describe("H7 offline Worker candidate replay & drift comparison (§11, 6.2.commo
     expect(segPyCmp.verdict).toBe("COMPATIBLE");
     expect(segPyCmp.diffs).toEqual([]);
     expect(segPyCmp.scenarioAlignment.aligned).toBe(true);
+
+    // 1b. Changed HTTP 200 response body with identical status & row count -> detected as diff!
+    const changedBodyCandidate: NormalizedRecordingSnapshot = {
+      ...segPyCandidate,
+      requests: [{ ...segPyReq, responseBody: { accepted: true } }],
+    };
+    const changedBodyCmp = compareRecordingsNormalized(segPyBaseline, changedBodyCandidate);
+    expect(changedBodyCmp.verdict).toBe("NEEDS_REVIEW");
+    expect(changedBodyCmp.diffs.some((d) => d.category === "response")).toBe(true);
+
+    // 1c. HTTP 200 error-like body flip (`{ success: true }` -> `{ success: false, error: ... }`) -> BROKEN!
+    const flippedBodyCandidate: NormalizedRecordingSnapshot = {
+      ...segPyCandidate,
+      requests: [{ ...segPyReq, responseBody: { success: false, error: "rejected" } }],
+    };
+    const flippedBodyCmp = compareRecordingsNormalized(segPyBaseline, flippedBodyCandidate);
+    expect(flippedBodyCmp.verdict).toBe("BROKEN");
+    expect(
+      flippedBodyCmp.diffs.some((d) => d.category === "response" && d.severity === "breaking"),
+    ).toBe(true);
 
     // 2. Replayed Segment Web (including SEOUL_CF context.hapsu.geo) matches golden `.rows.json` -> COMPATIBLE.
     const segWebReplay = byId.get("fixtures/segment/web/1.84.4/recorded/segment-desktop-06");
@@ -421,18 +454,27 @@ describe("H7 offline Worker candidate replay & drift comparison (§11, 6.2.commo
       const output = await replayDriftBatch(driftReplayInput.protocol, driftReplayInput.fixtures);
       (ctx.task.meta as { driftReplayOutput?: unknown }).driftReplayOutput = output;
       expect(output.replayedFixtures).toBe(driftReplayInput.fixtures.length);
+      // Verify exact input IDs (including `.json` suffix) and response metadata are preserved.
+      const inputIds = new Set(driftReplayInput.fixtures.map((f) => f.id));
+      for (const res of output.results) {
+        expect(inputIds.has(res.id)).toBe(true);
+        expect(typeof res.status).toBe("number");
+        expect(res).toHaveProperty("responseBody");
+        expect(res.responseHeaders).toBeDefined();
+      }
       return;
     }
 
-    // Default CI run: exercise both an adapted fixture and a pending-unadapted Capture v1 fixture.
+    // Default CI run: exercise both an adapted fixture (with `.json` suffix preserved) and a
+    // pending-unadapted Capture v1 fixture.
     const smoke = await replayDriftBatch("posthog", [
       {
-        id: "fixtures/posthog/python/7.91.4/recorded/capture-1",
+        id: "fixtures/posthog/python/7.91.4/recorded/capture-1.json",
         protocol: "posthog",
         raw: posthogPyFixture as unknown as Format2FixtureFile,
       },
       {
-        id: "fixtures/posthog/python-v1/8.15.2/recorded/all-call-types-01",
+        id: "fixtures/posthog/python-v1/8.15.2/recorded/all-call-types-01.json",
         protocol: "posthog",
         raw: posthogPyV1Fixture as unknown as Format2FixtureFile,
       },
@@ -442,5 +484,15 @@ describe("H7 offline Worker candidate replay & drift comparison (§11, 6.2.commo
     expect(smoke.unadaptedFixtures).toBe(1);
     expect(smoke.totalRows).toBeGreaterThan(0);
     expect(smoke.totalRejected).toBe(0);
+    const adaptedSmoke = smoke.results.find(
+      (r) => r.id === "fixtures/posthog/python/7.91.4/recorded/capture-1.json",
+    );
+    expect(adaptedSmoke?.status).toBe(200);
+    expect(adaptedSmoke?.responseBody).toEqual({ status: 1 });
+    expect(
+      smoke.results.some(
+        (r) => r.id === "fixtures/posthog/python-v1/8.15.2/recorded/all-call-types-01.json",
+      ),
+    ).toBe(true);
   });
 });

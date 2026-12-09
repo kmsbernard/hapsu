@@ -94,12 +94,24 @@ export async function buildSnapshotFromFixtureDir(
     // across distinct SDK call kinds and splitting/merging batches of identical events stays
     // drift-equivalent. Purely structural (zero protocol or field names hardcoded).
     const wireEvents = cls.kind === "ingest" ? manifest.wire.events(decoded, rawReq) : [];
-    const replayedStatus = options.workerReplay?.statusByFilePath.get(filePath);
+    const normalizedPath = filePath.replace(/\.json$/, "");
+    const replayedResp =
+      options.workerReplay?.responseByFilePath?.get(filePath) ??
+      options.workerReplay?.responseByFilePath?.get(normalizedPath);
+    const replayedStatus =
+      replayedResp?.status ??
+      options.workerReplay?.statusByFilePath.get(filePath) ??
+      options.workerReplay?.statusByFilePath.get(normalizedPath);
+    const responseBody =
+      replayedResp !== undefined && replayedResp.body !== undefined
+        ? replayedResp.body
+        : f2.response?.body;
     const baseReq = {
       method: rawReq.method,
       path: rawReq.path,
       routeKind: cls.kind,
       status: replayedStatus ?? f2.response?.status ?? 200,
+      ...(responseBody !== undefined ? { responseBody } : {}),
       headers: rawReq.headers,
       ...(f2.scenario ? { scenario: f2.scenario } : {}),
     };
@@ -427,7 +439,45 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
             });
             continue;
           }
+          // Fail closed if same-pin fresh baseline did not cover all expected committed scenarios:
+          // never approve a partial recording as COMPATIBLE.
+          if (
+            snapshots.committedSamePinAlignment &&
+            snapshots.committedSamePinAlignment.missingInCandidate.length > 0
+          ) {
+            const align = snapshots.committedSamePinAlignment;
+            results.push({
+              protocol: manifest.protocol,
+              sender: sender.id,
+              runtime: sender.runtime,
+              package: sender.package,
+              pinnedVersion: sender.version,
+              latestVersion: effectiveLatest,
+              verdict: "CHECK_ERROR",
+              detail: `Incomplete same-pin baseline coverage against committed fixtures (${align.sharedScenarios.length}/${align.baselineScenarios.length}; missing=[${align.missingInCandidate.join(", ")}]); refusing to approve partial recording`,
+              diffs: [],
+              committedSamePinAlignment: align,
+              ...(snapshots.baselineSource ? { baselineSource: snapshots.baselineSource } : {}),
+              ...(snapshots.workerReplay ? { workerReplay: snapshots.workerReplay } : {}),
+            });
+            continue;
+          }
           const cmp = compareRecordingsNormalized(snapshots.committed, snapshots.candidate);
+          const extraSamePinDiffs =
+            snapshots.committedSamePinAlignment &&
+            snapshots.committedSamePinAlignment.extraInCandidate.length > 0
+              ? snapshots.committedSamePinAlignment.extraInCandidate.map((extra) => ({
+                  category: "scenario_coverage" as const,
+                  severity: "review" as const,
+                  detail: `Same-pin fresh baseline included extra scenario not in committed fixtures: ${extra}`,
+                }))
+              : [];
+          const combinedDiffs = [...cmp.diffs, ...extraSamePinDiffs];
+          const effectiveVerdict =
+            extraSamePinDiffs.length > 0 &&
+            (cmp.verdict === "COMPATIBLE" || cmp.verdict === "COMPATIBLE_WITH_ADDITIONS")
+              ? "NEEDS_REVIEW"
+              : cmp.verdict;
           results.push({
             protocol: manifest.protocol,
             sender: sender.id,
@@ -435,12 +485,12 @@ export async function evaluateSdkDrift(options: DriftEvaluationOptions = {}): Pr
             package: sender.package,
             pinnedVersion: sender.version,
             latestVersion: effectiveLatest,
-            verdict: cmp.verdict,
+            verdict: effectiveVerdict,
             detail:
-              cmp.diffs.length === 0
+              combinedDiffs.length === 0
                 ? `${sender.package} ${sender.version} -> ${effectiveLatest}: normalized recording identical`
-                : `${sender.package} ${sender.version} -> ${effectiveLatest}: ${cmp.diffs.length} normalized diff(s)`,
-            diffs: cmp.diffs,
+                : `${sender.package} ${sender.version} -> ${effectiveLatest}: ${combinedDiffs.length} normalized diff(s)`,
+            diffs: combinedDiffs,
             scenarioAlignment: cmp.scenarioAlignment,
             ...(snapshots.baselineSource ? { baselineSource: snapshots.baselineSource } : {}),
             ...(snapshots.committedSamePinAlignment
@@ -606,7 +656,19 @@ export function parseDriftArgs(
   };
 }
 
-export async function runDrift(args: readonly string[]): Promise<number> {
+/**
+ * Returns non-zero exit code (1) whenever any checked sender ended in `CHECK_ERROR`
+ * (e.g. missing tools, failed scratch execution, incomplete baseline coverage, or registry error),
+ * so CLI runs and CI pipelines never report an unexecuted check as green (6.2.common.6).
+ */
+export function driftExitCode(report: DriftReport): number {
+  return report.results.some((r) => r.verdict === "CHECK_ERROR") ? 1 : 0;
+}
+
+export async function runDrift(
+  args: readonly string[],
+  evalOverrides?: Partial<DriftEvaluationOptions>,
+): Promise<number> {
   const parsed = parseDriftArgs(args);
   if (!parsed.ok) {
     console.error(parsed.error);
@@ -688,6 +750,7 @@ export async function runDrift(args: readonly string[]): Promise<number> {
               }),
           }
         : {}),
+    ...evalOverrides,
   });
 
   if (parsed.outJson) {
@@ -704,5 +767,5 @@ export async function runDrift(args: readonly string[]): Promise<number> {
     console.log(formatDriftMarkdown(report));
   }
 
-  return 0;
+  return driftExitCode(report);
 }

@@ -67,9 +67,17 @@ export interface WorkerReplayFixtureEntry {
   readonly routeKind: "ingest" | "aux" | "unknown";
   readonly adapted: boolean;
   readonly status: number;
+  readonly responseBody?: unknown;
+  readonly responseHeaders?: Readonly<Record<string, string>> | undefined;
   readonly events: readonly Record<string, unknown>[];
   readonly identityEdges: readonly Record<string, unknown>[];
   readonly rejectedCount: number;
+}
+
+export interface WorkerReplayResponseInfo {
+  readonly status: number;
+  readonly body?: unknown;
+  readonly headers?: Readonly<Record<string, string>> | undefined;
 }
 
 export interface WorkerReplayBatchJson {
@@ -86,6 +94,7 @@ export interface WorkerReplayResult {
   readonly rows: readonly NormalizedCanonicalRow[];
   readonly rejectedCount: number;
   readonly statusByFilePath: ReadonlyMap<string, number>;
+  readonly responseByFilePath?: ReadonlyMap<string, WorkerReplayResponseInfo> | undefined;
   readonly summary: WorkerReplaySummary;
 }
 
@@ -396,6 +405,7 @@ export function replayFixtureDirThroughWorker(args: {
       rows: [],
       rejectedCount: 0,
       statusByFilePath: new Map(),
+      responseByFilePath: new Map(),
       summary: {
         replayedFixtures: 0,
         adaptedFixtures: 0,
@@ -437,10 +447,16 @@ export function replayFixtureDirThroughWorker(args: {
     const batch = JSON.parse(fs.readFileSync(outPath, "utf8")) as WorkerReplayBatchJson;
     const rows: NormalizedCanonicalRow[] = [];
     const statusByFilePath = new Map<string, number>();
+    const responseByFilePath = new Map<string, WorkerReplayResponseInfo>();
 
     for (const item of batch.results) {
       if (item.adapted) {
         statusByFilePath.set(item.id, item.status);
+        responseByFilePath.set(item.id, {
+          status: item.status,
+          ...(item.responseBody !== undefined ? { body: item.responseBody } : {}),
+          ...(item.responseHeaders !== undefined ? { headers: item.responseHeaders } : {}),
+        });
       }
       for (const ev of item.events) {
         const evKind = String(ev.event_kind ?? "");
@@ -461,6 +477,7 @@ export function replayFixtureDirThroughWorker(args: {
       rows,
       rejectedCount: batch.totalRejected,
       statusByFilePath,
+      responseByFilePath,
       summary: {
         replayedFixtures: batch.replayedFixtures,
         adaptedFixtures: batch.adaptedFixtures,
@@ -492,6 +509,36 @@ export type SnapshotBuilderFn = (
     readonly faults?: readonly NormalizedFaultOutcome[] | undefined;
   },
 ) => Promise<NormalizedRecordingSnapshot>;
+
+function matchesSelectedProfiles(scenario: string, profiles: readonly string[]): boolean {
+  return profiles.some((p) => scenario === p || scenario.endsWith(`-${p}`));
+}
+
+/**
+ * Narrows a baseline snapshot to only scenarios matching explicitly selected `--profiles`
+ * (e.g., `desktop` -> `*-desktop`). Protocol-agnostic.
+ */
+export function filterSnapshotByProfiles(
+  snapshot: NormalizedRecordingSnapshot,
+  profiles: readonly string[],
+): NormalizedRecordingSnapshot {
+  if (profiles.length === 0) return snapshot;
+  const requests = snapshot.requests.filter(
+    (r) => typeof r.scenario === "string" && matchesSelectedProfiles(r.scenario, profiles),
+  );
+  const rows = snapshot.rows.filter((r) => {
+    const colon = r.callType.indexOf(":");
+    const scenario = colon === -1 ? r.callType : r.callType.slice(0, colon);
+    return matchesSelectedProfiles(scenario, profiles);
+  });
+  const scenarios = (snapshot.scenarios ?? []).filter((s) => matchesSelectedProfiles(s, profiles));
+  return {
+    ...snapshot,
+    requests,
+    rows,
+    ...(scenarios.length > 0 ? { scenarios } : { scenarios: [] }),
+  };
+}
 
 /**
  * End-to-end automated scratch recording + offline local Worker replay + same-pin scenario
@@ -569,9 +616,13 @@ export async function recordScratchAndBuildSnapshots(args: {
       const candFaults =
         mode === "faults" ? loadFaultOutcomesFromPaths([plan.faultsSearchDir, plan.outDir]) : [];
 
-      const committed = await buildSnapshot(protocol, committedDir, {
+      const rawCommitted = await buildSnapshot(protocol, committedDir, {
         ...(committedFaults.length > 0 ? { faults: committedFaults } : {}),
       });
+      const committed =
+        profiles && profiles.length > 0
+          ? filterSnapshotByProfiles(rawCommitted, profiles)
+          : rawCommitted;
       const candidate = await buildSnapshot(protocol, plan.fixturesDir, {
         ...(candWorker ? { workerReplay: candWorker } : {}),
         ...(candFaults.length > 0 ? { faults: candFaults } : {}),
@@ -579,7 +630,10 @@ export async function recordScratchAndBuildSnapshots(args: {
       return {
         committed,
         candidate,
-        committedLabel: committedDir,
+        committedLabel:
+          profiles && profiles.length > 0
+            ? `${committedDir} (profiles=${profiles.join(",")})`
+            : committedDir,
         candidateLabel: `${plan.fixturesDir} (same-pin ${sender.version})`,
         baselineSource: "committed",
         ...(candWorker ? { workerReplay: candWorker.summary } : {}),
@@ -643,9 +697,21 @@ export async function recordScratchAndBuildSnapshots(args: {
 
     let committedSamePinAlignment: ScenarioCoverageAlignment | undefined;
     if (fs.existsSync(committedDir)) {
-      const committedSnap = await buildSnapshot(protocol, committedDir);
-      if (committedSnap.requests.length > 0) {
-        committedSamePinAlignment = checkScenarioCoverageAlignment(committedSnap, baselineSnap);
+      const rawCommittedSnap = await buildSnapshot(protocol, committedDir);
+      if (rawCommittedSnap.requests.length > 0) {
+        const expectedCommittedSnap =
+          profiles && profiles.length > 0
+            ? filterSnapshotByProfiles(rawCommittedSnap, profiles)
+            : rawCommittedSnap;
+        if (profiles && profiles.length > 0 && expectedCommittedSnap.requests.length === 0) {
+          throw new Error(
+            `No committed baseline scenarios matched --profiles=${profiles.join(",")} under ${committedDir}`,
+          );
+        }
+        committedSamePinAlignment = checkScenarioCoverageAlignment(
+          expectedCommittedSnap,
+          baselineSnap,
+        );
       }
     }
 

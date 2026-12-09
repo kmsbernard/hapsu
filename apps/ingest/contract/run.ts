@@ -269,13 +269,22 @@ export function createLocalTlsCert(): LocalTlsMaterial {
 // ---------------------------------------------------------------------------------------------
 // Preflight: uv, TLS enforcement, and SDK environments.
 
+class ContractExitError extends Error {
+  readonly exitCode: number;
+  constructor(message: string, exitCode = 2) {
+    super(message);
+    this.name = "ContractExitError";
+    this.exitCode = exitCode;
+  }
+}
+
 function preflight(
   drivers: readonly PythonDriverEntry[],
   opts: ParsedContractArgs,
 ): LocalTlsMaterial | null {
   for (const d of drivers) {
     if (d.sender.transport === "https-required" && opts.noTls) {
-      fail(
+      throw new ContractExitError(
         `BLOCKED_ENV: sender ${d.manifest.protocol}/${d.sender.id} has transport="https-required" and cannot run over plain http (--no-tls).`,
       );
     }
@@ -287,14 +296,14 @@ function preflight(
     try {
       tls = createLocalTlsCert();
     } catch (err) {
-      fail(err instanceof Error ? err.message : String(err));
+      throw new ContractExitError(err instanceof Error ? err.message : String(err));
     }
   }
 
   const uv = spawnSync("uv", ["--version"], { encoding: "utf8" });
   if (uv.error || uv.status !== 0) {
     tls?.cleanup();
-    fail(
+    throw new ContractExitError(
       "BLOCKED_ENV: `uv` was not found on PATH. The Python recorder runs each SDK in its own " +
         "uv environment. Install uv (https://docs.astral.sh/uv/) and run again.",
     );
@@ -304,7 +313,7 @@ function preflight(
     const sync = spawnSync("uv", ["sync", "--script", d.scriptPath], { encoding: "utf8" });
     if (sync.status !== 0) {
       tls?.cleanup();
-      fail(
+      throw new ContractExitError(
         `could not install pinned SDK for ${d.manifest.protocol}/${d.sender.id} with uv. ` +
           `The first run needs network access to PyPI (later runs use uv's cache).\n\n${sync.stderr.trim()}`,
       );
@@ -804,66 +813,68 @@ async function main() {
   }
 
   let scratchScriptDir: string | null = null;
-  if (opts.sdkVersion) {
-    if (selected.length !== 1) {
-      fail(`--sdk-version requires exactly one selected driver (matched ${selected.length})`);
-    }
-    const target = selected[0] as PythonDriverEntry;
-    if (!target.sender.package) {
-      fail(
-        `--sdk-version requires sender ${target.manifest.protocol}/${target.sender.id} to declare a package name`,
-      );
-    }
-    scratchScriptDir = mkdtempSync(join(tmpdir(), "hapsu-contract-sdk-ver-"));
-    const scratchScriptPath = join(scratchScriptDir, basename(target.scriptPath));
-    const rewritten = rewritePep723PackagePin(
-      readFileSync(target.scriptPath, "utf8"),
-      target.sender.package,
-      opts.sdkVersion,
-    );
-    writeFileSync(scratchScriptPath, rewritten, "utf8");
-    selected = [
-      {
-        ...target,
-        sender: { ...target.sender, version: opts.sdkVersion },
-        scriptPath: scratchScriptPath,
-        extraPythonPath: dirname(target.scriptPath),
-      },
-    ];
-  }
-
   let tls: LocalTlsMaterial | null = null;
-  try {
-    tls = preflight(selected, opts);
-  } catch (err) {
-    if (scratchScriptDir) rmSync(scratchScriptDir, { recursive: true, force: true });
-    throw err;
-  }
-  const outDir = opts.outDir ?? mkdtempSync(join(tmpdir(), "hapsu-python-record-"));
-  console.log(
-    `contract: mode=${opts.mode} upstream=${opts.upstream} protocols=${selected.map((d) => d.manifest.protocol).join(",")} out=${outDir}`,
-  );
-
-  const harnesses: Record<string, TestHarness> =
-    opts.upstream === "worker"
-      ? {
-          main: ingestHarness("main", {}),
-          limits: ingestHarness("limits", { MAX_BATCH_EVENTS: String(LIMITS_MAX_BATCH_EVENTS) }),
-        }
-      : {};
-
+  let harnesses: Record<string, TestHarness> = {};
   let control: Awaited<ReturnType<typeof startControlServer>> | null = null;
   const shutdown = async () => {
     await control?.close();
     await Promise.allSettled(Object.values(harnesses).map((h) => h.close()));
     tls?.cleanup();
-    if (scratchScriptDir) rmSync(scratchScriptDir, { recursive: true, force: true });
+    if (scratchScriptDir) {
+      rmSync(scratchScriptDir, { recursive: true, force: true });
+      scratchScriptDir = null;
+    }
   };
-  process.on("SIGINT", () => {
+  const onSigInt = () => {
     shutdown().finally(() => process.exit(130));
-  });
+  };
+  process.on("SIGINT", onSigInt);
 
   try {
+    if (opts.sdkVersion) {
+      if (selected.length !== 1) {
+        throw new ContractExitError(
+          `--sdk-version requires exactly one selected driver (matched ${selected.length})`,
+        );
+      }
+      const target = selected[0] as PythonDriverEntry;
+      if (!target.sender.package) {
+        throw new ContractExitError(
+          `--sdk-version requires sender ${target.manifest.protocol}/${target.sender.id} to declare a package name`,
+        );
+      }
+      const rewritten = rewritePep723PackagePin(
+        readFileSync(target.scriptPath, "utf8"),
+        target.sender.package,
+        opts.sdkVersion,
+      );
+      scratchScriptDir = mkdtempSync(join(tmpdir(), "hapsu-contract-sdk-ver-"));
+      const scratchScriptPath = join(scratchScriptDir, basename(target.scriptPath));
+      writeFileSync(scratchScriptPath, rewritten, "utf8");
+      selected = [
+        {
+          ...target,
+          sender: { ...target.sender, version: opts.sdkVersion },
+          scriptPath: scratchScriptPath,
+          extraPythonPath: dirname(target.scriptPath),
+        },
+      ];
+    }
+
+    tls = preflight(selected, opts);
+    const outDir = opts.outDir ?? mkdtempSync(join(tmpdir(), "hapsu-python-record-"));
+    console.log(
+      `contract: mode=${opts.mode} upstream=${opts.upstream} protocols=${selected.map((d) => d.manifest.protocol).join(",")} out=${outDir}`,
+    );
+
+    harnesses =
+      opts.upstream === "worker"
+        ? {
+            main: ingestHarness("main", {}),
+            limits: ingestHarness("limits", { MAX_BATCH_EVENTS: String(LIMITS_MAX_BATCH_EVENTS) }),
+          }
+        : {};
+
     const targets: Record<string, Target> = {};
     for (const [name, harness] of Object.entries(harnesses)) {
       const { url } = await harness.listen();
@@ -899,7 +910,15 @@ async function main() {
         `\ncontract: passed for ${selected.map((d) => d.manifest.protocol).join(", ")} (scratch outputs in ${outDir})`,
       );
     }
+  } catch (err) {
+    if (err instanceof ContractExitError) {
+      console.error(`\ncontract: ${err.message}\n`);
+      process.exitCode = err.exitCode;
+    } else {
+      throw err;
+    }
   } finally {
+    process.off("SIGINT", onSigInt);
     await shutdown();
   }
 }

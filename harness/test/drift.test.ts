@@ -1,4 +1,5 @@
 // spec: 6.2.common.6
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,9 +8,11 @@ import { parseContractArgs, rewritePep723PackagePin } from "../../apps/ingest/co
 import { parseWebRecorderArgs } from "../../poc/5/web-recorder/helpers.mjs";
 import {
   buildSnapshotFromFixtureDir,
+  driftExitCode,
   evaluateSdkDrift,
   fetchLatestRegistryVersion,
   parseDriftArgs,
+  runDrift,
 } from "../cli/drift.ts";
 import {
   buildScratchRecordPlan,
@@ -1191,9 +1194,9 @@ describe("H7 scratch re-recording, scenario-coverage alignment & fault/Worker re
       };
     };
 
-    // 1. Pinned-vs-latest scratch comparison: compares fresh same-pin baseline vs fresh candidate
-    //    AND surfaces committed-vs-same-pin scenario alignment without false-positive BROKEN.
-    const report = await evaluateSdkDrift({
+    // 1. Unexpected partial committed-vs-same-pin baseline coverage MUST fail closed (CHECK_ERROR,
+    //    never COMPATIBLE) when --profiles is not restricted!
+    const partialReport = await evaluateSdkDrift({
       protocols: [segmentManifest],
       runtimes: BUILTIN_RUNTIMES,
       filterProtocol: "segment",
@@ -1214,22 +1217,124 @@ describe("H7 scratch re-recording, scenario-coverage alignment & fault/Worker re
         }),
     });
 
-    expect(report.results).toHaveLength(1);
-    const res = report.results[0];
-    expect(res?.verdict).toBe("COMPATIBLE");
-    expect(res?.baselineSource).toBe("same-pin-fresh");
-    expect(res?.scenarioAlignment?.aligned).toBe(true);
-    expect(res?.committedSamePinAlignment?.aligned).toBe(false);
-    expect(res?.committedSamePinAlignment?.sharedScenarios).toEqual(["segment-desktop"]);
-    expect(res?.workerReplay?.rowsProduced).toBe(sampleGolden.events.length);
+    expect(partialReport.results).toHaveLength(1);
+    const partialRes = partialReport.results[0];
+    expect(partialRes?.verdict).toBe("CHECK_ERROR");
+    expect(partialRes?.detail).toContain("Incomplete same-pin baseline coverage");
+    expect(partialRes?.baselineSource).toBe("same-pin-fresh");
+    expect(partialRes?.committedSamePinAlignment?.aligned).toBe(false);
+    expect(partialRes?.committedSamePinAlignment?.sharedScenarios).toEqual(["segment-desktop"]);
+    expect(partialRes?.committedSamePinAlignment?.missingInCandidate.length).toBe(5);
+    expect(driftExitCode(partialReport)).toBe(1);
     // Temp scratch dirs must be cleaned up automatically.
     expect(seenScratchDirs.length).toBe(2);
     for (const dir of seenScratchDirs) {
       expect(fs.existsSync(dir)).toBe(false);
     }
-    const md = formatDriftMarkdown(report);
+    const md = formatDriftMarkdown(partialReport);
     expect(md).toContain("Same-pin fresh vs committed coverage");
     expect(md).toContain("Worker replay:");
+
+    // 1b. Explicitly restricted `--profiles desktop` covering BOTH expected desktop scenarios
+    //     (`segment-desktop` and `segment-batching-desktop`) passes alignment and returns COMPATIBLE.
+    const batchingFixtureFile = path.join(sampleCommittedDir, "segment-batching-desktop-07.json");
+    const batchingFixtureRaw = fs.readFileSync(batchingFixtureFile, "utf8");
+    const batchingGolden = JSON.parse(
+      fs.readFileSync(
+        path.join(sampleCommittedDir, "segment-batching-desktop-07.rows.json"),
+        "utf8",
+      ),
+    ) as { events: readonly Record<string, unknown>[] };
+    const fullDesktopExec = (step: {
+      readonly command: string;
+      readonly args: readonly string[];
+    }) => {
+      const outIdx = step.args.indexOf("--out");
+      if (outIdx !== -1) {
+        const outDir = step.args[outIdx + 1] as string;
+        const verIdx = step.args.indexOf("--sdk-version");
+        const ver = verIdx !== -1 ? (step.args[verIdx + 1] as string) : "1.84.4";
+        const f2Dir = path.join(outDir, "fixtures", "segment", "web", ver, "recorded");
+        fs.mkdirSync(f2Dir, { recursive: true });
+        fs.writeFileSync(path.join(f2Dir, "segment-desktop-06.json"), sampleFixtureRaw, "utf8");
+        fs.writeFileSync(
+          path.join(f2Dir, "segment-batching-desktop-07.json"),
+          batchingFixtureRaw,
+          "utf8",
+        );
+      }
+      return { status: 0, stdout: "ok", stderr: "" };
+    };
+    const fullDesktopReplay = (opts: { readonly fixtureDir: string }): WorkerReplayResult => {
+      const verDir = fs.readdirSync(opts.fixtureDir)[0] as string;
+      const p1 = path.join(opts.fixtureDir, verDir, "recorded", "segment-desktop-06.json");
+      const p2 = path.join(opts.fixtureDir, verDir, "recorded", "segment-batching-desktop-07.json");
+      return {
+        rows: [
+          ...sampleGolden.events.map((ev) => ({
+            callType: `segment-desktop:${String(ev.event_kind)}`,
+            event_kind: String(ev.event_kind),
+            platform: String(ev.platform),
+            time_basis: String(ev.time_basis),
+            distinct_id_kind: String(ev.distinct_id_kind),
+            context: ev.context as Record<string, unknown>,
+          })),
+          ...batchingGolden.events.map((ev) => ({
+            callType: `segment-batching-desktop:${String(ev.event_kind)}`,
+            event_kind: String(ev.event_kind),
+            platform: String(ev.platform),
+            time_basis: String(ev.time_basis),
+            distinct_id_kind: String(ev.distinct_id_kind),
+            context: ev.context as Record<string, unknown>,
+          })),
+        ],
+        rejectedCount: 0,
+        statusByFilePath: new Map([
+          [p1, 200],
+          [p2, 200],
+        ]),
+        responseByFilePath: new Map([
+          [p1, { status: 200, body: { success: true } }],
+          [p2, { status: 200, body: { success: true } }],
+        ]),
+        summary: {
+          replayedFixtures: 2,
+          adaptedFixtures: 2,
+          unadaptedFixtures: 0,
+          rowsProduced: sampleGolden.events.length + batchingGolden.events.length,
+          rejectedCount: 0,
+        },
+      };
+    };
+
+    const fullDesktopReport = await evaluateSdkDrift({
+      protocols: [segmentManifest],
+      runtimes: BUILTIN_RUNTIMES,
+      filterProtocol: "segment",
+      filterSender: "web",
+      fetchImpl: async () => new Response(JSON.stringify({ version: "1.99.0" }), { status: 200 }),
+      recordAndSnapshot: ({ protocol, sender, latestVersion }) =>
+        recordScratchAndBuildSnapshots({
+          protocol,
+          sender,
+          latestVersion,
+          mode: "payloads",
+          profiles: ["desktop"],
+          samePin: false,
+          noWorkerReplay: false,
+          repoRoot: REPO_ROOT,
+          buildSnapshot: buildSnapshotFromFixtureDir,
+          exec: fullDesktopExec,
+          replayWorker: fullDesktopReplay,
+        }),
+    });
+    expect(fullDesktopReport.results[0]?.verdict).toBe("COMPATIBLE");
+    expect(fullDesktopReport.results[0]?.committedSamePinAlignment?.aligned).toBe(true);
+    expect(fullDesktopReport.results[0]?.committedSamePinAlignment?.sharedScenarios).toEqual([
+      "segment-batching-desktop",
+      "segment-desktop",
+    ]);
+    expect(driftExitCode(fullDesktopReport)).toBe(0);
 
     // 2. Same-pin check (`samePin: true`) runs even when registry returns pinned version,
     //    and flags missing committed scenarios when the fresh recording only covers 1 of 6.
@@ -1341,8 +1446,272 @@ describe("H7 scratch re-recording, scenario-coverage alignment & fault/Worker re
     expect(workflowRaw).toContain("--record-scratch");
     expect(workflowRaw).toContain("--same-pin");
     expect(workflowRaw).toContain('HAPSU_NO_STORED_AUTH: "1"');
+    expect(workflowRaw).toContain("shell: bash");
+    expect(workflowRaw).toContain("set -o pipefail");
     expect(workflowRaw).toContain(
       "github.event_name == 'workflow_dispatch' && !inputs.check_versions_only",
     );
+  });
+
+  it("validates EVERY applicable Retry-After interval for persistent faults and distinguishes first-only plans", () => {
+    // Persistent [429, 429, 429] with retry_after=2: baseline [2, 2] honors both intervals,
+    // candidate [2, 0.1] violates the second interval and must NOT compare COMPATIBLE.
+    const baseFaults = normalizeFaultScenarios({
+      fault_scenarios: [
+        {
+          id: "sdk-429-ra-persistent",
+          status: 429,
+          mode: "persistent",
+          retry_after: 2,
+          attempts: 3,
+          statuses: [429, 429, 429],
+          delays_s: [2, 2],
+          outcome: "dropped",
+        },
+      ],
+    });
+    const badCandidateFaults = normalizeFaultScenarios({
+      fault_scenarios: [
+        {
+          id: "sdk-429-ra-persistent",
+          status: 429,
+          mode: "persistent",
+          retry_after: 2,
+          attempts: 3,
+          statuses: [429, 429, 429],
+          delays_s: [2, 0.1],
+          outcome: "dropped",
+        },
+      ],
+    });
+    expect(baseFaults[0]?.retryAfterHonored).toBe(true);
+    expect(badCandidateFaults[0]?.retryAfterHonored).toBe(false);
+    const cmp = compareRecordingsNormalized(
+      baseSnapshot({ faults: baseFaults }),
+      baseSnapshot({ faults: badCandidateFaults }),
+    );
+    expect(cmp.verdict).toBe("NEEDS_REVIEW");
+    expect(
+      cmp.diffs.some(
+        (d) => d.category === "fault" && d.detail.includes("Retry-After behavior changed"),
+      ),
+    ).toBe(true);
+
+    // First-only plan (`planned_attempts: 1`): only the first 429 carried Retry-After, so a
+    // shorter backoff on a subsequent non-429 retry still counts as retryAfterHonored=true.
+    const firstOnlyFaults = normalizeFaultScenarios({
+      fault_scenarios: [
+        {
+          id: "web-429-ra-first-only",
+          status: 429,
+          planned_attempts: 1,
+          retry_after: 2,
+          attempts: 3,
+          statuses: [429, 503, 200],
+          delays_s: [2.01, 0.2],
+        },
+      ],
+    });
+    expect(firstOnlyFaults[0]?.retryAfterHonored).toBe(true);
+  });
+
+  it("detects exact HTTP status changes (200 vs 202) and normalized response body changes even when row counts match", () => {
+    const base = baseSnapshot({
+      requests: [
+        {
+          ...(baseSnapshot().requests[0] as NonNullable<
+            NormalizedRecordingSnapshot["requests"][number]
+          >),
+          status: 200,
+          responseBody: { success: true, request_id: "11111111-1111-4111-8111-111111111111" },
+        },
+      ],
+    });
+
+    // Volatile UUID inside response body normalizes cleanly -> COMPATIBLE.
+    const sameSemantics = baseSnapshot({
+      requests: [
+        {
+          ...(base.requests[0] as NonNullable<NormalizedRecordingSnapshot["requests"][number]>),
+          responseBody: { success: true, request_id: "99999999-9999-4999-8999-999999999999" },
+        },
+      ],
+    });
+    expect(compareRecordingsNormalized(base, sameSemantics).verdict).toBe("COMPATIBLE");
+
+    // 200 -> 202 with identical rows -> NEEDS_REVIEW (not COMPATIBLE).
+    const status202 = baseSnapshot({
+      requests: [
+        {
+          ...(base.requests[0] as NonNullable<NormalizedRecordingSnapshot["requests"][number]>),
+          status: 202,
+          responseBody: { success: true },
+        },
+      ],
+    });
+    const cmp202 = compareRecordingsNormalized(base, status202);
+    expect(cmp202.verdict).toBe("NEEDS_REVIEW");
+    expect(cmp202.diffs.some((d) => d.category === "response" && d.detail.includes("202"))).toBe(
+      true,
+    );
+
+    // Same 200 status & identical row count, different body shape -> NEEDS_REVIEW.
+    const changedBody = baseSnapshot({
+      requests: [
+        {
+          ...(base.requests[0] as NonNullable<NormalizedRecordingSnapshot["requests"][number]>),
+          responseBody: { ok: true },
+        },
+      ],
+    });
+    const cmpBody = compareRecordingsNormalized(base, changedBody);
+    expect(cmpBody.verdict).toBe("NEEDS_REVIEW");
+    expect(cmpBody.diffs.some((d) => d.category === "response")).toBe(true);
+
+    // Same 200 status, body flipped to error-like -> BROKEN.
+    const errorBody = baseSnapshot({
+      requests: [
+        {
+          ...(base.requests[0] as NonNullable<NormalizedRecordingSnapshot["requests"][number]>),
+          responseBody: { status: 0, error: "invalid token" },
+        },
+      ],
+    });
+    const cmpErr = compareRecordingsNormalized(base, errorBody);
+    expect(cmpErr.verdict).toBe("BROKEN");
+    expect(cmpErr.diffs.some((d) => d.category === "response" && d.severity === "breaking")).toBe(
+      true,
+    );
+  });
+
+  it("returns non-zero exit code from runDrift() on CHECK_ERROR while still writing the JSON report", async () => {
+    const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-drift-exit-"));
+    const outJson = path.join(tmpOut, "report.json");
+    try {
+      const errCode = await runDrift(
+        ["--protocol", "segment", "--sender", "python", "--out-json", outJson, "--json"],
+        {
+          fetchImpl: async () => new Response("registry down", { status: 503 }),
+        },
+      );
+      expect(errCode).toBe(1);
+      expect(fs.existsSync(outJson)).toBe(true);
+      const written = JSON.parse(fs.readFileSync(outJson, "utf8")) as {
+        results: { verdict: string }[];
+      };
+      expect(written.results[0]?.verdict).toBe("CHECK_ERROR");
+
+      const okCode = await runDrift(
+        ["--protocol", "segment", "--sender", "python", "--check-versions-only", "--json"],
+        {
+          fetchImpl: async () =>
+            new Response(JSON.stringify({ info: { version: "2.4.0" } }), { status: 200 }),
+        },
+      );
+      expect(okCode).toBe(0);
+    } finally {
+      fs.rmSync(tmpOut, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves exact .json paths and real Worker 401 status + response body through the external replay bridge", async () => {
+    const srcFixture = path.join(
+      REPO_ROOT,
+      "fixtures/segment/python/2.4.0/recorded/batch-numeric-ids-plain.json",
+    );
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-drift-real-401-"));
+    try {
+      const dstPath = path.join(tmpDir, "batch-numeric-ids-plain.json");
+      const parsed = JSON.parse(fs.readFileSync(srcFixture, "utf8")) as {
+        request: {
+          headers: Record<string, string>;
+          body_text: string;
+          body_base64: string;
+        };
+        response: { status: number; body: unknown };
+      };
+      // Replace both Basic Auth header and body writeKey with an unknown key while leaving the
+      // recorded fixture response as 200 `{ success: true }`.
+      const unknownKey = "FAKE_UNKNOWN_KEY_for_401_bridge_test";
+      parsed.request.headers.authorization = `Basic ${Buffer.from(`${unknownKey}:`).toString("base64")}`;
+      const bodyObj = JSON.parse(parsed.request.body_text) as Record<string, unknown>;
+      bodyObj.writeKey = unknownKey;
+      const nextText = JSON.stringify(bodyObj);
+      parsed.request.body_text = nextText;
+      parsed.request.body_base64 = Buffer.from(nextText, "utf8").toString("base64");
+      parsed.response = { status: 200, body: { success: true } };
+      fs.writeFileSync(dstPath, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
+
+      const replayed = replayFixtureDirThroughWorker({
+        manifest: segmentManifest,
+        fixtureDir: tmpDir,
+        repoRoot: REPO_ROOT,
+      });
+      expect(replayed.statusByFilePath.has(dstPath)).toBe(true);
+      expect(replayed.statusByFilePath.get(dstPath)).toBe(401);
+      expect(replayed.responseByFilePath?.get(dstPath)?.body).toEqual({
+        error: "unknown_write_key",
+      });
+
+      const candSnap = await buildSnapshotFromFixtureDir(segmentManifest, tmpDir, {
+        workerReplay: replayed,
+      });
+      expect(candSnap.requests[0]?.status).toBe(401);
+      expect(candSnap.requests[0]?.responseBody).toEqual({ error: "unknown_write_key" });
+
+      const baseSnap = await buildSnapshotFromFixtureDir(segmentManifest, path.dirname(srcFixture));
+      const cmp = compareRecordingsNormalized(baseSnap, candSnap);
+      expect(cmp.verdict).toBe("BROKEN");
+      expect(cmp.diffs.some((d) => d.category === "response" && d.detail.includes("401"))).toBe(
+        true,
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("cleans up hapsu-contract-sdk-ver-* scratch script dir when Python contract preflight fails (missing uv)", () => {
+    const customTmp = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-contract-leak-check-"));
+    try {
+      const nodeBinDir = path.dirname(process.execPath);
+      const res = spawnSync(
+        process.execPath,
+        [
+          "--experimental-strip-types",
+          path.join(REPO_ROOT, "apps/ingest/contract/run.ts"),
+          "segment",
+          "--sender",
+          "python",
+          "--mode",
+          "payloads",
+          "--upstream",
+          "stub",
+          "--sdk-version",
+          "2.4.0",
+        ],
+        {
+          cwd: REPO_ROOT,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            TMPDIR: customTmp,
+            // Restrict PATH to only the node binary directory (and /usr/bin if uv isn't there)
+            // so `uv` is guaranteed missing while `node` still runs.
+            PATH: nodeBinDir,
+          },
+        },
+      );
+      expect(res.status).toBe(2);
+      expect(res.stderr).toContain("BLOCKED_ENV");
+      const leaked = fs
+        .readdirSync(customTmp)
+        .filter(
+          (name) =>
+            name.startsWith("hapsu-contract-sdk-ver-") || name.startsWith("hapsu-contract-tls-"),
+        );
+      expect(leaked).toEqual([]);
+    } finally {
+      fs.rmSync(customTmp, { recursive: true, force: true });
+    }
   });
 });

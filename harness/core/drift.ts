@@ -28,6 +28,8 @@ export interface NormalizedWireRequest {
   readonly scenario?: string | undefined;
   readonly callType?: string | undefined;
   readonly json?: unknown;
+  /** Optional parsed HTTP response body (from recorded fixture or offline Worker replay). */
+  readonly responseBody?: unknown;
   /** Optional per-event payload projections for batched requests (kept separate from HTTP request counts). */
   readonly eventPayloads?: readonly NormalizedEventPayload[] | undefined;
 }
@@ -85,6 +87,7 @@ export interface DriftDiffItem {
     | "header"
     | "json_key"
     | "json_type"
+    | "response"
     | "canonical_row"
     | "context_key"
     | "fault"
@@ -268,10 +271,118 @@ function parseRetryAfterSeconds(raw: unknown, faultId: string): number | null {
   return null;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Canonicalizes a response body for drift comparison: sorts object keys recursively and
+ * normalizes volatile UUID/ISO-timestamp string values while preserving booleans, numbers,
+ * null, keys, and semantic status/error strings.
+ */
+export function normalizeResponseBody(value: unknown): string {
+  const canonicalize = (v: unknown): unknown => {
+    if (v === null || v === undefined) return null;
+    if (typeof v === "string") {
+      if (UUID_RE.test(v)) return "<uuid>";
+      if (ISO_TS_RE.test(v)) return "<timestamp>";
+      return v;
+    }
+    if (typeof v === "number" || typeof v === "boolean") return v;
+    if (Array.isArray(v)) return v.map(canonicalize);
+    if (typeof v === "object") {
+      const obj = v as Record<string, unknown>;
+      const sorted: Record<string, unknown> = {};
+      for (const k of Object.keys(obj).sort()) {
+        sorted[k] = canonicalize(obj[k]);
+      }
+      return sorted;
+    }
+    return String(v);
+  };
+  return JSON.stringify(canonicalize(value));
+}
+
+function isErrorLikeResponseBody(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const obj = value as Record<string, unknown>;
+  if (obj.success === false) return true;
+  if (obj.status === 0) return true;
+  if (typeof obj.error === "string" && obj.error.length > 0) return true;
+  return false;
+}
+
+/**
+ * Determines whether a fault scenario honored every applicable `Retry-After` interval within
+ * the tolerance band (>= 80%). Distinguishes first-only / transient plans (only the first
+ * response carried `Retry-After`) from persistent plans (every fault response carried it).
+ */
+function evaluateRetryAfterHonored(
+  faultId: string,
+  raw: Record<string, unknown>,
+  attempts: number,
+  statuses: readonly number[],
+  retryAfterSec: number,
+): boolean {
+  if (attempts <= 1) return false;
+  const minDelay = retryAfterSec * 0.8;
+
+  const mode = typeof raw.mode === "string" ? raw.mode.toLowerCase() : "";
+  const plannedAttempts =
+    typeof raw.planned_attempts === "number" && Number.isFinite(raw.planned_attempts)
+      ? raw.planned_attempts
+      : null;
+  const isFirstOnly =
+    mode === "transient" ||
+    plannedAttempts === 1 ||
+    /(?:^|[-_])(first-only|transient)(?:$|[-_])/i.test(faultId);
+  const maxPlannedFaults = isFirstOnly
+    ? 1
+    : plannedAttempts !== null && plannedAttempts > 0
+      ? plannedAttempts
+      : Infinity;
+
+  const expectedFaultStatus =
+    typeof raw.status === "number" && Number.isFinite(raw.status) ? raw.status : null;
+  const retryCount = attempts - 1;
+  const applicableIndices: number[] = [];
+
+  for (let i = 0; i < retryCount; i++) {
+    if (applicableIndices.length >= maxPlannedFaults) break;
+    if (statuses.length > i) {
+      const st = statuses[i] as number;
+      const matchesFault =
+        expectedFaultStatus !== null ? st === expectedFaultStatus : st === 429 || st === 503;
+      if (matchesFault) applicableIndices.push(i);
+    } else {
+      applicableIndices.push(i);
+    }
+  }
+
+  if (applicableIndices.length === 0) return false;
+
+  if (Array.isArray(raw.delays_s)) {
+    const numericDelays = raw.delays_s.filter(
+      (d): d is number => typeof d === "number" && Number.isFinite(d),
+    );
+    if (numericDelays.length < retryCount) return false;
+    return applicableIndices.every((idx) => {
+      const delay = numericDelays[idx];
+      return delay !== undefined && delay >= minDelay;
+    });
+  }
+
+  if (typeof raw.elapsed_ms === "number" && Number.isFinite(raw.elapsed_ms)) {
+    return raw.elapsed_ms >= retryAfterSec * 800 * applicableIndices.length;
+  }
+
+  return false;
+}
+
 /**
  * Normalizes fault/retry scenario entries from a recorder or contract JSON report
  * (`fault_scenarios` array or flat `retry_table` map) into protocol-agnostic
- * `NormalizedFaultOutcome` items (§11). Delays are checked inside a tolerance band (>= 80%).
+ * `NormalizedFaultOutcome` items (§11). Every applicable `Retry-After` interval is checked
+ * inside a tolerance band (>= 80%).
  */
 export function normalizeFaultScenarios(report: unknown): readonly NormalizedFaultOutcome[] {
   if (typeof report !== "object" || report === null || Array.isArray(report)) return [];
@@ -292,22 +403,10 @@ export function normalizeFaultScenarios(report: unknown): readonly NormalizedFau
           : statuses.some((s) => s >= 200 && s < 300);
 
     const retryAfterSec = parseRetryAfterSeconds(raw.retry_after, faultId);
-    let retryAfterHonored: boolean | null = null;
-    if (retryAfterSec !== null) {
-      if (attempts <= 1) {
-        retryAfterHonored = false;
-      } else if (Array.isArray(raw.delays_s)) {
-        const numericDelays = raw.delays_s.filter(
-          (d): d is number => typeof d === "number" && Number.isFinite(d),
-        );
-        retryAfterHonored =
-          numericDelays.length > 0 && (numericDelays[0] as number) >= retryAfterSec * 0.8;
-      } else if (typeof raw.elapsed_ms === "number" && Number.isFinite(raw.elapsed_ms)) {
-        retryAfterHonored = raw.elapsed_ms >= retryAfterSec * 800;
-      } else {
-        retryAfterHonored = false;
-      }
-    }
+    const retryAfterHonored =
+      retryAfterSec === null
+        ? null
+        : evaluateRetryAfterHonored(faultId, raw, attempts, statuses, retryAfterSec);
 
     byId.set(faultId, {
       faultId,
@@ -442,6 +541,72 @@ export function compareRecordingsNormalized(
         category: "route",
         severity: "review",
         detail: `New route observed: ${r}`,
+      });
+    }
+  }
+
+  // 3b. Exact HTTP response status & normalized response body parity per shared route.
+  const collectStatusesByRoute = (reqs: readonly NormalizedWireRequest[]) => {
+    const map = new Map<string, Set<number>>();
+    for (const r of reqs) {
+      const key = routeKey(r);
+      let set = map.get(key);
+      if (!set) {
+        set = new Set();
+        map.set(key, set);
+      }
+      set.add(r.status);
+    }
+    return map;
+  };
+  const baseStatuses = collectStatusesByRoute(committed.requests);
+  const candStatuses = collectStatusesByRoute(candidate.requests);
+  for (const [route, baseSet] of baseStatuses) {
+    const candSet = candStatuses.get(route);
+    if (!candSet) continue;
+    const baseSorted = [...baseSet].sort((a, b) => a - b);
+    const candSorted = [...candSet].sort((a, b) => a - b);
+    if (baseSorted.join(",") !== candSorted.join(",")) {
+      const addedError = candSorted.some((s) => s >= 400 && !baseSet.has(s));
+      const lostAllSuccess =
+        baseSorted.some((s) => s >= 200 && s < 300) && !candSorted.some((s) => s >= 200 && s < 300);
+      diffs.push({
+        category: "response",
+        severity: addedError || lostAllSuccess ? "breaking" : "review",
+        detail: `Response status changed on ${route}: [${baseSorted.join(", ")}] -> [${candSorted.join(", ")}]`,
+      });
+    }
+  }
+
+  const collectBodiesByRouteStatus = (reqs: readonly NormalizedWireRequest[]) => {
+    const map = new Map<string, { readonly bodies: Set<string>; hasErrorBody: boolean }>();
+    for (const r of reqs) {
+      if (r.responseBody === undefined) continue;
+      const key = `${routeKey(r)}|${r.status}`;
+      let entry = map.get(key);
+      if (!entry) {
+        entry = { bodies: new Set(), hasErrorBody: false };
+        map.set(key, entry);
+      }
+      entry.bodies.add(normalizeResponseBody(r.responseBody));
+      if (isErrorLikeResponseBody(r.responseBody)) entry.hasErrorBody = true;
+    }
+    return map;
+  };
+  const baseBodies = collectBodiesByRouteStatus(committed.requests);
+  const candBodies = collectBodiesByRouteStatus(candidate.requests);
+  for (const [key, baseEntry] of baseBodies) {
+    const candEntry = candBodies.get(key);
+    if (!candEntry) continue;
+    const baseSorted = [...baseEntry.bodies].sort();
+    const candSorted = [...candEntry.bodies].sort();
+    if (baseSorted.join(" | ") !== candSorted.join(" | ")) {
+      const [route, status] = key.split("|") as [string, string];
+      const introducedError = candEntry.hasErrorBody && !baseEntry.hasErrorBody;
+      diffs.push({
+        category: "response",
+        severity: introducedError ? "breaking" : "review",
+        detail: `Response body changed on ${route} (HTTP ${status}): ${baseSorted.join(" | ")} -> ${candSorted.join(" | ")}`,
       });
     }
   }
