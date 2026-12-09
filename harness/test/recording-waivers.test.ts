@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -43,9 +43,10 @@ function codes(problems: readonly { readonly code: string }[]): string[] {
 describe("recording waivers: committed ledger", () => {
   it("accepts the committed ledger, the manifest references, and the constructed fixtures together", () => {
     const ledger = JSON.parse(readFileSync(LEDGER, "utf8")) as unknown;
-    const constructed = findConstructedFixtures(REPO_ROOT);
-    expect(constructed.length).toBeGreaterThan(0);
-    expect(recordingWaiverProblems(ledger, manifestRefs(), constructed)).toEqual([]);
+    const scan = findConstructedFixtures(REPO_ROOT);
+    expect(scan.problems).toEqual([]);
+    expect(scan.constructed.length).toBeGreaterThan(0);
+    expect(recordingWaiverProblems(ledger, manifestRefs(), scan.constructed)).toEqual([]);
   });
 
   it("gives every committed waiver a maintainer approval and a written reason", () => {
@@ -132,11 +133,19 @@ describe("recording waivers: ledger schema", () => {
     ["entry not an object", ["kept"]],
     ["empty reason", [{ ...KEPT, reason: " " }]],
     ["missing approved_by", [{ ...KEPT, approved_by: undefined }]],
-    ["approved_on not a date", [{ ...KEPT, approved_on: "pending" }]],
+    ["approved_on pending", [{ ...KEPT, approved_on: "pending" }]],
+    ["approved_on invalid", [{ ...KEPT, approved_on: "invalid" }]],
+    ["approved_on 2026-02-31 (rolls over)", [{ ...KEPT, approved_on: "2026-02-31" }]],
+    ["approved_on 2026-99-99", [{ ...KEPT, approved_on: "2026-99-99" }]],
+    ["approved_on 2025-02-29 (not a leap year)", [{ ...KEPT, approved_on: "2025-02-29" }]],
     ["no fixtures", [{ ...KEPT, fixtures: [] }]],
     ["fixtures not a list", [{ ...KEPT, fixtures: FIXTURE }]],
     ["fixture outside fixtures/", [{ ...KEPT, fixtures: ["harness/x.json"] }]],
-    ["fixture escapes fixtures/", [{ ...KEPT, fixtures: ["fixtures/../x.json"] }]],
+    ["fixture with ../ traversal", [{ ...KEPT, fixtures: ["fixtures/segment/../x.json"] }]],
+    ["fixture with leading /", [{ ...KEPT, fixtures: [`/${FIXTURE}`] }]],
+    ["fixture with empty segment", [{ ...KEPT, fixtures: ["fixtures/segment//x.json"] }]],
+    ["fixture with . segment", [{ ...KEPT, fixtures: ["fixtures/segment/./x.json"] }]],
+    ["fixture with backslash", [{ ...KEPT, fixtures: ["fixtures/segment/rn-legacy\\x.json"] }]],
     ["repeated fixture", [{ ...KEPT, fixtures: [FIXTURE, FIXTURE] }]],
     ["both scope and scenario", [{ ...KEPT, scenario: "batch-android" }]],
     ["neither scope nor scenario", [{ ...KEPT, scope: undefined }]],
@@ -152,9 +161,26 @@ describe("recording waivers: ledger schema", () => {
     expect(codes(problems)).toEqual(["duplicate-ledger-id"]);
   });
 
+  it.each(["2024-02-29", "2026-12-10"])("accepts the real calendar date %s", (approvedOn) => {
+    const waiver = { ...KEPT, approved_on: approvedOn };
+    expect(recordingWaiverProblems([waiver], refs(["kept"]), [FIXTURE])).toEqual([]);
+  });
+
+  it("accepts a legal file name that starts with two dots", () => {
+    const legal = "fixtures/segment/rn-legacy/2.20.5/constructed/..legal.json";
+    const waiver = { ...KEPT, fixtures: [legal] };
+    expect(recordingWaiverProblems([waiver], refs(["kept"]), [legal])).toEqual([]);
+  });
+
   it("accepts a scenario-scoped waiver", () => {
     const waiver = { ...KEPT, scope: undefined, scenario: "batch-android" };
     expect(recordingWaiverProblems([waiver], refs(["kept"]), [FIXTURE])).toEqual([]);
+  });
+
+  it("binds a scenario-scoped waiver to the protocol folder of its fixtures", () => {
+    const waiver = { ...KEPT, scope: undefined, scenario: "rn-legacy:android" };
+    const problems = recordingWaiverProblems([waiver], refs(["kept"], "revenuecat"), [FIXTURE]);
+    expect(codes(problems)).toEqual(["scope-mismatch"]);
   });
 });
 
@@ -172,6 +198,12 @@ describe("recording waivers: findConstructedFixtures", () => {
     writeFileSync(file, typeof body === "string" ? body : JSON.stringify(body));
   }
 
+  function scan(): { constructed: readonly string[]; codes: string[] } {
+    if (root === undefined) throw new Error("no root");
+    const result = findConstructedFixtures(root);
+    return { constructed: result.constructed, codes: codes(result.problems) };
+  }
+
   it("finds constructed request files and origin-constructed files, and skips siblings", () => {
     root = mkdtempSync(path.join(tmpdir(), "hapsu-waivers-"));
     const dir = "fixtures/demo/rn/1.0/constructed";
@@ -184,25 +216,77 @@ describe("recording waivers: findConstructedFixtures", () => {
     write("fixtures/demo/rn/1.0/recorded/odd-01.json", { origin: "constructed" });
     write("fixtures/demo/export/v1/day.seed.json", { origin: "constructed" });
     write("fixtures/demo/export/v1/broken.json", "{not json");
-    expect(findConstructedFixtures(root)).toEqual([
-      "fixtures/demo/export/v1/day.seed.json",
-      `${dir}/batch-01.json`,
-      "fixtures/demo/rn/1.0/recorded/odd-01.json",
+    expect(scan()).toEqual({
+      constructed: [
+        "fixtures/demo/export/v1/day.seed.json",
+        `${dir}/batch-01.json`,
+        "fixtures/demo/rn/1.0/recorded/odd-01.json",
+      ],
+      codes: [],
+    });
+  });
+
+  it("finds a sibling-suffixed file whose origin is constructed", () => {
+    root = mkdtempSync(path.join(tmpdir(), "hapsu-waivers-"));
+    write("fixtures/demo/rn/1.0/constructed/extra.meta.json", { origin: "constructed" });
+    write("fixtures/demo/rn/1.0/recorded/extra.calls.json", { origin: "constructed" });
+    expect(scan().constructed).toEqual([
+      "fixtures/demo/rn/1.0/constructed/extra.meta.json",
+      "fixtures/demo/rn/1.0/recorded/extra.calls.json",
     ]);
+  });
+
+  it("finds non-JSON payloads such as .jsonl under constructed/", () => {
+    root = mkdtempSync(path.join(tmpdir(), "hapsu-waivers-"));
+    write("fixtures/demo/export/v1/constructed/day.jsonl", '{"event":"x"}\n');
+    write("fixtures/demo/export/v1/recorded/day.jsonl", '{"event":"x"}\n');
+    expect(scan().constructed).toEqual(["fixtures/demo/export/v1/constructed/day.jsonl"]);
+  });
+
+  it("finds files in a nested directory under constructed/", () => {
+    root = mkdtempSync(path.join(tmpdir(), "hapsu-waivers-"));
+    write("fixtures/demo/rn/1.0/constructed/nested/deeper/batch-01.json", { batch: [] });
+    write("fixtures/demo/rn/1.0/constructed/nested/README.md", "# notes");
+    expect(scan().constructed).toEqual([
+      "fixtures/demo/rn/1.0/constructed/nested/deeper/batch-01.json",
+    ]);
+  });
+
+  it("reports a symlinked file under constructed/ instead of following it", () => {
+    root = mkdtempSync(path.join(tmpdir(), "hapsu-waivers-"));
+    write("outside/batch-01.json", { origin: "constructed" });
+    mkdirSync(path.join(root, "fixtures/demo/rn/1.0/constructed"), { recursive: true });
+    symlinkSync(
+      path.join(root, "outside/batch-01.json"),
+      path.join(root, "fixtures/demo/rn/1.0/constructed/batch-01.json"),
+    );
+    expect(scan()).toEqual({ constructed: [], codes: ["fixture-symlink"] });
+  });
+
+  it("reports a symlinked directory under constructed/ instead of following it", () => {
+    root = mkdtempSync(path.join(tmpdir(), "hapsu-waivers-"));
+    write("outside/dir/batch-01.json", { origin: "constructed" });
+    mkdirSync(path.join(root, "fixtures/demo/rn/1.0/constructed"), { recursive: true });
+    symlinkSync(
+      path.join(root, "outside/dir"),
+      path.join(root, "fixtures/demo/rn/1.0/constructed/linked"),
+      "dir",
+    );
+    expect(scan()).toEqual({ constructed: [], codes: ["fixture-symlink"] });
   });
 
   it("fails CI when an unwaived constructed fixture is added to the tree", () => {
     root = mkdtempSync(path.join(tmpdir(), "hapsu-waivers-"));
     write(FIXTURE, { origin: "constructed" });
     write("fixtures/segment/rn-legacy/2.20.5/constructed/new-01.json", { origin: "constructed" });
-    const problems = recordingWaiverProblems([KEPT], refs(["kept"]), findConstructedFixtures(root));
+    const problems = recordingWaiverProblems([KEPT], refs(["kept"]), scan().constructed);
     expect(codes(problems)).toEqual(["unwaived-constructed-fixture"]);
   });
 
   it("fails CI when a waived fixture is deleted from the tree", () => {
     root = mkdtempSync(path.join(tmpdir(), "hapsu-waivers-"));
     mkdirSync(path.join(root, "fixtures"), { recursive: true });
-    const problems = recordingWaiverProblems([KEPT], refs(["kept"]), findConstructedFixtures(root));
+    const problems = recordingWaiverProblems([KEPT], refs(["kept"]), scan().constructed);
     expect(codes(problems)).toEqual(["dangling-fixture"]);
   });
 });

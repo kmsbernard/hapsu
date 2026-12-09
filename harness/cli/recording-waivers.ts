@@ -7,12 +7,14 @@
  *
  * Every constructed fixture under fixtures/ is listed by exactly one waiver
  * (`fixtures`), and every listed path is an existing constructed fixture. A
- * constructed fixture is a JSON file under a `constructed/` directory that is
- * not a sibling rows, calls or meta file, or any JSON file under fixtures/
- * whose top-level `origin` is "constructed".
+ * constructed fixture is any JSON file under fixtures/ whose top-level
+ * `origin` is "constructed" (whatever its suffix), or any file under a
+ * `constructed/` directory (at any depth) other than README.md and the
+ * rows, calls and meta siblings. Symlinks under fixtures/ are reported as
+ * problems: the walk fails closed instead of following or skipping them.
  */
 
-import { readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 export interface RecordingWaiver {
@@ -39,11 +41,12 @@ export interface RecordingWaiverProblem {
     | "orphan-ledger-id"
     | "scope-mismatch"
     | "unwaived-constructed-fixture"
-    | "dangling-fixture";
+    | "dangling-fixture"
+    | "fixture-symlink";
   readonly detail: string;
 }
 
-const APPROVED_ON = /^\d{4}-\d{2}-\d{2}$/;
+const APPROVED_ON = /^(\d{4})-(\d{2})-(\d{2})$/;
 const SIBLING_SUFFIXES = [".rows.json", ".calls.json", ".meta.json"];
 
 export function parseRecordingWaivers(value: unknown): {
@@ -109,11 +112,17 @@ export function checkRecordingWaivers(
       });
       continue;
     }
-    const protocol = waiver.scope?.split("/")[0];
-    if (protocol !== undefined && protocol !== ref.manifest) {
+    // A scope names its protocol. A scenario-only waiver is bound to the
+    // protocol folder of every fixture it lists (fixtures/<protocol>/...).
+    const protocols =
+      waiver.scope !== undefined
+        ? [waiver.scope.split("/")[0]]
+        : waiver.fixtures.map((fixture) => fixture.split("/")[1]);
+    const foreign = protocols.find((protocol) => protocol !== ref.manifest);
+    if (foreign !== undefined) {
       problems.push({
         code: "scope-mismatch",
-        detail: `${ref.manifest} references recording waiver ${ref.id}, whose scope is ${waiver.scope}`,
+        detail: `${ref.manifest} references recording waiver ${ref.id}, which covers protocol ${foreign}`,
       });
     }
   }
@@ -167,27 +176,45 @@ export function checkConstructedFixtures(
   return problems;
 }
 
-/** Repo-relative paths of every constructed fixture under `<repoRoot>/fixtures`, sorted. */
-export function findConstructedFixtures(repoRoot: string): readonly string[] {
+export interface FixtureScan {
+  /** Repo-relative paths of every constructed fixture, sorted. */
+  readonly constructed: readonly string[];
+  readonly problems: readonly RecordingWaiverProblem[];
+}
+
+/** Walks `<repoRoot>/fixtures` without following symlinks. */
+export function findConstructedFixtures(repoRoot: string): FixtureScan {
   const root = path.join(repoRoot, "fixtures");
-  const found: string[] = [];
-  const walk = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walk(full);
+  const constructed: string[] = [];
+  const problems: RecordingWaiverProblem[] = [];
+  const walk = (dir: string, underConstructed: boolean): void => {
+    for (const name of readdirSync(dir).sort()) {
+      const full = path.join(dir, name);
+      const rel = path.relative(repoRoot, full).split(path.sep).join("/");
+      const stat = lstatSync(full);
+      if (stat.isSymbolicLink()) {
+        problems.push({
+          code: "fixture-symlink",
+          detail: `${rel} is a symlink; fixtures must be regular files and directories`,
+        });
         continue;
       }
-      if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-      if (SIBLING_SUFFIXES.some((suffix) => entry.name.endsWith(suffix))) continue;
-      const rel = path.relative(repoRoot, full).split(path.sep).join("/");
-      if (rel.split("/").includes("constructed") || hasConstructedOrigin(full)) {
-        found.push(rel);
+      if (stat.isDirectory()) {
+        walk(full, underConstructed || name === "constructed");
+        continue;
       }
+      if (!stat.isFile()) continue;
+      if (isConstructedFile(full, name, underConstructed)) constructed.push(rel);
     }
   };
-  walk(root);
-  return found.sort();
+  walk(root, false);
+  return { constructed: constructed.sort(), problems };
+}
+
+function isConstructedFile(file: string, name: string, underConstructed: boolean): boolean {
+  if (name.endsWith(".json") && hasConstructedOrigin(file)) return true;
+  if (!underConstructed || name === "README.md") return false;
+  return !SIBLING_SUFFIXES.some((suffix) => name.endsWith(suffix));
 }
 
 function hasConstructedOrigin(file: string): boolean {
@@ -235,7 +262,7 @@ function parseEntry(
   ) {
     return { problem: invalid(index, "id, reason, approved_by, and approved_on must be text") };
   }
-  if (!APPROVED_ON.test(approvedOn)) {
+  if (!isCalendarDate(approvedOn)) {
     return { problem: invalid(index, "approved_on must be a YYYY-MM-DD approval date") };
   }
   const fixtures = fixtureList(entry.fixtures);
@@ -250,13 +277,27 @@ function parseEntry(
   return { problem: invalid(index, "entry needs a scope or a scenario, and not both") };
 }
 
+function isCalendarDate(text: string): boolean {
+  const match = APPROVED_ON.exec(text);
+  if (match === null) return false;
+  const [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+}
+
+/** fixtures/<segment>/.../<file>: no leading slash, backslash, or empty, `.`, or `..` segment. */
+function isFixturePath(item: string): boolean {
+  if (item.includes("\\")) return false;
+  const segments = item.split("/");
+  if (segments[0] !== "fixtures" || segments.length < 3) return false;
+  return segments.every((segment) => segment !== "" && segment !== "." && segment !== "..");
+}
+
 function fixtureList(value: unknown): readonly string[] | null {
   if (!Array.isArray(value) || value.length === 0) return null;
   const out: string[] = [];
   for (const item of value) {
-    if (typeof item !== "string" || !item.startsWith("fixtures/") || item.includes("..")) {
-      return null;
-    }
+    if (typeof item !== "string" || !isFixturePath(item)) return null;
     if (out.includes(item)) return null;
     out.push(item);
   }
