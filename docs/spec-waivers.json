@@ -66,24 +66,6 @@
     "expires_when": { "kind": "issue_closed", "issue": 68 }
   },
   {
-    "id": "6.8.cost",
-    "reason": "One-time empirical evidence is poc/5/report.md and poc/5/report.json, the 2026-12-02 to 2026-12-09 run on hapsu-p6-q1upzm. No test asserts the spec 6.8 cost table against that report. poc/5/test/selftest.test.ts test 2 recomputes model bounds and does not read the committed report.",
-    "issue": 56,
-    "expires_when": { "kind": "issue_closed", "issue": 56 }
-  },
-  {
-    "id": "6.8.day0",
-    "reason": "The Day 0 table was measured once in docs/day0-smoke-report.md and docs/day0-smoke-report.json (verdict GO_POC1). poc/5/report.md and poc/5/report.json, the 2026-12-02 to 2026-12-09 run on hapsu-p6-q1upzm, do not re-measure those nine checks, and poc/5/test/selftest.test.ts asserts none of them.",
-    "issue": 56,
-    "expires_when": { "kind": "issue_closed", "issue": 56 }
-  },
-  {
-    "id": "6.8.pocs",
-    "reason": "One-time empirical evidence for the PoC 5 row is poc/5/report.md and poc/5/report.json, the 2026-12-02 to 2026-12-09 run on hapsu-p6-q1upzm. The id is the whole PoC 1-5 pass-criteria table. poc/5/test/selftest.test.ts does not assert those criteria against the committed report.",
-    "issue": 56,
-    "expires_when": { "kind": "issue_closed", "issue": 56 }
-  },
-  {
     "id": "6.9.checks",
     "reason": "not yet traced",
     "issue": 73,
