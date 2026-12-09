@@ -144,6 +144,11 @@ export interface WireSpec {
   render?:
     | ((calls: readonly Call[], ctx: RenderContext) => Promise<RawRequest> | RawRequest)
     | undefined;
+  /**
+   * Optional per-request default replay expectations layered between `sender.expect`
+   * and an individual fixture's `expect` block (§7.1–7.2).
+   */
+  defaultExpect?(request: RawRequest, sender?: Sender): Partial<FixtureExpect> | undefined;
 }
 
 /** Default or per-fixture expectations for Layer 1 replay (§7.1–7.2). */

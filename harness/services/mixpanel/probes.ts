@@ -33,6 +33,7 @@ import {
   type TimeWindow,
   utf8ToBytes,
 } from "../../core/index.ts";
+import { mixpanelManifest } from "../../protocols/index.ts";
 import { renderMixpanel } from "../../protocols/mixpanel/render.ts";
 
 const MIXPANEL_HOURLY_LIMIT = 55;
@@ -334,6 +335,14 @@ export function createMixpanelOracle(options?: {
       ];
 
       return probes;
+    },
+
+    toLocalHapsuRequest(probe: Probe): RawRequest {
+      const localKey = mixpanelManifest.wire.fakeKeys.python;
+      if (!localKey || !probe.request.body) return probe.request;
+      const text = bytesToUtf8(probe.request.body);
+      const replaced = text.split(PLACEHOLDER_TOKEN).join(localKey);
+      return { ...probe.request, body: utf8ToBytes(replaced) };
     },
 
     async send(

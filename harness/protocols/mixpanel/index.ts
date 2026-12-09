@@ -2,6 +2,7 @@ import {
   base64ToBytes,
   bytesToUtf8,
   type DecodedRequest,
+  type FixtureExpect,
   gunzipBytes,
   isGzipMagic,
   type ProtocolHarness,
@@ -158,6 +159,72 @@ function asArray(json: unknown): Record<string, unknown>[] {
   return [];
 }
 
+function parseUncompressedPayload(text: string): unknown | null {
+  const trimmed = text.trim();
+  if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+    return tryParseJson(trimmed);
+  }
+  const params = new URLSearchParams(text);
+  const dataField = params.get("data");
+  if (dataField !== null) {
+    return tryParseDataParam(dataField);
+  }
+  return null;
+}
+
+function hasUsableTime(rec: Record<string, unknown>): boolean {
+  const value = rec.$time;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value === "string") return value.trim().length > 0;
+  return false;
+}
+
+/**
+ * Per-request default expectations for Mixpanel `/engage` and `/groups` routes (§6.2, §6.3):
+ * - Profile and group records carry no reliable sender marker, so `sdk_name` is NULL and Geo is off.
+ * - Records without `$time` (all 36 recorded web profile/group requests, 42 records) land on
+ *   `time_basis = "received"`; timed records (Python and RN) keep `["client", "corrected"]`.
+ */
+function defaultExpect(request: RawRequest, sender?: Sender): Partial<FixtureExpect> | undefined {
+  if (request.method.toUpperCase() !== "POST") return undefined;
+  const path = request.path.replace(/\/$/, "");
+  if (path !== "/engage" && path !== "/groups") return undefined;
+
+  let timeBasis: readonly string[] | undefined;
+  if (request.body && request.body.length > 0) {
+    const ce = headerCI(request.headers, "content-encoding")?.toLowerCase() ?? "";
+    const gzip = ce.includes("gzip") || isGzipMagic(request.body);
+    if (!gzip) {
+      const records = asArray(parseUncompressedPayload(bytesToUtf8(request.body)));
+      if (records.length > 0) {
+        let withTime = 0;
+        let withoutTime = 0;
+        for (const rec of records) {
+          if (hasUsableTime(rec)) withTime++;
+          else withoutTime++;
+        }
+        if (withoutTime > 0 && withTime === 0) {
+          timeBasis = ["received"];
+        } else if (withoutTime > 0 && withTime > 0) {
+          timeBasis = ["client", "corrected", "received"];
+        }
+      } else if (sender?.id === "web") {
+        timeBasis = ["received"];
+      }
+    } else if (sender?.id === "web") {
+      timeBasis = ["received"];
+    }
+  } else if (sender?.id === "web") {
+    timeBasis = ["received"];
+  }
+
+  return {
+    sdk_name_nullable: true,
+    geo: false,
+    ...(timeBasis !== undefined ? { time_basis: timeBasis } : {}),
+  };
+}
+
 function events(decoded: DecodedRequest, request: RawRequest): readonly WireEvent[] {
   const records = asArray(decoded.json);
   const path = request.path.replace(/\/$/, "");
@@ -190,10 +257,6 @@ function events(decoded: DecodedRequest, request: RawRequest): readonly WireEven
       typeof rec.properties === "object" && rec.properties !== null
         ? (rec.properties as Record<string, unknown>)
         : {};
-    const meta =
-      typeof rec.$mp_metadata === "object" && rec.$mp_metadata !== null
-        ? (rec.$mp_metadata as Record<string, unknown>)
-        : {};
     const kind =
       eventName === "$identify"
         ? "identify"
@@ -204,14 +267,14 @@ function events(decoded: DecodedRequest, request: RawRequest): readonly WireEven
             : eventName === "$mp_page_view"
               ? "screen"
               : "track";
+    // Per spec 6.3, only `$insert_id` is a client-issued event_id; `$mp_metadata.$mp_event_id`
+    // is never preserved (RN rows receive deterministic `h1:` IDs from content + time instead).
     const id =
-      typeof props.$insert_id === "string"
+      typeof props.$insert_id === "string" && props.$insert_id.trim().length > 0
         ? props.$insert_id
-        : typeof meta.$mp_event_id === "string"
-          ? meta.$mp_event_id
-          : undefined;
+        : undefined;
     out.push({
-      id,
+      ...(id !== undefined ? { id } : {}),
       kind,
       name: eventName,
     });
@@ -461,6 +524,7 @@ const wire: WireSpec = {
   extractUserAgents,
   fakeKeys,
   render: renderMixpanel,
+  defaultExpect,
 };
 
 export const mixpanelManifest: ProtocolHarness = {
