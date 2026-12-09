@@ -6,6 +6,8 @@ import {
   createPurePostHogImportSpec,
 } from "../../harness/services/posthog/import-spec.ts";
 import {
+  CHECK_D_COST_BASIS,
+  estimateCheckDCostUsd,
   formatImportSummaryMarkdown,
   type ImportE2eConfig,
   type ImportE2eDeps,
@@ -84,6 +86,7 @@ interface HarnessRigOptions {
   readonly mutateEvents?: (rows: (Record<string, unknown> & { __ingest_ts: string })[]) => void;
   readonly mutateEdges?: (rows: (Record<string, unknown> & { __ingest_ts: string })[]) => void;
   readonly importRunFail?: boolean;
+  readonly initFail?: boolean;
   readonly verifyFail?: boolean;
   readonly rerunAddsEvents?: number;
   readonly rerunAddsEdges?: number;
@@ -126,6 +129,9 @@ async function createRig(opts: HarnessRigOptions = {}) {
       const cmd = args[0];
       if (cmd === "init") {
         runOpts.onStderrChunk?.(`hapsu init ${FAKE_INSTANCE}\n`);
+        if (opts.initFail) {
+          return { code: 1, stdout: JSON.stringify({ ok: false }), stderr: "init failed" };
+        }
         return {
           code: 0,
           stdout: JSON.stringify({
@@ -287,6 +293,53 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
     expect(report.detail).not.toContain("horizon unverified");
   });
 
+  it("keeps FAIL, not SUSPECTED, when only a stage that never reads the vendor fails (cf_init, #114)", async () => {
+    const rig = await createRig({ initFail: true });
+    const spec = makeFakeSpec({
+      preflightCheckB: async () => ({
+        ok: true,
+        verdict: "PASS",
+        detail:
+          "seed-age: service=example day=2026-12-05 age_days=4 days_remaining=none horizon_days=3 verdict=PASS",
+      }),
+    });
+    const report = await runImportE2e(spec, rig.config, rig.deps);
+    expect(report.verdict).toBe("FAIL");
+    expect(report.failed_stages).toEqual(["cf_init"]);
+    expect(report.detail).not.toContain("SUSPECTED");
+    expect(report.teardown_ok).toBe(true);
+    // An instance name was captured, so resources may exist: the bound is not zero.
+    expect(report.instance).toBe(FAKE_INSTANCE);
+    expect(report.estimated_cost_usd).toBe(
+      estimateCheckDCostUsd(report.total_duration_ms / 1000, true),
+    );
+    expect(report.estimated_cost_usd).toBeGreaterThan(0);
+  });
+
+  it("estimates the Check D cost upper bound row by row (#75)", () => {
+    const rows: readonly [number, boolean, number][] = [
+      [0, false, 0],
+      [362.2, false, 0],
+      [0, true, 0.07],
+      // Run 48131106549: 362.2 s -> 2 x (1 vCPU + 6 GiB + 12 GB) x 362.2 s + $0.07.
+      [362.2, true, 0.096],
+      [60, true, 0.0744],
+      // The workflow job limit (35 min) stays far under the $1/run ceiling.
+      [35 * 60, true, 0.2206],
+      [-5, true, 0.07],
+    ];
+    for (const [seconds, created, expected] of rows) {
+      expect(estimateCheckDCostUsd(seconds, created)).toBe(expected);
+    }
+  });
+
+  it("records a zero cost estimate when no instance was created (BLOCKED before Cloudflare)", async () => {
+    const rig = await createRig({ approved: false });
+    const report = await runImportE2e(makeFakeSpec(), rig.config, rig.deps);
+    expect(report.estimated_cost_usd).toBe(0);
+    expect(report.estimated_cost_basis).toBe(CHECK_D_COST_BASIS);
+  });
+
   it("passes full Check D happy path with 0 leftovers, clean state removal, and redacted secrets", async () => {
     const rig = await createRig();
     const report = await runImportE2e(makeFakeSpec(), rig.config, rig.deps);
@@ -297,6 +350,11 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
     expect(report.leftovers).toEqual([]);
     expect(report.instance).toBe(FAKE_INSTANCE);
     expect(report.approval_ceiling_usd).toBe(1.5);
+    expect(report.estimated_cost_usd).toBe(
+      estimateCheckDCostUsd(report.total_duration_ms / 1000, true),
+    );
+    expect(report.estimated_cost_usd).toBeLessThanOrEqual(report.approval_ceiling_usd ?? 0);
+    expect(report.estimated_cost_basis).toBe(CHECK_D_COST_BASIS);
     expect(report.stages.map((s) => `${s.id}:${s.status}`)).toEqual([
       "cf_init:pass",
       "wait_tables:pass",
@@ -315,6 +373,7 @@ describe("H9 Check D protocol-agnostic import runner (§9.4, §12)", () => {
     expect(serialized).not.toContain(FAKE_VENDOR_KEY);
     expect(serialized).not.toContain(FAKE_VENDOR_PROJECT);
     expect(formatImportSummaryMarkdown(report)).toContain("**PASS**");
+    expect(formatImportSummaryMarkdown(report)).toContain("Estimated Cost (upper bound):** $0.");
   });
 
   it("catches a deliberately broken import: missing row (§12)", async () => {

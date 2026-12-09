@@ -18,8 +18,9 @@
  *
  * Nightly Check D appends `(seed day, age, PASS|FAIL)` to an uncommitted
  * observation log. The effective horizon is the max PASS age across the measured
- * floor and that log. If Check D fails while seed-age said fresh, the verdict is
- * `BLOCKED_STALE_SEED_SUSPECTED` so Ops Alert names that verdict.
+ * floor and that log. If Check D fails in a stage that reads the seeded export while seed-age
+ * said fresh, the verdict is `BLOCKED_STALE_SEED_SUSPECTED` so Ops Alert names that verdict
+ * (`IMPORT_SEED_READ_STAGES` in `e2e/src/import-runner.ts`).
  *
  * Reads only the state-directory seed ledger (`<stateDir>/ledger/seed-<service>.json`).
  * The ledger body is never printed.

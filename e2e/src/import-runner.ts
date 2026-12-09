@@ -56,6 +56,61 @@ export const IMPORT_REQUIRED_STAGES = [
 
 export type ImportStageId = (typeof IMPORT_REQUIRED_STAGES)[number];
 
+/**
+ * Stages that read the seeded vendor project (the export) or compare against it. Only a failure
+ * in one of these can be a stale seed. `cf_init`, `wait_tables`, and `cf_teardown` never touch the
+ * vendor, so their failures stay `FAIL` (issue #114: a `cf_init` failure was labeled SUSPECTED).
+ */
+export const IMPORT_SEED_READ_STAGES: readonly ImportStageId[] = [
+  "import_run",
+  "verify_rows",
+  "import_verify",
+  "import_rerun",
+];
+
+/**
+ * Upper bound on what one Check D run can bill, from Cloudflare list prices (Workers Paid,
+ * https://developers.cloudflare.com/containers/platform/pricing/, checked 2026-12-10). It is a
+ * bound, not a measurement: Cloudflare exposes no per-run bill, and the included monthly
+ * allowances (25 GiB-h memory, 375 vCPU-min, 200 GB-h disk, 10M requests, 1M Class A ops) are
+ * ignored, so the marginal bill of a run inside them is $0.
+ *
+ * - Container: `ImportContainer` is `standard-2` (1 vCPU, 6 GiB, 12 GB disk) with
+ *   `max_instances: 2` (apps/jobs/wrangler.jsonc). Both instances are charged for the whole run
+ *   time, CPU as if 100% busy, although it only runs during the import stages.
+ * - Fixed allowance for everything that does not scale with runtime, at generous counts:
+ *   10k Workers/DO/Workflows requests ($0.003), 10k R2 Class A ($0.045) and Class B ($0.0036)
+ *   ops, 1k Data Catalog ops ($0.009), 20 Basin SQL queries at the 10 MB minimum ($0.0005), and
+ *   Pipelines sink bytes and R2 storage for a few KB held minutes (~$0). Sum rounded up: $0.07.
+ */
+export const CHECK_D_COST_MODEL = {
+  containerInstances: 2,
+  vcpu: 1,
+  memoryGiB: 6,
+  diskGB: 12,
+  usdPerVcpuSecond: 0.00002,
+  usdPerGiBSecond: 0.0000025,
+  usdPerGBSecond: 0.00000007,
+  fixedUsd: 0.07,
+} as const;
+
+export const CHECK_D_COST_BASIS =
+  "upper bound at Cloudflare list prices, free allowances ignored: 2x standard-2 container for the whole runtime + $0.07 fixed (requests, R2 ops, catalog ops, Basin SQL); $0 when no instance was created";
+
+/**
+ * Upper-bound cost in USD of one Check D run that created an instance and ran `runtimeSeconds`.
+ * Rounded up at 4 decimals so the bound never rounds down.
+ */
+export function estimateCheckDCostUsd(runtimeSeconds: number, instanceCreated: boolean): number {
+  if (!instanceCreated) return 0;
+  const m = CHECK_D_COST_MODEL;
+  const seconds = Math.max(0, runtimeSeconds);
+  const perInstanceSecond =
+    m.vcpu * m.usdPerVcpuSecond + m.memoryGiB * m.usdPerGiBSecond + m.diskGB * m.usdPerGBSecond;
+  const usd = m.containerInstances * perInstanceSecond * seconds + m.fixedUsd;
+  return Math.ceil(usd * 10_000 - 1e-9) / 10_000;
+}
+
 export type ImportE2eVerdict =
   | "PASS"
   | "FAIL"
@@ -128,6 +183,7 @@ export interface ImportE2eReport {
   readonly measured_runtime_seconds: number;
   readonly approval_ceiling_usd: number | null;
   readonly estimated_cost_usd: number | null;
+  readonly estimated_cost_basis: string;
   readonly instance: string | null;
   readonly project: string;
   readonly failed_stages: readonly ImportStageId[];
@@ -454,7 +510,8 @@ export async function runImportE2e(
       total_duration_ms: totalDurationMs,
       measured_runtime_seconds: Number((totalDurationMs / 1000).toFixed(1)),
       approval_ceiling_usd: partial.approvalCeilingUsd,
-      estimated_cost_usd: null,
+      estimated_cost_usd: estimateCheckDCostUsd(totalDurationMs / 1000, partial.instance !== null),
+      estimated_cost_basis: CHECK_D_COST_BASIS,
       instance: partial.instance,
       project: config.project,
       failed_stages: partial.failedStages,
@@ -1224,7 +1281,8 @@ export async function runImportE2e(
     ? teardownStage?.status === "pass" && leftovers.length === 0
     : leftovers.length === 0 && teardownStage?.status !== "fail";
   const ok = failedStages.length === 0 && skippedStages.length === 0 && teardownOk;
-  const suspected = !ok && pre.ok && seedAgeSaysFresh(pre.detail);
+  const seedReadFailed = failedStages.some((id) => IMPORT_SEED_READ_STAGES.includes(id));
+  const suspected = !ok && seedReadFailed && pre.ok && seedAgeSaysFresh(pre.detail);
 
   return finalizeReport({
     verdict: ok ? "PASS" : suspected ? "BLOCKED_STALE_SEED_SUSPECTED" : "FAIL",
@@ -1254,6 +1312,7 @@ export function formatImportSummaryMarkdown(report: ImportE2eReport): string {
     `- **Instance:** ${report.instance ? `\`${report.instance}\`` : "_none_"}`,
     `- **Runtime:** ${report.measured_runtime_seconds.toFixed(1)}s`,
     `- **Approval Ceiling:** ${report.approval_ceiling_usd !== null ? `$${report.approval_ceiling_usd}/run` : "_unapproved_"}`,
+    `- **Estimated Cost (upper bound):** ${report.estimated_cost_usd !== null ? `$${report.estimated_cost_usd.toFixed(4)}` : "_none_"}`,
     `- **Detail:** ${report.detail}`,
     "",
   ];
