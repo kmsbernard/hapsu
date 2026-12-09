@@ -14,6 +14,7 @@ interface JsonPath {
   type: "string" | "number" | "boolean" | "object";
   segment: string | null;
   posthog: string | null;
+  mixpanel: string | null;
   description: string;
   pii?: PiiClass;
 }

@@ -34,6 +34,18 @@ const posthogIdentify: EventsRow = {
   user_id: "u1",
   anonymous_id: "ph-anon",
 };
+const mixpanelBase: EventsRow = {
+  ...base,
+  source_protocol: "mixpanel",
+  distinct_id: "u1",
+  user_id: "u1",
+  anonymous_id: "$device:mp-dev-1",
+};
+const mixpanelIdentify: EventsRow = {
+  ...mixpanelBase,
+  event_kind: "identify",
+  event_name: "$identify",
+};
 
 type Case = [name: string, row: EventsRow, isServerSdk: boolean, expected: object | null];
 
@@ -172,6 +184,191 @@ const cases: Case[] = [
     false,
     null,
   ],
+  // ⑤ Mixpanel /track: $identify, server observed, $create_alias; /engage & /groups emit none.
+  [
+    "⑤ mixpanel $identify (client SDK, $device: anonymous_id → distinct_id)",
+    mixpanelIdentify,
+    false,
+    { from_id: "$device:mp-dev-1", to_id: "u1", edge_type: "identify" },
+  ],
+  [
+    "⑤ mixpanel $identify (server SDK, $device: anonymous_id → distinct_id)",
+    mixpanelIdentify,
+    true,
+    { from_id: "$device:mp-dev-1", to_id: "u1", edge_type: "identify" },
+  ],
+  [
+    "⑤ mixpanel $identify (server SDK, non-$device: anonymous_id → distinct_id)",
+    { ...mixpanelIdentify, anonymous_id: "backend-anon-1" },
+    true,
+    { from_id: "backend-anon-1", to_id: "u1", edge_type: "identify" },
+  ],
+  [
+    "⑤ mixpanel $identify (client SDK, non-$device: anonymous_id links nothing)",
+    { ...mixpanelIdentify, anonymous_id: "prev-account-a" },
+    false,
+    null,
+  ],
+  [
+    "⑤ mixpanel $identify (distinct_id is a $device: ID → no edge)",
+    {
+      ...mixpanelIdentify,
+      distinct_id: "$device:mp-dev-2",
+      distinct_id_kind: "anonymous",
+      user_id: null,
+    },
+    false,
+    null,
+  ],
+  [
+    "⑤ mixpanel $identify (server SDK, distinct_id is a $device: ID → no edge)",
+    {
+      ...mixpanelIdentify,
+      distinct_id: "$device:mp-dev-2",
+      distinct_id_kind: "anonymous",
+      user_id: null,
+    },
+    true,
+    null,
+  ],
+  [
+    "⑤ mixpanel /engage profile row (event_kind = identify, anonymous_id = null → no edge)",
+    { ...mixpanelIdentify, anonymous_id: null, platform: "unknown", traits: { plan: "pro" } },
+    false,
+    null,
+  ],
+  [
+    "⑤ mixpanel /engage profile row even with isServerSdk = true → no edge",
+    { ...mixpanelIdentify, anonymous_id: null, platform: "unknown", traits: { plan: "pro" } },
+    true,
+    null,
+  ],
+  [
+    "⑤ mixpanel server track with both IDs → observed",
+    mixpanelBase,
+    true,
+    { from_id: "$device:mp-dev-1", to_id: "u1", edge_type: "observed" },
+  ],
+  [
+    "⑤ mixpanel server screen ($mp_page_view) with both IDs → observed",
+    { ...mixpanelBase, event_kind: "screen", event_name: "$screen" },
+    true,
+    { from_id: "$device:mp-dev-1", to_id: "u1", edge_type: "observed" },
+  ],
+  [
+    "⑤ mixpanel server page ($mp_web_page_view) with both IDs → observed",
+    { ...mixpanelBase, event_kind: "page", event_name: "$pageview" },
+    true,
+    { from_id: "$device:mp-dev-1", to_id: "u1", edge_type: "observed" },
+  ],
+  [
+    "⑤ mixpanel client track with both IDs → no edge",
+    { ...mixpanelBase, platform: "web" },
+    false,
+    null,
+  ],
+  [
+    "⑤ mixpanel server track without anonymous_id → no edge",
+    { ...mixpanelBase, anonymous_id: null },
+    true,
+    null,
+  ],
+  [
+    "⑤ mixpanel server track without user_id → no edge",
+    { ...mixpanelBase, user_id: null },
+    true,
+    null,
+  ],
+  [
+    "⑤ mixpanel server track with $device: user_id → no edge",
+    { ...mixpanelBase, user_id: "$device:mp-dev-2" },
+    true,
+    null,
+  ],
+  [
+    "⑤ mixpanel /groups row emits no edge (even with isServerSdk = true and IDs)",
+    {
+      ...mixpanelBase,
+      event_kind: "group",
+      event_name: "$groupidentify",
+      distinct_id: '$group:["company","acme"]',
+      distinct_id_kind: "unknown",
+    },
+    true,
+    null,
+  ],
+  [
+    "⑤ mixpanel $create_alias (web): distinct_id ($device:D) → properties.alias (U)",
+    {
+      ...mixpanelBase,
+      event_kind: "alias",
+      event_name: "$create_alias",
+      distinct_id: "$device:mp-dev-1",
+      distinct_id_kind: "anonymous",
+      user_id: null,
+      properties: { alias: "u1" },
+    },
+    false,
+    { from_id: "$device:mp-dev-1", to_id: "u1", edge_type: "alias" },
+  ],
+  [
+    "⑤ mixpanel $create_alias (RN): account → alias (existing ID → new name)",
+    {
+      ...mixpanelBase,
+      event_kind: "alias",
+      event_name: "$create_alias",
+      distinct_id: "rn-mp-user-1",
+      properties: { alias: "rn-mp-user-1-alias" },
+    },
+    false,
+    { from_id: "rn-mp-user-1", to_id: "rn-mp-user-1-alias", edge_type: "alias" },
+  ],
+  [
+    "⑤ mixpanel $create_alias from server SDK is alias, not observed",
+    {
+      ...mixpanelBase,
+      event_kind: "alias",
+      event_name: "$create_alias",
+      distinct_id: "u1",
+      properties: { alias: "u1-alias" },
+    },
+    true,
+    { from_id: "u1", to_id: "u1-alias", edge_type: "alias" },
+  ],
+  [
+    "⑤ mixpanel $create_alias: numeric properties.alias is stringified",
+    {
+      ...mixpanelBase,
+      event_kind: "alias",
+      event_name: "$create_alias",
+      distinct_id: "$device:mp-dev-1",
+      properties: { alias: 77 },
+    },
+    false,
+    { from_id: "$device:mp-dev-1", to_id: "77", edge_type: "alias" },
+  ],
+  [
+    "⑤ mixpanel $create_alias without properties.alias → no edge",
+    {
+      ...mixpanelBase,
+      event_kind: "alias",
+      event_name: "$create_alias",
+      properties: {},
+    },
+    false,
+    null,
+  ],
+  [
+    "⑤ mixpanel $create_alias with object properties.alias → no edge",
+    {
+      ...mixpanelBase,
+      event_kind: "alias",
+      event_name: "$create_alias",
+      properties: { alias: { id: 1 } },
+    },
+    false,
+    null,
+  ],
   // Discard filter: self reference.
   [
     "discard: segment identify from_id = to_id",
@@ -189,6 +386,30 @@ const cases: Case[] = [
   [
     "discard: alias from_id = to_id",
     { ...base, event_kind: "alias", event_name: "$create_alias", context: { previousId: "u1" } },
+    false,
+    null,
+  ],
+  [
+    "discard: mixpanel identify from_id = to_id (server)",
+    { ...mixpanelIdentify, anonymous_id: "u1" },
+    true,
+    null,
+  ],
+  [
+    "discard: mixpanel observed from_id = to_id",
+    { ...mixpanelBase, anonymous_id: "u1" },
+    true,
+    null,
+  ],
+  [
+    "discard: mixpanel alias from_id = to_id",
+    {
+      ...mixpanelBase,
+      event_kind: "alias",
+      event_name: "$create_alias",
+      distinct_id: "u1",
+      properties: { alias: "u1" },
+    },
     false,
     null,
   ],
@@ -233,6 +454,18 @@ describe("deriveIdentityEdge discard filter (meaningless IDs)", () => {
     expect(
       deriveIdentityEdge({ ...posthogIdentify, anonymous_id: id }, { isServerSdk: false }),
     ).toBeNull();
+    expect(
+      deriveIdentityEdge({ ...mixpanelIdentify, anonymous_id: id }, { isServerSdk: true }),
+    ).toBeNull();
+    expect(
+      deriveIdentityEdge(
+        { ...mixpanelIdentify, anonymous_id: `$device:${id}` },
+        { isServerSdk: false },
+      ),
+    ).toBeNull();
+    expect(
+      deriveIdentityEdge({ ...mixpanelBase, anonymous_id: `$device:${id}` }, { isServerSdk: true }),
+    ).toBeNull();
   });
   it.each(variants.map((id) => [id]))("drops to_id %j", (id) => {
     expect(
@@ -242,6 +475,10 @@ describe("deriveIdentityEdge discard filter (meaningless IDs)", () => {
     expect(
       deriveIdentityEdge({ ...posthogIdentify, distinct_id: id }, { isServerSdk: false }),
     ).toBeNull();
+    expect(
+      deriveIdentityEdge({ ...mixpanelIdentify, distinct_id: id }, { isServerSdk: false }),
+    ).toBeNull();
+    expect(deriveIdentityEdge({ ...mixpanelBase, user_id: id }, { isServerSdk: true })).toBeNull();
   });
   it.each(variants.map((id) => [id]))("drops alias from_id %j", (id) => {
     const row: EventsRow = {
@@ -251,6 +488,22 @@ describe("deriveIdentityEdge discard filter (meaningless IDs)", () => {
       context: { previousId: id },
     };
     expect(deriveIdentityEdge(row, { isServerSdk: false })).toBeNull();
+    const mpAliasFrom: EventsRow = {
+      ...mixpanelBase,
+      event_kind: "alias",
+      event_name: "$create_alias",
+      distinct_id: `$device:${id}`,
+      properties: { alias: "u1" },
+    };
+    expect(deriveIdentityEdge(mpAliasFrom, { isServerSdk: false })).toBeNull();
+    const mpAliasTo: EventsRow = {
+      ...mixpanelBase,
+      event_kind: "alias",
+      event_name: "$create_alias",
+      distinct_id: "$device:mp-dev-1",
+      properties: { alias: id },
+    };
+    expect(deriveIdentityEdge(mpAliasTo, { isServerSdk: false })).toBeNull();
   });
 
   it("emits no edge for RevenueCat webhook rows (even with both IDs and isServerSdk)", () => {

@@ -28,7 +28,7 @@
       "maxLength": 200,
       "pii": "identifier",
       "example": "0c9f2b7e-51d4-4c1a-8a3e-7d2f9b6e4a10",
-      "description": "The ID being linked. For identify and observed edges, the anonymous ID; joins to events.distinct_id. For alias edges the direction is the protocol's own and must not be read as anonymous to account: Segment gives previousId here, PostHog the event's alias property (with posthog-python's alias(previous_id, distinct_id) that is the new ID)."
+      "description": "The ID being linked. For identify and observed edges, the anonymous ID; joins to events.distinct_id. For alias edges the direction is the protocol's own and must not be read as anonymous to account: Segment gives previousId here, PostHog the event's alias property (with posthog-python's alias(previous_id, distinct_id) that is the new ID), and Mixpanel the event's distinct_id (existing ID)."
     },
     {
       "name": "to_id",
@@ -37,7 +37,7 @@
       "maxLength": 200,
       "pii": "identifier",
       "example": "user-42",
-      "description": "For identify and observed edges, the account ID that from_id belongs to. For alias edges the other ID of the pair: on Segment the event's userId, else its anonymousId; on PostHog its distinct_id (with posthog-python's alias() the previous ID). Never equal to from_id. A value starting with 'hapsu:erased:' is the placeholder of a user deleted on request, not a person."
+      "description": "For identify and observed edges, the account ID that from_id belongs to. For alias edges the other ID of the pair: on Segment the event's userId, else its anonymousId; on PostHog its distinct_id (with posthog-python's alias() the previous ID); on Mixpanel its alias property (new name). Never equal to from_id. A value starting with 'hapsu:erased:' is the placeholder of a user deleted on request, not a person."
     },
     {
       "name": "received_at",
@@ -70,9 +70,9 @@
       "required": true,
       "enum": ["identify", "observed", "alias"],
       "enumDescriptions": {
-        "identify": "An identify event that carried both IDs: Segment identify with userId and anonymousId, or PostHog $identify with $anon_distinct_id.",
-        "observed": "A Segment server-SDK event other than identify or alias that carried both userId and anonymousId. Recovers links for backends that never call identify.",
-        "alias": "An alias event (Segment alias, PostHog $create_alias) stating that two IDs are the same actor. Which of the two is from_id depends on the protocol (see from_id), so treat the pair as unordered. Recorded for reference and left out of the standard merge."
+        "identify": "An identify event that carried both IDs: Segment identify with userId and anonymousId, PostHog $identify with $anon_distinct_id, or Mixpanel $identify with anonymous_id and a non-$device: distinct_id.",
+        "observed": "A Segment or Mixpanel server-SDK event other than identify or alias that carried both user_id and anonymous_id. Recovers links for backends that never call identify.",
+        "alias": "An alias event (Segment alias, PostHog $create_alias, Mixpanel $create_alias) stating that two IDs are the same actor. Which of the two is from_id depends on the protocol (see from_id), so treat the pair as unordered. Recorded for reference and left out of the standard merge."
       },
       "pii": "none",
       "example": "identify",
@@ -82,10 +82,11 @@
       "name": "source_protocol",
       "type": "string",
       "required": true,
-      "enum": ["segment", "posthog"],
+      "enum": ["segment", "posthog", "mixpanel"],
       "enumDescriptions": {
         "segment": "Sent with a Segment-compatible SDK or the Segment HTTP API.",
-        "posthog": "Sent with a PostHog-compatible SDK or the PostHog capture API."
+        "posthog": "Sent with a PostHog-compatible SDK or the PostHog capture API.",
+        "mixpanel": "Sent with a Mixpanel-compatible SDK or the Mixpanel HTTP ingestion API."
       },
       "pii": "none",
       "example": "posthog",
