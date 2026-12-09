@@ -545,11 +545,31 @@ export function compareRecordingsNormalized(
     }
   }
 
-  // 3b. Exact HTTP response status & normalized response body parity per shared route.
-  const collectStatusesByRoute = (reqs: readonly NormalizedWireRequest[]) => {
+  // 3b. Exact HTTP response status & normalized response body parity scoped by
+  //     (scenario, method, path) so rebatching within a scenario stays equivalent while
+  //     cross-scenario status or error-body swaps on the same endpoint are caught.
+  const scenarioOfReq = (r: NormalizedWireRequest): string => {
+    const explicit = r.scenario?.trim();
+    if (explicit) return explicit;
+    if (r.callType) {
+      const colon = r.callType.indexOf(":");
+      return colon === -1 ? r.callType : r.callType.slice(0, colon);
+    }
+    return "";
+  };
+  const responseScopeKey = (r: NormalizedWireRequest): string => {
+    const scenario = scenarioOfReq(r);
+    return scenario ? `${scenario}\0${routeKey(r)}` : routeKey(r);
+  };
+  const formatScopeLabel = (scopeKey: string): string => {
+    const sep = scopeKey.indexOf("\0");
+    if (sep === -1) return scopeKey;
+    return `[${scopeKey.slice(0, sep)}] ${scopeKey.slice(sep + 1)}`;
+  };
+  const collectStatusesByScope = (reqs: readonly NormalizedWireRequest[]) => {
     const map = new Map<string, Set<number>>();
     for (const r of reqs) {
-      const key = routeKey(r);
+      const key = responseScopeKey(r);
       let set = map.get(key);
       if (!set) {
         set = new Set();
@@ -559,10 +579,10 @@ export function compareRecordingsNormalized(
     }
     return map;
   };
-  const baseStatuses = collectStatusesByRoute(committed.requests);
-  const candStatuses = collectStatusesByRoute(candidate.requests);
-  for (const [route, baseSet] of baseStatuses) {
-    const candSet = candStatuses.get(route);
+  const baseStatuses = collectStatusesByScope(committed.requests);
+  const candStatuses = collectStatusesByScope(candidate.requests);
+  for (const [scopeKey, baseSet] of baseStatuses) {
+    const candSet = candStatuses.get(scopeKey);
     if (!candSet) continue;
     const baseSorted = [...baseSet].sort((a, b) => a - b);
     const candSorted = [...candSet].sort((a, b) => a - b);
@@ -573,19 +593,28 @@ export function compareRecordingsNormalized(
       diffs.push({
         category: "response",
         severity: addedError || lostAllSuccess ? "breaking" : "review",
-        detail: `Response status changed on ${route}: [${baseSorted.join(", ")}] -> [${candSorted.join(", ")}]`,
+        detail: `Response status changed on ${formatScopeLabel(scopeKey)}: [${baseSorted.join(", ")}] -> [${candSorted.join(", ")}]`,
       });
     }
   }
 
-  const collectBodiesByRouteStatus = (reqs: readonly NormalizedWireRequest[]) => {
-    const map = new Map<string, { readonly bodies: Set<string>; hasErrorBody: boolean }>();
+  const collectBodiesByScopeStatus = (reqs: readonly NormalizedWireRequest[]) => {
+    const map = new Map<
+      string,
+      {
+        readonly scopeKey: string;
+        readonly status: number;
+        readonly bodies: Set<string>;
+        hasErrorBody: boolean;
+      }
+    >();
     for (const r of reqs) {
       if (r.responseBody === undefined) continue;
-      const key = `${routeKey(r)}|${r.status}`;
+      const scopeKey = responseScopeKey(r);
+      const key = `${scopeKey}\0${r.status}`;
       let entry = map.get(key);
       if (!entry) {
-        entry = { bodies: new Set(), hasErrorBody: false };
+        entry = { scopeKey, status: r.status, bodies: new Set(), hasErrorBody: false };
         map.set(key, entry);
       }
       entry.bodies.add(normalizeResponseBody(r.responseBody));
@@ -593,20 +622,19 @@ export function compareRecordingsNormalized(
     }
     return map;
   };
-  const baseBodies = collectBodiesByRouteStatus(committed.requests);
-  const candBodies = collectBodiesByRouteStatus(candidate.requests);
+  const baseBodies = collectBodiesByScopeStatus(committed.requests);
+  const candBodies = collectBodiesByScopeStatus(candidate.requests);
   for (const [key, baseEntry] of baseBodies) {
     const candEntry = candBodies.get(key);
     if (!candEntry) continue;
     const baseSorted = [...baseEntry.bodies].sort();
     const candSorted = [...candEntry.bodies].sort();
     if (baseSorted.join(" | ") !== candSorted.join(" | ")) {
-      const [route, status] = key.split("|") as [string, string];
       const introducedError = candEntry.hasErrorBody && !baseEntry.hasErrorBody;
       diffs.push({
         category: "response",
         severity: introducedError ? "breaking" : "review",
-        detail: `Response body changed on ${route} (HTTP ${status}): ${baseSorted.join(" | ")} -> ${candSorted.join(" | ")}`,
+        detail: `Response body changed on ${formatScopeLabel(baseEntry.scopeKey)} (HTTP ${baseEntry.status}): ${baseSorted.join(" | ")} -> ${candSorted.join(" | ")}`,
       });
     }
   }

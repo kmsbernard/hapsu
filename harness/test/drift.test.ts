@@ -1584,6 +1584,142 @@ describe("H7 scratch re-recording, scenario-coverage alignment & fault/Worker re
     );
   });
 
+  it("catches cross-scenario status swaps (401<->400) and same-status error body swaps on the same endpoint", () => {
+    const reqTemplate = {
+      method: "POST",
+      path: "/batch",
+      routeKind: "ingest" as const,
+      headers: { "content-type": "application/json" },
+      json: { batch: [{ type: "track" }] },
+    };
+
+    // 1. Cross-scenario status swap (`bad-token` 401<->400, `bad-payload` 400<->401)
+    const statusSwapBase: NormalizedRecordingSnapshot = {
+      requests: [
+        {
+          ...reqTemplate,
+          scenario: "bad-token",
+          callType: "bad-token:track",
+          status: 401,
+          responseBody: { error: "rejected" },
+        },
+        {
+          ...reqTemplate,
+          scenario: "bad-payload",
+          callType: "bad-payload:track",
+          status: 400,
+          responseBody: { error: "rejected" },
+        },
+      ],
+      rows: [],
+      rejectedCount: 0,
+      scenarios: ["bad-payload", "bad-token"],
+    };
+    const statusSwapCand: NormalizedRecordingSnapshot = {
+      requests: [
+        {
+          ...reqTemplate,
+          scenario: "bad-token",
+          callType: "bad-token:track",
+          status: 400,
+          responseBody: { error: "rejected" },
+        },
+        {
+          ...reqTemplate,
+          scenario: "bad-payload",
+          callType: "bad-payload:track",
+          status: 401,
+          responseBody: { error: "rejected" },
+        },
+      ],
+      rows: [],
+      rejectedCount: 0,
+      scenarios: ["bad-payload", "bad-token"],
+    };
+    const statusSwapCmp = compareRecordingsNormalized(statusSwapBase, statusSwapCand);
+    expect(statusSwapCmp.verdict).toBe("BROKEN");
+    expect(
+      statusSwapCmp.diffs.some(
+        (d) =>
+          d.category === "response" &&
+          d.detail.includes("[bad-token]") &&
+          d.detail.includes("[401] -> [400]"),
+      ),
+    ).toBe(true);
+    expect(
+      statusSwapCmp.diffs.some(
+        (d) =>
+          d.category === "response" &&
+          d.detail.includes("[bad-payload]") &&
+          d.detail.includes("[400] -> [401]"),
+      ),
+    ).toBe(true);
+
+    // 2. Cross-scenario same-status body swap (`unknown_write_key`<->`revoked_write_key` on HTTP 401)
+    const bodySwapBase: NormalizedRecordingSnapshot = {
+      requests: [
+        {
+          ...reqTemplate,
+          scenario: "unknown-token",
+          callType: "unknown-token:track",
+          status: 401,
+          responseBody: { error: "unknown_write_key" },
+        },
+        {
+          ...reqTemplate,
+          scenario: "revoked-token",
+          callType: "revoked-token:track",
+          status: 401,
+          responseBody: { error: "revoked_write_key" },
+        },
+      ],
+      rows: [],
+      rejectedCount: 0,
+      scenarios: ["revoked-token", "unknown-token"],
+    };
+    const bodySwapCand: NormalizedRecordingSnapshot = {
+      requests: [
+        {
+          ...reqTemplate,
+          scenario: "unknown-token",
+          callType: "unknown-token:track",
+          status: 401,
+          responseBody: { error: "revoked_write_key" },
+        },
+        {
+          ...reqTemplate,
+          scenario: "revoked-token",
+          callType: "revoked-token:track",
+          status: 401,
+          responseBody: { error: "unknown_write_key" },
+        },
+      ],
+      rows: [],
+      rejectedCount: 0,
+      scenarios: ["revoked-token", "unknown-token"],
+    };
+    const bodySwapCmp = compareRecordingsNormalized(bodySwapBase, bodySwapCand);
+    expect(bodySwapCmp.verdict).toBe("NEEDS_REVIEW");
+    expect(
+      bodySwapCmp.diffs.some(
+        (d) =>
+          d.category === "response" &&
+          d.detail.includes("[unknown-token]") &&
+          d.detail.includes("unknown_write_key") &&
+          d.detail.includes("revoked_write_key"),
+      ),
+    ).toBe(true);
+    expect(
+      bodySwapCmp.diffs.some(
+        (d) =>
+          d.category === "response" &&
+          d.detail.includes("[revoked-token]") &&
+          d.detail.includes("revoked_write_key") &&
+          d.detail.includes("unknown_write_key"),
+      ),
+    ).toBe(true);
+  });
+
   it("returns non-zero exit code from runDrift() on CHECK_ERROR while still writing the JSON report", async () => {
     const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-drift-exit-"));
     const outJson = path.join(tmpOut, "report.json");
