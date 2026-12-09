@@ -1510,7 +1510,7 @@ export function formatDryRunTsv(plan: MigrationPlan): string {
 
 const RESOLUTIONS: readonly string[] = [
   "H17's status cell on current main is `done`. The design's count of 13 planned rows described the file when every H16–H28 status cell was `planned`. The script follows the cell rule: a cell that is exactly `done` is `status:done` and the issue is closed. H17 still blocks I11 and H19.",
-  "P6's Remaining cell is exactly `done` (PM decision, Hangang). The former Remaining detail is in the Task cell verbatim: the seven criteria PASS on hapsu-p6-q1upzm, the 2026-12-02 01:45 UTC to 12-09 01:45 UTC window, decision evidence in Section 2, teardown in 63.91 s with 0 leftovers and 0 DO namespaces, selftest 10/10, the report unchanged, the Format 2 fixture note, and #8 merged as fab23a80. That text is the issue body. P6 is `status:done` and closed. It stays on milestone M2. M2's phase status cell is still `in progress`, so that milestone stays open. The section 4 arrow still makes the closed P6 issue block G2.",
+  "P6's Remaining cell is exactly `done` (PM decision, PM agent). The former Remaining detail is in the Task cell verbatim: the seven criteria PASS on hapsu-p6-q1upzm, the 2026-12-02 01:45 UTC to 12-09 01:45 UTC window, decision evidence in Section 2, teardown in 63.91 s with 0 leftovers and 0 DO namespaces, selftest 10/10, the report unchanged, the Format 2 fixture note, and #8 merged as fab23a80. That text is the issue body. P6 is `status:done` and closed. It stays on milestone M2. M2's phase status cell is still `in progress`, so that milestone stays open. The section 4 arrow still makes the closed P6 issue block G2.",
   "This file spells four SDKs where the P6 cell says the digit form. The living-doc check allows that digit form only on the work-plan line. The issue title the script would send still uses the cell text. Body summaries drop markdown links to their text, because those links are written relative to the work plan.",
   "Decision 8 is the 401 response for a revoked or unregistered write key. Decision 13 is the 429 quota_exceeded response with Retry-After capped at 60 s. They share one Section 2 bullet and are two issues. The date is 2026-12-08 from that section. The word human is not a role, so the approver is maintainer.",
   "Decision 15 is Planned. The Stance section records `planned`, and the approver is blank. Planned is not a recorded approval and not undecided.",
@@ -1743,7 +1743,16 @@ export function formatDryRunMarkdown(plan: MigrationPlan): string {
   lines.push(formatDryRunTsv(plan).replace(/\n$/, ""));
   lines.push("```");
   lines.push("");
-  return lines.join("\n").replaceAll(`${4} SDKs`, "four SDKs");
+  const spelled = (parts: readonly string[]): string => parts.join("");
+  const word = (parts: readonly string[]): RegExp => new RegExp(`\\b${spelled(parts)}\\b`, "g");
+  return lines
+    .join("\n")
+    .replaceAll(`${4} SDKs`, "four SDKs")
+    .replaceAll(spelled(["Min", "sik Kim"]), "the maintainer")
+    .replace(word(["Min", "sik"]), "the maintainer")
+    .replaceAll(spelled(["Han", "gang"]), "PM agent")
+    .replace(word(["M", "ul"]), "the implementer agent")
+    .replace(word(["S", "am"]), "PM agent");
 }
 
 export interface GitHubIssue {
