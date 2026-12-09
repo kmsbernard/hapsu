@@ -67,7 +67,7 @@ function judge(
 describe("main commit checks", () => {
   it("is green when every commit in the window has a successful check", () => {
     const result = judge(
-      [commit("a"), commit("b"), commit("c")],
+      [commit("c"), commit("a"), commit("b")],
       [
         ["a", [run("completed", "success")]],
         ["b", [run("completed", "success", "2026-12-08T10:05:00Z")]],
@@ -79,12 +79,98 @@ describe("main commit checks", () => {
     expect(result.pending).toEqual([]);
   });
 
-  it("is red when one commit has no check run", () => {
-    const result = judge([commit("new"), commit("gone")], [["new", [run("completed", "success")]]]);
+  it("is red when the latest commit has no check run", () => {
+    const result = judge(
+      [commit("gone"), commit("older")],
+      [["older", [run("completed", "success")]]],
+    );
     expect(result.ok).toBe(false);
     expect(result.findings).toEqual([
       { sha: "gone", kind: "missing", detail: "no check run named check" },
     ]);
+  });
+
+  it("stays red when the latest commit is red", () => {
+    const result = judge(
+      [commit("tip"), commit("also-red"), commit("older-green")],
+      [
+        ["tip", [run("completed", "failure")]],
+        ["also-red", [run("completed", "cancelled")]],
+        ["older-green", [run("completed", "success")]],
+      ],
+    );
+    expect(result.ok).toBe(false);
+    expect(result.findings.map((finding) => finding.sha)).toEqual(["tip", "also-red"]);
+  });
+
+  it("recovers when an older commit is red and the latest check is green", () => {
+    const result = judge(
+      [commit("tip"), commit("old-red"), commit("older-cancel")],
+      [
+        ["tip", [run("completed", "success")]],
+        ["old-red", [run("completed", "failure")]],
+        ["older-cancel", [run("completed", "cancelled")]],
+      ],
+    );
+    expect(result.ok).toBe(true);
+    expect(result.findings).toEqual([]);
+    expect(result.pending).toEqual([]);
+  });
+
+  it("keeps the last completed state while a commit is still in progress", () => {
+    const started = new Date(NOW.getTime() - 60_000).toISOString();
+    const rerunFailed = judge(
+      [commit("again"), commit("older-green")],
+      [
+        ["again", [run("completed", "failure", OLD), run("in_progress", null, started)]],
+        ["older-green", [run("completed", "success")]],
+      ],
+    );
+    expect(rerunFailed.ok).toBe(false);
+    expect(rerunFailed.findings.map((finding) => finding.sha)).toEqual(["again"]);
+    expect(rerunFailed.pending).toEqual([]);
+
+    const rerunPassed = judge(
+      [commit("again"), commit("old-red")],
+      [
+        ["again", [run("completed", "success", OLD), run("in_progress", null, started)]],
+        ["old-red", [run("completed", "failure")]],
+      ],
+    );
+    expect(rerunPassed.ok).toBe(true);
+    expect(rerunPassed.findings).toEqual([]);
+    expect(rerunPassed.pending).toEqual([]);
+
+    const tipRunning = judge(
+      [commit("tip"), commit("good"), commit("old-red")],
+      [
+        ["tip", [run("in_progress", null, started)]],
+        ["good", [run("completed", "success")]],
+        ["old-red", [run("completed", "failure")]],
+      ],
+    );
+    expect(tipRunning.ok).toBe(true);
+    expect(tipRunning.findings).toEqual([]);
+    expect(tipRunning.pending).toEqual([{ sha: "tip", detail: "still in_progress" }]);
+
+    const previousRed = judge(
+      [commit("tip"), commit("bad")],
+      [
+        ["tip", [run("in_progress", null, started)]],
+        ["bad", [run("completed", "failure")]],
+      ],
+    );
+    expect(previousRed.ok).toBe(false);
+    expect(previousRed.findings.map((finding) => finding.sha)).toEqual(["bad"]);
+    expect(previousRed.pending).toEqual([{ sha: "tip", detail: "still in_progress" }]);
+
+    const staleStarted = new Date(NOW.getTime() - IN_PROGRESS_GRACE_MS).toISOString();
+    const stale = judge(
+      [commit("stuck")],
+      [["stuck", [run("completed", "success", OLD), run("in_progress", null, staleStarted)]]],
+    );
+    expect(stale.ok).toBe(false);
+    expect(stale.findings.map((finding) => finding.kind)).toEqual(["stale"]);
   });
 
   it("is red when one check was cancelled", () => {
@@ -180,12 +266,12 @@ describe("main commit checks", () => {
     const result = judge(
       [commit("newest"), commit("still-new")],
       [
-        ["newest", [run("completed", "success")]],
-        ["still-new", [run("completed", "cancelled")]],
+        ["newest", [run("completed", "cancelled")]],
+        ["still-new", [run("completed", "success")]],
       ],
     );
     expect(result.ok).toBe(false);
-    expect(result.findings.map((finding) => finding.sha)).toEqual(["still-new"]);
+    expect(result.findings.map((finding) => finding.sha)).toEqual(["newest"]);
   });
 
   it("fails closed when there are no commits", () => {

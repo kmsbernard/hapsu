@@ -4,20 +4,24 @@
  * Decisions the spec does not spell out:
  * - The window is the latest 20 first-parent commits on `main` (newest first). A merged
  *   branch's own commits are not pushes to `main`, and a pull-request check is recorded
- *   on a different SHA. A newer green commit does not hide an older red commit inside
- *   that window.
+ *   on a different SHA. The alarm follows the latest completed `check` in that window.
+ *   A red commit followed by a green `check` on a newer main commit counts as recovered.
+ *   The alarm stays red while that latest completed commit is red. An older green commit
+ *   does not clear a newer red one.
  * - `MAIN_HEALTH_BASELINE_SHA` is the merge of #27, where this check started. Commits at
  *   or before it had cancelled or missing `check` runs from the old cancel-in-progress
  *   behavior and are not judged. Walking stops at that SHA. If it is not in the window,
  *   the whole window is judged: the log is newest-first from the branch tip, so once the
  *   baseline has scrolled out every remaining commit is strictly newer.
- * - The commit counts when its newest `check` run, from GitHub Actions, completed with
- *   `success`. `failure`, `timed_out`, `startup_failure`, `skipped`, and any other
- *   completed non-success conclusion are red. `cancelled` is its own red result.
- * - A run that is not completed is ignored while it is younger than 15 minutes, measured
- *   from `started_at` when that parses, otherwise from the committer date. At 15 minutes
- *   it is red (`stale`). The CI job timeout is 10 minutes, so a live run is not stale
- *   before Actions can finish it.
+ * - The commit counts when its newest completed `check` run, from GitHub Actions,
+ *   completed with `success`. `failure`, `timed_out`, `startup_failure`, `skipped`, and
+ *   any other completed non-success conclusion are red. `cancelled` is its own red result.
+ * - A run that is not completed, and is younger than 15 minutes, does not replace that
+ *   last completed conclusion. Age is measured from `started_at` when that parses,
+ *   otherwise from the committer date. With no completed run yet, the commit is pending
+ *   and the previous commit's completed state stands. At 15 minutes an unfinished run is
+ *   red (`stale`), including when an older run on the same commit succeeded. The CI job
+ *   timeout is 10 minutes, so a live run is not stale before Actions can finish it.
  * - A commit with no `check` run is not red until it is older than that same 15 minutes.
  *   A push starts this workflow together with CI, and the check run may not exist yet.
  *   After the grace, a missing run is red (a direct push that skipped CI, once it is
@@ -130,10 +134,21 @@ export function evaluateMainChecks(input: {
   const judged = baselineAt === -1 ? commits : commits.slice(0, baselineAt);
   const findings: MainFinding[] = [];
   const pending: MainPending[] = [];
+  let seenRed = false;
   for (const commit of judged) {
     const outcome = judgeCommit(commit, input.checksBySha.get(commit.sha) ?? [], nowMs, graceMs);
-    if (outcome.state === "red") findings.push(outcome.finding);
-    else if (outcome.state === "pending") pending.push({ sha: commit.sha, detail: outcome.detail });
+    if (outcome.state === "pending") {
+      pending.push({ sha: commit.sha, detail: outcome.detail });
+      continue;
+    }
+    if (outcome.state === "green") {
+      // A newer green check recovers every older red commit. A green that is
+      // older than a red one does not.
+      if (!seenRed) return { ok: true, findings: [], pending };
+      continue;
+    }
+    findings.push(outcome.finding);
+    seenRed = true;
   }
   return { ok: findings.length === 0, findings, pending };
 }
@@ -247,7 +262,7 @@ function judgeCommit(
   nowMs: number,
   graceMs: number,
 ): Judgement {
-  const latest = latestCheck(runs);
+  const latest = freshest(runs, () => true);
   if (latest === null) {
     if (elapsedMs(commit.committedAt, nowMs) < graceMs) {
       return { state: "pending", detail: "no check run yet" };
@@ -259,7 +274,11 @@ function judgeCommit(
   }
   if (latest.status !== "completed") {
     const age = runAge(latest, commit, nowMs);
-    if (age < graceMs) return { state: "pending", detail: `still ${latest.status || "running"}` };
+    if (age < graceMs) {
+      const completed = freshest(runs, (run) => run.status === "completed");
+      if (completed !== null) return completedJudgement(commit, completed);
+      return { state: "pending", detail: `still ${latest.status || "running"}` };
+    }
     return {
       state: "red",
       finding: {
@@ -269,24 +288,32 @@ function judgeCommit(
       },
     };
   }
-  if (latest.conclusion === "success") return { state: "green" };
-  if (latest.conclusion === "cancelled") {
+  return completedJudgement(commit, latest);
+}
+
+function completedJudgement(commit: MainCommit, run: MainCheckRun): Judgement {
+  if (run.conclusion === "success") return { state: "green" };
+  if (run.conclusion === "cancelled") {
     return {
       state: "red",
       finding: { sha: commit.sha, kind: "cancelled", detail: "conclusion cancelled" },
     };
   }
-  const conclusion = latest.conclusion ?? "empty";
+  const conclusion = run.conclusion ?? "empty";
   return {
     state: "red",
     finding: { sha: commit.sha, kind: "failed", detail: `conclusion ${conclusion}` },
   };
 }
 
-function latestCheck(runs: readonly MainCheckRun[]): MainCheckRun | null {
+function freshest(
+  runs: readonly MainCheckRun[],
+  accept: (run: MainCheckRun) => boolean,
+): MainCheckRun | null {
   let best: MainCheckRun | null = null;
   let bestMs = Number.NEGATIVE_INFINITY;
   for (const run of runs) {
+    if (!accept(run)) continue;
     const parsed = run.startedAt === null ? Number.NaN : Date.parse(run.startedAt);
     const score = Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
     if (best === null || score > bestMs) {

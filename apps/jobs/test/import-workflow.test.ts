@@ -577,8 +577,13 @@ describe("ImportWorkflow remote execution", () => {
     expect(logged()).toContain("jobs.import.final_cleanup_failed");
   });
 
-  it("restarts on export_restart_required, backs off on lease_busy, and fails cleanly on exhaustion or poll-cap timeout", async () => {
-    // 1. Happy recovery: export-status restart -> stage restart -> lease_busy wait -> success
+  // The four runs below used to share one test. Together they drive the production
+  // caps (45 export polls and 18 lease waits) as durable steps. Sleeps and retry
+  // delays are already disabled, so the time is the steps themselves. Isolated,
+  // the combined test is about 400ms. On CI run 48157511664, with the rest of the
+  // suite in parallel, the default 5s timeout fired at 5033ms while lease wait 13
+  // of 18 was still running. Each run now has its own 5s budget.
+  it("restarts an export and a stage, waits out one lease_busy, and loads", async () => {
     const fakeRec = new FakeContainer([
       singleBatchPrep(),
       { exitCode: 0, stdout: jsonLine({ ok: true, export_ids: ["e-dead-1"] }) },
@@ -640,8 +645,9 @@ describe("ImportWorkflow remote execution", () => {
     const instRec = await startImport("imp-recover", fakeRec, BASE_PARAMS);
     await expect(instRec.waitForStatus("complete")).resolves.not.toThrow();
     expect(await instRec.getOutput()).toMatchObject({ status: "loaded", rowsLoaded: 10 });
+  });
 
-    // 2. Poll-cap exhaustion fails with [export_timeout] WITHOUT starting a 2nd export
+  it("fails with export_timeout at the poll cap without starting a second export", async () => {
     const fakePollTimeout = new FakeContainer([], (args) => {
       if (args.includes("prepare-run")) return singleBatchPrep();
       if (args.includes("export-start"))
@@ -666,8 +672,9 @@ describe("ImportWorkflow remote execution", () => {
       fakePollTimeout.jobs.filter((j) => cmdLabel(j.cmd) === "node:export-status"),
     ).toHaveLength(MAX_POLLS_PER_BATCH);
     expect(logged()).toContain("[export_timeout]");
+  });
 
-    // 3. Restart exhaustion fails with [export_restart_required] after MAX_EXPORT_RESTARTS_PER_BATCH + 1 attempts
+  it("fails with export_restart_required once the restart cap is exhausted", async () => {
     const fakeRestartEx = new FakeContainer([], (args) => {
       if (args.includes("prepare-run")) return singleBatchPrep();
       if (args.includes("export-start"))
@@ -697,8 +704,9 @@ describe("ImportWorkflow remote execution", () => {
       MAX_EXPORT_RESTARTS_PER_BATCH + 1,
     );
     expect(logged()).toContain("[export_restart_required]");
+  });
 
-    // 4. lease_busy exhaustion after MAX_LEASE_BUSY_RETRIES waits fails with [lease_busy]
+  it("fails with lease_busy once the lease wait cap is exhausted", async () => {
     const fakeLeaseEx = new FakeContainer([], (args) => {
       if (args.includes("prepare-run")) return singleBatchPrep();
       if (args.includes("export-start"))
