@@ -78,7 +78,15 @@ describe("get_schema", () => {
   it("lists the documented context paths with their source per protocol", async () => {
     const res = await getSchema();
     const paths = res.data?.context_paths as { columns: string[]; rows: unknown[][] };
-    expect(paths.columns).toEqual(["path", "type", "segment", "posthog", "pii", "description"]);
+    expect(paths.columns).toEqual([
+      "path",
+      "type",
+      "segment",
+      "posthog",
+      "mixpanel",
+      "pii",
+      "description",
+    ]);
     const context = TABLES.events.fields.find((c) => c.name === "context");
     const defined = context && "paths" in context ? context.paths : [];
     expect(paths.rows.map((r) => r[0])).toEqual(defined.map((p) => p.path));
@@ -87,14 +95,26 @@ describe("get_schema", () => {
       "string",
       "context.os.name",
       "$os_name, else $os",
+      "$os",
+      "free_form",
+      expect.any(String),
+    ]);
+    expect(paths.rows).toContainEqual([
+      "groupId",
+      "string",
+      "groupId (top level)",
+      "$group_key on $groupidentify",
+      "$group_id on /groups",
       "free_form",
       expect.any(String),
     ]);
     // A path's own class wins over the column's.
-    expect(paths.rows.find((r) => r[0] === "device.id")?.[4]).toBe("identifier");
-    // Segment-only and PostHog-only paths say so with a null source.
+    expect(paths.rows.find((r) => r[0] === "device.id")?.[5]).toBe("identifier");
+    // Segment-only, PostHog-only, and Mixpanel-absent paths say so with a null source.
     expect(paths.rows.find((r) => r[0] === "device.type")?.[3]).toBeNull();
+    expect(paths.rows.find((r) => r[0] === "device.type")?.[4]).toBeNull();
     expect(paths.rows.find((r) => r[0] === "hapsu.current_view_name")?.[2]).toBeNull();
+    expect(paths.rows.find((r) => r[0] === "hapsu.current_view_name")?.[4]).toBeNull();
     // The guide names every path, so it cannot drift from the table.
     const guide = res.data?.guide as { topic: string; text: string }[];
     const text = guide.find((g) => g.topic === "context")?.text ?? "";
