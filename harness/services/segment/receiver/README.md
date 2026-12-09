@@ -2,10 +2,10 @@
 
 Standing lightweight Cloudflare Worker that receives forwarded Segment **Webhooks (Actions)** events from `segment/scratch` and exposes a Bearer-authenticated read-back endpoint for `pnpm harness verify segment ingest --level 3` (Check A).
 
-- **Approved standing instance:** `hapsu-seg-rx-f62435` (recorded in `docs/work-plan.md` §7). Do **not** deploy a second standing Worker unless retiring and replacing `hapsu-seg-rx-f62435`.
+- **Approved standing instance:** `hapsu-seg-rx-f62435` (recorded in `docs/issue-tracking.md` §7). Do **not** deploy a second standing Worker unless retiring and replacing `hapsu-seg-rx-f62435`.
 - **Why standing?** Segment Free has no Export API and no Public API, so the destination URL must be registered once in the Segment UI.
 - **Cost & privacy:** Pure serverless (0 requests when idle = $0), SQLite Durable Object with alarm-driven 24-hour idle TTL expiry and a 5,000-row post-insert cap. Only the minimal allowlisted Check A fields (`type`, `event`, `messageId`, `userId`, `anonymousId`, `timestamp`, `originalTimestamp`, `receivedAt`) of synthetic events carrying `hapsu_harness_run_id` are stored.
-- **Pinned approved name:** `wrangler.jsonc` pins `"name": "hapsu-seg-rx-f62435"` (matching `docs/work-plan.md` §7) so running `wrangler deploy` without `--name` can never create an unapproved Worker name.
+- **Pinned approved name:** `wrangler.jsonc` pins `"name": "hapsu-seg-rx-f62435"` (matching `docs/issue-tracking.md` §7) so running `wrangler deploy` without `--name` can never create an unapproved Worker name.
 
 ## Updating the Existing Approved Instance (`hapsu-seg-rx-f62435`)
 
@@ -43,7 +43,7 @@ pnpm exec wrangler deploy \
 rm -f "$SECRETS_TMP"
 ```
 
-Update `docs/work-plan.md` §7 with the new Worker name and verify health:
+Update `docs/issue-tracking.md` §7 with the new Worker name and verify health:
 
 ```bash
 curl -fsS "https://${WORKER_NAME}.<your-subdomain>.workers.dev/healthz"

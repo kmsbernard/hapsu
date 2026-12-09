@@ -2,12 +2,12 @@
  * Names `hapsu teardown` and the CI fallback may delete, and names `hapsu init` and
  * `hapsu upgrade` may target. One list, one decision.
  *
- * TODO(N1): work-plan row N1 ("One instance name form, hapsu-<label>") replaces
+ * TODO(N1): issue N1 (#57) ("One instance name form, hapsu-<label>") replaces
  * INSTANCE_RE. Move this guard onto the single naming-rule source that row introduces
- * (docs/work-plan.md task N1, docs/designs/instance-naming.md). Until N1 lands, the
+ * (docs/account-resources.md task N1, docs/designs/instance-naming.md). Until N1 lands, the
  * current rule stays in force: hapsu-<label>-<6 chars> (AGENTS.md).
  *
- * PROTECTED_INSTANCE_NAMES is the code copy of work-plan section 7. The check in
+ * PROTECTED_INSTANCE_NAMES is the code copy of protected account resources. The check in
  * packages/checks fails when that section gains a name this list does not have.
  * teardownNameDecision is the only guard. Teardown, the CI fallback, init, and upgrade
  * all call it. Do not add a second list.
@@ -17,7 +17,7 @@
 export const INSTANCE_RE = /^hapsu-[a-z0-9]{1,12}-[a-z0-9]{6}$/;
 
 /**
- * Account resources in work-plan section 7. Teardown must not delete them.
+ * Account resources in protected account resources. Teardown must not delete them.
  * Order matches that section.
  */
 export const PROTECTED_INSTANCE_NAMES: readonly string[] = [

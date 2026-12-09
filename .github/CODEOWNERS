@@ -18,8 +18,9 @@
 # The gate's own files. merge-gate.ts holds isContractPath, GATE_CONTRACT_FILES,
 # and MAINTAINER_APPROVAL_PATHS. The workflow is the job that runs that script.
 # This file is the other copy of the contract set. pr-template.ts and
-# spec-trace.ts are the modules the gate imports (the template, and readTaskRow
-# for the G2 status read). Each entry is one file.
+# issue-snapshot.ts are the modules the gate imports (the template and G2 JSON).
+# spec-trace.ts remains protected because it expires specification waivers.
+# docs/gates.json is both a contract and unconditional maintainer path.
 
 /packages/schema/ @kmsbernard
 
@@ -39,3 +40,6 @@
 /packages/checks/src/spec-trace.ts @kmsbernard
 /.github/workflows/merge-gate.yml @kmsbernard
 /.github/CODEOWNERS @kmsbernard
+
+/packages/checks/src/issue-snapshot.ts @kmsbernard
+/docs/gates.json @kmsbernard

@@ -58,11 +58,9 @@
  *     True when that path exists as a file or a directory. The path is relative to
  *     the repository root, uses forward slashes, and is not absolute and has no "..".
  *     Example: the Mixpanel adapter directory apps/ingest/src/adapters/mixpanel.
- *   { "kind": "task_done", "task": "<work-plan task id>" }
- *     True when docs/work-plan.md has a task row whose first cell contains that id
- *     and another cell is exactly "done". A task row's first cell is only task ids
- *     (F7, I11, G-05), separated by punctuation. readTaskRow is that parse: done,
- *     open, missing, or unparseable. taskMarkedDone is true only for done.
+ *   { "kind": "task_done", "task": "<issue task id>" }
+ *     True when the committed issue snapshot contains a closed issue with that ID
+ *     and status done. readTaskRow remains a pure legacy parser for fixtures.
  * - A condition that is already true fails. Add a test that cites the id, or renew
  *   the waiver with a reason (and a condition that is not yet true).
  */
@@ -72,7 +70,9 @@ import path from "node:path";
 
 export const WAIVERS_REL = "docs/spec-waivers.json";
 export const ROW_WAIVERS_REL = "docs/spec-row-waivers.json";
-export const WORK_PLAN_REL = "docs/work-plan.md";
+export { GATES_REL } from "./issue-snapshot.ts";
+
+import { type IssueSnapshot, loadSnapshot, snapshotTaskDone } from "./issue-snapshot.ts";
 
 /**
  * Decision tables checked row by row (G-04).
@@ -138,7 +138,8 @@ export interface TraceProblem {
 }
 
 export interface ExpiresContext {
-  readonly workPlan: string;
+  readonly workPlan?: string;
+  readonly snapshot?: IssueSnapshot;
   readonly exists: (rel: string) => boolean;
 }
 
@@ -146,7 +147,8 @@ export interface AuditInput {
   readonly specs: readonly { readonly file: string; readonly markdown: string }[];
   readonly sources: readonly { readonly file: string; readonly source: string }[];
   readonly waiversBody: unknown;
-  readonly workPlan: string;
+  readonly workPlan?: string;
+  readonly snapshot?: IssueSnapshot;
   readonly exists: (rel: string) => boolean;
 }
 
@@ -175,7 +177,7 @@ export function sectionOf(file: string): string | null {
 
 export function conditionLabel(condition: ExpiresWhen): string {
   if (condition.kind === "file_exists") return `file exists: ${condition.path}`;
-  return `work-plan task ${condition.task} is marked done`;
+  return `issue task ${condition.task} is marked done`;
 }
 
 export type TaskRowRead =
@@ -192,7 +194,7 @@ export type TaskRowRead =
  */
 export function readTaskRow(markdown: string, task: string): TaskRowRead {
   if (!TASK_RE.test(task)) {
-    return { state: "unparseable", detail: `work-plan task ${task} is not a task id` };
+    return { state: "unparseable", detail: `issue task ${task} is not a task id` };
   }
   let fence = false;
   let sawOpen = false;
@@ -208,7 +210,7 @@ export function readTaskRow(markdown: string, task: string): TaskRowRead {
     if (!cellTokens(first).includes(task)) continue;
     const ids = taskIds(first);
     if (cells.length < 2 || ids === null || !ids.includes(task)) {
-      unparsed = `work-plan task ${task} row could not be parsed`;
+      unparsed = `issue task ${task} row could not be parsed`;
       continue;
     }
     if (cells.some((cell) => plainCell(cell) === "done")) return { state: "done" };
@@ -225,7 +227,9 @@ export function taskMarkedDone(markdown: string, task: string): boolean {
 
 export function conditionHolds(condition: ExpiresWhen, ctx: ExpiresContext): boolean {
   if (condition.kind === "file_exists") return ctx.exists(condition.path);
-  return taskMarkedDone(ctx.workPlan, condition.task);
+  return ctx.snapshot
+    ? snapshotTaskDone(ctx.snapshot, condition.task)
+    : taskMarkedDone(ctx.workPlan ?? "", condition.task);
 }
 
 export function parseSpecFile(
@@ -414,7 +418,11 @@ export function auditSpec(input: AuditInput): Audit {
     }
   }
 
-  const ctx: ExpiresContext = { workPlan: input.workPlan, exists: input.exists };
+  const ctx: ExpiresContext = {
+    ...(input.workPlan === undefined ? {} : { workPlan: input.workPlan }),
+    ...(input.snapshot ? { snapshot: input.snapshot } : {}),
+    exists: input.exists,
+  };
   for (const waiver of waiverParse.waivers) {
     if (!conditionHolds(waiver.expires_when, ctx)) continue;
     problems.push({
@@ -451,12 +459,12 @@ export function loadAudit(repoRoot: string): Audit {
   const specs = specMarkdown(repoRoot);
   const sources = sourceFiles(repoRoot);
   const waiversBody = JSON.parse(readFileSync(path.join(repoRoot, WAIVERS_REL), "utf8")) as unknown;
-  const workPlan = readFileSync(path.join(repoRoot, WORK_PLAN_REL), "utf8");
+  const snapshot = loadSnapshot(repoRoot);
   return auditSpec({
     specs,
     sources,
     waiversBody,
-    workPlan,
+    snapshot,
     exists: (rel) => existsSync(path.join(repoRoot, rel)),
   });
 }
@@ -615,7 +623,7 @@ function parseWaiver(entry: unknown, index: number): Waiver | { detail: string }
     return { detail: `waiver ${id} needs a reason` };
   }
   if (typeof task !== "string" || !TASK_RE.test(task)) {
-    return { detail: `waiver ${id} needs a work-plan task id` };
+    return { detail: `waiver ${id} needs an issue task id` };
   }
   const expires = parseExpires(record.expires_when, id);
   if ("detail" in expires) return expires;
@@ -635,7 +643,7 @@ function parseExpires(value: unknown, id: string): ExpiresWhen | { detail: strin
   }
   if (record.kind === "task_done") {
     if (typeof record.task !== "string" || !TASK_RE.test(record.task)) {
-      return { detail: `waiver ${id} task_done needs a work-plan task id` };
+      return { detail: `waiver ${id} task_done needs an issue task id` };
     }
     return { kind: "task_done", task: record.task };
   }
@@ -684,7 +692,8 @@ export interface RowAuditInput {
   readonly specs: readonly { readonly file: string; readonly markdown: string }[];
   readonly sources: readonly { readonly file: string; readonly source: string }[];
   readonly rowWaiversBody: unknown;
-  readonly workPlan: string;
+  readonly workPlan?: string;
+  readonly snapshot?: IssueSnapshot;
   readonly exists: (rel: string) => boolean;
   /** When set, every id in ROW_COVERAGE_IDS must mark a table in specs. */
   readonly expectCoverageSet?: boolean;
@@ -840,7 +849,11 @@ export function auditRows(input: RowAuditInput): RowAudit {
     }
   }
 
-  const ctx: ExpiresContext = { workPlan: input.workPlan, exists: input.exists };
+  const ctx: ExpiresContext = {
+    ...(input.workPlan === undefined ? {} : { workPlan: input.workPlan }),
+    ...(input.snapshot ? { snapshot: input.snapshot } : {}),
+    exists: input.exists,
+  };
   for (const waiver of waiverParse.waivers) {
     if (!conditionHolds(waiver.expires_when, ctx)) continue;
     problems.push({
@@ -888,12 +901,12 @@ export function loadRowAudit(repoRoot: string): RowAudit {
   const rowWaiversBody = existsSync(waiversPath)
     ? (JSON.parse(readFileSync(waiversPath, "utf8")) as unknown)
     : undefined;
-  const workPlan = readFileSync(path.join(repoRoot, WORK_PLAN_REL), "utf8");
+  const snapshot = loadSnapshot(repoRoot);
   return auditRows({
     specs: specMarkdown(repoRoot),
     sources: rowTestSources(repoRoot),
     rowWaiversBody,
-    workPlan,
+    snapshot,
     exists: (rel) => existsSync(path.join(repoRoot, rel)),
     expectCoverageSet: true,
   });
@@ -945,7 +958,7 @@ function parseRowWaiver(entry: unknown, index: number): Waiver | { detail: strin
     return { detail: `row waiver ${id} needs a reason` };
   }
   if (typeof task !== "string" || !TASK_RE.test(task)) {
-    return { detail: `row waiver ${id} needs a work-plan task id` };
+    return { detail: `row waiver ${id} needs an issue task id` };
   }
   const expires = parseExpires(record.expires_when, id);
   if ("detail" in expires) return expires;

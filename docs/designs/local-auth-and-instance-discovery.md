@@ -1,6 +1,6 @@
 # Design: Local Deploy Token Management & Instance Auto-Discovery
 
-- **Status:** Implemented (v2, 2026-12-05) — revised after Claude (`claude-fable-5-2`) architectural & security review (all 7 blocking items B1–B7 resolved; v1 scope tightened), human-approved on 2026-12-05, tracked as `D12` in `docs/work-plan.md`.
+- **Status:** Implemented (v2, 2026-12-05) — revised after Claude (`claude-fable-5-2`) architectural & security review (all 7 blocking items B1–B7 resolved; v1 scope tightened), human-approved on 2026-12-05, tracked as `D12` in `docs/issue-tracking.md`.
 - **North Star:** Maintain Hapsu's least-privilege security posture while eliminating the two biggest recurring local-CLI friction points: re-exporting `CLOUDFLARE_API_TOKEN` before every command, and memorizing random instance names (`hapsu-<label>-<6chars>`).
 - **Model:** GitHub CLI (`gh`) model — **OS Keychain first** (prompted on save, via `@napi-rs/keyring`), **explicit `--insecure-storage`** plaintext fallback on POSIX (`hapsu auth login --insecure-storage` only, never silent), **non-secret metadata separated** into `config.json`, and **live Cloudflare API discovery** as the sole source of truth for instances.
 
@@ -340,7 +340,7 @@ Add `auth` to `COMMANDS` in `packages/cli/src/main.ts` with 3 subcommands (cutti
 7. **Command wiring:** `packages/cli/src/commands/cf.ts`, `packages/cli/src/cf/init-wizard.ts`, `packages/cli/src/cf/init.ts`, `packages/cli/src/commands/import.ts`.
 8. **Packaging & Process:**
    - `packages/cli/package.json` (`optionalDependencies: { "@napi-rs/keyring": "2.1.2" }`) & `packages/cli/build.mjs` (externalize `optionalDependencies`).
-   - Update `AGENTS.md` (add `HAPSU_NO_STORED_AUTH=1` rule for agents & test harnesses, add `packages/cli` to ownership table), `docs/work-plan.md` (new row + human decision record relaxing "never stored on disk"), `docs/release-runbook.md` (dual clean-install check), `docs/guides/getting-started.md`, `docs/guides/operations.md`, and `packages/cli/README.md`.
+   - Update `AGENTS.md` (add `HAPSU_NO_STORED_AUTH=1` rule for agents & test harnesses, add `packages/cli` to ownership table), `docs/issue-tracking.md` (new row + human decision record relaxing "never stored on disk"), `docs/release-runbook.md` (dual clean-install check), `docs/guides/getting-started.md`, `docs/guides/operations.md`, and `packages/cli/README.md`.
 
 ---
 
@@ -364,9 +364,9 @@ Add `auth` to `COMMANDS` in `packages/cli/src/main.ts` with 3 subcommands (cutti
 
 ## 9. Decisions Needed Before Implementation (Human Sign-Off)
 
-The v2 draft adopts Claude's recommendations on all 7 blocking items and scope cuts. Confirm these 4 policy points before adding a `docs/work-plan.md` row and starting implementation:
+The v2 draft adopts Claude's recommendations on all 7 blocking items and scope cuts. Confirm these 4 policy points before adding a `docs/issue-tracking.md` row and starting implementation:
 
-1. **Relaxing "never stored on disk" policy:** Record the human decision in `docs/work-plan.md` allowing prompted OS keychain storage (default Yes) + explicit POSIX `auth login --insecure-storage` (only for the full Deploy token), while setting `HAPSU_NO_STORED_AUTH=1` in `AGENTS.md` and automated harnesses.
+1. **Relaxing "never stored on disk" policy:** Record the human decision in `docs/issue-tracking.md` allowing prompted OS keychain storage (default Yes) + explicit POSIX `auth login --insecure-storage` (only for the full Deploy token), while setting `HAPSU_NO_STORED_AUTH=1` in `AGENTS.md` and automated harnesses.
 2. **B4 Irreversible-command gate:** Confirm that `hapsu teardown` (non-`--dry-run`) cannot run non-interactively (`--yes` / non-TTY) from stored credentials and requires either a TTY with typed confirmation or `CLOUDFLARE_API_TOKEN` in env.
 3. **Token TTL & future narrower "operate" token (v2):** Recommend setting a TTL in Cloudflare's token template instructions and display `expires_on` in `hapsu auth status` (v1), while deferring a narrower day-two "operate" token (without Access Edit / Billing Read) to v2.
 4. **User-owned multi-account tokens:** When a user pastes a user-owned token visible across multiple Cloudflare accounts, store it keyed under the selected `cf-deploy:<accountId>` (one entry per chosen account, keeping the storage model uniform).

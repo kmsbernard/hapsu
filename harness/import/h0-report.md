@@ -34,7 +34,7 @@ Because PostHog File Download Batch Export works on `posthog/scratch`, the deter
 - **Marker event ID:** `8e9617b7-359d-5cb7-9705-f2a1c63a9307`
 - **Idempotency ledger:** `~/.local/state/hapsu-harness/ledger/seed-posthog.json`
 - **Earliest readable date for Checks B/C/D:** `2026-12-08` UTC (`latestClosedDay = (now - 48h).date() - 1 day`, per `packages/cli/src/import/window.ts`)
-- **Daily job decision (Human Decision 2026-12-06, B4):** **Reuse latest closed seeded day instead of daily cron.** Rather than installing a background `launchd` or GitHub Actions daily job, Checks B/C/D in H6a/H9 will select the most recent closed seeded day from `~/.local/state/hapsu-harness/ledger/seed-posthog.json` (starting with `2026-12-05`, readable from `2026-12-08` UTC onward for PostHog's retention window). `pnpm harness seed posthog` is run manually only when introducing a new generator version or adding fresh seeded days. *(Design §9.2 deviation recorded here and in `docs/work-plan.md`.)*
+- **Daily job decision (Human Decision 2026-12-06, B4):** **Reuse latest closed seeded day instead of daily cron.** Rather than installing a background `launchd` or GitHub Actions daily job, Checks B/C/D in H6a/H9 will select the most recent closed seeded day from `~/.local/state/hapsu-harness/ledger/seed-posthog.json` (starting with `2026-12-05`, readable from `2026-12-08` UTC onward for PostHog's retention window). `pnpm harness seed posthog` is run manually only when introducing a new generator version or adding fresh seeded days. *(Design §9.2 deviation recorded here and in `docs/issue-tracking.md`.)*
 
 ---
 

@@ -229,11 +229,10 @@ export function streamHttpProblems(initSource: string, provisionSource: string):
   return problems;
 }
 
-/** Instance names a section 7 bullet says not to modify, delete, or purge. */
-export function protectedNamesFromWorkPlan(markdown: string): string[] {
-  const section = markdown.split(/^## 7\./m)[1]?.split(/^## 8\./m)[0] ?? "";
+/** Instance names an account-resource bullet says not to modify, delete, or purge. */
+export function protectedNamesFromDocument(markdown: string): string[] {
   const names = new Set<string>();
-  for (const bullet of section.split(/\n(?=- )/)) {
+  for (const bullet of markdown.split(/\n(?=- )/)) {
     if (!/do not (?:modify|upgrade|delete|purge)/i.test(bullet)) continue;
     for (const hit of bullet.matchAll(/`(hapsu-[a-z0-9]+(?:-[a-z0-9]+)+)`/g)) {
       const name = hit[1];
@@ -243,12 +242,16 @@ export function protectedNamesFromWorkPlan(markdown: string): string[] {
   return [...names].sort();
 }
 
-export function protectedListProblems(workPlan: string, codeNames: readonly string[]): string[] {
-  const documented = protectedNamesFromWorkPlan(workPlan);
+export function protectedListProblems(
+  resources: string | readonly string[],
+  codeNames: readonly string[],
+): string[] {
+  const documented =
+    typeof resources === "string" ? protectedNamesFromDocument(resources) : [...resources].sort();
   const code = [...codeNames].sort();
   if (documented.join("\n") === code.join("\n")) return [];
   return [
-    `work-plan section 7 (${documented.join(", ") || "none"}) does not match the code list (${code.join(", ") || "none"})`,
+    `protected account resources (${documented.join(", ") || "none"}) does not match the code list (${code.join(", ") || "none"})`,
   ];
 }
 

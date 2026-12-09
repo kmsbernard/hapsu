@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { GATES_REL, parseGates } from "../src/issue-snapshot.ts";
 import {
   CORE_PUBLIC_FILES,
   DEPRECATED_MAINTAINER_APPROVAL_ALIAS,
@@ -12,7 +13,7 @@ import {
   labelApproves,
   MAINTAINER_APPROVAL_PATHS,
   type MergeGateResult,
-  maintainerApprovalForWorkPlan,
+  maintainerApprovalForGates,
   maintainerApprovalFromBase,
   maintainerApprovalWhenUnreadable,
   normalizeRepoPath,
@@ -20,7 +21,6 @@ import {
   reviewRecordPath,
   shaPrefixMatches,
 } from "../src/merge-gate.ts";
-import { readTaskRow, WORK_PLAN_REL } from "../src/spec-trace.ts";
 import { repoRoot } from "./repo.ts";
 
 const fixtureDir = path.join(repoRoot, "packages/checks/test/fixtures/merge-gate");
@@ -222,9 +222,9 @@ describe("contract paths", () => {
       }
     }
     expect([...seen].sort()).toEqual([
+      "packages/checks/src/issue-snapshot.ts",
       "packages/checks/src/merge-gate.ts",
       "packages/checks/src/pr-template.ts",
-      "packages/checks/src/spec-trace.ts",
     ]);
   });
 });
@@ -253,19 +253,22 @@ describe("a head that rewrites the gate", () => {
     expect(base.failures.map((failure) => failure.code)).toEqual(["contract-unapproved"]);
   });
 
-  it.each(GATE_CONTRACT_FILES)("%s unlabeled fails and labeled passes", (filename) => {
-    expect(
-      codesWith((fixture) => {
-        fixture.files = [{ filename }];
-      }),
-    ).toEqual(["contract-unapproved"]);
-    expect(
-      codesWith((fixture) => {
-        fixture.files = [{ filename }];
-        fixture.pull_request.labels = [{ name: "contract-approved:0123456" }];
-      }),
-    ).toEqual([]);
-  });
+  it.each(GATE_CONTRACT_FILES.filter((file) => file !== "docs/gates.json"))(
+    "%s unlabeled fails and labeled passes",
+    (filename) => {
+      expect(
+        codesWith((fixture) => {
+          fixture.files = [{ filename }];
+        }),
+      ).toEqual(["contract-unapproved"]);
+      expect(
+        codesWith((fixture) => {
+          fixture.files = [{ filename }];
+          fixture.pull_request.labels = [{ name: "contract-approved:0123456" }];
+        }),
+      ).toEqual([]);
+    },
+  );
 
   it("counts a rename away from the gate file", () => {
     expect(
@@ -318,6 +321,7 @@ const REASON_FILES = ["fixtures/rows-changelog.json", "harness/recording-waivers
 describe("maintainer approval", () => {
   it("lists the G2 schema tree, the M3 publish files, and the reason files", () => {
     expect([...MAINTAINER_APPROVAL_PATHS]).toEqual([
+      "docs/gates.json",
       "packages/schema/",
       ".github/workflows/release.yml",
       "packages/cli/package.json",
@@ -341,7 +345,7 @@ describe("maintainer approval", () => {
     ["harness/recording-waivers.json", ["maintainer-unapproved"]],
     ["fixtures/segment/web/page.json", []],
     ["harness/protocols/segment/index.ts", []],
-    ["docs/work-plan.md", []],
+    ["docs/gates.json", ["contract-unapproved", "maintainer-unapproved"]],
     ["docs/release-runbook.md", []],
     [".npmrc", []],
     ["package.json", []],
@@ -517,40 +521,19 @@ describe("maintainer approval", () => {
   });
 });
 
-const G2_OPEN = [
-  "| For | Action |",
-  "| --- | --- |",
-  "| G2 | Approve the freeze of the promoted columns |",
-  "| M3 | Approve publishing |",
-].join("\n");
-
-const G2_DONE = [
-  "| For | Action | Status |",
-  "| --- | --- | --- |",
-  "| G2 | Approve the freeze of the promoted columns | done |",
-  "| M3 | Approve publishing | pending |",
-].join("\n");
-
-const G2_MISSING = [
-  "| ID | Item | Status |",
-  "| --- | --- | --- |",
-  "| F7 | mixpanel value | in progress |",
-].join("\n");
-
-const G2_FENCED = ["```", "| G2 | done |", "```", "| F7 | mixpanel | in progress |"].join("\n");
-
-const G2_PROSE = ["| For | Action |", "| --- | --- |", "| G2 (human) | Approve the freeze |"].join(
-  "\n",
-);
-
-const G2_SHORT = "| G2 |";
+const G2_OPEN = '{"G2":"open"}';
+const G2_DONE = '{"G2":"done"}';
+const G2_MISSING = "{}";
+const G2_FENCED = '```json\n{"G2":"done"}\n```';
+const G2_PROSE = '{"G2":"approved"}';
+const G2_SHORT = "{";
 
 const SCHEMA_FILE = "packages/schema/tables/events.json";
 
 function gateForPlan(plan: string, patch: (fixture: LooseFixture) => void): MergeGateResult {
   const fixture = JSON.parse(JSON.stringify(load("pass-via-review.json"))) as LooseFixture;
   patch(fixture);
-  const approval = maintainerApprovalForWorkPlan(plan);
+  const approval = maintainerApprovalForGates(plan);
   return evaluateMergeGate(inputFromFixture(fixture), {
     maintainerPaths: approval.paths,
     g2Reason: approval.reason,
@@ -572,16 +555,17 @@ function schemaFixture(labels: readonly string[]): LooseFixture {
 
 describe("G2 status", () => {
   it("leaves schema off the maintainer list until the G2 row is done", () => {
-    const open = maintainerApprovalForWorkPlan(G2_OPEN);
+    const open = maintainerApprovalForGates(G2_OPEN);
     expect(open.reason).toBeNull();
     expect([...open.paths]).toEqual([
+      "docs/gates.json",
       ".github/workflows/release.yml",
       "packages/cli/package.json",
       "packages/cli/build.mjs",
       "fixtures/rows-changelog.json",
       "harness/recording-waivers.json",
     ]);
-    const done = maintainerApprovalForWorkPlan(G2_DONE);
+    const done = maintainerApprovalForGates(G2_DONE);
     expect(done.reason).toBeNull();
     expect([...done.paths]).toEqual([...MAINTAINER_APPROVAL_PATHS]);
   });
@@ -613,8 +597,8 @@ describe("G2 status", () => {
   });
 
   it.each([
-    ["missing", G2_MISSING, "No G2 task row"],
-    ["fenced", G2_FENCED, "No G2 task row"],
+    ["missing", G2_MISSING, "could not be parsed"],
+    ["fenced", G2_FENCED, "could not be parsed"],
     ["prose", G2_PROSE, "could not be parsed"],
     ["one cell", G2_SHORT, "could not be parsed"],
   ] as const)("fails closed when the G2 row is %s", (_name, plan, snippet) => {
@@ -632,7 +616,7 @@ describe("G2 status", () => {
     const approval = maintainerApprovalWhenUnreadable(new Error("ENOENT"));
     expect([...approval.paths]).toEqual([...MAINTAINER_APPROVAL_PATHS]);
     expect(approval.reason).toContain("Could not read");
-    expect(approval.reason).toContain(WORK_PLAN_REL);
+    expect(approval.reason).toContain(GATES_REL);
     expect(approval.reason).toContain("treating G2 as done");
     const fixture = JSON.parse(JSON.stringify(load("pass-via-review.json"))) as LooseFixture;
     withSchema(["contract-approved:0123456"])(fixture);
@@ -750,7 +734,7 @@ describe("G2 status", () => {
     const approval = maintainerApprovalFromBase({ base: null, head: G2_OPEN });
     expect(approval.paths).toContain("packages/schema/");
     expect(approval.reason).toContain("base");
-    expect(approval.reason).toContain(WORK_PLAN_REL);
+    expect(approval.reason).toContain(GATES_REL);
     expect(approval.reason).toContain("unavailable");
     expect(approval.reason).toContain("treating G2 as done");
     const result = evaluateMergeGate(
@@ -779,9 +763,9 @@ describe("G2 status", () => {
   });
 
   it("parses the repository G2 row as open or done", () => {
-    const markdown = readFileSync(path.join(repoRoot, WORK_PLAN_REL), "utf8");
-    const row = readTaskRow(markdown, "G2");
-    const approval = maintainerApprovalForWorkPlan(markdown);
+    const markdown = readFileSync(path.join(repoRoot, GATES_REL), "utf8");
+    const row = { state: parseGates(markdown).G2 };
+    const approval = maintainerApprovalForGates(markdown);
     expect(row.state === "open" || row.state === "done").toBe(true);
     expect(approval.reason).toBeNull();
     if (row.state === "open") {

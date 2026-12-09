@@ -10,7 +10,7 @@ name: Merge Gate
 # request cannot replace the workflow. The checkout below is only the base
 # SHA. Nothing from the head is checked out, installed, or executed. The
 # script reads changed files, the review record at the head, labels, and the
-# body through the GitHub API. G2 status is docs/work-plan.md at that same
+# body through the GitHub API. G2 status is docs/gates.json at that same
 # base SHA (HAPSU_BASE_SHA), also through the API.
 #
 # pull_request_review is not a trigger. That event's ref is the merge branch,
@@ -20,7 +20,7 @@ name: Merge Gate
 # labeled and unlabeled are included so a contract-approved label is judged
 # without another push. The review record is the working path. An APPROVED
 # review by another login stays in the check. There is no second GitHub
-# identity; that gap is on the G-07 row in docs/work-plan.md. The PM applies
+# identity; that gap is on the G-07 issue #106. The PM applies
 # or approves contract-approved for contract paths, including this file and
 # the gate script.
 #

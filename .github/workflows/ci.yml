@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  issues: read
 
 # A push, including every commit on main, gets its own group so an in-progress
 # run is never cancelled. Pull requests share a group per ref and cancel the
@@ -31,6 +32,10 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Verify changed issue snapshot rows against GitHub
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: pnpm harness issues snapshot --check --changed
       - run: pnpm --filter @hapsu/jobs build:stage
       - run: pnpm lint
       - run: pnpm typecheck

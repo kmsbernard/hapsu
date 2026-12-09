@@ -297,7 +297,13 @@ export async function runIssuesMigrate(
     stderr("Pass only one of --dry-run, --apply, or --rollback.\n");
     return 1;
   }
-  const workPlanPath = flagValue(args, "--work-plan") ?? path.join(cwd, "docs/work-plan.md");
+  const workPlanPath = flagValue(args, "--work-plan");
+  if (!workPlanPath) {
+    stderr(
+      "Migration is complete. Use issues snapshot; legacy migrate requires an explicit --work-plan PATH.\n",
+    );
+    return 1;
+  }
   const outPath = flagValue(args, "--out");
   let markdown: string;
   try {

@@ -2,11 +2,11 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { loadSnapshot } from "../src/issue-snapshot.ts";
 import {
   defectPinProblems,
   failingTestNames,
   type KnownDefectPin,
-  parseDefectRows,
   parsePins,
   plainTestNames,
 } from "../src/known-defects.ts";
@@ -16,7 +16,32 @@ function read(rel: string): string {
   return readFileSync(path.join(repoRoot, rel), "utf8");
 }
 
-const workPlan = read("docs/work-plan.md");
+const snapshot = loadSnapshot(repoRoot);
+const issueRows = snapshot.rows
+  .filter((row) => row.found)
+  .flatMap((row) =>
+    row.ids.map((id) => ({
+      id: row.kind === "decision" ? `decision:${id}` : id,
+      line: row.issue,
+      kind: row.kind === "defect" ? ("bullet" as const) : ("table" as const),
+      text: `Issue #${row.issue}`,
+      undecided: row.undecided,
+    })),
+  );
+// Legacy parser fixtures are synthetic; repository checks above use the issue snapshot.
+const workPlan = `| ID | Task | Spec | Remaining |
+|---|---|---|---|
+| M10 | quarantine | 6.2 | Found 2026-12-09 |
+| D14 | recipes | 6.5 | Found 2026-12-09 |
+
+| # | Topic | Stance |
+|---|---|---|
+| 16 | old events | Undecided. Found 2026-12-09 |
+| 17 | import | Undecided. Found 2026-12-09 |
+| 19 | classification | Undecided. Found 2026-12-09 |
+
+- **GDPR erasure of a shared anonymous ID depends on the order of the requests** (found 2026-12-09)
+`;
 const registry = parsePins(JSON.parse(read("packages/checks/known-defects.json")));
 
 function sourcesOf(pins: readonly KnownDefectPin[]): Map<string, string> {
@@ -39,16 +64,12 @@ const DEFECT_ROWS = [
 
 describe("known-defect rows", () => {
   it("reads the Found rows and the shared-anonymous-ID bullet from the work plan", () => {
-    expect(
-      parseDefectRows(workPlan)
-        .map((row) => row.id)
-        .sort(),
-    ).toEqual([...DEFECT_ROWS].sort());
+    expect(issueRows.map((row) => row.id).sort()).toEqual([...DEFECT_ROWS].sort());
   });
 
   it("maps every defect row to a pin whose test exists", () => {
     expect(registry.problems).toEqual([]);
-    expect(defectPinProblems(workPlan, registry.pins, sourcesOf(registry.pins))).toEqual([]);
+    expect(defectPinProblems(issueRows, registry.pins, sourcesOf(registry.pins))).toEqual([]);
   });
 });
 
@@ -102,10 +123,8 @@ describe("known-defect mapping mutations", () => {
   });
 
   it("fails when an undecided row is no longer Undecided", () => {
-    const from =
-      "| 16 | Events older than 30 days sent through an SDK or the HTTP API | — | Undecided.";
-    const to =
-      "| 16 | Events older than 30 days sent through an SDK or the HTTP API | — | Recorded.";
+    const from = "| 16 | old events | Undecided. Found";
+    const to = "| 16 | old events | Decided. Found";
     const mutated = workPlan.replace(from, to);
     expect(mutated).not.toBe(workPlan);
     const problems = defectPinProblems(mutated, pins, tests);

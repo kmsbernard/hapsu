@@ -56,6 +56,25 @@ function issueVerdicts(src: string): string[] {
 }
 
 describe("workflow fail-closed secrets and drift issues", () => {
+  it("checks changed issue rows in CI and all rows on the scheduled default-branch run", () => {
+    for (const [name, command] of [
+      ["ci.yml", "pnpm harness issues snapshot --check --changed"],
+      ["issue-snapshot.yml", "pnpm harness issues snapshot --check"],
+    ]) {
+      const { steps, raw } = workflow(name ?? "");
+      const doc = parse(raw);
+      expect(doc.permissions).toEqual({ contents: "read", issues: "read" });
+      const check = steps.find((step) => step.run === command);
+      expect(check?.env?.GITHUB_TOKEN).toBe(`\${{ github.token }}`);
+      expect(check).not.toHaveProperty("continue-on-error");
+      if (name === "issue-snapshot.yml") {
+        expect(doc.on.schedule.length).toBeGreaterThan(0);
+        expect(steps.find((step) => step.uses === "actions/checkout@v4")?.with).toEqual({
+          ref: "main",
+        });
+      }
+    }
+  });
   it("fails Check D and nightly E2E when secrets are empty", () => {
     for (const name of ["import-verify.yml", "nightly-e2e.yml"]) {
       const creds = workflow(name).steps.find((step) => step.id === "creds");
@@ -369,14 +388,14 @@ describe("workflow fail-closed secrets and drift issues", () => {
     expect(step?.env?.HAPSU_BASE_SHA).toBe(baseExpr);
     expect(step?.run ?? "").not.toContain("$" + "{{");
     expect(step?.run ?? "").not.toContain("git show");
-    expect(raw).toContain("docs/work-plan.md");
+    expect(raw).toContain("docs/gates.json");
     expect(raw).not.toMatch(/git show[^\n]*\$\{\{/);
 
     const script = readFileSync(path.join(repoRoot, "packages/checks/src/merge-gate.ts"), "utf8");
     expect(script).toContain("HAPSU_BASE_SHA");
     expect(script).toContain("fullBaseSha");
-    expect(script).toContain("/contents/$" + "{WORK_PLAN_REL}?ref=");
+    expect(script).toContain("/contents/$" + "{GATES_REL}?ref=");
     expect(script).toContain("maintainerApprovalFromBase");
-    expect(script).not.toMatch(/readFileSync\(path\.join\(root, WORK_PLAN_REL\)/);
+    expect(script).not.toMatch(/readFileSync\(path\.join\(root, GATES_REL\)/);
   });
 });
