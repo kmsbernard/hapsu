@@ -1,9 +1,10 @@
 // spec: 6.7.requirements
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import type { QuarantineQueryRequest, QuarantineStore } from "../../src/quarantine/index.ts";
 import type { QueryEngine } from "../../src/sql/engine.ts";
 import { guardSql } from "../../src/sql/guard.ts";
-import { parseEngineTimestamp } from "../../src/tools/get-status.ts";
+import { getStatusTool, parseEngineTimestamp } from "../../src/tools/get-status.ts";
 import { createToolRegistry, MAX_CELL_CHARS, toTsv } from "../../src/tools/index.ts";
 import { MAX_LINKED_IDS } from "../../src/tools/resolve-identity.ts";
 import { context, expectSuccess, fakeEngine, NOW, rowsResult } from "./helpers.ts";
@@ -267,6 +268,99 @@ describe("get_status", () => {
     expect(res.warnings[0]?.message).toContain("Segment has no historical importer in v0");
     expect(res.warnings[1]?.message).toContain("context.hapsu.sender_inferred = true");
     expect(res.warnings[2]?.message).toContain("unlisted sdk_name");
+  });
+
+  it("uses a single clock snapshot across SQL, metric windows, warnings, and quarantine when crossing UTC midnight", async () => {
+    const timestamps = [new Date("2026-11-29T23:59:59.999Z"), new Date("2026-11-30T00:00:00.000Z")];
+    let nowCalls = 0;
+    const advancingNow = () => timestamps[Math.min(nowCalls++, timestamps.length - 1)] as Date;
+
+    const engine = fakeEngine({
+      query: rowsResult(STATUS_COLUMNS, [
+        [
+          "events",
+          500,
+          "2026-01-01T00:00:00",
+          "2026-11-29T23:59:00.000000",
+          "2026-11-29T23:59:00",
+          4,
+          2,
+          3,
+          1,
+          5,
+          2,
+        ],
+        ["identity_edges", 0, null, null, null, null, null, null, null, null, null],
+      ]),
+    });
+    const quarantineRequests: QuarantineQueryRequest[] = [];
+    const quarantineStore: QuarantineStore = {
+      async query(req = {}) {
+        quarantineRequests.push(req);
+        return {
+          rows: [
+            {
+              day: "2026-11-23",
+              kind: "quarantined",
+              reason: "segment.missing_distinct_id",
+              count: 2,
+            },
+          ],
+          retention_days: 35,
+        };
+      },
+    };
+
+    const res = expectSuccess(
+      await getStatusTool.handler({}, context(engine, { now: advancingNow, quarantineStore })),
+    );
+
+    expect(nowCalls).toBe(1);
+    const sql = engine.queried[0] as string;
+    expect(sql).toContain("__ingest_ts >= TIMESTAMP '2025-11-22 00:00:00'");
+    expect(sql).not.toContain("2025-11-23 00:00:00");
+    expect(sql.match(/__ingest_ts >= TIMESTAMP '2026-11-23 00:00:00'/g)).toHaveLength(3);
+    expect(sql).not.toContain("2026-11-24 00:00:00");
+
+    expect(quarantineRequests).toEqual([{ since_day: "2026-10-26" }]);
+    expect(res.data).toMatchObject({
+      now: "2026-11-29T23:59:59.999Z",
+      reset_past: {
+        retained_rows: 4,
+        recent_7d_rows: 2,
+        recent_window_days: 7,
+        recent_since: "2026-11-23T00:00:00.000Z",
+      },
+      sender_inferred: {
+        retained_rows: 3,
+        recent_7d_rows: 1,
+        recent_window_days: 7,
+        recent_since: "2026-11-23T00:00:00.000Z",
+      },
+      unknown_sdk: {
+        retained_rows: 5,
+        recent_7d_rows: 2,
+        recent_window_days: 7,
+        recent_since: "2026-11-23T00:00:00.000Z",
+      },
+      quarantine: {
+        available: true,
+        window_since_day: "2026-10-26",
+        recent_since_day: "2026-11-23",
+        quarantined_total: 2,
+        recent_7d_quarantined: 2,
+      },
+    });
+    expect(res.warnings.map((w) => w.code)).toEqual([
+      "reset_past_events_present",
+      "sender_inferred_events_present",
+      "unknown_sdk_events_present",
+      "quarantined_events_present",
+    ]);
+    for (const warning of res.warnings.slice(0, 3)) {
+      expect(warning.message).toContain("since 2026-11-23T00:00:00.000Z");
+    }
+    expect(res.warnings[3]?.message).toContain("since 2026-11-23");
   });
 
   describe("executable SQL boundary checks for the 7-UTC-calendar-day reset_past, sender_inferred, and unknown_sdk windows", () => {

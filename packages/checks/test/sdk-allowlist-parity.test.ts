@@ -63,4 +63,29 @@ describe("MCP get_status KNOWN_SDK_NAMES parity with ingest adapters", () => {
     expect(match?.[1]).toBeTruthy();
     expect(knownSdkNamesFromMcp("revenuecat")).toEqual([match?.[1]]);
   });
+
+  // Pinned against docs/spec/6.2-adapter-layer.md (Mixpanel "Sender class") until the Mixpanel
+  // ingest adapter lands; switch to comparing the adapter's constants once implemented.
+  const MIXPANEL_SPEC_SDKS = [
+    "web",
+    "swift",
+    "iphone",
+    "android",
+    "react-native",
+    "python",
+  ] as const;
+
+  it("matches the exact 6 Mixpanel SDK names contracted in spec 6.2", () => {
+    expect(knownSdkNamesFromMcp("mixpanel").sort()).toEqual([...MIXPANEL_SPEC_SDKS].sort());
+  });
+
+  it.each(MIXPANEL_SPEC_SDKS)("includes contracted Mixpanel SDK %s from spec 6.2", (sdkName) => {
+    const specSrc = readFileSync(path.join(repoRoot, "docs/spec/6.2-adapter-layer.md"), "utf8");
+    const senderClassRow = specSrc
+      .split("\n")
+      .find((line) => line.startsWith("| **Sender class** |"));
+    expect(senderClassRow).toBeTruthy();
+    expect(senderClassRow).toContain(`\`${sdkName}\``);
+    expect(knownSdkNamesFromMcp("mixpanel")).toContain(sdkName);
+  });
 });

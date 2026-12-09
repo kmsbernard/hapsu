@@ -109,9 +109,12 @@ export function resetPastRecentSince(now: Date): Date {
 
 export const getStatusInput = z.strictObject({ project_id: projectIdField });
 
-export function getStatusSql(ctx: ToolContext, project: string | undefined): string {
+export function getStatusSql(
+  ctx: ToolContext,
+  project: string | undefined,
+  now: Date = ctx.now(),
+): string {
   // Whole UTC days back to the oldest partition the weekly TTL job may not have dropped yet.
-  const now = ctx.now();
   const since = sqlTimestamp(
     new Date(startOfUtcDay(now).getTime() - (TTL_DAYS + TTL_JOB_INTERVAL_DAYS) * DAY_MS),
   );
@@ -165,7 +168,7 @@ export const getStatusTool = defineTool({
   async handler(input, ctx) {
     const project = effectiveProject(input, ctx);
     const now = ctx.now();
-    const sql = getStatusSql(ctx, project);
+    const sql = getStatusSql(ctx, project, now);
     const [run, quarantineResult] = await Promise.all([
       runToolQuery("get_status", ctx, sql),
       readQuarantineStatus(ctx, project, now),
