@@ -1,10 +1,13 @@
 name: Main Health
 
-# Backstop (G-01). The latest commits on main each need a completed successful
-# `check` run. A missing, cancelled, or failed run fails the commits job, and
-# Ops Alert opens the ci-failure issue for this workflow. This workflow watches
-# Ops Alert, because workflow_run cannot watch the workflow that is running.
-# Drill runs (workflow_dispatch with simulate_failure) are ignored.
+# Backstop (G-01). The alarm follows the latest completed `check` on main.
+# A red commit followed by a green check on a newer main commit counts as
+# recovered. The alarm stays red while the latest completed commit is red.
+# A run still in progress for under 15 minutes keeps that last completed
+# state. Ops Alert opens the ci-failure issue for this workflow. This
+# workflow watches Ops Alert, because workflow_run cannot watch the workflow
+# that is running. Drill runs (workflow_dispatch with simulate_failure) are
+# ignored.
 
 on:
   push:
