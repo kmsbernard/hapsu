@@ -1,0 +1,10 @@
+[
+  {
+    "id": "minsik-approved",
+    "label": "minsik-approved:",
+    "review_field": "minsik_approved",
+    "reason": "Open pull requests may still carry the previous approval label and field.",
+    "task": "G-07",
+    "expires_when": "all open PRs migrated to maintainer-approved; remove in the follow-up PR"
+  }
+]

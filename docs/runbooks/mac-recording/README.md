@@ -17,11 +17,11 @@ It commits only:
 - deletions of lines in [harness/reencoded-wire.json](../../../harness/reencoded-wire.json) that name fixtures this session replaced
 - the run report under `poc/5/rn-recorder/results/runs/<run-id>/report.md`
 
-It does not open a pull request. The engineer bot Mul opens it. It does not merge. The PM merges when CI is green and the diff stays inside that commit scope (brief amendment 15).
+It does not open a pull request. The implementer agent opens it. It does not merge. The PM merges when CI is green and the diff stays inside that commit scope (brief amendment 15).
 
 It does not edit fixtures by hand. It does not pass `--reason` to `pnpm harness rows update`. It does not edit [harness/core](../../../harness/core) or any other harness file besides the reencoded-wire deletions above.
 
-It does not message the PM or Minsik. When it needs a person or an approval, it stops and writes the request in the run report. Mul relays the report and brings the answer back in a later prompt. The way to stop is in [approvals.md](./approvals.md).
+It does not message the PM or Minsik. When it needs a person or an approval, it stops and writes the request in the run report. The implementer agent relays the report and brings the answer back in a later prompt. The way to stop is in [approvals.md](./approvals.md).
 
 ## Decisions the agent follows
 
@@ -30,13 +30,13 @@ It does not message the PM or Minsik. When it needs a person or an approval, it 
 | Q1 retention | A simulator or emulator recording is a device recording. Keep only the latest recording for that sender. |
 | Q2 simulator fields | IDFA and other ad IDs, push tokens, StoreKit purchases, Play Billing purchases, real network-type changes, and OS-level background timing stay constructed, with a waiver. The agent does not invent those fields. |
 | Q3 session replay | Waived. Do not record PostHog session replay or a `$snapshot` payload, and do not install a replay plugin. |
-| Q4 Segment 2.20.5 | If the legacy sender will not build, waive it. Do not drop the pin and do not delete the fixtures. Waiver text belongs to the PM (brief amendment 15). |
+| Q4 Segment 2.20.5 | If the legacy sender will not build, waive it. Do not drop the pin and do not delete the fixtures. A maintainer approves the waiver text (brief amendment 15). |
 | Q6 drift candidates | Record a candidate when the weekly drift job reports a new SDK version. Do not keep a private weekly schedule and do not decide that a version is new by querying the registry yourself. |
-| Q7 git | Worktree, branch name above, commit scope above, secret scan, push with existing `gh`. Mul opens the PR. The agent never merges. |
+| Q7 git | Worktree, branch name above, commit scope above, secret scan, push with existing `gh`. The implementer agent opens the PR. The agent never merges. |
 | Q8 and Q9 RevenueCat | Throwaway project. Start from the dashboard "send test event". Confirm the account is on Pro before relying on webhooks. Project creation, API keys, the tunnel, and anything that costs money wait for approval. |
 | Cost approval | The PM, while the hapsu total stays at or under $100/month. Above $100/month, Minsik Kim first (brief amendment 15). The request states the expected cost. |
 | Tool installs and the `claude -p` allowlist | The PM, including the first real run of Node and pnpm bootstrap (brief amendment 15). |
-| Golden-row reasons, waivers, harness/core review | The PM reviews and merges them (brief amendment 15). |
+| Golden-row reasons and waiver reasons | A maintainer approves them (brief amendment 15). A harness/core change stays a PM review and merge. |
 | Merges | The PM, when CI is green and the scope matches (brief amendment 15). |
 
 Q5 (whether `NATIVE_UPDATE_DUE` opens an issue) and Q10 (a `host` field on senders) are not this agent's decision.

@@ -3,17 +3,18 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   CORE_PUBLIC_FILES,
+  DEPRECATED_MAINTAINER_APPROVAL_ALIAS,
   evaluateMergeGate,
   fullBaseSha,
   GATE_CONTRACT_FILES,
   inputFromFixture,
   isContractPath,
   labelApproves,
+  MAINTAINER_APPROVAL_PATHS,
   type MergeGateResult,
-  MINSIK_APPROVAL_PATHS,
-  minsikApprovalForWorkPlan,
-  minsikApprovalFromBase,
-  minsikApprovalWhenUnreadable,
+  maintainerApprovalForWorkPlan,
+  maintainerApprovalFromBase,
+  maintainerApprovalWhenUnreadable,
   normalizeRepoPath,
   pullNumberFromEvent,
   reviewRecordPath,
@@ -41,10 +42,10 @@ const EXPECTED: Readonly<
   // which passes work-plan fixtures rather than docs/work-plan.md.
   // The three contract fixtures that are only about the contract gate use
   // packages/core/src/index.ts. A schema file on the catalog without
-  // minsik-approved fails both gates, including after a record follow-up.
+  // maintainer-approved fails both gates, including after a record follow-up.
   "contract-without-approval.json": {
     ok: false,
-    codes: ["contract-unapproved", "minsik-unapproved"],
+    codes: ["contract-unapproved", "maintainer-unapproved"],
   },
   "contract-with-approval.json": { ok: true, codes: [] },
   "contract-with-trailer.json": { ok: true, codes: [] },
@@ -54,7 +55,7 @@ const EXPECTED: Readonly<
   "record-diverged.json": { ok: false, codes: ["review-record-diverged"] },
   "record-followup-needs-contract.json": {
     ok: false,
-    codes: ["contract-unapproved", "minsik-unapproved"],
+    codes: ["contract-unapproved", "maintainer-unapproved"],
   },
   "review-overrides-bad-record.json": { ok: true, codes: [] },
 };
@@ -171,7 +172,7 @@ describe("contract paths", () => {
       path.join(repoRoot, "packages/checks/src/merge-gate.ts"),
       "utf8",
     );
-    expect(gateSource).toContain("export const MINSIK_APPROVAL_PATHS");
+    expect(gateSource).toContain("export const MAINTAINER_APPROVAL_PATHS");
     expect(gateSource).toContain("export const GATE_CONTRACT_FILES");
     expect(gateSource).toContain("export function isContractPath");
 
@@ -293,36 +294,53 @@ interface LooseFixture {
   review_record: string | null;
 }
 
-function codesWith(
+function resultWith(
   patch: (fixture: LooseFixture) => void,
-  minsikPaths?: readonly string[],
-): string[] {
+  maintainerPaths?: readonly string[],
+): MergeGateResult {
   const fixture = JSON.parse(JSON.stringify(load("pass-via-review.json"))) as LooseFixture;
   patch(fixture);
-  const result = evaluateMergeGate(
+  return evaluateMergeGate(
     inputFromFixture(fixture),
-    minsikPaths === undefined ? {} : { minsikPaths },
+    maintainerPaths === undefined ? {} : { maintainerPaths },
   );
-  return result.failures.map((failure) => failure.code);
 }
 
-describe("minsik approval", () => {
-  it("lists the G2 schema tree and the M3 publish files", () => {
-    expect([...MINSIK_APPROVAL_PATHS]).toEqual([
+function codesWith(
+  patch: (fixture: LooseFixture) => void,
+  maintainerPaths?: readonly string[],
+): string[] {
+  return resultWith(patch, maintainerPaths).failures.map((failure) => failure.code);
+}
+
+const REASON_FILES = ["fixtures/rows-changelog.json", "harness/recording-waivers.json"] as const;
+
+describe("maintainer approval", () => {
+  it("lists the G2 schema tree, the M3 publish files, and the reason files", () => {
+    expect([...MAINTAINER_APPROVAL_PATHS]).toEqual([
       "packages/schema/",
       ".github/workflows/release.yml",
       "packages/cli/package.json",
       "packages/cli/build.mjs",
+      "fixtures/rows-changelog.json",
+      "harness/recording-waivers.json",
     ]);
   });
 
   it.each([
-    ["packages/schema/tables/events.json", ["contract-unapproved", "minsik-unapproved"]],
-    ["packages/schema/streams/events.schema.json", ["contract-unapproved", "minsik-unapproved"]],
-    ["packages/schema/src/index.ts", ["contract-unapproved", "minsik-unapproved"]],
-    [".github/workflows/release.yml", ["minsik-unapproved"]],
-    ["packages/cli/package.json", ["minsik-unapproved"]],
-    ["packages/cli/build.mjs", ["minsik-unapproved"]],
+    ["packages/schema/tables/events.json", ["contract-unapproved", "maintainer-unapproved"]],
+    [
+      "packages/schema/streams/events.schema.json",
+      ["contract-unapproved", "maintainer-unapproved"],
+    ],
+    ["packages/schema/src/index.ts", ["contract-unapproved", "maintainer-unapproved"]],
+    [".github/workflows/release.yml", ["maintainer-unapproved"]],
+    ["packages/cli/package.json", ["maintainer-unapproved"]],
+    ["packages/cli/build.mjs", ["maintainer-unapproved"]],
+    ["fixtures/rows-changelog.json", ["maintainer-unapproved"]],
+    ["harness/recording-waivers.json", ["maintainer-unapproved"]],
+    ["fixtures/segment/web/page.json", []],
+    ["harness/protocols/segment/index.ts", []],
     ["docs/work-plan.md", []],
     ["docs/release-runbook.md", []],
     [".npmrc", []],
@@ -332,7 +350,7 @@ describe("minsik approval", () => {
     ["packages/cli/src/bin.ts", []],
     ["packages/schema-other/tables/events.json", []],
     [".github/workflows/ci.yml", []],
-  ] as const)("%s without minsik-approved -> %j", (filename, expected) => {
+  ] as const)("%s without maintainer-approved -> %j", (filename, expected) => {
     expect(
       codesWith((fixture) => {
         fixture.files = [{ filename }];
@@ -340,11 +358,11 @@ describe("minsik approval", () => {
     ).toEqual([...expected]);
   });
 
-  it("passes a schema path when minsik-approved and the other conditions are met", () => {
+  it("passes a schema path when maintainer-approved and the other conditions are met", () => {
     expect(
       codesWith((fixture) => {
         fixture.files = [{ filename: "packages/schema/tables/events.json" }];
-        fixture.pull_request.labels = [{ name: "minsik-approved:0123456" }];
+        fixture.pull_request.labels = [{ name: "maintainer-approved:0123456" }];
       }),
     ).toEqual(["contract-unapproved"]);
 
@@ -352,7 +370,7 @@ describe("minsik approval", () => {
       codesWith((fixture) => {
         fixture.files = [{ filename: "packages/schema/tables/events.json" }];
         fixture.pull_request.labels = [
-          { name: "minsik-approved:0123456" },
+          { name: "maintainer-approved:0123456" },
           { name: "contract-approved:0123456" },
         ];
       }),
@@ -364,12 +382,12 @@ describe("minsik approval", () => {
       codesWith((fixture) => {
         fixture.files = [{ filename: "stand-in/g2.txt" }];
       }, STAND_IN),
-    ).toEqual(["minsik-unapproved"]);
+    ).toEqual(["maintainer-unapproved"]);
 
     expect(
       codesWith((fixture) => {
         fixture.files = [{ filename: "stand-in/g2.txt" }];
-        fixture.pull_request.labels = [{ name: "minsik-approved:0123456" }];
+        fixture.pull_request.labels = [{ name: "maintainer-approved:0123456" }];
       }, STAND_IN),
     ).toEqual([]);
 
@@ -377,16 +395,17 @@ describe("minsik approval", () => {
       codesWith((fixture) => {
         fixture.files = [{ filename: "stand-in/g2.txt" }];
         fixture.review_record =
-          '---\nminsik_approved: "Minsik: go, https://example.com/approval"\n---\n';
+          '---\nmaintainer_approved: "approved, https://example.com/approval"\n---\n';
       }, STAND_IN),
     ).toEqual([]);
   });
 
   it.each([
-    ["minsik-approved:012345", ["minsik-unapproved"]],
-    ["minsik-approved:fedcba9", ["minsik-unapproved"]],
-    ["MINSIK-APPROVED:0123456", []],
-    ["contract-approved:0123456", ["minsik-unapproved"]],
+    ["maintainer-approved:012345", ["maintainer-unapproved"]],
+    ["maintainer-approved:fedcba9", ["maintainer-unapproved"]],
+    ["MAINTAINER-APPROVED:0123456", []],
+    ["contract-approved:0123456", ["maintainer-unapproved"]],
+    ["minsik-approved:012345", ["maintainer-unapproved"]],
   ] as const)("label %j -> %j", (label, expected) => {
     expect(
       codesWith((fixture) => {
@@ -400,9 +419,9 @@ describe("minsik approval", () => {
     expect(
       codesWith((fixture) => {
         fixture.files = [{ filename: "stand-in/g2.txt" }];
-        fixture.review_record = '---\nminsik_approved: "   "\n---\n';
+        fixture.review_record = '---\nmaintainer_approved: "   "\n---\n';
       }, STAND_IN),
-    ).toEqual(["minsik-unapproved"]);
+    ).toEqual(["maintainer-unapproved"]);
 
     expect(
       codesWith((fixture) => {
@@ -416,7 +435,7 @@ describe("minsik approval", () => {
       codesWith((fixture) => {
         fixture.files = [{ filename: "docs/elsewhere.txt", previous_filename: "stand-in/g2.txt" }];
       }, STAND_IN),
-    ).toEqual(["minsik-unapproved"]);
+    ).toEqual(["maintainer-unapproved"]);
 
     expect(
       codesWith(
@@ -425,7 +444,7 @@ describe("minsik approval", () => {
         },
         ["stand-in/"],
       ),
-    ).toEqual(["minsik-unapproved"]);
+    ).toEqual(["maintainer-unapproved"]);
 
     expect(
       codesWith(
@@ -435,6 +454,66 @@ describe("minsik approval", () => {
         ["stand-in/"],
       ),
     ).toEqual([]);
+  });
+
+  it("accepts the deprecated label and review field, and prints a notice", () => {
+    const byLabel = resultWith((fixture) => {
+      fixture.files = [{ filename: "stand-in/g2.txt" }];
+      fixture.pull_request.labels = [{ name: "minsik-approved:0123456" }];
+    }, STAND_IN);
+    expect(byLabel.ok).toBe(true);
+    expect(byLabel.notices).toHaveLength(1);
+    expect(byLabel.notices[0]).toContain(DEPRECATED_MAINTAINER_APPROVAL_ALIAS.label);
+    expect(byLabel.notices[0]).toContain(DEPRECATED_MAINTAINER_APPROVAL_ALIAS.reviewField);
+    expect(byLabel.notices[0]).toContain("Removed after the transition");
+
+    const byQuote = resultWith((fixture) => {
+      fixture.files = [{ filename: "stand-in/g2.txt" }];
+      fixture.review_record = '---\nminsik_approved: "approved"\n---\n';
+    }, STAND_IN);
+    expect(byQuote.ok).toBe(true);
+    expect(byQuote.notices).toEqual(byLabel.notices);
+
+    const both = resultWith((fixture) => {
+      fixture.files = [{ filename: "stand-in/g2.txt" }];
+      fixture.pull_request.labels = [
+        { name: "maintainer-approved:0123456" },
+        { name: "MINSIK-APPROVED:0123456" },
+      ];
+    }, STAND_IN);
+    expect(both.ok).toBe(true);
+    expect(both.notices).toEqual(byLabel.notices);
+  });
+
+  it("ignores a blank deprecated quote and does not treat it as used", () => {
+    const result = resultWith((fixture) => {
+      fixture.files = [{ filename: "stand-in/g2.txt" }];
+      fixture.review_record = '---\nminsik_approved: "   "\n---\n';
+    }, STAND_IN);
+    expect(result.failures.map((failure) => failure.code)).toEqual(["maintainer-unapproved"]);
+    expect(result.notices).toEqual([]);
+  });
+
+  it("registers the deprecated alias once, with an owning task and an expiry", () => {
+    const registry = JSON.parse(
+      readFileSync(path.join(repoRoot, "packages/checks/approval-aliases.json"), "utf8"),
+    ) as unknown;
+    expect(registry).toEqual([
+      {
+        id: "minsik-approved",
+        label: DEPRECATED_MAINTAINER_APPROVAL_ALIAS.label,
+        review_field: DEPRECATED_MAINTAINER_APPROVAL_ALIAS.reviewField,
+        reason: "Open pull requests may still carry the previous approval label and field.",
+        task: "G-07",
+        expires_when: "all open PRs migrated to maintainer-approved; remove in the follow-up PR",
+      },
+    ]);
+    const gateSource = readFileSync(
+      path.join(repoRoot, "packages/checks/src/merge-gate.ts"),
+      "utf8",
+    );
+    expect(gateSource).toContain("Removed after the transition");
+    expect(gateSource).toContain("export const DEPRECATED_MAINTAINER_APPROVAL_ALIAS");
   });
 });
 
@@ -471,9 +550,9 @@ const SCHEMA_FILE = "packages/schema/tables/events.json";
 function gateForPlan(plan: string, patch: (fixture: LooseFixture) => void): MergeGateResult {
   const fixture = JSON.parse(JSON.stringify(load("pass-via-review.json"))) as LooseFixture;
   patch(fixture);
-  const approval = minsikApprovalForWorkPlan(plan);
+  const approval = maintainerApprovalForWorkPlan(plan);
   return evaluateMergeGate(inputFromFixture(fixture), {
-    minsikPaths: approval.paths,
+    maintainerPaths: approval.paths,
     g2Reason: approval.reason,
   });
 }
@@ -492,17 +571,19 @@ function schemaFixture(labels: readonly string[]): LooseFixture {
 }
 
 describe("G2 status", () => {
-  it("leaves schema off the Minsik list until the G2 row is done", () => {
-    const open = minsikApprovalForWorkPlan(G2_OPEN);
+  it("leaves schema off the maintainer list until the G2 row is done", () => {
+    const open = maintainerApprovalForWorkPlan(G2_OPEN);
     expect(open.reason).toBeNull();
     expect([...open.paths]).toEqual([
       ".github/workflows/release.yml",
       "packages/cli/package.json",
       "packages/cli/build.mjs",
+      "fixtures/rows-changelog.json",
+      "harness/recording-waivers.json",
     ]);
-    const done = minsikApprovalForWorkPlan(G2_DONE);
+    const done = maintainerApprovalForWorkPlan(G2_DONE);
     expect(done.reason).toBeNull();
-    expect([...done.paths]).toEqual([...MINSIK_APPROVAL_PATHS]);
+    expect([...done.paths]).toEqual([...MAINTAINER_APPROVAL_PATHS]);
   });
 
   it("passes a schema change with contract-approved while G2 is open", () => {
@@ -516,15 +597,15 @@ describe("G2 status", () => {
     expect(fail.failures.map((failure) => failure.code)).toEqual(["contract-unapproved"]);
   });
 
-  it("requires minsik-approved for schema once G2 is done", () => {
+  it("requires maintainer-approved for schema once G2 is done", () => {
     const contractOnly = gateForPlan(G2_DONE, withSchema(["contract-approved:0123456"]));
     expect(contractOnly.ok).toBe(false);
-    expect(contractOnly.failures.map((failure) => failure.code)).toEqual(["minsik-unapproved"]);
+    expect(contractOnly.failures.map((failure) => failure.code)).toEqual(["maintainer-unapproved"]);
     expect(contractOnly.failures[0]?.detail).not.toContain("treating G2 as done");
 
     const pass = gateForPlan(
       G2_DONE,
-      withSchema(["minsik-approved:0123456", "contract-approved:0123456"]),
+      withSchema(["maintainer-approved:0123456", "contract-approved:0123456"]),
     );
     expect(pass.ok).toBe(true);
     expect(pass.failures).toEqual([]);
@@ -539,7 +620,7 @@ describe("G2 status", () => {
   ] as const)("fails closed when the G2 row is %s", (_name, plan, snippet) => {
     const result = gateForPlan(plan, withSchema(["contract-approved:0123456"]));
     expect(result.ok).toBe(false);
-    expect(result.failures.map((failure) => failure.code)).toEqual(["minsik-unapproved"]);
+    expect(result.failures.map((failure) => failure.code)).toEqual(["maintainer-unapproved"]);
     const detail = result.failures[0]?.detail ?? "";
     expect(detail).toContain(snippet);
     expect(detail).toContain("treating G2 as done");
@@ -547,19 +628,19 @@ describe("G2 status", () => {
     expect(result.notes[0]).toContain(snippet);
   });
 
-  it("reports an unreadable work plan and still requires minsik-approved", () => {
-    const approval = minsikApprovalWhenUnreadable(new Error("ENOENT"));
-    expect([...approval.paths]).toEqual([...MINSIK_APPROVAL_PATHS]);
+  it("reports an unreadable work plan and still requires maintainer-approved", () => {
+    const approval = maintainerApprovalWhenUnreadable(new Error("ENOENT"));
+    expect([...approval.paths]).toEqual([...MAINTAINER_APPROVAL_PATHS]);
     expect(approval.reason).toContain("Could not read");
     expect(approval.reason).toContain(WORK_PLAN_REL);
     expect(approval.reason).toContain("treating G2 as done");
     const fixture = JSON.parse(JSON.stringify(load("pass-via-review.json"))) as LooseFixture;
     withSchema(["contract-approved:0123456"])(fixture);
     const result = evaluateMergeGate(inputFromFixture(fixture), {
-      minsikPaths: approval.paths,
+      maintainerPaths: approval.paths,
       g2Reason: approval.reason,
     });
-    expect(result.failures.map((failure) => failure.code)).toEqual(["minsik-unapproved"]);
+    expect(result.failures.map((failure) => failure.code)).toEqual(["maintainer-unapproved"]);
     expect(result.failures[0]?.detail).toContain("Could not read");
     expect(result.notes).toEqual([approval.reason]);
   });
@@ -567,43 +648,97 @@ describe("G2 status", () => {
   it("keeps the reason when a fail-closed schema change is otherwise approved", () => {
     const result = gateForPlan(
       G2_PROSE,
-      withSchema(["minsik-approved:0123456", "contract-approved:0123456"]),
+      withSchema(["maintainer-approved:0123456", "contract-approved:0123456"]),
     );
     expect(result.ok).toBe(true);
     expect(result.notes[0]).toContain("could not be parsed");
     expect(result.notes[0]).toContain("treating G2 as done");
   });
 
-  it.each([G2_OPEN, G2_DONE] as const)("requires minsik-approved for release.yml", (plan) => {
+  it.each([G2_OPEN, G2_DONE] as const)("requires maintainer-approved for release.yml", (plan) => {
     const result = gateForPlan(plan, (fixture) => {
       fixture.files = [{ filename: ".github/workflows/release.yml" }];
     });
-    expect(result.failures.map((failure) => failure.code)).toEqual(["minsik-unapproved"]);
+    expect(result.failures.map((failure) => failure.code)).toEqual(["maintainer-unapproved"]);
   });
 
-  it("requires minsik-approved when the base has G2 done and the head un-marks it", () => {
-    const approval = minsikApprovalFromBase({ base: G2_DONE, head: G2_OPEN });
+  it.each(REASON_FILES)("%s requires maintainer-approved before and after G2", (filename) => {
+    for (const plan of [G2_OPEN, G2_DONE]) {
+      const missing = gateForPlan(plan, (fixture) => {
+        fixture.files = [{ filename }];
+      });
+      expect(missing.failures.map((failure) => failure.code)).toEqual(["maintainer-unapproved"]);
+      expect(missing.notices).toEqual([]);
+
+      const labeled = gateForPlan(plan, (fixture) => {
+        fixture.files = [{ filename }];
+        fixture.pull_request.labels = [{ name: "maintainer-approved:0123456" }];
+      });
+      expect(labeled.ok).toBe(true);
+      expect(labeled.notices).toEqual([]);
+
+      const aliased = gateForPlan(plan, (fixture) => {
+        fixture.files = [{ filename }];
+        fixture.pull_request.labels = [{ name: "minsik-approved:0123456" }];
+      });
+      expect(aliased.ok).toBe(true);
+      expect(aliased.failures).toEqual([]);
+      expect(aliased.notices).toHaveLength(1);
+    }
+  });
+
+  it.each(REASON_FILES)("a rename into or out of %s is gated before and after G2", (filename) => {
+    for (const plan of [G2_OPEN, G2_DONE]) {
+      const out = gateForPlan(plan, (fixture) => {
+        fixture.files = [{ filename: "docs/moved.txt", previous_filename: filename }];
+      });
+      expect(out.failures.map((failure) => failure.code)).toEqual(["maintainer-unapproved"]);
+
+      const into = gateForPlan(plan, (fixture) => {
+        fixture.files = [{ filename, previous_filename: "docs/moved.txt" }];
+      });
+      expect(into.failures.map((failure) => failure.code)).toEqual(["maintainer-unapproved"]);
+    }
+  });
+
+  it("does not gate an unrelated fixtures or harness protocol edit", () => {
+    for (const filename of [
+      "fixtures/segment/web/page.json",
+      "harness/protocols/segment/index.ts",
+    ]) {
+      for (const plan of [G2_OPEN, G2_DONE]) {
+        const result = gateForPlan(plan, (fixture) => {
+          fixture.files = [{ filename }];
+        });
+        expect(result.ok).toBe(true);
+        expect(result.notices).toEqual([]);
+      }
+    }
+  });
+
+  it("requires maintainer-approved when the base has G2 done and the head un-marks it", () => {
+    const approval = maintainerApprovalFromBase({ base: G2_DONE, head: G2_OPEN });
     expect(approval.reason).toBeNull();
     expect(approval.paths).toContain("packages/schema/");
     const result = evaluateMergeGate(
       inputFromFixture(schemaFixture(["contract-approved:0123456"])),
       {
-        minsikPaths: approval.paths,
+        maintainerPaths: approval.paths,
         g2Reason: approval.reason,
       },
     );
     expect(result.ok).toBe(false);
-    expect(result.failures.map((failure) => failure.code)).toEqual(["minsik-unapproved"]);
+    expect(result.failures.map((failure) => failure.code)).toEqual(["maintainer-unapproved"]);
   });
 
   it("accepts contract-approved when the base has G2 open and the head marks it done", () => {
-    const approval = minsikApprovalFromBase({ base: G2_OPEN, head: G2_DONE });
+    const approval = maintainerApprovalFromBase({ base: G2_OPEN, head: G2_DONE });
     expect(approval.reason).toBeNull();
     expect(approval.paths).not.toContain("packages/schema/");
     const result = evaluateMergeGate(
       inputFromFixture(schemaFixture(["contract-approved:0123456"])),
       {
-        minsikPaths: approval.paths,
+        maintainerPaths: approval.paths,
         g2Reason: approval.reason,
       },
     );
@@ -612,7 +747,7 @@ describe("G2 status", () => {
   });
 
   it("fails closed when the base work plan is unavailable", () => {
-    const approval = minsikApprovalFromBase({ base: null, head: G2_OPEN });
+    const approval = maintainerApprovalFromBase({ base: null, head: G2_OPEN });
     expect(approval.paths).toContain("packages/schema/");
     expect(approval.reason).toContain("base");
     expect(approval.reason).toContain(WORK_PLAN_REL);
@@ -621,12 +756,12 @@ describe("G2 status", () => {
     const result = evaluateMergeGate(
       inputFromFixture(schemaFixture(["contract-approved:0123456"])),
       {
-        minsikPaths: approval.paths,
+        maintainerPaths: approval.paths,
         g2Reason: approval.reason,
       },
     );
     expect(result.ok).toBe(false);
-    expect(result.failures.map((failure) => failure.code)).toEqual(["minsik-unapproved"]);
+    expect(result.failures.map((failure) => failure.code)).toEqual(["maintainer-unapproved"]);
     expect(result.failures[0]?.detail).toContain("unavailable");
     expect(result.notes).toEqual([approval.reason]);
   });
@@ -646,7 +781,7 @@ describe("G2 status", () => {
   it("parses the repository G2 row as open or done", () => {
     const markdown = readFileSync(path.join(repoRoot, WORK_PLAN_REL), "utf8");
     const row = readTaskRow(markdown, "G2");
-    const approval = minsikApprovalForWorkPlan(markdown);
+    const approval = maintainerApprovalForWorkPlan(markdown);
     expect(row.state === "open" || row.state === "done").toBe(true);
     expect(approval.reason).toBeNull();
     if (row.state === "open") {

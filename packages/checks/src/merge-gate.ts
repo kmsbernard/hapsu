@@ -32,7 +32,7 @@
  *   (src/index.ts and the modules it re-exports; src/webcrypto.ts is not
  *   exported), harness/core/ (index.ts re-exports every module there), and
  *   GATE_CONTRACT_FILES. That list is this file (isContractPath,
- *   GATE_CONTRACT_FILES, and MINSIK_APPROVAL_PATHS), the workflow, CODEOWNERS,
+ *   GATE_CONTRACT_FILES, and MAINTAINER_APPROVAL_PATHS), the workflow, CODEOWNERS,
  *   and every module this file imports (pr-template.ts for the template,
  *   spec-trace.ts for the G2 readTaskRow read). Approval looks at the pull
  *   request file list, including a rename's old path. The review-record
@@ -47,19 +47,24 @@
  * - The PM applies or approves contract-approved when a contract path changes.
  *   Today every agent pushes as kmsbernard, so the label or trailer proves
  *   intent was recorded, not a second identity. The same gap is on the G-07 row.
- * - Minsik approval is a minsik-approved label or a minsik_approved quote on
- *   the review record. MINSIK_APPROVAL_PATHS lists the G2 schema tree
- *   (packages/schema/; brief stream-schema decision, work plan §2) and the M3
- *   publish files (.github/workflows/release.yml, packages/cli/package.json,
- *   packages/cli/build.mjs; work plan §3 and §5). packages/schema/ is on the
- *   active list only once G2 status on the base branch is done. That status
- *   is readTaskRow on docs/work-plan.md at the pull request base SHA
- *   (HAPSU_BASE_SHA, fetched through the contents API). The head checkout is
- *   not consulted, and the SHA is never passed to a shell. Until then schema
- *   stays a contract path and needs contract-approved. The three M3 paths
- *   are unconditional. A missing, unparseable, or unreadable base row is
- *   treated as done, and the reason is included in the gate output. There
- *   is no separate flag.
+ * - Maintainer approval is a maintainer-approved label or a maintainer_approved
+ *   quote on the review record. MAINTAINER_APPROVAL_PATHS lists the G2 schema
+ *   tree (packages/schema/; brief stream-schema decision, work plan §2), the
+ *   M3 publish files (.github/workflows/release.yml, packages/cli/package.json,
+ *   packages/cli/build.mjs; work plan §3 and §5), fixtures/rows-changelog.json
+ *   (golden-row reasons), and harness/recording-waivers.json (recording-waiver
+ *   reasons). packages/schema/ is on the active list only once G2 status on
+ *   the base branch is done. That status is readTaskRow on docs/work-plan.md
+ *   at the pull request base SHA (HAPSU_BASE_SHA, fetched through the contents
+ *   API). The head checkout is not consulted, and the SHA is never passed to
+ *   a shell. Until then schema stays a contract path and needs
+ *   contract-approved. The M3 paths and the two reason files are
+ *   unconditional. A missing, unparseable, or unreadable base row is treated
+ *   as done, and the reason is included in the gate output. There is no
+ *   separate flag. The label minsik-approved and the review field
+ *   minsik_approved are deprecated aliases (DEPRECATED_MAINTAINER_APPROVAL_ALIAS).
+ *   They still pass, and the gate prints a deprecation notice. They are
+ *   removed after the transition.
  * - Template sections are ATX headings with the required names. HTML comments
  *   are not content. The word None is content.
  */
@@ -83,7 +88,7 @@ export const CORE_PUBLIC_FILES = [
 
 /**
  * Exact paths that need contract-approved because they are the gate.
- * This file defines isContractPath, this list, and MINSIK_APPROVAL_PATHS.
+ * This file defines isContractPath, this list, and MAINTAINER_APPROVAL_PATHS.
  * The workflow is the job that runs the gate. CODEOWNERS is the other copy
  * of the contract set. The remaining entries are the local modules this file
  * imports. An entry is one path, not a directory.
@@ -98,14 +103,35 @@ export const GATE_CONTRACT_FILES = [
 
 const HEX_SHA = /^[0-9a-f]{7,64}$/i;
 const LABEL = /^contract-approved:([0-9a-f]{7,64})$/i;
-const MINSIK_LABEL = /^minsik-approved:([0-9a-f]{7,64})$/i;
+const MAINTAINER_LABEL = /^maintainer-approved:([0-9a-f]{7,64})$/i;
 
 /**
- * Paths that can need Minsik's own approval (the G2 schema freeze or the M3 publish).
+ * Deprecated aliases of the maintainer approval label and review-record field.
+ * Removed after the transition: all open pull requests migrated to
+ * maintainer-approved; remove in the follow-up PR.
+ * Registered in packages/checks/approval-aliases.json.
+ */
+export const DEPRECATED_MAINTAINER_APPROVAL_ALIAS = {
+  label: "minsik-approved:",
+  reviewField: "minsik_approved",
+} as const;
+
+const ALIAS_LABEL = new RegExp(
+  `^${escapeRegExp(DEPRECATED_MAINTAINER_APPROVAL_ALIAS.label)}([0-9a-f]{7,64})$`,
+  "i",
+);
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Paths that can need a maintainer's approval (the G2 schema freeze, the M3
+ * publish, golden-row reasons, or recording-waiver reasons).
  * An entry that ends with / matches that directory and everything under it.
  * Any other entry is one exact path. This is the full catalog. The active list
  * drops packages/schema/ until G2 status on the base branch is done; see
- * minsikApprovalFromBase.
+ * maintainerApprovalFromBase.
  *
  * G2: packages/schema/ — production stream schemas freeze at G2 (brief,
  * "Stream schemas"); the column source is packages/schema/tables/*.json
@@ -114,19 +140,23 @@ const MINSIK_LABEL = /^minsik-approved:([0-9a-f]{7,64})$/i;
  * M3: .github/workflows/release.yml is Release (M3 Draft), the v* tag publish.
  * packages/cli/package.json is the npm package `hapsu` (version, files,
  * prepack). packages/cli/build.mjs is that prepack script and the published
- * jobs image name. Work plan §3 (v0 release) and §5 (M3). Those three stay
- * on the active list whether or not G2 is done.
+ * jobs image name. Work plan §3 (v0 release) and §5 (M3).
+ * Golden-row reasons: fixtures/rows-changelog.json. Recording-waiver reasons:
+ * harness/recording-waivers.json. Those files and the three M3 paths stay on
+ * the active list whether or not G2 is done.
  */
-export const MINSIK_APPROVAL_PATHS: readonly string[] = [
+export const MAINTAINER_APPROVAL_PATHS: readonly string[] = [
   "packages/schema/",
   ".github/workflows/release.yml",
   "packages/cli/package.json",
   "packages/cli/build.mjs",
+  "fixtures/rows-changelog.json",
+  "harness/recording-waivers.json",
 ];
 
-const SCHEMA_MINSIK_PATH = "packages/schema/";
+const SCHEMA_MAINTAINER_PATH = "packages/schema/";
 
-export interface MinsikApproval {
+export interface MaintainerApproval {
   readonly paths: readonly string[];
   readonly reason: string | null;
 }
@@ -143,20 +173,20 @@ export function fullBaseSha(value: string | undefined): string | null {
 }
 
 /**
- * Active Minsik paths for a work-plan document. G2's status is readTaskRow
+ * Active maintainer paths for a work-plan document. G2's status is readTaskRow
  * on the G2 row (the task_done parse): done when a cell is exactly "done".
  * Open leaves packages/schema/ off the list. Missing or unparseable fails
  * closed (the path stays on the list) and sets reason for the gate output.
  */
-export function minsikApprovalForWorkPlan(markdown: string): MinsikApproval {
+export function maintainerApprovalForWorkPlan(markdown: string): MaintainerApproval {
   const row = readTaskRow(markdown, "G2");
-  if (row.state === "open") return { paths: m3MinsikPaths(), reason: null };
-  if (row.state === "done") return { paths: MINSIK_APPROVAL_PATHS, reason: null };
+  if (row.state === "open") return { paths: maintainerPathsBeforeG2(), reason: null };
+  if (row.state === "done") return { paths: MAINTAINER_APPROVAL_PATHS, reason: null };
   const why =
     row.state === "missing"
       ? `No G2 task row in ${WORK_PLAN_REL}`
       : `${row.detail} (${WORK_PLAN_REL})`;
-  return { paths: MINSIK_APPROVAL_PATHS, reason: treatedAsDone(why) };
+  return { paths: MAINTAINER_APPROVAL_PATHS, reason: treatedAsDone(why) };
 }
 
 /**
@@ -164,34 +194,35 @@ export function minsikApprovalForWorkPlan(markdown: string): MinsikApproval {
  * plan and is ignored: a head that un-marks G2, or marks it done, does not
  * change the list. A null base means the base content could not be obtained.
  */
-export function minsikApprovalFromBase(source: {
+export function maintainerApprovalFromBase(source: {
   readonly base: string | null;
   readonly head: string | null;
-}): MinsikApproval {
+}): MaintainerApproval {
   if (source.base === null) {
     return {
-      paths: MINSIK_APPROVAL_PATHS,
+      paths: MAINTAINER_APPROVAL_PATHS,
       reason: treatedAsDone(`base ${WORK_PLAN_REL} is unavailable`),
     };
   }
-  return minsikApprovalForWorkPlan(source.base);
+  return maintainerApprovalForWorkPlan(source.base);
 }
 
 /** Fail closed when the work plan cannot be read. reason is the gate output. */
-export function minsikApprovalWhenUnreadable(error: unknown): MinsikApproval {
+export function maintainerApprovalWhenUnreadable(error: unknown): MaintainerApproval {
   const message = error instanceof Error ? error.message : String(error);
   return {
-    paths: MINSIK_APPROVAL_PATHS,
+    paths: MAINTAINER_APPROVAL_PATHS,
     reason: treatedAsDone(`Could not read ${WORK_PLAN_REL} (${message})`),
   };
 }
 
 function treatedAsDone(why: string): string {
-  return `${why}; treating G2 as done, so ${SCHEMA_MINSIK_PATH} requires minsik-approved.`;
+  return `${why}; treating G2 as done, so ${SCHEMA_MAINTAINER_PATH} requires maintainer-approved.`;
 }
 
-function m3MinsikPaths(): readonly string[] {
-  return MINSIK_APPROVAL_PATHS.filter((entry) => entry !== SCHEMA_MINSIK_PATH);
+/** Every catalog path except the G2 schema tree. Those stay on before G2 is done. */
+function maintainerPathsBeforeG2(): readonly string[] {
+  return MAINTAINER_APPROVAL_PATHS.filter((entry) => entry !== SCHEMA_MAINTAINER_PATH);
 }
 
 const TRAILER_LINE = /^([A-Za-z0-9-]+):\s*(.*)$/;
@@ -231,6 +262,8 @@ export interface MergeGateResult {
   readonly failures: readonly MergeGateFailure[];
   /** Set when G2 was treated as done because its row could not be read. */
   readonly notes: readonly string[];
+  /** Printed when a deprecated approval alias granted maintainer approval. */
+  readonly notices: readonly string[];
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -280,15 +313,21 @@ export function labelApproves(label: string, head: string): boolean {
   return shaPrefixMatches(token, head);
 }
 
-export function minsikLabelApproves(label: string, head: string): boolean {
-  const token = MINSIK_LABEL.exec(label.trim())?.[1];
+export function maintainerLabelApproves(label: string, head: string): boolean {
+  const token = MAINTAINER_LABEL.exec(label.trim())?.[1];
+  if (token === undefined) return false;
+  return shaPrefixMatches(token, head);
+}
+
+function aliasLabelApproves(label: string, head: string): boolean {
+  const token = ALIAS_LABEL.exec(label.trim())?.[1];
   if (token === undefined) return false;
   return shaPrefixMatches(token, head);
 }
 
 export interface MergeGateOptions {
-  readonly minsikPaths?: readonly string[];
-  /** Why G2 was treated as done. Printed, and appended to minsik-unapproved. */
+  readonly maintainerPaths?: readonly string[];
+  /** Why G2 was treated as done. Printed, and appended to maintainer-unapproved. */
   readonly g2Reason?: string | null;
 }
 
@@ -304,10 +343,14 @@ export function evaluateMergeGate(
   const contract = contractFailure(input);
   if (contract) failures.push(contract);
   const reason = options.g2Reason ?? null;
-  const minsik = minsikFailure(input, options.minsikPaths ?? MINSIK_APPROVAL_PATHS, reason);
-  if (minsik) failures.push(minsik);
+  const maintainer = maintainerFailure(
+    input,
+    options.maintainerPaths ?? MAINTAINER_APPROVAL_PATHS,
+    reason,
+  );
+  if (maintainer.failure) failures.push(maintainer.failure);
   const notes = reason === null || reason === "" ? [] : [reason];
-  return { ok: failures.length === 0, failures, notes };
+  return { ok: failures.length === 0, failures, notes, notices: maintainer.notices };
 }
 
 export function inputFromFixture(value: unknown): MergeGateInput {
@@ -519,28 +562,59 @@ function contractFailure(input: MergeGateInput): MergeGateFailure | null {
   };
 }
 
-// Minsik's own approval for the G2 schema freeze or the M3 publish
-// (MINSIK_APPROVAL_PATHS). An entry that ends with / matches that directory
-// and everything under it; any other entry is one exact path.
-function minsikFailure(
+// A maintainer's approval for a path in MAINTAINER_APPROVAL_PATHS.
+// An entry that ends with / matches that directory and everything under it;
+// any other entry is one exact path. A deprecated alias that grants approval
+// still passes and adds a notice.
+function maintainerFailure(
   input: MergeGateInput,
   paths: readonly string[],
   reason: string | null,
-): MergeGateFailure | null {
+): { readonly failure: MergeGateFailure | null; readonly notices: readonly string[] } {
   const touched = input.files.some(
     (file) =>
       pathListed(file.filename, paths) ||
       (file.previousFilename !== null && pathListed(file.previousFilename, paths)),
   );
-  if (!touched) return null;
-  if (input.labels.some((label) => minsikLabelApproves(label, input.headSha))) return null;
-  if (minsikApprovedQuote(input.reviewRecord) !== null) return null;
+  if (!touched) return { failure: null, notices: [] };
+  const grant = maintainerGrant(input);
+  if (grant.granted) {
+    return { failure: null, notices: grant.usedAlias ? [aliasDeprecationNotice()] : [] };
+  }
   const base =
-    "the diff touches a G2 or M3 path without a minsik-approved label or a minsik_approved quote on the review record";
+    "the diff touches a maintainer path without a maintainer-approved label " +
+    "or a maintainer_approved quote on the review record";
   return {
-    code: "minsik-unapproved",
-    detail: reason === null || reason === "" ? base : `${base}. ${reason}`,
+    failure: {
+      code: "maintainer-unapproved",
+      detail: reason === null || reason === "" ? base : `${base}. ${reason}`,
+    },
+    notices: [],
   };
+}
+
+function maintainerGrant(input: MergeGateInput): {
+  readonly granted: boolean;
+  readonly usedAlias: boolean;
+} {
+  const currentLabel = input.labels.some((label) => maintainerLabelApproves(label, input.headSha));
+  const aliasLabel = input.labels.some((label) => aliasLabelApproves(label, input.headSha));
+  const currentQuote = maintainerApprovedQuote(input.reviewRecord) !== null;
+  const aliasQuote = aliasApprovedQuote(input.reviewRecord) !== null;
+  return {
+    granted: currentLabel || aliasLabel || currentQuote || aliasQuote,
+    usedAlias: aliasLabel || aliasQuote,
+  };
+}
+
+function aliasDeprecationNotice(): string {
+  const alias = DEPRECATED_MAINTAINER_APPROVAL_ALIAS;
+  return (
+    `deprecated alias ${alias.label} and ${alias.reviewField}; ` +
+    "use maintainer-approved: and maintainer_approved. " +
+    "Removed after the transition: all open PRs migrated to maintainer-approved; " +
+    "remove in the follow-up PR."
+  );
 }
 
 function pathListed(file: string, paths: readonly string[]): boolean {
@@ -554,11 +628,19 @@ function pathListed(file: string, paths: readonly string[]): boolean {
   });
 }
 
-function minsikApprovedQuote(markdown: string | null): string | null {
+function maintainerApprovedQuote(markdown: string | null): string | null {
+  return quotedField(markdown, "maintainer_approved");
+}
+
+function aliasApprovedQuote(markdown: string | null): string | null {
+  return quotedField(markdown, DEPRECATED_MAINTAINER_APPROVAL_ALIAS.reviewField);
+}
+
+function quotedField(markdown: string | null, key: string): string | null {
   if (markdown === null) return null;
   const fields = parseFlatFrontMatter(markdown);
   if (!fields) return null;
-  const value = (fields.minsik_approved ?? "").trim();
+  const value = (fields[key] ?? "").trim();
   return value.length > 0 ? value : null;
 }
 
@@ -849,7 +931,7 @@ async function run(env: Env): Promise<number> {
     recorded !== null && !shaEqual(recorded, pull.headSha)
       ? await diffSince(env, repo, recorded, pull.headSha)
       : null;
-  const approval = await loadMinsikApproval(env, repo, readPullBaseSha(pullResponse.body));
+  const approval = await loadMaintainerApproval(env, repo, readPullBaseSha(pullResponse.body));
   const result = evaluateMergeGate(
     {
       number: pull.number,
@@ -863,10 +945,13 @@ async function run(env: Env): Promise<number> {
       reviewRecord,
       diffSinceRecordSha,
     },
-    { minsikPaths: approval.paths, g2Reason: approval.reason },
+    { maintainerPaths: approval.paths, g2Reason: approval.reason },
   );
   for (const note of result.notes) {
     console.error(`merge-gate: g2-status: ${note}`);
+  }
+  for (const notice of result.notices) {
+    console.error(`merge-gate: deprecated: ${notice}`);
   }
   if (result.ok) {
     console.log("merge-gate: pass");
@@ -878,26 +963,28 @@ async function run(env: Env): Promise<number> {
   return 1;
 }
 
-async function loadMinsikApproval(
+async function loadMaintainerApproval(
   env: Env,
   repo: string,
   pullBaseSha: string | null,
-): Promise<MinsikApproval> {
+): Promise<MaintainerApproval> {
   const fromEnv = fullBaseSha(env.HAPSU_BASE_SHA);
   const fromPull = fullBaseSha(pullBaseSha ?? undefined);
   if (fromEnv === null) {
-    return minsikApprovalWhenUnreadable(new Error("HAPSU_BASE_SHA is missing or not a full SHA"));
+    return maintainerApprovalWhenUnreadable(
+      new Error("HAPSU_BASE_SHA is missing or not a full SHA"),
+    );
   }
   if (fromPull !== null && fromPull !== fromEnv) {
-    return minsikApprovalWhenUnreadable(
+    return maintainerApprovalWhenUnreadable(
       new Error("HAPSU_BASE_SHA does not match the pull request base SHA"),
     );
   }
   try {
     const markdown = await loadBaseWorkPlan(env, repo, fromEnv);
-    return minsikApprovalFromBase({ base: markdown, head: null });
+    return maintainerApprovalFromBase({ base: markdown, head: null });
   } catch (error: unknown) {
-    return minsikApprovalWhenUnreadable(error);
+    return maintainerApprovalWhenUnreadable(error);
   }
 }
 

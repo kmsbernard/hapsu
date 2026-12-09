@@ -197,6 +197,13 @@ export interface Uncovered {
   readonly kind: "route" | "journey" | "sender" | "other";
   readonly target: string;
   readonly reason: string;
+  /**
+   * Id in harness/recording-waivers.json when this entry is a recording waiver
+   * (a constructed scenario, session replay, a pin that will not build, or the
+   * like). Route and journey coverage gaps omit it. A referenced id must be in
+   * the ledger, and every ledger id must be referenced by some entry.
+   */
+  readonly recordingWaiverId?: string | undefined;
 }
 
 /** Structural adapter interface matching `apps/ingest`'s `ProtocolAdapter` without depending on it. */
