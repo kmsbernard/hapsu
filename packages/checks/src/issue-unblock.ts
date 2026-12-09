@@ -10,12 +10,14 @@
  * - Handles unblocking (`state:blocked` -> `state:ready` / `state:needs-human`),
  *   re-blocking (`state:ready` -> `state:blocked` on reopen), and abandoned blockers
  *   (`NOT_PLANNED` / `DUPLICATE` on either `state:blocked` or `state:ready` -> `state:needs-human`).
- * - Preserves independent holds (`state:in-progress`, `state:deferred`, `state:needs-human`).
- * - Respects `docs/gates.json` for same-repo G2 (`#52`) so closing `#52` before G2 is
- *   recorded as `"done"` does not prematurely promote G2-dependent issues.
- * - Re-reads each issue immediately before writing, guards with a CAS check on `fromState`
- *   plus fresh destination labels (`actor:*`/`kind:*`/`gate`), preserves unrelated labels,
- *   writes a single atomic `PATCH`, and reports comment failures separately from label writes.
+ * - Checks protected states (`state:in-progress`, `state:deferred`, `state:needs-human`)
+ *   by presence in both planning and writing so even multi-state edge cases never touch a claim/hold.
+ * - Respects `docs/gates.json` for same-repo G2 (`#52`) only.
+ * - Uses targeted add-first label mutations (`POST /labels` then `DELETE /labels/{old}`)
+ *   with pre- and post-add fresh `GET` checks: never replaces the full label array, never
+ *   erases unrelated labels added concurrently, rolls back an added automation label if a
+ *   concurrent claim/hold appears between `GET` and `POST`, never strands an issue with
+ *   zero `state:*` labels, and isolates comment failures from label transitions.
  */
 
 import { readFileSync } from "node:fs";
@@ -41,6 +43,11 @@ export const STATE_LABELS = [
 ] as const;
 
 const STATE_LABEL_SET = new Set<string>(STATE_LABELS);
+export const PROTECTED_STATES = new Set<string>([
+  "state:in-progress",
+  "state:deferred",
+  "state:needs-human",
+]);
 const AUTOMATED_ALERT_LABELS = new Set(["ci-failure", "sdk-drift"]);
 
 export interface BlockerNode {
@@ -58,9 +65,12 @@ export interface BoardIssue {
   readonly blockedBy: readonly BlockerNode[];
 }
 
+export type ReconcileReason = "completed" | "abandoned" | "reblocked";
+
 export interface ReconcileAction {
   readonly issue: number;
-  readonly fromState: string | null;
+  readonly reason: ReconcileReason;
+  readonly expectedStates: readonly string[];
   readonly targetState: "state:ready" | "state:needs-human" | "state:blocked";
   readonly comment: string;
 }
@@ -78,9 +88,16 @@ export function targetStateAfterUnblock(
   return "state:ready";
 }
 
-function singleStateOf(labels: readonly string[]): string | null {
-  const states = labels.filter((l) => STATE_LABEL_SET.has(l));
-  return states.length === 1 ? (states[0] ?? null) : null;
+function hasProtectedState(labels: readonly string[]): boolean {
+  return labels.some((l) => PROTECTED_STATES.has(l));
+}
+
+function sortedStatesOf(labels: readonly string[]): string[] {
+  return labels.filter((l) => STATE_LABEL_SET.has(l)).sort();
+}
+
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
 export function computeReconcileActions(
@@ -103,16 +120,10 @@ export function computeReconcileActions(
     if (issue.labels.some((l) => AUTOMATED_ALERT_LABELS.has(l))) continue;
     if (issue.labels.includes("kind:epic")) continue;
 
-    const currentStates = issue.labels.filter((l) => STATE_LABEL_SET.has(l));
-    const currentState = currentStates.length === 1 ? (currentStates[0] ?? null) : null;
-    // Never overwrite active claims or independent PM/human holds
-    if (
-      currentState === "state:in-progress" ||
-      currentState === "state:deferred" ||
-      currentState === "state:needs-human"
-    ) {
-      continue;
-    }
+    // Never overwrite active claims or independent PM/human holds (checked by presence)
+    if (hasProtectedState(issue.labels)) continue;
+
+    const currentStates = sortedStatesOf(issue.labels);
 
     const openBlockers = issue.blockedBy
       .filter((b) => b.state === "OPEN" || (isLocalG2(b) && options.gates.G2 !== "done"))
@@ -121,7 +132,7 @@ export function computeReconcileActions(
 
     // Case 1: open blocker(s) (or local G2 still open in docs/gates.json) -> state:blocked
     if (openBlockers.length > 0) {
-      if (currentState === "state:blocked") continue;
+      if (sameStringList(currentStates, ["state:blocked"])) continue;
       const blockerText = openBlockers.map((n) => `#${n}`).join(", ");
       const g2Note =
         openBlockers.includes(G2_ISSUE_NUMBER) &&
@@ -130,7 +141,8 @@ export function computeReconcileActions(
           : "";
       actions.push({
         issue: issue.number,
-        fromState: currentState,
+        reason: "reblocked",
+        expectedStates: currentStates,
         targetState: "state:blocked",
         comment: `Blocked by open prerequisite(s) ${blockerText}${g2Note}. Moved to \`state:blocked\`.`,
       });
@@ -138,7 +150,6 @@ export function computeReconcileActions(
     }
 
     // Case 2: 0 open blockers, but a prerequisite closed without COMPLETED (NOT_PLANNED / DUPLICATE)
-    // Applies to BOTH state:blocked and state:ready (and missing state) so abandoned work is never left ready
     const nonCompleted = issue.blockedBy
       .filter((b) => b.state === "CLOSED" && b.stateReason !== "COMPLETED")
       .map((b) => `#${b.number} (${b.stateReason ?? "unknown"})`);
@@ -146,17 +157,17 @@ export function computeReconcileActions(
     if (nonCompleted.length > 0) {
       actions.push({
         issue: issue.number,
-        fromState: currentState,
+        reason: "abandoned",
+        expectedStates: currentStates,
         targetState: "state:needs-human",
         comment: `Prerequisite(s) closed without completion: ${nonCompleted.join(", ")}. Moved to \`state:needs-human\` for triage instead of \`state:ready\`.`,
       });
       continue;
     }
 
-    // Case 3: 0 open blockers, all closed blockers COMPLETED -> promote blocked or missing-state issue
-    const shouldPromote =
-      currentState === "state:blocked" ||
-      (currentStates.length === 0 && issue.blockedBy.length > 0);
+    // Case 3: 0 open blockers, all closed blockers COMPLETED -> promote blocked, partial-dual, or missing-state issue
+    const hasBlocked = currentStates.includes("state:blocked");
+    const shouldPromote = hasBlocked || (currentStates.length === 0 && issue.blockedBy.length > 0);
     if (!shouldPromote) continue;
 
     const targetState = targetStateAfterUnblock(issue.labels);
@@ -169,7 +180,8 @@ export function computeReconcileActions(
         : "All blockers are completed.";
     actions.push({
       issue: issue.number,
-      fromState: currentState,
+      reason: "completed",
+      expectedStates: currentStates,
       targetState,
       comment: `${triggerMention} Automatically moved to \`${targetState}\`.`,
     });
@@ -180,7 +192,8 @@ export function computeReconcileActions(
 
 export interface IssueRestClient {
   getIssue(issueNumber: number): Promise<{ state: string; labels: string[] }>;
-  patchLabels(issueNumber: number, labels: readonly string[]): Promise<void>;
+  addLabels(issueNumber: number, labels: readonly string[]): Promise<void>;
+  removeLabel(issueNumber: number, label: string): Promise<void>;
   postComment(issueNumber: number, body: string): Promise<void>;
 }
 
@@ -198,13 +211,18 @@ export function createRestClient(
     "content-type": "application/json",
     "user-agent": "hapsu-issue-unblock",
   };
-  const request = async (method: string, suffix: string, body?: unknown): Promise<Response> => {
+  const request = async (
+    method: string,
+    suffix: string,
+    body?: unknown,
+    allow404 = false,
+  ): Promise<Response> => {
     const res = await fetchImpl(`${base}${suffix}`, {
       method,
       headers,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-    if (!res.ok) {
+    if (!res.ok && !(allow404 && res.status === 404)) {
       throw new Error(
         `GitHub REST ${method} ${suffix} failed (${res.status}): ${await res.text()}`,
       );
@@ -223,8 +241,16 @@ export function createRestClient(
         labels: data.labels.map((l) => l.name).filter((n): n is string => Boolean(n)),
       };
     },
-    async patchLabels(issueNumber, labels) {
-      await request("PATCH", `/issues/${issueNumber}`, { labels: [...labels] });
+    async addLabels(issueNumber, labels) {
+      await request("POST", `/issues/${issueNumber}/labels`, { labels: [...labels] });
+    },
+    async removeLabel(issueNumber, label) {
+      await request(
+        "DELETE",
+        `/issues/${issueNumber}/labels/${encodeURIComponent(label)}`,
+        undefined,
+        true,
+      );
     },
     async postComment(issueNumber, body) {
       await request("POST", `/issues/${issueNumber}/comments`, { body });
@@ -254,38 +280,59 @@ export async function applyReconcileActions(
     }
     try {
       const live = await client.getIssue(action.issue);
-      if (live.state !== "open") {
+      if (live.state !== "open" || hasProtectedState(live.labels)) {
         skipped.push(action.issue);
         continue;
       }
-      // CAS check: discard stale plan if state changed concurrently (e.g. in-progress, deferred, needs-human)
-      const liveState = singleStateOf(live.labels);
-      if (liveState !== action.fromState) {
+      // CAS check on planned state labels
+      const liveStates = sortedStatesOf(live.labels);
+      if (!sameStringList(liveStates, action.expectedStates)) {
         skipped.push(action.issue);
         continue;
       }
-      // Re-validate destination against fresh actor/kind/gate labels
-      if (
-        action.targetState === "state:ready" &&
-        targetStateAfterUnblock(live.labels) !== "state:ready"
-      ) {
+      // Recompute destination in BOTH directions for completed-prerequisite promotions
+      const effectiveTarget =
+        action.reason === "completed" ? targetStateAfterUnblock(live.labels) : action.targetState;
+
+      if (sameStringList(liveStates, [effectiveTarget])) {
         skipped.push(action.issue);
         continue;
       }
-      const preserved = live.labels.filter((l) => !STATE_LABEL_SET.has(l));
-      const nextLabels = [...preserved, action.targetState];
-      const sameSet =
-        nextLabels.length === live.labels.length &&
-        nextLabels.every((l) => live.labels.includes(l));
-      if (sameSet) {
+
+      // Targeted add-first write: never replaces unrelated labels or concurrent claims
+      const addedTarget = !live.labels.includes(effectiveTarget);
+      if (addedTarget) {
+        await client.addLabels(action.issue, [effectiveTarget]);
+      }
+
+      // Post-add verification: if a concurrent claim or hold arrived between GET and POST,
+      // roll back ONLY the label we just added and leave the concurrent claim/labels untouched.
+      const afterAdd = await client.getIssue(action.issue);
+      const concurrentProtected = afterAdd.labels.some(
+        (l) => PROTECTED_STATES.has(l) && l !== effectiveTarget,
+      );
+      if (afterAdd.state !== "open" || concurrentProtected) {
+        if (addedTarget) {
+          await client.removeLabel(action.issue, effectiveTarget);
+        }
         skipped.push(action.issue);
         continue;
       }
-      await client.patchLabels(action.issue, nextLabels);
+
+      // Remove only the old non-protected state label(s) from our planned transition
+      const toRemove = liveStates.filter((l) => l !== effectiveTarget && !PROTECTED_STATES.has(l));
+      for (const oldLabel of toRemove) {
+        await client.removeLabel(action.issue, oldLabel);
+      }
+
       applied.push(action.issue);
-      // Best-effort explanatory comment: report failure separately without misreporting label apply
+
+      const comment =
+        effectiveTarget === action.targetState
+          ? action.comment
+          : `All blockers are completed. Automatically moved to \`${effectiveTarget}\`.`;
       try {
-        await client.postComment(action.issue, action.comment);
+        await client.postComment(action.issue, comment);
       } catch (commentErr) {
         commentWarnings.push(
           `#${action.issue} comment failed after label update: ${
@@ -421,7 +468,9 @@ async function run(): Promise<void> {
 
   if (dryRun) {
     for (const a of actions) {
-      console.log(`[dry-run] #${a.issue}: ${a.fromState ?? "(none)"} -> ${a.targetState}`);
+      console.log(
+        `[dry-run] #${a.issue}: ${a.expectedStates.join(",") || "(none)"} -> ${a.targetState}`,
+      );
     }
     return;
   }
