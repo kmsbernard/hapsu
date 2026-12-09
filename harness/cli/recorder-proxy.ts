@@ -9,7 +9,7 @@ import {
   bytesToBase64,
   type DecodedRequest,
   type Format2FixtureFile,
-  findStubResponse,
+  findStubResponseFor,
   type ProtocolHarness,
   type RawRequest,
   type Sender,
@@ -54,6 +54,12 @@ export interface PlannedFaultStep {
   readonly pathPattern?: RegExp | undefined;
   /** Remaining applications: `> 0` counts down, `-1` applies until cleared, `0` is exhausted (default `1`). */
   times?: number | undefined;
+  /**
+   * Wait this many milliseconds after the step is taken and before the planned
+   * action (the HTTP answer, or a socket drop). Omitted, zero, or a non-finite
+   * value does not wait.
+   */
+  readonly delayMs?: number | undefined;
 }
 
 export type ProxyAnsweredBy = "plan" | "drop" | "stub" | "forward" | "worker" | "upstream-error";
@@ -253,6 +259,18 @@ export function takePlannedFaultStep(
   return null;
 }
 
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+/** Waits `delayMs` when it is a finite number greater than zero. */
+export async function waitForPlannedDelay(delayMs: number | undefined): Promise<void> {
+  if (typeof delayMs !== "number" || !Number.isFinite(delayMs) || delayMs <= 0) return;
+  await delay(delayMs);
+}
+
 function serializeResponseBody(status: number, body: unknown): string {
   if (status === 204 || body === null || body === undefined) return "";
   return typeof body === "string" ? body : JSON.stringify(body);
@@ -440,6 +458,7 @@ export async function createRecorderProxy(
         matchedManifest?.protocol ?? null,
         reqPath,
       );
+      if (fault) await waitForPlannedDelay(fault.delayMs);
       let respStatus = 200;
       let respHeaders: Record<string, string> = {
         ...baseRespHeaders,
@@ -508,7 +527,7 @@ export async function createRecorderProxy(
       } else if (options.upstream === "stub") {
         answeredBy = "stub";
         const stub = (matchedManifest
-          ? findStubResponse(matchedManifest.wire, method, reqPath)
+          ? findStubResponseFor(matchedManifest.wire, rawReq)
           : null) ?? {
           status: 404,
           body: { error: "stub_unknown_route" },
