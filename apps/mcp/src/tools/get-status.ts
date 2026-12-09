@@ -85,7 +85,21 @@ export const KNOWN_SDK_NAMES: Readonly<Record<string, readonly string[]>> = {
     "posthog-flutter",
     "web",
   ],
-  mixpanel: ["web", "react-native", "swift", "iphone", "android", "python"],
+  mixpanel: [
+    // Server allowlist (verified from official Mixpanel server SDK sources)
+    "python",
+    "node",
+    "ruby",
+    "jdk",
+    "go",
+    "php",
+    // Client allowlist (including standalone native apps per amendment 13)
+    "web",
+    "react-native",
+    "swift",
+    "iphone",
+    "android",
+  ],
   revenuecat: ["revenuecat-webhook"],
 };
 

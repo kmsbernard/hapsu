@@ -1,4 +1,5 @@
 import type { QualityRenderer } from "../types.ts";
+import { mixpanelQualityRenderer } from "./mixpanel.ts";
 import { posthogQualityRenderer } from "./posthog.ts";
 import { segmentQualityRenderer } from "./segment.ts";
 
@@ -6,4 +7,5 @@ import { segmentQualityRenderer } from "./segment.ts";
 export const QUALITY_RENDERERS: readonly QualityRenderer[] = [
   segmentQualityRenderer,
   posthogQualityRenderer,
+  mixpanelQualityRenderer,
 ];

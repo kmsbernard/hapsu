@@ -6,6 +6,7 @@
  * `first_edge` merge, typed JSON getters, deduplication by `event_id`); harness/quality/evaluate.py
  * runs it on DuckDB with those functions emulated. Add a question by appending to `QUESTIONS`.
  */
+import { expectedActionOccurredAt, expectedDistinctEventCount } from "./row-checks.ts";
 import type { Action, ProtocolTraits, Scenario } from "./types.ts";
 
 export type Row = readonly (string | number | null)[];
@@ -16,6 +17,7 @@ export interface QuestionContext {
   readonly projectId: string;
   readonly scenario: Scenario;
   readonly traits: ProtocolTraits;
+  readonly sendAtByMid?: ReadonlyMap<string, number>;
 }
 
 export interface Question {
@@ -97,12 +99,34 @@ function distinctBy(actions: Iterable<Action>, key: (a: Action) => string | null
   return [...sets].map(([k, s]) => [k, s.size]);
 }
 
+/** Effective `occurred_at` of an action given the protocol's clock-correction support. */
+function actionAt(ctx: QuestionContext, action: Action): number {
+  return expectedActionOccurredAt(
+    action,
+    ctx.sendAtByMid?.get(action.mid),
+    ctx.traits.clockCorrection !== false,
+  );
+}
+
+/** Actions whose effective `occurred_at` falls inside `[startMs, endMs)`. */
+function inScope(ctx: QuestionContext, actions: readonly Action[]): Action[] {
+  const { startMs, endMs } = ctx.scenario;
+  return actions.filter((a) => {
+    const t = actionAt(ctx, a);
+    return t >= startMs && t < endMs;
+  });
+}
+
 /** When each member joined a company: the first group call of the person. */
-function memberships(scenario: Scenario): Map<string, { at: number; company: string }> {
+function memberships(ctx: QuestionContext): Map<string, { at: number; company: string }> {
   const joined = new Map<string, { at: number; company: string }>();
-  for (const a of scenario.actions) {
-    if (a.kind === "group" && a.groupId && !joined.has(a.personId)) {
-      joined.set(a.personId, { at: a.at, company: a.groupId });
+  for (const a of inScope(ctx, ctx.scenario.actions)) {
+    if (a.kind === "group" && a.groupId) {
+      const at = actionAt(ctx, a);
+      const prev = joined.get(a.personId);
+      if (!prev || at < prev.at) {
+        joined.set(a.personId, { at, company: a.groupId });
+      }
     }
   }
   return joined;
@@ -135,15 +159,28 @@ export const QUESTIONS: readonly Question[] = [
     id: "q01",
     title: "How many events were collected (each once)?",
     sql: (ctx) => `SELECT approx_distinct(e.event_id) FROM hapsu.events e WHERE ${scope(ctx)}`,
-    expected: ({ scenario }) => [[scenario.actions.length]],
+    expected: (ctx) => {
+      const separate = ctx.traits.separateProfileAndGroupEndpoints === true;
+      if (ctx.traits.clockCorrection !== false && !separate) {
+        return [[ctx.scenario.actions.length]];
+      }
+      const kept = inScope(ctx, ctx.scenario.actions);
+      return [[expectedDistinctEventCount({ ...ctx.scenario, actions: kept }, separate)]];
+    },
   },
   {
     id: "q02",
     title: "How many people were active in the period?",
     sql: (ctx) =>
       `WITH ${FIRST_EDGE} SELECT approx_distinct(${PERSON}) FROM ${MERGED} WHERE ${scope(ctx)} AND ${ACTIVE}`,
-    expected: ({ scenario }) => [
-      [new Set(scenario.actions.filter(isActive).map((a) => a.personId)).size],
+    expected: (ctx) => [
+      [
+        new Set(
+          inScope(ctx, ctx.scenario.actions)
+            .filter(isActive)
+            .map((a) => a.personId),
+        ).size,
+      ],
     ],
   },
   {
@@ -152,7 +189,8 @@ export const QUESTIONS: readonly Question[] = [
     sql: (ctx) => `WITH ${FIRST_EDGE}
 SELECT CAST(DATE_TRUNC('day', e.occurred_at) AS DATE), approx_distinct(${PERSON})
 FROM ${MERGED} WHERE ${scope(ctx)} AND ${ACTIVE} GROUP BY 1`,
-    expected: ({ scenario }) => distinctBy(scenario.actions.filter(isActive), (a) => day(a.at)),
+    expected: (ctx) =>
+      distinctBy(inScope(ctx, ctx.scenario.actions).filter(isActive), (a) => day(actionAt(ctx, a))),
   },
   {
     id: "q04",
@@ -255,17 +293,21 @@ per_person AS (
   GROUP BY 1
 )
 SELECT COUNT(*), SUM(d1), SUM(d7) FROM per_person`,
-    expected: ({ scenario }) => {
+    expected: (ctx) => {
+      const kept = inScope(ctx, ctx.scenario.actions);
       const activeDays = new Map<string, Set<string>>();
-      for (const a of scenario.actions.filter(isActive)) {
-        activeDays.set(a.personId, (activeDays.get(a.personId) ?? new Set()).add(day(a.at)));
+      for (const a of kept.filter(isActive)) {
+        activeDays.set(
+          a.personId,
+          (activeDays.get(a.personId) ?? new Set()).add(day(actionAt(ctx, a))),
+        );
       }
       let size = 0;
       let d1 = 0;
       let d7 = 0;
-      for (const a of scenario.actions) {
+      for (const a of kept) {
         if (a.name !== "Signed Up") continue;
-        const signupDay = Math.floor(a.at / DAY) * DAY;
+        const signupDay = Math.floor(actionAt(ctx, a) / DAY) * DAY;
         size++;
         if (activeDays.get(a.personId)?.has(day(signupDay + DAY))) d1++;
         if (activeDays.get(a.personId)?.has(day(signupDay + 7 * DAY))) d7++;
@@ -341,7 +383,26 @@ SELECT COUNT(*) FROM (
   {
     id: "q12",
     title: "Note Created per company, counting a member's notes from the day they joined",
-    sql: (ctx) => `WITH ${FIRST_EDGE},
+    sql: (ctx) =>
+      ctx.traits.separateProfileAndGroupEndpoints
+        ? `WITH ${FIRST_EDGE},
+member AS (
+  SELECT ${PERSON} AS person_id,
+         regexp_extract(e.traits, '"company":\\["([^"]+)"\\]', 1) AS company,
+         e.occurred_at AS since,
+         ROW_NUMBER() OVER (PARTITION BY ${PERSON} ORDER BY e.occurred_at) AS rn
+  FROM ${MERGED}
+  WHERE ${scope(ctx)} AND e.event_kind = 'identify'
+    AND regexp_extract(e.traits, '"company":\\["([^"]+)"\\]', 1) <> ''
+),
+notes AS (
+  SELECT ${PERSON} AS person_id, e.event_id, MIN(e.occurred_at) AS occurred_at
+  FROM ${MERGED} WHERE ${scope(ctx)} AND e.event_name = 'Note Created' GROUP BY 1, 2
+)
+SELECT COALESCE(m.company, '(none)'), COUNT(*)
+FROM notes n LEFT JOIN member m ON m.person_id = n.person_id AND m.rn = 1 AND n.occurred_at >= m.since
+GROUP BY 1`
+        : `WITH ${FIRST_EDGE},
 member AS (
   SELECT ${PERSON} AS person_id, json_get_str(e.context, 'groupId') AS company, e.occurred_at AS since,
          ROW_NUMBER() OVER (PARTITION BY ${PERSON} ORDER BY e.occurred_at) AS rn
@@ -354,13 +415,13 @@ notes AS (
 SELECT COALESCE(m.company, '(none)'), COUNT(*)
 FROM notes n LEFT JOIN member m ON m.person_id = n.person_id AND m.rn = 1 AND n.occurred_at >= m.since
 GROUP BY 1`,
-    expected: ({ scenario }) => {
-      const joined = memberships(scenario);
+    expected: (ctx) => {
+      const joined = memberships(ctx);
       return countBy(
-        scenario.actions.filter((a) => a.name === "Note Created"),
+        inScope(ctx, ctx.scenario.actions).filter((a) => a.name === "Note Created"),
         (a) => {
           const m = joined.get(a.personId);
-          return m && a.at >= m.at ? m.company : "(none)";
+          return m && actionAt(ctx, a) >= m.at ? m.company : "(none)";
         },
       );
     },
@@ -381,28 +442,75 @@ GROUP BY 1`,
     SELECT COALESCE(e.anonymous_id, e.distinct_id) AS device_id, e.event_id, e.occurred_at, e.session_id, e.platform
     FROM hapsu.events e WHERE ${scope(ctx)} ${ONCE}
   ) deduped
-  WHERE session_id IS NULL AND platform <> 'server'
+  WHERE session_id IS NULL AND platform NOT IN ('server', 'unknown')
 )
 SELECT SUM(is_start) FROM marked`,
-    expected: ({ scenario }) => [
-      [new Set(scenario.actions.map((a) => a.sessionId).filter((s) => s !== null)).size],
-    ],
+    expected: (ctx) => {
+      if (ctx.traits.clockCorrection !== false) {
+        return [
+          [new Set(ctx.scenario.actions.map((a) => a.sessionId).filter((s) => s !== null)).size],
+        ];
+      }
+      // Without `sent_at`, compute 30-minute session boundaries over effective client timestamps.
+      const byDevice = new Map<string, number[]>();
+      for (const a of inScope(ctx, ctx.scenario.actions)) {
+        if (a.device.type === "server" || a.kind === "group") continue;
+        const dev = a.anonymousId ?? a.userId ?? a.device.key;
+        const list = byDevice.get(dev);
+        const t = actionAt(ctx, a);
+        if (list) list.push(t);
+        else byDevice.set(dev, [t]);
+      }
+      let sessions = 0;
+      for (const times of byDevice.values()) {
+        times.sort((a, b) => a - b);
+        for (let i = 0; i < times.length; i++) {
+          if (i === 0 || (times[i] as number) - (times[i - 1] as number) > 30 * 60_000) {
+            sessions++;
+          }
+        }
+      }
+      return [[sessions]];
+    },
   },
   {
     id: "q14",
     title: "Events by platform",
     sql: (ctx) =>
       `SELECT e.platform, approx_distinct(e.event_id) FROM hapsu.events e WHERE ${scope(ctx)} GROUP BY 1`,
-    expected: ({ scenario }) => countBy(scenario.actions, (a) => a.device.type),
+    expected: (ctx) => {
+      const kept = inScope(ctx, ctx.scenario.actions);
+      if (!ctx.traits.separateProfileAndGroupEndpoints) {
+        return countBy(kept, (a) => a.device.type);
+      }
+      const counts = new Map<string, number>();
+      const add = (p: string) => counts.set(p, (counts.get(p) ?? 0) + 1);
+      for (const a of kept) {
+        if (a.kind === "group") {
+          add("unknown");
+          if (Object.keys(a.traits).length > 0) add("unknown");
+        } else if (a.kind === "identify") {
+          if (a.device.type === "server") {
+            add("unknown");
+          } else {
+            add(a.device.type);
+            if (Object.keys(a.traits).length > 0) add("unknown");
+          }
+        } else {
+          add(a.device.type);
+        }
+      }
+      return [...counts].map(([k, n]) => [k, n]);
+    },
   },
   {
     id: "q15",
     title: "Note Created on mobile, by app version",
     sql: (ctx) => `SELECT e.app_version, approx_distinct(e.event_id) FROM hapsu.events e
 WHERE ${scope(ctx)} AND e.event_name = 'Note Created' AND e.platform IN ('ios', 'android') GROUP BY 1`,
-    expected: ({ scenario }) =>
+    expected: (ctx) =>
       countBy(
-        scenario.actions.filter((a) => a.name === "Note Created" && isMobile(a)),
+        inScope(ctx, ctx.scenario.actions).filter((a) => a.name === "Note Created" && isMobile(a)),
         (a) => a.device.appVersion,
       ),
   },
@@ -411,9 +519,9 @@ WHERE ${scope(ctx)} AND e.event_name = 'Note Created' AND e.platform IN ('ios', 
     title: "Page views by path",
     sql: (ctx) => `SELECT e.page_path, approx_distinct(e.event_id) FROM hapsu.events e
 WHERE ${scope(ctx)} AND e.event_kind = 'page' AND e.platform = 'web' GROUP BY 1`,
-    expected: ({ scenario }) =>
+    expected: (ctx) =>
       countBy(
-        scenario.actions.filter((a) => a.kind === "page"),
+        inScope(ctx, ctx.scenario.actions).filter((a) => a.kind === "page"),
         (a) => a.page?.path ?? null,
       ),
   },
@@ -422,9 +530,9 @@ WHERE ${scope(ctx)} AND e.event_kind = 'page' AND e.platform = 'web' GROUP BY 1`
     title: "Screen views by screen name",
     sql: (ctx) => `SELECT e.view_name, approx_distinct(e.event_id) FROM hapsu.events e
 WHERE ${scope(ctx)} AND e.event_kind = 'screen' GROUP BY 1`,
-    expected: ({ scenario }) =>
+    expected: (ctx) =>
       countBy(
-        scenario.actions.filter((a) => a.kind === "screen"),
+        inScope(ctx, ctx.scenario.actions).filter((a) => a.kind === "screen"),
         (a) => a.name,
       ),
   },
@@ -433,17 +541,17 @@ WHERE ${scope(ctx)} AND e.event_kind = 'screen' GROUP BY 1`,
     title: "Active people by country",
     sql: (ctx) => `WITH ${FIRST_EDGE}
 SELECT e.country_code, approx_distinct(${PERSON}) FROM ${MERGED} WHERE ${scope(ctx)} AND ${ACTIVE} GROUP BY 1`,
-    expected: ({ scenario }) =>
-      distinctBy(scenario.actions.filter(isActive), (a) => a.device.country),
+    expected: (ctx) =>
+      distinctBy(inScope(ctx, ctx.scenario.actions).filter(isActive), (a) => a.device.country),
   },
   {
     id: "q19",
     title: "Signups by platform",
     sql: (ctx) => `SELECT e.platform, approx_distinct(e.distinct_id) FROM hapsu.events e
 WHERE ${scope(ctx)} AND e.event_name = 'Signed Up' GROUP BY 1`,
-    expected: ({ scenario }) =>
+    expected: (ctx) =>
       countBy(
-        scenario.actions.filter((a) => a.name === "Signed Up"),
+        inScope(ctx, ctx.scenario.actions).filter((a) => a.name === "Signed Up"),
         (a) => a.device.type,
       ),
   },
@@ -455,13 +563,25 @@ SELECT ${PERSON}, approx_distinct(e.event_id) FROM ${MERGED}
 WHERE ${scope(ctx)} AND ${PERSON} IN (${["", ...multiDeviceAccounts(ctx.scenario)]
       .map((id) => `'${id}'`)
       .join(", ")}) GROUP BY 1`,
-    expected: ({ scenario }) => {
-      const wanted = new Set(multiDeviceAccounts(scenario));
-      const userOf = new Map(scenario.persons.map((p) => [p.id, p.userId]));
-      return countBy(
-        scenario.actions.filter((a) => wanted.has(userOf.get(a.personId) ?? "")),
-        (a) => userOf.get(a.personId) ?? null,
-      );
+    expected: (ctx) => {
+      const wanted = new Set(multiDeviceAccounts(ctx.scenario));
+      const userOf = new Map(ctx.scenario.persons.map((p) => [p.id, p.userId]));
+      const counts = new Map<string, number>();
+      for (const a of inScope(ctx, ctx.scenario.actions)) {
+        const u = userOf.get(a.personId);
+        if (!u || !wanted.has(u)) continue;
+        // On Mixpanel, client identify with traits emits both `/track` `$identify` and `/engage`
+        // `$set` on the person, while `/groups` has synthetic `distinct_id_kind = 'group'`.
+        const rowsOnPerson =
+          ctx.traits.separateProfileAndGroupEndpoints &&
+          a.kind === "identify" &&
+          a.device.type !== "server" &&
+          Object.keys(a.traits).length > 0
+            ? 2
+            : 1;
+        counts.set(u, (counts.get(u) ?? 0) + rowsOnPerson);
+      }
+      return [...counts].map(([k, n]) => [k, n]);
     },
   },
 ];

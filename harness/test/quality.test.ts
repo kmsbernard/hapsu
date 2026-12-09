@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { base64ToBytes, bytesToUtf8 } from "../core/index.ts";
 import {
   buildScenario,
   CI_PERSONS,
@@ -6,9 +7,20 @@ import {
   firstEdges,
   QUALITY_RENDERERS,
   QUESTIONS,
+  type RenderedRequest,
   type StoredEdge,
   sameRows,
 } from "../quality/index.ts";
+
+function decodeRenderedText(request: RenderedRequest): string {
+  if (typeof request.body !== "string") return JSON.stringify(request.body);
+  const data = new URLSearchParams(request.body).get("data");
+  if (data === null) return request.body;
+  const trimmed = data.trim();
+  return trimmed.startsWith("[") || trimmed.startsWith("{")
+    ? trimmed
+    : bytesToUtf8(base64ToBytes(trimmed));
+}
 
 // The population every-commit CI replays: the hard cases must exist in it.
 const scenario = buildScenario({ persons: CI_PERSONS });
@@ -64,7 +76,9 @@ describe.each(QUALITY_RENDERERS.map((r) => [r.protocol, r] as const))(
 
     it("gives each event an ID that ends with its call's mid", () => {
       for (const batch of batches.slice(0, 200)) {
-        const body = JSON.stringify(renderer.render(batch).body);
+        const rendered = renderer.render(batch);
+        const requests = Array.isArray(rendered) ? rendered : [rendered];
+        const body = requests.map(decodeRenderedText).join("\n");
         for (const action of batch.actions) expect(body).toContain(`${action.mid}"`);
       }
     });

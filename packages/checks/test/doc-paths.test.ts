@@ -11,14 +11,7 @@ const WAIVERS: readonly {
   readonly file: string;
   readonly path: string;
   readonly reason: string;
-}[] = [
-  {
-    file: "docs/designs/mixpanel-adapter-work-plan.md",
-    path: "apps/ingest/src/adapters/mixpanel/",
-    reason:
-      "Planned location of the Mixpanel adapter (task I13). The directory does not exist until that work lands.",
-  },
-];
+}[] = [];
 
 function isPocReport(rel: string): boolean {
   return /^poc\/[^/]+\/report\.(md|json)$/.test(rel);

@@ -1,6 +1,14 @@
 export { QUESTIONS, type Question, type QuestionContext, type Row, sameRows } from "./questions.ts";
 export { QUALITY_RENDERERS } from "./renderers/index.ts";
-export { firstEdges, type RowCheckInput, rowsByAction, runRowChecks } from "./row-checks.ts";
+export {
+  expectedActionOccurredAt,
+  expectedDistinctEventCount,
+  firstEdges,
+  firstSendAtByMid,
+  type RowCheckInput,
+  rowsByAction,
+  runRowChecks,
+} from "./row-checks.ts";
 export { buildScenario, deliver, isoMs, Rng, type ScenarioOptions } from "./scenario.ts";
 export type * from "./types.ts";
 

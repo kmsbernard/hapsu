@@ -1,0 +1,38 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_rn",
+      "event_id": "h1:e345ef2899a10b2e37bd047587e8577d4e6e65ca08cd051eba1ef54e4ff0b16d",
+      "received_at": "2026-12-09T12:46:05.143000Z",
+      "occurred_at": "2026-12-09T12:46:04.522000Z",
+      "original_at": "2026-12-09T12:46:04.522000Z",
+      "time_basis": "client",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "rn-mp-user-1",
+      "distinct_id_kind": "user",
+      "user_id": "rn-mp-user-1",
+      "platform": "unknown",
+      "properties": {
+        "$had_persisted_distinct_id": true
+      },
+      "traits": {
+        "$ios_device_model": "arm64",
+        "$ios_app_release": "1.0.0",
+        "$ios_lib_version": "7.1.0",
+        "$swift_lib_version": "7.1.0",
+        "company": ["acme"],
+        "$ios_app_version": "1",
+        "$ios_version": "27.2"
+      },
+      "context": {
+        "device": {
+          "id": "4C478872-00C4-4962-9B70-81D333692AF6"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

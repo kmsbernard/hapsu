@@ -5,7 +5,9 @@ import path from "node:path";
 import {
   buildScenario,
   type CheckResult,
+  deliver,
   FULL_PERSONS,
+  firstSendAtByMid,
   QUALITY_RENDERERS,
   QUESTIONS,
   type QualityDump,
@@ -101,11 +103,13 @@ export function runQuality(args: readonly string[]): number {
       continue;
     }
     const run = JSON.parse(fs.readFileSync(runFile, "utf8")) as QualityDump;
+    const sendAtByMid = firstSendAtByMid(deliver(scenario, renderer.delivery));
     const ctx = {
       protocol: renderer.protocol,
       projectId: renderer.projectId,
       scenario,
       traits: renderer.traits,
+      sendAtByMid,
     };
     const queries = QUESTIONS.map((q) => ({ id: q.id, sql: q.sql(ctx) }));
     fs.writeFileSync(path.join(dir, "queries.json"), JSON.stringify(queries, null, 1));

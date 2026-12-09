@@ -1,0 +1,41 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "r1:32a5d3ea-a5ee-4a2a-bf81-b1712d13b49b",
+      "received_at": "2026-12-09T12:39:43.543000Z",
+      "occurred_at": "2026-12-09T12:39:43.543000Z",
+      "time_basis": "received",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "synthetic-web-user",
+      "distinct_id_kind": "user",
+      "user_id": "synthetic-web-user",
+      "platform": "unknown",
+      "properties": {
+        "$set_once": {
+          "initial_utm_source": "example-source",
+          "initial_utm_medium": "example-medium",
+          "initial_utm_campaign": "example-name",
+          "initial_utm_content": "example-content",
+          "initial_utm_term": "example-term",
+          "initial_utm_id": null,
+          "initial_utm_source_platform": null,
+          "initial_utm_campaign_id": null,
+          "initial_utm_creative_format": null,
+          "initial_utm_marketing_tactic": null,
+          "$initial_referrer": "$direct",
+          "$initial_referring_domain": "$direct"
+        }
+      },
+      "context": {
+        "device": {
+          "id": "62bc8e44-4988-450b-ae74-80cbefb999aa"
+        }
+      },
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

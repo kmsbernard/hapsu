@@ -73,11 +73,13 @@ export function renderMixpanel(calls: readonly Call[], ctx: RenderContext): RawR
       ? Math.floor(Date.parse(call.timestamp) / 1000)
       : baseSec - Math.max(0, calls.length - 1 - idx);
 
+    const mpLib =
+      ctx.senderId === "web" ? "web" : ctx.senderId?.startsWith("rn-") ? "react-native" : "python";
     const props: Record<string, unknown> = {
       token: ctx.key,
       time: timeVal,
       $insert_id: eventId,
-      mp_lib: ctx.senderId === "web" ? "web" : "python",
+      mp_lib: mpLib,
       ...(call.properties ?? {}),
     };
     if (call.marker !== undefined) {
@@ -112,15 +114,35 @@ export function renderMixpanel(calls: readonly Call[], ctx: RenderContext): RawR
     }
 
     if (call.kind === "page") {
+      const pageProps: Record<string, unknown> = { ...props };
+      let currentUrl =
+        typeof pageProps.$current_url === "string"
+          ? pageProps.$current_url
+          : "https://synthetic.example.test/pricing";
+      if (typeof pageProps.url === "string") {
+        currentUrl = pageProps.url;
+        delete pageProps.url;
+        try {
+          const parsed = new URL(currentUrl);
+          if (pageProps.current_url_path === undefined) {
+            pageProps.current_url_path = parsed.pathname;
+          }
+          if (pageProps.current_url_search === undefined && parsed.search.length > 0) {
+            pageProps.current_url_search = parsed.search;
+          }
+        } catch {
+          // ignore non-URL strings
+        }
+      }
+      if (call.name !== undefined && pageProps.current_page_title === undefined) {
+        pageProps.current_page_title = call.name;
+      }
       return {
         event: "$mp_web_page_view",
         properties: {
-          ...props,
+          ...pageProps,
           distinct_id: call.user ?? call.anonymousId ?? "$device:mp-anon-1",
-          $current_url:
-            typeof props.$current_url === "string"
-              ? props.$current_url
-              : "https://synthetic.example.test/pricing",
+          $current_url: currentUrl,
         },
       };
     }

@@ -1,0 +1,82 @@
+{
+  "events": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "event_id": "5gip4v8kp96so9f7",
+      "received_at": "2026-12-06T14:16:24.108000Z",
+      "occurred_at": "2026-12-06T14:16:23.856000Z",
+      "original_at": "2026-12-06T14:16:23.856000Z",
+      "time_basis": "client",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "page_host": "127.0.0.1",
+      "page_path": "/campaign",
+      "distinct_id": "synthetic-web-user",
+      "distinct_id_kind": "user",
+      "user_id": "synthetic-web-user",
+      "anonymous_id": "$device:2ece9714-d259-4346-9b03-108597a9c721",
+      "platform": "web",
+      "os_name": "ios",
+      "country_code": "KR",
+      "properties": {
+        "$browser": "Mobile Safari",
+        "$device": "iPhone",
+        "$browser_version": 27.2,
+        "$insert_id": "5gip4v8kp96so9f7",
+        "$initial_referrer": "$direct",
+        "$initial_referring_domain": "$direct",
+        "$anon_distinct_id": "$device:2ece9714-d259-4346-9b03-108597a9c721",
+        "mp_sent_by_lib_version": "2.87.0"
+      },
+      "context": {
+        "os": {
+          "name": "iOS"
+        },
+        "device": {
+          "id": "2ece9714-d259-4346-9b03-108597a9c721"
+        },
+        "screen": {
+          "width": 393,
+          "height": 852
+        },
+        "library": {
+          "name": "web",
+          "version": "2.87.0"
+        },
+        "page": {
+          "url": "http://127.0.0.1:62036/campaign?utm_source=example-source&utm_medium=example-medium&utm_campaign=example-name&utm_term=example-term&utm_content=example-content&extra=keep#fragment"
+        },
+        "campaign": {
+          "source": "example-source",
+          "medium": "example-medium",
+          "name": "example-name",
+          "term": "example-term",
+          "content": "example-content"
+        },
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "mixpanel",
+      "sdk_name": "web",
+      "sdk_version": "2.87.0",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": [
+    {
+      "project_id": "proj_mixpanel_web",
+      "from_id": "$device:2ece9714-d259-4346-9b03-108597a9c721",
+      "to_id": "synthetic-web-user",
+      "received_at": "2026-12-06T14:16:24.108000Z",
+      "occurred_at": "2026-12-06T14:16:23.856000Z",
+      "event_id": "5gip4v8kp96so9f7",
+      "edge_type": "identify",
+      "source_protocol": "mixpanel",
+      "normalization_version": 2
+    }
+  ]
+}

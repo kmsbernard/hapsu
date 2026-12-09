@@ -44,5 +44,15 @@
     "files_written": 8,
     "new_fixtures": 8,
     "summary": "First generation: 8 new fixture(s)"
+  },
+  {
+    "timestamp": "2026-12-09T13:37:29.635Z",
+    "first_generation": true,
+    "expect": [],
+    "reason": "I13 (#124): initial first-generation golden rows for recorded Mixpanel fixtures (Python 5.6.0, Web 2.87.0, RN iOS/Android/JS 4.1.0) after implementing the Mixpanel ingest adapter and deterministic r1: replay IDs",
+    "protocol": "mixpanel",
+    "files_written": 139,
+    "new_fixtures": 139,
+    "summary": "First generation: 139 new fixture(s)"
   }
 ]

@@ -38,6 +38,14 @@ First and persistent columns give request counts. A check mark means the transie
 
 The JSON files include per-request timing and response bodies. [iOS native](results/rn-ios-4.1.0.json) · [Android native](results/rn-android-4.1.0.json) · [RN JS](results/rn-js-4.1.0.json)
 
+## Resent-record verification (I13 / #124)
+
+Two real SDK resent-record captures were recorded against the local stub (`results/resent-verification.json`) to verify whether resent records arrive unchanged (spec §6.2 "Duplicates", brief amendment 15 §5):
+
+- **RN JS mode (`mixpanel-react-native` 4.1.0, `EXPO_PUBLIC_MIXPANEL_JS_MODE=1`, `mixpanel-resent` on iOS 27.2 simulator):** With the first flush delayed 4000 ms then answered `503` and an overlapping flush triggered 1 s later (answered `200` `1`), both attempts carried the exact same decoded JSON record (`event: "resent_probe"`, `properties.time: 1796822989826`, `$mp_metadata.$mp_event_id: "1630ac3d308334f5"`, and identical properties). Because the record is unchanged, Hapsu's `h1:` hash produces the identical `event_id` across both attempts.
+- **Web SDK (`mixpanel-browser` 2.87.0, Desktop Chromium):** Tested both (1) `sendBeacon` on `pagehide` (`text/plain;charset=UTF-8`) followed by an orphaned `localStorage` resend on the next page load (`application/x-www-form-urlencoded`), and (2) a batched transient `503` followed by XHR backoff retry (`200`). In both cases, the decoded JSON record (`$insert_id`, `time`, properties) was byte-for-byte identical; only HTTP transport headers (`Content-Type`) and the cache-buster `&_=` query parameter changed.
+- **Resent-record detection (`harness/protocols/mixpanel/resent.ts`):** Correlate records across requests by `(normalizedEndpoint, key)` where `key` prefers `properties.$insert_id` (Web/Python), falls back to `$mp_metadata.$mp_event_id` (RN iOS/Android/JS), and falls back to canonical record JSON (profile/group updates without either ID). Compare canonical JSON of decoded records across attempts to confirm `unchanged: true` independent of transport framing or batch membership.
+
 ## Reproduction
 
 Run `pnpm harness record mixpanel python --mode faults --upstream stub --out <scratch>` and the equivalent command with `web`. For virtual devices, build the pinned recorder app, run one sender at a time, and use the unattended baseline and fault commands in the recorder checklist. Commit the baseline fixtures and generated call facts from a completed run. [RN recorder checklist](../../../poc/5/rn-recorder/CHECKLIST.md#unattended-mixpanel-recording-on-a-disposable-simulator)

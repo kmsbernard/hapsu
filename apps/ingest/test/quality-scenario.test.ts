@@ -65,21 +65,26 @@ describe("analysis quality: the stored rows answer for what the simulated app di
       vi.spyOn(env.KEY_BYTES_LIMITER, "limit").mockResolvedValue({ success: true });
 
       const statuses: Record<string, number> = {};
+      let requestCount = 0;
       for (const batch of batches) {
         vi.setSystemTime(new Date(batch.sendAt));
-        const request = renderer.render(batch);
+        const rendered = renderer.render(batch);
+        const requests = Array.isArray(rendered) ? rendered : [rendered];
         const { device } = batch;
-        const res = await SELF.fetch(`${ORIGIN}${request.path}`, {
-          method: "POST",
-          body: JSON.stringify(request.body),
-          headers: { ...request.headers, "cf-connecting-ip": device.ip },
-          cf:
-            device.country === null
-              ? { country: "US", region: "Virginia", city: "Ashburn" }
-              : { country: device.country, region: "x", city: "x" },
-        } as RequestInit);
-        await res.arrayBuffer();
-        statuses[res.status] = (statuses[res.status] ?? 0) + 1;
+        for (const request of requests) {
+          requestCount++;
+          const res = await SELF.fetch(`${ORIGIN}${request.path}`, {
+            method: "POST",
+            body: typeof request.body === "string" ? request.body : JSON.stringify(request.body),
+            headers: { ...request.headers, "cf-connecting-ip": device.ip },
+            cf:
+              device.country === null
+                ? { country: "US", region: "Virginia", city: "Ashburn" }
+                : { country: device.country, region: "x", city: "x" },
+          } as RequestInit);
+          await res.arrayBuffer();
+          statuses[res.status] = (statuses[res.status] ?? 0) + 1;
+        }
       }
 
       const refused: Record<string, number> = {};
@@ -92,13 +97,21 @@ describe("analysis quality: the stored rows answer for what the simulated app di
       }
       const events = streams.eventRows as unknown as StoredEvent[];
       const edges = streams.edgeRows as unknown as StoredEdge[];
-      const rowChecks = runRowChecks({ scenario, renderer, events, edges, statuses, refused });
+      const rowChecks = runRowChecks({
+        scenario,
+        renderer,
+        batches,
+        events,
+        edges,
+        statuses,
+        refused,
+      });
 
       const dump: QualityDump = {
         protocol: renderer.protocol,
         persons: scenario.persons.length,
         seed: scenario.seed,
-        requests: batches.length,
+        requests: requestCount,
         statuses,
         rowChecks,
         ...(cfg.qualityDump ? { events, edges } : {}),

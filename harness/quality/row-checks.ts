@@ -5,6 +5,7 @@
 import type {
   Action,
   CheckResult,
+  DeliveryBatch,
   QualityRenderer,
   Scenario,
   StoredEdge,
@@ -12,6 +13,64 @@ import type {
 } from "./types.ts";
 
 const MAX_TIME_ERROR_MS = 5000;
+const MAX_PAST_SKEW_MS = 30 * 86_400_000;
+const MAX_FUTURE_SKEW_MS = 5 * 60_000;
+
+/**
+ * Expected `occurred_at` for an action given the protocol's clock-correction capability.
+ * Protocols with `sent_at` (Segment, PostHog) recover `action.at`; protocols without `sent_at`
+ * (Mixpanel) use the client clock subject to the Row 2 `[sendAt - 30d, sendAt + 5m]` reset rule.
+ */
+export function expectedActionOccurredAt(
+  action: Action,
+  firstSendAt: number | undefined,
+  clockCorrection: boolean,
+): number {
+  if (clockCorrection || action.device.clockSkewMs === 0) return action.at;
+  const reported = action.at + action.device.clockSkewMs;
+  if (firstSendAt !== undefined) {
+    if (reported > firstSendAt + MAX_FUTURE_SKEW_MS || reported < firstSendAt - MAX_PAST_SKEW_MS) {
+      return firstSendAt;
+    }
+  }
+  return reported;
+}
+
+/** First non-retry `sendAt` for each action mid from delivered batches. */
+export function firstSendAtByMid(batches: readonly DeliveryBatch[]): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const batch of batches) {
+    if (batch.retry) continue;
+    for (const action of batch.actions) {
+      if (!map.has(action.mid)) map.set(action.mid, batch.sendAt);
+    }
+  }
+  return map;
+}
+
+/**
+ * Total distinct wire records a protocol emits across `scenario.actions`.
+ * When `separateProfileAndGroupEndpoints` is true (Mixpanel):
+ * - client `identify` with non-empty traits emits 1 `/track` `$identify` + 1 `/engage` `$set`;
+ * - client `group` with non-empty traits emits 1 `/engage` membership `$set` + 1 `/groups` `$set`.
+ */
+export function expectedDistinctEventCount(scenario: Scenario, separateEndpoints: boolean): number {
+  if (!separateEndpoints) return scenario.actions.length;
+  let total = 0;
+  for (const action of scenario.actions) {
+    total += 1;
+    if (
+      action.kind === "identify" &&
+      action.device.type !== "server" &&
+      Object.keys(action.traits).length > 0
+    ) {
+      total += 1;
+    } else if (action.kind === "group" && Object.keys(action.traits).length > 0) {
+      total += 1;
+    }
+  }
+  return total;
+}
 
 /**
  * The guide's standard identity merge (docs/guides/sql-guide.md Rule 4) in JavaScript: the
@@ -62,6 +121,7 @@ const EXPECTED_KIND: Record<Action["kind"], string> = {
 export interface RowCheckInput {
   readonly scenario: Scenario;
   readonly renderer: QualityRenderer;
+  readonly batches?: readonly DeliveryBatch[];
   readonly events: readonly StoredEvent[];
   readonly edges: readonly StoredEdge[];
   /** HTTP status → number of requests. */
@@ -72,6 +132,9 @@ export interface RowCheckInput {
 
 export function runRowChecks(input: RowCheckInput): CheckResult[] {
   const { scenario, renderer } = input;
+  const clockCorrection = renderer.traits.clockCorrection !== false;
+  const separateEndpoints = renderer.traits.separateProfileAndGroupEndpoints === true;
+  const sendAtByMid = input.batches ? firstSendAtByMid(input.batches) : new Map<string, number>();
   const results: CheckResult[] = [];
   const check = (id: string, title: string, got: unknown, want: unknown, note?: string) =>
     results.push({
@@ -102,7 +165,7 @@ export function runRowChecks(input: RowCheckInput): CheckResult[] {
     "r04",
     "distinct event IDs stored vs calls made",
     new Set(events.map((r) => r.event_id)).size,
-    scenario.actions.length,
+    expectedDistinctEventCount(scenario, separateEndpoints),
   );
 
   // Identity: resolve each row to a person the documented way, compare with who really acted.
@@ -137,14 +200,20 @@ export function runRowChecks(input: RowCheckInput): CheckResult[] {
   );
   check("r08", "events of an account not attributed to its account ID", misattributed, 0);
 
-  // Time: the corrected time against the true time, for every kind of sender.
+  // Time: the corrected time against the true time (or Row 2 client-clock expectation when the
+  // protocol has no `sent_at`), for every kind of sender.
   const late: Record<string, number> = {};
   let wrongDay = 0;
   for (const action of scenario.actions) {
     const row = stored.get(action.mid);
     if (!row) continue;
     const occurred = Date.parse(row.occurred_at);
-    if (Math.abs(occurred - action.at) > MAX_TIME_ERROR_MS) {
+    const expectedAt = expectedActionOccurredAt(
+      action,
+      sendAtByMid.get(action.mid),
+      clockCorrection,
+    );
+    if (Math.abs(occurred - expectedAt) > MAX_TIME_ERROR_MS) {
       const group =
         action.device.clockSkewMs !== 0
           ? "device clock wrong"
@@ -155,7 +224,7 @@ export function runRowChecks(input: RowCheckInput): CheckResult[] {
               : "ordinary";
       late[`${group} (${row.time_basis})`] = (late[`${group} (${row.time_basis})`] ?? 0) + 1;
     }
-    if (Math.floor(occurred / 86_400_000) !== Math.floor(action.at / 86_400_000)) wrongDay++;
+    if (Math.floor(occurred / 86_400_000) !== Math.floor(expectedAt / 86_400_000)) wrongDay++;
   }
   check("r09", "events whose occurred_at is more than 5 s from the true time", late, {});
   check("r10", "events stored on the wrong UTC day", wrongDay, 0);
@@ -165,15 +234,25 @@ export function runRowChecks(input: RowCheckInput): CheckResult[] {
   for (const action of scenario.actions) {
     const row = stored.get(action.mid);
     if (!row) continue;
-    if (row.event_kind !== EXPECTED_KIND[action.kind]) {
+    // On Mixpanel, `/engage` handles server `identify` and client `group` membership updates,
+    // which carry no sender marker (`platform = 'unknown'`, `country_code = NULL`, `app_version = NULL`).
+    const isMixpanelEngageAction =
+      separateEndpoints &&
+      (action.kind === "group" || (action.kind === "identify" && action.device.type === "server"));
+    const expectedKind = isMixpanelEngageAction ? "identify" : EXPECTED_KIND[action.kind];
+    if (row.event_kind !== expectedKind) {
       // A backend call that sets person properties has no identify form in every protocol.
       if (!(action.kind === "identify" && action.device.type === "server")) wrong.kind++;
     }
     if (action.kind === "track" && row.event_name !== action.name) wrong.name++;
-    if (row.platform !== action.device.type) wrong.platform++;
-    if ((row.country_code ?? null) !== action.device.country) wrong.country++;
+    const expectedPlatform = isMixpanelEngageAction ? "unknown" : action.device.type;
+    if (row.platform !== expectedPlatform) wrong.platform++;
+    const expectedCountry = isMixpanelEngageAction ? null : action.device.country;
+    if ((row.country_code ?? null) !== expectedCountry) wrong.country++;
     const mobile = action.device.type === "ios" || action.device.type === "android";
-    if (mobile && row.app_version !== action.device.appVersion) wrong.appVersion++;
+    if (mobile && !isMixpanelEngageAction && row.app_version !== action.device.appVersion) {
+      wrong.appVersion++;
+    }
   }
   check(
     "r11",
