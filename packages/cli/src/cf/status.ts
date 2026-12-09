@@ -6,7 +6,7 @@ import { describeNetworkError, fetchWithRetry, type RetryDeps } from "../net.ts"
 import { table } from "../text.ts";
 import { CloudflareApi, isWorkflowNonTerminal, type WorkflowInstanceSummary } from "./api.ts";
 import type { AuthSourceKind } from "./auth-resolver.ts";
-import type { Tokens } from "./context.ts";
+import { DATA_TOKEN_ENV, deps, envValue, type Tokens } from "./context.ts";
 import { isAccessChallengeResponse } from "./deploy.ts";
 import {
   discover,
@@ -18,6 +18,7 @@ import {
   workerDomains,
   workerIngressUrl,
 } from "./instance.ts";
+import { BUCKET_MARKER_KEY, workerMarkerProblem } from "./marker.ts";
 import { fetchPipelineDrops, formatPipelineDrops, pipelineDropsJson } from "./metrics.ts";
 import { APPS, type InstanceNames, TABLES } from "./naming.ts";
 import { webhookSourcesFromSecrets } from "./webhook.ts";
@@ -66,10 +67,26 @@ export async function runStatus(
     analytics: o.tokens.analytics,
     account: o.accountId,
   });
+  const d = deps(rawIo);
   const retry: RetryDeps = { sleep: rawIo.sleep, now: () => rawIo.now().getTime() };
   const api = new CloudflareApi(o.tokens.deploy, o.accountId, rawIo.fetch, retry);
   const n = o.names;
-  const s = await discover(api, n);
+  const hasDataToken = !o.tokens.single || Boolean(envValue(rawIo.env, [DATA_TOKEN_ENV]));
+  const s = await discover(
+    api,
+    n,
+    hasDataToken
+      ? {
+          bucketS3: {
+            accountId: o.accountId,
+            storageToken: o.tokens.data,
+            fetch: rawIo.fetch,
+            retry,
+            ...(d.s3Endpoint ? { endpoint: d.s3Endpoint } : {}),
+          },
+        }
+      : {},
+  );
   const dropsPromise = fetchPipelineDrops({
     accountId: o.accountId,
     token: o.tokens.analytics,
@@ -160,7 +177,55 @@ export async function runStatus(
   })();
   const yes = (b: boolean) => (b ? "yes" : "MISSING");
   const rows: string[][] = [["RESOURCE", "NAME", "STATE"]];
-  rows.push(["bucket", n.bucket, yes(s.bucket)]);
+  const ownershipWarnings: string[] = [];
+  let bucketMarkerStatus:
+    | "missing_bucket"
+    | "unverified"
+    | "verified"
+    | "mismatch"
+    | "missing"
+    | "invalid"
+    | "unreadable";
+  let bucketState: string;
+  if (!s.bucket) {
+    bucketMarkerStatus = "missing_bucket";
+    bucketState = "MISSING";
+  } else if (s.bucketMarker === undefined) {
+    bucketMarkerStatus = "unverified";
+    bucketState = "yes (marker unverified)";
+  } else if (s.bucketMarker.kind === "valid") {
+    if (s.bucketMarker.marker.instance === n.instance) {
+      bucketMarkerStatus = "verified";
+      bucketState = s.bucketMarker.marker.disposable
+        ? "yes (marker verified, disposable)"
+        : "yes (marker verified)";
+    } else {
+      bucketMarkerStatus = "mismatch";
+      bucketState = `yes (OWNERSHIP MISMATCH: marker belongs to "${s.bucketMarker.marker.instance}")`;
+      ownershipWarnings.push(
+        `bucket ${n.bucket} carries ${BUCKET_MARKER_KEY} for "${s.bucketMarker.marker.instance}" (expected "${n.instance}")`,
+      );
+    }
+  } else if (s.bucketMarker.kind === "absent") {
+    bucketMarkerStatus = "missing";
+    bucketState = s.bucketMarker.empty
+      ? "yes (marker MISSING, empty bucket)"
+      : "yes (marker MISSING, non-empty bucket)";
+    ownershipWarnings.push(
+      `bucket ${n.bucket} has no ${BUCKET_MARKER_KEY} ownership marker${s.bucketMarker.empty ? " (empty bucket)" : ""}`,
+    );
+  } else if (s.bucketMarker.kind === "invalid") {
+    bucketMarkerStatus = "invalid";
+    bucketState = "yes (marker INVALID)";
+    ownershipWarnings.push(`bucket ${n.bucket}: ${s.bucketMarker.reason}`);
+  } else {
+    bucketMarkerStatus = "unreadable";
+    bucketState = "yes (marker UNREADABLE)";
+    ownershipWarnings.push(
+      `bucket ${n.bucket} marker (${BUCKET_MARKER_KEY}) could not be read: ${s.bucketMarker.error}`,
+    );
+  }
+  rows.push(["bucket", n.bucket, bucketState]);
   const catalogState = (() => {
     if (!s.catalog) return "MISSING";
     const targetNote =
@@ -208,11 +273,14 @@ export async function runStatus(
     primaryUrls[app] = w ? url : null;
     const accessProtected = app === "mcp" && isMcpAccessProtected(s);
     const h = w && url ? await health(rawIo, url, retry, accessProtected) : "-";
+    const markerProblem = w ? workerMarkerProblem(n.worker[app], w, n.instance) : null;
+    if (markerProblem) ownershipWarnings.push(markerProblem);
     const state = !w
       ? "MISSING"
       : missing.length
         ? `secrets missing: ${missing.join(", ")}`
         : "secrets set";
+    const markerNote = markerProblem ? `, OWNERSHIP WARNING: ${markerProblem}` : "";
     const ingress = !w
       ? ""
       : url
@@ -220,7 +288,7 @@ export async function runStatus(
         : app !== "jobs" && workersDev === false
           ? ", workers.dev off"
           : "";
-    rows.push(["worker", n.worker[app], `${state}${ingress}`]);
+    rows.push(["worker", n.worker[app], `${state}${markerNote}${ingress}`]);
     workers[app] = {
       name: n.worker[app],
       exists: w !== undefined,
@@ -229,6 +297,9 @@ export async function runStatus(
       url: w ? url : null,
       missing_secrets: missing,
       healthz: h,
+      marker: w?.markerReadable ? w.marker : null,
+      marker_verified: Boolean(w?.markerReadable && w.marker === n.instance),
+      ...(markerProblem ? { marker_problem: markerProblem } : {}),
     };
   }
   for (const d of s.domains) {
@@ -316,7 +387,21 @@ export async function runStatus(
     watermark_day: watermarkDay,
     posthog_api_key_stored: posthogKeyStored,
   };
-  const complete = isComplete(s);
+  const complete = isComplete(s, n.instance);
+  const workersVerified = APPS.every(
+    (a) => s.workers[a]?.markerReadable === true && s.workers[a]?.marker === n.instance,
+  );
+  const ownershipJson = {
+    bucket_marker: bucketMarkerStatus,
+    ...(s.bucketMarker?.kind === "valid"
+      ? {
+          bucket_marker_instance: s.bucketMarker.marker.instance,
+          disposable: s.bucketMarker.marker.disposable,
+        }
+      : {}),
+    workers_verified: workersVerified,
+    warnings: ownershipWarnings,
+  };
   const ingestUrl = primaryUrls.ingest ?? null;
   const mcpBaseUrl = primaryUrls.mcp ?? null;
   const urls = {
@@ -341,7 +426,7 @@ export async function runStatus(
   };
   if (o.json) {
     io.stdout(
-      `${JSON.stringify({ instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), complete, urls, domains: domainsJson, access: accessJson, workers, webhooks: webhookSources, import: importJson, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
+      `${JSON.stringify({ instance: n.instance, ...(o.authSource ? { auth_source: o.authSource } : {}), complete, ownership: ownershipJson, urls, domains: domainsJson, access: accessJson, workers, webhooks: webhookSources, import: importJson, pipeline_drops: pipelineDropsJson(drops), resources: rows.slice(1).map(([kind, name, state]) => ({ kind, name, state })) }, null, 2)}\n`,
     );
   } else {
     const displayRows = [...rows, importRow];
@@ -356,7 +441,19 @@ export async function runStatus(
           ? `Import key  temporary POSTHOG_API_KEY is stored on ${n.worker.jobs} (remove with \`npx hapsu import posthog --name ${n.instance} --cleanup-secret\` after cutover)\n`
           : "") +
         (drops ? `${formatPipelineDrops(drops)}\n` : "") +
-        `Config: ${complete ? "complete" : `incomplete; run hapsu init --name ${n.instance} to finish it`}\n`,
+        (bucketMarkerStatus === "unverified"
+          ? `Bucket marker  unverified (set ${DATA_TOKEN_ENV} to verify ${BUCKET_MARKER_KEY})\n`
+          : "") +
+        (ownershipWarnings.length > 0
+          ? `Ownership warnings:\n${ownershipWarnings.map((w) => `  - ${w}`).join("\n")}\n`
+          : "") +
+        `Config: ${
+          complete
+            ? "complete"
+            : ownershipWarnings.length > 0
+              ? "incomplete (ownership marker problem — inspect resources in the Cloudflare dashboard before modifying)"
+              : `incomplete; run hapsu init --name ${n.instance} to finish it`
+        }\n`,
     );
   }
   return complete ? EXIT_OK : EXIT_FAILED;

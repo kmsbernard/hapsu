@@ -261,10 +261,13 @@ export function existing(snapshot: Snapshot, names: InstanceNames): string[] {
   return out;
 }
 
-export function isComplete(snapshot: Snapshot): boolean {
+export function isComplete(snapshot: Snapshot, expectedInstance?: string): boolean {
   return (
     snapshot.bucket &&
-    (snapshot.bucketMarker === undefined || snapshot.bucketMarker.kind === "valid") &&
+    (snapshot.bucketMarker === undefined ||
+      (snapshot.bucketMarker.kind === "valid" &&
+        (expectedInstance === undefined ||
+          snapshot.bucketMarker.marker.instance === expectedInstance))) &&
     snapshot.catalog?.status === "active" &&
     snapshot.catalog.compaction === "enabled" &&
     snapshot.catalog.credentialStatus === "present" &&
@@ -273,7 +276,16 @@ export function isComplete(snapshot: Snapshot): boolean {
     (snapshot.catalog.minSnapshotsToKeep === undefined ||
       snapshot.catalog.minSnapshotsToKeep === 5) &&
     TABLES.every((t) => snapshot.streams[t] && snapshot.sinks[t] && snapshot.pipelines[t]) &&
-    APPS.every((a) => snapshot.workers[a] && missingSecrets(snapshot, a).length === 0) &&
+    APPS.every((a) => {
+      const w = snapshot.workers[a];
+      return (
+        w !== undefined &&
+        missingSecrets(snapshot, a).length === 0 &&
+        w.markerReadable === true &&
+        w.marker !== null &&
+        (expectedInstance === undefined || w.marker === expectedInstance)
+      );
+    }) &&
     snapshot.durableObjects.some((n) => n.className === QUOTA_CLASS) &&
     snapshot.workflow &&
     snapshot.containerApps.length > 0

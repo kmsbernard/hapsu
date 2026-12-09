@@ -708,7 +708,7 @@ async function verify(ctx: Ctx): Promise<string> {
   });
   ctx.snapshot = s;
   const gaps: string[] = [];
-  if (!isComplete(s)) {
+  if (!isComplete(s, o.names.instance)) {
     if (s.catalog?.snapshotExpiration !== "enabled" || s.catalog.maxSnapshotAge !== "1d")
       gaps.push("catalog snapshot expiration is not 1d");
     if (s.catalog?.minSnapshotsToKeep !== undefined && s.catalog.minSnapshotsToKeep !== 5)
@@ -925,6 +925,8 @@ export type InitPlan =
       readonly steps: Step[];
       readonly quota: ReturnType<typeof quotaSummary>;
       readonly alreadyComplete: boolean;
+      readonly freshInstance: boolean;
+      readonly existingDisposable: boolean;
       readonly plannedDomains: readonly PlannedDomainTarget[];
       readonly zonesUnavailable: boolean;
       readonly plannedAccess?: PlannedAccessConfig;
@@ -1201,13 +1203,21 @@ async function planInit(
   }
 
   const preserveExistingWorkers = workersComplete(snapshot, o.names);
+  const freshInstance = foundResources.length === 0;
+  const existingDisposable =
+    !freshInstance &&
+    snapshot.bucketMarker?.kind === "valid" &&
+    snapshot.bucketMarker.marker.instance === o.names.instance &&
+    snapshot.bucketMarker.marker.disposable === true;
   return {
     kind: "ready",
     snapshot,
     preserveExistingWorkers,
     steps: steps(preserveExistingWorkers, o.names.instance),
     quota: quotaSummary(o.source, o.names, o.quota),
-    alreadyComplete: isComplete(snapshot),
+    alreadyComplete: isComplete(snapshot, o.names.instance),
+    freshInstance,
+    existingDisposable,
     plannedDomains,
     zonesUnavailable,
     ...(plannedAccess ? { plannedAccess } : {}),
@@ -1446,6 +1456,8 @@ async function applyInit(
               skipTeardownPrompt: action.kind === "stop",
               explicitStop: action.kind === "stop" && action.explicit,
               forceTeardownPrompt: action.kind === "teardown",
+              freshInstance: plan.freshInstance,
+              existingDisposable: plan.existingDisposable,
             },
           );
         }
@@ -1464,6 +1476,8 @@ async function applyInit(
           {
             remediation,
             emitCredentialsOnce: hooks.emitCredentialsOnce,
+            freshInstance: plan.freshInstance,
+            existingDisposable: plan.existingDisposable,
           },
         );
       }
@@ -1625,6 +1639,8 @@ async function handleFailure(
     readonly skipTeardownPrompt?: boolean;
     readonly explicitStop?: boolean;
     readonly forceTeardownPrompt?: boolean;
+    readonly freshInstance?: boolean;
+    readonly existingDisposable?: boolean;
   } = {},
 ): Promise<Extract<InitResult, { kind: "failed" }>> {
   const { o, session } = ctx;
@@ -1651,7 +1667,17 @@ async function handleFailure(
   if (!options.stepFailAlreadyReported) {
     reporter.stepFail(spin, step.label, stepTookMs, message);
   }
-  const snapshot = await discover(session.api, o.names).catch(() => ctx.snapshot);
+  const d = deps(ctx.rawIo);
+  const retry: RetryDeps = { sleep: ctx.rawIo.sleep, now: () => ctx.rawIo.now().getTime() };
+  const snapshot = await discover(session.api, o.names, {
+    bucketS3: {
+      accountId: o.accountId,
+      storageToken: session.tokens.data,
+      fetch: ctx.rawIo.fetch,
+      retry,
+      ...(d.s3Endpoint ? { endpoint: d.s3Endpoint } : {}),
+    },
+  }).catch(() => ctx.snapshot);
   const have = existing(snapshot, o.names);
   reporter.recovery(o.names.instance, have, resumeCmd, teardownCmd);
   if (!o.json) {
@@ -1667,17 +1693,45 @@ async function handleFailure(
     // P0-1: In guided mode, never auto-teardown on Ctrl+C / implicit stop / Enter default.
     // Only an explicit "Stop & tear down (--teardown-on-failure)" choice (or non-interactive mode)
     // skips the typed-name confirmation.
-    let go = options.forceTeardownPrompt
+    // N1 safety: automatic --teardown-on-failure may delete a non-disposable instance ONLY when
+    // this invocation created it fresh; a resumed existing non-disposable instance keeps its data.
+    const autoRequested = options.forceTeardownPrompt
       ? false
       : options.skipTeardownPrompt
         ? o.teardownOnFailure && options.explicitStop === true
         : o.teardownOnFailure;
+    const isDisposable =
+      options.existingDisposable === true ||
+      (snapshot.bucketMarker?.kind === "valid" &&
+        snapshot.bucketMarker.marker.instance === o.names.instance &&
+        snapshot.bucketMarker.marker.disposable === true);
+    let go = false;
+    let allowNonDisposable = false;
+    if (autoRequested) {
+      if (options.freshInstance === true) {
+        go = true;
+        allowNonDisposable = true;
+      } else if (isDisposable) {
+        go = true;
+        allowNonDisposable = false;
+      } else {
+        io.stderr(
+          `note: --teardown-on-failure skipped because ${o.names.instance} is an existing non-disposable instance; its resources and data were kept.\n` +
+            `To delete it explicitly, run: hapsu teardown --name ${o.names.instance} (or pass --allow-non-disposable --yes non-interactively).\n`,
+        );
+      }
+    }
     if (
       options.forceTeardownPrompt ||
-      (!go && !options.skipTeardownPrompt && !o.nonInteractive && io.interactive && !o.json)
+      (!autoRequested &&
+        !options.skipTeardownPrompt &&
+        !o.nonInteractive &&
+        io.interactive &&
+        !o.json)
     ) {
       // P0-5: Teardown ALWAYS requires typing the exact instance name interactively.
       go = await reporter.promptTeardown(o.names.instance);
+      allowNonDisposable = go;
     }
     if (go) {
       reporter.tearingDown(o.names.instance);
@@ -1692,7 +1746,7 @@ async function handleFailure(
         // Its report goes to stderr: stdout carries init's own result (maybe JSON).
         { ...io, stdout: io.stderr },
         true,
-        { allowNonDisposable: true },
+        { allowNonDisposable },
       ).catch((err: unknown) => {
         io.stderr(`teardown failed: ${err instanceof Error ? err.message : String(err)}\n`);
         return EXIT_FAILED;
@@ -2196,6 +2250,8 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
         elapsed,
         plannedDomains: plan.plannedDomains,
         ...(plan.plannedAccess ? { plannedAccess: plan.plannedAccess } : {}),
+        freshInstance: plan.freshInstance,
+        existingDisposable: plan.existingDisposable,
         setActiveSpin,
         setResumeCmd,
         onInterrupt: onSigint,
@@ -2263,6 +2319,8 @@ interface PostDeployContext {
   readonly elapsed: () => number;
   readonly plannedDomains: readonly PlannedDomainTarget[];
   readonly plannedAccess?: PlannedAccessConfig;
+  readonly freshInstance: boolean;
+  readonly existingDisposable: boolean;
   readonly setActiveSpin: (spin: SpinnerHandle | undefined) => void;
   readonly setResumeCmd: (cmd: string) => void;
   readonly onInterrupt: () => void;
@@ -2308,29 +2366,37 @@ async function runPostDeploySteps(
     await step.run(ctx, state, result.kind);
   }
 
-  // If a required (explicit-flag) post-deploy step failed on a fresh deploy with
-  // --teardown-on-failure, clean up. Never tear down on an optional interactively chosen step
-  // whose core deploy summary was already emitted as live (P2-A).
+  // If a required (explicit-flag) post-deploy step failed on a fresh or disposable deploy with
+  // --teardown-on-failure, clean up. Never auto-delete an existing resumed non-disposable instance,
+  // and never tear down on an optional interactively chosen step whose core deploy summary was
+  // already emitted as live (P2-A).
   if (state.failure?.failExit && result.kind === "applied" && ctx.o.teardownOnFailure) {
-    ctx.reporter.tearingDown(ctx.o.names.instance);
-    const code = await runTeardown(
-      {
-        names: ctx.o.names,
-        tokens: ctx.session.tokens,
-        accountId: ctx.o.accountId,
-        source: ctx.o.source,
-        json: false,
-      },
-      { ...ctx.session.progressIo, stdout: ctx.session.progressIo.stderr },
-      true,
-      { allowNonDisposable: true },
-    ).catch((err: unknown) => {
+    if (!ctx.freshInstance && !ctx.existingDisposable) {
       ctx.session.progressIo.stderr(
-        `teardown failed: ${err instanceof Error ? err.message : String(err)}\n`,
+        `note: --teardown-on-failure skipped because ${ctx.o.names.instance} is an existing non-disposable instance; its resources and data were kept.\n` +
+          `To delete it explicitly, run: hapsu teardown --name ${ctx.o.names.instance} (or pass --allow-non-disposable --yes non-interactively).\n`,
       );
-      return EXIT_FAILED;
-    });
-    state.failure = { ...state.failure, tornDown: code === EXIT_OK };
+    } else {
+      ctx.reporter.tearingDown(ctx.o.names.instance);
+      const code = await runTeardown(
+        {
+          names: ctx.o.names,
+          tokens: ctx.session.tokens,
+          accountId: ctx.o.accountId,
+          source: ctx.o.source,
+          json: false,
+        },
+        { ...ctx.session.progressIo, stdout: ctx.session.progressIo.stderr },
+        true,
+        { allowNonDisposable: ctx.freshInstance },
+      ).catch((err: unknown) => {
+        ctx.session.progressIo.stderr(
+          `teardown failed: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
+        return EXIT_FAILED;
+      });
+      state.failure = { ...state.failure, tornDown: code === EXIT_OK };
+    }
   }
 
   if (result.kind === "applied") {

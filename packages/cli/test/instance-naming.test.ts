@@ -459,3 +459,283 @@ describe("N1 §3.5: --disposable and --allow-non-disposable teardown guard", () 
     expect(fakeDisp.inventory()).toEqual([]);
   });
 });
+
+describe("PR #158 review regressions: init resume safety, partial teardown resumability, status markers", () => {
+  it("Finding 2 (core-step): failed init --name --teardown-on-failure on an existing non-disposable instance preserves bucket and data", async () => {
+    const fake = new FakeCloudflare();
+    expect((await cf(fake, ["init", "--label", "prod"])).code).toBe(0);
+    fake.setBucketObject("hapsu-prod", "customer/data.parquet", "precious-data");
+    // Model an incomplete existing production deployment (missing MCP Worker).
+    fake.workers.delete("hapsu-prod-mcp");
+
+    fake.failWrangler = (args) =>
+      args[0] === "deploy" ? "simulated deploy failure on resumed instance" : undefined;
+
+    const failed = await cf(fake, ["init", "--name", "hapsu-prod", "--teardown-on-failure"]);
+    expect(failed.code).toBe(1);
+    expect(failed.stderr).toContain("--teardown-on-failure skipped");
+    expect(fake.buckets.has("hapsu-prod")).toBe(true);
+    expect(fake.buckets.get("hapsu-prod")?.has("customer/data.parquet")).toBe(true);
+    expect(fake.bucketObjects.get("hapsu-prod")?.get("customer/data.parquet")).toBe(
+      "precious-data",
+    );
+    const marker = parseInstanceMarker(
+      fake.bucketObjects.get("hapsu-prod")?.get(BUCKET_MARKER_KEY) ?? "",
+    );
+    expect(marker?.instance).toBe("hapsu-prod");
+    expect(marker?.disposable).toBe(false);
+  });
+
+  it("Finding 2 (post-deploy): failed init --name --teardown-on-failure during Custom Domain setup preserves existing non-disposable instance", async () => {
+    const fake = new FakeCloudflare();
+    fake.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    expect((await cf(fake, ["init", "--label", "prod"])).code).toBe(0);
+    fake.setBucketObject("hapsu-prod", "customer/data.parquet", "precious-data");
+    fake.workers.delete("hapsu-prod-mcp");
+    fake.conflictingHostnames.add("conflict.example.com");
+
+    const failed = await cf(fake, [
+      "init",
+      "--name",
+      "hapsu-prod",
+      "--ingest-domain",
+      "conflict.example.com",
+      "--teardown-on-failure",
+      "--yes",
+    ]);
+    expect(failed.code).toBe(1);
+    expect(failed.stderr).toContain("--teardown-on-failure skipped");
+    expect(fake.buckets.has("hapsu-prod")).toBe(true);
+    expect(fake.buckets.get("hapsu-prod")?.has("customer/data.parquet")).toBe(true);
+    expect(fake.bucketObjects.get("hapsu-prod")?.get("customer/data.parquet")).toBe(
+      "precious-data",
+    );
+  });
+
+  it("Finding 2 (fresh): fresh init --label --teardown-on-failure still rolls back cleanly", async () => {
+    const fake = new FakeCloudflare();
+    fake.failWrangler = (args) =>
+      args[0] === "deploy" ? "simulated deploy failure on fresh instance" : undefined;
+
+    const failed = await cf(fake, ["init", "--label", "fresh", "--teardown-on-failure"]);
+    expect(failed.code).toBe(1);
+    expect(fake.inventory()).toEqual([]);
+  });
+
+  it("Finding 3 (container delete 500): teardown preserves bucket marker on failure so retry succeeds cleanly", async () => {
+    const fake = new FakeCloudflare();
+    expect((await cf(fake, ["init", "--disposable", "--name", "hapsu-e2eabc123"])).code).toBe(0);
+
+    let failContainers = true;
+    const flakyFetch: typeof fetch = async (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      if (
+        failContainers &&
+        req.method === "DELETE" &&
+        req.url.includes("/containers/applications/")
+      ) {
+        return Response.json(
+          { success: false, result: null, errors: [{ code: 10000, message: "transient 500" }] },
+          { status: 500 },
+        );
+      }
+      return fake.fetch(input, init);
+    };
+
+    const first = await cf(fake, ["teardown", "--name", "hapsu-e2eabc123", "--yes"], {
+      fetch: flakyFetch,
+    });
+    expect(first.code).toBe(1);
+    expect(fake.containerApps.length).toBeGreaterThan(0);
+    // Bucket + disposable marker MUST stay intact so retry can delete the stranded container.
+    expect(fake.buckets.has("hapsu-e2eabc123")).toBe(true);
+    const preservedMarker = parseInstanceMarker(
+      fake.bucketObjects.get("hapsu-e2eabc123")?.get(BUCKET_MARKER_KEY) ?? "",
+    );
+    expect(preservedMarker?.instance).toBe("hapsu-e2eabc123");
+    expect(preservedMarker?.disposable).toBe(true);
+
+    failContainers = false;
+    const retry = await cf(fake, ["teardown", "--name", "hapsu-e2eabc123", "--yes"], {
+      fetch: flakyFetch,
+    });
+    expect(retry.code, retry.stderr).toBe(0);
+    expect(fake.inventory()).toEqual([]);
+  });
+
+  it("Finding 3 (bucket delete 500): teardown restores disposable marker so retry with --yes succeeds without --allow-non-disposable", async () => {
+    const fake = new FakeCloudflare();
+    expect((await cf(fake, ["init", "--disposable", "--name", "hapsu-e2eabc123"])).code).toBe(0);
+    fake.setBucketObject("hapsu-e2eabc123", "data/1.parquet", "row");
+
+    let failBucketDelete = true;
+    const flakyFetch: typeof fetch = async (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      if (
+        failBucketDelete &&
+        req.method === "DELETE" &&
+        req.url.endsWith("/r2/buckets/hapsu-e2eabc123")
+      ) {
+        return Response.json(
+          { success: false, result: null, errors: [{ code: 10000, message: "transient 500" }] },
+          { status: 500 },
+        );
+      }
+      return fake.fetch(input, init);
+    };
+
+    const first = await cf(fake, ["teardown", "--name", "hapsu-e2eabc123", "--yes"], {
+      fetch: flakyFetch,
+    });
+    expect(first.code).toBe(1);
+    expect(fake.buckets.has("hapsu-e2eabc123")).toBe(true);
+    const restoredMarker = parseInstanceMarker(
+      fake.bucketObjects.get("hapsu-e2eabc123")?.get(BUCKET_MARKER_KEY) ?? "",
+    );
+    expect(restoredMarker?.instance).toBe("hapsu-e2eabc123");
+    expect(restoredMarker?.disposable).toBe(true);
+
+    failBucketDelete = false;
+    const retry = await cf(fake, ["teardown", "--name", "hapsu-e2eabc123", "--yes"], {
+      fetch: flakyFetch,
+    });
+    expect(retry.code, retry.stderr).toBe(0);
+    expect(fake.inventory()).toEqual([]);
+  });
+
+  it("Finding 3 (Worker-only partial): preserves anchor Worker marker on container failure so retry succeeds", async () => {
+    const fake = new FakeCloudflare();
+    expect((await cf(fake, ["init", "--disposable", "--name", "hapsu-e2eworker"])).code).toBe(0);
+    // Simulate a partial state where bucket is gone but Workers + container remain.
+    fake.buckets.delete("hapsu-e2eworker");
+    fake.bucketObjects.delete("hapsu-e2eworker");
+    fake.catalogs.delete("hapsu-e2eworker");
+
+    let failContainers = true;
+    const flakyFetch: typeof fetch = async (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      if (
+        failContainers &&
+        req.method === "DELETE" &&
+        req.url.includes("/containers/applications/")
+      ) {
+        return Response.json(
+          { success: false, result: null, errors: [{ code: 10000, message: "transient 500" }] },
+          { status: 500 },
+        );
+      }
+      return fake.fetch(input, init);
+    };
+
+    const first = await cf(
+      fake,
+      ["teardown", "--name", "hapsu-e2eworker", "--yes", "--allow-non-disposable"],
+      { fetch: flakyFetch },
+    );
+    expect(first.code).toBe(1);
+    expect(fake.containerApps.length).toBeGreaterThan(0);
+    // At least one Worker carrying HAPSU_INSTANCE must remain as the ownership anchor.
+    const remainingMarkedWorkers = [...fake.workers.entries()].filter(
+      ([, w]) =>
+        ((w.config.vars as Record<string, string> | undefined)?.[WORKER_MARKER_VAR] ?? null) ===
+        "hapsu-e2eworker",
+    );
+    expect(remainingMarkedWorkers.length).toBeGreaterThan(0);
+
+    failContainers = false;
+    const retry = await cf(
+      fake,
+      ["teardown", "--name", "hapsu-e2eworker", "--yes", "--allow-non-disposable"],
+      { fetch: flakyFetch },
+    );
+    expect(retry.code, retry.stderr).toBe(0);
+    expect(fake.inventory()).toEqual([]);
+  });
+
+  it("Finding 4: status reports ownership problems for missing/foreign Worker markers, foreign bucket marker, and unverified bucket marker", async () => {
+    // (a) Missing and foreign Worker markers -> complete: false, exit 1, clear warnings.
+    const fakeWorkers = new FakeCloudflare();
+    expect((await cf(fakeWorkers, ["init", "--label", "prod"])).code).toBe(0);
+    const ingestVars = fakeWorkers.workers.get("hapsu-prod-ingest")?.config.vars as
+      | Record<string, string>
+      | undefined;
+    if (ingestVars) delete ingestVars[WORKER_MARKER_VAR];
+    const mcpVars = fakeWorkers.workers.get("hapsu-prod-mcp")?.config.vars as
+      | Record<string, string>
+      | undefined;
+    if (mcpVars) mcpVars[WORKER_MARKER_VAR] = "hapsu-other";
+
+    const stWorkersJson = await cf(fakeWorkers, ["status", "--name", "hapsu-prod", "--json"]);
+    expect(stWorkersJson.code).toBe(1);
+    const parsedWorkers = JSON.parse(stWorkersJson.stdout) as {
+      complete: boolean;
+      ownership: { bucket_marker: string; workers_verified: boolean; warnings: string[] };
+      workers: Record<string, { marker: string | null; marker_verified: boolean }>;
+    };
+    expect(parsedWorkers.complete).toBe(false);
+    expect(parsedWorkers.ownership.workers_verified).toBe(false);
+    expect(parsedWorkers.ownership.warnings.length).toBeGreaterThanOrEqual(2);
+    expect(parsedWorkers.workers.ingest?.marker_verified).toBe(false);
+    expect(parsedWorkers.workers.mcp?.marker).toBe("hapsu-other");
+    expect(parsedWorkers.workers.mcp?.marker_verified).toBe(false);
+    expect(parsedWorkers.workers.jobs?.marker_verified).toBe(true);
+
+    const stWorkersText = await cf(fakeWorkers, ["status", "--name", "hapsu-prod"]);
+    expect(stWorkersText.code).toBe(1);
+    expect(stWorkersText.stdout).toContain("OWNERSHIP WARNING");
+    expect(stWorkersText.stdout).toContain("Ownership warnings:");
+
+    // (b) Foreign bucket marker with HAPSU_DATA_TOKEN -> complete: false, exit 1, mismatch reported.
+    const fakeForeignBucket = new FakeCloudflare();
+    expect((await cf(fakeForeignBucket, ["init", "--label", "prod"])).code).toBe(0);
+    fakeForeignBucket.seedBucketMarker("hapsu-prod", "hapsu-other", false);
+
+    const stBucketJson = await cf(fakeForeignBucket, ["status", "--name", "hapsu-prod", "--json"]);
+    expect(stBucketJson.code).toBe(1);
+    const parsedBucket = JSON.parse(stBucketJson.stdout) as {
+      complete: boolean;
+      ownership: {
+        bucket_marker: string;
+        bucket_marker_instance?: string;
+        workers_verified: boolean;
+        warnings: string[];
+      };
+    };
+    expect(parsedBucket.complete).toBe(false);
+    expect(parsedBucket.ownership.bucket_marker).toBe("mismatch");
+    expect(parsedBucket.ownership.bucket_marker_instance).toBe("hapsu-other");
+    expect(parsedBucket.ownership.warnings.some((w) => w.includes("hapsu-other"))).toBe(true);
+
+    const stBucketText = await cf(fakeForeignBucket, ["status", "--name", "hapsu-prod"]);
+    expect(stBucketText.code).toBe(1);
+    expect(stBucketText.stdout).toContain("OWNERSHIP MISMATCH");
+    expect(stBucketText.stdout).toContain("hapsu-other");
+
+    // (c) Without HAPSU_DATA_TOKEN -> explicitly reports bucket_marker: "unverified" (not silently verified).
+    const fakeNoData = new FakeCloudflare();
+    expect((await cf(fakeNoData, ["init", "--label", "prod"])).code).toBe(0);
+    const deployOnlyEnv = {
+      CLOUDFLARE_API_TOKEN: DEPLOY_TOKEN,
+      CLOUDFLARE_ACCOUNT_ID: CF_ACCOUNT,
+    };
+    const stUnverifiedJson = await cf(fakeNoData, ["status", "--name", "hapsu-prod", "--json"], {
+      env: deployOnlyEnv,
+    });
+    expect(stUnverifiedJson.code, stUnverifiedJson.stderr).toBe(0);
+    const parsedUnverified = JSON.parse(stUnverifiedJson.stdout) as {
+      complete: boolean;
+      ownership: { bucket_marker: string; workers_verified: boolean; warnings: string[] };
+    };
+    expect(parsedUnverified.complete).toBe(true);
+    expect(parsedUnverified.ownership.bucket_marker).toBe("unverified");
+    expect(parsedUnverified.ownership.workers_verified).toBe(true);
+    expect(parsedUnverified.ownership.warnings).toEqual([]);
+
+    const stUnverifiedText = await cf(fakeNoData, ["status", "--name", "hapsu-prod"], {
+      env: deployOnlyEnv,
+    });
+    expect(stUnverifiedText.code, stUnverifiedText.stderr).toBe(0);
+    expect(stUnverifiedText.stdout).toContain("marker unverified");
+    expect(stUnverifiedText.stdout).toContain("Bucket marker  unverified");
+  });
+});

@@ -627,7 +627,7 @@ export async function runGuidedInit(input: GuidedInitInput, rawIo: Io): Promise<
 
     // If the instance is already complete (and not dry-run), skip prompts and delegate to runInit
     // so "already complete" handling and post-deploy steps (Custom Domains, Cloudflare Access) live in one place.
-    if (isComplete(snapshot) && !input.dryRun) {
+    if (isComplete(snapshot, names.instance) && !input.dryRun) {
       prepared = {
         tokens,
         accountId,

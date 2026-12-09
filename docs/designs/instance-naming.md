@@ -1,10 +1,10 @@
 # Design: One Instance Name Form (`hapsu-<label>`)
 
-- **Status:** Approved design (human, 2026-12-08). task N1 ([#57](https://github.com/kmsbernard/hapsu/issues/57)). Nothing here is implemented. The four choices of §7 were answered as proposed. One check still stands before code: §6 step 2.
+- **Status:** Approved design (human, 2026-12-08); task N1 ([#57](https://github.com/kmsbernard/hapsu/issues/57)). Implementation is in Draft PR #158 pending the live temporary-instance check of §6 step 2. The four choices of §7 were answered as proposed.
 - **Decision being designed** (human, 2026-12-08; brief amendment 10): every instance is named `hapsu-<label>`. The 6-character random suffix goes. A disposable instance puts a random string in its label.
 - **Goal:** change the name form without losing what the suffix guarantees today: a Hapsu command never deletes or overwrites something that is not the instance it was pointed at, and an automated run deletes only what it created.
-- **Basis:** a reading of the code at `baf4689` and of Cloudflare's API reference on 2026-12-08. Nothing was run. What was not checked is listed in §8.
-- **Until N1 lands, the current rule (`hapsu-<label>-<6 chars>`, `AGENTS.md`) stays in force.**
+- **Basis:** originally written from a reading of the code at `baf4689` and Cloudflare's API reference on 2026-12-08; the live check in §6 step 2 / §8 remains to be executed before merge.
+- **Until N1 merges, the pre-N1 rule (`hapsu-<label>-<6 chars>`) remains in force on `main`.**
 
 ---
 

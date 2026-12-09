@@ -31,7 +31,7 @@ import {
   createStoredAuthManager,
   shouldSkipConfigWrite,
 } from "./auth-resolver.ts";
-import { dropTables, emptyBucket } from "./bucket.ts";
+import { dropTables, emptyBucket, writeBucketMarker } from "./bucket.ts";
 import { removeInstanceFromConfig } from "./config-store.ts";
 import { deps, type Tokens } from "./context.ts";
 import { discover, existing, type Snapshot } from "./instance.ts";
@@ -297,7 +297,13 @@ export async function runTeardown(
     io.stdout("Dry run: nothing was deleted.\n");
     return EXIT_OK;
   }
-  if (!confirmed) {
+  if (confirmed) {
+    if (!isDisposable && !options.allowNonDisposable) {
+      throw new UsageError(
+        `refusing teardown of non-disposable instance "${n.instance}" without --allow-non-disposable`,
+      );
+    }
+  } else {
     if (!isDisposable) {
       if (!rawIo.interactive) {
         if (!options.allowNonDisposable) {
@@ -340,18 +346,36 @@ export async function runTeardown(
 
   const warnings: string[] = [];
   const timings: { step: string; seconds: number }[] = [];
+  let stepFailed = false;
   const step = async (label: string, fn: () => Promise<void>) => {
     const start = elapsed();
     try {
       await fn();
       say(`${label}: done (${seconds(elapsed() - start)})`);
     } catch (err) {
+      stepFailed = true;
       const msg = err instanceof Error ? err.message : String(err);
       warnings.push(`${label}: ${msg}`);
       say(`${label}: FAILED ${msg}`);
     }
     timings.push({ step: label, seconds: (elapsed() - start) / 1000 });
   };
+
+  // Preserve an ownership anchor (the bucket carrying `_hapsu/instance.json` when present,
+  // otherwise one marked Worker carrying `HAPSU_INSTANCE`) until every other resource deletion
+  // succeeds and registry images are verified, so partial failures stay resumable (§3.3).
+  const hasValidBucketMarker =
+    before.bucket &&
+    before.bucketMarker?.kind === "valid" &&
+    before.bucketMarker.marker.instance === n.instance;
+  const anchorWorker = hasValidBucketMarker
+    ? undefined
+    : APPS.find(
+        (app) =>
+          before.workers[app]?.markerReadable === true &&
+          before.workers[app]?.marker === n.instance,
+      );
+  const unverifiedImages = typeof images === "string";
 
   await step("delete container applications", async () => {
     for (const app of before.containerApps) await api.delete(`/containers/applications/${app.id}`);
@@ -374,7 +398,7 @@ export async function runTeardown(
     });
   }
   for (const app of ["ingest", "mcp", "jobs"] as const) {
-    if (before.workers[app]) {
+    if (before.workers[app] && app !== anchorWorker) {
       await step(`delete Worker ${n.worker[app]}`, () =>
         api.delete(`/workers/scripts/${n.worker[app]}?force=true`),
       );
@@ -401,7 +425,7 @@ export async function runTeardown(
         }
       }
     });
-  } else if (typeof images === "string") {
+  } else if (unverifiedImages) {
     warnings.push(`registry images not checked: ${images}`);
   }
   for (const [kind, of] of [
@@ -416,10 +440,32 @@ export async function runTeardown(
       });
     }
   }
-  if (before.bucket)
-    await step(`delete bucket ${n.bucket} and its data`, () =>
-      deleteBucket(o, rawIo, api, before, warnings, d.s3Endpoint, retry),
-    );
+  if (anchorWorker) {
+    if (stepFailed || unverifiedImages) {
+      warnings.push(
+        `preserved Worker ${n.worker[anchorWorker]} (${WORKER_MARKER_VAR}) because earlier cleanup steps failed or were unverified; re-run hapsu teardown --name ${n.instance}`,
+      );
+      say(`preserve Worker ${n.worker[anchorWorker]} (${WORKER_MARKER_VAR}) for retry`);
+    } else {
+      await step(`delete Worker ${n.worker[anchorWorker]}`, () =>
+        api.delete(`/workers/scripts/${n.worker[anchorWorker]}?force=true`),
+      );
+    }
+  }
+  if (before.bucket) {
+    if (stepFailed || unverifiedImages) {
+      warnings.push(
+        `preserved bucket ${n.bucket}${hasValidBucketMarker ? ` and ${BUCKET_MARKER_KEY}` : ""} because earlier cleanup steps failed or were unverified; re-run hapsu teardown --name ${n.instance}`,
+      );
+      say(
+        `preserve bucket ${n.bucket}${hasValidBucketMarker ? ` (${BUCKET_MARKER_KEY})` : ""} for retry`,
+      );
+    } else {
+      await step(`delete bucket ${n.bucket} and its data`, () =>
+        deleteBucket(o, rawIo, api, before, warnings, d.s3Endpoint, retry),
+      );
+    }
+  }
 
   const verificationErrors: string[] = [];
   const after = await discover(api, n).catch((err: unknown) => {
@@ -501,6 +547,28 @@ async function deleteBucket(
       warnings.push(`catalog disable: ${err instanceof Error ? err.message : String(err)}`);
     });
   }
+  const validMarker =
+    before.bucketMarker?.kind === "valid" && before.bucketMarker.marker.instance === n.instance
+      ? before.bucketMarker.marker
+      : undefined;
+  const restoreMarker = async () => {
+    if (!validMarker) return;
+    try {
+      await writeBucketMarker({
+        accountId: o.accountId,
+        bucket: n.bucket,
+        storageToken: o.tokens.data,
+        fetch: io.fetch,
+        retry,
+        ...(s3Endpoint ? { endpoint: s3Endpoint } : {}),
+        marker: validMarker,
+      });
+    } catch (restoreErr) {
+      warnings.push(
+        `restore bucket marker ${BUCKET_MARKER_KEY}: ${restoreErr instanceof Error ? restoreErr.message : String(restoreErr)}`,
+      );
+    }
+  };
   for (let attempt = 1; ; attempt++) {
     const emptied = await emptyBucket({
       accountId: o.accountId,
@@ -511,9 +579,23 @@ async function deleteBucket(
       deleteLastKey: BUCKET_MARKER_KEY,
       ...(s3Endpoint ? { endpoint: s3Endpoint } : {}),
     });
-    const { status, body } = await api.raw("DELETE", `/r2/buckets/${n.bucket}`);
+    let status: number;
+    let body: { errors?: { message?: string }[] } | null | undefined;
+    try {
+      const res = await api.raw("DELETE", `/r2/buckets/${n.bucket}`);
+      status = res.status;
+      body = res.body;
+    } catch (err) {
+      if (attempt >= 4) {
+        await restoreMarker();
+        throw err;
+      }
+      await io.sleep(5000);
+      continue;
+    }
     if (status < 300 || status === 404) return;
     if (attempt >= 4) {
+      await restoreMarker();
       const errs = (body?.errors ?? []).map((e) => e.message).join("; ");
       throw new Error(`bucket delete HTTP ${status} ${errs} (${emptied.warnings.join("; ")})`);
     }
