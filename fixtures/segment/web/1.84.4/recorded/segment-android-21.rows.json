@@ -2,11 +2,11 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "ajs-next-1795967386700-115c69c5-f500-4d3a-bf30-72bc5f7ef46b",
-      "received_at": "2026-11-29T15:50:00.000000Z",
-      "sent_at": "2026-11-29T15:49:46.701000Z",
-      "occurred_at": "2026-11-29T15:49:59.999000Z",
-      "original_at": "2026-11-29T15:49:46.700000Z",
+      "event_id": "ajs-next-1796819479978-d2f12595-849c-4c0c-8845-81c1522f82a4",
+      "received_at": "2026-12-09T12:31:19.980000Z",
+      "sent_at": "2026-12-09T12:31:19.979000Z",
+      "occurred_at": "2026-12-09T12:31:19.979000Z",
+      "original_at": "2026-12-09T12:31:19.978000Z",
       "time_basis": "corrected",
       "event_kind": "page",
       "event_name": "$pageview",
@@ -16,23 +16,24 @@
       "distinct_id": "synthetic-web-user",
       "distinct_id_kind": "user",
       "user_id": "synthetic-web-user",
-      "anonymous_id": "3da6b3e4-b371-49f4-aa9c-1dbb572e430d",
+      "anonymous_id": "3bc816dc-6156-46f4-b3c2-1cbdd5f15047",
       "platform": "web",
       "country_code": "KR",
       "properties": {
         "path": "/second",
-        "referrer": "http://127.0.0.1:18765/spa?step=2",
+        "referrer": "http://127.0.0.1:53987/spa?step=2",
         "search": "",
         "title": "Fixture /second",
-        "url": "http://127.0.0.1:18765/second"
+        "url": "http://127.0.0.1:53987/second",
+        "hapsu_step": "segment-android#7"
       },
       "context": {
         "page": {
           "path": "/second",
-          "referrer": "http://127.0.0.1:18765/spa?step=2",
+          "referrer": "http://127.0.0.1:53987/spa?step=2",
           "search": "",
           "title": "Fixture /second",
-          "url": "http://127.0.0.1:18765/second"
+          "url": "http://127.0.0.1:53987/second"
         },
         "userAgent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Mobile Safari/537.36",
         "userAgentData": {
