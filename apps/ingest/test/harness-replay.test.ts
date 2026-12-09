@@ -176,13 +176,14 @@ describe("generic Level 1 fixture replay (H1a + H1b + H2a Layer 2)", () => {
           acc = {
             protocol: manifest.protocol,
             sender: senderObj,
-            adapted: outcome.adapted,
+            adapted: outcome.routeKind === "ingest" && outcome.adapted,
             events: [],
             identityEdges: [],
             outcomeIndices: [],
           };
           scenarioAccum.set(sKey, acc);
         }
+        if (outcome.routeKind === "ingest" && outcome.adapted) acc.adapted = true;
         acc.outcomeIndices.push(outcomeIdx);
         if (passA) {
           acc.events.push(...passA.events);

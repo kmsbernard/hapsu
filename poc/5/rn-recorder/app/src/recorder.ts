@@ -4,7 +4,7 @@ import * as Application from "expo-application";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import { Platform } from "react-native";
-import { SDK_VERSIONS } from "./config";
+import { resolveSdkVersions, type SdkVersions } from "./config";
 
 export interface Step {
   ko: string;
@@ -127,7 +127,10 @@ export class RecorderClient {
     return this.call("POST", "/appstate", { state });
   }
 
-  device(event: "app_start" | "device"): Promise<unknown> {
+  device(
+    event: "app_start" | "device",
+    runtimeSdkVersions?: Readonly<Partial<SdkVersions>>,
+  ): Promise<unknown> {
     const rn = Platform.constants.reactNativeVersion;
     return this.call("POST", "/device", {
       event,
@@ -142,7 +145,7 @@ export class RecorderClient {
         app_build: Application.nativeBuildVersion,
         react_native: `${rn.major}.${rn.minor}.${rn.patch}`,
         expo_sdk: Constants.expoConfig?.sdkVersion ?? null,
-        sdk_versions: SDK_VERSIONS,
+        sdk_versions: resolveSdkVersions(runtimeSdkVersions),
         proxy_url: this.base,
       },
     });

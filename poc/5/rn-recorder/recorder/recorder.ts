@@ -532,20 +532,32 @@ export async function startRecorder(
       ex.faultStep === null &&
       (!options.format2Protocol || ex.manifest.protocol === options.format2Protocol)
     ) {
-      const senderId = options.format2Sender ?? (platform === "android" ? "rn-android" : "rn-ios");
+      const baseSenderId = platform === "android" ? "rn-android" : "rn-ios";
+      const isV1Path = ex.path.startsWith("/i/v1/");
+      const preferredSenderId =
+        options.format2Sender ?? (isV1Path ? `${baseSenderId}-v1` : baseSenderId);
       const senderMeta =
-        ex.manifest.senders.find((s) => s.id === senderId) ??
+        ex.manifest.senders.find((s) => s.id === preferredSenderId) ??
+        ex.manifest.senders.find((s) => s.id === baseSenderId) ??
         ex.manifest.senders.find((s) => s.runtime === "rn-expo") ??
         ex.manifest.senders[0];
-      const resolvedSenderId = senderMeta?.id ?? senderId;
+      const resolvedSenderId = senderMeta?.id ?? preferredSenderId;
+      const reportedVersions = [...devices]
+        .reverse()
+        .find((d) => d.sdk_versions !== undefined)?.sdk_versions;
+      const reportedVersion =
+        senderMeta?.package && reportedVersions?.[senderMeta.package]
+          ? reportedVersions[senderMeta.package]
+          : undefined;
+      const resolvedVersion = reportedVersion ?? senderMeta?.version ?? "0.0.0";
       const variant = options.format2Sender
-        ? resolvedSenderId.replace(/^rn-/, "")
+        ? resolvedSenderId.replace(/^rn-/, "").replace(/-v1$/, "")
         : (platform ?? "ios");
       const f2Dir = join(
         options.format2OutDir,
         ex.manifest.protocol,
         resolvedSenderId,
-        senderMeta?.version ?? "0.0.0",
+        resolvedVersion,
         `recorded-${variant}`,
       );
       mkdirSync(f2Dir, { recursive: true });
@@ -557,9 +569,9 @@ export async function startRecorder(
         seq: f2Seq,
         upstream: answeredBy === "stub" || options.upstream === "stub" ? "stub" : "worker",
         sender: {
-          id: senderMeta?.id ?? senderId,
+          id: resolvedSenderId,
           ...(senderMeta?.package ? { package: senderMeta.package } : {}),
-          version: senderMeta?.version ?? "0.0.0",
+          version: resolvedVersion,
         },
         receivedAt: record.received_at,
         method: record.method,

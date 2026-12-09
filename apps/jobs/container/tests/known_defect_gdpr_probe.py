@@ -1,6 +1,7 @@
 """Outcomes of the shared-anonymous-ID GDPR predicate. No catalog, no network.
 
-The known-defect pins in packages/checks spawn this and assert the correct behavior.
+The regression tests in packages/checks spawn this and assert order-independent
+conservative shared-device erasure and sticky carried anonymous IDs (issue #78).
 The weekly job calls the same functions (resolve_targets, events_match, edges_actions).
 """
 
@@ -71,17 +72,19 @@ def _edges_from(rows: list[dict]) -> list[Edge]:
     ]
 
 
-def _step(edges: list[Edge], user: str) -> tuple[bool, list[Edge]]:
+def _step(edges: list[Edge], users: list[str]) -> tuple[bool, list[Edge]]:
     targets = resolve_targets(
-        [("req", "p", user)],
+        [(f"req-{u}", "p", u) for u in users],
         edges,
         tombstone=lambda: f"{TOMBSTONE_PREFIX}pin",
     )
     sets = project_sets(targets)
     deleted = bool(events_match(_events(), sets).to_pylist()[0])
     rows = _edge_table(edges)
-    delete, stone, values = edges_actions(rows, sets)
-    kept = apply_tombstones(rows, stone, values).filter(pc.invert(delete)).to_pylist()
+    actions = edges_actions(rows, sets)
+    kept = apply_tombstones(rows, actions.stone_to, actions.values, actions.stone_from).filter(
+        pc.invert(actions.delete)
+    ).to_pylist()
     return deleted, _edges_from(kept)
 
 
@@ -93,7 +96,7 @@ def erase_in_order(users: list[str]) -> dict:
     ]
     event_deleted = False
     for user in users:
-        deleted, edges = _step(edges, user)
+        deleted, edges = _step(edges, [user])
         event_deleted = event_deleted or deleted
     remaining = sorted(
         "tombstone" if edge.to_id.startswith(TOMBSTONE_PREFIX) else edge.to_id for edge in edges
@@ -101,13 +104,40 @@ def erase_in_order(users: list[str]) -> dict:
     return {"event_deleted": event_deleted, "remaining": remaining}
 
 
-def carried_relink() -> dict:
+def _norm_id(value: str) -> str:
+    return "tombstone" if value.startswith(TOMBSTONE_PREFIX) else value
+
+
+def erase_alias_batches(initial_edges: list[Edge], batches: list[list[str]]) -> dict:
+    edges = list(initial_edges)
+    event_deleted = False
+    for users in batches:
+        deleted, edges = _step(edges, users)
+        event_deleted = event_deleted or deleted
+    remaining = sorted(f"{_norm_id(e.from_id)}->{_norm_id(e.to_id)}:{e.edge_type}" for e in edges)
+    return {"event_deleted": event_deleted, "remaining": remaining}
+
+
+def alias_suite(reverse: bool) -> dict:
+    second = (
+        Edge("p", "B", "d", "alias", T0 + timedelta(hours=1))
+        if reverse
+        else Edge("p", "d", "B", "alias", T0 + timedelta(hours=1))
+    )
+    initial = [Edge("p", "d", "A", "identify", T0), second]
+    return {
+        "erase_a_then_b": erase_alias_batches(initial, [["A"], ["B"]]),
+        "erase_b_then_a": erase_alias_batches(initial, [["B"], ["A"]]),
+        "erase_together": erase_alias_batches(initial, [["A", "B"]]),
+    }
+
+
+def carried_relink(edges: list[Edge]) -> dict:
     """An earlier batch already resolved d as solely A's, and those edges are gone.
 
-    Before the open partition closes, C links d. The carried target is resolved again.
+    Before the open partition closes, new edges touch d. The carried target is resolved again.
     """
     old = Target("p", "A", ["req-1"], anonymous_ids=["d"])
-    edges = [Edge("p", "d", "C", "identify", T0 + timedelta(days=40))]
     targets = resolve_targets(
         [],
         edges,
@@ -129,7 +159,15 @@ def main() -> None:
             {
                 "erase_a_then_b": erase_in_order(["A", "B"]),
                 "erase_b_then_a": erase_in_order(["B", "A"]),
-                "carried": carried_relink(),
+                "forward_alias": alias_suite(reverse=False),
+                "reverse_alias": alias_suite(reverse=True),
+                "carried": carried_relink([Edge("p", "d", "C", "identify", T0 + timedelta(days=40))]),
+                "carried_promoted_to_user_id": carried_relink(
+                    [
+                        Edge("p", "x", "d", "identify", T0 + timedelta(days=39)),
+                        Edge("p", "d", "B", "identify", T0 + timedelta(days=40)),
+                    ]
+                ),
             }
         )
     )

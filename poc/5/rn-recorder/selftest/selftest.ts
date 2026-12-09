@@ -12,12 +12,20 @@
  * checks the fixtures and results it writes. Finally the generated fixtures are sent to the
  * Worker again and must be accepted, so they drop into the replay tests. Exit code 0 = pass.
  */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { runPostprocess } from "../postprocess/postprocess.ts";
+import { loadExpectedResponsesTable, runPostprocess } from "../postprocess/postprocess.ts";
 import {
   AttemptCounter,
   classifyPath,
@@ -297,10 +305,6 @@ function dataChecks(): void {
       pinned === info.version,
       pinned ?? "",
     );
-    check(
-      `${info.package} ${info.version} in app/src/config.ts SDK_VERSIONS`,
-      config.includes(`"${info.package}": "${info.version}"`),
-    );
   }
   check(
     `mixpanel-react-native pinned to 4.1.0 in app/package.json`,
@@ -308,9 +312,82 @@ function dataChecks(): void {
     deps["mixpanel-react-native"],
   );
   check(
-    `mixpanel-react-native 4.1.0 in app/src/config.ts SDK_VERSIONS`,
-    config.includes(`"mixpanel-react-native": "4.1.0"`),
+    "app/src/config.ts resolves SDK_VERSIONS dynamically from ../package.json (no hard-coded 4.87.3)",
+    config.includes('from "../package.json"') &&
+      config.includes("resolveSdkVersions") &&
+      !config.includes("4.87.3"),
   );
+  const v1PkgPath = join(KIT_DIR, "app", "variants", "posthog-v1", "package.json");
+  const v1LockPath = join(KIT_DIR, "app", "variants", "posthog-v1", "package-lock.json");
+  check(
+    "posthog-v1 RN sample-app build config exists",
+    existsSync(v1PkgPath) && existsSync(v1LockPath),
+  );
+  if (existsSync(v1PkgPath) && existsSync(v1LockPath)) {
+    const v1Pkg = readJson(v1PkgPath);
+    const v1Deps = v1Pkg.dependencies as Record<string, string>;
+    const v1Exact = Object.entries(v1Deps).filter(([, v]) => !/^\d+\.\d+\.\d+$/.test(v));
+    check(
+      "posthog-v1 app variant pins exact dependencies with posthog-react-native 5.1.0",
+      v1Exact.length === 0 && v1Deps["posthog-react-native"] === "5.1.0",
+      v1Deps["posthog-react-native"],
+    );
+    const v1Lock = readJson(v1LockPath) as { packages?: Record<string, { version?: string }> };
+    check(
+      "posthog-v1 package-lock resolves posthog-react-native 5.1.0 and @posthog/core 1.72.0",
+      v1Lock.packages?.["node_modules/posthog-react-native"]?.version === "5.1.0" &&
+        v1Lock.packages?.["node_modules/@posthog/core"]?.version === "1.72.0",
+      `${v1Lock.packages?.["node_modules/posthog-react-native"]?.version ?? "?"} / ${v1Lock.packages?.["node_modules/@posthog/core"]?.version ?? "?"}`,
+    );
+  }
+  const responsesTs = join(REPO_DIR, "apps", "ingest", "src", "shell", "responses.ts");
+  const phSdkMeta = file.sdks.posthog;
+  const segSdkMeta = file.sdks.segment;
+  if (phSdkMeta && segSdkMeta) {
+    const ph510 = loadExpectedResponsesTable(responsesTs, "posthog", phSdkMeta, "5.1.0");
+    check(
+      "loadExpectedResponsesTable allows empty fallback for pending posthog-react-native 5.1.0",
+      Object.keys(ph510).length === 0,
+    );
+    const throwsFor = (fn: () => unknown): boolean => {
+      try {
+        fn();
+        return false;
+      } catch {
+        return true;
+      }
+    };
+    check(
+      "loadExpectedResponsesTable fails closed on missing responses.ts even for PostHog 5.1.0",
+      throwsFor(() =>
+        loadExpectedResponsesTable(
+          join(KIT_DIR, "does-not-exist.ts"),
+          "posthog",
+          phSdkMeta,
+          "5.1.0",
+        ),
+      ),
+    );
+    check(
+      "loadExpectedResponsesTable fails closed on mismatched legacy PostHog 4.x version",
+      throwsFor(() => loadExpectedResponsesTable(responsesTs, "posthog", phSdkMeta, "4.99.0")),
+    );
+    check(
+      "loadExpectedResponsesTable fails closed on mismatched Segment RN version",
+      throwsFor(() => loadExpectedResponsesTable(responsesTs, "segment", segSdkMeta, "9.9.9")),
+    );
+    const badTmp = mkdtempSync(join(tmpdir(), "hapsu-bad-responses-"));
+    try {
+      const badFile = join(badTmp, "responses.ts");
+      writeFileSync(badFile, "/*\n * | Status | Wrong | Wrong | Wrong |\n */\n");
+      check(
+        "loadExpectedResponsesTable fails closed on corrupted responses.ts header even for PostHog 5.1.0",
+        throwsFor(() => loadExpectedResponsesTable(badFile, "posthog", phSdkMeta, "5.1.0")),
+      );
+    } finally {
+      rmSync(badTmp, { recursive: true, force: true });
+    }
+  }
   const exact = Object.entries(deps).filter(([, v]) => !/^\d+\.\d+\.\d+$/.test(v));
   check(
     "every app dependency is an exact version",

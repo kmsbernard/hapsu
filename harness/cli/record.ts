@@ -197,6 +197,8 @@ export function buildRecordDispatchPlan(
         "--experimental-strip-types",
         path.join(repoRoot, "apps/ingest/contract/run.ts"),
         manifest.protocol,
+        "--sender",
+        sender.id,
         "--mode",
         parsed.mode,
         "--upstream",
@@ -204,6 +206,43 @@ export function buildRecordDispatchPlan(
         ...(parsed.outDir ? ["--out", parsed.outDir] : []),
         ...(parsed.tls ? ["--tls"] : []),
         ...(parsed.noTls ? ["--no-tls"] : []),
+      ],
+    };
+  }
+
+  if (sender.runtime === "node") {
+    if (!sender.driverScript) {
+      return {
+        kind: "blocked",
+        verdict: "BLOCKED_ENV",
+        runtime: sender.runtime,
+        protocol: manifest.protocol,
+        sender: sender.id,
+        message: `BLOCKED_ENV: ${manifest.protocol}/${sender.id} has no driverScript registered.`,
+      };
+    }
+    if (parsed.upstreamExplicit && parsed.upstream !== "stub") {
+      return {
+        kind: "blocked",
+        verdict: "BLOCKED_ENV",
+        runtime: sender.runtime,
+        protocol: manifest.protocol,
+        sender: sender.id,
+        message: `BLOCKED_ENV: ${manifest.protocol}/${sender.id} (${sender.runtime}) only supports --upstream stub (got --upstream ${parsed.upstream}).`,
+      };
+    }
+    return {
+      kind: "spawn",
+      runtime: sender.runtime,
+      protocol: manifest.protocol,
+      sender: sender.id,
+      command: process.execPath,
+      args: [
+        "--experimental-strip-types",
+        path.join(repoRoot, sender.driverScript),
+        "--mode",
+        parsed.mode,
+        ...(parsed.outDir ? ["--out", parsed.outDir] : []),
       ],
     };
   }

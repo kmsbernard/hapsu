@@ -99,7 +99,14 @@ export default function App() {
         const clients = await createSdks(url);
         if (cancelled) return;
         setSdks(clients);
-        await client.device("app_start");
+        const posthogVersion =
+          typeof clients.posthog.getLibraryVersion === "function"
+            ? clients.posthog.getLibraryVersion()
+            : undefined;
+        await client.device(
+          "app_start",
+          posthogVersion ? { "posthog-react-native": posthogVersion } : undefined,
+        );
         const file = await client.scenarios();
         setScenarios(file.scenarios);
         setOnline(true);
