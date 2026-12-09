@@ -130,8 +130,10 @@ posthog = Posthog(
     feature_flags_request_timeout_seconds=1,
 )
 
-posthog.identify("user-42", properties={"plan": "pro"})
-posthog.capture("user-42", "order_completed", properties={"amount": 49.99, "currency": "USD"})
+posthog.set(distinct_id="user-42", properties={"plan": "pro"})
+posthog.capture("order_completed", distinct_id="user-42", properties={"amount": 49.99, "currency": "USD"})
+# To link an anonymous ID to an account ID (writes an identity_edges row):
+# posthog.capture("$identify", distinct_id="user-42", properties={"$anon_distinct_id": "anon-1"})
 posthog.flush()
 ```
 
