@@ -218,15 +218,19 @@ describe("get_schema", () => {
     expect(groupSqls).toHaveLength(2);
     expect(groupSqls[0]).toContain("json_get_str(e.context, 'hapsu', 'groups', 'company')");
     expect(groupSqls[0]).toContain("e.distinct_id_kind <> 'group'");
+    expect(groupSqls[1]).toContain("e.source_protocol = 'segment'");
     expect(groupSqls[1]).toContain("e.event_kind = 'group'");
     expect(groupSqls[1]).toContain("json_get_str(e.context, 'groupId')");
+    expect(groupSqls[1]).toContain("MIN(e.occurred_at) AS joined_at");
     expect(groupSqls[1]?.match(/e\.distinct_id_kind <> 'group'/g)).toHaveLength(2);
 
     const attribution = guide.find((g) => g.topic === "attribution")?.sql?.[0] ?? "";
     expect(attribution).toContain("json_get_str(e.context, 'campaign', 'source')");
+    expect(attribution).toContain("t.touch_at <= s.signup_at");
     expect(attribution.match(/e\.distinct_id_kind <> 'group'/g)).toHaveLength(2);
 
     const backendGeo = guide.find((g) => g.topic === "backend_geo")?.sql?.[0] ?? "";
+    expect(backendGeo).toContain("e.platform = 'server'");
     expect(backendGeo).toContain("e.platform <> 'server'");
     expect(backendGeo).toContain("e.country_code IS NOT NULL");
     expect(backendGeo.match(/e\.distinct_id_kind <> 'group'/g)).toHaveLength(2);

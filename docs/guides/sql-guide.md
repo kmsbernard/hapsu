@@ -151,7 +151,7 @@ Within a project, `distinct_id` is the only universal user identifier. Filtering
 
 Synthetic group actors (Mixpanel `/groups` rows and PostHog `$groupidentify` rows whose `distinct_id` is `$<group_type>_<group_key>`) are marked **`distinct_id_kind = 'group'`** at write time. Always add **`distinct_id_kind <> 'group'`** when filtering, counting, or building timelines for users so synthetic group actors never collide with user accounts. (Segment `group` rows and PostHog JS/RN `$groupidentify` rows carry a real person's `distinct_id` and keep their person `distinct_id_kind`.)
 
-- **Backend PostHog rows have `distinct_id_kind = 'unknown'`:** PostHog server SDKs (such as `posthog-python`) do not send `$is_identified`, so backend events are stored with `distinct_id_kind = 'unknown'` and `user_id = NULL` / `anonymous_id = NULL`. Never filter `distinct_id_kind = 'user'` when you want all account or backend events — merge via `first_edge` on `distinct_id` and exclude only `distinct_id_kind = 'group'`.
+- **Backend PostHog rows have `distinct_id_kind = 'unknown'`:** Ordinary backend PostHog events without `$is_identified` (such as `posthog-python` `capture()` and `set()`) are stored with `distinct_id_kind = 'unknown'` and `user_id = NULL` / `anonymous_id = NULL` (while `$identify` explicitly gets `'user'` and synthetic `$groupidentify` gets `'group'`). Never filter `distinct_id_kind = 'user'` when you want all account or backend events — merge via `first_edge` on `distinct_id` and exclude only `distinct_id_kind = 'group'`.
 - **`posthog-python` `set()` stores a `track` row named `$set`:** PostHog's Python `set()` call emits an event named `$set`, which Hapsu stores as `event_kind = 'track'`, `event_name = '$set'` with the updated attributes in `traits` (and `platform = 'server'`, `distinct_id_kind = 'unknown'`). Do not filter `event_kind = 'identify'` when reading user `traits` (use `event_kind <> 'group'` instead), and exclude `platform = 'server'` (or list qualifying client events) when measuring client-only activity.
 
 ### Rule 3: Handle `at-least-once` delivery correctly
@@ -499,10 +499,14 @@ LIMIT 50
 
 ### First-touch attribution
 
-Both `analytics.js` and `posthog-js` read `utm_*` query parameters from the current page URL into `context.campaign.*`, so only a person's landing page carries the campaign parameters (usually while anonymous, before `identify`). To attribute conversions (`Signed Up`, `Order Completed`, etc.) to each merged person's first touch, rank each person's web page views chronologically and `LEFT JOIN` converting persons to `rn = 1`:
+Both `analytics.js` and `posthog-js` read `utm_*` query parameters from the current page URL into `context.campaign.*`, so only a person's landing page carries the campaign parameters (usually while anonymous, before `identify`). To attribute conversions (`Signed Up`, `Order Completed`, etc.) to each merged person's earliest **external** touch at or before conversion:
+
+- Preserve each merged person's earliest conversion time (`MIN(e.occurred_at) AS signup_at`).
+- Restrict candidate touches to **external** web page views: non-empty `context.campaign.source`, or non-empty `referrer_host` different from `page_host` (so direct and self-referring internal pages do not mask a real external landing).
+- Join only touches with `t.touch_at <= s.signup_at`, pick the earliest matching external touch per person (`QUALIFY ROW_NUMBER() ... = 1`), and keep conversions with no preceding external touch (including signups followed by a later campaign visit) in the `LEFT JOIN` output as `'(none)'`:
 
 ```sql
--- First-touch attribution: signups by each person's first web page view UTM source (last 30 days)
+-- First-touch attribution: signups by each person's earliest external touch at or before conversion (last 30 days)
 WITH first_edge AS (
   SELECT project_id, from_id, to_id
   FROM (
@@ -523,27 +527,10 @@ WITH first_edge AS (
   ) ranked
   WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
 ),
-first_touch AS (
-  SELECT e.project_id,
-         COALESCE(fe.to_id, e.distinct_id) AS person_id,
-         json_get_str(e.context, 'campaign', 'source') AS utm_source,
-         e.referrer_host,
-         ROW_NUMBER() OVER (
-           PARTITION BY e.project_id, COALESCE(fe.to_id, e.distinct_id)
-           ORDER BY e.occurred_at, e.received_at
-         ) AS rn
-  FROM hapsu.events e
-  LEFT JOIN first_edge fe
-    ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
-  WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
-    AND e.occurred_at >= now() - INTERVAL '30 days'
-    AND e.distinct_id_kind <> 'group'
-    AND e.event_kind = 'page'
-    AND e.platform = 'web'
-),
 signups AS (
   SELECT e.project_id,
-         COALESCE(fe.to_id, e.distinct_id) AS person_id
+         COALESCE(fe.to_id, e.distinct_id) AS person_id,
+         MIN(e.occurred_at) AS signup_at
   FROM hapsu.events e
   LEFT JOIN first_edge fe
     ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
@@ -553,15 +540,57 @@ signups AS (
     AND e.event_kind = 'track'
     AND e.event_name = 'Signed Up'
   GROUP BY 1, 2
+),
+external_touches AS (
+  SELECT e.project_id,
+         COALESCE(fe.to_id, e.distinct_id) AS person_id,
+         e.occurred_at AS touch_at,
+         e.received_at,
+         e.event_id,
+         CASE
+           WHEN json_get_str(e.context, 'campaign', 'source') <> ''
+           THEN json_get_str(e.context, 'campaign', 'source')
+         END AS utm_source,
+         CASE
+           WHEN e.referrer_host IS NOT NULL
+            AND e.referrer_host <> ''
+            AND (e.page_host IS NULL OR e.referrer_host <> e.page_host)
+           THEN e.referrer_host
+         END AS external_referrer
+  FROM hapsu.events e
+  LEFT JOIN first_edge fe
+    ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
+  WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
+    AND e.occurred_at >= now() - INTERVAL '30 days'
+    AND e.distinct_id_kind <> 'group'
+    AND e.event_kind = 'page'
+    AND e.platform = 'web'
+    AND (
+      (json_get_str(e.context, 'campaign', 'source') IS NOT NULL
+       AND json_get_str(e.context, 'campaign', 'source') <> '')
+      OR (e.referrer_host IS NOT NULL
+          AND e.referrer_host <> ''
+          AND (e.page_host IS NULL OR e.referrer_host <> e.page_host))
+    )
+),
+attributed AS (
+  SELECT s.project_id,
+         s.person_id,
+         COALESCE(t.utm_source, t.external_referrer, '(none)') AS first_touch_source
+  FROM signups s
+  LEFT JOIN external_touches t
+    ON t.project_id = s.project_id
+   AND t.person_id = s.person_id
+   AND t.touch_at <= s.signup_at
+  QUALIFY ROW_NUMBER() OVER (
+    PARTITION BY s.project_id, s.person_id
+    ORDER BY t.touch_at ASC, t.received_at ASC, t.event_id ASC
+  ) = 1
 )
-SELECT s.project_id,
-       COALESCE(t.utm_source, '(none)') AS utm_source,
+SELECT project_id,
+       first_touch_source,
        COUNT(*) AS signed_up_persons
-FROM signups s
-LEFT JOIN first_touch t
-  ON t.project_id = s.project_id
- AND t.person_id = s.person_id
- AND t.rn = 1
+FROM attributed
 GROUP BY 1, 2
 ORDER BY signed_up_persons DESC
 ```
@@ -761,8 +790,8 @@ ORDER BY 1, 2
 Protocols record account / company membership differently:
 
 - **PostHog (`context.hapsu.groups`):** PostHog SDKs attach active groups (`$groups`) directly to each event, and Hapsu moves them to `context.hapsu.groups` as `{ "<group_type>": "<group_key>" }`. Read the group directly in one scan with `json_get_str(e.context, 'hapsu', 'groups', 'company')` — no join required.
-- **Segment (`event_kind = 'group'` join):** Segment's `group()` call stores a row with `event_kind = 'group'`, the person's `distinct_id`, and `json_get_str(e.context, 'groupId')`, while subsequent `track` events do not automatically repeat `groupId`. Join merged persons' events to their `event_kind = 'group'` membership rows (keeping `a.occurred_at >= m.joined_at`, and widening the `memberships` window if users joined before the analysis window).
-- Always keep `e.distinct_id_kind <> 'group'` on person scans so synthetic group actors (PostHog server `$groupidentify` and Mixpanel `/groups` rows) are never counted as people. When reading *group* attributes (`traits` on `event_kind = 'group'` rows), key by `(project_id, json_get_str(context, 'groupId'))` instead of `distinct_id` and include synthetic group rows.
+- **Segment (`source_protocol = 'segment'`, `event_kind = 'group'` join):** Segment's `group()` call stores a row with `source_protocol = 'segment'`, `event_kind = 'group'`, the person's `distinct_id`, and `json_get_str(e.context, 'groupId')`, while subsequent `track` events do not automatically repeat `groupId`. Always restrict the `memberships` CTE to **`e.source_protocol = 'segment'`** so real-person PostHog `$groupidentify` rows (which only update group attributes and do not declare membership) are never misread as Segment membership (and add `e.source_protocol = 'segment'` to `actions` if your project mixes protocols). Deduplicate memberships per `(project_id, person_id, company_id)` with `MIN(e.occurred_at) AS joined_at` so a user belonging to multiple accounts contributes to each account they joined before the event (widen the `memberships` window if users joined earlier; if your product enforces a single active company per user instead, rank by `joined_at DESC` at or before `a.occurred_at` to pick only the latest membership).
+- Always keep `e.distinct_id_kind <> 'group'` on person scans so synthetic group actors (PostHog server `$groupidentify` and Mixpanel `/groups` rows) are never counted as people. When reading *group* attributes (`traits` on `event_kind = 'group'` rows), key by `(project_id, json_get_str(context, 'groupId'))` on Segment, and also include `json_get_str(context, 'hapsu', 'group_type')` on PostHog and Mixpanel if multiple group types can share the same key (including synthetic `distinct_id_kind = 'group'` rows).
 
 ```sql
 -- Account-level activity on PostHog (reads context.hapsu.groups directly, 1 scan)
@@ -828,19 +857,17 @@ memberships AS (
   SELECT e.project_id,
          COALESCE(fe.to_id, e.distinct_id) AS person_id,
          json_get_str(e.context, 'groupId') AS company_id,
-         e.occurred_at AS joined_at,
-         ROW_NUMBER() OVER (
-           PARTITION BY e.project_id, COALESCE(fe.to_id, e.distinct_id)
-           ORDER BY e.occurred_at, e.received_at
-         ) AS rn
+         MIN(e.occurred_at) AS joined_at
   FROM hapsu.events e
   LEFT JOIN first_edge fe
     ON fe.project_id = e.project_id AND fe.from_id = e.distinct_id
   WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
     AND e.occurred_at >= now() - INTERVAL '30 days'
+    AND e.source_protocol = 'segment'
     AND e.distinct_id_kind <> 'group'
     AND e.event_kind = 'group'
     AND json_get_str(e.context, 'groupId') IS NOT NULL
+  GROUP BY 1, 2, 3
 ),
 actions AS (
   SELECT e.project_id,
@@ -865,7 +892,6 @@ FROM actions a
 LEFT JOIN memberships m
   ON m.project_id = a.project_id
  AND m.person_id = a.person_id
- AND m.rn = 1
  AND a.occurred_at >= m.joined_at
 GROUP BY 1, 2
 ORDER BY events DESC
@@ -873,9 +899,9 @@ ORDER BY events DESC
 
 ### Backend event country from a person's client events
 
-Server SDK events (`platform = 'server'`, such as `analytics-python` or `posthog-python`) always leave `country_code` as `NULL` so the backend data center's location is never mistaken for the user's country. (RevenueCat webhooks are the exception: they fill `country_code` from the store account's country.) Backend PostHog rows also carry `distinct_id_kind = 'unknown'` (not `'user'`), so filter `e.distinct_id_kind <> 'group'` rather than `distinct_id_kind = 'user'`.
+Server SDK events (`platform = 'server'`, such as `analytics-python` or `posthog-python`) always leave `country_code` as `NULL` so the backend data center's location is never mistaken for the user's country. (RevenueCat webhooks are the exception: they fill `country_code` from the store account's country.) Ordinary backend PostHog events without `$is_identified` also carry `distinct_id_kind = 'unknown'` (whereas `$identify` gets `'user'` and synthetic `$groupidentify` gets `'group'`), so filter `e.distinct_id_kind <> 'group'` rather than `distinct_id_kind = 'user'`.
 
-To break down backend events (such as server-reported `Subscription Started` revenue) by country, deduplicate the backend events by `(project_id, event_id)` on merged persons and `LEFT JOIN` to each person's client `country_code` (`ORDER BY e.occurred_at ASC` for first observed country, or `DESC` for most recent):
+To break down backend events (such as server-reported `Subscription Started` revenue) by country, filter `e.platform = 'server'` before deduplicating by `(project_id, event_id)` on merged persons (so client events sharing the same business event name are not mixed into backend revenue), then `LEFT JOIN` to each person's client `country_code` (`ORDER BY e.occurred_at ASC` for first observed country, or `DESC` for most recent):
 
 ```sql
 -- Backend revenue broken down by each buyer's client country (last 30 days)
@@ -910,6 +936,7 @@ purchases AS (
   WHERE e.__ingest_ts >= now() - INTERVAL '30 days' - INTERVAL '5 minutes'
     AND e.occurred_at >= now() - INTERVAL '30 days'
     AND e.distinct_id_kind <> 'group'
+    AND e.platform = 'server'
     AND e.event_kind = 'track'
     AND e.event_name = 'Subscription Started'
   QUALIFY ROW_NUMBER() OVER (

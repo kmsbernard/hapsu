@@ -66,6 +66,7 @@ const FIRST_EDGE = `first_edge AS (
       AND NOT EXISTS (
         SELECT 1 FROM hapsu.identity_edges e2
         WHERE e2.project_id = e1.project_id AND e2.to_id = e1.from_id
+          AND e2.edge_type IN ('identify', 'observed')
       )
   ) ranked
   WHERE rn = 1 AND to_id NOT LIKE 'hapsu:erased:%'
