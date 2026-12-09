@@ -160,10 +160,10 @@ describe("work-plan migration plan", () => {
       found: 6,
       added: 7,
       issues: 61,
-      taskDone: 8,
+      taskDone: 9,
       taskInProgress: 3,
       taskPlanned: 12,
-      taskOpen: 22,
+      taskOpen: 21,
       decisionUndecided: 3,
       decisionPlanned: 1,
       decisionDone: 3,
@@ -265,7 +265,13 @@ describe("work-plan migration plan", () => {
     expect(issue("G-12").owners).toEqual([]);
     expect(issue("H9").status).toBeNull();
     expect(issue("H9").labels.some((label) => label.startsWith("status:"))).toBe(false);
-    expect(issue("P6").status).toBeNull();
+    expect(issue("P6").status).toBe("done");
+    expect(issue("P6").state).toBe("closed");
+    expect(issue("P6").labels).toContain("status:done");
+    expect(issue("P6").sections.find((item) => item.heading === "Remaining")?.body).toBe("done");
+    expect(issue("P6").sections.find((item) => item.heading === "Task")?.body).toContain(
+      "fab23a80",
+    );
     expect(issue("D15").found).toBe(false);
     expect(issue("D15").status).toBeNull();
     expect(issue("D15").kind).toBe("task");
@@ -282,7 +288,7 @@ describe("work-plan migration plan", () => {
       plan.issues
         .filter((item) => item.core && item.kind === "task" && item.status === "done")
         .map((item) => item.ids[0]),
-    ).toEqual(["B6", "H17", "G-02", "G-03", "G-05", "G-09", "G-12", "G-13"]);
+    ).toEqual(["P6", "B6", "H17", "G-02", "G-03", "G-05", "G-09", "G-12", "G-13"]);
 
     expect(issue("F7").owners).toEqual(["implementer-agent"]);
     expect(issue("B5").owners).toEqual(["implementer-agent"]);
@@ -416,6 +422,11 @@ describe("work-plan migration plan", () => {
     expect(artifact).toContain("four SDKs");
     expect(artifact.includes("](")).toBe(false);
     expect(issue("P6").title.includes(`${4} SDKs`)).toBe(true);
+    expect(artifact).toContain("`6.8.cost`");
+    expect(artifact).toContain("`6.8.day0`");
+    expect(artifact).toContain("`6.8.pocs`");
+    expect(artifact).toContain("task_done P6");
+    expect(artifact).toContain("Blocked by row:P6");
   });
 });
 
@@ -448,6 +459,9 @@ describe("apply against a fake GitHub client", () => {
     const h17 = first.snapshot.rows.find((row) => row.ids[0] === "H17");
     expect(h17?.state).toBe("closed");
     expect(h17?.status).toBe("done");
+    const p6row = first.snapshot.rows.find((row) => row.ids[0] === "P6");
+    expect(p6row?.state).toBe("closed");
+    expect(p6row?.status).toBe("done");
     expect(fs.statSync(ledgerPath).mode & 0o777).toBe(0o600);
     expect(readLedger(ledgerPath)).toHaveLength(61);
 

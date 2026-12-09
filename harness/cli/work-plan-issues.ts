@@ -1508,8 +1508,8 @@ export function formatDryRunTsv(plan: MigrationPlan): string {
 }
 
 const RESOLUTIONS: readonly string[] = [
-  "H17's status cell on current main is `done`. The design's count of 13 planned rows described the file when every H16–H28 status cell was `planned`. The script follows the cell rule: a cell that is exactly `done` is `status:done` and the issue is closed. Core tasks are 8 done, 3 in progress, 12 planned, and 22 open with no status label. H17 still blocks I11 and H19.",
-  "P6's Remaining cell begins with done (PASS) and then continues. The whole cell is not `done`, so P6 has no status label and stays open on milestone M2. The section 4 arrow still makes P6 block G2. M2's phase status cell is still `in progress`, so that milestone stays open.",
+  "H17's status cell on current main is `done`. The design's count of 13 planned rows described the file when every H16–H28 status cell was `planned`. The script follows the cell rule: a cell that is exactly `done` is `status:done` and the issue is closed. H17 still blocks I11 and H19.",
+  "P6's Remaining cell is exactly `done` (PM decision, Hangang). The PASS detail, PoC 5 passed and #8 merged as fab23a80, is in the Task cell, so it is in the issue body. P6 is `status:done` and closed. It stays on milestone M2. M2's phase status cell is still `in progress`, so that milestone stays open. The section 4 arrow still makes the closed P6 issue block G2.",
   "This file spells four SDKs where the P6 cell says the digit form. The living-doc check allows that digit form only on the work-plan line. The issue title the script would send still uses the cell text. Body summaries drop markdown links to their text, because those links are written relative to the work plan.",
   "Decision 8 is the 401 response for a revoked or unregistered write key. Decision 13 is the 429 quota_exceeded response with Retry-After capped at 60 s. They share one Section 2 bullet and are two issues. The date is 2026-12-08 from that section. The word human is not a role, so the approver is maintainer.",
   "Decision 15 is Planned. The Stance section records `planned`, and the approver is blank. Planned is not a recorded approval and not undecided.",
@@ -1526,6 +1526,53 @@ const RESOLUTIONS: readonly string[] = [
   "A plan with an unresolved blocker does pass 1 and then stops. Pass 2 does not rewrite `Blocked by` lines until every blocker has an issue number. A duplicate marker stops before any issue is created.",
   "Snapshot `status` is the label suffix (`done`, `in-progress`, `planned`, `undecided`, `dropped`) or null when there is no status label. `blockedBy` in the snapshot is issue numbers, written only by `--apply` after pass 2.",
 ];
+
+function specWaiverSection(plan: MigrationPlan): string[] {
+  const file = path.resolve(import.meta.dirname, "../../docs/spec-waivers.json");
+  const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+  const hits: { id: string; task: string; kind: string; on: string }[] = [];
+  if (Array.isArray(parsed)) {
+    for (const entry of parsed) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const record = entry as { id?: unknown; task?: unknown; expires_when?: unknown };
+      if (typeof record.id !== "string" || typeof record.task !== "string") continue;
+      const expires = record.expires_when;
+      if (typeof expires !== "object" || expires === null) continue;
+      const condition = expires as { kind?: unknown; task?: unknown };
+      if (typeof condition.kind !== "string") continue;
+      const on = typeof condition.task === "string" ? condition.task : "";
+      if (record.task !== "P6" && on !== "P6" && !record.id.startsWith("6.8.")) continue;
+      hits.push({ id: record.id, task: record.task, kind: condition.kind, on });
+    }
+  }
+  const p6 = plan.issues.find((issue) => issue.ids.includes("P6"));
+  const lines = [
+    "## Spec 6.8 waiver expiry",
+    "",
+    "Read from `docs/spec-waivers.json`. This plan does not edit that file or `packages/checks/src/spec-trace.ts`.",
+    "",
+    "| Waiver | Task | Expires when |",
+    "|---|---|---|",
+  ];
+  for (const hit of hits) {
+    const when = hit.kind === "task_done" ? `task_done ${hit.on}` : hit.kind;
+    lines.push(`| \`${hit.id}\` | ${hit.task} | ${when} |`);
+  }
+  lines.push("");
+  lines.push(
+    "`readTaskRow` in `packages/checks/src/spec-trace.ts` marks a task done when another cell is exactly `done`. `taskMarkedDone` is true only for that result. `conditionHolds` is what `loadAudit` uses. `packages/checks/test/spec-trace.test.ts` fails when a waiver's condition is already true.",
+  );
+  lines.push("");
+  lines.push(
+    `The planned P6 issue is \`${p6?.status ?? "missing"}\` and ${p6?.state ?? "missing"}. The snapshot row for P6 uses that same status. P6's Remaining cell in \`docs/work-plan.md\` is exactly \`done\`, so \`readTaskRow\` returns done on this file now. These waivers expire in the current audit.`,
+  );
+  lines.push("");
+  lines.push(
+    "The reader-switch pull request is the later change that makes `loadAudit` read the committed issue snapshot instead of `docs/work-plan.md` (`docs/designs/work-plan-to-issues.md`). After that switch, a snapshot status of `done` is the same expiry. The switch does not delay it: the Remaining cell is already exactly `done`, and the current reader already sees it.",
+  );
+  lines.push("");
+  return lines;
+}
 
 export function formatDryRunMarkdown(plan: MigrationPlan): string {
   const counts = plan.counts;
@@ -1574,7 +1621,7 @@ export function formatDryRunMarkdown(plan: MigrationPlan): string {
   for (const [label, count] of summary) lines.push(`| ${label} | ${count} |`);
   lines.push("");
   lines.push(
-    "Core task status follows the current file. H17 is `done`, so the done count is 8 and the planned count is 12. The design's 7 done and 13 planned described the file before that status cell changed. Kind counts are unchanged: 45 tasks, 8 decisions, 1 defect, `found` on 6, plus 7 new ids.",
+    `Core task status follows the current file. A cell whose whole text is \`done\` is \`status:done\` and the issue is closed. That is ${counts.taskDone} done, ${counts.taskInProgress} in progress, ${counts.taskPlanned} planned, and ${counts.taskOpen} open with no status label. H17 and P6 are both done. The design's 7 done and 13 planned described the file before H17's status cell changed. Kind counts are unchanged: 45 tasks, 8 decisions, 1 defect, \`found\` on 6, plus 7 new ids.`,
   );
   lines.push("");
   lines.push("## Labels to create");
@@ -1625,7 +1672,7 @@ export function formatDryRunMarkdown(plan: MigrationPlan): string {
   lines.push("### Edges");
   lines.push("");
   lines.push(
-    "Arrow direction in the diagram is blocker to blocked. `P6 --> G2` means P6 blocks G2.",
+    "Arrow direction in the diagram is blocker to blocked. `P6 --> G2` means P6 blocks G2. P6 is closed (`status:done`) and the edge stays. Pass 1 writes `Blocked by row:P6` on G2. Pass 2 writes `Blocked by #<number>` of that closed issue.",
   );
   lines.push("");
   lines.push("```mermaid");
@@ -1640,6 +1687,7 @@ export function formatDryRunMarkdown(plan: MigrationPlan): string {
   for (const edge of plan.edges) lines.push(`edge\t${edge.blocked}\t${edge.blocker}`);
   lines.push("```");
   lines.push("");
+  lines.push(...specWaiverSection(plan));
   lines.push("## Protected names");
   lines.push("");
   lines.push(

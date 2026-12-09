@@ -17,10 +17,10 @@ Pass 1 bodies use `Blocked by row:<id>`. Pass 2, under `--apply`, rewrites each 
 | `found` on those issues | 6 |
 | New issues (20, D15, LC1–LC5) | 7 |
 | Total issues | 61 |
-| Core tasks done | 8 |
+| Core tasks done | 9 |
 | Core tasks in progress | 3 |
 | Core tasks planned | 12 |
-| Core tasks open, no status label | 22 |
+| Core tasks open, no status label | 21 |
 | Core decisions undecided | 3 |
 | Core decisions planned | 1 |
 | Core decisions done | 3 |
@@ -32,7 +32,7 @@ Pass 1 bodies use `Blocked by row:<id>`. Pass 2, under `--apply`, rewrites each 
 | Cycles | 0 |
 | Unresolved references | 0 |
 
-Core task status follows the current file. H17 is `done`, so the done count is 8 and the planned count is 12. The design's 7 done and 13 planned described the file before that status cell changed. Kind counts are unchanged: 45 tasks, 8 decisions, 1 defect, `found` on 6, plus 7 new ids.
+Core task status follows the current file. A cell whose whole text is `done` is `status:done` and the issue is closed. That is 9 done, 3 in progress, 12 planned, and 21 open with no status label. H17 and P6 are both done. The design's 7 done and 13 planned described the file before H17's status cell changed. Kind counts are unchanged: 45 tasks, 8 decisions, 1 defect, `found` on 6, plus 7 new ids.
 
 ## Labels to create
 
@@ -112,7 +112,7 @@ None.
 
 ### Edges
 
-Arrow direction in the diagram is blocker to blocked. `P6 --> G2` means P6 blocks G2.
+Arrow direction in the diagram is blocker to blocked. `P6 --> G2` means P6 blocks G2. P6 is closed (`status:done`) and the edge stays. Pass 1 writes `Blocked by row:P6` on G2. Pass 2 writes `Blocked by #<number>` of that closed issue.
 
 ```mermaid
 flowchart LR
@@ -242,6 +242,22 @@ edge	M9	F7
 edge	M9	I11
 ```
 
+## Spec 6.8 waiver expiry
+
+Read from `docs/spec-waivers.json`. This plan does not edit that file or `packages/checks/src/spec-trace.ts`.
+
+| Waiver | Task | Expires when |
+|---|---|---|
+| `6.8.cost` | P6 | task_done P6 |
+| `6.8.day0` | P6 | task_done P6 |
+| `6.8.pocs` | P6 | task_done P6 |
+
+`readTaskRow` in `packages/checks/src/spec-trace.ts` marks a task done when another cell is exactly `done`. `taskMarkedDone` is true only for that result. `conditionHolds` is what `loadAudit` uses. `packages/checks/test/spec-trace.test.ts` fails when a waiver's condition is already true.
+
+The planned P6 issue is `done` and closed. The snapshot row for P6 uses that same status. P6's Remaining cell in `docs/work-plan.md` is exactly `done`, so `readTaskRow` returns done on this file now. These waivers expire in the current audit.
+
+The reader-switch pull request is the later change that makes `loadAudit` read the committed issue snapshot instead of `docs/work-plan.md` (`docs/designs/work-plan-to-issues.md`). After that switch, a snapshot status of `done` is the same expiry. The switch does not delay it: the Remaining cell is already exactly `done`, and the current reader already sees it.
+
 ## Protected names
 
 Section 7 is not issues. These names are the snapshot's `protectedNames` list, compared with the code list. They are already in the work plan.
@@ -307,21 +323,21 @@ Body summary:
 - **Gate.** (empty)
 - **Stance.** decided
 
-### P6: PoC 5: live traffic from four SDKs, retries, promoted-column fill rates, leaked-key quota attack, 1-week bill reconciliation (poc/5/report.md)
+### P6: PoC 5: live traffic from four SDKs, retries, promoted-column fill rates, leaked-key quota attack, 1-week bill reconciliation (poc/5/report.md). PoC 5 passed; #8 merged as fab23a80.
 
 - Source: `docs/work-plan.md:45` (§3 open tasks)
 - Kind: task
-- State: open
-- Status label: (none)
+- State: closed
+- Status label: `status:done`
 - Milestone: M2
-- Labels: `kind:task`, `area:6.8`
+- Labels: `status:done`, `kind:task`, `area:6.8`
 - Blocked by: (none)
 - Markers: `<!-- hapsu-row: P6 -->`
 
 Body summary:
 
-- **Task.** **PoC 5**: live traffic from four SDKs, retries, promoted-column fill rates, leaked-key quota attack, 1-week bill reconciliation (poc/5/report.md)
-- **Remaining.** done (PASS) across all 7 criteria on hapsu-p6-q1upzm (2026-12-02 01:45 UTC → 12-09 01:45 UTC; decision evidence in Section 2). Torn down in 63.91 s (0 leftovers, 0 DO namespaces); offline selftest.test.ts 10/10 PASS. The committed report is unchanged. The harness reads the Format 2 fixture directories so that self-test runs
+- **Task.** **PoC 5**: live traffic from four SDKs, retries, promoted-column fill rates, leaked-key quota attack, 1-week bill reconciliation (poc/5/report.md). PoC 5 passed; #8 merged as fab23a80.
+- **Remaining.** done
 
 ### N1: One instance name form, hapsu-<label>
 
@@ -1262,9 +1278,9 @@ Body summary:
 
 ## Resolutions
 
-1. H17's status cell on current main is `done`. The design's count of 13 planned rows described the file when every H16–H28 status cell was `planned`. The script follows the cell rule: a cell that is exactly `done` is `status:done` and the issue is closed. Core tasks are 8 done, 3 in progress, 12 planned, and 22 open with no status label. H17 still blocks I11 and H19.
+1. H17's status cell on current main is `done`. The design's count of 13 planned rows described the file when every H16–H28 status cell was `planned`. The script follows the cell rule: a cell that is exactly `done` is `status:done` and the issue is closed. H17 still blocks I11 and H19.
 
-2. P6's Remaining cell begins with done (PASS) and then continues. The whole cell is not `done`, so P6 has no status label and stays open on milestone M2. The section 4 arrow still makes P6 block G2. M2's phase status cell is still `in progress`, so that milestone stays open.
+2. P6's Remaining cell is exactly `done` (PM decision, Hangang). The PASS detail, PoC 5 passed and #8 merged as fab23a80, is in the Task cell, so it is in the issue body. P6 is `status:done` and closed. It stays on milestone M2. M2's phase status cell is still `in progress`, so that milestone stays open. The section 4 arrow still makes the closed P6 issue block G2.
 
 3. This file spells four SDKs where the P6 cell says the digit form. The living-doc check allows that digit form only on the work-plan line. The issue title the script would send still uses the cell text. Body summaries drop markdown links to their text, because those links are written relative to the work plan.
 
@@ -1303,7 +1319,7 @@ action	row	issue	status	kind	milestone	title
 create	G2		open	task	G2	G2: Freeze Production Stream Schemas
 create	8		done	decision		#8: Keep 401 for revoked or unregistered write keys
 create	13		done	decision		#13: Keep 429 quota_exceeded with Retry-After capped at 60 s
-create	P6		open	task	M2	P6: PoC 5: live traffic from four SDKs, retries, promoted-column fill rates, leaked-key quota attack, 1-week bill reconciliation (poc/5/report.md)
+create	P6		done	task	M2	P6: PoC 5: live traffic from four SDKs, retries, promoted-column fill rates, leaked-key quota attack, 1-week bill reconciliation (poc/5/report.md). PoC 5 passed; #8 merged as fab23a80.
 create	N1		open	task		N1: One instance name form, hapsu-<label>
 create	F7		open	task		F7: Mixpanel: sourceprotocol = 'mixpanel'
 create	I11 · I13 · I14		open	task		I11 · I13 · I14: Mixpanel: shell changes, adapter, auxiliary routes
