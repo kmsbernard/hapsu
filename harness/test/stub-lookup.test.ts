@@ -68,6 +68,7 @@ const POSTHOG_FLAG_DEFS = { flags: [], group_type_mapping: {}, cohorts: {} };
 const POSTHOG_SURVEYS = { surveys: [] };
 const MIXPANEL_FLAGS = { code: 200, flags: {} };
 const MIXPANEL_FLAG_DEFS = { flags: [] };
+const MIXPANEL_IMPORT_REFUSED = { status: 0, error: "import_not_supported" };
 const EMPTY_OBJECT = {};
 const MIXPANEL_SETTINGS = { sdk_config: { config: {} } };
 const REVENUECAT_OK = { ok: true };
@@ -334,7 +335,40 @@ const POSTHOG_CAPTURE_V1_STUB_ROUTES: readonly {
   { protocol: "posthog", method: "OPTIONS", path: "/i/v1/ai/events/", status: 204, body: null },
 ];
 
-const EXPECTED_STUB_ROUTES = [...BB21DA4_STUB_ROUTES, ...POSTHOG_CAPTURE_V1_STUB_ROUTES];
+/**
+ * Mixpanel `/import` refusal stub routes added in #125 (I14): `POST /import` and `/import/`
+ * return 400 `{"status": 0, "error": "import_not_supported"}` plus OPTIONS preflight 204.
+ */
+const MIXPANEL_IMPORT_REFUSAL_STUB_ROUTES: readonly {
+  readonly protocol: string;
+  readonly method: string;
+  readonly path: string;
+  readonly status: number;
+  readonly body: unknown;
+}[] = [
+  {
+    protocol: "mixpanel",
+    method: "POST",
+    path: "/import",
+    status: 400,
+    body: MIXPANEL_IMPORT_REFUSED,
+  },
+  {
+    protocol: "mixpanel",
+    method: "POST",
+    path: "/import/",
+    status: 400,
+    body: MIXPANEL_IMPORT_REFUSED,
+  },
+  { protocol: "mixpanel", method: "OPTIONS", path: "/import", status: 204, body: null },
+  { protocol: "mixpanel", method: "OPTIONS", path: "/import/", status: 204, body: null },
+];
+
+const EXPECTED_STUB_ROUTES = [
+  ...BB21DA4_STUB_ROUTES,
+  ...POSTHOG_CAPTURE_V1_STUB_ROUTES,
+  ...MIXPANEL_IMPORT_REFUSAL_STUB_ROUTES,
+];
 
 function wireOf(stubResponses: readonly StubResponse[]): WireSpec {
   return { stubResponses } as WireSpec;
