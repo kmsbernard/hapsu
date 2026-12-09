@@ -31,7 +31,12 @@ import type {
   QueryResult,
   Result,
 } from "../../src/sql/engine.ts";
-import { RESET_PAST_RECENT_DAYS, resetPastRecentSince } from "../../src/tools/get-status.ts";
+import {
+  RESET_PAST_RECENT_DAYS,
+  resetPastRecentSince,
+  SENDER_INFERRED_PREDICATE,
+  unknownSdkPredicate,
+} from "../../src/tools/get-status.ts";
 import { createToolRegistry, V0_TOOLS } from "../../src/tools/index.ts";
 import { sqlTimestamp } from "../../src/tools/sql-text.ts";
 import type { ToolContext } from "../../src/tools/types.ts";
@@ -91,14 +96,15 @@ function revisedSql(sql: string): string {
 
 function revisedGetStatusSql(sql: string, nowIso: string): string {
   const recentSince = sqlTimestamp(resetPastRecentSince(new Date(nowIso)));
+  const unknownSdk = unknownSdkPredicate();
   return sql
     .replace(
       "  MAX(received_at) AS latest_received_at\nFROM hapsu.events",
-      `  MAX(received_at) AS latest_received_at,\n  COUNT(CASE WHEN time_basis = 'reset_past' THEN 1 END) AS reset_past_rows,\n  COUNT(CASE WHEN time_basis = 'reset_past' AND __ingest_ts >= ${recentSince} THEN 1 END) AS reset_past_rows_7d\nFROM hapsu.events`,
+      `  MAX(received_at) AS latest_received_at,\n  COUNT(CASE WHEN time_basis = 'reset_past' THEN 1 END) AS reset_past_rows,\n  COUNT(CASE WHEN time_basis = 'reset_past' AND __ingest_ts >= ${recentSince} THEN 1 END) AS reset_past_rows_7d,\n  COUNT(CASE WHEN ${SENDER_INFERRED_PREDICATE} THEN 1 END) AS sender_inferred_rows,\n  COUNT(CASE WHEN ${SENDER_INFERRED_PREDICATE} AND __ingest_ts >= ${recentSince} THEN 1 END) AS sender_inferred_rows_7d,\n  COUNT(CASE WHEN ${unknownSdk} THEN 1 END) AS unknown_sdk_rows,\n  COUNT(CASE WHEN ${unknownSdk} AND __ingest_ts >= ${recentSince} THEN 1 END) AS unknown_sdk_rows_7d\nFROM hapsu.events`,
     )
     .replace(
       "  MAX(received_at) AS latest_received_at\nFROM hapsu.identity_edges",
-      "  MAX(received_at) AS latest_received_at,\n  CAST(NULL AS BIGINT) AS reset_past_rows,\n  CAST(NULL AS BIGINT) AS reset_past_rows_7d\nFROM hapsu.identity_edges",
+      "  MAX(received_at) AS latest_received_at,\n  CAST(NULL AS BIGINT) AS reset_past_rows,\n  CAST(NULL AS BIGINT) AS reset_past_rows_7d,\n  CAST(NULL AS BIGINT) AS sender_inferred_rows,\n  CAST(NULL AS BIGINT) AS sender_inferred_rows_7d,\n  CAST(NULL AS BIGINT) AS unknown_sdk_rows,\n  CAST(NULL AS BIGINT) AS unknown_sdk_rows_7d\nFROM hapsu.identity_edges",
     );
 }
 
@@ -132,11 +138,25 @@ function expectedResponse(file: GoldenFile, c: GoldenCase): unknown {
           recent_window_days: RESET_PAST_RECENT_DAYS,
           recent_since: recentSinceIso,
         };
+        expected.data.sender_inferred = {
+          retained_rows: null,
+          recent_7d_rows: null,
+          recent_window_days: RESET_PAST_RECENT_DAYS,
+          recent_since: recentSinceIso,
+        };
+        expected.data.unknown_sdk = {
+          retained_rows: null,
+          recent_7d_rows: null,
+          recent_window_days: RESET_PAST_RECENT_DAYS,
+          recent_since: recentSinceIso,
+        };
         expected.data.quarantine = quarantine;
       }
       expected.notes = [
         ...(expected.notes ?? []),
         `reset_past_rows (and reset_past_rows_7d for the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, __ingest_ts >= ${recentSinceIso}) counts events older than 30 days whose occurred_at was clamped to received_at (original_at preserved).`,
+        `sender_inferred_rows (and sender_inferred_rows_7d for the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, __ingest_ts >= ${recentSinceIso}) counts events with context.hapsu.sender_inferred = true (unlisted/absent sdk_name inferred as a mobile client from payload OS and device fields).`,
+        `unknown_sdk_rows (and unknown_sdk_rows_7d for the ${RESET_PAST_RECENT_DAYS} UTC calendar days including today, __ingest_ts >= ${recentSinceIso}) counts events with a non-empty sdk_name outside the built-in per-protocol SDK allowlists (NULL sdk_name from direct HTTP calls or Mixpanel /engage and /groups is excluded).`,
         `data.quarantine reports per-reason and per-UTC-day quarantined and intentionally discarded ingest counts over the last ${quarantine.retention_days} UTC days (recent ${quarantine.recent_window_days}d since ${quarantine.recent_since_day}); quarantined events return HTTP 200 and are not stored in Basin.`,
       ];
     }

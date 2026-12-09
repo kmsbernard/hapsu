@@ -115,6 +115,15 @@ describe("get_schema", () => {
     expect(paths.rows.find((r) => r[0] === "device.type")?.[4]).toBeNull();
     expect(paths.rows.find((r) => r[0] === "hapsu.current_view_name")?.[2]).toBeNull();
     expect(paths.rows.find((r) => r[0] === "hapsu.current_view_name")?.[4]).toBeNull();
+    expect(paths.rows).toContainEqual([
+      "hapsu.sender_inferred",
+      "boolean",
+      "added by Hapsu",
+      "added by Hapsu",
+      null,
+      "none",
+      expect.stringContaining("json_get_bool(context, 'hapsu', 'sender_inferred')"),
+    ]);
     // The guide names every path, so it cannot drift from the table.
     const guide = res.data?.guide as { topic: string; text: string }[];
     const text = guide.find((g) => g.topic === "context")?.text ?? "";

@@ -839,6 +839,72 @@ describe("country_code and context.hapsu.geo (client SDK requests only)", () => 
     expect(jvm.edges).toEqual([]);
   });
 
+  it.each([
+    [
+      "batch Android inherited when event omits os",
+      {
+        library: { name: "analytics-kotlin", version: "1.22.0" },
+        os: { name: "Android", version: "14" },
+      },
+      {},
+      { platform: "android", os_name: "android", country_code: "KR", hasGeo: true, edges: 0 },
+    ],
+    [
+      "event Linux overrides batch Android -> unknown (no Geo)",
+      {
+        library: { name: "analytics-kotlin", version: "1.22.0" },
+        os: { name: "Android", version: "14" },
+      },
+      { os: { name: "Linux", version: "6.8" } },
+      { platform: "unknown", os_name: "linux", country_code: undefined, hasGeo: false, edges: 0 },
+    ],
+    [
+      "event Android overrides batch Linux -> explicit client (Geo, no sender_inferred)",
+      {
+        library: { name: "analytics-kotlin", version: "1.22.0" },
+        os: { name: "Linux", version: "6.8" },
+      },
+      { os: { name: "Android", version: "15" } },
+      { platform: "android", os_name: "android", country_code: "KR", hasGeo: true, edges: 0 },
+    ],
+    [
+      "event empty os object overrides batch Android -> unknown (no Geo)",
+      {
+        library: { name: "analytics-kotlin", version: "1.22.0" },
+        os: { name: "Android", version: "14" },
+      },
+      { os: {} },
+      { platform: "unknown", os_name: undefined, country_code: undefined, hasGeo: false, edges: 0 },
+    ],
+    [
+      "event server library overrides batch analytics-kotlin Android -> server + observed edge",
+      {
+        library: { name: "analytics-kotlin", version: "1.22.0" },
+        os: { name: "Android", version: "14" },
+      },
+      { library: { name: "analytics-node", version: "2.0.0" } },
+      { platform: "server", os_name: undefined, country_code: undefined, hasGeo: false, edges: 1 },
+    ],
+  ])(
+    "analytics-kotlin batch vs per-event context precedence: %s",
+    async (_label, batchContext, eventContext, expected) => {
+      const { row, edges } = await one(
+        track({ userId: "u1", anonymousId: "a1", context: eventContext }),
+        { batchContext, geo: SEOUL },
+      );
+      expectColumns(row, {
+        platform: expected.platform,
+        os_name: expected.os_name,
+        country_code: expected.country_code,
+      });
+      expect(row.context.hapsu).toEqual(
+        expected.hasGeo ? { geo: { city: "Seoul", region: "Seoul" } } : undefined,
+      );
+      expect(edges).toHaveLength(expected.edges);
+      if (expected.edges === 1) expect(edges[0]).toMatchObject({ edge_type: "observed" });
+    },
+  );
+
   it("unlisted library mobile-payload fallback stamps sender_inferred even without cf geo and cannot be spoofed", async () => {
     const withGeo = await one(
       track({
