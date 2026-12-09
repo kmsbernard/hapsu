@@ -1267,10 +1267,30 @@ describe("PR #170 review round 2: deep JSON is scanned completely or refused (P1
     for (let i = 0; i < depth; i++) v = [v];
     return v;
   };
+  // The deep wire JSON is built as text: JSON.stringify on a 5,000-deep tree
+  // overflows the V8 stack on Linux CI runners (PR #170 review round 3).
+  // Only the shallow envelope and the leaf go through JSON.stringify.
+  const wrapObjectText = (depth: number, leafJson: string): string =>
+    '{"a":'.repeat(depth) + leafJson + "}".repeat(depth);
+  const wrapArrayText = (depth: number, leafJson: string): string =>
+    "[".repeat(depth) + leafJson + "]".repeat(depth);
+  const DEEP_SENTINEL = "HAPSU_DEEP_SENTINEL";
+  const deepEnvelope = (deepJson: string): string => {
+    const shallow = envelope(rcEvent("RENEWAL", { deep: DEEP_SENTINEL }));
+    const marker = JSON.stringify(DEEP_SENTINEL);
+    expect(shallow.split(marker)).toHaveLength(2);
+    return shallow.replace(marker, () => deepJson);
+  };
   const shapes = [
-    { label: "nested objects", build: (d: number) => nestObject(d, { note: PLACEHOLDER }) },
-    { label: "nested arrays", build: (d: number) => nestArray(d, PLACEHOLDER) },
-    { label: "deep object key", build: (d: number) => nestObject(d, { [PLACEHOLDER]: 1 }) },
+    {
+      label: "nested objects",
+      build: (d: number) => wrapObjectText(d, JSON.stringify({ note: PLACEHOLDER })),
+    },
+    { label: "nested arrays", build: (d: number) => wrapArrayText(d, JSON.stringify(PLACEHOLDER)) },
+    {
+      label: "deep object key",
+      build: (d: number) => wrapObjectText(d, JSON.stringify({ [PLACEHOLDER]: 1 })),
+    },
   ] as const;
   const secrets = [
     { label: "stored credential", value: TEST_STORE_KEY },
@@ -1283,11 +1303,9 @@ describe("PR #170 review round 2: deep JSON is scanned completely or refused (P1
       for (const secret of secrets) {
         for (const gzip of [false, true]) {
           it(`refuses a \\uXXXX-escaped ${secret.label} under ${depth} ${shape.label}${gzip ? " (gzip)" : ""}`, async () => {
-            const text = envelopeWithEscaped(
-              rcEvent("RENEWAL", { deep: shape.build(depth) }),
-              PLACEHOLDER,
-              secret.value,
-            );
+            const text = deepEnvelope(shape.build(depth))
+              .split(PLACEHOLDER)
+              .join(jsonEscapeAll(secret.value));
             expect(text).not.toContain(secret.value);
             expect(Buffer.byteLength(text)).toBeLessThan(4096);
             const run = await runLive([], makeState(), async (h) => {
@@ -1311,10 +1329,14 @@ describe("PR #170 review round 2: deep JSON is scanned completely or refused (P1
     }
   }
 
-  for (const depth of [64, 65, 70, 5000]) {
+  for (const depth of [64, 65, 70, 5000, 20_000]) {
     for (const shape of shapes) {
       it(`records a clean payload under ${depth} ${shape.label}`, async () => {
-        const text = envelope(rcEvent("RENEWAL", { deep: shape.build(depth) }));
+        const text = deepEnvelope(shape.build(depth));
+        expect(text).toContain(PLACEHOLDER);
+        expect(
+          text.split("[").length - 1 + (text.split('{"a":').length - 1),
+        ).toBeGreaterThanOrEqual(depth);
         const run = await runLive(["--until-types", "RENEWAL"], makeState(), async (h) => {
           expect((await deliver(h.url, text)).status).toBe(200);
         });
