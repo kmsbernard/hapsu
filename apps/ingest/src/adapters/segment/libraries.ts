@@ -1,15 +1,19 @@
-import type { Platform } from "@hapsu/core";
+import { normalizeOsName, type Platform } from "@hapsu/core";
 
 /**
- * How an event's sender is treated, decided from `context.library.name` (brief 6.2 common
- * rule 1: client SDK requests are told apart by Segment `context.library`).
+ * How an event's sender is treated (brief 6.2 common rule 1, decision #19):
  *
- * - `server`: `platform = 'server'`, device columns NULL, no `request.cf` geo, and
- *   `observed` identity edges (brief 6.3 send condition ②).
- * - `client`: device columns from `context`, `request.cf` geo applied.
- * - `unknown` (no library or one not listed here, e.g. a direct HTTP API call): device columns
- *   from `context`, but no geo and no `observed` edges, because the sender may well be a
- *   server and geo would then be the data center's country.
+ * - `server`: strict allowlist only (`SERVER_LIBRARIES`). Never inferred for unlisted libraries
+ *   and never overridden to client by payload fields. `platform = 'server'`, device columns NULL,
+ *   no `request.cf` geo, and `observed` identity edges (brief 6.3 send condition ②).
+ * - `client`: explicit client SDK allowlist (`CLIENT_LIBRARIES`), `analytics-kotlin` guarded by
+ *   Android `context.os.name`, or unlisted-library mobile-payload fallback (iOS/iPadOS/Android OS
+ *   + non-empty string `context.device.model` or `context.device.id`, never User-Agent). Device
+ *   columns from `context`, `request.cf` geo applied. When classified via the mobile-payload
+ *   fallback, `inferred = true` so the adapter stamps `context.hapsu.sender_inferred = true`.
+ * - `unknown`: `analytics-kotlin` without Android OS (e.g. JVM server) or an unlisted/absent
+ *   library without mobile device proof. Device columns from `context`, but no geo and no
+ *   `observed` edges, because the sender may well be a server.
  */
 export type SenderKind = "server" | "client" | "unknown";
 
@@ -17,9 +21,18 @@ export interface SenderClass {
   readonly kind: SenderKind;
   /** Platform implied by the library alone; null means "derive it from `context.os.name`". */
   readonly platform: Platform | null;
+  /** True when `kind === "client"` was inferred via the mobile-payload fallback. */
+  readonly inferred: boolean;
 }
 
-// Segment server libraries. Names as the SDKs write them to context.library.name, lowercased.
+export interface SenderSignals {
+  /** Raw or normalized OS name from `context.os.name`, if any. */
+  readonly osName?: string | null;
+  /** True when `context.device.model` or `context.device.id` is a non-empty string. */
+  readonly hasDeviceIdentity?: boolean;
+}
+
+// Segment server libraries. Strict allowlist; names as written to context.library.name, lowercased.
 const SERVER_LIBRARIES: ReadonlySet<string> = new Set([
   "analytics-python",
   "analytics-node",
@@ -41,13 +54,34 @@ const CLIENT_LIBRARIES: ReadonlyMap<string, Platform | null> = new Map<string, P
   ["analytics-next", "web"],
 ]);
 
-/** Classifies an event's sender from its (already cleaned) `context.library.name`. */
-export function classifyLibrary(libraryName: string | null): SenderClass {
+/**
+ * Classifies an event's sender from its (already cleaned) `context.library.name` and explicit
+ * payload signals (never HTTP User-Agent headers).
+ */
+export function classifyLibrary(libraryName: string | null, signals?: SenderSignals): SenderClass {
   const name = libraryName?.trim().toLowerCase() ?? "";
-  if (SERVER_LIBRARIES.has(name)) return { kind: "server", platform: "server" };
+  if (SERVER_LIBRARIES.has(name)) {
+    return { kind: "server", platform: "server", inferred: false };
+  }
   const platform = CLIENT_LIBRARIES.get(name);
-  if (platform !== undefined) return { kind: "client", platform };
-  return { kind: "unknown", platform: null };
+  if (platform !== undefined) {
+    return { kind: "client", platform, inferred: false };
+  }
+  const os = normalizeOsName(signals?.osName);
+  // Dual-use SDK (Android mobile + JVM server): client ONLY when context.os.name is Android;
+  // otherwise unknown (never inferred client, never server).
+  if (name === "analytics-kotlin") {
+    return os === "android"
+      ? { kind: "client", platform: "android", inferred: false }
+      : { kind: "unknown", platform: null, inferred: false };
+  }
+  // Unlisted library fallback: infer client ONLY when payload proves a mobile device
+  // (iOS/iPadOS/Android OS + non-empty string device.model or device.id).
+  const mobilePlatform = platformFromOsName(os);
+  if (mobilePlatform !== "unknown" && signals?.hasDeviceIdentity === true) {
+    return { kind: "client", platform: mobilePlatform, inferred: true };
+  }
+  return { kind: "unknown", platform: null, inferred: false };
 }
 
 /**
