@@ -25,10 +25,19 @@ interface Carried {
   readonly event_deleted: boolean;
 }
 
+interface AliasSuite {
+  readonly erase_a_then_b: Erasure;
+  readonly erase_b_then_a: Erasure;
+  readonly erase_together: Erasure;
+}
+
 interface Probe {
   readonly erase_a_then_b: Erasure;
   readonly erase_b_then_a: Erasure;
+  readonly forward_alias: AliasSuite;
+  readonly reverse_alias: AliasSuite;
   readonly carried: Carried;
+  readonly carried_promoted_to_user_id: Carried;
 }
 
 function runProbe(): Probe {
@@ -74,11 +83,31 @@ describe("GDPR shared anonymous ID", () => {
     expect(probe.erase_b_then_a).toEqual(probe.erase_a_then_b);
   });
 
-  it("gdpr-carried-anon-relink: carried sole anonymous ID stays sticky when a new account links it", () => {
-    expect(probe.carried).toEqual({
+  it("gdpr-shared-anon-order: forward and reverse alias orientations are order-independent", () => {
+    const expectedForward = {
+      event_deleted: false,
+      remaining: ["d->tombstone:alias", "d->tombstone:identify"],
+    };
+    expect(probe.forward_alias.erase_a_then_b).toEqual(expectedForward);
+    expect(probe.forward_alias.erase_b_then_a).toEqual(expectedForward);
+    expect(probe.forward_alias.erase_together).toEqual(expectedForward);
+
+    const expectedReverse = {
+      event_deleted: false,
+      remaining: ["d->tombstone:identify", "tombstone->d:alias"],
+    };
+    expect(probe.reverse_alias.erase_a_then_b).toEqual(expectedReverse);
+    expect(probe.reverse_alias.erase_b_then_a).toEqual(expectedReverse);
+    expect(probe.reverse_alias.erase_together).toEqual(expectedReverse);
+  });
+
+  it("gdpr-carried-anon-relink: carried sole anonymous ID stays sticky across relink and incoming identify", () => {
+    const expected = {
       in_anonymous_ids: true,
       in_conflicts: false,
       event_deleted: true,
-    });
+    };
+    expect(probe.carried).toEqual(expected);
+    expect(probe.carried_promoted_to_user_id).toEqual(expected);
   });
 });

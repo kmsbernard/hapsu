@@ -288,16 +288,23 @@ DELETE FROM events WHERE project_id = P AND (
 
 DELETE FROM identity_edges WHERE project_id = P AND (from_id = U OR to_id = U)
   AND NOT (to_id = U AND from_id IN conflicts(P, U) AND from_id NOT IN <targets of P>)
+  AND NOT (from_id = U AND to_id IN conflicts(P, U) AND to_id NOT IN <targets of P>
+           AND edge_type NOT IN ('identify', 'observed'))
 UPDATE identity_edges SET to_id = <tombstone>, event_id = <tombstone>
   WHERE project_id = P AND to_id = U AND from_id IN conflicts(P, U) AND from_id NOT IN <targets of P>
+UPDATE identity_edges SET from_id = <tombstone>, event_id = <tombstone>
+  WHERE project_id = P AND from_id = U AND to_id IN conflicts(P, U) AND to_id NOT IN <targets of P>
+    AND edge_type NOT IN ('identify', 'observed')
 ```
 
 **Shared devices.** An anonymous ID linked to multiple owners (any edge type, including
 `alias` in either direction, or an existing tombstone) keeps its `user_id IS NULL` rows.
-Erasing **any** owner of a shared anonymous ID rewrites that owner's `from_id -> U` edge to
-`hapsu:erased:<16 hex>` (never silently deleting it), making shared-device erasure
-order-independent (`A->B`, `B->A`, and same-batch erasures all preserve shared `user_id IS NULL`
-rows and leave tombstones so a remaining owner is never reinterpreted as sole owner).
+Erasing **any** owner of a shared anonymous ID rewrites that owner's edge to
+`hapsu:erased:<16 hex>` (`to_id` and `event_id` on `anon -> U` rows; `from_id` and
+`event_id` on reverse `U -> anon` `alias` rows), never silently deleting it, making
+shared-device erasure order-independent (`A->B`, `B->A`, and same-batch erasures all
+preserve shared `user_id IS NULL` rows and leave tombstones so a remaining owner is never
+reinterpreted as sole owner).
 The shared MCP/cleanup ordering is `(received_at, tombstone-first, to_id)`, where the middle
 key is 0 for `hapsu:erased:` and 1 otherwise. MCP removes tombstone winners only after
 ranking, leaving the anonymous ID unattributed when the first owner is erased while keeping
