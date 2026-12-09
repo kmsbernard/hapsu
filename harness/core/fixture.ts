@@ -1,4 +1,4 @@
-import { base64ToBytes } from "./encoding.ts";
+import { base64ToBytes, bytesToUtf8 } from "./encoding.ts";
 import { matchRoutePattern } from "./registry.ts";
 import type {
   FixtureExpect,
@@ -8,6 +8,8 @@ import type {
   ProtocolHarness,
   RawRequest,
   Sender,
+  StubMatch,
+  StubResponse,
   WireSpec,
 } from "./types.ts";
 
@@ -44,24 +46,95 @@ export function mergeExpect(
   };
 }
 
-/** Finds the manifest's planned stub response for a given method and path. */
+function stubToResponse(stub: StubResponse): FixtureResponse {
+  return {
+    status: stub.status,
+    ...(stub.headers !== undefined ? { headers: stub.headers } : {}),
+    body: stub.body,
+  };
+}
+
+function methodPathMatches(stub: StubResponse, method: string, path: string): boolean {
+  if (stub.method.toUpperCase() !== method.toUpperCase()) return false;
+  return stub.path === "*" || stub.path === path || matchRoutePattern(stub.path, path) !== null;
+}
+
+function searchParams(raw: string): URLSearchParams {
+  return new URLSearchParams(raw.startsWith("?") ? raw.slice(1) : raw);
+}
+
+function fieldsHold(
+  expected: Readonly<Record<string, string>> | undefined,
+  actual: URLSearchParams,
+): boolean {
+  if (!expected) return true;
+  for (const [key, value] of Object.entries(expected)) {
+    if (actual.get(key) !== value) return false;
+  }
+  return true;
+}
+
+function headersHold(
+  expected: Readonly<Record<string, string>> | undefined,
+  headers: Readonly<Record<string, string>>,
+): boolean {
+  if (!expected) return true;
+  const lower = new Map<string, string>();
+  for (const [key, value] of Object.entries(headers)) lower.set(key.toLowerCase(), value);
+  for (const [key, value] of Object.entries(expected)) {
+    if (lower.get(key.toLowerCase()) !== value) return false;
+  }
+  return true;
+}
+
+/** True when every present field of `match` holds. An omitted match always holds. */
+function stubMatchHolds(match: StubMatch | undefined, request: RawRequest): boolean {
+  if (!match) return true;
+  if (!fieldsHold(match.query, searchParams(request.query))) return false;
+  if (match.form) {
+    const form =
+      request.body && request.body.length > 0
+        ? searchParams(bytesToUtf8(request.body))
+        : new URLSearchParams();
+    if (!fieldsHold(match.form, form)) return false;
+  }
+  return headersHold(match.headers, request.headers);
+}
+
+function selectStub(
+  wire: WireSpec,
+  request: RawRequest,
+  applyMatch: boolean,
+): FixtureResponse | undefined {
+  for (const stub of wire.stubResponses) {
+    if (!methodPathMatches(stub, request.method, request.path)) continue;
+    if (applyMatch && !stubMatchHolds(stub.match, request)) continue;
+    return stubToResponse(stub);
+  }
+  return undefined;
+}
+
+/**
+ * First stub whose method and path match. `match` is ignored, so a caller that
+ * only has method and path still gets the first route entry.
+ */
 export function findStubResponse(
   wire: WireSpec,
   method: string,
   path: string,
 ): FixtureResponse | undefined {
-  const upper = method.toUpperCase();
-  for (const stub of wire.stubResponses) {
-    if (stub.method.toUpperCase() !== upper) continue;
-    if (stub.path === "*" || stub.path === path || matchRoutePattern(stub.path, path) !== null) {
-      return {
-        status: stub.status,
-        ...(stub.headers !== undefined ? { headers: stub.headers } : {}),
-        body: stub.body,
-      };
-    }
-  }
-  return undefined;
+  return selectStub(wire, { method, path, query: "", headers: {}, body: null }, false);
+}
+
+/**
+ * First stub whose method, path, and data-only `match` all hold.
+ * A more specific entry listed earlier overrides a later plain entry.
+ */
+export function findStubResponseFor(
+  wire: WireSpec,
+  request: RawRequest,
+): FixtureResponse | undefined {
+  return selectStub(wire, request, true);
 }
 
 /** Converts a LoadedFixture's request into a RawRequest for `WireSpec` methods. */

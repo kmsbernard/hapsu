@@ -13,12 +13,6 @@ const WAIVERS: readonly {
   readonly reason: string;
 }[] = [
   {
-    file: "docs/work-plan.md",
-    path: "apps/ingest/src/adapters/mixpanel/",
-    reason:
-      "Planned location of the Mixpanel adapter (tasks F7 and I13). The directory does not exist until that work lands.",
-  },
-  {
     file: "docs/designs/mixpanel-adapter-work-plan.md",
     path: "apps/ingest/src/adapters/mixpanel/",
     reason:
@@ -30,11 +24,16 @@ function isPocReport(rel: string): boolean {
   return /^poc\/[^/]+\/report\.(md|json)$/.test(rel);
 }
 
+const ignoredCache = new Map<string, boolean>();
 function gitignored(rel: string): boolean {
+  const cached = ignoredCache.get(rel);
+  if (cached !== undefined) return cached;
   try {
     execFileSync("git", ["check-ignore", "-q", "--", rel], { cwd: repoRoot, stdio: "ignore" });
+    ignoredCache.set(rel, true);
     return true;
   } catch {
+    ignoredCache.set(rel, false);
     return false;
   }
 }
@@ -53,7 +52,11 @@ describe("backtick repo paths in docs", () => {
     const hits: string[] = [];
     const used = new Set<string>();
     for (const rel of markdownFiles({ skipPoc: true })) {
-      if (isHistoricalFile(rel)) continue;
+      if (
+        isHistoricalFile(rel) ||
+        (rel.startsWith("docs/reviews/") && rel !== "docs/reviews/README.md")
+      )
+        continue;
       const lines = readFileSync(path.join(repoRoot, rel), "utf8").split("\n");
       let fence = false;
       for (const [index, line] of lines.entries()) {
@@ -62,11 +65,18 @@ describe("backtick repo paths in docs", () => {
           continue;
         }
         if (fence) continue;
+        if (
+          line.includes("docs/work-plan.md") ||
+          /\]\([^)]*(?:^|\/)work-plan\.md(?:#[^)]*)?\)/.test(line)
+        ) {
+          hits.push(`${rel}:${index + 1} references the retired tracker`);
+        }
         if (rel === "docs/hapsu-project-brief.md" && line.includes("(amendment")) continue;
         for (const span of spansOnLine(line)) {
           if (!isRepoPath(span)) continue;
           const normalized = span.replace(/^\.\//, "");
-          if (isPocReport(normalized) || gitignored(normalized)) continue;
+          if (isPocReport(normalized)) continue;
+          if (!existsSync(path.join(repoRoot, normalized)) && gitignored(normalized)) continue;
           const waiver = WAIVERS.find((item) => item.file === rel && item.path === normalized);
           if (!existsSync(path.join(repoRoot, normalized))) {
             if (waiver) used.add(`${waiver.file}:${waiver.path}`);

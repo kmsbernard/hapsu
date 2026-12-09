@@ -13,7 +13,6 @@ import {
   POSTHOG_SEED_MEASURED_READS,
   parseSeedObservations,
   type SeedHorizonAssumption,
-  seedMirrorPath,
   verdictWhenCheckDFails,
 } from "../import/seed-age.ts";
 
@@ -58,7 +57,6 @@ describe("seed age", () => {
     const result = evaluateSeedAge({
       now: shift(DAY, POSTHOG_SEED_HORIZON_ASSUMPTION.days - 1),
       ledgerText: oneDay,
-      mirrorText: oneDay,
     });
     expect(result.verdict).toBe("PASS");
     expect(result.horizonMeasured).toBe(false);
@@ -73,7 +71,6 @@ describe("seed age", () => {
     const result = evaluateSeedAge({
       now: shift(DAY, HORIZON - 2),
       ledgerText: oneDay,
-      mirrorText: oneDay,
       horizon: MEASURED,
     });
     expect(result.ok).toBe(true);
@@ -93,7 +90,6 @@ describe("seed age", () => {
     const result = evaluateSeedAge({
       now: shift(DAY, HORIZON - 1),
       ledgerText: oneDay,
-      mirrorText: oneDay,
       horizon: MEASURED,
     });
     expect(result.ok).toBe(false);
@@ -110,7 +106,6 @@ describe("seed age", () => {
     const result = evaluateSeedAge({
       now: new Date("2026-12-08T18:30:00.000Z"),
       ledgerText: null,
-      mirrorText: oneDay,
     });
     expect(result.verdict).toBe("BLOCKED_STALE_SEED");
     expect(result.reason).toBe("missing_ledger");
@@ -125,7 +120,6 @@ describe("seed age", () => {
     const result = evaluateSeedAge({
       now: new Date("2026-12-08T18:30:00.000Z"),
       ledgerText: `{"token":"${SECRET}"`,
-      mirrorText: oneDay,
     });
     expect(result.verdict).toBe("BLOCKED_STALE_SEED");
     expect(result.reason).toBe("unparseable_ledger");
@@ -133,42 +127,98 @@ describe("seed age", () => {
     expect(result.detail).not.toContain(SECRET);
   });
 
-  it("fails closed on a mismatched day set and does not print the secret", () => {
-    const runtime = ledger(
-      { [DAY]: { day: DAY, generator_version: "v1", seed: SECRET } },
-      { token: SECRET },
-    );
-    const mirror = ledger({ "2026-12-06": dayEntry("2026-12-06") });
-    const result = evaluateSeedAge({
-      now: shift("2026-12-06", HORIZON - 2),
-      ledgerText: runtime,
-      mirrorText: mirror,
+  it("fails closed when the ledger declares another service and does not print it", () => {
+    const wrongService = JSON.stringify({
+      version: 1,
+      service: "mixpanel",
+      days: { "2027-02-14": dayEntry("2027-02-14") },
+      token: SECRET,
     });
+    const result = evaluateSeedAge({
+      now: new Date("2027-02-17T18:30:54.000Z"),
+      ledgerText: wrongService,
+      service: "posthog",
+    });
+    expect(result.ok).toBe(false);
     expect(result.verdict).toBe("BLOCKED_STALE_SEED");
-    expect(result.reason).toBe("ledger_mismatch");
-    expect(result.line).toContain("runtime_day_count=1");
-    expect(result.line).toContain("mirror_day_count=1");
-    expect(result.line).toMatch(/runtime_day_sha256=[0-9a-f]{64}/);
-    expect(result.line).toMatch(/mirror_day_sha256=[0-9a-f]{64}/);
+    expect(result.reason).toBe("service_mismatch");
+    expect(result.day).toBeNull();
+    expect(result.line).toContain("reason=service_mismatch");
+    expect(result.line).not.toContain("mixpanel");
+    expect(result.detail).not.toContain("mixpanel");
     expect(result.line).not.toContain(SECRET);
     expect(result.detail).not.toContain(SECRET);
-    expect(result.line).not.toContain(DAY);
-    expect(result.line).not.toContain("2026-12-06");
+
+    const secretService = JSON.stringify({
+      version: 1,
+      service: SECRET,
+      days: { [DAY]: dayEntry(DAY) },
+    });
+    const leakedCheck = evaluateSeedAge({
+      now: new Date("2026-12-08T18:30:54.000Z"),
+      ledgerText: secretService,
+      service: "posthog",
+    });
+    expect(leakedCheck.reason).toBe("service_mismatch");
+    expect(leakedCheck.line).not.toContain(SECRET);
+    expect(leakedCheck.detail).not.toContain(SECRET);
   });
 
-  it("passes when non-day fields differ and the day set matches", () => {
-    const runtime = ledger({
-      [DAY]: {
-        day: DAY,
-        generator_version: "v9",
-        seed: SECRET,
-        marker_event_id: SECRET,
-      },
+  it("fails closed when the ledger omits the service field", () => {
+    const missingService = JSON.stringify({
+      version: 1,
+      days: { [DAY]: dayEntry(DAY) },
     });
     const result = evaluateSeedAge({
       now: new Date("2026-12-08T18:30:54.000Z"),
+      ledgerText: missingService,
+      service: "posthog",
+    });
+    expect(result.verdict).toBe("BLOCKED_STALE_SEED");
+    expect(result.reason).toBe("unparseable_ledger");
+  });
+
+  it("fails closed when the state-directory ledger declares another service", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-seed-age-"));
+    try {
+      fs.mkdirSync(path.join(dir, "ledger"));
+      fs.writeFileSync(
+        path.join(dir, "ledger", "seed-posthog.json"),
+        JSON.stringify({
+          version: 1,
+          service: "mixpanel",
+          days: { "2027-02-14": dayEntry("2027-02-14", "hapsu-seed-v2") },
+        }),
+      );
+      const result = loadSeedAge({
+        service: "posthog",
+        now: new Date("2027-02-17T18:30:54.000Z"),
+        env: { HAPSU_HARNESS_STATE_DIR: dir },
+      });
+      expect(result.ok).toBe(false);
+      expect(result.verdict).toBe("BLOCKED_STALE_SEED");
+      expect(result.reason).toBe("service_mismatch");
+      expect(result.day).toBeNull();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not leak non-day fields from the ledger on PASS", () => {
+    const runtime = ledger(
+      {
+        [DAY]: {
+          day: DAY,
+          generator_version: "v9",
+          seed: SECRET,
+          marker_event_id: SECRET,
+        },
+      },
+      { token: SECRET },
+    );
+    const result = evaluateSeedAge({
+      now: new Date("2026-12-08T18:30:54.000Z"),
       ledgerText: runtime,
-      mirrorText: oneDay,
     });
     expect(result.verdict).toBe("PASS");
     expect(result.day).toBe(DAY);
@@ -187,7 +237,6 @@ describe("seed age", () => {
     const measured = evaluateSeedAge({
       now: new Date("2026-12-08T18:30:54.000Z"),
       ledgerText: both,
-      mirrorText: both,
     });
     expect(measured.verdict).toBe("PASS");
     expect(measured.day).toBe("2026-12-05");
@@ -199,7 +248,6 @@ describe("seed age", () => {
     const closed = evaluateSeedAge({
       now: new Date("2026-12-10T00:00:00.000Z"),
       ledgerText: both,
-      mirrorText: both,
     });
     expect(closed.verdict).toBe("PASS");
     expect(closed.day).toBe("2026-12-07");
@@ -214,36 +262,27 @@ describe("seed age", () => {
     const result = evaluateSeedAge({
       now: new Date("2026-12-06T12:00:00.000Z"),
       ledgerText: both,
-      mirrorText: both,
     });
     expect(result.verdict).toBe("BLOCKED_STALE_SEED");
     expect(result.reason).toBe("not_closed");
     expect(result.detail).toContain("2026-12-10");
   });
 
-  it("matches the committed PostHog mirror day set", () => {
-    const repoRoot = path.resolve(import.meta.dirname, "../..");
-    const text = fs.readFileSync(seedMirrorPath(repoRoot, "posthog"), "utf8");
-    const parsed = JSON.parse(text) as { days: Record<string, { day?: string }> };
-    expect(Object.keys(parsed.days).sort()).toEqual(["2026-12-05", "2026-12-07"]);
-    expect(parsed.days["2026-12-05"]?.day).toBe("2026-12-05");
-    expect(parsed.days["2026-12-07"]?.day).toBe("2026-12-07");
-  });
-
-  it("loads a matching ledger from the state directory", () => {
-    const repoRoot = path.resolve(import.meta.dirname, "../..");
+  it("loads any seeded ledger from the state directory without a committed mirror", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-seed-age-"));
     try {
       fs.mkdirSync(path.join(dir, "ledger"));
-      const mirrorText = fs.readFileSync(seedMirrorPath(repoRoot, "posthog"), "utf8");
-      fs.writeFileSync(path.join(dir, "ledger", "seed-posthog.json"), mirrorText);
+      const customDay = "2027-02-14";
+      fs.writeFileSync(
+        path.join(dir, "ledger", "seed-posthog.json"),
+        ledger({ [customDay]: dayEntry(customDay, "hapsu-seed-v2") }),
+      );
       const result = loadSeedAge({
-        now: new Date("2026-12-08T18:30:54.000Z"),
+        now: new Date("2027-02-17T18:30:54.000Z"),
         env: { HAPSU_HARNESS_STATE_DIR: dir },
-        repoRoot,
       });
       expect(result.verdict).toBe("PASS");
-      expect(result.day).toBe("2026-12-05");
+      expect(result.day).toBe(customDay);
       expect(result.ageDays).toBe(3);
       expect(result.daysRemaining).toBeNull();
       expect(result.unverifiedLine).toContain("horizon unverified");
@@ -254,13 +293,11 @@ describe("seed age", () => {
   });
 
   it("fails closed when the state-directory ledger is missing", () => {
-    const repoRoot = path.resolve(import.meta.dirname, "../..");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hapsu-seed-age-"));
     try {
       const result = loadSeedAge({
         now: new Date("2026-12-08T18:30:54.000Z"),
         env: { HAPSU_HARNESS_STATE_DIR: dir },
-        repoRoot,
       });
       expect(result.verdict).toBe("BLOCKED_STALE_SEED");
       expect(result.reason).toBe("missing_ledger");
@@ -297,7 +334,6 @@ describe("seed age", () => {
     const fresh = evaluateSeedAge({
       now: new Date("2026-12-08T18:30:54.000Z"),
       ledgerText: oneDay,
-      mirrorText: oneDay,
     });
     expect(fresh.verdict).toBe("PASS");
     expect(
@@ -311,7 +347,6 @@ describe("seed age", () => {
     const stale = evaluateSeedAge({
       now: shift(DAY, HORIZON - 1),
       ledgerText: oneDay,
-      mirrorText: oneDay,
       horizon: MEASURED,
     });
     expect(stale.verdict).toBe("BLOCKED_STALE_SEED");

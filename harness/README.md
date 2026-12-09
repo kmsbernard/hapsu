@@ -4,7 +4,7 @@ Protocol-agnostic verification harness for Hapsu's ingest adapters (SDK protocol
 
 - **Design & guarantees:** [docs/designs/protocol-verification-harness.md](../docs/designs/protocol-verification-harness.md)
 - **Agent invariants & safety rules:** [AGENTS.md](../AGENTS.md)
-- **Task status:** [docs/work-plan.md](../docs/work-plan.md) (open Track H) · [docs/completed-work.md](../docs/completed-work.md) (completed Track H)
+- **Task status:** [GitHub issues](https://github.com/kmsbernard/hapsu/issues) (open Track H; [update protocol](../docs/issue-tracking.md)) · [docs/completed-work.md](../docs/completed-work.md) (completed Track H)
 
 ---
 
@@ -149,7 +149,7 @@ Uniform entry point for every registered service (`segment`, `posthog`, `mixpane
 - `ingest --level 2` — runs the automated Python SDK contract recorder (`--mode payloads`, `--upstream worker` if adapted else `stub`) and reports which other senders (`web`, RN) were not run or need a person.
 - `ingest --level 3` — runs Check A live against `<service>/scratch` (defaults to `diff` when an adapter exists, `observe` otherwise). Writes step progress to `stderr`, prints the JSON report followed by a one-line verdict summary to `stdout`, and writes pure JSON to `--out-json` when given.
 - `import --level 1` — runs `apps/ingest/test/harness-import-replay.test.ts` (Check C export replay + live-Worker parity).
-- `import --level 2` — runs Check B against the latest closed seeded day in `ledger/seed-<service>.json`.
+- `import --level 2` — runs Check B against the latest closed seeded day in `<stateDir>/ledger/seed-<service>.json`.
 - `import --level 3` — runs Check D (`e2e/src/run.ts --only import --service <service>`) on a temporary Cloudflare instance after verifying `approvals.json`.
 
 ### `pnpm harness check`
@@ -215,9 +215,9 @@ Refresh a PostHog seed day (manual; B4 is unchanged):
 pnpm harness seed posthog
 ```
 
-That writes the new day into the state-directory ledger. Then update the committed day-set mirror `ledger/seed-posthog.json` and the repository secret `HARNESS_SEED_LEDGER_JSON` together, so the secret's UTC day keys equal the mirror. Copy the state-directory file into the secret. Do not print the secret, and do not commit it. The mirror records the public day, generator version, and seed name only. `pnpm harness seed-age` compares the sorted day keys (and their sha256), not the rest of the file.
+That writes the new day into `<stateDir>/ledger/seed-posthog.json`. For CI (Nightly Import Verification), copy the state-directory file into the repository secret `HARNESS_SEED_LEDGER_JSON`. Do not print the secret, and do not commit it.
 
-The readable horizon is the oldest Check D age that has passed (`observedHorizonDays` in `harness/import/seed-age.ts`). The only measured read so far passed at age 3. `POSTHOG_SEED_HORIZON_ASSUMPTION` is 365 days with `measured: false`: that number is free-plan retention, not the readableDays window, and seed-age prints `horizon unverified` while it stays false. A measured horizon would still return `BLOCKED_STALE_SEED` at horizon − 1 day. The check also returns `BLOCKED_STALE_SEED` when the ledger is missing, unparseable, or a different day set. If Check D fails while seed-age said fresh, the report verdict is `BLOCKED_STALE_SEED_SUSPECTED`, which Ops Alert names on the ci-failure issue.
+The readable horizon is the oldest Check D age that has passed (`observedHorizonDays` in `harness/import/seed-age.ts`). The only measured read so far passed at age 3. `POSTHOG_SEED_HORIZON_ASSUMPTION` is 365 days with `measured: false`: that number is free-plan retention, not the readableDays window, and seed-age prints `horizon unverified` while it stays false. A measured horizon would still return `BLOCKED_STALE_SEED` at horizon − 1 day. The check also returns `BLOCKED_STALE_SEED` when the ledger is missing, unparseable, or for another service. If Check D fails while seed-age said fresh, the report verdict is `BLOCKED_STALE_SEED_SUSPECTED`, which Ops Alert names on the ci-failure issue.
 
 ### `pnpm harness seed-age`
 
@@ -226,7 +226,7 @@ pnpm harness seed-age [--service posthog] [--json] [--out PATH]
 pnpm harness seed-age observe --seed-age-json PATH --report PATH --log PATH
 ```
 
-Prints `seed-age: service=… day=… age_days=… days_remaining=… horizon_days=… verdict=…`. While the horizon assumption is unverified it also prints `horizon unverified: assumed_days=… measured=false source=…`. Exit `0` on `PASS` and `2` on `BLOCKED_STALE_SEED`. Preflight prints both lines and folds the seed-age line into import Level 2 for a service that has a committed seed mirror, and into Level 3 once Docker and the cost approval are present. Nightly Import Verification runs seed-age before Check D. After Check D it appends one observation, `seed-observation: day=… age_days=… verdict=PASS|FAIL observed_horizon_days=…`, to the job summary and uploads `seed-age-observations` (not committed). The effective horizon is the oldest `PASS` age in that log plus the measured age-3 read.
+Prints `seed-age: service=… day=… age_days=… days_remaining=… horizon_days=… verdict=…`. While the horizon assumption is unverified it also prints `horizon unverified: assumed_days=… measured=false source=…`. Exit `0` on `PASS` and `2` on `BLOCKED_STALE_SEED`. Preflight prints both lines and folds the seed-age line into import Level 2 for services that support import verification, and into Level 3 once Docker and the cost approval are present. Nightly Import Verification runs seed-age before Check D. After Check D it appends one observation, `seed-observation: day=… age_days=… verdict=PASS|FAIL observed_horizon_days=…`, to the job summary and uploads `seed-age-observations` (not committed). The effective horizon is the oldest `PASS` age in that log plus the measured age-3 read.
 
 ### `pnpm harness drift`
 

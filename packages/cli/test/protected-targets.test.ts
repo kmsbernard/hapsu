@@ -98,7 +98,7 @@ describe("init and upgrade refuse protected and invalid names", () => {
     const bomb = networkBomb();
     const res = await runCf(["init", "--name", name, "--dry-run"], { fetch: bomb.fetch });
     expect(res.code).toBe(2);
-    expect(res.stderr).toContain("work-plan section 7");
+    expect(res.stderr).toContain("protected account resources");
     expect(res.stderr).toContain(`refusing to init "${name}"`);
     expect(res.prompts).toEqual([]);
     expect(bomb.called()).toBe(false);
@@ -110,7 +110,7 @@ describe("init and upgrade refuse protected and invalid names", () => {
       fetch: bomb.fetch,
     });
     expect(res.code).toBe(2);
-    expect(res.stderr).toContain("work-plan section 7");
+    expect(res.stderr).toContain("protected account resources");
     expect(res.stderr).toContain(`refusing to upgrade "${name}"`);
     expect(res.prompts).toEqual([]);
     expect(bomb.called()).toBe(false);
@@ -136,7 +136,7 @@ describe("init and upgrade refuse protected and invalid names", () => {
       answers: ["should-not-be-asked"],
     });
     expect(res.code).toBe(2);
-    expect(res.stderr).toContain("work-plan section 7");
+    expect(res.stderr).toContain("protected account resources");
     expect(res.prompts).toEqual([]);
     expect(bomb.called()).toBe(false);
   });
@@ -197,7 +197,7 @@ describe("init and upgrade refuse protected and invalid names", () => {
       fetch: bomb.fetch,
     });
     expect(refused.code).toBe(2);
-    expect(refused.stderr).toContain("work-plan section 7");
+    expect(refused.stderr).toContain("protected account resources");
     expect(bomb.called()).toBe(false);
   });
 
@@ -268,6 +268,6 @@ describe("init and upgrade refuse protected and invalid names", () => {
       deps: withFake(fake, { configDir: dir }),
     });
     expect(allowed.code, allowed.stderr).not.toBe(2);
-    expect(allowed.stderr).not.toContain("work-plan section 7");
+    expect(allowed.stderr).not.toContain("protected account resources");
   });
 });

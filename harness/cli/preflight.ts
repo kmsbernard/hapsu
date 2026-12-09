@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { NotAvailable, ServiceHarness } from "../core/index.ts";
-import { loadSeedAge, type SeedAgeResult, seedMirrorPath } from "../import/seed-age.ts";
+import { loadSeedAge, type SeedAgeResult } from "../import/seed-age.ts";
 import { BUILTIN_PROTOCOLS } from "../protocols/index.ts";
 import { BUILTIN_SERVICES } from "../services/index.ts";
 import { inspectStateDir, renderStateDirTemplates } from "./state-dir.ts";
@@ -482,8 +482,8 @@ export function collectPreflight(env: NodeJS.ProcessEnv = process.env): Prefligh
   const grid: CellStatus[] = [];
   const seedAges: SeedAgeResult[] = [];
   for (const service of BUILTIN_SERVICES) {
-    const seedAge = fs.existsSync(seedMirrorPath(REPO_ROOT, service.service))
-      ? loadSeedAge({ env, service: service.service, now, repoRoot: REPO_ROOT })
+    const seedAge = !isNotAvailable(service.import)
+      ? loadSeedAge({ env, service: service.service, now })
       : null;
     if (seedAge) seedAges.push(seedAge);
     grid.push(...evaluateServiceGrid(service, tools, state, env, seedAge));
@@ -545,7 +545,7 @@ export function runPreflight(args: readonly string[]): number {
 
   console.log("\nSeed age:");
   if (report.seedAges.length === 0) {
-    console.log("  no committed seed mirror");
+    console.log("  no import services configured");
   } else {
     for (const age of report.seedAges) {
       console.log(`  ${age.line}`);

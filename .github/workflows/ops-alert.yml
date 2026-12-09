@@ -16,6 +16,7 @@ on:
       - "Weekly SDK Drift Check"
       - "CI"
       - "Main Health"
+      - "Issue Auto-Unblock"
       - "Release (M3 Draft)"
     types:
       - completed

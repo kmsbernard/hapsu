@@ -1,0 +1,47 @@
+name: Agent Work Packet (Task)
+description: A single-PR execution unit ready for an agent or maintainer.
+labels: ["kind:task"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What changes once this PR merges (1-2 sentences).
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: Concrete, verifiable `- [ ]` checkboxes.
+      value: |
+        - [ ] Implement ...
+        - [ ] Add/update unit and spec tests
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints
+      description: Contract paths touched (`packages/schema/`, `packages/core` public API, `harness/core/`), out-of-scope boundaries, or live-CF / cost notes.
+      value: |
+        - Contract paths touched: none
+        - Out of scope:
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification
+      description: Exact commands required to prove completion.
+      value: |
+        - `pnpm check`
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: References
+      description: Spec files, design docs, or parent epic.
+    validations:
+      required: false

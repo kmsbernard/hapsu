@@ -3,7 +3,7 @@
     {
       "id": "m10-quarantine-not-visible",
       "kind": "defect",
-      "row": "M10",
+      "issue": 65,
       "description": "get_status does not report quarantined events per reason and day",
       "layer": "MCP get_status. There is no quarantine store yet, so the pin is the tool result, not a live count.",
       "test": "apps/mcp/test/known-defects/m10-quarantine.test.ts"
@@ -11,7 +11,7 @@
     {
       "id": "d14-latest-traits",
       "kind": "defect",
-      "row": "D14",
+      "issue": 66,
       "description": "The latest-traits recipe hides a plan that was set on an earlier identify",
       "layer": "Guide SQL, and any get_schema template of the same shape, run by the quality DuckDB evaluator",
       "test": "harness/test/known-defects/d14-recipes.test.ts"
@@ -19,7 +19,7 @@
     {
       "id": "d14-traffic-sources",
       "kind": "defect",
-      "row": "D14",
+      "issue": 66,
       "description": "The traffic-source recipe counts distinct_id, so one signed-up visitor is counted twice",
       "layer": "Guide SQL and the get_schema web template, same evaluator, with the identity edge present",
       "test": "harness/test/known-defects/d14-recipes.test.ts"
@@ -27,7 +27,7 @@
     {
       "id": "gdpr-shared-anon-order",
       "kind": "defect",
-      "row": "gdpr-erasure-of-a-shared-anonymous-id-depends-on-the-order-of-the-requests",
+      "issue": 78,
       "description": "Erasing the two owners of one anonymous ID leaves different events depending on order",
       "layer": "gdpr_predicate resolve_targets, events_match, and edges_actions. The catalog commit is not required to show the split.",
       "test": "packages/checks/test/known-defects/gdpr.test.ts"
@@ -35,7 +35,7 @@
     {
       "id": "gdpr-carried-anon-relink",
       "kind": "defect",
-      "row": "gdpr-erasure-of-a-shared-anonymous-id-depends-on-the-order-of-the-requests",
+      "issue": 78,
       "description": "A carried sole anonymous ID that a new account links is neither deleted nor tombstoned",
       "layer": "Same predicate, carried targets from an earlier batch whose edges are already gone",
       "test": "packages/checks/test/known-defects/gdpr.test.ts",
@@ -44,7 +44,7 @@
     {
       "id": "current behavior, decision 16 undecided",
       "kind": "undecided",
-      "row": "decision:16",
+      "issue": 110,
       "description": "current behavior, decision 16 undecided",
       "layer": "Ingest worker. An old Segment event, and a PostHog batch marked historical_migration, stored reset_past.",
       "test": "apps/ingest/test/known-defects/decision-16-old-events.test.ts"
@@ -52,7 +52,7 @@
     {
       "id": "current behavior, decision 17 undecided",
       "kind": "undecided",
-      "row": "decision:17",
+      "issue": 111,
       "description": "current behavior, decision 17 undecided",
       "layer": "Ingest worker route. The SDKs were not run; the request uses the batch body /v1/batch accepts.",
       "test": "apps/ingest/test/known-defects/decision-17-import.test.ts"
@@ -60,7 +60,7 @@
     {
       "id": "current behavior, decision 19 undecided",
       "kind": "undecided",
-      "row": "decision:19",
+      "issue": 113,
       "description": "current behavior, decision 19 undecided",
       "layer": "Ingest worker Segment track with library analytics-kotlin and request geo.",
       "test": "apps/ingest/test/known-defects/decision-19-kotlin.test.ts"

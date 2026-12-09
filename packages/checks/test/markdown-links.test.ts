@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import GithubSlugger from "github-slugger";
 import { describe, expect, it } from "vitest";
-import { markdownFiles, repoRoot } from "./repo.ts";
+import { isHistoricalFile, markdownFiles, repoRoot } from "./repo.ts";
 
 function plainHeading(raw: string): string {
   return raw
@@ -76,6 +76,12 @@ describe("internal markdown links", () => {
         const filePart = hashAt === -1 ? decoded : decoded.slice(0, hashAt);
         const anchor = hashAt === -1 ? "" : decoded.slice(hashAt + 1);
         const target = filePart.length === 0 ? abs : path.resolve(path.dirname(abs), filePart);
+        if (
+          target === path.join(repoRoot, "docs/work-plan.md") &&
+          (isHistoricalFile(rel) ||
+            (rel.startsWith("docs/reviews/") && rel !== "docs/reviews/README.md"))
+        )
+          continue;
         if (!existsSync(target)) {
           broken.push(`${rel} -> ${dest}`);
           continue;

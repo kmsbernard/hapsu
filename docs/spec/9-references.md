@@ -13,7 +13,7 @@
 - PostHog File Download Exports (source of `hapsu import posthog`): https://posthog.com/docs/data-pipelines/file-download-exports
 
 **Mixpanel (v0 contract; adapter not built yet)**
-- The row contract is spec 6.2 ("Mixpanel Adapter") and spec 6.3 ("Mixpanel Mapping Table"). Setup is not in the guides until work-plan tasks F7 and I11–I14 land. Official ingestion docs were read for that contract from `docs.mixpanel.com` (design: [mixpanel-adapter-work-plan.md](../designs/mixpanel-adapter-work-plan.md)).
+- The row contract is spec 6.2 ("Mixpanel Adapter") and spec 6.3 ("Mixpanel Mapping Table"). Setup is not in the guides until task F7 ([#58](https://github.com/kmsbernard/hapsu/issues/58)) and I11–I14 land. Official ingestion docs were read for that contract from `docs.mixpanel.com` (design: [mixpanel-adapter-work-plan.md](../designs/mixpanel-adapter-work-plan.md)).
 
 **RevenueCat (v0 Webhook Source)**
 - Webhooks (authorization header, HMAC signing, response and retry rules): https://www.revenuecat.com/docs/integrations/webhooks

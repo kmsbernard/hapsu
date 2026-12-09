@@ -2,91 +2,91 @@
   {
     "id": "6.2.adapters",
     "reason": "not yet traced",
-    "task": "B5",
-    "expires_when": { "kind": "task_done", "task": "B5" }
+    "issue": 62,
+    "expires_when": { "kind": "issue_closed", "issue": 62 }
   },
   {
     "id": "6.2.common.1",
     "reason": "not yet traced",
-    "task": "I13",
-    "expires_when": { "kind": "task_done", "task": "I13" }
+    "issue": 124,
+    "expires_when": { "kind": "issue_closed", "issue": 124 }
   },
   {
     "id": "6.2.common.3",
     "reason": "not yet traced",
-    "task": "I13",
-    "expires_when": { "kind": "task_done", "task": "I13" }
+    "issue": 124,
+    "expires_when": { "kind": "issue_closed", "issue": 124 }
   },
   {
     "id": "6.2.common.5",
     "reason": "not yet traced",
-    "task": "I13",
-    "expires_when": { "kind": "task_done", "task": "I13" }
+    "issue": 124,
+    "expires_when": { "kind": "issue_closed", "issue": 124 }
   },
   {
     "id": "6.2.common.6",
     "reason": "not yet traced",
-    "task": "H7",
-    "expires_when": { "kind": "task_done", "task": "H7" }
+    "issue": 76,
+    "expires_when": { "kind": "issue_closed", "issue": 76 }
   },
   {
     "id": "6.2.mixpanel",
     "reason": "not yet traced",
-    "task": "F7",
+    "issue": 124,
     "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel" }
   },
   {
     "id": "6.2.mixpanel-responses",
     "reason": "not yet traced",
-    "task": "F7",
+    "issue": 124,
     "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel" }
   },
   {
     "id": "6.2.webhooks",
     "reason": "not yet traced",
-    "task": "I10",
-    "expires_when": { "kind": "task_done", "task": "I10" }
+    "issue": 129,
+    "expires_when": { "kind": "issue_closed", "issue": 129 }
   },
   {
     "id": "6.3.mixpanel",
     "reason": "not yet traced",
-    "task": "F7",
+    "issue": 124,
     "expires_when": { "kind": "file_exists", "path": "apps/ingest/src/adapters/mixpanel" }
   },
   {
     "id": "6.3.models",
     "reason": "not yet traced",
-    "task": "I13",
-    "expires_when": { "kind": "task_done", "task": "I13" }
+    "issue": 124,
+    "expires_when": { "kind": "issue_closed", "issue": 124 }
   },
   {
     "id": "6.7.requirements",
     "reason": "not yet traced",
-    "task": "D5",
-    "expires_when": { "kind": "task_done", "task": "D5" }
+    "issue": 68,
+    "expires_when": { "kind": "issue_closed", "issue": 68 }
   },
   {
     "id": "6.8.cost",
-    "reason": "not yet traced",
-    "task": "P6",
-    "expires_when": { "kind": "task_done", "task": "P6" }
+    "reason": "One-time empirical evidence is poc/5/report.md and poc/5/report.json, the 2026-12-02 to 2026-12-09 run on hapsu-p6-q1upzm. No test asserts the spec 6.8 cost table against that report. poc/5/test/selftest.test.ts test 2 recomputes model bounds and does not read the committed report.",
+    "issue": 56,
+    "expires_when": { "kind": "issue_closed", "issue": 56 }
   },
   {
     "id": "6.8.day0",
-    "reason": "not yet traced",
-    "task": "P6",
-    "expires_when": { "kind": "task_done", "task": "P6" }
+    "reason": "The Day 0 table was measured once in docs/day0-smoke-report.md and docs/day0-smoke-report.json (verdict GO_POC1). poc/5/report.md and poc/5/report.json, the 2026-12-02 to 2026-12-09 run on hapsu-p6-q1upzm, do not re-measure those nine checks, and poc/5/test/selftest.test.ts asserts none of them.",
+    "issue": 56,
+    "expires_when": { "kind": "issue_closed", "issue": 56 }
   },
   {
     "id": "6.8.pocs",
-    "reason": "not yet traced",
-    "task": "P6",
-    "expires_when": { "kind": "task_done", "task": "P6" }
+    "reason": "One-time empirical evidence for the PoC 5 row is poc/5/report.md and poc/5/report.json, the 2026-12-02 to 2026-12-09 run on hapsu-p6-q1upzm. The id is the whole PoC 1-5 pass-criteria table. poc/5/test/selftest.test.ts does not assert those criteria against the committed report.",
+    "issue": 56,
+    "expires_when": { "kind": "issue_closed", "issue": 56 }
   },
   {
     "id": "6.9.checks",
     "reason": "not yet traced",
-    "task": "X5",
-    "expires_when": { "kind": "task_done", "task": "X5" }
+    "issue": 73,
+    "expires_when": { "kind": "issue_closed", "issue": 73 }
   }
 ]

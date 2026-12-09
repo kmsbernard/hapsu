@@ -86,15 +86,18 @@ describe("G-13 autonomous-operation safety", () => {
   });
 
   it("teardown, the e2e fallback, init, and upgrade refuse protected and invalid names", () => {
-    const plan = read("docs/work-plan.md");
+    const resources = read("docs/account-resources.md");
+    expect(protectedListProblems(resources, PROTECTED_INSTANCE_NAMES)).toEqual([]);
+    expect(
+      protectedListProblems(
+        `${resources}\n- **New \`hapsu-new-abcdef\`**: Do not delete.`,
+        PROTECTED_INSTANCE_NAMES,
+      ).length,
+    ).toBeGreaterThan(0);
     const guard = read("packages/cli/src/cf/instance-guard.ts");
     expect(guard).toContain("TODO(N1)");
-    expect(guard).toContain("work-plan row N1");
-    expect(protectedListProblems(plan, PROTECTED_INSTANCE_NAMES)).toEqual([]);
-    const added = plan.replace(
-      "\n## 8. Working Notes",
-      "\n- **Spare `hapsu-zz-abcdef`**: Do not delete it.\n\n## 8. Working Notes",
-    );
+    expect(guard).toContain("issue N1 (#57)");
+    const added = [...PROTECTED_INSTANCE_NAMES, "hapsu-zz-abcdef"];
     expect(protectedListProblems(added, PROTECTED_INSTANCE_NAMES).length).toBeGreaterThan(0);
 
     for (const name of PROTECTED_INSTANCE_NAMES) {
@@ -136,8 +139,12 @@ describe("G-13 autonomous-operation safety", () => {
     ).toBe(false);
 
     for (const name of PROTECTED_INSTANCE_NAMES) {
-      expect(() => assertInstanceOperationAllowed(name, "init")).toThrow(/work-plan section 7/);
-      expect(() => assertInstanceOperationAllowed(name, "upgrade")).toThrow(/work-plan section 7/);
+      expect(() => assertInstanceOperationAllowed(name, "init")).toThrow(
+        /protected account resources/,
+      );
+      expect(() => assertInstanceOperationAllowed(name, "upgrade")).toThrow(
+        /protected account resources/,
+      );
     }
     expect(() => assertInstanceOperationAllowed("events_stream", "init")).toThrow(
       /refusing instance name/,
@@ -203,17 +210,22 @@ describe("G-13 autonomous-operation safety", () => {
     const fixture = allowlist.find((entry) => entry.file === "apps/mcp/test/mcp/helpers.ts");
     expect(fixture).toBeDefined();
     const withoutFixture = allowlist.filter((entry) => entry !== fixture);
-    const unlisted = scanSecrets(files, withoutFixture);
+    // The full corpus is checked above. Mutations only need the affected files;
+    // rescanning every fixture for each mutation exceeds CI's per-test timeout.
+    const unlisted = scanSecrets(
+      new Map([["apps/mcp/test/mcp/helpers.ts", files.get("apps/mcp/test/mcp/helpers.ts") ?? ""]]),
+      withoutFixture,
+    );
     expect(unlisted.some((hit) => hit.file === "apps/mcp/test/mcp/helpers.ts")).toBe(true);
     expect(JSON.stringify(unlisted)).not.toContain(fixture?.text ?? "");
 
-    const labeled = new Map(files);
+    const labeled = new Map<string, string>();
     labeled.set("README.md", 'export const WEBHOOK_TOKEN = "wh_tok_secret_value_001";\n');
     expect(scanSecrets(labeled, allowlist).some((hit) => hit.file === "README.md")).toBe(false);
 
     const token = shapedToken("phc_");
     expect(isTokenShaped(token)).toBe(true);
-    const mutated = new Map(files);
+    const mutated = new Map<string, string>();
     mutated.set("README.md", `${files.get("README.md") ?? ""}\n${token}\n`);
     const hits = scanSecrets(mutated, allowlist);
     expect(hits.some((hit) => hit.file === "README.md" && hit.rule === "posthog")).toBe(true);

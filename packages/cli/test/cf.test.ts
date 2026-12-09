@@ -165,7 +165,7 @@ describe("instance naming", () => {
       const fake = new FakeCloudflare();
       const res = await cf(fake, ["teardown", "--name", name, "--yes"]);
       expect(res.code).toBe(2);
-      expect(res.stderr).toContain("work-plan section 7");
+      expect(res.stderr).toContain("protected account resources");
       expect(fake.api).toEqual([]);
       expect(fake.calls).toEqual([]);
     },

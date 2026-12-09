@@ -95,6 +95,11 @@ describe("H10 agent tooling: state dir, preflight, inventory, verify", () => {
       expect(report.stateDir.exists).toBe(false);
       expect(report.stateDir.stateVerdict).toBe("BLOCKED_ENV");
       expect(report.grid).toHaveLength(BUILTIN_SERVICES.length * 6);
+      const expectedSeedServices = BUILTIN_SERVICES.filter(
+        (s) => !("state" in s.import && "reason" in s.import),
+      ).map((s) => s.service);
+      expect(report.seedAges.map((s) => s.service)).toEqual(expectedSeedServices);
+      expect(report.seedAges.every((s) => s.reason === "missing_ledger")).toBe(true);
       // Unrun readiness cells must never report "PASS".
       expect(report.grid.every((c) => (c.readiness as string) !== "PASS")).toBe(true);
 
