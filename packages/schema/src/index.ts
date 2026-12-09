@@ -20,7 +20,7 @@ export const PII_CLASSES = {
   none: "Holds no personal data.",
 } as const;
 
-/** A documented path inside a JSON column, in the Segment dialect both protocols share. */
+/** A documented path inside a JSON column, in the Segment dialect all SDK protocols share. */
 export interface JsonPathDef {
   /** Dot-separated keys from the column's root, e.g. `os.name`. */
   readonly path: string;
@@ -30,6 +30,8 @@ export interface JsonPathDef {
   readonly segment: string | null;
   /** Which PostHog key the value is moved from; null when PostHog has none. */
   readonly posthog: string | null;
+  /** Which Mixpanel key the value is moved from; null when Mixpanel has none. */
+  readonly mixpanel: string | null;
   readonly description: string;
   /** Present only when the path differs from its column's class. */
   readonly pii?: PiiClass;

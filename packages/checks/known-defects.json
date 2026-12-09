@@ -33,14 +33,6 @@
       "test": "apps/ingest/test/known-defects/decision-16-old-events.test.ts"
     },
     {
-      "id": "current behavior, decision 17 undecided",
-      "kind": "undecided",
-      "issue": 111,
-      "description": "current behavior, decision 17 undecided",
-      "layer": "Ingest worker route. The SDKs were not run; the request uses the batch body /v1/batch accepts.",
-      "test": "apps/ingest/test/known-defects/decision-17-import.test.ts"
-    },
-    {
       "id": "current behavior, decision 19 undecided",
       "kind": "undecided",
       "issue": 113,

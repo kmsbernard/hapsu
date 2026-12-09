@@ -78,6 +78,7 @@ const BB21DA4_STUB_ROUTES: readonly {
 }[] = [
   { protocol: "segment", method: "POST", path: "/v1/b", status: 200, body: SEGMENT_OK },
   { protocol: "segment", method: "POST", path: "/v1/batch", status: 200, body: SEGMENT_OK },
+  { protocol: "segment", method: "POST", path: "/v1/import", status: 200, body: SEGMENT_OK },
   { protocol: "segment", method: "POST", path: "/v1/track", status: 200, body: SEGMENT_OK },
   { protocol: "segment", method: "POST", path: "/v1/identify", status: 200, body: SEGMENT_OK },
   { protocol: "segment", method: "POST", path: "/v1/page", status: 200, body: SEGMENT_OK },
@@ -99,6 +100,7 @@ const BB21DA4_STUB_ROUTES: readonly {
   },
   { protocol: "segment", method: "OPTIONS", path: "/v1/b", status: 204, body: null },
   { protocol: "segment", method: "OPTIONS", path: "/v1/batch", status: 204, body: null },
+  { protocol: "segment", method: "OPTIONS", path: "/v1/import", status: 204, body: null },
   { protocol: "segment", method: "OPTIONS", path: "/v1/track", status: 204, body: null },
   { protocol: "segment", method: "OPTIONS", path: "/v1/identify", status: 204, body: null },
   { protocol: "segment", method: "OPTIONS", path: "/v1/page", status: 204, body: null },

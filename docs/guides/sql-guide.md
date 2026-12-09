@@ -98,7 +98,7 @@ Both tables live in the `hapsu` Iceberg namespace by default (`HAPSU_NAMESPACE`)
 | `properties` | `json` | `NOT NULL` | Business event properties JSON object (`{}` when absent). |
 | `traits` | `json` | `NULL` | Attribute updates: the group's on `group` events (Segment group traits, PostHog `$group_set`), the user's elsewhere (Segment identify traits, PostHog `$set`). |
 | `context` | `json` | `NOT NULL` | Device/OS/app/locale/library/page/campaign metadata on Segment's paths (`{}` when absent). Values Hapsu defines or adds live under `hapsu.*`. `get_schema` lists every documented path. |
-| `source_protocol` | `string` | `NOT NULL` | `segment` \| `posthog` \| `revenuecat`. |
+| `source_protocol` | `string` | `NOT NULL` | `segment` \| `posthog` \| `mixpanel` \| `revenuecat`. |
 | `sdk_name` | `string` | `NULL` | Sending SDK library name (`NULL` for direct HTTP calls). |
 | `sdk_version` | `string` | `NULL` | Sending SDK version. |
 | `normalization_version` | `int32` | `NOT NULL` | Adapter normalization rule version. |
@@ -117,7 +117,7 @@ Both tables live in the `hapsu` Iceberg namespace by default (`HAPSU_NAMESPACE`)
 | `occurred_at` | `timestamp` | `NOT NULL` | Corrected event time of the source event. |
 | `event_id` | `string` | `NOT NULL` | `event_id` of the source event. |
 | `edge_type` | `string` | `NOT NULL` | `identify` \| `observed` \| `alias`. Standard merging uses `identify` and `observed` only. |
-| `source_protocol` | `string` | `NOT NULL` | `segment` \| `posthog`. |
+| `source_protocol` | `string` | `NOT NULL` | `segment` \| `posthog` \| `mixpanel`. |
 | `normalization_version` | `int32` | `NOT NULL` | Normalization version matching the parent event. |
 
 ---

@@ -23,6 +23,8 @@ Pin your SDKs to the tested major/minor ranges below. Protocol and retry behavio
 | **PostHog** | Web | `posthog-js` (MIT) | recorded with `1.455.4` | Default transport (`/e/`, gzip) works as is. Feature flags, session replay and surveys are answered as "off". <!-- TODO(G2): same verification limit as the Segment web row --> |
 | **PostHog** | Python server | `posthog` (MIT) | **`7.x` (V0 mode, tested `7.91.4`)** | **Do not install or upgrade to `posthog` `8.x` yet** (`pip install posthog` gives 8.x; pin `posthog<8`): `8.x` sends Capture v1 only, which Hapsu does not accept yet (in v0 scope, not implemented), so every event is answered `404`. The same holds for the current `posthog-node` (checked with 6.8.2). |
 
+> **Additional Segment SDKs accepted via `POST /v1/import`:** `analytics-ruby`, `analytics-java`, `Analytics.NET`, and classic `analytics-android` post batches to `POST /v1/import`. Hapsu serves `POST /v1/import` as an alias of `POST /v1/batch` (same Basic Auth / body `writeKey`, batch parsing, quota/rate-limiting, and timestamp normalization rules). These SDKs are **accepted, not verified by live recording in v0**.
+
 ---
 
 ## 2. Quick Setup Snippets
@@ -234,7 +236,7 @@ curl -i -H "content-type: application/json" \
 
 | Protocol | Routes | Success response |
 |---|---|---|
-| Segment | `POST /v1/b`, `POST /v1/batch`, `POST /v1/track`, `POST /v1/identify`, `POST /v1/screen`, `POST /v1/page`, `POST /v1/group`, `POST /v1/alias`, and the web SDK's one-letter forms `POST /v1/t`, `/v1/i`, `/v1/p`, `/v1/s`, `/v1/g`, `/v1/a` | `200 {"success": true}` |
+| Segment | `POST /v1/b`, `POST /v1/batch`, `POST /v1/import` (alias of `/v1/batch` for `analytics-ruby`, `analytics-java`, `Analytics.NET`, and classic `analytics-android`; accepted, not verified by live recording in v0), `POST /v1/track`, `POST /v1/identify`, `POST /v1/screen`, `POST /v1/page`, `POST /v1/group`, `POST /v1/alias`, and the web SDK's one-letter forms `POST /v1/t`, `/v1/i`, `/v1/p`, `/v1/s`, `/v1/g`, `/v1/a` | `200 {"success": true}` |
 | PostHog | `POST /batch/`, `POST /batch`, `POST /i/v0/ai/batch/`, `POST /i/v0/ai/batch`, `POST /capture/`, `POST /capture`, and posthog-js's `POST /e/`, `POST /e` (gzip bodies are recognised from their first bytes when no `Content-Encoding` or `compression` names them) | `200 {"status": 1}` |
 | RevenueCat (webhook) | `POST /webhooks/revenuecat` (authenticated by `INGEST_WEBHOOK_REVENUECAT` + optional `X-RevenueCat-Webhook-Signature` HMAC; uncompressed JSON only) | `200 {"ok": true}` |
 
