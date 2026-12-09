@@ -1,7 +1,7 @@
 # Hapsu Project Brief
 
 > **Status:** v5 (2026-12-07), amended 2026-12-08 and 2026-12-09 (Decision History). Condensed from Draft v4.6 and its amendments, which are merged into the text below. The detailed contracts (§6.2–6.9, §7, §9) moved to [`docs/spec/`](./spec/) under the same section numbers, so `brief §6.3` in code, tests and reports still resolves. Earlier wording: `git show bf49732:docs/hapsu-project-brief.md`.
-> **Reading order:** this brief says what Hapsu is and what was decided. The spec files say exactly how each part must behave. [issue tracking](issue-tracking.md) says what is left to do.
+> **Reading order:** this brief says what Hapsu is and what was decided. The spec files say exactly how each part must behave. [GitHub issues](https://github.com/kmsbernard/hapsu/issues) say what is left to do.
 
 ## 1. Name and License
 
@@ -111,7 +111,7 @@ Column names, types, nullability and allowed values have one source: `packages/s
 
 ## 8. Open Questions and Gates
 
-They live in the [issue tracker](issue-tracking.md): the G2 freeze of the production stream schemas, the Mixpanel adapter, the RevenueCat mapping rows that wait for recorded deliveries, the PostHog import rehearsal, and the OAuth path for web MCP connectors.
+They live in the [issue tracker](https://github.com/kmsbernard/hapsu/issues): the G2 freeze of the production stream schemas, the Mixpanel adapter, the RevenueCat mapping rows that wait for recorded deliveries, the PostHog import rehearsal, and the OAuth path for web MCP connectors.
 
 ## 9. References
 

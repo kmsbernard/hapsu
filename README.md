@@ -14,7 +14,7 @@ Hapsu receives events from existing **Segment** and **PostHog** SDKs on Cloudfla
 [Getting Started](./docs/guides/getting-started.md) · [Connecting SDKs](./docs/guides/sdks.md) · [Agent & SQL Guide](./docs/guides/sql-guide.md) · [Production Operations](./docs/guides/operations.md) · [Costs & Quotas](./docs/guides/costs-and-quotas.md) · [Privacy & GDPR](./docs/guides/privacy-security-gdpr.md) · [Migrating from PostHog](./docs/guides/migrating-from-posthog.md)
 
 > [!NOTE]
-> **Pre-release (G2 validation in progress).** The collector, remote MCP server, weekly TTL/GDPR cleanup job, guided `hapsu` CLI, and RevenueCat webhook source are implemented and passing automated tests. PoC 1–5 and architecture gate G1 are complete; schema/policy gate G2 remains open ahead of the v0 npm and container-image release. See the [issue tracker](docs/issue-tracking.md) for current gate status.
+> **Pre-release (G2 validation in progress).** The collector, remote MCP server, weekly TTL/GDPR cleanup job, guided `hapsu` CLI, and RevenueCat webhook source are implemented and passing automated tests. PoC 1–5 and architecture gate G1 are complete; schema/policy gate G2 remains open ahead of the v0 npm and container-image release. See the [issue tracker](https://github.com/kmsbernard/hapsu/issues) for current gate status.
 
 ---
 
