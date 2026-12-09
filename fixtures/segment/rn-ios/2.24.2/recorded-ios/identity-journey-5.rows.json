@@ -2,24 +2,28 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "ea1e51cd-81a4-46c4-bc44-9a89660b543b",
-      "received_at": "2026-11-29T09:44:52.897000Z",
-      "sent_at": "2026-11-29T09:44:52.896000Z",
-      "occurred_at": "2026-11-29T09:44:51.320000Z",
-      "original_at": "2026-11-29T09:44:51.319000Z",
+      "event_id": "9b36b526-8f05-4c88-9448-f406e8e391da",
+      "received_at": "2026-12-09T15:13:40.724000Z",
+      "sent_at": "2026-12-09T15:13:40.705000Z",
+      "occurred_at": "2026-12-09T15:13:39.483000Z",
+      "original_at": "2026-12-09T15:13:39.464000Z",
       "time_basis": "corrected",
-      "event_kind": "screen",
-      "event_name": "$screen",
-      "view_name": "Home",
-      "distinct_id": "d22c64af-1195-4d1a-9cb3-cc1d23aea1e6",
-      "distinct_id_kind": "anonymous",
-      "anonymous_id": "d22c64af-1195-4d1a-9cb3-cc1d23aea1e6",
+      "event_kind": "identify",
+      "event_name": "$identify",
+      "distinct_id": "rn-user-B",
+      "distinct_id_kind": "user",
+      "user_id": "rn-user-B",
+      "anonymous_id": "2d48a6bc-33b5-488e-89bb-d9d3754e072b",
       "platform": "ios",
       "os_name": "ios",
       "os_version": "27.2",
       "app_version": "1.0.0",
       "country_code": "KR",
       "properties": {},
+      "traits": {
+        "email": "a@example.com",
+        "hapsu_step": "identity-journey#10"
+      },
       "context": {
         "app": {
           "build": "1",
@@ -28,7 +32,7 @@
           "version": "1.0.0"
         },
         "device": {
-          "id": "F645E544-9CE1-4DD9-8631-7928C516B150",
+          "id": "C562A1A7-FB00-45E6-A626-132153597D7B",
           "manufacturer": "Apple",
           "model": "arm64",
           "name": "iPhone",
@@ -52,7 +56,7 @@
           "height": 874
         },
         "timezone": "Asia/Seoul",
-        "instanceId": "6d4557cb-a45c-4571-a816-9601102d0941",
+        "instanceId": "d1f0ae60-22f4-4331-9d9f-780f02f73e25",
         "hapsu": {
           "geo": {
             "region": "Seoul",
@@ -67,23 +71,26 @@
     },
     {
       "project_id": "proj_segment_rn",
-      "event_id": "3f73b34a-e14c-423c-8ba3-8db46a20489a",
-      "received_at": "2026-11-29T09:44:52.897000Z",
-      "sent_at": "2026-11-29T09:44:52.896000Z",
-      "occurred_at": "2026-11-29T09:44:52.114000Z",
-      "original_at": "2026-11-29T09:44:52.113000Z",
+      "event_id": "0be05beb-84a5-4b2f-83ad-67e59fbd7a1b",
+      "received_at": "2026-12-09T15:13:40.724000Z",
+      "sent_at": "2026-12-09T15:13:40.705000Z",
+      "occurred_at": "2026-12-09T15:13:40.099000Z",
+      "original_at": "2026-12-09T15:13:40.080000Z",
       "time_basis": "corrected",
       "event_kind": "track",
-      "event_name": "anon_event",
-      "distinct_id": "d22c64af-1195-4d1a-9cb3-cc1d23aea1e6",
-      "distinct_id_kind": "anonymous",
-      "anonymous_id": "d22c64af-1195-4d1a-9cb3-cc1d23aea1e6",
+      "event_name": "user_b_event",
+      "distinct_id": "rn-user-B",
+      "distinct_id_kind": "user",
+      "user_id": "rn-user-B",
+      "anonymous_id": "2d48a6bc-33b5-488e-89bb-d9d3754e072b",
       "platform": "ios",
       "os_name": "ios",
       "os_version": "27.2",
       "app_version": "1.0.0",
       "country_code": "KR",
-      "properties": {},
+      "properties": {
+        "hapsu_step": "identity-journey#11"
+      },
       "context": {
         "app": {
           "build": "1",
@@ -92,7 +99,7 @@
           "version": "1.0.0"
         },
         "device": {
-          "id": "F645E544-9CE1-4DD9-8631-7928C516B150",
+          "id": "C562A1A7-FB00-45E6-A626-132153597D7B",
           "manufacturer": "Apple",
           "model": "arm64",
           "name": "iPhone",
@@ -116,7 +123,7 @@
           "height": 874
         },
         "timezone": "Asia/Seoul",
-        "instanceId": "6d4557cb-a45c-4571-a816-9601102d0941",
+        "instanceId": "d1f0ae60-22f4-4331-9d9f-780f02f73e25",
         "hapsu": {
           "geo": {
             "region": "Seoul",
@@ -130,5 +137,17 @@
       "normalization_version": 2
     }
   ],
-  "identity_edges": []
+  "identity_edges": [
+    {
+      "project_id": "proj_segment_rn",
+      "from_id": "2d48a6bc-33b5-488e-89bb-d9d3754e072b",
+      "to_id": "rn-user-B",
+      "received_at": "2026-12-09T15:13:40.724000Z",
+      "occurred_at": "2026-12-09T15:13:39.483000Z",
+      "event_id": "9b36b526-8f05-4c88-9448-f406e8e391da",
+      "edge_type": "identify",
+      "source_protocol": "segment",
+      "normalization_version": 2
+    }
+  ]
 }

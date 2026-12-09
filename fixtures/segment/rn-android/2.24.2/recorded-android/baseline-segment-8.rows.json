@@ -2,32 +2,24 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "488186db-b357-45f7-b9a3-f1dfc7a65f0d",
-      "received_at": "2026-11-29T08:06:57.966000Z",
-      "sent_at": "2026-11-29T08:06:57.529000Z",
-      "occurred_at": "2026-11-29T08:06:54.021000Z",
-      "original_at": "2026-11-29T08:06:53.584000Z",
+      "event_id": "e155700d-47c8-4eeb-ba22-80fba2d84292",
+      "received_at": "2026-12-09T15:19:45.976000Z",
+      "sent_at": "2026-12-09T15:19:46.187000Z",
+      "occurred_at": "2026-12-09T15:19:45.339000Z",
+      "original_at": "2026-12-09T15:19:45.550000Z",
       "time_basis": "corrected",
       "event_kind": "track",
-      "event_name": "Order Completed",
-      "distinct_id": "54442244-1727-48f5-9538-e591a6a835e4",
+      "event_name": "After Reset",
+      "distinct_id": "e3ae37f6-eefc-4c09-abcb-6e83e30aeab2",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "54442244-1727-48f5-9538-e591a6a835e4",
+      "anonymous_id": "e3ae37f6-eefc-4c09-abcb-6e83e30aeab2",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
       "app_version": "1.0.0",
       "country_code": "KR",
       "properties": {
-        "order_id": "o-1",
-        "revenue": 19.99,
-        "currency": "KRW",
-        "items": [
-          {
-            "sku": "s-1"
-          }
-        ],
-        "note": "한글 😀"
+        "hapsu_step": "baseline-segment#6"
       },
       "context": {
         "app": {
@@ -48,8 +40,8 @@
         },
         "locale": "en-US",
         "network": {
-          "cellular": false,
-          "wifi": true
+          "cellular": true,
+          "wifi": false
         },
         "os": {
           "name": "Android",
@@ -61,7 +53,7 @@
           "density": 2.625
         },
         "timezone": "Asia/Seoul",
-        "instanceId": "63aab057-8cf5-4aed-9231-32707fa49c49",
+        "instanceId": "ac2d5ea6-57ba-4082-9f71-fd0dcd5822da",
         "hapsu": {
           "geo": {
             "region": "Seoul",

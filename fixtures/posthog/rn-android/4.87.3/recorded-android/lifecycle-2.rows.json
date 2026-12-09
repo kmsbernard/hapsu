@@ -2,18 +2,18 @@
   "events": [
     {
       "project_id": "proj_posthog",
-      "event_id": "01a2265b-1403-7565-88c6-1957128a544c",
-      "received_at": "2026-11-29T08:12:00.000000Z",
-      "sent_at": "2026-11-29T08:10:32.836000Z",
-      "occurred_at": "2026-11-29T08:11:59.999000Z",
-      "original_at": "2026-11-29T08:10:32.835000Z",
+      "event_id": "01a25b66-20e3-7937-95aa-e4ddab7f3d94",
+      "received_at": "2026-12-09T15:22:30.414000Z",
+      "sent_at": "2026-12-09T15:22:30.625000Z",
+      "occurred_at": "2026-12-09T15:22:29.264000Z",
+      "original_at": "2026-12-09T15:22:29.475000Z",
       "time_basis": "corrected",
       "event_kind": "track",
-      "event_name": "Application Became Active",
-      "distinct_id": "01a2265a-9ad9-7171-8c08-d77086401152",
+      "event_name": "Application Opened",
+      "distinct_id": "01a25b65-7220-7722-ab61-bb556d03666a",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "01a2265a-9ad9-7171-8c08-d77086401152",
-      "session_id": "01a2265a-a756-721d-9715-ccf5c483eb24",
+      "anonymous_id": "01a25b65-7220-7722-ab61-bb556d03666a",
+      "session_id": "01a25b66-20e0-70dc-ad90-69e6a040243f",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
@@ -22,7 +22,138 @@
       "properties": {
         "$active_feature_flags": [],
         "$is_emulator": true,
-        "$session_id": "01a2265a-a756-721d-9715-ccf5c483eb24",
+        "$session_id": "01a25b66-20e0-70dc-ad90-69e6a040243f",
+        "$process_person_profile": false,
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Google",
+          "name": "sdk_gphone64_arm64"
+        },
+        "locale": "en-US",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 411.42857142857144,
+          "height": 914.2857142857143
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "4.87.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "4.87.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25b66-22a2-7976-b689-643884b19a3e",
+      "received_at": "2026-12-09T15:22:30.414000Z",
+      "sent_at": "2026-12-09T15:22:30.625000Z",
+      "occurred_at": "2026-12-09T15:22:29.711000Z",
+      "original_at": "2026-12-09T15:22:29.922000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "before_background",
+      "distinct_id": "01a25b65-7220-7722-ab61-bb556d03666a",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a25b65-7220-7722-ab61-bb556d03666a",
+      "session_id": "01a25b66-20e0-70dc-ad90-69e6a040243f",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "hapsu_step": "lifecycle#1",
+        "$session_id": "01a25b66-20e0-70dc-ad90-69e6a040243f",
+        "$process_person_profile": false,
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "Android",
+          "version": "16"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Google",
+          "name": "sdk_gphone64_arm64"
+        },
+        "locale": "en-US",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 411.42857142857144,
+          "height": 914.2857142857143
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "4.87.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "4.87.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25b66-255c-72a9-a726-755edc2d5618",
+      "received_at": "2026-12-09T15:22:30.414000Z",
+      "sent_at": "2026-12-09T15:22:30.625000Z",
+      "occurred_at": "2026-12-09T15:22:30.409000Z",
+      "original_at": "2026-12-09T15:22:30.620000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Application Backgrounded",
+      "distinct_id": "01a25b65-7220-7722-ab61-bb556d03666a",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a25b65-7220-7722-ab61-bb556d03666a",
+      "session_id": "01a25b66-20e0-70dc-ad90-69e6a040243f",
+      "platform": "android",
+      "os_name": "android",
+      "os_version": "16",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "$session_id": "01a25b66-20e0-70dc-ad90-69e6a040243f",
         "$process_person_profile": false,
         "$is_identified": false,
         "$recording_status": "disabled"

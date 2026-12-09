@@ -2,18 +2,17 @@
   "events": [
     {
       "project_id": "proj_posthog",
-      "event_id": "01a22659-4829-7040-a9d1-ec5638326945",
-      "received_at": "2026-11-29T08:12:00.000000Z",
-      "sent_at": "2026-11-29T08:08:38.365000Z",
-      "occurred_at": "2026-11-29T08:11:56.748000Z",
-      "original_at": "2026-11-29T08:08:35.113000Z",
+      "event_id": "01a25b64-6a3e-7f21-b91b-6e5adb8db033",
+      "received_at": "2026-12-09T15:20:37.584000Z",
+      "sent_at": "2026-12-09T15:20:37.800000Z",
+      "occurred_at": "2026-12-09T15:20:36.966000Z",
+      "original_at": "2026-12-09T15:20:37.182000Z",
       "time_basis": "corrected",
-      "event_kind": "track",
-      "event_name": "with_super_property",
+      "event_kind": "alias",
+      "event_name": "$create_alias",
       "distinct_id": "rn-ph-user-1",
-      "distinct_id_kind": "user",
-      "user_id": "rn-ph-user-1",
-      "session_id": "01a22656-4003-7db8-aa62-a5f4b60eb910",
+      "distinct_id_kind": "unknown",
+      "session_id": "01a25b64-4a60-7b2e-8bc9-a6149f9159a4",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
@@ -22,10 +21,9 @@
       "properties": {
         "$active_feature_flags": [],
         "$is_emulator": true,
-        "build_flavor": "recorder",
-        "$session_id": "01a22656-4003-7db8-aa62-a5f4b60eb910",
-        "$process_person_profile": true,
-        "$is_identified": true,
+        "$session_id": "01a25b64-4a60-7b2e-8bc9-a6149f9159a4",
+        "distinct_id": "rn-ph-user-1",
+        "alias": "rn-ph-user-1-alias",
         "$recording_status": "disabled"
       },
       "context": {
@@ -71,5 +69,17 @@
       "normalization_version": 2
     }
   ],
-  "identity_edges": []
+  "identity_edges": [
+    {
+      "project_id": "proj_posthog",
+      "from_id": "rn-ph-user-1-alias",
+      "to_id": "rn-ph-user-1",
+      "received_at": "2026-12-09T15:20:37.584000Z",
+      "occurred_at": "2026-12-09T15:20:36.966000Z",
+      "event_id": "01a25b64-6a3e-7f21-b91b-6e5adb8db033",
+      "edge_type": "alias",
+      "source_protocol": "posthog",
+      "normalization_version": 2
+    }
+  ]
 }

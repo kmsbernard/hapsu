@@ -244,8 +244,8 @@ async function replay(
 }
 
 for (const [protocol, recordings, counts] of [
-  ["segment", segment, { android: 17, ios: 18 }],
-  ["posthog", posthog, { android: 24, ios: 25 }],
+  ["segment", segment, { android: 19, ios: 20 }],
+  ["posthog", posthog, { android: 26, ios: 27 }],
 ] as const) {
   for (const platform of ["android", "ios"] as const) {
     const files = Object.entries(recordings).filter(([path]) =>

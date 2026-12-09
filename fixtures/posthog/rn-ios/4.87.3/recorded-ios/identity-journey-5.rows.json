@@ -2,19 +2,19 @@
   "events": [
     {
       "project_id": "proj_posthog",
-      "event_id": "01a226b1-8b5e-76c6-881a-0847ebbbd053",
-      "received_at": "2026-11-29T09:47:00.000000Z",
-      "sent_at": "2026-11-29T09:45:02.024000Z",
-      "occurred_at": "2026-11-29T09:46:57.462000Z",
-      "original_at": "2026-11-29T09:44:59.486000Z",
+      "event_id": "01a25b5e-00c6-7c77-892d-bffa3aacb6e9",
+      "received_at": "2026-12-09T15:13:38.230000Z",
+      "sent_at": "2026-12-09T15:13:38.227000Z",
+      "occurred_at": "2026-12-09T15:13:36.969000Z",
+      "original_at": "2026-12-09T15:13:36.966000Z",
       "time_basis": "corrected",
-      "event_kind": "identify",
-      "event_name": "$identify",
-      "distinct_id": "rn-user-B",
+      "event_kind": "screen",
+      "event_name": "$screen",
+      "view_name": "Settings",
+      "distinct_id": "rn-user-A",
       "distinct_id_kind": "user",
-      "user_id": "rn-user-B",
-      "anonymous_id": "01a226b1-652c-7289-8204-9e0898afd41a",
-      "session_id": "01a226b1-6850-7ffe-b5eb-81565307c2d3",
+      "user_id": "rn-user-A",
+      "session_id": "01a25b5d-ed40-73f0-bb19-0188d6339c3e",
       "platform": "ios",
       "os_name": "ios",
       "os_version": "27.2",
@@ -23,8 +23,10 @@
       "properties": {
         "$active_feature_flags": [],
         "$is_emulator": true,
-        "$anon_distinct_id": "01a226b1-652c-7289-8204-9e0898afd41a",
-        "$session_id": "01a226b1-6850-7ffe-b5eb-81565307c2d3",
+        "hapsu_step": "identity-journey#7",
+        "$session_id": "01a25b5d-ed40-73f0-bb19-0188d6339c3e",
+        "$process_person_profile": true,
+        "$is_identified": true,
         "$recording_status": "disabled"
       },
       "context": {
@@ -40,7 +42,6 @@
         },
         "hapsu": {
           "device_class": "Mobile",
-          "current_view_name": "Settings",
           "geo": {
             "region": "Seoul",
             "city": "Seoul"
@@ -68,18 +69,18 @@
     },
     {
       "project_id": "proj_posthog",
-      "event_id": "01a226b1-923d-7b40-ae60-a7375cec348c",
-      "received_at": "2026-11-29T09:47:00.000000Z",
-      "sent_at": "2026-11-29T09:45:02.024000Z",
-      "occurred_at": "2026-11-29T09:46:59.221000Z",
-      "original_at": "2026-11-29T09:45:01.245000Z",
+      "event_id": "01a25b5e-0330-7d18-9560-320b6a93fcdb",
+      "received_at": "2026-12-09T15:13:38.230000Z",
+      "sent_at": "2026-12-09T15:13:38.227000Z",
+      "occurred_at": "2026-12-09T15:13:37.587000Z",
+      "original_at": "2026-12-09T15:13:37.584000Z",
       "time_basis": "corrected",
       "event_kind": "track",
-      "event_name": "user_b_event",
-      "distinct_id": "rn-user-B",
+      "event_name": "after_settings",
+      "distinct_id": "rn-user-A",
       "distinct_id_kind": "user",
-      "user_id": "rn-user-B",
-      "session_id": "01a226b1-6850-7ffe-b5eb-81565307c2d3",
+      "user_id": "rn-user-A",
+      "session_id": "01a25b5d-ed40-73f0-bb19-0188d6339c3e",
       "platform": "ios",
       "os_name": "ios",
       "os_version": "27.2",
@@ -88,7 +89,8 @@
       "properties": {
         "$active_feature_flags": [],
         "$is_emulator": true,
-        "$session_id": "01a226b1-6850-7ffe-b5eb-81565307c2d3",
+        "hapsu_step": "identity-journey#8",
+        "$session_id": "01a25b5d-ed40-73f0-bb19-0188d6339c3e",
         "$process_person_profile": true,
         "$is_identified": true,
         "$recording_status": "disabled"
@@ -133,17 +135,5 @@
       "normalization_version": 2
     }
   ],
-  "identity_edges": [
-    {
-      "project_id": "proj_posthog",
-      "from_id": "01a226b1-652c-7289-8204-9e0898afd41a",
-      "to_id": "rn-user-B",
-      "received_at": "2026-11-29T09:47:00.000000Z",
-      "occurred_at": "2026-11-29T09:46:57.462000Z",
-      "event_id": "01a226b1-8b5e-76c6-881a-0847ebbbd053",
-      "edge_type": "identify",
-      "source_protocol": "posthog",
-      "normalization_version": 2
-    }
-  ]
+  "identity_edges": []
 }

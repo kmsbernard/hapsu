@@ -2,18 +2,19 @@
   "events": [
     {
       "project_id": "proj_posthog",
-      "event_id": "01a226b1-2108-7ff7-b3b4-a6df10ea6876",
-      "received_at": "2026-11-29T09:47:00.000000Z",
-      "sent_at": "2026-11-29T09:44:33.079000Z",
-      "occurred_at": "2026-11-29T09:46:59.185000Z",
-      "original_at": "2026-11-29T09:44:32.264000Z",
+      "event_id": "01a25b5d-083a-74e8-b40e-1ce85b9fcbd3",
+      "received_at": "2026-12-09T15:12:33.953000Z",
+      "sent_at": "2026-12-09T15:12:33.952000Z",
+      "occurred_at": "2026-12-09T15:12:33.339000Z",
+      "original_at": "2026-12-09T15:12:33.338000Z",
       "time_basis": "corrected",
-      "event_kind": "track",
-      "event_name": "plan_changed",
+      "event_kind": "identify",
+      "event_name": "$identify",
       "distinct_id": "rn-ph-user-1",
       "distinct_id_kind": "user",
       "user_id": "rn-ph-user-1",
-      "session_id": "01a226af-9b16-7b13-8bf2-2654235078bf",
+      "anonymous_id": "01a25b5a-af07-7479-88d0-4b2e5e5d7275",
+      "session_id": "01a25b5c-fde1-77a0-88b8-9c7216f7c949",
       "platform": "ios",
       "os_name": "ios",
       "os_version": "27.2",
@@ -22,16 +23,17 @@
       "properties": {
         "$active_feature_flags": [],
         "$is_emulator": true,
+        "$anon_distinct_id": "01a25b5a-af07-7479-88d0-4b2e5e5d7275",
         "$set_once": {
-          "first_plan": "pro"
+          "first_login": "2026-11-29"
         },
-        "$session_id": "01a226af-9b16-7b13-8bf2-2654235078bf",
-        "$process_person_profile": true,
-        "$is_identified": true,
+        "$session_id": "01a25b5c-fde1-77a0-88b8-9c7216f7c949",
         "$recording_status": "disabled"
       },
       "traits": {
-        "plan": "team"
+        "email": "a@example.com",
+        "plan": "pro",
+        "hapsu_step": "baseline-posthog#3"
       },
       "context": {
         "os": {
@@ -73,5 +75,17 @@
       "normalization_version": 2
     }
   ],
-  "identity_edges": []
+  "identity_edges": [
+    {
+      "project_id": "proj_posthog",
+      "from_id": "01a25b5a-af07-7479-88d0-4b2e5e5d7275",
+      "to_id": "rn-ph-user-1",
+      "received_at": "2026-12-09T15:12:33.953000Z",
+      "occurred_at": "2026-12-09T15:12:33.339000Z",
+      "event_id": "01a25b5d-083a-74e8-b40e-1ce85b9fcbd3",
+      "edge_type": "identify",
+      "source_protocol": "posthog",
+      "normalization_version": 2
+    }
+  ]
 }

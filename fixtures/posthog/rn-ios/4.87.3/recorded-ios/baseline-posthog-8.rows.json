@@ -2,17 +2,17 @@
   "events": [
     {
       "project_id": "proj_posthog",
-      "event_id": "01a226b1-33ee-7776-9198-c6667f84774b",
-      "received_at": "2026-11-29T09:47:00.000000Z",
-      "sent_at": "2026-11-29T09:44:37.924000Z",
-      "occurred_at": "2026-11-29T09:46:59.178000Z",
-      "original_at": "2026-11-29T09:44:37.102000Z",
+      "event_id": "01a25b5d-16aa-7696-9b94-9202255c6df3",
+      "received_at": "2026-12-09T15:12:37.646000Z",
+      "sent_at": "2026-12-09T15:12:37.645000Z",
+      "occurred_at": "2026-12-09T15:12:37.035000Z",
+      "original_at": "2026-12-09T15:12:37.034000Z",
       "time_basis": "corrected",
-      "event_kind": "alias",
-      "event_name": "$create_alias",
+      "event_kind": "group",
+      "event_name": "$groupidentify",
       "distinct_id": "rn-ph-user-1",
       "distinct_id_kind": "unknown",
-      "session_id": "01a226af-9b16-7b13-8bf2-2654235078bf",
+      "session_id": "01a25b5c-fde1-77a0-88b8-9c7216f7c949",
       "platform": "ios",
       "os_name": "ios",
       "os_version": "27.2",
@@ -21,10 +21,13 @@
       "properties": {
         "$active_feature_flags": [],
         "$is_emulator": true,
-        "$session_id": "01a226af-9b16-7b13-8bf2-2654235078bf",
-        "distinct_id": "rn-ph-user-1",
-        "alias": "rn-ph-user-1-alias",
+        "$session_id": "01a25b5c-fde1-77a0-88b8-9c7216f7c949",
         "$recording_status": "disabled"
+      },
+      "traits": {
+        "name": "Acme",
+        "employees": 11,
+        "hapsu_step": "baseline-posthog#6"
       },
       "context": {
         "os": {
@@ -43,6 +46,7 @@
           "groups": {
             "company": "acme"
           },
+          "group_type": "company",
           "geo": {
             "region": "Seoul",
             "city": "Seoul"
@@ -61,7 +65,8 @@
         "library": {
           "name": "posthog-react-native",
           "version": "4.87.3"
-        }
+        },
+        "groupId": "acme"
       },
       "source_protocol": "posthog",
       "sdk_name": "posthog-react-native",
@@ -69,17 +74,5 @@
       "normalization_version": 2
     }
   ],
-  "identity_edges": [
-    {
-      "project_id": "proj_posthog",
-      "from_id": "rn-ph-user-1-alias",
-      "to_id": "rn-ph-user-1",
-      "received_at": "2026-11-29T09:47:00.000000Z",
-      "occurred_at": "2026-11-29T09:46:59.178000Z",
-      "event_id": "01a226b1-33ee-7776-9198-c6667f84774b",
-      "edge_type": "alias",
-      "source_protocol": "posthog",
-      "normalization_version": 2
-    }
-  ]
+  "identity_edges": []
 }

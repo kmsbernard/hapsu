@@ -3,31 +3,30 @@
   "scenario": "startup",
   "seq": 1,
   "origin": "recorded",
-  "upstream": "worker",
+  "upstream": "stub",
   "sender": {
     "id": "rn-ios",
     "package": "@segment/analytics-react-native",
     "version": "2.24.2",
     "device": "ios"
   },
-  "received_at": "2026-11-29T09:42:52.449Z",
+  "received_at": "2026-12-09T15:09:59.465Z",
   "client_ip": "192.0.2.10",
   "request": {
     "method": "GET",
     "path": "/v1/projects/FAKE_WRITE_KEY_rn/settings",
     "query": "",
     "headers": {
-      "accept-encoding": "gzip, deflate",
-      "accept": "*/*",
-      "user-agent": "HapsuRNRecorder/1 CFNetwork/3896.200.61 Darwin/27.2.0",
-      "accept-language": "en-US,en;q=0.9",
-      "cache-control": "no-cache"
+      "user-agent": "HapsuRNRecorder/1 CFNetwork/3896.200.61 Darwin/27.2.0"
     },
     "body_base64": "",
     "body_text": null
   },
   "response": {
     "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
     "body": {
       "integrations": {
         "Segment.io": {}

@@ -368,7 +368,7 @@ function writeFixtures(
   const items: { name: string; fixture: Json; r: RecordedRequest; run: Run }[] = [];
   const counts: Record<string, number> = {};
   for (const run of latest.values()) {
-    if (!run.scenario?.fixtures) continue;
+    if (!run.scenario?.fixtures || !run.scenario.sdks.includes(sdk)) continue;
     for (const r of fixtureRequests(run, sdk)) {
       if (r.platform !== platform) continue;
       const id = run.scenario.id;

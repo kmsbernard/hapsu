@@ -2,23 +2,25 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "7ebbe226-d2d3-408c-902a-26ed9e31ba71",
-      "received_at": "2026-11-29T08:10:08.319000Z",
-      "sent_at": "2026-11-29T08:10:07.880000Z",
-      "occurred_at": "2026-11-29T08:10:05.453000Z",
-      "original_at": "2026-11-29T08:10:05.014000Z",
+      "event_id": "3eead613-93c0-456a-9066-6158057fd322",
+      "received_at": "2026-12-09T15:21:45.780000Z",
+      "sent_at": "2026-12-09T15:21:45.993000Z",
+      "occurred_at": "2026-12-09T15:21:45.157000Z",
+      "original_at": "2026-12-09T15:21:45.370000Z",
       "time_basis": "corrected",
       "event_kind": "track",
       "event_name": "after_reset",
-      "distinct_id": "8b76d93d-03b0-4547-a776-ab8ef42b6a32",
+      "distinct_id": "79fab730-242b-48ef-8187-ebf488aa580b",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "8b76d93d-03b0-4547-a776-ab8ef42b6a32",
+      "anonymous_id": "79fab730-242b-48ef-8187-ebf488aa580b",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
       "app_version": "1.0.0",
       "country_code": "KR",
-      "properties": {},
+      "properties": {
+        "hapsu_step": "identity-journey#13"
+      },
       "context": {
         "app": {
           "build": "1",
@@ -38,8 +40,8 @@
         },
         "locale": "en-US",
         "network": {
-          "cellular": false,
-          "wifi": true
+          "cellular": true,
+          "wifi": false
         },
         "os": {
           "name": "Android",
@@ -51,7 +53,7 @@
           "density": 2.625
         },
         "timezone": "Asia/Seoul",
-        "instanceId": "a916f89f-d863-435d-acfe-9420b94fd12a",
+        "instanceId": "0ca9172b-fff6-497f-9b61-963d0acc311c",
         "hapsu": {
           "geo": {
             "region": "Seoul",

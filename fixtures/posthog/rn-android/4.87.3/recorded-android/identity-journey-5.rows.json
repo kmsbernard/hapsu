@@ -2,19 +2,19 @@
   "events": [
     {
       "project_id": "proj_posthog",
-      "event_id": "01a2265a-3010-756f-b0e9-227faca73149",
-      "received_at": "2026-11-29T08:12:00.000000Z",
-      "sent_at": "2026-11-29T08:09:43.748000Z",
-      "occurred_at": "2026-11-29T08:11:50.732000Z",
-      "original_at": "2026-11-29T08:09:34.480000Z",
+      "event_id": "01a25b65-4172-7e0c-9d53-7756718a7c00",
+      "received_at": "2026-12-09T15:21:33.342000Z",
+      "sent_at": "2026-12-09T15:21:33.555000Z",
+      "occurred_at": "2026-12-09T15:21:32.061000Z",
+      "original_at": "2026-12-09T15:21:32.274000Z",
       "time_basis": "corrected",
-      "event_kind": "identify",
-      "event_name": "$identify",
-      "distinct_id": "rn-user-B",
+      "event_kind": "screen",
+      "event_name": "$screen",
+      "view_name": "Settings",
+      "distinct_id": "rn-user-A",
       "distinct_id_kind": "user",
-      "user_id": "rn-user-B",
-      "anonymous_id": "01a22659-a3b7-7bd0-a19b-aceb609ab430",
-      "session_id": "01a22659-aed9-7861-b4ed-f965ed25c200",
+      "user_id": "rn-user-A",
+      "session_id": "01a25b65-2de4-797f-b09e-07f7df0ead71",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
@@ -23,8 +23,10 @@
       "properties": {
         "$active_feature_flags": [],
         "$is_emulator": true,
-        "$anon_distinct_id": "01a22659-a3b7-7bd0-a19b-aceb609ab430",
-        "$session_id": "01a22659-aed9-7861-b4ed-f965ed25c200",
+        "hapsu_step": "identity-journey#7",
+        "$session_id": "01a25b65-2de4-797f-b09e-07f7df0ead71",
+        "$process_person_profile": true,
+        "$is_identified": true,
         "$recording_status": "disabled"
       },
       "context": {
@@ -40,7 +42,6 @@
         },
         "hapsu": {
           "device_class": "Mobile",
-          "current_view_name": "Settings",
           "geo": {
             "region": "Seoul",
             "city": "Seoul"
@@ -68,18 +69,18 @@
     },
     {
       "project_id": "proj_posthog",
-      "event_id": "01a2265a-48fe-77ca-b9f9-61e31522e9f2",
-      "received_at": "2026-11-29T08:12:00.000000Z",
-      "sent_at": "2026-11-29T08:09:43.748000Z",
-      "occurred_at": "2026-11-29T08:11:57.114000Z",
-      "original_at": "2026-11-29T08:09:40.862000Z",
+      "event_id": "01a25b65-43ee-7c6b-87ca-b836db4778a9",
+      "received_at": "2026-12-09T15:21:33.342000Z",
+      "sent_at": "2026-12-09T15:21:33.555000Z",
+      "occurred_at": "2026-12-09T15:21:32.697000Z",
+      "original_at": "2026-12-09T15:21:32.910000Z",
       "time_basis": "corrected",
       "event_kind": "track",
-      "event_name": "user_b_event",
-      "distinct_id": "rn-user-B",
+      "event_name": "after_settings",
+      "distinct_id": "rn-user-A",
       "distinct_id_kind": "user",
-      "user_id": "rn-user-B",
-      "session_id": "01a22659-aed9-7861-b4ed-f965ed25c200",
+      "user_id": "rn-user-A",
+      "session_id": "01a25b65-2de4-797f-b09e-07f7df0ead71",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
@@ -88,7 +89,8 @@
       "properties": {
         "$active_feature_flags": [],
         "$is_emulator": true,
-        "$session_id": "01a22659-aed9-7861-b4ed-f965ed25c200",
+        "hapsu_step": "identity-journey#8",
+        "$session_id": "01a25b65-2de4-797f-b09e-07f7df0ead71",
         "$process_person_profile": true,
         "$is_identified": true,
         "$recording_status": "disabled"
@@ -133,17 +135,5 @@
       "normalization_version": 2
     }
   ],
-  "identity_edges": [
-    {
-      "project_id": "proj_posthog",
-      "from_id": "01a22659-a3b7-7bd0-a19b-aceb609ab430",
-      "to_id": "rn-user-B",
-      "received_at": "2026-11-29T08:12:00.000000Z",
-      "occurred_at": "2026-11-29T08:11:50.732000Z",
-      "event_id": "01a2265a-3010-756f-b0e9-227faca73149",
-      "edge_type": "identify",
-      "source_protocol": "posthog",
-      "normalization_version": 2
-    }
-  ]
+  "identity_edges": []
 }

@@ -2,19 +2,18 @@
   "events": [
     {
       "project_id": "proj_posthog",
-      "event_id": "01a226b1-14d2-7f12-8f49-2b18e65c2d66",
-      "received_at": "2026-11-29T09:47:00.000000Z",
-      "sent_at": "2026-11-29T09:44:29.960000Z",
-      "occurred_at": "2026-11-29T09:46:59.178000Z",
-      "original_at": "2026-11-29T09:44:29.138000Z",
+      "event_id": "01a25b5c-27d4-7353-bb95-23a00d8fa3ba",
+      "received_at": "2026-12-09T15:12:31.485000Z",
+      "sent_at": "2026-12-09T15:12:31.484000Z",
+      "occurred_at": "2026-12-09T15:11:35.893000Z",
+      "original_at": "2026-12-09T15:11:35.892000Z",
       "time_basis": "corrected",
-      "event_kind": "screen",
-      "event_name": "$screen",
-      "view_name": "Home",
-      "distinct_id": "01a226af-9b16-7b13-8bf2-265346e0f1b0",
+      "event_kind": "track",
+      "event_name": "Application Opened",
+      "distinct_id": "01a25b5a-af07-7479-88d0-4b2e5e5d7275",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "01a226af-9b16-7b13-8bf2-265346e0f1b0",
-      "session_id": "01a226af-9b16-7b13-8bf2-2654235078bf",
+      "anonymous_id": "01a25b5a-af07-7479-88d0-4b2e5e5d7275",
+      "session_id": "01a25b5c-27d3-7384-8baa-46034df83ef9",
       "platform": "ios",
       "os_name": "ios",
       "os_version": "27.2",
@@ -23,8 +22,142 @@
       "properties": {
         "$active_feature_flags": [],
         "$is_emulator": true,
-        "tab": "feed",
-        "$session_id": "01a226af-9b16-7b13-8bf2-2654235078bf",
+        "$session_id": "01a25b5c-27d3-7384-8baa-46034df83ef9",
+        "$process_person_profile": false,
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "Simulator iOS"
+        },
+        "locale": "en-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "4.87.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "4.87.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25b5c-fde2-74c9-958f-4145c216a6ce",
+      "received_at": "2026-12-09T15:12:31.485000Z",
+      "sent_at": "2026-12-09T15:12:31.484000Z",
+      "occurred_at": "2026-12-09T15:12:30.691000Z",
+      "original_at": "2026-12-09T15:12:30.690000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Application Opened",
+      "distinct_id": "01a25b5a-af07-7479-88d0-4b2e5e5d7275",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a25b5a-af07-7479-88d0-4b2e5e5d7275",
+      "session_id": "01a25b5c-fde1-77a0-88b8-9c7216f7c949",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "$session_id": "01a25b5c-fde1-77a0-88b8-9c7216f7c949",
+        "$process_person_profile": false,
+        "$is_identified": false,
+        "$recording_status": "disabled"
+      },
+      "context": {
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "app": {
+          "name": "Hapsu RN Recorder",
+          "version": "1.0.0",
+          "build": "1",
+          "namespace": "dev.hapsu.rnrecorder"
+        },
+        "hapsu": {
+          "device_class": "Mobile",
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        },
+        "device": {
+          "manufacturer": "Apple",
+          "name": "Simulator iOS"
+        },
+        "locale": "en-KR",
+        "timezone": "Asia/Seoul",
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "library": {
+          "name": "posthog-react-native",
+          "version": "4.87.3"
+        }
+      },
+      "source_protocol": "posthog",
+      "sdk_name": "posthog-react-native",
+      "sdk_version": "4.87.3",
+      "normalization_version": 2
+    },
+    {
+      "project_id": "proj_posthog",
+      "event_id": "01a25b5c-fe8c-7b10-b7a4-8121aba7f52c",
+      "received_at": "2026-12-09T15:12:31.485000Z",
+      "sent_at": "2026-12-09T15:12:31.484000Z",
+      "occurred_at": "2026-12-09T15:12:30.861000Z",
+      "original_at": "2026-12-09T15:12:30.860000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "order_completed",
+      "distinct_id": "01a25b5a-af07-7479-88d0-4b2e5e5d7275",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a25b5a-af07-7479-88d0-4b2e5e5d7275",
+      "session_id": "01a25b5c-fde1-77a0-88b8-9c7216f7c949",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "$active_feature_flags": [],
+        "$is_emulator": true,
+        "order_id": "o-1",
+        "amount": 12000,
+        "currency": "KRW",
+        "note": "한글 😀",
+        "hapsu_step": "baseline-posthog#1",
+        "$session_id": "01a25b5c-fde1-77a0-88b8-9c7216f7c949",
         "$process_person_profile": false,
         "$is_identified": false,
         "$recording_status": "disabled"
