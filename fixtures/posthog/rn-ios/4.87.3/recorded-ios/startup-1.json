@@ -3,14 +3,14 @@
   "scenario": "startup",
   "seq": 1,
   "origin": "recorded",
-  "upstream": "worker",
+  "upstream": "stub",
   "sender": {
     "id": "rn-ios",
     "package": "posthog-react-native",
     "version": "4.87.3",
     "device": "ios"
   },
-  "received_at": "2026-11-29T09:47:00.000Z",
+  "received_at": "2026-12-09T15:09:59.455Z",
   "client_ip": "192.0.2.10",
   "request": {
     "method": "GET",
@@ -25,6 +25,9 @@
   },
   "response": {
     "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
     "body": {
       "supportedCompression": ["gzip", "gzip-js"],
       "hasFeatureFlags": false,

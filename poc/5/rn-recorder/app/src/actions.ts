@@ -172,7 +172,18 @@ export async function runAction(
     }
     case "ph.identify": {
       const distinctId = str(args, "distinctId", "rn-ph-user-1");
-      posthog.identify(distinctId, marked(args, "properties") as PostHogProps);
+      const props = marked(args, "properties");
+      // @posthog/core identify() reads `properties.$set || properties`, dropping sibling keys
+      // whenever `$set` is present. Move `hapsu_step` inside `$set` so the marker reaches the wire.
+      let identifyProps = props;
+      if (props && typeof props[MARKER_KEY] === "string") {
+        const setBag = obj(props, "$set");
+        if (setBag !== undefined) {
+          const { [MARKER_KEY]: marker, ...rest } = props;
+          identifyProps = { ...rest, $set: { ...setBag, [MARKER_KEY]: marker } };
+        }
+      }
+      posthog.identify(distinctId, identifyProps as PostHogProps);
       return `PostHog identify ${distinctId}`;
     }
     case "ph.set_person":

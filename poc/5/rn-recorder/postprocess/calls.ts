@@ -121,6 +121,7 @@ function callFromAction(
   action: string,
   args: Record<string, unknown>,
   marker: string | undefined,
+  currentPostHogUser: string | undefined,
 ): Call {
   switch (action) {
     case "seg.track":
@@ -169,8 +170,12 @@ function callFromAction(
       return build({ kind: "set_person", marker });
     case "seg.alias":
       return build({ kind: "alias", user: required(args, "newUserId", action), edge: true });
-    case "ph.alias":
-      return build({ kind: "alias", user: required(args, "alias", action), edge: true });
+    case "ph.alias": {
+      // PostHog `$create_alias` emits `distinct_id` = the active identified user (and
+      // `identity_edges.to_id` = that user, `from_id` = `args.alias`).
+      const alias = required(args, "alias", action);
+      return build({ kind: "alias", user: currentPostHogUser ?? alias, edge: true });
+    }
     case "mp.alias": {
       const distinctId = required(args, "distinctId", action);
       return build({
@@ -261,10 +266,17 @@ function callsForProtocol(
   scenarioSdks: readonly string[],
 ): Call[] {
   const calls: Call[] = [];
+  let currentPostHogUser: string | undefined;
   for (const step of steps) {
     if (step.action === null || SKIPPED_ACTIONS.has(step.action)) continue;
     if (!protocolsFor(step.action, scenarioSdks).includes(protocol)) continue;
-    calls.push(callFromAction(step.action, step.args, step.marker));
+    const call = callFromAction(step.action, step.args, step.marker, currentPostHogUser);
+    calls.push(call);
+    if (step.action === "ph.identify") {
+      currentPostHogUser = call.user;
+    } else if (step.action === "ph.reset" || step.action === "both.reset") {
+      currentPostHogUser = undefined;
+    }
   }
   return calls;
 }

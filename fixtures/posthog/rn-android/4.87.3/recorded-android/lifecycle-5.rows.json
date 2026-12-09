@@ -2,19 +2,18 @@
   "events": [
     {
       "project_id": "proj_posthog",
-      "event_id": "01a22658-c710-733e-a820-190e857d18e4",
-      "received_at": "2026-11-29T08:12:00.000000Z",
-      "sent_at": "2026-11-29T08:08:04.927000Z",
-      "occurred_at": "2026-11-29T08:11:57.137000Z",
-      "original_at": "2026-11-29T08:08:02.064000Z",
+      "event_id": "01a25b67-3c53-786f-9633-351517f58c98",
+      "received_at": "2026-12-09T15:23:41.854000Z",
+      "sent_at": "2026-12-09T15:23:42.039000Z",
+      "occurred_at": "2026-12-09T15:23:41.850000Z",
+      "original_at": "2026-12-09T15:23:42.035000Z",
       "time_basis": "corrected",
-      "event_kind": "identify",
-      "event_name": "$identify",
-      "distinct_id": "rn-ph-user-1",
-      "distinct_id_kind": "user",
-      "user_id": "rn-ph-user-1",
-      "anonymous_id": "01a22656-4001-7173-ab7e-a8b135c18aef",
-      "session_id": "01a22656-4003-7db8-aa62-a5f4b60eb910",
+      "event_kind": "track",
+      "event_name": "Application Became Active",
+      "distinct_id": "01a25b65-7220-7722-ab61-bb556d03666a",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "01a25b65-7220-7722-ab61-bb556d03666a",
+      "session_id": "01a25b66-20e0-70dc-ad90-69e6a040243f",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
@@ -23,16 +22,10 @@
       "properties": {
         "$active_feature_flags": [],
         "$is_emulator": true,
-        "$anon_distinct_id": "01a22656-4001-7173-ab7e-a8b135c18aef",
-        "$set_once": {
-          "first_login": "2026-11-29"
-        },
-        "$session_id": "01a22656-4003-7db8-aa62-a5f4b60eb910",
+        "$session_id": "01a25b66-20e0-70dc-ad90-69e6a040243f",
+        "$process_person_profile": false,
+        "$is_identified": false,
         "$recording_status": "disabled"
-      },
-      "traits": {
-        "email": "a@example.com",
-        "plan": "pro"
       },
       "context": {
         "os": {
@@ -47,7 +40,6 @@
         },
         "hapsu": {
           "device_class": "Mobile",
-          "current_view_name": "Home",
           "geo": {
             "region": "Seoul",
             "city": "Seoul"
@@ -74,17 +66,5 @@
       "normalization_version": 2
     }
   ],
-  "identity_edges": [
-    {
-      "project_id": "proj_posthog",
-      "from_id": "01a22656-4001-7173-ab7e-a8b135c18aef",
-      "to_id": "rn-ph-user-1",
-      "received_at": "2026-11-29T08:12:00.000000Z",
-      "occurred_at": "2026-11-29T08:11:57.137000Z",
-      "event_id": "01a22658-c710-733e-a820-190e857d18e4",
-      "edge_type": "identify",
-      "source_protocol": "posthog",
-      "normalization_version": 2
-    }
-  ]
+  "identity_edges": []
 }

@@ -2,18 +2,18 @@
   "events": [
     {
       "project_id": "proj_posthog",
-      "event_id": "01a226b1-475e-7a89-9002-404026cf88f5",
-      "received_at": "2026-11-29T09:47:00.000000Z",
-      "sent_at": "2026-11-29T09:44:42.884000Z",
-      "occurred_at": "2026-11-29T09:46:59.194000Z",
-      "original_at": "2026-11-29T09:44:42.078000Z",
+      "event_id": "01a25b5d-22b1-7823-817d-7db5426f87e0",
+      "received_at": "2026-12-09T15:12:40.753000Z",
+      "sent_at": "2026-12-09T15:12:40.752000Z",
+      "occurred_at": "2026-12-09T15:12:40.114000Z",
+      "original_at": "2026-12-09T15:12:40.113000Z",
       "time_basis": "corrected",
       "event_kind": "track",
-      "event_name": "after_reset",
-      "distinct_id": "01a226b1-442c-7e76-b8c3-2e113d3c6e52",
-      "distinct_id_kind": "anonymous",
-      "anonymous_id": "01a226b1-442c-7e76-b8c3-2e113d3c6e52",
-      "session_id": "01a226b1-475d-75ed-8bf6-8ff7412b7ecd",
+      "event_name": "with_super_property",
+      "distinct_id": "rn-ph-user-1",
+      "distinct_id_kind": "user",
+      "user_id": "rn-ph-user-1",
+      "session_id": "01a25b5c-fde1-77a0-88b8-9c7216f7c949",
       "platform": "ios",
       "os_name": "ios",
       "os_version": "27.2",
@@ -22,9 +22,11 @@
       "properties": {
         "$active_feature_flags": [],
         "$is_emulator": true,
-        "$session_id": "01a226b1-475d-75ed-8bf6-8ff7412b7ecd",
-        "$process_person_profile": false,
-        "$is_identified": false,
+        "build_flavor": "recorder",
+        "hapsu_step": "baseline-posthog#7",
+        "$session_id": "01a25b5c-fde1-77a0-88b8-9c7216f7c949",
+        "$process_person_profile": true,
+        "$is_identified": true,
         "$recording_status": "disabled"
       },
       "context": {
@@ -40,6 +42,10 @@
         },
         "hapsu": {
           "device_class": "Mobile",
+          "current_view_name": "Home",
+          "groups": {
+            "company": "acme"
+          },
           "geo": {
             "region": "Seoul",
             "city": "Seoul"

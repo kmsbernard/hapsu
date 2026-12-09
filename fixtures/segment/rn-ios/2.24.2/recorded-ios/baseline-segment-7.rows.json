@@ -2,17 +2,18 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "77e3341d-f1f2-4a6e-a094-5452114dec3c",
-      "received_at": "2026-11-29T09:44:20.867000Z",
-      "sent_at": "2026-11-29T09:44:20.866000Z",
-      "occurred_at": "2026-11-29T09:44:20.046000Z",
-      "original_at": "2026-11-29T09:44:20.045000Z",
+      "event_id": "8dcb799e-c65c-446a-8474-66555eef09c9",
+      "received_at": "2026-12-09T15:11:42.897000Z",
+      "sent_at": "2026-12-09T15:11:42.896000Z",
+      "occurred_at": "2026-12-09T15:11:42.284000Z",
+      "original_at": "2026-12-09T15:11:42.283000Z",
       "time_basis": "corrected",
-      "event_kind": "track",
-      "event_name": "After Reset",
-      "distinct_id": "3a175f8a-43a3-4338-ad83-3b6d6bfaf131",
-      "distinct_id_kind": "anonymous",
-      "anonymous_id": "3a175f8a-43a3-4338-ad83-3b6d6bfaf131",
+      "event_kind": "alias",
+      "event_name": "$create_alias",
+      "distinct_id": "rn-seg-user-1-alias",
+      "distinct_id_kind": "user",
+      "user_id": "rn-seg-user-1-alias",
+      "anonymous_id": "42653f88-2839-443e-88aa-8ea3a4777657",
       "platform": "ios",
       "os_name": "ios",
       "os_version": "27.2",
@@ -27,7 +28,7 @@
           "version": "1.0.0"
         },
         "device": {
-          "id": "F645E544-9CE1-4DD9-8631-7928C516B150",
+          "id": "C562A1A7-FB00-45E6-A626-132153597D7B",
           "manufacturer": "Apple",
           "model": "arm64",
           "name": "iPhone",
@@ -51,7 +52,8 @@
           "height": 874
         },
         "timezone": "Asia/Seoul",
-        "instanceId": "6d4557cb-a45c-4571-a816-9601102d0941",
+        "instanceId": "0258ffad-fe7c-4333-8202-43d20e0e225e",
+        "previousId": "rn-seg-user-1",
         "hapsu": {
           "geo": {
             "region": "Seoul",
@@ -65,5 +67,17 @@
       "normalization_version": 2
     }
   ],
-  "identity_edges": []
+  "identity_edges": [
+    {
+      "project_id": "proj_segment_rn",
+      "from_id": "rn-seg-user-1",
+      "to_id": "rn-seg-user-1-alias",
+      "received_at": "2026-12-09T15:11:42.897000Z",
+      "occurred_at": "2026-12-09T15:11:42.284000Z",
+      "event_id": "8dcb799e-c65c-446a-8474-66555eef09c9",
+      "edge_type": "alias",
+      "source_protocol": "segment",
+      "normalization_version": 2
+    }
+  ]
 }

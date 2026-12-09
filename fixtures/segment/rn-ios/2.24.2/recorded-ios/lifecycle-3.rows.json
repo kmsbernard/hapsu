@@ -1,0 +1,73 @@
+{
+  "events": [
+    {
+      "project_id": "proj_segment_rn",
+      "event_id": "1d8a852d-9e90-439e-b977-b4e200bbf35f",
+      "received_at": "2026-12-09T15:15:52.593000Z",
+      "sent_at": "2026-12-09T15:15:52.592000Z",
+      "occurred_at": "2026-12-09T15:15:52.581000Z",
+      "original_at": "2026-12-09T15:15:52.580000Z",
+      "time_basis": "corrected",
+      "event_kind": "track",
+      "event_name": "Application Opened",
+      "distinct_id": "cbd2f0bc-37af-4384-94e9-de19bf5ce797",
+      "distinct_id_kind": "anonymous",
+      "anonymous_id": "cbd2f0bc-37af-4384-94e9-de19bf5ce797",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
+      "app_version": "1.0.0",
+      "country_code": "KR",
+      "properties": {
+        "from_background": true,
+        "version": "1.0.0",
+        "build": "1"
+      },
+      "context": {
+        "app": {
+          "build": "1",
+          "name": "Hapsu RN Recorder",
+          "namespace": "dev.hapsu.rnrecorder",
+          "version": "1.0.0"
+        },
+        "device": {
+          "id": "C562A1A7-FB00-45E6-A626-132153597D7B",
+          "manufacturer": "Apple",
+          "model": "arm64",
+          "name": "iPhone",
+          "type": "ios"
+        },
+        "library": {
+          "name": "analytics-react-native",
+          "version": "2.24.2"
+        },
+        "locale": "en-KR",
+        "network": {
+          "cellular": false,
+          "wifi": true
+        },
+        "os": {
+          "name": "iOS",
+          "version": "27.2"
+        },
+        "screen": {
+          "width": 402,
+          "height": 874
+        },
+        "timezone": "Asia/Seoul",
+        "instanceId": "14712064-ceaa-4e08-91e2-005ea7be7fee",
+        "hapsu": {
+          "geo": {
+            "region": "Seoul",
+            "city": "Seoul"
+          }
+        }
+      },
+      "source_protocol": "segment",
+      "sdk_name": "analytics-react-native",
+      "sdk_version": "2.24.2",
+      "normalization_version": 2
+    }
+  ],
+  "identity_edges": []
+}

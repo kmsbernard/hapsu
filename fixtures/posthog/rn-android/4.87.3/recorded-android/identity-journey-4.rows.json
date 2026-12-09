@@ -2,19 +2,19 @@
   "events": [
     {
       "project_id": "proj_posthog",
-      "event_id": "01a2265a-0d5b-7726-b241-e8fa017a83c1",
-      "received_at": "2026-11-29T08:12:00.000000Z",
-      "sent_at": "2026-11-29T08:09:31.581000Z",
-      "occurred_at": "2026-11-29T08:11:54.014000Z",
-      "original_at": "2026-11-29T08:09:25.595000Z",
+      "event_id": "01a25b65-37ad-76ee-9688-e1236d8fd314",
+      "received_at": "2026-12-09T15:21:31.420000Z",
+      "sent_at": "2026-12-09T15:21:31.635000Z",
+      "occurred_at": "2026-12-09T15:21:29.558000Z",
+      "original_at": "2026-12-09T15:21:29.773000Z",
       "time_basis": "corrected",
-      "event_kind": "screen",
-      "event_name": "$screen",
-      "view_name": "Settings",
+      "event_kind": "identify",
+      "event_name": "$identify",
       "distinct_id": "rn-user-A",
       "distinct_id_kind": "user",
       "user_id": "rn-user-A",
-      "session_id": "01a22659-aed9-7861-b4ed-f965ed25c200",
+      "anonymous_id": "01a25b65-2b74-72e5-b203-6e404f56c178",
+      "session_id": "01a25b65-2de4-797f-b09e-07f7df0ead71",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
@@ -23,10 +23,13 @@
       "properties": {
         "$active_feature_flags": [],
         "$is_emulator": true,
-        "$session_id": "01a22659-aed9-7861-b4ed-f965ed25c200",
-        "$process_person_profile": true,
-        "$is_identified": true,
+        "$anon_distinct_id": "01a25b65-2b74-72e5-b203-6e404f56c178",
+        "$session_id": "01a25b65-2de4-797f-b09e-07f7df0ead71",
         "$recording_status": "disabled"
+      },
+      "traits": {
+        "email": "a@example.com",
+        "hapsu_step": "identity-journey#4"
       },
       "context": {
         "os": {
@@ -41,6 +44,7 @@
         },
         "hapsu": {
           "device_class": "Mobile",
+          "current_view_name": "Home",
           "geo": {
             "region": "Seoul",
             "city": "Seoul"
@@ -68,18 +72,18 @@
     },
     {
       "project_id": "proj_posthog",
-      "event_id": "01a2265a-1987-79ab-846b-fa14ca283c9f",
-      "received_at": "2026-11-29T08:12:00.000000Z",
-      "sent_at": "2026-11-29T08:09:31.581000Z",
-      "occurred_at": "2026-11-29T08:11:57.130000Z",
-      "original_at": "2026-11-29T08:09:28.711000Z",
+      "event_id": "01a25b65-3c89-793a-90f2-43e073c2b716",
+      "received_at": "2026-12-09T15:21:31.420000Z",
+      "sent_at": "2026-12-09T15:21:31.635000Z",
+      "occurred_at": "2026-12-09T15:21:30.802000Z",
+      "original_at": "2026-12-09T15:21:31.017000Z",
       "time_basis": "corrected",
       "event_kind": "track",
-      "event_name": "after_settings",
+      "event_name": "user_a_event",
       "distinct_id": "rn-user-A",
       "distinct_id_kind": "user",
       "user_id": "rn-user-A",
-      "session_id": "01a22659-aed9-7861-b4ed-f965ed25c200",
+      "session_id": "01a25b65-2de4-797f-b09e-07f7df0ead71",
       "platform": "android",
       "os_name": "android",
       "os_version": "16",
@@ -88,7 +92,8 @@
       "properties": {
         "$active_feature_flags": [],
         "$is_emulator": true,
-        "$session_id": "01a22659-aed9-7861-b4ed-f965ed25c200",
+        "hapsu_step": "identity-journey#6",
+        "$session_id": "01a25b65-2de4-797f-b09e-07f7df0ead71",
         "$process_person_profile": true,
         "$is_identified": true,
         "$recording_status": "disabled"
@@ -106,7 +111,7 @@
         },
         "hapsu": {
           "device_class": "Mobile",
-          "current_view_name": "Settings",
+          "current_view_name": "Home",
           "geo": {
             "region": "Seoul",
             "city": "Seoul"
@@ -133,5 +138,17 @@
       "normalization_version": 2
     }
   ],
-  "identity_edges": []
+  "identity_edges": [
+    {
+      "project_id": "proj_posthog",
+      "from_id": "01a25b65-2b74-72e5-b203-6e404f56c178",
+      "to_id": "rn-user-A",
+      "received_at": "2026-12-09T15:21:31.420000Z",
+      "occurred_at": "2026-12-09T15:21:29.558000Z",
+      "event_id": "01a25b65-37ad-76ee-9688-e1236d8fd314",
+      "edge_type": "identify",
+      "source_protocol": "posthog",
+      "normalization_version": 2
+    }
+  ]
 }

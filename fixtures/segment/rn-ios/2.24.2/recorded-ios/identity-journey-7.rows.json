@@ -2,23 +2,25 @@
   "events": [
     {
       "project_id": "proj_segment_rn",
-      "event_id": "8228080b-4846-409e-9118-ec11d0b90c86",
-      "received_at": "2026-11-29T09:45:13.496000Z",
-      "sent_at": "2026-11-29T09:45:13.494000Z",
-      "occurred_at": "2026-11-29T09:45:12.684000Z",
-      "original_at": "2026-11-29T09:45:12.682000Z",
+      "event_id": "a6b1e076-230b-42a6-882b-bd20b7fe2f55",
+      "received_at": "2026-12-09T15:13:50.191000Z",
+      "sent_at": "2026-12-09T15:13:50.184000Z",
+      "occurred_at": "2026-12-09T15:13:49.572000Z",
+      "original_at": "2026-12-09T15:13:49.565000Z",
       "time_basis": "corrected",
       "event_kind": "track",
       "event_name": "after_reset",
-      "distinct_id": "eb5219e3-02df-4fde-8a79-76fd690d769f",
+      "distinct_id": "cbd2f0bc-37af-4384-94e9-de19bf5ce797",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "eb5219e3-02df-4fde-8a79-76fd690d769f",
+      "anonymous_id": "cbd2f0bc-37af-4384-94e9-de19bf5ce797",
       "platform": "ios",
       "os_name": "ios",
       "os_version": "27.2",
       "app_version": "1.0.0",
       "country_code": "KR",
-      "properties": {},
+      "properties": {
+        "hapsu_step": "identity-journey#13"
+      },
       "context": {
         "app": {
           "build": "1",
@@ -27,7 +29,7 @@
           "version": "1.0.0"
         },
         "device": {
-          "id": "F645E544-9CE1-4DD9-8631-7928C516B150",
+          "id": "C562A1A7-FB00-45E6-A626-132153597D7B",
           "manufacturer": "Apple",
           "model": "arm64",
           "name": "iPhone",
@@ -51,7 +53,7 @@
           "height": 874
         },
         "timezone": "Asia/Seoul",
-        "instanceId": "04ed91e8-864b-479a-8766-8f00aab2c122",
+        "instanceId": "9afcbadd-6a46-4688-89bd-ff0a5c7ccb1e",
         "hapsu": {
           "geo": {
             "region": "Seoul",

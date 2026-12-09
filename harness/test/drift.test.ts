@@ -2156,7 +2156,9 @@ describe("H26 non-automated RN candidate snapshot comparison (#95)", () => {
       fs.mkdirSync(candEmptyDir, { recursive: true });
 
       const allFiles = fs.readdirSync(segRnCommittedDir).filter((n) => n.endsWith(".json"));
-      const fixtureFiles = allFiles.filter((n) => !n.endsWith(".rows.json"));
+      const fixtureFiles = allFiles.filter(
+        (n) => !n.endsWith(".rows.json") && !n.endsWith(".calls.json"),
+      );
 
       // 1. Copy ONLY Format 2 `.json` fixtures (no `.rows.json` companions) into `candWorkerDir`,
       //    bumping `sender.version` to `2.25.0` to mimic a real fresh Mac RN candidate recording.
@@ -2200,10 +2202,10 @@ describe("H26 non-automated RN candidate snapshot comparison (#95)", () => {
 
       // 2. Breaking candidate (missing `lifecycle` scenario + dropped `context.os.name` on track).
       for (const name of allFiles) {
-        if (name.startsWith("lifecycle-")) continue;
+        if (name.startsWith("lifecycle-") || name === "lifecycle.calls.json") continue;
         const src = path.join(segRnCommittedDir, name);
         const dst = path.join(candBrokenDir, name);
-        if (name.endsWith(".rows.json")) {
+        if (name.endsWith(".rows.json") || name.endsWith(".calls.json")) {
           fs.copyFileSync(src, dst);
           continue;
         }
@@ -2212,7 +2214,7 @@ describe("H26 non-automated RN candidate snapshot comparison (#95)", () => {
           request: { body_text: string; body_base64: string };
         };
         f2.sender = { ...f2.sender, version: "2.25.0" };
-        if (name === "baseline-segment-1.json") {
+        if (name === "baseline-segment-2.json") {
           const body = JSON.parse(f2.request.body_text) as {
             batch: { context?: { os?: Record<string, unknown> } }[];
           };
@@ -2256,7 +2258,7 @@ describe("H26 non-automated RN candidate snapshot comparison (#95)", () => {
       for (const name of allFiles) {
         const src = path.join(segRnCommittedDir, name);
         const dst = path.join(candReviewDir, name);
-        if (name.endsWith(".rows.json")) {
+        if (name.endsWith(".rows.json") || name.endsWith(".calls.json")) {
           fs.copyFileSync(src, dst);
           continue;
         }

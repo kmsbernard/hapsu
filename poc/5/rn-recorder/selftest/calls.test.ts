@@ -168,7 +168,7 @@ const POSTHOG_BASELINE: readonly Call[] = [
   { kind: "flush" },
   { kind: "group", marker: "baseline-posthog#6", groupType: "company", groupId: "acme" },
   { kind: "flush" },
-  { kind: "alias", user: "rn-ph-user-1-alias", edge: true },
+  { kind: "alias", user: "rn-ph-user-1", edge: true },
   { kind: "flush" },
   { kind: "track", marker: "baseline-posthog#7", name: "with_super_property" },
   { kind: "flush" },

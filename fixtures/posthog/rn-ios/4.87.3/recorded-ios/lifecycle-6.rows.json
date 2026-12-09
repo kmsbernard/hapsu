@@ -2,39 +2,35 @@
   "events": [
     {
       "project_id": "proj_posthog",
-      "event_id": "01a22658-97cb-7efc-bb58-3b985633bee3",
-      "received_at": "2026-11-29T08:12:00.000000Z",
-      "sent_at": "2026-11-29T08:07:52.879000Z",
-      "occurred_at": "2026-11-29T08:11:57.084000Z",
-      "original_at": "2026-11-29T08:07:49.963000Z",
+      "event_id": "01a25b60-1285-7a18-a00f-1471d032eab3",
+      "received_at": "2026-12-09T15:15:52.587000Z",
+      "sent_at": "2026-12-09T15:15:52.582000Z",
+      "occurred_at": "2026-12-09T15:15:52.586000Z",
+      "original_at": "2026-12-09T15:15:52.581000Z",
       "time_basis": "corrected",
       "event_kind": "track",
-      "event_name": "order_completed",
-      "distinct_id": "01a22656-4001-7173-ab7e-a8b135c18aef",
+      "event_name": "Application Became Active",
+      "distinct_id": "01a25b5e-2f97-75dd-bec3-b6959d404009",
       "distinct_id_kind": "anonymous",
-      "anonymous_id": "01a22656-4001-7173-ab7e-a8b135c18aef",
-      "session_id": "01a22656-4003-7db8-aa62-a5f4b60eb910",
-      "platform": "android",
-      "os_name": "android",
-      "os_version": "16",
+      "anonymous_id": "01a25b5e-2f97-75dd-bec3-b6959d404009",
+      "session_id": "01a25b5e-ddc5-7eb1-bf46-efd667a03984",
+      "platform": "ios",
+      "os_name": "ios",
+      "os_version": "27.2",
       "app_version": "1.0.0",
       "country_code": "KR",
       "properties": {
         "$active_feature_flags": [],
         "$is_emulator": true,
-        "order_id": "o-1",
-        "amount": 12000,
-        "currency": "KRW",
-        "note": "한글 😀",
-        "$session_id": "01a22656-4003-7db8-aa62-a5f4b60eb910",
+        "$session_id": "01a25b5e-ddc5-7eb1-bf46-efd667a03984",
         "$process_person_profile": false,
         "$is_identified": false,
         "$recording_status": "disabled"
       },
       "context": {
         "os": {
-          "name": "Android",
-          "version": "16"
+          "name": "iOS",
+          "version": "27.2"
         },
         "app": {
           "name": "Hapsu RN Recorder",
@@ -50,14 +46,14 @@
           }
         },
         "device": {
-          "manufacturer": "Google",
-          "name": "sdk_gphone64_arm64"
+          "manufacturer": "Apple",
+          "name": "Simulator iOS"
         },
-        "locale": "en-US",
+        "locale": "en-KR",
         "timezone": "Asia/Seoul",
         "screen": {
-          "width": 411.42857142857144,
-          "height": 914.2857142857143
+          "width": 402,
+          "height": 874
         },
         "library": {
           "name": "posthog-react-native",
