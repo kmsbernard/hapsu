@@ -74,6 +74,7 @@ export function discoverPythonDrivers(
 
 export interface ParsedContractArgs {
   readonly protocols: readonly string[];
+  readonly sender?: string | undefined;
   readonly mode: "payloads" | "faults";
   readonly upstream: "worker" | "stub";
   readonly outDir?: string | undefined;
@@ -84,6 +85,7 @@ export interface ParsedContractArgs {
 
 export function parseContractArgs(argv: readonly string[]): ParsedContractArgs {
   const protocols: string[] = [];
+  let sender: string | undefined;
   let mode: "payloads" | "faults" = "faults";
   let upstream: "worker" | "stub" = "worker";
   let outDir: string | undefined;
@@ -94,7 +96,11 @@ export function parseContractArgs(argv: readonly string[]): ParsedContractArgs {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string;
     if (arg === "--") continue;
-    if (arg === "--mode" || arg.startsWith("--mode=")) {
+    if (arg === "--sender" || arg.startsWith("--sender=")) {
+      const val = arg === "--sender" ? argv[++i] : arg.slice("--sender=".length);
+      if (!val) fail("--sender requires a sender id");
+      sender = val;
+    } else if (arg === "--mode" || arg.startsWith("--mode=")) {
       const val = arg === "--mode" ? argv[++i] : arg.slice("--mode=".length);
       if (val !== "payloads" && val !== "faults") {
         fail(`invalid --mode "${val ?? ""}" (expected: payloads | faults)`);
@@ -129,6 +135,7 @@ export function parseContractArgs(argv: readonly string[]): ParsedContractArgs {
 
   return {
     protocols,
+    ...(sender ? { sender } : {}),
     mode,
     upstream,
     outDir,
@@ -423,8 +430,23 @@ export async function startControlServer(options: {
   readonly outDir: string;
   readonly tls: LocalTlsMaterial | null;
 }) {
-  const manifestByProtocol = new Map(options.drivers.map((d) => [d.manifest.protocol, d.manifest]));
-  const senderByProtocol = new Map(options.drivers.map((d) => [d.manifest.protocol, d.sender]));
+  const manifestByProtocol = new Map<string, ProtocolHarness>();
+  const defaultSenderByProtocol = new Map<string, Sender>();
+  const senderByProtocolId = new Map<string, Sender>();
+  for (const d of options.drivers) {
+    if (!manifestByProtocol.has(d.manifest.protocol)) {
+      manifestByProtocol.set(d.manifest.protocol, d.manifest);
+    }
+    if (!defaultSenderByProtocol.has(d.manifest.protocol)) {
+      defaultSenderByProtocol.set(d.manifest.protocol, d.sender);
+    }
+    senderByProtocolId.set(`${d.manifest.protocol}:${d.sender.id}`, d.sender);
+  }
+  const resolveSender = (protocol: string | null, senderId: string | null): Sender | undefined => {
+    if (!protocol) return undefined;
+    if (senderId) return senderByProtocolId.get(`${protocol}:${senderId}`);
+    return defaultSenderByProtocol.get(protocol);
+  };
   const proxies = new Map<string, Proxy>();
   const captured: Captured[] = [];
   const read: Record<string, number> = {};
@@ -441,7 +463,8 @@ export async function startControlServer(options: {
       const parts = url.pathname.split("/").filter(Boolean);
       if (req.method === "GET" && url.pathname === "/info") {
         const protoParam = url.searchParams.get("protocol");
-        const sender = protoParam ? senderByProtocol.get(protoParam) : undefined;
+        const senderParam = url.searchParams.get("sender");
+        const sender = resolveSender(protoParam, senderParam);
         const manifest = protoParam ? manifestByProtocol.get(protoParam) : undefined;
         return sendJson(res, 200, {
           mode: options.mode,
@@ -452,7 +475,13 @@ export async function startControlServer(options: {
           revoked_keys: credentials.revokedTestKeys ?? {},
           limits_max_batch_events: LIMITS_MAX_BATCH_EVENTS,
           ca_cert_path: options.tls?.certPath ?? null,
-          ...(manifest ? { protocol: manifest.protocol, fake_keys: manifest.wire.fakeKeys } : {}),
+          ...(manifest
+            ? {
+                protocol: manifest.protocol,
+                fake_keys: manifest.wire.fakeKeys,
+                recorded_headers: [...(manifest.wire.recordedHeaders ?? [])],
+              }
+            : {}),
           ...(sender
             ? {
                 sender: {
@@ -469,6 +498,7 @@ export async function startControlServer(options: {
       if (req.method === "POST" && url.pathname === "/proxies") {
         const input = JSON.parse((await readAll(req)).toString("utf8") || "{}") as {
           protocol?: string;
+          sender?: string;
           target?: string;
           plan?: PlanStep[];
           ingest_only_plan?: boolean;
@@ -480,7 +510,7 @@ export async function startControlServer(options: {
         if (!protocol || !manifest) {
           return sendJson(res, 400, { error: `unknown protocol "${protocol ?? ""}"` });
         }
-        const sender = senderByProtocol.get(protocol);
+        const sender = resolveSender(protocol, input.sender ?? null);
         if (sender?.transport === "https-required" && input.tls === false) {
           return sendJson(res, 400, {
             error: `BLOCKED_ENV: sender ${protocol}/${sender.id} requires HTTPS`,
@@ -624,6 +654,7 @@ function runSdkDriver(
       ...process.env,
       HAPSU_CONTRACT_CONTROL: controlUrl,
       HAPSU_CONTRACT_PROTOCOL: entry.manifest.protocol,
+      HAPSU_CONTRACT_SENDER: entry.sender.id,
       HAPSU_CONTRACT_MODE: opts.mode,
       HAPSU_CONTRACT_UPSTREAM: opts.upstream,
       HAPSU_CONTRACT_OUT_DIR: outDir,
@@ -667,15 +698,24 @@ function formatOutputs(paths: readonly string[]): void {
 async function main() {
   const opts = parseContractArgs(process.argv.slice(2));
   const allDrivers = discoverPythonDrivers();
-  const byProtocol = new Map(allDrivers.map((d) => [d.manifest.protocol, d]));
+  const firstByProtocol = new Map<string, PythonDriverEntry>();
+  for (const d of allDrivers) {
+    if (!firstByProtocol.has(d.manifest.protocol)) {
+      firstByProtocol.set(d.manifest.protocol, d);
+    }
+  }
   const selected =
     opts.protocols.length === 0
-      ? allDrivers
+      ? opts.sender
+        ? allDrivers.filter((d) => d.sender.id === opts.sender)
+        : [...firstByProtocol.values()]
       : opts.protocols.map((p) => {
-          const entry = byProtocol.get(p);
+          const entry = opts.sender
+            ? allDrivers.find((d) => d.manifest.protocol === p && d.sender.id === opts.sender)
+            : firstByProtocol.get(p);
           if (!entry) {
             fail(
-              `unknown protocol "${p}" (registered python-uv manifests: ${[...byProtocol.keys()].join(", ")})`,
+              `unknown protocol/sender "${p}${opts.sender ? `/${opts.sender}` : ""}" (registered python-uv drivers: ${allDrivers.map((d) => `${d.manifest.protocol}/${d.sender.id}`).join(", ")})`,
             );
           }
           return entry;

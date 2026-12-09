@@ -146,7 +146,7 @@ describe("manifest conformance and rendered batches (H1c)", () => {
 
         // Verify alias edge direction matches the real SDK recordings (B6):
         // Segment alias: previousId → userId; PostHog $create_alias: properties.alias (user) → distinct_id (previousId).
-        if (sender.class === "server" && sender.steps.includes("alias")) {
+        if (outcome.adapted && sender.class === "server" && sender.steps.includes("alias")) {
           const aliasEdge = passA?.identityEdges.find((e) => e.edge_type === "alias");
           expect(aliasEdge, `${manifest.protocol}/${sender.id} alias edge`).toBeDefined();
           if (manifest.protocol === "posthog") {

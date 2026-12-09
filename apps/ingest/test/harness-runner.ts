@@ -14,6 +14,7 @@ import {
   fixtureToRawRequest,
   isFormat2FixtureFile,
   type LoadedFixture,
+  matchRoutePattern,
   type ProtocolHarness,
   protocolFromFixturePath,
   type ReplayPassOutput,
@@ -240,6 +241,18 @@ export function readHarnessTestConfig(): HarnessTestConfig {
   }
 }
 
+function isRouteAdapted(manifest: ProtocolHarness, method: string, routePath: string): boolean {
+  if (!manifest.adapter) return false;
+  const upper = method.toUpperCase();
+  const routes = [...manifest.adapter.ingestRoutes, ...manifest.adapter.auxRoutes];
+  if (upper === "OPTIONS") {
+    return routes.some((r) => matchRoutePattern(r.path, routePath) !== null);
+  }
+  return routes.some(
+    (r) => r.method.toUpperCase() === upper && matchRoutePattern(r.path, routePath) !== null,
+  );
+}
+
 export async function runFixtureLayer1(
   fixture: LoadedFixture,
   manifest: ProtocolHarness,
@@ -267,8 +280,9 @@ export async function runFixtureLayer1(
   const decoded = await manifest.wire.decode(rawReq);
   const wireEvents = classification.kind === "ingest" ? manifest.wire.events(decoded, rawReq) : [];
 
-  // Unadapted protocol (§7.3): check decode, body_text integrity, and fake-keys-only.
-  if (!manifest.adapter) {
+  // Unadapted protocol or unadapted route (§7.3, e.g. Capture v1 pre-I15):
+  // check decode, body_text integrity, and fake-keys-only.
+  if (!isRouteAdapted(manifest, rawReq.method, rawReq.path)) {
     const failures: FailureItem[] = [];
     if (decoded.parseError) {
       failures.push({

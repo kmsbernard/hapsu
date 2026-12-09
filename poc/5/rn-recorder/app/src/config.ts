@@ -2,13 +2,31 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import { NativeModules, Platform } from "react-native";
+import appPackage from "../package.json";
 
-/** Pinned SDK versions; the self-test checks they match package.json. */
-export const SDK_VERSIONS = {
-  "@segment/analytics-react-native": "2.24.2",
-  "posthog-react-native": "4.87.3",
-  "mixpanel-react-native": "4.1.0",
-} as const;
+export interface SdkVersions {
+  readonly "@segment/analytics-react-native": string;
+  readonly "posthog-react-native": string;
+  readonly "mixpanel-react-native": string;
+}
+
+/**
+ * Resolved SDK versions from `app/package.json`, optionally overridden by runtime library
+ * getters (such as `posthog.getLibraryVersion()`) so switching the PostHog pin for Capture v1
+ * never reports a hard-coded version string.
+ */
+export function resolveSdkVersions(runtime?: Readonly<Partial<SdkVersions>>): SdkVersions {
+  const deps = appPackage.dependencies;
+  return {
+    "@segment/analytics-react-native":
+      runtime?.["@segment/analytics-react-native"] ?? deps["@segment/analytics-react-native"],
+    "posthog-react-native": runtime?.["posthog-react-native"] ?? deps["posthog-react-native"],
+    "mixpanel-react-native": runtime?.["mixpanel-react-native"] ?? deps["mixpanel-react-native"],
+  };
+}
+
+/** Resolved SDK versions from `app/package.json` (runtime getters refine these in `device()`). */
+export const SDK_VERSIONS: SdkVersions = resolveSdkVersions();
 
 /** The fixture keys (fixtures/*\/README.md). The recorder replaces any other key with these. */
 export const SEGMENT_WRITE_KEY = "FAKE_WRITE_KEY_rn";

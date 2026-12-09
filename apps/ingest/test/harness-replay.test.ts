@@ -183,6 +183,7 @@ describe("generic Level 1 fixture replay (H1a + H1b + H2a Layer 2)", () => {
           };
           scenarioAccum.set(sKey, acc);
         }
+        if (!outcome.adapted) acc.adapted = false;
         acc.outcomeIndices.push(outcomeIdx);
         if (passA) {
           acc.events.push(...passA.events);

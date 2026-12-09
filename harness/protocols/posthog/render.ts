@@ -26,11 +26,11 @@ export function createPostHogRenderer(
     const nowIso = ctx.now.toISOString();
 
     const baseClientProps: Record<string, unknown> = {};
-    if (sender?.id === "rn-android") {
+    if (sender?.id === "rn-android" || sender?.id === "rn-android-v1") {
       baseClientProps.$os_name = "Android";
       baseClientProps.$os_version = "16";
       baseClientProps.$app_version = "1.0.0";
-    } else if (sender?.id === "rn-ios") {
+    } else if (sender?.id === "rn-ios" || sender?.id === "rn-ios-v1") {
       baseClientProps.$os_name = "iOS";
       baseClientProps.$os_version = "18.1";
       baseClientProps.$app_version = "1.0.0";
@@ -116,6 +116,46 @@ export function createPostHogRenderer(
         properties,
       };
     });
+
+    const isCaptureV1 = Boolean(sender?.id.endsWith("-v1"));
+
+    if (isCaptureV1) {
+      const v1Batch = batch.map((item) => {
+        const props = { ...item.properties };
+        const sessionId = typeof props.$session_id === "string" ? props.$session_id : undefined;
+        if (sessionId !== undefined) delete props.$session_id;
+        return {
+          event: item.event,
+          uuid: item.uuid,
+          distinct_id: item.distinct_id,
+          timestamp: item.timestamp,
+          ...(sessionId !== undefined ? { session_id: sessionId } : {}),
+          options: {},
+          properties: props,
+        };
+      });
+      const payload = {
+        created_at: nowIso,
+        batch: v1Batch,
+      };
+      const body = utf8ToBytes(JSON.stringify(payload));
+      const sdkInfo = `${libName}/${libVersion}`;
+      return {
+        method: "POST",
+        path: "/i/v1/analytics/events",
+        query: "",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${ctx.key}`,
+          "user-agent": sdkInfo,
+          "posthog-sdk-info": sdkInfo,
+          "posthog-attempt": "1",
+          "posthog-request-id": "019ac9e2-0000-7000-8000-000000000000",
+          "posthog-request-timestamp": nowIso,
+        },
+        body,
+      };
+    }
 
     const payload = {
       api_key: ctx.key,
