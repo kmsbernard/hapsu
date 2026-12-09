@@ -170,6 +170,8 @@ interface Ctx {
   readonly creds: Credentials;
   /** True once this run deploys ingest or mcp with `creds`; false when existing Workers are kept. */
   deployedCredentials: boolean;
+  /** True ONLY after the `bucket` step (`r2 bucket create`) succeeds in this invocation. */
+  createdBucketThisRun: boolean;
   snapshot: Snapshot;
 }
 
@@ -1330,6 +1332,9 @@ async function applyInit(
       setActiveSpin(spin);
       try {
         const detail = await step.run(ctx);
+        if (step.id === "bucket") {
+          ctx.createdBucketThisRun = true;
+        }
         if (step.kind !== "verify") {
           ctx.snapshot = await discover(ctx.session.api, o.names, {
             bucketS3: {
@@ -1694,24 +1699,32 @@ async function handleFailure(
     // Only an explicit "Stop & tear down (--teardown-on-failure)" choice (or non-interactive mode)
     // skips the typed-name confirmation.
     // N1 safety: automatic --teardown-on-failure may delete a non-disposable instance ONLY when
-    // this invocation created it fresh; a resumed existing non-disposable instance keeps its data.
+    // this invocation provably created the bucket (not merely observed an empty account at
+    // planning time). A concurrent-create collision or a resumed existing non-disposable instance
+    // keeps its data and resources untouched.
     const autoRequested = options.forceTeardownPrompt
       ? false
       : options.skipTeardownPrompt
         ? o.teardownOnFailure && options.explicitStop === true
         : o.teardownOnFailure;
-    const isDisposable =
-      options.existingDisposable === true ||
-      (snapshot.bucketMarker?.kind === "valid" &&
-        snapshot.bucketMarker.marker.instance === o.names.instance &&
-        snapshot.bucketMarker.marker.disposable === true);
+    const ownedFreshInstance = options.freshInstance === true && ctx.createdBucketThisRun === true;
+    const isResumedDisposable =
+      options.freshInstance !== true &&
+      (options.existingDisposable === true ||
+        (snapshot.bucketMarker?.kind === "valid" &&
+          snapshot.bucketMarker.marker.instance === o.names.instance &&
+          snapshot.bucketMarker.marker.disposable === true));
     let go = false;
     let allowNonDisposable = false;
     if (autoRequested) {
-      if (options.freshInstance === true) {
+      if (ownedFreshInstance) {
         go = true;
         allowNonDisposable = true;
-      } else if (isDisposable) {
+      } else if (options.freshInstance === true) {
+        io.stderr(
+          `note: --teardown-on-failure skipped because this run did not create ${o.names.instance}; existing resources were kept untouched.\n`,
+        );
+      } else if (isResumedDisposable) {
         go = true;
         allowNonDisposable = false;
       } else {
@@ -2152,6 +2165,7 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
     rawIo,
     creds,
     deployedCredentials: false,
+    createdBucketThisRun: false,
     snapshot: plan.snapshot,
   };
 
@@ -2251,6 +2265,7 @@ export async function runInit(o: InitOptions, rawIo: Io): Promise<number> {
         plannedDomains: plan.plannedDomains,
         ...(plan.plannedAccess ? { plannedAccess: plan.plannedAccess } : {}),
         freshInstance: plan.freshInstance,
+        createdBucketThisRun: ctx.createdBucketThisRun,
         existingDisposable: plan.existingDisposable,
         setActiveSpin,
         setResumeCmd,
@@ -2320,6 +2335,7 @@ interface PostDeployContext {
   readonly plannedDomains: readonly PlannedDomainTarget[];
   readonly plannedAccess?: PlannedAccessConfig;
   readonly freshInstance: boolean;
+  readonly createdBucketThisRun: boolean;
   readonly existingDisposable: boolean;
   readonly setActiveSpin: (spin: SpinnerHandle | undefined) => void;
   readonly setResumeCmd: (cmd: string) => void;
@@ -2366,15 +2382,18 @@ async function runPostDeploySteps(
     await step.run(ctx, state, result.kind);
   }
 
-  // If a required (explicit-flag) post-deploy step failed on a fresh or disposable deploy with
-  // --teardown-on-failure, clean up. Never auto-delete an existing resumed non-disposable instance,
-  // and never tear down on an optional interactively chosen step whose core deploy summary was
-  // already emitted as live (P2-A).
+  // If a required (explicit-flag) post-deploy step failed on a provably fresh-created or resumed
+  // disposable deploy with --teardown-on-failure, clean up. Never auto-delete a bucket this run
+  // did not create or an existing resumed non-disposable instance, and never tear down on an
+  // optional interactively chosen step whose core deploy summary was already emitted as live (P2-A).
   if (state.failure?.failExit && result.kind === "applied" && ctx.o.teardownOnFailure) {
-    if (!ctx.freshInstance && !ctx.existingDisposable) {
+    const ownedFreshInstance = ctx.freshInstance && ctx.createdBucketThisRun;
+    if (!ownedFreshInstance && !ctx.existingDisposable) {
       ctx.session.progressIo.stderr(
-        `note: --teardown-on-failure skipped because ${ctx.o.names.instance} is an existing non-disposable instance; its resources and data were kept.\n` +
-          `To delete it explicitly, run: hapsu teardown --name ${ctx.o.names.instance} (or pass --allow-non-disposable --yes non-interactively).\n`,
+        ctx.freshInstance && !ctx.createdBucketThisRun
+          ? `note: --teardown-on-failure skipped because this run did not create ${ctx.o.names.instance}; existing resources were kept untouched.\n`
+          : `note: --teardown-on-failure skipped because ${ctx.o.names.instance} is an existing non-disposable instance; its resources and data were kept.\n` +
+              `To delete it explicitly, run: hapsu teardown --name ${ctx.o.names.instance} (or pass --allow-non-disposable --yes non-interactively).\n`,
       );
     } else {
       ctx.reporter.tearingDown(ctx.o.names.instance);
@@ -2388,7 +2407,7 @@ async function runPostDeploySteps(
         },
         { ...ctx.session.progressIo, stdout: ctx.session.progressIo.stderr },
         true,
-        { allowNonDisposable: ctx.freshInstance },
+        { allowNonDisposable: ownedFreshInstance },
       ).catch((err: unknown) => {
         ctx.session.progressIo.stderr(
           `teardown failed: ${err instanceof Error ? err.message : String(err)}\n`,

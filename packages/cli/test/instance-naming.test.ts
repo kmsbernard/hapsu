@@ -512,7 +512,7 @@ describe("PR #158 review regressions: init resume safety, partial teardown resum
     );
   });
 
-  it("Finding 2 (fresh): fresh init --label --teardown-on-failure still rolls back cleanly", async () => {
+  it("Finding 2 (fresh): fresh init --label --teardown-on-failure still rolls back cleanly after bucket creation succeeds (core & post-deploy)", async () => {
     const fake = new FakeCloudflare();
     fake.failWrangler = (args) =>
       args[0] === "deploy" ? "simulated deploy failure on fresh instance" : undefined;
@@ -520,6 +520,63 @@ describe("PR #158 review regressions: init resume safety, partial teardown resum
     const failed = await cf(fake, ["init", "--label", "fresh", "--teardown-on-failure"]);
     expect(failed.code).toBe(1);
     expect(fake.inventory()).toEqual([]);
+
+    const fakePost = new FakeCloudflare();
+    fakePost.zones = [{ id: "zone-1", name: "example.com", status: "active" }];
+    fakePost.conflictingHostnames.add("conflict.example.com");
+    const postFailed = await cf(fakePost, [
+      "init",
+      "--label",
+      "freshpost",
+      "--ingest-domain",
+      "conflict.example.com",
+      "--teardown-on-failure",
+      "--yes",
+    ]);
+    expect(postFailed.code).toBe(1);
+    expect(fakePost.inventory()).toEqual([]);
+  });
+
+  it("Round 2 P1 (failed-create-after-empty-plan): concurrent bucket creation between discovery and create must never be torn down", async () => {
+    const fake = new FakeCloudflare();
+    expect(fake.inventory()).toEqual([]);
+
+    let collisionInjected = false;
+    fake.failWrangler = (args) => {
+      if (args.slice(0, 3).join(" ") === "r2 bucket create" && args[3] === "hapsu-prod") {
+        // Model another concurrent run creating `hapsu-prod` with data between discovery and create.
+        collisionInjected = true;
+        fake.buckets.set("hapsu-prod", new Set());
+        fake.seedBucketMarker("hapsu-prod", "hapsu-prod", false);
+        fake.setBucketObject("hapsu-prod", "customer/data.parquet", "other-run-data");
+        return "✘ [ERROR] The bucket you tried to create already exists, and you own it.";
+      }
+      return undefined;
+    };
+
+    const res = await cf(fake, ["init", "--label", "prod", "--teardown-on-failure", "--yes"]);
+    expect(collisionInjected).toBe(true);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain(
+      "--teardown-on-failure skipped because this run did not create hapsu-prod",
+    );
+
+    // Zero destructive calls: no DELETE REST calls, no S3 object deletions, only the failed create in Wrangler.
+    expect(fake.api.filter((c) => c.method === "DELETE")).toEqual([]);
+    expect(fake.deletedBucketKeys).toEqual([]);
+    expect(fake.calls.map((c) => c.args.join(" "))).toEqual(["r2 bucket create hapsu-prod"]);
+
+    // Competing run's bucket, marker, and customer data are completely preserved.
+    expect(fake.buckets.has("hapsu-prod")).toBe(true);
+    expect(fake.buckets.get("hapsu-prod")?.has("customer/data.parquet")).toBe(true);
+    expect(fake.bucketObjects.get("hapsu-prod")?.get("customer/data.parquet")).toBe(
+      "other-run-data",
+    );
+    const marker = parseInstanceMarker(
+      fake.bucketObjects.get("hapsu-prod")?.get(BUCKET_MARKER_KEY) ?? "",
+    );
+    expect(marker?.instance).toBe("hapsu-prod");
+    expect(marker?.disposable).toBe(false);
   });
 
   it("Finding 3 (container delete 500): teardown preserves bucket marker on failure so retry succeeds cleanly", async () => {
