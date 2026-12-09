@@ -28,6 +28,7 @@ from hapsu_jobs.gdpr_state import (
     TABLE_ORDER,
     Batch,
     GdprContext,
+    _carried_request_ids,
     _incoming,
     _state_key,
     load_batch,
@@ -96,6 +97,64 @@ def _resolve_plan_inputs(ctx: GdprContext, inputs: _PlanInputs) -> None:
         for day in sorted(d for d in live_files_by_day(table) if d <= through):
             key = f"{table_name}/{day.isoformat()}"
             inputs.units[key] = {"table": table_name, "day": day.isoformat(), "status": "pending", "intended_paths": []}
+
+
+def _table_committed(batch: Batch, table_name: str) -> bool:
+    """True once this batch has finished committing `table_name`."""
+    if batch.commit_status(table_name) in ("committed", "nothing_to_delete"):
+        return True
+    units = batch.units_of(table_name)
+    return bool(units) and all(u["status"] == "committed" for u in units)
+
+
+def _resolve_resumed_targets(ctx: GdprContext, batch: Batch) -> list[Target]:
+    """Re-resolve an open batch's claimed requests and carried targets against current `identity_edges`.
+
+    Preserves all claimed requests, retains previously claimed fresh anonymous candidates when
+    their supporting edge expires (e.g. via TTL) while still applying current-graph conflict
+    and cycle-defense checks, keeps carried targets' sole anonymous IDs and conflicts sticky,
+    and preserves existing conflict tombstone tokens.
+    """
+    fresh_requests = [
+        (r["request_id"], r["project_id"], r["user_id"])
+        for r in batch.state["requests"]
+        if "project_id" in r and "user_id" in r
+    ]
+    saved_targets = batch.targets()
+    if "carried_targets" in batch.state:
+        carried = [Target.from_dict(t) for t in batch.state["carried_targets"]]
+    else:
+        carried_rids = _carried_request_ids(batch)
+        carried = [
+            Target(
+                project_id=t.project_id,
+                user_id=t.user_id,
+                request_ids=[rid for rid in t.request_ids if rid in carried_rids],
+                anonymous_ids=list(t.anonymous_ids),
+                conflicts=dict(t.conflicts),
+                skipped_user_ids=t.skipped_user_ids,
+            )
+            for t in saved_targets
+            if set(t.request_ids) & carried_rids
+        ]
+    projects = {pid for _, pid, _ in fresh_requests} | {t.project_id for t in carried}
+    prior_anonymous = {
+        (t.project_id, t.user_id): tuple(t.anonymous_ids)
+        for t in saved_targets
+        if t.anonymous_ids
+    }
+    prior_conflicts = {
+        (t.project_id, t.user_id): dict(t.conflicts)
+        for t in saved_targets
+        if t.conflicts
+    }
+    return resolve_targets(
+        fresh_requests,
+        _read_edges(ctx, projects),
+        carried=carried,
+        prior_anonymous=prior_anonymous,
+        prior_conflicts=prior_conflicts,
+    )
 
 
 def build_report(batch: Batch) -> dict[str, Any]:
@@ -229,10 +288,39 @@ def preview(ctx: GdprContext, *, queue_file: bytes | None = None, now: datetime 
         out["stale_requests_in_queue"] = len(queued & index.claimed_request_ids())
     if index.open_batch and ctx.store.get(_state_key(index.open_batch)) is not None:
         batch = load_batch(ctx, index.open_batch)
+        tables = list(batch.tables)
+        unit_keys = list(batch.units)
         remaining = [k for k, u in batch.units.items() if u["status"] != "committed"]
+        if batch.phase not in ("cleanup_pending", "finalized"):
+            through = date.fromisoformat(batch.state["eligible_through_day"])
+            order = {name: i for i, name in enumerate(TABLE_ORDER)}
+            existing = set(batch.units)
+            added: list[tuple[int, str, str]] = []
+            for table_name in TABLE_ORDER:
+                if table_name not in ctx.settings.tables and table_name not in batch.tables:
+                    continue
+                if _table_committed(batch, table_name) or batch.commit_status(table_name) in ("commit_unknown", "applied"):
+                    continue
+                table = ctx.load(table_name)
+                if table is None:
+                    continue
+                if table_name not in tables:
+                    tables = [t for t in TABLE_ORDER if t in set(tables) | {table_name}]
+                for day in sorted(d for d in live_files_by_day(table) if d <= through):
+                    key = f"{table_name}/{day.isoformat()}"
+                    if key not in existing:
+                        added.append((order[table_name], day.isoformat(), key))
+            if added:
+                all_items = [
+                    (order.get(u["table"], len(TABLE_ORDER)), u["day"], k, u["status"] != "committed")
+                    for k, u in batch.units.items()
+                ] + [(o, d, k, True) for o, d, k in added]
+                all_items.sort()
+                unit_keys = [k for _, _, k, _ in all_items]
+                remaining = [k for _, _, k, rem in all_items if rem]
         return {**out, "status": "would_resume", "batch_id": batch.batch_id, "phase": batch.phase,
                 "eligible_through_day": batch.state["eligible_through_day"], "units": remaining,
-                "unit_count": len(batch.units), "tables": batch.tables,
+                "unit_count": len(unit_keys), "tables": tables,
                 "compaction": _compaction_view(ctx, batch, lease_live)}  # fmt: skip
     if index.open_batch:  # an index entry without state: plan drops it first (in memory here)
         out["unplanned_batch_dropped"] = index.open_batch

@@ -57,7 +57,8 @@ from hapsu_jobs.gdpr_iceberg import (
     eligible_through,
     live_files_by_day,
 )
-from hapsu_jobs.gdpr_lease import Lease, LeaseError, LeaseHeld, LeaseLost, validate_owner
+from hapsu_jobs.gdpr_lease import Lease, LeaseError, LeaseHeld, LeaseLost, read_lease, validate_owner
+from hapsu_jobs.gdpr_queue import INDEX_KEY, Index, QueueFormatError
 from hapsu_jobs.gdpr_state import EDGES, EPOCH, EVENTS, PARTITION_SOURCE, SNAPSHOT_JOB
 from hapsu_jobs.report import utc_now_iso
 from hapsu_jobs.retry import CommitRetriesExhausted, with_commit_retries
@@ -86,6 +87,19 @@ LEDGER_WRITE_ATTEMPTS = 4
 
 class ImportLoadError(RuntimeError):
     """Permanent failure in the import load job (invalid manifest, day out of bounds, bad data)."""
+
+
+class GdprBatchOpenError(ImportLoadError):
+    """An open GDPR deletion batch exists; history import must not commit alongside it."""
+
+    def __init__(self, batch_id: str, phase: str | None = None) -> None:
+        self.batch_id = batch_id
+        self.phase = phase
+        detail = f" (phase={phase})" if phase else ""
+        super().__init__(
+            f"GDPR deletion batch {batch_id}{detail} is still open; "
+            "resume and finalize it before running history import"
+        )
 
 
 @dataclass(frozen=True)
@@ -718,6 +732,51 @@ def _delete_staging_keys(
     return deleted
 
 
+def _open_gdpr_batch(store: ObjectStore) -> tuple[str | None, str | None]:
+    """Return `(open_batch_id, phase)` from GDPR's `index.json` (and `state.json` if present),
+    or `(None, None)` when no GDPR batch is open. Fails closed if `index.json` is unreadable."""
+    obj = store.get(INDEX_KEY)
+    if obj is None:
+        return None, None
+    try:
+        index = Index.from_bytes(obj.data)
+    except (ValueError, UnicodeDecodeError, TypeError, QueueFormatError) as exc:
+        raise ImportLoadError(
+            f"cannot verify GDPR batch state because {INDEX_KEY} is unreadable: {exc}"
+        ) from None
+    if index.open_batch is None:
+        return None, None
+    if not isinstance(index.open_batch, str) or not index.open_batch.strip():
+        raise ImportLoadError(f"cannot verify GDPR batch state because {INDEX_KEY} has invalid open_batch")
+    phase: str | None = None
+    state_obj = store.get(f"batches/{index.open_batch}/state.json")
+    if state_obj is not None:
+        try:
+            state = json.loads(state_obj.data.decode("utf-8"))
+            if isinstance(state, dict) and isinstance(state.get("phase"), str):
+                phase = state["phase"]
+        except (ValueError, UnicodeDecodeError):
+            phase = None
+    return index.open_batch, phase
+
+
+def _raise_if_other_live_lease(ctx: ImportContext) -> None:
+    lease_info = read_lease(ctx.heartbeat_store or ctx.lease_store)
+    if lease_info is not None and lease_info.live() and (
+        lease_info.owner != ctx.owner or lease_info.kind != "import"
+    ):
+        raise LeaseHeld(
+            f"another {lease_info.kind} run ({lease_info.owner}) holds the lease; refusing to run beside it",
+            lease_info.summary(),
+        )
+
+
+def _check_no_open_gdpr_batch(store: ObjectStore) -> None:
+    open_batch, phase = _open_gdpr_batch(store)
+    if open_batch is not None:
+        raise GdprBatchOpenError(open_batch, phase)
+
+
 def plan(
     ctx: ImportContext,
     run_id: str,
@@ -728,15 +787,36 @@ def plan(
     keep_lease_on_noop: bool = False,
 ) -> dict[str, Any]:
     """Validate manifest days against `[cutoff_day, eligible_through(now)]`, skip committed chunks
-    (checked in both snapshot summaries and durable ledgers), and acquire the shared lease."""
+    (checked in both snapshot summaries and durable ledgers), refuse while an open GDPR deletion
+    batch exists, and acquire the shared lease."""
     validate_run_id(run_id)
     validate_owner(ctx.owner)
     plan_now = resolve_reference_now(now, ctx.wall_clock)
     earliest, latest = allowed_day_window(plan_now, retention_days)
 
-    if not dry_run:
+    dry_run_open_batch: str | None = None
+    dry_run_open_phase: str | None = None
+    if dry_run:
+        dry_run_open_batch, dry_run_open_phase = _open_gdpr_batch(ctx.lease_store)
+    else:
+        # Check open batch before acquiring so an abandoned/claimed batch never has its lease
+        # overwritten (preserving rollback ownership). Whenever an open batch is observed, check
+        # live lease ownership AFTER reading index.json so a concurrent active GDPR claim is
+        # always classified as `lease_busy` (letting ImportWorkflow wait per brief §6.9), and
+        # re-read index.json once if the lease is not live in case GDPR finalized in between.
+        open_batch, open_phase = _open_gdpr_batch(ctx.lease_store)
+        if open_batch is not None:
+            _raise_if_other_live_lease(ctx)
+            open_batch, open_phase = _open_gdpr_batch(ctx.lease_store)
+            if open_batch is not None:
+                _raise_if_other_live_lease(ctx)
+                raise GdprBatchOpenError(open_batch, open_phase)
         ctx.acquire_lease("start")
     try:
+        if not dry_run:
+            # Double-check under the acquired lease to close any TOCTOU window where a GDPR run
+            # claimed and released between the pre-check and lease acquisition.
+            _check_no_open_gdpr_batch(ctx.lease_store)
         manifest = load_manifest(ctx.import_store, run_id)
         for day in manifest.days:
             validate_import_day(day, plan_now, retention_days)
@@ -783,7 +863,7 @@ def plan(
         else:
             ctx.stop_lease(release=False)
 
-        return {
+        out: dict[str, Any] = {
             "job": "import",
             "action": "plan",
             "ok": True,
@@ -799,6 +879,13 @@ def plan(
             "pending_chunks": pending_chunks,
             "skipped_chunks": skipped_chunks,
         }
+        if dry_run:
+            out["refused_by_open_batch"] = dry_run_open_batch is not None
+            if dry_run_open_batch is not None:
+                out["open_gdpr_batch"] = dry_run_open_batch
+                if dry_run_open_phase is not None:
+                    out["open_gdpr_batch_phase"] = dry_run_open_phase
+        return out
     except Exception:
         if not dry_run:
             ctx.stop_lease(release=True)
@@ -822,6 +909,7 @@ def load_day(
 
     ctx.acquire_lease("continue")
     try:
+        _check_no_open_gdpr_batch(ctx.lease_store)
         manifest = load_manifest(ctx.import_store, run_id)
         day_tables = manifest.days.get(day)
         if not day_tables:
@@ -1045,6 +1133,11 @@ def release(ctx: ImportContext) -> dict[str, Any]:
 
 
 def error_fields(exc: Exception) -> dict[str, Any]:
+    if isinstance(exc, GdprBatchOpenError):
+        out: dict[str, Any] = {"error_code": "gdpr_batch_open", "open_batch": exc.batch_id}
+        if exc.phase is not None:
+            out["open_batch_phase"] = exc.phase
+        return out
     if isinstance(exc, LeaseHeld):
         return {"error_code": "lease_busy", **({"lease": exc.lease} if exc.lease else {})}
     if isinstance(exc, LeaseLost):

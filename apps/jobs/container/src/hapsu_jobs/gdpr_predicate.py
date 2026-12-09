@@ -57,7 +57,7 @@ from __future__ import annotations
 
 import secrets
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
@@ -121,6 +121,9 @@ def resolve_targets(
     *,
     carried: Iterable[Target] = (),
     tombstone: Callable[[], str] = new_tombstone,
+    existing_tombstones: Mapping[tuple[str, str, str], str] | None = None,
+    prior_anonymous: Mapping[tuple[str, str], Iterable[str]] | None = None,
+    prior_conflicts: Mapping[tuple[str, str], Mapping[str, str]] | None = None,
 ) -> list[Target]:
     """Resolve (request_id, project_id, user_id) requests against the current edges.
 
@@ -130,6 +133,24 @@ def resolve_targets(
     before open partitions close must not drop it out of deletion and leak erased rows).
     Freshly observed shared anonymous IDs tombstone every erased owner's edge so shared-device
     erasure is conservative and order-independent.
+
+    `prior_anonymous` and `prior_conflicts` supply the fresh anonymous candidates and
+    conflict tombstones already resolved when an open batch was first planned. On resume,
+    retained fresh ownership and conflict evidence are folded into the shared project/device
+    ownership maps (`owners` and `attributed_anons`) before resolving every target, so:
+    - previously claimed fresh anonymous IDs whose supporting edge expired (e.g. via TTL)
+      remain candidates while still passing through current-graph cycle-defense and
+      shared-owner checks;
+    - another target in the same batch that later links the same device (via identify,
+      observed, forward alias, or reverse alias) sees the prior owner and treats the device
+      as shared (preserving `user_id IS NULL` rows and tombstoning every erased owner's edge)
+      rather than sole-owned; and
+    - prior conflicts keep their tombstone tokens instead of being downgraded to sole
+      ownership if another owner's older edge expired.
+
+    `existing_tombstones` maps `(project_id, user_id, anon_id)` to a previously assigned
+    tombstone token so re-resolving an open batch on resume keeps unchanged conflict tokens
+    stable instead of churning them.
     """
     by_key: dict[tuple[str, str], Target] = {}
     for request_id, project_id, user_id in requests:
@@ -167,12 +188,48 @@ def resolve_targets(
             attributed[(e.project_id, e.to_id)].add(e.from_id)
             attributed_anons[e.project_id].add(e.from_id)
 
+    # Fold retained fresh attribution and conflict evidence into shared project/device ownership
+    # before resolving any target, so TTL expiry of one owner's edge cannot let another target in
+    # the same batch treat the device as sole-owned or skip tombstoning an alias edge.
+    # Carried sole IDs stay excluded here to preserve their sticky Decision #78 semantics.
+    if prior_anonymous is not None:
+        for (project_id, owner_id), anons in prior_anonymous.items():
+            if project_id not in projects:
+                continue
+            sticky = carried_sole.get((project_id, owner_id), ())
+            for anon in anons:
+                if anon in sticky:
+                    continue
+                owners[(project_id, anon)].add(owner_id)
+                attributed_anons[project_id].add(anon)
+    if prior_conflicts is not None:
+        for (project_id, owner_id), conflict_map in prior_conflicts.items():
+            if project_id not in projects:
+                continue
+            for anon, token in conflict_map.items():
+                owners[(project_id, anon)].add(owner_id)
+                if token:
+                    owners[(project_id, anon)].add(token)
+                attributed_anons[project_id].add(anon)
+
     for (project_id, user_id), target in sorted(by_key.items()):
         key = (project_id, user_id)
         sticky_sole = carried_sole.get(key, set())
-        candidates = set(attributed.get(key, set())) | sticky_sole
+        retained_candidates = set(prior_anonymous.get(key, ())) if prior_anonymous is not None else set()
+        candidates = set(attributed.get(key, set())) | sticky_sole | retained_candidates
         sole: set[str] = set()
         conflicts: dict[str, str] = dict(carried_conflicts.get(key, {}))
+        if prior_conflicts is not None:
+            for anon, token in prior_conflicts.get(key, {}).items():
+                if anon not in sticky_sole:
+                    conflicts.setdefault(anon, token)
+        def _token_for(anon_id: str) -> str:
+            if existing_tombstones is not None:
+                existing = existing_tombstones.get((project_id, user_id, anon_id))
+                if existing is not None:
+                    return existing
+            return tombstone()
+
         for anon in sorted(candidates):
             if anon in conflicts:
                 continue
@@ -191,7 +248,7 @@ def resolve_targets(
                 # Conservative, order-independent shared-device protection: preserve shared
                 # user_id IS NULL rows and tombstone every erased owner's edge, never only
                 # the first owner's.
-                conflicts[anon] = tombstone()
+                conflicts[anon] = _token_for(anon)
             else:
                 sole.add(anon)
         # Also tombstone shared non-attributing edges (`anon -> user` or reverse `user -> anon`
@@ -204,7 +261,7 @@ def resolve_targets(
                 continue
             others = owners.get((project_id, anon), set()) - {user_id}
             if others:
-                conflicts[anon] = tombstone()
+                conflicts[anon] = _token_for(anon)
         target.anonymous_ids = sorted(sole)
         target.conflicts = dict(sorted(conflicts.items()))
     return [by_key[k] for k in sorted(by_key)]

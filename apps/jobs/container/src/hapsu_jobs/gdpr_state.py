@@ -389,6 +389,7 @@ def _scrub_state(ctx: GdprContext, batch: Batch, keep: set[str] | None = None) -
     keep = keep or set()
     batch.state["requests"] = [{k: r[k] for k in ("request_id", "requested_at", "carried_from") if k in r} for r in batch.state["requests"]]
     batch.state["targets"] = [t for t in batch.state["targets"] if _target_key(Target.from_dict(t)) in keep]
+    batch.state.pop("carried_targets", None)
     batch.state["scrubbed"] = not batch.state["targets"]
     save_batch(ctx, batch)
 
@@ -424,7 +425,11 @@ def _finish_cleanup(ctx: GdprContext, batch: Batch) -> None:
     carrying = bool(batch.state.get("carry_over_targets")) and entry is not None and not entry.carried_by
     keep = {_target_key(Target.from_dict(t)) for t in batch.state["targets"] if carrying and t.get("carry_over")}
     kept = {_target_key(Target.from_dict(t)) for t in batch.state["targets"]}
-    if kept != keep or any("user_id" in r or "project_id" in r for r in batch.state["requests"]):
+    if (
+        kept != keep
+        or "carried_targets" in batch.state
+        or any("user_id" in r or "project_id" in r for r in batch.state["requests"])
+    ):
         _scrub_state(ctx, batch, keep)
 
 
