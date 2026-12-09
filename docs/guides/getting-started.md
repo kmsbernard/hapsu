@@ -32,7 +32,7 @@ For production hardening (Custom Domains, Cloudflare Access, disabling `workers.
 > ```bash
 > pnpm install
 > pnpm --filter hapsu build
-> alias hapsu="node packages/cli/dist/hapsu.js"
+> alias hapsu="node $PWD/packages/cli/dist/hapsu.js"
 > ```
 
 ---
@@ -228,6 +228,6 @@ hapsu tool call list_events '{"days": 1}' --pretty
 
 Now that events are flowing end-to-end from ingest to MCP:
 
-1. **Connect your apps:** [Connecting SDKs (Segment, PostHog, and Mixpanel)](./sdks.md) — pinned React Native, Web, and Python setup for Segment and PostHog (Mixpanel is planned for v0 and not available yet), instrumentation best practices, and live verification.
+1. **Connect your apps:** [Connecting SDKs (Segment, PostHog, and Mixpanel)](./sdks.md) — pinned React Native, Web, and Python setup for Segment, PostHog, and Mixpanel, instrumentation best practices, and live verification.
 2. **Analyze data effectively:** [Agent & analyst SQL guide](./sql-guide.md) — configuring your agent (`CLAUDE.md` template), ready-to-run SQL recipes (DAU/MAU, funnels, retention, web traffic, sessions), and cost rules.
 3. **Harden before going live:** [Production operations](./operations.md) — attaching Custom Domains, enabling Cloudflare Access, disabling `workers.dev`, setting up CI/CD upgrades, rotating credentials, and troubleshooting.

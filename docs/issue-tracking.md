@@ -44,6 +44,7 @@ Work issues use three orthogonal label axes (automated `ci-failure` and `sdk-dri
    - `actor:human` — Human maintainer action (decision, approval, external credentials).
 3. **Kind (`kind:*`)**:
    - `kind:epic` · `kind:task` · `kind:decision` · `kind:defect`
+   - `kind:bug-report` — External report from the **Bug report** template (`.github/ISSUE_TEMPLATE/bug-report.yml`). It carries no `state:*` or `actor:*` label, and `issue-unblock` never changes its state. A maintainer triages it and replaces `kind:bug-report` with `kind:defect` or `kind:task` plus state and actor labels before it enters any queue.
 
 Optional operational constraint flags:
 - `touches-contract` — Touches `packages/schema/`, `packages/core` public API, or `harness/core/` (PM reviews and merges).

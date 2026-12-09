@@ -3,6 +3,27 @@
   "version": "0.0.0",
   "private": true,
   "description": "Command-line tool for self-hosted Hapsu on Cloudflare",
+  "keywords": [
+    "hapsu",
+    "analytics",
+    "mcp",
+    "cloudflare",
+    "r2",
+    "iceberg",
+    "segment",
+    "posthog",
+    "mixpanel",
+    "revenuecat"
+  ],
+  "homepage": "https://github.com/kmsbernard/hapsu#readme",
+  "bugs": {
+    "url": "https://github.com/kmsbernard/hapsu/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kmsbernard/hapsu.git",
+    "directory": "packages/cli"
+  },
   "license": "MIT",
   "type": "module",
   "bin": {
