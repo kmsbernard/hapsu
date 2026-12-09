@@ -797,6 +797,118 @@ describe("country_code and context.hapsu.geo (client SDK requests only)", () => 
     );
     expect(row.context.hapsu).toEqual(expected);
   });
+
+  it("analytics-kotlin: client only on Android (no sender_inferred), unknown on JVM/non-Android", async () => {
+    const android = await one(
+      track({
+        userId: "u1",
+        anonymousId: "a1",
+        context: {
+          library: { name: "analytics-kotlin", version: "1.22.0" },
+          os: { name: "Android", version: "14" },
+        },
+      }),
+      { geo: SEOUL },
+    );
+    expectColumns(android.row, {
+      platform: "android",
+      os_name: "android",
+      country_code: "KR",
+    });
+    expect(android.row.context.hapsu).toEqual({ geo: { city: "Seoul", region: "Seoul" } });
+    expect(android.edges).toEqual([]);
+
+    const jvm = await one(
+      track({
+        userId: "u1",
+        anonymousId: "a1",
+        context: {
+          library: { name: "analytics-kotlin", version: "1.22.0" },
+          os: { name: "Linux", version: "6.8" },
+        },
+      }),
+      { geo: SEOUL },
+    );
+    expectColumns(jvm.row, {
+      platform: "unknown",
+      os_name: "linux",
+      country_code: undefined,
+    });
+    expect(jvm.row.context.hapsu).toBeUndefined();
+    expect(jvm.edges).toEqual([]);
+  });
+
+  it("unlisted library mobile-payload fallback stamps sender_inferred even without cf geo and cannot be spoofed", async () => {
+    const withGeo = await one(
+      track({
+        context: {
+          library: { name: "custom-mobile", version: "1.0.0" },
+          os: { name: "iOS", version: "18.1" },
+          device: { model: "iPhone16,2" },
+          hapsu: { sender_inferred: false },
+        },
+      }),
+      { geo: SEOUL },
+    );
+    expectColumns(withGeo.row, { platform: "ios", country_code: "KR" });
+    expect(withGeo.row.context.hapsu).toEqual({
+      geo: { city: "Seoul", region: "Seoul" },
+      sender_inferred: true,
+    });
+
+    const withoutGeo = await one(
+      track({
+        context: {
+          library: { name: "custom-mobile", version: "1.0.0" },
+          os: { name: "Android", version: "15" },
+          device: { id: "dev-123" },
+        },
+      }),
+      { geo: null },
+    );
+    expectColumns(withoutGeo.row, { platform: "android", country_code: undefined });
+    expect(withoutGeo.row.context.hapsu).toEqual({ sender_inferred: true });
+
+    const spoofedUnknown = await one(
+      track({
+        context: {
+          library: { name: "custom-desktop", version: "1.0.0" },
+          os: { name: "Linux" },
+          device: { model: "x86_64" },
+          hapsu: { sender_inferred: true },
+        },
+      }),
+      { geo: SEOUL },
+    );
+    expectColumns(spoofedUnknown.row, { platform: "unknown", country_code: undefined });
+    expect(spoofedUnknown.row.context.hapsu).toBeUndefined();
+  });
+
+  it("known server SDK with spoofed mobile OS + device model stays server (no Geo, device columns NULL, emits observed edge)", async () => {
+    const { row, edges } = await one(
+      track({
+        userId: "u1",
+        anonymousId: "a1",
+        context: {
+          library: { name: "analytics-node", version: "2.0.0" },
+          os: { name: "iOS", version: "18.1" },
+          app: { version: "1.0.0" },
+          device: { model: "iPhone16,2", id: "dev-1" },
+        },
+      }),
+      { geo: SEOUL },
+    );
+    expectColumns(row, {
+      platform: "server",
+      os_name: undefined,
+      os_version: undefined,
+      app_version: undefined,
+      country_code: undefined,
+    });
+    expect(row.context.hapsu).toBeUndefined();
+    expect(edges).toHaveLength(1);
+    expect(edges[0]).toMatchObject({ edge_type: "observed" });
+  });
 });
 
 describe("privacy: IP addresses (PRIVACY_COLLECT_IP, off by default)", () => {

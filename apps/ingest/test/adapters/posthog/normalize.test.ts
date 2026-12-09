@@ -610,6 +610,86 @@ describe("country_code / context.hapsu.geo: client SDK requests only", () => {
     expect(row.country_code).toBeUndefined();
     expect(row.context.hapsu).toBeUndefined();
   });
+
+  it("unlisted $lib mobile-payload fallback infers client, respects $geoip_disable, ignores User-Agent, and never overrides known server SDKs", async () => {
+    const inferred = await one(
+      {
+        event: "e",
+        properties: { $lib: "custom-mobile", $os: "iOS", $device_model: "iPhone16,2" },
+      },
+      { geo: SEOUL, clientIp: "198.51.100.9", privacy: { collectIp: true } },
+    );
+    expect(inferred.platform).toBe("ios");
+    expect(inferred.country_code).toBe("KR");
+    expect(inferred.context.ip).toBe("198.51.100.9");
+    expect(inferred.context.hapsu).toEqual({
+      geo: { region: "Seoul", city: "Seoul" },
+      sender_inferred: true,
+    });
+
+    // $model also counts as device identity, and sender_inferred is stamped even when geo is null.
+    const inferredNoGeo = await one(
+      {
+        event: "e",
+        properties: { $lib: "custom-android", $os_name: "Android", $model: "Pixel 8" },
+      },
+      { geo: null },
+    );
+    expect(inferredNoGeo.platform).toBe("android");
+    expect(inferredNoGeo.country_code).toBeUndefined();
+    expect(inferredNoGeo.context.hapsu).toEqual({ sender_inferred: true });
+
+    // $geoip_disable: true blocks mobile-payload client inference completely (no Geo, no sender_inferred, no request IP).
+    const optedOut = await one(
+      {
+        event: "e",
+        properties: {
+          $lib: "custom-mobile",
+          $os: "iOS",
+          $device_id: "dev-1",
+          $geoip_disable: true,
+        },
+      },
+      { geo: SEOUL, clientIp: "198.51.100.9", privacy: { collectIp: true } },
+    );
+    expect(optedOut.country_code).toBeUndefined();
+    expect(optedOut.context.ip).toBeUndefined();
+    expect(optedOut.context.hapsu).toBeUndefined();
+
+    // Non-string / blank device fields or User-Agent alone stay unknown.
+    for (const props of [
+      { $lib: "custom-mobile", $os: "iOS", $device_model: "   ", $device_id: 123 },
+      { $lib: "custom-desktop", $os: "Linux", $device_model: "Workstation" },
+      { $lib: "custom-ua", $raw_user_agent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1)" },
+    ]) {
+      const unknown = await one({ event: "e", properties: props }, { geo: SEOUL });
+      expect(unknown.country_code).toBeUndefined();
+      expect(unknown.context.hapsu).toBeUndefined();
+    }
+
+    // Known server SDK with spoofed mobile OS + device fields stays server.
+    const spoofedServer = await one(
+      {
+        event: "e",
+        properties: {
+          ...PY_LIB,
+          $os: "iOS",
+          $os_version: "18.1",
+          $app_version: "1.0.0",
+          $device_model: "iPhone16,2",
+          $device_id: "dev-spoof",
+        },
+      },
+      { geo: SEOUL, clientIp: "198.51.100.9", privacy: { collectIp: true } },
+    );
+    expect(spoofedServer.platform).toBe("server");
+    expect(spoofedServer.os_name).toBeUndefined();
+    expect(spoofedServer.os_version).toBeUndefined();
+    expect(spoofedServer.app_version).toBeUndefined();
+    expect(spoofedServer.country_code).toBeUndefined();
+    expect(spoofedServer.context.ip).toBeUndefined();
+    expect(spoofedServer.context.hapsu).toBeUndefined();
+  });
 });
 
 const WEB = {

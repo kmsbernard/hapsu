@@ -23,14 +23,6 @@
       "description": "The traffic-source recipe counts distinct_id, so one signed-up visitor is counted twice",
       "layer": "Guide SQL and the get_schema web template, same evaluator, with the identity edge present",
       "test": "harness/test/known-defects/d14-recipes.test.ts"
-    },
-    {
-      "id": "current behavior, decision 19 undecided",
-      "kind": "undecided",
-      "issue": 113,
-      "description": "current behavior, decision 19 undecided",
-      "layer": "Ingest worker Segment track with library analytics-kotlin and request geo.",
-      "test": "apps/ingest/test/known-defects/decision-19-kotlin.test.ts"
     }
   ]
 }
